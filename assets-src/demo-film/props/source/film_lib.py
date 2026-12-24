@@ -11,7 +11,7 @@ TEXDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "texture
 
 # metres of surface covered by one texture repeat
 TILE = {"thatch": 3.0, "plaster": 2.0, "wood_frame": 1.0, "planks": 1.2, "stone": 1.2, "wood_grey": 1.0,
-        "iron": 0.5, "linen": 0.4, "straw": 0.7, "bamboo": 0.8, "banner": 1.0, "tiles": 2.0, "plaster_white": 2.0, "rope": 0.4}
+        "iron": 0.5, "linen": 0.4, "straw": 0.7, "bamboo": 0.8, "banner": 1.0, "tiles": 2.0, "plaster_white": 2.0, "rope": 0.4, "gilt": 0.5, "lacquer": 0.6, "rust": 0.5, "hat": 0.4, "feather": 1.0}
 
 
 def rotx(a):
@@ -397,9 +397,12 @@ class Scene:
                 F += [[a, b, c], [a, c, d]]
         if not full:
             tri = _ear_clip(prof)
+            area = sum(prof[i, 0] * prof[(i + 1) % n, 1] - prof[(i + 1) % n, 0] * prof[i, 1] for i in range(n))
             for t in tri:
-                F.append([t[0], t[2], t[1]])
-                F.append([seg * n + t[0], seg * n + t[1], seg * n + t[2]])
+                if area >= 0:
+                    F.append([t[0], t[2], t[1]]); F.append([seg * n + t[0], seg * n + t[1], seg * n + t[2]])
+                else:
+                    F.append([t[0], t[1], t[2]]); F.append([seg * n + t[0], seg * n + t[2], seg * n + t[1]])
         self.mesh_solid(mat, P, np.array(F), UV, smooth_deg=smooth_deg, tile=tile, label=label)
 
     def loft(self, mat, sections, cap=True, smooth_deg=40, tile=None, label="loft", closed=True):
