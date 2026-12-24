@@ -19,14 +19,19 @@
 //! most [`LADDER_FRONT`] wide, dealing [`LADDER_DAMAGE_PERCENT`] of their
 //! damage and taking [`REACH_VS_LADDER_PERCENT`] from spears. Once no
 //! defender holds it they spread along the walkway like a regiment
-//! manning it, facing in, and come down inside the walls.
+//! manning it, facing in, fight on along it (see [`along`]), and come
+//! down inside the walls.
+
+pub mod along;
 
 use crate::Formation;
+use crate::breaches::{BARE_COVER_PERCENT, Wear};
 use crate::combat::Block;
 use crate::conquest::Conquest;
 use crate::nav::Nav;
 use crate::regiments::{RegimentHandle, Regiments};
 use crate::stances::Stances;
+use crate::structures::BuildingId;
 use crate::structures::{Refusal, StructureHandle, Work, footprint_centre};
 use crate::terrain::Terrain;
 use crate::veins::foot_reaches;
@@ -55,6 +60,8 @@ pub const LADDER_DAMAGE_PERCENT: u64 = 50;
 pub const REACH_VS_LADDER_PERCENT: u64 = 150;
 /// Hit points each soldier on a tile that falls loses.
 pub const FALL_HP: u32 = 10;
+/// How far each of two ranks on a wide wall stands from its middle.
+const RANK_STEP: Fx = Fx::from_raw(1 << 14);
 /// How far along a wall a regiment looks for its stair, in tiles.
 const STAIR_TILES: usize = 128;
 /// The most siege towers at, or making for, the walls at once.
@@ -97,6 +104,17 @@ struct Hold {
     /// Going over this docked siege tower rather than up ladders (see
     /// [`crate::siege_kit`]).
     tower: Option<RegimentHandle>,
+    /// Fighting along the wall for the first piece it holds, which an enemy
+    /// still stands on (see [`along`]).
+    along: bool,
+    /// Ticks since it last took a step along the wall, or a piece last
+    /// changed hands in its fight.
+    clock: u16,
+    /// The piece it was sent to along the walkway.
+    goal: Option<StructureHandle>,
+    /// Whether it shoots, and so stands behind a melee regiment on a wall
+    /// wide enough for both (see [`Structures::wide`]).
+    shoots: bool,
 }
 
 /// Where a siege tower sent to a wall is (see [`crate::siege_kit`]).
@@ -130,6 +148,10 @@ pub(crate) struct Manning {
     /// allocates.
     stretch: Vec<usize>,
     others: Vec<([i32; 4], usize)>,
+    /// Scratch for [`Conquest::held_against`], and for those pushed off a
+    /// wall in a tick.
+    foes: Vec<StructureHandle>,
+    off: Vec<RegimentHandle>,
 }
 
 impl Manning {
@@ -141,6 +163,8 @@ impl Manning {
             docks: Vec::with_capacity(MAX_DOCKS),
             stretch: Vec::with_capacity(STAIR_TILES),
             others: Vec::with_capacity(structures),
+            foes: Vec::with_capacity(structures),
+            off: Vec::with_capacity(MAX_HOLDS),
         }
     }
 
@@ -151,16 +175,23 @@ impl Manning {
             .position(|h| h.regiment.index as usize == r)
     }
 
-    /// Whether wall slot handle `t` is held by any regiment.
-    fn taken(&self, t: StructureHandle) -> bool {
-        self.held_by_other(t, usize::MAX)
-    }
-
-    /// Whether wall slot handle `t` is held by a regiment other than hold
-    /// `k`'s.
-    fn held_by_other(&self, t: StructureHandle, k: usize) -> bool {
-        (self.holds.iter().enumerate())
-            .any(|(n, h)| n != k && h.tiles[..usize::from(h.held)].contains(&t))
+    /// Whether hold `k`'s regiment has room on wall slot handle `t`: no one
+    /// holds it, or on a `wide` one (see [`Structures::wide`]) only one of
+    /// its own side of the other kind, shooters behind melee or in front
+    /// of them.
+    fn has_room(&self, t: StructureHandle, k: usize, wide: bool, regs: &Regiments) -> bool {
+        let me = &self.holds[k];
+        let owner = regs.owner[me.regiment.index as usize];
+        let mut there = (self.holds.iter().enumerate())
+            .filter(|&(n, h)| n != k && h.tiles[..usize::from(h.held)].contains(&t))
+            .map(|(_, h)| h);
+        match (there.next(), there.next()) {
+            (None, _) => true,
+            (Some(h), None) => {
+                wide && h.shoots != me.shoots && regs.owner[h.regiment.index as usize] == owner
+            }
+            _ => false,
+        }
     }
 
     /// The regiment slot holding wall slot handle `t` against hold `k`'s
@@ -175,8 +206,11 @@ impl Manning {
         let me = regs.owner[self.holds[k].regiment.index as usize];
         (self.holds.iter().enumerate())
             .filter(|&(n, h)| n != k && h.tiles[..usize::from(h.held)].contains(&t))
-            .filter_map(|(_, h)| regs.resolve(h.regiment))
-            .find(|&j| regs.fights_party(stances, me, j))
+            .filter_map(|(_, h)| Some((h.shoots, regs.resolve(h.regiment)?)))
+            .filter(|&(_, j)| regs.fights_party(stances, me, j))
+            // The front rank before the shooters behind it.
+            .min_by_key(|&(shoots, _)| shoots)
+            .map(|(_, j)| j)
     }
 
     /// Each regiment slot standing on wall slot handle `t` and how many of
@@ -218,7 +252,12 @@ impl Manning {
                 }
                 Phase::Holding => h.u8(2),
             }
-            h.u8(u8::from(o.ladder));
+            h.u8(u8::from(o.ladder) | u8::from(o.along) << 1);
+            h.u16(o.clock);
+            if let Some(g) = o.goal {
+                h.u32(g.index);
+                h.u16(g.generation);
+            }
             h.u32(o.tile.index);
             h.u16(o.tile.generation);
             h.i32(o.foot.x.raw());
@@ -310,7 +349,9 @@ impl Conquest {
         if self.man_check(player, r, regs, h).is_err() {
             return false;
         }
-        self.set_off(r, h, false, None, regs, units, nav);
+        if !self.go_along(r, h, regs) {
+            self.set_off(r, h, false, None, regs, units, nav);
+        }
         true
     }
 
@@ -352,6 +393,10 @@ impl Conquest {
             tiles: [h; MAX_HELD],
             at: [[0; 4]; MAX_HELD],
             tower,
+            along: false,
+            clock: 0,
+            goal: None,
+            shoots: units[usize::from(regs.unit[r])].range > Fx::ZERO,
         });
     }
 
@@ -386,6 +431,9 @@ impl Conquest {
         }
         if self.unit(regs.unit[r]).engine == Some(crate::siege_kit::Engine::Tower) {
             self.send_tower(r, h, regs, units, nav);
+            return true;
+        }
+        if self.go_along(r, h, regs) {
             return true;
         }
         // Over a docked siege tower of its side near that tile, if one has
@@ -540,10 +588,19 @@ impl Conquest {
     /// the scratch list, which is taken: give it back with
     /// [`Conquest::give_back`].
     fn walkway_stretch(&mut self, i: usize) -> Vec<usize> {
+        self.stretch_but(i, &[])
+    }
+
+    /// [`Conquest::walkway_stretch`] as far as the pieces in `but` cut it.
+    fn stretch_but(&mut self, i: usize, but: &[StructureHandle]) -> Vec<usize> {
         let (s, m) = (&self.structures, &mut self.manning);
         let owner = s.owner_of(i);
         let walk = |j: usize| {
-            s.shares(s.owner_of(j), owner) && s.walkway(j) && s.finished(j) && s.powered(j)
+            s.shares(s.owner_of(j), owner)
+                && s.walkway(j)
+                && s.finished(j)
+                && s.powered(j)
+                && !but.contains(&s.handle(j))
         };
         s.stretch(i, walk, STAIR_TILES, &mut m.stretch, &mut m.others);
         core::mem::take(&mut m.stretch)
@@ -637,8 +694,11 @@ impl Conquest {
         nav: &Nav,
         stances: &Stances,
         terrain: &Terrain,
+        tick: u32,
     ) {
         self.work_docks(regs, terrain);
+        let mut off = core::mem::take(&mut self.manning.off);
+        off.clear();
         self.manning
             .holds
             .retain(|o| regs.resolve(o.regiment).is_some());
@@ -716,7 +776,7 @@ impl Conquest {
                     let up = if ladder {
                         self.top(k, r, regs, units, stances)
                     } else {
-                        self.mount(k, r, regs)
+                        self.mount(k, r, regs, stances)
                     };
                     if !up {
                         // No room left on that wall.
@@ -737,6 +797,20 @@ impl Conquest {
                     let fell = held
                         .iter()
                         .position(|&t| s.resolve(t).is_none_or(|j| !s.powered(j)));
+                    let gap = |&t: &StructureHandle| s.resolve(t).is_some_and(|j| s.gapped[j]);
+                    if fell.is_none() && held.iter().any(gap) {
+                        self.leave_gaps(k, r, regs, &mut off);
+                        k += 1;
+                        continue;
+                    }
+                    let bare = held
+                        .iter()
+                        .filter(|t| s.wear_of(t.index as usize) == Wear::Bare);
+                    let bare = bare.count() as u64;
+                    let all = held.len() as u64;
+                    let cover =
+                        (WALL_COVER_PERCENT * (all - bare) + BARE_COVER_PERCENT * bare) / all;
+                    regs.wall_cover[r] = cover as u8;
                     if let Some(f) = fell {
                         self.fall(k, r, f, regs, units, nav);
                         continue;
@@ -757,11 +831,20 @@ impl Conquest {
                         && (self.manning.defender(o.tile, k, regs, stances)).is_none()
                     {
                         // No one holds the ladder head now: onto the wall.
-                        self.take_the_wall(k, r, regs);
+                        if self.manning.holds[k].along {
+                            self.win_piece(k, r, regs);
+                        } else {
+                            self.take_the_wall(k, r, regs, stances);
+                        }
                     }
+                    self.along(k, r, regs, units, stances, &mut off);
                 }
             }
             k += 1;
+        }
+        self.push_off(off, regs, units, nav);
+        if tick.is_multiple_of(TICKS_PER_SECOND) {
+            self.winch_gates(regs, stances);
         }
     }
 
@@ -783,7 +866,7 @@ impl Conquest {
             return false;
         };
         let Some(j) = self.manning.defender(tile, k, regs, stances) else {
-            return self.take_the_wall(k, r, regs);
+            return self.take_the_wall(k, r, regs, stances);
         };
         let centre = s.centre(i);
         let out = Angle::of_vec(foot - centre);
@@ -826,7 +909,13 @@ impl Conquest {
     /// climbed to, spread along the walkway from it as a regiment manning
     /// it would, facing in, and will come down inside the walls. False if
     /// there is no room (they stay as they were).
-    fn take_the_wall(&mut self, k: usize, r: usize, regs: &mut Regiments) -> bool {
+    fn take_the_wall(
+        &mut self,
+        k: usize,
+        r: usize,
+        regs: &mut Regiments,
+        stances: &Stances,
+    ) -> bool {
         let hold = self.manning.holds[k];
         let s = &self.structures;
         let Some(i) = s.resolve(hold.tile) else {
@@ -856,7 +945,7 @@ impl Conquest {
         };
         // It faces away from its ladders: in.
         o.from = hold.foot;
-        if !self.mount(k, r, regs) {
+        if !self.mount(k, r, regs, stances) {
             self.manning.holds[k] = hold;
             return false;
         }
@@ -869,13 +958,16 @@ impl Conquest {
     /// soldier of the walkway it was sent to (a gatehouse three), out from
     /// that tile along the wall, and stands on them in one rank facing out. False if every
     /// tile near there is held already, or the wall is gone.
-    fn mount(&mut self, k: usize, r: usize, regs: &mut Regiments) -> bool {
-        let (tile, from) = (self.manning.holds[k].tile, self.manning.holds[k].from);
+    fn mount(&mut self, k: usize, r: usize, regs: &mut Regiments, stances: &Stances) -> bool {
+        let tile = self.manning.holds[k].tile;
         let Some(i) = (self.structures.resolve(tile)).filter(|&i| self.structures.walkway(i))
         else {
             return false;
         };
-        let stretch = self.walkway_stretch(i);
+        // Not past a piece an enemy holds.
+        let foes = self.held_against(k, regs, stances);
+        let stretch = self.stretch_but(i, &foes);
+        self.give_back_foes(foes);
         let s = &self.structures;
         let want = usize::from(regs.models[r]).clamp(1, MAX_HELD);
         let mut tiles = [tile; MAX_HELD];
@@ -884,7 +976,7 @@ impl Conquest {
         let (mut held, mut room) = (0, 0);
         for &j in &stretch {
             let t = s.handle(j);
-            if room < want && !self.manning.taken(t) {
+            if room < want && self.manning.has_room(t, k, s.wide(j), regs) {
                 // One soldier a tile along it (three on a gatehouse).
                 let foot = s.footprint(j);
                 tiles[held] = t;
@@ -897,7 +989,32 @@ impl Conquest {
         if held == 0 {
             return false;
         }
+        let hold = &mut self.manning.holds[k];
+        hold.phase = Phase::Holding;
+        hold.held = held as u8;
+        hold.tiles = tiles;
+        hold.at = at;
+        self.stand(k, r, regs);
+        true
+    }
+
+    /// Hold `k`'s regiment, slot `r`, stands on the pieces it holds, in one
+    /// rank facing out.
+    fn stand(&mut self, k: usize, r: usize, regs: &mut Regiments) {
+        let Hold {
+            tiles,
+            at,
+            held,
+            from,
+            shoots,
+            ..
+        } = self.manning.holds[k];
+        let held = usize::from(held);
+        let room: usize = (at[..held].iter())
+            .map(|a| piece_room(a.map(i32::from)))
+            .sum();
         let s = &self.structures;
+        let i = tiles[0].index as usize;
         // Stand at the middle of the tiles (each piece weighed by its room,
         // summed from the first so it can't overflow), facing away from
         // where it was sent from (the foot is often on the wall's own
@@ -929,19 +1046,21 @@ impl Conquest {
         if (middle - from).dot(out) < Fx::ZERO {
             out = out * -Fx::ONE;
         }
-        let hold = &mut self.manning.holds[k];
-        hold.phase = Phase::Holding;
-        hold.held = held as u8;
-        hold.tiles = tiles;
-        hold.at = at;
         regs.formation[r] = Formation::Line;
         regs.braced[r] = false;
         regs.hold[r] = false;
         regs.end_run(r);
         regs.leave_fight(r);
-        regs.place(regs.handle(r), middle, Angle::of_vec(out), room as u16);
+        // On a wide wall the front rank stands at the parapet, and shooters
+        // behind it.
+        let facing = Angle::of_vec(out);
+        let middle = match (s.wide(i), shoots) {
+            (false, _) => middle,
+            (true, false) => middle + facing.to_vec() * RANK_STEP,
+            (true, true) => middle - facing.to_vec() * RANK_STEP,
+        };
+        regs.place(regs.handle(r), middle, facing, room as u16);
         regs.on_wall[r] = true;
-        true
     }
 
     /// Hold `k`'s regiment comes down off the wall to `at` (on the ground
@@ -1049,6 +1168,15 @@ impl crate::structures::Structures {
     /// to stand on: a level above the first (one that upgrades from
     /// another), a gatehouse for a gate.
     pub(crate) fn walkway(&self, i: usize) -> bool {
-        (self.is_line(i) || self.is_gate(i)) && self.stats_of(i).upgrades_from.is_some()
+        (self.is_line(i) || self.is_gate(i))
+            && self.stats_of(i).upgrades_from.is_some()
+            && !self.gapped[i]
+    }
+
+    /// Whether wall slot `i`'s walkway is wide enough for two ranks: a wall
+    /// of the third level, or a gatehouse.
+    pub(crate) fn wide(&self, i: usize) -> bool {
+        let from = |b: BuildingId| self.buildings()[usize::from(b)].upgrades_from;
+        self.walkway(i) && (self.is_gate(i) || from(self.kind_of(i)).and_then(from).is_some())
     }
 }

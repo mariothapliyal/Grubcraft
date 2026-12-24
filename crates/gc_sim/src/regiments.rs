@@ -742,6 +742,9 @@ regiment_fields! {
     /// On a wall with loopholes (an Ember Castle Wall, see
     /// [`crate::twists`]): its shooters reload faster.
     loophole: bool = false,
+    /// On a wall: what arrows at it do, in percent (see
+    /// [`crate::breaches`]).
+    wall_cover: u8 = crate::manning::WALL_COVER_PERCENT as u8,
     /// Ticks until the next stone may fall on it from an Ember Castle
     /// Wall it strikes (see [`crate::twists`]).
     stoned_left: u16 = 0,

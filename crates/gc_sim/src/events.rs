@@ -157,6 +157,9 @@ pub enum Event {
     Ice { thick: bool },
     /// A heavy regiment has gone through the ice at tile `at`.
     IceBroke { at: (i32, i32) },
+    /// Enemies up on the wall have winched `structure`, a gate, open (see
+    /// [`crate::manning::along`]).
+    GateSeized { structure: StructureHandle },
     /// A flash flood is coming down a river, the river has shut fords, or
     /// the water has fallen and they are open again (see
     /// [`crate::rivers`]).
@@ -612,6 +615,7 @@ impl Events {
         twisted: &[Twisted],
         sprung: &[crate::traps::Sprung],
         fallen: &[StructureHandle],
+        seized: &[StructureHandle],
     ) {
         self.list
             .extend(tolled.iter().map(|&structure| Event::Tolled { structure }));
@@ -630,6 +634,8 @@ impl Events {
         self.list.extend(sprung.iter().map(|&s| Event::Sprung(s)));
         self.list
             .extend(fallen.iter().map(|&structure| Event::Fallen { structure }));
+        self.list
+            .extend((seized.iter()).map(|&structure| Event::GateSeized { structure }));
     }
 
     pub(crate) fn list(&self) -> &[Event] {

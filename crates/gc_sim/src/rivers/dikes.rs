@@ -282,7 +282,7 @@ impl Rivers {
 /// How deep the water must stand to top building slot `i`, if it holds a
 /// flood back.
 fn crest_of(s: &Structures, i: usize) -> Option<u16> {
-    if !s.finished(i) {
+    if !s.finished(i) || s.gapped[i] {
         return None;
     }
     let b = s.stats_of(i);

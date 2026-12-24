@@ -4116,7 +4116,7 @@ fn falls_on(
     // A wall's parapet covers those on it, not those still on their
     // ladders; nor are those behind a barricade of their own side's.
     let expected = if regs.on_wall[j] && !regs.climber[j] {
-        expected * crate::manning::WALL_COVER_PERCENT / 100
+        expected * u64::from(regs.wall_cover[j]) / 100
     } else if terrain.sheltered(regs.owner[j], regs.position[j]) {
         expected * crate::fieldworks::COVER_ARROW_PERCENT / 100
     } else {

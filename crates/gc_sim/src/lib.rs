@@ -22,6 +22,7 @@ mod ability_tests;
 pub mod arrange;
 pub mod blueprints;
 pub mod bodies;
+pub mod breaches;
 pub mod bridges;
 pub mod brigades;
 #[cfg(test)]
@@ -2828,8 +2829,9 @@ impl World {
             );
             if let Some(conquest) = &self.conquest {
                 let s = &conquest.structures;
-                self.events
-                    .fallen(&s.tolled, &s.struck, &s.twisted, &s.sprung, &s.fallen);
+                self.events.fallen(
+                    &s.tolled, &s.struck, &s.twisted, &s.sprung, &s.fallen, &s.seized,
+                );
             }
         }
         self.tick += 1;

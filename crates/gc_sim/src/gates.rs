@@ -114,13 +114,19 @@ impl Structures {
         tick: u32,
     ) {
         for i in 0..self.gate_door.len() {
-            if !self.stands(i) || !self.is_door(i) || !self.finished(i) {
+            let door = self.is_door(i) || self.gapped[i] || self.gate_door[i].others;
+            if !self.stands(i) || !door || !self.finished(i) {
                 continue;
             }
             let now = match self.gate[i] {
+                // A wall beaten down to a gap (see [`crate::breaches`]).
+                _ if self.gapped[i] => OPEN,
+                _ if !self.is_door(i) => SHUT,
                 // A wall its side walks through, while it has power.
                 _ if !self.is_gate(i) && self.powered(i) => OWN_ONLY,
                 _ if !self.is_gate(i) => OPEN,
+                // Enemies on the wall over it are at the winch.
+                _ if self.winched[i] >= crate::manning::along::WINCH_SECONDS => OPEN,
                 GateMode::Locked => SHUT,
                 GateMode::Open => OPEN,
                 GateMode::Auto => {
@@ -156,6 +162,7 @@ impl Structures {
     /// Shut building slot `i`'s door to everyone (it is coming down).
     pub(crate) fn shut_door(&mut self, i: usize, nav: &mut Nav, regs: &Regiments) {
         self.swing(i, SHUT, nav, regs);
+        self.set_gap(i, false, nav, regs);
     }
 
     /// Set building slot `i`'s door to `now`, bringing the walking grid up
@@ -177,5 +184,8 @@ impl Structures {
         h.u8(self.gate[i] as u8);
         h.u8(u8::from(self.gate_door[i].own) | u8::from(self.gate_door[i].others) << 1);
         h.u16(self.gate_hold[i]);
+        if self.winched[i] > 0 {
+            h.u8(self.winched[i]);
+        }
     }
 }

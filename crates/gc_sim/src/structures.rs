@@ -747,6 +747,8 @@ pub struct StructureView {
     /// A gate open to everyone (its gates swung back); a shut one still
     /// lets its own side through unless it is Locked.
     pub open: bool,
+    /// How far gone a wall tile is (see [`crate::breaches`]).
+    pub wear: crate::breaches::Wear,
     /// A tile of a drawn wall: the ends of the line it was drawn in, in
     /// tiles, `[x0, y0, x1, y1]` (None for any other building). On a curve,
     /// the line along the curve near it (see [`crate::drawn::DrawnPath::chord`]).
@@ -1081,6 +1083,14 @@ pub struct Structures {
     /// A channel tile's water: [`crate::moats::WET`] and
     /// [`crate::moats::COVERED`] bits (0 for any other building).
     pub(crate) moat: Vec<u8>,
+    /// A gate: seconds an enemy up on the wall has been at its winch (see
+    /// [`crate::manning::along`]), and the gates just opened so.
+    pub(crate) winched: Vec<u8>,
+    /// A wall tile beaten down to a gap, and one whose builders an enemy is
+    /// close by (see [`crate::breaches`]).
+    pub(crate) gapped: Vec<bool>,
+    pub(crate) under_fire: Vec<bool>,
+    pub(crate) seized: Vec<StructureHandle>,
     /// Every line drawn in the match (see [`crate::drawn`]).
     pub(crate) drawings: crate::drawn::Drawings,
 }
@@ -1194,6 +1204,10 @@ impl Structures {
             drawing: vec![crate::drawn::NO_DRAWING; n],
             ashore: vec![false; n],
             moat: vec![0; n],
+            winched: vec![0; n],
+            gapped: vec![false; n],
+            under_fire: vec![false; n],
+            seized: Vec::with_capacity(n),
             drawings: crate::drawn::Drawings::default(),
         }
     }
@@ -1328,6 +1342,7 @@ impl Structures {
             seen: self.seen(i),
             gate: self.is_gate(i).then_some(self.gate[i]),
             open: self.gate_door[i].others,
+            wear: self.wear_of(i),
             line: self.is_line(i).then(|| self.line[i].map(i32::from)),
             drawing: (self.is_line(i) && self.drawing[i] != crate::drawn::NO_DRAWING)
                 .then_some(self.drawing[i]),
@@ -1817,6 +1832,9 @@ impl Structures {
         self.drawing[i] = crate::drawn::NO_DRAWING;
         self.ashore[i] = false;
         self.moat[i] = 0;
+        self.winched[i] = 0;
+        self.gapped[i] = false;
+        self.under_fire[i] = false;
         if self.buildings[building as usize].walked_through() {
             let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
             self.walked_tiles.insert(at, (tile, index));
@@ -2085,6 +2103,7 @@ impl Structures {
         air: crate::Air,
     ) {
         self.fallen.clear();
+        self.seized.clear();
         self.struck.clear();
         self.consumed.clear();
         self.climbed.clear();
@@ -2261,6 +2280,12 @@ impl Structures {
         } else {
             OTHER_HAND
         };
+        // With an enemy close by, a wall goes up slowly.
+        let pace = if self.under_fire[s] {
+            crate::breaches::UNDER_FIRE_PERCENT
+        } else {
+            100
+        };
         if self.finished(s) && self.upgrade_to[s].is_some() && self.by_hand(s) {
             // A drawn wall going up a level: the builders raise it.
             self.crew[s] += 1;
@@ -2275,10 +2300,11 @@ impl Structures {
                 return false;
             }
             self.crew[s] += 1;
-            self.heal(s, REPAIR_HP);
+            self.heal(s, REPAIR_HP * pace / 100);
             return true;
         }
         self.crew[s] += 1;
+        let hand = hand * pace / 100;
         // Hit points rise with the work done, from the foundation's to
         // full, so damage taken while building stays taken.
         let full = u64::from(self.work_full[s].max(1));
@@ -2467,7 +2493,10 @@ impl Structures {
             if self.is_line(i) {
                 self.line[i].iter().for_each(|&v| h.u16(v as u16));
                 h.u32(self.drawing[i]);
-                h.u8(u8::from(self.ashore[i]) | self.moat[i] << 1);
+                h.u8(u8::from(self.ashore[i])
+                    | self.moat[i] << 1
+                    | u8::from(self.gapped[i]) << 3
+                    | u8::from(self.under_fire[i]) << 4);
             }
             if self.stats_of(i).flags & LARVAE != 0 {
                 h.u8(self.larvae[i]);
@@ -2488,7 +2517,7 @@ impl Structures {
             if self.stats_of(i).attack.is_some() {
                 self.hash_tower(i, h);
             }
-            if self.is_door(i) {
+            if self.is_door(i) || self.gapped[i] {
                 self.hash_gate(i, h);
             }
         }

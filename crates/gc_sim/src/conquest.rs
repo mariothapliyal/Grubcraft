@@ -394,10 +394,14 @@ impl Conquest {
         self.structures.wither(nav, regs);
         self.structures.link_power();
         // After the power, which the Choir's walls read.
+        if tick.is_multiple_of(crate::TICKS_PER_SECOND) {
+            self.structures.note_fire(regs, stances);
+        }
+        self.structures.open_gaps(regs, nav);
         self.structures
             .work_gates(regs, nav, stances, steering, tick);
         // After every building that fell or lost power this tick.
-        self.man_walls(regs, stats, nav, stances, terrain);
+        self.man_walls(regs, stats, nav, stances, terrain, tick);
         // On those still up there.
         self.fling_corpses(regs, stats, nav, stances);
         // After every death of the tick so far (a fall off a wall hurts but

@@ -22,6 +22,7 @@ const PALISADE: u16 = 0;
 const HALL: u16 = 1;
 const STONE: u16 = 2;
 const TOWER: u16 = 3;
+const GATE: u16 = 4;
 const MAP: u32 = 64;
 /// The wall's column: [`STONE`] tiles from y = 10 to 39, facing east.
 const WALL_X: i32 = 20;
@@ -121,6 +122,12 @@ fn world() -> World {
                     shot: gc_sim::structures::TowerShot::Arrows,
                     quirk: gc_sim::structures::Quirk::None,
                 }),
+                ..palisade
+            },
+            BuildingStats {
+                depth: 2,
+                hp: 625,
+                flags: gc_sim::structures::GATE,
                 ..palisade
             },
         ],
@@ -783,4 +790,75 @@ fn climbers_reach_a_defender_that_holds_their_tile_from_afar() {
         fought |= view(&w, theirs).is_some_and(|v| v.engaged);
     }
     assert!(fought, "the climbers met the defender");
+}
+
+/// Tick `w` for `seconds`, or until `done`; whether it was.
+fn until(w: &mut World, seconds: u32, done: impl Fn(&World) -> bool) -> bool {
+    for _ in 0..seconds * TICKS_PER_SECOND {
+        if done(w) {
+            return true;
+        }
+        w.tick(&[]);
+    }
+    done(w)
+}
+
+#[test]
+fn climbers_go_along_the_wall_and_open_the_gate_from_inside() {
+    let mut w = world();
+    spawn_structure(&mut w, 0, GATE, (WALL_X as i16, 40));
+    let gate = tile(&w, (WALL_X, 40));
+    let order_gate = Command::SetGate {
+        structure: gate,
+        mode: gc_sim::gates::GateMode::Locked,
+    };
+    assert!(order(&mut w, 0, order_gate));
+    let theirs = spawn(&mut w, 1, FOOT, 26, 13);
+    let at_gate = FxVec2::new(Fx::from_ratio(41, 2), Fx::from_int(41));
+    assert!(climb_order(&mut w, 1, theirs, (WALL_X, 13)));
+    climb(&mut w, theirs);
+    assert!(!w.nav().walkable(1, at_gate));
+    let up = w.tick_count();
+    let mut seized = 0;
+    let mut seized = 0;
+    while !w.nav().walkable(1, at_gate) && w.tick_count() - up < 40 * TICKS_PER_SECOND {
+        w.tick(&[]);
+        let told = |e: &&gc_sim::events::Event| matches!(e, gc_sim::events::Event::GateSeized { structure } if *structure == gate);
+        seized += w.events().iter().filter(told).count();
+    }
+    assert!(w.nav().walkable(1, at_gate), "winched open");
+    assert!(w.tick_count() - up > 6 * TICKS_PER_SECOND, "not at once");
+    assert_eq!(seized, 1);
+    assert!(view(&w, theirs).unwrap().on_wall);
+    // Off the wall, the gate is its owner's again.
+    assert!(move_to(&mut w, 1, theirs, 30, 30));
+    assert!(until(&mut w, 3, |w| !w.nav().walkable(1, at_gate)));
+}
+
+#[test]
+fn a_wall_is_taken_from_its_defenders_section_by_section() {
+    let mut w = world();
+    for y in 40..58 {
+        spawn_structure(&mut w, 0, STONE, (WALL_X as i16, y));
+    }
+    let ours = spawn(&mut w, 0, FOOT, 14, 55);
+    assert!(man(&mut w, 0, ours, (WALL_X, 57)));
+    climb(&mut w, ours);
+    let held = w.wall_tiles(ours).len();
+    let mut theirs = Vec::new();
+    for x in [26, 30, 34] {
+        let r = spawn(&mut w, 1, FOOT, x, 11);
+        assert!(climb_order(&mut w, 1, r, (WALL_X, 11)));
+        theirs.push(r);
+    }
+    // They meet along the wall and fight there, on the wall.
+    let fought = until(&mut w, 60, |w| view(w, ours).is_some_and(|v| v.engaged));
+    assert!(fought);
+    assert!(view(&w, ours).unwrap().on_wall);
+    // Pieces change hands one at a time, and three regiments one after the
+    // other clear one off.
+    let gave = until(&mut w, 200, |w| w.wall_tiles(ours).len() < held);
+    assert!(gave && view(&w, ours).unwrap().on_wall);
+    let cleared = until(&mut w, 400, |w| view(w, ours).is_none_or(|v| !v.on_wall));
+    assert!(cleared, "{:?}", view(&w, ours));
 }
