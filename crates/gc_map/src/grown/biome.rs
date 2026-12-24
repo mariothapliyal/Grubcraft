@@ -652,7 +652,6 @@ pub(super) fn dress(
         .collect();
     // Thicket: only deep in old growth, in small knots.
     let core = far_from(&not(&woods), n, 12);
-    let near_keep = far_from(keep, n, THICKET_KEEP_OFF + 2);
     let mut thicket: Vec<bool> = (0..nn)
         .map(|i| {
             woods[i]
@@ -660,7 +659,7 @@ pub(super) fn dress(
                 && core.v[i] > tiles(6)
                 && field.v[i] < share.v[i] - pct(35)
                 && knots.v[i] > pct(66)
-                && near_keep.v[i] >= tiles(THICKET_KEEP_OFF)
+                && off_keep.v[i] >= tiles(THICKET_KEEP_OFF)
         })
         .collect();
     drop_long_thicket(&mut thicket, n);

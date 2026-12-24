@@ -36,11 +36,14 @@ struct Nature {
 }
 
 impl Nature {
-    fn new(seeds: &mut Seeds) -> Nature {
+    /// `steady` land (a launch map's, whose lie is its character) hardly
+    /// rises or falls from one part to another.
+    fn new(seeds: &mut Seeds, steady: bool) -> Nature {
         let grain = seeds.next() as u16;
         let skew = (seeds.unit() / 4 - ONE / 8) as u16;
         let run = seeds.next() as u16;
         let vale = seeds.unit();
+        let swing = if steady { ONE / 4 } else { ONE };
         Nature {
             ranges: Lie::new(Angle(grain), ONE + mul(ONE * 80 / 100, seeds.unit())),
             hills: Lie::new(
@@ -51,8 +54,8 @@ impl Nature {
             hill_high: ONE * 90 / 100 + mul(ONE * 110 / 100, seeds.unit()),
             run: Lie::new(Angle(run), ONE),
             // Two lands in three lie round a vale, the rest have a spine.
-            vale: mul(vale - ONE / 3, ONE * 27 / 10),
-            fall: mul(ONE * 16 / 10, seeds.unit()),
+            vale: mul(vale - ONE / 3, mul(ONE * 27 / 10, swing)),
+            fall: mul(ONE * 16 / 10, mul(seeds.unit(), swing)),
         }
     }
 }
@@ -95,7 +98,7 @@ pub(super) fn raw_land(n: usize, seeds: &mut Seeds, dials: &Dials, calm: &Grid) 
 fn raw_land_at(n: usize, seeds: &mut Seeds, dials: &Dials, calm: &Grid) -> (Grid, Parts) {
     // Lengths on the map being made, in this grid's tiles.
     let scaled = |t: i32| scaled(n * 2, t) / 2;
-    let nature = Nature::new(seeds);
+    let nature = Nature::new(seeds, dials.steady);
     let broad = warp(
         &fbm(n, seeds.next(), (n as i32) * ONE / 2, 5),
         seeds,

@@ -72,9 +72,8 @@ const AVOID: i32 = 6;
 /// How high (tiles) the clearings are raised on the drainage copy.
 const MOUND: i32 = 10;
 /// Drained tiles of the thinnest river, as a width: a river is
-/// `1.4 + 2 * sqrt(flow / threshold)` tiles wide, at most [`MAX_WIDTH`].
+/// `1.4 + 2 * sqrt(flow / threshold)` tiles wide, at most [`Dials::widest`].
 const MIN_WIDTH: i32 = ONE * 14 / 10;
-const MAX_WIDTH: i32 = 9 * ONE;
 /// Half the least a river is ever wide, so its deep water has no gaps.
 const LEAST_HALF: i32 = ONE * 74 / 100;
 /// A river whose stub joins another before this many tiles is dropped.
@@ -84,6 +83,8 @@ const MIN_RIVER: usize = 36;
 const SHORE: i32 = 3;
 /// A river that comes this near (tiles) the map's edge runs off it.
 const LEAVES: usize = 8;
+/// The points of a course in a reach: it keeps one every two tiles.
+const REACH_POINTS: usize = REACH / 2;
 /// The most loops one river leaves behind as lakes.
 const OXBOWS: usize = 3;
 /// A river at least this wide (fixed-point tiles) may part round an island.
@@ -186,7 +187,7 @@ pub(super) fn water(
 
     let meander = fbm(n, seeds.next(), n as i32 * ONE / 4, 3);
     let mut bodies = Bodies::new();
-    let lines = Rivers {
+    let mut lines = Rivers {
         h,
         filled: &filled.height,
         acc: &acc,
@@ -202,7 +203,6 @@ pub(super) fn water(
         lines: Vec::new(),
     }
     .trace(&mut bodies, seeds);
-    let mut lines = lines;
     let chan = outlines(&lines, n);
     let mut river = vec![false; nn];
     let mut oxbow = vec![false; nn];
@@ -269,7 +269,7 @@ pub(super) fn water(
         mirrored,
     );
     for i in 0..nn {
-        lake[i] |= oxbow[i] && !keep[i];
+        lake[i] |= oxbow[i];
     }
     if mirrored {
         // (Rounding may differ by a hair between the halves.)
@@ -327,7 +327,7 @@ pub(super) fn water(
         river: &river,
         lake: &lake,
         body: &body,
-        bodies: &bodies,
+        level: &level,
         lines: &lines,
         chan: &chan,
         mirrored,
@@ -575,7 +575,7 @@ impl Rivers<'_> {
             // The river it runs into has wandered off the way the drainage
             // took: go on to its nearest point.
             let from = course[m - 1];
-            let (line, k) = join.unwrap_or_else(|| self.nearest_point(from));
+            let (line, k) = *join.get_or_insert_with(|| self.nearest_point(from));
             let to = self.lines[line as usize - 1].pts[k as usize];
             let far = hypot(to.0 - from.x, to.1 - from.y);
             let steps = (far / (2 * ONE)).max(1);
@@ -586,7 +586,6 @@ impl Rivers<'_> {
                     u: from.u,
                 });
             }
-            join = Some((line, k));
         }
         let mouth = join.map(|(line, k)| {
             let l = &self.lines[line as usize - 1];
@@ -599,7 +598,7 @@ impl Rivers<'_> {
             }
         }
         // As wide as its flow.
-        let widest = self.dials.widest.min(MAX_WIDTH * 3 / 2);
+        let widest = self.dials.widest;
         let mut most = 0;
         let width: Vec<i32> = (path.iter())
             .map(|&c| {
@@ -646,6 +645,7 @@ impl Rivers<'_> {
             let flat = smoothstep(ONE * 28 / 10, ONE / 2, over);
             mul(mul(clear, flat), inland)
         };
+        let drained = course.clone();
         course::swing(&mut course, seeds.next(), &room);
         // Some reaches wind far more than others.
         let free = |p: At| {
@@ -658,12 +658,29 @@ impl Rivers<'_> {
                 ONE * 15 / 100 + mul(ONE * 85 / 100, self.meander.v[tile(p.y) * n + tile(p.x)]);
             mul(room, mul(wild, self.dials.bends)).min(ONE)
         };
-        let loops = course::wander(&mut course, course::ROUNDS, &width_at, &free);
-        let far_from_course = |course: &[At], p: At, d: i32| {
-            course.iter().all(|q| {
-                (q.x - p.x).abs() > d || (q.y - p.y).abs() > d || hypot(q.x - p.x, q.y - p.y) > d
+        let mut loops = course::wander(&mut course, course::ROUNDS, &width_at, &free);
+        // On mirrored land its turned copy wanders as it does: where the two
+        // would run into each other it keeps nearer the way it drained, and
+        // at last to it.
+        let far = (n as i32 - 1) * ONE;
+        let meets = |course: &[At]| {
+            course.iter().any(|p| {
+                let twin = At {
+                    x: far - p.x,
+                    y: far - p.y,
+                    ..*p
+                };
+                let c = (((p.y + ONE / 2) >> 16) * n as i32 + ((p.x + ONE / 2) >> 16)) as usize;
+                !twin_way[c] && !clear_of(course, twin, width_at(p.u) + 2 * ONE)
             })
         };
+        if self.mirrored && meets(&course) {
+            course = drained.clone();
+            loops = course::wander(&mut course, course::ROUNDS / 3, &width_at, &free);
+            if meets(&course) {
+                (course, loops) = (drained, Vec::new());
+            }
+        }
         // The water's level down the river: the lowest drained land under
         // and beside the channel, less the channel's depth, never rising
         // downstream and never ending below the river it joins.
@@ -682,8 +699,8 @@ impl Rivers<'_> {
         }
         // Flat reaches, each at the level it falls to by its end.
         let mut body = vec![0u16; lv.len()];
-        for start in (0..lv.len()).step_by(REACH / 2) {
-            let end = (start + REACH / 2).min(lv.len());
+        for start in (0..lv.len()).step_by(REACH_POINTS) {
+            let end = (start + REACH_POINTS).min(lv.len());
             let b = bodies.add(lv[end - 1]);
             for k in start..end {
                 lv[k] = bodies.level(b);
@@ -709,7 +726,7 @@ impl Rivers<'_> {
                 let c = ((p.y >> 16) as usize) * n + (p.x >> 16) as usize;
                 free(*p) > 0
                     && self.h.v[c] < WATER_LINE + 3 * ONE
-                    && far_from_course(&course, *p, w / 2 + ONE * 26 / 10)
+                    && clear_of(&course, *p, w / 2 + ONE * 26 / 10)
             };
             // Its longest piece clear of the river as it now runs.
             let kept = (gone.split(|p| !ok(p))).max_by_key(|piece| piece.len());
@@ -719,12 +736,7 @@ impl Rivers<'_> {
                 left.push((piece.to_vec(), w * 7 / 10));
             }
         }
-        let parts = self.dials.parts;
-        let arms = if parts > 0 {
-            self.arms(&course, &width_at, &free, parts, seeds)
-        } else {
-            Vec::new()
-        };
+        let arms = self.arms(&course, &width_at, &free, seeds);
         let mut added = vec![self.line(&course, &width_at, &lv, &body, false, seeds)];
         for (arm, from, to) in arms {
             // The arm's water is the river's beside it.
@@ -789,7 +801,6 @@ impl Rivers<'_> {
         course: &[At],
         width: &dyn Fn(i32) -> i32,
         free: &dyn Fn(At) -> i32,
-        parts: i32,
         seeds: &mut Seeds,
     ) -> Vec<(Vec<At>, usize, usize)> {
         let mut out = Vec::new();
@@ -804,7 +815,7 @@ impl Rivers<'_> {
             }
             let (a, b) = (course[from], course[to]);
             let w = width(a.u);
-            if w < PARTS || chance > parts {
+            if w < PARTS || chance > self.dials.parts {
                 from += 12;
                 continue;
             }
@@ -836,12 +847,9 @@ impl Rivers<'_> {
                 .collect();
             let apart = w + ONE * 5 / 2;
             let clear = (len > 20 * ONE)
-                && arm[4..arm.len() - 4].iter().all(|&p| {
-                    free(p) > ONE / 5
-                        && course.iter().all(|q| {
-                            (q.x - p.x).abs() > apart || hypot(q.x - p.x, q.y - p.y) > apart
-                        })
-                });
+                && arm[4..arm.len() - 4]
+                    .iter()
+                    .all(|&p| free(p) > ONE / 5 && clear_of(course, p, apart));
             if clear {
                 out.push((arm, from, to));
                 from = to + 16;
@@ -913,6 +921,13 @@ impl Rivers<'_> {
         }
         line
     }
+}
+
+/// Whether every point of `course` is further than `d` from `p`.
+fn clear_of(course: &[At], p: At, d: i32) -> bool {
+    course
+        .iter()
+        .all(|q| (q.x - p.x).abs() > d || (q.y - p.y).abs() > d || hypot(q.x - p.x, q.y - p.y) > d)
 }
 
 /// Iron out the staircase a drop's way takes across filled, flat ground:
@@ -1224,7 +1239,8 @@ struct Carve<'a> {
     river: &'a [bool],
     lake: &'a [bool],
     body: &'a [u16],
-    bodies: &'a Bodies,
+    /// The level of each tile's body.
+    level: &'a [i32],
     lines: &'a [Line],
     chan: &'a [Near],
     mirrored: bool,
@@ -1239,13 +1255,13 @@ impl Carve<'_> {
         let n = h.n;
         let nn = n * n;
         let wet: Vec<bool> = (0..nn).map(|i| self.river[i] || self.lake[i]).collect();
-        let level = self.bodies.per_tile(self.body);
-        let (dist, near) = nearest(&wet, &level, n, 42, WATER_LINE);
+        let level = self.level;
+        let (dist, near) = nearest(&wet, level, n, 42, WATER_LINE);
         // Low water's own valleys reach in among the high water's, and a
         // lower reach's among a higher one's, but neither cuts a bank under
         // the level of any water beside it.
         let high = level.iter().any(|&l| l > WATER_LINE);
-        let guard = high.then(|| highest_near(&wet, &level, n, BANK_GUARD));
+        let guard = high.then(|| highest_near(&wet, level, n, BANK_GUARD));
         let low_dist = high.then(|| {
             let low: Vec<bool> = (0..nn).map(|i| wet[i] && level[i] == WATER_LINE).collect();
             distance(&low, n, 42)
@@ -1255,8 +1271,7 @@ impl Carve<'_> {
         let shores = softened(self.lake, n);
         // How far a dry tile's middle is from the water's own outline.
         let out = |i: usize| {
-            let lake = (ONE / 2 - shores[i]) * 5 / 2;
-            let shore = if shores[i] > 0 { lake.max(0) } else { i32::MAX };
+            let shore = ((ONE / 2 - shores[i]) * 5 / 2).max(0);
             let line = self.chan[i].out.max(0);
             let close = shore.min(line);
             if dist.v[i] < 2 * ONE && close < ONE {
@@ -1279,7 +1294,9 @@ impl Carve<'_> {
             alike(f.map(|v| 8 * ONE + mul(34 * ONE, v)))
         };
         let lie = alike(fbm(n, seeds.next(), 13 * ONE, 3));
-        for i in 0..nn {
+        // (Mirrored land's second half is copied from the first below.)
+        let own = if self.mirrored { nn.div_ceil(2) } else { nn };
+        for i in 0..own {
             if self.keep[i] {
                 continue;
             }

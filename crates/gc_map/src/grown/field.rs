@@ -440,11 +440,9 @@ pub(crate) fn value_noise(seed: u32, x: i64, y: i64) -> i32 {
     ((top * one + (bottom - top) * v) / (one * one)) as i32
 }
 
-/// Fractal noise: `octaves` layers of [`value_noise`], the first with
-/// swells `cell` tiles across (fixed point), each finer layer half the
-/// size and half as strong (`gain` 0.5), stopping below 1.5 tiles. Raw,
-/// about 0.2 to 0.8; [`fbm`] stretches it.
-pub(crate) fn fbm_raw(n: usize, seed: u32, cell: i32, octaves: usize) -> Grid {
+/// The layers of fractal noise, each a lattice's seed and its cell (as
+/// [`fbm_raw`] has them), and what their weights sum to.
+fn layers(seed: u32, cell: i32, octaves: usize) -> (Vec<(u32, i64)>, i64) {
     let mut layers = Vec::new();
     let mut c = i64::from(cell.max(ONE));
     for k in 0..octaves {
@@ -461,6 +459,15 @@ pub(crate) fn fbm_raw(n: usize, seed: u32, cell: i32, octaves: usize) -> Grid {
         .map(|k| 1i64 << (16 - k))
         .sum::<i64>()
         .max(1);
+    (layers, norm)
+}
+
+/// Fractal noise: `octaves` layers of [`value_noise`], the first with
+/// swells `cell` tiles across (fixed point), each finer layer half the
+/// size and half as strong (`gain` 0.5), stopping below 1.5 tiles. Raw,
+/// about 0.2 to 0.8; [`fbm`] stretches it.
+pub(crate) fn fbm_raw(n: usize, seed: u32, cell: i32, octaves: usize) -> Grid {
+    let (layers, norm) = layers(seed, cell, octaves);
     let mut sum = vec![0i64; n * n];
     for (k, &(s, c)) in layers.iter().enumerate() {
         // Each layer is moved by its own offset so the lattices don't line up.
@@ -547,25 +554,34 @@ impl Lie {
 /// [`fbm`] lying along `lie`.
 pub(crate) fn fbm_laid(n: usize, seed: u32, cell: i32, octaves: usize, lie: &Lie) -> Grid {
     let one = i64::from(ONE);
-    Grid::from_fn(n, |x, y| {
+    let (layers, norm) = layers(seed, cell, octaves);
+    let at = |x: usize, y: usize| {
         let (u, v) = lie.along(x as i64 * one, y as i64 * one);
         let (u, v) = (u * one / lie.long, v * lie.long / one);
-        let mut c = i64::from(cell.max(ONE));
-        let (mut sum, mut norm) = (0i64, 0i64);
-        for k in 0..octaves as u32 {
-            if c < one * 3 / 2 {
-                break;
-            }
-            let s = seed.wrapping_add(0x9e37_79b9_u32.wrapping_mul(k + 1));
+        let mut sum = 0i64;
+        for (k, &(s, c)) in layers.iter().enumerate() {
             let off = i64::from(s & 0xffff) * 37;
             let v = value_noise(s, u * one / c + off, v * one / c + off / 3);
             sum += i64::from(v) << (16 - k);
-            norm += 1 << (16 - k);
-            c /= 2;
         }
-        (sum / norm.max(1)) as i32
-    })
-    .stretch(5, 995)
+        (sum / norm) as i32
+    };
+    // Bands of rows side by side: each tile's noise depends only on where it
+    // is, so it is the same however many threads there are.
+    let mut v = vec![0; n * n];
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let rows = n.div_ceil(threads.clamp(1, 16)).max(1);
+    std::thread::scope(|scope| {
+        for (k, band) in v.chunks_mut(rows * n).enumerate() {
+            let at = &at;
+            scope.spawn(move || {
+                for (i, v) in band.iter_mut().enumerate() {
+                    *v = at(i % n, k * rows + i / n);
+                }
+            });
+        }
+    });
+    Grid { n, v }.stretch(5, 995)
 }
 
 /// `field` bent by noise: each tile reads the field up to `strength` tiles

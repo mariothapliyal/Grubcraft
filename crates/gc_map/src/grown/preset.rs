@@ -142,7 +142,8 @@ impl Preset {
 /// half stays the north's turned copy): a flat floor, a rim a smooth rise
 /// away, and a slope outside the rim down to the land. No ring in nature is
 /// a circle: the whole of it is bent by noise, a tile and its turned copy
-/// opposite ways.
+/// opposite ways. Only its four corners stay true, where the Shrines stand
+/// on the crest ([`rim_shrines`]).
 fn bowl(h: &mut Grid, seed: u32) -> Vec<bool> {
     let n = h.n;
     let rim = i64::from(rim_radius(n));
@@ -156,19 +157,24 @@ fn bowl(h: &mut Grid, seed: u32) -> Vec<bool> {
         for x in 0..n {
             let i = y * n + x;
             // Half tiles from the middle of the map (n - 1) / 2.
-            let bend = |k: usize| mul(far, bent[k].v[i] - bent[k].v[n * n - 1 - i]);
             let from = |t: usize| (2 * t as i32 - (n as i32 - 1)) * (ONE / 2);
-            let (dx, dy) = (from(x) + bend(0), from(y) + bend(1));
+            let (dx, dy) = (from(x), from(y));
+            // |sin 2a| is 2|xy| / r^2: 0 on the axes, 1 at the corners.
+            let sin2 = |dx: i32, dy: i32| {
+                let r = i64::from(hypot(dx, dy));
+                let r2 = ((r * r) >> 16).max(1);
+                (2 * i64::from(dx.abs()) * i64::from(dy.abs()) / r2) as i32
+            };
+            let loose = mul(far, smoothstep(ONE, ONE * 55 / 100, sin2(dx, dy).min(ONE)));
+            let bend = |k: usize| mul(loose, bent[k].v[i] - bent[k].v[n * n - 1 - i]);
+            let (dx, dy) = (dx + bend(0), dy + bend(1));
             let r = i64::from(hypot(dx, dy));
             if r >= outer * i64::from(ONE) {
                 continue;
             }
             // How high the rim stands here: its full height away from the
-            // four gaps (on the axes), the floor's in them. |sin 2a| is
-            // 2|xy| / r^2.
-            let r2 = ((r * r) >> 16).max(1);
-            let sin2 = (2 * i64::from(dx.abs()) * i64::from(dy.abs()) / r2) as i32;
-            let up = smoothstep(ONE * 5 / 100, ONE * 45 / 100, sin2.clamp(0, ONE));
+            // four gaps (on the axes), the floor's in them.
+            let up = smoothstep(ONE * 5 / 100, ONE * 45 / 100, sin2(dx, dy).min(ONE));
             let crest = FLOOR + GAP + mul(RISE, up);
             let h0 = WATER_LINE;
             let ri = r as i32;

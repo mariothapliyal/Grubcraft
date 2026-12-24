@@ -259,8 +259,8 @@ The renderer's river texture is now the water's height over the map's line on ev
 
 1. **The drainage** still says which way the water goes, so rivers run downhill, join and reach the edge or a lake.
 2. **Swing.** The course is swung off that line by broad and small noise (26 and 11 tiles), a little at a time, going round what it may not cross.
-3. **Wander.** Then the bends grow for 120 rounds. A bank is eaten as fast as the bend there, and the bends just above it, are tight (Howard and Knutson's model). So bends grow, lean down the valley and double back. A loop that closes on itself is cut off, and a long one stays as a crescent lake.
-4. **Room.** The land says how freely each point may move: far on a flat plain, hardly at all in a gorge, never into a start's clearing, and less and less near the map's edge. A river that comes within 8 tiles of the edge runs off the map there and doesn't follow the edge.
+3. **Wander.** Then the bends grow for 120 rounds. A bank is eaten as fast as the bend there, and the bends just above it, are tight (Howard and Knutson's model). So bends grow, lean down the valley and double back. A loop that closes on itself is cut off, and on low ground a long one can stay as a crescent lake (three a river at most).
+4. **Room.** The land says how freely each point may move: far on a flat plain, hardly at all in a gorge, never into a start's clearing, not across its own turned copy on mirrored land, and less and less near the map's edge. A river that comes within 8 tiles of the edge runs off the map there and doesn't follow the edge.
 5. **Forks.** A wide river on flat land parts round islands and comes together again.
 6. **Width** follows the water that has gathered by that point and varies along the way, so a brook at the source is a broad river at the mouth.
 
@@ -270,11 +270,11 @@ The ground rises from the water at a rate that changes along the shore: a long l
 
 ### The lie of the land (`Nature` in `grown/shape.rs`)
 
-Each seed draws a character for its map before any land is grown: which way the ranges run and how stretched they are, how wide and high the hills are, whether the land lies round a great vale or has a spine of high ground across it, and how far it falls from one side to the other. The dials of Plains, Mixed and Wild are then moved a good way by the seed (`Dials::varied`: mountains, crest height, sharp or soft benches, how many rivers, how large the lakes, how much forest, how much the rivers bend and part). A launch map made from a preset keeps its own dials; only its rivers differ. Woods thin out toward their edges and toward the starts, and no longer follow a river as a band of even width.
+Each seed draws a character for its map before any land is grown: which way the ranges run and how stretched they are, how wide and high the hills are, whether the land lies round a great vale or has a spine of high ground across it, and how far it falls from one side to the other. The dials of Plains, Mixed and Wild are then moved a good way by the seed (`Dials::varied`: mountains, crest height, sharp or soft benches, how many rivers, how large the lakes, how much forest, how much the rivers bend and part). A launch map made from a preset keeps its own dials and a steadier lie: its rivers differ, and its hills a little. Hollow Lung's bowl is bent out of round, but for its four corners, where the Shrines stand on the rim. Woods thin out toward their edges and toward the starts, and no longer follow a river as a band of even width.
 
 ### What keeps it playable
 
-- **Fords** come about every 80 tiles on every river of 28 tiles or more, since a winding river is longer and closes off more ground.
+- **Fords** come about every 80 tiles on rivers of 28 tiles or more (about every 53 on wide ones; none where the water falls), since a winding river is longer and closes off more ground.
 - **Ways through** run up to eight rounds, and the start walks settle together with them, up to three times. Whatever a loop of river cuts off gets a ford or a ramp, or grows over with thicket if it is tiny.
 - **Dry bars in a river** (left between two reaches of one water) are drowned, so they never read as a crossing.
 - **Measured** land whose walks come out more than 10% apart is grown again from another seed, twice at most.

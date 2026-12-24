@@ -36,23 +36,20 @@ const FORD: i32 = ONE / 5;
 const DEEP: i32 = ONE * 35 / 100;
 /// Rounds of ramps and passes before what is still cut off is broken.
 const ROUNDS: usize = 8;
-/// Under measured fairness the walks are what keeps the starts equal, so
-/// passes are cut sooner and for longer.
-const MEASURED_ROUNDS: usize = 8;
 /// The longest the walk between two starts may be, in tenths of the
 /// straight line between them, before a pass is cut.
 const MAX_STRETCH: i64 = 17;
+/// Under measured fairness the walks are what keeps the starts equal, so
+/// passes are cut sooner.
 const MEASURED_STRETCH: i64 = 13;
 
 /// Give every cut-off piece of standable ground a way in (or break it),
 /// and cut a pass wherever two starts' way round is much longer than the
-/// straight line.
-pub(super) fn open_ways(r: &mut Raster, seeds: &mut Seeds) {
+/// straight line. `standable` is the ground as it stands.
+pub(super) fn open_ways(r: &mut Raster, mut standable: Vec<u8>, seeds: &mut Seeds) {
     let n = r.height.n;
     let rough = fbm(n, seeds.next(), ONE * 5 / 2, 2);
-    let mut standable = super::standable(r);
-    let rounds = if r.mirrored { ROUNDS } else { MEASURED_ROUNDS };
-    for _ in 0..rounds {
+    for _ in 0..ROUNDS {
         let opened = open_pockets(r, &standable, &rough, false);
         if opened {
             standable = super::standable(r);
@@ -77,9 +74,8 @@ pub(super) fn open_ways(r: &mut Raster, seeds: &mut Seeds) {
 
 /// Whether every piece of standable ground can be reached from the first
 /// start.
-pub(super) fn all_joined(r: &Raster) -> bool {
-    let standable = super::standable(r);
-    pieces(&standable, r.height.n, start_tiles(r)[0])
+pub(super) fn all_joined(r: &Raster, standable: &[u8]) -> bool {
+    pieces(standable, r.height.n, start_tiles(r)[0])
         .1
         .is_empty()
 }

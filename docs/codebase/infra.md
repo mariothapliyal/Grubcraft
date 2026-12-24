@@ -148,7 +148,7 @@ three sets by `Wildness`, two more by `Preset` (Hollow Lung, Marrowfen), each mo
 - The same choice, size and seed must make the same land on every machine. Fingerprints are pinned in the tests of
   `gc_map/src/lib.rs`. A change that alters land bumps `MAP_MAKER` (2 now) and `PROTOCOL`, never `SIM_VERSION`.
 - Replays store the map itself, so goldens survive any change here.
-- `stamp.rs::roll` is the only threaded step. Threads are safe where each row or start is worked out alone.
+- `stamp.rs::roll` and `field.rs::fbm_laid` are the only threaded steps. Threads are safe where each row or start is worked out alone.
 - `tools/gc_mapcheck` is the judge of a good map: joined starts, equal walks, counter-routes, room to build, formation width.
 
 ### Where the game makes a map
