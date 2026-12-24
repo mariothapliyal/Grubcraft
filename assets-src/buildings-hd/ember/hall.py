@@ -671,7 +671,7 @@ class Hall:
                 if s.hurt and s.FISH_LOST == sx:
                     continue
                 s.node('fish_l' if sx < 0 else 'fish_r')
-                s.skin(False); shachi(B, f'fish/{sx}', (sx * (r.rx + .03), r.oy, z + .20), sx, r.fish); s.skin(h)
+                s.skin(False); shachi(B, f"fish/{sx}", (sx * (r.rx + .02), r.oy, z + .165), sx, r.fish); s.skin(h)
         elif r.top == 'finial':
             s.node('finial')
             B.lathe(f'{r.key}/finial', [(.17, -.06), (.17, .06), (.09, .10), (.06, .16), (.11, .22), (.115, .28), (.07, .36), (.012, .46)], (0, r.oy, z), 'bronze', (12, 7, 4, 3), keep=(0, 2, 5, 7))

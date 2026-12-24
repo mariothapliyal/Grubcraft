@@ -14,7 +14,7 @@ for j in jobs:
     v, st, lod = j.split(':')
     if st in ('stage1', 'stage2') and st not in f['triangles']:
         continue
-    sc = R.scene(w, h, 14)
+    sc = R.scene(w, h, int(os.environ.get("SPP", 14)))
     R.load(d, f'{tag}{"" if st == "final" else "_" + st}_lod{lod}')
     e, t, lens = R.VIEWS[v]
     zc = H * .40
