@@ -1567,6 +1567,10 @@ impl Running {
         }
         let over_field = hud.draw.quads.len();
         // The regiment the mouse rests on: its card, after the delay.
+        let hover_studied = (hover.and_then(|(h, _)| self.world.regiments.get(h)))
+            .and_then(|r| Some(self.world.research()?.lore(r.owner)))
+            .map(crate::research_words::lore_line)
+            .unwrap_or_default();
         let hover_card = hover.and_then(|(h, enemy)| {
             let r = self.world.regiments.get(h)?;
             let f = self.world.regiments.feedback(h)?;
@@ -1584,6 +1588,7 @@ impl Running {
                 queued: r.queued,
                 state: card_state(r.morale),
                 why: f.why,
+                studied: &hover_studied,
             })
         });
         // A hamlet's parley buttons go over the grid's first row.

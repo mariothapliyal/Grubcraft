@@ -1019,6 +1019,11 @@ fn record_golden_replays() {
         let replay = crate::restage_golden::record();
         write(crate::restage_golden::NAME, replay);
     }
+    if wanted(crate::research_golden::NAME) {
+        let replay = crate::research_golden::record();
+        println!("{}", replay.note);
+        write(crate::research_golden::NAME, replay);
+    }
     if wanted(crate::prisoners_golden::NAME) {
         let replay = crate::prisoners_golden::record();
         println!("{}", replay.note);

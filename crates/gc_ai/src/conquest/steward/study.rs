@@ -178,7 +178,9 @@ impl Steward {
             || bank.marrow < u32::from(cost.1) + kept.1.max(tier)
             || s.world.can_research(s.party, structure, item).is_err()
         {
-            if saving == (0, 0) && !self.arming && bank.marrow >= cost.1.into() {
+            // Only what Grub alone is short for is saved for: with the
+            // Marrow missing, the Grub would lie idle.
+            if saving == (0, 0) && !self.arming && bank.marrow >= u32::from(cost.1).max(tier) {
                 self.ledger.saving = (r.cost_grub.into(), r.cost_marrow.into());
             }
             return;

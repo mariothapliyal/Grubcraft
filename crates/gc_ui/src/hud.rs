@@ -828,6 +828,8 @@ pub struct HoverCard<'a> {
     pub state: CardState,
     /// Why it wavers, as `orders::why` bits.
     pub why: u16,
+    /// What its side has studied ("Studied: weapons 2"), or nothing.
+    pub studied: &'a str,
 }
 
 /// A thing in the world under the mouse that is not a regiment (a creep
@@ -1550,11 +1552,12 @@ impl Hud {
             text_width(&doing, 1) + 18,
             text_width(&morale, 1),
             why.as_ref().map_or(0, |w| text_width(w, 1)),
+            text_width(c.studied, 1),
         ]
         .into_iter()
         .max()
         .unwrap_or(1);
-        let lines = 4 + i32::from(why.is_some());
+        let lines = 4 + i32::from(why.is_some()) + i32::from(!c.studied.is_empty());
         let (w, h) = tip_size(widest, lines as usize);
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
@@ -1575,6 +1578,10 @@ impl Hud {
         if let Some(why) = why {
             ty += ROW;
             draw.text(tx, ty, 1, muted_ink(), &why);
+        }
+        if !c.studied.is_empty() {
+            ty += ROW;
+            draw.text(tx, ty, 1, theme::WOAD, c.studied);
         }
         Some(r)
     }
@@ -5594,6 +5601,7 @@ mod tests {
             queued: 0,
             state: CardState::Wavering,
             why: orders::why::REAR | orders::why::FLANK | orders::why::FIRE,
+            studied: "",
         }
     }
 
@@ -5655,6 +5663,7 @@ mod tests {
         let foe = HoverCard {
             enemy: true,
             state: CardState::Steady,
+            studied: "Studied: armour 1",
             ..other
         };
         let t = later + 20;
@@ -5662,6 +5671,7 @@ mod tests {
         let mut draw = DrawList::default();
         hud.hover_card(&mut draw, SCREEN, (300, 300), t + 400, Some(&foe));
         assert!(drew(&draw, "(enemy)") && drew(&draw, "Morale:steady"));
+        assert!(drew(&draw, "Studied:armour1"));
         assert!(
             !drew(&draw, "Why:"),
             "a steady regiment has nothing to explain"

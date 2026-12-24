@@ -62,6 +62,7 @@ mod possessed;
 mod prisoners;
 mod rally;
 mod reinforce;
+mod research;
 mod river_match;
 mod river_raid;
 mod siege_beats;
@@ -144,6 +145,7 @@ const SCENARIOS: &[Scenario] = &[
     possessed::SCENARIO,
     abilities::SCENARIO,
     signatures::SCENARIO,
+    research::SCENARIO,
     dropped::SCENARIO,
     high_water::SCENARIO,
     prisoners::SCENARIO,

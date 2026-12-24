@@ -86,7 +86,7 @@ fn heart_words(mine: bool, ally: bool, holder: &str, pace: HeartPace) -> String 
     let going = match pace {
         HeartPace::Counting => "",
         HeartPace::Contested => ": contested, the count waits",
-        HeartPace::Slipping => ": nobody is on it, the count runs back",
+        HeartPace::Slipping => ": the holder has left, the count runs back",
     };
     format!("{who} the Titan's Heart{going}")
 }

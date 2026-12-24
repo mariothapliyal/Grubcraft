@@ -308,6 +308,8 @@ mod prisoners_golden;
 mod profile;
 mod puppets;
 mod replays;
+#[cfg(test)]
+mod research_golden;
 mod research_words;
 mod resolution;
 #[cfg(test)]

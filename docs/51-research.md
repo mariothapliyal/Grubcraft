@@ -16,7 +16,7 @@ All of it is **first-pass numbers for Mario to look at**. No existing price or s
 | Ember Clans | Forge | Folded Steel | Lacquered Plate | Way of the Vigil | Thunder of Hooves (charge) or Endless Quivers (volleys) |
 | Brood | Chrysalis Chamber | Barbed Limbs | Thickened Chitin | One Mind | Quickened Blood (pace) or Knitting Flesh (mending) |
 | Shard Choir | Harmonics Lab | Keener Edges | Tempered Lattice | Steady Pitch | Split Harmonics (volleys) or Living Lattice (mending) |
-| Carrion Concord | Guildhall | Sharpened Terms | Bone Indemnity | Binding Clauses | Hostile Takeover (walls) or Limited Liability (flanks) |
+| Carrion Concord | Guildhall | Sharpened Terms | Bone Indemnity | Binding Clauses | Right of Entry (walls) or Limited Liability (flanks) |
 
 ## What each does
 
@@ -57,11 +57,11 @@ All three weapon levels are worth about a quarter more damage, a little less tha
 - **A line battle** (six to twenty regiments): both lines hold longer or shorter by the difference in levels. Two equal sides with equal levels fight as before, about as long: +8% damage against 6% less taken.
 - **Column, wedge, brace, gates and bridges:** nothing about a regiment's size, place or pace changes except for Quickened Blood. A brigade marches at its slowest member's pace, and the whole side has it, so no formation comes apart.
 - **On walls and in woods:** levels multiply what is there. Loopholes and Endless Quivers add up to 38% sooner.
-- **Sieges:** a tier 1 Forge or Lab in a fortress plan works for the defender from the first minute. Hostile Takeover helps a side without engines against gates, and engines a little.
+- **Sieges:** a tier 1 Forge or Lab in a fortress plan works for the defender from the first minute. Right of Entry helps a side without engines against gates, and engines a little.
 - **Power:** the Harmonics Lab stops its study while its power is cut, as its Assembly does. The study goes on when power returns.
 - **Haste:** Overclock on a Lab speeds its study.
 - **Heroes and creeps:** a hero's blows gain from Weapons and Armour; creeps have no research.
-- **Seeing it:** a selected enemy regiment shows its levels, as it shows its rank.
+- **Seeing it:** a regiment of yours shows its side's levels on its card; an enemy's or an ally's shows them when the mouse rests on it.
 
 ## How it is built
 

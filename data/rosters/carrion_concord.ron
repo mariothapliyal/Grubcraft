@@ -1200,7 +1200,7 @@
             ],
         ),
         (
-            name: "Hostile Takeover",
+            name: "Right of Entry",
             at: "Guildhall",
             effect: Walls,
             levels: [
