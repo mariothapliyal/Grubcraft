@@ -578,7 +578,13 @@ fn rim(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let edge = 1.0 - max(dot(n, v), 0.0);
     let f = edge * edge * edge;
     let back = 0.35 + 0.65 * max(dot(-v, g.sun_dir.xyz), 0.0);
-    return (g.sun_color.rgb * back * 0.6 + g.sky_ambient.rgb) * f * g.sky_ambient.a;
+    let edged = (g.sun_color.rgb * back * 0.6 + g.sky_ambient.rgb) * f * g.sky_ambient.a;
+    if REAL {
+        // Light thrown back by the bright ground, on the sides that hard sun
+        // leaves dark: a commander must read them against the grass.
+        return edged + ambient_light(n) * 0.35 + g.sun_color.rgb * (0.03 * (1.0 - 0.6 * n.y));
+    }
+    return edged;
 }
 
 // How much sunlight reaches a surface: 0 in shadow, 1 in full sun. Eight
@@ -3077,14 +3083,16 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 let to_eye = normalize(g.camera_pos.xyz - world);
                 let r = reflect(-to_eye, n);
                 let sky_share = select(1.0, 0.5, g.quality.y > 0.5);
-                let mirror = (0.05 + 0.7 * pow(1.0 - max(dot(to_eye, n), 0.0), 3.0)) * wetness * wetness * sky_share;
+                let graze = pow(1.0 - max(dot(to_eye, n), 0.0), 3.0);
+                let mirror = select(0.05 + 0.7 * graze, 0.03 + 0.25 * graze, REAL) * wetness * wetness * sky_share;
                 albedo = albedo * (1.0 - mirror);
                 var mirrored = sky_color(vec3<f32>(r.x, abs(r.y), r.z), false);
                 if REAL {
                     mirrored = dulled(mirrored);
                 }
                 emit = emit + mirrored * mirror;
-                rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
+                // (A low storm sun in a smoother pool than this is a white sheet.)
+                rough = min(rough, mix(PLAIN_GROUND, select(0.25, 0.5, REAL), wetness));
             }
 //#if high
             if tier > 1.5 && g.fx.x < 7.5 {
@@ -3389,7 +3397,7 @@ fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3
     let l = luma(albedo);
     let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
     let lean = (1.0 - metal) * (1.0 - team) * (1.0 - smoothstep(0.10, 0.40, l));
-    return mix(albedo, hue * (l * 1.2 + 0.012), 0.30 * lean) + 0.006 * lean;
+    return mix(albedo, hue * (l * 1.4 + 0.022), 0.34 * lean) + 0.008 * lean;
 }
 
 // Old timber and pitch in a building's shade would be holes in the picture:
