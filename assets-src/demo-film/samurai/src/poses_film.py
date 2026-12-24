@@ -47,7 +47,9 @@ FILM = {
                feet=dict(L=(0.16, 0.38, 6, 0, 0.12), R=(-0.10, 0.50, -20, 0, 0.30)),
                head=(0, 10), left=('swing', 0.30, 0.30, 0.20), right=('swing', 0.40, 0.25, 0.20), sword='sheath'),
 }
-FILM['hero_cut'] = dict(FILM['cut'], pelvis=(0.0, 0.76, 0.12), lean=22, twist=10, head=(-4, 8),
-                        sO=(-0.15, 0.78, 0.20), sD=(-0.35, 0.55, -0.75), sE=(-0.42, 0.21, 0.35), epole=(1.0, -0.2, -0.2))
+import os
+HY = float(os.environ.get('HY', '-19'))
+FILM['hero_cut'] = dict(FILM['cut'], pelvis=(0.0, 0.76, 0.12), lean=22, twist=10, head=(HY, 8),
+                        sO=(-0.28, 1.04, 0.14), sD=(0.45, 0.60, -0.65), sE=(-0.42, 0.21, 0.35), epole=(1.0, 0.8, -0.1))
 FILM['hero_parry'] = dict(FILM['parry'])
 samurai.POSES.update(FILM)

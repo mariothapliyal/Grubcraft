@@ -123,13 +123,13 @@ def blade(D):
     sori = 0.026 if hero else 0.012
     for t in ts:
         w = 1.0 - 0.28 * t
-        cy = sori * 4 * t * (1 - t) * (1 + 0.5 * (1 - t) * (t < 0.5)) + 0.0   # edge-side bulge (sori), deeper near the habaki
+        cy = sori * 4 * t * (1 - t) * ((1 + 0.5 * (1 - t) ** 2) if hero else (1 + 0.5 * (1 - t) * (t < 0.5))) + 0.0   # edge-side bulge (sori), deeper near the habaki
         if hero:
             # kissaki: yokote line, edge swings over to the spine over the last 5%, thickness stays so the point is angled and blunt-free
             fr = 1.0 if t < 0.95 else max(0.0, 1 - ((t - 0.95) / 0.05) ** 1.4)
             spine_y = -0.0150 * w
-            ysec = spine_y + (sec[:, 1] * w - spine_y) * (0.25 + 0.75 * fr)
-            xs = sec[:, 0] * (1.0 if t < 0.985 else max(0.25, (1.0 - t) / 0.015))
+            ysec = spine_y + (sec[:, 1] * w - spine_y) * (0.1 + 0.9 * fr)
+            xs = sec[:, 0] * (1.0 if t < 0.985 else max(0.05, (1.0 - t) / 0.015))
             pts = np.stack([xs, ysec + cy, np.full(len(sec), z0 + L * t)], 1)
         else:
             tip = 1.0
