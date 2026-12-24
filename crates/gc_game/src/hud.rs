@@ -32,6 +32,7 @@ use crate::ledger::Ledger;
 use crate::objectives::ThroneSeen;
 use crate::past::Winding;
 use crate::selection;
+use crate::tracks::Eyes;
 use crate::{Running, from_fx_vec, fx_vec, sounds};
 use gc_match::battle::party_name;
 
@@ -790,19 +791,17 @@ impl Running {
     /// last thing asked, after regiments, buildings and everything else.
     fn tracks_under_cursor(&self) -> Option<(u64, String, Vec<String>)> {
         const TRACKS: u64 = 1 << 58;
-        if !self.can_hover_world() {
+        if !self.can_hover_world()
+            || self.hud.armed.is_some()
+            || self.pick_building(|_| true).is_some()
+        {
             return None;
         }
         let p = self.ground_under_cursor()?;
         let tile = (p.x.floor() as i32, p.y.floor() as i32);
-        let side = self.sandbox.side;
-        let (title, lines) = self.tracks.tip(
-            tile,
-            self.world.tick_count(),
-            |t| self.reveal_all || self.fog.sees_tile(t),
-            // A replay reads everyone's; a match, only other sides'.
-            |p| self.watching.is_some() || !self.world.stances().allied(side, p),
-        )?;
+        let eyes = Eyes::new(&self.world, &self.fog, self.sandbox.side, self.reveal_all);
+        let (title, lines) =
+            (self.tracks).tip(tile, self.world.tick_count(), |tile| eyes.see(tile))?;
         let id = TRACKS | (tile.1 as u64) << 16 | tile.0 as u64;
         Some((id, title, lines))
     }

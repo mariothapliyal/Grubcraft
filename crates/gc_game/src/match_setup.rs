@@ -544,6 +544,7 @@ impl Running {
             show_blocked,
             fog,
             camp_memory,
+            settled_sites,
             river_watch,
             river_picture,
             land,
@@ -733,6 +734,7 @@ impl Running {
         *show_blocked = false;
         fog.reset();
         camp_memory.reset();
+        settled_sites.clear();
         river_watch.reset();
         river_picture.reset();
         land.reset();

@@ -1134,6 +1134,8 @@ struct Running {
     /// The creep camps as the viewer last saw them (never the live state
     /// under fog).
     camp_memory: camp_marks::CampMemory,
+    /// Which frontier sites the viewer last saw settled, by site number.
+    settled_sites: Vec<bool>,
     /// The rivers' names, and what the viewer has been told of them.
     river_watch: river_watch::RiverWatch,
     /// The rivers' water drawn as high as it stands.
@@ -2593,6 +2595,7 @@ impl Running {
         );
         self.refresh_camp_memory();
         self.refresh_hamlet_memory();
+        self.refresh_settled_sites();
         self.river_picture.update(
             self.last_frame,
             &mut self.renderer,
@@ -2615,14 +2618,15 @@ impl Running {
         } else {
             0.0
         };
-        let (fog, reveal) = (&self.fog, self.reveal_all);
+        let (side, reveal) = (self.sandbox.side, self.reveal_all);
+        let eyes = tracks::Eyes::new(&self.world, &self.fog, side, reveal);
         self.scars.update(
             self.last_frame,
             &mut self.renderer,
             &self.world,
-            (self.sandbox.side, self.reveal_all),
+            (side, reveal),
             (self.heightmap.tiles, pace),
-            (&self.tracks, &|tile| reveal || fog.sees_tile(tile)),
+            (&self.tracks, &eyes),
         );
         let fx_speed = pace * self.effects.time_scale();
         self.renderer.set_effects_speed(fx_speed);

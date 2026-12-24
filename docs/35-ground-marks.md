@@ -57,30 +57,35 @@ shows all), so tracks do not reveal an enemy march. Healing runs on wall-clock t
 A scout can read where an army went (DESIGN-14). `gc_game::tracks` keeps a
 record a tile: the way they went (8 ways), how many passed (weighted men),
 whether riders, great beasts or wheels (engines) were among them, whether
-they went more than one way, the sides, and when. Every regiment of every
-side that moves is stamped four times a second of game time, seen or not, on
-the tiles its width passes over. Fliers and men on a wall leave none. Each
-regiment counts once a pass, so a column adds up and regiments side by side
-make a wider track, not a deeper one.
+they went more than one way, and when. Every regiment of another side that
+moves is stamped four times a second of game time, seen or not, on the tiles
+its width passes over. Your own side's and your allies' marches leave no
+record (they wear the ground as above), so they never blur a stranger's. In
+a replay every side's do. Workers, Caravans, fliers and men on a wall leave
+none. Each regiment counts once a pass, so a column adds up and regiments
+side by side make a wider track, not a deeper one. Passes add up over two
+minutes; what went before counts half, so a patrol's path does not grow into
+an army.
 
-- **No track:** water, fords, ice, bridges, and slopes steep enough to be
-  drawn as stone. Maps have no road surface, so there is no rule for roads.
+- **No track:** water, fords, ice, bridges, slopes steep enough to be drawn
+  as stone, and tall grass and woods: a trail ends at the tree line, or its
+  end would point at men lying in wait. Maps have no road surface, so there is
+  no rule for roads.
 - **Life on dry grass:** 45 s for a small band (under 15), 60 s for a
   regiment or two, 150 s for a large force (100), 240 s for many (400).
   Riders weigh 2 a man, engines 6, great beasts 8. On mud (soft footing) and
   in snow or winter a track lasts four times as long (16 minutes at most);
   rain washes other ground twice as fast.
-- **Fog:** the wear and the words are given only for a tile the viewing side
+- **Sight:** the wear and the words are given only for a tile the viewing side
   sees now. A hidden march shows nothing until the ground comes into sight,
-  and the wear goes again when it leaves. A replay with everything revealed
-  shows all.
+  and the wear goes again when it leaves. In a match without fog the same
+  sight circles count, though the whole field is drawn. A replay with
+  everything revealed shows all.
 - **Held back 15 s:** a step shows only 15 seconds after it was taken, so the
-  ground never points out men who hide in woods or in the dark as they walk.
+  ground does not point out men walking unseen in the dark.
 - **Words:** resting the mouse on a track gives, for example, "A large force,
   riders among them" and "Heading north, about two minutes ago". Regiments,
-  sites and camps win the mouse. Tracks only your side and your allies made
-  show wear but say nothing (in a replay every track speaks). No names,
-  colours or numbers.
+  buildings, sites and camps win the mouse. No names, colours or numbers.
 - **Clock and saves:** the world's tick, so pausing and speed behave. Tracks
   are not stored: a loaded or wound-on match starts with clean ground.
 - **Computer players** do not read tracks.

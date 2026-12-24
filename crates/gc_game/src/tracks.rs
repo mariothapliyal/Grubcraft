@@ -1,7 +1,9 @@
 //! The tracks armies leave, which a scout can read (docs/35-ground-marks.md,
-//! "Tracks"). Every regiment that moves, on every side and seen or not,
+//! "Tracks"). Every regiment that moves on another side, seen or not,
 //! leaves a record on the tiles it passes over: the way it went, how many
-//! passed, what was among them and when. A record is only ever shown, as
+//! passed, what was among them and when. Your own side's marches only wear
+//! the ground ([`crate::scars`]), so they never blur what a stranger left. A
+//! record is only ever shown, as
 //! wear on the ground or as words, for a tile the viewer sees now, and only
 //! some seconds after the step ([`HELD_BACK`]).
 //!
@@ -9,15 +11,17 @@
 //! Presentation only: it reads the world and writes nothing to it, and it is
 //! not kept in saved games or replays.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 use gc_sim::arrange::Role;
 use gc_sim::sky::{Season, WeatherKind};
 use gc_sim::structures::Breaker;
-use gc_sim::terrain::{Footing, HEIGHT_UNITS};
+use gc_sim::terrain::{Cover, Footing, HEIGHT_UNITS};
 use gc_sim::{PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitStats, World, tricks};
 use glam::Vec2;
 
+use crate::conquest::tile_centre;
+use crate::fog::FogView;
 use crate::from_fx_vec;
 
 /// Ticks between stamp rounds: four a second of game time.
@@ -25,14 +29,17 @@ const ROUND: u32 = TICKS_PER_SECOND / 4;
 /// A side of a chunk, in tiles. Only trodden chunks are held.
 const CHUNK: usize = 32;
 /// A regiment has gone somewhere once it is this far (tiles) from where it
-/// was last stamped, and has not walked there if it is this far.
+/// was last stamped, and has not walked there if it is this far (the fastest
+/// go two tiles a round).
 const STEP: f32 = 0.2;
-const LEAP: f32 = 12.0;
+const LEAP: f32 = 4.0;
 /// The half width of a track, in tiles.
 const NARROWEST: f32 = 0.6;
 const WIDEST: f32 = 5.0;
-/// Passes this close together (seconds) add up.
-const WINDOW: u16 = 60;
+/// Passes add up over this many seconds, long enough for a great column;
+/// what passed before then counts half, so a beaten path does not grow into
+/// an army.
+const WINDOW: u16 = 120;
 /// The same regiment back on a tile this soon is still the one pass.
 const SAME_PASS: u16 = 15;
 
@@ -62,8 +69,10 @@ const KEPT: u8 = 16;
 /// What one tile remembers. `mass` 0 is no track.
 #[derive(Clone, Copy, Default, Debug)]
 struct Track {
-    /// When last trodden, in seconds of match time.
+    /// When last trodden, and when its window of adding up began, in seconds
+    /// of match time.
     at: u16,
+    began: u16,
     /// Seconds until it is gone.
     left: u16,
     /// Weighted men who passed.
@@ -73,8 +82,14 @@ struct Track {
     /// The way they went: 0 north, clockwise in eighths.
     way: u8,
     flags: u8,
-    /// The sides that passed, a bit each.
-    sides: u8,
+}
+
+impl Track {
+    /// Its full time is ahead of it again.
+    fn renew(&mut self) {
+        let keeps = if self.flags & KEPT != 0 { SOFT } else { 1 };
+        self.left = self.left.max(LIFE[size(self.mass)] * keeps);
+    }
 }
 
 type Chunk = [Track; CHUNK * CHUNK];
@@ -82,7 +97,6 @@ type Chunk = [Track; CHUNK * CHUNK];
 /// What a regiment presses into the ground.
 struct Walker {
     slot: u16,
-    owner: PlayerId,
     /// Half its width across the way it goes, in tiles.
     half: f32,
     mass: u16,
@@ -102,12 +116,12 @@ struct Step {
 pub struct Tracks {
     tiles: usize,
     chunks: Vec<Option<Box<Chunk>>>,
-    /// Where each moving regiment was last stamped.
-    walkers: HashMap<RegimentHandle, Vec2>,
+    /// Where each regiment was last stamped, by its slot.
+    walkers: Vec<Option<(RegimentHandle, Vec2)>>,
     /// The steps of the last [`HELD_BACK`] ticks, oldest first.
     steps: VecDeque<Step>,
     /// The tick of the last stamp round.
-    round: u32,
+    pub round: u32,
 }
 
 impl Tracks {
@@ -117,12 +131,14 @@ impl Tracks {
     }
 
     /// Call after every tick of the world: stamps four times a second of
-    /// game time. `roles` and `breakers` may be empty (the Field types).
+    /// game time, for the regiments of the sides `stranger` picks out.
+    /// `roles` and `breakers` may be empty (the Field types).
     pub fn tick(
         &mut self,
         world: &World,
         tiles: u32,
         (stats, roles, breakers): (&[UnitStats], &[Role], &[Breaker]),
+        stranger: impl Fn(PlayerId) -> bool,
     ) {
         let (tick, tiles) = (world.tick_count(), tiles as usize);
         if tiles != self.tiles || tick < self.round {
@@ -149,7 +165,7 @@ impl Tracks {
         }
         let snow = world.weather().kind == WeatherKind::Snow
             || world.season().is_some_and(|s| s.season == Season::Winter);
-        for r in world.regiments.iter() {
+        for r in world.regiments.iter().filter(|r| stranger(r.owner)) {
             let unit = usize::from(r.unit);
             let Some(s) = stats.get(unit) else {
                 continue;
@@ -159,24 +175,29 @@ impl Tracks {
                 continue;
             }
             let at = from_fx_vec(r.position);
-            let Some(&from) = self.walkers.get(&r.handle) else {
-                self.walkers.insert(r.handle, at);
-                continue;
-            };
-            let gone = at.distance(from);
+            let slot = r.handle.index as usize;
+            if slot >= self.walkers.len() {
+                self.walkers.resize(slot + 1, None);
+            }
+            let was = self.walkers[slot].filter(|&(h, _)| h == r.handle);
+            let gone = was.map_or(LEAP, |(_, from)| at.distance(from));
             if gone < STEP {
                 continue;
             }
-            self.walkers.insert(r.handle, at);
-            if gone > LEAP {
+            self.walkers[slot] = Some((r.handle, at));
+            let Some((_, from)) = was.filter(|_| gone < LEAP) else {
                 continue;
-            }
+            };
             let beast = s.tricks & tricks::MONSTER != 0;
             let engine = matches!(
                 breakers.get(unit),
                 Some(Breaker::Siege | Breaker::Artillery)
             );
             let role = (roles.get(unit).copied()).unwrap_or_else(|| Role::guess(s));
+            // Workers and Caravans go about all day and are no army.
+            if role == Role::Rear && !engine {
+                continue;
+            }
             let rider = !beast && !engine && role == Role::Flanker;
             let weight = match () {
                 _ if beast => 8,
@@ -194,7 +215,6 @@ impl Tracks {
             let half = across.dot(ahead.perp()).abs() * wide + across.dot(ahead).abs() * deep;
             let walker = Walker {
                 slot: r.handle.index as u16,
-                owner: r.owner,
                 half: half.clamp(NARROWEST, WIDEST),
                 mass: r.models.saturating_mul(weight),
                 flags: u8::from(rider) * RIDERS
@@ -240,14 +260,13 @@ impl Tracks {
                 if !new && let Some(t) = self.trodden(x, y) {
                     t.at = now;
                     t.last = w.slot;
-                    let keeps = if t.flags & KEPT != 0 { SOFT } else { 1 };
-                    t.left = t.left.max(LIFE[size(t.mass)] * keeps);
+                    t.renew();
                     continue;
                 }
                 if !holds(world, x, y) {
                     continue;
                 }
-                let spot = tile_point(x as i32, y as i32);
+                let spot = tile_centre((x as i32, y as i32));
                 // Soft ground that is not a fallen building's rubble, or snow.
                 let soft = snow || terrain.footing(spot) == Footing::Soft && !terrain.rubbled(spot);
                 let t = self.record(x, y);
@@ -257,15 +276,17 @@ impl Tracks {
                         mass: w.mass,
                         flags: w.flags,
                         way,
+                        began: now,
                         ..Track::default()
                     };
                 } else if new && !(t.last == w.slot && age < SAME_PASS) {
-                    if age <= WINDOW {
-                        t.mass = t.mass.saturating_add(w.mass);
-                    } else {
-                        t.mass = t.mass.max(w.mass);
-                        t.flags &= !CROSSED;
+                    if now.saturating_sub(t.began) > WINDOW {
+                        t.began = now;
+                        t.mass /= 2;
+                        t.flags &= KEPT;
+                        t.way = way;
                     }
+                    t.mass = t.mass.saturating_add(w.mass);
                     let turn = (way + 8 - t.way) % 8;
                     if (2..=6).contains(&turn) {
                         t.flags |= CROSSED;
@@ -275,28 +296,32 @@ impl Tracks {
                 }
                 t.at = now;
                 t.last = w.slot;
-                t.sides |= 1 << w.owner.min(7);
                 if soft {
                     t.flags |= KEPT;
                 }
-                let keeps = if t.flags & KEPT != 0 { SOFT } else { 1 };
-                t.left = t.left.max(LIFE[size(t.mass)] * keeps);
+                t.renew();
             }
         }
     }
 
-    fn record(&mut self, x: usize, y: usize) -> &mut Track {
+    /// The chunk that holds tile `(x, y)`, and its place there.
+    fn place(&self, x: usize, y: usize) -> (usize, usize) {
         let across = self.tiles.div_ceil(CHUNK);
-        let chunk = self.chunks[y / CHUNK * across + x / CHUNK]
-            .get_or_insert_with(|| Box::new([Track::default(); CHUNK * CHUNK]));
-        &mut chunk[y % CHUNK * CHUNK + x % CHUNK]
+        (
+            y / CHUNK * across + x / CHUNK,
+            y % CHUNK * CHUNK + x % CHUNK,
+        )
+    }
+
+    fn record(&mut self, x: usize, y: usize) -> &mut Track {
+        let (c, i) = self.place(x, y);
+        &mut self.chunks[c].get_or_insert_with(|| Box::new([Track::default(); CHUNK * CHUNK]))[i]
     }
 
     /// The track on a tile of the map, if it has one.
     fn trodden(&mut self, x: usize, y: usize) -> Option<&mut Track> {
-        let across = self.tiles.div_ceil(CHUNK);
-        let chunk = self.chunks[y / CHUNK * across + x / CHUNK].as_mut()?;
-        Some(&mut chunk[y % CHUNK * CHUNK + x % CHUNK]).filter(|t| t.mass > 0)
+        let (c, i) = self.place(x, y);
+        Some(&mut self.chunks[c].as_mut()?[i]).filter(|t| t.mass > 0)
     }
 
     fn get(&self, (x, y): (i32, i32)) -> Option<&Track> {
@@ -304,9 +329,8 @@ impl Tracks {
         if x >= self.tiles || y >= self.tiles {
             return None;
         }
-        let across = self.tiles.div_ceil(CHUNK);
-        let chunk = self.chunks[y / CHUNK * across + x / CHUNK].as_ref()?;
-        Some(&chunk[y % CHUNK * CHUNK + x % CHUNK]).filter(|t| t.mass > 0)
+        let (c, i) = self.place(x, y);
+        Some(&self.chunks[c].as_ref()?[i]).filter(|t| t.mass > 0)
     }
 
     /// `secs` of match time have passed.
@@ -352,19 +376,14 @@ impl Tracks {
     }
 
     /// The tooltip for the ground at `tile`, at match tick `tick`: only for
-    /// a tile in sight now, and only where a side `stranger` picks out has
-    /// passed.
+    /// a tile in sight now.
     pub fn tip(
         &self,
         tile: (i32, i32),
         tick: u32,
         sees: impl Fn((i32, i32)) -> bool,
-        stranger: impl Fn(PlayerId) -> bool,
     ) -> Option<(String, Vec<String>)> {
         let t = self.get(tile).filter(|_| sees(tile))?;
-        if !(0..8).any(|p| t.sides & 1 << p != 0 && stranger(p)) {
-            return None;
-        }
         let mut who = [
             "A small band",
             "A regiment or two",
@@ -411,6 +430,36 @@ impl Tracks {
     }
 }
 
+/// What ground the viewer sees now. In a match without fog that is what lies
+/// in sight of its own side, as in fog, though all the map is drawn.
+pub struct Eyes<'a> {
+    all: bool,
+    fog: &'a FogView,
+    /// The viewer's sight circles (tiles), in a match without fog.
+    circles: Vec<(Vec2, f32)>,
+}
+
+impl<'a> Eyes<'a> {
+    pub fn new(world: &World, fog: &'a FogView, side: PlayerId, all: bool) -> Eyes<'a> {
+        let mut sight = Vec::new();
+        if !all && fog.side().is_none() {
+            world.sight(side, &mut sight);
+        }
+        let circles = (sight.into_iter())
+            .map(|(at, r)| (from_fx_vec(at), crate::fx_to_f32(r)))
+            .collect();
+        Eyes { all, fog, circles }
+    }
+
+    pub fn see(&self, tile: (i32, i32)) -> bool {
+        if self.all || self.fog.side().is_some() {
+            return self.all || self.fog.sees_tile(tile);
+        }
+        let mid = Vec2::new(tile.0 as f32 + 0.5, tile.1 as f32 + 0.5);
+        (self.circles.iter()).any(|&(at, r)| at.distance_squared(mid) <= r * r)
+    }
+}
+
 fn size(mass: u16) -> usize {
     match mass {
         _ if mass >= MANY => 3,
@@ -426,19 +475,14 @@ fn way_of(v: Vec2) -> u8 {
     ((turns * 8.0).round() as i32).rem_euclid(8) as u8
 }
 
-/// The middle of tile `(x, y)`, as the terrain asks for points.
-fn tile_point(x: i32, y: i32) -> gc_fixed::FxVec2 {
-    let half = gc_fixed::FxVec2::new(gc_fixed::Fx::HALF, gc_fixed::Fx::HALF);
-    gc_fixed::FxVec2::from_ints(x, y) + half
-}
-
 /// Whether the ground at tile `(x, y)` takes a track: not water (fords and
-/// ice too), a bridge, or bare rock.
+/// ice too), a bridge, or bare rock. Nor under trees, where the end of a
+/// trail would point at men lying in wait.
 fn holds(world: &World, x: usize, y: usize) -> bool {
     let terrain = world.terrain();
     let (x, y) = (x as i32, y as i32);
-    let spot = tile_point(x, y);
-    if terrain.wet(spot) || terrain.on_deck(spot) {
+    let spot = tile_centre((x, y));
+    if terrain.cover(spot) != Cover::Open || terrain.wet(spot) || terrain.on_deck(spot) {
         return false;
     }
     if terrain.frozen() && terrain.height(spot) < terrain.water_line_at(spot) {

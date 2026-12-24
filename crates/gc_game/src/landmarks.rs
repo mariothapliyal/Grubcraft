@@ -87,7 +87,7 @@ fn site_glow(kind: SiteKind, taken: bool, time: f32) -> ([u8; 3], f32) {
 
 /// An instance of a model whose team parts give off `colour`, `lit` from
 /// 0 to 1.
-fn lit_instance(at: Vec2, pose: Pose, colour: [u8; 3], lit: f32) -> SoldierInstance {
+pub fn lit_instance(at: Vec2, pose: Pose, colour: [u8; 3], lit: f32) -> SoldierInstance {
     let [r, g, b] = colour;
     SoldierInstance {
         pos: at.to_array(),
@@ -158,10 +158,13 @@ impl Running {
             });
         }
         let (side, all) = (self.sandbox.side, self.reveal_all);
-        for s in (self.world.sites().iter()).filter(|s| site_marks::shown(s, side, all)) {
+        for (k, s) in self.world.sites().iter().enumerate() {
+            if !site_marks::shown(s, side, all) {
+                continue;
+            }
             let kind = s.setup.kind;
             let at = from_fx_vec(s.setup.at);
-            let taken = site_marks::settled(s);
+            let taken = self.settled_sites.get(k) == Some(&true);
             let (colour, lit) = site_glow(kind, taken, time);
             put(marks.site(kind), at, &|pose| {
                 lit_instance(at, pose, colour, lit)

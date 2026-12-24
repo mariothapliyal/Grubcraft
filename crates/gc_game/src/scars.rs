@@ -16,7 +16,7 @@ use gc_sim::{Growth, PlayerId, World};
 use glam::{Vec2, Vec3};
 
 use crate::scenery::{self, Extra, Model, Stood};
-use crate::tracks::Tracks;
+use crate::tracks::{Eyes, Tracks};
 
 /// Wear builds this often.
 const EVERY: Duration = Duration::from_millis(250);
@@ -57,6 +57,8 @@ pub struct ScarView {
     /// for now: they show as wear while the tile is in sight and no longer.
     shown: Vec<(u32, u8)>,
     seen: Vec<(u32, u8)>,
+    /// The tracks' stamp round and the viewer they were last asked for.
+    asked: Option<(u32, PlayerId, bool)>,
     /// What the renderer is given.
     grid: Vec<u8>,
     /// When wear was last added and last healed.
@@ -164,7 +166,7 @@ impl ScarView {
         world: &World,
         (side, reveal_all): (PlayerId, bool),
         (tiles, pace): (u32, f32),
-        (tracks, in_sight): (&Tracks, &dyn Fn((i32, i32)) -> bool),
+        (tracks, eyes): (&Tracks, &Eyes),
     ) {
         if self.last.is_some_and(|t| now.duration_since(t) < EVERY) {
             return;
@@ -194,8 +196,13 @@ impl ScarView {
             self.heal(HEAL * secs);
         }
         self.soak(world.terrain());
-        tracks.paint(in_sight, &mut self.seen);
-        self.show_tracks();
+        // Neither the tracks nor what is in sight change between rounds.
+        let ask = Some((tracks.round, side, reveal_all));
+        if self.asked != ask {
+            self.asked = ask;
+            tracks.paint(|tile| eyes.see(tile), &mut self.seen);
+            self.show_tracks();
+        }
         if self.dirty {
             self.dirty = false;
             // Stamping and healing write the plain wear.
@@ -238,7 +245,8 @@ impl ScarView {
         }
     }
 
-    /// Show the tracks in `seen` in place of those shown before.
+    /// Have the tracks in `seen` in place of those shown before, for
+    /// [`ScarView::lay_tracks`] to lay.
     fn show_tracks(&mut self) {
         if self.seen == self.shown {
             return;
@@ -248,7 +256,6 @@ impl ScarView {
             self.grid[i * 4 + 2] = (self.wear[i] * 255.0).round() as u8;
         }
         std::mem::swap(&mut self.shown, &mut self.seen);
-        self.lay_tracks();
         self.dirty = true;
     }
 
@@ -356,9 +363,11 @@ mod tests {
         let (own, at) = (worn(&v, 10, 10), 10 * 32 + 10);
         v.seen = vec![(at, 240)];
         v.show_tracks();
+        v.lay_tracks();
         assert_eq!(worn(&v, 10, 10), 240);
         v.seen.clear();
         v.show_tracks();
+        v.lay_tracks();
         assert_eq!(worn(&v, 10, 10), own);
     }
 

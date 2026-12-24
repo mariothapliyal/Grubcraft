@@ -29,7 +29,7 @@ fn flat() -> World {
 fn run(w: &mut World, t: &mut Tracks, ticks: u32, commands: &[PlayerCommand]) {
     for k in 0..ticks {
         w.tick(if k == 0 { commands } else { &[] });
-        t.tick(w, MAP, (&DRILL_UNITS, &[], &[]));
+        t.tick(w, MAP, (&DRILL_UNITS, &[], &[]), |p| p != 0);
     }
 }
 
@@ -66,7 +66,7 @@ fn march(w: &mut World, t: &mut Tracks, side: PlayerId, from: &[(i32, i32)], by:
 }
 
 fn words(t: &Tracks, w: &World, tile: (i32, i32)) -> Option<Vec<String>> {
-    t.tip(tile, w.tick_count(), |_| true, |p| p != 0)
+    t.tip(tile, w.tick_count(), |_| true)
         .map(|(_, lines)| lines)
 }
 
@@ -199,8 +199,8 @@ fn a_tile_out_of_sight_gives_no_words_and_no_wear() {
     march(&mut w, &mut t, 1, &[(10, 32)], (30, 0));
     run(&mut w, &mut t, 30 * 20, &[]);
     let dark = |tile: (i32, i32)| tile.0 >= 20;
-    assert_eq!(t.tip((15, 32), w.tick_count(), dark, |_| true), None);
-    assert!(t.tip((25, 32), w.tick_count(), dark, |_| true).is_some());
+    assert_eq!(t.tip((15, 32), w.tick_count(), dark), None);
+    assert!(t.tip((25, 32), w.tick_count(), dark).is_some());
     let mut out = Vec::new();
     t.paint(dark, &mut out);
     assert!(!out.is_empty());
@@ -208,12 +208,47 @@ fn a_tile_out_of_sight_gives_no_words_and_no_wear() {
 }
 
 #[test]
-fn your_own_tracks_show_but_say_nothing() {
+fn your_own_march_neither_leaves_tracks_nor_spoils_a_strangers() {
     let (mut w, mut t) = (flat(), Tracks::default());
-    march(&mut w, &mut t, 0, &[(10, 32)], (30, 0));
-    run(&mut w, &mut t, 30 * 20, &[]);
-    assert_eq!(words(&t, &w, (20, 32)), None);
-    assert!(shown(&t, (20, 32)));
+    march(&mut w, &mut t, 1, &[(10, 32)], (30, 0));
+    run(&mut w, &mut t, 25 * 20, &[]);
+    march(&mut w, &mut t, 0, &[(20, 20), (20, 50)], (0, 12));
+    run(&mut w, &mut t, 25 * 20, &[]);
+    assert_eq!(words(&t, &w, (20, 24)), None);
+    let lines = words(&t, &w, (20, 32)).expect("the stranger's");
+    assert!(lines[1].starts_with("Heading east"), "{lines:?}");
+}
+
+#[test]
+fn a_trail_ends_where_the_woods_begin() {
+    let cover: Vec<u8> = (0..MAP * MAP)
+        .map(|i| if i % MAP >= 24 { 2 } else { 0 })
+        .collect();
+    let ground = Ground {
+        cover: &cover,
+        ..Ground::FLAT
+    };
+    let (mut w, mut t) = (world(ground, Sky::STILL), Tracks::default());
+    march(&mut w, &mut t, 1, &[(10, 32)], (20, 0));
+    run(&mut w, &mut t, 35 * 20, &[]);
+    assert!(words(&t, &w, (20, 32)).is_some());
+    let mut out = Vec::new();
+    t.paint(|_| true, &mut out);
+    assert!(out.iter().all(|&(i, _)| i % MAP < 24));
+}
+
+#[test]
+fn a_beaten_path_does_not_grow_into_an_army() {
+    let (mut w, mut t) = (flat(), Tracks::default());
+    let mut most = 0;
+    for _ in 0..24 {
+        march(&mut w, &mut t, 1, &[(10, 32)], (30, 0));
+        run(&mut w, &mut t, 25 * 20, &[]);
+        most = most.max(t.get((20, 32)).map_or(0, |t| t.mass));
+    }
+    let one = w.regiments.iter().map(|r| r.models).max().expect("men");
+    // Five or so to a window, and half of what went before.
+    assert!(most <= one * 12, "{most} from regiments of {one}");
 }
 
 #[test]
@@ -223,7 +258,7 @@ fn a_paused_world_ages_nothing() {
     run(&mut w, &mut t, 30 * 20, &[]);
     let before = words(&t, &w, (20, 32));
     for _ in 0..10_000 {
-        t.tick(&w, MAP, (&DRILL_UNITS, &[], &[]));
+        t.tick(&w, MAP, (&DRILL_UNITS, &[], &[]), |p| p != 0);
     }
     assert_eq!(words(&t, &w, (20, 32)), before);
 }
@@ -243,11 +278,38 @@ fn time_a_round_with_two_hundred_regiments() {
         w.tick(&[]);
         let due = w.tick_count() >= t.round + ROUND;
         let start = std::time::Instant::now();
-        t.tick(&w, MAP, (&DRILL_UNITS, &[], &[]));
+        t.tick(&w, MAP, (&DRILL_UNITS, &[], &[]), |p| p != 0);
         if due {
             spent += start.elapsed();
             rounds += 1;
         }
     }
     println!("{rounds} rounds, {:?} each", spent / rounds);
+}
+
+/// What asking for every track costs on a big map trodden all over.
+#[test]
+#[ignore = "a timing"]
+fn time_painting_a_big_trodden_map() {
+    const BIG: usize = 768;
+    let mut t = Tracks {
+        tiles: BIG,
+        chunks: vec![None; BIG.div_ceil(CHUNK).pow(2)],
+        ..Tracks::default()
+    };
+    for (x, y) in (0..BIG).flat_map(|y| (0..BIG).map(move |x| (x, y))) {
+        *t.record(x, y) = Track {
+            mass: 100,
+            left: 100,
+            ..Track::default()
+        };
+    }
+    let mut out = Vec::new();
+    t.paint(|_| true, &mut out);
+    let start = std::time::Instant::now();
+    t.paint(|_| true, &mut out);
+    let paint = start.elapsed();
+    let start = std::time::Instant::now();
+    t.fade(1, false);
+    println!("paint {paint:?}, fade {:?}", start.elapsed());
 }
