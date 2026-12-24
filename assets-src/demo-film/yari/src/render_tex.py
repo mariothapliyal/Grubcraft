@@ -21,7 +21,7 @@ for g in glbs:
         sc.render.engine = 'CYCLES'; sc.cycles.samples = 24; sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False
         sc.render.resolution_x = res; sc.render.resolution_y = int(res * 1.3)
         sc.view_settings.view_transform = 'Standard'
-        px, py, pz, tx, ty, tz, lens = CAMS[vw]
+        px, py, pz, tx, ty, tz, lens = tuple(float(x) for x in os.environ['CAM'].split(',')) if os.environ.get('CAM') else CAMS[vw]
         cam = bpy.data.cameras.new('c'); cam.lens = lens; co = bpy.data.objects.new('c', cam); sc.collection.objects.link(co); sc.camera = co
         co.location = (px, py, pz); co.rotation_euler = (mathutils.Vector((tx, ty, tz)) - mathutils.Vector((px, py, pz))).to_track_quat('-Z', 'Y').to_euler()
         fn = '/tmp/claude-0/work/_t.png'; sc.render.filepath = fn; bpy.ops.render.render(write_still=True); ims.append(Image.open(fn).convert('RGB'))

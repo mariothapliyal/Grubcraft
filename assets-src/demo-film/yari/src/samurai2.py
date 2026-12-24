@@ -483,14 +483,14 @@ def add_garments(c, M, tor, V, D):
     M.add(loft('kimono_torso', 'kimono', np.array(rings), True, True, R_('kimono')))
     # collar
     neck = pose.pt('neck01')
-    if D.level != 2 and D.level < 3:
+    if False:
         cp = np.array([c.S0 + c.ey * 0.53 + c.ez * 0.012 + c.ex * -0.045, c.S0 + c.ey * 0.49 + c.ez * 0.075, c.S0 + c.ey * 0.53 + c.ez * 0.012 + c.ex * 0.045])
         M.add(limb('collar', 'kimono', cp, [(0.020, 0.013)] * 3, n=n(8, 5), uv_rect=R_('kimono'), cap_rings=1))
     if D.level != 2:
         # tenugui wrapped round the neck, hides the neck-to-chest seam and the ragged lower rim of the head mesh
         nk = [c.S0 + c.ey * 0.49, c.S0 + c.ey * 0.54, pose.pt('neck01'), pose.pt('neck02'), pose.pt('neck03'), pose.pt('neck03', 'tail'), pose.pt('neck03', 'tail') + c.ey * 0.028]
         M.add(limb('neckwrap', 'kimono', np.array(nk), [0.066, 0.062, 0.060, 0.059, 0.058, 0.057, 0.054], n=n(24, 8), hint=tuple(c.ez), uv_rect=R_('kimono'), cap_rings=1))
-    if D.level >= 3:
+    if D.level != 2:
         # kosode collar: two folded bands, left over right, with a rolled cloth edge, crossing on the chest
         for lay, sx in enumerate((1, -1)):
             rr = lambda h_: float(tor.r(h_, np.pi / 2))
@@ -512,8 +512,8 @@ def add_garments(c, M, tor, V, D):
         arm_cls = ['arm' + side]
         M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8),
                            lambda s: 0.15 * np.sin(np.pi * min(1, s * 1.1)) ** 1.3 + 0.025,
-                           lambda s: 0.012 - 0.008 * s, fold=0.10 if D.level < 3 else 0.16, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0,
-                           creases=((0.50, 0.075, 0.12, 1.6), (0.08, 0.06, 0.10, 1.4), (0.88, 0.04, 0.08, 1.2)) if D.level >= 3 else ()))
+                           lambda s: 0.012 - 0.008 * s, fold=0.10 if D.level == 2 else 0.16, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0,
+                           creases=((0.50, 0.075, 0.12, 1.6), (0.08, 0.06, 0.10, 1.4), (0.88, 0.04, 0.08, 1.2)) if D.level != 2 else ()))
     # hakama (wide trousers) and leg wraps
     for side, sx in SIDES:
         Hh = pose.pt('upperleg01.' + side)
@@ -605,7 +605,7 @@ def add_armour(c, M, tor, V, D):
     # shoulder straps
     if D.level != 2:
         for sx in (-1, 1):
-            if D.level >= 3:   # flat webbing lying on the shoulder: heights come from rays cast down onto the body
+            if D.level != 2:   # flat webbing lying on the shoulder: heights come from rays cast down onto the body
                 if 'shcast' not in c.__dict__:
                     cl_ = [p for p in M.parts if p.name in ('kimono_torso', 'sleeveL', 'sleeveR', 'neckwrap')]
                     Vc = np.vstack([p.V for p in cl_]); off_ = np.cumsum([0] + [len(p.V) for p in cl_])
@@ -676,7 +676,7 @@ def add_armour(c, M, tor, V, D):
         out = c.ex * sx
         yaw_n = nz(out * 0.8 + c.ey * 0.35 + c.ez * 0.2)
         yaw_n = nz(yaw_n - down * np.dot(yaw_n, down))
-        base = S + yaw_n * (0.024 if D.level != 2 else 0.045) + c.ey * 0.030
+        base = S + yaw_n * (0.030 if D.level < 3 else 0.024) + c.ey * 0.030
         for k in range(ns):
             top = k * 0.062
             w = 0.15 + 0.012 * k
@@ -692,7 +692,7 @@ def add_armour(c, M, tor, V, D):
             if D.level != 2:
                 G = uneven(G, down, 0.0035 if D.level < 3 else 0.0045, k * 5 + (1 if side == 'L' else 2))
             M.add(patch_solid('sode%s%d' % (side, k), 'lamep', G, 0.009, R_('lamep'), normal_hint=yaw_n))
-            if D.level >= 3 and k == 0:   # the top plate hangs from cords tied to the shoulder strap (watagami)
+            if D.level != 2 and k == 0:   # the top plate hangs from cords tied to the shoulder strap (watagami)
                 strap_top = c.shcast_top[sx] if sx in c.__dict__.get('shcast_top', {}) else c.S0 + c.ey * 0.45 + c.ex * sx * 0.104
                 for q, zf in enumerate((-0.30, 0.30)):
                     top = G[int(round((nz_ - 1) * (0.5 + zf))), 0]

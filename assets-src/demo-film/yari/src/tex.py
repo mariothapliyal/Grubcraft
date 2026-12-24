@@ -9,13 +9,13 @@ HERO = os.environ.get('HERO_TEX') == '1'
 
 PAL = {
     # one colour set: deep natural indigo cloth (faded, hem dirt), no red; skin, wood, iron, lacquer stay unsaturated
-    1: dict(lacquer=(34, 30, 30), lacing=(52, 44, 38), kimono=(40, 60, 124), hakama=(32, 48, 108), tsuka=(30, 27, 30), banner=(78, 120, 204),
+    1: dict(lacquer=(34, 30, 30), lacing=(52, 44, 38), kimono=(54, 66, 106), hakama=(42, 54, 92), tsuka=(30, 27, 30), banner=(78, 120, 204),
             cord=(150, 136, 108), brass=(150, 132, 90), wear=0.55, face_age=1, beard=False, tabi=(84, 74, 60), leather=(92, 62, 40), seed=11, skin=(188, 138, 100), expr='shout', paint_eyes=False),
-    2: dict(lacquer=(30, 33, 40), lacing=(46, 42, 40), kimono=(72, 96, 146), hakama=(28, 42, 94), tsuka=(60, 44, 32), banner=(72, 112, 196),
+    2: dict(lacquer=(30, 33, 40), lacing=(46, 42, 40), kimono=(80, 94, 128), hakama=(28, 42, 94), tsuka=(60, 44, 32), banner=(72, 112, 196),
             cord=(140, 128, 104), brass=(146, 130, 92), wear=0.8, face_age=0, beard=False, tabi=(92, 84, 70), leather=(84, 62, 46), seed=22, skin=(206, 158, 120), expr='snarl', paint_eyes=False),
     4: dict(lacquer=(36, 30, 28), lacing=(66, 54, 42), kimono=(62, 76, 112), hakama=(44, 56, 92), tsuka=(54, 38, 28), banner=(74, 116, 200),
             cord=(148, 130, 100), brass=(150, 132, 90), wear=0.9, face_age=2, beard=True, tabi=(70, 60, 48), leather=(76, 54, 38), seed=44, skin=(176, 124, 90), expr='hero_shout', hero=True, paint_eyes=False),
-    3: dict(lacquer=(48, 38, 32), lacing=(60, 50, 40), kimono=(30, 44, 100), hakama=(58, 80, 130), tsuka=(62, 40, 28), banner=(84, 126, 210),
+    3: dict(lacquer=(48, 38, 32), lacing=(60, 50, 40), kimono=(44, 54, 92), hakama=(70, 84, 116), tsuka=(62, 40, 28), banner=(84, 126, 210),
             cord=(158, 142, 112), brass=(150, 132, 90), wear=0.7, face_age=2, beard=True, tabi=(76, 66, 54), leather=(70, 50, 36), seed=33, skin=(168, 118, 84), expr='grim', paint_eyes=False),
 }
 
