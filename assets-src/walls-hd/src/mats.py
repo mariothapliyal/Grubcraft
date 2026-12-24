@@ -9,18 +9,19 @@ SCAN = os.environ.get('SCAN', '/tmp/scan')
 # scan, tint (multiplies), brightness/contrast-ish gamma, saturation, tiles per scan, bump m, rough (lo, hi), metal,
 # edge colour + strength, value jitter, moss 0..1, grime 0..1
 SPEC = {
-    'stone':  dict(scan='Rock030', tint=(1.75, 1.72, 1.66), sat=0.6, size=1.1, bump=0.020, rough=(0.72, 0.95), edge=((0.46, 0.44, 0.40), 0.55), jit=0.30, moss=0.55, grime=0.6),
+    'stone':  dict(scan='Rock030', tint=(1.45, 1.46, 1.46), sat=0.42, size=1.1, bump=0.020, rough=(0.72, 0.95), edge=((0.42, 0.41, 0.39), 0.55), jit=0.30, moss=0.7, grime=0.6),
     'dstone': dict(scan='Rock030', tint=(1.15, 1.13, 1.10), sat=0.5, size=1.1, bump=0.018, rough=(0.72, 0.95), edge=((0.36, 0.34, 0.31), 0.5), jit=0.25, moss=0.5, grime=0.6),
+    'soot':   dict(scan='Plaster007', tint=(0.085, 0.078, 0.075), sat=0.6, size=1.7, bump=0.010, rough=(0.75, 0.95), edge=((0.13, 0.12, 0.11), 0.2), jit=0.15, moss=0.05, grime=0.4),
     'spoil':  dict(scan='Ground048', tint=(1.15, 1.10, 1.0), sat=0.45, size=0.8, bump=0.030, rough=(0.9, 1.0), jit=0.1, moss=0.25, grime=0.2),
     'plaster': dict(scan='Plaster007', tint=(1.0, 0.95, 0.86), sat=0.75, size=1.7, bump=0.010, rough=(0.8, 0.95), edge=((0.62, 0.58, 0.5), 0.2), jit=0.08, moss=0.12, grime=0.75),
-    'tile':   dict(scan='Concrete034', tint=(0.24, 0.26, 0.295), sat=0.8, size=0.7, bump=0.006, rough=(0.42, 0.72), edge=((0.27, 0.28, 0.30), 0.5), jit=0.42, moss=0.35, grime=0.3),
-    'timber': dict(scan='Wood060', tint=(0.62, 0.62, 0.60), sat=0.42, size=0.9, bump=0.010, rough=(0.6, 0.85), edge=((0.30, 0.22, 0.15), 0.5), jit=0.25, moss=0.2, grime=0.5),
-    'log':    dict(scan='Wood060', tint=(1.30, 1.36, 1.36), sat=0.24, size=0.85, bump=0.016, rough=(0.75, 0.95), edge=((0.46, 0.39, 0.30), 0.4), jit=0.38, moss=0.55, grime=0.75),
-    'raw':    dict(scan='Wood060', tint=(1.75, 1.85, 1.80), sat=0.36, size=0.8, bump=0.009, rough=(0.75, 0.95), edge=((0.60, 0.50, 0.36), 0.4), jit=0.30, moss=0.1, grime=0.5),
-    'black':  dict(scan='Wood051', tint=(0.62, 0.64, 0.68), sat=0.6, size=0.8, bump=0.010, rough=(0.45, 0.8), edge=((0.17, 0.14, 0.12), 0.6), jit=0.30, moss=0.12, grime=0.4),
+    'tile':   dict(scan='Concrete034', tint=(0.205, 0.245, 0.30), sat=0.7, size=0.7, bump=0.006, rough=(0.42, 0.72), edge=((0.27, 0.28, 0.30), 0.5), jit=0.42, moss=0.55, grime=0.3),
+    'timber': dict(scan='Wood060', tint=(0.62, 0.62, 0.60), sat=0.42, size=1.35, bump=0.010, rough=(0.6, 0.85), edge=((0.30, 0.22, 0.15), 0.5), jit=0.25, moss=0.2, grime=0.5),
+    'log':    dict(scan='Wood060', tint=(1.30, 1.36, 1.36), sat=0.24, size=1.3, bump=0.016, rough=(0.75, 0.95), edge=((0.46, 0.39, 0.30), 0.4), jit=0.38, moss=0.55, grime=0.75),
+    'raw':    dict(scan='Wood060', tint=(1.75, 1.85, 1.80), sat=0.36, size=1.2, bump=0.009, rough=(0.75, 0.95), edge=((0.60, 0.50, 0.36), 0.4), jit=0.30, moss=0.1, grime=0.5),
+    'black':  dict(scan='Wood051', tint=(0.62, 0.64, 0.68), sat=0.6, size=1.2, bump=0.010, rough=(0.45, 0.8), edge=((0.17, 0.14, 0.12), 0.6), jit=0.30, moss=0.12, grime=0.4),
     'lacquer': dict(scan='Wood051', flat=(0.27, 0.020, 0.012), sat=1.0, size=0.8, bump=0.004, rough=(0.28, 0.55), edge=((0.20, 0.11, 0.06), 0.9), jit=0.22, moss=0.0, grime=0.5),
     'iron':   dict(scan='Metal046B', tint=(0.75, 0.70, 0.66), sat=1.0, size=0.5, bump=0.004, rough=(0.42, 0.75), metal=0.85, edge=((0.32, 0.31, 0.30), 0.8), jit=0.25, moss=0.0, grime=0.3, rust=0.5),
-    'bronze': dict(scan='Metal038', flat=(0.42, 0.25, 0.085), sat=1.0, size=0.5, bump=0.003, rough=(0.28, 0.5), metal=1.0, edge=((0.75, 0.52, 0.22), 0.8), jit=0.15, moss=0.0, grime=0.35),
+    'bronze': dict(scan='Metal038', flat=(0.46, 0.24, 0.055), sat=1.0, size=0.5, bump=0.003, rough=(0.28, 0.5), metal=1.0, edge=((0.75, 0.52, 0.22), 0.8), jit=0.15, moss=0.0, grime=0.35),
     'rope':   dict(scan='Rope001', tint=(0.62, 0.60, 0.58), sat=0.8, size=0.16, bump=0.006, rough=(0.9, 1.0), jit=0.25, moss=0.0, grime=0.3),
     'team':   dict(scan='Fabric030', flat=(0.52, 0.52, 0.52), sat=0.0, size=0.35, bump=0.002, rough=(0.85, 0.95), team=1.0, jit=0.05, moss=0.0, grime=0.35),
     'crest':  dict(scan='Fabric030', flat=(0.72, 0.64, 0.50), sat=1.0, size=0.35, bump=0.002, rough=(0.85, 0.95), jit=0.05, moss=0.0, grime=0.3),
@@ -151,7 +152,7 @@ def build(key):
         e = n.step(n.m('MULTIPLY', n.m('SUBTRACT', 1.0, dot), n.m('ADD', 0.1, n.m('MULTIPLY', fine, 1.5))), 0.025, 0.12)
         col = n.mix(n.m('MULTIPLY', e, s['edge'][1]), col, s['edge'][0])
     # dirt in the hollows
-    ao = n.new('ShaderNodeAmbientOcclusion', samples=3)
+    ao = n.new('ShaderNodeAmbientOcclusion', samples=14)
     ao.inputs['Distance'].default_value = 0.10
     hol = n.m('MULTIPLY', n.m('SUBTRACT', 1.0, n.step(ao.outputs['AO'], 0.25, 0.85)), 0.62)
     col = n.mix(hol, col, (0.30, 0.25, 0.19), 'MULTIPLY')
@@ -172,7 +173,7 @@ def build(key):
     rgh = n.new('ShaderNodeMix', {0: cf, 2: rgh, 3: 0.92}).outputs[0]
     bump = n.new('ShaderNodeBump', {'Strength': 1.0, 'Distance': s['bump'], 'Height': n.m('ADD', hgt, n.m('MULTIPLY', fine, 0.25))})
     # outputs the bake switches between
-    ao2 = n.new('ShaderNodeAmbientOcclusion', samples=6)
+    ao2 = n.new('ShaderNodeAmbientOcclusion', samples=16)
     ao2.inputs['Distance'].default_value = 0.6
     aov = n.m('ADD', 0.12, n.m('MULTIPLY', ao2.outputs['AO'], 0.95), clamp=True)
     orm = n.new('ShaderNodeCombineColor', {0: aov, 1: rgh, 2: metal}).outputs[0]

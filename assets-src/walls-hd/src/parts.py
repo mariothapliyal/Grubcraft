@@ -198,12 +198,13 @@ def hip_roof(p, cx, cy, hx, hy, z, H, up=0.1, lose=0.0, pitch=0.115, far=(2, 3),
                 continue
             m = 6 if p._top else 1
             for i in range(m):
-                G = np.zeros((2, len(tt), 3))
+                gs = (0, 1) if m > 1 else ((0, .12, .3, .7, .88, 1) if l == 0 else (0, .25, .75, 1))     # follows the turned-up corners
+                G = np.zeros((len(gs), len(tt), 3))
                 for j, t in enumerate(tt):
                     e = w * (1 - t)
-                    for g in (0, 1):
+                    for gi, g in enumerate(gs):
                         q = -e + 2 * e * (i + g) / m
-                        G[g, j] = pos(w + q, t * sl, -0.035)
+                        G[gi, j] = pos(w + q, t * sl, -0.035)
                 c = G.mean((0, 1))
                 if p.top(c[0], c[1]) < c[2] + 0.05:
                     continue
@@ -265,12 +266,12 @@ def lantern(p, x, y, z, r=0.065, h=0.17):
     for l, s in ((0, 10), (2, 4)):
         G = np.array([[(x + math.cos(-2 * math.pi * j / s) * r * a, y + math.sin(-2 * math.pi * j / s) * r * a, z - 0.03 - h * b) for a, b in prof] for j in range(s + 1)])
         V, F = grid(G)
-        p.add_lo(V, [tuple(reversed(f)) for f in F], (l,), smooth=True)
+        p.add_lo(V, F, (l,), smooth=True)
     m, s = 40, 24
     G = np.array([[(x + math.cos(2 * math.pi * j / s) * r * a, y + math.sin(2 * math.pi * j / s) * r * a, z - 0.03 - h * t)
                    for t in np.linspace(0, 1, m) for a in [(0.55 + 0.45 * math.sin(math.pi * min(1, max(0, t))) ** 0.6) * (1 - 0.03 * (math.cos(t * 50) > 0.6))]] for j in range(s + 1)])
     V, F = grid(G)
-    p.add_hi('paper', V, [tuple(f) for f in F], 'dense')
+    p.add_hi('paper', V, [tuple(reversed(f)) for f in F], 'dense')
     p.log('black', (x, y, z - h - 0.055), (x, y, z - h - 0.03), r * 0.6, lods=(0,), sides=8, wob=0)
 
 
@@ -304,6 +305,8 @@ def spill(p, n, xr, yr, size=(0.06, 0.17), avoid=None, h=None, mats=('stone',), 
     while k < n:
         x, y = r.uniform(*xr), r.uniform(*yr)
         k += 1
+        if p.fp:
+            x, y = max(-p.fp[0] + 0.06, min(p.fp[0] - 0.06, x)), max(-p.fp[1] + 0.06, min(p.fp[1] - 0.06, y))
         if avoid and avoid(x, y):
             continue
         p.rubble([(x, y, h(x, y) if h else 0.0)], size, mats[r.randrange(len(mats))], lods)

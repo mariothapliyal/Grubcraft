@@ -1,9 +1,12 @@
 """Ember Clans walls: palisade, stone wall, castle wall. Each function returns a list of Pieces for one atlas."""
 import math
+from functools import partial
 import random
 import numpy as np
 from geom import Piece, INF, n1, fbm
 from parts import (FOOT, face_x, core, pier, paving, coping, hip_roof, nobori, lantern, studs, crack_line, spill)
+
+Piece = partial(Piece, fp=(0.66, 0.5))        # wreckage stays inside the footprint
 
 CRACK = crack_line([(-0.10, 2.6), (0.02, 2.0), (-0.12, 1.55), (0.05, 1.15), (-0.08, 0.8), (0.12, 0.4), (0.0, -0.3)])
 
@@ -30,6 +33,14 @@ def breach_top(side, seed, low=0.05):
     return f
 
 
+def slab(y0, y1, h, n=1):
+    """The palisade's back row from far off: a board closed on every side."""
+    ys = np.linspace(y0, y1, n + 1)
+    V = np.array([[(-0.07, y, -0.3), (-0.07, y, h(y)), (-0.12, y, h(y)), (-0.12, y, -0.3)] for y in ys]).reshape(-1, 3)
+    F = [(4 * i + j, 4 * i + 4 + j, 4 * i + 5 + j, 4 * i + 1 + j) for i in range(n) for j in range(3)]
+    return V, F + [(0, 1, 2, 3), (4 * n + 3, 4 * n + 2, 4 * n + 1, 4 * n)]
+
+
 # ---------------------------------------------------------------- palisade
 def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False):
     p = Piece(name, seed, top=top, crack=CRACK if crack else None, char=char)
@@ -49,7 +60,7 @@ def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False)
         kw = dict(wob=0.13)
         a, b = (0.075, y, -0.40), (0.075 + lx, y + lean, h)
         tip = 0.20 if not (crack and i == 3) else 0.05
-        p.log('log', a, b, rad, rad * 0.9, tip, sides=10, rows=3, lods=(0, 2), low=4, **kw)
+        p.log('log', a, b, rad, rad * 0.9, tip, sides=15, rows=5, lods=(0, 2), low=5, **kw)
         p.log('log', a, b, rad * 1.25, rad * 1.15, tip, sides=10, lods=(3,), low=3, **kw)
         p.hi.pop()
     m = n - 1
@@ -57,12 +68,11 @@ def pal_run(name, seed, top=None, crack=False, length=1.0, char=0.0, team=False)
         y = y0 + (i + 1) * w + r.uniform(-0.01, 0.01)
         h = 1.26 + r.uniform(-0.10, 0.08)
         rad = w * 0.44 * r.uniform(0.9, 1.05)
-        p.log('log', (-0.05, y, -0.30), (-0.05, y, h), rad, rad * 0.9, 0.15, sides=7, lods=(0,))
+        p.log('log', (-0.05, y, -0.30), (-0.05, y, h), rad, rad * 0.9, 0.15, sides=9, rows=2, lods=(0,))
     # far: one slab stands for the back row
     far = 1.24
     if top is None:
-        V = [(-0.10, y0, -0.3), (-0.10, y1, -0.3), (-0.10, y1, far), (-0.10, y0, far)]
-        p.add_lo(V, [(0, 3, 2, 1)], (2, 3))
+        p.add_lo(*slab(y0, y1, lambda y: far), (2, 3))
     # split rails lashed across the back, a lacquered rail on the front
     ends = [(-0.135, 0.42), (-0.135, 1.02)]
     for x, z in ends:
@@ -92,7 +102,7 @@ def palisade():
     p = Piece('Palisade Post', 5)
     p.log('log', (0.0, 0, -0.45), (0.0, 0, 1.76), 0.125, 0.112, 0.24, sides=12, rows=4, lods=(0, 2, 3), low=4, wob=0.12)
     for z in (0.45, 1.05):
-        p.lashing((0, 0, z), (0, 0, 1), 0.128, 0.12, turns=5)
+        p.lashing((0, 0, z), (0, 0, 1), 0.143, 0.12, turns=5)
     p.log('iron', (0, 0, 1.40), (0, 0, 1.46), 0.128, 0.127, sides=12, lods=(0,), wob=0.02)
     for a in range(6):
         p.rubble([(0.17 * math.cos(a), 0.17 * math.sin(a), -0.01)], (0.10, 0.17))

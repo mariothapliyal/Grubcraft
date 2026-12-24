@@ -49,7 +49,23 @@ def fbm(P, freq, octaves=3, seed=0):
 
 
 def n1(x, seed=0, freq=1.0):
-    return float(noise(np.array([[x, 0.37, 0.71]]), freq, seed)[0])
+    # noise() at (x, 0.37, 0.71), one point in plain Python: this is called very often
+    out = 1.0
+    c = []
+    for v in (x, 0.37, 0.71):
+        v = float(v) * freq + 1000.0
+        i = math.floor(v)
+        f = v - i
+        c.append((i, f * f * (3 - 2 * f)))
+    (i, u), (j, v), (k, w) = c
+    out = 0.0
+    for a in (0, 1):
+        for b in (0, 1):
+            for d in (0, 1):
+                h = ((i + a) * 374761393 + (j + b) * 668265263 + (k + d) * 2147483647 + seed * 1274126177) & 0xFFFFFFFF
+                h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+                out += (u if a else 1 - u) * (v if b else 1 - v) * (w if d else 1 - w) * (((h ^ (h >> 16)) & 0xFFFF) / 32767.5 - 1.0)
+    return out
 
 
 # ---------------------------------------------------------------- helpers
@@ -143,7 +159,7 @@ def area(poly):
 
 # ---------------------------------------------------------------- the piece
 class Piece:
-    def __init__(self, name, seed=1, top=None, crack=None, char=0.0):
+    def __init__(self, name, seed=1, top=None, crack=None, char=0.0, fp=None):
         self.name, self.rng = name, random.Random(seed)
         self.seed = seed
         self.lo, self.hi = [], []
@@ -153,6 +169,14 @@ class Piece:
         self.notes = {}
         self.tag = None          # what the parts being added are, for stages and collapse chunks
         self.derived = {}
+        self.fp = fp           # half extents (x, y) of the footprint: loose wreckage is kept inside
+
+    def _inside(self, a, b, w):
+        """Ends of a fallen timber, pulled in to the footprint."""
+        if self.fp is None or max(a[2], b[2]) > 0.75:
+            return a, b
+        lim = np.array([self.fp[0] - w / 2, self.fp[1] - w / 2, INF])
+        return np.clip(a, -lim, lim), np.clip(b, -lim, lim)
 
     def top(self, x, y):
         return self._top(x, y) if self._top else INF
@@ -180,6 +204,7 @@ class Piece:
         """A squared timber from a to b, w wide and h deep. Cut (splintered) where it passes the damage line."""
         h = w if h is None else h
         a, b = np.asarray(a, float), np.asarray(b, float)
+        a, b = self._inside(a, b, w) if not cut else (a, b)
         ragged = [False, False]
         if cut and self._top:
             ts = np.linspace(0, 1, 41)
@@ -299,6 +324,7 @@ class Piece:
         r1 = r0 if r1 is None else r1
         a, b = np.asarray(a, float), np.asarray(b, float)
         jag = 0.0
+        a, b = self._inside(a, b, r0 * 2) if not cut else (a, b)
         if cut and self._top:
             t = self.top(*((a + b) / 2)[:2]) if abs(b[2] - a[2]) > 0.5 * np.linalg.norm(b - a) else (
                 INF if (a[2] < self.top(*a[:2]) and b[2] < self.top(*b[:2])) else -INF)
@@ -318,7 +344,7 @@ class Piece:
             self.add_lo(V, F, hi_l, smooth=True)
         if lo_l:
             V, F, _ = self._tube(a, b, r0 * fat, r1 * fat, low, 1, tip, 0, math.pi / 4 if low == 4 else math.pi, 0)
-            self.add_lo(V, F[:low] + F[low + 1:], lo_l)
+            self.add_lo(V, F[:low] + F[low + 1:] if cut and a[2] < -0.05 else F, lo_l)      # a buried foot needs no end
 
     def lashing(self, c, axis, r, h=0.07, lods=(0,), mat='rope', turns=4):
         """Rope wound round a post at c; axis is the post's."""
@@ -342,7 +368,8 @@ class Piece:
         q = 6
         r2 = r + tr * 1.3
         ring = lambda t, rr: np.array([c + R[:, 0] * t + (R[:, 1] * math.cos(2 * math.pi * j / q) + R[:, 2] * math.sin(2 * math.pi * j / q)) * rr * 1.06 for j in range(q)])
-        V, F = prism(ring(-h / 2, r2), ring(h / 2, r2), False, False)
+        A, B, C = ring(-h / 2, r * 0.68), ring(0, r2 * 1.03), ring(h / 2, r * 0.68)       # closed down onto the post at both ends
+        V, F = np.vstack([A, B, C]), [(i * q + j, i * q + (j + 1) % q, i * q + q + (j + 1) % q, i * q + q + j) for i in (0, 1) for j in range(q)]
         self.add_lo(V, F, lods, smooth=True)
 
     # --- stone
@@ -453,7 +480,7 @@ class Piece:
             a = a * (1 + np.array([[r.uniform(-0.25, 0.25) for _ in range(3)] for _ in range(8)]))
             V = (a * dims / 2) @ Rr.T + c
             self.add_hi(mat, V, BOXF, 'chunk', Rr)
-            self.add_lo(V, BOXF[1:], lods)
+            self.add_lo(V, BOXF, lods)
 
     def heap(self, mat, x0, x1, y0, y1, h, lods=(0,), nx=7, ny=6, edge=0.05, sink=0.35, clipy=None):
         """A mound of spoil: h(x, y) is its height, falling under the ground at its rim."""
@@ -497,6 +524,9 @@ class Piece:
                 hv = [q[1] for q in hole]
             V, F, D = [], [], []
             idx = {}
+            if peel_on and peel > 0:
+                Q = np.array([[us[i] + ps, topv(us[i]) * j / nv, s * 3.0] for i in range(nu + 1) for j in range(nv + 1) for s in (1, -1)])
+                bare = fbm(Q, 3.2, 3, ps).reshape(nu + 1, nv + 1, 2)
 
             def vid(i, j, s):
                 if (i, j, s) not in idx:
@@ -504,8 +534,7 @@ class Piece:
                     v = topv(u) * j / nv
                     d = 0.0
                     if peel_on and peel > 0:
-                        q = np.array([[u * 1.0 + ps, v, s * 3.0]])
-                        m = float(fbm(q, 3.2, 3, ps)[0]) + (peel - 0.62) * 1.6 + 0.35 * (1 - v / lv) * peel
+                        m = float(bare[i, j, 0 if s > 0 else 1]) + (peel - 0.62) * 1.6 + 0.35 * (1 - v / lv) * peel
                         if self.crack is not None:
                             m += 0.45 * max(0, 1 - self.crack(*(O + U * u + Vv * v)) / 0.10)
                         d = 1.0 if m > 0.16 else 0.0
@@ -675,7 +704,9 @@ class Piece:
                     if self._top and not ok3(pos((ua + ub) / 2, 0.5 * max(vmax((ua + ub) / 2), 0.05), 0)):
                         continue
                     sv = segv if lod == 2 else 1
-                    P = np.zeros((2, sv + 1, 3))
+                    hip = n == 1 and vmax(1e-3) < vmax(lu / 2) - 1e-3
+                    gs = (0, 0.25, 0.75, 1) if hip else (0, 1)
+                    P = np.zeros((len(gs), sv + 1, 3))
                     # a hip's low panel is the trapezoid itself
                     for j, t in enumerate(np.linspace(0, 1, sv + 1)):
                         v = t * vmax(lu / 2)
@@ -689,7 +720,8 @@ class Piece:
                         else:
                             lo_u, hi_u = ua, ub
                             v = t * min(vmax((ua + ub) / 2), vmax(lu / 2))
-                        P[0, j], P[1, j] = pos(lo_u, v, 0.02), pos(hi_u, v, 0.02)
+                        for gi, g in enumerate(gs):
+                            P[gi, j] = pos(lo_u + (hi_u - lo_u) * g, v, 0.02)
                     V, F = grid(P)
                     self.add_lo(V, F, (lod,))
 
@@ -725,19 +757,22 @@ class Piece:
                 self.add_lo(V, F, (lod,), smooth=True)
             if crest:
                 cu, cv = lu / 2, lv * 0.40
-                for ang in (0, 2.094, 4.189):       # three curling flames about a point
+                seams = []
+                for ang in (-math.pi / 2, -math.pi / 2 + 2.094, -math.pi / 2 + 4.189):      # three embers in a ring, as on the Dojo
                     pts = []
-                    for t in np.linspace(0, 1, 12):
-                        rr = crest * (0.10 + 0.40 * t)
-                        w = crest * 0.20 * math.sin(math.pi * t ** 0.75) * (1 - 0.25 * t)
-                        an = ang + 0.9 * t * t
-                        c, s = math.cos(an), math.sin(an)
-                        for q in (-1, 1):
-                            x, y = rr, q * w
-                            pts.append((cu + s * x + c * y, cv - c * x + s * y))
-                    G = np.array([[S(x, y, d * 1.7) for (x, y) in pts[q::2]] for q in (0, 1)])
-                    V, F = grid(G if flip > 0 else G[::-1])
-                    self.add_hi('crest', V, F, 'dense', R)
+                    for t in np.linspace(0, 1, 14):
+                        rr = crest * (0.055 + 0.30 * t)
+                        w = crest * 0.125 * math.sin(math.pi * t ** 0.85) ** 0.75
+                        c, s = math.cos(ang), math.sin(ang)
+                        pts.append([(cu + c * rr - s * k * w, cv + s * rr + c * k * w) for k in (-1, 1)])
+                    seams.append(pts)
+                seams.append([[(cu + math.cos(a) * crest * k, cv + math.sin(a) * crest * k) for k in (0.42, 0.50)] for a in np.linspace(0, 2 * math.pi, 49)])
+                for pts in seams:
+                    G = np.array([[S(x, y, d * 1.7) for x, y in (q[k] for q in pts)] for k in (0, 1)])
+                    V, F = grid(G)
+                    f = F[len(F) // 2]
+                    n = np.cross(V[f[1]] - V[f[0]], V[f[2]] - V[f[0]])
+                    self.add_hi('crest', V, F if np.dot(n, N) * d > 0 else [tuple(reversed(f)) for f in F], 'dense', R)
 
     def tris(self, lod):
         return sum(len(f) - 2 for q in self.lo if lod in q['lods'] for f in q['F'])

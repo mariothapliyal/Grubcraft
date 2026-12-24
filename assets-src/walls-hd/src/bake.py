@@ -16,6 +16,7 @@ import geom
 
 SPACING = 12.0
 UVSIZE = {k: v['size'] for k, v in mats.SPEC.items()}
+WOOD = ('timber', 'log', 'raw', 'black', 'lacquer')
 RECIPE = {   # bevel width, bevel segs, subdivision kind, levels, noise amplitude, frequency
     'beam': (0.008, 2, 'SIMPLE', 2, 0.0035, 7), 'stone': (0.012, 2, 'SIMPLE', 2, 0.013, 7), 'chunk': (0.012, 1, 'CATMULL_CLARK', 2, 0.010, 9),
     'dense': (0, 0, None, 0, 0.0, 1), 'flat': (0, 0, None, 0, 0.0025, 5), 'cloth': (0, 0, None, 0, 0.0, 1), 'spoil': (0, 0, None, 0, 0.030, 7),
@@ -50,6 +51,8 @@ def mesh_obj(name, V, F, mat=None, smooth=True):
 def face_uv(h):
     """Source UVs: each face projected along its main axis in the part's own frame, grain along U."""
     V, R, size = h['V'] @ h['R'], h['R'], h['scale'] or UVSIZE[h['mat']]
+    if h['mat'] in WOOD:        # long grain: it still reads as grain when a texel is big
+        V[:, 0] *= 0.38
     out = []
     if h['cyl'] is not None:
         c, r = h['cyl']
@@ -137,7 +140,7 @@ def build_source(p, ox, mat):
     return objs
 
 
-def bake_set(pieces, out, size=2048, samples=6, targets=None, scale_far=0.55):
+def bake_set(pieces, out, size=2048, samples=6, targets=None, scale_far=0.42):
     t0 = time.time()
     sc = reset()
     os.makedirs(out, exist_ok=True)

@@ -1,13 +1,16 @@
-"""Ember Clans gate, Yagura Gatehouse (with their door leaves) and the six towers, whole, going up, damaged and
-cut into falling chunks.
+"""Ember Clans gate and Yagura Gatehouse (with their door leaves), whole, going up, damaged and cut into falling
+chunks.
 
-A gate's passage runs along X, its wall line along Y; a tower's front is -Y (+Z in the game). Fixed by the game:
+A gate's passage runs along X, its wall line along Y. Fixed by the game:
 doorway open for |y| < 1.42, leaves 1.47 long hinged 0.31 (gate) and 0.49 (gatehouse) behind the wall line,
 gatehouse deck at 2.0."""
 import math
+from functools import partial
 import numpy as np
 from geom import Piece, INF, n1, rot, unit
 from parts import (FOOT, pier, paving, coping, hip_roof, nobori, lantern, studs, crack_line, spill)
+
+Piece = partial(Piece, fp=(0.76, 2.0))        # wreckage stays inside the footprint
 
 FLOOR = 0.04
 PASS = 1.42

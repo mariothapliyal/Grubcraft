@@ -12,13 +12,15 @@ def sets():
     d = {'palisade': W.palisade, 'stone_wall': lambda: sum(W.stone_wall(), []), 'castle_wall': lambda: sum(W.castle_wall(), [])} 
     try:
         import ember_gates as G
+        import ember_towers as T
         d.update(G.SETS)
-    except ImportError:
-        pass
+        d.update(T.SETS)
+    except ImportError as e:
+        print('left out:', e)
     return d
 
 
-NEAR1 = {'gate': 5000, 'tower': 6000}
+NEAR1 = {'gate': 5000, 'yagura_gatehouse': 5000}     # most triangles at level 1; the towers take 6000
 if __name__ == '__main__':
     name = sys.argv[1]
     size = int(sys.argv[2]) if len(sys.argv) > 2 else 2048
@@ -33,6 +35,6 @@ if __name__ == '__main__':
         print(f'{p.name:30s}', [p.tris(l) for l in (0, 2, 3)])
     if not os.environ.get('COUNT'):
         import bake
-        near = next((v for k, v in NEAR1.items() if name.startswith(k)), 1000)
+        near = next((v for k, v in NEAR1.items() if name.startswith(k)), 6000 if name not in ('palisade', 'stone_wall', 'castle_wall') else 1000)
         t = {p.name: (near if p.tris(0) > near * 1.3 else int(p.tris(0) * 0.45)) for p in P}
         bake.bake_set(P, '/tmp/walls-try/' + name if only else os.path.join(os.environ.get('OUT', '/mnt/project-files/assets-src/revamp/ember'), name), size, spp, t)
