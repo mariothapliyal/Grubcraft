@@ -554,6 +554,7 @@ impl Running {
             sky_news,
             debris_told,
             jam_told,
+            ice_told,
             renderer,
             hud,
             talk,
@@ -746,6 +747,7 @@ impl Running {
         *talk = Default::default();
         *debris_told = None;
         *jam_told = None;
+        *ice_told = None;
         renderer.clear_particles();
         hud.forget_readout();
         hud.big_map = false;

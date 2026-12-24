@@ -646,6 +646,8 @@ impl Running {
                                 | Role::Ramp
                                 | Role::Stakes
                                 | Role::Barricade
+                                | Role::Bank
+                                | Role::Channel
                                 | Role::Trap
                         )
                     ),
