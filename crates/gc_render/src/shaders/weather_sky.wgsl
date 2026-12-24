@@ -118,7 +118,7 @@ fn cs_noise(@builtin(global_invocation_id) id: vec3<u32>) {
 // Noise tiles across a cloud base's own height, and how deep the deck is.
 const DECK_SCALE: f32 = 0.105;
 const DECK_DEPTH: f32 = 0.62;
-const STEPS: i32 = 14;
+const STEPS: i32 = 18;
 
 fn deck_cover(d: vec3<f32>) -> f32 {
     let cover = s.sun_color.w;
@@ -258,5 +258,5 @@ fn cs_dome(@builtin(global_invocation_id) id: vec3<u32>) {
     let flat_len = sqrt(max(1.0 - up * up, 0.0));
     let d = vec3<f32>(cos(turn) * flat_len, up, sin(turn) * flat_len);
     let jitter = fract(52.9829189 * fract(dot(vec2<f32>(at), vec2<f32>(0.06711056, 0.00583715))));
-    textureStore(dome, vec2<i32>(at), sky_at(d, 0.25 + 0.5 * jitter));
+    textureStore(dome, vec2<i32>(at), sky_at(d, 0.42 + 0.16 * jitter));
 }

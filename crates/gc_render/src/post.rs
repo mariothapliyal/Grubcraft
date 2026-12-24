@@ -723,13 +723,29 @@ impl PostGpu {
 mod tests {
     use super::*;
 
-    /// The shader's `Grade` is ten vec4s and the distortions; the buffer
-    /// must match it.
+    /// The shader's `Grade` is ten vec4s, the distortions, the camera's three
+    /// rays and the way rain falls; the buffer must match it.
     #[test]
     fn the_grade_uniform_matches_the_shaders() {
-        assert_eq!(size_of::<Grade>(), (10 + MAX_DISTORTIONS) * 16);
+        assert_eq!(size_of::<Grade>(), (14 + MAX_DISTORTIONS) * 16);
         let shader = include_str!("shaders/post.wgsl");
         assert!(shader.contains(&format!("distort: array<vec4<f32>, {MAX_DISTORTIONS}>")));
+    }
+
+    #[test]
+    fn the_screens_rays_run_from_the_eye_through_the_corners() {
+        use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
+        let (eye, at) = (
+            glam::Vec3::new(3.0, 12.0, 9.0),
+            glam::Vec3::new(1.0, 0.0, -2.0),
+        );
+        let view = perspective(0.6, 1.5, 0.5, 200.0) * look_at_mat4(eye, at, glam::Vec3::Y);
+        let [middle, right, up] = screen_rays(view);
+        assert!(middle.dot((at - eye).normalize()) > 0.9999);
+        for (x, y) in [(-1.0, -1.0), (1.0, 0.5), (0.3, 1.0)] {
+            let seen = view * (eye + (middle + right * x + up * y) * 7.0).extend(1.0);
+            assert!((seen.x / seen.w - x).abs() < 1e-3 && (seen.y / seen.w - y).abs() < 1e-3);
+        }
     }
 
     #[test]
