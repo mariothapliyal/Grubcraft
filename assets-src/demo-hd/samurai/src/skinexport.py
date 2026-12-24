@@ -22,7 +22,7 @@ for sd in 'LR':
               ('forearm.' + sd, 'upperarm.' + sd, 'lowerarm01.' + sd), ('hand.' + sd, 'forearm.' + sd, 'wrist.' + sd),
               ('thigh.' + sd, 'hips', 'upperleg01.' + sd), ('shin.' + sd, 'thigh.' + sd, 'lowerleg01.' + sd),
               ('foot.' + sd, 'shin.' + sd, 'foot.' + sd)]
-BONES += [('weapon', 'hand.L', 'wrist.L')]
+BONES += [('weapon.L', 'hand.L', 'wrist.L'), ('weapon.R', 'hand.R', 'wrist.R')]
 NAMES = [b[0] for b in BONES]
 BI = {n: i for i, n in enumerate(NAMES)}
 PAR = [BI[b[1]] if b[1] else -1 for b in BONES]
@@ -33,7 +33,7 @@ def mh_to_bone(rest):
     """for every MakeHuman bone, the index of the nearest ancestor-or-self that drives one of our bones"""
     drive = {}
     for n, p, mh in BONES:
-        if n in ('helmet', 'banner', 'weapon'):
+        if n in ('helmet', 'banner', 'weapon.L', 'weapon.R'):
             continue
         drive[mh] = BI[n]
     out = np.zeros(len(rest.names), int)
@@ -59,18 +59,20 @@ def vertex_weights(c, M):
             if nm.endswith(sfx) or any(nm.startswith(pre + sfx) for pre in ('sode', 'kote', 'cuff', 'tie', 'suneate', 'waraji')):
                 side = sfx
         one = None
+        two = None
         if g == 'helmet' or nm.startswith(('eye',)):
             one = 'helmet' if g == 'helmet' else 'head'
         elif g == 'banner':
             one = 'banner'
         elif g == 'weapon':
-            one = 'weapon'
+            one = 'weapon.L'
         elif nm.startswith(('do', 'munaita', 'watagami', 'maedate')):
             one = 'chest'
         elif nm.startswith('kusazuri'):
             k = int(nm[len('kusazuri'):].split('_')[0])
             ang = 2 * np.pi * (k + 0.5) / 8
-            one = 'thigh.L' if np.sin(ang) >= 0 else 'thigh.R'
+            one = None
+            two = ('thigh.L' if np.sin(ang) >= 0 else 'thigh.R')
         elif nm.startswith('sode'):
             one = 'upperarm.' + nm[4]
         elif nm.startswith(('kote', 'cuff')):
@@ -81,10 +83,24 @@ def vertex_weights(c, M):
             one = 'foot.' + nm[6]
         J = np.zeros((len(p.V), 4), np.uint8)
         Wt = np.zeros((len(p.V), 4), np.float32)
-        if one:
+        if two:       # skirt plate: half on the hips, half on the thigh, so it swings less than the leg
+            J[:, 0] = BI['hips']; Wt[:, 0] = 0.55
+            J[:, 1] = BI[two]; Wt[:, 1] = 0.45
+        elif one:
             J[:, 0] = BI[one]; Wt[:, 0] = 1.0
         else:
-            d, idx = tree.query(p.V, k=4)
+            tr, ids = tree, None
+            lim = None
+            if nm.startswith(('hakama', 'wrap')) and nm[-1] in 'LR':
+                lim = c.cl['leg' + nm[-1]] | c.cl['foot' + nm[-1]]
+            elif nm.startswith('sleeve'):
+                lim = c.cl['arm' + nm[-1]] | c.cl['hand' + nm[-1]]
+            if lim is not None:
+                ids = np.flatnonzero(lim)
+                tr = cKDTree(c.Vp[ids])
+            d, idx = tr.query(p.V, k=4)
+            if ids is not None:
+                idx = ids[idx]
             d = np.maximum(d, 1e-4)
             w = 1.0 / d ** 2
             w /= w.sum(1, keepdims=True)
@@ -143,7 +159,7 @@ def frame_world(rest, name, hips_bind_world, bind_world, V):
     W = world(pose)
     # helmet follows head; banner follows chest; weapon follows the hips rigidly (sheathed at the belt)
     Hb = hips_bind_world
-    W[BI['weapon']] = W[BI['hips']] @ np.linalg.inv(Hb) @ bind_world[BI['weapon']]
+    W[BI['weapon.L']] = W[BI['hips']] @ np.linalg.inv(Hb) @ bind_world[BI['weapon.L']]
     return W
 
 
@@ -194,7 +210,8 @@ def run(out, vid, lods, anim=True):
         if bind_world is None:
             bind_world = world(c.pose)
             # weapon bone: starts as the left hand bone (it is its child)
-            bind_world[BI['weapon']] = bind_world[BI['hand.L']].copy()
+            bind_world[BI['weapon.L']] = bind_world[BI['hand.L']].copy()
+            bind_world[BI['weapon.R']] = bind_world[BI['hand.R']].copy()
             bT, bQ = locals_from_world(bind_world)
             ibm = np.array([np.linalg.inv(w) for w in bind_world])
             if anim:

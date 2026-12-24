@@ -342,12 +342,12 @@ def add_garments(c, M, tor, V, D):
         K = c.info['knee' + side]
         A = c.info['ankle' + side]
         path = [Hh + (Hh - pose.pt('root')) * 0.15, Hh, K, K + (A - K) * 0.5, A]
-        hak_end = 0.74
+        hak_end = 0.57
         kf = lambda s: (0.30 * np.clip(s / 0.28, 0, 1) ** 0.8 + 0.18 * np.clip((s - 0.55) / 0.2, 0, 1)) if s < 0.99 else 0.0
         M.add(limb_garment(c, 'hakama' + side, 'hakama', path, ['leg' + side], n(26, 8), n(24, 8), kf, lambda s: 0.022, fold=0.07, seed=sx + 3,
                            hint=tuple(c.ez), s0=0.0, s1=hak_end, pleats=n(9, 5), pleat_amp=0.05))
         M.add(limb_garment(c, 'wrap' + side, 'kimono', path, ['leg' + side], n(8, 3), n(16, 8), lambda s: 0.0, lambda s: 0.012, fold=0.04, seed=sx + 9,
-                           hint=tuple(c.ez), s0=0.62, s1=1.0))
+                           hint=tuple(c.ez), s0=0.47, s1=1.0))
     # obi
     r1 = tor.ring(0.0, 0.040, n(28, 10)); r2 = tor.ring(0.085, 0.040, n(28, 10))
     i1 = tor.ring(0.0, 0.020, n(28, 10)); i2 = tor.ring(0.085, 0.020, n(28, 10))
