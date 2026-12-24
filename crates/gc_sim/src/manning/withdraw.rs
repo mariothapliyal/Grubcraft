@@ -153,15 +153,20 @@ impl World {
 }
 
 impl Conquest {
-    /// Every piece of the walkway wall slot `i` is part of.
+    /// Every piece with a walkway of the wall slot `i` is part of, on past
+    /// its gates (a plain Gate bears nobody).
     fn walkway_of(&self, i: usize) -> Vec<usize> {
         let s = &self.structures;
         let owner = s.owner_of(i);
         let walk = |j: usize| {
-            s.shares(s.owner_of(j), owner) && s.walkway(j) && s.finished(j) && s.powered(j)
+            s.shares(s.owner_of(j), owner)
+                && (s.walkway(j) || s.is_gate(j))
+                && s.finished(j)
+                && s.powered(j)
         };
         let (mut out, mut others) = (Vec::new(), Vec::new());
         s.stretch(i, walk, s.slots().max(STAIR_TILES), &mut out, &mut others);
+        out.retain(|&j| s.walkway(j));
         out
     }
 

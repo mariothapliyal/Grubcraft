@@ -50,10 +50,10 @@ fn run(real: &Real, report: &mut Report) {
     fallen_back(real, report);
 }
 
-/// A Stone Wall of `player` 0's right across the map along `row`, with a
-/// Gate at [`GATE_X`] (a quarter turned), its handle.
-fn wall(real: &Real, world: &mut World, row: i32) -> StructureHandle {
-    let (stone, gate) = (real.building("Stone Wall"), real.building("Gate"));
+/// A wall of `player` 0's right across the map along `row`, of pieces of
+/// `name`, with a Gate at [`GATE_X`] (a quarter turned), its handle.
+fn wall(real: &Real, world: &mut World, name: &str, row: i32) -> StructureHandle {
+    let (stone, gate) = (real.building(name), real.building("Gate"));
     let stats = &real.table.stats[usize::from(gate)];
     let span = GATE_X..GATE_X + i32::from(stats.width.max(stats.depth));
     let mut pieces: Vec<_> = (0..TILES as i32)
@@ -71,7 +71,7 @@ fn piece(w: &World, at: (i32, i32)) -> StructureHandle {
 
 fn winched(real: &Real, report: &mut Report) {
     let mut w = Arena::new(TILES).world(real, 3, 0);
-    let gate = wall(real, &mut w, WALL_Y);
+    let gate = wall(real, &mut w, "Stone Wall", WALL_Y);
     let [yari, katana, _] = real.ember_line();
     // Its owner's horse waits inside, out of the way: the Gate is Locked.
     w.tick(&[order(
@@ -136,7 +136,7 @@ fn winched(real: &Real, report: &mut Report) {
 
 fn squeezed(real: &Real, report: &mut Report) {
     let mut w = Arena::new(TILES).world(real, 4, 0);
-    wall(real, &mut w, WALL_Y);
+    wall(real, &mut w, "Stone Wall", WALL_Y);
     let [yari, _, _] = real.ember_line();
     let gap = piece(&w, (GAP_X, WALL_Y));
     let wear = |w: &World| w.structures().unwrap().get(gap).map(|v| v.wear);
@@ -197,8 +197,9 @@ fn squeezed(real: &Real, report: &mut Report) {
 
 fn fallen_back(real: &Real, report: &mut Report) {
     let mut w = Arena::new(TILES).world(real, 5, 0);
-    wall(real, &mut w, WALL_Y);
-    let gate = wall(real, &mut w, INNER_Y);
+    // (Men stand two deep on a Castle Wall, or six regiments wouldn't fit.)
+    wall(real, &mut w, "Castle Wall", WALL_Y);
+    let gate = wall(real, &mut w, "Castle Wall", INNER_Y);
     put_up(&mut w, 0, &[(real.building("Castle Keep"), (46, 80), 0)]);
     let [yari, _, yumi] = real.ember_line();
     let men: Vec<_> = (0..3)
