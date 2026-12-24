@@ -373,22 +373,36 @@ def add_garments(c, M, tor, V, D):
     for side, sx in SIDES:
         h = c.info['hand' + side]
         S = pose.pt('upperarm01.' + side)
-        if getattr(D, 'detail', False):    # cloth over the shoulder, mostly under the plate and strap, not a ball
-            M.add(ellipsoid('shoulder' + side, 'kimono', S - c.ey * 0.030 + c.ex * sx * 0.004, (0.054, 0.056, 0.056), nu=n(16, 8), nv=n(10, 5), uv_rect=R_('kimono')))
-        else:
-            M.add(ellipsoid('shoulder' + side, 'kimono', S - c.ey * 0.015, (0.066, 0.066, 0.066), nu=n(16, 8), nv=n(10, 5), uv_rect=R_('kimono')))
         E = h['E']
-        W = pose.pt('wrist.' + side) if False else h['W']
-        Wp = pose.pt('lowerarm01.' + side, 'tail') if False else h['W']
-        path = [S - c.ey * 0.03, S + (E - S) * 0.5, E, E + (Wp - E) * 0.55, Wp]
+        Wp = h['W']
         arm_cls = ['arm' + side]
         det = getattr(D, 'detail', False)
-        M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8),
-                           lambda s: (0.12 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.035 + 0.07 * np.exp(-((s - 0.46) / 0.12) ** 2)) * (0.72 if getattr(D, 'hero', False) else 1.0) * ((1 - 0.8 * float(np.clip((s - 0.86) / 0.14, 0, 1))) if det else 1.0),
-                           lambda s: 0.012 - 0.008 * s, fold=(0.11 if det else 0.10), seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=(4 if det else n(5, 3)), pleat_amp=(0.10 if det else 0.07), rclamp=(0.035, 0.085)))
-        if det:    # chain-mail sleeve over the forearm under the splints
-            M.add(limb_garment(c, 'mail' + side, 'metal', path, arm_cls, 112, 132, lambda s: 0.30, lambda s: 0.012, fold=0.0, seed=sx, hint=tuple(c.ez),
-                               s0=0.50, s1=0.93, rclamp=(0.035, 0.085), diamond=(0.0085, 0.0016)))
+        kfun = lambda s: (0.12 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.035 + 0.07 * np.exp(-((s - 0.46) / 0.12) ** 2)) * (0.72 if getattr(D, 'hero', False) else 1.0)
+        if not det:
+            M.add(ellipsoid('shoulder' + side, 'kimono', S - c.ey * 0.015, (0.066, 0.066, 0.066), nu=n(16, 8), nv=n(10, 5), uv_rect=R_('kimono')))
+            path = [S - c.ey * 0.03, S + (E - S) * 0.5, E, E + (Wp - E) * 0.55, Wp]
+            M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8), kfun,
+                               lambda s: 0.012 - 0.008 * s, fold=0.10, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=n(5, 3), pleat_amp=0.07, rclamp=(0.035, 0.085)))
+            continue
+        # one piece of cloth from the collar over the shoulder to the wrist, folds pulling towards the raised arm
+        collar = c.S0 + c.ey * 0.50 + c.ex * sx * 0.045
+        Pc = S + (collar - S) * 0.75
+        path = [Pc, S - c.ey * 0.02, S + (E - S) * 0.5, E, E + (Wp - E) * 0.55, Wp]
+        seg = [np.linalg.norm(path[i + 1] - path[i]) for i in range(len(path) - 1)]
+        tot = sum(seg)
+        s_sh = seg[0] / tot
+        s_el = sum(seg[:3]) / tot
+        L_old = np.linalg.norm(S - E) + np.linalg.norm(E - Wp) + 0.03
+        s_e = (tot - 0.07 * L_old) / tot
+        def kd(s, kfun=kfun):
+            u = s * tot / L_old                     # old parameter scale for the arm part
+            u0 = (s - s_sh) * tot / L_old
+            base = kfun(float(np.clip(u0 + 0.03, 0, 1))) * (1 - 0.8 * float(np.clip((u0 - 0.86) / 0.14, 0, 1)))
+            return (1 + base) * (0.58 + 0.42 * float(np.clip(s / max(s_sh * 1.6, 1e-3), 0, 1)) ** 0.8) - 1
+        M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, 44, 36, kd, lambda s: 0.012 - 0.008 * s, fold=0.11, seed=sx + 7,
+                           hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=4, pleat_amp=0.10, rclamp=(0.035, 0.085)))
+        M.add(limb_garment(c, 'mail' + side, 'metal', path, arm_cls, 112, 132, lambda s: max(0.30, kd(s) + 0.12), lambda s: 0.012, fold=0.0, seed=sx, hint=tuple(c.ez),
+                           s0=s_el + 0.015, s1=s_e, rclamp=(0.035, 0.085), diamond=(0.0085, 0.0016)))
     # hakama (wide trousers) and leg wraps
     for side, sx in SIDES:
         Hh = pose.pt('upperleg01.' + side)
@@ -414,6 +428,8 @@ def add_armour(c, M, tor, V, D):
     pose, rest = c.pose, c.rest
     nlame = 6 if D.level < 2 else 3
     h0, h1 = 0.03, 0.43
+    if getattr(D, 'detail', False):
+        nlame, h1 = 7, 0.49
     step = (h1 - h0) / nlame
     for k in range(nlame):
         a = h0 + step * k
@@ -524,9 +540,9 @@ def add_armour(c, M, tor, V, D):
         yaw_n = nz(yaw_n - down * np.dot(yaw_n, down))
         base = S + yaw_n * 0.060 + c.ey * 0.035
         Gs_ = []
-        for k in range(ns):
-            top = k * 0.062
-            w = 0.19 + 0.012 * k
+        for k in range(-1 if getattr(D, 'detail', False) else 0, ns):
+            top = k * 0.062 if k >= 0 else -0.030
+            w = 0.19 + 0.012 * max(k, 0) - (0.016 if k < 0 else 0)
             nz_ = n(9, 4); nzv = n(3, 2)
             G = np.zeros((nz_, nzv, 3))
             wid = nz(np.cross(down, yaw_n))
