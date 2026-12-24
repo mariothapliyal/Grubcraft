@@ -81,8 +81,16 @@ pub struct SceneryBatch {
 /// (`high` false) or on the High and Ultra one.
 pub(crate) fn shader_source_for(high: bool) -> String {
     format!(
-        "{}\nconst SWAY_MAX: f32 = {:?};\nconst POSITION_SCALE: f32 = {:?};\n{}",
+        "{}\n{}",
         crate::rock::world_source_for(high),
+        own_source(high)
+    )
+}
+
+/// The scenery's own part of it, which the plants' shader has too.
+pub(crate) fn own_source(high: bool) -> String {
+    format!(
+        "const SWAY_MAX: f32 = {:?};\nconst POSITION_SCALE: f32 = {:?};\n{}",
         SWAY_MAX,
         POSITION_SCALE,
         crate::variant::select(
@@ -154,6 +162,8 @@ pub(crate) struct SceneryGpu {
     still: Vec<u8>,
     still_next: Vec<u8>,
     still_version: u64,
+    /// The realistic look's own models, numbered after `models`' (plants.rs).
+    plants: Option<crate::plants::Plants>,
 }
 
 /// A scenery pipeline made from `shader` (the Standard module or the Ultra
@@ -254,6 +264,7 @@ pub(crate) fn make(
         still: Vec::new(),
         still_next: Vec::new(),
         still_version: 0,
+        plants: None,
     }
 }
 
@@ -268,6 +279,18 @@ impl SceneryGpu {
         self.models
             .as_ref()
             .map_or(0, |m| m.vertices.size() + m.indices.size())
+            + self.plants.as_ref().map_or(0, |p| p.bytes)
+    }
+
+    /// Models of the scenery pack itself, before the plants'.
+    fn own_models(&self) -> usize {
+        self.models.as_ref().map_or(0, |m| m.models.len())
+    }
+
+    pub fn set_plants(&mut self, plants: crate::plants::Plants) {
+        self.plants = Some(plants);
+        self.draws.clear();
+        self.still_version += 1;
     }
 
     /// Instances left undrawn this frame for want of room.
@@ -346,7 +369,14 @@ impl SceneryGpu {
         for b in batches {
             let end = b.first.saturating_add(b.count).min(count as u32);
             let model = usize::from(b.model);
-            if b.first >= end || model >= models.models.len() {
+            let sways = match (models.models.get(model), &self.plants) {
+                (Some(m), _) => m.sways,
+                (None, Some(p)) if model - models.models.len() < p.len() => {
+                    p.sways(model - models.models.len())
+                }
+                _ => continue,
+            };
+            if b.first >= end {
                 continue;
             }
             self.draws.push(Draw {
@@ -354,7 +384,7 @@ impl SceneryGpu {
                 lod: usize::from(b.lod).min(LODS - 1),
                 shadow: b.shadow,
                 on_screen: b.on_screen,
-                still: b.shadow && !b.moves && !models.models[model].sways,
+                still: b.shadow && !b.moves && !sways,
                 first: b.first,
                 end,
             });
@@ -411,7 +441,8 @@ impl SceneryGpu {
             Part::MovingShadow => d.shadow && !d.still,
         };
         let mut bound = None;
-        for d in self.draws.iter().filter(wanted) {
+        let own = self.own_models();
+        for d in self.draws.iter().filter(wanted).filter(|d| d.model < own) {
             let model = &models.models[d.model];
             // Bound from its first vertex, never with a base vertex
             // (`SoldiersGpu::draw` says why).
@@ -425,6 +456,16 @@ impl SceneryGpu {
             calls += 1;
             drawn += d.end - d.first;
             tris += u64::from(len / 3) * u64::from(d.end - d.first);
+        }
+        if let Some(plants) = &self.plants {
+            let runs = (self.draws.iter().filter(wanted))
+                .filter(|d| d.model >= own)
+                .map(|d| {
+                    let lod = if shadow { d.shadow_lod() } else { d.lod };
+                    (d.model - own, lod, d.first, d.end)
+                });
+            let (c, d, t) = plants.draw(pass, shadow, &self.instances, runs);
+            (calls, drawn, tris) = (calls + c, drawn + d, tris + t);
         }
         (calls, drawn, tris)
     }

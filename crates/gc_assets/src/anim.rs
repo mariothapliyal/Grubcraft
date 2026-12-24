@@ -461,7 +461,7 @@ impl HalfRecord {
         } else {
             (other, self)
         };
-        (kill.pair == killed.pair && kill.kills() && !killed.kills()).then(|| PairRecord {
+        (kill.pair == killed.pair && kill.kills() && !killed.kills()).then_some(PairRecord {
             kill: kill.index,
             killed: killed.index,
             reach: kill.reach,
@@ -485,6 +485,9 @@ pub enum AnimError {
     /// A skeleton, joint, move, fit or pair points outside its tables or
     /// breaks their rules.
     Bad(&'static str, usize),
+    /// These two moves of joined packs are the halves of one kill, but do not
+    /// play as long or land together: one pack is older than the other.
+    Unlike(u32, u32),
 }
 
 impl fmt::Display for AnimError {
@@ -493,6 +496,10 @@ impl fmt::Display for AnimError {
             AnimError::Table(p, e) => write!(f, "{p}: {e}"),
             AnimError::Partial => write!(f, "model pack has only some of the anim tables"),
             AnimError::Bad(what, k) => write!(f, "anim {what} {k} is malformed"),
+            AnimError::Unlike(a, b) => write!(
+                f,
+                "moves {a} and {b} are one kill's halves but differ in length or contact"
+            ),
         }
     }
 }
@@ -737,8 +744,23 @@ pub struct AnimTables {
 }
 
 impl AnimTables {
-    /// Add `a`, whose fits name models counted from `first_model` here.
-    pub fn append(&mut self, a: &Anim<'_>, first_model: u32) {
+    /// The tables as a pack of them would be read.
+    pub fn as_anim(&self) -> Anim<'_> {
+        Anim {
+            skeletons: &self.skeletons,
+            joints: &self.joints,
+            moves: &self.moves,
+            frames: &self.frames,
+            fits: &self.fits,
+            fixes: &self.fixes,
+            pairs: &self.pairs,
+            halves: &self.halves,
+        }
+    }
+
+    /// Add `a`, whose fits name models counted from `first_model` here. The
+    /// halves of a kill that are in both must play as long and land together.
+    pub fn append(&mut self, a: &Anim<'_>, first_model: u32) -> Result<(), AnimError> {
         let (skeletons, joints, poses, fixes, moves) = (
             self.skeletons.len() as u32,
             self.joints.len() as u32,
@@ -770,8 +792,8 @@ impl AnimTables {
             killed: p.killed + moves,
             ..*p
         }));
-        // Kills whose two men came in different packs. The halves must play
-        // as long and land together, as the baker asks of those in one pack.
+        // Kills whose two men came in different packs, held to what the baker
+        // asks of those in one.
         let had = self.halves.len();
         let made = if a.halves.is_empty() {
             halves_of(a)
@@ -788,10 +810,15 @@ impl AnimTables {
             (m.frames, m.fps)
         };
         for (one, other) in new.iter().flat_map(|n| old.iter().map(move |o| (o, n))) {
-            if one.contact == other.contact && length(one) == length(other) {
-                self.pairs.extend(one.meet(other));
+            let Some(pair) = one.meet(other) else {
+                continue;
+            };
+            if one.contact != other.contact || length(one) != length(other) {
+                return Err(AnimError::Unlike(one.index, other.index));
             }
+            self.pairs.push(pair);
         }
+        Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
