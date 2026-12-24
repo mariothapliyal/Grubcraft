@@ -1,9 +1,10 @@
 //! Channels and moats (docs/39-water-engine.md, section 13): a **channel**
 //! ([`Role::Channel`]) is drawn like a wall, a tile at a time, and dug by
 //! workers. A finished tile **fills** once water reaches it: from a river or
-//! a lake beside it, or from a full channel tile beside it (corner to
-//! corner too, whoever dug it). Nobody walks through a full one, so no ladder, ram or
-//! siege tower gets to the wall behind it.
+//! a lake beside it (or a tile further off, over a bank too steep to dig),
+//! or from a full channel tile beside it (corner to corner too, whoever dug
+//! it). Nobody walks through a full one, so no ladder, ram or siege tower
+//! gets to the wall behind it.
 //!
 //! An attacker gets over by:
 //!
@@ -44,6 +45,9 @@ pub(crate) const ICED: u8 = 4;
 /// How far a dam must drop the river beside a channel for none of it to run
 /// in, height units: half a tile.
 pub const DRY_LOW: u16 = (HEIGHT_UNITS / 2) as u16;
+/// How far above a river or lake a channel may be dug and still fill from
+/// it, height units: a tile, so none runs up a cliff.
+const LIFT: i32 = HEIGHT_UNITS as i32;
 /// How far to either side of a gate, and how far out from it, its own
 /// crossing covers a channel, tiles.
 pub const CROSSING_SIDE: i32 = 1;
@@ -85,13 +89,12 @@ impl Structures {
         [x - sx, y - sy, w + 2 * sx, d + 2 * sy]
     }
 
-    /// Bring every channel to the water: `fed` says whether open water a
-    /// channel would fill from stands on a tile, and `iced` whether ice on
-    /// it bears foot. A channel full of water is shut to everyone, and an
+    /// Bring every channel to the water: `fed` says whether open water runs
+    /// into a channel on a tile, and `iced` whether ice on it bears foot. A channel full of water is shut to everyone, and an
     /// iced one to the heavy loads.
     fn fill(
         &mut self,
-        fed: impl Fn(i32, i32) -> bool,
+        fed: impl Fn(&Nav, i32, i32) -> bool,
         iced: bool,
         nav: &mut Nav,
         regs: &Regiments,
@@ -117,7 +120,7 @@ impl Structures {
         wet.resize(self.moat.len(), false);
         for &s in slots.iter() {
             let [x, y, _, _] = self.footprint(s);
-            if DIRS.iter().any(|&(dx, dy)| fed(x + dx, y + dy)) {
+            if fed(nav, x, y) {
                 wet[s] = true;
                 queue.push(s);
             }
@@ -192,7 +195,7 @@ impl World {
         };
         let (flood, terrain) = (&self.flood, &self.terrain);
         c.structures.fill(
-            |x, y| feeds(flood, terrain, x, y),
+            |nav, x, y| sources(terrain, nav, x, y).any(|t| runs(flood, t)),
             flood.ice().thick(),
             &mut self.nav,
             &self.regiments,
@@ -210,7 +213,13 @@ impl World {
     /// Whether a channel dug at tile `(x, y)` would fill from the water
     /// beside it now.
     pub fn channel_fed(&self, x: i32, y: i32) -> bool {
-        (DIRS.iter()).any(|&(dx, dy)| feeds(&self.flood, &self.terrain, x + dx, y + dy))
+        (self.channel_sources(x, y)).any(|t| runs(&self.flood, t))
+    }
+
+    /// The tiles of river and lake a channel dug at tile `(x, y)` would
+    /// fill from, run low or not.
+    pub fn channel_sources(&self, x: i32, y: i32) -> impl Iterator<Item = (i32, i32)> + '_ {
+        sources(&self.terrain, &self.nav, x, y)
     }
 
     /// The channel tiles dug, as `(x, y)`, each with whether it is full of
@@ -229,8 +238,31 @@ impl World {
     }
 }
 
-/// Whether tile `(x, y)` is water that runs into a channel beside it: a lake,
-/// or a river no dam has dropped [`DRY_LOW`] or more.
-fn feeds(flood: &Flood, terrain: &Terrain, x: i32, y: i32) -> bool {
-    terrain.tile_under_water(x, y) && flood.rivers().low_at(x, y) < DRY_LOW
+/// The water tiles a channel at tile `(x, y)` fills from: those beside it,
+/// and those a tile further straight on over a bank too steep to dig.
+fn sources<'a>(
+    terrain: &'a Terrain,
+    nav: &'a Nav,
+    x: i32,
+    y: i32,
+) -> impl Iterator<Item = (i32, i32)> + 'a {
+    DIRS.iter().filter_map(move |&(dx, dy)| {
+        let bank = (x + dx, y + dy);
+        let far = (x + 2 * dx, y + 2 * dy);
+        let water = |t: (i32, i32)| {
+            terrain.tile_under_water(t.0, t.1)
+                && (terrain.over_water((x, y), t)).is_some_and(|lift| lift <= LIFT)
+        };
+        if water(bank) {
+            Some(bank)
+        } else {
+            (nav.deep_ground(bank.0, bank.1) && water(far)).then_some(far)
+        }
+    })
+}
+
+/// Whether the water on tile `t` runs into a channel by it: a lake's, or a
+/// river's no dam has dropped [`DRY_LOW`] or more.
+fn runs(flood: &Flood, t: (i32, i32)) -> bool {
+    flood.rivers().low_at(t.0, t.1) < DRY_LOW
 }

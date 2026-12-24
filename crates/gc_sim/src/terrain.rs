@@ -1160,6 +1160,14 @@ impl Terrain {
         index_in(self.tiles, x, y).is_some_and(|i| self.height[i] < self.level_of(i))
     }
 
+    /// How far tile `at` lies over the level of the water of tile `water`,
+    /// height units; `None` off the map.
+    pub(crate) fn over_water(&self, at: (i32, i32), water: (i32, i32)) -> Option<i32> {
+        let i = index_in(self.tiles, at.0, at.1)?;
+        let j = index_in(self.tiles, water.0, water.1)?;
+        Some(i32::from(self.height[i]) - i32::from(self.level_of(j)))
+    }
+
     /// Whether something at `from` fights downhill against something at `to`.
     pub fn downhill(&self, from: FxVec2, to: FxVec2) -> bool {
         self.tiles != 0 && self.height(from) - self.height(to) >= HIGH_GROUND
