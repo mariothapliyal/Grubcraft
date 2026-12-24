@@ -33,6 +33,7 @@
 //!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
+//!        gc_artbake --check-model DIR [--kind KIND] [--like NAME] [--triangles A,B,C,D]  (is a delivered model fit to bake?)
 //! A skinned model's levels 2 and 3 are small vertex coloured meshes
 //! (`coarse.rs`) where such a mesh's picture stays close to level 1's.
 //! `--table` prints the triangles and vertices of every model and level of
@@ -40,9 +41,11 @@
 //! `--report` prints each model's most common colours, for choosing team colours.
 //! `--check` bakes nothing: it checks `--out` and its manifest.
 
+mod check;
 mod coarse;
 mod detail;
 mod detail_ultra;
+mod gather;
 mod manifest;
 mod portraits;
 mod rig;
@@ -58,8 +61,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use base64::Engine;
 use gc_assets::detail::{DetailTag, tiles_code};
 use gc_assets::model::{
-    BONE_TEXELS_PER_ROW, BONES_PER_VERTEX, ClipKind, ClipRecord, LODS, MAX_BONES, MAX_MATERIALS,
-    ModelRecord, ModelTables, ModelVertex, NAME_BYTES, POSITION_SCALE, f16_bits,
+    BONE_TEXELS_PER_ROW, BONES_PER_VERTEX, ClipKind, ClipRecord, LODS, MAX_MATERIALS, ModelRecord,
+    ModelTables, ModelVertex, NAME_BYTES, POSITION_SCALE, f16_bits,
 };
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
@@ -406,6 +409,7 @@ fn main() {
         table: false,
     };
     let mut out_given = false;
+    let mut ask = check::Ask::default();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -451,6 +455,16 @@ fn main() {
                 opts.out = value.into();
                 out_given = true;
             }
+            "--check-model" => ask.dirs.push(value.into()),
+            "--kind" => ask.kind = Some(value),
+            "--like" => ask.like = Some(value),
+            "--triangles" => {
+                let counts: Result<Vec<usize>, _> = value.split(',').map(str::parse).collect();
+                let Some(counts) = counts.ok().and_then(|c| c.try_into().ok()) else {
+                    usage()
+                };
+                ask.triangles = Some(counts);
+            }
             _ => usage(),
         }
     }
@@ -475,7 +489,9 @@ fn main() {
     if opts.portraits && !out_given {
         opts.out = root.join("assets/portraits.png");
     }
-    let result = if opts.table {
+    let result = if !ask.dirs.is_empty() {
+        check::run(&ask, &root, &opts)
+    } else if opts.table {
         table::print(&opts.out)
     } else if opts.portraits && opts.check {
         portraits::check(&root, &opts.out)
@@ -506,7 +522,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]"
+        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
     );
     std::process::exit(2);
 }
@@ -791,6 +807,23 @@ impl Image {
 }
 
 fn load(path: &Path) -> Result<Source, String> {
+    let mut src = open(path)?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    for img in src.doc.images() {
+        let data = match img.source() {
+            gltf::image::Source::View { view, .. } => {
+                let buf = &src.buffers[view.buffer().index()];
+                buf[view.offset()..view.offset() + view.length()].to_vec()
+            }
+            gltf::image::Source::Uri { uri, .. } => read_uri(dir, uri)?,
+        };
+        src.images.push(decode_png(&data).ok());
+    }
+    Ok(src)
+}
+
+/// The glTF at `path` with its buffers, its images left undecoded.
+fn open(path: &Path) -> Result<Source, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let gltf = gltf::Gltf::from_slice(&bytes).map_err(|e| e.to_string())?;
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -802,21 +835,10 @@ fn load(path: &Path) -> Result<Source, String> {
         };
         buffers.push(data);
     }
-    let mut images = Vec::new();
-    for img in gltf.document.images() {
-        let data = match img.source() {
-            gltf::image::Source::View { view, .. } => {
-                let buf = &buffers[view.buffer().index()];
-                buf[view.offset()..view.offset() + view.length()].to_vec()
-            }
-            gltf::image::Source::Uri { uri, .. } => read_uri(dir, uri)?,
-        };
-        images.push(decode_png(&data).ok());
-    }
     Ok(Source {
         doc: gltf.document,
         buffers,
-        images,
+        images: Vec::new(),
     })
 }
 
@@ -953,166 +975,17 @@ fn bake_model(
     let doc = &src.doc;
     let get = |b: gltf::Buffer<'_>| src.buffers.get(b.index()).map(std::vec::Vec::as_slice);
     let skel = Skeleton::new(doc);
-    let rest_globals = skel.globals(&skel.rest);
-
-    // A model without a skin (a building) never moves: every part hangs
-    // from the one still bone.
-    let skin = doc.skins().next();
-    if skin.is_none() && !cfg.clips.is_empty() {
+    let bones = gather::Bones::new(&src, &skel)?;
+    if !bones.skinned && !cfg.clips.is_empty() {
         return Err("clips named, but the model is not rigged".into());
     }
-    let joints: Vec<usize> = skin
-        .iter()
-        .flat_map(|s| s.joints().map(|j| j.index()))
-        .collect();
-    if joints.len() > MAX_BONES as usize {
-        return Err(format!("{} bones, more than {MAX_BONES}", joints.len()));
-    }
-    let inverse_bind: Vec<Mat4> = match skin
-        .as_ref()
-        .and_then(|s| s.reader(get).read_inverse_bind_matrices())
-    {
-        Some(r) => r.map(|m| Mat4::from_cols_array_2d(&m)).collect(),
-        None => vec![Mat4::IDENTITY; joints.len()],
-    };
-    // Exporters may bind a mesh in a different pose from the skeleton's
-    // rest pose (a T-pose bind under an A-pose rest). Skinned vertices are
-    // kept in the bind pose, seen from the first joint, and each bone's
-    // matrices carry its own bind-to-rest difference relative to that, so
-    // the shader's weighted blend is exact skinning. `bind_fix` is that
-    // difference per bone (the identity when bind and rest agree, and for
-    // the still bone).
-    let bind_to_rest: Vec<Mat4> = (0..joints.len())
-        .map(|b| rest_globals[joints[b]] * inverse_bind[b])
-        .collect();
-    let bind_space = bind_to_rest.first().copied().unwrap_or(Mat4::IDENTITY);
-    let bind_fix: Vec<Mat4> = bind_to_rest
-        .iter()
-        .map(|m| *m * bind_space.inverse())
-        .chain([Mat4::IDENTITY])
-        .collect();
-    let joint_of_node: HashMap<usize, usize> =
-        joints.iter().enumerate().map(|(b, &n)| (n, b)).collect();
-    // Parts that hang from no bone use one extra bone that never moves.
-    let still_bone = joints.len();
 
     // 1. Gather every triangle, with the bones it follows, in the rest pose
-    // (skinned meshes in their bind pose, see above).
-    let mut verts: Vec<Vert> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    for node in doc.nodes() {
-        let Some(mesh) = node.mesh() else { continue };
-        let skinned = node.skin().is_some();
-        // The bone a rigid part hangs from: the nearest ancestor joint.
-        let mut holder = None;
-        let mut at = Some(node.index());
-        while let Some(i) = at {
-            if let Some(&b) = joint_of_node.get(&i) {
-                holder = Some(b);
-                break;
-            }
-            at = skel.parent[i];
-        }
-        for prim in mesh.primitives() {
-            if prim.mode() != gltf::mesh::Mode::Triangles {
-                continue;
-            }
-            let reader = prim.reader(get);
-            let positions: Vec<Vec3> = reader
-                .read_positions()
-                .ok_or("primitive without positions")?
-                .map(Vec3::from)
-                .collect();
-            let normals: Vec<Vec3> = match reader.read_normals() {
-                Some(n) => n.map(Vec3::from).collect(),
-                None => vec![Vec3::Y; positions.len()],
-            };
-            let uvs: Vec<Vec2> = match reader.read_tex_coords(0) {
-                Some(t) => t.into_f32().map(Vec2::from).collect(),
-                None => vec![Vec2::ZERO; positions.len()],
-            };
-            let tangents: Option<Vec<Vec4>> =
-                reader.read_tangents().map(|t| t.map(Vec4::from).collect());
-            let tags: Option<Vec<DetailTag>> = cfg
-                .detail_tile
-                .and_then(|_| reader.read_colors(0))
-                .map(|c| c.into_rgba_f32().map(detail_tag).collect());
-            // Every vertex's (joint, weight) pairs, from both sets of four an
-            // exporter may write.
-            let mut influences: Vec<Vec<(u16, f32)>> = Vec::new();
-            for set in 0..2 {
-                let (Some(j), Some(w)) = (reader.read_joints(set), reader.read_weights(set)) else {
-                    break;
-                };
-                influences.resize(positions.len(), Vec::new());
-                for (k, (j, w)) in j.into_u16().zip(w.into_f32()).enumerate() {
-                    influences[k].extend(j.into_iter().zip(w));
-                }
-            }
-            let material = prim.material();
-            let pbr = material.pbr_metallic_roughness();
-            let factor = Vec4::from(pbr.base_color_factor());
-            let texture = albedo.or_else(|| {
-                pbr.base_color_texture()
-                    .and_then(|t| src.images.get(t.texture().source().index()))
-                    .and_then(|i| i.as_ref())
-            });
-
-            let base = verts.len() as u32;
-            let mut mirrored = false;
-            for k in 0..positions.len() {
-                let (bones, to_model) = match influences.get(k) {
-                    Some(inf) if skinned => (top_weights(inf), bind_space),
-                    _ => {
-                        let bone = holder.unwrap_or(still_bone);
-                        let to_model = bind_fix[bone].inverse() * rest_globals[node.index()];
-                        (rigid_skin(bone as u8), to_model)
-                    }
-                };
-                mirrored = to_model.determinant() < 0.0;
-                let tangent = tangents.as_ref().map_or(Vec4::ZERO, |t| {
-                    let dir = to_model
-                        .transform_vector3(t[k].truncate())
-                        .normalize_or_zero();
-                    // A mirroring transform flips the bitangent too.
-                    let mirrored = to_model.determinant() < 0.0;
-                    dir.extend(if (t[k].w < 0.0) != mirrored {
-                        -1.0
-                    } else {
-                        1.0
-                    })
-                });
-                let mut color = Vec3::splat(255.0) * factor.truncate();
-                if let Some(img) = texture {
-                    let c = img.sample(uvs[k]);
-                    color *= Vec3::new(f32::from(c[0]), f32::from(c[1]), f32::from(c[2])) / 255.0;
-                }
-                verts.push(Vert {
-                    pos: to_model.transform_point3(positions[k]),
-                    normal: to_model.transform_vector3(normals[k]).normalize_or(Vec3::Y),
-                    tangent,
-                    uv: uvs[k],
-                    color: color.round().to_array().map(|c| c.clamp(0.0, 255.0) as u8),
-                    detail: tags.as_ref().map_or(DetailTag::default(), |t| t[k]),
-                    bones,
-                });
-            }
-            let first = indices.len();
-            match reader.read_indices() {
-                Some(i) => indices.extend(i.into_u32().map(|i| base + i)),
-                None => indices.extend(base..verts.len() as u32),
-            }
-            if mirrored {
-                // Keep the outside counter-clockwise, as back-face culling expects.
-                for tri in indices[first..].as_chunks_mut::<3>().0 {
-                    tri.swap(1, 2);
-                }
-            }
-        }
-    }
-    if indices.is_empty() {
-        return Err("no triangles".into());
-    }
+    // (skinned meshes in their bind pose, see `gather::Bones`).
+    let (mut verts, indices) =
+        gather::gather(&src, &skel, &bones, albedo, cfg.detail_tile.is_some())?;
+    let (joints, rest_globals) = (&bones.joints, &bones.rest_globals);
+    let (bind_fix, skinned) = (&bones.bind_fix, bones.skinned);
     // Tangents orient a normal map; a model with only a colour map (the
     // creatures) has none, and the flat normal it gets needs no tangent.
     let normal_mapped = cfg.textures.as_ref().is_some_and(|t| t.normal.is_some());
@@ -1125,10 +998,7 @@ fn bake_model(
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for v in &verts {
         // Measured in the rest pose, where skinned vertices may not be.
-        let rest = v.bones.iter().fold(Vec3::ZERO, |p, &(b, w)| {
-            p + bind_fix[b as usize].transform_point3(v.pos) * w
-        });
-        let p = turn.transform_point3(rest);
+        let p = turn.transform_point3(bones.at_rest(v));
         lo = lo.min(p);
         hi = hi.max(p);
     }
@@ -1271,7 +1141,7 @@ fn bake_model(
             welded.len(),
         ));
     }
-    if skin.is_some() {
+    if skinned {
         let soldier = coarse::Subject {
             name: &cfg.name,
             height: cfg.height,
@@ -1327,7 +1197,7 @@ fn bake_model(
         let kind = named(&ClipKind::ALL, kind_name, "clip kind")?;
         let anim = anim_named(doc, anim_name)?;
         let contact = cfg.contacts.get(kind_name).copied();
-        let globals = sample_clip(&anim, Some, kind.loops(), contact, &skel, &joints, get)
+        let globals = sample_clip(&anim, Some, kind.loops(), contact, &skel, joints, get)
             .map_err(|e| format!("clip {kind_name}: {e}"))?;
         sampled.push((kind, anim_name.clone(), globals));
     }
@@ -1338,11 +1208,11 @@ fn bake_model(
     // rows of its own. Either way a frame's bone matrix is
     // `to_game * global * rest_inverse * bind_fix * from_game`.
     let rest_inverse: Vec<Mat4> = joints.iter().map(|&n| rest_globals[n].inverse()).collect();
-    let rig = rig::Rig::new(&joints, &skel.parent, &skel.names, &rest_globals);
+    let rig = rig::Rig::new(joints, &skel.parent, &skel.names, rest_globals);
     let pose_frames = |frames: &[Vec<Mat4>]| -> Option<Vec<Vec<rig::JointPose>>> {
         frames.iter().map(|g| rig::poses(&rig, g)).collect()
     };
-    let posed_clips: Option<Vec<rig::PosedClip>> = skin.as_ref().and_then(|_| {
+    let posed_clips: Option<Vec<rig::PosedClip>> = skinned.then_some(()).and_then(|()| {
         sampled
             .iter()
             .map(|(kind, name, frames)| {
@@ -1380,7 +1250,7 @@ fn bake_model(
                         let at = |e: String| format!("moves from {}: {e}", p.display());
                         let lib = load(p).map_err(at)?;
                         let lib_skel = Skeleton::new(&lib.doc);
-                        let to_model = library_rig(&rig, &joints, &skel, &lib_skel).map_err(at)?;
+                        let to_model = library_rig(&rig, joints, &skel, &lib_skel).map_err(at)?;
                         Ok((lib, to_model))
                     })
                     .transpose()?;
@@ -1391,7 +1261,7 @@ fn bake_model(
                 for m in moves {
                     let tag_sets = m.tag_sets()?;
                     let mut globals =
-                        sampled_move(m, tag_sets[0], moves_src, to_model, &skel, &joints)?;
+                        sampled_move(m, tag_sets[0], moves_src, to_model, &skel, joints)?;
                     // A hand carries a held joint in a library's move that
                     // does not key it; one that does moves it as keyed.
                     let carried: Vec<_> = match to_model {
@@ -1436,7 +1306,7 @@ fn bake_model(
         pre: to_game,
         post: rest_inverse
             .iter()
-            .zip(&bind_fix)
+            .zip(bind_fix)
             .map(|(inv, fix)| *inv * *fix * from_game)
             .chain([Mat4::IDENTITY])
             .collect(),
@@ -1455,7 +1325,7 @@ fn bake_model(
                         .zip(&rest_inverse)
                         .map(|(g, inv)| *g * *inv)
                         .chain([Mat4::IDENTITY])
-                        .zip(&bind_fix)
+                        .zip(bind_fix)
                         .map(|(m, fix)| to_game * m * *fix * from_game)
                         .collect()
                 })
@@ -1463,7 +1333,7 @@ fn bake_model(
             clips.push((kind, frames));
         }
     }
-    if skin.is_none() {
+    if !skinned {
         // A still model stands in one pose: one frame where nothing moves.
         clips.push((ClipKind::Idle, vec![vec![Mat4::IDENTITY]]));
     }
@@ -2351,7 +2221,7 @@ mod tests {
         let (src, skel, joints, _) = bug_rig();
         let get = |b: gltf::Buffer<'_>| src.buffers.get(b.index()).map(Vec::as_slice);
         let anim = anim_named(&src.doc, "Attack.000").unwrap();
-        let sample = |c| sample_clip(&anim, Some, false, c, &skel, &joints, get).unwrap();
+        let sample = |c| sample_clip(&anim, Some, false, c, &skel, joints, get).unwrap();
         let plain = sample(None);
         let n = plain.len();
         // Put the blow on the plain clip's frame 2: retimed, the frame the
@@ -2363,11 +2233,11 @@ mod tests {
         assert_eq!(moved.len(), n);
         assert!(near(&moved[at], &plain[2]));
         assert!(near(&moved[0], &plain[0]) && near(&moved[n - 1], &plain[n - 1]));
-        let late = sample_clip(&anim, Some, false, Some(100.0), &skel, &joints, get);
+        let late = sample_clip(&anim, Some, false, Some(100.0), &skel, joints, get);
         assert!(late.is_err());
         // A looping clip (a model's own attack, retimed by its `contacts`):
         // the same, and it still ends where it began, so the loop is seamless.
-        let sample = |c| sample_clip(&anim, Some, true, c, &skel, &joints, get).unwrap();
+        let sample = |c| sample_clip(&anim, Some, true, c, &skel, joints, get).unwrap();
         let plain = sample(None);
         let n = plain.len();
         let at = (BLOW_AT * (n - 1) as f32).floor() as usize;
@@ -2483,12 +2353,12 @@ mod tests {
     #[test]
     fn a_library_on_another_rig_is_refused_but_one_lacking_a_loose_joint_is_not() {
         let (_, skel, joints, rig) = bug_rig();
-        let to_model = library_rig(&rig, &joints, &skel, &skel).unwrap();
+        let to_model = library_rig(&rig, joints, &skel, &skel).unwrap();
         assert!(joints.iter().all(|j| to_model[j] == *j));
         let mut turned = Skeleton::new(&bug_rig().0.doc);
         turned.rest[joints[1]].r = Quat::from_rotation_y(0.3) * turned.rest[joints[1]].r;
         assert!(
-            library_rig(&rig, &joints, &skel, &turned)
+            library_rig(&rig, joints, &skel, &turned)
                 .unwrap_err()
                 .contains("rests otherwise")
         );
@@ -2499,7 +2369,7 @@ mod tests {
             .unwrap();
         let mut loose = Skeleton::new(&bug_rig().0.doc);
         loose.names[joints[leaf]] = "Elsewhere".into();
-        let to_model = library_rig(&rig, &joints, &skel, &loose).unwrap();
+        let to_model = library_rig(&rig, joints, &skel, &loose).unwrap();
         assert_eq!(to_model.len(), joints.len() - 1);
         assert!(!to_model.contains_key(&joints[leaf]));
         // But not one the others hang from.
@@ -2507,14 +2377,14 @@ mod tests {
         let root = rig.parent.iter().position(Option::is_none).unwrap();
         rootless.names[joints[root]] = "Elsewhere".into();
         assert!(
-            library_rig(&rig, &joints, &skel, &rootless)
+            library_rig(&rig, joints, &skel, &rootless)
                 .unwrap_err()
                 .contains("which it lacks")
         );
         let mut twice = Skeleton::new(&bug_rig().0.doc);
         twice.names[joints[3]] = twice.names[joints[2]].clone();
         assert!(
-            library_rig(&rig, &joints, &skel, &twice)
+            library_rig(&rig, joints, &skel, &twice)
                 .unwrap_err()
                 .contains("two nodes")
         );

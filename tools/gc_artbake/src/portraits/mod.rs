@@ -55,7 +55,7 @@ fn models(assets: &Path) -> Result<Vec<u8>, String> {
     Ok(pack.finish())
 }
 
-fn with_models<T>(
+pub(crate) fn with_models<T>(
     bytes: &[u8],
     then: impl FnOnce(&Models<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
