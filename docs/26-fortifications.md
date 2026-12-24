@@ -98,6 +98,48 @@ Each answer is told to the screen as `Event::Twist` (the wall, the twist, and th
 
 **How it works (as built, stage 4c part 2, gatehouses).** Each gate has a gatehouse above it: the Ember Gate becomes the Yagura Gatehouse, the Concord Iron Gate the Gate of Debts, and the Brood Maw Gate the Chitin Maw (the Choir builds no gates). A gatehouse is a gate building type whose `upgrades_from` is its gate (the data allows a gate's level to upgrade from a gate of the same faction and footprint, one each, never in a loop). It is started with the ordinary `Command::Upgrade` on a finished gate, paid for at once, and goes up on its own like a main building's tier upgrade; the gate keeps working while it does, and its door afterwards. A non-Main upgrade needs the tier it is of (`Conquest::can_upgrade`; all three are tier 1). First pass of numbers: half as tough again as the gate (1500, 1800 and 1350 hit points), 50, 55 and 45 Grub. Its top is a walkway (`Structures::walkway`): foot and archers man it, and enemies climb it on ladders, as a raised wall. The walkway's stretch joins pieces by footprint (`Structures::stretch`), so a gatehouse touching a raised wall is part of that wall's walkway, and a regiment holds pieces until they give one soldier a tile of room, a gatehouse three (so a regiment on a lone gatehouse stands in ranks three wide along it, facing out). A plain gate is still a stair to the wall but not part of its walkway. Soldiers up on a gatehouse (or a wall) don't hold an Auto gate open below them, and when a gatehouse falls the soldiers on it, three tiles' worth, come down hurt in its middle. `SIM_VERSION` 47 (46 went to the flooding fords); no replay or wire change.
 
+## Holding a wall, and losing it
+
+*The fortification rules of the 2026-12-25 revamp batch. Code: `gc_sim::manning` (`along`, `withdraw`) and `gc_sim::breaches`. No unit's stats or prices changed.*
+
+### Fighting along the wall
+
+- **Once they are up, they go on.** A melee regiment holding a stretch of an enemy's walkway makes its way along it by itself, two pieces a second, for the nearest enemy up there and then for the nearest gate. Right-clicking a piece of the same walkway sends any regiment along it, instead of down and up again.
+- **Piece by piece.** Where an enemy holds the next piece they fight him end on, up to 4 wide, at full strength (the ladder's penalties are for the ladder's head only). Every 5 seconds the side having clearly the worse of it gives up a piece. A regiment pushed off its last piece comes down inside, in disorder. The defenders at a ladder's head give ground the same way.
+- **The gate from inside.** Six unfought seconds on the wall by a gate, or on its gatehouse, and it is winched open to everyone, whatever its owner set. It is the owner's again as soon as they are off it, or once any of the owner's side is there too.
+
+### Walls weaken in steps
+
+| Hit points left | Step | What it does |
+|---|---|---|
+| 75% | Cracked | Shows. Nothing else. |
+| 50% | Battlements gone | Arrows do 75% of their damage to those on it, not 50%. |
+| 25% | Gap | Foot of either side squeeze through, a tile wide. Heavy cavalry, monsters and engines don't fit. Nobody can stand on it, so it cuts the walkway in two, and it lets a flood in. |
+| 0 | Breach | Open to all, over rubble. |
+
+Mending takes the steps back. A gap is walled up again at 35%, once nobody is in it. Those holding a piece that becomes a gap draw in on the longer side of it. Gates don't weaken in steps: they are shut until they fall.
+
+**Patching under fire.** With an enemy within 8 tiles, builders on a wall work at half pace, mending or rebuilding.
+
+### Two ranks on a wide wall
+
+A level 3 wall or a gatehouse is wide enough for two ranks: one melee regiment at the parapet and one of shooters behind it, on the same pieces. Climbers meet the front rank first. A level 2 wall takes one rank, as before.
+
+### Falling back
+
+`Command::LeaveWall` on any piece sends everyone its player has on that wall back to the next one in (the nearest other walkway of theirs nearer the keep). With none, they draw up before the keep. The gates of the wall they go to, or of the one they leave if they are bound for the keep, stay as they are until the last man is through, and are then Locked. A straggler is waited for 60 seconds at most.
+
+### Real use
+
+- **Small raid.** Two or three regiments up ladders still meet the defenders at the ladder's head at half strength, so a manned stone wall holds. An unmanned one no longer does: six seconds by the gate and the rest of the army walks in. Keep someone on the wall by every gate.
+- **Large army.** Attack in several places: a regiment up at one end draws defenders along the wall from the others, and a stretch taken lets the next regiments up the stairs behind them. Rams and climbers at one gate work together.
+- **Biggest units.** The Broodmother Bulk (2.7 tiles) and every heavy or engine never use a gap. They need two or three tiles of breach side by side, a gate, or an earth ramp.
+- **Breaches.** A gap passes a regiment in single file, so a spear line behind it holds many times its number. Defenders plug it with a spear line on Hold, throw up a barricade behind it for the archers, and send workers to patch it: slow under fire, but 10% of the wall's hit points is enough to shut it.
+- **Traffic.** Both sides may use a gap: the defender's own foot sally through it too. A regiment on the wall doesn't block the ground below.
+- **Falling back in good order.** Engaged regiments leave with a loss of time but not of order. The enemy can follow through the open gate if he is close behind, so go early.
+- **Each faction.** Choir walls still let their own side through, whole or not, and one without power drops everyone. Brood walls on their veins close their own gaps as they heal. A Concord Mausoleum Wall is mended by the dead of the fight in its gap. Ember archers behind the front rank of a Castle Wall keep their loopholes.
+- **With the other systems.** A gap lets a flood in where a sound wall held it back. Fire still takes timber walls and not stone.
+
 ## Towers
 
 Three kinds, all of which fire:
