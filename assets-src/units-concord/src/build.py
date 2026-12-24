@@ -1,0 +1,235 @@
+"""From a list of detailed pieces to the game's files: four detail levels on the game's rig and one set of 2K maps.
+U = Unit('Bone Pikes', 'concord/bone-pikes/bone-pikes.glb'); U.add(...) many times; U.build(outdir)."""
+import os, sys, time, math
+import numpy as np, bpy
+from mathutils.bvhtree import BVHTree
+from mathutils import Vector
+import mats, geo
+from rig import Rig, write, quantise, GAME
+T0 = time.time()
+def log(*a): print(f'[{time.time() - T0:6.1f}]', *a, flush=True)
+def b2(V): V = np.asarray(V, float); return np.stack([V[:, 0], -V[:, 2], V[:, 1]], 1)      # game -> Blender axes
+def g2(V): V = np.asarray(V, float); return np.stack([V[:, 0], V[:, 2], -V[:, 1]], 1)
+
+
+def mkmesh(V, F, name='m', uv=None, sharp=52):
+    m = bpy.data.meshes.new(name); m.from_pydata(b2(V).tolist(), [], [tuple(int(i) for i in f) for f in F]); m.update()
+    if uv is not None: u = m.uv_layers.new(name='uv'); u.data.foreach_set('uv', np.asarray(uv, 'f4').ravel())
+    m.shade_smooth()
+    if sharp: m.set_sharp_from_angle(angle=math.radians(sharp))
+    return m
+
+
+def link(m, name='o'): o = bpy.data.objects.new(name, m); bpy.context.scene.collection.objects.link(o); return o
+
+
+def modded(V, F, mods, uv=None):
+    """apply Blender modifiers [(TYPE, {settings})], triangulate, return V, F, loop uv"""
+    m = mkmesh(V, F, uv=uv, sharp=0); o = link(m)
+    for t, k in mods:
+        x = o.modifiers.new(t, t)
+        for a, b in k.items(): setattr(x, a, b)
+    o.modifiers.new('tri', 'TRIANGULATE'); dg = bpy.context.evaluated_depsgraph_get(); e = o.evaluated_get(dg).to_mesh()
+    n = len(e.vertices); v = np.empty(n * 3); e.vertices.foreach_get('co', v); f = np.empty(len(e.loops), int); e.loops.foreach_get('vertex_index', f)
+    u = None
+    if e.uv_layers: u = np.empty(len(e.loops) * 2); e.uv_layers[0].data.foreach_get('uv', u); u = u.reshape(-1, 3, 2)
+    out = g2(v.reshape(-1, 3)), f.reshape(-1, 3), u; o.to_mesh_clear(); bpy.data.objects.remove(o); bpy.data.meshes.remove(m); return out
+
+
+def decimate(V, F, n, uv=None):
+    if len(F) <= n: return np.asarray(V, float), np.asarray(F, int).reshape(-1, 3), uv
+    r = modded(V, F, [('DECIMATE', dict(ratio=max(n / len(F), 1e-4), use_collapse_triangulate=True))], uv); return r
+
+
+def outer(V, F, dirs=40, far=.6, seed=1):
+    """drop faces that no outside view can see (the inside of a skull)"""
+    F = np.asarray(F); t = BVHTree.FromPolygons(V.tolist(), F.tolist()); rng = np.random.default_rng(seed); D = geo.nz(rng.normal(size=(dirs, 3))); C = V[F].mean(1); N = geo.nz(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])); keep = np.zeros(len(F), bool)
+    for i in range(len(F)):
+        p = Vector(C[i] + N[i] * 2e-4)
+        for d in D:
+            if d @ N[i] < .08: continue
+            if t.ray_cast(p, Vector(d), far)[0] is None: keep[i] = True; break
+    return compact(V, F[keep])
+
+
+def solid(V, F, vox=.0018, dirs=70, rings=3):
+    """one closed skin round many touching pieces, without the hidden inside: what the low levels are thinned from"""
+    v, f, _ = modded(V, F, [('REMESH', dict(mode='VOXEL', voxel_size=vox))]); v, f, _ = decimate(v, f, 40000); t = BVHTree.FromPolygons(v.tolist(), f.tolist()); D = geo.nz(np.random.default_rng(1).normal(size=(dirs, 3))); C = v[f].mean(1); N = geo.nz(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])); keep = np.zeros(len(f), bool)
+    for i in range(len(f)):
+        p = Vector(C[i] + N[i] * 5e-4)
+        for d in D[(D @ N[i]) > .05]:
+            if t.ray_cast(p, Vector(d), .6)[0] is None: keep[i] = True; break
+    for _ in range(rings): on = np.zeros(len(v), bool); on[f[keep].ravel()] = True; keep = on[f].any(1)
+    return compact(v, f[keep])
+
+
+def compact(V, F, *att):
+    u, i = np.unique(F.ravel(), return_inverse=True); return (V[u], i.reshape(-1, 3))
+
+
+class Unit:
+    def __init__(self, name, ref, slug=None, budget=(20000, 8000, 2000, 400), res=2048):
+        bpy.ops.wm.read_factory_settings(use_empty=True); mats.SOCK.clear()
+        self.name, self.rig, self.budget, self.res = name, Rig(ref if ref.startswith('/') else f'{GAME}/{ref}'), budget, res; self.slug = slug or os.path.splitext(os.path.basename(ref))[0]; self.parts = []
+
+    def add(self, name, m, mat, bone, tri=None, mods=(), sheet=False, dens=1.0, g2=None, g3=None, imp=1.0, hide=None, th=.004, low=None):
+        """m = (V, F). bone: joint name, or f(V) -> (n, joints) weights. tri: level-0 triangles. sheet: one-sided cloth that gets a back.
+        g2 / g3 at levels 2 / 3: None = thinned out, ('drop',), (group, 'hull', n) or (group, 'prism', sides)."""
+        V, F, _ = modded(m[0], m[1], list(mods)); self.parts.append(dict(name=name, V=V, F=F, mat=mat, bone=bone, tri=tri, sheet=sheet, dens=dens, g2=g2, g3=g3, imp=imp, th=th, low=low))
+
+    def weights(self, bone, V):
+        n = len(self.rig.names)
+        if callable(bone): W = np.maximum(bone(np.asarray(V)), 0); return W / W.sum(1, keepdims=True)
+        W = np.zeros((len(V), n)); W[:, self.rig.i[bone]] = 1; return W
+
+    def w(self, **k):
+        """weight matrix from per-joint arrays: U.w(Hips=a, UpperLeg_L=b)"""
+        n = len(next(iter(k.values()))); W = np.zeros((n, len(self.rig.names)))
+        for j, v in k.items(): W[:, self.rig.i[j if j in self.rig.i else j.replace('_', '.')]] += v
+        return W
+
+    def build(self, out, ao=.35, emissive=None):
+        os.makedirs(out, exist_ok=True); P = self.parts
+        if os.environ.get('QUICK'): return self.quick(out)
+        log(self.name, len(P), 'pieces', sum(len(p['F']) for p in P), 'source triangles')
+        # ---- level 0 shapes
+        half = lambda p: .5 if p['sheet'] else 1.0
+        tot = sum(min(p['tri'] or 9e9, len(p['F']) / half(p)) for p in P); k = min(1.0, self.budget[0] * .93 / tot); log('level 0 asks for', int(tot), 'scale', round(k, 2))
+        for p in P:
+            t = min(p['tri'] or 9e9, len(p['F']) / half(p)) * k * half(p); p['v'], p['f'], _ = decimate(*(p['low'] or (p['V'], p['F'])), max(4, int(t)))
+        # ---- one UV set
+        off = lambda i: np.array([(i % 16) * 5.0, (i // 16) * 6.0, 0.0])
+        lo = []
+        for i, p in enumerate(P): o = link(mkmesh(p['v'], p['f'], uv=np.zeros((len(p['f']) * 3, 2)))); lo.append(o)
+        def sel(os_): bpy.ops.object.select_all(action='DESELECT'); [o.select_set(True) for o in os_]; bpy.context.view_layer.objects.active = os_[0]
+        sel(lo); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.smart_project(angle_limit=math.radians(75), island_margin=0, area_weight=.3); bpy.ops.uv.select_all(action='SELECT'); bpy.ops.uv.average_islands_scale(); bpy.ops.object.mode_set(mode='OBJECT')
+        for o, p in zip(lo, P):
+            u = np.empty(len(o.data.loops) * 2, 'f4'); o.data.uv_layers[0].data.foreach_get('uv', u); o.data.uv_layers[0].data.foreach_set('uv', u * p['dens'])
+        bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.select_all(action='SELECT'); bpy.ops.uv.pack_islands(rotate=True, margin_method='FRACTION', margin=.0009, shape_method='AABB' if sum(len(p['f']) for p in P) > 60000 else 'CONCAVE'); bpy.ops.object.mode_set(mode='OBJECT')
+        for o, p in zip(lo, P): u = np.empty(len(o.data.loops) * 2, 'f4'); o.data.uv_layers[0].data.foreach_get('uv', u); p['uv'] = u.reshape(-1, 3, 2).astype(float)
+        a = sum(np.abs(np.linalg.det(np.stack([p["uv"][:, 1] - p["uv"][:, 0], p["uv"][:, 2] - p["uv"][:, 0]], 1))).sum() / 2 for p in P); log('uv used', round(float(a), 2))
+        import pickle; pickle.dump([(p['name'], p['v'], p['f'], p['uv']) for p in P], open(f'/tmp/cc/out/{self.slug}.pkl', 'wb'))
+        if os.environ.get('NOBAKE'): return self.export(out) if os.path.exists(f'{out}/albedo.png') and not setattr(self, 'emissive', os.path.exists(f'{out}/emissive.png')) else None
+        self.bake(out, lo, off, sel, ao); self.export(out)
+
+    def quick(self, out):
+        """re-export the detail levels from the last build's saved shapes, without baking"""
+        import pickle; q = pickle.load(open(f'/tmp/cc/out/{self.slug}.pkl', 'rb')); self.emissive = os.path.exists(f'{out}/emissive.png')
+        for p, a in zip(self.parts, q): assert p['name'] == a[0]; p['v'], p['f'], p['uv'] = a[1:]
+        self.export(out)
+
+    def bake(self, out, lo, off, sel, ao):
+        P, res = self.parts, self.res; S = bpy.context.scene; S.render.engine = 'CYCLES'; S.cycles.device = 'CPU'; S.cycles.samples = 4; S.cycles.use_denoising = False; S.render.bake.margin = 10; S.render.bake.margin_type = 'EXTEND'
+        w = bpy.data.worlds.new('w'); S.world = w; w.light_settings.distance = ao
+        def image(n): im = bpy.data.images.new(n, res, res, float_buffer=True, alpha=True); im.colorspace_settings.name = 'Non-Color'; im.generated_color = (0, 0, 0, 0); return im
+        def grab(im): a = np.empty(res * res * 4, 'f4'); im.pixels.foreach_get(a); return a.reshape(res, res, 4)
+        lm = bpy.data.materials.new('low'); lm.use_nodes = True; ln = lm.node_tree.nodes; tx = ln.new('ShaderNodeTexImage'); ln.active = tx
+        # ambient occlusion of the whole figure, on the level-0 mesh itself
+        vo = 0; allv, allf, allu = [], [], []
+        for p in P: allv.append(p['v']); allf.append(p['f'] + vo); allu.append(p['uv'].reshape(-1, 2)); vo += len(p['v'])
+        [bpy.data.objects.remove(o) for o in lo]
+        A = link(mkmesh(np.concatenate(allv), np.concatenate(allf), uv=np.concatenate(allu)), 'ao'); A.data.materials.append(lm); im = image('ao'); tx.image = im; sel([A]); S.cycles.samples = 24
+        bpy.ops.object.bake(type='AO', margin=10); AO = grab(im)[..., 0]; bpy.data.objects.remove(A); log('ao')
+        # exploded high -> low: pieces moved apart so that neighbours never bake onto each other
+        mm = sorted({p['mat'] for p in P}); hv, hf, hr, hm, lv = [], [], [], [], []; vo = 0
+        for i, p in enumerate(P): hv.append(p['V'] + off(i)); hr.append(p['V']); hf.append(p['F'] + vo); hm.append(np.full(len(p['F']), mm.index(p['mat']))); vo += len(p['V']); lv.append(p['v'] + off(i))
+        H = link(mkmesh(np.concatenate(hv), np.concatenate(hf), sharp=40), 'hi'); a = H.data.attributes.new('rco', 'FLOAT_VECTOR', 'POINT'); a.data.foreach_set('vector', b2(np.concatenate(hr)).astype('f4').ravel())
+        for q in mm: H.data.materials.append(mats.make(q))
+        H.data.polygons.foreach_set('material_index', np.concatenate(hm).astype('i4'))
+        Lm = link(mkmesh(np.concatenate(lv), np.concatenate(allf), uv=np.concatenate(allu)), 'lo'); Lm.data.materials.append(lm)
+        sz = max(np.ptp(self.parts[0]['V'], axis=0).max(), .5); ext = getattr(self, 'ext', .008); R = {}
+        for kind, s in (('color', 6), ('rmc', 4), ('team', 1), ('emit', 1), ('normal', 3)):
+            if kind == 'emit' and not any(mats.SPEC[q].get('emit') for q in mm): R[kind] = None; continue
+            mats.show('bsdf' if kind == 'normal' else kind); im = image(kind); tx.image = im; sel([H, Lm]); bpy.context.view_layer.objects.active = Lm; S.cycles.samples = s
+            bpy.ops.object.bake(type='NORMAL' if kind == 'normal' else 'EMIT', use_selected_to_active=True, cage_extrusion=ext, max_ray_distance=ext * 2.5, margin=10); R[kind] = grab(im).copy(); log('baked', kind)
+        srgb = lambda x: np.where(x <= .0031308, x * 12.92, 1.055 * np.maximum(x, 1e-9) ** (1 / 2.4) - .055)
+        from PIL import Image
+        def save(n, a): Image.fromarray((np.clip(a[::-1], 0, 1) * 255 + .5).astype('u1')).save(f'{out}/{n}.png', optimize=False, compress_level=6)
+        hole = R['color'][..., 3] < .5; nm = R['normal'][..., :3].copy(); bad = (nm.sum(-1) < .2); nm[bad] = (.5, .5, 1)
+        cav = R['rmc'][..., 2]; occ = np.clip(AO, 0, 1) * (.35 + .65 * cav); occ[bad & (AO < .01)] = 1
+        save('albedo', srgb(R['color'][..., :3])); save('normal', nm); save('orm', np.stack([occ, np.clip(R['rmc'][..., 0], .04, 1), R['rmc'][..., 1]], -1)); save('team', R['team'][..., 0])
+        self.emissive = R['emit'] is not None
+        if self.emissive: save('emissive', srgb(R['emit'][..., :3]))
+        log('maps saved')
+
+    # ---- detail levels
+    def level(self, L):
+        P = self.parts; n = self.budget[L]; g = {}; plain = []
+        for p in P:
+            q = p['g3'] if L == 3 else (p['g2'] if L == 2 else None)
+            if q is None: plain.append(p)
+            elif q[0] != 'drop': g.setdefault(q[0], [q, []])[1].append(p)
+        used = 0; out = []
+        for key, (q, ps) in g.items(): r = self.proxy(ps, q[1], q[2]); out += r; used += sum(len(x[1]) for x in r)
+        if L == 0: share = {id(p): 9e9 for p in plain}
+        else:
+            w = np.array([max(len(p['f']) * (2 if p['sheet'] else 1), 4) ** .8 * p['imp'] for p in plain]); share = {id(p): max(4, (n - used) * x / max(w.sum(), 1e-9)) for p, x in zip(plain, w)}
+        for p in plain:
+            t = share[id(p)] / (2 if p['sheet'] else 1)
+            if L >= 2 and not p['sheet'] and len(p['f']) > t: out += self.proxy([p], 'skin', int(max(t, 8))); continue      # thin and open pieces only thin out cleanly as one closed skin
+            v, f, u = decimate(p['v'], p['f'], int(t), p['uv'].reshape(-1, 2))
+            u = np.asarray(u).reshape(-1, 3, 2)
+            if len(f): out += self.sided(v, f, u, p, L)
+        return out
+
+    def sided(self, v, f, u, p, L):
+        r = [(v, f, u, p['bone'])]
+        if not p['sheet']: return r
+        N = np.zeros_like(v); fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]); [np.add.at(N, f[:, k], fn) for k in range(3)]; b = v - geo.nz(N) * (p['th'] * (1 + L * .5) if L < 2 else .0012); r.append((b, f[:, ::-1], u[:, ::-1], p['bone']))
+        if L < 2:       # a rim joining front and back
+            e = {}
+            for i, t in enumerate(f):
+                for k in range(3): a, c = int(t[k]), int(t[(k + 1) % 3]); e[(a, c)] = (i, k)
+            rv, rf, ru = [], [], []
+            for (a, c), (i, k) in e.items():
+                if (c, a) in e: continue
+                ua, uc = u[i][k], u[i][(k + 1) % 3]; m = u[i].mean(0); o = len(rv); rv += [v[a], v[c], b[c], b[a]]; rf += [(o, o + 3, o + 1), (o + 1, o + 3, o + 2)]; ia, ic = ua + (m - ua) * .12, uc + (m - uc) * .12; ru += [(ua, ia, uc), (uc, ia, ic)]
+            if rf: r.append((np.array(rv), np.array(rf), np.array(ru), p['bone']))
+        return r
+
+    def proxy(self, ps, kind, n):
+        """stand-in shape for a group of pieces, coloured from the nearest spot of the level-0 surface"""
+        V = np.concatenate([p['v'] for p in ps]); bones = {}
+        if kind == 'prism':
+            c = V.mean(0); d = np.linalg.svd(V - c, full_matrices=False)[2][0]; t = (V - c) @ d; r = np.sqrt(((V - c - t[:, None] * d) ** 2).sum(1)); a, b = t.min(), t.max(); q = np.linspace(a, b, 3); rr = [max(.004, np.quantile(r[np.abs(t - x) <= (b - a) * .3], .6)) for x in q]; v, f = geo.tube([c + d * x for x in q[[0, 2]]], [max(rr[0], rr[1]) , max(rr[1], rr[2])], n); f = [t_ for t_ in f]
+        elif kind == 'bent':        # a tube through slices along the piece, for ribs and horns
+            c = V.mean(0); d = np.linalg.svd(V - c, full_matrices=False)[2][:2]; e = V[np.argmax(((V - c) ** 2).sum(1))]; t = np.linalg.norm(V - e, axis=1); w = np.linspace(0, t.max(), 5); mid = np.array([V[np.abs(t - x) <= t.max() / 6].mean(0) for x in w]); v, f = geo.tube(mid, .0085, n)
+        elif kind == 'skin':
+            e = np.ptp(V, axis=0); vx = max(e.max() / 60, np.sort(e)[1] / 24, .002); v, f, _ = modded(ps[0]['V'], ps[0]['F'], [('REMESH', dict(mode='VOXEL', voxel_size=vx))])
+            if len(f) < 8: return self.proxy(ps, 'hull', n)
+            v, f, _ = decimate(v, f, n)
+        else:
+            import scipy.spatial as ss
+            h = ss.ConvexHull(V); v, f = geo.fix(V, [tuple(s) for s in self.orient(V, h)]); v, f = compact(v, np.array(f)); 
+            if len(f) > n: v, f, _ = decimate(v, f, n)
+        f = np.array([(q[0], q[i], q[i + 1]) for q in f for i in range(1, len(q) - 1)])
+        sv, sf, su, so = [], [], [], []; o = 0
+        for i, p in enumerate(ps): sv.append(p['v']); sf.append(p['f'] + o); su.append(p['uv']); so += [i] * len(p['f']); o += len(p['v'])
+        sv, sf, su = np.concatenate(sv), np.concatenate(sf), np.concatenate(su); T = BVHTree.FromPolygons(sv.tolist(), sf.tolist()); C = v[f].mean(1); uu = np.zeros((len(f), 3, 2)); own = np.zeros(len(f), int)
+        for i, c in enumerate(C):
+            k = T.find_nearest(Vector(c))[2]; own[i] = so[k]; uu[i] = su[k].mean(0) + (su[k] - su[k].mean(0)) * .45
+        if len({(p['bone'] if isinstance(p['bone'], str) else id(p['bone'])) for p in ps}) == 1: return [(v, f, uu, ps[0]['bone'])]
+        cen = [(p['v'], p) for p in ps]
+        def blend(X):
+            W = np.zeros((len(X), len(self.rig.names)))
+            for i, x in enumerate(X):
+                k = T.find_nearest(Vector(x))[2]; W[i] = self.weights(ps[so[k]]['bone'], x[None])[0]
+            return W
+        return [(v, f, uu, blend)]
+
+    @staticmethod
+    def orient(V, h):
+        for s, e in zip(h.simplices, h.equations): yield s if np.dot(np.cross(V[s[1]] - V[s[0]], V[s[2]] - V[s[0]]), e[:3]) > 0 else s[::-1]
+
+    def export(self, out):
+        rep = []
+        for L in range(4):
+            ps = self.level(L); vo = 0; V, F, U_, W = [], [], [], []
+            for v, f, u, b in ps: V.append(v); F.append(np.asarray(f) + vo); U_.append(u); W.append(self.weights(b, v)); vo += len(v)
+            V, F, U_, W = map(np.concatenate, (V, F, U_, W)); ar = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) > 1e-10; F, U_ = F[ar], U_[ar]
+            m = mkmesh(V, F, uv=U_.reshape(-1, 2), sharp=52 if L < 2 else 60); m.calc_tangents(uvmap='uv'); nl = len(m.loops); g = lambda n, d: (lambda a: (m.loops.foreach_get(n, a), a.reshape(nl, -1))[1])(np.empty(nl * d, 'f4'))
+            N, T, S = g2(g('normal', 3)), g2(g('tangent', 3)), g('bitangent_sign', 1); vi = F.ravel(); J, w = quantise(W); uv = U_.reshape(-1, 2).copy(); uv[:, 1] = 1 - uv[:, 1]
+            badT = np.linalg.norm(T, axis=1) < .5; T[badT] = geo.nz(np.cross(N[badT], [0.3, .9, .2])); S[S == 0] = 1
+            rec = np.concatenate([V[vi], N, T, S, uv, J[vi], w[vi]], 1).astype('f4'); key = np.round(rec, 4); _, ix, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); r = rec[ix]; I = inv.reshape(-1, 3); I = I[(I[:, 0] != I[:, 1]) & (I[:, 1] != I[:, 2]) & (I[:, 0] != I[:, 2])]
+            write(f'{out}/{self.slug}_lod{L}.glb', self.rig, self.name, dict(P=r[:, :3], N=geo.nz(r[:, 3:6]), T=np.c_[geo.nz(r[:, 6:9]), r[:, 9]], U=r[:, 10:12], J=r[:, 12:16], W=r[:, 16:20], I=I), clips=L == 0, emissive=self.emissive); rep.append(len(I)); bpy.data.meshes.remove(m)
+        self.tris = rep; log('levels', rep); return rep
