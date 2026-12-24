@@ -9,7 +9,7 @@
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::abilities::CastTarget;
 use gc_sim::orders::Step;
-use gc_sim::research::Effect;
+use gc_sim::research::{Effect, Lore};
 use gc_sim::steering::{Gait, Power};
 use gc_sim::structures::{
     Armour, Breaker, Quirk, Role, TowerAttack, TowerShot, Trap, VEINS, WallTwist,
@@ -841,6 +841,7 @@ impl Writer {
                 files,
                 models,
                 rank,
+                lore,
                 level,
                 items,
             } => {
@@ -851,6 +852,8 @@ impl Writer {
                 self.var(u64::from(files));
                 self.var(u64::from(models));
                 self.u8(rank);
+                // Format 78.
+                self.var(u64::from(lore.0));
                 self.u8(level);
                 for item in items {
                     self.u8(item.unwrap_or(u8::MAX));
@@ -886,8 +889,8 @@ impl Writer {
 
 pub struct Reader<'a> {
     buf: &'a [u8],
-    /// Whether unit stats end with their tricks (format 77 on).
-    tricks: bool,
+    /// The file format it reads.
+    format: u16,
 }
 
 impl<'a> Reader<'a> {
@@ -897,8 +900,7 @@ impl<'a> Reader<'a> {
 
     /// A reader of what file format `format` wrote.
     pub fn of_format(buf: &'a [u8], format: u16) -> Reader<'a> {
-        let tricks = format >= 77;
-        Reader { buf, tricks }
+        Reader { buf, format }
     }
 
     pub fn remaining(&self) -> usize {
@@ -1034,7 +1036,7 @@ impl<'a> Reader<'a> {
         }
         .with_weapons(self.u8()?)?;
         Some(UnitStats {
-            tricks: if self.tricks { self.var_as()? } else { 0 },
+            tricks: if self.format >= 77 { self.var_as()? } else { 0 },
             ..stats
         })
     }
@@ -1612,6 +1614,7 @@ impl<'a> Reader<'a> {
                 files: self.var_as()?,
                 models: self.var_as()?,
                 rank: self.u8()?,
+                lore: Lore(if self.format >= 78 { self.var_as()? } else { 0 }),
                 level: self.u8()?,
                 items: {
                     let mut items = [None; gc_sim::items::SLOTS];
@@ -1835,6 +1838,7 @@ mod tests {
                 files: 8,
                 models: 23,
                 rank: 2,
+                lore: Lore(0b1_0110),
                 level: 0,
                 items: [None; gc_sim::items::SLOTS],
             },
@@ -1845,6 +1849,7 @@ mod tests {
                 files: 1,
                 models: 1,
                 rank: 0,
+                lore: Lore(0),
                 level: 6,
                 items: [Some(3), None, Some(0)],
             },

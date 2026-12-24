@@ -740,7 +740,8 @@ pub enum Command {
     /// ("Restage this battle", docs/47-the-reach-lives.md, stage 5): like
     /// [`Command::SpawnRegiment`], but with only `models` soldiers (each at
     /// full hit points, at most full strength), `files` to a rank and at
-    /// veteran `rank` (0 to 3). With `level` above 0 it is a hero raised as
+    /// veteran `rank` (0 to 3), fighting with what its side had studied
+    /// (`lore`). With `level` above 0 it is a hero raised as
     /// by [`Command::SpawnHero`] instead, carrying `items` (the hero item
     /// ids, see [`items`]). Setup, not a player's order.
     SpawnCopy {
@@ -750,6 +751,7 @@ pub enum Command {
         files: u16,
         models: u16,
         rank: u8,
+        lore: research::Lore,
         level: u8,
         items: [Option<items::ItemId>; items::SLOTS],
     },
@@ -2899,13 +2901,14 @@ impl World {
                 files,
                 models,
                 rank,
+                lore,
                 level,
                 items,
             } => self.spawn_copy(
                 pc.player,
                 unit,
                 (position, facing),
-                (files, models, rank),
+                (files, models, rank, lore),
                 level,
                 items,
             ),
@@ -3888,7 +3891,7 @@ impl World {
         player: PlayerId,
         unit: UnitId,
         (position, facing): (FxVec2, Angle),
-        (files, models, rank): (u16, u16, u8),
+        (files, models, rank, lore): (u16, u16, u8, research::Lore),
         level: u8,
         items: [Option<items::ItemId>; items::SLOTS],
     ) -> bool {
@@ -3897,6 +3900,7 @@ impl World {
                 return false;
             }
             if let Some(h) = self.heroes.find(player, unit).and_then(|h| h.regiment) {
+                self.regiments.lore[h.index as usize] = lore.0;
                 for item in items.into_iter().flatten() {
                     if usize::from(item) < items::ITEMS.len() {
                         (self.heroes).give(h, item, &mut self.regiments, &self.units, &self.roster);
@@ -3917,6 +3921,7 @@ impl World {
             files,
             rank,
         );
+        self.regiments.lore[h.index as usize] = lore.0;
         true
     }
 

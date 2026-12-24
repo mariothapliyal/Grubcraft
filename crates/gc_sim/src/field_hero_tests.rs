@@ -322,6 +322,7 @@ fn a_copied_regiment_takes_the_field_worn_and_a_copied_hero_with_its_items() {
         files: 4,
         models,
         rank,
+        lore: Default::default(),
         level,
         items,
     };

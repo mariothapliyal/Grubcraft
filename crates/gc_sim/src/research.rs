@@ -154,12 +154,12 @@ impl Lore {
     }
 
     /// Damage its blows and volleys do, in percent of what they would.
-    pub(crate) fn weapons(self) -> u64 {
+    pub fn weapons(self) -> u64 {
         100 + u64::from(WEAPONS_PERCENT * self.level(Effect::Weapons))
     }
 
     /// Damage it takes from blows and volleys, in percent.
-    pub(crate) fn taken(self) -> u64 {
+    pub fn taken(self) -> u64 {
         100 - u64::from(ARMOUR_PERCENT * self.level(Effect::Armour))
     }
 

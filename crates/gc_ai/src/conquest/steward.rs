@@ -25,6 +25,7 @@ mod ransom;
 mod riverwork;
 mod shelter;
 mod siegework;
+mod study;
 mod watch;
 
 use gc_sim::economy::{GRUB_SLOTS, MARROW_SLOTS, SUPPLY_LIMIT};
@@ -446,6 +447,7 @@ impl Steward {
             self.frontier(s, clicks, &look);
         }
         self.tier_up(s, clicks, &look);
+        self.study(s, clicks, &look);
         self.raise_towers(s, clicks, &look);
         if !soldiers_first {
             self.train_army(s, clicks, &look, rally);
@@ -1320,6 +1322,7 @@ impl Steward {
                 .or_else(hatch)
                 .or_else(|| self.chamber(s, look))
                 .or_else(|| self.hero_hall(s, look))
+                .or_else(|| self.study_hall(s, look))
         } else {
             housing()
                 // An open Bloodseep nobody holds comes before the rest.
@@ -1333,6 +1336,7 @@ impl Steward {
                 .or_else(hatch)
                 .or_else(|| self.chamber(s, look))
                 .or_else(|| self.hero_hall(s, look))
+                .or_else(|| self.study_hall(s, look))
                 .or_else(|| self.reliquary(s, look, rally, front))
                 .or_else(expand)
                 .or_else(more)

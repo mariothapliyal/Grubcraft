@@ -90,6 +90,7 @@ pub fn copy_battle(world: &World, players: usize, battle: &Battle) -> Vec<Player
                 files: r.files,
                 models: r.models,
                 rank: r.rank,
+                lore: r.lore,
                 level: hero.map_or(0, |h| h.level),
                 items: hero.map_or([None; gc_sim::items::SLOTS], |h| h.items),
             },

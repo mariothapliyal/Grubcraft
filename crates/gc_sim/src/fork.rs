@@ -44,6 +44,8 @@ pub struct Standing {
     pub morale: MoraleState,
     /// Its veteran rank, 0 to 3 (see [`crate::veterancy`]).
     pub rank: u8,
+    /// What it fights with of its side's research.
+    pub lore: crate::research::Lore,
     /// Hidden from every enemy: standing in cover, it starts unseen by
     /// them. Otherwise everyone has seen it for a while, so it is no
     /// surprise to anyone.
@@ -85,6 +87,7 @@ impl Standing {
             morale_points: view.morale_points,
             morale: view.morale,
             rank: view.rank,
+            lore: view.lore,
             hidden,
             torches: view.torches,
         }
@@ -195,6 +198,7 @@ impl World {
         let r = &mut self.regiments;
         let i = h.index as usize;
         wear(r, i, &stats, s.models, s.files, s.rank);
+        r.lore[i] = s.lore.0;
         if stats.can_form(s.formation) {
             r.formation[i] = s.formation;
         }

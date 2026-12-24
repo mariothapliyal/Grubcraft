@@ -138,6 +138,7 @@ fn a_scratch_world_shares_the_map() {
         models: 24,
         morale_points: 60,
         rank: 0,
+        lore: Default::default(),
         morale: MoraleState::Steady,
         hidden: false,
         torches: false,
@@ -179,6 +180,7 @@ fn a_regiment_goes_on_the_field_as_it_stands() {
         morale_points: 20,
         morale: MoraleState::Wavering,
         rank: 0,
+        lore: Default::default(),
         hidden: false,
         torches: false,
     };
@@ -248,6 +250,7 @@ fn morale_carries_over() {
             morale_points: points,
             morale: state,
             rank: 0,
+            lore: Default::default(),
             hidden: false,
             torches: false,
         };
@@ -296,6 +299,7 @@ fn morale_carries_over() {
         morale_points: 0,
         morale: MoraleState::Routing,
         rank: 0,
+        lore: Default::default(),
         hidden: false,
         torches: false,
     };
@@ -341,6 +345,7 @@ fn a_match_world_takes_no_regiments_from_outside() {
         morale_points: 20,
         morale: MoraleState::Steady,
         rank: 0,
+        lore: Default::default(),
         hidden: false,
         torches: false,
     };
