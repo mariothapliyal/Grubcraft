@@ -32,8 +32,8 @@ def leaf(s, hinge):
 def base(s, up):
     f = '34D' if up else '1234D'
     s.add('sill', beam(.96, -.28, .055, -1.55, 1.55, amp=.02), S.hue(S.meat(k=3, tone=('#3a1a24', '#8a4a50'), fold=30, amp=.003, wet=.8), (.85, .8, .8), .08), f, dens=.5, imp=.4, split=0)
-    roots(s, [(x, y, h) for x, y, h in ((.42, 1.72, 10), (.42, -1.72, -10), (-.42, 1.72, 170), (-.42, -1.72, 190))], f, r=.05, reach=.30)
-def arch(sy, x=0.0, y=1.735, top=2.75, tip=2.32, lean=.07, end=.05):
+    roots(s, [(x, y, h) for x, y, h in ((.42, 1.665, 2), (.42, -1.665, -2), (-.42, 1.665, 178), (-.42, -1.665, 182))], f, r=.026, reach=.26)
+def arch(sy, x=0.0, y=1.72, top=2.75, tip=2.32, lean=.07, end=.05):
     return Path([(x, sy * y, -.10), (x, sy * y, .9), (x, sy * y, 1.75), (x + lean * .5, sy * (y - .16), 2.25), (x + lean, sy * (y - .75), top - .16), (x + lean, sy * (y * .30 + end), tip + .16), (x + lean, sy * end, tip)], (1, 0, 0))
 def far(P): return P
 
@@ -41,20 +41,20 @@ def maw():
     s = S.Structure('maw-gate', 'gate', far=1.0); s.names = LOOK; base(s, False); HX = -.29; J, C, T, TT = [], [], [], []
     for k, sy in enumerate((-1, 1)):
         # the mound each jaw grows from: resin and flesh, clear of the way through
-        m = move(lathe([(0, .66), (.12, .64), (.24, .52), (.36, .28), (.44, .05), (.46, -.2), (0, -.25)], n=2.4, rm=lobes(3 + k, .03)), np.diag([1.0, .56, 1.0]), (0, sy * 1.72, 0)); s.add(f'mound{k}', lumpy(m, .012, 5, k, 2), S.meat(k=2.2, tone=('#45202a', '#9a5a56'), fold=36), '1234D', dens=.9)
-        p = arch(sy); rr = lambda t: .225 * (1 - t) ** .72 + .012
+        m = move(lathe([(0, .66), (.12, .64), (.24, .52), (.36, .28), (.44, .05), (.46, -.2), (0, -.25)], n=2.4, rm=lobes(3 + k, .03)), np.diag([1.0, .46, 1.0]), (0, sy * 1.69, 0)); s.add(f'mound{k}', lumpy(m, .012, 5, k, 2), S.meat(k=2.2, tone=('#45202a', '#9a5a56'), fold=36), '1234D', dens=.9)
+        p = arch(sy); rr = lambda t: .200 * (1 - t) ** .72 + .012
         J.append(sweep(p, [(0, 0), (.005, .19)] + [(t, rr(t)) for t in (.1, .25, .4, .5, .6, .7, .8, .9, .97)] + [(1, 0)], xs=lambda a, t: 1 + .10 * np.maximum(0, -np.cos(a)) ** 4))
         n = 7; e = np.linspace(.12, .72, n + 1)      # armour rings up the jaw
         for i in range(n): C.append((sleeve(p, [(0, rr(e[i]) * 1.02), (.25, rr(e[i]) * 1.10), (.75, rr(e[i + 1]) * 1.12), (1, rr(e[i + 1]) * 1.24)], e[i], e[i + 1] + .008, lip=.018, depth=.04, xs=lambda A, t: 1 + .02 * np.sin(5 * A)), '34D' if i < 4 else '4D', i, sy))
         # teeth on the inner edge above the doorway, a last fang at each tip
         for t in (.60, .67, .74, .81, .88, .94): q, d = p.at(np.array(t))[0], p.at(np.array(min(1, t + .02)))[0] - p.at(np.array(t - .02))[0]; d = unit(d); dn = V(0, sy * d[2] * sy * sy, 0); nrm = unit(np.cross(d, V(1, 0, 0)) * (1 if np.cross(d, V(1, 0, 0))[2] < 0 else -1)); TT.append((q + nrm * rr(t) * .6, q + nrm * (rr(t) + .20 + .10 * (1 - abs(t - .8) * 3)), .042, (0, 0, 0), ('4' if sy < 0 else '4D') if t > .65 else '34D'))
-    H = S.shell(k=1.8); s.add('jaw', J[0], S.horn(k=2.0, tip_at=.97), '4', insts=[(J[1], '4D'), (J[0], '3D', (None, jag(3, .60, .05))), (J[1], '3', (None, jag(4, .62, .05)))], keep=True, split=2, dens=1.0, imp=1.5)
+    H = S.shell(k=1.8); s.add('jaw', J[0], S.horn(k=2.0, tip_at=.97), '4', insts=[(J[1], '4D'), (J[0], '3D', (None, jag(3, .60, .05))), (J[1], '3', (None, jag(4, .62, .05)))], keep=True, umin=5, split=2, dens=1.0, imp=1.5)
     A = [(c[0], c[1]) for c in C if c[2] % 3 != 1]; B = [(c[0], c[1]) for c in C if c[2] % 3 == 1]; A = [(f, l if not (i == 4) else l.replace('D', '')) for i, (f, l) in enumerate(A)]
     s.add('ring', A[0][0], H, A[0][1], insts=A[1:], dens=1.0, keep=True, umin=5, split=1); s.add('ringT', B[0][0], S.shell(k=1.6, team=lambda c: smooth(.26, .30, c.v) * (1 - smooth(.64, .68, c.v))), B[0][1], insts=B[1:], dens=1.0, keep=True, umin=5, split=1); nubs(s, 'tooth', TT, '4D', mat=S.horn(k=1.2))
     # shield plates round the outside of each mound, horns standing out of them
     PL = []
     for sy in (-1, 1):
-        MB = body(lambda p, a, sy=sy: np.stack(np.broadcast_arrays((.52 - .20 * np.asarray(p)) * np.cos(a), sy * 1.72 + (.27 - .06 * np.asarray(p)) * np.sin(a), .80 * np.asarray(p)), -1), (0, sy * 1.72, .3)); PL += [(plate(MB, 1.0, .02, D(a - 40), D(a + 40), thick=.055, lift=.015, side=.0, curl=.03, wide=SHIELD, seed=int(a) + 5, wave=.012, keel=.03), a) for a in (0, 180)] + [(plate(MB, .72, .0, D(sy * 90 + a - 24), D(sy * 90 + a + 24), thick=.05, lift=.012, curl=.0, wide=SHIELD, seed=int(a) + 95, wave=.012), 90) for a in (-32, 32)]
+        MB = body(lambda p, a, sy=sy: np.stack(np.broadcast_arrays((.52 - .20 * np.asarray(p)) * np.cos(a), sy * 1.72 + (.27 - .06 * np.asarray(p)) * np.sin(a), .80 * np.asarray(p)), -1), (0, sy * 1.72, .3)); PL += [(plate(MB, 1.0, .02, D(a - 40), D(a + 40), thick=.055, lift=.015, side=.0, curl=.03, wide=SHIELD, seed=int(a) + 5, wave=.012, keel=.03), a) for a in (0, 180)] + [(plate(MB, .72, .0, D(sy * 90 + a - 24), D(sy * 90 + a + 24), thick=.045, lift=-.035, curl=.0, wide=SHIELD, seed=int(a) + 95, wave=.012), 90) for a in (-32, 32)]
     fr = [x for x, a in PL if a != 90]; sd = [x for x, a in PL if a == 90]
     s.add('shieldT', fr[0], TEAM(.40, .70, 1.7), '34D', insts=[(x, '34D') for x in fr[1:3]] + [(fr[3], '34')], dens=1.0); s.add('shieldX', fr[3], S.crack(TEAM(.40, .70, 1.7), 3, size=.3, seep=.35), 'D', dens=.9, cut=(None, jag(4, .7, .12))); s.add('shieldP', sd[0], PLAIN, '34D', insts=[(x, '34D') for x in sd[1:]], dens=.9)
     horns(s, [(V(x * .38, sy * 1.74, .55), V(x * .72, sy * 1.80, 1.35 if x > 0 else 1.05), .075, (x * .10, 0, -.06), '34D') for sy in (-1, 1) for x in (1, -1)], '34D', 'tusk', mat=S.horn(k=1.6), split=1)
@@ -82,8 +82,8 @@ def chitin_maw():
     U = [pl(x, sy, .93, .40, -.232, .232, 3 + i) for i, (x, sy) in enumerate(((1, -1), (1, 1), (-1, -1), (-1, 1)))]; Lw = [pl(x, sy, .50, .0, -.232, .232, 13 + i, .06) for i, (x, sy) in enumerate(((1, -1), (1, 1), (-1, -1), (-1, 1)))]
     TM = S.shell(k=1.7, team=lambda c: smooth(.40, .43, c.v) * (1 - smooth(.66, .69, c.v))); s.add('plateU', U[0], TM, '34D', insts=[(U[1], '34'), (U[2], '34D'), (U[3], '34D')], dens=1.0); s.add('plateL', Lw[0], DARK, '34D', insts=[(x, '34D') for x in Lw[1:]], dens=.9); s.add('plateX', U[1], S.crack(TM, 3, size=.3, seep=.35), 'D', cut=(jag(6, .16, .06), jag(8, .72, .14)), dens=1.0)
     # the great jaws lie along the faces of the arch, tips meeting over the door; teeth stand between them, all above the way through
-    JP = lambda x, sy: Path([(x * .56, sy * 1.66, .55), (x * .60, sy * 1.67, 1.25), (x * .60, sy * 1.63, 1.85), (x * .58, sy * 1.18, 2.13), (x * .57, sy * .60, 2.16), (x * .56, sy * .05, 1.99)], (1, 0, 0)); J = [sweep(JP(x, sy), [(0, 0), (.005, .10), (.12, .145), (.35, .135), (.55, .11), (.8, .07), (.96, .03), (1, 0)], rx=.8 if False else 1.0) for x in (1, -1) for sy in (-1, 1)]
-    s.add('jaw', J[0], S.horn(k=2.0, tip_at=.97), '4D', insts=[(J[1], '4'), (J[1], 'D', (None, jag(3, .58, .05))), (J[2], '4D'), (J[3], '4D')] + [(J[i], '3', (None, jag(4 + i, .52, .05))) for i in (0, 2)], keep=True, split=2, dens=1.0, imp=1.5)
+    JP = lambda x, sy: Path([(x * .56, sy * 1.69, .55), (x * .60, sy * 1.70, 1.25), (x * .60, sy * 1.725, 1.85), (x * .58, sy * 1.18, 2.13), (x * .57, sy * .60, 2.16), (x * .56, sy * .05, 1.99)], (1, 0, 0)); J = [sweep(JP(x, sy), [(0, 0), (.005, .10), (.12, .145), (.35, .135), (.55, .11), (.8, .07), (.96, .03), (1, 0)], rx=.8 if False else 1.0) for x in (1, -1) for sy in (-1, 1)]
+    s.add('jaw', J[0], S.horn(k=2.0, tip_at=.97), '4D', insts=[(J[1], '4'), (J[1], 'D', (None, jag(3, .58, .05))), (J[2], '4D'), (J[3], '4D')] + [(J[i], '3', (None, jag(4 + i, .52, .05))) for i in (0, 2)], keep=True, umin=5, split=2, dens=1.0, imp=1.5)
     RG = [];
     for x in (1, -1):
         for sy in (-1, 1):
@@ -93,7 +93,7 @@ def chitin_maw():
     # fangs on the faces hang to 1.82, low spines stand along both edges of the way over
     fg = [(V(x * .50, y, 2.02), V(x * .60, y * .985, 1.83), .038, (x * .03, 0, 0), '4D') for x in (1, -1) for y in np.linspace(-1.18, 1.18, 9)]; nubs(s, 'fang', fg, '4D', mat=S.horn(k=1.2))
     sp = [(V(x * .50, y, 1.93), V(x * .60, y + .03, 2.20 + .10 * (i % 2)), .038, (x * .03, 0, 0), '4D' if y > -.1 else '34D') for x in (1, -1) for i, y in enumerate(np.linspace(-1.35, 1.35, 11))]; nubs(s, 'spine', sp, '4D', mat=S.horn(k=1.3))
-    horns(s, [(V(x * .50, sy * 1.70, 1.72), V(x * .78, sy * 1.80, 3.0 if x > 0 else 2.7), .10, (x * .16, 0, 0), '4D') for x in (1, -1) for sy in (-1, 1)], '4D', 'crown', mat=S.horn(k=1.8)); horns(s, [(V(.50, sy * 1.68, .62 + .0 * sy), V(.92, sy * 1.74, .92), .07, (0, 0, -.06), '34D') for sy in (-1, 1)], '34D', 'thorn', mat=S.horn(k=1.5), split=0)
+    horns(s, [(V(x * .50, sy * 1.70, 1.72), V(x * .78, sy * 1.76, 3.0 if x > 0 else 2.7), .10, (x * .16, 0, 0), '4D') for x in (1, -1) for sy in (-1, 1)], '4D', 'crown', mat=S.horn(k=1.8)); horns(s, [(V(.50, sy * 1.68, .62 + .0 * sy), V(.92, sy * 1.74, .92), .07, (0, 0, -.06), '34D') for sy in (-1, 1)], '34D', 'thorn', mat=S.horn(k=1.5), split=0)
     s.add('eye', lumpy(ovoid((.60, -1.665, 1.52), .085, .22), .004, 8, 1), S.film_mat(tone=('#5f7a1c', '#cdea70'), light=.8, cell=.14), '4D', insts=[(lumpy(ovoid((.60, 1.665, 1.52), .085, .22), .004, 8, 2), '4')], dens=1.2, split=0, imp=1.5)
     leaf(s, HX)
     for k, sy in enumerate((-1, 1)): wreck(s, dome(.46, .9, .40, y0=sy * 1.60), TEAM(k=1.6), 31 + k, n=4, height=.6, name=f'wreck{k}', dens=.7, spill=k == 0)

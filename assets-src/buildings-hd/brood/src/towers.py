@@ -56,20 +56,20 @@ def head(s, c, d, z, looks, name, big=1.0, jaws=3, D_='4D'):
         J.append((sweep(Path([b, m1, m2, e], np.cross(d, r)), [(-.05, 0), (-.04, .07 * k), (.05, .115 * k), (.35, .10 * k), (.7, .06 * k), (.93, .022 * k), (1, 0)], rx=.8), looks)); T += [(m1 * .4 + m2 * .6 + r * -.03, m1 * .4 + m2 * .6 - r * .20 * k + d * .05, .03 * k, (0, 0, 0)), (m1 - r * .05, m1 - r * .24 * k + d * .06, .035 * k, (0, 0, 0))]
     s.add(name + '_jaw', J[0][0], S.shell(k=1.6, team=lambda c: smooth(.18, .20, c.v) * (1 - smooth(.36, .38, c.v))), looks, insts=J[1:-1] + [(J[-1][0], looks.replace('D', ''))] + [(J[-1][0], 'D' if 'D' in looks else '', (None, jag(3, .5, .06)))], dens=1.2, keep=True, split=1, umin=4, imp=1.6); horns(s, T, looks, name + '_tooth', split=0, dens=1.2)
     # the harpoon: a barbed bone shaft
-    a0, a1 = c - d * .1, c + d * 1.42 * k; s.add(name + '_shaft', sweep(Path([a0, a1], up, straight=True), [(0, 0), (.01, .045 * k), (.80, .038 * k), (.82, .085 * k), (.86, .075 * k), (1, 0)]), S.horn(k=1.4, tip_at=.9), looks, dens=1.0, keep=True, split=1); q = c + d * 1.18 * k
+    a0, a1 = c - d * .1, c + d * 1.22 * k; s.add(name + '_shaft', sweep(Path([a0, a1], up, straight=True), [(0, 0), (.01, .045 * k), (.80, .038 * k), (.82, .085 * k), (.86, .075 * k), (1, 0)]), S.horn(k=1.4, tip_at=.9), looks, dens=1.0, keep=True, split=1); q = c + d * 1.04 * k
     horns(s, [(q, q + (up * np.sin(a) + sd * np.cos(a)) * .17 * k - d * .20 * k, .03 * k, (0, 0, 0)) for a in np.pi / 2 + np.arange(3) * 2 * np.pi / 3], looks, name + '_barb', split=0, dens=1.2)
 
 def harpoon(up):
-    s = S.Structure('harpoon-gullet' if up else 'harpoon-maw', 'tower'); foot(s, up, 12); K_ = 1.22 if up else 1.0; H = 5.3 if up else 4.25
+    s = S.Structure('harpoon-gullet' if up else 'harpoon-maw', 'tower'); foot(s, up, 12); K_ = 1.22 if up else 1.0; H = 5.3 if up else 4.25; OUT = .08 if up else -.10
     B = dome(.84, 1.75 if up else 1.45, .86, y0=.04, z0=-.05, k=2.6); core(s, B, '34D', dens=.6); F = bands(B, [.05, .28, .52, .76, .95], q=1.55, thick=.065, lift=.04, curl=.07, seed=8)
     s.add('bandA', F[0], PLAIN, '34D', insts=[(F[2], '34D')], dens=.9, split=2); s.add('bandB', F[1], TEAM(k=2.0), '34', insts=[(F[3], '4D')], dens=.9, split=2); s.add('hurt', F[1], S.crack(TEAM(k=2.0), 2, size=.4), 'D', cut=(None, jag(2, .62, .2)), dens=.7)
     # the neck: nested collars bending back, then forward over the front
-    P = [V(0, .10, .9), V(0, .42, H * .46), V(0, .34, H * .74), V(0, -.02, H * .96), V(0, -.42, H * 1.0)]; p = Path(P, (1, 0, 0)); n = 10 if up else 8; C = []; e = np.linspace(0, 1, n + 1); R0, R1 = .40 * K_, .225 * K_
+    P = [V(0, .10, .9), V(0, .50, H * .46), V(0, .56, H * .74), V(0, .30, H * .96), V(0, OUT, H * 1.0)]; p = Path(P, (1, 0, 0)); n = 10 if up else 8; C = []; e = np.linspace(0, 1, n + 1); R0, R1 = .40 * K_, .225 * K_
     sinew = sweep(p, [(0, 0), (.005, R0 * .8), (.5, (R0 + R1) * .40), (.99, R1 * .8), (1, 0)]); s.add('sinew', sinew, S.meat(k=2, tone=('#4a1c28', '#a85a5c'), fold=40), '34D', dens=.7, split=1, imp=.7)
     for i in range(n): ra, rb = R0 + (R1 - R0) * e[i], R0 + (R1 - R0) * e[i + 1]; C.append(sleeve(p, [(0, ra * .90), (.3, ra * .95), (.8, rb * 1.08), (1, rb * 1.18)], e[i], e[i + 1] - .015, lip=.022, depth=.05, xs=lambda A, t, k=i: 1 + .025 * np.sin(4 * A + k)))
     TC = S.shell(k=1.7, team=lambda c: smooth(.30, .34, c.v) * (1 - smooth(.62, .66, c.v))); lk = lambda i: '34D' if i < n // 2 else '4D'
     s.add('collarA', C[0], PLAIN, '34D', insts=[(x, lk(i)) for i, x in enumerate(C) if i % 3 and i], dens=.85, keep=True, umin=5, split=1); s.add('collarT', C[3], TC, lk(3), insts=[(C[i], lk(i)) for i in range(6, n, 3)], dens=.85, keep=True, umin=5, split=1)
-    q = P[-1]; head(s, q - V(0, .10, 0), (0, -1, -.05), H, '4D', 'head', 1.25 if up else 1.0, 4 if up else 3)
+    q = P[-1]; head(s, q - V(0, .10, 0), (0, -1, -.05), H, '4D', 'head', 1.15 if up else 1.0, 4 if up else 3)
     fr = [(p.at(np.array(t))[0] + V(x * .15, .05, .05), p.at(np.array(t))[0] + V(x * .28, .32, .30) * K_, .055 * K_, (0, .1, .1), lk(int(t * n))) for t in np.linspace(.12, .85, 6 if up else 5) for x in (-1, 1)]; horns(s, fr, '34D', 'backthorn', split=0)
     if up:       # a second level wears a frill of plates at the neck's root and two bone struts
         FB = body(lambda p_, a: V(0, .14, 1.45) + np.stack(np.broadcast_arrays((.36 + .52 * np.asarray(p_)) * np.cos(a), (.36 + .46 * np.asarray(p_)) * np.sin(a), .75 * np.asarray(p_) ** .7), -1), (0, .14, .9)); G = [plate(FB, 0, 1, D(a - 27), D(a + 27), thick=.06, lift=0, side=.02, wide=SHIELD, seed=i, wave=.01) for i, a in enumerate(np.arange(-60, 300, 45))]

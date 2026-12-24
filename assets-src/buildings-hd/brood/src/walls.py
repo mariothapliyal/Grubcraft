@@ -27,7 +27,7 @@ def face(T, H, sx=1, foot=1.12, bow=0.03):
     """The front (or back) of a run as a body to grow plates on: p up, q along the wall in metres."""
     return body(lambda p, q: np.stack(np.broadcast_arrays(sx * T / 2 * (foot - (foot - .94) * np.asarray(p, float)) - sx * .02, np.asarray(q, float) * 1.0, H * np.asarray(p, float)), -1), (0, 0, H * .5))
 def deck(T, H): return body(lambda p, q: np.stack(np.broadcast_arrays(T / 2 * np.asarray(p, float), np.asarray(q, float), H + 0 * np.asarray(p, float)), -1), (0, 0, 0))
-def nubs(s, name, spots, looks, mat=None, **kw): horns(s, spots, looks, name, mat=mat or S.horn(k=1.3), split=0, dens=1.1, **kw)
+def nubs(s, name, spots, looks, mat=None, **kw): horns(s, spots, looks, name, mat=mat or S.horn(k=1.3), split=0, dens=1.1, keep=False, **kw)
 
 def rubble(s, mats, H, T, looks, n, seed, out_, r0=.35):
     """Broken plates thrown to the outside and lying in the bite."""
@@ -92,7 +92,7 @@ def chitin(level):
     E += [(*sp(-.42, .8), 'G'), (*sp(.42, .9), 'G')]; nubs(s, 'lip', E, 'AK')
     if three:
         O = [(-.33, 1.42, .34, 'AK'), (.07, 1.30, .40, 'AK'), (.39, 1.46, .32, 'AK'), (-.12, .72, .36, 'AK'), (.27, .66, .32, 'AK'), (-.38, 1.36, .4, 'B'), (-.02, 1.45, .32, 'B'), (.32, 1.32, .38, 'B'), (.14, .7, .38, 'B'), (-.26, .74, .3, 'B'), (-.27, 1.40, .42, 'C'), (.27, 1.40, .36, 'C'), (.02, .78, .4, 'C'), (-.10, 1.40, .38, 'H'), (.12, .74, .34, 'H'), (-.36, .70, .34, 'TG'), (.36, .66, .30, 'TG'), (.05, .72, .3, 'T')]
-        sf = lambda y, z, L: (V(T / 2 - .05, y, z), V(T / 2 + .10 + L, y + .05 * np.sin(9 * y), z + L * .55), .062, (0, 0, -.06)); O = [(*sf(y, z, L), l) for y, z, L, l in O] + [(*sf(.07, 1.30, .4), 'T', (None, jag(1, .35, .06)))]
+        sf = lambda y, z, L: (V(T / 2 - .05, y, z), V(T / 2 + .06 + L, y + .05 * np.sin(9 * y), z + L * .55), .062, (0, 0, -.06)); O = [(*sf(y, z, L), l) for y, z, L, l in O] + [(*sf(.07, 1.30, .4), 'T', (None, jag(1, .35, .06)))]
         horns(s, O, 'AK', 'thorn', mat=S.horn(k=1.6), split=0, dens=1.0)
     rubble(s, [S.crack(P2, 6, size=.3), S.crack(TM, 7, size=.3)], H, T, 'G', 2, 3, 1); rubble(s, [S.crack(P2, 8, size=.3), S.crack(TM, 9, size=.3)], H, T, 'X', 4, 5, 1, .12)
     # posts: a stack of collars flush with the deck, so men walk over a joint; the end post rises above it

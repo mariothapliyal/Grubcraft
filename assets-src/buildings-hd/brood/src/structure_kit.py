@@ -91,7 +91,7 @@ class Inst:
 class SPart:
     def __init__(s, name, fn, mat, looks, insts, dens, imp, keep, feat, smallest, split):
         s.name, s.fn, s.mat, s.looks, s.dens, s.imp, s.keep, s.feat, s.split = name, fn, mat, looks, dens, imp, keep, feat, split
-        s.insts = insts; s.umin = smallest; s._ord = None; s.weight = None
+        s.insts = insts; s.umin = smallest; s._ord = None; s.weight = None; s.fine = 1.0
     # knots in order of how much shape each adds
     def order(s):
         if s._ord is None:
@@ -105,10 +105,12 @@ class SPart:
             sv = [0, len(v) - 1]
             if hasattr(s.fn, 'kv') and np.ptp(D[0], axis=0).max() < 1e-6:      # a closed tip needs a ring between the poles
                 r = np.ptp(D, axis=1).max(-1); sv.append(int(np.argmax(r)))
+            elif not hasattr(s.fn, 'kv') and sh is None and np.ptp(D[0], axis=0).max() < 1e-6:     # a solid closed at both ends keeps both end rings
+                r = np.ptp(D, axis=1).max(-1); k = np.flatnonzero(r > .8 * np.median(r)); sv += [int(k[0]), int(k[-1])]
             s._ord = (u, greedy(D.transpose(1, 0, 2), u, su), v, greedy(D, v, sv), np.linalg.norm(np.ptp(D.reshape(-1, 3), axis=0)))
         return s._ord
     def knots(s, eps):
-        u, ou, v, ov, _ = s.order(); e = eps / s.imp
+        u, ou, v, ov, _ = s.order(); e = eps / s.imp * s.fine; eps = eps * s.fine
         a = np.sort(u[[i for i, x in ou if x > e]]); sh = getattr(s.fn, 'share', None)
         if sh is not None and eps > .02:          # coarse plates: the inside repeats the outside's points, so the two never cross
             o = a[a <= sh + 1e-6]; b = np.sort(v[[i for i, x in ov if x > e]]); k = 1 - sh
@@ -147,26 +149,47 @@ class Structure:
 
     # ---- mesh
     def shown(s, look): return [(p, i) for p in s.parts for i in p.insts if look in i.looks]
+    def drop(s, p, eps, lod):
+        """Too small to show at this level. Parts marked keep go only from the last one, and later."""
+        if p is getattr(s, 'big', None): return False           # the main mass stays at any distance
+        return lod > 0 and p.order()[4] * p.imp < (s.kf if lod == 3 else 0 if p.keep else 7) * eps
     def count(s, items, eps, lod):
         n = 0
         for p, i in items:
-            if lod and not p.keep and p.order()[4] * p.imp < 7 * eps: continue
+            if s.drop(p, eps, lod): continue
             a, b = p.knots(eps); n += 2 * (len(a) - 1) * (len(b) - 1)
         return n
     def tolerance(s, look, lod):
         k = (look, lod); B = s.budgets.get(look, s.budget)[lod]
         if not hasattr(s, '_eps'): s._eps = {}
         if k not in s._eps:
-            it = s.shown(look); lo, hi = 3e-4, .8
-            if s.count(it, lo, lod) <= B: s._eps[k] = lo; return lo
-            for _ in range(22):
-                m = (lo * hi) ** .5
-                if s.count(it, m, lod) > B: lo = m
-                else: hi = m
-            s._eps[k] = hi
+            it = s.shown(look); best = None
+            for p in s.parts: p.fine = 1.0
+            s.big = max((p for p, _ in it), key=lambda p: p.order()[4])
+            for kf in ((2.5, 4, 6, 9) if lod == 3 else (0,)):      # at the last level: how small a kept part may be before it goes
+                s.kf = kf; lo, hi = 3e-4, 2.5
+                if s.count(it, lo, lod) <= B: hi = lo
+                else:
+                    for _ in range(22):
+                        m = (lo * hi) ** .5
+                        if s.count(it, m, lod) > B: lo = m
+                        else: hi = m
+                n = s.count(it, hi, lod); r = (n > B, hi * max(1, kf * .25))
+                if best is None or r < best[0]: best = (r, hi, kf)
+            s.kf = best[2]; f = {}
+            for p, _ in it: p.fine = 1.0
+            if lod == 3:                                        # what is left of the budget goes to the biggest shapes
+                for _ in range(8):
+                    for p in sorted({p.name: p for p, _ in it}.values(), key=lambda p: -p.order()[4]):
+                        o = p.fine; p.fine = o * .55
+                        if s.count(it, best[1], lod) > B: p.fine = o
+                f = {id(p): p.fine for p, _ in it}
+            s._eps[k] = (*best[1:], f, s.big)
             if any(i.cut for _, i in it):                       # torn edges add faces: count what is really built
-                while sum(len(m['F']) for m in s.mesh(look, lod)) > B * 1.04 and s._eps[k] < 1: s._eps[k] *= 1.12
-        return s._eps[k]
+                while sum(len(m['F']) for m in s.mesh(look, lod)) > B * 1.04 and s._eps[k][0] < 1: s._eps[k] = (s._eps[k][0] * 1.12, *s._eps[k][1:])
+        s.kf, s.big = s._eps[k][1], s._eps[k][3]
+        for p in s.parts: p.fine = s._eps[k][2].get(id(p), 1.0)
+        return s._eps[k][0]
     def tile(s, p, fn, us, vs, cut=None):
         """One sampled surface with its uv, tangents and torn ends."""
         if cut:
@@ -221,7 +244,7 @@ class Structure:
     def mesh(s, look, lod):
         eps = s.tolerance(look, lod); O = []
         for p, i in s.shown(look):
-            if lod and not p.keep and p.order()[4] * p.imp < 7 * eps: continue
+            if s.drop(p, eps, lod): continue
             O += s.tile(p, i.fn, *p.knots(eps), i.cut)
         return O
 
@@ -301,10 +324,16 @@ class Structure:
         for lod in range(4):
             eps = s.tolerance('4', lod)
             while True:
-                use = [k for k, (p, i, c, _) in enumerate(units) if not lod or p.keep or p.order()[4] * p.imp >= 7 * eps or k in ch]
+                use = [k for k, (p, i, c, _) in enumerate(units) if not s.drop(p, eps, lod) or k in ch]
                 if sum(2 * (len(a) - 1) * (len(b) - 1) for k in use for a, b in [units[k][0].knots(eps)]) <= s.budget[lod] * (1.0 if lod < 3 else 1.6) or eps > 2: break
                 eps *= 1.12
-            for j in range(len(ch)): res[j].append([m for k in use if own[k] == j for m in s.tile(units[k][0], units[k][1].fn, *units[k][0].knots(eps), units[k][2])])
+            for j in range(len(ch)):
+                e = eps
+                for _ in range(8):          # a piece whose inside shows is drawn finer, until it is closed
+                    ms = [m for k in use if own[k] == j for m in s.tile(units[k][0], units[k][1].fn, *units[k][0].knots(e), units[k][2])]
+                    if sum(len(m['F']) for m in ms) and sum(s.holes(ms=ms, n=20000).values()) < .02: break
+                    e *= .72
+                res[j].append(ms)
         return res
 
     # ---- write
@@ -324,7 +353,7 @@ class Structure:
             for k, c in enumerate(C):
                 for lod, ms in enumerate(c): write(f'{d}/{s.name}_piece{k + 1}_lod{lod}.glb', [(f'{s.name}_piece{k + 1}', ms, None)])
         facts.update(s.extra)
-        if textures:
+        if textures and not os.environ.get('GEOMETRY_ONLY'):
             m = s.bake(rays); im = lambda a, n: Image.fromarray((clamp(a) * 255 + .5).astype(np.uint8)).save(f'{d}/{n}.png')
             im(to_srgb(m['albedo']), 'albedo'); im(m['normal'], 'normal'); im(m['orm'], 'orm'); im(m['team'], 'team'); im(to_srgb(m['emissive']), 'emissive')
         json.dump(facts, open(f'{d}/facts.json', 'w'), indent=1); print(json.dumps(facts), 'in %.0f s' % (time.time() - t0))
@@ -332,11 +361,11 @@ class Structure:
         e = s.tolerance(look, lod); d = {}
         for p, i in s.shown(look): a, b = p.knots(e); d[p.name] = d.get(p.name, 0) + 2 * (len(a) - 1) * (len(b) - 1)
         return round(e, 5), sorted(d.items(), key=lambda x: -x[1])
-    def holes(s, look='4', lod=0, n=200000):
+    def holes(s, look='4', lod=0, n=200000, ms=None):
         """Parts whose inside can be seen from outside: {part: share of rays}."""
         import trimesh
         from trimesh.ray.ray_pyembree import RayMeshIntersector
-        ms = s.mesh(look, lod); k = 0; ff = []; own = []
+        ms = ms or s.mesh(look, lod); k = 0; ff = []; own = []
         for m in ms: ff.append(m['F'] + k); k += len(m['P']); own += [m['name']] * len(m['F'])
         vv = np.concatenate([m['P'] for m in ms]); ff = np.concatenate(ff); own = np.array(own); g = np.random.default_rng(0); d = -unit(g.normal(size=(n, 3))); d[:, 2] = -np.abs(d[:, 2])
         c = (vv.max(0) + vv.min(0)) / 2; R = np.linalg.norm(np.ptp(vv, axis=0)) / 2; o = c - d * R * 3 + unit(np.cross(d, g.normal(size=(n, 3)))) * (R * np.sqrt(g.random(n)))[:, None]
@@ -368,6 +397,9 @@ def write(path, nodes):
         n = 0; ff = []
         for m in ms: ff.append(m['F'] + n); n += len(m['P'])
         c = lambda k: np.concatenate([m[k] for m in ms]); P, N, T, uv, F = c('P'), unit(c('N')), c('T'), c('uv'), np.concatenate(ff)
+        z = ~(np.linalg.norm(N, axis=1) > .5)       # a point where the formula folds flat has no normal: take it from the faces round it
+        if z.any():
+            q = np.zeros_like(P); fn_ = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]); [np.add.at(q, F[:, i], fn_) for i in range(3)]; q = unit(q); q[~(np.linalg.norm(q, axis=1) > .5)] = (0, 0, 1); N[z] = q[z]
         t = unit(T[:, :3] - N * (T[:, :3] * N).sum(1, keepdims=True)); t[np.linalg.norm(t, axis=1) < .5] = 0; bad = ~(np.abs(t).sum(1) > .5)      # at a pole the map has no direction: any will do
         t[bad] = unit(np.cross(N[bad], np.where(np.abs(N[bad][:, :1]) < .8, V(1, 0, 0), V(0, 1, 0)))); T = np.c_[t, np.where(np.abs(T[:, 3]) > .5, T[:, 3], 1)]
         us = np.unique(F); rm = np.zeros(n, int); rm[us] = np.arange(len(us)); F = rm[F]; o = np.zeros(3) if o is None else o; big = len(us) >= 65536

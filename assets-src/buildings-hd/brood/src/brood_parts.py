@@ -47,10 +47,10 @@ def leg(s, spots, looks='234D', size=1.0, name='leg', team=False):
         C.append(spike(an, f + d * .14 - up * .05, .036 * size, bend=unit(up) * .25, sink=.02))
     for n, L, m in (('thigh', A, S.shell(k=1.4)), ('shin', B_, S.shell(k=1.3, tone=S.K.BLACKENED)), ('claw', C, S.horn(k=1.2))): s.add(name + n, L[0], m, looks, insts=[(f, looks) for f in L[1:]], dens=.9, split=0)
 
-def horns(s, spots, looks='4D', name='horn', mat=None, split=2, dens=.8, rings=True, **kw):
+def horns(s, spots, looks='4D', name='horn', mat=None, split=2, dens=.8, rings=True, keep=True, **kw):
     """spots [(base, tip, radius, bend[, looks[, cut]])]"""
     F = [(spike(b, t, r, bend=bd, sink=.12, power=.8, **kw), *(x or (looks,))) for b, t, r, bd, *x in spots]
-    s.add(name, F[0][0], mat or S.horn(), F[0][1], insts=F[1:], dens=dens, cut=F[0][2] if len(F[0]) > 2 else None, split=split, keep=True, umin=4, imp=2.0)
+    s.add(name, F[0][0], mat or S.horn(), F[0][1], insts=F[1:], dens=dens, cut=F[0][2] if len(F[0]) > 2 else None, split=split, keep=keep, umin=4, imp=2.0)
 
 def ring_stack(s, pts, r0, r1, n=5, looks='4D', name='stack', team=None, glow=.8, lip=.03, dens=.7, cutlook=None):
     """A breathing stack: nested stiff collars along a curve, each flaring over the next, open and lit inside."""
@@ -155,8 +155,9 @@ def lay(fn, seed, to=None, tilt=None, sink=.10, R=1.0, face=None, flat=False):
     Q = (P - c) @ M.T; t = np.array([*(to if to is not None else c[:2] * R * g.uniform(.8, 1.1)), 0.0]); t[2] = -Q[:, 2].min() - sink; return move(fn, M, t - c, c)
 def wreck(s, B, mat, seed=1, looks='R', n=5, height=.33, name='wreck', dens=.45, spread=1.0, spill=True):
     """Rubble: the core sunk to a burst heap with broken plates strewn over it and Grub leaking out."""
-    G = grown(B, (.98, .98, height)); z = B.centre[2] * (1 - height); f = lambda u, v: G(.012 + .976 * np.asarray(v), 2 * np.pi * (np.asarray(u) - .5)) - V(0, 0, z) - (.5 * smooth(.02, .5, -np.cos(2 * np.pi * (np.asarray(u) - .5))))[..., None] * V(0, 0, 1)
-    s.add(name + '_core', lumpy(f, .16, 1.2, seed + 3, 3), S.crack(S.meat(k=3.2, tone=('#2c141a', '#6e3b3e'), wet=.4), 9, size=.7, seep=.35), looks, dens=.3, imp=.7)
+    X = B(np.linspace(0, 1, 41)[:, None], np.linspace(-1.57, 1.57, 41)[None]).reshape(-1, 3); lo, hi = X.min(0), X.max(0); h = (hi[2] - max(lo[2], 0)) * height * .97
+    f = move(lathe([(0, h), (.30, h * .97), (.58, h * .80), (.80, h * .50), (.95, h * .12), (1.0, -.12), (.97, -.30), (0, -.34)], n=2.3, rm=lobes(seed, .05)), np.diag([(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, 1]), ((hi[0] + lo[0]) / 2, (hi[1] + lo[1]) / 2, 0))
+    s.add(name + '_core', lumpy(f, min(.13, h * .28), 1.6, seed + 3, 3), S.crack(S.meat(k=3.2, tone=('#2c141a', '#6e3b3e'), wet=.4), 9, size=.7, seep=.35), looks, dens=.3, imp=.7)
     g = np.random.default_rng(seed); I = []; W = np.ptp(B(np.array(.5), np.linspace(-1.5, 1.5, 9))[:, 0]); D = np.ptp(B(np.linspace(0, 1, 9), np.array(0.))[:, 1])
     for i in range(n):          # shards: a part of a plate each, its ends broken
         p0 = g.uniform(.15, .55); w = g.uniform(.24, .34); q0 = g.uniform(-1.3, .5); q = plate(B, p0, p0 + w, q0, q0 + g.uniform(.65, 1.0), thick=.10, seed=seed + i, wave=.02, keel=0)
