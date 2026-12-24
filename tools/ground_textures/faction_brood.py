@@ -144,7 +144,7 @@ def flatten_wide(lin, sigma=260):
 def finish(name, col_srgb, rough, ao, disp, nxy_h, nxy_scan, scan_w, target_luma, sources):
     """Calibrate mean linear luma, pack the maps, write the five JPGs and SOURCE.txt.
     scan_w is a scalar or a per-pixel weight on the scan normal xy."""
-    lin = srgb_to_lin(col_srgb)
+    lin = srgb_to_lin(np.clip(col_srgb, 0.0, 1.0))
     lin = flatten_wide(lin)
     m = float((lin @ LUMA).mean())
     lin = np.clip(lin * (target_luma / m), 0.0, 1.0)
@@ -194,7 +194,7 @@ def preview(name, col8, nx, ny, nz, ao):
     L /= np.linalg.norm(L)
     lam = np.clip(nrm[0] * L[0] + nrm[1] * L[1] + nrm[2] * L[2], 0, 1)
     shade = (0.3 + 0.7 * lam) * a
-    lin = srgb_to_lin(c) * shade[..., None]
+    lin = srgb_to_lin(np.clip(c, 0.0, 1.0)) * shade[..., None]
     img = lin_to_srgb(lin)
     img = np.tile(img, (2, 2, 1))
     GEN.mkdir(parents=True, exist_ok=True)

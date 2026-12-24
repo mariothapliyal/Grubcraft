@@ -10,6 +10,7 @@ use glam::Vec2;
 use super::*;
 use crate::art::Spot;
 use crate::convert::{drawn_position, from_fx_vec, push_dots, spread_hash};
+use crate::props::{self, Prop};
 
 impl Running {
     /// Update what the viewer remembers of the camps: a camp whose post is in
@@ -71,7 +72,9 @@ impl Running {
         for d in self.world.items_on_ground() {
             let at = from_fx_vec(d.at);
             if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
-                camp_marks::push_item_marker(&mut self.instances, at, time);
+                let ground = self.heightmap.drawn_height(at.x, at.y);
+                let art = self.art.as_mut().map(|art| (art, ground));
+                camp_marks::push_item_marker(&mut self.instances, art, at, time);
             }
         }
     }
@@ -129,6 +132,7 @@ impl Running {
         let side = self.sandbox.side;
         let [cr, cg, cb] = color_of(&self.parties, side);
         let zoom = self.banner_zoom();
+        let faction = self.faction_of(side);
         let edged = self.menu.settings().high_contrast_banners;
         let (pole, flag) = (ARMY_POLE.map(|v| v * zoom), ARMY_FLAG.map(|v| v * zoom));
         for n in 0..self.armies.len() {
@@ -147,10 +151,29 @@ impl Running {
             }
             let at = sum / count as f32;
             let facing = Vec2::Y;
+            let ground = self.heightmap.drawn_height(at.x, at.y);
+            let stand = self.art.as_mut().and_then(|art| {
+                let model = art.props.standards[faction.index()]?;
+                Some((art, model, ground))
+            });
+            // The bars stand out from a model's cloth, which folds.
+            let modelled = stand.is_some();
+            let thick = if modelled {
+                0.48 * zoom
+            } else {
+                flag[2] + 0.05
+            };
+            let color = [cr, cg, cb];
             let (mid, lift) =
-                push_standard(&mut self.instances, at, facing, pole, flag, [cr, cg, cb]);
+                push_standard(&mut self.instances, stand, at, facing, pole, flag, color);
             if edged {
-                push_edges(&mut self.instances, mid, facing, flag, lift);
+                // As deep as the bars, to stand out from a model's cloth.
+                let deep = if modelled {
+                    [flag[0], flag[1], thick]
+                } else {
+                    flag
+                };
+                push_edges(&mut self.instances, mid, facing, deep, lift);
             }
             // Its number, in bars down the flag.
             let bars = army_label(n);
@@ -159,7 +182,7 @@ impl Running {
                 self.instances.push(BoxInstance {
                     pos: mid.to_array(),
                     facing: facing.to_array(),
-                    size: [flag[0] * 0.8, step * 0.4, flag[2] + 0.05],
+                    size: [flag[0] * 0.8, step * 0.4, thick],
                     color: [240, 232, 210, 0],
                     lift: lift + step * (k as f32 + 1.0) - step * 0.2,
                 });
@@ -439,6 +462,7 @@ impl Running {
         self.siege.push(
             |p| hm.drawn_height(p.x, p.y),
             gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
+            self.art.as_mut(),
             &mut self.instances,
         );
         self.siege.emit_damage(standing, |at, radius| {
@@ -467,6 +491,7 @@ impl Running {
         // An arrow is drawn while it flies over ground in sight.
         let (reveal, fog) = (self.reveal_all, &self.fog);
         let seen = |p: Vec2| reveal || fog.sees_at(p);
+        let mut models = 0;
         for v in self.world.volleys() {
             // A tower's arrows leave from the top of its model and come down
             // to the usual height by the end of the flight.
@@ -489,6 +514,19 @@ impl Running {
                 terrain.cover(p) == gc_sim::Cover::Wood
             });
             let lifted = |t: f32| start.map_or(ARROW_HEIGHT, |top| top + (ARROW_HEIGHT - top) * t);
+            let hm = &self.heightmap;
+            // The way arrow `k` of this kind points at `t`: along the map
+            // and, in radians, nose up.
+            let heading = |k: Option<usize>, t: f32| {
+                let place = |t: f32| {
+                    let at = k.map_or_else(|| flight.from.lerp(flight.aim, t), |k| flight.at(k, t));
+                    let height = hm.drawn_height(at.x, at.y) + lifted(t) + flight.arc(v.kind, t);
+                    (at, height)
+                };
+                let (a, b) = (place((t - 0.02).max(0.0)), place((t + 0.02).min(1.0)));
+                let along = (b.0 - a.0).normalize_or(flight.dir);
+                (along, (b.1 - a.1).atan2(a.0.distance(b.0)))
+            };
             // A tower's bolt or blast is one round, straight at its aim.
             if v.kind != TowerShot::Arrows {
                 let at = flight.from.lerp(flight.aim, flown);
@@ -496,7 +534,29 @@ impl Running {
                     continue;
                 }
                 let lift = lifted(flown) + flight.arc(v.kind, flown);
-                if v.kind == TowerShot::Bolt {
+                let bolt = v.kind == TowerShot::Bolt;
+                if let Some(art) = self.art.as_mut()
+                    && let Some(model) = if bolt {
+                        art.props.bolt
+                    } else {
+                        art.props.fire_pot
+                    }
+                {
+                    let (facing, pitch) = heading(None, flown);
+                    // The models' origins are their middles, the boxes'
+                    // lifts their bottoms. A pot does not tip.
+                    let (up, pitch) = if bolt { (0.07, pitch) } else { (0.21, 0.0) };
+                    let prop = Prop {
+                        facing,
+                        pitch,
+                        lift: lift + up,
+                        ..Prop::at(at)
+                    };
+                    if props::put(art, model, prop, hm.drawn_height(at.x, at.y)) {
+                        continue;
+                    }
+                }
+                if bolt {
                     self.instances.push(BoxInstance {
                         pos: at.to_array(),
                         facing: flight.dir.to_array(),
@@ -528,12 +588,29 @@ impl Running {
                 if !seen(at) {
                     continue;
                 }
+                let lift = lifted(t) + flight.arc(TowerShot::Arrows, t);
+                if models < field::MAX_ARROW_MODELS
+                    && let Some(art) = self.art.as_mut()
+                    && let Some(model) = art.props.arrow
+                {
+                    let (facing, pitch) = heading(Some(k), t);
+                    let prop = Prop {
+                        facing,
+                        pitch,
+                        lift: lift + field::ARROW_SIZE[1] * 0.5,
+                        ..Prop::at(at)
+                    };
+                    models += 1;
+                    if props::put(art, model, prop, hm.drawn_height(at.x, at.y)) {
+                        continue;
+                    }
+                }
                 self.instances.push(BoxInstance {
                     pos: at.to_array(),
                     facing: flight.dir.to_array(),
                     size: field::ARROW_SIZE,
                     color: field::ARROW_COLOR,
-                    lift: lifted(t) + flight.arc(TowerShot::Arrows, t),
+                    lift,
                 });
             }
         }

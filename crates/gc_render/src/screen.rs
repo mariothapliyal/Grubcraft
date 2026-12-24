@@ -124,6 +124,33 @@ pub(crate) fn shot_wanted() -> Option<&'static (Vec<u32>, String)> {
     .as_ref()
 }
 
+/// `GC_FILM=FROM,TO,STEP:PATH` (a dev knob, with `GC_SHOT`): every STEPth
+/// frame from FROM to TO, added to the file or pipe PATH as raw RGBA or BGRA
+/// (whichever the screen's format is), for a video encoder to read.
+fn film(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture, now: u32) {
+    type Film = Option<([u32; 3], std::sync::Mutex<std::fs::File>)>;
+    static FILM: std::sync::OnceLock<Film> = std::sync::OnceLock::new();
+    let wanted = FILM.get_or_init(|| {
+        let v = std::env::var("GC_FILM").ok()?;
+        let (frames, path) = v.split_once(':')?;
+        let mut n = frames.split(',').map(|n| n.parse().ok());
+        let frames = [n.next()??, n.next()??, n.next()??];
+        let file = std::fs::OpenOptions::new().append(true).open(path).ok()?;
+        Some((frames, std::sync::Mutex::new(file)))
+    });
+    let Some(([from, to, step], file)) = wanted else {
+        return;
+    };
+    if !(*from..*to).contains(&now) || !(now - from).is_multiple_of((*step).max(1)) {
+        return;
+    }
+    if let (Some(px), Ok(mut file)) = (read(device, queue, texture), file.lock())
+        && let Err(e) = std::io::Write::write_all(&mut *file, &px)
+    {
+        eprintln!("GC_FILM: {e}");
+    }
+}
+
 /// Save this frame if `GC_SHOT` asks for it.
 pub(crate) fn shoot(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) {
     static FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -131,6 +158,7 @@ pub(crate) fn shoot(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::
         return;
     };
     let now = 1 + FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    film(device, queue, texture, now);
     if !frames.contains(&now) {
         return;
     }

@@ -92,9 +92,51 @@ macro_rules! embed {
     };
 }
 
+#[cfg(not(loose_models))]
 embed!(
     /// The soldiers and buildings, joined by the build script.
     models, "grubcraft_models", env!("JOINED")
+);
+/// The soldiers and buildings, joined by the build script, mapped from the
+/// file it left (a development build: see `LOOSE` there).
+#[cfg(loose_models)]
+pub fn models() -> &'static [u8] {
+    use std::os::fd::AsRawFd;
+    use std::sync::OnceLock;
+    unsafe extern "C" {
+        fn mmap(at: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, from: i64) -> *mut u8;
+    }
+    const READ: i32 = 1;
+    const PRIVATE: i32 = 2;
+    static MODELS: OnceLock<&[u8]> = OnceLock::new();
+    MODELS.get_or_init(|| {
+        let path = env!("JOINED");
+        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let len = file.metadata().expect("the joined pack's length").len() as usize;
+        // SAFETY: a private, read-only map of a whole file, kept for good.
+        // The build script never writes to a pack again, only deletes it,
+        // which leaves the map as it is.
+        unsafe {
+            let at = mmap(
+                std::ptr::null_mut(),
+                len,
+                READ,
+                PRIVATE,
+                file.as_raw_fd(),
+                0,
+            );
+            assert!(
+                at.addr() != usize::MAX && !at.is_null(),
+                "{path}: mmap failed"
+            );
+            std::slice::from_raw_parts(at, len)
+        }
+    })
+}
+embed!(
+    /// The battle effects' picture sheets, empty where they were not there to
+    /// embed.
+    effects, "grubcraft_effects", env!("EFFECTS")
 );
 embed!(
     /// The surface detail layered over the models' own.

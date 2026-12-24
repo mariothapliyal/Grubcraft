@@ -8,7 +8,6 @@ from PIL import Image
 
 
 def srgb_to_lin(c):
-    c = np.clip(c, 0.0, 1.0)
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).astype(np.float32)
 
 

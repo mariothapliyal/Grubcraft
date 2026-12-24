@@ -45,6 +45,7 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `post.rs`, `grade_lut.rs` | Glow chain, composite, the 32-cubed grade table |
 | `particles.rs`, `particle_atlas.rs` | A 32,768 slot ring drawn with closed-form motion, and its painted atlas |
 | `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
+| `particles/battle_fx.rs`, `effects/sheets.rs` | The realistic look's fire, smoke, dust, bursts, liquids and glass from animated picture sheets, and the recipes that make them (docs/30, "Battle effects from picture sheets") |
 | `budget.rs` | Who is coarsened and left out when the soldiers pass the skinning budget |
 | `still.rs` | The kept meshes of what stands still on the GPU: their buffers and what makes them |
 | `still_plan.rs` | The same without a GPU: which meshes are kept, the order figures are drawn from them, when they go in the kept shadow map |
@@ -203,6 +204,7 @@ until the camera moves.
 | What ground looks like | `ground_material` in `world.wgsl`; `world_ultra.wgsl` for Ultra. Update `GroundKey` if it reads something new |
 | Water | `water_standard` (Standard), `water_rebuilt` (High and up), `water_data.rs` for baked maps |
 | A new effect | a recipe in `effects.rs`, a cell in `particle_atlas.rs`, a call from `gc_game` |
+| A big effect's sheet version | `effects/sheets.rs`; a new sheet goes in `gc_assets::effects::SHEETS` and `Shape`, in the same order |
 | A new lasting mark | a stamp kind in `trample.rs` and its look in `world.wgsl` |
 | When a level of detail switches | `LOD_PIXELS` in `gc_game/src/art.rs`; scenery's `lod_for` in `gc_game/src/scenery.rs` |
 | What is drawn at all | `Cull` in `lib.rs`; callers use `shown`, `sees`, `on_screen` or `in_view` |
@@ -268,6 +270,8 @@ until the camera moves.
   `--ultra-relief off`, `--ultra-shadows on|off`.
 - `GC_STILL_AT`, `GC_PLAY_FROM`, `GC_HOLD_CAMERA` fix the camera and the moment for comparisons.
   `GC_SHADOW_NEAR_MARK` tints Ultra's near square.
+- `GC_FX_STATS=1` prints how much of the screen the battle effects cover, `GC_FX_SHEETS=0` goes back
+  to the small particles, and `GC_FX_HURT=0.2` draws every building as badly hurt, all to compare and tune.
 - F9 steps through the looks, F10 opens the look panel, F11 (or backquote) shows the dev overlay,
   which prints soldiers posed,
   triangles, draw calls and "NOT DRAWN: over capacity".

@@ -20,7 +20,9 @@ use gc_sim::structures::{Armour, Breaker, Role, WallTwist};
 use gc_sim::{PlayerId, RegimentHandle, StructureHandle};
 use glam::{Vec2, Vec3};
 
+use crate::art::Art;
 use crate::field::{ARROW_COLOR, ARROW_SIZE, ARROWS_PER_VOLLEY};
+use crate::props::{self, Prop};
 
 /// Chunks, shots in the air and arrows stuck in walls at once, at most:
 /// when full, a new one takes the place of one at random.
@@ -85,6 +87,18 @@ const WALL_STEP: f32 = 2.4;
 /// Below these shares of its hit points a building smokes, and burns.
 pub const SMOKES_BELOW: f32 = 0.7;
 const BURNS_BELOW: f32 = 0.35;
+
+/// `GC_FX_HURT=SHARE` (a dev knob): draw every building's damage as if it had
+/// no more than this share of its health left, to look at a burning town.
+fn hurt_knob() -> f32 {
+    static MOST: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        std::env::var("GC_FX_HURT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0)
+    })
+}
 
 /// Whether a building with `hp` of `max_hp` is badly enough hurt to burn.
 pub fn burns(hp: u32, max_hp: u32) -> bool {
@@ -391,6 +405,8 @@ struct Chip {
     vy: f32,
     size: f32,
     colour: [u8; 4],
+    /// What it was knocked off, for its model.
+    style: Style,
     facing: Vec2,
     spin: f32,
     /// When it came to rest, once it has.
@@ -573,6 +589,11 @@ impl Siege {
         self.fx.set_marks_tier(tier);
     }
 
+    /// Draw the big effects from picture sheets.
+    pub fn set_sheets(&mut self, on: bool) {
+        self.fx.set_sheets(on);
+    }
+
     /// Forget everything (a new match, or a seek).
     pub fn clear(&mut self) {
         let regiments = self.struck.len();
@@ -580,7 +601,8 @@ impl Siege {
     }
 
     /// Note how building `look.handle` is drawn this frame.
-    pub fn remember(&mut self, look: Look) {
+    pub fn remember(&mut self, mut look: Look) {
+        look.hp = look.hp.min(hurt_knob());
         let i = look.handle.index as usize;
         if self.looks.len() <= i {
             self.looks.resize(i + 1, None);
@@ -690,7 +712,8 @@ impl Siege {
             WallTwist::Stones => {
                 let colour = look.stuff.colours[self.pick(3)];
                 let spin = self.roll() * 6.0;
-                self.chip(foot + out * 0.1, top, out * 0.6, 0.0, 0.3, colour, spin);
+                let chip = (look.stuff.style, colour);
+                self.chip(foot + out * 0.1, top, out * 0.6, 0.0, 0.3, chip, spin);
                 let at = foot + out * 0.5;
                 self.fx
                     .dust_cloud(up(at, look.base + 0.2), 0.6, 2.0, rgb(look.stuff.dust));
@@ -789,7 +812,8 @@ impl Siege {
                 let size = 0.12 + self.roll().abs() * 0.22;
                 let colour = look.stuff.colours[self.pick(3)];
                 let spin = self.roll() * 12.0;
-                self.chip(off, y, vel, vy, size, colour, spin);
+                let chip = (look.stuff.style, colour);
+                self.chip(off, y, vel, vy, size, chip, spin);
             }
         }
         let (radius, puffs) = if force.big { (0.8, 1.5) } else { (0.35, 1.0) };
@@ -797,9 +821,7 @@ impl Siege {
             .dust_cloud(p, radius, force.puffs as f32 * puffs, rgb(look.stuff.dust));
         if kind == Kind::Fire {
             // The shot bursts in flame.
-            self.fx.flames(p, 0.35, 0.4);
-            self.fx.embers(p, 0.2, 7.0);
-            self.fx.smoke(p, 0.4, 0.9, 0.3);
+            self.fx.fire_hit(p);
         }
         // Arrows stay in timber, flesh and bone.
         if kind == Kind::Arrows
@@ -877,6 +899,9 @@ impl Siege {
                 self.fx.chips(p, Vec2::ZERO, [190, 236, 250], 6.0, 0.05);
                 self.fx.motes(up(at, y + 0.3), 0.35, [214, 246, 255], 6.0);
                 self.fx.glow_puff(up(at, y + 0.2), [170, 226, 250]);
+                if self.fx.sheets() {
+                    self.fx.shards(up(at, y + 0.4), Vec3::Y, 6.0);
+                }
                 self.noise(Sound::Chime, at);
             }
             Trap::Hands => {
@@ -915,7 +940,8 @@ impl Siege {
             let size = 0.14 + self.roll().abs() * 0.26;
             let spin = self.roll() * 8.0;
             let edge = look.nearest(centre + dir * 100.0);
-            self.chip(edge, y, vel, vy, size, look.stuff.colours[k % 3], spin);
+            let chip = (look.stuff.style, look.stuff.colours[k % 3]);
+            self.chip(edge, y, vel, vy, size, chip, spin);
         }
         let middle = up(centre, look.base + look.top * 0.5);
         let foot = up(centre, look.base);
@@ -993,11 +1019,20 @@ impl Siege {
                 .dust_cloud(at, 0.9 + swell * 0.5, 1.0, rgb(look.stuff.dust));
         }
         let top = ground + look.top * 0.5;
+        if self.fx.sheets() && look.stuff.style == Style::Timber {
+            // It goes on burning where it stood, in a few places.
+            for k in 0..3 {
+                let off = Vec2::new(hash(7, k, 1), hash(7, k, 2)) * look.size() * 0.3;
+                self.fx.flames(up(look.centre() + off, ground), 0.6, dt);
+            }
+        }
         for _ in 0..self.spawns(14.0, dt) {
             let at = self.over(look, top);
             match look.stuff.style {
                 Style::Timber => {
-                    self.fx.flames(at, 0.7, 0.2);
+                    if !self.fx.sheets() {
+                        self.fx.flames(at, 0.7, 0.2);
+                    }
                     self.fx.embers(at, 0.2, 2.0);
                 }
                 Style::Bone => self.fx.motes(at, 0.3, GHOST, 2.0),
@@ -1040,7 +1075,13 @@ impl Siege {
                 self.fx
                     .smoke(at, thick * 0.7, if fire { 0.85 } else { 0.3 }, dt);
                 if fire {
-                    self.fx.flames(at - Vec3::Y * 0.15, 0.45, dt);
+                    // A sheet is a whole fire, as big as the building feeds.
+                    let blaze = if self.fx.sheets() {
+                        (0.4 + 0.1 * look.size().min_element() + 0.3 * damage).min(1.0)
+                    } else {
+                        0.45
+                    };
+                    self.fx.flames(at - Vec3::Y * 0.15, blaze, dt);
                     self.fx.embers(at, 0.3, 2.5 * dt);
                 }
             }
@@ -1285,7 +1326,13 @@ impl Siege {
     /// Draw the chunks, shots, stuck arrows and rubble, as boxes; `ground`
     /// is the height of the ground at a point. Adds nothing past `limit`
     /// boxes in `out`.
-    pub fn push(&self, ground: impl Fn(Vec2) -> f32, limit: usize, out: &mut Vec<BoxInstance>) {
+    pub fn push(
+        &self,
+        ground: impl Fn(Vec2) -> f32,
+        limit: usize,
+        mut art: Option<&mut Art>,
+        out: &mut Vec<BoxInstance>,
+    ) {
         let limit = limit.max(out.len());
         let now = self.time;
         for s in &self.shots {
@@ -1327,6 +1374,21 @@ impl Siege {
                 }
                 None => c.y - ground(c.pos),
             };
+            if let Some(art) = art.as_deref_mut()
+                // One of the three shapes of its stuff, the same each frame.
+                && let Some(model) = art.props.chips[c.style as usize][c.size.to_bits() as usize % 3]
+            {
+                let prop = Prop {
+                    facing: c.facing,
+                    // The model's origin is its middle.
+                    lift: lift + c.size * 0.35,
+                    scale: c.size / props::CHIP_LENGTH,
+                    ..Prop::at(c.pos)
+                };
+                if props::put(art, model, prop, ground(c.pos)) {
+                    continue;
+                }
+            }
             out.push(BoxInstance {
                 pos: c.pos.to_array(),
                 facing: c.facing.to_array(),
@@ -1380,10 +1442,11 @@ impl Siege {
         vel: Vec2,
         vy: f32,
         size: f32,
-        colour: [u8; 4],
+        (style, colour): (Style, [u8; 4]),
         spin: f32,
     ) {
         let chip = Chip {
+            style,
             pos,
             y,
             vel,
@@ -1635,7 +1698,7 @@ mod tests {
         assert_eq!(s.shots.len(), 1);
         assert!(s.chips.is_empty(), "not there yet");
         let mut out = Vec::new();
-        s.push(flat, 1000, &mut out);
+        s.push(flat, 1000, None, &mut out);
         assert_eq!(out.len(), ARROWS_PER_VOLLEY);
         for _ in 0..30 {
             s.advance(0.05, flat);
@@ -1748,7 +1811,7 @@ mod tests {
         s.advance(COLLAPSE_SECONDS, flat);
         assert_eq!(s.sinking().count(), 0);
         let mut out = Vec::new();
-        s.push(flat, 10_000, &mut out);
+        s.push(flat, 10_000, None, &mut out);
         assert!(out.len() >= 8, "rubble");
         // A blow told after it fell finds nothing to hit.
         s.struck(h, blade(Vec2::new(12.0, 16.0)));

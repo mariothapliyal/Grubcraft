@@ -511,6 +511,9 @@ impl Atmosphere {
         } else {
             1.0
         };
+        // Rain or snow asked for by the flag has been falling a good while.
+        self.soaked = f32::from(u8::from(self.weather == Weather::Rain));
+        self.settled = f32::from(u8::from(self.weather == Weather::Snow));
     }
 
     /// F12: the next weather; it comes in over a few seconds.
@@ -634,8 +637,6 @@ impl Atmosphere {
         self.shares = None;
         self.start_weather();
         self.leaving = (Weather::Clear, 0.0);
-        self.soaked = 0.0;
-        self.settled = 0.0;
         self.ice = 0.0;
         self.seasons_seen = false;
         self.storm = Storm::new();
@@ -1455,6 +1456,8 @@ mod tests {
     #[test]
     fn the_ground_soaks_in_rain_and_dries_slowly_after() {
         let mut atmosphere = Atmosphere::new(None, None).with_weather(Some(Weather::Rain));
+        assert_eq!(atmosphere.soaked, 1.0, "the flag's rain has fallen a while");
+        atmosphere.soaked = 0.0;
         assert!(run(&mut atmosphere, 0.1).wet < 0.05, "dry at first");
         let wet = run(&mut atmosphere, 40.0).wet;
         assert!(wet > 0.9, "sodden after a while of rain: {wet}");

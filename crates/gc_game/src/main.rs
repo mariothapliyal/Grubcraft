@@ -310,6 +310,7 @@ mod possessed_golden;
 #[cfg(test)]
 mod prisoners_golden;
 mod profile;
+mod props;
 mod puppets;
 mod replays;
 #[cfg(test)]
@@ -483,17 +484,38 @@ fn army_label(n: usize) -> usize {
     (n + 9) % 10 + 1
 }
 
+/// The middle of a flag of size `flag` flying from a pole at `pos`, to the
+/// right of `facing`.
+fn mid_of(pos: Vec2, facing: Vec2, flag: [f32; 3]) -> Vec2 {
+    pos + Vec2::new(facing.y, -facing.x) * (flag[0] / 2.0)
+}
+
 /// A standard at `pos`: a pole, and a flag of `color` flying from its
-/// top to the right of `facing`. Gives the flag's middle and how high its
-/// foot is lifted, to mark it.
+/// top to the right of `facing`; or `stand`'s model (with the art and the
+/// ground's height there) in their place, its cloth where the flag flies.
+/// Gives the flag's middle and how high its foot is lifted, to mark it.
 fn push_standard(
     instances: &mut Vec<BoxInstance>,
+    stand: Option<(&mut Art, usize, f32)>,
     pos: Vec2,
     facing: Vec2,
     pole: [f32; 3],
     flag: [f32; 3],
     color: [u8; 3],
 ) -> (Vec2, f32) {
+    let mid = mid_of(pos, facing, flag);
+    let lift = pole[1] - flag[1];
+    if let Some((art, model, ground)) = stand {
+        let prop = props::Prop {
+            facing,
+            scale: pole[1] / props::STANDARD_POLE,
+            color,
+            ..props::Prop::at(pos)
+        };
+        if props::put(art, model, prop, ground) {
+            return (mid, lift);
+        }
+    }
     instances.push(BoxInstance {
         pos: pos.to_array(),
         facing: facing.to_array(),
@@ -501,8 +523,6 @@ fn push_standard(
         color: [60, 48, 36, 0],
         lift: 0.0,
     });
-    let mid = pos + Vec2::new(facing.y, -facing.x) * (flag[0] / 2.0);
-    let lift = pole[1] - flag[1];
     instances.push(BoxInstance {
         pos: mid.to_array(),
         facing: facing.to_array(),
@@ -1742,7 +1762,13 @@ impl Running {
     fn frame(&mut self) {
         profile::zone!("frame");
         gc_ui::keys::show(&self.menu.settings().keys);
-        let now = Instant::now();
+        // A film (`GC_FILM`, screen.rs in gc_render) is drawn slower than it
+        // plays: each frame is a thirtieth of a second of the match.
+        let now = if dev_views::filming() {
+            self.last_frame + Duration::from_secs(1) / 30
+        } else {
+            Instant::now()
+        };
         let gap = now - self.last_frame;
         if self.stats.frames > 0 {
             self.stats.frame_max = self.stats.frame_max.max(gap);
@@ -1858,6 +1884,7 @@ impl Running {
         if !viewing {
             self.push_building_models();
             self.push_landmarks();
+            self.push_graves();
             self.push_crows();
             self.push_creatures();
         }
@@ -2044,7 +2071,22 @@ impl Running {
                 self.ambient.felling.cutting(tile, from, clearing_style);
             }
             if let (true, Some((spots, facing, top))) = (seen, ladder) {
+                let faction = self.units.factions.get(usize::from(r.unit));
                 for at in spots {
+                    if let Some(art) = self.art.as_mut()
+                        && let Some(model) = faction.and_then(|f| art.props.ladders[f.index()])
+                    {
+                        let prop = props::Prop {
+                            facing,
+                            scale: props::ladder_scale(art, model, top),
+                            still: true,
+                            ..props::Prop::at(at)
+                        };
+                        let ground = self.heightmap.drawn_height(at.x, at.y);
+                        if props::put(art, model, prop, ground) {
+                            continue;
+                        }
+                    }
                     self.instances.push(BoxInstance {
                         pos: at.to_array(),
                         facing: facing.to_array(),
@@ -2153,8 +2195,27 @@ impl Running {
                 });
                 let flag = banner.unwrap_or([cr, cg, cb, 0]);
                 let size = COMMANDER_FLAG.map(|v| v * zoom);
+                let faction = self.units.factions.get(usize::from(r.unit));
+                let ground = self.heightmap.drawn_height(pos.x, pos.y);
+                let stand = faction.and_then(|f| {
+                    let art = self.art.as_mut()?;
+                    let model = art.props.standards[f.index()]?;
+                    Some((art, model, ground))
+                });
+                // A model's cloth takes the colour only in part, so a
+                // strip of it flies above as well.
+                if stand.is_some() {
+                    self.instances.push(BoxInstance {
+                        pos: mid_of(pos, facing, size).to_array(),
+                        facing: facing.to_array(),
+                        size: [size[0], size[1] * 0.2, size[2]],
+                        color: flag,
+                        lift: COMMANDER_POLE[1] * zoom + size[1] * 0.3,
+                    });
+                }
                 let (mid, lift) = push_standard(
                     &mut self.instances,
+                    stand,
                     pos,
                     facing,
                     COMMANDER_POLE.map(|v| v * zoom),
@@ -2220,6 +2281,7 @@ impl Running {
                 let brood =
                     self.units.factions.get(usize::from(r.unit)) == Some(&gc_ai::Faction::Brood);
                 let effects = &mut self.effects;
+                let walked = self.world.terrain();
                 // Torches give one warm light over the block, and more along
                 // a wide front so a long line is lit all along; the Brood's
                 // own glow (in the dark alone, and not over their torches,
@@ -2353,7 +2415,15 @@ impl Running {
                             return;
                         };
                         let toward = if s.backing { -s.facing } else { s.facing };
-                        effects.footstep(fx_dt, at, toward, s.speed);
+                        effects.footstep(fx_dt, at, toward, s.speed, |p| {
+                            let dry =
+                                walked.frozen() || walked.on_deck(fx_vec(Vec2::new(p.x, p.z)));
+                            if dry {
+                                f32::MIN
+                            } else {
+                                heightmap.water_at(p.x, p.z)
+                            }
+                        });
                         if torchlit && torch_bearer(s.phase) {
                             let hand = glam::Vec3::new(
                                 s.pos.x - s.facing.y * 0.12,
@@ -2512,9 +2582,6 @@ impl Running {
                 color_of(&self.parties, HUMAN),
             );
         }
-        if let Some(art) = &mut self.art {
-            art.finish();
-        }
         if !viewing {
             self.push_arrows(now);
             self.push_siege(&cull);
@@ -2559,8 +2626,13 @@ impl Running {
                 &cull,
                 self.fogged_viewer(),
                 gc_render::MAX_BOX_INSTANCES,
+                self.art.as_mut(),
                 &mut self.instances,
             );
+        }
+        // Every model is in: arrows, standards and chips among them.
+        if let Some(art) = &mut self.art {
+            art.finish();
         }
 
         if self.loading.is_some() {
@@ -2720,6 +2792,9 @@ impl Running {
         // The recipes make High's fire and Ultra's flashes by the same tier.
         self.effects.set_tier(tier);
         self.siege.set_marks_tier(tier);
+        let sheets = self.renderer.effect_sheets();
+        self.effects.set_sheets(sheets);
+        self.siege.set_sheets(sheets);
         self.renderer
             .set_full_blood(self.menu.settings().full_blood);
 
@@ -2730,6 +2805,8 @@ impl Running {
             / gc_sim::terrain::HEIGHT_UNITS as f32;
         self.renderer
             .set_water_level(self.heightmap.water_level() + rise);
+        self.effects.set_flood(rise);
+        self.effects.set_ground(look.wet, look.snow);
         // A battle that has just begun draws the bars; blows shook the screen
         // as they came in. Still while paused or behind the menu.
         // A rejoining player's catch-up replays old fights in a rush: they
@@ -3274,7 +3351,7 @@ impl Running {
             camera_pos: eye,
             time_seconds: match self.still_at {
                 Some(_) => self.stats.frames as f32 / 30.0,
-                None => self.started.elapsed().as_secs_f32(),
+                None => (self.last_frame.saturating_duration_since(self.started)).as_secs_f32(),
             },
         };
         let outcome = {

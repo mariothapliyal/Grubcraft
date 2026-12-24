@@ -150,6 +150,9 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra detail off: {e}"))
                     .ok(),
             );
+            if let Err(e) = models::set_effect_sheets(&mut renderer) {
+                logln!("grubcraft: effect sheets off: {e}");
+            }
             renderer.set_quality(&gc_render::Quality {
                 tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
                 clarity: settings.clarity,

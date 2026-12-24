@@ -113,6 +113,8 @@ pub struct Art {
     pub clips: models::Clips,
     /// Which models dress the buildings, stage by stage.
     pub looks: buildings::Looks,
+    /// The small things drawn as models in place of boxes.
+    pub props: crate::props::Props,
     /// How big each model is.
     pub sizes: Vec<Size>,
     /// How tall the middle soldier model is, which the contact shadows fade
@@ -163,7 +165,9 @@ impl Art {
         let looks = buildings::Looks::new(buildings, models);
         let count = models.models.len();
         let clips = models::Clips::new(models);
+        let realistic = gc_render::Renderer::realistic();
         Art {
+            props: crate::props::Props::new(|name| models.by_name(name), realistic),
             steady: (0..count).map(|m| steady_pose(models, &clips, m)).collect(),
             man_height: man_height(models).unwrap_or(1.0),
             clips,
@@ -192,7 +196,10 @@ impl Art {
                 cull: Cull::EVERYTHING,
                 force,
             },
-            buckets: Buckets(vec![Vec::new(); count * BUCKETS]),
+            buckets: Buckets {
+                of: vec![Vec::new(); count * BUCKETS],
+                count: 0,
+            },
             ghost: None,
             full: Vec::with_capacity(count * BUCKETS),
             soldiers: Vec::with_capacity(gc_render::MAX_SOLDIER_INSTANCES),
@@ -204,7 +211,8 @@ impl Art {
     /// where `pixel_scale` is the camera's (`RtsCamera::pixel_scale` for a
     /// viewport of the window's height).
     pub fn begin(&mut self, eye: Vec3, forward: Vec3, pixel_scale: f32, cull: Cull) {
-        self.buckets.0.iter_mut().for_each(Vec::clear);
+        self.buckets.of.iter_mut().for_each(Vec::clear);
+        self.buckets.count = 0;
         self.ghost = None;
         self.view = LodView {
             eye,
@@ -255,14 +263,14 @@ impl Art {
         };
         self.full.clear();
         self.full.extend(
-            (self.buckets.0.iter().enumerate())
+            (self.buckets.of.iter().enumerate())
                 .filter(|(_, b)| !b.is_empty())
                 .map(|(k, _)| (figure(k), k)),
         );
         self.full.sort_unstable();
         let eye = Vec2::new(self.view.eye.x, self.view.eye.z);
         for &(figure, k) in &self.full {
-            let b = &self.buckets.0[k];
+            let b = &self.buckets.of[k];
             let far: f32 = b.iter().map(|s| eye.distance(Vec2::from(s.pos))).sum();
             self.batches.push(SoldierBatch {
                 model: (k / BUCKETS) as u16,
@@ -298,24 +306,28 @@ fn bucket_of(model: usize, spot: Spot) -> usize {
 
 /// A frame's figures by model, level of detail, whether they are on screen
 /// and whether they are dead or stand still ([`BUCKETS`]).
-pub struct Buckets(Vec<Vec<SoldierInstance>>);
+pub struct Buckets {
+    of: Vec<Vec<SoldierInstance>>,
+    /// Figures in them all.
+    count: usize,
+}
 
 impl Buckets {
     /// Draw `figure`, a `model`, at `spot`.
     pub fn push(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
-        self.0[bucket_of(model, spot)].push(figure);
+        self.put(bucket_of(model, spot), figure);
     }
 
     /// Draw one of the fallen.
     pub fn push_dead(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
-        self.0[bucket_of(model, spot) + DEAD].push(figure);
+        self.put(bucket_of(model, spot) + DEAD, figure);
     }
 
     /// Draw one that stands still: a building or wall at rest (with its
     /// [`Art::steady`] pose), or a body lying in its last one. It must keep
     /// its pose, its place and its size from frame to frame.
     pub fn push_settled(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
-        self.0[bucket_of(model, spot) + SETTLED].push(figure);
+        self.put(bucket_of(model, spot) + SETTLED, figure);
     }
 
     /// Draw a building or wall piece, which stands still while it is
@@ -334,9 +346,14 @@ impl Buckets {
         }
     }
 
+    fn put(&mut self, bucket: usize, figure: SoldierInstance) {
+        self.of[bucket].push(figure);
+        self.count += 1;
+    }
+
     /// How many figures there are so far this frame.
     pub fn len(&self) -> usize {
-        self.0.iter().map(Vec::len).sum()
+        self.count
     }
 }
 
