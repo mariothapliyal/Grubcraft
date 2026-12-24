@@ -5,6 +5,8 @@
 //! half is flat, `SLOPE_FULL` of them the largest), blue the height, alpha a
 //! lace of foam. The waves run mostly along +x.
 
+use crate::effects::Rng;
+
 /// Texels a side.
 pub(crate) const SIDE: usize = 512;
 /// Its copies, down to 4 texels.
@@ -12,33 +14,20 @@ pub(crate) const MIPS: u32 = 8;
 /// The slope a full red or green stands for, in standard deviations.
 const SLOPE_FULL: f32 = 3.2;
 
-/// A small generator, so the picture is the same on every machine.
-struct Dice(u32);
-
-impl Dice {
-    /// 0 to 1.
-    fn roll(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 >> 8) as f32 / (1u32 << 24) as f32
-    }
-}
-
 /// The waves' heights: about a hundred trains of waves that each fit the
 /// square a whole number of times, longer ones higher, with the crests drawn
 /// up sharp and the troughs left wide, as water's are.
 fn heights() -> Vec<f32> {
-    let mut dice = Dice(0x9e37_79b9);
+    let mut dice = Rng::new(0x9e37_79b9);
     let wave: Vec<f32> = (0..SIDE)
         .map(|i| (i as f32 / SIDE as f32 * std::f32::consts::TAU).cos())
         .collect();
     let mut h = vec![0.0f32; SIDE * SIDE];
     for i in 0..110 {
         // From 3 waves across the square to 48, evenly by octave.
-        let k = 3.0 * 16f32.powf((i as f32 + dice.roll()) / 110.0);
+        let k = 3.0 * 16f32.powf((i as f32 + dice.unit()) / 110.0);
         // Mostly down the wind, some well across it.
-        let turn = (dice.roll() + dice.roll() - 1.0) * 1.5;
+        let turn = (dice.unit() + dice.unit() - 1.0) * 1.5;
         let (kx, ky) = ((k * turn.cos()).round(), (k * turn.sin()).round());
         let len = kx.hypot(ky);
         if len < 2.0 {
@@ -49,7 +38,7 @@ fn heights() -> Vec<f32> {
             kx.rem_euclid(SIDE as f32) as usize,
             ky.rem_euclid(SIDE as f32) as usize,
         );
-        let start = (dice.roll() * SIDE as f32) as usize;
+        let start = (dice.unit() * SIDE as f32) as usize;
         for (y, row) in h.chunks_exact_mut(SIDE).enumerate() {
             let mut at = (start + ky * y) % SIDE;
             for v in row {
@@ -76,7 +65,7 @@ fn deviation(v: &[f32]) -> f32 {
 /// Foam's lace: the walls between bubbles, large ones broken by small ones,
 /// thick in some places and gone in others. 0 to 1.
 fn lace() -> Vec<f32> {
-    let mut dice = Dice(0x2545_f491);
+    let mut dice = Rng::new(0x2545_f491);
     let mut out = vec![0.0f32; SIDE * SIDE];
     for (cells, share, wall) in [
         (9usize, 0.5f32, 0.30f32),
@@ -84,7 +73,7 @@ fn lace() -> Vec<f32> {
         (47, 0.18, 0.42),
     ] {
         let seeds: Vec<[f32; 2]> = (0..cells * cells)
-            .map(|_| [dice.roll(), dice.roll()])
+            .map(|_| [dice.unit(), dice.unit()])
             .collect();
         for (i, v) in out.iter_mut().enumerate() {
             let p = [i % SIDE, i / SIDE].map(|c| (c as f32 + 0.5) / SIDE as f32 * cells as f32);

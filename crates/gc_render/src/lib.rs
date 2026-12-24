@@ -833,6 +833,7 @@ pub struct Renderer {
     /// The ground cut away under dug channels (ground_cut.rs).
     cuts: ground_cut::Cuts,
     water_ground: Option<water::WaterGround>,
+    water_said: water::WaterSaid,
     other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
@@ -1901,6 +1902,7 @@ impl Renderer {
             water: None,
             cuts: ground_cut::Cuts::default(),
             water_ground: None,
+            water_said: Default::default(),
             other_failed: false,
             detail_pack: None,
             soldier_ultra_failed: false,
@@ -2061,6 +2063,7 @@ impl Renderer {
             Ok(mut w) => {
                 if let Some(ground) = &self.water_ground {
                     w.set_map(&self.device, &self.queue, ground);
+                    w.catch_up(&self.queue, &self.water_said);
                 }
                 self.water = Some(w);
             }
@@ -2071,6 +2074,7 @@ impl Renderer {
     /// How far each river tile's water runs below its level, a byte a tile as
     /// [`Renderer::set_river_water`]'s are; `None` for none.
     pub fn set_river_low(&mut self, values: Option<&[u8]>) {
+        self.water_said.low = values.map(<[u8]>::to_vec);
         if let Some(w) = &mut self.water {
             w.set_low(&self.queue, values);
         }
@@ -2078,13 +2082,18 @@ impl Renderer {
 
     /// The ice on each tile's water and the holes in it; `None` for none.
     pub fn set_water_tiles(&mut self, tiles: Option<&[WaterTile]>) {
+        self.water_said.tiles = tiles.map(<[WaterTile]>::to_vec);
         if let Some(w) = &mut self.water {
             w.set_tiles(&self.queue, tiles);
         }
     }
 
-    /// The dug channels that hold water now.
+    /// The dug channels that hold water now. Cheap when nothing changed.
     pub fn set_channels(&mut self, channels: &[ChannelWater]) {
+        if self.water_said.channels == channels {
+            return;
+        }
+        self.water_said.channels = channels.to_vec();
         if let Some(w) = &mut self.water {
             w.set_channels(&self.queue, channels);
         }
@@ -2780,6 +2789,7 @@ impl Renderer {
     pub fn set_terrain(&mut self, mut t: BakedTerrain) {
         let tiles = t.tiles;
         self.water_ground = t.water.take();
+        self.water_said = Default::default();
         self.cuts = ground_cut::Cuts::default();
         if let (Some(w), Some(ground)) = (&mut self.water, &self.water_ground) {
             w.set_map(&self.device, &self.queue, ground);
@@ -3388,6 +3398,7 @@ impl Renderer {
         let Some(terrain) = &mut self.terrain else {
             return;
         };
+        self.water_said.rise = values.map(<[u8]>::to_vec);
         if let Some(w) = &mut self.water
             && (values.is_some() || terrain.rivered)
         {
@@ -5535,6 +5546,7 @@ mod tests {
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         sources.push(plants::shader_source());
+        sources.push(water::source().expect("the Ultra text"));
         for high in [false, true] {
             let world = rock::world_source_for(high);
             sources.push(soldiers::split_wide(&world, &[9, 14, 24, 25, 26, 27]));
