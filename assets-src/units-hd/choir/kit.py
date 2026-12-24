@@ -477,7 +477,7 @@ class Model:
         """an extra look with the same maps and no bones: on(part) picks its pieces, move(part) shifts one, centre puts the middle at the origin"""
         s.active, keep, s.budget = on, s.budget, budget; s.shift = move
         t = [s.write(f'{out}/{s.name}_{name}_lod{l}.glb', l, static=True, centre=centre) for l in range(4)]; s.active, s.budget, s.shift = None, keep, None; print(s.name, name, 'triangles', t); return t
-    shift = None
+    shift = None; slim = None; wide = 0.
     def write(s, path, lod, tex=True, static=False, centre=False):
         j = json.loads(json.dumps(s.j)); bb = bytearray(); bv, ac = [], []
         def add(arr, typ, ct, mm=False, tgt=None):
@@ -489,6 +489,8 @@ class Model:
             if mm: a['min'] = np.atleast_1d(arr.min(0)).tolist(); a['max'] = np.atleast_1d(arr.max(0)).tolist()
             ac.append(a); return len(ac) - 1
         X, N, U, T, I, J = s.build(lod); f = np.float32
+        if s.slim:                                              # (from, reach): draw everything wider than `from` in so that nothing passes `reach`
+            a, r = s.slim; x = np.abs(X[:, 0]); s.wide = max(x.max(), r) if lod == 0 and not static else s.wide; k = (r - a) / (max(s.wide, x.max()) - a); X = X.copy(); X[:, 0] = np.where(x > a, np.sign(X[:, 0]) * (a + (x - a) * k), X[:, 0])
         if centre: s.mid = (X.min(0) + X.max(0)) / 2 if lod == 0 else s.mid; X = X - s.mid
         q = np.zeros((len(X), 4)); w = q.copy(); q[:, 0] = J; w[:, 0] = 1
         A = {'POSITION': add(X.astype(f), 'VEC3', 5126, True, 34962), 'NORMAL': add(N.astype(f), 'VEC3', 5126, False, 34962), 'TANGENT': add(T.astype(f), 'VEC4', 5126, False, 34962), 'TEXCOORD_0': add(U.astype(f), 'VEC2', 5126, False, 34962),

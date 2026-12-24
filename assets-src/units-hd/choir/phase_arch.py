@@ -2,7 +2,7 @@
 opening, a landing deck at wall height and ghost echoes behind. Also writes the building stages and the broken pieces."""
 from body import *
 SG = '/mnt/project-files/assets-src/grubcraft/siege/choir/'
-m = Model('phase-arch', SG + 'phase-arch/phase-arch.glb', res=4096); m.budget = (33000, 10500, 3000, 800); S = .96; X, Y, Z = np.eye(3); PT = m.parts
+m = Model('phase-arch', SG + 'phase-arch/phase-arch.glb', res=4096); m.budget = (33000, 10500, 3000, 800); m.slim = (1.6, 2.15); S = .96; X, Y, Z = np.eye(3); PT = m.parts
 q = lambda x, y, z: V(x, z, -y) * S; rng = np.random.default_rng(70)
 ZS, RI, RO, CX = 3.8, 2.2, 3.1, 1.1; DI, DO = .70, .80; DZ = 4.4; NV = 8
 def arc(R, f): p = math.acos(CX / R) * f; return (-CX + R * math.cos(p), ZS + R * math.sin(p))
@@ -35,10 +35,13 @@ def cols(z0, z1, tag, seed0, jag=0.):                       # clustered crystal 
         a = 2 * math.pi * i / 8 + math.pi / 8; x, y = xc + math.sin(a) * .385, math.cos(a) * .70; e = z1 - (rng.uniform(0, jag) if jag else 0); m.gem(crystal(q(x, y, z0), Y, (e - z0) * S, .110, sides=6, tip=.05 if not jag else .22, base_tip=.03, jit=.12, seed=seed0 + i, ref=V(math.sin(a), 0, -math.cos(a))), 'frost', A, bev=.007, lod=3, glow=1.1 if i % 3 == 0 else .7, crack=4)
     for i, (x, y) in enumerate(((1.99, .0), (1.985, .24), (1.985, -.24), (1.27, .74), (1.83, .74), (1.27, -.74), (1.83, -.74))): e = z1 - (rng.uniform(0, jag) if jag else .12 + .25 * (i % 3)); m.gem(crystal(q(x - (.02 if i < 3 else 0), y, z0 + .05), Y, (e - z0) * S, .075, sides=5, tip=.10, base_tip=.06, jit=.14, seed=seed0 + 10 + i), ('shadow', 'violet', 'deep')[i % 3], A, bev=.005, lod=2 if i % 2 == 0 else 1, glow=1., crack=4)
 pier(1.0, 3.78, 0, 'pierR', 4200); cols(1.0, 3.70, 'pierR', 4210)
-def band(z, w, seed, team=True, k=1.):
-    k *= .92; c = q(xc + .055, 0, z); m.ring(c, Y, .485 * S * k, A, w=w, t=.045, ry=.80 * S * k, sides=8, lod=3, n=48, seed=seed, opt=dict(engrave=.06))
-    if team: m.ring(c, Y, .505 * S * k, A, w=w * .42, t=.045, ry=.82 * S * k, sides=8, lod=3, mat='team', n=48, seed=seed + 1)
-    for d in (-1, 1): m.ring(c + Y * d * w * .58, Y, .495 * S * k, A, w=.030, t=.050, ry=.81 * S * k, sides=8, lod=1, n=48, seed=seed + 3 + d)
+def band(z, w, seed, team=True, k=1.):                      # rings follow the pillar's own eight sides, so the 2 m passage stays clear
+    def ring(z, s, w, t, lod, mat, sd, **kw):
+        a = (np.arange(48) / 6 * 1.); n = np.floor(a); f = (a - n)[:, None]; P = lambda h: np.array([q(xc + math.sin(2 * math.pi * h_ / 8 + math.pi / 8) * .44 * s, -math.cos(2 * math.pi * h_ / 8 + math.pi / 8) * .74 * (s * .5 + .56), z) for h_ in h])
+        m.patch(tube(P(n) * (1 - f) + P(n + 1) * f, w / 2, t / 2, ref=Y, closed=True, p=.55), [(48, 8), (16, 6), (8, 4), (8, 3)][:lod + 1], mat, A, seed=sd, **kw)
+    ring(z, 1.12 * k, w, .045, 3, 'pewter', seed, opt=dict(engrave=.06))
+    if team: ring(z, 1.15 * k, w * .42, .045, 3, 'team', seed + 1)
+    for d in (-1, 1): ring(z + d * w * .58 / S, 1.14 * k, .030, .050, 1, 'pewter', seed + 3 + d)
 PT.tag = 'pierR'
 for i, (z, w) in enumerate(((1.10, .20), (1.75, .13), (3.50, .13), (3.72, .17))): band(z, w, 4240 + 6 * i, i != 0)
 for s in (1, -1):                                           # lancets, front and back
