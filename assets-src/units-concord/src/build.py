@@ -63,6 +63,23 @@ def solid(V, F, vox=.0018, dirs=70, rings=3):
     return compact(v, f[keep])
 
 
+def filled(V, F, cells=34):
+    """one closed solid round a piece, hollow insides filled slice by slice: helmets, skulls and coats keep their outside only"""
+    import scipy.ndimage as ndi; V, F = np.asarray(V, float), np.asarray(F); e = np.sort(np.ptp(V, axis=0)); h = max(min(e[2] / cells, max(e[1] / 9, e[0] / 5)), e[2] / 160, 1.5e-3); A = V[F]; n = np.maximum(1, np.ceil(np.linalg.norm(A - np.roll(A, 1, 1), axis=2).max(1) / h * 1.6)).astype(int); pts = [V]
+    for k in np.unique(n):
+        B = A[n == k]; w = np.array([(i / k, j / k, 1 - (i + j) / k) for i in range(k + 1) for j in range(k + 1 - i)]); pts.append(np.einsum('wk,nkc->nwc', w, B).reshape(-1, 3))
+    P = np.concatenate(pts); lo = V.min(0) - 4 * h; I = ((P - lo) / h).astype(int); G = np.zeros(I.max(0) + 5, bool); G[tuple(I.T)] = True; G = ndi.binary_closing(np.pad(G, 3), iterations=2)[3:-3, 3:-3, 3:-3] | G; G = ndi.binary_fill_holes(G)
+    for y in range(G.shape[1]): G[:, y] = ndi.binary_fill_holes(G[:, y])
+    vs, fs, o = [], [], 0
+    for ax in range(3):
+        for sg in (1, -1):
+            N = G & ~np.roll(G, -sg, ax); c = np.argwhere(N).astype(float); u, w = np.eye(3)[(ax + 1) % 3] / 2, np.eye(3)[(ax + 2) % 3] / 2; m = c + np.eye(3)[ax] * sg / 2; q = np.stack([m - u - w, m + u - w, m + u + w, m - u + w][::sg], 1); vs.append(q.reshape(-1, 3)); fs.append(np.arange(len(q) * 4).reshape(-1, 4) + o); o += len(q) * 4
+    X = np.concatenate(vs); Q = np.concatenate(fs); k, inv = np.unique(np.round(X * 2).astype(int), axis=0, return_inverse=True); Q = inv.ravel()[Q]; X = k / 2.0; import scipy.sparse as sp
+    ed = np.concatenate([Q[:, [i, (i + 1) % 4]] for i in range(4)]); ed = np.concatenate([ed, ed[:, ::-1]]); M = sp.coo_matrix((np.ones(len(ed)), ed.T), shape=(len(X),) * 2).tocsr(); M.data[:] = 1; M = sp.diags(1 / np.asarray(M.sum(1)).ravel()) @ M
+    for _ in range(3): X = X + .6 * (M @ X - X)
+    return lo + (X + .5) * h, np.concatenate([Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]])
+
+
 def compact(V, F, *att):
     u, i = np.unique(F.ravel(), return_inverse=True); return (V[u], i.reshape(-1, 3))
 
@@ -134,6 +151,7 @@ class Unit:
         mm = sorted({p['mat'] for p in P}); hv, hf, hr, hm, lv = [], [], [], [], []; vo = 0
         for i, p in enumerate(P): hv.append(p['V'] + off(i)); hr.append(p['V']); hf.append(p['F'] + vo); hm.append(np.full(len(p['F']), mm.index(p['mat']))); vo += len(p['V']); lv.append(p['v'] + off(i))
         H = link(mkmesh(np.concatenate(hv), np.concatenate(hf), sharp=40), 'hi'); a = H.data.attributes.new('rco', 'FLOAT_VECTOR', 'POINT'); a.data.foreach_set('vector', b2(np.concatenate(hr)).astype('f4').ravel())
+        if any('skuv' in p for p in P): a = H.data.attributes.new('skuv', 'FLOAT_VECTOR', 'POINT'); a.data.foreach_set('vector', np.concatenate([np.c_[p['skuv'], np.zeros(len(p['V']))] if 'skuv' in p else np.zeros((len(p['V']), 3)) for p in P]).astype('f4').ravel()); mats.IMG.update(skin=self.skin, tint=getattr(self, 'tint', None))
         for q in mm: H.data.materials.append(mats.make(q))
         H.data.polygons.foreach_set('material_index', np.concatenate(hm).astype('i4'))
         Lm = link(mkmesh(np.concatenate(lv), np.concatenate(allf), uv=np.concatenate(allu)), 'lo'); Lm.data.materials.append(lm)
@@ -195,9 +213,7 @@ class Unit:
         elif kind == 'bent':        # a tube through slices along the piece, for ribs and horns
             c = V.mean(0); d = np.linalg.svd(V - c, full_matrices=False)[2][:2]; e = V[np.argmax(((V - c) ** 2).sum(1))]; t = np.linalg.norm(V - e, axis=1); w = np.linspace(0, t.max(), 5); mid = np.array([V[np.abs(t - x) <= t.max() / 6].mean(0) for x in w]); v, f = geo.tube(mid, .0085, n)
         elif kind == 'skin':
-            e = np.ptp(V, axis=0); vx = max(e.max() / 60, np.sort(e)[1] / 24, .002); v, f, _ = modded(ps[0]['V'], ps[0]['F'], [('REMESH', dict(mode='VOXEL', voxel_size=vx))])
-            if len(f) < 8: return self.proxy(ps, 'hull', n)
-            v, f, _ = decimate(v, f, n)
+            v, f = filled(ps[0]['V'], ps[0]['F']); v, f, _ = decimate(v, f, n)
         else:
             import scipy.spatial as ss
             h = ss.ConvexHull(V); v, f = geo.fix(V, [tuple(s) for s in self.orient(V, h)]); v, f = compact(v, np.array(f)); 

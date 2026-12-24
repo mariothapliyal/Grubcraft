@@ -17,7 +17,7 @@ def drape(V, F, pin, colliders, frames=45, stiff=8, mass=.25, gap=.006, wind=Non
     if wind is not None: w = bpy.data.objects.new('w', None); S.collection.objects.link(w); bpy.context.view_layer.objects.active = w; w.select_set(True); bpy.ops.object.forcefield_toggle(); w.field.type = 'WIND'; w.field.strength = float(np.linalg.norm(wind)); from mathutils import Vector; w.rotation_euler = Vector((wind[0], -wind[2], wind[1])).to_track_quat('Z', 'Y').to_euler()
     for f in range(1, frames + 1): S.frame_set(f)
     e = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); q = np.empty(len(e.vertices) * 3); e.vertices.foreach_get('co', q); o.to_mesh_clear()
-    [bpy.data.objects.remove(x) for x in [o] + cs + ([w] if wind is not None else [])]; S.frame_set(1); return g2(q.reshape(-1, 3))
+    [bpy.data.objects.remove(x) for x in [o] + cs + ([w] if wind is not None else [])]; S.frame_set(1); q = g2(q.reshape(-1, 3)); assert np.abs(q - np.asarray(V)).max() < 1.2, ('cloth blew up', np.abs(q - np.asarray(V)).max()); return q
 
 
 def fine(V, F, n=1):

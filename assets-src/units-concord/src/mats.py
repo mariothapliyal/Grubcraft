@@ -6,6 +6,7 @@ material['..'] sockets for baking are kept in SOCK[material.name]: color rough m
 import bpy, glob, os
 SCAN = os.environ.get('SCAN_DIR', '/tmp/scan')
 SOCK = {}
+IMG = {}      # 'skin': painted skin texture, read through the point attribute 'skuv'; 'tint': its colour factor
 
 
 def lin(h):
@@ -41,6 +42,7 @@ SPEC = {
     'wood_dark': dict(base='#2e1f15', dark='#190f09', var=10, vmix=.7, crev='#060302', crevd=.85, edge='#6a4c32', edged=.65, scan='Wood060', sc=3, slum=1.3, bump=.7, rough=.55, grime=('#2f2618', .4)),
     'paper': dict(base='#cbb685', dark='#94794a', var=25, vmix=.7, crev='#4a351a', crevd=.7, edge='#7a5c30', edged=.7, scan='Paper001', sc=4, slum=.8, bump=.2, rough=.85, grime=('#6a4c25', .4)),
     'ink': dict(base='#1d1712', rough=.8, crevd=0), 'wax': dict(base='#7a1512', dark='#4e0b0a', var=30, crev='#1c0303', crevd=.7, rough=.32, edge='#b5493d', edged=.4),
+    'face': dict(base='#c08f70', img=True, crev='#4c2417', crevd=.35, cdist=.008, scan=None, rough=.55, bump=.2, fine=.25, finesc=350, grime=('#5a4532', .2)),
     'skin': dict(base='#bd8d6d', dark='#96634a', var=14, vmix=.6, crev='#4c2417', crevd=.6, cdist=.012, scan=None, rough=.55, bump=.25, fine=.3, finesc=300, grime=('#5a4532', .25)),
     'skin_pale': dict(base='#c4b19d', dark='#95806f', var=14, vmix=.6, crev='#3f2a24', crevd=.7, cdist=.012, scan=None, rough=.55, bump=.25, fine=.3, finesc=300, grime=('#5f5747', .3)),
     'flesh': dict(base='#84957b', dark='#54614c', var=5, vmix=.9, crev='#231d15', crevd=.85, cdist=.02, edge='#aab69c', edged=.35, scan='Leather030', sc=2.5, slum=1.0, bump=.7, rough=.55, rvar=.2, grime=('#5b3f35', .45), fine=.3, finesc=90),
@@ -83,6 +85,9 @@ def make(name, use_rco=True, **over):
         return x.outputs[0]
     col = lin(p['base'])
     if p['dark']: col = mix(math('MULTIPLY', rng(noise(p['var'], 5), .38, .66), p['vmix']), lin(p['base']), lin(p['dark']))
+    if p.get('img'):
+        at = n('Attribute', attribute_name='skuv'); im = n('TexImage'); im.image = bpy.data.images.load(IMG['skin'], check_existing=True); L.new(at.outputs['Vector'], im.inputs[0]); col = im.outputs[0]
+        if IMG.get('tint'): col = mix(1.0, col, IMG['tint'], 'MULTIPLY')
     height = None
     if p['scan']:
         d = glob.glob(f"{SCAN}/{p['scan']}/*_Color.jpg")

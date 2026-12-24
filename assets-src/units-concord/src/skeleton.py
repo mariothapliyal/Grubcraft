@@ -56,7 +56,7 @@ def teeth(up=True, s=SK):
 def hand_frame(s):
     b = B(); S = {'L': 'Left', 'R': 'Right'}[s]; l_ = S.lower(); mc = lambda n: b[f'{S} {n} metacarpal bone'][0]
     lo = lambda V: V[V[:, 1] < V[:, 1].min() + .006].mean(0); hi = lambda V: V[V[:, 1] > V[:, 1].max() - .006].mean(0)
-    w = b[f'{S} lunate'][0].mean(0) + [0, .006, 0]; k = lo(mc('third')); f = nz(k - w); l = lo(mc('second')) - lo(mc('fifth')); l = nz(l - f * np.dot(l, f)); u = np.cross(f, l) if s == 'L' else np.cross(l, f)
+    w = b[f'{S} lunate'][0].mean(0) + [0, .006, 0]; k = lo(mc('third')); f = nz(k - w); l = lo(mc('second')) - lo(mc('fifth')); l = nz(l - f * np.dot(l, f)); u = np.cross(l, f) if s == 'L' else np.cross(f, l)
     return w, np.stack([f, l, u], 1), k      # fingers, towards the thumb, back of the hand
 
 
@@ -87,7 +87,7 @@ def grip(rig, s, bone, p, d, clip, u=0.0, a=.082, b=.036, scale=1.02, thumb=1):
     forearm ends exactly at the hand. thumb=-1 points the thumb against d."""
     M = rig.pose(clip, u) @ rig.ibm; iw = np.linalg.inv(M[rig.i['Wrist.' + s]]); la = M[rig.i['LowerArm.' + s]]; mul = lambda A, q: (A @ [*q, 1])[:3]
     T = iw @ M[rig.i[bone]]; Q = mul(T, p); l = nz(T[:3, :3] @ np.asarray(d, float)) * thumb; w = rig.P['Wrist.' + s]; e = mul(iw @ la, rig.P['LowerArm.' + s]); Q = Q + l * np.dot(w - Q, l)
-    f = nz(Q - e); f = nz(f - l * np.dot(f, l)); u_ = np.cross(f, l) if s == 'L' else np.cross(l, f)
+    f = nz(Q - e); f = nz(f - l * np.dot(f, l)); u_ = np.cross(l, f) if s == 'L' else np.cross(f, l)
     t = np.arctan2(b, a); f, u_ = f * np.cos(t) + u_ * np.sin(t), u_ * np.cos(t) - f * np.sin(t)      # turn so the palm, not the wrist, meets the shaft
     W = Q - f * a * scale + u_ * b * scale; return W, np.stack([f, l, u_], 1), mul(np.linalg.inv(la) @ np.linalg.inv(iw), W)
 
@@ -115,7 +115,7 @@ def pieces(rig, grips=None, legs=True, arms=True, ribs=True, head=True, jaw=6, t
         if arms:
             Sh, El = P['UpperArm.' + s] + [sx * .010, -.012, -.012], P['LowerArm.' + s].copy(); w0, F0, _ = hand_frame(s); scale = 1.02
             if s in grips: Wr, Fh, Fa = grips[s]; cu, th = (35, 78, 74), (58, 40, 42)
-            else: Fh = np.stack([nz([sx * 1, -.08, 0]), nz([0, 0, 1.]), np.cross([sx * 1., 0, 0], [0, 0, 1.]) * (1 if s == 'L' else -1)], 1); Wr = P['Wrist.' + s] + [-sx * .015, 0, 0]; Fa = Wr; cu, th = (24, 34, 22), (12, 15, 15)
+            else: Fh = np.stack([nz([sx * 1, -.08, 0]), nz([0, 0, 1.]), np.array([0, 1., 0])], 1); Wr = P['Wrist.' + s] + [-sx * .015, 0, 0]; Fa = Wr; cu, th = (24, 34, 22), (12, 15, 15)
             V, F = b[S + ' humerus']; h, e = V[V[:, 1] > V[:, 1].max() - .03].mean(0), V[V[:, 1] < V[:, 1].min() + .012].mean(0); m = seg(h, e, Sh, El, wid=.92); add('Humerus' + s, m(V), F, 'UpperArm.' + s, 240, None, (f'ua{s}', 'prism', 3))
             Vu, Fu = b[S + ' ulna']; Vr, Fr = b[S + ' radius']; e0 = (Vu[Vu[:, 1] > Vu[:, 1].max() - .025].mean(0) + Vr[Vr[:, 1] > Vr[:, 1].max() - .01].mean(0)) / 2
             R0 = (Fh @ F0.T) if s not in grips else None; fa = seg(e0, w0, El, Fa, R=R0, wid=1.0); V, F = join((Vu, Fu), (Vr, Fr)); add('Forearm' + s, fa(V), F, 'LowerArm.' + s, 260, None, (f'la{s}', 'prism', 3))
