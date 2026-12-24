@@ -76,7 +76,7 @@ def build_parts(cfg, pose):
     # ---- body masks / bvh --------------------------------------------------------------------------
     bv_torso = subbvh(rig, V, [G['torso']])
     # centreline of the torso
-    root = hd('root'); spine_pts = [root + R['root'] @ np.array([0, -.075, 0]), root, hd('spine05'), hd('spine04'), hd('spine03'), hd('spine02'), hd('spine01'), hd('neck01'), hd('neck02')]
+    root = hd('root'); spine_pts = [root + R['root'] @ np.array([0, -.17, 0]), root, hd('spine05'), hd('spine04'), hd('spine03'), hd('spine02'), hd('spine01'), hd('neck01'), hd('neck02')]
     Vt = V[tri_mask_verts(rig, G['torso'])] if False else V[G['torso']]
     def recentre(pts, band=.025):
         out = []
@@ -90,7 +90,7 @@ def build_parts(cfg, pose):
         return out
     spine_pts = recentre(spine_pts)
     # ---- jacket ------------------------------------------------------------------------------------
-    jacket = conformal('jacket', 'cloth:kimono', spine_pts, up, bv_torso, lambda t: .012 + .004 * np.sin(np.pi * t), loose=.25, cap0=.01, cap1=.02, density=1.0,
+    jacket = conformal('jacket', 'cloth:kimono', spine_pts, up, bv_torso, lambda t: .022 + .01 * np.sin(np.pi * t), loose=.45, cap0=.01, cap1=.02, density=1.0,
                        extra=lambda th, t, Rr: .004 * np.sin(5 * th + 9 * t) * np.exp(-((t - .1) / .2) ** 2))
     add(jacket)
     # ---- sleeves + kote + shoulder plates ----------------------------------------------------------
@@ -102,33 +102,34 @@ def build_parts(cfg, pose):
         p0 = S_ + unit(hd('spine01') - S_) * .03 + np.array([0, .035, 0])
         bva = subbvh(rig, V, [G['arm' + sd]])
         ex = lambda th, t, Rr: .004 * np.sin(7 * th + 4 * t) * (.3 + t)
-        add(conformal('sleeve' + sd, 'cloth:sleeve', [S_ + ud * -.045 + np.array([0, .02, 0]), S_ + ud * .0, E - ud * .03], up, bva, lambda t: .016 + .012 * t, loose=.4, cap0=.012, cap1=.012, density=1.0, rmax=.16, n=60, extra=ex))
-        add(conformal('sleeveF' + sd, 'cloth:sleeve', [E - ud * .06, E + fd * .03, E + fd * .1], up, bva, lambda t: .02, loose=.5, cap0=.012, cap1=.012, density=1.0, rmax=.16, n=40, extra=ex))
+        add(conformal('sleeve' + sd, 'cloth:sleeve', [S_ + ud * -.045 + np.array([0, .02, 0]), S_ + ud * .0, E - ud * .03], up, bva, lambda t: .03 + .018 * t, loose=.5, cap0=.012, cap1=.012, density=1.0, rmax=.16, n=60, extra=ex))
+        add(conformal('sleeveF' + sd, 'cloth:sleeve', [E - ud * .06, E + fd * .03, E + fd * .1], up, bva, lambda t: .035, loose=.6, cap0=.012, cap1=.012, density=1.0, rmax=.16, n=40, extra=ex))
         bv_fore = subbvh(rig, V, [G['arm' + sd]])
         add(conformal('kote' + sd, 'kote', [E + fd * .012, E + fd * .08, Wr - fd * .005], up, bv_fore, .011, cap0=.006, cap1=.006, density=1.4, n=120))
-        for i, (a0, a1, ez) in enumerate([(-.06, .05, .018), (.01, .1, .024), (.07, .15, .03)]):
-            pp = [S_ + ud * a0, S_ + ud * ((a0 + a1) / 2), S_ + ud * a1]
-            add(conformal(f'sode{sd}{i}', 'plate', pp, up, bv_arm, ez, loose=.35, cap0=.006, cap1=.006, density=1.4, n=60, rmax=.3,
-                          extra=lambda th, t, Rr: .004 * np.exp(-((t - .5) / .4) ** 2)))
+        side = np.array([s, 0, 0.0]); tg = unit(np.cross(Y, side))
+        for i, a in enumerate([-.055, -.005, .045, .095]):
+            c = S_ + ud * a + side * (.068 + .008 * i)
+            pp = [c, c + ud * .045 + side * .004, c + ud * .09 + side * .008]
+            add(Part(f'sode{sd}{i}', 'plate', loft(pp, .066 - .004 * i, lambda t: .007, tg, cap0=.012, cap1=.012, power=3.0), density=1.4))
     # ---- do cuirass --------------------------------------------------------------------------------
     sp3 = [hd('spine05'), hd('spine04'), hd('spine03'), hd('spine02'), hd('spine01') + np.array([0, .01, 0])]
     sp3 = recentre(sp3)
-    add(conformal('do', 'lamellae', sp3, up, bv_torso, lambda t: .028 + .004 * t, loose=.2, cap0=.012, cap1=.02, density=1.3,
+    add(conformal('do', 'lacquer', sp3, up, bv_torso, lambda t: .05 + .006 * t, loose=.3, cap0=.012, cap1=.02, density=1.3,
                   extra=lambda th, t, Rr: .0055 * (saw(t, 9, 1.0)) - .0035, params=dict(rows=9)))
     # obi
     # ---- kusazuri: plates hung all round the hips -----------------------------------------------------
     bv_legs = subbvh(rig, V, [G['legL'] if 'legL' in G else G['leg.L'], G['leg.R'], G['torso']])
     pel = hd('root'); Tdir = unit(hd('spine05') - pel)
-    NPL = 16
+    NPL = 24
     C0, T0, N0, B0, L0, R0 = ray_table([pel + np.array([0, .02, 0]), pel + np.array([0, .03, 0]) + Tdir * .0, pel + np.array([0, .04, 0])], up, bv_torso, n=6)
     ring = [(R0[2][j]) for j in range(NTH)]
     for i in range(NPL):
         a = 2 * np.pi * (i + .5) / NPL; d = np.cos(a) * N0[2] + np.sin(a) * B0[2]
-        rj = R0[2][int(round(a / (2 * np.pi) * NTH)) % NTH] + .034
+        rj = R0[2][int(round(a / (2 * np.pi) * NTH)) % NTH] + .06
         top = C0[2] + d * rj + np.array([0, .0, 0])
         pts = []
-        for k, dy in enumerate([0, -.07, -.14, -.21]):
-            p = top + np.array([0, dy, 0]) + d * (.012 * k)
+        for k, dy in enumerate([0, -.07, -.14, -.2]):
+            p = top + np.array([0, dy, 0]) + d * (.016 * k)
             pts.append(p)
         # push out of the legs
         for _ in range(3):
@@ -139,7 +140,7 @@ def build_parts(cfg, pose):
                     inside = np.dot(pts[k] - q, nrm) < 0
                     if inside or dist < .03: pts[k] = q + nrm * .032
         tang = unit(np.cross(Y, d))
-        add(Part(f'kus{i}', 'plate', loft(pts, .0415, lambda t: .006 + .002 * t, tang, cap0=.012, cap1=.012, power=3.0), density=1.6, min_lod=(0 if i % 2 == 0 else 1)))
+        add(Part(f'kus{i}', 'plate', loft(pts, .046, lambda t: .006 + .002 * t, tang, cap0=.012, cap1=.012, power=3.0), density=1.6, min_lod=0))
     # ---- legs ---------------------------------------------------------------------------------------
     for s in (1, -1):
         sd = poser.lr(s)
@@ -147,8 +148,8 @@ def build_parts(cfg, pose):
         bv_leg = subbvh(rig, V, [G['leg' + sd], G['torso']])
         shin_pt = lambda f: knee + (ank - knee) * f
         side = np.array([s, 0, 0.0])
-        add(conformal('trouser' + sd, 'cloth:legs', [pel + side * .05 + np.array([0, .03, 0]), hip, hd('upperleg02' + sd), knee, shin_pt(.45)], up, bv_leg,
-                      lambda t: .009 + .01 * np.exp(-((t - .8) / .12) ** 2), loose=.4, cap0=.01, cap1=.012, density=1.0,
+        add(conformal('trouser' + sd, 'cloth:legs', [pel + side * .05 + np.array([0, -.04, 0]), hip, hd('upperleg02' + sd), knee, shin_pt(.45)], up, subbvh(rig, V, [G['leg' + sd]]),
+                      lambda t: .03 + .012 * np.sin(np.pi * t) - .02 * np.exp(-((t - 1) / .1) ** 2), loose=.6, cap0=.01, cap1=.012, density=1.0, rmax=.22,
                       extra=lambda th, t, Rr: .004 * np.sin(5 * th + 6 * t)))
         bv_l = subbvh(rig, V, [G['leg' + sd]])
         add(conformal('wrap' + sd, 'cloth:legs', [shin_pt(.30), shin_pt(.65), ank + (knee - ank) * .02], up, bv_l, lambda t: .007, cap0=.006, cap1=.006, density=1.3, n=120,
@@ -171,6 +172,15 @@ def build_parts(cfg, pose):
         r = np.linspace(0, Rr, 14); outer = [(Hh_ * (1 - (x / Rr)) ** 1.15, x) for x in r]
         return outer + [(-.003, Rr + .004)] + [(Hh_ * (1 - (x / Rr)) ** 1.15 - th, x) for x in r[::-1]]
     add(Part('jingasa', 'hat', revolve(prof(), apex, axis, Rh @ X), density=1.3))
+    # hair (topknot cap) + headband
+    def hair_prof(R=.118, Ri=.112, a0=12):
+        ang = np.radians(np.linspace(90, a0, 12))
+        o = [(R * np.sin(a) * .95, R * np.cos(a)) for a in ang]
+        return o + [(o[-1][0] - .002, Ri * np.cos(np.radians(a0)) - .0)] + [(Ri * np.sin(a) * .95, Ri * np.cos(a)) for a in ang[::-1]]
+    hc = hw((0, 1.575, .018))
+    add(Part('hair', 'hair', revolve(hair_prof(), hc, axis, Rh @ X), density=1.2))
+    add(Part('headband', 'cloth:band', revolve([(.012, .109), (.012, .118), (-.012, .118), (-.012, .109)], hw((0, 1.565, .018)), axis, Rh @ X), density=1.2))
+    add(Part('topknot', 'hair', loft([hw((0, 1.64, -.03)), hw((0, 1.675, -.05)), hw((0, 1.70, -.045))], lambda t: .017 - .006 * t, .017, Rh @ X, cap0=.012, cap1=.012), density=2.0, min_lod=1))
     cord = [hw((.085, 1.57, .02)), hw((.06, 1.45, .06)), hw((0, 1.41, .075)), hw((-.06, 1.45, .06)), hw((-.085, 1.57, .02))]
     add(Part('chin_cord', 'cord', loft(cord, .003, .003, Rh @ Y, cap0=.005, cap1=.005), density=3, min_lod=1))
     # ---- spear --------------------------------------------------------------------------------------
