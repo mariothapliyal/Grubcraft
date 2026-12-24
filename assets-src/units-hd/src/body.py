@@ -40,7 +40,7 @@ P = SK.pos
 
 
 def nz(v):
-    v = np.asarray(v, float); return v / np.linalg.norm(v, axis=-1, keepdims=True)
+    v = np.asarray(v, float); return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
 
 class Seg:
