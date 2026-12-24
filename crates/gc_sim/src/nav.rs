@@ -1968,14 +1968,16 @@ impl Nav {
         };
         let berth = regs.berth(units, i);
         let first = self.way[i * MAX_WAYPOINTS];
-        let (tread, len) = (regs.tread(i), usize::from(self.way_len[i]));
+        let len = usize::from(self.way_len[i]);
+        // (Heavier loads walk the same grid as foot while nothing bars them.)
+        let walks = |j: usize| (regs.owner[j], self.view[usize::from(regs.tread(j))]);
         // Those lent the route wait for their own behind the rest, in the
         // order they were queued.
         self.queue.retain(|j| {
             let Some(t) = regs.target[j].filter(|_| self.route[j] == Route::Waiting) else {
                 return true;
             };
-            if regs.tread(j) != tread
+            if walks(j) != walks(i)
                 || !near(regs.position[j], from)
                 || !near(t, to)
                 || regs.berth(units, j) > berth
