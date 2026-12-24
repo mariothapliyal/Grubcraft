@@ -924,6 +924,14 @@ impl<'a> Reader<'a> {
         self.buf.len()
     }
 
+    /// Room to set aside for `n` things about to be read. What is read can
+    /// take many times the bytes a file holds it in, so a file's own count
+    /// is trusted only this far; a longer list grows as it is read.
+    pub fn room_for(&self, n: usize) -> usize {
+        const MOST: usize = 4096;
+        n.min(self.remaining()).min(MOST)
+    }
+
     pub fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         if self.buf.len() < n {
             return None;
