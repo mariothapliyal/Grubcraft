@@ -93,12 +93,12 @@ class Man:
 
     def submesh(self, mask, off=0.0, tris=(4000, 1500, 500, 60), extra=None):
         """body faces inside mask, pushed out by off, decimated per LOD with their UVs"""
-        V = self.V + self.Nv * (off if np.isscalar(off) else off[:, None])
-        if extra is not None: V = extra(V)
-        keep = mask[self.F].all(1); F = self.F[keep]; UV = self.r.VT[self.FT[keep]]; us = np.unique(F); re = np.full(len(V), -1); re[us] = np.arange(len(us)); V0 = V[us]; F0 = re[F]
+        offs = off if isinstance(off, tuple) else (off,) * 4          # per level: sink hidden cloth deeper when it gets coarse
+        keep = mask[self.F].all(1); F = self.F[keep]; UV = self.r.VT[self.FT[keep]]; us = np.unique(F); re = np.full(len(self.V), -1); re[us] = np.arange(len(us)); F0 = re[F]
         out = []
-        for t in tris:
+        for t, of in zip(tris, offs):
             if t is None or t == 0: out.append(None); continue
+            V = self.V + self.Nv * of; V = V if extra is None else extra(V); V0 = V[us]
             me = bpy.data.meshes.new('d'); me.from_pydata(V0.tolist(), [], F0.tolist()); ul = me.uv_layers.new(name='u'); ul.data.foreach_set('uv', UV.reshape(-1)); ob = bpy.data.objects.new('d', me); bpy.context.scene.collection.objects.link(ob)
             if t < len(F0): d = ob.modifiers.new('d', 'DECIMATE'); d.ratio = t / len(F0); d.use_collapse_triangulate = True
             e = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); e.calc_loop_triangles()
@@ -122,6 +122,7 @@ class Man:
             G = self.arm_grid(side, x0, x1, r0, r1, nu=72, nv=80, bulge=.006); pin = np.zeros(G.shape[:2]); pin[:, :3] = 1; pin[:, -4:] = 1
             return sim.cloth(G, self.collider(self.arm > .5), pin, grow=grow, gravity=.55, frames=32, bend=.35)
         G = cached(('sleeve3', self.vid, side, x0, x1, r0, r1, grow), run); G = ndi.gaussian_filter(G, (.7, .7, 0), mode=('wrap', 'nearest', 'nearest'))
+        ax = G.mean(0, keepdims=True); G = ax + (G - ax) * (.66 + .34 * smooth(0, .16, np.linspace(0, 1, G.shape[1])))[None, :, None]          # shoulder end tucks into the shirt
         if cuff: G = cuffed(G)
         return Part('sleeve' + side, Tab(G, True, 3), self.skinw(self.arm > .3), *lodgrid(lods), paint, wrap=True, dens=dens)
 
@@ -137,6 +138,8 @@ class Man:
             pin = np.zeros((nu, nv)); pin[:, :2] = 1; pin[:, -3:] = 1
             return sim.cloth(G, self.collider(self.leg > .4), pin, grow=grow, gravity=1., frames=36, bend=.4)
         G = cached(('trou3', self.vid, side, y1, r0, rk, r1, grow), run); G = ndi.gaussian_filter(G, (.7, .7, 0), mode=('wrap', 'nearest', 'nearest'))
+        g = np.random.default_rng(7 + sx + 10 * ord(self.vid)); nn = lambda a, b: (lambda q: q / q.std())(ndi.gaussian_filter(g.normal(size=G.shape[:2]), (a, b), mode=('wrap', 'nearest')))
+        tt = np.linspace(0, 1, G.shape[1])[None]; ax = G.mean(0, keepdims=True); rr = nz((G - ax) * [1, 0, 1]); fold = .0042 * np.abs(nn(2.0, 11)) + .0030 * nn(3, 5) * smooth(.4, .9, tt); fold = np.tanh(fold / .008) * .008 * smooth(1, .93, tt); G = G + rr * fold[..., None]
         G[..., 0] = np.where(G[..., 0] * sx < .002, sx * .002, G[..., 0])
         return Part('trousers' + side, Tab(cuffed(G, start=False), True, 3), self.legw(sx), *lodgrid(lods), paint, wrap=True, dens=dens)
 
@@ -228,18 +231,22 @@ def eyes(man):
 
 
 # ------------------------------------------------------------------ banner
-def banner(paint, x0=0.0, x1=.30, y0=2.60, y1=2.05, z=-.093, nob=False, lods=((10, 13), (6, 8), (4, 4), (2, 3)), key=0, polew=.011, top=2.64, bar=.32, woodp=None):
+def banner(paint, x0=0.0, x1=.30, y0=2.60, y1=2.05, z=-.178, nob=False, lods=((10, 13), (6, 8), (4, 4), (2, 3)), key=0, polew=.011, top=2.64, bar=.32, woodp=None):
     import sim
     def run():
         nu, nv = 44, 80; x = np.linspace(x0 + .012, x1, nu); y = np.linspace(y0, y1, nv); G = np.stack(np.broadcast_arrays(x[:, None], y[None], z), 2).astype(float); G = np.array(G); pin = np.zeros((nu, nv)); pin[:, 0] = 1; pin[0, :] = 1 if nob else 0; pin[0, ::9] = 1
         return sim.cloth(G, None, pin, wrap=False, grow=.05, gravity=1., frames=40 + 6 * key, bend=.6, wind=(420. + 80 * key, (.15, 0., .5), 1.5), mass=.25)
-    G = cached(('banner4', x0, x1, y0, y1, nob, key), run); G = ndi.gaussian_filter(G, (.8, .8, 0), mode='nearest')
-    C = np.stack([np.zeros(12), np.linspace(1.02, top, 12), np.full(12, -.075 if x0 >= 0 else -.075)], 1); C[:, 2] = np.where(C[:, 1] < 1.45, -.128, np.interp(C[:, 1], [1.45, 1.7, top], [-.128, -.110, z]))
+    G = cached(('banner5', x0, x1, y0, y1, nob, key), run); G = ndi.gaussian_filter(G, (.8, .8, 0), mode='nearest')
+    C = np.stack([np.zeros(12), np.linspace(1.10, top, 12), np.full(12, -.075 if x0 >= 0 else -.075)], 1); C[:, 2] = -.178
     bw = np.stack([np.linspace(-.02, bar, 6), np.full(6, y0 + .012), np.full(6, z)], 1)
     W = rigid('Chest'); wp = woodp or p_plain(lambda c: M.lacquer(c, a=(.055, .045, .042), wear=.25))
     P_ = [Part('flag', Tab(G, order=3), W, *lodgrid(lods), paint, back=.0025, dens=1.05),
           Part('pole', Tab(tube(C, polew, nu=32), True), W, [9, 6, 4, 4], [[0, .0001, .3, .45, .6, .9999, 1], [0, .0001, .35, .5, .9999, 1], [0, .4, 1], [0, 1]], wp, wrap=True, dens=.55, fat=[1, 1, 1.35, 1.9], axis=axisfn(C)),
           Part('bar', Tab(tube(bw, polew * .62, nu=32), True), W, [7, 5, 4, None], [[0, .0001, .9999, 1], [0, .0001, .9999, 1], [0, 1], None], wp, wrap=True, dens=.5, fat=[1, 1, 1.5, 2], axis=axisfn(bw))]
+    st = spline([(0, 1.345, -.075), (0, 1.345, -.13), (0, 1.345, -.200)], 8); cup = np.stack([0 * np.arange(6.), np.linspace(1.085, 1.165, 6), np.full(6, z)], 1); ir = lambda c: M.iron(c, a=(.13, .12, .115), rust=.5)
+    P_ += [Part('gattari', Tab(tube(st, .010, .022, hint=(0, 1, 0), nu=32, power=5), True), W, [9, 5, None, None], [[0, .0001, .9999, 1], [0, .0001, .9999, 1], None, None], ir, wrap=True, dens=.6),
+           Part('uketsubo', Tab(tube(cup, polew * 1.6, nu=32), True), W, [9, 6, None, None], [[0, .0001, .9999, 1], [0, .0001, .9999, 1], None, None], ir, wrap=True, dens=.6),
+           Part('uketsuboarm', Tab(tube(st - [0, .215, 0], .008, .016, hint=(0, 1, 0), nu=32, power=5), True), W, [7, 5, None, None], [[0, .0001, .9999, 1], [0, .0001, .9999, 1], None, None], ir, wrap=True, dens=.5)]
     return P_
 
 

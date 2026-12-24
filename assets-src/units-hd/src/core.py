@@ -38,6 +38,10 @@ class Part:
         if us is None or vs is None: return None
         us = np.linspace(0, 1, us) if np.isscalar(us) else np.asarray(us, float)
         vs = np.linspace(0, 1, vs) if np.isscalar(vs) else np.asarray(vs, float)
+        if self.wrap and isinstance(self.f, Tab):                       # '.0001' means the ring next to the end cap
+            e = 1 / (self.f.G.shape[1] - 1); vs = np.where((vs > 0) & (vs < .002), e, np.where((vs < 1) & (vs > .998), 1 - e, vs))
+        if lod >= 2 and self.wrap and isinstance(self.f, Tab):          # low levels: open prisms instead of tubes tapering to their end caps
+            e = 1 / (self.f.G.shape[1] - 1); vs = np.unique(np.clip(vs, e, 1 - e))
         u, v = np.meshgrid(us, vs, indexing='ij'); P = self.f(u.ravel(), v.ravel()).reshape(len(us), len(vs), 3)
         if self.fat and self.fat[lod] != 1:
             a = self.axis(u.ravel(), v.ravel()).reshape(P.shape); P = a + (P - a) * self.fat[lod]

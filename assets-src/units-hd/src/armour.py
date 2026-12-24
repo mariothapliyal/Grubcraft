@@ -42,18 +42,21 @@ def rivets(c, l, pts, r=.0035, mat=M.gold):
 
 def cuirass(man, paint, n=7, y=(1.385, .985), off=.020, step=.006, dens=1.1, us=(41, 25, 11, 7)):
     top = lambda a: y[0] - .105 * smooth(.62, 1.25, np.abs(a)) * smooth(2.5, 2.0, np.abs(a)) + .012 * smooth(2.0, 2.6, np.abs(a))
-    p = man.shell('do', y, (-np.pi, np.pi), lambda u, v: off + lame_prof(v, n, step), blend('Abdomen', 'Torso', .99, 1.17), paint, us, [lame_vs(n), lame_vs(n), [0, .5, 1], [0, 1]], back=.006, dens=dens, wrap=True, top=top, blur=(5, 4)); return [p]
+    p = man.shell('do', y, (-np.pi, np.pi), lambda u, v: off + lame_prof(v, n, step) + .020 * smooth(.45, 0, v) * smooth(.45, .9, np.abs(2 * u - 1) * np.pi) * smooth(2.7, 2.2, np.abs(2 * u - 1) * np.pi), blend('Abdomen', 'Torso', .99, 1.17), paint, us, [lame_vs(n), lame_vs(n), [0, .5, 1], [0, 1]], back=.006, dens=dens, wrap=True, top=top, blur=(5, 4)); return [p]
 
 
 def straps(man, paint, dens=.9, x=.088):
     out = []
     for s, sx in (('L', 1), ('R', -1)):
-        C = spline([(sx * x, 1.355, .150), (sx * (x + .004), 1.42, .128), (sx * (x + .010), 1.475, .075), (sx * (x + .012), 1.490, .020), (sx * (x + .008), 1.455, -.050), (sx * x, 1.37, -.098)], 30)
-        out.append(Part('watagami' + s, Tab(tube(C, .0045, .024, hint=nz(C - [sx * .07, 1.40, .03]), power=3), True), man.skinw((man.arm < .5) & (man.headw < .5)), [9, 7, 4, None], [9, 6, 4, None], paint, wrap=True, dens=dens))
+        t = man.tree('trunk', (man.arm < .35) & (man.headw < .5)); c0 = Vector((sx * x, 1.37, .03)); th = np.linspace(-.02, np.pi + .02, 40); R = []
+        for a in th:
+            d = Vector((0, np.sin(a), np.cos(a))); h = t.ray_cast(c0 + d * .4, -d, .4); R.append(.4 - h[3] if h[3] else .12)
+        R = ndi.gaussian_filter1d(ndi.maximum_filter1d(R, 5), 2) + .026; C = np.stack([sx * (x + .012 * np.sin(th)), c0.y + np.sin(th) * R, c0.z + np.cos(th) * R], 1)
+        out.append(Part('watagami' + s, Tab(tube(C, .0045, .024, hint=nz(C - [sx * .07, 1.40, .03]), power=3), True), man.skinw((man.arm < .5) & (man.headw < .5)), [9, 7, 4, None], [13, 8, 5, None], paint, wrap=True, dens=dens))
     return out
 
 
-def skirt(man, paint, n=5, panels=8, y0=.992, length=.335, flare=19., off=.034, step=.0065, cover=.93, us=(7, 4, 3, 2), dens=1., vs3=(0, 1)):
+def skirt(man, paint, n=5, panels=8, y0=.992, length=.335, flare=19., off=.052, step=.0065, cover=.93, us=(7, 4, 3, 2), dens=1., vs3=(0, 1)):
     man.shell('t', (1, .9), (0, 1), lambda u, v: 0 * u, None, None, [2], [2]); out = []; fl = np.radians(flare)
     for k in range(panels):
         a0 = 2 * np.pi * (k + .5) / panels; h = np.pi / panels * cover; a0 = (a0 + np.pi) % (2 * np.pi) - np.pi; jit = .02 * np.sin(k * 2.7)
@@ -64,7 +67,7 @@ def skirt(man, paint, n=5, panels=8, y0=.992, length=.335, flare=19., off=.034, 
     return out
 
 
-def sode(man, paint, n=6, L_=.245, wid=.255, us=(8, 5, 3, 2), lift=.078, x0=.150, step=.0055, curve=.045, dens=1., joint='UpperArm.'):
+def sode(man, paint, n=6, L_=.245, wid=.255, us=(8, 5, 3, 2), lift=.090, x0=.150, step=.0055, curve=.045, dens=1., joint='UpperArm.'):
     out = []
     for s, sx in (('L', 1), ('R', -1)):
         def f(u, v, sx=sx):
@@ -198,7 +201,7 @@ def menpo(man, col, lace_paint=None, stache=(.75, .72, .66), dens=1.5, n=3):
         l = over(l, L(c, h=-.003, a=(.02, .012, .01), r=.9), m); tt = np.abs((X / .0052) % 1 - .5) * 2; te = m * smooth(.95, .8, tt) * smooth(.0012, .0020, np.abs(Y - my)); q = M.gold(c, a=(.74, .60, .34)); q['h'] = -.0008 + .001 * (1 - tt); l = over(l, q, te)
         if stache is not None: k = smooth(.0075, .002, np.abs(Y + .0615 + .20 * (X - .010).clip(0) * (1 + 6 * X))) * smooth(.040, .028, X) * smooth(.001, .004, X); l = over(l, L(c, h=.0018 * hh, a=np.array(stache) * (.55 + .5 * hh)[..., None], r=.85), np.clip(k * (.45 + 1.1 * hh), 0, 1))
         l = over(l, M.gold(c), smooth(.0032, .0026, np.minimum(c.Y, c.hm - c.Y))); return M.grime(c, l, dust=.18)
-    p = Part('menpo', f, rigid('Head'), [21, 13, 7, None], [11, 6, 3, None], paint, back=.003, dens=dens); p.core = (0, ey - .06, .03); out = [p]
+    p = Part('menpo', f, rigid('Head'), [21, 13, 7, 5], [11, 6, 3, 2], paint, back=.003, dens=dens); p.core = (0, ey - .06, .03); out = [p]
     def yo(u, v): a = (2 * u - 1) * 1.25; r = .088 + .052 * v + lame_prof(v, n, .005) + .012 * np.cos(a); return np.stack([np.sin(a) * r * 1.02, ey - .103 - .088 * v + .025 * (1 - np.cos(a)) * (1 - .5 * v), .046 + np.cos(a) * r], 1)
     if lace_paint: p = Part('throat', yo, blend('Neck', 'Head', 1.40, 1.44), [11, 7, 5, None], [lame_vs(n), [0, .33, .66, 1], [0, 1], None], lace_paint, back=.004, dens=1.); p.core = (0, 1.45, .0); out.append(p)
     return out
@@ -215,4 +218,51 @@ def collar(man, paint, dens=.9):
     for s, sx in (('R', -1), ('L', 1)):
         C = spline([(-sx * .050, 1.315, .165 if sx > 0 else .160), (sx * .010, 1.385, .153), (sx * .055, 1.445, .118), (sx * .076, 1.488, .055), (sx * .056, 1.514, -.004), (0, 1.522, -.026)], 40); n_ = nz(C - np.array([0, 1.40, .035]) * [0, 1, 1]); w = np.full(40, .022)
         out.append(Part('eri' + s, Tab(tube(C, .0055, w, hint=n_, power=3), True), W, [7, 5, 4, None], [13, 8, 5, None], paint, wrap=True, dens=dens))
+    return out
+
+
+def jingasa(man, col=BLK, R=.292, y0=1.660, H=.125, zc=.050, us=(41, 25, 13, 8), crest_col=M.gold, wear=.5, pointy=1.25, tilt=.0):
+    """wide lacquered war hat with a gilt rim, spine ribs, a crest in front, and its head pad and cords"""
+    W = rigid('Head'); out = []
+    def f(u, v):
+        a = 2 * np.pi * u + np.pi; r = 1 - v; h = H * (1 - r ** pointy) * (1 - .10 * np.exp(-(r / .18) ** 2)); return np.stack([np.sin(a) * R * r, y0 + h + tilt * np.cos(a) * r, zc + np.cos(a) * R * r], 1)
+    def paint(c):
+        th = (c.U - .5) * 0 + c.U; r = 1 - c.V; g = np.abs((c.U * 12) % 1 - .5) * 2; d = (1 - g) * .5 / 12 * 2 * np.pi * r * R; rib = smooth(.0045, .0015, d) * (r > .08)
+        l = M.lacquer(c, a=col, wear=wear, edge=.7 * smooth(.012, 0, c.Y) + .5 * rib, r=.27); l['h'] += .0014 * rib
+        x, z = -np.sin(2 * np.pi * c.U) * r * R, -np.cos(2 * np.pi * c.U) * r * R; q = type('C', (), {})(); q.X, q.Y, q.px = x, .165 - z, c.px; k = M.mon(q, 0, 0, .046) * (z > 0); l = over(l, crest_col(c), k * .95)
+        gd = M.gold(c); gd['h'] += .0012; l = over(l, gd, smooth(.0085, .0078, c.Y)); l = over(l, gd, smooth(.050, .049, r)); return M.grime(c, l, dust=.32)
+    p = Part('jingasa', f, W, us, [[0, .03, .2, .45, .7, .9, 1], [0, .3, .65, 1], [0, .5, 1], [0, 1]], paint, wrap=True, back=.004, dens=1.0, size=(2 * np.pi * R * .62, np.hypot(R, H))); p.core = (0, 1.3, zc); out.append(p)
+    return out
+
+
+def headcloth(man, paint, y=1.655, off=.007, tris=(420, 200, None, None)):
+    """cloth cap and forehead band under the hat"""
+    ey = man.eye[0][1]; m = (man.headw > .5) & (man.V[:, 1] > ey + .036 - .55 * (man.V[:, 2] * -1 + .02).clip(0, .11)); return [MeshPart('zukin', man.submesh(m, off, tris), rigid('Head'), paint, dens=1.)]
+
+
+def spear(o, a, bind, s0=-2.68, s1=1.40, r=.0155, head=.36, dens=.55, kind='su', lac=(.20, .075, .05)):
+    """long lacquered yari: steel butt, team cord collar, socket and triangular blade on the line o + s*a"""
+    from human import frame
+    F = frame(o, a, (0, 1, 0)); W = rigid(bind); q = lambda s, h=0, w=0: F(np.stack(np.broadcast_arrays(np.asarray(s, float), h, w), 1)); out = []; up = (F(np.array([[0, 1., 0]])) - F(np.zeros((1, 3))))[0]
+    s = np.linspace(s0, s1, 40); C = q(s)
+    def shaft(c):
+        l = M.lacquer(c, a=lac, wear=.45, edge=.25 * smooth(.35, 0, np.abs(c.Y - (0 - s0))), r=.3); L_ = c.hm
+        w = smooth(.30, .22, np.abs(c.Y + s0 + .05)); l['r'] += .15 * w; l['a'] *= (1 - .18 * w)[..., None]
+        for y in np.r_[L_ - .06 - .075 * np.arange(6), L_ * .33, L_ * .52]: b = smooth(.0125, .0115, np.abs(c.Y - y)); p = np.abs((c.Y / .0035) % 1 - .5) * 2; l = over(l, L(c, h=.0009 * np.sqrt(p), a=np.array([.055, .05, .05]) * (.6 + .5 * p)[..., None], r=.6), b)
+        k = smooth(.085, .084, c.Y); l = over(l, M.iron(c, a=(.24, .23, .22), rust=.7), k); return M.grime(c, l, dust=.15)
+    out.append(Part('yarishaft', Tab(tube(C, np.interp(s, [s0, s1], [r * 1.05, r * .95]), nu=32), True), W, [9, 6, 4, 4], [[0, .0001, .33, .66, .9999, 1], [0, .0001, .5, .9999, 1], [0, .5, 1], [0, 1]], shaft, wrap=True, dens=dens, fat=[1, 1.05, 1.5, 2.2], axis=axisfn(C)))
+    t = np.linspace(s1 - .035, s1 + .035, 9); C2 = q(t); rr = r * (1.25 + .75 * np.sin(np.pi * np.linspace(0, 1, 9)))
+    def knot(c): p = np.abs(((c.Y / .007 + c.U) % 1) - .5) * 2; return tint(L(c, h=.002 * np.sqrt(p), a=(.84, .82, .78), r=.85, t=1.), .5 + .5 * p)
+    out.append(Part('yaricollar', Tab(tube(C2, rr, nu=32), True), W, [11, 7, 5, 4], [[0, .1, .3, .5, .7, .9, 1], [0, .15, .5, .85, 1], [0, .5, 1], [0, .5, 1]], knot, wrap=True, dens=1.2, fat=[1, 1, 1.2, 1.6], axis=axisfn(C2)))
+    t = np.linspace(s1 + .02, s1 + .11, 8); C3 = q(t); out.append(Part('yarisocket', Tab(tube(C3, np.interp(np.linspace(0, 1, 8), [0, .1, .85, 1], [r * 1.25, r * 1.1, r * .8, r * .9]), nu=32), True), W, [9, 6, None, None], [[0, .1, .5, .9, 1], [0, .1, .9, 1], None, None], lambda c: M.iron(c, a=(.46, .45, .43), rust=.5), wrap=True, dens=1.))
+    from human import p_blade
+    b0 = s1 + .10; b1 = s1 + .08 + head; t = np.linspace(0, 1, 40); s = b0 + (b1 - b0) * t; w = np.interp(t, [0, .10, .16, .80, 1], [.007, .0085, .0145, .0125, .0006]); th = np.interp(t, [0, .8, 1], [.0075, .0055, .0004]); G = []
+    for hh, tt in ((1, 0), (0, 1), (-1, 0), (0, -1)): G.append(q(s, w * hh, th * tt))
+    G = np.stack(G + G[:1], 1)
+    def steel(c):
+        e = np.abs((c.V * 2) % 1 - .5) * 2; ed = smooth(.45, .9, e); l = L(c, a=np.array([.44, .46, .48]) * (1 - .0 * ed)[..., None] + np.array([.24, .24, .24]) * ed[..., None], r=.24 + .1 * ed + .05 * N(c, .02), m=1.); return over(l, L(c, a=(.24, .19, .16), r=.65, m=.5), .5 * smooth(1.1, 2.4, N(c, .025)))
+    p = Part('yariblade', Tab(G), W, [[0, .1, .16, .5, .8, .92, 1], [0, .16, .8, 1], [0, .16, 1], [0, .2, 1]], [5, 5, 5, [0, .5, 1]], steel, dens=1.3, fat=[1, 1.05, 1.5, 2.2], axis=axisfn(q(s), False, 'u')); p.core = 'v'; out.append(p)
+    if kind == 'jumonji':
+        for k in (-1, 1):
+            t = np.linspace(0, 1, 16); C4 = q(b0 + .055 + .045 * t ** 2, k * .105 * t); out.append(Part('yariarm%d' % k, Tab(tube(C4, np.interp(t, [0, .3, 1], [.012, .011, .0008]), .0045, hint=F(np.array([[1., 0, 0]]))[0] - F(np.zeros((1, 3)))[0], nu=32, power=1.4), True), W, [7, 5, 4, 4], [[0, .001, .5, 1], [0, .001, 1], [0, .5, 1], [0, 1]], steel, wrap=True, dens=1.1, fat=[1, 1.05, 1.5, 2.2], axis=axisfn(C4)))
     return out

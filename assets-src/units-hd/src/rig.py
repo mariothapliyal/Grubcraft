@@ -70,3 +70,6 @@ def write(path, name, m, clips=(), tex=('albedo.png', 'normal.png', 'orm.png')):
     js = json.dumps(g, separators=(',', ':')).encode(); js += b' ' * (-len(js) % 4); bb = bytes(B.b) + b'\0' * (-len(B.b) % 4)
     with open(path, 'wb') as f:
         f.write(struct.pack('<4sII', b'glTF', 2, 28 + len(js) + len(bb)) + struct.pack('<I4s', len(js), b'JSON') + js + struct.pack('<I4s', len(bb), b'BIN\0') + bb)
+
+
+def clip_names(p): return [a['name'] for a in load_glb(p)[0]['animations']]

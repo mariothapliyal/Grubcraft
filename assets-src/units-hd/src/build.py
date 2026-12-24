@@ -183,8 +183,8 @@ def main():
     ao = np.clip(ao * 1.08, 0, 1); orm[..., 0] = np.clip((.12 + .88 * ao) * cavm, 0, 1); alb *= (.72 + .28 * np.clip(ao * cavm * 1.1, 0, 1))[..., None]
     sv = lambda n, x: Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype('u1')).save(f'{a.out}/{n}.png', optimize=not a.fast)
     sv('albedo', alb); sv('normal', nor * .5 + .5); sv('orm', orm); sv('team', team)
-    nm = f'{a.unit}_{a.vid}'
-    for k, m in enumerate(ms): rig.write(f'{a.out}/{nm}_lod{k}.glb', nm, m)
+    nm = f'{a.unit}_{a.vid}'; model = getattr(mod, 'MODEL', a.unit) + ('' if a.vid == 'A' else '-' + a.vid.lower()); own = [(mod.OLD, n) for n in rig.clip_names(mod.OLD)] if hasattr(mod, 'OLD') else []
+    for k, m in enumerate(ms): rig.write(f'{a.out}/{model}_lod{k}.glb', model, m, own if k == 0 else ())
     if hasattr(mod, 'CLIPS'): rig.write(f'{os.environ.get("TESTDIR", "/tmp/w")}/{nm}_clips.glb', nm, ms[0], mod.CLIPS)
     print('done', round(time.time() - t0, 1))
 

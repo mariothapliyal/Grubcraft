@@ -47,7 +47,7 @@ def iron(c, a=(.30, .29, .28), rust=.4, r=.42):
 
 def gold(c, a=(.80, .60, .28)):
     n = N(c, .03); l = L(c, h=.00005 * n, a=a, r=.32 + .06 * n, m=.95)
-    return over(tint(l, 1 + .06 * n), L(c, a=(.24, .17, .09), r=.7, m=.5), .75 * smooth(.8, 2.0, N(c, .02)))
+    return over(tint(l, 1 + .06 * n), L(c, a=(.24, .17, .09), r=.7, m=.5), .38 * smooth(.9, 2.6, N(c, .02)))
 
 
 def lacquer(c, a=(.40, .055, .04), wear=.5, edge=None, r=.30, under=(.10, .07, .055)):
@@ -135,7 +135,7 @@ def grime(c, l, mud=0., dust=.25, y0=.0, y1=.55):
     y = c.pos[..., 1]
     if mud:
         k = smooth(y1, y0, y + .07 * N(c, .10) + .02 * N(c, .015, 3)) * mud; sp = smooth(1.9, 2.3, N(c, .02, 4) + .9 * smooth(y1 * 1.4, y0, y)) * mud
-        l = over(l, L(c, h=l['h'] + .0004 + .0003 * N(c, .01, 3), a=np.array([.23, .175, .12]) * (1 + .15 * N(c, .03, 4))[..., None], r=.92), np.clip(k * .85 + sp * .8, 0, .92)); l['t'] *= 1 - np.clip(k * .6 + sp * .6, 0, .8)
+        l = over(l, L(c, h=l['h'] + .0004 + .0003 * N(c, .01, 3), a=np.array([.23, .175, .12]) * (1 + .15 * N(c, .03, 4))[..., None], r=.92), np.clip(k * .85 + sp * .35, 0, .92)); l['t'] *= 1 - np.clip(k * .6 + sp * .6, 0, .8)
     if dust:
         k = dust * smooth(-.2, 1.8, N(c, .14)); l['a'] = l['a'] * (1 - k[..., None]) + (l['a'] * .55 + np.array([.21, .18, .13]) * .75) * k[..., None]; l['r'] = l['r'] * (1 - k) + .8 * k
     return l
