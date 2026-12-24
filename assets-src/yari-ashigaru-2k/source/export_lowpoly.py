@@ -728,7 +728,7 @@ def stage_export():
         for li, vi in back_loops:
             c = me.vertices[vi].co; _, i, _ = kd.find((c.x, 0.0, c.z)); uvl.data[li].uv = front_v[keys[i]]
         print(f'[export] banner back shell: {len(back_loops)} loops share the front texels')
-    for name in ('grp', 'dens', 'open'):
+    for name in ('dens', 'open'):
         if name in me.attributes: me.attributes.remove(me.attributes[name])
     # basic material only (the game reads the PNGs); no images are embedded
     mat = bpy.data.materials.new('YariAshigaru'); mat.use_nodes = True
@@ -751,6 +751,71 @@ def stage_export():
         export_animations=True, export_animation_mode='ACTIONS', export_force_sampling=True,
         export_frame_range=False, export_anim_slide_to_zero=False, export_optimize_animation_size=True,
         export_reset_pose_bones=True, export_cameras=False, export_lights=False, export_extras=False)
+
+    # ---- lower detail levels: same rig, material and UVs; each group is dissolved (flat plates merge into solid shells)
+    # and collapsed to its own triangle budget so the big shapes survive
+    LODS = {
+        'lod1': dict(body=1500, head=700, pants=500, feet=150, do=800, kusa=900, arms=500, legs=200, hat=450, banner=150, sword=150, yari=100),
+        'lod2': dict(body=470, head=220, pants=170, feet=60, do=300, kusa=430, arms=150, legs=70, hat=150, banner=70, yari=40),
+        'lod3': dict(body=290, head=120, pants=110, feet=40, do=180, kusa=270, arms=90, legs=40, hat=90, banner=50, yari=24),
+    }
+    import bmesh as _bm
+    for lname, budget in LODS.items():
+        pieces = []
+        for gi, gname in enumerate(GROUPS):
+            tgt = budget.get(gname, 0)
+            if not tgt: continue
+            d = low.copy(); d.data = low.data.copy(); d.name = f'_lod_{gname}'
+            bpy.context.collection.objects.link(d)
+            bm = _bm.new(); bm.from_mesh(d.data); gl = bm.faces.layers.int.get('grp') if False else None
+            bm.free()
+            g_arr = np.zeros(len(d.data.polygons), int); d.data.attributes['grp'].data.foreach_get('value', g_arr)
+            bm = _bm.new(); bm.from_mesh(d.data); bm.faces.ensure_lookup_table()
+            _bm.ops.delete(bm, geom=[bm.faces[i] for i in range(len(bm.faces)) if g_arr[i] != gi], context='FACES')
+            if lname != 'lod1' and gname in ('do', 'kusa'):      # drop the inner shell of the plates: never seen, and it tears when collapsed
+                bm.faces.ensure_lookup_table(); inner = []
+                for f_ in bm.faces:
+                    c_ = f_.calc_center_median(); dv = Vector((c_.x, c_.y + 0.05, 0.0))
+                    if dv.length > 0.02 and f_.normal.dot(dv) < 0: inner.append(f_)
+                _bm.ops.delete(bm, geom=inner, context='FACES')
+            bm.to_mesh(d.data); bm.free()
+            cur = len(d.data.loop_triangles) if False else sum(len(p.vertices) - 2 for p in d.data.polygons)
+            select_only([d]); bpy.context.view_layer.objects.active = d
+            if gname not in ('body', 'head', 'pants', 'banner', 'yari'):
+                m = d.modifiers.new('dis', 'DECIMATE'); m.decimate_type = 'DISSOLVE'; m.angle_limit = math.radians(14); m.delimit = {'UV'}
+                bpy.ops.object.modifier_apply(modifier=m.name)
+                m = d.modifiers.new('tri', 'TRIANGULATE'); bpy.ops.object.modifier_apply(modifier=m.name)
+                cur = len(d.data.polygons)
+            if cur > tgt:
+                m = d.modifiers.new('col', 'DECIMATE'); m.decimate_type = 'COLLAPSE'; m.ratio = max(0.02, tgt / cur); m.use_collapse_triangulate = True
+                bpy.ops.object.modifier_apply(modifier=m.name)
+            pieces.append(d)
+        for d in pieces:
+            for m_ in list(d.modifiers):
+                if m_.type == 'ARMATURE': pass
+        select_only(pieces, active=pieces[0]); bpy.ops.object.join()
+        lo = bpy.context.view_layer.objects.active
+        for a_ in list(lo.data.attributes):
+            if a_.name in ('grp',): lo.data.attributes.remove(a_)
+        lo.name = 'YariAshigaru'; low.name = '_full'; lo.data.name = 'YariAshigaru'
+        lo.parent = arm; lo.matrix_parent_inverse = low.matrix_parent_inverse.copy()
+        if not any(m_.type == 'ARMATURE' for m_ in lo.modifiers):
+            am = lo.modifiers.new('Armature', 'ARMATURE'); am.object = arm
+        lo.data.materials.clear(); lo.data.materials.append(mat)
+        for p in lo.data.polygons: p.material_index = 0
+        select_only([arm, lo], active=arm)
+        lpath = os.path.join(OUT, f'yari-ashigaru-{lname}.glb')
+        bpy.ops.export_scene.gltf(
+            filepath=lpath, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
+            export_texcoords=True, export_normals=True, export_tangents=True, export_materials='EXPORT',
+            export_image_format='NONE', export_attributes=False,
+            export_skins=True, export_influence_nb=4, export_all_influences=False, export_def_bones=False,
+            export_leaf_bone=False, export_rest_position_armature=True, export_morph=False,
+            export_animations=True, export_animation_mode='ACTIONS', export_force_sampling=True,
+            export_frame_range=False, export_anim_slide_to_zero=False, export_optimize_animation_size=True,
+            export_reset_pose_bones=True, export_cameras=False, export_lights=False, export_extras=False)
+        print(f'[lod] {lpath}: {sum(len(p.vertices) - 2 for p in lo.data.polygons)} tris')
+        bpy.data.objects.remove(lo); low.name = 'YariAshigaru'
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, 'lowpoly_export.blend'))
     print(f'[export] {path} ({os.path.getsize(path)/1024:.0f} KB, {time.time()-t0:.0f}s)')
     print(json.dumps(inspect_glb(path), indent=1))

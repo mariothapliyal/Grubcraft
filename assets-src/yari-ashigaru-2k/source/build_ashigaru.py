@@ -227,9 +227,9 @@ def mat(name, base, rough=0.5, metal=0.0, coat=0.0, sheen=0.0, emit=None, emit_s
     return m
 
 M = {
-    'lacquer': lacquer('BlackLacquer', (0.058, 0.024, 0.02), kozane=None, rough=0.3),
-    'lacquer_do': lacquer('BlackLacquerDo', (0.07, 0.027, 0.022), kozane=46, rough=0.3),
-    'lacquer_kusa': lacquer('BlackLacquerKusa', (0.06, 0.04, 0.032), kozane=60, rough=0.3),
+    'lacquer': lacquer('BlackLacquer', (0.030, 0.036, 0.072), kozane=None, rough=0.3),
+    'lacquer_do': lacquer('BlackLacquerDo', (0.036, 0.044, 0.088), kozane=46, rough=0.3),
+    'lacquer_kusa': lacquer('BlackLacquerKusa', (0.034, 0.040, 0.078), kozane=60, rough=0.3),
     'gold': pbr('GoldLeaf', 'rusty_metal_02', 0.12, tint=(1.0, 0.62, 0.2), tint_amt=1.0, rough=(0.2, 0.5), nstrength=0.35, metal=1.0, ao_amt=0.0, albedo_gain=1.9),
     'iron': pbr('Iron', 'rusty_metal_02', 0.2, tint=(0.75, 0.72, 0.7), nstrength=0.9, rough=(0.3, 0.5), metal=1.0, ao_amt=0.5),
     'steel': mat('Blade', (0.72, 0.74, 0.78), 0.2, metal=1.0),
@@ -241,6 +241,7 @@ M = {
     'wood': pbr('ShaftLacquer', 'lacquered_cherry_wood', 0.45, tint=(3.0, 3.0, 3.4), nstrength=0.7, rough=(0.25, 0.4), coat=0.5, ao_amt=0.0, albedo_gain=1.0),
     'leather': pbr('Leather', 'brown_leather', 0.12, tint=(1.7, 2.4, 6.0), nstrength=1.0, rough=(0.55, 0.7), ao_amt=0.4, albedo_gain=1.0, grime=0.5),
     'thatch': lacquer('HatLining', (0.05, 0.008, 0.006), kozane=None, rough=0.3, worn=False),
+    'trim': lacquer('RedTrim', (0.085, 0.012, 0.010), kozane=None, rough=0.35, worn=False),
     'ember': mat('MarrowEmber', (0.9, 0.4, 0.1), 0.4, emit=(1.0, 0.36, 0.08), emit_strength=2.2),
     'cord': pbr('DarkCord', 'hessian_230', 0.05, tint=(0.5, 0.35, 0.25), nstrength=1.0, rough=(0.85, 1.0), ao_amt=0.3, albedo_gain=1.0),
     'lace': pbr('Lacing', 'hessian_230', 0.04, tint=(1.4, 1.1, 0.8), nstrength=1.0, rough=(0.8, 0.95), ao_amt=0.2, albedo_gain=1.0),
@@ -254,7 +255,7 @@ def skin_mat():
     X, Y, Z = sp.outputs[0], sp.outputs[1], sp.outputs[2]
     ax = math_(nt, 'ABSOLUTE', X)
     # base tone with slow blotches, redder over cheeks/nose and ears, paler on the forehead
-    tone = mix_rgb(nt, (0.46, 0.255, 0.165), (0.40, 0.21, 0.14), maprange(nt, noise(nt, 9, 3, 0.5), 0.35, 0.65))
+    tone = mix_rgb(nt, (0.60, 0.33, 0.21), (0.52, 0.27, 0.17), maprange(nt, noise(nt, 9, 3, 0.5), 0.35, 0.65))
     flush = maprange(nt, noise(nt, 14, 2, 0.5), 0.4, 0.7, 0, 0.35)
     col = mix_rgb(nt, tone, (0.55, 0.20, 0.13), flush)
     # fine skin grain
@@ -299,7 +300,7 @@ def eye_mat():
     col = mix_rgb(nt, sclera, iris_col, iris)
     col = mix_rgb(nt, col, (0.0, 0.0, 0.0), pupil)
     nt.links.new(col, b.inputs['Base Color'])
-    b.inputs['Roughness'].default_value = 0.08
+    b.inputs['Roughness'].default_value = 0.5
     return m
 
 def hair_mat():
@@ -637,7 +638,7 @@ mon.location = hat_base + Vector((0, -0.165, 0.072)); mon.rotation_euler = (math
 rigid(mon, 'Head')
 bm = bmesh.new(); ellipse_band(bm, -0.012, 0.012, 0.304, 0.304, 0.304, 0.304, cy=0, segs=64)
 bmesh.ops.translate(bm, verts=bm.verts, vec=hat_base + Vector((0, 0, 0.008)))
-rim = new_obj('JingasaRim', bm, M['gold'], mods=[('SOLIDIFY', {'thickness': 0.016})]); rigid(rim, 'Head')
+rim = new_obj('JingasaRim', bm, M['trim'], mods=[('SOLIDIFY', {'thickness': 0.016})]); rigid(rim, 'Head')
 # chin cord: a round tube under the chin, team colour
 bm = bmesh.new(); prev = None; K = 14
 for k in range(K + 1):
@@ -652,7 +653,7 @@ cordo = new_obj('ChinCord', bm, M['team']); rigid(cordo, 'Head')
 # ---------------------------------------------------------------- sashimono (back banner)
 pole_base = Vector((0, 0.075, 1.02))
 bm = bmesh.new()
-bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=0.011, radius2=0.009, depth=1.62)
+bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=0.0135, radius2=0.011, depth=1.62)
 bmesh.ops.translate(bm, verts=bm.verts, vec=pole_base + Vector((0, 0, 0.81)))
 pole = new_obj('SashiPole', bm, M['wood']); rigid(pole, 'Chest')
 bm = bmesh.new()
@@ -706,7 +707,7 @@ holder = new_obj('SashiHolder', bm, M['lacquer'], mods=[('BEVEL', {'width': 0.00
 def build_yari():
     parts = []
     L = 4.5
-    bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, segments=12, radius1=0.015, radius2=0.013, depth=L - 0.32)
+    bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, segments=12, radius1=0.018, radius2=0.0156, depth=L - 0.32)
     bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(-math.pi / 2, 3, 'X'))
     bmesh.ops.translate(bm, verts=bm.verts, vec=(0, (L - 0.32) / 2 - 1.2, 0))
     parts.append(new_obj('YariShaft', bm, M['wood']))
@@ -847,6 +848,36 @@ ksaya = stick('KatanaSaya', (0.20, -0.17, 1.06), (0.35, 0.62, 0.90), 0.02, M['la
 ktsuka = stick('KatanaTsuka', (0.20, -0.17, 1.06), (0.14, -0.40, 1.11), 0.017, M['lace'])
 ktsuba = stick('KatanaTsuba', (0.202, -0.18, 1.058), (0.198, -0.165, 1.061), 0.04, M['iron'], segs=16)
 for o in (ksaya, ktsuka, ktsuba): rigid(o, 'Hips')
+
+
+# ---------------------------------------------------------------- closed fists (fingers curled round the shaft / grip)
+def curl_hands():
+    body = bpy.data.objects['Farmer_Body']; me = body.data
+    ang = {2: 72.0, 3: 88.0, 4: 58.0}
+    for side, sgn in (('R', -1.0), ('L', 1.0)):
+        chains = {}
+        for f in ('Index', 'Middle', 'Ring', 'Pinky'):
+            heads = {k: arm.data.bones[f'{f}{k}.{side}'].head_local.copy() for k in (1, 2, 3, 4)}
+            chains[f] = heads
+        gi = {g.index: g.name for g in body.vertex_groups}
+        new = {}
+        for v in me.vertices:
+            acc = Vector((0, 0, 0)); tot = 0.0; cur = 0.0
+            for ge in v.groups:
+                n = gi[ge.group]
+                if not n.endswith('.' + side): continue
+                for f in chains:
+                    if n.startswith(f) and n[len(f)].isdigit():
+                        k = int(n[len(f)]); p = v.co.copy()
+                        for j in range(k, 1, -1):          # deepest joint first, about its own head
+                            c = chains[f][j]; th = math.radians(ang[j]) * sgn
+                            p = c + Matrix.Rotation(th, 3, 'Y') @ (p - c)
+                        acc += p * ge.weight; tot += ge.weight; cur += ge.weight
+            if tot > 0:
+                w_ = min(1.0, tot); new[v.index] = v.co * (1 - w_) + (acc / tot) * w_
+        for i, p in new.items(): me.vertices[i].co = p
+    me.update()
+curl_hands()
 
 # ---------------------------------------------------------------- finish
 arm.data.pose_position = 'POSE'
