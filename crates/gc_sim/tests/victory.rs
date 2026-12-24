@@ -410,6 +410,47 @@ fn a_hold_left_alone_slips_away_and_an_enemy_starts_afresh() {
     assert_eq!(secs(&w), None);
 }
 
+/// Two others fighting over the Heart don't keep an absent holder's count.
+#[test]
+fn a_hold_slips_while_others_fight_over_the_heart() {
+    let (mut w, _) = two_sides(Victories::BOTH);
+    put_up(&mut w, 2, HALL, 56, 4);
+    let mine = spawn(&mut w, 0, HEART.0, HEART.1 + 2);
+    let count = |w: &World| {
+        let held = w.heart().unwrap().held;
+        held.map(|(p, since)| (p, (w.tick_count() - since) / TICKS_PER_SECOND))
+    };
+    until(&mut w, HEART_UNLOCK_TICKS, |w| count(w) == Some((0, 60)));
+    order(&mut w, 0, Command::RemoveRegiment { regiment: mine });
+    spawn(&mut w, 1, HEART.0 - 4, HEART.1);
+    spawn(&mut w, 2, HEART.0 + 4, HEART.1);
+    run(&mut w, 5 * TICKS_PER_SECOND);
+    assert_eq!(w.heart().unwrap().pace, HeartPace::Slipping);
+    let (p, left) = count(&w).unwrap();
+    assert!(p == 0 && (54..=57).contains(&left), "{p} {left}");
+}
+
+/// A holder put out leaves its count to an ally, and to nobody without one.
+#[test]
+fn a_holder_put_out_leaves_the_hold_to_its_ally() {
+    for (teams, heir) in [(&[0u8, 1, 2][..], None), (&[0, 0, 1][..], Some(1))] {
+        let mut w = conquest(teams, Victories::BOTH);
+        let hall = put_up(&mut w, 0, HALL, 4, 4);
+        put_up(&mut w, 1, HALL, 56, 56);
+        put_up(&mut w, 2, HALL, 56, 4);
+        spawn(&mut w, 0, HEART.0, HEART.1 + 2);
+        until(&mut w, HEART_UNLOCK_TICKS, |w| {
+            w.heart().unwrap().held.is_some()
+        });
+        order(&mut w, 0, Command::RemoveStructure { structure: hall });
+        until(&mut w, EXILE_TICKS + 2 * TICKS_PER_SECOND, |w| w.is_out(0));
+        run(&mut w, 2 * TICKS_PER_SECOND);
+        assert_eq!(w.verdict(), None);
+        let held = w.heart().unwrap().held;
+        assert_eq!(held.map(|(p, _)| p), heir, "{teams:?}");
+    }
+}
+
 #[test]
 fn the_sandbox_still_ends_by_holding_the_field() {
     let (mut w, _) = two_sides(Victories::default());
