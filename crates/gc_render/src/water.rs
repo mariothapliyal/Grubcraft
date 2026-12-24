@@ -28,7 +28,7 @@ const LIFT: f32 = 0.1;
 /// How far under the ground a full channel's water lies (the models' sheet:
 /// plans/bank-and-channel-layout.md).
 const CHANNEL_DOWN: f32 = 0.12;
-/// How far down its bed lies (CHANNEL_BED in water.wgsl).
+/// How far down its bed lies.
 const CHANNEL_BED: f32 = 0.5;
 /// How much of a flood's silt stays in water that has stopped rising and
 /// falling, the seconds the rest takes to settle (to a third), and how often
@@ -60,6 +60,16 @@ pub struct WaterTile {
     pub hole: u8,
 }
 
+/// What the game last said of a map's water, kept so that a surface made
+/// later (a player raises the quality in the middle of a match) starts there.
+#[derive(Default)]
+pub(crate) struct WaterSaid {
+    pub rise: Option<Vec<u8>>,
+    pub low: Option<Vec<u8>>,
+    pub tiles: Option<Vec<WaterTile>>,
+    pub channels: Vec<ChannelWater>,
+}
+
 /// The drawn water: its pipelines and pictures, and the map's while there is
 /// one.
 pub(crate) struct Water {
@@ -69,9 +79,8 @@ pub(crate) struct Water {
     waves: wgpu::TextureView,
     sampler: wgpu::Sampler,
     map: Option<WaterMap>,
-    /// This frame's blocks, by how finely they are cut: quads a side and how
-    /// many blocks.
-    drawn: [(u32, u32); QUADS.len()],
+    /// How many blocks this frame has of each of [`QUADS`].
+    drawn: [u32; QUADS.len()],
     pub bytes: u64,
 }
 
@@ -184,9 +193,9 @@ impl WaterGround {
 }
 
 /// What goes behind the Ultra world shader.
-fn source() -> Result<String, String> {
+pub(crate) fn source() -> Result<String, String> {
     Ok(format!(
-        "{}\nconst SHORE_SPAN: f32 = {SHORE_SPAN:?};\n{}",
+        "{}\nconst SHORE_SPAN: f32 = {SHORE_SPAN:?};\nconst CHANNEL_BED: f32 = {CHANNEL_BED:?};\n{}",
         crate::rock::world_source_ultra()?,
         crate::real::text("water.wgsl", include_str!("shaders/water.wgsl")).replace("\r\n", "\n")
     ))
@@ -370,7 +379,7 @@ impl Water {
                 ..Default::default()
             }),
             map: None,
-            drawn: [(0, 0); QUADS.len()],
+            drawn: [0; QUADS.len()],
             bytes,
         })
     }
@@ -456,6 +465,22 @@ impl Water {
         self.map = Some(map);
     }
 
+    /// All that the game `said` of the map's water, over a new surface.
+    pub fn catch_up(&mut self, queue: &wgpu::Queue, said: &WaterSaid) {
+        if said.rise.is_some() {
+            self.set_rise(queue, said.rise.as_deref());
+        }
+        if said.low.is_some() {
+            self.set_low(queue, said.low.as_deref());
+        }
+        if said.tiles.is_some() {
+            self.set_tiles(queue, said.tiles.as_deref());
+        }
+        if !said.channels.is_empty() {
+            self.set_channels(queue, &said.channels);
+        }
+    }
+
     /// How far the rivers raise each tile's water: as
     /// [`Renderer::set_river_water`](crate::Renderer::set_river_water) takes it.
     pub fn set_rise(&mut self, queue: &wgpu::Queue, values: Option<&[u8]>) {
@@ -523,7 +548,7 @@ impl Water {
     /// Pick this frame's blocks: those with water over their lowest ground
     /// that `view_proj` sees from `eye`. `line` is the map's water line now.
     pub fn look(&mut self, queue: &wgpu::Queue, view_proj: Mat4, eye: Vec3, line: f32) {
-        self.drawn = QUADS.map(|(_, quads)| (quads, 0));
+        self.drawn = [0; QUADS.len()];
         let Some(m) = &mut self.map else { return };
         if m.settled.elapsed().as_secs_f32() > SILT_EVERY && m.settle() {
             m.upload_state(queue);
@@ -552,7 +577,7 @@ impl Water {
         }
         let mut all = Vec::with_capacity(lists.iter().map(Vec::len).sum());
         for (list, drawn) in lists.iter().zip(&mut self.drawn) {
-            drawn.1 = list.len() as u32;
+            *drawn = list.len() as u32;
             all.extend_from_slice(list);
         }
         if !all.is_empty() {
@@ -565,7 +590,7 @@ impl Water {
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> (u32, u64) {
         let Some(m) = &self.map else { return (0, 0) };
         let (mut calls, mut triangles) = (0, 0);
-        if self.drawn.iter().all(|d| d.1 == 0) {
+        if self.drawn == [0; QUADS.len()] {
             return (0, 0);
         }
         pass.set_bind_group(1, &m.group, &[]);
@@ -573,7 +598,7 @@ impl Water {
         for pipeline in [&self.through, &self.top] {
             pass.set_pipeline(pipeline);
             let mut first = 0;
-            for &(quads, count) in &self.drawn {
+            for (&(_, quads), &count) in QUADS.iter().zip(&self.drawn) {
                 if count > 0 {
                     pass.draw(0..quads * quads * 6, first..first + count);
                     calls += 1;
@@ -634,7 +659,7 @@ impl WaterMap {
         let texels: Vec<[u16; 2]> = now
             .iter()
             .zip(&self.own)
-            .map(|(&now, &own)| [signed_half(now), signed_half(own)])
+            .map(|(&now, &own)| [half(now), half(own)])
             .collect();
         fill(
             queue,
@@ -679,11 +704,6 @@ fn take(to: &mut [f32], values: Option<&[u8]>) {
         }
         _ => to.fill(0.0),
     }
-}
-
-/// [`half`], for a value that may be under nothing.
-fn signed_half(v: f32) -> u16 {
-    half(v.abs()) | if v < 0.0 { 0x8000 } else { 0 }
 }
 
 /// The levels `base` (over the `line`) carried on to the dry tiles beside
@@ -736,38 +756,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shader_is_sound() {
-        let source = source().expect("the Ultra text");
-        let module = naga::front::wgsl::parse_str(&source)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        let info = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        // Macs run it as Metal.
-        let (module, info) = naga::back::pipeline_constants::process_overrides(
-            &module,
-            &info,
-            None,
-            &Default::default(),
-        )
-        .unwrap_or_else(|e| panic!("{e:?}"));
-        let options = naga::back::msl::Options {
-            lang_version: (2, 1),
-            ..Default::default()
-        };
-        naga::back::msl::write_string(
-            &module,
-            &info,
-            &options,
-            &naga::back::msl::PipelineOptions::default(),
-        )
-        .unwrap_or_else(|e| panic!("{e:?}"));
-    }
-
-    #[test]
     fn a_level_runs_on_into_a_bank_and_not_over_low_ground() {
         // A stream 2 over the line in the middle column: the ground is higher
         // to its left, lower to its right.
@@ -781,11 +769,5 @@ mod tests {
         let spread = spread_levels(&base, &ground, 1.0, side);
         assert_eq!(spread[..side], [2.0, 2.0, 2.0, 0.0, 0.0]);
         assert_eq!(spread_levels(&[], &ground, 1.0, side), vec![0.0; 25]);
-    }
-
-    #[test]
-    fn a_level_under_the_line_keeps_its_sign() {
-        assert_eq!(signed_half(-1.0), 0xbc00);
-        assert_eq!(signed_half(1.0), 0x3c00);
     }
 }
