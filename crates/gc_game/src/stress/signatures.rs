@@ -323,7 +323,11 @@ fn computer_players(real: &Real, report: &mut Report, faction: Faction) {
                     && d.y.abs() < Fx::from_int(WITH_THEM)
                     && d.x * d.x + d.y * d.y < reach
             });
-            let home = (world.structures().into_iter().flat_map(|s| s.iter())).any(|b| {
+            let home = (world
+                .structures()
+                .into_iter()
+                .flat_map(gc_sim::Structures::iter))
+            .any(|b| {
                 let d = b.centre() - r.position;
                 b.owner == r.owner && d.x.abs() < HOME && d.y.abs() < HOME
             });
@@ -334,7 +338,7 @@ fn computer_players(real: &Real, report: &mut Report, faction: Faction) {
         let realm = minds.get(p).and_then(|m| m.realm());
         report.metric(
             format!("{faction:?} General {p} at the end"),
-            realm.map_or(String::new(), |r| r.summary()),
+            realm.map_or(String::new(), gc_ai::conquest::Realm::summary),
         );
     }
     for s in &seen {
