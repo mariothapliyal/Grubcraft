@@ -128,6 +128,9 @@ impl Steward {
             .filter(|m| m.finished() && research.studying(m.view.handle).is_none())
             .filter(|m| !self.is_busy(m.view.handle))
             .collect();
+        if free.is_empty() {
+            return;
+        }
         let worth = Worth::of(s, look);
         let best = (research.table().iter().enumerate())
             .filter_map(|(item, r)| {

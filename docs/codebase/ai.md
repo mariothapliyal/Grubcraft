@@ -84,7 +84,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - Parties the Marshal lends out, each its own file: `scout.rs` (one fast regiment looks at starts), `raider.rs` (two fast regiments hunt workers, Warlord only), `creeper.rs` (clears creep camps or sacks a hamlet), `pilgrim.rs` (takes Shrines, pays hermits). `fordwatch.rs` holds a march short of a ford a flood will reach.
 
 **Conquest economy**
-- `conquest/steward.rs`: workers, caravans, buildings, tiers, training. `conquest/placing.rs`: where a building goes.
+- `conquest/steward.rs`: workers, caravans, buildings, tiers, training; `steward/study.rs` picks what to research. `conquest/placing.rs`: where a building goes.
 - `steward/engineer.rs`: stakes, barricades, traps, the town wall, bridges and thicket paths. `ringwork.rs` finds the cheapest wall ring as a minimum cut.
 - `steward/damwork.rs`, `riverwork.rs`, `bridgework.rs`: dams and spillways; rafts and felled wood sent at enemy bridges, bracing its own; clearing jams and mending decks.
 - `steward/heroes.rs`, `companies.rs`, `ransom.rs`, `envoy.rs`, `frontier.rs`: heroes and shops, mercenaries, prisoners, hamlet trade, caches and scars.
