@@ -2352,10 +2352,12 @@ impl Materials {
         let mut table = [0u32; MAX_MATERIALS];
         let mut next = [0; BANK_SIDES.len()];
         let mut places = Vec::new();
-        for n in 0..if textures { m.materials() } else { 0 } {
+        let used = if textures { m.materials() } else { 0 };
+        assert!(used <= MAX_MATERIALS, "{used} materials");
+        for (n, entry) in table.iter_mut().enumerate().take(used) {
             let r = m.material(n);
             let k = bank_of(r.side);
-            table[n] = table_entry(k, next[k], &r);
+            *entry = table_entry(k, next[k], &r);
             places.push((r, next[k]));
             next[k] += r.layers() as u32;
         }
