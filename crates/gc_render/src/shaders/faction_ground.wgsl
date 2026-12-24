@@ -69,10 +69,13 @@ fn fg_patch(p: vec2<f32>) -> f32 {
     return vnoise(q) * 0.62 + vnoise(q.yx * 2.6 + 17.0) * 0.26 + vnoise(q * 7.3 + 5.0) * 0.12;
 }
 
+// The spread of a land past which it hides all of the ground under it.
+const FG_INSIDE: f32 = 0.82;
+
 // Whether a faction's land hides all of the ground under it at `xz`, whatever
 // its noise and its height do at the edge (`fg_land`'s cover is 1).
 fn fg_covered(xz: vec2<f32>) -> bool {
-    return textureSampleLevel(land_map, soft_sampler, xz / f32(textureDimensions(land_map).x), 0.0).r > 0.82;
+    return textureSampleLevel(land_map, soft_sampler, xz / f32(textureDimensions(land_map).x), 0.0).r > FG_INSIDE;
 }
 
 // The most covered of the four tiles nearest `xz`: its cover and its kind.
@@ -255,21 +258,35 @@ fn fg_choir(xz: vec2<f32>, dist: f32, dx: vec2<f32>, dy: vec2<f32>) -> FgKit {
     return k;
 }
 
+fn fg_frayed(xz: vec2<f32>, spread: f32) -> f32 {
+    return spread + (fbm(xz * 0.3) - 0.5) * 0.5;
+}
+
 // The land at `xz`, if any: `spread`, `dist` and `px` as `faction_land` has
 // them, `dx` and `dy` the ground a pixel spans (x and z).
 fn fg_land(xz: vec2<f32>, spread: f32, dist: f32, dx: vec2<f32>, dy: vec2<f32>, px: f32) -> Land {
     // The edge: `faction_land`'s, and the kit's own height, so the land
-    // breaks up into the grass by its stones and clods.
-    let reach = spread + (fbm(xz * 0.3) - 0.5) * 0.5;
-    if reach <= 0.1 {
-        return no_land();
+    // breaks up into the grass by its stones and clods. Well inside, where
+    // neither can show (`fg_covered`), only the Brood asks for the noise.
+    let inside = spread > FG_INSIDE;
+    var reach = spread;
+    if !inside {
+        reach = fg_frayed(xz, spread);
+        if reach <= 0.1 {
+            return no_land();
+        }
     }
     var k: FgKit;
     switch fg_kind(xz) {
         case LAND_CLANS: { k = fg_clans(xz, dist, dx, dy, px); }
         case LAND_CHOIR: { k = fg_choir(xz, dist, dx, dy); }
         case LAND_CONCORD: { k = fg_concord(xz, dist, dx, dy); }
-        default: { k = fg_brood(xz, reach, dist, dx, dy); }
+        default: {
+            if inside {
+                reach = fg_frayed(xz, spread);
+            }
+            k = fg_brood(xz, reach, dist, dx, dy);
+        }
     }
     var l = no_land();
     l.cover = smoothstep(0.2, 0.42, reach + (k.h - 0.5) * 0.2);
