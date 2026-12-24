@@ -72,6 +72,11 @@ use serde::Deserialize;
 
 /// Frames per second clips are sampled at. The shader blends between frames.
 pub(crate) const SAMPLE_FPS: f32 = 12.0;
+/// How far from its origin a vertex can be stored, in tiles.
+const ROOM: f32 = i16::MAX as f32 / POSITION_SCALE;
+/// Most different vertices a model's levels may have together: their indices
+/// are 16 bits.
+const MOST_VERTICES: usize = 1 << 16;
 /// How much moving a texture coordinate across the whole atlas counts,
 /// against moving a vertex across the whole model, when a textured model's
 /// smaller levels of detail collapse across texture seams.
@@ -559,8 +564,9 @@ fn run(opts: &Options, assets: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", opts.config.display()))?;
     let config: Config =
         ron::from_str(&text).map_err(|e| format!("{}: {e}", opts.config.display()))?;
+    budget::check(assets, &opts.out, &config)?;
     let (bytes, tables) = bake_pack(&config, opts)?;
-    budget::check(assets, &opts.out, &tables, bytes.len())?;
+    budget::warn_of_size(bytes.len());
     if let Some(dir) = opts.out.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -689,12 +695,7 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
     let bytes = pack.finish();
     // The game turns soldier models off for a pack its loader rejects, so
     // load it here first.
-    let mut store = vec![0u128; bytes.len().div_ceil(16)];
-    bytemuck::cast_slice_mut::<u128, u8>(&mut store)[..bytes.len()].copy_from_slice(&bytes);
-    let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-    let loaded = gc_assets::Pack::parse(view).map_err(|e| e.to_string());
-    loaded
-        .and_then(|p| gc_assets::model::Models::from_pack(&p).map_err(|e| e.to_string()))
+    portraits::with_models(&bytes, |_| Ok(()))
         .map_err(|e| format!("the baked pack does not load: {e}"))?;
     Ok((bytes, tables))
 }
@@ -882,9 +883,14 @@ fn read_uri(dir: &Path, uri: &str) -> Result<Vec<u8>, String> {
             .decode(data)
             .map_err(|e| e.to_string())
     } else {
-        let path = dir.join(uri.replace("%20", " "));
+        let path = uri_path(dir, uri);
         std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
     }
+}
+
+/// The file a glTF in `dir` calls `uri`.
+fn uri_path(dir: &Path, uri: &str) -> PathBuf {
+    dir.join(uri.replace("%20", " "))
 }
 
 fn decode_png(data: &[u8]) -> Result<Image, String> {
@@ -1018,7 +1024,9 @@ fn bake_model(
     if !cfg.made_lods && cfg.lod_triangles.contains(&0) {
         return Err("lod_triangles is missing (or made_lods)".into());
     }
-    let src = load(path)?;
+    // The glTFs' own images are only for a model without maps of its own.
+    let read = if albedo.is_some() { open } else { load };
+    let src = read(path)?;
     let doc = &src.doc;
     let get = |b: gltf::Buffer<'_>| src.buffers.get(b.index()).map(std::vec::Vec::as_slice);
     let skel = Skeleton::new(doc);
@@ -1035,7 +1043,7 @@ fn bake_model(
     let mut made_indices: Vec<Vec<u32>> = Vec::new();
     for (path, before) in made.iter().zip(0..) {
         let named = |e: String| format!("{}: {e}", path.display());
-        let level = load(path).map_err(named)?;
+        let level = read(path).map_err(named)?;
         let (more, tris) =
             gather::gather_level(&level, (&skel, &bones), albedo, colours).map_err(named)?;
         let finer = made_indices.last().unwrap_or(&indices).len();
@@ -1075,12 +1083,10 @@ fn bake_model(
         return Err("scale is for keep_origin models (the rest are scaled to height)".into());
     }
     let to_game = if cfg.keep_origin {
-        // Stored positions reach this far from the origin, in tiles.
-        let room = f32::from(i16::MAX) / POSITION_SCALE;
         let (lo, hi) = (lo * cfg.scale, hi * cfg.scale);
-        if lo.min_element() < -room || hi.max_element() > room {
+        if lo.min_element() < -ROOM || hi.max_element() > ROOM {
             return Err(format!(
-                "reaches {lo} to {hi}, beyond the {room:.2} tiles a position can store"
+                "reaches {lo} to {hi}, beyond the {ROOM:.2} tiles a position can store"
             ));
         }
         Mat4::from_scale(Vec3::splat(cfg.scale)) * turn
@@ -1099,10 +1105,9 @@ fn bake_model(
             .normalize_or_zero();
         v.tangent = t.extend(v.tangent.w);
     }
-    let room = f32::from(i16::MAX) / POSITION_SCALE;
-    if let Some(v) = (verts[full..].iter()).find(|v| v.pos.abs().max_element() > room) {
+    if let Some(v) = (verts[full..].iter()).find(|v| v.pos.abs().max_element() > ROOM) {
         return Err(format!(
-            "one of levels 1 to 3 reaches {}, beyond the {room:.2} tiles a position can store",
+            "one of levels 1 to 3 reaches {}, beyond the {ROOM:.2} tiles a position can store",
             v.pos
         ));
     }
@@ -1211,19 +1216,19 @@ fn bake_model(
     let mut chain: Vec<Vec<u32>> = Vec::with_capacity(LODS);
     if cfg.made_lods {
         let coarser = made_indices.iter().map(|tris| welded_onto(tris));
-        for tris in std::iter::once(indices.clone()).chain(coarser) {
-            chain.push(meshopt::optimize_vertex_cache(&tris, welded.len()));
-        }
+        chain.push(meshopt::optimize_vertex_cache(&indices, welded.len()));
+        chain.extend(coarser.map(|tris| meshopt::optimize_vertex_cache(&tris, welded.len())));
         if chain.len() != LODS {
             return Err(format!("{} levels of detail, not {LODS}", chain.len()));
         }
-    }
-    for &tris in cfg.lod_triangles.iter().filter(|_| !cfg.made_lods) {
-        let finer = chain.last().unwrap_or(&indices);
-        chain.push(meshopt::optimize_vertex_cache(
-            &simplify(finer, tris),
-            welded.len(),
-        ));
+    } else {
+        for &tris in &cfg.lod_triangles {
+            let finer = chain.last().unwrap_or(&indices);
+            chain.push(meshopt::optimize_vertex_cache(
+                &simplify(finer, tris),
+                welded.len(),
+            ));
+        }
     }
     if skinned && !cfg.made_lods {
         let soldier = coarse::Subject {
@@ -1264,8 +1269,11 @@ fn bake_model(
             verts_out.push(welded[i as usize]);
         }
     }
-    if verts_out.len() > u16::MAX as usize + 1 {
-        return Err(format!("{} vertices, more than 65,536", verts_out.len()));
+    if verts_out.len() > MOST_VERTICES {
+        return Err(format!(
+            "{} vertices, more than {MOST_VERTICES}",
+            verts_out.len()
+        ));
     }
     let lods = core::array::from_fn(|l| {
         chain[l]

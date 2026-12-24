@@ -25,7 +25,7 @@ It knows the model by the folder's name; `--kind` or `--like` say it otherwise. 
 
 | What | Limit |
 | --- | --- |
-| Files | a level or a needed map missing, a file misnamed, a map not square or of another size |
+| Files | a level or a needed map missing, a file misnamed, a map cut short, not square or of another size; a plant's albedo with nothing see-through in it |
 | Joints | not the ones the current model has, by name, parent and rest pose; lower levels not on level 0's |
 | Clips | one the game plays is not in level 0 |
 | Weights | a vertex on more than 4 bones, or on none |
@@ -58,7 +58,7 @@ In `assets-src/models.ron` or `assets-src/buildings/*.ron`:
 
 - **`made_lods`** bakes the four levels as they are: nothing is simplified, and no far mesh in vertex colours is made for a soldier's levels 2 and 3. Every level is turned and scaled as level 0 is.
 - **`textures.side`** is the size the maps have in the pack: 512, 1024, 2048 or 4096. Bigger maps are shrunk to it.
-- **`textures.cutout`** takes the albedo's alpha as the leaves' shape. Each mip keeps the full size's share of leaf at a cutoff of 0.4, so trees do not go bald with distance, and what is painted in the holes never bleeds into the leaves.
+- **`textures.cutout`** takes the albedo's alpha as the leaves' shape. The pack's full size and every mip keep the delivered map's share of leaf at a cutoff of 0.4, so trees do not go bald with distance, and what is painted in the holes never bleeds into the leaves.
 - **`textures.shaded`** reads `COLOR_0` as shade and sway. It cannot go with `detail_tile`, which reads surface classes from it.
 - **`textures.seasons: ["Autumn", "Snow"]`** and **`textures.glass`** add their layers.
 
@@ -66,7 +66,7 @@ Models whose `textures` are word for word the same share one material, whatever 
 
 ## Memory
 
-The game holds the maps of every pack at once. The whole game is to run in 6 GB, and `gc_artbake` refuses to write a pack that would bring the maps of all packs together over 1.5 GB (`budget.rs`; a test holds the committed packs to it).
+The game holds the maps of every pack at once. The whole game is to run in 6 GB, and `gc_artbake` refuses, before it starts, to bake a pack that would bring the maps of all packs together over 1.5 GB (`budget.rs`; a test holds the committed packs to it).
 
 | Side | One material of 3 layers | 235 of them |
 | --- | --- | --- |

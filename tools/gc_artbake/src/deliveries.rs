@@ -4,7 +4,6 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use gc_assets::Pack;
 use gc_assets::material::{CUTOUT, SHADED, Season};
 use gc_assets::model::Models;
 use glam::{Vec3, Vec3Swizzles};
@@ -238,10 +237,12 @@ fn bake(dir: &Folder, ron: &str) -> Result<Vec<u8>, String> {
     Ok(bake_pack(&config, &opts)?.0)
 }
 
-fn with<R>(bytes: &[u8], then: impl FnOnce(Models<'_>) -> R) -> R {
-    let store = gc_assets::aligned_copy(bytes);
-    let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-    then(Models::from_pack(&Pack::parse(view).unwrap()).unwrap())
+fn with(bytes: &[u8], then: impl FnOnce(&Models<'_>)) {
+    crate::portraits::with_models(bytes, |m| {
+        then(m);
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]
@@ -368,7 +369,9 @@ fn the_check_finds_each_fault_of_a_delivery() {
     let (dir, look) = new("rock", &block);
     assert_eq!(faults(&game, &dir, "prop"), "");
     // A plant needs its shade and sway.
-    assert!(faults(&game, &dir, "plant").contains("COLOR_0"));
+    let found = faults(&game, &dir, "plant");
+    assert!(found.contains("COLOR_0"), "{found}");
+    assert!(found.contains("no see-through texel"), "{found}");
     // Any map there is must be sound, the glass too.
     dir.maps(&["glass"], 512);
     assert!(faults(&game, &dir, "prop").contains("glass.png is 512 by 512"));
@@ -376,6 +379,15 @@ fn the_check_finds_each_fault_of_a_delivery() {
     std::fs::remove_file(dir.0.join("orm.png")).unwrap();
     assert!(faults(&game, &dir, "prop").contains("orm.png is missing"));
     dir.maps(&["orm"], 1024);
+    let team = std::fs::read(dir.0.join("team.png")).unwrap();
+    std::fs::write(dir.0.join("team.png"), &team[..team.len() / 2]).unwrap();
+    assert!(faults(&game, &dir, "prop").contains("team.png can't be read"));
+    dir.maps(&["team"], 1024);
+    let two = dir.0.join(format!("{look}_lod2.glb"));
+    let odd = dir.0.join(format!("{look}_lod02.glb"));
+    std::fs::rename(&two, &odd).unwrap();
+    assert!(faults(&game, &dir, "prop").contains("_lod02.glb is not named"));
+    std::fs::rename(&odd, &two).unwrap();
     std::fs::remove_file(dir.0.join(format!("{look}_lod2.glb"))).unwrap();
     assert!(faults(&game, &dir, "prop").contains("_lod2.glb is missing"));
     block.write(&dir.0.join(format!("{look}_lod2.glb")), 12);
@@ -397,6 +409,14 @@ fn the_check_finds_each_fault_of_a_delivery() {
         found.contains("follow more than 4 bones (up to 5)"),
         "{found}"
     );
+
+    // Bound to a joint its skin does not have.
+    let mut stray = heavy;
+    stray.joints = vec!["a", "b"];
+    stray.follows = 4;
+    let (dir, _) = new("stray", &stray);
+    let found = faults(&game, &dir, "prop");
+    assert!(found.contains("follows joint 2 of a skin of 2"), "{found}");
 
     // Two posts and a lintel, `wide` apart.
     let gate = |wide: f32| {

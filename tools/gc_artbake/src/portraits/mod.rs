@@ -59,10 +59,18 @@ pub(crate) fn with_models<T>(
     bytes: &[u8],
     then: impl FnOnce(&Models<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_pack(bytes, |pack| {
+        then(&Models::from_pack(pack).map_err(|e| e.to_string())?)
+    })
+}
+
+pub(crate) fn with_pack<T>(
+    bytes: &[u8],
+    then: impl FnOnce(&gc_assets::Pack<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let store = gc_assets::aligned_copy(bytes);
     let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-    let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
-    then(&Models::from_pack(&pack).map_err(|e| e.to_string())?)
+    then(&gc_assets::Pack::parse(view).map_err(|e| e.to_string())?)
 }
 
 /// The maps of material `m`, at full size.

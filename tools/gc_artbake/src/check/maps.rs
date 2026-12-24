@@ -2,13 +2,15 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gc_assets::material::Season;
+use gc_assets::material::{CUTOFF, Season};
 
 use super::Findings;
 use super::subject::Subject;
-use crate::Source;
-use crate::textures::{LARGEST_SIDE, season_suffix};
+use crate::textures::{LARGEST_SIDE, load_png, season_suffix};
+use crate::{Image, Source};
 
 /// The least texels a side a delivered map may have.
 const LEAST: u32 = 1024;
@@ -41,7 +43,7 @@ impl Painted {
         for image in src.doc.images() {
             match image.source() {
                 gltf::image::Source::Uri { uri, .. } if !uri.starts_with("data:") => {
-                    let path = dir.join(uri.replace("%20", " "));
+                    let path = crate::uri_path(dir, uri);
                     if path.is_file() {
                         let folder = path.parent().unwrap_or(dir);
                         let folder = folder.canonicalize();
@@ -61,20 +63,6 @@ impl Painted {
     }
 }
 
-/// A PNG's size, and whether it has an alpha channel, from its header.
-fn header(path: &Path) -> Result<(u32, u32, bool), String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let reader = png::Decoder::new(std::io::BufReader::new(file))
-        .read_info()
-        .map_err(|e| e.to_string())?;
-    let info = reader.info();
-    let alpha = matches!(
-        info.color_type,
-        png::ColorType::Rgba | png::ColorType::GrayscaleAlpha
-    ) || info.trns.is_some();
-    Ok((info.width, info.height, alpha))
-}
-
 /// Check the maps of the delivery in `dir`, and say what they are.
 pub fn check(
     dir: &Path,
@@ -92,42 +80,72 @@ pub fn check(
         }
     };
     let foliage = subject.kind.is_foliage();
-    let mut sizes = Vec::new();
-    for (map, needed) in [
+    // The maps it should have, then the seasons it may, with their names.
+    let mut wanted: Vec<(String, bool, Option<String>)> = [
         ("albedo", true),
         ("normal", true),
         ("orm", true),
         ("team", !foliage),
         ("emissive", false),
         ("glass", false),
-    ] {
-        let path = folder.join(format!("{map}.png"));
-        if !path.is_file() {
-            if needed {
-                found.wrong(format!("{map}.png is missing from {}", folder.display()));
-            }
-            continue;
+    ]
+    .map(|(map, needed)| (map.to_string(), needed, None))
+    .into();
+    wanted.extend(Season::ALL.map(|s| {
+        let name = format!("{s:?}").to_lowercase();
+        (format!("albedo{}", season_suffix(s)), false, Some(name))
+    }));
+    // Every map is read whole, as the baker will: a file cut short in the
+    // copying has a good header.
+    let next = AtomicUsize::new(0);
+    let read: Vec<OnceLock<Option<Result<Image, String>>>> =
+        wanted.iter().map(|_| OnceLock::new()).collect();
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((map, ..)) = wanted.get(k) else {
+                        break;
+                    };
+                    let path = folder.join(format!("{map}.png"));
+                    let _ = read[k].set(path.is_file().then(|| load_png(&path)));
+                }
+            });
         }
-        if let Some((side, alpha)) = one(map, &path, found) {
-            sizes.push(format!("{map} {side}"));
-            if map == "albedo" && painted.cutout && !alpha {
-                found.wrong("its leaves are cut out, but albedo.png has no alpha channel");
+    });
+    let (mut sizes, mut seasons) = (Vec::new(), Vec::new());
+    for ((map, needed, season), read) in wanted.into_iter().zip(read) {
+        let img = match read.into_inner().flatten() {
+            Some(Ok(img)) => img,
+            Some(Err(e)) => {
+                found.wrong(format!("{map}.png can't be read: {e}"));
+                continue;
             }
+            None => {
+                if needed {
+                    found.wrong(format!("{map}.png is missing from {}", folder.display()));
+                }
+                continue;
+            }
+        };
+        let (w, h) = (img.width, img.height);
+        if w != h || !w.is_power_of_two() || !(LEAST..=LARGEST_SIDE).contains(&w) {
+            found.wrong(format!(
+                "{map}.png is {w} by {h}; maps are square, {LEAST}, 2048 or {LARGEST_SIDE} a side"
+            ));
         }
-    }
-    let mut seasons = Vec::new();
-    for season in Season::ALL {
-        let map = format!("albedo{}", season_suffix(season));
-        let path = folder.join(format!("{map}.png"));
-        if path.is_file()
-            && let Some((_, alpha)) = one(&map, &path, found)
-        {
-            seasons.push(format!("{season:?}").to_lowercase());
-            if painted.cutout && !alpha {
-                found.wrong(format!(
-                    "its leaves are cut out, but {map}.png has no alpha channel"
-                ));
-            }
+        let leaves = (painted.cutout || foliage) && map.starts_with("albedo");
+        let cut = |t: &[u8; 4]| f32::from(t[3]) < CUTOFF * 255.0;
+        if leaves && !img.rgba.as_chunks::<4>().0.iter().any(cut) {
+            found.wrong(format!(
+                "its leaves are cut out, but {map}.png has no see-through texel (alpha under {CUTOFF})"
+            ));
+        }
+        match season {
+            Some(name) => seasons.push(name),
+            None => sizes.push(format!("{map} {w}")),
         }
     }
     let mut words = format!("maps: {}", sizes.join(", "));
@@ -135,22 +153,4 @@ pub fn check(
         words += &format!("; seasons: {}", seasons.join(", "));
     }
     Some(words)
-}
-
-/// A map's side and whether it has alpha, if it is one the baker can read.
-fn one(map: &str, path: &Path, found: &mut Findings) -> Option<(u32, bool)> {
-    match header(path) {
-        Ok((w, h, alpha)) => {
-            if w != h || !w.is_power_of_two() || !(LEAST..=LARGEST_SIDE).contains(&w) {
-                found.wrong(format!(
-                    "{map}.png is {w} by {h}; maps are square, {LEAST}, 2048 or {LARGEST_SIDE} a side"
-                ));
-            }
-            Some((w, alpha))
-        }
-        Err(e) => {
-            found.wrong(format!("{map}.png can't be read: {e}"));
-            None
-        }
-    }
 }
