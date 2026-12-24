@@ -431,6 +431,9 @@ def paint_wood(P, h, w, rng):
     rgb = np.ones((h, w, 3)) * col((88, 62, 42)) * (0.75 + 0.35 * g[..., None])
     return rgb, g, np.full((h, w), 0.6), np.zeros((h, w))
 
+def bright(t, g):
+    return (np.clip(t[0] * g, 0, 1),) + tuple(t[1:])
+
 PAINT = {
     'eye': paint_eye, 'banner': paint_banner, 'nobori': paint_banner, 'wood': paint_wood,
     'face': paint_face,
@@ -439,7 +442,7 @@ PAINT = {
     'lacing': paint_lace,
     'lame': paint_lame,
     'kimono': lambda P, h, w, r: paint_cloth(P, h, w, r, P['kimono'], 5.0, True, 0.12),
-    'hakama': lambda P, h, w, r: paint_cloth(P, h, w, r, P['hakama'], 5.0, True, 0.25, stripes=14),
+    'hakama': lambda P, h, w, r: bright(paint_cloth(P, h, w, r, P['hakama'], 5.0, True, 0.25, stripes=14), 1.45),
     'leather': paint_leather,
     'metal': paint_metal,
     'hair': paint_hair,

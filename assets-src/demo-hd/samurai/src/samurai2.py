@@ -264,9 +264,13 @@ def build2(vid, pose_name, lod):
         x, y, w, h = R_('skin')
         u = np.clip(0.5 + Vw[:, 0] / 1.3, 0, 1); v = np.clip(0.5 - Vw[:, 1] / 2.0, 0, 1)
         return np.stack([x + u * w, y + v * h], 1)
+    def tabi_uv(Vw):
+        x, y, w, h = R_('tabi')
+        u = np.clip(0.5 + Vw[:, 0] / 1.3, 0, 1); v = np.clip(0.5 - Vw[:, 1] / 2.0, 0, 1)
+        return np.stack([x + u * w, y + v * h], 1)
     for s in 'LR':
         M.add(body_solid(c, c.cl['hand' + s], 'hand' + s, 'skin', skin_uv, target_tris=[3000, 450, 130][lod]))
-        M.add(body_solid(c, c.cl['foot' + s], 'foot' + s, 'skin', skin_uv, target_tris=[1600, 300, 90][lod]))
+        M.add(body_solid(c, c.cl['foot' + s], 'foot' + s, 'tabi', tabi_uv, target_tris=[1600, 300, 90][lod]))
     # ---- sword
     sw = info['sword']
     s_, O_ = sw['s'], sw['O']
@@ -407,7 +411,7 @@ def add_armour(c, M, tor, V, D):
         h = c.info['hand' + side]
         S = pose.pt('upperarm01.' + side)
         armd = nz(h['E'] - S)
-        down = nz(0.8 * armd + 0.2 * (-c.ey))
+        down = nz(0.55 * armd + 0.45 * (-c.ey))
         out = c.ex * sx
         yaw_n = nz(out * 0.8 + c.ey * 0.35 + c.ez * 0.2)
         yaw_n = nz(yaw_n - down * np.dot(yaw_n, down))
@@ -444,7 +448,6 @@ def add_armour(c, M, tor, V, D):
                         Gp[i, j] = E + d * (0.06 + 0.17 * s_) + dv * (0.058 - 0.014 * s_)
                 M.add(patch_solid('kote%s%d' % (side, pk), 'lacquer', Gp, 0.005, R_('lacquer'), normal_hint=np.cos(ang) * f_ + np.sin(ang) * l_))
             M.add(limb('cuff' + side, 'lacing', np.array([W - d * 0.075, W - d * 0.030]), [0.0485, 0.0455], n=n(14, 6), hint=tuple(f_), uv_rect=R_('lacing'), cap_rings=1))
-            M.add(ellipsoid('elbow' + side, 'lacquer', E + (-d) * 0.0, (0.040, 0.040, 0.040), nu=n(12, 6), nv=n(8, 4), uv_rect=R_('lacquer')))
         K = c.info['knee' + side]; A = c.info['ankle' + side]
         d = nz(A - K)
         f_ = nz(c.ez - d * np.dot(c.ez, d)); l_ = np.cross(d, f_)

@@ -17,7 +17,7 @@ def R_(m):
 POSES = {
     'stand': dict(pelvis=(0, 0.915, 0.0), lean=0, twist=-3, pyaw=0,
                   feet=dict(L=(0.115, 0.07, 6, 0), R=(-0.115, 0.07, -6, 0)),
-                  head=(4, 0), left='saya', right='tsuka', sword='sheath'),
+                  head=(4, 0), left='saya', right=('swing', 0.03, 0.56), sword='sheath'),
     'guard': dict(pelvis=(0.0, 0.875, 0.06), lean=7, twist=0, pyaw=0,
                   feet=dict(L=(0.12, -0.16, 4, 30), R=(-0.10, 0.36, -4, 0)),
                   head=(0, 2), left='tsuka_low', right='tsuka_hi', sword='guard'),
