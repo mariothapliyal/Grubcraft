@@ -12,8 +12,8 @@ use gc_sim::research::{self, Effect, ResearchStats};
 use gc_sim::structures::Role;
 use glam::Vec2;
 
-use super::super::Sense;
 use super::super::kit::KitBuilding;
+use super::super::{Sense, menders};
 use super::{Clicks, Look, Steward, grew_from};
 
 /// How often over a study serves the army it is bought for: the regiments
@@ -115,6 +115,35 @@ impl Steward {
             .then(|| (b, self.inner_spot(look)))
     }
 
+    /// What the healer costs that its army is short of and a building of
+    /// its could train now, or nothing.
+    fn healer_due(&self, s: &Sense, look: &Look) -> (u32, u32) {
+        let has = (s.view.regiments.iter())
+            .filter(|r| r.owner == s.party && menders::is_mender(s, r.unit))
+            .count();
+        let queued = (look.mine.iter())
+            .flat_map(|m| {
+                s.world
+                    .production()
+                    .into_iter()
+                    .flat_map(|p| p.queue_of(m.view.handle))
+            })
+            .filter(|&&u| menders::is_mender(s, u))
+            .count();
+        if !s.plan.weighs_odds || has + queued >= menders::wanted(look.army.len()) {
+            return (0, 0);
+        }
+        (s.kit.units.iter())
+            .filter(|u| u.unit.tier <= look.tier && menders::is_mender(s, u.id))
+            .find(|u| {
+                (look.mine.iter())
+                    .any(|m| m.finished() && s.world.trains(s.party, m.view.building, u.id))
+            })
+            .map_or((0, 0), |u| {
+                (u.unit.cost_grub.into(), u.unit.cost_marrow.into())
+            })
+    }
+
     /// Begin the study that gives the army most for its price, at a
     /// building with nothing to study, out of what it isn't saving for
     /// something else or the next tier; short of the price, and with
@@ -156,6 +185,8 @@ impl Steward {
             return;
         };
         let cost = (r.cost_grub, r.cost_marrow);
+        // A healer its army is short of comes first.
+        let healer = self.healer_due(s, look);
         if self.must_wait(s, bank, cost, true) {
             return;
         }
@@ -174,8 +205,8 @@ impl Steward {
             .max()
             .filter(|_| saving == (0, 0))
             .unwrap_or(0);
-        if bank.grub + SMALL_CHANGE < u32::from(cost.0) + kept.0
-            || bank.marrow < u32::from(cost.1) + kept.1.max(tier)
+        if bank.grub + SMALL_CHANGE < u32::from(cost.0) + kept.0 + healer.0
+            || bank.marrow < u32::from(cost.1) + kept.1.max(tier) + healer.1
             || s.world.can_research(s.party, structure, item).is_err()
         {
             // Only what Grub alone is short for is saved for: with the

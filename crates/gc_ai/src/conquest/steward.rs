@@ -1922,8 +1922,13 @@ impl Steward {
                 let (g, m) = (u32::from(u.unit.cost_grub), u32::from(u.unit.cost_marrow));
                 (g == 0 || bank.grub >= g + save_grub) && (m == 0 || bank.marrow >= m + save_marrow)
             };
+            // A mender waits for no saving: an army that stands is worth
+            // more mended than the next tier a little sooner.
+            let in_hand = |u: &&KitUnit| {
+                bank.grub >= u.unit.cost_grub.into() && bank.marrow >= u.unit.cost_marrow.into()
+            };
             let Some(unit) = mender
-                .filter(paid)
+                .filter(in_hand)
                 .or_else(|| options.into_iter().find(paid))
             else {
                 continue;
