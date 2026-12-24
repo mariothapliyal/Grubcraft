@@ -1146,3 +1146,5 @@ Each is turned into a colour change (the set's colour as its ratio to its own me
 ## Landmarks (`assets/buildings/landmarks.pak`)
 
 The Titan's Heart (`Titan Heart`), our own work, made for the game: built from code by `design/landmarks/source/heart.py` in the shared folder (Blender's Python module, `bpy` 5.3.1), with its textures painted and baked by the same script. No third-party art. Sources in the shared folder under `assets-src/grubcraft/landmarks/heart/`; settings in `assets-src/buildings/landmarks.ron`.
+
+The small marks (`Shrine Stone`, `Rally Pennant`, `Waystation Ruin`, `Waystation Crates`, `Relic Barrow`, `Hermit Hollow`, `Titan Scar`), our own work: built from code by `design/landmarks/source/marks.py` in the same way, with one atlas between them. Sources under `assets-src/grubcraft/landmarks/marks/`.
