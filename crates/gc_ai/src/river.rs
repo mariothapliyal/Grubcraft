@@ -391,7 +391,7 @@ pub fn drowns<'a>(
 ) -> Option<u32> {
     let rivers = world.flood().rivers();
     let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
-    let s = rivers.stretch_at(x, y)?;
+    rivers.stretch_at(x, y)?;
     let land = world.terrain();
     if land.on_deck(to_fx_vec(p)) {
         return None;
@@ -410,13 +410,13 @@ pub fn drowns<'a>(
     let above = land.height(to_fx_vec(p)) - i32::from(land.tile_level(x, y));
     let step = i32::from(PLAIN_STEP);
     let need = above - above.rem_euclid(step) + step / 2 + i32::from(WADING_DEPTH);
-    if i32::from(rivers.reading(s, land.rise()).rise) >= need {
+    if i32::from(land.rise()) + rivers.over_plain(x, y)? >= need {
         return Some(0);
     }
     let still = i32::from(land.rise()) + i32::from(rivers.swell(x, y));
     (rivers.fronts())
         .filter(|f| front_seen(rivers, f, level, eyes.clone()))
-        .filter_map(|f| rivers.arriving(s, f))
+        .filter_map(|f| rivers.arriving_on_plain(x, y, f))
         .filter(|c| still + i32::from(c.crest) >= need)
         .map(|c| c.seconds)
         .min()

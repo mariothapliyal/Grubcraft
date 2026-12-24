@@ -1008,6 +1008,28 @@ impl Rivers {
         })
     }
 
+    /// How high the rivers stand now over the line of floodplain tile
+    /// `(x, y)`'s group, as it is weighed to shut it (the map-wide flood
+    /// left out); `None` off the floodplain.
+    pub fn over_plain(&self, x: i32, y: i32) -> Option<i32> {
+        let p = &self.plains[usize::from(self.plain_at(x, y)?.plain)];
+        Some(self.highest(p.stretch, p.first, p.last))
+    }
+
+    /// [`Rivers::arriving`] at floodplain tile `(x, y)`'s group instead of
+    /// the top of its stretch.
+    pub fn arriving_on_plain(&self, x: i32, y: i32, f: &Front) -> Option<Coming> {
+        let p = &self.plains[usize::from(self.plain_at(x, y)?.plain)];
+        if !reaches(&self.stretches, f, p.stretch, p.first) || p.first > f.top {
+            return None;
+        }
+        let ticks = (front_ticks(f.top, p.first) + f.delay).checked_sub(f.ticks)?;
+        (ticks > 0).then(|| Coming {
+            seconds: ticks.div_ceil(TICKS_PER_SECOND),
+            crest: faded(f.crest, f.top - p.first),
+        })
+    }
+
     /// The fords, one group a stretch: the stretch, and its ford tiles
     /// (with any summer fords on it) as `(row, column)`, sorted.
     pub fn ford_groups(&self) -> impl Iterator<Item = (usize, &[(i32, i32)])> + '_ {
