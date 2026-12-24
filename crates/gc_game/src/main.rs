@@ -2806,6 +2806,7 @@ impl Running {
         self.renderer
             .set_water_level(self.heightmap.water_level() + rise);
         self.effects.set_flood(rise);
+        self.effects.set_ground(look.wet, look.snow);
         // A battle that has just begun draws the bars; blows shook the screen
         // as they came in. Still while paused or behind the menu.
         // A rejoining player's catch-up replays old fights in a rush: they

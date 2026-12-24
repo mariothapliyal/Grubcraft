@@ -90,6 +90,13 @@ const ASH: [u8; 3] = [70, 66, 62];
 const ICE: [u8; 3] = [120, 220, 255];
 const SPORE: [u8; 3] = [196, 214, 150];
 
+/// The dust and powder the realistic look's men throw up, drabber than
+/// [`DUST`], which a low sun turns orange; and how wet the ground is when it
+/// throws none.
+const DRAB: [u8; 3] = [142, 134, 120];
+const POWDER: [u8; 3] = [226, 231, 240];
+const MUD: f32 = 0.3;
+
 pub struct Field {
     fx: Effects,
     demo: Option<Demo>,
@@ -97,6 +104,9 @@ pub struct Field {
     full_blood: bool,
     /// How far the water stands above the map's own.
     flood: f32,
+    /// How wet the ground is and how deep in snow, 0 to 1 (`Look`).
+    wet: f32,
+    snow: f32,
 }
 
 impl Field {
@@ -106,6 +116,8 @@ impl Field {
             demo: demo.map(Demo::new),
             full_blood: false,
             flood: 0.0,
+            wet: 0.0,
+            snow: 0.0,
         }
     }
 
@@ -123,6 +135,21 @@ impl Field {
     /// The water stands `rise` above the map's own, in a flood (or below).
     pub fn set_flood(&mut self, rise: f32) {
         self.flood = rise;
+    }
+
+    /// How wet the ground is and how deep in snow (`Look`), for the dust.
+    pub fn set_ground(&mut self, wet: f32, snow: f32) {
+        (self.wet, self.snow) = (wet, snow);
+    }
+
+    /// What feet and blows throw off the ground now, from the picture
+    /// sheets: dust, powder off snow, and nothing off wet ground.
+    fn thrown(&self) -> Option<[u8; 3]> {
+        if self.snow > 0.4 {
+            Some(POWDER)
+        } else {
+            (self.wet < MUD).then_some(DRAB)
+        }
     }
 
     /// Whether the renderer should forget its particles before each frame's
@@ -165,8 +192,10 @@ impl Field {
             let wet = self.fx.sheets().then(|| water(pos) + self.flood);
             if let Some(surface) = wet.filter(|&w| w > pos.y + 0.03) {
                 self.fx.wade(pos.with_y(surface), dir, speed);
-            } else {
+            } else if !self.fx.sheets() {
                 self.fx.footstep(pos, dir, speed, DUST);
+            } else if let Some(tint) = self.thrown() {
+                self.fx.footstep(pos, dir, speed, tint);
             }
         }
         // The ground keeps the track: an elongated rut along his heading.
@@ -299,11 +328,11 @@ impl Field {
             Hit::Wounded => self.wound(pos, dir, style, armoured, 1.0),
             Hit::Crushed => {
                 self.wound(pos, dir, style, armoured, 1.6);
-                self.fx.dust_cloud(pos - Vec3::Y * 0.5, 0.5, 2.0, DUST);
+                self.impact_dust(pos - Vec3::Y * 0.5, 0.5, 2.0);
             }
             Hit::Killed => {
                 self.wound(pos, dir, style, armoured, 2.2);
-                self.fx.dust_cloud(pos - Vec3::Y * 0.5, 0.6, 2.0, DUST);
+                self.impact_dust(pos - Vec3::Y * 0.5, 0.6, 2.0);
             }
         }
     }
@@ -502,10 +531,23 @@ impl Field {
         self.fx.motes(pos, 0.4, colour, amount);
     }
 
+    /// The dust alone of a blow or a fall, over what the ground is now.
+    fn impact_dust(&mut self, pos: Vec3, radius: f32, puffs: f32) {
+        if !self.fx.sheets() {
+            self.fx.dust_cloud(pos, radius, puffs, DUST);
+        } else if let Some(tint) = self.thrown() {
+            self.fx.battle_dust(pos, radius, puffs, tint);
+        }
+    }
+
     /// Dust rolling out to `radius` from `puffs`, and `clods` thrown up with
     /// `power`.
     fn impact(&mut self, pos: Vec3, radius: f32, puffs: f32, clods: f32, power: f32) {
-        self.fx.dust_burst(pos, radius, puffs, DUST);
+        if self.fx.sheets() {
+            self.impact_dust(pos, radius, puffs);
+        } else {
+            self.fx.dust_burst(pos, radius, puffs, DUST);
+        }
         self.fx.debris(pos, CLOD, clods, power);
     }
 

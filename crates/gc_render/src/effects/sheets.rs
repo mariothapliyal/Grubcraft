@@ -116,6 +116,25 @@ impl Effects {
         }
     }
 
+    /// The dust men throw up as they fall on each other, out to `radius`: a
+    /// low, thin skirt of it in many small puffs, so that the fight shows.
+    pub(super) fn sheet_battle_dust(&mut self, pos: Vec3, radius: f32, amount: f32, tint: [u8; 3]) {
+        for _ in 0..self.count(amount * 0.45) {
+            let ring = self.rng.disc();
+            let out = Vec3::new(ring.x, 0.0, ring.y);
+            let half = self.rng.between(0.35, 0.6) * (0.7 + 0.2 * radius);
+            let tint = self.jitter(tint, 0.08);
+            let slow = self.rng.between(1.0, 1.7);
+            self.sheet(Particle {
+                vel: out * (radius * 0.6),
+                size: [half * 0.6, half * 1.4],
+                drag: 1.6,
+                flags: flags::WIND,
+                ..sheet(Shape::DustMarch, pos + out * radius, half, tint, 105, slow)
+            });
+        }
+    }
+
     pub(super) fn sheet_dust_burst(&mut self, pos: Vec3, radius: f32, amount: f32, tint: [u8; 3]) {
         if self.density <= 0.0 {
             return;

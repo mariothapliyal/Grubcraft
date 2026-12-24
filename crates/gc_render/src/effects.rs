@@ -708,6 +708,14 @@ impl Effects {
         }
     }
 
+    /// Dust under men who meet or are struck at `pos`, out to `radius`.
+    pub fn battle_dust(&mut self, pos: Vec3, radius: f32, amount: f32, color: [u8; 3]) {
+        if self.sheets {
+            return self.sheet_battle_dust(pos, radius, amount, color);
+        }
+        self.dust_burst(pos, radius, amount, color);
+    }
+
     /// Puffs of dust rolling outward from `pos` like [`Effects::dust_burst`],
     /// without its ring on the ground: for dust off a wall, in the air.
     pub fn dust_cloud(&mut self, pos: Vec3, radius: f32, amount: f32, color: [u8; 3]) {
