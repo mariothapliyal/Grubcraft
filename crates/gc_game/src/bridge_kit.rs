@@ -12,7 +12,7 @@
 //! [`crate::bridge_span`] says where a bridge runs and how it arches; here
 //! the pieces are chosen and bent along it ([`gc_render::Bend`]).
 
-use gc_assets::model::Models;
+use gc_assets::model::{Models, NAME_BYTES};
 use gc_render::Bend;
 use glam::Vec2;
 
@@ -20,10 +20,6 @@ use crate::bridge_span::{TileState, Wear};
 
 /// The kits' names, by [`gc_data::Faction`].
 pub const KITS: [&str; 4] = ["Bridge", "Chitin Span", "Glass Span", "Bone Causeway"];
-
-/// The longest name a model has in its pack: a longer kit name is cut short
-/// to fit its piece's.
-const NAME_BYTES: usize = 24;
 
 /// One faction's kit, its models found by name.
 #[derive(Clone, Copy, Debug)]
@@ -201,6 +197,7 @@ impl BridgeKit {
     /// The kit named `kit` (one of [`KITS`]), or `None` if the pack lacks a
     /// piece it can't do without.
     pub fn new(models: &Models<'_>, kit: &str) -> Option<BridgeKit> {
+        // A longer kit name is cut short in its pack to fit its piece's.
         let find = |piece: &str| {
             let room = NAME_BYTES.saturating_sub(piece.len() + 1);
             let kit = kit.get(..room).unwrap_or(kit).trim_end();
@@ -251,14 +248,29 @@ impl BridgeKit {
 }
 
 impl Whole<'_> {
+    /// How many lanes wide it is.
+    fn lanes(&self) -> usize {
+        self.cells.first().map_or(0, Vec::len)
+    }
+
+    /// The outer lanes' place aside of the middle line.
+    fn edge(&self) -> f32 {
+        (self.lanes() as f32 - 1.0) / 2.0
+    }
+
+    /// The outer lane on each side of `on`, a stretch of it, and `on` walked
+    /// so that side is its left.
+    fn edges(&self, on: Stretch) -> [(usize, Stretch); 2] {
+        [(self.lanes().saturating_sub(1), on), (0, on.back())]
+    }
+
     /// Every piece of the bridge, each given with the tile it stands for.
     /// A tile going up shows what is under its deck, then the rest once
     /// finished.
     pub fn lay(&self, put: &mut dyn FnMut((i32, i32), Piece)) {
-        let lanes = self.cells.first().map_or(0, Vec::len);
+        let edge = self.edge();
         // The lanes' places left of the middle line.
-        let aside = |lane: usize| lane as f32 - (lanes as f32 - 1.0) / 2.0;
-        let edge = (lanes as f32 - 1.0) / 2.0;
+        let aside = |lane: usize| lane as f32 - edge;
         for (k, row) in self.cells.iter().enumerate() {
             let on = (self.stretch)(k, k + 1);
             let floor = (on.high[0] + on.high[1]) / 2.0;
@@ -290,7 +302,7 @@ impl Whole<'_> {
                 put(cell.tile, piece);
             }
             // Along each edge: the bearer under it and the rail over it.
-            for (lane, on) in [(lanes - 1, on), (0, on.back())] {
+            for (lane, on) in self.edges(on) {
                 let Some(cell) = row[lane].filter(|c| c.state.finished) else {
                     continue;
                 };
@@ -304,9 +316,9 @@ impl Whole<'_> {
             }
         }
         let piered = self.pier_rows();
-        self.lay_joints(lanes, &piered, put);
-        self.lay_arches(lanes, &piered, put);
-        self.lay_aprons(lanes, put);
+        self.lay_joints(&piered, put);
+        self.lay_arches(&piered, put);
+        self.lay_aprons(put);
     }
 
     /// The joints a row of piers stands under.
@@ -327,8 +339,8 @@ impl Whole<'_> {
 
     /// Arches under both edges, from level 2, between the rows of piers and
     /// the banks: each while every length over it stands.
-    fn lay_arches(&self, lanes: usize, piered: &[usize], put: &mut dyn FnMut((i32, i32), Piece)) {
-        let edge = (lanes as f32 - 1.0) / 2.0;
+    fn lay_arches(&self, piered: &[usize], put: &mut dyn FnMut((i32, i32), Piece)) {
+        let edge = self.edge();
         let n = self.cells.len();
         let rows: Vec<usize> = [0]
             .into_iter()
@@ -341,7 +353,7 @@ impl Whole<'_> {
                 continue;
             }
             let on = (self.stretch)(from, to);
-            for (lane, on) in [(lanes - 1, on), (0, on.back())] {
+            for (lane, on) in self.edges(on) {
                 let cells: Option<Vec<&Cell>> = (self.cells[from..to].iter())
                     .map(|row| {
                         row[lane]
@@ -364,10 +376,10 @@ impl Whole<'_> {
     }
 
     /// The thresholds past both ends, down to the ground there.
-    fn lay_aprons(&self, lanes: usize, put: &mut dyn FnMut((i32, i32), Piece)) {
+    fn lay_aprons(&self, put: &mut dyn FnMut((i32, i32), Piece)) {
         let n = self.cells.len();
         for (j, out) in [(0, (self.joint)(0).back()), (n, (self.joint)(n))] {
-            for lane in 0..lanes {
+            for lane in 0..self.lanes() {
                 let Some(cell) = self.at_end(j, lane) else {
                     continue;
                 };
@@ -375,9 +387,9 @@ impl Whole<'_> {
                     continue;
                 };
                 // Walked the other way, the lanes run the other way too.
-                let left = lane as f32 - (lanes as f32 - 1.0) / 2.0;
+                let left = lane as f32 - self.edge();
                 let aside = if j == 0 { -left } else { left };
-                let side = Vec2::new(out.facing.y, -out.facing.x);
+                let side = left_of(out.facing);
                 let ground = (self.ground)(out.at + out.facing + side * aside) - APRON_END;
                 let floor = out.high[1];
                 let far = ground.clamp(floor - APRON_STEP, floor + APRON_STEP);
@@ -388,9 +400,9 @@ impl Whole<'_> {
 
     /// What stands at the joints between lengths: posts at each, a row of
     /// piers at some.
-    fn lay_joints(&self, lanes: usize, piered: &[usize], put: &mut dyn FnMut((i32, i32), Piece)) {
+    fn lay_joints(&self, piered: &[usize], put: &mut dyn FnMut((i32, i32), Piece)) {
         let n = self.cells.len();
-        let edge = (lanes as f32 - 1.0) / 2.0;
+        let edge = self.edge();
         // A cell of `lane` touching joint `j`, the one behind it first.
         let beside = |j: usize, lane: usize| {
             let at = |k: usize| self.cells.get(k).and_then(|row| row[lane]);
@@ -398,7 +410,7 @@ impl Whole<'_> {
         };
         for j in 0..=n {
             let on = (self.joint)(j);
-            for (lane, on) in [(lanes - 1, on), (0, on.back())] {
+            for (lane, on) in self.edges(on) {
                 let Some(cell) = beside(j, lane).find(|c| c.state.finished) else {
                     continue;
                 };
@@ -421,7 +433,7 @@ impl Whole<'_> {
             if !piered.contains(&j) {
                 continue;
             }
-            for lane in 0..lanes {
+            for lane in 0..self.lanes() {
                 let Some(cell) = beside(j, lane).next() else {
                     continue;
                 };
@@ -445,11 +457,8 @@ impl Whole<'_> {
                 }
                 // A stone prow at each end of the row, pointing out.
                 let prow = cell.kit.cutwaters[size];
-                if lane == lanes - 1 {
+                for (_, on) in self.edges(on).into_iter().filter(|e| e.0 == lane) {
                     put(cell.tile, on.piece(prow, edge + 0.5, deep));
-                }
-                if lane == 0 {
-                    put(cell.tile, on.back().piece(prow, edge + 0.5, deep));
                 }
             }
         }
@@ -463,6 +472,11 @@ pub fn snap(dir: Vec2) -> Vec2 {
     } else {
         Vec2::new(0.0, if dir.y < 0.0 { -1.0 } else { 1.0 })
     }
+}
+
+/// The way to the left of `way`: a model's +x when it faces `way`.
+pub fn left_of(way: Vec2) -> Vec2 {
+    Vec2::new(way.y, -way.x)
 }
 
 /// The way a piece authored on its +x side faces so that side is `out`
@@ -592,7 +606,7 @@ mod tests {
             .filter(|p| p.1.model == APRON)
             .map(|(tile, p)| {
                 let aside = p.bend.unwrap().aside;
-                let at = p.at + Vec2::new(p.facing.y, -p.facing.x) * aside;
+                let at = p.at + left_of(p.facing) * aside;
                 // Each stands for the end tile of its own lane.
                 assert_eq!(tile.1 as f32 + 0.5, 3.0 - at.y);
                 (at.x, at.y)

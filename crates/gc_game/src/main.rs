@@ -1943,6 +1943,7 @@ impl Running {
         let terrain = self.world.terrain();
         let (decks, hm) = (&self.decks, &self.heightmap);
         let dams = &self.dam_layout;
+        let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
                 return puppets::Footing::ground(p);
@@ -1956,16 +1957,13 @@ impl Running {
                     ..puppets::Footing::ground(p)
                 };
             }
-            let wet = hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
-            if !wet && decks.past_edge(p) {
-                return puppets::Footing::ground(p);
-            }
-            let at = decks.footing(p);
-            let ground = hm.drawn_height(at.x, at.y);
-            puppets::Footing {
-                at,
-                lift: decks.floor_at(p).map_or(0.0, |f| f - ground) + buildings::DECK_TOP,
-                joined: true,
+            match decks.footing(p, || wet(p)) {
+                Some((at, top)) => puppets::Footing {
+                    at,
+                    lift: top - hm.drawn_height(at.x, at.y),
+                    joined: true,
+                },
+                None => puppets::Footing::ground(p),
             }
         };
         // Footsteps and wear follow the effects clock: none behind the menu
@@ -2160,12 +2158,18 @@ impl Running {
                     &mut self.instances,
                 );
             }
+            // Over a bridge what flies above them flies as far above the deck.
+            let raised = if r.on_wall {
+                0.0
+            } else {
+                decks.raise(pos, hm.drawn_height(pos.x, pos.y))
+            };
             if !r.on_wall {
                 decks.carry(
                     &mut self.instances,
                     marks,
                     &|p| hm.drawn_height(p.x, p.y),
-                    &|p| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y),
+                    &wet,
                 );
             }
             // Your regiments that no enemy can see carry a moss-green flag
@@ -2176,7 +2180,7 @@ impl Running {
                     facing: facing.to_array(),
                     size: HIDDEN_FLAG.map(|v| v * zoom),
                     color: HIDDEN_COLOR,
-                    lift: HIDDEN_LIFT * zoom,
+                    lift: HIDDEN_LIFT * zoom + raised,
                 });
             }
             let blink = self.started.elapsed().as_millis() % 600 < 300;
@@ -2257,16 +2261,12 @@ impl Running {
                 continue;
             }
             if let Some(color) = banner {
-                // Over a bridge it flies as far above the deck.
-                let deck = decks.floor_at(pos).map_or(0.0, |f| {
-                    (f + buildings::DECK_TOP - hm.drawn_height(pos.x, pos.y)).max(0.0)
-                });
                 self.instances.push(BoxInstance {
                     pos: pos.to_array(),
                     facing: facing.to_array(),
                     size: BANNER_SIZE,
                     color,
-                    lift: BANNER_LIFT + up + deck,
+                    lift: BANNER_LIFT + up + raised,
                 });
             }
             // A cocooned regiment is drawn as sacs, not its model.

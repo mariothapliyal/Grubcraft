@@ -115,35 +115,42 @@ impl Running {
         // every dam tile's: any change to one changes it (a new map starts
         // it again), and only that kind is worked out again.
         let b = &self.buildings;
-        let tiles_of = |dam: bool| {
-            (self.world.structures().into_iter())
-                .flat_map(gc_sim::Structures::iter)
-                .filter(move |s| b.is_dam(s.building) == dam && b.is_deck(s.building))
-        };
         let state = |s: &StructureView| bridge_span::TileState {
             building: s.building,
             finished: s.finished(),
             wear: bridge_kit::wear(s.hp, s.max_hp),
         };
-        let looks = tiles_of(false).fold(0u64, |k, s| {
-            let s = state(&s);
+        // (One walk over the map's structures: this runs every frame.)
+        let (mut bridges, mut dams) = (Vec::new(), Vec::new());
+        for s in (self.world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
+            if b.is_deck(s.building) {
+                (if b.is_dam(s.building) {
+                    &mut dams
+                } else {
+                    &mut bridges
+                })
+                .push(s);
+            }
+        }
+        let looks = bridges.iter().fold(0u64, |k, s| {
+            let s = state(s);
             let look = u64::from(s.building) << 3 | u64::from(s.finished) << 2 | s.wear as u64;
             (k ^ look).wrapping_mul(0x0100_0000_01b3)
         });
         let keys = (
-            tiles_key(tiles_of(false)) ^ looks,
-            tiles_key(tiles_of(true)),
+            tiles_key(bridges.iter().copied()) ^ looks,
+            tiles_key(dams.iter().copied()),
         );
         let bridges: Option<Vec<_>> = (keys.0 != self.decks_key.0).then(|| {
-            tiles_of(false)
+            (bridges.iter())
                 .map(|s| {
-                    let axis = bridge_kit::snap(buildings::kit_piece(&s).1).abs();
+                    let axis = bridge_kit::snap(buildings::kit_piece(s).1).abs();
                     bridge_span::DeckTile {
                         tile: s.tile,
                         owner: s.owner,
                         drawing: (s.drawing).and_then(|id| Some((id, self.world.drawing(id)?))),
                         axis: (axis.x as i32, axis.y as i32),
-                        state: state(&s),
+                        state: state(s),
                     }
                 })
                 .collect()

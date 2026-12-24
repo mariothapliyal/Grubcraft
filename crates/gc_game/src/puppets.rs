@@ -2478,18 +2478,17 @@ impl Puppets {
                 let wander = Vec2::from_angle(self.time * DISORDER_RATE * tau + man.wander);
                 slot += wander * (DISORDER_DRIFT * mess * man.drift);
             }
-            let slot = match held {
-                Some((spot, _)) => spot,
-                None => deck(onto_ground(slot, block.centre, &firm)).at,
-            };
+            let stand = held
+                .is_none()
+                .then(|| deck(onto_ground(slot, block.centre, &firm)));
+            let slot = stand.map_or_else(|| held.map_or(slot, |(spot, _)| spot), |f| f.at);
             // Up to the top of the wall or ladder, or as high as the deck is
             // under his own feet, wherever his place in the block is.
-            let under = if placed || !watched {
-                slot
+            let footing = if placed || !watched {
+                stand
             } else {
-                self.pos[i]
+                stand.map(|_| deck(self.pos[i]))
             };
-            let footing = held.is_none().then(|| deck(under));
             let up = held.map_or(0.0, |(_, lift)| lift);
             let up = footing.map_or(up, |f| self.ladder[r].max(f.lift));
             let joined = footing.is_some_and(|f| f.joined) && self.ladder[r] <= 0.0;

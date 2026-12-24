@@ -318,10 +318,7 @@ impl Running {
         let p = drawn_position(&self.prev_positions, self.alpha, r);
         // Over a bridge, clear of its deck too.
         let ground = self.heightmap.height_at(p.x, p.y);
-        let deck = self
-            .decks
-            .floor_at(p)
-            .map_or(ground, |f| f + crate::buildings::DECK_TOP);
+        let deck = self.decks.raise(p, ground);
         let lift = if self.commander {
             COMMANDER_POLE[1] * self.banner_zoom() + 1.0
         } else {
@@ -331,7 +328,7 @@ impl Running {
                 .map_or(0.0, |m| self.scenery.height_of(m) + 0.3);
             banner.max(standard)
         };
-        Vec3::new(p.x, ground.max(deck) + lift, p.y)
+        Vec3::new(p.x, ground + deck + lift, p.y)
     }
 
     fn nearest_own(&self, p: Vec2, radius: f32) -> Option<RegimentHandle> {

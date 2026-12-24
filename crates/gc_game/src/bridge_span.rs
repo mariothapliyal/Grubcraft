@@ -16,7 +16,7 @@ use gc_render::BoxInstance;
 use gc_sim::drawn::{Drawing, SUB};
 use glam::Vec2;
 
-use crate::bridge_kit::{self, BridgeKit, Piece, Stretch};
+use crate::bridge_kit::{self, BridgeKit, Piece, Stretch, left_of};
 use crate::buildings::{DECK_TOP, centre_of};
 
 /// A bridge tile, as the span it belongs to needs it.
@@ -143,32 +143,33 @@ impl Decks {
         Some(self.spans[place.span].floor(place.along))
     }
 
-    /// The deck's floor at point `p`, if a bridge is there.
-    pub fn floor_at(&self, p: Vec2) -> Option<f32> {
+    /// The height of the deck's top at point `p`, if a bridge is there.
+    pub fn top_at(&self, p: Vec2) -> Option<f32> {
         let (span, along) = self.on(p)?;
-        Some(span.floor(along))
+        Some(span.floor(along) + DECK_TOP)
     }
 
-    /// Whether `p`, on a bridge's tile, is out past the deck's edge: where
-    /// the ground is, on the banks, a soldier stands on that.
-    pub fn past_edge(&self, p: Vec2) -> bool {
-        self.on(p).is_some_and(|(span, along)| {
-            let (mid, way) = span.at(along);
-            (p - mid).dot(left_of(way)).abs() > span.width / 2.0
-        })
+    /// How far over the ground there, `ground` high, what stands at `p` is
+    /// raised: up to the deck if a bridge is there.
+    pub fn raise(&self, p: Vec2, ground: f32) -> f32 {
+        self.top_at(p).map_or(0.0, |top| (top - ground).max(0.0))
     }
 
-    /// Where a soldier standing at `p` is drawn: on the deck, off its edge
-    /// and the rail, where the corner of a tile sticks out past them.
-    pub fn footing(&self, p: Vec2) -> Vec2 {
-        let Some((span, along)) = self.on(p) else {
-            return p;
-        };
+    /// Where a soldier standing at `p` is drawn and how high the deck is
+    /// there: off its edge and the rail, where the corner of a tile sticks
+    /// out past them. None off a bridge, and on a bank (`wet` is whether
+    /// there is water at `p`) out past the deck's edge.
+    pub fn footing(&self, p: Vec2, wet: impl FnOnce() -> bool) -> Option<(Vec2, f32)> {
+        let (span, along) = self.on(p)?;
         let (mid, way) = span.at(along);
         let left = left_of(way);
         let aside = (p - mid).dot(left);
-        let most = span.width / 2.0 - EDGE;
-        p + left * (aside.clamp(-most, most) - aside)
+        let half = span.width / 2.0;
+        if aside.abs() > half && !wet() {
+            return None;
+        }
+        let at = p + left * (aside.clamp(EDGE - half, half - EDGE) - aside);
+        Some((at, span.floor(along) + DECK_TOP))
     }
 
     /// The pieces that stand for `tile`, each at its own height above the
@@ -196,18 +197,15 @@ impl Decks {
         if self.places.is_empty() || !self.near(&marks[first..]) {
             return;
         }
-        let cut: Vec<BoxInstance> = marks[first..].iter().flat_map(cut_up).collect();
-        let floors: Vec<Option<f32>> = (cut.iter())
-            .map(|m| self.floor_at(Vec2::from(m.pos)))
-            .collect();
-        if floors.iter().all(Option::is_none) {
+        let on_deck = |m: &BoxInstance| cut_up(m).any(|c| self.has(tile_of(Vec2::from(c.pos))));
+        if !marks[first..].iter().any(on_deck) {
             return;
         }
-        marks.truncate(first);
-        marks.extend(cut.into_iter().zip(floors).filter_map(|(m, floor)| {
+        let whole = marks.split_off(first);
+        marks.extend(whole.iter().flat_map(cut_up).filter_map(|m| {
             let at = Vec2::from(m.pos);
-            let up = match floor {
-                Some(floor) => floor + DECK_TOP + 0.01 - ground(at),
+            let up = match self.top_at(at) {
+                Some(top) => top + 0.01 - ground(at),
                 None if water(at) => return None,
                 None => 0.0,
             };
@@ -237,13 +235,18 @@ impl Decks {
 
     /// The span at `p` and how far along it that is, in steps.
     fn on(&self, p: Vec2) -> Option<(&Span, f32)> {
-        let tile = (p.x.floor() as i32, p.y.floor() as i32);
+        let tile = tile_of(p);
         let place = self.find(tile)?;
         let span = &self.spans[place.span];
         let (_, way) = span.at(place.along);
         let on = (p - centre_of(tile, 1, 1)).dot(way) / span.step();
         Some((span, place.along + on))
     }
+}
+
+/// The map tile `p` is on.
+fn tile_of(p: Vec2) -> (i32, i32) {
+    (p.x.floor() as i32, p.y.floor() as i32)
 }
 
 /// A mark cut into pieces at most a tile or so across, laid side by side.
@@ -266,11 +269,6 @@ fn cut_up(mark: &BoxInstance) -> impl Iterator<Item = BoxInstance> + use<> {
     })
 }
 
-/// The way to the left of `way`: a model's +x when it faces `way`.
-fn left_of(way: Vec2) -> Vec2 {
-    Vec2::new(way.y, -way.x)
-}
-
 /// The tiles of one bridge and the line it was drawn along.
 struct Group {
     tiles: Vec<DeckTile>,
@@ -288,20 +286,19 @@ fn gathered(tiles: &[DeckTile]) -> Vec<Group> {
     let mut drawings: Vec<(u32, Drawing)> = tiles.iter().filter_map(|t| t.drawing).collect();
     drawings.sort_unstable_by_key(|d| d.0);
     drawings.dedup_by_key(|d| d.0);
-    let mut groups: Vec<(gc_sim::PlayerId, Group)> = (drawings.iter())
+    let mut groups: Vec<Group> = (drawings.iter())
         .map(|(_, d)| {
             let curve = d.path.curve();
             let sub = SUB as f32;
             let line = (curve.samples.iter())
                 .map(|s| Vec2::new(s.x as f32, s.y as f32) / sub)
                 .collect();
-            let group = Group {
+            Group {
                 tiles: Vec::new(),
                 band: curve.band(d.width),
                 line,
                 width: f32::from(d.width),
-            };
-            (d.owner, group)
+            }
         })
         .collect();
     let mut loose = Vec::new();
@@ -313,13 +310,13 @@ fn gathered(tiles: &[DeckTile]) -> Vec<Group> {
         // The oldest covering it. (A bridge may have been laid a side over
         // from its line: then its own takes it, whatever the line covers.)
         let own = |k: &usize| Some(drawings[*k].0) == t.drawing.map(|d| d.0);
-        let k = (0..groups.len())
-            .find(|k| own(k) || (groups[*k].0 == t.owner && groups[*k].1.band.contains(&t.tile)));
+        let k = (0..groups.len()).find(|k| {
+            own(k) || (drawings[*k].1.owner == t.owner && groups[*k].band.contains(&t.tile))
+        });
         if let Some(k) = k {
-            groups[k].1.tiles.push(*t);
+            groups[k].tiles.push(*t);
         }
     }
-    let mut groups: Vec<Group> = groups.into_iter().map(|g| g.1).collect();
     groups.retain(|g| !g.tiles.is_empty());
     groups.extend(straight_runs(loose));
     groups
@@ -680,7 +677,7 @@ mod tests {
         let tiles = drawn(0, &[(5, 5), (19, 5)], 3);
         let decks = over(1.4, 1.4, |land| decks(&tiles, land));
         assert_eq!(decks.spans.len(), 1);
-        let top = |x: f32| decks.floor_at(Vec2::new(x, 2.5)).unwrap() + DECK_TOP;
+        let top = |x: f32| decks.top_at(Vec2::new(x, 2.5)).unwrap();
         assert!((top(2.01) - 1.4 - CLEAR).abs() < 0.03, "{}", top(2.01));
         assert!((top(9.99) - 1.4 - CLEAR).abs() < 0.03);
         assert!(top(6.0) > top(4.0) && top(4.0) > top(2.5));
@@ -704,7 +701,7 @@ mod tests {
         };
         let decks = decks(&tiles, &land);
         for x in [5.1, 6.0, 6.9] {
-            let top = decks.floor_at(Vec2::new(x, 2.5)).unwrap() + DECK_TOP;
+            let top = decks.top_at(Vec2::new(x, 2.5)).unwrap();
             assert!(top > 2.6, "{x}: {top}");
         }
     }
@@ -746,14 +743,17 @@ mod tests {
         for t in &tiles {
             for corner in [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE] {
                 let p = Vec2::new(t.tile.0 as f32, t.tile.1 as f32) + corner * 0.98 + 0.01;
-                let at = decks.footing(p);
+                let (at, _) = decks.footing(p, || true).unwrap();
                 let off = (at - span.at(span.along(at)).0).dot(left_of(span.at(span.along(at)).1));
                 assert!(off.abs() < 1.5 - EDGE + 0.05, "{:?}: {off}", t.tile);
                 // A band tile's far corner sticks out this much at most.
                 assert!(at.distance(p) < 1.35, "{:?}: {p} to {at}", t.tile);
             }
         }
-        assert_eq!(decks.footing(Vec2::new(40.0, 40.0)), Vec2::new(40.0, 40.0));
+        assert_eq!(decks.footing(Vec2::new(40.0, 40.0), || true), None);
+        // On the bank a tile's far corner is ground, not deck.
+        let past = |t: &DeckTile| decks.footing(centre_of(t.tile, 1, 1), || false).is_none();
+        assert!(!tiles.iter().all(past));
     }
 
     #[test]
@@ -774,7 +774,7 @@ mod tests {
         // Five across: the outer two are over the water, and left out.
         assert_eq!(marks.len(), 1 + 3 * 4);
         for m in &marks[1..] {
-            let deck = decks.floor_at(Vec2::from(m.pos)).unwrap() + DECK_TOP;
+            let deck = decks.top_at(Vec2::from(m.pos)).unwrap();
             assert!((m.lift + WATER - deck).abs() < 0.02);
         }
         // One that crosses no deck is left whole.
