@@ -32,7 +32,7 @@ BUST = set('Yari Ashigaru|Yumi Ashigaru|Hands|Katana Samurai|Oni-Bound|Spectral 
 CLOSER = {'Mounted Samurai': (.72, 0, .22), 'Yabusame Riders': (.74, 0, .16), 'War Kite': (.82, 0, 0), 'Shardlings': (.66, 0, .30), 'Tuner': (.66, 0, .30), 'Prism Lancers': (.68, 0, .28), 'Harmonic Walkers': (.66, 0, .30), 'Glass Striders': (.74, 0, .18), 'Conductor': (.68, 0, .28), 'The Maestro': (.66, 0, .32), 'The Refractor': (.68, 0, .28), 'The Hollow Bell': (.85, 0, .1), 'Skyglass': (.82, 0, 0), 'Yari Ashigaru': (1.25, 0, -.1), 'Yumi Ashigaru': (1.45, 0, -.25), 'The Daimyo': (.80, 0, -.36)}
 TURNED = {'The Daimyo': 22}
 FLIES = {'War Kite', 'Skyglass', 'Drone-Moths', 'Fire Spirit', 'Lantern Wraiths'}
-ALIAS = {'Mounted Samurai': 'mounted-samurai', 'Yabusame Riders': 'yabusame', 'Ember Rocket Cart': 'rocket-cart', 'Chitin Guard': 'chitinguard', 'Mantid Reapers': 'mantid', 'Drone-Moths': 'moths', 'Broodmother Bulk': 'bulk', 'Colossus Maw': 'maw', 'Stone Wall': 'stone_wall', 'Stake Line': 'stakes', 'Cart Barricade': 'barricade', 'Stone Weir': 'weir', 'Bone Stakes': 'stakes', 'Coffin Barricade': 'barricade', 'Ossuary Dam': 'weir', 'Bone Ramp': 'earth-ramp', 'The Queen-in-Waiting': 'queen'}
+ALIAS = {'Castle Wall': 'castle_wall', 'Yagura Gatehouse': 'yagura_gatehouse', 'Mounted Samurai': 'mounted-samurai', 'Yabusame Riders': 'yabusame', 'Ember Rocket Cart': 'rocket-cart', 'Chitin Guard': 'chitinguard', 'Mantid Reapers': 'mantid', 'Drone-Moths': 'moths', 'Broodmother Bulk': 'bulk', 'Colossus Maw': 'maw', 'Stone Wall': 'stone_wall', 'Stake Line': 'stakes', 'Cart Barricade': 'barricade', 'Stone Weir': 'weir', 'Bone Stakes': 'stakes', 'Coffin Barricade': 'barricade', 'Ossuary Dam': 'weir', 'Bone Ramp': 'earth-ramp', 'The Queen-in-Waiting': 'queen'}
 SPAN = dict(ember='bridge', brood='chitin-span', choir='glass-span', concord='bridge')
 def slug(s): return re.sub(r'[^a-z0-9]+', '-', s.lower().replace("'", '')).strip('-')
 def file(f, folder, look=''):
@@ -219,7 +219,10 @@ if __name__ == '__main__':
     a = argparse.ArgumentParser(); a.add_argument('out'); a.add_argument('--only', nargs='+'); a.add_argument('--faction'); a.add_argument('--new', action='store_true'); a.add_argument('--part', default='0/1'); a.add_argument('--samples', type=int, default=40); a.add_argument('--sheet', action='store_true'); a = a.parse_args()
     if a.sheet: sheet(a.out); sys.exit()
     k, m = map(int, a.part.split('/')); todo = [n for n in ORDER if (not a.only or n in a.only) and (not a.faction or faction(n) == a.faction)]
-    todo = [n for n in todo if not (a.new and os.path.exists(f'{a.out}/{faction(n)}/{n}.png')) and parts(n)][k::m]
+    def fresh(n):
+        p = f'{a.out}/{faction(n)}/{n}.png'
+        return os.path.exists(p) and all(os.path.getmtime(q) < os.path.getmtime(p) for f in {x[0] for x in parts(n) or []} for q in (f, os.path.dirname(f) + '/albedo.png'))
+    todo = [n for n in todo if parts(n) and not (a.new and fresh(n))][k::m]
     for n in todo:
         raw = f'/tmp/portrait-{os.getpid()}.png'
         try: render(n, parts(n), raw, a.samples); finish(n, Image.open(raw).convert('RGBA'), a.out); print('done', n, flush=True)

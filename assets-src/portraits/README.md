@@ -4,7 +4,7 @@
 `/mnt/project-files/assets-src/revamp/` (set `REVAMP` to read elsewhere). Needs Python with bpy, numpy and pillow.
 
     python portraits.py OUT                 # everything that has a model
-    python portraits.py OUT --new           # only names that have no portrait yet: run this as late models land
+    python portraits.py OUT --new           # only names with no portrait, or whose model is newer: run this as late models land
     python portraits.py OUT --only "Dojo"   # one again
     python portraits.py OUT --part 0/3      # a third of the work, to run side by side
     python portraits.py OUT --sheet         # atlases in the game's cell order, and atlas/missing.txt
