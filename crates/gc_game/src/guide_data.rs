@@ -1521,7 +1521,7 @@ mod tests {
             "No Bridge" => sim.kit_twist == KitTwist::Phases,
             "Acid Spit" => sim.kit_twist == KitTwist::Acid,
             "Corpse Shot" => sim.kit_twist == KitTwist::Raises,
-            _ => false,
+            _ => gc_data::tricks::bit(name).is_some_and(|b| stats.tricks & b != 0),
         }
     }
 

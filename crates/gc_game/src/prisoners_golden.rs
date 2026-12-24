@@ -40,8 +40,7 @@ struct Ids {
     hunters: [UnitId; 2],
     /// Any building, to find open ground with.
     plot: u16,
-    /// A Clans house: the host puts up two, so the Clans have the supply
-    /// to recruit.
+    /// A Clans house (see [`HOUSES`]).
     house: u16,
 }
 
@@ -61,6 +60,11 @@ struct Script {
 
 /// How long after a ransom or a recruiting the next prey is raised.
 const NEXT_PREY: u32 = 5 * TICKS_PER_SECOND;
+/// Clans houses the host puts up: the supply for all it raises, and to
+/// recruit.
+const HOUSES: usize = 5;
+/// Prey further than this from the middle, in tiles, got away.
+const PREY_NEAR: i32 = 45;
 
 impl Script {
     fn tick(&mut self, world: &World, out: &mut Vec<PlayerCommand>) {
@@ -100,7 +104,7 @@ impl Script {
             }
             let home = self.starts[0];
             let mut built: Vec<(i32, i32)> = Vec::new();
-            for _ in 0..2 {
+            for _ in 0..HOUSES {
                 let (x, y) = nearest(world, (home.0 + 8, home.1 + 8), |x, y| {
                     world.can_build(ids.house, (x, y), 0).is_ok()
                         && (built.iter()).all(|&(bx, by)| (bx - x).abs().max((by - y).abs()) >= 5)
@@ -120,15 +124,12 @@ impl Script {
         if matches!(self.phase, 1 | 3) && t == self.raise_at {
             let prey = open(self.middle, &[]);
             out.push(order(1, spawn(ids.prey, prey)));
-            // The second lot wore the first hunters out: fresh ones for the
-            // third.
-            if self.phase == 3 {
-                let mut taken = vec![prey];
-                for unit in ids.hunters {
-                    let at = open(self.hunters_from, &taken);
-                    taken.push(at);
-                    out.push(order(0, spawn(unit, at)));
-                }
+            // Each lot wears its hunters out: fresh ones for the next.
+            let mut taken = vec![prey];
+            for unit in ids.hunters {
+                let at = open(self.hunters_from, &taken);
+                taken.push(at);
+                out.push(order(0, spawn(unit, at)));
             }
             self.phase += 1;
         }
@@ -160,6 +161,16 @@ impl Script {
             }
         }
         let held = world.recruit_price(0, 1, ids.prey).is_some();
+        // Cut down to the last man, or away home: the host raises more.
+        let near = |at: FxVec2| {
+            let (x, y) = (at.x.floor_int(), at.y.floor_int());
+            (x - self.middle.0).pow(2) + (y - self.middle.1).pow(2) < PREY_NEAR * PREY_NEAR
+        };
+        let lost = (world.regiments.iter())
+            .all(|r| r.owner != 1 || r.unit != ids.prey || !near(r.position));
+        if matches!(self.phase, 2 | 4) && !held && lost && t > self.raise_at + 1 {
+            (self.phase, self.raise_at) = (self.phase - 1, t + NEXT_PREY);
+        }
         match self.phase {
             // The Brood buy the first back.
             0 if held => {
