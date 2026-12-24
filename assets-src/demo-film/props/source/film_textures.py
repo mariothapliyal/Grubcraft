@@ -67,21 +67,22 @@ def weave(W, H, pitch, seed):
 
 
 def crest5(u, v, cx, cy, R):
-    """Army crest: five pointed leaves with thin midribs inside a thin ring (matches the soldiers' crest). Returns bool mask."""
+    """Army crest: five broad rounded leaves with veins, small gaps between them, inside a thin ring.
+    Returns bool mask (True = off-white). Same crest on the soldiers' maps, back banners and nobori."""
     dx = (u - cx) / R; dy = (v - cy) / R
     rr = np.sqrt(dx ** 2 + dy ** 2)
-    ring = (rr < 1.0) & (rr > 0.925)
+    ring = (rr < 1.0) & (rr > 0.93)
     out = np.zeros(dx.shape, bool)
     for k in range(5):
         a = -np.pi / 2 + k * 2 * np.pi / 5
-        t = dx * np.cos(a) + dy * np.sin(a)            # along the leaf axis
-        w = -dx * np.sin(a) + dy * np.cos(a)           # across it
-        L = 0.74
-        tt = np.clip(t / L, 0, 1)
-        half = 0.215 * np.sin(np.pi * tt ** 0.72) ** 0.9
-        leaf = (t > 0.0) & (t < L) & (np.abs(w) < half)
-        rib = (t > 0.04) & (t < L * 0.93) & (np.abs(w) < 0.016)
-        out |= leaf & ~rib
+        t = dx * np.cos(a) + dy * np.sin(a)
+        w = -dx * np.sin(a) + dy * np.cos(a)
+        e = np.clip(1 - ((t - 0.47) / 0.36) ** 2, 0, 1)
+        leaf = (t > 0.11) & (t < 0.83) & (np.abs(w) < 0.245 * np.sqrt(e))
+        veins = (t > 0.15) & (t < 0.78) & (np.abs(w) < 0.011)
+        for t0 in (0.27, 0.40, 0.53):
+            veins |= (t > t0) & (t < t0 + 0.2) & (np.abs(np.abs(w) - (t - t0) * 0.85) < 0.011)
+        out |= leaf & ~veins
     return ring | out
 
 
