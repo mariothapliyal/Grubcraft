@@ -37,10 +37,11 @@ def pack():
 
 
 R = pack(); ch = [Chart(R[i], S) for i in range(len(parts))]
-alb = np.full((S, S, 3), .2); nor = np.zeros((S, S, 3)); nor[..., 2] = 1; orm = np.ones((S, S, 3)); orm[..., 2] = 0; team = np.zeros((S, S)); cav = np.ones((S, S))
+alb = np.full((S, S, 3), .2); nor = np.zeros((S, S, 3)); nor[..., 2] = 1; orm = np.ones((S, S, 3)); orm[..., 2] = 0; team = np.zeros((S, S)); cav = np.ones((S, S)); emi = np.zeros((S, S, 3))
 for i, p in enumerate(parts):
     if isinstance(p, MeshPart): l = paint_mesh(p, ch[i], a.unit); rotate_n(l, ch[i])
     else: l = paint_grid(p, ch[i], a.unit)
+    if 'e' in l: ch[i].paste(emi, l['e'])
     ch[i].paste(alb, l['a']); ch[i].paste(nor, l['n']); ch[i].paste(cav, l['o']); ch[i].paste(team, l['t']); q = np.ones(l['h'].shape + (3,)); q[..., 1] = l['r']; q[..., 2] = l['m']; ch[i].paste(orm, q)
 im = lambda n: np.asarray(Image.open(f'{a.horse}/{n}.png').convert('RGB').resize((HS, HS), Image.LANCZOS), float) / 255
 alb[:HS, :HS] = im('horse_albedo_' + mod.COAT); q = im('horse_normal') * 2 - 1; nor[:HS, :HS] = q / np.maximum(np.linalg.norm(q, axis=2, keepdims=True), 1e-6); orm[:HS, :HS] = im('horse_orm'); print('painted', round(time.time() - t0, 1), flush=True)
@@ -54,10 +55,12 @@ def join(ms):
 LODS = []
 for k in range(4):
     man = seat(lod_mesh(men, dict(enumerate(ch[:n])), k)); g = lod_mesh(gear, dict(enumerate(ch[n:])), k); W = np.zeros((len(g['P']), len(seat.sk.names))); np.add.at(W, (np.arange(len(W))[:, None], g['J']), g['W']); g = dict(P=g['P'], N=g['N'], T=g['T'], U=g['U'], W=W, F=g['I'], back=g['back'])
-    hk = decimate(hm, (10 ** 9, 3400, 1000, 380)[k]); print('lod', k, 'rider', len(man['F']), 'gear', len(g['F']), 'horse', len(hk['F']), flush=True); LODS.append(join([man, g, hk]))
+    hk = decimate(hm, getattr(mod, 'HORSE_TRIS', (10 ** 9, 3400, 1000, 380))[k]); print('lod', k, 'rider', len(man['F']), 'gear', len(g['F']), 'horse', len(hk['F']), flush=True); LODS.append(join([man, g, hk]))
 b = dict(LODS[0]); b['I'] = b['F']; ao = B.bake_ao(b, S // 2 if a.fast else S, 12 if a.fast else 40)
 if a.fast: ao = np.repeat(np.repeat(ao, 2, 0), 2, 1)
 ao = np.clip(ao * 1.08, 0, 1); hr = orm[:HS, :HS, 0].copy(); orm[..., 0] = np.clip((.12 + .88 * ao) * cav, 0, 1); orm[:HS, :HS, 0] = np.minimum(hr, orm[:HS, :HS, 0] * .5 + .5 * np.minimum(hr, 1)); alb *= (.72 + .28 * np.clip(ao * cav * 1.1, 0, 1))[..., None]
-sv = lambda n, x: Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype('u1')).save(f'{a.out}/{n}.png'); sv('albedo', alb); sv('normal', nor * .5 + .5); sv('orm', orm); sv('team', team)
-for k, m in enumerate(LODS): write(f'{a.out}/{mod.MODEL}_lod{k}.glb', mod.MODEL, seat.sk, m, clips=k == 0)
+sv = lambda n, x: Image.fromarray((np.clip(x, 0, 1) * 255 + .5).astype('u1')).save(f'{a.out}/{n}.png'); sv('albedo', alb); sv('normal', nor * .5 + .5); sv('orm', orm); sv('team', team); TX = ('albedo.png', 'normal.png', 'orm.png') + (('emissive.png',) if emi.any() else ())
+if emi.any(): sv('emissive', emi)
+for k, m in enumerate(LODS): write(f'{a.out}/{mod.MODEL}_lod{k}.glb', mod.MODEL, seat.sk, m, clips=k == 0, tex=TX)
+if hasattr(mod, 'FIX'): import subprocess; subprocess.check_call([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixclips.py'), f'{a.out}/{mod.MODEL}_lod0.glb', *mod.FIX])
 print('done', round(time.time() - t0, 1))

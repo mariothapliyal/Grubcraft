@@ -66,7 +66,7 @@ aoo = np.clip(ao * 1.15, 0, 1) ** 1.1 * (1 - .35 * np.where(hair > .5, 1 - lock,
 lo_leg = np.clip((-.12 - y + .12 * (big - .5)) / .16, 0, 1); belly = np.clip((-nh[:, 1] + .1) / .9, 0, 1) * np.clip((y - .05) / .2, 0, 1); ear = np.clip((sy - .385) / .02, 0, 1) * on * (np.abs(sx) > .015); wh = np.clip((mid - .52) / .05, 0, 1)
 lin = lambda h: (np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)]) / 255.)
 COAT = dict(  # body, deep, light, points, hair, how black the legs go
-    bay=('46301f', '2a1a11', '6e4e34', '17110e', '14100e', 1.0), chestnut=('75492c', '4a2b1a', '98704a', '5a2e18', '8a5a30', .35), grey=('a9a59d', '6d6a66', 'd2cec4', '4a4745', '8f8b84', .75))
+    bay=('46301f', '2a1a11', '6e4e34', '17110e', '14100e', 1.0), chestnut=('75492c', '4a2b1a', '98704a', '5a2e18', '8a5a30', .35), grey=('a9a59d', '6d6a66', 'd2cec4', '4a4745', '8f8b84', .75), white=('dcd6ca', 'b9b1a4', 'f3eee4', '8d8379', 'e6e0d3', .30))
 for nme, (b0, dk, lt, pt, hr, lg) in COAT.items():
     b0, dk, lt, pt, hr = map(lin, (b0, dk, lt, pt, hr)); C = b0 + (lt - b0) * (np.clip(belly * .6 + (big - .45) * .7, 0, .8))[:, None]; top = np.clip((nh[:, 1] - .2) * .7 + (.5 - big) * .8, 0, .75)[:, None]; C = C * (1 - top) + dk * top
     if nme == 'grey':

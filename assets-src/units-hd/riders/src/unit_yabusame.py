@@ -3,6 +3,7 @@ from unit_mounted import *
 from unit_mounted import body_parts
 import archery as A
 MODEL = 'yabusame'; OLD = '/mnt/project-files/assets-src/grubcraft/ember/yabusame/yabusame.glb'; COAT = 'chestnut'; HORSE_SHARE = 1088; TACK = dict(flap=(.40, .25, .14), deer=True)
+FIX = ['cheer:Ride_Cheer:Ride_Idle']
 CFG = dict(plate=(.055, .048, .048), helm=(.050, .045, .046), cloth=(.050, .080, .190), trous=(.050, .072, .150), wrap=(.060, .058, .066), sock=(.74, .70, .60))
 
 

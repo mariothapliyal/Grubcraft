@@ -106,7 +106,7 @@ def tack(H, lac=(.050, .042, .040), flap=(.115, .070, .045), deer=False, leather
             s = L_ * (k + .5) / n
             if not f and abs(s - L_ / 2) < .05: continue
             q = np.array([np.interp(s, S_, Q[:, i]) for i in range(3)]); n_ = nz(q * [1, 0, 1] - ([0, 0, .8] if f else [0, 0, -.1])); ln = .165 if f else .145; low = H.hit((q - [0, ln * .8, 0] + n_ * .4)[None], -n_[None], .030)[0]; q2 = q + n_ * max(.012, min((low - q) @ n_, .06)); w0 = H.skin(q[None])[0]
-            out.append(fusa(f'{nm}f{k}', q2, (lambda p_, w0=w0: np.tile(w0, (len(p_), 1))), length=.165 if f else .145, lods=((9, 7), (6, 5), (4, 3), (3, 3) if k % 2 == 0 else None)))
+            out.append(fusa(f'{nm}f{k}', q2, (lambda p_, w0=w0: np.tile(w0, (len(p_), 1))), length=.165 if f else .145, lods=((9, 7), (6, 5), (4, 3), None)))
     # bridle
     poll, muz = np.array([0, 1.055, 1.470]), np.array([0, .800, 1.880]); ax = nz(muz - poll); up = np.cross(ax, [1., 0, 0]); up = up * np.sign(up[1])
     def loop(t, tilt=0., n=40, lift=.006):

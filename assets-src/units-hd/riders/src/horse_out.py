@@ -7,7 +7,7 @@ m = dict(P=h['P'], N=h['N'], T=h['T'], U=h['U'], F=h['F'], W=full(sk, h['names']
 for k, n in enumerate((10 ** 9, 3600, 1000, 420)):
     q = decimate(m, n); print(k, len(q['F'])); write(f'{out}/horse_lod{k}.glb', 'Horse', sk, q, clips=k == 0)
 shutil.copy(f'{d}/horse_albedo_bay.png', f'{out}/albedo.png'); shutil.copy(f'{d}/horse_normal.png', f'{out}/normal.png'); shutil.copy(f'{d}/horse_orm.png', f'{out}/orm.png')
-for c in ('bay', 'chestnut', 'grey'): shutil.copy(f'{d}/horse_albedo_{c}.png', f'{out}/albedo_{c}.png')
+for c in ('bay', 'chestnut', 'grey', 'white'): shutil.copy(f'{d}/horse_albedo_{c}.png', f'{out}/albedo_{c}.png')
 
 from PIL import Image as _I
 n_ = _I.open(f'{sys.argv[2]}/albedo.png').size; _I.new('L', n_, 0).save(f'{sys.argv[2]}/team.png')  # no team colour on a bare horse

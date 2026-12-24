@@ -19,6 +19,7 @@ def write(path, name, sk, m, clips=False, extra=(), tex=('albedo.png', 'normal.p
     g = dict(asset=dict(version='2.0', generator='grubcraft units-hd riders'), scene=0, scenes=sk.j['scenes'], nodes=nodes, meshes=[dict(name=name, primitives=[dict(attributes=at, indices=ix, material=0)])],
              materials=[dict(name=name, pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicRoughnessTexture=dict(index=2)), normalTexture=dict(index=1), occlusionTexture=dict(index=2))],
              textures=[dict(source=k, sampler=0) for k in range(3)], images=[dict(uri=t) for t in tex], samplers=[dict(magFilter=9729, minFilter=9987)])
+    if len(tex) > 3: g['textures'].append(dict(source=3, sampler=0)); g['materials'][0].update(emissiveTexture=dict(index=3), emissiveFactor=[1, 1, 1])
     s = json.loads(json.dumps(sk.j['skins'][0])); s['inverseBindMatrices'] = B.add(accessor(sk.j, sk.b, s['inverseBindMatrices']).astype('f4'), 'MAT4'); g['skins'] = [s]
     an = []
     for j, b in ([(sk.j, sk.b)] if clips else []) + [load_glb(p) for p in extra]:

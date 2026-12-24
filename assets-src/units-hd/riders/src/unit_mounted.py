@@ -4,6 +4,7 @@ from human import *
 from armour import *
 import numpy as np
 MODEL = 'mounted-samurai'; OLD = '/mnt/project-files/assets-src/grubcraft/ember/mounted-samurai/mounted-samurai.glb'; COAT = 'bay'; HORSE_SHARE = 1088; TACK = dict()
+FIX = ['rear:Ride_Rear:Ride_Idle']
 CFG = dict(plate=(.055, .048, .046), helm=(.050, .045, .046), cloth=(.30, .045, .038), trous=(.42, .39, .33), wrap=(.060, .058, .066), sock=(.74, .70, .60))
 
 
