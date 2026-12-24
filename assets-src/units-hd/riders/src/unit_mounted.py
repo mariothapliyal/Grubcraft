@@ -24,7 +24,7 @@ def body_parts(m, v, mask=True):
     cl = p_plain(lambda c: M.cloth(c, v['cloth']), dust=.2); tr = p_plain(lambda c: M.cloth(c, v['trous'], size=.10), mud=.35, y0=.40, y1=.75, dust=.3)
     sh = (m.leg < .5) & (m.headw < .75) & (np.abs(m.V[:, 0]) < .195) & (m.V[:, 1] > 1.21); out.append(MeshPart('shirt', m.submesh(sh, (.011, .009, -.012, -.022), (700, 330, 90, 20)), m.skinw(m.headw < .9), cl, dens=.5))
     hp = (m.V[:, 1] > .74) & (m.V[:, 1] < 1.02) & (m.arm < .2); out.append(MeshPart('hips', m.submesh(hp, .006, (420, 220, 60, None)), m.skinw(m.arm < .2), tr, dens=.4))
-    for s in 'LR': out.append(m.sleeve(s, cl, r0=.090, r1=.046, grow=.09)); out.append(m.trousers(s, tr, r0=.107)); out.append(m.shin(s, p_plain(lambda c: M.cloth(c, v['wrap'], weave='Fabric045', size=.12, rot=True), mud=.6, y0=.02, y1=.40), roll=.0035, dens=.7))
+    for s in 'LR': out.append(m.sleeve(s, cl, r0=.090, r1=.046, grow=.09)); out.append(m.trousers(s, tr, r0=.107)); out.append(m.shin(s, p_plain(lambda c: M.cloth(c, v['wrap'], weave='Fabric045', size=.12, rot=True), mud=.6, y0=.02, y1=.40), roll=.0035, dens=.7, lods=((15, 9), (10, 5), (6, 3), None if mask else (4, 3))))
     return out + collar(m, p_plain(lambda c: M.cloth(c, (.70, .66, .57), weave='Fabric045', size=.1), dust=.15))
 
 
