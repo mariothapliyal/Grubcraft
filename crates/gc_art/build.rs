@@ -25,6 +25,13 @@ fn main() {
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
     let joined = join_models(&assets, &out_dir);
     println!("cargo:rustc-env=JOINED={}", slashed(&joined));
+    // A development build with `assets/revamp/LOOSE` (git-ignored) there
+    // reads the joined pack from disk as it runs: embedded, it is copied some
+    // six times over by a build, a gigabyte and more each time.
+    println!("cargo:rustc-check-cfg=cfg(loose_models)");
+    if cfg!(unix) && assets.join("revamp/LOOSE").exists() {
+        println!("cargo:rustc-cfg=loose_models");
+    }
     // The revamp's trees, bushes and rocks, or an empty file without them.
     let mut plants = assets.join("revamp/plants/scenery.pak");
     println!("cargo:rerun-if-changed={}", plants.display());
