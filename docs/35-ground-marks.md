@@ -74,6 +74,8 @@ make a wider track, not a deeper one.
   sees now. A hidden march shows nothing until the ground comes into sight,
   and the wear goes again when it leaves. A replay with everything revealed
   shows all.
+- **Held back 15 s:** a step shows only 15 seconds after it was taken, so the
+  ground never points out men who hide in woods or in the dark as they walk.
 - **Words:** resting the mouse on a track gives, for example, "A large force,
   riders among them" and "Heading north, about two minutes ago". Regiments,
   sites and camps win the mouse. Tracks only your side and your allies made

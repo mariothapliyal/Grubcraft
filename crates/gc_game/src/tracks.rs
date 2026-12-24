@@ -2,13 +2,14 @@
 //! "Tracks"). Every regiment that moves, on every side and seen or not,
 //! leaves a record on the tiles it passes over: the way it went, how many
 //! passed, what was among them and when. A record is only ever shown, as
-//! wear on the ground or as words, for a tile the viewer sees now.
+//! wear on the ground or as words, for a tile the viewer sees now, and only
+//! some seconds after the step ([`HELD_BACK`]).
 //!
 //! The clock is the world's tick, so pausing, game speed and replays behave.
 //! Presentation only: it reads the world and writes nothing to it, and it is
 //! not kept in saved games or replays.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use gc_sim::arrange::Role;
 use gc_sim::sky::{Season, WeatherKind};
@@ -34,6 +35,10 @@ const WIDEST: f32 = 5.0;
 const WINDOW: u16 = 60;
 /// The same regiment back on a tile this soon is still the one pass.
 const SAME_PASS: u16 = 15;
+
+/// Ticks before a step shows. Without it the ground would point out men
+/// hiding in woods or the dark as they walk.
+const HELD_BACK: u32 = 15 * TICKS_PER_SECOND;
 
 /// Weighted men from which a track reads as each size up from a small band.
 const REGIMENT: u16 = 15;
@@ -84,12 +89,23 @@ struct Walker {
     flags: u8,
 }
 
+/// A step taken, waiting to show.
+struct Step {
+    tick: u32,
+    walker: Walker,
+    from: Vec2,
+    to: Vec2,
+    snow: bool,
+}
+
 #[derive(Default)]
 pub struct Tracks {
     tiles: usize,
     chunks: Vec<Option<Box<Chunk>>>,
     /// Where each moving regiment was last stamped.
     walkers: HashMap<RegimentHandle, Vec2>,
+    /// The steps of the last [`HELD_BACK`] ticks, oldest first.
+    steps: VecDeque<Step>,
     /// The tick of the last stamp round.
     round: u32,
 }
@@ -123,6 +139,11 @@ impl Tracks {
             self.fade(gone as u16, world.weather().kind == WeatherKind::Rain);
         }
         self.round = tick;
+        while (self.steps.front()).is_some_and(|s| s.tick + HELD_BACK <= tick) {
+            if let Some(step) = self.steps.pop_front() {
+                self.stamp(world, &step);
+            }
+        }
         if world.deploying() {
             return;
         }
@@ -180,14 +201,27 @@ impl Tracks {
                     + u8::from(beast) * BEASTS
                     + u8::from(engine) * WHEELS,
             };
-            self.stamp(world, snow, &walker, from, at);
+            self.steps.push_back(Step {
+                tick,
+                walker,
+                from,
+                to: at,
+                snow,
+            });
         }
     }
 
-    /// Mark the tiles `w` passed over going from `from` to `to`.
-    fn stamp(&mut self, world: &World, snow: bool, w: &Walker, from: Vec2, to: Vec2) {
+    /// Mark the tiles a regiment passed over in `step`.
+    fn stamp(&mut self, world: &World, step: &Step) {
         let terrain = world.terrain();
-        let now = (world.tick_count() / TICKS_PER_SECOND) as u16;
+        let Step {
+            tick,
+            walker: ref w,
+            from,
+            to,
+            snow,
+        } = *step;
+        let now = (tick / TICKS_PER_SECOND) as u16;
         let way = way_of(to - from);
         let last = self.tiles.saturating_sub(1) as f32;
         let lo = (from.min(to) - Vec2::splat(w.half)).clamp(Vec2::ZERO, Vec2::splat(last));

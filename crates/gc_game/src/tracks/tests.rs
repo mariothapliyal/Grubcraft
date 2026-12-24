@@ -81,14 +81,28 @@ fn shown(t: &Tracks, tile: (usize, usize)) -> bool {
 fn one_regiment_on_dry_grass_reads_as_one_and_fades_in_about_a_minute() {
     let (mut w, mut t) = (flat(), Tracks::default());
     march(&mut w, &mut t, 1, &[(10, 32)], (30, 0));
-    run(&mut w, &mut t, 20 * 20, &[]);
+    run(&mut w, &mut t, 30 * 20, &[]);
     let lines = words(&t, &w, (20, 32)).expect("a track");
     assert_eq!(lines, ["A regiment or two", "Heading east, a moment ago"]);
     assert!(shown(&t, (20, 32)));
     assert_eq!(words(&t, &w, (20, 50)), None);
-    run(&mut w, &mut t, 70 * 20, &[]);
+    run(&mut w, &mut t, 80 * 20, &[]);
     assert_eq!(words(&t, &w, (20, 32)), None);
     assert!(t.chunks.iter().all(Option::is_none));
+}
+
+#[test]
+fn men_still_walking_are_not_given_away() {
+    let (mut w, mut t) = (flat(), Tracks::default());
+    march(&mut w, &mut t, 1, &[(10, 32)], (30, 0));
+    run(&mut w, &mut t, HELD_BACK - 20, &[]);
+    assert!(t.steps.len() > 10, "it marches");
+    let mut out = Vec::new();
+    t.paint(|_| true, &mut out);
+    assert!(out.is_empty());
+    assert_eq!(words(&t, &w, (12, 32)), None);
+    run(&mut w, &mut t, 40, &[]);
+    assert!(words(&t, &w, (10, 32)).is_some());
 }
 
 #[test]
@@ -98,6 +112,7 @@ fn ten_in_column_cut_a_deep_track_that_gives_no_number() {
         march(&mut w, &mut t, 1, &[(6, 32)], (50, 0));
         run(&mut w, &mut t, 4 * 20, &[]);
     }
+    run(&mut w, &mut t, HELD_BACK, &[]);
     let lines = words(&t, &w, (36, 32)).expect("a track");
     assert_eq!(lines[0], "A large force");
     assert!(lines.iter().all(|l| !l.chars().any(|c| c.is_ascii_digit())));
@@ -108,7 +123,7 @@ fn ten_abreast_leave_a_wide_track() {
     let (mut w, mut t) = (flat(), Tracks::default());
     let line: Vec<_> = (0..10).map(|i| (10, 8 + 5 * i)).collect();
     march(&mut w, &mut t, 1, &line, (20, 0));
-    run(&mut w, &mut t, 12 * 20, &[]);
+    run(&mut w, &mut t, 27 * 20, &[]);
     for i in 0..10 {
         assert!(words(&t, &w, (20, 8 + 5 * i)).is_some(), "lane {i}");
     }
@@ -133,7 +148,7 @@ fn water_and_fords_keep_none() {
     };
     let (mut w, mut t) = (world(ground, Sky::STILL), Tracks::default());
     march(&mut w, &mut t, 1, &[(10, 32)], (30, 0));
-    run(&mut w, &mut t, 20 * 20, &[]);
+    run(&mut w, &mut t, 30 * 20, &[]);
     assert!(words(&t, &w, (16, 32)).is_some());
     assert_eq!(words(&t, &w, (21, 32)), None);
     assert!(!shown(&t, (21, 32)));
@@ -173,7 +188,7 @@ fn crossing_armies_read_as_more_than_one_way() {
     march(&mut w, &mut t, 1, &[(10, 32)], (30, 0));
     run(&mut w, &mut t, 12 * 20, &[]);
     march(&mut w, &mut t, 2, &[(24, 16)], (0, 30));
-    run(&mut w, &mut t, 20 * 20, &[]);
+    run(&mut w, &mut t, 30 * 20, &[]);
     let lines = words(&t, &w, (24, 32)).expect("a track");
     assert!(lines[1].starts_with("Going more than one way"), "{lines:?}");
 }
@@ -182,7 +197,7 @@ fn crossing_armies_read_as_more_than_one_way() {
 fn a_tile_out_of_sight_gives_no_words_and_no_wear() {
     let (mut w, mut t) = (flat(), Tracks::default());
     march(&mut w, &mut t, 1, &[(10, 32)], (30, 0));
-    run(&mut w, &mut t, 20 * 20, &[]);
+    run(&mut w, &mut t, 30 * 20, &[]);
     let dark = |tile: (i32, i32)| tile.0 >= 20;
     assert_eq!(t.tip((15, 32), w.tick_count(), dark, |_| true), None);
     assert!(t.tip((25, 32), w.tick_count(), dark, |_| true).is_some());
@@ -196,7 +211,7 @@ fn a_tile_out_of_sight_gives_no_words_and_no_wear() {
 fn your_own_tracks_show_but_say_nothing() {
     let (mut w, mut t) = (flat(), Tracks::default());
     march(&mut w, &mut t, 0, &[(10, 32)], (30, 0));
-    run(&mut w, &mut t, 20 * 20, &[]);
+    run(&mut w, &mut t, 30 * 20, &[]);
     assert_eq!(words(&t, &w, (20, 32)), None);
     assert!(shown(&t, (20, 32)));
 }
@@ -205,7 +220,7 @@ fn your_own_tracks_show_but_say_nothing() {
 fn a_paused_world_ages_nothing() {
     let (mut w, mut t) = (flat(), Tracks::default());
     march(&mut w, &mut t, 1, &[(10, 32)], (30, 0));
-    run(&mut w, &mut t, 20 * 20, &[]);
+    run(&mut w, &mut t, 30 * 20, &[]);
     let before = words(&t, &w, (20, 32));
     for _ in 0..10_000 {
         t.tick(&w, MAP, (&DRILL_UNITS, &[], &[]));
@@ -224,7 +239,7 @@ fn time_a_round_with_two_hundred_regiments() {
         .collect();
     march(&mut w, &mut t, 1, &block, (0, 30));
     let (mut spent, mut rounds) = (std::time::Duration::ZERO, 0);
-    for _ in 0..200 {
+    for _ in 0..600 {
         w.tick(&[]);
         let due = w.tick_count() >= t.round + ROUND;
         let start = std::time::Instant::now();

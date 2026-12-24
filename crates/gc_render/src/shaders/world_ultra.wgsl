@@ -904,7 +904,7 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
             // The path's own earth, its pebbles standing out of the ground
             // where the track is thin.
             let pt = ug_color(11, pxz, dpx.xz, dpy.xz, ug_blend(xz));
-            let path_col = ug_albedo(11, ug_track(), pt.rgb) * grit;
+            let path_col = mix(albedo * 0.5, ug_albedo(11, ug_track(), pt.rgb), grass_k) * grit;
             let path_k = smoothstep(0.1, 0.9, worn + (pt.w - ug_h) * 0.35 * worn) * 0.9;
             albedo = mix(albedo, path_col, path_k);
         }
