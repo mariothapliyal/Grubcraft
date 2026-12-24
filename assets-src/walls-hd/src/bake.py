@@ -161,16 +161,19 @@ def bake_set(pieces, out, size=2048, samples=6, targets=None, scale_far=0.42):
     # one mesh of every unique part, near ones and far-only ones apart
     book = []       # (piece index, lods, first face, faces) per part, in joined order
     joined = {}
-    for grp in ('near', 'far'):
+    kind = lambda q: 'near' if 0 in q['lods'] else 'mid' if q.get('mid') else 'far'
+    for grp in ('near', 'mid', 'far'):
         V, F, S, k = [], [], [], 0
         for i, p in enumerate(pieces):
             for q in p.lo:
-                if ('near' if 0 in q['lods'] else 'far') != grp:
+                if kind(q) != grp:
                     continue
                 book.append((grp, i, q['lods'], len(F), len(q['F']), q))
                 V.append(q['V'] + np.array([i * SPACING, 0, 0]))
                 F += [tuple(a + k for a in f) for f in q['F']]
                 k += len(q['V'])
+        if not V:
+            continue
         o = mesh_obj('lo ' + grp, np.vstack(V), F)
         o.data.uv_layers.new(name='UVMap')
         joined[grp] = o
@@ -192,7 +195,7 @@ def bake_set(pieces, out, size=2048, samples=6, targets=None, scale_far=0.42):
         uv = np.zeros(n * 2, np.float32)
         me.uv_layers[0].data.foreach_get('uv', uv)
         uv = uv.reshape(-1, 2)
-        if g == 'far':
+        if g != 'near':
             uv *= scale_far
         me.uv_layers[0].data.foreach_set('uv', uv.ravel())
     bpy.ops.object.mode_set(mode='EDIT')
@@ -222,12 +225,15 @@ def bake_set(pieces, out, size=2048, samples=6, targets=None, scale_far=0.42):
         for _, sw in mat.values():
             sw(ch)
         sc.cycles.samples = {'albedo': samples, 'normal': samples, 'orm': samples, 'team': 1, 'emissive': 1}[ch]
-        for grp, ext, dist in (('near', 0.035, 0.09), ('far', 0.16, 0.42)):
+        for grp, ext, dist in (('near', 0.035, 0.09), ('mid', 0.05, 0.16), ('far', 0.16, 0.42)):      # mid: ribs of far roofs, close to the dense tiles
+            if grp not in joined:
+                continue
             bpy.ops.object.select_all(action='DESELECT')
             for o in src:
                 o.select_set(True)
             a = joined[grp]
-            joined['far' if grp == 'near' else 'near'].hide_render = True
+            for b in joined.values():
+                b.hide_render = True
             a.hide_render = False
             a.select_set(True)
             vl.objects.active = a

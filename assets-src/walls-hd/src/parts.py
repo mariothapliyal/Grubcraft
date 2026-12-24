@@ -197,13 +197,13 @@ def hip_roof(p, cx, cy, hx, hy, z, H, up=0.1, lose=0.0, pitch=0.115, far=(2, 3),
                 continue
             m = 6 if p._top else 1
             for i in range(m):
-                gs = (0, 1) if m > 1 else ((0, .12, .3, .7, .88, 1) if l == 0 else (0, .25, .75, 1))     # follows the turned-up corners
+                gs = (0, 1) if m > 1 else ((0, .12, .3, .7, .88, 1) if l in (0, 2) else (0, .25, .75, 1))     # follows the turned-up corners
                 G = np.zeros((len(gs), len(tt), 3))
                 for j, t in enumerate(tt):
                     e = w * (1 - t)
                     for gi, g in enumerate(gs):
                         q = -e + 2 * e * (i + g) / m
-                        G[gi, j] = pos(w + q, t * sl, (-0.035, 0, -0.004 - 0.12 * t, -0.004 - 0.12 * t)[l])      # far off it all but meets the tiles at the eave, and dives under their sag
+                        G[gi, j] = pos(w + q, t * sl, (-0.035, 0, -0.016 - 0.12 * t, -0.004 - 0.12 * t)[l])      # far off it all but meets the tiles at the eave, and dives under their sag
                 c = G.mean((0, 1))
                 if p.top(c[0], c[1]) < c[2] + 0.05:
                     continue
@@ -229,7 +229,11 @@ def hip_roof(p, cx, cy, hx, hy, z, H, up=0.1, lose=0.0, pitch=0.115, far=(2, 3),
             for a, b in zip(cs, cs[1:]):
                 e = unit(b - a) * 0.025
                 p.beam('tile', a - e, b + e, 0.085, 0.085, lods=(0,), recipe='beam')
-            p.beam('tile', cs[0], cs[-1], 0.085, 0.075, lods=tuple(l for l in far if l == 2))
+            if 2 in far:        # two lengths far off; they take their picture from the near hip, as a second dense one would shade it black
+                for a, b in ((cs[0], cs[2]), (cs[2], cs[4])):
+                    n = len(p.hi)
+                    p.beam('tile', a, b, 0.085, 0.075, lods=(2,))
+                    del p.hi[n:]
             o = cs[0]
             if o[2] < p.top(o[0], o[1]):      # ogre tile at the corner
                 d = unit(cs[0] - cs[1])

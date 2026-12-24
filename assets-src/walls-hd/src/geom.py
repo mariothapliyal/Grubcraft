@@ -744,7 +744,7 @@ class Piece:
                     vm = vmax(u) if vmax else L
                     for j, t in enumerate(cv):
                         v = lo_v + (hi_v - lo_v) * t
-                        P[i, j] = pos(u, min(v, max(vm, 0)) if hi_v == L else v, d)
+                        P[i, j] = pos(u, lo_v + (max(vm, lo_v) - lo_v) * t if hi_v == L else v, d)      # each edge runs up to the hip
                 V, F = grid(P)
                 if lod == 0:            # the round end over the eave
                     n0, s = len(V), segv + 1
@@ -753,6 +753,7 @@ class Piece:
                 else:                   # far off the end is one triangle
                     F.append((2 * (segv + 1), segv + 1, 0))
                 self.add_lo(V, F, (lod,))
+                self.lo[-1]['mid'] = lod == 2
         if low:
             for lod in low:
                 if lod == 2 and ribs:
@@ -780,7 +781,7 @@ class Piece:
                             lo_u, hi_u = ua, ub
                         for gi, g in enumerate(gs):
                             u = lo_u + (hi_u - lo_u) * g
-                            P[gi, j] = pos(u, v if n == 1 else t * vmax(u), 0.02)      # damaged strips follow the hip too
+                            P[gi, j] = pos(u, v if n == 1 else t * vmax(u), 0.0 if hip and g in (0, 1) else 0.02)      # damaged strips follow the hip too
                     V, F = grid(P)
                     self.add_lo(V, F, (lod,))
 
