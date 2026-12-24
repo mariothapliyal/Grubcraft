@@ -1,0 +1,18 @@
+{
+  "about": "The ground of each faction's land (docs/31-surface-detail.md, 'The factions' ground'), read by tools/ground_textures/prepare_ultra.py, which writes the layer images gc_artbake --faction-ground bakes into assets/revamp/faction-ground.pak. Three kits a faction, in the order the shader (faction_ground.wgsl) has them. Every kit is drawn in its own colour, so chroma and own are not used.",
+  "side": 1024,
+  "layers": [
+    {"name": "clans_yard", "set": "polyhaven_dirt_floor", "chroma": 1.0, "own": 1.0, "tile": 3.5, "normal": 1.0, "height_k": 0.5, "gain": [0.62, 0.56, 0.5]},
+    {"name": "clans_paving", "set": "polyhaven_grey_stone_path", "chroma": 1.0, "own": 1.0, "tile": 3.0, "normal": 1.0, "height_k": 0.5, "gain": [1.5, 1.45, 1.4]},
+    {"name": "clans_plot", "set": "polyhaven_farm_furrows", "chroma": 1.0, "own": 1.0, "tile": 5.0, "normal": 1.0, "height_k": 0.5},
+    {"name": "brood_flesh", "set": "brood_flesh", "chroma": 1.0, "own": 1.0, "tile": 4.0, "normal": 1.0, "height_k": 0.5},
+    {"name": "brood_resin", "set": "brood_resin", "chroma": 1.0, "own": 1.0, "tile": 3.0, "normal": 1.0, "height_k": 0.5},
+    {"name": "brood_edge", "set": "brood_edge", "chroma": 1.0, "own": 1.0, "tile": 4.0, "normal": 1.0, "height_k": 0.5},
+    {"name": "concord_ash", "set": "concord_ash", "chroma": 1.0, "own": 1.0, "tile": 4.0, "normal": 1.0, "height_k": 0.5},
+    {"name": "concord_slabs", "set": "concord_slabs", "chroma": 1.0, "own": 1.0, "tile": 3.0, "normal": 1.0, "height_k": 0.5},
+    {"name": "concord_bones", "set": "concord_bones", "chroma": 1.0, "own": 1.0, "tile": 2.5, "normal": 1.0, "height_k": 0.5},
+    {"name": "choir_frost", "set": "choir_frost", "chroma": 1.0, "own": 1.0, "tile": 4.0, "normal": 1.0, "height_k": 0.5},
+    {"name": "choir_plates", "set": "choir_plates", "chroma": 1.0, "own": 1.0, "tile": 4.0, "normal": 1.0, "height_k": 0.5},
+    {"name": "choir_shards", "set": "choir_shards", "chroma": 1.0, "own": 1.0, "tile": 2.5, "normal": 1.0, "height_k": 0.5}
+  ]
+}

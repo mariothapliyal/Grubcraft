@@ -33,6 +33,7 @@
 //!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
+//!        gc_artbake --faction-ground [--shared DIR] [--out assets/revamp/faction-ground.pak] [--check]  (the ground of each faction's land)
 //!        gc_artbake --check-model DIR [--kind KIND] [--like NAME] [--triangles A,B,C,D]  (is a delivered model fit to bake?)
 //! A skinned model's levels 2 and 3 are small vertex coloured meshes
 //! (`coarse.rs`) where such a mesh's picture stays close to level 1's.
@@ -412,6 +413,8 @@ struct Options {
     terrain: bool,
     /// The Ultra rock and bark kits (`--scenery-ultra`), the terrain mode's other pack.
     scenery_ultra: bool,
+    /// The factions' ground kits (`--faction-ground`), a third pack of it.
+    faction_ground: bool,
     /// The Ultra detail pack (`--detail-ultra`).
     detail_ultra: bool,
     /// Draw or check the interface's portraits (`--portraits`).
@@ -433,6 +436,7 @@ impl Options {
             detail: false,
             terrain: false,
             scenery_ultra: false,
+            faction_ground: false,
             detail_ultra: false,
             portraits: false,
             table: false,
@@ -483,6 +487,10 @@ fn main() {
                 opts.terrain = true;
                 continue;
             }
+            "--faction-ground" => {
+                opts.faction_ground = true;
+                continue;
+            }
             "--scenery-ultra" => {
                 opts.scenery_ultra = true;
                 continue;
@@ -520,6 +528,9 @@ fn main() {
     if opts.terrain && !out_given {
         opts.out = root.join(terrain::GROUND.default_out);
     }
+    if opts.faction_ground && !out_given {
+        opts.out = root.join(terrain::FACTIONS.default_out);
+    }
     if opts.scenery_ultra && !out_given {
         opts.out = root.join(terrain::SCENERY.default_out);
     }
@@ -529,9 +540,12 @@ fn main() {
     let detail_dir = opts.repo_src.join("detail");
     let set = if opts.scenery_ultra {
         &terrain::SCENERY
+    } else if opts.faction_ground {
+        &terrain::FACTIONS
     } else {
         &terrain::GROUND
     };
+    let ground = opts.terrain || opts.scenery_ultra || opts.faction_ground;
     if opts.portraits && !out_given {
         opts.out = root.join("assets/portraits.png");
     }
@@ -547,9 +561,9 @@ fn main() {
         detail_ultra::check(&opts.shared, &opts.repo_src, &opts.out)
     } else if opts.detail_ultra {
         detail_ultra::run(&opts.shared, &opts.repo_src, &opts.out)
-    } else if (opts.terrain || opts.scenery_ultra) && opts.check {
+    } else if ground && opts.check {
         terrain::check(&opts.shared, &opts.repo_src, &opts.out, set)
-    } else if opts.terrain || opts.scenery_ultra {
+    } else if ground {
         terrain::run(&opts.shared, &opts.repo_src, &opts.out, set)
     } else if opts.detail && opts.check {
         detail::check(&detail_dir, &opts.out)
@@ -568,7 +582,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
+        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --faction-ground [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
     );
     std::process::exit(2);
 }

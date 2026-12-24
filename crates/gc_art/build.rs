@@ -4,6 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// The one pack in `assets/revamp` that holds no models.
+const FACTION_GROUND: &str = "faction-ground.pak";
+
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
@@ -25,6 +28,15 @@ fn main() {
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
     println!("cargo:rustc-env=JOINED={}", slashed(&out_dir));
     join_models(&assets, &out_dir);
+    faction_ground(&assets, &out_dir);
+}
+
+/// The factions' ground textures come with the revamp's packs, which are not
+/// in the repository: an empty file stands in where they are missing.
+fn faction_ground(assets: &Path, out_dir: &Path) {
+    let from = assets.join("revamp").join(FACTION_GROUND);
+    let bytes = std::fs::read(&from).unwrap_or_default();
+    std::fs::write(out_dir.join(FACTION_GROUND), bytes).expect("write the faction ground pack");
 }
 
 /// Join the soldier pack (`assets/models.pak`) and every building pack
@@ -51,7 +63,7 @@ fn join_models(assets: &Path, out_dir: &Path) {
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "pak"))
+        .filter(|p| p.extension().is_some_and(|x| x == "pak") && !p.ends_with(FACTION_GROUND))
         .collect();
     new.sort();
     // Load `bytes` as a model pack and hand its models to `then`.

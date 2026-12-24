@@ -113,6 +113,11 @@ embed!(
     scenery_ultra, "grubcraft_scenery_ultra", concat!(env!("ASSETS"), "/scenery-ultra.pak")
 );
 embed!(
+    /// The ground of each faction's land, or nothing where the revamp's packs
+    /// are not to hand.
+    faction_ground, "grubcraft_faction_ground", concat!(env!("JOINED"), "/faction-ground.pak")
+);
+embed!(
     /// The trees, rocks and what lies about.
     scenery, "grubcraft_scenery", concat!(env!("ASSETS"), "/scenery.pak")
 );

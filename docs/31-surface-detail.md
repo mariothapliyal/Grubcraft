@@ -838,3 +838,34 @@ Lavapipe at 1280 by 720, `--gpu-times --no-governor`, 40 frames, GPU time per fr
 - Whether the near map's cascade seams show when the camera moves (the blend is over the outer 10% of the square), and whether the shafts or the wide shadow edges (Overcast, Storm) show grain or crawl in motion.
 - Whether Ultra feels like a tier above High, or only like High with more soft shadows.
 - The near pass's cost on a real GPU, and whether the governor sheds the shadows early enough on a real Mac.
+
+## The factions' ground (2026-12-25)
+
+In the realistic look on Ultra, the ground of each faction's land (docs/33) is
+drawn from textures: twelve kits, three a faction, in
+`assets/revamp/faction-ground.pak`. The pack goes in git no more than the
+revamp's other packs do, and without it the lands look as they did.
+
+| Faction | Kits | Laid |
+|---|---|---|
+| Ember Clans | trodden yard, stone paving, tilled plot | paving round the walls, plots of 5 tiles with green or gold crops where the land is open, yards and paths between |
+| Brood | flesh, resin, fringe | resin round the hives and in pools, veined flesh, a fringe that creeps over the soil; the veins pulse |
+| Carrion Concord | ash, slabs, bones | grave slabs round the buildings, burnt and pale ash, drifts of bones |
+| Shard Choir | frost, plates, shards | crystal plates round what sings, frost further out, loose shards; light runs along the plates' cracks |
+
+`faction_ground.rs` holds the pack and `hook`, which puts
+`shaders/faction_ground.wgsl` in the Ultra world shader with three swaps in its
+text. The kits are layers 20 to 31 of the Ultra ground's two arrays, so nothing
+new is bound (about 33 MB of GPU memory). What keeps it cheap:
+
+- The ground under a land that covers it whole is not worked out.
+- A point reads one kit, or two or three where they meet: each is one read of
+  each array (two where the anti-tiling turn blends).
+- Nothing in `fg_land` depends on the time, so the kept ground holds every
+  land. The old Brood and Choir lands moved, and were worked out afresh each
+  frame. What glows is `fg_glow`, called where the ground is lit: one texture
+  read, for the Brood's and the Choir's pixels only.
+- It lights nothing itself: the ground is still lit once a pixel.
+
+`GC_FACTION_GROUND=0` leaves the textures out, to compare. How to make the
+textures and the pack again is in `assets-src/MANIFEST.md`.
