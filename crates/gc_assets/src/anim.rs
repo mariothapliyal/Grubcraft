@@ -716,6 +716,20 @@ pub struct AnimTables {
 }
 
 impl AnimTables {
+    /// The tables as a pack of them would be read.
+    pub fn as_anim(&self) -> Anim<'_> {
+        Anim {
+            skeletons: &self.skeletons,
+            joints: &self.joints,
+            moves: &self.moves,
+            frames: &self.frames,
+            fits: &self.fits,
+            fixes: &self.fixes,
+            pairs: &self.pairs,
+            halves: &self.halves,
+        }
+    }
+
     /// Add `a`, whose fits name models counted from `first_model` here. The
     /// halves of a kill that are in both must play as long and land together.
     pub fn append(&mut self, a: &Anim<'_>, first_model: u32) -> Result<(), AnimError> {
