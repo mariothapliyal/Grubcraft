@@ -18,3 +18,12 @@ creatures. `src/render_check.py` makes Blender check renders (not the game); red
 
 Finished files: `/mnt/project-files/assets-src/revamp/brood/chitinguard/`.
 Credits: leather grain from ambientCG Leather030 (CC0 1.0). Everything else is original.
+
+## Siege beasts and clip fixes
+
+- `src/brood_parts.py`: pieces for bigger Brood bodies (whole legs, ringed larval bodies, roof plates, sacs,
+  eyes, jaws, feelers). `src/butting_grub.py` uses it; output folder `revamp/brood/butting-grub/`.
+- `lie_down()` and `bend_clip()` in `creature_kit.py` change single clips of the old rig. Used for: the Chitin
+  Guard's Die (it ended propped on its horn), the Butting Grub's Die (it floated) and its Attack (the horn went
+  half a metre into the ground). Every other clip is copied unchanged.
+- `render_check.py --scale 2.35` frames the Butting Grub.
