@@ -2341,7 +2341,10 @@ impl Structures {
         let [x, y, w, d] = self.footprint(s);
         let breach = self.in_siege() && self.wall_piece(s);
         let n = if breach { BREACH_RUBBLE_TILES } else { 0 };
-        self.rubble.push([x - n, y - n, w + 2 * n, d + 2 * n]);
+        // (A channel filled in leaves firm ground.)
+        if !self.stats_of(s).is_channel() {
+            self.rubble.push([x - n, y - n, w + 2 * n, d + 2 * n]);
+        }
         self.remove(s, nav, regs);
     }
 
