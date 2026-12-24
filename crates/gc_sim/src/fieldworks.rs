@@ -195,10 +195,15 @@ impl Structures {
     /// The finished tile of a `role` that is walked through standing at
     /// `tile`, if any.
     pub(crate) fn walked_at(&self, tile: (i32, i32), role: Role) -> Option<usize> {
+        self.walked_slot(tile)
+            .filter(|&s| self.finished(s) && self.stats_of(s).role == role)
+    }
+
+    /// The tile that is walked through, finished or not, standing at `tile`.
+    pub(crate) fn walked_slot(&self, tile: (i32, i32)) -> Option<usize> {
         let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
         let &(t, s) = self.walked_tiles.get(at)?;
-        let s = s as usize;
-        (t == tile && self.finished(s) && self.stats_of(s).role == role).then_some(s)
+        (t == tile).then_some(s as usize)
     }
 }
 

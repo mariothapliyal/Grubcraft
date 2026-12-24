@@ -399,6 +399,9 @@ pub fn drowns<'a>(
     if rivers.shuts(x, y) {
         return Some(0);
     }
+    if rivers.kept(x, y) {
+        return None;
+    }
     if !rivers.on_floodplain(x, y) {
         let now = world.tick_count();
         return (crests.into_iter())
@@ -410,14 +413,18 @@ pub fn drowns<'a>(
     let above = land.height(to_fx_vec(p)) - i32::from(land.tile_level(x, y));
     let step = i32::from(PLAIN_STEP);
     let need = above - above.rem_euclid(step) + step / 2 + i32::from(WADING_DEPTH);
-    if i32::from(land.rise()) + rivers.over_plain(x, y)? >= need {
+    let now = i32::from(land.rise()) + rivers.over_plain(x, y)?;
+    if now >= need && !rivers.would_keep(x, y, now) {
         return Some(0);
     }
     let still = i32::from(land.rise()) + i32::from(rivers.swell(x, y));
     (rivers.fronts())
         .filter(|f| front_seen(rivers, f, level, eyes.clone()))
         .filter_map(|f| rivers.arriving_on_plain(x, y, f))
-        .filter(|c| still + i32::from(c.crest) >= need)
+        .filter(|c| {
+            let high = still + i32::from(c.crest);
+            high >= need && !rivers.would_keep(x, y, high)
+        })
         .map(|c| c.seconds)
         .min()
 }

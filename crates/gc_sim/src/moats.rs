@@ -79,6 +79,12 @@ impl Structures {
         self.walked_at(tile, Role::Channel)
     }
 
+    /// Whether a channel is dug, or being dug, at `tile`.
+    pub(crate) fn channel_on(&self, tile: (i32, i32)) -> bool {
+        self.walked_slot(tile)
+            .is_some_and(|s| self.stats_of(s).is_channel())
+    }
+
     /// The land the crossing of gate slot `g` covers a channel on.
     fn crossing(&self, g: usize) -> [i32; 4] {
         let [x, y, w, d] = self.footprint(g);

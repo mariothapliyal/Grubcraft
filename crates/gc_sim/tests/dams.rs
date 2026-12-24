@@ -1236,9 +1236,12 @@ fn a_stone_wall_keeps_a_flood_off_the_town_until_it_is_breached() {
         Some(u32::from(HOUSE_HP)),
         "the wall itself doesn't drown"
     );
+    let keeps = |w: &World, over| w.flood().rivers().would_keep(inside.0, inside.1, over);
+    assert!(keeps(&w, 256) && !keeps(&w, 257));
     let structure = structure_at(&w, (6, RIVER.end + 1)).unwrap();
     assert!(order(&mut w, Command::RemoveStructure { structure }));
     run(&mut w, 3);
+    assert!(!keeps(&w, 100));
     assert!(w.terrain().wet(mid(inside)), "in by the breach");
     assert!(!w.nav().walkable(0, mid(inside)));
     assert!(hp_at(&w, HOME) < Some(u32::from(HOUSE_HP)));
@@ -1263,6 +1266,9 @@ fn an_earth_bank_holds_until_the_water_tops_it() {
     ring(&mut w, BANK);
     put(&mut w, 2, HOME);
     assert!(w.nav().walkable(0, mid((6, RIVER.end + 1))), "walked over");
+    run(&mut w, 2);
+    let keeps = |over| w.flood().rivers().would_keep(5, RIVER.end + 3, over);
+    assert!(keeps(128) && !keeps(129));
     dam(&mut w);
     let (mut held, mut topped) = (false, false);
     for _ in 0..FILL_SECONDS + 30 {
@@ -1421,4 +1427,54 @@ fn a_broken_dam_is_mended_for_the_price_of_its_gap() {
     holds(&mut w, 0);
     run(&mut w, 30);
     assert!(level(&w) > 0, "and fills again");
+}
+
+/// A dam isn't mended once its water would drown a main hall: it couldn't
+/// have been drawn there either.
+#[test]
+fn a_broken_dam_is_not_mended_over_a_hall() {
+    let mut w = land(Land {
+        plain: true,
+        wooded: false,
+        ..base()
+    });
+    dam(&mut w);
+    run(&mut w, 60);
+    assert!(breach(&mut w, (DAM_X, RIVER.start + 1)).is_some());
+    run(&mut w, 60);
+    let left = structure_at(&w, (DAM_X, RIVER.start - 1)).unwrap();
+    assert_eq!(w.dam_mending(0, left).unwrap().refused, None);
+    put(&mut w, 0, (7, RIVER.end + 2));
+    assert_eq!(
+        w.dam_mending(0, left).unwrap().refused,
+        Some(Refusal::Drowns)
+    );
+}
+
+/// No bridge is laid over a channel, wet or not: the water would shut it.
+#[test]
+fn a_bridge_keeps_off_a_channel() {
+    for dug in [false, true] {
+        let mut w = land(Land {
+            wooded: false,
+            ..base()
+        });
+        hall(&mut w);
+        let hand = worker(&mut w, 40, RIVER.start - 3);
+        if dug {
+            put(&mut w, CHANNEL, (40, RIVER.end));
+        }
+        let c = |v: i32| (2 * v + 1) as i16;
+        let ends = [(c(40), c(RIVER.start - 2)), (c(40), c(RIVER.end + 1))];
+        let laid = order(
+            &mut w,
+            Command::DrawLine {
+                regiment: Some(hand),
+                building: 1,
+                path: DrawnPath::new(&ends, |_| true).unwrap(),
+                width: 3,
+            },
+        );
+        assert_eq!(laid, !dug);
+    }
 }

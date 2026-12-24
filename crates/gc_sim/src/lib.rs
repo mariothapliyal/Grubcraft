@@ -4559,15 +4559,16 @@ impl World {
         if second {
             self.weigh_dams();
         }
+        // (The dikes first: the turn tells what shut and opened by them.)
+        if second && let Some(c) = &self.conquest {
+            (self.flood.rivers).set_piers(c.structures.piers(), &self.terrain);
+            (self.flood.rivers).set_dikes(&c.structures, &self.terrain);
+        }
         let lift = self.water_lift();
         let turn = self.flood.rivers.tick(lift, second);
         let (coming, stage, water) = (turn.coming, turn.stage, turn.water);
         if water && let Some(copy) = self.terrain.rivers_mut() {
             self.flood.rivers.write_water(copy);
-        }
-        if second && let Some(c) = &self.conquest {
-            (self.flood.rivers).set_piers(c.structures.piers(), &self.terrain);
-            (self.flood.rivers).set_dikes(&c.structures, &self.terrain);
         }
         if second && !self.weather_lets_fire() {
             self.flood.rivers.douse_jams();
@@ -4594,8 +4595,9 @@ impl World {
     fn wade_out(&mut self) {
         let rivers = &self.flood.rivers;
         let wet = (self.conquest.as_ref()).is_some_and(|c| c.structures.moated());
-        let quiet = !rivers.running_low() && !rivers.running() && !self.nav.bars_any();
-        if self.season().is_none() && quiet && !wet {
+        // (A river bed may shut on a fight long over once its water is
+        // back, so a map with beds is always looked over.)
+        if self.season().is_none() && !rivers.has_beds() && !wet && !self.nav.bars_any() {
             return;
         }
         let mut stuck = core::mem::take(&mut self.stranded);
@@ -4628,7 +4630,7 @@ impl World {
     }
 
     /// One second of a flash flood (see [`rivers`]): a regiment in a ford
-    /// the river has shut, with a front over it, is swept away. The front
+    /// the river has shut, or on the bed a dam had bared, with a front over it, is swept away. The front
     /// carries it down the river ([`rivers::CARRY_TILES`]);
     /// [`rivers::DROWN_PERCENT`] of it
     /// drowns, and the rest wash up on the nearest bank there, in
@@ -4636,7 +4638,7 @@ impl World {
     /// A rehearsal leaves its troops in the fords: it shares a walkable
     /// grid it never shuts them on, so they could wash up in another.
     fn sweep_away(&mut self) {
-        if self.scratch || !self.flood.rivers.flooding() {
+        if self.scratch || !self.flood.rivers.running() {
             return;
         }
         let mut swept = 0u16;

@@ -636,17 +636,7 @@ impl World {
         rivers.room_for_dam(player, s)?;
         let mut flooded: Vec<(i32, i32)> = rivers.reservoir(s, rivers.reach[i]).collect();
         flooded.sort_unstable();
-        let drowned = |p: crate::FxVec2| under(&flooded, p);
-        let halls = self.conquest.as_ref().is_some_and(|c| {
-            let st = &c.structures;
-            st.standing()
-                .any(|j| st.stats_of(j).role == Role::Main && drowned(st.centre(j)))
-        });
-        if halls
-            || self.heart().is_some_and(|h| drowned(h.at))
-            || self.shrines().iter().any(|sh| drowned(sh.at))
-            || self.hamlets().any(|h| drowned(h.at))
-        {
+        if self.drowns_a_place(&flooded) {
             return Err(Refusal::Drowns);
         }
         Ok(DamSite {
@@ -657,6 +647,21 @@ impl World {
             across: (i32::from(b.0 - a.0), i32::from(b.1 - a.1)),
             flooded,
         })
+    }
+
+    /// Whether a main building, the Heart, a Shrine or a hamlet stands on
+    /// the sorted tiles `flooded`.
+    fn drowns_a_place(&self, flooded: &[(i32, i32)]) -> bool {
+        let drowned = |p: crate::FxVec2| under(flooded, p);
+        let halls = self.conquest.as_ref().is_some_and(|c| {
+            let st = &c.structures;
+            st.standing()
+                .any(|j| st.stats_of(j).role == Role::Main && drowned(st.centre(j)))
+        });
+        halls
+            || self.heart().is_some_and(|h| drowned(h.at))
+            || self.shrines().iter().any(|sh| drowned(sh.at))
+            || self.hamlets().any(|h| drowned(h.at))
     }
 
     /// What a dam of type `building` that `player` draws along `line`
@@ -771,7 +776,8 @@ impl World {
     /// What it takes `player` to mend the broken dam that building tile
     /// `structure` is part of; `None` if it is part of none. Refused for one
     /// that isn't the player's, with another dam since built too near it, as
-    /// many dams as they may have, something in the gap, or not the price.
+    /// many dams as they may have, something in the gap, a place its water
+    /// would drown, or not the price.
     pub fn dam_mending(&self, player: PlayerId, structure: StructureHandle) -> Option<Mending> {
         let rivers = &self.flood.rivers;
         let c = self.conquest.as_ref()?;
@@ -788,6 +794,11 @@ impl World {
             self.nav.deck_footing(x, y).is_err() || st.walked_in([x, y, 1, 1])
         };
         let room = rivers.room_for_dam(player, d.stretch());
+        let drowns = || {
+            let mut flooded: Vec<(i32, i32)> = rivers.reservoir(d.stretch(), d.reach).collect();
+            flooded.sort_unstable();
+            self.drowns_a_place(&flooded)
+        };
         let refused = if d.owner != player {
             Some(Refusal::Unknown)
         } else if let Err(why) = room {
@@ -796,6 +807,8 @@ impl World {
             Some(Refusal::NoRoom)
         } else if gap.iter().any(taken) {
             Some(Refusal::Rough)
+        } else if drowns() {
+            Some(Refusal::Drowns)
         } else if !c.economy.can_afford(player, grub, marrow) {
             Some(Refusal::Price)
         } else {

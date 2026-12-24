@@ -52,8 +52,13 @@ pub(super) struct Dikes {
     /// The dikes, by the place of the tile they stand on, sorted, and how
     /// deep the water must stand to top each.
     crests: Vec<(u32, u16)>,
+    /// [`Dikes::crests`] when [`Dikes::behind`] was last worked out.
+    was: Vec<(u32, u16)>,
     /// The floodplain tiles kept dry, by place, sorted.
     kept: Vec<u32>,
+    /// The land no water comes to past any dike that isn't topped, by
+    /// place: behind the stone ones alone, and behind all.
+    behind: [Vec<bool>; 2],
     /// Whether each floodplain tile is shut on the walkable grid (kept only
     /// once a dike has stood).
     shut: Vec<bool>,
@@ -133,7 +138,45 @@ impl Rivers {
         if !crests.is_empty() && !self.dikes.used() {
             self.lay_of_land(terrain);
         }
+        if crests != self.dikes.was {
+            self.dikes.was.clone_from(&crests);
+            self.dikes.behind = [WALL_CREST, BANK_CREST].map(|least| self.behind(&crests, least));
+        }
         self.dikes.crests = crests;
+    }
+
+    /// Which floodplain the dikes with crests of `least` or more part from
+    /// the river, by place.
+    fn behind(&self, crests: &[(u32, u16)], least: u16) -> Vec<bool> {
+        let land = &self.dikes.land;
+        let mut open = alloc::vec![true; land.len()];
+        for c in crests.iter().filter(|c| c.1 >= least) {
+            open[c.0 as usize] = false;
+        }
+        let mut dry = open.clone();
+        let mut queue: Vec<u32> = (0..land.len() as u32)
+            .filter(|&k| open[k as usize] && land[k as usize].beside.contains(&RIVER))
+            .collect();
+        while let Some(k) = queue.pop() {
+            if core::mem::take(&mut dry[k as usize]) {
+                let beside = land[k as usize].beside;
+                queue.extend(beside.iter().filter(|&&b| b < RIVER && dry[b as usize]));
+            }
+        }
+        dry
+    }
+
+    /// Whether walls and banks as they stand would keep a flood `over`
+    /// height units over the river's line off floodplain tile `(x, y)`
+    /// (sure of it: a dike on higher ground holds back more).
+    pub fn would_keep(&self, x: i32, y: i32, over: i32) -> bool {
+        self.plain_place(x, y).is_some_and(|k| {
+            let held = |(land, crest): (&Vec<bool>, u16)| {
+                over <= i32::from(crest) && land.get(k as usize) == Some(&true)
+            };
+            let [stone, all] = &self.dikes.behind;
+            held((stone, WALL_CREST)) || held((all, BANK_CREST))
+        })
     }
 
     /// Work out what a flood needs to know of every floodplain tile, and
