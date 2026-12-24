@@ -190,8 +190,8 @@ pub struct Updater {
     stop: Arc<AtomicBool>,
     /// The install thread, waited for when the game closes.
     worker: Option<JoinHandle<()>>,
-    /// Art files were missing or damaged at the start, and still are.
-    broken: bool,
+    /// The art files that were missing or damaged at the start.
+    broken: Option<String>,
 }
 
 /// Whether this build can update itself: a downloadable zip's build with a
@@ -252,13 +252,16 @@ fn install(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
         lacking.len(),
         art.len()
     );
-    let mut wanted = vec![(ART, &lacking[..], dir.join(ART))];
-    wanted.push((FOLLOWS, std::slice::from_ref(zip), dir.clone()));
+    // The zip first: "latest" may be replaced any minute, the art never is.
+    let wanted = [
+        (FOLLOWS, std::slice::from_ref(zip), dir.clone()),
+        (ART, &lacking[..], dir.join(ART)),
+    ];
     fetch(&wanted, phase, stop)?;
     set(phase, Phase::Installing);
     let zip = dir.join(&zip.name);
     let applied = if partial.is_some() {
-        install.apply_with_art(&zip, art, &dir.join(ART))
+        install.apply_with_art(&zip, art, &lacking, &dir.join(ART))
     } else {
         install.apply(&zip)
     };
@@ -325,7 +328,26 @@ fn fetch(
 /// Whether the updater is waiting on the player (or on nothing), so a
 /// check may start or report: not while an update is under way.
 fn waiting(phase: &Phase) -> bool {
-    matches!(phase, Phase::Idle | Phase::Available(_) | Phase::Failed(_))
+    matches!(
+        phase,
+        Phase::Broken(_) | Phase::Idle | Phase::Available(_) | Phase::Failed(_)
+    )
+}
+
+/// Where the updater is when there is no newer build: art files that are
+/// `broken` stay offered.
+fn quiet(broken: Option<&String>) -> Phase {
+    broken.map_or(Phase::Idle, |names| Phase::Broken(names.clone()))
+}
+
+/// Report what a check found, unless the player clicked Update meanwhile. A
+/// failed try at mending the art stays on show until there is a new build.
+fn report(phase: &Mutex<Phase>, found: Option<Release>, broken: Option<&String>) {
+    let Ok(mut p) = phase.lock() else { return };
+    let keep = found.is_none() && broken.is_some() && matches!(*p, Phase::Failed(_));
+    if waiting(&p) && !keep {
+        *p = found.map_or_else(|| quiet(broken), Phase::Available);
+    }
 }
 
 impl Updater {
@@ -333,16 +355,12 @@ impl Updater {
     /// was wrong with the art files at the start.
     pub fn new(wanted: bool, faults: &[Fault]) -> Updater {
         // Only an install has files of its own to put back.
-        let broken = !faults.is_empty() && !gc_art::files::list().is_empty();
+        let fixable = !gc_art::files::list().is_empty() && zip_names().is_some();
         let names: Vec<&str> = faults.iter().map(|f| &*f.name).collect();
-        let first = if broken && zip_names().is_some() {
-            Phase::Broken(names.join(", "))
-        } else {
-            Phase::Idle
-        };
+        let broken = (fixable && !faults.is_empty()).then(|| names.join(", "));
         Updater {
             on: wanted && can_update(),
-            phase: Arc::new(Mutex::new(first)),
+            phase: Arc::new(Mutex::new(quiet(broken.as_ref()))),
             broken,
             last_check: None,
             stop: Arc::new(AtomicBool::new(false)),
@@ -361,23 +379,15 @@ impl Updater {
         }
         self.last_check = Some(Instant::now());
         let phase = Arc::clone(&self.phase);
+        let broken = self.broken.clone();
         let _ = std::thread::Builder::new()
             .name("update check".into())
             .spawn(move || {
-                let next = match check() {
-                    Ok(Some(release)) => Phase::Available(release),
-                    Ok(None) => Phase::Idle,
-                    Err(e) => {
-                        logln!("grubcraft: update check: {e}");
-                        Phase::Idle
-                    }
-                };
-                // The player may have clicked Update meanwhile: keep that.
-                if let Ok(mut p) = phase.lock()
-                    && waiting(&p)
-                {
-                    *p = next;
-                }
+                let found = check().unwrap_or_else(|e| {
+                    logln!("grubcraft: update check: {e}");
+                    None
+                });
+                report(&phase, found, broken.as_ref());
             });
     }
 
@@ -386,7 +396,7 @@ impl Updater {
     /// damaged. After a failure (Try again), check for a build first.
     pub fn install(&mut self) {
         let Ok(mut p) = self.phase.lock() else { return };
-        let repairing = self.broken && !matches!(*p, Phase::Available(_));
+        let repairing = self.broken.is_some() && !matches!(*p, Phase::Available(_));
         match &*p {
             Phase::Broken(_) | Phase::Failed(_) if repairing => *p = Phase::Downloading(0, 0),
             Phase::Available(_) => *p = Phase::Downloading(0, 0),
@@ -523,7 +533,7 @@ pub fn apply_from_command_line(zip: &std::path::Path) -> i32 {
             return install.apply(zip);
         }
         let art: Vec<Piece> = gc_art::files::list().iter().map(piece).collect();
-        install.apply_with_art(zip, &art, &downloads()?.join(ART))
+        install.apply_with_art(zip, &art, &[], std::path::Path::new(""))
     };
     match Install::current().and_then(|install| apply(&install).map(|()| install)) {
         Ok(install) => {
@@ -604,6 +614,30 @@ mod tests {
         assert_eq!(age(now - 3600), "made 1 hour ago");
         assert_eq!(age(now - 5 * 3600), "made 5 hours ago");
         assert_eq!(age(now - 3 * 86_400), "made 3 days ago");
+    }
+
+    #[test]
+    fn broken_art_stays_offered_until_there_is_a_newer_build() {
+        let broken = Some("ember-units-1".to_string());
+        let names = broken.as_ref();
+        let phase = Mutex::new(quiet(names));
+        report(&phase, None, names);
+        assert!(matches!(&*phase.lock().unwrap(), Phase::Broken(n) if n == "ember-units-1"));
+        // Offline, say: the reason stays.
+        set(&phase, Phase::Failed("no".into()));
+        report(&phase, None, names);
+        assert!(matches!(*phase.lock().unwrap(), Phase::Failed(_)));
+        let release = Release::parse("commit abc\ntime 5\n");
+        report(&phase, release, names);
+        assert!(matches!(*phase.lock().unwrap(), Phase::Available(_)));
+        // With nothing broken a failure clears, as ever.
+        set(&phase, Phase::Failed("no".into()));
+        report(&phase, None, None);
+        assert!(matches!(*phase.lock().unwrap(), Phase::Idle));
+        // Nor does a check touch an update under way.
+        set(&phase, Phase::Installing);
+        report(&phase, None, names);
+        assert!(matches!(*phase.lock().unwrap(), Phase::Installing));
     }
 
     #[test]

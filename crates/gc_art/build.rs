@@ -22,6 +22,10 @@ fn main() {
     }
     // With `/` on Windows too: the assembler reads `\\` as an escape.
     let slashed = |dir: &Path| dir.display().to_string().replace('\\', "/");
+    // What players download never looks in the checkout it was built from.
+    println!("cargo:rerun-if-env-changed=GRUBCRAFT_BUNDLED");
+    let bundled = std::env::var("GRUBCRAFT_BUNDLED").unwrap_or_default();
+    println!("cargo:rustc-env=BUNDLED={bundled}");
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
     let joined = join_models(&assets, &out_dir);
     println!("cargo:rustc-env=JOINED={}", slashed(&joined));

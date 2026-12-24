@@ -43,8 +43,12 @@ def read(path):
 def whole(path, size, sha256):
     if not path.is_file() or path.stat().st_size != size:
         return False
+    # Not hashlib.file_digest: a Mac's own Python is too old for it.
+    digest = hashlib.sha256()
     with open(path, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest() == sha256
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest() == sha256
 
 
 def get(name, size, sha256, out):
@@ -103,13 +107,18 @@ def publish(folder, public):
             sys.exit(run.stderr)
         return run
 
-    names = ("release", "view", RELEASE, "--json", "assets", "--jq", ".assets[].name")
+    names = ("release", "view", RELEASE, "--json", "assets", "--jq", r'.assets[] | "\(.name) \(.size) \(.state)"')
     there = gh(*names, check=False)
     if there.returncode:
         notes = "The game's art files, fetched by its builds and its updater. Not a version of the game."
         gh("release", "create", RELEASE, "--prerelease", "--title", "Art files", "--notes", notes)
         there = gh(*names)
-    missing = [n for n in files if n not in there.stdout.split()]
+    there = dict(line.split(" ", 1) for line in there.stdout.splitlines())
+    # An upload cut short leaves a file of the right name.
+    for name, (size, _) in files.items():
+        if there.get(name, f"{size} uploaded") != f"{size} uploaded":
+            sys.exit(f"{name} on the release is {there[name]}, not {size} bytes: delete it there, then try again")
+    missing = [n for n in files if n not in there]
     for name in missing:
         gh("release", "upload", RELEASE, str(folder / name))
         print(f"put up {name}")

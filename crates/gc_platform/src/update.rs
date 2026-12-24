@@ -393,10 +393,17 @@ impl Install {
         self.apply_with(zip, |_| Ok(()))
     }
 
-    /// The same for a `zip` without its art files, which are `art`: those in
-    /// the folder `fetched`, and for the rest the install's own.
-    pub fn apply_with_art(&self, zip: &Path, art: &[Piece], fetched: &Path) -> Result<(), String> {
-        self.apply_with(zip, |new| self.stage_art(new, art, fetched))
+    /// The same for a `zip` without its art files, which are `art`: those
+    /// the install was [`lacking`] are in the folder `fetched`, which is
+    /// left as it is, and the rest are the install's own.
+    pub fn apply_with_art(
+        &self,
+        zip: &Path,
+        art: &[Piece],
+        lacking: &[Piece],
+        fetched: &Path,
+    ) -> Result<(), String> {
+        self.apply_with(zip, |new| self.stage_art(new, art, lacking, fetched))
     }
 
     fn apply_with(
@@ -422,17 +429,25 @@ impl Install {
     }
 
     /// Put the files `art` in the unpacked install `new`.
-    fn stage_art(&self, new: &Path, art: &[Piece], fetched: &Path) -> Result<(), String> {
+    fn stage_art(
+        &self,
+        new: &Path,
+        art: &[Piece],
+        lacking: &[Piece],
+        fetched: &Path,
+    ) -> Result<(), String> {
         let (to, own) = (new.join(self.art_path()), self.art_dir());
         let put = |piece: &Piece| {
-            let (came, to) = (fetched.join(&piece.name), to.join(&piece.name));
-            let own = own.join(&piece.name);
-            if came.exists() {
-                move_file(&came, &to)
+            // Only what was asked for: anything else there is a leftover.
+            let from = if lacking.contains(piece) {
+                fetched
             } else {
-                // Linked, the file is in both and takes no more room.
-                fs::hard_link(&own, &to).or_else(|_| fs::copy(&own, &to).map(drop))
-            }
+                &own
+            };
+            let (from, to) = (from.join(&piece.name), to.join(&piece.name));
+            // Linked, the file is in both and takes no more room, and what
+            // was fetched is still there if the swap fails.
+            fs::hard_link(&from, &to).or_else(|_| fs::copy(&from, &to).map(drop))
         };
         fs::create_dir_all(&to)
             .and_then(|()| art.iter().try_for_each(put))
@@ -511,6 +526,12 @@ impl Install {
                 stage_gone && !old.exists()
             }
             Layout::Folder => {
+                // A swap cut short leaves no list, and art files are big.
+                for name in files_under(&self.art_dir()).unwrap_or_default() {
+                    if name.to_string_lossy().ends_with(".pak.zst.old") {
+                        let _ = fs::remove_file(self.art_dir().join(name));
+                    }
+                }
                 let list_path = self.root.join(FOLDER_OLD_LIST);
                 let Ok(list) = fs::read_to_string(&list_path) else {
                     return stage_gone;
@@ -844,7 +865,10 @@ mod tests {
             let stage = install.stage();
             let new = stage.join(name);
             put(&new.join(exe), "new exe");
-            install.stage_art(&new, &art, &fetched).unwrap();
+            // Left by a download cut short, and not one of those asked for.
+            put(&fetched.join("kept-1.pak.zst"), "ke");
+            install.stage_art(&new, &art, &need, &fetched).unwrap();
+            assert_eq!(lacking(&need, &fetched), [], "kept for another try");
             install.swap_in(&stage).unwrap();
             assert_eq!(read(&install.root.join(exe)), "new exe");
             assert_eq!(lacking(&art, &own), []);
@@ -856,7 +880,7 @@ mod tests {
             // A file neither side has fails before anything moves.
             put(&new.join(exe), "newer");
             let more = [piece("lost-1.pak.zst", "lost")];
-            assert!(install.stage_art(&new, &more, &fetched).is_err());
+            assert!(install.stage_art(&new, &more, &more, &fetched).is_err());
 
             // One damaged later is put back.
             put(&own.join("kept-1.pak.zst"), "kpet");

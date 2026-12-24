@@ -21,12 +21,15 @@ try {
     # (gc_game/src/updater.rs); development builds never do. A versioned
     # release (a v* tag) stays on its version, so friends keep matching builds.
     $env:GRUBCRAFT_UPDATES = if ("$env:GITHUB_REF".StartsWith('refs/tags/')) { '' } else { 'latest' }
+    # Look for the art files beside the exe only (crates/gc_art/src/files.rs).
+    $env:GRUBCRAFT_BUNDLED = '1'
     cargo build --release -p gc_game --target $target
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 } finally {
     # Later cargo runs in the same terminal keep their own flags.
     $env:RUSTFLAGS = $rustflags
     $env:GRUBCRAFT_UPDATES = $updates
+    $env:GRUBCRAFT_BUNDLED = $null
 }
 $out = "target/$target/release"
 python scripts/check-windows-imports.py "$out/grubcraft.exe"

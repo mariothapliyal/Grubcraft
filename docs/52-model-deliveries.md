@@ -119,7 +119,7 @@ Put `.pak` files in `assets/revamp/` (git ignores it), or name another folder in
 2. `scripts/art-files.py publish ART --public` adds the files the release `art` lacks. By hand only; nothing in CI calls it. Never remove a file from that release: builds that are out there name it.
 3. Commit `ART/art.list` as `assets/art.list`, with the packs' configs.
 
-From then on `scripts/art-files.py fetch` brings the files into `assets/art/` (git ignores it), checking each hash; CI keeps them in its cache (`.github/actions/art`). The bundle scripts put them in `Grubcraft.app/Contents/Resources/art` before signing, and in `Grubcraft/art` on Windows.
+From then on `scripts/art-files.py fetch` brings the files into `assets/art/` (git ignores it), checking each hash; CI keeps them in its cache (`.github/actions/art`). The bundle scripts put them in `Grubcraft.app/Contents/Resources/art` before signing, and in `Grubcraft/art` on Windows. A bundled game looks nowhere else, so its smoke run fails if a bundle lacks them.
 
 ### How it works
 

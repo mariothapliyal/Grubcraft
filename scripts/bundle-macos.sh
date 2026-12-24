@@ -10,6 +10,8 @@ VERSION=$(cargo metadata --no-deps --format-version 1 \
   | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="gc_game"))')
 
 export MACOSX_DEPLOYMENT_TARGET=12.0
+# Look for the art files in the bundle only (crates/gc_art/src/files.rs).
+export GRUBCRAFT_BUNDLED=1
 # The zip players download updates itself from the "latest" release
 # (gc_game/src/updater.rs); development builds never do. A versioned
 # release (a v* tag) stays on its version, so friends keep matching builds.

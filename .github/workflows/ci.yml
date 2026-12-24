@@ -318,6 +318,16 @@ jobs:
           foreach ($f in 'grubcraft.exe.old', 'dxcompiler.dll.old', 'dxil.dll.old', '.update-old.txt') {
             if (-not (Test-Path "target/smoke/Grubcraft/$f")) { throw "$f is missing after the update" }
           }
+          # The zip without art leaves the folder's own where they are.
+          $small = 'target/Grubcraft-Windows-without-art.zip'
+          if (Test-Path $small) {
+            $before = (Get-ChildItem target/smoke/Grubcraft/art -Filter *.pak.zst).Name
+            $small = (Resolve-Path $small).Path
+            $p = Start-Process target/smoke/Grubcraft/grubcraft.exe -ArgumentList '--apply-update', "`"$small`"" -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne 0) { throw "the update without art failed ($($p.ExitCode))" }
+            $after = (Get-ChildItem target/smoke/Grubcraft/art -Filter *.pak.zst).Name
+            if (Compare-Object $before $after) { throw 'the art files changed' }
+          }
           if (Test-Path target/smoke/Grubcraft/.update) { throw 'the unpacked update was left behind' }
       # Then as a player with a Vulkan driver starts it, from the main menu:
       # the game takes Vulkan first on Windows. Mesa's lavapipe stands in for

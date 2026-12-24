@@ -19,6 +19,10 @@ pub const FOLDER: &str = "art";
 /// Says where the art files are instead, for tests and odd installs.
 const ENV: &str = "GRUBCRAFT_ART";
 
+/// Whether this is a build for players (the bundle scripts say so), which
+/// has no checkout to fall back on: a bundle without its art must show it.
+const BUNDLED: bool = !env!("BUNDLED").is_empty();
+
 /// The files this program was built with.
 ///
 /// # Panics
@@ -48,7 +52,7 @@ pub fn folder() -> PathBuf {
         .and_then(|exe| folder_of(&exe.canonicalize().unwrap_or(exe)))
         .unwrap_or_default();
     let checkout = Path::new(env!("ASSETS")).join(FOLDER);
-    if !beside.is_dir() && checkout.is_dir() {
+    if !BUNDLED && !beside.is_dir() && checkout.is_dir() {
         checkout
     } else {
         beside
@@ -98,6 +102,9 @@ impl Aligned {
 pub fn each(mut then: impl FnMut(&str, &[u8]) -> Result<(), String>) -> Vec<Fault> {
     let files = list();
     if files.is_empty() {
+        if BUNDLED {
+            return Vec::new();
+        }
         let checkout = || Path::new(env!("ASSETS")).join("revamp");
         return each_loose(
             &std::env::var_os(ENV).map_or_else(checkout, PathBuf::from),
@@ -230,7 +237,8 @@ mod tests {
         let path = dir.join(file.file_name());
         std::fs::write(&path, &bytes).unwrap();
         let got = unpack(&dir, &file).unwrap();
-        assert!(got.bytes() == pack);
+        let same = got.bytes() == pack;
+        assert!(same, "33 MB, too long to print");
         assert_eq!(got.bytes().as_ptr().align_offset(16), 0);
         // A list that says otherwise of it.
         for unpacked in [file.unpacked - 1, file.unpacked + 1, FRAME as u64, 0] {

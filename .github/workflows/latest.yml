@@ -73,7 +73,7 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Grubcraft latest (main @ $short)" \
-            --notes "The newest build from main, commit $short. On a Mac, right-click the app and choose Open the first time you run it."
+            --notes "The newest build from main, commit $short. On a Mac, right-click the app and choose Open the first time you run it. Take Grubcraft-macOS.zip or Grubcraft-Windows.zip; a zip called without-art is for the game's own Update button and does not work by itself."
           # Last, once the zips are up: the game offers a build as soon as
           # its build.txt is there.
           gh release upload latest build.txt
