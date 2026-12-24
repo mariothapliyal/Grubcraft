@@ -152,4 +152,16 @@ def ramp(G):
     wps = [wp(.42, .66), wp(1.08, .62)]; G.add2('WingPlate', None, (([0, .01, .05, .2, .36, .52, .67, .71, .72, 1], [0, .015, .08, .92, .985, 1]), ([0, .04, .36, .68, .72, 1], [0, .08, .92, 1]), ([0, .36, .72, 1], [0, 1]), ([0, .72, 1], [0, 1])), SHELL(team=lambda c: paint_(c) * (1 - c.get('inner'))), None, inst=wps, feat=wps[0][0].feat, dens=.8)
 def make(name='climbing-hulk'):
     G = Giant(name, 'siege/brood/climbing-hulk/climbing-hulk.glb'); G.ao_off = .03; body(G); limbs(G); deck(G); ramp(G); return G
-if __name__ == '__main__': g = make(); settle(g); g.main()
+def dock(G, up=79.0, tip=9.0, leg=15.0):
+    """The ramp lands above a 4.37 m parapet: the first half rises 11 degrees, the tip lies level. It used to slope 18 degrees down
+    through it. Same timing; the forelegs rise with it and still grip its end."""
+    from creature_kit import qmul, qmat
+    c = Clips(G.rig); G.rig = (c.j, c.bin); q = c.track('Attack', 'Ramp1', 'rotation'); n = len(q); a = 2 * np.arctan2(q[:, 0].astype(float), q[:, 3]); w = smooth(np.radians(45), np.radians(105), a); top = a.max()
+    a2 = np.where(a > 0, a * np.radians(up) / top, a); q[:] = np.stack([np.sin(a2 / 2), 0 * a, 0 * a, np.cos(a2 / 2)], -1)
+    q = c.track('Attack', 'Ramp2', 'rotation'); b = 2 * np.arctan2(q[:, 0].astype(float), q[:, 3]) + np.radians(tip) * w; q[:] = np.stack([np.sin(b / 2), 0 * b, 0 * b, np.cos(b / 2)], -1)
+    for s in 'LR':
+        nm = f'{s}1.femur'; q = c.track('Attack', nm, 'rotation'); p = c.parent[c.name[nm]]
+        for f in range(n):
+            R = c.pose('Attack', f)[p][:3, :3]; R = R / np.linalg.norm(R, axis=0); ax = R.T @ V(-1, 0, 0); h = np.radians(leg) * w[f] / 2; q[f] = qmul(np.r_[ax * np.sin(h), np.cos(h)][None], q[f].astype(float)[None])[0]
+def clips(G): settle(G); dock(G)
+if __name__ == '__main__': g = make(); clips(g); g.main()
