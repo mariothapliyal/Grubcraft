@@ -19,6 +19,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from faction_common import lin_to_srgb, resize_wrap, smoothstep, srgb_to_lin  # noqa: E402
+
 SETS = Path(os.environ.get("FACTION_SETS", "sets"))  # fetch.py's OUT_DIR
 GEN = Path(os.environ.get("FACTION_PREVIEWS", "previews"))
 W = 2048  # working size
@@ -70,11 +73,6 @@ def warp(a, dx, dy):
             + a[y1, x0] * (1 - fx) * fy + a[y1, x1] * fx * fy)
 
 
-def smooth(e0, e1, x):
-    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
-
-
 def ramp(t, stops, cols):
     """Piecewise-linear sRGB gradient (cols in 0..255) indexed by t in 0..1. Returns sRGB 0..1."""
     cols = np.asarray(cols, np.float32)
@@ -84,35 +82,10 @@ def ramp(t, stops, cols):
     return out / 255.0
 
 
-def srgb_to_lin(c):
-    c = np.clip(c, 0.0, 1.0)
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).astype(np.float32)
-
-
-def lin_to_srgb(c):
-    c = np.clip(c, 0.0, 1.0)
-    return np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.power(c, 1 / 2.4) - 0.055).astype(np.float32)
-
-
 # ---------------------------------------------------------------- resampling (periodic)
-def resample(a, out, inp, pad):
-    """Wrap-pad by pad px, Lanczos resize to out, crop the pad. Keeps tile edges continuous."""
-    pw = [(pad, pad), (pad, pad)] + [(0, 0)] * (a.ndim - 2)
-    chans = a if a.ndim == 3 else a[..., None]
-    res = []
-    for c in range(chans.shape[2]):
-        p = np.pad(chans[..., c].astype(np.float32), pw[:2], mode="wrap")
-        size = (inp + 2 * pad) * out // inp
-        im = Image.fromarray(p).resize((size, size), Image.LANCZOS)
-        cut = pad * out // inp
-        res.append(np.asarray(im, np.float32)[cut:cut + out, cut:cut + out])
-    r = np.stack(res, axis=-1)
-    return r if a.ndim == 3 else r[..., 0]
-
-
 def to_work(a1k):
     """1024 scan array to 2048 working array, periodic."""
-    return resample(a1k, W, 1024, 16)
+    return resize_wrap(a1k, W, 16)
 
 
 def scan_path(set_id, suffix):
@@ -169,8 +142,8 @@ def flatten_wide(lin, sigma=260):
 
 
 def finish(name, col_srgb, rough, ao, disp, nxy_h, nxy_scan, scan_w, target_luma, sources):
-    """scan_w is a scalar or a per-pixel weight on the scan normal xy."""
-    """Calibrate mean linear luma, pack the maps, write the five JPGs and SOURCE.txt."""
+    """Calibrate mean linear luma, pack the maps, write the five JPGs and SOURCE.txt.
+    scan_w is a scalar or a per-pixel weight on the scan normal xy."""
     lin = srgb_to_lin(col_srgb)
     lin = flatten_wide(lin)
     m = float((lin @ LUMA).mean())
@@ -182,14 +155,14 @@ def finish(name, col_srgb, rough, ao, disp, nxy_h, nxy_scan, scan_w, target_luma
     lo, hi = np.percentile(disp, [0.5, 99.5])
     disp = np.clip((disp - lo) / (hi - lo + 1e-9), 0.0, 1.0)
 
-    col8 = lin_to_srgb(resample(lin, OUT, W, 32))
-    nx1 = resample(nx, OUT, W, 32)
-    ny1 = resample(ny, OUT, W, 32)
-    nz1 = resample(nz, OUT, W, 32)
+    col8 = lin_to_srgb(resize_wrap(lin, OUT, 32))
+    nx1 = resize_wrap(nx, OUT, 32)
+    ny1 = resize_wrap(ny, OUT, 32)
+    nz1 = resize_wrap(nz, OUT, 32)
     nx1, ny1, nz1 = unit((nx1, ny1, nz1))
-    rough1 = np.clip(resample(rough, OUT, W, 32), 0, 1)
-    ao1 = np.clip(resample(ao, OUT, W, 32), 0, 1)
-    disp1 = np.clip(resample(disp, OUT, W, 32), 0, 1)
+    rough1 = np.clip(resize_wrap(rough, OUT, 32), 0, 1)
+    ao1 = np.clip(resize_wrap(ao, OUT, 32), 0, 1)
+    disp1 = np.clip(resize_wrap(disp, OUT, 32), 0, 1)
 
     d = SETS / name
     d.mkdir(parents=True, exist_ok=True)
@@ -238,7 +211,6 @@ def edge_net(rng, n, width_px):
 # ---------------------------------------------------------------- brood_flesh
 FLESH_STOPS = [0.0, 0.3, 0.55, 0.8, 1.0]
 FLESH_COLS = [(30, 10, 12), (58, 16, 20), (84, 26, 28), (112, 44, 40), (146, 80, 68)]
-BROWN_COLS = [(34, 20, 14), (60, 38, 24), (86, 56, 36), (110, 74, 48), (132, 92, 60)]
 
 
 def make_flesh(rng):
@@ -251,9 +223,9 @@ def make_flesh(rng):
     v_mid = 0.8 * warp(edge_net(rng, 110, 26.0), 0.7 * wx, 0.7 * wy)
     v_fine = 0.4 * warp(edge_net(rng, 260, 12.0), 0.4 * wx, 0.4 * wy)
 
-    pores = smooth(1.6, 2.5, noise(rng, 120, 0.2))
+    pores = smoothstep(1.6, 2.5, noise(rng, 120, 0.2))
     h = 0.35 * lumps + 0.12 * lumps2 + 2.2 * v_thick + 0.8 * v_mid + 0.3 * v_fine - 0.12 * pores
-    wet = smooth(-0.6, 0.8, -lumps)        # hollows hold the sheen
+    wet = smoothstep(-0.6, 0.8, -lumps)        # hollows hold the sheen
     rough = 0.5 - 0.22 * wet + 0.05 * v_thick - 0.04 * pores + 0.02 * noise(rng, 300, 0.3)
     rough = np.clip(rough, 0.25, 0.5).astype(np.float32)
 
@@ -262,10 +234,10 @@ def make_flesh(rng):
     tl_hp = (tl_hp - blur(tl_hp, 12)) / (tl_hp.std() + 1e-9)
 
     # hollows near black-brown, lumps dull wine, pale sinew only on the veins
-    lump_t = smooth(-1.4, 1.6, lumps)
+    lump_t = smoothstep(-1.4, 1.6, lumps)
     col = ramp(np.clip(lump_t + 0.04 * tl_hp, 0, 1), [0.0, 0.5, 1.0],
                [(16, 9, 7), (38, 18, 17), (60, 28, 27)])
-    sinew = smooth(0.4, 0.85, v_thick) + 0.15 * smooth(0.5, 0.9, v_mid)
+    sinew = smoothstep(0.4, 0.85, v_thick) + 0.15 * smoothstep(0.5, 0.9, v_mid)
     sinew = np.clip(sinew, 0, 1)[..., None]
     col = col * (1 - 0.5 * sinew) + np.array([128, 98, 90], np.float32) / 255 * 0.5 * sinew
     col *= (1.0 - 0.4 * pores)[..., None]
@@ -276,17 +248,16 @@ def build_flesh():
     rng = np.random.default_rng(20261)
     h, rough, col, tig = make_flesh(rng)
     ao = cavity_ao(h, 14, 0.5)
-    ao = np.clip(ao * (1 - 0.25 * smooth(1.6, 2.5, noise(rng, 120, 0.2))), 0.3, 1).astype(np.float32)
+    ao = np.clip(ao * (1 - 0.25 * smoothstep(1.6, 2.5, noise(rng, 120, 0.2))), 0.3, 1).astype(np.float32)
     snx, sny = height_normal(h, 0.42)
     scan_n = load_rgb("tiger_rock", "NormalGL") * 2 - 1
     # tiger_rock normal, its xy part, mixed in as fine grain
     sx, sy = scan_n[..., 0], scan_n[..., 1]
-    disp = h
     sources = [
         "brood_flesh: made by our own script (tools/ground_textures/faction_brood.py)",
         "uses Poly Haven scan tiger_rock for colour mottling and fine normal grain:",
     ] + scan_sources("tiger_rock")
-    return finish("brood_flesh", col, rough, ao, disp, (snx, sny), (sx, sy), 0.35, 0.045, sources)
+    return finish("brood_flesh", col, rough, ao, h, (snx, sny), (sx, sy), 0.35, 0.045, sources)
 
 
 # ---------------------------------------------------------------- brood_resin
@@ -347,7 +318,7 @@ def build_resin():
     # dark glossy brown-black resin; amber only in a thin translucent line along the crest
     t = np.clip(0.5 + 0.3 * noise(rng, 6, 0.4), 0, 1)
     col = ramp(np.clip(t * 0.6 + 0.5 * dome * 0.6 + 0.3 * ridge_a * 0.5, 0, 1), [0.0, 1.0], [(22, 16, 13), (62, 42, 32)])
-    keep = smooth(0.2, 0.9, noise(rng, 12, 0.4))
+    keep = smoothstep(0.2, 0.9, noise(rng, 12, 0.4))
     amber = np.clip(np.exp(-(ea_w / 5.0) ** 2) * keep, 0, 1)
     amber = (amber * 0.7)[..., None].astype(np.float32)
     col = col * (1 - amber) + np.array([200, 120, 50], np.float32) / 255 * amber
@@ -376,12 +347,12 @@ def build_edge():
     dk = 1.0 - ro
     dk_hp = dk - blur(dk, 6)
     dk_hp = dk_hp / (dk_hp.std() + 1e-9)
-    tend_scan = smooth(1.5, 2.6, dk_hp)
+    tend_scan = smoothstep(1.5, 2.6, dk_hp)
     wx = noise(rng, 3, 0.5) * 60
     wy = noise(rng, 3, 0.5) * 60
     fine = warp(noise(rng, 34, 0.3), wx, wy)
     v_f = np.exp(-(fine / 0.15) ** 2)
-    tend_m = smooth(0.25, 0.6, noise(rng, 4, 0.4))
+    tend_m = smoothstep(0.25, 0.6, noise(rng, 4, 0.4))
     tend = np.clip(0.9 * tend_scan + 1.1 * v_f, 0, 1) * (0.5 + 0.5 * tend_m)
     tend = np.clip(tend, 0, 1).astype(np.float32)
 
@@ -391,7 +362,7 @@ def build_edge():
     root = warp(edge_net(rng, 90, 14.0), wx, wy)
     pm = np.maximum(tongue, 0.8 * root) + 0.12 * noise(rng, 40, 0.3)
     thr = np.percentile(pm, 64)
-    mask = smooth(thr - 0.1, thr + 0.1, pm).astype(np.float32)
+    mask = smoothstep(thr - 0.1, thr + 0.1, pm).astype(np.float32)
     wrinkle = noise(rng, 40, 0.3)
 
     tl_fl = np.clip(0.5 * noise(rng, 90, 0.3), -1, 1)

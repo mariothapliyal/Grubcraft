@@ -1,6 +1,7 @@
 // The ground of each faction's land, from textures (faction_ground.rs).
 //
-// Each faction has three kits, at FG_FIRST + 3 * its place here: the Clans
+// Each faction has three kits (FG_CLANS_YARD and so on are their layers,
+// which faction_ground.rs finds by name and puts in front): the Clans
 // (trodden yard, stone paving, a tilled plot), the Brood (flesh, resin,
 // fringe), the Concord (ash, slabs, bones), the Choir (frost, plates,
 // shards). `fg_land` lays them: by how far the ground is from the nearest
@@ -51,7 +52,7 @@ fn fg_over(a: FgKit, b: FgKit, k: f32, sharp: f32) -> FgKit {
 
 // How far `fg_over` has to be told to lay `b` before any height at all would
 // leave some of `a` showing, and before any would let `b` show: a kit that
-// cannot show is not read.
+// cannot show is not read (and laying another over it hides it).
 const FG_ALL: f32 = 0.89;
 const FG_NONE: f32 = 0.11;
 
@@ -102,53 +103,65 @@ fn fg_kind(xz: vec2<f32>) -> u32 {
 // The Clans: a yard of trodden earth, stone paving against the walls, and
 // farm plots with their banks where the land is wide enough to hold them.
 fn fg_clans(xz: vec2<f32>, dist: f32, dx: vec2<f32>, dy: vec2<f32>, px: f32) -> FgKit {
-    var k = fg_read(FG_FIRST, xz, dx, dy, fg_turn(xz));
     // Damp, dark earth and dry dust, over several tiles.
     let damp = vnoise(xz * 0.19 + vec2<f32>(11.0, 3.0)) * 0.65 + vnoise(xz * 0.7) * 0.35;
-    k.col = k.col * mix(vec3<f32>(0.42, 0.48, 0.55), vec3<f32>(0.80, 0.96, 1.20), smoothstep(0.25, 0.75, damp));
-
-    // A plot stands whole or not at all: its middle says.
-    let cell = floor(xz / FG_PLOT);
-    let mid = (cell + 0.5) * FG_PLOT;
-    let at = textureSampleLevel(land_map, soft_sampler, mid / f32(textureDimensions(land_map).x), 0.0);
-    let pick = hash2(cell + vec2<f32>(7.0, 3.0));
-    if at.r > 0.6 && at.b * 63.75 > 3.6 && pick > 0.12 {
-        var p = xz - mid;
-        var ex = dx;
-        var ey = dy;
-        let turned = hash2(cell + vec2<f32>(19.0, 5.0)) > 0.5;
-        if turned {
-            p = vec2<f32>(p.y, -p.x);
-            ex = vec2<f32>(dx.y, -dx.x);
-            ey = vec2<f32>(dy.y, -dy.x);
-        }
-        var f = fg_read(FG_FIRST + 2, p + 0.5 * FG_PLOT, ex, ey, 0.0);
-        if turned {
-            f.tilt = vec2<f32>(-f.tilt.y, f.tilt.x);
-        }
-        // What grows on it: young green, ripe gold, or nothing yet.
-        let ragged = vnoise(xz * 6.0) * 0.6 + vnoise(xz * 13.0) * 0.4;
-        let row = smoothstep(0.35, 0.75, f.h + (ragged - 0.5) * 0.6 * (1.0 - smoothstep(0.05, 0.2, px)));
-        let stand = smoothstep(0.28, 0.5, vnoise(xz * 0.5 + pick * 40.0) + 0.12);
-        let green = vec3<f32>(0.060, 0.098, 0.018);
-        let gold = vec3<f32>(0.255, 0.175, 0.058);
-        let crop = select(gold, green, pick > 0.45);
-        let grown = select(0.0, 0.85, pick < 0.8);
-        f.col = f.col * vec3<f32>(0.86, 0.72, 0.62);
-        f.col = mix(f.col, crop * (0.55 + 0.9 * ragged), row * stand * grown);
-        // Its edge breaks up into the paths between the plots.
-        let edge = 0.5 * FG_PLOT - max(abs(p.x), abs(p.y));
-        k = fg_over(k, f, smoothstep(0.0, 0.5, edge + (ragged - 0.5) * 0.25), 0.6);
-    }
-
     // Paving round the walls, worn away in places.
     let pave = 1.0 - smoothstep(0.7, 2.3, dist + (fg_patch(xz * 0.6 + 21.0) - 0.42) * 3.4);
+    var k: FgKit;
+    if pave < FG_ALL {
+        // A plot stands whole or not at all: its middle says.
+        let cell = floor(xz / FG_PLOT);
+        let mid = (cell + 0.5) * FG_PLOT;
+        let at = textureSampleLevel(land_map, soft_sampler, mid / f32(textureDimensions(land_map).x), 0.0);
+        let pick = hash2(cell + vec2<f32>(7.0, 3.0));
+        var plot = 0.0;
+        var ragged = 0.0;
+        if at.r > 0.6 && at.b * 63.75 > 3.6 && pick > 0.12 {
+            // Its edge breaks up into the paths between the plots.
+            ragged = vnoise(xz * 6.0) * 0.6 + vnoise(xz * 13.0) * 0.4;
+            let edge = 0.5 * FG_PLOT - max(abs(xz.x - mid.x), abs(xz.y - mid.y));
+            plot = smoothstep(0.0, 0.5, edge + (ragged - 0.5) * 0.25);
+        }
+        if plot < FG_ALL {
+            k = fg_read(FG_CLANS_YARD, xz, dx, dy, fg_turn(xz));
+            k.col = k.col * mix(vec3<f32>(0.42, 0.48, 0.55), vec3<f32>(0.80, 0.96, 1.20), smoothstep(0.25, 0.75, damp));
+        }
+        if plot > FG_NONE {
+            k = fg_over(k, fg_plot(xz, xz - mid, cell, pick, ragged, dx, dy, px), plot, 0.6);
+        }
+    }
     if pave > FG_NONE {
-        var s = fg_read(FG_FIRST + 1, xz, dx, dy, 0.0);
+        var s = fg_read(FG_CLANS_PAVING, xz, dx, dy, 0.0);
         s.col = s.col * mix(vec3<f32>(0.85), vec3<f32>(1.35, 1.27, 1.14), damp);
         k = fg_over(k, s, pave, 1.0);
     }
     return k;
+}
+
+// The plot at `cell`, `from_mid` off its middle, and what grows on it: young
+// green, ripe gold, or nothing yet. `pick` and `ragged`: the plot's own number
+// and the noise that frays it.
+fn fg_plot(xz: vec2<f32>, from_mid: vec2<f32>, cell: vec2<f32>, pick: f32, ragged: f32, dx: vec2<f32>, dy: vec2<f32>, px: f32) -> FgKit {
+    var p = from_mid;
+    var ex = dx;
+    var ey = dy;
+    let turned = hash2(cell + vec2<f32>(19.0, 5.0)) > 0.5;
+    if turned {
+        p = vec2<f32>(p.y, -p.x);
+        ex = vec2<f32>(dx.y, -dx.x);
+        ey = vec2<f32>(dy.y, -dy.x);
+    }
+    var f = fg_read(FG_CLANS_PLOT, p + 0.5 * FG_PLOT, ex, ey, 0.0);
+    if turned {
+        f.tilt = vec2<f32>(-f.tilt.y, f.tilt.x);
+    }
+    let row = smoothstep(0.35, 0.75, f.h + (ragged - 0.5) * 0.6 * (1.0 - smoothstep(0.05, 0.2, px)));
+    let stand = smoothstep(0.28, 0.5, vnoise(xz * 0.5 + pick * 40.0) + 0.12);
+    let crop = select(vec3<f32>(0.255, 0.175, 0.058), vec3<f32>(0.060, 0.098, 0.018), pick > 0.45);
+    let grown = select(0.0, 0.85, pick < 0.8);
+    f.col = f.col * vec3<f32>(0.86, 0.72, 0.62);
+    f.col = mix(f.col, crop * (0.55 + 0.9 * ragged), row * stand * grown);
+    return f;
 }
 
 // The Brood: living flesh, veined and wet, with resin poured round the hives
@@ -164,30 +177,22 @@ fn fg_brood(xz: vec2<f32>, reach: f32, dist: f32, dx: vec2<f32>, dy: vec2<f32>) 
     if pour < FG_ALL {
         let m = fg_turn(xz);
         if grown < FG_ALL {
-            k = fg_read(FG_FIRST + 5, xz, dx, dy, m);
+            k = fg_read(FG_BROOD_EDGE, xz, dx, dy, m);
         }
         if grown > FG_NONE {
             let q = FG_FLESH;
-            var f = fg_read(FG_FIRST + 3, xz * q, dx * q, dy * q, m);
+            var f = fg_read(FG_BROOD_FLESH, xz * q, dx * q, dy * q, m);
             // Old, bruised and near black in places, raw in others.
             f.col = f.col * mix(vec3<f32>(0.20, 0.22, 0.27), vec3<f32>(0.66, 0.60, 0.56), smoothstep(0.25, 0.75, old));
             f.tilt = f.tilt * 0.75;
-            if grown < FG_ALL {
-                k = fg_over(k, f, grown, 0.8);
-            } else {
-                k = f;
-            }
+            k = fg_over(k, f, grown, 0.8);
         }
     }
     if pour > FG_NONE {
-        var r = fg_read(FG_FIRST + 4, xz, dx, dy, 0.0);
+        var r = fg_read(FG_BROOD_RESIN, xz, dx, dy, 0.0);
         r.col = r.col * vec3<f32>(0.62, 0.50, 0.42);
         r.rough = r.rough * 0.8;
-        if pour < FG_ALL {
-            k = fg_over(k, r, pour, 1.0);
-        } else {
-            k = r;
-        }
+        k = fg_over(k, r, pour, 1.0);
     }
     return k;
 }
@@ -195,22 +200,26 @@ fn fg_brood(xz: vec2<f32>, reach: f32, dist: f32, dx: vec2<f32>, dy: vec2<f32>) 
 // The Concord: dead ash, split where it dried, with the slabs of old graves
 // round the buildings and bones lying in drifts.
 fn fg_concord(xz: vec2<f32>, dist: f32, dx: vec2<f32>, dy: vec2<f32>) -> FgKit {
-    var k = fg_read(FG_FIRST + 6, xz, dx, dy, fg_turn(xz));
-    let burnt = fg_patch(xz * 0.23 + vec2<f32>(3.0, 29.0));
-    k.col = k.col * mix(vec3<f32>(0.22, 0.22, 0.25), vec3<f32>(0.82, 0.80, 0.78), smoothstep(0.25, 0.75, burnt));
-    let bones = smoothstep(0.48, 0.60, fg_patch(xz * 0.27 + 70.0));
-    if bones > FG_NONE {
-        let q = FG_BONES;
-        var b = fg_read(FG_FIRST + 8, xz * q, dx * q, dy * q, 0.0);
-        // The bones are the pale of it; the ash they lie in is as dark as the
-        // rest.
-        b.col = b.col * mix(vec3<f32>(0.50, 0.50, 0.54), vec3<f32>(1.45, 1.38, 1.22), smoothstep(0.15, 0.27, b.col.g));
-        k = fg_over(k, b, bones, 1.0);
-    }
+    let q = FG_BONES;
     let paved = 1.0 - smoothstep(1.6, 4.0, dist + (fg_patch(xz * 0.5 + 21.0) - 0.5) * 4.0);
+    var k: FgKit;
+    if paved < FG_ALL {
+        let bones = smoothstep(0.48, 0.60, fg_patch(xz * 0.27 + 70.0));
+        if bones < FG_ALL {
+            k = fg_read(FG_CONCORD_ASH, xz, dx, dy, fg_turn(xz));
+            let burnt = fg_patch(xz * 0.23 + vec2<f32>(3.0, 29.0));
+            k.col = k.col * mix(vec3<f32>(0.22, 0.22, 0.25), vec3<f32>(0.82, 0.80, 0.78), smoothstep(0.25, 0.75, burnt));
+        }
+        if bones > FG_NONE {
+            var b = fg_read(FG_CONCORD_BONES, xz * q, dx * q, dy * q, 0.0);
+            // The bones are the pale of it; the ash they lie in is as dark as
+            // the rest.
+            b.col = b.col * mix(vec3<f32>(0.50, 0.50, 0.54), vec3<f32>(1.45, 1.38, 1.22), smoothstep(0.15, 0.27, b.col.g));
+            k = fg_over(k, b, bones, 1.0);
+        }
+    }
     if paved > FG_NONE {
-        let q = FG_BONES;
-        k = fg_over(k, fg_read(FG_FIRST + 7, xz * q, dx * q, dy * q, 0.0), paved, 1.0);
+        k = fg_over(k, fg_read(FG_CONCORD_SLABS, xz * q, dx * q, dy * q, 0.0), paved, 1.0);
     }
     return k;
 }
@@ -228,22 +237,18 @@ fn fg_choir(xz: vec2<f32>, dist: f32, dx: vec2<f32>, dy: vec2<f32>) -> FgKit {
     let hoar = vnoise(xz * 0.21 + vec2<f32>(31.0, 2.0)) * 0.6 + vnoise(xz * 1.1) * 0.4;
     var k: FgKit;
     if plated < FG_ALL {
-        k = fg_read(FG_FIRST + 9, xz, dx, dy, fg_turn(xz));
+        k = fg_read(FG_CHOIR_FROST, xz, dx, dy, fg_turn(xz));
         k.col = k.col * mix(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(1.55, 1.60, 1.75), smoothstep(0.3, 0.7, hoar));
     }
     if plated > FG_NONE {
         let q = FG_PLATES;
-        var c = fg_read(FG_FIRST + 10, xz * q, dx * q, dy * q, 0.0);
+        var c = fg_read(FG_CHOIR_PLATES, xz * q, dx * q, dy * q, 0.0);
         c.col = c.col * mix(vec3<f32>(0.22, 0.24, 0.36), vec3<f32>(0.80, 0.84, 1.00), smoothstep(0.25, 0.75, hoar));
-        if plated < FG_ALL {
-            k = fg_over(k, c, plated, 0.8);
-        } else {
-            k = c;
-        }
+        k = fg_over(k, c, plated, 0.8);
     }
     let shards = smoothstep(0.58, 0.70, fg_patch(xz * 0.33 + 55.0));
     if shards > FG_NONE {
-        var s = fg_read(FG_FIRST + 11, xz, dx, dy, 0.0);
+        var s = fg_read(FG_CHOIR_SHARDS, xz, dx, dy, 0.0);
         s.col = s.col * vec3<f32>(0.62, 0.70, 0.80);
         k = fg_over(k, s, shards, 1.0);
     }
@@ -301,7 +306,7 @@ fn fg_glow(xz: vec2<f32>, px: f32) -> vec3<f32> {
     }
     let dist = land.b * 63.75;
     if kind == LAND_CHOIR {
-        let crack = 1.0 - smoothstep(0.12, 0.38, fg_height(FG_FIRST + 10, xz * FG_PLATES, px * FG_PLATES, 0.0));
+        let crack = 1.0 - smoothstep(0.12, 0.38, fg_height(FG_CHOIR_PLATES, xz * FG_PLATES, px * FG_PLATES, 0.0));
         if crack <= 0.0 {
             return vec3<f32>(0.0);
         }
@@ -312,6 +317,6 @@ fn fg_glow(xz: vec2<f32>, px: f32) -> vec3<f32> {
     if beat <= 0.0 {
         return vec3<f32>(0.0);
     }
-    let vein = smoothstep(0.62, 0.85, fg_height(FG_FIRST + 3, xz * FG_FLESH, px * FG_FLESH, fg_turn(xz)));
+    let vein = smoothstep(0.62, 0.85, fg_height(FG_BROOD_FLESH, xz * FG_FLESH, px * FG_FLESH, fg_turn(xz)));
     return vec3<f32>(0.55, 0.07, 0.05) * vein * cover * beat * 0.35;
 }
