@@ -30,6 +30,7 @@ mod looks;
 mod overlay;
 mod particle_atlas;
 mod particles;
+mod plants;
 mod post;
 mod quality;
 mod real;
@@ -2486,6 +2487,31 @@ impl Renderer {
     /// Upload the scenery models (trees, bushes, grass, rocks) once.
     pub fn set_scenery(&mut self, scenery: &gc_assets::scenery::Scenery<'_>) -> Result<(), String> {
         self.scenery.upload(&self.device, &self.queue, scenery)
+    }
+
+    /// Whether the realistic look is on (real.rs).
+    pub fn realistic() -> bool {
+        real::on()
+    }
+
+    /// Upload the realistic look's own scenery (plants.rs), after
+    /// [`Renderer::set_scenery`]: a batch's model past the scenery pack's is
+    /// one of these. The `n`th one's top moves `sways[n]` tiles in a gust.
+    pub fn set_plants(
+        &mut self,
+        models: &gc_assets::model::Models<'_>,
+        sways: &[f32],
+    ) -> Result<(), String> {
+        let plants = plants::Plants::new(
+            &self.device,
+            &self.queue,
+            &self.bind_group_layout,
+            self.hdr_target,
+            models,
+            sways,
+        )?;
+        self.scenery.set_plants(plants);
+        Ok(())
     }
 
     /// Hand over the frame's scenery: `instances` in runs, each run a batch
@@ -5269,6 +5295,7 @@ mod tests {
         // Ultra's shadows and light in the air (the three Ultra entries
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
+        sources.push(plants::shader_source());
         for high in [false, true] {
             sources.push(rock::world_source_for(high));
             sources.push(post(high));
