@@ -1595,7 +1595,14 @@ impl Structures {
     /// The footprint of the finished main building of `owner`'s nearest
     /// `here`: where a caravan's cargo comes home to.
     pub(crate) fn nearest_main(&self, owner: PlayerId, here: FxVec2) -> Option<[i32; 4]> {
-        self.nearest_finished(owner, here, |i| self.stats_of(i).role == Role::Main)
+        self.main_near(owner, here).map(|i| self.footprint(i))
+    }
+
+    /// The finished main building of `owner`'s nearest `here`.
+    pub(crate) fn main_near(&self, owner: PlayerId, here: FxVec2) -> Option<usize> {
+        (self.finished_of(owner))
+            .filter(|&i| self.stats_of(i).role == Role::Main)
+            .min_by_key(|&i| (nearest_point(self.footprint(i), here) - here).length_sq_raw())
     }
 
     /// `owner`'s supply cap: what their finished buildings add, up to

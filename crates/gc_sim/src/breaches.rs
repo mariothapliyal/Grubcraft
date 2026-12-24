@@ -8,7 +8,9 @@
 //! - **Gap** ([`GAP_PERMILLE`]): foot of either side squeeze through it, a
 //!   tile wide. Heavy cavalry, monsters and engines ([`Load`]) don't fit:
 //!   they need a full breach, a gate or a ramp. Nobody can stand on it, so
-//!   it cuts the walkway in two, and it holds back no flood.
+//!   it cuts the walkway in two, and it holds back no flood. (A Choir wall
+//!   its own side walks through, [`crate::structures::PASS`], is light: it
+//!   gets no gap, and stands till it falls or its power is cut.)
 //! - Then it falls, and the **breach** is open to all.
 //!
 //! Mending takes the steps back, and a gap is walled up again at
@@ -54,11 +56,12 @@ impl Structures {
         if !self.weakens(i) {
             return Wear::Sound;
         }
-        match self.left_permille(i) {
-            _ if self.gapped[i] => Wear::Gap,
-            ..=BARE_PERMILLE => Wear::Bare,
-            ..=CRACKED_PERMILLE => Wear::Cracked,
-            _ => Wear::Sound,
+        let left = self.left_permille(i);
+        match () {
+            () if self.gapped[i] => Wear::Gap,
+            () if left <= BARE_PERMILLE => Wear::Bare,
+            () if left <= CRACKED_PERMILLE => Wear::Cracked,
+            () => Wear::Sound,
         }
     }
 
@@ -75,7 +78,11 @@ impl Structures {
     /// [`Structures::work_gates`]).
     pub(crate) fn open_gaps(&mut self, regs: &Regiments, nav: &mut Nav) {
         for i in 0..self.gapped.len() {
-            if !self.stands(i) || !self.weakens(i) {
+            // (Most walls, most ticks, are sound.)
+            if !self.gapped[i] && !(self.stands(i) && self.hurt(i)) {
+                continue;
+            }
+            if !self.stands(i) || !self.weakens(i) || self.is_door(i) {
                 continue;
             }
             let left = self.left_permille(i);
@@ -110,9 +117,8 @@ impl Structures {
     /// Once a second: the walls whose builders an enemy is close by.
     pub(crate) fn note_fire(&mut self, regs: &Regiments, stances: &Stances) {
         for i in 0..self.under_fire.len() {
-            let worked = self.stands(i)
-                && self.wall_piece(i)
-                && (!self.finished(i) || self.left_permille(i) < 1000);
+            let worked =
+                self.stands(i) && self.wall_piece(i) && (!self.finished(i) || self.hurt(i));
             self.under_fire[i] = worked && {
                 let (foot, owner) = (self.footprint(i), self.owner_of(i));
                 (0..regs.alive.len()).any(|r| {

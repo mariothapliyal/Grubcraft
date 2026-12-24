@@ -16,15 +16,15 @@
 //!   [`WINCH_SECONDS`], unfought, it stands open to everyone, however its
 //!   owner sets it, until they are off it.
 
-use super::{Conquest, Hold, MAX_HELD, Phase};
+use super::{Conquest, Hold, MAX_HELD, Manning, Phase};
 use crate::combat::Block;
 use crate::nav::Nav;
 use crate::regiments::{RegimentHandle, Regiments};
 use crate::stances::Stances;
-use crate::structures::StructureHandle;
+use crate::structures::{StructureHandle, Structures};
 use crate::veins::foot_reaches;
 use crate::{TICKS_PER_SECOND, UnitStats, Vec};
-use gc_fixed::{Angle, Fx};
+use gc_fixed::{Angle, Fx, FxVec2};
 
 /// Ticks between one piece and the next along a walkway: two a second.
 pub const PACE_TICKS: u16 = TICKS_PER_SECOND as u16 / 2;
@@ -38,6 +38,37 @@ pub const WINCH_SECONDS: u8 = 6;
 /// How far along the walkway a regiment looks for an enemy or a gate, in
 /// pieces both ways.
 const LOOK_PIECES: usize = 64;
+
+impl Structures {
+    /// Whether building slot `g` is a finished gate against wall slot `i`.
+    pub(super) fn gate_by(&self, g: usize, i: usize) -> bool {
+        self.is_gate(g) && self.finished(g) && foot_reaches(self.footprint(g), self.footprint(i), 0)
+    }
+
+    /// From the middle of wall slot `i` to the ground beside it: square to
+    /// the wall as drawn, or to `along` where it is no drawn line.
+    pub(super) fn across(&self, i: usize, along: FxVec2) -> FxVec2 {
+        let [x0, y0, x1, y1] = self.line[i];
+        let line = match FxVec2::from_ints(i32::from(x1 - x0), i32::from(y1 - y0)) {
+            FxVec2::ZERO => along,
+            line => line,
+        };
+        Angle::of_vec(FxVec2::new(line.y * -Fx::ONE, line.x)).to_vec() * Fx::from_ratio(3, 2)
+    }
+}
+
+impl Manning {
+    /// Whether another regiment is up against hold `k`'s for a piece of it.
+    fn assailed(&self, k: usize, regs: &Regiments) -> bool {
+        let mine = &self.holds[k].tiles[..usize::from(self.holds[k].held)];
+        (self.holds.iter().enumerate()).any(|(n, h)| {
+            n != k
+                && h.phase == Phase::Holding
+                && regs.climber[h.regiment.index as usize]
+                && mine.contains(&h.tile)
+        })
+    }
+}
 
 impl Conquest {
     /// The wall slots enemies of hold `k` stand on (not those they only
@@ -107,7 +138,10 @@ impl Conquest {
 
     /// One tick of hold `k`'s regiment, slot `r`, up on a walkway: it fights
     /// for the piece before it, or goes on along the wall (see the module
-    /// docs). Those pushed off the wall go into `off`.
+    /// docs). Those pushed off the wall go into `off`. Whether the hold is
+    /// gone: with friends in its way it goes down, to climb again where it
+    /// was sent.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn along(
         &mut self,
         k: usize,
@@ -115,65 +149,103 @@ impl Conquest {
         regs: &mut Regiments,
         units: &[UnitStats],
         stances: &Stances,
+        nav: &Nav,
         off: &mut Vec<RegimentHandle>,
-    ) {
+    ) -> bool {
         let steps = regs.steps(r);
         let o = &mut self.manning.holds[k];
         o.clock = o.clock.saturating_add(steps);
-        if off.contains(&o.regiment) {
-            return;
-        }
         if regs.climber[r] {
             self.contest(k, r, regs, stances, off);
-            return;
+            return false;
         }
         if o.clock < PACE_TICKS || regs.engaged[r].is_some() || regs.cannot_act(r) {
-            return;
+            return false;
         }
         o.clock = 0;
+        // Someone falling on it, though not yet at blows: it stands.
+        if self.manning.assailed(k, regs) {
+            return false;
+        }
         let Some(next) = self.next_piece(k, r, regs, stances) else {
-            return;
+            return false;
         };
         let Some(j) = self.manning.defender(next, k, regs, stances) else {
             let wide = (self.structures.resolve(next)).is_some_and(|i| self.structures.wide(i));
-            // Unless friends stand there.
             if self.manning.has_room(next, k, wide, regs) {
-                self.step_to(k, r, next, regs);
+                self.step_to(k, r, next, regs, nav);
+                return false;
             }
-            return;
+            // Friends stand there: round them by the ground, if sent past.
+            let hold = self.manning.holds[k];
+            let Some(goal) = hold.goal else {
+                return false;
+            };
+            self.set_off(r, goal, hold.ladder, None, regs, units, nav);
+            return true;
         };
-        // A piece someone else is fighting it for already is theirs.
-        if regs.engaged[j].is_none() {
+        // One in a fight already, or about to be, is someone else's.
+        let busy = regs.engaged[j].is_some()
+            || regs.climber[j]
+            || (self.manning.find(j)).is_some_and(|d| self.manning.assailed(d, regs));
+        if !busy {
             self.assail(k, r, next, j, regs, units);
         }
+        false
     }
 
     /// Hold `k`'s regiment, slot `r`, steps along to the free piece `next`
     /// beside its own, giving up those furthest behind that it no longer
-    /// needs.
-    fn step_to(&mut self, k: usize, r: usize, next: StructureHandle, regs: &mut Regiments) {
-        let Some(i) = self.structures.resolve(next) else {
+    /// needs. It comes down beside where it stands, on the side it would
+    /// have.
+    fn step_to(
+        &mut self,
+        k: usize,
+        r: usize,
+        next: StructureHandle,
+        regs: &mut Regiments,
+        nav: &Nav,
+    ) {
+        let s = &self.structures;
+        let Some(i) = s.resolve(next) else {
             return;
         };
         let was = self.manning.holds[k];
-        let own = &was.tiles[..usize::from(was.held)];
         let want = usize::from(regs.models[r]).clamp(1, MAX_HELD);
-        let stretch = self.walkway_stretch(i);
-        let s = &self.structures;
         let o = &mut self.manning.holds[k];
         o.tile = next;
-        let (mut held, mut room) = (0, 0);
-        for &j in &stretch {
-            let t = s.handle(j);
-            if room < want && (t == next || own.contains(&t)) {
-                let foot = s.footprint(j);
-                (o.tiles[held], o.at[held]) = (t, foot.map(|v| v as i16));
-                held += 1;
-                room += super::piece_room(foot);
-            }
+        let foot = s.footprint(i);
+        (o.tiles[0], o.at[0]) = (next, foot.map(|v| v as i16));
+        let (mut held, mut room) = (1, super::piece_room(foot));
+        // Its own pieces, out from that one.
+        let mut from = 0;
+        while from < held && room < want && held < MAX_HELD {
+            let edge = o.at[from].map(i32::from);
+            let more = (0..usize::from(was.held)).find(|&n| {
+                !o.tiles[..held].contains(&was.tiles[n])
+                    && foot_reaches(was.at[n].map(i32::from), edge, 0)
+            });
+            let Some(n) = more else {
+                from += 1;
+                continue;
+            };
+            (o.tiles[held], o.at[held]) = (was.tiles[n], was.at[n]);
+            held += 1;
+            room += super::piece_room(was.at[n].map(i32::from));
         }
         o.held = held as u8;
-        self.give_back(stretch);
+        // A climber came down inside where it is; a wall's own men on the
+        // side they were sent from.
+        let centre = s.centre(i);
+        let across = s.across(i, centre - s.centre(was.tiles[0].index as usize));
+        let side = if was.ladder { was.foot } else { was.from };
+        let by = |p: FxVec2| (!nav.clear_line(regs.tread(r), side, p), (p - side).length());
+        let (a, b) = (centre + across, centre - across);
+        let (near, far) = if by(a) <= by(b) { (a, b) } else { (b, a) };
+        o.foot = near;
+        if was.ladder {
+            o.from = far;
+        }
         self.stand(k, r, regs);
     }
 
@@ -190,10 +262,6 @@ impl Conquest {
     ) -> Option<StructureHandle> {
         let hold = self.manning.holds[k];
         let held = &hold.tiles[..usize::from(hold.held)];
-        if hold.goal.is_some_and(|g| held[0] == g) {
-            self.manning.holds[k].goal = None;
-            return None;
-        }
         let from = self.structures.resolve(held[0])?;
         let theirs = stances.hostile(regs.owner[r], self.structures.owner_of(from));
         if hold.goal.is_none() && hold.shoots {
@@ -209,29 +277,35 @@ impl Conquest {
                     .any(|t| foot_reaches(s.footprint(t.index as usize), s.footprint(f), 0))
             }),
             None => {
-                let stretch = self.walkway_stretch(from);
-                let s = &self.structures;
-                let looked = &stretch[..stretch.len().min(LOOK_PIECES)];
-                let foe = (looked.iter()).find(|&&i| foes.contains(&s.handle(i)));
-                let gate = || {
-                    // A gate it holds the wall at already keeps it there.
-                    let gates = |i: usize| {
-                        s.standing().any(|g| {
-                            s.is_gate(g)
-                                && s.finished(g)
-                                && foot_reaches(s.footprint(g), s.footprint(i), 0)
-                        })
+                // A gate it holds the wall at already keeps it there.
+                let by_gate = (s.standing()).any(|g| {
+                    let by = |t: &StructureHandle| s.gate_by(g, t.index as usize);
+                    held.iter().any(by)
+                });
+                if by_gate && foes.is_empty() {
+                    None
+                } else {
+                    let stretch = self.walkway_stretch(from);
+                    let s = &self.structures;
+                    let looked = &stretch[..stretch.len().min(LOOK_PIECES)];
+                    let foe = (looked.iter()).position(|&i| foes.contains(&s.handle(i)));
+                    let gate = || {
+                        (s.standing().filter(|_| !by_gate))
+                            .filter_map(|g| looked.iter().position(|&i| s.gate_by(g, i)))
+                            .min()
                     };
-                    let here = held.iter().any(|t| gates(t.index as usize));
-                    (looked.iter()).find(|&&i| !here && gates(i))
-                };
-                let to = foe.or_else(gate).copied();
-                self.give_back(stretch);
-                to
+                    let to = foe.or_else(gate).map(|n| looked[n]);
+                    self.give_back(stretch);
+                    to
+                }
             }
         };
         self.give_back_foes(foes);
-        let to = to?;
+        let Some(to) = to else {
+            // What it was sent to is gone.
+            self.manning.holds[k].goal = None;
+            return None;
+        };
         // The way there: outwards from it, the first piece this regiment
         // holds, and the piece before that touching it.
         let stretch = self.walkway_stretch(to);
@@ -243,8 +317,8 @@ impl Conquest {
                 .find(|&&i| foot_reaches(s.footprint(i), foot, 0))
                 .map(|&i| s.handle(i))
         });
-        // On the piece it was sent to, but not from its first: done.
-        if at == Some(0) {
+        // There, or cut off from there: on its own way again.
+        if at.is_none_or(|at| at == 0) {
             self.manning.holds[k].goal = None;
         }
         self.give_back(stretch);
@@ -314,12 +388,12 @@ impl Conquest {
         off: &mut Vec<RegimentHandle>,
     ) {
         let o = self.manning.holds[k];
-        let Some(j) = self.manning.defender(o.tile, k, regs, stances) else {
-            return;
-        };
         if o.clock < STEP_TICKS || regs.engaged[r].is_none() {
             return;
         }
+        let Some(j) = self.manning.defender(o.tile, k, regs, stances) else {
+            return;
+        };
         self.manning.holds[k].clock = 0;
         // Who has had the worse of it lately.
         let (dealt, taken) = (u64::from(regs.pressing[r]), u64::from(regs.pressed[r]));
@@ -334,10 +408,6 @@ impl Conquest {
         } else if clear && taken > dealt && o.along {
             // Thrown back: off the piece it came from too.
             let own = o.tiles[1.min(usize::from(o.held) - 1)];
-            self.manning.holds[k].along = false;
-            regs.leave_fight(r);
-            (regs.climber[r], regs.towered[r]) = (false, false);
-            self.drop_piece(k, o.tile);
             self.give_up(k, r, own, regs, off);
         }
     }
@@ -353,9 +423,22 @@ impl Conquest {
         regs: &mut Regiments,
         off: &mut Vec<RegimentHandle>,
     ) {
+        self.break_off(k, r, regs);
         self.drop_piece(k, t);
-        regs.leave_fight(r);
         self.draw_in(k, r, regs, off);
+    }
+
+    /// Hold `k`'s regiment, slot `r`, leaves its fight, and one for a piece
+    /// along the wall is off that piece.
+    fn break_off(&mut self, k: usize, r: usize, regs: &mut Regiments) {
+        let o = &mut self.manning.holds[k];
+        let (along, tile) = (o.along, o.tile);
+        o.along = false;
+        (regs.climber[r], regs.towered[r]) = (false, false);
+        regs.leave_fight(r);
+        if along {
+            self.drop_piece(k, tile);
+        }
     }
 
     /// Hold `k`'s regiment, slot `r`, stands on the most of its pieces that
@@ -379,8 +462,7 @@ impl Conquest {
         regs: &mut Regiments,
         off: &mut Vec<RegimentHandle>,
     ) {
-        self.manning.holds[k].along = false;
-        (regs.climber[r], regs.towered[r]) = (false, false);
+        self.break_off(k, r, regs);
         while let Some(t) = {
             let o = &self.manning.holds[k];
             (o.tiles[..usize::from(o.held)].iter().copied())
@@ -388,7 +470,6 @@ impl Conquest {
         } {
             self.drop_piece(k, t);
         }
-        regs.leave_fight(r);
         self.draw_in(k, r, regs, off);
     }
 
@@ -434,12 +515,10 @@ impl Conquest {
             }
         }
         let mut kept = 0;
-        for n in 0..held {
-            if part[n] == best.1 {
-                o.tiles[kept] = o.tiles[n];
-                o.at[kept] = o.at[n];
-                kept += 1;
-            }
+        for (n, _) in part[..held].iter().enumerate().filter(|p| *p.1 == best.1) {
+            o.tiles[kept] = o.tiles[n];
+            o.at[kept] = o.at[n];
+            kept += 1;
         }
         o.held = kept as u8;
         o.tile = o.tiles[0];

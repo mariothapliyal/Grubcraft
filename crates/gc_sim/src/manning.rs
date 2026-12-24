@@ -150,7 +150,7 @@ pub(crate) struct Manning {
     stretch: Vec<usize>,
     others: Vec<([i32; 4], usize)>,
     /// Those falling back from a wall (see [`withdraw`]).
-    leaving: withdraw::Leaving,
+    leaving: Vec<withdraw::Withdrawal>,
     /// Scratch for [`Conquest::held_against`], and for those pushed off a
     /// wall in a tick.
     foes: Vec<StructureHandle>,
@@ -166,7 +166,7 @@ impl Manning {
             docks: Vec::with_capacity(MAX_DOCKS),
             stretch: Vec::with_capacity(STAIR_TILES),
             others: Vec::with_capacity(structures),
-            leaving: withdraw::Leaving::default(),
+            leaving: Vec::new(),
             foes: Vec::with_capacity(structures),
             off: Vec::with_capacity(MAX_HOLDS),
         }
@@ -289,7 +289,9 @@ impl Manning {
                 None => h.u8(0),
             }
         }
-        self.leaving.hash_into(h);
+        for l in &self.leaving {
+            l.hash_into(h);
+        }
         h.u32(self.docks.len() as u32);
         for d in &self.docks {
             h.u32(d.tower.index);
@@ -600,13 +602,7 @@ impl Conquest {
     fn stretch_but(&mut self, i: usize, but: &[StructureHandle]) -> Vec<usize> {
         let (s, m) = (&self.structures, &mut self.manning);
         let owner = s.owner_of(i);
-        let walk = |j: usize| {
-            s.shares(s.owner_of(j), owner)
-                && s.walkway(j)
-                && s.finished(j)
-                && s.powered(j)
-                && !but.contains(&s.handle(j))
-        };
+        let walk = |j: usize| s.walkable_by(j, owner) && !but.contains(&s.handle(j));
         s.stretch(i, walk, STAIR_TILES, &mut m.stretch, &mut m.others);
         core::mem::take(&mut m.stretch)
     }
@@ -799,6 +795,11 @@ impl Conquest {
                     let s = &self.structures;
                     let o = &self.manning.holds[k];
                     let held = &o.tiles[..usize::from(o.held)];
+                    if held.is_empty() {
+                        // Pushed off its last piece this tick: see `push_off`.
+                        k += 1;
+                        continue;
+                    }
                     let fell = held
                         .iter()
                         .position(|&t| s.resolve(t).is_none_or(|j| !s.powered(j)));
@@ -842,7 +843,9 @@ impl Conquest {
                             self.take_the_wall(k, r, regs, stances);
                         }
                     }
-                    self.along(k, r, regs, units, stances, &mut off);
+                    if self.along(k, r, regs, units, stances, nav, &mut off) {
+                        continue;
+                    }
                 }
             }
             k += 1;
@@ -930,18 +933,12 @@ impl Conquest {
         // The inside: across the wall as drawn from the foot of its ladders
         // (or, climbed at an end along the wall, from where it was sent).
         let centre = s.centre(i);
-        let [x0, y0, x1, y1] = s.line[i];
-        let n = FxVec2::from_ints(-i32::from(y1 - y0), i32::from(x1 - x0));
-        let n = if n == FxVec2::ZERO {
-            hold.foot - centre
-        } else {
-            n
-        };
+        let climb = hold.foot - centre;
+        let n = s.across(i, FxVec2::new(climb.y, climb.x * -Fx::ONE));
         let mut side = (hold.foot - centre).dot(n);
         if side == Fx::ZERO {
             side = (hold.from - centre).dot(n);
         }
-        let n = Angle::of_vec(n).to_vec() * Fx::from_ratio(3, 2);
         let o = &mut self.manning.holds[k];
         o.held = 0;
         o.foot = if side < Fx::ZERO {
@@ -1177,6 +1174,16 @@ impl crate::structures::Structures {
         (self.is_line(i) || self.is_gate(i))
             && self.stats_of(i).upgrades_from.is_some()
             && !self.gapped[i]
+    }
+
+    /// Whether `player`'s regiments can stand on building slot `i`: a wall
+    /// piece of its side's with a walkway, finished, and powered if it needs
+    /// power.
+    pub(crate) fn walkable_by(&self, i: usize, player: PlayerId) -> bool {
+        self.shares(self.owner_of(i), player)
+            && self.walkway(i)
+            && self.finished(i)
+            && self.powered(i)
     }
 
     /// Whether wall slot `i`'s walkway is wide enough for two ranks: a wall

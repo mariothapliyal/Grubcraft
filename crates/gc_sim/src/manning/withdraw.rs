@@ -16,7 +16,7 @@ use crate::conquest::Conquest;
 use crate::gates::{GATEWAY, GateMode};
 use crate::regiments::{RegimentHandle, Regiments};
 use crate::structures::StructureHandle;
-use crate::veins::{foot_reaches, within};
+use crate::veins::within;
 use crate::{Command, PlayerCommand, PlayerId, StateHasher, TICKS_PER_SECOND, Vec, World};
 use gc_fixed::{Angle, Fx, FxVec2};
 
@@ -26,29 +26,29 @@ pub const GIVE_UP_TICKS: u32 = 60 * TICKS_PER_SECOND;
 const KEEP_STAND: i32 = 6;
 const KEEP_APART: i32 = 9;
 
-/// Those falling back, and the gates to shut behind them.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Leaving {
-    men: Vec<(PlayerId, RegimentHandle)>,
-    gates: Vec<(PlayerId, StructureHandle, u32)>,
+/// One wall's men falling back, and the gates to shut behind them.
+#[derive(Clone, Debug)]
+pub(crate) struct Withdrawal {
+    player: PlayerId,
+    men: Vec<RegimentHandle>,
+    gates: Vec<StructureHandle>,
+    /// The tick it waits for stragglers till.
+    by: u32,
 }
 
-impl Leaving {
+impl Withdrawal {
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
-        if self.gates.is_empty() {
-            return;
-        }
-        h.u32(self.gates.len() as u32);
-        for &(p, r) in &self.men {
-            h.u8(p);
+        h.u8(self.player);
+        h.u32(self.by);
+        h.u32(self.men.len() as u32);
+        for r in &self.men {
             h.u32(r.index);
             h.u16(r.generation);
         }
-        for &(p, g, by) in &self.gates {
-            h.u8(p);
+        h.u32(self.gates.len() as u32);
+        for g in &self.gates {
             h.u32(g.index);
             h.u16(g.generation);
-            h.u32(by);
         }
     }
 }
@@ -86,30 +86,40 @@ impl World {
         };
         let s = &c.structures;
         let from = s.centre(h.index as usize);
-        let keep = s
-            .nearest_main(player, from)
-            .map(crate::structures::footprint_centre);
+        let Some(keep) = s.main_near(player, from).map(|m| s.centre(m)) else {
+            return false;
+        };
+        // The pieces of the next wall, and where each is.
+        let next: Vec<(StructureHandle, FxVec2)> = match refuge {
+            Refuge::Wall(w) => (c.walkway_of(w.index as usize).into_iter())
+                .map(|i| (s.handle(i), s.centre(i)))
+                .collect(),
+            Refuge::Keep(_) => Vec::new(),
+        };
         for (n, &regiment) in men.iter().enumerate() {
-            let at = self.regiments.position[regiment.index as usize];
-            let up = match refuge {
-                Refuge::Wall(w) => {
-                    let piece = self.piece_near(w, at);
-                    self.apply(&PlayerCommand {
-                        player,
-                        command: Command::ManWall {
-                            regiment,
-                            structure: piece,
-                        },
-                    })
-                }
-                Refuge::Keep(_) => false,
-            };
+            let r = regiment.index as usize;
+            // It turns its back on whoever it fights up there.
+            if self.regiments.on_wall[r] {
+                self.regiments.leave_fight(r);
+            }
+            let at = self.regiments.position[r];
+            let piece = next.iter().min_by_key(|&&(_, p)| (p - at).length());
+            let up = piece.is_some_and(|&(structure, _)| {
+                self.apply(&PlayerCommand {
+                    player,
+                    command: Command::ManWall {
+                        regiment,
+                        structure,
+                    },
+                })
+            });
+            // As any order of its own would, it drops what it had in hand.
+            self.regiments.fresh(regiment, None);
+            self.call_off_cast(regiment);
+            self.release_steering(regiment);
             if up {
                 continue;
             }
-            let Some(keep) = keep else {
-                continue;
-            };
             // Drawn up in a row before the keep, facing where they came from.
             let out = Angle::of_vec(from - keep);
             let (ahead, beside) = (out.to_vec(), out.wrapping_add(Angle::QUARTER).to_vec());
@@ -131,24 +141,21 @@ impl World {
         }
         let by = self.tick + GIVE_UP_TICKS;
         if let Some(c) = &mut self.conquest {
-            let l = &mut c.manning.leaving;
-            l.men.retain(|(_, r)| !men.contains(r));
-            l.men.extend(men.iter().map(|&r| (player, r)));
-            l.gates.retain(|(_, g, _)| !gates.contains(g));
-            l.gates.extend(gates.iter().map(|&g| (player, g, by)));
+            let leaving = &mut c.manning.leaving;
+            for l in leaving.iter_mut() {
+                l.men.retain(|r| !men.contains(r));
+                l.gates.retain(|g| !gates.contains(g));
+            }
+            if !gates.is_empty() {
+                leaving.push(Withdrawal {
+                    player,
+                    men,
+                    gates,
+                    by,
+                });
+            }
         }
         true
-    }
-
-    /// The piece nearest `at` of the walkway wall piece `w` is part of.
-    fn piece_near(&self, w: StructureHandle, at: FxVec2) -> StructureHandle {
-        let Some(c) = &self.conquest else {
-            return w;
-        };
-        let s = &c.structures;
-        (c.walkway_of(w.index as usize).into_iter())
-            .min_by_key(|&i| (s.centre(i) - at).length())
-            .map_or(w, |i| s.handle(i))
     }
 }
 
@@ -158,12 +165,8 @@ impl Conquest {
     fn walkway_of(&self, i: usize) -> Vec<usize> {
         let s = &self.structures;
         let owner = s.owner_of(i);
-        let walk = |j: usize| {
-            s.shares(s.owner_of(j), owner)
-                && (s.walkway(j) || s.is_gate(j))
-                && s.finished(j)
-                && s.powered(j)
-        };
+        let gate = |j: usize| s.is_gate(j) && s.finished(j) && s.shares(s.owner_of(j), owner);
+        let walk = |j: usize| s.walkable_by(j, owner) || gate(j);
         let (mut out, mut others) = (Vec::new(), Vec::new());
         s.stretch(i, walk, s.slots().max(STAIR_TILES), &mut out, &mut others);
         out.retain(|&j| s.walkway(j));
@@ -185,7 +188,11 @@ impl Conquest {
         let men: Vec<RegimentHandle> = (self.manning.holds.iter())
             .filter(|o| {
                 let theirs = (regs.resolve(o.regiment)).is_some_and(|r| regs.owner[r] == player);
-                theirs && !o.ladder && on(o.tile)
+                // Where it stands, or on its way up, is bound.
+                let held = &o.tiles[..usize::from(o.held)];
+                theirs
+                    && !o.ladder
+                    && (held.iter().any(|&t| on(t)) || held.is_empty() && on(o.tile))
             })
             .map(|o| o.regiment)
             .collect();
@@ -193,34 +200,20 @@ impl Conquest {
             return None;
         }
         let from = s.centre(i);
-        let main = |i: &usize| s.stats_of(*i).role == crate::structures::Role::Main;
-        let keep = (s.finished_of(player).filter(main))
-            .min_by_key(|&m| ((s.centre(m) - from).length(), m))?;
+        let keep = s.main_near(player, from)?;
         let near = |j: usize| (s.centre(j) - s.centre(keep)).length();
         // How near the keep the wall they leave comes: the next one in is
         // nearer all along.
         let out = wall.iter().map(|&j| near(j)).min()?;
         let next = (s.standing())
-            .filter(|&j| {
-                s.shares(s.owner_of(j), player)
-                    && s.walkway(j)
-                    && s.finished(j)
-                    && s.powered(j)
-                    && !wall.contains(&j)
-                    && near(j) < out
-            })
+            .filter(|&j| s.walkable_by(j, player) && !wall.contains(&j) && near(j) < out)
             .min_by_key(|&j| ((s.centre(j) - from).length(), j));
         let line = match next {
             Some(j) => self.walkway_of(j),
             None => wall,
         };
         let gates = (s.standing())
-            .filter(|&g| {
-                s.is_gate(g)
-                    && s.owner_of(g) == player
-                    && s.finished(g)
-                    && (line.iter()).any(|&j| foot_reaches(s.footprint(j), s.footprint(g), 0))
-            })
+            .filter(|&g| s.shares(s.owner_of(g), player) && line.iter().any(|&j| s.gate_by(g, j)))
             .map(|g| s.handle(g))
             .collect();
         let refuge = next.map_or(Refuge::Keep(s.handle(keep)), |j| Refuge::Wall(s.handle(j)));
@@ -229,43 +222,37 @@ impl Conquest {
 
     /// Once a second: gates whose last man is in are Locked.
     pub(super) fn shut_behind(&mut self, regs: &Regiments, tick: u32) {
-        if self.manning.leaving.gates.is_empty() {
-            return;
-        }
         let mut leaving = core::mem::take(&mut self.manning.leaving);
-        let s = &self.structures;
-        leaving.men.retain(|&(_, h)| {
-            let Some(r) = regs.resolve(h).filter(|&r| !regs.morale_state[r].broken()) else {
-                return false;
-            };
-            let on_way = |k: usize| self.manning.holds[k].phase != Phase::Holding;
-            regs.target[r].is_some() || self.manning.find(r).is_some_and(on_way)
-        });
-        let mut shut = Vec::new();
-        leaving.gates.retain(|&(p, g, by)| {
-            let Some(i) = s.resolve(g) else {
-                return false;
-            };
-            let foot = s.footprint(i);
-            let coming = leaving.men.iter().any(|&(q, _)| q == p);
-            let in_the_way = (0..regs.alive.len()).any(|r| {
-                regs.alive[r]
-                    && !regs.on_wall[r]
-                    && s.shares(p, regs.owner[r])
-                    && within(foot, regs.position[r], GATEWAY)
+        leaving.retain_mut(|l| {
+            l.men.retain(|&h| {
+                let Some(r) = regs.resolve(h).filter(|&r| !regs.morale_state[r].broken()) else {
+                    return false;
+                };
+                let on_way = |k: usize| self.manning.holds[k].phase != Phase::Holding;
+                regs.target[r].is_some() || self.manning.find(r).is_some_and(on_way)
             });
-            if tick < by && (coming || in_the_way) {
-                return true;
-            }
-            shut.push(i);
-            false
+            let s = &mut self.structures;
+            l.gates.retain(|&g| {
+                let Some(i) = s.resolve(g) else {
+                    return false;
+                };
+                let foot = s.footprint(i);
+                let in_the_way = || {
+                    (0..regs.alive.len()).any(|r| {
+                        regs.alive[r]
+                            && !regs.on_wall[r]
+                            && s.shares(l.player, regs.owner[r])
+                            && within(foot, regs.position[r], GATEWAY)
+                    })
+                };
+                let wait = tick < l.by && (!l.men.is_empty() || in_the_way());
+                if !wait {
+                    s.set_gate(i, GateMode::Locked);
+                }
+                wait
+            });
+            !l.gates.is_empty()
         });
-        if leaving.gates.is_empty() {
-            leaving.men.clear();
-        }
         self.manning.leaving = leaving;
-        for i in shut {
-            self.structures.set_gate(i, GateMode::Locked);
-        }
     }
 }

@@ -104,7 +104,7 @@ Each answer is told to the screen as `Event::Twist` (the wall, the twist, and th
 
 ### Fighting along the wall
 
-- **Once they are up, they go on.** A melee regiment holding a stretch of an enemy's walkway makes its way along it by itself, two pieces a second, for the nearest enemy up there and then for the nearest gate. Right-clicking a piece of the same walkway sends any regiment along it, instead of down and up again.
+- **Once they are up, they go on.** A melee regiment holding a stretch of an enemy's walkway makes its way along it by itself, two pieces a second, for the nearest enemy up there and then for the nearest gate. Right-clicking a piece of the same walkway sends any regiment along it, instead of down and up again (with friends standing in the way it does go round by the ground). It comes down beside where it stands, on the inside for climbers.
 - **Piece by piece.** Where an enemy holds the next piece they fight him end on, up to 4 wide, at full strength (the ladder's penalties are for the ladder's head only). Every 5 seconds the side having clearly the worse of it gives up a piece. A regiment pushed off its last piece comes down inside, in disorder. The defenders at a ladder's head give ground the same way.
 - **The gate from inside.** Six unfought seconds on the wall by a gate, or on its gatehouse, and it is winched open to everyone, whatever its owner set. It is the owner's again as soon as they are off it, or once any of the owner's side is there too.
 
@@ -127,7 +127,7 @@ A level 3 wall or a gatehouse is wide enough for two ranks: one melee regiment a
 
 ### Falling back
 
-`Command::LeaveWall` on any piece sends everyone its player has on that wall back to the next one in (the nearest other walkway of theirs nearer the keep). With none, they draw up before the keep. The gates of the wall they go to, or of the one they leave if they are bound for the keep, stay as they are until the last man is through, and are then Locked. A straggler is waited for 60 seconds at most.
+`Command::LeaveWall` on any piece sends everyone its player has on that wall back to the next one in (the nearest other walkway of theirs nearer the keep). With none, they draw up before the keep. The gates of the wall they go to, or of the one they leave if they are bound for the keep, stay as they are until the last man is through, and are then Locked. A straggler is waited for 60 seconds at most. Those fighting on the wall turn their backs and go with the rest, and everyone drops any order they had queued. In a Siege this shuts a fellow defender's gate too.
 
 ### Real use
 
@@ -137,7 +137,7 @@ A level 3 wall or a gatehouse is wide enough for two ranks: one melee regiment a
 - **Breaches.** A gap passes a regiment in single file, so a spear line behind it holds many times its number. Defenders plug it with a spear line on Hold, throw up a barricade behind it for the archers, and send workers to patch it: slow under fire, but 10% of the wall's hit points is enough to shut it.
 - **Traffic.** Both sides may use a gap: the defender's own foot sally through it too. A regiment on the wall doesn't block the ground below.
 - **Falling back in good order.** Engaged regiments leave with a loss of time but not of order. The enemy can follow through the open gate if he is close behind, so go early.
-- **Each faction.** Choir walls still let their own side through, whole or not, and one without power drops everyone. Brood walls on their veins close their own gaps as they heal. A Concord Mausoleum Wall is mended by the dead of the fight in its gap. Ember archers behind the front rank of a Castle Wall keep their loopholes.
+- **Each faction.** Choir walls are light: their own side walks through, whole or not, they get no gap at 25% and stand until they fall or lose their power, and one without power drops everyone. Brood walls on their veins close their own gaps as they heal. A Concord Mausoleum Wall is mended by the dead of the fight in its gap. Ember archers behind the front rank of a Castle Wall keep their loopholes.
 - **With the other systems.** A gap lets a flood in where a sound wall held it back. Fire still takes timber walls and not stone.
 
 ## Towers

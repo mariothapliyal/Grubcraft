@@ -915,3 +915,93 @@ fn one_order_sends_a_wall_back_to_the_next_and_shuts_the_gate() {
     let back = until(&mut w, 60, |w| near(w, a) && near(w, b));
     assert!(back, "{:?} {:?}", view(&w, a), view(&w, b));
 }
+
+/// `n` regiments of side 1 sent up side 0's wall, from tile (20, 11).
+fn storm(w: &mut World, n: i32) -> Vec<RegimentHandle> {
+    (0..n)
+        .map(|k| {
+            let r = spawn(w, 1, FOOT, 26 + 4 * k, 11);
+            assert!(climb_order(w, 1, r, (WALL_X, 11)));
+            r
+        })
+        .collect()
+}
+
+/// Those already up when the defenders man the wall push them off it all
+/// the same (their holds come first in the list).
+#[test]
+fn defenders_who_come_after_the_climbers_are_pushed_off_too() {
+    let mut w = world();
+    let theirs = storm(&mut w, 1);
+    climb(&mut w, theirs[0]);
+    let more = storm(&mut w, 2);
+    let ours = spawn(&mut w, 0, ARCHERS, 14, 38);
+    assert!(man(&mut w, 0, ours, (WALL_X, 39)));
+    climb(&mut w, ours);
+    let cleared = until(&mut w, 400, |w| view(w, ours).is_none_or(|v| !v.on_wall));
+    assert!(cleared, "{:?} {more:?}", view(&w, ours));
+}
+
+/// A regiment that went along the wall comes down where it is, inside.
+#[test]
+fn one_gone_along_the_wall_comes_down_beside_where_it_is() {
+    let mut w = world();
+    let theirs = storm(&mut w, 1)[0];
+    climb(&mut w, theirs);
+    let far = Command::Climb {
+        regiment: theirs,
+        structure: tile(&w, (WALL_X, 39)),
+    };
+    assert!(order(&mut w, 1, far));
+    let last = tile(&w, (WALL_X, 39));
+    assert!(until(&mut w, 60, |w| w.wall_tiles(theirs).contains(&last)));
+    let up = view(&w, theirs).unwrap().position;
+    assert!(move_to(&mut w, 1, theirs, 5, 38));
+    w.tick(&[]);
+    let down = view(&w, theirs).unwrap();
+    assert!(!down.on_wall);
+    let from = down.position - up;
+    assert!(from.x < Fx::ZERO, "inside: {from:?}");
+    assert!(from.length() < Fx::from_int(16), "{from:?}");
+}
+
+/// Climbers whose goal along the wall is gone go on by themselves.
+#[test]
+fn climbers_sent_to_a_piece_that_falls_go_on() {
+    let mut w = world();
+    let theirs = storm(&mut w, 1)[0];
+    climb(&mut w, theirs);
+    let structure = tile(&w, (WALL_X, 38));
+    let far = Command::Climb {
+        regiment: theirs,
+        structure,
+    };
+    assert!(order(&mut w, 1, far));
+    until(&mut w, 2, |_| false);
+    assert!(order(&mut w, 0, Command::RemoveStructure { structure }));
+    spawn_structure(&mut w, 0, GATE, (WALL_X as i16, 8));
+    let first = tile(&w, (WALL_X, 10));
+    let back = until(&mut w, 60, |w| w.wall_tiles(theirs).contains(&first));
+    assert!(back, "to the gate: {:?}", w.wall_tiles(theirs).len());
+}
+
+/// Those fighting on the wall fall back to the next one with the rest.
+#[test]
+fn men_fighting_on_the_wall_fall_back_to_the_next() {
+    let mut w = world();
+    for y in 10..40 {
+        spawn_structure(&mut w, 0, STONE, (8, y));
+    }
+    let ours = spawn(&mut w, 0, FOOT, 14, 34);
+    assert!(man(&mut w, 0, ours, (WALL_X, 34)));
+    climb(&mut w, ours);
+    storm(&mut w, 1);
+    assert!(until(&mut w, 60, |w| view(w, ours).unwrap().engaged));
+    let leave = Command::LeaveWall {
+        structure: tile(&w, (WALL_X, 34)),
+    };
+    assert!(order(&mut w, 0, leave));
+    let inner =
+        |w: &World| view(w, ours).is_some_and(|v| v.on_wall && v.position.x < Fx::from_int(10));
+    assert!(until(&mut w, 60, inner), "{:?}", view(&w, ours));
+}
