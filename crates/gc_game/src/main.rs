@@ -2281,6 +2281,7 @@ impl Running {
                 let brood =
                     self.units.factions.get(usize::from(r.unit)) == Some(&gc_ai::Faction::Brood);
                 let effects = &mut self.effects;
+                let walked = self.world.terrain();
                 // Torches give one warm light over the block, and more along
                 // a wide front so a long line is lit all along; the Brood's
                 // own glow (in the dark alone, and not over their torches,
@@ -2414,7 +2415,15 @@ impl Running {
                             return;
                         };
                         let toward = if s.backing { -s.facing } else { s.facing };
-                        effects.footstep(fx_dt, at, toward, s.speed);
+                        effects.footstep(fx_dt, at, toward, s.speed, |p| {
+                            let dry =
+                                walked.frozen() || walked.on_deck(fx_vec(Vec2::new(p.x, p.z)));
+                            if dry {
+                                f32::MIN
+                            } else {
+                                heightmap.water_at(p.x, p.z)
+                            }
+                        });
                         if torchlit && torch_bearer(s.phase) {
                             let hand = glam::Vec3::new(
                                 s.pos.x - s.facing.y * 0.12,
@@ -2783,6 +2792,9 @@ impl Running {
         // The recipes make High's fire and Ultra's flashes by the same tier.
         self.effects.set_tier(tier);
         self.siege.set_marks_tier(tier);
+        let sheets = self.renderer.effect_sheets();
+        self.effects.set_sheets(sheets);
+        self.siege.set_sheets(sheets);
         self.renderer
             .set_full_blood(self.menu.settings().full_blood);
 
@@ -2793,6 +2805,7 @@ impl Running {
             / gc_sim::terrain::HEIGHT_UNITS as f32;
         self.renderer
             .set_water_level(self.heightmap.water_level() + rise);
+        self.effects.set_flood(rise);
         // A battle that has just begun draws the bars; blows shook the screen
         // as they came in. Still while paused or behind the menu.
         // A rejoining player's catch-up replays old fights in a rush: they

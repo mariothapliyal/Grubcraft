@@ -95,6 +95,8 @@ pub struct Field {
     demo: Option<Demo>,
     /// The Settings' Full blood: heavier, darker wounds for flesh and ichor.
     full_blood: bool,
+    /// How far the water stands above the map's own.
+    flood: f32,
 }
 
 impl Field {
@@ -103,6 +105,7 @@ impl Field {
             fx: Effects::default(),
             demo: demo.map(Demo::new),
             full_blood: false,
+            flood: 0.0,
         }
     }
 
@@ -110,6 +113,16 @@ impl Field {
     /// stylised, the default.
     pub fn set_full_blood(&mut self, full: bool) {
         self.full_blood = full;
+    }
+
+    /// Draw the big effects from picture sheets.
+    pub fn set_sheets(&mut self, on: bool) {
+        self.fx.set_sheets(on);
+    }
+
+    /// The water stands `rise` above the map's own, in a flood (or below).
+    pub fn set_flood(&mut self, rise: f32) {
+        self.flood = rise;
     }
 
     /// Whether the renderer should forget its particles before each frame's
@@ -133,14 +146,28 @@ impl Field {
     }
 
     /// A soldier at `pos` moved along `dir` at `speed` tiles a second for
-    /// `dt` seconds of game time.
-    pub fn footstep(&mut self, dt: f32, pos: Vec3, dir: Vec2, speed: f32) {
+    /// `dt` seconds of game time. `water` is the height of the map's water at
+    /// a place he could wade in, there or not.
+    pub fn footstep(
+        &mut self,
+        dt: f32,
+        pos: Vec3,
+        dir: Vec2,
+        speed: f32,
+        water: impl FnOnce(Vec3) -> f32,
+    ) {
         if speed > 0.5
             && self
                 .fx
                 .chance(dt * (FOOTSTEP_RATE + FOOTSTEP_RATE_PER_SPEED * speed))
         {
-            self.fx.footstep(pos, dir, speed, DUST);
+            // Through a ford he throws water up, not dust.
+            let wet = self.fx.sheets().then(|| water(pos) + self.flood);
+            if let Some(surface) = wet.filter(|&w| w > pos.y + 0.03) {
+                self.fx.wade(pos.with_y(surface), dir, speed);
+            } else {
+                self.fx.footstep(pos, dir, speed, DUST);
+            }
         }
         // The ground keeps the track: an elongated rut along his heading.
         if speed > 0.5
@@ -674,7 +701,7 @@ mod tests {
         // A footprint is a matter of chance: walk long enough to leave some.
         for &(x, z) in spots {
             for _ in 0..200 {
-                f.footstep(0.1, Vec3::new(x, 0.0, z), Vec2::X, 2.0);
+                f.footstep(0.1, Vec3::new(x, 0.0, z), Vec2::X, 2.0, |_| f32::MIN);
             }
         }
         f.take_stamps()

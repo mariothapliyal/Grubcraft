@@ -3440,6 +3440,8 @@ impl Renderer {
         self.fx_time += dt * self.fx_speed;
         self.particles
             .flush(&self.device, &self.queue, self.fx_time);
+        self.particles
+            .look(&self.queue, frame.view_proj, frame.camera_pos);
 
         let Some(terrain) = self.terrain.as_ref().filter(|_| !self.hidden) else {
             return self.skip();
