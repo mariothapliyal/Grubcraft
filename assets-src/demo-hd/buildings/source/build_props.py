@@ -132,13 +132,10 @@ def handcart(lod):
         yb = by + 0.025 + (0.32 if k == 4 else 0.0)
         if k == 4 and d == 0: continue
         rad = [(0.19, 0.19), (0.215, 0.215), (0.225, 0.225), (0.215, 0.215), (0.19, 0.19)]
-        S.tube("straw", (x, yb, z), (x, yb + 0.58, z), rad, seg=16 if d else 8, up=(1, 0, 0), grain_along=False, tile=0.7, label="rice bale")
+        S.tube("straw", (x, yb, z), (x, yb + 0.58, z), rad, seg={2: 20, 1: 10, 0: 6}[d], up=(1, 0, 0), grain_along=False, tile=0.7, label="rice bale")
         if d >= 1:
             for yy in (0.12, 0.29, 0.46):
-                S.tube("linen", (x, yb + yy - 0.02, z), (x, yb + yy + 0.02, z), [(0.224, 0.224)] * 2, seg=16 if d else 8, up=(1, 0, 0), label="band")
-    if d >= 2:
-        for z in (-0.1, 0.8):
-            S.box("linen", (0, by + 0.97, z), (0.8, 0.015, 0.02), label="rope")
+                S.tube("rope", (x, yb + yy - 0.02, z), (x, yb + yy + 0.02, z), [(0.224, 0.224)] * 2, seg=16 if d else 8, up=(1, 0, 0), label="band")
     return S
 
 
@@ -150,18 +147,18 @@ def bales(lod):
     layout = [(-0.5, 0, -0.2, 0.0), (0.5, 0, -0.18, 0.05), (0.0, 0, 0.5, 1.5708), (-0.2, 0.4, -0.2, 0.04), (0.32, 0.4, 0.05, -0.2)]
     for k, (x, y, z, yaw) in enumerate(layout):
         A = roty(yaw).T
-        S.rbox("straw", (x, y + hy, z), (hx, hy, hz), r=0.06, axes=A, seed=k, label="bale", tile=0.9)
+        (S.rbox if d >= 2 else S.box)("straw", (x, y + hy, z), (hx, hy, hz), **({"r": 0.06} if d >= 2 else {}), axes=A, seed=k, label="bale", tile=0.9)
         if d >= 1:
             for t in (-0.22, 0.22):
                 c = np.array([x, y + hy, z]) + A[0] * t
-                S.box("linen", c, (0.012, hy + 0.012, hz + 0.012), axes=A, label="twine")
+                S.box("rope", c, (0.009, hy + 0.009, hz + 0.009), axes=A, label="twine")
     # two upright rice-straw bales (komedawara) beside the stack
     for k, (x, z) in enumerate([(1.1, 0.55), (0.8, 0.95)]):
         rad = [(0.19, 0.19), (0.215, 0.215), (0.225, 0.225), (0.215, 0.215), (0.19, 0.19)]
-        S.tube("straw", (x, 0, z), (x, 0.58, z), rad, seg=16 if d else 8, up=(1, 0, 0), grain_along=False, tile=0.7, label="rice bale")
+        S.tube("straw", (x, 0, z), (x, 0.58, z), rad, seg={2: 20, 1: 10, 0: 6}[d], up=(1, 0, 0), grain_along=False, tile=0.7, label="rice bale")
         if d >= 1:
             for yy in (0.12, 0.29, 0.46):
-                S.tube("linen", (x, yy - 0.02, z), (x, yy + 0.02, z), [(0.224, 0.224)] * 2, seg=16 if d else 8, up=(1, 0, 0), label="band")
+                S.tube("rope", (x, yy - 0.02, z), (x, yy + 0.02, z), [(0.224, 0.224)] * 2, seg=16 if d else 8, up=(1, 0, 0), label="band")
     return S
 
 

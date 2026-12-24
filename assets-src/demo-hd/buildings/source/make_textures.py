@@ -165,7 +165,7 @@ def build_thatch():
     save("thatch", C, n, ao, rough)
 
 def build_straw():
-    pal = [(0.62, 0.52, 0.30), (0.68, 0.58, 0.35), (0.55, 0.46, 0.27), (0.72, 0.63, 0.42), (0.48, 0.40, 0.26)]
+    pal = [(0.57, 0.49, 0.30), (0.62, 0.54, 0.35), (0.51, 0.44, 0.28), (0.65, 0.58, 0.40), (0.43, 0.38, 0.26), (0.53, 0.50, 0.38)]
     H, C = strands(11000, 160, 520, 4, 9, 0.35, pal, 1.0, seed=31, bright=0.22)
     # second batch rotated 90 degrees for chaotic bale surface
     H2, C2 = strands(6000, 160, 480, 4, 9, 0.35, pal, 1.0, seed=32, bright=0.22)
@@ -236,7 +236,7 @@ def build_extra():
     c, n, ao, r = scanned("Plaster007", (1.12, 1.06, 0.94), 0.35, 1.08, 1.0, 1.0, 0.35, 22)
     save("plaster_white", c, n, ao, np.maximum(r, 0.8))
     c = load("Fabric030", "Color"); nn = load("Fabric030", "NormalGL"); r = load("Fabric030", "Roughness")[..., 0]
-    c = grade(c, (1.6, 1.15, 0.7), 0.6, 0.9)
+    c = grade(c, (1.25, 1.02, 0.75), 0.5, 0.62)
     save("rope", c, nn, np.ones((N, N), np.float32), np.maximum(r, 0.9))
 
 if __name__ == "__main__":
