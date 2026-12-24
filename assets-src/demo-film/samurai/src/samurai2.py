@@ -397,10 +397,10 @@ def add_garments(c, M, tor, V, D):
         def kd(s, kfun=kfun):
             u = s * tot / L_old                     # old parameter scale for the arm part
             u0 = (s - s_sh) * tot / L_old
-            base = kfun(float(np.clip(u0 + 0.03, 0, 1))) * (1 - 0.8 * float(np.clip((u0 - 0.86) / 0.14, 0, 1)))
+            base = 0.55 * kfun(float(np.clip(u0 + 0.03, 0, 1))) * (1 - 0.8 * float(np.clip((u0 - 0.86) / 0.14, 0, 1)))
             return (1 + base) * (0.58 + 0.42 * float(np.clip(s / max(s_sh * 1.6, 1e-3), 0, 1)) ** 0.8) - 1
         M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, 44, 36, kd, lambda s: 0.012 - 0.008 * s, fold=0.11, seed=sx + 7,
-                           hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=4, pleat_amp=0.10, rclamp=(0.035, 0.085)))
+                           hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=6, pleat_amp=0.16, rclamp=(0.035, 0.075)))
         M.add(limb_garment(c, 'mail' + side, 'metal', path, arm_cls, 112, 132, lambda s: max(0.30, kd(s) + 0.12), lambda s: 0.012, fold=0.0, seed=sx, hint=tuple(c.ez),
                            s0=s_el + 0.015, s1=s_e, rclamp=(0.035, 0.085), diamond=(0.0085, 0.0016)))
     # hakama (wide trousers) and leg wraps
