@@ -1144,7 +1144,7 @@ impl Renderer {
     ) -> Result<Renderer, InitError> {
         let (surface, adapter) = open_adapter(target).await?;
         // `GC_SHOT` draws into an image, so a covered window still draws.
-        let surface = Some(surface).filter(|_| screen::shot_wanted().is_none());
+        let surface = screen::shot_wanted().is_none().then_some(surface);
         Renderer::build(surface, adapter, window_width, window_height, options).await
     }
 
