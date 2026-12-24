@@ -14,6 +14,7 @@ from creature_kit import *
 S = 0.92
 RIG = os.environ.get('RIG', '/mnt/project-files/assets-src/grubcraft/brood/chitinguard/chitinguard.glb')
 cr = Creature('chitinguard', RIG)
+ROLL = float(os.environ.get('ROLL', 130))      # the old death ended propped on the great horn
 def D(*a): return V(*a) * S
 def rows(*a): return tuple(a)
 SIDES = (('L', 1), ('R', -1))
@@ -328,7 +329,8 @@ for s, sx in SIDES:
 
 if __name__ == '__main__':
     a = argparse.ArgumentParser(); a.add_argument('out'); a.add_argument('--size', type=int, default=2048); a.add_argument('--ss', type=int, default=1); a.add_argument('--rays', type=int, default=48); a.add_argument('--no-tex', action='store_true')
-    a = a.parse_args(); cr.build(a.out, a.size, a.ss, a.rays, not a.no_tex)
+    a = a.parse_args(); lie_down(cr, roll=ROLL, pitch=-10, rest=('Elytron', 'Pronotum', 'Horn', 'Head'), bend={'Abd': 20})
+    cr.build(a.out, a.size, a.ss, a.rays, not a.no_tex)
     if '-v' in os.environ.get('KIT', ''):
         for l in range(4):
             print(l, {m: sum(len(x['F']) for x in cr.mesh(l) if x['name'] == m) for m in dict.fromkeys(x['name'] for x in cr.mesh(l))})

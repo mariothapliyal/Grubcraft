@@ -7,7 +7,7 @@ from mathutils import Vector
 from PIL import Image
 a = argparse.ArgumentParser(); a.add_argument('dir'); a.add_argument('name'); a.add_argument('out'); a.add_argument('--lod', type=int, default=0); a.add_argument('--views', default='front,side,back,top')
 a.add_argument('--clip', nargs='*', default=[]); a.add_argument('--res', type=int, default=700); a.add_argument('--grey', action='store_true'); a.add_argument('--team', default='2458b8'); a.add_argument('--spp', type=int, default=24); a.add_argument('--cols', type=int, default=2)
-a = a.parse_args()
+a.add_argument('--scale', type=float, default=1); a = a.parse_args()
 V = {'front': ((1.5, -4, 1.7), (0, 0, .7), 62), 'side': ((4.6, .1, 1.0), (0, 0, .7), 66), 'back': ((-2.0, 4, 2.0), (0, .1, .6), 62), 'top': ((.01, -.6, 5), (0, .1, .6), 62), 'under': ((1.2, -2.2, -2.6), (0, .1, .6), 56),
      'dead': ((0, -4.6, 1.1), (0, 0, .75), 66), 'head': ((.75, -2.3, 1.5), (.02, -.55, 1.0), 85), 'shield': ((-.7, -2.4, 1.0), (-.42, -.7, .83), 110), 'shell': ((1.4, 2.0, 1.9), (.1, .4, .8), 85), 'leg': ((2.6, -.9, .8), (.58, .25, .42), 95),
      'neck': ((1.9, -.3, 1.9), (.1, -.05, .95), 95), 'play': ((0, -9, 9), (0, 0, .5), 70), 'q': ((2.6, -3.2, 1.9), (0, 0, .65), 60), 'inner': ((-.2, -2.0, 2.4), (0, -.4, .95), 80)}
@@ -41,7 +41,7 @@ for cl in (a.clip or ['']):
         n, f = cl.split(':'); act = next(x for x in bpy.data.actions if x.name.split('_')[0] == n or x.name == n); arm.data.pose_position = 'POSE'; arm.animation_data.action = act; arm.animation_data.action_slot = act.slots[0]; sc.frame_set(int(f))
     else: arm.data.pose_position = 'REST'
     for v in a.views.split(','):
-        p, t, lens = V[v]; cam.location = p; cam.data.lens = lens; cam.rotation_euler = (Vector(t) - Vector(p)).to_track_quat('-Z', 'Y').to_euler(); go.hide_render = v == 'under'
+        p, t, lens = V[v]; p, t = [tuple(a.scale * x for x in q) for q in (p, t)]; cam.location = p; cam.data.lens = lens; cam.rotation_euler = (Vector(t) - Vector(p)).to_track_quat('-Z', 'Y').to_euler(); go.hide_render = v == 'under'
         sc.render.filepath = f'{a.out}.tmp.png'; bpy.ops.render.render(write_still=True); ims.append(Image.open(sc.render.filepath).convert('RGB').copy())
 k = min(a.cols, len(ims)); r = a.res; S = Image.new('RGB', (r * k, r * ((len(ims) + k - 1) // k)))
 for i, im in enumerate(ims): S.paste(im, ((i % k) * r, (i // k) * r))
