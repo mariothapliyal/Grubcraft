@@ -89,10 +89,10 @@ fn fighters(real: &Real, costs: &[(u32, u32)]) -> Vec<Fighter> {
         .filter(|&i| {
             let u = &units[i];
             u.tier > 0
-                && !u.hero()
-                && !u.siege_kit()
+                && (!u.hero() || only.contains(u.name()))
+                && !(u.siege_kit() && u.trained_at == gc_data::conquest::NONE)
                 && !crate::roster::left_out(u)
-                && !matches!(u.class(), Class::Siege | Class::Support)
+                && (only.contains(u.name()) || !matches!(u.class(), Class::Siege | Class::Support))
                 && (only.is_empty() || only.split(',').any(|n| n.trim() == u.name()))
         })
         .map(|i| {

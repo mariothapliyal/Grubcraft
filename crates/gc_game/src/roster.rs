@@ -118,7 +118,8 @@ pub fn hero_type(unit: &ConquestUnitRecord) -> gc_ai::army::HeroType {
 /// 360). 0 for a troop a Field Battle army can't take: the ones the sandbox
 /// leaves out, and summoned troops (a power calls them, nobody buys them).
 pub fn field_points(unit: &ConquestUnitRecord) -> u32 {
-    if left_out(unit) || unit.tier == 0 {
+    // Nothing to ram, climb or break stands on a Field Battle's ground.
+    if left_out(unit) || unit.tier == 0 || unit.piece() != 0 {
         return 0;
     }
     if unit.hero() {

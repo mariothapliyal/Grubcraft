@@ -1597,6 +1597,10 @@ impl World {
             let unit = conquest.unit(u as UnitId);
             unit.worker || unit.trades()
         }));
+        // A ram's blows only harm buildings, in every mode.
+        self.combat.set_engines((0..self.units.len()).map(|u| {
+            (conquest.unit(u as UnitId).engine).filter(|e| *e == siege_kit::Engine::Ram)
+        }));
         // Conquest's commanders will be its heroes.
         self.generals = None;
         // The creep camps sleep at their posts, in a match with room for
