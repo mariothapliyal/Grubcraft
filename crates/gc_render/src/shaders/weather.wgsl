@@ -227,15 +227,18 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     // where the ground is trodden bare.
     let lie = wx(xz / 47.0 + 0.13).b * 0.55 + wx(xz / 12.5).b * 0.30 + wx(xz / 3.1 + 0.4).b * 0.15;
     let bare = 1.0 - m.grass;
-    let brim = mix(0.31, 0.385, soak) + 0.03 * bare;
+    let brim = mix(0.31, 0.385, soak) + 0.03 * bare - 0.03 * m.grass;
     let pool = (1.0 - smoothstep(brim - 0.028, brim, lie)) * level * smoothstep(0.25, 0.7, soak);
     let damp = (1.0 - smoothstep(brim, brim + 0.09, lie)) * level;
     // Wet earth is darker and richer: water in its pores lets less light back.
     let wet = soak * mix(0.55, 1.0, max(damp, 0.45 * bare));
     let grey = luma(r.albedo);
     r.albedo = max(mix(vec3<f32>(grey), r.albedo, 1.0 + 0.30 * wet), vec3<f32>(0.0)) * mix(1.0, 0.52, wet);
-    r.rough = min(r.rough, mix(PLAIN_GROUND, mix(0.52, 0.34, damp), smoothstep(0.15, 0.6, wet)));
-    r.wet = max(r.wet * (1.0 - 0.5 * pool), damp * soak * 0.22);
+    // Earth shines when wet. Under grass the blades hide it: a meadow that
+    // shone all over would read as snow against the light.
+    let shine = 1.0 - 0.9 * m.grass;
+    r.rough = min(r.rough, mix(PLAIN_GROUND, mix(0.52, 0.34, damp), smoothstep(0.15, 0.6, wet) * shine));
+    r.wet = max(r.wet * (1.0 - 0.5 * pool), damp * soak * 0.22 * shine);
     if pool > 0.0 {
         let silt = vec3<f32>(0.055, 0.044, 0.032);
         r.albedo = mix(r.albedo, mix(r.albedo * 0.55, silt, 0.5), pool);

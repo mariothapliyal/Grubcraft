@@ -336,6 +336,12 @@ fn veil(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
         let grey = vec3<f32>(luma(c));
         return mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen);
     }
+    if REAL {
+        // Far off, toward the horizon, the air hides more than the shroud:
+        // unexplored hills are pale with it, not black.
+        let away = smoothstep(60.0, 200.0, distance(xz, g.camera_pos.xz));
+        return mix(veil_alive(c, xz), c, away * 0.85);
+    }
     return veil_alive(c, xz);
 }
 

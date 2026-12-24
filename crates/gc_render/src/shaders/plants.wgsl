@@ -205,6 +205,9 @@ fn plant_light(in: PlantOut, color: vec4<f32>, relief: vec4<f32>, leafy: f32) ->
     // Ripe straw is pale in its map: in a whole field of it, too pale.
     if (in.entry & PLANT_CUTOUT) != 0u {
         albedo = albedo / (1.0 + 4.0 * max(luma(albedo) - 0.12, 0.0));
+    } else {
+        // So is a boulder's: chalk, that a low sun burns white.
+        albedo *= mix(1.0, 0.42, smoothstep(0.04, 0.22, luma(albedo)));
     }
     var rough = relief.w;
     let ao = relief.z * luma(in.shade.rgb) * model_contact(in.world, max(in.up, 0.0));
