@@ -10,18 +10,19 @@ writes shaded previews to PREVIEW_DIR. Everything is seeded and periodic, so
 the sets tile. Work is done at 2048 and shrunk to 1024 with Lanczos over a
 wrapped margin so the edges match.
 """
-import os
 import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from faction_common import lin_to_srgb, resize_wrap, smoothstep, srgb_to_lin  # noqa: E402
+
 DEFAULT_SETS = Path("sets")
 DEFAULT_PREVIEW = Path("previews")
 N = 2048      # working size
 OUT = 1024    # shipped size
-PAD = 32      # wrapped margin for resampling
 LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 WARM = np.array([1.03, 1.0, 0.93], np.float32)
 
@@ -36,8 +37,7 @@ DIRT = np.array([0.07, 0.063, 0.05], np.float32)
 SLAB_DARK = np.array([0.012, 0.012, 0.013], np.float32)
 SLAB_MID = np.array([0.06, 0.06, 0.062], np.float32)
 SLAB_LIGHT = np.array([0.15, 0.148, 0.142], np.float32)
-JOINT_ASH = np.array([0.20, 0.195, 0.185], np.float32)
-DUST = np.array([0.20, 0.195, 0.185], np.float32)
+DUST = np.array([0.20, 0.195, 0.185], np.float32)  # also the ash packed into joints
 EXPOSED = np.array([0.13, 0.125, 0.12], np.float32)
 GROUND_DARK = np.array([0.045, 0.042, 0.038], np.float32)
 GROUND_MID = np.array([0.12, 0.113, 0.105], np.float32)
@@ -46,16 +46,6 @@ BONE_DUST = np.array([0.42, 0.41, 0.39], np.float32)
 
 
 # ---------------------------------------------------------------- colour
-def srgb_to_lin(x):
-    x = np.asarray(x, np.float32)
-    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4).astype(np.float32)
-
-
-def lin_to_srgb(x):
-    x = np.clip(x, 0.0, 1.0)
-    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055).astype(np.float32)
-
-
 def luma(rgb):
     return (rgb * LUMA).sum(-1).astype(np.float32)
 
@@ -89,11 +79,6 @@ def mixc(a, b, t):
     return (a + (b - a) * t).astype(np.float32)
 
 
-def smoothstep(e0, e1, x):
-    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
-    return (t * t * (3 - 2 * t)).astype(np.float32)
-
-
 def norm01(a):
     return ((a - a.min()) / (a.max() - a.min() + 1e-12)).astype(np.float32)
 
@@ -103,24 +88,6 @@ def norm_pct(a):
     return np.clip((a - lo) / (hi - lo + 1e-12), 0, 1).astype(np.float32)
 
 
-# ---------------------------------------------------------------- resampling
-def resize_wrap(a, out_n):
-    """Lanczos resize of a periodic (H,W) or (H,W,C) array, using a wrapped margin."""
-    h = a.shape[0]
-    scale = out_n / h
-    padded = np.pad(a, [(PAD, PAD), (PAD, PAD)] + [(0, 0)] * (a.ndim - 2), mode="wrap")
-    crop = int(round(PAD * scale))
-    size = out_n + 2 * crop
-    chans = a.shape[2] if a.ndim == 3 else 1
-    res = np.empty((size, size, chans), np.float32)
-    for c in range(chans):
-        src = padded[..., c] if a.ndim == 3 else padded
-        im = Image.fromarray(np.ascontiguousarray(src, dtype=np.float32), mode="F")
-        res[..., c] = np.asarray(im.resize((size, size), Image.Resampling.LANCZOS))
-    res = res[crop:crop + out_n, crop:crop + out_n]
-    return res if a.ndim == 3 else res[..., 0]
-
-
 # ---------------------------------------------------------------- periodic noise
 def freq_grids(n):
     fy = np.fft.fftfreq(n)[:, None]
@@ -128,15 +95,15 @@ def freq_grids(n):
     return fy, fx
 
 
-def pnoise(n, beta, rng):
+def pnoise(beta, rng):
     """Periodic noise with power spectrum |k|^-beta, zero mean, unit std."""
-    fy, fx = freq_grids(n)
-    k = np.sqrt(fx * fx + fy * fy) * n
+    fy, fx = freq_grids(N)
+    k = np.sqrt(fx * fx + fy * fy) * N
     k[0, 0] = 1.0
     amp = k ** (-beta / 2.0)
     amp[0, 0] = 0.0
-    z = rng.standard_normal((n, n // 2 + 1)) + 1j * rng.standard_normal((n, n // 2 + 1))
-    f = np.fft.irfft2(z * amp, s=(n, n))
+    z = rng.standard_normal((N, N // 2 + 1)) + 1j * rng.standard_normal((N, N // 2 + 1))
+    f = np.fft.irfft2(z * amp, s=(N, N))
     return ((f - f.mean()) / (f.std() + 1e-12)).astype(np.float32)
 
 
@@ -203,7 +170,7 @@ def capsule(ox, oy, ang, a, r):
     u = ox * c + oy * s
     v = -ox * s + oy * c
     cu = np.clip(u, -a, a)
-    return (np.sqrt((u - cu) ** 2 + v * v) - r).astype(np.float32), u, v
+    return (np.sqrt((u - cu) ** 2 + v * v) - r).astype(np.float32)
 
 
 def blob(buf, cx, cy, r, amp):
@@ -225,7 +192,7 @@ def source(root, asset, suffix, grey):
         raise SystemExit(f"{d}: expected one *_{suffix}.jpg, found {len(hits)}")
     a = np.asarray(Image.open(hits[0]).convert("RGB")).astype(np.float32) / 255.0
     if a.shape[0] != N:
-        a = resize_wrap(a, N)
+        a = resize_wrap(a, N, 32)
     a = np.clip(a, 0.0, 1.0)  # Lanczos overshoots slightly
     return a[..., 0] if grey else a
 
@@ -256,21 +223,21 @@ def build_ash(root, rng):
     # a third of the area is drifted over smoothly; the rest keeps softened cracks
     # many small drifts (about 1/10 to 1/5 of the image each), soft irregular edges that
     # follow the height: powder settles in cracks and hollows first
-    D = pnoise(N, 2.4, rng)
+    D = pnoise(2.4, rng)
     thr = np.quantile(D, 2.0 / 3.0)
     drift = smoothstep(thr - 0.35, thr + 0.35, D + 0.8 * (0.5 - hm))
     hms = 0.5 * hm + 0.5 * blur(hm, 2.5)
     xg = np.arange(N, dtype=np.float32)[None, :]
     yg = np.arange(N, dtype=np.float32)[:, None]
-    ripple = 0.006 * np.sin(2 * np.pi * (4 * xg + 3 * yg) / N + 3 * pnoise(N, 3.0, rng))
-    hd = blur(hm, 6.0) + 0.02 * pnoise(N, 3.0, rng) + ripple
+    ripple = 0.006 * np.sin(2 * np.pi * (4 * xg + 3 * yg) / N + 3 * pnoise(3.0, rng))
+    hd = blur(hm, 6.0) + 0.02 * pnoise(3.0, rng) + ripple
     H = (1 - drift) * hms + drift * hd + drift * 0.010 * pd
     # plates curl up a little at their edges (where the mud cracks run)
     gx_, gy_ = grad(hm)
     rim = norm01(np.hypot(gx_, gy_))
     H = H + 0.04 * rim * (hm > 0.35)
     # powder fills some of the cracks, in patches
-    D2 = pnoise(N, 2.6, rng)
+    D2 = pnoise(2.6, rng)
     crack = smoothstep(0.55, 0.25, hm)
     fill = smoothstep(0.2, 1.0, D2) * crack
     H = H + 0.15 * fill
@@ -290,14 +257,14 @@ def build_ash(root, rng):
         ang = rng.random() * np.pi
         cx, cy = rng.random(2) * N
         ys, xs, ox, oy = patch(cx, cy, int(L) + 4)
-        d, _, _ = capsule(ox, oy, ang, L / 2 - r, r)
+        d = capsule(ox, oy, ang, L / 2 - r, r)
         put_max(Sp, ys, xs, 0.02 * profile(d, r, 1.0), SpC, IVORY * (0.85 + 0.3 * rng.random()))
     H = H + Sp
 
     t = np.clip(0.5 * norm01(H) + 0.5 * mud_s, 0, 1)
     col = ramp3(t, ASH_DARK, ASH_MID, ASH_PALE)
     # plates differ: some paler, some darker
-    col = col * (1 + 0.22 * np.clip(pnoise(N, 2.2, rng), -2, 2))[..., None]
+    col = col * (1 + 0.22 * np.clip(pnoise(2.2, rng), -2, 2))[..., None]
     col = mixc(col, ASH_POWDER, np.clip(0.6 * drift * (0.6 + 0.4 * mh) + 0.5 * fill, 0, 1))
     col = col * (1 - 0.6 * Ch)[..., None]
     sm = np.clip(Sp / 0.01, 0, 1)
@@ -329,18 +296,18 @@ def build_slabs(root, rng):
     thr = np.quantile(hs, 0.25)
     J = smoothstep(thr + 0.03, thr - 0.03, hs)
 
-    G = pnoise(N, 2.6, rng)
+    G = pnoise(2.6, rng)
     grime = smoothstep(-0.2, 1.8, G)
     t = np.clip(0.75 * l + 0.25 * hs, 0, 1)
     col = ramp3(t, SLAB_DARK, SLAB_MID, SLAB_LIGHT)
     col = col * (1 - 0.22 * grime)[..., None]
 
     # ash packed in the joints, unevenly
-    jc = np.clip(J * (0.75 + 0.25 * pnoise(N, 2.0, rng)), 0, 1)
-    col = mixc(col, JOINT_ASH, 0.8 * jc)
+    jc = np.clip(J * (0.75 + 0.25 * pnoise(2.0, rng)), 0, 1)
+    col = mixc(col, DUST, 0.8 * jc)
 
     # dust settles in joints and hollows first, in small patches
-    Dn = pnoise(N, 2.6, rng)
+    Dn = pnoise(2.6, rng)
     dth = np.quantile(Dn, 0.70)
     w = np.clip(1.5 * blur(J, 6.0) + 0.4 * (1 - norm01(hs)), 0, 1)
     dust = smoothstep(dth - 0.3, dth + 0.3, Dn + 0.8 * w) * (0.7 + 0.3 * mh)
@@ -360,8 +327,8 @@ def build_slabs(root, rng):
         wob = 1 + 0.18 * np.sin(2 * th + 6.3 * rng.random()) + 0.12 * np.sin(3 * th + 6.3 * rng.random())
         put_max(chip, ys, xs, np.clip(-(rr - r * wob) / 1.2, 0, 1).astype(np.float32))
     col = mixc(col, EXPOSED, np.clip(chip, 0, 1) * 0.75)
-    col = col * (1 + 0.06 * np.clip(pnoise(N, 1.2, rng), -2, 2))[..., None]   # worn speckle
-    col = col * (1 + 0.12 * np.clip(pnoise(N, 2.4, rng), -2, 2) * 0.5)[..., None]  # slab to slab
+    col = col * (1 + 0.06 * np.clip(pnoise(1.2, rng), -2, 2))[..., None]   # worn speckle
+    col = col * (1 + 0.12 * np.clip(pnoise(2.4, rng), -2, 2) * 0.5)[..., None]  # slab to slab
     col = set_luma(flatten(col), 0.07)
 
     H = hs + 0.04 * jc - 0.03 * chip + 0.02 * dust
@@ -427,16 +394,6 @@ def bone_local(kind, L, ox, oy, ang, rng):
         ) - w
         d = np.where(np.abs(th) <= alpha, d_arc, d_end)
         rr, hmax = w, w * 0.9
-    elif kind == "vert":
-        a = L * (0.26 + 0.06 * rng.random())
-        b = a * (0.75 + 0.15 * rng.random())
-        e = np.sqrt((u / a) ** 2 + (v / b) ** 2)
-        d_ell = (e - 1.0) * min(a, b)
-        h0 = min(a, b) * (0.10 + 0.08 * rng.random())
-        d_hole = np.sqrt(u * u + (v * 1.2) ** 2) - h0
-        # most chunks are solid; a few keep the small canal, so they do not read as rings
-        d = np.maximum(d_ell, -d_hole) if rng.random() < 0.35 else d_ell
-        rr, hmax = min(a, b) * 0.6, min(a, b) * 0.6
     else:  # splinter, tapered at both ends
         rs = L * (0.045 + 0.025 * rng.random())
         a = L / 2
@@ -459,11 +416,11 @@ def build_bones(root, rng):
     dh = norm01(source(root, dirt, "Displacement", True))
     dn = source(root, dirt, "NormalGL", False)
     dao = source(root, dirt, "AmbientOcclusion", True)
-    grain = pnoise(N, 1.6, rng)
-    crumb = pnoise(N, 1.2, rng)
+    grain = pnoise(1.6, rng)
+    crumb = pnoise(1.2, rng)
 
     # ash level, varied by noise, that the bones are partly sunk into
-    G = (4.5 * pnoise(N, 3.0, rng) + 1.2 * (dh - 0.5)).astype(np.float32)
+    G = (4.5 * pnoise(3.0, rng) + 1.2 * (dh - 0.5)).astype(np.float32)
     tg = np.clip(0.5 * dl + 0.5 * norm01(G), 0, 1)
     gcol = ramp3(tg, GROUND_DARK, GROUND_MID, GROUND_LIGHT) * WARM
     gcol = gcol * (1 + 0.08 * np.clip(crumb, -2, 2))[..., None]
@@ -536,11 +493,11 @@ def save_img(path, a):
 def write_set(root, name, col_lin, nrm, rough, ao, disp, src_lines):
     d = root / name
     d.mkdir(parents=True, exist_ok=True)
-    save_img(d / f"{name}_Color.jpg", lin_to_srgb(resize_wrap(col_lin, OUT)))
-    save_img(d / f"{name}_NormalGL.jpg", resize_wrap(nrm, OUT))
-    save_img(d / f"{name}_Roughness.jpg", resize_wrap(rough, OUT))
-    save_img(d / f"{name}_AmbientOcclusion.jpg", resize_wrap(ao, OUT))
-    save_img(d / f"{name}_Displacement.jpg", resize_wrap(disp, OUT))
+    save_img(d / f"{name}_Color.jpg", lin_to_srgb(resize_wrap(col_lin, OUT, 32)))
+    save_img(d / f"{name}_NormalGL.jpg", resize_wrap(nrm, OUT, 32))
+    save_img(d / f"{name}_Roughness.jpg", resize_wrap(rough, OUT, 32))
+    save_img(d / f"{name}_AmbientOcclusion.jpg", resize_wrap(ao, OUT, 32))
+    save_img(d / f"{name}_Displacement.jpg", resize_wrap(disp, OUT, 32))
     (d / "SOURCE.txt").write_text("\n".join(src_lines) + "\n")
 
 
