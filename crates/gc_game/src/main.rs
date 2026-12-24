@@ -1221,6 +1221,8 @@ struct Running {
     debris_told: Option<u32>,
     /// The tick the news last told of debris jamming on our bridges.
     jam_told: Option<u32>,
+    /// The tick the news last told of the river ice breaking under troops.
+    ice_told: Option<u32>,
     /// The game data's short hash, for replays.
     data_hash: u64,
     quit: bool,

@@ -112,6 +112,8 @@ Towers shoot like a few archers on a roof. Each volley fires the listed number o
 | Great Horoku Tower (upgrades Horoku Tower) | 2 | 120 / 75 | 30 s | 1,350 | Fortified | 2×2 |  | Level 2 of the Horoku Tower: blast tower, six shots every 6 s; its fire-pots still leave burning ground and set woods alight. Range 40, 6 × 6 damage every 6 s. |
 | Palisade | 1 | 10 / 0 a tile | 4 s a tile | 250 a tile | Fortified | 1×1, drawn as a line | Line | A wall you draw at any angle, priced and built a tile at a time ([26](26-fortifications.md#drawn-walls)). Blocks movement; rams break it (Fire Arrows are to burn it, planned). |
 | Gate | 1 | 60 / 0 | 20 s | 1,000 | Fortified | 1×3 | Gate | A wall segment that opens for your own and allied regiments. Laid on your Palisade, it replaces that stretch. |
+| Earth Bank | 1 | 4 / 0 a tile | 2.5 s a tile | 300 a tile | Structure | 1×1, drawn as a line | Line | An earth bank: walked over, and from high ground to high ground it holds a flood half a tile deep off the land behind it ([39](39-water-engine.md)). |
+| Moat | 1 | 5 / 0 a tile | 4 s a tile | 400 a tile | Structure | 1×1, drawn as a line | Line | A channel that fills from a river or lake beside it; nobody crosses a full one. Filled in by striking a tile, drained by a dam upstream, crossed when the rivers freeze; a causeway covers it in front of your own gate. |
 
 ## Brood
 
@@ -134,6 +136,8 @@ Towers shoot like a few archers on a roof. Each volley fires the listed number o
 | Queen's Chamber | 1 | 140 / 0 | 45 s | 1,100 | Living | 3×3 |  | Hatches and revives heroes. |
 | Resin Ridge | 1 | 8 / 0 a tile | 5 s a tile | 200 a tile | Living | 1×1, drawn as a line | Line, Grown | Grown by the Hive along its root-veins, every tile at once, with no Gnawer ([26](26-fortifications.md#drawn-walls)). Heals on the veins and withers off them. |
 | Maw Gate | 1 | 55 / 0 | 20 s | 900 | Living | 1×3 | Gate | Chitin jaws that part for your own and allied regiments. Laid on your Resin Ridge, it replaces that stretch. |
+| Spoil Bank | 1 | 4 / 0 a tile | 2.5 s a tile | 300 a tile | Living | 1×1, drawn as a line | Line | An earth bank: walked over, and from high ground to high ground it holds a flood half a tile deep off the land behind it ([39](39-water-engine.md)). |
+| Gnawed Ditch | 1 | 5 / 0 a tile | 4 s a tile | 400 a tile | Living | 1×1, drawn as a line | Line | A channel that fills from a river or lake beside it; nobody crosses a full one. Filled in by striking a tile, drained by a dam upstream, crossed when the rivers freeze; a causeway covers it in front of your own gate. |
 
 ## Choir
 
@@ -155,6 +159,8 @@ Towers shoot like a few archers on a roof. Each volley fires the listed number o
 | Choral Obelisk (upgrades Chord Obelisk) | 2 | 120 / 75 | 30 s | 1,275 | Fortified | 2×2 |  | Level 2 of the Chord Obelisk: blast tower, needs power; still throws every regiment its burst hits into disorder. Range 40, 6 × 5 damage every 5 s. |
 | Sanctum of Echoes | 1 | 150 / 0 | 50 s | 1,100 | Structure | 3×3 |  | Builds and restores heroes. |
 | Light Curtain | 1 | 10 / 0 a tile | 3 s a tile | 180 a tile | Fortified | 1×1, drawn as a line | Line, Pass, Needs power | A wall of light drawn inside your power ([26](26-fortifications.md#drawn-walls)). Your own troops walk through it; it drops for everyone without power. |
+| Crystal Levee | 1 | 4 / 0 a tile | 2.5 s a tile | 300 a tile | Structure | 1×1, drawn as a line | Line | An earth bank: walked over, and from high ground to high ground it holds a flood half a tile deep off the land behind it ([39](39-water-engine.md)). |
+| Mirror Channel | 1 | 5 / 0 a tile | 4 s a tile | 400 a tile | Structure | 1×1, drawn as a line | Line | A channel that fills from a river or lake beside it; nobody crosses a full one. Filled in by striking a tile, drained by a dam upstream, crossed when the rivers freeze; a causeway covers it in front of your own gate. |
 
 ## Carrion Concord
 
@@ -178,3 +184,5 @@ Towers shoot like a few archers on a roof. Each volley fires the listed number o
 | Vault of Names | 1 | 150 / 0 | 50 s | 1,200 | Structure | 3×3 |  | Hires and revives heroes. |
 | Bone Fence | 1 | 12 / 0 a tile | 4 s a tile | 300 a tile | Fortified | 1×1, drawn as a line | Line | Bone stakes and chain, drawn at any angle ([26](26-fortifications.md#drawn-walls)). Blocks movement. |
 | Iron Gate | 1 | 70 / 0 | 22 s | 1,200 | Fortified | 1×3 | Gate | Iron bars between bone posts that open for your own and allied regiments. Laid on your Bone Fence, it replaces that stretch. |
+| Grave Bank | 1 | 4 / 0 a tile | 2.5 s a tile | 300 a tile | Structure | 1×1, drawn as a line | Line | An earth bank: walked over, and from high ground to high ground it holds a flood half a tile deep off the land behind it ([39](39-water-engine.md)). |
+| Burial Ditch | 1 | 5 / 0 a tile | 4 s a tile | 400 a tile | Structure | 1×1, drawn as a line | Line | A channel that fills from a river or lake beside it; nobody crosses a full one. Filled in by striking a tile, drained by a dam upstream, crossed when the rivers freeze; a causeway covers it in front of your own gate. |

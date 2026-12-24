@@ -40,7 +40,7 @@ const HAIRPIN: f32 = 0.5;
 const LINKS: usize = 4;
 
 /// What a tile laid along a line is, for joining: walls join walls and
-/// gates, stakes stakes, barricades barricades.
+/// gates, and each field work its own kind.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
     Wall,
@@ -48,6 +48,8 @@ pub enum Kind {
     Gate,
     Stakes,
     Barricade,
+    Bank,
+    Channel,
 }
 
 impl Kind {
@@ -56,6 +58,8 @@ impl Kind {
             Kind::Wall | Kind::Gate => 0,
             Kind::Stakes => 1,
             Kind::Barricade => 2,
+            Kind::Bank => 3,
+            Kind::Channel => 4,
         }
     }
 }

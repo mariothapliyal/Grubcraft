@@ -14,12 +14,15 @@
 mod bridgework;
 mod chords;
 mod companies;
+mod damsites;
 mod damwork;
+mod dikework;
 mod engineer;
 mod envoy;
 mod frontier;
 mod heroes;
 mod meters;
+mod moatwork;
 mod powers;
 mod ransom;
 mod riverwork;
@@ -230,6 +233,9 @@ pub struct Steward {
     /// Using the river against its enemies, and bracing its bridges.
     riverwork: riverwork::Riverwork,
     damwork: damwork::Damwork,
+    mendwork: damsites::Mendwork,
+    dikework: dikework::Dikework,
+    moatwork: moatwork::Moatwork,
     /// Heroes it had cast an ability lately, and when.
     cast: Vec<(RegimentHandle, u32)>,
     /// When it next looks to its towers and gates, the target it last gave
@@ -1499,6 +1505,14 @@ impl Steward {
     /// Lanes kept free of buildings: from each hall to the nodes it serves,
     /// and where its walls are still to go up.
     fn lanes(&self, s: &Sense, look: &Look) -> Vec<(Vec2, Vec2)> {
+        let mut lanes = self.work_lanes(s, look);
+        // And off the walls it has still to draw, and its gate's way.
+        lanes.extend(self.engineer.keep_clear());
+        lanes
+    }
+
+    /// The lanes from each hall to the nodes it serves.
+    fn work_lanes(&self, s: &Sense, look: &Look) -> Vec<(Vec2, Vec2)> {
         let mut lanes = Vec::new();
         for m in look.mine.iter().filter(|m| m.hub(s.kit.economy)) {
             for n in &look.served {
@@ -1507,8 +1521,6 @@ impl Steward {
                 }
             }
         }
-        // And off the walls it has still to draw, and its gate's way.
-        lanes.extend(self.engineer.keep_clear());
         lanes
     }
 

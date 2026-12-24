@@ -230,6 +230,10 @@ struct Grid {
     /// Deep-water cells low water has made wadeable (see
     /// [`Nav::set_exposed_all`]). Empty until the first low water.
     exposed: Cells<bool>,
+    /// How many things bar each cell to those who walk this grid (ice, a
+    /// high ford: see [`Nav::set_barred_all`]). Empty but on a grid of heavy
+    /// loads.
+    barred: Cells<u8>,
     /// Finished bridge tiles on each cell (see [`Nav::set_bridged_all`]):
     /// open at [`DECK`] cost over deep water or a flood, unless a building
     /// stands there too. Empty until the first bridge.
@@ -287,7 +291,12 @@ impl Grid {
         self.flooded.get(c).copied().unwrap_or(false)
     }
 
-    /// Whether low water has made cell `c` wadeable.
+    /// Whether cell `c` is barred to those who walk this grid.
+    fn is_barred(&self, c: usize) -> bool {
+        self.barred.get(c).is_some_and(|&n| n > 0)
+    }
+
+    /// Whether low water or ice has made cell `c` passable.
     fn is_exposed(&self, c: usize) -> bool {
         self.exposed.get(c).copied().unwrap_or(false)
     }
@@ -1144,6 +1153,32 @@ enum Route {
     Rerouting,
 }
 
+/// How a regiment weighs on the ground it walks: some ground bears the
+/// lighter ones only (thick ice, a ford running high).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Load {
+    /// Foot and light horse: they go wherever the ground is open.
+    #[default]
+    Foot = 0,
+    /// Heavy cavalry and monsters: ice won't bear them.
+    Heavy = 1,
+    /// Siege engines: nor will they go into a ford that runs high.
+    Engine = 2,
+}
+
+/// How many [`Load`]s there are.
+const LOADS: usize = 3;
+const VIEWS: usize = LOADS * MAX_PARTIES;
+type Views = [u8; VIEWS];
+
+/// What a regiment of `owner`'s that weighs `load` walks the map as: the
+/// party every question asked of [`Nav`] takes. The owner alone asks as
+/// foot.
+#[inline]
+pub fn tread(owner: PlayerId, load: Load) -> PlayerId {
+    load as u8 * MAX_PARTIES as u8 + owner
+}
+
 /// The map's walkable ground and every regiment's route.
 ///
 /// Every side walks the same grid until a gate goes up. A gate is a door:
@@ -1161,12 +1196,16 @@ pub struct Nav {
     /// (tests), where everyone walks straight. The first is shared by every
     /// side without one of its own.
     grids: Vec<Arc<Grid>>,
-    /// Which of `grids` each party walks.
-    view: [u8; MAX_PARTIES],
+    /// Which of `grids` each party walks, for each load (see [`tread`]).
+    view: Views,
     /// Each party's side, as a mask of parties: itself and its allies.
     side: [u8; MAX_PARTIES],
     /// The parties in the match, as a mask.
     parties: u8,
+    /// Tiles barred to each load past [`Load::Foot`] (see
+    /// [`Nav::set_barred_all`]): the load walks grids of its own while there
+    /// are any.
+    barred: [u32; LOADS],
     search: Search,
     route: Vec<Route>,
     /// The target, as it is now.
@@ -1298,6 +1337,7 @@ impl Nav {
         nav.view = self.view;
         nav.side = self.side;
         nav.parties = self.parties;
+        nav.barred = self.barred;
         nav
     }
 
@@ -1305,7 +1345,8 @@ impl Nav {
         let search = Search::for_grids(&grids);
         Nav {
             grids,
-            view: [0; MAX_PARTIES],
+            view: [0; VIEWS],
+            barred: [0; LOADS],
             side: core::array::from_fn(|p| 1 << p),
             parties: u8::MAX,
             search,
@@ -1617,10 +1658,14 @@ impl Nav {
     /// on them (always, with no map). Thicket stands on its tiles too (see
     /// [`Nav::standing`]), and is cleared before a building goes up, and a
     /// gate replaces its owner's wall tiles, so `spare` says how many of the
-    /// things standing on a tile will be gone by then.
+    /// things standing on a tile will be gone by then. One that `leans` (a
+    /// tile of a drawn line) needs only some of its ground to be walkable:
+    /// it goes right up to a cliff or the water, and shuts the strip of
+    /// bank there.
     pub(crate) fn footing(
         &self,
         tiles: [i32; 4],
+        leans: bool,
         spare: impl Fn(i32, i32) -> u8,
     ) -> Result<(), Refusal> {
         // Buildings and thicket stand on every side's grid alike.
@@ -1630,7 +1675,13 @@ impl Nav {
         let [x0, y0, x1, y1] = g.cells(tiles).ok_or(Refusal::OffMap)?;
         let cells = || (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
         let at = |(cx, cy)| g.idx(cx, cy) as usize;
-        if cells().any(|c| g.ground[at(c)] == BLOCKED || g.is_flooded(at(c))) {
+        let rough = |c| g.ground[at(c)] == BLOCKED;
+        let off = if leans {
+            cells().all(rough)
+        } else {
+            cells().any(rough)
+        };
+        if off || cells().any(|c| g.is_flooded(at(c))) {
             return Err(Refusal::Rough);
         }
         // Nothing is built on a bridge.
@@ -1800,7 +1851,7 @@ impl Nav {
             served += 1;
             let way = &mut self.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS];
             let berth = regs.berth(units, i);
-            let grid = grid_for(&self.grids, &self.view, regs.owner[i]).expect("a map");
+            let grid = grid_for(&self.grids, &self.view, regs.tread(i)).expect("a map");
             match find(grid, &mut self.search, regs.position[i], t, berth, way) {
                 Some((len, partial)) => {
                     self.route[i] = Route::Waypoints;
@@ -1827,7 +1878,7 @@ impl Nav {
     /// berth from blocked ground (or as much of it as it has where it
     /// stands and `t` has).
     fn in_sight(&mut self, i: usize, t: FxVec2, regs: &Regiments, units: &[UnitStats]) -> bool {
-        let grid = grid_for(&self.grids, &self.view, regs.owner[i]).expect("a map");
+        let grid = grid_for(&self.grids, &self.view, regs.tread(i)).expect("a map");
         let here = regs.position[i];
         let (from, to) = (grid.cell_at(here), grid.cell_at(t));
         let need = grid.need(from, to, regs.berth(units, i));
@@ -1869,7 +1920,7 @@ impl Nav {
     /// Whether `party`'s regiments can walk from `from` to one that stands
     /// at `to` (or, if it stands on blocked ground, to beside it). True
     /// where that can't be told (no map, or no open ground near `from`).
-    pub(crate) fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
+    pub fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
         let Some(grid) = self.grid_of(party) else {
             return true;
         };
@@ -1902,7 +1953,7 @@ impl Nav {
         if self.queue.len == 0 {
             return;
         }
-        let Some(grid) = grid_for(&self.grids, &self.view, regs.owner[i]) else {
+        let Some(grid) = grid_for(&self.grids, &self.view, regs.tread(i)) else {
             return;
         };
         let (from, to) = (regs.position[i], self.goal[i]);
@@ -1917,14 +1968,16 @@ impl Nav {
         };
         let berth = regs.berth(units, i);
         let first = self.way[i * MAX_WAYPOINTS];
-        let (owner, len) = (regs.owner[i], usize::from(self.way_len[i]));
+        let len = usize::from(self.way_len[i]);
+        // (Heavier loads walk the same grid as foot while nothing bars them.)
+        let walks = |j: usize| (regs.owner[j], self.view[usize::from(regs.tread(j))]);
         // Those lent the route wait for their own behind the rest, in the
         // order they were queued.
         self.queue.retain(|j| {
             let Some(t) = regs.target[j].filter(|_| self.route[j] == Route::Waiting) else {
                 return true;
             };
-            if regs.owner[j] != owner
+            if walks(j) != walks(i)
                 || !near(regs.position[j], from)
                 || !near(t, to)
                 || regs.berth(units, j) > berth
@@ -2181,11 +2234,7 @@ pub(crate) fn going_of(terrain: &crate::Terrain, map_tiles: u32) -> Vec<u8> {
 }
 
 /// The grid of `grids` that `party`'s regiments walk, as `view` says.
-fn grid_for<'a>(
-    grids: &'a [Arc<Grid>],
-    view: &[u8; MAX_PARTIES],
-    party: PlayerId,
-) -> Option<&'a Grid> {
+fn grid_for<'a>(grids: &'a [Arc<Grid>], view: &Views, party: PlayerId) -> Option<&'a Grid> {
     let v = view.get(usize::from(party)).copied().unwrap_or(0);
     grids.get(usize::from(v)).map(|g| &**g)
 }
@@ -2596,6 +2645,7 @@ impl Grid {
             opened: Cells::none(),
             flooded: Cells::none(),
             exposed: Cells::none(),
+            barred: Cells::none(),
             bridged: Cells::none(),
             frozen: false,
             clear: Cells::new(n, 0),

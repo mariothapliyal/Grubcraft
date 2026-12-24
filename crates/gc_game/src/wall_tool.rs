@@ -370,9 +370,15 @@ impl Running {
             return Vec::new();
         };
         let side = self.sandbox.side;
-        // Walls, bridges, stakes and barricades each snap to their own.
+        // Walls, bridges and each field work snap to their own.
         let kind = |role: Role| match role {
-            Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade => role,
+            Role::Bridge
+            | Role::Dam
+            | Role::Ramp
+            | Role::Stakes
+            | Role::Barricade
+            | Role::Bank
+            | Role::Channel => role,
             _ => Role::Wall,
         };
         let armed = kind(self.armed_role().unwrap_or(Role::Wall));
@@ -1542,17 +1548,17 @@ fn bridge_why(why: Refusal) -> &'static str {
     }
 }
 
-/// The hint before stakes or a barricade (`name`) has a start.
+/// The hint before a field work (`name`) has a start.
 fn fieldwork_start_hint(name: &str) -> String {
     format!(
         "Drag the {name} along a curve, or click where it starts and bends - right-click or Esc to stop"
     )
 }
 
-/// A refusal in the words of stakes and barricades.
+/// A refusal in the words of field works.
 fn fieldwork_why(why: Refusal) -> &'static str {
     match why {
-        Refusal::Rough => "Stakes and barricades can't go on water or rough ground.",
+        Refusal::Rough => "Field works can't go on water or rough ground.",
         Refusal::Built => "Something is already built there.",
         other => buildings::why(other),
     }

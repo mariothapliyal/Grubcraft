@@ -1029,6 +1029,9 @@ impl Running {
     /// The selected dam's card lines: how full its reservoir is (once it
     /// holds), what that comes to in words, and a note on the spillway.
     pub fn dam_lines(&self) -> Option<(Option<f32>, String, Option<String>)> {
+        if let Some(line) = self.picked_structure().and_then(|h| self.broken_line(h)) {
+            return Some((None, line, None));
+        }
         let k = self.picked_dam_of_ours()?;
         let rivers = self.world.flood().rivers();
         let dam = &rivers.dams()[k];
@@ -1053,6 +1056,49 @@ impl Running {
             line,
             dam.open().then(|| "Spillway open".into()),
         ))
+    }
+
+    /// What the card of a broken dam of yours says, if `h` is a tile of one:
+    /// what mending it takes, or why it can't be mended now.
+    fn broken_line(&self, h: StructureHandle) -> Option<String> {
+        let m = self.world.dam_mending(self.sandbox.side, h)?;
+        match m.refused {
+            // Not yours.
+            Some(Refusal::Unknown) => None,
+            Some(why) => Some(format!("Broken dam: {}", mend_why(why))),
+            None => {
+                let n = m.gap.len() as u32;
+                Some(format!(
+                    "Broken dam: send a worker to mend it ({n} {}, {})",
+                    buildings::plural(n as usize, "tile", "tiles"),
+                    buildings::price_text(m.grub, m.marrow)
+                ))
+            }
+        }
+    }
+
+    /// The broken dam of yours under the cursor, as the tile there and why
+    /// it can't be mended now, if it can't.
+    fn broken_under_cursor(&self) -> Option<(StructureHandle, Option<Refusal>)> {
+        let side = self.sandbox.side;
+        if self.world.flood().rivers().broken_dams().is_empty() {
+            return None;
+        }
+        let h = self.building_under_cursor(|o| o == side)?;
+        let m = self.world.dam_mending(side, h)?;
+        Some((h, m.refused))
+    }
+
+    /// The line under the cursor over a broken dam of yours with workers
+    /// selected.
+    pub fn mend_hint(&self) -> Option<String> {
+        if !self.conquest_match() || !self.selection_all_workers() {
+            return None;
+        }
+        Some(match self.broken_under_cursor()?.1 {
+            None => "Right-click to mend the dam".into(),
+            Some(why) => mend_why(why).into(),
+        })
     }
 
     /// How the selected building is set, if it is a gate.
@@ -1310,6 +1356,21 @@ impl Running {
         // foundation nothing has started, and one is enough.
         let spent = (self.selected.regiments().iter())
             .any(|&h| has_flag(regiments, units, h, UNIT_CONSUMED));
+        // A broken dam's standing tiles take a worker to mend the gap, even
+        // one of the Brood's, which a dam doesn't use up.
+        let broken = self.broken_under_cursor();
+        if let Some((structure, None)) = broken {
+            self.orders(
+                (self.selected.regiments().to_vec().into_iter()).map(|regiment| {
+                    Command::Construct {
+                        regiment,
+                        structure,
+                    }
+                }),
+            );
+            self.tell("Mend the dam".into());
+            return true;
+        }
         let mend = self.building_under_cursor(|o| o == side).filter(|&h| {
             self.world
                 .structures()
@@ -1334,7 +1395,14 @@ impl Running {
         let job = match (mend, self.node_near(at).filter(|&n| gathers(n))) {
             (Some(structure), _) => Job::Mend(structure),
             (None, Some(node)) => Job::Gather(node),
-            (None, None) => return false,
+            (None, None) => {
+                // Say why the dam under the cursor can't be mended.
+                let Some((_, Some(why))) = broken else {
+                    return false;
+                };
+                self.refuse(mend_why(why).into());
+                return true;
+            }
         };
         let work = |regiment| match job {
             Job::Mend(structure) => Command::Construct {
@@ -1657,6 +1725,15 @@ fn menu_page(
         slots[SLOT_LAST] = Some(Action::MoreBuildings);
     }
     slots
+}
+
+/// Why a broken dam can't be mended, in the panel's words.
+fn mend_why(why: Refusal) -> &'static str {
+    match why {
+        // The tiles that fell are not rough: something stands there now.
+        Refusal::Rough => "Something stands in the gap.",
+        other => buildings::why(other),
+    }
 }
 
 /// Of the `selected` regiments, how many `check` lets man a wall, and

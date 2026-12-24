@@ -12,6 +12,7 @@ use gc_sim::{
     BuildingId, BuildingStats, ConquestSetup, ConquestUnit, HeartView, PlayerId, Refusal, Resource,
     StructureHandle, StructureView, World,
 };
+use std::collections::HashSet;
 
 use crate::Party;
 use crate::ambient::town::Part;
@@ -124,6 +125,14 @@ const TRAP_HEIGHT: f32 = 0.16;
 const BARRICADE_HEIGHT: f32 = 0.68;
 const BARRICADE_BASE: f32 = 0.44;
 const BARRICADE_THICK: f32 = 0.55;
+/// An earth bank and a channel are placeholders until they have drawings of
+/// their own: a bank is a lower, wider barricade with no posts, a channel a
+/// flat strip as wide as its tile, dark while dry and blue while full.
+const BANK_HEIGHT: f32 = 0.52;
+const BANK_THICK: f32 = 0.75;
+const CHANNEL_HEIGHT: f32 = 0.06;
+const CHANNEL_THICK: f32 = 1.0;
+const CHANNEL_WATER: [u8; 3] = [62, 112, 150];
 /// A field work tile shares this much of the side's colour.
 const FIELDWORK_TEAM_TINT: u32 = 25;
 /// Each wall level past the first stands this much taller and thicker.
@@ -276,6 +285,8 @@ pub fn stats_of(b: &BuildingRecord) -> BuildingStats {
             record::Role::Trap => Role::Trap,
             record::Role::Dam => Role::Dam,
             record::Role::Ramp => Role::Ramp,
+            record::Role::Bank => Role::Bank,
+            record::Role::Channel => Role::Channel,
         },
         tier: b.tier,
         upgrades_from: (b.upgrades_from != record::NONE).then_some(b.upgrades_from),
@@ -441,15 +452,20 @@ impl Table {
         self.is_bridge(building) || self.is_dam(building)
     }
 
-    /// Whether `building` is a line of stakes or a barricade (field works,
-    /// drawn with the wall tool but never a wall slab).
+    /// Whether `building` is a field work: stakes, a barricade, an earth
+    /// bank or a channel, drawn with the wall tool but never a wall slab.
     pub fn is_fieldwork(&self, building: BuildingId) -> bool {
-        (self.stats.get(usize::from(building)))
-            .is_some_and(|s| matches!(s.role, Role::Stakes | Role::Barricade))
+        (self.stats.get(usize::from(building))).is_some_and(|s| {
+            matches!(
+                s.role,
+                Role::Stakes | Role::Barricade | Role::Bank | Role::Channel
+            )
+        })
     }
 
     /// What `building` is for joining the tiles of drawn lines (see
-    /// [`crate::wall_lines`]): a wall, a gate, stakes or a barricade.
+    /// [`crate::wall_lines`]): a wall, a gate, stakes, a barricade, a bank
+    /// or a channel.
     /// `None` for a bridge and for anything not laid along a line.
     pub fn line_kind(&self, building: BuildingId) -> Option<Kind> {
         let stats = self.stats.get(usize::from(building))?;
@@ -457,6 +473,8 @@ impl Table {
             Role::Bridge | Role::Dam | Role::Ramp => None,
             Role::Stakes if stats.flags & LINE != 0 => Some(Kind::Stakes),
             Role::Barricade if stats.flags & LINE != 0 => Some(Kind::Barricade),
+            Role::Bank if stats.flags & LINE != 0 => Some(Kind::Bank),
+            Role::Channel if stats.flags & LINE != 0 => Some(Kind::Channel),
             _ if stats.flags & GATE != 0 => Some(Kind::Gate),
             _ if stats.flags & LINE != 0 => Some(Kind::Wall),
             _ => None,
@@ -531,7 +549,12 @@ impl Table {
         match self.stats.get(usize::from(building)) {
             Some(s) if s.role == Role::Bridge => bridge_look(self.faction(building)),
             Some(s) if s.role == Role::Dam => dam_look(self.faction(building)),
-            Some(s) if matches!(s.role, Role::Stakes | Role::Barricade) => {
+            Some(s)
+                if matches!(
+                    s.role,
+                    Role::Stakes | Role::Barricade | Role::Bank | Role::Channel
+                ) =>
+            {
                 fieldwork_look(s.role, self.faction(building))
             }
             Some(s) => wall_look(self.faction(building), s.flags, self.level(building), open),
@@ -554,12 +577,24 @@ impl Table {
     /// What a worker of `faction` lays from the build menu: every building
     /// of theirs but the main building and its upgrades.
     pub fn buildable(&self, faction: Faction) -> impl Iterator<Item = BuildingId> + Clone + '_ {
-        (self.stats.iter().zip(&self.factions).enumerate())
+        let mut menu: Vec<BuildingId> = (self.stats.iter().zip(&self.factions).enumerate())
             // Upgrades (a wall's next level) go up on what they upgrade.
-            .filter(move |(_, (s, f))| {
+            .filter(|(_, (s, f))| {
                 **f == faction && s.role != Role::Main && s.upgrades_from.is_none()
             })
             .map(|(i, _)| i as BuildingId)
+            .collect();
+        // Banks and channels are last in the data (so no older building
+        // moved) but sit beside the other field works on the menu.
+        let role = |b: &BuildingId| self.stats[usize::from(*b)].role;
+        if let Some(at) = menu.iter().position(|b| role(b) == Role::Barricade) {
+            let water = |b: &BuildingId| matches!(role(b), Role::Bank | Role::Channel);
+            let mut rest = menu.split_off(at + 1);
+            menu.extend(rest.iter().filter(|b| water(b)));
+            rest.retain(|b| !water(b));
+            menu.append(&mut rest);
+        }
+        menu.into_iter()
     }
 
     /// The main building a worker of `faction` lays to expand: its first
@@ -979,6 +1014,8 @@ pub fn height_of(role: Role) -> f32 {
         Role::Dam => crate::dam_kit::DAM_TOP + DAM_PARAPET,
         Role::Stakes => STAKE_HEIGHT,
         Role::Barricade => BARRICADE_HEIGHT,
+        Role::Bank => BANK_HEIGHT,
+        Role::Channel => CHANNEL_HEIGHT,
         Role::Trap => TRAP_HEIGHT,
         Role::Main => MAIN_HEIGHT,
         _ => HEIGHT,
@@ -1233,6 +1270,19 @@ pub fn dam_look(faction: Option<Faction>) -> WallLook {
 /// What a field work of `role` is made of for `faction`: its body colour,
 /// the trim (stake tips, the beam of a barricade) and how much it glows.
 fn fieldwork_colours(role: Role, faction: Option<Faction>) -> ([u8; 3], [u8; 3], u8) {
+    match role {
+        // Turned earth (crystal for the Choir); a dry ditch's bed.
+        Role::Bank => {
+            return match faction {
+                Some(Faction::CarrionConcord) => ([96, 80, 66], [128, 112, 92], 0),
+                Some(Faction::Choir) => ([118, 190, 212], [190, 236, 248], 50),
+                Some(Faction::Brood) => ([84, 62, 52], [118, 90, 70], 0),
+                _ => ([128, 100, 62], [156, 128, 80], 0),
+            };
+        }
+        Role::Channel => return ([66, 52, 40], [156, 128, 80], 0),
+        _ => {}
+    }
     let stakes = role == Role::Stakes;
     match (faction, stakes) {
         (Some(Faction::CarrionConcord), true) => ([226, 218, 194], [246, 242, 226], 0),
@@ -1246,15 +1296,15 @@ fn fieldwork_colours(role: Role, faction: Option<Faction>) -> ([u8; 3], [u8; 3],
     }
 }
 
-/// The look of a field work (stakes or a barricade) of `faction`: low, in
-/// its material's colours. Used for the ghost; the finished work is drawn
+/// The look of a field work of `faction`: low, in its material's colours. Used for the ghost; the finished work is drawn
 /// by [`push_fieldwork_tile`].
 pub fn fieldwork_look(role: Role, faction: Option<Faction>) -> WallLook {
     let (colour, _, glow) = fieldwork_colours(role, faction);
-    let (height, thick) = if role == Role::Stakes {
-        (STAKE_HEIGHT, 0.5)
-    } else {
-        (BARRICADE_HEIGHT, BARRICADE_THICK)
+    let (height, thick) = match role {
+        Role::Stakes => (STAKE_HEIGHT, 0.5),
+        Role::Bank => (BANK_HEIGHT, BANK_THICK),
+        Role::Channel => (CHANNEL_HEIGHT, CHANNEL_THICK),
+        _ => (BARRICADE_HEIGHT, BARRICADE_THICK),
     };
     WallLook {
         height,
@@ -1438,8 +1488,8 @@ const RAIL_ACROSS: f32 = 0.75;
 /// What one tile of a field work is drawn in.
 #[derive(Clone, Copy)]
 struct Fieldwork {
-    /// Stakes, or else a barricade.
-    stakes: bool,
+    /// Stakes, a barricade, a bank or a channel.
+    role: Role,
     /// The body colour with its glow, already dimmed with the hit points.
     body: [u8; 4],
     /// The stake tips or the beam.
@@ -1605,7 +1655,24 @@ fn push_fieldwork_tile(
     let tip = tint(works.trim, works.team, FIELDWORK_TEAM_TINT);
     let wood = [wood[0], wood[1], wood[2], glow];
     let tip = [tip[0], tip[1], tip[2], glow];
-    if works.stakes {
+    if works.role == Role::Channel {
+        // Flat, so it is all there from the first spadeful.
+        out.push(wall_block(
+            s,
+            CHANNEL_HEIGHT,
+            CHANNEL_THICK,
+            wood,
+            piece,
+            ground,
+        ));
+        return;
+    }
+    if works.role == Role::Bank {
+        let height = BANK_HEIGHT * grow;
+        out.push(wall_block(s, height, BANK_THICK, wood, piece, ground));
+        return;
+    }
+    if works.role == Role::Stakes {
         let shown = if s.finished() {
             STAKES_PER_TILE
         } else {
@@ -2061,6 +2128,8 @@ pub fn push(
         return;
     };
     let right = Vec2::new(-across.y, across.x);
+    // The channel tiles that hold water, found once a channel is drawn.
+    let mut full: Option<HashSet<(i32, i32)>> = None;
     for s in structures.iter().filter(|s| shown(s)) {
         if out.len() + 12 > MAX_BOX_INSTANCES {
             return;
@@ -2096,15 +2165,34 @@ pub fn push(
                 push_bridge_tile(&s, [r, g, b, look.glow], team, &joined, raise, out);
             }
         } else if model.is_some()
-            && matches!(stats.role, Role::Stakes | Role::Barricade | Role::Trap)
+            && matches!(
+                stats.role,
+                Role::Stakes | Role::Barricade | Role::Trap | Role::Bank | Role::Channel
+            )
         {
             // Its models draw it all.
-        } else if matches!(stats.role, Role::Stakes | Role::Barricade) {
+        } else if matches!(
+            stats.role,
+            Role::Stakes | Role::Barricade | Role::Bank | Role::Channel
+        ) {
             let (_, trim, _) = fieldwork_colours(stats.role, table.faction(s.building));
             let team = shade(team(s.owner), s.hp, s.max_hp);
+            let mut body = [r, g, b, look.glow];
+            if stats.role == Role::Channel {
+                let full = full.get_or_insert_with(|| {
+                    (world.channels())
+                        .filter(|&(_, wet, covered)| wet && !covered)
+                        .map(|(t, ..)| t)
+                        .collect()
+                });
+                if full.contains(&s.tile) {
+                    let [r, g, b] = CHANNEL_WATER;
+                    body = [r, g, b, 0];
+                }
+            }
             let works = Fieldwork {
-                stakes: stats.role == Role::Stakes,
-                body: [r, g, b, look.glow],
+                role: stats.role,
+                body,
                 trim: shade(trim, s.hp, s.max_hp),
                 team,
             };
@@ -3610,10 +3698,10 @@ mod tests {
     }
 
     #[test]
-    fn each_faction_has_stakes_and_a_barricade_that_are_low_and_not_walls() {
+    fn each_faction_has_its_field_works_low_and_not_walls() {
         let data = crate::data::load();
         let table = Table::new(&data);
-        let (mut stakes, mut barricades) = (0, 0);
+        let (mut stakes, mut barricades, mut banks, mut channels) = (0, 0, 0, 0);
         for b in 0..table.len() as BuildingId {
             if !table.is_fieldwork(b) {
                 continue;
@@ -3625,24 +3713,33 @@ mod tests {
             if role == Role::Stakes {
                 stakes += 1;
                 assert_eq!(table.stakes_of(faction), Some(b));
-            } else {
+            } else if role == Role::Barricade {
                 barricades += 1;
+            } else if role == Role::Bank {
+                banks += 1;
+            } else {
+                channels += 1;
             }
             let look = table.wall_look(b, false);
+            let low = if role == Role::Channel { 0.0 } else { 0.5 };
             assert!(
-                look.height < WALL_HEIGHT * 0.6 && look.height > 0.5,
+                look.height < WALL_HEIGHT * 0.6 && look.height > low,
                 "{look:?}"
             );
             assert!(look.cap.is_none() && !look.merlons && look.lift == 0.0);
             assert_eq!(height_of(role), look.height);
         }
-        assert_eq!((stakes, barricades), (4, 4));
+        assert_eq!((stakes, barricades, banks, channels), (4, 4, 4, 4));
     }
 
     #[test]
     fn field_work_tiles_are_boxes_that_stay_low_and_grow_while_going_up() {
         let works = |stakes| Fieldwork {
-            stakes,
+            role: if stakes {
+                Role::Stakes
+            } else {
+                Role::Barricade
+            },
             body: [140, 98, 58, 0],
             trim: [190, 150, 98],
             team: [200, 40, 40],

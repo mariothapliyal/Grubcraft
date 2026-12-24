@@ -58,9 +58,11 @@ mod hash;
 mod hero_tests;
 pub mod heroes;
 pub mod honor;
+pub mod ice;
 pub mod items;
 pub mod larvae;
 pub mod manning;
+pub mod moats;
 pub mod morale;
 pub mod nav;
 pub mod orders;
@@ -147,7 +149,7 @@ use events::Events;
 use formation::MAX_MODELS;
 use gc_fixed::{Angle, Fx, FxVec2, Pcg32};
 use generals::Generals;
-use nav::Nav;
+use nav::{Load, Nav};
 use sky::SkyState;
 pub use sky::{Air, Daylight, Sky, Spell, Weather, WeatherKind};
 use vision::Vision;
@@ -179,7 +181,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 129;
+pub const SIM_VERSION: u32 = 130;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1522,7 +1524,11 @@ impl World {
             companies: companies::Companies::default(),
             hamlet_moves: Vec::new(),
             camp_moves: Vec::new(),
-            regiments: Regiments::with_capacity(setup.capacities.regiments),
+            regiments: {
+                let mut regs = Regiments::with_capacity(setup.capacities.regiments);
+                regs.loads = setup.units.iter().map(|u| load_of(u, None)).collect();
+                regs
+            },
         }
         .with_air()
     }
@@ -1588,6 +1594,9 @@ impl World {
         }
         self.conquest = Some(Conquest::new(setup, self.regiments.capacity()));
         self.roster = setup.units.to_vec();
+        self.regiments.loads = (self.units.iter().enumerate())
+            .map(|(u, stats)| load_of(stats, self.roster.get(u)))
+            .collect();
         self.combat.reserve_towers();
         let conquest = self.conquest.as_ref().unwrap();
         self.combat.set_civil((0..self.units.len()).map(|u| {
@@ -3386,9 +3395,14 @@ impl World {
             Command::Construct {
                 regiment,
                 structure,
-            } => match (self.worker_of(pc.player, regiment), &mut self.conquest) {
-                (Some(r), Some(c)) => c.construct(pc.player, r, structure, &mut self.regiments),
-                _ => false,
+            } => match self.worker_of(pc.player, regiment) {
+                Some(r) => {
+                    self.mend_dam(pc.player, r, structure)
+                        || (self.conquest.as_mut()).is_some_and(|c| {
+                            c.construct(pc.player, r, structure, &mut self.regiments)
+                        })
+                }
+                None => false,
             },
             Command::CallOff { structure } => self
                 .conquest
@@ -4158,7 +4172,7 @@ impl World {
         let (here, there) = (regs.position[i], regs.position[j]);
         let range = self.units[usize::from(regs.unit[i])].range;
         (range > Fx::ZERO && (self.terrain).in_range(self.vision.reach_at(range, j), here, there))
-            || self.nav.joined(regs.owner[i], here, there)
+            || self.nav.joined(regs.tread(i), here, there)
     }
 
     /// The nearest enemy regiment slot `i`'s side can see and get at,
@@ -4223,7 +4237,7 @@ impl World {
                     || !self.can_get_at(i, j)
                     // Looking further, only one with open ground straight
                     // to it: not over a wall or across deep water.
-                    || (wide && self.nav.blocks(owner, here, regs.position[j]))
+                    || (wide && self.nav.blocks(self.regiments.tread(i), here, regs.position[j]))
                 {
                     return;
                 }
@@ -4428,8 +4442,8 @@ impl World {
         // own fords are weighed.
         self.flood_fords = turn.fords;
         if let Some(open) = turn.shallows {
-            let runs = self.flood.shallow_runs();
-            (self.nav).set_exposed_all(runs, open, &self.regiments);
+            let tiles = (self.flood.shallows()).map(|(x, y)| (y, x)).collect();
+            self.expose(tiles, open);
             self.events.shallows(open);
         }
     }
@@ -4488,6 +4502,12 @@ impl World {
             }
             None => {}
         }
+        self.bare_beds();
+        self.fill_moats();
+        for high in [true, false] {
+            let runs = self.flood.rivers.changed_high_runs(high);
+            (self.nav).set_barred_all(Load::Engine, runs, high, &self.regiments);
+        }
         // The floodplain shuts and opens whatever the map-wide flood does.
         for shut in [true, false] {
             let runs = self.flood.rivers.changed_plain_runs(shut);
@@ -4495,6 +4515,29 @@ impl World {
                 (self.nav).set_flooded_all(runs, shut, &self.regiments);
             }
         }
+    }
+
+    /// Bring the walkable grid to the deep river the dams' low water bared
+    /// this tick, or went deep again over (see [`rivers::low`]).
+    fn bare_beds(&mut self) {
+        for open in [true, false] {
+            let tiles = self.flood.rivers.changed_beds(open);
+            self.expose(tiles, open);
+        }
+    }
+
+    /// Open the deep water on `tiles`, as `(y, x)`, on the walkable grid,
+    /// or shut it again but where something else still makes it passable
+    /// (see [`flood::Flood::passable_deep`]).
+    fn expose(&mut self, mut tiles: Vec<(i32, i32)>, open: bool) {
+        if !open {
+            tiles.retain(|&(y, x)| !self.flood.passable_deep(x, y));
+        }
+        if tiles.is_empty() {
+            return;
+        }
+        tiles.sort_unstable();
+        (self.nav).set_exposed_all(&flood::runs_of(&tiles), open, &self.regiments);
     }
 
     /// The rivers' part of [`World::flash`]: storms, fronts and fords, and
@@ -4516,14 +4559,16 @@ impl World {
         if second {
             self.weigh_dams();
         }
+        // (The dikes first: the turn tells what shut and opened by them.)
+        if second && let Some(c) = &self.conquest {
+            (self.flood.rivers).set_piers(c.structures.piers(), &self.terrain);
+            (self.flood.rivers).set_dikes(&c.structures, &self.terrain);
+        }
         let lift = self.water_lift();
         let turn = self.flood.rivers.tick(lift, second);
         let (coming, stage, water) = (turn.coming, turn.stage, turn.water);
         if water && let Some(copy) = self.terrain.rivers_mut() {
             self.flood.rivers.write_water(copy);
-        }
-        if second && let Some(c) = &self.conquest {
-            (self.flood.rivers).set_piers(c.structures.piers(), &self.terrain);
         }
         if second && !self.weather_lets_fire() {
             self.flood.rivers.douse_jams();
@@ -4542,12 +4587,17 @@ impl World {
         stage
     }
 
-    /// One second of the summer fords gone deep again (with seasons):
-    /// regiments still standing in their deep water with nowhere else to
-    /// go (no order, or a chase, and not fighting, as in a shut ford) are
+    /// One second of the summer fords gone deep again (with seasons), and
+    /// the river beds a dam had bared: regiments still standing in their
+    /// deep water (or a siege engine in a ford now too high for it) with
+    /// nowhere else to go (no order, or a chase, and not fighting, as in a shut ford) are
     /// ordered to the nearest bank where their block fits.
     fn wade_out(&mut self) {
-        if self.flood.exposed() || self.flood.shallow_runs().is_empty() || self.season().is_none() {
+        let rivers = &self.flood.rivers;
+        let wet = (self.conquest.as_ref()).is_some_and(|c| c.structures.moated());
+        // (A river bed may shut on a fight long over once its water is
+        // back, so a map with beds is always looked over.)
+        if self.season().is_none() && !rivers.has_beds() && !wet && !self.nav.bars_any() {
             return;
         }
         let mut stuck = core::mem::take(&mut self.stranded);
@@ -4559,9 +4609,11 @@ impl World {
                 && r.models[i] > 0
                 && (r.target[i].is_none() || r.attack_target[i].is_some())
                 && r.foe(i).is_none()
-                && self.flood.on_shallows(p)
                 && !self.terrain.on_deck(p)
-                && self.nav.blocked(r.owner[i], p)
+                && self.nav.blocked(r.tread(i), p)
+                && (self.flood.deep_again(p.x.floor_int(), p.y.floor_int())
+                    || wet && self.moat_at(p)
+                    || !self.nav.blocked(r.owner[i], p))
         }));
         self.send_to_bank(stuck);
     }
@@ -4578,7 +4630,7 @@ impl World {
     }
 
     /// One second of a flash flood (see [`rivers`]): a regiment in a ford
-    /// the river has shut, with a front over it, is swept away. The front
+    /// the river has shut, or on the bed a dam had bared, with a front over it, is swept away. The front
     /// carries it down the river ([`rivers::CARRY_TILES`]);
     /// [`rivers::DROWN_PERCENT`] of it
     /// drowns, and the rest wash up on the nearest bank there, in
@@ -4586,7 +4638,7 @@ impl World {
     /// A rehearsal leaves its troops in the fords: it shares a walkable
     /// grid it never shuts them on, so they could wash up in another.
     fn sweep_away(&mut self) {
-        if self.scratch || !self.flood.rivers.flooding() {
+        if self.scratch || !self.flood.rivers.running() {
             return;
         }
         let mut swept = 0u16;
@@ -4600,7 +4652,7 @@ impl World {
             if !self.flood.rivers.carries(x, y) || self.terrain.on_deck(p) {
                 continue;
             }
-            let (owner, h) = (r.owner[i], r.handle(i));
+            let (tread, h) = (r.tread(i), r.handle(i));
             let drown = u32::from(r.models[i]) * rivers::DROWN_PERCENT / 100;
             self.regiments.kill_last(i, drown as usize);
             swept = swept.saturating_add(1);
@@ -4618,7 +4670,7 @@ impl World {
             let to = FxVec2::new(Fx::from_int(cx) + Fx::HALF, Fx::from_int(cy) + Fx::HALF);
             // Washed up there, or failing any bank near it, back by the ford.
             let bank = bridges::wash_up(&self.nav, &mut self.regiments, &self.units, i, to);
-            if !self.nav.walkable(owner, bank) {
+            if !self.nav.walkable(tread, bank) {
                 bridges::wash_up(&self.nav, &mut self.regiments, &self.units, i, p);
             }
         }
@@ -4635,7 +4687,7 @@ impl World {
         for &i in &stuck {
             let (h, here) = (self.regiments.handle(i), self.regiments.position[i]);
             let berth = self.regiments.berth(&self.units, i);
-            let bank = self.nav.settle(self.regiments.owner[i], here, berth);
+            let bank = self.nav.settle(self.regiments.tread(i), here, berth);
             if bank == here {
                 continue;
             }
@@ -4672,13 +4724,54 @@ impl World {
         if let Some(c) = &mut self.conquest {
             c.economy.set_season(season.grub_percent());
         }
-        let frozen =
-            season == sky::Season::Winter && self.terrain.rise() == 0 && !self.terrain.river_up();
+        let winter = season == sky::Season::Winter;
+        let still = self.terrain.rise() == 0 && !self.flood.rivers.restless();
+        let frozen = winter && still;
         if frozen != self.terrain.frozen() {
             // Routes cost the frozen fords as open ground till the thaw.
             self.nav.set_frozen(frozen, &self.regiments);
         }
         self.terrain.set_frozen(frozen);
+        self.freeze_rivers(winter, still);
+    }
+
+    /// One second of the deep rivers' ice (see [`ice`]): it comes to bear
+    /// troops or breaks up, holes freeze over, and heavy regiments on it go
+    /// through. (A rehearsal leaves it as it found it: it shares the
+    /// walkable grid.)
+    fn freeze_rivers(&mut self, winter: bool, still: bool) {
+        if self.scratch {
+            return;
+        }
+        let snow = self.sky.weather().kind == WeatherKind::Snow;
+        let ice = &mut self.flood.ice;
+        let mut broken = Vec::new();
+        if let Some(thick) = ice.second(winter, snow, still) {
+            let tiles = ice.frozen().to_vec();
+            let runs = flood::runs_of(&tiles);
+            for load in [Load::Heavy, Load::Engine] {
+                (self.nav).set_barred_all(load, &runs, thick, &self.regiments);
+            }
+            self.expose(tiles.clone(), thick);
+            self.events.ice(thick);
+            if !thick {
+                broken = tiles;
+            }
+        } else if ice.thick() {
+            let mut closed = Vec::new();
+            ice.freeze_holes(&mut closed);
+            self.expose(closed, true);
+            broken = self.flood.ice.crack(&self.regiments, &self.terrain);
+            if let Some(&(y, x)) = broken.first() {
+                self.expose(broken.clone(), false);
+                self.events.ice_broke((x, y));
+            }
+        }
+        if !broken.is_empty() {
+            // Those on it go in, and struggle out.
+            let on = |x: i32, y: i32| broken.binary_search(&(y, x)).is_ok();
+            bridges::drop_where(on, &self.nav, &mut self.regiments, &self.units, |p| p);
+        }
     }
 
     /// Where the year stands (`None` in a match with no seasons): the
@@ -5084,6 +5177,7 @@ impl World {
                 }
                 // Only while the rivers hold anything.
                 self.flood.rivers().hash_into(h);
+                self.flood.ice().hash_into(h);
             }
             other => unreachable!("no hash for system {other}"),
         }
@@ -5146,6 +5240,19 @@ pub mod streams {
     pub const GUT_FOG: u64 = 6;
 }
 
+/// What a unit type with `stats`, `unit` in Conquest, weighs on the ground
+/// (see [`nav::Load`]): siege engines and artillery most, then heavy
+/// cavalry and monsters.
+fn load_of(stats: &UnitStats, unit: Option<&ConquestUnit>) -> Load {
+    if stats.mass != Mass::Heavy {
+        Load::Foot
+    } else if unit.is_some_and(|u| u.engine.is_some() || u.breaker.is_engine()) {
+        Load::Engine
+    } else {
+        Load::Heavy
+    }
+}
+
 /// Slot `i` was just sent somewhere: if its block would hang over the
 /// water there, it stands back from the edge instead (see [`Nav::settle`]),
 /// and if a friend is going to that very spot already, it takes a place
@@ -5154,7 +5261,7 @@ pub mod streams {
 fn stand_back(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, combat: &Combat, i: usize) {
     if let Some(target) = regs.target[i] {
         let berth = regs.berth(units, i);
-        let target = nav.settle(regs.owner[i], target, berth);
+        let target = nav.settle(regs.tread(i), target, berth);
         regs.spot[i] = target;
         regs.target[i] = Some(combat.own_place(regs, units, nav, i, target, false));
         regs.set_seeks_place(i, true);

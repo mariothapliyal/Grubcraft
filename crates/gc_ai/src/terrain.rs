@@ -96,6 +96,23 @@ pub struct Water {
     /// many times that list has changed (see
     /// `gc_sim::rivers::Rivers::threats`), or `None` with none.
     pub wave: Option<u32>,
+    /// Which deep river beds the low water below a dam has bared, to be
+    /// waded (see `gc_sim::rivers::Rivers::bared_stamp`): 0 with none.
+    pub bared: u64,
+    /// The deep rivers' ice bears foot (docs/39, section 13), and which
+    /// holes heavies have broken in it: 0 while it doesn't.
+    pub ice: u64,
+}
+
+/// What thick `ice` looks like now, as a number that changes with its holes:
+/// 0 while it bears nobody.
+fn ice_stamp(ice: &gc_sim::ice::Ice) -> u64 {
+    if !ice.thick() {
+        return 0;
+    }
+    ice.holes().fold(1, |h: u64, (x, y)| {
+        (h.wrapping_mul(0x100_0000_01b3)).wrapping_add((x as u64) << 32 | y as u64 | 1 << 63)
+    })
 }
 
 impl Water {
@@ -109,6 +126,8 @@ impl Water {
                 let rivers = flood.rivers();
                 (!rivers.threatened().is_empty()).then(|| rivers.threats())
             },
+            bared: flood.rivers().bared_stamp(),
+            ice: ice_stamp(flood.ice()),
         }
     }
 }
@@ -122,9 +141,13 @@ struct WetTile {
     /// Row by row.
     t: usize,
     /// A ford (some of it walkable as the map began), a summer ford (some
-    /// of it deep), or both.
+    /// of it deep), or both. (Neither: deep river a dam or the frost has
+    /// opened at least once.)
     ford: bool,
     shallow: bool,
+    /// Deep river that foot can cross now: a dam above has bared its bed,
+    /// or it is frozen thick.
+    bare: bool,
     /// The water is shutting it, or about to.
     out: bool,
     /// Its cells' costs as the match began, row by row.
@@ -325,18 +348,31 @@ impl Terrain {
         let flood = world.flood();
         let fords: Vec<_> = flood.fords().collect();
         let shallows: Vec<_> = flood.shallows().collect();
-        self.set_water(water, &fords, &shallows, flood.rivers().threatened());
+        // The deep river foot can cross: beds bared below a dam, and thick
+        // ice (both listed row by row).
+        let row_first = |(x, y): (i32, i32)| (y, x);
+        let mut bare: Vec<_> = flood.rivers().bared_tiles().map(row_first).collect();
+        if flood.ice().thick() {
+            let ice = flood.ice();
+            bare.extend(ice.tiles().filter(|&(x, y)| ice.bears(x, y)).map(row_first));
+            bare.sort_unstable();
+            bare.dedup();
+        }
+        let wave = flood.rivers().threatened();
+        self.set_water(water, &fords, &shallows, wave, &bare);
     }
 
     /// The water now `water`, over the `fords` and summer fords
     /// (`shallows`), as (column, row), with a flash flood shutting the
-    /// `wave` tiles (as (row, column), sorted).
+    /// `wave` tiles, and the deep river on the `bare` tiles crossed on foot
+    /// (both as (row, column), sorted).
     fn set_water(
         &mut self,
         water: Water,
         fords: &[(i32, i32)],
         shallows: &[(i32, i32)],
         wave: &[(i32, i32)],
+        bare: &[(i32, i32)],
     ) {
         let was = core::mem::replace(&mut self.water, water);
         if was == water || self.side == 0 {
@@ -346,6 +382,7 @@ impl Terrain {
         if self.wet_tiles.is_empty() {
             self.find_wet_tiles(fords, shallows);
         }
+        self.add_bare_tiles(bare);
         self.shut.clear();
         for i in 0..self.wet_tiles.len() {
             let w = &mut self.wet_tiles[i];
@@ -353,7 +390,10 @@ impl Terrain {
             w.out = water.keep_off || wave.binary_search(&(y, x)).is_ok();
             // A summer ford going deep again shuts as surely as a flood.
             let ends = w.shallow && was.summer && !water.summer;
-            if (w.out && (w.ford || water.summer)) || ends {
+            // So does a bared bed the water comes back over, and ice that
+            // breaks.
+            let bared = core::mem::replace(&mut w.bare, bare.binary_search(&(y, x)).is_ok());
+            if (w.out && (w.ford || water.summer)) || ends || (bared && !w.bare) {
                 self.shut.push((x, y));
             }
             self.wet_tile(i);
@@ -382,33 +422,61 @@ impl Terrain {
                 w.shallow |= !ford;
                 continue;
             }
-            let ((x, y), side) = (self.tile_cell(t), self.side);
-            let mut base = [0; TILE_CELLS];
-            for (k, b) in base.iter_mut().enumerate() {
-                let (cx, cy) = (x + k as i32 % CELLS_PER_TILE, y + k as i32 / CELLS_PER_TILE);
-                *b = begun[(cy * side + cx) as usize];
-            }
             wet.push(WetTile {
                 t,
                 ford,
                 shallow: !ford,
+                bare: false,
                 out: false,
-                base,
+                base: self.tile_costs(begun, t),
             });
         }
         self.wet_tiles = wet;
     }
 
+    /// The costs `cells` (one a cell of the map) has on tile `t`.
+    fn tile_costs(&self, cells: &[u8], t: usize) -> [u8; TILE_CELLS] {
+        let ((x, y), side) = (self.tile_cell(t), self.side);
+        core::array::from_fn(|k| {
+            let (cx, cy) = (x + k as i32 % CELLS_PER_TILE, y + k as i32 / CELLS_PER_TILE);
+            cells[(cy * side + cx) as usize]
+        })
+    }
+
+    /// Put the deep river tiles `bare` (as (row, column)) among the wet
+    /// ones, those not there yet: their cells are still as the match began,
+    /// for nothing else changes deep water.
+    fn add_bare_tiles(&mut self, bare: &[(i32, i32)]) {
+        let n = self.map_tiles as i32;
+        let new: Vec<usize> = (bare.iter())
+            .map(|&(y, x)| (y * n + x) as usize)
+            .filter(|&t| self.wet_tiles.binary_search_by_key(&t, |w| w.t).is_err())
+            .collect();
+        for t in new {
+            self.wet_tiles.push(WetTile {
+                t,
+                ford: false,
+                shallow: false,
+                bare: false,
+                out: false,
+                base: self.tile_costs(&self.cost, t),
+            });
+        }
+        self.wet_tiles.sort_by_key(|w| w.t);
+    }
+
     /// Wet tile `i`'s cells as the water has them, and the clearance round
     /// it if any changed: walkable cells of a ford out of the water's reach
-    /// are blocked, and deep cells of an open summer ford can be waded.
+    /// are blocked, and deep cells of an open summer ford, of a bed a dam
+    /// has bared or under thick ice can be crossed.
     /// Thicket still standing is left blocked.
     fn wet_tile(&mut self, i: usize) {
         let w = &self.wet_tiles[i];
         if self.growth.get(w.t) == Some(&(Growth::Thicket as u8)) {
             return;
         }
-        let open_deep = w.shallow && self.water.summer && !w.out;
+        // (A bared bed the river comes back over is no longer listed bare.)
+        let open_deep = w.bare || w.shallow && self.water.summer && !w.out;
         let ((x, y), side) = (self.tile_cell(w.t), self.side);
         let mut changed = false;
         for (k, &b) in w.base.iter().enumerate() {
@@ -978,10 +1046,10 @@ mod tests {
             keep_off: true,
             ..Water::default()
         };
-        t.set_water(flood, &fords, &shallows, &[]);
+        t.set_water(flood, &fords, &shallows, &[], &[]);
         assert_eq!(t.cost(ford), BLOCKED);
         assert!(t.ford_shut_near(ford, 1.0));
-        t.set_water(Water::default(), &fords, &shallows, &[]);
+        t.set_water(Water::default(), &fords, &shallows, &[], &[]);
         assert_eq!(
             (t.cost(ford), t.cost(deep)),
             (FORD, BLOCKED),
@@ -991,13 +1059,13 @@ mod tests {
             summer: true,
             ..Water::default()
         };
-        t.set_water(summer, &fords, &shallows, &[]);
+        t.set_water(summer, &fords, &shallows, &[], &[]);
         assert_eq!(
             (t.cost(deep), t.cost(bar)),
             (FORD, FORD),
             "summer fords open"
         );
-        t.set_water(Water::default(), &fords, &shallows, &[]);
+        t.set_water(Water::default(), &fords, &shallows, &[], &[]);
         assert_eq!(
             (t.cost(ford), t.cost(deep), t.cost(bar)),
             (FORD, BLOCKED, BLOCKED)
@@ -1011,12 +1079,40 @@ mod tests {
             summer: true,
             ..Water::default()
         };
-        t.set_water(wave, &fords, &shallows, &[(5, 6)]);
+        t.set_water(wave, &fords, &shallows, &[(5, 6)], &[]);
         assert_eq!(
             (t.cost(ford), t.cost(bar)),
             (FORD, BLOCKED),
             "only the wave's tiles"
         );
+    }
+
+    #[test]
+    fn a_bared_bed_and_thick_ice_are_ways_over_till_the_water_is_back() {
+        let mut t = river();
+        let (bed, ford) = (Vec2::new(6.5, 5.5), Vec2::new(5.9, 5.5));
+        let bared = Water {
+            bared: 7,
+            ..Water::default()
+        };
+        t.set_water(bared, &[(5, 5)], &[], &[], &[(5, 6)]);
+        assert_eq!(t.cost(bed), FORD, "waded");
+        assert!(t.walkable(bed));
+        assert!(!t.ford_shut_near(bed, 1.0));
+        t.set_water(Water::default(), &[(5, 5)], &[], &[], &[]);
+        assert_eq!((t.cost(bed), t.cost(ford)), (BLOCKED, FORD), "deep again");
+        assert!(t.ford_shut_near(bed, 1.0), "a way over has shut");
+        // Under thick ice it is dry ground, but for the holes.
+        t.frozen = true;
+        let ice = Water {
+            ice: 1,
+            ..Water::default()
+        };
+        t.set_water(ice, &[(5, 5)], &[], &[], &[(5, 5), (5, 6)]);
+        assert_eq!(t.cost(bed), OPEN);
+        let hole = Water { ice: 2, ..ice };
+        t.set_water(hole, &[(5, 5)], &[], &[], &[(5, 5)]);
+        assert!(t.blocked(bed), "a hole");
     }
 
     #[test]

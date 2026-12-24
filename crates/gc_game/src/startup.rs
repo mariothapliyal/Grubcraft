@@ -586,6 +586,7 @@ impl App {
             coach: coach::Coach::default(),
             debris_told: None,
             jam_told: None,
+            ice_told: None,
             data_hash: game_data.short_hash(),
             quit: false,
             sounds,
