@@ -1062,16 +1062,16 @@ fn price_parts(price: &str, short: [bool; 2], ink: Color) -> Vec<(&str, Color)> 
     }
 }
 
-/// The badge in a blocked button's lower left corner: the tier it needs
-/// ("T2"), or a lock.
-fn lock_badge(draw: &mut DrawList, cell: Rect, lock: u8) {
+/// The badge on a blocked button, its top left corner at `at`: the tier it
+/// needs ("T2"), or a lock.
+fn lock_badge(draw: &mut DrawList, at: (i32, i32), lock: u8) {
     let tier = if lock == 0 {
         String::new()
     } else {
         format!("T{lock}")
     };
     let w = (text_width(&tier, 1) + 4).max(14);
-    let r = Rect::new(cell.x + 3, cell.bottom() - 17, w, 14);
+    let r = Rect::new(at.0, at.1, w, 14);
     draw.rect(r, theme::INK);
     if tier.is_empty() {
         draw.border(Rect::new(r.x + 4, r.y + 2, 6, 6), 1, theme::LINEN);
@@ -2040,12 +2040,13 @@ impl Hud {
             if let Some(picture) = slot.picture {
                 pictured_slot(draw, cell, slot, picture, (key, key_ink), (back, text));
                 if let Some(lock) = slot.lock {
-                    lock_badge(draw, cell, lock);
+                    lock_badge(draw, (cell.x + 3, cell.bottom() - 17), lock);
                 }
                 continue;
             }
+            // By the key: the name fills the rows below.
             if let Some(lock) = slot.lock {
-                lock_badge(draw, cell, lock);
+                lock_badge(draw, (inner.x + 12, cell.y + 3), lock);
             }
             draw.text(inner.x, inner.y - 2, 1, key_ink, key);
             let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;

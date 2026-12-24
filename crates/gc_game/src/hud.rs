@@ -1171,8 +1171,7 @@ impl Running {
         let studied = match self.focused().as_slice() {
             &[h] => (self.world.regiments.get(h))
                 .filter(|r| r.owner == self.sandbox.side)
-                .and_then(|r| Some(self.world.research()?.lore(r.owner)))
-                .map(crate::research_words::lore_line)
+                .map(|r| studied_by(&self.world, &self.data, r))
                 .unwrap_or_default(),
             _ => String::new(),
         };
@@ -1568,8 +1567,7 @@ impl Running {
         let over_field = hud.draw.quads.len();
         // The regiment the mouse rests on: its card, after the delay.
         let hover_studied = (hover.and_then(|(h, _)| self.world.regiments.get(h)))
-            .and_then(|r| Some(self.world.research()?.lore(r.owner)))
-            .map(crate::research_words::lore_line)
+            .map(|r| studied_by(&self.world, &self.data, r))
             .unwrap_or_default();
         let hover_card = hover.and_then(|(h, enemy)| {
             let r = self.world.regiments.get(h)?;
@@ -3360,6 +3358,16 @@ fn view_outline(view_proj: glam::Mat4, plane: f32, map: f32) -> [[f32; 2]; 4] {
 /// Regiment `h`'s hit points left and at full strength.
 pub(crate) fn health(world: &gc_sim::World, h: gc_sim::RegimentHandle) -> (u32, u32) {
     world.health_of(h).unwrap_or_default()
+}
+
+/// What `r`'s side has studied, in one line; empty for a worker, whom it
+/// hardly serves.
+fn studied_by(world: &gc_sim::World, data: &gc_data::GameData, r: gc_sim::RegimentView) -> String {
+    let unit = data.conquest_units.get(usize::from(r.unit));
+    (world.research())
+        .filter(|_| unit.is_some_and(|u| !u.worker()))
+        .map(|k| crate::research_words::lore_line(k.lore(r.owner)))
+        .unwrap_or_default()
 }
 
 /// Whether regiment `h` never breaks: a hero, or a troop with no morale to
