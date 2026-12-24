@@ -211,14 +211,17 @@ fn wx_snow(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     if white <= 0.0 {
         return r;
     }
-    white *= smoothstep(0.0, 0.05, snow_lying(look_byte(vec2<i32>(xz))));
+    let lying = snow_lying(look_byte(vec2<i32>(xz)));
+    white *= smoothstep(0.0, 0.05, lying);
     if white <= 0.0 {
         return r;
     }
     let e = max(0.35, pixel * 1.5);
     let h = wx_drift(xz);
+    // The wind cuts drifts in deep snow; a thin or melting patch lies flat.
+    let deep = select(1.0, mix(0.15, 0.7, smoothstep(0.35, 0.9, lying)), REAL);
     let slope = vec2<f32>(wx_drift(xz + vec2<f32>(e, 0.0)) - h, wx_drift(xz + vec2<f32>(0.0, e)) - h) / e;
-    r.n = normalize(m.n - vec3<f32>(slope.x, 0.0, slope.y) * (1.25 * white));
+    r.n = normalize(m.n - vec3<f32>(slope.x, 0.0, slope.y) * (1.25 * white * deep));
     // Fresh on the crests, old and blue in the hollows.
     let fresh = smoothstep(0.55, 1.1, h);
     var c = mix(vec3<f32>(0.60, 0.68, 0.81), vec3<f32>(0.86, 0.88, 0.92), fresh);
