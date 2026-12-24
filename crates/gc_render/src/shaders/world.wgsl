@@ -198,7 +198,8 @@ fn ghost_shade(clip: vec4<f32>, n: vec3<f32>, world: vec3<f32>, tint: vec3<f32>)
 // there as a vector, a the distance to the nearest dry tile. Filtered.
 @group(0) @binding(21) var water_data: texture_2d<f32>;
 // What the ground's colour follows beyond height, a texel a tile (ecology.rs):
-// r moisture, g sun exposure, b the trees' canopy.
+// r moisture, g sun exposure, b the trees' canopy (and in
+// its lowest bit a ditch), a how dry the grass is.
 @group(0) @binding(22) var ecology: texture_2d<f32>;
 // How much of the sky the trees, rocks and buildings near the camera leave
 // open, 2 texels a tile, 1 for all of it (contact.rs).
@@ -1023,9 +1024,16 @@ fn surface_height(xz: vec2<f32>) -> f32 {
 
 // ---------------------------------------------------------------- terrain
 
+// A cut chunk's index carries how far its vertex is lowered above CUT_SHIFT,
+// in steps (ground_cut.rs).
+const CUT_SHIFT: u32 = 17u;
+const CUT_STEP: f32 = 0.65 / 127.0;
+
 struct TerrainOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
+    // How far a ditch lowers the ground here, tiles.
+    @location(1) cut: f32,
 };
 
 // Snap `i`, a position along a chunk edge counted in level 0 quads, down to
@@ -1039,7 +1047,8 @@ fn snap_to_level(i: u32, level: u32) -> u32 {
 // half the quads per side of level n-1, so its vertices are every second
 // vertex of the finer grid. Where a neighbour is coarser, this chunk's edge
 // vertices snap onto the neighbour's vertices, so the two edges are the same
-// line and leave no crack; the triangles that collapse draw nothing.
+// line and leave no crack; the triangles that collapse draw nothing. Bits
+// 10-11 say how often a cut chunk's quads are halved again (ground_cut.rs).
 @vertex
 fn vs_terrain(
     @builtin(vertex_index) vi: u32,
@@ -1047,33 +1056,37 @@ fn vs_terrain(
     @location(1) levels: u32,
 ) -> TerrainOut {
     let level = levels & 3u;
-    let full = u32(g.map.w);
+    let fine = (levels >> 10u) & 3u;
+    let full = u32(g.map.w) << fine;
     let quads = full >> level;
     let side = quads + 1u;
-    let ix = vi % side;
-    let iz = vi / side;
-    // Position in level 0 quads from the chunk's corner.
+    let at = vi & ((1u << CUT_SHIFT) - 1u);
+    let ix = at % side;
+    let iz = at / side;
+    // Position in level 0 quads (or a cut chunk's pieces of them) from the chunk's corner.
     var p = vec2<u32>(ix << level, iz << level);
     let west = (levels >> 2u) & 3u;
     let east = (levels >> 4u) & 3u;
     let north = (levels >> 6u) & 3u;
     let south = (levels >> 8u) & 3u;
     if ix == 0u && west > level {
-        p.y = snap_to_level(p.y, west);
+        p.y = snap_to_level(p.y, west + fine);
     }
     if ix == quads && east > level {
-        p.y = snap_to_level(p.y, east);
+        p.y = snap_to_level(p.y, east + fine);
     }
     if iz == 0u && north > level {
-        p.x = snap_to_level(p.x, north);
+        p.x = snap_to_level(p.x, north + fine);
     }
     if iz == quads && south > level {
-        p.x = snap_to_level(p.x, south);
+        p.x = snap_to_level(p.x, south + fine);
     }
     let chunk_tiles = g.map.z;
     let xz = vec2<f32>(chunk) * chunk_tiles + vec2<f32>(p) * (chunk_tiles / f32(full));
-    let world = vec3<f32>(xz.x, surface_height(xz), xz.y);
+    let cut = f32(vi >> CUT_SHIFT) * CUT_STEP;
+    let world = vec3<f32>(xz.x, surface_height(xz) - cut, xz.y);
     var out: TerrainOut;
+    out.cut = cut;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
     out.world = world;
     return out;
@@ -1714,6 +1727,15 @@ fn deep_bed(world: vec3<f32>, h0: f32) -> GroundMat {
     return m;
 }
 
+// The inside of a ditch: bare, damp soil, darker the deeper.
+fn cut_face(ground: GroundMat, cut: f32) -> GroundMat {
+    var m = ground;
+    let k = smoothstep(0.01, 0.07, cut);
+    m.albedo = mix(m.albedo, vec3<f32>(0.060, 0.040, 0.024) * mix(1.0, 0.6, smoothstep(0.1, 0.5, cut)), k);
+    m.ground -= cut;
+    return m;
+}
+
 @fragment
 fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     // Derivatives first, while control flow is uniform.
@@ -1729,6 +1751,9 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
         m = deep_bed(in.world, h0);
     } else {
         m = ground_material(in.world, dpx, dpy, h0);
+    }
+    if in.cut > 0.0 {
+        m = cut_face(m, in.cut);
     }
     return light_ground(in.world, m, pixel);
 }
@@ -1789,6 +1814,9 @@ fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
     } else {
         m = ground_material(in.world, dpx, dpy, h0);
     }
+    if in.cut > 0.0 {
+        m = cut_face(m, in.cut);
+    }
     if !deep && !m.moves {
         let at = vec2<i32>(in.clip.xy);
         let tag = bitcast<u32>(distance(in.world, g.camera_pos.xyz));
@@ -1837,6 +1865,9 @@ fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
         m = deep_bed(in.world, h0);
     } else {
         m = ground_material(in.world, dpx, dpy, h0);
+    }
+    if in.cut > 0.0 {
+        m = cut_face(m, in.cut);
     }
     return light_ground(in.world, m, pixel);
 }

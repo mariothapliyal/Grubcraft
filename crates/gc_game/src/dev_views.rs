@@ -5,6 +5,9 @@
 //! many tiles, a seventh covers the water with ice (0 to 1), an eighth lowers
 //! the rivers; left out, the water is the match's own. A
 //! ninth other than 0 sets a regiment down at X,Z (in the sandbox).
+//!
+//! `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from one place to another, each
+//! full of that much water (0 dry to 1), the ground cut away under them.
 
 use std::sync::OnceLock;
 
@@ -45,6 +48,35 @@ pub(crate) fn on() -> bool {
     views().is_some()
 }
 
+/// `GC_MOATS`: the ditches, and the water in them.
+fn moats() -> Option<(Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>)> {
+    let text = std::env::var("GC_MOATS").ok()?;
+    let (mut cuts, mut water) = (Vec::new(), Vec::new());
+    for moat in text.split(';') {
+        let n: Vec<f32> = moat
+            .split(',')
+            .filter_map(|v| v.trim().parse().ok())
+            .collect();
+        let &[x0, z0, x1, z1, full] = &n[..] else {
+            continue;
+        };
+        cuts.push(gc_render::GroundCut {
+            from: [x0, z0],
+            to: [x1, z1],
+            open: [false; 2],
+        });
+        let steps = (x1 - x0).abs().max((z1 - z0).abs()).ceil().max(1.0) as u32;
+        water.extend((0..=steps).map(|k| {
+            let at = |a: f32, b: f32| (a + (b - a) * k as f32 / steps as f32) as u32;
+            gc_render::ChannelWater {
+                tile: [at(x0, x1), at(z0, z1)],
+                full,
+            }
+        }));
+    }
+    Some((cuts, water))
+}
+
 impl Running {
     /// Put the camera at this frame's view.
     pub(crate) fn dev_view(&mut self) {
@@ -69,6 +101,12 @@ impl Running {
             .max(self.heightmap.water_at(x, z));
         self.camera.yaw = yaw.to_radians();
         self.camera.pitch = pitch.to_radians();
+        if self.stats.frames == 0
+            && let Some((cuts, water)) = moats()
+        {
+            self.renderer.set_ground_cuts(&cuts);
+            self.renderer.set_channels(&water);
+        }
         // (A view that says nothing of the water leaves the match's own.)
         if (rise, ice, low) != (0.0, 0.0, 0.0) && self.stats.frames.is_multiple_of(*held) {
             let n = (self.heightmap.tiles * self.heightmap.tiles) as usize;
