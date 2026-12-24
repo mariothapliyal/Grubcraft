@@ -21,3 +21,5 @@ chunk). Walls: `_run_b`, `_run_c`, `_half_run`, `_post`, `_end_post`, `_dropped`
 Material scans from ambientCG.com, CC0: Ice001, Ice003, Marble016, Metal032, Rock035, Concrete034 (see `fetch_scans.py`). Shapes are original.
 
 Bridge, dam, siege stair, stakes, barricade and mine are in `models/works.py`. `lookkit.sh MODEL` renders every look of a kit side by side; `deliver.sh MODEL...` checks a built model and copies it to the project's shared folder. The Choir has no gates: its troops walk through their own walls. The Glass Stair is five tiles wide, as the ramp kit is, so the footprint check is told to expect that (`check.sh`).
+
+`models/water.py` holds the Crystal Levee and the Mirror Channel, to the layout all four factions share (`plans/bank-and-channel-layout.md` in the project's shared folder). Troops stand on a clear strip on the inside (-x) of the two higher walls: Glass Wall 1.50 high, middle at x -0.155; Singing Wall 2.025 high, middle at x -0.125. `_partial_gap` is the rules' Gap, a slot men on foot can squeeze through; `_breach` is a wall fully down.
