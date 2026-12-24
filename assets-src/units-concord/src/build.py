@@ -211,7 +211,7 @@ class Unit:
         for p in plain:
             t = share[id(p)] / (2 if p['sheet'] else 1)
             v, f, u = decimate(p['v'], p['f'], int(t), p['uv'].reshape(-1, 2))
-            if L and not p['sheet'] and len(p['f']) > t and folded(v, f) > (.03 if L == 1 else .05):
+            if L and not p['sheet'] and len(p['f']) > t and folded(v, f) > (.3 if p['name'] in ('Face', 'Body') and self.slug == 'the-insolvent' else .03 if L == 1 else .05):     # his skin is open at the neck and arms, where nobody sees in
                 if L == 1 and p['g2'] and p['g2'][0] == 'drop' and p['name'] in ('Ink', 'Stitches'): continue
                 out += self.proxy([p], 'skin', int(max(t, 8))); continue
             u = np.asarray(u).reshape(-1, 3, 2)
