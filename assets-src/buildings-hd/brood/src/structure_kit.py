@@ -15,6 +15,11 @@ import numpy as np
 from scipy import ndimage
 import creature_kit as K
 from creature_kit import V, unit, clamp, smooth, mix, srgb, to_srgb, noise, cells, Path, sweep, sleeve, slab, spike, Ctx, out, scan, normals
+_normals = normals
+def normals(fn, U, W, e=2e-3):
+    """As in creature_kit; where a flat-topped tile (fn.rim) breaks to its side wall, the top keeps its own normal, so tiles meet without a line."""
+    if getattr(fn, 'rim', False): sh = fn.share; U = np.where(U > .99999, 0, U); U = np.where(U <= sh + 1e-9, np.clip(U, 1.5 * e, sh - 1.5 * e), U)
+    return _normals(fn, U, W, e)
 
 LOOKS = {'1': '_stage1', '2': '_stage2', '3': '_stage3', '4': '', 'D': '_damaged', 'R': '_rubble'}
 BUDGET = {'building': (25000, 8000, 2000, 500), 'main': (40000, 12000, 3000, 700), 'tower': (20000, 6000, 1500, 400), 'wall': (3000, 1000, 300, 80), 'gate': (15000, 5000, 1500, 400), 'leaf': (3000, 1000, 300, 80)}
@@ -111,6 +116,9 @@ class SPart:
         return s._ord
     def knots(s, eps):
         u, ou, v, ov, _ = s.order(); e = eps / s.imp * s.fine; eps = eps * s.fine
+        if hasattr(s.fn, 'must'):                 # a tile that must meet its neighbours exactly: its own knots always, the underside mirrored
+            sh = s.fn.share; mu, mv = s.fn.must; a = np.r_[u[[i for i, x in ou if x > e]], np.array(mu) * sh]; o = np.unique(a[a <= sh + 1e-6].round(5)); b = np.unique(np.r_[v[[i for i, x in ov if x > e]], mv, 0, 1].round(5))
+            o = o[np.r_[True, np.diff(o) > .004]]; o[-1] = sh; b = b[np.r_[True, np.diff(b) > .004]]; b[-1] = 1; return np.r_[o, sh + (1 - sh) * np.r_[.004 + .992 * (1 - o[::-1] / sh), 1]], b
         a = np.sort(u[[i for i, x in ou if x > e]]); sh = getattr(s.fn, 'share', None)
         if sh is not None and eps > .02:          # coarse plates: the inside repeats the outside's points, so the two never cross
             o = a[a <= sh + 1e-6]; b = np.sort(v[[i for i, x in ov if x > e]]); k = 1 - sh
@@ -277,7 +285,7 @@ class Structure:
                 ms = s.mesh(l, 1); n = 0; ff = []
                 for m in ms: ff.append(m['F'] + n); n += len(m['P'])
                 g = np.concatenate([m['P'] for m in ms]); 
-                gp = np.array([(-30, -30, -.02), (30, -30, -.02), (30, 30, -.02), (-30, 30, -.02)], float)     # the ground shades it too
+                gp = np.array([(-30, -30, 0), (30, -30, 0), (30, 30, 0), (-30, 30, 0)], float) + V(0, 0, getattr(s, 'ground', -.02))     # the ground shades it too
                 RY[l] = RayMeshIntersector(trimesh.Trimesh(np.r_[g, gp], np.concatenate(ff + [np.array([(0, 1, 2), (0, 2, 3)]) + n]), process=False))
         def one(p):
             x0, y0, w, h = p.rect; pd = s.pad; X = (np.arange(-pd, w + pd) + .5) / w; Y = (np.arange(-pd, h + pd) + .5) / h

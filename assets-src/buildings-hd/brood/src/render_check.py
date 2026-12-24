@@ -6,7 +6,7 @@ import numpy as np
 from mathutils import Vector
 from PIL import Image
 a = argparse.ArgumentParser(); a.add_argument('dir'); a.add_argument('name'); a.add_argument('out'); a.add_argument('--looks', default=''); a.add_argument('--views', default='front,back,top,close'); a.add_argument('--lods', default='0'); a.add_argument('--res', type=int, default=700)
-a.add_argument('--grey', action='store_true'); a.add_argument('--red', action='store_true'); a.add_argument('--team', default='2458b8'); a.add_argument('--spp', type=int, default=20); a.add_argument('--cols', type=int, default=2); a.add_argument('--explode', type=float, default=0); a.add_argument('--post', action='store_true')
+a.add_argument('--grey', action='store_true'); a.add_argument('--red', action='store_true'); a.add_argument('--team', default='2458b8'); a.add_argument('--spp', type=int, default=20); a.add_argument('--cols', type=int, default=2); a.add_argument('--explode', type=float, default=0); a.add_argument('--post', action='store_true'); a.add_argument('--ground', type=float, default=0)
 a.add_argument('--line', action='store_true', help='stand the looks side by side in one picture'); a = a.parse_args(); D = os.path.abspath(f'{a.dir}/{a.name}')
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 m = bpy.data.materials.new('chk'); m.use_nodes = True; nt = m.node_tree; L = nt.links; b = nt.nodes['Principled BSDF']; N = nt.nodes.new
@@ -27,7 +27,7 @@ for n, e, r, s in (('k', 4.2, (.75, .25, -.6), .02), ('r', 1.6, (-1.0, .3, .5), 
     l = bpy.data.objects.new(n, bpy.data.lights.new(n, 'SUN')); l.data.energy = e; l.data.angle = s; l.rotation_euler = r; sc.collection.objects.link(l)
 def flat(n, me, col):
     o = bpy.data.objects.new(n, me); mt = bpy.data.materials.new(n); mt.use_nodes = True; p = mt.node_tree.nodes['Principled BSDF']; p.inputs[0].default_value = (*col, 1); p.inputs['Roughness'].default_value = .9; me.materials.append(mt); sc.collection.objects.link(o); return o
-gm = bpy.data.meshes.new('g'); gm.from_pydata([(-60, -60, 0), (60, -60, 0), (60, 60, 0), (-60, 60, 0)], [], [(0, 1, 2, 3)]); flat('g', gm, (.13, .13, .07))
+gm = bpy.data.meshes.new('g'); gm.from_pydata([(-60, -60, a.ground), (60, -60, a.ground), (60, 60, a.ground), (-60, 60, a.ground)], [], [(0, 1, 2, 3)]); flat('g', gm, (.13, .13, .07))
 cam = bpy.data.objects.new('c', bpy.data.cameras.new('c')); sc.collection.objects.link(cam); sc.camera = cam; ims = []; cur = []; keep = set(sc.collection.all_objects); lo = hi = None
 def load(look, lod, at=0.0):
     global lo, hi
