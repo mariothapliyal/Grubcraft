@@ -265,6 +265,7 @@ fn wt_mirror(wp: vec3<f32>, r: vec3<f32>, sun: f32, off: f32) -> vec3<f32> {
     var hit = 0.0;
     var soil = vec3<f32>(0.0);
     var before = wp.y;
+    var bare = 0.0;
     for (var i = 0; i < 9; i++) {
         let rise = gone * climb;
         if rise > 8.0 {
@@ -281,12 +282,15 @@ fn wt_mirror(wp: vec3<f32>, r: vec3<f32>, sun: f32, off: f32) -> vec3<f32> {
             // A bank that stands up out of the water shows its bare face.
             let face = smoothstep(0.25, 0.6, ground - max(before, wp.y)) * smoothstep(-0.1, 0.1, ground - y);
             soil = mix(vec3<f32>(0.075, 0.078, 0.030), vec3<f32>(0.018, 0.028, 0.010), clamp(tree * 1.6, 0.0, 1.0));
-            soil = mix(soil, vec3<f32>(0.20, 0.18, 0.145), face);
+            soil = mix(soil, vec3<f32>(0.13, 0.12, 0.095), face);
+            bare = face;
         }
         before = ground;
         gone = gone * 1.55;
     }
-    let land = soil * (g.sky_ambient.rgb * 0.8 + g.sun_color.rgb * max(g.sun_dir.y, 0.0) * 0.45 * (0.3 + 0.7 * sun));
+    // The face looks back at the eye, so it is lit only with the sun behind.
+    let lit = mix(max(g.sun_dir.y, 0.0) * 0.45, max(dot(-side, g.sun_dir.xz), 0.0) * 0.8, bare);
+    let land = soil * (g.sky_ambient.rgb * mix(0.8, 0.5, bare) + g.sun_color.rgb * lit * (0.3 + 0.7 * sun));
     return mix(sky, land, hit);
 }
 
@@ -392,7 +396,9 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // (Within the shore map's reach the finer distance.)
     let land_off = select(wd.a * SHORE_REACH - 1.0, max(ashore, 0.0), ashore < 3.0);
     let mirror = wt_mirror(wp, r, sun, land_off);
-    var glint = g.sun_color.rgb * min(wt_glint(n, v, lost) * 0.6, 0.8) * sun * edge;
+    // Under heavy cloud the sun has no edge to glitter with.
+    let dull = 1.0 - 0.85 * smoothstep(0.35, 0.8, g.light_meta.w);
+    var glint = g.sun_color.rgb * min(wt_glint(n, v, lost) * 0.6, 0.8) * sun * edge * dull;
     var streak = vec3<f32>(0.0);
     if g.fx.w > 0.5 {
         let wl = water_lights(wp, n, r);
@@ -435,7 +441,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         let gloss = (0.04 + 0.96 * pow(1.0 - max(dot(flat_n, v), 0.0), 5.0)) * (1.0 - snow) * 0.7;
         let lit = ice * (sun_up + sky_light) * (1.0 - gloss)
             + wt_mirror(wp, reflect(-v, flat_n), sun, land_off) * gloss
-            + g.sun_color.rgb * min(wt_glint(flat_n, v, 0.004), 1.0) * sun * (1.0 - snow);
+            + g.sun_color.rgb * min(wt_glint(flat_n, v, 0.004), 1.0) * sun * dull * (1.0 - snow);
         // Thin at its rim, where the dark water shows.
         let sheet = frozen * mix(0.72, 1.0, max(max(snow, blind), line));
         c = mix(c, lit, sheet);
