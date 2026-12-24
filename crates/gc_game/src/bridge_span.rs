@@ -41,7 +41,7 @@ pub struct TileState {
 }
 
 /// How worn a deck tile's planks look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Wear {
     Whole,
     Broken,
@@ -62,6 +62,10 @@ const CLEAR: f32 = 0.05;
 
 /// The steepest the deck climbs to clear it, in tiles up for each along.
 const STEEP: f32 = 0.6;
+
+/// Two decks side by side this near in height, in tiles, are open to each
+/// other.
+const STEP: f32 = 0.4;
 
 /// How near a deck's edge soldiers are drawn at most, in tiles.
 const EDGE: f32 = 0.32;
@@ -116,18 +120,24 @@ impl Decks {
         kit: impl Fn(gc_sim::BuildingId) -> Option<(BridgeKit, u8)>,
     ) -> Decks {
         let mut decks = Decks::default();
-        for group in gathered(tiles) {
-            let span = Span::new(&group.line, group.width, land);
-            let k = decks.spans.len();
+        let groups = gathered(tiles);
+        // The oldest first: one that starts from another's deck, or crosses
+        // it, meets it at its height.
+        for (k, group) in groups.iter().enumerate() {
+            let span = Span::new(&group.line, group.width, land, &|p| decks.top_at(p));
             (decks.places).extend(group.tiles.iter().map(|t| Place {
                 tile: t.tile,
                 span: k,
                 along: span.along(centre_of(t.tile, 1, 1)),
             }));
-            span.build(&group, land, &kit, &mut decks.pieces);
+            decks.places.sort_unstable_by_key(|p| p.tile);
             decks.spans.push(span);
         }
-        decks.places.sort_unstable_by_key(|p| p.tile);
+        let mut pieces = HashMap::new();
+        for (k, group) in groups.iter().enumerate() {
+            decks.build(k, group, land, &kit, &mut pieces);
+        }
+        decks.pieces = pieces;
         decks
     }
 
@@ -228,6 +238,56 @@ impl Decks {
         })
     }
 
+    /// Lay the pieces of span `k`, the bridge `group`, along it.
+    fn build(
+        &self,
+        k: usize,
+        group: &Group,
+        land: &Land<'_>,
+        kit: &impl Fn(gc_sim::BuildingId) -> Option<(BridgeKit, u8)>,
+        out: &mut HashMap<(i32, i32), Vec<Piece>>,
+    ) {
+        let span = &self.spans[k];
+        let other = |tile| self.find(tile).filter(|p| p.span != k);
+        let lanes = (span.width.round() as usize).max(1);
+        let places = span.lengths(lanes);
+        let stands_for = stood_for(&places, &group.band);
+        // One of them gone, unfinished or worn shows on all of the length.
+        let standing: HashMap<(i32, i32), TileState> =
+            group.tiles.iter().map(|t| (t.tile, t.state)).collect();
+        let cell = |(at, tiles): (&Vec2, &Vec<(i32, i32)>)| {
+            let tile = *tiles.first()?;
+            let mut state = *standing.get(&tile)?;
+            for t in tiles.iter().filter(|t| other(**t).is_none()) {
+                let s = standing.get(t)?;
+                state.finished &= s.finished;
+                state.wear = state.wear.max(s.wear);
+            }
+            let (kit, level) = kit(state.building)?;
+            Some(bridge_kit::Cell {
+                tile,
+                state,
+                kit,
+                level,
+                bed: (land.bed)(*at),
+            })
+        };
+        let cells: Vec<Option<bridge_kit::Cell>> =
+            places.iter().zip(&stands_for).map(cell).collect();
+        let cells: Vec<_> = cells.chunks(lanes).map(<[_]>::to_vec).collect();
+        bridge_kit::Whole {
+            cells: &cells,
+            stretch: &|from, to| span.stretch(from, to),
+            joint: &|j| span.joint(j),
+            ground: &|p| self.top_at(p).unwrap_or_else(|| (land.bed)(p)),
+            joins: &|p, floor| {
+                other(tile_of(p))
+                    .is_some_and(|o| (self.spans[o.span].floor(o.along) - floor).abs() < STEP)
+            },
+        }
+        .lay(&mut |tile, piece| out.entry(tile).or_default().push(piece));
+    }
+
     fn find(&self, tile: (i32, i32)) -> Option<&Place> {
         let k = (self.places).binary_search_by_key(&tile, |p| p.tile).ok()?;
         Some(&self.places[k])
@@ -278,9 +338,36 @@ struct Group {
     width: f32,
 }
 
-/// The tiles gathered into the bridges they were drawn as. A tile laid over
-/// a gap in an older bridge that still stands (a mended one) belongs to that
-/// one. Tiles set down without a line are gathered by the axis they run
+/// The map tiles each length of each lane, about `places`, stands for: the
+/// one of `band` under it (or the nearest, where the edge of a bend runs over
+/// a tile outside it) first, then any no other length has.
+fn stood_for(places: &[Vec2], band: &[(i32, i32)]) -> Vec<Vec<(i32, i32)>> {
+    let nearest = |from: Vec2, of: &[Vec2]| {
+        (of.iter().map(|p| p.distance_squared(from)).enumerate())
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(n, _)| n)
+    };
+    let middles: Vec<Vec2> = band.iter().map(|t| centre_of(*t, 1, 1)).collect();
+    let mut spare = vec![true; band.len()];
+    let mut out: Vec<Vec<(i32, i32)>> = Vec::with_capacity(places.len());
+    for p in places {
+        let n = nearest(*p, &middles);
+        out.push(n.map(|n| band[n]).into_iter().collect());
+        if let Some(n) = n {
+            spare[n] = false;
+        }
+    }
+    for (n, t) in band.iter().enumerate().filter(|(n, _)| spare[*n]) {
+        if let Some(at) = nearest(middles[n], places) {
+            out[at].push(*t);
+        }
+    }
+    out
+}
+
+/// The tiles gathered into the bridges they were drawn as, the oldest first.
+/// Those laid in a gap of an older bridge that still stands (a mended one)
+/// belong to that one. Tiles set down without a line are gathered by the axis they run
 /// along into straight ones.
 fn gathered(tiles: &[DeckTile]) -> Vec<Group> {
     let mut drawings: Vec<(u32, Drawing)> = tiles.iter().filter_map(|t| t.drawing).collect();
@@ -303,18 +390,25 @@ fn gathered(tiles: &[DeckTile]) -> Vec<Group> {
         .collect();
     let mut loose = Vec::new();
     for t in tiles {
-        if t.drawing.is_none() {
-            loose.push(*t);
-            continue;
+        let own = t
+            .drawing
+            .and_then(|(id, _)| drawings.iter().position(|d| d.0 == id));
+        match own {
+            Some(k) => groups[k].tiles.push(*t),
+            None => loose.push(*t),
         }
-        // The oldest covering it. (A bridge may have been laid a side over
-        // from its line: then its own takes it, whatever the line covers.)
-        let own = |k: &usize| Some(drawings[*k].0) == t.drawing.map(|d| d.0);
-        let k = (0..groups.len()).find(|k| {
-            own(k) || (drawings[*k].1.owner == t.owner && groups[*k].band.contains(&t.tile))
-        });
-        if let Some(k) = k {
-            groups[k].tiles.push(*t);
+    }
+    for k in 1..groups.len() {
+        // A patch lies wholly in the bridge it mends.
+        let mends = |j: &usize| {
+            let (old, new) = (&groups[*j], &groups[k]);
+            drawings[*j].1.owner == drawings[k].1.owner
+                && !old.tiles.is_empty()
+                && new.tiles.iter().all(|t| old.band.contains(&t.tile))
+        };
+        if let Some(j) = (0..k).find(mends) {
+            let patch = std::mem::take(&mut groups[k].tiles);
+            groups[j].tiles.extend(patch);
         }
     }
     groups.retain(|g| !g.tiles.is_empty());
@@ -401,7 +495,8 @@ fn stepped(line: &[Vec2]) -> Vec<Vec2> {
 }
 
 impl Span {
-    fn new(line: &[Vec2], width: f32, land: &Land<'_>) -> Span {
+    /// `deck` is the top of the decks it may start from or cross.
+    fn new(line: &[Vec2], width: f32, land: &Land<'_>, deck: &dyn Fn(Vec2) -> Option<f32>) -> Span {
         let line = stepped(line);
         let bounds = (
             line.iter().copied().fold(line[0], Vec2::min),
@@ -413,14 +508,15 @@ impl Span {
             width,
             bounds,
         };
-        span.floors = span.arched(land);
+        span.floors = span.arched(land, deck);
         span
     }
 
     /// How high the deck lies along it. It leaves each bank level with the
-    /// ground there and arches between, higher the longer it is; where the
-    /// ground (or a flood) comes up under it, it climbs over.
-    fn arched(&self, land: &Land<'_>) -> Vec<f32> {
+    /// ground there (or the `deck` it starts from) and arches between, higher
+    /// the longer it is; where the ground, or another's deck, stands higher
+    /// under it, it climbs over.
+    fn arched(&self, land: &Land<'_>, deck: &dyn Fn(Vec2) -> Option<f32>) -> Vec<f32> {
         let last = self.line.len() - 1;
         let length = self.step() * last as f32;
         // The highest ground, and water, right across the deck at a step.
@@ -434,7 +530,9 @@ impl Span {
                 })
                 .fold(f32::MIN, f32::max)
         };
-        let under: Vec<f32> = (0..=last).map(|k| highest(k, land.bed)).collect();
+        let under: Vec<f32> = (0..=last)
+            .map(|k| highest(k, land.bed).max(deck(self.line[k]).unwrap_or(f32::MIN)))
+            .collect();
         // The deck runs straight between its points: a step in the ground
         // between two of them counts at both.
         let ground: Vec<f32> = (0..=last)
@@ -444,14 +542,17 @@ impl Span {
                     .max(under[(k + 1).min(last)])
             })
             .collect();
-        let ends = [under[0].max(highest(0, land.water)), {
-            under[last].max(highest(last, land.water))
-        }]
-        .map(|h| h + CLEAR);
+        // It leaves another's deck level with it, from that one's edge.
+        let on_deck = |k: &usize| deck(self.line[*k]).is_some();
+        let from = (0..=last).take_while(on_deck).last().unwrap_or(0);
+        let to = (from + 1..=last).rev().take_while(on_deck).last();
+        let to = to.unwrap_or(last);
+        let ends = [from, to].map(|k| under[k].max(highest(k, land.water)) + CLEAR);
         let rise = (length * RISE_SHARE).clamp(RISE.0, RISE.1);
         let mut top: Vec<f32> = (0..=last)
             .map(|k| {
-                let u = k as f32 / last as f32;
+                let u = (k as f32 - from as f32) / (to - from).max(1) as f32;
+                let u = u.clamp(0.0, 1.0);
                 ends[0] + (ends[1] - ends[0]) * u * u * (3.0 - 2.0 * u) + rise * 4.0 * u * (1.0 - u)
             })
             .collect();
@@ -487,6 +588,17 @@ impl Span {
     /// How many lengths of deck it has.
     fn stations(&self) -> usize {
         (self.line.len() - 1) / STEPS
+    }
+
+    /// The middle of each length of each of its `lanes`, length by length.
+    fn lengths(&self, lanes: usize) -> Vec<Vec2> {
+        (0..self.stations())
+            .flat_map(|s| {
+                let (mid, way) = self.at((s as f32 + 0.5) * STEPS as f32);
+                let left = left_of(way);
+                (0..lanes).map(move |lane| mid + left * (lane as f32 - (lanes - 1) as f32 / 2.0))
+            })
+            .collect()
     }
 
     /// The middle line `along` steps from the start, and the way it runs
@@ -558,56 +670,6 @@ impl Span {
             turn: [0.0; 2],
             climb: [0.0; 2],
         }
-    }
-
-    /// Lay the pieces of the bridge `group` along it.
-    fn build(
-        &self,
-        group: &Group,
-        land: &Land<'_>,
-        kit: &impl Fn(gc_sim::BuildingId) -> Option<(BridgeKit, u8)>,
-        out: &mut HashMap<(i32, i32), Vec<Piece>>,
-    ) {
-        let stands: HashMap<(i32, i32), TileState> =
-            group.tiles.iter().map(|t| (t.tile, t.state)).collect();
-        // The map tile each length of each lane stands for: the one under
-        // it, or the nearest the bridge has where the edge of a bend runs
-        // over a tile outside it.
-        let lanes = (self.width.round() as usize).max(1);
-        let tile_at = |p: Vec2| {
-            (group.band.iter().copied())
-                .map(|t| (centre_of(t, 1, 1).distance_squared(p), t))
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, t)| t)
-        };
-        let aside = |lane: usize| lane as f32 - (lanes - 1) as f32 / 2.0;
-        let cells: Vec<Vec<Option<bridge_kit::Cell>>> = (0..self.stations())
-            .map(|k| {
-                let (mid, way) = self.at((k as f32 + 0.5) * STEPS as f32);
-                (0..lanes)
-                    .map(|lane| {
-                        let at = mid + left_of(way) * aside(lane);
-                        let tile = tile_at(at)?;
-                        let state = *stands.get(&tile)?;
-                        let (kit, level) = kit(state.building)?;
-                        Some(bridge_kit::Cell {
-                            tile,
-                            state,
-                            kit,
-                            level,
-                            bed: (land.bed)(at),
-                        })
-                    })
-                    .collect()
-            })
-            .collect();
-        let whole = bridge_kit::Whole {
-            cells: &cells,
-            stretch: &|from, to| self.stretch(from, to),
-            joint: &|j| self.joint(j),
-            ground: land.bed,
-        };
-        whole.lay(&mut |tile, piece| out.entry(tile).or_default().push(piece));
     }
 }
 
@@ -719,6 +781,61 @@ mod tests {
         let decks = over(1.4, 1.4, |land| decks(&tiles, land));
         assert_eq!(decks.spans.len(), 1);
         assert!(decks.has((6, 2)));
+    }
+
+    /// `over` drawn after `under`, without the tiles that has already.
+    fn after(under: &[DeckTile], over: Vec<DeckTile>) -> Vec<DeckTile> {
+        let taken = |t: &DeckTile| under.iter().any(|u| u.tile == t.tile);
+        let new = over.into_iter().filter(|t| !taken(t));
+        under.iter().copied().chain(new).collect()
+    }
+
+    #[test]
+    fn a_bridge_across_an_old_ones_line_keeps_its_own_tiles() {
+        // Of the old one only the west end still stands.
+        let mut old = drawn(3, &[(5, 9), (19, 9)], 3);
+        old.retain(|t| t.tile.0 == 2);
+        let new = drawn(7, &[(11, 1), (11, 21)], 3);
+        let decks = over(1.4, 1.4, |land| decks(&after(&old, new.clone()), land));
+        assert_eq!(decks.spans.len(), 2);
+        for t in &new {
+            assert_eq!(decks.find(t.tile).unwrap().span, 1);
+        }
+    }
+
+    #[test]
+    fn a_bridge_from_anothers_deck_starts_as_high() {
+        let old = drawn(3, &[(5, 21), (29, 21)], 3);
+        let new = drawn(7, &[(15, 1), (15, 21)], 3);
+        let decks = over(1.4, 1.4, |land| decks(&after(&old, new), land));
+        let top = |y: f32| decks.top_at(Vec2::new(7.5, y)).unwrap();
+        assert!(
+            (top(8.95) - top(9.05)).abs() < 0.2,
+            "{} {}",
+            top(8.95),
+            top(9.05)
+        );
+        assert!(top(9.05) > 1.4 + CLEAR + 0.3);
+    }
+
+    #[test]
+    fn every_tile_of_a_slanted_bridge_shows_when_it_falls() {
+        for points in [[(5, 5), (35, 10)], [(5, 5), (35, 22)], [(5, 5), (35, 35)]] {
+            let tiles = drawn(0, &points, 5);
+            let span = Span::new(
+                &gathered(&tiles)[0].line,
+                5.0,
+                &Land {
+                    bed: &|_| 0.0,
+                    water: &|_| WATER,
+                },
+                &|_| None,
+            );
+            let places = span.lengths(5);
+            let band: Vec<_> = tiles.iter().map(|t| t.tile).collect();
+            let shown: Vec<_> = stood_for(&places, &band).concat();
+            assert!(band.iter().all(|t| shown.contains(t)), "{points:?}");
+        }
     }
 
     #[test]

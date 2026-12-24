@@ -107,13 +107,14 @@ impl Stretch {
         }
     }
 
-    /// `model` laid along it, `aside` tiles left of the middle line. Its
+    /// `model` laid along it, `aside` tiles left of the middle line (where
+    /// it stands: the renderer tells like pieces apart by their place). Its
     /// `lift` is the height it stands at.
     fn piece(&self, model: usize, aside: f32, deep: f32) -> Piece {
         let lift = (self.high[0] + self.high[1]) / 2.0;
         Piece {
             model,
-            at: self.at,
+            at: self.at + left_of(self.facing) * aside,
             facing: self.facing,
             lift,
             pitch: 0.0,
@@ -150,8 +151,11 @@ pub struct Whole<'a> {
     /// and a level tile of it across the joint before length `j`.
     pub stretch: &'a dyn Fn(usize, usize) -> Stretch,
     pub joint: &'a dyn Fn(usize) -> Stretch,
-    /// The height of the ground at a point.
+    /// The height of the ground, or of another bridge's deck, at a point.
     pub ground: &'a dyn Fn(Vec2) -> f32,
+    /// Whether another bridge's deck is at a point, about as high as this
+    /// one's `floor`: there is no rail between them.
+    pub joins: &'a dyn Fn(Vec2, f32) -> bool,
 }
 
 /// How far below a deck's floor the short, mid and tall piers reach. A
@@ -312,7 +316,10 @@ impl Whole<'_> {
                     cell.kit.rail
                 };
                 put(cell.tile, on.piece(cell.kit.stringer, edge + 0.34, 1.0));
-                put(cell.tile, on.piece(rail, edge, 1.0));
+                let beside = on.at + left_of(on.facing) * (edge + 1.0);
+                if !(self.joins)(beside, floor) {
+                    put(cell.tile, on.piece(rail, edge, 1.0));
+                }
             }
         }
         let piered = self.pier_rows();
@@ -414,6 +421,14 @@ impl Whole<'_> {
                 let Some(cell) = beside(j, lane).find(|c| c.state.finished) else {
                     continue;
                 };
+                // Two bridges open to each other have none between them.
+                let beside = on.at + left_of(on.facing) * (edge + 1.0);
+                if [-0.5, 0.5]
+                    .iter()
+                    .all(|k| (self.joins)(beside + on.facing * *k, on.high[0]))
+                {
+                    continue;
+                }
                 let end = j == 0 || j == n;
                 let level = usize::from(cell.level.clamp(1, 3));
                 let marks = &cell.kit.landmarks;
@@ -569,6 +584,7 @@ mod tests {
             stretch: &stretch,
             joint: &joint,
             ground: &|_| 1.3,
+            joins: &|_, _| false,
         }
         .lay(&mut |tile, piece| out.push((tile, piece)));
         out
@@ -605,8 +621,7 @@ mod tests {
         let mut places: Vec<(f32, f32)> = (pieces.iter())
             .filter(|p| p.1.model == APRON)
             .map(|(tile, p)| {
-                let aside = p.bend.unwrap().aside;
-                let at = p.at + left_of(p.facing) * aside;
+                let at = p.at;
                 // Each stands for the end tile of its own lane.
                 assert_eq!(tile.1 as f32 + 0.5, 3.0 - at.y);
                 (at.x, at.y)

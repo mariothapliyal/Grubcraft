@@ -496,7 +496,7 @@ fn mid_of(pos: Vec2, facing: Vec2, flag: [f32; 3]) -> Vec2 {
 /// Gives the flag's middle and how high its foot is lifted, to mark it.
 fn push_standard(
     instances: &mut Vec<BoxInstance>,
-    stand: Option<(&mut Art, usize, f32)>,
+    stand: Option<(&mut Art, usize, f32, f32)>,
     pos: Vec2,
     facing: Vec2,
     pole: [f32; 3],
@@ -505,15 +505,16 @@ fn push_standard(
 ) -> (Vec2, f32) {
     let mid = mid_of(pos, facing, flag);
     let lift = pole[1] - flag[1];
-    if let Some((art, model, ground)) = stand {
+    if let Some((art, model, ground, lift)) = stand {
         let prop = props::Prop {
             facing,
             scale: pole[1] / props::STANDARD_POLE,
             color,
+            lift,
             ..props::Prop::at(pos)
         };
         if props::put(art, model, prop, ground) {
-            return (mid, lift);
+            return (mid, pole[1] - flag[1]);
         }
     }
     instances.push(BoxInstance {
@@ -2201,6 +2202,7 @@ impl Running {
             if self.commander {
                 // One block per regiment with a tall banner: the flag shows
                 // the team, or the morale colour when shaken.
+                let first = self.instances.len();
                 let shade = if selected { 255 } else { 210 };
                 let tint = |c: u8| (u32::from(c) * shade / 255) as u8;
                 self.instances.push(BoxInstance {
@@ -2225,7 +2227,7 @@ impl Running {
                 let stand = faction.and_then(|f| {
                     let art = self.art.as_mut()?;
                     let model = art.props.standards[f.index()]?;
-                    Some((art, model, ground))
+                    Some((art, model, ground, raised))
                 });
                 // A model's cloth takes the colour only in part, so a
                 // strip of it flies above as well.
@@ -2249,6 +2251,9 @@ impl Running {
                 );
                 if self.menu.settings().high_contrast_banners {
                     push_edges(&mut self.instances, mid, facing, size, lift);
+                }
+                for mark in &mut self.instances[first..] {
+                    mark.lift += raised;
                 }
                 // Keep the puppets marching (and falling) out of sight.
                 self.puppets.update_on(

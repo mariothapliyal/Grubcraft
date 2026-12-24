@@ -82,8 +82,7 @@ impl Size {
         }
     }
 
-    /// A bridge's piece of this size, laid along `bend`. It stands on the
-    /// bridge's middle line, however far aside it is drawn. A tile of deck is
+    /// A bridge's piece of this size, laid along `bend`. A tile of deck is
     /// a hand thick and a tile wide, so it counts as a tile tall, or it would
     /// be at its coarsest a few tiles from the camera.
     fn bent(self, bend: &Bend) -> Size {
@@ -92,7 +91,7 @@ impl Size {
         Size {
             height: self.height.max(1.0),
             middle: self.middle,
-            reach: (self.reach + self.middle.abs()) * stretched + bend.aside.abs() + up,
+            reach: (self.reach + self.middle.abs()) * stretched + up,
         }
     }
 
