@@ -393,11 +393,10 @@ fn on_a_wide_wall_shooters_stand_behind_the_front_rank() {
     climb(&mut w, rear);
     let theirs = w.wall_tiles(front).to_vec();
     let shared = (w.wall_tiles(rear).iter()).filter(|t| theirs.contains(t));
-    assert!(
-        shared.count() > 12,
-        "{} {}",
-        theirs.len(),
-        w.wall_tiles(rear).len()
+    assert_eq!(
+        shared.count(),
+        w.wall_tiles(rear).len(),
+        "on the same tiles"
     );
     let x = |r| view(&w, r).unwrap().position.x;
     assert!(x(front) > x(rear), "spears at the parapet");

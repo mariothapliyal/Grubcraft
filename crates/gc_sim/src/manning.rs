@@ -23,6 +23,7 @@
 //! down inside the walls.
 
 pub mod along;
+pub mod withdraw;
 
 use crate::Formation;
 use crate::breaches::{BARE_COVER_PERCENT, Wear};
@@ -150,6 +151,8 @@ pub(crate) struct Manning {
     others: Vec<([i32; 4], usize)>,
     /// Scratch for [`Conquest::held_against`], and for those pushed off a
     /// wall in a tick.
+    /// Those falling back from a wall (see [`withdraw`]).
+    leaving: withdraw::Leaving,
     foes: Vec<StructureHandle>,
     off: Vec<RegimentHandle>,
 }
@@ -163,6 +166,7 @@ impl Manning {
             docks: Vec::with_capacity(MAX_DOCKS),
             stretch: Vec::with_capacity(STAIR_TILES),
             others: Vec::with_capacity(structures),
+            leaving: withdraw::Leaving::default(),
             foes: Vec::with_capacity(structures),
             off: Vec::with_capacity(MAX_HOLDS),
         }
@@ -285,6 +289,7 @@ impl Manning {
                 None => h.u8(0),
             }
         }
+        self.leaving.hash_into(h);
         h.u32(self.docks.len() as u32);
         for d in &self.docks {
             h.u32(d.tower.index);
@@ -845,6 +850,7 @@ impl Conquest {
         self.push_off(off, regs, units, nav);
         if tick.is_multiple_of(TICKS_PER_SECOND) {
             self.winch_gates(regs, stances);
+            self.shut_behind(regs, tick);
         }
     }
 

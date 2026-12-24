@@ -820,7 +820,6 @@ fn climbers_go_along_the_wall_and_open_the_gate_from_inside() {
     assert!(!w.nav().walkable(1, at_gate));
     let up = w.tick_count();
     let mut seized = 0;
-    let mut seized = 0;
     while !w.nav().walkable(1, at_gate) && w.tick_count() - up < 40 * TICKS_PER_SECOND {
         w.tick(&[]);
         let told = |e: &&gc_sim::events::Event| matches!(e, gc_sim::events::Event::GateSeized { structure } if *structure == gate);
@@ -861,4 +860,58 @@ fn a_wall_is_taken_from_its_defenders_section_by_section() {
     assert!(gave && view(&w, ours).unwrap().on_wall);
     let cleared = until(&mut w, 400, |w| view(w, ours).is_none_or(|v| !v.on_wall));
     assert!(cleared, "{:?}", view(&w, ours));
+}
+
+fn gate_mode(w: &World, at: (i32, i32)) -> gc_sim::gates::GateMode {
+    let s = w.structures().unwrap();
+    s.iter().find(|v| v.tile == at).unwrap().gate.unwrap()
+}
+
+#[test]
+fn one_order_sends_a_wall_back_to_the_next_and_shuts_the_gate() {
+    use gc_sim::gates::GateMode;
+    use gc_sim::manning::withdraw::Refuge;
+    let mut w = world();
+    for y in 10..40 {
+        spawn_structure(&mut w, 0, STONE, (10, y));
+    }
+    spawn_structure(&mut w, 0, GATE, (10, 40));
+    let a = spawn(&mut w, 0, FOOT, 14, 20);
+    let b = spawn(&mut w, 0, ARCHERS, 14, 34);
+    let ground = spawn(&mut w, 0, FOOT, 24, 50);
+    for (r, y) in [(a, 20), (b, 36)] {
+        assert!(man(&mut w, 0, r, (WALL_X, y)));
+        climb(&mut w, r);
+    }
+    let from = tile(&w, (WALL_X, 24));
+    let (men, refuge) = w.fall_back_from(0, from).unwrap();
+    assert_eq!(men, [a, b]);
+    assert!(matches!(refuge, Refuge::Wall(_)), "{refuge:?}");
+    let leave = Command::LeaveWall { structure: from };
+    assert!(!order(&mut w, 1, leave), "only its owner's");
+    assert!(order(&mut w, 0, leave));
+    let inner = |w: &World, r| {
+        view(w, r).unwrap().on_wall && view(w, r).unwrap().position.x < Fx::from_int(12)
+    };
+    let mut open = true;
+    let both = until(&mut w, 60, |w| inner(w, a) && inner(w, b));
+    open &= gate_mode(&w, (10, 40)) == GateMode::Auto;
+    assert!(both, "{:?} {:?}", view(&w, a), view(&w, b));
+    assert!(open, "not shut on the last man");
+    assert!(until(&mut w, 3, |w| gate_mode(w, (10, 40)) == GateMode::Locked));
+    assert!(!view(&w, ground).unwrap().on_wall);
+    // No one is left up there to send.
+    assert!(!order(&mut w, 0, leave));
+    // From the last wall it is back to the keep.
+    let last = tile(&w, (10, 20));
+    let (_, refuge) = w.fall_back_from(0, last).unwrap();
+    assert!(matches!(refuge, Refuge::Keep(_)), "{refuge:?}");
+    assert!(order(&mut w, 0, Command::LeaveWall { structure: last }));
+    let home = FxVec2::from_ints(3, 3);
+    let near = |w: &World, r| {
+        let v = view(w, r).unwrap();
+        !v.on_wall && (v.position - home).length() < Fx::from_int(14)
+    };
+    let back = until(&mut w, 60, |w| near(w, a) && near(w, b));
+    assert!(back, "{:?} {:?}", view(&w, a), view(&w, b));
 }

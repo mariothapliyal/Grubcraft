@@ -1109,6 +1109,10 @@ pub enum Command {
         structure: StructureHandle,
         open: bool,
     },
+    /// Conquest: everyone the issuer has on the wall `structure` is a piece
+    /// of falls back to the next wall or the keep, and the gate is shut
+    /// behind them (see [`manning::withdraw`]).
+    LeaveWall { structure: StructureHandle },
     /// Siege: light beacon `beacon` (see [`siege_beats`]), while a
     /// defender holds it; its relief army comes to the issuer.
     LightBeacon { beacon: u8 },
@@ -1349,6 +1353,7 @@ impl Command {
             | Command::DropPlan { .. }
             | Command::WorkPlan { .. }
             | Command::ManWall { .. }
+            | Command::LeaveWall { .. }
             | Command::Climb { .. }
             | Command::PlantStakes { .. }
             | Command::Rally { .. }
@@ -3329,6 +3334,7 @@ impl World {
                     _ => false,
                 }
             }
+            Command::LeaveWall { structure } => self.leave_the_wall(pc.player, structure),
             Command::Climb {
                 regiment,
                 structure,

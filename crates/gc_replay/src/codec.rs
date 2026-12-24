@@ -728,6 +728,11 @@ impl Writer {
                 self.structure(structure);
                 self.bool(open);
             }
+            // Format 80.
+            Command::LeaveWall { structure } => {
+                self.u8(77);
+                self.structure(structure);
+            }
             Command::SetGate { structure, mode } => {
                 self.u8(28);
                 self.structure(structure);
@@ -1537,6 +1542,9 @@ impl<'a> Reader<'a> {
                 structure: self.structure()?,
                 open: self.bool()?,
             },
+            77 => Command::LeaveWall {
+                structure: self.structure()?,
+            },
             28 => Command::SetGate {
                 structure: self.structure()?,
                 mode: gc_sim::gates::GateMode::from_u8(self.u8()?)?,
@@ -1983,6 +1991,12 @@ mod tests {
                     generation: 2,
                 },
                 mode: gc_sim::gates::GateMode::Open,
+            },
+            Command::LeaveWall {
+                structure: StructureHandle {
+                    index: 5,
+                    generation: 1,
+                },
             },
             Command::Spillway {
                 structure: StructureHandle {

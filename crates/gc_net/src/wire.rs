@@ -677,6 +677,10 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.structure(structure);
             w.bool(open);
         }
+        Command::LeaveWall { structure } => {
+            w.u8(75);
+            w.structure(structure);
+        }
         Command::SetGate { structure, mode } => {
             w.u8(26);
             w.structure(structure);
@@ -1078,6 +1082,9 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
         72 => Command::Spillway {
             structure: r.structure()?,
             open: r.bool()?,
+        },
+        75 => Command::LeaveWall {
+            structure: r.structure()?,
         },
         26 => Command::SetGate {
             structure: r.structure()?,
@@ -1536,6 +1543,12 @@ mod tests {
             },
             Command::Run { regiment: h(7, 1) },
             Command::HandOver { to: 2 },
+            Command::LeaveWall {
+                structure: StructureHandle {
+                    index: 7,
+                    generation: 1,
+                },
+            },
             Command::Spillway {
                 structure: StructureHandle {
                     index: 8,
@@ -1864,6 +1877,7 @@ mod tests {
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
             Command::Spillway { .. } => "Spillway",
+            Command::LeaveWall { .. } => "LeaveWall",
             Command::BuildWall { .. } => "BuildWall",
             Command::DrawLine { .. } => "DrawLine",
             Command::PlanLine { .. } => "PlanLine",
@@ -1938,6 +1952,7 @@ mod tests {
         "FocusTower",
         "SetGate",
         "Spillway",
+        "LeaveWall",
         "BuildWall",
         "DrawLine",
         "PlanLine",
