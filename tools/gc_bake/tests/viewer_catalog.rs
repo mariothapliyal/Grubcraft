@@ -72,16 +72,12 @@ fn entries_carry_facts_and_the_right_labels() {
 
     let kite = by("War Kite");
     assert!(kite.flying);
-    // Nothing flies yet, so no trait says so, and its abilities that no
-    // rule does are marked planned.
+    // Nothing flies yet, so no trait says so, and an ability that no rule
+    // does yet is marked planned.
     assert!(!fact(kite, "Traits").is_some_and(|t| t.contains("flies")));
-    assert!(
-        kite.abilities
-            .iter()
-            .all(|(_, how, _)| how.starts_with("Planned")),
-        "{:?}",
-        kite.abilities
-    );
+    let how = |name: &str| &kite.abilities.iter().find(|(n, _, _)| n == name).unwrap().1;
+    assert_eq!(how("High Watch"), "Passive");
+    assert!(how("Fire Pots").starts_with("Planned"));
 
     let daimyo = by("The Daimyo");
     assert_eq!(daimyo.tag, "hero");
