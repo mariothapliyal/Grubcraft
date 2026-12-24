@@ -287,7 +287,7 @@ def bake_set(pieces, out, size=2048, samples=6, targets=None, scale_far=0.42):
             o.data.set_sharp_from_angle(angle=math.radians(42))
             n = sum(len(f) - 2 for f in F)
             if lod == 1:
-                goal = (targets or {}).get(name) or max(120, int(n * (0.75 if fn and n < 1000 else 0.50 if fn and n < 4000 else 0.36)))
+                goal = (targets or {}).get(name) or max(120, int(n * (0.90 if fn and n < 1000 else 0.50 if fn and n < 4000 else 0.36)))
                 goal = max(goal, int(1.2 * sum(nn and len(q['F']) and sum(len(f) - 2 for f in q['F']) for (_, pi, lods, _, nn, q) in book if pi == i and 2 in lods and (not fn or fn(q)))))
                 if n > goal:
                     d = o.modifiers.new('d', 'DECIMATE')
