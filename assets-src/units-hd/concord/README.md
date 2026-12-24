@@ -15,3 +15,9 @@ Living and armoured human units for the Concord, on their own game rigs, in the 
 
 The body is one letter of cache key (`m`, `w`): give each new unit its own letter.
 Credits: MakeHuman (CC0), ambientCG (CC0). Gravewardens: BodyParts3D, (c) The Database Center for Life Science, CC Attribution 4.0 International.
+
+## Hamlet units
+
+`grubfolk.py` holds what the hamlets' own people share (coat, cape, belt, shaft, shield, helmets). `village_guard.py`, `town_watch.py` and
+`bazaar_guard.py` use the Militia's rig, clips and spear line; `slingers.py` uses the Crossbow Auditors' rig and clips.
+After a build run `tools/fix_held.py` (Idle, then Cheer, Hit, Die); for the Slingers pass `lay:Auditor_Die` so the staff ends on the ground.
