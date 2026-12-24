@@ -175,6 +175,6 @@ _C = {}
 def body(vid):
     if vid not in _C:
         b = BODY[vid]
-        r = Rest(age=b['age'], muscle=b['muscle'], weight=b['weight'], mods={k: v for k, v in b['mods'].items() if os.path.exists(f'{MH}/targets/{k}.target')})
+        r = Rest(asian=b.get('asian', 1.0), age=b['age'], muscle=b['muscle'], weight=b['weight'], mods={k: v for k, v in b['mods'].items() if os.path.exists(f'{MH}/targets/{k}.target')})
         V, W, info = fit(r); _C[vid] = (r, V, W, info)
     return _C[vid]
