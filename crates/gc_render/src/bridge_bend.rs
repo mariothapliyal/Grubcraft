@@ -78,6 +78,9 @@ impl Bend {
             layer(pair(self.high[0], self.high[1]), small(self.climb)),
             layer(pair(self.wide, self.deep), [0; 3]),
         ];
+        // Its size is in the bend. Without one of its own it casts no
+        // contact patch, which would lie on the water under the deck.
+        figure.scale = 0.0;
     }
 }
 

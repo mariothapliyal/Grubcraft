@@ -238,6 +238,18 @@ impl BridgeKit {
     }
 }
 
+#[cfg(test)]
+impl BridgeKit {
+    /// Everything that stands along a deck's edges, on the outer lanes' +x
+    /// side: what the clearance check holds the way across against.
+    pub fn along_the_edges(&self) -> Vec<usize> {
+        let marks = &self.landmarks;
+        ([self.rope, self.rail, self.post, self.lantern].into_iter())
+            .chain(marks.heads.into_iter().chain([marks.crown]).flatten())
+            .collect()
+    }
+}
+
 impl Whole<'_> {
     /// Every piece of the bridge, each given with the tile it stands for.
     /// A tile going up shows what is under its deck, then the rest once

@@ -552,8 +552,12 @@ impl Running {
                     let at = Vec3::new(pos.x, ground(pos.x, pos.y) + lift, pos.y);
                     // (A bent piece is posed afresh: a kept mesh is straight.)
                     let steady = art.steady[p.model].filter(|_| at_rest && p.bend.is_none());
+                    let spot = match &p.bend {
+                        Some(bend) => art.place_bent(p.model, bend, at),
+                        None => art.place(p.model, 1.0, at),
+                    };
                     let (Some(spot), Some(pose)) = (
-                        art.place(p.model, 1.0, at),
+                        spot,
                         steady.or_else(|| art.clips.pose(p.model, Action::Idle, time)),
                     ) else {
                         continue;
