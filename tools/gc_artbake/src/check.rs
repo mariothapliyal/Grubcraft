@@ -17,11 +17,11 @@ mod subject;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use gc_assets::model::{BONES_PER_VERTEX, LODS, POSITION_SCALE};
+use gc_assets::model::{BONES_PER_VERTEX, LODS};
 use glam::Vec3;
 
 use crate::gather::{Bones, Colours, gather, gather_level};
-use crate::{Options, Skeleton, Source, Vert, open};
+use crate::{MOST_VERTICES, Options, ROOM, Skeleton, Source, Vert, open};
 pub(crate) use subject::Game;
 use subject::{Kind, Subject};
 
@@ -49,9 +49,6 @@ const EAVES: f32 = 0.45;
 const SCAFFOLD: f32 = 0.6;
 /// A texture coordinate may stray this far out of the atlas.
 const UV_SLACK: f32 = 1e-3;
-/// Most distinct vertices the four levels may have together (their indices
-/// are 16 bits).
-const MOST_VERTICES: usize = 1 << 16;
 
 /// What the check finds in one delivery.
 #[derive(Default)]
@@ -160,8 +157,9 @@ fn looks(dir: &Path, found: &mut Findings) -> BTreeMap<String, [Option<PathBuf>;
             continue;
         };
         let level = stem.rsplit_once("_lod").and_then(|(look, n)| {
-            let n: usize = n.parse().ok()?;
-            (n < LODS).then_some((look.to_string(), n))
+            // As the baker spells it: "1", not "01".
+            let n = (0..LODS).find(|k| k.to_string() == n)?;
+            Some((look.to_string(), n))
         });
         match level {
             Some((look, n)) => looks.entry(look).or_default()[n] = Some(path.clone()),
@@ -308,6 +306,13 @@ fn meshes(name: &str, src: &Source, found: &mut Findings) {
     let (mut heavy, mut most, mut loose, mut outside) = (0usize, 0usize, 0usize, 0usize);
     let (mut flat, mut all) = (0usize, 0usize);
     let mut lacks = std::collections::BTreeSet::new();
+    let joints = |s: gltf::Skin<'_>| s.joints().map(|j| j.index()).collect::<Vec<_>>();
+    let mut skins = src.doc.skins().map(joints);
+    if let Some(first) = skins.next()
+        && skins.any(|s| s != first)
+    {
+        lacks.insert("skins on different joints; the baker reads the first");
+    }
     for node in src.doc.nodes() {
         let Some(mesh) = node.mesh() else { continue };
         for prim in mesh.primitives() {
@@ -435,50 +440,34 @@ fn measure(
             distinct.len()
         ));
     }
-    let scale = levels[0]
-        .as_ref()
-        .map_or(1.0, |l| subject.scale(l.bounds()));
+    let Some(full) = &levels[0] else { return };
+    let (lo, hi) = full.bounds();
+    let (scale, middle) = subject.placing((lo, hi));
     for (n, level) in levels.iter().enumerate() {
         let Some(level) = level else { continue };
         if !subject.kind.is_foliage() {
             holes::check(&format!("{look}_lod{n}"), n, level, scale, found);
         }
         let (lo, hi) = level.bounds();
-        let room = f32::from(i16::MAX) / POSITION_SCALE;
-        if (lo * scale).min_element() < -room || (hi * scale).max_element() > room {
+        let far = ((lo - middle) * scale)
+            .abs()
+            .max(((hi - middle) * scale).abs());
+        if far.max_element() > ROOM {
             found.wrong(format!(
-                "{look}_lod{n} reaches {lo} to {hi}, beyond the {room:.1} tiles from its origin \
+                "{look}_lod{n} reaches {lo} to {hi}, beyond the {ROOM:.1} tiles from its origin \
                  a position can be stored at"
             ));
         }
     }
-    let Some(full) = &levels[0] else { return };
-    let (lo, hi) = full.bounds();
     if is_main && subject.kind == Kind::Unit && (lo.y * scale).abs() > GROUND {
         found.note(format!(
             "its lowest point is {:.2} tiles from the ground at rest; feet belong at y = 0",
             lo.y * scale
         ));
     }
-    if let Some(b) = &subject.building {
-        let going_up = look.contains("stage");
-        if is_main || going_up {
-            let over = if going_up { SCAFFOLD } else { EAVES };
-            let reach = f32::from(b.width.max(b.depth)) / 2.0 + over;
-            let far = [lo.x, lo.z, hi.x, hi.z]
-                .iter()
-                .fold(0.0f32, |m, c| m.max(c.abs()));
-            if far > reach {
-                found.wrong(format!(
-                    "{look} reaches {far:.2} tiles from its middle; its footprint of {} by {} \
-                     allows {reach:.2}",
-                    b.width, b.depth
-                ));
-            }
-        }
-    }
+    footprint(look, (lo, hi), subject, is_main, found);
     if is_main && subject.walks {
-        let wide = lo.x.abs().max(hi.x.abs()) * 2.0 * scale;
+        let wide = (lo.x - middle.x).abs().max((hi.x - middle.x).abs()) * 2.0 * scale;
         if wide > game.widest.0 + clearance::MARGIN {
             found.wrong(format!(
                 "it is {wide:.2} tiles across, wider than the {} ({:.2}) every gate, bridge and \
@@ -488,20 +477,56 @@ fn measure(
         }
     }
     if subject.kind == Kind::Gate && (is_main || look.contains("damage")) {
-        for (n, level) in levels.iter().enumerate() {
-            let Some(level) = level else { continue };
-            let (open, needed) = game.doorway(&level.triangles(), subject.building.as_ref());
-            if open < needed {
-                found.wrong(format!(
-                    "{look}_lod{n}'s doorway is {open:.2} tiles wide; the {} needs {needed:.2} \
-                     (door leaves are models of their own)",
-                    game.widest.1
-                ));
-            } else if n == 0 {
-                found.note(format!(
-                    "{look}'s doorway is {open:.2} tiles wide, {needed:.2} needed"
-                ));
-            }
+        doorways(look, levels, subject, game, found);
+    }
+}
+
+/// Check that a finished building, or one going up, keeps to its footprint.
+fn footprint(
+    look: &str,
+    (lo, hi): (Vec3, Vec3),
+    subject: &Subject<'_>,
+    is_main: bool,
+    found: &mut Findings,
+) {
+    let going_up = look.contains("stage");
+    let Some(b) = (subject.building.as_ref()).filter(|_| is_main || going_up) else {
+        return;
+    };
+    let over = if going_up { SCAFFOLD } else { EAVES };
+    let reach = f32::from(b.width.max(b.depth)) / 2.0 + over;
+    let far = [lo.x, lo.z, hi.x, hi.z].map(f32::abs);
+    let far = far.into_iter().fold(0.0, f32::max);
+    if far > reach {
+        found.wrong(format!(
+            "{look} reaches {far:.2} tiles from its middle; its footprint of {} by {} allows \
+             {reach:.2}",
+            b.width, b.depth
+        ));
+    }
+}
+
+/// Check that the largest unit fits through a gate, at every level.
+fn doorways(
+    look: &str,
+    levels: &[Option<Level>; LODS],
+    subject: &Subject<'_>,
+    game: &Game,
+    found: &mut Findings,
+) {
+    for (n, level) in levels.iter().enumerate() {
+        let Some(level) = level else { continue };
+        let (open, needed) = game.doorway(&level.triangles(), subject.building.as_ref());
+        if open < needed {
+            found.wrong(format!(
+                "{look}_lod{n}'s doorway is {open:.2} tiles wide; the {} needs {needed:.2} (door \
+                 leaves are models of their own)",
+                game.widest.1
+            ));
+        } else if n == 0 {
+            found.note(format!(
+                "{look}'s doorway is {open:.2} tiles wide, {needed:.2} needed"
+            ));
         }
     }
 }

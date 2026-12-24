@@ -7,6 +7,7 @@
 
 use std::path::Path;
 
+use gc_assets::detail::mips_of;
 use gc_assets::material::{CUTOFF, CUTOUT, GLASS, MaterialRecord, SHADED, Season};
 use gc_assets::model::{BLOCK_SIDE, Block, TEXTURE_SIZE};
 use glam::Vec3;
@@ -101,7 +102,7 @@ impl TextureConfig {
     }
 
     /// What the pack says of the material, but for where it lies.
-    fn record(&self) -> Result<MaterialRecord, String> {
+    pub fn record(&self) -> Result<MaterialRecord, String> {
         let sizes = TEXTURE_SIZE..=LARGEST_SIDE;
         if !self.side.is_power_of_two() || !sizes.contains(&self.side) {
             return Err(format!(
@@ -136,9 +137,12 @@ pub(crate) enum Encoding {
     Srgb,
     /// The same, alpha being how much of a texel is leaf: colours are
     /// averaged by it, so what is painted in the holes never shows, and every
-    /// mip keeps the full size's share of texels over [`CUTOFF`], so leaves do
+    /// mip keeps one share of texels over [`CUTOFF`], so leaves do
     /// not thin away with distance.
-    Leaf,
+    Leaf {
+        /// That share, in the map as it was painted.
+        cover: f32,
+    },
     Linear,
     /// Red and green are a tangent-space normal's x and y, averaged as a
     /// vector; blue and alpha linear.
@@ -162,6 +166,7 @@ impl Layer {
     /// Half the size, averaging 2 × 2 blocks (values are linear already).
     fn half(&self, enc: Encoding) -> Layer {
         let side = (self.side / 2).max(1);
+        let leaf = matches!(enc, Encoding::Leaf { .. });
         let mut px = Vec::with_capacity(side * side);
         for y in 0..side {
             for x in 0..side {
@@ -172,7 +177,7 @@ impl Layer {
                     let sx = (x * 2 + dx).min(self.side - 1);
                     let sy = (y * 2 + dy).min(self.side - 1);
                     let p = self.px[sy * self.side + sx];
-                    let share = if enc == Encoding::Leaf { p[3] } else { 1.0 };
+                    let share = if leaf { p[3] } else { 1.0 };
                     for c in 0..3 {
                         sum[c] += p[c] * share * 0.25;
                     }
@@ -187,10 +192,10 @@ impl Layer {
                     sum[0] = n.x * 0.5 + 0.5;
                     sum[1] = n.y * 0.5 + 0.5;
                 }
-                if enc == Encoding::Leaf {
+                if leaf {
                     let alpha = sum[3];
-                    let leaf = Vec3::new(sum[0], sum[1], sum[2]) / alpha.max(1e-6);
-                    let c = if alpha > 0.0 { leaf } else { plain };
+                    let colour = Vec3::new(sum[0], sum[1], sum[2]) / alpha.max(1e-6);
+                    let c = if alpha > 0.0 { colour } else { plain };
                     sum = [c.x, c.y, c.z, alpha];
                 }
                 px.push(sum);
@@ -199,25 +204,30 @@ impl Layer {
         Layer { side, px }
     }
 
-    /// The share of its texels that are leaf once every alpha is multiplied
-    /// by `by`.
-    fn cover(&self, by: f32) -> f32 {
-        let leaf = self.px.iter().filter(|p| p[3] * by >= CUTOFF).count();
-        leaf as f32 / self.px.len() as f32
-    }
-
-    /// What to multiply its alphas by for `share` of it to be leaf.
+    /// What to multiply its alphas by for `share` of it to be leaf: 1 if it
+    /// is so already, and otherwise as near to it as will do, so solid
+    /// leaves stay solid.
     fn cover_scale(&self, share: f32) -> f32 {
         let mut alphas: Vec<f32> = self.px.iter().map(|p| p[3]).collect();
         alphas.sort_by(|a, b| b.total_cmp(a));
         let want = (share * alphas.len() as f32).round() as usize;
-        match want.checked_sub(1).map(|k| alphas[k]) {
-            // A hair more than enough, for rounding to a byte.
-            Some(edge) if edge > 0.0 => (CUTOFF + 1.0 / 255.0) / edge,
-            _ => 1.0,
+        // The last texel that must be leaf, and the first that must not (one
+        // as solid as the last is let in: too much leaf, not none).
+        let Some(last) = want.checked_sub(1).map(|k| alphas[k]) else {
+            return 1.0;
+        };
+        if last <= 0.0 {
+            return 1.0;
         }
+        let next = alphas[want..].iter().find(|&&a| a < last).copied();
+        // A hair to spare on both sides, for rounding to a byte.
+        let least = (CUTOFF + HAIR) / last;
+        let most = next.map_or(f32::MAX, |a| (CUTOFF - HAIR) / a.max(1e-6));
+        1.0f32.min(most).max(least)
     }
 }
+
+const HAIR: f32 = 1.0 / 255.0;
 
 fn decode_normal(p: Px) -> Vec3 {
     let x = p[0] * 2.0 - 1.0;
@@ -249,22 +259,27 @@ pub fn load_png(path: &Path) -> Result<Image, String> {
 
 /// An image's texels in linear values, sRGB channels decoded when `enc` says so.
 pub(crate) fn pixels(img: &Image, enc: Encoding) -> Vec<Px> {
+    let srgb = matches!(enc, Encoding::Srgb | Encoding::Leaf { .. });
+    let decoded: [f32; 256] = core::array::from_fn(|c| {
+        let c = c as f32 / 255.0;
+        if srgb { srgb_to_linear(c) } else { c }
+    });
     img.rgba
         .as_chunks::<4>()
         .0
         .iter()
         .map(|c| {
-            let f = |i: usize| f32::from(c[i]) / 255.0;
-            let col = |i: usize| {
-                if matches!(enc, Encoding::Srgb | Encoding::Leaf) {
-                    srgb_to_linear(f(i))
-                } else {
-                    f(i)
-                }
-            };
-            [col(0), col(1), col(2), f(3)]
+            let [r, g, b] = [c[0], c[1], c[2]].map(|c| decoded[usize::from(c)]);
+            [r, g, b, f32::from(c[3]) / 255.0]
         })
         .collect()
+}
+
+/// The share of a map's texels that are leaf.
+fn leaf_share(img: &Image) -> f32 {
+    let texels = img.rgba.as_chunks::<4>().0;
+    let leaf = |t: &&[u8; 4]| f32::from(t[3]) >= CUTOFF * 255.0;
+    texels.iter().filter(leaf).count() as f32 / texels.len() as f32
 }
 
 /// Shrink a map to `target` texels a side, decoding sRGB channels to linear.
@@ -278,8 +293,10 @@ fn shrink(img: &Image, path: &Path, enc: Encoding, target: usize) -> Result<Laye
             img.height
         ));
     }
-    let px = pixels(img, enc);
-    let mut layer = Layer { side, px };
+    let mut layer = Layer {
+        side,
+        px: pixels(img, enc),
+    };
     while layer.side > target {
         layer = layer.half(enc);
     }
@@ -310,14 +327,21 @@ pub(crate) fn compress(levels: &[(u32, Vec<u8>)]) -> Vec<Block> {
     let settings = intel_tex_2::bc7::alpha_slow_settings();
     let mut out = Vec::new();
     for (side, rgba) in levels {
-        // Blocks do not depend on each other: a big level is cut into bands
-        // of whole rows of them, one to a thread.
+        // Blocks do not depend on each other: a level of one colour is one
+        // of them over and over, and a big one is cut into bands of whole
+        // rows of them, one to a thread.
+        let texels = rgba.as_chunks::<4>().0;
+        if *side > BLOCK_SIDE && texels.iter().all(|t| *t == texels[0]) {
+            let one = compress(&[(BLOCK_SIDE, rgba[..64].to_vec())])[0];
+            out.extend(std::iter::repeat_n(
+                one,
+                (side / BLOCK_SIDE).pow(2) as usize,
+            ));
+            continue;
+        }
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        let rows = (side.div_ceil(BLOCK_SIDE) as usize).div_ceil(if *side >= TEXTURE_SIZE {
-            threads
-        } else {
-            1
-        }) * BLOCK_SIDE as usize;
+        let bands = if *side >= TEXTURE_SIZE { threads } else { 1 };
+        let rows = (side / BLOCK_SIDE).div_ceil(bands as u32) as usize * BLOCK_SIDE as usize;
         let band = |rgba: &[u8]| {
             let surface = intel_tex_2::RgbaSurface {
                 data: rgba,
@@ -344,7 +368,7 @@ pub(crate) fn compress(levels: &[(u32, Vec<u8>)]) -> Vec<Block> {
 
 /// A layer and every mip of it down to one block.
 fn whole_chain(level: Layer, enc: Encoding) -> Vec<(u32, Vec<u8>)> {
-    let mips = (level.side as u32).ilog2() - BLOCK_SIDE.ilog2() + 1;
+    let mips = mips_of(level.side as u32);
     mip_chain(level, enc, mips)
 }
 
@@ -352,15 +376,13 @@ fn whole_chain(level: Layer, enc: Encoding) -> Vec<(u32, Vec<u8>)> {
 /// `level` itself) as their side and RGBA8 texels.
 pub(crate) fn mip_chain(mut level: Layer, enc: Encoding, mips: u32) -> Vec<(u32, Vec<u8>)> {
     let mut out = Vec::new();
-    let cover = (enc == Encoding::Leaf).then(|| level.cover(1.0));
     for mip in 0..mips {
         if mip > 0 {
             level = level.half(enc);
         }
         debug_assert!(level.side >= BLOCK_SIDE as usize);
-        // The full size stays as painted.
-        let swell = match cover {
-            Some(cover) if mip > 0 => level.cover_scale(cover),
+        let swell = match enc {
+            Encoding::Leaf { cover } => level.cover_scale(cover),
             _ => 1.0,
         };
         out.push((
@@ -372,7 +394,7 @@ pub(crate) fn mip_chain(mut level: Layer, enc: Encoding, mips: u32) -> Vec<(u32,
                     let byte = |c: usize| {
                         let v = if c == 3 {
                             p[c] * swell
-                        } else if matches!(enc, Encoding::Srgb | Encoding::Leaf) {
+                        } else if matches!(enc, Encoding::Srgb | Encoding::Leaf { .. }) {
                             linear_to_srgb(p[c])
                         } else {
                             p[c]
@@ -403,21 +425,28 @@ fn layers(
         Some(src) => load(src, enc),
         None => Ok(Layer::filled(without, side)),
     };
-    let leaf = if cfg.cutout {
-        Encoding::Leaf
-    } else {
-        Encoding::Srgb
+    let albedo = |src: &str| -> Result<(Layer, Encoding), String> {
+        let path = resolve(src)?;
+        let img = load_png(&path)?;
+        let enc = if cfg.cutout {
+            Encoding::Leaf {
+                cover: leaf_share(&img),
+            }
+        } else {
+            Encoding::Srgb
+        };
+        Ok((shrink(&img, &path, enc, side)?, enc))
     };
 
     // Albedo, with the team mask or the leaves' shape.
-    let mut albedo = load(&cfg.albedo, leaf)?;
+    let (mut summer, enc) = albedo(&cfg.albedo)?;
     if !cfg.cutout {
         let team = map(&cfg.team, Encoding::Linear, [0.0; 4])?;
-        for (a, t) in albedo.px.iter_mut().zip(&team.px) {
+        for (a, t) in summer.px.iter_mut().zip(&team.px) {
             a[3] = t[0];
         }
     }
-    out(albedo, leaf);
+    out(summer, enc);
 
     // Normal, occlusion, roughness.
     let mut orm = map(
@@ -440,12 +469,12 @@ fn layers(
     out(orm, Encoding::Srgb);
 
     for season in cfg.seasons()? {
-        let mut albedo = load(&cfg.season_map(season), leaf)?;
+        let (mut look, enc) = albedo(&cfg.season_map(season))?;
         if !cfg.cutout {
             // The team mask is the summer layer's.
-            albedo.px.iter_mut().for_each(|p| p[3] = 0.0);
+            look.px.iter_mut().for_each(|p| p[3] = 0.0);
         }
-        out(albedo, leaf);
+        out(look, enc);
     }
     if cfg.glass.is_some() {
         let mut glass = map(&cfg.glass, Encoding::Linear, [0.0; 4])?;
@@ -586,28 +615,46 @@ mod tests {
 
     #[test]
     fn leaves_keep_their_cover_and_colour_in_every_mip() {
-        // Thin green stripes, one texel in eight, with white in the holes.
-        let side = 256usize;
-        let leaf = Layer {
-            side,
-            px: (0..side * side)
-                .map(|i| {
-                    if (i % side + i / side).is_multiple_of(8) {
-                        [0.0, 0.5, 0.0, 1.0]
-                    } else {
-                        [1.0, 1.0, 1.0, 0.0]
-                    }
-                })
-                .collect(),
-        };
-        for (side, rgba) in whole_chain(leaf, Encoding::Leaf) {
-            let texels = rgba.as_chunks::<4>().0;
-            let cut = (CUTOFF * 255.0) as u8;
-            let leaves: Vec<_> = texels.iter().filter(|t| t[3] > cut).collect();
-            assert!(leaves.iter().all(|t| t[0] == 0), "white shows at {side}");
-            let share = leaves.len() as f32 / texels.len() as f32;
-            assert!(share >= 0.12, "{share} of the {side} mip is leaf");
+        let dir = folder("leaves");
+        let path = dir.join("albedo.png");
+        // Thin green needles, with white in the holes; and a solid half.
+        let needles = |x: u32, y: u32| (x * 7 + y * 3 + (x / 5) * (y / 9)).is_multiple_of(8);
+        for (name, solid) in [("needles", false), ("half solid", true)] {
+            write_png(&path, 1024, |x, y| {
+                if if solid { x < 512 } else { needles(x, y) } {
+                    [0, 128, 0, 255]
+                } else {
+                    [255, 255, 255, 0]
+                }
+            });
+            let share = if solid { 0.5 } else { 0.125 };
+            // Shrunk to 512 first, which must not lose any either.
+            let cfg = config("(albedo: \"albedo.png\", cutout: true)");
+            for (side, rgba) in chains(&cfg, &dir).swap_remove(0) {
+                let texels = rgba.as_chunks::<4>().0;
+                let cut = (CUTOFF * 255.0) as u8;
+                let leaves: Vec<_> = texels.iter().filter(|t| t[3] > cut).collect();
+                assert!(leaves.iter().all(|t| t[0] == 0), "white shows at {side}");
+                let now = leaves.len() as f32 / texels.len() as f32;
+                assert!(now > share * 0.9, "{name}: {now} of the {side} mip is leaf");
+                if solid {
+                    assert!(now < 0.51, "{now} of the {side} mip is leaf");
+                    assert_eq!(texels[0][3], 255, "a solid leaf is worn thin at {side}");
+                }
+            }
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_colour_compresses_as_every_block_of_it_would() {
+        let side = 32u32;
+        let flat = [90u8, 140, 20, 77].repeat((side * side) as usize);
+        let mut spotted = flat.clone();
+        spotted[0] = 91;
+        let (flat, spotted) = (compress(&[(side, flat)]), compress(&[(side, spotted)]));
+        assert_eq!(flat.len(), spotted.len());
+        assert_eq!(flat[1..], spotted[1..]);
     }
 
     #[test]

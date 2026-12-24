@@ -213,6 +213,15 @@ pub(crate) fn gather(
                     influences[k].extend(j.into_iter().zip(w));
                 }
             }
+            let joints = bones.joints.len();
+            // A joint without weight is padding, unless there is nothing else.
+            let stray = (influences.iter()).find_map(|inf| {
+                let idle = inf.iter().all(|&(_, w)| w <= 0.0);
+                (inf.iter()).find(|&&(j, w)| usize::from(j) >= joints && (idle || w > 0.0))
+            });
+            if let Some((j, _)) = stray.filter(|_| skinned) {
+                return Err(format!("a vertex follows joint {j} of a skin of {joints}"));
+            }
             let material = prim.material();
             let pbr = material.pbr_metallic_roughness();
             let factor = Vec4::from(pbr.base_color_factor());
@@ -275,6 +284,13 @@ pub(crate) fn gather(
             match reader.read_indices() {
                 Some(i) => indices.extend(i.into_u32().map(|i| base + i)),
                 None => indices.extend(base..verts.len() as u32),
+            }
+            if let Some(i) = (indices[first..].iter()).find(|&&i| i as usize >= verts.len()) {
+                return Err(format!(
+                    "a triangle's corner {} is past the mesh's {} vertices",
+                    i - base,
+                    positions.len()
+                ));
             }
             if mirrored {
                 // Keep the outside counter-clockwise, as back-face culling expects.

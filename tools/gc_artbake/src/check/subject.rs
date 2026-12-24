@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use gc_assets::model::{LODS, Models, POSITION_SCALE};
+use gc_assets::scenery::Family;
 use gc_data::GameData;
 use gc_data::conquest::{BUILDING_GATE, BUILDING_LINE, BuildingRecord, Class, Role, UNIT_FLYING};
 use glam::{Mat4, Vec3};
@@ -42,10 +43,12 @@ impl Kind {
 
     fn named(name: &str) -> Result<Kind, String> {
         let kind = Kind::ALL.iter().find(|(_, n)| *n == name);
-        kind.map(|(k, _)| *k).ok_or_else(|| {
-            let all: Vec<&str> = Kind::ALL.iter().map(|(_, n)| *n).collect();
-            format!("no kind {name:?}: --kind is one of {}", all.join(", "))
-        })
+        kind.map(|(k, _)| *k)
+            .ok_or_else(|| format!("no kind {name:?}: --kind is one of {}", Kind::list()))
+    }
+
+    fn list() -> String {
+        Kind::ALL.map(|(_, n)| n).join(", ")
     }
 
     fn name(self) -> &'static str {
@@ -133,26 +136,25 @@ impl Game {
         let scenery: Scenery = read_ron(&opts.repo_src.join("scenery.ron"))?;
 
         let baked = gc_bake::bake(&root.join("data")).map_err(|e| e.to_string())?;
-        let store = gc_assets::aligned_copy(&baked.pack);
-        let view = &bytemuck::cast_slice::<u128, u8>(&store)[..baked.pack.len()];
-        let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
-        let data = GameData::from_pack(&pack).map_err(|e| e.to_string())?;
         let soldiers = crate::manifest::read(&root.join("assets/models.pak"))?;
-        let widest = crate::portraits::with_models(&soldiers, |m| Ok(widest_walker(&data, m)))?
-            .ok_or("no unit walks")?;
-        let (fliers, walkers): (Vec<_>, Vec<_>) =
-            data.conquest_units.iter().partition(|u| flies(u));
-        let names = |units: Vec<&gc_data::conquest::ConquestUnitRecord>| {
-            units.iter().map(|u| u.name().to_string()).collect()
-        };
-        Ok(Game {
-            models,
-            scenery: scenery.models,
-            buildings: data.buildings.to_vec(),
-            fliers: names(fliers),
-            walkers: names(walkers),
-            widest,
-            column: widest_column(&data),
+        crate::portraits::with_pack(&baked.pack, |pack| {
+            let data = GameData::from_pack(pack).map_err(|e| e.to_string())?;
+            let widest = crate::portraits::with_models(&soldiers, |m| Ok(widest_walker(&data, m)))?
+                .ok_or("no unit walks")?;
+            let (fliers, walkers): (Vec<_>, Vec<_>) =
+                data.conquest_units.iter().partition(|u| flies(u));
+            let names = |units: Vec<&gc_data::conquest::ConquestUnitRecord>| {
+                units.iter().map(|u| u.name().to_string()).collect()
+            };
+            Ok(Game {
+                models,
+                scenery: scenery.models,
+                buildings: data.buildings.to_vec(),
+                fliers: names(fliers),
+                walkers: names(walkers),
+                widest,
+                column: widest_column(&data),
+            })
         })
     }
 
@@ -202,19 +204,19 @@ impl Game {
                     Kind::Building
                 }
             }
-            (None, None, Some(p)) => match p.family.as_str() {
-                "tree" => Kind::Tree,
-                "bush" | "grass" => Kind::Plant,
-                _ => Kind::Prop,
+            (None, None, Some(p)) => match Family::from_name(&p.family) {
+                Some(Family::Tree) => Kind::Tree,
+                Some(Family::Bush | Family::Grass) => Kind::Plant,
+                Some(Family::Rock) | None => Kind::Prop,
             },
             _ if fights(&self.fliers) || fights(&self.walkers) => Kind::Unit,
             _ if current.is_some() => Kind::Prop,
             _ => {
                 return Err(format!(
-                    "the game has nothing called {folder:?}, so say what {} is: --kind unit, \
-                     building, wall, gate, tower, tree, plant or prop, or --like \"Name\" for the \
-                     model it replaces",
-                    dir.display()
+                    "the game has nothing called {folder:?}, so say what {} is: --kind (one of {}), \
+                     or --like \"Name\" for the model it replaces",
+                    dir.display(),
+                    Kind::list()
                 ));
             }
         };
@@ -294,12 +296,18 @@ impl Subject<'_> {
         format!("{}{like}{targets}", self.kind.name())
     }
 
-    /// Tiles per unit of its glTF, `bounds` being the full level's: today's
-    /// models that do not keep their own size are scaled to their height.
-    pub fn scale(&self, (lo, hi): (Vec3, Vec3)) -> f32 {
+    /// Tiles per unit of its glTF, and the point of it that the baker puts at
+    /// the origin, `bounds` being the full level's: today's models that do
+    /// not keep their own origin are centred and scaled to their height. One
+    /// that does is delivered at its true size, whatever `scale` today's has.
+    pub fn placing(&self, (lo, hi): (Vec3, Vec3)) -> (f32, Vec3) {
         match self.current {
-            Some(m) if !m.keep_origin => m.height / (hi.y - lo.y).max(1e-6),
-            _ => 1.0,
+            Some(m) if !m.keep_origin => {
+                let middle = (lo + hi) / 2.0;
+                let scale = m.height / (hi.y - lo.y).max(1e-6);
+                (scale, Vec3::new(middle.x, lo.y, middle.z))
+            }
+            _ => (1.0, Vec3::ZERO),
         }
     }
 
