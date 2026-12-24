@@ -7,11 +7,11 @@ from atlas import RECTS, W as AW, H as AH
 
 PAL = {
     1: dict(lacquer=(38, 30, 27), lacing=(184, 40, 34), kimono=(198, 178, 130), hakama=(184, 42, 36), tsuka=(30, 27, 30),
-            cord=(184, 40, 34), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(226, 220, 204), leather=(92, 62, 40), seed=11, skin=(188, 138, 100)),
-    2: dict(lacquer=(30, 33, 42), lacing=(160, 34, 36), kimono=(208, 203, 188), hakama=(150, 36, 38), tsuka=(60, 44, 32),
-            cord=(160, 34, 36), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(230, 226, 212), leather=(84, 62, 46), seed=22, skin=(196, 148, 108)),
+            cord=(184, 40, 34), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(226, 220, 204), leather=(92, 62, 40), seed=11, skin=(176, 126, 92)),
+    2: dict(lacquer=(30, 33, 42), lacing=(160, 34, 36), kimono=(180, 172, 152), hakama=(150, 36, 38), tsuka=(60, 44, 32),
+            cord=(160, 34, 36), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(198, 192, 174), leather=(84, 62, 46), seed=22, skin=(214, 170, 136)),
     3: dict(lacquer=(78, 36, 26), lacing=(196, 64, 38), kimono=(150, 96, 58), hakama=(188, 70, 40), tsuka=(62, 40, 28),
-            cord=(196, 64, 38), brass=(190, 150, 62), wear=0.7, face_age=2, beard=False, tabi=(214, 204, 184), leather=(70, 50, 36), seed=33, skin=(180, 130, 94)),
+            cord=(196, 64, 38), brass=(190, 150, 62), wear=0.7, face_age=2, beard=False, tabi=(214, 204, 184), leather=(70, 50, 36), seed=33, skin=(150, 104, 74)),
 }
 
 

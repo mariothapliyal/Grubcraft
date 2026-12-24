@@ -14,9 +14,12 @@ from samurai import POSES, LOD, two_bone, sword_parts, saya, head_parts
 R_ = uvrect
 
 BODY = {
-    1: dict(age=0.66, muscle=0.62, weight=0.42, mods={'nose/nose-width-incr': 0.4, 'chin/chin-height-incr': 0.2, 'head/head-fat-incr': 0.0}),
-    2: dict(age=0.50, muscle=0.55, weight=0.36, mods={'nose/nose-width-decr': 0.3, 'head/head-oval': 0.0}),
-    3: dict(age=0.58, muscle=0.70, weight=0.48, mods={'chin/chin-prominent-incr': 0.4, 'head/head-fat-incr': 0.3}),
+    1: dict(age=0.70, muscle=0.60, weight=0.42, mods={'head/head-rectangular': 0.5, 'chin/chin-bones-incr': 0.5, 'nose/nose-hump-incr': 0.5,
+                                                      'cheek/l-cheek-volume-decr': 0.5, 'cheek/r-cheek-volume-decr': 0.5, 'forehead/forehead-scale-vert-incr': 0.3}),
+    2: dict(age=0.42, muscle=0.42, weight=0.22, mods={'head/head-oval': 0.7, 'chin/chin-width-decr': 0.4, 'nose/nose-scale-vert-decr': 0.4, 'nose/nose-point-up': 0.4,
+                                                      'cheek/l-cheek-bones-incr': 0.4, 'cheek/r-cheek-bones-incr': 0.4}),
+    3: dict(age=0.58, muscle=0.82, weight=0.78, mods={'head/head-square': 0.7, 'head/head-fat-incr': 0.4, 'chin/chin-prominent-incr': 0.5, 'nose/nose-scale-horiz-incr': 0.6,
+                                                      'nose/nose-flaring-incr': 0.4, 'cheek/l-cheek-volume-incr': 0.5, 'cheek/r-cheek-volume-incr': 0.5}),
 }
 _REST = {}
 
@@ -51,12 +54,12 @@ def sword_for(pose_name, rest):
         pelvis = pose.pt('root')
         if PS['sword'] == 'sheath':
             O = pelvis + Rp @ np.array([0.18, 0.20, 0.33])
-            s = nz(Rp @ np.array([0.10, -0.16, -0.98]))
+            s = nz(Rp @ np.array([0.17, -0.30, -0.94]))
         else:
             Rt = pose.R[rest.bi['spine03']]
             S0 = pose.pt('spine05')
             O = S0 + Rt @ np.array([0.0, 0.17, 0.22])
-            s = nz(np.array([0.0, 0.20, 1.0]))
+            s = nz(np.array([0.08, 0.30, 1.0]))
         return dict(O=O, s=s, saya_hand_z=0.36)
     return fn
 
@@ -283,7 +286,7 @@ def build2(vid, pose_name, lod):
         Rp = rot('y', PS['pyaw'])
         pelvis = pose.pt('root')
         Os = pelvis + Rp @ np.array([0.18, 0.20, 0.33])
-        ss = nz(Rp @ np.array([0.10, -0.16, -0.98]))
+        ss = nz(Rp @ np.array([0.17, -0.30, -0.94]))
         es = nz(np.array([0, 1.0, 0]) - ss * np.dot([0, 1.0, 0], ss))
         SRs = np.stack([np.cross(es, ss), es, ss], 1)
         for p in saya(D):
