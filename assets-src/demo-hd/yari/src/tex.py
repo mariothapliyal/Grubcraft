@@ -1,358 +1,510 @@
-"""Procedural PBR atlas painter (original work, no scanned sources). Output: albedo, normal (GL), ORM."""
+"""Procedural PBR atlas (original work, no third-party sources): albedo, normal (GL), ORM.
+Each material paints (rgb, height, rough, metal) into its atlas rectangle."""
 import numpy as np
-from scipy.ndimage import gaussian_filter
-from PIL import Image
-from hdlib import unit
+from scipy import ndimage as ndi
+from PIL import Image, ImageDraw, ImageFilter
+from atlas import RECTS, W as AW, H as AH
 
-AT = 2048
-def _field(rng, sx, sy=None):
-    sy = sx if sy is None else sy
-    f = gaussian_filter(rng.standard_normal((AT, AT)).astype(np.float32), (sy, sx), mode='wrap')
-    return f / (f.std() + 1e-9)
+PAL = {
+    # one colour set: saturated indigo cloth, no red; skin, wood, iron, lacquer stay unsaturated so the demo can recolour blue only
+    1: dict(lacquer=(34, 30, 30), lacing=(52, 44, 38), kimono=(34, 58, 150), hakama=(28, 48, 128), tsuka=(30, 27, 30), banner=(30, 52, 140),
+            cord=(150, 136, 108), brass=(150, 132, 90), wear=0.55, face_age=1, beard=False, tabi=(190, 184, 166), leather=(92, 62, 40), seed=11, skin=(188, 138, 100)),
+    2: dict(lacquer=(30, 33, 40), lacing=(46, 42, 40), kimono=(64, 90, 172), hakama=(26, 40, 104), tsuka=(60, 44, 32), banner=(26, 44, 120),
+            cord=(140, 128, 104), brass=(146, 130, 92), wear=0.8, face_age=0, beard=False, tabi=(200, 194, 176), leather=(84, 62, 46), seed=22, skin=(196, 148, 108)),
+    3: dict(lacquer=(48, 38, 32), lacing=(60, 50, 40), kimono=(26, 42, 112), hakama=(56, 82, 156), tsuka=(62, 40, 28), banner=(34, 56, 146),
+            cord=(158, 142, 112), brass=(150, 132, 90), wear=0.7, face_age=2, beard=True, tabi=(176, 168, 146), leather=(70, 50, 36), seed=33, skin=(180, 130, 94)),
+}
 
-class Noise:
-    def __init__(self, seed):
-        r = np.random.RandomState(seed)
-        self.f = dict(n1=_field(r, 1), n3=_field(r, 3), n8=_field(r, 8), n24=_field(r, 24), n80=_field(r, 80),
-                      sx=_field(r, 1.0, 14), sy=_field(r, 14, 1.0), sxx=_field(r, .8, 40), syy=_field(r, 40, .8))
-    def __call__(self, name, X, Y, ox=0, oy=0):
-        return self.f[name][(Y + oy) % AT, (X + ox) % AT]
 
-def srgb(c): return np.array(c, np.float32)
+def fbm(h, w, rng, base=4, octs=5, gain=0.5):
+    out = np.zeros((h, w))
+    amp, tot = 1.0, 0.0
+    for o in range(octs):
+        gh, gw = max(2, int(base * 2 ** o * h / 512)), max(2, int(base * 2 ** o * w / 512))
+        g = rng.random((gh, gw))
+        out += amp * ndi.zoom(g, (h / gh, w / gw), order=3, mode='reflect')[:h, :w]
+        tot += amp
+        amp *= gain
+    out /= tot
+    return (out - out.min()) / (np.ptp(out) + 1e-9)
 
-def smooth(a, b, x): t = np.clip((x - a) / (b - a + 1e-9), 0, 1); return t * t * (3 - 2 * t)
 
-def lerp3(a, b, m): return a + (b - a) * m[..., None]
+def blur(a, s):
+    return ndi.gaussian_filter(a, s)
 
-class Ctx: pass
 
-def paint_part(p, rect, d, cfg, nz, J):
-    x0, y0, W, H = rect
-    PAD = 6
-    xs = np.arange(-PAD, W + PAD); ys = np.arange(-PAD, H + PAD)
-    XX, YY = np.meshgrid(xs, ys)
-    c = Ctx()
-    c.X = (XX + x0) % AT; c.Y = (YY + y0) % AT                # atlas coords for noise lookup
-    c.u = (XX / W) % 1.0; c.v = np.clip(YY / H, 0, 1)
-    c.th = 2 * np.pi * c.u
-    c.t = p.t_of_v(c.v)
-    pxm = 1.0 / (d * p.uvs)                                       # metres per px
-    c.pxm = pxm; c.UM = XX * pxm; c.VM = YY * pxm
-    c.W, c.H = W, H
-    # rest 3D position of every texel
-    st = p.fn(c.t.ravel())
-    pos = st['C'] + (st['rx'] * np.cos(c.th.ravel()))[:, None] * st['N'] + (st['ry'] * np.sin(c.th.ravel()))[:, None] * st['B']
-    c.pos = pos.reshape(c.t.shape + (3,))
-    c.p = p; c.cfg = cfg; c.nz = nz; c.rng = np.random.RandomState(cfg['seed'] * 131 + (hash(p.name) % 9973))
-    kind = p.mat.split(':')[0]
-    fn = PAINT[kind]
-    out = fn(c, p.mat)
-    alb, rough, metal, hgt, ao = out
-    # normal from height (mm); px size in mm
-    pxmm = pxm * 1000.0
-    gx = (np.roll(hgt, -1, 1) - np.roll(hgt, 1, 1)) / (2 * pxmm)
-    gy = (np.roll(hgt, -1, 0) - np.roll(hgt, 1, 0)) / (2 * pxmm)
-    # u wraps; v does not (clamped edges)
-    gy[0] = (hgt[1] - hgt[0]) / pxmm; gy[-1] = (hgt[-1] - hgt[-2]) / pxmm
-    n = np.stack([-gx, gy, np.ones_like(gx)], -1); n = n / np.linalg.norm(n, axis=-1, keepdims=True)
-    # cavity AO from height
-    cav = gaussian_filter(hgt, 2.5) - hgt
-    ao = np.clip(ao * (1 - np.clip(cav * 0.5, 0, .5)), 0, 1)
-    return alb, rough, metal, n, ao
+def mix(a, b, m):
+    return a * (1 - m[..., None]) + b * m[..., None]
 
-# ---------------------------------------------------------------- materials
-def cloth_base(c, col, weave_px=3.0, patchy=0.0, fade=0.5, dirt=0.4, stripes=None):
-    nz = c.nz; X, Y = c.X, c.Y
-    col = srgb(col)
-    wv = (np.sin(2 * np.pi * c.X / weave_px) * np.sin(2 * np.pi * c.Y / weave_px) + 1) * .5
-    streak = nz('sx', X, Y) * .6 + nz('sy', X, Y) * .6
-    big = nz('n24', X, Y, 91, 17) * .07 + nz('n80', X, Y) * .06
-    tone = 1 + big + streak * .05 + (wv - .5) * .1
-    alb = col[None, None, :] * tone[..., None]
-    # faded / worn toward both ends (hem, cuff) and at random patches
-    edge = smooth(0.0, .22, np.minimum(c.v, 1 - c.v))
-    wear = (1 - edge) * (.35 + .65 * (nz('n8', X, Y) * .5 + .5)) * fade
-    alb = lerp3(alb, np.clip(alb * 1.25 + .06, 0, 1) * .85 + .1 * np.array([.5, .45, .35]), np.clip(wear, 0, 1))
-    # dirt: dark mud toward the bottom of the whole figure
-    y = c.pos[..., 1]
-    mud = np.clip((0.55 - y) / .55, 0, 1) * (.4 + .6 * (nz('n8', X, Y, 7, 33) * .5 + .5))
-    alb = lerp3(alb, alb * .55 * np.array([.9, .8, .65]) + .03, np.clip(mud * dirt * 1.3, 0, 1))
-    stain = smooth(.9, 1.7, nz('n24', X, Y, 300, 20)) * dirt
-    alb = alb * (1 - .35 * stain[..., None])
-    h = (wv - .5) * .25 + streak * .06
-    # stitched hem line
-    stitch = ((np.abs(c.v * c.H - 8) < 1.2) | (np.abs(c.v * c.H - (c.H - 8)) < 1.2)) & (np.sin(2 * np.pi * c.X / 7) > 0)
-    alb = np.where(stitch[..., None], np.clip(alb * 1.35 + .05, 0, 1), alb)
-    h = h + stitch * .2
-    # patches (sewn rectangles in another colour)
-    if patchy > 0:
-        for _ in range(int(patchy)):
-            px0 = c.rng.randint(0, max(c.W - 30, 1)); py0 = c.rng.randint(0, max(c.H - 30, 1)); pw = c.rng.randint(18, 40); ph = c.rng.randint(18, 40)
-            mask = ((np.arange(-6, c.W + 6)[None, :] >= px0) & (np.arange(-6, c.W + 6)[None, :] < px0 + pw) & (np.arange(-6, c.H + 6)[:, None] >= py0) & (np.arange(-6, c.H + 6)[:, None] < py0 + ph))
-            pcol = np.clip(col * c.rng.uniform(.6, 1.6, 3) + c.rng.uniform(-.05, .08, 3), 0, 1)
-            alb = np.where(mask[..., None], pcol[None, None] * tone[..., None], alb)
-            rim = mask & ~(np.roll(mask, 1, 0) & np.roll(mask, -1, 0) & np.roll(mask, 1, 1) & np.roll(mask, -1, 1))
-            alb = np.where(rim[..., None], alb * .7, alb); h = h + mask * .35 + rim * .15
-    rough = .88 - .04 * wv + 0 * wv
-    if stripes is not None:
-        per, wd, scol = stripes
-        m = ((c.VM % per) < wd)[..., None]
-        alb = np.where(m, np.array(scol, np.float32)[None, None], alb)
-    return alb, rough, np.zeros_like(rough), h, np.ones_like(rough)
 
-def paint_cloth(c, mat):
-    cfg = c.cfg; kind = mat.split(':')[1]
-    col = {'kimono': cfg['kimono'], 'sleeve': cfg['sleeve'], 'legs': cfg['legs'], 'obi': cfg['obi'], 'hband': cfg['hband'], 'tabi': (.78, .74, .64)}[kind]
-    patchy = {'B': 3, 'C': 2, 'A': 1}[[k for k, v in __import__('yari').VARIANTS.items() if v is cfg][0]] if kind in ('sleeve', 'legs', 'kimono') else 0
-    stripes = None
-    if kind == 'obi': stripes = (.012, .003, tuple(np.clip(np.array(col) * .55, 0, 1)))
-    alb, rough, metal, h, ao = cloth_base(c, col, patchy=patchy, fade=.4 + .6 * cfg['wear'], dirt=cfg['dirt'], stripes=stripes)
-    if kind == 'tabi':
-        # split toe seam + dirt on soles
-        pass
-    return alb, rough, metal, h, ao
+def col(c):
+    return np.array(c, float) / 255.0
 
-def paint_skin(c, mat):
-    cfg = c.cfg; nz = c.nz; X, Y = c.X, c.Y
-    base = srgb(cfg['skin'])
-    var = nz('n24', X, Y, 5, 5) * .035 + nz('n8', X, Y) * .015
-    alb = base[None, None] * (1 + var)[..., None]
-    red = np.clip(nz('n24', X, Y, 40, 90), -1, 2) * .025
-    alb = alb + np.stack([red * .7, -red * .2, -red * .3], -1)
-    pores = nz('n1', X, Y) * .5 + nz('n3', X, Y) * .35
-    alb = alb * (1 - .045 * np.clip(pores, -1, 2)[..., None])
-    h = pores * .045
-    rough = .58 + .08 * nz('n8', X, Y, 11, 3) * .5
-    ao = np.ones_like(rough)
-    if mat.endswith('head'): alb, rough, h = paint_face(c, alb, rough, h)
-    return alb, rough, np.zeros_like(rough), h, ao
 
-def paint_face(c, alb, rough, h):
-    cfg = c.cfg; nz = c.nz
-    Rinv, Hp = c.p.params['inv']
-    loc = (c.pos - Hp) @ Rinv.T          # head-local, +z forward, +x left
-    x, y, z = loc[..., 0], loc[..., 1], loc[..., 2]
-    hair = srgb(cfg['hair']); skin = srgb(cfg['skin'])
-    front = z > 0.0
-    ax = np.abs(x)
-    # hair on sides and back, shaved front scalp
-    hm = ((y > .07) & (z < -.04)) | ((ax > .058) & (y > .105) & (z < .035)) | ((y > .145) & (z < .02 + .5 * (y - .145)) & (np.hypot(x, z) > .035))
-    hm = smooth(0, 1, hm.astype(np.float32) + .15 * nz('n3', c.X, c.Y))
-    scalp = np.clip(1 - hm, 0, 1) * smooth(.11, .135, y) * (z > -.03)
-    alb = lerp3(alb, alb * np.array([.82, .86, .95]), scalp * .6)     # shaved bluish scalp
-    streak = .5 + .5 * np.sin(c.X * 1.9 + nz('n3', c.X, c.Y) * 2)
-    hair_c = hair[None, None] * (.8 + .5 * streak[..., None]) + .02
-    alb = lerp3(alb, hair_c, hm)
-    h = h + hm * (streak * .25 + nz('n1', c.X, c.Y) * .08)
-    rough = np.where(hm > .5, .55, rough)
-    # eyes
-    for sg in (1, -1):
-        ex, ey = sg * .033 * cfg['jaw'] ** .3, .085
-        dx, dy = (x - ex), (y - ey)
-        ell = (dx / .0115) ** 2 + (dy / .0052) ** 2
-        sclera = (ell < 1) & front
-        alb = lerp3(alb, np.array([.82, .78, .70], np.float32)[None, None] + 0 * alb, sclera.astype(np.float32))
-        iris = ((dx - sg * .001) ** 2 + dy ** 2 < .0046 ** 2) & front & sclera
-        alb = np.where(iris[..., None], np.array([.09, .06, .04], np.float32)[None, None] + 0 * alb, alb)
-        lid = (np.abs(ell - 1.15) < .5) & front
-        alb = np.where(lid[..., None], alb * .35, alb)
-        crease = (np.abs(dy - .0095) < .0013) & (np.abs(dx) < .012) & front
-        alb = np.where(crease[..., None], alb * .75, alb)
-        # eyebrows
-        by = .102 + .0035 * (ax - .014) / .03 * (1 if True else 0)
-        bx = ax - .014 * 0
-        bm = (np.abs(y - (by - .001 * 0)) < .0042 * cfg['brow']) & (ax > .014) & (ax < .047) & front & (np.sign(x) == sg)
-        bm = bm & (nz('n1', c.X, c.Y, 3, 4) > -.9)
-        alb = np.where(bm[..., None], hair[None, None] * .9 + .02, alb)
-        h = h + bm * .2
-    # lips + mouth line
-    mx = np.abs(x) < .021
-    lipu = (np.abs(y - .0235) < .0032) & mx & front
-    lipl = (np.abs(y - .0135) < .0036) & mx & front
-    lipc = skin * np.array([1.1, .65, .6])
-    alb = np.where((lipu | lipl)[..., None], lipc[None, None] * 0.9 + 0 * alb, alb)
-    line = (np.abs(y - .0185) < .0011) & (np.abs(x) < .023) & front
-    alb = np.where(line[..., None], alb * .35, alb)
-    # stubble / beard shadow
-    if cfg['beard']:
-        sb = smooth(.045, .02, np.hypot(x * .8, y - (-.01) * 0 - .025) ) * front * (np.abs(x) < .06)
-        sb = sb * (y < .035)
-        alb = lerp3(alb, alb * .55, np.clip(sb, 0, 1) * .5)
-    if cfg['stache']:
-        sm = (np.abs(y - .034) < .006) & (np.abs(x) < .035) & front
-        alb = np.where(sm[..., None], alb * .6, alb)
-    # age lines: nasolabial, forehead, crow's feet
-    age = cfg['age']
-    for sg in (1, -1):
-        nl = (np.abs((ax - .019 - (.04 - y) * .45)) < .0012) & (y > .02) & (y < .06) & (np.sign(x) == sg) & front
-        alb = np.where(nl[..., None], alb * (1 - .25 * age), alb)
-    for yy in (.122, .13, .138):
-        fl = (np.abs(y - yy - .0015 * np.sin(x * 120)) < .0009) & (ax < .04) & front & (y < .15)
-        alb = np.where(fl[..., None], alb * (1 - .16 * age), alb)
-    if cfg['scar']:
-        sc = np.abs((x - .052) + (y - .068) * .25 - (.0 * y)) < .0013
-        sc = sc & (y > .04) & (y < .095) & front & (x > 0)
-        alb = np.where(sc[..., None], lerp3(alb, np.array([.78, .55, .5]) + 0 * alb, sc.astype(np.float32) * 1.0), alb)
-        h = h - sc * .15
-    return alb, rough, h
+def lin_grad(h, w, vertical=True):
+    return np.tile(np.linspace(0, 1, h)[:, None], (1, w)) if vertical else np.tile(np.linspace(0, 1, w)[None], (h, 1))
 
-def paint_hair(c, mat):
-    cfg = c.cfg; nz = c.nz
-    s = .5 + .5 * np.sin(c.X * 1.7 + nz('n3', c.X, c.Y) * 2)
-    alb = srgb(cfg['hair'])[None, None] * (.7 + .6 * s[..., None]) + .02
-    return alb, np.full(s.shape, .5), np.zeros_like(s), s * .3 + nz('sy', c.X, c.Y) * .1, np.ones_like(s)
 
-def paint_lamellae(c, mat, rows=9, kind='do'):
-    cfg = c.cfg; nz = c.nz; X, Y = c.X, c.Y
-    lac = srgb(cfg['lacquer']); lace = srgb(cfg['lacing']); wear = cfg['wear']; rust = cfg['rust']
-    length = c.p.length; ppm = 1 / c.pxm
-    rowh = length / rows if kind == 'do' else .043
-    colw = .019
-    vr = (c.VM / rowh) % 1.0; ur = (c.UM / colw) % 1.0
-    plate = (vr > .06) & (vr < .94)
-    # kozane scale: rounded top edge
-    topedge = smooth(.06, .16, vr) * smooth(1, .9, vr)
-    sidee = smooth(0, .09, ur) * smooth(1, .91, ur)
-    body = topedge * sidee
-    # lacing cord: vertical pairs at scale boundaries and a horizontal band mid-row
-    cord_v = (np.abs(ur - .5) < .16) & (vr > .1)
-    cord_h = (np.abs(vr - .78) < .06)
-    cord = (cord_v | cord_h) & plate
-    wr = np.clip(nz('n8', X, Y, 40, 5) * .4 + nz('n3', X, Y) * .15 + .3 - .4, -2, 2)
-    chip = smooth(.8 - wear * .4, 1.25 - wear * .4, nz('n24', X, Y, 9, 77) * .6 + nz('n3', X, Y) * .5)
-    edgewear = (1 - body) * wear * 1.6 * (.5 + nz('n3', X, Y))
-    chipm = np.clip(chip * wear + edgewear * .6, 0, 1)
-    rusty = np.array([.30, .14, .07], np.float32)
-    alb = lac[None, None] * (1 + nz('n24', X, Y, 3, 3)[..., None] * .12)
-    alb = alb * (.78 + .22 * body[..., None])
-    alb = np.where(cord[..., None], lace[None, None] * (.8 + .2 * nz('n3', X, Y)[..., None]) * (.88 + .12 * np.sin(c.UM * 700)[..., None]), alb)
-    alb = lerp3(alb, rusty[None, None] * (.8 + .4 * nz('n8', X, Y)[..., None]), np.clip(chipm * rust * 1.4, 0, 1))
-    gap = ~plate
-    alb = np.where(gap[..., None], alb * .25, alb)
-    rough = np.where(cord, .85, .33 + chipm * .45)
-    metal = np.clip(chipm * rust * .4, 0, 1)
-    h = body * .9 + cord * .5 - gap * .6 + nz('n1', X, Y) * .03 - chipm * .08
-    return alb, rough, metal, h, np.ones_like(rough) * (.6 + .4 * body)
+class Tile:
+    def __init__(self, rgb, height, rough, metal):
+        self.rgb, self.height, self.rough, self.metal = rgb, height, rough, metal
 
-def paint_kote(c, mat):
-    cfg = c.cfg; nz = c.nz; X, Y = c.X, c.Y
-    cloth = srgb(cfg['sleeve']) * .55
-    # kikko hex plates
-    s = .013
-    q = np.stack([c.UM / s, c.VM / s * 1.1547], -1)
-    row = np.floor(q[..., 1]); off = (row % 2) * .5
-    gx = (q[..., 0] + off) % 1.0 - .5; gy = (q[..., 1] % 1.0) - .5
-    dist = np.maximum(np.abs(gx) * 1.1, (np.abs(gx) * .5 + np.abs(gy) * .866) * 1.15)
-    plate = dist < .42
-    iron = np.array([.12, .115, .11], np.float32) * (1 + nz('n3', X, Y)[..., None] * .2)
-    rusty = np.clip(.5 + nz('n24', X, Y, 3, 90) * .5, 0, 1) * cfg['rust']
-    iron = lerp3(iron + 0 * X[..., None], np.array([.32, .16, .08], np.float32)[None, None] + 0 * iron, np.clip(rusty * .7, 0, 1))
-    alb = np.where(plate[..., None], iron, cloth[None, None] * (1 + nz('n3', X, Y)[..., None] * .12))
-    rough = np.where(plate, .5 - .15 * (1 - rusty), .9)
-    metal = np.where(plate, .6 * (1 - rusty * .6), 0.0)
-    h = np.where(plate, .5, 0.) + nz('n1', X, Y) * .03
-    return alb, rough, metal, h, np.where(plate, 1.0, .55)
 
-def paint_iron(c, mat):
-    cfg = c.cfg; nz = c.nz; X, Y = c.X, c.Y
-    kind = mat.split(':')[1]
-    if kind == 'blade':
-        t = c.u  # across the blade (ellipse angle)
-        # edge/ridge shading: lighter polished flats, dark ridge line, hamon wave near edge
-        edge = np.abs(np.cos(c.th))
-        steel = np.array([.62, .64, .66], np.float32)
-        wav = np.abs(edge - (.78 + .04 * np.sin(c.VM * 300)))
-        hamon = smooth(.03, 0, wav)
-        alb = steel[None, None] * (.8 + .25 * nz('sy', X, Y)[..., None]) * (1 - .15 * hamon[..., None] * 0 + 0)
-        alb = alb * (1 - .35 * smooth(.9, 1, edge))[..., None] + .08 * hamon[..., None]
-        spots = smooth(.9, 1.7, nz('n8', X, Y, 12, 19) + nz('n3', X, Y) * .4) * cfg['rust']
-        alb = lerp3(alb, np.array([.32, .18, .10], np.float32)[None, None] + 0 * alb, np.clip(spots, 0, .85))
-        rough = .22 + .5 * spots + .08 * nz('n3', X, Y)
-        return alb, np.clip(rough, .1, .9), np.clip(1 - spots * .8, 0, 1), nz('n1', X, Y) * .01 + hamon * .005, np.ones_like(rough)
-    base = np.array([.10, .10, .105], np.float32) if kind in ('plain',) else np.array([.14, .135, .13], np.float32)
-    rusty = smooth(.6, 1.6, nz('n8', X, Y, 33, 8) * .8 + nz('n3', X, Y) * .3) * cfg['rust']
-    alb = lerp3(base[None, None] * (1 + nz('n3', X, Y)[..., None] * .2) + 0 * X[..., None], np.array([.33, .17, .09], np.float32)[None, None] + 0 * X[..., None], np.clip(rusty, 0, 1))
-    # three splints + rivets for shin plates
-    h = nz('n1', X, Y) * .04
-    if kind == 'plate':
-        spl = (np.abs(((c.UM) % .028) - .014) < .0012)
-        alb = np.where(spl[..., None], alb * .4, alb); h = h - spl * .3
-        riv = ((c.VM % .045) - .02) ** 2 + (((c.UM) % .028) - .014) ** 2 < .0022 ** 2
-        alb = np.where(riv[..., None], alb * 1.6 + .03, alb); h = h + riv * .6
-    rough = .5 + .3 * rusty; metal = .85 * (1 - rusty * .7)
-    return alb, rough, metal, h, np.ones_like(rough)
+def base_tile(h, w, c, rough=0.7, metal=0.0):
+    return np.ones((h, w, 3)) * col(c), np.zeros((h, w)), np.full((h, w), rough), np.full((h, w), metal)
 
-def paint_plate(c, mat):
-    return paint_lamellae(c, mat, rows=1, kind='kus')
 
-def paint_wood(c, mat):
-    cfg = c.cfg; nz = c.nz; X, Y = c.X, c.Y
-    grain = nz('sxx', X, Y) * .5 + nz('sx', X, Y) * .5
-    # the part runs along v (rows): grain along rows axis = vertical -> use syy-type via transposed lookup
-    g = nz('syy', X, Y) * .5 + nz('sy', X, Y) * .35
-    base = np.array([.36, .26, .16], np.float32)
-    alb = base[None, None] * (1 + g[..., None] * .22)
-    ring = .5 + .5 * np.sin(c.UM * 380 + nz('n8', X, Y) * 2)
-    alb = alb * (.92 + .08 * ring[..., None])
-    # dark lacquered bands, bound-cord wrap at the grips
-    band = ((c.VM % .55) < .045)
-    alb = np.where(band[..., None], np.array([.07, .05, .04], np.float32)[None, None] + 0 * alb, alb)
-    dirt = np.clip(nz('n24', X, Y, 7, 7) * .5 + .3, 0, 1) * cfg['dirt']
-    alb = alb * (1 - .35 * dirt[..., None])
-    return alb, np.full(g.shape, .62) - .15 * band, np.zeros_like(g), g * .05 + ring * .02, np.ones_like(g)
+def scratches(h, w, rng, n, length, strength=1.0, vertical=False):
+    im = Image.new('L', (w, h), 0)
+    d = ImageDraw.Draw(im)
+    for _ in range(n):
+        x, y = rng.random() * w, rng.random() * h
+        a = rng.normal(0 if not vertical else np.pi / 2, 0.35)
+        l = length * (0.4 + rng.random())
+        d.line([(x, y), (x + np.cos(a) * l, y + np.sin(a) * l)], fill=int(120 + 135 * rng.random()), width=1)
+    return np.asarray(im, float) / 255.0 * strength
 
-def paint_hat(c, mat):
-    cfg = c.cfg; nz = c.nz; X, Y = c.X, c.Y
-    lac = srgb(cfg['hat'])
-    outer = c.v < .5
-    ribs = (np.abs(((c.th * 12 / np.pi) % 1.0) - .5) < .06) | (np.abs(((c.v * 40) % 1.0) - .5) < .04)
-    alb = lac[None, None] * (1 + nz('n24', X, Y, 1, 1)[..., None] * .1)
-    wear = smooth(.8 - cfg['wear'] * .3, 1.4, nz('n8', X, Y, 99, 17) * .7 + nz('n3', X, Y) * .3)
-    straw = np.array([.55, .42, .22], np.float32)
-    alb = lerp3(alb, straw[None, None] + 0 * alb, np.clip(wear * cfg['wear'], 0, 1))
-    alb = np.where(ribs[..., None], alb * 1.25 + .01, alb)
-    inner = ~outer
-    alb = np.where(inner[..., None], straw[None, None] * (.55 + .2 * nz('sx', X, Y)[..., None]) + 0 * alb, alb)
-    # crest: pale mon on the front of the outer cone
-    if cfg['hatcrest']:
-        cx = (np.abs(ad_(c.th, np.pi / 2)) < .22) & (np.abs(c.v - .16) < .09) & outer
-        rr = np.hypot(ad_(c.th, np.pi / 2) * 1.0, (c.v - .16) * 2.1)
-        ring = (rr < .18) & (rr > .1)
-        alb = np.where(ring[..., None], np.array([.78, .76, .70], np.float32)[None, None] + 0 * alb, alb)
-    rough = np.where(inner, .9, .28 + wear * .5)
-    return alb, rough, np.zeros_like(rough), ribs * .3 + nz('n1', X, Y) * .03, np.ones_like(rough)
 
-def ad_(th, c): return (th - c + np.pi) % (2 * np.pi) - np.pi
+# --------------------------------------------------------------------------- painters
+def paint_lacquer(P, h, w, rng, lame=False):
+    rgb, ht, ro, me = base_tile(h, w, P['lacquer'], 0.32, 0.0)
+    mott = fbm(h, w, rng, 3, 5)
+    rgb = rgb * (0.80 + 0.45 * mott[..., None])
+    # warm brown tint in highlights of lacquer
+    rgb = rgb + col((20, 11, 6)) * blur(mott, 6)[..., None] * 0.6
+    wear = P['wear']
+    wmask = (fbm(h, w, rng, 6, 5) > 1 - 0.20 * wear) * 1.0
+    wmask = blur(wmask, 1.2)
+    sc = scratches(h, w, rng, int(260 * wear), 70, 1.0)
+    sc = blur(sc, 0.6)
+    iron = col((88, 84, 80))
+    rgb = mix(rgb, iron, np.clip(wmask * 0.8 + sc * 0.55, 0, 1))
+    ro = np.where(wmask + sc > 0.4, 0.62, ro) + 0.1 * mott
+    me = np.clip(wmask * 0.7 + sc * 0.5, 0, 1) * 0.8
+    ht = -0.6 * (wmask + sc * 0.5) + 0.15 * blur(mott, 3)
+    # dents
+    dn = fbm(h, w, rng, 3, 3)
+    ht += 0.4 * dn
+    # dirt near bottom of tile
+    return rgb, ht, ro, me
 
-def paint_cord(c, mat):
-    nz = c.nz; s = .5 + .5 * np.sin(c.UM * 900 + c.VM * 120)
-    alb = np.array([.6, .5, .32], np.float32)[None, None] * (.7 + .3 * s[..., None])
-    return alb, np.full(s.shape, .9), np.zeros_like(s), s * .1, np.ones_like(s)
 
-def paint_straw(c, mat):
-    nz = c.nz; X, Y = c.X, c.Y
-    b = (np.sin(c.UM * 520 + c.VM * 260) * .5 + .5) * (np.sin(c.UM * 260 - c.VM * 520) * .5 + .5)
-    alb = np.array([.50, .38, .20], np.float32)[None, None] * (.75 + .35 * b[..., None] + nz('n3', X, Y)[..., None] * .08)
-    mud = np.clip(nz('n8', X, Y, 3, 4) * .5 + .45, 0, 1) * c.cfg['dirt']
-    alb = alb * (1 - .45 * mud[..., None])
-    return alb, np.full(b.shape, .95), np.zeros_like(b), b * .6, np.ones_like(b)
+def paint_lace(P, h, w, rng, c=None, cross=True):
+    c = col(c if c is not None else P['lacing'])
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    p = 16.0
+    # diamond (hishi-toji) braid
+    d1 = np.abs(((xx + yy) % p) - p / 2) / (p / 2)
+    d2 = np.abs(((xx - yy) % p) - p / 2) / (p / 2)
+    braid = np.minimum(d1, d2)
+    bump = 1 - braid
+    rgb = np.ones((h, w, 3)) * c
+    mott = fbm(h, w, rng, 4, 4)
+    rgb = rgb * (0.78 + 0.35 * mott[..., None]) * (0.62 + 0.55 * bump[..., None])
+    rgb = rgb * (0.85 + 0.15 * (rng.random((h, w)))[..., None])
+    ht = bump * 1.0 + 0.2 * (rng.random((h, w)))
+    ro = np.full((h, w), 0.55)
+    me = np.zeros((h, w))
+    dirt = blur(fbm(h, w, rng, 6, 4), 2)
+    rgb = rgb * (1 - 0.30 * (dirt[..., None] > 0.62) * 0.8)
+    return rgb, ht, ro, me
 
-PAINT = dict(cloth=paint_cloth, skin=paint_skin, hair=paint_hair, lamellae=paint_lamellae, kote=paint_kote, iron=paint_iron, plate=paint_plate,
-             wood=paint_wood, hat=paint_hat, cord=paint_cord, straw=paint_straw)
 
-def bake_atlas(parts, rects, d, cfg, J):
-    nz = Noise(cfg['seed'])
-    A = np.full((AT, AT, 3), .25, np.float32); R = np.full((AT, AT), .8, np.float32); M = np.zeros((AT, AT), np.float32)
-    N = np.zeros((AT, AT, 3), np.float32); N[..., 2] = 1; O = np.ones((AT, AT), np.float32)
-    for p in parts:
-        x0, y0, W, H = rects[p.name]
-        alb, rough, metal, n, ao = paint_part(p, rects[p.name], d, cfg, nz, J)
-        sl = (slice(y0 - 6, y0 + H + 6), slice(x0 - 6, x0 + W + 6))
-        A[sl] = np.clip(alb, 0, 1); R[sl] = rough; M[sl] = metal; N[sl] = n; O[sl] = ao
-    return A, R, M, N, O
+def paint_lame(P, h, w, rng):
+    """plate in the middle, braided lacing top and bottom."""
+    rgb, ht, ro, me = paint_lacquer(P, h, w, rng, True)
+    lr, lh, lro, lme = paint_lace(P, h, w, rng)
+    band = 0.075
+    yv = np.linspace(0, 1, h)
+    m = np.clip((np.maximum(band - yv, yv - (1 - band))) * 40 + 0.5, 0, 1)
+    m2 = np.tile(m[:, None], (1, w))
+    # rivet row (kozane studs) just inside the lacing
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    rv = np.zeros((h, w))
+    for yc in (h * 0.28, h * 0.72):
+        for xc in np.arange(8, w, 22):
+            rv = np.maximum(rv, np.clip(1 - np.hypot(xx - xc, yy - yc) / 3.5, 0, 1))
+    rgb = mix(rgb, lr * 0.9, m2)
+    ht = ht * (1 - m2) + lh * m2 + rv * 0.8
+    ro = ro * (1 - m2) + lro * m2
+    me = me * (1 - m2)
+    rgb = mix(rgb, col((150, 122, 80)), rv * 0.8 * (1 - m2))
+    # dark gap between lacing and plate
+    edge = np.exp(-((np.abs(yv - band)) * h / 3.0) ** 2) + np.exp(-((np.abs(yv - (1 - band))) * h / 3.0) ** 2)
+    rgb = rgb * (1 - 0.5 * np.tile(edge[:, None], (1, w))[..., None])
+    return rgb, ht, ro, me
 
-def save_maps(prefix, A, R, M, N, O):
-    Image.fromarray((np.clip(A, 0, 1) * 255 + .5).astype(np.uint8)).save(prefix + '_albedo.png')
-    Image.fromarray(((N * .5 + .5) * 255 + .5).astype(np.uint8)).save(prefix + '_normal.png')
-    orm = np.stack([O, np.clip(R, 0, 1), np.clip(M, 0, 1)], -1)
-    Image.fromarray((orm * 255 + .5).astype(np.uint8)).save(prefix + '_orm.png')
+
+def paint_cloth(P, h, w, rng, c, weave=5.0, fold=True, dirt_bottom=0.0, stripes=0, vertical=True, wear_knee=False):
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    thread = (np.sin(2 * np.pi * xx / weave) * np.sin(2 * np.pi * yy / weave))
+    thr2 = 0.5 + 0.5 * np.sin(2 * np.pi * (xx + yy * 0.5) / weave)
+    big = fbm(h, w, rng, 3, 5)
+    rgb = np.ones((h, w, 3)) * col(c)
+    rgb = rgb * (0.80 + 0.35 * big[..., None]) * (0.93 + 0.07 * thread[..., None])
+    ht = 0.35 * thread + 0.15 * thr2
+    if fold:
+        f = fbm(h, w, rng, 2, 4)
+        # long soft fold shading
+        fo = np.sin((xx / w * (7 if vertical else 2) + f * 3.0) * 2 * np.pi)
+        rgb = rgb * (0.88 + 0.12 * fo[..., None])
+        ht = ht + 0.8 * fo * 0.4
+    if stripes:
+        s = np.sin(xx / w * stripes * 2 * np.pi + 1.0 * fbm(h, w, rng, 3, 3))
+        sm = np.clip(s * 3 - 1.8, 0, 1)
+        rgb = rgb * (1 - 0.18 * sm[..., None])
+        ht = ht + 0.5 * sm
+    mild = fbm(h, w, rng, 12, 4)
+    rgb = rgb * (0.92 + 0.12 * mild[..., None])
+    yv = lin_grad(h, w)
+    if dirt_bottom:
+        dm = np.clip((yv - (1 - dirt_bottom)) / dirt_bottom, 0, 1) ** 1.5 * (0.5 + 0.7 * mild)
+        rgb = mix(rgb, col((78, 62, 44)), dm * 0.6)
+    # patches / mends
+    pm = (fbm(h, w, rng, 5, 3) > 0.76) * 1.0
+    pm = blur(pm, 1.0)
+    rgb = mix(rgb, rgb * 0.82 + 0.03, pm * 0.7)
+    # fading lighter along worn zones
+    wornm = blur((fbm(h, w, rng, 8, 4) > 0.7) * 1.0, 3) * P['wear']
+    rgb = mix(rgb, np.clip(rgb * 1.25 + 0.04, 0, 1), wornm * 0.5)
+    ro = np.full((h, w), 0.88) - 0.05 * big
+    me = np.zeros((h, w))
+    return rgb, ht, ro, me
+
+
+def paint_skin(P, h, w, rng):
+    rgb = np.ones((h, w, 3)) * col(P['skin'])
+    m = fbm(h, w, rng, 5, 5)
+    rgb = rgb * (0.88 + 0.22 * m[..., None])
+    rgb = rgb + col((22, 4, 0)) * blur(fbm(h, w, rng, 8, 3), 4)[..., None] * 0.5
+    pores = rng.random((h, w))
+    ht = 0.25 * pores + 0.4 * m
+    # scars / veins
+    sc = scratches(h, w, rng, 30, 60, 0.25)
+    rgb = rgb * (1 - 0.15 * sc[..., None])
+    ro = np.full((h, w), 0.58) - 0.1 * m
+    me = np.zeros((h, w))
+    return rgb, ht, ro, me
+
+
+def paint_face(P, h, w, rng):
+    rgb, ht, ro, me = paint_skin(P, h, w, rng)
+    SS = 4
+    W, H = w * SS, h * SS
+    im = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    px = lambda x, y: ((0.5 + x / 0.20) * W, (0.5 - y / 0.27) * H)
+
+    def ell(cx, cy, rx, ry, fill):
+        a = px(cx - rx, cy + ry); b = px(cx + rx, cy - ry)
+        d.ellipse([a, b], fill=fill)
+    age = P['face_age']
+    skin = P['skin']
+    # soft shading layers drawn first on a separate layer
+    sh = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    ds = ImageDraw.Draw(sh)
+    def sell(cx, cy, rx, ry, fill):
+        a = px(cx - rx, cy + ry); b = px(cx + rx, cy - ry)
+        ds.ellipse([a, b], fill=fill)
+    # brow-socket shadow, under-eye, nose side shadows, cheek warmth, chin shade
+    for sx in (-1, 1):
+        sell(sx * 0.034, 0.012, 0.030, 0.018, (90, 50, 40, 90))
+        sell(sx * 0.034, -0.012, 0.028, 0.010, (110, 60, 50, 55))
+        sell(sx * 0.052, -0.040, 0.020, 0.020, (200, 80, 70, 50))
+        sell(sx * 0.016, -0.030, 0.007, 0.012, (70, 35, 30, 90))
+        sell(sx * 0.07, -0.02, 0.02, 0.07, (60, 35, 28, 70))
+    sell(0, -0.036, 0.014, 0.006, (60, 30, 25, 110))
+    sell(0, -0.095, 0.03, 0.012, (70, 40, 30, 60))
+    # forehead hairline / hair
+    hair = (22, 18, 16, 255) if age != 1 else (60, 58, 56, 255)
+    d.rectangle([0, 0, W, px(0, 0.058)[1]], fill=hair)
+    for sx in (-1, 1):
+        d.polygon([px(sx * 0.07, 0.058), px(sx * 0.098, 0.058), px(sx * 0.098, -0.01), px(sx * 0.082, 0.0)], fill=hair)
+    # eyes: sclera, iris, lid lines
+    for sx in (-1, 1):
+        ex = sx * 0.033
+        d.polygon([px(ex - sx * 0.013, 0.0), px(ex, 0.0072), px(ex + sx * 0.013, 0.001), px(ex, -0.0050)], fill=(222, 214, 200, 255))
+        ell(ex + sx * 0.0005, 0.0008, 0.0050, 0.0052, (38, 24, 18, 255))
+        ell(ex + sx * 0.0005, 0.0008, 0.0022, 0.0022, (8, 6, 6, 255))
+        ell(ex - sx * 0.0012, 0.0030, 0.0009, 0.0009, (250, 250, 250, 220))
+        d.line([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0074), px(ex + sx * 0.0135, 0.0012)], fill=(25, 15, 12, 255), width=int(1.8 * SS))
+        d.line([px(ex - sx * 0.012, -0.0004), px(ex, -0.0055), px(ex + sx * 0.0125, 0.0004)], fill=(80, 45, 38, 200), width=int(1.2 * SS))
+        # eyebrow
+        br = [px(sx * 0.014, 0.0245), px(sx * 0.030, 0.0315), px(sx * 0.050, 0.0285), px(sx * 0.058, 0.0205)]
+        d.line(br, fill=(20, 15, 12, 255) if age != 1 else (70, 66, 62, 255), width=int((3.4 if age else 2.6) * SS))
+    # nose: nostrils, nose line
+    for sx in (-1, 1):
+        ell(sx * 0.0075, -0.0335, 0.0040, 0.0025, (50, 22, 20, 230))
+        d.line([px(sx * 0.010, -0.002), px(sx * 0.014, -0.022), px(sx * 0.0125, -0.0300)], fill=(150, 90, 70, 120), width=2 * SS)
+    # mouth
+    d.line([px(-0.021, -0.0555), px(-0.008, -0.0575), px(0, -0.0560), px(0.008, -0.0575), px(0.021, -0.0555)], fill=(70, 30, 28, 255), width=int(1.6 * SS))
+    ell(0, -0.0610, 0.016, 0.0042, (150, 80, 70, 210))
+    ell(0, -0.0525, 0.012, 0.0030, (160, 88, 76, 200))
+    # beard / moustache / stubble
+    if P['beard']:
+        d.polygon([px(-0.026, -0.044), px(0, -0.0495), px(0.026, -0.044), px(0.022, -0.052), px(0, -0.0525), px(-0.022, -0.052)], fill=(48, 44, 42, 255))
+        d.polygon([px(-0.030, -0.07), px(0.030, -0.07), px(0.040, -0.115), px(0.0, -0.128), px(-0.040, -0.115)], fill=(58, 54, 52, 255))
+    elif age == 0:
+        sell(0, -0.075, 0.042, 0.032, (30, 22, 20, 60))
+    if age == 1:
+        for sx in (-1, 1):
+            d.line([px(sx * 0.014, -0.013), px(sx * 0.03, -0.024)], fill=(120, 80, 62, 140), width=SS)
+            d.line([px(sx * 0.022, -0.045), px(sx * 0.03, -0.060)], fill=(120, 80, 62, 130), width=SS)
+    if age == 2:
+        d.line([px(0.048, 0.022), px(0.036, -0.014)], fill=(150, 80, 72, 200), width=int(1.2 * SS))   # scar
+    sh = sh.filter(ImageFilter.GaussianBlur(5 * SS))
+    full = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    full = Image.alpha_composite(full, sh)
+    full = Image.alpha_composite(full, im.filter(ImageFilter.GaussianBlur(0.6)))
+    full = full.resize((w, h), Image.LANCZOS)
+    a = np.asarray(full, float) / 255.0
+    al = a[..., 3:4]
+    rgb = rgb * (1 - al) + a[..., :3] * al
+    # edge columns forced to skin to avoid smear
+    edge = np.clip(np.abs(np.linspace(-1, 1, w)) * 1.0 - 0.80, 0, 0.2) / 0.2
+    rgb = rgb * (1 - edge[None, :, None] * 0.0)
+    ht = ht * 0.5
+    return rgb, ht, ro, me
+
+
+def paint_metal(P, h, w, rng, c=(104, 104, 108), rust=0.35, rough=0.5):
+    rgb, ht, ro, me = base_tile(h, w, c, rough, 0.85)
+    m = fbm(h, w, rng, 4, 5)
+    rgb = rgb * (0.75 + 0.5 * m[..., None])
+    sc = blur(scratches(h, w, rng, 500, 90, 1.0), 0.5)
+    rgb = mix(rgb, col((190, 190, 195)), sc * 0.5)
+    r = blur((fbm(h, w, rng, 7, 5) > 1 - rust * 0.55) * 1.0, 2.0)
+    rgb = mix(rgb, col((112, 62, 34)), r * 0.8)
+    me = me * (1 - r * 0.8)
+    ro = ro + r * 0.35 - sc * 0.15
+    ht = -0.5 * r + 0.3 * m - 0.3 * sc
+    return rgb, ht, ro, me
+
+
+def paint_brass(P, h, w, rng):
+    rgb, ht, ro, me = base_tile(h, w, P['brass'], 0.38, 1.0)
+    m = fbm(h, w, rng, 4, 5)
+    rgb = rgb * (0.78 + 0.4 * m[..., None])
+    sc = blur(scratches(h, w, rng, 300, 60, 1.0), 0.5)
+    rgb = mix(rgb, col((230, 205, 130)), sc * 0.4)
+    d = blur((fbm(h, w, rng, 9, 4) > 0.78) * 1.0, 2)
+    rgb = mix(rgb, col((90, 66, 28)), d * 0.5)
+    return rgb, 0.2 * m - 0.3 * sc, ro + 0.2 * d, me * (1 - 0.3 * d)
+
+
+def paint_leather(P, h, w, rng):
+    rgb, ht, ro, me = base_tile(h, w, P['leather'], 0.6, 0.0)
+    m = fbm(h, w, rng, 5, 5)
+    rgb = rgb * (0.78 + 0.5 * m[..., None])
+    grain = rng.random((h, w))
+    grain = blur(grain, 1.2)
+    grain = (grain - grain.min()) / np.ptp(grain)
+    return rgb * (0.92 + 0.12 * grain[..., None]), grain * 0.6 + 0.2 * m, ro, me
+
+
+def paint_hair(P, h, w, rng):
+    rgb, ht, ro, me = base_tile(h, w, (22, 19, 18), 0.45, 0.0)
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    st = blur(rng.random((h, w)), (0.4, 5))
+    st = (st - st.min()) / np.ptp(st)
+    rgb = rgb * (0.5 + 1.4 * st[..., None])
+    return rgb, st, ro - 0.1 * st, me
+
+
+def paint_straw(P, h, w, rng):
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    p = 24.0
+    wv = ((xx // (p / 2)) + (yy // (p / 2))) % 2
+    sub = 0.5 + 0.5 * np.sin(2 * np.pi * np.where(wv > 0, xx, yy) / 4.0)
+    base = col((192, 164, 96))
+    rgb = np.ones((h, w, 3)) * base
+    m = fbm(h, w, rng, 6, 5)
+    rgb = rgb * (0.72 + 0.4 * m[..., None]) * (0.86 + 0.18 * sub[..., None]) * (0.86 + 0.14 * wv[..., None])
+    return rgb, 0.6 * sub + 0.3 * wv, np.full((h, w), 0.9), np.zeros((h, w))
+
+
+def paint_tsuka(P, h, w, rng):
+    """rayskin pearls under diamond tsuka-ito wrap. u around, v along."""
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    pearl = blur(rng.random((h, w)), 0.9)
+    rgb = np.ones((h, w, 3)) * col((205, 198, 180)) * (0.8 + 0.3 * pearl[..., None])
+    ito = col(P['tsuka'])
+    p = 64.0
+    d1 = np.abs(((xx + yy) % p) - p / 2) / (p / 2)
+    d2 = np.abs(((xx - yy) % p) - p / 2) / (p / 2)
+    wrap = np.minimum(d1, d2) < 0.52          # wide ito bands, diamonds show rayskin
+    wm = blur(wrap * 1.0, 0.8)
+    wr = np.ones((h, w, 3)) * ito * (0.8 + 0.4 * blur(rng.random((h, w)), 1.5)[..., None])
+    thread = 0.75 + 0.25 * np.sin((xx + yy) * 2 * np.pi / 5.0)
+    wr = wr * thread[..., None]
+    rgb = mix(rgb, wr, wm)
+    ht = pearl * 0.5 * (1 - wm) + wm * (0.9 + 0.2 * np.sin((xx + yy) * 2 * np.pi / 5.0))
+    ro = np.where(wm > 0.5, 0.75, 0.45)
+    return rgb, ht, ro, np.zeros((h, w))
+
+
+def paint_saya(P, h, w, rng):
+    rgb, ht, ro, me = base_tile(h, w, (22, 20, 22), 0.22, 0.0)
+    m = fbm(h, w, rng, 6, 4)
+    rgb = rgb * (0.7 + 0.8 * m[..., None])
+    sc = blur(scratches(h, w, rng, 120, 100, 1.0, vertical=False), 0.5)
+    rgb = mix(rgb, col((70, 66, 66)), sc * 0.5)
+    return rgb, 0.1 * m - 0.2 * sc, ro + 0.25 * sc, me
+
+
+def paint_blade(P, h, w, rng):
+    """w along blade length, h across the 6-segment section (see samurai.blade)."""
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    v = yy / h
+    rgb = np.ones((h, w, 3)) * col((178, 184, 190))
+    hada = blur(rng.random((h, w)), (6, 0.8))
+    hada = (hada - hada.min()) / np.ptp(hada)
+    rgb = rgb * (0.78 + 0.34 * hada[..., None])
+    ro = np.full((h, w), 0.20)
+    me = np.full((h, w), 1.0)
+    ht = hada * 0.2
+    seg = (v * 6).astype(int)
+    segf = v * 6 - seg
+    # seg0 mune (spine) darker, seg1/5 shinogi-ji bright, seg2/4 hira with hamon near edge, seg3 edge
+    dark = col((120, 126, 134))
+    rgb = np.where((seg == 0)[..., None], dark * (0.9 + 0.2 * hada[..., None]), rgb)
+    for s, toward_edge in ((2, segf), (4, 1 - segf)):
+        m = seg == s
+        hamon_line = 0.62 + 0.10 * blur(fbm(h, w, rng, 40, 3), 1.0) * 1.0
+        hm = np.clip((toward_edge - hamon_line) * 14 + 0.5, 0, 1)
+        nie = (rng.random((h, w)) > 0.995) * 1.0
+        milky = col((226, 230, 232))
+        newrgb = mix(rgb, milky, hm * 0.85 * m)
+        newrgb = newrgb + nie[..., None] * 0.15 * m[..., None]
+        # dark steel in the body of the hira
+        body = (1 - hm) * m
+        newrgb = mix(newrgb, col((132, 140, 150)), body * 0.5)
+        rgb = newrgb
+        ro = np.where(m, 0.14 + 0.12 * hm, ro)
+    rgb = np.where((seg == 3)[..., None], col((235, 238, 240)), rgb)
+    return rgb, ht, ro, me
+
+
+def paint_cord(P, h, w, rng):
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    tw = 0.5 + 0.5 * np.sin(2 * np.pi * (xx + yy * 0.7) / 9.0)
+    rgb = np.ones((h, w, 3)) * col(P['cord']) * (0.6 + 0.55 * tw[..., None])
+    rgb *= (0.85 + 0.3 * fbm(h, w, rng, 6, 3))[..., None]
+    return rgb, tw, np.full((h, w), 0.6), np.zeros((h, w))
+
+
+def paint_tabi(P, h, w, rng):
+    rgb, ht, ro, me = paint_cloth(P, h, w, rng, P['tabi'], weave=4.0, fold=True, dirt_bottom=0.35)
+    # wrapped leggings bands (kyahan): diagonal wraps along v
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    band = 0.5 + 0.5 * np.sin((yy / 22.0 + xx / w * 5.0) * 2 * np.pi * 0.5)
+    rgb = rgb * (0.86 + 0.14 * band[..., None])
+    ht = ht + 0.6 * band
+    return rgb, ht, ro, me
+
+
+def paint_eye(P, h, w, rng):
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    u = xx / w; v = yy / h
+    rgb = np.ones((h, w, 3)) * col((232, 226, 216))
+    r = np.hypot(u - 0.5, (v - 0.5) * 2.0)
+    iris = r < 0.16
+    rgb = np.where(iris[..., None], col((58, 36, 24)) * (0.7 + 0.6 * fbm(h, w, rng, 8, 3))[..., None], rgb)
+    rgb = np.where((r < 0.07)[..., None], col((8, 6, 6)), rgb)
+    return rgb, np.zeros((h, w)), np.full((h, w), 0.12), np.zeros((h, w))
+
+
+def paint_banner(P, h, w, rng):
+    rgb, ht, ro, me = paint_cloth(P, h, w, rng, P.get('banner', P['lacing']), 4.0, True, 0.0)
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    cx = w * 0.5; cy = h * 0.5
+    r = np.hypot((xx - cx) / (w * 0.22), (yy - cy) / (h * 0.22))
+    mon = (r < 1.0) & (r > 0.62)
+    bar = (np.abs(xx - cx) < w * 0.03) & (np.abs(yy - cy) < h * 0.22)
+    m = mon | bar
+    rgb = np.where(m[..., None], col((236, 228, 210)) * (0.85 + 0.2 * fbm(h, w, rng, 6, 3))[..., None], rgb)
+    return rgb, ht, ro, me
+
+
+def paint_wood(P, h, w, rng):
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    g = 0.5 + 0.5 * np.sin(xx * 0.35 + 6 * fbm(h, w, rng, 3, 4))
+    rgb = np.ones((h, w, 3)) * col((88, 62, 42)) * (0.75 + 0.35 * g[..., None])
+    return rgb, g, np.full((h, w), 0.6), np.zeros((h, w))
+
+def bright(t, g):
+    return (np.clip(t[0] * g, 0, 1),) + tuple(t[1:])
+
+PAINT = {
+    'eye': paint_eye, 'banner': paint_banner, 'nobori': paint_banner, 'wood': paint_wood,
+    'face': paint_face,
+    'skin': paint_skin,
+    'lacquer': paint_lacquer,
+    'lacing': paint_lace,
+    'lame': paint_lame,
+    'kimono': lambda P, h, w, r: paint_cloth(P, h, w, r, P['kimono'], 5.0, True, 0.12),
+    'hakama': lambda P, h, w, r: bright(paint_cloth(P, h, w, r, P['hakama'], 5.0, True, 0.25, stripes=14), 1.45),
+    'leather': paint_leather,
+    'metal': paint_metal,
+    'hair': paint_hair,
+    'straw': paint_straw,
+    'tsuka': paint_tsuka,
+    'saya': paint_saya,
+    'blade': paint_blade,
+    'brass': paint_brass,
+    'cord': paint_cord,
+    'tabi': paint_tabi,
+}
+NORMAL_STRENGTH = {'face': 0.4, 'skin': 0.5, 'lacquer': 1.4, 'lacing': 2.2, 'lame': 2.0, 'kimono': 1.2, 'hakama': 1.4, 'leather': 1.5, 'metal': 1.2,
+                   'hair': 1.0, 'straw': 2.0, 'tsuka': 2.2, 'saya': 0.5, 'blade': 0.4, 'brass': 0.8, 'cord': 2.0, 'tabi': 1.2}
+
+
+def bake_variant(vid, outdir, scheme='red'):  # single colour set; scheme kept for future use
+    P = dict(PAL[vid])
+    if scheme == 'indigo':
+        P.update(lacing=(38, 50, 92), cord=(38, 50, 92), hakama=(40, 52, 96))
+    rng0 = np.random.default_rng(P['seed'])
+    alb = np.zeros((AH, AW, 3))
+    nrm = np.zeros((AH, AW, 3)); nrm[..., 2] = 1
+    orm = np.zeros((AH, AW, 3)); orm[..., 0] = 1; orm[..., 1] = 1
+    for name, (x, y, w, h) in RECTS.items():
+        rng = np.random.default_rng(rng0.integers(1 << 30))
+        rgb, ht, ro, me = PAINT[name](P, h, w, rng)
+        rgb = np.clip(rgb, 0, 1)
+        ht = ht - blur(ht, 40) * 0.0
+        # normal from height (GL: +Y up in image = decreasing row)
+        gy, gx = np.gradient(blur(ht, 0.5))
+        k = NORMAL_STRENGTH.get(name, 1.0)
+        nx, ny = -gx * k, gy * k
+        nz_ = np.ones_like(nx)
+        l = np.sqrt(nx * nx + ny * ny + nz_ * nz_)
+        n = np.stack([nx / l, ny / l, nz_ / l], -1) * 0.5 + 0.5
+        # cheap AO: cavities from height
+        cav = np.clip((blur(ht, 3) - ht) * 1.5 + 0.0, 0, 1)
+        ao = 1 - 0.55 * cav
+        alb[y:y + h, x:x + w] = rgb * (0.92 + 0.08 * ao[..., None])
+        nrm[y:y + h, x:x + w] = n
+        orm[y:y + h, x:x + w, 0] = ao
+        orm[y:y + h, x:x + w, 1] = np.clip(ro, 0.05, 1)
+        orm[y:y + h, x:x + w, 2] = np.clip(me, 0, 1)
+    # dilate each rect's border into the pad area to avoid seams
+    for arr in (alb, nrm, orm):
+        for name, (x, y, w, h) in RECTS.items():
+            pad = 6
+            arr[y:y + pad, x:x + w] = arr[y + pad:y + pad + 1, x:x + w]
+            arr[y + h - pad:y + h, x:x + w] = arr[y + h - pad - 1:y + h - pad, x:x + w]
+            arr[y:y + h, x:x + pad] = arr[y:y + h, x + pad:x + pad + 1]
+            arr[y:y + h, x + w - pad:x + w] = arr[y:y + h, x + w - pad - 1:x + w - pad]
+    import os
+    os.makedirs(outdir, exist_ok=True)
+    u8 = lambda a: (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)
+    Image.fromarray(u8(alb)).save(f'{outdir}/albedo.png', optimize=True)
+    Image.fromarray(u8(nrm)).save(f'{outdir}/normal.png', optimize=True)
+    Image.fromarray(u8(orm)).save(f'{outdir}/orm.png', optimize=True)
+
+
+if __name__ == '__main__':
+    import sys
+    for v in map(int, sys.argv[2:]):
+        bake_variant(v, f'{sys.argv[1]}/v{v}')
+        print('baked', v)
