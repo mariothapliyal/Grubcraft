@@ -1,6 +1,7 @@
 """The Choir's crystal body on the stock 28-bone men rig: cut-glass plates over a darker inner crystal,
 held in pewter like a church window. Every piece is rigid on one bone."""
 from kit import *
+import sys
 OLD = '/mnt/project-files/assets-src/grubcraft/choir/'
 OUT = os.environ.get('CHOIR_OUT', '/tmp/w/out')
 
@@ -175,4 +176,8 @@ def fork_prongs(m, bone, f, y, L, gap, r=.009, base=.05, seed=80, mat='pewter', 
     m.bar([f(-gap, y + L)] + [f(math.cos(t) * gap, y + base + math.sin(t) * base) for t in a] + [f(gap, y + L)], r, bone, ry=r * .8, segs=((24, 8), (10, 6), (5, 3), (3, 3))[:lod + 1], seed=seed, mat=mat, dens=dens)
 
 def finish(m):
-    m.pack(); m.paint(); m.bake_ao(); return m.export(f'{OUT}/{m.name}')
+    m.pack(); m.paint(); m.bake_ao(); t = m.export(f'{OUT}/{m.name}')
+    if m.name in WEAPON:                                    # weapons that today's clips push into the ground
+        import subprocess; subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fix_clips.py'), f'{OUT}/{m.name}/{m.name}_lod0.glb', *WEAPON[m.name]], check=True)
+    return t
+WEAPON = {**{n: ['Wrist.R'] for n in ('prism-lancers', 'the-refractor', 'shardlings', 'tuner', 'harmonic-walkers', 'the-hollow-bell', 'the-maestro')}, 'conductor': ['Wrist.L'], 'glass-striders': ['Wrist.R', '-.795']}

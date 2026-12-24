@@ -301,7 +301,7 @@ def paint(ch, u, v, px):
     f = fbm(P, 22, 5, sd); g = fbm(P, 160, 3, sd + 9); ham = noise(P, 75, sd + 4)
     sc = ss(.93, 1., 1 - np.abs(noise(np.stack([u * 14, v * 700, u * 0 + sd], -1), 1., sd))) * ss(.1, .5, noise(P, 18, sd + 20))
     h = ham * .00035 + g * .00012 - sc * .00012; pat = ss(-.05, .55, f + .25 * g)
-    if p.opt.get('engrave'):                                # a line of engraved wave marks (sound, drawn as the Choir writes it)
+    if p.opt.get('engrave') and hasattr(p, 'H'):                                # a line of engraved wave marks (sound, drawn as the Choir writes it)
         L = p.opt['engrave']; vv = (v / p.H * 2) % 1; w = .5 + .25 * np.sin(u / L * 2 * np.pi) * np.sin(u / L * .37 * 2 * np.pi); ln = ss(.05, .02, np.abs(vv - w)); ln = np.maximum(ln, ss(.03, .01, np.abs(vv - .12)) + ss(.03, .01, np.abs(vv - .88)))
         h = h - ln * .0009; pat = np.maximum(pat, ln)
     al = lerp(np.broadcast_to(base, P.shape), dark, np.clip(pat * .75, 0, 1)); al = lerp(al, base * 1.25, np.clip(sc * .5 + ss(.004, .001, e) * .7, 0, 1))
@@ -362,9 +362,14 @@ _T = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}; _C = 
 def accessor(j, bb, i):
     a = j['accessors'][i]; v = j['bufferViews'][a['bufferView']]; o = v.get('byteOffset', 0) + a.get('byteOffset', 0); c = _C[a['type']]
     return np.frombuffer(bb, _T[a['componentType']], a['count'] * c, o).reshape(-1, c)
+class Parts(list):
+    """the pieces; each remembers the group (tag) that was current when it was made. A tag that starts with 'x' is only in extra looks"""
+    tag = ''
+    def append(s, p): p.tag = s.tag; super().append(p)
 class Model:
+    active = None
     def __init__(s, name, old, res=2048):
-        s.name, s.res, s.parts = name, res, []; s.j, s.bb = read_glb(old); sk = s.j['skins'][0]; s.bones = [s.j['nodes'][i]['name'] for i in sk['joints']]
+        s.name, s.res, s.parts = name, res, Parts(); s.j, s.bb = read_glb(old); sk = s.j['skins'][0]; s.bones = [s.j['nodes'][i]['name'] for i in sk['joints']]
         s.rest = {n: np.linalg.inv(m.reshape(4, 4).T) for n, m in zip(s.bones, accessor(s.j, s.bb, sk['inverseBindMatrices']))}
     def at(s, b): return s.rest[b][:3, 3].copy()
     def gem(s, pk, mat, bone, **k): P, d = pk; d.update(k); g = Gem(P, mat, bone, **d); s.parts.append(g); return g
@@ -378,7 +383,10 @@ class Model:
         return s.patch(tube(path, r, ry, **kk), segs, mat, bone, **k)
     def copy(s, g, bone, **k): c = Copy(g, bone, **k); s.parts.append(c); return c
     def mirror(s, since, swap=lambda b: b.replace('.L', '.R')):
-        for g in list(s.parts[since:]): s.copy(g, swap(g.bone), mirror=True) if not isinstance(g, Copy) else s.parts.append(_mir(g, swap(g.bone)))
+        for g in list(s.parts[since:]):
+            s.copy(g, swap(g.bone), mirror=True) if not isinstance(g, Copy) else s.parts.append(_mir(g, swap(g.bone)))
+            s.parts[-1].tag = swap(g.tag)
+    def on(s, p): return not p.tag.startswith('x') if s.active is None else s.active(p)
     # atlas
     def pack(s):
         C = [c for p in s.parts for c in p.charts]
@@ -429,7 +437,7 @@ class Model:
         import heapq
         left = s.budget[lod]; pick = {}; q = []
         for i, p in enumerate(s.parts):
-            if p.lod >= lod >= getattr(p, 'minlod', 0): heapq.heappush(q, (-p.gain[0] * p.size ** 2 / p.cost(0) * (6 if p.mat == 'team' else 3 if lod > 1 and 'Wrist' in p.bone else 1), i, 0))
+            if s.on(p) and p.lod >= lod >= getattr(p, 'minlod', 0): heapq.heappush(q, (-p.gain[0] * p.size ** 2 / p.cost(0) * (6 if p.mat == 'team' else 3 if lod > 1 and 'Wrist' in p.bone else 1), i, 0))
         while q:
             g, i, k = heapq.heappop(q); p = s.parts[i]; c = p.cost(k) - (p.cost(k - 1) if k else 0)
             if c > left: continue
@@ -439,7 +447,7 @@ class Model:
     def bake_ao(s, n=16):
         """contact shade between the pieces in the rest pose (Cycles, on the plain faces)"""
         import bpy
-        bpy.ops.wm.read_factory_settings(use_empty=True); X, N, U, T, I, J = s.build(0, {i: min(p.steps - 1, 2) for i, p in enumerate(s.parts) if not isinstance(p, Copy) and not getattr(p, 'minlod', 0)}); me = bpy.data.meshes.new('a'); me.from_pydata(X.tolist(), [], I.tolist()); uv = me.uv_layers.new()
+        bpy.ops.wm.read_factory_settings(use_empty=True); X, N, U, T, I, J = s.build(0, {i: min(p.steps - 1, 2) for i, p in enumerate(s.parts) if not isinstance(p, Copy) and not getattr(p, 'minlod', 0) and not p.tag.startswith('x')}); me = bpy.data.meshes.new('a'); me.from_pydata(X.tolist(), [], I.tolist()); uv = me.uv_layers.new()
         q = U[I.reshape(-1)].copy(); q[:, 1] = 1 - q[:, 1]; uv.data.foreach_set('uv', q.reshape(-1)); o = bpy.data.objects.new('a', me); S = bpy.context.scene; S.collection.objects.link(o); bpy.context.view_layer.objects.active = o; o.select_set(True)
         R = s.res // 2; im = bpy.data.images.new('ao', R, R, float_buffer=True); im.colorspace_settings.name = 'Non-Color'; m = bpy.data.materials.new('m'); m.use_nodes = True; t = m.node_tree.nodes.new('ShaderNodeTexImage'); t.image = im; m.node_tree.nodes.active = t; me.materials.append(m)
         w = bpy.data.worlds.new('w'); S.world = w; w.light_settings.distance = .16; S.render.engine = 'CYCLES'; S.cycles.samples = n; S.render.bake.margin = 6; S.cycles.use_denoising = False; bpy.ops.object.bake(type='AO')
@@ -452,6 +460,7 @@ class Model:
             if q not in pick: continue
             x, n, u, t, i = p.mesh(pick[q]); w = -1. if isinstance(p, Copy) and p.mirror else 1.
             if not len(i): continue
+            if s.shift is not None: x = x + s.shift(p)
             a = x[i[:, 0]]; g = np.cross(x[i[:, 1]] - a, x[i[:, 2]] - a); i = i[np.linalg.norm(g, axis=1) > 1e-10]
             X.append(x); N.append(n); U.append(u); T.append(np.c_[t, np.full(len(t), w)]); I.append(i + b); J.append(np.full(len(x), s.bones.index(p.bone))); b += len(x)
         return [np.concatenate(q) for q in (X, N, U, T, I, J)]
@@ -464,7 +473,12 @@ class Model:
         tris = []
         for l in range(4): tris.append(s.write(f'{out}/{s.name}_lod{l}.glb', l))
         print(s.name, 'triangles', tris); return tris
-    def write(s, path, lod, tex=True):
+    def look(s, out, name, on, budget, centre=False, move=None):
+        """an extra look with the same maps and no bones: on(part) picks its pieces, move(part) shifts one, centre puts the middle at the origin"""
+        s.active, keep, s.budget = on, s.budget, budget; s.shift = move
+        t = [s.write(f'{out}/{s.name}_{name}_lod{l}.glb', l, static=True, centre=centre) for l in range(4)]; s.active, s.budget, s.shift = None, keep, None; print(s.name, name, 'triangles', t); return t
+    shift = None
+    def write(s, path, lod, tex=True, static=False, centre=False):
         j = json.loads(json.dumps(s.j)); bb = bytearray(); bv, ac = [], []
         def add(arr, typ, ct, mm=False, tgt=None):
             arr = np.ascontiguousarray(arr)
@@ -474,13 +488,17 @@ class Model:
             bv.append(v); bb.extend(arr.tobytes()); a = {'bufferView': len(bv) - 1, 'componentType': ct, 'count': len(arr), 'type': typ}
             if mm: a['min'] = np.atleast_1d(arr.min(0)).tolist(); a['max'] = np.atleast_1d(arr.max(0)).tolist()
             ac.append(a); return len(ac) - 1
-        X, N, U, T, I, J = s.build(lod); f = np.float32; q = np.zeros((len(X), 4)); w = q.copy(); q[:, 0] = J; w[:, 0] = 1
+        X, N, U, T, I, J = s.build(lod); f = np.float32
+        if centre: s.mid = (X.min(0) + X.max(0)) / 2 if lod == 0 else s.mid; X = X - s.mid
+        q = np.zeros((len(X), 4)); w = q.copy(); q[:, 0] = J; w[:, 0] = 1
         A = {'POSITION': add(X.astype(f), 'VEC3', 5126, True, 34962), 'NORMAL': add(N.astype(f), 'VEC3', 5126, False, 34962), 'TANGENT': add(T.astype(f), 'VEC4', 5126, False, 34962), 'TEXCOORD_0': add(U.astype(f), 'VEC2', 5126, False, 34962),
              'JOINTS_0': add(q.astype(np.uint8), 'VEC4', 5121, False, 34962), 'WEIGHTS_0': add(w.astype(f), 'VEC4', 5126, False, 34962)}
         pr = {'attributes': A, 'indices': add(I.astype(np.uint32).reshape(-1), 'SCALAR', 5125, False, 34963), 'material': 0}
+        if static: A.pop('JOINTS_0'); A.pop('WEIGHTS_0'); j['nodes'] = [{'name': 'Building', 'mesh': 0}]; j['scenes'] = [{'nodes': [0]}]; j['scene'] = 0; j.pop('skins'); j.pop('animations', 0)
         def cp(i): a = s.j['accessors'][i]; return add(accessor(s.j, s.bb, i), a['type'], a['componentType'], a['type'] == 'SCALAR')
-        j['skins'][0]['inverseBindMatrices'] = cp(s.j['skins'][0]['inverseBindMatrices']); an = j.pop('animations', [])
-        if lod == 0:
+        if not static: j['skins'][0]['inverseBindMatrices'] = cp(s.j['skins'][0]['inverseBindMatrices'])
+        an = j.pop('animations', [])
+        if lod == 0 and not static:
             memo = {}
             for a in an:
                 for sm in a['samplers']:
