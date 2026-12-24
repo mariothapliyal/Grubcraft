@@ -285,6 +285,7 @@ mod field_heroes_golden;
 mod guide_data;
 #[cfg(test)]
 mod hamlets_golden;
+mod heart;
 mod hero_casts;
 #[cfg(test)]
 mod hero_golden;

@@ -101,9 +101,11 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     let b = textureSample(materials_linear, material_sampler, in.uv, in.layer + 1);
     let e = textureSample(materials_srgb, material_sampler, in.uv, in.layer + 2);
     let grey = dot(a.rgb, vec3<f32>(0.3, 0.59, 0.11));
+    let beacon = max(in.tone - BEACON_TONE, 0.0);
+    let tone = select(in.tone, 0.0, in.tone >= BEACON_TONE);
     var albedo = mix(
-        a.rgb * tone_mul(in.tone),
-        in.team_color * min(grey * 1.25, 1.2) * tone_mul(in.tone / 3.0),
+        a.rgb * tone_mul(tone),
+        in.team_color * min(grey * 1.25, 1.2) * tone_mul(tone / 3.0),
         a.a,
     );
     var nxy = b.xy * 2.0 - 1.0;
@@ -258,6 +260,7 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
-    let c = shade_material(albedo, n, in.world, rough, e.a, ao, e.rgb, kernel) + albedo * rim(n, in.world);
+    let emitted = e.rgb + beacon_light(in.team_color, beacon) * a.a;
+    let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted, kernel) + albedo * rim(n, in.world);
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }
