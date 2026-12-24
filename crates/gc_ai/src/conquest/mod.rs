@@ -34,6 +34,7 @@ pub mod strategy;
 #[cfg(test)]
 pub(crate) mod testbed;
 mod walls;
+mod wallwatch;
 mod withdraw;
 
 use std::sync::Arc;

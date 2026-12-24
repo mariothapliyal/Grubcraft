@@ -279,6 +279,12 @@ impl Bed {
         r.commands_applied == 1
     }
 
+    /// A tick with these orders.
+    pub fn play(&mut self, orders: &[PlayerCommand]) {
+        self.world.tick(orders);
+        self.look();
+    }
+
     pub fn run(&mut self, seconds: u32) {
         for _ in 0..seconds * TICKS_PER_SECOND {
             self.world.tick(&[]);
