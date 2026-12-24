@@ -189,11 +189,12 @@ pub(crate) fn even(r: &mut Raster, standable: &[u8], in_play: usize, seed: u32) 
 }
 
 /// The open ground scrub can grow on: whatever dry country a start lies in.
-const GROWS: [u8; 7] = [
+const GROWS: [u8; 8] = [
     Habitat::Grassland as u8,
     Habitat::FlowerMeadow as u8,
     Habitat::WetMeadow as u8,
     Habitat::Glade as u8,
+    Habitat::SedgeTussock as u8,
     Habitat::HeatherMoor as u8,
     Habitat::DyingGrass as u8,
     Habitat::CrackedFlat as u8,

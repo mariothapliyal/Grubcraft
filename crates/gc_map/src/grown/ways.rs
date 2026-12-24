@@ -500,8 +500,35 @@ fn break_ground(r: &mut Raster, broken: &[bool], rough: &Grid) {
     let n = r.height.n;
     let near = distance(broken, n, 3);
     let last = n * n - 1;
+    // An islet, or a neck of land in a river's loop, grows over instead:
+    // alders and brambles nobody gets through, not a heap of rock.
+    let mut islet = vec![false; n * n];
+    let mut water = Vec::new();
+    for piece in patches(broken, n) {
+        let shore = (piece.iter().flat_map(|&i| n4(i, n))).filter(|&k| !broken[k]);
+        let (wet, all) = shore.fold((0, 0), |(wet, all), k| {
+            let under = r.height.v[k] < water_at(&r.level, k);
+            (wet + usize::from(under), all + 1)
+        });
+        if wet * 2 > all {
+            water.extend(piece);
+        }
+    }
+    for i in water {
+        for k in [i, last - i].into_iter().take(1 + usize::from(r.mirrored)) {
+            islet[k] = true;
+        }
+    }
     for (i, &is_broken) in broken.iter().enumerate() {
-        if near.v[i] > ONE * 3 / 2 {
+        if islet[i] {
+            r.cover[i] = gc_sim::Cover::Wood as u8;
+            r.thicket[i] = true;
+            r.habitat[i] = Habitat::AlderCarr as u8;
+            r.land[i] = Habitat::AlderCarr.land() as u8;
+            continue;
+        }
+        // (No rock beside an islet, either.)
+        if near.v[i] > ONE * 3 / 2 || (!is_broken && n4(i, n).any(|k| islet[k])) {
             continue;
         }
         // Rough bumps, and on the ground itself every other tile up or

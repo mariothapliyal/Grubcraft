@@ -173,6 +173,18 @@ impl Grid {
         percentile(self.v.iter().copied().step_by(every).collect(), per_mille)
     }
 
+    /// Each tile and its turned copy as the mean of the two, so the grid is
+    /// its own turned copy.
+    pub(crate) fn turned_alike(mut self) -> Grid {
+        let last = self.v.len() - 1;
+        for i in 0..=last / 2 {
+            let mean = ((i64::from(self.v[i]) + i64::from(self.v[last - i])) / 2) as i32;
+            self.v[i] = mean;
+            self.v[last - i] = mean;
+        }
+        self
+    }
+
     /// The grid stretched so its `lo` and `hi` per-mille values become 0
     /// and [`ONE`], clamped.
     pub(crate) fn stretch(&self, lo: i32, hi: i32) -> Grid {

@@ -155,7 +155,7 @@ impl Habitat {
         use Habitat::*;
         match self {
             OldGrowth | BirchFringe | FernHollow => Glade,
-            AlderCarr | PeatBog | SedgeTussock | ReedBed => WetMeadow,
+            AlderCarr | PeatBog | ReedBed => SedgeTussock,
             ScrubEdge => Grassland,
             TreeLine => HeatherMoor,
             other => other,
@@ -483,8 +483,8 @@ pub(crate) fn grow(tiles: u32, what: Grown) -> Arc<Raster> {
     raster
 }
 
-/// The land grown, and under [`Fairness::Measured`] grown once more from
-/// another seed if its starts' walks are more unequal than
+/// The land grown, and under [`Fairness::Measured`] grown again from
+/// other seeds while its starts' walks are more unequal than
 /// [`MEASURED_LIMIT`], keeping the fairer. Mirrored land is fair by construction.
 fn grow_fair(n: usize, what: Grown) -> Raster {
     // How unequal a Measured map's walks are, measured unless its
@@ -497,19 +497,27 @@ fn grow_fair(n: usize, what: Grown) -> Raster {
     if what.fairness != Fairness::Measured {
         return grow_uncached(n, what).0;
     }
-    let (first, spread) = grown(what);
-    if spread <= MEASURED_LIMIT {
-        return first;
+    let (mut best, mut spread) = grown(what);
+    for k in 1..MEASURED_TRIES {
+        if spread <= MEASURED_LIMIT {
+            break;
+        }
+        let seed = what.seed ^ k.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let (again, s) = grown(Grown { seed, ..what });
+        if s < spread {
+            (best, spread) = (again, s);
+        }
     }
-    let seed = what.seed ^ 0x9E37_79B9_7F4A_7C15;
-    let (again, s) = grown(Grown { seed, ..what });
-    if s < spread { again } else { first }
+    best
 }
 
 /// How unequal Measured starts' walks may be (thousandths, as
 /// [`starts::unfairness`]: the worst over every way the lobby hands starts
-/// out) before the land is grown once more from another seed.
+/// out) before the land is grown again from another seed.
 pub(crate) const MEASURED_LIMIT: u32 = 100;
+/// How many seeds' land [`grow_fair`] grows at most (one in about sixty
+/// needs a second).
+const MEASURED_TRIES: u64 = 3;
 
 /// `t` tiles on a 512-tile map, scaled to one `n` across (whole tiles).
 fn scaled(n: usize, t: i32) -> i32 {

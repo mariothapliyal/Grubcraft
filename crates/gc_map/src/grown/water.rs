@@ -82,6 +82,8 @@ const MIN_RIVER: usize = 36;
 /// How far (tiles) from its outline a river's own line still shapes the
 /// bank.
 const SHORE: i32 = 3;
+/// A river that comes this near (tiles) the map's edge runs off it.
+const LEAVES: usize = 8;
 /// The most loops one river leaves behind as lakes.
 const OXBOWS: usize = 3;
 /// A river at least this wide (fixed-point tiles) may part round an island.
@@ -216,6 +218,11 @@ pub(super) fn water(
     // Lakes: basins the flood filled deeper than half a tile, their shores
     // made ragged by a fine noise.
     let ragged = fbm(n, seeds.next(), 14 * ONE, 3);
+    let ragged = if mirrored {
+        ragged.turned_alike()
+    } else {
+        ragged
+    };
     let depth: Vec<i32> = (0..nn)
         .map(|i| {
             if avoid[i] {
@@ -528,6 +535,26 @@ impl Rivers<'_> {
             path.push(c);
             i = self.rec[c];
         }
+        // Water that has come to the map's edge leaves it there: it does not
+        // run along it.
+        let from_edge = |c: usize| {
+            let (x, y) = (c % n, c / n);
+            x.min(y).min(n - 1 - x).min(n - 1 - y)
+        };
+        let out = (path.iter()).position(|&c| from_edge(c) <= LEAVES);
+        if let Some(k) = out
+            && (k >= MIN_RIVER || i < 0)
+            && path.len() - k > 2 * LEAVES
+        {
+            path.truncate(k + 1);
+            while let Some(&c) = path.last()
+                && from_edge(c) > 0
+            {
+                let nearer = field::n4(c, n).min_by_key(|&t| from_edge(t));
+                path.extend(nearer);
+            }
+            (i, join) = (-1, None);
+        }
         let m = path.len();
         let to_edge = i < 0;
         if m < MIN_RIVER && !to_edge || m < 6 {
@@ -573,10 +600,12 @@ impl Rivers<'_> {
         }
         // As wide as its flow.
         let widest = self.dials.widest.min(MAX_WIDTH * 3 / 2);
+        let mut most = 0;
         let width: Vec<i32> = (path.iter())
             .map(|&c| {
-                let ratio = ((i64::from(self.acc[c]) << 16) / i64::from(self.thresh))
-                    .min(i64::from(64 * ONE));
+                most = self.acc[c].max(most);
+                let ratio =
+                    ((i64::from(most) << 16) / i64::from(self.thresh)).min(i64::from(64 * ONE));
                 (MIN_WIDTH + 2 * sqrt(ratio as i32)).min(widest)
             })
             .collect();
@@ -604,6 +633,8 @@ impl Rivers<'_> {
             if off < 5 {
                 return 0;
             }
+            // (A river that is not leaving the map keeps well off its edge.)
+            let inland = smoothstep(4 * ONE, 20 * ONE, off * ONE);
             let c = y as usize * n + x as usize;
             if self.owner[c].0 != 0 || (self.mirrored && twin_way[c]) {
                 return 0;
@@ -613,7 +644,7 @@ impl Rivers<'_> {
             // valley where the sides stand over it.
             let over = self.h.v[c] - self.filled[path[step(p.u)]].max(WATER_LINE);
             let flat = smoothstep(ONE * 28 / 10, ONE / 2, over);
-            mul(clear, flat)
+            mul(mul(clear, flat), inland)
         };
         course::swing(&mut course, seeds.next(), &room);
         // Some reaches wind far more than others.
@@ -1236,6 +1267,8 @@ impl Carve<'_> {
         };
         // How far the valley reaches varies from place to place: 8 to 42
         // tiles.
+        // (No noise of its own may part mirrored land from its turned copy.)
+        let alike = |g: Grid| if self.mirrored { g.turned_alike() } else { g };
         let reach = {
             let f = warp(
                 &fbm(n, seeds.next(), n as i32 * ONE / 6, 4),
@@ -1243,9 +1276,9 @@ impl Carve<'_> {
                 30 * n as i32 * ONE / 512,
                 n as i32 * ONE / 5,
             );
-            f.map(|v| 8 * ONE + mul(34 * ONE, v))
+            alike(f.map(|v| 8 * ONE + mul(34 * ONE, v)))
         };
-        let lie = fbm(n, seeds.next(), 13 * ONE, 3);
+        let lie = alike(fbm(n, seeds.next(), 13 * ONE, 3));
         for i in 0..nn {
             if self.keep[i] {
                 continue;

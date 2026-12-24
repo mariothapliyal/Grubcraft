@@ -55,7 +55,7 @@ pub use map::{
 /// Wilds, the recipes, the seeded map), so a replay recorded before can tell
 /// its map would now be made differently and is drawn from the ground it
 /// stored instead. A change that leaves every map as it was doesn't need it.
-pub const MAP_MAKER: u16 = 1;
+pub const MAP_MAKER: u16 = 2;
 
 /// The maps a Field Battle can be played on, in the lobby's order: the
 /// seeded map, a random map from each recipe, a random recipe, the Classic
@@ -477,12 +477,12 @@ mod tests {
         assert_eq!(at_320(4), 0x4810_c8ad_25ff_bc7c);
         // Grown land: erosion and the river lines (and their current) are
         // the parts most likely to drift, and each of the dials.
-        assert_eq!(hash(GROWN + 1), 0x15f7_48c8_7ec7_597a);
-        assert_eq!(hash(GROWN + 2), 0xbe59_f66b_9843_7ebc);
-        assert_eq!(hash(GROWN + 3), 0xf96d_3d17_4c9b_bd9a);
+        assert_eq!(hash(GROWN + 1), 0x6553_11a9_7de0_65c6);
+        assert_eq!(hash(GROWN + 2), 0xb388_5150_37c3_2bfe);
+        assert_eq!(hash(GROWN + 3), 0x4a53_f8d0_3c9d_63ac);
         // Measured fairness: the start search, its settling on the true
         // walks and the paired sites.
-        assert_eq!(hash(MEASURED + 2), 0x5ec5_f069_fb84_881e);
+        assert_eq!(hash(MEASURED + 2), 0x32be_fe56_e502_30a9);
         // Three and five players round a ring.
         let ring = |tiles, seed, ring| {
             FieldMap {
@@ -494,8 +494,8 @@ mod tests {
             .make()
             .hash()
         };
-        assert_eq!(ring(256, 7, 3), 0xb239_9986_fa36_6314);
-        assert_eq!(ring(320, 1, 5), 0xeabe_c64d_5701_940d);
+        assert_eq!(ring(256, 7, 3), 0x9d46_d7dc_f850_95af);
+        assert_eq!(ring(320, 1, 5), 0x041f_1523_5d2f_fbef);
     }
 
     /// Only a Measured choice for three or five players puts its starts
