@@ -129,8 +129,9 @@ fn deck_cover(d: vec3<f32>) -> f32 {
     return cover * (1.0 - 0.42 * gap);
 }
 
-// How thick the cloud is at `uv` (noise tiles), `h` of the way up the deck.
-fn density(uv: vec2<f32>, h: f32, cover: f32) -> f32 {
+// How thick the cloud is at `uv` (noise tiles), `h` of the way up the deck,
+// `near` times the deck's height away.
+fn density(uv: vec2<f32>, h: f32, cover: f32, near: f32) -> f32 {
     if h <= 0.0 || h >= 1.0 {
         return 0.0;
     }
@@ -144,7 +145,11 @@ fn density(uv: vec2<f32>, h: f32, cover: f32) -> f32 {
     let shape = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.35 + 0.35 * body, 0.55 + 0.45 * body, h));
     let fine = textureSampleLevel(noise, wrap, uv * 4.0 + s.drift.xy * 2.1 + vec2<f32>(h * 0.31, h * 0.17), 0.0).g;
     let finer = textureSampleLevel(noise, wrap, uv * 11.0 - s.drift.xy * 1.3 + vec2<f32>(-h * 0.4, h * 0.6), 0.0).g;
-    let worn = body * shape - (1.0 - fine) * 0.62 * (1.0 - 0.7 * body) - (1.0 - finer) * 0.30 * (1.0 - 0.5 * body);
+    // Far off, where a row of the dome steps over whole billows, only their
+    // average is left: the fine ones would draw as lines.
+    let f1 = mix(0.45, fine, 1.0 - smoothstep(4.0, 9.0, near));
+    let f2 = mix(0.45, finer, 1.0 - smoothstep(1.6, 3.6, near));
+    let worn = body * shape - (1.0 - f1) * 0.62 * (1.0 - 0.7 * body) - (1.0 - f2) * 0.30 * (1.0 - 0.5 * body);
     return clamp(worn * 2.2, 0.0, 1.0);
 }
 
@@ -208,12 +213,12 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
         for (var i = 0; i < STEPS; i++) {
             let h = (f32(i) + jitter) / f32(STEPS);
             let uv = d.xz * (near + across * f32(i) + across * jitter) * DECK_SCALE;
-            let here = density(uv, h, cover);
+            let here = density(uv, h, cover, near);
             if here > 0.004 {
                 var over = 0.0;
                 for (var k = 1; k <= 3; k++) {
                     let step = f32(k) * f32(k) * 0.055;
-                    over += density(uv + sun_uv * step * DECK_DEPTH * DECK_SCALE, h + step, cover) * f32(k);
+                    over += density(uv + sun_uv * step * DECK_DEPTH * DECK_SCALE, h + step, cover, near) * f32(k);
                 }
                 let direct = exp(-over * 1.25) + 0.30 * exp(-over * 0.28);
                 let powder = 1.0 - 0.6 * exp(-here * 5.0);
@@ -258,5 +263,5 @@ fn cs_dome(@builtin(global_invocation_id) id: vec3<u32>) {
     let flat_len = sqrt(max(1.0 - up * up, 0.0));
     let d = vec3<f32>(cos(turn) * flat_len, up, sin(turn) * flat_len);
     let jitter = fract(52.9829189 * fract(dot(vec2<f32>(at), vec2<f32>(0.06711056, 0.00583715))));
-    textureStore(dome, vec2<i32>(at), sky_at(d, 0.42 + 0.16 * jitter));
+    textureStore(dome, vec2<i32>(at), sky_at(d, 0.1 + 0.8 * jitter));
 }

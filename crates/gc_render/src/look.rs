@@ -139,7 +139,7 @@ impl LookPreset {
                 foliage_glow: 0.4,
                 cloud_shadows: 0.8,
                 sun_size: 0.03,
-                shafts: 0.9,
+                shafts: 0.5,
                 contrast: 1.2,
                 saturation: 0.95,
                 vignette: 0.42,

@@ -60,7 +60,12 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let finer = wx(near * 3.7 - WIND_DIR * g.misc.y * 0.003).gr - 0.5;
     let rise = smoothstep(0.0, 0.12, d.y);
     let bent = normalize(d + vec3<f32>(fray.x + finer.x * 0.5, 0.0, fray.y + finer.y * 0.5) * (0.022 * rise));
-    let sky = wx_dome(bent);
+    // The march's steps leave a grain in the dome; four taps about the place
+    // take it out (a tap is a texel or so off the next).
+    let side = normalize(vec3<f32>(-bent.z, 0.0, bent.x)) * 0.0042;
+    let rise_by = vec3<f32>(0.0, 0.0036 * sqrt(max(bent.y, 0.004)) + 0.0004, 0.0);
+    let sky = (wx_dome(bent + side + rise_by) + wx_dome(bent - side + rise_by)
+        + wx_dome(bent + side - rise_by) + wx_dome(bent - side - rise_by)) * 0.25;
     var c = sky.rgb;
     let s = dot(d, g.sun_dir.xyz);
     let night = g.light_meta.z;

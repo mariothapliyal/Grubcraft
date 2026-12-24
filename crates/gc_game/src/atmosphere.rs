@@ -1456,6 +1456,8 @@ mod tests {
     #[test]
     fn the_ground_soaks_in_rain_and_dries_slowly_after() {
         let mut atmosphere = Atmosphere::new(None, None).with_weather(Some(Weather::Rain));
+        assert_eq!(atmosphere.soaked, 1.0, "the flag's rain has fallen a while");
+        atmosphere.soaked = 0.0;
         assert!(run(&mut atmosphere, 0.1).wet < 0.05, "dry at first");
         let wet = run(&mut atmosphere, 40.0).wet;
         assert!(wet > 0.9, "sodden after a while of rain: {wet}");

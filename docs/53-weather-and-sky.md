@@ -25,6 +25,10 @@ All in the last commit of the branch, so the renderer's owner can take them as t
 
 Armies must stay readable in every weather, at play height. Fog banks thin with height and leave lanes, the rain's curtains stop at 30 percent, snow covers at most 46 percent of a soldier's upper faces and a quarter of that on team colours, and Clarity turns the banks, curtains and splashes off. Fords, soft ground and faction land keep their own look under snow. Nothing here changes sight, speed or footing; those stay with the simulation.
 
+## Cost
+
+On the cloud's software renderer (not an M4 figure), the same rainy battle at 1280 by 760 on Ultra: 4,608 ms a frame before, 4,260 ms after, which is within its noise. The land's own share rose from 16 to 27 ms; the glow and composite stayed at about 41 ms. The passes' timer does not cover the dome's compute pass; whole runs took the same time. GPU memory: 9.4 MB (8.4 the dome, 1 the noise).
+
 ## Left to do
 
 - Frame times on the M4 (the cloud machine has no graphics card).
