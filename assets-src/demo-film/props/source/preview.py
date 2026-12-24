@@ -30,7 +30,7 @@ w = bpy.data.worlds.new("w"); bpy.context.scene.world = w; w.use_nodes = True
 bg = w.node_tree.nodes["Background"]; bg.inputs[0].default_value = (0.55, 0.68, 0.85, 1); bg.inputs[1].default_value = 0.9
 sun = bpy.data.lights.new("sun", "SUN"); sun.energy = 4.0; sun.angle = math.radians(3)
 so = bpy.data.objects.new("sun", sun); bpy.context.collection.objects.link(so)
-so.rotation_euler = (math.radians(52), 0, math.radians(-35))
+so.rotation_euler = (math.radians(float(os.environ.get("SUN_EL", 52))), 0, math.radians(float(os.environ.get("SUN_AZ", -35))))
 cam = bpy.data.cameras.new("c"); co = bpy.data.objects.new("c", cam); bpy.context.collection.objects.link(co)
 bpy.context.scene.camera = co
 cam.lens = 35

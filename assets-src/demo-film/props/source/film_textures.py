@@ -298,15 +298,58 @@ def scanned(name):
     return L
 
 
+def _lines(N, count, lmin, lmax, seed, width=1):
+    from PIL import ImageDraw
+    r = np.random.default_rng(seed)
+    im = Image.new("L", (N, N), 0); d = ImageDraw.Draw(im)
+    for _ in range(count):
+        x, y = r.uniform(0, N, 2); a = r.uniform(0, np.pi); l = r.uniform(lmin, lmax)
+        a += r.normal(0, 0.05)
+        d.line([(x, y), (x + l * np.cos(a), y + l * np.sin(a))], fill=int(r.uniform(120, 255)), width=width)
+    return np.asarray(im).astype(f32) / 255
+
+
 def lacquer():
-    L = scanned("Metal064"); c = L("Color"); n = L("NormalGL"); r = L("Roughness")[..., 0]
-    g = luma(c)[..., None]
-    col = np.array([0.025, 0.022, 0.02], f32) * (0.6 + 0.8 * g)       # black urushi with faint tooling marks
-    n = n.copy(); n[..., :2] = 0.5 + (n[..., :2] - 0.5) * 0.35
-    rg = np.clip(0.18 + 0.25 * r, 0, 1)
-    scr = lowfreq(2048, 2048, (40, 40), 41)
-    rg = np.clip(rg + 0.25 * (scr > 0.72), 0, 1)
-    save("lacquer", col, n, np.stack([np.ones_like(rg), rg, np.zeros_like(rg)], -1))
+    """Black urushi: scratches, chips down to the red undercoat and bare iron, dents and dried mud. No camouflage-like blotches."""
+    N = 2048
+    r = np.random.default_rng(101)
+    base = np.array([0.020, 0.018, 0.017], f32)
+    sheen = lowfreq(N, N, (5, 5), 102)
+    col = base[None, None] * (0.8 + 0.6 * sheen[..., None]) * np.ones((N, N, 3), f32)
+    sc = gaussian_filter(_lines(N, 1800, 30, 260, 103), 0.7) + 0.6 * gaussian_filter(_lines(N, 5000, 8, 50, 104), 0.6)
+    sc = np.clip(sc, 0, 1)
+    col = col + sc[..., None] * np.array([0.10, 0.095, 0.09], f32) * 0.9
+    # chips: small irregular holes at the raised/high spots, red undercoat first, bare iron in the deepest
+    n1 = lowfreq(N, N, (300, 300), 105, octaves=2)
+    qm = lowfreq(N, N, (6, 6), 106); chip = gaussian_filter((n1 > np.quantile(n1, 0.97)).astype(f32), 0.8) * (qm > np.quantile(qm, 0.4))
+    deep = gaussian_filter((n1 > np.quantile(n1, 0.997)).astype(f32), 0.8)
+    red = np.array([0.30, 0.045, 0.03], f32); iron = np.array([0.28, 0.27, 0.26], f32)
+    col = col * (1 - chip[..., None]) + red * chip[..., None]
+    col = col * (1 - deep[..., None]) + iron * deep[..., None]
+    # dried mud splashes (brown-grey, matte), edges soft
+    m = lowfreq(N, N, (12, 12), 107) * 0.5 + lowfreq(N, N, (60, 60), 108) * 0.5
+    mud = np.clip((m - np.quantile(m, 0.88)) * 14, 0, 1)
+    mcol = np.array([0.16, 0.115, 0.075], f32) * (0.6 + 0.8 * lowfreq(N, N, (150, 150), 109))[..., None]
+    col = col * (1 - mud[..., None]) + mcol * mud[..., None]
+    # normal: dents (low frequency) + scratch grooves + chip steps + mud grain
+    h = 0.5 * lowfreq(N, N, (7, 7), 110) - 0.12 * sc - 0.15 * chip + 0.10 * mud * lowfreq(N, N, (200, 200), 111)
+    nrm = normal_from_h(gaussian_filter(h, 1.0), 14.0)
+    rg = 0.20 + 0.45 * sc + 0.35 * chip + 0.5 * mud
+    rg = np.clip(rg, 0.12, 1)
+    ao = np.clip(1 - 0.5 * chip - 0.3 * mud, 0, 1)
+    met = np.clip(deep * 0.9, 0, 1)
+    save("lacquer", col, nrm, np.stack([ao, rg, met], -1))
+
+
+def mud_map():
+    N = 2048
+    m1 = lowfreq(N, N, (8, 8), 121); m2 = lowfreq(N, N, (90, 90), 122)
+    col = np.array([0.15, 0.105, 0.065], f32)[None, None] * (0.55 + 0.9 * m1[..., None]) * (0.8 + 0.5 * m2[..., None])
+    wet = np.clip((lowfreq(N, N, (16, 16), 123) - 0.55) * 4, 0, 1)
+    h = 0.6 * m1 + 0.4 * m2
+    nrm = normal_from_h(gaussian_filter(h, 1.5), 5.0)
+    rg = np.clip(0.9 - 0.45 * wet, 0, 1)
+    save("mud", col, nrm, np.stack([np.ones_like(rg), rg, np.zeros_like(rg)], -1))
 
 
 def rust():
@@ -358,4 +401,4 @@ def gilt():
 if __name__ == "__main__":
     for n in sys.argv[3:]:
         {"sashimono_red": lambda: sashimono("red"), "sashimono_indigo": lambda: sashimono("indigo"), "nobori": lambda: nobori(False), "nobori_mud": lambda: nobori(True), "feather": feather,
-         "lacquer": lacquer, "char": lambda: charred("char"), "char_ember": lambda: charred("char_ember", ember=True), "ash": lambda: ash_map("ash"), "ash_ember": lambda: ash_map("ash_ember", True), "soot_plaster": lambda: soot("soot_plaster"), "burnt_thatch": lambda: burnt_thatch("burnt_thatch"), "rust": rust, "hat": hat, "gilt": gilt}[n]()
+         "lacquer": lacquer, "mud": mud_map, "char": lambda: charred("char"), "char_ember": lambda: charred("char_ember", ember=True), "ash": lambda: ash_map("ash"), "ash_ember": lambda: ash_map("ash_ember", True), "soot_plaster": lambda: soot("soot_plaster"), "burnt_thatch": lambda: burnt_thatch("burnt_thatch"), "rust": rust, "hat": hat, "gilt": gilt}[n]()
