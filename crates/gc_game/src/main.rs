@@ -1763,9 +1763,9 @@ impl Running {
         profile::zone!("frame");
         gc_ui::keys::show(&self.menu.settings().keys);
         // A film (`GC_FILM`, screen.rs in gc_render) is drawn slower than it
-        // plays: each frame is a thirtieth of a second of the match.
+        // plays: each frame is a thirtieth (or so) of a second of the match.
         let now = if dev_views::filming() {
-            self.last_frame + Duration::from_secs(1) / 30
+            self.last_frame + Duration::from_secs(1) / dev_views::film_rate()
         } else {
             Instant::now()
         };
