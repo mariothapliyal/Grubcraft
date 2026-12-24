@@ -27,3 +27,5 @@ Finished files: `/mnt/project-files/assets-src/revamp/brood/NAME/`. The scripts 
 - Red in a check render marks a back face. The small red corners on far-level wings, feelers and spades are a top and
   bottom triangle lying together, not holes.
 - Burrower spade claws reach 0.06 tiles below the ground at rest.
+
+After a rebuild, run `../clip-check/fix_clips.py` on the reclaimer and spitters folders: their Die clips sink otherwise.
