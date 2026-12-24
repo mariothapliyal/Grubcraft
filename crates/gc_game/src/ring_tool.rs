@@ -3,7 +3,8 @@
 //! corners; each side of it is a straight wall, cut into orders the
 //! simulation takes (at most `MAX_WALL_TILES` tiles each), and cut around
 //! rough ground, so a ring leans on a cliff instead of failing at it. None of
-//! this knows the world: the check of a line is passed in.
+//! this knows the world: the check of a line is passed in. It also picks
+//! where gates and towers would suit a ring ([`gate_spots`], [`tower_spots`]).
 
 use std::collections::HashSet;
 
@@ -12,12 +13,6 @@ use gc_sim::{BuildingId, Command, Refusal, RegimentHandle};
 use glam::Vec2;
 
 pub type Tile = (i32, i32);
-
-/// How far, in tiles, a gate suggestion may sit from where the route
-/// crosses the ring and still count as on the wall.
-const GATE_REACH: f32 = 1.5;
-/// Gate suggestions closer than this to another (in tiles) are dropped.
-const GATE_APART: f32 = 4.0;
 
 /// The straight sides of the ring through `points`, the last back to the
 /// first. A side whose ends are the same tile is left out; a lone corner is
@@ -219,44 +214,257 @@ pub struct GateSpot {
     pub turn: u8,
 }
 
-/// Where gates would suit the ring `sides`: where each of `routes` (a
-/// straight run between two spots, say a hall and a seep) crosses a side,
-/// on the nearest of the `walls` tiles. `long_along_x` is whether the gate
-/// runs along x when not turned. Spots near each other are one.
-pub fn gate_spots(
-    sides: &[(Tile, Tile)],
-    routes: &[(Vec2, Vec2)],
-    walls: &HashSet<Tile>,
-    long_along_x: bool,
-) -> Vec<GateSpot> {
-    let centre = |t: Tile| Vec2::new(t.0 as f32 + 0.5, t.1 as f32 + 0.5);
-    let mut out: Vec<GateSpot> = Vec::new();
-    for &(from, to) in routes {
-        for &(a, b) in sides {
-            let Some(at) = crossing(from, to, centre(a), centre(b)) else {
-                continue;
-            };
-            let Some(tile) = walls
-                .iter()
-                .map(|&t| (centre(t).distance(at), t))
-                .filter(|&(d, _)| d <= GATE_REACH)
-                // The tile itself breaks a tie, so the pick never wavers.
-                .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)))
-                .map(|(_, t)| t)
-            else {
-                continue;
-            };
-            if out
-                .iter()
-                .any(|g| centre(g.tile).distance(centre(tile)) < GATE_APART)
-            {
-                continue;
+fn centre(t: Tile) -> Vec2 {
+    Vec2::new(t.0 as f32 + 0.5, t.1 as f32 + 0.5)
+}
+
+/// The tiles of the ring through `corners`, in order round it, each once
+/// where its sides meet.
+pub fn ring_loop(corners: &[Tile]) -> Vec<Tile> {
+    let mut out: Vec<Tile> = Vec::new();
+    for (a, b) in ring_segments(corners) {
+        for (from, to) in split_segment(a, b) {
+            let mut tiles = gc_sim::walls::wall_tiles(from, to).unwrap_or_default();
+            if tiles.first() != Some(&from) {
+                tiles.reverse();
             }
-            let along_x = (b.0 - a.0).abs() >= (b.1 - a.1).abs();
-            out.push(GateSpot {
-                tile,
-                turn: u8::from(along_x != long_along_x),
-            });
+            for t in tiles {
+                if out.last() != Some(&t) {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    if out.len() > 1 && out.first() == out.last() {
+        out.pop();
+    }
+    out
+}
+
+/// The straight stretches of the closed loop `ring` along a row or column
+/// (`true` for a row), of tiles that are in `walls` and are no corner.
+pub fn straight_runs(
+    ring: &[Tile],
+    corners: &[Tile],
+    walls: &HashSet<Tile>,
+) -> Vec<(Vec<Tile>, bool)> {
+    let n = ring.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    // Which way the step from tile `i` goes: along a row, a column, or
+    // neither.
+    let step = |i: usize| {
+        let (a, b) = (ring[i % n], ring[(i + 1) % n]);
+        match (b.0 - a.0, b.1 - a.1) {
+            (-1 | 1, 0) => Some(true),
+            (0, -1 | 1) => Some(false),
+            _ => None,
+        }
+    };
+    // Begin where the way changes, so no stretch is cut at the loop's seam.
+    let start = (0..n).find(|&i| step(i + n - 1) != step(i)).unwrap_or(0);
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < n {
+        let way = step(start + k);
+        let mut end = k + 1;
+        while end < n && step(start + end) == way {
+            end += 1;
+        }
+        if let Some(along_x) = way {
+            let mut run = Vec::new();
+            for i in k..=end {
+                let t = ring[(start + i) % n];
+                if walls.contains(&t) && !corners.contains(&t) {
+                    run.push(t);
+                } else if !run.is_empty() {
+                    out.push((std::mem::take(&mut run), along_x));
+                }
+            }
+            if !run.is_empty() {
+                out.push((run, along_x));
+            }
+        }
+        k = end;
+    }
+    out
+}
+
+/// Where the straight run from `from` to `to` first crosses the loop.
+fn crosses(ring: &[Tile], from: Vec2, to: Vec2) -> Option<Vec2> {
+    let n = ring.len();
+    (0..n)
+        .filter_map(|i| crossing(from, to, centre(ring[i]), centre(ring[(i + 1) % n])))
+        .min_by(|a, b| a.distance(from).total_cmp(&b.distance(from)))
+}
+
+/// Gates for a ring are this far apart at least, in tiles.
+const GATES_APART: f32 = 8.0;
+
+/// What a ring's gates are picked from.
+pub struct GateAsk<'a> {
+    /// The loop's tiles in order, and its corners.
+    pub ring: &'a [Tile],
+    pub corners: &'a [Tile],
+    /// The tiles the wall will lay.
+    pub walls: &'a HashSet<Tile>,
+    /// The straight runs from a hall to what its workers work, the nearest
+    /// first.
+    pub routes: &'a [(Vec2, Vec2)],
+    /// The nearest bridge or ford, else the middle of the map: the side
+    /// facing it gets a gate when no route crosses the ring.
+    pub facing: Vec2,
+    /// The gate's long side, in tiles, and whether it runs along x when not
+    /// turned.
+    pub long: usize,
+    pub long_along_x: bool,
+}
+
+/// One or two places for a gate on a ring, each on a straight stretch long
+/// enough for it: where the workers' routes cross, else on the side facing
+/// [`GateAsk::facing`]. None only if no stretch is long enough.
+pub fn gate_spots(ask: &GateAsk) -> Vec<GateSpot> {
+    let long = ask.long.max(1);
+    // Every place a gate fits: its middle tile, its stretch and its turn.
+    let mut fits: Vec<(Tile, usize, u8)> = Vec::new();
+    for (k, (run, along_x)) in straight_runs(ask.ring, ask.corners, ask.walls)
+        .iter()
+        .enumerate()
+    {
+        let turn = u8::from(*along_x != ask.long_along_x);
+        fits.extend(run.windows(long).map(|w| (w[long / 2], k, turn)));
+    }
+    let nearest = |at: Vec2, taken: &[(Tile, usize, u8)]| {
+        (fits.iter())
+            .filter(|f| {
+                taken
+                    .iter()
+                    .all(|g| g.1 != f.1 && centre(g.0).distance(centre(f.0)) >= GATES_APART)
+            })
+            .min_by(|a, b| {
+                (centre(a.0).distance(at))
+                    .total_cmp(&centre(b.0).distance(at))
+                    .then(a.0.cmp(&b.0))
+            })
+            .copied()
+    };
+    let mut out: Vec<(Tile, usize, u8)> = Vec::new();
+    for &(from, to) in ask.routes {
+        if out.len() == 2 {
+            break;
+        }
+        let Some(at) = crosses(ask.ring, from, to) else {
+            continue;
+        };
+        // A second route through a side that has a gate takes that gate.
+        let served = out.iter().any(|g| centre(g.0).distance(at) < GATES_APART);
+        if !served && let Some(spot) = nearest(at, &out) {
+            out.push(spot);
+        }
+    }
+    if out.is_empty() && !ask.ring.is_empty() {
+        let middle = ask.ring.iter().map(|&t| centre(t)).sum::<Vec2>() / ask.ring.len() as f32;
+        let far = middle + (ask.facing - middle).normalize_or(Vec2::Y) * 10_000.0;
+        let at = crosses(ask.ring, middle, far).unwrap_or(ask.facing);
+        out.extend(nearest(at, &[]));
+    }
+    out.into_iter()
+        .map(|(tile, _, turn)| GateSpot { tile, turn })
+        .collect()
+}
+
+/// Whether the point `p` is inside the loop through the tiles of `ring`.
+fn inside(ring: &[Tile], p: Vec2) -> bool {
+    let n = ring.len();
+    let mut odd = false;
+    for i in 0..n {
+        let (a, b) = (centre(ring[i]), centre(ring[(i + 1) % n]));
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
+/// What a ring's towers are picked from.
+pub struct TowerAsk<'a> {
+    pub ring: &'a [Tile],
+    pub corners: &'a [Tile],
+    /// The wall tiles that still need a tower in range.
+    pub bare: &'a [Tile],
+    /// The gates suggested, as their tiles: towers keep a tile clear.
+    pub gates: &'a [Tile],
+    pub range: f32,
+    /// The tower's footprint, tiles across and deep.
+    pub size: (i32, i32),
+}
+
+/// The north-west tiles of towers just inside a ring, so every tile of
+/// [`TowerAsk::bare`] is in range of one: at corners first, each the one
+/// that covers the most that is still bare. `fits` says whether a footprint
+/// `[x, y, w, d]` can be built.
+pub fn tower_spots(ask: &TowerAsk, fits: &dyn Fn([i32; 4]) -> bool) -> Vec<Tile> {
+    let (w, d) = ask.size;
+    let walls: HashSet<Tile> = ask.ring.iter().copied().collect();
+    let middle = |t: Tile| Vec2::new(t.0 as f32 + w as f32 / 2.0, t.1 as f32 + d as f32 / 2.0);
+    let holds = |[x, y, w, d]: [i32; 4], t: &Tile| {
+        (x..x + w).contains(&t.0) && (y..y + d).contains(&t.1)
+    };
+    // The places touching the wall from inside, round `at`.
+    let places = |at: &[Tile]| {
+        let mut seen = HashSet::new();
+        let mut out: Vec<(Tile, f32)> = Vec::new();
+        for &t in at {
+            for y in t.1 - d..=t.1 + 1 {
+                for x in t.0 - w..=t.0 + 1 {
+                    let clear = |r: [i32; 4], tiles: &HashSet<Tile>| {
+                        (r[1]..r[1] + r[3])
+                            .all(|y| (r[0]..r[0] + r[2]).all(|x| !tiles.contains(&(x, y))))
+                    };
+                    if seen.insert((x, y))
+                        && clear([x, y, w, d], &walls)
+                        && inside(ask.ring, middle((x, y)))
+                        && !ask.gates.iter().any(|g| holds([x - 1, y - 1, w + 2, d + 2], g))
+                    {
+                        out.push(((x, y), middle((x, y)).distance(centre(t))));
+                    }
+                }
+            }
+        }
+        out
+    };
+    let reaches = |p: Tile, t: Tile| middle(p).distance(centre(t)) <= ask.range;
+    let apart = |a: Tile, b: Tile| (a.0 - b.0).abs() >= w || (a.1 - b.1).abs() >= d;
+    let mut bare: Vec<Tile> = ask.bare.to_vec();
+    let mut out: Vec<Tile> = Vec::new();
+    for places in [places(ask.corners), places(ask.ring)] {
+        while !bare.is_empty() {
+            let mut best: Option<(usize, f32, Tile)> = None;
+            for &(p, off) in &places {
+                if out.iter().any(|&o| !apart(o, p)) {
+                    continue;
+                }
+                let n = bare.iter().filter(|&&t| reaches(p, t)).count();
+                let better = best.is_none_or(|(m, far, _)| n > m || (n == m && off < far));
+                if n > 0 && better && fits([p.0, p.1, w, d]) {
+                    best = Some((n, off, p));
+                }
+            }
+            let Some((_, _, p)) = best else {
+                break;
+            };
+            bare.retain(|&t| !reaches(p, t));
+            out.push(p);
+        }
+    }
+    // Drop any tower the others make needless, the last picked first.
+    for k in (0..out.len()).rev() {
+        let needless = (ask.bare.iter())
+            .filter(|&&t| reaches(out[k], t))
+            .all(|&t| (0..out.len()).any(|j| j != k && reaches(out[j], t)));
+        if needless {
+            out.remove(k);
         }
     }
     out
@@ -497,46 +705,153 @@ mod tests {
         );
     }
 
-    fn square_walls() -> (Vec<(Tile, Tile)>, HashSet<Tile>) {
-        let corners = [(10, 10), (30, 10), (30, 30), (10, 30)];
-        let sides = ring_segments(&corners);
-        let pieces = ring_pieces(&corners, &check_with(vec![]), true);
-        (sides, laid_tiles(&pieces, false))
+    fn square(side: i32) -> (Vec<Tile>, Vec<Tile>, HashSet<Tile>) {
+        let (a, b) = (10, 10 + side);
+        let corners = vec![(a, a), (b, a), (b, b), (a, b)];
+        let ring = ring_loop(&corners);
+        let walls = ring.iter().copied().collect();
+        (corners, ring, walls)
+    }
+
+    fn gates(
+        side: i32,
+        routes: &[(Vec2, Vec2)],
+        facing: Vec2,
+        long_along_x: bool,
+    ) -> Vec<GateSpot> {
+        let (corners, ring, walls) = square(side);
+        gate_spots(&GateAsk {
+            ring: &ring,
+            corners: &corners,
+            walls: &walls,
+            routes,
+            facing,
+            long: 3,
+            long_along_x,
+        })
+    }
+
+    #[test]
+    fn the_ring_loop_has_each_tile_once() {
+        let (_, ring, walls) = square(20);
+        assert_eq!(ring.len(), 80);
+        assert_eq!(walls.len(), 80);
+        // A long side, cut into pieces, is still one walk.
+        let (_, big, set) = square(60);
+        assert_eq!(big.len(), set.len());
+        assert!(big.windows(2).all(|w| (w[1].0 - w[0].0).abs() <= 1));
     }
 
     #[test]
     fn a_route_out_of_the_ring_gets_a_gate_where_it_crosses() {
-        let (sides, walls) = square_walls();
         // From the middle of the ring to a seep to the east.
         let route = (Vec2::new(20.5, 20.5), Vec2::new(45.5, 22.5));
-        let gates = gate_spots(&sides, &[route], &walls, false);
-        assert_eq!(gates.len(), 1);
-        let g = gates[0];
-        // On the east side, near y 21 or 22.
-        assert_eq!(g.tile.0, 30);
-        assert!((21..=22).contains(&g.tile.1), "{g:?}");
+        let got = gates(20, &[route], Vec2::ZERO, false);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].tile.0, 30);
+        assert!((21..=22).contains(&got[0].tile.1), "{got:?}");
         // The east side runs along y: a gate long along y (the Ember Gate,
         // 1 by 3) already runs along it; one long along x turns once.
-        assert_eq!(g.turn, 0);
-        assert_eq!(gate_spots(&sides, &[route], &walls, true)[0].turn, 1);
+        assert_eq!(got[0].turn, 0);
+        assert_eq!(gates(20, &[route], Vec2::ZERO, true)[0].turn, 1);
     }
 
     #[test]
-    fn a_route_that_stays_on_one_side_gets_no_gate() {
-        let (sides, walls) = square_walls();
-        let inside = (Vec2::new(15.5, 15.5), Vec2::new(25.5, 25.5));
-        let outside = (Vec2::new(40.5, 40.5), Vec2::new(50.5, 45.5));
-        assert!(gate_spots(&sides, &[inside, outside], &walls, true).is_empty());
+    fn a_ring_gets_at_most_two_gates_on_different_sides() {
+        let from = Vec2::new(20.5, 20.5);
+        let routes = [
+            (from, Vec2::new(45.5, 20.5)),
+            (from, Vec2::new(45.5, 23.5)),
+            (from, Vec2::new(20.5, 45.5)),
+            (from, Vec2::new(0.5, 20.5)),
+        ];
+        let got = gates(20, &routes, Vec2::ZERO, false);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].tile.0, got[1].tile.1), (30, 30), "{got:?}");
     }
 
     #[test]
-    fn gates_close_together_are_one_and_none_goes_on_a_gap() {
-        let (sides, mut walls) = square_walls();
-        let a = (Vec2::new(20.5, 20.5), Vec2::new(45.5, 21.5));
-        let b = (Vec2::new(20.5, 20.5), Vec2::new(45.5, 22.5));
-        assert_eq!(gate_spots(&sides, &[a, b], &walls, true).len(), 1);
-        // Where the ring was cut for a cliff, no gate is suggested.
-        walls.retain(|t| !(t.0 == 30 && (15..=28).contains(&t.1)));
-        assert!(gate_spots(&sides, &[a], &walls, true).is_empty());
+    fn with_no_route_the_gate_faces_the_ford_or_the_map_centre() {
+        let north = gates(20, &[], Vec2::new(20.0, -50.0), false);
+        assert_eq!(north.len(), 1);
+        assert_eq!(north[0].tile.1, 10, "{north:?}");
+        let west = gates(20, &[], Vec2::new(-80.0, 20.0), false);
+        assert_eq!(west[0].tile.0, 10, "{west:?}");
+    }
+
+    #[test]
+    fn a_gate_needs_a_straight_stretch_clear_of_the_corners() {
+        // Sides of 5 tiles leave 3 between the corners: just enough.
+        let got = gates(4, &[], Vec2::new(100.0, 12.0), false);
+        assert_eq!(got, [GateSpot { tile: (14, 12), turn: 0 }]);
+        // Sides of 4 leave too few.
+        assert!(gates(3, &[], Vec2::new(100.0, 12.0), false).is_empty());
+        // A wall that lays only part of a side moves the gate along it.
+        let (corners, ring, mut walls) = square(20);
+        for y in 17..=23 {
+            walls.remove(&(30, y));
+        }
+        let got = gate_spots(&GateAsk {
+            ring: &ring,
+            corners: &corners,
+            walls: &walls,
+            routes: &[],
+            facing: Vec2::new(100.0, 21.0),
+            long: 3,
+            long_along_x: false,
+        });
+        for y in got[0].tile.1 - 1..=got[0].tile.1 + 1 {
+            assert!(walls.contains(&(got[0].tile.0, y)), "{got:?}");
+        }
+    }
+
+    fn towers(side: i32, range: f32, fits: &dyn Fn([i32; 4]) -> bool) -> (Vec<Tile>, Vec<Tile>) {
+        let (corners, ring, _) = square(side);
+        let got = tower_spots(
+            &TowerAsk {
+                ring: &ring,
+                corners: &corners,
+                bare: &ring,
+                gates: &[],
+                range,
+                size: (2, 2),
+            },
+            fits,
+        );
+        (got, ring)
+    }
+
+    fn all_covered(got: &[Tile], ring: &[Tile], range: f32) -> bool {
+        ring.iter().all(|&t| {
+            (got.iter())
+                .any(|&(x, y)| centre(t).distance(Vec2::new(x as f32 + 1.0, y as f32 + 1.0)) <= range)
+        })
+    }
+
+    #[test]
+    fn a_small_ring_needs_one_tower_at_a_corner() {
+        let (got, ring) = towers(16, 32.0, &|_| true);
+        assert_eq!(got, [(11, 11)]);
+        assert!(all_covered(&got, &ring, 32.0));
+    }
+
+    #[test]
+    fn towers_cover_every_stretch_of_a_big_ring_from_inside() {
+        for (side, range) in [(60, 32.0), (80, 24.0), (40, 12.0)] {
+            let (got, ring) = towers(side, range, &|_| true);
+            assert!(all_covered(&got, &ring, range), "{side} {range}: {got:?}");
+            assert!(got.len() <= 16, "{side} {range}: {}", got.len());
+            for &(x, y) in &got {
+                assert!(x > 10 && y > 10 && x + 2 <= 10 + side && y + 2 <= 10 + side);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tower_keeps_off_ground_it_cannot_stand_on() {
+        // Nothing west of column 20: the towers go elsewhere.
+        let (got, _) = towers(30, 32.0, &|r| r[0] >= 20);
+        assert!(!got.is_empty() && got.iter().all(|t| t.0 >= 20), "{got:?}");
+        assert!(towers(30, 32.0, &|_| false).0.is_empty());
     }
 }
