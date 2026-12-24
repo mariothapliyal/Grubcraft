@@ -341,12 +341,16 @@ type Laid = (u8, u16);
 /// which that level uses, or `None` where a shared level's do not lie
 /// together.
 fn share(use_: &[u8], shared: u8) -> Option<(Vec<Laid>, [[u32; 2]; LODS])> {
+    let mut by_use: [Vec<u16>; 1 << LODS] = Default::default();
+    for (i, levels) in use_.iter().enumerate() {
+        by_use[usize::from(*levels)].push(i as u16);
+    }
     let mut order: Vec<Laid> = Vec::new();
     let mut add = |of: u8| {
         let from = order.len();
         for levels in LAID_OUT {
-            for (i, _) in use_.iter().enumerate().filter(|(_, u)| *u & of == levels) {
-                order.push((levels, i as u16));
+            for (_, own) in (0..).zip(&by_use).filter(|(u, _)| u & of == levels) {
+                order.extend(own.iter().map(|&i| (levels, i)));
             }
         }
         from
@@ -412,12 +416,10 @@ fn level_vertices(m: &Models<'_>) -> Levels {
             }
         }
         // Without the last level, the smallest, the others nearly always
-        // share; a level on its own always lies together.
-        let shares = [0b1111, 0b0111, 0b0011, 0].map(|shared| share(&used, shared));
-        let laid = shares
-            .into_iter()
-            .flatten()
-            .min_by_key(|(order, _)| order.len());
+        // share; a level on its own always lies together. Each of these
+        // copies more than the one before.
+        let mut shares = [0b1111, 0b0111, 0b0011, 0].into_iter();
+        let laid = shares.find_map(|shared| share(&used, shared));
         let (order, ranges) = laid.unwrap_or_default();
         let base = out.vertices.len() as u32;
         (out.vertices).extend(
@@ -795,7 +797,7 @@ const SET_VERTEX: &str = "fn set_vertex(i: u32) -> SetVertex {
 
 /// The world shader's text `world` with `set_vertex` reading all of
 /// `bindings` ([`vertex_bindings`]).
-fn split_wide(world: &str, bindings: &[u32]) -> String {
+pub(crate) fn split_wide(world: &str, bindings: &[u32]) -> String {
     let more = &bindings[2..];
     let declared: String = (more.iter())
         .map(|b| {
@@ -821,6 +823,11 @@ fn split_wide(world: &str, bindings: &[u32]) -> String {
     }}
 }}
 "
+    );
+    // Only a shader read from GC_SHADERS can lack it.
+    assert!(
+        world.contains(SET_VERTEX),
+        "world.wgsl's `set_vertex` differs"
     );
     world.replacen(SET_VERTEX, &wide, 1)
 }

@@ -5392,7 +5392,9 @@ mod tests {
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         sources.push(plants::shader_source());
         for high in [false, true] {
-            sources.push(rock::world_source_for(high));
+            let world = rock::world_source_for(high);
+            sources.push(soldiers::split_wide(&world, &[9, 14, 24, 25, 26, 27]));
+            sources.push(world);
             sources.push(post(high));
             sources.push(scenery::shader_source_for(high));
             sources.push(particles::shader_source_for(high));
