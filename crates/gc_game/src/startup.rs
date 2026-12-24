@@ -432,7 +432,7 @@ impl App {
             commander: false,
             volleys: vec![Default::default(); capacities.regiments as usize],
             units,
-            units_before: None,
+            own_tables: None,
             other_units,
             play: Play::Field,
             buildings: Arc::new(building_table),
@@ -615,7 +615,7 @@ impl App {
             if let Some(path) = &opts.watch {
                 match gc_replay::Replay::load(path) {
                     Ok(replay) => {
-                        match replays::unplayable(&replay.info(), &r.unit_types(), r.capacities) {
+                        match r.cannot_show(&replay) {
                             None => {
                                 let replay = Arc::new(replay);
                                 let from = watch_from();

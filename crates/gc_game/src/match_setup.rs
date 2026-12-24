@@ -75,6 +75,12 @@ impl UnitTable {
     }
 }
 
+/// The game's own tables, put away while a recording's are in play.
+pub(crate) struct OwnTables {
+    units: UnitTable,
+    buildings: Arc<buildings::Table>,
+}
+
 impl UnitTable {
     pub(crate) fn of<'a>(
         units: impl Iterator<Item = &'a gc_data::UnitRecord>,
@@ -363,7 +369,7 @@ impl Running {
             // The showroom took the field's trees away.
             redraw: self.showroom.is_some(),
             capacities: self.capacities,
-            buildings: self.buildings.clone(),
+            buildings: self.own_buildings().clone(),
             data: self.data,
             scenery: self.scenery_models.clone(),
             replays: replays::folder(),
@@ -379,10 +385,14 @@ impl Running {
         self.steer_in.reset();
         self.leave_ride();
         self.showroom = None;
-        // A recording played with its own unit table; the game's comes
-        // back, as it was tuned.
-        if let Some(units) = self.units_before.take() {
-            self.units = units;
+        // A recording played with its own tables; the game's come back, the
+        // units as they were tuned.
+        if let Some(own) = self.own_tables.take() {
+            self.units = own.units;
+            self.buildings = own.buildings;
+            if let Some(art) = &mut self.art {
+                art.looks.show_as(Vec::new());
+            }
         }
         if self.watching.take().is_some() {
             // The replay lifted the fog itself; a sandbox does not inherit that.
@@ -414,6 +424,11 @@ impl Running {
         self.use_play(play);
         if networked {
             self.units.stats.clone_from(&self.units.data_stats);
+        }
+        match &kind {
+            MatchKind::Replay { replay, .. } => self.take_tables_of(replay),
+            MatchKind::Restage(r) => self.take_tables_of(&r.replay),
+            _ => {}
         }
         self.seed = seed;
         self.map_key = map_key;
@@ -602,7 +617,7 @@ impl Running {
             matches: _,
             puppets: _,
             units: _,
-            units_before: _,
+            own_tables: _,
             other_units: _,
             play: _,
             sandbox: _,
@@ -855,14 +870,43 @@ impl Running {
     /// The game's own table in play, also while a recording's is in its
     /// place.
     fn own_units(&self) -> &UnitTable {
-        self.units_before.as_ref().unwrap_or(&self.units)
+        (self.own_tables.as_ref()).map_or(&self.units, |own| &own.units)
     }
 
-    /// Play on with the unit table of `replay`, until the next match.
-    fn take_units_of(&mut self, replay: &gc_replay::Replay) {
-        let roster = self.data.conquest_units.len();
-        let recorded = self.units.as_recorded(replay, roster);
-        self.units_before = Some(std::mem::replace(&mut self.units, recorded));
+    /// The game's own building types, as [`Running::own_units`].
+    fn own_buildings(&self) -> &Arc<buildings::Table> {
+        (self.own_tables.as_ref()).map_or(&self.buildings, |own| &own.buildings)
+    }
+
+    /// Why this build can't show `replay`, if it can't: as the list of
+    /// replays says ([`replays::unplayable`]), or its building types aren't
+    /// the game's, which only the whole file tells.
+    pub(crate) fn cannot_show(&self, replay: &gc_replay::Replay) -> Option<String> {
+        replays::unplayable(&replay.info(), &self.unit_types(), self.capacities).or_else(|| {
+            let c = replay.conquest.as_ref()?;
+            buildings::places_of(&c.buildings, &self.own_buildings().stats)
+                .is_none()
+                .then(|| "Made with other building data: this build can't show it".into())
+        })
+    }
+
+    /// Play on with the unit and building tables of `replay`, until the
+    /// next match.
+    fn take_tables_of(&mut self, replay: &gc_replay::Replay) {
+        let units = (self.units).as_recorded(replay, self.data.conquest_units.len());
+        let mut buildings = self.buildings.clone();
+        if let Some(c) = &replay.conquest
+            && let Some(places) = buildings::places_of(&c.buildings, &self.buildings.stats)
+        {
+            buildings = Arc::new(self.buildings.as_recorded(&c.buildings, &places));
+            if let Some(art) = &mut self.art {
+                art.looks.show_as(places);
+            }
+        }
+        self.own_tables = Some(OwnTables {
+            units: std::mem::replace(&mut self.units, units),
+            buildings: std::mem::replace(&mut self.buildings, buildings),
+        });
     }
 
     /// The names of the regiment types of Conquest's table, or the Field
@@ -1145,7 +1189,6 @@ impl Running {
     /// `SpawnCopy` orders).
     fn set_out_restage(&mut self, r: &Restaging, restaged: Restaged) {
         let Restaged { at, orders, me } = restaged;
-        self.take_units_of(&r.replay);
         let parties = replays::parties(&r.replay.header);
         self.seat(
             if parties.is_empty() {
@@ -1187,7 +1230,6 @@ impl Running {
     /// Set up watching `replay`: everyone's regiments in view, the sides
     /// named as they were, the camera over the armies.
     fn watch(&mut self, replay: Arc<gc_replay::Replay>, from: Option<WatchFrom>) {
-        self.take_units_of(&replay);
         let parties = replays::parties(&replay.header);
         if !parties.is_empty() {
             self.parties = parties;

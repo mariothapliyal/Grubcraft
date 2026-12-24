@@ -578,6 +578,7 @@ mod tests {
             conquest: crate::conquest::unit_records(&data).map(name).collect(),
             roster: data.conquest_units.len(),
         };
+        let buildings = crate::buildings::Table::new(&data).stats;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replays");
         let goldens = files(&dir);
         assert!(!goldens.is_empty());
@@ -592,6 +593,21 @@ mod tests {
                 path.display(),
                 info.units
             );
+            // Its buildings are found among the game's, and are the same.
+            if let Some(c) = &Replay::load(&path).unwrap().conquest {
+                let places = crate::buildings::places_of(&c.buildings, &buildings)
+                    .unwrap_or_else(|| panic!("{} has lost a building", path.display()));
+                for (was, at) in c.buildings.iter().zip(places) {
+                    let is = &buildings[at];
+                    assert_eq!(
+                        (was.tier, was.width, was.depth),
+                        (is.tier, is.width, is.depth),
+                        "{}: {}",
+                        path.display(),
+                        data.buildings[at].name()
+                    );
+                }
+            }
         }
     }
 }
