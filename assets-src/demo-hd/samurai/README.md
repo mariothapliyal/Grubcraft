@@ -21,7 +21,10 @@ cloth and lacing, everything else desaturated (so a renderer can recolour red to
 - Body mesh, skeleton, skinning weights and shape targets: MakeHuman 1.x system assets,
   CC0 1.0 (https://github.com/makehumancommunity/makehuman). Downloaded at build time, not vendored.
 - Everything else (garments, armour, helmet, sword, textures) is original procedural work.
-- No photoscanned textures yet; no NC/ND material; nothing from commercial games.
+- Photoscanned CC0 materials from ambientCG (https://ambientcg.com, CC0 1.0): Fabric045 (linen, kimono and
+  tabi), Fabric062 (cotton weave, hakama, lacing, banners), Leather011 (leather), Metal032 (iron).
+  Fetched by `src/fetch_scans.py`; used for surface detail and roughness, tinted by our palette.
+- No NC/ND material; nothing from commercial games.
 
 ### Variants
 1 kuwagata horns, bearded, sashimono back banner; 2 crescent crest, younger, pale kimono, no banner;
@@ -30,7 +33,7 @@ red colour set so a renderer can recolour red to indigo.
 
 ### Known flaws
 Shoulder plates are slightly stiff; sleeves a little baggy; toes of the bare feet are still the body
-mesh under off-white tabi colour; cloth is procedural (no photoscans yet); variant 3 LOD2 is 3.7-6.2k
+mesh under off-white tabi colour; lacquer, lacing and face are still procedural; variant 3 LOD2 is 3.7-6.2k
 triangles (target 2k); no reference-photo comparison yet; face texture is plain painted.
 
 ### Which script does what (src/)

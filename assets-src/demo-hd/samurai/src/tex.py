@@ -64,6 +64,64 @@ def scratches(h, w, rng, n, length, strength=1.0, vertical=False):
     return np.asarray(im, float) / 255.0 * strength
 
 
+import os, functools
+SCAN_DIR = os.environ.get('SCAN_DIR', '/tmp/scan')
+
+
+@functools.lru_cache(maxsize=None)
+def _scan(sid, kind):
+    f = f'{SCAN_DIR}/{sid}/{sid}_2K-JPG_{kind}.jpg'
+    return np.asarray(Image.open(f).convert('RGB' if kind in ('Color', 'NormalGL') else 'L'), float) / 255.0
+
+
+def scan_crop(sid, kind, h, w, ox=0, oy=0):
+    a = _scan(sid, kind)
+    H, W = a.shape[:2]
+    yi = (np.arange(h) + oy) % H
+    xi = (np.arange(w) + ox) % W
+    return a[yi][:, xi]
+
+
+def paint_scan_cloth(P, h, w, rng, c, sid='Fabric062', dirt_bottom=0.0, stripes=0, tint_mix=1.0, gain=1.0):
+    """Photoscanned CC0 weave (detail only) tinted to colour c; matte."""
+    ox, oy = int(rng.integers(0, 1500)), int(rng.integers(0, 1500))
+    lum = scan_crop(sid, 'Color', h, w, ox, oy).mean(-1)
+    lum = lum / (blur(lum, 25) + 1e-3)                    # high-pass ratio: weave detail around 1
+    lum = np.clip(1 + (lum - 1) * (0.7 if sid == 'Fabric062' else 1.1), 0.6, 1.5)
+    ht = scan_crop(sid, 'Displacement', h, w, ox, oy)
+    ro = np.clip(scan_crop(sid, 'Roughness', h, w, ox, oy) * 0.15 + 0.78, 0.78, 0.95)
+    low = fbm(h, w, rng, 3, 4)
+    yy = np.linspace(0, 1, h)[:, None] * np.ones((1, w))
+    shade = 0.90 + 0.18 * low
+    shade = shade * (1 - 0.30 * dirt_bottom * np.clip((yy - 0.72) / 0.28, 0, 1))
+    if stripes:
+        xx = np.linspace(0, 1, w)[None, :] * np.ones((h, 1))
+        shade = shade * (1 - 0.18 * (np.sin(xx * np.pi * 2 * stripes) > 0.82))
+    rgb = col(c) * (lum * shade * gain)[..., None]
+    return rgb, ht * 1.2, ro, np.zeros((h, w))
+
+
+def paint_scan_metal(P, h, w, rng, c=(104, 104, 108)):
+    ox, oy = int(rng.integers(0, 1500)), int(rng.integers(0, 1500))
+    lum = scan_crop('Metal032', 'Color', h, w, ox, oy).mean(-1)
+    lum = lum / (blur(lum, 40) + 1e-3)
+    rust = np.clip(fbm(h, w, rng, 4, 5) - 0.55, 0, 1) * 1.6
+    rgb = col(c) * np.clip(lum, 0.6, 1.4)[..., None]
+    rgb = mix(rgb, col((112, 66, 40)), np.clip(rust, 0, 0.7))
+    ro = np.clip(scan_crop('Metal032', 'Roughness', h, w, ox, oy) * 0.6 + 0.3, 0.3, 0.85)
+    me = np.clip(0.85 - rust * 0.7, 0.1, 0.9)
+    return rgb, scan_crop('Metal032', 'Displacement', h, w, ox, oy) * 0.6, ro, me
+
+
+def paint_scan_leather(P, h, w, rng):
+    ox, oy = int(rng.integers(0, 1500)), int(rng.integers(0, 1500))
+    lum = scan_crop('Leather011', 'Color', h, w, ox, oy).mean(-1)
+    lum = lum / (blur(lum, 25) + 1e-3)
+    rgb = col(P['leather']) * np.clip(1 + (lum - 1) * 1.4, 0.5, 1.5)[..., None] * (0.88 + 0.2 * fbm(h, w, rng, 4, 4))[..., None]
+    ro = np.clip(scan_crop('Leather011', 'Roughness', h, w, ox, oy) * 0.5 + 0.35, 0.4, 0.9)
+    return rgb, scan_crop('Leather011', 'Displacement', h, w, ox, oy), ro, np.zeros((h, w))
+
+
 # --------------------------------------------------------------------------- painters
 def paint_lacquer(P, h, w, rng, lame=False):
     rgb, ht, ro, me = base_tile(h, w, P['lacquer'], 0.32, 0.0)
@@ -393,7 +451,7 @@ def paint_cord(P, h, w, rng):
 
 
 def paint_tabi(P, h, w, rng):
-    rgb, ht, ro, me = paint_cloth(P, h, w, rng, P['tabi'], weave=4.0, fold=True, dirt_bottom=0.35)
+    rgb, ht, ro, me = paint_scan_cloth(P, h, w, rng, P['tabi'], 'Fabric045', 0.35)
     # wrapped leggings bands (kyahan): diagonal wraps along v
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
     band = 0.5 + 0.5 * np.sin((yy / 22.0 + xx / w * 5.0) * 2 * np.pi * 0.5)
@@ -439,7 +497,7 @@ def draw_crest(size=340):
 
 
 def paint_banner(P, h, w, rng):
-    rgb, ht, ro, me = paint_cloth(P, h, w, rng, P['lacing'], 4.0, True, 0.0)
+    rgb, ht, ro, me = paint_scan_cloth(P, h, w, rng, P['lacing'], 'Fabric062', 0.15)
     crest = draw_crest(340).resize((227, 340), Image.LANCZOS)
     m = np.zeros((h, w))
     cx0, cy0 = int(w / 2 - 113), int(h / 2 - 170)
@@ -468,10 +526,10 @@ PAINT = {
     'lacquer': paint_lacquer,
     'lacing': paint_lace,
     'lame': paint_lame,
-    'kimono': lambda P, h, w, r: paint_cloth(P, h, w, r, P['kimono'], 5.0, True, 0.12),
-    'hakama': lambda P, h, w, r: bright(paint_cloth(P, h, w, r, P['hakama'], 5.0, True, 0.55, stripes=14), 1.15),
-    'leather': paint_leather,
-    'metal': paint_metal,
+    'kimono': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['kimono'], 'Fabric045', 0.15),
+    'hakama': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['hakama'], 'Fabric062', 0.7, stripes=0, gain=1.0),
+    'leather': paint_scan_leather,
+    'metal': paint_scan_metal,
     'hair': paint_hair,
     'straw': paint_straw,
     'tsuka': paint_tsuka,
