@@ -601,7 +601,9 @@ impl ModelTables {
             }));
         }
         self.textures.extend_from_slice(m.textures);
-        self.anim.append(&m.anim, first_model);
+        self.anim
+            .append(&m.anim, first_model)
+            .map_err(ModelError::Anim)?;
         Ok(())
     }
 

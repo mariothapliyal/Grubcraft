@@ -2209,6 +2209,15 @@ mod tests {
         let act = |m: u32| joined.anim.moves[m as usize].act();
         assert_eq!((act(q.kill), act(q.killed)), (Act::Kill, Act::Killed));
 
+        // One from an older bake, which lands at another time, does not.
+        let late =
+            r#"[(anim: "Attack.000", act: "Killed", contact: Some(0.3), pair: Some("Bite"))]"#;
+        let late = bake_bug_with(late).0.unwrap();
+        let pack = gc_assets::Pack::parse(&late).unwrap();
+        let one = gc_assets::model::Models::from_pack(&pack).unwrap();
+        let e = joined.append(&one).unwrap_err().to_string();
+        assert!(e.contains("differ in length or contact"), "{e}");
+
         let long = r#"(anim: "Idle", act: "Killed", contact: Some(0.2), pair: Some("Bite"))"#;
         let e = err(format!("[{}, {long}]", half("Kill", ", reach: Some(2.0)")));
         assert!(e.contains("differ in length"), "{e}");

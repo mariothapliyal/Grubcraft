@@ -108,6 +108,9 @@ pub(crate) fn set_heights(config: &mut Config, opts: &Options) -> Result<(), Str
         if m.keep_origin {
             return Err(named("a keep_origin model is sized by scale".into()));
         }
+        if !m.nodes.is_empty() {
+            return Err(named("some nodes of a file have not its height".into()));
+        }
         let of = |src: &str| opts.resolve(src).and_then(|p| tall(&p)).map_err(named);
         let taller = of(&m.source)? / of(like)?;
         if (taller - 1.0).abs() > APART {
@@ -179,6 +182,8 @@ mod tests {
         };
         assert!((height("").unwrap() - 1.5).abs() < 1e-5);
         assert!(height(", keep_origin: true").unwrap_err().contains("scale"));
+        let part = height(r#", nodes: ["Body"]"#);
+        assert!(part.unwrap_err().contains("nodes"));
     }
 
     #[test]
