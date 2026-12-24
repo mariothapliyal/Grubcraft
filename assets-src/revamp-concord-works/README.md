@@ -12,6 +12,6 @@ Bridge set (straight and curved), Ossuary Dam, bone ramp, bone stakes, coffin ba
 
 Piece names and sizes match the Ember set: bridge deck top 0.28, dam walkway 1.00, ramp 0.30 and 5 wide. The dam is
 `weir` and the ramp `earth-ramp`, as in the Ember set. A curved bridge uses the same lane pieces, each turned a little.
-`earth-ramp` fails one check line on purpose: one row is 5 tiles wide on a 1 by 1 structure.
+`earth-ramp` passes the check in its delivery folder; elsewhere the checker takes it for a 1 by 1 model.
 
 Finished files: `/mnt/project-files/assets-src/revamp/concord/<set>/`. Nothing is wired into the game here.
