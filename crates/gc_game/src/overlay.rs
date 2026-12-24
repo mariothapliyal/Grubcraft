@@ -292,9 +292,9 @@ impl Running {
                 self.buildings.describe(sb.building)
             )
         } else if sb.placing {
-            format!("Placing {name}: [ ] type, click to place, B stops")
+            format!("Placing {name}: [ ] type, click to place, {{BuildMenu}} stops")
         } else {
-            format!("B: place regiments ([ ] type: {name})")
+            format!("{{BuildMenu}}: place regiments ([ ] type: {name})")
         });
         if let (Some(standing), false) = (self.world.structures(), sb.building_tool) {
             lines.push(format!(
@@ -326,9 +326,12 @@ impl Running {
 
     fn formation_line(&self) -> String {
         match self.selection_formation() {
-            None => "R: formation (Line, Tight, Loose, Shield wall) for the selection".into(),
-            Some(Some(f)) => format!("Selection stands in {}. R: next formation", f.name()),
-            Some(None) => "Selection stands in mixed formations. R: next formation".into(),
+            None => "{Slot4}: formation (Line, Tight, Loose, Shield wall) for the selection".into(),
+            Some(Some(f)) => format!(
+                "Selection stands in {}. {{Slot4}}: next formation",
+                f.name()
+            ),
+            Some(None) => "Selection stands in mixed formations. {Slot4}: next formation".into(),
         }
     }
 

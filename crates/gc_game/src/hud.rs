@@ -2471,7 +2471,7 @@ impl Running {
         if ride.camera.is_in_person() {
             return Some(format!("{name}'s eye - Tab frees the mouse, F6 steps out"));
         }
-        Some(format!("Riding with {name} - Y or Esc to return"))
+        Some(format!("Riding with {name} - {{Ride}} or Esc to return"))
     }
 
     /// Whether the Place panel and button are on offer: wherever B puts down
@@ -2651,7 +2651,7 @@ impl Running {
     fn place_hint(&self) -> Option<String> {
         (self.can_place() && self.sandbox.placing && !self.sandbox.building_tool).then(|| {
             format!(
-                "Placing {} for {} - click the field to place - B or Esc to stop",
+                "Placing {} for {} - click the field to place - {{BuildMenu}} or Esc to stop",
                 self.units.names[self.sandbox.unit as usize],
                 party_name(&self.parties, self.sandbox.side)
             )
