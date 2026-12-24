@@ -369,6 +369,11 @@ def add_garments(c, M, tor, V, D):
     nk0 = c.S0 + c.ey * 0.50
     nk1 = pose.pt('head') + (pose.pt('head') - pose.pt('neck01')) * 0.25
     M.add(limb('neck', 'skin', np.array([nk0, (nk0 + nk1) / 2, nk1]), [(0.0585, 0.0560), (0.0540, 0.0520), (0.0530, 0.0510)], n=n(18, 8), hint=tuple(c.ez), uv_rect=R_('skin'), cap_rings=1))
+    # stand-up collar (eri) closing the join between the neck and the kimono so no ragged skin edge shows
+    if D.level < 2 and not getattr(D, 'hero', False):
+        cb = c.S0 + c.ey * 0.488
+        ct = c.S0 + c.ey * 0.575
+        M.add(limb('collar', 'kimono', np.array([cb, (cb + ct) / 2, ct]), [(0.0700, 0.0660), (0.0655, 0.0625), (0.0620, 0.0600)], n=n(20, 8), hint=tuple(c.ez), uv_rect=R_('kimono'), cap_rings=1))
     # sleeves
     for side, sx in SIDES:
         h = c.info['hand' + side]
