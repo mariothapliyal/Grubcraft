@@ -73,6 +73,39 @@ fn stakes(color: [u8; 3], tip: [u8; 3], glow: f32) -> Vec<Part> {
     out
 }
 
+/// A bank of `earth` with `top` along its crest, held by `pegs`.
+fn bank(earth: [u8; 3], top: [u8; 3], pegs: [u8; 3]) -> Vec<Part> {
+    let mut out = vec![
+        block([0.0, 0.12, 0.0], [2.2, 0.24, 1.5], earth),
+        block([0.0, 0.34, 0.0], [2.1, 0.22, 1.0], earth),
+        block([0.0, 0.52, 0.0], [2.0, 0.14, 0.55], top),
+    ];
+    for k in 0..5 {
+        let x = -0.88 + 0.44 * k as f32;
+        out.push(block([x, 0.32, 0.6], [0.09, 0.64, 0.09], pegs));
+    }
+    out
+}
+
+/// A ditch of water between two banks of `earth`.
+fn channel(earth: [u8; 3], lip: [u8; 3], water: [u8; 3], glow: f32) -> Vec<Part> {
+    let mut out = vec![turned([0.0, 0.05, 0.0], [2.2, 0.1, 1.0], water, 0.0, glow)];
+    for z in [-0.7, 0.7] {
+        out.push(block([0.0, 0.14, z], [2.2, 0.28, 0.45], earth));
+        out.push(block([0.0, 0.31, z], [2.2, 0.08, 0.3], lip));
+    }
+    for (x, z) in [(-0.6, -0.15), (0.1, 0.2), (0.65, -0.2)] {
+        out.push(turned(
+            [x, 0.11, z],
+            [0.5, 0.03, 0.05],
+            [214, 236, 244],
+            0.0,
+            0.1,
+        ));
+    }
+    out
+}
+
 /// Spikes, or shards, standing out of a dark plate.
 fn pit(plate: [u8; 3], spike: [u8; 3], tall: f32, glow: f32) -> Vec<Part> {
     let mut out = vec![block([0.0, 0.05, 0.0], [1.8, 0.1, 1.8], plate)];
@@ -252,6 +285,14 @@ pub fn parts(name: &str) -> Option<(Vec<Part>, [f32; 3])> {
             }
             out
         }
+        "Earth Bank" => bank([122, 88, 56], [104, 132, 62], [150, 112, 70]),
+        "Grave Bank" => bank([92, 82, 78], [120, 112, 96], [224, 214, 184]),
+        "Crystal Levee" => bank([110, 126, 148], [150, 214, 236], [186, 244, 255]),
+        "Spoil Bank" => bank([112, 74, 62], [140, 96, 74], [198, 168, 130]),
+        "Moat" => channel([122, 88, 56], [104, 132, 62], [64, 128, 168], 0.05),
+        "Burial Ditch" => channel([92, 82, 78], [224, 214, 184], [62, 104, 110], 0.05),
+        "Mirror Channel" => channel([110, 126, 148], [186, 244, 255], [110, 200, 236], 0.15),
+        "Gnawed Ditch" => channel([112, 74, 62], [150, 112, 120], [84, 116, 92], 0.05),
         "Stake Line" => stakes([146, 102, 62], [206, 170, 120], 0.0),
         "Bone Stakes" => stakes([216, 208, 180], [245, 240, 222], 0.0),
         "Shard Stakes" => stakes([96, 206, 232], [220, 250, 255], 0.3),

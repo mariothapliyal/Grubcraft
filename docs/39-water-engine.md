@@ -507,6 +507,8 @@ The minds use dams by level:
 | General | one moat dam; opens its spillway on an enemy army in the fords below; breaks a seen enemy dam whose flood would drown enemy buildings and none of its own |
 | Warlord | two dams, the second a weapon dam; also opens the spillway on a hurt enemy bridge below, and drains its own dam when it breaks |
 
+Low water, ice, moats and banks gave them more to do with the river: see [16. Computer players and the new water](#16-computer-players-and-the-new-water).
+
 - **Build.** General and up minds build a dam at tier 2, when they fortify fully, they can spare the cost of its tiles plus 250 Grub. They try at most 4 orders in a game, and wait for each to show on the rivers' list before the next.
   - A moat dam sits on a ford within 64 tiles of the mind's hall, on the side the enemy comes from. Its reservoir would drown that ford.
   - A weapon dam is for Warlords, and is tried after any moat. It stands within 90 tiles of the mind's hall, on a stretch with a ford below it that lies nearer the enemy than the hall does, so its flood comes down on the enemy's side.
@@ -531,8 +533,6 @@ The minds use dams by level:
 ### Known gaps
 
 - Fordwatch does not treat a loaded enemy dam as a forecast flood. A spillway front is handled as any flood is, once it is told.
-- The Captain's held line is not moved off a dam's floodplain (only the Marshal's rally point is).
-- A storm front a closed dam stops still reads as coming for the whole of the dam's own stretch (the minds read a stretch's arrival at its top), so a mind may keep troops off floodplain below the dam that the front won't reach.
 - A spillway open on a full dam takes the strain off its weak tiles at once.
 
 ### Mending a broken dam
@@ -541,7 +541,7 @@ A broken dam used to be lost for good. Workers sent to build on any standing til
 
 - **What it costs.** Every missing tile at its full price, paid when the work starts: a full breach of a 4-deep dam is about 40 Grub and 4 Marrow. The work takes as long as building those tiles did (8 seconds each at match tempo).
 - **What it does.** Once every river tile stands again the dam is a dam once more, with an empty reservoir that fills in the usual 3 minutes.
-- **Refused** when another dam now stands within reach of its place, when the player has as many dams as they may, or when they can't pay. The dam's card says which.
+- **Refused** when another dam now stands within reach of its place, when the player has as many dams as they may, when its water would now drown a main hall, the Titan's Heart, a Shrine or a hamlet, or when they can't pay. The dam's card says which.
 - **In play.** Breaking a dam buys the attacker a flood and about 5 minutes. Holding the ground by the breach keeps it broken, so a raid that stays is worth more than one that leaves.
 
 ### Budgets
@@ -584,6 +584,7 @@ A closed dam that holds takes water from the river below it, and that opens grou
 - **How the water runs.** Floodwater comes from the river, tile to tile, over land lower than it stands. A dike stops it until the water stands higher than the dike, and then it runs over. A line from high ground to high ground keeps everything behind it dry. A line with an open end or a breach keeps nothing.
 - **Banks don't block.** Everyone walks over a bank, slowly, and it gives no cover. Its only job is water.
 - **When it breaks.** Lose one tile while the flood stands and the water comes in at once.
+- **Right up to the cliff.** A drawn wall, bank or channel also takes the half-open tile at the foot of a cliff or on a steep river bank, so a line leaves no gap at its end for men to slip through.
 
 ### Real use
 
@@ -594,7 +595,7 @@ A closed dam that holds takes water from the river below it, and that opens grou
 
 ## 13. Channels and moats
 
-- **Digging.** Workers draw a **channel** like a wall. A finished tile fills when water reaches it, from a river or lake beside it or from a full tile beside it, corner to corner too, so a moat drawn aslant fills all along.
+- **Digging.** Workers draw a **channel** like a wall. A finished tile fills when water reaches it, from a river or lake beside it or from a full tile beside it, corner to corner too, so a moat drawn aslant fills all along. The water it draws from may lie up to a tile below it, which covers a steep bank. No bridge is laid over a channel, dry or full.
 - **What it stops.** Nobody walks through a full channel, on any side. Ladders, rams and siege towers can't get to a wall behind one.
 - **Getting over it.** Fill it in (strike a tile until it is gone, which leaves firm ground), lay an earth ramp where the mode has them, drain it (a dam upstream that drops the water ½ a tile wherever it is fed), or wait for the frost.
 - **The gate's crossing is always clear.** Channel tiles before or behind one of your gates, a tile to either side of its way and up to 10 out, run under a causeway. It is 5 tiles wide before a 3-wide gate, so a column passes with room and the Broodmother Bulk (2.7 tiles) fits. The causeway stays if the gate falls, which gives the attacker one narrow way in.
@@ -611,6 +612,7 @@ A closed dam that holds takes water from the river below it, and that opens grou
 
 - In a hard enough winter for long enough, the deep rivers freeze too. Foot and light and medium horse cross anywhere.
 - Heavy cavalry, monsters and siege engines are routed round by fords and bridges. One that ends up on the ice (pushed there, or caught) breaks a hole: everyone within 2 tiles goes in the water, and the hole takes a minute to freeze over.
+- A full moat freezes with the rivers and bears the same loads: engines and monsters still need the causeway.
 - A thaw or a flood breaks it all up, and those on it go in. The thaw is told ahead with the season.
 
 ### Real use
@@ -621,3 +623,20 @@ A closed dam that holds takes water from the river below it, and that opens grou
 ## 15. Fords too high for engines
 
 Siege engines no longer go into a ford that runs high (a Minor flood or more). They wait or go round by a bridge, and the rest of the army is not held up by them. Foot and horse wade it as before, more slowly.
+
+## 16. Computer players and the new water
+
+What each level does with sections 11 to 15. A level also does all that the ones before it do.
+
+| Level | With the new water |
+|---|---|
+| Recruit | goes by a bared bed or thick ice when the way leads over it; leaves engines behind at a high ford without waiting for them |
+| Veteran | lays no house on floodplain that a flood would reach; keeps its rally point and its held line off land below a loaded dam; raises the walls it has on the floodplain to stone first, and banks a town that has none; gets an attack over a moat; waits up to 45 seconds for a ford to fall for its engines |
+| General | dams a river to bare a road to an enemy no ford or bridge leads to, or to run dry the moats fed below it; mends its own broken dam when no enemy is within 25 tiles of the gap; digs a moat before its gate; sends two fast regiments to break a dam above its town or fill in the head of a moat |
+| Warlord | does it with two dams |
+
+- **New ways over.** While a bared bed or the ice opens a crossing on the enemy's way to a mind's home, its army waits 9 tiles behind that crossing instead of at its usual rally point, and its barricades and stakes go there too.
+- **What the way won't bear.** Engines at a high ford, and engines, monsters and heavy cavalry at thick ice, are taken out of the wave where there is no way round. If they are more than half of the wave, the attack is called off.
+- **Moats in attack.** The army goes for the gate and its causeway. Where no way leads over, one foot regiment fills in two tiles or more while the rest wait 9 tiles short of the water. A crew that gets nowhere in two minutes is called off.
+- **Moats in defence.** A town with a closed ring and stone on either side of its gate digs a moat two tiles wide, 3 to 6 tiles before the gate, with a feed of up to 30 tiles from the nearest river or lake.
+- **Reading the dikes.** A mind knows which land behind walls and banks a coming flood won't reach, so it doesn't pull troops out from behind a sound one.

@@ -168,6 +168,8 @@ Bridges are the fortifications half of idea 6 (usable rivers; the rain that swel
 | Bank | 4 Grub | 2.5 s | 300 | Walked over. From high ground to high ground it holds a flood half a tile deep off the land behind it; a stone wall or gate holds a full tile; palisades, fences, ridges and light curtains hold none. |
 | Channel | 5 Grub | 4 s | 400 | Fills from a river or lake beside it, or a full channel tile. Nobody crosses a full one, so ladders, rams and towers can't reach the wall behind. Attackers fill it in by striking a tile, drain it with a dam upstream, or walk over when the rivers freeze. In front of your own gate it leaves a causeway. Draw it two tiles wide. |
 
+  A drawn wall, bank or channel goes right up to a cliff or a steep river bank: the half-open tile there takes a piece too, so nobody slips round the end.
+
   The Choir's need no power. Their looks are placeholders (a low bar; a flat strip, blue while full) until the renderer draws them.
 
 **How it works:** `Role::Stakes` (10) and `Role::Barricade` (11), building schema 11; `gc_sim::fieldworks` (`stakes_bite` once a tick, `tend_planting`, `settle_field`); `Terrain` keeps the finished stake tiles (`staked`, used by `going` and `bears_charge`) and the barricade tiles with their owner (`sheltered`); `Structures::walls_ground` says which buildings stand on the walking grid (all but stakes and finished bridges). `Command::PlantStakes` is replay tag 40 and wire tag 38; `SIM_VERSION` 50, replay format 44, net protocol 37. The computer players don't use field works yet.
