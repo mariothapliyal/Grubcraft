@@ -276,6 +276,16 @@ fn water_surface(xz: vec2<f32>) -> f32 {
     return g.misc.x + river_at(xz).x;
 }
 
+// How far the ground at `xz`, `h0` high, is from the bare soil of a shore to
+// grass, 0 to 1. The painted look goes by the height alone; the real one by
+// how far it stands over the water, or a low plain would be all beach.
+fn off_shore(xz: vec2<f32>, h0: f32) -> f32 {
+    if REAL {
+        return smoothstep(0.12, 0.75, h0 - water_surface(xz));
+    }
+    return smoothstep(0.16, 0.26, h0 / g.map.y);
+}
+
 fn sample_height(p: vec2<i32>) -> f32 {
     let size = vec2<i32>(textureDimensions(heightmap));
     let c = clamp(p, vec2<i32>(0, 0), size - vec2<i32>(1, 1));
@@ -1689,7 +1699,7 @@ fn deep_bed(world: vec3<f32>, h0: f32) -> GroundMat {
     let n = normalize(vec3<f32>(d.x, 2.0 * e, d.y));
     let slope = 1.0 - n.y;
     let soil = srgb_to_linear(vec3<f32>(0.42, 0.31, 0.2));
-    let grass_in = smoothstep(0.16, 0.26, h0 / g.map.y);
+    let grass_in = off_shore(xz, h0);
     var albedo = mix(soil, srgb_to_linear(vec3<f32>(0.4, 0.5, 0.22)), grass_in);
     // Steep ground is dirt, then stone (the same thresholds and colours).
     let rock = smoothstep(0.19, 0.32, slope);
@@ -2021,7 +2031,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     }
     let dry = srgb_to_linear(vec3<f32>(0.62, 0.55, 0.33));
     let bone = srgb_to_linear(vec3<f32>(0.85, 0.8, 0.68));
-    let grass_in = smoothstep(0.16, 0.26, h);
+    let grass_in = off_shore(xz, h0);
     let dry_in = smoothstep(0.45, 0.6, h);
     var albedo = mix(soil, grass, grass_in);
     albedo = mix(albedo, dry, dry_in);
