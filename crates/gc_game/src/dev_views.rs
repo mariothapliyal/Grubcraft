@@ -79,6 +79,7 @@ pub(crate) fn moats() -> (Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater
             from: [x0, z0],
             to: [x1, z1],
             open: [false; 2],
+            square: [false; 2],
         });
         let steps = (x1 - x0).abs().max((z1 - z0).abs()).ceil().max(1.0) as u32;
         water.extend((0..=steps).map(|k| {
@@ -86,6 +87,7 @@ pub(crate) fn moats() -> (Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater
             gc_render::ChannelWater {
                 tile: [at(x0, x1), at(z0, z1)],
                 full,
+                iced: false,
             }
         }));
     }
