@@ -30,16 +30,16 @@ POSES = {
 }
 
 VARIANTS = {
-    1: dict(name='kuwagata', crest='horns', mask=False, sode=5, face_age=1, beard=True),
-    2: dict(name='crescent', crest='crescent', mask=False, sode=4, face_age=0, beard=False),
-    3: dict(name='menpo', crest='blade', mask=True, sode=5, face_age=2, beard=False),
+    1: dict(name='kuwagata', crest='horns', mask=False, sode=5, jaw=1.0, nose=1.0, brow=1.0),
+    2: dict(name='crescent', crest='crescent', mask=False, sode=4, jaw=0.90, nose=0.88, brow=0.8),
+    3: dict(name='menpo', crest='blade', mask=True, sode=5, jaw=1.10, nose=1.10, brow=1.35),
 }
 
 
 class LOD:
     def __init__(self, level):
         self.level = level
-        self.f = {0: 1.50, 1: 0.52, 2: 0.26}[level]
+        self.f = {0: 1.50, 1: 0.42, 2: 0.20}[level]
         import geom
         geom.CAP[0] = {0: 3, 1: 2, 2: 1}[level]
         geom.RBOX_N[0] = {0: 3, 1: 2, 2: 1}[level]
@@ -218,7 +218,7 @@ def build_hand(D, name, C, g, n_, sign, r, skin='skin'):
 
 
 # ----------------------------------------------------------------------------- head & helmet (local head frame, +Z forward)
-def head_parts(D, V):
+def head_parts(D, V, with_face=True):
     n = D.n
     P = []
     FR = R_('face')
@@ -227,20 +227,21 @@ def head_parts(D, V):
 
     def pl(p):
         return planar(p, (0, 0.0), 0.20, 0.27, (FR[0], FR[1], FR[2], FR[3]))
-    # skull + face mass
-    P.append(pl(ellipsoid('skull', 'face', (0, 0.012, -0.004), (0.080, 0.100, 0.094), nu=n(28, 8), nv=n(18, 6))))
-    P.append(pl(ellipsoid('jaw', 'face', (0, -0.066, 0.026), (0.060, 0.056, 0.066), nu=n(24, 8), nv=n(14, 5))))
-    if D.level < 2:
-      P.append(pl(ellipsoid('chin', 'face', (0, -0.100, 0.052), (0.030, 0.026, 0.030), nu=n(14, 6), nv=n(8, 4))))
-    for sx in ((-1, 1) if D.level < 2 else ()):
-        P.append(pl(ellipsoid('cheek%d' % sx, 'face', (sx * 0.046, -0.032, 0.050), (0.024, 0.030, 0.030), nu=n(12, 6), nv=n(8, 4))))
-        P.append(pl(ellipsoid('brow%d' % sx, 'face', (sx * 0.030, 0.026, 0.074), (0.030, 0.010, 0.018), nu=n(12, 6), nv=n(6, 4))))
-        P.append(planar(ellipsoid('ear%d' % sx, 'skin', (sx * 0.083, -0.006, -0.008), (0.009, 0.032, 0.020), nu=n(10, 6), nv=n(8, 4)),
-                        (0, 0), 0.2, 0.2, R_('skin')))
-    if D.level < 2:
-      P.append(pl(ellipsoid('nose', 'face', (0, -0.010, 0.088), (0.011, 0.030, 0.022), nu=n(12, 6), nv=n(8, 4))))
-      P.append(pl(ellipsoid('nosetip', 'face', (0, -0.030, 0.100), (0.013, 0.011, 0.013), nu=n(10, 6), nv=n(6, 4))))
-      P.append(pl(ellipsoid('lip', 'face', (0, -0.055, 0.080), (0.026, 0.009, 0.014), nu=n(12, 6), nv=n(6, 4))))
+    if with_face:
+        # skull + face mass
+        P.append(pl(ellipsoid('skull', 'face', (0, 0.012, -0.004), (0.080, 0.100, 0.094), nu=n(28, 8), nv=n(18, 6))))
+        P.append(pl(ellipsoid('jaw', 'face', (0, -0.066, 0.026), (0.060 * V['jaw'], 0.056, 0.066), nu=n(24, 8), nv=n(14, 5))))
+        if D.level < 2:
+          P.append(pl(ellipsoid('chin', 'face', (0, -0.100, 0.052), (0.030, 0.026, 0.030), nu=n(14, 6), nv=n(8, 4))))
+        for sx in ((-1, 1) if D.level < 2 else ()):
+            P.append(pl(ellipsoid('cheek%d' % sx, 'face', (sx * 0.044, -0.034, 0.048), (0.020, 0.026, 0.026), nu=n(12, 6), nv=n(8, 4))))
+            P.append(pl(ellipsoid('brow%d' % sx, 'face', (sx * 0.030, 0.026, 0.074), (0.030, 0.010 * V['brow'], 0.018), nu=n(12, 6), nv=n(6, 4))))
+            P.append(planar(ellipsoid('ear%d' % sx, 'skin', (sx * 0.083, -0.006, -0.008), (0.009, 0.032, 0.020), nu=n(10, 6), nv=n(8, 4)),
+                            (0, 0), 0.2, 0.2, R_('skin')))
+        if D.level < 2:
+          P.append(pl(ellipsoid('nose', 'face', (0, -0.010, 0.088), (0.011 * V['nose'], 0.030, 0.022 * V['nose']), nu=n(12, 6), nv=n(8, 4))))
+          P.append(pl(ellipsoid('nosetip', 'face', (0, -0.030, 0.100), (0.013, 0.011, 0.013), nu=n(10, 6), nv=n(6, 4))))
+          P.append(pl(ellipsoid('lip', 'face', (0, -0.055, 0.080), (0.026, 0.009, 0.014), nu=n(12, 6), nv=n(6, 4))))
     # neck is outside (world)
     # --- kabuto
     lac = 'lacquer'
@@ -280,7 +281,7 @@ def head_parts(D, V):
     for k in range(nl):
         y1 = 0.030 - k * (0.040 if D.level == 0 else 0.052)
         h = 0.044 if D.level == 0 else 0.056
-        fl = 0.020 * k + 0.012
+        fl = 0.009 * k + 0.010
         G = arc_grid((0, y1, -0.006), (1, 0, 0), (0, 0, 1), (0, 1, 0),
                      lambda s, k=k, fl=fl: (0.104 + fl + 0.010 * (1 - s), 0.112 + fl + 0.010 * (1 - s)),
                      -140, 320, n(26, 9), -h, 0.0, n(3, 2))
@@ -491,9 +492,9 @@ def build(vid, pose_name, lod, tune=None):
         sh = Sh[side]
         for k in range(ns):
             top = 0.075 - k * 0.066
-            w = 0.215 + 0.018 * k
+            w = 0.175 + 0.014 * k
             base = sh + Rt @ np.array([sx * 0.070, 0.010, 0])
-            flare = 0.014 * k
+            flare = 0.010 * k
             nz_ = n(9, 4)
             nzv = n(3, 2)
             G = np.zeros((nz_, nzv, 3))

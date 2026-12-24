@@ -3,11 +3,11 @@ Each material paints (rgb, height, rough, metal) into its atlas rectangle."""
 import numpy as np
 from scipy import ndimage as ndi
 from PIL import Image, ImageDraw, ImageFilter
-from atlas import RECTS, S
+from atlas import RECTS, W as AW, H as AH
 
 PAL = {
-    1: dict(lacquer=(38, 30, 27), lacing=(150, 32, 28), kimono=(198, 178, 130), hakama=(40, 54, 96), tsuka=(30, 27, 30),
-            cord=(150, 30, 26), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(172, 150, 112), leather=(92, 62, 40), seed=11, skin=(188, 138, 100)),
+    1: dict(lacquer=(38, 30, 27), lacing=(206, 40, 32), kimono=(198, 178, 130), hakama=(214, 44, 36), tsuka=(30, 27, 30),
+            cord=(206, 40, 32), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(172, 150, 112), leather=(92, 62, 40), seed=11, skin=(188, 138, 100)),
     2: dict(lacquer=(30, 33, 42), lacing=(36, 58, 112), kimono=(208, 203, 188), hakama=(70, 70, 76), tsuka=(60, 44, 32),
             cord=(36, 58, 112), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(196, 190, 170), leather=(84, 62, 46), seed=22, skin=(196, 148, 108)),
     3: dict(lacquer=(78, 36, 26), lacing=(66, 104, 52), kimono=(150, 96, 58), hakama=(90, 80, 52), tsuka=(62, 40, 28),
@@ -113,7 +113,7 @@ def paint_lame(P, h, w, rng):
     """plate in the middle, braided lacing top and bottom."""
     rgb, ht, ro, me = paint_lacquer(P, h, w, rng, True)
     lr, lh, lro, lme = paint_lace(P, h, w, rng)
-    band = 0.20
+    band = 0.075
     yv = np.linspace(0, 1, h)
     m = np.clip((np.maximum(band - yv, yv - (1 - band))) * 40 + 0.5, 0, 1)
     m2 = np.tile(m[:, None], (1, w))
@@ -123,7 +123,7 @@ def paint_lame(P, h, w, rng):
     for yc in (h * 0.28, h * 0.72):
         for xc in np.arange(8, w, 22):
             rv = np.maximum(rv, np.clip(1 - np.hypot(xx - xc, yy - yc) / 3.5, 0, 1))
-    rgb = mix(rgb, lr, m2)
+    rgb = mix(rgb, lr * 0.9, m2)
     ht = ht * (1 - m2) + lh * m2 + rv * 0.8
     ro = ro * (1 - m2) + lro * m2
     me = me * (1 - m2)
@@ -402,7 +402,37 @@ def paint_tabi(P, h, w, rng):
     return rgb, ht, ro, me
 
 
+def paint_eye(P, h, w, rng):
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    u = xx / w; v = yy / h
+    rgb = np.ones((h, w, 3)) * col((232, 226, 216))
+    r = np.hypot(u - 0.5, (v - 0.5) * 2.0)
+    iris = r < 0.16
+    rgb = np.where(iris[..., None], col((58, 36, 24)) * (0.7 + 0.6 * fbm(h, w, rng, 8, 3))[..., None], rgb)
+    rgb = np.where((r < 0.07)[..., None], col((8, 6, 6)), rgb)
+    return rgb, np.zeros((h, w)), np.full((h, w), 0.12), np.zeros((h, w))
+
+
+def paint_banner(P, h, w, rng):
+    rgb, ht, ro, me = paint_cloth(P, h, w, rng, P['lacing'], 4.0, True, 0.0)
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    cx = w * 0.5; cy = h * 0.5
+    r = np.hypot((xx - cx) / (w * 0.22), (yy - cy) / (h * 0.22))
+    mon = (r < 1.0) & (r > 0.62)
+    bar = (np.abs(xx - cx) < w * 0.03) & (np.abs(yy - cy) < h * 0.22)
+    m = mon | bar
+    rgb = np.where(m[..., None], col((236, 228, 210)) * (0.85 + 0.2 * fbm(h, w, rng, 6, 3))[..., None], rgb)
+    return rgb, ht, ro, me
+
+
+def paint_wood(P, h, w, rng):
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    g = 0.5 + 0.5 * np.sin(xx * 0.35 + 6 * fbm(h, w, rng, 3, 4))
+    rgb = np.ones((h, w, 3)) * col((88, 62, 42)) * (0.75 + 0.35 * g[..., None])
+    return rgb, g, np.full((h, w), 0.6), np.zeros((h, w))
+
 PAINT = {
+    'eye': paint_eye, 'banner': paint_banner, 'nobori': paint_banner, 'wood': paint_wood,
     'face': paint_face,
     'skin': paint_skin,
     'lacquer': paint_lacquer,
@@ -425,12 +455,14 @@ NORMAL_STRENGTH = {'face': 0.4, 'skin': 0.5, 'lacquer': 1.4, 'lacing': 2.2, 'lam
                    'hair': 1.0, 'straw': 2.0, 'tsuka': 2.2, 'saya': 0.5, 'blade': 0.4, 'brass': 0.8, 'cord': 2.0, 'tabi': 1.2}
 
 
-def bake_variant(vid, outdir, size=S):
-    P = PAL[vid]
+def bake_variant(vid, outdir, scheme='red'):  # single colour set; scheme kept for future use
+    P = dict(PAL[vid])
+    if scheme == 'indigo':
+        P.update(lacing=(38, 50, 92), cord=(38, 50, 92), hakama=(40, 52, 96))
     rng0 = np.random.default_rng(P['seed'])
-    alb = np.zeros((S, S, 3))
-    nrm = np.zeros((S, S, 3)); nrm[..., 2] = 1
-    orm = np.zeros((S, S, 3)); orm[..., 0] = 1; orm[..., 1] = 1
+    alb = np.zeros((AH, AW, 3))
+    nrm = np.zeros((AH, AW, 3)); nrm[..., 2] = 1
+    orm = np.zeros((AH, AW, 3)); orm[..., 0] = 1; orm[..., 1] = 1
     for name, (x, y, w, h) in RECTS.items():
         rng = np.random.default_rng(rng0.integers(1 << 30))
         rgb, ht, ro, me = PAINT[name](P, h, w, rng)

@@ -42,6 +42,10 @@ def render_one(glb, tag, azim, elev, path, fit=1.0, ortho_h=None):
     ctr = (lo + hi) / 2
     size = max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z)
     cam.ortho_scale = (ortho_h or size * 1.08)
+    fo = os.environ.get('FOCUS')
+    if fo:
+        cx, cy, cz, sz = [float(v) for v in fo.split(',')]
+        ctr = Vector((cx, -cz, cy)); cam.ortho_scale = sz
     a, e = math.radians(azim), math.radians(elev)
     # blender gltf import: glTF +Y up -> Blender +Z up; glTF +Z fwd -> Blender -Y
     # character faces Blender -Y; camera at azim 0 looks from -Y toward +Y
