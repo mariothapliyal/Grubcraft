@@ -546,7 +546,7 @@ A broken dam used to be lost for good. Workers sent to build on any standing til
 
 ### Budgets
 
-- **Dam state.** Up to 6 dams, a few hundred bytes in all, plus their handles. The dam state is allocated only on maps with rivers that have fords. `field-8000pt-2v2` has no flow layer, so dams cost it nothing.
+- **Dam state.** Up to 6 dams, a few hundred bytes in all, plus their handles. The dam state is allocated only on maps with rivers (every river floods and dams, with a ford or without: section 11). `field-8000pt-2v2` has no flow layer, so dams cost it nothing.
 - **Front slots.** Raising `MAX_FRONTS` from 4 to 6 costs about 100 bytes on every map. The heap on `field-8000pt-2v2` is about 7.09 of 8 MB after the change.
 - **Tick.** Each second, the dam work is proportional to the number of dams and their tiles (O(dams + tiles)). Each tick, the front work is what it is today. The data adds 4 building records, one dam for each faction.
 - The `conquest-6p` laying budget and the instruction counts are checked. The no-allocation-in-tick test runs over a breach.
