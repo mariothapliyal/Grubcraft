@@ -13,7 +13,7 @@
 //! water line (the prototype's water line was 2.0 tiles, ours is
 //! [`WATER_LINE`]), so a height `x` there is `WATER_LINE + (x - 2.0)` here.
 
-use super::field::{Grid, ONE, Seeds, distance, div, fbm, hypot, mul, nearest, warp};
+use super::field::{Grid, ONE, Seeds, distance, div, fbm, hypot, mul, nearest, smoothstep, warp};
 use super::water::Water;
 use super::{CLIFF, Dials, Habitat, WATER_LINE};
 use crate::def::Land;
@@ -256,7 +256,7 @@ fn biomes(h: &Grid, dist_w: &Grid, seeds: &mut Seeds, dials: &Dials, sym: Sym) -
     let side = tiles(n as i32);
     let near = decay_table(65_173, 4 * 150 + 1); // exp(-d / 45)
     let moist_noise = sym(upsample(
-        &fbm(n.div_ceil(4), seeds.next(), side / 12, 4),
+        &fbm(n.div_ceil(4), seeds.next(), side / 20, 4),
         n,
         4,
     ));
@@ -266,18 +266,22 @@ fn biomes(h: &Grid, dist_w: &Grid, seeds: &mut Seeds, dials: &Dials, sym: Sym) -
     (0..n * n)
         .map(|i| {
             let up = (h.v[i] - WATER_LINE - tiles(2)).clamp(0, tiles(10));
-            let moist = mul(pct(60), decay_at(&near, dist_w.v[i])) + mul(pct(55), moist_noise.v[i])
-                - mul(pct(6), up);
+            // The woods grow where the rain and the soil suit them: the water
+            // draws them, but a river is not a hedge of trees. Only fen
+            // keeps to it.
+            let wet = decay_at(&near, dist_w.v[i]);
+            let rest = mul(pct(25), shift.v[i] - ONE / 2) - mul(pct(6), up);
+            let fen = mul(pct(60), wet) + mul(pct(55), moist_noise.v[i]) + rest;
             let hh = h.v[i] - WATER_LINE + mul(pct(160), jitter.v[i] - ONE / 2);
-            let m = moist + mul(pct(25), shift.v[i] - ONE / 2);
+            let m = mul(pct(20), wet) + mul(pct(90), moist_noise.v[i]) + rest;
             let mut b = MEADOW;
             if m > forest_line {
                 b = FOREST;
             }
-            if m > dials.fen_moist && hh < dials.fen_height {
+            if fen > dials.fen_moist && hh < dials.fen_height {
                 b = FEN;
             }
-            if m < pct(28) {
+            if m < pct(22) {
                 b = WASTE;
             }
             if hh > tiles(4) + pct(20) {
@@ -612,14 +616,11 @@ pub(super) fn dress(
     let f = fields(h, &wet_tile, &water.acc, seeds, sym);
     let biome = biomes(h, &f.dist_w, seeds, dials, sym);
     let mut hab = habitats(h, &biome, &f, seeds, sym);
-    // Clearings round the starts are plain open meadow.
+    // The open ground round the starts is the country it lies in, less the
+    // woods, scrub and bog: no ring of other grass shows where it ends.
     for i in 0..nn {
         if keep[i] {
-            hab[i] = if f.patch.v[i] > pct(55) {
-                Habitat::FlowerMeadow
-            } else {
-                Habitat::Grassland
-            };
+            hab[i] = hab[i].cleared();
         }
     }
 
@@ -634,10 +635,13 @@ pub(super) fn dress(
         2,
     ));
     let scale = ONE + mul(dials.forest - ONE / 2, tiles(3));
+    let off_keep = far_from(keep, n, 26);
     let share = Grid::from_fn(n, |x, y| {
         let i = y * n + x;
         let s = CANOPY[hab[i] as usize].0 * ONE / 1000;
-        mul(s, scale).min(pct(97))
+        // (Woods thin out toward the starts' open ground.)
+        let thin = smoothstep(0, tiles(4) + mul(tiles(20), f.patch.v[i]), off_keep.v[i]);
+        mul(mul(s, scale).min(pct(97)), thin)
     })
     // Soften the share across habitat borders so woods thin out, not stop.
     .blur(3, 3);

@@ -2,7 +2,11 @@
 //! crests, strata benches whose edges are cliffs or ramps, and crags on
 //! the highest cores (docs/27, "How a map grows", steps 1 and 2).
 
-use super::field::{Grid, ONE, Seeds, div, fbm, mul, ridged, smoothstep, warp};
+use gc_fixed::Angle;
+
+use super::field::{
+    Grid, Lie, ONE, Seeds, div, fbm, fbm_laid, lerp, mul, ridged, smoothstep, warp,
+};
 use super::{Dials, WATER_LINE};
 
 /// What the later layers need from the shape: where mountain country is
@@ -10,6 +14,47 @@ use super::{Dials, WATER_LINE};
 pub(super) struct Parts {
     pub(super) mask: Grid,
     pub(super) ridges: Grid,
+}
+
+/// What makes one land unlike the next: how its folds lie, how big and
+/// how high they are, and the great fall of the whole country.
+struct Nature {
+    /// The way the ranges run.
+    ranges: Lie,
+    /// The way the hills run, near enough the ranges'.
+    hills: Lie,
+    /// How wide the hills are, tiles on a 512-tile map, and how high.
+    hill_cell: i32,
+    hill_high: i32,
+    /// The way the great vale (or the upland, `vale` under 0) runs across
+    /// the middle of the map, and how far the land rises to either side.
+    run: Lie,
+    vale: i32,
+    /// How far the land falls from one end of the map to the other, down
+    /// the `run`. (On mirrored land the turned copy undoes it.)
+    fall: i32,
+}
+
+impl Nature {
+    fn new(seeds: &mut Seeds) -> Nature {
+        let grain = seeds.next() as u16;
+        let skew = (seeds.unit() / 4 - ONE / 8) as u16;
+        let run = seeds.next() as u16;
+        let vale = seeds.unit();
+        Nature {
+            ranges: Lie::new(Angle(grain), ONE + mul(ONE * 80 / 100, seeds.unit())),
+            hills: Lie::new(
+                Angle(grain.wrapping_add(skew)),
+                ONE + mul(ONE * 60 / 100, seeds.unit()),
+            ),
+            hill_cell: 44 + (seeds.next() % 44) as i32,
+            hill_high: ONE * 90 / 100 + mul(ONE * 110 / 100, seeds.unit()),
+            run: Lie::new(Angle(run), ONE),
+            // Two lands in three lie round a vale, the rest have a spine.
+            vale: mul(vale - ONE / 3, ONE * 27 / 10),
+            fall: mul(ONE * 16 / 10, seeds.unit()),
+        }
+    }
 }
 
 /// `t` tiles as a fixed-point length scaled from a 512-tile map to one
@@ -50,6 +95,7 @@ pub(super) fn raw_land(n: usize, seeds: &mut Seeds, dials: &Dials, calm: &Grid) 
 fn raw_land_at(n: usize, seeds: &mut Seeds, dials: &Dials, calm: &Grid) -> (Grid, Parts) {
     // Lengths on the map being made, in this grid's tiles.
     let scaled = |t: i32| scaled(n * 2, t) / 2;
+    let nature = Nature::new(seeds);
     let broad = warp(
         &fbm(n, seeds.next(), (n as i32) * ONE / 2, 5),
         seeds,
@@ -57,13 +103,19 @@ fn raw_land_at(n: usize, seeds: &mut Seeds, dials: &Dials, calm: &Grid) -> (Grid
         (n as i32) * ONE * 2 / 5,
     );
     let hills = warp(
-        &fbm(n, seeds.next(), (n as i32) * ONE / 8, 5),
+        &fbm_laid(n, seeds.next(), scaled(nature.hill_cell), 5, &nature.hills),
         seeds,
         scaled(30),
         (n as i32) * ONE / 6,
     );
     let mask_raw = warp(
-        &fbm(n, seeds.next(), (n as i32) * ONE * 10 / 22, 4),
+        &fbm_laid(
+            n,
+            seeds.next(),
+            (n as i32) * ONE * 10 / 22,
+            4,
+            &nature.ranges,
+        ),
         seeds,
         scaled(128),
         (n as i32) * ONE / 3,
@@ -79,17 +131,45 @@ fn raw_land_at(n: usize, seeds: &mut Seeds, dials: &Dials, calm: &Grid) -> (Grid
             .map(|(&m, &c)| mul(smoothstep(cut - ONE * 3 / 100, cut + ONE / 10, m), ONE - c))
             .collect(),
     };
-    let ridges = ridged(n, seeds, (n as i32) * ONE / 5, 6, scaled(36));
+    let ridges = ridged(
+        n,
+        seeds,
+        (n as i32) * ONE / 5,
+        6,
+        scaled(36),
+        &nature.ranges,
+    );
+    // Rolling country here, flat country there.
+    let rolling = fbm(n, seeds.next(), (n as i32) * ONE / 3, 2);
+    let sway = fbm(n, seeds.next(), (n as i32) * ONE / 3, 3);
+    let half = i64::from(n as i32 * ONE / 2);
     let h = Grid::from_fn(n, |x, y| {
         let i = y * n + x;
         let r = ridges.v[i];
         // The crests to the power 1.5 (the prototype's 1.4), so they
         // sharpen.
         let r15 = mul(r, super::field::sqrt(r));
+        // The great fall of the country: how far along and across it, as
+        // shares of half the map, the line down its middle swaying.
+        let one = i64::from(ONE);
+        let (u, v) = nature
+            .run
+            .along(x as i64 * one - half, y as i64 * one - half);
+        let (u, v) = ((u * one / half) as i32, (v * one / half) as i32);
+        let off = (v + mul(ONE * 9 / 10, sway.v[i] - ONE / 2)).abs();
+        let side = smoothstep(ONE / 20, ONE * 95 / 100, off);
+        let side = if nature.vale > 0 { side } else { ONE - side };
+        let slant = (ONE - u.clamp(-ONE, ONE)) / 2;
+        let high = mul(
+            nature.hill_high,
+            lerp(ONE * 35 / 100, ONE * 13 / 10, rolling.v[i]),
+        );
         WATER_LINE
             + ONE * 6 / 10
-            + 2 * broad.v[i]
-            + mul(ONE * 12 / 10, hills.v[i])
+            + mul(ONE * 13 / 10, broad.v[i])
+            + mul(high, hills.v[i])
+            + mul(nature.vale.abs(), side)
+            + mul(nature.fall, slant)
             + mul(mask.v[i], ONE * 8 / 10 + mul(dials.peaks, r15))
     });
     (h, Parts { mask, ridges })

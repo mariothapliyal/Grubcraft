@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::field::{Grid, ONE, hypot, lerp, mul, smoothstep};
+use super::field::{Grid, ONE, fbm, hypot, lerp, mul, smoothstep};
 use super::{Dials, WATER_LINE};
 use crate::conquest::{SHARE, SharePiece, TOADS};
 use crate::def::{Kind, Pos};
@@ -96,6 +96,8 @@ const OUTER_PERCENT: i64 = 140;
 /// higher still (fixed-point tiles).
 const FLOOR: i32 = ONE * 24 / 10;
 const RISE: i32 = ONE * 42 / 10;
+/// How far the bowl is bent out of round, as a share of the map's side.
+const BENT_PERCENT: i32 = 7;
 /// A gap's floor over the bowl's floor, so water leaves by it.
 const GAP: i32 = ONE / 10;
 
@@ -128,8 +130,8 @@ impl Preset {
 
     /// The tiles that stay dry, where no rain falls: Hollow Lung's bowl is
     /// cut into `h` (see [`bowl`]); other land has none.
-    pub(super) fn bowl(self, h: &mut Grid) -> Option<Vec<bool>> {
-        self.rim_shrines().then(|| bowl(h))
+    pub(super) fn bowl(self, h: &mut Grid, seed: u32) -> Option<Vec<bool>> {
+        self.rim_shrines().then(|| bowl(h, seed))
     }
 }
 
@@ -138,31 +140,34 @@ impl Preset {
 ///
 /// The bowl is round the middle of the map's turned copy (so the south
 /// half stays the north's turned copy): a flat floor, a rim a smooth rise
-/// away, and a slope outside the rim down to the land.
-fn bowl(h: &mut Grid) -> Vec<bool> {
+/// away, and a slope outside the rim down to the land. No ring in nature is
+/// a circle: the whole of it is bent by noise, a tile and its turned copy
+/// opposite ways.
+fn bowl(h: &mut Grid, seed: u32) -> Vec<bool> {
     let n = h.n;
     let rim = i64::from(rim_radius(n));
     let floor = rim * FLOOR_PERCENT / 100;
     let outer = rim + rim * OUTER_PERCENT / 100;
     let detail = h.blur(4, 2);
+    let bent = [0, 1].map(|k| fbm(n, seed.wrapping_add(k), n as i32 * ONE / 6, 3));
+    let far = n as i32 * ONE * BENT_PERCENT / 100;
     let mut dry = vec![false; n * n];
     for y in 0..n {
         for x in 0..n {
             let i = y * n + x;
             // Half tiles from the middle of the map (n - 1) / 2.
-            let (dx2, dy2) = (2 * x as i64 - (n as i64 - 1), 2 * y as i64 - (n as i64 - 1));
-            let r = i64::from(hypot(
-                (dx2 * i64::from(ONE) / 2) as i32,
-                (dy2 * i64::from(ONE) / 2) as i32,
-            ));
+            let bend = |k: usize| mul(far, bent[k].v[i] - bent[k].v[n * n - 1 - i]);
+            let from = |t: usize| (2 * t as i32 - (n as i32 - 1)) * (ONE / 2);
+            let (dx, dy) = (from(x) + bend(0), from(y) + bend(1));
+            let r = i64::from(hypot(dx, dy));
             if r >= outer * i64::from(ONE) {
                 continue;
             }
             // How high the rim stands here: its full height away from the
             // four gaps (on the axes), the floor's in them. |sin 2a| is
             // 2|xy| / r^2.
-            let r2 = (dx2 * dx2 + dy2 * dy2).max(1);
-            let sin2 = (4 * dx2.abs() * dy2.abs() * i64::from(ONE) / (2 * r2)) as i32;
+            let r2 = ((r * r) >> 16).max(1);
+            let sin2 = (2 * i64::from(dx.abs()) * i64::from(dy.abs()) / r2) as i32;
             let up = smoothstep(ONE * 5 / 100, ONE * 45 / 100, sin2.clamp(0, ONE));
             let crest = FLOOR + GAP + mul(RISE, up);
             let h0 = WATER_LINE;

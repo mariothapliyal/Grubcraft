@@ -32,6 +32,7 @@
 //! machine. All of it is whole-number maths.
 
 mod biome;
+mod course;
 mod erode;
 pub(crate) mod field;
 mod levels;
@@ -148,6 +149,19 @@ impl Habitat {
             .unwrap_or_default()
     }
 
+    /// What is left of it once its trees, scrub and bog are cleared: the
+    /// open ground round a start.
+    pub(crate) fn cleared(self) -> Habitat {
+        use Habitat::*;
+        match self {
+            OldGrowth | BirchFringe | FernHollow => Glade,
+            AlderCarr | PeatBog | SedgeTussock | ReedBed => WetMeadow,
+            ScrubEdge => Grassland,
+            TreeLine => HeatherMoor,
+            other => other,
+        }
+    }
+
     /// The biome it belongs to.
     pub fn land(self) -> Land {
         use Habitat::*;
@@ -188,6 +202,14 @@ pub(crate) struct Dials {
     /// height over the water line (fixed-point tiles) under which it is.
     pub(crate) fen_moist: i32,
     pub(crate) fen_height: i32,
+    /// How freely its rivers wander, 0 to a little over [`ONE`].
+    pub(crate) bends: i32,
+    /// How often a big river parts round an island, 0 to [`ONE`].
+    pub(crate) parts: i32,
+    /// The widest a river grows, fixed-point tiles.
+    pub(crate) widest: i32,
+    /// The biggest a lake may be, as one over this of the map.
+    pub(crate) lake_div: usize,
 }
 
 impl Dials {
@@ -196,6 +218,10 @@ impl Dials {
             sink: 0,
             fen_moist: ONE * 72 / 100,
             fen_height: ONE * 140 / 100,
+            bends: ONE,
+            parts: ONE / 2,
+            widest: 9 * ONE,
+            lake_div: 120,
             ..Dials::default()
         };
         match wildness {
@@ -230,6 +256,29 @@ impl Dials {
                 ..plain
             },
         }
+    }
+
+    /// The dials moved a good way by the seed, so two lands as wild as each
+    /// other are still different countries: one of lakes, one of a single
+    /// great river, one of bare moors. A launch map's own are its character
+    /// and stay; only its rivers differ.
+    fn varied(mut self, seeds: &mut Seeds, preset: Preset) -> Dials {
+        let mut between = |lo: i32, hi: i32| field::lerp(lo, hi, seeds.unit());
+        let mut part = |lo: i32, hi: i32| between(lo * ONE / 100, hi * ONE / 100);
+        self.bends = part(60, 140);
+        self.parts = part(20, 100);
+        self.widest = part(700, 1000);
+        let (hills, high, sharp) = (part(55, 145), part(80, 120), part(60, 120));
+        let (rivers, lakes, woods) = (part(75, 150), part(45, 150), part(-12, 12));
+        if preset == Preset::Standard {
+            self.mountains = mul(self.mountains, hills);
+            self.peaks = mul(self.peaks, high);
+            self.sharpness = mul(self.sharpness, sharp);
+            self.river_per_mille = mul(self.river_per_mille, rivers).max(5);
+            self.lake_div = mul(self.lake_div as i32, lakes) as usize;
+            self.forest += woods;
+        }
+        self
     }
 }
 
@@ -482,6 +531,10 @@ fn open_reach(n: usize) -> i32 {
     scaled(n, 40)
 }
 
+/// The least of [`open_reach`], in hundredths, that a start's ragged open
+/// ground reaches.
+const OPEN_LEAST: i32 = 66;
+
 /// Each tile's distance to the nearest of `starts`, whole tiles.
 fn near_starts(n: usize, starts: &[Pos]) -> Grid {
     Grid::from_fn(n, |x, y| {
@@ -498,8 +551,8 @@ fn near_starts(n: usize, starts: &[Pos]) -> Grid {
 }
 
 fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
-    let dials = what.preset.dials(what.wildness);
     let mut seeds = Seeds::new(what.seed);
+    let dials = (what.preset.dials(what.wildness)).varied(&mut seeds, what.preset);
     let mirrored = what.fairness == Fairness::Mirrored;
     let slots = what.slots(n);
     let near_slot = near_starts(n, &slots);
@@ -514,7 +567,7 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
     erode::thermal(&mut h, ONE * 18 / 10, 4);
     // Hollow Lung's bowl, once the land has weathered: no rain falls in it,
     // so it holds no lake.
-    let dry = what.preset.bowl(&mut h);
+    let dry = what.preset.bowl(&mut h, seeds.next());
     let (starts, near_start, shape) = if mirrored {
         for &s in &slots {
             let shape = clearing_shape(&mut seeds);
@@ -545,10 +598,15 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
     }
     let open_r = open_reach(n);
     // The open ground round each start, with a ragged edge: its reach
-    // wanders from three quarters to one and a quarter of `open_r`.
+    // wanders from two thirds to nearly one and a half of `open_r`.
     let ragged = fbm(n, seeds.next(), scaled(n, 24).max(8) * ONE, 3);
-    let keep: Vec<bool> = (near_start.v.iter().zip(&ragged.v))
-        .map(|(&d, &r)| d <= mul(open_r * ONE, ONE * 3 / 4 + r / 2))
+    let mut keep: Vec<bool> = (near_start.v.iter().zip(&ragged.v))
+        .map(|(&d, &r)| {
+            d <= mul(
+                open_r * ONE,
+                ONE * OPEN_LEAST / 100 + mul(ONE * 75 / 100, r),
+            )
+        })
         .collect();
 
     let (d, flow, body, mut bodies) = if mirrored {
@@ -556,28 +614,13 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
         // the water finds the same land on both sides.
         let seam = Seam::new(n, &mut seeds);
         seam.blend(&mut h);
-        let mut wet = water::water(&mut h, &mut seeds, &dials, &keep, dry.as_deref());
-        seam.select(&mut h.v);
-        // The seam is smoothed, but not the banks of high water, which
-        // would let it out.
-        let banks = wet.high_banks();
-        let unsmoothed = h.clone();
-        seam.smooth(&mut h);
-        for (i, &bank) in banks.iter().enumerate() {
-            if bank {
-                h.v[i] = unsmoothed.v[i];
-            }
-        }
+        seam.select(&mut keep);
+        let wet = water::water(&mut h, &mut seeds, &dials, &keep, dry.as_deref(), true);
         for v in &mut h.v {
             *v = soft_top(*v).max(0);
         }
         // The biomes read only fields that are their own turned copies, so
         // the woods and lands match across the halves without a seam.
-        seam.select(&mut wet.acc);
-        seam.select(&mut wet.river);
-        seam.select(&mut wet.lake);
-        seam.select(&mut wet.body);
-        seam.select(&mut wet.level);
         let sym = |mut g: Grid| {
             seam.blend(&mut g);
             g
@@ -591,7 +634,7 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
         seam.select(&mut d.habitat);
         (d, wet.flow, wet.body, wet.bodies)
     } else {
-        let wet = water::water(&mut h, &mut seeds, &dials, &keep, dry.as_deref());
+        let wet = water::water(&mut h, &mut seeds, &dials, &keep, dry.as_deref(), false);
         for v in &mut h.v {
             *v = soft_top(*v).max(0);
         }
@@ -699,10 +742,8 @@ fn move_starts(r: &mut Raster, shape: [u16; 3], seeds: &mut Seeds, reach: i32) -
     if moved == r.starts {
         return (before, false);
     }
-    // The meadow is the part of the clearing flattened however its edge
-    // wobbles; the open ground the least a start's ragged edge gives.
-    let meadow = clear_radius(n as usize) * 62 / 100;
-    let open = open_reach(n as usize) * 3 / 4;
+    // The least open ground a start's ragged edge gives.
+    let open = open_reach(n as usize) * OPEN_LEAST / 100;
     for (k, &at) in moved.iter().enumerate() {
         if at == r.starts[k] {
             continue;
@@ -722,10 +763,10 @@ fn move_starts(r: &mut Raster, shape: [u16; 3], seeds: &mut Seeds, reach: i32) -
                 }
                 r.cover[i] = gc_sim::Cover::Open as u8;
                 r.thicket[i] = false;
-                if d2 <= meadow * meadow {
-                    r.habitat[i] = Habitat::Grassland as u8;
-                    r.land[i] = Habitat::Grassland.land() as u8;
-                }
+                // (The country it lies in, less its woods and bog.)
+                let open = Habitat::from_u8(r.habitat[i]).cleared();
+                r.habitat[i] = open as u8;
+                r.land[i] = open.land() as u8;
             }
         }
     }
@@ -871,20 +912,6 @@ impl Seam {
                 v[j] = v[i];
             } else {
                 v[i] = v[j];
-            }
-        }
-    }
-
-    /// Smooth the land near the seam, where a river cut on one side may
-    /// meet uncut ground on the other: an average over a few tiles, the
-    /// same each side, so the copy stays exact.
-    fn smooth(&self, h: &mut Grid) {
-        let soft = h.blur(2, 2);
-        for i in 0..self.n * self.n {
-            let w = self.weight[i];
-            let near = ONE / 2 - (w - ONE / 2).abs(); // 0 far off, 0.5 on the seam
-            if near > ONE / 20 {
-                h.v[i] = soft.v[i];
             }
         }
     }

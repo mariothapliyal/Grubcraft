@@ -7,7 +7,7 @@
 //! Everything is integer maths with a fixed order of work, so the same
 //! seed makes the same fields on every machine.
 
-use gc_fixed::{Fx, Pcg32, isqrt_u64};
+use gc_fixed::{Angle, Fx, Pcg32, isqrt_u64};
 
 /// Fixed point: 1.0, and one tile of height or distance.
 pub(crate) const ONE: i32 = 1 << 16;
@@ -504,6 +504,58 @@ pub(crate) fn fbm(n: usize, seed: u32, cell: i32, octaves: usize) -> Grid {
     fbm_raw(n, seed, cell, octaves).stretch(5, 995)
 }
 
+/// Which way a land's folds lie: noise read through it has swells drawn out
+/// `long` times along the grain and squeezed as much across it, and no
+/// lattice of its own running square to the map.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lie {
+    cos: i64,
+    sin: i64,
+    long: i64,
+}
+
+impl Lie {
+    pub(crate) fn new(way: Angle, long: i32) -> Lie {
+        Lie {
+            cos: i64::from(way.cos().raw()),
+            sin: i64::from(way.sin().raw()),
+            long: i64::from(long.max(ONE / 2)),
+        }
+    }
+
+    /// How far a point is along the grain and across it.
+    pub(crate) fn along(&self, x: i64, y: i64) -> (i64, i64) {
+        (
+            (x * self.cos + y * self.sin) >> 16,
+            (y * self.cos - x * self.sin) >> 16,
+        )
+    }
+}
+
+/// [`fbm`] lying along `lie`.
+pub(crate) fn fbm_laid(n: usize, seed: u32, cell: i32, octaves: usize, lie: &Lie) -> Grid {
+    let one = i64::from(ONE);
+    Grid::from_fn(n, |x, y| {
+        let (u, v) = lie.along(x as i64 * one, y as i64 * one);
+        let (u, v) = (u * one / lie.long, v * lie.long / one);
+        let mut c = i64::from(cell.max(ONE));
+        let (mut sum, mut norm) = (0i64, 0i64);
+        for k in 0..octaves as u32 {
+            if c < one * 3 / 2 {
+                break;
+            }
+            let s = seed.wrapping_add(0x9e37_79b9_u32.wrapping_mul(k + 1));
+            let off = i64::from(s & 0xffff) * 37;
+            let v = value_noise(s, u * one / c + off, v * one / c + off / 3);
+            sum += i64::from(v) << (16 - k);
+            norm += 1 << (16 - k);
+            c /= 2;
+        }
+        (sum / norm.max(1)) as i32
+    })
+    .stretch(5, 995)
+}
+
 /// `field` bent by noise: each tile reads the field up to `strength` tiles
 /// (fixed point) away, in a direction set by two fractal noises with
 /// swells `scale` tiles across.
@@ -525,8 +577,15 @@ pub(crate) fn warp(field: &Grid, seeds: &mut Seeds, strength: i32, scale: i32) -
 
 /// Ridged multifractal noise, 0 to [`ONE`]: sharp, branching crests, each
 /// layer weighted by the one before so detail gathers on the ridges, then
-/// warped by `bend` tiles.
-pub(crate) fn ridged(n: usize, seeds: &mut Seeds, cell: i32, octaves: usize, bend: i32) -> Grid {
+/// warped by `bend` tiles. The crests run along `lie`.
+pub(crate) fn ridged(
+    n: usize,
+    seeds: &mut Seeds,
+    cell: i32,
+    octaves: usize,
+    bend: i32,
+    lie: &Lie,
+) -> Grid {
     let mut out = vec![0i64; n * n];
     let mut weight = vec![ONE; n * n];
     let (mut c, mut total) = (cell, 0i64);
@@ -534,7 +593,7 @@ pub(crate) fn ridged(n: usize, seeds: &mut Seeds, cell: i32, octaves: usize, ben
         if c < 2 * ONE {
             break;
         }
-        let o = fbm(n, seeds.next(), c, 1);
+        let o = fbm_laid(n, seeds.next(), c, 1, lie);
         let amp = 1i64 << (16 - k);
         for i in 0..n * n {
             let s = ONE - (2 * o.v[i] - ONE).abs();
