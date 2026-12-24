@@ -95,6 +95,23 @@ def wrap(m,p):
     V,F,_,_=measure.marching_cubes(g,.55); w=trimesh.Trimesh(V-3,F[:,::-1]); w.apply_transform(v.transform)
     if w.volume<0: w.invert()
     return max(w.split(only_watertight=False),key=lambda c:len(c.faces))
+def star(v,f,seg,rings):
+    """a clean closed far skull: rays from the middle out to the surface (decimation folds it)"""
+    M=trimesh.Trimesh(v,f); O=np.array([0,.05,-.05]); D=[]
+    for i in range(rings+1):
+        a=np.pi*i/rings
+        for j in range(seg if 0<i<rings else 1): t=2*np.pi*(j+.5)/seg; D.append((np.sin(a)*np.cos(t),np.sin(a)*np.sin(t),np.cos(a)))
+    D=np.array(D); loc,ir,_=M.ray.intersects_location(np.tile(O,(len(D),1)),D,multiple_hits=True); R=np.full(len(D),.5)
+    for k in range(len(D)):
+        q=loc[ir==k]
+        if len(q): R[k]=np.linalg.norm(q-O,axis=1).max()
+    V=O+D*R[:,None]; I=lambda i,j:0 if i==0 else len(D)-1 if i==rings else 1+(i-1)*seg+j%seg; F=[]
+    for i in range(rings):
+        for j in range(seg):
+            a,b,c,d=I(i,j),I(i+1,j),I(i+1,j+1),I(i,j+1)
+            if i<rings-1: F.append((a,b,c))
+            if i>0: F.append((a,c,d))
+    m=trimesh.Trimesh(V,np.array(F),process=False); return m.vertices,m.faces,m.vertex_normals
 if __name__=='__main__':
     o={}; F='/mnt/project-files/assets-src/revamp/concord/_shared/bones.npz'; k=np.load(F).files
     pick=lambda *w:[n[:-2] for n in k if n.endswith('|V') and any(x in n.lower() for x in w)]
@@ -105,5 +122,6 @@ if __name__=='__main__':
     m=real(['Left femur'],F); m.apply_translation(-m.centroid); w,vv=np.linalg.eigh(np.cov(m.vertices.T)); z=vv[:,2]*np.sign(vv[2,2]); x=np.cross((0,1,0),z); x/=np.linalg.norm(x); m.vertices=m.vertices@np.stack([x,np.cross(z,x),z],1); lo,hi=m.bounds; m.apply_translation(-(lo+hi)/2); m.apply_scale(6.36/(hi-lo)[2])
     mid=m.vertices[np.abs(m.vertices[:,2])<1]; r=np.hypot(*(mid[:,:2]-mid[:,:2].mean(0)).T).mean(); s_=.27/r; print('shaft',r); m.vertices[:,:2]=(m.vertices[:,:2]-[*mid[:,:2].mean(0)])*min(s_,1.35)
     ex=np.abs(m.bounds[:,0]).max()+.02; bake('femur',m,(260,100,44,20),(ex,3.2),768,o,wrap(m,.05))
+    for l,(s_,r_) in {2:(8,8),3:(6,4)}.items(): o['skull_v%d'%l],o['skull_f%d'%l],o['skull_n%d'%l]=star(o['skull_v0'],o['skull_f0'],s_,r_)
     np.savez_compressed('bones.npz',**o)
     cv2.imwrite('/tmp/b.png',np.hstack([np.hstack([(o[k][s][...,:3][...,::-1]*.5+.5)*255*o[k][s][...,3:4]*(o[k][s][...,4:5]*.5+.5) for s in(0,1)])[:512] for k in('skull_img','femur_img')]).astype(np.uint8))

@@ -58,6 +58,13 @@ class Look:
     """one look at one detail level"""
     def __init__(s,A,look,lod,cells=None):
         s.A,s.look,s.lod=A,look,lod; s.i=[];s.inst=0;s.part=None;s.p=[];s.n=[];s.uv=[];s.c=[];s.g=[]; s.cells=cells; s.cur=None; s.dmg=[]; s.top=99; s.T=np.eye(4); s.skip=False
+    real=None; fine=True; eco=False; topf=None; farall=False
+    def as_(s,look):
+        """draw as another look, e.g. the finished lower half of an upgrade still being built"""
+        class C:
+            def __enter__(q): q.o=(s.look,s.real,s.top); s.real=s.real or s.look; s.look=look; s.top=99
+            def __exit__(q,*a): s.look,s.real,s.top=q.o
+        return C()
     def at(s,o=(0,0,0),rz=0,M=None,sc=1):
         """with L.at(...): moves everything drawn inside"""
         class C:
@@ -69,19 +76,23 @@ class Look:
         return C()
     def gone(s,p,m=.0):
         """is this spot broken off or not built yet?"""
-        w=s.T[:3,:3]@V(*p)+s.T[:3,3]; return w[2]>s.top or any(np.linalg.norm(w-V(*c))<r*1.05+m for c,r in s.dmg)
+        w=s.T[:3,:3]@V(*p)+s.T[:3,3]; return w[2]>s.top or (s.topf is not None and w[2]>s.topf(w[None])[0]) or any(np.linalg.norm(w-V(*c))<r*1.05+m for c,r in s.dmg)
     def cutf(s,bw=.25,bh=.142):
         if s.lod==3: bw,bh=.6,.568
-        if s.lod==2: bw,bh=.4,.284
+        if s.lod==2: bw,bh=(.5,.426) if s.dmg else (.4,.284)
+        if s.lod==1 and s.eco and s.dmg: bw,bh=.35,.284
+        if s.topf is not None:
+            f=lambda g,o,u,v:blocks(g,o,u,v,lambda W,C:W[:,2]<s.topf(W),bw*.5,bh)
+            return (lambda g,o,u,v:hole_cut(s.dmg,bw*.5,bh*.5)(f(g,o,u,v),o,u,v)) if s.dmg else f
         if s.dmg: return hole_cut(s.dmg,bw,bh)
-        if s.top<90: return height_cut(s.top,bw=bw,bh=bh)
+        if s.top<90: return height_cut(s.top,bw=bw,bh=bh) if s.lod<3 else (lambda g,o,u,v:g.intersection(sg.box(-99,-99,99,(s.top-o[2])/max(v[2],1e-6))) if v[2]>.5 else g)
     def add(s,ch,P,N,UV,cell=None):
         """P (n,3,3) triangles, N same or (3,), UV (n,3,2) metres in the chart"""
         P=np.asarray(P,float).reshape(-1,3,3)
         if not len(P) or s.skip: return
         N=np.broadcast_to(np.asarray(N,float),P.shape); R=s.T[:3,:3]
         P=P@R.T+s.T[:3,3]; N=N@R.T; N=N/(np.linalg.norm(N,axis=-1,keepdims=True)+1e-12)
-        if ch.first is None: ch.first=(s.look,s.lod)
+        if ch.first is None: ch.first=(s.real or s.look,s.lod)
         if s.cells is not None and cell is None:
             if s.cur is not None: cell=s.cur
             else: cell=s.cells.of(P.reshape(-1,3).mean(0))
@@ -106,7 +117,7 @@ class Look:
         """bevelled block. rot: 3x3 whose columns are its axes. skip: faces left out, e.g. '-z'"""
         c=V(*c); S=V(*size); R=np.eye(3) if rot is None else np.asarray(rot,float); k=key or '%s_%d_%d_%d'%(mat,*np.round(S*100))
         if key is None: k+='_%d'%(zlib.crc32(repr(np.round(c@[1,3.3,7.7],2)).encode())%nv)
-        bev=bev if s.lod==0 else 0; h=S/2; sk=[] if s.look=='pieces' else skip.split()
+        bev=bev if s.lod==0 else 0; h=S/2; sk=[] if s.look=='pieces' else ['-z']*('-z' in skip) if s.look=='s1' else skip.split()
         for ax in range(3):
             # face frame: u horizontal, v up where possible
             ua,va={0:(1,2),1:(0,2),2:(0,1)}[ax]
@@ -175,11 +186,11 @@ class Look:
         o,u,v=V(*o),nrm(u),nrm(v); n=np.cross(u,v); b=poly.bounds; W,H=wh or (b[2],b[3])
         fr=s.A(key+'F',W,H,mat,uo=uo,vo=vo,**op) if front else None
         fc=s.A(key+'far',W,H,'far',dens=fardens,plane=(s.T[:3,:3]@o+s.T[:3,3],s.T[:3,:3]@u,s.T[:3,:3]@v)) if far else fr
-        if fc is not fr and fc.first is None and s.look=='final': fc.first=('final',0)
+        if fc is not fr and fc.first is None and (s.farall or s.look=='final' and s.real is None): fc.first=(s.real or s.look,0)
         bk=s.A(key+'B',W,H,back,dens=backdens) if back else None
         rm=s.A('rim_%s_%d'%(rim or mat,round(t*100)),1.,t,rim or mat,dens=.8)
         g=poly
-        if holes is not None and not(s.lod>=2 and s.look not in('s1','s2')): g=g.difference(holes)
+        if holes is not None and not(s.lod==3 or s.lod==2 and s.look not in('s1','s2')): g=g.difference(holes)
         if cut is not None: g=cut(g,s.T[:3,:3]@o+s.T[:3,3],s.T[:3,:3]@u,s.T[:3,:3]@v)
         parts=[(None,g)]
         if s.cells is not None and s.cur is None: parts=s.cells.split(g,o,u,v,s.lod,s.T)
@@ -195,11 +206,12 @@ class Look:
                 if c is not None: s.add(c,X(pt)[ix],n,pt[ix],cell)
                 if bk is not None and (s.lod<3 or s.look!='final'): 
                     q2=pt.copy(); q2[:,0]=W-q2[:,0]; s.add(bk,X(pt,t)[ix[:,::-1]],-n,q2[ix[:,::-1]],cell)
-                if t>0 and (s.lod<3 or s.look in('pieces','s1','s2')):
+                if t>0 and (s.lod<3 or s.look!='final'):
                     for r in R:
                         for a,b_ in zip(r,np.roll(r,-1,0)):
                             l=np.linalg.norm(b_-a)
                             if l<1e-5: continue
+                            if s.lod==3 and s.look!='pieces' and ((b_-a)[1]*u-(b_-a)[0]*v)[2]<.5*l: continue
                             m=max(1,math.ceil(l-1e-6)); st=(b_-a)/m; off=(zlib.crc32(repr(np.round(a,2)).encode())%50)/100*(1-l/m) if m==1 else 0
                             for i in range(m):
                                 p0,p1=a+st*i,a+st*(i+1); nn=st[1]*u-st[0]*v; A0,A1,B0,B1=X(p0),X(p1),X(p0,t),X(p1,t); w=min(1,l/m)
@@ -208,7 +220,7 @@ class Look:
     def bone(s,name,c,scale,R=None,length=None,nv=2,dens=None,mat='bonemesh',minl=0):
         """skull (faces -Y) or femur (along Z). scale: metres per unit. length stretches a femur's shaft."""
         if Look._B is None: Look._B=dict(np.load(HERE+'/bones.npz'))
-        B=Look._B; l=min(s.lod+minl,2); p=B[f'{name}_v{l}'].copy(); f=B[f'{name}_f{l}']; n=B[f'{name}_n{l}']; ex,ez=B[name+'_ext']
+        B=Look._B; l=min(s.lod+minl,3 if minl>1 else 2); p=B[f'{name}_v{l}'].copy(); f=B[f'{name}_f{l}']; n=B[f'{name}_n{l}']; ex,ez=B[name+'_ext']
         q=p.copy(); 
         if length is not None:
             half=length/scale/2; d=half-3.; z=p[:,2]; p[:,2]=np.where(np.abs(z)<2,z/2*(2+d),z+np.sign(z)*d)
@@ -325,6 +337,8 @@ MATS=dict(
  paper=('plaster',.8,'#CFC2A0',.4,.4,.1,0,None,.7), wax=('iron',.5,'#7E1C24',.3,.3,-.3,0,None,.4), rope=('wool',.12,'#7D6A4A',1.,1.5,.1,0,None,.8),
  ink=('timber',1.1,'#25304A',1.1,1.2,-.1,0,'#5D5144',.9), earth=('ground',1.3,'#5A4C3A',1.,1.2,0,0,None,.4),
  cloth=('wool',.16,'#A79C86',.8,.9,.1,0,None,.9), team=('wool',.16,'#C9C6C0',.55,.9,.05,0,None,.8), teamwood=('timber',1.1,'#BDB9B2',1.0,1.3,-.05,0,'#7A634B',.9),
+ slab=('rock',1.6,'#4E4D52',.8,1.1,.02,0,'#77757A',1.), stain=('timber',1.1,'#25304A',1.1,1.2,-.1,0,'#5D5144',.9),
+ crackdark=('rock',1.6,'#0D0B0A',.5,.4,.1,0,None,.2), ossa=('bone2',.9,'#8F8166',.7,.6,.02,0,None,1.2),
  glass=('iron',.7,'#0F1316',.6,.3,-.45,0,None,.6),
 )
 def shade(ch,k,P,Nw,ao):
@@ -333,6 +347,7 @@ def shade(ch,k,P,Nw,ao):
     u=(np.arange(W)-pad+.5)/pxu; v=(ch.ph-(np.arange(H)-pad+.5))/pxv; U,V_=np.meshgrid(u.astype(np.float32),v.astype(np.float32)); r=rnd(ch.key); o=ch.o
     mat=ch.mat; team=np.zeros((H,W),np.float32); emi=np.zeros((H,W,3),np.float32); pane=None; d=np.clip((pxu*pxv)**.5,20,1500)
     if mat.startswith('pane'): pane=mat[5:]; mat='glass'
+    names=mat.startswith('name'); mat='stone' if names else mat
     img=None
     if mat=='bonemesh': img=o['img']; mat='bone'
     M=MATS[mat]; sc=M[1]; masonry=mat in('brick','brickdark','core')
@@ -346,8 +361,25 @@ def shade(ch,k,P,Nw,ao):
         q=ss(.4,1.7,fine+.5*big); A=A*(1-q[...,None]*.6)+hexc('#4A3B2C')*q[...,None]*.6; mt+=q*.45; A=A*(1+.10*st[...,None])
     if o.get('sheet'):   # copper laid in sheets: laps between the standing seams, each sheet its own tone
         bw,rh=o['sheet']; iu=np.floor(U/bw); yv=V_/rh+(iu%2)*.5; iv=np.floor(yv); f=(yv-iv)*rh; rr=np.sin(iu*12.9+iv*78.2+ch.seed%50)*43758.5; rr=rr-np.floor(rr); A=A*(1+(rr-.5)*.34)[...,None]; l=np.exp(-f/.014); A=A*(1-l*.6)[...,None]; N=N+np.dstack([(rr-.5)*.10,-np.exp(-np.abs(f-.01)/.010)*.9,np.zeros((H,W))]); bu=(U/bw)%1; N[...,0]+=np.sin(bu*6.283)*.10
+    if o.get('jv'): j=o['jv']; f=(V_/j)%1; f=np.minimum(f,1-f)*j; q=np.exp(-f/.006); A=A*(1-q*.75)[...,None]
     if o.get('joints'):
         j=o['joints']; f=(U/j)%1; f=np.minimum(f,1-f)*j; q=np.exp(-f/.006); A=A*(1-q*.75)[...,None]; N=N+np.dstack([q*np.sign(((U/j)%1)-.5)*.8,np.zeros((H,W,2))]); rr=np.sin(np.floor(U/j)*12.9+1)*43758.5; rr-=np.floor(rr); A=A*(.86+.28*rr)[...,None]
+    if mat=='slab':      # dressed blocks in running bond
+        bw,rh=.52,.355; yv=V_/rh; iv=np.floor(yv); xu=(U+uo)/bw+(iv%2)*.5; iu=np.floor(xu); fx=(xu-iu)*bw; fy=(yv-iv)*rh; ex=np.minimum(fx,bw-fx); ey=np.minimum(fy,rh-fy); e=np.minimum(ex,ey); rr=np.sin(iu*12.9+iv*78.2+3)*43758.5; rr=rr-np.floor(rr)
+        A=A*(.80+.40*rr)[...,None]; q=1-ss(.004,.011,e); A=A*(1-q*.7)[...,None]; w=np.exp(-np.maximum(e-.006,0)/.012); N=N+np.dstack([np.sign(fx-bw/2)*(ex<ey)*w*.7,np.sign(fy-rh/2)*(ey<=ex)*w*.7,np.zeros((H,W))])
+    if mat=='ossa':      # thigh bones stacked like firewood, knuckle ends out
+        p_,q_=.092,.080; best=np.zeros((H,W),np.float32)-1; col=np.zeros((H,W),np.float32); h1=lambda a,b,c:(lambda z:z-np.floor(z))(np.sin(a*12.9+b*78.2+c+ch.seed%97)*43758.5); xu=U+uo
+        for dj in(-1,0,1):
+            iv=np.floor(V_/q_)+dj; iu0=np.floor(xu/p_-(iv%2)*.5)
+            for di in(-1,0,1):
+                iu=iu0+di; cx=(iu+.5+(iv%2)*.5+(h1(iu,iv,1)-.5)*.22)*p_; cy=(iv+.5+(h1(iu,iv,2)-.5)*.22)*q_; t_=(h1(iu,iv,3)-.5)*2.2; R0=.030+.007*h1(iu,iv,4); X=xu-cx; Y=V_-cy; a_=X*np.cos(t_)+Y*np.sin(t_); b_=-X*np.sin(t_)+Y*np.cos(t_)
+                hh=np.maximum(*[1-((a_-s_*R0*.62)**2+(b_*.86)**2)/(R0*.92)**2 for s_ in(-1,1)]); hh=np.sqrt(np.clip(hh,0,1))*(.75+.35*h1(iu,iv,5)); hh=np.where(hh>0,hh,-1); w_=hh>best; best=np.where(w_,hh,best); col=np.where(w_,h1(iu,iv,6),col)
+        hm=cv2.GaussianBlur(np.clip(best,0,1.2),(0,0),max(.4,d*.0016)); gy,gx=np.gradient(hm); N=N+np.dstack([-gx*d*.018,gy*d*.018,np.zeros((H,W))]); A=A*(.55+.75*ss(.0,.7,hm))[...,None]*(.80+.45*col)[...,None]; dk=(1-ss(.02,.35,hm)); A=A*(1-dk[...,None]*.86)+hexc('#17110C')*dk[...,None]*.86; ao=ao*(1-.45*dk)
+    if names:            # carved names: rows of cut strokes with a little old gilding left in them
+        rh=.052; m_=.022; iv=np.floor((V_-m_)/rh); fy=((V_-m_)/rh-iv); cw=.021; ic=np.floor(U/cw+iv*.37); fx=U/cw+iv*.37-ic; h1=lambda a,b,c:(lambda z:z-np.floor(z))(np.sin(a*12.9+b*78.2+c+ch.seed%97)*43758.5)
+        word=h1(np.floor(ic/6),iv,1)>.12; let=(h1(ic,iv,2)>.14)&word; inn=(U>m_)&(U<ch.w-m_)&(V_>m_)&(V_<ch.h-m_*1.4); k1=np.abs(fx-.25-.2*h1(ic,iv,3))<.13; k2=(np.abs(fy-.30-.4*h1(ic,iv,4))<.09)&(np.abs(fx-.5)<.36); k3=np.abs(fx-.5-(fy-.5)*(h1(ic,iv,5)-.5)*1.6)<.11
+        st_=(np.where(h1(ic,iv,6)<.4,k1|k2,np.where(h1(ic,iv,6)<.7,k3|k2,k1|k3)))&let&inn&(np.abs(fy-.5)<.33); q=cv2.GaussianBlur(st_.astype(np.float32),(0,0),max(.5,d*.0012)); gy,gx=np.gradient(q); N=N+np.dstack([gx*1.6,-gy*1.6,np.zeros((H,W))]); gild=q*ss(-.6,.6,fine)
+        A=A*(1-q[...,None]*.72)+hexc('#A8854A')*gild[...,None]*.75; mt=mt+gild*.6; R=R-gild*.15
     if o.get('jit'): A=A*(1+r.uniform(-1,1)*o['jit'])
     if pane is not None:
         pw,phh=.085,.115; gu,gv=U/pw,V_/phh; iu,iv=np.floor(gu),np.floor(gv); du=np.minimum(gu%1,1-gu%1)*pw; dv=np.minimum(gv%1,1-gv%1)*phh; lead=1-ss(.004,.009,np.minimum(du,dv)); rr=np.sin(iu*12.9+iv*78.2+ch.seed%100)*43758.5; rr=rr-np.floor(rr); r2=np.sin(iu*39.3+iv*11.1+ch.seed%77)*24634.6; r2=r2-np.floor(r2)
@@ -374,7 +406,7 @@ def shade(ch,k,P,Nw,ao):
     sk=ss(.25,1.8,st+.35*big)*down*.42*ds; A=A*(1-sk[...,None])+A*hexc('#5A5042')*sk[...,None]
     if not o.get('noground'):
         gr=ss(.75,.0,wz-.12*big)*ss(-.05,.02,wz+.4)*.6*ds; mud=hexc('#4E4636')*(.7+.5*lum/ml); A=A*(1-gr[...,None])+mud*gr[...,None]*(1-.0); team=team*(1-gr*.5); R=np.clip(R+gr*.15,0,1)
-        gm=ss(.8,1.7,fnoise(wx,wz,2.,1.1,5)+.6*ss(1.3,.1,wz)+.35*occ)*.55*(mat in('brick','brickdark','stone','darkstone','cobble','slate','plaster','core')); A=A*(1-gm[...,None])+hexc('#4B5230')*(.7+.5*lum/ml)*gm[...,None]
+        gm=ss(.8,1.7,fnoise(wx,wz,2.,1.1,5)+.6*ss(1.3,.1,wz)+.35*occ)*.55*(mat in('brick','brickdark','stone','darkstone','cobble','slate','plaster','core','slab')); A=A*(1-gm[...,None])+hexc('#4B5230')*(.7+.5*lum/ml)*gm[...,None]
     up=ss(.55,.95,Nw[...,2])*ss(-.2,1.4,fine+.5*big)*.35*ds*(mat not in('glass','cobble')); A=A*(1-up[...,None])+hexc('#5B5344')*up[...,None]
     mt=mt*(1-.6*np.clip(g+up,0,1)); R=np.clip(R+.12*up+.10*g,.08,1)
     if o.get('soot') is not None: pass
@@ -439,10 +471,10 @@ def bake(A,looks,size,out,log=print):
     with cf.ThreadPoolExecutor(4) as e: list(e.map(one,A.l))
     log('surfaces %.0fs'%(time.time()-t0))
     far=[c for c in A.l if c.mat=='far' and c.first]
-    if far and ('final',0) in looks:
-        L=looks['final',0]; P,N,T,C,G=lookups(L,A); sc=rs.EmbreeScene(); TriangleMesh(sc,P.astype(np.float32)); tx=np.array([1.,0,0])
+    for lk in sorted({c.first[0] for c in far}):
+        L=looks[lk,0]; P,N,T,C,G=lookups(L,A); sc=rs.EmbreeScene(); TriangleMesh(sc,P.astype(np.float32)); tx=np.array([1.,0,0])
         E1=P[:,1]-P[:,0];E2=P[:,2]-P[:,0];t1=T[:,1]-T[:,0];t2=T[:,2]-T[:,0]; det=t1[:,0]*t2[:,1]-t1[:,1]*t2[:,0]; det=np.where(np.abs(det)<1e-12,1e-12,det); TT=(E1*t2[:,1:2]-E2*t1[:,1:2])/det[:,None]; TT/=np.linalg.norm(TT,axis=1)[:,None]+1e-9
-        for c in far:
+        for c in [c for c in far if c.first[0]==lk]:
             o,u,v=c.o['plane']; nn=np.cross(u,v); W,H=c.pw+2*pad,c.ph+2*pad; us=(np.arange(W)-pad+.5)/c.pw*c.w; vs=(1-(np.arange(H)-pad+.5)/c.ph)*c.h; U,Vv=np.meshgrid(np.clip(us,.004,c.w-.004),np.clip(vs,.004,c.h-.004)); O=(o+U[...,None]*u+Vv[...,None]*v).reshape(-1,3)
             r=sc.run((O+nn*.34).astype(np.float32),np.tile(-nn,(len(O),1)).astype(np.float32),output=1); pid=r['primID']; ok=(pid>=0)&(r['tfar']<.75); pid=np.where(ok,pid,0); b1,b2=r['u'],r['v']; b0=1-b1-b2
             t=T[pid,0]*b0[:,None]+T[pid,1]*b1[:,None]+T[pid,2]*b2[:,None]; ix=np.clip((t*size).astype(int),0,size-1); y,x=ix[:,1],ix[:,0]; no=nor[y,x]/127.5-1; Nw=N[pid,0]*b0[:,None]+N[pid,1]*b1[:,None]+N[pid,2]*b2[:,None]; Tw=TT[pid]; Bw=np.cross(Nw,Tw); w=no[:,:1]*Tw+no[:,1:2]*Bw+no[:,2:]*Nw; w=np.stack([w@u,w@v,np.maximum(w@nn,.2)],1); w/=np.linalg.norm(w,axis=1)[:,None]
