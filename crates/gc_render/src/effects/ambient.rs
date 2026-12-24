@@ -84,7 +84,7 @@ impl Effects {
                 shape: Shape::Glow,
                 flags: flags::ADDITIVE | flags::WIND | flags::FLICKER,
                 seed: self.rng.byte(),
-                ..fading(c, 150)
+                ..fading(c, 70)
             });
         }
     }

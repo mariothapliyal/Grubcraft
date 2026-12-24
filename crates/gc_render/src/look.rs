@@ -191,17 +191,21 @@ impl LookPreset {
                 ..DUSK
             },
             LookPreset::Dusk => DUSK,
-            // The realistic look's shade is deeper, so its moon is brighter.
+            // The realistic look's shade is deeper, so its moon is brighter: a
+            // film's night, in which both armies can be told apart.
             LookPreset::Night if crate::real::on() => Look {
                 sun: [-0.80, 0.24, -0.50],
-                sun_color: [0.50, 0.66, 1.08],
-                sky_ambient: [0.075, 0.10, 0.20],
-                ground_ambient: [0.034, 0.040, 0.075],
-                fog: [0.06, 0.085, 0.16],
-                haze: [0.12, 0.17, 0.29],
-                rim: 0.7,
+                sun_color: [1.15, 1.45, 2.15],
+                sky_ambient: [0.20, 0.26, 0.44],
+                ground_ambient: [0.085, 0.10, 0.16],
+                fog: [0.10, 0.14, 0.24],
+                haze: [0.18, 0.25, 0.40],
+                rim: 1.3,
                 foliage_glow: 0.08,
                 cloud_shadows: 0.35,
+                vignette: 0.30,
+                sky_top: [0.025, 0.05, 0.12],
+                sky_horizon: [0.12, 0.18, 0.31],
                 ..NIGHT
             },
             LookPreset::Night => NIGHT,

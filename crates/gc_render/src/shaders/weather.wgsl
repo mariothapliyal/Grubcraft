@@ -160,7 +160,10 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
             along = (exp(-k * deep) - exp(-k * high)) / (k * (high - deep));
         }
         let clump = smoothstep(0.38, 0.66, billow);
-        let tau = BANK_DENSITY * mist * moist * clump * dist * along;
+        let tau = BANK_DENSITY * mist * moist * clump * dist * along
+            // It keeps its distance: round the men being watched it would
+            // be a film over the fight.
+            * smoothstep(35.0, 110.0, dist);
         through *= 1.0 - min(1.0 - exp(-tau), BANK_MOST * mist);
     }
     if fogged > 0.0 {
@@ -285,7 +288,7 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
             }
             r.n = normalize(r.n + vec3<f32>(ring.x, 0.0, ring.y) * (0.8 * pool * falling));
         }
-        r.rough = mix(r.rough, 0.11, pool);
+        r.rough = mix(r.rough, 0.24, pool);
         r.wet = max(r.wet, pool);
         r.grass = m.grass * (1.0 - pool);
         r.ao = mix(m.ao, 1.0, pool);
@@ -293,7 +296,10 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
         // than water's own few parts in a hundred, or it reads as a stain.
         let v = normalize(g.camera_pos.xyz - world);
         let up = reflect(-v, r.n);
-        r.glow += sky_color(vec3<f32>(up.x, abs(up.y), up.z), false) * (0.22 * pool * mix(1.0, 0.5, g.quality.y));
+        // The realistic look keeps to water's own way: dark seen from above,
+        // bright along the ground.
+        let part = select(0.22, 0.035 + 0.45 * pow(1.0 - clamp(v.y, 0.0, 1.0), 3.0), REAL);
+        r.glow += dulled(sky_color(vec3<f32>(up.x, abs(up.y), up.z), false)) * (part * pool * mix(1.0, 0.5, g.quality.y));
     }
     // Drops bursting on whatever they hit.
     let falling = smoothstep(0.35, 0.9, rain) * dry_bed * (1.0 - smoothstep(0.02, 0.05, pixel)) * (1.0 - g.quality.y);

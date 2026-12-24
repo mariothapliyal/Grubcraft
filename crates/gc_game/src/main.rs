@@ -2865,7 +2865,13 @@ impl Running {
                 view_focus,
                 view_distance,
                 sun,
-                density,
+                // Rain and snow beat them out of the air.
+                match self.atmosphere.weather() {
+                    (gc_render::Weather::Rain | gc_render::Weather::Snow, share) => {
+                        density * (1.0 - share)
+                    }
+                    _ => density,
+                },
                 &self.heightmap,
                 |tile| reveal || fog.sees_tile(tile),
                 &mut self.effects,
@@ -3140,7 +3146,17 @@ impl Running {
                 self.effects.mist(
                     dt.as_secs_f32() * fx_speed,
                     density,
-                    (self.atmosphere.mist(), MIST_TINT, wind),
+                    // The realistic look's own mist (weather.wgsl) lies on the
+                    // water already, without puffs that the banks cut.
+                    (
+                        if gc_render::Renderer::realistic() {
+                            0.0
+                        } else {
+                            self.atmosphere.mist()
+                        },
+                        MIST_TINT,
+                        wind,
+                    ),
                     (view_focus, view_distance, Vec2::new(eye.x, eye.z)),
                     |p| heightmap.surface_at(p.x, p.y),
                     |p| {
