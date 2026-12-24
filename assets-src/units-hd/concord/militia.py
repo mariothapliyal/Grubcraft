@@ -3,8 +3,8 @@ waistcoat, team neckerchief, armband and spear ribbon, canvas trousers, cuffed b
 from folk import *
 U = U2('Grubfolk Militia', 'concord/grubfolk-militia/grubfolk-militia.glb'); r = U.rig
 M_ = Folk(U, 'm', dict(asian=.0, age=.62, muscle=.60, weight=.48, mods={'head/head-square': .4, 'nose/nose-hump-incr': .5, 'chin/chin-bones-incr': .3}), 'middleage_caucasian_male/middleage_lightskinned_male_diffuse.png', (.80, .70, .62))
-SP, SH = np.array([-.2, 1.015, .22]), np.array([.16, 1.035, .225])
-M_.grip('R', 'Weapon', SP, [0, 0, 1], 'Militia_Idle'); M_.grip('L', 'Shield', SH, [-1, 0, 0], 'Militia_Idle')
+SD = nz(np.array([.118, .583, .804])); SP, SH = np.array([-.22, 1.097, .19]), np.array([.16, 1.035, .225])
+M_.grip('R', 'Weapon', SP, SD, 'Militia_Idle'); M_.grip('L', 'Shield', SH, [-1, 0, 0], 'Militia_Idle')
 M_.head(stubble=.75); M_.hair(top=1.735); M_.beard(wide=.072)
 for s in 'LR': M_.hand(s); M_.forearm(s); M_.sleeve(s, 'wool_brown', x1=.395, r1=.064, cuffmat='linen')
 M_.shirt('wool_brown', low=.90, neck=1.505, arm=.172)
@@ -51,9 +51,10 @@ U.add('Boss', tf(tf(lathe([(.080, 0), (.078, .006), (.060, .008), (.056, .022), 
 U.add('Studs', join(*[tf(ball((0, 0, 0), .0075, 8, 5), None, SC + [np.sin(q) * rr, np.cos(q) * rr, .038 * (1 - (rr / R0) ** 2) + .002]) for rr, m_ in ((.070, 6), (.175, 12)) for q in np.linspace(0, 2 * np.pi, m_, endpoint=False)]), 'iron', 'Shield', 260, g2=('drop',), g3=('drop',))
 U.add('Handle', join(tube([(SH[0] - .085, SH[1], SH[2] + .036), (SH[0] - .055, SH[1], SH[2]), (SH[0] + .055, SH[1], SH[2]), (SH[0] + .085, SH[1], SH[2] + .036)], .013, 10), box((SC[0], SC[1] + .02, SC[2] - .018), (.03, .33, .014))), 'wood_dark', 'Shield', 130, g2=('drop',), g3=('drop',))
 # spear: ash shaft, leather grip, lugged iron head, team ribbon
-at = lambda m: tf(m, rx(90), SP); s = np.linspace(-.72, 1.38, 26); U.add('Shaft', at(tube(np.stack([.004 * np.sin(s * 3.1), s, .003 * np.sin(s * 4.3 + 1)], 1), np.interp(s, [-.72, 1.38], [.0175, .0150]), 12)), 'wood', 'Weapon', 300, dens=.6, imp=1.5, g2=('shaft', 'prism', 5), g3=('shaft', 'prism', 4))
-U.add('Grip', at(tube([(0, y, 0) for y in np.linspace(-.12, .16, 26)], .0186 + .0012 * (np.arange(26) % 2), 12)), 'leather', 'Weapon', 180, dens=.8, g2=('drop',), g3=('drop',))
-U.add('Butt', at(lathe([(.0, -.80), (.006, -.79), (.019, -.73), (.0195, -.68), (.018, -.68)], 12)), 'iron', 'Weapon', 50, g2=('drop',), g3=('drop',))
+at = lambda m: tf(m, along(SD), SP + SD * .275); s = np.linspace(-.98, 1.38, 30)   # the old spear's slant and reach: the fight moves are made for them
+s = np.linspace(-.98, 1.38, 30); U.add('Shaft', at(tube(np.stack([.004 * np.sin(s * 3.1), s, .003 * np.sin(s * 4.3 + 1)], 1), np.interp(s, [-.98, 1.38], [.0175, .0150]), 12)), 'wood', 'Weapon', 300, dens=.6, imp=1.5, g2=('shaft', 'prism', 5), g3=('shaft', 'prism', 4))
+U.add('Grip', at(tube([(0, y, 0) for y in np.linspace(-.41, -.13, 26)], .0186 + .0012 * (np.arange(26) % 2), 12)), 'leather', 'Weapon', 180, dens=.8, g2=('drop',), g3=('drop',))
+U.add('Butt', at(lathe([(.0, -1.06), (.006, -1.05), (.019, -.99), (.0195, -.94), (.018, -.94)], 12)), 'iron', 'Weapon', 50, g2=('drop',), g3=('drop',))
 U.add('Socket', at(join(lathe([(.0155, 1.24), (.021, 1.245), (.0205, 1.33), (.024, 1.345), (.019, 1.36), (.013, 1.43)], 14), tube([(-.040, 1.375, 0), (0, 1.345, 0), (.040, 1.375, 0)], .0065, 8))), 'iron', 'Weapon', 180, g2=('drop',), g3=('drop',))
 U.add('Head_', at(blade([(1.40, .012), (1.44, .030), (1.49, .043), (1.55, .041), (1.63, .028), (1.70, .013), (1.745, .001)], .010)), 'steel', 'Weapon', 90, mods=[('BEVEL', dict(width=.0015, segments=1))], imp=3, g3=('spearhead', 'hull', 8))
 for k, (sx, ln) in enumerate(((-1, .30), (1, .24))): p = bez([(sx * .014, 1.225, 0), (sx * .05, 1.19, -.05), (sx * .055, 1.15, -.13), (sx * .085, 1.10, -ln)], 16); band(U, f'Ribbon{k}', at((p, []))[0], np.interp(np.linspace(0, 1, 16), [0, .3, 1], [.012, .028, .034]), 'team', 'Weapon', 130, up=lambda i, q: np.array([.9, .3, .3]), puff=.012, seed=k + 3, mods=[('SUBSURF', dict(levels=1))], imp=1.8)

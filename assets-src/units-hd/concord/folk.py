@@ -76,6 +76,11 @@ def axial(V, F):
     V = np.asarray(V, float); f = np.array([q[:3] for q in F]); d = np.linalg.svd(V - V.mean(0), full_matrices=False)[2][0]; C = V[f].mean(1) - V.mean(0); C -= (C @ d)[:, None] * d; n = np.cross(V[f[:, 1]] - V[f[:, 0]], V[f[:, 2]] - V[f[:, 0]]); return (V, F) if (n * C).sum() > 0 else (V, [tuple(q)[::-1] for q in F])
 
 
+def along(d):
+    """rotation that turns a weapon modelled up the y axis to lie along d, its flat side as rx(90) would leave it"""
+    y = nz(np.asarray(d, float)); x = nz(np.array([1., 0, 0]) - y * y[0]); return np.stack([x, y, np.cross(x, y)], 1)
+
+
 class Folk:
     def __init__(self, U, vid, shape, skin, tan=(1, 1, 1)):
         Bd.BODY[vid] = shape; self.U = U; self.rig = U.rig; self.img = lin(np.asarray(Image.open(f'{Hm.MHP}/skins/{skin}').convert('RGB'), float) / 255) * np.asarray(tan); self.m = Hm.Man(vid, None); self.hold = {}

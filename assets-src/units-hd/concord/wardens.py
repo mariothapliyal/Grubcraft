@@ -5,8 +5,8 @@ import skeleton as S
 mats.SPEC['plate'] = dict(mats.SPEC['blackiron'], base='#3b3e45', dark='#24262b', edge='#a9a8a2', edged=.95, rough=.40, rvar=.35, slum=1.3, bump=.35, grime=('#4a3020', .55))
 U = U2('Gravewardens', 'concord/gravewardens/gravewardens.glb'); r = U.rig; P = r.P
 M_ = Folk(U, 'w', dict(asian=.0, age=.6, muscle=.75, weight=.5, mods={}), 'middleage_caucasian_male/middleage_lightskinned_male_diffuse.png')
-SP, SH = np.array([-.22, .985, .22]), np.array([.15, 1.02, .245])
-hold = {'R': S.grip(r, 'R', 'Weapon', SP, [0, 0, 1], 'Wardens_Idle'), 'L': S.grip(r, 'L', 'Shield', SH, [-1, 0, 0], 'Wardens_Idle')}
+SD = nz(np.array([0, .894, .447])); SP, SH = np.array([-.22, .985, .213]), np.array([.15, 1.02, .245])
+hold = {'R': S.grip(r, 'R', 'Weapon', SP, SD, 'Wardens_Idle'), 'L': S.grip(r, 'L', 'Shield', SH, [-1, 0, 0], 'Wardens_Idle')}
 for q in S.pieces(r, hold, legs=False, ribs=False):
     n = q['name']; V, F, low = q['V'], q['F'], None
     if n[0] in 'PHF' and n.startswith(('Pelvis', 'Humerus')) or 'lumbar' in n or 'horacic' in n or n in ('Skull', 'Jaw') or 'Teeth' in n: continue      # nothing of the skull shows but the light in the sights
@@ -101,8 +101,9 @@ props.padlock(U, SC + [0, -.02, .062], np.eye(3), 'Shield', s=2.1, name='LidLock
 U.add('Chains', join(chain([SC + (-.19, .165, .040), SC + (-.10, .05, .058), SC + (-.02, .015, .062)], .030, .0038), chain([SC + (.19, .165, .040), SC + (.10, .05, .058), SC + (.02, .015, .062)], .030, .0038)), 'iron', 'Shield', 620, dens=.6, g2=('drop',), g3=('drop',))
 U.add('Handle', join(tube([(SH[0] - .085, SH[1], SH[2] + .055), (SH[0] - .055, SH[1], SH[2]), (SH[0] + .055, SH[1], SH[2]), (SH[0] + .085, SH[1], SH[2] + .055)], .013, 10), box(SC + [0, .02, -.004], (.03, .60, .016))), 'wood_dark', 'Shield', 110, g2=('drop',), g3=('drop',))
 # ---- long flanged mace
-at = lambda m: tf(m, rx(90), SP); s = np.linspace(-.26, .66, 14); U.add('Haft', at(tube(np.stack([0 * s, s, 0 * s], 1), np.interp(s, [-.26, .66], [.0175, .0165]), 12)), 'wood_dark', 'Weapon', 130, dens=.7, imp=1.5, g2=('haft', 'prism', 6), g3=('haft', 'prism', 4))
-U.add('MaceGrip', at(tube([(0, y, 0) for y in np.linspace(-.13, .13, 24)], .0195 + .0014 * (np.arange(24) % 2), 12)), 'leather_dark', 'Weapon', 170, dens=.8, g2=('drop',), g3=('drop',))
+at = lambda m: tf(m, along(SD), SP + SD * .13);      # the old mace's slant and reach: the fight moves are made for them
+s = np.linspace(-.26, .66, 14); U.add('Haft', at(tube(np.stack([0 * s, s, 0 * s], 1), np.interp(s, [-.26, .66], [.0175, .0165]), 12)), 'wood_dark', 'Weapon', 130, dens=.7, imp=1.5, g2=('haft', 'prism', 6), g3=('haft', 'prism', 4))
+U.add('MaceGrip', at(tube([(0, y, 0) for y in np.linspace(-.24, .02, 24)], .0195 + .0014 * (np.arange(24) % 2), 12)), 'leather_dark', 'Weapon', 170, dens=.8, g2=('drop',), g3=('drop',))
 U.add('MacePommel', at(lathe([(.0, -.315), (.018, -.312), (.027, -.295), (.026, -.275), (.018, -.262), (.021, -.250), (.0175, -.245)], 14)), 'brass', 'Weapon', 90, g2=('drop',), g3=('drop',))
 U.add('MaceCollars', at(join(*[lathe([(.016, y - .014), (.022, y - .012), (.026, y), (.022, y + .012), (.016, y + .014)], 14) for y in (.16, .42, .60)])), 'brass', 'Weapon', 180, g2=('drop',), g3=('drop',))
 fl = []
