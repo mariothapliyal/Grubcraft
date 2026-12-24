@@ -25,28 +25,45 @@ def yari_head(S, base_y=0.0):
     S.tube("iron", (0, base_y - 0.02, 0), (0, base_y + 0.075, 0), (0.0235, 0.0235), seg=14, label="socket_band")
 
 
-def splinter_end(S, p, axis, r, n=12, seed=0):
-    """Snapped shaft end at p; long, fibrous splinters of different lengths pointing along axis (unit), bent a little."""
+def shard(S, base, axis, tang, ln, w, bend, label="shard"):
+    """One wide, flat shard of snapped wood: continues the shaft, tapers to a point, bends away a little."""
+    base = np.asarray(base, float); axis = np.asarray(axis, float); tang = np.asarray(tang, float)
+    rad = np.cross(axis, tang); rad /= np.linalg.norm(rad)
+    K = 12; ts = np.linspace(0, 1, K)
+    pts = np.array([base + axis * ln * t + rad * bend * t ** 2 for t in ts])
+    wide = w * (1 - 0.93 * ts ** 2.4) + 0.0006
+    thick = 0.0045 * (1 - 0.75 * ts) + 0.0005
+    T = np.gradient(pts, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
+    secs = []
+    for k in range(K):
+        N = tang - T[k] * (tang @ T[k]); N /= np.linalg.norm(N)
+        B = np.cross(T[k], N)
+        ang = np.linspace(0, 2 * np.pi, 6, endpoint=False)
+        secs.append(pts[k] + N[None] * (wide[k] * np.cos(ang))[:, None] + B[None] * (thick[k] * np.sin(ang))[:, None])
+    S.loft("wood_fresh", np.array(secs), label=label, smooth_deg=75)
+
+
+def splinter_end(S, p, axis, r, n=4, seed=0):
+    """Snapped shaft end at p: a few wide, flat, tapering shards of different lengths that continue the shaft (pale fresh wood),
+    a short pale stump, and only a few loose fibres."""
     rg = np.random.default_rng(abs(int(seed)))
-    axis = np.asarray(axis, float)
+    axis = np.asarray(axis, float); axis /= np.linalg.norm(axis)
     up = np.array([0, 1.0, 0]) if abs(axis[1]) < 0.9 else np.array([1.0, 0, 0])
     u = np.cross(axis, up); u /= np.linalg.norm(u); v = np.cross(axis, u)
-    for i in range(n):
-        a = 2 * np.pi * i / n + rg.uniform(-.25, .25)
-        d = np.cos(a) * u + np.sin(a) * v
-        rad = r * rg.uniform(0.2, 0.85)
-        base = np.asarray(p) + d * rad
-        ln = rg.uniform(0.07, 0.28)
-        w = r * rg.uniform(0.18, 0.4)
-        mid = base + axis * ln * 0.55 + d * rg.uniform(0.003, 0.02)
-        tip = base + axis * ln + d * rg.uniform(0.01, 0.05) + np.cross(axis, d) * rg.uniform(-0.01, 0.01)
-        S.tube("wood_grey", base - axis * 0.012, mid, (w, w * 0.55), seg=5, label="splinter")
-        S.tube("wood_grey", mid, tip, (w * 0.55, w * 0.06), seg=5, label="splinter")
-    for i in range(6):                                            # hair-thin fibres
+    p = np.asarray(p, float)
+    S.tube("wood_fresh", p - axis * 0.012, p + axis * rg.uniform(0.01, 0.03), (r * 0.98, r * 0.92), seg=10, label="fresh stump")
+    nsh = rg.integers(3, 5)
+    for i in range(nsh):
+        a = 2 * np.pi * i / nsh + rg.uniform(-.35, .35)
+        d = np.cos(a) * u + np.sin(a) * v; tang = -np.sin(a) * u + np.cos(a) * v
+        base = p + d * r * 0.55 - axis * 0.004
+        ln = rg.uniform(0.10, 0.34)
+        shard(S, base, axis, tang, ln, r * rg.uniform(0.85, 1.25), rg.uniform(-0.01, 0.05))
+    for i in range(3):                                            # a few fibres
         a = rg.uniform(0, 2 * np.pi); d = np.cos(a) * u + np.sin(a) * v
-        base = np.asarray(p) + d * r * rg.uniform(0.1, 0.8)
-        tip = base + axis * rg.uniform(0.15, 0.4) + d * rg.uniform(0.02, 0.08)
-        S.tube("wood_grey", base - axis * 0.01, tip, (0.0022, 0.0006), seg=4, label="fibre")
+        base = p + d * r * rg.uniform(0.1, 0.8)
+        tip = base + axis * rg.uniform(0.1, 0.25) + d * rg.uniform(0.01, 0.05)
+        S.tube("wood_grey", base - axis * 0.01, tip, (0.002, 0.0005), seg=4, label="fibre")
 
 
 def mud_sleeve(S, p0, p1, r, seed=0):
@@ -68,7 +85,7 @@ def spear_lying(S, M, shaft_len=1.05, with_head=True, seed=1):
         splinter_end(S, (0, 0, 0), (0, -1, 0), r, seed=seed)
 
 
-def lay(x, z, yaw, roll=0.0, r=0.0145):
+def lay(x, z, yaw, roll=0.0, r=0.0125):
     """Matrix laying a local +Y-axis object flat on the ground at (x, z) pointing along yaw."""
     return trans(x, r, z) @ roty(yaw) @ rotz(-np.pi / 2 + roll)
 
@@ -85,7 +102,7 @@ def build_spears():
     with S.at(trans(-0.9, 0, 0.5) @ rotx(0.28) @ rotz(-0.18)):
         S.tube("wood_grey", (0, -0.25, 0), (0, 0.95, 0), (0.014, 0.013), seg=10, label="shaft")
         mud_sleeve(S, (0, -0.25, 0), (0, 0.13, 0), 0.014, seed=4)
-        splinter_end(S, (0, 0.95, 0), (0, 1, 0), 0.0135, n=14, seed=9)
+        splinter_end(S, (0, 0.95, 0), (0, 1, 0), 0.0135, n=5, seed=9)
     S.rbox("mud", (-0.9, 0.012, 0.5), (0.07, 0.014, 0.06), r=0.012, seed=3, label="mud mound")
     # D: a head-less spear butt with iron ferrule lying near
     with S.at(lay(-0.5, -0.45, 2.4)):
@@ -111,30 +128,26 @@ def arrow(S, M, seed=0, length=0.70, bury=0.14, base_xz=None):
             rings[-1] = (r * 1.1, r * 1.1)
             S.tube("mud", (0, y0 + 0.004, 0), (0, min(0.06 + rg.uniform(0, 0.05), y1 - 0.2), 0), rings, seg=8, rings=6, label="mud on shaft")
         fl = rg.uniform(0.095, 0.115)
-        nstrip = 7
         for k in range(3):
             a0 = 2 * np.pi * k / 3 + rg.uniform(-.1, .1)
             curl = rg.uniform(0.6, 1.0) * (1 if k != 1 else -1)
-            for q in range(nstrip):
-                u0 = q / nstrip + 0.004; u1 = (q + 1) / nstrip - 0.004
-                tilt = rg.normal(0, 0.10)                      # each barb group splays a little: the splits
-                lift = rg.uniform(-0.0012, 0.0016)
-                notch = rg.uniform(0.0, 0.003) if rg.random() < 0.35 else 0.0
+            nk = rg.uniform(0.2, 0.8, 2); nd = rg.uniform(0.35, 0.6, 2)
 
-                def surf(U, V, a0=a0, curl=curl, u0=u0, u1=u1, tilt=tilt, lift=lift, notch=notch):
-                    uu = u0 + U * (u1 - u0)                    # 0 at the nock end, 1 at the front
-                    h = 0.0105 * np.sin(np.pi * np.clip(0.12 + 0.85 * uu, 0, 1)) ** 0.6 - notch * V
-                    rr = r * 0.8 + V * np.maximum(h, 0.001)
-                    ang = a0 + tilt * V * 0.4 + 0.10 * curl * uu * V
-                    yy = (y1 - 0.02) - uu * fl
-                    side = lift + 0.0035 * curl * V ** 2 * (0.5 + uu)    # slight curve of the vane
-                    c, s_ = np.cos(ang), np.sin(ang)
-                    return np.stack([c * rr - s_ * side, yy, s_ * rr + c * side], -1)
+            def surf(U, V, a0=a0, curl=curl, nk=nk, nd=nd):
+                prof = np.sin(np.pi * np.clip(0.10 + 0.88 * U, 0, 1)) ** 0.6
+                for uk, dk in zip(nk, nd):                      # two or three narrow splits cut into the vane edge
+                    prof = prof * (1 - dk * np.exp(-((U - uk) / 0.014) ** 2))
+                h = 0.0105 * prof
+                rr = r * 0.8 + V * np.maximum(h, 0.0008)
+                ang = a0 + 0.10 * curl * U * V
+                yy = (y1 - 0.02) - U * fl
+                side = 0.0035 * curl * V ** 2 * (0.5 + U) + 0.0012 * np.sin(2 * np.pi * (U * 1.3 + k * 0.3))
+                c, s_ = np.cos(ang), np.sin(ang)
+                return np.stack([c * rr - s_ * side, yy, s_ * rr + c * side], -1)
 
-                def uvf(U, V, u0=u0, u1=u1):
-                    uu = u0 + U * (u1 - u0)
-                    return np.stack([0.06 + V * 0.88, uu], -1)
-                S.sheet("feather", surf, 5, 4, 0.0007, label="vane", uvfn=uvf)
+            def uvf(U, V):
+                return np.stack([0.06 + V * 0.88, U], -1)
+            S.sheet("feather", surf, 44, 6, 0.0007, label="vane", uvfn=uvf)
         S.tube("rope", (0, y1 - 0.03, 0), (0, y1 - 0.018, 0), (r * 1.4, r * 1.4), seg=8, label="bind")
         S.tube("rope", (0, y1 - 0.02 - fl, 0), (0, y1 - 0.01 - fl, 0), (r * 1.3, r * 1.3), seg=8, label="bind")
     if base_xz is not None and bury > 0.01:
@@ -150,7 +163,7 @@ def build_arrows():
         lean = rg.uniform(0.18, 0.62)
         face = rg.uniform(0, 2 * np.pi)
         M = trans(x, 0, z) @ roty(face) @ rotz(lean)          # incoming flight direction leans the same way in a volley
-        arrow(S, M, seed=i, length=rg.uniform(0.62, 0.72), bury=rg.uniform(0.08, 0.2), base_xz=(x, z))
+        arrow(S, M, seed=i, length=rg.uniform(0.62, 0.72), bury=rg.uniform(0.17, 0.27), base_xz=(x, z))
     # one arrow that has fallen over, lying on the ground
     arrow(S, trans(0.5, 0.0045, -0.1) @ roty(0.7) @ rotz(-np.pi / 2), seed=42, length=0.7, bury=0.0)
     return S

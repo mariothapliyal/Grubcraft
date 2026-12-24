@@ -318,6 +318,14 @@ def ishigaki_map():
     save("ishigaki", col, nrm, np.stack([ao, 0.88 - 0.2 * moss, np.zeros((N, N), f32)], -1))
 
 
+def wood_fresh():
+    a, n, o = _load("wood_frame")
+    L = luma(a)
+    col = np.array([0.62, 0.50, 0.34], f32)[None, None] * (0.55 + 1.0 * L[..., None])
+    col = np.clip(col, 0, 0.9)
+    save("wood_fresh", col, n, o)
+
+
 def _lines(N, count, lmin, lmax, seed, width=1):
     from PIL import ImageDraw
     r = np.random.default_rng(seed)
@@ -421,4 +429,4 @@ def gilt():
 if __name__ == "__main__":
     for n in sys.argv[3:]:
         {"sashimono_red": lambda: sashimono("red"), "sashimono_indigo": lambda: sashimono("indigo"), "nobori": lambda: nobori(False), "nobori_mud": lambda: nobori(True), "feather": feather,
-         "lacquer": lacquer, "mud": mud_map, "ishigaki": ishigaki_map, "char": lambda: charred("char"), "char_ember": lambda: charred("char_ember", ember=True), "ash": lambda: ash_map("ash"), "ash_ember": lambda: ash_map("ash_ember", True), "soot_plaster": lambda: soot("soot_plaster"), "burnt_thatch": lambda: burnt_thatch("burnt_thatch"), "rust": rust, "hat": hat, "gilt": gilt}[n]()
+         "lacquer": lacquer, "mud": mud_map, "ishigaki": ishigaki_map, "wood_fresh": wood_fresh, "char": lambda: charred("char"), "char_ember": lambda: charred("char_ember", ember=True), "ash": lambda: ash_map("ash"), "ash_ember": lambda: ash_map("ash_ember", True), "soot_plaster": lambda: soot("soot_plaster"), "burnt_thatch": lambda: burnt_thatch("burnt_thatch"), "rust": rust, "hat": hat, "gilt": gilt}[n]()
