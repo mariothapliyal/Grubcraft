@@ -97,10 +97,14 @@ fn sources(config: &Config) -> Result<Vec<String>, String> {
 /// The maps whose side in the pack may come from the list the hand-made
 /// models share (`sizes.rs`), so a change there shows which packs it dates.
 /// Each once, though many looks share them.
-fn listed_sides(config: &Config) -> BTreeMap<&str, u32> {
+fn listed_sides(config: &Config) -> BTreeMap<&str, String> {
+    let glow = |halved: bool| if halved { ", glow at half" } else { "" };
     (config.models.iter().filter(|m| m.made_lods))
         .filter_map(|m| m.textures.as_ref())
-        .map(|t| (t.albedo.as_str(), t.side))
+        .map(|t| {
+            let side = format!("{}{}", t.side, glow(t.halves_glow()));
+            (t.albedo.as_str(), side)
+        })
         .collect()
 }
 
@@ -142,7 +146,7 @@ pub fn write(
         m.set(&format!("source {src}"), &value);
     }
     for (albedo, side) in listed_sides(config) {
-        m.set(&side_key(albedo), &side.to_string());
+        m.set(&side_key(albedo), &side);
     }
     let header = "Written by `cargo run -p gc_artbake --release` beside models.pak and checked by\n\
         `cargo run -p gc_artbake -- --check` in CI. Do not edit by hand.\n\
@@ -179,7 +183,7 @@ pub fn check(opts: &Options) -> Result<(), String> {
 
     for (albedo, side) in listed_sides(&config) {
         let what = format!("the side of {albedo}");
-        stale.expect(&what, &side_key(albedo), side.to_string());
+        stale.expect(&what, &side_key(albedo), side);
     }
 
     let (mut compared, mut unchecked) = (0, 0);

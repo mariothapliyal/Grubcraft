@@ -14,6 +14,9 @@
 // The trees' shared set and the undergrowth's have 1024 too: they cover the screen.
 (
     usual: 1024,
+    // The glow and metal maps of all but the 512s at half that side. Off until
+    // the renderer reads such packs (HALF_GLOW).
+    half_glow: false,
     sides: {
         2048: [
             "brood/climbing-hulk", "brood/gorge", "brood/great-hive", "brood/hive",
@@ -23,11 +26,14 @@
             "choir/skyglass-loom", "choir/spire", "concord/bone-belfry", "concord/coffin-ram",
             "concord/counting-house", "concord/exchange", "concord/grand-bourse",
             "concord/guildhall", "concord/ossuary", "concord/waystation",
-            "ember/ancestor-shrine", "ember/castle-keep", "ember/clan-hall",
-            "ember/daimyos-citadel", "ember/dojo", "ember/ember-workshop", "ember/farmstead",
-            "ember/forge", "ember/gate", "ember/granary", "ember/kite-loft",
+            "ember/ancestor-shrine", "ember/ballista_yagura", "ember/castle-keep",
+            "ember/castle_wall", "ember/clan-hall", "ember/daimyos-citadel", "ember/dojo",
+            "ember/ember-workshop", "ember/farmstead", "ember/fire_arrow_watchtower",
+            "ember/forge", "ember/gate", "ember/granary", "ember/great_ballista_yagura",
+            "ember/great_horoku_tower", "ember/horoku_tower", "ember/kite-loft",
             "ember/outpost-hall", "ember/palisade", "ember/seiro", "ember/stables",
-            "ember/stone_wall", "wild/grubfolk-barn", "wild/grubfolk-house",
+            "ember/stone_wall", "ember/watchtower", "ember/yagura_gatehouse",
+            "wild/grubfolk-barn", "wild/grubfolk-house",
             "wild/grubfolk-hut",
         ],
         512: [

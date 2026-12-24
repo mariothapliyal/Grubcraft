@@ -1,5 +1,5 @@
 //! The materials of a model pack: how big each one's maps are, and what else
-//! it carries beside the usual three layers ([`MaterialLayer`](crate::model::MaterialLayer)).
+//! it carries beside the usual three layers ([`MaterialLayer`]).
 //!
 //! `models/materials` holds one [`MaterialRecord`] per material. A pack
 //! without the table (every pack baked before it) has only plain materials:
@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use bytemuck::{Pod, Zeroable};
 
 use crate::detail::blocks_per_layer;
-use crate::model::{LAYERS_PER_MATERIAL, MAX_MATERIALS, TEXTURE_SIZE};
+use crate::model::{LAYERS_PER_MATERIAL, MAX_MATERIALS, MaterialLayer, TEXTURE_SIZE};
 
 pub const MATERIALS_PATH: &str = "models/materials";
 
@@ -29,7 +29,11 @@ pub const SHADED: u16 = 2;
 /// It has a glass layer, its last ([`MaterialRecord::glass`]). Linear: red
 /// is how clear it is, green how thick, blue how bright it is within.
 pub const GLASS: u16 = 4;
-const FLAGS: u16 = CUTOUT | SHADED | GLASS;
+/// Its third layer, emitted light and metalness, is half [`MaterialRecord::side`]
+/// a side. Never set on a material of [`TEXTURE_SIZE`], so no layer is smaller
+/// than that.
+pub const HALF_GLOW: u16 = 8;
+const FLAGS: u16 = CUTOUT | SHADED | GLASS | HALF_GLOW;
 
 /// The alpha under which a [`CUTOUT`] material is a hole.
 pub const CUTOFF: f32 = 0.4;
@@ -66,12 +70,13 @@ impl Season {
 pub struct MaterialRecord {
     /// Its first block in the texture table.
     pub first_block: u32,
-    /// Texels on a side of each layer: a power of two.
+    /// Texels on a side of its layers: a power of two. One may have half
+    /// ([`MaterialRecord::layer_side`]).
     pub side: u32,
     /// The [`Season`]s it has an albedo layer for ([`Season::bit`]), which
     /// follow the usual three in the seasons' order.
     pub seasons: u16,
-    /// [`CUTOUT`], [`SHADED`] and [`GLASS`].
+    /// [`CUTOUT`], [`SHADED`], [`GLASS`] and [`HALF_GLOW`].
     pub flags: u16,
 }
 
@@ -101,7 +106,7 @@ impl MaterialRecord {
 
     /// Blocks in all its layers with their mips.
     pub fn blocks(&self) -> usize {
-        self.layers() * blocks_per_layer(self.side)
+        self.layer(self.layers()).start - self.first_block as usize
     }
 
     /// Which of its layers holds `season`'s albedo, if it has one.
@@ -117,9 +122,15 @@ impl MaterialRecord {
 
     /// Where layer `n` lies in the texture table, mips and all.
     pub fn layer(&self, n: usize) -> core::ops::Range<usize> {
-        let len = blocks_per_layer(self.side);
-        let first = self.first_block as usize + n * len;
-        first..first + len
+        let before: usize = (0..n).map(|l| blocks_per_layer(self.layer_side(l))).sum();
+        let first = self.first_block as usize + before;
+        first..first + blocks_per_layer(self.layer_side(n))
+    }
+
+    /// Texels on a side of layer `n`.
+    pub fn layer_side(&self, n: usize) -> u32 {
+        let half = self.flags & HALF_GLOW != 0 && n == MaterialLayer::EmissiveMetal as usize;
+        if half { self.side / 2 } else { self.side }
     }
 }
 
@@ -134,7 +145,8 @@ pub(crate) fn count(records: &[MaterialRecord], blocks: usize) -> Option<usize> 
         for r in records {
             let known = r.seasons >> Season::ALL.len() == 0 && r.flags & !FLAGS == 0;
             let sized = r.side.is_power_of_two() && (TEXTURE_SIZE..=LARGEST_SIDE).contains(&r.side);
-            if !known || !sized || r.first_block as usize != at {
+            let halved = r.flags & HALF_GLOW == 0 || r.side > TEXTURE_SIZE;
+            if !known || !sized || !halved || r.first_block as usize != at {
                 return None;
             }
             at += r.blocks();
@@ -206,5 +218,35 @@ mod tests {
         let glazed = MaterialRecord { flags: GLASS, ..m };
         assert_eq!((glazed.layers(), glazed.glass()), (6, Some(5)));
         assert_eq!(glazed.season(Season::Charred), Some(4));
+    }
+
+    #[test]
+    fn only_the_glow_layer_is_halved() {
+        let half = |side: u32| MaterialRecord {
+            flags: GLASS | HALF_GLOW,
+            ..material(side, Season::Snow.bit(), 7)
+        };
+        let m = half(2048);
+        let sides: Vec<u32> = (0..m.layers()).map(|l| m.layer_side(l)).collect();
+        assert_eq!(sides, [2048, 2048, 1024, 2048, 2048]);
+        // Back to back, each as long as its own side makes it.
+        let mut at = 7;
+        for (l, side) in sides.into_iter().enumerate() {
+            assert_eq!(m.layer(l), at..at + blocks_per_layer(side));
+            at = m.layer(l).end;
+        }
+        assert_eq!(m.blocks(), at - 7);
+
+        let alone = |side: u32| MaterialRecord {
+            first_block: 0,
+            ..half(side)
+        };
+        assert_eq!(count(&[alone(1024)], alone(1024).blocks()), Some(1));
+        let small = alone(TEXTURE_SIZE);
+        assert_eq!(
+            count(&[small], small.blocks()),
+            None,
+            "under the least side"
+        );
     }
 }

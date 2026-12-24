@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use gc_assets::detail::mips_of;
-use gc_assets::material::{CUTOFF, CUTOUT, GLASS, MaterialRecord, SHADED, Season};
-use gc_assets::model::{BLOCK_SIDE, Block, TEXTURE_SIZE};
+use gc_assets::material::{CUTOFF, CUTOUT, GLASS, HALF_GLOW, MaterialRecord, SHADED, Season};
+use gc_assets::model::{BLOCK_SIDE, Block, MaterialLayer, TEXTURE_SIZE};
 use glam::Vec3;
 use serde::Deserialize;
 
@@ -45,6 +45,11 @@ pub struct TextureConfig {
     /// `assets-src/map-sizes.ron` gives it (`sizes.rs`), any other 512.
     #[serde(default)]
     pub side: u32,
+    /// The layer of emitted light and metalness has half that side, where
+    /// `side` is over 512 ([`HALF_GLOW`]). `assets-src/map-sizes.ron` says so
+    /// for the models it gives their side.
+    #[serde(default)]
+    pub half_glow: bool,
     /// Leaves cut out of the albedo's alpha, drawn from both sides
     /// ([`CUTOUT`]). There is no team colour then.
     #[serde(default)]
@@ -92,6 +97,11 @@ impl TextureConfig {
         format!("{stem}{}.png", season_suffix(season))
     }
 
+    /// Whether its glow layer is halved: a pack holds none under 512 a side.
+    pub fn halves_glow(&self) -> bool {
+        self.half_glow && self.side > TEXTURE_SIZE
+    }
+
     /// Every map it names.
     pub fn sources(&self) -> Result<Vec<String>, String> {
         let named = [
@@ -125,7 +135,8 @@ impl TextureConfig {
             seasons: self.seasons()?.iter().map(|s| s.bit()).sum(),
             flags: flag(self.cutout, CUTOUT)
                 | flag(self.shaded, SHADED)
-                | flag(self.glass.is_some(), GLASS),
+                | flag(self.glass.is_some(), GLASS)
+                | flag(self.halves_glow(), HALF_GLOW),
         })
     }
 }
@@ -414,14 +425,15 @@ pub(crate) fn mip_chain(mut level: Layer, enc: Encoding, mips: u32) -> Vec<(u32,
     out
 }
 
-/// Give `out` each layer of the material at full size, in the pack's order
+/// Give `out` each layer of the material at the side it has in the pack, in the pack's order
 /// ([`gc_assets::material`]). One at a time: a 4K layer is 256 MB here.
 fn layers(
     cfg: &TextureConfig,
     resolve: impl Fn(&str) -> Result<std::path::PathBuf, String>,
     mut out: impl FnMut(Layer, Encoding),
 ) -> Result<(), String> {
-    let side = cfg.record()?.side as usize;
+    let record = cfg.record()?;
+    let side = record.side as usize;
     let load = |src: &str, enc: Encoding| -> Result<Layer, String> {
         let path = resolve(src)?;
         shrink(&load_png(&path)?, &path, enc, side)
@@ -471,6 +483,10 @@ fn layers(
         *o = [e[0], e[1], e[2], o[2]];
     }
     drop(emissive);
+    let glow = MaterialLayer::EmissiveMetal as usize;
+    if (record.layer_side(glow) as usize) < side {
+        orm = orm.half(Encoding::Srgb);
+    }
     out(orm, Encoding::Srgb);
 
     for season in cfg.seasons()? {
@@ -616,6 +632,31 @@ mod tests {
                 "albedo_snow.png"
             ]
         );
+    }
+
+    #[test]
+    fn a_halved_glow_layer_is_the_whole_ones_second_mip() {
+        let dir = folder("glow");
+        for map in ["albedo", "emissive", "orm"] {
+            write_png(&dir.join(format!("{map}.png")), 1024, |x, y| {
+                [(x / 4) as u8, (y / 4) as u8, (x ^ y) as u8, 255]
+            });
+        }
+        let made = |more: &str| {
+            let cfg = config(&format!(
+                r#"(albedo: "albedo.png", emissive: Some("emissive.png"), orm: Some("orm.png"){more})"#
+            ));
+            bake(&cfg, |s| Ok(dir.join(s))).unwrap()
+        };
+        let (whole, all) = made(", side: 1024");
+        let (half, fewer) = made(", side: 1024, half_glow: true");
+        let small = made(", half_glow: true").0;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((whole.flags, half.flags, small.flags), (0, HALF_GLOW, 0));
+        assert_eq!(fewer.len(), half.blocks());
+        assert_eq!(fewer[..half.layer(2).start], all[..whole.layer(2).start]);
+        let first_mip = (1024 / BLOCK_SIDE as usize).pow(2);
+        assert_eq!(fewer[half.layer(2)], all[whole.layer(2)][first_mip..]);
     }
 
     #[test]

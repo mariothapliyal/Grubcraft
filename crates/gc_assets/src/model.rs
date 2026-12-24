@@ -847,7 +847,7 @@ mod tests {
         });
         twice.models[257].first_material += 1;
         parsed(&twice, |m| {
-            assert_eq!(m.err(), Some(ModelError::OutOfRange(257)))
+            assert_eq!(m.err(), Some(ModelError::OutOfRange(257)));
         });
     }
 

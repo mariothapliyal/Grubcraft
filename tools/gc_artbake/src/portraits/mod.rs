@@ -76,8 +76,8 @@ pub(crate) fn with_pack<T>(
 /// The maps of material `m`, at full size.
 fn maps(models: &Models<'_>, m: usize) -> Maps {
     let record = models.material(m);
-    let side = record.side as usize;
     let layer = |l: usize| {
+        let side = record.layer_side(l) as usize;
         let at = record.layer(l).start;
         let mut out = vec![[0; 4]; side * side];
         for (k, block) in models.textures[at..at + (side / 4) * (side / 4)]
@@ -92,10 +92,11 @@ fn maps(models: &Models<'_>, m: usize) -> Maps {
         out
     };
     Maps {
-        side,
+        side: record.side as usize,
         albedo: layer(0),
         shade: layer(1),
         emit: layer(2),
+        emit_side: record.layer_side(2) as usize,
     }
 }
 

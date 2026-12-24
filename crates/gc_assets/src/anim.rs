@@ -461,7 +461,7 @@ impl HalfRecord {
         } else {
             (other, self)
         };
-        (kill.pair == killed.pair && kill.kills() && !killed.kills()).then(|| PairRecord {
+        (kill.pair == killed.pair && kill.kills() && !killed.kills()).then_some(PairRecord {
             kill: kill.index,
             killed: killed.index,
             reach: kill.reach,

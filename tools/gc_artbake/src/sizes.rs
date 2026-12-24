@@ -26,6 +26,10 @@ struct MapSizes {
     /// Texels a side, and the folders of maps (their last two names,
     /// "ember/dojo") that have them.
     sides: BTreeMap<u32, Vec<String>>,
+    /// Whether their glow layers have half that side
+    /// ([`textures::TextureConfig::half_glow`]).
+    #[serde(default)]
+    half_glow: bool,
 }
 
 impl MapSizes {
@@ -70,6 +74,7 @@ pub(crate) fn set_sides(config: &mut Config, opts: &Options) -> Result<(), Strin
                 Some(list) => list,
                 None => list.insert(MapSizes::read(&opts.repo_src.join(LIST))?),
             };
+            t.half_glow |= list.half_glow;
             list.side(&t.albedo)
         } else {
             TEXTURE_SIZE
@@ -203,7 +208,12 @@ mod tests {
         crate::run(&opts, &assets).unwrap();
         crate::manifest::check(&opts).unwrap();
         list(1024);
-        let stale = crate::manifest::check(&opts).unwrap_err();
-        assert!(stale.contains("the side of repo:albedo.png"), "{stale}");
+        let stale = || crate::manifest::check(&opts).unwrap_err();
+        assert!(stale().contains("the side of repo:albedo.png"));
+        crate::run(&opts, &assets).unwrap();
+        crate::manifest::check(&opts).unwrap();
+        let halved = "(usual: 1024, sides: {}, half_glow: true)";
+        std::fs::write(dir.0.join(LIST), halved).unwrap();
+        assert!(stale().contains("the side of repo:albedo.png"));
     }
 }
