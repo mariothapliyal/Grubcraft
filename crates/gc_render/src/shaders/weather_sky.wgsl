@@ -19,12 +19,12 @@ struct Sky {
     sun_color: vec4<f32>,
     // rgb: the sky overhead (HDR), w: how stormy the deck is
     top: vec4<f32>,
-    // rgb: the sky at the horizon (HDR), w: seconds
+    // rgb: the sky at the horizon (HDR)
     horizon: vec4<f32>,
     // rgb: the air toward the sun (HDR), w: the phase (0 to 31), or -1 for
     // every texel
     haze: vec4<f32>,
-    // xy: how far the deck has drifted (in noise tiles), zw: the dome's size
+    // xy: how far the deck has drifted (in noise tiles)
     drift: vec4<f32>,
 };
 
@@ -143,12 +143,21 @@ fn density(uv: vec2<f32>, h: f32, cover: f32, near: f32) -> f32 {
     }
     // Flat below, heaped above: the thicker the cloud the taller.
     let shape = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.35 + 0.35 * body, 0.55 + 0.45 * body, h));
-    let fine = textureSampleLevel(noise, wrap, uv * 4.0 + s.drift.xy * 2.1 + vec2<f32>(h * 0.31, h * 0.17), 0.0).g;
-    let finer = textureSampleLevel(noise, wrap, uv * 11.0 - s.drift.xy * 1.3 + vec2<f32>(-h * 0.4, h * 0.6), 0.0).g;
+    if shape <= 0.0 {
+        return 0.0;
+    }
     // Far off, where a row of the dome steps over whole billows, only their
     // average is left: the fine ones would draw as lines.
-    let f1 = mix(0.45, fine, 1.0 - smoothstep(4.0, 9.0, near));
-    let f2 = mix(0.45, finer, 1.0 - smoothstep(1.6, 3.6, near));
+    var f1 = 0.45;
+    if near < 9.0 {
+        let fine = textureSampleLevel(noise, wrap, uv * 4.0 + s.drift.xy * 2.1 + vec2<f32>(h * 0.31, h * 0.17), 0.0).g;
+        f1 = mix(f1, fine, 1.0 - smoothstep(4.0, 9.0, near));
+    }
+    var f2 = 0.45;
+    if near < 3.6 {
+        let finer = textureSampleLevel(noise, wrap, uv * 11.0 - s.drift.xy * 1.3 + vec2<f32>(-h * 0.4, h * 0.6), 0.0).g;
+        f2 = mix(f2, finer, 1.0 - smoothstep(1.6, 3.6, near));
+    }
     let worn = body * shape - (1.0 - f1) * 0.62 * (1.0 - 0.7 * body) - (1.0 - f2) * 0.30 * (1.0 - 0.5 * body);
     return clamp(worn * 2.2, 0.0, 1.0);
 }
@@ -194,7 +203,7 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
         let across = near * DECK_DEPTH / f32(STEPS);
         let ahead = phase(cos_sun, 0.62) * 1.5 + phase(cos_sun, -0.2) * 0.9;
         let sun_uv = s.sun.xz / max(s.sun.y, 0.22);
-        // Under a storm the deck's foot is lit by what is left of the sky.
+        // Under a storm the deck's foot is lit by what is left of the sky
         // and by the break toward the sun; its bellies hang dark between.
         let foot_uv = d.xz * near * DECK_SCALE;
         let bend = textureSampleLevel(noise, wrap, foot_uv * 1.7 + s.drift.xy * 1.4, 0.0).rg - 0.5;
@@ -244,7 +253,7 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
 
 @compute @workgroup_size(8, 8)
 fn cs_dome(@builtin(global_invocation_id) id: vec3<u32>) {
-    let size = vec2<u32>(s.drift.zw);
+    let size = textureDimensions(dome);
     var at = id.xy;
     if s.haze.w >= 0.0 {
         // The phase's bits, interleaved, so each frame's texels are spread

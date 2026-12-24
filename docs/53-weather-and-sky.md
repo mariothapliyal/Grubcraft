@@ -27,7 +27,7 @@ Armies must stay readable in every weather, at play height. Fog banks thin with 
 
 ## Cost
 
-On the cloud's software renderer (not an M4 figure), the same rainy battle at 1280 by 760 on Ultra: 4,608 ms a frame before, 4,260 ms after, which is within its noise. The land's own share rose from 16 to 27 ms; the glow and composite stayed at about 41 ms. The passes' timer does not cover the dome's compute pass; whole runs took the same time. GPU memory: 9.4 MB (8.4 the dome, 1 the noise).
+On the cloud's software renderer (not an M4 figure), the same rainy battle at 1280 by 760 on Ultra: 4,608 ms a frame before, 4,260 ms after, which is within its noise. The land's own share rose from 16 to 27 ms; the glow and composite stayed at about 41 ms. The dome's pass was not timed then; `--gpu-times` lists it as "sky" now. GPU memory: 9.4 MB (8.4 the dome, 1 the noise).
 
 ## Left to do
 
