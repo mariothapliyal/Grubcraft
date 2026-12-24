@@ -100,7 +100,7 @@ enum REffect {
     Nerve,
     Charge,
     Volleys,
-    Pace,
+    March,
     Mending,
     Walls,
     Flanks,
@@ -114,7 +114,7 @@ impl REffect {
             REffect::Nerve => Effect::Nerve,
             REffect::Charge => Effect::Charge,
             REffect::Volleys => Effect::Volleys,
-            REffect::Pace => Effect::March,
+            REffect::March => Effect::March,
             REffect::Mending => Effect::Mending,
             REffect::Walls => Effect::Walls,
             REffect::Flanks => Effect::Flanks,
@@ -2011,7 +2011,7 @@ mod tests {
         for r in data.research {
             let f = usize::from(r.faction);
             let building = data.buildings[usize::from(r.building)].name();
-            let title = research_words::title(r.name(), research_words::effect_of(r), r.level);
+            let title = r.name().to_string();
             let page = find(&d, f, true, building);
             let card = (page.upgrades.iter())
                 .find(|u| u.name == title)

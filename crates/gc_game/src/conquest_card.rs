@@ -310,11 +310,9 @@ impl Running {
         self.world.research()?.studying(h)
     }
 
-    /// Study `item`'s name, with its level.
+    /// Study `item`'s name, its level with it where its line has levels.
     pub(crate) fn study_title(&self, item: u8) -> String {
-        (self.data.research.get(usize::from(item))).map_or_else(String::new, |r| {
-            crate::research_words::title(r.name(), crate::research_words::effect_of(r), r.level)
-        })
+        (self.data.research.get(usize::from(item))).map_or_else(String::new, |r| r.name().into())
     }
 
     /// Seconds study `item` takes at this match's tempo.

@@ -439,9 +439,17 @@ fn research_entry() -> GuideEntry {
         "Forge (Ember Clans), Chrysalis Chamber (Brood), Harmonics Lab (Shard Choir), \
          Guildhall (Carrion Concord)",
     );
-    fact(&mut f, "Weapons, a level", effect_words(Effect::Weapons, 1));
-    fact(&mut f, "Armour, a level", effect_words(Effect::Armour, 1));
-    fact(&mut f, "Nerve, a level", effect_words(Effect::Nerve, 1));
+    for (label, effect) in [
+        ("Weapons", Effect::Weapons),
+        ("Armour", Effect::Armour),
+        ("Nerve", Effect::Nerve),
+    ] {
+        fact(
+            &mut f,
+            label,
+            format!("A level: {}", effect_words(effect, 1)),
+        );
+    }
     fact(
         &mut f,
         "Levels",
