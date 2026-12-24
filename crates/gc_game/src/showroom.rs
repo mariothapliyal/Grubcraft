@@ -586,8 +586,7 @@ mod tests {
         assert_eq!(pose(&clips, m, None, 15.9).unwrap().pose.rows, end.rows);
         // Every model has a pose in every clip.
         for (m, r) in models.models.iter().enumerate() {
-            // Kept for making others from, and never drawn alone.
-            if r.name().starts_with("Horse ") || r.name() == "Seiro Whole" {
+            if crate::models::never_drawn_alone(r.name()) {
                 continue;
             }
             for clip in [

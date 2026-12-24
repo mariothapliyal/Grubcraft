@@ -9,6 +9,7 @@
 //! value that the film curve in `shaders/post.wgsl` maps back to it.
 //! Lighting colours (the sun, the ambient light) are HDR already.
 
+use crate::grade_lut::luma;
 use glam::Vec3;
 
 /// The prepared looks. Golden hour is the game's default.
@@ -149,6 +150,7 @@ impl LookPreset {
                 sky_top: [0.20, 0.20, 0.29],
                 sky_horizon: [0.80, 0.58, 0.44],
                 cloud: 0.95,
+                storm: 1.0,
                 ..GOLDEN_HOUR
             },
             LookPreset::Storm => Look {
@@ -173,33 +175,22 @@ impl LookPreset {
                 sky_top: [0.28, 0.31, 0.36],
                 sky_horizon: [0.55, 0.58, 0.61],
                 cloud: 0.95,
+                storm: 1.0,
                 ..GOLDEN_HOUR
             },
-            LookPreset::Dusk => Look {
-                sun: [-0.80, 0.17, -0.58],
-                sun_color: [2.2, 1.6, 1.2],
-                sky_ambient: [0.13, 0.17, 0.32],
-                ground_ambient: [0.07, 0.07, 0.09],
-                fog: [0.42, 0.46, 0.62],
-                haze: [0.90, 0.62, 0.48],
-                fog_density: 0.0020,
-                fog_falloff: 0.06,
-                rim: 1.2,
-                foliage_glow: 0.7,
-                cloud_shadows: 0.25,
-                sun_size: 0.015,
-                shafts: 1.2,
-                exposure: 1.035,
-                contrast: 1.12,
-                saturation: 0.95,
-                vignette: 0.40,
-                grain: 0.035,
-                shadow_tint: [0.95, 0.98, 1.10],
-                light_tint: [1.03, 0.99, 0.97],
-                sky_top: [0.16, 0.20, 0.40],
-                sky_horizon: [0.95, 0.62, 0.46],
-                ..GOLDEN_HOUR
+            // The realistic look's dusk: the last light low and orange, and the
+            // sky over it going from rose to a deep blue.
+            LookPreset::Dusk if crate::real::on() => Look {
+                sun_color: [2.5, 1.45, 0.85],
+                sky_ambient: [0.15, 0.19, 0.35],
+                ground_ambient: [0.09, 0.085, 0.10],
+                fog: [0.36, 0.38, 0.54],
+                haze: [0.96, 0.56, 0.32],
+                sky_top: [0.10, 0.15, 0.36],
+                sky_horizon: [0.74, 0.46, 0.44],
+                ..DUSK
             },
+            LookPreset::Dusk => DUSK,
             // The realistic look's shade is deeper, so its moon is brighter: a
             // film's night, in which both armies can be told apart.
             LookPreset::Night if crate::real::on() => Look {
@@ -209,51 +200,15 @@ impl LookPreset {
                 ground_ambient: [0.085, 0.10, 0.16],
                 fog: [0.10, 0.14, 0.24],
                 haze: [0.18, 0.25, 0.40],
-                fog_density: 0.0018,
-                fog_falloff: 0.05,
                 rim: 1.3,
                 foliage_glow: 0.08,
                 cloud_shadows: 0.35,
-                sun_size: 0.015,
-                shafts: 0.0,
-                exposure: 1.2,
-                contrast: 1.12,
-                saturation: 0.75,
                 vignette: 0.30,
-                grain: 0.05,
-                shadow_tint: [0.9, 0.97, 1.16],
-                light_tint: [0.95, 1.0, 1.1],
                 sky_top: [0.025, 0.05, 0.12],
                 sky_horizon: [0.12, 0.18, 0.31],
-                stars: 1.0,
-                ..GOLDEN_HOUR
+                ..NIGHT
             },
-            LookPreset::Night => Look {
-                sun: [-0.80, 0.18, -0.50],
-                sun_color: [0.34, 0.44, 0.74],
-                sky_ambient: [0.05, 0.065, 0.14],
-                ground_ambient: [0.022, 0.026, 0.05],
-                fog: [0.05, 0.07, 0.13],
-                haze: [0.10, 0.14, 0.24],
-                fog_density: 0.0018,
-                fog_falloff: 0.05,
-                rim: 0.5,
-                foliage_glow: 0.05,
-                cloud_shadows: 0.2,
-                sun_size: 0.015,
-                shafts: 0.0,
-                exposure: 1.2,
-                contrast: 1.12,
-                saturation: 0.75,
-                vignette: 0.45,
-                grain: 0.05,
-                shadow_tint: [0.9, 0.97, 1.16],
-                light_tint: [0.95, 1.0, 1.1],
-                sky_top: [0.015, 0.03, 0.08],
-                sky_horizon: [0.07, 0.11, 0.2],
-                stars: 1.0,
-                ..GOLDEN_HOUR
-            },
+            LookPreset::Night => NIGHT,
         }
     }
 }
@@ -303,6 +258,62 @@ impl Weather {
 /// [`Look::sun_size`]): a wide, even light.
 const WEATHER_SUN_SIZE: f32 = 0.07;
 
+/// What the realistic look's dusk changes from.
+const DUSK: Look = Look {
+    sun: [-0.80, 0.17, -0.58],
+    sun_color: [2.2, 1.6, 1.2],
+    sky_ambient: [0.13, 0.17, 0.32],
+    ground_ambient: [0.07, 0.07, 0.09],
+    fog: [0.42, 0.46, 0.62],
+    haze: [0.90, 0.62, 0.48],
+    fog_density: 0.0020,
+    fog_falloff: 0.06,
+    rim: 1.2,
+    foliage_glow: 0.7,
+    cloud_shadows: 0.25,
+    sun_size: 0.015,
+    shafts: 1.2,
+    exposure: 1.035,
+    contrast: 1.12,
+    saturation: 0.95,
+    vignette: 0.40,
+    grain: 0.035,
+    shadow_tint: [0.95, 0.98, 1.10],
+    light_tint: [1.03, 0.99, 0.97],
+    sky_top: [0.16, 0.20, 0.40],
+    sky_horizon: [0.95, 0.62, 0.46],
+    ..GOLDEN_HOUR
+};
+
+/// What the realistic look's night changes from.
+const NIGHT: Look = Look {
+    sun: [-0.80, 0.18, -0.50],
+    sun_color: [0.34, 0.44, 0.74],
+    sky_ambient: [0.05, 0.065, 0.14],
+    ground_ambient: [0.022, 0.026, 0.05],
+    fog: [0.05, 0.07, 0.13],
+    haze: [0.10, 0.14, 0.24],
+    fog_density: 0.0018,
+    fog_falloff: 0.05,
+    rim: 0.5,
+    foliage_glow: 0.05,
+    cloud_shadows: 0.2,
+    sun_size: 0.015,
+    shafts: 0.0,
+    exposure: 1.2,
+    contrast: 1.12,
+    saturation: 0.75,
+    vignette: 0.45,
+    grain: 0.05,
+    shadow_tint: [0.9, 0.97, 1.16],
+    light_tint: [0.95, 1.0, 1.1],
+    sky_top: [0.015, 0.03, 0.08],
+    sky_horizon: [0.07, 0.11, 0.2],
+    stars: 1.0,
+    night: 1.0,
+    ..GOLDEN_HOUR
+};
+
 /// The game's default look, and what the other presets change from.
 const GOLDEN_HOUR: Look = Look {
     sun: [-0.62, 0.36, -0.70],
@@ -325,7 +336,9 @@ const GOLDEN_HOUR: Look = Look {
     autumn: 0.0,
     ice: 0.0,
     stars: 0.0,
+    night: 0.0,
     cloud: 0.0,
+    storm: 0.0,
     flash: 0.0,
     exposure: 0.9,
     contrast: 1.1,
@@ -397,9 +410,15 @@ pub struct Look {
     /// How many stars show in the sky, 0 none to 1 a clear night's. Dusk and
     /// dawn blend it with the looks, cloud and weather hide it.
     pub stars: f32,
+    /// How far into the night it is, 0 day to 1: whether the light is the
+    /// moon's. No cloud or weather changes it.
+    pub night: f32,
     /// How much of the sky is cloud, 0 clear to 1 overcast: the cloud banks
     /// drawn in the sky (the light's own dimming is [`Look::clouded`]).
     pub cloud: f32,
+    /// How stormy the cloud is, 0 to 1: dark-footed, thick, and broken only
+    /// low toward the sun (the realistic look's sky).
+    pub storm: f32,
     /// How much a stroke of lightning lights the sky this instant, 0 to 1
     /// ([`Look::flashed`]).
     pub flash: f32,
@@ -423,6 +442,27 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Look {
         LookPreset::default().look()
+    }
+}
+
+/// How `weather` changes a look at full strength ([`Look::in_weather`]): the
+/// light's brightness and the sky's, the air's thickness and how it hugs the
+/// ground, the colour left in the picture, the grey the air and sky turn to
+/// (as a share of the look's own luminance), how much darker the clouds'
+/// shadows are and the darkest they get, and the least of [`Look::cloud`] and
+/// [`Look::storm`].
+fn weather_shift(weather: Weather, real: bool) -> [f32; 10] {
+    match (weather, real) {
+        (Weather::Clear, _) => [1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0],
+        (Weather::Rain, false) => [0.35, 0.9, 2.2, 1.0, 0.7, 0.55, 2.0, 0.9, 0.95, 0.6],
+        (Weather::Snow, false) => [0.45, 1.15, 2.6, 1.0, 0.6, 0.7, 1.6, 0.9, 0.9, 0.0],
+        (Weather::Fog, false) => [0.55, 0.95, 6.0, 1.6, 0.8, 0.5, 1.0, 0.9, 0.5, 0.0],
+        // The realistic look keeps the sun: it breaks under the deck in pools
+        // of light between dark cloud shadows (never so dark that an army
+        // there is lost), and the air keeps more of the hour's colour.
+        (Weather::Rain, true) => [0.72, 1.10, 2.0, 1.0, 0.86, 0.35, 3.0, 0.72, 0.95, 0.6],
+        (Weather::Snow, true) => [0.62, 1.10, 2.4, 1.0, 0.76, 0.55, 1.8, 0.72, 0.9, 0.0],
+        (Weather::Fog, true) => [0.62, 1.00, 5.2, 1.7, 0.85, 0.45, 1.0, 0.72, 0.5, 0.0],
     }
 }
 
@@ -481,30 +521,28 @@ impl Look {
         if weather == Weather::Clear || amount <= 0.0 {
             return *self;
         }
-        // How the weather changes the look at full strength: the light's
-        // brightness, the air's thickness and how it hugs the ground, the
-        // colour left in the picture, and the grey the air and sky turn to
-        // (as a share of the look's own luminance).
-        let (sun, ambient, density, falloff, saturation, grey, shadows, cloud) = match weather {
-            Weather::Rain => (0.35, 0.9, 2.2, 1.0, 0.7, 0.55, 2.0, 0.95),
-            Weather::Snow => (0.45, 1.15, 2.6, 1.0, 0.6, 0.7, 1.6, 0.9),
-            Weather::Fog => (0.55, 0.95, 6.0, 1.6, 0.8, 0.5, 1.0, 0.5),
-            Weather::Clear => unreachable!(),
+        let [
+            sun,
+            ambient,
+            density,
+            falloff,
+            saturation,
+            grey,
+            shadows,
+            darkest,
+            cloud,
+            storm,
+        ] = weather_shift(weather, crate::real::on());
+        // The realistic look's dusk and night are dark already: under weather
+        // the sky keeps more of its light and the clouds' shadows are
+        // thinner, so an army is still seen. (A storm's dark is its own.)
+        let dim = if crate::real::on() {
+            ((0.22 - luma(self.sky_ambient)) / 0.11).clamp(0.0, 1.0) * (1.0 - self.storm)
+        } else {
+            0.0
         };
-        // The realistic look keeps the sun: it breaks under the deck in pools
-        // of light between dark cloud shadows, and the air keeps more of the
-        // hour's colour.
-        let (sun, ambient, density, falloff, saturation, grey, shadows, cloud) =
-            match (crate::real::on(), weather) {
-                (true, Weather::Rain) => (0.72, 1.10, 2.0, 1.0, 0.86, 0.35, 3.0, 0.95),
-                (true, Weather::Snow) => (0.62, 1.10, 2.4, 1.0, 0.76, 0.55, 1.8, 0.9),
-                (true, Weather::Fog) => (0.62, 1.00, 5.2, 1.7, 0.85, 0.45, 1.0, 0.5),
-                _ => (
-                    sun, ambient, density, falloff, saturation, grey, shadows, cloud,
-                ),
-            };
-        // Never so dark under a cloud that an army there is lost.
-        let darkest = if crate::real::on() { 0.72 } else { 0.9 };
+        let ambient = ambient * (1.0 + 1.1 * dim);
+        let darkest = darkest - 0.37 * dim;
         let mix = |a: f32, b: f32| a + (b - a) * amount;
         let scale = |c: [f32; 3], k: f32| c.map(|v| v * mix(1.0, k));
         // A colour toward a grey of its own brightness (sRGB colours).
@@ -535,6 +573,7 @@ impl Look {
             sky_top: drain(self.sky_top, lift),
             sky_horizon: drain(self.sky_horizon, lift),
             cloud: self.cloud.max(amount * cloud),
+            storm: self.storm.max(amount * storm),
             stars: self.stars * (1.0 - amount * 0.95),
             ..*self
         }
@@ -568,7 +607,9 @@ impl Look {
             autumn: n(self.autumn, other.autumn),
             ice: n(self.ice, other.ice),
             stars: n(self.stars, other.stars),
+            night: n(self.night, other.night),
             cloud: n(self.cloud, other.cloud),
+            storm: n(self.storm, other.storm),
             flash: n(self.flash, other.flash),
             exposure: n(self.exposure, other.exposure),
             contrast: n(self.contrast, other.contrast),
@@ -601,6 +642,12 @@ impl Look {
         let (sin, cos) = (std::f32::consts::PI * sun_turn(held)).sin_cos();
         look.sun = [sun.x * cos - sun.z * sin, sun.y, sun.x * sin + sun.z * cos];
         look
+    }
+
+    /// How much the sky's light is the moon's, 0 to 1: most of it soon after
+    /// dusk.
+    pub(crate) fn moonlit(&self) -> f32 {
+        self.night.clamp(0.0, 1.0).sqrt()
     }
 
     /// This look under cloud cover `cloud` (0 clear sky, 1 overcast) when

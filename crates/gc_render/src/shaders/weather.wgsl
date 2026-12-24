@@ -24,19 +24,26 @@ fn wx(uv: vec2<f32>) -> vec4<f32> {
 
 // ---- the sky
 
-fn wx_dome(d: vec3<f32>) -> vec4<f32> {
-    let rows = f32(textureDimensions(sky_dome).y);
-    let u = atan2(d.z, d.x) * 0.15915494;
-    let v = clamp(sqrt(clamp(d.y, 0.0, 1.0)), 0.5 / rows, 1.0 - 0.5 / rows);
-    let c = textureSampleLevel(sky_dome, rock_sampler, vec2<f32>(u, v), 0.0);
-    // Lightning lights the deck from inside, its thick parts the most (the
-    // dome itself is too slow to follow a flash).
+// Where the dome holds what is seen along `d`.
+fn wx_dome_uv(d: vec3<f32>) -> vec2<f32> {
+    let edge = 0.5 / f32(textureDimensions(sky_dome).y);
+    return vec2<f32>(atan2(d.z, d.x) * 0.15915494, clamp(sqrt(clamp(d.y, 0.0, 1.0)), edge, 1.0 - edge));
+}
+
+fn wx_dome_tap(u: f32, v: f32) -> vec4<f32> {
+    return textureSampleLevel(sky_dome, rock_sampler, vec2<f32>(u, v), 0.0);
+}
+
+// Lightning lights the deck from inside, its thick parts the most (the dome
+// itself is too slow to follow a flash).
+fn wx_flash(c: vec4<f32>) -> vec4<f32> {
     let flash = g.sky_horizon.w;
     return vec4<f32>(c.rgb * (1.0 + 2.0 * flash) + vec3<f32>(0.55, 0.62, 0.9) * (flash * (1.0 - 0.7 * c.a)), c.a);
 }
 
 fn sky_color(d: vec3<f32>, disc: bool) -> vec3<f32> {
-    let sky = wx_dome(d);
+    let uv = wx_dome_uv(d);
+    let sky = wx_flash(wx_dome_tap(uv.x, uv.y));
     if !disc {
         return sky.rgb;
     }
@@ -53,6 +60,11 @@ fn sky_clouds(d: vec3<f32>, sun_side: f32) -> vec4<f32> {
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let far = g.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let d = normalize(far.xyz / far.w - g.camera_pos.xyz);
+    // Off the edge of the map the horizon's own light goes on down a way (the
+    // air's colour right under it drew a hard band), and then lies the air.
+    if d.y <= -0.25 {
+        return vec4<f32>(g.fog.rgb, 1.0);
+    }
     // The dome is coarser than the screen: a little noise in where it is read
     // gives a cloud's edge the wisps its texels are too big for.
     let near = d.xz / (max(d.y, 0.0) + 0.09);
@@ -64,18 +76,21 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     // take it out (a tap is a texel or so off the next).
     let side = normalize(vec3<f32>(-bent.z, 0.0, bent.x)) * 0.0042;
     let rise_by = vec3<f32>(0.0, 0.0036 * sqrt(max(bent.y, 0.004)) + 0.0004, 0.0);
-    let sky = (wx_dome(bent + side + rise_by) + wx_dome(bent - side + rise_by)
-        + wx_dome(bent + side - rise_by) + wx_dome(bent - side - rise_by)) * 0.25;
+    let p = wx_dome_uv(bent + side + rise_by);
+    let q = wx_dome_uv(bent - side - rise_by);
+    let sky = wx_flash((wx_dome_tap(p.x, p.y) + wx_dome_tap(q.x, p.y)
+        + wx_dome_tap(p.x, q.y) + wx_dome_tap(q.x, q.y)) * 0.25);
     var c = sky.rgb;
     let s = dot(d, g.sun_dir.xyz);
-    let night = g.light_meta.z;
+    let night = g.sun_dir.w;
     if night > 0.0 && d.y > 0.0 {
+        let starry = g.light_meta.z;
         let hidden = smoothstep(0.0, 0.10, d.y) * sky.a * sky.a * (1.0 - 0.9 * pow(max(s, 0.0), 60.0));
         // The Milky Way: a band of dust and faint light across the stars.
         let band = 1.0 - smoothstep(0.0, 0.42, abs(dot(d, normalize(vec3<f32>(0.45, 0.35, -0.82)))));
         let dust = wx(vec2<f32>(atan2(d.z, d.x) * 0.32, d.y * 0.7)).r;
         c += (vec3<f32>(0.85, 0.9, 1.0) * stars(d) * 1.8
-            + vec3<f32>(0.10, 0.12, 0.19) * band * smoothstep(0.35, 0.8, dust)) * night * hidden;
+            + vec3<f32>(0.10, 0.12, 0.19) * band * smoothstep(0.35, 0.8, dust)) * starry * hidden;
         // The moon, a real disc with its seas, in place of the sun's glare.
         let m = smoothstep(0.99955, 0.99965, s);
         if m > 0.0 {
@@ -87,8 +102,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         }
     }
     c += g.sun_color.rgb * (smoothstep(0.99988, 0.99993, s) * 14.0 * sky.a * sky.a * (1.0 - night));
-    // Down past the horizon (off the edge of the map) lies the air.
-    c = mix(g.fog.rgb, c, smoothstep(-0.02, 0.015, d.y));
+    c = mix(g.fog.rgb, c, smoothstep(-0.25, -0.03, d.y));
     return vec4<f32>(c, 1.0);
 }
 
@@ -118,7 +132,7 @@ fn clouds(xz: vec2<f32>) -> f32 {
 fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     let mist = g.fx.z;
     let fogged = smoothstep(0.0045, 0.0085, g.fog.a) * (1.0 - g.quality.y);
-    let raining = smoothstep(0.55, 0.95, g.misc.w) * smoothstep(0.7, 0.95, g.light_meta.w) * (1.0 - g.quality.y);
+    let raining = smoothstep(0.35, 0.9, g.camera_pos.w) * (1.0 - g.quality.y);
     if mist <= 0.01 && fogged <= 0.0 && raining <= 0.0 {
         return 0.0;
     }
@@ -127,12 +141,17 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     // over what stands in it as the view moves, and has a depth.
     let to_eye = (g.camera_pos.xyz - world) / max(dist, 1e-3);
     let lifted = world.xz + to_eye.xz * (1.6 / max(to_eye.y, 0.25));
-    let a = wx(world.xz / 74.0 - drift * 0.0056);
-    let b = wx(lifted / 33.0 - drift * 0.0105 + 0.37);
-    let billow = a.r * 0.62 + b.r * 0.38;
+    var moist = 0.0;
+    if mist > 0.01 {
+        moist = smoothstep(0.12, 0.7, textureSampleLevel(ecology, soft_sampler, world.xz / f32(textureDimensions(ecology).x), 0.0).r);
+    }
+    var billow = 0.0;
+    if moist > 0.0 || fogged > 0.0 {
+        billow = wx(world.xz / 74.0 - drift * 0.0056).r * 0.62 + wx(lifted / 33.0 - drift * 0.0105 + 0.37).r * 0.38;
+    }
     var through = 1.0;
     let base = g.misc.x;
-    if mist > 0.01 {
+    if moist > 0.0 {
         let k = 1.0 / BANK_DEPTH;
         let high = max(g.camera_pos.y - base, 0.0);
         let deep = max(world.y - base, 0.0);
@@ -140,9 +159,8 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
         if abs(high - deep) > 0.05 {
             along = (exp(-k * deep) - exp(-k * high)) / (k * (high - deep));
         }
-        let moist = textureSampleLevel(ecology, soft_sampler, world.xz / f32(textureDimensions(ecology).x), 0.0).r;
         let clump = smoothstep(0.38, 0.66, billow);
-        let tau = BANK_DENSITY * mist * smoothstep(0.12, 0.7, moist) * clump * dist * along
+        let tau = BANK_DENSITY * mist * moist * clump * dist * along
             // It keeps its distance: round the men being watched it would
             // be a film over the fight.
             * smoothstep(35.0, 110.0, dist);
@@ -189,17 +207,28 @@ fn wx_snow(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     // `ground_material` has laid the snow; what is white is what is dressed
     // here, so faction land, soft ground and the river's bed stay as it left
     // them.
-    let white = smoothstep(0.22, 0.5, m.albedo.b) * smoothstep(0.0, 0.05, snow_lying(look_byte(vec2<i32>(xz))));
+    var white = smoothstep(0.22, 0.5, m.albedo.b);
+    if white <= 0.0 {
+        return r;
+    }
+    let lying = snow_lying(look_byte(vec2<i32>(xz)));
+    white *= smoothstep(0.0, 0.05, lying);
     if white <= 0.0 {
         return r;
     }
     let e = max(0.35, pixel * 1.5);
     let h = wx_drift(xz);
+    // The wind cuts drifts in deep snow; a thin or melting patch lies flat.
+    let deep = select(1.0, mix(0.15, 0.7, smoothstep(0.35, 0.9, lying)), REAL);
     let slope = vec2<f32>(wx_drift(xz + vec2<f32>(e, 0.0)) - h, wx_drift(xz + vec2<f32>(0.0, e)) - h) / e;
-    r.n = normalize(m.n - vec3<f32>(slope.x, 0.0, slope.y) * (1.25 * white));
+    r.n = normalize(m.n - vec3<f32>(slope.x, 0.0, slope.y) * (1.25 * white * deep));
     // Fresh on the crests, old and blue in the hollows.
     let fresh = smoothstep(0.55, 1.1, h);
     var c = mix(vec3<f32>(0.60, 0.68, 0.81), vec3<f32>(0.86, 0.88, 0.92), fresh);
+    // Under a high sun the eye narrows: or a field of snow would be a white
+    // sheet with nothing on it.
+    let glare = luma(g.sun_color.rgb) * max(g.sun_dir.y, 0.0) + luma(g.sky_ambient.rgb);
+    c *= clamp(1.45 / max(glare, 1e-3), 0.55, 1.0);
     // Close by, the grains catch the sun one by one.
     let close = 1.0 - smoothstep(0.012, 0.04, pixel);
     if close > 0.0 {
@@ -224,15 +253,22 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
         return r;
     }
     let xz = world.xz;
-    let level = smoothstep(0.90, 0.985, m.n.y);
+    // What lies under a river or a ford is wet already: no rain lands on it.
+    let dry_bed = smoothstep(-0.02, 0.03, world.y - water_surface(xz));
+    let level = smoothstep(0.90, 0.985, m.n.y) * dry_bed;
+    let rain = g.camera_pos.w;
     // Standing water: in the low places of a broad lie and a fine one, so a
     // pool has a ragged shore and smaller pools about it, and more of them
     // where the ground is trodden bare.
-    let lie = wx(xz / 47.0 + 0.13).b * 0.55 + wx(xz / 12.5).b * 0.30 + wx(xz / 3.1 + 0.4).b * 0.15;
     let bare = 1.0 - m.grass;
-    let brim = mix(0.31, 0.385, soak) + 0.03 * bare - 0.03 * m.grass;
-    let pool = (1.0 - smoothstep(brim - 0.028, brim, lie)) * level * smoothstep(0.25, 0.7, soak);
-    let damp = (1.0 - smoothstep(brim, brim + 0.09, lie)) * level;
+    var pool = 0.0;
+    var damp = 0.0;
+    if level > 0.0 {
+        let lie = wx(xz / 47.0 + 0.13).b * 0.55 + wx(xz / 12.5).b * 0.30 + wx(xz / 3.1 + 0.4).b * 0.15;
+        let brim = mix(0.31, 0.385, soak) + 0.03 * bare - 0.03 * m.grass;
+        pool = (1.0 - smoothstep(brim - 0.028, brim, lie)) * level * smoothstep(0.25, 0.7, soak);
+        damp = (1.0 - smoothstep(brim, brim + 0.09, lie)) * level;
+    }
     // Wet earth is darker and richer: water in its pores lets less light back.
     let wet = soak * mix(0.55, 1.0, max(damp, 0.45 * bare));
     let grey = luma(r.albedo);
@@ -240,18 +276,24 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     // Earth shines when wet. Under grass the blades hide it: a meadow that
     // shone all over would read as snow against the light.
     let shine = 1.0 - 0.9 * m.grass;
-    r.rough = min(r.rough, mix(PLAIN_GROUND, mix(0.52, 0.34, damp), smoothstep(0.15, 0.6, wet) * shine));
+    if !REAL {
+        r.rough = min(r.rough, mix(PLAIN_GROUND, mix(0.52, 0.34, damp), smoothstep(0.15, 0.6, wet) * shine));
+    }
     r.wet = max(r.wet * (1.0 - 0.5 * pool), damp * soak * 0.22 * shine);
     if pool > 0.0 {
         let silt = vec3<f32>(0.055, 0.044, 0.032);
         r.albedo = mix(r.albedo, mix(r.albedo * 0.55, silt, 0.5), pool);
         r.n = normalize(mix(r.n, vec3<f32>(0.0, 1.0, 0.0), pool));
-        let falling = smoothstep(0.55, 0.95, soak);
-        if falling > 0.0 && pixel < 0.04 {
-            let ring = rain_rings(xz, pixel) + rain_rings(xz * 1.7 + 5.0, pixel * 1.7);
+        let falling = smoothstep(0.1, 0.6, rain);
+        // (The governor's step "rain rings".)
+        if falling > 0.0 && pixel < 0.04 && g.quality.x > 1.5 && g.fx.x < 6.5 {
+            var ring = rain_rings(xz, pixel);
+            if pixel * 1.7 < 0.04 {
+                ring += rain_rings(xz * 1.7 + 5.0, pixel * 1.7);
+            }
             r.n = normalize(r.n + vec3<f32>(ring.x, 0.0, ring.y) * (0.8 * pool * falling));
         }
-        r.rough = mix(r.rough, select(0.11, 0.5, REAL), pool);
+        r.rough = mix(r.rough, select(0.11, PLAIN_GROUND, REAL), pool);
         r.wet = max(r.wet, pool);
         r.grass = m.grass * (1.0 - pool);
         r.ao = mix(m.ao, 1.0, pool);
@@ -265,18 +307,21 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
         r.glow += dulled(sky_color(vec3<f32>(up.x, abs(up.y), up.z), false)) * (part * pool * mix(1.0, 0.5, g.quality.y));
     }
     // Drops bursting on whatever they hit.
-    let falling = smoothstep(0.75, 0.97, soak) * (1.0 - smoothstep(0.02, 0.05, pixel)) * (1.0 - g.quality.y);
+    let falling = smoothstep(0.35, 0.9, rain) * dry_bed * (1.0 - smoothstep(0.02, 0.05, pixel)) * (1.0 - g.quality.y);
     if falling > 0.0 {
         let p = xz * 3.3;
         let cell = floor(p);
         let seed = hash2(cell);
-        let life = fract(g.misc.y * (1.6 + seed) + seed * 17.0);
-        let turn = floor(g.misc.y * (1.6 + seed) + seed * 17.0);
-        let at = vec2<f32>(hash2(cell + turn * 3.1), hash2(cell - turn * 1.7)) * 0.7 + 0.15;
-        let far = length(fract(p) - at);
-        let size = 0.05 + 0.16 * life;
-        let burst = (1.0 - smoothstep(size * 0.55, size, far)) * (1.0 - smoothstep(0.0, 0.35, life));
-        r.glow += (g.sky_ambient.rgb * 0.9 + g.sun_color.rgb * 0.10) * (burst * falling * 0.55);
+        let beat = g.misc.y * (1.6 + seed) + seed * 17.0;
+        let life = fract(beat);
+        if life < 0.35 {
+            let turn = floor(beat);
+            let at = vec2<f32>(hash2(cell + turn * 3.1), hash2(cell - turn * 1.7)) * 0.7 + 0.15;
+            let far = length(fract(p) - at);
+            let size = 0.05 + 0.16 * life;
+            let burst = (1.0 - smoothstep(size * 0.55, size, far)) * (1.0 - smoothstep(0.0, 0.35, life));
+            r.glow += (g.sky_ambient.rgb * 0.9 + g.sun_color.rgb * 0.10) * (burst * falling * 0.55);
+        }
     }
     return r;
 }
