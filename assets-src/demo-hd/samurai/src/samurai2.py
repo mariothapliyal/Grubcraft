@@ -59,7 +59,8 @@ def sword_for(pose_name, rest):
             Rt = pose.R[rest.bi['spine03']]
             S0 = pose.pt('spine05')
             O = S0 + Rt @ np.array([0.0, 0.17, 0.22])
-            s = nz(np.array([0.08, 0.30, 1.0]))
+            wb = PS.get('wob', (0.0, 0.0))
+            s = nz(np.array([0.08 + wb[0], 0.30 + wb[1], 1.0]))
         return dict(O=O, s=s, saya_hand_z=0.36)
     return fn
 
@@ -200,15 +201,19 @@ def body_solid(c, mask, name, mat, uvfn, target_tris=None):
     V, F, used, nloops = solid_from_mask(c.rest, c.Vp, mask, name, mat)
     if target_tris is not None and len(F) > target_tris:
         import fast_simplification as fs
-        V0, F0 = V, F
+        key = np.round(V * 1e6).astype(np.int64)
+        _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+        inv = inv.reshape(-1)
+        V0, F0 = V[first], inv[F]
+        F0 = F0[(F0[:, 0] != F0[:, 1]) & (F0[:, 1] != F0[:, 2]) & (F0[:, 0] != F0[:, 2])]
         done = False
-        for mult in (1.0, 1.3, 1.7, 2.2, 3.0):
-            for agg in (7, 4, 2):
+        for mult in (1.0, 1.04, 1.08, 1.12, 1.17, 1.23, 1.3, 1.4, 1.5, 1.7, 2.0, 2.5, 3.0, 4.5):
+            for agg in (7, 3, 5, 2):
                 V2, F2 = fs.simplify(V0.astype(np.float32), F0.astype(np.int32),
                                      target_reduction=max(0.0, 1 - target_tris * mult / len(F0)), agg=agg)
                 t = Part(name, mat, V2.astype(float), F2.astype(int), np.zeros((len(V2), 2)))
                 t.fix()
-                if t.watertight()[0] and t.volume() > 0:
+                if len(F2) <= target_tris * mult * 1.25 and t.watertight()[0] and t.volume() > 0:
                     V, F = t.V, t.F
                     done = True
                     break
@@ -216,6 +221,7 @@ def body_solid(c, mask, name, mat, uvfn, target_tris=None):
                 break
         if not done:
             V, F = V0, F0
+            print('warning: could not simplify', name, 'to', target_tris, 'keeping', len(F0), flush=True)
     UV = uvfn(V)
     p = Part(name, mat, V, F, UV)
     return p

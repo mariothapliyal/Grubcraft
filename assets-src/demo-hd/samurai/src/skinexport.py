@@ -45,7 +45,10 @@ def mh_to_bone(rest):
     return out
 
 
-def vertex_weights(c, M):
+SAYA_NAMES = ('saya', 'koiguchi', 'kurigata', 'sageo')
+
+
+def vertex_weights(c, M, kind='move'):
     rest = c.rest
     m2b = mh_to_bone(rest)
     A = np.zeros((rest.nbody, len(NAMES)))
@@ -65,7 +68,7 @@ def vertex_weights(c, M):
         elif g == 'banner':
             one = 'banner'
         elif g == 'weapon':
-            one = 'weapon.L'
+            one = 'weapon.L' if (kind == 'move' or nm in SAYA_NAMES) else 'weapon.R'
         elif nm.startswith(('do', 'munaita', 'watagami', 'maedate')):
             one = 'chest'
         elif nm.startswith('kusazuri'):
@@ -154,9 +157,19 @@ def locals_from_world(W):
     return np.array(T), np.array(Q)
 
 
-def frame_world(rest, name, hips_bind_world, bind_world, V):
+def sword_T(info, guard):
+    s, O = info['sword']['s'], info['sword']['O']
+    up = np.array([0, -1.0, 0]) if guard else np.array([0, 1.0, 0])
+    e = nz(up - s * np.dot(up, s))
+    T = np.eye(4); T[:3, :3] = np.stack([np.cross(e, s), e, s], 1); T[:3, 3] = O
+    return T
+
+
+def frame_world(rest, name, hips_bind_world, bind_world, V, bind_sword_T=None):
     pose, info = solve_pose(rest, name, V, sword_for(name, rest))
     W = world(pose)
+    if bind_sword_T is not None:       # drawn sword rides on weapon.R exactly as the sword frame moves
+        W[BI['weapon.R']] = sword_T(info, True) @ np.linalg.inv(bind_sword_T) @ bind_world[BI['weapon.R']]
     # helmet follows head; banner follows chest; weapon follows the hips rigidly (sheathed at the belt)
     Hb = hips_bind_world
     W[BI['weapon.L']] = W[BI['hips']] @ np.linalg.inv(Hb) @ bind_world[BI['weapon.L']]
@@ -196,7 +209,15 @@ def idle_params(phi):
                 left='saya', right=('swing', 0.08 + 0.02 * np.sin(2 * np.pi * phi + 1), 0.50 + 0.01 * s), sword='sheath')
 
 
-def run(out, vid, lods, anim=True):
+def guard_params(phi):
+    s = np.sin(2 * np.pi * phi); c2 = np.cos(2 * np.pi * phi)
+    P = dict(POSES['guard'])
+    P = dict(P, pelvis=(0.006 * s, P['pelvis'][1] + 0.004 * np.sin(4 * np.pi * phi), P['pelvis'][2]), lean=P['lean'] + 0.8 * c2,
+             twist=1.0 * s, wob=(0.035 * s, 0.05 * np.sin(2 * np.pi * phi + 1.2)), head=(1.5 * s, 2 + 1.0 * c2))
+    return P
+
+
+def run(out, vid, lods, anim=True, kind='move'):
     os.makedirs(f'{out}/v{vid}', exist_ok=True)
     rest = get_rest(vid)
     Vv = S1.VARIANTS[vid]
@@ -204,23 +225,25 @@ def run(out, vid, lods, anim=True):
     bind_world = None
     # bind = stand build (lod 0 context gives the pose)
     for lod in lods:
-        M, c = build2(vid, 'stand', lod)
+        M, c = build2(vid, 'stand' if kind == 'move' else 'guard', lod)
         bad = [p.name for p in M.parts if not p.watertight()[0] or p.volume() <= 0]
         assert not bad, bad
         if bind_world is None:
             bind_world = world(c.pose)
+            bsT = sword_T(c.info, True) if kind == 'guard' else None
             # weapon bone: starts as the left hand bone (it is its child)
             bind_world[BI['weapon.L']] = bind_world[BI['hand.L']].copy()
             bind_world[BI['weapon.R']] = bind_world[BI['hand.R']].copy()
             bT, bQ = locals_from_world(bind_world)
             ibm = np.array([np.linalg.inv(w) for w in bind_world])
             if anim:
-                for cname, fn, secs in (('idle', idle_params, 3.0), ('march', march_params, 2 * 0.55)):
+                clips = (('idle', idle_params, 3.0), ('march', march_params, 2 * 0.55)) if kind == 'move' else (('guard', guard_params, 3.0),)
+                for cname, fn, secs in clips:
                     nf = int(round(secs * FPS))
                     Ws = []
                     for f in range(nf):
                         POSES['_anim'] = fn(f / nf)
-                        Ws.append(frame_world(rest, '_anim', bind_world[BI['hips']], bind_world, Vv))
+                        Ws.append(frame_world(rest, '_anim', bind_world[BI['hips']], bind_world, Vv, bsT))
                     Ws.append(Ws[0])
                     TT, QQ = [], []
                     for W in Ws:
@@ -232,17 +255,18 @@ def run(out, vid, lods, anim=True):
                         QQ[f][flip] *= -1
                     QQ[-1] = QQ[0]
                     anims.append((cname, np.arange(len(Ws)) / FPS, TT, QQ))
-        vertex_weights(c, M)
+        vertex_weights(c, M, kind)
         skin = dict(names=NAMES, parents=PAR, t=bT, q=bQ, ibm=ibm, anims=anims if lod == lods[0] else [])
-        path = f'{out}/v{vid}/samurai_v{vid}_skinned_lod{lod}.glb'
-        t, nv = write_glb(M, path, f'samurai_v{vid}_skinned_lod{lod}', skin=skin)
+        tag = 'skinned' if kind == 'move' else 'skinned_guard'
+        path = f'{out}/v{vid}/samurai_v{vid}_{tag}_lod{lod}.glb'
+        t, nv = write_glb(M, path, f'samurai_v{vid}_{tag}_lod{lod}', skin=skin)
         print(vid, 'lod', lod, 'tris', t, 'verts', nv, 'bones', len(NAMES), flush=True)
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--variants', default='1'); ap.add_argument('--lods', default='0,1,2')
-    ap.add_argument('--noanim', action='store_true')
+    ap.add_argument('--noanim', action='store_true'); ap.add_argument('--kind', default='move')
     a = ap.parse_args()
     for v in map(int, a.variants.split(',')):
-        run(a.out, v, [int(x) for x in a.lods.split(',')], not a.noanim)
+        run(a.out, v, [int(x) for x in a.lods.split(',')], not a.noanim, a.kind)

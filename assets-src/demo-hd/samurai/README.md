@@ -63,3 +63,10 @@ and the ambientCG scans like the static build).
   (about 1.16 m/s); move the character that far per cycle so the feet do not slide.
 - The hands stay closed on the grip, so there are no finger bones; for a spear, bind it to `weapon.R` and change `left`/`right`
   modes in `src/skinexport.py` (`idle_params`, `march_params`).
+
+### Guard loop (drawn katana, two hands)
+`vN/samurai_vN_skinned_guard_lod{0,1,2}.glb`: same skeleton (bone names and order unchanged), bind pose = the `guard`
+pose, clip `guard` (3 s, 90 frames, 30 fps, seamless loop, in place) in lod0. The drawn sword (hilt, blade) is weighted to
+`weapon.R` and moves as one rigid piece; the empty scabbard stays at the belt on `weapon.L`. Both hands stay closed on the
+grip. Use these files for front ranks; use the `skinned` files for idle and march. Build: `src/skinexport.py OUT --kind guard`.
+Triangle counts: lod0 45-48k, lod1 about 8.5k, lod2 about 2.8-3.1k for all three variants.
