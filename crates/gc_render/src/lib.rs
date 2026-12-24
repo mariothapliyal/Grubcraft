@@ -2493,6 +2493,7 @@ impl Renderer {
                 .as_ref()
                 .map_or(0, kept_ground::KeptGround::bytes)
             + self.trample.as_ref().map_or(0, trample::Trample::bytes)
+            + self.water.as_ref().map_or(0, |w| w.bytes)
             + self.post_targets.gpu_bytes
             + self.overlay.gpu_bytes
             + self.ui.gpu_bytes()
