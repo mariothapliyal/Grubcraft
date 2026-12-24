@@ -14,6 +14,7 @@
 mod bridgework;
 mod chords;
 mod companies;
+mod damsites;
 mod damwork;
 mod engineer;
 mod envoy;
@@ -230,6 +231,7 @@ pub struct Steward {
     /// Using the river against its enemies, and bracing its bridges.
     riverwork: riverwork::Riverwork,
     damwork: damwork::Damwork,
+    mendwork: damsites::Mendwork,
     /// Heroes it had cast an ability lately, and when.
     cast: Vec<(RegimentHandle, u32)>,
     /// When it next looks to its towers and gates, the target it last gave
