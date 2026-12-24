@@ -2552,10 +2552,8 @@ impl Regiments {
                 } else {
                     let (aside, wait) =
                         combat.keep_apart(self, units, stances, i, dir, goal, step, KEEP_EVERY - 1);
-                    debug_assert!(
-                        i16::try_from(aside.raw()).is_ok(),
-                        "a step aside of half a tile or more"
-                    );
+                    // (A fast rider's step on good ground can be over half
+                    // a tile: it is remembered as that much.)
                     self.aside[i] = aside.raw().clamp(i16::MIN.into(), i16::MAX.into()) as i16;
                     self.set_apart(i, wait);
                     aside

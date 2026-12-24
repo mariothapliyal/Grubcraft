@@ -169,12 +169,22 @@ const ESCORT_FREE: f32 = 20.0;
 /// How near a siege engine goes to a fortification it has not seen yet,
 /// tiles: inside any unit's sight.
 const SIGHTING: f32 = 8.0;
+/// How near the wall tile it was sent to a siege tower stands once it is
+/// at it, and how far from one it could not dock at it tries the next,
+/// tiles.
+const AT_DOCK: f32 = 6.0;
+const DOCK_APART: f32 = 3.0;
+/// How long it leaves such a tile be.
+const DOCK_AGAIN: u32 = 120 * TICKS_PER_SECOND;
 /// Enemies this near home are met from its raised walls, in tiles: up to
 /// [`WALL_MEN`] of its archers (or foot) man the stretch nearest them,
 /// within [`MAN_REACH`] of them.
 const MAN_HOME: f32 = 30.0;
 const MAN_REACH: f32 = 16.0;
 const WALL_MEN: usize = 2;
+/// How near its walls attackers must come for a Siege's defender to man
+/// them, in tiles: far enough that its men are up before the ladders are.
+const MAN_EARLY: f32 = 30.0;
 /// The most a General keeps on walls wide enough for two ranks; how many
 /// tiles nearer the enemy a stretch by a gate counts as; and how far apart
 /// two stretches are best manned, tiles.
@@ -430,6 +440,14 @@ pub struct Marshal {
     /// Siege ground it went for while the enemy held it: once its side
     /// holds it, it gathers there (see [`Marshal::decide`]).
     storming: Option<Vec2>,
+    /// The walled ground it stormed last with its army come up (see
+    /// [`Marshal::siege_approach`]).
+    mustered: Option<Vec2>,
+    /// Wall tiles its siege towers stood before and could not dock at, and
+    /// till when each is left be.
+    no_dock: Vec<(StructureHandle, u32)>,
+    /// Whether a Siege's attackers are near its walls (see [`besiegers`]).
+    besieged: bool,
     /// A Siege defender's riders sent against an enemy siege engine or
     /// worker nobody guards: the rider, its prey, and since when (see
     /// [`Marshal::sally`]).
@@ -506,6 +524,9 @@ impl Marshal {
             ramp_site: None,
             gather_since: None,
             storming: None,
+            mustered: None,
+            no_dock: Vec::new(),
+            besieged: false,
             sallies: Vec::new(),
             sally_rest: 0,
             given_up: Vec::new(),
@@ -991,6 +1012,10 @@ impl Marshal {
         let ready =
             (have >= want || (capped(s) && have >= FIRST_WAVE)) && !holding || pushing && enough;
         self.belief = spymaster::beliefs(s);
+        // Those on its walls stay there when the rest go to retake ground.
+        let free: Vec<&Seen> = (army.iter().copied())
+            .filter(|r| !(self.besieged && self.mans(r.handle)))
+            .collect();
         self.wave = Some((have.round() as u32, want.ceil() as u32, ready));
         // Armies brawling on the Heart and nobody holding it long is a
         // stalemate (games of four or more): an army that has fought for it
@@ -1108,7 +1133,7 @@ impl Marshal {
                             } else {
                                 ready && !brawl_at_heart(s)
                             }
-                            && dares_retake(s, army, at)
+                            && dares_retake(s, &free, at)
                 });
                 let ready = ready && regrouped;
                 // A besieger with ground to take goes for nothing else, and
@@ -1223,7 +1248,7 @@ impl Marshal {
                     // the next only on the odds it went out on (see
                     // `dares_retake`).
                     (matches!(self.goal, Goal::Heart(_)) || heart_comes_first(s, heart_now()))
-                        && (self.goal == Goal::Heart(h) || dares_retake(s, army, h))
+                        && (self.goal == Goal::Heart(h) || dares_retake(s, &free, h))
                 }) {
                     if !matches!(self.goal, Goal::Heart(_)) {
                         let note = if heart_now().enemy_holds {
@@ -1323,6 +1348,7 @@ impl Marshal {
             .copied()
             .filter(|r| !self.out.contains(&r.handle) && !self.mending.contains(&r.handle))
             .filter(|r| !self.guard.contains(&r.handle) && !self.loads.left(r.handle))
+            .filter(|r| !(self.besieged && self.mans(r.handle)))
             .collect();
         if self.goal.is_out()
             && (last_stand
@@ -1388,7 +1414,7 @@ impl Marshal {
         if !matches!(self.goal, Goal::Attack(_) | Goal::Heart(_)) {
             self.approach = None;
         }
-        if !matches!(self.goal, Goal::Attack(_) | Goal::Defend(_)) {
+        if !self.besieged && !matches!(self.goal, Goal::Attack(_) | Goal::Defend(_)) {
             self.off_walls.clear();
         }
         match self.goal {
@@ -1867,6 +1893,11 @@ impl Marshal {
         if self.fills_moat(s, going, at) {
             return;
         }
+        // (A besieger's are off about their own work: see `siege_works`.)
+        let striking: Vec<StructureHandle> = (s.view.regiments.iter())
+            .filter(|r| r.owner == s.party && siege_engine(s, r))
+            .filter_map(|r| s.world.siege_target(r.handle))
+            .collect();
         let engines = going.iter().any(|r| march_load(s, r) == Load::Engine);
         let rest = self.siege_works(s, going, at);
         let going = &rest[..];
@@ -1924,7 +1955,10 @@ impl Marshal {
             false => Storm::at(s, at, AT_TARGET * 2.0),
         };
         if let Some(storm) = &mut storm {
-            storm.engines = engines;
+            storm.engines = match s.besieging() {
+                true => storm.walls.iter().any(|p| striking.contains(&p.handle)),
+                false => engines,
+            };
             if by_causeway {
                 storm.walls.retain(|p| near_side(p.at, p.gate));
             }
@@ -2044,20 +2078,39 @@ impl Marshal {
     /// with the rest of the army's orders.
     fn man_walls(&mut self, s: &Sense, army: &[&Seen], home: Option<Vec2>) {
         let threat = match (self.goal, home) {
-            (Goal::Defend(at), Some(home)) if at.distance(home) <= MAN_HOME => at,
-            _ => {
-                self.manning.clear();
-                return;
-            }
+            (Goal::Defend(at), Some(home)) if at.distance(home) <= MAN_HOME => Some(at),
+            _ => None,
+        };
+        // (A Siege's defender has walls far from its hall, and mans them
+        // before the storm is at them. A last stand needs everyone.)
+        let near = match last_stand(s) {
+            Some(_) => Vec::new(),
+            None => besiegers(s),
+        };
+        self.besieged = !near.is_empty();
+        let Some(threat) = threat.or_else(|| near.first().copied()) else {
+            self.manning.clear();
+            return;
         };
         // Men whose tile has fallen, who broke, or who never got up are
         // let go (the last kept off walls till the fight ends).
-        let late = s.now.saturating_sub(WALL_GRACE * gc_sim::TICKS_PER_SECOND);
+        // (Round a whole fortress the way up is longer.)
+        let grace = if self.besieged {
+            CLIMB_GRACE
+        } else {
+            WALL_GRACE
+        };
+        let late = s.now.saturating_sub(grace * gc_sim::TICKS_PER_SECOND);
         let structures = s.world.structures();
+        // Those up where the attackers have gone from are free for the
+        // stretch they went to.
+        let idle = |at: Vec2| {
+            !near.is_empty() && near.iter().all(|p| p.distance(at) > MAN_EARLY + STRETCH)
+        };
         let mut dropped = Vec::new();
         self.manning.retain(|&(h, tile, since)| {
             let keep = army.iter().any(|r| r.handle == h && !r.broken())
-                && structures.is_some_and(|st| st.get(tile).is_some())
+                && (structures.and_then(|st| st.get(tile))).is_some_and(|v| !idle(v2(v.centre())))
                 && (since > late || s.world.on_wall(h));
             if !keep && since <= late && !s.world.on_wall(h) {
                 dropped.push(h);
@@ -2171,6 +2224,26 @@ impl Marshal {
         if works.is_empty() {
             return going.to_vec();
         }
+        // A tower that got to its tile and has no dock there found the
+        // ground before it fouled (a moat, stakes, rubble): it tries
+        // another, not beside it.
+        self.no_dock.retain(|t| s.now < t.1);
+        for r in going.iter().filter(|r| siege_tower(s, r) && !r.engaged) {
+            if walls::uses(s)
+                && let Some(Act::Climb(t)) = self.orders.landed(r.handle, s.now)
+                && s.world.dock_of(r.handle).is_none()
+                && !self.no_dock.iter().any(|n| n.0 == t)
+                && works
+                    .iter()
+                    .any(|w| w.handle == t && w.at.distance(r.pos) <= AT_DOCK)
+            {
+                self.no_dock.push((t, s.now + DOCK_AGAIN));
+            }
+        }
+        let fouled: Vec<Vec2> = (works.iter())
+            .filter(|w| self.no_dock.iter().any(|n| n.0 == w.handle))
+            .map(|w| w.at)
+            .collect();
         let manned = enemy_walls_held(s);
         let nearest = |from: Vec2, keep: &dyn Fn(&Sighted) -> bool| {
             (works.iter().copied())
@@ -2227,8 +2300,11 @@ impl Marshal {
                     // its enemies on it first; else an unseen wall to go
                     // and look at.
                     None => {
-                        let may =
-                            |t: &Sighted| t.seen && s.world.climb_check(r.handle, t.handle).is_ok();
+                        let may = |t: &Sighted| {
+                            t.seen
+                                && fouled.iter().all(|f| f.distance(t.at) > DOCK_APART)
+                                && s.world.climb_check(r.handle, t.handle).is_ok()
+                        };
                         let held = |t: &Sighted| manned.iter().any(|m| m.1 == t.handle) && may(t);
                         let unseen = |t: &Sighted| !t.seen && t.role == Role::Wall;
                         nearest(r.pos, &held)
@@ -2396,8 +2472,12 @@ impl Marshal {
     /// wide enough for two ranks a regiment of foot before the archers.
     fn find_ranks(&mut self, s: &Sense, army: &[&Seen], threat: Vec2) {
         let own = walls::own(s);
+        let reach = match s.defending() {
+            true => MAN_EARLY,
+            false => MAN_REACH,
+        };
         let mut stretches: Vec<(f32, &walls::Piece)> = (own.iter())
-            .filter(|p| p.walkway && p.at.distance(threat) <= MAN_REACH)
+            .filter(|p| p.walkway && p.at.distance(threat) <= reach)
             .filter(|p| !self.wallwatch.lost(p.at, s.now))
             .map(|p| {
                 let by = |g: &walls::Piece| g.gate && walls::touch(g.foot, p.foot);
@@ -2561,15 +2641,24 @@ impl Marshal {
                 // Storming, it marches in (through a gate or breach if one
                 // is open); held up short of the ground, it knocks down
                 // the towers, gates and walls in the way.
-                Approach::Storm { covered } if covered || self.storm_held_up(s, going, at) => {
-                    let before = self.wants.len();
-                    self.holders.clear();
-                    self.knock_down(s, going, at, false);
-                    if self.wants.len() > before {
-                        return;
+                Approach::Storm { covered } => {
+                    // Those still far off come up as one body meanwhile.
+                    let (near, far): (Vec<&Seen>, Vec<&Seen>) = (going.iter()).partition(|r| {
+                        !walls::uses(s) || r.pos.distance(at) <= WORKS_REACH + STAND_BACK
+                    });
+                    if covered || self.storm_held_up(s, &near, at) {
+                        let before = self.wants.len();
+                        self.holders.clear();
+                        self.knock_down(s, &near, at, false);
+                        if self.wants.len() > before {
+                            if !far.is_empty() {
+                                self.ring(s, &far, at);
+                            }
+                            return;
+                        }
                     }
                 }
-                Approach::Storm { .. } | Approach::Hold => {}
+                Approach::Hold => {}
             }
         }
         self.ring(s, going, at);
@@ -2716,10 +2805,17 @@ impl Marshal {
     }
 
     /// Whether a besieger storming walled ground at `at` is held up short
-    /// of it: its middle has come no nearer for [`STORM_HELD`] (a fight on
+    /// of it: it has come no nearer for [`STORM_HELD`] (a fight on
     /// the way isn't being held up).
     fn storm_held_up(&mut self, s: &Sense, going: &[&Seen], at: Vec2) -> bool {
-        let d = centroid(going).distance(at);
+        if going.is_empty() {
+            return false;
+        }
+        // (By its nearest: more coming up behind move the middle back.)
+        let d = match walls::uses(s) {
+            true => (going.iter().map(|r| r.pos.distance(at))).fold(f32::MAX, f32::min),
+            false => centroid(going).distance(at),
+        };
         let fighting = self.battle.is_some();
         s.now >= no_nearer_since(&mut self.approach, at, d, fighting, s.now) + STORM_HELD
     }
@@ -2773,15 +2869,27 @@ impl Marshal {
             let odds = spymaster::odds_at(s, ours, theirs, at, &works);
             odds >= ODDS_NEEDED || capped(s) && odds >= PUSH_ODDS
         };
-        if waited || good_odds() {
-            self.standing_off = false;
-            return storm;
-        }
         let from = self.rally.unwrap_or_else(|| centroid(going));
         let Some(spot) = stand_off_spot(s, &works, at, from) else {
             self.standing_off = false;
             return storm;
         };
+        // It storms together: once half of it is up by the works (a few at
+        // a time, they die under the towers), and then for as long as any
+        // of it is there.
+        let up = (going.iter())
+            .filter(|r| by_works(r, at) || r.pos.distance(spot) <= MUSTERED)
+            .count();
+        let together = !walls::uses(s)
+            || self.mustered == Some(at) && up > 0
+            || 2 * up >= going.len()
+            || s.now >= since + 2 * INVEST_MOST;
+        if together && (waited || good_odds()) {
+            self.standing_off = false;
+            self.mustered = Some(at);
+            return storm;
+        }
+        self.mustered = None;
         self.standing_off = true;
         Approach::StandOff(spot)
     }
@@ -2801,6 +2909,12 @@ enum Approach {
 /// The longest a besieger stands off from walled ground before it storms
 /// the works anyway: the clock runs for the defenders.
 const INVEST_MOST: u32 = 150 * TICKS_PER_SECOND;
+/// How near the place it stands off at a regiment counts as come up to
+/// storm with the rest, in tiles.
+const MUSTERED: f32 = 24.0;
+/// How far beyond the works those of a storm still stand, some waiting
+/// clear of a gap, in tiles.
+const STAND_BACK: f32 = 10.0;
 /// How near walled ground its siege kit must be for a besieger to stand
 /// off and wait for it, in tiles.
 const KIT_REACH: f32 = 120.0;
@@ -2815,6 +2929,11 @@ const STAND_CLEAR: f32 = 6.0;
 /// The nearest it stands off to the ground, in tiles: beyond where the
 /// defenders standing on it would come out to fight ([`ENGAGE`]).
 const STAND_NEAREST: f32 = ENGAGE + 4.0;
+
+/// Whether `r` is by the works of the ground at `at`.
+fn by_works(r: &Seen, at: Vec2) -> bool {
+    r.pos.distance(at) <= WORKS_REACH
+}
 
 /// Where a besieger stands off from walled ground at `at` (see
 /// [`Marshal::siege_approach`]): the nearest walkable spot on the way back
@@ -3309,6 +3428,11 @@ fn siege_engine(s: &Sense, r: &Seen) -> bool {
     s.kit.unit(r.unit).is_some_and(|k| k.unit.engine.is_some()) && s.besieging()
 }
 
+/// Whether `r` is a siege tower.
+fn siege_tower(s: &Sense, r: &Seen) -> bool {
+    (s.kit.unit(r.unit)).is_some_and(|k| k.unit.engine == Some(Engine::Tower))
+}
+
 /// Where each enemy regiment it sees on a wall stands, with the first
 /// wall tile it holds: what its foot climb to.
 fn enemy_walls_held(s: &Sense) -> Vec<(Vec2, StructureHandle)> {
@@ -3318,6 +3442,26 @@ fn enemy_walls_held(s: &Sense) -> Vec<(Vec2, StructureHandle)> {
         .filter(|r| s.view.rival(s.party, r.owner) && s.world.on_wall(r.handle))
         .filter_map(|r| Some((r.pos, *s.world.wall_tiles(r.handle).first()?)))
         .collect()
+}
+
+/// For a Siege's defender who knows walls, where the attackers' fighters
+/// within [`MAN_EARLY`] of a walkway of its own are, the nearest first.
+fn besiegers(s: &Sense) -> Vec<Vec2> {
+    if !s.defending() || !walls::uses(s) {
+        return Vec::new();
+    }
+    let own = walls::own(s);
+    let mut near: Vec<(f32, Vec2)> = (s.view.regiments.iter())
+        .filter(|r| s.view.rival(s.party, r.owner) && fights(s, r) && !r.broken())
+        .filter_map(|r| {
+            let d = (own.iter().filter(|p| p.walkway))
+                .map(|p| p.at.distance(r.pos))
+                .min_by(f32::total_cmp)?;
+            (d <= MAN_EARLY).then_some((d, r.pos))
+        })
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.into_iter().map(|n| n.1).collect()
 }
 
 /// An enemy regiment worth fighting: not a worker.

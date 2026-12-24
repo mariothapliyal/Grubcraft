@@ -275,11 +275,15 @@ impl Orders {
     /// order can be sent again: for one the caller can tell has stopped
     /// that this can't (a siege; buildings aren't in the look).
     pub fn forget_landed(&mut self, h: RegimentHandle, now: u32) {
-        if let Some(slot) = self.sent.get_mut(h.index as usize)
-            && slot.is_some_and(|s| s.regiment == h && now >= s.lands + GRACE_TICKS)
-        {
-            *slot = None;
+        if self.landed(h, now).is_some() {
+            self.sent[h.index as usize] = None;
         }
+    }
+
+    /// The order last sent to `h`, once it has had time to land.
+    pub fn landed(&self, h: RegimentHandle, now: u32) -> Option<Act> {
+        let sent = (*self.sent.get(h.index as usize)?)?;
+        (sent.regiment == h && now >= sent.lands + GRACE_TICKS).then_some(sent.act)
     }
 
     /// The order last decided for a regiment, if any.

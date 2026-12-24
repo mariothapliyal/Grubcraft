@@ -825,6 +825,58 @@ impl Kit {
     }
 }
 
+/// How far from a gate the Pustules that carry a fortress's veins on stand,
+/// in tiles: a column's way in and out stays open.
+const GATE_CLEAR: i32 = 5;
+
+/// `owner`'s veins buildings among `works`, as `[x, y, w, d]` and how far
+/// their veins spread: those linked to its hall, and the rest.
+type Veins = Vec<([i32; 4], i32)>;
+fn veins(table: &Table, works: &[WorkSetup], owner: PlayerId) -> (Veins, Veins) {
+    let (mut linked, mut rest): (Vec<_>, Vec<_>) = (works.iter())
+        .filter(|w| w.owner == owner)
+        .map(|w| (w, &table.stats[usize::from(w.building)]))
+        .filter(|(_, b)| b.flags & VEINS != 0)
+        .map(|(w, b)| {
+            let (x, y) = (i32::from(w.tile.0), i32::from(w.tile.1));
+            let foot = [x, y, i32::from(b.width), i32::from(b.depth)];
+            (b.role == Role::Main, (foot, i32::from(b.field)))
+        })
+        .partition(|v| v.0);
+    let mut next = 0;
+    while let Some(&(_, (a, reach))) = linked.get(next) {
+        next += 1;
+        let (on, off) = (rest.into_iter()).partition(|v| gap_sq(a, v.1.0) <= reach * reach);
+        linked.extend::<Vec<_>>(on);
+        rest = off;
+    }
+    let bare = |v: Vec<(bool, _)>| v.into_iter().map(|v| v.1).collect();
+    (bare(linked), bare(rest))
+}
+
+/// The gap between two footprints `[x, y, w, d]`, edge to edge, squared.
+fn gap_sq([ax, ay, aw, ad]: [i32; 4], [bx, by, bw, bd]: [i32; 4]) -> i32 {
+    let dx = (ax - (bx + bw)).max(bx - (ax + aw)).max(0);
+    let dy = (ay - (by + bd)).max(by - (ay + ad)).max(0);
+    dx * dx + dy * dy
+}
+
+/// The next gap in `owner`'s veins to close: the footprint they run on
+/// from, how far they spread there, and the nearest veins building they
+/// don't reach yet, `but` those.
+fn next_vein(
+    table: &Table,
+    works: &[WorkSetup],
+    owner: PlayerId,
+    but: &[[i32; 4]],
+) -> Option<([i32; 4], i32, [i32; 4])> {
+    let (linked, rest) = veins(table, works, owner);
+    (rest.iter())
+        .filter(|r| !but.contains(&r.0))
+        .flat_map(|r| linked.iter().map(move |l| (l.0, l.1, r.0)))
+        .min_by_key(|&(l, _, r)| gap_sq(l, r))
+}
+
 /// The player whose work `w` is.
 fn owner_of(w: &Work, roles: &Roles) -> Option<PlayerId> {
     let side = match w.side {
@@ -876,6 +928,11 @@ pub fn plan(
         })
         .flat_map(|w| gc_sim::walls::line_steps(w.at, w.to.unwrap_or(w.at)))
         .map(|(x, y)| [x, y, 1, 1]);
+    let gates: Vec<[i32; 4]> = (layout.works.iter())
+        .filter(|w| matches!(w.kind, WorkKind::Gate | WorkKind::Gatehouse))
+        .flat_map(|w| gc_sim::walls::line_steps(w.at, w.to.unwrap_or(w.at)))
+        .map(|(x, y)| [x, y, 1, 1])
+        .collect();
     let dams = (layout.dams.iter())
         .flat_map(|d| gc_sim::walls::line_steps(d.from, d.to))
         .map(|(x, y)| [x - 1, y - 1, 3, 3]);
@@ -1064,6 +1121,43 @@ pub fn plan(
                     });
                 }
             }
+        }
+    }
+    // A Brood's veins run on from its hall by one Pustule after another: a
+    // wall's own, too far out for that, are joined up by more between, or
+    // the wall would wither in the first minute.
+    for (k, kit) in kits.iter().enumerate() {
+        let owner = k as PlayerId;
+        let grown = |&w: &BuildingId| table.stats[usize::from(w)].flags & GROWN != 0;
+        let Some(pustule) = kit.anchor.filter(|_| kit.walls.iter().any(grown)) else {
+            continue;
+        };
+        let (w, d) = size(pustule, 0);
+        // Those the ground lets no veins get to.
+        let mut cut_off: Vec<[i32; 4]> = Vec::new();
+        while let Some((from, reach, to)) = next_vein(table, &works, owner, &cut_off) {
+            let spot = (from[1] - reach - d..=from[1] + from[3] + reach)
+                .flat_map(|y| {
+                    (from[0] - reach - w..=from[0] + from[2] + reach).map(move |x| (x, y))
+                })
+                .map(|(x, y)| [x, y, w, d])
+                .filter(|&f| gap_sq(from, f) <= reach * reach && gap_sq(f, to) < gap_sq(from, to))
+                .filter(|&f| !overlaps(&taken, f, 0) && !overlaps(&walled, f, 0))
+                .filter(|&f| !overlaps(&gates, f, GATE_CLEAR))
+                .filter(|f| world.can_build(pustule, (f[0], f[1]), 0).is_ok())
+                .min_by_key(|&f| gap_sq(f, to));
+            let Some(foot) = spot else {
+                cut_off.push(to);
+                continue;
+            };
+            taken.push(foot);
+            works.push(WorkSetup {
+                building: pustule,
+                tile: tile16((foot[0], foot[1])),
+                turn: 0,
+                owner,
+                hp_percent: 100,
+            });
         }
     }
     let holder = |h: &Holding| -> Option<PlayerId> {
@@ -1554,6 +1648,40 @@ mod tests {
                 "{what}: every defender inside a walled town"
             );
             assert!(world.holdings().iter().any(|h| h.last));
+        }
+    }
+
+    /// Every fortress of a Brood or Choir defender is fed: 5 seconds in,
+    /// with nobody near it, all its walls stand as they were laid.
+    #[test]
+    fn a_grown_or_powered_fortress_keeps_its_walls() {
+        use Faction::*;
+        let real = Real::load();
+        for fed in [Brood, Choir] {
+            for choice in (0..5)
+                .chain((0..gc_map::SIEGE_MAPS.len()).map(|k| gc_ui::lobby::FIRST_STORY_MAP + k))
+            {
+                // (Alone, and sharing the fortress with one of its own.)
+                for factions in [&[EmberClans, fed][..], &[EmberClans, fed, fed]] {
+                    let (mut world, roles) = siege(&real, choice, factions, 1);
+                    world.tick(&[]);
+                    // (Some a story map lays worn.)
+                    let state = |world: &World| -> (usize, u64) {
+                        let s = world.structures().unwrap();
+                        let tiles = (s.iter())
+                            .filter(|v| roles.defenders.contains(&v.owner))
+                            .filter(|v| s.buildings()[usize::from(v.building)].flags & LINE != 0);
+                        tiles.fold((0, 0), |(n, hp), v| (n + 1, hp + u64::from(v.hp)))
+                    };
+                    let laid = state(&world);
+                    for _ in 0..5 * TICKS_PER_SECOND {
+                        world.tick(&[]);
+                    }
+                    let now = state(&world);
+                    let what = format!("map {choice}, {factions:?}: {laid:?}, then {now:?}");
+                    assert!(now.0 == laid.0 && now.1 >= laid.1, "{what}");
+                }
+            }
         }
     }
 
