@@ -331,6 +331,7 @@ class Clip:
 
 # ------------------------------------------------------------------ the unit
 class Unit:
+    fillin = True   # far levels: the hollow inside sleeves, skirts and trouser legs becomes solid, so only the outside is left to show
     def __init__(self, name, old, work='/tmp/work', res=2048):
         self.name, self.old, self.res = name, old, res; self.parts = []; self.work = f'{work}/{name}'; os.makedirs(self.work, exist_ok=True); self.clip = Clip(old)
         self.t0 = time.time()
@@ -484,19 +485,39 @@ class Unit:
         lo = t.reshape(-1, 3).min(0) - 4 * vox; sh = np.ceil((t.reshape(-1, 3).max(0) + 4 * vox - lo) / vox).astype(int); O = np.zeros(sh, bool); L = np.max(np.linalg.norm(t - np.roll(t, 1, 1), axis=2), axis=1); n = np.ceil(L / (vox * .7)).astype(int).clip(1)
         for m in np.unique(n):
             i, j = np.meshgrid(np.arange(m + 1), np.arange(m + 1), indexing='ij'); q = i + j <= m; b = np.stack([i[q], j[q], m - i[q] - j[q]], 1) / m; p = np.einsum('kb,nbc->nkc', b, t[n == m]).reshape(-1, 3); c = np.floor((p - lo) / vox).astype(int); O[c[:, 0], c[:, 1], c[:, 2]] = True
-        O = ndi.binary_closing(O, ndi.generate_binary_structure(3, 1), iterations=2) | O; O = ndi.binary_fill_holes(O); f = ndi.gaussian_filter(O.astype(np.float32), .8); v, t, _, _ = marching_cubes(f, .55); v = v * vox + lo + vox * .5
+        O = ndi.binary_closing(O, ndi.generate_binary_structure(3, 1), iterations=2) | O; O = ndi.binary_fill_holes(O); b = [np.maximum.accumulate(O, x) & np.flip(np.maximum.accumulate(np.flip(O, x), x), x) for x in range(3)]; O = O | (np.sum(b, 0) >= 2) if self.fillin else O; O = ndi.binary_fill_holes(O); f =  ndi.gaussian_filter(O.astype(np.float32), .8); v, t, _, _ = marching_cubes(f, .55); v = v * vox + lo + vox * .5
         l = sparse.csgraph.connected_components(sparse.coo_matrix((np.ones(len(t) * 2), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (len(v), len(v))), directed=False)[1]; c = np.bincount(l[t[:, 0]]); t = t[c[l[t[:, 0]]] > (300 if vox < .01 else c.max() * .02)]
         a = v[t]; vol = np.einsum('ij,ij->i', a[:, 0], np.cross(a[:, 1], a[:, 2])).sum(); t = t if vol > 0 else t[:, ::-1]; u, i = np.unique(t, return_inverse=True); self._sol[vox] = (v[u], i.reshape(-1, 3)); print('solid skin', sh, len(t), flush=True); return self._sol[vox]
+
+    def inside(self, uv, v, t, sel):
+        """a big far triangle can stretch across the gap between two islands: shrink its patch of texture until it lies on one island"""
+        if '_ids' not in self.__dict__:
+            from PIL import Image, ImageDraw
+            R = 1024; im = Image.new('I', (R, R), 0); d = ImageDraw.Draw(im)
+            for q, k in zip(self.UV * R, self.isl): d.polygon([(float(x), float(y)) for x, y in q], fill=int(k) + 1)
+            self._ids = np.asarray(im)
+        ids = self._ids; R = len(ids); tri = self.P[self.T[sel]]; C = v[t].mean(1); i, b = nearest(tri, C); c = np.einsum('ij,ijk->ik', b * .7 + .1, self.UV[sel][i]); want = self.isl[sel][i] + 1
+        m = 7; g = np.array([(x, y, m - x - y) for x in range(m + 1) for y in range(m + 1 - x)]) / m; out = uv.copy(); todo = np.ones(len(uv), bool)
+        for k in (1., .8, .6, .4, .25, .12, .05, .01):
+            q = c[:, None] + (uv - c[:, None]) * k; p = np.clip((np.einsum('gk,nkc->ngc', g, q) * R).astype(int), 0, R - 1); ok = (ids[p[..., 1], p[..., 0]] == want[:, None]).mean(1) > .95; s = todo & (ok | (k == .01)); out[s] = q[s]; todo &= ~s
+        return out
+
+    def outer(self):
+        """triangles that face open air, so the far skin never picks up the dark inside of a sleeve or skirt"""
+        if '_out' not in self.__dict__:
+            bvh = BVHTree.FromPolygons(self.P.tolist(), self.T.tolist()); q = self.P[self.T]; N = nz(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])); X = nz(np.cross(np.where(np.abs(N[:, :1]) > .9, [[0, 1, 0]], [[1, 0, 0]]), N)); Y = np.cross(N, X); C = q.mean(1) + N * .002
+            self._out = np.sum([[bvh.ray_cast(Vector(c), Vector(d), 1.5)[0] is None for c, d in zip(C, nz(N + .7 * (a * X + b * Y)))] for a, b in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))], 0) >= 2
+        return self._out
 
     def level_solid(self, n):
         P = []; UV = []; N = []; W = []; thin = [(k, p) for k, p in enumerate(self.parts) if p['thin'] is not None and (self.pi == k).any()]; used = 0
         for k, p in thin:
             s = self.pi == k; u, inv = np.unique(self.T[s], return_inverse=True); v, f = tube(*p['thin'], 3); v, t = refine(v, f, 0); v, t = clean(v, t); uv, nn, ww = Ref(self.P[u], inv.reshape(-1, 3), self.UV[s], self.CN[s], self.W[u], self.isl[s]).sample(v, t); P.append(v[t]); UV.append(uv); N.append(nn); W.append(ww); used += len(t)
-        s = ~np.isin(self.pi, [k for k, _ in thin] + [k for k, p in enumerate(self.parts) if p.get('drop')]); u, inv = np.unique(self.T[s], return_inverse=True); 
+        s = ~np.isin(self.pi, [k for k, _ in thin] + [k for k, p in enumerate(self.parts) if p.get('drop')]) & self.outer(); u, inv = np.unique(self.T[s], return_inverse=True); 
         for vox in ((.0065, .009, .012, .016) if n > 1000 else (.016, .021, .027)):   # coarser until loops and tunnels no longer block the count
             v, t = decimate(*self.solid(vox), n - used); v, t = clean(v, t)
             if len(t) < 1.1 * (n - used): break
-        uv, nn, ww = Ref(self.P[u], inv.reshape(-1, 3), self.UV[s], self.CN[s], self.W[u], self.isl[s], .004).sample(v, t); q = np.zeros((len(v), NB)); np.add.at(q, t, ww); ww = (q / np.maximum(q.sum(1, keepdims=True), 1e-9))[t]; P.append(v[t]); UV.append(uv); N.append(nn); W.append(ww); return dict(P=np.concatenate(P), UV=np.concatenate(UV), N=np.concatenate(N), W=np.concatenate(W))
+        uv, nn, ww = Ref(self.P[u], inv.reshape(-1, 3), self.UV[s], self.CN[s], self.W[u], self.isl[s], .004).sample(v, t); uv = self.inside(uv, v, t, s); q = np.zeros((len(v), NB)); np.add.at(q, t, ww); ww = (q / np.maximum(q.sum(1, keepdims=True), 1e-9))[t]; P.append(v[t]); UV.append(uv); N.append(nn); W.append(ww); return dict(P=np.concatenate(P), UV=np.concatenate(UV), N=np.concatenate(N), W=np.concatenate(W))
 
     def save(self): import pickle; pickle.dump({k: getattr(self, k) for k in ('P', 'T', 'W', 'pi', 'UV', 'CN', 'isl', 'emissive')} | {'parts': [{k: p[k] for k in ('name', 'LV', 'LT', 'thin', 'decal', 'solid', 'S', 'drop') if k in p} for p in self.parts]}, open(f'{self.work}/state.pkl', 'wb'))
 

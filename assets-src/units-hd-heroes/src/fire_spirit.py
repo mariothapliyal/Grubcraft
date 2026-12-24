@@ -6,7 +6,7 @@ import numpy as np
 import rv
 from rv import *
 from skimage.measure import marching_cubes
-OUT = sys.argv[1]; rng = np.random.default_rng(9); rv.reset(); u = Unit('fire-spirit', OLD); A = lambda *a: np.array(a, float)
+OUT = sys.argv[1]; rng = np.random.default_rng(9); rv.reset(); u = Unit('fire-spirit', OLD); u.fillin = False; A = lambda *a: np.array(a, float)
 # ---------------------------------------------------------------- distance fields
 def ell(P, c, r): q = (P - c) / r; k = np.linalg.norm(q, axis=1); return (k - 1) * min(r)
 def cone(P, a, b, ra, rb, s=(1, 1, 1)):
