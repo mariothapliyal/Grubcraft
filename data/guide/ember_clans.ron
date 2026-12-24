@@ -227,9 +227,9 @@
                 ("Stone Wall", "Twice and a half as tough. Raise the stretch facing the enemy first."),
             ],
             tips: [
-                (icon: Alarm, text: "Close a choke point end to end, since regiments file through a gap just one tile wide."),
+                (icon: Alarm, text: "Close a choke point end to end: an end drawn near a cliff or deep water snaps to it."),
                 (icon: Hammer, text: "B plans it as a blueprint: workers pay tile by tile when you press {Slot5} or right-click the blue tiles."),
-                (icon: Move, text: "Press O to ring your base: it leans on cliffs and marks where a Gate would suit."),
+                (icon: Move, text: "Press O to ring your base: gold spots show where a Gate and towers would suit. T hides them."),
             ],
         ),
         (

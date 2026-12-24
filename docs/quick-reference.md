@@ -58,9 +58,9 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - `A` Work plans (build your planned walls). `F1` selects the next idle worker; with none idle, `F1` opens the Marshal's Scroll.
 
 **Wall tool** (armed from the build menu)
-- Press and drag to draw a smooth curve; let go to order it. Red ghost tiles are left out, amber ones are cleared first, pale blue ones wait for whoever stands there. Click a start, click again for each sharp corner; right-click or `Esc` ends. `Shift` keeps lines straight, in 15-degree steps.
+- Press and drag to draw a smooth curve; let go to order it. Red ghost tiles are left out, amber ones are cleared first, pale blue ones wait for whoever stands there. Click a start, click again for each sharp corner; right-click or `Esc` ends. An end near a wall end, tower or gate snaps to it, or else to a cliff or deep water; the hint says when an end stops a few tiles short of one. `Shift` keeps lines straight, in 15-degree steps, and turns the cliff snap off.
 - Bridge: drag bank to bank (gentle curve, no corners); `[` and `]` pick narrow, standard or wide (3, 4 or 5 tiles).
-- `B` plans a blueprint (paid later). `O` ring tool: click corners, or drag round for a smooth loop; `Enter` or the first corner closes it.
+- `B` plans a blueprint (paid later). `O` ring tool: click corners, or drag round for a smooth loop; `Enter` or the first corner closes it. A clicked ring shows gold spots for a gate and towers (place them yourself after; `T` hides them).
 
 **Selected building** (Conquest card)
 - The grid shows what it trains (`Q` first), with prices. A queue holds five; clicking the queue removes the last one.

@@ -3108,10 +3108,10 @@ fn gate_now(open: bool) -> &'static str {
 }
 
 /// The tooltip of a wall on the build menu (it replaces a building's).
-const WALL_TIP: &str = "Draw this wall: click its start, then click each end or bend, a tile at a time. Right-click ends it; Shift locks 15-degree steps. B plans it as a blueprint, paid as workers build it; O draws a ring. The worker clears trees in its way first; red tiles are left out.";
+const WALL_TIP: &str = "Draw this wall: click its start, then click each end or bend, a tile at a time. Right-click ends it. Ends snap to cliffs; Shift locks 15-degree steps, no snap. B plans a blueprint; O draws a ring with gate and tower spots. The worker clears trees in its way first; red tiles are left out.";
 /// The Light Curtain's and the Resin Ridge's tips say what is different.
-const WALL_TIP_PASS: &str = "Draw this wall: click its start, then each end or bend. Your own troops walk through it; it drops when power fails. Right-click ends it; Shift locks 15-degree steps. B plans a blueprint; O draws a ring. Trees in its way are cleared first; red tiles are left out.";
-const WALL_TIP_GROWN: &str = "Draw this wall: click its start, then each end or bend. It grows on its own along your root-veins, with no Gnawer; red tiles (off the veins, rock, trees) are left out. Right-click ends it; Shift locks 15-degree steps. O draws a ring.";
+const WALL_TIP_PASS: &str = "Draw this wall: click its start, then each end or bend. Your own troops walk through it; it drops when power fails. Right-click ends it. Ends snap to cliffs; Shift stops that. B plans a blueprint; O draws a ring. Trees in its way are cleared first; red tiles are left out.";
+const WALL_TIP_GROWN: &str = "Draw this wall: click its start, then each end or bend. It grows on its own along your root-veins, with no Gnawer; red tiles (off the veins, rock, trees) are left out. Right-click ends it. Ends snap to cliffs; Shift stops that. O draws a ring.";
 
 /// The build-menu tooltip of a bridge.
 const DAM_TIP: &str = "Dam: drawn straight across a river with a ford. Holds a reservoir that drowns the fords and low ground upstream; open the spillway ({ArmyShape}) to send a flood downstream. Breaks if a tile over the river falls.";

@@ -326,6 +326,7 @@ mod river_golden;
 mod river_watch;
 mod road;
 mod roster;
+mod rough_snap;
 mod sandbox;
 mod scars;
 mod scenery;
