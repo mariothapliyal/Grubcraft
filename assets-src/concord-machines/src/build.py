@@ -244,7 +244,7 @@ class Unit:
             c = V.mean(0); d = np.linalg.svd(V - c, full_matrices=False)[2][:2]; e = V[np.argmax(((V - c) ** 2).sum(1))]; t = np.linalg.norm(V - e, axis=1); w = np.linspace(0, t.max(), 5); mid = np.array([V[np.abs(t - x) <= t.max() / 6].mean(0) for x in w]); v, f = geo.tube(mid, .0085, n)
         elif kind == 'mesh': v, f = np.asarray(n[0], float), n[1]
         elif kind == 'skin':
-            v, f = filled(ps[0]['V'], ps[0]['F']); v, f, _ = decimate(v, f, n)
+            v, f = filled(*geo.join(*[(p['V'], p['F']) for p in ps])); v, f, _ = decimate(v, f, n)
         else:
             import scipy.spatial as ss
             h = ss.ConvexHull(V); v, f = geo.fix(V, [tuple(s) for s in self.orient(V, h)]); v, f = compact(v, np.array(f)); 
@@ -258,7 +258,6 @@ class Unit:
         for i in range(len(f)):
             c = sn @ N[i] > .5; c = np.flatnonzero(c) if c.any() else np.arange(len(sf)); k = c[np.argmin(closest(X[i].mean(0), A[c], B[c], C[c])[0])]; c = np.flatnonzero((sc == sc[k]) & (sn @ sn[k] > .3))
             for q in range(3): e, w = closest(X[i, q], A[c], B[c], C[c]); m = np.argmin(e); uu[i, q] = w[m] @ su[c[m]]
-            uu[i] = uu[i].mean(0) + (uu[i] - uu[i].mean(0)) * .97
         if len({(p['bone'] if isinstance(p['bone'], str) else id(p['bone'])) for p in ps}) == 1: return [(v, f, uu, ps[0]['bone'])]
         cen = [(p['v'], p) for p in ps]
         def blend(X):
