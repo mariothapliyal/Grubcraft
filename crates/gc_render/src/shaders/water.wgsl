@@ -401,7 +401,9 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // A fen's water is brown, a highland's cold: a third of the land's hue.
     var body = clear * mix(vec3<f32>(1.0), water_albedo(xz) / vec3<f32>(0.0116, 0.0467, 0.0467), 0.35);
     let cloudy = 0.8 + 0.4 * run.height;
-    body = mix(body, WT_SILT * cloudy, w.flood);
+    // (Darker in the realistic look, whose storm sun is strong and warm: it
+    // would light the silt to the colour of dry sand.)
+    body = mix(body, WT_SILT * select(1.0, 0.4, REAL) * cloudy, w.flood);
     // Thin crests let the light through.
     let crest = max(mix(still.height, run.height, runs) - 0.5, 0.0) * 0.9;
     body = body * (1.0 + crest * open);
@@ -417,7 +419,14 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let r = reflect(-v, normalize(vec3<f32>(n.x * 0.7, n.y, n.z * 0.7)));
     // (Within the shore map's reach the finer distance.)
     let land_off = select(wd.a * SHORE_REACH - 1.0, max(ashore, 0.0), ashore < 3.0) * (1.0 - 0.9 * w.dug);
-    let mirror = wt_mirror(wp, r, sun, land_off);
+    var mirror = wt_mirror(wp, r, sun, land_off);
+    if REAL {
+        // Rain breaks the mirror up, and the river under it is dark and cold
+        // with only a gleam of the low sun's sky.
+        let rain = smoothstep(0.4, 0.9, g.misc.w);
+        let cold = luma(mirror) * vec3<f32>(0.80, 1.0, 1.12);
+        mirror = mix(mirror, mix(cold, mirror, 0.35) / (1.6 + 2.5 * luma(mirror)), rain);
+    }
     // Under heavy cloud the sun has no edge to glitter with.
     let dull = 1.0 - 0.85 * smoothstep(0.35, 0.8, g.light_meta.w);
     var glint = g.sun_color.rgb * min(wt_glint(n, v, lost) * 0.6, 0.8) * sun * edge * dull;

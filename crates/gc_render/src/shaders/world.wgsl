@@ -360,7 +360,9 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
     let breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
-    let dark = 1.0 - min((0.1 + 0.9 * seen) * (1.0 + breath), 1.0);
+    // (Real shade is deep already: a shroud as dark over it would be black.)
+    let least = select(0.1, 0.3, REAL);
+    let dark = 1.0 - min((least + (1.0 - least) * seen) * (1.0 + breath), 1.0);
     // The rim: where `seen` crosses between the two ends of the edge.
     let rim = exp(-pow((seen - 0.78) / 0.09, 2.0)) * clamp(luma(g.sun_color.rgb), 0.0, 1.0);
     let warm = g.sun_color.rgb / max(luma(g.sun_color.rgb), 0.05);
@@ -3390,6 +3392,12 @@ fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3
     return mix(albedo, hue * (l * 1.2 + 0.012), 0.30 * lean) + 0.006 * lean;
 }
 
+// Old timber and pitch in a building's shade would be holes in the picture:
+// the darkest of its paint (linear) is lifted to where its boards show.
+fn weathered(albedo: vec3<f32>, metal: f32) -> vec3<f32> {
+    return albedo + (albedo * 0.8 + 0.014) * exp(-luma(albedo) * 28.0) * (1.0 - metal);
+}
+
 // What wet ground mirrors of a sky this bright: silt and ripples keep a
 // puddle under a breaking sun from shining like snow.
 fn dulled(sky: vec3<f32>) -> vec3<f32> {
@@ -4292,8 +4300,13 @@ fn far_paint(
     let e = u32(round(vuv.y * 65535.0));
     var cloth = own;
     // Men have a tone each; a building has none.
-    if REAL && abs(tone) > 0.004 {
-        cloth = side_cloth(own, srgb_to_linear(team_color.rgb), f32(u32(round(vuv.x * 65535.0)) >> 8u) / 255.0, 0.0);
+    if REAL {
+        let metal = f32(u32(round(vuv.x * 65535.0)) >> 8u) / 255.0;
+        if abs(tone) > 0.004 {
+            cloth = side_cloth(own, srgb_to_linear(team_color.rgb), metal, 0.0);
+        } else {
+            cloth = weathered(own, metal);
+        }
     }
     (*out).albedo = vec4<f32>(mix(cloth, tinted, team), team);
     (*out).surface = vec4<f32>(f32(a & 255u) / 255.0, f32(a >> 8u) / 255.0, tangent_w.y, 1.0);

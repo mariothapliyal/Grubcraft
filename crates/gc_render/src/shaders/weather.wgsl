@@ -259,7 +259,10 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
         // than water's own few parts in a hundred, or it reads as a stain.
         let v = normalize(g.camera_pos.xyz - world);
         let up = reflect(-v, r.n);
-        r.glow += dulled(sky_color(vec3<f32>(up.x, abs(up.y), up.z), false)) * (0.22 * pool * mix(1.0, 0.5, g.quality.y));
+        // The realistic look keeps to water's own way: dark seen from above,
+        // bright along the ground.
+        let part = select(0.22, 0.035 + 0.45 * pow(1.0 - clamp(v.y, 0.0, 1.0), 3.0), REAL);
+        r.glow += dulled(sky_color(vec3<f32>(up.x, abs(up.y), up.z), false)) * (part * pool * mix(1.0, 0.5, g.quality.y));
     }
     // Drops bursting on whatever they hit.
     let falling = smoothstep(0.75, 0.97, soak) * (1.0 - smoothstep(0.02, 0.05, pixel)) * (1.0 - g.quality.y);
