@@ -267,6 +267,8 @@ mod startup;
 mod steer_input;
 mod steer_predict;
 #[cfg(test)]
+mod duels;
+#[cfg(test)]
 mod stress;
 mod take_command;
 mod team_colors;

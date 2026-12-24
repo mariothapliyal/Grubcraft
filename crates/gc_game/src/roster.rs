@@ -66,9 +66,9 @@ pub fn short_name(faction: Faction) -> &'static str {
 fn field_price_percent(faction: Faction) -> u32 {
     match faction {
         Faction::EmberClans => 100,
-        Faction::Brood => 128,
-        Faction::Choir => 78,
-        Faction::CarrionConcord => 110,
+        Faction::Brood => 100,
+        Faction::Choir => 100,
+        Faction::CarrionConcord => 100,
     }
 }
 

@@ -286,15 +286,88 @@ pub(crate) fn blow_percent(a: &UnitStats, d: &UnitStats, broken: bool) -> u64 {
     if a.has(SCYTHING) && d.has(MONSTER) {
         percent = percent * SCYTHING_PERCENT / 100;
     }
-    percent
+    percent * counter_percent(a, d) / 100
 }
 
 /// What a volley by `a` does to `d`, in percent, for the tricks of `a`.
 pub(crate) fn volley_percent(a: &UnitStats, d: &UnitStats) -> u64 {
-    if a.has(AUDIT) && d.has(ARMOURED) {
+    let own = if a.has(AUDIT) && d.has(ARMOURED) {
         AUDIT_PERCENT
     } else if a.has(GLINT) && d.has(AIR) {
         GLINT_PERCENT
+    } else {
+        100
+    };
+    own * counter_percent(a, d) / 100
+}
+
+/// What a regiment is on the field, for who beats whom (docs/05-combat.md,
+/// "Counters").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Spears,
+    Swarm,
+    Swords,
+    Shooters,
+    Horse,
+    Monster,
+    Engine,
+    /// Heroes, workers and whatever else counters nothing.
+    Other,
+}
+
+impl UnitStats {
+    /// Which kind it is, read from what it is and what it carries.
+    pub fn kind(&self) -> Kind {
+        if self.has(MONSTER) {
+            Kind::Monster
+        } else if self.has(ARMOURED) {
+            if self.speed >= HORSE_SPEED {
+                Kind::Horse
+            } else {
+                Kind::Swords
+            }
+        } else if self.reach {
+            Kind::Spears
+        } else if self.range >= ENGINE_RANGE {
+            Kind::Engine
+        } else if self.range > Fx::ZERO {
+            Kind::Shooters
+        } else if self.models > 1 {
+            Kind::Swarm
+        } else {
+            Kind::Other
+        }
+    }
+}
+
+/// Armoured troops at least this fast ride.
+const HORSE_SPEED: Fx = Fx::from_int(5);
+/// What reaches this far is artillery.
+const ENGINE_RANGE: Fx = Fx::from_int(38);
+
+impl Kind {
+    /// Whether it beats `other`: each fighting kind has two it
+    /// beats, and artillery none: its work is buildings and walls.
+    pub fn beats(self, other: Kind) -> bool {
+        use Kind::*;
+        matches!(
+            (self, other),
+            (Spears, Horse | Monster)
+                | (Swords, Spears | Swarm)
+                | (Swarm, Shooters | Engine)
+                | (Shooters, Swords | Monster)
+                | (Horse, Shooters | Engine)
+                | (Monster, Swords | Swarm)
+        )
+    }
+}
+
+pub static COUNTER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(150);
+
+fn counter_percent(a: &UnitStats, d: &UnitStats) -> u64 {
+    if a.kind().beats(d.kind()) {
+        COUNTER.load(core::sync::atomic::Ordering::Relaxed)
     } else {
         100
     }
