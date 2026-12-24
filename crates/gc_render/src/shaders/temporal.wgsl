@@ -10,7 +10,7 @@ struct Temporal {
     // From a place on the screen now, with its depth, to where it was then.
     back: mat4x4<f32>,
     // xy: how far this frame's picture is moved (a share of it), z: 1 to
-    // forget the past, w: the drawn picture's size as a share of the screen's
+    // forget the past, -1 with no motion of the last frame, w: the drawn picture's size as a share of the screen's
     jitter: vec4<f32>,
     // xy: the drawn picture's size, zw: the finished one's
     size: vec4<f32>,
@@ -26,6 +26,8 @@ struct Temporal {
 @group(0) @binding(4) var past_sampler: sampler;
 // Where a man was, less where he is (a share of the picture); 9 elsewhere.
 @group(0) @binding(5) var motion: texture_2d<f32>;
+// The same of the frame before.
+@group(0) @binding(6) var motion_was: texture_2d<f32>;
 
 // The most samples' worth the past counts for: with the camera still, and as
 // it moves (each move filters the past again, which softens it).
@@ -92,6 +94,28 @@ fn past_at(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(sum / (a + b + c + d + e), centre.a);
 }
 
+// Whether this place showed a man then where it shows none now, or the other
+// way about: what was gathered there is not of what is here.
+fn uncovered(was: vec2<f32>, man: bool) -> bool {
+    if t.jitter.z < -0.5 {
+        return false;
+    }
+    let last = vec2<i32>(t.size.xy) - 1;
+    let at = vec2<i32>(floor(was * t.size.xy));
+    if !man {
+        return textureLoad(motion_was, clamp(at, vec2<i32>(0), last), 0).x < 4.0;
+    }
+    // His rim is a sample wider than he is.
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            if textureLoad(motion_was, clamp(at + vec2<i32>(x, y), vec2<i32>(0), last), 0).x < 4.0 {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 @fragment
 fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     let last = vec2<i32>(t.size.xy) - 1;
@@ -100,6 +124,8 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     let mid = vec2<i32>(floor(at));
     var sum = vec3<f32>(0.0);
     var weight = 0.0;
+    var soft = vec3<f32>(0.0);
+    var soft_weight = 0.0;
     var mean = vec3<f32>(0.0);
     var square = vec3<f32>(0.0);
     var nearest = 1.0;
@@ -119,6 +145,9 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
             let w = exp(-2.3 * far);
             sum += s * w;
             weight += w;
+            let v = exp(-0.9 * far);
+            soft += s * v;
+            soft_weight += v;
             mean += s;
             square += s * s;
             off = min(off, far);
@@ -142,11 +171,13 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     let ndc = then.xy / max(then.w, 1e-6);
     var was = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let by = textureLoad(motion, nearest_at, 0).xy;
-    if by.x < 4.0 {
+    let man = by.x < 4.0;
+    if man {
         was = in.uv + by;
     }
-    if t.jitter.z > 0.5 || then.w <= 0.0 || any(was < vec2<f32>(0.0)) || any(was > vec2<f32>(1.0)) {
-        return vec4<f32>(unsqueeze(now), knows);
+    if t.jitter.z > 0.5 || then.w <= 0.0 || any(was < vec2<f32>(0.0)) || any(was > vec2<f32>(1.0)) || uncovered(was, man) {
+        // Nothing to go by but this frame: smoothed, or its samples show.
+        return vec4<f32>(unsqueeze(soft / soft_weight), knows);
     }
     let moving = clamp(length((was - in.uv) * t.size.zw) * 2.0, 0.0, 1.0);
     let before = past_at(was);

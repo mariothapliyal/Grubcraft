@@ -3247,7 +3247,8 @@ fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
 @group(1) @binding(11) var<storage, read> jobs: Jobs;
 @group(1) @binding(12) var<storage, read_write> out_pos: array<f32>;
 @group(1) @binding(13) var<storage, read_write> out_shade: array<u32>;
-// The model vertices past `jobs.count.z`, when a GPU binds too few at once.
+// The model vertices past `jobs.count.z`, when a GPU binds too few at once
+// (`split_wide` in soldiers.rs has more such, and its own `set_vertex`).
 @group(1) @binding(14) var<storage, read> set_vertices_hi: array<SetVertex>;
 // Every drawn soldier's final bone matrices (three rows of four floats a
 // bone), written by `cs_pose` and read by `cs_skin`.

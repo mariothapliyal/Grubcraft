@@ -71,8 +71,11 @@ pub(crate) struct Temporal {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
-    /// How far the men moved, at the drawn world's size (motion.rs).
-    moved: Option<wgpu::TextureView>,
+    /// How far the men moved, at the drawn world's size (motion.rs), and in
+    /// the frame before, turn about.
+    moved: Option<[wgpu::TextureView; 2]>,
+    /// The last frame's is not there: they were just made.
+    fresh: bool,
     /// The finished picture and the one before, turn about.
     images: [wgpu::TextureView; 2],
     /// Reads image `1 - i`, to draw image `i`.
@@ -150,6 +153,7 @@ impl Temporal {
                     count: None,
                 },
                 texture(5, color),
+                texture(6, color),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -194,6 +198,7 @@ impl Temporal {
                 mapped_at_creation: false,
             }),
             moved: None,
+            fresh: true,
             images: images(device, size),
             groups: None,
             size,
@@ -212,19 +217,22 @@ impl Temporal {
         depth: &wgpu::TextureView,
         size: (u32, u32),
     ) {
-        let moved = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("motion"),
-                size: drawn.texture().size(),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: crate::motion::FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
+        let moved = [0, 1].map(|_| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("motion"),
+                    size: drawn.texture().size(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: crate::motion::FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        });
+        self.fresh = true;
         if size != self.size {
             self.size = size;
             self.images = images(device, size);
@@ -238,7 +246,8 @@ impl Temporal {
                 view(depth),
                 view(&self.images[past]),
                 wgpu::BindingResource::Sampler(&self.sampler),
-                view(&moved),
+                view(&moved[1 - past]),
+                view(&moved[past]),
             ];
             let entries: Vec<_> = (0u32..)
                 .zip(resources)
@@ -274,7 +283,7 @@ impl Temporal {
         Some(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("motion"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: self.moved.as_ref()?,
+                view: &self.moved.as_ref()?[self.at],
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -334,7 +343,11 @@ impl Temporal {
             jitter: [
                 moved.x,
                 moved.y,
-                f32::from(u8::from(past.is_none())),
+                match (past, std::mem::take(&mut self.fresh)) {
+                    (None, _) => 1.0,
+                    (_, true) => -1.0,
+                    _ => 0.0,
+                },
                 size.y / self.size.1 as f32,
             ],
             size: [size.x, size.y, self.size.0 as f32, self.size.1 as f32],

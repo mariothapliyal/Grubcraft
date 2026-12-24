@@ -1160,7 +1160,7 @@ impl Renderer {
     ) -> Result<Renderer, InitError> {
         let (surface, adapter) = open_adapter(target).await?;
         // `GC_SHOT` draws into an image, so a covered window still draws.
-        let surface = Some(surface).filter(|_| screen::shot_wanted().is_none());
+        let surface = screen::shot_wanted().is_none().then_some(surface);
         Renderer::build(surface, adapter, window_width, window_height, options).await
     }
 
@@ -1230,7 +1230,7 @@ impl Renderer {
                     max_texture_array_layers: adapter.limits().max_texture_array_layers,
                     // The skinning pass reads every model vertex, buildings
                     // included: as much at once as the GPU binds (it splits
-                    // them in two where that is under the vertices' size).
+                    // them where that is under the vertices' size).
                     max_storage_buffer_binding_size: adapter
                         .limits()
                         .max_storage_buffer_binding_size,
@@ -5530,7 +5530,9 @@ mod tests {
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         sources.push(plants::shader_source());
         for high in [false, true] {
-            sources.push(rock::world_source_for(high));
+            let world = rock::world_source_for(high);
+            sources.push(soldiers::split_wide(&world, &[9, 14, 24, 25, 26, 27]));
+            sources.push(world);
             sources.push(post(high));
             sources.push(scenery::shader_source_for(high));
             sources.push(particles::shader_source_for(high));

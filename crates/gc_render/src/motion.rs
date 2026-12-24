@@ -24,7 +24,7 @@ pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 struct Man {
     pos: [f32; 2],
     color: [u8; 4],
-    /// The first vertex of his mesh's level, which is no other's.
+    /// The first index of his mesh, which is no other level's.
     mesh: u32,
     origin: u32,
     /// The next in the same bucket.
@@ -198,7 +198,7 @@ impl Motion {
         self.found.resize(count, NONE);
     }
 
-    /// Instance `at` is `s`, drawn with the mesh that starts at vertex `mesh`,
+    /// Instance `at` is `s`, drawn with the mesh that starts at index `mesh`,
     /// his own vertices from `origin`.
     pub fn note(&mut self, at: usize, s: &SoldierInstance, mesh: u32, origin: u32) {
         self.found[at] = self.was.find(s, mesh).unwrap_or(NONE);

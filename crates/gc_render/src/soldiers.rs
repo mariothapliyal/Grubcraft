@@ -50,7 +50,7 @@ const SKIN_GROUP: u32 = 128;
 /// are left out, the last first.
 pub const MAX_JOBS: usize = 49_151;
 /// Storage buffers the posing and skinning passes bind: the model vertices
-/// (two halves), the jobs, the skinned positions and shading, the instances,
+/// (in two parts, or more where [`vertex_bindings`] says), the jobs, the skinned positions and shading, the instances,
 /// the palette and the anim tables.
 pub(crate) const POSE_STORAGE_BUFFERS: u32 = 8;
 /// Bytes of one job (`Job` in world.wgsl): the run, then where its pose goes.
@@ -325,9 +325,64 @@ fn numbered(r: &ModelRecord, mut v: ModelVertex) -> ModelVertex {
     v
 }
 
-/// Lay out each level of each model with only the vertices its two meshes
-/// use. The levels of a model share vertices in the pack, and the coarser
-/// meshes use few of them, so a soldier drawn far away is posed in few.
+/// The levels of a model that use a vertex (bit `n`, level `n`), in the order
+/// its vertices lie in the buffer, so that nearly every level's own lie
+/// together. The levels nest: the coarser one's mesh is the finer one's
+/// shadow, except that a far mesh (alone in 4 or 8) has vertices of its own.
+const LAID_OUT: [u8; 15] = [1, 5, 9, 13, 3, 11, 7, 15, 14, 6, 12, 4, 2, 10, 8];
+
+/// A vertex's place in the buffer among those of its model: the levels it is
+/// laid out for (see [`LAID_OUT`]), and which vertex it is.
+type Laid = (u8, u16);
+
+/// Lay out a model's vertices for the levels `shared` (a bit each) at once and
+/// for the others on their own, given the levels that `use_` each vertex.
+/// Returns the vertices in order and each level's first and count, all of
+/// which that level uses, or `None` where a shared level's do not lie
+/// together.
+fn share(use_: &[u8], shared: u8) -> Option<(Vec<Laid>, [[u32; 2]; LODS])> {
+    let mut by_use: [Vec<u16>; 1 << LODS] = Default::default();
+    for (i, levels) in use_.iter().enumerate() {
+        by_use[usize::from(*levels)].push(i as u16);
+    }
+    let mut order: Vec<Laid> = Vec::new();
+    let mut add = |of: u8| {
+        let from = order.len();
+        for levels in LAID_OUT {
+            for (_, own) in (0..).zip(&by_use).filter(|(u, _)| u & of == levels) {
+                order.extend(own.iter().map(|&i| (levels, i)));
+            }
+        }
+        from
+    };
+    add(shared);
+    let mut levels = [[0; 2]; LODS];
+    for (lod, level) in levels
+        .iter_mut()
+        .enumerate()
+        .filter(|(l, _)| shared & 1 << l == 0)
+    {
+        *level = [add(1 << lod) as u32, 0];
+    }
+    for (lod, [first, len]) in levels.iter_mut().enumerate() {
+        let theirs = |(levels, _): &Laid| levels & 1 << lod != 0;
+        let from = *first as usize;
+        let start = order[from..].iter().position(theirs).unwrap_or(0) + from;
+        let count = order[start..].iter().take_while(|v| theirs(v)).count();
+        *first = start as u32;
+        *len = count as u32;
+        let all = use_.iter().filter(|u| **u & 1 << lod != 0).count();
+        if count != all {
+            return None;
+        }
+    }
+    Some((order, levels))
+}
+
+/// Lay out each level of each model so that the vertices its two meshes use,
+/// and no others, lie together: a soldier drawn far away is posed in few. The
+/// levels of a model share vertices in the pack, and here too wherever they
+/// can: a level is copied out only where it would not lie together.
 fn level_vertices(m: &Models<'_>) -> Levels {
     let mut out = Levels {
         vertices: Vec::new(),
@@ -339,52 +394,67 @@ fn level_vertices(m: &Models<'_>) -> Levels {
             let [first, count] = r.lods[lod];
             &m.indices[first as usize..(first + count) as usize]
         };
-        let mut levels = [Level::default(); LODS];
-        for (lod, level) in levels.iter_mut().enumerate() {
-            // A level is all of one kind, so its first vertex tells.
-            let kind = |lod: usize| {
-                let i = mesh(lod).first().copied().unwrap_or(0);
-                &m.vertices[(r.first_vertex + u32::from(i)) as usize]
-            };
-            let mut shadow_lod = lod.clamp(SHADOW_MIN_LOD, LODS - 1);
+        // A level is all of one kind, so its first vertex tells.
+        let kind = |lod: usize| {
+            let i = mesh(lod).first().copied().unwrap_or(0);
+            &m.vertices[(r.first_vertex + u32::from(i)) as usize]
+        };
+        let shadow_lods: [usize; LODS] = std::array::from_fn(|lod| {
+            let shadow = lod.clamp(SHADOW_MIN_LOD, LODS - 1);
             // A close figure's shadow is not that of a far mesh in vertex
             // colours: it casts level 1's, whose vertices are level 0's too.
-            if kind(shadow_lod).is_coarse() && !kind(lod).is_coarse() {
-                shadow_lod = 1;
+            if kind(shadow).is_coarse() && !kind(lod).is_coarse() {
+                1
+            } else {
+                shadow
             }
-            let mut used = vec![false; r.vertex_count as usize];
-            for &i in mesh(lod).iter().chain(mesh(shadow_lod)) {
-                used[i as usize] = true;
+        });
+        let mut used = vec![0u8; r.vertex_count as usize];
+        for (lod, &shadow) in shadow_lods.iter().enumerate() {
+            for &i in mesh(lod).iter().chain(mesh(shadow)) {
+                used[i as usize] |= 1 << lod;
             }
-            // Where each used vertex goes among the level's own.
-            let first = out.vertices.len() as u32;
-            let mut at = vec![0; used.len()];
-            for (i, _) in used.iter().enumerate().filter(|(_, u)| **u) {
-                at[i] = out.vertices.len() as u32 - first;
-                out.vertices
-                    .push(numbered(r, m.vertices[r.first_vertex as usize + i]));
+        }
+        // Without the last level, the smallest, the others nearly always
+        // share; a level on its own always lies together. Each of these
+        // copies more than the one before.
+        let mut shares = [0b1111, 0b0111, 0b0011, 0].into_iter();
+        let laid = shares.find_map(|shared| share(&used, shared));
+        let (order, ranges) = laid.unwrap_or_default();
+        let base = out.vertices.len() as u32;
+        (out.vertices).extend(
+            order
+                .iter()
+                .map(|&(_, i)| numbered(r, m.vertices[r.first_vertex as usize + usize::from(i)])),
+        );
+        let mut at = vec![0; used.len()];
+        out.models.push(std::array::from_fn(|lod| {
+            let [first, len] = ranges[lod];
+            // Where each of the level's vertices went among its own.
+            for (k, (_, i)) in order[first as usize..(first + len) as usize]
+                .iter()
+                .enumerate()
+            {
+                at[usize::from(*i)] = k as u32;
             }
             let mut add = |lod: usize| {
                 let start = out.indices.len() as u32;
-                out.indices
-                    .extend(mesh(lod).iter().map(|&i| at[i as usize]));
+                (out.indices).extend(mesh(lod).iter().map(|&i| at[usize::from(i)]));
                 [start, mesh(lod).len() as u32]
             };
             let main = add(lod);
-            let shadow = if shadow_lod == lod {
-                main
-            } else {
-                add(shadow_lod)
+            let shadow = match shadow_lods[lod] {
+                shadow if shadow == lod => main,
+                shadow => add(shadow),
             };
-            *level = Level {
+            Level {
                 textured: kind(lod).material > 0,
-                first,
-                len: out.vertices.len() as u32 - first,
+                first: base + first,
+                len,
                 mesh: main,
                 shadow_mesh: shadow,
-            };
-        }
-        out.models.push(levels);
+            }
+        }));
     }
     out
 }
@@ -523,7 +593,7 @@ pub(crate) struct ModelGpu {
     pub still: StillGpu,
     /// Everything but the skinned buffers.
     fixed_bytes: u64,
-    /// Vertices in the skinning pass's first vertex binding (see
+    /// Vertices in each of the skinning pass's vertex bindings (see
     /// [`vertex_split`]).
     split: u32,
 }
@@ -740,15 +810,73 @@ fn skin_buffer(device: &wgpu::Device, label: &str, capacity: usize) -> wgpu::Buf
     })
 }
 
-/// How many model vertices the skinning pass's first vertex binding holds:
-/// all of them when the GPU's storage binding limit allows (most do), else
-/// as many as fit, the rest going to the second binding (`set_vertices_hi`
-/// in world.wgsl). The split is a multiple of the offset alignment.
-pub(crate) fn vertex_split(device: &wgpu::Device, vertices: u64) -> u64 {
-    let limits = device.limits();
+/// How many model vertices each of the skinning pass's vertex bindings holds:
+/// all of them in the first when the GPU's storage binding limit allows (most
+/// do), else as many as fit, the rest going to the next ones. The split is a
+/// multiple of the offset alignment.
+pub(crate) fn vertex_split(limits: &wgpu::Limits, vertices: u64) -> u64 {
     let step = (u64::from(limits.min_storage_buffer_offset_alignment) / VERTEX_BYTES).max(1);
     let most = limits.max_storage_buffer_binding_size / VERTEX_BYTES / step * step;
     vertices.min(most)
+}
+
+/// The bindings the model vertices may be split over: two, and four more on
+/// the few GPUs that bind little at once (128 MB: lavapipe, some Vulkan
+/// drivers), under the size of four factions' models. Other GPUs keep the
+/// eight storage buffers every one of them has, and the shader as it is.
+fn vertex_bindings(limits: &wgpu::Limits) -> &'static [u32] {
+    let spare = limits.max_storage_buffers_per_shader_stage >= POSE_STORAGE_BUFFERS + 4;
+    if spare && limits.max_storage_buffer_binding_size < 1 << 30 {
+        &[9, 14, 24, 25, 26, 27]
+    } else {
+        &[9, 14]
+    }
+}
+
+/// `set_vertex` of world.wgsl, which reads the bindings 9 and 14.
+const SET_VERTEX: &str = "fn set_vertex(i: u32) -> SetVertex {
+    if i < jobs.count.z {
+        return set_vertices[i];
+    }
+    return set_vertices_hi[i - jobs.count.z];
+}
+";
+
+/// The world shader's text `world` with `set_vertex` reading all of
+/// `bindings` ([`vertex_bindings`]).
+pub(crate) fn split_wide(world: &str, bindings: &[u32]) -> String {
+    let more = &bindings[2..];
+    let declared: String = (more.iter())
+        .map(|b| {
+            format!(
+                "@group(1) @binding({b}) var<storage, read> set_vertices_{b}: array<SetVertex>;\n"
+            )
+        })
+        .collect();
+    let cases: String = (more.iter().enumerate())
+        .map(|(k, b)| {
+            format!(
+                "        case {}u: {{ return set_vertices_{b}[at]; }}\n",
+                k + 2
+            )
+        })
+        .collect();
+    let wide = format!(
+        "{declared}fn set_vertex(i: u32) -> SetVertex {{
+    let at = i % jobs.count.z;
+    switch i / jobs.count.z {{
+        case 1u: {{ return set_vertices_hi[at]; }}
+{cases}        default: {{ return set_vertices[at]; }}
+    }}
+}}
+"
+    );
+    // Only a shader read from GC_SHADERS can lack it.
+    assert!(
+        world.contains(SET_VERTEX),
+        "world.wgsl's `set_vertex` differs"
+    );
+    world.replacen(SET_VERTEX, &wide, 1)
 }
 
 /// Bytes in one stored model vertex (`SetVertex` in world.wgsl).
@@ -757,24 +885,28 @@ pub(crate) const VERTEX_BYTES: u64 = size_of::<ModelVertex>() as u64;
 // aligned only while the vertex size divides that (power of two) alignment.
 const _: () = assert!(VERTEX_BYTES.is_power_of_two());
 
-/// The two vertex bindings of the skinning pass, split after `split`
-/// vertices (see [`vertex_split`]).
-fn vertex_entries(vertices: &wgpu::Buffer, split: u32) -> [wgpu::BindGroupEntry<'_>; 2] {
+/// The vertex bindings of the skinning pass, `split` vertices in each (see
+/// [`vertex_split`]) but the last.
+fn vertex_entries<'a>(
+    vertices: &'a wgpu::Buffer,
+    split: u32,
+    bindings: &'a [u32],
+) -> impl Iterator<Item = wgpu::BindGroupEntry<'a>> {
     let all = vertices.size() / VERTEX_BYTES;
     let split = u64::from(split);
-    let range = |binding, from: u64, to: u64| wgpu::BindGroupEntry {
-        binding,
-        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-            buffer: vertices,
-            offset: from * VERTEX_BYTES,
-            size: wgpu::BufferSize::new((to - from) * VERTEX_BYTES),
-        }),
-    };
-    if all == 0 || split == all {
-        // Everything in the first binding; the second, never read, repeats it.
-        return [entry(9, vertices), entry(14, vertices)];
-    }
-    [range(9, 0, split), range(14, split, all)]
+    (0..).zip(bindings).map(move |(part, &binding)| {
+        // One past the last, never read, repeats the first.
+        let from = Some(part * split).filter(|from| *from < all).unwrap_or(0);
+        let len = split.min(all - from);
+        wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: vertices,
+                offset: from * VERTEX_BYTES,
+                size: wgpu::BufferSize::new(len * VERTEX_BYTES),
+            }),
+        }
+    })
 }
 
 /// A buffer, whole, as the resource of a binding.
@@ -893,24 +1025,24 @@ pub(crate) fn skin_group(
     buffers: [&wgpu::Buffer; 5],
 ) -> wgpu::BindGroup {
     let [instances, jobs, pos, shade, palette] = buffers;
-    let [lo, hi] = vertex_entries(m.vertices, m.split);
+    let mut entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 8,
+            resource: wgpu::BindingResource::TextureView(m.bones),
+        },
+        entry(10, instances),
+        entry(11, jobs),
+        entry(12, pos),
+        entry(13, shade),
+        entry(15, palette),
+        entry(16, m.anim),
+    ];
+    let bindings = vertex_bindings(&device.limits());
+    entries.extend(vertex_entries(m.vertices, m.split, bindings));
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("soldier skinning"),
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 8,
-                resource: wgpu::BindingResource::TextureView(m.bones),
-            },
-            lo,
-            hi,
-            entry(10, instances),
-            entry(11, jobs),
-            entry(12, pos),
-            entry(13, shade),
-            entry(15, palette),
-            entry(16, m.anim),
-        ],
+        entries: &entries,
     })
 }
 
@@ -1196,28 +1328,37 @@ pub(crate) fn make(
         label: Some("soldier models"),
         entries: &models_layout_entries(),
     });
+    let bindings = vertex_bindings(&device.limits());
+    let mut entries = vec![
+        wgpu::BindGroupLayoutEntry {
+            binding: 8,
+            visibility: compute,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        storage(10, compute, true),
+        storage(11, compute, true),
+        storage(12, compute, false),
+        storage(13, compute, false),
+        storage(15, compute, false),
+        storage(16, compute, true),
+    ];
+    entries.extend(bindings.iter().map(|b| storage(*b, compute, true)));
     let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("soldier skinning"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 8,
-                visibility: compute,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            storage(9, compute, true),
-            storage(10, compute, true),
-            storage(11, compute, true),
-            storage(12, compute, false),
-            storage(13, compute, false),
-            storage(14, compute, true),
-            storage(15, compute, false),
-            storage(16, compute, true),
-        ],
+        entries: &entries,
+    });
+    let wide = (bindings.len() > 2).then(|| {
+        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("world, vertices split wide"),
+            source: wgpu::ShaderSource::Wgsl(
+                split_wide(&crate::rock::world_source_for(false), bindings).into(),
+            ),
+        })
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("soldiers"),
@@ -1233,7 +1374,7 @@ pub(crate) fn make(
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(label),
             layout: Some(&skin_pipeline_layout),
-            module: shader,
+            module: wide.as_ref().unwrap_or(shader),
             entry_point: Some(entry),
             compilation_options: Default::default(),
             cache: None,
@@ -1637,9 +1778,10 @@ impl SoldiersGpu {
                     for (r, load) in whole
                         .filter(|(r, l)| r.on_screen && !r.shadowless && l.n == r.full && l.n > 0)
                     {
-                        let mesh = r.levels[load.lod].first;
-                        for i in r.first as usize..r.first as usize + r.full {
-                            motion.note(i, &instances[i], mesh, self.origins[i]);
+                        let [mesh, _] = r.levels[load.lod].mesh;
+                        let run = r.first as usize..r.first as usize + r.full;
+                        for (i, s) in run.clone().zip(&instances[run]) {
+                            motion.note(i, s, mesh, self.origins[i]);
                         }
                     }
                     let was = &models.spare.as_ref().expect("turned about").pos;
@@ -2030,14 +2172,15 @@ pub(crate) fn upload(
         })
     };
     let levels = level_vertices(m);
-    // The skinning pass binds the vertices in two halves at most (see
+    // The skinning pass's bindings must hold the vertices (see
     // `vertex_split`), and the buffer itself must fit.
     let count = levels.vertices.len() as u64;
-    let split = vertex_split(device, count);
     let limits = device.limits();
-    if count - split > split || count * VERTEX_BYTES > limits.max_buffer_size {
+    let split = vertex_split(&limits, count);
+    let parts = vertex_bindings(&limits).len() as u64;
+    if count > split * parts || count * VERTEX_BYTES > limits.max_buffer_size {
         return Err(format!(
-            "{} MB of model vertices, more than this GPU binds ({} MB twice) or holds ({} MB)",
+            "{} MB of model vertices, more than this GPU binds ({parts} times {} MB) or holds ({} MB)",
             (count * VERTEX_BYTES) >> 20,
             limits.max_storage_buffer_binding_size >> 20,
             limits.max_buffer_size >> 20
@@ -2444,10 +2587,11 @@ impl Materials {
         let mut table = [0u32; MAX_MATERIALS];
         let mut next = [0; BANK_SIDES.len()];
         let mut places = Vec::new();
-        for n in 0..if textures { m.materials() } else { 0 } {
+        let drawn = if textures { m.materials() } else { 0 };
+        for (n, entry) in table.iter_mut().enumerate().take(drawn) {
             let r = m.material(n);
             let k = bank_of(r.side);
-            table[n] = table_entry(k, next[k], &r);
+            *entry = table_entry(k, next[k], &r);
             places.push((r, next[k]));
             next[k] += r.layers() as u32;
         }
@@ -2666,11 +2810,45 @@ mod tests {
         // The finest level poses everything. The others pose what their own
         // mesh and the shadow mesh (level 2 at the finest) use together.
         assert_eq!([l0.len, l1.len, l2.len, l3.len], [6, 5, 3, 3]);
-        assert_eq!(out.vertices.len(), 17);
-        // Levels follow each other in the buffer.
-        assert_eq!(l1.first, 6);
-        assert_eq!(l2.first, 11);
-        assert_eq!(l3.first, 14);
+        // They share what they can: the last level has its own copy.
+        assert_eq!(out.vertices.len(), 9);
+        assert!(l1.first + l1.len <= 6 && l2.first + l2.len <= 6);
+        assert_eq!(l3.first, 6);
+    }
+
+    #[test]
+    fn levels_share_vertices_wherever_each_ones_lie_together() {
+        let whole = |used: &[u8], shared| {
+            share(used, shared).map(|(order, levels)| {
+                for (lod, [first, len]) in levels.into_iter().enumerate() {
+                    let theirs = &order[first as usize..(first + len) as usize];
+                    let mut theirs: Vec<u16> = theirs.iter().map(|v| v.1).collect();
+                    theirs.sort_unstable();
+                    let all =
+                        (0..used.len() as u16).filter(|i| used[usize::from(*i)] & 1 << lod != 0);
+                    assert!(theirs.into_iter().eq(all), "level {lod}");
+                }
+                order.len()
+            })
+        };
+        // Level 3 a far mesh with vertices of its own: nothing is copied.
+        assert_eq!(whole(&[1, 1, 3, 7, 2, 8, 8], 0b1111), Some(7));
+        // Cut from the others, it cannot also lie beside its own.
+        let nested = [1, 3, 7, 15, 2, 8];
+        assert_eq!(whole(&nested, 0b1111), None);
+        assert_eq!(whole(&nested, 0b0111), Some(7));
+        // Whatever the levels use, one on its own lies together.
+        let any: Vec<u8> = (0..16).collect();
+        assert_eq!(whole(&any, 0), Some(32));
+    }
+
+    #[test]
+    fn the_wide_split_finds_the_shader_to_change() {
+        let world = crate::rock::world_source_for(false);
+        assert!(world.contains(SET_VERTEX));
+        let wide = split_wide(&world, &[9, 14, 24, 25]);
+        assert!(wide.contains("case 3u: { return set_vertices_25[at]; }"));
+        assert!(!wide.contains(SET_VERTEX));
     }
 
     #[test]
