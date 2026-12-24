@@ -255,6 +255,12 @@ fn riders_charging_into_stakes_are_stopped_and_hurt() {
         r.position
     );
     assert!(shaken, "thrown into disorder");
+    // Their orders keep: they pick their way through and go on.
+    for _ in 0..20 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    let r = w.regiments.iter().find(|r| r.handle == riders).unwrap();
+    assert!(r.position.y < Fx::from_int(ROW - 8), "{:?}", r.position);
     assert!(stakes_hp(&w) < stakes_before, "the stakes wear");
 }
 

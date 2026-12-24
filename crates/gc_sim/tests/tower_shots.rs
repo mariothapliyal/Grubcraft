@@ -384,6 +384,27 @@ fn a_harpoon_maw_drags_what_it_hits_toward_it() {
         pulled > Fx::from_int(DRAG_TILES - 1) && pulled <= Fx::from_int(DRAG_TILES) + Fx::ONE,
         "pulled {pulled:?}"
     );
+    // One on the march goes on with it after.
+    let goal = FxVec2::from_ints(70, 61);
+    assert!(order(
+        &mut w,
+        0,
+        Command::MoveTo {
+            regiment: r,
+            target: goal,
+            facing: None,
+            files: 0,
+            pace: Fx::ZERO,
+            brigade: 0,
+        }
+    ));
+    first_volley(&mut w, t, 10 * TICKS_PER_SECOND);
+    land(&mut w);
+    for _ in 0..30 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    let at = w.regiments.get(r).unwrap().position;
+    assert!((at - goal).length() < Fx::from_int(8), "stopped at {at:?}");
 }
 
 #[test]

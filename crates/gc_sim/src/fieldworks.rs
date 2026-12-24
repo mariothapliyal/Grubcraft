@@ -172,10 +172,11 @@ pub(crate) fn stakes_bite(
         if structures.owner_of(s) == regs.owner[i] {
             continue;
         }
-        // Stopped dead, as on braced points.
+        // Stopped dead, as on braced points. Its orders keep: it goes on
+        // from a stand, picking its way through with no charge left.
         regs.run_up[i] = 0;
         regs.charge[i] = 0;
-        regs.halt(i);
+        regs.pace[i] = Fx::ZERO;
         regs.onto_points(i, STAKE_HP);
         structures.wear_down(s, STAKE_WEAR * HP_SCALE, nav, regs);
     }

@@ -2,7 +2,7 @@
 //!
 //! A finished building with an attack ([`crate::structures::TowerAttack`])
 //! looses a volley of its `shots` each reload at an enemy regiment its side
-//! can see within its range (further downhill, as for regiments), through
+//! can see within its range of its walls (further downhill, as for regiments), through
 //! the same volleys as regiments' arrows ([`Combat::loose`]). Its shots are
 //! aimed one by one, so every one lands: how close the target stands makes
 //! no odds, though a shield wall's front and trees still catch them. A
@@ -68,7 +68,8 @@ use crate::powers::raise_beside;
 use crate::regiments::{RegimentHandle, Regiments, hash_handle};
 use crate::stances::Stances;
 use crate::structures::{
-    Quirk, SILENCES, StructureHandle, Structures, TOLL, TowerAttack, TowerShot,
+    MAX_FOOTPRINT, Quirk, SILENCES, StructureHandle, Structures, TOLL, TowerAttack, TowerShot,
+    nearest_point,
 };
 use crate::terrain::Terrain;
 use crate::veins::within;
@@ -328,9 +329,13 @@ impl Conquest {
     }
 }
 
+/// The furthest a tower's walls stand out from its middle, in tiles (its
+/// footprint's corner).
+const WALLS_OUT: Fx = Fx::from_int(MAX_FOOTPRINT as i32);
+
 /// Regiment slot `j` is dragged [`DRAG_TILES`] toward `to` (a tower's
-/// centre, its walls `radius` out), stopping short of them, and halted
-/// where its block fits; not while it is locked in a fight or on a wall.
+/// centre, its walls `radius` out), stopping short of them, where its
+/// block fits, and goes on with its orders from there; not while it is locked in a fight or on a wall.
 fn drag(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, to: FxVec2, radius: Fx) {
     if regs.engaged[j].is_some() || regs.on_wall[j] || regs.models[j] == 0 {
         return;
@@ -350,7 +355,7 @@ fn drag(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, to: FxVe
         return;
     }
     regs.position[j] = at;
-    regs.halt(j);
+    regs.pace[j] = Fx::ZERO;
 }
 
 /// Whether regiment slot `j` is an enemy of `owner`'s that their side can
@@ -390,14 +395,14 @@ impl Structures {
         // blast can't come down close by.
         let shootable = |j: usize| {
             foe_in_sight(owner, regs, stances, vision, j)
-                && terrain.in_range(vision.reach_at(attack.range, j), at, regs.position[j])
+                && self.tower_reaches(i, &attack, terrain, vision, regs, j)
                 && !(blast && within(foot, regs.position[j], BLAST_MIN_RANGE))
         };
         let focus = self.focus[i].and_then(|h| regs.resolve(h));
         if let Some(j) = focus.filter(|&j| shootable(j)) {
             return Some(j);
         }
-        let reach = terrain.reach(vision.reach_any(attack.range)) + combat.max_step();
+        let reach = terrain.reach(vision.reach_any(attack.range)) + WALLS_OUT + combat.max_step();
         // Nearest first, but a blast goes for the fullest block first.
         let mut best: Option<(Priority, u16, u64, usize)> = None;
         combat.near_enemies(at, reach, owner, |j| {
@@ -429,6 +434,27 @@ impl Structures {
         best.map(|(_, _, _, j)| j)
     }
 
+    /// Whether tower slot `i` reaches regiment slot `j` with `attack`, in
+    /// this air and over this ground. Its range is from its walls, as an
+    /// archer's at it is to them: from its middle, archers with a range as
+    /// long as its own shot it down unanswered.
+    fn tower_reaches(
+        &self,
+        i: usize,
+        attack: &TowerAttack,
+        terrain: &Terrain,
+        vision: &Vision,
+        regs: &Regiments,
+        j: usize,
+    ) -> bool {
+        let p = regs.position[j];
+        terrain.in_range(
+            vision.reach_at(attack.range, j),
+            nearest_point(self.footprint(i), p),
+            p,
+        )
+    }
+
     /// A Prism Lance's bolt, loosed from tower slot `i` at regiment slot
     /// `j` as `shot`, runs on: the same bolt is loosed at each enemy
     /// regiment its side can see in line behind `j` within the tower's
@@ -456,7 +482,7 @@ impl Structures {
             return;
         }
         let dir = way.normalized();
-        let reach = terrain.reach(vision.reach_any(attack.range)) + combat.max_step();
+        let reach = terrain.reach(vision.reach_any(attack.range)) + WALLS_OUT + combat.max_step();
         let mut behind: [(Fx, usize); MAX_PIERCED] = [(Fx::ZERO, usize::MAX); MAX_PIERCED];
         let mut n = 0;
         let place = placement!(regs, stances);
@@ -472,7 +498,7 @@ impl Structures {
             if off > Block::of(regs, units, k).radius()
                 || !vision.sees(owner, k, regs.owner[k])
                 || stances.is_world(regs.owner[k])
-                || !terrain.in_range(vision.reach_at(attack.range, k), at, p)
+                || !self.tower_reaches(i, attack, terrain, vision, regs, k)
             {
                 return;
             }

@@ -45,6 +45,8 @@ mod draw_the_road;
 mod dropped;
 mod evolve_tithe;
 mod forest;
+#[cfg(test)]
+mod forts_prove;
 mod forest_pass;
 mod frontier;
 mod gate;
