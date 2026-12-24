@@ -28,6 +28,8 @@ const LIFT: f32 = 0.1;
 /// How far under the ground a full channel's water lies (the models' sheet:
 /// plans/bank-and-channel-layout.md).
 const CHANNEL_DOWN: f32 = 0.12;
+/// How far down its bed lies (CHANNEL_BED in water.wgsl).
+const CHANNEL_BED: f32 = 0.5;
 /// How much of a flood's silt stays in water that has stopped rising and
 /// falling, the seconds the rest takes to settle (to a third), and how often
 /// that is worked out.
@@ -92,11 +94,15 @@ struct WaterMap {
     ice: Vec<WaterTile>,
     /// The channels' water, over the line, where there is any.
     channels: Vec<Option<f32>>,
+    /// 255 for a tile with a channel dug through it, whose bed is lower.
+    dug: Vec<u8>,
     /// The ground at each tile's middle, over the line.
     ground: Vec<f32>,
     /// The lowest ground of each block, and the highest water over the line.
     floors: Vec<f32>,
     tops: Vec<f32>,
+    /// Whether a block has no water but a channel's.
+    channel_only: Vec<bool>,
 }
 
 /// What the water needs of a map's ground, worked out where the map is baked.
@@ -439,9 +445,11 @@ impl Water {
             settled: Instant::now(),
             ice: vec![WaterTile::default(); n],
             channels: vec![None; n],
+            dug: vec![0; n],
             ground: t.ground.clone(),
             floors: t.floors.clone(),
             tops: Vec::new(),
+            channel_only: Vec::new(),
         };
         map.upload_levels(queue);
         self.bytes += map.bytes();
@@ -483,19 +491,21 @@ impl Water {
     }
 
     /// The dug channels that hold water. It lies in the ditch the ground is
-    /// cut to, so nothing shows until the ground is cut.
+    /// cut to, so nothing shows until `Renderer::set_ground_cuts` has cut it.
     pub fn set_channels(&mut self, queue: &wgpu::Queue, channels: &[ChannelWater]) {
         let Some(m) = &mut self.map else { return };
         m.channels.fill(None);
+        m.dug.fill(0);
         let side = i64::from(m.tiles);
         for c in channels.iter().filter(|c| c.full > 0.0) {
             let [x, z] = c.tile.map(i64::from);
             if x >= side || z >= side {
                 continue;
             }
+            m.dug[(z * side + x) as usize] = 255;
             // From the bed (half a tile down) up to the brim.
-            let level =
-                m.ground[(z * side + x) as usize] - 0.5 + (0.5 - CHANNEL_DOWN) * c.full.min(1.0);
+            let level = m.ground[(z * side + x) as usize] - CHANNEL_BED
+                + (CHANNEL_BED - CHANNEL_DOWN) * c.full.min(1.0);
             // The tiles beside it take its level too, so it lies flat to its
             // sides; where two channels meet, the higher.
             for (dx, dz) in (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))) {
@@ -507,6 +517,7 @@ impl Water {
             }
         }
         m.upload_levels(queue);
+        m.upload_state(queue);
     }
 
     /// Pick this frame's blocks: those with water over their lowest ground
@@ -532,9 +543,10 @@ impl Water {
                 continue;
             }
             let near = eye.distance(eye.clamp(min, max));
+            // (Still water between two banks needs no fine mesh.)
             let k = QUADS
                 .iter()
-                .position(|&(to, _)| near < to)
+                .position(|&(to, _)| near < to && !m.channel_only[i])
                 .unwrap_or(QUADS.len() - 1);
             lists[k].push([min.x, min.z, BLOCK as f32, QUADS[k].1 as f32]);
         }
@@ -597,7 +609,8 @@ impl WaterMap {
 
     fn upload_state(&self, queue: &wgpu::Queue) {
         let texels: Vec<[u8; 4]> = (self.ice.iter().zip(&self.silt))
-            .map(|(t, silt)| [t.ice, t.hole, (silt * 255.0) as u8, 0])
+            .zip(&self.dug)
+            .map(|((t, silt), &dug)| [t.ice, t.hole, (silt * 255.0) as u8, dug])
             .collect();
         fill(
             queue,
@@ -614,6 +627,7 @@ impl WaterMap {
         let mut now: Vec<f32> = (0..self.own.len())
             .map(|i| self.own[i] + self.rise[i] - self.low[i])
             .collect();
+        let river: Vec<bool> = now.iter().zip(&self.ground).map(|(l, g)| l > g).collect();
         for (now, channel) in now.iter_mut().zip(&self.channels) {
             *now = channel.map_or(*now, |c| c.max(*now));
         }
@@ -632,17 +646,23 @@ impl WaterMap {
         let across = side.div_ceil(BLOCK as usize);
         self.tops.clear();
         self.tops.resize(across * across, f32::MIN);
+        self.channel_only.clear();
+        self.channel_only.resize(across * across, true);
         // The level is eased between tiles, so a block's edges take the next
         // block's tiles into account.
         for (i, &level) in now.iter().enumerate() {
+            // (The floors don't know a channel's bed, dug lower.)
+            let channel = self.channels[i].is_some();
+            let level = level + if channel { CHANNEL_BED } else { 0.0 };
             let near = |c: usize| {
                 let b = BLOCK as usize;
                 [c.saturating_sub(1) / b, (c + 1).min(side - 1) / b]
             };
             for bz in near(i / side) {
                 for bx in near(i % side) {
-                    let top = &mut self.tops[bz * across + bx];
-                    *top = top.max(level);
+                    let block = bz * across + bx;
+                    self.tops[block] = self.tops[block].max(level);
+                    self.channel_only[block] &= !river[i];
                 }
             }
         }

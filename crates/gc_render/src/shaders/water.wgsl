@@ -14,7 +14,7 @@
 // to one `SHORE_SPAN` tiles out, down to nothing as far ashore.
 @group(1) @binding(1) var water_shore: texture_2d<f32>;
 // The rules' news, a texel a tile: r how thick ice covers it, g a hole broken
-// in that ice, b how much silt a flood has stirred up.
+// in that ice, b how much silt a flood has stirred up, a a dug channel.
 @group(1) @binding(2) var water_state: texture_2d<f32>;
 // Waves that repeat (water_waves.rs): rg the slope, b the height, a foam lace.
 @group(1) @binding(3) var water_waves: texture_2d<f32>;
@@ -27,6 +27,9 @@ const WT_ABSORB = vec3<f32>(2.6, 1.25, 1.35);
 const WT_DEEP = vec3<f32>(0.0055, 0.0170, 0.0185);
 const WT_SHOAL = vec3<f32>(0.015, 0.031, 0.021);
 const WT_SILT = vec3<f32>(0.125, 0.078, 0.038);
+
+// How far a dug channel's bed lies under the ground, tiles.
+const CHANNEL_BED: f32 = 0.5;
 
 struct WaterOut {
     @builtin(position) clip: vec4<f32>,
@@ -98,21 +101,26 @@ struct Wet {
     // How silted: 0 clear, 1 a river in spate.
     flood: f32,
     swell: f32,
+    // 1 in a dug channel, whose bed the heights don't know.
+    dug: f32,
     through: vec3<f32>,
 };
 
 fn wt_wet(wp: vec3<f32>, v: vec3<f32>) -> Wet {
     var w: Wet;
     let lv = wt_level(wp.xz);
+    let state = wt_state(wp.xz);
+    w.dug = smoothstep(0.1, 0.4, state.a);
     let risen = max(lv.x - lv.y, 0.0);
     w.swell = risen + max(g.ext.x, 0.0);
     // Water that stands (behind a dam, say) lets its silt sink.
-    w.flood = max(smoothstep(0.04, 0.35, risen) * wt_state(wp.xz).b, smoothstep(0.04, 0.35, g.ext.x));
+    w.flood = max(smoothstep(0.04, 0.35, risen) * state.b, smoothstep(0.04, 0.35, g.ext.x));
     // The view bends down as it goes in, so the bed it meets lies nearer.
     let down = sqrt(1.0 - (1.0 - v.y * v.y) * 0.565);
-    let under = max(wp.y - height_at(wp.xz), 0.0);
+    let dug = CHANNEL_BED * w.dug;
+    let under = max(wp.y - height_at(wp.xz) + dug, 0.0);
     let bent = -v.xz / max(down, 0.3) * 0.75;
-    let bed = height_at(wp.xz + bent * min(under, 1.5));
+    let bed = height_at(wp.xz + bent * min(under, 1.5)) - dug;
     w.depth = max(wp.y - bed, 0.0);
     w.path = w.depth * (1.0 / max(down, 0.3) + 1.0);
     // A little cloudy at best, so that a hand's depth already shows.
@@ -325,7 +333,8 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let wd = water_data_at(xz);
     let state = wt_state(xz);
     let open = smoothstep(0.5, 6.0, wd.a * SHORE_REACH);
-    let ashore = wt_shore(xz);
+    // (A channel is all calm water, close to its banks.)
+    let ashore = mix(wt_shore(xz), 3.0, w.dug);
 
     // The surface. The current slows toward the banks and doubles in a flood,
     // as the simulation's does.
@@ -407,7 +416,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let fresnel = (0.025 + 0.975 * pow(1.0 - nv, 5.0) / (1.0 + 20.0 * lost + 1.5 * w.flood)) * edge;
     let r = reflect(-v, normalize(vec3<f32>(n.x * 0.7, n.y, n.z * 0.7)));
     // (Within the shore map's reach the finer distance.)
-    let land_off = select(wd.a * SHORE_REACH - 1.0, max(ashore, 0.0), ashore < 3.0);
+    let land_off = select(wd.a * SHORE_REACH - 1.0, max(ashore, 0.0), ashore < 3.0) * (1.0 - 0.9 * w.dug);
     let mirror = wt_mirror(wp, r, sun, land_off);
     // Under heavy cloud the sun has no edge to glitter with.
     let dull = 1.0 - 0.85 * smoothstep(0.35, 0.8, g.light_meta.w);
