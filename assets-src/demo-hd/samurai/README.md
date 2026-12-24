@@ -45,3 +45,21 @@ triangles (target 2k); no reference-photo comparison yet; face texture is plain 
 - `samurai.py`: POSES, VARIANTS, LOD settings, sword and helmet parts. `geom.py`: closed-solid primitives.
 - `atlas.py`, `tex.py`: texture atlas layout and procedural PBR painting. `export_glb.py`: glb writer.
 - `make_all.py`, `render_views.py`, `sheet.sh`: batch build and Blender preview renders.
+
+## Skinned version (v1 first)
+`vN/samurai_vN_skinned_lod{0,1,2}.glb`: same mesh as `stand` (bind pose = stand), skinned on one shared skeleton.
+lod0 carries the clips `idle` (3 s, 90 frames) and `march` (1.1 s, 33 frames), 30 fps, looped (last key = first);
+lod1/lod2 have the same skeleton and bind pose, no clips. Built by `src/skinexport.py` (needs the MakeHuman data
+and the ambientCG scans like the static build).
+- Skeleton, 22 bones, no scale, no finger bones, generic names, order fixed:
+  hips, spine, chest, neck, head, helmet, banner, then for L and R: clavicle, upperarm, forearm, hand, thigh, shin, foot
+  (names `clavicle.L` ...), then `weapon` (child of `hand.L`; it follows the hips so the sheathed sword stays at the belt).
+  Bones are rotations plus translations only. Y-up, metres, feet at y=0, facing +Z.
+- At most 4 weights per vertex, normalised. Armour plates are rigid, each fully on one bone: do, munaita, shoulder
+  straps on chest; sode on upperarm; kote and cuffs on forearm; shin guards and ties on shin; waraji on foot;
+  skirt plates on the thigh of their side; helmet parts on helmet; sword and scabbard on weapon; banner, pole and
+  crossbar on banner. Body, kimono, sleeves, trousers, leg wraps and obi are blended from the MakeHuman weights.
+- The march is in place (no root travel). One full cycle (two steps) covers **1.28 m** of ground in 1.1 s
+  (about 1.16 m/s); move the character that far per cycle so the feet do not slide.
+- The hands stay closed on the grip, so there are no finger bones; for a spear, bind it to `hand.R` and change `left`/`right`
+  modes in `src/skinexport.py` (`idle_params`, `march_params`).
