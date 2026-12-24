@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use super::{Ask, EAVES, Findings, SCAFFOLD, clearance};
 use crate::gather::{Bones, SAME};
-use crate::{Config, ModelConfig, Options, Skeleton, Source, open, rig};
+use crate::{Config, ModelConfig, Options, Skeleton, Source, open, rig, sizes};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -159,7 +159,13 @@ impl Game {
     }
 
     /// What the delivery in `dir`, a folder called `folder`, is.
-    pub fn subject(&self, folder: &str, ask: &Ask, dir: &Path) -> Result<Subject<'_>, String> {
+    pub fn subject(
+        &self,
+        folder: &str,
+        ask: &Ask,
+        dir: &Path,
+        opts: &Options,
+    ) -> Result<Subject<'_>, String> {
         let wanted = slug(ask.like.as_deref().unwrap_or(folder));
         // Another man of the same unit: "katana-samurai-b" is judged as the
         // Katana Samurai.
@@ -221,10 +227,16 @@ impl Game {
             }
         };
         let targets = ask.triangles.or(kind.targets());
+        // Its source may be missing here, which `Subject::rig` tells of.
+        let tall = |m: &ModelConfig| {
+            let path = opts.resolve(&m.source).ok()?;
+            sizes::tall(&path).ok()
+        };
         Ok(Subject {
             kind,
             targets,
             current,
+            current_tall: current.filter(|m| !m.keep_origin).and_then(tall),
             building,
             walks: kind == Kind::Unit && fights(&self.walkers),
         })
@@ -278,6 +290,9 @@ pub struct Subject<'a> {
     pub targets: Option<[usize; LODS]>,
     /// The game's model it replaces.
     current: Option<&'a ModelConfig>,
+    /// How tall that model's source is, in its own units, if it is scaled
+    /// to a height.
+    current_tall: Option<f32>,
     pub building: Option<BuildingRecord>,
     /// A unit that walks, so must fit through every gate.
     pub walks: bool,
@@ -312,13 +327,14 @@ impl Subject<'_> {
 
     /// Tiles per unit of its glTF, and the point of it that the baker puts at
     /// the origin, `bounds` being the full level's: today's models that do
-    /// not keep their own origin are centred and scaled to their height. One
+    /// not keep their own origin are centred and scaled to their height, and
+    /// the one that replaces it has its scale (`sized_like`). One
     /// that does is delivered at its true size, whatever `scale` today's has.
     pub fn placing(&self, (lo, hi): (Vec3, Vec3)) -> (f32, Vec3) {
         match self.current {
             Some(m) if !m.keep_origin => {
                 let middle = (lo + hi) / 2.0;
-                let scale = m.height / (hi.y - lo.y).max(1e-6);
+                let scale = m.height / self.current_tall.unwrap_or((hi.y - lo.y).max(1e-6));
                 (scale, Vec3::new(middle.x, lo.y, middle.z))
             }
             _ => (1.0, Vec3::ZERO),

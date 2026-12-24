@@ -52,6 +52,7 @@ mod gather;
 mod manifest;
 mod portraits;
 mod rig;
+mod sizes;
 mod table;
 mod terrain;
 mod textures;
@@ -115,8 +116,16 @@ struct ModelConfig {
     /// `shared:` + a path under the shared assets folder, or `repo:` + a
     /// path under the repository's `assets-src/`.
     source: String,
-    /// Height of the rest pose, in tiles.
+    /// Height of the rest pose, in tiles. With `sized_like`, the height of
+    /// that model's.
     height: f32,
+    /// Another source this one is drawn at the scale of: `height` is then
+    /// that one's height, and this one's follows from its own rest pose. For
+    /// a model made anew, whose banner or raised spear reaches higher or
+    /// lower than the old one's, so its man would be drawn bigger or smaller
+    /// (`sizes.rs`).
+    #[serde(default)]
+    sized_like: Option<String>,
     /// Turn the model this many degrees about the vertical so it faces +z.
     #[serde(default)]
     turn: f32,
@@ -562,8 +571,10 @@ fn usage() -> ! {
 fn run(opts: &Options, assets: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(&opts.config)
         .map_err(|e| format!("{}: {e}", opts.config.display()))?;
-    let config: Config =
+    let mut config: Config =
         ron::from_str(&text).map_err(|e| format!("{}: {e}", opts.config.display()))?;
+    sizes::set_sides(&mut config, opts)?;
+    sizes::set_heights(&mut config, opts)?;
     budget::check(assets, &opts.out, &config)?;
     let (bytes, tables) = bake_pack(&config, opts)?;
     budget::warn_of_size(bytes.len());

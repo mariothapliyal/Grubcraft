@@ -41,8 +41,9 @@ pub struct TextureConfig {
     pub glass: Option<String>,
     /// Texels on a side of each layer in the pack: 512, 1024, 2048 or 4096.
     /// A material takes 1.0, 4.2, 16.8 or 67 MB of the graphics card's memory
-    /// (`budget.rs`).
-    #[serde(default = "default_side")]
+    /// (`budget.rs`). Left out, a model with `made_lods` has the side
+    /// `assets-src/map-sizes.ron` gives it (`sizes.rs`), any other 512.
+    #[serde(default)]
     pub side: u32,
     /// Leaves cut out of the albedo's alpha, drawn from both sides
     /// ([`CUTOUT`]). There is no team colour then.
@@ -58,13 +59,20 @@ pub struct TextureConfig {
     pub seasons: Vec<String>,
 }
 
-fn default_side() -> u32 {
-    TEXTURE_SIZE
-}
-
 /// What `season`'s albedo map adds to the summer one's name.
 pub(crate) fn season_suffix(season: Season) -> String {
     format!("_{season:?}").to_lowercase()
+}
+
+/// `side`, if a map in a pack may be that many texels a side.
+pub(crate) fn check_side(side: u32) -> Result<u32, String> {
+    let sizes = TEXTURE_SIZE..=LARGEST_SIDE;
+    if side.is_power_of_two() && sizes.contains(&side) {
+        return Ok(side);
+    }
+    Err(format!(
+        "side {side}: maps are 512, 1024, 2048 or 4096 texels a side"
+    ))
 }
 
 impl TextureConfig {
@@ -103,20 +111,17 @@ impl TextureConfig {
 
     /// What the pack says of the material, but for where it lies.
     pub fn record(&self) -> Result<MaterialRecord, String> {
-        let sizes = TEXTURE_SIZE..=LARGEST_SIDE;
-        if !self.side.is_power_of_two() || !sizes.contains(&self.side) {
-            return Err(format!(
-                "side {}: maps are 512, 1024, 2048 or 4096 texels a side",
-                self.side
-            ));
-        }
+        let side = match self.side {
+            0 => TEXTURE_SIZE,
+            side => check_side(side)?,
+        };
         if self.cutout && self.team.is_some() {
             return Err("a cutout has no room for a team map (both are the albedo's alpha)".into());
         }
         let flag = |on: bool, bit: u16| if on { bit } else { 0 };
         Ok(MaterialRecord {
             first_block: 0,
-            side: self.side,
+            side,
             seasons: self.seasons()?.iter().map(|s| s.bit()).sum(),
             flags: flag(self.cutout, CUTOUT)
                 | flag(self.shaded, SHADED)
@@ -416,7 +421,7 @@ fn layers(
     resolve: impl Fn(&str) -> Result<std::path::PathBuf, String>,
     mut out: impl FnMut(Layer, Encoding),
 ) -> Result<(), String> {
-    let side = cfg.side as usize;
+    let side = cfg.record()?.side as usize;
     let load = |src: &str, enc: Encoding| -> Result<Layer, String> {
         let path = resolve(src)?;
         shrink(&load_png(&path)?, &path, enc, side)

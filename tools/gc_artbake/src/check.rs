@@ -202,7 +202,7 @@ fn delivery(
         ));
         return Vec::new();
     };
-    let subject = match game.subject(&folder, ask, dir) {
+    let subject = match game.subject(&folder, ask, dir, opts) {
         Ok(subject) => subject,
         Err(e) => {
             found.wrong(e);
