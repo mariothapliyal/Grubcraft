@@ -12,10 +12,18 @@
 //! Open ground comes first: a spot on scrub, woods or thicket is taken only
 //! when no open one is found within [`OPEN_FIRST`] more rings, and then the
 //! worker clears it before building (docs/32-changing-land.md).
+//!
+//! Houses and barracks keep off land a river floods unless a wall or a bank
+//! holds it back (see [`floodland`](super::floodland)), while there is dry
+//! ground within [`DRY_FIRST`] more rings. Every other building goes where
+//! its work is, wet or dry: a town that kept off the plain altogether would
+//! never reach the seeps by a river.
 
 use gc_sim::structures::{BuildingStats, Role};
 use gc_sim::{BuildingId, PlayerId, World};
 use glam::Vec2;
+
+use super::floodland::Floodland;
 
 /// Tiles kept free between two small buildings (houses, towers, walls)
 /// set side by side.
@@ -31,6 +39,9 @@ pub const REACH: i32 = 18;
 /// How many rings further out than the nearest overgrown spot an open one
 /// is still preferred.
 pub const OPEN_FIRST: i32 = 6;
+/// How many rings further out than the nearest spot a flood would reach a
+/// dry one is still preferred, for houses and barracks.
+pub const DRY_FIRST: i32 = 12;
 
 /// Footprint `[x, y, width, depth]` in tiles.
 pub type Foot = [i32; 4];
@@ -85,13 +96,24 @@ pub fn spot_for(
     let cx = (near.x - w as f32 / 2.0).round() as i32;
     let cy = (near.y - d as f32 / 2.0).round() as i32;
     let mid = |t: (i32, i32)| Vec2::new(t.0 as f32 + w as f32 / 2.0, t.1 as f32 + d as f32 / 2.0);
-    // The nearest spot on overgrown ground, and the ring it was found on.
+    // The land a flood would reach, for a building that keeps off it.
+    let wet = matches!(stats.role, Role::Housing | Role::Production)
+        .then(|| Floodland::round(world, party, (cx, cy), REACH + w.max(d) + 1))
+        .flatten();
+    // The nearest spot on overgrown ground, and the ring it was found on;
+    // and the nearest on land that floods.
     let mut overgrown: Option<((i32, i32), i32)> = None;
+    let mut low: Option<((i32, i32), i32)> = None;
     for r in 0..=REACH {
         if let Some((t, at)) = overgrown
             && r > at + OPEN_FIRST
         {
             return Some(t);
+        }
+        if let Some((t, at)) = low
+            && r > at + DRY_FIRST
+        {
+            return Some(overgrown.map_or(t, |o| o.0));
         }
         // The cheap checks first, then the ground (which looks at every
         // regiment) only until the nearest spot that passes.
@@ -106,9 +128,19 @@ pub fn spot_for(
             .collect();
         open.sort_by(|a, b| a.1.total_cmp(&b.1));
         for &(t, _) in &open {
-            let grown = world.overgrown([t.0, t.1, w, d]);
-            // Only the nearest overgrown spot is wanted.
-            if grown && overgrown.is_some() || world.can_lay(party, building, t, 0).is_err() {
+            let foot = [t.0, t.1, w, d];
+            let floods = wet.as_ref().is_some_and(|l| l.floods(foot));
+            let grown = !floods && world.overgrown(foot);
+            // Only the nearest overgrown spot is wanted, and the nearest
+            // that floods.
+            if grown && overgrown.is_some() || floods && low.is_some() {
+                continue;
+            }
+            if world.can_lay(party, building, t, 0).is_err() {
+                continue;
+            }
+            if floods {
+                low = Some((t, r));
                 continue;
             }
             if !grown {
@@ -117,7 +149,7 @@ pub fn spot_for(
             overgrown = Some((t, r));
         }
     }
-    overgrown.map(|(t, _)| t)
+    overgrown.or(low).map(|(t, _)| t)
 }
 
 /// Tiles on the square ring `r` steps out from `(x, y)`.
@@ -170,6 +202,7 @@ pub(super) fn crosses(f: Foot, a: Vec2, b: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conquest::testbed::{BANK, BARRACKS, Bed, HALL, HOUSE, Land, RIVER};
 
     #[test]
     fn rings_cover_each_tile_once() {
@@ -187,5 +220,32 @@ mod tests {
         let lane = (Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0));
         assert!(crosses([4, -1, 2, 2], lane.0, lane.1));
         assert!(!crosses([4, 5, 2, 2], lane.0, lane.1));
+    }
+
+    #[test]
+    fn houses_and_barracks_keep_off_land_that_floods_while_there_is_dry() {
+        let mut bed = Bed::new(Land {
+            plain: 8,
+            ..Land::default()
+        });
+        let near = Vec2::new(64.5, 40.5);
+        let spot = |bed: &Bed, b: u16, near: Vec2| {
+            let stats = bed.kit.buildings[usize::from(b)].stats;
+            spot_for(&bed.world, 0, b, &stats, near, &[])
+        };
+        let plain = |bed: &Bed, (x, y): (i32, i32)| bed.world.flood().rivers().on_floodplain(x, y);
+        for b in [HOUSE, BARRACKS] {
+            let t = spot(&bed, b, near).unwrap();
+            assert!(!plain(&bed, t), "{b} at {t:?}");
+        }
+        // A hall goes where its work is.
+        assert!(plain(&bed, spot(&bed, HALL, near).unwrap()));
+        // Behind a bank the plain is as good as any.
+        let row = RIVER.start - 2;
+        bed.line(0, BANK, ((56, 36), (56, row)), 1);
+        bed.line(0, BANK, ((57, row), (73, row)), 1);
+        bed.line(0, BANK, ((73, 36), (73, row - 1)), 1);
+        let t = spot(&bed, HOUSE, near).unwrap();
+        assert!(plain(&bed, t), "{t:?}");
     }
 }

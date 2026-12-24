@@ -10,6 +10,7 @@ use gc_sim::sky::{Spell, Weather, WeatherKind};
 use gc_sim::structures::{
     Armour, Breaker, DROP_OFF_GRUB, GATE, LINE, Role, StructureHandle, Trap, WallTwist,
 };
+use gc_sim::walls::Line;
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Flow, Ground, Mass,
     MatchSetup, PlayerCommand, RegimentHandle, Sky, TICKS_PER_SECOND, UnitStats, World,
@@ -332,10 +333,21 @@ impl Bed {
             width,
         };
         assert!(self.order(party, draw), "{building} from {from:?}");
+        let line = Line {
+            path,
+            width,
+            old: false,
+        };
         for _ in 0..120 {
             self.run(1);
             let done = |v: gc_sim::StructureView| v.building != building || v.finished();
             if self.world.structures().unwrap().iter().all(done) && self.world.plans().is_empty() {
+                // A tile its worker stood on is left out: drawn again.
+                let left = self.world.line_fits(party, building, &line);
+                if building == BANK && left.is_ok_and(|l| l.iter().any(|t| t.fits.is_ok())) {
+                    self.order(party, draw);
+                    continue;
+                }
                 // (Channels fill once a second.)
                 self.run(2);
                 return;

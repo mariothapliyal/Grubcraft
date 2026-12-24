@@ -373,6 +373,11 @@ impl Steward {
                 full.then(|| self.dam(s, look, home, (for_dam, bank.marrow)))
                     .flatten()
             })
+            .or_else(|| {
+                (!self.arming)
+                    .then(|| self.bank(s, look, home, spare))
+                    .flatten()
+            })
             .or_else(|| self.clear_way(s, look, home))
             .or_else(|| {
                 let rally = rally?;
@@ -581,7 +586,11 @@ impl Steward {
         if let Some(order) = self.clear_ring(s, look) {
             return Some(order);
         }
-        // All drawn: raise the stretches by the gate once rich, each once.
+        // All drawn: what a flood would come through is raised first.
+        if let Some(order) = self.raise_dike(s, look, home, spare) {
+            return Some(order);
+        }
+        // Then the stretches by the gate once rich, each once.
         let raise = &self.engineer.works.as_ref()?.raise;
         if self.engineer.raised >= raise.len() || spare < RICH {
             return None;

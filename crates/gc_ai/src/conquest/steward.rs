@@ -16,6 +16,7 @@ mod chords;
 mod companies;
 mod damsites;
 mod damwork;
+mod dikework;
 mod engineer;
 mod envoy;
 mod frontier;
@@ -232,6 +233,7 @@ pub struct Steward {
     riverwork: riverwork::Riverwork,
     damwork: damwork::Damwork,
     mendwork: damsites::Mendwork,
+    dikework: dikework::Dikework,
     /// Heroes it had cast an ability lately, and when.
     cast: Vec<(RegimentHandle, u32)>,
     /// When it next looks to its towers and gates, the target it last gave
