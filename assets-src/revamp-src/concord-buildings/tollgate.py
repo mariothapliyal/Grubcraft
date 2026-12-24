@@ -27,6 +27,7 @@ def lower(L):
                 d=nrm(V(c[0],0,c[2]-1.98)); t=nrm(V(q[0]-p[0],0,q[1]-p[1]))
                 for y in(-Y+.03,Y-.03): L.box('bone',c+d*.055+V(0,y,0),(l*1.08,.08,.13),rot=np.stack([t,V(0,1,0),d],1),key='vous',nv=4) if t[0]!=9 else 0
         K=='pieces' and L.box('core',(0,0,2.68),(.58,2*Y-.24,.66),key='archc')
+        K=='pieces' and [L.box('core',(x,0,2.2),(.04,2*Y-.15,.48),key='archj') for x in(-.285,.285)]
     L.gone((0,0,ZP),.02) or (slab(L,'atop',(-.22,.22,-Y-.02,Y+.02),ZP-.02,.12,'stone'))
     if K in DONE and L.lod<3 and not L.gone((0,-Y,2.62),.02): L.skull((0,-Y-.02,2.62),.14,minl=1)
 def barrier(L):

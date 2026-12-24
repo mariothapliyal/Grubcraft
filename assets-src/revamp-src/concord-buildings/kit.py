@@ -58,7 +58,7 @@ class Look:
     """one look at one detail level"""
     def __init__(s,A,look,lod,cells=None):
         s.A,s.look,s.lod=A,look,lod; s.i=[];s.inst=0;s.part=None;s.p=[];s.n=[];s.uv=[];s.c=[];s.g=[]; s.cells=cells; s.cur=None; s.dmg=[]; s.top=99; s.T=np.eye(4); s.skip=False
-    real=None; fine=True; eco=False; topf=None; farall=False
+    real=None; fine=True; eco=False; topf=None; farall=False; capfar=False
     def as_(s,look):
         """draw as another look, e.g. the finished lower half of an upgrade still being built"""
         class C:
@@ -236,7 +236,7 @@ class Look:
     def femur(s,a,b,r,**k):
         """long bone from a to b, shaft radius r"""
         a,b=V(*a),V(*b); z=nrm(b-a); L=np.linalg.norm(b-a)
-        if s.lod>=2: return s.tube('bone',[a,b],r*1.25,4,key='bone_far',dens=.3)
+        if s.lod>=2: return s.tube('bone',[a,b],r*1.25,4,key='bone_far',dens=.3,cap=s.capfar)
         x=nrm(np.cross(UP if abs(z[2])<.95 else V(0,1,0),z)); s.bone('femur',(a+b)/2,r/.27,np.stack([x,np.cross(z,x),z],1),length=L,**k)
 def polys(g):
     if g.is_empty: return []

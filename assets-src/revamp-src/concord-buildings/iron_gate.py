@@ -2,7 +2,7 @@
 lintel. The doorway is clear for |y| < 1.42 below 1.84. The door leaf is its own model, hinged at its origin and lying
 along +Y, the same on both faces; the game hangs it at x = -0.27."""
 from parts2 import *
-PX=1.67; PH=1.98; UL=1.84; HX=-.27; LEN=1.465
+PX=1.70; PH=1.98; UL=1.84; HX=-.27; LEN=1.465
 def leaf(L,y0=0.,x=0.,turn=1,z0=.10,top=lambda y:1.80,broken=False,arch=False):
     """drawn in world axes: y along the leaf"""
     q=rnd('leaf',broken); n=9
@@ -41,22 +41,23 @@ def post(L,s,h):
     L.box('darkstone',(x,0,.09),(.46,.52,.32),bev=.03,skip='-z',key='gfoot'); L.lod<3 and not L.gone((x,0,.3)) and L.box('stone',(x,0,.29),(.38,.42,.10),bev=.02,skip='-z',key='gfoot2')
     if L.look=='s1': return
     if L.lod<3:
-        F((x,0,.30),(x,0,h),.105,0)
-        for a in range(4): t=a*PI/2+PI/4; p=V(x+math.cos(t)*.115,math.sin(t)*.125,0); F(p+V(0,0,.32),p+V(0,0,h-.04),.062,1)
+        F((x,0,.30),(x,0,h),.085,0)
+        for a in range(4): t=a*PI/2+PI/4; p=V(x+math.cos(t)*.105,math.sin(t)*.125,0); F(p+V(0,0,.32),p+V(0,0,h-.04),.054,1)
     else: L.box('bone',(x,0,(h+.3)/2),(.32,.34,h-.3),key='gpfar',skip='-z +z')
     if L.lod<2:
-        for z in(.52,1.10,1.62): L.gone((x,0,z),.05) or L.lathe('iron',(x,0,z),[(.205,0),(.218,.012),(.218,.075),(.205,.087)],10,key='gband')
+        for z in(.52,1.10,1.62): L.gone((x,0,z),.05) or L.lathe('iron',(x,0,z),[(.09,-.002),(.205,0),(.218,.012),(.218,.075),(.205,.087),(.09,.089)],10,key='gband')
     if L.gone((x,0,h),.02): return
     L.box('bone',(x,0,h-.01),(.46,.48,.10),bev=.02,key='gcap')
 SEEDS=[(0,s*1.67,z) for s in(-1,1) for z in(.5,1.4,2.3)]+[(0,-.6,2.0),(0,.6,2.0)]
 def draw(L):
+    L.capfar=True
     if L.look in('leaf','leaf_broken'): leaf(L,broken=L.look=='leaf_broken'); return
     K=L.look; setup(L,[((0,1.2,2.2),.75),((0,1.9,1.4),.35)],.42,1.5)
     with L.at((0,0,0),PI/2):
         paving(L)
         for s in(-1,1):
             post(L,s,PH)
-            for x in((1.93,) if K!='s1' else ()): L.gone((s*x,0,.7),.05) or L.femur((s*x,0,.0),(s*x+s*.02,0,1.22),.055,minl=1)
+            for x in((1.84,) if K!='s1' else ()): L.gone((s*x,0,.7),.05) or L.femur((s*x,0,.0),(s*x,0,1.22),.033,minl=1)
         if K not in('s1','s2'):
             n=4 if L.lod<2 or L.dmg or L.cells else 1
             for i in range(n):
@@ -89,6 +90,6 @@ def draw(L):
                 L.lod<3 and L.beam('iron',(s*1.95,-.5,1.5),(s*1.95,.5,1.5),.03,.03,key='gled'); L.lod<3 and L.box('rawwood',(s*1.95,0,1.54),(.16,.9,.03),key='gbrd')
         if K=='s1': [pole(L,(s*1.9,f*.4,.0),.8) for s in(-1,1) for f in(-1,1)]; pile(L,'brick',(1.2,.1,.04),(3,2,2)); coffin(L,(-1.1,.05,.04),PI/2)
         if K=='s2': coffin(L,(1.15,.18,.04),PI/2)
-        if K=='damaged': rubble(L,(1.55,-.25,.05),.30,.24,26,1,mats=('bone','iron','bone')); L.lod<2 and [L.femur((.9,-.35,.09),(1.5,-.2,.12),.05), L.femur((.7,.2,.08),(1.3,.35,.08),.045)]
+        if K=='damaged' and L.lod<3: rubble(L,(1.67,-.36,.05),.09,.2,20,1,mats=('bone','iron','bone'),s=.10,beams=0); L.lod<2 and [L.femur((1.50,-.46,.09),(1.88,-.38,.12),.035), L.femur((1.50,.36,.08),(1.88,.42,.08),.035)]
     if K=='s3': leaf(L,y0=-1.47,x=HX)
 if __name__=='__main__': build('iron-gate',draw,looks=('final','s1','s2','s3','damaged','pieces','leaf','leaf_broken'),seeds=SEEDS,foot=(1,3),name='Iron Gate')

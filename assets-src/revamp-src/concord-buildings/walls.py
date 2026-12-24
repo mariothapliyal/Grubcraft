@@ -29,7 +29,7 @@ def crack(L,y,H,seed=2,sgn=1):
     rib(x,z,wd,0); j=4; rib(x[j]+np.array([0,.10,.17,.27]),z[j]+np.array([0,-.10,-.12,-.26]),np.array([.022,.018,.013,.004]),1); rib(x[2]+np.array([0,-.09,-.15,-.24]),z[2]+np.array([0,-.06,-.17,-.20]),np.array([.02,.016,.012,.004]),2)
 def spill(L,n,mats,sd=1,r=.40,h=.10,wide=.75,bones=3):
     """what fell lies along both feet, inside the tile's own length"""
-    q=rnd('sp',L.real or L.look,n); n=[n,int(n*.45),n//5,max(2,n//9)][L.lod]; k=[1,1.2,1.6,2.0][L.lod]
+    q=rnd('sp',L.real or L.look,n); n=[n,int(n*.45),n//5,max(1,n//10)][L.lod]; k=[1,1.2,1.6,2.0][L.lod]
     for i in range(n):
         s=q.uniform(.6,1.35)*k; S=np.round(np.array([.15,.11,.09])*s/.03)*.03; x=q.uniform(-.40,.40); y=-(q.random()**.8)*wide*(1 if q.random()<.68 else -.8); z=max(.0,h*(1-abs(y)/wide)*q.uniform(.1,1.3))
         L.box(mats[int(q.random()**1.5*len(mats))],(x,y,z+.03),S,rot=rz(q.uniform(0,3))@rx(q.uniform(-.5,.5)),key='sp%d'%(i%5),nv=1,skip='')
@@ -37,8 +37,9 @@ def spill(L,n,mats,sd=1,r=.40,h=.10,wide=.75,bones=3):
         for i in range(bones): x=q.uniform(-.25,.25); y=-q.uniform(.3,wide); a=q.uniform(0,3); L.femur((x-.12*math.cos(a),y-.12*math.sin(a),.06),(x+.12*math.cos(a),y+.12*math.sin(a),.08),.026,minl=1)
         L.skull((q.uniform(-.3,.3),-wide*.8,.09),.085,face=(.4,-1,.2),minl=1)
 def lash(L,x,y,z,r=.06):
-    if L.lod==0: L.lathe('rope',(x,y,z-.035),[(r,0),(r*1.12,.02),(r*1.12,.05),(r,.07)],7,key='lash')
+    if L.lod==0: L.lathe('rope',(x,y,z-.035),[(r*.4,-.002),(r,0),(r*1.12,.02),(r*1.12,.05),(r,.07),(r*.4,.072)],7,key='lash')
 # ---------------------------------------------------------------- level 1
+k_=lambda L:L.real in('partial_gap','breach')
 def fence(L,v,l=1.):
     """v: which run"""
     q=rnd('fence',v); g=L.gone
@@ -46,6 +47,19 @@ def fence(L,v,l=1.):
     for i in range(n):
         L.box('darkstone',(-l/2+l*(i+.5)/n,0,.02),(l/n-.004,.30,.20),bev=.02,skip='-z',key='fkerb%d%d'%(l/n*50,i))
     F=lambda a,b,r,m=1:None if g((V(*a)+V(*b))/2,.02) else L.femur(a,b,r,minl=m)
+    if L.lod==3:
+        if v=='run_c': m=3 if L.topf else 1; [g((-l/2+l*(i+.5)/m,0,.4)) or L.box('bone',(-l/2+l*(i+.5)/m,0,.36),(l/m,.24,.50),key='fst%d'%(l/m*50),skip='-z') for i in range(m)]; [g((x,0,.68)) or L.box('bone',(x,0,.70),(.17,.2,.22),key='skfar',skip='-z') for x in((-.3,.3) if l>.7 else (0,))]; return
+        m=3 if l>.7 else 2
+        for i in range(m): x=-l/2+l*(i+.5)/m; g((x,0,.6)) or L.beam('bone',(x,0,.1),(x,0,1.08),.10,.10,key='fpk',skip='-z')
+        m2=2 if k_(L) else 1
+        for z in(.36,.84):
+            for i in range(m2): w=l/m2; x=-l/2+w*(i+.5); g((x,0,z)) or L.box('bone',(x,-.08,z),(w-.03,.08,.08),key='frl%d'%(w*50))
+        return
+    if L.lod==2 and v=='run_c':
+        for j in range(4):
+            for i in range(2 if L.topf else 1): w=l/(2 if L.topf else 1); x=-l/2+w*(i+.5); z=.17+j*.105; g((x,0,z)) or L.box('bone',(x,0,z),(w-.03,.27-.03*j,.10),key='fst%d%d'%(j,w*50),skip='-z')
+        for x in((-.33,0,.33) if l>.7 else (0,)): g((x,0,.68)) or L.box('bone',(x,0,.68),(.17,.2,.22),key='skfar',skip='-z')
+        return
     if v=='run_c':      # stacked bones, skulls on top, rib spikes
         for j in range(4):
             z=.17+j*.105
@@ -55,7 +69,7 @@ def fence(L,v,l=1.):
             if not g((x,0,.68)): L.skull((x,-.02,.70),.115,minl=1) if L.lod<3 else L.box('bone',(x,0,.68),(.17,.2,.22),key='skfar')
         for i in range(int(6*l)): x=-l/2+l*(i+.5)/int(6*l); rib(L,x,.08,.52,1.20+q.uniform(-.06,.04))
     else:
-        n=int(round((9 if v!='run_b' else 7)*l)); 
+        n=int(round((9 if v!='run_b' else 7 if L.lod<2 else 5)*l)); 
         for i in range(n):
             x=-l/2+l*(i+.5)/n; h=1.08+q.uniform(-.08,.10)
             if v=='run_b': F((x,0,.08),(x+q.uniform(-.015,.015),0,h),.050)
@@ -76,7 +90,7 @@ def fence_post(L,end):
     L.femur((0,0,.14),(0,0,h),.080,minl=0)
     if L.lod<2:
         for a in(.6,2.7,4.8): p=V(math.cos(a)*.10,math.sin(a)*.10,0); L.femur(p+V(0,0,.12),p*.8+V(0,0,h*.72),.036,minl=1)
-        for z in(.42,.86): L.lathe('rope',(0,0,z),[(.135,0),(.15,.03),(.15,.08),(.135,.11)],10,key='plash')
+        for z in(.42,.86): L.lathe('rope',(0,0,z),[(.06,-.002),(.135,0),(.15,.03),(.15,.08),(.135,.11),(.06,.112)],10,key='plash')
     L.skull((0,-.02,h+.10),.13) if L.lod<3 else L.box('bone',(0,0,h+.08),(.2,.22,.24),key='skfar')
     if end:
         L.lod<3 and L.tube('iron',[(0,.03,h-.1),(0,.03,h+.62)],.016,5,key='flagp'); hang(L,(.02,.03,h+.60),(.42,.03,h+.60),.42,key='flagc')
@@ -125,8 +139,10 @@ def ossuary(L,v,l=1.):
 def niche(L,x,z,w,h,t,lit,green):
     if L.gone((x,-t/2,z+h*.7),.05): return
     d=.17
+    if L.lod==2: L.box('bone',(x,-t/2,z+.10),(.13,.08,.17),key='skfar',skip='+y'); L.box('bone',(x,-t/2-.01,z+h+.03),(w+.12,.06,.07),key='nlint',skip='+y')
     if L.lod<2:
         L.quad(L.A('nbk%d'%(w*100),w,h,'darkstone',dens=.8),(x-w/2,-t/2+d,z),(w,0,0),(0,0,h)); [L.quad(L.A('nsd',d,h,'bone',dens=.7),(x+s*w/2,-t/2+(0 if s<0 else d),z),(0,d if s<0 else -d,0),(0,0,h)) for s in(-1,1)]; L.quad(L.A('nfl%d'%(w*100),w,d,'bone',dens=.7),(x-w/2,-t/2,z),(w,0,0),(0,d,0)); L.quad(L.A('nfl%d'%(w*100),w,d,'bone',dens=.7),(x-w/2,-t/2+d,z+h),(w,0,0),(0,-d,0))
+        if L.topf: [L.box('core',(x+s*(w/2+.02),-t/2+d/2+.01,z+h/2),(.034,d-.02,h+.06),key='nbx') for s in(-1,1)]; L.box('core',(x,-t/2+d+.02,z+h/2),(w+.07,.034,h+.06),key='nbb'); L.box('core',(x,-t/2+d/2+.01,z+h+.02),(w+.07,d-.02,.034),key='nbt')
         L.skull((x-(.0 if not lit else .055),-t/2+.07,z+.095),.085,minl=1 if L.lod==0 else 2)
         if lit: g='green' if green else 'amber'; c=L.A('nlamp_'+g,.07,.12,'pane_'+g,noground=1,dens=1.5); [L.quad(c,V(x+.085,-t/2+.07,z+.02)+rz(k*PI/2)@V(-.035,-.035,0),rz(k*PI/2)@V(.07,0,0),(0,0,.12)) for k in range(4)]; L.lathe('copper',(x+.085,-t/2+.07,z+.14),[(.06,0),(.03,.03),(.005,.06)],4,key='nlcap',cap=True)
         L.box('bone',(x,-t/2-.02,z-.025),(w+.10,.09,.05),bev=.01,key='nsill'); L.box('bone',(x,-t/2-.02,z+h+.03),(w+.12,.08,.07),bev=.012,key='nlint')
@@ -139,7 +155,7 @@ def mausoleum(L,v,l=1.):
     k='mau'+(v if v=='run_b' else '')+('h' if not hw else '')
     if L.lod<2: hol=unary_union([rect(x+l/2-w/2,z-.30,w,h) for x in X if not L.gone((x,-t/2,z+h*.7),.05)] or [sg.Polygon()])
     if L.lod==3: far_mass(L,l,t,.30,H,'slab')
-    else: L.panel(k,(-l/2,-t/2,.30),(1,0,0),(0,0,1),rect(0,0,l,H-.30),.18 if L.lod<2 else t,'slab',back=None if L.lod<2 else 'slab',rim='core',holes=hol,cut=cut,wh=(l,H-.30))
+    else: L.panel(k,(-l/2,-t/2,.30),(1,0,0),(0,0,1),rect(0,0,l,H-.30),.18 if L.lod<2 else t,'slab',back=('core' if L.topf else None) if L.lod<2 else 'slab',rim='core',holes=hol,cut=cut,wh=(l,H-.30))
     if L.lod<2: L.panel(k+'b',(-l/2,-t/2+.175,.30),(1,0,0),(0,0,1),rect(0,0,l,H-.30),t-.175,'slab',back='slab',rim='core',cut=cut,wh=(l,H-.30),backdens=.8,far=False,dens=.5)
     for i,x in enumerate(X): niche(L,x,z,w,h,t,(i%2==0) or v!='run_b',i%2==1)
     if L.lod<2:
@@ -163,7 +179,7 @@ def pier(L,lv,end):
     if L.lod<3:
         for k in range(8):
             with L.at((0,0,.30),2*PI*k/8): L.quad(L.A('pface%d_%d'%(lv,k%2),w,H-.42,mat),(-w/2,-r,0),(w,0,0),(0,0,H-.42))
-        L.lathe('bone',(0,0,H-.13),[(r+.02,0),(r+.09,.05),(r+.09,.12),(r+.01,.15)],8,key='pcap%d'%lv); L.lathe('darkstone',(0,0,H+.01),[(r+.025,0),(r*.92,.07),(r*.45,.15),(.10,.17)],8,key='ptop%d'%lv,cap=True)
+        L.lathe('bone',(0,0,H-.13),[(r+.02,0),(r+.09,.05),(r+.09,.12),(r+.01,.15)],8,key='pcap%d'%lv,lodseg=(1,1,1,1)); L.lathe('darkstone',(0,0,H+.01),[(r+.025,0),(r*.92,.07),(r*.45,.15),(.10,.17)],8,key='ptop%d'%lv,cap=True,lodseg=(1,1,1,1))
     else: L.lathe(mat,(0,0,.2),[(r+.03,0),(r+.03,H),(.05,H+.1)],6,key='pfar%d'%lv,lodseg=(1,1,1,1))
     L.skull((0,-.02,H+.33),.165) if L.lod<3 else L.box('bone',(0,0,H+.28),(.22,.26,.3),key='skfar')
     if L.lod<2:
@@ -178,7 +194,7 @@ WALLS={'bone-fence':(fence,1,1.2,.92,('run_b','run_c')),'ossuary-wall':(ossuary,
 def draw_wall(slug):
     fn,lv,H,lost,_=WALLS[slug]; mats={1:('bone','bone','darkstone'),2:('bone','darkstone','core'),3:('darkstone','slab','bone')}[lv]
     def draw(L):
-        k=L.look; L.farall=True; L.eco=True
+        k=L.look; L.farall=True; L.capfar=True; L.eco=True
         if k in HURT:
             L.topf=topline(k,H,lost)
             if k=='cracked': L.topf=lambda W:H*1.3-.16*H*np.exp(-((W[:,1]-.04)/.10)**2)*2.2; L.dmg=[((.30 if lv>1 else .1,-.10,H*.62),.09),((.30 if lv>1 else .1,.16,H*.30),.07)] if lv>1 else [((0,.06,H*.6),.10)]

@@ -19,9 +19,10 @@ def pier(L,s):
                     c=(w/2,0,z)
                     if L.gone(c,.05): continue
                     with L.whole(c): L.box('bone',c,(.36,.05,.32),skip='+y',key='pnf',bev=.0); L.box('name%d'%((j*2+(s>0)+3*(sd=='b'))%6),V(*c)-V(0,.03,0),(.30,.02,.26),skip='+y -x +x -z',key='pname%d'%(j*2+(s>0)))
-        for f in(-1,1): L.gone((s*1.66,f*D,1.2),.05) or [L.femur((s*1.66+k*.215,f*(D+.02),.28),(s*1.66+k*.215,f*(D+.02),1.74),.042,minl=1) for k in(-1,1)]
+        for f in(-1,1): L.gone((s*1.66,f*D,1.2),.05) or [L.femur((s*1.66+k*.13,f*(D+.02),.28),(s*1.66+k*.13,f*(D+.02),1.74),.032,minl=1) for k in(-1,1)]
 K_=lambda L:L.look in('pieces','damaged','s1')
 def draw(L):
+    L.capfar=True
     if L.look in('leaf','leaf_broken'): leaf(L,top=ltop,broken=L.look=='leaf_broken'); return
     K=L.look; setup(L,[((.1,1.1,2.1),.62),((.2,1.9,1.3),.40)],.42,1.5); n={0:14,1:8,2:4,3:2}[L.lod]; X=np.linspace(-1.42,1.42,n+1)
     with L.at((0,0,0),PI/2):
@@ -65,7 +66,7 @@ def draw(L):
         if K=='s3':
             for s in(-1,1): [pole(L,(s*1.98,f*.5,.0),2.6) for f in(-1,1)]; L.lod<3 and L.box('rawwood',(s*2.0,0,1.52),(.18,1.05,.03),key='gbrd')
             pile(L,'stone',(.9,0,2.0),(2,2,2)); coffin(L,(1.25,.16,.04),PI/2)
-        if K=='damaged': rubble(L,(1.45,-.45,.05),.42,.34,40,1,mats=('darkstone','core','bone')); rubble(L,(1.2,.45,.05),.26,.18,14,2,mats=('darkstone','core','bone'))
+        if K=='damaged' and L.lod<3: rubble(L,(1.67,-.52,.05),.09,.26,26,1,s=.11,beams=0,mats=('darkstone','core','bone')); rubble(L,(1.67,.52,.05),.09,.16,12,2,s=.11,beams=0,mats=('darkstone','core','bone'))
     if K=='s3': leaf(L,y0=-1.47,x=HX,top=ltop)
 SEEDS=[(0,s*1.67,z) for s in(-1,1) for z in(.5,1.4,2.4)]+[(0,-.7,2.0),(0,.7,2.0)]
 if __name__=='__main__': build('gate-of-debts',draw,looks=('final','s3','damaged','pieces','leaf','leaf_broken'),seeds=SEEDS,foot=(1,3),name='Gate of Debts')

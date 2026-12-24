@@ -1,0 +1,8 @@
+reliquary: --kind building --triangles 15000,7000,950,200
+counting-house|exchange|grand-bourse: --kind building --triangles 26000,11500,3300,700
+vault-of-names: --kind building --triangles 18000,6500,1400,320
+iron-gate: --kind gate --triangles 8000,3200,650,300
+gate-of-debts: --kind gate --triangles 8600,2900,850,430
+bone-fence: --kind wall --triangles 2000,650,150,85
+ossuary-wall: --kind wall --triangles 2000,550,168,75
+mausoleum-wall: --kind wall --triangles 1700,665,182,75
