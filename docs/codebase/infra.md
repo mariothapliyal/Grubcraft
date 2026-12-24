@@ -69,7 +69,7 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
   `Command::is_player_order` (spawning, tuning and removing are for the host and the sandbox).
 - A message over `MAX_MESSAGE` must never reach `Link::send`. Release builds do not check it, and the stream is
   in order, so one that cannot fit a packet blocks everything behind it.
-- Any change to what travels bumps `PROTOCOL` (64 now). `Msg` tags 0 to 23 and command tags 0 to 73 are used.
+- Any change to what travels bumps `PROTOCOL` (69 now). `Msg` tags 0 to 23 and command tags 0 to 73 are used.
 - Decoders return `None` for anything malformed and never panic (`garbage_never_panics` in `proto.rs` and `wire.rs`).
 
 ## gc_match
@@ -130,23 +130,23 @@ Never bless to hide a Mac and Windows difference.
   `sim_nav_costs` gives the simulation its route grid (2 cells a tile); `view.rs` holds the only float code.
 
 ### How grown land is made (`grown/mod.rs::grow_uncached`)
-1. `shape.rs`: broad land, hills and mountain country from warped noise; strata benches; crags.
+1. `shape.rs`: the map's own character (`Nature`), then broad land, hills and mountain country from warped noise; strata benches; crags.
 2. `erode.rs`: droplets (70,000 for each 512x512 tiles), then thermal settling.
 3. `starts.rs`: starts at the fixed plateaus (Mirrored) or placed near them by search (Measured).
-4. `water.rs`: drainage, rivers, lakes, fords, waterfalls. `levels.rs` settles each body's own level.
+4. `water.rs`: drainage, rivers, lakes, fords, waterfalls. `course.rs` makes a river's line wander. `levels.rs` settles each body's own level.
 5. `biome.rs`: five biomes split into habitats, then trees, tall grass and thicket.
-6. `ways.rs`: ramps into cut-off pockets, passes where the walk is too long. Up to 4 rounds, 8 under Measured.
+6. `ways.rs`: ramps into cut-off pockets, passes where the walk is too long. Up to 8 rounds, settled together with the starts' walks.
 7. `refine_starts` (Measured only): move starts until the real walks agree, cut the ways again.
 8. `room.rs`: the same building room round each start. `trails.rs` wears paths.
 
 `lay` then places sites, and in Conquest the shares (`conquest::SHARE`, 15 pieces round each north start,
 turned for the south) by walking distance. `grow` keeps the last two rasters. `Dials` are the steering numbers:
-three sets by `Wildness`, two more by `Preset` (Hollow Lung, Marrowfen).
+three sets by `Wildness`, two more by `Preset` (Hollow Lung, Marrowfen), each moved by the seed (`Dials::varied`).
 
 ### Rules that must hold
 - Whole numbers only outside `view.rs`. A lint and `crates/gc_sim/tests/no_floats.rs` check it.
 - The same choice, size and seed must make the same land on every machine. Fingerprints are pinned in the tests of
-  `gc_map/src/lib.rs`. A change that alters land bumps `MAP_MAKER` (1 now) and `PROTOCOL`, never `SIM_VERSION`.
+  `gc_map/src/lib.rs`. A change that alters land bumps `MAP_MAKER` (2 now) and `PROTOCOL`, never `SIM_VERSION`.
 - Replays store the map itself, so goldens survive any change here.
 - `stamp.rs::roll` is the only threaded step. Threads are safe where each row or start is worked out alone.
 - `tools/gc_mapcheck` is the judge of a good map: joined starts, equal walks, counter-routes, room to build, formation width.
