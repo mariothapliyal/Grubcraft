@@ -91,9 +91,9 @@ def sash(U, M, pts, w, over, mat='team', off=.030, tri=460, name='Sash', puff=.0
     return band(U, name, c, w, mat, trunk_w(U), tri, up=lambda i, _: d[i], puff=puff, imp=1.8, dens=1.1, th=.007)
 
 
-def held(path, idle, clips):
+def held(path, idle, clips, hands={'L': 'Weapon', 'R': 'Weapon'}):
     """crossbow or lance follows the right hand in clips where the current game leaves it in the air"""
-    sys.path.insert(0, os.path.join(os.environ.get('FOLK_KIT', os.path.join(H, '../units-hd/concord')), '../tools')); import fix_held; fix_held.main(path, idle, clips, hands={'L': 'Weapon', 'R': 'Weapon'})
+    sys.path.insert(0, os.path.join(os.environ.get('FOLK_KIT', os.path.join(H, '../units-hd/concord')), '../tools')); import fix_held; fix_held.main(path, idle, clips, hands=hands)
 
 
 def rekey(path, want):
