@@ -103,6 +103,27 @@ The packs are not committed.
 
 `models/materials` ([`gc_assets::material`](../crates/gc_assets/src/material.rs)) is a table with one 12-byte record per material: its first block, side, seasons and flags (`CUTOUT`, `SHADED`, `GLASS`, `HALF_GLOW`). Its layers lie in `models/textures` in this order: albedo and team, normal with occlusion and roughness, emission with metalness, then the seasons it has, then glass. Every layer has the record's side and its mips down to one block, but for the emission layer of a `HALF_GLOW` material, which has half that side and one mip fewer (`MaterialRecord::layer_side`); it is never under 512. The table is left out of a pack whose materials are all three layers of 512, so packs from before it are unchanged, and `Models::material(n)` answers for both kinds. `ModelTables::append` joins them. One pack holds up to 255 materials, which is what a vertex's byte can name. Joined packs may hold more: a model whose materials no longer fit the byte has the rest of the number in its record (`ModelRecord::first_material`, 0 in every pack from before it).
 
+## Shipping the packs beside the game
+
+**Not wired yet**: the game still has its art inside the program, and nothing calls this. The first match does not need it. All four factions do: their 2.3 GB would pass the 2 GB a Windows program may have, and the Mac app would hold them twice.
+
+`gc_artbake --ship PACKS --out ART` compresses every pack of a folder with zstd and writes `art.list`, which has a line per file: the pack's name, both sizes and the file's SHA-256 ([`gc_assets::shipped`](../crates/gc_assets/src/shipped.rs)). `.pak` files stay as they are, so deleting that module and `ship.rs` undoes it.
+
+- **Why zstd and not xz**: xz is about a tenth smaller, but too slow to read at every start, so the game would unpack 2.3 GB at its first run and keep both. The packs' own bytes unpack from zstd in about 4 seconds on one thread, and the 16 MB frames let several share the work.
+- **Knowing its art**: the program is to have the list compiled in. It needs exactly those files; the size of each is checked at start, each frame's checksum as it is unpacked, and the SHA-256 after a download only.
+- **Missing or damaged**: say which file, and offer to fetch it again. Never play on with boxes.
+- **Updates**: a file's name has its hash, so an update fetches the names the install lacks and deletes those the new list has not. The split of models over packs should then stay as it is: `trial.py` moves models between packs when one is added, so commit the configs before the first release.
+
+What whoever wires it has to deal with:
+
+1. **Memory**: art inside the program is read from it page by page, art from a file is on the heap. Unpack, upload and drop one pack at a time. Joining all of them first, as `gc_art`'s build script does, would take over 4 GB.
+2. **Mac**: the files go in `Contents/Resources` before `bundle-macos.sh` signs the app, since any later change breaks its seal. An app started from its download folder may not see files beside itself.
+3. **Windows**: `gc_platform::update` never deletes files a new version dropped.
+4. **The updater** fetches one whole zip under a name the installed copies know, so the first release with art must still be such a zip: about 1.1 GB with all four, under GitHub's 2 GB.
+5. **Releases**: `latest.yml` deletes and makes its release anew at every push. The art needs a release of its own that stays.
+6. **CI**: the packs are too much for git, so the build has to fetch them by hash and keep them.
+7. **`smoke-run.py`** has to fail when art is missing.
+
 ## What the renderer must change
 
 Not done here; the renderer has its own thread. Until these are in, **a pack with any material that is not plain must not be joined into the game**: today's upload reads every material as three layers of 512.

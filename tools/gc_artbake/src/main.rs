@@ -52,6 +52,7 @@ mod gather;
 mod manifest;
 mod portraits;
 mod rig;
+mod ship;
 mod sizes;
 mod table;
 mod terrain;
@@ -456,6 +457,7 @@ fn main() {
     let mut opts = Options::new(&root);
     let mut out_given = false;
     let mut ask = check::Ask::default();
+    let mut packs = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -496,6 +498,7 @@ fn main() {
         let Some(value) = args.next() else { usage() };
         match flag.as_str() {
             "--config" => opts.config = value.into(),
+            "--ship" => packs = Some(PathBuf::from(value)),
             "--shared" => opts.shared = value.into(),
             "--out" => {
                 opts.out = value.into();
@@ -535,7 +538,12 @@ fn main() {
     if opts.portraits && !out_given {
         opts.out = root.join("assets/portraits.png");
     }
-    let result = if !ask.dirs.is_empty() {
+    let result = if let Some(packs) = packs {
+        if !out_given {
+            usage();
+        }
+        ship::run(&packs, &opts.out)
+    } else if !ask.dirs.is_empty() {
         check::run(&ask, &root, &opts)
     } else if opts.table {
         table::print(&opts.out)
@@ -568,7 +576,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
+        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --ship FOLDER --out FOLDER\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
     );
     std::process::exit(2);
 }
