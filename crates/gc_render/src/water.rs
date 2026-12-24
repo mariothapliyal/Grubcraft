@@ -6,6 +6,8 @@
 //! water's own light, mirror, foam and ice. The CPU keeps the map cut into
 //! blocks and says which of them hold water and are in view.
 
+use std::time::Instant;
+
 use glam::{Mat4, Vec3};
 
 use crate::water_data::chamfer;
@@ -26,6 +28,14 @@ const LIFT: f32 = 0.1;
 /// How far under the ground a full channel's water lies (the models' sheet:
 /// plans/bank-and-channel-layout.md).
 const CHANNEL_DOWN: f32 = 0.12;
+/// How much of a flood's silt stays in water that has stopped rising and
+/// falling, the seconds the rest takes to settle (to a third), and how often
+/// that is worked out.
+const SILT_LEFT: f32 = 0.25;
+const SILT_SETTLES: f32 = 30.0;
+const SILT_EVERY: f32 = 0.5;
+/// A change of level that stirs a tile's silt right up, tiles.
+const SILT_STIRS: f32 = 0.06;
 
 /// A block as the shader reads it: its corner, its side, its quads a side.
 type Block = [f32; 4];
@@ -75,6 +85,11 @@ struct WaterMap {
     /// How far the rivers raise it and lower it now.
     rise: Vec<f32>,
     low: Vec<f32>,
+    /// How silted each risen tile is, and when that was last worked out.
+    silt: Vec<f32>,
+    settled: Instant,
+    /// The ice and its holes.
+    ice: Vec<WaterTile>,
     /// The channels' water, over the line, where there is any.
     channels: Vec<Option<f32>>,
     /// The ground at each tile's middle, over the line.
@@ -420,6 +435,9 @@ impl Water {
             own: t.own.clone(),
             rise: vec![0.0; n],
             low: vec![0.0; n],
+            silt: vec![0.0; n],
+            settled: Instant::now(),
+            ice: vec![WaterTile::default(); n],
             channels: vec![None; n],
             ground: t.ground.clone(),
             floors: t.floors.clone(),
@@ -434,8 +452,14 @@ impl Water {
     /// [`Renderer::set_river_water`](crate::Renderer::set_river_water) takes it.
     pub fn set_rise(&mut self, queue: &wgpu::Queue, values: Option<&[u8]>) {
         if let Some(m) = &mut self.map {
+            let before = m.rise.clone();
             take(&mut m.rise, values);
+            m.settle();
+            for ((silt, &was), &now) in m.silt.iter_mut().zip(&before).zip(&m.rise) {
+                *silt = (*silt + (now - was).abs() / SILT_STIRS).min(1.0);
+            }
             m.upload_levels(queue);
+            m.upload_state(queue);
         }
     }
 
@@ -449,20 +473,13 @@ impl Water {
 
     /// The ice and the holes in it, one a tile; `None` for none.
     pub fn set_tiles(&mut self, queue: &wgpu::Queue, tiles: Option<&[WaterTile]>) {
-        let Some(m) = &self.map else { return };
-        let n = m.own.len();
-        let texels: Vec<[u8; 4]> = match tiles {
-            Some(t) if t.len() == n => t.iter().map(|t| [t.ice, t.hole, 0, 0]).collect(),
+        let Some(m) = &mut self.map else { return };
+        match tiles {
+            Some(t) if t.len() == m.ice.len() => m.ice.copy_from_slice(t),
             Some(_) => return,
-            None => vec![[0; 4]; n],
-        };
-        fill(
-            queue,
-            &m.state_map,
-            0,
-            m.tiles,
-            bytemuck::cast_slice(&texels),
-        );
+            None => m.ice.fill(WaterTile::default()),
+        }
+        m.upload_state(queue);
     }
 
     /// The dug channels that hold water. It lies in the ditch the ground is
@@ -496,7 +513,10 @@ impl Water {
     /// that `view_proj` sees from `eye`. `line` is the map's water line now.
     pub fn look(&mut self, queue: &wgpu::Queue, view_proj: Mat4, eye: Vec3, line: f32) {
         self.drawn = QUADS.map(|(_, quads)| (quads, 0));
-        let Some(m) = &self.map else { return };
+        let Some(m) = &mut self.map else { return };
+        if m.settled.elapsed().as_secs_f32() > SILT_EVERY && m.settle() {
+            m.upload_state(queue);
+        }
         let planes = crate::frustum_planes(view_proj);
         let across = m.tiles.div_ceil(BLOCK) as usize;
         let mut lists: [Vec<Block>; QUADS.len()] = Default::default();
@@ -560,15 +580,43 @@ impl WaterMap {
         tiles * (4 + 4 + u64::from(SHORE_FINE * SHORE_FINE)) + self.blocks.size()
     }
 
+    /// Let the silt sink for the time gone by; whether any had to.
+    fn settle(&mut self) -> bool {
+        let keep = (-self.settled.elapsed().as_secs_f32() / SILT_SETTLES).exp();
+        self.settled = Instant::now();
+        let mut moved = false;
+        for silt in self.silt.iter_mut().filter(|s| **s > SILT_LEFT) {
+            *silt = SILT_LEFT + (*silt - SILT_LEFT) * keep;
+            if *silt < SILT_LEFT + 0.01 {
+                *silt = SILT_LEFT;
+            }
+            moved = true;
+        }
+        moved
+    }
+
+    fn upload_state(&self, queue: &wgpu::Queue) {
+        let texels: Vec<[u8; 4]> = (self.ice.iter().zip(&self.silt))
+            .map(|(t, silt)| [t.ice, t.hole, (silt * 255.0) as u8, 0])
+            .collect();
+        fill(
+            queue,
+            &self.state_map,
+            0,
+            self.tiles,
+            bytemuck::cast_slice(&texels),
+        );
+    }
+
     /// Hand the GPU every tile's level, and note how high each block's goes.
     fn upload_levels(&mut self, queue: &wgpu::Queue) {
         let side = self.tiles as usize;
-        let now: Vec<f32> = (0..self.own.len())
-            .map(|i| {
-                let river = self.own[i] + self.rise[i] - self.low[i];
-                self.channels[i].map_or(river, |c| c.max(river))
-            })
+        let mut now: Vec<f32> = (0..self.own.len())
+            .map(|i| self.own[i] + self.rise[i] - self.low[i])
             .collect();
+        for (now, channel) in now.iter_mut().zip(&self.channels) {
+            *now = channel.map_or(*now, |c| c.max(*now));
+        }
         let texels: Vec<[u16; 2]> = now
             .iter()
             .zip(&self.own)
