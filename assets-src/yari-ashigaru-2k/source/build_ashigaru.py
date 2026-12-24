@@ -199,14 +199,14 @@ def lacquer(name, base, kozane=None, rough=0.2, worn=True, grain=0.12, gloss_var
         nt.links.new(col, b.inputs['Base Color'])
         nt.links.new(mix_f(nt, lac_rough, rr, w), b.inputs['Roughness'])
         nt.links.new(math_(nt, 'MULTIPLY', w, 0.85), b.inputs['Metallic'])
-        nt.links.new(math_(nt, 'SUBTRACT', 1.0, w, True), b.inputs['Coat Weight'])
+        nt.links.new(math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1.0, w), 0.2), b.inputs['Coat Weight'])
         nt.links.new(nrm_l, b.inputs['Normal'])
     else:
         nt.links.new(lac_col, b.inputs['Base Color'])
         nt.links.new(lac_rough, b.inputs['Roughness'])
-        b.inputs['Coat Weight'].default_value = 1.0
+        b.inputs['Coat Weight'].default_value = 0.2
         nt.links.new(nrm_l, b.inputs['Normal'])
-    b.inputs['Coat Roughness'].default_value = 0.05
+    b.inputs['Coat Roughness'].default_value = 0.5
     return m
 
 def metal_mat(name, tint, rough_gain=1.0, nstrength=0.6, rust=0.0):
@@ -227,9 +227,9 @@ def mat(name, base, rough=0.5, metal=0.0, coat=0.0, sheen=0.0, emit=None, emit_s
     return m
 
 M = {
-    'lacquer': lacquer('BlackLacquer', (0.030, 0.036, 0.072), kozane=None, rough=0.3),
-    'lacquer_do': lacquer('BlackLacquerDo', (0.036, 0.044, 0.088), kozane=46, rough=0.3),
-    'lacquer_kusa': lacquer('BlackLacquerKusa', (0.034, 0.040, 0.078), kozane=60, rough=0.3),
+    'lacquer': lacquer('BlackLacquer', (0.022, 0.024, 0.034), kozane=None, rough=0.7),
+    'lacquer_do': lacquer('BlackLacquerDo', (0.024, 0.026, 0.037), kozane=46, rough=0.7),
+    'lacquer_kusa': lacquer('BlackLacquerKusa', (0.024, 0.026, 0.037), kozane=60, rough=0.7),
     'gold': pbr('GoldLeaf', 'rusty_metal_02', 0.12, tint=(1.0, 0.62, 0.2), tint_amt=1.0, rough=(0.2, 0.5), nstrength=0.35, metal=1.0, ao_amt=0.0, albedo_gain=1.9),
     'iron': pbr('Iron', 'rusty_metal_02', 0.2, tint=(0.75, 0.72, 0.7), nstrength=0.9, rough=(0.3, 0.5), metal=1.0, ao_amt=0.5),
     'steel': mat('Blade', (0.72, 0.74, 0.78), 0.2, metal=1.0),
@@ -844,7 +844,7 @@ bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=8, rad
 bmesh.ops.translate(bm, verts=bm.verts, vec=(0.0, -0.248, 1.0))
 o = new_obj('KnotCentre', bm, M['team']); rigid(o, 'Hips')
 # katana beside the wakizashi
-ksaya = stick('KatanaSaya', (0.20, -0.17, 1.06), (0.35, 0.62, 0.90), 0.02, M['lacquer'])
+ksaya = stick('KatanaSaya', (0.20, -0.17, 1.06), (0.46, 0.60, 1.16), 0.02, M['lacquer'])
 ktsuka = stick('KatanaTsuka', (0.20, -0.17, 1.06), (0.14, -0.40, 1.11), 0.017, M['lace'])
 ktsuba = stick('KatanaTsuba', (0.202, -0.18, 1.058), (0.198, -0.165, 1.061), 0.04, M['iron'], segs=16)
 for o in (ksaya, ktsuka, ktsuba): rigid(o, 'Hips')

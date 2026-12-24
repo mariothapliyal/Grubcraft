@@ -1,5 +1,5 @@
 # Shared render stage: lights, ground, camera. Import into scripts.
-import bpy, math
+import bpy, math, os
 from mathutils import Vector
 
 def stage(target=(0,0,0.9), dist=4.2, az=-35, el=8, lens=55, res=(900,1100), samples=64, ground=True):
@@ -14,6 +14,7 @@ def stage(target=(0,0,0.9), dist=4.2, az=-35, el=8, lens=55, res=(900,1100), sam
     sc.view_settings.look = 'AgX - Medium High Contrast'
     w = bpy.data.worlds.new('W'); sc.world = w; w.use_nodes = True
     bg = w.node_tree.nodes['Background']; bg.inputs[0].default_value = (0.03,0.033,0.04,1); bg.inputs[1].default_value = 1.0
+    if os.environ.get('SKY'): bg.inputs[0].default_value = (0.35, 0.6, 1.0, 1); bg.inputs[1].default_value = 3.0
     if ground:
         bpy.ops.mesh.primitive_plane_add(size=40, location=(0,0,0))
         g = bpy.context.object; m = bpy.data.materials.new('Ground'); m.use_nodes = True

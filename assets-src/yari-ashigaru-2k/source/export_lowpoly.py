@@ -34,6 +34,7 @@ WORK = os.path.abspath(arg('--work', os.path.join(tempfile.gettempdir(), 'yari-a
 OUT = os.path.abspath(arg('--out', os.path.join(HERE, 'out')))
 STAGES = arg('--stages', 'build,bake,export').split(',')
 RES = 2048
+LODMODE = os.environ.get('LODMODE', 'B')
 os.makedirs(WORK, exist_ok=True); os.makedirs(OUT, exist_ok=True)
 LOW_BLEND = os.path.join(WORK, 'lowpoly_work.blend')
 BAKED_BLEND = os.path.join(WORK, 'lowpoly_baked.blend')
@@ -193,6 +194,13 @@ def stage_build():
     low.parent = arm
     am = low.modifiers.new('Rig', 'ARMATURE'); am.object = arm
     clean_weights(low)
+
+    # ---- closed copy (before hidden-face removal) for the lower detail levels: thin plates stay closed shells
+    closed = low.copy(); closed.data = low.data.copy(); closed.name = 'LOD_SRC'; closed.data.name = 'LOD_SRC'
+    bpy.context.scene.collection.objects.link(closed)
+    cbm = bmesh.new(); cbm.from_mesh(closed.data); bmesh.ops.triangulate(cbm, faces=cbm.faces, quad_method='BEAUTY', ngon_method='BEAUTY')
+    cbm.to_mesh(closed.data); cbm.free()
+    closed.hide_viewport = True; closed.hide_render = True
 
     # ---- remove faces nobody can see (inside the armour shells), tested in several poses
     remove_hidden_faces(low, arm)
@@ -756,39 +764,67 @@ def stage_export():
     # and collapsed to its own triangle budget so the big shapes survive
     LODS = {
         'lod1': dict(body=1500, head=700, pants=500, feet=150, do=800, kusa=900, arms=500, legs=200, hat=450, banner=150, sword=150, yari=100),
-        'lod2': dict(body=470, head=220, pants=170, feet=60, do=300, kusa=430, arms=150, legs=70, hat=150, banner=70, yari=40),
-        'lod3': dict(body=290, head=120, pants=110, feet=40, do=180, kusa=270, arms=90, legs=40, hat=90, banner=50, yari=24),
+        'lod2': dict(body=470, head=220, pants=170, feet=60, do=380, kusa=430, arms=210, legs=70, hat=150, banner=70, yari=40),
+        'lod3': dict(body=270, head=120, pants=110, feet=40, do=250, kusa=270, arms=140, legs=40, hat=90, banner=50, yari=24),
     }
     import bmesh as _bm
+    from mathutils.interpolate import poly_3d_calc
+    srco = bpy.data.objects['LOD_SRC']; sme = srco.data
+    fuv = me.uv_layers[0]
+    fverts = [v.co.copy() for v in me.vertices]
+    ftree = BVHTree.FromPolygons(fverts, [tuple(p.vertices) for p in me.polygons], epsilon=0.0)
+    def transfer_uv(target):
+        tm = target.data
+        while tm.uv_layers: tm.uv_layers.remove(tm.uv_layers[0])
+        tu = tm.uv_layers.new(name=fuv.name)
+        for p in tm.polygons:
+            ctr = sum((tm.vertices[v].co for v in p.vertices), Vector()) / len(p.vertices)
+            loc, nrm, pi, dist = ftree.find_nearest(ctr)
+            op = me.polygons[pi]; ov = [fverts[v] for v in op.vertices]; ouv = [fuv.data[l].uv for l in op.loop_indices]
+            for li, vi in zip(p.loop_indices, p.vertices):
+                w = poly_3d_calc(ov, tm.vertices[vi].co)
+                tu.data[li].uv = (sum(w[k] * ouv[k][0] for k in range(len(w))), sum(w[k] * ouv[k][1] for k in range(len(w))))
+    srco.hide_viewport = False
     for lname, budget in LODS.items():
         pieces = []
         for gi, gname in enumerate(GROUPS):
             tgt = budget.get(gname, 0)
             if not tgt: continue
-            d = low.copy(); d.data = low.data.copy(); d.name = f'_lod_{gname}'
+            _s = srco if LODMODE == 'A' else low
+            d = _s.copy(); d.data = _s.data.copy(); d.name = f'_lod_{gname}'
             bpy.context.collection.objects.link(d)
             bm = _bm.new(); bm.from_mesh(d.data); gl = bm.faces.layers.int.get('grp') if False else None
             bm.free()
             g_arr = np.zeros(len(d.data.polygons), int); d.data.attributes['grp'].data.foreach_get('value', g_arr)
             bm = _bm.new(); bm.from_mesh(d.data); bm.faces.ensure_lookup_table()
             _bm.ops.delete(bm, geom=[bm.faces[i] for i in range(len(bm.faces)) if g_arr[i] != gi], context='FACES')
-            if lname != 'lod1' and gname in ('do', 'kusa'):      # drop the inner shell of the plates: never seen, and it tears when collapsed
-                bm.faces.ensure_lookup_table(); inner = []
-                for f_ in bm.faces:
-                    c_ = f_.calc_center_median(); dv = Vector((c_.x, c_.y + 0.05, 0.0))
-                    if dv.length > 0.02 and f_.normal.dot(dv) < 0: inner.append(f_)
-                _bm.ops.delete(bm, geom=inner, context='FACES')
             bm.to_mesh(d.data); bm.free()
             cur = len(d.data.loop_triangles) if False else sum(len(p.vertices) - 2 for p in d.data.polygons)
+            ref_me = d.data.copy()
             select_only([d]); bpy.context.view_layer.objects.active = d
             if gname not in ('body', 'head', 'pants', 'banner', 'yari'):
-                m = d.modifiers.new('dis', 'DECIMATE'); m.decimate_type = 'DISSOLVE'; m.angle_limit = math.radians(14); m.delimit = {'UV'}
+                m = d.modifiers.new('dis', 'DECIMATE'); m.decimate_type = 'DISSOLVE'; m.angle_limit = math.radians(22); m.delimit = {'UV'}
                 bpy.ops.object.modifier_apply(modifier=m.name)
                 m = d.modifiers.new('tri', 'TRIANGULATE'); bpy.ops.object.modifier_apply(modifier=m.name)
                 cur = len(d.data.polygons)
+            if LODMODE == 'B' and cur > tgt and gname in ('do', 'kusa', 'arms', 'legs'):
+                bm = _bm.new(); bm.from_mesh(d.data); bm.faces.ensure_lookup_table()
+                order = sorted(bm.faces, key=lambda f_: f_.calc_area())
+                _bm.ops.delete(bm, geom=order[:max(0, len(order) - tgt)], context='FACES')
+                bm.to_mesh(d.data); bm.free(); cur = tgt
             if cur > tgt:
                 m = d.modifiers.new('col', 'DECIMATE'); m.decimate_type = 'COLLAPSE'; m.ratio = max(0.02, tgt / cur); m.use_collapse_triangulate = True
                 bpy.ops.object.modifier_apply(modifier=m.name)
+            # decimation can flip faces of thin plates (holes under backface culling): point every face the way the
+            # nearest pre-decimation face pointed
+            ref_bm = _bm.new(); ref_bm.from_mesh(ref_me); ref_bm.transform(Matrix.Identity(4))
+            tree = BVHTree.FromBMesh(ref_bm)
+            bm = _bm.new(); bm.from_mesh(d.data); bm.faces.ensure_lookup_table(); flip = []
+            for f_ in bm.faces:
+                loc, nrm, idx, dist = tree.find_nearest(f_.calc_center_median())
+                if nrm is not None and f_.normal.dot(nrm) < 0: flip.append(f_)
+            if flip: _bm.ops.reverse_faces(bm, faces=flip)
+            bm.to_mesh(d.data); bm.free(); ref_bm.free(); bpy.data.meshes.remove(ref_me)
             pieces.append(d)
         for d in pieces:
             for m_ in list(d.modifiers):
@@ -797,6 +833,7 @@ def stage_export():
         lo = bpy.context.view_layer.objects.active
         for a_ in list(lo.data.attributes):
             if a_.name in ('grp',): lo.data.attributes.remove(a_)
+        if LODMODE == 'A': transfer_uv(lo)
         lo.name = 'YariAshigaru'; low.name = '_full'; lo.data.name = 'YariAshigaru'
         lo.parent = arm; lo.matrix_parent_inverse = low.matrix_parent_inverse.copy()
         if not any(m_.type == 'ARMATURE' for m_ in lo.modifiers):
@@ -804,7 +841,7 @@ def stage_export():
         lo.data.materials.clear(); lo.data.materials.append(mat)
         for p in lo.data.polygons: p.material_index = 0
         select_only([arm, lo], active=arm)
-        lpath = os.path.join(OUT, f'yari-ashigaru-{lname}.glb')
+        lpath = os.path.join(OUT, f'yari-ashigaru-{lname}.glb' if LODMODE == 'B' else f'yari-ashigaru-{lname}-A.glb')
         bpy.ops.export_scene.gltf(
             filepath=lpath, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
             export_texcoords=True, export_normals=True, export_tangents=True, export_materials='EXPORT',
