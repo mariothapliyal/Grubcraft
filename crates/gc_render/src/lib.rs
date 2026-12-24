@@ -3884,17 +3884,22 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        self.weather.draw(
-            &self.queue,
-            &mut encoder,
-            &look,
-            frame.time_seconds,
-            self.wind,
-        );
         // Taken out for the frame, so the passes below can write to it.
         let mut timer = if self.timing { self.timer.take() } else { None };
         if let Some(t) = &mut timer {
             t.begin();
+        }
+        if self.quality.tier == Tier::Standard {
+            self.weather.rest();
+        } else {
+            self.weather.draw(
+                &self.queue,
+                &mut encoder,
+                &look,
+                frame.time_seconds,
+                self.wind,
+                timer.as_mut(),
+            );
         }
         let mut draw_calls = 0;
         let draw_boxes = |pass: &mut wgpu::RenderPass<'_>, pipeline| {
@@ -5414,6 +5419,12 @@ mod tests {
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         sources.push(plants::shader_source());
+        // The realistic look's weather, on High and on Ultra, and its sky.
+        let weather = weather::apply(&rock::world_body(true)).expect("the weather goes in");
+        let ultra = shadow_ultra::apply(&weather).expect("the Ultra shadows still splice in");
+        sources.push(rock::world_head() + &weather);
+        sources.push(rock::world_head() + &ultra);
+        sources.push(weather::sky_source());
         for high in [false, true] {
             sources.push(rock::world_source_for(high));
             sources.push(post(high));
