@@ -360,7 +360,9 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
     let breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
-    let dark = 1.0 - min((0.1 + 0.9 * seen) * (1.0 + breath), 1.0);
+    // (Real shade is deep already: a shroud as dark over it would be black.)
+    let least = select(0.1, 0.3, REAL);
+    let dark = 1.0 - min((least + (1.0 - least) * seen) * (1.0 + breath), 1.0);
     // The rim: where `seen` crosses between the two ends of the edge.
     let rim = exp(-pow((seen - 0.78) / 0.09, 2.0)) * clamp(luma(g.sun_color.rgb), 0.0, 1.0);
     let warm = g.sun_color.rgb / max(luma(g.sun_color.rgb), 0.05);
@@ -576,7 +578,13 @@ fn rim(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let edge = 1.0 - max(dot(n, v), 0.0);
     let f = edge * edge * edge;
     let back = 0.35 + 0.65 * max(dot(-v, g.sun_dir.xyz), 0.0);
-    return (g.sun_color.rgb * back * 0.6 + g.sky_ambient.rgb) * f * g.sky_ambient.a;
+    let edged = (g.sun_color.rgb * back * 0.6 + g.sky_ambient.rgb) * f * g.sky_ambient.a;
+    if REAL {
+        // Light thrown back by the bright ground, on the sides that hard sun
+        // leaves dark: a commander must read them against the grass.
+        return edged + ambient_light(n) * 0.35 + g.sun_color.rgb * (0.03 * (1.0 - 0.6 * n.y));
+    }
+    return edged;
 }
 
 // How much sunlight reaches a surface: 0 in shadow, 1 in full sun. Eight
@@ -3075,10 +3083,16 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 let to_eye = normalize(g.camera_pos.xyz - world);
                 let r = reflect(-to_eye, n);
                 let sky_share = select(1.0, 0.5, g.quality.y > 0.5);
-                let mirror = (0.05 + 0.7 * pow(1.0 - max(dot(to_eye, n), 0.0), 3.0)) * wetness * wetness * sky_share;
+                let graze = pow(1.0 - max(dot(to_eye, n), 0.0), 3.0);
+                let mirror = select(0.05 + 0.7 * graze, 0.03 + 0.25 * graze, REAL) * wetness * wetness * sky_share;
                 albedo = albedo * (1.0 - mirror);
-                emit = emit + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror;
-                rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
+                var mirrored = sky_color(vec3<f32>(r.x, abs(r.y), r.z), false);
+                if REAL {
+                    mirrored = dulled(mirrored);
+                }
+                emit = emit + mirrored * mirror;
+                // (A low storm sun in a smoother pool than this is a white sheet.)
+                rough = min(rough, mix(PLAIN_GROUND, select(0.25, 0.5, REAL), wetness));
             }
 //#if high
             if tier > 1.5 && g.fx.x < 7.5 {
@@ -3374,6 +3388,28 @@ struct TexturedOut {
 // The soldier's tone byte (128 neutral) as -1 to 1.
 fn tone_of(byte: f32) -> f32 {
     return clamp((byte * 255.0 - 128.0) / 128.0, -1.0, 1.0);
+}
+
+// A man's cloth and lacquer lean to his side's colour (linear), dark cloth
+// the most, and none of it is black: sides are told apart by more than their
+// banners. `team` is how much of the surface wears the colour already.
+fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3<f32> {
+    let l = luma(albedo);
+    let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
+    let lean = (1.0 - metal) * (1.0 - team) * (1.0 - smoothstep(0.10, 0.40, l));
+    return mix(albedo, hue * (l * 1.4 + 0.022), 0.34 * lean) + 0.008 * lean;
+}
+
+// Old timber and pitch in a building's shade would be holes in the picture:
+// the darkest of its paint (linear) is lifted to where its boards show.
+fn weathered(albedo: vec3<f32>, metal: f32) -> vec3<f32> {
+    return albedo + (albedo * 0.8 + 0.014) * exp(-luma(albedo) * 28.0) * (1.0 - metal);
+}
+
+// What wet ground mirrors of a sky this bright: silt and ripples keep a
+// puddle under a breaking sun from shining like snow.
+fn dulled(sky: vec3<f32>) -> vec3<f32> {
+    return sky / (1.0 + 2.5 * luma(sky));
 }
 
 // What a tone does to colour: up to 8% lighter or darker with a faint
@@ -4270,7 +4306,17 @@ fn far_paint(
     let tinted = srgb_to_linear(team_color.rgb) * min(vcolor.a * 1.25, 1.2) * tone_mul(tone / 3.0);
     let a = u32(round(vuv.x * 65535.0));
     let e = u32(round(vuv.y * 65535.0));
-    (*out).albedo = vec4<f32>(mix(own, tinted, team), team);
+    var cloth = own;
+    // Men have a tone each; a building has none.
+    if REAL {
+        let metal = f32(u32(round(vuv.x * 65535.0)) >> 8u) / 255.0;
+        if abs(tone) > 0.004 {
+            cloth = side_cloth(own, srgb_to_linear(team_color.rgb), metal, 0.0);
+        } else {
+            cloth = weathered(own, metal);
+        }
+    }
+    (*out).albedo = vec4<f32>(mix(cloth, tinted, team), team);
     (*out).surface = vec4<f32>(f32(a & 255u) / 255.0, f32(a >> 8u) / 255.0, tangent_w.y, 1.0);
     let glow = vec3<f32>(f32(e >> 11u) / 31.0, f32((e >> 5u) & 63u) / 63.0, f32(e & 31u) / 31.0);
     (*out).glow = srgb_to_linear(glow);

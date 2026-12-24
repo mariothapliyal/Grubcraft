@@ -1298,12 +1298,16 @@ impl Effects {
                     self.rng.between(-0.08, 0.08),
                 ),
                 life: self.rng.between(5.0, 8.0),
-                size: [0.09, 0.06],
+                size: if crate::real::on() {
+                    [0.02, 0.014]
+                } else {
+                    [0.09, 0.06]
+                },
                 drag: 0.8,
                 shape: Shape::Glow,
                 flags: flags::ADDITIVE | flags::FLICKER | flags::WIND,
                 seed: self.rng.byte(),
-                ..fading([255, 228, 170], 230)
+                ..fading([255, 228, 170], if crate::real::on() { 120 } else { 230 })
             });
         }
     }

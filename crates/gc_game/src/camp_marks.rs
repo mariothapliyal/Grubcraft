@@ -188,13 +188,24 @@ pub fn push_dashed_ring(
     size: [f32; 3],
     [r, g, b]: [u8; 3],
 ) {
+    // Fine painted strokes in the realistic look, where a block would stand
+    // out as one, and none in a picture without the interface.
+    let real = gc_render::Renderer::realistic();
+    if real && crate::dev_views::on() {
+        return;
+    }
+    let (size, glow) = if real {
+        ([size[0], 0.02, size[2] * 0.45], 110)
+    } else {
+        (size, 255)
+    };
     for k in 0..dashes {
         let along = Vec2::from_angle(std::f32::consts::TAU * k as f32 / dashes as f32);
         instances.push(BoxInstance {
             pos: (centre + along * radius).to_array(),
             facing: along.to_array(),
             size,
-            color: [r, g, b, 255],
+            color: [r, g, b, glow],
             lift: 0.01,
         });
     }
