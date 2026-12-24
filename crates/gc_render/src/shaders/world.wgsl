@@ -1739,8 +1739,8 @@ fn cut_face(ground: GroundMat, cut: f32) -> GroundMat {
 @fragment
 fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     // Derivatives first, while control flow is uniform.
-    let dpx = dpdx(in.world);
-    let dpy = dpdy(in.world);
+    let dpx = dpdx(in.world) * FINER;
+    let dpy = dpdy(in.world) * FINER;
     let pixel = max(length(dpx.xz), length(dpy.xz));
     let h0 = height_at(in.world.xz);
     // One call to `light_ground`, whichever ground it is: each call is a copy
@@ -1802,8 +1802,8 @@ fn oct_wrap(v: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
-    let dpx = dpdx(in.world);
-    let dpy = dpdy(in.world);
+    let dpx = dpdx(in.world) * FINER;
+    let dpy = dpdy(in.world) * FINER;
     let pixel = max(length(dpx.xz), length(dpy.xz));
     // Deep water's ground is never stored, and never read back.
     let h0 = height_at(in.world.xz);
@@ -1836,8 +1836,8 @@ fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
-    let dpx = dpdx(in.world);
-    let dpy = dpdy(in.world);
+    let dpx = dpdx(in.world) * FINER;
+    let dpy = dpdy(in.world) * FINER;
     let pixel = max(length(dpx.xz), length(dpy.xz));
     let h0 = height_at(in.world.xz);
     let at = vec2<i32>(in.clip.xy);
@@ -4446,7 +4446,7 @@ fn material_maps(maps: u32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> Ma
 
 @fragment
 fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
-    let maps = material_maps(in.maps, in.uv, dpdx(in.uv), dpdy(in.uv));
+    let maps = material_maps(in.maps, in.uv, dpdx(in.uv) * FINER, dpdy(in.uv) * FINER);
     let a = maps.a;
     let b = maps.b;
     let e = maps.e;

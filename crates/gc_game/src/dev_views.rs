@@ -43,6 +43,15 @@ pub(crate) fn filming() -> bool {
     *FILMING.get_or_init(|| std::env::var_os("GC_FILM").is_some())
 }
 
+/// The pictures a second a film plays at: 30, or `GC_FILM_RATE`.
+pub(crate) fn film_rate() -> u32 {
+    static RATE: OnceLock<u32> = OnceLock::new();
+    *RATE.get_or_init(|| {
+        let rate = std::env::var("GC_FILM_RATE").ok();
+        rate.and_then(|v| v.parse().ok()).unwrap_or(30).max(1)
+    })
+}
+
 /// Whether the views are on, and the interface so off.
 pub(crate) fn on() -> bool {
     views().is_some()
