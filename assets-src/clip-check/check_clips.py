@@ -68,13 +68,14 @@ class Model:
             g = w[:, k] > 0
             if g.any(): out[:, g] += w[g, k][None, :, None] * np.einsum('tvij,vj->tvi', M[:, J[g, k]], P[g])
         return out
-HERE = os.path.dirname(os.path.abspath(__file__)); CHECKER = '/mnt/project-files/tools/check-model'
+HERE = os.path.dirname(os.path.abspath(__file__)); RON = os.environ.get('GRUBCRAFT_ASSETS', f'{HERE}/..'); CHECKER = '/mnt/project-files/tools/check-model'
 def game_clips(folder):
     """The clips the game plays on the model this one replaces, and that model's name; None if the game has no such model."""
     o = subprocess.run(['bash', CHECKER, folder], capture_output=True, text=True).stdout; n = re.search(r'replacing "([^"]+)"', o)
     if not n: return None, None
     for f in ('models.ron', 'buildings/siege-kit.ron', 'buildings/creatures.ron', 'buildings/landmarks.ron'):
-        t = open(f'{HERE}/../{f}').read(); i = t.find(f'name: "{n[1]}"')
+        if not os.path.exists(f'{RON}/{f}'): continue
+        t = open(f'{RON}/{f}').read(); i = t.find(f'name: "{n[1]}"')
         if i >= 0:
             c = re.search(r'clips:\s*\{(.*?)\}', t[i:], re.S); return {b: a for a, b in re.findall(r'"([^"]+)"\s*:\s*"([^"]+)"', re.sub(r'//.*', '', c[1]))}, n[1]
     return None, n[1]

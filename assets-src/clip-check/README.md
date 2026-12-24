@@ -11,3 +11,6 @@ again after rebuilding a model.
 
 Used on 25 December 2026 (NZ) on the finished Brood files: Shellbacks, Reclaimer, Spitters (Die), and the Colossus Maw
 with `--down` (Attack, Attack2, Die, Hit, Run, Walk).
+
+A copy is in `/mnt/project-files/tools/clip-check/`. Set `GRUBCRAFT_ASSETS` to a checkout's `assets-src` folder there; without it
+every clip is checked, including ones the game never plays.
