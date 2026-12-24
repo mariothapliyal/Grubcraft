@@ -45,3 +45,21 @@ stone, earth and lit pieces.
 
 - Team mask: on the Heart and Scar it is what lights up in the holder's colour; on creatures a worn painted band.
 - Die is changed on the Old Mouth, gutworm, bile toad and marrow golem so the body lies on the ground (`loosen`, `lie_down`).
+
+## Props: shots, standards, cocoon, dropped item, Bloodseep
+
+`src/prop_kit.py` builds still objects the same way: `Props(name)`, then `look(name)` for each variant; all looks of a folder
+share one set of maps. It holds turned shapes, poles, beams, lashings, cloth and crystals, and wood, metal, cloth, cord,
+glass and ember surfaces. `src/prop_check.py DIR OUT.png` renders every look side by side (`--red 2` hides back faces as the game does).
+
+| Script | Folder | Looks | `check-model --kind prop --triangles` |
+|---|---|---|---|
+| `shots.py` | `common/shots` | arrow (no suffix), fire-arrow, crossbow-bolt, ballista-bolt, fire-pot, rocket, stone, bone-shot, harpoon, acid-glob, glass-shard | `1100,300,98,40`; bone-shot alone `2200,800,236,16` |
+| `standards.py` | `common/standard` | Clans (no suffix), concord, choir, brood, fallen (Clans), concord-fallen, choir-fallen, brood-fallen, ancestors | `5500,1900,400,85` |
+| `cocoon.py` | `brood/cocoon` | whole (no suffix), hatched | `4300,1300,440,110` |
+| `item.py` | `common/item` | one | `2200,850,220,60` |
+| `bloodseep.py` | `wild/bloodseep` | sealed (no suffix), open | `8600,3750,1360,255` |
+
+- Shots point along glb +Z with their middle at the origin. Everything else stands on the ground at the origin.
+- Standards are full size: 7 high to the flag's top, flag 3.2 by 2 flying to +x. The team mask covers the flag.
+- The cocoon is 1 high, to be stretched to the creature inside.
