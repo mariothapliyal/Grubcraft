@@ -129,6 +129,15 @@ A level 3 wall or a gatehouse is wide enough for two ranks: one melee regiment a
 
 `Command::LeaveWall` on any piece sends everyone its player has on that wall back to the next one in (the nearest other walkway of theirs nearer the keep). With none, they draw up before the keep. The gates of the wall they go to, or of the one they leave if they are bound for the keep, stay as they are until the last man is through, and are then Locked. A straggler is waited for 60 seconds at most. Those fighting on the wall turn their backs and go with the rest, and everyone drops any order they had queued. In a Siege this shuts a fellow defender's gate too.
 
+### Computer players
+
+*Code: `gc_ai::conquest`: `storm`, `walls`, `wallwatch` and `steward/wallwork`.* A Recruit does as it always did.
+
+| From | Attacking | Defending |
+|---|---|---|
+| Veteran | Up to 3 regiments climb by a shut gate, on a stretch nobody holds if there is one, go along to the gate and stay, one a gate, till it is winched open. The rest strike the weakest piece they can get to, a gate counting as half. Foot go in by a gap at once; heavies and monsters stand 9 tiles off it while engines knock it wider, and with no engines do it themselves. | Archers go up by the gate first. Spears stand on Hold just behind a gap, breach or fallen gate enemies come near, archers behind them; no more than two holes at once. Workers mend what is under 75%, gaps first, and under fire only a gap nobody else holds. |
+| General | The same. | Both ranks filled on wide walls (4 regiments). Two regiments of foot go up against enemies by a gate. A barricade goes across behind the spears. Everyone falls back once the wall is seized, holed or failing and the enemy near it is 1, 1.5 or 3 times as strong; nobody goes back up there for 90 seconds, and the gate shut behind them is opened again when the enemy has gone. |
+
 ### Real use
 
 - **Small raid.** Two or three regiments up ladders still meet the defenders at the ladder's head at half strength, so a manned stone wall holds. An unmanned one no longer does: six seconds by the gate and the rest of the army walks in. Keep someone on the wall by every gate.

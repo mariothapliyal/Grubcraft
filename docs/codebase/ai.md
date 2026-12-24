@@ -86,6 +86,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 **Conquest economy**
 - `conquest/steward.rs`: workers, caravans, buildings, tiers, training; `steward/study.rs` picks what to research. `conquest/placing.rs`: where a building goes.
 - `steward/engineer.rs`: stakes, barricades, traps, the town wall, bridges and thicket paths. `ringwork.rs` finds the cheapest wall ring as a minimum cut.
+- `storm.rs` says who climbs an enemy wall, who waits and who knocks where; `wallwatch.rs` holds its own: posts behind holes, retaking a stretch, falling back; `walls.rs` is what both read (pieces, holes, what can be reached). `steward/wallwork.rs` mends walls and bars holes.
 - `steward/damwork.rs`, `riverwork.rs`, `bridgework.rs`: dams and spillways; rafts and felled wood sent at enemy bridges, bracing its own; clearing jams and mending decks. `damsites.rs` picks where to dam and mends a broken dam, `dikework.rs` raises walls and banks against floods, `moatwork.rs` digs the moat before the gate.
 - `steward/heroes.rs`, `companies.rs`, `ransom.rs`, `envoy.rs`, `frontier.rs`: heroes and shops, mercenaries, prisoners, hamlet trade, caches and scars.
 - `steward/meters.rs`: Brood evolutions and Concord contracts. `steward/powers.rs`: the Clans' and the Choir's meter powers. `steward/chords.rs`: where a Resonator makes a chord.
@@ -127,7 +128,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 ## Gotchas that cost time
 
 - The Marshal strips its own wishes for every regiment inside the battle's view (60 tiles round the enemy) and leaves them to the Captain. A plan made in `decide` therefore does nothing to troops near a fight. A retreat works because `Goal::Withdraw` takes the regiments out of the battle first (`passes_by`), as it does a guard on its way to a raid.
-- The battle's Captain sees regiments, and towers since 2026-12-23 (`Perception::towers`). It does not know about walls or other buildings.
+- The battle's Captain sees regiments, and towers since 2026-12-23 (`Perception::towers`). It does not know about walls or other buildings. So those the Marshal's `wallwatch` has in hand are kept out of its battle.
 - Conquest marches are plain moves on purpose, not attack-moves: troops that stop for everything on the way never arrive. `march` takes `hunt` for the few that should.
 - `Ledger::saving` is a single purse. Whatever saves first in the Steward's order (heroes, company, dam, building, tier) starves what comes later. Moving a call in `Steward::think` changes the balance of whole matches.
 - Conquest forces `team_play` off for the Captain. The "let two others fight first" rules are for Field Battles.

@@ -72,6 +72,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 80: the order to leave a wall (command tag 77; nothing to read in
+///   older files);
 /// - 79: earth banks and channels, two new roles in the building table
 ///   (nothing to read in older files);
 /// - 78: what a match can research (read as none; `gc_sim::research`) and
