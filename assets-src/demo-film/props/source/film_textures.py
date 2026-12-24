@@ -159,6 +159,85 @@ def nobori(mud=False):
     cloth("nobori_mud" if mud else "nobori", W, H, 4, field, wear, seed=7, normal_strength=2.6)
 
 
+
+# ---------------------------------------------------------------- burnt materials (regraded from the demo-hd maps)
+HD = os.environ.get("HD_TEX", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "demo-hd", "buildings", "textures"))
+
+
+def _load(name):
+    a = np.asarray(Image.open(f"{HD}/{name}_albedo.jpg")).astype(f32) / 255
+    n = np.asarray(Image.open(f"{HD}/{name}_normal.jpg")).astype(f32) / 255
+    o = np.asarray(Image.open(f"{HD}/{name}_orm.jpg")).astype(f32) / 255
+    return a, n, o
+
+
+def _voronoi_ridge(H, W, ncell, seed):
+    """Tileable cell pattern: returns (d2 - d1) normalised (0 on cell borders) and a per-cell random value."""
+    from scipy.spatial import cKDTree
+    r = np.random.default_rng(seed)
+    pts = r.random((ncell, 2)) * [W, H]
+    vals = r.random(ncell)
+    ext = np.concatenate([pts + [dx * W, dy * H] for dx in (-1, 0, 1) for dy in (-1, 0, 1)])
+    ev = np.tile(vals, 9)
+    tree = cKDTree(ext)
+    ys, xs = np.mgrid[0:H:2, 0:W:2]
+    q = np.stack([xs.ravel(), ys.ravel()], -1).astype(f32)
+    d, idx = tree.query(q, k=2)
+    ridge = (d[:, 1] - d[:, 0]).reshape(ys.shape).astype(f32)
+    cv = ev[idx[:, 0]].reshape(ys.shape).astype(f32)
+    up = lambda a: zoom(a, 2, order=1)[:H, :W]
+    return up(ridge), up(cv)
+
+
+def charred(name, src="wood_frame"):
+    a, n, o = _load(src)
+    H, W = a.shape[:2]
+    L = luma(a)
+    ridge, cv = _voronoi_ridge(H, W, 900, 61)
+    crack = np.clip(1 - ridge / 7.0, 0, 1)                      # 1 on the cracks
+    cell = np.clip(ridge / 22.0, 0, 1)
+    ash = gaussian_filter(np.random.default_rng(62).random((H, W)).astype(f32), 14); ash = np.clip((ash - ash.mean()) / (ash.std() + 1e-6) * 0.5 + 0.35, 0, 1)
+    ash = np.clip((ash - 0.62) * 3, 0, 1) * 0.6
+    ember = np.clip(gaussian_filter(np.random.default_rng(63).random((H, W)).astype(f32), 40), 0, 1)
+    ember = np.clip((ember - ember.mean()) / (ember.std() + 1e-6) * 0.5 - 0.1, 0, 1)
+    char = np.array([0.045, 0.042, 0.040], f32)[None, None] * (0.55 + 1.3 * L[..., None]) * (0.65 + 0.5 * cell[..., None] * (0.6 + 0.8 * cv[..., None]))
+    char = char + np.array([0.020, 0.005, 0.0], f32) * crack[..., None] * 0.0
+    col = char * (1 - 0.85 * crack[..., None])                  # deep cracks are blackest
+    col = col + (np.array([0.30, 0.08, 0.02], f32) * (crack * ember * 0.22)[..., None])   # a faint ember glow in a few cracks
+    col = col * (1 - ash[..., None]) + np.array([0.22, 0.215, 0.20], f32) * (0.7 + 0.5 * L[..., None]) * ash[..., None]
+    h = np.clip(cell ** 0.6, 0, 1)
+    nrm = normal_from_h(gaussian_filter(h, 1.0), 6.0)
+    nrm = np.clip(0.5 * nrm + 0.5 * n + 0.25 * (0.5 - 0.5 * np.ones_like(nrm)), 0, 1)
+    nrm = nrm / np.maximum(np.linalg.norm(nrm * 2 - 1, axis=-1, keepdims=True), 1e-6) * 0 + nrm
+    ao = np.clip(0.35 + 0.65 * (1 - crack), 0, 1)
+    rg = np.clip(0.88 - 0.35 * ash + 0.0 * L, 0, 1)
+    save(name, col, nrm, np.stack([ao, rg, np.zeros_like(ao)], -1))
+
+
+def soot(name, src="plaster", dark=0.28):
+    a, n, o = _load(src)
+    H, W = a.shape[:2]
+    r = np.random.default_rng(71)
+    s = gaussian_filter(r.random((H, W)).astype(f32), (60, 6))     # vertical soot streaks
+    s = np.clip((s - s.mean()) / (s.std() + 1e-6) * 0.45 + 0.65, 0, 1)
+    low = gaussian_filter(r.random((H, W)).astype(f32), 30); low = np.clip((low - low.mean()) / (low.std() + 1e-6) * 0.4 + 0.5, 0, 1)
+    k = np.clip(0.50 + 0.45 * s * (0.6 + 0.6 * low), 0, 0.97)
+    col = a * (1 - k[..., None]) + np.array([0.025, 0.022, 0.02], f32) * k[..., None] + a * 0.0
+    col = col * (dark + (1 - dark) * (1 - k[..., None]) )
+    save(name, col, n, o)
+
+
+def burnt_thatch(name):
+    a, n, o = _load("thatch")
+    H, W = a.shape[:2]
+    L = luma(a)
+    r = np.random.default_rng(81)
+    ash = gaussian_filter(r.random((H, W)).astype(f32), 25); ash = np.clip((ash - ash.mean()) / (ash.std() + 1e-6) * 0.5 + 0.4, 0, 1)
+    ash = np.clip((ash - 0.5) * 2.5, 0, 1)
+    base = np.array([0.045, 0.040, 0.036], f32)[None, None] * (0.5 + 1.8 * L[..., None])
+    col = base * (1 - ash[..., None]) + np.array([0.20, 0.19, 0.175], f32)[None, None] * (0.6 + 0.8 * L[..., None]) * ash[..., None]
+    save(name, col, n, o)
+
 # ---------------------------------------------------------------- feather, lacquer, rust
 def feather():
     W = H = 2048
@@ -248,4 +327,4 @@ def gilt():
 if __name__ == "__main__":
     for n in sys.argv[3:]:
         {"sashimono_red": lambda: sashimono("red"), "sashimono_indigo": lambda: sashimono("indigo"), "nobori": lambda: nobori(False), "nobori_mud": lambda: nobori(True), "feather": feather,
-         "lacquer": lacquer, "rust": rust, "hat": hat, "gilt": gilt}[n]()
+         "lacquer": lacquer, "char": lambda: charred("char"), "soot_plaster": lambda: soot("soot_plaster"), "burnt_thatch": lambda: burnt_thatch("burnt_thatch"), "rust": rust, "hat": hat, "gilt": gilt}[n]()
