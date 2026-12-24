@@ -21,13 +21,14 @@ pub mod opening;
 mod pilgrim;
 pub mod placing;
 pub mod raider;
+mod saboteurs;
 pub mod scout;
 pub mod sovereign;
 pub mod spymaster;
 pub mod steward;
 pub mod strategy;
 #[cfg(test)]
-mod testbed;
+pub(crate) mod testbed;
 mod withdraw;
 
 use std::sync::Arc;
@@ -157,6 +158,24 @@ impl Sense<'_> {
         rs.map(|r| self.view.pace(r))
             .fold(f32::MAX, f32::min)
             .clamp(0.5, 50.0)
+    }
+}
+
+/// What regiment `r` weighs on the ground, as the sim counts it (see
+/// [`gc_sim::nav::Load`]): siege engines and artillery most, then heavy
+/// cavalry and monsters.
+fn march_load(s: &Sense, r: &crate::perception::Seen) -> gc_sim::nav::Load {
+    use gc_sim::nav::Load;
+    use gc_sim::structures::Breaker;
+    let unit = spymaster::unit_of(s, r);
+    if s.view.unit(r).stats.mass != gc_sim::Mass::Heavy {
+        Load::Foot
+    } else if unit.is_some_and(|u| {
+        u.engine.is_some() || matches!(u.breaker, Breaker::Siege | Breaker::Artillery)
+    }) {
+        Load::Engine
+    } else {
+        Load::Heavy
     }
 }
 

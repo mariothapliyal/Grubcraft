@@ -24,6 +24,7 @@ use super::creeper::Creeper;
 use super::menders;
 use super::pilgrim::Pilgrim;
 use super::raider::Raider;
+use super::saboteurs::Saboteurs;
 use super::scout::Scout;
 use super::sovereign::{self, PushPhase};
 use super::spymaster::{Sighted, WORKS_REACH, enemy_buildings, fights, friendly, unit_of};
@@ -430,6 +431,8 @@ pub struct Marshal {
     pub creeper: Creeper,
     /// The regiment it lends out to take Shrines.
     pub pilgrim: Pilgrim,
+    /// The party it lends out against dams and moats.
+    pub saboteurs: Saboteurs,
     /// Holds regiments short of a ford a flood's crest will cut.
     pub fordwatch: super::fordwatch::Fordwatch,
     /// The new way over a river it watches (see [`super::crossings`]).
@@ -488,6 +491,7 @@ impl Marshal {
             raider: Raider::default(),
             creeper: Creeper::default(),
             pilgrim: Pilgrim::default(),
+            saboteurs: Saboteurs::default(),
             fordwatch: Default::default(),
             crossings: Default::default(),
             belief: Vec::new(),
@@ -596,6 +600,12 @@ impl Marshal {
             for note in self.pilgrim.update(s, &waiting, self.rally, recall) {
                 c.journal.note(s.now, note);
             }
+            let waiting: Vec<&Seen> = (waiting.into_iter())
+                .filter(|r| !self.pilgrim.regiments().contains(&r.handle))
+                .collect();
+            if let Some(note) = (self.saboteurs).update(s, &waiting, self.rally, push || defends) {
+                c.journal.note(s.now, note);
+            }
         }
         // Neither the scout nor the raiders are part of the army: no wave,
         // battle or attack counts them or sends them anywhere.
@@ -638,6 +648,7 @@ impl Marshal {
             self.raider.steer(s, &mut self.wants);
             self.creeper.steer(s, &mut self.wants);
             self.pilgrim.steer(s, &mut self.wants);
+            self.saboteurs.steer(s, &mut self.wants);
             menders::steer(s, &army, &self.out, self.rally, &mut self.wants);
             for note in self.fordwatch.watch(s, c.crests, &mut self.wants) {
                 c.journal.note(s.now, note);
@@ -683,16 +694,18 @@ impl Marshal {
         c.journal.note(s.now, note);
     }
 
-    /// The regiments it has lent out of the army: its scout, raiders and
-    /// creepers.
+    /// The regiments it has lent out of the army: its scout, raiders,
+    /// creepers, pilgrim and saboteurs.
     fn lent(&self) -> Vec<RegimentHandle> {
         let raiders = self.raider.regiments().iter().copied();
         let creepers = self.creeper.regiments().iter().copied();
         let pilgrim = self.pilgrim.regiments().iter().copied();
+        let saboteurs = self.saboteurs.regiments().iter().copied();
         (self.scout.regiment().into_iter())
             .chain(raiders)
             .chain(creepers)
             .chain(pilgrim)
+            .chain(saboteurs)
             .collect()
     }
 
@@ -723,6 +736,7 @@ impl Marshal {
                     && !self.raider.regiments().contains(&r.handle)
                     && !self.creeper.regiments().contains(&r.handle)
                     && !self.pilgrim.regiments().contains(&r.handle)
+                    && !self.saboteurs.regiments().contains(&r.handle)
                     && !r.engaged
                     && r.pos.distance(rally) <= WAITING
             })
@@ -859,6 +873,14 @@ impl Marshal {
             team_play: false,
             ..*c.knobs
         };
+        // Ground an enemy's loaded dam could send its flood over: no place
+        // for the line to stand.
+        let rivers = s.world.flood().rivers();
+        let threatened = (0..rivers.dams().len()).any(|k| rivers.dam_loaded(k));
+        let low_ground = |p: Vec2| {
+            let enemy = |o| view.rival(party, o);
+            crate::river::enemy_dam_above(s.world, p, s.river, enemy).is_some()
+        };
         let mut ctx = Ctx {
             view: &b.view,
             terrain: c.terrain,
@@ -869,6 +891,7 @@ impl Marshal {
             journal: &mut *c.journal,
             next_slip: &mut *c.next_slip,
             crests: c.crests,
+            low_ground: threatened.then_some(&low_ground),
         };
         b.captain.think(&mut ctx, &mut self.battle_wants);
         get_clear(s, &b.view, c.crests, |_| true, &mut self.battle_wants);

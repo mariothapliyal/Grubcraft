@@ -9,7 +9,7 @@
 use glam::Vec2;
 
 use super::Sense;
-use crate::river::{RiverUse, leads_over, tile_mid};
+use crate::river::{RiverUse, enemy_dam_above, leads_over, tile_mid};
 
 /// Ticks between its looks.
 const LOOK_EVERY: u32 = 4 * gc_sim::TICKS_PER_SECOND;
@@ -37,9 +37,8 @@ struct Watched {
     /// The crossing's tile on the enemy's way, and what opened it.
     at: (i32, i32),
     by_ice: bool,
-    /// The rally point it left, and the one it took up.
+    /// The rally point it left.
     usual: Vec2,
-    post: Vec2,
 }
 
 impl Crossings {
@@ -58,10 +57,8 @@ impl Crossings {
                 return None;
             }
             self.watched = None;
-            // (A flood or an enemy's dam may have moved it since.)
-            if *rally == Some(w.post) {
-                *rally = Some(w.usual);
-            }
+            // (Moved off a floodplain again if it must be.)
+            *rally = Some(w.usual);
             return Some(match w.by_ice {
                 true => "The ice has broken: back to our usual post".to_string(),
                 false => "The river runs deep again: back to our usual post".to_string(),
@@ -72,12 +69,7 @@ impl Crossings {
         if usual.distance(tile_mid(at)) <= NEAR_ENOUGH {
             return None;
         }
-        self.watched = Some(Watched {
-            at,
-            by_ice,
-            usual,
-            post,
-        });
+        self.watched = Some(Watched { at, by_ice, usual });
         *rally = Some(post);
         Some(match by_ice {
             true => "The river is frozen thick: watching the way over the ice".to_string(),
@@ -127,6 +119,7 @@ fn post_behind(s: &Sense, at: Vec2, home: Vec2) -> Option<Vec2> {
             && rivers
                 .stretch_at(x, y)
                 .is_none_or(|_| rivers.on_floodplain(x, y))
+            && enemy_dam_above(s.world, p, s.river, |o| s.view.rival(s.party, o)).is_none()
     };
     (s.terrain).nearest_where(at + back * BEHIND, BEHIND - 2.0, dry)
 }
@@ -134,7 +127,7 @@ fn post_behind(s: &Sense, at: Vec2, home: Vec2) -> Option<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conquest::testbed::{Bed, ENEMY, HOME, Land, RIVER};
+    use crate::conquest::testbed::{Bed, HOME, Land, RIVER};
     use crate::difficulty::Difficulty;
 
     #[test]
