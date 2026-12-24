@@ -20,4 +20,4 @@ Credits: MakeHuman (CC0), ambientCG (CC0). Gravewardens: BodyParts3D, (c) The Da
 
 `grubfolk.py` holds what the hamlets' own people share (coat, cape, belt, shaft, shield, helmets). `village_guard.py`, `town_watch.py` and
 `bazaar_guard.py` use the Militia's rig, clips and spear line; `slingers.py` uses the Crossbow Auditors' rig and clips.
-After a build run `tools/fix_held.py` (Idle, then Cheer, Hit, Die); for the Slingers pass `lay:Auditor_Die` so the staff ends on the ground.
+After a build run `tools/fix_held.py` (and for the Slingers `tools/sling_move.py` after it, which replaces the crossbow shot with a sling throw) (Idle, then Cheer, Hit, Die); for the Slingers pass `lay:Auditor_Die` so the staff ends on the ground.
