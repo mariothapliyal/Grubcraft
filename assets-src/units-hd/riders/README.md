@@ -9,7 +9,7 @@ Sources for `revamp/ember/{horse,mounted-samurai,yabusame,yumi-ashigaru,daimyo,o
 - `src/onmyoji.py OUT`: the Onmyoji. First draft by the Ember heroes thread; needs its kit (`units-hd-heroes/src` on `claude/project-thread-jkt69m`, commit d0ff9377) beside it, with the two `62`s in that `body.py` changed to `len(SK.names)` because he has one joint more (`Halo`).
   Two more changes in that kit's `rv.py`: `project_uv` faces stretched over a seam are dropped (`g < 5 * median`), and `solid()` meshes at .3 instead of .55 so thin cloth survives at the 2,000 triangle level.
 - `src/build_ronin.py blades|bows OUT`: the hired ronin (`unit_ronin_blades.py`, `unit_ronin_bows.py`, shared clothes in `ronin_kit.py`), on the Katana Samurai's and Yumi Ashigaru's rigs.
-- `src/ground.py FOLDER CLIP...`: sets hopping walks and runs back on the ground. Run once per build: Onmyoji `Walk_Staff Run_Staff Idle_Staff Staff_Strike Spell_Bolt Spell_Call Hit_Staff`, bowmen `Walk_Bow Run_Bow`.
+- `src/ground.py FOLDER CLIP...`: sets hopping walks and runs back on the ground. Run once per build: Onmyoji `Walk_Staff Run_Staff Idle_Staff Staff_Strike Spell_Bolt Spell_Call Hit_Staff`, bowmen `Walk_Bow Run_Bow`. The delivered Onmyoji also has Idle_Staff, Staff_Strike and Hit_Staff lowered by a flat 0.036 m (`fix_clips.apply` with a constant curve).
 - `src/show.py`: Blender previews of any level and clip.
 
 Needs the shared soldier kit of branch `claude/project-thread-hswuuu` (commit 04ff983) at `/tmp/w/assets-src/units-hd/src`, and the
