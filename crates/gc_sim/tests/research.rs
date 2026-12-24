@@ -6,7 +6,7 @@ use gc_sim::events::Event;
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::research::Effect;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
-use gc_sim::structures::{Armour, Role};
+use gc_sim::structures::{Armour, NEEDS_POWER, POWERS_FIELD, Role};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, PlayerCommand,
     Refusal, RegimentHandle, ResearchStats, StructureHandle, TICKS_PER_SECOND, World,
@@ -20,6 +20,9 @@ const HALL: u16 = 0;
 const FORGE: u16 = 1;
 /// The hall's tier 3.
 const CASTLE: u16 = 2;
+/// Studies while a pylon's power reaches it.
+const LAB: u16 = 3;
+const PYLON: u16 = 4;
 
 const SECOND: u32 = TICKS_PER_SECOND;
 
@@ -119,6 +122,15 @@ fn seeded(studies: &[ResearchStats], build_percent: u32, seed: u64) -> World {
             building(Role::Main, 1),
             building(Role::Tech, 1),
             building(Role::Main, 3),
+            BuildingStats {
+                flags: NEEDS_POWER,
+                ..building(Role::Tech, 1)
+            },
+            BuildingStats {
+                flags: POWERS_FIELD,
+                field: 8,
+                ..building(Role::Tech, 1)
+            },
         ],
         units: &units,
         structures: 16,
@@ -276,6 +288,45 @@ fn an_empty_store_or_a_fallen_building_ends_a_study() {
     assert!(!w.research().unwrap().knows(0, ARMOUR_1));
     let again = put_up(&mut w, 0, FORGE, 10, 10);
     assert_eq!(w.can_research(0, again, ARMOUR_1), Ok(()));
+}
+
+#[test]
+fn a_study_waits_while_its_power_is_cut() {
+    let mut table = table();
+    table[usize::from(WEAPONS_1)].building = LAB;
+    let mut w = world(&table, 100);
+    let lab = put_up(&mut w, 0, LAB, 10, 10);
+    let refused = w.can_research(0, lab, WEAPONS_1);
+    assert_eq!(refused, Err(Refusal::Unpowered));
+    let pylon = put_up(&mut w, 0, PYLON, 14, 10);
+    run(&mut w, 2);
+    assert!(study(&mut w, 0, lab, WEAPONS_1));
+    run(&mut w, 5 * SECOND);
+    assert!(order(
+        &mut w,
+        0,
+        Command::RemoveStructure { structure: pylon }
+    ));
+    run(&mut w, 2);
+    let half = w.research().unwrap().studying(lab);
+    assert!(half.is_some_and(|(_, percent)| (48..=52).contains(&percent)));
+    run(&mut w, 20 * SECOND);
+    assert_eq!(w.research().unwrap().studying(lab), half);
+    put_up(&mut w, 0, PYLON, 14, 10);
+    run(&mut w, 6 * SECOND);
+    assert!(w.research().unwrap().knows(0, WEAPONS_1));
+}
+
+/// A number past the table, from anywhere, is nothing known or offered.
+#[test]
+fn a_study_past_the_table_is_unknown() {
+    let mut w = world(&table(), 100);
+    let forge = put_up(&mut w, 0, FORGE, 10, 10);
+    for item in [5, 63, 64, u8::MAX] {
+        assert!(!study(&mut w, 0, forge, item));
+        let r = w.research().unwrap();
+        assert!(!r.knows(0, item) && !r.next(0, item), "{item}");
+    }
 }
 
 #[test]
