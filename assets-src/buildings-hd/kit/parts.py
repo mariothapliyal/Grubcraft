@@ -13,6 +13,8 @@ def rng(key):
 
 
 class Builder:
+    cloth_gap = .005
+    capfar = False      # close the ends of thin timbers at the farthest level too
     def __init__(s, atlas, state, lod, node='building'):
         s.atlas, s.state, s.lod, s.node = atlas, state, lod, node
         s.mesh = Mesh()
@@ -149,7 +151,7 @@ class Builder:
                 u, v = np.array([0, wid, 0, wid]), np.array([x0, x0, x0 + L, x0 + L])
                 q = [(0, 1, 3), (0, 3, 2)]
             s.mesh.add(s.node, p, u, v, q)
-        if s.lod == 3 and min(w, h) < .12:
+        if s.lod == 3 and min(w, h) < .12 and not s.capfar:
             return
         for end in caps:
             sg = 1 if end == '1' else -1
@@ -284,7 +286,7 @@ class Builder:
         q = np.concatenate([np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:]], -1).reshape(-1, 3),
                             np.stack([i[:-1, :-1], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 3)])
         s.mesh.add(s.node, p, U, V, q, normal=N.reshape(-1, 3))
-        if ends and s.lod < 3:
+        if ends and (s.lod < 3 or s.capfar):
             for row, sg in ((0, -1), (-1, 1)):
                 X = f(us, np.full(len(us), vs[row]))
                 t = [(0, k, k + 1) if sg > 0 else (0, k + 1, k) for k in range(1, len(us) - 1)]
@@ -306,7 +308,7 @@ class Builder:
         us, vs = np.linspace(0, W, nu[s.lod] + 1), np.linspace(0, H, nv[s.lod] + 1)
         s.sheet(p, us, vs, mask=mask, jitter=.7 if mask else 0)
         # the back stands 5 mm off, so the two sides never fight
-        s.sheet(p, us, vs, prof=lambda u, v: 0 * u + .005, mask=mask, flip=True, jitter=.7 if mask else 0)
+        s.sheet(p, us, vs, prof=lambda u, v: 0 * u + s.cloth_gap, mask=mask, flip=True, jitter=.7 if mask else 0)
 
 
 class _Linked(Patch):

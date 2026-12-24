@@ -20,11 +20,11 @@ sharing albedo, normal, orm, team and emissive (4K, and `_2k`). Metres, Y up, fa
 | Triangles | 0 | 1 | 2 | 3 |
 |---|---|---|---|---|
 | finished | 21,664 | 8,684 | 1,434 | 586 |
-| damaged | 30,329 | 11,115 | 1,959 | 596 |
+| damaged | 29,951 | 10,959 | 1,955 | 592 |
 | stage 3 | 9,919 | 4,180 | 775 | 376 |
 | stage 2 | 6,464 | 2,858 | 872 | 668 |
 | stage 1 | 4,288 | 1,921 | 682 | 298 |
-| pieces | 11,907 | 2,453 | 732 | 732 |
+| pieces | 11,751 | 2,449 | 728 | 728 |
 
 **Collapse:** `pieces` is the damaged building in 118 nodes with pivots at their centres. Swap it for `damaged` at the
 moment of death: nothing jumps until the parts move. `static_*` nodes stay on the ground.
@@ -44,6 +44,36 @@ moment of death: nothing jumps until the parts move. `static_*` nodes stay on th
 Worth knowing: build level 0 first, because the far walls are painted from it. The game does not draw backs of faces,
 so a hole must go through the tiles and the boards under them on the same grid. At levels 2 and 3 thin things
 become prisms, and roof boards hang lower so they never poke through the tiles.
+
+## Bridges, dam, siege ramp, stakes, barricade
+
+    SCANS=/tmp/tex python ember/works.py OUT [bridge weir earth-ramp stakes barricade] [--theme ember] [--nobake]
+
+One folder and one set of pictures per kind; about a minute each. Files are `<kind>_<piece>_lod0..3.glb`; the file with only
+the folder's name is a whole one (a bridge lane, a dam lane, one row of ramp). `_pieces` is the same cut up, for the collapse.
+
+| Triangles | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| bridge, whole | 1,668 | 662 | 242 | 136 |
+| bridge, dearest piece | 1,340 | 908 | 228 | 92 |
+| weir, whole | 2,320 | 812 | 162 | 138 |
+| weir, dearest piece | 2,296 | 792 | 152 | 128 |
+| earth-ramp, whole | 3,848 | 1,348 | 210 | 114 |
+| earth-ramp, dearest piece | 2,178 | 1,034 | 182 | 10 |
+| stakes, whole | 910 | 516 | 118 | 108 |
+| stakes, dearest piece | 910 | 516 | 118 | 108 |
+| barricade, whole | 2,858 | 1,558 | 238 | 178 |
+| barricade, dearest piece | 2,475 | 1,383 | 218 | 168 |
+
+- Every piece keeps the name, size, place and height that `bridge_kit.rs`, `dam_kit.rs` and `ramp_kit.rs` lay it by. Walkway
+  tops: bridge 0.28, dam 1.00, ramp 0.30 (its log edging stands 0.13 higher, at the outermost 0.2 of the five tiles).
+  Rails and kerbs start outside the lane. Lanterns hang 0.3 inside it, 0.57 above the deck, as they do today.
+- Curved bridges use the same square deck pieces, each row stepped sideways; the rail is one tile long and follows the row.
+- Ramp pieces: up the slope is the game's +z. The foot's log lip is at -z, the head's sill at +z. The models in the game before
+  this set had them the other way round (read in the code, not checked on screen).
+- Another faction can dress the same shapes in its own materials: add functions to `kit/faction_materials.py` and a line to
+  `ember/themes.py`. A Concord dressing is there as a start; it was painted once but nobody has judged it.
+- The model check says the whole ramp is too wide: it expects one tile, and a ramp row is five plus flags.
 
 ## Credits
 

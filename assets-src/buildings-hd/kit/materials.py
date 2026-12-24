@@ -478,7 +478,7 @@ def crest(x, y):
     return np.clip(ring + leaf - vein, 0, 1)
 
 
-def cloth(p, U, V, P, N):
+def cloth(p, U, V, P, N, mark=None):
     """Team cloth: neutral light albedo under a team mask, with the crest left pale."""
     s = p.seed % 100
     w = samp(scan('Fabric030', 'Color'), U + s, V, 0.28).mean(-1)
@@ -489,7 +489,7 @@ def cloth(p, U, V, P, N):
     c = np.ones(U.shape + (3,), 'f4') * v[..., None]
     m = np.zeros_like(U)
     for (cx, cy, r) in p.par.get('crests', ()):
-        m = np.maximum(m, crest((U - cx) / r, (V - cy) / r))
+        m = np.maximum(m, (mark or crest)((U - cx) / r, (V - cy) / r))
     d, _ = edge(p, U, V)
     hem = step(0.028, 0.024, d)
     c = c * (1 - 0.25 * step(0.004, 0.0, np.abs(d - 0.026)))[..., None] * (1 - 0.06 * hem)[..., None]
@@ -524,12 +524,12 @@ def bark(p, U, V, P, N):
     return dict(rgb=mix(c, c * .35, knot), h=0.006 * noise(U, V * .2, 20, 3, s), rough=0.85)
 
 
-def paper_lantern(p, U, V, P, N):
+def paper_lantern(p, U, V, P, N, mark=None, paper=(0.88, 0.70, 0.46), ink=(0.30, 0.06, 0.04), glow=(1.0, 0.55, 0.2)):
     rib = np.abs(((V / 0.028) % 1) - 0.5) * 2
-    c = lin((0.88, 0.70, 0.46)) * (0.6 + 0.4 * rib)[..., None]
-    m = crest((U - p.W * 0.25) / 0.06, (V - p.H / 2) / 0.06)
-    c = mix(c, lin((0.30, 0.06, 0.04)) * np.ones(3, 'f4'), m)
-    return dict(rgb=c, h=0.004 * rib, rough=0.7, emis=lin((1.0, 0.55, 0.2)) * ((0.6 + 0.4 * rib) * (1 - 0.7 * m) * 0.9)[..., None])
+    c = lin(paper) * (0.6 + 0.4 * rib)[..., None]
+    m = (mark or crest)((U - p.W * 0.25) / 0.06, (V - p.H / 2) / 0.06)
+    c = mix(c, lin(ink) * np.ones(3, 'f4'), m)
+    return dict(rgb=c, h=0.004 * rib, rough=0.7, emis=lin(glow) * ((0.6 + 0.4 * rib) * (1 - 0.7 * m) * 0.9)[..., None])
 
 
 # ------------------------------------------------------------------ works in water and earth (bridges, dams, ramps)

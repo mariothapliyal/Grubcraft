@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ember_parts import *      # noqa: F401,F403
 from ember_parts import V3, rotx, roty, rotz
 from themes import THEMES
+import kit.faction_materials  # noqa: F401
 from kit.core import Atlas, plane, write_glb
 from kit.materials import noise, stone_field
 from kit.parts import Builder, Z, rng, unit
@@ -28,6 +29,7 @@ def piece(kit, name, **kw):
 
 # ---------------------------------------------------------------------------------------------- small parts
 class W(Builder):
+    capfar, cloth_gap = True, .0004
     cut = False         # collapse pieces: every part its own node
 
     def part(s, name):
@@ -59,7 +61,7 @@ def plank(B, key, a, b, w, th, mat='trodden', jag='', r=.007):
     """A worn board lying flat from a to b (top face at their height), with rounded edges close by."""
     a, b = V3(*a), V3(*b)
     if B.lod > 0 or jag:
-        return B.beam(key, a - Z * th / 2, b - Z * th / 2, w, th, mat, jag=jag, faces='+-u' if B.lod > 1 else '+-ud', caps='01' if B.lod < 2 or jag else '')
+        return B.beam(key, a - Z * th / 2, b - Z * th / 2, w, th, mat, jag=jag, caps='01')
     c = np.array([(-w / 2 + r, 0), (w / 2 - r, 0), (w / 2, -r), (w / 2, -th + r), (w / 2 - r, -th), (-w / 2 + r, -th), (-w / 2, -th + r), (-w / 2, -r), (-w / 2 + r, 0)])
     q = rng(key)
     n = 5
@@ -105,6 +107,7 @@ def pennant(B, key, c, W=.17, H=.20, ny=(1, 0, 0), far=True):
     c = V3(*c); n = V3(*ny); ex = np.cross(Z, n)
     B.cloth(key, W, H, lambda u, v: c + u[..., None] * ex + (v - H)[..., None] * Z + (.010 * np.sin(u * 30 + v * 9) * (1 - v / H) + .004)[..., None] * n,
             (4, 2, 1, 1), (4, 2, 1, 1), crests=[(W / 2, H * .5, min(W, H) * .32)])
+    B.pole(key + '/rod', c - ex * .012 + n * .006, c + ex * (W + .012) + n * .006, .010, mat='bark', segs=(6, 4, 3, 3), far=1.0, cap='both')
 
 
 def rock_box(B, key, lo, hi, mat='stone_block', faces='tnsew', nudge=.02, **k):
@@ -173,7 +176,7 @@ def deck(B, kind, half=False):
 
 def stringer(B, x=0., k='stringer'):
     B.part(k + str(x))
-    B.beam(k, (x, -.5, .155), (x, .5, .155), .12, .11, 'wood', faces='+-ud' if B.lod < 2 else '+-d', caps='01')
+    B.beam(k, (x, -.5, .155), (x, .5, .155), .12, .11, 'wood', caps='01')
     if B.lod < 2:
         for i, y in enumerate((-.42, .42)):
             B.box(f'{k}/wrap{i}', (x, y, .155), (.136, .045, .126), 'rope', faces='ewtbns', dens=.9)
@@ -215,8 +218,8 @@ def rope_rail(B):
     pr = np.stack([np.cos(np.linspace(np.pi, -np.pi, 7)), np.sin(np.linspace(np.pi, -np.pi, 7))], -1) * .016
     for i, (z, sag) in enumerate(((RAIL - .03, .045), (.45, .04))):
         k = 1.5 if B.lod > 1 else 1
-        B.sweep(f'rope/{i}', np.stack([0 * y + RX + .02, y, z - sag * (1 - (2 * y) ** 2)], -1), pr, 'rope', (6, 4, 3, 3), (8, 4, 2, 1), dens=1.2, ends=True, scale=np.full(9, k))
-    pennant(B, 'rope/tag', (RX + .045, -.06, RAIL - .075), .12, .17)
+        B.sweep(f'rope/{i}', np.stack([0 * y + RX + .02, y, z - sag * (1 - (2 * y) ** 2)], -1), pr, 'rope', (6, 4, 3, 3), (8, 4, 2, 2), dens=1.2, ends=True, scale=np.full(9, k))
+    B.lod < 3 and pennant(B, 'rope/tag', (RX + .045, -.06, RAIL - .075), .12, .17)
     kerb_log(B)
 
 
@@ -250,7 +253,7 @@ def timber_pier(B, level, H):
     for i, x in enumerate(xs):
         for s in (-1, 1):
             B.part(f'leg{i}{s}')
-            B.pole(f'{N}/leg{i}{s}', (x, s * ly(-H), -H), (x, s * .07, .02), .075, .062, 'wet_pole', segs=(9, 6, 4, 3), far=1.05, cap=False)
+            B.pole(f'{N}/leg{i}{s}', (x, s * ly(-H), -H), (x, s * .07, .02), .075, .062, 'wet_pole', segs=(9, 6, 4, 3), far=1.05, cap='both')
     zs = [z for z in (-.30, -.85, -1.4) if z > -H + .2]
     for j, z in enumerate(zs):
         for s in (-1, 1):
@@ -318,8 +321,11 @@ def cutwater(B, H):
             z = -H + v; R = ring(z); t = (u / L)[..., None]
             return np.concatenate([R[j] * (1 - t) + R[j + 1] * t, z[..., None]], -1)
         masonry(B, f'{N}/{j}', L, h, f, sx=.24, sy=.17, grid=((5, max(6, int(14 * h))), (3, max(3, int(5 * h))), (1, 1), (1, 1)))
+    R0, R1 = ring(np.array(-H)), ring(np.array(T))
+    B.poly(f'{N}/back', [(0, R0[4][1], -H), (0, R0[0][1], -H), (0, R1[0][1], T), (0, R1[4][1], T)], (-1, 0, 0), 'wet_stone', .5)
     a, b = ring(np.array(.005)) * [1.04, 1.03], ring(np.array(.005)) * [1.04, 1.03]
     top = [(x, y, .055) for x, y in b]
+    B.poly(f'{N}/back2', [(0, .345, .0), (0, -.345, .0), (0, -.345, .055), (0, .345, .055)], (-1, 0, 0), 'stone_block', .5)
     B.poly(f'{N}/top', top, Z, 'stone_block')
     for j in range(4):
         if B.lod < 3:
@@ -476,8 +482,8 @@ def up_face(B):
             w = .15 if i % 2 == 0 else .10
             x = bx(a - BOT) + (.14 if a < .4 else .10)
             y0, y1 = sorted((sy * .5, sy * (.5 - w)))
-            rock_box(B, f'up/b{sy}{i}{"f" if B.lod > 1 else ""}' if B.lod < 2 else f'up/b{sy}{i}', (XO - .05, y0, a), (x, y1, b - .004), 'wet_block', 'tens' if B.lod < 2 else 'te' + ('n' if sy < 0 else 's'), .012)
-    zz = np.linspace(BOT, TOP - .16, 6)
+            rock_box(B, f'up/b{sy}{i}{"f" if B.lod > 1 else ""}' if B.lod < 2 else f'up/b{sy}{i}', (XO - .05, y0, a), (x, y1, b - .004), 'wet_block', 'tens', .012)
+    zz = np.linspace(BOT, TOP - .16, (6, 6, 4, 3)[B.lod])
     for s in (-1, 1):       # the batter seen end on
         pts = [(XO, s * .5, TOP - .16), (XO, s * .5, BOT)] + [(bx(z - BOT), s * .5, z) for z in zz[:-1]]
         B.poly(f'up/y{s}', pts if s < 0 else pts[::-1], (0, s, 0), 'wet_stone', .6)
@@ -660,8 +666,8 @@ def bundle(B, key, a, b, r, far=1.0):
     """A fascine, tied, with loose sticks out of its ends close by."""
     a, b = V3(*a), V3(*b); d = unit(b - a)
     q = rng(key)
-    B.pole(key, a, b, r, r * .96, 'fascine', segs=(9, 6, 4, 3), far=far, cap=False if B.lod < 3 else 'both')
-    if B.lod < 3:
+    B.pole(key, a, b, r, r * .96, 'fascine', segs=(9, 6, 4, 3), far=far, cap=False if B.lod < 2 else 'both')
+    if B.lod < 2:
         for e, sg in ((a, -1), (b, 1)):
             B.disc(f'{key}/end{sg}', e + d * sg * .001, d * sg, r * (.96 if sg > 0 else 1), 'stick_ends', (9, 6, 4, 3))
     if B.lod == 0:
@@ -762,7 +768,7 @@ def kerb(B):
         for i, y in enumerate((-.4, -.2, 0., .2, .4)):
             B.pole(f'kb/up{i}', (EX, y, .02), (EX, y, .84), .030, .024, 'raw_wood', segs=(6, 4, 3, 3), cap=True)
     bundle(B, 'kb/top', (EX, -.5, .755), (EX, .5, .755), .105)
-    bundle(B, 'kb/foot', (EX, -.5, .10), (EX, .5, .10), .11)
+    bundle(B, 'kb/foot', (EX, -.5, .10), (EX, .5, .10), .11, far=1.35)
 
 
 def kerb_post(B):
@@ -902,14 +908,14 @@ def stakes(B, kind='a', upto=5, hurt=False):
         L = .70 + .06 * q[2]
         k = f'stake/{kind}{i}'
         if hurt and i in (1, 3):        # snapped off, its head lying by it
-            B.beam(k + '/stub', a, a + d * .40, .062, .062, 'bark', jag='1', caps='1')
+            B.beam(k + '/stub', a, a + d * .40, .062, .062, 'bark', jag='1', caps='01')
             h = V3(s * .12, y + .05, .035)
             B.pole(k + '/off', h, h + V3(s * .10, .27, .0), .032, .008, 'bark', segs=(7, 5, 3, 3), far=1.1, cap='both')
             continue
-        B.pole(k, a, a + d * (L - .14), .036, .034, 'bark', segs=(8, 5, 3, 3), far=1.15, cap=False)
-        B.lathe(k + '/tip', [(.034, 0), (.036, .01), (.006, .17)], a + d * (L - .145), 'splinter', (8, 5, 3, 3), axis=d, cap=False, dens=1.2)
+        B.pole(k, a, a + d * (L - .14), .036, .034, 'bark', segs=(8, 5, 3, 3), far=1.15, cap='both')
+        B.lathe(k + '/tip', [(.004, .0), (.036, .006), (.006, .17)], a + d * (L - .145), 'splinter', (8, 5, 3, 3), axis=d, cap=False, dens=1.2)
         if B.lod < 2:       # earth heaped round the foot
-            B.lathe(k + '/heap', [(.10, -.02), (.075, .02), (.036, .045)], (a[0] + d[0] * .13, y, 0), 'packed_earth', (8, 5, 3, 3), cap=False)
+            B.lathe(k + '/heap', [(.004, -.021), (.10, -.02), (.075, .02), (.004, .05)], (a[0] + d[0] * .13, y, 0), 'packed_earth', (8, 5, 3, 3), cap=False)
         if upto == 5:
             lash(B, f'stake/l{i % 2}', a + d * .44, d, .036, .05)
     if upto == 5:
@@ -949,10 +955,10 @@ def barricade(B, kind='a', upto=3, hurt=False):
                     if hurt and (l, s, i) == (1, 1, 1):
                         continue
                     B.part(f'bale{l}{s}{i}')
-                    B.lathe(f'{K}/b{l}{s}{i}', [(R_ * .72, -.248), (R_ * .97, -.215), (R_ * 1.03, 0), (R_ * .97, .215), (R_ * .72, .248)], (s * .135, -.25 + .5 * i, R_ * .96 + l * .222), 'straw', (12, 7, 4, 3), axis=(0, 1, 0), cap='both' if B.lod == 3 else False, keep=(1, 2, 3), dens=.9)
-                    if B.lod < 3:
+                    B.lathe(f'{K}/b{l}{s}{i}', [(R_ * .72, -.248), (R_ * .97, -.215), (R_ * 1.03, 0), (R_ * .97, .215), (R_ * .72, .248)], (s * .135, -.25 + .5 * i, R_ * .96 + l * .222), 'straw', (12, 7, 4, 3), axis=(0, 1, 0), cap='both' if B.lod > 1 else False, keep=(0, 2, 4), dens=.9)
+                    if B.lod < 2:
                         for e in (-1, 1):
-                            B.disc(f'{K}/be{e}', (s * .135, -.25 + .5 * i + e * (.2485 if B.lod < 2 else .2155), R_ * .96 + l * .222), (0, e, 0), R_ * (.72 if B.lod < 2 else .97), 'stick_ends', (12, 7, 4, 3), stick=.013)
+                            B.disc(f'{K}/be{e}', (s * .135, -.25 + .5 * i + e * .2485, R_ * .96 + l * .222), (0, e, 0), R_ * .72, 'stick_ends', (12, 7, 4, 3), stick=.013)
                     for j, y in enumerate((-.14, 0, .14)):
                         lash(B, f'{K}/bl{j}', (s * .135, -.25 + .5 * i + y, R_ * .96 + l * .222), (0, 1, 0), R_ * 1.0, .022)
     else:
@@ -992,7 +998,7 @@ def barricade(B, kind='a', upto=3, hurt=False):
                     continue
                 B.beam(f'{K}/d{i}', (.30, y, -.05), (.262, y + .01 * (i % 2), .66 - .05 * r.rand()), .188, .024, 'trodden', up=(1, 0, 0), caps='1', faces='+-ud', maxlod=2)
             if B.lod == 3:
-                B.far_box(f'{K}/boards', (.2, -.5, 0), (.30, .5, .64), 'et', .06)
+                B.far_box(f'{K}/boards', (.2, -.5, 0), (.30, .5, .64), 'tensw', .06)
     if hurt and B.lod < 2:
         B.part('spill')
         shards(B, 'bar/spill', (.2, .2, .02), 7, .10, mats=('straw', 'splinter'), size=.08)

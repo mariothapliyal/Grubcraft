@@ -554,7 +554,7 @@ class Dojo:
         B = s.skin(False)
         clear = lambda o: abs(o[0]) < .72 and o[1] < -1.2      # keep the way out open
         # troops walk right up to the edge of the 4 x 4 plot, so nothing lies beyond it
-        out = lambda o: abs(o[0]) > 1.92 or abs(o[1]) > 1.92
+        out = lambda o: abs(o[0]) > 1.86 or abs(o[1]) > 1.86
         shards(B, 'deb/a', (1.45, -1.72, 0), 30, .5, avoid=lambda o: out(o) or clear(o) or (abs(o[0]) < 1.86 and abs(o[1]) < 1.56))
         shards(B, 'deb/b', (1.90, -.7, 0), 22, .4, avoid=lambda o: out(o) or abs(o[0]) < 1.84)
         shards(B, 'deb/c', (-1.90, .8, 0), 16, .4, avoid=lambda o: out(o) or abs(o[0]) < 1.84)
@@ -563,11 +563,11 @@ class Dojo:
         shards(B, 'deb/f', (-1.0, 1.75, 0), 10, .4, avoid=lambda o: out(o) or abs(o[1]) < 1.58)
         if s.lod < 3:
             B.beam('deb/b0', (1.90, -1.45, .03), (1.70, -.55, .92), .085, .095, 'charred', jag='01')
-            B.beam('deb/b1', (1.25, -1.80, .045), (1.88, -1.55, .06), .08, .09, 'charred', jag='01')
+            B.beam('deb/b1', (1.18, -1.80, .045), (1.80, -1.55, .06), .08, .09, 'charred', jag='01')
             B.beam('deb/b2', (.55, -.95, .56), (1.35, .1, 1.35), .08, .09, 'charred', jag='1')
             B.beam('deb/b3', (-1.93, .5, .04), (-1.92, 1.2, .05), .075, .085, 'wood', jag='01')
         if s.lod < 2:
-            shachi(B, 'fish/1', (1.62, -1.44, .14), 1, .85, rotz(.6) @ rotx(1.45))
+            shachi(B, 'fish/1', (1.54, -1.44, .14), 1, .85, rotz(.6) @ rotx(1.45))
 
 
 def plane_(o, ex):
