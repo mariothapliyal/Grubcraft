@@ -10,8 +10,8 @@ PAL = {
             cord=(184, 40, 34), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(226, 220, 204), leather=(92, 62, 40), seed=11, skin=(176, 126, 92)),
     2: dict(lacquer=(30, 33, 42), lacing=(160, 34, 36), kimono=(150, 142, 122), hakama=(150, 36, 38), tsuka=(60, 44, 32),
             cord=(160, 34, 36), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(170, 162, 142), leather=(84, 62, 46), seed=22, skin=(192, 144, 108)),
-    3: dict(lacquer=(78, 36, 26), lacing=(196, 64, 38), kimono=(150, 96, 58), hakama=(188, 70, 40), tsuka=(62, 40, 28),
-            cord=(196, 64, 38), brass=(190, 150, 62), wear=0.7, face_age=2, beard=False, tabi=(214, 204, 184), leather=(70, 50, 36), seed=33, skin=(150, 104, 74)),
+    3: dict(lacquer=(78, 36, 26), lacing=(190, 46, 36), kimono=(150, 96, 58), hakama=(184, 50, 38), tsuka=(62, 40, 28),
+            cord=(190, 46, 36), brass=(190, 150, 62), wear=0.7, face_age=2, beard=False, tabi=(214, 204, 184), leather=(70, 50, 36), seed=33, skin=(150, 104, 74)),
 }
 
 
