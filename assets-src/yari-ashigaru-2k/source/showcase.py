@@ -46,6 +46,7 @@ def load_lowpoly(team=TEAM_BLUE):
     nm = N.new('ShaderNodeNormalMap'); nm.space = 'TANGENT'; nm.uv_map = mesh.data.uv_layers[0].name
     L.new(nrm.outputs['Color'], nm.inputs['Color']); L.new(nm.outputs['Normal'], b.inputs['Normal'])
     L.new(emi.outputs['Color'], b.inputs['Emission Color']); b.inputs['Emission Strength'].default_value = 2.2
+    m.use_backface_culling = os.environ.get('CULL') == '1'
     mesh.data.materials.clear(); mesh.data.materials.append(m)
     # the importer leaves NLA strips: clear them so only the chosen action plays
     if arm.animation_data:
@@ -71,6 +72,9 @@ CAMS = {
  'walk':  ('Walk', 8, (0.0, 0.0, 1.0), 5.0, -60, 10, 55, (800, 1000)),
  'attack':('Sword_Slash', 12, (0.0, 0.0, 1.0), 5.0, -35, 10, 55, (800, 1000)),
  'back':  ('Idle_Sword', 10, (0.0, 0.0, 1.1), 3.0, 150, 10, 60, (900, 1100)),
+  'banner_front': ('Idle_Sword', 10, (0.0, 0.0, 1.55), 4.2, 0, 10, 50, (500, 800)),
+ 'banner_back': ('Idle_Sword', 10, (0.0, 0.0, 1.55), 4.2, 180, 10, 50, (500, 800)),
+ 'hat_under': ('Idle_Sword', 10, (0.0, 0.0, 1.7), 3.0, -20, -22, 60, (800, 600)),
  'play':  ('Idle_Sword', 10, (0.0, 0.0, 1.0), 9.0, -35, 38, 50, (480, 480)),
  'play2': ('Walk', 8, (0.0, 0.0, 1.0), 9.0, -60, 38, 50, (480, 480)),
  'closeup': ('Idle_Sword', 10, (0.0, -0.05, 1.45), 1.9, -32, 8, 85, (1000, 1200)),

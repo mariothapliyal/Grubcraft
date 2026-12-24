@@ -710,6 +710,24 @@ def stage_export():
     grp = np.zeros(len(me.polygons), int); me.attributes['grp'].data.foreach_get('value', grp)
     zs = [me.vertices[v].co.z for p in me.polygons if GROUPS[grp[p.index]] in ('head', 'hat', 'feet') for v in p.vertices]
     print(f'[export] rest pose: soles z={min(zs):.3f} m, hat top z={max(zs):.3f} m (banner/spear excluded)')
+    # The banner is seen from behind in the game: its back shell baked black, so it reuses the front shell's texels
+    # (same cloth, same crest; the crest is a ring so mirroring does not show).
+    from mathutils.kdtree import KDTree
+    bi = GROUPS.index('banner'); uvl = me.uv_layers[0]
+    front_v, back_loops = {}, []
+    for p in me.polygons:
+        if grp[p.index] != bi or len(p.vertices) != 3: continue
+        if p.normal.y < -0.3:
+            for li, vi in zip(p.loop_indices, p.vertices): front_v[vi] = tuple(uvl.data[li].uv)
+        elif p.normal.y > 0.3:
+            back_loops += list(zip(p.loop_indices, p.vertices))
+    if front_v and back_loops:
+        kd = KDTree(len(front_v)); keys = list(front_v)
+        for i, vi in enumerate(keys): kd.insert((me.vertices[vi].co.x, 0.0, me.vertices[vi].co.z), i)
+        kd.balance()
+        for li, vi in back_loops:
+            c = me.vertices[vi].co; _, i, _ = kd.find((c.x, 0.0, c.z)); uvl.data[li].uv = front_v[keys[i]]
+        print(f'[export] banner back shell: {len(back_loops)} loops share the front texels')
     for name in ('grp', 'dens', 'open'):
         if name in me.attributes: me.attributes.remove(me.attributes[name])
     # basic material only (the game reads the PNGs); no images are embedded

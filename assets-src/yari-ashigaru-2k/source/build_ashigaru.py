@@ -105,8 +105,25 @@ def noise(nt, scale, detail=6, rough=0.55, vec=None):
     nt.links.new(vec or tc.outputs['Object'], n.inputs['Vector'])
     return n.outputs['Fac']
 
+
+def grime_col(nt, col, k):
+    """Mid-scale variation that survives at game distance: patchy fading, dirt toward the ground, dark creases and gaps."""
+    tc = nt.nodes.new('ShaderNodeTexCoord'); sp = nt.nodes.new('ShaderNodeSeparateXYZ'); nt.links.new(tc.outputs['Object'], sp.inputs[0])
+    patch = maprange(nt, noise(nt, 7, 4, 0.6), 0.3, 0.7, 1.0 + 0.45 * k, 1.0 - 0.45 * k)
+    col = mix_rgb(nt, col, (patch,) * 3 if False else col, 0.0)
+    v = nt.nodes.new('ShaderNodeMix'); v.data_type = 'RGBA'; v.blend_type = 'MULTIPLY'; v.inputs[0].default_value = 1.0
+    nt.links.new(col, v.inputs[6])
+    comb = nt.nodes.new('ShaderNodeCombineColor')
+    for i in range(3): nt.links.new(patch, comb.inputs[i])
+    nt.links.new(comb.outputs[0], v.inputs[7]); col = v.outputs[2]
+    dirt = maprange(nt, sp.outputs[2], 0.9, 0.0, 0.0, 0.55 * k)
+    col = mix_rgb(nt, col, (0.10, 0.07, 0.05), math_(nt, 'MULTIPLY', dirt, maprange(nt, noise(nt, 20, 3, 0.5), 0.3, 0.7, 0.4, 1.0)))
+    ao = nt.nodes.new('ShaderNodeAmbientOcclusion'); ao.inputs['Distance'].default_value = 0.04; ao.samples = 8
+    nt.links.new(col, ao.inputs['Color'])
+    return mix_rgb(nt, col, ao.outputs['Color'], 0.8 * k)
+
 def pbr(name, tex, tile, tint=(1, 1, 1), tint_amt=1.0, rough=(0.0, 1.0), nstrength=1.0, metal=0.0, coat=0.0, sheen=0.0,
-        sheen_rough=0.5, ao_amt=0.6, aniso=0.0, extra_bump=None, albedo_gain=1.0):
+        sheen_rough=0.5, ao_amt=0.6, aniso=0.0, extra_bump=None, albedo_gain=1.0, grime=0.0):
     """A material driven by a Poly Haven set: Diffuse (x tint), Rough remapped to `rough`, nor_gl, AO folded into the colour."""
     m = bpy.data.materials.new(name); m.use_nodes = True
     nt = m.node_tree; b = nt.nodes['Principled BSDF']
@@ -120,6 +137,8 @@ def pbr(name, tex, tile, tint=(1, 1, 1), tint_amt=1.0, rough=(0.0, 1.0), nstreng
     if ao_amt > 0 and os.path.exists(os.path.join(TEXDIR, f'{tex}_AO.jpg')):
         ao = tex_node(nt, tex, 'AO', mp)
         col = mix_rgb(nt, col, ao.outputs['Color'], ao_amt, 'MULTIPLY')
+    if grime > 0:
+        col = grime_col(nt, col, grime)
     nt.links.new(col, b.inputs['Base Color'])
     r = tex_node(nt, tex, 'Rough', mp)
     nt.links.new(maprange(nt, _sep_r(nt, r), 0.0, 1.0, rough[0], rough[1]), b.inputs['Roughness'])
@@ -142,7 +161,7 @@ def wear_mask(nt, radius=0.0022, amount=7.0, breakup=0.5):
     nt.links.new(bv.outputs['Normal'], dt.inputs[0]); nt.links.new(gn.outputs['Normal'], dt.inputs[1])
     edge = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1.0, dt.outputs['Value']), amount * 8)
     nz = noise(nt, 140, 5, 0.6)
-    scuff = maprange(nt, noise(nt, 18, 3, 0.5), 0.62, 0.72)
+    scuff = maprange(nt, noise(nt, 18, 3, 0.5), 0.55, 0.66)
     w = math_(nt, 'ADD', math_(nt, 'MULTIPLY', edge, maprange(nt, nz, 0.25, 0.65, 0.35, 1.2)), math_(nt, 'MULTIPLY', scuff, 0.55))
     return maprange(nt, w, 0.55, 0.85)
 
@@ -168,6 +187,9 @@ def lacquer(name, base, kozane=None, rough=0.2, worn=True, grain=0.12, gloss_var
         h = bump(nt, col_ridge, 0.9, 0.0035, nrm_l)
         nrm_l = h
         groove = math_(nt, 'SUBTRACT', 1.0, col_ridge)
+    ao_ = nt.nodes.new('ShaderNodeAmbientOcclusion'); ao_.inputs['Distance'].default_value = 0.03; ao_.samples = 8
+    lac_col = mix_rgb(nt, lac_col, (0.0, 0.0, 0.0), math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1.0, ao_.outputs['AO']), 0.6))
+    lac_col = mix_rgb(nt, lac_col, tuple(min(1, c * 5 + 0.01) for c in base), maprange(nt, noise(nt, 3.5, 3, 0.5), 0.45, 0.65, 0.0, 0.7))
     if worn:
         w = wear_mask(nt)
         rust_mp = coords(nt, 0.18)
@@ -211,14 +233,14 @@ M = {
     'gold': pbr('GoldLeaf', 'rusty_metal_02', 0.12, tint=(1.0, 0.62, 0.2), tint_amt=1.0, rough=(0.2, 0.5), nstrength=0.35, metal=1.0, ao_amt=0.0, albedo_gain=1.9),
     'iron': pbr('Iron', 'rusty_metal_02', 0.2, tint=(0.75, 0.72, 0.7), nstrength=0.9, rough=(0.3, 0.85), metal=1.0, ao_amt=0.5),
     'steel': pbr('Blade', 'rusty_metal_02', 0.15, tint=(0.95, 0.95, 1.0), nstrength=0.08, rough=(0.1, 0.22), metal=1.0, ao_amt=0.0, albedo_gain=1.7),
-    'indigo': pbr('IndigoCotton', 'denim_fabric', 0.16, tint=(0.30, 0.34, 0.62), nstrength=1.0, rough=(0.8, 1.0), sheen=0.3, ao_amt=0.7, albedo_gain=0.55),
-    'indigo_dark': pbr('IndigoDark', 'denim_fabric', 0.16, tint=(0.18, 0.2, 0.42), nstrength=1.0, rough=(0.8, 1.0), sheen=0.25, ao_amt=0.7, albedo_gain=0.5),
-    'cream': pbr('RiceCream', 'rough_linen', 0.2, tint=(1.0, 0.80, 0.52), nstrength=1.0, rough=(0.85, 1.0), sheen=0.3, ao_amt=0.5, albedo_gain=1.0),
+    'indigo': pbr('IndigoCotton', 'denim_fabric', 0.16, tint=(0.30, 0.34, 0.62), nstrength=1.0, rough=(0.8, 1.0), sheen=0.3, ao_amt=0.7, albedo_gain=0.55, grime=0.8),
+    'indigo_dark': pbr('IndigoDark', 'denim_fabric', 0.16, tint=(0.18, 0.2, 0.42), nstrength=1.0, rough=(0.8, 1.0), sheen=0.25, ao_amt=0.7, albedo_gain=0.5, grime=0.8),
+    'cream': pbr('RiceCream', 'rough_linen', 0.2, tint=(1.0, 0.80, 0.52), nstrength=1.0, rough=(0.85, 1.0), sheen=0.3, ao_amt=0.5, albedo_gain=1.0, grime=0.8),
     'team': pbr('TeamSilk', 'rough_linen', 0.14, tint=(1, 1, 1), nstrength=0.9, rough=(0.6, 0.85), sheen=0.4, ao_amt=0.3),
-    'straw': pbr('Straw', 'hessian_230', 0.14, tint=(1.0, 0.86, 0.5), nstrength=1.0, rough=(0.85, 1.0), ao_amt=0.6, albedo_gain=0.9),
-    'wood': pbr('ShaftLacquer', 'lacquered_cherry_wood', 0.45, tint=(0.55, 0.22, 0.12), nstrength=0.7, rough=(0.15, 0.5), coat=0.7, ao_amt=0.0, albedo_gain=0.7),
-    'leather': pbr('Leather', 'brown_leather', 0.12, tint=(0.62, 0.45, 0.35), nstrength=1.0, rough=(0.45, 0.8), ao_amt=0.6, albedo_gain=0.8),
-    'thatch': pbr('HatLining', 'thatch_roof_angled', 0.3, tint=(0.95, 0.8, 0.5), nstrength=1.0, rough=(0.8, 1.0), ao_amt=0.6, albedo_gain=0.8),
+    'straw': pbr('Straw', 'hessian_230', 0.14, tint=(0.85, 0.7, 0.42), nstrength=1.0, rough=(0.85, 1.0), ao_amt=0.6, albedo_gain=0.9, grime=0.8),
+    'wood': pbr('ShaftLacquer', 'lacquered_cherry_wood', 0.45, tint=(0.85, 0.30, 0.15), nstrength=0.7, rough=(0.15, 0.5), coat=0.7, ao_amt=0.0, albedo_gain=0.9),
+    'leather': pbr('Leather', 'brown_leather', 0.12, tint=(0.62, 0.45, 0.35), nstrength=1.0, rough=(0.45, 0.8), ao_amt=0.6, albedo_gain=0.8, grime=0.8),
+    'thatch': lacquer('HatLining', (0.05, 0.008, 0.006), kozane=None, rough=0.3, worn=False),
     'ember': mat('MarrowEmber', (0.9, 0.4, 0.1), 0.4, emit=(1.0, 0.36, 0.08), emit_strength=2.2),
     'cord': pbr('DarkCord', 'hessian_230', 0.05, tint=(0.18, 0.12, 0.08), nstrength=1.0, rough=(0.85, 1.0), ao_amt=0.3, albedo_gain=0.8),
 }
