@@ -475,8 +475,12 @@ def add_armour(c, M, tor, V, D):
         h = c.info['hand' + side]
         S = pose.pt('upperarm01.' + side)
         armd = nz(h['E'] - S)
-        down = nz(0.55 * armd + 0.45 * (-c.ey))
+        down0 = nz(0.55 * armd + 0.45 * (-c.ey))
         out = c.ex * sx
+        # raised arms: the plates stay hanging from the shoulder point and slide back and outward, never across throat or chest
+        up_t = float(np.clip((np.dot(armd, c.ey) + 0.15) / 0.8, 0, 1))
+        down_up = nz(-c.ey * 0.90 + out * 0.30 - c.ez * 0.35)
+        down = nz((1 - up_t) * down0 + up_t * down_up)
         yaw_n = nz(out * 0.8 + c.ey * 0.35 + c.ez * 0.2)
         yaw_n = nz(yaw_n - down * np.dot(yaw_n, down))
         base = S + yaw_n * 0.060 + c.ey * 0.035

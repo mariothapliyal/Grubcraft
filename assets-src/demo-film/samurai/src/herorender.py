@@ -10,6 +10,15 @@ tgt = [float(v) for v in os.environ.get('TGT', '0,1.4,0.15').split(',')]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=glb)
 sc = bpy.context.scene
+if os.environ.get('GREY'):
+    for m in bpy.data.materials:
+        if m.use_nodes:
+            bsdf = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+            if bsdf:
+                for l in list(m.node_tree.links):
+                    if l.to_node == bsdf and l.to_socket.name in ('Base Color', 'Normal', 'Roughness', 'Metallic'):
+                        m.node_tree.links.remove(l)
+                bsdf.inputs['Base Color'].default_value = (0.62, 0.62, 0.62, 1); bsdf.inputs['Roughness'].default_value = 0.55; bsdf.inputs['Metallic'].default_value = 0.0
 sc.render.engine = 'CYCLES'
 sc.cycles.device = 'CPU'; sc.cycles.samples = S
 try:
