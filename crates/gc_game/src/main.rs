@@ -354,9 +354,9 @@ mod updater;
 mod viewer;
 mod wall_kit;
 mod wall_lines;
+mod wall_tool;
 #[cfg(test)]
 mod walls_golden;
-mod wall_tool;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

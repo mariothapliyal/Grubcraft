@@ -149,10 +149,10 @@ pub(crate) struct Manning {
     /// allocates.
     stretch: Vec<usize>,
     others: Vec<([i32; 4], usize)>,
-    /// Scratch for [`Conquest::held_against`], and for those pushed off a
-    /// wall in a tick.
     /// Those falling back from a wall (see [`withdraw`]).
     leaving: withdraw::Leaving,
+    /// Scratch for [`Conquest::held_against`], and for those pushed off a
+    /// wall in a tick.
     foes: Vec<StructureHandle>,
     off: Vec<RegimentHandle>,
 }
