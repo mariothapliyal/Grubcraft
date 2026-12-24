@@ -202,6 +202,41 @@ class Scene:
                         F += [[k, k + 1, k + 5], [k + 1, k + 6, k + 5]]
         self.add_solid(mat, P, F, N, UV, label=label)
 
+    def sheet(self, mat, surf, nu, nv, thick, label="sheet", flip=False):
+        """Thin cloth as a closed solid. surf(u, v) -> (nu+1, nv+1, 3) positions of the mid surface for u,v in [0,1]
+        (arrays). UV maps the whole texture 1:1 (u right, v down). Both faces, edges and corners are closed."""
+        us = np.linspace(0, 1, nu + 1); vs = np.linspace(0, 1, nv + 1)
+        U, V = np.meshgrid(us, vs, indexing="ij")
+        M = np.asarray(surf(U, V), float)
+        du = np.gradient(M, us, axis=0); dv = np.gradient(M, vs, axis=1)
+        n = unit(np.cross(du, dv))
+        if flip: n = -n
+        h = thick / 2
+        front = M + n * h; back = M - n * h
+        P = []; N = []; UV = []; F = []
+        uv = np.stack([U, V], -1)
+        def grid(pos, nrm, uvs, rev):
+            b = sum(len(x) for x in P)
+            P.append(pos.reshape(-1, 3)); N.append(nrm.reshape(-1, 3)); UV.append(uvs.reshape(-1, 2))
+            idx = (np.arange((nu + 1) * (nv + 1)).reshape(nu + 1, nv + 1)) + b
+            a, bb, c, d = idx[:-1, :-1], idx[1:, :-1], idx[1:, 1:], idx[:-1, 1:]
+            t = np.concatenate([np.stack([a, bb, c], -1).reshape(-1, 3), np.stack([a, c, d], -1).reshape(-1, 3)])
+            F.append(t[:, ::-1] if rev else t)
+        grid(front, n, uv, False)
+        grid(back, -n, uv, True)
+        # edges
+        for edge in ("u0", "u1", "v0", "v1"):
+            if edge == "u0": f, b2, uu = front[0], back[0], uv[0]; en = -unit(du[0])
+            elif edge == "u1": f, b2, uu = front[-1], back[-1], uv[-1]; en = unit(du[-1])
+            elif edge == "v0": f, b2, uu = front[:, 0], back[:, 0], uv[:, 0]; en = -unit(dv[:, 0])
+            else: f, b2, uu = front[:, -1], back[:, -1], uv[:, -1]; en = unit(dv[:, -1])
+            k = len(f); b = sum(len(x) for x in P)
+            P.append(np.concatenate([f, b2])); N.append(np.concatenate([en, en])); UV.append(np.concatenate([uu, uu]))
+            i = np.arange(k - 1)
+            t = np.concatenate([np.stack([i, i + 1, i + k], -1), np.stack([i + 1, i + 1 + k, i + k], -1)]) + b
+            F.append(t[:, ::-1] if edge in ("v0", "u1") else t)
+        self.add_solid(mat, np.concatenate(P), np.concatenate(F), np.concatenate(N), np.concatenate(UV), label=label)
+
     def torus(self, mat, center, axis, R, r, seg=32, rseg=8, tile=None, label="torus"):
         c = np.asarray(center, float); a = unit(axis)
         u = unit(np.cross(a, [0, 1, 0]) if abs(a[1]) < 0.9 else np.cross(a, [1, 0, 0])); s = np.cross(a, u)
@@ -223,9 +258,10 @@ class Scene:
         self.add_solid(mat, P, F, N, UV, label=label)
 
     # ---- output ----
-    def write(self, path, textures=None):
+    def write(self, path, textures=None, embed=None):
         """textures: {material: texture base name}. Writes a glb with embedded images."""
         textures = textures or {m: m for m in self.mats}
+        embed = bool(os.environ.get("EMBED")) if embed is None else embed
         bin_chunks = []; views = []; accs = []; images = []; img_index = {}; tex = []; mats = []; prims = []
         off = 0
 
@@ -239,9 +275,11 @@ class Scene:
 
         def image(fn):
             if fn not in img_index:
-                data = open(os.path.join(TEXDIR, fn), "rb").read()
-                bv = add_bytes(data)
-                images.append({"bufferView": bv, "mimeType": "image/jpeg" if fn.endswith("jpg") else "image/png", "name": fn})
+                mime = "image/jpeg" if fn.endswith("jpg") else "image/png"
+                if embed:
+                    images.append({"bufferView": add_bytes(open(os.path.join(TEXDIR, fn), "rb").read()), "mimeType": mime, "name": fn})
+                else:  # standard glTF external reference, relative to the glb (models/ -> ../textures/)
+                    images.append({"uri": "../textures/" + fn, "mimeType": mime, "name": fn})
                 img_index[fn] = len(images) - 1
                 tex.append({"source": img_index[fn], "sampler": 0})
             return img_index[fn]

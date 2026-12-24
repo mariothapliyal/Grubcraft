@@ -9,7 +9,7 @@ WX, WZ = 6.0, 4.0           # half extents of the wall line (12 x 8 m)
 PLINTH = 0.40               # stone footing height
 WALL_TOP = 2.90
 EAVE_BOT = 2.45             # underside of the thatch at the eaves
-THICK = 0.50                # thatch thickness at the eaves
+THICK = 0.72                # thatch thickness at the eaves
 HX, HZ = 7.5, 5.3           # roof outline half extents (eaves overhang 1.2 / 1.6 m)
 SLOPE = 0.80
 LODS = {  # roof grid cells, detail level
@@ -19,21 +19,22 @@ LODS = {  # roof grid cells, detail level
 }
 
 
-def roof_z(X, Z, hx=HX, hz=HZ, zb=EAVE_BOT, thick=THICK, slope=SLOPE, ridge_r=0.35, soft=0.55, seed=1, noise=1.0):
+def roof_z(X, Z, hx=HX, hz=HZ, zb=EAVE_BOT, thick=THICK, slope=SLOPE, ridge_r=0.35, soft=0.55, seed=1, noise=1.0, roll=0.20):
     dl = hz - (np.sqrt(Z ** 2 + ridge_r ** 2) - ridge_r)
     de = hx - np.abs(X)
     t = -soft * np.log(np.exp(-dl / soft) + np.exp(-de / soft))
     t = np.maximum(t, 0.0)
     z = zb + thick + slope * (t - 0.42 * (1 - np.exp(-t / 1.2)))
+    z = z - roll * np.clip(1 - t / 0.45, 0, 1) ** 2   # soft rolled shoulder at the eaves
     if noise:
         z = z + noise * (0.07 * smooth_noise((X, Z), 0.35, seed) + 0.03 * smooth_noise((X, Z), 1.4, seed + 5)) * np.clip(t / 0.6, 0.1, 1)
     return z, dl, de
 
 
-def roof_solid(S, hx, hz, zb, thick, slope, nx, nz, seed, tile=3.0, label="thatch roof", noise=1.0):
+def roof_solid(S, hx, hz, zb, thick, slope, nx, nz, seed, tile=4.0, label="thatch roof", noise=1.0, roll=0.20):
     xs = np.linspace(-hx, hx, nx + 1); zs = np.linspace(-hz, hz, nz + 1)
     X, Z = np.meshgrid(xs, zs)
-    Y, dl, de = roof_z(X, Z, hx, hz, zb, thick, slope, seed=seed, noise=noise)
+    Y, dl, de = roof_z(X, Z, hx, hz, zb, thick, slope, seed=seed, noise=noise, roll=roll)
     # analytic-ish normals from the grid
     dYdx = np.gradient(Y, xs, axis=1); dYdz = np.gradient(Y, zs, axis=0)
     Nn = unit(np.stack([-dYdx, np.ones_like(Y), -dYdz], -1))
@@ -72,15 +73,30 @@ def roof_solid(S, hx, hz, zb, thick, slope, nx, nz, seed, tile=3.0, label="thatc
     yb = np.clip(zb + jit, zb - 0.08, top[:, 1] - 0.35)
     bot = top.copy(); bot[:, 1] = yb
     nxt = (np.arange(M) + 1) % M
-    outn = np.array([[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]], float)[side]
+    prv = (np.arange(M) - 1) % M
+    tan = top[nxt] - top[prv]
+    outn = unit(np.stack([tan[:, 2], 0 * tan[:, 0], -tan[:, 0]], -1))     # smooth outward direction (corners averaged)
     seglen = np.linalg.norm(top[nxt] - top, axis=1); s0 = np.concatenate([[0], np.cumsum(seglen)[:-1]])
-    sp = np.zeros((M * 4, 3)); su = np.zeros((M * 4, 2)); sn = np.repeat(outn, 4, axis=0)
-    for q, (pp, uu, vv) in enumerate([(top, s0, top[:, 1]), (top[nxt], s0 + seglen, top[nxt][:, 1]), (bot[nxt], s0 + seglen, bot[nxt][:, 1]), (bot, s0, bot[:, 1])]):
-        sp[q::4] = pp; su[q::4] = np.stack([uu / tile, vv / tile], -1)
-    sbase = off + (np.arange(M) * 4)[:, None]
+    # three rings: the edge of the top surface, a slightly bulged middle, and a tucked-in lower lip
+    ytop = top[:, 1]
+    rings = []
+    for dy, push, tilt in ((0.0, 0.0, 0.55), (0.24, 0.035, 0.0), (None, -0.13, -0.7)):
+        pts = top.copy(); pts[:, 0] += outn[:, 0] * push; pts[:, 2] += outn[:, 2] * push
+        pts[:, 1] = ytop - dy if dy is not None else yb
+        nrm = unit(outn + np.array([0, 1.0, 0]) * tilt)
+        rings.append((pts, nrm))
+    bot = rings[-1][0]
+    nq = len(rings) - 1
+    sp = np.zeros((M * 4 * nq, 3)); su = np.zeros((M * 4 * nq, 2)); sn = np.zeros((M * 4 * nq, 3))
+    for r in range(nq):
+        A, B = rings[r], rings[r + 1]
+        for q, (pp, nn, uu) in enumerate([(A[0], A[1], s0), (A[0][nxt], A[1][nxt], s0 + seglen), (B[0][nxt], B[1][nxt], s0 + seglen), (B[0], B[1], s0)]):
+            idx = r * M * 4 + np.arange(M) * 4 + q
+            sp[idx] = pp; sn[idx] = nn; su[idx] = np.stack([uu / tile, pp[:, 1] / tile], -1)
+    sbase = off + (np.arange(M * nq) * 4)[:, None]
     sF = np.concatenate([sbase + [0, 1, 3], sbase + [1, 2, 3]]).reshape(-1, 3)
     P.append(sp); NN.append(sn); UV.append(su); F.append(sF)
-    off += M * 4
+    off += M * 4 * nq
     TT.append(None)
     # underside: fan from the centre
     cen = np.array([[0, zb, 0]])
@@ -109,11 +125,11 @@ def build(lod):
     if d >= 1:
         for sx in (-1, 1):
             for sz in (-1, 1):
-                p0 = np.array([sx * rl, 0, 0]); p1 = np.array([sx * (HX - 0.15), 0, sz * (HZ - 0.15)])
+                p0 = np.array([sx * rl, 0, 0]); p1 = np.array([sx * (HX - 0.4), 0, sz * (HZ - 0.4)])
                 y0 = float(roof_z(np.array([p0[0]]), np.array([0.0]), noise=0)[0][0]) - 0.0
                 y1 = float(roof_z(np.array([p1[0]]), np.array([p1[2]]), noise=0)[0][0])
                 p0[1] = y0 + 0.02; p1[1] = y1 + 0.02
-                S.tube("thatch", p0, p1, [(0.2, 0.28), (0.22, 0.3), (0.2, 0.28)], seg=seg + 2, up=(0, 1, 0), label="hip", tile=1.4)
+                S.tube("thatch", p0, p1, [(0.2, 0.28), (0.22, 0.3), (0.14, 0.2)], seg=seg + 2, up=(0, 1, 0), label="hip", tile=1.4)
     if d >= 2:  # ridge ties
         for x in (-1.5, -0.5, 0.5, 1.5):
             S.tube("linen", (x - 0.04, peak - 0.11, 0), (x + 0.04, peak - 0.11, 0), [(0.275, 0.515)] * 2, seg=18, up=(0, 1, 0), label="tie")
@@ -121,7 +137,7 @@ def build(lod):
         # smoke vent (kemuridashi) on the ridge: dark slatted box under a small thatched hip roof
         vy0 = peak - 0.55
         S.box("wood_frame", (0, vy0 + 0.6, 0), (0.6, 0.6, 0.4), grain=(1, 0, 0), label="vent")
-        roof_solid(S, 1.0, 0.75, vy0 + 1.15, 0.26, 0.8, 18 if d >= 2 else 8, 14 if d >= 2 else 6, seed=9, tile=2.5, label="vent roof", noise=0.6)
+        roof_solid(S, 1.0, 0.75, vy0 + 1.15, 0.42, 0.8, 18 if d >= 2 else 8, 14 if d >= 2 else 6, seed=9, tile=2.5, label="vent roof", noise=0.6, roll=0.08)
 
     # ---- stone plinth ----
     S.rbox("stone", (0, PLINTH / 2, 0), (WX + 0.22, PLINTH / 2, WZ + 0.22), r=0.04, grain=(1, 0, 0), label="plinth", tile=1.4)

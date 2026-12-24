@@ -85,7 +85,7 @@ def build_scanned():
     c, n, ao, r = scanned("Wood060", (0.9, 0.88, 0.84), 0.25, 1.05, 1.3, 1.0, 0.6, 8)
     save("wood_grey", c, n, ao, np.maximum(r, 0.78))
     # weathered bamboo (pale tan, long grain)
-    c, n, ao, r = scanned("Wood060", (1.0, 0.93, 0.55), 0.9, 2.1, 1.1, 1.0, 0.35, 9)
+    c, n, ao, r = scanned("Wood060", (0.98, 0.92, 0.68), 0.5, 1.75, 1.1, 1.0, 0.35, 9)
     save("bamboo", c, n, ao, np.clip(np.maximum(r, 0.45) * 0.8, 0, 1))
     # dark iron
     c = load("Metal064", "Color"); n = load("Metal064", "NormalGL"); r = load("Metal064", "Roughness")[..., 0]
@@ -127,26 +127,42 @@ def warp(a, amp=18, seed=0):
         return map_coordinates(a, [(yy + dy) % N, (xx + dx) % N], order=1, mode='wrap')
     return np.stack([warp(a[..., i], amp, seed) for i in range(a.shape[-1])], -1)
 
+def stretch_noise(seed, fx, fy):
+    """tileable noise stretched along image y (down-slope streaks): fx cells across, fy cells down"""
+    r = np.random.default_rng(seed)
+    w = r.standard_normal((fy, fx)).astype(np.float32)
+    F = np.fft.fftshift(np.fft.fft2(w)); P = np.zeros((N, N), np.complex64)
+    cy, cx = N // 2, N // 2
+    P[cy - fy // 2:cy - fy // 2 + fy, cx - fx // 2:cx - fx // 2 + fx] = F
+    up = np.real(np.fft.ifft2(np.fft.ifftshift(P)))
+    up = (up - up.mean()) / (up.std() + 1e-6)
+    return np.clip(up * 0.25 + 0.5, 0, 1)
+
 def build_thatch():
-    pal = [(0.50, 0.38, 0.20), (0.42, 0.33, 0.20), (0.34, 0.28, 0.19), (0.58, 0.46, 0.26), (0.30, 0.25, 0.18), (0.45, 0.42, 0.33)]
-    H, C = strands(9000, 380, 900, 5, 12, 0.03, pal, 1.2, seed=11)
-    # horizontal courses: each course steps up so lower rows tuck under the next
-    cs = 6  # courses per tile (tile = 2 m -> 25 cm)
-    yy = (np.arange(N)[:, None] / N * cs) % 1.0
-    H = H + 1.4 * yy ** 1.5 * np.ones((1, N))
-    C = C * (0.84 + 0.16 * np.clip(yy * 1.3, 0, 1))[..., None]
-    H = warp(H, 14, 3); C = warp(C, 14, 3)
-    m = fbm(seed=21, base=4, octaves=5)
-    moss = np.clip((m - 0.58) * 4, 0, 1) * np.clip(fbm(seed=22, base=6) * 1.6 - 0.35, 0, 1)
-    C = C * (1 - 0.35 * np.clip(0.5 - m, 0, 1)[..., None] * 2)
-    C = C * (1 - moss[..., None]) + moss[..., None] * np.array([0.22, 0.27, 0.11]) * (0.8 + 0.4 * luma(C)[..., None])
-    C = np.clip(C * 1.05, 0, 1)
+    """Old reed thatch: one continuous straw direction down the slope (image y), no courses,
+    grey-brown weathering, dark down-slope streaks and moss patches."""
+    pal = [(0.42, 0.36, 0.24), (0.36, 0.31, 0.23), (0.29, 0.26, 0.20), (0.47, 0.41, 0.30), (0.25, 0.22, 0.17), (0.40, 0.40, 0.34), (0.33, 0.29, 0.21)]
+    H, C = strands(9500, 700, 1500, 5, 12, 0.012, pal, 1.2, seed=11, bright=0.25)
+    H = warp(H, 10, 3); C = warp(C, 10, 3)
+    # long bundles: brightness varies across the slope in bands about 12-25 cm wide, drifting slowly down it
+    bundle = stretch_noise(61, 36, 5)
+    C = C * (0.86 + 0.28 * bundle)[..., None]
+    # weathering: dark streaks running down the slope, pale sun-bleached bands
+    st = stretch_noise(62, 24, 4)
+    C = C * (0.84 + 0.30 * st)[..., None]
+    # moss in damp patches, more in the dark streaks
+    m = stretch_noise(63, 12, 5) * 0.7 + fbm(seed=64, base=5, octaves=5) * 0.3
+    moss = np.clip((m - 0.57) * 3.5, 0, 1) * np.clip(1.2 - st, 0, 1) * 0.75
+    mcol = np.array([0.22, 0.25, 0.12]) * (0.7 + 0.6 * luma(C)[..., None] / 0.35)
+    C = C * (1 - 0.85 * moss[..., None]) + mcol * 0.85 * moss[..., None]
+    C = np.clip(C, 0, 1)
     Hs = gaussian_filter(H, 1.0, mode='wrap')
     cav = np.clip((gaussian_filter(H, 7, mode='wrap') - H) * 0.9 + 0.55, 0, 1)
     ao = 0.35 + 0.65 * cav ** 1.3
-    C = C * (0.7 + 0.3 * ao[..., None])
+    C = C * (0.68 + 0.32 * ao[..., None])
     n = normal_from_height(Hs, 5.0)
-    save("thatch", C, n, ao, np.clip(0.88 + 0.08 * fbm(seed=23), 0, 1))
+    rough = np.clip(0.9 + 0.06 * fbm(seed=23) - 0.12 * moss, 0, 1)
+    save("thatch", C, n, ao, rough)
 
 def build_straw():
     pal = [(0.72, 0.58, 0.28), (0.78, 0.64, 0.33), (0.64, 0.50, 0.24), (0.82, 0.70, 0.40), (0.55, 0.45, 0.25)]
@@ -164,8 +180,58 @@ def build_straw():
     n = normal_from_height(gaussian_filter(H, 0.8, mode='wrap'), 4.0)
     save("straw", C, n, ao, np.full((N, N), 0.92, np.float32))
 
+
+def build_banner():
+    """Nobori cloth 0.62 x 2.5 m on a 1024 x 4096 sheet (not tiling): dyed vermilion linen, cream border and mon."""
+    W, H = 1024, 4096
+    fc = Image.fromarray((load("Fabric030", "Color") * 255).astype(np.uint8)).resize((683, 683))
+    fn = Image.fromarray((load("Fabric030", "NormalGL") * 255).astype(np.uint8)).resize((683, 683))
+    def tile(im):
+        a = np.asarray(im).astype(np.float32) / 255
+        return np.tile(a, (7, 2, 1))[:H, :W]
+    weave = luma(tile(fc)); weave = (weave - weave.mean()) / (weave.std() + 1e-6)
+    n = tile(fn)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    cloth = 1.0 + 0.10 * weave
+    red = np.array([0.66, 0.09, 0.07]); cream = np.array([0.90, 0.84, 0.68])
+    streak = fbm(res=N, seed=41, base=5, octaves=5)
+    streak = np.asarray(Image.fromarray((streak * 255).astype(np.uint8)).resize((W, H))).astype(np.float32) / 255
+    fade = 0.80 + 0.35 * streak
+    col = red[None, None] * (cloth * fade)[..., None]
+    # cream border 28 px in from the edges, 14 px wide (stitched hem)
+    b = ((xx > 22) & (xx < 38)) | ((xx < W - 22) & (xx > W - 38)) | ((yy > 22) & (yy < 38)) | ((yy < H - 22) & (yy > H - 38))
+    # mon: ring plus three tomoe-like discs
+    cx, cy, R = W / 2, 1050, 300
+    d = np.hypot(xx - cx, yy - cy)
+    ring = (d < R) & (d > R - 46)
+    tom = np.zeros_like(d, bool)
+    for k in range(3):
+        a = k * 2 * np.pi / 3 + 0.4
+        px, py = cx + 150 * np.cos(a), cy + 150 * np.sin(a)
+        tom |= np.hypot(xx - px, yy - py) < 78
+        # tail curling round the ring
+        for t in np.linspace(0, 1, 18):
+            aa = a + 0.2 + t * 1.1; rr = 150 + 40 * t
+            tom |= np.hypot(xx - (cx + rr * np.cos(aa)), yy - (cy + rr * np.sin(aa))) < (78 * (1 - t) + 6)
+    paint = (b | ring | tom).astype(np.float32)
+    paint = gaussian_filter(paint, 1.2)
+    pc = cream[None, None] * (cloth * (0.85 + 0.2 * streak))[..., None]
+    col = col * (1 - paint[..., None]) + pc * paint[..., None]
+    # lower edge soiled
+    soil = np.clip((yy - H * 0.72) / (H * 0.28), 0, 1) ** 1.5 * 0.35
+    col = col * (1 - soil[..., None]) + np.array([0.18, 0.12, 0.08]) * soil[..., None]
+    col = np.clip(col, 0, 1)
+    nm = n.copy(); nm[..., :2] = 0.5 + (nm[..., :2] - 0.5) * 1.3
+    ao = np.clip(1.0 - 0.18 * np.clip(-weave, 0, 2), 0, 1)
+    def u8(a): return (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)
+    Image.fromarray(u8(col)).save(f"{OUT}/banner_albedo.jpg", quality=90, subsampling=0)
+    Image.fromarray(u8(nm)).save(f"{OUT}/banner_normal.jpg", quality=90, subsampling=0)
+    Image.fromarray(u8(np.stack([ao, np.full_like(ao, 0.86), np.zeros_like(ao)], -1))).save(f"{OUT}/banner_orm.jpg", quality=90, subsampling=0)
+    print("saved banner", flush=True)
+
 if __name__ == "__main__":
     which = sys.argv[3:] or ["scanned", "thatch", "straw"]
     if "scanned" in which: build_scanned()
     if "thatch" in which: build_thatch()
     if "straw" in which: build_straw()
+    if "banner" in which: build_banner()
