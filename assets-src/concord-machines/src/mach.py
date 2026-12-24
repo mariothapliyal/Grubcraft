@@ -125,19 +125,19 @@ def ann(c, r0, r1, w, n, ph=0.0):
     a = np.linspace(0, 2 * np.pi, n, endpoint=False) + ph; P = np.array([[(x, r * np.cos(t), r * np.sin(t)) for r, x in ((r1, w / 2), (r1, -w / 2), (r0, -w / 2), (r0, w / 2))] for t in a]); V, F = grid(np.concatenate([P, P[:1]]), True); k = n * 4; F = [tuple(i % k for i in f) for f in F]; return tf(fix(V[:k], F), None, c)
 
 
-def wheel(U, name, c, R, bone, side, spokes=10, w=.10, hub=.14, wood='wood_dark', seg=16):
+def wheel(U, name, c, R, bone, side, spokes=10, w=.10, hub=.14, wood='wood_dark', seg=16, iron='iron'):
     """spoked wheel: axis X, `side` = outward sign; iron tyre with nails, felloes, turned spokes, banded hub"""
     c = A3(*c); a = np.linspace(0, 2 * np.pi, spokes, endpoint=False) + .2; dr = [A3(0, np.cos(t), np.sin(t)) for t in a]; nf = spokes // 2; r0, r1 = R * .80, R * .95; fl = []
     for k in range(nf):
         t = np.linspace(k / nf, (k + 1) / nf, 9)[:, None] * 2 * np.pi + .2 + [[-.0]]; t = t.ravel(); t[0] += .006 / R; t[-1] -= .006 / R; fl.append(loft([[A3(x, r * np.cos(q), r * np.sin(q)) + c for r, x in ((r1, w / 2), (r1, -w / 2), (r0, -w / 2), (r0, w / 2))] for q in t]))
     tn = np.linspace(0, 2 * np.pi, nf * 3, endpoint=False) + .3
-    U.add(name + 'Rim', [(join(*fl), wood, [BV(.010, 1)]), (ann(c, r1 - .002, R, w * .92, 48), 'iron', [BV(.004, 1)]), (join(*[dome(c + A3(side * w * .5, np.cos(q) * R * .875, np.sin(q) * R * .875), (side, 0, 0), .012) for q in tn]), 'iron')], '', bone, low=ann(c, r0, R, w, seg), g1=(name + 'R', 'mesh', ann(c, r0, R, w, 12)), g2=(name + 'W', 'mesh', join(ann(c, r0, R, w, 8), *[obox(c - d * R * .85, c + d * R * .85, w * .5, .05 * R / .6 + .02, np.cross(d, [1, 0, 0])) for d in (A3(0, 1, 0), A3(0, .5, .866), A3(0, -.5, .866))])), g3=(name + 'W', 'mesh', loft([[A3(x, R * np.cos(t), R * np.sin(t)) + c for t in np.linspace(0, 2 * np.pi, 10, endpoint=False)] for x in (-w / 2, w / 2)])), dens=1.0)
+    U.add(name + 'Rim', [(join(*fl), wood, [BV(.010, 1)]), (ann(c, r1 - .002, R, w * .92, 48), iron, [BV(.004, 1)]), (join(*[dome(c + A3(side * w * .5, np.cos(q) * R * .875, np.sin(q) * R * .875), (side, 0, 0), .012) for q in tn]), iron)], '', bone, low=ann(c, r0, R, w, seg), g1=(name + 'R', 'mesh', ann(c, r0, R, w, 12)), g2=(name + 'W', 'mesh', join(ann(c, r0, R, w, 8), *[obox(c - d * R * .85, c + d * R * .85, w * .5, .05 * R / .6 + .02, np.cross(d, [1, 0, 0])) for d in (A3(0, 1, 0), A3(0, .5, .866), A3(0, -.5, .866))])), g3=(name + 'W', 'mesh', loft([[A3(x, R * np.cos(t), R * np.sin(t)) + c for t in np.linspace(0, 2 * np.pi, 10, endpoint=False)] for x in (-w / 2, w / 2)])), dens=1.0)
     g = dict(g2=(name + 'W', 'mesh', None), g3=(name + 'W', 'mesh', None)); q = hub * .30; X = A3(1, 0, 0)
     sp = lambda n, k: join(*[tube([c + d * hub * .7, c + d * R * .25, c + d * R * .5, c + d * R * .82], [q * 1.0, q * 1.1, q * .8, q * .95], n, (False, False), hint=(1, 0, 0)) if k else tube([c + d * hub * .7, c + d * R * .82], [q * 1.05, q * .95], n, (False, False), hint=(1, 0, 0)) for d in dr])
     U.add(name + 'Spokes', [(sp(10, 1), wood, [])], '', bone, low=sp(4, 0), g1=(name + 'S', 'mesh', sp(3, 0)), dens=.9, **g)
     pr = [(.02, -.75), (.62, -.75), (.72, -.6), (.86, -.5), (1, -.3), (1, .3), (.88, .55), (.74, .8), (.60, 1.05), (.42, 1.12), (.02, 1.15)]; H = lambda pr, n: tf(lathe([(r * hub, y * hub) for r, y in pr], n), np.stack([[0, 1, 0], [side, 0, 0], [0, 0, 1]], 1), c)
     bd = lambda y, r: ring(c + X * side * y * hub, r * hub, hub * .055, X, 24, 6)
-    U.add(name + 'Hub', [(fix(*H(pr, 24)), wood), (join(bd(-.45, .93), bd(.38, 1.0), bd(.78, .80), fix(*H([(.45, 1.10), (.44, 1.24), (.30, 1.32), (.02, 1.34)], 14))), 'iron')], '', bone, low=fix(*H([(.72, -.7), (1, -.3), (1, .35), (.72, .85), (.42, 1.22), (.01, 1.32)], 8)), g1=(name + 'H', 'mesh', fix(*H([(.9, -.7), (1, .35), (.42, 1.25), (.01, 1.3)], 6))), dens=1.0, **g)
+    U.add(name + 'Hub', [(fix(*H(pr, 24)), wood), (join(bd(-.45, .93), bd(.38, 1.0), bd(.78, .80), fix(*H([(.45, 1.10), (.44, 1.24), (.30, 1.32), (.02, 1.34)], 14))), iron)], '', bone, low=fix(*H([(.72, -.7), (1, -.3), (1, .35), (.72, .85), (.42, 1.22), (.01, 1.32)], 8)), g1=(name + 'H', 'mesh', fix(*H([(.9, -.7), (1, .35), (.42, 1.25), (.01, 1.3)], 6))), dens=1.0, **g)
 
 
 def hem(U, name, a, b, drop, n, out, bone='Hull', mat='team', point=.32, wave=.018, tri=None, seed=0, far=True, trim=True, dens=1.0):
