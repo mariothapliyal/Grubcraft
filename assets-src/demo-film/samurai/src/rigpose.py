@@ -215,8 +215,27 @@ def solve_pose(rest, pose_name, V, sword):
                     setf(bs[1])
                 else:
                     setf(1.0)
-            for k, a in zip((1, 2, 3), (25.0, 40.0, 35.0)):
-                pose.local[f'finger1-{k}.{side}'] = axis_angle(b['ax'], np.radians(a))
+            def setth(sc, ob, tb):
+                for k, a in zip((1, 2, 3), (25.0, 40.0, 35.0)):
+                    R_ = axis_angle(b['ax'], np.radians(a * sc))
+                    if k == 1:
+                        R_ = axis_angle(b['p_t'], np.radians(ob)) @ axis_angle(b['f_t'], np.radians(tb)) @ R_
+                    pose.local[f'finger1-{k}.{side}'] = R_
+            if C is not None:    # thumb wraps over the fingers: tip and middle joint on the grip surface, tip level with the index finger
+                pose.fk()
+                it_ = float(np.dot(pose.pt(f'finger2-3.{side}', 'tail') - b['Cc'], g))
+                bt = None
+                for sc in np.linspace(0.6, 3.0, 9):
+                    for ob in range(-60, 61, 20):
+                        for tb in range(-40, 41, 20):
+                            setth(sc, ob, tb); pose.fk()
+                            q3 = pose.pt(f'finger1-3.{side}', 'tail') - b['Cc']; q2 = pose.pt(f'finger1-2.{side}', 'tail') - b['Cc']
+                            e = (np.linalg.norm(q3 - g * np.dot(q3, g)) - (r_grip + 0.004)) ** 2 + 0.5 * (np.linalg.norm(q2 - g * np.dot(q2, g)) - (r_grip + 0.010)) ** 2 + 0.3 * (np.dot(q3, g) - it_) ** 2
+                            if bt is None or e < bt[0]:
+                                bt = (e, sc, ob, tb)
+                setth(*bt[1:])
+            else:
+                setth(1.0, 0, 0)
             shorts.append(b['Wr'] - b['Wk']) if C is not None else None
             info['hand' + side] = dict(add=(b['sadd'], b['aadd']), C=b['Cc'], g=g, n=n_, ax=b['ax'], Rh=b['Rh'], W=b['Wk'], E=b['Ek'], S=S, r=r_grip, cost=best[0])
         if shorts and C is not None and PS['sword'] == 'free':

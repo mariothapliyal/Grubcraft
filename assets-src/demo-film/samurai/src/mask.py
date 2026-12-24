@@ -37,7 +37,7 @@ def menpo_parts(D, V, R_):
         ph = np.linspace(a0, a1, max(4, int(round(na * (a1 - a0) / (2 * lim)))))
         ys = np.linspace(y0, y1, nv or n(8, 3))
         return patch_solid(name, mat, _surf(ph, ys, margin), th, R_(mat), normal_hint=hint)
-    P.append(patch('menpo_up', -0.050, -0.004, nv=n(14, 5)))
+    P.append(patch('menpo_up', -0.050, -0.019, nv=n(14, 5)))
     P.append(patch('menpo_chin', -0.123, -0.073, nv=n(10, 4)))
     for sx in (-1, 1):
         a0, a1 = (46, lim) if sx > 0 else (-lim, -46)
@@ -70,19 +70,19 @@ def menpo_parts(D, V, R_):
     if hero:
         # wrinkles in the cheeks (nasolabial folds, cheek creases) and a rolled rim on the upper edge
         for sx in (-1, 1):
-            for (p0, y0, p1, y1) in ((20, -0.010, 33, -0.044), (44, -0.026, 66, -0.030), (44, -0.038, 64, -0.046), (46, -0.016, 68, -0.014)):
+            for (p0, y0, p1, y1) in ((20, -0.026, 33, -0.048), (44, -0.026, 66, -0.030), (44, -0.038, 64, -0.046), (46, -0.028, 68, -0.026)):
                 ps = [_surf(np.array([sx * (p0 + (p1 - p0) * t)]), np.array([y0 + (y1 - y0) * t]), margin=0.0105)[0, 0] for t in np.linspace(0, 1, 6)]
                 P.append(limb('wrinkle%d_%d' % (sx, p0 + int(abs(y1) * 1000)), 'lacquer', np.array(ps), [0.0022] * 6, n=6, hint=(0, 1, 0), uv_rect=R_('lacquer'), cap_rings=1))
-        ps = [_surf(np.array([ph]), np.array([-0.004]), margin=0.0105)[0, 0] for ph in np.linspace(-78, 78, 17)]
+        ps = [_surf(np.array([ph]), np.array([-0.019]), margin=0.0105)[0, 0] for ph in np.linspace(-78, 78, 17)]
         P.append(limb('menpo_rim', 'lame', np.array(ps), [0.0048] * len(ps), n=8, hint=(0, 1, 0), uv_rect=R_('lame'), cap_rings=1))
     # nostril flare / brow ridge accents as small ellipsoids on the mask
     if D.level < 2:
         for sx in (-1, 1):
             P.append(ellipsoid('nostril%d' % sx, 'lacquer', (sx * 0.015, -0.040, 0.124), (0.009, 0.007, 0.007), nu=n(10, 6), nv=n(6, 4), uv_rect=R_('lacquer')))
     # throat guard: three hanging curved plates round the neck front
-    nplate = 3 if D.level < 2 else 2
+    nplate = 4 if getattr(D, 'hero', False) else (3 if D.level < 2 else 2)
     for k in range(nplate):
-        y1 = -0.118 - k * 0.030
+        y1 = (-0.104 - k * 0.028) if getattr(D, 'hero', False) else (-0.118 - k * 0.030)
         w = 0.058 + 0.007 * k
         G = arc_grid((0, y1, -0.012), (1, 0, 0), (0, 0, 1), (0, 1, 0),
                      lambda s, k=k, w=w: (w + 0.006 * (1 - s) + 0.003 * k, w + 0.014 + 0.006 * (1 - s) + 0.004 * k),

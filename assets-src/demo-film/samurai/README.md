@@ -36,3 +36,7 @@ Triangles now ~68k (lod0) and ~11.9k (lod1).
 Added for heroes (lod 3 in `samurai.LOD`): individual lacing cords on the do, kusazuri, sode and neck guard (7 rows with cords), curved layered shoulder plates, bevelled plates, curved blade with an angled kissaki, crest with ridge, snarling menpo with chipped teeth, moustache, cheek wrinkles and rim, throat guard, shoulder/neck fixes.
 Camera used for the check render (Blender Cycles, not the game): 3.6 m away, 1.1 m high, 40 degrees to his front left, 62 mm lens, low warm sun from behind his right shoulder, dim orange fill from his left: `src/herorender.py`.
 Known weak: cream cloth reads grainy, moustache is a bit blocky, lacquer is still smooth, no mail on the sleeves yet.
+
+
+### hero_red status (2026-12-24): UNFINISHED, stopped
+The separate red hero is paused as he stands (hands closed by per-finger curl + thumb search, smooth one-curve blade, shoulder plates hang, camera 22 deg from front). Detail work moves into the matched v2 cut / v3 parry poses.
