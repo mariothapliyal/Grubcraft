@@ -158,11 +158,12 @@ def slab_vs(n, edge=0.05, extra=()):
     a = np.r_[0, edge * .12, edge * .5, np.linspace(edge, 1 - edge, max(2, n - 5)), 1 - edge * .5, 1 - edge * .12, 1]
     return np.unique(np.r_[a, extra]) if len(extra) else a
 
-def spike(base, tip, r, bend=(0, 0, 0), flat=1.0, up=(0, 0, 1), tip_r=0.0015, sink=0.0, power=0.85, xs=None, n=9, flare=0.0):
-    """A curved horn, claw or thorn, base to tip, with a rounded sunk base."""
-    base, tip, bend = map(lambda a: np.array(a, float), (base, tip, bend)); L = np.linalg.norm(tip - base)
-    ts = np.linspace(0, 1, 7)
-    pts = [base + (tip - base) * t + bend * L * np.sin(np.pi * t) * (1 - .3 * t) for t in ts]
+def spike(base, tip, r, bend=(0, 0, 0), flat=1.0, up=(0, 0, 1), tip_r=0.0015, sink=0.0, power=0.85, xs=None, n=9, flare=0.0, pts=None):
+    """A curved horn, claw or thorn, base to tip, with a sunk base. pts gives the whole path instead."""
+    if pts is None:
+        base, tip, bend = map(lambda a: np.array(a, float), (base, tip, bend)); L = np.linalg.norm(tip - base)
+        ts = np.linspace(0, 1, 7)
+        pts = [base + (tip - base) * t + bend * L * np.sin(np.pi * t) * (1 - .3 * t) for t in ts]
     p = Path(pts, up)
     s = sink / p.length
     pr = [(-s, 0)] + [(t if t > 0 else -s, (r - tip_r) * (1 - t) ** power + tip_r + flare * np.exp(-t * 14)) for t in np.linspace(0, .97, n)] + [(1, 0)]
@@ -190,20 +191,21 @@ class Creature:
         s.name = name; s.parts = []; s.rig = read_glb(rig_glb)
         j = s.rig[0]; s.joints = [j['nodes'][i]['name'] for i in j['skins'][0]['joints']]
     def add(s, name, fn, lods, mat, weight, **kw):
-        """lods: four entries (us, vs) or (nu, nv) or None. weight: a bone name or fn(points)->{bone: array}."""
+        """lods: four entries (us, vs) or (nu, nv) or None; a third item is a stand-in shape for that level. weight: a bone name or fn(points)->{bone: array}."""
         s.parts.append(Part(name, fn, lods, mat, weight, **kw)); return s.parts[-1]
 
     # ---- mesh of one level
     def knots(s, p, l):
         e = p.lods[l]
         if e is None: return None
-        a, b = e
+        a, b = e[:2]
         us = np.linspace(0, 1, a + 1) if np.isscalar(a) else np.array(a)
         vs = np.linspace(0, 1, b + 1) if np.isscalar(b) else np.array(b)
         return us, vs
     def mesh_part(s, p, l, fn, weight):
         k = s.knots(p, l)
         if k is None: return None
+        if len(p.lods[l]) > 2: fn = p.lods[l][2]        # a simpler stand-in shape at this level
         us, vs = k; U, W = np.meshgrid(us, vs)
         P = fn(U, W); N, du, dv = normals(fn, U, W)
         for r in (0, -1):                       # closed tips: one normal for the whole ring
@@ -336,12 +338,12 @@ class Creature:
         os.makedirs(out, exist_ok=True); t0 = time.time(); s.layout(size); tri = []
         for l in range(4):
             ms = s.mesh(l); tri.append(sum(len(m['F']) for m in ms))
-            write_glb(s, ms, f'{out}/{s.name}_lod{l}.glb')
+            write_glb(s, ms, f'{out}/{s.name}_lod{l}.glb', clips=l == 0)
         print('triangles', tri)
         if textures:
             m = s.bake(ss, rays); im = lambda a: Image.fromarray((clamp(a) * 255 + .5).astype(np.uint8))
-            im(to_srgb(m['albedo'])).save(f'{out}/{s.name}_albedo.png'); im(m['normal']).save(f'{out}/{s.name}_normal.png'); im(m['orm']).save(f'{out}/{s.name}_orm.png')
-            im(m['team']).save(f'{out}/{s.name}_team.png'); im(to_srgb(m['emissive'])).save(f'{out}/{s.name}_emissive.png')
+            im(to_srgb(m['albedo'])).save(f'{out}/albedo.png'); im(m['normal']).save(f'{out}/normal.png'); im(m['orm']).save(f'{out}/orm.png')
+            im(m['team']).save(f'{out}/team.png'); im(to_srgb(m['emissive'])).save(f'{out}/emissive.png')
         print('built in %.0f s' % (time.time() - t0)); return tri
 
 def bary(lo, U, W):
@@ -361,7 +363,7 @@ def read_glb(path):
     b = open(path, 'rb').read(); n = struct.unpack('<I', b[12:16])[0]; j = json.loads(b[20:20 + n])
     return j, b[20 + n + 8:]
 def yup(a): return np.stack([a[..., 0], a[..., 2], -a[..., 1]], -1)
-def write_glb(s, ms, path):
+def write_glb(s, ms, path, clips=True):
     """The mesh on the old file's nodes, skin and clips, which are copied unchanged."""
     j0, bin0 = s.rig; j = json.loads(json.dumps(j0)); acc, views, blob = [], [], bytearray()
     def view(data, target=None):
@@ -388,12 +390,13 @@ def write_glb(s, ms, path):
           'JOINTS_0': add(c('J')[used].astype('u1'), 'VEC4', 5121, 34962), 'WEIGHTS_0': add(W.astype('<f4'), 'VEC4', 5126, 34962)}
     ix = add(F.reshape(-1).astype('<u2' if len(used) < 65536 else '<u4'), 'SCALAR', 5123 if len(used) < 65536 else 5125, 34963)
     j['meshes'] = [{'name': s.name, 'primitives': [{'attributes': at, 'indices': ix, 'material': 0}]}]
-    tex = [f'{s.name}_{k}.png' for k in ('albedo', 'normal', 'orm', 'emissive')]
+    tex = [f'{k}.png' for k in ('albedo', 'normal', 'orm', 'emissive')]
     j['images'] = [{'uri': t} for t in tex]; j['samplers'] = [{}]; j['textures'] = [{'source': i, 'sampler': 0} for i in range(4)]
     j['materials'] = [{'name': s.name, 'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}, 'metallicRoughnessTexture': {'index': 2}},
                        'normalTexture': {'index': 1}, 'occlusionTexture': {'index': 2}, 'emissiveTexture': {'index': 3}, 'emissiveFactor': [1, 1, 1]}]
     for sk in j['skins']: sk['inverseBindMatrices'] = old(sk['inverseBindMatrices'])
-    for a in j['animations']:
+    if not clips: j.pop('animations', None)          # the importer reads clips from level 0 only
+    for a in j.get('animations', []):
         for sm in a['samplers']: sm['input'] = old(sm['input']); sm['output'] = old(sm['output'])
     j['accessors'], j['bufferViews'] = acc, views
     while len(blob) % 4: blob.append(0)
@@ -428,7 +431,7 @@ def scan(P, N, name, tile):
         o = o + w[..., k] * ndimage.map_coordinates(a, [P[..., i] / tile * 1024 + 313 * k, P[..., j] / tile * 1024], order=1, mode='grid-wrap')
     return clamp(o, -1.5, 1.5)
 
-MAHOGANY = ('#35150c', '#74351a'); BLACKENED = ('#1f110d', '#51291a'); AMBER = ('#8a4a12', '#e0a044'); FLESH = ('#5b2c40', '#c98084')
+MAHOGANY = ('#31170f', '#643220'); BLACKENED = ('#1f110d', '#51291a'); AMBER = ('#6d3410', '#bd7a2c'); FLESH = ('#5b2c40', '#c98084')
 def chitin(tone=MAHOGANY, edge=AMBER, pit=.017, pit_h=.0012, rim=.03, grain=(1, 1, 1), team=None, mud=0.35, wear=1.0, ribs=None, dark=1.0):
     """Wet beetle shell. Colour: mottled deep brown, going amber and see-through where the plate thins to its
     edge, rubbed pale on the last millimetres. Relief: pits, pores, growth lines, fine scratches, a scanned
@@ -447,13 +450,13 @@ def chitin(tone=MAHOGANY, edge=AMBER, pit=.017, pit_h=.0012, rim=.03, grain=(1, 
         col = col * (1 + .25 * gl)[..., None]
         # a cold oily sheen in patches
         col = mix(col, col * np.array([.55, 1.15, 1.2]) + np.array([.0, .006, .007]), smooth(.15, 1.1, noise(P, 7, 5, 2)) * .5)
-        ee = e + (n2 * .32 + n1 * .25) * rim
-        am = 1 - smooth(rim * .25, rim * 1.35, ee)
+        ee = e + (n2 * .40 + n1 * .75 + .12) * rim
+        am = 1 - smooth(rim * .05, rim * 1.45, ee)
         acol = mix(srgb(edge[0]), srgb(edge[1]), clamp(.45 + n2 * .35 + n3 * .15 - .3 * smooth(.3 * rim, rim, ee)))
         col = mix(col, acol, am * .9)
-        rub = (1 - smooth(.002, .0075, e + n3 * .002 + n2 * .002)) * wear; col = mix(col, srgb('#e8c48c'), rub * .6)
-        chips = smooth(.55, .8, noise(P, 34, 2, 3) + .55 * np.exp(-e / .012) - .35) * wear * smooth(.0, .01, e + .004); h = h - chips * .0011
-        col = mix(col, mix(srgb('#c08a50'), srgb('#6b3b20'), smooth(.2, .8, n3 + .5)), chips * .55)
+        rub = (1 - smooth(.001, .0065, e + n3 * .002 + n2 * .003)) * wear * smooth(-.6, .5, n1 + n2 * .6); col = mix(col, srgb('#dcb27a'), rub * .6)
+        chips = smooth(.62, .8, noise(P, 34, 2, 3) + .60 * np.exp(-e / .010) + .25 * noise(P, 6, 4, 2) - .52) * wear * smooth(.0, .01, e + .004); h = h - chips * .0011
+        col = mix(col, mix(srgb('#a06a3a'), srgb('#4d2814'), smooth(.0, .9, n3 + .5)), chips * .6)
         # scratches: thin, long, few
         s1 = np.abs(noise(P, 16, 0, 2, stretch=(2.6, .5, .9))); s2 = np.abs(noise(P, 14, 4, 2, stretch=(.5, 2.4, 1.6)))
         scr = (np.maximum(1 - s1 / .022, 0) * smooth(.3, .8, noise(P, 6, 3, 2)) + np.maximum(1 - s2 / .02, 0) * smooth(.35, .9, noise(P, 5, 2, 2))) * wear
@@ -461,8 +464,8 @@ def chitin(tone=MAHOGANY, edge=AMBER, pit=.017, pit_h=.0012, rim=.03, grain=(1, 
         col = col * (1 - .55 * pitm)[..., None]
         t = 0.0
         if team is not None:
-            t = clamp(team(c)); worn = clamp(smooth(.42, .7, noise(P, 26, 1, 3) * .7 + .8 * rub + .45 * scr + .35 * np.exp(-e / .01)) + chips)
-            t = t * (1 - .85 * worn) * smooth(.0, .5, t)
+            t = clamp(team(c)); worn = clamp(smooth(.42, .7, noise(P, 26, 1, 3) * .62 + .8 * rub + .45 * scr + .35 * np.exp(-e / .01)) + chips)
+            t = smooth(.38, .62, t * (1 - .85 * worn))
             shade = clamp(.72 + .10 * n1 + .06 * fib + .05 * n2 - .35 * pitm - .15 * scr); col = mix(col, shade[..., None] * np.ones(3) * .86, t)
             h = h + t * .0007
         wet = smooth(-.25, .55, noise(P, 9, 0, 3, stretch=(1.3, 1.3, .55)))
@@ -489,26 +492,26 @@ def flesh(tone=FLESH, fold=70, amp=.0035, along='v', wet=1.0):
         return out(c, h, col, rough)
     return m
 
-def horn_mat(lo='#5a2a0d', hi='#d8963c', tip='#2a150c', ridge=0.0022, rings=26, tip_at=.72):
+def horn_mat(lo='#5a2a0d', hi='#bf7c30', tip='#2a150c', ridge=0.0014, rings=26, tip_at=.72, base_at=.22):
     """Horn: long fibres and uneven growth rings, honey-coloured, dark and polished to the tip, with gouges."""
     def m(c):
         P, N = c.P, c.N; t = c.get('t'); n1 = noise(P, 7, 0, 3); n2 = noise(P, 30, 1, 3); n3 = noise(P, 110, 2, 2)
-        fib = noise(np.stack([np.cos(2 * np.pi * c.u) * 2, np.sin(2 * np.pi * c.u) * 2, t * 1.2], -1), 3.0, 3, 4)
-        rg = np.sin((t + .012 * fib + .01 * n1) * rings * 2 * np.pi * (1 + .25 * t)); rg = np.sign(rg) * np.abs(rg) ** .7 * (1 - smooth(.35, .85, t)) * clamp(.7 + n1)
+        fib = noise(np.stack([np.cos(2 * np.pi * c.u) * 2, np.sin(2 * np.pi * c.u) * 2, t * .45], -1), 3.2, 3, 4)
+        rg = np.sin((t + .0025 * fib + .006 * n1) * rings * 2 * np.pi * (1 + .25 * t)); rg = np.sign(rg) * np.abs(rg) ** .7 * (1 - smooth(.35, .85, t)) * clamp(.55 + .8 * n1)
         d, i = cells(P, .05, 11); g = np.maximum(1 - np.abs(noise(P, 11, 5, 2, stretch=(1.8, .8, .8))) / .03, 0) * smooth(.2, .8, noise(P, 5, 1, 2))
         h = rg * ridge + fib * .0011 + n2 * .0005 + n3 * .0002 - g * .0016
-        col = mix(srgb(lo), srgb(hi), clamp(.52 + .22 * fib + .25 * n1 - .16 * rg)); dk = smooth(tip_at - .25, tip_at + .2, t + .06 * fib)
-        col = mix(col, srgb(tip), dk * .85); base = 1 - smooth(.03, .22, t + .03 * n1); col = mix(col, srgb('#3b1b10'), base * .7)
+        col = mix(srgb(lo), srgb(hi), clamp(.42 + .20 * fib + .30 * n1 - .07 * rg)); dk = smooth(tip_at - .25, tip_at + .2, t + .06 * fib)
+        col = mix(col, srgb(tip), dk * .85); base = 1 - smooth(base_at * .35, base_at, t + .05 * n1 + .03 * fib); col = mix(col, srgb('#3b1b10'), base * .85)
         col = mix(col, srgb('#efd0a0'), clamp(g * .5 + .35 * smooth(.92, 1, t)))
         rough = .26 + .10 * n1 + .12 * g + .06 * np.abs(n3) - .08 * dk + .06 * clamp(-rg)
         return out(c, h, col, rough)
     return m
 
-def eye_mat(glow='#a8e05a', cell=.0075):
+def eye_mat(glow='#a8e05a', cell=.0060):
     """A compound eye: small domed facets, dark, with the Brood's lime light deep inside."""
     def m(c):
         d, i = cells(c.P, cell, 21); f = 1 - (d[..., 0] / cell) ** 2; ed = smooth(.0, .0016, d[..., 1] - d[..., 0])
         n = noise(c.P, 14, 2, 2); r = np.random.default_rng(4).random(i.max() + 1)[i[..., 0]]
         lit = clamp(.55 + .35 * n + .3 * (r - .5)) * ed; g = srgb(glow)
-        col = mix(srgb('#0c1206'), g * .55, lit * .7); return out(c, f * .0014, col, .09 + .12 * (1 - ed), emis=(lit ** 1.6 * .8)[..., None] * g)
+        col = mix(srgb('#0c1206'), g * .45, lit * .6); return out(c, f * .0014, col, .09 + .12 * (1 - ed), emis=(lit ** 1.6 * .8)[..., None] * g)
     return m

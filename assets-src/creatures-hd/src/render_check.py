@@ -17,7 +17,7 @@ for x in list(bpy.data.objects):
     if x not in (o, arm): bpy.data.objects.remove(x)
 m = bpy.data.materials.new('chk'); m.use_nodes = True; nt = m.node_tree; L = nt.links; b = nt.nodes['Principled BSDF']; N = nt.nodes.new
 def tex(k, data=False):
-    t = N('ShaderNodeTexImage'); t.image = bpy.data.images.load(f'{os.path.abspath(a.dir)}/{a.name}_{k}.png'); t.image.colorspace_settings.name = 'Non-Color' if data else 'sRGB'; return t.outputs[0]
+    t = N('ShaderNodeTexImage'); t.image = bpy.data.images.load(f'{os.path.abspath(a.dir)}/{k}.png'); t.image.colorspace_settings.name = 'Non-Color' if data else 'sRGB'; return t.outputs[0]
 if a.grey: b.inputs['Base Color'].default_value = (.35, .35, .35, 1); b.inputs['Roughness'].default_value = .5
 else:
     t = N('ShaderNodeMix'); t.data_type = 'RGBA'; t.blend_type = 'MULTIPLY'; c = [(int(a.team[i:i + 2], 16) / 255) ** 2.2 for i in (0, 2, 4)]; t.inputs[7].default_value = (*c, 1)

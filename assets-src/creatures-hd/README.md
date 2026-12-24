@@ -1,0 +1,20 @@
+# Creatures for the realistic art set
+
+`src/creature_kit.py` is the shared kit: shapes, materials, 2K maps, four detail levels, and weights onto the skeleton
+and clips of the creature's current glb. `src/chitin_guard.py` is the Brood Chitin Guard, the pattern for the other
+creatures. `src/render_check.py` makes Blender check renders (not the game); red in one means a back face shows.
+
+    pip install numpy scipy pillow trimesh embreex rectpack bpy
+    python src/chitin_guard.py OUT --ss 2 --rays 64      # about 45 s; --ss 1 --rays 32 for drafts, about 20 s
+    python src/render_check.py OUT chitinguard sheet.png --views front,back,top,head [--clip Walk:6] [--lod 2]
+    bash /mnt/project-files/tools/check-model OUT        # the folder must carry the model's name
+
+- A part is one closed surface P(u, v) with four mesh densities, a material and a bone. All levels share one UV layout.
+- Stiff plates belong to one bone each. A soft tube runs inside every limb and is all that bends, so shells never stretch.
+- Plates are `slab` or `sleeve` (real thickness, rolled lips). Overlaps are steps in the surface, not painted lines.
+- `Creature.back_faces(level)` lists parts whose inside shows. It should be empty or a few in 100,000.
+- At the lowest two levels legs are plain prisms from joint to joint (`pole`).
+- The rig glb is read from the project folder; set `RIG` and `SCAN_DIR` to use other places.
+
+Finished files: `/mnt/project-files/assets-src/revamp/brood/chitinguard/`.
+Credits: leather grain from ambientCG Leather030 (CC0 1.0). Everything else is original.

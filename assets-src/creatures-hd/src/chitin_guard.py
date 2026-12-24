@@ -85,7 +85,7 @@ BPR = [(t, r * S) for t, r in belly_prof()]
 bel = sweep(bp, BPR, rx=1.0, ry=1.0, xs=lambda a, t: np.where(np.sin(a) < 0, 1 - .20 * np.abs(np.sin(a)) ** 1.5, 1 - .10 * np.sin(a)))
 def bel_feat(u, v):
     t = bel.t_of(v); k = np.mod(t * 7, 1.0); r = (1 - k) / 7 * bp.length
-    return dict(t=t, k=k, edge=np.maximum(r - .004, 0), skin=np.maximum(smooth(.20, .10, k), smooth(.955, .985, k)), dirt=.4 * smooth(.3, .1, k))
+    return dict(t=t, k=k, edge=np.where(t > .88, .05 + .1 * (1 - t), np.maximum(r - .004, 0)), skin=np.maximum(smooth(.20, .10, k), smooth(.955, .985, k) * (t < .9)), dirt=.4 * smooth(.3, .1, k))
 def blend_mat(a, b, key):
     """Two surfaces on one part, mixed by a feature."""
     def m(c):
@@ -104,17 +104,13 @@ cp = [(0, 0), (.0, .10), (.05, .15), (.2, .185), (.38, .25), (.55, .29), (.72, .
 cf = sweep(core, [(t, r * S) for t, r in cp], ry=lambda t: 1.0 + .1 * np.sin(np.pi * t))
 def cw(P):
     y = P[:, 1] / S; h = smooth(-.18, -.36, y); a = smooth(.20, .42, y); return {'Head': h, 'Abd': a, 'Thorax': 1 - h - a}
-cr.add('Chest', cf, rows((20, 14), (12, 8), (7, [0, .1, .4, .75, 1]), (4, [0, .15, .6, 1])), flesh(fold=9, amp=.007), cw, feat=lambda u, v: dict(len=core.length), dens=.55)
-# breastplate under the chest, in three steps
-def Qst(v, t):
-    y = -.24 + .62 * v; a = np.radians(-158 + 136 * t); lift = .012 * np.mod(v * 3, 1.0) ** 1.5
-    C = np.stack([0 * y, y, np.interp(y, [-.24, .05, .38], [.945, .80, .62])], -1); n = unit(np.stack([np.cos(a), -.25 * np.ones_like(a), np.sin(a)], -1))
-    R = np.interp(y, [-.24, -.05, .15, .38], [.17, .27, .315, .29]) + lift
-    return (C + np.stack([np.cos(a) * R, 0 * a, np.sin(a) * R], -1)) * S, n
-def stf(u, v):
-    t = np.where(u <= .75, u / .75, 1 - (u - .75) / .25); k = np.mod(v * 3, 1.0); return dict(edge=np.minimum(np.minimum(t, 1 - t) * .6, np.minimum((1 - k) * .2, v * .6 )), dirt=.5 * smooth(.15, 0, k))
-cr.add('Breast', slab(Qst, .030 * S, share=.75, edge=.06, edge_s=.05), rows((slab_us(11, .75, .06, 2), slab_vs(6, .05, (.30, .332, .345, .64, .665, .68))), (slab_us(8, .75, .06, 2), [0, .05, .32, .345, .655, .68, .95, 1]), None, None), chitin(tone=BLACKENED, mud=.6, rim=.02), 'Thorax', feat=stf, dens=.5)
-
+def chest_feat(u, v):    # three breastplates below, bare skin up the sides
+    t = cf.t_of(v); a = np.abs(np.mod(u + .25, 1.0) - .0); a = np.minimum(a, 1 - a) * 2 * np.pi * .27 * S; k = np.mod(t * 4.2 + .25 * np.cos(2 * np.pi * u) ** 2, 1.0)
+    return dict(len=core.length, side=.30 * S * (1 - .25 * (1 - k)) - a, k=k, edge=np.maximum(np.minimum(.30 * S * (1 - .25 * (1 - k)) - a, (.93 - k) * .2), 0), dirt=.4 * smooth(.2, 0, k))
+def chest_mat(c):
+    x = flesh(fold=30, amp=.005)(c); y = chitin(tone=BLACKENED, rim=.02, mud=.6)(c); y['h'] = y['h'] + .007
+    w = smooth(-.002, .003, c.get('side') + .010 * noise(c.P, 12, 2, 2)) * smooth(.95, .93, c.get('k')) * smooth(.0, .02, c.get('k')); return {k: mix(x[k], y[k], w) for k in x}
+cr.add('Chest', cf, rows((20, 14), (12, 8), (7, [0, .1, .4, .75, 1]), (4, [0, .15, .6, 1])), chest_mat, cw, feat=chest_feat, dens=.75)
 # ------------------------------------------------------------------ the neck shield (pronotum)
 PC = V(0, -.02, .98); PR = V(.365, .345, .335)
 def rim_angle(az):       # how far down the shield reaches: az 0 = front
@@ -185,22 +181,22 @@ for s, sx in SIDES:
     cr.add('Club' + s, leaf[0][0], rows((8, skn(leaf[0][0], [.1, .3, .55, .8, .94])), (5, skn(leaf[0][0], [.4, .85])), (3, skn(leaf[0][0], [.6])), None), chitin(tone=('#8a4a12', '#c9832e'), rim=0, pit=.007, pit_h=.0004), f'Ant.{s}2', inst=leaf, dens=1.1)
 cr.add('Mouth', blob(D(0, -.675, .825), V(.085, .06, .055) * S), rows((10, 6), (7, 4), None, None), flesh(fold=30, amp=.002), 'Head', feat=lambda u, v: dict(len=.15), dens=.7)
 def lab(v, t):
-    a = (t - .5) * 2.0; w = .105 * (1 - .35 * v ** 2); return S * np.stack([w * np.sin(a) / .84, -.665 - .100 * v + .035 * a * a, .915 - .075 * v - .040 * a * a], -1)
+    a = (t - .5) * 2.0; w = .096 * (1 - .28 * v ** 2); return S * np.stack([w * np.sin(a) / .84, -.645 - .120 * v + .035 * a * a, .890 - .050 * v - .040 * a * a], -1)
 def Qlab(v, t): n = plate_normal(lab, v, t); return lab(v, t), n * np.sign(n[..., 2:3])
-cr.add('Labrum', slab(Qlab, .020 * S, share=.7, edge=.1, edge_s=.12), rows((slab_us(8, .7, .1, 2), slab_vs(6, .12)), (slab_us(6, .7, .1, 1), 4), None, None), chitin(rim=.016, pit=.010, pit_h=.0007), 'Head', feat=lambda u, v: dict(edge=(1 - v) * .085))
+cr.add('Labrum', slab(Qlab, .026 * S, share=.7, edge=.1, edge_s=.12), rows((slab_us(8, .7, .1, 2), slab_vs(6, .12)), (slab_us(6, .7, .1, 1), 4), None, None), chitin(rim=.016, pit=.010, pit_h=.0007), 'Head', feat=lambda u, v: dict(edge=(1 - v) * .085))
 
 # the great horn (its first path), keeled and toothed along the top; two cheek prongs
 hornT = lambda c: None
 def keel(a, t):
     up = np.exp(-((np.sin(a) - 1) / .28) ** 2); dn = np.exp(-((np.sin(a) + 1) / .35) ** 2)
     teeth = np.maximum(0, np.sin((np.maximum(t, 0) ** .85) * 7 * 2 * np.pi - .6)) ** .8
-    return 1 + up * (.20 + .26 * teeth * smooth(.10, .2, t) * smooth(.80, .62, t)) + dn * .10
-H = spike(D(0, -.60, .98), D(0, -.98, 1.62), .125 * S, bend=(0, .55, 0), up=(0, -1, 0), power=.80, sink=.035, xs=keel, tip_r=.004, n=14, flare=.03 * S)
+    return 1 + up * (.20 + .26 * teeth * smooth(.22, .32, t) * smooth(.80, .62, t)) + dn * .10
+H = spike(None, None, .118 * S, up=(0, -1, 0), power=.80, xs=keel, tip_r=.004, n=14, flare=.045 * S, pts=[D(0, -.52, .92), D(0, -.475, 1.05), D(0, -.445, 1.16), D(0, -.465, 1.30), D(0, -.66, 1.46), D(0, -.98, 1.62)])
 def hkn(f, n): return skn(f, np.linspace(.03, .985, n))
-cr.add('Horn', H, rows((14, hkn(H, 26)), (10, hkn(H, 14)), (5, skn(H, [.12, .3, .5, .75])), (3, skn(H, [.45]))), horn_mat(), 'Head', feat=lambda u, v: dict(t=v), dens=1.15)
+cr.add('Horn', H, rows((14, hkn(H, 26)), (10, hkn(H, 14)), (5, skn(H, [.12, .3, .5, .75])), (3, skn(H, [.45]))), horn_mat(base_at=.40), 'Head', feat=lambda u, v: dict(t=v), dens=1.15)
 for s, sx in SIDES:
     p = spike(D(sx * .125, -.60, .955), D(sx * .22, -.96, 1.22), .058 * S, bend=(sx * .10, .25, 0), up=(0, 0, 1), sink=.05, tip_r=.003, flare=.022 * S, xs=lambda a, t: 1 + .14 * np.sin(a * 2 + 1) * (1 - t))
-    cr.add('Prong' + s, p, rows((9, hkn(p, 8)), (7, hkn(p, 4)), (4, skn(p, [.4])), (3, skn(p, []))), horn_mat(rings=12), 'Head', feat=lambda u, v: dict(t=v), dens=1.0)
+    cr.add('Prong' + s, p, rows((9, hkn(p, 8)), (7, hkn(p, 4)), (4, skn(p, [.4])), (3, skn(p, []))), horn_mat(rings=12, base_at=.46), 'Head', feat=lambda u, v: dict(t=v), dens=1.0)
 sh = spike(D(0, -.19, 1.28), D(0, -.14, 1.535), .062 * S, bend=(0, -.20, 0), up=(0, -1, 0), sink=.05, flare=.05 * S, tip_r=.003, xs=lambda a, t: 1 + .15 * np.exp(-((np.sin(a) + 1) / .3) ** 2))
 cr.add('NeckHorn', sh, rows((11, hkn(sh, 8)), (8, hkn(sh, 4)), (4, skn(sh, [.4])), (3, skn(sh, []))), horn_mat('#35150c', '#9a5a22', '#1a0d08', rings=9), 'Thorax', feat=lambda u, v: dict(t=v))
 
@@ -222,6 +218,8 @@ def chain(bones, P, bl):
     return w
 def sl(kv):               # a sleeve's outline for level 1: keeps the lips, drops the inside rounding
     n = len(kv); return kv[np.r_[0, 1, 4, 5:n - 5, n - 5, n - 2, n - 1]]
+def pole(path, r0, r1):   # a plain prism from joint to joint for the far levels, so a leg never breaks up
+    f = sweep(path, [(-.03, 0), (-.03, r0 * S), (1.03, r1 * S), (1.03, 0)]); return f.kv, f
 def s2(kv): return kv[[0, 4, len(kv) // 2, -5, -1]]
 def s3(kv): return kv[[0, 5, -6, -1]]
 def ridged(k, amt, ph=0.0): return lambda a, t: 1 + amt * np.abs(np.cos(k * a / 2 + ph)) ** 6
@@ -231,7 +229,7 @@ def limb_feat(f, L):
         ins = np.minimum(v, 1 - v); return dict(edge=np.maximum(np.minimum(t - f.a, f.b - t), 0) * L, t=t, dirt=.5 * (ins < .12), growth=.6 * np.sin(t * L * 420) * smooth(.05, .0, np.minimum(t - f.a, f.b - t) * L))
     return g
 SEG = chitin(tone=BLACKENED, rim=.022, pit=.015, mud=.5, grain=(1, 1, .4))
-AMB = chitin(tone=('#8a4614', '#cf8a30'), edge=('#d9a049', '#f0cd8a'), rim=.016, pit=.012, pit_h=.0008, mud=.25)
+AMB = chitin(tone=('#6b3310', '#a8662a'), edge=('#4a2210', '#8a5222'), rim=.016, pit=.012, pit_h=.0008, mud=.25)
 for n0, pts in LEG.items():
     arm = n0 == 'L1'; k_ = .85 if arm else 1.0
     for s, sx in SIDES:
@@ -243,6 +241,8 @@ for n0, pts in LEG.items():
         ff = sweep(inner, [(a, b * k_ * S) for a, b in r])
         kn0 = np.unique(ff.kv)
         cr.add('Flesh' + n, ff, rows((8, kn0), (6, kn0[[0, 1, 3, 5, 6, 7, 9, 12]]), None, None), flesh(fold=85, amp=.0028), chain(bn, [hip, co, kn, an, ft], .045), feat=lambda u, v, L=inner.length: dict(len=L), dens=.62)
+        # a soft ball in the knee keeps it whole when the leg folds right up
+        cr.add('Ball' + n, blob(kn, V(.074, .074, .074) * k_ * S), rows((8, 5), (6, 4), None, None), flesh(fold=60, amp=.002), bn[2], feat=lambda u, v: dict(len=.17), dens=.4)
         # hip: a thick collar plate
         hpth = Path([hip, co], straight=True)
         cx = sleeve(hpth, [(0, .105 * k_ * S), (.4, .118 * k_ * S), (.8, .108 * k_ * S), (1, .098 * k_ * S)], -.1, 1.15, lip=.014, depth=.045, xs=ridged(3, .06, sx)); cx.a, cx.b = -.1, 1.15
@@ -250,7 +250,7 @@ for n0, pts in LEG.items():
         # thigh
         fp = Path([co, co + (kn - co) * .5 + V(0, 0, .028 * S), kn])
         fe = sleeve(fp, [(0, .078 * k_ * S), (.18, .094 * k_ * S), (.45, .106 * k_ * S), (.72, .096 * k_ * S), (.9, .082 * k_ * S), (1, .080 * k_ * S)], .10, .90, lip=.012, depth=.04, rx=.86, ry=1.10, xs=ridged(3, .09, .5 + sx)); fe.a, fe.b = .10, .90
-        cr.add('Femur' + n, fe, rows((11, np.delete(fe.kv, [3, -4])), (8, sl(fe.kv)), (5, s2(fe.kv)), (3, s3(fe.kv))), SEG, bn[1], feat=limb_feat(fe, fp.length), dens=.95)
+        cr.add('Femur' + n, fe, rows((11, np.delete(fe.kv, [3, -4])), (8, sl(fe.kv)), (5, *pole(fp, .092 * k_, .085 * k_)), (3, *pole(fp, .10 * k_, .09 * k_))), SEG, bn[1], feat=limb_feat(fe, fp.length), dens=.95)
         # kneecap
         kd = unit(unit(kn - co) - unit(an - kn)); out_ = unit(kd + V(sx * .15, 0, .25)); sd = unit(np.cross(out_, unit(an - co))); al = np.cross(sd, out_); R = np.stack([sd, al, out_], 1)
         def cap(u, v, c=kn + out_ * .006, R=R, k=k_):
@@ -258,12 +258,12 @@ for n0, pts in LEG.items():
             m = 1 + .05 * np.sin(3 * a + 1) + .03 * np.sin(7 * a)
             h = h + .10 * np.exp(-(np.cos(a) * f / .16) ** 2) * (v < .6) * smooth(0, .3, f)
             return c + (np.stack([f * m * np.cos(a) * .082, f * m * np.sin(a) * .104, h * .072], -1) * k * S) @ R.T
-        cr.add('Knee' + n, cap, rows((12, [0, .2, .33, .45, .58, .70, .77, 1]), (8, [0, .25, .5, .70, 1]), (5, [0, .35, .70, 1]), None), AMB, lambda P, b=bn: {b[1]: np.full(len(P), .5), b[2]: np.full(len(P), .5)},
+        cr.add('Knee' + n, cap, rows((12, [0, .2, .33, .45, .58, .70, .77, 1]), (8, [0, .25, .5, .70, 1]), (5, [0, .35, .70, 1]), None), AMB, bn[1],
                feat=lambda u, v: dict(edge=np.abs(v - .70) * .17, growth=np.sin(v * 60) * smooth(.3, .6, v) * (v < .7)), dens=1.0)
         # shin: keeled, thorns down the outside
         tp = Path([kn, kn + (an - kn) * .5 + V(sx * .012, 0, 0) * S, an]); rr = [(0, .056), (.12, .066), (.4, .058), (.75, .064), (.93, .076), (1, .078)] if not arm else [(0, .064), (.2, .070), (.6, .062), (1, .060)]
         ti = sleeve(tp, [(a, b * k_ * S) for a, b in rr], .09 if not arm else .16, .93 if not arm else .92, lip=.010, depth=.035, xs=ridged(4, .10, .3 * sx)); ti.a, ti.b = (.09, .93) if not arm else (.16, .92)
-        cr.add('Tibia' + n, ti, rows((10, np.delete(ti.kv, [3, -4])), (7, sl(ti.kv)), (4, s2(ti.kv)), (3, s3(ti.kv))), SEG, bn[2], feat=limb_feat(ti, tp.length), dens=.95)
+        cr.add('Tibia' + n, ti, rows((10, np.delete(ti.kv, [3, -4])), (7, sl(ti.kv)), (4, *pole(tp, .070 * k_, .072 * k_)), (3, *pole(tp, .074 * k_, .062 * k_))), SEG, bn[2], feat=limb_feat(ti, tp.length), dens=.95)
         th = []; outw = unit(V(sx, -.15, .12)); rng = np.random.default_rng(hash_ := (ord(s) * 7 + int(n0[1])))
         if not arm:
             for j, t in enumerate(np.linspace(.22, .84, 4)):
@@ -278,7 +278,7 @@ for n0, pts in LEG.items():
                 a, b = .02 + .93 * j / nb, .02 + .93 * (j + 1) / nb; R0 = .048 - .0042 * j
                 pr += [(a + .012, R0 * .66), (a + .05, R0 * .78), (b - .02, R0 * 1.16), (b - .004, R0 * 1.06)] + ([(b - .002, R0 * .55)] if j < nb - 1 else [])
             ta = sweep(tq, [(a, b * S) for a, b in pr] + [(.985, 0)], xs=ridged(4, .10, .3)); ta.a, ta.b = .02, .98
-            cr.add('Tarsus' + n, ta, rows((8, np.delete(ta.kv, [3 + 5 * j for j in range(5)])), (6, ta.kv[np.r_[0, [i for j in range(5) for i in (2 + 5 * j, 4 + 5 * j)], -2, -1]]), (4, ta.kv[[0, 1, 14, -2, -1]]), (3, ta.kv[[0, 2, -2, -1]])), SEG, bn[3],
+            cr.add('Tarsus' + n, ta, rows((8, np.delete(ta.kv, [3 + 5 * j for j in range(5)])), (6, ta.kv[np.r_[0, [i for j in range(5) for i in (2 + 5 * j, 4 + 5 * j)], -2, -1]]), (4, *pole(tq, .052, .034)), (3, *pole(tq, .056, .036))), SEG, bn[3],
                    feat=lambda u, v, f=ta: dict(edge=.05 * (1 - np.mod((f.t_of(v) - .02) / .93 * nb, 1.0)), dirt=.35 + .5 * smooth(.55, 1, v)), dens=.9)
             g = ft + V(0, 0, .034 * S); cl = []
             for ang in (-38, 26, 160):
@@ -304,7 +304,7 @@ def shield(sx):
         return c + (np.stack([x, y, z], -1) * S) @ R.T
     def feat(u, v):
         a = 2 * np.pi * u; f = np.interp(v, kv, pv[:, 0]); front = v < kv[14]; e = np.where(f < .34, .34 - f, np.where(f < .66, .66 - f, 1.02 - f)) * .24
-        return dict(edge=np.maximum(np.where(front, e, .05), 0), f=f, front=front * 1.0, x=f * np.cos(a) * .188, z=f * np.sin(a) * .355, growth=np.sin(f * 78 + np.sin(3 * a)) * front * smooth(.36, .5, f), dirt=front * .7 * (np.exp(-((f - .355) / .015) ** 2) + np.exp(-((f - .68) / .015) ** 2)))
+        return dict(edge=np.maximum(np.where(front, e, .05), 0), f=f, front=front * 1.0, x=f * np.cos(a) * .188, z=f * np.sin(a) * .355, growth=.6 * np.sin(f * 70 + 2.2 * np.sin(2 * a + 1) + 1.3 * np.sin(5 * a)) * (.6 + .4 * np.sin(3 * a + f * 9)) * front * smooth(.36, .5, f), dirt=front * .7 * (np.exp(-((f - .355) / .015) ** 2) + np.exp(-((f - .68) / .015) ** 2)))
     us = np.unique(np.mod(np.r_[ph, ph + w * .3, ph + w * .62], 1.0)); us = np.unique(np.round(np.r_[0, us[(us > .004) & (us < .996)], 1], 5))
     u1 = np.unique(np.mod(np.r_[ph, ph + w * .62], 1.0)); u1 = np.unique(np.round(np.r_[0, u1[(u1 > .004) & (u1 < .996)], 1], 5))
     return fn, feat, kv, us, u1
@@ -312,7 +312,7 @@ shell_a = chitin(rim=.026, pit=.018, pit_h=.0015, grain=(2, 2, .5), wear=1.35)
 def shield_mat(c):
     f = c.get('f'); fr = c.get('front'); x, z = c.get('x'), c.get('z'); j = noise(c.P, 26, 3, 3) * .010
     band = smooth(.052, .040, np.abs(z - .150 - 1.1 * np.abs(x) * .35 + j)) * fr * smooth(1.02, .92, f)          # a team stripe across the top
-    base = chitin(rim=.026, pit=.018, pit_h=.0015, grain=(2, 2, .5), wear=1.35, team=lambda _: band)(c); am = chitin(tone=('#8a4614', '#cf8a30'), edge=('#d9a049', '#f0cd8a'), rim=.014, pit=.014, team=lambda _: band)(c)
+    base = chitin(rim=.026, pit=.018, pit_h=.0015, grain=(2, 2, .5), wear=1.35, team=lambda _: band)(c); am = chitin(tone=('#6f3711', '#b27230'), edge=('#a56a2a', '#dcae66'), rim=.014, pit=.014, team=lambda _: band)(c)
     w = smooth(.665, .655, f) * fr; r = {k: mix(base[k], am[k], w) for k in base}
     # the living window in the middle: thick, wet, lit from inside, with veins
     g = smooth(.215, .185, f + noise(c.P, 30, 1, 2) * .012) * fr; ve = np.maximum(1 - np.abs(noise(c.P, 24, 2, 3)) / .10, 0); lime = mix(srgb('#4c6f1f'), srgb('#a9d24e'), clamp(.5 + .4 * noise(c.P, 18, 4, 2) - .55 * ve))
@@ -324,7 +324,7 @@ for s, sx in SIDES:
     # the forearm grips the back of the shield: a flared mount
     an, ft = D(sx * .54, -.58, .80), D(sx * .50, -.72, .86); mp = Path([an + (an - ft) * .1, an + (ft - an) * .5, ft], straight=True)
     mt = sleeve(mp, [(0, .058 * S), (.35, .060 * S), (.7, .075 * S), (1, .100 * S)], .04, .60, lip=.010, depth=.03, xs=ridged(4, .10)); mt.a, mt.b = .04, .60
-    cr.add('Mount' + s, mt, rows((10, sl(mt.kv)), (7, s2(mt.kv)), (4, s3(mt.kv)), (3, s3(mt.kv))), SEG, f'{n}.tarsus', feat=limb_feat(mt, mp.length), dens=.8)
+    cr.add('Mount' + s, mt, rows((10, sl(mt.kv)), (7, s2(mt.kv)), (4, s3(mt.kv)), None), SEG, f'{n}.tarsus', feat=limb_feat(mt, mp.length), dens=.8)
 
 if __name__ == '__main__':
     a = argparse.ArgumentParser(); a.add_argument('out'); a.add_argument('--size', type=int, default=2048); a.add_argument('--ss', type=int, default=1); a.add_argument('--rays', type=int, default=48); a.add_argument('--no-tex', action='store_true')
