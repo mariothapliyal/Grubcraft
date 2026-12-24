@@ -41,8 +41,8 @@ def post(L,s,h):
     L.box('darkstone',(x,0,.09),(.46,.52,.32),bev=.03,skip='-z',key='gfoot'); L.lod<3 and not L.gone((x,0,.3)) and L.box('stone',(x,0,.29),(.38,.42,.10),bev=.02,skip='-z',key='gfoot2')
     if L.look=='s1': return
     if L.lod<3:
-        F((x,0,.30),(x,0,h),.085,0)
-        for a in range(4): t=a*PI/2+PI/4; p=V(x+math.cos(t)*.105,math.sin(t)*.125,0); F(p+V(0,0,.32),p+V(0,0,h-.04),.054,1)
+        F((x,0,.30),(x,0,h),.064,0)
+        for a in range(4): t=a*PI/2+PI/4; p=V(x+math.cos(t)*.105,math.sin(t)*.125,0); F(p+V(0,0,.32),p+V(0,0,h-.04),.046,1)
     else: L.box('bone',(x,0,(h+.3)/2),(.32,.34,h-.3),key='gpfar',skip='-z +z')
     if L.lod<2:
         for z in(.52,1.10,1.62): L.gone((x,0,z),.05) or L.lathe('iron',(x,0,z),[(.09,-.002),(.205,0),(.218,.012),(.218,.075),(.205,.087),(.09,.089)],10,key='gband')
@@ -57,14 +57,14 @@ def draw(L):
         paving(L)
         for s in(-1,1):
             post(L,s,PH)
-            for x in((1.84,) if K!='s1' else ()): L.gone((s*x,0,.7),.05) or L.femur((s*x,0,.0),(s*x,0,1.22),.033,minl=1)
+            for x in((1.84,) if K!='s1' else ()): L.gone((s*x,0,.7),.05) or L.femur((s*x,0,.0),(s*x,0,1.22),.028,minl=1)
         if K not in('s1','s2'):
             n=4 if L.lod<2 or L.dmg or L.cells else 1
             for i in range(n):
                 c=(-1.80+3.6*(i+.5)/n,0,UL+.075+.01)
                 if not L.gone(c): L.box('iron',c,(3.6/n-.002,.26,.15),bev=.012,key='glin%d'%n)
             if L.lod<3:
-                for y,r in((-.075,.062),(.075,.062)): [L.gone((s*.92,y,UL+.2)) or L.femur((s*.02,y,UL+.215),(s*1.88,y,UL+.215),r,minl=0) for s in(-1,1)]
+                for y,r in((-.075,.055),(.075,.055)): [L.gone((s*.92,y,UL+.2)) or L.femur((s*.02,y,UL+.215),(s*1.86,y,UL+.215),r,minl=0) for s in(-1,1)]
                 for x in(-1.1,-.36,.36,1.1): L.gone((x,0,UL+.2)) or L.lod>1 or L.box('iron',(x,0,UL+.16),(.07,.30,.24),key='gstr',bev=.008)
             else: L.box('bone',(0,0,UL+.22),(3.7,.24,.12),key='gfem')
         if K in DONE:
