@@ -203,7 +203,7 @@ def gate_set():
     q = gate('Gate Damaged', 65, crack=GCRACK, top=lambda x, y: 9.0 if not -0.9 < y < -0.25 else 2.95)
     spill(q, 16, (-0.8, 0.9), (-2.0, 2.0), (0.06, 0.15), avoid=side_clear, mats=('tile', 'stone', 'tile'))
     out.append(q)
-    q = gate('Gate Battlements Lost', 66, top=lambda x, y: 2.86 + 0.15 * n1(y * 3, 4))
+    q = gate('Gate Battlements Lost', 66, top=lambda x, y: 2.84 + 0.05 * n1(y * 3, 4))
     spill(q, 26, (-0.95, 0.95), (-2.1, 2.1), (0.06, 0.17), avoid=side_clear, mats=('tile', 'tile', 'black'))
     for a, b in (((0.62, 1.5, 0.06), (0.8, 2.3, 0.08)), ((-0.7, -1.5, 0.06), (-0.55, -2.3, 0.08))):
         q.beam('black', a, b, 0.10, 0.09, cut=False, lods=(0, 2))
