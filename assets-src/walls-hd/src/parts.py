@@ -65,9 +65,8 @@ def core(p, mat, xf, xb, z0, z1, y0, y1, inset=0.055, lods=(0,), hi=True, far_on
         V, F = grid(G)
         m = G.shape[1]
         F = [tuple(reversed(f)) for f in F]
-        F.append(tuple(range(m)))
-        F.append(tuple(range(ny * m + m - 1, ny * m - 1, -1)))
-        F = [tuple(reversed(f)) for f in F]
+        F.append(tuple(range(m - 1, -1, -1)))
+        F.append(tuple(range(ny * m, ny * m + m)))
         return V, F
     if hi:
         V, F = mesh(40 if dam else 30, 14)
@@ -155,8 +154,8 @@ def coping(p, x, zr, ze, w, y0, y1, lose=0.0, far=(2, 3), pitch=0.112, soffit='b
         tri = lambda y: np.array([(x + w * 0.97, y, ze - 0.03), (x + w * 0.97, y, ze - 0.004), (x, y, zr - 0.012), (x - w * 0.97, y, ze - 0.004), (x - w * 0.97, y, ze - 0.03)])
         V, F = prism(tri(b), tri(a))
         p.add_hi(soffit, V, F, 'fine', np.eye(3)[:, [1, 0, 2]])
-        p.add_lo(V, F, (0, 2))
-        if 3 in far and i in (0, segs - 1):
+        p.add_lo(V, F, (0, 2, 3) if p._top else (0, 2))
+        if 3 in far and not p._top:
             p.add_lo(V, F[-2:] + [f for f in F[:5] if 4 in f and 0 in f], (3,))
     if ridge:
         ks = np.linspace(y0, y1, 9 if p._top else 2)
@@ -183,7 +182,7 @@ def hip_roof(p, cx, cy, hx, hy, z, H, up=0.1, lose=0.0, pitch=0.115, far=(2, 3),
             o = run * (1 - t) + nn[0] * d
             return np.array({0: (cx + o, cy + q, zz), 1: (cx - q, cy + o, zz), 2: (cx - o, cy - q, zz), 3: (cx + q, cy - o, zz)}[k])
         vm = lambda u, w=w, sl=sl: max(0.0, min(sl * tmax, sl * (1 - abs(u - w) / w)))
-        p.tiles(pos, 2 * w, sl, pitch=pitch, vmax=vm, lose=lose, segv=segv, low=far, seed=seed + k)
+        p.tiles(pos, 2 * w, sl, pitch=pitch, vmax=vm, lose=lose, segv=segv, low=far, seed=seed + k, ribs=trunc == 0)
         # rafters and boards below
         n = max(3, int(w / 0.09))
         for i in range(n):
@@ -228,7 +227,8 @@ def hip_roof(p, cx, cy, hx, hy, z, H, up=0.1, lose=0.0, pitch=0.115, far=(2, 3),
             m = 4
             cs = [pos(0.0 + w * t, sl * t, 0.02) for t in np.linspace(0, tmax, m + 1)]
             for a, b in zip(cs, cs[1:]):
-                p.beam('tile', a, b, 0.085, 0.075, lods=(0,), recipe='beam')
+                e = unit(b - a) * 0.025
+                p.beam('tile', a - e, b + e, 0.085, 0.085, lods=(0,), recipe='beam')
             p.beam('tile', cs[0], cs[-1], 0.085, 0.075, lods=tuple(l for l in far if l == 2))
             o = cs[0]
             if o[2] < p.top(o[0], o[1]):      # ogre tile at the corner

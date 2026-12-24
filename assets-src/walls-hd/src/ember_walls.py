@@ -204,16 +204,19 @@ def stone_run(name, seed, top=None, crack=False, team=False):
 
 
 def stone_post_body(p, half, deck, cell=(0.30, 0.28), jag=0.16, column=True, floor='stone'):
-    pier(p, 'stone', half, -0.36, deck - 0.02, cell=cell, jag=jag, seed=50)
+    # set back so that it fills the wedge behind a 45 degree bend, down to the ground
+    cx = -0.155
+    pier(p, 'stone', half, -0.36, deck - 0.02, cx=cx, cell=cell, jag=jag, seed=50)
     hx, hy = half(deck)
-    paving(p, floor, -hx + 0.02, hx - 0.02, -hy + 0.02, hy - 0.02, deck + 0.012, far=(), cell=(0.26, 0.26))
+    paving(p, floor, cx - hx + 0.02, cx + hx - 0.02, -hy + 0.02, hy - 0.02, deck + 0.012, far=(), cell=(0.26, 0.26))
 
 
-S_HALF = lambda z: (0.475 - 0.075 * z / S_DECK,) * 2
+S_HALF = lambda z: (0.62 - 0.02 * z / S_DECK, 0.475 - 0.075 * z / S_DECK)
 
 
 def stone_wall():
-    out = [stone_run('Stone Wall Run A', 21), stone_run('Stone Wall Run B', 22), stone_run('Stone Wall Run C', 23, team=True)]
+    out = [stone_run('Stone Wall Run A', 21), stone_run('Stone Wall Run B', 22), stone_run('Stone Wall Run C', 23, team=True),
+           half_run(stone_run('Stone Wall Half Run', 31))]
     p = Piece('Stone Wall Post', 24)
     stone_post_body(p, S_HALF, S_DECK)
     p.log('log', (0.08, 0, S_DECK - 0.1), (0.08, 0, 1.92), 0.125, 0.112, 0.22, sides=12, rows=3, lods=(0, 2, 3), low=4)
@@ -275,6 +278,15 @@ def breach(run, name, seed, side):
     return p
 
 
+def half_run(p):
+    """The middle half of a run, for diagonals. It sits a hair low and thin, so where it overlaps its neighbours no two
+    faces share a plane."""
+    p.cut_y(-0.25, 0.25)
+    for q in p.lo + p.hi:
+        q['V'] = np.column_stack([-0.12 + (q['V'][:, 0] + 0.12) * 0.982, q['V'][:, 1], q['V'][:, 2] - 0.009])
+    return p
+
+
 # ---------------------------------------------------------------- castle wall
 C_DECK = 2.00        # level with the gatehouse deck, and where the siege tower's gangway lands
 C_F = lambda z: 0.47 - 0.20 * (z / C_DECK) + 0.07 * max(0.0, 1 - max(z, 0) / C_DECK) ** 2
@@ -316,11 +328,12 @@ def castle_run(name, seed, top=None, crack=False, hole='slit', team=False):
     return p
 
 
-C_HALF = lambda z: (0.52 - 0.085 * z / C_DECK + 0.03 * max(0.0, 1 - max(z, 0) / C_DECK) ** 2,) * 2
+C_HALF = lambda z: (0.655 - 0.055 * z / C_DECK, 0.52 - 0.085 * z / C_DECK + 0.03 * max(0.0, 1 - max(z, 0) / C_DECK) ** 2)
 
 
 def castle_wall():
-    out = [castle_run('Castle Wall Run A', 41), castle_run('Castle Wall Run B', 42, hole='tri'), castle_run('Castle Wall Run C', 43, hole=None, team=True)]
+    out = [castle_run('Castle Wall Run A', 41), castle_run('Castle Wall Run B', 42, hole='tri'), castle_run('Castle Wall Run C', 43, hole=None, team=True),
+           half_run(castle_run('Castle Wall Half Run', 52, hole=None))]
     # joint, bend and step post: a stone pier with a plastered, tiled pillar in line with the parapet
     p = Piece('Castle Wall Post', 44)
     stone_post_body(p, C_HALF, C_DECK, cell=(0.36, 0.315), jag=0.12)

@@ -157,6 +157,54 @@ def area(poly):
     return 0.5 * sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(poly, poly[1:] + poly[:1]))
 
 
+def _saw(q, s, lim):
+    """Part q where s * y <= lim, or None."""
+    V = q['V']
+    D = s * V[:, 1] - lim
+    if D.max() <= 1e-9:
+        return q
+    if D.min() >= -1e-9:
+        return None
+    dmg = q.get('dmg')
+    out, od, F, ids, nxt = [], [], [], {}, {}
+
+    def vid(k, p, d):
+        if k not in ids:
+            ids[k] = len(out)
+            out.append(p)
+            od.append(d)
+        return ids[k]
+    val = (lambda i: dmg[i]) if dmg is not None else (lambda i: 0.0)
+    for f in q['F']:
+        g, cut = [], []
+        for a, b in zip(f, f[1:] + f[:1]):
+            if D[a] <= 0:
+                g.append(vid(a, V[a], val(a)))
+            if (D[a] <= 0) != (D[b] <= 0):
+                t = D[a] / (D[a] - D[b])
+                k = (min(a, b), max(a, b))
+                i = vid(k, V[a] + (V[b] - V[a]) * t, val(a) + (val(b) - val(a)) * t)
+                g.append(i)
+                cut.append((i, D[a] <= 0))
+        if len(g) >= 3:
+            F.append(tuple(g))
+        if len(cut) == 2:       # the face leaves at one point and comes back at the other: the cap runs the other way
+            o, i = (cut[0][0], cut[1][0]) if cut[0][1] else (cut[1][0], cut[0][0])
+            nxt[i] = o
+    while nxt:
+        i0, j = nxt.popitem()
+        loop = [i0]
+        while j != i0 and j in nxt:
+            loop.append(j)
+            j = nxt.pop(j)
+        if j == i0 and len(loop) >= 3:
+            F.append(tuple(loop))
+    q = dict(q, V=np.array(out), F=F)
+    if dmg is not None:
+        q['dmg'] = np.array(od)
+    return q
+
+
 # ---------------------------------------------------------------- the piece
 class Piece:
     def __init__(self, name, seed=1, top=None, crack=None, char=0.0, fp=None):
@@ -368,7 +416,7 @@ class Piece:
         q = 6
         r2 = r + tr * 1.3
         ring = lambda t, rr: np.array([c + R[:, 0] * t + (R[:, 1] * math.cos(2 * math.pi * j / q) + R[:, 2] * math.sin(2 * math.pi * j / q)) * rr * 1.06 for j in range(q)])
-        A, B, C = ring(-h / 2, r * 0.68), ring(0, r2 * 1.03), ring(h / 2, r * 0.68)       # closed down onto the post at both ends
+        A, B, C = ring(-h / 2, r * 0.45), ring(0, r2 * 1.03), ring(h / 2, r * 0.45)       # closed down onto the post at both ends
         V, F = np.vstack([A, B, C]), [(i * q + j, i * q + (j + 1) % q, i * q + q + (j + 1) % q, i * q + q + j) for i in (0, 1) for j in range(q)]
         self.add_lo(V, F, lods, smooth=True)
 
@@ -613,7 +661,7 @@ class Piece:
                 self.add_lo(Vs, Fs, (lod,))
 
     # --- roof tiles
-    def tiles(self, pos, lu, lv, pitch=0.115, r=0.030, row=0.13, vmax=None, lods=(0, ), lose=0.0, segv=1, low=None, under=True, seed=3):
+    def tiles(self, pos, lu, lv, pitch=0.115, r=0.030, row=0.13, vmax=None, lods=(0, ), lose=0.0, segv=1, low=None, under=True, seed=3, ribs=True):
         """Hongawara: round cover tiles running up the slope over shallow pans. pos(u, v, d) is the roof surface
         (u along the eave, v up the slope, d outward); vmax(u) trims a hip. `lose` is the share of tiles gone."""
         vmax = vmax or (lambda u: lv)
@@ -681,24 +729,27 @@ class Piece:
                     continue
             else:
                 lo_v, hi_v = 0, L
-            prof = [(u0, 0.004), (uc - r * 1.1, 0.012), (uc, r + 0.022), (uc + r * 1.1, 0.012), (u1, 0.004)]
-            if 0 in lods:
-                P = np.zeros((5, segv + 1, 3))
+            prof = [(u0, 0.004), (uc - r * 1.1, 0.010)] + [(uc - math.cos(q) * r, 0.014 + math.sin(q) * r) for q in (0.75, math.pi / 2, math.pi - 0.75)] + [(uc + r * 1.1, 0.010), (u1, 0.004)]
+            near = prof
+            for lod in ((0, 2) if low and 2 in low and ribs else (0,)):
+                prof = near if lod == 0 else [(u0, 0.004), (uc, r + 0.022), (u1, 0.004)]
+                P = np.zeros((len(prof), segv + 1, 3))
                 for i, (u, d) in enumerate(prof):
                     vm = vmax(u) if vmax else L
                     for j, t in enumerate(cv):
                         v = lo_v + (hi_v - lo_v) * t
                         P[i, j] = pos(u, min(v, max(vm, 0)) if hi_v == L else v, d)
                 V, F = grid(P)
-                n0 = len(V)
-                V = np.vstack([V, [pos(uc - r * 1.1, lo_v, -0.012), pos(uc + r * 1.1, lo_v, -0.012)]])
-                s = segv + 1
-                F.append((n0, n0 + 1, 3 * s, 2 * s))
-                F.append((n0, 2 * s, s))
-                self.add_lo(V, F, (0,))
+                if lod == 0:            # the round end over the eave
+                    n0, s = len(V), segv + 1
+                    V = np.vstack([V, [pos(uc - r * 1.1, lo_v, -0.012), pos(uc + r * 1.1, lo_v, -0.012)]])
+                    F.append((n0, n0 + 1, 5 * s, 4 * s, 3 * s, 2 * s, s))
+                self.add_lo(V, F, (lod,))
         if low:
             for lod in low:
-                n = 1 if lod == 3 or not self._top else 4
+                if lod == 2 and ribs:
+                    continue
+                n = 1 if not self._top else 4
                 for i in range(n):
                     ua, ub = lu * i / n, lu * (i + 1) / n
                     if self._top and not ok3(pos((ua + ub) / 2, 0.5 * max(vmax((ua + ub) / 2), 0.05), 0)):
@@ -773,6 +824,21 @@ class Piece:
                     f = F[len(F) // 2]
                     n = np.cross(V[f[1]] - V[f[0]], V[f[2]] - V[f[0]])
                     self.add_hi('crest', V, F if np.dot(n, N) * d > 0 else [tuple(reversed(f)) for f in F], 'dense', R)
+
+    def cut_y(self, y0, y1):
+        """Saw everything off at y0 and y1, closing the cut ends of whatever was closed."""
+        for key in ('lo', 'hi'):
+            keep = []
+            for q in getattr(self, key):
+                for s, lim in ((1, y1), (-1, -y0)):
+                    q = _saw(q, s, lim)
+                    if q is None:
+                        break
+                if q is not None:
+                    if key == 'lo':
+                        q.update(c=q['V'].mean(0), lo=q['V'].min(0), hi=q['V'].max(0))
+                    keep.append(q)
+            setattr(self, key, keep)
 
     def tris(self, lod):
         return sum(len(f) - 2 for q in self.lo if lod in q['lods'] for f in q['F'])

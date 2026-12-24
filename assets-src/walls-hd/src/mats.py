@@ -130,7 +130,7 @@ def build(key):
     if key == 'plaster':
         d = tex(img('Ground048', 'Color', True)).outputs[0]
         d = n.new('ShaderNodeHueSaturation', {'Saturation': 0.75, 'Color': d}).outputs[0]
-        d = n.mix(1.0, d, (1.75, 1.45, 1.05), 'MULTIPLY')
+        d = n.mix(1.0, d, (1.40, 1.26, 1.02), 'MULTIPLY')
         dm = n.step(sep[2], 0.3, 0.7)
         col = n.mix(dm, col, d)
         dh = tex(img('Ground048', 'Displacement')).outputs[0]

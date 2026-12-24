@@ -10,7 +10,7 @@ import numpy as np
 from geom import Piece, INF, n1, rot, unit
 from parts import (FOOT, pier, paving, coping, hip_roof, nobori, lantern, studs, crack_line, spill)
 
-Piece = partial(Piece, fp=(0.76, 2.0))        # wreckage stays inside the footprint
+Piece = partial(Piece, fp=(0.76, 1.92))        # wreckage stays inside the footprint
 
 FLOOR = 0.04
 PASS = 1.42
@@ -107,9 +107,8 @@ def gate(name, seed, top=None, crack=None, peel=0.3, roof=True):
                 studs(p, [(sx * 0.194, y + d, z) for d in (-0.11, 0.0, 0.11)], (sx, 0, 0), 0.020, 'bronze')
         # wing wall out to the neighbouring tile: pointed logs, as the palisade
         p.tag = 'wall'
-        for k in range(1):
-            yy = sy * (1.835 + 0.10 * k)
-            p.log('log', (0.0, yy, -0.4), (0.0, yy, 1.9), 0.075, 0.066, 0.2, sides=10, rows=2, lods=(0, 2, 3), low=4)
+        yy = sy * 1.835
+        p.log('log', (0.0, yy, -0.4), (0.0, yy, 1.9), 0.075, 0.066, 0.2, sides=10, rows=2, lods=(0, 2, 3), low=4)
         # rear prop, clear of the doors, which open flat against the passage side
         p.tag = 'frame'
         p.beam('timber', (0.62, y + sy * 0.10, 0.0), (0.12, y + sy * 0.10, 1.55), 0.13, 0.13, lods=(0, 2))
@@ -124,11 +123,11 @@ def gate(name, seed, top=None, crack=None, peel=0.3, roof=True):
     # beams over the passage
     p.tag = 'frame'
     B = dict(lods=(0, 2, 3))
-    p.beam('black', (0, -2.02, G_LINT + 0.10), (0, 2.02, G_LINT + 0.10), 0.26, 0.20, **B)
-    p.beam('black', (0, -2.16, G_LINT + 0.42), (0, 2.16, G_LINT + 0.42), 0.40, 0.22, **B)
+    p.beam('black', (0, -1.88, G_LINT + 0.10), (0, 1.88, G_LINT + 0.10), 0.26, 0.20, **B)
+    p.beam('black', (0, -1.92, G_LINT + 0.42), (0, 1.92, G_LINT + 0.42), 0.40, 0.22, **B)
     p.tag = 'trim'
     for sy in (-1, 1):
-        for z, w, h, e in ((G_LINT + 0.10, 0.28, 0.215, 2.0), (G_LINT + 0.42, 0.415, 0.235, 2.13)):
+        for z, w, h, e in ((G_LINT + 0.10, 0.28, 0.215, 1.86), (G_LINT + 0.42, 0.415, 0.235, 1.89)):
             p.box('bronze', (0, sy * e, z), (w, 0.10, h), lods=(0,), recipe='fine')
     for y in (-1.05, -0.35, 0.35, 1.05):        # frog-leg struts and nail covers
         p.box('timber', (0, y, G_LINT + 0.255), (0.16, 0.26, 0.11), lods=(0, 2))
@@ -137,18 +136,18 @@ def gate(name, seed, top=None, crack=None, peel=0.3, roof=True):
     # brackets and the roof
     p.tag = 'roof'
     zr, ze = 3.42, 2.92
-    for y in np.linspace(-1.8, 1.8, 7):
+    for y in np.linspace(-1.7, 1.7, 7):
         p.beam('timber', (-0.52, y, G_LINT + 0.58), (0.52, y, G_LINT + 0.58), 0.09, 0.10, lods=(0, 2))
         p.box('timber', (0, y, (G_LINT + 0.6 + zr) / 2), (0.09, 0.09, zr - G_LINT - 0.72), lods=(0,), grain=2)
     for sx in (-1, 1):
-        p.beam('black', (sx * 0.46, -2.1, ze + 0.01), (sx * 0.46, 2.1, ze + 0.01), 0.10, 0.09, lods=(0, 2))
-    coping(p, 0, zr, ze, 0.74, -2.12, 2.12, lose=lose, pitch=0.118, soffit='raw')
+        p.beam('black', (sx * 0.46, -1.88, ze + 0.01), (sx * 0.46, 1.88, ze + 0.01), 0.10, 0.09, lods=(0, 2))
+    coping(p, 0, zr, ze, 0.74, -1.90, 1.90, lose=lose, pitch=0.118, soffit='raw')
     for sy in (-1, 1):
         for sx in (-1, 1):          # barge boards
-            p.beam('lacquer', (sx * 0.76, sy * 2.13, ze - 0.04), (0, sy * 2.13, zr - 0.02), 0.04, 0.11, lods=(0, 2), up=(sx * 0.5, 0, 0.8))
-        p.box('bronze', (0, sy * 2.155, zr - 0.10), (0.16, 0.03, 0.2), lods=(0,), recipe='fine')
-        if p.top(0, sy * 2.1) > zr:
-            p.box('tile', (0, sy * 2.12, zr + 0.10), (0.15, 0.10, 0.26), lods=(0, 2))
+            p.beam('lacquer', (sx * 0.76, sy * 1.91, ze - 0.04), (0, sy * 1.91, zr - 0.02), 0.04, 0.11, lods=(0, 2), up=(sx * 0.5, 0, 0.8))
+        p.box('bronze', (0, sy * 1.935, zr - 0.10), (0.16, 0.03, 0.2), lods=(0,), recipe='fine')
+        if p.top(0, sy * 1.88) > zr:
+            p.box('tile', (0, sy * 1.90, zr + 0.10), (0.15, 0.10, 0.26), lods=(0, 2))
     return p
 
 
@@ -168,7 +167,7 @@ def site_gate(seed, h, deck=None):
     return s
 
 
-def scaffold(s, side, h, y0=1.15, y1=2.15, x0=0.72, x1=1.12):
+def scaffold(s, side, h, y0=1.52, y1=1.96, x0=0.86, x1=1.14):
     for x in (x0, x1):
         for y in (side * y0, side * y1):
             s.log('raw', (x, y, -0.2), (x, y, h), 0.035, 0.03, sides=6, lods=(0, 2, 3), low=3, fat=1.3)
@@ -183,9 +182,9 @@ def scaffold(s, side, h, y0=1.15, y1=2.15, x0=0.72, x1=1.12):
     s.log('raw', (x1, side * y0, 0.05), (x1, side * y1, 0.9), 0.025, sides=6, lods=(0,), low=3)
     # ladder
     for d in (-0.13, 0.13):
-        s.log('raw', (x1 + 0.45, side * (y0 + 0.5) + d, -0.05), (x1 + 0.05, side * (y0 + 0.5) + d, min(h, 2.2)), 0.024, sides=6, lods=(0, 2), low=3)
+        s.log('raw', (x1 + 0.45, side * (y0 + 0.24) + d, -0.05), (x1 + 0.05, side * (y0 + 0.24) + d, min(h, 2.2)), 0.024, sides=6, lods=(0, 2), low=3)
     for t in np.linspace(0.1, 0.92, 8):
-        s.log('raw', (x1 + 0.45 - 0.4 * t, side * (y0 + 0.5) - 0.15, min(h, 2.2) * t), (x1 + 0.45 - 0.4 * t, side * (y0 + 0.5) + 0.15, min(h, 2.2) * t), 0.017, sides=5, lods=(0,))
+        s.log('raw', (x1 + 0.45 - 0.4 * t, side * (y0 + 0.24) - 0.15, min(h, 2.2) * t), (x1 + 0.45 - 0.4 * t, side * (y0 + 0.24) + 0.15, min(h, 2.2) * t), 0.017, sides=5, lods=(0,))
 
 
 def side_clear(x, y):
@@ -201,7 +200,7 @@ def gate_set():
             3: lambda q: not (q['c'][2] > 2.75) and not (q['c'][2] > 2.26 and abs(q['c'][1]) < 1.3) and q['c'][1] >= 0,
             4: lambda q: not (q['c'][2] > 2.75) and not (q['c'][2] > 2.26 and abs(q['c'][1]) < 1.3) and q['c'][1] < 0}, s)
     out = [p, s, leaf('Gate Leaf', 63, FLOOR + 0.03, 2.22), leaf('Gate Leaf Broken', 64, FLOOR + 0.03, 2.22, True)]
-    q = gate('Gate Damaged', 65, crack=GCRACK, top=lambda x, y: 9.0 if not (-0.9 < y < -0.25 and x > -0.1) else 2.95)
+    q = gate('Gate Damaged', 65, crack=GCRACK, top=lambda x, y: 9.0 if not -0.9 < y < -0.25 else 2.95)
     spill(q, 16, (-0.8, 0.9), (-2.0, 2.0), (0.06, 0.15), avoid=side_clear, mats=('tile', 'stone', 'tile'))
     out.append(q)
     q = gate('Gate Battlements Lost', 66, top=lambda x, y: 2.86 + 0.15 * n1(y * 3, 4))
@@ -211,12 +210,12 @@ def gate_set():
     out.append(q)
     q = gate('Gate Partial Gap', 67, top=lambda x, y: 9.0 if y < -0.9 else (2.62 if y < 0.2 else 0.95 + 0.25 * n1(y * 4, 3)))
     spill(q, 30, (-0.95, 1.0), (1.42, 2.3), (0.07, 0.2), mats=('tile', 'stone', 'black', 'tile'))
-    q.box('lacquer', (0.75, 1.80, 0.17), (0.34, 1.0, 0.32), lods=(0, 2, 3), rz=0.35)
+    q.beam('lacquer', (0.60, 1.56, 0.17), (0.64, 1.9, 0.16), 0.24, 0.30, cut=False, lods=(0, 2, 3))
     out.append(q)
     q = gate('Gate Breach', 68, top=lambda x, y: 0.62 + 0.3 * n1(y * 4, 3))
     spill(q, 54, (-1.05, 1.1), (-2.3, 2.3), (0.06, 0.2), avoid=side_clear, mats=('tile', 'stone', 'black', 'tile', 'lacquer'))
-    q.box('lacquer', (0.72, 1.85, 0.17), (0.34, 1.0, 0.32), lods=(0, 2, 3), rz=0.3)
-    q.beam('black', (-0.75, -1.48, 0.10), (-0.55, -2.4, 0.16), 0.24, 0.2, cut=False, lods=(0, 2, 3))
+    q.beam('lacquer', (0.60, 1.56, 0.17), (0.64, 1.9, 0.16), 0.24, 0.30, cut=False, lods=(0, 2, 3))
+    q.beam('black', (-0.62, -1.60, 0.10), (-0.55, -1.9, 0.30), 0.22, 0.2, cut=False, lods=(0, 2, 3))
     out.append(q)
     return out
 
