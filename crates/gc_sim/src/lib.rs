@@ -74,6 +74,7 @@ pub mod ramps;
 mod regiments;
 pub mod reinforce;
 pub mod relations;
+pub mod research;
 pub mod rivers;
 mod room;
 pub mod scenario;
@@ -125,6 +126,7 @@ pub use production::Production;
 pub use regiments::{
     ABOUT_FACE_TICKS, Doing, Feedback, Order, RegimentHandle, RegimentView, Regiments, Waiting,
 };
+pub use research::{Research, ResearchStats};
 pub use stances::Stances;
 use structures::Work;
 pub use structures::{
@@ -931,8 +933,14 @@ pub enum Command {
         regiment: RegimentHandle,
         structure: StructureHandle,
     },
-    /// Conquest: call off a building still going up, or its tier upgrade,
-    /// for most of what it cost.
+    /// Conquest: a building begins study `item` of the match's research
+    /// (see [`research`]), paid for now.
+    Research {
+        structure: StructureHandle,
+        item: u8,
+    },
+    /// Conquest: call off a building still going up, its tier upgrade or
+    /// its study, for most of what it cost.
     CallOff { structure: StructureHandle },
     /// Conquest: a building queues a regiment of type `unit` (see
     /// [`production`]), paid for now.
@@ -1304,6 +1312,7 @@ impl Command {
             | Command::Train { .. }
             | Command::Untrain { .. }
             | Command::Upgrade { .. }
+            | Command::Research { .. }
             | Command::UsePower { .. }
             | Command::Cast { .. }
             | Command::Evolve { .. }
@@ -2200,6 +2209,24 @@ impl World {
         c.can_upgrade(player, h).map(|(_, to)| to)
     }
 
+    /// Whether `player`'s building `h` could begin study `item` now, and if
+    /// not, why: the check [`Command::Research`] makes.
+    pub fn can_research(
+        &self,
+        player: PlayerId,
+        h: StructureHandle,
+        item: u8,
+    ) -> Result<(), Refusal> {
+        let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
+        c.can_study(player, h, item).map(drop)
+    }
+
+    /// The match's research: its studies, and what each side knows and has
+    /// under way (Conquest only).
+    pub fn research(&self) -> Option<&Research> {
+        Some(&self.conquest.as_ref()?.research)
+    }
+
     /// Whether a building of type `building` could go up now with its
     /// north-west tile at `tile`, turned `turn` quarter turns, and if not,
     /// why: the check [`Command::SpawnStructure`] makes.
@@ -2681,6 +2708,13 @@ impl World {
             if !self.gut_fog.banks.is_empty() && self.tick.is_multiple_of(TICKS_PER_SECOND) {
                 self.gut_fog.tend(self.tick);
                 self.vision.drift(self.gut_fog.banks.iter().map(|b| b.at));
+            }
+            if let Some(c) = &self.conquest
+                && !self.scratch
+            {
+                for &(owner, item) in &c.research.done {
+                    self.events.researched(owner, item);
+                }
             }
             self.raise_trained();
         } else if !self.heroes.is_empty() {
@@ -3369,6 +3403,10 @@ impl World {
                 .conquest
                 .as_mut()
                 .is_some_and(|c| c.upgrade(pc.player, structure)),
+            Command::Research { structure, item } => self
+                .conquest
+                .as_mut()
+                .is_some_and(|c| c.study(pc.player, structure, item)),
             Command::Rally { structure, at } => self
                 .conquest
                 .as_mut()

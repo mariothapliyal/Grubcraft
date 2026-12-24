@@ -119,6 +119,9 @@ pub enum Event {
         regiment: RegimentHandle,
         trick: crate::tricks::Trick,
     },
+    /// A side finished study `item` of its match's research (see
+    /// [`crate::research`]).
+    Researched { owner: crate::PlayerId, item: u8 },
     /// A hidden trap went off (see [`crate::traps`]); its handle is no
     /// longer live.
     Sprung(crate::traps::Sprung),
@@ -456,6 +459,11 @@ impl Events {
     /// Tell of a troop's own doing (see [`Event::Tricked`]).
     pub(crate) fn tricked(&mut self, regiment: RegimentHandle, trick: crate::tricks::Trick) {
         self.list.push(Event::Tricked { regiment, trick });
+    }
+
+    /// Tell of a side's finished study (see [`Event::Researched`]).
+    pub(crate) fn researched(&mut self, owner: crate::PlayerId, item: u8) {
+        self.list.push(Event::Researched { owner, item });
     }
 
     /// Tell of a regiment giving itself up (see [`Event::Surrendered`]).

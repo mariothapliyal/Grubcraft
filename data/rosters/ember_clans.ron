@@ -238,7 +238,7 @@
             hp: 1200,
             armour: Structure,
             footprint: (3, 3),
-            effect: "Weapon and armour research is planned. Nothing to research here yet.",
+            effect: "Studies steel, plate, nerve and, at tier 3, one great work for every regiment you have.",
         ),
         (
             name: "Watchtower",
@@ -1182,6 +1182,56 @@
                 ranged: Some((range: 44.0, damage: 80, reload: 10.0, accuracy: 60)),
                 mass: Heavy,
             ),
+        ),
+    ],
+    // Research (docs/51-research.md): three lines of three levels, then one
+    // of two. First-pass numbers, the same for every faction.
+    research: [
+        (
+            name: "Folded Steel",
+            at: "Forge",
+            effect: Weapons,
+            levels: [
+                (tier: 1, cost: (grub: 100, marrow: 25), time: 45.0),
+                (tier: 2, cost: (grub: 175, marrow: 75), time: 60.0),
+                (tier: 3, cost: (grub: 250, marrow: 125), time: 75.0),
+            ],
+        ),
+        (
+            name: "Lacquered Plate",
+            at: "Forge",
+            effect: Armour,
+            levels: [
+                (tier: 1, cost: (grub: 100, marrow: 25), time: 45.0),
+                (tier: 2, cost: (grub: 175, marrow: 75), time: 60.0),
+                (tier: 3, cost: (grub: 250, marrow: 125), time: 75.0),
+            ],
+        ),
+        (
+            name: "Way of the Vigil",
+            at: "Forge",
+            effect: Nerve,
+            levels: [
+                (tier: 1, cost: (grub: 75, marrow: 25), time: 45.0),
+                (tier: 2, cost: (grub: 125, marrow: 50), time: 60.0),
+                (tier: 3, cost: (grub: 175, marrow: 100), time: 75.0),
+            ],
+        ),
+        (
+            name: "Thunder of Hooves",
+            at: "Forge",
+            effect: Charge,
+            levels: [
+                (tier: 3, cost: (grub: 250, marrow: 150), time: 90.0),
+            ],
+        ),
+        (
+            name: "Endless Quivers",
+            at: "Forge",
+            effect: Volleys,
+            levels: [
+                (tier: 3, cost: (grub: 250, marrow: 150), time: 90.0),
+            ],
         ),
     ],
 )

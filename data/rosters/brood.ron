@@ -128,7 +128,7 @@
             armour: Living,
             footprint: (3, 3),
             flags: [Evolutions],
-            effect: "Unlocks evolutions: tier-1 regiments can cocoon into their tier-2 forms anywhere on the field.",
+            effect: "Unlocks evolutions: tier-1 regiments can cocoon into their tier-2 forms anywhere on the field. Studies limbs, chitin, nerve and, at tier 3, one great work for every regiment you have.",
         ),
         (
             name: "Moth Roost",
@@ -1143,6 +1143,56 @@
                 ranged: Some((range: 44.0, damage: 80, reload: 10.0, accuracy: 60)),
                 mass: Heavy,
             ),
+        ),
+    ],
+    // Research (docs/51-research.md): three lines of three levels, then one
+    // of two. First-pass numbers, the same for every faction.
+    research: [
+        (
+            name: "Barbed Limbs",
+            at: "Chrysalis Chamber",
+            effect: Weapons,
+            levels: [
+                (tier: 2, cost: (grub: 100, marrow: 25), time: 45.0),
+                (tier: 2, cost: (grub: 175, marrow: 75), time: 60.0),
+                (tier: 3, cost: (grub: 250, marrow: 125), time: 75.0),
+            ],
+        ),
+        (
+            name: "Thickened Chitin",
+            at: "Chrysalis Chamber",
+            effect: Armour,
+            levels: [
+                (tier: 2, cost: (grub: 100, marrow: 25), time: 45.0),
+                (tier: 2, cost: (grub: 175, marrow: 75), time: 60.0),
+                (tier: 3, cost: (grub: 250, marrow: 125), time: 75.0),
+            ],
+        ),
+        (
+            name: "One Mind",
+            at: "Chrysalis Chamber",
+            effect: Nerve,
+            levels: [
+                (tier: 2, cost: (grub: 75, marrow: 25), time: 45.0),
+                (tier: 2, cost: (grub: 125, marrow: 50), time: 60.0),
+                (tier: 3, cost: (grub: 175, marrow: 100), time: 75.0),
+            ],
+        ),
+        (
+            name: "Quickened Blood",
+            at: "Chrysalis Chamber",
+            effect: March,
+            levels: [
+                (tier: 3, cost: (grub: 250, marrow: 150), time: 90.0),
+            ],
+        ),
+        (
+            name: "Knitting Flesh",
+            at: "Chrysalis Chamber",
+            effect: Mending,
+            levels: [
+                (tier: 3, cost: (grub: 250, marrow: 150), time: 90.0),
+            ],
         ),
     ],
 )

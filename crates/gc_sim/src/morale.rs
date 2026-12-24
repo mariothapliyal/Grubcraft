@@ -233,7 +233,8 @@ pub(crate) fn break_at_now(regs: &Regiments, i: usize) -> u8 {
     }
     let led = if regs.led[i] { LED_BREAK } else { 0 };
     let ranks = veterancy::RANK_BREAK * veterancy::rank_of(regs, i);
-    base.saturating_sub(led + ranks)
+    let nerve = regs.lore_of(i).nerve();
+    base.saturating_sub(led + ranks + nerve)
 }
 
 /// Regiment `i`'s hit points left, in percent of its full strength's.

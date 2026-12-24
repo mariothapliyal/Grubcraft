@@ -21,6 +21,46 @@ pub struct Roster {
     /// at an attacker's camp (`from: Camp`), each with a `piece`.
     #[serde(default)]
     pub siege_kit: Vec<Unit>,
+    /// What its buildings study (docs/51-research.md).
+    #[serde(default)]
+    pub research: Vec<Line>,
+}
+
+/// A line of research: its levels are studied in order. The lines whose
+/// effect comes in no levels are one choice: a side has one of them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Line {
+    pub name: String,
+    /// The building that studies it.
+    pub at: String,
+    pub effect: Lesson,
+    pub levels: Vec<Level>,
+}
+
+/// One level of a [`Line`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Level {
+    /// The main-building tier it needs.
+    pub tier: u8,
+    pub cost: Cost,
+    /// Seconds at Standard tempo.
+    pub time: f64,
+}
+
+/// What a line of research does, in `gc_data::conquest`'s `EFFECT_*` order.
+#[derive(Clone, Copy, Deserialize)]
+pub enum Lesson {
+    Weapons,
+    Armour,
+    Nerve,
+    Charge,
+    Volleys,
+    March,
+    Mending,
+    Walls,
+    Flanks,
 }
 
 #[derive(Deserialize)]

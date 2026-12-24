@@ -534,6 +534,11 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(17);
             w.structure(structure);
         }
+        Command::Research { structure, item } => {
+            w.u8(74);
+            w.structure(structure);
+            w.u8(item);
+        }
         Command::Rally { structure, at } => {
             w.u8(18);
             w.structure(structure);
@@ -1153,6 +1158,10 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
         69 => Command::DismissCompany { company: r.u8()? },
         70 => Command::Outbid { company: r.u8()? },
         73 => Command::LightBeacon { beacon: r.u8()? },
+        74 => Command::Research {
+            structure: r.structure()?,
+            item: r.u8()?,
+        },
         71 => Command::SpawnCopy {
             unit: r.var_as()?,
             position: r.vec()?,
@@ -1383,6 +1392,13 @@ mod tests {
             Command::DismissCompany { company: 0 },
             Command::Outbid { company: 1 },
             Command::LightBeacon { beacon: 2 },
+            Command::Research {
+                structure: StructureHandle {
+                    index: 6,
+                    generation: 2,
+                },
+                item: 13,
+            },
             Command::SpawnCopy {
                 unit: 11,
                 position: FxVec2::from_ints(30, 41),
@@ -1837,6 +1853,7 @@ mod tests {
             Command::DismissCompany { .. } => "DismissCompany",
             Command::Outbid { .. } => "Outbid",
             Command::LightBeacon { .. } => "LightBeacon",
+            Command::Research { .. } => "Research",
             Command::SpawnCopy { .. } => "SpawnCopy",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
@@ -1854,7 +1871,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 69] = [
+    const KINDS: [&str; 70] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1910,6 +1927,7 @@ mod tests {
         "DismissCompany",
         "Outbid",
         "LightBeacon",
+        "Research",
         "SpawnCopy",
         "FocusTower",
         "SetGate",

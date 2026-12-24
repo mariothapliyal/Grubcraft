@@ -8,7 +8,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use gc_assets::{Kind, PackWriter, table_bytes};
-use gc_data::conquest::{BUILDING_SCHEMA, CONQUEST_UNIT_SCHEMA, POWER_SCHEMA};
+use gc_data::conquest::{
+    BUILDING_SCHEMA, CONQUEST_UNIT_SCHEMA, POWER_SCHEMA, RESEARCH_PATH, RESEARCH_SCHEMA,
+};
 use gc_data::{
     ANGLE_STEPS_PER_TURN, BUILDINGS_PATH, CONQUEST_UNITS_PATH, CREEPS_PATH, Faction, MANIFEST_PATH,
     NAME_BYTES, POWERS_PATH, UNIT_SCHEMA, UNITS_PATH, UnitRecord, WEAPON_DISCIPLINE, WEAPON_REACH,
@@ -86,6 +88,7 @@ pub struct Baked {
     pub buildings: usize,
     pub conquest_units: usize,
     pub powers: usize,
+    pub studies: usize,
     pub creeps: usize,
 }
 
@@ -106,12 +109,14 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
     let buildings_table = table_bytes(BUILDING_SCHEMA, &tables.buildings);
     let conquest_table = table_bytes(CONQUEST_UNIT_SCHEMA, &tables.units);
     let powers_table = table_bytes(POWER_SCHEMA, &tables.powers);
+    let research_table = table_bytes(RESEARCH_SCHEMA, &tables.research);
 
     let data_hash = data_hash(&[
         (UNITS_PATH, &units_table),
         (BUILDINGS_PATH, &buildings_table),
         (CONQUEST_UNITS_PATH, &conquest_table),
         (POWERS_PATH, &powers_table),
+        (RESEARCH_PATH, &research_table),
         (CREEPS_PATH, &creeps_table),
     ]);
 
@@ -120,6 +125,7 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
     pack.add(BUILDINGS_PATH, Kind::Table, &buildings_table);
     pack.add(CONQUEST_UNITS_PATH, Kind::Table, &conquest_table);
     pack.add(POWERS_PATH, Kind::Table, &powers_table);
+    pack.add(RESEARCH_PATH, Kind::Table, &research_table);
     pack.add(CREEPS_PATH, Kind::Table, &creeps_table);
     pack.add(MANIFEST_PATH, Kind::Blob, &data_hash);
     Ok(Baked {
@@ -129,6 +135,7 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
         buildings: tables.buildings.len(),
         conquest_units: tables.units.len(),
         powers: tables.powers.len(),
+        studies: tables.research.len(),
         creeps: creeps.len(),
     })
 }
@@ -356,7 +363,7 @@ mod tests {
         let hex: String = baked.data_hash.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(
             hex,
-            "027c4b6963c44b04017d78bf35b9fdc85bc55f79377133e4f4f06e34ff355650"
+            "51b076527bd6a1cc28bc727f57ed8733bfa7aae8965df2c6fdfa27634b16e689"
         );
     }
 

@@ -720,7 +720,8 @@ struct Volleys {
     launch: Vec<u32>,
     impact: Vec<u32>,
     shots: Vec<u16>,
-    damage: Vec<u16>,
+    /// In 1/256 hit points, as [`Shot::damage`].
+    damage: Vec<u32>,
     accuracy: Vec<u8>,
     /// What a tower loosed (arrows for every regiment's volley).
     kind: Vec<TowerShot>,
@@ -752,7 +753,7 @@ struct Fall {
     from: FxVec2,
     aim: FxVec2,
     shots: u16,
-    damage: u16,
+    damage: u32,
     accuracy: u8,
     /// A tower's shots are aimed one by one.
     tower: bool,
@@ -761,6 +762,9 @@ struct Fall {
     tricks: u32,
 }
 
+/// Parts of a hit point a shot's damage is counted in.
+pub(crate) const SHOT_SCALE: u32 = 256;
+
 /// A volley about to be loosed (see [`Combat::loose`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Shot {
@@ -768,8 +772,9 @@ pub(crate) struct Shot {
     pub owner: PlayerId,
     pub from: FxVec2,
     pub shots: u16,
-    /// Hit points each shot that lands takes.
-    pub damage: u16,
+    /// What each shot that lands takes, in 1/[`SHOT_SCALE`] hit points: a
+    /// light arrow gains from a veteran's rank as a heavy ball does.
+    pub damage: u32,
     /// Percent of shots that land.
     pub accuracy: u8,
     /// What it is (arrows for any regiment's).
@@ -1914,7 +1919,7 @@ impl Combat {
                         // points.)
                         let (mine, theirs) = (
                             terrain.charge_bonus(
-                                units[regs.unit[i] as usize].charge_bonus,
+                                (regs.lore_of(i)).charge(units[regs.unit[i] as usize].charge_bonus),
                                 regs.position[i],
                                 regs.position[j],
                             ),
@@ -1938,7 +1943,7 @@ impl Combat {
                         // A wedge drives its point home harder, and speed
                         // harder still.
                         let bonus = terrain.charge_bonus(
-                            units[regs.unit[i] as usize].charge_bonus,
+                            (regs.lore_of(i)).charge(units[regs.unit[i] as usize].charge_bonus),
                             regs.position[i],
                             regs.position[j],
                         );
@@ -3165,7 +3170,7 @@ impl Combat {
             // What one soldier's blow that lands does, in 1/256 hit points.
             // In u128: the extra factors would overflow u64 for big blows.
             let mut landed = (u128::from(attacker.melee_damage)
-                * u128::from(tricks::side_percent(defender, side))
+                * u128::from(tricks::side_percent(defender, regs.lore_of(j), side))
                 * charge
                 * heart
                 * room
@@ -3210,6 +3215,7 @@ impl Combat {
             // A veteran's blows cut deeper (see [`veterancy`]); they push
             // no harder. A siege engine's wound no one (see `siege_kit`).
             let mut landed = landed * veterancy::damage_percent(regs, i) / 100;
+            landed = landed * regs.lore_of(j).taken() / 100;
             if self.engine(regs, i).is_some() {
                 landed = 0;
             }
@@ -3310,9 +3316,7 @@ impl Combat {
                 owner: regs.owner[i],
                 from: regs.position[i],
                 shots: regs.models[i],
-                damage: (u64::from(stats.missile_damage) * veterancy::missile_percent(regs, i)
-                    / 100)
-                    .min(u64::from(u16::MAX)) as u16,
+                damage: shot_damage(regs, stats, i),
                 accuracy: steadied(
                     (u64::from(stats.accuracy)
                         * heart_percent(regs.morale_state[i])
@@ -3329,7 +3333,7 @@ impl Combat {
                 * tricks::volley_percent(stats, &units[regs.unit[j] as usize])
                 / 100;
             let shot = Shot {
-                damage: (u64::from(shot.damage) * beam / 100).min(u64::from(u16::MAX)) as u16,
+                damage: (u64::from(shot.damage) * beam / 100).min(u64::from(u32::MAX)) as u32,
                 ..shot
             };
             if !self.loose(regs, j, shot, tick) {
@@ -3728,7 +3732,7 @@ impl Combat {
             100 + disorder_percent(regs.disorder[j]),
         );
         let mut landed = (u128::from(attacker.melee_damage)
-            * u128::from(tricks::side_percent(defender, side))
+            * u128::from(tricks::side_percent(defender, regs.lore_of(j), side))
             * charge
             * heart
             * room
@@ -3748,6 +3752,7 @@ impl Combat {
         }
         landed = landed * BATTLE_PACE_PERCENT / 100;
         landed = landed * veterancy::damage_percent(regs, i) / 100;
+        landed = landed * regs.lore_of(j).taken() / 100;
         if regs.hero_level[j] > 0 {
             landed = landed * crate::heroes::HERO_EXPOSED_PERCENT / 100;
         }
@@ -3801,7 +3806,7 @@ impl Combat {
 
     /// The damage a shot of the newest volley in the air carries, for tests.
     #[cfg(test)]
-    pub(crate) fn newest_volley_damage(&self) -> Option<u16> {
+    pub(crate) fn newest_volley_damage(&self) -> Option<u32> {
         let v = &self.volleys;
         (0..v.alive.len())
             .filter(|&k| v.alive[k])
@@ -3819,6 +3824,7 @@ impl Combat {
         } else {
             stats.reload_ticks
         };
+        let reload = regs.lore_of(i).reload(reload);
         regs.inspired_reload(i, reload).max(1)
     }
 
@@ -3883,15 +3889,13 @@ impl Combat {
         };
         // A Split Beam's charged volley (see `abilities`), as the automatic
         // one's.
-        let damage = u64::from(stats.missile_damage) * veterancy::missile_percent(regs, i) / 100
-            * regs.beam_percent(i)
-            / 100;
+        let damage = u64::from(shot_damage(regs, stats, i)) * regs.beam_percent(i) / 100;
         let shot = Shot {
             shooter: Shooter::Regiment(regs.handle(i)),
             owner,
             from: me,
             shots: regs.models[i],
-            damage: damage.min(u64::from(u16::MAX)) as u16,
+            damage: damage.min(u64::from(u32::MAX)) as u32,
             accuracy,
             kind: TowerShot::Arrows,
             tricks: stats.tricks,
@@ -3983,7 +3987,7 @@ impl Combat {
             h.u32(v.launch[i]);
             h.u32(v.impact[i]);
             h.u16(v.shots[i]);
-            h.u16(v.damage[i]);
+            h.u32(v.damage[i]);
             h.u8(v.accuracy[i]);
             if v.tricks[i] != 0 {
                 h.u32(v.tricks[i]);
@@ -4033,6 +4037,13 @@ pub fn heart_percent(state: MoraleState) -> u64 {
     }
 }
 
+/// What each shot of regiment `i`'s next volley does (see
+/// [`Shot::damage`]), for its rank and its side's weapons.
+fn shot_damage(regs: &Regiments, stats: &UnitStats, i: usize) -> u32 {
+    let damage = u64::from(stats.missile_damage) * u64::from(SHOT_SCALE);
+    (damage * veterancy::missile_percent(regs, i) / 100).min(u64::from(u32::MAX)) as u32
+}
+
 /// The damage `fall` does to regiment `j` (its block `block`), in 1/256
 /// hit points before the roll, and the side it comes from. A regiment's
 /// volley falls on the block, so a packed one takes more; a tower's
@@ -4076,9 +4087,9 @@ fn falls_on(
         * u64::from(fall.accuracy)
         * density
         * u64::from(fall.damage)
-        * tricks::side_percent(stats, side)
-        * 256
-        / (100 * 100 * 100)
+        * tricks::side_percent(stats, regs.lore_of(j), side)
+        * regs.lore_of(j).taken()
+        / (100 * 100 * 100 * 100)
         * shields
         * trees
         / (100 * 100)
@@ -5027,7 +5038,7 @@ mod tests {
     /// stand when the arrows land, and at a block standing still, at it.
     #[test]
     fn a_volley_is_aimed_ahead_of_a_marching_block() {
-        use super::{MISSILE_SPEED, Shooter, Shot, TowerShot};
+        use super::{MISSILE_SPEED, SHOT_SCALE, Shooter, Shot, TowerShot};
         let mut w = world();
         let h = spawn(&mut w, 0, FOOT, 60, 60);
         let i = w.regiments.resolve(h).unwrap();
@@ -5036,7 +5047,7 @@ mod tests {
             owner: 1,
             from: FxVec2::from_ints(60, 40),
             shots: 10,
-            damage: 10,
+            damage: 10 * SHOT_SCALE,
             accuracy: 50,
             kind: TowerShot::Arrows,
             tricks: 0,

@@ -46,6 +46,7 @@ use crate::conquest::Conquest;
 use crate::hash::StateHasher;
 use crate::nav::Nav;
 use crate::regiments::{Regiments, Stride};
+use crate::research::{Effect, MARCH_PERCENT};
 use crate::structures::{BuildingId, HONOR, Refusal, StructureHandle, Structures};
 use crate::{Formation, MAX_PARTIES, PlayerId, RegimentHandle, UnitId, UnitStats};
 
@@ -919,6 +920,9 @@ impl Regiments {
         let mut percent = 100;
         if self.march_left[i] > 0 {
             percent += i64::from(self.march[i].min(MAX_HASTE));
+        }
+        if self.lore_of(i).has(Effect::March) {
+            percent += i64::from(MARCH_PERCENT);
         }
         if slowed && self.sung_left[i] > 0 {
             // Slowed by a Choir Singing Wall (see [`crate::twists`]).

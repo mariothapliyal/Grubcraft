@@ -9,14 +9,15 @@
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::abilities::CastTarget;
 use gc_sim::orders::Step;
+use gc_sim::research::Effect;
 use gc_sim::steering::{Gait, Power};
 use gc_sim::structures::{
     Armour, Breaker, Quirk, Role, TowerAttack, TowerShot, Trap, VEINS, WallTwist,
 };
 use gc_sim::{
     BuildingStats, Command, ConquestUnit, Formation, Mass, Meter, NodeSetup, PlayerCommand,
-    PowerEffect, PowerStats, PowerTarget, RegimentHandle, Resource, StructureHandle, TradePost,
-    UnitStats,
+    PowerEffect, PowerStats, PowerTarget, RegimentHandle, ResearchStats, Resource, StructureHandle,
+    TradePost, UnitStats,
 };
 
 #[derive(Default)]
@@ -158,6 +159,17 @@ impl Writer {
                 self.var(u64::from(unit));
             }
         }
+    }
+
+    pub fn study(&mut self, r: &ResearchStats) {
+        self.var(u64::from(r.building));
+        self.u8(r.line);
+        self.u8(r.level);
+        self.u8(r.tier);
+        self.var(u64::from(r.cost_grub));
+        self.var(u64::from(r.cost_marrow));
+        self.var(u64::from(r.ticks));
+        self.u8(r.effect as u8);
     }
 
     pub fn power(&mut self, p: &PowerStats) {
@@ -549,6 +561,11 @@ impl Writer {
             Command::Upgrade { structure } => {
                 self.u8(17);
                 self.structure(structure);
+            }
+            Command::Research { structure, item } => {
+                self.u8(76);
+                self.structure(structure);
+                self.u8(item);
             }
             Command::Rally { structure, at } => {
                 self.u8(18);
@@ -1106,6 +1123,20 @@ impl<'a> Reader<'a> {
         Some(b)
     }
 
+    /// A study (format 78 on).
+    pub fn study(&mut self) -> Option<ResearchStats> {
+        Some(ResearchStats {
+            building: self.var_as()?,
+            line: self.u8()?,
+            level: self.u8()?,
+            tier: self.u8()?,
+            cost_grub: self.var_as()?,
+            cost_marrow: self.var_as()?,
+            ticks: self.var_as()?,
+            effect: Effect::from_u8(self.u8()?)?,
+        })
+    }
+
     /// A faction power as file format `format` (21 on) wrote it: before 22,
     /// every power was paid from Resonance, and summons came with 23.
     pub fn power(&mut self, format: u16) -> Option<PowerStats> {
@@ -1570,6 +1601,10 @@ impl<'a> Reader<'a> {
                 company: self.u8()?,
             },
             75 => Command::LightBeacon { beacon: self.u8()? },
+            76 => Command::Research {
+                structure: self.structure()?,
+                item: self.u8()?,
+            },
             73 => Command::SpawnCopy {
                 unit: self.var_as()?,
                 position: self.vec()?,
@@ -1786,6 +1821,13 @@ mod tests {
             Command::DismissCompany { company: 1 },
             Command::Outbid { company: 2 },
             Command::LightBeacon { beacon: 1 },
+            Command::Research {
+                structure: StructureHandle {
+                    index: 3,
+                    generation: 1,
+                },
+                item: 47,
+            },
             Command::SpawnCopy {
                 unit: 11,
                 position: FxVec2::from_ints(30, 41),

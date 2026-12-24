@@ -478,3 +478,47 @@ fn the_concord_trades_for_its_grub() {
         assert_eq!(caravan.faction(), Faction::CarrionConcord);
     });
 }
+
+/// Each faction studies weapons, armour and nerve in one building, three
+/// levels each, and chooses one of two great works at tier 3
+/// (docs/51-research.md); all at the same prices.
+#[test]
+fn every_faction_studies_three_lines_and_chooses_one_great_work() {
+    with_real_data(|data| {
+        use gc_data::conquest as cq;
+        let prices = |f: Faction, effect: u8| -> Vec<_> {
+            (data.research.iter())
+                .filter(|r| r.faction() == f && r.effect == effect)
+                .map(|r| (r.level, r.cost_grub, r.cost_marrow, r.ticks))
+                .collect()
+        };
+        for (f, place) in [
+            (Faction::EmberClans, "Forge"),
+            (Faction::Brood, "Chrysalis Chamber"),
+            (Faction::Choir, "Harmonics Lab"),
+            (Faction::CarrionConcord, "Guildhall"),
+        ] {
+            let mine: Vec<_> = data.research.iter().filter(|r| r.faction() == f).collect();
+            assert_eq!(mine.len(), 11);
+            for r in &mine {
+                assert_eq!(data.buildings[usize::from(r.building)].name(), place);
+                assert!(r.tier >= r.level && r.tier <= 3, "{}", r.name());
+            }
+            for effect in [cq::EFFECT_WEAPONS, cq::EFFECT_ARMOUR, cq::EFFECT_NERVE] {
+                assert_eq!(prices(f, effect), prices(Faction::EmberClans, effect));
+                assert_eq!(prices(f, effect).len(), 3);
+            }
+            let works: Vec<_> = mine
+                .iter()
+                .filter(|r| r.effect > cq::EFFECT_NERVE)
+                .collect();
+            assert_eq!(works.len(), 2);
+            assert_eq!(
+                (works[0].line, works[0].level),
+                (works[1].line, works[1].level),
+                "one shuts the other out"
+            );
+            assert!(works.iter().all(|r| r.tier == 3));
+        }
+    });
+}

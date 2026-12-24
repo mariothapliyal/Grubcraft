@@ -20,7 +20,7 @@ pub mod tricks;
 
 pub use conquest::{
     BUILDINGS_PATH, BuildingRecord, CONQUEST_UNITS_PATH, ConquestUnitRecord, POWERS_PATH,
-    PowerRecord,
+    PowerRecord, RESEARCH_PATH, ResearchRecord,
 };
 
 /// Pack path of the unit table.
@@ -213,6 +213,8 @@ pub enum DataError {
     BadConquestUnit(usize, &'static str),
     /// A faction power record failed validation; the index is its row.
     BadPower(usize, &'static str),
+    /// A study's record failed validation; the index is its row.
+    BadResearch(usize, &'static str),
 }
 
 impl fmt::Display for DataError {
@@ -228,6 +230,7 @@ impl fmt::Display for DataError {
             DataError::BadBuilding(i, why) => write!(f, "building {i}: {why}"),
             DataError::BadConquestUnit(i, why) => write!(f, "Conquest unit {i}: {why}"),
             DataError::BadPower(i, why) => write!(f, "faction power {i}: {why}"),
+            DataError::BadResearch(i, why) => write!(f, "study {i}: {why}"),
         }
     }
 }
@@ -251,6 +254,8 @@ pub struct GameData<'a> {
     pub conquest_units: &'a [ConquestUnitRecord],
     /// Every faction meter's abilities (see [`conquest`]).
     pub powers: &'a [PowerRecord],
+    /// What every faction can study (see [`conquest`]).
+    pub research: &'a [ResearchRecord],
     /// The creep camps' Titan-spawn, for Conquest.
     pub creeps: &'a [UnitRecord],
     /// BLAKE3 hash of every data table, as computed by the baker.
@@ -293,6 +298,11 @@ impl<'a> GameData<'a> {
             conquest::validate_power(p, buildings.len(), conquest_units)
                 .map_err(|why| DataError::BadPower(i, why))?;
         }
+        let research = table::<ResearchRecord>(pack, RESEARCH_PATH, conquest::RESEARCH_SCHEMA)?;
+        for i in 0..research.len() {
+            conquest::validate_research(research, i, buildings)
+                .map_err(|why| DataError::BadResearch(i, why))?;
+        }
 
         let manifest = pack
             .get_path(MANIFEST_PATH)
@@ -306,6 +316,7 @@ impl<'a> GameData<'a> {
             buildings,
             conquest_units,
             powers,
+            research,
             creeps,
             hash,
         })

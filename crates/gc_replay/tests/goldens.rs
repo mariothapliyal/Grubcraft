@@ -136,6 +136,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Train { .. } => "Train",
         Command::Untrain { .. } => "Untrain",
         Command::Upgrade { .. } => "Upgrade",
+        Command::Research { .. } => "Research",
         Command::Rally { .. } => "Rally",
         Command::FallBack { .. } => "FallBack",
         Command::Brace { .. } => "Brace",
