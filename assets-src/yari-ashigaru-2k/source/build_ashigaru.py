@@ -336,7 +336,7 @@ def cull(obj, test):
     bm_.to_mesh(obj.data); bm_.free()
 # The jacket is closed up to the collar and the arms are all cloth: skin is the face and neck only (the new head
 # carries its own neck), so no jagged skin/cloth seams show at the neckline, wrists or elbows.
-_skin = [i for i, s_ in enumerate(body.material_slots) if s_.material and s_.material.name == 'Skin']
+_skin = [i for i, s_ in enumerate(body.material_slots) if s_.material is M['skin']]
 _cloth = [i for i, s_ in enumerate(body.material_slots) if s_.material and s_.material.name == 'IndigoDark'][0]
 for p in body.data.polygons:
     if p.material_index in _skin: p.material_index = _cloth
