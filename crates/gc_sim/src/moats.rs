@@ -150,9 +150,9 @@ impl Structures {
             };
             let covered = self.moat[s] & COVERED != 0 || crossings.iter().any(over);
             let was = self.full(s);
-            self.moat[s] = u8::from(wet[s]) * WET
-                | u8::from(covered) * COVERED
-                | u8::from(wet[s] && iced) * ICED;
+            self.moat[s] = (u8::from(wet[s]) * WET)
+                | (u8::from(covered) * COVERED)
+                | (u8::from(wet[s] && iced) * ICED);
             match (was, self.full(s)) {
                 (false, true) => shut.push(foot),
                 (true, false) => open.push(foot),

@@ -123,6 +123,9 @@ pub(super) struct Bed {
     tiles: Vec<(i32, i32)>,
 }
 
+/// A tile of river bed as `(y, x)`, and which bed it is in.
+type BedTile = ((i32, i32), u16);
+
 /// The beds of the rivers on `terrain`'s map, `n` tiles a side, and their
 /// tiles as `(y, x)`, sorted, each with its bed.
 pub(super) fn beds(
@@ -131,7 +134,7 @@ pub(super) fn beds(
     n: i32,
     reach: &[u16],
     stretch_of: &[u16],
-) -> (Vec<Bed>, Vec<((i32, i32), u16)>) {
+) -> (Vec<Bed>, Vec<BedTile>) {
     let mut found: Vec<((u16, u16, u16), usize)> = Vec::new();
     for (i, (&r, &s)) in reach.iter().zip(stretch_of).enumerate() {
         let (x, y) = (i as i32 % n, i as i32 / n);
