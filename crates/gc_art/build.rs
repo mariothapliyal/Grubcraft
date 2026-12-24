@@ -26,24 +26,28 @@ fn main() {
     // With `/` on Windows too: the assembler reads `\\` as an escape.
     let slashed = |dir: &Path| dir.display().to_string().replace('\\', "/");
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
-    println!("cargo:rustc-env=JOINED={}", slashed(&out_dir));
-    join_models(&assets, &out_dir);
-    faction_ground(&assets, &out_dir);
+    let joined = join_models(&assets, &out_dir);
+    println!("cargo:rustc-env=JOINED={}", slashed(&joined));
+    let ground = faction_ground(&assets, &out_dir);
+    println!("cargo:rustc-env=FACTION_GROUND={}", slashed(&ground));
 }
 
 /// The factions' ground textures come with the revamp's packs, which are not
 /// in the repository: an empty file stands in where they are missing.
-fn faction_ground(assets: &Path, out_dir: &Path) {
+fn faction_ground(assets: &Path, out_dir: &Path) -> PathBuf {
     let from = assets.join("revamp").join(FACTION_GROUND);
+    println!("cargo:rerun-if-changed={}", from.display());
     let bytes = std::fs::read(&from).unwrap_or_default();
-    std::fs::write(out_dir.join(FACTION_GROUND), bytes).expect("write the faction ground pack");
+    let to = out_dir.join(FACTION_GROUND);
+    std::fs::write(&to, bytes).expect("write the faction ground pack");
+    to
 }
 
 /// Join the soldier pack (`assets/models.pak`) and every building pack
 /// (`assets/buildings/*.pak`, by name) into the one model pack the game
 /// embeds. They are kept apart in the repository because GitHub refuses
 /// files over 100 MB, and so each faction's buildings bake on their own.
-fn join_models(assets: &Path, out_dir: &Path) {
+fn join_models(assets: &Path, out_dir: &Path) -> PathBuf {
     use gc_assets::model::{ModelTables, Models};
     let buildings = assets.join("buildings");
     println!("cargo:rerun-if-changed={}", buildings.display());
@@ -111,5 +115,16 @@ fn join_models(assets: &Path, out_dir: &Path) {
         eprintln!("error: the joined model pack does not load: {e}");
         std::process::exit(1);
     }
-    std::fs::write(out_dir.join("models.pak"), bytes).expect("write joined model pack");
+    // Under a new name each time: the compiler keeps what it assembled from
+    // a path it has seen (an incremental build), whatever the file says now.
+    for old in std::fs::read_dir(out_dir).into_iter().flatten().flatten() {
+        let name = old.file_name().to_string_lossy().into_owned();
+        if name.starts_with("models") && name.ends_with(".pak") {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let joined = out_dir.join(format!("models-{}.pak", now.map_or(0, |t| t.as_millis())));
+    std::fs::write(&joined, bytes).expect("write joined model pack");
+    joined
 }

@@ -1373,9 +1373,13 @@ mod tests {
     fn every_model_can_stand_walk_and_fight() {
         let models = load().unwrap();
         let clips = Clips::new(&models);
-        for m in 0..models.models.len() {
+        for (m, r) in models.models.iter().enumerate() {
+            // Kept for making others from, and never drawn alone.
+            if r.name().starts_with("Horse ") || r.name() == "Seiro Whole" {
+                continue;
+            }
             for a in ACTIONS {
-                assert!(clips.pose(m, a, 1.3).is_some(), "model {m} {a:?}");
+                assert!(clips.pose(m, a, 1.3).is_some(), "{} {a:?}", r.name());
             }
         }
     }

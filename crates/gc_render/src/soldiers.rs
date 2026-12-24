@@ -21,7 +21,7 @@ use bytemuck::{Pod, Zeroable};
 use gc_assets::anim::{JointRecord, Role};
 use gc_assets::detail::{blocks_per_layer, mips_of};
 use gc_assets::model::{
-    BONE_TEXELS_PER_ROW, LODS, MAX_MATERIALS, ModelVertex, Models, TEXTURE_SIZE,
+    BONE_TEXELS_PER_ROW, LODS, MAX_MATERIALS, ModelRecord, ModelVertex, Models, TEXTURE_SIZE,
 };
 
 /// The finest level of detail the shadow pass draws, and the finest a figure
@@ -45,9 +45,9 @@ const SKIN_GROUP: u32 = 128;
 /// Runs of soldiers one skinning pass can be told of (`Jobs` in world.wgsl).
 /// The game makes up to twenty-four a model (four levels of detail, on and
 /// off screen; living, dead and settled), buildings included, so this holds
-/// every one of some 650 models at once, in a table of 512 KB. Past it runs
+/// every one of some 2,000 models at once, in a table of 1.5 MB. Past it runs
 /// are left out, the last first.
-pub const MAX_JOBS: usize = 16_383;
+pub const MAX_JOBS: usize = 49_151;
 /// Storage buffers the posing and skinning passes bind: the model vertices
 /// (two halves), the jobs, the skinned positions and shading, the instances,
 /// the palette and the anim tables.
@@ -309,6 +309,21 @@ struct Levels {
     models: Vec<[Level; LODS]>,
 }
 
+/// `v` of model `r` as the GPU holds it. A vertex names its material in a
+/// byte, too small for a joined pack's hundreds, so the 255s go in what the
+/// tangent's fourth byte falls short of full (`textured` in world.wgsl), which
+/// otherwise holds only the bitangent's sign.
+fn numbered(r: &ModelRecord, mut v: ModelVertex) -> ModelVertex {
+    if v.material == 0 || r.first_material == 0 {
+        return v;
+    }
+    let n = r.painted_with(&v) - 1;
+    v.material = (n % 255) as u8 + 1;
+    let full = i8::MAX - (n / 255) as i8;
+    v.tangent[3] = if v.tangent[3] < 0 { -full } else { full };
+    v
+}
+
 /// Lay out each level of each model with only the vertices its two meshes
 /// use. The levels of a model share vertices in the pack, and the coarser
 /// meshes use few of them, so a soldier drawn far away is posed in few.
@@ -345,7 +360,8 @@ fn level_vertices(m: &Models<'_>) -> Levels {
             let mut at = vec![0; used.len()];
             for (i, _) in used.iter().enumerate().filter(|(_, u)| **u) {
                 at[i] = out.vertices.len() as u32 - first;
-                out.vertices.push(m.vertices[r.first_vertex as usize + i]);
+                out.vertices
+                    .push(numbered(r, m.vertices[r.first_vertex as usize + i]));
             }
             let mut add = |lod: usize| {
                 let start = out.indices.len() as u32;
@@ -2322,6 +2338,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_vertex_names_any_material_a_joined_pack_holds() {
+        let mut r: ModelRecord = bytemuck::Zeroable::zeroed();
+        let mut v: ModelVertex = bytemuck::Zeroable::zeroed();
+        for (first, own) in [(0, 1), (0, 255), (1, 255), (300, 1), (900, 124)] {
+            for sign in [-127i8, 127] {
+                r.first_material = first;
+                v.material = own;
+                v.tangent[3] = sign;
+                let g = numbered(&r, v);
+                // As `textured` in world.wgsl reads it back.
+                let w = f32::from(g.tangent[3]) / 127.0;
+                let past = 127 - (w.abs() * 127.0).round() as usize;
+                let n = past * 255 + usize::from(g.material) - 1;
+                assert_eq!(n, r.painted_with(&v) - 1);
+                assert_eq!(w < 0.0, sign < 0);
+            }
+        }
+        v.material = 0;
+        assert_eq!(numbered(&r, v), v, "a far mesh's colours are left alone");
+    }
+
+    #[test]
     fn a_map_goes_in_the_array_of_its_size() {
         assert_eq!([512, 1024, 2048, 4096].map(bank_of), [0, 1, 2, 2]);
         // The most layers a GPU gives an array fit the entry's twelve bits.
@@ -2376,7 +2414,6 @@ mod tests {
         assert_eq!(head[1], 7 | 8 << 8 | 9 << 16);
         assert_eq!(fixes, vec![0, 7, 9, 1, 2, 3, 3, 4, 5, 6, 7]);
     }
-    use gc_assets::model::ModelRecord;
 
     /// One model of six vertices (a strip), with a different mesh at each
     /// level of detail.

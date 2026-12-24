@@ -118,7 +118,7 @@ impl Running {
     /// Stage `--wall-scene`: a Clan Hall, a Stone Wall south of it (a
     /// straight stretch, then a diagonal one), and archers inside sent up
     /// onto its walkway, the camera close over it: to see a raised kit wall
-    /// manned in a real match.
+    /// manned in a real match. `GC_WALL` names another wall to build.
     pub(crate) fn stage_wall_scene(&mut self) {
         let Some(step) = self.wall_scene else {
             return;
@@ -131,7 +131,7 @@ impl Running {
         let (x0, row) = (focus.x as i32 - 4, focus.y as i32 + 10);
         let (Some(hall), Some(wall), Some(archers)) = (
             building("Clan Hall"),
-            building("Stone Wall"),
+            building(std::env::var("GC_WALL").as_deref().unwrap_or("Stone Wall")),
             self.units.names.iter().position(|n| n == "Yumi Ashigaru"),
         ) else {
             self.wall_scene = None;

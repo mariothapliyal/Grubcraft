@@ -94,7 +94,7 @@ macro_rules! embed {
 
 embed!(
     /// The soldiers and buildings, joined by the build script.
-    models, "grubcraft_models", concat!(env!("JOINED"), "/models.pak")
+    models, "grubcraft_models", env!("JOINED")
 );
 embed!(
     /// The surface detail layered over the models' own.
@@ -115,7 +115,7 @@ embed!(
 embed!(
     /// The ground of each faction's land, or nothing where the revamp's packs
     /// are not to hand.
-    faction_ground, "grubcraft_faction_ground", concat!(env!("JOINED"), "/faction-ground.pak")
+    faction_ground, "grubcraft_faction_ground", env!("FACTION_GROUND")
 );
 embed!(
     /// The trees, rocks and what lies about.
