@@ -2946,8 +2946,11 @@ impl Running {
                     // Forge sparks, and lanterns on the gates and towers of the
                     // viewer's own walled town (an enemy's ring is not for
                     // them to see closed).
-                    let walled = (reveal || look.owner == self.sandbox.side)
-                        && self.world.walled_town(look.owner);
+                    // The realistic look lights every gate and tower, which
+                    // tells nothing.
+                    let walled = gc_render::Renderer::realistic()
+                        || (reveal || look.owner == self.sandbox.side)
+                            && self.world.walled_town(look.owner);
                     ambient::town::emit(
                         look,
                         walled,

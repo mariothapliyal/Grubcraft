@@ -182,6 +182,10 @@ fn vs_particle(p: FxIn) -> FxOut {
         let sn = sin(angle);
         let turned = vec2<f32>(corner.x * cs - corner.y * sn, corner.x * sn + corner.y * cs);
         offset = (right * turned.x + up * turned.y) * radius;
+        // A ring that gives no light is one on the water: it lies flat.
+        if p.bits.x == 7u && (flags & FX_ADDITIVE) == 0u {
+            offset = vec3<f32>(turned.x, 0.0, turned.y) * radius;
+        }
         lit_uv = turned;
     }
     let corner_world = world + offset;

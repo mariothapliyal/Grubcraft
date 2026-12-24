@@ -121,8 +121,9 @@ impl Effects {
         self.glow(super::Glow {
             pos,
             color,
-            radius: LAMP_REACH,
-            strength: level.clamp(0.0, 1.0),
+            // The realistic look's lamps throw a pool of light on the ground.
+            radius: LAMP_REACH * if crate::real::on() { 2.3 } else { 1.0 },
+            strength: level.clamp(0.0, 1.0) * if crate::real::on() { 1.25 } else { 1.0 },
             needs_dark: false,
             seed: None,
             placed: false,
@@ -181,7 +182,7 @@ impl Effects {
     pub fn rise(&mut self, pos: Vec3, size: f32) {
         for _ in 0..self.count(1.0) {
             let size = size * self.rng.between(0.75, 1.3);
-            for (reach, life, alpha) in [(0.5, 1.9, 140), (0.28, 1.2, 120)] {
+            for (reach, life, alpha) in [(0.5, 1.9, 80), (0.28, 1.2, 70)] {
                 self.out.push(Particle {
                     pos: pos + Vec3::new(0.0, 0.02, 0.0),
                     life,

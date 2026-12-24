@@ -3131,9 +3131,9 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
             }
         }
         // Rain on flat ground: a sun behind broken cloud has no highlight, or
-        // every pool between here and it is a white sheet.
+        // every pool between here and it is a white sheet. So with the moon.
         if REAL && rough < PLAIN_GROUND {
-            rough = mix(rough, PLAIN_GROUND, smoothstep(0.15, 0.45, g.misc.w) * smoothstep(0.75, 0.9, n.y));
+            rough = mix(rough, PLAIN_GROUND, max(smoothstep(0.15, 0.45, g.misc.w), g.sun_dir.w) * smoothstep(0.75, 0.9, n.y));
         }
         // The lighting model follows the roughness alone (a glow of any size
         // must not switch plain ground to the highlight's), the glow added
