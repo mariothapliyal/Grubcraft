@@ -18,8 +18,8 @@ w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; w.node_tree.node
 sc.render.engine = 'CYCLES'; sc.cycles.samples = 16; sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False
 sc.render.resolution_x = res; sc.render.resolution_y = int(res * 1.25); sc.view_settings.view_transform = 'Standard'
 cam = bpy.data.cameras.new('c'); cam.lens = 45; co = bpy.data.objects.new('c', cam); sc.collection.objects.link(co); sc.camera = co
-pos = {'front': (0, -4.6, 1.2), 'side': (4.6, 0, 1.2)}[view]
-co.location = pos; co.rotation_euler = (mathutils.Vector((0, 0, 1.0)) - mathutils.Vector(pos)).to_track_quat('-Z', 'Y').to_euler()
+pos, tgt = {'front': ((0, -4.6, 1.2), (0, 0, 1.0)), 'side': ((4.6, 0, 1.2), (0, 0, 1.0)), 'close': ((-1.5, -1.9, 1.4), (0, 0.4, 1.1)), 'closeb': ((1.6, -1.4, 1.0), (0, 0.5, 1.05)), 'feet': ((0, -2.2, 0.5), (0, 0, 0.35)), 'head': ((0, -1.2, 1.7), (0, 0, 1.58)), 'hand': ((0.5, -1.4, 1.5), (0, -0.62, 1.05)), 'hand2': ((-0.6, -1.3, 1.4), (0, -0.62, 1.05))}[view]
+co.location = pos; co.rotation_euler = (mathutils.Vector(tgt) - mathutils.Vector(pos)).to_track_quat('-Z', 'Y').to_euler()
 ims = []
 for f in frames:
     sc.frame_set(f)

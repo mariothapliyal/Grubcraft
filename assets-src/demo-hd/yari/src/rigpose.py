@@ -45,11 +45,11 @@ def solve_pose(rest, pose_name, V, sword):
     # spine: lean/twist distributed
     sp = ['spine05', 'spine04', 'spine03', 'spine02', 'spine01']
     for b in sp:
-        pose.local[b] = rot('y', PS['twist'] / 5) @ rot('x', -PS['lean'] / 5)
+        pose.local[b] = rot('y', PS['twist'] / 5) @ rot('x', -PS['lean'] / 5) @ rot('z', PS.get('roll', 0) / 5)
     hy, hp = PS['head']
     for b in ('neck01', 'neck02', 'neck03'):
-        pose.local[b] = rot('y', hy / 4) @ rot('x', -hp / 4)
-    pose.local['head'] = rot('y', hy / 4) @ rot('x', -hp / 4)
+        pose.local[b] = rot('y', hy / 4) @ rot('x', -hp / 4) @ rot('z', PS.get('hroll', 0.0) / 4)
+    pose.local['head'] = rot('y', hy / 4) @ rot('x', -hp / 4) @ rot('z', PS.get('hroll', 0.0) / 4)
     info = {}
     # ---- legs (IK)
     for side, sx in SIDES:

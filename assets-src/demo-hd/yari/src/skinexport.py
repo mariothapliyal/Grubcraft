@@ -195,10 +195,29 @@ def march_params(phi):
         L = (0.10, z_st, 4, lift_st, 0.0); R = (-0.10, z_sw, -4, lift_sw, hgt)
     else:
         R = (-0.10, z_st, -4, lift_st, 0.0); L = (0.10, z_sw, 4, lift_sw, hgt)
-    c2 = np.cos(2 * np.pi * phi)
-    return dict(pelvis=(0.012 * np.sin(2 * np.pi * phi), 0.895 - 0.012 * np.cos(4 * np.pi * phi), 0.03),
-                lean=3, twist=5 * c2, pyaw=2.5 * c2,
-                feet=dict(L=L, R=R), head=(-5 * c2, 0), left=('swing', 0.02 - 0.20 * c2, 0.57 - 0.01 * c2), right=RGRIP, sword='sheath', spear='upright')
+    return march_body(phi, L, R, 0)
+
+
+def march_body(phi, L, R, style):
+    """body motion shared with the samurai thread's march (twist, shoulder roll, head bob), free LEFT arm bent at the elbow."""
+    c2 = np.cos(2 * np.pi * phi); s2 = np.sin(2 * np.pi * phi)
+    twist = (5 if style == 0 else 7) * c2
+    roll = (3.0 if style == 0 else 3.8) * c2
+    bob = (1.6 if style == 0 else 1.1) * np.sin(4 * np.pi * phi)
+    if style == 0:
+        arm = ('swing', 0.02 - 0.30 * c2, 0.46 - 0.03 * c2)
+    else:
+        cp = np.cos(2 * np.pi * phi - 0.45)
+        arm = ('swing', 0.05 - 0.38 * cp, 0.43 - 0.05 * cp)
+    return dict(pelvis=(0.012 * s2, 0.895 - 0.012 * np.cos(4 * np.pi * phi), 0.03),
+                lean=3, twist=twist, roll=roll, pyaw=2.5 * c2,
+                feet=dict(L=L, R=R), head=(-twist, bob), hroll=-0.55 * roll, left=arm, right=RGRIP, sword='sheath', spear='upright')
+
+
+def march2_params(phi):
+    """same feet and cadence as march (1.1 s, 1.28 m); bigger, lagging arm swing and a little more sway."""
+    P = march_params(phi)
+    return march_body(phi, P['feet']['L'], P['feet']['R'], 1)
 
 
 def idle_params(phi):
@@ -238,7 +257,7 @@ def run(out, vid, lods, anim=True):
             bT, bQ = locals_from_world(bind_world)
             ibm = np.array([np.linalg.inv(w) for w in bind_world])
             if anim:
-                for cname, fn, secs in (('idle', idle_params, 3.0), ('march', march_params, 2 * 0.55), ('brace', brace_params, 3.0)):
+                for cname, fn, secs in (('idle', idle_params, 3.0), ('march', march_params, 2 * 0.55), ('march2', march2_params, 2 * 0.55), ('brace', brace_params, 3.0)):
                     nf = int(round(secs * FPS))
                     Ws = []
                     for f in range(nf):

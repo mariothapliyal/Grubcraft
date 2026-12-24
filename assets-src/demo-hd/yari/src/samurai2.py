@@ -60,7 +60,7 @@ def sword_for(pose_name, rest):
         else:
             Rt = pose.R[rest.bi['spine03']]
             s = nz(np.array([0.0, 0.08, 1.0]))
-            O = pelvis + Rp @ np.array([-0.075, 0.20, 0.20]) - s * 0.78
+            O = pelvis + Rp @ np.array([-0.075, 0.20, 0.10]) - s * 0.78
         O = O + s * PS.get('sp_off', 0.0)
         return dict(O=O, s=s, saya_hand_z=0.0, sheath_O=so, sheath_s=ss, level=PS['spear'] == 'level')
     return fn
@@ -265,7 +265,7 @@ def build2(vid, pose_name, lod):
         if lod < 2:
             M.add(e.transformed(Rh, ep))
             # heavy upper lid and a low lower lid so the eyes are not wide open
-            for ln, off, rad in (('lidU', (0, 0.0062, 0.0012), (0.0130, 0.0082, 0.0130)), ('lidL', (0, -0.0090, 0.0006), (0.0124, 0.0040, 0.0124))):
+            for ln, off, rad in (('lidU', (0, 0.0050, 0.0012), (0.0130, 0.0090, 0.0130)), ('lidL', (0, -0.0090, 0.0006), (0.0124, 0.0040, 0.0124))):
                 lid = ellipsoid(nm + ln, 'skin', off, rad, nu=n(14, 6), nv=n(8, 4))
                 x0, y0, du, dv = R_('skin'); lid.UV = np.tile([x0 + du * 0.5, y0 + dv * 0.5], (len(lid.V), 1))
                 M.add(lid.transformed(Rh, ep))
@@ -488,8 +488,8 @@ def add_armour(c, M, tor, V, D):
         Rf = np.stack([lat * (-1 if np.dot(lat, c.ex) < 0 else 1), uv, fv], 1)
         if np.linalg.det(Rf) < 0:
             Rf[:, 0] *= -1
-        M.add(rbox('waraji' + side, 'straw', B - fv * 0.06 - uv * 0.012, (0.098, 0.016, 0.285), Rf, 0.012, R_('straw')) if D.level < 2 else
-              box('waraji' + side, 'straw', B - fv * 0.06 - uv * 0.012, (0.098, 0.016, 0.285), Rf, R_('straw')))
+        M.add(rbox('waraji' + side, 'straw', B - fv * 0.06 - uv * 0.012, (0.106, 0.024, 0.292), Rf, 0.012, R_('straw')) if D.level < 2 else
+              box('waraji' + side, 'straw', B - fv * 0.06 - uv * 0.012, (0.106, 0.024, 0.292), Rf, R_('straw')))
 
 
 def rot_from_axes(x, y, z):

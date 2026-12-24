@@ -7,12 +7,12 @@ from atlas import RECTS, W as AW, H as AH
 
 PAL = {
     # one colour set: deep natural indigo cloth (faded, hem dirt), no red; skin, wood, iron, lacquer stay unsaturated
-    1: dict(lacquer=(34, 30, 30), lacing=(52, 44, 38), kimono=(40, 60, 124), hakama=(32, 48, 108), tsuka=(30, 27, 30), banner=(34, 54, 122),
-            cord=(150, 136, 108), brass=(150, 132, 90), wear=0.55, face_age=1, beard=False, tabi=(190, 184, 166), leather=(92, 62, 40), seed=11, skin=(188, 138, 100)),
-    2: dict(lacquer=(30, 33, 40), lacing=(46, 42, 40), kimono=(72, 96, 146), hakama=(28, 42, 94), tsuka=(60, 44, 32), banner=(30, 46, 110),
-            cord=(140, 128, 104), brass=(146, 130, 92), wear=0.8, face_age=0, beard=False, tabi=(200, 194, 176), leather=(84, 62, 46), seed=22, skin=(206, 158, 120)),
-    3: dict(lacquer=(48, 38, 32), lacing=(60, 50, 40), kimono=(30, 44, 100), hakama=(58, 80, 130), tsuka=(62, 40, 28), banner=(38, 58, 128),
-            cord=(158, 142, 112), brass=(150, 132, 90), wear=0.7, face_age=2, beard=True, tabi=(176, 168, 146), leather=(70, 50, 36), seed=33, skin=(168, 118, 84)),
+    1: dict(lacquer=(34, 30, 30), lacing=(52, 44, 38), kimono=(40, 60, 124), hakama=(32, 48, 108), tsuka=(30, 27, 30), banner=(78, 120, 204),
+            cord=(150, 136, 108), brass=(150, 132, 90), wear=0.55, face_age=1, beard=False, tabi=(84, 74, 60), leather=(92, 62, 40), seed=11, skin=(188, 138, 100)),
+    2: dict(lacquer=(30, 33, 40), lacing=(46, 42, 40), kimono=(72, 96, 146), hakama=(28, 42, 94), tsuka=(60, 44, 32), banner=(72, 112, 196),
+            cord=(140, 128, 104), brass=(146, 130, 92), wear=0.8, face_age=0, beard=False, tabi=(92, 84, 70), leather=(84, 62, 46), seed=22, skin=(206, 158, 120)),
+    3: dict(lacquer=(48, 38, 32), lacing=(60, 50, 40), kimono=(30, 44, 100), hakama=(58, 80, 130), tsuka=(62, 40, 28), banner=(84, 126, 210),
+            cord=(158, 142, 112), brass=(150, 132, 90), wear=0.7, face_age=2, beard=True, tabi=(76, 66, 54), leather=(70, 50, 36), seed=33, skin=(168, 118, 84)),
 }
 
 
@@ -292,8 +292,8 @@ def paint_face(P, h, w, rng):
         # heavy upper lid (eyes half closed, not staring)
         sk = tuple(int(v * 0.80) for v in skin) + (255,)
         d.polygon([px(ex - sx * 0.0140, 0.0006), px(ex - sx * 0.007, 0.0070), px(ex + sx * 0.007, 0.0072), px(ex + sx * 0.0140, 0.0014),
-                   px(ex + sx * 0.0125, 0.0003), px(ex, 0.0026), px(ex - sx * 0.0125, 0.0001)], fill=sk)
-        d.line([px(ex - sx * 0.0125, 0.0001), px(ex, 0.0026), px(ex + sx * 0.0125, 0.0003)], fill=(25, 15, 12, 255), width=int(2.0 * SS))
+                   px(ex + sx * 0.0125, 0.0003), px(ex, 0.0014), px(ex - sx * 0.0125, -0.0004)], fill=sk)
+        d.line([px(ex - sx * 0.0125, -0.0004), px(ex, 0.0014), px(ex + sx * 0.0125, 0.0000)], fill=(25, 15, 12, 255), width=int(2.0 * SS))
         # eyebrow
         br = [px(sx * 0.014, 0.0245), px(sx * 0.030, 0.0315), px(sx * 0.050, 0.0285), px(sx * 0.058, 0.0205)]
         d.line(br, fill=(20, 15, 12, 255) if age != 1 else (70, 66, 62, 255), width=int((3.4 if age else 2.6) * SS))
