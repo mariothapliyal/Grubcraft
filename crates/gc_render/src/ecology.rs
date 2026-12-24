@@ -321,7 +321,7 @@ mod tests {
             }
         }
         set_canopy(&mut t, &trees, SIDE);
-        assert_eq!(at(&t, 15, 15)[2], 255 & !DITCH, "the middle of a stand");
+        assert_eq!(at(&t, 15, 15)[2], !DITCH, "the middle of a stand");
         assert!(
             at(&t, 19, 15)[2] > 0 && at(&t, 19, 15)[2] < 255,
             "a crown overhangs: {}",
