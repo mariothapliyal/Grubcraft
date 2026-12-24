@@ -25,6 +25,7 @@ Needs numpy, scipy, pillow, trimesh with embree, rectpack, shapely, and bpy for 
   pieces' centres; each piece has its origin at its centre and its node puts it back in place.
 - `_whole` is the standing tower in the first frame of Idle (ramp tip folded).
 - The Hulk's ramp used to slope down through a wall's parapet. It now rises to clear a 4.37 m one and its tip lies level (`dock`).
+- `fit_gate.py` draws in the tips of the walking Hulk's shin thorns so it is 2.61 tiles wide in the game and fits a gate (2.64). `hulk_looks.py` runs it.
 - Clip changes: the Gorge's acid now stays in its throat in every clip but Attack, and the Hulk's death ends on the
   ground (it hung 0.2 m above it). Everything else in the clips is the old data.
 - `look.py` paints back faces red. On far cloth and plates the two sides coincide, so red patches there are not holes.

@@ -177,4 +177,4 @@ def looks(G, out):
     G.sel = None; json.dump(dict(triangles=tri, piece_centres_yup={k: np.round(yup(np.array([c]))[0], 4).tolist() for k, c in cen.items()}, note='Metres, Y up, facing +Z. The pieces have their origin at their own centre; the node translation puts each back in its place in the whole.'), open(f'{out}/facts.json', 'w'), indent=1); print(json.dumps(tri))
 def make_all():
     import hulk; G = Hulk('climbing-hulk', 'siege/brood/climbing-hulk/climbing-hulk.glb'); G.ao_off = .03; body(G); limbs(G); deck(G); ramp(G); extras(G); return G
-if __name__ == '__main__': g = make_all(); clips(g); g.main(); looks(g, sys.argv[1])
+if __name__ == '__main__': g = make_all(); clips(g); g.main(); looks(g, sys.argv[1]); import fit_gate; fit_gate.main(sys.argv[1])
