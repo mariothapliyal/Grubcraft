@@ -1100,6 +1100,18 @@ fn peak(f: f32) -> f32 {
     1.0 - (2.0 * f - 1.0).abs()
 }
 
+/// Whether model `name` is kept for making others from and never drawn
+/// alone, so it may lack clips: a horse's coats, and a siege tower whole
+/// and damaged on its rig.
+#[cfg(test)]
+pub(crate) fn never_drawn_alone(name: &str) -> bool {
+    let kept = ["Seiro", "Phase Arch", "Bone Belfry", "Climbing Hulk"]
+        .iter()
+        .filter_map(|tower| name.strip_prefix(tower))
+        .any(|look| [" Whole", " Damaged"].contains(&look));
+    name.starts_with("Horse ") || kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1541,8 +1553,7 @@ mod tests {
         let models = load().unwrap();
         let clips = Clips::new(&models);
         for (m, r) in models.models.iter().enumerate() {
-            // Kept for making others from, and never drawn alone.
-            if r.name().starts_with("Horse ") || r.name() == "Seiro Whole" {
+            if never_drawn_alone(r.name()) {
                 continue;
             }
             for a in ACTIONS {

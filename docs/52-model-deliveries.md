@@ -93,6 +93,7 @@ Vertices are 549 MB of all four and indices 100 MB, so the meshes weigh on the c
 `python3 tools/gc_artbake/trial.py SHARED OUT` writes a config for each faction's units, buildings, and walls and works, every pack under 90 MB:
 
 - A delivery that replaces one of today's models takes its name, clips, moves and scale. The rest get names of their own: the model's name and its look, cut to the 24 bytes a name may have ("Stone W Battlements Lost").
+- Units that would be longer or wider than their room in a block at today's scale are drawn by a height of their own (`HEIGHTS` in `trial.py`: the Gnawer, Burrowers and Butting Grub). `tools/gc_artbake/mine_stages.py` cuts the Shard Mine's being-built looks from its finished model.
 - Collapse pieces that come as nodes of one file (`nodes`) become a model each, "Dojo Piece 1" and on, standing in its place in the building. A name is the building's first 15 letters and the number. Small parts are grouped with their neighbours, to 40 pieces at most.
 - The corrected fight library clips (`FIXED.md` beside them) are used on the units they were made for.
 - Models that share a skeleton must stay in one pack, as the Ember men do: their moves belong to the skeleton. Matched kills need not, since joining packs pairs them (`anim/halves`), so the baker only says which halves of a kill a pack lacks. Joining fails if the two halves differ in length or contact. A pack from before that table, as today's `models.pak` is, pairs only within itself: bake it again if one of its units is to share a kill with a unit in another pack.

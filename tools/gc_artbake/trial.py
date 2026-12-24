@@ -29,6 +29,13 @@ PACK_BYTES = 90e6
 MOST_PIECES = 40  # the pieces a collapse is drawn with
 KINDS = "Idle Walk Run Attack Attack2 Hit Die Cheer Shoot Block".split()
 TOWERS = {"Seiro", "Phase Arch", "Climbing Hulk", "Bone Belfry"}
+# Units drawn by a height of their own, not at today's scale (`sized_like`):
+# at that these are longer or wider than the room their unit takes in its
+# block (crates/gc_game/src/footprints.rs).
+HEIGHTS = {"Gnawer": 0.526, "Burrowers": 0.532, "Butting Grub": 1.54}
+# The Gnawer's killing bite was made on a man two thirds its size; drawn an
+# eighth smaller, the men it bites are three quarters.
+SMALLER = {"Brood bite": ("victim_size: Some(0.6667)", "victim_size: Some(0.75)")}
 # Prefixes of today's names whose deliveries are called something else.
 KITS = {
     "Resin Ramp": "brood/resin-ramp", "Glass Stair": "choir/glass-stair",
@@ -200,6 +207,8 @@ def rewrite(entry, have):
     if "keep_origin: true" in entry:
         if any(name.startswith(t + " ") for t in TOWERS):
             more += f" scale: {TILES_PER_METRE},"
+    elif name in HEIGHTS:
+        entry = re.sub(r"height: [\d.]+", f"height: {HEIGHTS[name]}", entry, count=1)
     else:
         more += f' sized_like: Some("{old}"),'
     return folder, entry.replace("height:", f"{more}\n            height:", 1)
@@ -281,6 +290,8 @@ def library(text, shared):
     sets = {}
     for name, body in re.findall(r'^        "([^"]+)": \(\n(.*?)^        \),', text, re.S | re.M):
         moves = [m.strip().rstrip(",") for m in re.findall(r'\(anim: "[^\n]*\)', body)]
+        if name in SMALLER:
+            moves = [m.replace(*SMALLER[name]) for m in moves]
         sets[name] = re.search(r'from: "([^"]+)"', body)[1], moves
     return sets
 
