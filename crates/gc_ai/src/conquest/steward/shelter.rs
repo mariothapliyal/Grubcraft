@@ -62,7 +62,7 @@ impl Steward {
         // Where each worker in danger runs, those to one place in one click.
         let mut runs: Vec<(Vec2, Vec<&Seen>)> = Vec::new();
         for w in &look.workers {
-            if self.runs(w.handle) {
+            if self.runs(w.handle) || self.wallwork.stays(w.handle) {
                 continue;
             }
             let Some(foe) = near(w.pos) else { continue };

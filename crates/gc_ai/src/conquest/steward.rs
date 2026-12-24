@@ -29,6 +29,7 @@ mod riverwork;
 mod shelter;
 mod siegework;
 mod study;
+mod wallwork;
 mod watch;
 
 use gc_sim::economy::{GRUB_SLOTS, MARROW_SLOTS, SUPPLY_LIMIT};
@@ -230,6 +231,8 @@ pub struct Steward {
     engineer: engineer::Engineer,
     /// Keeping its bridges standing.
     bridgework: bridgework::Bridgework,
+    /// The mending and barring of its walls.
+    wallwork: wallwork::Wallwork,
     /// Using the river against its enemies, and bracing its bridges.
     riverwork: riverwork::Riverwork,
     damwork: damwork::Damwork,
@@ -419,7 +422,8 @@ impl Steward {
             self.rebalance(s, clicks, &look);
             self.finish_buildings(s, clicks, &look);
             self.count_earnings(s);
-            (self.tend_bridges(s, clicks, &look))
+            (self.tend_walls(s, clicks, &look))
+                .or_else(|| self.tend_bridges(s, clicks, &look))
                 .or_else(|| self.work_the_dams(s, clicks, &look))
                 .or_else(|| self.work_the_river(s, clicks, &look))
         };

@@ -30,6 +30,9 @@ use super::saboteurs::Saboteurs;
 use super::scout::Scout;
 use super::sovereign::{self, PushPhase};
 use super::spymaster::{Sighted, WORKS_REACH, enemy_buildings, fights, friendly, unit_of};
+use super::storm::{self, Storm};
+use super::walls;
+use super::wallwatch::Wallwatch;
 use super::withdraw::{self, Withdrawal};
 use super::{Sense, spymaster};
 use crate::captain::{Captain, Ctx};
@@ -145,6 +148,10 @@ const GIVEN_UP_REACH: f32 = 12.0;
 const CLIMB_REACH: f32 = 14.0;
 /// The share of those knocking a base down that may climb its walls.
 const CLIMBERS_SHARE: usize = 2;
+/// The most sent up by a gate to open it from inside, and how long they may
+/// take over it, seconds.
+const CLIMBERS_MOST: usize = 3;
+const CLIMB_GRACE: u32 = 45;
 /// A Siege's defender weighs a retake against every attacker this near the
 /// ground, in tiles: those standing on it and those that would come back
 /// for it.
@@ -167,6 +174,13 @@ const SIGHTING: f32 = 8.0;
 const MAN_HOME: f32 = 30.0;
 const MAN_REACH: f32 = 16.0;
 const WALL_MEN: usize = 2;
+/// The most a General keeps on walls wide enough for two ranks; how many
+/// tiles nearer the enemy a stretch by a gate counts as; and how far apart
+/// two stretches are best manned, tiles.
+const RANKS_MOST: usize = 4;
+const RANKS_EVERY: u32 = 3;
+const GATE_WORTH: f32 = 6.0;
+const STRETCH: f32 = 12.0;
 /// A regiment sent onto a wall (its own to man, or an enemy's to climb)
 /// that is not up it after this many seconds is given up on: it is kept
 /// off walls till the fight ends and does something else.
@@ -379,6 +393,9 @@ pub struct Marshal {
     /// Regiments that did not get up a wall in time: not sent again till
     /// the fight ends.
     off_walls: Vec<RegimentHandle>,
+    /// Its watch over its own walls: who stands behind a hole, throws
+    /// enemies off, or falls back.
+    wallwatch: Wallwatch,
     /// Regiments at home sent to stand by a reinforcement point until they
     /// are back to full strength (see [`gc_sim::reinforce`]).
     mending: Vec<RegimentHandle>,
@@ -475,6 +492,7 @@ impl Marshal {
             manning: Vec::new(),
             climbing: Vec::new(),
             off_walls: Vec::new(),
+            wallwatch: Wallwatch::default(),
             mending: Vec::new(),
             regroup_until: 0,
             contesting_since: None,
@@ -858,10 +876,13 @@ impl Marshal {
         let at = b.at;
         let holders = &self.holders;
         let manning = &self.manning;
+        let wallwatch = &self.wallwatch;
         let free = |r: &Seen| {
             army.iter().any(|a| a.handle == r.handle)
                 && !holders.contains(&r.handle)
                 && !manning.iter().any(|m| m.0 == r.handle)
+                && !wallwatch.holds(r.handle)
+                && !(walls::uses(s) && walls::on_enemy_wall(s, r.handle))
         };
         // At a base it attacks, a few enemies (fresh from its barracks, say)
         // don't hold up a far bigger army: those nearest them, enough to
@@ -1321,7 +1342,15 @@ impl Marshal {
                 self.set_out_with += u32::from(r.models);
             }
         }
+        for note in self.wallwatch.look(s, army, home, &mut self.orders) {
+            c.journal.note(s.now, note);
+        }
+        // (Those who fell back to another wall man that one.)
+        self.manning.retain(|m| !self.wallwatch.falls_back(m.0));
+        let back = self.wallwatch.back(s).into_iter();
+        self.manning.extend(back.map(|(h, tile)| (h, tile, s.now)));
         self.man_walls(s, army, home);
+        self.wallwatch.steer(s, &mut self.wants, &mut self.orders);
         if let Some(note) = self.sally(s, army, rally) {
             c.journal.note(s.now, note);
         }
@@ -1339,6 +1368,11 @@ impl Marshal {
             .filter(|r| !self.sallies.iter().any(|x| x.0 == r.handle))
             .partition(|r| self.out.contains(&r.handle));
         let face = home.map_or(Vec2::Y, |h| (rally - h).normalize_or(Vec2::Y));
+        // Those up on an enemy's wall see to its gate.
+        let going = match self.goal {
+            Goal::Attack(_) | Goal::Heart(_) => storm::up_there(s, &going, &mut self.wants),
+            _ => going,
+        };
         self.send_to_reinforce(s, army);
         march(s, &staying, rally, face, &mut self.wants, 1, false);
         if !matches!(self.goal, Goal::Heart(_)) {
@@ -1877,7 +1911,10 @@ impl Marshal {
             };
             key(a).cmp(&key(b))
         });
-        targets.truncate(3);
+        let storm = Storm::at(s, at, AT_TARGET * 2.0);
+        if storm.is_none() {
+            targets.truncate(3);
+        }
         // No climbers among fewer than CLIMBERS_SHARE regiments.
         let held = if going.len() >= CLIMBERS_SHARE {
             enemy_walls_held(s)
@@ -1903,6 +1940,10 @@ impl Marshal {
                 self.send_up(s, r.handle, tile);
                 continue;
             }
+            if let Some(storm) = &storm {
+                self.storm(s, storm, (k, r), &targets, (&mut climbers, going.len()));
+                continue;
+            }
             // Keep at one it has already been sent to while it stands; one
             // that has stopped may be sent again.
             let current = s.world.siege_target(r.handle);
@@ -1920,6 +1961,62 @@ impl Marshal {
                 group: 0,
             });
         }
+    }
+
+    /// Who `army` sends up its walls against enemies at `threat`, for tests.
+    #[cfg(test)]
+    fn ranks(&mut self, s: &Sense, army: &[&Seen], threat: Vec2) -> Vec<(RegimentHandle, Vec2)> {
+        self.find_wall_men(s, army, threat);
+        let at = |t| v2(s.world.structures().unwrap().get(t).unwrap().centre());
+        (self.manning.iter().map(|m| (m.0, at(m.1)))).collect()
+    }
+
+    /// What an attack at `at` would have `going` do, for tests.
+    #[cfg(test)]
+    pub(super) fn knocks_down(&mut self, s: &Sense, going: &[&Seen], at: Vec2) -> Vec<Want> {
+        self.knock_down(s, going, at, false);
+        std::mem::take(&mut self.wants)
+    }
+
+    /// One regiment's part in an attack on a walled town (see [`storm`]):
+    /// up the wall by its gate, if there is room among the climbers, else
+    /// at what it can get to.
+    fn storm(
+        &mut self,
+        s: &Sense,
+        storm: &Storm,
+        (k, r): (usize, &Seen),
+        targets: &[Sighted],
+        (climbers, of): (&mut usize, usize),
+    ) {
+        let Some(want) = storm.order(s, (k, r), targets) else {
+            return;
+        };
+        // (Up already on its way: it keeps to it while it may.)
+        let at_wall = match want.act {
+            Act::Siege(t) => storm.walls.iter().any(|p| p.handle == t),
+            _ => false,
+        };
+        if at_wall
+            && *climbers + storm.up < ((of + storm.up) / CLIMBERS_SHARE).min(CLIMBERS_MOST)
+            && self.may_go_up(s, r.handle)
+        {
+            let on_way = match self.orders.last(r.handle) {
+                Some(Act::Climb(t)) => s.world.climb_check(r.handle, t).is_ok().then_some(t),
+                _ => None,
+            };
+            if let Some(tile) = on_way.or_else(|| storm.climb(s, r)) {
+                *climbers += 1;
+                self.send_up(s, r.handle, tile);
+                return;
+            }
+        }
+        if let Act::Siege(_) = want.act
+            && s.world.siege_target(r.handle).is_none()
+        {
+            self.orders.forget_landed(r.handle, s.now);
+        }
+        self.wants.push(want);
     }
 
     /// Against enemies near home, send up to [`WALL_MEN`] archers (or foot
@@ -1949,10 +2046,18 @@ impl Marshal {
             keep
         });
         self.off_walls.extend(dropped);
-        if self.manning.len() < WALL_MEN {
+        // (With some up already, the ranks are filled up now and then.)
+        let looks = match walls::uses(s) && !self.manning.is_empty() {
+            true => {
+                self.manning.len() < RANKS_MOST && (s.now / THINK_TICKS).is_multiple_of(RANKS_EVERY)
+            }
+            false => self.manning.len() < WALL_MEN,
+        };
+        if looks {
             self.find_wall_men(s, army, threat);
         }
-        for &(regiment, tile, _) in &self.manning {
+        let held = |h| self.wallwatch.holds(h);
+        for &(regiment, tile, _) in self.manning.iter().filter(|m| !held(m.0)) {
             self.wants.push(Want {
                 regiment,
                 act: Act::Man(tile),
@@ -1971,7 +2076,12 @@ impl Marshal {
         }
         // One that got up is timed afresh if sent again.
         self.climbing.retain(|c| !s.world.on_wall(c.0));
-        let late = s.now.saturating_sub(WALL_GRACE * gc_sim::TICKS_PER_SECOND);
+        let grace = if walls::uses(s) {
+            CLIMB_GRACE
+        } else {
+            WALL_GRACE
+        };
+        let late = s.now.saturating_sub(grace * gc_sim::TICKS_PER_SECOND);
         let stuck = self
             .climbing
             .iter()
@@ -2211,14 +2321,19 @@ impl Marshal {
         });
     }
 
-    /// Whether regiment `h` is one it keeps on its walls.
+    /// Whether regiment `h` is one it keeps on its walls, or behind a hole
+    /// in them.
     fn mans(&self, h: RegimentHandle) -> bool {
-        self.manning.iter().any(|m| m.0 == h)
+        self.manning.iter().any(|m| m.0 == h) || self.wallwatch.holds(h)
     }
 
     /// Send more of `army` onto its raised walls nearest `threat`, up to
     /// [`WALL_MEN`].
     fn find_wall_men(&mut self, s: &Sense, army: &[&Seen], threat: Vec2) {
+        if walls::uses(s) {
+            self.find_ranks(s, army, threat);
+            return;
+        }
         let Some(st) = s.world.structures() else {
             return;
         };
@@ -2253,6 +2368,67 @@ impl Marshal {
                 .find(|&t| s.world.man_check(r.handle, t).is_ok());
             if let Some(t) = free {
                 self.manning.push((r.handle, t, s.now));
+            }
+        }
+    }
+
+    /// [`Marshal::find_wall_men`] for one who knows walls: the stretches by
+    /// a gate first, none where the wall was lost a while ago, and on one
+    /// wide enough for two ranks a regiment of foot before the archers.
+    fn find_ranks(&mut self, s: &Sense, army: &[&Seen], threat: Vec2) {
+        let own = walls::own(s);
+        let mut stretches: Vec<(f32, &walls::Piece)> = (own.iter())
+            .filter(|p| p.walkway && p.at.distance(threat) <= MAN_REACH)
+            .filter(|p| !self.wallwatch.lost(p.at, s.now))
+            .map(|p| {
+                let by = |g: &walls::Piece| g.gate && walls::touch(g.foot, p.foot);
+                let gate = if own.iter().any(by) { GATE_WORTH } else { 0.0 };
+                (p.at.distance(threat) - gate, p)
+            })
+            .collect();
+        stretches.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let wide = stretches.iter().any(|p| p.1.wide);
+        let most = match wide && walls::masters(s) {
+            true => RANKS_MOST,
+            false => WALL_MEN,
+        };
+        let shoots = |h| (s.view.get(h)).is_some_and(|r| s.view.unit(r).class == Class::Ranged);
+        let mut men: Vec<&Seen> = (army.iter().copied())
+            .filter(|r| !r.engaged && !self.mans(r.handle) && !self.off_walls.contains(&r.handle))
+            .collect();
+        men.sort_by(|a, b| a.pos.distance(threat).total_cmp(&b.pos.distance(threat)));
+        // Stretches a little way apart first, then whatever is left.
+        for apart in [STRETCH, 0.5] {
+            for (_, p) in &stretches {
+                let clear = |m: &(RegimentHandle, StructureHandle, u32)| {
+                    m.1 == p.handle
+                        || (walls::foot(s, m.1)).is_none_or(|[x, y, ..]| {
+                            Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(p.at) >= apart
+                        })
+                };
+                if !self.manning.iter().all(clear) {
+                    continue;
+                }
+                for ranged in [true, false] {
+                    if self.manning.len() >= most {
+                        return;
+                    }
+                    let here = || self.manning.iter().filter(|m| m.1 == p.handle);
+                    let full = match p.wide {
+                        true => here().any(|m| shoots(m.0) == ranged),
+                        false => here().next().is_some(),
+                    };
+                    if full {
+                        continue;
+                    }
+                    let fits = |r: &&Seen| {
+                        shoots(r.handle) == ranged && s.world.man_check(r.handle, p.handle).is_ok()
+                    };
+                    if let Some(k) = men.iter().position(fits) {
+                        let r = men.remove(k);
+                        self.manning.push((r.handle, p.handle, s.now));
+                    }
+                }
             }
         }
     }
@@ -3359,6 +3535,42 @@ mod tests {
         let at_work: Vec<_> = sent.iter().filter(|w| w.1.is_some()).collect();
         assert_eq!((sent.len(), at_work.len()), (3, 1), "{sent:?}");
         assert_eq!(at_work[0].0, foot);
+    }
+
+    #[test]
+    fn walls_wide_enough_get_two_ranks_and_the_stretch_by_the_gate_comes_first() {
+        use crate::conquest::testbed::{ARCHER, Bed, CASTLE, FOOT, Land, STONE};
+        use crate::difficulty::Difficulty;
+        let sent = |wall: u16, level: Difficulty| {
+            let mut bed = Bed::new(Land::default());
+            bed.wall_across(0, wall, 36, 47);
+            let men: Vec<_> = [ARCHER, FOOT, ARCHER, FOOT]
+                .iter()
+                .enumerate()
+                .map(|(i, &u)| bed.regiment(0, u, (30 + 10 * i as i32, 24)))
+                .collect();
+            bed.run(1);
+            let s = bed.sense(level);
+            let army: Vec<&Seen> = men.iter().filter_map(|&h| s.view.get(h)).collect();
+            let threat = Vec2::new(42.5, 40.5);
+            let up = Marshal::new(0, 4, 100).ranks(&s, &army, threat);
+            (men, up)
+        };
+        let (men, up) = sent(CASTLE, Difficulty::General);
+        assert_eq!(up.len(), 4, "{up:?}");
+        // Archers and foot on the same piece, by the gate.
+        assert_eq!(up[0].1, up[1].1);
+        assert_eq!(up[0].1, Vec2::new(46.5, 36.5));
+        assert!([men[0], men[2]].contains(&up[0].0) && [men[1], men[3]].contains(&up[1].0));
+        assert_eq!(up[2].1, up[3].1);
+        assert!(up[2].1.distance(up[0].1) >= STRETCH);
+        assert_eq!(sent(CASTLE, Difficulty::Veteran).1.len(), 2);
+        // On a narrow one, one to a piece; a Recruit as he always did.
+        let (_, up) = sent(STONE, Difficulty::General);
+        assert!(up.len() == 2 && up[0].1 != up[1].1, "{up:?}");
+        let (men, up) = sent(CASTLE, Difficulty::Recruit);
+        assert_eq!(up.len(), 2);
+        assert_eq!((up[0].0, up[0].1.x), (men[0], 42.5));
     }
 
     #[test]

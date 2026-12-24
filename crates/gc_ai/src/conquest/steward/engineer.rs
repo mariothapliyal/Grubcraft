@@ -361,9 +361,11 @@ impl Steward {
         let walled = s.world.walled_town(s.party);
         self.engineer.closed |= walled;
         let breached = self.engineer.closed && !walled;
-        // A bridge enemy debris threatens is braced first of all.
+        // A bridge enemy debris threatens is braced first of all, then the
+        // way in behind a hole in its wall is barred.
         let order = self
             .brace_bridge(s, look)
+            .or_else(|| self.plug_hole(s, look, home, saved))
             .or_else(|| {
                 (full && breached)
                     .then(|| self.wall(s, look, home, spare))
@@ -1016,13 +1018,13 @@ fn wall_after(caution: f32) -> u32 {
 
 /// Whether a line across `toward` runs upright (north to south): when
 /// the way is more east-west than north-south.
-fn upright(toward: Vec2) -> bool {
+pub(super) fn upright(toward: Vec2) -> bool {
     toward.x.abs() >= toward.y.abs()
 }
 
 /// The tiles from and to of a straight line `half` tiles each side of
 /// `mid`, upright or level.
-fn across(mid: Vec2, upright: bool, half: i32) -> Line {
+pub(super) fn across(mid: Vec2, upright: bool, half: i32) -> Line {
     let (x, y) = (mid.x.floor() as i32, mid.y.floor() as i32);
     if upright {
         ((x, y - half), (x, y + half))
