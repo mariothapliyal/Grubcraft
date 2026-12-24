@@ -350,6 +350,19 @@ mod tests {
     }
 
     #[test]
+    fn a_track_shows_as_wear_only_while_it_is_given() {
+        let mut v = view();
+        v.stamp(Vec2::new(10.5, 10.5), 2.0, 0.2);
+        let (own, at) = (worn(&v, 10, 10), 10 * 32 + 10);
+        v.seen = vec![(at, 240)];
+        v.show_tracks();
+        assert_eq!(worn(&v, 10, 10), 240);
+        v.seen.clear();
+        v.show_tracks();
+        assert_eq!(worn(&v, 10, 10), own);
+    }
+
+    #[test]
     fn worn_ground_heals_to_nothing() {
         let mut v = view();
         v.stamp(Vec2::new(10.5, 10.5), 2.0, 1.0);
