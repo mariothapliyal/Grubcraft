@@ -15,3 +15,15 @@ Pure Python (numpy, shapely, embree, OpenCV); Blender only draws the previews. O
 - Gates: doorway clear for |y| < 1.42 (1.84 high for the Iron Gate, 1.80 to 1.89 for the Gate of Debts, walk at 2.0).
   `_leaf` and `_leaf_broken` hang at x = -0.27 and x = -0.49.
 - Triangle targets that differ from the brief are in `targets.txt`.
+
+## Which wall file is which wear look
+
+| Game's `StructureView.wear` | File |
+|---|---|
+| Sound | `<wall>_lodN`, `<wall>_run_b` (and `_run_c` for the bone fence), `_half_run` |
+| Cracked (under 75%) | `<wall>_cracked` |
+| Bare (under 50%, battlements gone) | `<wall>_battlements_lost` |
+| Gap (under 25%, rubble opening foot can squeeze through) | `<wall>_breach`: open almost to the ground, stubs at both ends |
+
+`<wall>_partial_gap` still stands a third of the wall's height in the middle, so men could not walk through it: use it
+only as a step between Bare and Gap. Posts have one look for every state.
