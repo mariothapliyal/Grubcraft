@@ -113,10 +113,11 @@ pub fn has(face: Face, ch: char) -> bool {
 }
 
 /// Whether a typed or pasted character may go into a name, an address or a
-/// chat line: one the body face can show.
+/// chat line: one the body face can show, and not a brace, which in the
+/// interface's texts starts the name of a key (`gc_ui::keys::fill`).
 pub fn typable(ch: char) -> bool {
     // The soft hyphen is in the face but means "nothing here".
-    !ch.is_control() && ch != '\u{ad}' && has(Face::Body, ch)
+    !ch.is_control() && !matches!(ch, '{' | '}') && ch != '\u{ad}' && has(Face::Body, ch)
 }
 
 /// Set a line of text at `size` pixels to the em: for each character, what
@@ -370,6 +371,7 @@ mod tests {
             advance(Face::Body, 15, '?')
         );
         assert!(typable('\u{e9}') && typable('\u{142}'));
+        assert!(!typable('{') && !typable('}'));
         assert!(!typable('\u{4e2d}') && !typable('\n') && !typable('\u{ad}'));
     }
 

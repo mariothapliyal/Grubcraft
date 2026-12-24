@@ -244,7 +244,10 @@ impl ApplicationHandler for App {
                     // the key pressed, for what can't be moved.
                     let raw = code;
                     let code = r.bound_code(raw);
-                    let reload_key = raw == KeyCode::KeyR && r.input.shift;
+                    if !down {
+                        r.let_go(raw);
+                    }
+                    let reload_key = code == KeyCode::KeyR && r.input.shift;
                     // R turns the building being placed (Shift+R the other
                     // way), ahead of the grid's R and the dev reload.
                     if raw == KeyCode::KeyR
@@ -1016,7 +1019,7 @@ impl Running {
                 if code == KeyCode::Escape {
                     self.ui_input.escape = true;
                 } else {
-                    self.ui_input.key = gc_ui::keys::known(&format!("{code:?}"));
+                    self.ui_input.key = Some(gc_ui::keys::known(&format!("{code:?}")));
                 }
             }
             return;

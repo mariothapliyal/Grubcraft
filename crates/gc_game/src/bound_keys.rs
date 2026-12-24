@@ -1,11 +1,21 @@
 //! The player's own keys (`gc_ui::keys`) laid over the key handler, which
 //! reads each action by its default key.
 
-use gc_ui::keys::{Bindings, Mods};
+use gc_ui::keys::{Action, Bindings, Mods};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 use crate::Running;
+
+/// The actions a held key keeps up, in the order of `Input::arrows` and
+/// `Input::turn`.
+const PANS: [Action; 4] = [
+    Action::PanUp,
+    Action::PanDown,
+    Action::PanLeft,
+    Action::PanRight,
+];
+const TURNS: [Action; 2] = [Action::TurnLeft, Action::TurnRight];
 
 /// A key no handler reads: what a key becomes once its action has moved.
 const NOTHING: KeyCode = KeyCode::F35;
@@ -44,6 +54,20 @@ impl Running {
         bound(&self.menu.settings().keys, code, mods)
     }
 
+    /// A key let go: whatever it moved the camera for stops. The modifiers
+    /// may have changed since it went down, so it is looked up without them.
+    pub(crate) fn let_go(&mut self, code: KeyCode) {
+        let name = format!("{code:?}");
+        let keys = &self.menu.settings().keys;
+        let input = &mut self.input;
+        for (action, held) in PANS.into_iter().zip(&mut input.arrows) {
+            *held &= keys.key(action) != name;
+        }
+        for (action, held) in TURNS.into_iter().zip(&mut input.turn) {
+            *held &= keys.key(action) != name;
+        }
+    }
+
     /// Note what this keyboard prints on the key pressed, so that it is
     /// named by its own letter. A press with a modifier says nothing.
     pub(crate) fn learn_letter(&mut self, event: &KeyEvent) {
@@ -62,7 +86,6 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gc_ui::keys::Action;
 
     #[test]
     fn every_action_can_be_handed_to_the_handler() {

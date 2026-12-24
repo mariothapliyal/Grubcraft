@@ -696,7 +696,6 @@ impl<N: Network> Menu<N> {
         ui.draw.border(r, 2, theme::INK);
     }
 
-    /// Switch fullscreen from its keys, and save it at once.
     /// Whether the Controls page is waiting for a key.
     pub fn capturing_key(&self) -> bool {
         self.screen == Screen::Settings && self.keys_page.capture.is_some()
@@ -709,6 +708,7 @@ impl<N: Network> Menu<N> {
         }
     }
 
+    /// Switch fullscreen from its keys, and save it at once.
     pub fn set_fullscreen(&mut self, on: bool) {
         self.settings.fullscreen = on;
         self.save_settings();
@@ -3601,17 +3601,23 @@ mod tests {
         assert_eq!(h.menu.screen(), Screen::Settings);
         // A free key is taken at once.
         h.click("Move");
-        h.key(|i| i.key = Some("KeyG"));
+        h.key(|i| i.key = Some(Some("KeyG")));
         assert_eq!(h.menu.settings().keys.key(Action::Slot1), "KeyG");
         // A used one names the other action and waits for Swap.
         h.click("Move");
-        h.key(|i| i.key = Some("KeyW"));
+        h.key(|i| i.key = Some(Some("KeyW")));
         assert!(h.has("W is already Attack."));
         assert_eq!(h.menu.settings().keys.key(Action::Slot1), "KeyG");
         h.click_last("Swap");
         let keys_now = &h.menu.settings().keys;
         assert_eq!(keys_now.key(Action::Slot1), "KeyW");
         assert_eq!(keys_now.key(Action::Slot2), "KeyG");
+        // A key nothing can go on says so; one the game used says what for.
+        h.click("Move");
+        h.key(|i| i.key = Some(None));
+        assert!(h.menu.capturing_key() && h.has("Nothing can be put on that key."));
+        h.key(|i| i.key = Some(Some("F6")));
+        assert!(h.has("F6 was the key for Hero view"));
         h.click("Reset keys to defaults");
         assert!(h.menu.settings().keys.is_default());
         keys::show(&Default::default());

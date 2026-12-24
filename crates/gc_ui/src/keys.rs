@@ -297,6 +297,21 @@ pub const FIXED: &[(&str, &str)] = &[
     ("I, K, T, L, G, C", "Sandbox tools"),
 ];
 
+/// What a key does for the game when no action is on it, for the keys a
+/// player might put an action on without knowing.
+pub fn fixed_use(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "F6" => "Hero view",
+        "F9" | "F10" => "the light",
+        "F11" | "Backquote" => "the numbers overlay",
+        "F12" => "the weather",
+        "Minus" | "Equal" => "the game's speed",
+        "KeyI" | "KeyK" | "KeyT" | "KeyL" | "KeyG" | "Delete" | "Backspace" | "BracketLeft"
+        | "BracketRight" => "a sandbox tool",
+        _ => return None,
+    })
+}
+
 /// The player's table as the settings file keeps it: only what differs.
 /// Names it doesn't know are dropped as it is read.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

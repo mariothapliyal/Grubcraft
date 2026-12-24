@@ -40,11 +40,18 @@ pub(crate) fn from_wire(x: u32, y: u32) -> [f32; 2] {
 }
 
 /// A chat line as it may be sent: control characters taken out, spaces
-/// trimmed, cut to [`MAX_CHAT`] characters. `None` when nothing is left.
+/// trimmed, cut to [`MAX_CHAT`] characters, and braces turned to round
+/// brackets (in the interface's texts `{Name}` stands for a key). `None`
+/// when nothing is left.
 pub fn clean_chat(text: &str) -> Option<String> {
     let text: String = text
         .chars()
         .filter(|c| !c.is_control())
+        .map(|c| match c {
+            '{' => '(',
+            '}' => ')',
+            c => c,
+        })
         .collect::<String>()
         .trim()
         .chars()
@@ -152,6 +159,7 @@ mod tests {
     fn chat_lines_are_cleaned_and_cut() {
         assert_eq!(clean_chat("  hi\u{7}\n "), Some("hi".into()));
         assert_eq!(clean_chat(" \t\n"), None);
+        assert_eq!(clean_chat("{Mute}"), Some("(Mute)".into()));
         let long = "é".repeat(500);
         assert_eq!(clean_chat(&long).unwrap().chars().count(), MAX_CHAT);
     }

@@ -4,7 +4,7 @@
 
 use super::{Menu, MenuAction, Screen, Stack, centered};
 use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
-use crate::keys::{Action, FIXED, Group};
+use crate::keys::{Action, FIXED, Group, fixed_use};
 use crate::lobby::{COLORS, Faction, Network, team_color};
 use crate::settings::{
     EYE_FOVS, FRAME_CAPS, GraphicsPreset, LOOK_SPEEDS, PAN_SPEEDS, PlateShow, Settings, UI_SCALES,
@@ -51,6 +51,10 @@ pub(super) struct KeysPage {
     pub(super) capture: Option<Action>,
     /// The key pressed for it, when another action has that key.
     clash: Option<(&'static str, Action)>,
+    /// The last key pressed can't carry an action.
+    refused: bool,
+    /// The last key given out, when the game had a use for it.
+    taken: Option<&'static str>,
 }
 
 /// One row: its page, the [`Settings`] field it sets, its label and its help.
@@ -443,16 +447,16 @@ impl<N: Network> Menu<N> {
         let top = y + 20 + row_h + 8;
 
         // A key pressed for the action waiting for one.
-        if let (Some(action), Some(key)) = (self.keys_page.capture, ui.input.key) {
-            match self.settings.keys.clash(action, key) {
-                Some(other) if self.settings.keys.key(action) != key => {
-                    self.keys_page.clash = Some((key, other));
-                }
-                _ => {
-                    self.settings.keys.bind(action, key);
-                    self.keys_page.capture = None;
-                    self.keys_page.clash = None;
-                }
+        if let (Some(action), Some(pressed)) = (self.keys_page.capture, ui.input.key) {
+            self.keys_page.refused = pressed.is_none();
+            self.keys_page.clash = pressed.and_then(|key| {
+                let other = self.settings.keys.clash(action, key)?;
+                (self.settings.keys.key(action) != key).then_some((key, other))
+            });
+            if let (Some(key), None) = (pressed, self.keys_page.clash) {
+                self.settings.keys.bind(action, key);
+                self.keys_page.capture = None;
+                self.keys_page.taken = fixed_use(key).map(|_| key);
             }
         }
 
@@ -478,8 +482,11 @@ impl<N: Network> Menu<N> {
             );
             let waiting = self.keys_page.capture == Some(a);
             if ui.row(r, waiting) {
-                self.keys_page.capture = Some(a);
-                self.keys_page.clash = None;
+                self.keys_page = KeysPage {
+                    tab: self.keys_page.tab,
+                    capture: Some(a),
+                    ..KeysPage::default()
+                };
             }
             let key = if waiting {
                 "...".into()
@@ -502,10 +509,20 @@ impl<N: Network> Menu<N> {
                 other.name(),
                 a.name()
             ),
+            (Some(a), None) if self.keys_page.refused => format!(
+                "Nothing can be put on that key. Press another for {}.",
+                a.name()
+            ),
             (Some(a), None) => format!("Press a key for {}. Esc leaves it as it was.", a.name()),
-            (None, _) => "Click an action, then press its new key.".into(),
+            (None, _) => match self.keys_page.taken.map(|key| (key, fixed_use(key))) {
+                Some((key, Some(was))) => format!(
+                    "{} was the key for {was}, which has none now.",
+                    self.settings.keys.key_label(key)
+                ),
+                _ => "Click an action, then press its new key.".into(),
+            },
         };
-        let ink = if self.keys_page.clash.is_some() {
+        let ink = if self.keys_page.clash.is_some() || self.keys_page.refused {
             theme::BAD_INK
         } else {
             theme::INK_MUTED
@@ -534,6 +551,7 @@ impl<N: Network> Menu<N> {
             if ui.button(r, "Reset keys to defaults", ButtonStyle::Normal, changed) {
                 self.settings.keys.reset();
                 self.keys_page.capture = None;
+                self.keys_page.taken = None;
             }
         }
         crate::keys::show(&self.settings.keys);
