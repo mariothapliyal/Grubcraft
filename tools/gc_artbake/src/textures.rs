@@ -31,6 +31,45 @@ pub struct TextureConfig {
     pub emissive: Option<String>,
 }
 
+/// The most texels a side a map may have.
+pub(crate) const LARGEST_SIDE: u32 = 4096;
+
+/// A look a plant's leaves take beside their summer one, `albedo.png`: the
+/// same mesh, painted with another albedo map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Season {
+    Spring,
+    Autumn,
+    Winter,
+    Snow,
+    Charred,
+}
+
+impl Season {
+    pub const ALL: [Season; 5] = [
+        Season::Spring,
+        Season::Autumn,
+        Season::Winter,
+        Season::Snow,
+        Season::Charred,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Season::Spring => "spring",
+            Season::Autumn => "autumn",
+            Season::Winter => "winter",
+            Season::Snow => "snow",
+            Season::Charred => "charred",
+        }
+    }
+
+    /// Its albedo map's file name, without the extension.
+    pub fn map(self) -> String {
+        format!("albedo_{}", self.name())
+    }
+}
+
 /// Roughness of a material without an `orm` map.
 const DEFAULT_ROUGHNESS: f32 = 0.7;
 
