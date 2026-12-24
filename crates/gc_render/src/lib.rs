@@ -2090,6 +2090,12 @@ impl Renderer {
         }
     }
 
+    /// Whether the water of [`Renderer::set_channels`] is drawn, on this
+    /// tier.
+    pub fn draws_channels(&self) -> bool {
+        self.water.is_some() && self.quality.tier != Tier::Standard
+    }
+
     /// The ditches the ground is cut away for, all of them each time: the
     /// middle lines of the channels dug now. Cheap when nothing changed.
     pub fn set_ground_cuts(&mut self, cuts: &[GroundCut]) {
