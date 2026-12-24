@@ -601,7 +601,9 @@ impl ModelTables {
             }));
         }
         self.textures.extend_from_slice(m.textures);
-        self.anim.append(&m.anim, first_model);
+        self.anim
+            .append(&m.anim, first_model)
+            .map_err(ModelError::Anim)?;
         Ok(())
     }
 
@@ -847,7 +849,7 @@ mod tests {
         });
         twice.models[257].first_material += 1;
         parsed(&twice, |m| {
-            assert_eq!(m.err(), Some(ModelError::OutOfRange(257)))
+            assert_eq!(m.err(), Some(ModelError::OutOfRange(257)));
         });
     }
 

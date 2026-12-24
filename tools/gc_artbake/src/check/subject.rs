@@ -229,7 +229,10 @@ impl Game {
         let targets = ask.triangles.or(kind.targets());
         // Its source may be missing here, which `Subject::rig` tells of.
         let tall = |m: &ModelConfig| {
-            let path = opts.resolve(&m.source).ok()?;
+            // `height` is the height of the model it is sized like, if any.
+            let path = opts
+                .resolve(m.sized_like.as_ref().unwrap_or(&m.source))
+                .ok()?;
             sizes::tall(&path).ok()
         };
         Ok(Subject {

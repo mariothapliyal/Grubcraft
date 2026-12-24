@@ -58,7 +58,8 @@ In `assets-src/models.ron` or `assets-src/buildings/*.ron`:
 
 - **`made_lods`** bakes the four levels as they are: nothing is simplified, and no far mesh in vertex colours is made for a soldier's levels 2 and 3. Every level is turned and scaled as level 0 is.
 - **`sized_like`** names today's source, and draws the new model at that one's scale. A model that is not `keep_origin` is scaled to `height` from the ground to its topmost point, spears and banners too, so one made anew with a lower banner would otherwise be drawn as a bigger man (the Usurer by 13%, the Gnawer 11% smaller). The baker says which heights it changed by over 2%. A `keep_origin` model is in tiles; the siege towers' looks and pieces are delivered in metres, so they need `scale: 0.606`.
-- **The maps' size in the pack** is 512, 1024, 2048 or 4096 texels a side, from [`assets-src/map-sizes.ron`](../assets-src/map-sizes.ron), the one list for every model with `made_lods`. Bigger maps are shrunk to it, so a delivery never needs baking again to change its size. `textures.side` overrides it for one model. After a change to the list, `gc_artbake --check` names the packs to bake again.
+- **The maps' size in the pack** is 512, 1024, 2048 or 4096 texels a side, from [`assets-src/map-sizes.ron`](../assets-src/map-sizes.ron), the one list for every model with `made_lods`. Bigger maps are shrunk to it, so nobody has to deliver a model again to change its size. `textures.side` overrides it for one model. After a change to the list, `gc_artbake --check` names the packs to bake again.
+- **`half_glow: true`** in the same list stores the emission and metalness layer at half its side, for every material the list sizes that is over 512. It is off until the renderer reads such packs. It takes a sixth to a quarter off a material and nothing else changes, so turning it off and baking again undoes it. `textures.half_glow` does it for one model.
 - **`textures.cutout`** takes the albedo's alpha as the leaves' shape. The pack's full size and every mip keep the delivered map's share of leaf at a cutoff of 0.4, so trees do not go bald with distance, and what is painted in the holes never bleeds into the leaves.
 - **`textures.shaded`** reads `COLOR_0` as shade and sway. It cannot go with `detail_tile`, which reads surface classes from it.
 - **`textures.seasons: ["Autumn", "Snow"]`** and **`textures.glass`** add their layers.
@@ -76,22 +77,64 @@ The game holds the maps of every pack at once. The whole game is to run in 6 GB,
 | 2048 | 16.8 MB | 3.9 GB: too much |
 | 4096 | 67 MB | |
 
-So **1024 is the size to use, and 2048 is for the few models seen closest**. A season or a glass layer costs a third of a material more. GitHub takes no file over 100 MB, and `models.pak` is at 89 MB today: at 1024 the units must be split over several packs, as the buildings are. The baker warns when a pack passes that.
+So **1024 is the usual size, and 2048 is for the models that need it**, by the list in `assets-src/map-sizes.ron`. The camera comes no closer than 14 tiles, where a tile is about 122 pixels tall on a 1080p screen. The list gives each model the smallest size that has 70 texels or more a tile. The big buildings are the ones that need 2048: a man has 200 to 400 texels a tile at 1024, a town hall 30 to 50 and a tower 25. A season or a glass layer costs a third of a material more. GitHub takes no file over 100 MB, and the baker warns when a pack passes that.
+
+What the revamp's packs came to on 2026-12-25, with every delivery in (MB):
+
+| | In the packs | Zipped | Maps on the card | The same, `half_glow` |
+| --- | --- | --- | --- | --- |
+| The first match: Ember, scenery, wild, common, siege | 953 | 502 | 745 | 574 |
+| All four factions | 2,316 | 1,221 | 1,648: over the limit | 1,280 |
+
+Vertices are 549 MB of all four and indices 100 MB, so the meshes weigh on the card too.
+
+## Baking every delivery
+
+`python3 tools/gc_artbake/trial.py SHARED OUT` writes a config for each faction's units, buildings, and walls and works, every pack under 90 MB:
+
+- A delivery that replaces one of today's models takes its name, clips, moves and scale. The rest get names of their own: the model's name and its look, cut to the 24 bytes a name may have ("Stone W Battlements Lost").
+- Collapse pieces that come as nodes of one file (`nodes`) become a model each, "Dojo Piece 1" and on, standing in its place in the building. A name is the building's first 15 letters and the number. Small parts are grouped with their neighbours, to 40 pieces at most.
+- The corrected fight library clips (`FIXED.md` beside them) are used on the units they were made for.
+- Models that share a skeleton must stay in one pack, as the Ember men do: their moves belong to the skeleton. Matched kills need not, since joining packs pairs them (`anim/halves`), so the baker only says which halves of a kill a pack lacks. Joining fails if the two halves differ in length or contact. A pack from before that table, as today's `models.pak` is, pairs only within itself: bake it again if one of its units is to share a kill with a unit in another pack.
+
+The packs are not committed.
 
 ## The pack
 
-`models/materials` ([`gc_assets::material`](../crates/gc_assets/src/material.rs)) is a table with one 12-byte record per material: its first block, side, seasons and flags (`CUTOUT`, `SHADED`, `GLASS`). Its layers lie in `models/textures` in this order: albedo and team, normal with occlusion and roughness, emission with metalness, then the seasons it has, then glass. The table is left out of a pack whose materials are all three layers of 512, so packs from before it are unchanged, and `Models::material(n)` answers for both kinds. `ModelTables::append` joins them.
+`models/materials` ([`gc_assets::material`](../crates/gc_assets/src/material.rs)) is a table with one 12-byte record per material: its first block, side, seasons and flags (`CUTOUT`, `SHADED`, `GLASS`, `HALF_GLOW`). Its layers lie in `models/textures` in this order: albedo and team, normal with occlusion and roughness, emission with metalness, then the seasons it has, then glass. Every layer has the record's side and its mips down to one block, but for the emission layer of a `HALF_GLOW` material, which has half that side and one mip fewer (`MaterialRecord::layer_side`); it is never under 512. The table is left out of a pack whose materials are all three layers of 512, so packs from before it are unchanged, and `Models::material(n)` answers for both kinds. `ModelTables::append` joins them. One pack holds up to 255 materials, which is what a vertex's byte can name. Joined packs may hold more: a model whose materials no longer fit the byte has the rest of the number in its record (`ModelRecord::first_material`, 0 in every pack from before it).
+
+## Shipping the packs beside the game
+
+**Not wired yet**: the game still has its art inside the program, and nothing calls this. The first match does not need it. All four factions do: their 2.3 GB would pass the 2 GB a Windows program may have, and the Mac app would hold them twice.
+
+`gc_artbake --ship PACKS --out ART` compresses every pack of a folder with zstd and writes `art.list`, which has a line per file: the pack's name, both sizes and the file's SHA-256 ([`gc_assets::shipped`](../crates/gc_assets/src/shipped.rs)). `.pak` files stay as they are, so deleting that module and `ship.rs` undoes it.
+
+- **Why zstd and not xz**: xz is about a tenth smaller, but too slow to read at every start, so the game would unpack 2.3 GB at its first run and keep both. The packs' own bytes unpack from zstd in about 4 seconds on one thread, and the 16 MB frames let several share the work.
+- **Knowing its art**: the program is to have the list compiled in. It needs exactly those files; the size of each is checked at start, each frame's checksum as it is unpacked, and the SHA-256 after a download only.
+- **Missing or damaged**: say which file, and offer to fetch it again. Never play on with boxes.
+- **Updates**: a file's name has its hash, so an update fetches the names the install lacks and deletes those the new list has not. The split of models over packs should then stay as it is: `trial.py` moves models between packs when one is added, so commit the configs before the first release.
+
+What whoever wires it has to deal with:
+
+1. **Memory**: art inside the program is read from it page by page, art from a file is on the heap. Unpack, upload and drop one pack at a time. Joining all of them first, as `gc_art`'s build script does, would take over 4 GB.
+2. **Mac**: the files go in `Contents/Resources` before `bundle-macos.sh` signs the app, since any later change breaks its seal. An app started from its download folder may not see files beside itself.
+3. **Windows**: `gc_platform::update` never deletes files a new version dropped.
+4. **The updater** fetches one whole zip under a name the installed copies know, so the first release with art must still be such a zip: about 1.1 GB with all four, under GitHub's 2 GB.
+5. **Releases**: `latest.yml` deletes and makes its release anew at every push. The art needs a release of its own that stays.
+6. **CI**: the packs are too much for git, so the build has to fetch them by hash and keep them.
+7. **`smoke-run.py`** has to fail when art is missing.
 
 ## What the renderer must change
 
 Not done here; the renderer has its own thread. Until these are in, **a pack with any material that is not plain must not be joined into the game**: today's upload reads every material as three layers of 512.
 
-1. **`gc_render/src/soldiers.rs`, `upload_materials` and the test before it (`textures`)**: one array of `TEXTURE_SIZE` with `materials() * LAYERS_PER_MATERIAL` layers. It needs an array per side in use (512, 1024, 2048, 4096), filled from `Models::material(n)`: `layers()`, `layer(k)` for the blocks, `side` for the mips. A texture array's limit of 2,048 layers then counts per array.
+1. **`gc_render/src/soldiers.rs`, `upload_materials` and the test before it (`textures`)**: one array of `TEXTURE_SIZE` with `materials() * LAYERS_PER_MATERIAL` layers. It needs an array per side in use (512, 1024, 2048, 4096), filled from `Models::material(n)`: `layers()`, `layer(k)` for the blocks, `side` for the mips. A texture array's limit of 2,048 layers then counts per array. A material's number is the vertex's plus its model's `first_material`, added only where the vertex's own is not 0 (`ModelRecord::painted_with`).
 2. **`shaders/world.wgsl`, `out.layer = (material - 1) * 3`**: becomes a lookup from the material to its array and first layer. `fs_soldier_textured` there and `soldier_ultra.wgsl` read `layer`, `+ 1` and `+ 2` from the one array.
 3. **`soldier_ultra.wgsl`, `material = u32(in.layer / 3)`** finds the Ultra class map by layer: pass the material itself. Each revamped unit also needs a new class map in `detail-ultra.pak`, or none.
 4. **`CUTOUT`**: the albedo's alpha is not team. Discard under `material::CUTOFF` (0.4), in the shadow and depth passes too, with no back-face culling (the textured pipelines cull at `soldiers.rs` and `soldiers_ultra.rs`) and without turning the normal for a back face.
 5. **`SHADED`**: `ModelVertex::color` is not a colour but linear shade, with sway in its alpha. The sway replaces the detail parameters there.
 6. **Seasons**: `MaterialRecord::season(s)` is the layer to read in place of layer 0, or none.
-7. **`GLASS`**: `MaterialRecord::glass()` is the layer; a material without it draws as today.
-8. **Far soldiers**: hand-made levels 2 and 3 are textured, where today's are mostly vertex coloured far meshes drawn by a cheaper pipeline. Measure a full battle.
-9. **Vertices**: a revamped unit has about 23,000 over its levels and a building 30,000 or more, at 32 bytes. 235 of them are near 200 MB, which `soldiers.rs` binds in two halves; check that against the smallest storage binding we support.
+7. **`HALF_GLOW`**: layer 2 lies in the array of the side below, `layer_side(2)`, so a material needs its place there as well. The texture coordinates are the same.
+8. **`GLASS`**: `MaterialRecord::glass()` is the layer; a material without it draws as today.
+9. **Far soldiers**: hand-made levels 2 and 3 are textured, where today's are mostly vertex coloured far meshes drawn by a cheaper pipeline. Measure a full battle.
+10. **Vertices**: a revamped unit has about 23,000 over its levels and a building 30,000 or more, at 32 bytes. All four factions' come to 549 MB, which `soldiers.rs` binds in two halves; check that against the smallest storage binding we support.

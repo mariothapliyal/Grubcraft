@@ -285,14 +285,24 @@ def library(text, shared):
     return sets
 
 
+def one_of(name):
+    """The unit `name` is another man of: "Katana Samurai b" is a Katana Samurai."""
+    return re.sub(" [b-z]$", "", name)
+
+
+def ember_man(name):
+    return one_of(name) in EMBER_MEN or name == "Ronin Blades"
+
+
 def corrected(name, entry, sets, shared):
     """A unit's `entry` with the corrected clips, adding the sets it then takes."""
     entry = entry.replace("debt-collectors-staggers.glb", "debt-collectors-staggers-fixed.glb")
     took = re.search(r"move_sets: \[(.*?)\]", entry)
     names = re.findall(r'"([^"]+)"', took[1]) if took else []
     base = next((of for n, of in LIKE.values() if n == name), name)
+    base = one_of(base)
     own = base if base in OWN_DEATHS else None
-    if name.rstrip(" bc") in EMBER_MEN or name == "Ronin Blades":
+    if ember_man(name):
         entry = fixed(entry)
         for n in names:
             sets[f"{n}, fixed"] = fixed(sets[n][0]), sets[n][1]
@@ -389,7 +399,7 @@ def main():
         write(out / f"{sys.argv[4]}.ron", [e for f in only for e in units.get(f, []) + folders.get(f, [])], sets)
         return
     write(out / "kept.ron", kept, sets)
-    men = {f for f, es in units.items() if any(named(e).rstrip(" bc") in EMBER_MEN or named(e) == "Ronin Blades" for e in es)}
+    men = {f for f, es in units.items() if any(ember_man(named(e)) for e in es)}
     parts = {}
     for folder in sorted({*folders, *units}, key=lambda f: (f not in men, f)):
         faction, model = folder.split("/")
@@ -400,6 +410,8 @@ def main():
         maps, meshes = have.weight[folder]
         size = lambda held: sum(meshes.values()) + sum(v for k, v in maps.items() if k not in held)
         if not mine or mine[-1][1] + size(mine[-1][2]) > PACK_BYTES:
+            if folder in men and mine:
+                raise SystemExit("the Ember men share a skeleton, so they must fit one pack")
             mine.append([[], 0.0, set()])
         part = mine[-1]
         part[1] += size(part[2])
