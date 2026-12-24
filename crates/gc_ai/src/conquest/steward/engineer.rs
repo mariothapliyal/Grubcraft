@@ -39,6 +39,7 @@ use crate::conquest::strategy::Fortify;
 use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
 use crate::ringwork::{self, Door, Ground, Piece, Site};
+use crate::terrain::ThicketScratch;
 
 /// Ticks between its looks.
 const THINK_TICKS: u32 = 2 * TICKS_PER_SECOND;
@@ -239,6 +240,8 @@ pub(super) struct Engineer {
     /// sent to clear some (no other is sent while that one is at it).
     next_clear: u32,
     clearer: Option<RegimentHandle>,
+    /// Reusable A* scratch buffers for thicket path searches.
+    thicket_scratch: ThicketScratch,
 }
 
 impl Engineer {
@@ -944,7 +947,12 @@ impl Steward {
         }
         let target = super::super::nearest_other_start(s, home)?;
         let way = timed(Planner::Thicket, || {
-            s.terrain.thicket_on_way(home, target, PER_THICKET)
+            s.terrain.thicket_on_way_with(
+                home,
+                target,
+                PER_THICKET,
+                &mut self.engineer.thicket_scratch,
+            )
         });
         let run = clear_run(&way, s.terrain.map_tiles() as i32)?;
         let ((x0, y0), (x1, y1)) = run;
@@ -1176,8 +1184,8 @@ fn lay_works(s: &Sense, look: &Look, home: Vec2, no_gate: &[(i32, i32)]) -> Opti
     let mut site = ring_site(s, look, home)?;
     let toward = super::super::nearest_other_start(s, home).map_or(tile_of(home), tile_of);
     let gate = s.kit.gate();
-    let mut first = ringwork::lay(&site, None)?;
-    let way = ringwork::way_out(&site, &first, toward);
+    let mut cut = ringwork::cut_town(&site)?;
+    let way = ringwork::way_out_cut(&site, &cut, toward);
     // A gate of its own the ring runs through already.
     let standing = look
         .mine
@@ -1190,7 +1198,7 @@ fn lay_works(s: &Sense, look: &Look, home: Vec2, no_gate: &[(i32, i32)]) -> Opti
             } else {
                 ((v.tile.0 + 1, v.tile.1), (0, 1))
             };
-            let side = |k: i32| first.town(&site, (mid.0 + along.0 * k, mid.1 + along.1 * k));
+            let side = |k: i32| cut.inside(&site, (mid.0 + along.0 * k, mid.1 + along.1 * k));
             let out = match (side(-1), side(1)) {
                 (true, false) => along,
                 (false, true) => (-along.0, -along.1),
@@ -1225,13 +1233,17 @@ fn lay_works(s: &Sense, look: &Look, home: Vec2, no_gate: &[(i32, i32)]) -> Opti
     let door = standing.or(new);
     let layout = match door {
         Some(d) => {
+            let reuse = cut.fits_door(&site, d);
             site.set_door(d);
-            ringwork::lay(&site, Some(d.mid))?
+            if reuse {
+                cut.remove_door(&site, d);
+                ringwork::layout_from_cut(&site, &cut, Some(d.mid), true)
+                    .or_else(|| ringwork::lay(&site, Some(d.mid)))?
+            } else {
+                ringwork::lay(&site, Some(d.mid))?
+            }
         }
-        None => {
-            first.face(&site, way.map(|d| d.mid));
-            first
-        }
+        None => ringwork::layout_from_cut(&site, &cut, way.map(|d| d.mid), true)?,
     };
     Some(Works {
         gate: new.map(gate_at),
