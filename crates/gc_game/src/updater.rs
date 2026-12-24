@@ -8,6 +8,12 @@
 //! and swaps in the zip on a thread (`gc_platform::update`); Restart now
 //! starts the new copy and quits.
 //!
+//! The art files beside the game (`gc_art::files`) stay on a release of
+//! their own, `art`, for good. `build.txt` lists the ones the build needs,
+//! and the update fetches those this install lacks and a zip without any.
+//! The same way back brings a file that was missing or damaged when the game
+//! started: the main menu says so and offers to fetch it.
+//!
 //! Only the zips players download update themselves (`FOLLOWS`).
 //! Development builds, and Linux, never do.
 
@@ -16,8 +22,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use gc_art::files::Fault;
+use gc_assets::shipped::{self, ArtFile};
 use gc_platform::logln;
-use gc_platform::update::{self, Install};
+use gc_platform::update::{self, Install, Piece};
 use gc_ui::menu::UpdateNote;
 
 /// How long after a check the main menu checks again.
@@ -34,30 +42,34 @@ const BUILD_FILE: &str = "build.txt";
 /// development builds, which never update.
 const FOLLOWS: &str = env!("GRUBCRAFT_UPDATES");
 
-/// The address of `file` in the release this build follows.
-fn url(file: &str) -> String {
-    format!("{RELEASES}/{FOLLOWS}/{file}")
+/// The release the art files are on (`scripts/art-files.py`).
+const ART: &str = "art";
+
+/// The address of `file` in `release`.
+fn url(release: &str, file: &str) -> String {
+    format!("{RELEASES}/{release}/{file}")
 }
 
-/// The zip this system installs from, or `None` where the game does not
-/// update itself (Linux is a development machine only).
-fn zip_name() -> Option<&'static str> {
+/// The zips this system installs from, the whole game and the game without
+/// its art files, or `None` where the game does not update itself (Linux is
+/// a development machine only).
+fn zip_names() -> Option<[&'static str; 2]> {
     if cfg!(target_os = "macos") {
-        Some("Grubcraft-macOS.zip")
+        Some(["Grubcraft-macOS.zip", "Grubcraft-macOS-without-art.zip"])
     } else if cfg!(windows) {
-        Some("Grubcraft-Windows.zip")
+        Some(["Grubcraft-Windows.zip", "Grubcraft-Windows-without-art.zip"])
     } else {
         None
     }
 }
 
-/// One zip of a release, as `build.txt` lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Asset {
-    name: String,
-    size: u64,
-    /// Lower-case hex.
-    sha256: String,
+/// An art file as something to download.
+fn piece(file: &ArtFile) -> Piece {
+    Piece {
+        name: file.file_name(),
+        size: file.packed,
+        sha256: file.hash.iter().map(|b| format!("{b:02x}")).collect(),
+    }
 }
 
 /// A published build, from its `build.txt`.
@@ -67,7 +79,11 @@ struct Release {
     commit: String,
     /// The commit's time, seconds since 1970.
     time: u64,
-    assets: Vec<Asset>,
+    /// The zips.
+    assets: Vec<Piece>,
+    /// The art files it needs. Empty when it has none beside it, or lists
+    /// one this build cannot read: the whole zip does then.
+    art: Vec<Piece>,
 }
 
 impl Release {
@@ -78,12 +94,19 @@ impl Release {
     /// time 1765370000
     /// file Grubcraft-macOS.zip 459644336 <sha256>
     /// file Grubcraft-Windows.zip 241781526 <sha256>
+    /// art ember-units-1 83533248 46851102 <sha256>
     /// ```
+    ///
+    /// with a line of the art list ([`shipped`]) after each `art`.
     ///
     /// Unknown lines are skipped, so later builds can add some. `None`
     /// without a commit and a time.
     fn parse(text: &str) -> Option<Release> {
         let (mut commit, mut time, mut assets) = (None, None, Vec::new());
+        let art: String = (text.lines())
+            .filter_map(|line| Some(format!("{}\n", line.strip_prefix("art ")?.trim_end())))
+            .collect();
+        let art = shipped::parse(&art).unwrap_or_default();
         for line in text.lines() {
             let mut words = line.split_whitespace();
             match (words.next(), words.next(), words.next(), words.next()) {
@@ -95,7 +118,7 @@ impl Release {
                     if words.next().is_none() && sum.len() == 64 && is_hex(sum) =>
                 {
                     if let Ok(size) = size.parse() {
-                        assets.push(Asset {
+                        assets.push(Piece {
                             name: name.to_string(),
                             size,
                             sha256: sum.to_ascii_lowercase(),
@@ -109,11 +132,12 @@ impl Release {
             commit: commit?,
             time: time?,
             assets,
+            art: art.iter().map(piece).collect(),
         })
     }
 
     /// The zip called `name`.
-    fn asset(&self, name: &str) -> Option<&Asset> {
+    fn asset(&self, name: &str) -> Option<&Piece> {
         self.assets.iter().find(|a| a.name == name)
     }
 
@@ -139,6 +163,8 @@ fn is_hex(s: &str) -> bool {
 /// Where the updater is.
 #[derive(Debug)]
 enum Phase {
+    /// Art files were missing or damaged at the start: these.
+    Broken(String),
     /// Nothing to offer: no check yet, nothing newer, or the check failed
     /// (offline, most likely; said in the log only).
     Idle,
@@ -148,8 +174,8 @@ enum Phase {
     Downloading(u64, u64),
     /// Checking the download and swapping it in.
     Installing,
-    /// Swapped in: the next start is the new build.
-    Installed,
+    /// Done, as this says: the next start is the new build, or has the art.
+    Installed(&'static str),
     /// The update failed, and why (in words for the player).
     Failed(String),
 }
@@ -164,12 +190,14 @@ pub struct Updater {
     stop: Arc<AtomicBool>,
     /// The install thread, waited for when the game closes.
     worker: Option<JoinHandle<()>>,
+    /// Art files were missing or damaged at the start, and still are.
+    broken: bool,
 }
 
 /// Whether this build can update itself: a downloadable zip's build with a
 /// known commit, on a system with a published zip.
 fn can_update() -> bool {
-    !FOLLOWS.is_empty() && env!("GRUBCRAFT_COMMIT") != "local" && zip_name().is_some()
+    !FOLLOWS.is_empty() && env!("GRUBCRAFT_COMMIT") != "local" && zip_names().is_some()
 }
 
 fn build_time() -> u64 {
@@ -184,7 +212,7 @@ fn set(phase: &Mutex<Phase>, to: Phase) {
 
 /// Look for a newer build than this one.
 fn check() -> Result<Option<Release>, String> {
-    let text = update::fetch_text(&url(BUILD_FILE))?;
+    let text = update::fetch_text(&url(FOLLOWS, BUILD_FILE))?;
     let release = Release::parse(&text).ok_or("the build file is unreadable")?;
     if release.is_newer_than(env!("GRUBCRAFT_COMMIT"), build_time()) {
         logln!(
@@ -208,33 +236,89 @@ fn check() -> Result<Option<Release>, String> {
 fn install(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
     let install = Install::current()?;
     let release = check()?.ok_or("this build is already the newest")?;
-    let asset = zip_name()
-        .and_then(|n| release.asset(n))
+    let [whole, without_art] = zip_names().ok_or("no download for this system")?;
+    let dir = downloads()?;
+    // Fetch only the art this install lacks, if the release says how.
+    let partial = (!release.art.is_empty())
+        .then(|| release.asset(without_art))
+        .flatten();
+    let art = partial.map_or(&[][..], |_| &release.art);
+    let zip = (partial.or_else(|| release.asset(whole)))
         .ok_or("this build has no download for this system")?;
-    let zip = gc_ui::settings::app_dir()
-        .ok_or("no folder to download into")?
-        .join("updates")
-        .join(&asset.name);
-    let url = url(&asset.name);
-    logln!("grubcraft: update: downloading {url} to {}", zip.display());
-    set(phase, Phase::Downloading(0, asset.size));
-    update::download(&url, &zip, stop, &mut |done| {
-        set(phase, Phase::Downloading(done, asset.size));
-    })?;
+    let lacking = update::lacking(art, &install.art_dir());
+    logln!(
+        "grubcraft: update: fetching {} and {} of {} art files",
+        zip.name,
+        lacking.len(),
+        art.len()
+    );
+    let mut wanted = vec![(ART, &lacking[..], dir.join(ART))];
+    wanted.push((FOLLOWS, std::slice::from_ref(zip), dir.clone()));
+    fetch(&wanted, phase, stop)?;
     set(phase, Phase::Installing);
-    let applied = update::verify(&zip, asset.size, &asset.sha256).and_then(|()| {
-        if stop.load(Ordering::Relaxed) {
-            return Err("the game closed".into());
-        }
+    let zip = dir.join(&zip.name);
+    let applied = if partial.is_some() {
+        install.apply_with_art(&zip, art, &dir.join(ART))
+    } else {
         install.apply(&zip)
-    });
+    };
     let _ = std::fs::remove_file(&zip);
     applied?;
+    let _ = std::fs::remove_dir_all(dir.join(ART));
     logln!(
         "grubcraft: update: {} installed in {}",
         release.short_commit(),
         install.root.display()
     );
+    Ok(())
+}
+
+/// Fetch this build's own art files that are missing or damaged, and put
+/// them in place.
+fn repair(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
+    let install = Install::current()?;
+    let art: Vec<Piece> = gc_art::files::list().iter().map(piece).collect();
+    let lacking = update::lacking(&art, &install.art_dir());
+    logln!("grubcraft: fetching {} art files again", lacking.len());
+    let dir = downloads()?.join(ART);
+    fetch(&[(ART, &lacking, dir.clone())], phase, stop)?;
+    set(phase, Phase::Installing);
+    install.replace_art(&lacking, &dir)?;
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// The folder downloads go in.
+fn downloads() -> Result<std::path::PathBuf, String> {
+    let dir = gc_ui::settings::app_dir().ok_or("no folder to download into")?;
+    Ok(dir.join("updates"))
+}
+
+/// Download files from releases into folders and check each. What an earlier
+/// try got whole is not fetched again.
+fn fetch(
+    wanted: &[(&str, &[Piece], std::path::PathBuf)],
+    phase: &Mutex<Phase>,
+    stop: &AtomicBool,
+) -> Result<(), String> {
+    let files =
+        || (wanted.iter()).flat_map(|(from, all, to)| all.iter().map(move |p| (from, p, to)));
+    let total = files().map(|(_, p, _)| p.size).sum();
+    let mut before = 0;
+    for (release, piece, dir) in files() {
+        let to = dir.join(&piece.name);
+        if update::verify(&to, piece.size, &piece.sha256).is_err() {
+            update::download(&url(release, &piece.name), &to, stop, &mut |done| {
+                set(phase, Phase::Downloading(before + done, total));
+            })?;
+            update::verify(&to, piece.size, &piece.sha256)?;
+        }
+        before += piece.size;
+        set(phase, Phase::Downloading(before, total));
+        if stop.load(Ordering::Relaxed) {
+            return Err("the game closed".into());
+        }
+    }
     Ok(())
 }
 
@@ -245,11 +329,21 @@ fn waiting(phase: &Phase) -> bool {
 }
 
 impl Updater {
-    /// An updater, `wanted` by the settings (`check_for_updates`).
-    pub fn new(wanted: bool) -> Updater {
+    /// An updater, `wanted` by the settings (`check_for_updates`), and what
+    /// was wrong with the art files at the start.
+    pub fn new(wanted: bool, faults: &[Fault]) -> Updater {
+        // Only an install has files of its own to put back.
+        let broken = !faults.is_empty() && !gc_art::files::list().is_empty();
+        let names: Vec<&str> = faults.iter().map(|f| &*f.name).collect();
+        let first = if broken && zip_names().is_some() {
+            Phase::Broken(names.join(", "))
+        } else {
+            Phase::Idle
+        };
         Updater {
             on: wanted && can_update(),
-            phase: Arc::new(Mutex::new(Phase::Idle)),
+            phase: Arc::new(Mutex::new(first)),
+            broken,
             last_check: None,
             stop: Arc::new(AtomicBool::new(false)),
             worker: None,
@@ -288,10 +382,13 @@ impl Updater {
     }
 
     /// The main menu's Update button: download, check and swap in the
-    /// newest build on a thread. After a failure (Try again), check first.
+    /// newest build on a thread, or the art files that were missing or
+    /// damaged. After a failure (Try again), check for a build first.
     pub fn install(&mut self) {
         let Ok(mut p) = self.phase.lock() else { return };
+        let repairing = self.broken && !matches!(*p, Phase::Available(_));
         match &*p {
+            Phase::Broken(_) | Phase::Failed(_) if repairing => *p = Phase::Downloading(0, 0),
             Phase::Available(_) => *p = Phase::Downloading(0, 0),
             Phase::Failed(_) => {
                 drop(p);
@@ -307,8 +404,13 @@ impl Updater {
         let started = std::thread::Builder::new()
             .name("update".into())
             .spawn(move || {
-                let next = match install(&phase, &stop) {
-                    Ok(()) => Phase::Installed,
+                let done = if repairing {
+                    repair(&phase, &stop).map(|()| "The game's art files are back.")
+                } else {
+                    install(&phase, &stop).map(|()| "The update is installed.")
+                };
+                let next = match done {
+                    Ok(done) => Phase::Installed(done),
                     Err(e) => {
                         logln!("grubcraft: update failed: {e}");
                         Phase::Failed(e)
@@ -339,7 +441,7 @@ impl Updater {
         if !self
             .phase
             .lock()
-            .is_ok_and(|p| matches!(*p, Phase::Installed))
+            .is_ok_and(|p| matches!(*p, Phase::Installed(_)))
         {
             return false;
         }
@@ -361,6 +463,9 @@ impl Updater {
         let p = self.phase.lock().ok()?;
         Some(match &*p {
             Phase::Idle => return None,
+            Phase::Broken(names) => UpdateNote::Broken(format!(
+                "Some of the game's art files are missing or damaged: {names}"
+            )),
             Phase::Available(r) => UpdateNote::Available(format!(
                 "A newer build is out: main @ {}, {}",
                 r.short_commit(),
@@ -375,7 +480,7 @@ impl Updater {
                 ))
             }
             Phase::Installing => UpdateNote::Busy("Checking and installing the update...".into()),
-            Phase::Installed => UpdateNote::Ready("The update is installed.".into()),
+            Phase::Installed(done) => UpdateNote::Ready((*done).into()),
             Phase::Failed(e) => UpdateNote::Failed(format!("Update failed: {e}")),
         })
     }
@@ -441,9 +546,24 @@ mod tests {
         assert_eq!(r.short_commit(), "2363838");
         assert_eq!(r.time, 1_765_370_000);
         assert_eq!(r.assets.len(), 1);
+        assert!(r.art.is_empty());
         let mac = r.asset("Grubcraft-macOS.zip").unwrap();
         assert_eq!((mac.size, mac.sha256.as_str()), (459_644_336, SUM));
         assert!(r.asset("Grubcraft-Windows.zip").is_none());
+        // Its art files, or none if one is not what this build can read.
+        let art = format!("{text}art wild 9 7 {SUM}\nart ember-units-1 5 3 {SUM}\n");
+        let r = Release::parse(&art).unwrap();
+        let names: Vec<&str> = r.art.iter().map(|p| &*p.name).collect();
+        assert_eq!(
+            names,
+            [
+                "wild-81380f3eca156d90.pak.zst",
+                "ember-units-1-81380f3eca156d90.pak.zst"
+            ]
+        );
+        assert_eq!((r.art[0].size, &*r.art[0].sha256), (7, SUM));
+        let r = Release::parse(&format!("{art}art fen 1 2 3 4\n")).unwrap();
+        assert!(r.art.is_empty() && r.assets.len() == 1);
         // Without a commit or a time it is no build file.
         assert!(Release::parse("time 5\n").is_none());
         assert!(Release::parse("commit abc\n").is_none());
@@ -456,6 +576,7 @@ mod tests {
             commit: "2363838fbb3438de".into(),
             time: 1000,
             assets: Vec::new(),
+            art: Vec::new(),
         };
         assert!(r.is_newer_than("ad2d8ac", 900));
         // The same commit, short or full, any case.
@@ -478,7 +599,7 @@ mod tests {
 
     #[test]
     fn shows_progress_and_failures() {
-        let u = Updater::new(true);
+        let u = Updater::new(true, &[]);
         assert_eq!(u.note(), None);
         set(&u.phase, Phase::Downloading(230_000_000, 460_000_000));
         assert_eq!(

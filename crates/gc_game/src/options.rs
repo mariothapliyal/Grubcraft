@@ -486,10 +486,11 @@ pub(crate) fn parse_args() -> Options {
 
 /// The models `--showroom` names, or exit with the valid names listed.
 fn showroom_models(spec: &str) -> Vec<usize> {
-    let models = models::load().unwrap_or_else(|e| {
+    let loaded = models::load_all().unwrap_or_else(|e| {
         eprintln!("grubcraft: {e}");
         std::process::exit(1);
     });
+    let models = loaded.models();
     showroom::choose(spec, &models).unwrap_or_else(|unknown| {
         let names: Vec<&str> = models
             .models

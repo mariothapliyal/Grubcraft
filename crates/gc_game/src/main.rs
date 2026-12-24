@@ -957,6 +957,7 @@ struct Running {
     wall_lines_key: u64,
     /// Soldier models; None if the embedded pack failed to load (boxes then).
     art: Option<Art>,
+    viewer_entries: Option<viewer::Entries>,
     /// Soldiers have given way to one banner block per regiment (zoomed out).
     commander: bool,
     /// When each regiment last loosed a volley, by pool index.

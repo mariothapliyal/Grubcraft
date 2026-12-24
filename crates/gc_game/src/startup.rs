@@ -169,15 +169,17 @@ impl App {
         let detail = models::load_detail()
             .map_err(|e| logln!("grubcraft: surface detail off: {e}"))
             .ok();
-        let models = match models::load()
-            .and_then(|m| renderer.set_models(&m, detail.as_ref()).map(|()| m))
+        // Kept only until `Art` has read what it needs of them.
+        let loaded = match models::load_all()
+            .and_then(|all| all.show(&mut renderer, detail.as_ref()).map(|()| all))
         {
-            Ok(m) => Some(m),
+            Ok(all) => Some(all),
             Err(e) => {
                 logln!("grubcraft: soldier models off: {e}");
                 None
             }
         };
+        let models = loaded.as_ref().map(models::Loaded::models);
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
         // The roster's units, then the creep camps' Titan-spawn (see
         // `creeps`), which no army buys.
@@ -213,8 +215,10 @@ impl App {
             .map(roster::hero_type)
             .chain(std::iter::repeat_n(gc_ai::army::HeroType::No, creep_count))
             .collect();
+        let viewer_entries = models.as_ref().map(viewer::Entries::new);
         let art =
             models.map(|models| Art::new(&models, &buildings::Table::new(&game_data), opts.lod));
+        let art_faults = loaded.map_or_else(Vec::new, |all| all.faults);
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full
@@ -346,7 +350,7 @@ impl App {
             data_hash: game_data.short_hash(),
             map_hash: battle_map_hash,
         });
-        let updater = updater::Updater::new(settings.check_for_updates);
+        let updater = updater::Updater::new(settings.check_for_updates, &art_faults);
         let mut menu = Menu::new(lan, settings, settings_path, &online::version());
         menu.set_roster(roster);
         // (Only a seed asked for: the lobby otherwise keeps the last one.)
@@ -434,6 +438,7 @@ impl App {
             wall_anchors: wall_lines::Anchors::default(),
             wall_lines_key: 0,
             art,
+            viewer_entries,
             commander: false,
             volleys: vec![Default::default(); capacities.regiments as usize],
             units,

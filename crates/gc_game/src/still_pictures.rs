@@ -120,11 +120,11 @@ impl Studio {
                 return None;
             }
         };
-        let models = models::load().expect("the model pack");
+        let all = models::all().expect("the model pack");
         let detail = models::load_detail().expect("the surface detail");
-        renderer
-            .set_models(&models, Some(&detail))
+        all.show(&mut renderer, Some(&detail))
             .expect("models the GPU takes");
+        let models = all.models();
         let game_data = data::load();
         let art = Art::new(&models, &buildings::Table::new(&game_data), None);
         let map = make_map(battle_map(&gc_ui::lobby::LobbySettings::default(), 2));

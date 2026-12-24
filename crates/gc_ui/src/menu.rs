@@ -123,6 +123,9 @@ pub enum MenuAction {
 pub enum UpdateNote {
     /// A newer build can be installed; the line says which.
     Available(String),
+    /// Files of the game are missing or damaged, as the line says, and can
+    /// be fetched again.
+    Broken(String),
     /// Downloading or installing: the line says how far along.
     Busy(String),
     /// Installed, as the line says; a restart starts it.
@@ -378,6 +381,11 @@ fn update_strip(
             text.as_str(),
             theme::INK,
             Some(("Update", MenuAction::Update)),
+        ),
+        UpdateNote::Broken(text) => (
+            text.as_str(),
+            theme::BAD_INK,
+            Some(("Fetch them", MenuAction::Update)),
         ),
         UpdateNote::Busy(text) => (text.as_str(), theme::INK_MUTED, None),
         UpdateNote::Ready(text) => (
@@ -2977,6 +2985,13 @@ mod tests {
             .set_update(Some(UpdateNote::Busy("Downloading the update: 40%".into())));
         h.frame(UiInput::default());
         assert!(h.has("40%") && !h.has("Try again") && !h.has("Restart now"));
+        h.menu
+            .set_update(Some(UpdateNote::Broken("Art files are missing".into())));
+        h.frame(UiInput::default());
+        assert!(matches!(
+            action_of_click(&mut h, "Fetch them"),
+            MenuAction::Update
+        ));
         h.menu
             .set_update(Some(UpdateNote::Failed("Update failed: offline".into())));
         h.frame(UiInput::default());

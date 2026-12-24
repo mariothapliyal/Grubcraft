@@ -44,16 +44,6 @@ fn join_models(assets: &Path, out_dir: &Path) {
         .collect();
     more.sort();
     packs.extend(more);
-    // The revamp's packs, after everything their models replace.
-    let revamp = assets.join("revamp");
-    println!("cargo:rerun-if-changed={}", revamp.display());
-    let mut new: Vec<PathBuf> = std::fs::read_dir(&revamp)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "pak"))
-        .collect();
-    new.sort();
     // Load `bytes` as a model pack and hand its models to `then`.
     fn with_models(
         bytes: &[u8],
@@ -72,22 +62,6 @@ fn join_models(assets: &Path, out_dir: &Path) {
         if let Err(e) = with_models(&bytes, |m| joined.append(m).map_err(|e| e.to_string())) {
             eprintln!("error: {}: {e}", path.display());
             std::process::exit(1);
-        }
-    }
-    for path in &new {
-        println!("cargo:rerun-if-changed={}", path.display());
-        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let old = joined.models.len();
-        if let Err(e) = with_models(&bytes, |m| joined.append(m).map_err(|e| e.to_string())) {
-            eprintln!("error: {}: {e}", path.display());
-            std::process::exit(1);
-        }
-        // A new model takes the old one's name; the game finds models by it.
-        let (before, added) = joined.models.split_at_mut(old);
-        for o in before {
-            if added.iter().any(|n| n.name() == o.name()) {
-                o.name[0] = b'~';
-            }
         }
     }
     let mut pack = gc_assets::PackWriter::new();

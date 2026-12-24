@@ -658,6 +658,7 @@ impl Running {
             sounds: _,
             replay_list: _,
             map_previews: _,
+            viewer_entries: _,
         } = self;
         hud.forget_news();
         cinema.reset();

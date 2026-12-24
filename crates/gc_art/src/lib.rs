@@ -1,4 +1,5 @@
-//! The art and sound built into the executable.
+//! The art and sound built into the executable, and the art files that lie
+//! beside it ([`files`]).
 //!
 //! The assembler puts the files there and the compiler only hears where they
 //! are. Handed to the compiler as constants (`include_bytes!`), their 400 MB
@@ -6,6 +7,8 @@
 //! and most of its time.
 
 use std::arch::global_asm;
+
+pub mod files;
 
 /// What the assembler writes before a file's bytes: how many they are. 16
 /// bytes, so that the file starts as aligned as this is, which is how a pack

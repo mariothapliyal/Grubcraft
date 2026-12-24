@@ -1,13 +1,17 @@
-//! Soldier and building models, baked from glTF by `tools/gc_artbake` into
-//! `assets/models.pak` and `assets/buildings/*.pak`, joined into one pack by
-//! the build script and embedded in the executable, and the choice of
-//! which animation frame each soldier shows.
+//! Soldier and building models, baked from glTF by `tools/gc_artbake`: those
+//! in `assets/models.pak` and `assets/buildings/*.pak`, joined into one pack by
+//! the build script and embedded in the executable, and those in the art
+//! files beside the game ([`gc_art::files`]), joined to them at the start.
+//! And the choice of which animation frame each soldier shows.
 
+use gc_art::files::Fault;
 use gc_assets::Pack;
 use gc_assets::anim::{Act, JointPose, JointRecord, Mask, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
 use gc_assets::ground::Ground;
-use gc_assets::model::{ModelVertex, Models, POSITION_SCALE};
+use gc_assets::model::{ModelTables, ModelVertex, Models, POSITION_SCALE};
+use gc_platform::logln;
+use gc_render::Renderer;
 use glam::{Mat4, Quat, Vec3};
 
 use crate::moves::{MoveClip, Moves, Want};
@@ -15,9 +19,121 @@ use crate::puppets::{KillTiming, Kills, Move};
 
 /// The embedded models. The pack is checked when the game starts; a failure
 /// means the committed pack is broken, so the game runs with boxes instead.
-pub fn load() -> Result<Models<'static>, String> {
+fn embedded() -> Result<Models<'static>, String> {
     let pack = Pack::parse(gc_art::models()).map_err(|e| format!("embedded model pack: {e}"))?;
     Models::from_pack(&pack).map_err(|e| format!("embedded model pack: {e}"))
+}
+
+/// Every model the game draws. It is big, so the game lets go of it once the
+/// GPU has the models and `Art` has read what it needs.
+pub struct Loaded {
+    embedded: Models<'static>,
+    /// Those and the ones beside the game, if there are any, without their
+    /// maps: they are bigger than all the rest and only the GPU needs them.
+    joined: Option<ModelTables>,
+    /// The first material of each art file in `joined`.
+    first_material: Vec<(String, usize)>,
+    /// The art files that are missing or damaged. Their models are drawn as
+    /// the embedded ones they replace.
+    pub faults: Vec<Fault>,
+}
+
+impl Loaded {
+    pub fn models(&self) -> Models<'_> {
+        (self.joined.as_ref())
+            .and_then(|t| t.as_models().ok())
+            .unwrap_or(self.embedded)
+    }
+
+    /// Give the models to `renderer`, which keeps its own. The maps of the
+    /// art files go one file at a time.
+    pub fn show(&self, renderer: &mut Renderer, detail: Option<&Detail<'_>>) -> Result<(), String> {
+        renderer.set_models(&self.models(), detail)?;
+        if self.joined.is_none() {
+            return Ok(());
+        }
+        renderer.set_maps(0, &self.embedded)?;
+        // Those that failed the first time are not among `first_material`.
+        let faults = gc_art::files::each(|name, bytes| {
+            let Some((_, first)) = self.first_material.iter().find(|(n, _)| n == name) else {
+                return Ok(());
+            };
+            with_models(bytes, |m| renderer.set_maps(*first, m))
+        });
+        for fault in faults {
+            logln!("grubcraft: art file off: its maps: {fault}");
+        }
+        Ok(())
+    }
+}
+
+/// Read `bytes`, a model pack, and hand its models to `then`.
+fn with_models(
+    bytes: &[u8],
+    then: impl FnOnce(&Models<'_>) -> Result<(), String>,
+) -> Result<(), String> {
+    let pack = Pack::parse(bytes).map_err(|e| e.to_string())?;
+    then(&Models::from_pack(&pack).map_err(|e| e.to_string())?)
+}
+
+/// Load the embedded models and the art files beside the game. A new model
+/// takes the place of the embedded one of its name.
+pub fn load_all() -> Result<Loaded, String> {
+    let embedded = embedded()?;
+    let mut tables = ModelTables {
+        without_maps: true,
+        ..Default::default()
+    };
+    let mut first_material = Vec::new();
+    // Whole packs that do not go together are a mistake in the build, and
+    // leave the tables half joined.
+    let mut unlike = None;
+    let mut join = |name: &str, m: &Models<'_>| {
+        if unlike.is_none()
+            && let Err(e) = tables.append_over(m)
+        {
+            unlike = Some(format!("{name}: {e}"));
+        }
+        tables.materials()
+    };
+    let faults = gc_art::files::each(|name, bytes| {
+        with_models(bytes, |m| {
+            if first_material.is_empty() {
+                join("the embedded models", &embedded);
+            }
+            let after = join(name, m);
+            first_material.push((name.to_string(), after.saturating_sub(m.materials())));
+            Ok(())
+        })
+    });
+    let unlike = unlike.or_else(|| tables.as_models().err().map(|e| e.to_string()));
+    for fault in &faults {
+        logln!("grubcraft: art file off: {fault}");
+    }
+    if let Some(e) = &unlike {
+        logln!("grubcraft: art files off: they do not go together: {e}");
+    }
+    let joined = (unlike.is_none() && !first_material.is_empty()).then_some(tables);
+    Ok(Loaded {
+        embedded,
+        joined,
+        first_material,
+        faults,
+    })
+}
+
+/// [`load_all`] for the tests, which all look at the one copy. The art
+/// files' maps are not in it: a test that draws them calls [`Loaded::show`]
+/// of [`all`].
+#[cfg(test)]
+pub fn load() -> Result<Models<'static>, String> {
+    all().map(Loaded::models)
+}
+
+#[cfg(test)]
+pub fn all() -> Result<&'static Loaded, String> {
+    static ALL: std::sync::OnceLock<Result<Loaded, String>> = std::sync::OnceLock::new();
+    ALL.get_or_init(load_all).as_ref().map_err(Clone::clone)
 }
 
 /// The embedded surface detail textures (`assets/detail.pak`), layered over
