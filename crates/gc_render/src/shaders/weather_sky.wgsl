@@ -19,12 +19,12 @@ struct Sky {
     sun_color: vec4<f32>,
     // rgb: the sky overhead (HDR), w: how stormy the deck is
     top: vec4<f32>,
-    // rgb: the sky at the horizon (HDR), w: seconds
+    // rgb: the sky at the horizon (HDR)
     horizon: vec4<f32>,
     // rgb: the air toward the sun (HDR), w: the phase (0 to 31), or -1 for
     // every texel
     haze: vec4<f32>,
-    // xy: how far the deck has drifted (in noise tiles), zw: the dome's size
+    // xy: how far the deck has drifted (in noise tiles)
     drift: vec4<f32>,
 };
 
@@ -143,12 +143,21 @@ fn density(uv: vec2<f32>, h: f32, cover: f32, near: f32) -> f32 {
     }
     // Flat below, heaped above: the thicker the cloud the taller.
     let shape = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.35 + 0.35 * body, 0.55 + 0.45 * body, h));
-    let fine = textureSampleLevel(noise, wrap, uv * 4.0 + s.drift.xy * 2.1 + vec2<f32>(h * 0.31, h * 0.17), 0.0).g;
-    let finer = textureSampleLevel(noise, wrap, uv * 11.0 - s.drift.xy * 1.3 + vec2<f32>(-h * 0.4, h * 0.6), 0.0).g;
+    if shape <= 0.0 {
+        return 0.0;
+    }
     // Far off, where a row of the dome steps over whole billows, only their
     // average is left: the fine ones would draw as lines.
-    let f1 = mix(0.45, fine, 1.0 - smoothstep(4.0, 9.0, near));
-    let f2 = mix(0.45, finer, 1.0 - smoothstep(1.6, 3.6, near));
+    var f1 = 0.45;
+    if near < 9.0 {
+        let fine = textureSampleLevel(noise, wrap, uv * 4.0 + s.drift.xy * 2.1 + vec2<f32>(h * 0.31, h * 0.17), 0.0).g;
+        f1 = mix(f1, fine, 1.0 - smoothstep(4.0, 9.0, near));
+    }
+    var f2 = 0.45;
+    if near < 3.6 {
+        let finer = textureSampleLevel(noise, wrap, uv * 11.0 - s.drift.xy * 1.3 + vec2<f32>(-h * 0.4, h * 0.6), 0.0).g;
+        f2 = mix(f2, finer, 1.0 - smoothstep(1.6, 3.6, near));
+    }
     let worn = body * shape - (1.0 - f1) * 0.62 * (1.0 - 0.7 * body) - (1.0 - f2) * 0.30 * (1.0 - 0.5 * body);
     return clamp(worn * 2.2, 0.0, 1.0);
 }
@@ -194,7 +203,7 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
         let across = near * DECK_DEPTH / f32(STEPS);
         let ahead = phase(cos_sun, 0.62) * 1.5 + phase(cos_sun, -0.2) * 0.9;
         let sun_uv = s.sun.xz / max(s.sun.y, 0.22);
-        // Under a storm the deck's foot is lit by what is left of the sky.
+        // Under a storm the deck's foot is lit by what is left of the sky
         // and by the break toward the sun; its bellies hang dark between.
         let foot_uv = d.xz * near * DECK_SCALE;
         let bend = textureSampleLevel(noise, wrap, foot_uv * 1.7 + s.drift.xy * 1.4, 0.0).rg - 0.5;
@@ -208,6 +217,9 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
         // Fair clouds are as white as sunlit paint; a storm's are only lit
         // round the break; the moon's are a faint silver.
         let bright = mix(mix(0.17 + ahead * 0.42, ahead * 0.42 * smoothstep(0.35, 0.98, cos_sun), storm), 0.05 + ahead * 0.10, s.sun.w);
+        // The last sun comes through a long way of air: dimmer, and rose.
+        let last = (1.0 - smoothstep(0.10, 0.32, s.sun.y)) * (1.0 - s.sun.w) * (1.0 - storm);
+        let sunlight = s.sun_color.rgb * mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.36, 0.34), last);
         var light = vec3<f32>(0.0);
         var seen = 1.0;
         for (var i = 0; i < STEPS; i++) {
@@ -222,7 +234,7 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
                 }
                 let direct = exp(-over * 1.25) + 0.30 * exp(-over * 0.28);
                 let powder = 1.0 - 0.6 * exp(-here * 5.0);
-                let lit = s.sun_color.rgb * (direct * powder * bright)
+                let lit = sunlight * (direct * powder * bright)
                     + mix(shade_low, shade_high, h);
                 let take = 1.0 - exp(-here * mix(5.0, 7.5, storm) * 3.0 / f32(STEPS) * (1.0 + 0.25 * near / 4.0));
                 light += seen * take * lit;
@@ -237,6 +249,9 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
         let far = mix(mix(s.horizon.rgb, clear, 0.6), s.top.rgb * 1.3 + break_light, storm * 0.8);
         let cloud = light + c * seen;
         c = mix(mix(c, far, (1.0 - seen) * 0.8), cloud, air);
+        // Right at the horizon no cloud keeps its shape: what is seen there goes
+        // on down past the edge of the map, where a shape would draw a streak.
+        c = mix(mix(clear, far, cover * 0.8), c, smoothstep(0.0, 0.05, d.y));
         through *= mix(1.0, seen, air);
     }
     return vec4<f32>(min(c, vec3<f32>(40.0)), through);
@@ -244,7 +259,7 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
 
 @compute @workgroup_size(8, 8)
 fn cs_dome(@builtin(global_invocation_id) id: vec3<u32>) {
-    let size = vec2<u32>(s.drift.zw);
+    let size = textureDimensions(dome);
     var at = id.xy;
     if s.haze.w >= 0.0 {
         // The phase's bits, interleaved, so each frame's texels are spread

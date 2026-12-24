@@ -353,6 +353,15 @@ impl Running {
         }
     }
 
+    /// How far the eye is above the ground under it, in tiles.
+    pub(crate) fn eye_height(&self) -> f32 {
+        let eye = match &self.ride {
+            Some(ride) => ride.camera.eye(),
+            None => self.camera.eye(),
+        };
+        eye.y - self.heightmap.height_at(eye.x, eye.z)
+    }
+
     /// The way the camera looks over the map, as a unit vector.
     pub(crate) fn view_heading(&self) -> Vec2 {
         match &self.ride {
