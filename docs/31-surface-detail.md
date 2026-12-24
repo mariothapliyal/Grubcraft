@@ -141,6 +141,10 @@ With `GC_REAL=1`, on High and Ultra, the ground no longer paints the water into 
 
 `Renderer::set_river_low` (how far below its level a tile runs, as below a dam), `set_water_tiles` (ice and the holes in it) and `set_channels` (a dug moat or channel and how full it is). Nothing in the game calls them yet: the rules come with the water rules pull request.
 
+### What it costs
+
+Measured on the cloud's software renderer (llvmpipe, 640 by 380 pixels, Ultra, Marrowmere, frames 20 to 26, old water and new in turn, two runs each; not a Mac's figure): a view half full of lake went from 361 to 378 ms a frame to 448, a river view from 360 to 397 to 423 to 476, so about a fifth more. Most of it is `fs_water`; the mesh and the draw that dims the bed cost about what the old water did. What keeps it down: the mirror's march is skipped where the land is too far off to show, and the current's waves where nothing flows. Not measured on a real GPU.
+
 ### The dev knob
 
 `GC_VIEWS="X,Z,YAW,PITCH,DISTANCE[,RISE,ICE,LOW];..."` holds the camera at each view in turn for `GC_VIEW_FRAMES` frames (4) with the interface hidden, raising or lowering the rivers by tiles and freezing them (0 to 1) as asked. With `GC_SHOT` it takes the same pictures every run.

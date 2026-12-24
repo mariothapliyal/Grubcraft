@@ -149,6 +149,11 @@ fn wt_tap(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(s.rg * 2.0 - 1.0, s.b, s.a);
 }
 
+fn wt_tap_at(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let s = textureSampleLevel(water_waves, wave_sampler, uv, lod);
+    return vec4<f32>(s.rg * 2.0 - 1.0, s.b, s.a);
+}
+
 // The waves the wind makes: four sizes, each at its own pace.
 fn wt_wind_waves(xz: vec2<f32>, t: f32, pixel: f32, open: f32) -> Ripples {
     let d = wt_wind_dir();
@@ -199,13 +204,13 @@ fn wt_run(xz: vec2<f32>, flow: vec2<f32>, t: f32, pixel: f32) -> Ripples {
     let fast = smoothstep(0.08, 0.40, speed);
     var out: Ripples;
     let cycle = 3.0;
-    let lod = max(log2(max(pixel * 512.0 * 0.21, 1e-3)) - 0.6, 0.0);
+    let lod = log2(max(pixel * 512.0 * 0.21, 1e-3)) - 0.6;
     for (var i = 0; i < 2; i++) {
         let ph = fract(t / cycle + f32(i) * 0.5);
         let w = 1.0 - abs(2.0 * ph - 1.0);
         let q = xz - flow * ((ph - 0.5) * cycle * 3.2) + f32(i) * vec2<f32>(3.7, 9.1);
-        let a = wt_tap(q * 0.085);
-        let b = wt_tap(q.yx * 0.23 + 0.4);
+        let a = wt_tap_at(q * 0.085, lod - 1.3);
+        let b = wt_tap_at(q.yx * 0.23 + 0.4, lod + 0.13);
         // Long threads down the current.
         let thread = wt_threads(q, dir, vec2<f32>(0.05, 0.21), 0.0, lod);
         out.slope += w * (a.xy * 0.20 + vec2<f32>(b.y, b.x) * 0.17) * (0.55 + 0.75 * fast);
@@ -241,7 +246,8 @@ fn wt_cracks(p: vec2<f32>) -> vec2<f32> {
 // What the water mirrors: the sky and its clouds, or the banks, their trees and
 // the hills, found by following the ray over the height map. (Not the soldiers
 // and buildings: they are not in any map.)
-fn wt_mirror(wp: vec3<f32>, r: vec3<f32>, sun: f32) -> vec3<f32> {
+// `off` is how far the nearest land is.
+fn wt_mirror(wp: vec3<f32>, r: vec3<f32>, sun: f32, off: f32) -> vec3<f32> {
     let d = normalize(vec3<f32>(r.x, max(r.y, 0.03), r.z));
     let side = d.xz / max(length(d.xz), 1e-3);
     let climb = d.y / max(length(d.xz), 1e-3);
@@ -250,20 +256,25 @@ fn wt_mirror(wp: vec3<f32>, r: vec3<f32>, sun: f32) -> vec3<f32> {
         let cl = sky_clouds(d, pow(max(dot(d, g.sun_dir.xyz), 0.0), 3.0));
         sky = mix(sky, cl.rgb, cl.a);
     }
-    if climb > 3.0 {
+    // Clear of the land's height by the time it gets there.
+    if climb * max(off, 1.0) > 5.0 {
         return sky;
     }
     let tiles = f32(textureDimensions(ecology).x);
-    var gone = 0.45;
+    var gone = max(off * 0.85, 0.45);
     var hit = 0.0;
     var soil = vec3<f32>(0.0);
     var before = wp.y;
     for (var i = 0; i < 9; i++) {
+        let rise = gone * climb;
+        if rise > 8.0 {
+            break;
+        }
         let at = wp.xz + side * gone;
         let ground = sample_height(vec2<i32>(at * g.map.x));
         let tree = textureSampleLevel(ecology, soft_sampler, at / tiles, 0.0).b;
         let top = ground + tree * 2.4;
-        let y = wp.y + gone * climb;
+        let y = wp.y + rise;
         let over = smoothstep(-0.05, 0.12 + 0.05 * gone, top - y);
         if over > hit {
             hit = over;
@@ -312,7 +323,10 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let speed = length(flow);
     let runs = smoothstep(0.02, 0.07, speed);
     let still = wt_wind_waves(xz, t, pixel, open);
-    let run = wt_run(xz, flow, t, pixel);
+    var run: Ripples;
+    if runs > 0.0 {
+        run = wt_run(xz, flow, t, pixel);
+    }
     let fall = smoothstep(0.12, 0.45, wd.r * FALL_SCALE);
     let calm = smoothstep(0.0, 0.18, w.depth) * (1.0 + 0.8 * w.flood + 1.5 * fall);
     let slope = mix(still.slope, run.slope + still.slope * 0.3, runs) * calm;
@@ -375,7 +389,9 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // Rough water, seen low, shows its near faces: less of a mirror.
     let fresnel = (0.025 + 0.975 * pow(1.0 - nv, 5.0) / (1.0 + 20.0 * lost + 1.5 * w.flood)) * edge;
     let r = reflect(-v, normalize(vec3<f32>(n.x * 0.7, n.y, n.z * 0.7)));
-    let mirror = wt_mirror(wp, r, sun);
+    // (Within the shore map's reach the finer distance.)
+    let land_off = select(wd.a * SHORE_REACH - 1.0, max(ashore, 0.0), ashore < 3.0);
+    let mirror = wt_mirror(wp, r, sun, land_off);
     var glint = g.sun_color.rgb * min(wt_glint(n, v, lost) * 0.6, 0.8) * sun * edge;
     var streak = vec3<f32>(0.0);
     if g.fx.w > 0.5 {
@@ -418,7 +434,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         let flat_n = normalize(vec3<f32>((s2.r - 0.5) * 0.05, 1.0, (s2.g - 0.5) * 0.05));
         let gloss = (0.04 + 0.96 * pow(1.0 - max(dot(flat_n, v), 0.0), 5.0)) * (1.0 - snow) * 0.7;
         let lit = ice * (sun_up + sky_light) * (1.0 - gloss)
-            + wt_mirror(wp, reflect(-v, flat_n), sun) * gloss
+            + wt_mirror(wp, reflect(-v, flat_n), sun, land_off) * gloss
             + g.sun_color.rgb * min(wt_glint(flat_n, v, 0.004), 1.0) * sun * (1.0 - snow);
         // Thin at its rim, where the dark water shows.
         let sheet = frozen * mix(0.72, 1.0, max(max(snow, blind), line));
