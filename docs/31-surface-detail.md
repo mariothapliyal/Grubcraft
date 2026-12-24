@@ -155,9 +155,9 @@ The game digs what the rules say: each finished channel tile gives its piece of 
 
 - **Two or three lines side by side** leave off the walls between them. Lines count as side by side when they run the same way about a tile apart. The ends of two such lines stop beside each other instead of joining across (`wall_lines.rs`).
 - **At the river** the end piece is left off, so the water runs in.
-- **Under a gate's causeway** nothing is cut: the causeway's own piece lies on the ground.
+- **Under a gate's causeway** nothing is cut: the causeway's own piece lies on the ground, and the ditch ends square against it.
 - **On a slope** a piece tips with the ground, so a run has no steps in it.
-- **On an earth bank** men are drawn up its slope and over its crest.
+- **On an earth bank** men are drawn up its slope and over its crest, and in a dry moat down on its bed. A frozen one keeps its water under ice, and they walk on that.
 - Where the water is the old kind (High and Ultra without `GC_REAL`, and the lower tiers) a full moat shows the piece with water modelled in it.
 
 `MOAT_SCENE=out.gcr cargo test --release -p gc_game moat_scene -- --ignored` records a match to look at: workers dig a two-wide moat with a bend from the river, with a palisade, a gate and an earth bank, and six regiments march out over the causeway and back. Seen there: the moat fills from the river as it is dug, and the regiments cross with none stuck.

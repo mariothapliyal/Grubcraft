@@ -1953,7 +1953,7 @@ impl Running {
         let (dams, ditches) = (&self.dam_layout, &self.ditches);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
-                // On an earth bank, on its slope or crest.
+                // On an earth bank, or down in a ditch.
                 return ditches.stand(p);
             }
             // A dam's walkway stands on the river line plane the dam is

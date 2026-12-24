@@ -1,7 +1,7 @@
 //! What the frame draws of buildings: ghosts, decks, dams, wall lines and
 //! the models of every building.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gc_render::SoldierInstance;
 use gc_sim::{BuildingId, StructureView};
@@ -206,8 +206,9 @@ impl Running {
         let water = (self.world.channels()).map(|((x, y), wet, covered)| {
             [x as u32, y as u32, u32::from(wet) << 1 | u32::from(covered)]
         });
+        let ice = (self.world.iced_channels()).map(|(x, y)| [x as u32, y as u32, 4]);
         // (The lines' key too: a tile's piece turns with its neighbours.)
-        let key = (water.flatten().map(u64::from))
+        let key = (water.chain(ice).flatten().map(u64::from))
             .chain([
                 tiles_key(moats()),
                 tiles_key(banks()),
@@ -221,6 +222,7 @@ impl Running {
         let state: HashMap<_, _> = (self.world.channels())
             .map(|(t, wet, covered)| (t, (wet, covered)))
             .collect();
+        let iced: HashSet<_> = self.world.iced_channels().collect();
         let kit = |s: &StructureView| {
             (self.art.as_ref()).is_some_and(|art| art.looks.ditch_kit_for(s.building).is_some())
         };
@@ -230,7 +232,8 @@ impl Running {
                 let (wet, covered) = state.get(&s.tile).copied().unwrap_or_default();
                 Some(ditch_kit::Moat {
                     tile: s.tile,
-                    wet,
+                    wet: wet || iced.contains(&s.tile),
+                    iced: iced.contains(&s.tile),
                     covered,
                     shape: lines.shape(&s, wall_lines::Kind::Channel)?.clone(),
                 })

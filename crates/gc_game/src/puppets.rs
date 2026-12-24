@@ -348,6 +348,10 @@ const WALL_SPREAD: f32 = 0.8;
 /// How fast a soldier climbs to or down from the wall top, in tiles per
 /// second.
 const CLIMB_RATE: f32 = 1.5;
+/// Up to this much, a step of the ground (a bank, a ditch) and no wall, he
+/// keeps to as he walks: so many tiles up for one on.
+const STEP: f32 = 0.7;
+const STEP_SLOPE: f32 = 2.5;
 
 /// How many men a wall slot has room for in one rank: one a tile of its
 /// length.
@@ -2460,8 +2464,18 @@ impl Puppets {
                 None => onto_ground(slot, block.centre, &firm),
             };
             // Up to the top of the wall or ladder, or onto a bridge's deck.
-            let up = held.map_or_else(|| self.ladder[r].max(deck(slot)), |(_, lift)| lift);
-            let climb = CLIMB_RATE * dt.max(0.0);
+            let up = match held {
+                Some((_, lift)) => lift,
+                None if self.ladder[r] > 0.0 => self.ladder[r].max(deck(slot)),
+                None => deck(slot),
+            };
+            let strides = held.is_none() && (up - self.lift[i]).abs() < STEP;
+            let walk = if strides {
+                STEP_SLOPE * block.speed
+            } else {
+                0.0
+            };
+            let climb = (CLIMB_RATE + walk) * dt.max(0.0);
             self.lift[i] = if placed || !watched {
                 up
             } else {

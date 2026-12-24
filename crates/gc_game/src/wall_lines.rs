@@ -36,9 +36,9 @@ const APART: f32 = 0.3;
 /// Two joints closer than this round a tile's point (as a cosine) are a
 /// hairpin: the tile shows a piece to each, not one between them.
 const HAIRPIN: f32 = 0.5;
-/// A line running back beside another's end lies this near its way (as a
-/// cosine).
-const ALONGSIDE: f32 = 0.7;
+/// A line running back beside another's end lies this near its way, and a
+/// tile this near it is not beside that end but before it (as cosines).
+const ALONGSIDE: f32 = 0.8;
 /// The most links a tile takes.
 const LINKS: usize = 4;
 
@@ -425,7 +425,10 @@ impl WallLines {
                     .filter(|&j| !n.links.contains(&j) && nodes[j].links.len() < LINKS)
                     .filter(|&j| on.is_none_or(|on| on.dot(way(j)) > least))
                     // (Two lines of a moat end side by side.)
-                    .filter(|&j| n.kind != Kind::Channel || on.is_none_or(|on| !back(nodes, j, on)))
+                    .filter(|&j| {
+                        n.kind != Kind::Channel
+                            || on.is_none_or(|on| on.dot(way(j)) > ALONGSIDE || !back(nodes, j, on))
+                    })
                     .max_by(|&a, &b| score(a).total_cmp(&score(b)));
                 match best {
                     Some(j) => link(nodes, i, j),
@@ -747,5 +750,24 @@ mod tests {
         assert_eq!(shape((1, 5)).ends[1], Joint::Stop);
         assert_ne!(shape((0, 4)).ends[1], Joint::Stop, "the next line goes on");
         assert!(lines.shapes.values().all(|s| s.arms.is_empty()));
+    }
+
+    /// One dug at a slant into the middle of another runs into it.
+    #[test]
+    fn a_moat_joins_the_middle_of_another() {
+        let mut nodes = Vec::new();
+        for x in 0..7 {
+            nodes.push(node((x, 4), Some((0, x as f32)), Some(Vec2::X)));
+        }
+        let slant = Vec2::ONE.normalize();
+        for k in 0..4 {
+            nodes.push(node((k, k), Some((1, k as f32)), Some(slant)));
+        }
+        for n in &mut nodes {
+            n.kind = Kind::Channel;
+        }
+        let lines = settled(nodes);
+        let shape = &lines.shapes[&(0, Kind::Channel.class(), (3, 3))];
+        assert_ne!(shape.ends[1], Joint::Stop);
     }
 }

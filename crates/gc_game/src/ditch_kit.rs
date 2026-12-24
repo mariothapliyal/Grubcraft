@@ -25,6 +25,12 @@ use crate::wall_lines::{Joint, Shape};
 const BANK_CREST: f32 = 0.5;
 const BANK_FLAT: f32 = 0.18;
 const BANK_FOOT: f32 = 0.58;
+/// A moat's section: its bed, flat this far from its middle line, then up to
+/// the ground; and how far down its ice lies.
+const BED: f32 = 0.5;
+const BED_FLAT: f32 = 0.24;
+const BED_EDGE: f32 = 0.56;
+const ICE_DOWN: f32 = 0.12;
 
 /// How much higher the second of two pieces that overlap lies, so that they
 /// never fight.
@@ -62,7 +68,7 @@ struct Wide {
 /// How one tile of a moat stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Dug {
-    /// Full of open water.
+    /// Full of water, open or frozen.
     pub wet: bool,
     /// Under a gate's causeway.
     pub covered: bool,
@@ -240,8 +246,9 @@ impl DitchKit {
 /// A finished moat tile shown, and its piece of its line.
 pub struct Moat {
     pub tile: (i32, i32),
-    /// Full of open water.
+    /// Full of water, open or frozen.
     pub wet: bool,
+    pub iced: bool,
     /// Under a gate's causeway.
     pub covered: bool,
     pub shape: Shape,
@@ -253,7 +260,10 @@ pub struct Ditches {
     /// What it was all worked out for.
     key: u64,
     dug: HashMap<(i32, i32), Dug>,
-    /// The tiles the banks reach over, the least and the most.
+    /// By tile, the ditches that reach over it, each with how far down a man
+    /// in it stands.
+    beds: HashMap<(i32, i32), Vec<(GroundCut, f32)>>,
+    /// The tiles the banks and ditches reach over, the least and the most.
     reach: Option<(IVec2, IVec2)>,
     /// By tile, the crests of the banks that reach over it.
     banks: HashMap<(i32, i32), Vec<(Vec2, Vec2)>>,
@@ -291,21 +301,31 @@ impl Ditches {
             })
             .collect();
         self.banks.clear();
+        self.beds.clear();
         self.reach = None;
         for shape in banks {
             let arms = shape.arms.iter().map(|&(a, b, _)| (a, b));
             for (a, b) in std::iter::once((shape.from, shape.to)).chain(arms) {
-                let min = (a.min(b) - BANK_FOOT).floor().as_ivec2();
-                let max = (a.max(b) + BANK_FOOT).floor().as_ivec2();
-                let (least, most) = self.reach.unwrap_or((min, max));
-                self.reach = Some((least.min(min), most.max(max)));
-                for y in min.y..=max.y {
-                    for x in min.x..=max.x {
-                        self.banks.entry((x, y)).or_default().push((a, b));
-                    }
+                for tile in self.reached(a, b, BANK_FOOT) {
+                    self.banks.entry(tile).or_default().push((a, b));
                 }
             }
         }
+        for (m, cut) in self.cut(moats) {
+            let down = if m.iced { ICE_DOWN } else { BED };
+            for tile in self.reached(cut.from.into(), cut.to.into(), BED_EDGE) {
+                self.beds.entry(tile).or_default().push((cut, down));
+            }
+        }
+    }
+
+    /// The tiles within `by` of the line `a` to `b`, noted in `reach`.
+    fn reached(&mut self, a: Vec2, b: Vec2, by: f32) -> impl Iterator<Item = (i32, i32)> + use<> {
+        let min = (a.min(b) - by).floor().as_ivec2();
+        let max = (a.max(b) + by).floor().as_ivec2();
+        let (least, most) = self.reach.unwrap_or((min, max));
+        self.reach = Some((least.min(min), most.max(max)));
+        (min.y..=max.y).flat_map(move |y| (min.x..=max.x).map(move |x| (x, y)))
     }
 
     /// How moat tile `tile` stands (a finished one shown).
@@ -313,28 +333,40 @@ impl Ditches {
         self.dug.get(&tile).copied().unwrap_or_default()
     }
 
-    /// The ground to cut for `moats`, and the water in them, for the
-    /// renderer. A causeway lies on the ground as it is.
-    pub fn cuts(&self, moats: &[Moat]) -> (Vec<GroundCut>, Vec<ChannelWater>) {
-        let open_air = || moats.iter().filter(|m| !m.covered);
-        let cuts = open_air()
+    /// The ground to cut for each of `moats`. A causeway lies on the ground
+    /// as it is.
+    fn cut<'a>(&self, moats: &'a [Moat]) -> Vec<(&'a Moat, GroundCut)> {
+        let causeways: Vec<Vec2> = (moats.iter().filter(|m| m.covered))
+            .flat_map(|m| [m.shape.from, m.shape.to])
+            .collect();
+        let square = |p: Vec2| causeways.iter().any(|c| c.distance(p) < SLACK);
+        (moats.iter().filter(|m| !m.covered))
             .flat_map(|m| {
                 let cut = |from: Vec2, to: Vec2, open| GroundCut {
                     from: from.to_array(),
                     to: to.to_array(),
                     open,
+                    square: [from, to].map(square),
                 };
                 let main = cut(m.shape.from, m.shape.to, self.dug(m.tile).open);
-                let arms = m.shape.arms.iter();
-                std::iter::once(main).chain(arms.map(move |&(a, b, _)| cut(a, b, [false; 2])))
+                let arms = m.shape.arms.iter().map(|&(a, b, _)| cut(a, b, [false; 2]));
+                let all: Vec<_> = std::iter::once(main).chain(arms).collect();
+                all.into_iter().map(move |cut| (m, cut))
             })
-            .collect();
-        let water = open_air()
-            .filter(|m| m.wet)
+            .collect()
+    }
+
+    /// The ground to cut for `moats`, and the water in them, for the
+    /// renderer.
+    pub fn cuts(&self, moats: &[Moat]) -> (Vec<GroundCut>, Vec<ChannelWater>) {
+        let cuts = self.cut(moats).into_iter().map(|(_, cut)| cut).collect();
+        let water = (moats.iter())
+            .filter(|m| m.wet && !m.covered)
             .filter_map(|m| {
                 Some(ChannelWater {
                     tile: [m.tile.0.try_into().ok()?, m.tile.1.try_into().ok()?],
                     full: 1.0,
+                    iced: m.iced,
                 })
             })
             .collect();
@@ -342,20 +374,28 @@ impl Ditches {
     }
 
     /// How far above the ground a man stands at `p`: on a bank, on its slope
-    /// or crest.
+    /// or crest; in a ditch, under it, on its bed or its ice.
     pub fn stand(&self, p: Vec2) -> f32 {
         let at = p.floor().as_ivec2();
-        // (Every man drawn asks, and hardly any is near a bank.)
+        // (Every man drawn asks, and hardly any is near one.)
         let near = |(least, most): (IVec2, IVec2)| at.clamp(least, most) == at;
         if !self.reach.is_some_and(near) {
             return 0.0;
         }
-        (self.banks.get(&(at.x, at.y)).into_iter().flatten())
+        let tile = (at.x, at.y);
+        let up = (self.banks.get(&tile).into_iter().flatten())
             .map(|&(a, b)| {
                 let down = (near_segment(p, a, b) - BANK_FLAT) / (BANK_FOOT - BANK_FLAT);
                 BANK_CREST * (1.0 - down.clamp(0.0, 1.0))
             })
-            .fold(0.0, f32::max)
+            .fold(0.0, f32::max);
+        let down = (self.beds.get(&tile).into_iter().flatten())
+            .map(|&(cut, deep)| {
+                let out = (cut.distance(p.x, p.y) - BED_FLAT) / (BED_EDGE - BED_FLAT);
+                (BED * (1.0 - out.clamp(0.0, 1.0))).min(deep)
+            })
+            .fold(0.0, f32::max);
+        up - down
     }
 }
 
@@ -402,6 +442,7 @@ mod tests {
             moats.extend([2, 3].map(|y| Moat {
                 tile: (x, y),
                 wet: true,
+                iced: false,
                 covered: x == 4,
                 shape: along(x, y as f32 + 0.5),
             }));
@@ -414,6 +455,16 @@ mod tests {
         assert_eq!(d.dug((0, 2)).mouth, [true, false]);
         let (cuts, water) = d.cuts(&moats);
         assert_eq!((cuts.len(), water.len()), (8, 8), "none under the causeway");
+        // The ditch ends square there, and a man in it stands on its bed.
+        let ends: Vec<_> = cuts.iter().map(|c| c.square).collect();
+        assert_eq!(ends.iter().filter(|e| **e == [false, true]).count(), 2);
+        assert_eq!(ends.iter().filter(|e| **e == [false; 2]).count(), 6);
+        let at = |x, y| d.stand(Vec2::new(x, y));
+        assert_eq!(
+            (at(2.5, 2.5), at(2.5, 3.0), at(3.99, 2.5)),
+            (-BED, -BED, -BED)
+        );
+        assert_eq!((at(4.1, 2.5), at(2.5, 1.9)), (0.0, 0.0));
     }
 
     #[test]
