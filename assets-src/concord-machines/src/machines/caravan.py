@@ -56,3 +56,4 @@ for s in (1, -1):
     a, b = A3(s * .065, 1.485, 1.18), A3(s * .16, 1.50, -1.30); q = sag(a, b, .10, 16); q[3:9, 0] += s * np.sin(np.linspace(0, np.pi, 6)) * .07; q[4:14, 1] = np.maximum(q[4:14, 1], 1.43); rw = lambda V: U.w(H_Head=smooth(V[:, 2], .75, 1.15), H_Spine2=np.minimum(1 - smooth(V[:, 2], .75, 1.15), smooth(V[:, 2], -.3, .2)), Cart=1 - smooth(V[:, 2], -.3, .2)); rb = lambda n: tube(q if n > 3 else q[::3], .009, n, (False, False), flat=.5); U.add(f'Rein{s}', [(rb(8), 'leather')], '', rw, low=rb(4), g1=(f'Rein{s}', 'mesh', rb(3)), g2=('drop',), g3=('drop',), dens=.6)
 for n, s, z in (('0.L', 1, -1.85), ('0.R', -1, -1.85), ('1.L', 1, -3.2), ('1.R', -1, -3.2)): wheel(U, f'W{n}', (s * .645, .62, z), .615, f'Wheel{n}', s, spokes=12, w=.075, hub=.105, seg=22)
 U.build('/tmp/cc/out/caravan')
+import ground_fall; ground_fall.patch('/tmp/cc/out/caravan/caravan_lod0.glb')
