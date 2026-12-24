@@ -426,14 +426,15 @@ class Rig:
 
     def pose(s, clips, bone, turns, move=None):
         """hold a bone in a new pose for whole clips: turns = [(model axis, degrees), ...] as if its parents were at rest"""
-        for c in clips: s.fix[(c, bone)] = (turns, move)
+        for c in clips: s.fix[(c, bone)] = (turns, move)          # turns may be a function: 0..1 through the clip -> rotation matrix
 
-    def _fixed(s, clip, node, path):
+    def _fixed(s, clip, node, path, t=0):
         n = s.j['nodes'][node]; k = (clip, n.get('name'))
         if k not in s.fix or path == 'scale': return None
         from scipy.spatial.transform import Rotation as Ro
         W = Ro.from_matrix(nz(s.bind[s.i[k[1]]][:3, :3].T).T); L = Ro.from_quat(n.get('rotation', [0, 0, 0, 1])); tu, mv = s.fix[k]
         if path == 'rotation':
+            if callable(tu): return (L * W.inv() * Ro.from_matrix(tu(t)) * W).as_quat()
             R = Ro.identity()
             for a, d in tu: R = Ro.from_rotvec(np.radians(d) * nz(a)) * R
             return (L * W.inv() * R * W).as_quat()
@@ -492,6 +493,11 @@ def write(path, name, P, N, TN, UV, F, J, W, rig, clips, emissive):
                 for c in C:
                     f = rig._fixed(a['name'], c['target']['node'], c['target']['path'])
                     if f is None: continue
+                    fx = rig.fix[(a['name'], rig.j['nodes'][c['target']['node']]['name'])][0]
+                    if callable(fx) and c['target']['path'] == 'rotation':
+                        li = max({s['input'] for s in a['samplers']}, key=lambda i: rig.j['accessors'][i]['count']); tt = acc(rig.j, rig.b, li)[:, 0]; q = np.array([rig._fixed(a['name'], c['target']['node'], 'rotation', (x - tt[0]) / (tt[-1] - tt[0])) for x in tt])
+                        for i in range(1, len(q)): q[i] *= np.sign(q[i] @ q[i - 1]) or 1
+                        S.append(dict(input=cp(li, True), output=add(q.astype('f4'), 'VEC4'), interpolation='LINEAR')); c['sampler'] = len(S) - 1; done.add((c['target']['node'], 'rotation')); continue
                     o = S[c['sampler']]; n = accs[o['input']]['count']; S.append(dict(input=o['input'], output=add(np.tile(np.asarray(f, 'f4'), (n, 1)), 'VEC4' if len(f) == 4 else 'VEC3'), interpolation='LINEAR')); c['sampler'] = len(S) - 1; done.add((c['target']['node'], c['target']['path']))
                 for (cl, b) in rig.fix:
                     if cl != a['name']: continue
