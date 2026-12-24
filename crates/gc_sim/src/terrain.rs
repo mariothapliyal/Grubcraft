@@ -855,7 +855,9 @@ impl Terrain {
         // Over land a river has risen over, as far as the water stands
         // over it, not above the line.
         let up = (line + rise - h).clamp(0, rise.max(0)) as u16;
-        (h < line + rise && !self.on_deck(p)).then_some(up)
+        let kept =
+            || (self.rivers.as_ref()).is_some_and(|w| w.keeps(p.x.floor_int(), p.y.floor_int()));
+        (h < line + rise && !self.on_deck(p) && !kept()).then_some(up)
     }
 
     /// The flow layer, one [`Flow`] byte a tile (empty: still water).
@@ -893,11 +895,9 @@ impl Terrain {
     /// the tile at `p` (0 off the rivers, and above no dam; see
     /// [`crate::rivers::low`]).
     pub fn river_low(&self, p: FxVec2) -> u16 {
-        (self.rivers.as_ref())
-            .filter(|w| w.moves())
-            .map_or(0, |w| {
-                (-w.rise_at(p.x.floor_int(), p.y.floor_int())).max(0) as u16
-            })
+        (self.rivers.as_ref()).filter(|w| w.moves()).map_or(0, |w| {
+            (-w.rise_at(p.x.floor_int(), p.y.floor_int())).max(0) as u16
+        })
     }
 
     /// Whether `p` is in a river that is up ([`crate::rivers::DEEP_RISE`]

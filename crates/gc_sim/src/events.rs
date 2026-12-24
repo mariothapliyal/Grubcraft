@@ -152,6 +152,11 @@ pub enum Event {
     /// A dry summer dropped the water so the summer fords can be waded
     /// (`open`), or it came back over them (see [`crate::flood`]).
     Shallows { open: bool },
+    /// In a hard winter the deep rivers have frozen thick enough for foot
+    /// to cross (`thick`), or the ice has broken up.
+    Ice { thick: bool },
+    /// A heavy regiment has gone through the ice at tile `at`.
+    IceBroke { at: (i32, i32) },
     /// A flash flood is coming down a river, the river has shut fords, or
     /// the water has fallen and they are open again (see
     /// [`crate::rivers`]).
@@ -525,6 +530,16 @@ impl Events {
     /// Tell of the summer fords opening, or going deep again.
     pub(crate) fn shallows(&mut self, open: bool) {
         self.list.push(Event::Shallows { open });
+    }
+
+    /// Tell of the deep rivers' ice bearing troops, or breaking up.
+    pub(crate) fn ice(&mut self, thick: bool) {
+        self.list.push(Event::Ice { thick });
+    }
+
+    /// Tell of the ice broken at `at` by a heavy regiment.
+    pub(crate) fn ice_broke(&mut self, at: (i32, i32)) {
+        self.list.push(Event::IceBroke { at });
     }
 
     /// Tell of a flash flood coming, arriving or passing.

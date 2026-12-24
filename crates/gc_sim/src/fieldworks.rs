@@ -64,12 +64,15 @@ pub(crate) struct Planting {
 
 impl Structures {
     /// Whether building slot `i` stands on the walkable grid as built: all
-    /// but stakes, which are walked through, a finished bridge, which is
+    /// but stakes and banks, which are walked through, a channel not full of
+    /// water (see [`crate::moats`]), a finished bridge, which is
     /// walked over (see [`crate::bridges`]), and a ramp tile, whose ground
     /// its site keeps shut until it is finished (see [`crate::ramps`]).
     pub(crate) fn walls_ground(&self, i: usize) -> bool {
         let stats = self.stats_of(i);
-        if stats.walked_through() || stats.is_ramp() {
+        if stats.is_channel() {
+            self.full(i)
+        } else if stats.walked_through() || stats.is_ramp() {
             false
         } else if stats.builds_out() {
             !self.finished(i)

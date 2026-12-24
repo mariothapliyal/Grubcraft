@@ -51,13 +51,14 @@ use alloc::vec::Vec;
 
 pub mod dams;
 pub mod debris;
+pub mod dikes;
 pub mod low;
 
 use crate::TICKS_PER_SECOND;
 use crate::flood::FLOOD_RISE;
 use crate::hash::StateHasher;
-use crate::sky::{Season, Spell, WET_FULL, WeatherKind};
 use crate::nav::Nav;
+use crate::sky::{Season, Spell, WET_FULL, WeatherKind};
 use crate::terrain::{Flow, HEIGHT_UNITS, Terrain};
 use low::{BED_REACH, Bed, Levels, water_rise};
 
@@ -112,6 +113,8 @@ pub const MELT_RAIN: u64 = 120;
 /// Furthest above its first ford a front sets off, in tiles: today's
 /// warning twice over.
 const SET_OFF_ABOVE: u16 = (WARNING_SECONDS * 2 * WAVE_TILES_PER_SECOND) as u16;
+/// Ticks between weighings of a running front against the dikes.
+const DIKE_TICKS: u32 = 4;
 /// A front's crest falls an eighth for every this many tiles it runs.
 const CREST_FADE_TILES: u32 = 128;
 
@@ -196,6 +199,8 @@ pub struct Rivers {
     /// Whether each floodplain group is shut, and how many are.
     plain_shut: Vec<bool>,
     plains_shut: u16,
+    /// The walls and banks on it, and the land they keep (see [`dikes`]).
+    dikes: dikes::Dikes,
     /// The water in each stretch beyond its normal flow.
     store: Vec<u64>,
     /// How far each stretch's store lifts its water, and dams above drop
@@ -210,6 +215,9 @@ pub struct Rivers {
     bed_tiles: Arc<[((i32, i32), u16)]>,
     bed_open: Vec<bool>,
     beds_open: u16,
+    /// Whether each group's fords run too high for siege engines
+    /// ([`DEEP_RISE`] or more over the line).
+    high: Vec<bool>,
     /// Whether each group's fords are shut by the river (not the map-wide
     /// flood, which shuts every ford at once; see [`crate::flood`]).
     shut: Vec<bool>,
@@ -230,6 +238,8 @@ pub struct Rivers {
     debris: debris::Debris,
     /// The dams across them (stage 6, see [`dams`]).
     dams: Vec<dams::Dam>,
+    /// Dams that broke and may be mended.
+    broken: Vec<dams::Dam>,
 }
 
 /// A stretch of river.
@@ -410,6 +420,10 @@ pub(crate) struct Turn {
     /// Groups whose fords just shut, and just opened.
     shut: Vec<u16>,
     opened: Vec<u16>,
+    /// Groups whose fords just rose too high for siege engines, and just
+    /// fell again.
+    rose: Vec<u16>,
+    fell: Vec<u16>,
     /// Floodplain groups that just shut, and just opened.
     plain_shut: Vec<u16>,
     plain_opened: Vec<u16>,
@@ -746,11 +760,13 @@ impl Rivers {
             plain_tiles: plain_tiles.into(),
             plain_shut: alloc::vec![false; plains_n],
             plains_shut: 0,
+            dikes: dikes::Dikes::default(),
             store: alloc::vec![0; count],
             levels: Levels::new(count),
             low_room: Vec::with_capacity(count),
             bed_open: alloc::vec![false; beds.len()],
             beds_open: 0,
+            high: alloc::vec![false; groups_n],
             shut: alloc::vec![false; groups_n],
             coming: alloc::vec![false; groups_n],
             fronts: [None; MAX_FRONTS],
@@ -758,6 +774,8 @@ impl Rivers {
             turn: Turn {
                 shut: Vec::with_capacity(groups_n),
                 opened: Vec::with_capacity(groups_n),
+                rose: Vec::with_capacity(groups_n),
+                fell: Vec::with_capacity(groups_n),
                 plain_shut: Vec::with_capacity(plains_n),
                 plain_opened: Vec::with_capacity(plains_n),
                 bed_opened: Vec::with_capacity(beds.len()),
@@ -769,6 +787,7 @@ impl Rivers {
             runs: Vec::with_capacity(runs),
             debris: debris::Debris::new(banks, groups_n),
             dams: Vec::with_capacity(dams::MAX_DAMS),
+            broken: Vec::new(),
         }
     }
 
@@ -836,6 +855,7 @@ impl Rivers {
             || self
                 .plain_at(x, y)
                 .is_some_and(|t| self.plain_shut[usize::from(t.plain)])
+                && !self.kept(x, y)
     }
 
     /// Whether the river has shut any floodplain.
@@ -998,6 +1018,7 @@ impl Rivers {
             fronts: [None; MAX_FRONTS],
             most: 0,
             least: 0,
+            kept: Vec::new(),
             snags: Vec::with_capacity(self.ford_tiles.len()),
         })
     }
@@ -1011,6 +1032,7 @@ impl Rivers {
         let crest = self.fronts().map(|f| f.crest).max().unwrap_or(0);
         water.most = swell.saturating_add(crest);
         water.least = self.levels.lowest();
+        self.write_kept(water);
     }
 
     /// Where a front carries something it sweeps away at tile `(x, y)`:
@@ -1043,6 +1065,16 @@ impl Rivers {
         } else {
             &self.turn.plain_opened
         };
+        if self.dikes.used() {
+            // Walls and banks part the groups: tile by tile.
+            let list = if shut {
+                &self.dikes.shutting
+            } else {
+                &self.dikes.opening
+            };
+            self.runs = crate::flood::runs_of(list);
+            return &self.runs;
+        }
         gather(&mut self.runs, list, |p| &self.plains[p].runs)
     }
 
@@ -1055,6 +1087,36 @@ impl Rivers {
             &self.turn.opened
         };
         gather(&mut self.runs, list, |g| &self.groups[g].runs)
+    }
+
+    /// The runs of the fords the last tick found too high for siege engines
+    /// (`high`), or low enough again.
+    pub(crate) fn changed_high_runs(&mut self, high: bool) -> &[[i32; 4]] {
+        let list = if high {
+            &self.turn.rose
+        } else {
+            &self.turn.fell
+        };
+        gather(&mut self.runs, list, |g| &self.groups[g].runs)
+    }
+
+    /// Whether the ford tile `(x, y)` runs too high for siege engines.
+    pub fn too_high_for_engines(&self, x: i32, y: i32) -> bool {
+        self.group_at(x, y).is_some_and(|g| self.high[g])
+    }
+
+    /// Whether tile `(x, y)` is running water.
+    pub(crate) fn runs_at(&self, x: i32, y: i32) -> bool {
+        self.stretch_at(x, y).is_some() && !self.on_floodplain(x, y)
+    }
+
+    /// Whether the water moves too much to freeze: a front is running, or
+    /// rain or melt still swells a stretch (a dam's reservoir lies still).
+    pub(crate) fn restless(&self) -> bool {
+        let held = |s: usize| {
+            self.dam_on(s).is_some() || self.below(s).is_some_and(|b| self.dam_on(b).is_some())
+        };
+        self.running() || (0..self.stretches.len()).any(|s| self.levels.swell[s] > 0 && !held(s))
     }
 
     /// One second of the rivers' stores, with rain of `rain` strength
@@ -1209,10 +1271,14 @@ impl Rivers {
         turn.water = second;
         turn.shut.clear();
         turn.opened.clear();
+        turn.rose.clear();
+        turn.fell.clear();
         turn.plain_shut.clear();
         turn.plain_opened.clear();
         turn.bed_opened.clear();
         turn.bed_shut.clear();
+        self.dikes.shutting.clear();
+        self.dikes.opening.clear();
         if !any {
             return &self.turn;
         }
@@ -1256,6 +1322,18 @@ impl Rivers {
             // The highest the water is anywhere on the ford: a front
             // reaches its top first and falls last at its foot.
             let water = lift + self.highest(group.stretch, group.first, group.last);
+            let high = i32::from(if self.high[g] {
+                DEEP_RISE / 2
+            } else {
+                DEEP_RISE
+            });
+            weigh(
+                water >= high,
+                g,
+                &mut self.high,
+                &mut self.turn.rose,
+                &mut self.turn.fell,
+            );
             let need = (if self.shut[g] {
                 FLOOD_RISE / 2
             } else {
@@ -1271,8 +1349,14 @@ impl Rivers {
             );
         }
         self.weigh_beds(lift);
+        if second || (self.fronts()).any(|f| f.running().is_multiple_of(DIKE_TICKS)) {
+            self.weigh_dikes(lift);
+        }
         if second {
             self.weigh_plains(lift);
+            if self.dikes.used() {
+                self.part_plains();
+            }
         }
         let now_shut = self.shut();
         if now_shut != was_shut {
@@ -1353,6 +1437,11 @@ impl Rivers {
                 h.u64(s);
             }
         }
+        if self.high.contains(&true) {
+            for &s in &self.high {
+                h.u8(u8::from(s));
+            }
+        }
         if self.shut() {
             for &s in &self.shut {
                 h.u8(u8::from(s));
@@ -1380,6 +1469,7 @@ impl Rivers {
         self.debris.hash_into(h);
         self.hash_dams(h);
         self.hash_low(h);
+        self.hash_dikes(h);
     }
 }
 
@@ -1396,6 +1486,9 @@ pub(crate) struct RiverWater {
     /// height units.
     most: u16,
     least: u16,
+    /// The floodplain tiles walls and banks keep dry, as `(y, x)`, sorted
+    /// (see [`dikes`]).
+    kept: Vec<(i32, i32)>,
     /// The ford tiles snagged with debris, as `(y, x)`, sorted (see
     /// [`debris`]).
     snags: Vec<(i32, i32)>,
@@ -1418,6 +1511,11 @@ impl RiverWater {
         self.snags.binary_search(&(y, x)).is_ok()
     }
 
+    /// Whether walls or banks keep the water off tile `(x, y)`.
+    pub(crate) fn keeps(&self, x: i32, y: i32) -> bool {
+        !self.kept.is_empty() && self.kept.binary_search(&(y, x)).is_ok()
+    }
+
     /// How far it raises the water on tile `(x, y)` (negative: how far a
     /// dam above drops it).
     pub(crate) fn rise_at(&self, x: i32, y: i32) -> i32 {
@@ -1425,7 +1523,7 @@ impl RiverWater {
             return 0;
         };
         let s = self.stretch_of[i];
-        if s == NONE {
+        if s == NONE || self.keeps(x, y) {
             return 0;
         }
         water_rise(

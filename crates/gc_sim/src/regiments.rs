@@ -313,6 +313,9 @@ macro_rules! regiment_fields {
             /// side's champion winning or losing (see [`crate::champions`]).
             /// By party id.
             pub(crate) party_morale: Vec<i16>,
+            /// What each unit type weighs on the ground (see
+            /// [`nav::Load`]), by unit id: the match's own, not state.
+            pub(crate) loads: alloc::sync::Arc<[nav::Load]>,
             pub(crate) alive: Vec<bool>,
             pub(crate) generation: Vec<u16>,
             /// Hit points per soldier, `MAX_MODELS` per regiment, by
@@ -365,6 +368,7 @@ macro_rules! regiment_fields {
                 let n = capacity as usize;
                 Regiments {
                     party_morale: vec![0; PlayerId::MAX as usize + 1],
+                    loads: alloc::sync::Arc::from([]),
                     alive: vec![false; n],
                     generation: vec![0; n],
                     hp: vec![0; n * MAX_MODELS as usize],
@@ -1334,6 +1338,23 @@ impl Regiments {
         cells.clamp(i32::from(nav::CLEARANCE), i32::from(nav::MAX_BERTH)) as u8
     }
 
+    /// What slot `i` walks the map as: its owner and its load (see
+    /// [`nav::Load`]), as every question asked of [`Nav`] takes it.
+    #[inline]
+    pub(crate) fn tread(&self, i: usize) -> PlayerId {
+        nav::tread(self.owner[i], self.load(i))
+    }
+
+    /// Whether any unit type in the match weighs `load`.
+    pub(crate) fn weighs(&self, load: nav::Load) -> bool {
+        self.loads.contains(&load)
+    }
+
+    /// Slot `i`'s load on the ground.
+    pub(crate) fn load(&self, i: usize) -> nav::Load {
+        (self.loads.get(usize::from(self.unit[i]))).map_or(nav::Load::Foot, |&l| l)
+    }
+
     /// Whether slot `i` is standing, not marching (it may be fighting).
     /// What the formation discipline bonus and its readouts go by.
     pub(crate) fn still(&self, i: usize) -> bool {
@@ -1368,7 +1389,7 @@ impl Regiments {
         let models = self.models[i].max(1);
         let frontage = self.frontage[i].clamp(1, models);
         let marching = self.target[i].is_some();
-        let owner = self.owner[i];
+        let owner = self.tread(i);
         if !nav.has_map()
             || (!marching && self.files[i] == frontage && !nav.on_bridge(owner, self.position[i]))
         {
@@ -2393,7 +2414,7 @@ impl Regiments {
                 if (point - self.position[i]).length_sq_raw() < near * near
                     && nav
                         .after_next(i)
-                        .is_some_and(|p| !nav.blocks(self.owner[i], self.position[i], p))
+                        .is_some_and(|p| !nav.blocks(self.tread(i), self.position[i], p))
                 {
                     nav.reached(i);
                     let Some(next) = nav.steer(i, target) else {
@@ -2459,7 +2480,7 @@ impl Regiments {
                     // In tight ground (a ford, a gate, a pass) it squares up
                     // first, so it narrows into a column across its way
                     // rather than going in broadside (see `squeeze`).
-                    if wheeling && !nav.open_around(self.owner[i], self.position[i], OPEN_GROUND) {
+                    if wheeling && !nav.open_around(self.tread(i), self.position[i], OPEN_GROUND) {
                         continue;
                     }
                     let Some(pace) = wheeling_pace(pace, off) else {
@@ -2512,11 +2533,11 @@ impl Regiments {
                 // there) it queues instead (below), where a step aside
                 // would only push it into the wall or the water; in a fight
                 // it keeps to its foe, friends beside it or not.
-                let tight = !nav.open_around(self.owner[i], self.position[i], OPEN_GROUND);
+                let tight = !nav.open_around(self.tread(i), self.position[i], OPEN_GROUND);
                 let cramped = tight
                     && (terrain.wet(self.position[i])
                         || !nav.open_around(
-                            self.owner[i],
+                            self.tread(i),
                             self.position[i],
                             crate::combat::ELBOW_ROOM,
                         ));
@@ -2635,11 +2656,11 @@ impl Regiments {
                     // The step aside goes with the step, as far as the
                     // ground lets it; where it can't, the step alone.
                     let aside = FxVec2::new(-dir.y, dir.x) * aside;
-                    nav.slide(self.owner[i], here, next + aside).or_else(|| {
+                    nav.slide(self.tread(i), here, next + aside).or_else(|| {
                         if aside == FxVec2::ZERO {
                             None
                         } else {
-                            nav.slide(self.owner[i], here, next)
+                            nav.slide(self.tread(i), here, next)
                         }
                     })
                 } {
@@ -2648,7 +2669,7 @@ impl Regiments {
                     // little (it steers back onto its way each tick), unless
                     // that would take it onto blocked ground.
                     let drift = terrain.drift(next, dir, step);
-                    if drift != FxVec2::ZERO && !nav.blocks(self.owner[i], next, next + drift) {
+                    if drift != FxVec2::ZERO && !nav.blocks(self.tread(i), next, next + drift) {
                         self.position[i] = next + drift;
                     }
                 } else {
@@ -2761,16 +2782,16 @@ impl Regiments {
         }
         let to = if drive.dodge.is_some() {
             // It cannot cross blocked ground (nor slide along it).
-            (!nav.blocks(self.owner[i], here, next)).then_some(next)
+            (!nav.blocks(self.tread(i), here, next)).then_some(next)
         } else {
-            nav.slide(self.owner[i], here, next)
+            nav.slide(self.tread(i), here, next)
         };
         if let Some(to) = to {
             self.position[i] = to;
             if drive.dodge.is_none() {
                 // Wading, the current carries it down a little.
                 let drift = terrain.drift(to, dir, step);
-                if drift != FxVec2::ZERO && !nav.blocks(self.owner[i], to, to + drift) {
+                if drift != FxVec2::ZERO && !nav.blocks(self.tread(i), to, to + drift) {
                     self.position[i] = to + drift;
                 }
             }

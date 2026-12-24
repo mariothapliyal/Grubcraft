@@ -77,6 +77,12 @@ pub enum Role {
     /// A drawn siege ramp up a cliff, at a Siege map's ramp site (see
     /// `gc_sim::ramps`).
     Ramp = 14,
+    /// A drawn earth bank, walked over, that keeps a flood off the land
+    /// behind it (see `gc_sim::rivers::dikes`).
+    Bank = 15,
+    /// A drawn channel that fills from a river or lake beside it and bars
+    /// the way: a moat (see `gc_sim::moats`).
+    Channel = 16,
 }
 
 impl Role {
@@ -88,14 +94,19 @@ impl Role {
             Role::Main => 32,
             Role::Outpost => 28,
             Role::Defence => 36,
-            Role::Wall | Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade | Role::Ramp => {
-                8
-            }
+            Role::Wall
+            | Role::Bridge
+            | Role::Dam
+            | Role::Stakes
+            | Role::Barricade
+            | Role::Ramp
+            | Role::Bank
+            | Role::Channel => 8,
             _ => 20,
         })
     }
 
-    pub const ALL: [Role; 15] = [
+    pub const ALL: [Role; 17] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -111,6 +122,8 @@ impl Role {
         Role::Trap,
         Role::Dam,
         Role::Ramp,
+        Role::Bank,
+        Role::Channel,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -560,15 +573,31 @@ impl BuildingStats {
     pub fn spares_builder(&self) -> bool {
         matches!(
             self.role,
-            Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade
+            Role::Bridge
+                | Role::Dam
+                | Role::Ramp
+                | Role::Stakes
+                | Role::Barricade
+                | Role::Bank
+                | Role::Channel
         )
     }
 
-    /// Whether it is walked through, built or not, so it never stands on
-    /// the walkable grid: stakes (see [`crate::fieldworks`]) and traps
-    /// (see [`crate::traps`]).
+    /// Whether it is walked through or over, built or not, so it never
+    /// stands on the walkable grid: stakes (see [`crate::fieldworks`]),
+    /// traps (see [`crate::traps`]), earth banks (see
+    /// [`crate::rivers::dikes`]) and channels, but for those full of water
+    /// (see [`crate::moats`]).
     pub fn walked_through(&self) -> bool {
-        matches!(self.role, Role::Stakes | Role::Trap)
+        matches!(
+            self.role,
+            Role::Stakes | Role::Trap | Role::Bank | Role::Channel
+        )
+    }
+
+    /// Whether it is a channel (see [`crate::moats`]).
+    pub fn is_channel(&self) -> bool {
+        self.role == Role::Channel
     }
 
     /// Whether only its owner ever sees it: a trap (see [`crate::traps`]).
@@ -1049,6 +1078,9 @@ pub struct Structures {
     /// dry ground (a bridge's builders reach it from the bank).
     pub(crate) drawing: Vec<u32>,
     pub(crate) ashore: Vec<bool>,
+    /// A channel tile's water: [`crate::moats::WET`] and
+    /// [`crate::moats::COVERED`] bits (0 for any other building).
+    pub(crate) moat: Vec<u8>,
     /// Every line drawn in the match (see [`crate::drawn`]).
     pub(crate) drawings: crate::drawn::Drawings,
 }
@@ -1161,6 +1193,7 @@ impl Structures {
             line: vec![[0; 4]; n],
             drawing: vec![crate::drawn::NO_DRAWING; n],
             ashore: vec![false; n],
+            moat: vec![0; n],
             drawings: crate::drawn::Drawings::default(),
         }
     }
@@ -1783,6 +1816,7 @@ impl Structures {
         self.line[i] = [0; 4];
         self.drawing[i] = crate::drawn::NO_DRAWING;
         self.ashore[i] = false;
+        self.moat[i] = 0;
         if self.buildings[building as usize].walked_through() {
             let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
             self.walked_tiles.insert(at, (tile, index));
@@ -2430,7 +2464,7 @@ impl Structures {
             if self.is_line(i) {
                 self.line[i].iter().for_each(|&v| h.u16(v as u16));
                 h.u32(self.drawing[i]);
-                h.u8(u8::from(self.ashore[i]));
+                h.u8(u8::from(self.ashore[i]) | self.moat[i] << 1);
             }
             if self.stats_of(i).flags & LARVAE != 0 {
                 h.u8(self.larvae[i]);

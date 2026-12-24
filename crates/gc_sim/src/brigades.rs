@@ -989,7 +989,7 @@ impl Brigades {
             && (tick + slot as u32).is_multiple_of(WATCH_EVERY)
             && b.arc > b.start()
             && b.arc < b.total()
-            && !self.open_ahead(slot, owner, nav);
+            && !self.open_ahead(slot, self.tread(owner, regs), nav);
         if (near_end && !*searched) || watch {
             *searched = true;
             if watch {
@@ -1049,8 +1049,8 @@ impl Brigades {
                 let out = b.arrived()
                     && (!self.kept_up(regs, i, behind)
                         || ((tick + i as u32).is_multiple_of(SIGHT)
-                            && nav.open_around(owner, here, ELBOW_ROOM)
-                            && nav.clear_line(owner, here, self.members[i].end)));
+                            && nav.open_around(regs.tread(i), here, ELBOW_ROOM)
+                            && nav.clear_line(regs.tread(i), here, self.members[i].end)));
                 if self.members[i].arc + LEAD >= place || out {
                     self.release(regs, i);
                 }
@@ -1062,7 +1062,7 @@ impl Brigades {
                 return;
             }
         }
-        self.steer(slot, owner, regs, units, nav, tick);
+        self.steer(slot, regs, units, nav, tick);
     }
 
     /// Find the brigade in `slot` its track, from the member nearest the
@@ -1191,11 +1191,12 @@ impl Brigades {
             berth = berth.max(regs.berth(units, i as usize));
         }
         let berth = berth.saturating_mul(2).min(nav::MAX_BERTH);
+        let tread = self.tread(owner, regs);
         let b = &mut self.pool[slot];
         b.drop_behind(b.tail.min(b.arc) - REACH);
         let from = b.track[b.len as usize - 1];
         let found = if nav.has_map() {
-            nav.track(owner, from, b.centre, berth, &mut self.leg)
+            nav.track(tread, from, b.centre, berth, &mut self.leg)
         } else {
             self.leg[0] = b.centre;
             Some((1, false))
@@ -1219,9 +1220,16 @@ impl Brigades {
         true
     }
 
+    /// What the members in `self.list` walk the map as together: a way the
+    /// heaviest of them can take (see [`nav::Load`]).
+    fn tread(&self, owner: PlayerId, regs: &Regiments) -> PlayerId {
+        let load = (self.list.iter()).map(|&i| regs.load(i as usize)).max();
+        nav::tread(owner, load.unwrap_or_default())
+    }
+
     /// Whether the track of the brigade in `slot` is still open ground
     /// for [`WATCH`] ahead of the anchor.
-    fn open_ahead(&self, slot: usize, owner: PlayerId, nav: &Nav) -> bool {
+    fn open_ahead(&self, slot: usize, tread: PlayerId, nav: &Nav) -> bool {
         let b = &self.pool[slot];
         let n = b.len as usize;
         let mut from = b.at(b.arc).0;
@@ -1235,7 +1243,7 @@ impl Brigades {
             } else {
                 b.track[k]
             };
-            if !nav.clear_line(owner, from, to) {
+            if !nav.clear_line(tread, from, to) {
                 return false;
             }
             if last {
@@ -1335,7 +1343,10 @@ impl Brigades {
             let arc = (top - SAMPLE * k as i32).max(Fx::ZERO);
             let arc = if b.partial { arc } else { arc.min(b.total()) };
             let (p, dir) = b.at_smooth(arc);
-            self.room[k] = nav.room_sides(owner, p, Angle::of_vec(dir), reach, |q| terrain.wet(q));
+            self.room[k] =
+                nav.room_sides(self.tread(owner, regs), p, Angle::of_vec(dir), reach, |q| {
+                    terrain.wet(q)
+                });
         }
         // The least room right and left of the track between two points
         // along it.
@@ -1751,7 +1762,6 @@ impl Brigades {
     fn steer(
         &mut self,
         slot: usize,
-        owner: PlayerId,
         regs: &mut Regiments,
         units: &[UnitStats],
         nav: &mut Nav,
@@ -1787,7 +1797,7 @@ impl Brigades {
             let side = self.members[i].side + (across - self.members[i].side) * (ahead / FUNNEL);
             let lane = b.lane(full, side);
             if was == Mode::Plain || (tick + i as u32).is_multiple_of(SIGHT) {
-                let sees = |p: FxVec2| nav.clear_line(owner, here, p);
+                let sees = |p: FxVec2| nav.clear_line(regs.tread(i), here, p);
                 let found = if sees(lane) {
                     Some(Mode::Lane)
                 } else if sees(b.at(full).0) {
@@ -1839,7 +1849,7 @@ impl Brigades {
                 // for its place to come up, stopping the way for all
                 // behind it: it goes on through (the one before it
                 // permitting) and waits beyond.
-                if behind < -Fx::ONE && !nav.open_around(owner, here, OPEN_GROUND) {
+                if behind < -Fx::ONE && !nav.open_around(regs.tread(i), here, OPEN_GROUND) {
                     along = along.max(b.pace);
                 }
                 // The anchor in, it closes up to its place as fast as it

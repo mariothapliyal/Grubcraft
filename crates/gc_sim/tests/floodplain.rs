@@ -149,8 +149,10 @@ fn the_floodplain_is_the_low_land_beside_the_river() {
     // over a tile above the line, and the north bank is all hills.
     assert_eq!(tiles, (MAP * (TERRACE.end - MEADOW.start)) as usize);
     assert!(TERRACE.end - RIVER.end <= i32::from(PLAIN_TILES));
-    // Two height bands in each stretch.
-    assert_eq!(groups, 2 * rivers.stretches());
+    // Two height bands in each stretch, cut every few tiles along the
+    // river, so that a front floods it as it passes.
+    let n = rivers.stretches();
+    assert!((2 * n + 1..=8 * n).contains(&groups), "{groups} of {n}");
     assert!(rivers.on_floodplain(40, MEADOW.start));
     assert!(rivers.on_floodplain(40, TERRACE.end - 1));
     assert!(!rivers.on_floodplain(40, TERRACE.end));

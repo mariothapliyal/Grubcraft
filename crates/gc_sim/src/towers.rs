@@ -343,7 +343,7 @@ fn drag(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, to: FxVe
         return;
     }
     let way = (to - from).normalized();
-    let owner = regs.owner[j];
+    let owner = regs.tread(j);
     let at = nav.settle(owner, from + way * pull, regs.berth(units, j));
     // Never through a wall: only onto ground it could walk to from here.
     if !nav.walkable(owner, at) || !nav.clear_line(owner, from, at) {

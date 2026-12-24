@@ -37,7 +37,7 @@ pub mod piers;
 
 use gc_fixed::{Fx, FxVec2};
 
-use super::{FLOOD_RISE, NONE, Rivers, Stretch, step_of, low::water_rise};
+use super::{FLOOD_RISE, NONE, Rivers, Stretch, low::water_rise, step_of};
 use crate::hash::StateHasher;
 use crate::regiments::{RegimentHandle, Regiments};
 use crate::terrain::{Cover, Flow, Growth, Terrain, index_in};

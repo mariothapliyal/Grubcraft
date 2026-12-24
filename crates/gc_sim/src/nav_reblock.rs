@@ -45,11 +45,11 @@ use gc_fixed::{Fx, FxVec2};
 
 use super::cells::Cells;
 use super::{
-    BLOCKED, CELLS_PER_TILE, CLEAR_CAP, CLEARANCE, DECK, FORD, GRAPH_BERTH, Grid, Nav, OPEN, Route,
-    SECTOR, Search,
+    BLOCKED, CELLS_PER_TILE, CLEAR_CAP, CLEARANCE, DECK, FORD, GRAPH_BERTH, Grid, Load, Nav, OPEN,
+    Route, SECTOR, Search,
 };
-use crate::PlayerId;
 use crate::regiments::Regiments;
+use crate::{MAX_PARTIES, PlayerId};
 
 /// Buildings put up or pulled down together whose footprints fit in a box
 /// this many cells across are brought up to date as one change: a whole
@@ -263,6 +263,9 @@ enum Change {
     Flooded(bool),
     /// Deep water made wadeable by low water (`true`), or deep again.
     Exposed(bool),
+    /// Ground that won't bear the heavy loads on this grid (`true`), or
+    /// will again.
+    Barred(bool),
     /// A bridge tile finished over it (`true`), or fallen.
     Bridged(bool),
 }
@@ -289,6 +292,69 @@ impl Nav {
     /// grid. Cells the map gave as walkable are left as they are.
     pub(crate) fn set_exposed_all(&mut self, all: &[[i32; 4]], on: bool, regs: &Regiments) {
         self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Exposed(on), from, regs));
+    }
+
+    /// Bar (`on`) the ground on each of `all`'s tiles to regiments that
+    /// weigh `load`, whichever side they are on (ice that won't bear them, a
+    /// ford too high for wheels), or let them on it again. While any is
+    /// barred the load walks grids of its own, copies of the others' kept up
+    /// to date alongside them; once none is, it walks theirs again.
+    pub(crate) fn set_barred_all(
+        &mut self,
+        load: Load,
+        all: &[[i32; 4]],
+        on: bool,
+        regs: &Regiments,
+    ) {
+        let l = load as usize;
+        if self.grids.is_empty() || all.is_empty() || load == Load::Foot {
+            return;
+        }
+        let tiles: u32 = all.iter().map(|r| (r[2] * r[3]) as u32).sum();
+        let mine = l * MAX_PARTIES..(l + 1) * MAX_PARTIES;
+        if on && self.barred[l] == 0 {
+            let foot: Vec<u8> = self.view[..MAX_PARTIES].to_vec();
+            for (p, &v) in foot.iter().enumerate() {
+                // (A side's parties share theirs.)
+                self.view[mine.start + p] = match foot[..p].iter().position(|&u| u == v) {
+                    Some(q) => self.view[mine.start + q],
+                    None => {
+                        let own = Arc::new(Grid::clone(&self.grids[usize::from(v)]));
+                        self.grids.push(own);
+                        (self.grids.len() - 1) as u8
+                    }
+                };
+            }
+        }
+        self.barred[l] = if on {
+            self.barred[l] + tiles
+        } else {
+            self.barred[l].saturating_sub(tiles)
+        };
+        let view = self.view;
+        self.on_every_grid(|nav, v, from| {
+            if view[mine.clone()].contains(&(v as u8)) {
+                nav.change(v, all, Change::Barred(on), from, regs);
+            }
+        });
+        if self.barred[l] == 0 {
+            // Alike again: back on the others' grids.
+            for p in 0..MAX_PARTIES {
+                self.view[mine.start + p] = self.view[p];
+            }
+            let mut to = alloc::vec![0u8; self.grids.len()];
+            let mut kept = Vec::with_capacity(self.grids.len());
+            for (v, g) in self.grids.drain(..).enumerate() {
+                if v == 0 || self.view.contains(&(v as u8)) {
+                    to[v] = kept.len() as u8;
+                    kept.push(g);
+                }
+            }
+            self.grids = kept;
+            for v in &mut self.view {
+                *v = to[usize::from(*v)];
+            }
+        }
     }
 
     /// Open (`on`) each of `all`'s tiles as a finished bridge's deck, over
@@ -347,24 +413,36 @@ impl Nav {
         if self.grids.is_empty() || was == now {
             return;
         }
-        let sharing =
-            (0..self.view.len()).any(|p| self.view[p] == 0 && self.parties & !side & 1 << p != 0);
-        if now.own != now.others && self.view[usize::from(owner)] == 0 && sharing {
-            // A copy of the shared grid, where the owner's side's gates
-            // stand as for everyone (this is its first that doesn't). The
-            // last side left on the shared grid keeps it as its own.
-            let own = Arc::new(Grid::clone(&self.grids[0]));
-            self.grids.push(own);
-            let v = (self.grids.len() - 1) as u8;
-            for p in 0..self.view.len() {
-                if side & 1 << p != 0 {
-                    self.view[p] = v;
+        let walks = |view: &super::Views, v: u8| {
+            (0..super::VIEWS).any(|k| {
+                let p = k % MAX_PARTIES;
+                view[k] == v && self.parties & !side & 1 << p != 0
+            })
+        };
+        if now.own != now.others {
+            // A copy of each grid the side shares, where the owner's side's
+            // gates stand as for everyone (this is its first that doesn't).
+            // The last side left on a shared grid keeps it as its own.
+            for load in 0..super::LOADS {
+                let v = self.view[load * MAX_PARTIES + usize::from(owner)];
+                if !walks(&self.view, v) {
+                    continue;
+                }
+                let own = Arc::new(Grid::clone(&self.grids[usize::from(v)]));
+                self.grids.push(own);
+                let new = (self.grids.len() - 1) as u8;
+                for k in 0..super::VIEWS {
+                    if side & 1 << (k % MAX_PARTIES) != 0 && self.view[k] == v {
+                        self.view[k] = new;
+                    }
                 }
             }
         }
-        let own = usize::from(self.view[usize::from(owner)]);
+        let own: [usize; super::LOADS] = core::array::from_fn(|load| {
+            usize::from(self.view[load * MAX_PARTIES + usize::from(owner)])
+        });
         self.on_every_grid(|nav, v, from| {
-            let pick = |d: Door| if v == own { d.own } else { d.others };
+            let pick = |d: Door| if own.contains(&v) { d.own } else { d.others };
             if pick(was) != pick(now) {
                 nav.change(v, &[tiles], Change::Opened(pick(now)), from, regs);
             }
@@ -419,7 +497,7 @@ impl Nav {
         let changed = grid.change_all(all, change, &mut self.search);
         self.search.work = work;
         let freed = match change {
-            Change::Built(on) | Change::Flooded(on) => !on,
+            Change::Built(on) | Change::Flooded(on) | Change::Barred(on) => !on,
             Change::Bridged(on) | Change::Exposed(on) => on,
             Change::Opened(open) => open,
         };
@@ -456,7 +534,7 @@ impl Nav {
             return;
         }
         for i in 0..self.route.len() {
-            if !regs.alive[i] || usize::from(self.view[usize::from(regs.owner[i])]) != v {
+            if !regs.alive[i] || usize::from(self.view[usize::from(regs.tread(i))]) != v {
                 continue;
             }
             let ahead = match self.route[i] {
@@ -487,7 +565,7 @@ impl Nav {
 /// what is done to each (sharing, settling) can't leave one out.
 macro_rules! layers {
     ($m:ident) => {
-        $m!(cost ground going built opened flooded exposed bridged clear area)
+        $m!(cost ground going built opened flooded exposed barred bridged clear area)
     };
 }
 
@@ -590,6 +668,9 @@ impl Grid {
         if matches!(change, Change::Exposed(_)) && self.exposed.is_empty() {
             self.exposed = Cells::new(self.built.len(), false);
         }
+        if matches!(change, Change::Barred(_)) && self.barred.is_empty() {
+            self.barred = Cells::new(self.built.len(), false);
+        }
         if matches!(change, Change::Bridged(_)) && self.bridged.is_empty() {
             self.bridged = Cells::new(self.built.len(), 0);
         }
@@ -614,6 +695,7 @@ impl Grid {
                             Change::Opened(open) => bump(&mut self.opened, open),
                             Change::Flooded(on) => self.flooded.set(i, on),
                             Change::Exposed(on) => self.exposed.set(i, on),
+                            Change::Barred(on) => self.barred.set(i, on),
                             Change::Bridged(on) => bump(&mut self.bridged, on),
                         }
                         self.cost.set(i, self.cell_cost(i));
@@ -654,18 +736,19 @@ impl Grid {
     /// What cell `i` costs to walk as things stand: blocked under a
     /// building (unless a door lets this grid's side through) or a flood,
     /// open on a bridge's deck or a frozen ford, a ford on deep water low
-    /// water has bared (summer fords, which stay deep under the ice),
-    /// else the map's ground.
+    /// water has bared, or open where thick ice bears troops, blocked where
+    /// this grid's loads are barred, else the map's ground.
     fn cell_cost(&self, i: usize) -> u8 {
         let opened = self.opened.get(i).copied().unwrap_or(0);
         if self.built[i] > opened {
             BLOCKED
         } else if self.is_bridged(i) {
             super::price(DECK, 100)
-        } else if self.is_flooded(i) {
+        } else if self.is_flooded(i) || self.is_barred(i) {
             BLOCKED
         } else if self.ground[i] == BLOCKED && self.is_exposed(i) {
-            self.priced(i, super::SHALLOWS)
+            let ground = if self.frozen { OPEN } else { super::SHALLOWS };
+            self.priced(i, ground)
         } else if self.frozen && self.ground[i] == FORD {
             self.priced(i, OPEN)
         } else {

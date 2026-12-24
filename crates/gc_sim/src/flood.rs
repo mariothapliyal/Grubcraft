@@ -18,6 +18,7 @@ use gc_fixed::FxVec2;
 
 use crate::TICKS_PER_SECOND;
 use crate::hash::StateHasher;
+use crate::ice::Ice;
 use crate::morale;
 use crate::nav::Nav;
 use crate::regiments::Regiments;
@@ -78,8 +79,6 @@ pub struct Flood {
     /// The tiles of deep water a dry summer makes wadeable, as `(y, x)`,
     /// sorted: the summer fords. Empty on a map with none.
     shallows: Arc<[(i32, i32)]>,
-    /// The summer fords as runs along each row.
-    shallow_runs: Arc<[[i32; 4]]>,
     /// Whether the summer fords are open.
     exposed: bool,
     /// The winter's snow, still to melt.
@@ -87,6 +86,8 @@ pub struct Flood {
     /// The rivers, their water and the fronts running down them (see
     /// [`crate::rivers`]).
     pub(crate) rivers: Rivers,
+    /// The deep rivers' ice in a hard winter.
+    pub(crate) ice: Ice,
 }
 
 /// What one second of the rivers changed (see [`Flood::second`]).
@@ -223,10 +224,10 @@ impl Flood {
             runs: runs_of(&fords).into(),
             fords: fords.into(),
             closed: false,
-            shallow_runs: runs_of(&shallows).into(),
             shallows: shallows.into(),
             exposed: false,
             snowpack: 0,
+            ice: Ice::new(terrain, nav, &rivers, tiles),
             rivers,
         }
     }
@@ -257,11 +258,6 @@ impl Flood {
         self.shallows.iter().map(|&(y, x)| (x, y))
     }
 
-    /// The summer fords as runs along each row (`[x, y, w, 1]`).
-    pub(crate) fn shallow_runs(&self) -> &[[i32; 4]] {
-        &self.shallow_runs
-    }
-
     /// Whether `p` is on a summer ford.
     pub fn on_shallows(&self, p: FxVec2) -> bool {
         self.is_shallow(p.x.floor_int(), p.y.floor_int())
@@ -270,6 +266,24 @@ impl Flood {
     /// Whether the tile `(x, y)` is a summer ford.
     pub(crate) fn is_shallow(&self, x: i32, y: i32) -> bool {
         self.shallows.binary_search(&(y, x)).is_ok()
+    }
+
+    /// The deep rivers' ice.
+    pub fn ice(&self) -> &Ice {
+        &self.ice
+    }
+
+    /// Whether deep water at tile `(x, y)` can be walked on or waded now: a
+    /// summer ford, river a dam holds back from, or thick ice.
+    pub fn passable_deep(&self, x: i32, y: i32) -> bool {
+        self.exposed && self.is_shallow(x, y) || self.rivers.bared(x, y) || self.ice.bears(x, y)
+    }
+
+    /// Whether deep water at tile `(x, y)` is passable at some times, but
+    /// not now: troops may be standing in it.
+    pub(crate) fn deep_again(&self, x: i32, y: i32) -> bool {
+        (self.is_shallow(x, y) || self.rivers.on_bed(x, y) || self.ice.freezes(x, y))
+            && !self.passable_deep(x, y)
     }
 
     /// The winter's snow still to melt (0 with none).

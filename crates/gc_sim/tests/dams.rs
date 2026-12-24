@@ -15,7 +15,7 @@ use gc_sim::rivers::debris::{Kind, Seen};
 use gc_sim::rivers::{Band, Front};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::sky::{Spell, Weather, WeatherKind};
-use gc_sim::structures::{Armour, DROP_OFF_GRUB, LINE, Refusal, Role};
+use gc_sim::structures::{Armour, DROP_OFF_GRUB, GATE, LINE, Refusal, Role};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Cover, Flow, Ground, Growth,
     MatchSetup, PlayerCommand, RegimentHandle, UnitStats, World,
@@ -38,6 +38,12 @@ const WOOD_Y: core::ops::Range<i32> = 27..30;
 const DAM_X: i32 = 11;
 const DAM_HP: u16 = 300;
 const HOUSE_HP: u16 = 300;
+/// Buildings 4 to 8, after the dam.
+const PALISADE: u16 = 4;
+const STONE: u16 = 5;
+const BANK: u16 = 6;
+const CHANNEL: u16 = 7;
+const GATEHOUSE: u16 = 8;
 
 /// How a test's map is laid out.
 #[derive(Clone, Copy)]
@@ -215,6 +221,24 @@ fn land(l: Land) -> World {
     let mut table = vec![hall, bridge, house];
     if l.dam {
         table.push(dam);
+        let line = |role, upgrades_from| BuildingStats {
+            role,
+            upgrades_from,
+            flags: LINE,
+            ..house
+        };
+        table.extend([
+            line(Role::Wall, None),
+            line(Role::Wall, Some(PALISADE)),
+            line(Role::Bank, None),
+            line(Role::Channel, None),
+            BuildingStats {
+                role: Role::Wall,
+                flags: GATE,
+                depth: 3,
+                ..house
+            },
+        ]);
     }
     assert!(w.conquest(&ConquestSetup {
         buildings: &table,
@@ -233,7 +257,7 @@ fn land(l: Land) -> World {
                 ..ConquestUnit::default()
             },
         ],
-        structures: 64,
+        structures: 128,
         start,
         ..ConquestSetup::default()
     }));
@@ -1141,4 +1165,185 @@ fn a_river_without_a_ford_floods_and_takes_a_dam() {
         }
     }
     assert!(ran, "a storm sets a flood off down it");
+}
+
+/// A finished building of type `building` at `tile`.
+fn put(w: &mut World, building: u16, tile: (i32, i32)) {
+    let put = Command::SpawnStructure {
+        building,
+        tile: (tile.0 as i16, tile.1 as i16),
+        turn: 0,
+    };
+    assert!(order(w, put), "{building} at {tile:?}");
+}
+
+/// The town a line of `building` guards from the river to the high ground
+/// south of it: columns 3 and 9, and the row between them by the water.
+fn ring(w: &mut World, building: u16) {
+    for x in 3..=9 {
+        put(w, building, (x, RIVER.end + 1));
+    }
+    for y in RIVER.end + 2..RIVER.end + 6 {
+        put(w, building, (3, y));
+        put(w, building, (9, y));
+    }
+}
+
+/// A world with a full reservoir over the low ground, `building` ringing a
+/// house there.
+fn ringed(building: u16) -> World {
+    let mut w = land(Land {
+        plain: true,
+        wooded: false,
+        ..base()
+    });
+    ring(&mut w, building);
+    put(&mut w, 2, HOME);
+    dam(&mut w);
+    run(&mut w, FILL_SECONDS as u32 + 30);
+    assert_eq!(level(&w), DAM_CREST);
+    w
+}
+
+const HOME: (i32, i32) = (6, RIVER.end + 3);
+
+fn mid(t: (i32, i32)) -> FxVec2 {
+    FxVec2::from_ints(t.0, t.1) + FxVec2::new(Fx::HALF, Fx::HALF)
+}
+
+#[test]
+fn a_stone_wall_keeps_a_flood_off_the_town_until_it_is_breached() {
+    let mut w = ringed(STONE);
+    let (inside, outside) = ((5, RIVER.end + 3), (1, RIVER.end + 3));
+    assert!(w.terrain().wet(mid(outside)));
+    assert!(!w.nav().walkable(0, mid(outside)));
+    assert!(w.flood().rivers().kept(inside.0, inside.1));
+    assert!(!w.terrain().wet(mid(inside)), "dry behind the wall");
+    assert!(w.nav().walkable(0, mid(inside)));
+    assert_eq!(hp_at(&w, HOME), Some(u32::from(HOUSE_HP)));
+    assert_eq!(
+        hp_at(&w, (6, RIVER.end + 1)),
+        Some(u32::from(HOUSE_HP)),
+        "the wall itself doesn't drown"
+    );
+    let structure = structure_at(&w, (6, RIVER.end + 1)).unwrap();
+    assert!(order(&mut w, Command::RemoveStructure { structure }));
+    run(&mut w, 3);
+    assert!(w.terrain().wet(mid(inside)), "in by the breach");
+    assert!(!w.nav().walkable(0, mid(inside)));
+    assert!(hp_at(&w, HOME) < Some(u32::from(HOUSE_HP)));
+}
+
+#[test]
+fn a_palisade_lets_a_flood_through() {
+    let w = ringed(PALISADE);
+    assert!(w.flood().rivers().kept_tiles().next().is_none());
+    assert_ne!(hp_at(&w, HOME), Some(u32::from(HOUSE_HP)));
+}
+
+/// An earth bank half a tile high holds a flood but not a full reservoir,
+/// and everyone walks over it.
+#[test]
+fn an_earth_bank_holds_until_the_water_tops_it() {
+    let mut w = land(Land {
+        plain: true,
+        wooded: false,
+        ..base()
+    });
+    ring(&mut w, BANK);
+    put(&mut w, 2, HOME);
+    assert!(w.nav().walkable(0, mid((6, RIVER.end + 1))), "walked over");
+    dam(&mut w);
+    let (mut held, mut topped) = (false, false);
+    for _ in 0..FILL_SECONDS + 30 {
+        run(&mut w, 1);
+        let kept = w.flood().rivers().kept(5, RIVER.end + 3);
+        held |= kept;
+        topped |= held && !kept;
+        assert_eq!(w.terrain().wet(mid((5, RIVER.end + 3))), topped, "{held}");
+    }
+    assert!(held && topped);
+}
+
+/// A moat two tiles wide from the river round a gate: nobody crosses it but
+/// by the gate's causeway, until a tile of it is filled in, or the river is
+/// dammed above.
+#[test]
+fn a_channel_fills_from_the_river_and_leaves_the_gate_its_crossing() {
+    let mut w = land(Land {
+        map: 96,
+        plain: true,
+        wooded: false,
+        fords: &[FORD, 60..64],
+        ..base()
+    });
+    // From the river south, then east: at column BELOW, two wide.
+    let moat = 20..22;
+    for y in RIVER.end..RIVER.end + 6 {
+        for x in moat.clone() {
+            put(&mut w, CHANNEL, (x, y));
+        }
+    }
+    run(&mut w, 2);
+    let at = |y: i32| mid((20, RIVER.end + y));
+    let full = |w: &World| w.channels().filter(|c| c.1 && !c.2).count();
+    assert_eq!(full(&w), 12);
+    assert!(!w.nav().walkable(0, at(3)) && !w.nav().walkable(1, at(3)));
+    // Cut off from the river, the rest runs dry.
+    for x in moat.clone() {
+        let structure = structure_at(&w, (x, RIVER.end + 1)).unwrap();
+        assert!(order(&mut w, Command::RemoveStructure { structure }));
+    }
+    run(&mut w, 2);
+    assert_eq!(full(&w), 2);
+    assert!(w.nav().walkable(1, at(1)), "filled in");
+    assert!(w.nav().walkable(1, at(3)), "run dry");
+    for x in moat.clone() {
+        put(&mut w, CHANNEL, (x, RIVER.end + 1));
+    }
+    run(&mut w, 2);
+    assert_eq!(full(&w), 12);
+    // A gate facing it: its way over stays clear, for good.
+    put(&mut w, GATEHOUSE, (24, RIVER.end + 2));
+    run(&mut w, 2);
+    assert_eq!(full(&w), 2, "a crossing five wide");
+    assert!(w.nav().walkable(1, at(3)));
+    assert!(!w.nav().walkable(1, at(0)));
+    let structure = structure_at(&w, (24, RIVER.end + 2)).unwrap();
+    assert!(order(&mut w, Command::RemoveStructure { structure }));
+    run(&mut w, 2);
+    assert!(w.nav().walkable(1, at(3)), "still there with the gate down");
+    // A dam above drains it.
+    dam(&mut w);
+    run(&mut w, 60);
+    assert_eq!(full(&w), 0);
+    assert!(w.nav().walkable(1, at(0)));
+}
+
+#[test]
+fn a_broken_dam_is_mended_for_the_price_of_its_gap() {
+    let mut w = world(ClearStyle::STANDARD);
+    let hand = dam(&mut w);
+    run(&mut w, 60);
+    let at = (DAM_X, RIVER.start + 1);
+    assert!(breach(&mut w, at).is_some());
+    run(&mut w, 1);
+    assert!(w.flood().rivers().dams().is_empty());
+    assert_eq!(w.flood().rivers().broken_dams().len(), 1);
+    let left = structure_at(&w, (DAM_X, RIVER.start - 1)).unwrap();
+    let m = w.dam_mending(0, left).unwrap();
+    assert_eq!(m.refused, None);
+    assert!(m.gap.len() >= 3 && m.gap.contains(&at), "{:?}", m.gap);
+    assert_eq!(m.grub, 10 * m.gap.len() as u32);
+    let had = w.bank(0).unwrap().grub;
+    let mend = Command::Construct {
+        regiment: hand,
+        structure: left,
+    };
+    assert!(order(&mut w, mend));
+    assert_eq!(w.bank(0).unwrap().grub, had - m.grub);
+    assert!(w.flood().rivers().broken_dams().is_empty());
+    holds(&mut w, 0);
+    run(&mut w, 30);
+    assert!(level(&w) > 0, "and fills again");
 }

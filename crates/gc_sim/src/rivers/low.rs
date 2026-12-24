@@ -76,12 +76,7 @@ impl Levels {
         (self.tails.iter().flatten())
             .find(|t| t.stretch == here && reach < t.reach)
             .map_or_else(
-                || {
-                    (
-                        self.swell[usize::from(here)],
-                        self.low[usize::from(here)],
-                    )
-                },
+                || (self.swell[usize::from(here)], self.low[usize::from(here)]),
                 |t| (t.up, t.down),
             )
     }
