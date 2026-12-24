@@ -413,15 +413,43 @@ def paint_eye(P, h, w, rng):
     return rgb, np.zeros((h, w)), np.full((h, w), 0.12), np.zeros((h, w))
 
 
+def draw_crest(size=340):
+    """Original crest: a ring with three leaves meeting in the centre (not a real clan mon). RGBA PIL image."""
+    S4 = size * 4
+    im = Image.new('L', (S4, S4), 0)
+    d = ImageDraw.Draw(im)
+    c = S4 / 2
+    R = S4 * 0.48
+    d.ellipse([c - R, c - R, c + R, c + R], fill=255)
+    d.ellipse([c - R * 0.86, c - R * 0.86, c + R * 0.86, c + R * 0.86], fill=0)
+    for k in range(5):
+        a = np.radians(90 + 72 * k)
+        ux, uy = np.cos(a), -np.sin(a)
+        px, py = -uy, ux
+        pts = []
+        for tt in np.linspace(0, 1, 24):          # leaf outline: tip at 0.78R, widest at 0.4R
+            w = np.sin(np.pi * tt) ** 0.8 * R * 0.17
+            pts.append((c + ux * R * 0.78 * tt + px * w, c + uy * R * 0.78 * tt + py * w))
+        for tt in np.linspace(1, 0, 24):
+            w = np.sin(np.pi * tt) ** 0.8 * R * 0.17
+            pts.append((c + ux * R * 0.78 * tt - px * w, c + uy * R * 0.78 * tt - py * w))
+        d.polygon(pts, fill=255)
+        d.line([(c, c), (c + ux * R * 0.74, c + uy * R * 0.74)], fill=0, width=int(S4 * 0.012))
+    return im.resize((size, size), Image.LANCZOS)
+
+
 def paint_banner(P, h, w, rng):
     rgb, ht, ro, me = paint_cloth(P, h, w, rng, P['lacing'], 4.0, True, 0.0)
-    yy, xx = np.mgrid[0:h, 0:w].astype(float)
-    cx = w * 0.5; cy = h * 0.5
-    r = np.hypot((xx - cx) / (w * 0.115), (yy - cy) / (h * 0.30))
-    mon = (r < 1.0) & (r > 0.62)
-    m = mon | (r < 0.28)
-    rgb = np.where(m[..., None], col((236, 228, 210)) * (0.85 + 0.2 * fbm(h, w, rng, 6, 3))[..., None], rgb)
-    return rgb, ht, ro, me
+    crest = draw_crest(340).resize((227, 340), Image.LANCZOS)
+    m = np.zeros((h, w))
+    cx0, cy0 = int(w / 2 - 113), int(h / 2 - 170)
+    ca = np.asarray(crest, float) / 255.0
+    ys0, xs0 = max(cy0, 0), max(cx0, 0)
+    ys1, xs1 = min(cy0 + 340, h), min(cx0 + 227, w)
+    m[ys0:ys1, xs0:xs1] = ca[ys0 - cy0:ys1 - cy0, xs0 - cx0:xs1 - cx0]
+    m = blur(m, 0.6)[..., None]
+    rgb = rgb * (1 - m) + col((232, 224, 206)) * (0.88 + 0.16 * fbm(h, w, rng, 6, 3))[..., None] * m
+    return rgb, ht - 0.3 * m[..., 0], ro, me
 
 
 def paint_wood(P, h, w, rng):
