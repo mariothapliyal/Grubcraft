@@ -1,0 +1,36 @@
+# Weather and sky for the realistic look
+
+Built 2026-12-25 for the graphics revamp (`GC_REAL=1`, High and Ultra). Render only: the simulation's weather, clock and seasons drive it as before ([30](30-cinematic-lighting.md), [32](32-changing-land.md)). The painted look keeps its world shader unchanged; the new rain and snow in the composite are shared by both.
+
+## The parts
+
+- **The sky dome** (`shaders/weather_sky.wgsl`, `weather.rs`). A 2048 by 512 picture of the whole sky with its clouds marched and lit by the sun: longitude across, the square root of the height up. Each frame makes a 32nd of it again, spread evenly; a cut (a new match, F9) makes it whole. The sky, the water, puddles and wet ground read it with one tap (`sky_color`). A clear sky has fair-weather heaps (`FAIR`), a storm has a dark violet deck that breaks gold toward the sun, and night has the moon with its seas, stars and the Milky Way.
+- **The noise** (made once, 512 by 512, four channels) is behind the clouds, their shadows on the land, puddles, snow drifts and fog.
+- **The world shader** (`shaders/weather.wgsl`). `weather::apply` renames world.wgsl's `clouds`, `sky_color`, `sky_clouds`, `fs_sky`, `fog_bank`, `snow_blanket` and `light_ground`, and adds new ones under those names, so every caller (ground, water, grass, scenery, soldiers) gets the new weather. A name that is missing or there twice is an error in the tests, not a silent miss. `light_ground` dresses the ground (wet earth, standing water, rain rings, drifts, glinting snow), then calls the old one **once**; two calls to it were about four times slower on Apple.
+- **Rain and snow in the air** (`falling_rain`, `falling_snow` in post.wgsl). Five shells round the eye, unrolled about the way the rain falls, so streaks run together toward the ground under a high camera and stand upright for a rider. Streaks past the ground are left out.
+- **The light** (`look.rs`). Under `GC_REAL` the Storm look has a low gold sun under a cold deck, and rain, snow and fog keep more of the sun and the hour's colour. Cloud shadows stop at 0.72 so an army under one can still be read.
+- **Lightning** lights the cloud itself: `Look::flash` rides in `Globals::sky_horizon.w`.
+
+`--weather rain` and `--weather snow` now open with the ground already soaked or white.
+
+## Hook-in lines
+
+All in the last commit of the branch, so the renderer's owner can take them as they are: `mod weather`, bindings 27 and 28 in the world's layout and group, the `weather` field, one `draw` call at the start of the frame, `look.flash` in `sky_horizon.w` (all `lib.rs`), `weather::apply` in `rock::world_body`, and the wet-earth lines in `soldier_ultra.wgsl` and `world.wgsl`. Bare earth, rope and raw wood on models went pale in rain because wetness made every surface glossy; porous (rough) ones now darken instead.
+
+## Tuning without a rebuild
+
+`GC_SHADERS=DIR` reads `weather.wgsl`, `weather_sky.wgsl` and now `post.wgsl` from `DIR`.
+
+## Real use
+
+Armies must stay readable in every weather, at play height. Fog banks thin with height and leave lanes, the rain's curtains stop at 30 percent, snow covers at most 46 percent of a soldier's upper faces and a quarter of that on team colours, and Clarity turns the banks, curtains and splashes off. Fords, soft ground and faction land keep their own look under snow. Nothing here changes sight, speed or footing; those stay with the simulation.
+
+## Cost
+
+On the cloud's software renderer (not an M4 figure), the same rainy battle at 1280 by 760 on Ultra: 4,608 ms a frame before, 4,260 ms after, which is within its noise. The land's own share rose from 16 to 27 ms; the glow and composite stayed at about 41 ms. The passes' timer does not cover the dome's compute pass; whole runs took the same time. GPU memory: 9.4 MB (8.4 the dome, 1 the noise).
+
+## Left to do
+
+- Frame times on the M4 (the cloud machine has no graphics card).
+- The sky's drift follows the wind's strength but not its direction.
+- Snow keeps no footprints.
