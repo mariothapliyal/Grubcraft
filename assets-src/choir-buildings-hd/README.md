@@ -1,0 +1,21 @@
+# Choir buildings, towers and walls, high detail
+
+Scripts that make every Choir building, tower and wall level for the graphics revamp: geometry, texture maps and checks.
+Nothing here is wired into the game. Finished files go to the project's shared folder, `assets-src/revamp/choir/<model>/`.
+
+- `fetch_scans.py`: downloads the material scans to `/tmp/scan`.
+- `cx.py`: the shapes (cut crystals and blocks from half-spaces, swept and turned metal), stages, damage, falling pieces, atlas, glb.
+- `cparts.py`: the Choir's shared parts (plinth, crystal clusters, lancets, bells, dishes, scaffolds).
+- `paint.py`: the materials, baked shading, and the maps, `glass.png` included (red clearness, green thickness, blue inner light).
+- `models/`: one file a model. `spire.py` also makes the Cathedral and Grand Organ, `towers.py` all six towers, `walls.py` the three wall levels.
+- `build.py NAME...`: builds models into `/tmp/out`. `all.sh` builds and checks them all (`MODELS="spire siphon" ./all.sh` for some).
+- `look.sh`, `lookwall.sh`, `render.py`: Blender check renders in `/tmp/look`. `check.sh NAME`: the project's model check.
+
+Needs a Python with bpy, numpy, scipy, trimesh, embreex, pillow and numba (`/tmp/venv` here).
+
+One set of maps serves every look and detail level of a model. Looks: finished, `_stage1..3`, `_damaged`, `_pieces` (one node a falling
+chunk). Walls: `_run_b`, `_run_c`, `_half_run`, `_post`, `_end_post`, `_dropped` (no power), `_cracked`, `_battlements_lost`, `_partial_gap`,
+`_breach`, all to the wall kit's rules (`assets-src/buildings/wall-kits.ron`). The Choir has no gates: its troops walk through its walls.
+
+## Credits
+Material scans from ambientCG.com, CC0: Ice001, Marble016, Metal032, Metal009, Rock035, Concrete034 (see `fetch_scans.py`). Shapes are original.
