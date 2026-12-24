@@ -1,0 +1,296 @@
+"""Small closed-solid mesh builder + glb writer for the demo buildings (Y-up, metres).
+
+Every add_solid() call takes one closed solid: it is checked (every edge shared by exactly two
+triangles running in opposite directions, positive volume = faces point outward) and its winding is
+flipped if it came out inside-out. A solid that is open raises, so no one-sided sheet can slip in.
+"""
+import json, os, struct
+import numpy as np
+
+TEXDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "textures")
+
+# metres of surface covered by one texture repeat
+TILE = {"thatch": 3.0, "plaster": 2.0, "wood_frame": 1.0, "planks": 1.2, "stone": 1.2, "wood_grey": 1.0,
+        "iron": 0.5, "linen": 0.4, "straw": 0.7, "bamboo": 0.8, "banner": 1.0}
+
+
+def unit(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v, axis=-1, keepdims=True)
+
+
+def calc_tangents(P, F, N, UV):
+    e1 = P[F[:, 1]] - P[F[:, 0]]
+    e2 = P[F[:, 2]] - P[F[:, 0]]
+    du1 = UV[F[:, 1], 0] - UV[F[:, 0], 0]; dv1 = UV[F[:, 1], 1] - UV[F[:, 0], 1]
+    du2 = UV[F[:, 2], 0] - UV[F[:, 0], 0]; dv2 = UV[F[:, 2], 1] - UV[F[:, 0], 1]
+    d = du1 * dv2 - du2 * dv1
+    d = np.where(np.abs(d) < 1e-12, 1e-12, d)
+    t = (e1 * dv2[:, None] - e2 * dv1[:, None]) / d[:, None]
+    b = (e2 * du1[:, None] - e1 * du2[:, None]) / d[:, None]
+    T = np.zeros_like(P); B = np.zeros_like(P)
+    for k in range(3):
+        np.add.at(T, F[:, k], t); np.add.at(B, F[:, k], b)
+    T = T - N * (T * N).sum(-1, keepdims=True)
+    T = unit(T + 1e-12)
+    # glTF: bitangent = cross(n, t) * w points toward decreasing v (image up)
+    w = np.where((np.cross(N, T) * (-B)).sum(-1) >= 0, 1.0, -1.0)
+    return np.concatenate([T, w[:, None]], 1)
+
+
+class Scene:
+    def __init__(self, name):
+        self.name = name
+        self.mats = {}  # material -> dict of arrays
+        self.solids = []
+        self.tris = 0
+
+    # ---- checking ----
+    @staticmethod
+    def check(P, F, label):
+        tri = P[F]
+        keys = np.round(tri.reshape(-1, 3) / 1e-4).astype(np.int64)
+        uniq, inv = np.unique(keys, axis=0, return_inverse=True)
+        ids = inv.reshape(-1, 3)
+        ok = (ids[:, 0] != ids[:, 1]) & (ids[:, 1] != ids[:, 2]) & (ids[:, 0] != ids[:, 2])
+        ids = ids[ok]
+        n = len(uniq)
+        e = np.concatenate([ids[:, [0, 1]], ids[:, [1, 2]], ids[:, [2, 0]]])
+        code = e[:, 0] * n + e[:, 1]
+        rcode = e[:, 1] * n + e[:, 0]
+        u, c = np.unique(code, return_counts=True)
+        dup = int((c > 1).sum())
+        missing = int((~np.isin(code, rcode)).sum())
+        vol = float((np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum()) / 6.0)
+        if dup or missing:
+            raise ValueError(f"solid '{label}' is not closed: {missing} unmatched edges, {dup} doubled edges")
+        return vol
+
+    def add_solid(self, mat, P, F, N, UV, T=None, label=""):
+        P = np.asarray(P, np.float64); F = np.asarray(F, np.int64)
+        N = np.asarray(N, np.float64); UV = np.asarray(UV, np.float64)
+        vol = self.check(P, F, label or mat)
+        if vol < 0:
+            F = F[:, [0, 2, 1]]
+            vol = -vol
+        if vol < 1e-9:
+            raise ValueError(f"solid '{label}' has no volume")
+        if T is None:
+            T = calc_tangents(P, F, N, UV)
+        d = self.mats.setdefault(mat, {"P": [], "N": [], "UV": [], "T": [], "F": [], "n": 0})
+        d["P"].append(P); d["N"].append(N); d["UV"].append(UV); d["T"].append(T)
+        d["F"].append(F + d["n"]); d["n"] += len(P)
+        self.tris += len(F)
+        self.solids.append((label or mat, len(F), vol))
+
+    # ---- primitives ----
+    def box(self, mat, center, half, axes=None, grain=(1, 0, 0), jitter=0.0, seed=0, uvoff=None, tile=None, label="box"):
+        """Oriented box. half = (hx,hy,hz) along axes (rows, default world). grain = world dir texture u follows."""
+        c = np.asarray(center, float); h = np.asarray(half, float)
+        A = np.eye(3) if axes is None else np.asarray(axes, float)
+        tile = tile or TILE[mat]
+        g = unit(grain)
+        rng = np.random.default_rng(abs(int(seed)))
+        off = rng.random(2) * 8 if uvoff is None else uvoff
+        P = []; N = []; UV = []; F = []
+        for ai in range(3):
+            for sgn in (1, -1):
+                n = A[ai] * sgn
+                o1, o2 = [k for k in range(3) if k != ai]
+                a, b = A[o1], A[o2]
+                if np.cross(a, b) @ n < 0:
+                    b = -b; hb = h[o2]; ha = h[o1]; tt = (o1, o2)
+                else:
+                    hb = h[o2]; ha = h[o1]
+                # choose which of a,b follows the grain
+                ua, ub = (a, b) if abs(a @ g) >= abs(b @ g) else (b, a)
+                base = c + n * h[ai]
+                q = [base - a * ha - b * hb, base + a * ha - b * hb, base + a * ha + b * hb, base - a * ha + b * hb]
+                for p in q:
+                    P.append(p); N.append(n)
+                    UV.append([(p @ ua) / tile + off[0], (p @ ub) / tile + off[1]])
+                k = len(P) - 4
+                F += [[k, k + 1, k + 2], [k, k + 2, k + 3]]
+        self.add_solid(mat, P, F, N, UV, label=label)
+
+    def tube(self, mat, p0, p1, radii, seg=10, up=(0, 1, 0), cap=True, rings=None, grain_along=True, tile=None, label="tube"):
+        """Round/elliptical tube from p0 to p1. radii: float, (r0,r1) or array of (ru, rs) per ring (ring count from `rings`).
+        rings: number of cross-sections (default 2 or len(radii))."""
+        p0 = np.asarray(p0, float); p1 = np.asarray(p1, float)
+        L = np.linalg.norm(p1 - p0); a = (p1 - p0) / L
+        up = np.asarray(up, float)
+        u = up - a * (up @ a)
+        if np.linalg.norm(u) < 1e-6:
+            u = np.array([1.0, 0, 0]) - a * a[0]
+        u = unit(u); s = np.cross(a, u)
+        if np.isscalar(radii): radii = [(radii, radii), (radii, radii)]
+        radii = [r if hasattr(r, "__len__") else (r, r) for r in radii]
+        nr = rings or len(radii)
+        if len(radii) != nr:
+            ts = np.linspace(0, 1, len(radii)); tn = np.linspace(0, 1, nr)
+            ru = np.interp(tn, ts, [r[0] for r in radii]); rs = np.interp(tn, ts, [r[1] for r in radii])
+        else:
+            ru = np.array([r[0] for r in radii], float); rs = np.array([r[1] for r in radii], float)
+        tile = tile or TILE[mat]
+        th = np.linspace(0, 2 * np.pi, seg + 1)
+        P = []; N = []; UV = []; F = []
+        dr = np.gradient(np.maximum(ru, rs), np.linspace(0, L, nr))
+        circ = 2 * np.pi * float(np.mean(np.maximum(ru, rs)))
+        for i in range(nr):
+            t = i / (nr - 1)
+            c = p0 + a * (L * t)
+            for j, tj in enumerate(th):
+                ct, st = np.cos(tj), np.sin(tj)
+                p = c + u * (ru[i] * ct) + s * (rs[i] * st)
+                nx = u * (ct / max(ru[i], 1e-6)) + s * (st / max(rs[i], 1e-6))
+                nn = unit(unit(nx) - a * dr[i])
+                P.append(p); N.append(nn)
+                uu = (tj / (2 * np.pi)) * circ / tile; vv = (L * t) / tile
+                UV.append([vv, uu] if grain_along else [uu, vv])
+        W = seg + 1
+        for i in range(nr - 1):
+            for j in range(seg):
+                k = i * W + j
+                F += [[k, k + 1, k + W], [k + 1, k + W + 1, k + W]]
+        if cap:
+            for end, (i, nrm) in enumerate(((0, -a), (nr - 1, a))):
+                cen = p0 + a * (L * (i / (nr - 1)))
+                base = len(P)
+                P.append(cen); N.append(nrm); UV.append([0.5, 0.5])
+                for tj in th[:-1]:
+                    p = cen + u * (ru[i] * np.cos(tj)) + s * (rs[i] * np.sin(tj))
+                    P.append(p); N.append(nrm); UV.append([0.5 + (p - cen) @ u / tile, 0.5 + (p - cen) @ s / tile])
+                m = seg
+                for j in range(m):
+                    f = [base, base + 1 + j, base + 1 + (j + 1) % m]
+                    F.append(f[::-1] if end == 0 else f)
+        # seam welding for validation handled by position keys; side vertices duplicate at the seam
+        self.add_solid(mat, P, F, N, UV, label=label)
+
+    def rbox(self, mat, center, half, r=0.05, axes=None, grain=(1, 0, 0), seed=0, tile=None, label="rbox"):
+        """Rounded box: flat faces with a smooth-normal bevel of radius r (no poles)."""
+        c = np.asarray(center, float); h = np.asarray(half, float)
+        A = np.eye(3) if axes is None else np.asarray(axes, float)
+        tile = tile or TILE[mat]
+        g = unit(grain); rng = np.random.default_rng(abs(int(seed))); off = rng.random(2) * 8
+        inner = h - r
+        fr = inner / h
+        P = []; N = []; UV = []; F = []
+        for ai in range(3):
+            for sgn in (1, -1):
+                o1, o2 = [k for k in range(3) if k != ai]
+                nvec = A[ai] * sgn
+                a, b = A[o1], A[o2]
+                if np.cross(a, b) @ nvec < 0:
+                    b = -b
+                ua, ub = (a, b) if abs(a @ g) >= abs(b @ g) else (b, a)
+                v1 = np.array([-1, -fr[o1], 0, fr[o1], 1]); v2 = np.array([-1, -fr[o2], 0, fr[o2], 1])
+                base = len(P)
+                for va in v1:
+                    for vb in v2:
+                        pa = np.clip(va * h[o1], -inner[o1], inner[o1]); pb = np.clip(vb * h[o2], -inner[o2], inner[o2])
+                        ea = np.sign(va) * max(0.0, abs(va) * h[o1] - inner[o1]) / r
+                        eb = np.sign(vb) * max(0.0, abs(vb) * h[o2] - inner[o2]) / r
+                        d = nvec + a * ea + b * eb
+                        d = d / np.linalg.norm(d)
+                        p = c + nvec * inner[ai] + a * pa + b * pb + d * r
+                        P.append(p); N.append(d)
+                        UV.append([(p @ ua) / tile + off[0], (p @ ub) / tile + off[1]])
+                for i in range(4):
+                    for j in range(4):
+                        k = base + i * 5 + j
+                        F += [[k, k + 1, k + 5], [k + 1, k + 6, k + 5]]
+        self.add_solid(mat, P, F, N, UV, label=label)
+
+    def torus(self, mat, center, axis, R, r, seg=32, rseg=8, tile=None, label="torus"):
+        c = np.asarray(center, float); a = unit(axis)
+        u = unit(np.cross(a, [0, 1, 0]) if abs(a[1]) < 0.9 else np.cross(a, [1, 0, 0])); s = np.cross(a, u)
+        tile = tile or TILE[mat]
+        P = []; N = []; UV = []; F = []
+        for i in range(seg + 1):
+            th = 2 * np.pi * i / seg
+            ring = u * np.cos(th) + s * np.sin(th)
+            for j in range(rseg + 1):
+                ph = 2 * np.pi * j / rseg
+                nn = ring * np.cos(ph) + a * np.sin(ph)
+                P.append(c + ring * R + nn * r); N.append(nn)
+                UV.append([th * R / tile, ph * r / tile])
+        W = rseg + 1
+        for i in range(seg):
+            for j in range(rseg):
+                k = i * W + j
+                F += [[k, k + 1, k + W], [k + 1, k + W + 1, k + W]]
+        self.add_solid(mat, P, F, N, UV, label=label)
+
+    # ---- output ----
+    def write(self, path, textures=None):
+        """textures: {material: texture base name}. Writes a glb with embedded images."""
+        textures = textures or {m: m for m in self.mats}
+        bin_chunks = []; views = []; accs = []; images = []; img_index = {}; tex = []; mats = []; prims = []
+        off = 0
+
+        def add_bytes(b, target=None):
+            nonlocal off
+            pad = (-off) % 4
+            if pad: bin_chunks.append(b"\0" * pad); off += pad
+            views.append({"buffer": 0, "byteOffset": off, "byteLength": len(b), **({"target": target} if target else {})})
+            bin_chunks.append(bytes(b)); off += len(b)
+            return len(views) - 1
+
+        def image(fn):
+            if fn not in img_index:
+                data = open(os.path.join(TEXDIR, fn), "rb").read()
+                bv = add_bytes(data)
+                images.append({"bufferView": bv, "mimeType": "image/jpeg" if fn.endswith("jpg") else "image/png", "name": fn})
+                img_index[fn] = len(images) - 1
+                tex.append({"source": img_index[fn], "sampler": 0})
+            return img_index[fn]
+
+        for name, d in self.mats.items():
+            base = textures[name]
+            ia = image(base + "_albedo.jpg"); inn = image(base + "_normal.jpg"); io = image(base + "_orm.jpg")
+            mats.append({"name": name, "doubleSided": False,
+                         "pbrMetallicRoughness": {"baseColorTexture": {"index": ia}, "metallicFactor": 1.0, "roughnessFactor": 1.0,
+                                                  "metallicRoughnessTexture": {"index": io}},
+                         "normalTexture": {"index": inn}, "occlusionTexture": {"index": io}})
+            P = np.concatenate(d["P"]).astype(np.float32); N = np.concatenate(d["N"]).astype(np.float32)
+            UV = np.concatenate(d["UV"]).astype(np.float32); T = np.concatenate(d["T"]).astype(np.float32)
+            F = np.concatenate(d["F"]).astype(np.uint32)
+            attrs = {}
+            for key, arr, typ in (("POSITION", P, "VEC3"), ("NORMAL", N, "VEC3"), ("TANGENT", T, "VEC4"), ("TEXCOORD_0", UV, "VEC2")):
+                bv = add_bytes(arr.tobytes(), 34962)
+                acc = {"bufferView": bv, "componentType": 5126, "count": len(arr), "type": typ}
+                if key == "POSITION":
+                    acc["min"] = P.min(0).tolist(); acc["max"] = P.max(0).tolist()
+                accs.append(acc); attrs[key] = len(accs) - 1
+            bv = add_bytes(F.tobytes(), 34963)
+            accs.append({"bufferView": bv, "componentType": 5125, "count": int(F.size), "type": "SCALAR"})
+            prims.append({"attributes": attrs, "indices": len(accs) - 1, "material": len(mats) - 1, "mode": 4})
+        gltf = {"asset": {"version": "2.0", "generator": "grubcraft demo-hd glb_lib"},
+                "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "name": self.name}],
+                "meshes": [{"name": self.name, "primitives": prims}], "materials": mats, "textures": tex, "images": images,
+                "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+                "accessors": accs, "bufferViews": views, "buffers": [{"byteLength": off}]}
+        js = json.dumps(gltf, separators=(",", ":")).encode()
+        js += b" " * ((-len(js)) % 4)
+        binb = b"".join(bin_chunks); binb += b"\0" * ((-len(binb)) % 4)
+        total = 12 + 8 + len(js) + 8 + len(binb)
+        with open(path, "wb") as f:
+            f.write(struct.pack("<III", 0x46546C67, 2, total))
+            f.write(struct.pack("<II", len(js), 0x4E4F534A)); f.write(js)
+            f.write(struct.pack("<II", len(binb), 0x004E4942)); f.write(binb)
+        return total
+
+    def report(self):
+        return {"triangles": self.tris, "solids": len(self.solids),
+                "volume_m3": round(sum(v for _, _, v in self.solids), 2)}
+
+
+def smooth_noise(shape_xy, freq, seed, n=64):
+    """Smooth random field sampled at points (arrays X,Z) -> values ~ N(0,1)/2. freq in cycles per metre."""
+    from scipy.ndimage import map_coordinates, gaussian_filter
+    r = np.random.default_rng(seed)
+    g = gaussian_filter(r.standard_normal((n, n)), 1.5, mode="wrap")
+    g /= g.std() + 1e-9
+    X, Z = shape_xy
+    return map_coordinates(g, [(Z * freq * 3.0 + 1000) % n, (X * freq * 3.0 + 1000) % n], order=1, mode="wrap")

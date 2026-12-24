@@ -1,0 +1,171 @@
+"""Builds the 2K PBR texture set (albedo, normal GL, ORM) for the demo buildings.
+CC0 sources: ambientCG (Plaster007, Wood060, Planks039, Rock030, Fabric030, Metal064).
+Original work: thatch and straw (procedural strands). Usage: python make_textures.py SRC_DIR OUT_DIR"""
+import sys, os, numpy as np
+from PIL import Image
+from scipy.ndimage import gaussian_filter, map_coordinates
+
+SRC, OUT = sys.argv[1], sys.argv[2]
+os.makedirs(OUT, exist_ok=True)
+N = 2048
+rng = np.random.default_rng(7)
+
+def load(name, kind, size=N):
+    import glob
+    f = glob.glob(f"{SRC}/{name}/{name}_2K-JPG_{kind}.jpg")[0]
+    im = Image.open(f)
+    a = np.asarray(im).astype(np.float32) / 255.0
+    if a.ndim == 2: a = a[..., None]
+    if a.shape[0] != a.shape[1]:  # tile non-square (2048x1024) into square
+        a = np.tile(a, (a.shape[1] // a.shape[0], 1, 1))
+    return a
+
+def fbm(res=N, octaves=6, base=4, seed=0):
+    """tileable noise 0..1 via FFT filtering"""
+    r = np.random.default_rng(seed)
+    out = np.zeros((res, res), np.float32); amp = 1.0; tot = 0
+    for o in range(octaves):
+        f = base * 2 ** o
+        w = r.standard_normal((f, f)).astype(np.float32)
+        # tileable upsample: wrap-pad bicubic-ish via fft zero padding
+        F = np.fft.fftshift(np.fft.fft2(w)); P = np.zeros((res, res), np.complex64)
+        c = res // 2; h = f // 2
+        P[c - h:c - h + f, c - h:c - h + f] = F
+        up = np.real(np.fft.ifft2(np.fft.ifftshift(P)))
+        up = (up - up.mean()) / (up.std() + 1e-6)
+        out += amp * up; tot += amp; amp *= 0.55
+    out /= tot
+    return np.clip(out * 0.25 + 0.5, 0, 1)
+
+def normal_from_height(h, strength):
+    gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 0.5
+    gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 0.5
+    n = np.stack([-gx * strength, gy * strength, np.ones_like(h)], -1)  # +Y up (GL), image y down
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    return n * 0.5 + 0.5
+
+def save(name, albedo, normal, ao, rough, metal=None):
+    metal = np.zeros_like(rough) if metal is None else metal
+    def u8(a): return (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)
+    Image.fromarray(u8(albedo)).save(f"{OUT}/{name}_albedo.jpg", quality=88, subsampling=0)
+    Image.fromarray(u8(normal)).save(f"{OUT}/{name}_normal.jpg", quality=88, subsampling=0)
+    orm = np.stack([ao, rough, metal], -1)
+    Image.fromarray(u8(orm)).save(f"{OUT}/{name}_orm.jpg", quality=88, subsampling=0)
+    print("saved", name, flush=True)
+
+def luma(a): return (a * np.array([0.299, 0.587, 0.114])).sum(-1)
+def grade(c, tint, sat=1.0, gain=1.0, grey=0.0):
+    l = luma(c)[..., None]
+    c = l + (c - l) * sat
+    c = c * np.array(tint) * gain
+    return np.clip(c, 0, 1)
+
+# ---------------- ambientCG based ----------------
+def scanned(name, tint, sat, gain, nstr, rough_scale=1.0, stain=0.0, seed=1):
+    c = load(name, "Color"); nrm = load(name, "NormalGL"); ro = load(name, "Roughness")[..., 0]
+    try: ao = load(name, "AmbientOcclusion")[..., 0]
+    except Exception: ao = np.ones((N, N), np.float32)
+    c = grade(c, tint, sat, gain)
+    if stain:  # weathering: darker streaks + pale dust
+        m = fbm(seed=seed, base=3, octaves=5)
+        c = c * (1 - stain * (0.5 - m)[..., None])
+    n = nrm.copy(); n[..., :2] = 0.5 + (n[..., :2] - 0.5) * nstr
+    return c, n, ao, np.clip(ro * rough_scale, 0, 1)
+
+def build_scanned():
+    c, n, ao, r = scanned("Plaster007", (1.02, 0.88, 0.68), 0.75, 0.92, 1.0, 1.0, 0.5, 3)
+    save("plaster", c, n, ao, np.maximum(r, 0.8))
+    c, n, ao, r = scanned("Wood060", (0.82, 0.78, 0.74), 0.55, 0.78, 1.2, 1.0, 0.5, 4)
+    save("wood_frame", c, n, ao, np.maximum(r, 0.65))
+    c, n, ao, r = scanned("Planks039", (0.78, 0.76, 0.72), 0.35, 0.75, 1.0, 1.0, 0.45, 5)
+    save("planks", c, n, ao, np.maximum(r, 0.7))
+    c, n, ao, r = scanned("Rock030", (1.1, 1.05, 0.95), 0.9, 1.15, 1.0, 1.0, 0.3, 6)
+    save("stone", c, n, ao, np.maximum(r, 0.75))
+    # weathered silver-grey timber for fence, cart
+    c, n, ao, r = scanned("Wood060", (0.9, 0.88, 0.84), 0.25, 1.05, 1.3, 1.0, 0.6, 8)
+    save("wood_grey", c, n, ao, np.maximum(r, 0.78))
+    # weathered bamboo (pale tan, long grain)
+    c, n, ao, r = scanned("Wood060", (1.0, 0.93, 0.55), 0.9, 2.1, 1.1, 1.0, 0.35, 9)
+    save("bamboo", c, n, ao, np.clip(np.maximum(r, 0.45) * 0.8, 0, 1))
+    # dark iron
+    c = load("Metal064", "Color"); n = load("Metal064", "NormalGL"); r = load("Metal064", "Roughness")[..., 0]
+    c = grade(c, (0.5, 0.48, 0.46), 0.6, 0.55)
+    save("iron", c, n, np.ones((N, N), np.float32), np.clip(r * 0.9 + 0.15, 0, 1), np.full((N, N), 0.75, np.float32))
+    # rope / linen cloth (not dyed): Fabric030
+    c = load("Fabric030", "Color"); n = load("Fabric030", "NormalGL"); r = load("Fabric030", "Roughness")[..., 0]
+    c = grade(c, (1.85, 1.6, 1.25), 0.4, 1.0)
+    save("linen", c, n, np.ones((N, N), np.float32), np.maximum(r, 0.85))
+
+# ---------------- procedural strand textures ----------------
+def strands(count, lmin, lmax, wmin, wmax, angle_jit, palette, depth_scale, orient='v', seed=0, courses=0, bright=0.18):
+    r = np.random.default_rng(seed)
+    H = np.zeros((N, N), np.float32); C = np.zeros((N, N, 3), np.float32) + np.array(palette[0]) * 0.4
+    order = np.sort(r.random(count))
+    for d in order:
+        L = int(r.integers(lmin, lmax)); w = int(r.integers(wmin, wmax))
+        x0 = int(r.integers(0, N)); y0 = int(r.integers(0, N))
+        col = np.array(palette[int(r.integers(0, len(palette)))]) * (1 + bright * (r.random() - 0.5) * 2)
+        prof = np.cos(np.linspace(-1, 1, w) * np.pi / 2) ** 0.7
+        lenp = np.ones(L); k = max(2, L // 12); lenp[:k] = np.linspace(0.6, 1, k); lenp[-k:] = np.linspace(1, 0.5, k)
+        hv = d * depth_scale + 0.35 * prof[None, :] * lenp[:, None]
+        rows = (np.arange(L) + y0) % N
+        shift = (np.arange(L) * np.tan(r.normal(0, angle_jit))).astype(int)
+        cols = (np.arange(w)[None, :] + x0 + shift[:, None]) % N
+        rr = np.broadcast_to(rows[:, None], cols.shape)
+        # ambient: lighten the rounded centre
+        shade = (0.78 + 0.35 * prof)[None, :] * (0.85 + 0.2 * lenp)[:, None]
+        H[rr, cols] = hv
+        C[rr, cols] = col[None, None, :] * shade[..., None]
+    return H, C
+
+def warp(a, amp=18, seed=0):
+    r = np.random.default_rng(seed)
+    dx = (fbm(seed=seed + 1, base=3, octaves=3) - 0.5) * 2 * amp
+    dy = (fbm(seed=seed + 2, base=3, octaves=3) - 0.5) * 2 * amp
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    if a.ndim == 2:
+        return map_coordinates(a, [(yy + dy) % N, (xx + dx) % N], order=1, mode='wrap')
+    return np.stack([warp(a[..., i], amp, seed) for i in range(a.shape[-1])], -1)
+
+def build_thatch():
+    pal = [(0.50, 0.38, 0.20), (0.42, 0.33, 0.20), (0.34, 0.28, 0.19), (0.58, 0.46, 0.26), (0.30, 0.25, 0.18), (0.45, 0.42, 0.33)]
+    H, C = strands(9000, 380, 900, 5, 12, 0.03, pal, 1.2, seed=11)
+    # horizontal courses: each course steps up so lower rows tuck under the next
+    cs = 6  # courses per tile (tile = 2 m -> 25 cm)
+    yy = (np.arange(N)[:, None] / N * cs) % 1.0
+    H = H + 1.4 * yy ** 1.5 * np.ones((1, N))
+    C = C * (0.84 + 0.16 * np.clip(yy * 1.3, 0, 1))[..., None]
+    H = warp(H, 14, 3); C = warp(C, 14, 3)
+    m = fbm(seed=21, base=4, octaves=5)
+    moss = np.clip((m - 0.58) * 4, 0, 1) * np.clip(fbm(seed=22, base=6) * 1.6 - 0.35, 0, 1)
+    C = C * (1 - 0.35 * np.clip(0.5 - m, 0, 1)[..., None] * 2)
+    C = C * (1 - moss[..., None]) + moss[..., None] * np.array([0.22, 0.27, 0.11]) * (0.8 + 0.4 * luma(C)[..., None])
+    C = np.clip(C * 1.05, 0, 1)
+    Hs = gaussian_filter(H, 1.0, mode='wrap')
+    cav = np.clip((gaussian_filter(H, 7, mode='wrap') - H) * 0.9 + 0.55, 0, 1)
+    ao = 0.35 + 0.65 * cav ** 1.3
+    C = C * (0.7 + 0.3 * ao[..., None])
+    n = normal_from_height(Hs, 5.0)
+    save("thatch", C, n, ao, np.clip(0.88 + 0.08 * fbm(seed=23), 0, 1))
+
+def build_straw():
+    pal = [(0.72, 0.58, 0.28), (0.78, 0.64, 0.33), (0.64, 0.50, 0.24), (0.82, 0.70, 0.40), (0.55, 0.45, 0.25)]
+    H, C = strands(11000, 160, 520, 4, 9, 0.35, pal, 1.0, seed=31, bright=0.22)
+    # second batch rotated 90 degrees for chaotic bale surface
+    H2, C2 = strands(6000, 160, 480, 4, 9, 0.35, pal, 1.0, seed=32, bright=0.22)
+    H2, C2 = H2.T.copy(), np.transpose(C2, (1, 0, 2)).copy()
+    mask = fbm(seed=33, base=9, octaves=4) > 0.5
+    H = np.where(mask, H, H2); C = np.where(mask[..., None], C, C2)
+    H = warp(H, 22, 5); C = warp(C, 22, 5)
+    C = C * (0.85 + 0.3 * fbm(seed=34, base=3))[..., None]
+    cav = np.clip((gaussian_filter(H, 6, mode='wrap') - H) * 0.9 + 0.55, 0, 1)
+    ao = 0.4 + 0.6 * cav ** 1.3
+    C = np.clip(C * (0.65 + 0.35 * ao[..., None]), 0, 1)
+    n = normal_from_height(gaussian_filter(H, 0.8, mode='wrap'), 4.0)
+    save("straw", C, n, ao, np.full((N, N), 0.92, np.float32))
+
+if __name__ == "__main__":
+    which = sys.argv[3:] or ["scanned", "thatch", "straw"]
+    if "scanned" in which: build_scanned()
+    if "thatch" in which: build_thatch()
+    if "straw" in which: build_straw()
