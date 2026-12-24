@@ -340,7 +340,8 @@ const SUPPLY: [(&str, u8); 6] = [
 /// Grub, Marrow, seconds.
 const TIER_UPGRADES: [(u16, u16, f64); 2] = [(300, 100, 60.0), (600, 250, 90.0)];
 
-/// Every faction starts Conquest on this supply cap (docs/04-economy.md).
+/// Every faction starts Conquest on this supply cap (docs/04-economy.md), the
+/// Choir four above it.
 const STARTING_SUPPLY: u8 = 12;
 
 #[test]
@@ -597,7 +598,9 @@ fn buildings_follow_the_design_rules() {
                     .supply
             })
             .sum();
-        assert_eq!(start, STARTING_SUPPLY, "{file}: starting supply");
+        // The Choir's second Resonator houses four more (docs/04-economy.md).
+        let more = if file == "choir.ron" { 4 } else { 0 };
+        assert_eq!(start, STARTING_SUPPLY + more, "{file}: starting supply");
         assert!(
             r.starting_buildings.contains(&base.name),
             "{file}: a player starts with the main building"

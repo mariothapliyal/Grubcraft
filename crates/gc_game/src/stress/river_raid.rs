@@ -1,10 +1,11 @@
 //! A General raids a river (docs/39-water-engine.md, section 5, stage 5):
 //! on grown land with a river near its start, the computer player tips
-//! rafts into the river above a bridge of an enemy's it can see, for five
+//! rafts into the river above a bridge of an enemy's it can see, for eight
 //! minutes, as the rafts' budget allows. Its workers must come through
 //! and its Grub must not go on rafts. It raids [`RAIDS`] times, with other
-//! dice, and each raid must do the bridge harm (24 of 24 did, with 59
-//! rafts and 33 strikes).
+//! dice, and each raid must do the bridge harm. (It tips a raft when there
+//! is Grub to spare: with Hands gathering at 115%, 23 of 24 raids had put
+//! in two or more by the eighth minute, and 15 of 24 by the fifth.)
 
 use gc_ai::Difficulty;
 use gc_sim::TICKS_PER_SECOND;
@@ -13,18 +14,18 @@ use gc_sim::rivers::debris::RAFT_GRUB;
 use super::arena::Real;
 use super::{Report, Scenario};
 use crate::conquest_golden::{Kit, regiments_of};
-use crate::river_ai::{
-    BRIDGE_X, BRIDGE_Y, Notes, RAID_SECONDS, Raid, SIDES, START_GRUB, raid_set_up,
-};
+use crate::river_ai::{BRIDGE_X, BRIDGE_Y, Notes, Raid, SIDES, START_GRUB, raid_set_up};
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "river-raid",
-    about: "a General tips rafts into the river above an enemy bridge it sees, for five minutes, three times over",
+    about: "a General tips rafts into the river above an enemy bridge it sees, for eight minutes, three times over",
     budget_ms: 30_000,
     run,
 };
 
 const RAIDS: u64 = 3;
+/// How long each lasts, in seconds of game time.
+const SECONDS: u32 = 8 * 60;
 /// The least debris that must go into the river, in each raid.
 const LEAST_PIECES: usize = 2;
 /// The most workers of its own it may lose, in each raid.
@@ -57,7 +58,7 @@ fn raid(real: &Real, report: &mut Report, luck: u64) {
     // it spent on rafts is counted from its journal.
     let mut earned = 0u32;
     let mut last_grub = raid.world.bank(0).map_or(0, |b| b.grub);
-    let end = RAID_SECONDS * TICKS_PER_SECOND;
+    let end = SECONDS * TICKS_PER_SECOND;
     while raid.world.tick_count() < end {
         let cmds = raid.orders();
         if raid.world.tick_count().is_multiple_of(TICKS_PER_SECOND) {

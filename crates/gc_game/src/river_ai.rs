@@ -35,7 +35,7 @@ const WATCH_AT: (i32, i32) = (44, 61);
 /// Grub the mind's side starts with: the Clans' start (`conquest::start_stores`).
 pub(crate) const START_GRUB: u32 = 250;
 /// How long the river raids run, in seconds of game time.
-pub(crate) const RAID_SECONDS: u32 = 5 * 60;
+const RAID_SECONDS: u32 = 5 * 60;
 
 /// The set-up the river tests and the river-raid stress scenario share: the
 /// grown map at [`SEED`], a Conquest world opened for two Ember Clans

@@ -300,7 +300,7 @@ const PINNED: (u32, &[(&str, u64)]) = (
         ("field-orders-1v1", 0x29aca5b533450a0b),
         ("field-river-storm-1v1", 0x447320ae3423cada),
         ("field-woods-1v1", 0x6a22a84c39e5034e),
-        ("restaged-1v1", 0xa70e6cd432f019b1),
+        ("restaged-1v1", 0x8abf6c98978608cf),
         ("sandbox-tuning", 0xc2f914179e763adc),
     ],
 );

@@ -1689,8 +1689,8 @@ mod tests {
         }
     }
 
-    /// A Choir opening tunes the nearest seep with its starting
-    /// Resonator, and a beam is drawn to it from the Resonator, for the
+    /// A Choir opening tunes the two nearest seeps with its starting
+    /// Resonators, and a beam is drawn to each from its Resonator, for the
     /// buildings a side is shown (all with `reveal_all`).
     #[test]
     fn tuning_beams_are_drawn_for_the_resonators_a_side_is_shown() {
@@ -1727,7 +1727,7 @@ mod tests {
             .collect();
         for p in 0..2 {
             let mine = tuned.iter().filter(|t| t.1 == p).count();
-            assert_eq!(mine, 1, "player {p}'s Resonator tunes one seep");
+            assert_eq!(mine, 2, "player {p}'s Resonators tune a seep each");
         }
 
         // A beam ends on each node you tune; the enemy's only with

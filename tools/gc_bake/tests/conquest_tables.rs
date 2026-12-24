@@ -131,7 +131,7 @@ fn starting_state_matches_the_economy_doc() {
             .iter()
             .find(|b| b.name() == "Resonator")
             .unwrap();
-        assert_eq!(resonator.start_count, 1);
+        assert_eq!(resonator.start_count, 2);
         assert_eq!(resonator.faction(), Faction::Choir);
 
         let hands = data
