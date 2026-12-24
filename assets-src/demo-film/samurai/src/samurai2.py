@@ -373,7 +373,10 @@ def add_garments(c, M, tor, V, D):
     for side, sx in SIDES:
         h = c.info['hand' + side]
         S = pose.pt('upperarm01.' + side)
-        M.add(ellipsoid('shoulder' + side, 'kimono', S - c.ey * 0.015, (0.066, 0.066, 0.066), nu=n(16, 8), nv=n(10, 5), uv_rect=R_('kimono')))
+        if getattr(D, 'detail', False):    # cloth over the shoulder, mostly under the plate and strap, not a ball
+            M.add(ellipsoid('shoulder' + side, 'kimono', S - c.ey * 0.030 + c.ex * sx * 0.004, (0.054, 0.056, 0.056), nu=n(16, 8), nv=n(10, 5), uv_rect=R_('kimono')))
+        else:
+            M.add(ellipsoid('shoulder' + side, 'kimono', S - c.ey * 0.015, (0.066, 0.066, 0.066), nu=n(16, 8), nv=n(10, 5), uv_rect=R_('kimono')))
         E = h['E']
         W = pose.pt('wrist.' + side) if False else h['W']
         Wp = pose.pt('lowerarm01.' + side, 'tail') if False else h['W']
@@ -381,10 +384,10 @@ def add_garments(c, M, tor, V, D):
         arm_cls = ['arm' + side]
         det = getattr(D, 'detail', False)
         M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8),
-                           lambda s: (0.12 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.035 + 0.07 * np.exp(-((s - 0.46) / 0.12) ** 2)) * (0.72 if getattr(D, 'hero', False) else 1.0),
+                           lambda s: (0.12 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.035 + 0.07 * np.exp(-((s - 0.46) / 0.12) ** 2)) * (0.72 if getattr(D, 'hero', False) else 1.0) * ((1 - 0.8 * float(np.clip((s - 0.86) / 0.14, 0, 1))) if det else 1.0),
                            lambda s: 0.012 - 0.008 * s, fold=(0.11 if det else 0.10), seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=(4 if det else n(5, 3)), pleat_amp=(0.10 if det else 0.07), rclamp=(0.035, 0.085)))
         if det:    # chain-mail sleeve over the forearm under the splints
-            M.add(limb_garment(c, 'mail' + side, 'metal', path, arm_cls, 112, 132, lambda s: 0.26, lambda s: 0.010, fold=0.0, seed=sx, hint=tuple(c.ez),
+            M.add(limb_garment(c, 'mail' + side, 'metal', path, arm_cls, 112, 132, lambda s: 0.30, lambda s: 0.012, fold=0.0, seed=sx, hint=tuple(c.ez),
                                s0=0.50, s1=0.93, rclamp=(0.035, 0.085), diamond=(0.0085, 0.0016)))
     # hakama (wide trousers) and leg wraps
     for side, sx in SIDES:

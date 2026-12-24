@@ -18,16 +18,15 @@ def splints(c, M, side, E, W, d, f_, l_, D):
                 s_ = j / (nj - 1)
                 a2 = ang + (i - 1) * 0.185
                 dv = np.cos(a2) * f_ + np.sin(a2) * l_
-                Gp[i, j] = E + d * (L0 + (L1 - L0) * s_) + dv * (0.056 - 0.012 * s_ + 0.0035 * np.cos(ang))
+                Gp[i, j] = E + d * (L0 + (L1 - L0) * s_) + dv * (0.063 - 0.012 * s_ + 0.0035 * np.cos(ang))
         M.add(patch_solid('splint%s%d' % (side, pk), 'lame', Gp, 0.0032, R_('lame'), normal_hint=np.cos(ang) * f_ + np.sin(ang) * l_))
     for k, s_ in enumerate((0.20, 0.62, 0.95)):    # braided lacing across the splints
         pts = []
         for ang in np.linspace(-0.95, 0.95, 17):
             dv = np.cos(ang) * f_ + np.sin(ang) * l_
-            pts.append(E + d * (L0 + (L1 - L0) * s_) + dv * (0.056 - 0.012 * s_ + 0.0035 * np.cos(ang) + 0.0040))
+            pts.append(E + d * (L0 + (L1 - L0) * s_) + dv * (0.063 - 0.012 * s_ + 0.0035 * np.cos(ang) + 0.0044))
         M.add(limb('splace%s%d' % (side, k), 'lacing', np.array(pts), [(0.0011, 0.0032)] * len(pts), n=6, hint=tuple(f_), uv_rect=R_('lacing'), cap_rings=1))
     M.add(limb('cuff' + side, 'lacing', np.array([W - d * 0.085, W - d * 0.030]), [0.0480, 0.0450], n=18, hint=tuple(f_), uv_rect=R_('lacing'), cap_rings=1))
-    M.add(limb('elbowcuff' + side, 'lacing', np.array([E + d * 0.030, E + d * 0.052]), [0.0600, 0.0590], n=18, hint=tuple(f_), uv_rect=R_('lacing'), cap_rings=1))
 
 
 def helmet_back(c, M, D):
@@ -93,7 +92,20 @@ def lids(c, M, D, narrow=0.55):
             M.add(p.transformed(c.Rh, c.Oh))
 
 
+def crest_mount(c, M, V, D):
+    """Seat the blade crest in a gilt mount on the brim: socket block rising from the visor, collar round its foot."""
+    P = []
+    P.append(limb('cmount', 'brass', np.array([[0, 0.044, 0.128], [0, 0.074, 0.118], [0, 0.098, 0.110]]), [(0.0130, 0.0100), (0.0120, 0.0090), (0.0100, 0.0090)], n=14, hint=(1, 0, 0), uv_rect=R_('brass'), cap_rings=1))
+    P.append(ellipsoid('ccollar', 'brass', (0, 0.104, 0.108), (0.0135, 0.0120, 0.0100), nu=14, nv=8, uv_rect=R_('brass')))
+    for sx in (-1, 1):
+        P.append(ellipsoid('crivet%d' % sx, 'brass', (sx * 0.0128, 0.070, 0.118), (0.0035, 0.0035, 0.0035), nu=8, nv=5, uv_rect=R_('brass')))
+    for p in P:
+        M.add(p.transformed(c.Rh, c.Oh))
+
+
 def add_detail(c, M, tor, V, D, vid, pose_name):
+    if V['crest'] == 'blade':
+        crest_mount(c, M, V, D)
     helmet_back(c, M, D)
     shikoro_lace(c, M, D, 7)
     lids(c, M, D)

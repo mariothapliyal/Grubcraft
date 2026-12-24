@@ -90,12 +90,12 @@ def scan_crop(sid, kind, h, w, ox=0, oy=0, zoom=1.0):
     return a[yi][:, xi]
 
 
-def paint_scan_cloth(P, h, w, rng, c, sid='Fabric062', dirt_bottom=0.0, stripes=0, tint_mix=1.0, gain=1.0, zoom=1.0):
+def paint_scan_cloth(P, h, w, rng, c, sid='Fabric062', dirt_bottom=0.0, stripes=0, tint_mix=1.0, gain=1.0, zoom=1.0, soft=False):
     """Photoscanned CC0 weave (detail only) tinted to colour c; matte."""
     ox, oy = int(rng.integers(0, 1500)), int(rng.integers(0, 1500))
     lum = scan_crop(sid, 'Color', h, w, ox, oy, zoom).mean(-1)
     lum = lum / (blur(lum, 25) + 1e-3)                    # high-pass ratio: weave detail around 1
-    lum = np.clip(1 + (lum - 1) * (0.7 if sid == 'Fabric062' else 1.1), 0.6, 1.5)
+    lum = np.clip(1 + (lum - 1) * (0.7 if sid == 'Fabric062' else 1.1) * (0.45 if soft else 1.0), 0.6, 1.5)
     ht = scan_crop(sid, 'Displacement', h, w, ox, oy, zoom)
     ro = np.clip(scan_crop(sid, 'Roughness', h, w, ox, oy, zoom) * 0.15 + 0.78, 0.78, 0.95)
     low = fbm(h, w, rng, 3, 4)
@@ -111,7 +111,7 @@ def paint_scan_cloth(P, h, w, rng, c, sid='Fabric062', dirt_bottom=0.0, stripes=
         mm = np.clip((yy - 0.45) * 2.0, 0, 1) * np.clip(fbm(h, w, rng, 5, 5) * 1.6 - 0.35, 0, 1) * mud
         rgb = rgb * (1 - 0.75 * mm[..., None]) + col((70, 52, 36)) * (0.75 * mm)[..., None]
         ro = np.clip(ro - 0.25 * mm, 0.2, 0.95)
-    return rgb, ht * 1.2, ro, np.zeros((h, w))
+    return rgb, ht * (0.3 if soft else 1.2), ro, np.zeros((h, w))
 
 
 def paint_scan_metal(P, h, w, rng, c=(104, 104, 108)):
@@ -592,7 +592,7 @@ PAINT = {
     'lacquer': paint_lacquer,
     'lacing': paint_lace,
     'lame': paint_lame,
-    'kimono': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['kimono'], 'Fabric045', 0.15, zoom=2.5),
+    'kimono': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['kimono'], 'Fabric045', 0.15, zoom=2.5, soft=True),
     'hakama': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['hakama'], 'Fabric062', 0.7, zoom=3.5),
     'leather': paint_scan_leather,
     'metal': paint_scan_metal,
@@ -640,7 +640,7 @@ if HERO:
 def bake_variant(vid, outdir, scheme='red'):  # single colour set; scheme kept for future use
     P = dict(PAL[vid])
     if scheme == 'indigo':
-        P.update(lacing=(38, 50, 92), cord=(38, 50, 92), hakama=(40, 52, 96))
+        P.update(lacquer=(20, 24, 42), lacing=(44, 68, 158), cord=(44, 68, 158), hakama=(40, 54, 122), kimono=(34, 44, 104))
     rng0 = np.random.default_rng(P['seed'])
     alb = np.zeros((AH, AW, 3))
     nrm = np.zeros((AH, AW, 3)); nrm[..., 2] = 1

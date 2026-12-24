@@ -113,14 +113,14 @@ def sword_parts(D, with_blade, with_saya):
 
 def blade(D):
     n = D.n
-    hero = getattr(D, 'hero', False)
+    hero0 = getattr(D, 'hero', False)
+    hero = hero0 or getattr(D, 'nobanner', False)
     ts = np.concatenate([np.linspace(0, 0.93, n(10, 4)), np.linspace(0.945, 1.0, n(4, 2))]) if not hero else np.concatenate([np.linspace(0, 0.94, 60), np.linspace(0.95, 1.0, 14)])
     L = 0.70
     z0 = 0.30
     sec = np.array([(-0.0033, -0.0150), (0.0033, -0.0150), (0.0036, -0.004), (0.0007, 0.0145), (-0.0007, 0.0145), (-0.0036, -0.004)])
     rings = []
-    hero = getattr(D, 'hero', False)
-    sori = 0.026 if hero else 0.012
+    sori = 0.026 if hero0 else 0.012
     for t in ts:
         w = 1.0 - 0.28 * t
         cy = sori * 4 * t * (1 - t) * ((1 + 0.5 * (1 - t) ** 2) if hero else (1 + 0.5 * (1 - t) * (t < 0.5))) + 0.0   # edge-side bulge (sori), deeper near the habaki
