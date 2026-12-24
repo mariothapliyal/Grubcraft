@@ -136,6 +136,31 @@ def yoke(m, seed=30, h=.10, gap=.05, bone='Neck'):
     m.bar([V(-gap, c[1] + h * .75, .043)] + [c + V(math.cos(t) * gap, math.sin(t) * .034, 0) for t in a] + [V(gap, c[1] + h * .75, .043)], .0085, bone, ry=.0095, segs=((22, 8), (10, 6), (5, 3)), seed=seed + 1)
     joint(m, bone, c + V(0, .0, 0), .016, seed + 2)
 
+def head(m, kind='kite', s=1.5, mat='frost', seed=300, light='cyan', bone='Float.Head', wings=True):
+    h, z = 1.66, .045; c = V(0, h, z)
+    if kind == 'kite':                                      # a tall diamond: the Choir's face is a facet, not a face
+        q = lambda *a: c + V(*a) * s; P = [q(0, -.06, .005), q(0, .22, 0), q(.075, .08, .015), q(-.075, .08, .015), q(0, .09, .095), q(0, .08, -.085), q(.045, .13, .065), q(-.045, .13, .065), q(.04, .15, -.045), q(-.04, .15, -.045)]
+        m.gem(hull(P, seed, axis=V(0, 1, 0)), mat, bone, bev=.004, glow=1.15, crack=5, dens=1.5)
+        for a, b in ((0, 4), (4, 6), (4, 7), (6, 1), (7, 1), (0, 2), (0, 3), (2, 6), (3, 7), (2, 8), (3, 9), (8, 1), (9, 1), (0, 5), (5, 8), (5, 9)): came(m, bone, [P[a], P[b]], r=.0042, seed=seed + 5 + a * 11 + b, lod=1 if a != 5 and b != 5 else 0)
+        f = q(0, .085, .098); w = .125 * s
+    else:                                                   # a quartz point, banded
+        r = .07 * s; m.gem(crystal(c - V(0, .04, 0), (0, 1, 0), .3 * s, r, sides=6, tip=.34, base_tip=.2, seed=seed), mat, bone, bev=.004, glow=1.15, crack=5, dens=1.5)
+        for y in (.045, .165): m.ring(c + V(0, y * s, 0), (0, 1, 0), r * 1.09, bone, w=.014, t=.009, sides=6, lod=2, seed=seed + int(y * 1000))
+        for i in range(6):
+            a = math.pi / 6 * (seed % 2) + i * math.pi / 3 + math.pi / 6; d = V(math.sin(a), 0, math.cos(a)) * r * 1.09; came(m, bone, [c + d + V(0, .045 * s, 0), c + d + V(0, .165 * s, 0)], r=.0038, seed=seed + 20 + i)
+        f = c + V(0, .10 * s, r * .98); w = r * 1.5
+    m.gem(crystal(f - V(0, 0, .010), (0, .12, 1), .030, .017, sides=6, tip=.6, base_tip=0, seed=seed + 60), light, bone, bev=.002, lod=2); rose(m, bone, f, V(0, .12, 1), .026, seed=seed + 61, petals=3)
+    if wings:
+        for a in (-1, 1): m.gem(crystal(c + V(a * w, .02 * s, -.02), (a * .2, 1, -.12), .17, .015, sides=5, tip=.4, base_tip=.3, seed=seed + 70 + a), 'frost' if mat != 'frost' else 'shadow', bone, bev=.002, lod=2, glow=1., crack=2)
+
+def shaft(m, W, f, d, y0, y1, r, grips, mat='iron', seed=400, collars=()):
+    pr = [(0, y0), (r * .8, y0), (r, y0 + .04)]
+    for c in sorted(collars): pr += [(r, c - .018), (r * 1.35, c - .012), (r * 1.35, c + .012), (r, c + .018)]
+    pr += [(r, y1 - .04), (r * .8, y1), (0, y1)]; m.patch(lathe(f(0, 0), d, pr), [(12, len(pr) + 4), (8, len(pr)), (4, 4), (3, 1)], mat, W, seed=seed, dens=.6)
+    for i, (a, b) in enumerate(grips):
+        m.patch(lathe(f(0, 0), d, [(r * .95, a), (r * 1.3, a + .004), (r * 1.3, b - .004), (r * .95, b)]), [(12, 3), (8, 3), (4, 1), (3, 1)], 'team', W, seed=seed + 10 + i, dens=.8)
+        for y in (a, b): m.ring(f(0, y), d, r * 1.32, W, w=.008, t=.006, lod=1, n=14, seed=seed + 20 + i, dens=.5)
+
 def team_shard(m, bone='Float.Team', s=1.):
     c = m.at(bone) + V(0, .03, 0); q = lambda x, y, z: c + V(x, y, z) * s
     m.gem(hull([q(0, -.085, 0), q(.070, .042, .040), q(-.070, .042, .040), q(0, .042, -.080), q(0, .066, 0)], 7, axis=V(0, 1, 0)), 'team', bone, bev=.004, dens=1.1)

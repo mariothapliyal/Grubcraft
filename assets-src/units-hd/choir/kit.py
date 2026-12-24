@@ -90,8 +90,26 @@ class Gem(Part):
                 if len(f) > 2:
                     m = unit(sum(q[0] for q in f) + rng.normal(0, .35, 3)); nk.append((m, p @ m - bev * rng.uniform(.8, 2.4) * min(1, 1.6 * (1 - min(m @ q[0] for q in f)) + .02), f[rng.integers(len(f))][2]))
         s.c0, s.c1, s.nk = c0, c1, nk; s._f = {}
+    def block(s, nv=6):                                     # far detail: the hull of the few corners that hold the outline best
+        from scipy.spatial import ConvexHull
+        X = s.pts; ids = [int(np.argmin((X - s.c) @ s.axis)), int(np.argmax((X - s.c) @ s.axis))]; ln = np.linalg.norm(np.cross(X - X[ids[0]], s.axis), axis=1); ids.append(int(ln.argmax()))
+        n = np.cross(X[ids[1]] - X[ids[0]], X[ids[2]] - X[ids[0]]); ids.append(int(np.abs((X - X[ids[0]]) @ n).argmax()))
+        if len(set(ids)) < 4: return None
+        while len(ids) < min(nv, len(X)):
+            v = [(ConvexHull(X[ids + [i]]).volume, i) for i in range(len(X)) if i not in ids]
+            if not v: break
+            ids.append(max(v)[1])
+        Y = X[ids] ; Y = s.c + (Y - s.c) * 1.05; h = ConvexHull(Y); F = []
+        for q, e in zip(h.simplices, h.equations):
+            n = e[:3]; Q = Y[q]; Q = Q if np.cross(Q[1] - Q[0], Q[2] - Q[0]) @ n > 0 else Q[::-1]
+            F.append((max(s.charts, key=lambda c: c.n @ n + .15 * min(1, area(c.Q) / s.size ** 2 * 6)).id, n, list(Q)))
+        return F
     def polys(s, k):                                        # detail steps: 0 block, 1 simple, 2 every face, 3 worn edges, 4 rounded worn edges
+        if k == 0 and 0 not in s._f:
+            b = s.block()
+            if b: s._f[0] = b
         if k not in s._f: s._f[k] = clip_poly([s.planes3, s.planes3, lambda m: s.P, lambda m: s.P + s.c1 + s.nk, lambda m: s.P + s.c0 + s.nk][k]((6, 9, 0, 0, 0)[k]))
+        if len(s._f[k]) < 4 or any(f[0] < 0 for f in s._f[k]): s._f[k] = s.polys(k + 1) if k < 2 else s.faces
         return s._f[k]
     steps = 5; gain = (6., 1.2, .9, .8, .30)
     def cost(s, k): return sum(len(f[2]) - 2 for f in s.polys(k))
@@ -100,7 +118,7 @@ class Gem(Part):
         while len(ids) > maxf:
             for k in reversed(ids):
                 t = [P[i] for i in ids if i != k]; F = clip_poly(t)
-                if all(f[0] >= 0 for f in F) and max(np.linalg.norm(np.concatenate([f[2] for f in F]) - s.c, axis=1)) < 1.16 * max(np.linalg.norm(s.pts - s.c, axis=1)):
+                if len(F) >= 4 and all(f[0] >= 0 for f in F) and max(np.linalg.norm(np.concatenate([f[2] for f in F]) - s.c, axis=1)) < 1.16 * max(np.linalg.norm(s.pts - s.c, axis=1)):
                     ids.remove(k); break
             else: break
         return [P[i] for i in ids]
@@ -156,7 +174,10 @@ class Patch(Part):
     def edge(s, u, v): return np.full(u.shape, .05)
     def cost(s, k): return 2 * s.lv[k][0] * s.lv[k][1]
     def mesh(s, k):
-        nu, nv = s.lv[k]; u = np.linspace(0, 1, nu + 1); v = np.linspace(0, 1, nv + 1); a, b = np.meshgrid(u, v)
+        nu, nv = s.lv[k]; u = np.linspace(0, 1, nu + 1); v = np.linspace(0, 1, nv + 1)
+        if nv == 1 or nv <= 4 and s.H > 6 * s.L:            # a long thin piece at few rings: start and end where it has its full width
+            y = np.linspace(0, 1, 65); a, b = np.meshgrid(np.linspace(0, 1, 13), y); w = np.ptp(s.fn(a, b), axis=1).max(1); g = y[w > .7 * np.median(w)]; v = g[0] + (g[-1] - g[0]) * v
+        a, b = np.meshgrid(u, v)
         P = s.fn(a, b); _, n, t = s.deriv(np.clip(a, .006, .994), np.clip(b, .006, .994)); uv = s.place(np.stack([a * s.L, b * s.H], -1)); W = nu + 1; I = []
         for j in range(nv):
             for i in range(nu):
@@ -247,6 +268,9 @@ def noise(P, f, seed=0):
                 w = (t[..., 0] if a else 1 - t[..., 0]) * (t[..., 1] if b else 1 - t[..., 1]) * (t[..., 2] if c else 1 - t[..., 2])
                 o = o + w * _val[_perm[h + i[..., 2] + c] & 255]
     return o
+def rot_about(c, axis, a):
+    k = unit(axis); K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]]); R = np.eye(3) + math.sin(a) * K + (1 - math.cos(a)) * K @ K
+    M = np.eye(4); M[:3, :3] = R; M[:3, 3] = np.asarray(c, float) - R @ np.asarray(c, float); return M
 def fbm(P, f, n=4, seed=0):
     o = 0; a = .55
     for k in range(n): o = o + a * noise(P, f * 2 ** k, seed + k); a *= .5
@@ -405,17 +429,17 @@ class Model:
         import heapq
         left = s.budget[lod]; pick = {}; q = []
         for i, p in enumerate(s.parts):
-            if p.lod >= lod: heapq.heappush(q, (-p.gain[0] * p.size ** 2 / p.cost(0) * (6 if p.mat == 'team' else 1), i, 0))
+            if p.lod >= lod >= getattr(p, 'minlod', 0): heapq.heappush(q, (-p.gain[0] * p.size ** 2 / p.cost(0) * (6 if p.mat == 'team' else 3 if lod > 1 and 'Wrist' in p.bone else 1), i, 0))
         while q:
             g, i, k = heapq.heappop(q); p = s.parts[i]; c = p.cost(k) - (p.cost(k - 1) if k else 0)
             if c > left: continue
             left -= c; pick[i] = k
-            if k + 1 < p.steps and k + 1 < (5, 4, 3, 2)[lod]: heapq.heappush(q, (-p.gain[k + 1] * p.size ** 2 / max(1, p.cost(k + 1) - p.cost(k)), i, k + 1))
+            if k + 1 < p.steps and k + 1 < (5, 4, 3, 2)[lod]: heapq.heappush(q, (-p.gain[k + 1] * (.15 if lod == 3 else 1) * p.size ** 2 / max(1, p.cost(k + 1) - p.cost(k)), i, k + 1))
         return pick
     def bake_ao(s, n=16):
         """contact shade between the pieces in the rest pose (Cycles, on the plain faces)"""
         import bpy
-        bpy.ops.wm.read_factory_settings(use_empty=True); X, N, U, T, I, J = s.build(0, {i: min(p.steps - 1, 2) for i, p in enumerate(s.parts) if not isinstance(p, Copy)}); me = bpy.data.meshes.new('a'); me.from_pydata(X.tolist(), [], I.tolist()); uv = me.uv_layers.new()
+        bpy.ops.wm.read_factory_settings(use_empty=True); X, N, U, T, I, J = s.build(0, {i: min(p.steps - 1, 2) for i, p in enumerate(s.parts) if not isinstance(p, Copy) and not getattr(p, 'minlod', 0)}); me = bpy.data.meshes.new('a'); me.from_pydata(X.tolist(), [], I.tolist()); uv = me.uv_layers.new()
         q = U[I.reshape(-1)].copy(); q[:, 1] = 1 - q[:, 1]; uv.data.foreach_set('uv', q.reshape(-1)); o = bpy.data.objects.new('a', me); S = bpy.context.scene; S.collection.objects.link(o); bpy.context.view_layer.objects.active = o; o.select_set(True)
         R = s.res // 2; im = bpy.data.images.new('ao', R, R, float_buffer=True); im.colorspace_settings.name = 'Non-Color'; m = bpy.data.materials.new('m'); m.use_nodes = True; t = m.node_tree.nodes.new('ShaderNodeTexImage'); t.image = im; m.node_tree.nodes.active = t; me.materials.append(m)
         w = bpy.data.worlds.new('w'); S.world = w; w.light_settings.distance = .16; S.render.engine = 'CYCLES'; S.cycles.samples = n; S.render.bake.margin = 6; S.cycles.use_denoising = False; bpy.ops.object.bake(type='AO')
@@ -427,6 +451,7 @@ class Model:
         for q, p in enumerate(s.parts):
             if q not in pick: continue
             x, n, u, t, i = p.mesh(pick[q]); w = -1. if isinstance(p, Copy) and p.mirror else 1.
+            if not len(i): continue
             a = x[i[:, 0]]; g = np.cross(x[i[:, 1]] - a, x[i[:, 2]] - a); i = i[np.linalg.norm(g, axis=1) > 1e-10]
             X.append(x); N.append(n); U.append(u); T.append(np.c_[t, np.full(len(t), w)]); I.append(i + b); J.append(np.full(len(x), s.bones.index(p.bone))); b += len(x)
         return [np.concatenate(q) for q in (X, N, U, T, I, J)]
