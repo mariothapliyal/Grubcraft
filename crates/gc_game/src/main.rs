@@ -291,6 +291,7 @@ mod hero_casts;
 #[cfg(test)]
 mod hero_golden;
 mod hud;
+mod landmarks;
 mod lens;
 mod map_live;
 mod map_picture;
@@ -1852,6 +1853,7 @@ impl Running {
         }
         if !viewing {
             self.push_building_models();
+            self.push_landmarks();
             self.push_crows();
             self.push_creatures();
         }
