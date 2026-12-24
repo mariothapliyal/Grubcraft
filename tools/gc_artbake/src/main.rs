@@ -65,8 +65,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use base64::Engine;
 use gc_assets::detail::{DetailTag, tiles_code};
 use gc_assets::model::{
-    BONE_TEXELS_PER_ROW, BONES_PER_VERTEX, ClipKind, ClipRecord, LODS, MAX_MATERIALS, ModelRecord,
-    ModelTables, ModelVertex, NAME_BYTES, POSITION_SCALE, f16_bits,
+    BONE_TEXELS_PER_ROW, BONES_PER_VERTEX, ClipKind, ClipRecord, LODS, ModelRecord, ModelTables,
+    ModelVertex, NAME_BYTES, POSITION_SCALE, f16_bits,
 };
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
@@ -159,6 +159,11 @@ struct ModelConfig {
     /// baked as they are. Clips are read from the full one.
     #[serde(default)]
     made_lods: bool,
+    /// Take only the meshes of these nodes: a collapse piece, one of the many
+    /// that a delivery keeps in one file. A level may lack some of them, not
+    /// all.
+    #[serde(default)]
+    nodes: Vec<String>,
     /// Painted texture maps, for models whose detail is in textures rather
     /// than vertex colours. Models naming the very same maps share one
     /// material (a building's construction stages).
@@ -683,8 +688,10 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             let material = match materials.get(&key) {
                 Some(&material) => material,
                 None => {
-                    if tables.materials() >= MAX_MATERIALS {
-                        return Err(format!("{}: more than {MAX_MATERIALS} materials", m.name));
+                    // A vertex names its material in a byte.
+                    const MOST: usize = u8::MAX as usize;
+                    if tables.materials() >= MOST {
+                        return Err(format!("{}: more than {MOST} materials", m.name));
                     }
                     let (record, blocks) =
                         textures::bake(cfg, resolve).map_err(|e| format!("{}: {e}", m.name))?;
@@ -800,7 +807,8 @@ impl BakedModel {
             vertex_count: self.verts.len() as u32,
             lods,
             first_clip,
-            clip_count: t.clips.len() as u32 - first_clip,
+            clip_count: (t.clips.len() as u32 - first_clip) as u16,
+            first_material: 0,
             height: self.height,
             bones: self.bones,
         });
@@ -833,6 +841,8 @@ struct Source {
     doc: gltf::Document,
     buffers: Vec<Vec<u8>>,
     images: Vec<Option<Image>>,
+    /// The nodes to take meshes from ([`ModelConfig::nodes`]), all if empty.
+    only: Vec<String>,
 }
 
 struct Image {
@@ -884,6 +894,7 @@ fn open(path: &Path) -> Result<Source, String> {
         doc: gltf.document,
         buffers,
         images: Vec::new(),
+        only: Vec::new(),
     })
 }
 
@@ -1036,7 +1047,14 @@ fn bake_model(
         return Err("lod_triangles is missing (or made_lods)".into());
     }
     // The glTFs' own images are only for a model without maps of its own.
-    let read = if albedo.is_some() { open } else { load };
+    let read_all = if albedo.is_some() { open } else { load };
+    let read = |path: &Path| -> Result<Source, String> {
+        let only = cfg.nodes.clone();
+        Ok(Source {
+            only,
+            ..read_all(path)?
+        })
+    };
     let src = read(path)?;
     let doc = &src.doc;
     let get = |b: gltf::Buffer<'_>| src.buffers.get(b.index()).map(std::vec::Vec::as_slice);

@@ -153,7 +153,7 @@ impl Mesh {
             let at = put(&floats(&|_| c.into()), n, "VEC4", 5126, "");
             write!(holds, r#","COLOR_0":{at}"#).unwrap();
         }
-        let mut nodes = r#"{"mesh":0}"#.to_string();
+        let mut nodes = r#"{"mesh":0,"name":"all"}"#.to_string();
         let mut skin = String::new();
         if !self.joints.is_empty() {
             for set in 0..self.follows.div_ceil(4) {
@@ -177,7 +177,7 @@ impl Mesh {
                 );
                 write!(holds, r#","JOINTS_{set}":{at},"WEIGHTS_{set}":{weights}"#).unwrap();
             }
-            nodes = r#"{"mesh":0,"skin":0}"#.to_string();
+            nodes = r#"{"mesh":0,"skin":0,"name":"all"}"#.to_string();
             let count = self.joints.len();
             for (k, name) in self.joints.iter().enumerate() {
                 let child = if k + 1 < count {
@@ -277,6 +277,11 @@ fn levels_made_by_hand_are_baked_as_they_are() {
         assert_eq!((m.materials(), m.material(0).side), (1, 1024));
         assert_eq!(m.material(0).blocks(), m.textures.len());
     });
+
+    // One of the parts that its files hold, by name.
+    let part = |name: &str| model.replace("clips", &format!("nodes: [\"{name}\"], clips"));
+    assert_eq!(bake(&dir, &part("all")).unwrap(), bytes);
+    assert!(bake(&dir, &part("none")).is_err());
 
     // What the four files must have in common.
     let mut other = man.clone();

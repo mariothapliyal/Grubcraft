@@ -17,6 +17,7 @@ Then bake each: gc_artbake --config OUT/x.ron --shared SHARED --out OUT/x.pak
 """
 
 import json
+import math
 import pathlib
 import re
 import struct
@@ -25,6 +26,7 @@ import sys
 REPO = pathlib.Path(__file__).resolve().parents[2]
 TILES_PER_METRE = 0.606  # what the siege towers' looks and pieces are made in
 PACK_BYTES = 90e6
+MOST_PIECES = 40  # the pieces a collapse is drawn with
 KINDS = "Idle Walk Run Attack Attack2 Hit Die Cheer Shoot Block".split()
 TOWERS = {"Seiro", "Phase Arch", "Climbing Hulk", "Bone Belfry"}
 # Prefixes of today's names whose deliveries are called something else.
@@ -42,6 +44,12 @@ KITS = {
     "Rally Pennant": "wild/rally-pennant", "Waystation Ruin": "wild/waystation-ruin",
     "Waystation Crates": "wild/waystation-crates", "Relic Barrow": "wild/relic-barrow",
     "Hermit Hollow": "wild/hermit-hollow", "Titan Scar": "wild/scar",
+}
+# What to call the looks of folders named alike by two factions.
+CALLED = {
+    "ember/bridge": "Timber Bridge", "ember/weir": "Stone Weir", "ember/earth-ramp": "Earth Ramp",
+    "concord/bridge": "Bone Causeway", "concord/weir": "Ossuary Dam", "concord/earth-ramp": "Bone Ramp",
+    "concord/stakes": "Bone Stakes", "concord/barricade": "Coffin Barricade", "ember/barricade": "Cart Barricade",
 }
 LOOKS = {
     "run-a": "", "end": "end-post", "broken": "cracked", "run-broken": "cracked",
@@ -102,7 +110,7 @@ class Deliveries:
             look = stem[len(path.parts[-2]) :].strip("_-") if stem.startswith(path.parts[-2]) else stem
             self.looks.setdefault(folder, {})[look.replace("_", "-")] = stem
         self.used = set()
-        self.weight = {}  # folder -> its maps' bytes by material, its meshes'
+        self.weight = {}  # folder -> its maps' bytes by material, its meshes' by file
         self.maps = {}
 
     def folder(self, name, source):
@@ -160,10 +168,9 @@ class Deliveries:
         return self.maps.get(folder, self.usual)
 
     def weigh(self, folder, stem, key, room):
-        maps, meshes = self.weight.get(folder, ({}, 0.0))
+        maps, meshes = self.weight.setdefault(folder, ({}, {}))
         maps[key] = room
-        levels = (self.root / folder / f"{stem}_lod{n}.glb" for n in range(4))
-        self.weight[folder] = maps, meshes + sum(p.stat().st_size for p in levels) / 2
+        meshes[stem] = sum((self.root / folder / f"{stem}_lod{n}.glb").stat().st_size for n in range(4)) / 2
 
     def source(self, folder, stem):
         return f"shared:revamp/{folder}/{stem}_lod0.glb"
@@ -198,7 +205,7 @@ def rewrite(entry, have):
     return folder, entry.replace("height:", f"{more}\n            height:", 1)
 
 
-def beyond(folder, look, stem, albedo, have, name):
+def beyond(folder, look, stem, albedo, have, name, nodes=()):
     """An entry for a look that no model of today's has."""
     textures, key, room = have.textures(folder, stem, albedo)
     have.weigh(folder, stem, key, room)
@@ -209,17 +216,24 @@ def beyond(folder, look, stem, albedo, have, name):
         f'        (\n            // {folder}: {look or "whole"} {albedo}\n'
         f'            name: "{name}",\n'
         f'            source: "{have.source(folder, stem)}",\n            made_lods: true,\n'
-        f"            height: {max(have.tall(folder, stem), 0.01):.3f},\n            keep_origin: true,\n"
+        + (f"            nodes: {json.dumps(nodes)},\n" if nodes else "")
+        + f"            height: {max(have.tall(folder, stem), 0.01):.3f},\n            keep_origin: true,\n"
         f"            clips: {json.dumps(clips)},\n            {textures}\n        ),\n"
     )
 
 
-def titled(folder, look, coat, taken):
-    """A name for a look that today's game has no model of, in the pack's 24 bytes."""
+def titled(folder, model, look, coat, taken):
+    """A name for a look of `model` that today's game has no model of, in the
+    pack's 24 bytes. A piece is the model's first 15 letters and "Piece n"."""
     title = lambda t: re.sub(r"[-_]+", " ", t).title()
     look = " ".join(filter(None, (title(look), title(coat[len("albedo") :]).strip())))
-    look = re.sub(r"^Piece ?(\d)", r"Chunk \1", look)
-    model = title(folder.split("/")[1])
+    look = re.sub(r"^Piece ?(\d+)$", r"Piece \1", look)
+    if look.startswith("Piece "):
+        name = f"{model[:15].strip()} {look}"
+        if name in taken:
+            raise SystemExit(f"two pieces called {name}")
+        taken.add(name)
+        return name
     if folder.startswith("scenery/_"):
         model = ""
     for n in range(1, 100):
@@ -230,6 +244,36 @@ def titled(folder, look, coat, taken):
             taken.add(name)
             return name
     raise SystemExit(f"no name left for {folder} {look}")
+
+
+def pieces(have, folder, stem):
+    """The nodes of a file of collapse pieces, in groups to make a model of.
+
+    The far levels lack the small parts, and a hall falls in hundreds: each
+    part rides with the nearest that every level has, and then the smallest
+    groups with their nearest until there are few enough to draw."""
+    at, size, every = {}, {}, None
+    for n in range(4):
+        doc, _ = glb(have.root / folder / f"{stem}_lod{n}.glb")
+        here = {}
+        for node in doc["nodes"]:
+            if "mesh" in node:
+                here[node["name"]] = node.get("translation", [0, 0, 0])
+                boxes = [doc["accessors"][p["attributes"]["POSITION"]] for p in doc["meshes"][node["mesh"]]["primitives"]]
+                size.setdefault(node["name"], max(math.dist(b["min"], b["max"]) for b in boxes))
+        for name, where in here.items():
+            at.setdefault(name, where)
+        every = set(here) if every is None else every & set(here)
+    groups = {name: [name] for name in at if name in every}
+    near = lambda name, among: min(among, key=lambda o: (math.dist(at[name], at[o]), o))
+    for name in at:
+        if name not in every:
+            groups[near(name, groups)].append(name)
+    while len(groups) > MOST_PIECES:
+        least = min(groups, key=lambda g: (sum(size[n] for n in groups[g]), g))
+        gone = groups.pop(least)
+        groups[near(least, groups)] += gone
+    return list(groups.values())
 
 
 def library(text, shared):
@@ -246,7 +290,8 @@ def corrected(name, entry, sets, shared):
     entry = entry.replace("debt-collectors-staggers.glb", "debt-collectors-staggers-fixed.glb")
     took = re.search(r"move_sets: \[(.*?)\]", entry)
     names = re.findall(r'"([^"]+)"', took[1]) if took else []
-    own = next((o for o in OWN_DEATHS if name == o), None)
+    base = next((of for n, of in LIKE.values() if n == name), name)
+    own = base if base in OWN_DEATHS else None
     if name.rstrip(" bc") in EMBER_MEN or name == "Ronin Blades":
         entry = fixed(entry)
         for n in names:
@@ -322,18 +367,23 @@ def main():
     for folder, entries in units.items():
         units[folder] = [corrected(named(e), e, sets, shared) for e in entries]
 
+    called = {f: re.sub(r" (#\d|Leaf|Whole|Chunk \d)$", "", named(es[0])) for f, es in [*folders.items(), *units.items()] if f not in KITS.values()}
     taken = {named(e) for es in [*folders.values(), *units.values(), kept] for e in es}
-    names = {}
     for folder, looks in have.looks.items():
         for look, stem in looks.items():
             if (folder, look) in have.used:
                 continue
             coats = [] if look else sorted((have.root / folder).glob("albedo_*.png"))
             coats = [c.stem for c in coats if c.stem.split("_")[1] in ("bay", "chestnut", "grey")]
-            for albedo in coats or ["albedo"]:
-                name = titled(folder, look, albedo, taken)
-                names[name] = f"{folder} {look} {albedo}"
-                (units if folder in units else folders).setdefault(folder, []).append(beyond(folder, look, stem, albedo, have, name))
+            model = CALLED.get(folder) or called.get(folder) or re.sub(r"[-_]+", " ", folder.split("/")[1]).title()
+            # Several looks: each coat of a horse, each piece of a building.
+            made = [(look, a, ()) for a in coats or ["albedo"]]
+            if look == "pieces":
+                made = [(f"piece{n}", "albedo", g) for n, g in enumerate(pieces(have, folder, stem), 1)]
+            for look, albedo, nodes in made:
+                name = titled(folder, model, look, albedo, taken)
+                new = beyond(folder, look, stem, albedo, have, name, nodes)
+                (units if folder in units else folders).setdefault(folder, []).append(new)
 
     if only:
         write(out / f"{sys.argv[4]}.ron", [e for f in only for e in units.get(f, []) + folders.get(f, [])], sets)
@@ -348,7 +398,7 @@ def main():
             kind = ""
         mine = parts.setdefault(faction + kind, [])
         maps, meshes = have.weight[folder]
-        size = lambda held: meshes + sum(v for k, v in maps.items() if k not in held)
+        size = lambda held: sum(meshes.values()) + sum(v for k, v in maps.items() if k not in held)
         if not mine or mine[-1][1] + size(mine[-1][2]) > PACK_BYTES:
             mine.append([[], 0.0, set()])
         part = mine[-1]
