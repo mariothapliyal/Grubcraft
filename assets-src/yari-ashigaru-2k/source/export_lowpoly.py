@@ -50,7 +50,7 @@ def group_of(name):
     for prefix, g in (('Do_', 'do'), ('Odoshi', 'do'), ('Watagami', 'do'), ('Kusazuri', 'kusa'), ('KusaCord', 'kusa'),
                       ('Obi', 'kusa'), ('Kote', 'arms'), ('Kyahan', 'legs'), ('Suneate', 'legs'), ('Jingasa', 'hat'),
                       ('ChinCord', 'hat'), ('Sashi', 'banner'), ('BannerMon', 'banner'), ('Saya', 'sword'),
-                      ('Tsuka', 'sword'), ('Tsuba', 'sword'), ('Eri', 'arms'), ('Belt', 'kusa'), ('Pouch', 'sword'), ('Flask', 'sword'), ('Tekko', 'arms'), ('Yari', 'yari'), ('Eye', 'head'), ('Hair', 'hair')):
+                      ('Tsuka', 'sword'), ('Tsuba', 'sword'), ('Katana', 'sword'), ('Sode', 'arms'), ('Knot', 'kusa'), ('Eri', 'arms'), ('Belt', 'kusa'), ('Pouch', 'sword'), ('Flask', 'sword'), ('Tekko', 'arms'), ('Yari', 'yari'), ('Eye', 'head'), ('Hair', 'hair')):
         if name.startswith(prefix):
             return g
     return None
@@ -59,7 +59,7 @@ def bake_only(name):
     """Small surface details that live only in the textures of the part they sit on."""
     return name.startswith(('Do_Seam', 'Odoshi', 'KusaCord', 'JingasaMon', 'BannerMon'))
 
-LOW_SMOOTH = ('Kote', 'Kyahan', 'Farmer_Pants', 'Obi')
+LOW_SMOOTH = ('Kote', 'Kyahan', 'Farmer_Pants', 'Farmer_Body', 'Obi', 'Sode', 'KnotLoop')
 
 def unsubdivide(name):
     """Parts whose ring/grid resolution is halved (their curvature detail goes to the normal map)."""
@@ -128,7 +128,7 @@ def stage_build():
                     o.modifiers.remove(m)
             elif m.type == 'BEVEL' and mode == 'low':
                 o.modifiers.remove(m)
-            elif m.type == 'DISPLACE' and mode == 'low':
+            elif m.type == 'DISPLACE' and mode == 'low' and not src.name.startswith('Farmer_'):
                 o.modifiers.remove(m)
         if mode == 'low' and unsubdivide(src.name):
             d = o.modifiers.new('Unsub', 'DECIMATE'); d.decimate_type = 'UNSUBDIV'; d.iterations = 1
@@ -584,7 +584,7 @@ def stage_bake():
     if not sc.world: sc.world = bpy.data.worlds.new('BakeWorld')
     sc.world.use_nodes = True
     sc.world.node_tree.nodes['Background'].inputs[0].default_value = (0, 0, 0, 1)
-    sc.world.light_settings.distance = 0.35           # AO reach
+    sc.world.light_settings.distance = 0.08           # AO reach
     low = bpy.data.objects['YariAshigaru']
     arm = bpy.data.objects['Ashigaru_Rig']
     arm.data.pose_position = 'REST'

@@ -174,7 +174,7 @@ def lacquer(name, base, kozane=None, rough=0.2, worn=True, grain=0.12, gloss_var
     wood_r = _sep_r(nt, tex_node(nt, 'lacquered_cherry_wood', 'Rough', mp))
     # lacquer colour: nearly black with a faint warm depth and gentle blotching
     blot = noise(nt, 6, 3, 0.5)
-    lac_col = mix_rgb(nt, base, tuple(min(1, c * 2.6 + 0.003) for c in base), maprange(nt, blot, 0.4, 0.7, 0, 0.5))
+    lac_col = mix_rgb(nt, base, tuple(min(1, c * 1.9 + 0.004) for c in base), maprange(nt, blot, 0.4, 0.7, 0, 0.5))
     lac_rough = mix_f(nt, rough * 0.8, rough * 1.5, maprange(nt, wood_r, 0.1, 0.9))
     nrm_l = nmap(nt, mp, 'lacquered_cherry_wood', grain)
     if kozane:
@@ -188,8 +188,8 @@ def lacquer(name, base, kozane=None, rough=0.2, worn=True, grain=0.12, gloss_var
         nrm_l = h
         groove = math_(nt, 'SUBTRACT', 1.0, col_ridge)
     ao_ = nt.nodes.new('ShaderNodeAmbientOcclusion'); ao_.inputs['Distance'].default_value = 0.03; ao_.samples = 8
-    lac_col = mix_rgb(nt, lac_col, (0.0, 0.0, 0.0), math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1.0, ao_.outputs['AO']), 0.6))
-    lac_col = mix_rgb(nt, lac_col, tuple(min(1, c * 5 + 0.01) for c in base), maprange(nt, noise(nt, 3.5, 3, 0.5), 0.45, 0.65, 0.0, 0.7))
+    lac_col = mix_rgb(nt, lac_col, (0.0, 0.0, 0.0), math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1.0, ao_.outputs['AO']), 0.45))
+    lac_col = mix_rgb(nt, lac_col, tuple(min(1, c * 1.6 + 0.004) for c in base), maprange(nt, noise(nt, 3.5, 3, 0.5), 0.45, 0.65, 0.0, 0.5))
     if worn:
         w = wear_mask(nt)
         rust_mp = coords(nt, 0.18)
@@ -227,22 +227,23 @@ def mat(name, base, rough=0.5, metal=0.0, coat=0.0, sheen=0.0, emit=None, emit_s
     return m
 
 M = {
-    'lacquer': lacquer('BlackLacquer', (0.016, 0.015, 0.018), kozane=None),
-    'lacquer_do': lacquer('BlackLacquerDo', (0.016, 0.015, 0.018), kozane=46),
-    'lacquer_kusa': lacquer('BlackLacquerKusa', (0.016, 0.015, 0.018), kozane=60),
+    'lacquer': lacquer('BlackLacquer', (0.058, 0.024, 0.02), kozane=None, rough=0.3),
+    'lacquer_do': lacquer('BlackLacquerDo', (0.07, 0.027, 0.022), kozane=46, rough=0.3),
+    'lacquer_kusa': lacquer('BlackLacquerKusa', (0.06, 0.04, 0.032), kozane=60, rough=0.3),
     'gold': pbr('GoldLeaf', 'rusty_metal_02', 0.12, tint=(1.0, 0.62, 0.2), tint_amt=1.0, rough=(0.2, 0.5), nstrength=0.35, metal=1.0, ao_amt=0.0, albedo_gain=1.9),
-    'iron': pbr('Iron', 'rusty_metal_02', 0.2, tint=(0.75, 0.72, 0.7), nstrength=0.9, rough=(0.3, 0.85), metal=1.0, ao_amt=0.5),
-    'steel': pbr('Blade', 'rusty_metal_02', 0.15, tint=(0.95, 0.95, 1.0), nstrength=0.08, rough=(0.1, 0.22), metal=1.0, ao_amt=0.0, albedo_gain=1.7),
-    'indigo': pbr('IndigoCotton', 'denim_fabric', 0.16, tint=(0.30, 0.34, 0.62), nstrength=1.0, rough=(0.8, 1.0), sheen=0.3, ao_amt=0.7, albedo_gain=0.55, grime=0.8),
-    'indigo_dark': pbr('IndigoDark', 'denim_fabric', 0.16, tint=(0.18, 0.2, 0.42), nstrength=1.0, rough=(0.8, 1.0), sheen=0.25, ao_amt=0.7, albedo_gain=0.5, grime=0.8),
-    'cream': pbr('RiceCream', 'rough_linen', 0.2, tint=(1.0, 0.80, 0.52), nstrength=1.0, rough=(0.85, 1.0), sheen=0.3, ao_amt=0.5, albedo_gain=1.0, grime=0.8),
+    'iron': pbr('Iron', 'rusty_metal_02', 0.2, tint=(0.75, 0.72, 0.7), nstrength=0.9, rough=(0.3, 0.5), metal=1.0, ao_amt=0.5),
+    'steel': mat('Blade', (0.72, 0.74, 0.78), 0.2, metal=1.0),
+    'indigo': pbr('IndigoCotton', 'denim_fabric', 0.16, tint=(0.66, 0.56, 0.66), nstrength=1.0, rough=(0.82, 0.95), sheen=0.3, ao_amt=0.4, albedo_gain=1.0, grime=0.6),
+    'indigo_dark': pbr('IndigoDark', 'denim_fabric', 0.16, tint=(0.55, 0.5, 0.6), nstrength=1.0, rough=(0.82, 0.95), sheen=0.25, ao_amt=0.4, albedo_gain=1.0, grime=0.6),
+    'cream': pbr('RiceCream', 'rough_linen', 0.2, tint=(1.35, 0.82, 0.40), nstrength=1.0, rough=(0.82, 0.95), sheen=0.3, ao_amt=0.3, albedo_gain=1.0, grime=0.5),
     'team': pbr('TeamSilk', 'rough_linen', 0.14, tint=(1, 1, 1), nstrength=0.9, rough=(0.6, 0.85), sheen=0.4, ao_amt=0.3),
-    'straw': pbr('Straw', 'hessian_230', 0.14, tint=(0.85, 0.7, 0.42), nstrength=1.0, rough=(0.85, 1.0), ao_amt=0.6, albedo_gain=0.9, grime=0.8),
-    'wood': pbr('ShaftLacquer', 'lacquered_cherry_wood', 0.45, tint=(0.85, 0.30, 0.15), nstrength=0.7, rough=(0.15, 0.5), coat=0.7, ao_amt=0.0, albedo_gain=0.9),
-    'leather': pbr('Leather', 'brown_leather', 0.12, tint=(0.62, 0.45, 0.35), nstrength=1.0, rough=(0.45, 0.8), ao_amt=0.6, albedo_gain=0.8, grime=0.8),
+    'straw': pbr('Straw', 'hessian_230', 0.14, tint=(0.9, 0.8, 0.6), nstrength=1.0, rough=(0.85, 0.95), ao_amt=0.4, albedo_gain=1.0, grime=0.5),
+    'wood': pbr('ShaftLacquer', 'lacquered_cherry_wood', 0.45, tint=(3.0, 3.0, 3.4), nstrength=0.7, rough=(0.25, 0.4), coat=0.5, ao_amt=0.0, albedo_gain=1.0),
+    'leather': pbr('Leather', 'brown_leather', 0.12, tint=(1.7, 2.4, 6.0), nstrength=1.0, rough=(0.55, 0.7), ao_amt=0.4, albedo_gain=1.0, grime=0.5),
     'thatch': lacquer('HatLining', (0.05, 0.008, 0.006), kozane=None, rough=0.3, worn=False),
     'ember': mat('MarrowEmber', (0.9, 0.4, 0.1), 0.4, emit=(1.0, 0.36, 0.08), emit_strength=2.2),
-    'cord': pbr('DarkCord', 'hessian_230', 0.05, tint=(0.18, 0.12, 0.08), nstrength=1.0, rough=(0.85, 1.0), ao_amt=0.3, albedo_gain=0.8),
+    'cord': pbr('DarkCord', 'hessian_230', 0.05, tint=(0.5, 0.35, 0.25), nstrength=1.0, rough=(0.85, 1.0), ao_amt=0.3, albedo_gain=1.0),
+    'lace': pbr('Lacing', 'hessian_230', 0.04, tint=(1.4, 1.1, 0.8), nstrength=1.0, rough=(0.8, 0.95), ao_amt=0.2, albedo_gain=1.0),
 }
 
 
@@ -332,9 +333,9 @@ for o in (body, head, pants, feet):
     for p in o.data.polygons: p.use_smooth = True
     sd = o.modifiers.new('Smooth', 'SUBSURF'); sd.levels = 0; sd.render_levels = 2 if o in (body, pants) else 1
     if o in (body, pants):
-        tx = bpy.data.textures.new('Folds_' + o.name, 'CLOUDS'); tx.noise_scale = 0.055; tx.noise_depth = 3
+        tx = bpy.data.textures.new('Folds_' + o.name, 'CLOUDS'); tx.noise_scale = 0.10; tx.noise_depth = 3
         dm = o.modifiers.new('Folds', 'DISPLACE'); dm.texture = tx; dm.texture_coords = 'OBJECT'; dm.texture_coords_object = None
-        dm.strength = 0.007; dm.mid_level = 0.5
+        dm.strength = 0.016; dm.mid_level = 0.5
 
 # Weight source: a static copy of body + trousers in the rest pose.
 src = bpy.data.objects.new('WeightSource', None)
@@ -492,7 +493,7 @@ do_lames = [  # z0, z1, rx, ry  (bottom ring wider)
 for i, (z0, z1, rx, ry) in enumerate(do_lames):
     bm = bmesh.new()
     nxt = do_lames[i + 1] if i + 1 < len(do_lames) else (0, 0, rx + 0.004, ry + 0.004)
-    ellipse_band(bm, z0, z1, rx, ry, (rx + nxt[2]) / 2, (ry + nxt[3]) / 2)
+    ellipse_band(bm, z0, z1, rx + 0.014, ry + 0.014, rx - 0.003, ry - 0.003)
     o = new_obj(f'Do_Lame{i}', bm, M['lacquer_do'], mods=LAME); skin(o)
     # a thin marrow seam glowing along each lame's lower edge
     bm = bmesh.new(); ellipse_band(bm, z0 + 0.001, z0 + 0.0035, rx + 0.0075, ry + 0.0075, rx + 0.0075, ry + 0.0075)
@@ -521,7 +522,7 @@ for sx in (-1, 1):
         prev = None
         for (z0, z1, rx, ry) in do_lames:
             for z in (z0 + 0.01, z1 - 0.01):
-                ry_here = ry + 0.009
+                ry_here = ry + 0.022
                 y = -0.065 - ry_here * math.sqrt(max(0, 1 - (x / rx) ** 2))
                 a = bm.verts.new((x - 0.007, y, z)); b = bm.verts.new((x + 0.007, y, z))
                 if prev: bm.faces.new((prev[0], prev[1], b, a))
@@ -534,12 +535,12 @@ for t in range(N_TASSETS):
     a_mid = (t + 0.5) / N_TASSETS * 2 * math.pi
     if abs(math.cos(a_mid) + 1) < 0.15:  # leave the very back open where the sashimono holder sits? keep all
         pass
-    width = 2 * math.pi / N_TASSETS * 0.98
+    width = 2 * math.pi / N_TASSETS * 0.90
     for r in range(5):
         z1 = 0.995 - r * 0.058; z0 = z1 - 0.062
-        grow = 1 + r * 0.06
+        grow = 1 + r * 0.095
         bm = bmesh.new()
-        ellipse_band(bm, z0, z1, 0.205 * grow, 0.165 * grow, 0.200 * grow, 0.160 * grow,
+        ellipse_band(bm, z0, z1, 0.215 * grow, 0.175 * grow, 0.188 * grow, 0.150 * grow,
                      arc=(a_mid - width / 2, a_mid + width / 2), segs=8)
         o = new_obj(f'Kusazuri{t}_{r}', bm, M['lacquer_kusa'], mods=LAME); skin(o)
     # vertical lacing down each tasset
@@ -547,16 +548,16 @@ for t in range(N_TASSETS):
         a = a_mid + side * width
         bm = bmesh.new(); prev = None
         for r in range(6):
-            z = 1.0 - r * 0.058; grow = 1 + min(r, 4) * 0.06
-            x, y = math.sin(a) * 0.212 * grow, -0.065 - math.cos(a) * 0.172 * grow
+            z = 1.0 - r * 0.058; grow = 1 + min(r, 4) * 0.095
+            x, y = math.sin(a) * 0.222 * grow, -0.065 - math.cos(a) * 0.183 * grow
             tx, ty = math.cos(a) * 0.007, math.sin(a) * 0.007
             va = bm.verts.new((x - tx, y - ty, z)); vb = bm.verts.new((x + tx, y + ty, z))
             if prev: bm.faces.new((prev[0], prev[1], vb, va))
             prev = (va, vb)
-        o = new_obj(f'KusaCord{t}{side}', bm, M['team'], mods=[('SOLIDIFY', {'thickness': 0.004, 'offset': 1})]); skin(o)
+        o = new_obj(f'KusaCord{t}{side}', bm, M['lace'], mods=[('SOLIDIFY', {'thickness': 0.004, 'offset': 1})]); skin(o)
 # obi sash at the waist
-bm = bmesh.new(); ellipse_band(bm, 0.985, 1.015, 0.2, 0.158, 0.2, 0.158)
-o = new_obj('Obi', bm, M['cream'], mods=[('SOLIDIFY', {'thickness': 0.01})]); skin(o)
+bm = bmesh.new(); ellipse_band(bm, 0.955, 1.04, 0.222, 0.180, 0.222, 0.180)
+o = new_obj('Obi', bm, M['team'], mods=[('SOLIDIFY', {'thickness': 0.012})]); skin(o)
 
 # ---------------------------------------------------------------- kote (sleeves) and forearm splints
 for sx in (-1, 1):
@@ -625,7 +626,7 @@ for k in range(1, len(rings) - 1):
         bm.faces.new((rings[k][i], rings[k][j], rings[k + 1][j], rings[k + 1][i]))
 hat_base = Vector((0, -0.05, 1.655))
 bmesh.ops.translate(bm, verts=bm.verts, vec=hat_base)
-hat = new_obj('Jingasa', bm, [M['thatch'], M['lacquer']], mods=[('SOLIDIFY', {'thickness': 0.006, 'material_offset': 1}), ('BEVEL', {'width': 0.002, 'segments': 2}),
+hat = new_obj('Jingasa', bm, [M['thatch'], M['lacquer']], mods=[('SOLIDIFY', {'thickness': 0.012, 'material_offset': 1}), ('BEVEL', {'width': 0.002, 'segments': 2}),
                                                 ('SUBSURF', {'levels': 1, 'render_levels': 1})])
 rigid(hat, 'Head')
 # gold mon on the front of the hat, and the gold brim ring
@@ -634,18 +635,19 @@ bmesh.ops.create_circle(bm, cap_ends=True, segments=32, radius=0.032)
 mon = new_obj('JingasaMon', bm, M['gold'], mods=[('SOLIDIFY', {'thickness': 0.004})])
 mon.location = hat_base + Vector((0, -0.165, 0.072)); mon.rotation_euler = (math.radians(-64), 0, 0)
 rigid(mon, 'Head')
-bm = bmesh.new(); ellipse_band(bm, -0.004, 0.006, 0.302, 0.302, 0.302, 0.302, cy=0, segs=64)
+bm = bmesh.new(); ellipse_band(bm, -0.012, 0.012, 0.304, 0.304, 0.304, 0.304, cy=0, segs=64)
 bmesh.ops.translate(bm, verts=bm.verts, vec=hat_base + Vector((0, 0, 0.008)))
-rim = new_obj('JingasaRim', bm, M['gold'], mods=[('SOLIDIFY', {'thickness': 0.006})]); rigid(rim, 'Head')
-# chin cord
-bm = bmesh.new(); prev = None
-for k in range(9):
-    a = math.pi * k / 8
-    p = Vector((math.cos(a) * 0.082, -0.066 - math.sin(a) * 0.05, 1.655 - math.sin(a) * 0.17))
-    va, vb = bm.verts.new(p + Vector((0, -0.004, 0))), bm.verts.new(p + Vector((0, 0.004, 0)))
-    if prev: bm.faces.new((prev[0], prev[1], vb, va))
-    prev = (va, vb)
-cordo = new_obj('ChinCord', bm, M['team'], mods=[('SOLIDIFY', {'thickness': 0.004})]); rigid(cordo, 'Head')
+rim = new_obj('JingasaRim', bm, M['gold'], mods=[('SOLIDIFY', {'thickness': 0.016})]); rigid(rim, 'Head')
+# chin cord: a round tube under the chin, team colour
+bm = bmesh.new(); prev = None; K = 14
+for k in range(K + 1):
+    a_ = math.pi * k / K
+    p = Vector((math.cos(a_) * 0.082, -0.066 - math.sin(a_) * 0.05, 1.655 - math.sin(a_) * 0.17))
+    ring = [bm.verts.new(p + Vector((math.cos(2 * math.pi * i / 6) * 0.006, 0, math.sin(2 * math.pi * i / 6) * 0.006))) for i in range(6)]
+    if prev:
+        for i in range(6): bm.faces.new((prev[i], prev[(i + 1) % 6], ring[(i + 1) % 6], ring[i]))
+    prev = ring
+cordo = new_obj('ChinCord', bm, M['team']); rigid(cordo, 'Head')
 
 # ---------------------------------------------------------------- sashimono (back banner)
 pole_base = Vector((0, 0.075, 1.02))
@@ -803,6 +805,48 @@ def arch_plate(name, sx, bone, x0, x1, zc, yc, half_w, rise, mat_):
 for sx, bone in ((1, 'Wrist.L'), (-1, 'Wrist.R')):
     arch_plate(f'Tekko{sx}', sx, bone, 0.585, 0.665, 1.452, -0.095, 0.034, 0.014, M['lacquer'])
     arch_plate(f'TekkoTrim{sx}', sx, bone, 0.662, 0.672, 1.452, -0.095, 0.034, 0.014, M['gold'])
+
+
+# sode: three stacked shoulder plates standing off the arm, with gaps between them
+def sode(sx):
+    for i in range(3):
+        bm = bmesh.new(); nu, nv = 9, 4; g = []
+        x0, x1 = 0.13 + 0.058 * i, 0.215 + 0.058 * i
+        for a_ in range(nu):
+            u = -1 + 2 * a_ / (nu - 1); th = u * 1.05
+            row = []
+            for j in range(nv):
+                x = x0 + (x1 - x0) * j / (nv - 1)
+                droop = -0.012 * i - 0.025 * (j / (nv - 1))
+                row.append(bm.verts.new((sx * x, -0.058 + math.sin(th) * 0.115, 1.44 + 0.052 * math.cos(th) + 0.035 * (1 - i * 0.2) + droop)))
+            g.append(row)
+        for a_ in range(nu - 1):
+            for j in range(nv - 1):
+                bm.faces.new((g[a_][j], g[a_ + 1][j], g[a_ + 1][j + 1], g[a_][j + 1]))
+        o = new_obj(f'Sode{sx}_{i}', bm, M['lacquer_do'], mods=[('SOLIDIFY', {'thickness': 0.01, 'offset': 1}), ('BEVEL', {'width': 0.003, 'segments': 2}), ('SUBSURF', {'levels': 1, 'render_levels': 1})]); skin(o)
+for sx in (-1, 1): sode(sx)
+# sash knot (team colour): two loops and two hanging tails at the front
+for sx in (-1, 1):
+    bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=12, v_segments=8, radius=1.0)
+    bmesh.ops.scale(bm, vec=(0.042, 0.022, 0.028), verts=bm.verts)
+    bmesh.ops.translate(bm, verts=bm.verts, vec=(sx * 0.048, -0.246, 1.0))
+    o = new_obj(f'KnotLoop{sx}', bm, M['team'], mods=[('SUBSURF', {'levels': 1, 'render_levels': 1})]); rigid(o, 'Hips')
+    bm = bmesh.new(); gr = []
+    for k in range(8):
+        t = k / 7.0
+        y = -0.24 - 0.07 * t + math.sin(t * 5) * 0.006; z = 0.99 - 0.30 * t
+        w = 0.03 * (1 - 0.15 * t)
+        gr.append((bm.verts.new((sx * (0.012 + 0.025 * t) - w, y, z)), bm.verts.new((sx * (0.012 + 0.025 * t) + w, y, z))))
+    for k in range(7): bm.faces.new((gr[k][0], gr[k][1], gr[k + 1][1], gr[k + 1][0]))
+    o = new_obj(f'KnotTail{sx}', bm, M['team'], mods=[('SOLIDIFY', {'thickness': 0.005})]); rigid(o, 'Hips')
+bm = bmesh.new(); bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=8, radius=0.02)
+bmesh.ops.translate(bm, verts=bm.verts, vec=(0.0, -0.248, 1.0))
+o = new_obj('KnotCentre', bm, M['team']); rigid(o, 'Hips')
+# katana beside the wakizashi
+ksaya = stick('KatanaSaya', (0.20, -0.17, 1.06), (0.35, 0.62, 0.90), 0.02, M['lacquer'])
+ktsuka = stick('KatanaTsuka', (0.20, -0.17, 1.06), (0.14, -0.40, 1.11), 0.017, M['lace'])
+ktsuba = stick('KatanaTsuba', (0.202, -0.18, 1.058), (0.198, -0.165, 1.061), 0.04, M['iron'], segs=16)
+for o in (ksaya, ktsuka, ktsuba): rigid(o, 'Hips')
 
 # ---------------------------------------------------------------- finish
 arm.data.pose_position = 'POSE'
