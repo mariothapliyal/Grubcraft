@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use gc_render::BoxInstance;
 use gc_sim::drawn::{Drawing, SUB};
 use glam::Vec2;
 
@@ -73,6 +74,8 @@ struct Span {
     /// The deck's floor (its top less [`DECK_TOP`]) at each, in tiles.
     floors: Vec<f32>,
     width: f32,
+    /// The least and greatest of the line's points.
+    bounds: (Vec2, Vec2),
 }
 
 /// The heights a span is laid over, at a point.
@@ -146,6 +149,15 @@ impl Decks {
         Some(span.floor(along))
     }
 
+    /// Whether `p`, on a bridge's tile, is out past the deck's edge: where
+    /// the ground is, on the banks, a soldier stands on that.
+    pub fn past_edge(&self, p: Vec2) -> bool {
+        self.on(p).is_some_and(|(span, along)| {
+            let (mid, way) = span.at(along);
+            (p - mid).dot(left_of(way)).abs() > span.width / 2.0
+        })
+    }
+
     /// Where a soldier standing at `p` is drawn: on the deck, off its edge
     /// and the rail, where the corner of a tile sticks out past them.
     pub fn footing(&self, p: Vec2) -> Vec2 {
@@ -169,6 +181,55 @@ impl Decks {
         }));
     }
 
+    /// Lay the flat marks from `first` on (one regiment's plate and
+    /// outlines) on the decks they cross, not on the water under those:
+    /// each cut into pieces about a tile across and lifted onto the deck.
+    /// Where any lies on a deck, the pieces out over `water` beside it are
+    /// left out. `ground` is the height marks are drawn from.
+    pub fn carry(
+        &self,
+        marks: &mut Vec<BoxInstance>,
+        first: usize,
+        ground: &dyn Fn(Vec2) -> f32,
+        water: &dyn Fn(Vec2) -> bool,
+    ) {
+        if self.places.is_empty() || !self.near(&marks[first..]) {
+            return;
+        }
+        let cut: Vec<BoxInstance> = marks[first..].iter().flat_map(cut_up).collect();
+        let floors: Vec<Option<f32>> = (cut.iter())
+            .map(|m| self.floor_at(Vec2::from(m.pos)))
+            .collect();
+        if floors.iter().all(Option::is_none) {
+            return;
+        }
+        marks.truncate(first);
+        marks.extend(cut.into_iter().zip(floors).filter_map(|(m, floor)| {
+            let at = Vec2::from(m.pos);
+            let up = match floor {
+                Some(floor) => floor + DECK_TOP + 0.01 - ground(at),
+                None if water(at) => return None,
+                None => 0.0,
+            };
+            Some(BoxInstance {
+                lift: m.lift + up,
+                ..m
+            })
+        }));
+    }
+
+    /// Whether any of `marks` may reach a bridge.
+    fn near(&self, marks: &[BoxInstance]) -> bool {
+        marks.iter().any(|m| {
+            let reach = Vec2::new(m.size[0], m.size[2]).length() / 2.0;
+            let p = Vec2::from(m.pos);
+            (self.spans.iter()).any(|s| {
+                let out = Vec2::splat(reach + s.width / 2.0 + 1.0);
+                p.cmpge(s.bounds.0 - out).all() && p.cmple(s.bounds.1 + out).all()
+            })
+        })
+    }
+
     fn find(&self, tile: (i32, i32)) -> Option<&Place> {
         let k = (self.places).binary_search_by_key(&tile, |p| p.tile).ok()?;
         Some(&self.places[k])
@@ -183,6 +244,26 @@ impl Decks {
         let on = (p - centre_of(tile, 1, 1)).dot(way) / span.step();
         Some((span, place.along + on))
     }
+}
+
+/// A mark cut into pieces at most a tile or so across, laid side by side.
+fn cut_up(mark: &BoxInstance) -> impl Iterator<Item = BoxInstance> + use<> {
+    let mark = *mark;
+    let [wide, high, long] = mark.size;
+    let (across, along) = (wide.ceil().max(1.0), long.ceil().max(1.0));
+    let ahead = Vec2::from(mark.facing);
+    let side = Vec2::new(-ahead.y, ahead.x);
+    let of = |k: usize, n: f32| (k as f32 + 0.5) / n - 0.5;
+    (0..across as usize).flat_map(move |x| {
+        (0..along as usize).map(move |z| {
+            let off = side * (of(x, across) * wide) + ahead * (of(z, along) * long);
+            BoxInstance {
+                pos: (Vec2::from(mark.pos) + off).to_array(),
+                size: [wide / across, high, long / along],
+                ..mark
+            }
+        })
+    })
 }
 
 /// The way to the left of `way`: a model's +x when it faces `way`.
@@ -324,10 +405,16 @@ fn stepped(line: &[Vec2]) -> Vec<Vec2> {
 
 impl Span {
     fn new(line: &[Vec2], width: f32, land: &Land<'_>) -> Span {
+        let line = stepped(line);
+        let bounds = (
+            line.iter().copied().fold(line[0], Vec2::min),
+            line.iter().copied().fold(line[0], Vec2::max),
+        );
         let mut span = Span {
-            line: stepped(line),
+            line,
             floors: Vec::new(),
             width,
+            bounds,
         };
         span.floors = span.arched(land);
         span
@@ -350,9 +437,18 @@ impl Span {
                 })
                 .fold(f32::MIN, f32::max)
         };
-        let ground: Vec<f32> = (0..=last).map(|k| highest(k, land.bed)).collect();
-        let ends = [ground[0].max(highest(0, land.water)), {
-            ground[last].max(highest(last, land.water))
+        let under: Vec<f32> = (0..=last).map(|k| highest(k, land.bed)).collect();
+        // The deck runs straight between its points: a step in the ground
+        // between two of them counts at both.
+        let ground: Vec<f32> = (0..=last)
+            .map(|k| {
+                under[k]
+                    .max(under[k.saturating_sub(1)])
+                    .max(under[(k + 1).min(last)])
+            })
+            .collect();
+        let ends = [under[0].max(highest(0, land.water)), {
+            under[last].max(highest(last, land.water))
         }]
         .map(|h| h + CLEAR);
         let rise = (length * RISE_SHARE).clamp(RISE.0, RISE.1);
@@ -434,9 +530,9 @@ impl Span {
         (near as f32 + (p - mid).dot(way) / self.step()).clamp(0.0, last)
     }
 
-    /// The stretch of it that is station `k`.
-    fn stretch(&self, k: usize) -> Stretch {
-        let (a, b) = (k * STEPS, (k + 1) * STEPS);
+    /// The stretch of it between the joints before two stations.
+    fn stretch(&self, from: usize, to: usize) -> Stretch {
+        let (a, b) = (from * STEPS, to * STEPS);
         let (from, to) = (self.line[a], self.line[b]);
         let facing = (to - from).normalize_or(Vec2::X);
         let turn = |k: usize| {
@@ -510,8 +606,9 @@ impl Span {
             .collect();
         let whole = bridge_kit::Whole {
             cells: &cells,
-            stretch: &|k| self.stretch(k),
+            stretch: &|from, to| self.stretch(from, to),
             joint: &|j| self.joint(j),
+            ground: land.bed,
         };
         whole.lay(&mut |tile, piece| out.entry(tile).or_default().push(piece));
     }
@@ -652,10 +749,38 @@ mod tests {
                 let at = decks.footing(p);
                 let off = (at - span.at(span.along(at)).0).dot(left_of(span.at(span.along(at)).1));
                 assert!(off.abs() < 1.5 - EDGE + 0.05, "{:?}: {off}", t.tile);
-                assert!(at.distance(p) < 0.9, "{:?}: {p} to {at}", t.tile);
+                // A band tile's far corner sticks out this much at most.
+                assert!(at.distance(p) < 1.35, "{:?}: {p} to {at}", t.tile);
             }
         }
         assert_eq!(decks.footing(Vec2::new(40.0, 40.0)), Vec2::new(40.0, 40.0));
+    }
+
+    #[test]
+    fn a_regiments_plate_lies_on_the_deck_it_crosses() {
+        let tiles = drawn(0, &[(5, 9), (19, 9)], 3);
+        let decks = over(1.4, 1.4, |land| decks(&tiles, land));
+        let plate = |x: f32| BoxInstance {
+            pos: [x, 4.5],
+            facing: [1.0, 0.0],
+            size: [5.0, 0.05, 4.0],
+            color: [0; 4],
+            lift: 0.0,
+        };
+        let water = |p: Vec2| (3.0..9.0).contains(&p.x);
+        let mut marks = vec![plate(30.0), plate(6.0)];
+        decks.carry(&mut marks, 1, &|_| WATER, &water);
+        assert_eq!(marks[0].size, [5.0, 0.05, 4.0]);
+        // Five across: the outer two are over the water, and left out.
+        assert_eq!(marks.len(), 1 + 3 * 4);
+        for m in &marks[1..] {
+            let deck = decks.floor_at(Vec2::from(m.pos)).unwrap() + DECK_TOP;
+            assert!((m.lift + WATER - deck).abs() < 0.02);
+        }
+        // One that crosses no deck is left whole.
+        let mut far = vec![plate(30.0)];
+        decks.carry(&mut far, 0, &|_| WATER, &water);
+        assert_eq!(far.len(), 1);
     }
 
     #[test]
@@ -664,7 +789,7 @@ mod tests {
         let decks = over(1.4, 1.8, |land| decks(&tiles, land));
         let span = &decks.spans[0];
         for k in 1..span.stations() {
-            let (a, b) = (span.stretch(k - 1), span.stretch(k));
+            let (a, b) = (span.stretch(k - 1, k), span.stretch(k, k + 1));
             assert_eq!(a.high[1], b.high[0]);
             assert_eq!(a.climb[1], b.climb[0]);
             let end = |s: &Stretch, e: usize| {

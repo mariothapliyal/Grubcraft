@@ -1956,6 +1956,10 @@ impl Running {
                     ..puppets::Footing::ground(p)
                 };
             }
+            let wet = hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
+            if !wet && decks.past_edge(p) {
+                return puppets::Footing::ground(p);
+            }
             let at = decks.footing(p);
             let ground = hm.drawn_height(at.x, at.y);
             puppets::Footing {
@@ -2001,6 +2005,7 @@ impl Running {
             let (width, depth) = (fx_to_f32(size.0), fx_to_f32(size.1));
             // Marks of a regiment on a wall sit on the wall top.
             let up = self.mark_lift(&r);
+            let marks = self.instances.len();
             // No plate under the regiment we ride with: the eye is inside it
             // and the plate would fill the view.
             if seen
@@ -2155,6 +2160,14 @@ impl Running {
                     &mut self.instances,
                 );
             }
+            if !r.on_wall {
+                decks.carry(
+                    &mut self.instances,
+                    marks,
+                    &|p| hm.drawn_height(p.x, p.y),
+                    &|p| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y),
+                );
+            }
             // Your regiments that no enemy can see carry a moss-green flag
             // above the treetops.
             if !self.world.hostile(viewer, r.owner) && self.world.hidden(r.handle) {
@@ -2244,12 +2257,16 @@ impl Running {
                 continue;
             }
             if let Some(color) = banner {
+                // Over a bridge it flies as far above the deck.
+                let deck = decks.floor_at(pos).map_or(0.0, |f| {
+                    (f + buildings::DECK_TOP - hm.drawn_height(pos.x, pos.y)).max(0.0)
+                });
                 self.instances.push(BoxInstance {
                     pos: pos.to_array(),
                     facing: facing.to_array(),
                     size: BANNER_SIZE,
                     color,
-                    lift: BANNER_LIFT + up,
+                    lift: BANNER_LIFT + up + deck,
                 });
             }
             // A cocooned regiment is drawn as sacs, not its model.

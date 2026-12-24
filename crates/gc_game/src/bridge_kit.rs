@@ -2,7 +2,9 @@
 //! alike: planked deck, stringers under its edges, rails, posts and lantern
 //! posts along them, an abutment on the banks and piers in the water, whose
 //! look follows the bridge's level (plain, braced, then founded in stone,
-//! with cutwaters).
+//! with cutwaters). A pylon stands either side of each end, grander on the
+//! best bridges, over a threshold worn into the bank; from level 2 arches
+//! run between the piers and an ornament crowns the middle.
 //!
 //! The pieces are straight, 1 tile = 1 unit: deck tiles 1 x 1 running along
 //! the model's +z, rails and posts on its +x side, piers 1 tile wide with a
@@ -39,6 +41,21 @@ pub struct BridgeKit {
     piers: [[usize; 3]; 3],
     /// Short, mid and tall, for level 3.
     cutwaters: [usize; 3],
+    landmarks: Landmarks,
+}
+
+/// What makes a bridge a landmark. A pack without one of these leaves it
+/// out.
+#[derive(Clone, Copy, Debug)]
+struct Landmarks {
+    /// Either side of each end, by level (1 to 3).
+    heads: [Option<usize>; 3],
+    /// Outside the rail at the middle of the span.
+    crown: Option<usize>,
+    /// A bay between two rows of piers, under a deck's edge.
+    arch: Option<usize>,
+    /// The threshold past an end, one lane of it.
+    apron: Option<usize>,
 }
 
 /// One kit piece of a building: its model, where it stands, the way its
@@ -82,6 +99,18 @@ impl Stretch {
         }
     }
 
+    /// The tile past its +z end, running down to `far`, the floor's height
+    /// at its end.
+    fn beyond(self, far: f32) -> Stretch {
+        let half = self.facing * (self.long / 2.0);
+        Stretch {
+            at: self.at + half,
+            high: [self.high[1], far],
+            climb: [0.0; 2],
+            ..self
+        }
+    }
+
     /// `model` laid along it, `aside` tiles left of the middle line. Its
     /// `lift` is the height it stands at.
     fn piece(&self, model: usize, aside: f32, deep: f32) -> Piece {
@@ -121,10 +150,12 @@ pub struct Cell {
 /// side to its left), none where its tile is gone.
 pub struct Whole<'a> {
     pub cells: &'a [Vec<Option<Cell>>],
-    /// Length `k` of the bridge, and a level tile of it across the joint
-    /// before length `j`.
-    pub stretch: &'a dyn Fn(usize) -> Stretch,
+    /// The bridge from the joint before one length to that before another,
+    /// and a level tile of it across the joint before length `j`.
+    pub stretch: &'a dyn Fn(usize, usize) -> Stretch,
     pub joint: &'a dyn Fn(usize) -> Stretch,
+    /// The height of the ground at a point.
+    pub ground: &'a dyn Fn(Vec2) -> f32,
 }
 
 /// How far below a deck's floor the short, mid and tall piers reach. A
@@ -141,6 +172,16 @@ const PIER_EVERY: f32 = 3.0;
 
 /// Every how many posts one carries a lantern, from level 2.
 const LANTERN_EVERY: usize = 4;
+
+/// How far below the floor's height an arch springs, how high an apron's
+/// far end is on its model, and the most the ground may step up or down
+/// from the deck's end for it.
+const ARCH_REACH: f32 = 1.0;
+const APRON_END: f32 = 0.18;
+const APRON_STEP: f32 = 0.4;
+
+/// Bridges of at least this many lengths are crowned.
+const CROWNED: usize = 6;
 
 /// Below this share of its hit points a deck tile shows broken planks, and
 /// below the second, burnt ones.
@@ -174,6 +215,7 @@ impl BridgeKit {
         };
         let (b, c) = (find("Deck B")?, find("Deck C")?);
         let rail = find("Rail")?;
+        let (post, tower) = (find("Head Post"), find("Head Tower"));
         Some(BridgeKit {
             decks: [find("Deck A").unwrap_or(b), b, c],
             broken: find("Deck Broken")?,
@@ -186,6 +228,12 @@ impl BridgeKit {
             abutment: find("Abutment")?,
             piers: [sizes("Pier L1")?, sizes("Pier L2")?, sizes("Pier L3")?],
             cutwaters: sizes("Cutwater")?,
+            landmarks: Landmarks {
+                heads: [post, post, tower.or(post)],
+                crown: find("Crown"),
+                arch: find("Arch"),
+                apron: find("Apron"),
+            },
         })
     }
 }
@@ -200,7 +248,7 @@ impl Whole<'_> {
         let aside = |lane: usize| lane as f32 - (lanes as f32 - 1.0) / 2.0;
         let edge = (lanes as f32 - 1.0) / 2.0;
         for (k, row) in self.cells.iter().enumerate() {
-            let on = (self.stretch)(k);
+            let on = (self.stretch)(k, k + 1);
             let floor = (on.high[0] + on.high[1]) / 2.0;
             for (lane, cell) in row.iter().enumerate() {
                 let Some(cell) = cell else { continue };
@@ -243,12 +291,92 @@ impl Whole<'_> {
                 put(cell.tile, on.piece(rail, edge, 1.0));
             }
         }
-        self.lay_joints(lanes, put);
+        let piered = self.pier_rows();
+        self.lay_joints(lanes, &piered, put);
+        self.lay_arches(lanes, &piered, put);
+        self.lay_aprons(lanes, put);
+    }
+
+    /// The joints a row of piers stands under.
+    fn pier_rows(&self) -> Vec<usize> {
+        let n = self.cells.len() as f32;
+        let rows = ((n / PIER_EVERY).round() as usize).max(2);
+        (1..rows)
+            .map(|r| (r as f32 * n / rows as f32).round() as usize)
+            .collect()
+    }
+
+    /// The finished cell of `lane` nearest the end `j` (a joint) of the
+    /// bridge, if that is up.
+    fn at_end(&self, j: usize, lane: usize) -> Option<&Cell> {
+        let row = self.cells.get(j.min(self.cells.len().checked_sub(1)?))?;
+        row[lane].as_ref().filter(|c| c.state.finished)
+    }
+
+    /// Arches under both edges, from level 2, between the rows of piers and
+    /// the banks: each while every length over it stands.
+    fn lay_arches(&self, lanes: usize, piered: &[usize], put: &mut dyn FnMut((i32, i32), Piece)) {
+        let edge = (lanes as f32 - 1.0) / 2.0;
+        let n = self.cells.len();
+        let rows: Vec<usize> = [0]
+            .into_iter()
+            .chain(piered.iter().copied())
+            .chain([n])
+            .collect();
+        for bay in rows.windows(2) {
+            let [from, to] = [bay[0], bay[1]];
+            if from == to {
+                continue;
+            }
+            let on = (self.stretch)(from, to);
+            for (lane, on) in [(lanes - 1, on), (0, on.back())] {
+                let cells: Option<Vec<&Cell>> = (self.cells[from..to].iter())
+                    .map(|row| {
+                        row[lane]
+                            .as_ref()
+                            .filter(|c| c.state.finished && c.level >= 2)
+                    })
+                    .collect();
+                let Some(cells) = cells else { continue };
+                let middle = cells[cells.len() / 2];
+                let Some(arch) = middle.kit.landmarks.arch else {
+                    continue;
+                };
+                let bed = cells.iter().map(|c| c.bed).fold(f32::MAX, f32::min);
+                let depth = on.high[0].max(on.high[1]) - bed;
+                if depth >= PIERED {
+                    put(middle.tile, on.piece(arch, edge, depth / ARCH_REACH));
+                }
+            }
+        }
+    }
+
+    /// The thresholds past both ends, down to the ground there.
+    fn lay_aprons(&self, lanes: usize, put: &mut dyn FnMut((i32, i32), Piece)) {
+        let n = self.cells.len();
+        for (j, out) in [(0, (self.joint)(0).back()), (n, (self.joint)(n))] {
+            for lane in 0..lanes {
+                let Some(cell) = self.at_end(j, lane) else {
+                    continue;
+                };
+                let Some(apron) = cell.kit.landmarks.apron else {
+                    continue;
+                };
+                // Walked the other way, the lanes run the other way too.
+                let left = lane as f32 - (lanes as f32 - 1.0) / 2.0;
+                let aside = if j == 0 { -left } else { left };
+                let side = Vec2::new(out.facing.y, -out.facing.x);
+                let ground = (self.ground)(out.at + out.facing + side * aside) - APRON_END;
+                let floor = out.high[1];
+                let far = ground.clamp(floor - APRON_STEP, floor + APRON_STEP);
+                put(cell.tile, out.beyond(far).piece(apron, aside, 1.0));
+            }
+        }
     }
 
     /// What stands at the joints between lengths: posts at each, a row of
     /// piers at some.
-    fn lay_joints(&self, lanes: usize, put: &mut dyn FnMut((i32, i32), Piece)) {
+    fn lay_joints(&self, lanes: usize, piered: &[usize], put: &mut dyn FnMut((i32, i32), Piece)) {
         let n = self.cells.len();
         let edge = (lanes as f32 - 1.0) / 2.0;
         // A cell of `lane` touching joint `j`, the one behind it first.
@@ -256,25 +384,27 @@ impl Whole<'_> {
             let at = |k: usize| self.cells.get(k).and_then(|row| row[lane]);
             j.checked_sub(1).and_then(at).into_iter().chain(at(j))
         };
-        let rows = ((n as f32 / PIER_EVERY).round() as usize).max(2);
-        let piered: Vec<usize> = (1..rows)
-            .map(|r| (r as f32 * n as f32 / rows as f32).round() as usize)
-            .collect();
         for j in 0..=n {
             let on = (self.joint)(j);
             for (lane, on) in [(lanes - 1, on), (0, on.back())] {
                 let Some(cell) = beside(j, lane).find(|c| c.state.finished) else {
                     continue;
                 };
-                // The ends carry lanterns, and from level 2 posts between.
                 let end = j == 0 || j == n;
-                let lit = cell.level >= 2 && j.min(n - j).is_multiple_of(LANTERN_EVERY);
+                let level = usize::from(cell.level.clamp(1, 3));
+                let marks = &cell.kit.landmarks;
+                let head = marks.heads[level - 1].filter(|_| end);
+                let crowned = level >= 2 && n >= CROWNED && j == n / 2;
+                // Without a head the ends carry lanterns, and from level 2
+                // posts between do.
+                let lit = level >= 2 && j.min(n - j).is_multiple_of(LANTERN_EVERY);
                 let post = if end || lit {
                     cell.kit.lantern
                 } else {
                     cell.kit.post
                 };
-                put(cell.tile, on.piece(post, edge, 1.0));
+                let stands = (head.or(marks.crown.filter(|_| crowned))).unwrap_or(post);
+                put(cell.tile, on.piece(stands, edge, 1.0));
             }
             if !piered.contains(&j) {
                 continue;
@@ -343,6 +473,123 @@ pub(crate) fn pick(tile: (i32, i32), n: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HEAD: usize = 20;
+    const TOWER: usize = 21;
+    const CROWN: usize = 22;
+    const ARCH: usize = 23;
+    const APRON: usize = 24;
+
+    fn kit() -> BridgeKit {
+        BridgeKit {
+            decks: [0, 1, 2],
+            broken: 3,
+            burnt: 4,
+            stringer: 5,
+            post: 6,
+            rail: 7,
+            rope: 8,
+            lantern: 9,
+            abutment: 10,
+            piers: [[11; 3]; 3],
+            cutwaters: [12; 3],
+            landmarks: Landmarks {
+                heads: [Some(HEAD), Some(HEAD), Some(TOWER)],
+                crown: Some(CROWN),
+                arch: Some(ARCH),
+                apron: Some(APRON),
+            },
+        }
+    }
+
+    /// A straight bridge of `level`, 9 long and 3 wide along +x over a bed
+    /// a tile down, without the tiles `gone`: its pieces.
+    fn laid(level: u8, gone: &[(i32, i32)]) -> Vec<((i32, i32), Piece)> {
+        let cells: Vec<Vec<Option<Cell>>> = (0..9)
+            .map(|x| {
+                (0..3)
+                    .map(|y| {
+                        (!gone.contains(&(x, y))).then_some(Cell {
+                            tile: (x, y),
+                            state: TileState {
+                                building: 0,
+                                finished: true,
+                                wear: Wear::Whole,
+                            },
+                            kit: kit(),
+                            level,
+                            bed: if x == 0 || x == 8 { 0.95 } else { 0.0 },
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        let stretch = |from: usize, to: usize| Stretch {
+            at: Vec2::new((from + to) as f32 / 2.0, 1.5),
+            facing: Vec2::X,
+            long: (to - from) as f32,
+            high: [1.0; 2],
+            turn: [0.0; 2],
+            climb: [0.0; 2],
+        };
+        let joint = |j: usize| Stretch {
+            at: Vec2::new(j as f32, 1.5),
+            long: 1.0,
+            ..stretch(0, 1)
+        };
+        let mut out = Vec::new();
+        Whole {
+            cells: &cells,
+            stretch: &stretch,
+            joint: &joint,
+            ground: &|_| 1.3,
+        }
+        .lay(&mut |tile, piece| out.push((tile, piece)));
+        out
+    }
+
+    fn count(pieces: &[((i32, i32), Piece)], model: usize) -> usize {
+        pieces.iter().filter(|p| p.1.model == model).count()
+    }
+
+    #[test]
+    fn every_bridge_has_heads_and_better_ones_arches_and_a_crown() {
+        let [plain, braced, stone] = [1, 2, 3].map(|level| laid(level, &[]));
+        for (pieces, marks) in [
+            (&plain, [4, 0, 0, 0, 6]),
+            (&braced, [4, 0, 2, 6, 6]),
+            (&stone, [0, 4, 2, 6, 6]),
+        ] {
+            let has = [HEAD, TOWER, CROWN, ARCH, APRON].map(|m| count(pieces, m));
+            assert_eq!(has, marks);
+        }
+    }
+
+    #[test]
+    fn a_gap_takes_the_arch_over_it_and_its_end_takes_the_head() {
+        let gap = laid(2, &[(4, 0)]);
+        assert_eq!(count(&gap, ARCH), 5);
+        let end = laid(2, &[(0, 0)]);
+        assert_eq!((count(&end, HEAD), count(&end, APRON)), (3, 5));
+    }
+
+    #[test]
+    fn thresholds_run_out_from_both_ends_one_a_lane() {
+        let pieces = laid(1, &[]);
+        let mut places: Vec<(f32, f32)> = (pieces.iter())
+            .filter(|p| p.1.model == APRON)
+            .map(|(tile, p)| {
+                let aside = p.bend.unwrap().aside;
+                let at = p.at + Vec2::new(p.facing.y, -p.facing.x) * aside;
+                // Each stands for the end tile of its own lane.
+                assert_eq!(tile.1 as f32 + 0.5, 3.0 - at.y);
+                (at.x, at.y)
+            })
+            .collect();
+        places.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let ends = [-0.5, 9.5].map(|x| [0.5, 1.5, 2.5].map(|y| (x, y)));
+        assert_eq!(places, ends.concat());
+    }
 
     #[test]
     fn a_side_piece_faces_so_its_plus_x_points_out() {
