@@ -4334,9 +4334,13 @@ fn textured(
     out.clip = p.clip;
     out.world = p.world;
     out.normal = p.normal;
-    out.tangent = vec4<f32>(p.tangent, tangent_w.y);
+    // The tangent's fourth byte is the bitangent's sign, and short of full by
+    // the 255s of the material's number (`numbered` in soldiers.rs). A model
+    // without tangents has 0 there.
+    let past = select(127u - u32(round(abs(tangent_w.y) * 127.0)), 0u, tangent_w.y == 0.0);
+    out.tangent = vec4<f32>(p.tangent, sign(tangent_w.y));
     out.uv = vuv;
-    let material = max(team_material.y, 1u) - 1u;
+    let material = past * 255u + max(team_material.y, 1u) - 1u;
     out.maps = (material_table[material >> 2u][material & 3u] & 0x3fffu) | (material << 16u);
     out.team_color = srgb_to_linear(team_color.rgb);
     out.tone = tone_of(team_color.a);

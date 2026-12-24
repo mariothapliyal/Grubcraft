@@ -447,6 +447,11 @@ mod tests {
         assert_eq!(choose("", &models), Err(String::new()));
         assert_eq!(choose(&format!("{a}, ,"), &models), Ok(vec![0]));
         for (k, m) in models.models.iter().enumerate() {
+            // An old model a new one took the name of is `~` and the rest,
+            // and may share that with another.
+            if m.name().starts_with('~') {
+                continue;
+            }
             assert_eq!(choose(&m.name().to_uppercase(), &models), Ok(vec![k]));
         }
     }
@@ -580,7 +585,11 @@ mod tests {
         assert_eq!(pose(&clips, m, None, 12.0).unwrap().pose, start);
         assert_eq!(pose(&clips, m, None, 15.9).unwrap().pose.rows, end.rows);
         // Every model has a pose in every clip.
-        for m in 0..models.models.len() {
+        for (m, r) in models.models.iter().enumerate() {
+            // Kept for making others from, and never drawn alone.
+            if r.name().starts_with("Horse ") || r.name() == "Seiro Whole" {
+                continue;
+            }
             for clip in [
                 "idle", "walk", "attack", "shoot", "cheer", "die", "march", "look", "kill",
                 "finish",

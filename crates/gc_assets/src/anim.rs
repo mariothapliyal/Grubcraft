@@ -695,6 +695,34 @@ pub fn depths(joints: &[JointRecord]) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The halves of the kills a pack holds paired, for one baked before it said
+/// (its kills are called by their killer's move, `K_` and `_Kill` aside).
+fn halves_of(a: &Anim<'_>) -> Vec<HalfRecord> {
+    let mut halves: Vec<HalfRecord> = Vec::new();
+    for p in a.pairs {
+        let name = a.moves[p.kill as usize].name();
+        let name = name.strip_prefix("K_").unwrap_or(name);
+        let kill = HalfRecord {
+            pair: HalfRecord::pair_id(name.strip_suffix("_Kill").unwrap_or(name)),
+            index: p.kill,
+            reach: p.reach,
+            contact: p.contact,
+            victim_size: p.victim_size,
+        };
+        let killed = HalfRecord {
+            index: p.killed,
+            reach: 0.0,
+            ..kill
+        };
+        for h in [kill, killed] {
+            if !halves.iter().any(|had| had.index == h.index) {
+                halves.push(h);
+            }
+        }
+    }
+    halves
+}
+
 /// Everything the anim tables hold, for writing them (or joining packs).
 #[derive(Default)]
 pub struct AnimTables {
@@ -745,7 +773,12 @@ impl AnimTables {
         // Kills whose two men came in different packs. The halves must play
         // as long and land together, as the baker asks of those in one pack.
         let had = self.halves.len();
-        self.halves.extend(a.halves.iter().map(|h| HalfRecord {
+        let made = if a.halves.is_empty() {
+            halves_of(a)
+        } else {
+            a.halves.to_vec()
+        };
+        self.halves.extend(made.iter().map(|h| HalfRecord {
             index: h.index + moves,
             ..*h
         }));

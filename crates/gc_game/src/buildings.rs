@@ -676,10 +676,17 @@ fn stages_of(
         .zip(wall_kits)
         .map(|((name, stats), kit)| {
             core::array::from_fn(|k| {
-                if boxed_line(stats) || stats.is_bridge() || kit.is_some() {
+                let kit = kit.is_some() || stats.role == Role::Ramp;
+                if boxed_line(stats) || stats.is_bridge() || kit {
                     return None;
                 }
-                models.by_name(&stage_name(name, k))
+                // The pit made anew shows one look while it is dug.
+                models.by_name(&stage_name(name, k)).or_else(|| {
+                    let digging = stats.role == Role::Trap && k != FINISHED;
+                    models
+                        .by_name(&format!("{name} Digging"))
+                        .filter(|_| digging)
+                })
             })
         })
         .collect();
@@ -2086,6 +2093,10 @@ pub fn push(
                     .map_or(0.0, |f| f - ground(mid.x, mid.y));
                 push_bridge_tile(&s, [r, g, b, look.glow], team, &joined, raise, out);
             }
+        } else if model.is_some()
+            && matches!(stats.role, Role::Stakes | Role::Barricade | Role::Trap)
+        {
+            // Its models draw it all.
         } else if matches!(stats.role, Role::Stakes | Role::Barricade) {
             let (_, trim, _) = fieldwork_colours(stats.role, table.faction(s.building));
             let team = shade(team(s.owner), s.hp, s.max_hp);
@@ -3181,7 +3192,7 @@ pub fn manned_slot(
     let Some((looks, kit)) = looks.and_then(|l| l.wall_kit_for(s.building).map(|k| (l, k))) else {
         return slot;
     };
-    if kit.has_walkway() {
+    if let Some((deck, back)) = kit.walk() {
         // As the kit is laid.
         let (centre, dir) = match shape {
             Some(shape) => (slot.centre, (shape.to - shape.from).normalize_or(Vec2::X)),
@@ -3191,8 +3202,8 @@ pub fn manned_slot(
             }
         };
         let front = crate::wall_kit::front(dir, sides.out(s, centre, dir));
-        slot.centre = centre - front * crate::wall_kit::WALKWAY_BACK;
-        slot.lift = crate::wall_kit::WALKWAY_DECK;
+        slot.centre = centre - front * back;
+        slot.lift = deck;
     } else {
         slot.lift = looks.top(kit.run());
     }
@@ -3772,7 +3783,7 @@ mod tests {
                 .collect();
             // Bridges are built from the timber kit, and some walls from
             // wall kits.
-            if stats.is_bridge() || looks.wall_kits[i].is_some() {
+            if stats.is_bridge() || stats.role == Role::Ramp || looks.wall_kits[i].is_some() {
                 continue;
             }
             if own.iter().any(Option::is_some) {
@@ -3879,58 +3890,49 @@ mod tests {
                 dressed.extend(leaf.map(|l| l.model));
             }
         }
-        let still = models.models.iter().filter(|m| m.is_still()).count();
-        // Stakes and barricades are drawn as boxes: a model their name would
-        // find is left unused.
-        // And the walls built from a wall kit leave their one-piece models.
-        let unused = (table.names.iter().zip(&table.stats).zip(&looks.wall_kits))
-            .filter(|((_, s), kit)| boxed_line(s) || kit.is_some())
-            .flat_map(|((n, _), _)| (0..STAGES).map(move |k| stage_name(n, k)))
-            .filter(|n| models.by_name(n).is_some())
-            .count();
-        // So is the old one-tile bridge model.
-        let bridge = (0..STAGES)
-            .filter(|&k| models.by_name(&stage_name(SHARED_BRIDGE, k)).is_some())
-            .count();
-        // And the timber bridge kit's pieces (assets-src/buildings/bridges.ron:
-        // "Bridge Deck A", "Bridge Pier L2 Mid", ...): `bridge_kit` lays them
-        // along each bridge, so none dresses a building by name.
-        let kit = models
-            .models
+        // The rest are known by name: what a kit lays along a line or a
+        // crossing, a one-piece look its kit replaced, or a look the game
+        // does not draw yet.
+        let replaced: std::collections::BTreeSet<String> =
+            (table.names.iter().zip(&table.stats).zip(&looks.wall_kits))
+                .filter(|((_, s), kit)| boxed_line(s) || s.role == Role::Ramp || kit.is_some())
+                .flat_map(|((n, _), _)| (0..STAGES).map(move |k| stage_name(n, k)))
+                .chain((0..STAGES).map(|k| stage_name(SHARED_BRIDGE, k)))
+                .collect();
+        let laid = |n: &str| {
+            [
+                // `bridge_kit` and `wall_kit` (bridges.ron, wall-kits.ron).
+                "Bridge ",
+                "Palisade Kit ",
+                "Bone Fence Kit ",
+                "Stone Wall ",
+                "Castle Wall ",
+                "Stakes",
+                "Cart Barricade ",
+            ]
             .iter()
-            .filter(|m| m.is_still() && m.name().starts_with("Bridge "))
-            .count();
-        // And the wall kits' pieces (assets-src/buildings/wall-kits.ron:
-        // "Palisade Kit Run A", "Bone Fence Kit L3 Run B", ...): a generator
-        // lays them along each drawn wall, so none dresses a building by name.
-        // So are the dam kits' ("Weir Kit Deck", ...).
-        let kit = kit
-            + models
-                .models
-                .iter()
-                .filter(|m| {
-                    m.is_still()
-                        && (m.name().starts_with("Palisade Kit ")
-                            || m.name().starts_with("Bone Fence Kit ")
-                            // The dam kits (assets-src/buildings/dams.ron): `dam_kit`.
-                            || crate::dam_kit::KITS
-                                .iter()
-                                .any(|(_, prefix)| m.name().starts_with(&format!("{prefix} "))))
-                })
-                .count();
-        // And the siege kit's tower looks, chunks and ramp pieces
-        // (assets-src/buildings/siege-kit.ron, siege-ramps.ron).
-        let kit = kit
-            + models
-                .models
-                .iter()
-                .filter(|m| m.is_still() && crate::siege_kit::is_part(m.name()))
-                .count();
-        assert_eq!(
-            dressed.len() + unused + bridge + kit,
-            still,
-            "a building model's name matches no building"
-        );
+            .any(|p| n.starts_with(p))
+                || (crate::dam_kit::KITS.iter()).any(|(_, p)| n.starts_with(&format!("{p} ")))
+                || crate::siege_kit::is_part(n)
+        };
+        let waiting = |n: &str| {
+            // An old model whose name a new one took.
+            n.starts_with('~')
+                // Works the game has no building for yet.
+                || ["Moat", "Earth Bank"].iter().any(|p| n.starts_with(p))
+                // Worn looks and the pieces of a fall.
+                || [" Piece", " Damaged", " Breach", " Lost", " Broken", " Partial Gap"]
+                    .iter()
+                    .any(|p| n.contains(p))
+                || ["Spike Pit Sprung", "Palisade Tips Lost"].contains(&n)
+                || n.starts_with("Palisade Half Run Stage")
+        };
+        let lost: Vec<&str> = (models.models.iter().enumerate())
+            .filter(|(m, r)| r.is_still() && !dressed.contains(m))
+            .map(|(_, r)| r.name())
+            .filter(|n| !replaced.contains(*n) && !laid(n) && !waiting(n))
+            .collect();
+        assert!(lost.is_empty(), "models that match no building: {lost:?}");
         assert!(
             looks.stages[0][FINISHED].is_some(),
             "the Clan Hall has no model"
