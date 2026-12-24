@@ -871,7 +871,8 @@ impl Running {
 
     /// `GC_FIGHT` (a dev knob, for screenshots): `X,Z,GAP` starts a Field
     /// Battle's two armies GAP tiles apart about that tile, both led by
-    /// computer players: Katana and Yari against Chitin Guards.
+    /// computer players: Katana and Yari, or the units `GC_FIGHT_MEN` names
+    /// ("A,B,C"), against Chitin Guards.
     fn staged_fight(&self, setup: &MatchStart, starts: &mut Vec<Vec2>) -> Option<MatchStart> {
         let v = std::env::var("GC_FIGHT").ok()?;
         let n: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
@@ -885,19 +886,17 @@ impl Running {
         let sides = [
             (
                 gc_ui::lobby::Faction::EmberClans,
-                ["Katana Samurai", "Yari Ashigaru"],
+                std::env::var("GC_FIGHT_MEN")
+                    .unwrap_or_else(|_| "Katana Samurai,Yari Ashigaru".into()),
             ),
-            (
-                gc_ui::lobby::Faction::Brood,
-                ["Chitin Guard", "Chitin Guard"],
-            ),
+            (gc_ui::lobby::Faction::Brood, "Chitin Guard".into()),
         ];
         for (slot, (faction, men)) in setup.players.iter_mut().zip(sides) {
             slot.kind = gc_ui::lobby::SlotKind::Ai;
             slot.faction = faction;
             let of = |n: &str| self.units.names.iter().position(|u| u == n);
-            let men: Vec<u16> = men.iter().filter_map(|n| Some(of(n)? as u16)).collect();
-            slot.army = men.iter().copied().cycle().take(8).collect();
+            let men: Vec<u16> = men.split(',').filter_map(|n| Some(of(n)? as u16)).collect();
+            slot.army = men.iter().copied().cycle().take(men.len().max(8)).collect();
         }
         Some(setup)
     }

@@ -109,11 +109,11 @@ fn view(p: Vec3, (yaw, pitch): (f32, f32)) -> Vec3 {
 /// One subject's picture, [`CELL`] a side.
 fn draw(
     models: &Models<'_>,
-    cache: &mut std::collections::HashMap<u8, Maps>,
+    cache: &mut std::collections::HashMap<usize, Maps>,
     subject: &Subject,
 ) -> Result<Vec<[u8; 4]>, String> {
     let team = linear_rgb(subject.cloth.unwrap_or(CLOTH));
-    let mut triangles: Vec<([Corner; 3], u8, Option<f32>)> = Vec::new();
+    let mut triangles: Vec<([Corner; 3], usize, Option<f32>)> = Vec::new();
     let mut head = None;
     for part in &subject.parts {
         match part {
@@ -125,7 +125,10 @@ fn draw(
                 head = mesh.head.zip(mesh.hips);
                 let turned = turned(*turn);
                 for tri in mesh.indices.chunks_exact(3) {
-                    let material = mesh.vertices[usize::from(tri[0])].material;
+                    let material = match &mesh.vertices[usize::from(tri[0])] {
+                        v if v.material == 0 => 0,
+                        v => models.models[model].painted_with(v),
+                    };
                     let corner = |i: u16| {
                         let v = &mesh.vertices[usize::from(i)];
                         let p = &mesh.posed[usize::from(i)];
@@ -142,7 +145,7 @@ fn draw(
                     if material > 0 {
                         cache
                             .entry(material)
-                            .or_insert_with(|| maps(models, usize::from(material) - 1));
+                            .or_insert_with(|| maps(models, material - 1));
                     }
                     triangles.push((
                         [corner(tri[0]), corner(tri[1]), corner(tri[2])],

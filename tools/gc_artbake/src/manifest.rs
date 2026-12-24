@@ -11,6 +11,7 @@
 //! otherwise reported as not checked. Only the files `models.ron` names are
 //! hashed, not the `.bin` or images a `.gltf` file points to.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gc_assets::manifest::{Manifest, hash_hex};
@@ -80,6 +81,7 @@ fn sources(config: &Config) -> Result<Vec<String>, String> {
         } else {
             all.push(m.source.clone());
         }
+        all.extend(m.sized_like.clone());
         all.extend(m.moves_from.clone());
         let sets = m.move_sets.iter().filter_map(|s| config.move_sets.get(s));
         all.extend(sets.map(|s| s.from.clone()));
@@ -90,6 +92,20 @@ fn sources(config: &Config) -> Result<Vec<String>, String> {
     let mut seen = std::collections::HashSet::new();
     all.retain(|s| seen.insert(s.clone()));
     Ok(all)
+}
+
+/// The maps whose side in the pack may come from the list the hand-made
+/// models share (`sizes.rs`), so a change there shows which packs it dates.
+/// Each once, though many looks share them.
+fn listed_sides(config: &Config) -> BTreeMap<&str, u32> {
+    (config.models.iter().filter(|m| m.made_lods))
+        .filter_map(|m| m.textures.as_ref())
+        .map(|t| (t.albedo.as_str(), t.side))
+        .collect()
+}
+
+fn side_key(albedo: &str) -> String {
+    format!("side {albedo}")
 }
 
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>, String> {
@@ -125,6 +141,9 @@ pub fn write(
         };
         m.set(&format!("source {src}"), &value);
     }
+    for (albedo, side) in listed_sides(config) {
+        m.set(&side_key(albedo), &side.to_string());
+    }
     let header = "Written by `cargo run -p gc_artbake --release` beside models.pak and checked by\n\
         `cargo run -p gc_artbake -- --check` in CI. Do not edit by hand.\n\
         Hashes are XXH3-128. Sources marked \"not in the repo\" live in the project's\n\
@@ -146,8 +165,9 @@ pub fn check(opts: &Options) -> Result<(), String> {
     let m = Manifest::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let config_text = std::fs::read_to_string(&opts.config)
         .map_err(|e| format!("{}: {e}", opts.config.display()))?;
-    let config: Config =
+    let mut config: Config =
         ron::from_str(&config_text).map_err(|e| format!("{}: {e}", opts.config.display()))?;
+    crate::sizes::set_sides(&mut config, opts)?;
 
     let mut stale = Stale::new(&m);
     stale.pack(
@@ -156,6 +176,11 @@ pub fn check(opts: &Options) -> Result<(), String> {
         MODEL_SCHEMA,
     );
     stale.expect("models.ron hash", "config", config_hash(&config_text));
+
+    for (albedo, side) in listed_sides(&config) {
+        let what = format!("the side of {albedo}");
+        stale.expect(&what, &side_key(albedo), side.to_string());
+    }
 
     let (mut compared, mut unchecked) = (0, 0);
     let wanted = sources(&config)?;

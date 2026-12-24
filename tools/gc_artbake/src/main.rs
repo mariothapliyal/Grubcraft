@@ -52,6 +52,7 @@ mod gather;
 mod manifest;
 mod portraits;
 mod rig;
+mod sizes;
 mod table;
 mod terrain;
 mod textures;
@@ -64,8 +65,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use base64::Engine;
 use gc_assets::detail::{DetailTag, tiles_code};
 use gc_assets::model::{
-    BONE_TEXELS_PER_ROW, BONES_PER_VERTEX, ClipKind, ClipRecord, LODS, MAX_MATERIALS, ModelRecord,
-    ModelTables, ModelVertex, NAME_BYTES, POSITION_SCALE, f16_bits,
+    BONE_TEXELS_PER_ROW, BONES_PER_VERTEX, ClipKind, ClipRecord, LODS, ModelRecord, ModelTables,
+    ModelVertex, NAME_BYTES, POSITION_SCALE, f16_bits,
 };
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
@@ -115,8 +116,16 @@ struct ModelConfig {
     /// `shared:` + a path under the shared assets folder, or `repo:` + a
     /// path under the repository's `assets-src/`.
     source: String,
-    /// Height of the rest pose, in tiles.
+    /// Height of the rest pose, in tiles. With `sized_like`, the height of
+    /// that model's.
     height: f32,
+    /// Another source this one is drawn at the scale of: `height` is then
+    /// that one's height, and this one's follows from its own rest pose. For
+    /// a model made anew, whose banner or raised spear reaches higher or
+    /// lower than the old one's, so its man would be drawn bigger or smaller
+    /// (`sizes.rs`).
+    #[serde(default)]
+    sized_like: Option<String>,
     /// Turn the model this many degrees about the vertical so it faces +z.
     #[serde(default)]
     turn: f32,
@@ -150,6 +159,11 @@ struct ModelConfig {
     /// baked as they are. Clips are read from the full one.
     #[serde(default)]
     made_lods: bool,
+    /// Take only the meshes of these nodes: a collapse piece, one of the many
+    /// that a delivery keeps in one file. A level may lack some of them, not
+    /// all.
+    #[serde(default)]
+    nodes: Vec<String>,
     /// Painted texture maps, for models whose detail is in textures rather
     /// than vertex colours. Models naming the very same maps share one
     /// material (a building's construction stages).
@@ -562,8 +576,10 @@ fn usage() -> ! {
 fn run(opts: &Options, assets: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(&opts.config)
         .map_err(|e| format!("{}: {e}", opts.config.display()))?;
-    let config: Config =
+    let mut config: Config =
         ron::from_str(&text).map_err(|e| format!("{}: {e}", opts.config.display()))?;
+    sizes::set_sides(&mut config, opts)?;
+    sizes::set_heights(&mut config, opts)?;
     budget::check(assets, &opts.out, &config)?;
     let (bytes, tables) = bake_pack(&config, opts)?;
     budget::warn_of_size(bytes.len());
@@ -672,8 +688,10 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             let material = match materials.get(&key) {
                 Some(&material) => material,
                 None => {
-                    if tables.materials() >= MAX_MATERIALS {
-                        return Err(format!("{}: more than {MAX_MATERIALS} materials", m.name));
+                    // A vertex names its material in a byte.
+                    const MOST: usize = u8::MAX as usize;
+                    if tables.materials() >= MOST {
+                        return Err(format!("{}: more than {MOST} materials", m.name));
                     }
                     let (record, blocks) =
                         textures::bake(cfg, resolve).map_err(|e| format!("{}: {e}", m.name))?;
@@ -789,7 +807,8 @@ impl BakedModel {
             vertex_count: self.verts.len() as u32,
             lods,
             first_clip,
-            clip_count: t.clips.len() as u32 - first_clip,
+            clip_count: (t.clips.len() as u32 - first_clip) as u16,
+            first_material: 0,
             height: self.height,
             bones: self.bones,
         });
@@ -822,6 +841,8 @@ struct Source {
     doc: gltf::Document,
     buffers: Vec<Vec<u8>>,
     images: Vec<Option<Image>>,
+    /// The nodes to take meshes from ([`ModelConfig::nodes`]), all if empty.
+    only: Vec<String>,
 }
 
 struct Image {
@@ -873,6 +894,7 @@ fn open(path: &Path) -> Result<Source, String> {
         doc: gltf.document,
         buffers,
         images: Vec::new(),
+        only: Vec::new(),
     })
 }
 
@@ -1025,7 +1047,14 @@ fn bake_model(
         return Err("lod_triangles is missing (or made_lods)".into());
     }
     // The glTFs' own images are only for a model without maps of its own.
-    let read = if albedo.is_some() { open } else { load };
+    let read_all = if albedo.is_some() { open } else { load };
+    let read = |path: &Path| -> Result<Source, String> {
+        let only = cfg.nodes.clone();
+        Ok(Source {
+            only,
+            ..read_all(path)?
+        })
+    };
     let src = read(path)?;
     let doc = &src.doc;
     let get = |b: gltf::Buffer<'_>| src.buffers.get(b.index()).map(std::vec::Vec::as_slice);
@@ -2162,7 +2191,24 @@ mod tests {
             assert!(got.is_err(), "{moves} baked");
             got.unwrap_err()
         };
-        assert!(err(format!("[{}]", half("Kill", ", reach: Some(2.0)"))).contains("lacks a half"));
+        // A killer baked without victims meets those of a pack joined to his.
+        let killer = bake_bug_with(&format!("[{}]", half("Kill", ", reach: Some(2.0)")));
+        let victim = bake_bug_with(&format!("[{}]", half("Killed", "")));
+        let mut joined = gc_assets::model::ModelTables::default();
+        for bytes in [killer.0.unwrap(), victim.0.unwrap()] {
+            let pack = gc_assets::Pack::parse(&bytes).unwrap();
+            let one = gc_assets::model::Models::from_pack(&pack).unwrap();
+            assert!(one.anim.pairs.is_empty());
+            joined.append(&one).unwrap();
+        }
+        let q = joined.anim.pairs[0];
+        assert_eq!(
+            (joined.anim.pairs.len(), q.reach, q.contact),
+            (1, p.reach, p.contact)
+        );
+        let act = |m: u32| joined.anim.moves[m as usize].act();
+        assert_eq!((act(q.kill), act(q.killed)), (Act::Kill, Act::Killed));
+
         let long = r#"(anim: "Idle", act: "Killed", contact: Some(0.2), pair: Some("Bite"))"#;
         let e = err(format!("[{}, {long}]", half("Kill", ", reach: Some(2.0)")));
         assert!(e.contains("differ in length"), "{e}");

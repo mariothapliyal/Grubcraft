@@ -163,6 +163,9 @@ pub(crate) fn gather(
     let mut indices: Vec<u32> = Vec::new();
     for node in src.doc.nodes() {
         let Some(mesh) = node.mesh() else { continue };
+        if !(src.only.is_empty() || src.only.iter().any(|n| node.name() == Some(n))) {
+            continue;
+        }
         let skinned = node.skin().is_some();
         // The bone a rigid part hangs from: the nearest ancestor joint.
         let mut holder = None;

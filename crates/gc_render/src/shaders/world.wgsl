@@ -3200,7 +3200,7 @@ fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
 @group(1) @binding(19) var materials_1k_linear: texture_2d_array<f32>;
 @group(1) @binding(20) var materials_2k_srgb: texture_2d_array<f32>;
 @group(1) @binding(21) var materials_2k_linear: texture_2d_array<f32>;
-@group(1) @binding(22) var<uniform> material_table: array<vec4<u32>, 64>;
+@group(1) @binding(22) var<uniform> material_table: array<vec4<u32>, 256>;
 @group(1) @binding(4) var<storage, read> skin_shade: array<u32>;
 @group(1) @binding(5) var<storage, read> skin_origin: array<u32>;
 // The shared surface detail: two layers (albedo and cavity, relief) per

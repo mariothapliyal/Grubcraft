@@ -2275,7 +2275,7 @@ impl Materials {
                 view_formats: &[format.add_srgb_suffix()],
             })
         });
-        let mut table = [0u32; MAX_MATERIALS + 1];
+        let mut table = [0u32; MAX_MATERIALS];
         let mut next = [0; BANK_SIDES.len()];
         for n in 0..if textures { m.materials() } else { 0 } {
             let r = m.material(n);
