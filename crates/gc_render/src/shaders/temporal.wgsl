@@ -38,6 +38,8 @@ const RUNNING_KEEPS: f32 = 0.2;
 // How many standard deviations from the mean the past may be.
 const HOLD_STILL: f32 = 1.35;
 const HOLD_MOVING: f32 = 1.0;
+// And where sparks, flames and smoke are, which move as nothing here knows.
+const MOST_CLOUDS: f32 = 2.5;
 
 struct Fullscreen {
     @builtin(position) clip: vec4<f32>,
@@ -133,13 +135,18 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     var nearest = 1.0;
     var nearest_at = clamp(mid, vec2<i32>(0), last);
     var off = 9.0;
+    var clouds = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let texel = mid + vec2<i32>(x, y);
             let held = clamp(texel, vec2<i32>(0), last);
-            var c = textureLoad(drawn, held, 0).rgb;
+            let taken = textureLoad(drawn, held, 0);
+            var c = taken.rgb;
             if any(c != c) || any(abs(c) > vec3<f32>(1e6)) {
                 c = vec3<f32>(0.0);
+            } else {
+                // Their mark in the alpha (`MARKS` in particles.rs).
+                clouds = max(clouds, max(taken.a - 1.0, (1.0 - taken.a) * 64.0));
             }
             let s = squeeze(max(c, vec3<f32>(0.0)));
             let d = vec2<f32>(texel) + 0.5 - at;
@@ -194,7 +201,8 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     let kept = mean + away / max(out, 1.0);
     // A past far outside was of something else: it soon counts for less.
     let trust = 1.0 / (1.0 + 0.7 * max(out - 1.0, 0.0));
-    let count = min(before.a * trust, mix(MOST_STILL, MOST_MOVING, moving))
+    let most = mix(mix(MOST_STILL, MOST_MOVING, moving), MOST_CLOUDS, clamp(clouds, 0.0, 1.0));
+    let count = min(before.a * trust, most)
         // A man running among others: what was gathered of him has them in it.
         * mix(1.0, RUNNING_KEEPS, smoothstep(2.0, 9.0, ran));
     let c = (kept * count + now * knows) / (count + knows);
