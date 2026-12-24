@@ -16,6 +16,7 @@ use glam::{Mat4, Quat, Vec3};
 
 use crate::moves::{MoveClip, Moves, Want};
 use crate::puppets::{KillTiming, Kills, Move};
+use crate::scenery;
 
 /// The embedded models. The pack is checked when the game starts; a failure
 /// means the committed pack is broken, so the game runs with boxes instead.
@@ -33,6 +34,9 @@ pub struct Loaded {
     joined: Option<ModelTables>,
     /// The first material of each art file in `joined`.
     first_material: Vec<(String, usize)>,
+    /// The models of the art files that are drawn as scenery (the village's
+    /// houses, the banners), with their maps.
+    pub village: ModelTables,
     /// The art files that are missing or damaged. Their models are drawn as
     /// the embedded ones they replace.
     pub faults: Vec<Fault>,
@@ -85,6 +89,7 @@ pub fn load_all() -> Result<Loaded, String> {
         ..Default::default()
     };
     let mut first_material = Vec::new();
+    let mut village = ModelTables::default();
     // Whole packs that do not go together are a mistake in the build, and
     // leave the tables half joined.
     let mut unlike = None;
@@ -103,7 +108,10 @@ pub fn load_all() -> Result<Loaded, String> {
             }
             let after = join(name, m);
             first_material.push((name.to_string(), after.saturating_sub(m.materials())));
-            Ok(())
+            (m.models.iter())
+                .filter(|r| scenery::draws(r.name()))
+                .try_for_each(|r| village.append_still(m, r))
+                .map_err(|e| e.to_string())
         })
     });
     let unlike = unlike.or_else(|| tables.as_models().err().map(|e| e.to_string()));
@@ -118,6 +126,7 @@ pub fn load_all() -> Result<Loaded, String> {
         embedded,
         joined,
         first_material,
+        village,
         faults,
     })
 }

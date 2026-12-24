@@ -3063,8 +3063,9 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
         c = c * ground_shade(world);
     }
 
-    // Water below the water level.
-    if depth > 0.0 {
+    // Water below the water level (its own surface is laid over the bed where
+    // water.rs draws it).
+    if depth > 0.0 && !(WATER_SURFACE && tier > 0.5) {
         if tier < 0.5 {
             c = water_standard(c, world, surface, depth);
         } else {

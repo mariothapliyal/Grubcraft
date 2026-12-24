@@ -122,6 +122,33 @@ Real-game screenshots, before and after, are in `/mnt/project-files/screenshots/
 
 The adapter preference (a discrete GPU before an integrated one), the `Capabilities` struct the plan's later stages read, the frame-time governor that would move the tier by itself, and moving the settings before the renderer is built: none of these were needed for the tier switch, and the first needs hardware to test on that the cloud container does not have. The water's firelight is checked only against a forced test light (no replay has a fire beside water at night), and the glitter and the caustics only in the sunlit scenes above.
 
+## Water, stage 2: a surface of its own (2026-12-25, the realistic look)
+
+With `GC_REAL=1`, on High and Ultra, the ground no longer paints the water into itself. The ground is drawn as a dry bed and the water is a mesh laid over it, so the bed, reeds, stones and wading soldiers are all seen through it, and it can swell, freeze, run low or stand in a moat without the ground knowing. The standard tiers and the old look keep the water of stage 1.
+
+### How it is drawn (`water.rs`, `shaders/water.wgsl`)
+
+- **One mesh, two draws, in the world pass**, after everything solid and before the sky. `fs_water_through` multiplies what is there by what the water lets through (red goes first, then blue, then green) and adds the sun's net of light on a shallow bed. `fs_water` lays the water's own light over it: the colour the depth gives back, the mirror, the sun's glitter, foam and ice. Nothing copies the screen or reads the depth buffer: the depth of the water comes from the height map.
+- **Blocks of 4 by 4 tiles**, only those that hold water and are in view, cut into 16, 8 or 4 quads a side by distance. The swell lifts the mesh only near the eye.
+- **The level** is a map a tile (`water_level`: the level now, and the tile's own), spread over the banks so that the water meets the land at the land's own edge and not at a tile's. `set_river_water` moves it.
+- **The waves** are one repeating picture made at load (`water_waves.rs`: slope, height and a lace of foam, 512 across), read at four sizes turned to the wind, with gusts lying on the water in patches. A current carries its own copy in two fading phases.
+- **The mirror** is the sky and its clouds, and the banks, trees and hills found by following the ray over the height map. Soldiers and buildings are not in it.
+- **White water** where the bed is shallow and the current fast, down the falls, along an open shore, and on the crests in a gale. The threads down a fall are read along fixed ways and mixed; turned to the slope itself they tore into specks, since a slight bend swings a picture far off so far from the map's corner.
+- **Flood**: silt by how far the level stands over its own.
+- **Ice**: in a cold winter's shallows, or as thick as the rules say: clear dark ice, white ice, plates parted by long cracks, and snow.
+
+### What the rules can tell it
+
+`Renderer::set_river_low` (how far below its level a tile runs, as below a dam), `set_water_tiles` (ice and the holes in it) and `set_channels` (a dug moat or channel and how full it is). Nothing in the game calls them yet: the rules come with the water rules pull request.
+
+### What it costs
+
+Measured on the cloud's software renderer (llvmpipe, 640 by 380 pixels, Ultra, Marrowmere, frames 20 to 26, old water and new in turn, two runs each; not a Mac's figure): a view half full of lake went from 361 to 378 ms a frame to 448, a river view from 360 to 397 to 423 to 476, so about a fifth more. Most of it is `fs_water`; the mesh and the draw that dims the bed cost about what the old water did. What keeps it down: the mirror's march is skipped where the land is too far off to show, and the current's waves where nothing flows. Not measured on a real GPU.
+
+### The dev knob
+
+`GC_VIEWS="X,Z,YAW,PITCH,DISTANCE[,RISE,ICE,LOW,MEN];..."` holds the camera at each view in turn for `GC_VIEW_FRAMES` frames (4) with the interface hidden, raising or lowering the rivers by tiles and freezing them (0 to 1) as asked, and setting a regiment down at X,Z. Left out, the water is the match's own, so it works on a replay (`--watch`) too. With `GC_SHOT` it takes the same pictures every run.
+
 ## Ultra textures, stage 1 (2026-11-29)
 
 Mario's ask: "I want the actual textures to be better so there is depth to the world", for Ultra. This is stage 1 of `plans/ultra-textures-plan.md`: the ground (and the terrain rock) on the Ultra preset is painted from a 13-kit roster of 1,024 px BC7 textures with heights, blended by height, with the repeat broken up. Render only: nothing in `gc_sim`, the formats, the protocol or the goldens changed.

@@ -207,6 +207,7 @@ mod credits;
 mod creeps;
 mod dam_kit;
 mod data;
+mod dev_views;
 mod director;
 mod draw_buildings;
 mod draw_field;
@@ -1785,6 +1786,7 @@ impl Running {
         // Riding with a regiment: its camera follows where it is drawn now.
         self.update_ride(dt.as_secs_f32());
         self.sync_look_grab();
+        self.dev_view();
         let camera = self.active_camera();
         let (view_proj, eye, forward) = (camera.view_proj(), camera.eye(), camera.forward());
         let (scene_focus, scene_distance) = camera.scenery_view();

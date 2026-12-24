@@ -218,7 +218,8 @@ impl App {
         let viewer_entries = models.as_ref().map(viewer::Entries::new);
         let art =
             models.map(|models| Art::new(&models, &buildings::Table::new(&game_data), opts.lod));
-        let art_faults = loaded.map_or_else(Vec::new, |all| all.faults);
+        let (village, mut art_faults) = loaded.map(|all| (all.village, all.faults)).unzip();
+        let art_faults = art_faults.get_or_insert_default();
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full
@@ -238,10 +239,11 @@ impl App {
         let capacities = Capacities::default();
         let nav = tagged_alloc::scope(Tag::Map, || heightmap.sim_nav_costs());
         let blocked_marks = blocked_marks(&nav, heightmap.tiles);
-        let scenery_models = scenery::load(&mut renderer).unwrap_or_else(|e| {
-            logln!("grubcraft: scenery off: {e}");
-            scenery::SceneryModels::default()
-        });
+        let scenery_models = scenery::load(&mut renderer, village.as_ref(), art_faults)
+            .unwrap_or_else(|e| {
+                logln!("grubcraft: scenery off: {e}");
+                scenery::SceneryModels::default()
+            });
         let scenery = tagged_alloc::scope(Tag::Render, || {
             // The showroom stands on bare ground, with no trees in the way.
             if opts.showroom.is_some() {
@@ -350,7 +352,7 @@ impl App {
             data_hash: game_data.short_hash(),
             map_hash: battle_map_hash,
         });
-        let updater = updater::Updater::new(settings.check_for_updates, &art_faults);
+        let updater = updater::Updater::new(settings.check_for_updates, art_faults);
         let mut menu = Menu::new(lan, settings, settings_path, &online::version());
         menu.set_roster(roster);
         // (Only a seed asked for: the lobby otherwise keeps the last one.)

@@ -16,6 +16,9 @@ use gc_assets::shipped::{self, ArtFile, FRAME};
 
 /// The folder of art files beside the game, or inside its Mac bundle.
 pub const FOLDER: &str = "art";
+/// The pack of trees, bushes, grass and rocks. It is drawn as scenery, so it
+/// is not one of those that join the soldiers and buildings.
+const PLANTS: &str = "scenery";
 /// Says where the art files are instead, for tests and odd installs.
 const ENV: &str = "GRUBCRAFT_ART";
 
@@ -74,7 +77,7 @@ impl fmt::Display for Fault {
 }
 
 /// A pack in memory, aligned to be read in place.
-struct Aligned {
+pub struct Aligned {
     words: Vec<u128>,
     len: usize,
 }
@@ -87,7 +90,15 @@ impl Aligned {
         }
     }
 
-    fn bytes(&self) -> &[u8] {
+    /// A copy of a file, or what is wrong with it.
+    fn read(path: &Path) -> Result<Aligned, String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let mut pack = Aligned::new(bytes.len());
+        pack.bytes_mut().copy_from_slice(&bytes);
+        Ok(pack)
+    }
+
+    pub fn bytes(&self) -> &[u8] {
         &bytemuck::cast_slice(&self.words)[..self.len]
     }
 
@@ -96,23 +107,40 @@ impl Aligned {
     }
 }
 
-/// Give `then` every pack beside the game in turn, in the list's order, with
-/// only one in memory at a time. A file that is missing, damaged or refused
+/// The packs a checkout keeps loose while nothing is listed, if this is not a
+/// build for players.
+fn loose() -> Option<PathBuf> {
+    let checkout = || Path::new(env!("ASSETS")).join("revamp");
+    (!BUNDLED).then(|| std::env::var_os(ENV).map_or_else(checkout, PathBuf::from))
+}
+
+/// The plants' pack, or `None` if there is none to have.
+pub fn plants() -> Result<Option<Aligned>, Fault> {
+    let files = list();
+    let pack = if let Some(file) = files.iter().find(|f| f.name == PLANTS) {
+        unpack(&folder(), file).map(Some)
+    } else {
+        let path = loose().map(|dir| dir.join("plants/scenery.pak"));
+        let path = path.filter(|p| files.is_empty() && p.exists());
+        path.map(|p| Aligned::read(&p)).transpose()
+    };
+    pack.map_err(|why| Fault {
+        name: PLANTS.into(),
+        why,
+    })
+}
+
+/// Give `then` every pack of soldiers and buildings beside the game in turn,
+/// in the list's order, with only one in memory at a time. A file that is missing, damaged or refused
 /// by `then` is left out, and named in what this returns.
 pub fn each(mut then: impl FnMut(&str, &[u8]) -> Result<(), String>) -> Vec<Fault> {
     let files = list();
     if files.is_empty() {
-        if BUNDLED {
-            return Vec::new();
-        }
-        let checkout = || Path::new(env!("ASSETS")).join("revamp");
-        return each_loose(
-            &std::env::var_os(ENV).map_or_else(checkout, PathBuf::from),
-            then,
-        );
+        return loose().map_or_else(Vec::new, |dir| each_loose(&dir, then));
     }
     let folder = folder();
     (files.iter())
+        .filter(|file| file.name != PLANTS)
         .filter_map(|file| {
             let pack = unpack(&folder, file);
             let done = pack.and_then(|pack| then(&file.name, pack.bytes()));
@@ -129,18 +157,13 @@ fn each_loose(dir: &Path, mut then: impl FnMut(&str, &[u8]) -> Result<(), String
     let mut paths: Vec<PathBuf> = (std::fs::read_dir(dir).into_iter().flatten())
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "pak"))
+        .filter(|p| p.file_stem().is_some_and(|name| name != PLANTS))
         .collect();
     paths.sort();
     (paths.iter())
         .filter_map(|path| {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            let read = std::fs::read(path).map_err(|e| e.to_string());
-            let done = read.and_then(|bytes| {
-                let mut pack = Aligned::new(bytes.len());
-                pack.bytes_mut().copy_from_slice(&bytes);
-                drop(bytes);
-                then(&name, pack.bytes())
-            });
+            let done = Aligned::read(path).and_then(|pack| then(&name, pack.bytes()));
             done.err().map(|why| Fault {
                 name: name.into(),
                 why,
@@ -263,7 +286,7 @@ mod tests {
     fn loose_packs_come_in_order_and_a_refused_one_is_named() {
         let dir = std::env::temp_dir().join(format!("gc-loose-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for name in ["b.pak", "a.pak", "c.pak", "a.manifest"] {
+        for name in ["b.pak", "a.pak", "c.pak", "a.manifest", "scenery.pak"] {
             std::fs::write(dir.join(name), name).unwrap();
         }
         let mut seen = Vec::new();
