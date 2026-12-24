@@ -513,6 +513,7 @@ impl Running {
             } else if let Some(kit) = art.looks.wall_kit_for(s.building) {
                 // As the lines join it to its neighbours: a post at each
                 // joint, an end post only where the wall stops.
+                let dropped = self.world.powered(s.handle) == Some(false);
                 let mut lay = |centre: Vec2, dir: Vec2, len: f32, ends, arm| {
                     let tile = wall_kit::Tile {
                         s: &s,
@@ -522,6 +523,7 @@ impl Running {
                         out: sides.out(&s, centre, dir),
                         ends,
                         arm,
+                        dropped,
                     };
                     kit.pieces(&tile, &mut pieces);
                 };

@@ -1581,7 +1581,8 @@ impl Running {
     /// down; a frame later than that starts the count again from now.
     fn next_frame_due(&self, now: Instant) -> Option<Instant> {
         let (cap, held) = self.frame_rate();
-        if cap == 0 || held || self.opts_gpu_times {
+        // (A film's clock runs ahead of the wall's: it would wait for it.)
+        if cap == 0 || held || self.opts_gpu_times || dev_views::filming() {
             return None;
         }
         let period = Duration::from_secs(1) / cap;
@@ -2796,6 +2797,7 @@ impl Running {
             // How far the view is from what it looks at, in tiles: the rain
             // the particles draw thins out with it, the veils take over.
             zoom: view_distance,
+            eye: self.eye_height(),
             ride: self.ride.is_some(),
         });
         // The Graphics preset's share of the looks that cost more (the
@@ -2888,7 +2890,13 @@ impl Running {
                 view_focus,
                 view_distance,
                 sun,
-                density,
+                // Rain and snow beat them out of the air.
+                match self.atmosphere.weather() {
+                    (gc_render::Weather::Rain | gc_render::Weather::Snow, share) => {
+                        density * (1.0 - share)
+                    }
+                    _ => density,
+                },
                 &self.heightmap,
                 |tile| reveal || fog.sees_tile(tile),
                 &mut self.effects,
@@ -3163,7 +3171,17 @@ impl Running {
                 self.effects.mist(
                     dt.as_secs_f32() * fx_speed,
                     density,
-                    (self.atmosphere.mist(), MIST_TINT, wind),
+                    // The realistic look's own mist (weather.wgsl) lies on the
+                    // water already, without puffs that the banks cut.
+                    (
+                        if gc_render::Renderer::realistic() {
+                            0.0
+                        } else {
+                            self.atmosphere.mist()
+                        },
+                        MIST_TINT,
+                        wind,
+                    ),
                     (view_focus, view_distance, Vec2::new(eye.x, eye.z)),
                     |p| heightmap.surface_at(p.x, p.y),
                     |p| {

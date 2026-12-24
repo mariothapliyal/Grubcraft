@@ -41,6 +41,8 @@ pub struct WallKit {
     /// Its run as it wears (cracked, its top bare, a gap), and its broken
     /// post, for the kits modelled in all four looks. The rest show `broken`.
     worn: Option<Worn>,
+    /// Its run without the power it needs (the Choir's), standing open.
+    dropped: Option<usize>,
     /// Where men manning it stand, if not on its top: how high, and how far
     /// behind its centre line, in tiles.
     walk: Option<(f32, f32)>,
@@ -83,6 +85,8 @@ pub struct Tile<'a> {
     /// A further arm of a tile where three walls or more meet: its runs
     /// alone are doubled, not the tile's brace and works.
     pub arm: bool,
+    /// It has lost the power it needs, and stands open.
+    pub dropped: bool,
 }
 
 /// How much of a run's length a piece may come short by before it takes
@@ -107,9 +111,32 @@ pub(crate) const NEIGHBOURS: [(i32, i32); 8] = [
 /// Every how many tiles a palisade has a brace behind it.
 const BRACE_EVERY: usize = 3;
 
-/// Where men stand on the Ember Castle Wall's walk, behind its parapet
-/// (measured on the model).
-const CASTLE_WALK: (f32, f32) = (2.0, 0.35);
+/// Where men stand on a wall made anew: how high, and how far behind its
+/// centre line, in tiles (measured on the models). Its highest point is a
+/// merlon or a spine's tip, where they would float.
+fn stand(wall: &str) -> Option<(f32, f32)> {
+    Some(match wall {
+        "Stone Wall" => (WALKWAY_DECK, WALKWAY_BACK),
+        "Castle Wall" => (2.0, 0.35),
+        "Ossuary Wall" => (1.43, 0.1),
+        "Mausoleum Wall" => (1.78, 0.1),
+        "Chitin Wall" => (1.57, 0.0),
+        "Thorn Bulwark" => (2.01, 0.1),
+        "Glass Wall" => (1.5, 0.155),
+        "Singing Wall" => (2.03, 0.125),
+        _ => return None,
+    })
+}
+
+/// The pack's name for `wall`'s look `look`: names hold 24 bytes, so the
+/// wall's is cut to make room (as `trial.py` cuts it).
+fn look_name(wall: &str, look: &str) -> String {
+    let room = NAME_BYTES - look.len() - 1;
+    format!("{} {look}", wall[..wall.len().min(room)].trim_end())
+}
+
+/// How many bytes a model's name holds.
+const NAME_BYTES: usize = 24;
 
 /// Below this share of its hit points a run shows cracked, broken, open and
 /// burnt, each where the kit has it.
@@ -143,6 +170,7 @@ impl WallKit {
                 bands: None,
                 walkway: None,
                 worn: None,
+                dropped: None,
                 walk: None,
             }),
             // The Ember's raised wall: the palisade on a stone footing,
@@ -164,6 +192,7 @@ impl WallKit {
                 bands: Some(find("Palisade Kit Bands")?),
                 walkway: Some(find("Palisade Kit Walkway")?),
                 worn: None,
+                dropped: None,
                 walk: Some((WALKWAY_DECK, WALKWAY_BACK)),
             }),
             "Bone Fence" | "Ossuary Wall" | "Mausoleum Wall" => {
@@ -172,90 +201,114 @@ impl WallKit {
                     "Ossuary Wall" => ("L2 ", &["A", "B"]),
                     _ => ("L3 ", &["A", "B"]),
                 };
+                let broken = find(&format!("Bone Fence Kit {level}Broken"))?;
+                // Only the walls made anew have a half run, and the looks
+                // past the first cracks.
+                let half = find(&format!("{name} Half Run"));
+                let post = find(&format!("Bone Fence Kit {level}Post"))?;
+                let worn = |_| {
+                    Some(Worn {
+                        cracked: broken,
+                        bare: find(&look_name(name, "Battlements Lost"))?,
+                        gap: find(&look_name(name, "Partial Gap"))?,
+                        post,
+                    })
+                };
                 Some(WallKit {
                     runs: (variants.iter())
                         .map(|v| find(&format!("Bone Fence Kit {level}Run {v}")))
                         .collect::<Option<_>>()?,
-                    post: Some(find(&format!("Bone Fence Kit {level}Post"))?),
+                    post: Some(post),
                     end: Some(find(&format!("Bone Fence Kit {level}End"))?),
-                    broken: find(&format!("Bone Fence Kit {level}Broken"))?,
+                    broken,
                     going_up: None,
-                    half: None,
+                    half,
                     burnt: None,
                     brace: None,
                     footing: None,
                     bands: None,
                     walkway: None,
-                    worn: None,
-                    walk: None,
+                    worn: half.and_then(worn),
+                    dropped: None,
+                    walk: stand(name).filter(|_| half.is_some()),
                 })
             }
             _ => None,
         }
     }
 
-    /// The Ember walls made anew, whole with their walks, if the pack has
-    /// them: each in its four looks from sound to nearly down.
+    /// The walls made anew (the Ember's whole with their walks, the Brood's
+    /// and the Choir's), if the pack has them: each in its four looks from
+    /// sound to nearly down.
     fn remade(models: &Models<'_>, name: &str) -> Option<WallKit> {
         let find = |n: &str| models.by_name(n);
-        // The field works: a tile long each, end to end, with no posts.
+        // The field works: a tile long each, end to end, with no posts. The
+        // Ember's stakes go by another name in the pack.
         let works = match name {
             "Stake Line" => Some("Stakes"),
-            "Cart Barricade" => Some(name),
+            "Cart Barricade" | "Bone Stakes" | "Coffin Barricade" | "Spine Stakes"
+            | "Husk Barricade" | "Shard Stakes" | "Glass Barricade" => Some(name),
             _ => None,
         };
         if let Some(n) = works {
+            let look = |l: &str| find(&look_name(n, l));
+            let broken = look("Damaged").or_else(|| look("Broken"))?;
             return Some(WallKit {
-                runs: ["", " B"]
-                    .iter()
-                    .map(|v| find(&format!("{n}{v}")))
-                    .collect::<Option<_>>()?,
+                runs: [find(n)?]
+                    .into_iter()
+                    .chain(["B", "Run B", "Run C"].iter().filter_map(|v| look(v)))
+                    .collect(),
                 post: None,
                 end: None,
-                broken: find(&format!("{n} Damaged"))?,
-                going_up: Some([find(&format!("{n} Stage1"))?, find(&format!("{n} Stage2"))?]),
-                half: None,
+                broken,
+                // The Choir's have no look of their own while they grow.
+                going_up: Some([
+                    look("Stage1").unwrap_or(broken),
+                    look("Stage2").unwrap_or(broken),
+                ]),
+                half: look("Half Run"),
                 burnt: None,
                 brace: None,
                 footing: None,
                 bands: None,
                 walkway: None,
                 worn: None,
+                dropped: None,
                 walk: None,
             });
         }
-        // Names in the pack hold 24 bytes, so one word of these is cut.
-        let (end, bare, walk) = match name {
-            "Stone Wall" => (
-                "Stone Wall End Post",
-                "Stone W Battlements Lost",
-                (WALKWAY_DECK, WALKWAY_BACK),
-            ),
-            "Castle Wall" => ("Castle Wall Turret", "Castle Battlements Lost", CASTLE_WALK),
+        // How each names its end and its run with the top gone.
+        let (end, bare) = match name {
+            "Stone Wall" => ("End Post", "Battlements Lost"),
+            "Castle Wall" => ("Turret", "Battlements Lost"),
+            "Resin Ridge" | "Chitin Wall" | "Thorn Bulwark" => ("End Post", "Tips Lost"),
+            "Light Curtain" | "Glass Wall" | "Singing Wall" => ("End Post", "Battlements Lost"),
             _ => return None,
         };
+        let look = |l: &str| find(&look_name(name, l));
+        let bare = look(bare)?;
+        let post = look("Post")?;
         Some(WallKit {
-            runs: ["", " Run B", " Run C"]
-                .iter()
-                .map(|v| find(&format!("{name}{v}")))
-                .collect::<Option<_>>()?,
-            post: Some(find(&format!("{name} Post"))?),
-            end: Some(find(end)?),
-            broken: find(bare)?,
+            runs: vec![find(name)?, look("Run B")?, look("Run C")?],
+            post: Some(post),
+            end: Some(look(end)?),
+            broken: bare,
             going_up: None,
-            half: Some(find(&format!("{name} Half Run"))?),
+            half: Some(look("Half Run")?),
             burnt: None,
             brace: None,
             footing: None,
             bands: None,
             walkway: None,
             worn: Some(Worn {
-                cracked: find(&format!("{name} Cracked"))?,
-                bare: find(bare)?,
-                gap: find(&format!("{name} Partial Gap"))?,
-                post: find(&format!("{name} Post Broken"))?,
+                cracked: look("Cracked")?,
+                bare,
+                gap: look("Partial Gap")?,
+                // Only the Ember's posts break.
+                post: look("Post Broken").unwrap_or(post),
             }),
-            walk: Some(walk),
+            dropped: look("Dropped"),
+            walk: stand(name),
         })
     }
 
@@ -310,7 +363,9 @@ impl WallKit {
         if !s.finished() && s.built_percent < 50 && self.going_up.is_none() {
             return;
         }
+        let dropped = self.dropped.filter(|_| t.dropped && s.finished());
         let run = |k: usize| match (self.burnt, self.worn) {
+            _ if dropped.is_some() => dropped.unwrap_or(self.broken),
             (Some(burnt), _) if hp < BURNT_BELOW => burnt,
             (_, Some(worn)) if s.finished() && hp < GAP_BELOW => worn.gap,
             (_, Some(worn)) if s.finished() && hp < BROKEN_BELOW => worn.bare,
@@ -326,9 +381,9 @@ impl WallKit {
         // run, one more whole run, the runs closing up to fit.
         let mut count = (t.len + SLACK).floor().max(1.0) as usize;
         let short = t.len - count as f32;
-        let half_run = self
-            .half
-            .filter(|_| short > HALF_FROM && hp >= BROKEN_BELOW);
+        let whole =
+            hp >= BROKEN_BELOW && dropped.is_none() && (s.finished() || self.going_up.is_none());
+        let half_run = self.half.filter(|_| short > HALF_FROM && whole);
         if short > HALF_FROM && half_run.is_none() {
             count += 1;
         }
@@ -473,6 +528,7 @@ mod tests {
             out: None,
             ends: [Joint::Stop, Joint::Post],
             arm: false,
+            dropped: false,
         };
         let mut out = Vec::new();
         kit.pieces(&tile, &mut out);
@@ -527,6 +583,7 @@ mod tests {
                     out: None,
                     ends: [Joint::Bare, Joint::Post],
                     arm: false,
+                    dropped: false,
                 };
                 let mut out = Vec::new();
                 kit.pieces(&tile, &mut out);
@@ -538,6 +595,66 @@ mod tests {
             assert_eq!(run_at(49), (worn.post, worn.bare));
             assert_eq!(run_at(24), (worn.post, worn.gap));
         }
+    }
+
+    #[test]
+    fn every_factions_new_walls_and_field_works_are_built_from_their_pieces() {
+        let models = crate::models::load().unwrap();
+        for name in [
+            "Resin Ridge",
+            "Chitin Wall",
+            "Thorn Bulwark",
+            "Light Curtain",
+            "Glass Wall",
+            "Singing Wall",
+            "Spine Stakes",
+            "Husk Barricade",
+            "Bone Stakes",
+            "Coffin Barricade",
+            "Shard Stakes",
+            "Glass Barricade",
+        ] {
+            // Only in the revamp's packs.
+            if models.by_name(name).is_none() {
+                continue;
+            }
+            let kit = WallKit::for_wall(&models, name);
+            let kit = kit.unwrap_or_else(|| panic!("{name} has no kit"));
+            assert!(kit.runs.len() > 1, "{name} has one run");
+            let choirs = ["Light Curtain", "Glass Wall", "Singing Wall"].contains(&name);
+            assert_eq!(kit.dropped.is_some(), choirs, "{name}");
+            let mut s = crate::buildings::footprint_view((5, 5), 1, 1, 0);
+            s.built_percent = 100;
+            let run_with = |dropped| {
+                let mut out = Vec::new();
+                let tile = Tile {
+                    s: &s,
+                    centre: Vec2::new(5.5, 5.5),
+                    dir: Vec2::X,
+                    len: 1.0,
+                    out: None,
+                    ends: [Joint::Bare; 2],
+                    arm: false,
+                    dropped,
+                };
+                kit.pieces(&tile, &mut out);
+                assert_eq!(out.len(), 1, "{name}: a run");
+                out[0].model
+            };
+            assert!(kit.runs.contains(&run_with(false)));
+            // Without its power a Choir wall stands open; no other changes.
+            let open = run_with(true);
+            assert_eq!(Some(open) == kit.dropped, choirs, "{name}");
+        }
+        // Names are cut to the pack's length.
+        assert_eq!(
+            look_name("Thorn Bulwark", "Partial Gap"),
+            "Thorn Bulwar Partial Gap"
+        );
+        assert_eq!(
+            look_name("Castle Wall", "Battlements Lost"),
+            "Castle Battlements Lost"
+        );
     }
 
     #[test]
@@ -555,6 +672,7 @@ mod tests {
                 out: None,
                 ends,
                 arm,
+                dropped: false,
             };
             let mut out = Vec::new();
             kit.pieces(&tile, &mut out);
@@ -601,6 +719,7 @@ mod tests {
             out: Some(Vec2::Y),
             ends: [Joint::Bare; 2],
             arm: false,
+            dropped: false,
         };
         let mut out = Vec::new();
         kit.pieces(&tile, &mut out);

@@ -653,6 +653,10 @@ impl App {
             if let Some(choice) = opts.conquest {
                 let mut setup = conquest::quick_conquest(choice, r.menu.settings(), opts.seed);
                 opts.set_sky(&mut setup);
+                // `GC_SELF_PLAY=1`: a dev knob, to watch a whole match.
+                if std::env::var_os("GC_SELF_PLAY").is_some_and(|v| v == "1") {
+                    setup.players[0].kind = gc_ui::lobby::SlotKind::Ai;
+                }
                 r.start_match_now(MatchKind::Battle(setup));
             }
             if opts.siege {

@@ -185,7 +185,7 @@ impl Running {
                     });
                 } else if !(self.world.structures().into_iter())
                     .flat_map(gc_sim::Structures::iter)
-                    .any(|s| (i32::from(s.tile.0), i32::from(s.tile.1)) == tile)
+                    .any(|s| (s.tile.0, s.tile.1) == tile)
                 {
                     eprintln!("GC_STAGE: no {} on {tile:?}", part.name);
                 }

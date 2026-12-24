@@ -11,10 +11,11 @@
 //!
 //! Only with `GC_REAL=1`; the painted look keeps its text byte for byte.
 
+use crate::grade_lut::luma;
 use crate::look::{Look, rgba};
 
-/// The names world.wgsl's own functions take, and the constants whose
-/// values change. Each `from` must be there exactly once.
+/// The names world.wgsl's own functions take, and the constants that are
+/// scaled. Each `from` must be there exactly once.
 const RENAMES: [(&str, &str); 9] = [
     ("fn clouds(", "fn clouds_painted("),
     ("fn sky_color(", "fn sky_color_painted("),
@@ -26,12 +27,12 @@ const RENAMES: [(&str, &str); 9] = [
     // Snow on a roof, a helmet or a crown is as white as on the ground; a
     // team's colours are spared where the models shade them.
     (
-        "const SNOW_ON_MODELS: f32 = 0.4;",
-        "const SNOW_ON_MODELS: f32 = 0.46;",
+        "const SNOW_ON_MODELS: f32 = ",
+        "const SNOW_ON_MODELS: f32 = 1.15 * ",
     ),
     (
-        "const SNOW_ON_SCENERY: f32 = 0.7;",
-        "const SNOW_ON_SCENERY: f32 = 0.88;",
+        "const SNOW_ON_SCENERY: f32 = ",
+        "const SNOW_ON_SCENERY: f32 = 1.26 * ",
     ),
 ];
 
@@ -55,7 +56,7 @@ pub(crate) fn apply(body: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn sky_source() -> String {
+pub(crate) fn sky_source() -> String {
     crate::real::text("weather_sky.wgsl", include_str!("shaders/weather_sky.wgsl"))
 }
 
@@ -66,10 +67,13 @@ const DOME: [u32; 2] = [2048, 512];
 const PHASES: u32 = 32;
 /// The cover of a clear sky.
 const FAIR: f32 = 0.34;
+/// `WIND_DIR` in world.wgsl.
+const WIND_DIR: glam::Vec2 = glam::Vec2::new(0.8, 0.6);
 /// How far the deck drifts in a second, in repeats of the noise, in a calm
 /// and for each tile a second of wind.
 const DRIFT_CALM: f32 = 0.0006;
 const DRIFT_WIND: f32 = 0.0011;
+const DRIFT_ROUND: f32 = 10.0;
 /// A sky this much brighter or darker than the dome's (of its luminance), or
 /// a sun this far round, is a cut, not a change: the dome is made again whole.
 const CUT: f32 = 0.35;
@@ -91,8 +95,8 @@ pub(crate) struct WeatherGpu {
     /// Bindings 27 and 28 of the world's group.
     pub dome: wgpu::TextureView,
     pub noise: wgpu::TextureView,
-    /// The passes, and the noise's group until it has been made; `None` with
-    /// the painted look, which has two blank texels in place of the pictures.
+    /// `None` with the painted look, which has two blank texels in place of
+    /// the pictures.
     passes: Option<Passes>,
 }
 
@@ -175,6 +179,15 @@ impl WeatherGpu {
         u64::from(DOME[0] * DOME[1]) * 8 + u64::from(NOISE * NOISE) * 4
     }
 
+    /// Nothing drawn this frame reads the sky (Standard's text does not): the
+    /// next [`draw`](Self::draw) makes the dome whole.
+    pub fn rest(&mut self) {
+        if let Some(p) = &mut self.passes {
+            p.shown = None;
+            p.last_time = None;
+        }
+    }
+
     /// Bring the sky up to `look` at `time` seconds, under a `wind` in tiles a
     /// second: this frame's share of the dome, or all of it on the first
     /// frame and after a cut. Before the world pass.
@@ -185,16 +198,20 @@ impl WeatherGpu {
         look: &Look,
         time: f32,
         wind: [f32; 2],
+        timer: Option<&mut crate::timing::GpuTimer>,
     ) {
         let Some(p) = &mut self.passes else {
             return;
         };
         let dt = p.last_time.map_or(0.0, |t| (time - t).clamp(0.0, 0.25));
         p.last_time = Some(time);
-        // Always along the prevailing wind, as the shadows on the land go
-        // (`WIND_DIR` in world.wgsl): only its pace is the match's.
+        // Always along the prevailing wind, as the shadows on the land go:
+        // only its pace is the match's.
         let pace = DRIFT_CALM + DRIFT_WIND * glam::Vec2::from(wind).length();
-        p.drift = (p.drift - glam::Vec2::new(0.8, 0.6) * pace * dt).fract();
+        // Round once in `DRIFT_ROUND` repeats, a whole number of them for every
+        // layer (they drift at tenths of this: weather_sky.wgsl), or the
+        // clouds would jump.
+        p.drift = (p.drift - WIND_DIR * pace * dt) % DRIFT_ROUND;
         // A flash is laid over the dome where it is read (`wx_dome`).
         let shown = match p.shown {
             Some(old) if look.flash > 0.0 => old,
@@ -204,22 +221,21 @@ impl WeatherGpu {
         p.shown = Some(shown);
         p.phase = (p.phase + 1) % PHASES;
         let sun = shown.sun_dir();
-        let night = shown.stars.clamp(0.0, 1.0).sqrt();
         let sky = Sky {
-            sun: sun.extend(night).to_array(),
+            sun: sun.extend(shown.moonlit()).to_array(),
             sun_color: rgba(shown.sun_color, cover(&shown)),
-            top: rgba(shown.hdr(shown.sky_top), storm(&shown)),
-            horizon: rgba(shown.hdr(shown.sky_horizon), time),
+            top: rgba(shown.hdr(shown.sky_top), shown.storm.clamp(0.0, 1.0)),
+            horizon: rgba(shown.hdr(shown.sky_horizon), 0.0),
             haze: rgba(
                 shown.hdr(shown.haze),
                 if whole { -1.0 } else { p.phase as f32 },
             ),
-            drift: [p.drift.x, p.drift.y, DOME[0] as f32, DOME[1] as f32],
+            drift: [p.drift.x, p.drift.y, 0.0, 0.0],
         };
         queue.write_buffer(&p.uniform, 0, bytemuck::bytes_of(&sky));
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("sky"),
-            timestamp_writes: None,
+            timestamp_writes: timer.and_then(|t| t.compute_pass("sky")),
         });
         if !p.noise_made {
             p.noise_made = true;
@@ -244,20 +260,6 @@ impl WeatherGpu {
 /// fair-weather heaps under a sky it calls clear.
 fn cover(look: &Look) -> f32 {
     FAIR + (1.0 - FAIR) * look.cloud.clamp(0.0, 1.0)
-}
-
-/// How stormy the deck is: dark-footed, thick, and broken only low toward the
-/// sun. A full cover alone is a grey day; it takes a dimmed sky too.
-fn storm(look: &Look) -> f32 {
-    let deep = |v: f32, a: f32, b: f32| {
-        let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    deep(look.cloud, 0.7, 0.95) * deep(-luma(look.sky_top), -0.5, -0.38)
-}
-
-fn luma(c: [f32; 3]) -> f32 {
-    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
 /// Whether the sky has jumped rather than changed.
@@ -400,18 +402,6 @@ impl Passes {
 mod tests {
     use super::*;
 
-    fn check(name: &str, source: &str) -> naga::Module {
-        let module = naga::front::wgsl::parse_str(source)
-            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
-        module
-    }
-
     /// The names world.wgsl's own functions had, all still there to call.
     #[test]
     fn the_weather_goes_into_the_world_shader() {
@@ -419,24 +409,45 @@ mod tests {
         for (from, _) in RENAMES.iter().take(7) {
             assert_eq!(world.matches(from).count(), 1, "{from}");
         }
-        check("high", &(crate::rock::world_head() + &world));
-        let ultra = crate::shadow_ultra::apply(&world).expect("Ultra's shadows still apply");
-        check("ultra", &(crate::rock::world_head() + &ultra));
-        assert!(apply(&world).is_err(), "twice is refused");
+        let [x, y] = WIND_DIR.to_array();
+        assert!(world.contains(&format!("const WIND_DIR = vec2<f32>({x}, {y});")));
     }
 
     #[test]
-    fn the_sky_shader_is_valid() {
-        let module = check("weather_sky.wgsl", &sky_source());
-        assert_eq!(module.entry_points.len(), 2);
+    fn a_storm_is_a_storm_at_any_hour_and_a_dark_night_is_not() {
+        use crate::{LookPreset, Weather};
+        assert_eq!(LookPreset::Storm.look().storm, 1.0);
+        for preset in [LookPreset::Night, LookPreset::Dusk, LookPreset::Noon] {
+            let look = preset.look();
+            assert_eq!(look.storm, 0.0);
+            assert_eq!(look.in_weather(Weather::Snow, 1.0).storm, 0.0);
+            assert!(look.in_weather(Weather::Rain, 1.0).storm > 0.5);
+        }
+        // Cloud hides the stars, and it is still night.
+        let night = LookPreset::Night.look();
+        for w in [Weather::Rain, Weather::Fog] {
+            assert_eq!(night.clouded(1.0, 0.0).in_weather(w, 1.0).moonlit(), 1.0);
+        }
+        assert_eq!(LookPreset::Noon.look().moonlit(), 0.0);
     }
 
+    /// Every layer of the clouds is where it was when the drift comes round.
     #[test]
-    fn only_a_thick_dark_deck_is_a_storm() {
-        use crate::LookPreset;
-        assert_eq!(storm(&LookPreset::GoldenHour.look()), 0.0);
-        assert!(storm(&LookPreset::Overcast.look()) < 0.2);
-        assert!(storm(&LookPreset::Storm.look()) > 0.9);
+    fn the_drift_comes_round_without_a_jump() {
+        let shader = include_str!("shaders/weather_sky.wgsl");
+        let factors: Vec<f32> = shader
+            .split("s.drift.xy * ")
+            .skip(1)
+            .map(|rest| {
+                let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.'));
+                rest[..end.unwrap()].parse().unwrap()
+            })
+            .collect();
+        assert!(factors.len() >= 5);
+        for f in factors {
+            let turns = f * DRIFT_ROUND;
+            assert!((turns - turns.round()).abs() < 1e-3, "{f}");
+        }
     }
 
     #[test]

@@ -681,12 +681,13 @@ fn stages_of(
                 if boxed_line(stats) || stats.is_bridge() || kit {
                     return None;
                 }
-                // The pit made anew shows one look while it is dug.
+                // A trap made anew may show one look while it is dug.
                 models.by_name(&stage_name(name, k)).or_else(|| {
                     let digging = stats.role == Role::Trap && k != FINISHED;
-                    models
-                        .by_name(&format!("{name} Digging"))
+                    [format!("Stage{}", k + 1), "Digging".into(), "Stage1".into()]
+                        .iter()
                         .filter(|_| digging)
+                        .find_map(|look| models.by_name(&format!("{name} {look}")))
                 })
             })
         })
@@ -3923,11 +3924,25 @@ mod tests {
                 // `bridge_kit` and `wall_kit` (bridges.ron, wall-kits.ron).
                 "Bridge ",
                 "Palisade Kit ",
-                "Bone Fence Kit ",
+                "Bone Fence ",
+                "Ossuary Wall ",
+                "Mausoleum Wall ",
                 "Stone Wall ",
                 "Castle Wall ",
+                "Resin Ridge ",
+                "Chitin Wall ",
+                "Thorn Bulwark ",
+                "Light Curtain ",
+                "Glass Wall ",
+                "Singing Wall ",
                 "Stakes",
+                "Bone Stakes ",
+                "Spine Stakes ",
+                "Shard Stakes ",
                 "Cart Barricade ",
+                "Coffin Barricade ",
+                "Husk Barricade ",
+                "Glass Barricade ",
             ]
             .iter()
             .any(|p| n.starts_with(p))
@@ -3938,12 +3953,29 @@ mod tests {
             // An old model whose name a new one took.
             n.starts_with('~')
                 // Works the game has no building for yet.
-                || ["Moat", "Earth Bank"].iter().any(|p| n.starts_with(p))
+                || [
+                    "Moat",
+                    "Earth Bank",
+                    "Gnawed D",
+                    "Spoil Bank",
+                    "Burial D",
+                    "Grave Bank",
+                    "Mirror C",
+                    "Crystal Levee",
+                ]
+                .iter()
+                .any(|p| n.starts_with(p))
+                // The Brood's, Choir's and Concord's own bridges, which are
+                // still built from the timber kit.
+                || ["Chitin Sp", "Glass Sp", "Bone Caus"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
+                || n.starts_with("Cocoon")
                 // Worn looks and the pieces of a fall.
-                || [" Piece", " Damaged", " Breach", " Lost", " Broken", " Partial Gap"]
+                || [" Piece", " Damaged", " Breach", " Lost", " Broken", " Partial Gap", " Rubble", " Cracked", " Sprung", " Burst"]
                     .iter()
                     .any(|p| n.contains(p))
-                || ["Spike Pit Sprung", "Palisade Tips Lost"].contains(&n)
+                || n == "Palisade Tips Lost"
                 || n.starts_with("Palisade Half Run Stage")
                 // The houses and banners the scenery takes (scenery.rs).
                 || ["Grubfolk ", "Banner ", "Haystack", "Market Stall", "Wattle Fence"]

@@ -208,9 +208,18 @@ mod tests {
     use super::*;
     use crate::field::Arrows;
 
-    /// The art of the pack with the realistic look's props.
-    fn realistic() -> (Models<'static>, Art) {
+    /// The models with the realistic look's props among them, or `None` in a
+    /// checkout without the new art files (`GRUBCRAFT_ART`): there these tests
+    /// have nothing to look at.
+    fn models() -> Option<Models<'static>> {
         let models = crate::models::load().unwrap();
+        let there = models.by_name(names().next().unwrap()).is_some();
+        there.then_some(models)
+    }
+
+    /// The art of the pack with the realistic look's props.
+    fn realistic() -> Option<(Models<'static>, Art)> {
+        let models = models()?;
         let table = crate::buildings::Table::new(&crate::data::load());
         let mut art = Art::new(&models, &table, None);
         art.props = Props::new(|n| models.by_name(n), true);
@@ -220,7 +229,7 @@ mod tests {
             1000.0,
             gc_render::Cull::EVERYTHING,
         );
-        (models, art)
+        Some((models, art))
     }
 
     /// Where the shader's tip of `flags` puts the model's front, as (ahead,
@@ -233,7 +242,9 @@ mod tests {
 
     #[test]
     fn an_arrow_points_along_its_flight() {
-        let (_models, mut art) = realistic();
+        let Some((_models, mut art)) = realistic() else {
+            return;
+        };
         let model = art.props.arrow.unwrap();
         for pitch in [0.9, 0.0, -1.3] {
             let cull = gc_render::Cull::EVERYTHING;
@@ -251,7 +262,9 @@ mod tests {
 
     #[test]
     fn the_models_point_and_stand_as_they_are_drawn() {
-        let (models, art) = realistic();
+        let Some((models, art)) = realistic() else {
+            return;
+        };
         let bounds = |m: usize| {
             (models.close_vertices(m)).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| {
                 let p = Vec3::from(v.pos.map(f32::from)) / POSITION_SCALE;
@@ -274,7 +287,9 @@ mod tests {
 
     #[test]
     fn a_ladder_reaches_the_top() {
-        let (models, art) = realistic();
+        let Some((models, art)) = realistic() else {
+            return;
+        };
         for m in art.props.ladders {
             let m = m.unwrap();
             let high = (models.close_vertices(m))
@@ -295,7 +310,9 @@ mod tests {
         for p in [none, painted] {
             assert!(p.arrow.is_none() && p.item.is_none() && p.grave(1).is_none());
         }
-        let (_models, mut art) = realistic();
+        let Some((_models, mut art)) = realistic() else {
+            return;
+        };
         let mut arrows = Arrows::new(4);
         arrows.stick(Vec2::new(2.0, 2.0), Vec2::X, 0.0, 0.0);
         let mut out: Vec<BoxInstance> = Vec::new();
@@ -326,7 +343,9 @@ mod tests {
 
     #[test]
     fn every_name_is_in_the_pack() {
-        let models = crate::models::load().unwrap();
+        let Some(models) = models() else {
+            return;
+        };
         for n in names() {
             assert!(models.by_name(n).is_some(), "{n}");
         }
