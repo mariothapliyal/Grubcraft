@@ -906,6 +906,105 @@ impl Combat {
         }
     }
 
+    pub(crate) fn civil_flags(&self) -> &[bool] {
+        &self.civil
+    }
+
+    pub(crate) fn engine_flags(&self) -> &[Option<crate::siege_kit::Engine>] {
+        &self.engines
+    }
+
+    /// Clear all combat state for a fresh untold scratch run of
+    /// `regiment_capacity` regiments, growing buffers only when needed.
+    pub(crate) fn reset_untold(
+        &mut self,
+        regiment_capacity: usize,
+        civil: &[bool],
+        engines: &[Option<crate::siege_kit::Engine>],
+    ) {
+        debug_assert!(
+            regiment_capacity <= usize::from(FINE_EMPTY),
+            "too many regiments for the fine hash"
+        );
+        let none = RegimentHandle {
+            index: 0,
+            generation: 0,
+        };
+        let zero_block = Block {
+            centre: FxVec2::ZERO,
+            forward: FxVec2::ZERO,
+            right: FxVec2::ZERO,
+            half_width: Fx::ZERO,
+            half_depth: Fx::ZERO,
+        };
+        self.air = Air::CLEAR;
+        self.head.fill(EMPTY);
+        self.entry_next.clear();
+        self.entry_next
+            .resize(regiment_capacity * MAX_CELLS_PER_REGIMENT, EMPTY);
+        self.entry_regiment.clear();
+        self.entry_regiment
+            .resize(regiment_capacity * MAX_CELLS_PER_REGIMENT, 0);
+        self.entries = 0;
+        self.big.clear();
+        if self.big.capacity() < regiment_capacity {
+            self.big.reserve(regiment_capacity - self.big.capacity());
+        }
+        self.fine_head.fill(FINE_EMPTY);
+        self.fine_next.clear();
+        self.fine_next.resize(regiment_capacity, FINE_EMPTY);
+        self.fine_cell.clear();
+        self.fine_cell.resize(regiment_capacity, 0);
+        self.blocks.clear();
+        self.blocks.resize(regiment_capacity, zero_block);
+        self.radius.clear();
+        self.radius.resize(regiment_capacity, Fx::ZERO);
+        self.max_radius = Fx::ZERO;
+        self.max_step = GIVE_GROUND;
+        self.holder.fill(false);
+        self.big_holder = false;
+        self.marked.clear();
+        self.marked.resize(regiment_capacity, false);
+        self.steered.clear();
+        self.steered.resize(regiment_capacity, false);
+        self.seen.clear();
+        self.seen.resize_with(regiment_capacity, || Cell::new(0));
+        self.search.set(0);
+        self.civil.clear();
+        self.civil.extend_from_slice(civil);
+        self.engines.clear();
+        self.engines.extend_from_slice(engines);
+        self.give.clear();
+        self.give.resize(regiment_capacity, FxVec2::ZERO);
+        self.steps.clear();
+        self.steps.resize(regiment_capacity, None);
+        self.drifted = false;
+        self.volleys.alive.fill(false);
+        self.volleys.owner.fill(0);
+        self.volleys.target.fill(none);
+        self.volleys.shooter.fill(Shooter::Regiment(none));
+        self.volleys.from.fill(FxVec2::ZERO);
+        self.volleys.aim.fill(FxVec2::ZERO);
+        self.volleys.launch.fill(0);
+        self.volleys.impact.fill(0);
+        self.volleys.shots.fill(0);
+        self.volleys.damage.fill(0);
+        self.volleys.accuracy.fill(0);
+        self.volleys.kind.fill(TowerShot::Arrows);
+        self.volleys.free.clear();
+        self.volleys.free.extend((0..MAX_VOLLEYS as u32).rev());
+        self.loosed.clear();
+        if self.tower_hits.capacity() > 0 {
+            self.tower_hits = Room::NONE;
+        }
+        self.landed.clear();
+        if self.blows.capacity() > 0 {
+            self.blows = Room::NONE;
+        }
+        self.whiffs.clear();
+        self.tell = false;
+    }
+
     /// The melee blows struck in the last tick, in the order they were
     /// struck (none in a world that tells no one). In a very big battle
     /// some may be left out when there is no room for them.

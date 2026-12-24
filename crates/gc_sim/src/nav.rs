@@ -777,6 +777,32 @@ impl Search {
         self.coarse.reserve(nodes + 2);
     }
 
+    /// Clear all search marks and working lists and make room for `grids`,
+    /// keeping existing heap allocations when they already fit.
+    fn reset_for_grids(&mut self, grids: &[Arc<Grid>]) {
+        self.g.fill(0);
+        self.parent.fill(NONE);
+        self.seen.fill(0);
+        self.want.fill(0);
+        self.weights.fill(0);
+        self.stamp = 0;
+        self.heap.clear();
+        self.node_g.fill(0);
+        self.node_parent.fill(NONE);
+        self.node_seen.fill(0);
+        self.to_goal.fill(0);
+        self.node_stamp = 0;
+        self.node_heap.clear();
+        self.links.clear();
+        self.coarse.clear();
+        self.chain.clear();
+        self.work = 0;
+        self.linked = None;
+        for g in grids {
+            self.fit(g);
+        }
+    }
+
     /// Room for searches inside a sector; [`Search::fit`] makes room for a
     /// grid's portal graph.
     fn new() -> Search {
@@ -1155,6 +1181,17 @@ enum Route {
 /// bringing each up to date when the ground changes, and the cells round
 /// its own gates: the rest it shares with the shared grid (see
 /// [`cells`]).
+/// Cheap, read-only share of a match's walkable grids and side views, kept
+/// in [`crate::ScratchSnapshot`] so worker threads can reuse scratch worlds
+/// without cloning the match's `Nav` buffers on the caller thread.
+#[derive(Clone)]
+pub(crate) struct NavSnapshot {
+    grids: Vec<Arc<Grid>>,
+    view: [u8; MAX_PARTIES],
+    side: [u8; MAX_PARTIES],
+    parties: u8,
+}
+
 #[derive(Clone)]
 pub struct Nav {
     /// The grid each side may walk; empty on an open plane with no map
@@ -1208,6 +1245,15 @@ impl Queue {
             len: 0,
             queued: vec![false; regiments],
         }
+    }
+
+    fn reset(&mut self, regiments: usize) {
+        self.slots.clear();
+        self.slots.resize(regiments, 0);
+        self.head = 0;
+        self.len = 0;
+        self.queued.clear();
+        self.queued.resize(regiments, false);
     }
 
     fn push(&mut self, i: usize) {
@@ -1299,6 +1345,55 @@ impl Nav {
         nav.side = self.side;
         nav.parties = self.parties;
         nav
+    }
+
+    /// Cheap, read-only share of the map's walkable grids and side views, for
+    /// [`crate::ScratchSnapshot`].
+    pub(crate) fn snapshot(&self) -> NavSnapshot {
+        NavSnapshot {
+            grids: self.grids.clone(),
+            view: self.view,
+            side: self.side,
+            parties: self.parties,
+        }
+    }
+
+    /// Build a fresh `Nav` sharing `snap`'s walkable grids for `regiments`.
+    pub(crate) fn from_snapshot(snap: &NavSnapshot, regiments: usize) -> Nav {
+        let mut nav = Nav::on(snap.grids.clone(), regiments);
+        nav.view = snap.view;
+        nav.side = snap.side;
+        nav.parties = snap.parties;
+        nav
+    }
+
+    /// Clear all routes, queues and search buffers and bind to `snap`'s
+    /// shared grids for `regiments`, keeping existing heap allocations when
+    /// they already fit.
+    pub(crate) fn reset_sharing(&mut self, snap: &NavSnapshot, regiments: usize) {
+        self.grids.clear();
+        self.grids.extend(snap.grids.iter().cloned());
+        self.view = snap.view;
+        self.side = snap.side;
+        self.parties = snap.parties;
+        self.search.reset_for_grids(&self.grids);
+        self.route.clear();
+        self.route.resize(regiments, Route::Idle);
+        self.goal.clear();
+        self.goal.resize(regiments, FxVec2::ZERO);
+        self.found.clear();
+        self.found.resize(regiments, FxVec2::ZERO);
+        self.way.clear();
+        self.way.resize(regiments * MAX_WAYPOINTS, FxVec2::ZERO);
+        self.way_len.clear();
+        self.way_len.resize(regiments, 0);
+        self.way_next.clear();
+        self.way_next.resize(regiments, 0);
+        self.partial.clear();
+        self.partial.resize(regiments, false);
+        self.queue.reset(regiments);
+        self.later.reset(regiments);
+        self.owed = 0;
     }
 
     fn on(grids: Vec<Arc<Grid>>, regiments: usize) -> Nav {

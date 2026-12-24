@@ -287,6 +287,19 @@ impl Plans {
         }
     }
 
+    /// Clear every held plan and size the pool for `regiments`, keeping its
+    /// allocations when they already fit.
+    pub(crate) fn reset(&mut self, regiments: usize) {
+        let n = regiments.min(PLANS_EACH * MAX_PARTIES);
+        self.plans.clear();
+        self.plans.resize(n, Plan::NONE);
+        self.owner.clear();
+        self.owner.resize(n, 0);
+        self.held = [0; MAX_PARTIES];
+        self.free.clear();
+        self.free.extend((0..n as PlanIndex).rev());
+    }
+
     pub(crate) fn get(&self, k: PlanIndex) -> Plan {
         self.plans
             .get(usize::from(k))

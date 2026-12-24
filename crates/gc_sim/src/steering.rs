@@ -336,6 +336,11 @@ impl Steering {
         Steering::default()
     }
 
+    /// Clear every steered hero record, keeping the buffer.
+    pub(crate) fn reset(&mut self) {
+        self.list.clear();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }

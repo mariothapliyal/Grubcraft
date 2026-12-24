@@ -109,6 +109,19 @@ impl Prisoners {
         }
     }
 
+    /// Clear every prisoner record and count, growing `gone` only when
+    /// `regiments` exceeds its current room.
+    pub(crate) fn reset(&mut self, regiments: usize) {
+        self.held.clear();
+        self.taken = [0; MAX_PARTIES];
+        self.gone.clear();
+        if self.gone.capacity() < regiments {
+            self.gone.reserve(regiments - self.gone.capacity());
+        }
+        self.no_quarter = [0; MAX_PARTIES];
+        self.told.clear();
+    }
+
     /// Soldiers `player` has taken in the match.
     pub(crate) fn taken(&self, player: PlayerId) -> u32 {
         self.taken.get(usize::from(player)).copied().unwrap_or(0)

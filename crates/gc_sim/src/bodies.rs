@@ -188,6 +188,17 @@ impl Scratch {
             pos: Vec::with_capacity(MOST_PUSHED),
         }
     }
+
+    /// Clear the working lists for a fresh scratch run, keeping their room.
+    pub(crate) fn reset(&mut self) {
+        self.men.clear();
+        self.at.clear();
+        self.cell.clear();
+        self.starts.fill(0);
+        self.next.clear();
+        self.order.clear();
+        self.pos.clear();
+    }
 }
 
 impl Default for Scratch {

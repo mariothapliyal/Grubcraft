@@ -16,9 +16,29 @@ use gc_fixed::{Angle, Fx, FxVec2, Pcg32};
 use crate::combat::Combat;
 use crate::formation::MAX_MODELS;
 use crate::morale::{self, MoraleState};
+use crate::nav::{Nav, NavSnapshot};
 use crate::regiments::{RegimentHandle, RegimentView, Regiments};
+use crate::sky::SkyState;
 use crate::vision::Vision;
-use crate::{Formation, PlayerId, UnitId, World, streams};
+use crate::{Formation, PlayerId, Stances, Terrain, UnitId, UnitStats, World, streams};
+
+/// Read-only snapshot of a match's map and round metadata, cheap enough to
+/// capture on the main thread and share across rehearsal workers.
+#[derive(Clone)]
+pub struct ScratchSnapshot {
+    tick: u32,
+    fogged: bool,
+    map_tiles: u32,
+    units: Vec<UnitStats>,
+    stances: Stances,
+    terrain: Terrain,
+    sky: SkyState,
+    fires: crate::fire::Fires,
+    flood: crate::flood::Flood,
+    combat_civil: Vec<bool>,
+    combat_engines: Vec<Option<crate::siege_kit::Engine>>,
+    nav: NavSnapshot,
+}
 
 /// A regiment as it stands mid-battle: what [`World::spawn_standing`] puts on
 /// the field. Everything here is something a player can see of a regiment.
@@ -161,6 +181,134 @@ impl World {
             regiments: Regiments::with_capacity(n),
         }
         .with_air()
+    }
+
+    /// Capture a lightweight read-only snapshot of this world's shared map
+    /// grids and round metadata so rehearsal workers can initialize or reset
+    /// scratch worlds off the main thread.
+    pub fn scratch_snapshot(&self) -> ScratchSnapshot {
+        ScratchSnapshot {
+            tick: self.tick,
+            fogged: self.vision.fogged(),
+            map_tiles: self.map_tiles,
+            units: self.units.clone(),
+            stances: self.stances.clone(),
+            terrain: self.terrain.clone(),
+            sky: self.sky.clone(),
+            fires: self.fires.clone(),
+            flood: self.flood.clone(),
+            combat_civil: self.combat.civil_flags().to_vec(),
+            combat_engines: self.combat.engine_flags().to_vec(),
+            nav: self.nav.snapshot(),
+        }
+    }
+
+    /// Build a fresh scratch world from `snap` with room for `capacity`
+    /// regiments and random streams seeded from `seed`.
+    pub fn from_snapshot(snap: &ScratchSnapshot, capacity: u32, seed: u64) -> World {
+        let n = capacity.max(1);
+        let mut vision = Vision::new(n as usize, &snap.terrain, &snap.stances);
+        if snap.fogged {
+            vision.fog(n as usize, 0, snap.map_tiles);
+        }
+        let mut combat = Combat::new(n as usize).untold();
+        combat.reset_untold(n as usize, &snap.combat_civil, &snap.combat_engines);
+        World {
+            tick: snap.tick,
+            rng: Pcg32::new(seed, streams::WORLD),
+            combat_rng: Pcg32::new(seed, streams::COMBAT),
+            combat,
+            body_scratch: crate::bodies::Scratch::new(),
+            units: snap.units.clone(),
+            map_tiles: snap.map_tiles,
+            nav: Nav::from_snapshot(&snap.nav, n as usize),
+            stances: snap.stances.clone(),
+            terrain: snap.terrain.clone(),
+            vision,
+            deploy: crate::deploy::Deployment::default(),
+            champions: None,
+            generals: None,
+            judge: crate::verdict::Judge::default(),
+            events: crate::events::Events::none(),
+            scratch: true,
+            conquest: None,
+            sky: snap.sky.clone(),
+            fires: snap.fires.clone(),
+            flood: snap.flood.clone(),
+            stranded: Vec::new(),
+            flood_fords: None,
+            brigades: crate::brigades::Brigades::new(n as usize),
+            prisoners: crate::prisoners::Prisoners::with_capacity(n as usize),
+            roster: Vec::new(),
+            heroes: crate::heroes::Heroes::new(),
+            steering: crate::steering::Steering::new(),
+            camps: crate::camps::Camps::default(),
+            camp_moves: Vec::new(),
+            hamlets: crate::hamlets::Hamlets::default(),
+            sites: crate::sites::Sites::default(),
+            companies: crate::companies::Companies::default(),
+            titan: crate::titan::Titan::default(),
+            shrines: crate::shrines::Shrines::default(),
+            gut_fog: crate::gut_fog::GutFog::seeded(0),
+            siege: None,
+            hamlet_moves: Vec::new(),
+            regiments: Regiments::with_capacity(n),
+        }
+        .with_air()
+    }
+
+    /// Clear and reinitialize this scratch world in place from `snap`,
+    /// growing buffers only when `capacity` exceeds their current capacity.
+    pub fn reset_from(&mut self, snap: &ScratchSnapshot, capacity: u32, seed: u64) {
+        let n = capacity.max(1);
+        let cap = n as usize;
+        self.tick = snap.tick;
+        self.rng = Pcg32::new(seed, streams::WORLD);
+        self.combat_rng = Pcg32::new(seed, streams::COMBAT);
+        self.combat
+            .reset_untold(cap, &snap.combat_civil, &snap.combat_engines);
+        self.body_scratch.reset();
+        self.units.clone_from(&snap.units);
+        self.map_tiles = snap.map_tiles;
+        self.nav.reset_sharing(&snap.nav, cap);
+        self.stances.clone_from(&snap.stances);
+        self.terrain.clone_from(&snap.terrain);
+        self.vision.reset(
+            cap,
+            &self.terrain,
+            &self.stances,
+            snap.fogged,
+            snap.map_tiles,
+        );
+        self.deploy = crate::deploy::Deployment::default();
+        self.champions = None;
+        self.generals = None;
+        self.judge = crate::verdict::Judge::default();
+        self.events = crate::events::Events::none();
+        self.scratch = true;
+        self.conquest = None;
+        self.sky.clone_from(&snap.sky);
+        self.fires.clone_from(&snap.fires);
+        self.flood.clone_from(&snap.flood);
+        self.stranded.clear();
+        self.flood_fords = None;
+        self.brigades.reset(cap);
+        self.prisoners.reset(cap);
+        self.roster.clear();
+        self.heroes.reset();
+        self.steering.reset();
+        self.camps = crate::camps::Camps::default();
+        self.camp_moves.clear();
+        self.hamlets = crate::hamlets::Hamlets::default();
+        self.sites = crate::sites::Sites::default();
+        self.companies = crate::companies::Companies::default();
+        self.titan = crate::titan::Titan::default();
+        self.shrines = crate::shrines::Shrines::default();
+        self.gut_fog = crate::gut_fog::GutFog::seeded(0);
+        self.siege = None;
+        self.hamlet_moves.clear();
+        self.regiments.reset(n);
+        self.set_air();
     }
 
     /// Put a regiment on the field as `s` describes it, mid-battle (engine
@@ -327,6 +475,118 @@ mod tests {
             world.tick(&commands);
             copy.tick(&commands);
             assert_eq!(slots(&copy), slots(&world), "after {t} ticks");
+        }
+    }
+
+    #[test]
+    fn scratch_snapshot_is_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<super::ScratchSnapshot>();
+    }
+
+    /// A scratch world dirtied by a prior playout and reset via
+    /// [`World::reset_from`] produces the exact same [`World::state_hash`] as a
+    /// fresh [`World::scratch`] after spawning standing regiments and ticking
+    /// for 200 ticks (including across capacity changes and fog of war).
+    #[test]
+    fn reset_from_matches_fresh_scratch_state_hash() {
+        let nav = ribs_map(256);
+        let mut world = World::new(&MatchSetup {
+            seed: 41,
+            capacities: Capacities::default(),
+            units: &DRILL_UNITS,
+            map_tiles: 256,
+            nav: &nav,
+            teams: &[0, 1],
+            ground: Ground::FLAT,
+            champions: false,
+            sky: crate::Sky::STILL,
+            generals: false,
+        });
+        let mut drill = Drill::new(13);
+        drill.regiments_per_player = 12;
+        drill.unit_of = |p, _, _| [0, 1, 2, 3][p as usize % 4];
+        let mut commands = Vec::new();
+        for _ in 0..400 {
+            drill.commands_for(&world, &mut commands);
+            world.tick(&commands);
+        }
+
+        let standings: Vec<_> = world
+            .regiments
+            .iter()
+            .map(|r| (r.handle, super::Standing::of(&r, false)))
+            .collect();
+        let cap = standings
+            .iter()
+            .map(|(h, _)| h.index + 1)
+            .max()
+            .unwrap_or(1);
+
+        let snap = world.scratch_snapshot();
+        // Dirty a reusable scratch world with a different seed, smaller initial
+        // capacity (to exercise buffer growth), and active melee/volleys/routes.
+        let mut reused = World::from_snapshot(&snap, cap.saturating_sub(4).max(1), 999);
+        for (h, s) in standings.iter().take(cap.saturating_sub(4).max(1) as usize) {
+            reused.spawn_standing(s, Some(*h));
+        }
+        let mut dirty_drill = Drill::new(99);
+        for _ in 0..120 {
+            dirty_drill.commands_for(&reused, &mut commands);
+            reused.tick(&commands);
+        }
+
+        // Now reset `reused` from `snap` and compare tick-for-tick against a
+        // fresh `World::scratch` for 200 ticks.
+        let seed = 0x1234_5678_9abc_def0;
+        let mut fresh = world.scratch(cap, seed);
+        reused.reset_from(&snap, cap, seed);
+
+        for (h, s) in &standings {
+            assert_eq!(
+                reused.spawn_standing(s, Some(*h)),
+                fresh.spawn_standing(s, Some(*h))
+            );
+        }
+        assert_eq!(
+            reused.state_hash(),
+            fresh.state_hash(),
+            "state hash mismatch immediately after spawn_standing"
+        );
+
+        let mut play_drill = Drill::new(77);
+        for t in 0..200 {
+            play_drill.commands_for(&fresh, &mut commands);
+            fresh.tick(&commands);
+            reused.tick(&commands);
+            assert_eq!(
+                reused.state_hash(),
+                fresh.state_hash(),
+                "state hash mismatch after {t} ticks (systems: reused={:?} fresh={:?})",
+                reused.system_hashes(),
+                fresh.system_hashes()
+            );
+        }
+
+        // Also test resetting to a smaller capacity than currently allocated.
+        let small_cap = (cap / 2).max(1);
+        let mut fresh_small = world.scratch(small_cap, seed ^ 1);
+        reused.reset_from(&snap, small_cap, seed ^ 1);
+        for (h, s) in standings.iter().filter(|(h, _)| h.index < small_cap) {
+            assert_eq!(
+                reused.spawn_standing(s, Some(*h)),
+                fresh_small.spawn_standing(s, Some(*h))
+            );
+        }
+        for t in 0..50 {
+            play_drill.commands_for(&fresh_small, &mut commands);
+            fresh_small.tick(&commands);
+            reused.tick(&commands);
+            assert_eq!(
+                reused.state_hash(),
+                fresh_small.state_hash(),
+                "shrunk-capacity state hash mismatch after {t} ticks"
+            );
         }
     }
 }

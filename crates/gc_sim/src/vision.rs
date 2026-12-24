@@ -342,6 +342,113 @@ impl Vision {
         self.fog
     }
 
+    /// Clear all sight and fog state for a fresh scratch run of `capacity`
+    /// regiments, keeping existing heap allocations when they already fit.
+    pub(crate) fn reset(
+        &mut self,
+        capacity: usize,
+        terrain: &Terrain,
+        stances: &Stances,
+        fogged: bool,
+        map_tiles: u32,
+    ) {
+        self.air = Air::CLEAR;
+        self.active = terrain.has_cover() || fogged;
+        self.allies = [0u8; PARTIES];
+        for (p, mask) in self.allies.iter_mut().enumerate() {
+            for q in 0..PARTIES {
+                if !stances.hostile(p as PlayerId, q as PlayerId) {
+                    *mask |= 1 << q;
+                }
+            }
+        }
+        if self.active {
+            self.tracked.clear();
+            self.tracked.resize(capacity, None);
+            self.sighting.clear();
+            self.sighting.resize(capacity * PARTIES, 0);
+            self.linger.clear();
+            self.linger.resize(capacity * PARTIES, 0);
+            self.revealed.clear();
+            self.revealed.resize(capacity, 0);
+            self.off_guard.clear();
+            self.off_guard.resize(capacity, 0);
+            self.was_engaged.clear();
+            self.was_engaged.resize(capacity, false);
+            self.lit.clear();
+            self.lit.resize(capacity, false);
+            self.dark_only.clear();
+            self.dark_only.resize(capacity, false);
+            self.from_dark.clear();
+            self.from_dark.resize(capacity, false);
+            self.in_fire.clear();
+            self.in_fire.resize(capacity, false);
+            self.fire_lit.clear();
+            self.fire_lit.resize(capacity, false);
+            self.in_fog.clear();
+            self.in_fog.resize(capacity, false);
+            self.ambushes.clear();
+            if self.ambushes.capacity() < MAX_AMBUSHES {
+                self.ambushes
+                    .reserve(MAX_AMBUSHES - self.ambushes.capacity());
+            }
+        } else {
+            self.tracked.clear();
+            self.sighting.clear();
+            self.linger.clear();
+            self.revealed.clear();
+            self.off_guard.clear();
+            self.was_engaged.clear();
+            self.lit.clear();
+            self.dark_only.clear();
+            self.from_dark.clear();
+            self.in_fire.clear();
+            self.fire_lit.clear();
+            self.in_fog.clear();
+            self.ambushes.clear();
+        }
+        self.fog = fogged;
+        if fogged {
+            self.in_sight.clear();
+            self.in_sight.resize(capacity, 0);
+            self.sight_linger.clear();
+            self.sight_linger.resize(capacity * PARTIES, 0);
+            self.unlooked.clear();
+            self.unlooked.resize(capacity, false);
+            self.posts.clear();
+            if self.posts.capacity() < WATCHES {
+                self.posts.reserve(WATCHES - self.posts.capacity());
+            }
+            self.by_cell.clear();
+            if self.by_cell.capacity() < WATCHES {
+                self.by_cell.reserve(WATCHES - self.by_cell.capacity());
+            }
+            self.rumours.clear();
+            if self.rumours.capacity() < WATCHES {
+                self.rumours.reserve(WATCHES - self.rumours.capacity());
+            }
+            self.cells = (map_tiles as usize).div_ceil(POST_CELL as usize).max(1);
+            self.cell_start.clear();
+            self.cell_start.resize(self.cells * self.cells + 1, 0);
+        } else {
+            self.in_sight.clear();
+            self.sight_linger.clear();
+            self.unlooked.clear();
+            self.posts.clear();
+            self.by_cell.clear();
+            self.rumours.clear();
+            self.cells = 0;
+            self.cell_start.clear();
+        }
+        if self.banks.capacity() > 0 {
+            self.banks = Room::NONE;
+        }
+        self.post_sight = Fx::ZERO;
+        self.post_radius = Fx::ZERO;
+        self.any_lit = false;
+        self.post_lit_sight = Fx::ZERO;
+    }
+
     /// Room for `n` fog banks, made when the match starts.
     pub(crate) fn reserve_banks(&mut self, n: usize) {
         self.banks = Room::of(n);

@@ -198,6 +198,13 @@ impl Heroes {
         }
     }
 
+    /// Clear every hero and zone, keeping the reserved buffers.
+    pub(crate) fn reset(&mut self) {
+        self.list.clear();
+        self.zones.clear();
+        self.near.clear();
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Hero> {
         self.list.iter()
     }

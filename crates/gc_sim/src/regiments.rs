@@ -380,6 +380,38 @@ macro_rules! regiment_fields {
                 }
             }
 
+            /// Clear every regiment slot and size the pool for `capacity`,
+            /// reusing existing heap allocations when they already fit.
+            pub(crate) fn reset(&mut self, capacity: u32) {
+                let n = capacity as usize;
+                self.party_morale.fill(0);
+                self.alive.clear();
+                self.alive.resize(n, false);
+                self.generation.clear();
+                self.generation.resize(n, 0);
+                self.hp.clear();
+                self.hp.resize(n * MAX_MODELS as usize, 0);
+                self.men.clear();
+                self.men.resize(n * MAX_MODELS as usize, Body::default());
+                self.plan.clear();
+                self.plan.resize(n, NO_PLAN);
+                self.plans.reset(n);
+                self.why.clear();
+                self.why.resize(n, 0);
+                self.step_with.clear();
+                self.step_with.resize(n, 0);
+                self.files_floor.clear();
+                self.files_floor.resize(n, 0);
+                self.step_arc.clear();
+                self.step_arc.resize(n, Fx::ZERO);
+                $(
+                    self.$name.clear();
+                    self.$name.resize(n, $free);
+                )*
+                self.free.clear();
+                self.free.extend((0..capacity).rev());
+            }
+
             /// Slot `i` as a free slot holds it (its handle aside).
             fn reset_slot(&mut self, i: usize) {
                 self.hp[i * MAX_MODELS as usize..][..MAX_MODELS as usize].fill(0);

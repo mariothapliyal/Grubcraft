@@ -643,6 +643,20 @@ impl Brigades {
         }
     }
 
+    /// Clear every brigade and size member tables for `regiments`, keeping
+    /// existing heap allocations when they already fit.
+    pub(crate) fn reset(&mut self, regiments: usize) {
+        self.pool.fill(Brigade::FREE);
+        self.live = 0;
+        self.of.clear();
+        self.of.resize(regiments, 0);
+        self.members.clear();
+        self.members.resize(regiments, Member::NONE);
+        self.list.clear();
+        self.room.fill([Fx::ZERO; 2]);
+        self.leg.fill(FxVec2::ZERO);
+    }
+
     /// The place in `pool` of the brigade regiment slot `i` marches in, if
     /// it marches in one. Not the brigade of one that died in the slot
     /// since the last step, which a regiment raised there in the meantime

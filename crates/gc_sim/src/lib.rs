@@ -114,7 +114,7 @@ pub use conquest::{ConquestSetup, ConquestUnit};
 pub use economy::{Bank, Economy, NodeSetup, NodeView, Resource, TradePost};
 pub use events::Shooter;
 pub use fire::Burn;
-pub use fork::Standing;
+pub use fork::{ScratchSnapshot, Standing};
 pub use generals::General;
 pub use hash::StateHasher;
 pub use morale::MoraleState;

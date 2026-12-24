@@ -30,13 +30,14 @@
 //! too slow to finish in time waits for it, except in a game played live,
 //! where the answer is taken when it is ready: see [`crate::Minds::live`]).
 
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
-use std::thread::{self, JoinHandle};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use gc_platform::tagged_alloc::Tag;
-use gc_platform::thread::{spawn_scoped_tagged, spawn_tagged, workers_leaving};
-use gc_sim::{MoraleState, PlayerCommand, PlayerId, Standing, World};
+use gc_platform::thread::{spawn_named, workers_leaving};
+use gc_sim::{MoraleState, PlayerCommand, PlayerId, ScratchSnapshot, Standing, World};
 
 use crate::captain::{self, Captain, Doctrine, Plan, Stance};
 use crate::difficulty::{Difficulty, Knobs};
@@ -93,13 +94,132 @@ pub struct Round {
     /// The tick the field was set out from, and the tick to take the answer.
     pub asked: u32,
     pub due: u32,
-    job: Option<JoinHandle<Vec<(Plan, f32)>>>,
-    stop: Arc<AtomicBool>,
+    state: Arc<RoundState>,
 }
 
 impl Drop for Round {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.state.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+struct RoundResults {
+    scores: Vec<f32>,
+    completed: usize,
+    panicked: bool,
+}
+
+struct RoundState {
+    snapshot: ScratchSnapshot,
+    capacity: u32,
+    brief: Brief,
+    plans: Vec<Plan>,
+    total: usize,
+    next: AtomicUsize,
+    remaining: AtomicUsize,
+    stop: AtomicBool,
+    done: Mutex<RoundResults>,
+    cv: Condvar,
+}
+
+struct PoolInner {
+    queue: Mutex<VecDeque<Arc<RoundState>>>,
+    cv: Condvar,
+}
+
+struct RehearsalPool {
+    inner: Arc<PoolInner>,
+    #[cfg(test)]
+    workers: usize,
+}
+
+static POOL: OnceLock<RehearsalPool> = OnceLock::new();
+
+fn pool() -> &'static RehearsalPool {
+    POOL.get_or_init(RehearsalPool::new)
+}
+
+impl RehearsalPool {
+    fn new() -> RehearsalPool {
+        let workers = workers_leaving(SPARE_CORES);
+        let inner = Arc::new(PoolInner {
+            queue: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+        });
+        for _ in 0..workers {
+            let pool = inner.clone();
+            spawn_named(Tag::Ai, "ai-rehearsal", move || worker_loop(pool))
+                .expect("failed to spawn ai-rehearsal worker");
+        }
+        RehearsalPool {
+            inner,
+            #[cfg(test)]
+            workers,
+        }
+    }
+
+    fn submit(&self, round: Arc<RoundState>) {
+        {
+            let mut q = self.inner.queue.lock().unwrap();
+            q.push_back(round);
+        }
+        self.inner.cv.notify_all();
+    }
+}
+
+fn worker_loop(pool: Arc<PoolInner>) {
+    let mut scratch: Option<World> = None;
+    let mut view = Perception::new();
+    let mut out: Vec<PlayerCommand> = Vec::new();
+    loop {
+        let (round, j) = {
+            let mut q = pool.queue.lock().unwrap();
+            loop {
+                if let Some(front) = q.front() {
+                    if front.stop.load(Ordering::Relaxed) {
+                        q.pop_front();
+                        continue;
+                    }
+                    let j = front.next.fetch_add(1, Ordering::Relaxed);
+                    if j < front.total {
+                        break (front.clone(), j);
+                    }
+                    q.pop_front();
+                    continue;
+                }
+                q = pool.cv.wait(q).unwrap();
+            }
+        };
+        let seeds = SEEDS as usize;
+        let plan = round.plans[j / seeds];
+        let k = (j % seeds) as u64;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            if round.stop.load(Ordering::Relaxed) {
+                return 0.0;
+            }
+            let seed = round.brief.seed ^ (k << 32);
+            let world = match &mut scratch {
+                Some(w) => {
+                    w.reset_from(&round.snapshot, round.capacity, seed);
+                    w
+                }
+                None => scratch.insert(World::from_snapshot(&round.snapshot, round.capacity, seed)),
+            };
+            play(world, &mut view, &mut out, &round.brief, plan, seed)
+        }));
+        let mut results = round.done.lock().unwrap();
+        match result {
+            Ok(score) => results.scores[j] = score,
+            Err(_) => {
+                results.panicked = true;
+                scratch = None;
+            }
+        }
+        results.completed += 1;
+        let left = round.remaining.fetch_sub(1, Ordering::Release) - 1;
+        if left == 0 {
+            round.cv.notify_all();
+        }
     }
 }
 
@@ -138,7 +258,7 @@ impl Round {
             .max()
             .unwrap_or(1);
         let seed = u64::from(view.tick) << 8 | u64::from(mind.party);
-        let template = world.scratch(capacity, seed);
+        let snapshot = world.scratch_snapshot();
         let brief = Brief {
             party: mind.party,
             view: view.clone(),
@@ -153,32 +273,57 @@ impl Round {
             foes,
             seed,
         };
-        let stop = Arc::new(AtomicBool::new(false));
-        let job = {
-            let stop = stop.clone();
-            spawn_tagged(Tag::Ai, move || {
-                rehearse_all(&template, &brief, &plans, &stop)
-            })
-        };
+        let total = plans.len() * SEEDS as usize;
+        let state = Arc::new(RoundState {
+            snapshot,
+            capacity,
+            brief,
+            plans,
+            total,
+            next: AtomicUsize::new(0),
+            remaining: AtomicUsize::new(total),
+            stop: AtomicBool::new(false),
+            done: Mutex::new(RoundResults {
+                scores: vec![0.0; total],
+                completed: 0,
+                panicked: false,
+            }),
+            cv: Condvar::new(),
+        });
+        pool().submit(state.clone());
         Some(Round {
             asked: view.tick,
             due: view.tick + DELAY,
-            job: Some(job),
-            stop,
+            state,
         })
     }
 
     /// Whether the round's rehearsals are done.
     pub fn ready(&self) -> bool {
-        self.job.as_ref().is_some_and(JoinHandle::is_finished)
+        self.state.remaining.load(Ordering::Acquire) == 0
     }
 
     /// Wait for the round's rehearsals and pick the plan to follow;
     /// `current` is the plan it follows now, which a new one must beat by
     /// [`STICK`] to replace.
-    pub fn finish(mut self, current: Option<Plan>) -> Verdict {
-        let job = self.job.take().expect("a round is finished once");
-        let mut plans = job.join().expect("a rehearsal panicked");
+    pub fn finish(self, current: Option<Plan>) -> Verdict {
+        let scores = {
+            let mut results = self.state.done.lock().unwrap();
+            while results.completed < self.state.total {
+                results = self.state.cv.wait(results).unwrap();
+            }
+            assert!(!results.panicked, "a rehearsal panicked");
+            std::mem::take(&mut results.scores)
+        };
+        let seeds = SEEDS as usize;
+        // Summed in the same order every time, so the same on every machine.
+        let mut plans: Vec<(Plan, f32)> = self
+            .state
+            .plans
+            .iter()
+            .zip(scores.chunks(seeds))
+            .map(|(&plan, mine)| (plan, mine.iter().sum::<f32>() / SEEDS as f32))
+            .collect();
         plans.sort_by(|a, b| b.1.total_cmp(&a.1));
         let before = current.and_then(|c| plans.iter().find(|(p, _)| *p == c).map(|(_, s)| *s));
         let (mut plan, mut score) = plans[0];
@@ -229,64 +374,19 @@ fn plans_for(view: &Perception, terrain: &Terrain, mind: &Mind) -> Vec<Plan> {
     plans
 }
 
-/// Play every plan [`SEEDS`] times, spread over the machine's cores less
-/// [`SPARE_CORES`] (kept for the game), and average each plan's scores
-/// (unless `stop` is set first). The results are the same whatever the cores.
-fn rehearse_all(
-    template: &World,
+/// Play `plan` once, with `seed`, on `world` (already reset to the round's
+/// snapshot) set out as the brief's view shows the field, and score how it
+/// went.
+fn play(
+    world: &mut World,
+    view: &mut Perception,
+    out: &mut Vec<PlayerCommand>,
     brief: &Brief,
-    plans: &[Plan],
-    stop: &AtomicBool,
-) -> Vec<(Plan, f32)> {
-    let seeds = SEEDS as usize;
-    let jobs = plans.len() * seeds;
-    let workers = workers_leaving(SPARE_CORES);
-    let capacity = template.regiments.capacity() as u32;
-    let next = AtomicUsize::new(0);
-    let mut scores = vec![0.0; jobs];
-    thread::scope(|s| {
-        let handles: Vec<_> = (0..workers.min(jobs))
-            .map(|_| {
-                // A world can't be shared between threads: each worker sets
-                // out from its own empty copy of the map.
-                let map = template.scratch(capacity, 0);
-                let next = &next;
-                // Rehearsals take very different times (some are decided in
-                // seconds), so each worker takes the next one when done.
-                spawn_scoped_tagged(s, Tag::Ai, move || {
-                    let mut done = Vec::new();
-                    loop {
-                        let j = next.fetch_add(1, Ordering::Relaxed);
-                        if j >= jobs || stop.load(Ordering::Relaxed) {
-                            return done;
-                        }
-                        let k = (j % seeds) as u64;
-                        done.push((j, play(&map, brief, plans[j / seeds], k)));
-                    }
-                })
-            })
-            .collect();
-        for h in handles {
-            for (j, score) in h.join().expect("a rehearsal panicked") {
-                scores[j] = score;
-            }
-        }
-    });
-    // Summed in the same order every time, so the same on every machine.
-    plans
-        .iter()
-        .zip(scores.chunks(seeds))
-        .map(|(&plan, mine)| (plan, mine.iter().sum::<f32>() / SEEDS as f32))
-        .collect()
-}
-
-/// Play `plan` once, with luck `k`, on `map` (an empty scratch world) set
-/// out as the brief's view shows the field, and score how it went.
-fn play(map: &World, brief: &Brief, plan: Plan, k: u64) -> f32 {
+    plan: Plan,
+    seed: u64,
+) -> f32 {
     let party = brief.party;
     let start = &brief.view;
-    let seed = brief.seed ^ k << 32;
-    let mut world = map.scratch(map.regiments.capacity() as u32, seed);
     for r in &start.regiments {
         world.spawn_standing(&standing(r), Some(r.handle));
     }
@@ -326,17 +426,15 @@ fn play(map: &World, brief: &Brief, plan: Plan, k: u64) -> f32 {
             guess.map_or_else(Captain::new, |g| g.captain.clone()),
         ));
     }
-    let mut out: Vec<PlayerCommand> = Vec::new();
     let end = world.tick_count() + HORIZON;
     let mut held: Option<(PlayerId, u32)> = None;
     while world.tick_count() < end {
         out.clear();
-        minds.tick(&world, &mut out);
-        world.tick(&out);
+        minds.tick(world, out);
+        world.tick(out);
         if world.tick_count().is_multiple_of(TICKS as u32) {
-            let mut view = Perception::new();
-            view.capture(&world);
-            held = match (crate::holding_the_field(&view), held) {
+            view.capture(world);
+            held = match (crate::holding_the_field(view), held) {
                 (Some(p), Some((q, since))) if p == q => Some((q, since)),
                 (Some(p), _) => Some((p, world.tick_count())),
                 (None, _) => None,
@@ -346,9 +444,8 @@ fn play(map: &World, brief: &Brief, plan: Plan, k: u64) -> f32 {
             }
         }
     }
-    let mut end = Perception::new();
-    end.capture(&world);
-    score(start, &end, party)
+    view.capture(world);
+    score(start, view, party)
 }
 
 /// How a regiment the mind sees stands, to set out in a scratch world.
@@ -434,4 +531,212 @@ fn middling() -> &'static Personality {
         },
         army: crate::army::Preset::Balanced,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gc_sim::scenario::DRILL_UNITS;
+    use gc_sim::{Capacities, Ground, MatchSetup, PlayerCommand, Sky, UnitId, World};
+    use glam::Vec2;
+
+    use super::*;
+    use crate::army::{deploy, spawn_commands};
+
+    const COMPACT_ARMY: [UnitId; 2] = [0, 0];
+
+    fn skirmish_world(parties: u8, army: &[UnitId]) -> (World, Arc<Terrain>) {
+        let mut world = World::new(&MatchSetup {
+            seed: 7,
+            capacities: Capacities { regiments: 64 },
+            units: &DRILL_UNITS,
+            map_tiles: 256,
+            nav: &[],
+            teams: &[],
+            ground: Ground::FLAT,
+            champions: false,
+            sky: Sky::STILL,
+            generals: false,
+        });
+        let terrain = Arc::new(Terrain::open(256));
+        let mut out: Vec<PlayerCommand> = Vec::new();
+        for p in 0..parties {
+            let angle = std::f32::consts::TAU * f32::from(p) / f32::from(parties);
+            let dir = Vec2::new(angle.cos(), angle.sin());
+            let centre = Vec2::splat(128.0) - dir * 30.0;
+            let placed = deploy(&DRILL_UNITS, army, centre, dir, &terrain);
+            spawn_commands(p, &placed, &mut out);
+        }
+        world.tick(&out);
+        (world, terrain)
+    }
+
+    #[test]
+    fn shared_pool_is_bounded_and_deterministic_across_concurrent_warlords() {
+        let (world, terrain) = skirmish_world(4, &COMPACT_ARMY);
+        let mut view = Perception::new();
+        view.capture(&world);
+
+        let mut minds: Vec<Mind> = (0..4)
+            .map(|party| {
+                Mind::new(MindConfig {
+                    party,
+                    difficulty: Difficulty::Warlord,
+                    personality: usize::from(party),
+                    seed: 100 + u64::from(party),
+                })
+            })
+            .collect();
+
+        // Start 4 concurrent Warlord rounds on the shared pool.
+        let rounds: Vec<Round> = minds
+            .iter_mut()
+            .map(|m| {
+                Round::start(&world, &view, &terrain, m, Vec::new())
+                    .expect("warlord should have plans to rehearse")
+            })
+            .collect();
+        assert_eq!(pool().workers, workers_leaving(SPARE_CORES));
+
+        let verdicts_a: Vec<Verdict> = rounds.into_iter().map(|r| r.finish(None)).collect();
+
+        // Run again and verify bit-for-bit identical verdicts and plan scores.
+        let rounds_b: Vec<Round> = minds
+            .iter_mut()
+            .map(|m| {
+                Round::start(&world, &view, &terrain, m, Vec::new())
+                    .expect("warlord should have plans to rehearse")
+            })
+            .collect();
+        let verdicts_b: Vec<Verdict> = rounds_b.into_iter().map(|r| r.finish(None)).collect();
+
+        for (a, b) in verdicts_a.iter().zip(&verdicts_b) {
+            assert_eq!(a.plan, b.plan);
+            assert_eq!(a.score.to_bits(), b.score.to_bits());
+            assert_eq!(a.plans.len(), b.plans.len());
+            for ((pa, sa), (pb, sb)) in a.plans.iter().zip(&b.plans) {
+                assert_eq!(pa, pb);
+                assert_eq!(sa.to_bits(), sb.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn dropping_unfinished_round_cancels_cleanly() {
+        let (world, terrain) = skirmish_world(2, &COMPACT_ARMY);
+        let mut view = Perception::new();
+        view.capture(&world);
+        let mind = Mind::new(MindConfig {
+            party: 0,
+            difficulty: Difficulty::Warlord,
+            personality: 0,
+            seed: 42,
+        });
+        let round = Round::start(&world, &view, &terrain, &mind, Vec::new())
+            .expect("warlord should have plans");
+        let state = round.state.clone();
+        drop(round);
+        assert!(state.stop.load(Ordering::Relaxed));
+
+        // Pool remains healthy and finishes a subsequent round normally.
+        let follow = Round::start(&world, &view, &terrain, &mind, Vec::new())
+            .expect("warlord should have plans");
+        let verdict = follow.finish(None);
+        assert!(!verdict.plans.is_empty());
+    }
+
+    /// Measures `Round::start` main-thread latency and verifies that 6
+    /// concurrent Warlords share the single bounded pool.
+    #[test]
+    #[ignore = "benchmark"]
+    fn bench_round_start_and_six_warlords() {
+        use std::time::Instant;
+
+        let nav = gc_sim::scenario::ribs_map(256);
+        let mut world = World::new(&MatchSetup {
+            seed: 19,
+            capacities: Capacities::default(),
+            units: &DRILL_UNITS,
+            map_tiles: 256,
+            nav: &nav,
+            teams: &[],
+            ground: Ground::FLAT,
+            champions: false,
+            sky: Sky::STILL,
+            generals: false,
+        });
+        let terrain = Arc::new(Terrain::open(256));
+        let army: [UnitId; 6] = [0, 0, 3, 1, 2, 2];
+        let mut out: Vec<PlayerCommand> = Vec::new();
+        for p in 0..6 {
+            let angle = std::f32::consts::TAU * f32::from(p) / 6.0;
+            let dir = Vec2::new(angle.cos(), angle.sin());
+            let centre = Vec2::splat(128.0) - dir * 40.0;
+            let placed = deploy(&DRILL_UNITS, &army, centre, dir, &terrain);
+            spawn_commands(p, &placed, &mut out);
+        }
+        world.tick(&out);
+        let mut view = Perception::new();
+        view.capture(&world);
+
+        let minds: Vec<Mind> = (0..6)
+            .map(|party| {
+                Mind::new(MindConfig {
+                    party,
+                    difficulty: Difficulty::Warlord,
+                    personality: usize::from(party),
+                    seed: 200 + u64::from(party),
+                })
+            })
+            .collect();
+
+        // Warm up the pool once.
+        let warm = Round::start(&world, &view, &terrain, &minds[0], Vec::new()).unwrap();
+        drop(warm);
+
+        let mut start_us = Vec::new();
+        let mut rounds = Vec::new();
+        for m in &minds {
+            let t0 = Instant::now();
+            let r = Round::start(&world, &view, &terrain, m, Vec::new()).unwrap();
+            start_us.push(t0.elapsed().as_micros());
+            rounds.push(r);
+        }
+        let max_start_us = *start_us.iter().max().unwrap();
+        assert_eq!(pool().workers, workers_leaving(SPARE_CORES));
+
+        // Compare `World::scratch` vs `World::reset_from` over 100 iterations.
+        let cap = view
+            .regiments
+            .iter()
+            .map(|r| r.handle.index + 1)
+            .max()
+            .unwrap_or(1);
+        let snap = world.scratch_snapshot();
+        let t_scratch = Instant::now();
+        for k in 0..100u64 {
+            let _w = world.scratch(cap, k);
+        }
+        let scratch_ms = t_scratch.elapsed().as_secs_f64() * 1000.0;
+
+        let mut reused = World::from_snapshot(&snap, cap, 0);
+        let t_reset = Instant::now();
+        for k in 0..100u64 {
+            reused.reset_from(&snap, cap, k);
+        }
+        let reset_ms = t_reset.elapsed().as_secs_f64() * 1000.0;
+
+        for r in rounds {
+            drop(r);
+        }
+        eprintln!(
+            "Round::start (6 Warlords, 256-tile ribs map): max={max_start_us}us, all={start_us:?}, pool_workers={}, 100x World::scratch={scratch_ms:.2}ms vs 100x World::reset_from={reset_ms:.2}ms",
+            pool().workers
+        );
+        assert!(
+            max_start_us < 2_000,
+            "Round::start exceeded 2 ms budget: {max_start_us} us"
+        );
+    }
 }
