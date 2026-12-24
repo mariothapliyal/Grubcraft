@@ -51,6 +51,12 @@ def lay(shape):
     if shape == 'tee': side(-1, -.5, .5, 3); quad(1, 1); quad(1, -1)
     if shape == 'cross': [quad(a, b) for a in (1, -1) for b in (1, -1)]
     if shape == 'end': side(1, 0, .5, 2); side(-1, 0, .5, 2); fan((0, 0), -2 * H, 0, 5, ends=(True, True))
+    def across(x0, x1, n):      # an end wall straight across, its section running out along -y
+        for k in range(n): out.append((lambda d0, d1, a=x0 + (x1 - x0) * k / n, b=x0 + (x1 - x0) * (k + 1) / n: [(a, -d0), (b, -d0), (b, -d1), (a, -d1)], k > 0, k < n - 1))
+    if shape == 'side-end': side(-1, 0, .5, 2); fan((0, 0), 2 * H, 3 * H, 3, ends=(True, True)); across(0, .5, 2)
+    if shape == 'side-end-b': side(1, 0, .5, 2); fan((0, 0), 3 * H, 4 * H, 3, ends=(True, True)); across(-.5, 0, 2)
+    if shape == 'middle-end': across(-.5, .5, 3)
+    if shape in ('bed', 'bed-b'): side(1 if shape == 'bed' else -1, 0, .5, 2)
     if shape == 'lone': fan((0, 0), 0, 4 * H, 9, ends=(True, True))
     return out
 
@@ -61,6 +67,9 @@ def strips(B, lk, shape, prof, zb, seed, scale=1.0, only=None, keep=2):
     for j, (f, g0, g1) in enumerate(lay(shape)):
         for i, (d0, d1, z0, z1, mat, back) in enumerate(prof):
             if only and not only(j, i): continue
+            if (shape == 'tee' and j >= 3) or shape == 'cross':      # between two arms the strip stops at the tile's corner; the neighbours carry it on
+                if d0 >= .5: continue
+                if d1 > .5: z1 = z0 + (z1 - z0) * (.5 - d0) / (d1 - d0); d1 = .5
             q = f(d0, d1)
             if poly_area(q) < 1e-5: continue
             zz = [z0, z0, z1, z1]
@@ -104,7 +113,7 @@ def crystal_levee():
 
 def mirror_channel():
     """A ditch lined with polished glass: pale plates down both sides, a dark bed with a line of light, a pewter lip."""
-    F = dict(zip('4ctxeo', 'FCTXEO')); B = kit('mirror-channel', PIECES + tuple((F[l], (n + '-full') if n else '_full') for l, n in PIECES) + (('s', '_side'), ('S', '_side-full'), ('m', '_middle'), ('M', '_middle-full'), ('w', '_causeway'), ('W', '_causeway-side'), ('1', '_stage1'), ('2', '_stage2'), ('d', '_damaged'), ('D', '_damaged-full'), ('p', '_pieces')), 4096)
+    F = dict(zip('4ctxeo', 'FCTXEO')); B = kit('mirror-channel', PIECES + tuple((F[l], (n + '-full') if n else '_full') for l, n in PIECES) + (('s', '_side'), ('S', '_side-full'), ('m', '_middle'), ('M', '_middle-full'), ('u', '_side-end'), ('U', '_side-end-full'), ('v', '_side-end-b'), ('V', '_side-end-b-full'), ('n', '_middle-end'), ('N', '_middle-end-full'), ('w', '_causeway'), ('W', '_causeway-side'), ('1', '_stage1'), ('2', '_stage2'), ('d', '_damaged'), ('D', '_damaged-full'), ('p', '_pieces')), 4096)
     B.budget = (1350, 950, 300, 80); s = sl(.24, .44, -.5, 0.0); zw = -.12; dw = .24 + .2 * .38 / .5
     P = [(0, .025, -.5, -.5, 'core', 'core'), (.025, .24, -.5, -.5, ('smoke', 'smoke', 'stone'), 'stone'), (.24, .44, -.5, 0.0, GL, 'smoke'), (.44, .52, 0.0, .05, 'pewter', 'pewter'), (.52, .60, .05, 0.0, 'stone', 'stone')]
     for (l, _), shape in zip(PIECES, ('straight', 'corner', 'tee', 'cross', 'end', 'lone')):
@@ -113,6 +122,9 @@ def mirror_channel():
     flat = P[:2] + [(.24, .5, -.5, -.5, ('stone', 'smoke', 'stone'), 'stone')]; near, far = (lambda j, i: j < 3), (lambda j, i: j >= 3)
     strips(B, 'sS', 'straight', flat, -.6, 50, only=near); strips(B, 'sS', 'straight', P, -.6, 51, only=far); strips(B, 'mM', 'straight', flat, -.6, 52)
     strips(B, 'S', 'straight', [(0, .5, zw, zw, 'pool', 'pool')], (.03,), 41, only=near); strips(B, 'S', 'straight', [(0, dw, zw, zw, 'pool', 'pool')], (.03,), 42, only=far); strips(B, 'M', 'straight', [(0, .5, zw, zw, 'pool', 'pool')], (.03,), 43)
+    for l, wall, beds in (('u', 'side-end', ('bed',)), ('v', 'side-end-b', ('bed-b',)), ('n', 'middle-end', ('bed', 'bed-b'))):      # the closed ends of a wide moat
+        L = l.upper(); strips(B, l + L, wall, P, -.6, 60); strips(B, L, wall, [(0, dw, zw, zw, 'pool', 'pool')], (.03,), 61)
+        for b in beds: strips(B, l + L, b, flat, -.6, 62); strips(B, L, b, [(0, .5, zw, zw, 'pool', 'pool')], (.03,), 63)
     # causeway: glass slabs over a culvert, flat across; both ends closed but for the water's way
     Yb = [(-.5, -.17), (-.17, .17), (.17, .5)]
     for l, xr in (('w', .62), ('W', .5)):
