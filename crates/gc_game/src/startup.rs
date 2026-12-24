@@ -442,6 +442,7 @@ impl App {
             wall_lines: wall_lines::WallLines::default(),
             wall_anchors: wall_lines::Anchors::default(),
             wall_lines_key: 0,
+            ditches: ditch_kit::Ditches::default(),
             art,
             commander: false,
             volleys: vec![Default::default(); capacities.regiments as usize],

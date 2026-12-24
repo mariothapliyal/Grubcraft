@@ -63,6 +63,11 @@ pub(crate) fn on() -> bool {
     views().is_some()
 }
 
+/// Whether `GC_MOATS` has the say of what is dug.
+pub(crate) fn digs() -> bool {
+    std::env::var_os("GC_MOATS").is_some()
+}
+
 /// `GC_MOATS`: the ditches, and the water in them.
 fn moats() -> Option<(Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>)> {
     let text = std::env::var("GC_MOATS").ok()?;

@@ -509,6 +509,7 @@ impl Running {
             dam_layout,
             ramp_rows,
             wall_lines_key,
+            ditches,
             volleys,
             selected,
             idle_from,
@@ -698,6 +699,7 @@ impl Running {
         *dam_layout = Default::default();
         *ramp_rows = Default::default();
         *wall_lines_key = 0;
+        *ditches = crate::ditch_kit::Ditches::default();
         volleys.fill(Default::default());
         selected.clear();
         *idle_from = None;

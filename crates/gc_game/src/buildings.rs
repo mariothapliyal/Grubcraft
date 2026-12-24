@@ -700,6 +700,9 @@ pub struct Looks {
     wall_kits: Vec<Option<crate::wall_kit::WallKit>>,
     /// By building type, the kit of a siege ramp, if the pack has all of it.
     ramp_kits: Vec<Option<crate::ramp_kit::RampKit>>,
+    /// By building type, the kit of a moat or an earth bank, if the pack has
+    /// all of it.
+    ditch_kits: Vec<Option<crate::ditch_kit::DitchKit>>,
 }
 
 /// By building type, the model of each stage: its own, or for a tower with
@@ -826,6 +829,13 @@ impl Looks {
                 })
                 .collect(),
             wall_kits,
+            ditch_kits: (table.names.iter().zip(&table.stats))
+                .map(|(name, s)| {
+                    matches!(s.role, Role::Bank | Role::Channel)
+                        .then(|| crate::ditch_kit::DitchKit::new(models, name))
+                        .flatten()
+                })
+                .collect(),
             // A ramp's kit is named as the ramp is ("Earth Ramp ...").
             ramp_kits: (table.names.iter().zip(&table.stats))
                 .map(|(name, s)| {
@@ -841,6 +851,12 @@ impl Looks {
     /// the pack has its pieces.
     pub fn ramp_kit_for(&self, building: BuildingId) -> Option<&crate::ramp_kit::RampKit> {
         self.ramp_kits.get(usize::from(building))?.as_ref()
+    }
+
+    /// The kit that builds moat or earth bank type `building`, if it is one
+    /// and the pack has its pieces.
+    pub fn ditch_kit_for(&self, building: BuildingId) -> Option<&crate::ditch_kit::DitchKit> {
+        self.ditch_kits.get(usize::from(building))?.as_ref()
     }
 
     /// The kit that builds dam type `building`, if it is a dam and the

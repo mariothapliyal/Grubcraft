@@ -36,6 +36,9 @@ const APART: f32 = 0.3;
 /// Two joints closer than this round a tile's point (as a cosine) are a
 /// hairpin: the tile shows a piece to each, not one between them.
 const HAIRPIN: f32 = 0.5;
+/// A line running back beside another's end lies this near its way (as a
+/// cosine).
+const ALONGSIDE: f32 = 0.7;
 /// The most links a tile takes.
 const LINKS: usize = 4;
 
@@ -421,6 +424,8 @@ impl WallLines {
                     })
                     .filter(|&j| !n.links.contains(&j) && nodes[j].links.len() < LINKS)
                     .filter(|&j| on.is_none_or(|on| on.dot(way(j)) > least))
+                    // (Two lines of a moat end side by side.)
+                    .filter(|&j| n.kind != Kind::Channel || on.is_none_or(|on| !back(nodes, j, on)))
                     .max_by(|&a, &b| score(a).total_cmp(&score(b)));
                 match best {
                     Some(j) => link(nodes, i, j),
@@ -434,6 +439,13 @@ impl WallLines {
             .map(|(i, n)| ((n.owner, n.kind.class(), n.tile), shape_of(nodes, i)))
             .collect();
     }
+}
+
+/// Whether node `j`'s line runs back from it, against the way `on`: it lies
+/// beside a line that ends going `on`, not before it.
+fn back(nodes: &[Node], j: usize, on: Vec2) -> bool {
+    let at = nodes[j].at;
+    (nodes[j].links.iter()).any(|&k| (nodes[k].at - at).normalize_or_zero().dot(on) < -ALONGSIDE)
 }
 
 /// The piece node `i` shows, from its links.
@@ -712,5 +724,28 @@ mod tests {
                 assert!((p.length() - 6.0).abs() < 0.6, "{p} is off the curve");
             }
         }
+    }
+
+    /// A moat's two lines, ending a tile apart, stop side by side; one drawn
+    /// on from an end joins it.
+    #[test]
+    fn the_lines_of_a_moat_end_side_by_side() {
+        let south = Some(Vec2::Y);
+        let mut nodes = Vec::new();
+        for (row, last) in [(0, 4), (1, 5)] {
+            nodes.extend((0..=last).map(|y| node((row, y), Some((row as u32, y as f32)), south)));
+        }
+        nodes.push(node((0, 5), Some((2, 0.0)), Some(Vec2::new(-0.8, 0.6))));
+        nodes.push(node((-1, 6), Some((2, 1.0)), Some(Vec2::new(-0.8, 0.6))));
+        for n in &mut nodes {
+            n.kind = Kind::Channel;
+        }
+        let lines = settled(nodes);
+        let shape = |tile| &lines.shapes[&(0, Kind::Channel.class(), tile)];
+        assert_eq!(shape((0, 0)).ends[0], Joint::Stop);
+        assert_eq!(shape((1, 0)).ends[0], Joint::Stop);
+        assert_eq!(shape((1, 5)).ends[1], Joint::Stop);
+        assert_ne!(shape((0, 4)).ends[1], Joint::Stop, "the next line goes on");
+        assert!(lines.shapes.values().all(|s| s.arms.is_empty()));
     }
 }
