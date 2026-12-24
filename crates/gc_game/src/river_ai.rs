@@ -417,7 +417,8 @@ fn computer_players_dam_and_open_the_spillway() {
     let mut minds = game.minds();
     minds.add(game.mind(0, Difficulty::General, 0, None));
     game.open(&mut world, World::tick);
-    let fighter = Kit::of(&real.data, &real.table, SIDES[0]).fighter;
+    let kit = Kit::of(&real.data, &real.table, SIDES[0]);
+    let fighter = kit.fighter;
     let mut notes = Notes::default();
     let (mut full_at, mut spilled) = (None, false);
     while world.tick_count() < 12 * 60 * TICKS_PER_SECOND {
@@ -435,16 +436,15 @@ fn computer_players_dam_and_open_the_spillway() {
                 .filter(|(st, _)| below[1..].contains(st))
                 .flat_map(|(_, f)| f.iter().map(|&(y, x)| (x, y)))
                 .collect();
-            // (Not while its own army is about the fords: it would never
-            // let the flood go on that.)
-            let regs = &world.regiments;
-            let about = regs.iter().any(|v| {
-                let (x, y) = (v.position.x.floor_int(), v.position.y.floor_int());
-                v.owner == 0 && (tiles.iter()).any(|t| (t.0 - x).abs().max((t.1 - y).abs()) <= 24)
-            });
-            if about {
-                world.tick(&cmds);
-                continue;
+            // (Its own army is taken off first: it would never let the flood
+            // go on that, and where it is by now depends on the whole match.)
+            let army: Vec<_> = (world.regiments.iter())
+                .filter(|v| v.owner == 0 && v.unit != kit.worker)
+                .map(|v| v.handle)
+                .collect();
+            for regiment in army {
+                let command = Command::RemoveRegiment { regiment };
+                world.tick(&[PlayerCommand { player: 0, command }]);
             }
             full_at = Some(t);
             // An enemy army wades the fords below, a regiment a ford tile,
