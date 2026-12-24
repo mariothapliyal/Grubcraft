@@ -3034,6 +3034,7 @@ pub fn footprint_view(tile: (i32, i32), width: u8, depth: u8, turn: u8) -> Struc
         seen: u8::MAX,
         gate: None,
         open: false,
+        wear: Default::default(),
         line: None,
         drawing: None,
     }
@@ -4074,6 +4075,7 @@ mod tests {
             seen: 1,
             gate: None,
             open: false,
+            wear: Default::default(),
             line: None,
             drawing: None,
         };
@@ -4117,6 +4119,7 @@ mod tests {
             seen: 1,
             gate: Some(gc_sim::gates::GateMode::Auto),
             open: false,
+            wear: Default::default(),
             line: None,
             drawing: None,
         }
@@ -4424,6 +4427,7 @@ mod tests {
                     seen: 1,
                     gate: None,
                     open: false,
+                    wear: Default::default(),
                     line: None,
                     drawing: None,
                 };
