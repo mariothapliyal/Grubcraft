@@ -602,7 +602,8 @@ class Piece:
                 u, v = (us[i] + us[i + 1]) / 2, topv((us[i] + us[i + 1]) / 2) * (j + 0.5) / nv
                 n = len(hole)
                 return all((hole[(k + 1) % n][0] - hole[k][0]) * (v - hole[k][1]) - (hole[(k + 1) % n][1] - hole[k][1]) * (u - hole[k][0]) > 0 for k in range(n))
-            H = [[inhole(i, j) for j in range(nv)] for i in range(nu)]
+            tv = [topv(u) for u in us]
+            H = [[max(tv[i], tv[i + 1]) < 0.02 or inhole(i, j) for j in range(nv)] for i in range(nu)]      # nothing hangs over a gap
             for i in range(nu):
                 for j in range(nv):
                     if H[i][j]:
@@ -659,10 +660,10 @@ class Piece:
                 Fs = []
                 for i in range(nu):
                     a, b = i * 4, i * 4 + 4
+                    if max(topv(us[i]), topv(us[i + 1])) < 0.02:
+                        continue
                     Fs += [(a, b, b + 1, a + 1), (a + 1, b + 1, b + 2, a + 2), (a + 2, b + 2, b + 3, a + 3)]
                 Fs += [(0, 1, 2, 3), (nu * 4 + 3, nu * 4 + 2, nu * 4 + 1, nu * 4)]
-                if not cutp and lod == 3:
-                    Fs = [q for q in Fs]
                 self.add_lo(Vs, Fs, (lod,))
 
     # --- roof tiles
@@ -777,9 +778,9 @@ class Piece:
                                 hi_u = lu - lo_u
                         else:
                             lo_u, hi_u = ua, ub
-                            v = t * min(vmax((ua + ub) / 2), vmax(lu / 2))
                         for gi, g in enumerate(gs):
-                            P[gi, j] = pos(lo_u + (hi_u - lo_u) * g, v, 0.02)
+                            u = lo_u + (hi_u - lo_u) * g
+                            P[gi, j] = pos(u, v if n == 1 else t * vmax(u), 0.02)      # damaged strips follow the hip too
                     V, F = grid(P)
                     self.add_lo(V, F, (lod,))
 
