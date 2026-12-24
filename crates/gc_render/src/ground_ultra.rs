@@ -172,10 +172,15 @@ pub(crate) fn world_source(materials: &[GroundMaterial]) -> Result<String, Strin
     let head = rock::world_head();
     let body = crate::shadow_ultra::apply(&rock::world_body(true))?;
     Ok(format!(
-        "{head}{}{}{}",
+        "{head}{}{}{}{}",
         material_table(materials),
         splice(&body)?,
         section("functions"),
+        if crate::real::on() {
+            crate::grass::source()
+        } else {
+            String::new()
+        },
     ))
 }
 
@@ -188,6 +193,8 @@ pub(crate) struct UltraGround {
     /// The scenery's, with the Ultra bark (see scenery_ultra.rs).
     pub scenery: wgpu::RenderPipeline,
     pub bytes: u64,
+    /// The blades of grass, with the realistic look.
+    pub grass: Option<crate::grass::Grass>,
     /// The kept ground's two pipelines, where it is on.
     pub kept: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
 }
@@ -296,6 +303,8 @@ impl UltraGround {
             )
         };
         let terrain = pipeline(layouts.world, "fs_terrain");
+        let grass = crate::real::on()
+            .then(|| crate::grass::Grass::new(device, layouts.world, &shader, hdr));
         let kept = layouts.keep.zip(layouts.kept).map(|(keep, kept)| {
             (
                 pipeline(keep, "fs_terrain_keep"),
@@ -327,6 +336,7 @@ impl UltraGround {
             terrain,
             scenery,
             bytes,
+            grass,
             kept,
         })
     }
