@@ -341,5 +341,6 @@ def stall():
 
 ALL = {'grubfolk-house': house, 'grubfolk-hut': hut, 'grubfolk-barn': barn, 'grubfolk-well': well, 'haystack': haystack, 'wattle-fence': fence, 'market-stall': stall}
 if __name__ == '__main__':
-    for a in sys.argv[1:] or ALL:
-        n, _, d = a.partition('+'); r = ALL[n](True) if d else ALL[n](); build(n + ('-damaged' if d else ''), r[0], r[1], 2048 if n != 'wattle-fence' else 1024, low=r[2] if len(r) > 2 else (), sub='hamlet', ao_dist=.7, emissive=not d and n not in ('wattle-fence', 'haystack'))
+    for n in sys.argv[1:] or ALL:
+        r = ALL[n](); d = {'damaged': ALL[n](True)} if n in ('grubfolk-house', 'grubfolk-hut', 'grubfolk-barn') else None
+        build(n, r[0], r[1], 2048 if n != 'wattle-fence' else 1024, low=r[2] if len(r) > 2 else (), looks=d, sub='hamlet', ao_dist=.7, emissive=n not in ('wattle-fence', 'haystack'))

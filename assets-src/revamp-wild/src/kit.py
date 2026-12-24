@@ -285,12 +285,15 @@ def levels(parts, budgets, low=()):
 
 
 def build(name, parts, budgets, size=2048, ref=None, weights=None, texscale=(1, 0.6, 0.32, 0.18), ao_rays=24, ao_dist=0.6, emissive=False,
-          ground=True, sub='', extra=None, low=()):
+          ground=True, sub='', extra=None, low=(), looks=None):
+    """looks = {'damaged': (parts, budgets)}: more looks that share this model's maps"""
     import xatlas, mats
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
     t0 = time.time(); out = os.path.join(OUT, sub, name); os.makedirs(out, exist_ok=True)
-    LV = levels(parts, budgets, low); allp = []; meshes = []
+    LV = levels(parts, budgets, low); nl = len(LV); tags = [''] + ['_' + k for k in looks or {}]; texscale = list(texscale[:nl]) * len(tags)
+    for v in (looks or {}).values(): LV += levels(v[0], v[1], v[2] if len(v) > 2 else ())
+    allp = []; meshes = []
     for lv in LV:
         P, N, F, FL, AT, PI, S = [], [], [], [], [], [], []; n = 0
         for p, V, f, fl, at in lv:
@@ -331,7 +334,7 @@ def build(name, parts, budgets, size=2048, ref=None, weights=None, texscale=(1, 
         det = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]; det = np.where(np.abs(det) < 1e-9, 1e-9, det)[:, None]
         JU[ok] = (e1 * d2[:, 1:2] - e2 * d1[:, 1:2]) / det; JV[ok] = (e2 * d1[:, 0:1] - e1 * d2[:, 0:1]) / det
         NW[ok] = n; TA[ok] = ta; mask |= ok; CH[ok] = t + 1 + i * 10 ** 7
-        if i == 0:
+        if i % nl == 0:
             a0 = occlusion(p + n * 0.002, n, P, F, ao_rays, ao_dist, ground); first = (p, a0); ao = a0
         else:
             from scipy.spatial import cKDTree
@@ -364,8 +367,8 @@ def build(name, parts, budgets, size=2048, ref=None, weights=None, texscale=(1, 
     for i, (P, N, tan, uv, F, PI) in enumerate(fin):
         J = W = None
         if ref: J, W = weights(P, PI, allp)
-        write(os.path.join(out, f'{name}_lod{i}.glb'), name, P, N, tan, uv, F, J, W, ref, i == 0, emissive)
-    facts = dict(name=name, tris=[int(t) for t in tri], maps=size, size=[round(float(x), 3) for x in np.ptp(fin[0][0], axis=0)], lowest=round(float(fin[0][0][:, 1].min()), 4))
+        write(os.path.join(out, f'{name}{tags[i // nl]}_lod{i % nl}.glb'), name, P, N, tan, uv, F, J, W, ref, i % nl == 0, emissive)
+    facts = dict(name=name, tris=[int(t) for t in tri[:nl]], **{k[1:]: [int(t) for t in tri[(x + 1) * nl:(x + 2) * nl]] for x, k in enumerate(tags[1:])}, maps=size, size=[round(float(x), 3) for x in np.ptp(fin[0][0], axis=0)], lowest=round(float(fin[0][0][:, 1].min()), 4))
     if extra: facts.update(extra)
     json.dump(facts, open(os.path.join(out, 'facts.json'), 'w')); print(facts, f'{time.time() - t0:.0f}s', flush=True); return facts
 
