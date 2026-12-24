@@ -30,6 +30,7 @@ use crate::combat::{Block, Combat, REACH, Side, Whose, placement};
 use crate::formation::MAX_MODELS;
 use crate::heroes::full_hp;
 use crate::regiments::Regiments;
+use crate::research::{Effect, Lore};
 use crate::vision::Vision;
 use crate::{Stances, TICKS_PER_SECOND, UnitStats, World, morale};
 
@@ -225,9 +226,10 @@ pub(crate) fn volley_percent(a: &UnitStats, d: &UnitStats) -> u64 {
     }
 }
 
-/// What a blow or a shot landing on this `side` of `d` does, in percent.
-pub(crate) fn side_percent(d: &UnitStats, side: Side) -> u64 {
-    if !d.has(UNFEELING) {
+/// What a blow or a shot landing on this `side` of `d`, whose side knows
+/// `lore`, does, in percent.
+pub(crate) fn side_percent(d: &UnitStats, lore: Lore, side: Side) -> u64 {
+    if !d.has(UNFEELING) && !lore.has(Effect::Flanks) {
         return side.damage_percent();
     }
     match side {
@@ -375,7 +377,8 @@ impl World {
                 self.pay_repossessed(i);
             }
             // The rest looks once a second, each regiment on its own tick.
-            if play & (MENDING | TUNING | STITCHED) != 0
+            if (play & (MENDING | TUNING | STITCHED) != 0
+                || self.regiments.lore_of(i).has(Effect::Mending))
                 && (self.tick + i as u32).is_multiple_of(TICKS_PER_SECOND)
             {
                 self.heal(i, &stats, play);
@@ -502,10 +505,10 @@ impl World {
             )
         };
         let mut hp = 0;
-        if play & MENDING != 0
-            && second.is_multiple_of(MENDING_SECONDS)
+        if second.is_multiple_of(MENDING_SECONDS)
             && regs.engaged[i].is_none()
-            && mended(MENDING, MENDING_TILES)
+            && (regs.lore_of(i).has(Effect::Mending)
+                || play & MENDING != 0 && mended(MENDING, MENDING_TILES))
         {
             hp += 1;
         }

@@ -38,6 +38,8 @@ pub struct Strategy {
     pub keeps_watch: bool,
     /// The Choir: puts Resonators where their chords cover its seeps.
     pub chords: bool,
+    /// Studies (docs/51-research.md) what suits its army.
+    pub studies: bool,
     /// Reckons with the towers about a battle: where its line stands, and
     /// how the fight will go.
     pub minds_towers: bool,
@@ -227,6 +229,7 @@ impl Strategy {
                 powers: Powers::Never,
                 keeps_watch: false,
                 chords: false,
+                studies: false,
                 minds_towers: false,
                 shelter_from: 0,
                 guards: false,
@@ -251,6 +254,7 @@ impl Strategy {
                 powers: Powers::Homely,
                 keeps_watch: false,
                 chords: true,
+                studies: true,
                 minds_towers: true,
                 shelter_from: 7,
                 guards: false,
@@ -275,6 +279,7 @@ impl Strategy {
                 powers: Powers::All,
                 keeps_watch: true,
                 chords: true,
+                studies: true,
                 minds_towers: true,
                 shelter_from: 13,
                 guards: true,
@@ -299,6 +304,7 @@ impl Strategy {
                 powers: Powers::All,
                 keeps_watch: true,
                 chords: true,
+                studies: true,
                 minds_towers: true,
                 shelter_from: 13,
                 guards: true,

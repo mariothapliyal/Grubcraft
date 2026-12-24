@@ -203,7 +203,7 @@
             hp: 1400,
             armour: Structure,
             footprint: (4, 4),
-            effect: "Trains living infantry and cavalry. Living regiments reinforce near it.",
+            effect: "Trains living infantry and cavalry. Living regiments reinforce near it. Studies terms, armour, nerve and, at tier 3, one great work for every regiment you have.",
         ),
         (
             name: "Lantern Spire",
@@ -1164,6 +1164,56 @@
                 ranged: Some((range: 44.0, damage: 80, reload: 10.0, accuracy: 60)),
                 mass: Heavy,
             ),
+        ),
+    ],
+    // Research (docs/51-research.md): three lines of three levels, then one
+    // of two. First-pass numbers; each faction pays mostly in what it piles up.
+    research: [
+        (
+            name: "Sharpened Terms",
+            at: "Guildhall",
+            effect: Weapons,
+            levels: [
+                (tier: 1, cost: (grub: 120, marrow: 10), time: 45.0),
+                (tier: 2, cost: (grub: 200, marrow: 25), time: 60.0),
+                (tier: 3, cost: (grub: 325, marrow: 50), time: 75.0),
+            ],
+        ),
+        (
+            name: "Bone Indemnity",
+            at: "Guildhall",
+            effect: Armour,
+            levels: [
+                (tier: 1, cost: (grub: 120, marrow: 10), time: 45.0),
+                (tier: 2, cost: (grub: 200, marrow: 25), time: 60.0),
+                (tier: 3, cost: (grub: 325, marrow: 50), time: 75.0),
+            ],
+        ),
+        (
+            name: "Binding Clauses",
+            at: "Guildhall",
+            effect: Nerve,
+            levels: [
+                (tier: 1, cost: (grub: 80, marrow: 10), time: 45.0),
+                (tier: 2, cost: (grub: 140, marrow: 20), time: 60.0),
+                (tier: 3, cost: (grub: 225, marrow: 35), time: 75.0),
+            ],
+        ),
+        (
+            name: "Right of Entry",
+            at: "Guildhall",
+            effect: Walls,
+            levels: [
+                (tier: 3, cost: (grub: 375, marrow: 50), time: 90.0),
+            ],
+        ),
+        (
+            name: "Limited Liability",
+            at: "Guildhall",
+            effect: Flanks,
+            levels: [
+                (tier: 3, cost: (grub: 375, marrow: 50), time: 90.0),
+            ],
         ),
     ],
 )

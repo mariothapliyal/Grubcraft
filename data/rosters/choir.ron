@@ -179,7 +179,7 @@
             armour: Structure,
             footprint: (3, 3),
             flags: [NeedsPower],
-            effect: "Research is planned. Nothing to research here yet.",
+            effect: "Studies edges, lattice, pitch and, at tier 3, one great work for every regiment you have. Stops without power.",
         ),
         (
             name: "Skyglass Loom",
@@ -993,6 +993,56 @@
                 ranged: Some((range: 44.0, damage: 80, reload: 10.0, accuracy: 60)),
                 mass: Heavy,
             ),
+        ),
+    ],
+    // Research (docs/51-research.md): three lines of three levels, then one
+    // of two. First-pass numbers; each faction pays mostly in what it piles up.
+    research: [
+        (
+            name: "Keener Edges",
+            at: "Harmonics Lab",
+            effect: Weapons,
+            levels: [
+                (tier: 1, cost: (grub: 50, marrow: 75), time: 45.0),
+                (tier: 2, cost: (grub: 75, marrow: 150), time: 60.0),
+                (tier: 3, cost: (grub: 125, marrow: 250), time: 75.0),
+            ],
+        ),
+        (
+            name: "Tempered Lattice",
+            at: "Harmonics Lab",
+            effect: Armour,
+            levels: [
+                (tier: 1, cost: (grub: 50, marrow: 75), time: 45.0),
+                (tier: 2, cost: (grub: 75, marrow: 150), time: 60.0),
+                (tier: 3, cost: (grub: 125, marrow: 250), time: 75.0),
+            ],
+        ),
+        (
+            name: "Steady Pitch",
+            at: "Harmonics Lab",
+            effect: Nerve,
+            levels: [
+                (tier: 1, cost: (grub: 40, marrow: 60), time: 45.0),
+                (tier: 2, cost: (grub: 60, marrow: 115), time: 60.0),
+                (tier: 3, cost: (grub: 90, marrow: 185), time: 75.0),
+            ],
+        ),
+        (
+            name: "Split Harmonics",
+            at: "Harmonics Lab",
+            effect: Volleys,
+            levels: [
+                (tier: 3, cost: (grub: 125, marrow: 300), time: 90.0),
+            ],
+        ),
+        (
+            name: "Living Lattice",
+            at: "Harmonics Lab",
+            effect: Mending,
+            levels: [
+                (tier: 3, cost: (grub: 125, marrow: 300), time: 90.0),
+            ],
         ),
     ],
 )

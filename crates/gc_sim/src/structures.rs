@@ -2391,6 +2391,7 @@ impl Structures {
         if unit.has(crate::tricks::SONIC_BEAM) {
             damage = damage * crate::tricks::SONIC_PERCENT / 100;
         }
+        damage = damage * regs.lore_of(r).on_walls() / 100;
         // A walled town's buildings stand up better to ordinary regiments.
         if breaker == Breaker::Regiment && self.towns.inside_at(self.owner[s], self.centre(s)) {
             damage = damage * crate::towns::SHELTERED_PERCENT / 100;

@@ -478,3 +478,68 @@ fn the_concord_trades_for_its_grub() {
         assert_eq!(caravan.faction(), Faction::CarrionConcord);
     });
 }
+
+/// Each faction studies weapons, armour and nerve in one building, three
+/// levels each, and chooses one of two great works at tier 3
+/// (docs/51-research.md). Prices differ by faction, but not what a price
+/// buys: weapons cost what armour does, nerve less, either great work the
+/// same, and all of it takes as long everywhere.
+#[test]
+fn every_faction_studies_three_lines_and_chooses_one_great_work() {
+    with_real_data(|data| {
+        use gc_data::conquest as cq;
+        let prices = |f: Faction, effect: u8| -> Vec<_> {
+            (data.research.iter())
+                .filter(|r| r.faction() == f && r.effect == effect)
+                .map(|r| (r.cost_grub, r.cost_marrow, r.ticks))
+                .collect()
+        };
+        let times = |f: Faction| -> Vec<_> {
+            (data.research.iter())
+                .filter(|r| r.faction() == f)
+                .map(|r| (r.level, r.ticks))
+                .collect()
+        };
+        for (f, place) in [
+            (Faction::EmberClans, "Forge"),
+            (Faction::Brood, "Chrysalis Chamber"),
+            (Faction::Choir, "Harmonics Lab"),
+            (Faction::CarrionConcord, "Guildhall"),
+        ] {
+            let mine: Vec<_> = data.research.iter().filter(|r| r.faction() == f).collect();
+            assert_eq!(mine.len(), 11);
+            for r in &mine {
+                assert_eq!(data.buildings[usize::from(r.building)].name(), place);
+                assert!(r.tier >= r.level && r.tier <= 3, "{}", r.name());
+            }
+            assert_eq!(times(f), times(Faction::EmberClans));
+            let weapons = prices(f, cq::EFFECT_WEAPONS);
+            let nerve = prices(f, cq::EFFECT_NERVE);
+            assert_eq!((weapons.len(), nerve.len()), (3, 3));
+            assert_eq!(weapons, prices(f, cq::EFFECT_ARMOUR));
+            for (w, n) in weapons.iter().zip(&nerve) {
+                assert!(n.0 < w.0 && n.1 <= w.1, "{f:?}: {n:?} {w:?}");
+            }
+            for line in [&weapons, &nerve] {
+                let dearer = |p: &[(u16, u16, u16)]| p[0].0 < p[1].0 && p[0].1 < p[1].1;
+                assert!(line.windows(2).all(dearer), "{f:?}: {line:?}");
+            }
+            let works: Vec<_> = mine
+                .iter()
+                .filter(|r| r.effect > cq::EFFECT_NERVE)
+                .collect();
+            assert_eq!(works.len(), 2);
+            assert_eq!(
+                (works[0].cost_grub, works[0].cost_marrow),
+                (works[1].cost_grub, works[1].cost_marrow),
+                "either is chosen for what it does"
+            );
+            assert_eq!(
+                (works[0].line, works[0].level),
+                (works[1].line, works[1].level),
+                "one shuts the other out"
+            );
+            assert!(works.iter().all(|r| r.tier == 3));
+        }
+    });
+}

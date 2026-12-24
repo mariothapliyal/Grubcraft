@@ -794,6 +794,9 @@ regiment_fields! {
     /// Grub it has taken back from a building and not yet been paid, in
     /// [`crate::tricks::REPOSSESS_SCALE`]ths.
     repossessed: u16 = 0,
+    /// What it fights with of its side's research, packed (see
+    /// [`crate::research::Lore`]).
+    lore: u16 = 0,
     /// Recruited from prisoners taken from another side (see
     /// [`crate::prisoners`]): never reinforced or evolved.
     turncoat: bool = false,
@@ -2172,6 +2175,7 @@ impl Regiments {
             charge: self.charge[i],
             charge_bonus: self.charge_bonus[i],
             morale: self.morale_state[i],
+            lore: self.lore_of(i),
             morale_points: (self.morale[i].max(0) / morale::SCALE) as u8,
             break_at: morale::break_at_now(self, i),
             rank: crate::veterancy::rank_of(self, i),
@@ -2887,6 +2891,8 @@ pub struct RegimentView {
     pub morale: MoraleState,
     /// Morale in points (0 to 100); meaningless for regiments that never rout.
     pub morale_points: u8,
+    /// What it fights with of its side's research.
+    pub lore: crate::research::Lore,
     /// Its breaking point as it stands (lowered while its general is near):
     /// the percent of its full hit points it must be down to before it can
     /// rout or waver (100 for non-fighters such as Caravans, whose nerve

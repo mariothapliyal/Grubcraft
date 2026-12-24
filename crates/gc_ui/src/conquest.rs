@@ -104,6 +104,8 @@ pub struct StructurePanel<'a> {
     pub building: Option<u8>,
     /// Its tier upgrade: what it becomes and percent done.
     pub upgrading: Option<(&'a str, u8)>,
+    /// What a building of yours studies, and percent done.
+    pub studying: Option<(&'a str, u8)>,
     /// What it makes ("Grubling, Spearman"); empty for one that trains
     /// nothing, which has no queue slots.
     pub makes: &'a str,
@@ -580,6 +582,9 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
         };
         (t.line(), color)
     });
+    let studying = s
+        .studying
+        .map(|(what, done)| (format!("Studying {what} {}%", done.min(100)), theme::WOAD));
     let shooting = s
         .shooting
         .filter(|_| s.building.is_none())
@@ -608,6 +613,7 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
         y += 12;
     }
     for (text, color) in (state.into_iter())
+        .chain(studying)
         .chain(tuning)
         .chain(shooting)
         .chain(gate)

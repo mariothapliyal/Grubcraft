@@ -400,6 +400,12 @@ pub struct Selection<'a> {
     pub mercenary: Option<Mercenary>,
     /// A regiment alone: its stat chips.
     pub stats: Option<Stats>,
+    /// A regiment alone: the abilities that work for it, each a name and
+    /// its rule.
+    pub abilities: &'a [(&'a str, &'a str)],
+    /// A regiment alone: what its side has studied, in one line; empty for
+    /// nothing.
+    pub research: &'a str,
 }
 
 /// One regiment's fighting numbers and what is added to them now.
@@ -822,6 +828,8 @@ pub struct HoverCard<'a> {
     pub state: CardState,
     /// Why it wavers, as `orders::why` bits.
     pub why: u16,
+    /// What its side has studied ("Studied: weapons 2"), or nothing.
+    pub studied: &'a str,
 }
 
 /// A thing in the world under the mouse that is not a regiment (a creep
@@ -931,6 +939,9 @@ const TIP_STAT: u32 = 170;
 const TIP_SKY: u32 = 174;
 const TIP_SEASON: u32 = 175;
 const TIP_ORDERS: u32 = 176;
+const TIP_ABILITY: u32 = 180;
+/// The height of a line under the stat chips.
+const LINE: i32 = 16;
 
 /// What a tooltip says, about the button `id` at `anchor`.
 #[derive(Clone, Debug)]
@@ -1051,16 +1062,16 @@ fn price_parts(price: &str, short: [bool; 2], ink: Color) -> Vec<(&str, Color)> 
     }
 }
 
-/// The badge in a blocked button's lower left corner: the tier it needs
-/// ("T2"), or a lock.
-fn lock_badge(draw: &mut DrawList, cell: Rect, lock: u8) {
+/// The badge on a blocked button, its top left corner at `at`: the tier it
+/// needs ("T2"), or a lock.
+fn lock_badge(draw: &mut DrawList, at: (i32, i32), lock: u8) {
     let tier = if lock == 0 {
         String::new()
     } else {
         format!("T{lock}")
     };
     let w = (text_width(&tier, 1) + 4).max(14);
-    let r = Rect::new(cell.x + 3, cell.bottom() - 17, w, 14);
+    let r = Rect::new(at.0, at.1, w, 14);
     draw.rect(r, theme::INK);
     if tier.is_empty() {
         draw.border(Rect::new(r.x + 4, r.y + 2, 6, 6), 1, theme::LINEN);
@@ -1541,11 +1552,12 @@ impl Hud {
             text_width(&doing, 1) + 18,
             text_width(&morale, 1),
             why.as_ref().map_or(0, |w| text_width(w, 1)),
+            text_width(c.studied, 1),
         ]
         .into_iter()
         .max()
         .unwrap_or(1);
-        let lines = 4 + i32::from(why.is_some());
+        let lines = 4 + i32::from(why.is_some()) + i32::from(!c.studied.is_empty());
         let (w, h) = tip_size(widest, lines as usize);
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
@@ -1566,6 +1578,10 @@ impl Hud {
         if let Some(why) = why {
             ty += ROW;
             draw.text(tx, ty, 1, muted_ink(), &why);
+        }
+        if !c.studied.is_empty() {
+            ty += ROW;
+            draw.text(tx, ty, 1, theme::WOAD, c.studied);
         }
         Some(r)
     }
@@ -2024,12 +2040,13 @@ impl Hud {
             if let Some(picture) = slot.picture {
                 pictured_slot(draw, cell, slot, picture, (key, key_ink), (back, text));
                 if let Some(lock) = slot.lock {
-                    lock_badge(draw, cell, lock);
+                    lock_badge(draw, (cell.x + 3, cell.bottom() - 17), lock);
                 }
                 continue;
             }
+            // By the key: the name fills the rows below.
             if let Some(lock) = slot.lock {
-                lock_badge(draw, cell, lock);
+                lock_badge(draw, (inner.x + 12, cell.y + 3), lock);
             }
             draw.text(inner.x, inner.y - 2, 1, key_ink, key);
             let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;
@@ -2300,9 +2317,20 @@ impl Hud {
         let mut cards_x = inner.x;
         if let Some(sel) = &data.selection {
             let panel = Rect::new(inner.x, inner.y, plan.selection.min(inner.w), inner.h);
-            draw_selection(draw, panel, sel);
-            if let Some(stats) = sel.stats.filter(|_| plan.chips) {
-                self.stat_chips(draw, panel.right() + 8, inner.y, input, &stats);
+            // With the chips beside it, what it can do and what it has
+            // studied go under them; else they are lines of the panel.
+            let under = plan.chips;
+            let in_panel = Selection {
+                abilities: if under { &[] } else { sel.abilities },
+                research: if under { "" } else { sel.research },
+                ..*sel
+            };
+            draw_selection(draw, panel, &in_panel);
+            if let Some(stats) = sel.stats.filter(|_| under) {
+                let x = panel.right() + 8;
+                self.stat_chips(draw, x, inner.y, input, &stats);
+                let foot = Rect::new(x, inner.y + 2 * (CHIP_H + 6), inner.right() - x, LINE);
+                self.kit_lines(draw, foot, input, sel);
             }
             cards_x = panel.right() + 10;
         }
@@ -2353,6 +2381,42 @@ impl Hud {
             draw.text_bold(x.max(cards_x), inner.y - 2, 1, theme::WOAD, &more);
         }
         Some(r)
+    }
+
+    /// The abilities of a lone regiment, each with its rule as a tooltip,
+    /// and what it has studied, a line each from the top of `at`.
+    fn kit_lines(&mut self, draw: &mut DrawList, at: Rect, input: HudInput, s: &Selection) {
+        let mut y = at.y;
+        let mut x = at.x;
+        for (i, &(name, rule)) in s.abilities.iter().enumerate() {
+            let comma = if i + 1 < s.abilities.len() { "," } else { "" };
+            let word = format!("{name}{comma}");
+            let width = text_width(&word, 1);
+            if x + width > at.right() {
+                draw.text(x, y, 1, muted_ink(), &fit("...", 1, at.right() - x));
+                break;
+            }
+            draw.text_bold(x, y, 1, theme::WOAD, &word);
+            let r = Rect::new(x, y - 2, text_width(name, 1), LINE);
+            if r.contains(input.mouse.0, input.mouse.1) {
+                self.tip = Some(Tip {
+                    id: TIP_ABILITY + i as u32,
+                    anchor: r,
+                    name: name.into(),
+                    key: String::new(),
+                    text: rule.into(),
+                    note: String::new(),
+                });
+            }
+            x += width + 8;
+        }
+        if !s.abilities.is_empty() {
+            y += LINE;
+        }
+        if !s.research.is_empty() {
+            let line = fit(s.research, 1, at.w);
+            draw.text(at.x, y, 1, theme::INK, &line);
+        }
     }
 
     /// Attack, defence, range and speed, two by two from (`x`, `y`), with
@@ -2673,7 +2737,9 @@ fn tray_plan(room: i32, height: i32, data: &HudData, shapes: bool) -> TrayPlan {
         plan.width = plan.selection;
         if !show_cards && sel.stats.is_some() && plan.selection + 8 + CHIPS_W <= room {
             plan.chips = true;
-            plan.width += 8 + CHIPS_W;
+            // As wide as the lines under the chips need, while there is room.
+            let beside = kit_width(sel).clamp(CHIPS_W, room - plan.selection - 8);
+            plan.width += 8 + beside;
         }
     }
     if show_cards {
@@ -2687,6 +2753,14 @@ fn tray_plan(room: i32, height: i32, data: &HudData, shapes: bool) -> TrayPlan {
         }
     }
     plan
+}
+
+/// How wide the ability names and the research line want to be.
+fn kit_width(s: &Selection) -> i32 {
+    let names: i32 = (s.abilities.iter())
+        .map(|&(name, _)| text_width(name, 1) + text_width(",", 1) + 8)
+        .sum();
+    names.max(text_width(s.research, 1))
 }
 
 /// How wide the army shape chips are with their label.
@@ -2924,6 +2998,13 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
             line(theme::MADDER, true, None, warning);
         }
         line(theme::INK, false, None, &cost);
+    }
+    if !s.abilities.is_empty() {
+        let names: Vec<&str> = s.abilities.iter().map(|a| a.0).collect();
+        line(theme::WOAD, true, None, &names.join(", "));
+    }
+    if !s.research.is_empty() {
+        line(theme::INK, false, None, s.research);
     }
     if !s.formation.is_empty() {
         let text = format!("Formation: {}", s.formation);
@@ -5521,6 +5602,7 @@ mod tests {
             queued: 0,
             state: CardState::Wavering,
             why: orders::why::REAR | orders::why::FLANK | orders::why::FIRE,
+            studied: "",
         }
     }
 
@@ -5582,6 +5664,7 @@ mod tests {
         let foe = HoverCard {
             enemy: true,
             state: CardState::Steady,
+            studied: "Studied: armour 1",
             ..other
         };
         let t = later + 20;
@@ -5589,6 +5672,7 @@ mod tests {
         let mut draw = DrawList::default();
         hud.hover_card(&mut draw, SCREEN, (300, 300), t + 400, Some(&foe));
         assert!(drew(&draw, "(enemy)") && drew(&draw, "Morale:steady"));
+        assert!(drew(&draw, "Studied:armour1"));
         assert!(
             !drew(&draw, "Why:"),
             "a steady regiment has nothing to explain"
@@ -5817,6 +5901,7 @@ mod tests {
                 max_hp: 1200,
                 building: None,
                 upgrading: Some(("Clan Keep", 25)),
+                studying: None,
                 makes: "Levy",
                 queue,
                 larvae: None,

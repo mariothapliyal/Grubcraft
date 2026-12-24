@@ -60,7 +60,7 @@
 
 use gc_fixed::{Fx, FxVec2};
 
-use crate::combat::{Block, Combat, Shot, TowerHit, Whose, placement};
+use crate::combat::{Block, Combat, SHOT_SCALE, Shot, TowerHit, Whose, placement};
 use crate::conquest::Conquest;
 use crate::events::Shooter;
 use crate::nav::Nav;
@@ -239,7 +239,7 @@ impl Conquest {
                 owner: s.owner_of(i),
                 from: s.centre(i),
                 shots: u16::from(attack.shots),
-                damage: attack.damage,
+                damage: u32::from(attack.damage) * SHOT_SCALE,
                 accuracy: ACCURACY,
                 kind: attack.shot,
                 tricks: 0,

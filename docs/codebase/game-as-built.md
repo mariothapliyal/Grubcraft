@@ -36,7 +36,7 @@ Notes on the modes:
 4. **Minute 10 and every 10 after: the Heartbeat.** For 30 s all living troops heal and gain morale.
 5. **12, 24, 36: Tremors.** A beacon stands a minute, then a Bloodseep opens at a contested spot: 5,000 Grub at double rate.
 6. **From 15: Marrow Blooms.** Every 4 to 7 min a guarded vein refills.
-7. **20: the Heart unlocks.** Any unit within 6 tiles of it, uncontested, for 3 minutes wins.
+7. **20: the Heart unlocks.** Any unit within 6 tiles of it for 3 minutes wins. The count waits while enemies are there too, and runs back while none of the holder's side is.
 8. **25 to 45: decision.** In the last survey of four-player General games, 41 of 96 were decided by minute 30, the average end was 33:42 and 13 of 96 were still open at minute 45.
 
 Upkeep keeps leaders in check: income is 100% up to 60 supply, 75% up to 100 and 55% above it. The supply cap is 150.
@@ -121,7 +121,7 @@ The defender starts with a finished fortress, the attacker with a war chest and 
 - **Parts:** the Captain fights one battle (`captain/`), the Steward runs the economy (`conquest/steward.rs` and `steward/`), the Marshal picks targets, the Spymaster remembers enemies, the Sovereign sets the plan, the Envoy talks to hamlets, the Pilgrim collects items, plus a scout, raider, creeper, engineer (walls, stakes, traps), bridge, river and dam work.
 - Eight personalities (`data/ai/personalities.ron`) and four openings (`data/ai/openings.ron`). A Warlord tries its plan in a copy of the battle first (`rehearsal.rs`, `gc_sim::fork`).
 - `gc_match::cover` lets a computer play for somebody who dropped out.
-- What they do not do: answer pings in a Field Battle, use Support units, research anything (there is nothing to research).
+- What they do not do: answer pings in a Field Battle, use Support units.
 
 ## 11. How the systems meet
 
@@ -131,7 +131,7 @@ The defender starts with a finished fortress, the attacker with a war chest and 
 - **World and politics:** gifts, trades, rescued caravans and sacks move a hamlet's liking, which sets its prices, its mercenaries and whether its garrison attacks you.
 - **After the match:** `gc_match::chronicle` samples income and army value and groups deaths into battles; the post-game screen shows them, plays them back and restages them.
 
-Weak links, for whoever plans next: Shrines and the Heart meet only at the end; most roster abilities of ordinary troops are planned, not built (the Guide and Unit viewer say so; `built: Some(Rule)` in the rosters marks the rest); the Forge and the Harmonics Lab research nothing and the build menu greys them; the class counters of docs/05 are not in the battle.
+Weak links, for whoever plans next: Shrines and the Heart meet only at the end; most roster abilities of ordinary troops are planned, not built (the Guide and Unit viewer say so; `built: Some(Rule)` in the rosters marks the rest); the class counters of docs/05 are not in the battle.
 
 ## 12. Rules that must stay true
 

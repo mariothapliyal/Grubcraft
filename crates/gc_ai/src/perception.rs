@@ -124,6 +124,8 @@ pub struct Seen {
     pub morale_points: u8,
     /// Its veteran rank, 0 to 3 (see [`gc_sim::veterancy`]).
     pub rank: u8,
+    /// What it fights with of its side's research.
+    pub lore: gc_sim::research::Lore,
     /// No enemy sees it (in cover, unspotted). Always false for enemies a
     /// mind sees, of course.
     pub hidden: bool,
@@ -176,6 +178,7 @@ impl Seen {
             morale: MoraleState::Steady,
             morale_points: 100,
             rank: 0,
+            lore: Default::default(),
             hidden: false,
             torches: false,
             hold: false,
@@ -417,6 +420,7 @@ impl Perception {
                 morale: r.morale,
                 morale_points: r.morale_points,
                 rank: r.rank,
+                lore: r.lore,
                 hidden: world.hidden(r.handle),
                 torches: r.torches,
                 hold: r.hold,

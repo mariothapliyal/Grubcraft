@@ -127,6 +127,8 @@ pub struct Objective {
     pub bar: Option<u16>,
     /// Seconds left on its countdown.
     pub left_secs: Option<u32>,
+    /// The countdown stands still, or runs back: drawn in another colour.
+    pub waits: bool,
     /// Lower is more urgent.
     pub urgency: u8,
     /// The viewer is out of the match: offer the report, or to watch on.
@@ -393,11 +395,12 @@ impl Feed {
                 draw.text_bold(right, r.y + PAD, 1, theme::MADDER, t);
             }
             let mut under = r.y + PAD + text_h;
+            let bar = if o.waits { theme::WELD } else { theme::MADDER };
             if let Some(full) = o.bar {
                 let track = Rect::new(r.x + PAD + 4, under + 3, r.w - 2 * PAD - 8, 6);
                 draw.rect(track, theme::LINEN_DK);
                 let filled = track.w * i32::from(full.min(1000)) / 1000;
-                draw.rect(Rect::new(track.x, track.y, filled, track.h), theme::MADDER);
+                draw.rect(Rect::new(track.x, track.y, filled, track.h), bar);
                 draw.border(track, 1, theme::INK);
                 under += 10;
             }
@@ -949,7 +952,7 @@ mod tests {
             bar: Some(500),
             left_secs: Some(left),
             urgency: 1,
-            out: false,
+            ..Objective::default()
         }
     }
 

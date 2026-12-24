@@ -222,5 +222,7 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 4. A battle of thousands sounds like one (PRESENTATION-5) | built 2026-12-24: loudness that grows with the battle, marching, hooves, crowd and rumble, charges that crash, volleys that ripple | #513 |
 | 4. What stands still is drawn as standing still, and men have shadows at their feet (RENDER-5, PRESENTATION-9) | built 2026-12-24: the settled dead and the buildings are posed once, no longer every frame | #514 |
 | 4. Far soldiers are light (RENDER-2) | built 2026-12-24: far models of few triangles for every unit | #515 |
-| 6b, first part. Twenty-one troop abilities work by themselves (DESIGN-1) | built 2026-12-24: fear, healing, acid and spores, bursting rockets, paid demolition and more, as the rosters describe them; computer players train and keep healers | - |
+| 6b, first part. Twenty-one troop abilities work by themselves (DESIGN-1) | built 2026-12-24: fear, healing, acid and spores, bursting rockets, paid demolition and more, as the rosters describe them; computer players train and keep healers | #519 |
+| 6c. Research (SIM-CONQUEST-2, [51](51-research.md)) | built 2026-12-24: three lines of three levels and a great work at tier 3 for every faction, priced in what each has to spare; computer players study what suits their army; the regiment card names abilities and studies | - |
+| 6d, first. The Heart keeps its count (DESIGN-3) | built 2026-12-24: a contested hold waits, an empty one runs back; 41 of 48 four-player General matches end by minute 45, up from 35 | - |
 | The rest of waves 3 to 7 | planned | |

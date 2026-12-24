@@ -20,6 +20,7 @@ use crate::nav::Nav;
 use crate::powers::{Meter, PowerStats, Powers};
 use crate::production::Production;
 use crate::regiments::Regiments;
+use crate::research::{Research, ResearchStats};
 use crate::stances::Stances;
 use crate::structures::{
     Breaker, BuildingId, BuildingStats, CANCEL_REFUND_PERCENT, GATE, GROWN, LINE, NEEDS_POWER,
@@ -212,6 +213,9 @@ pub struct ConquestSetup<'a> {
     /// The faction meters' powers (see [`crate::powers`]), indexed by
     /// [`crate::Command::UsePower`]'s `power`.
     pub powers: &'a [PowerStats],
+    /// What can be studied (see [`crate::research`]), indexed by
+    /// [`crate::Command::Research`]'s `item`.
+    pub research: &'a [ResearchStats],
     /// Each player's faction meter: what they earn, and the only meter
     /// whose powers they may use.
     pub meters: [Meter; MAX_PARTIES],
@@ -261,6 +265,7 @@ impl Default for ConquestSetup<'_> {
             victories: Victories::default(),
             heart: None,
             powers: &[],
+            research: &[],
             meters: [Meter::NotBuilt; MAX_PARTIES],
             camps: &[],
             hamlets: &[],
@@ -287,6 +292,7 @@ pub(crate) struct Conquest {
     pub(crate) economy: Economy,
     pub(crate) production: Production,
     pub(crate) powers: Powers,
+    pub(crate) research: Research,
     pub(crate) meters: [Meter; MAX_PARTIES],
     pub(crate) honor: Honor,
     /// The Concord's Tithe and the field's graves (see [`crate::tithe`]).
@@ -341,6 +347,11 @@ impl Conquest {
             economy: Economy::new(setup, regiments),
             production: Production::new(setup.structures as usize, setup.build_percent),
             powers: Powers::new(setup.powers),
+            research: Research::new(
+                setup.research,
+                setup.structures as usize,
+                setup.build_percent,
+            ),
             meters: setup.meters,
             honor: Honor::default(),
             tithe: crate::tithe::Tithe::new(setup.structures as usize),
@@ -400,6 +411,7 @@ impl Conquest {
         self.production.update(&self.structures, nav, units, || {
             economy.supply_in_use(units, regs)
         });
+        self.research.update(&self.structures, regs);
         // Last, so every part of the tick saw the same haste.
         self.structures.wear_haste();
     }
@@ -884,7 +896,8 @@ impl Conquest {
         else {
             return false;
         };
-        let Some((grub, marrow)) = self.structures.call_off(i, nav, regs) else {
+        let paid = (self.research.call_off(h)).or_else(|| self.structures.call_off(i, nav, regs));
+        let Some((grub, marrow)) = paid else {
             return false;
         };
         let back = |n: u32| n * CANCEL_REFUND_PERCENT / 100;
@@ -1065,6 +1078,44 @@ impl Conquest {
         true
     }
 
+    /// What `player`'s building `h` would begin with study `item`, or why
+    /// it can't.
+    pub(crate) fn can_study(
+        &self,
+        player: PlayerId,
+        h: StructureHandle,
+        item: u8,
+    ) -> Result<ResearchStats, Refusal> {
+        let i = self.structures.owned(h, player).ok_or(Refusal::Unknown)?;
+        let kind = self.structures.kind_of(i);
+        let does = |b| self.structures.grew_from(kind, b);
+        let r = self.research.may_begin(player, h, item, does)?;
+        if !self.structures.finished(i) {
+            return Err(Refusal::Busy);
+        }
+        if self.structures.tier_of(player) < r.tier {
+            return Err(Refusal::Tier);
+        }
+        if !self.structures.powered(i) {
+            return Err(Refusal::Unpowered);
+        }
+        let (grub, marrow) = (u32::from(r.cost_grub), u32::from(r.cost_marrow));
+        if !self.economy.can_afford(player, grub, marrow) {
+            return Err(Refusal::Price);
+        }
+        Ok(r)
+    }
+
+    /// `player`'s building `h` begins study `item`, paying for it.
+    pub(crate) fn study(&mut self, player: PlayerId, h: StructureHandle, item: u8) -> bool {
+        let Ok(r) = self.can_study(player, h, item) else {
+            return false;
+        };
+        (self.economy).spend(player, u32::from(r.cost_grub), u32::from(r.cost_marrow));
+        self.research.begin(player, h, item);
+        true
+    }
+
     /// `player` sets where what building `h` trains goes.
     pub(crate) fn set_rally(&mut self, player: PlayerId, h: StructureHandle, at: FxVec2) -> bool {
         if self.structures.owned(h, player).is_none() {
@@ -1157,6 +1208,7 @@ impl Conquest {
         }
         self.structures.hash_into(regs, h);
         self.powers.hash_into(h);
+        self.research.hash_into(h);
         for m in self.meters {
             m.hash_into(h);
         }

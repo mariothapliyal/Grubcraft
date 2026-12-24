@@ -40,6 +40,7 @@ use gc_sim::gut_fog::{GutFogLevel, GutFogSetup, MAX_LOW};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::ramps::{MAX_RAMPS, RampSetup};
+use gc_sim::research::MAX_RESEARCH;
 use gc_sim::shrines::MAX_SHRINES;
 use gc_sim::siege::{
     BeaconSetup, DamSetup, HoldingKind, HoldingSetup, LineSetup, MAX_BEACONS, MAX_DAMS,
@@ -50,8 +51,8 @@ use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
 use gc_sim::titan::{MAX_BLOODSEEPS, MAX_BLOOMS, TitanSetup};
 use gc_sim::{
     BuildingStats, Capacities, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES, MatchSetup, Meter,
-    NodeSetup, PlayerCommand, PowerStats, Sky, Spell, TICKS_PER_SECOND, TickStats, UnitStats,
-    Verdict, Victories, Weather, WeatherKind, Win, World,
+    NodeSetup, PlayerCommand, PowerStats, ResearchStats, Sky, Spell, TICKS_PER_SECOND, TickStats,
+    UnitStats, Verdict, Victories, Weather, WeatherKind, Win, World,
 };
 
 use codec::{Reader, Writer};
@@ -71,6 +72,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 78: what a match can research (read as none; `gc_sim::research`) and
+///   the order to;
 /// - 77: a unit's tricks, in its stats (read as none; `gc_sim::tricks`);
 /// - 76: what the game goes on with a match from (read as none);
 /// - 75: a Siege's ramp sites (read as none; docs/48 stage 3b);
@@ -161,7 +164,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 77;
+pub const FORMAT: u16 = 78;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -282,6 +285,8 @@ pub struct ConquestRecord {
     pub heart: Option<FxVec2>,
     pub powers: Vec<PowerStats>,
     pub meters: [Meter; MAX_PARTIES],
+    /// What can be studied (format 78 on; read as nothing).
+    pub research: Vec<ResearchStats>,
     /// The map's creep camps (format 64 on).
     pub camps: Vec<CampSetup>,
     /// The map's hamlets (format 65 on).
@@ -610,6 +615,7 @@ impl ConquestRecord {
             // more.
             powers: setup.powers.iter().take(MAX_POWERS).copied().collect(),
             meters: setup.meters,
+            research: (setup.research.iter().take(MAX_RESEARCH).copied()).collect(),
             camps: setup.camps.iter().take(MAX_CAMPS).copied().collect(),
             hamlets: setup.hamlets.iter().take(MAX_HAMLETS).copied().collect(),
             hires: setup.hires,
@@ -645,6 +651,7 @@ impl ConquestRecord {
             heart: self.heart,
             powers: &self.powers,
             meters: self.meters,
+            research: &self.research,
             camps: &self.camps,
             hamlets: &self.hamlets,
             hires: self.hires,
@@ -698,6 +705,10 @@ impl ConquestRecord {
         }
         for &m in &self.meters {
             w.meter(m);
+        }
+        w.var(self.research.len() as u64);
+        for r in &self.research {
+            w.study(r);
         }
         w.var(self.camps.len() as u64);
         for c in &self.camps {
@@ -822,6 +833,16 @@ impl ConquestRecord {
                 *m = r.meter()?;
             }
         }
+        let research = if format >= 78 {
+            let n: usize = r.var_as().filter(|&n| n <= MAX_RESEARCH)?;
+            let mut research = Vec::with_capacity(n.min(r.remaining()));
+            for _ in 0..n {
+                research.push(r.study()?.sanitized());
+            }
+            research
+        } else {
+            Vec::new()
+        };
         let camps = if format >= 64 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_CAMPS)?;
             let mut camps = Vec::with_capacity(n.min(r.remaining()));
@@ -946,6 +967,7 @@ impl ConquestRecord {
             heart,
             powers,
             meters,
+            research,
             camps,
             hamlets,
             hires,
@@ -2564,6 +2586,16 @@ mod tests {
             heart: Some(FxVec2::from_ints(32, 32)),
             powers: &powers,
             meters,
+            research: &[ResearchStats {
+                building: 0,
+                line: 2,
+                level: 1,
+                tier: 1,
+                cost_grub: 100,
+                cost_marrow: 25,
+                ticks: 900,
+                effect: gc_sim::research::Effect::Nerve,
+            }],
             camps: &camps,
             hamlets: &hamlets,
             hires: [Some(1), None, Some(0), None],

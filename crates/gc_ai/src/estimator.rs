@@ -164,11 +164,15 @@ impl Force {
             let u = view.unit(r);
             let s = &u.stats;
             let n = f32::from(r.models);
-            let hp = n * f32::from(s.hp_per_model);
-            // A veteran's blows and arrows cut deeper.
-            let veteran = gc_sim::veterancy::rank_damage_percent(r.rank) as f32 / 100.0;
+            // Better armour is as good as more hit points.
+            let clad = f32::from(s.hp_per_model) * 100.0 / r.lore.taken() as f32;
+            let hp = n * clad;
+            // A veteran's blows and arrows cut deeper, and better weapons'.
+            let veteran = gc_sim::veterancy::rank_damage_percent(r.rank) as f32 / 100.0
+                * r.lore.weapons() as f32
+                / 100.0;
             f.hp += hp;
-            f.hp_full += f32::from(r.full) * f32::from(s.hp_per_model);
+            f.hp_full += f32::from(r.full) * clad;
             f.soldiers += n;
             if u.stalwart {
                 f.stalwart_hp += hp;

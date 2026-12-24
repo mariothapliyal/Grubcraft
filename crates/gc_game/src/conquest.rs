@@ -142,6 +142,21 @@ pub fn choice_of(file: &str) -> Option<usize> {
         .or_else(|| crate::by_name(&all, |i| gc_ui::lobby::CONQUEST_MAPS[i], file))
 }
 
+/// What a study's record is to the simulation.
+pub fn study_of(r: &gc_data::ResearchRecord) -> gc_sim::ResearchStats {
+    gc_sim::ResearchStats {
+        building: r.building,
+        line: r.line,
+        level: r.level,
+        tier: r.tier,
+        cost_grub: r.cost_grub,
+        cost_marrow: r.cost_marrow,
+        ticks: r.ticks,
+        // Loading checked it.
+        effect: gc_sim::research::Effect::from_u8(r.effect).unwrap_or_default(),
+    }
+}
+
 /// What a faction power record is to the simulation.
 pub fn power_of(p: &gc_data::PowerRecord) -> gc_sim::PowerStats {
     use gc_data::conquest as cq;
@@ -502,6 +517,7 @@ pub fn plan_with(
             .map(|o| tile_centre(o.at)),
         powers: data.powers.iter().map(power_of).collect(),
         meters,
+        research: data.research.iter().map(study_of).collect(),
         camps,
         hamlets: crate::creeps::hamlets_of(data, map),
         hires: crate::creeps::hires_of(data),

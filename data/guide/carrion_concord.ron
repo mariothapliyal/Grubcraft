@@ -86,7 +86,7 @@
         (
             name: "Guildhall",
             blurb: "Trains Crossbow Auditors and Debt Collectors. Build it beside the Ossuary so crossbows shoot over your undead pikes.",
-            summary: "Trains your living troops: Crossbow Auditors and Debt Collectors. Build it beside the Ossuary so crossbows shoot over your undead pikes, and so cavalry can punish a stalled enemy. Damaged living regiments refill near it.",
+            summary: "Trains your living troops: Crossbow Auditors and Debt Collectors. Build it beside the Ossuary so crossbows shoot over your undead pikes, and so cavalry can punish a stalled enemy. Damaged living regiments refill near it. It also studies terms, armour and nerve.",
             notes: [],
             tips: [
                 (icon: Heart, text: "Train living troops here to back your undead, which never rout but fight slowly."),

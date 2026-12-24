@@ -18,8 +18,9 @@
 //!   ([`Win::Draw`]).
 //! - **Titan's Heart:** from [`HEART_UNLOCK_TICKS`] (scaled by tempo), a
 //!   side with regiments within [`HEART_REACH`] tiles of the Heart and no
-//!   enemy there holds it; holding it for [`HEART_HOLD_TICKS`] in a row
-//!   wins.
+//!   enemy there holds it; [`HEART_HOLD_TICKS`] of holding wins. The count
+//!   waits while enemies stand there too and runs back while none of the
+//!   side's own do ([`HeartPace`]); an enemy who takes it starts afresh.
 //!
 //! In any match a side can also **surrender** ([`crate::Command::Concede`],
 //! given by each of its players once a team's vote passes): once every
@@ -40,7 +41,7 @@ pub const HOLD_TICKS: u32 = 10 * TICKS_PER_SECOND;
 pub const EXILE_TICKS: u32 = 90 * TICKS_PER_SECOND;
 /// When the Titan's Heart can first be held, at Standard tempo: minute 20.
 pub const HEART_UNLOCK_TICKS: u32 = 20 * 60 * TICKS_PER_SECOND;
-/// How long the Heart must be held, uncontested, to win.
+/// How long the Heart must be held, all told, to win.
 pub const HEART_HOLD_TICKS: u32 = 3 * 60 * TICKS_PER_SECOND;
 /// How near the Heart (in tiles) a regiment holds or contests it.
 pub const HEART_REACH: Fx = Fx::from_int(6);
@@ -131,8 +132,25 @@ pub struct HeartView {
     pub unlock: u32,
     /// Whether that tick has come.
     pub open: bool,
-    /// The party holding it and the tick it took it, while one does.
+    /// The party holding it and the tick it has held it since, all told
+    /// (later than when it took it, by what was lost), while one does.
     pub held: Option<(PlayerId, u32)>,
+    /// What that hold is doing.
+    pub pace: HeartPace,
+}
+
+/// How a hold on the Titan's Heart is going. One regiment that gets a foot
+/// on it for a second doesn't undo minutes of holding: it stops the clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HeartPace {
+    /// The holder's side is there alone: counting up.
+    #[default]
+    Counting,
+    /// Enemies stand there too: the count waits.
+    Contested,
+    /// None of the holder's side is there: it runs back as fast as it ran
+    /// up, even while others fight over the place.
+    Slipping,
 }
 
 /// Conquest's rulings (see the module docs).
@@ -142,6 +160,7 @@ pub(crate) struct Throne {
     /// The Heart's middle and unlock tick, if the map has one and it counts.
     heart: Option<(FxVec2, u32)>,
     held: Option<(PlayerId, u32)>,
+    pace: HeartPace,
     /// Parties that have had a main building: only they can be put out.
     had_main: u8,
     /// Parties put out.
@@ -176,6 +195,7 @@ impl Throne {
             unlock,
             open: battle >= unlock,
             held: self.held,
+            pace: self.pace,
         })
     }
 
@@ -252,13 +272,36 @@ impl Throne {
         }
         if self.heart.is_some() {
             let at_heart = self.at_heart(regs, battle) & !self.out & stances.players_mask();
-            self.held = match (self.held, one_side(at_heart, stances)) {
+            let alone = one_side(at_heart, stances);
+            let defended =
+                (self.held).is_some_and(|(p, _)| parties(at_heart).any(|q| !stances.hostile(p, q)));
+            self.pace = match alone {
+                Some(_) => HeartPace::Counting,
+                None if defended => HeartPace::Contested,
+                None => HeartPace::Slipping,
+            };
+            self.held = match (self.held, alone) {
                 // Allies share a hold, even when the first of them is out.
                 (Some((p, since)), Some(h)) if !stances.hostile(p, h) => {
                     Some((if self.is_out(p) { h } else { p }, since))
                 }
                 (_, Some(h)) => Some((h, now)),
-                (_, None) => None,
+                // (It is looked at once a second.)
+                (Some((p, since)), None) => {
+                    let lost = match self.pace {
+                        HeartPace::Slipping => 2 * TICKS_PER_SECOND,
+                        _ => TICKS_PER_SECOND,
+                    };
+                    // One put out leaves its hold to an ally, if it has one.
+                    let heir = if self.is_out(p) {
+                        parties(self.had_main & !self.out).find(|&q| !stances.hostile(p, q))
+                    } else {
+                        Some(p)
+                    };
+                    heir.map(|p| (p, since + lost))
+                        .filter(|&(_, since)| since < now)
+                }
+                (None, None) => None,
             };
             if let Some((holder, since)) = self.held
                 && now - since >= HEART_HOLD_TICKS
@@ -309,6 +352,7 @@ impl Throne {
             }
             None => h.u8(0),
         }
+        h.u8(self.pace as u8);
         h.u8(self.had_main);
         h.u8(self.out);
         h.u8(self.paused);

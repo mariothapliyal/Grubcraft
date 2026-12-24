@@ -139,14 +139,12 @@
         ),
         (
             name: "Forge",
-            blurb: "Nothing to research here yet, so it cannot be built. Weapon and armour upgrades are planned.",
-            summary: "Meant to research weapon and armour upgrades. None are designed or built yet, so your Hands cannot raise one: the build menu shows it greyed. Some Siege towns already stand one.",
-            notes: [
-                ("Research", "Weapon and armour upgrades are planned for the Forge. No research, costs or times are designed or built yet, so nothing can be bought here today."),
-            ],
+            blurb: "Studies steel, plate and nerve for every regiment, and at tier 3 one of two great works.",
+            summary: "Studies Folded Steel, Lacquered Plate and Way of the Vigil, three levels each, and at tier 3 either Thunder of Hooves or Endless Quivers. One study at a time. A finished study reaches every regiment you have or raise. Call it off for three quarters back; if the Forge falls, the study is lost.",
+            notes: [],
             tips: [
-                (icon: Book, text: "The build menu greys it until research is built."),
-                (icon: Grub, text: "Spend early Grub on Hands and the Dojo instead."),
+                (icon: Book, text: "Study once you have about six regiments; before that another regiment is worth more."),
+                (icon: Spear, text: "Pick one great work: taking one shuts the other out for the match."),
             ],
         ),
         (

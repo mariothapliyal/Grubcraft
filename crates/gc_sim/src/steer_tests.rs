@@ -1634,7 +1634,7 @@ fn a_ranged_hero_aimed_volley_carries_a_split_beam_charge() {
         assert_eq!(dmg, 1);
         (
             w.regiments.volleys_up[i],
-            u32::from(w.combat.newest_volley_damage().unwrap()),
+            w.combat.newest_volley_damage().unwrap(),
         )
     };
     let (up, dmg) = damage_of(true);

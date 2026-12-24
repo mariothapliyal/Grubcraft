@@ -224,7 +224,7 @@ const STEPS: [Step; 9] = [
     },
     Step {
         title: "Hold the Heart",
-        text: "March your army onto the Titan's Heart. From minute 20, holding it for 3 minutes wins the match, so never leave it to the enemy.",
+        text: "March your army onto the Titan's Heart. From minute 20, 3 minutes of holding in all wins. Enemies on it make the count wait; left empty, it runs back.",
         aim: Aim::Heart,
         done: |s| s.on_heart,
     },

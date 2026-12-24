@@ -11,6 +11,8 @@
 //! are ignored) so this file stays independent of the baker's strict ones;
 //! the tests below fail if a roster and its guide file drift apart.
 
+use crate::research_words;
+use gc_sim::research::Effect;
 use std::collections::HashMap;
 
 use gc_data::Faction;
@@ -69,6 +71,55 @@ struct Roster {
     /// The engines its attackers train at a camp in a Siege (docs/48).
     #[serde(default)]
     siege_kit: Vec<RUnit>,
+    /// What its buildings study (docs/51-research.md).
+    #[serde(default)]
+    research: Vec<RStudy>,
+}
+
+/// A line of research: its levels are studied in order.
+#[derive(Deserialize)]
+struct RStudy {
+    name: String,
+    at: String,
+    effect: REffect,
+    levels: Vec<RLevel>,
+}
+
+#[derive(Deserialize)]
+struct RLevel {
+    tier: u8,
+    cost: Cost,
+    time: f64,
+}
+
+/// What a line does, by the simulation's names.
+#[derive(Deserialize, Clone, Copy)]
+enum REffect {
+    Weapons,
+    Armour,
+    Nerve,
+    Charge,
+    Volleys,
+    March,
+    Mending,
+    Walls,
+    Flanks,
+}
+
+impl REffect {
+    fn sim(self) -> Effect {
+        match self {
+            REffect::Weapons => Effect::Weapons,
+            REffect::Armour => Effect::Armour,
+            REffect::Nerve => Effect::Nerve,
+            REffect::Charge => Effect::Charge,
+            REffect::Volleys => Effect::Volleys,
+            REffect::March => Effect::March,
+            REffect::Mending => Effect::Mending,
+            REffect::Walls => Effect::Walls,
+            REffect::Flanks => Effect::Flanks,
+        }
+    }
 }
 
 impl Roster {
@@ -932,6 +983,35 @@ impl Ctx<'_> {
             .collect()
     }
 
+    /// A card for each level of each study done at `building`.
+    fn studies<'b>(&'b self, building: &'b str) -> impl Iterator<Item = GuideUpgrade> + 'b {
+        let here = self.r.research.iter().filter(move |s| s.at == building);
+        here.flat_map(move |s| {
+            let effect = s.effect.sim();
+            s.levels.iter().zip(1u8..).map(move |(l, level)| {
+                let mut facts = Facts::new();
+                // The other great work: the choice between the two.
+                if !effect.leveled() {
+                    let other = (self.r.research.iter())
+                        .find(|o| o.at == s.at && !o.effect.sim().leveled() && o.name != s.name);
+                    if let Some(other) = other {
+                        fact(&mut facts, "Shuts out", other.name.clone());
+                    }
+                }
+                GuideUpgrade {
+                    name: research_words::title(&s.name, effect, level),
+                    tag: format!("Study, tier {}", l.tier),
+                    cost: format!("{}, {}", cost_text(l.cost), secs(l.time)),
+                    benefit: format!(
+                        "Every regiment you have and raise: {}.",
+                        research_words::effect_words(effect, level)
+                    ),
+                    facts,
+                }
+            })
+        })
+    }
+
     fn evolutions_of(&self, parent: &str) -> Vec<&RUnit> {
         self.r
             .units
@@ -1161,6 +1241,7 @@ impl Ctx<'_> {
                 facts: Facts::new(),
             });
         }
+        upgrades.extend(self.studies(&b.name));
         if evolves {
             for u in self
                 .r
@@ -1924,6 +2005,26 @@ mod tests {
     }
 
     #[test]
+    fn every_study_has_a_guide_card_with_the_datas_numbers() {
+        let d = load();
+        let data = crate::data::load();
+        for r in data.research {
+            let f = usize::from(r.faction);
+            let building = data.buildings[usize::from(r.building)].name();
+            let title = r.name().to_string();
+            let page = find(&d, f, true, building);
+            let card = (page.upgrades.iter())
+                .find(|u| u.name == title)
+                .unwrap_or_else(|| panic!("{building}: no {title}"));
+            assert_eq!(card.tag, format!("Study, tier {}", r.tier), "{title}");
+            let time = secs(f64::from(r.ticks) / f64::from(gc_sim::TICKS_PER_SECOND));
+            let price =
+                crate::buildings::price_text(u32::from(r.cost_grub), u32::from(r.cost_marrow));
+            assert_eq!(card.cost, format!("{price}, {time}"), "{title}");
+        }
+    }
+
+    #[test]
     fn each_gate_guides_the_player_to_its_gatehouse() {
         let d = load();
         for (f, gate, house) in [
@@ -2015,14 +2116,17 @@ mod tests {
                 .any(|u| u.tag == "Ultimate (level 6)")
         );
         assert_eq!(daimyo.upgrades.len(), 2);
-        // Research is honest about not existing.
-        let forge = find(&d, 0, true, "Forge");
-        let research = forge
+        // The Granary's research is still only planned, and says so.
+        let granary = find(&d, 0, true, "Granary");
+        let research = granary
             .upgrades
             .iter()
             .find(|u| u.name == "Research")
             .unwrap();
         assert_eq!(research.cost, "not designed yet");
+        // The Forge lists each level of each line, then the two great works.
+        let forge = find(&d, 0, true, "Forge");
+        assert_eq!(forge.upgrades.len(), 3 * 3 + 2);
         // A production building lists what it trains.
         let dojo = find(&d, 0, true, "Dojo");
         assert_eq!(dojo.upgrades.len(), 3);

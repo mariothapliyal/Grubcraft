@@ -74,6 +74,7 @@ pub mod ramps;
 mod regiments;
 pub mod reinforce;
 pub mod relations;
+pub mod research;
 pub mod rivers;
 mod room;
 pub mod scenario;
@@ -125,6 +126,7 @@ pub use production::Production;
 pub use regiments::{
     ABOUT_FACE_TICKS, Doing, Feedback, Order, RegimentHandle, RegimentView, Regiments, Waiting,
 };
+pub use research::{Research, ResearchStats};
 pub use stances::Stances;
 use structures::Work;
 pub use structures::{
@@ -132,8 +134,8 @@ pub use structures::{
 };
 pub use terrain::{Cover, Flow, Footing, Ground, Growth, Terrain};
 pub use verdict::{
-    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HOLD_TICKS, HeartView, Verdict,
-    Victories, Win,
+    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HOLD_TICKS, HeartPace,
+    HeartView, Verdict, Victories, Win,
 };
 pub use vision::Ambush;
 pub use walls::WallRaise;
@@ -177,7 +179,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 128;
+pub const SIM_VERSION: u32 = 129;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -738,7 +740,8 @@ pub enum Command {
     /// ("Restage this battle", docs/47-the-reach-lives.md, stage 5): like
     /// [`Command::SpawnRegiment`], but with only `models` soldiers (each at
     /// full hit points, at most full strength), `files` to a rank and at
-    /// veteran `rank` (0 to 3). With `level` above 0 it is a hero raised as
+    /// veteran `rank` (0 to 3), fighting with what its side had studied
+    /// (`lore`). With `level` above 0 it is a hero raised as
     /// by [`Command::SpawnHero`] instead, carrying `items` (the hero item
     /// ids, see [`items`]). Setup, not a player's order.
     SpawnCopy {
@@ -748,6 +751,7 @@ pub enum Command {
         files: u16,
         models: u16,
         rank: u8,
+        lore: research::Lore,
         level: u8,
         items: [Option<items::ItemId>; items::SLOTS],
     },
@@ -931,8 +935,14 @@ pub enum Command {
         regiment: RegimentHandle,
         structure: StructureHandle,
     },
-    /// Conquest: call off a building still going up, or its tier upgrade,
-    /// for most of what it cost.
+    /// Conquest: a building begins study `item` of the match's research
+    /// (see [`research`]), paid for now.
+    Research {
+        structure: StructureHandle,
+        item: u8,
+    },
+    /// Conquest: call off a building still going up, its tier upgrade or
+    /// its study, for most of what it cost.
     CallOff { structure: StructureHandle },
     /// Conquest: a building queues a regiment of type `unit` (see
     /// [`production`]), paid for now.
@@ -1304,6 +1314,7 @@ impl Command {
             | Command::Train { .. }
             | Command::Untrain { .. }
             | Command::Upgrade { .. }
+            | Command::Research { .. }
             | Command::UsePower { .. }
             | Command::Cast { .. }
             | Command::Evolve { .. }
@@ -2200,6 +2211,24 @@ impl World {
         c.can_upgrade(player, h).map(|(_, to)| to)
     }
 
+    /// Whether `player`'s building `h` could begin study `item` now, and if
+    /// not, why: the check [`Command::Research`] makes.
+    pub fn can_research(
+        &self,
+        player: PlayerId,
+        h: StructureHandle,
+        item: u8,
+    ) -> Result<(), Refusal> {
+        let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
+        c.can_study(player, h, item).map(drop)
+    }
+
+    /// The match's research: its studies, and what each side knows and has
+    /// under way (Conquest only).
+    pub fn research(&self) -> Option<&Research> {
+        Some(&self.conquest.as_ref()?.research)
+    }
+
     /// Whether a building of type `building` could go up now with its
     /// north-west tile at `tile`, turned `turn` quarter turns, and if not,
     /// why: the check [`Command::SpawnStructure`] makes.
@@ -2682,6 +2711,13 @@ impl World {
                 self.gut_fog.tend(self.tick);
                 self.vision.drift(self.gut_fog.banks.iter().map(|b| b.at));
             }
+            if let Some(c) = &self.conquest
+                && !self.scratch
+            {
+                for &(owner, item) in &c.research.done {
+                    self.events.researched(owner, item);
+                }
+            }
             self.raise_trained();
         } else if !self.heroes.is_empty() {
             // A Field Battle's heroes level as they fight, and cast.
@@ -2865,13 +2901,14 @@ impl World {
                 files,
                 models,
                 rank,
+                lore,
                 level,
                 items,
             } => self.spawn_copy(
                 pc.player,
                 unit,
                 (position, facing),
-                (files, models, rank),
+                (files, models, rank, lore),
                 level,
                 items,
             ),
@@ -3369,6 +3406,10 @@ impl World {
                 .conquest
                 .as_mut()
                 .is_some_and(|c| c.upgrade(pc.player, structure)),
+            Command::Research { structure, item } => self
+                .conquest
+                .as_mut()
+                .is_some_and(|c| c.study(pc.player, structure, item)),
             Command::Rally { structure, at } => self
                 .conquest
                 .as_mut()
@@ -3850,7 +3891,7 @@ impl World {
         player: PlayerId,
         unit: UnitId,
         (position, facing): (FxVec2, Angle),
-        (files, models, rank): (u16, u16, u8),
+        (files, models, rank, lore): (u16, u16, u8, research::Lore),
         level: u8,
         items: [Option<items::ItemId>; items::SLOTS],
     ) -> bool {
@@ -3859,6 +3900,7 @@ impl World {
                 return false;
             }
             if let Some(h) = self.heroes.find(player, unit).and_then(|h| h.regiment) {
+                self.regiments.lore[h.index as usize] = lore.0;
                 for item in items.into_iter().flatten() {
                     if usize::from(item) < items::ITEMS.len() {
                         (self.heroes).give(h, item, &mut self.regiments, &self.units, &self.roster);
@@ -3879,6 +3921,7 @@ impl World {
             files,
             rank,
         );
+        self.regiments.lore[h.index as usize] = lore.0;
         true
     }
 

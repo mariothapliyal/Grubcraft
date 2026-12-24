@@ -74,8 +74,11 @@ pub enum Action {
     /// Raise the selected wall tile's whole joined stretch to this next
     /// level (the sim pays for every tile now).
     RaiseWall(BuildingId),
-    /// Call off the selected building or its upgrade.
+    /// Call off the selected building, its upgrade or its study.
     CallOff,
+    /// Begin this study (an index into the research table) at the selected
+    /// building.
+    Research(u8),
     /// Set the selected gate to this mode.
     SetGate(GateMode),
     /// Open the selected dam's spillway, or shut it if it is open.
@@ -97,6 +100,7 @@ impl Action {
                 | Action::RaiseWall(_)
                 | Action::Evolve(_)
                 | Action::Dump
+                | Action::Research(_)
         )
     }
 }
@@ -128,6 +132,13 @@ impl Running {
                 self.trains(s.building),
             );
             let mut slots = slots;
+            if own && s.finished() {
+                add_studies(
+                    &mut slots,
+                    self.studies(s.building),
+                    s.upgrading.is_none() && self.studying(s.handle).is_some(),
+                );
+            }
             if s.finished() && self.buildings.is_dam(s.building) && self.picked_dam().is_some() {
                 slots[SLOT_SPILLWAY] = Some(Action::Spillway);
             }
@@ -279,6 +290,91 @@ impl Running {
         self.orders(commands);
     }
 
+    /// The studies a building of type `building` offers you: the next of
+    /// each line it does, in table order.
+    fn studies(&self, building: BuildingId) -> impl Iterator<Item = u8> + '_ {
+        let side = self.sandbox.side;
+        let research = self.world.research();
+        let structures = self.world.structures();
+        let table = research.map_or(&[][..], |r| r.table());
+        (table.iter().enumerate())
+            .filter(move |&(i, r)| {
+                research.is_some_and(|q| q.next(side, i as u8))
+                    && structures.is_some_and(|s| s.grew_from(building, r.building))
+            })
+            .map(|(i, _)| i as u8)
+    }
+
+    /// What building `h` studies and how far it is, in percent.
+    pub(crate) fn studying(&self, h: StructureHandle) -> Option<(u8, u8)> {
+        self.world.research()?.studying(h)
+    }
+
+    /// Study `item`'s name, its level with it where its line has levels.
+    pub(crate) fn study_title(&self, item: u8) -> String {
+        (self.data.research.get(usize::from(item))).map_or_else(String::new, |r| r.name().into())
+    }
+
+    /// Seconds study `item` takes at this match's tempo.
+    fn study_secs(&self, item: u8) -> u32 {
+        let percent = (self.recording.as_ref())
+            .and_then(|r| r.recorder.replay().conquest.as_ref())
+            .map_or(100, |c| c.build_percent);
+        (self.data.research.get(usize::from(item))).map_or(0, |r| {
+            let ticks = (u32::from(r.ticks) * percent / 100).max(1);
+            crate::faction_powers::cooling_secs(ticks)
+        })
+    }
+
+    /// The tooltip of the button that begins study `item`, into `tip`.
+    fn study_tip(&self, item: u8, tip: &mut String) {
+        use crate::research_words::{effect_of, effect_words, rival};
+        let table = self.data.research;
+        let Some(r) = table.get(usize::from(item)) else {
+            return;
+        };
+        let effect = effect_of(r);
+        let _ = write!(
+            tip,
+            "Every regiment you have and raise: {}. ",
+            effect_words(effect, r.level)
+        );
+        if effect.leveled() {
+            let _ = write!(
+                tip,
+                "Level {} of {}. ",
+                r.level,
+                gc_sim::research::MAX_LEVEL
+            );
+        }
+        let _ = write!(tip, "Takes {} s.", self.study_secs(item));
+        if let Some(other) = rival(table, usize::from(item)) {
+            let _ = write!(tip, " Shuts out {} for good.", table[other].name());
+        }
+    }
+
+    /// The tooltip of Call off while building `h` studies, into `tip`: what
+    /// it stops and what comes back.
+    fn stop_study_tip(&self, h: StructureHandle, tip: &mut String) {
+        let Some((item, _)) = self.studying(h) else {
+            return;
+        };
+        let Some(r) = self.data.research.get(usize::from(item)) else {
+            return;
+        };
+        let back = |v: u16| u32::from(v) * CANCEL_REFUND_PERCENT / 100;
+        let _ = write!(
+            tip,
+            "Stop studying {} and get {CANCEL_REFUND_PERCENT}% back: {} Grub",
+            self.study_title(item),
+            back(r.cost_grub)
+        );
+        if r.cost_marrow > 0 {
+            let _ = write!(tip, ", {} Marrow", back(r.cost_marrow));
+        }
+        tip.push('.');
+    }
+
     /// What a building of type `building` trains: what the simulation lets
     /// it, which is what its whole upgrade chain does (and in a Siege an
     /// attacker's camp, the siege kit too).
@@ -388,9 +484,18 @@ impl Running {
         let side = self.sandbox.side;
         let structure = self.picked_structure();
         if let Action::Lay(b) = action
-            && nothing_to_research(&self.buildings, self.data.conquest_units, b)
+            && nothing_to_research(
+                &self.buildings,
+                self.data.conquest_units,
+                self.world.research().map_or(&[], |r| r.table()),
+                b,
+            )
         {
             return Some("Nothing to research here yet");
+        }
+        if let Action::Research(item) = action {
+            let refusal = self.world.can_research(side, structure?, item).err()?;
+            return Some(study_why(refusal));
         }
         match action {
             // A wall can be armed while broke, to plan blueprints.
@@ -419,6 +524,7 @@ impl Running {
             | Action::Fell
             | Action::WorkPlans
             | Action::CallOff
+            | Action::Research(_)
             | Action::SetGate(_) => None,
             // Its words are `spillway_why`'s; this only greys the button.
             Action::Spillway => self.spillway_refusal(),
@@ -536,6 +642,16 @@ impl Running {
                 Action::CallOff => {
                     label.push_str("Cancel");
                     let _ = write!(detail, "{CANCEL_REFUND_PERCENT}%");
+                    if let Some(h) = self.picked_structure() {
+                        self.stop_study_tip(h, &mut tips[i]);
+                    }
+                }
+                Action::Research(item) => {
+                    if let Some(r) = self.data.research.get(usize::from(item)) {
+                        cost = price(detail, r.cost_grub, r.cost_marrow);
+                    }
+                    label.push_str(&self.study_title(item));
+                    self.study_tip(item, &mut tips[i]);
                 }
                 Action::SetGate(mode) => label.push_str(gate_name(mode)),
                 Action::Spillway => {
@@ -588,6 +704,7 @@ impl Running {
                     Action::Train(u) | Action::Evolve(u) => {
                         (self.data.conquest_units.get(usize::from(u))).map(|r| r.tier)
                     }
+                    Action::Research(i) => (self.data.research.get(usize::from(i))).map(|r| r.tier),
                     _ => None,
                 };
                 (why.into(), Some(tier.unwrap_or(0)))
@@ -710,6 +827,7 @@ impl Running {
             | Action::Upgrade(_)
             | Action::CallOff
             | Action::SetGate(_)
+            | Action::Research(_)
             | Action::Spillway => {}
         }
         // The rest are the selected building's.
@@ -735,6 +853,7 @@ impl Running {
         }
         self.order(match action {
             Action::Upgrade(_) => Command::Upgrade { structure },
+            Action::Research(item) => Command::Research { structure, item },
             _ => Command::CallOff { structure },
         });
         true
@@ -1475,17 +1594,46 @@ fn building_slots(
     slots
 }
 
+/// Put a button for each of `studies` into the free slots before the last,
+/// in order; and while the building `studying` one (with no upgrade going
+/// up), Call off into the last.
+fn add_studies(
+    slots: &mut [Option<Action>; GRID_SLOTS],
+    studies: impl Iterator<Item = u8>,
+    studying: bool,
+) {
+    let free = slots[..SLOT_LAST].iter_mut().filter(|s| s.is_none());
+    for (slot, item) in free.zip(studies) {
+        *slot = Some(Action::Research(item));
+    }
+    if studying {
+        slots[SLOT_LAST] = Some(Action::CallOff);
+    }
+}
+
+/// Why a study can't begin, in the panel's words.
+fn study_why(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::Busy => "One study at a time here, and one of a line at once.",
+        Refusal::Unpowered => "It has no power: studies wait for a field of power.",
+        r => buildings::why(r),
+    }
+}
+
 /// A research building nothing comes of: it unlocks no unit (the Brood's
-/// Chrysalis Chamber does), and no research is built. The build menu greys
+/// Chrysalis Chamber does), and the match's table (`studies`) has nothing
+/// for it, as in a recording made without research. The build menu greys
 /// it, so nobody pays for one; a Siege's town plans still place theirs.
 fn nothing_to_research(
     table: &buildings::Table,
     units: &[ConquestUnitRecord],
+    studies: &[gc_sim::research::ResearchStats],
     building: BuildingId,
 ) -> bool {
     let tech = (table.stats.get(usize::from(building)))
         .is_some_and(|s| s.role == gc_sim::structures::Role::Tech);
     tech && units.iter().all(|u| u.unlocked_at != building)
+        && studies.iter().all(|r| r.building != building)
 }
 
 /// The build menu on the grid: the buildings in order, one to a slot. With
@@ -1648,16 +1796,67 @@ mod tests {
     }
 
     #[test]
-    fn only_the_forge_and_the_harmonics_lab_have_nothing_to_research() {
+    fn a_research_building_is_greyed_only_where_the_match_has_no_studies() {
         let data = crate::data::load();
         let table = crate::buildings::Table::new(&data);
-        let idle: Vec<&str> = gc_data::Faction::ALL
-            .into_iter()
-            .flat_map(|f| table.buildable(f))
-            .filter(|&b| nothing_to_research(&table, data.conquest_units, b))
-            .map(|b| table.name(b))
+        let studies: Vec<_> = data
+            .research
+            .iter()
+            .map(crate::conquest::study_of)
             .collect();
-        assert_eq!(idle, ["Forge", "Harmonics Lab"]);
+        let idle = |studies: &[gc_sim::research::ResearchStats]| -> Vec<&str> {
+            gc_data::Faction::ALL
+                .into_iter()
+                .flat_map(|f| table.buildable(f))
+                .filter(|&b| nothing_to_research(&table, data.conquest_units, studies, b))
+                .map(|b| table.name(b))
+                .collect()
+        };
+        assert!(idle(&studies).is_empty());
+        // An old recording: an empty table.
+        assert_eq!(idle(&[]), ["Forge", "Harmonics Lab"]);
+    }
+
+    #[test]
+    fn each_factions_studying_building_has_room_for_its_studies_and_trainees() {
+        let data = crate::data::load();
+        for f in gc_data::Faction::ALL {
+            let studies: Vec<u8> = (data.research.iter().enumerate())
+                .filter(|(_, r)| r.faction() == f)
+                .map(|(i, _)| i as u8)
+                .collect();
+            let building = data.research[usize::from(studies[0])].building;
+            // Three lines and two choices: what a side new to it is offered.
+            let offered: Vec<u8> = (studies.iter().copied())
+                .filter(|&i| data.research[usize::from(i)].level == 1)
+                .collect();
+            assert_eq!(offered.len(), 5, "{f:?}");
+            let trainees: Vec<UnitId> = (0..data.conquest_units.len() as UnitId)
+                .filter(|&u| data.conquest_units[usize::from(u)].trained_at == building)
+                .collect();
+            let n = trainees.len();
+            let mut slots =
+                building_slots(false, false, (true, false), None, trainees.iter().copied());
+            add_studies(&mut slots, offered.iter().copied(), false);
+            for (slot, &u) in slots.iter().zip(&trainees) {
+                assert_eq!(*slot, Some(Action::Train(u)), "{f:?}");
+            }
+            for (slot, &i) in slots[n..].iter().zip(&offered) {
+                assert_eq!(*slot, Some(Action::Research(i)), "{f:?}");
+            }
+            assert!(n + offered.len() <= SLOT_LAST, "{f:?}");
+            assert_eq!(slots[SLOT_LAST], None, "{f:?}");
+            // While it studies, the last slot calls it off.
+            add_studies(&mut slots, std::iter::empty(), true);
+            assert_eq!(slots[SLOT_LAST], Some(Action::CallOff), "{f:?}");
+        }
+    }
+
+    #[test]
+    fn a_building_with_no_studies_offers_none() {
+        let mut slots = [None; GRID_SLOTS];
+        add_studies(&mut slots, std::iter::empty(), false);
+        assert!(slots.iter().all(Option::is_none));
     }
 
     #[test]

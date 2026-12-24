@@ -64,7 +64,7 @@
         (
             name: "Chrysalis Chamber",
             blurb: "Lets tier-1 regiments cocoon where they stand into a tier-2 form. Tier 2.",
-            summary: "Tier-1 Skitterlings cocoon into Spitters or Burrowers, and Chitin Guard into Mantid Reapers or Shellbacks. Press an Evolve button on the card (F or C). The cocoon lasts the new form's train time: the regiment can be attacked there but cannot move, fight or be reinforced. The price scales with the share of soldiers that come out.",
+            summary: "Tier-1 Skitterlings cocoon into Spitters or Burrowers, and Chitin Guard into Mantid Reapers or Shellbacks (F or C). It also studies for the swarm. A cocoon lasts the new form's train time: the regiment can be attacked but cannot move, fight or be reinforced. The price scales with the soldiers that come out.",
             notes: [],
             tips: [
                 (icon: Marrow, text: "Evolve a regiment after it has bled: you pay only for the soldiers who come out."),
