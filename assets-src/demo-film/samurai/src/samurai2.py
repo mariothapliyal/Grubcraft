@@ -349,17 +349,22 @@ def add_garments(c, M, tor, V, D):
     if D.level < 2:
         cp = np.array([c.S0 + c.ey * 0.53 + c.ez * 0.012 + c.ex * -0.045, c.S0 + c.ey * 0.49 + c.ez * 0.075, c.S0 + c.ey * 0.53 + c.ez * 0.012 + c.ex * 0.045])
         M.add(limb('collar', 'kimono', cp, [(0.020, 0.013)] * 3, n=n(8, 5), uv_rect=R_('kimono'), cap_rings=1))
+    # neck: from inside the collar up into the head solid (skin), so the head never ends in a ragged cut
+    nk0 = c.S0 + c.ey * 0.50
+    nk1 = pose.pt('head') + (pose.pt('head') - pose.pt('neck01')) * 0.25
+    M.add(limb('neck', 'skin', np.array([nk0, (nk0 + nk1) / 2, nk1]), [(0.0585, 0.0560), (0.0540, 0.0520), (0.0530, 0.0510)], n=n(18, 8), hint=tuple(c.ez), uv_rect=R_('skin'), cap_rings=1))
     # sleeves
     for side, sx in SIDES:
         h = c.info['hand' + side]
         S = pose.pt('upperarm01.' + side)
+        M.add(ellipsoid('shoulder' + side, 'kimono', S - c.ey * 0.015, (0.066, 0.066, 0.066), nu=n(16, 8), nv=n(10, 5), uv_rect=R_('kimono')))
         E = h['E']
         W = pose.pt('wrist.' + side) if False else h['W']
         Wp = pose.pt('lowerarm01.' + side, 'tail') if False else h['W']
         path = [S - c.ey * 0.03, S + (E - S) * 0.5, E, E + (Wp - E) * 0.55, Wp]
         arm_cls = ['arm' + side]
         M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8),
-                           lambda s: 0.12 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.035 + 0.07 * np.exp(-((s - 0.46) / 0.12) ** 2),
+                           lambda s: (0.12 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.035 + 0.07 * np.exp(-((s - 0.46) / 0.12) ** 2)) * (0.72 if getattr(D, 'hero', False) else 1.0),
                            lambda s: 0.012 - 0.008 * s, fold=0.10, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=n(5, 3), pleat_amp=0.07, rclamp=(0.035, 0.085)))
     # hakama (wide trousers) and leg wraps
     for side, sx in SIDES:
@@ -394,6 +399,20 @@ def add_armour(c, M, tor, V, D):
         o0 = tor.ring(a, fl + 0.006 * (1 - k / nlame), n(36, 12)); o1 = tor.ring(b, fl - 0.004, n(36, 12))
         i0 = tor.ring(a, fl - 0.010, n(36, 12)); i1 = tor.ring(b, fl - 0.014, n(36, 12))
         M.add(tube_solid('do%d' % k, 'lame', np.array([o0, o1]), np.array([i0, i1]), R_('lame')))
+    if getattr(D, 'hero', False):
+        # individual lacing cords, short bands over each lame boundary so the plates still read between them
+        NN = 96
+        for k in range(1, nlame + 1):
+            hb = h0 + step * k
+            hs = np.linspace(hb - 0.020, hb + 0.026, 4)
+            rings_c = []
+            for hh in hs:
+                kk = (hh - h0) / step
+                off = 0.024 + 0.006 * (1 - min(kk, nlame) / nlame) + 0.0034
+                rings_c.append(tor.ring(float(min(hh, h1 + 0.02)), float(off), NN))
+            for ia in range(0, NN, 2 if k % 2 else 1):
+                pts = np.array([rg[ia] for rg in rings_c])
+                M.add(limb('lace%d_%d' % (k, ia), 'lacing', pts, [0.0034] * len(pts), n=5, hint=tuple(c.ez), uv_rect=R_('lacing'), cap_rings=1))
     # chest plate
     cen = c.S0 + c.ey * 0.36 + c.ez * (tor.r(0.36, np.pi / 2) + 0.034)
     if D.level < 2:
@@ -427,6 +446,7 @@ def add_armour(c, M, tor, V, D):
         alpha = float(np.clip(alpha, 0.12, 1.0))
         alpha0 = alpha
         nrow = 3 if D.level < 2 else 1
+        Grows = []
         for j in range(nrow):
             alpha = float(np.clip(alpha0 + 0.05 * np.sin(k * 2.1 + j * 1.3) + 0.03 * j, 0.1, 1.1))
             top = 0.015 - j * 0.100
@@ -442,6 +462,13 @@ def add_armour(c, M, tor, V, D):
                     sdist = (j * 0.100 + 0.112 * ih / (nh - 1)) * (1 + 0.07 * np.sin(k * 1.7 + j * 2.3))
                     G[ia, ih] = top_pt + dn * sdist + dirh * (0.010 * j)
             M.add(patch_solid('kusazuri%d_%d' % (k, j), 'lame', G, 0.008, R_('lame'), normal_hint=nu))
+            Grows.append(G)
+        if getattr(D, 'hero', False):
+            for ia in (na // 3, na - 1 - na // 3):
+                pts = []
+                for G_ in Grows:
+                    pts += [G_[ia, 0] + nu * 0.007, G_[ia, -1] + nu * 0.007]
+                M.add(limb('klace%d_%d' % (k, ia), 'lacing', np.array(pts), [0.0028] * len(pts), n=5, hint=tuple(nu), uv_rect=R_('lacing'), cap_rings=1))
     # sode (shoulder guards) with kimono sleeve under them
     ns = V['sode'] if D.level < 2 else 2
     for side, sx in SIDES:
@@ -453,6 +480,7 @@ def add_armour(c, M, tor, V, D):
         yaw_n = nz(out * 0.8 + c.ey * 0.35 + c.ez * 0.2)
         yaw_n = nz(yaw_n - down * np.dot(yaw_n, down))
         base = S + yaw_n * 0.060 + c.ey * 0.035
+        Gs_ = []
         for k in range(ns):
             top = k * 0.062
             w = 0.19 + 0.012 * k
@@ -461,11 +489,18 @@ def add_armour(c, M, tor, V, D):
             wid = nz(np.cross(down, yaw_n))
             for i in range(nz_):
                 z = (i / (nz_ - 1) - 0.5) * w
-                bulge = 0.045 * (1 - (2 * z / w) ** 2)
+                bulge = 0.062 * (1 - (2 * z / w) ** 2)
                 for j in range(nzv):
                     dd = top + 0.070 * j / (nzv - 1)
                     G[i, j] = base + down * dd + wid * z + yaw_n * (0.004 * k + bulge * 0.65)
             M.add(patch_solid('sode%s%d' % (side, k), 'lame', G, 0.009, R_('lame'), normal_hint=yaw_n))
+            Gs_.append(G)
+        if getattr(D, 'hero', False):
+            for ia in range(1, nz_ - 1, 2):
+                pts = []
+                for G_ in Gs_:
+                    pts += [G_[ia, 0] + yaw_n * 0.008, G_[ia, -1] + yaw_n * 0.008]
+                M.add(limb('slace%s%d' % (side, ia), 'lacing', np.array(pts), [0.0028] * len(pts), n=5, hint=tuple(yaw_n), uv_rect=R_('lacing'), cap_rings=1))
     # kote (forearm armour), suneate (shin guards)
     for side, sx in SIDES:
         h = c.info['hand' + side]

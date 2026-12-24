@@ -42,7 +42,7 @@ class LOD:
     def __init__(self, level):
         self.hero = level == 3
         self.level = 0 if level == 3 else level
-        self.f = {0: 1.50, 1: 0.42, 2: 0.20, 3: 5.0}[level]
+        self.f = {0: 1.50, 1: 0.42, 2: 0.20, 3: 4.0}[level]
         import geom
         geom.CAP[0] = {0: 3, 1: 2, 2: 1, 3: 6}[level]
         geom.RBOX_N[0] = {0: 3, 1: 2, 2: 1, 3: 6}[level]
@@ -113,19 +113,29 @@ def sword_parts(D, with_blade, with_saya):
 
 def blade(D):
     n = D.n
-    ts = np.concatenate([np.linspace(0, 0.93, n(10, 4)), np.linspace(0.945, 1.0, n(4, 2))])
+    hero = getattr(D, 'hero', False)
+    ts = np.concatenate([np.linspace(0, 0.93, n(10, 4)), np.linspace(0.945, 1.0, n(4, 2))]) if not hero else np.concatenate([np.linspace(0, 0.94, 60), np.linspace(0.95, 1.0, 14)])
     L = 0.70
     z0 = 0.30
     sec = np.array([(-0.0033, -0.0150), (0.0033, -0.0150), (0.0036, -0.004), (0.0007, 0.0145), (-0.0007, 0.0145), (-0.0036, -0.004)])
     rings = []
+    hero = getattr(D, 'hero', False)
+    sori = 0.026 if hero else 0.012
     for t in ts:
         w = 1.0 - 0.28 * t
-        tip = 1.0
-        if t > 0.93:
-            tip = max(0.02, 1 - (t - 0.93) / 0.07)
-        cy = 0.012 * 4 * t * (1 - t) + 0.0   # edge-side bulge (sori)
-        # kissaki: edge swings over to spine at the tip
-        pts = np.stack([sec[:, 0] * tip, sec[:, 1] * w * tip + cy - 0.0006 * 0, np.full(len(sec), z0 + L * t)], 1)
+        cy = sori * 4 * t * (1 - t) * (1 + 0.5 * (1 - t) * (t < 0.5)) + 0.0   # edge-side bulge (sori), deeper near the habaki
+        if hero:
+            # kissaki: yokote line, edge swings over to the spine over the last 5%, thickness stays so the point is angled and blunt-free
+            fr = 1.0 if t < 0.95 else max(0.0, 1 - ((t - 0.95) / 0.05) ** 1.4)
+            spine_y = -0.0150 * w
+            ysec = spine_y + (sec[:, 1] * w - spine_y) * (0.25 + 0.75 * fr)
+            xs = sec[:, 0] * (1.0 if t < 0.985 else max(0.25, (1.0 - t) / 0.015))
+            pts = np.stack([xs, ysec + cy, np.full(len(sec), z0 + L * t)], 1)
+        else:
+            tip = 1.0
+            if t > 0.93:
+                tip = max(0.02, 1 - (t - 0.93) / 0.07)
+            pts = np.stack([sec[:, 0] * tip, sec[:, 1] * w * tip + cy - 0.0006 * 0, np.full(len(sec), z0 + L * t)], 1)
         rings.append(pts)
     rings = np.array(rings)
     # subdivide cross-section for lod0 for smoother hamon band uv: keep 6 pts
@@ -280,11 +290,12 @@ def head_parts(D, V, with_face=True):
     # arc angle from +x toward +z: 55..125 spans the front
     P.append(patch_solid('visor', lac, G, 0.008, R_(lac), normal_hint=(0, 1, 0.3)))
     # shikoro: rear flaring lames
-    nl = 5 if D.level == 0 else (4 if D.level == 1 else 2)
+    hero = getattr(D, 'hero', False)
+    nl = 7 if hero else (5 if D.level == 0 else (4 if D.level == 1 else 2))
     for k in range(nl):
-        y1 = 0.030 - k * (0.040 if D.level == 0 else 0.052)
-        h = 0.044 if D.level == 0 else 0.056
-        fl = 0.009 * k + 0.010
+        y1 = 0.030 - k * (0.034 if hero else (0.040 if D.level == 0 else 0.052))
+        h = (0.034 if hero else 0.044) if D.level == 0 else 0.056
+        fl = (0.014 * k + 0.010) if hero else (0.009 * k + 0.010)
         G = arc_grid((0, y1, -0.006), (1, 0, 0), (0, 0, 1), (0, 1, 0),
                      lambda s, k=k, fl=fl: (0.104 + fl + 0.010 * (1 - s), 0.112 + fl + 0.010 * (1 - s)),
                      -140, 320, n(26, 9), -h, 0.0, n(3, 2))
@@ -293,6 +304,15 @@ def head_parts(D, V, with_face=True):
                      lambda s, k=k, fl=fl: (0.104 + fl + 0.010 * (1 - s), 0.112 + fl + 0.010 * (1 - s)),
                      150, 390, n(26, 9), -h, 0.0, n(3, 2))
         P.append(patch_solid('shikoro%d' % k, 'lame', G, 0.007, R_('lame'), normal_hint=(0, 0, -1)))
+    if hero:
+        for a_ in np.linspace(168, 372, 17):
+            ar = np.radians(a_)
+            pts = []
+            for k in range(nl):
+                y1 = 0.030 - k * 0.034; fl = 0.014 * k + 0.010
+                rx_, ry_ = 0.104 + fl + 0.015, 0.112 + fl + 0.015
+                pts += [[rx_ * np.cos(ar), y1 - 0.004, -0.006 + ry_ * np.sin(ar)], [rx_ * np.cos(ar), y1 - 0.030, -0.006 + ry_ * np.sin(ar)]]
+            P.append(limb('shlace%d' % int(a_), 'lacing', np.array(pts), [0.0026] * len(pts), n=5, hint=(0, 1, 0), uv_rect=R_('lacing'), cap_rings=1))
     # fukigaeshi: turned-back wings
     for sx in ((-1, 1) if D.level < 2 else ()):
         R = rot('y', sx * 55) @ rot('z', sx * 8)
@@ -319,7 +339,10 @@ def head_parts(D, V, with_face=True):
         P.append(ellipsoid('maedate_base', 'brass', (0, 0.088, 0.110), (0.020, 0.020, 0.010), nu=n(12, 6), nv=n(8, 4), uv_rect=R_('brass')))
     else:
         pts = np.array([[0, 0.100, 0.108], [0, 0.160, 0.112], [0, 0.240, 0.108], [0, 0.300, 0.100]])
-        P.append(limb('blade_crest', 'brass', pts, [(0.0045, 0.020), (0.0045, 0.034), (0.0040, 0.020), (0.0015, 0.004)], n=n(10, 6), hint=(1, 0, 0), uv_rect=R_('brass'), cap_rings=1))
+        P.append(limb('blade_crest', 'brass', pts, [(0.0040, 0.020), (0.0038, 0.032), (0.0030, 0.018), (0.0012, 0.004)] if hero else [(0.0045, 0.020), (0.0045, 0.034), (0.0040, 0.020), (0.0015, 0.004)], n=n(10, 6) if not hero else 24, hint=(1, 0, 0), uv_rect=R_('brass'), cap_rings=1))
+        if hero:   # raised central ridge and bevelled rim
+            pr = np.array([[0, 0.104, 0.112], [0, 0.160, 0.115], [0, 0.236, 0.111], [0, 0.288, 0.104]])
+            P.append(limb('crest_ridge', 'brass', pr, [(0.0056, 0.0036), (0.0054, 0.0036), (0.0046, 0.0030), (0.0022, 0.0012)], n=14, hint=(1, 0, 0), uv_rect=R_('brass'), cap_rings=1))
     # menpo mask
     if V['mask']:
         import mask

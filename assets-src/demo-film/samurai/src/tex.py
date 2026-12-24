@@ -633,6 +633,9 @@ def mudify(name, rgb, ht, ro, me, rng, k):
     me = me * (1 - 0.7 * m)
     return rgb, ht, ro, me
 
+if HERO:
+    NORMAL_STRENGTH.update(lacquer=0.75, lame=1.2, kimono=1.5, hakama=1.7)
+
 
 def bake_variant(vid, outdir, scheme='red'):  # single colour set; scheme kept for future use
     P = dict(PAL[vid])

@@ -115,7 +115,7 @@ def solve_pose(rest, pose_name, V, sword):
             Wt = S + Rt @ np.array([sx * lat, -down, fwd])
             r_grip = 0.0125
             # swing arm: fist hangs, palm facing inward
-            Eapprox, Wc = two_bone(S, Wt, L1, L2, Rt @ np.array([sx * 0.15, -1.0, -0.25]))
+            Eapprox, Wc = two_bone(S, Wt, L1, L2, Rt @ (np.array([sx, 1.0, 1.0]) * np.array(PS.get('epole', (0.15, -1.0, -0.25)))))
             t_dir = nz(Wc - Eapprox)
             n_ = nz(Rt @ np.array([sx, 0, 0]) - t_dir * np.dot(Rt @ np.array([sx, 0, 0]), t_dir))
             g = nz(np.cross(n_, t_dir)) * sign
@@ -155,7 +155,7 @@ def solve_pose(rest, pose_name, V, sword):
                     Cc = C if C is not None else (Wt - n_ * dpalm)
                     palm_t = Cc + n_ * dpalm
                     Wr = palm_t - Rh @ (palm_rest - W_r)
-                    Ek, Wk = two_bone(S, Wr, L1, L2, Rt @ np.array([sx * 0.15, -1.0, -0.25]))
+                    Ek, Wk = two_bone(S, Wr, L1, L2, Rt @ (np.array([sx, 1.0, 1.0]) * np.array(PS.get('epole', (0.15, -1.0, -0.25)))))
                     d0, f0_, l0_ = dict(pose.dirs), dict(pose.frames), dict(pose.local)
                     pose.dirs['upperarm01.' + side] = Ek - S
                     pose.dirs['lowerarm01.' + side] = Wk - Ek

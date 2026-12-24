@@ -30,3 +30,9 @@ Source scripts for this step: `src/poses_film.py` (pose table), `src/make_film.p
 - Armour plates (sode, kusazuri, shin guards, neck guard) are bevelled in `geom.patch_solid`: thinner rounded edge, an extra inset line and slightly uneven edges, for every plate on every variant at lod0/lod1.
 - Sleeves: fewer high-frequency folds, no torn-looking ends.
 Triangles now ~68k (lod0) and ~11.9k (lod1).
+
+## hero_red (full-quality pass, first version)
+`hero_red/hero_red_cut.glb` + 4096x5120 albedo/normal/orm (HERO_TEX=1: mud and wet wear baked in), ~370k triangles, 263 closed parts. Pose `hero_cut`: sword raised over the head and back over the right shoulder, weight on the front foot, hands closed on the hilt.
+Added for heroes (lod 3 in `samurai.LOD`): individual lacing cords on the do, kusazuri, sode and neck guard (7 rows with cords), curved layered shoulder plates, bevelled plates, curved blade with an angled kissaki, crest with ridge, snarling menpo with chipped teeth, moustache, cheek wrinkles and rim, throat guard, shoulder/neck fixes.
+Camera used for the check render (Blender Cycles, not the game): 3.6 m away, 1.1 m high, 40 degrees to his front left, 62 mm lens, low warm sun from behind his right shoulder, dim orange fill from his left: `src/herorender.py`.
+Known weak: cream cloth reads grainy, moustache is a bit blocky, lacquer is still smooth, no mail on the sleeves yet.

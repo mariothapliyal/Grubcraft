@@ -46,14 +46,35 @@ def menpo_parts(D, V, R_):
     P.append(patch('mouth_in', -0.074, -0.049, -47, 47, mat='hair', margin=0.0, th=0.004, nv=n(5, 3)))
     # teeth: two rows of small bared teeth
     if D.level < 2:
-        nt = 9 if D.level == 0 else 6
+        nt = 9 if D.level in (0, 3) or getattr(D, 'hero', False) else 6
         for row, (yy, sgn) in enumerate(((-0.0545, -1), (-0.0705, 1))):
             for k in range(nt):
+                if getattr(D, 'hero', False) and (row, k) in ((0, 3), (1, 6)):
+                    continue   # knocked-out teeth
                 ph = np.radians(-36 + 72 * k / (nt - 1))
                 X = np.interp(yy, YK, XK) + 0.004; Z = np.interp(yy, YK, ZK) + 0.003
                 c = np.array([X * np.sin(ph), yy + sgn * 0.0035, Z * np.cos(ph) - 0.001])
                 Rt = rot('y', np.degrees(ph))
                 P.append(box('tooth%d_%d' % (row, k), 'brass', c, (0.0075, 0.0105 if k % 4 else 0.0140, 0.0040), Rt, R_('brass')))
+    hero = getattr(D, 'hero', False)
+    # moustache over the upper lip
+    if D.level < 2:
+        for sx in (-1, 1):
+            ps = []
+            for ph in (3, 15, 27, 40):
+                ys_ = -0.047 - 0.0003 * ph
+                g = _surf(np.array([sx * ph]), np.array([ys_]), margin=0.017 if not hero else 0.019)[0, 0]
+                ps.append(g)
+            sc = 0.85 if hero else 1.0
+            P.append(limb('mustache%d' % sx, 'hair', np.array(ps), [(0.010 * sc, 0.0050 * sc), (0.0115 * sc, 0.0058 * sc), (0.0095 * sc, 0.0048 * sc), (0.0035, 0.0022)], n=n(8, 5), hint=(0, 1, 0), uv_rect=R_('hair'), cap_rings=1))
+    if hero:
+        # wrinkles in the cheeks (nasolabial folds, cheek creases) and a rolled rim on the upper edge
+        for sx in (-1, 1):
+            for (p0, y0, p1, y1) in ((20, -0.010, 33, -0.044), (44, -0.026, 66, -0.030), (44, -0.038, 64, -0.046), (46, -0.016, 68, -0.014)):
+                ps = [_surf(np.array([sx * (p0 + (p1 - p0) * t)]), np.array([y0 + (y1 - y0) * t]), margin=0.0105)[0, 0] for t in np.linspace(0, 1, 6)]
+                P.append(limb('wrinkle%d_%d' % (sx, p0 + int(abs(y1) * 1000)), 'lacquer', np.array(ps), [0.0022] * 6, n=6, hint=(0, 1, 0), uv_rect=R_('lacquer'), cap_rings=1))
+        ps = [_surf(np.array([ph]), np.array([-0.004]), margin=0.0105)[0, 0] for ph in np.linspace(-78, 78, 17)]
+        P.append(limb('menpo_rim', 'lame', np.array(ps), [0.0048] * len(ps), n=8, hint=(0, 1, 0), uv_rect=R_('lame'), cap_rings=1))
     # nostril flare / brow ridge accents as small ellipsoids on the mask
     if D.level < 2:
         for sx in (-1, 1):
