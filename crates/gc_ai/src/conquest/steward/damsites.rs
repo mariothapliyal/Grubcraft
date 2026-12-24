@@ -300,23 +300,25 @@ mod tests {
             st.work_the_dams(&s, &mut clicks, &look).is_some()
         };
         assert!(opens(&bed), "on an army on the bed");
-        // One of its own on its way over it, still on the bank.
-        let own = bed.regiment(0, FOOT, (70, 36));
+        // Three of its own on their way over it, still on the bank.
+        let men = [66, 70, 74].map(|x| bed.regiment(0, FOOT, (x, 38)));
         assert!(opens(&bed));
         let over = crate::perception::to_fx_vec(Vec2::new(70.5, 60.5));
-        bed.order(
-            0,
-            Command::MoveTo {
-                regiment: own,
-                target: over,
-                facing: None,
-                files: 0,
-                pace: gc_fixed::Fx::ZERO,
-                brigade: 0,
-            },
-        );
+        for regiment in men {
+            bed.order(
+                0,
+                Command::MoveTo {
+                    regiment,
+                    target: over,
+                    facing: None,
+                    files: 0,
+                    pace: gc_fixed::Fx::ZERO,
+                    brigade: 0,
+                },
+            );
+        }
         bed.run(1);
-        assert!(!opens(&bed), "{:?}", bed.world.route(own));
+        assert!(!opens(&bed), "{:?}", bed.world.route(men[0]));
     }
 
     #[test]
