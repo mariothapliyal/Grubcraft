@@ -105,6 +105,20 @@ Some finished timber or stone halls, outposts, houses and workshops have cut woo
 
 The Grubfolk's villages, towns and bazaar are dressed with seven models ([34 · Ambient life](34-ambient-life.md#stage-5a-as-built-grubfolk-hamlets)), in the Grubfolk's look (docs/07: small, round, hard-working; daub and wattle, deep straw thatch, grub-lime stitching and grub-lanterns): `grubfolk-hut` (a round daub cottage under a conical thatch of five courses, with a stone chimney, a planked arched door, a shutter and lime stitching, 775 triangles), `grubfolk-house` (a long cottage with a hipped thatch roof, timber corner posts, two shuttered windows, a woodshed and a chimney, 309), `grubfolk-barn` (a plank barn with a big gabled thatch roof and a hay-loft hatch, 152), `grubfolk-well` (a stone ring under a little thatched roof, 220), `haystack` (159), `wattle-fence` (a 2 m run of stakes and woven withies, 511) and `market-stall` (a table of crates and sacks under a striped awning, 212). Doors and fronts face -y; the long ones run along x. Their Blender script is `hamlet.py`; all fit the rock budget (LOD1 to 3 are decimated or hulls).
 
+## The Titan's Heart
+
+The thing a Conquest match is fought over stands at the centre of the map: a half-buried heart of muscle and crusted stone inside a ring of old ribs, thick vessels running into a low collar of broken ground (about 3.5 tiles across, 4.4 high). It is built from code in Blender (`design/landmarks/source/heart.py`), baked into `assets/buildings/landmarks.pak` (`assets-src/buildings/landmarks.ron`, one model with a team mask and four levels of detail) and drawn by `gc_game::heart`. It is drawing only: nothing collides with it.
+
+| State | Veins | Beat |
+|---|---|---|
+| Not yet open | dark | slow and slight, no light |
+| Open, nobody's | blood red | a double thump every 1.5 s |
+| Held, counting | the holder's colour | twice as fast and stronger |
+| Contested | the holder's colour | catches between beats |
+| Slipping | the holder's colour, faint | slow |
+
+The veins are the model's team parts, lit by the shader's beacon rule (`BEACON_HIGHLIGHT`), and the Heart casts its own light at night. A pack without the model draws it as two boxes.
+
 ## Morale standards
 
 A shaken regiment plants a standard at its centre, so its nerve reads from the field without the old blinking square:
