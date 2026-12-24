@@ -76,6 +76,16 @@ def sode(man, paint, n=6, L_=.245, wid=.255, us=(8, 5, 3, 2), lift=.090, x0=.150
     return out
 
 
+def kohire(man, paint, n=2, x0=.112, L_=.128, wid=.185, lift=.074, dens=.9):
+    """small cap over the shoulder joint: rides on the collar bone, so the shoulder stays covered when the arm swings and
+    takes the big guard with it"""
+    out = []
+    for s, sx in (('L', 1), ('R', -1)):
+        def f(u, v, sx=sx): t = 2 * u - 1; return np.stack([sx * (x0 + L_ * v), 1.432 + lift - .046 * t ** 2 - .030 * v ** 2.2 + lame_prof(v, n, .004), .046 + t * wid / 2 * (1 - .10 * t ** 2) * (1 - .12 * v)], 1)
+        p = Part('kohire' + s, f, rigid('Shoulder.' + s), [8, 5, 3, 2], [lame_vs(n), [0, .5, 1], [0, 1], [0, 1]], paint, back=.004, dens=dens); p.core = (sx * .17, 1.2, .05); out.append(p)
+    return out
+
+
 def kote(man, col, lace, dens=1., wear=.5, trim=True):
     """splinted forearm plate and back-of-hand plate"""
     out = []

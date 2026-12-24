@@ -237,16 +237,16 @@ def banner(paint, x0=0.0, x1=.30, y0=2.60, y1=2.05, z=-.178, nob=False, lods=((1
         nu, nv = 44, 80; x = np.linspace(x0 + .012, x1, nu); y = np.linspace(y0, y1, nv); G = np.stack(np.broadcast_arrays(x[:, None], y[None], z), 2).astype(float); G = np.array(G); pin = np.zeros((nu, nv)); pin[:, 0] = 1; pin[0, :] = 1 if nob else 0; pin[0, ::9] = 1
         return sim.cloth(G, None, pin, wrap=False, grow=.05, gravity=1., frames=40 + 6 * key, bend=.6, wind=(420. + 80 * key, (.15, 0., .5), 1.5), mass=.25)
     G = cached(('banner5', x0, x1, y0, y1, nob, key), run); G = ndi.gaussian_filter(G, (.8, .8, 0), mode='nearest')
-    C = np.stack([np.zeros(12), np.linspace(1.10, top, 12), np.full(12, -.075 if x0 >= 0 else -.075)], 1); C[:, 2] = -.178
+    C = np.stack([np.zeros(12), np.linspace(1.235, top, 12), np.full(12, -.075 if x0 >= 0 else -.075)], 1); C[:, 2] = -.178
     bw = np.stack([np.linspace(-.02, bar, 6), np.full(6, y0 + .012), np.full(6, z)], 1)
     W = rigid('Chest'); wp = woodp or p_plain(lambda c: M.lacquer(c, a=(.055, .045, .042), wear=.25))
     P_ = [Part('flag', Tab(G, order=3), W, *lodgrid(lods), paint, back=.0025, dens=1.05),
           Part('pole', Tab(tube(C, polew, nu=32), True), W, [9, 6, 4, 4], [[0, .0001, .3, .45, .6, .9999, 1], [0, .0001, .35, .5, .9999, 1], [0, .4, 1], [0, 1]], wp, wrap=True, dens=.55, fat=[1, 1, 1.35, 1.9], axis=axisfn(C)),
           Part('bar', Tab(tube(bw, polew * .62, nu=32), True), W, [7, 5, 4, None], [[0, .0001, .9999, 1], [0, .0001, .9999, 1], [0, 1], None], wp, wrap=True, dens=.5, fat=[1, 1, 1.5, 2], axis=axisfn(bw))]
-    st = spline([(0, 1.345, -.075), (0, 1.345, -.13), (0, 1.345, -.200)], 8); cup = np.stack([0 * np.arange(6.), np.linspace(1.085, 1.165, 6), np.full(6, z)], 1); ir = lambda c: M.iron(c, a=(.13, .12, .115), rust=.5)
+    st = spline([(0, 1.345, -.075), (0, 1.345, -.13), (0, 1.345, -.200)], 8); cup = np.stack([0 * np.arange(6.), np.linspace(1.222, 1.292, 6), np.full(6, z)], 1); ir = lambda c: M.iron(c, a=(.13, .12, .115), rust=.5)
     P_ += [Part('gattari', Tab(tube(st, .010, .022, hint=(0, 1, 0), nu=32, power=5), True), W, [9, 5, None, None], [[0, .0001, .9999, 1], [0, .0001, .9999, 1], None, None], ir, wrap=True, dens=.6),
            Part('uketsubo', Tab(tube(cup, polew * 1.6, nu=32), True), W, [9, 6, None, None], [[0, .0001, .9999, 1], [0, .0001, .9999, 1], None, None], ir, wrap=True, dens=.6),
-           Part('uketsuboarm', Tab(tube(st - [0, .215, 0], .008, .016, hint=(0, 1, 0), nu=32, power=5), True), W, [7, 5, None, None], [[0, .0001, .9999, 1], [0, .0001, .9999, 1], None, None], ir, wrap=True, dens=.5)]
+           Part('uketsuboarm', Tab(tube(st - [0, .088, 0], .008, .016, hint=(0, 1, 0), nu=32, power=5), True), W, [7, 5, None, None], [[0, .0001, .9999, 1], [0, .0001, .9999, 1], None, None], ir, wrap=True, dens=.5)]
     return P_
 
 

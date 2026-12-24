@@ -47,7 +47,7 @@ def parts(vid):
     lam = lambda n, **k: p_lames(n, v['plate'], LACE, trim=trim, **k)
     out += cuirass(m, lam(7, pair=.058)); out += straps(m, p_lac(v['plate'], .5, ()))
     out.append(m.shell('obi', (1.040, .972), (1.9 - 2 * np.pi, 1.9), lambda u, w: .031 + .004 * np.sin(np.pi * w), blend('Hips', 'Abdomen', .93, 1.0), p_plain(lambda c: obi(c, v)), [29, 17, 9, None], [4, 3, 2, None], back=0, wrap=True, dens=.8, blur=(5, 4)))
-    out += skirt(m, lam(5, mud=.25)); out += haidate(m, lam(3, mud=.35)); out += sode(m, lam(v['sode']), n=v['sode'], L_=.041 * v['sode']); out += kote(m, v['helm'] if vid != 'B' else v['plate'], LACE, trim=trim); out += suneate(m, (.050, .046, .046), LACE, trim=trim, y=(.462, .115), knee=0); out += feet(m, v['sock'])
+    out += skirt(m, lam(5, mud=.25)); out += kohire(m, lam(2)); out += haidate(m, lam(3, mud=.35)); out += sode(m, lam(v['sode']), n=v['sode'], L_=.041 * v['sode']); out += kote(m, v['helm'] if vid != 'B' else v['plate'], LACE, trim=trim); out += suneate(m, (.050, .046, .046), LACE, trim=trim, y=(.462, .115), knee=0); out += feet(m, v['sock'])
     out += kabuto(m, v['helm'], lam(5, pair=.045), trim=trim); out += crest(v['crest'])
     if v['mask']: out += menpo(m, v['mask'], lam(3, pair=.04), stache=(.10, .09, .085) if vid == 'A' else (.72, .70, .66))
     y = 1.655; out.append(ribbon_cord('chincord', [(-.108, y, .062), (-.094, 1.595, .072), (-.064, 1.538, .112), (0, 1.520, .150 if v['mask'] else .143), (.064, 1.538, .112), (.094, 1.595, .072), (.108, y, .062)], .0042, rigid('Head')))
