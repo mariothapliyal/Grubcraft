@@ -18,8 +18,9 @@
 //!   ([`Win::Draw`]).
 //! - **Titan's Heart:** from [`HEART_UNLOCK_TICKS`] (scaled by tempo), a
 //!   side with regiments within [`HEART_REACH`] tiles of the Heart and no
-//!   enemy there holds it; holding it for [`HEART_HOLD_TICKS`] in a row
-//!   wins.
+//!   enemy there holds it; [`HEART_HOLD_TICKS`] of holding wins. The count
+//!   waits while enemies stand there too and runs back while none of the
+//!   side's own do ([`HeartPace`]); an enemy who takes it starts afresh.
 //!
 //! In any match a side can also **surrender** ([`crate::Command::Concede`],
 //! given by each of its players once a team's vote passes): once every
@@ -40,7 +41,7 @@ pub const HOLD_TICKS: u32 = 10 * TICKS_PER_SECOND;
 pub const EXILE_TICKS: u32 = 90 * TICKS_PER_SECOND;
 /// When the Titan's Heart can first be held, at Standard tempo: minute 20.
 pub const HEART_UNLOCK_TICKS: u32 = 20 * 60 * TICKS_PER_SECOND;
-/// How long the Heart must be held, uncontested, to win.
+/// How long the Heart must be held, all told, to win.
 pub const HEART_HOLD_TICKS: u32 = 3 * 60 * TICKS_PER_SECOND;
 /// How near the Heart (in tiles) a regiment holds or contests it.
 pub const HEART_REACH: Fx = Fx::from_int(6);
@@ -147,7 +148,8 @@ pub enum HeartPace {
     Counting,
     /// Enemies stand there too: the count waits.
     Contested,
-    /// Nobody is there: it runs back as fast as it ran up.
+    /// None of the holder's side is there: it runs back as fast as it ran
+    /// up, even while others fight over the place.
     Slipping,
 }
 
@@ -270,12 +272,15 @@ impl Throne {
         }
         if self.heart.is_some() {
             let at_heart = self.at_heart(regs, battle) & !self.out & stances.players_mask();
-            self.pace = match one_side(at_heart, stances) {
+            let alone = one_side(at_heart, stances);
+            let defended =
+                (self.held).is_some_and(|(p, _)| parties(at_heart).any(|q| !stances.hostile(p, q)));
+            self.pace = match alone {
                 Some(_) => HeartPace::Counting,
-                None if at_heart != 0 => HeartPace::Contested,
+                None if defended => HeartPace::Contested,
                 None => HeartPace::Slipping,
             };
-            self.held = match (self.held, one_side(at_heart, stances)) {
+            self.held = match (self.held, alone) {
                 // Allies share a hold, even when the first of them is out.
                 (Some((p, since)), Some(h)) if !stances.hostile(p, h) => {
                     Some((if self.is_out(p) { h } else { p }, since))
@@ -287,7 +292,14 @@ impl Throne {
                         HeartPace::Slipping => 2 * TICKS_PER_SECOND,
                         _ => TICKS_PER_SECOND,
                     };
-                    Some((p, since + lost)).filter(|&(_, since)| since < now)
+                    // One put out leaves its hold to an ally, if it has one.
+                    let heir = if self.is_out(p) {
+                        parties(self.had_main & !self.out).find(|&q| !stances.hostile(p, q))
+                    } else {
+                        Some(p)
+                    };
+                    heir.map(|p| (p, since + lost))
+                        .filter(|&(_, since)| since < now)
                 }
                 (None, None) => None,
             };

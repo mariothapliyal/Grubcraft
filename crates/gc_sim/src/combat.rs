@@ -764,6 +764,9 @@ struct Fall {
 
 /// Parts of a hit point a shot's damage is counted in.
 pub(crate) const SHOT_SCALE: u32 = 256;
+/// The most one shot does, so that no table of units overflows what a
+/// volley adds up to (see [`falls_on`]).
+const SHOT_MOST: u64 = u16::MAX as u64 * SHOT_SCALE as u64;
 
 /// A volley about to be loosed (see [`Combat::loose`]).
 #[derive(Clone, Copy, Debug)]
@@ -1919,7 +1922,8 @@ impl Combat {
                         // points.)
                         let (mine, theirs) = (
                             terrain.charge_bonus(
-                                (regs.lore_of(i)).charge(units[regs.unit[i] as usize].charge_bonus),
+                                regs.lore_of(i)
+                                    .charge(units[regs.unit[i] as usize].charge_bonus),
                                 regs.position[i],
                                 regs.position[j],
                             ),
@@ -1943,7 +1947,8 @@ impl Combat {
                         // A wedge drives its point home harder, and speed
                         // harder still.
                         let bonus = terrain.charge_bonus(
-                            (regs.lore_of(i)).charge(units[regs.unit[i] as usize].charge_bonus),
+                            regs.lore_of(i)
+                                .charge(units[regs.unit[i] as usize].charge_bonus),
                             regs.position[i],
                             regs.position[j],
                         );
@@ -3333,7 +3338,7 @@ impl Combat {
                 * tricks::volley_percent(stats, &units[regs.unit[j] as usize])
                 / 100;
             let shot = Shot {
-                damage: (u64::from(shot.damage) * beam / 100).min(u64::from(u32::MAX)) as u32,
+                damage: (u64::from(shot.damage) * beam / 100).min(SHOT_MOST) as u32,
                 ..shot
             };
             if !self.loose(regs, j, shot, tick) {
@@ -3895,7 +3900,7 @@ impl Combat {
             owner,
             from: me,
             shots: regs.models[i],
-            damage: damage.min(u64::from(u32::MAX)) as u32,
+            damage: damage.min(SHOT_MOST) as u32,
             accuracy,
             kind: TowerShot::Arrows,
             tricks: stats.tricks,
@@ -4041,7 +4046,7 @@ pub fn heart_percent(state: MoraleState) -> u64 {
 /// [`Shot::damage`]), for its rank and its side's weapons.
 fn shot_damage(regs: &Regiments, stats: &UnitStats, i: usize) -> u32 {
     let damage = u64::from(stats.missile_damage) * u64::from(SHOT_SCALE);
-    (damage * veterancy::missile_percent(regs, i) / 100).min(u64::from(u32::MAX)) as u32
+    (damage * veterancy::missile_percent(regs, i) / 100).min(SHOT_MOST) as u32
 }
 
 /// The damage `fall` does to regiment `j` (its block `block`), in 1/256
@@ -4076,7 +4081,7 @@ fn falls_on(
     };
     // Judged where the shots were aimed, as the shots on screen are.
     let trees = terrain.through_trees(fall.from, fall.aim);
-    let stats = &units[regs.unit[j] as usize];
+    let (stats, lore) = (&units[regs.unit[j] as usize], regs.lore_of(j));
     let big = big_to_bolt(stats);
     let bolt_percent = if fall.kind == TowerShot::Bolt && big {
         BOLT_BIG_PERCENT
@@ -4087,8 +4092,8 @@ fn falls_on(
         * u64::from(fall.accuracy)
         * density
         * u64::from(fall.damage)
-        * tricks::side_percent(stats, regs.lore_of(j), side)
-        * regs.lore_of(j).taken()
+        * tricks::side_percent(stats, lore, side)
+        * lore.taken()
         / (100 * 100 * 100 * 100)
         * shields
         * trees
@@ -5065,5 +5070,37 @@ mod tests {
         let lead = step * gc_fixed::Fx::from_int(ticks);
         let got = aim(&mut w);
         assert_eq!(got, w.regiments.position[i] + lead);
+    }
+
+    /// The heaviest shots a table of units can ask for, loosed by a hero
+    /// far past any level, still add up on a packed block caught behind.
+    #[test]
+    fn the_heaviest_volley_does_not_overflow() {
+        use super::{Block, Fall, SHOT_MOST, TowerShot, falls_on, shot_damage};
+        let mut w = world();
+        let h = spawn(&mut w, 0, FOOT, 60, 60);
+        let i = w.regiments.resolve(h).unwrap();
+        w.regiments.missile_bonus[i] = u16::MAX;
+        let heavy = crate::UnitStats {
+            missile_damage: u16::MAX,
+            ..w.units[usize::from(FOOT)]
+        };
+        let damage = shot_damage(&w.regiments, &heavy, i);
+        assert_eq!(u64::from(damage), SHOT_MOST);
+        let block = Block::of(&w.regiments, &w.units, i);
+        let fall = Fall {
+            owner: 1,
+            from: block.centre - block.forward * gc_fixed::Fx::from_int(20),
+            aim: block.centre,
+            shots: crate::formation::MAX_MODELS,
+            damage,
+            accuracy: 100,
+            tower: false,
+            kind: TowerShot::Arrows,
+            tricks: 0,
+        };
+        let (hurt, side) = falls_on(&w.regiments, &w.units, &w.terrain, i, &block, &fall);
+        assert_eq!(side, super::Side::Rear);
+        assert!(hurt > SHOT_MOST, "{hurt}");
     }
 }

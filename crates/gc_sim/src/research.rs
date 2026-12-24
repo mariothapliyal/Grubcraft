@@ -242,7 +242,8 @@ impl Research {
 
     /// Whether `player` has finished study `item`.
     pub fn knows(&self, player: PlayerId, item: u8) -> bool {
-        (self.known.get(usize::from(player))).is_some_and(|k| k >> item & 1 != 0)
+        (self.known.get(usize::from(player)))
+            .is_some_and(|k| k.checked_shr(item.into()).unwrap_or(0) & 1 != 0)
     }
 
     /// What `player`'s regiments carry of it.

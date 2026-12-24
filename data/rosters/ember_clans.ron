@@ -1185,7 +1185,7 @@
         ),
     ],
     // Research (docs/51-research.md): three lines of three levels, then one
-    // of two. First-pass numbers, the same for every faction.
+    // of two. First-pass numbers; each faction pays mostly in what it piles up.
     research: [
         (
             name: "Folded Steel",

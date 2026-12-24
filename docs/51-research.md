@@ -2,7 +2,7 @@
 
 Wave 6c of [50 · The next level](50-next-level.md), finding [SIM-CONQUEST-2](next-level/sim-conquest.md). The Clans' Forge and the Choir's Harmonics Lab were sold for 175 Grub and did nothing. Now each faction has a place to study, three lines of three levels, and one choice at tier 3 that shuts the other out.
 
-All of it is **first-pass numbers for Mario to look at**. No existing price or stat changes. A side that never researches plays as it did.
+All of it is **first-pass numbers for Mario to look at**. No existing price or stat changes. A side that never researches plays as it did, but for one thing: a volley's damage is counted in parts of a hit point, so a light arrow now gains from a veteran's rank too, where the gain was rounded away.
 
 ## What a player sees
 
@@ -34,14 +34,22 @@ All of it is **first-pass numbers for Mario to look at**. No existing price or s
 
 Armour turns a tower's shots too. Fire, falls and hero abilities pass it by.
 
-| Level | Tier | Weapons and Armour | Nerve | Seconds |
-|---|---|---|---|---|
-| 1 | 1 (the Brood's chamber needs 2) | 100 Grub, 25 Marrow | 75, 25 | 45 |
-| 2 | 2 | 175, 75 | 125, 50 | 60 |
-| 3 | 3 | 250, 125 | 175, 100 | 75 |
-| The choice | 3 | 250, 150 | | 90 |
+Prices are Grub / Marrow. Weapons and Armour cost the same.
 
-Everything for one side costs 1,650 Grub and 775 Marrow. All three weapon levels are worth about a quarter more damage, a little less than a regiment that has reached rank 3. That makes research worth its price from about six regiments up: one more regiment is better than Weapons 1 for an army of four.
+| Study | Tier | Seconds | Ember Clans | Brood | Shard Choir | Carrion Concord |
+|---|---|---|---|---|---|---|
+| Weapons 1, Armour 1 | 1 (Brood 2) | 45 | 75 / 75 | 25 / 90 | 50 / 75 | 120 / 10 |
+| Weapons 2, Armour 2 | 2 | 60 | 125 / 150 | 40 / 175 | 75 / 150 | 200 / 25 |
+| Weapons 3, Armour 3 | 3 | 75 | 200 / 225 | 75 / 300 | 125 / 250 | 325 / 50 |
+| Nerve 1 | 1 (Brood 2) | 45 | 50 / 50 | 20 / 70 | 40 / 60 | 80 / 10 |
+| Nerve 2 | 2 | 60 | 90 / 100 | 30 / 125 | 60 / 115 | 140 / 20 |
+| Nerve 3 | 3 | 75 | 140 / 160 | 50 / 210 | 90 / 185 | 225 / 35 |
+| The choice, either one | 3 | 90 | 200 / 250 | 75 / 325 | 125 / 300 | 375 / 50 |
+| **Everything a side can have** | | | **1,280 / 1,460** | **455 / 1,860** | **815 / 1,610** | **2,110 / 285** |
+
+Each faction pays mostly in what it piles up. In 48 four-player computer matches that was Marrow for the Clans, the Brood and the Choir, and Grub for the Concord. The Clans pay the most, as they win the most.
+
+All three weapon levels are worth about a quarter more damage, a little less than a regiment that has reached rank 3. Weapons 1 costs about what one early regiment does, and 8% of an army is one regiment when the army is twelve. A level lasts the match and goes to every regiment raised later, so it pays for itself sooner than that, from about five or six; for an army of four, one more regiment is better.
 
 ## Real use
 
