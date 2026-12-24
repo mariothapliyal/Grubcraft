@@ -66,6 +66,11 @@ impl Ice {
         self.thick && self.freezes(x, y) && self.hole(x, y).is_none()
     }
 
+    /// The deep river tiles that can freeze, as `(x, y)`, row by row.
+    pub fn tiles(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.tiles.iter().map(|&(y, x)| (x, y))
+    }
+
     /// Whether `(x, y)` is a tile of deep river that can freeze.
     pub(crate) fn freezes(&self, x: i32, y: i32) -> bool {
         self.tiles.binary_search(&(y, x)).is_ok()

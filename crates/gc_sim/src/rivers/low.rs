@@ -225,6 +225,20 @@ impl Rivers {
         self.bed_open.any()
     }
 
+    /// A stamp of which river beds are bared now, for whoever keeps a map of
+    /// where troops can wade (the computer players): 0 with none, and another
+    /// number whenever a bed opens or shuts.
+    pub fn bared_stamp(&self) -> u64 {
+        if self.beds_open == 0 {
+            return 0;
+        }
+        let mut h = StateHasher::new();
+        for &open in &self.bed_open {
+            h.u8(u8::from(open));
+        }
+        h.finish().max(1)
+    }
+
     /// Every tile of river bed bared now, as `(x, y)`, row by row.
     pub fn bared_tiles(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         let any = self.any_bared();
@@ -249,6 +263,21 @@ impl Rivers {
             .filter(|t| bares(&self.beds[usize::from(t.1)]))
             .map(|t| (t.0.1, t.0.0))
             .collect()
+    }
+
+    /// How far a closed dam at `reach` of stretch `s` would drop the river
+    /// at tile `(x, y)` once it has run low, height units.
+    pub fn would_lower(&self, s: usize, reach: u16, (x, y): (i32, i32)) -> u16 {
+        let Some(i) = index_in(self.side, x, y).filter(|&i| self.stretch_of[i] != NONE) else {
+            return 0;
+        };
+        let t = usize::from(self.stretch_of[i]);
+        if t == s {
+            return if self.reach[i] < reach { DAM_LOW } else { 0 };
+        }
+        let mut low = alloc::vec![0u16; self.stretches.len()];
+        self.lower_below(s, &mut low);
+        low[t]
     }
 
     /// Into `low` (one a stretch), how far a closed dam on stretch `s`

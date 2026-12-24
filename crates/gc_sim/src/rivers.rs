@@ -1026,6 +1026,14 @@ impl Rivers {
         self.stretches[s].at
     }
 
+    /// The steps of river from tile `(x, y)` down to its mouth, as
+    /// [`dams::Dam::reach`] counts them (`None` off the rivers).
+    pub fn reach_at(&self, x: i32, y: i32) -> Option<u16> {
+        crate::terrain::index_in(self.side, x, y)
+            .filter(|&i| self.stretch_of[i] != NONE)
+            .map(|i| self.reach[i])
+    }
+
     /// When front `f` reaches the top of stretch `s`, and how high, if it
     /// is still to come down on it (see [`Reading::coming`]).
     ///
@@ -1041,6 +1049,28 @@ impl Rivers {
         (ticks > 0).then(|| Coming {
             seconds: ticks.div_ceil(TICKS_PER_SECOND),
             crest: faded(f.crest, f.top - st.top),
+        })
+    }
+
+    /// How high the rivers stand now over the line of floodplain tile
+    /// `(x, y)`'s group, as it is weighed to shut it (the map-wide flood
+    /// left out); `None` off the floodplain.
+    pub fn over_plain(&self, x: i32, y: i32) -> Option<i32> {
+        let p = &self.plains[usize::from(self.plain_at(x, y)?.plain)];
+        Some(self.highest(p.stretch, p.first, p.last))
+    }
+
+    /// [`Rivers::arriving`] at floodplain tile `(x, y)`'s group instead of
+    /// the top of its stretch.
+    pub fn arriving_on_plain(&self, x: i32, y: i32, f: &Front) -> Option<Coming> {
+        let p = &self.plains[usize::from(self.plain_at(x, y)?.plain)];
+        if !reaches(&self.stretches, f, p.stretch, p.first) || p.first > f.top {
+            return None;
+        }
+        let ticks = (front_ticks(f.top, p.first) + f.delay).checked_sub(f.ticks)?;
+        (ticks > 0).then(|| Coming {
+            seconds: ticks.div_ceil(TICKS_PER_SECOND),
+            crest: faded(f.crest, f.top - p.first),
         })
     }
 

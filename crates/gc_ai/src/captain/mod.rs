@@ -348,6 +348,9 @@ const FOOTING: f32 = 0.9;
 /// over the ground in front (capped at three).
 const COVER: f32 = 1.0;
 const HIGH_GROUND: f32 = 0.15;
+/// What a place under an enemy's loaded dam costs: more than any cover is
+/// worth.
+const UNDER_A_DAM: f32 = 5.0;
 /// Moving costs a point for every this many tiles, and more for every tile
 /// towards the enemy. A new place must beat the current one by this much.
 const MOVE_TILES: f32 = 25.0;
@@ -414,6 +417,9 @@ pub struct Ctx<'a> {
     pub next_slip: &'a mut u32,
     /// The floods coming down on fords now (see [`crate::river::crests`]).
     pub crests: &'a [crate::river::Crest],
+    /// Whether an enemy's loaded dam could send its flood over a place;
+    /// `None` while no dam could.
+    pub low_ground: Option<&'a dyn Fn(Vec2) -> bool>,
 }
 
 impl Captain {
