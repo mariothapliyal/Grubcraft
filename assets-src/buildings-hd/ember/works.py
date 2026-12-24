@@ -227,17 +227,17 @@ def lantern_post(B):
     H = RAIL + .52
     B.part('lantern')
     B.pole('lamp', (RX, 0, .04), (RX, 0, H), .066, .056, 'wood', segs=(10, 6, 4, 3), far=1.1, cap='both')
-    B.beam('lamp/arm', (RX + .06, 0, H - .06), (RX - .34, 0, H - .05), .045, .05, 'wood', caps='01')
+    B.beam('lamp/arm', (RX - .05, 0, H - .06), (RX + .34, 0, H - .05), .045, .05, 'wood', caps='01')
     if B.lod < 3:
-        B.beam('lamp/brace', (RX, 0, H - .34), (RX - .18, 0, H - .07), .035, .04, 'wood', caps='')
+        B.beam('lamp/brace', (RX, 0, H - .34), (RX + .18, 0, H - .07), .035, .04, 'wood', caps='')
         B.lathe('lamp/cap', [(.072, 0), (.082, .008), (.08, .036), (.055, .045), (.03, .07), (.008, .09)], (RX, 0, H - .005), 'iron', (9, 6, 4, 3), cap=False, keep=(0, 2, 5))
     for i, z in enumerate((.15, .205, .46, .665, H - .02)):
         lash(B, f'lamp/l{i % 2}', (RX, 0, z), Z, .063 if z < 1 else .058)
-    chochin(B, 'lamp/lantern', RX - .29, 0, H - .27, .075, .2)
+    chochin(B, 'lamp/lantern', RX + .29, 0, H - .27, .075, .2)
     if B.lod >= 1:
-        B.pole('lamp/hook', (RX - .29, 0, H - .18), (RX - .29, 0, H - .06), .008, mat='iron', segs=(3, 3, 3, 3), far=1.0) if B.lod == 1 else None
+        B.pole('lamp/hook', (RX + .29, 0, H - .18), (RX + .29, 0, H - .06), .008, mat='iron', segs=(3, 3, 3, 3), far=1.0) if B.lod == 1 else None
     elif B.lod == 0:
-        B.pole('lamp/hook', (RX - .29, 0, H - .18), (RX - .29, 0, H - .06), .008, mat='iron', segs=(4, 3, 3, 3))
+        B.pole('lamp/hook', (RX + .29, 0, H - .18), (RX + .29, 0, H - .06), .008, mat='iron', segs=(4, 3, 3, 3))
     lash(B, 'lamp/l2', (RX, 0, .88), Z, .062, .05)
     pennant(B, 'lamp/cloth', (RX + .074, .01, .88), .17, .24)
 
