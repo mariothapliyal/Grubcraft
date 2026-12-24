@@ -1710,7 +1710,8 @@ impl Structures {
 
     /// Whether a building of type `building` may stand with its north-west
     /// tile at `tile`, turned `turn` quarter turns: on the map, on ground
-    /// regiments can walk, clear of other buildings (see `Nav::footing`),
+    /// regiments can walk (some of it, for a drawn line's), clear of other
+    /// buildings (see `Nav::footing`),
     /// and with no regiment standing on it (none looked for without `regs`:
     /// for laying out what is built later) or node (`nodes`) within it.
     /// `spare` counts what stands on a tile that will be gone first:
@@ -1735,7 +1736,7 @@ impl Structures {
             return Err(Refusal::Unknown);
         }
         let foot @ [_, _, w, d] = b.footprint(tile, turn);
-        nav.footing(foot, spare)?;
+        nav.footing(foot, b.flags & LINE != 0, spare)?;
         // No regiment's centre on ground it couldn't stand on once the
         // building is up.
         let margin = Fx::from_ratio(i32::from(CLEARANCE), CELLS_PER_TILE);

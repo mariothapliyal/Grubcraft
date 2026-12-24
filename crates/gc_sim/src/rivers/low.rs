@@ -229,11 +229,11 @@ impl Rivers {
     /// where troops can wade (the computer players): 0 with none, and another
     /// number whenever a bed opens or shuts.
     pub fn bared_stamp(&self) -> u64 {
-        if self.beds_open == 0 {
+        if !self.any_bared() {
             return 0;
         }
         let mut h = StateHasher::new();
-        for &open in &self.bed_open {
+        for &open in &self.bed_open.on {
             h.u8(u8::from(open));
         }
         h.finish().max(1)

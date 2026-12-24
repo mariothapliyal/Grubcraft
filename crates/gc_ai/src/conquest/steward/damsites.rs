@@ -148,10 +148,7 @@ fn moat_intakes(s: &Sense, rivers: &Rivers) -> Vec<(i32, i32)> {
         if !s.world.channel_fed(x, y) {
             continue;
         }
-        for t in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-            if !s.terrain.water(tile_mid(t)) {
-                continue;
-            }
+        for t in s.world.channel_sources(x, y) {
             if rivers.reach_at(t.0, t.1).is_none() {
                 return Vec::new();
             }

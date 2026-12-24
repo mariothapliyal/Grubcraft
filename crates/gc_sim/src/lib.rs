@@ -4745,7 +4745,7 @@ impl World {
         let ice = &mut self.flood.ice;
         let mut broken = Vec::new();
         if let Some(thick) = ice.second(winter, snow, still) {
-            let tiles = ice.tiles().to_vec();
+            let tiles = ice.frozen().to_vec();
             let runs = flood::runs_of(&tiles);
             for load in [Load::Heavy, Load::Engine] {
                 (self.nav).set_barred_all(load, &runs, thick, &self.regiments);

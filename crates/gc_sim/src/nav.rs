@@ -1658,10 +1658,14 @@ impl Nav {
     /// on them (always, with no map). Thicket stands on its tiles too (see
     /// [`Nav::standing`]), and is cleared before a building goes up, and a
     /// gate replaces its owner's wall tiles, so `spare` says how many of the
-    /// things standing on a tile will be gone by then.
+    /// things standing on a tile will be gone by then. One that `leans` (a
+    /// tile of a drawn line) needs only some of its ground to be walkable:
+    /// it goes right up to a cliff or the water, and shuts the strip of
+    /// bank there.
     pub(crate) fn footing(
         &self,
         tiles: [i32; 4],
+        leans: bool,
         spare: impl Fn(i32, i32) -> u8,
     ) -> Result<(), Refusal> {
         // Buildings and thicket stand on every side's grid alike.
@@ -1671,7 +1675,13 @@ impl Nav {
         let [x0, y0, x1, y1] = g.cells(tiles).ok_or(Refusal::OffMap)?;
         let cells = || (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
         let at = |(cx, cy)| g.idx(cx, cy) as usize;
-        if cells().any(|c| g.ground[at(c)] == BLOCKED || g.is_flooded(at(c))) {
+        let rough = |c| g.ground[at(c)] == BLOCKED;
+        let off = if leans {
+            cells().all(rough)
+        } else {
+            cells().any(rough)
+        };
+        if off || cells().any(|c| g.is_flooded(at(c))) {
             return Err(Refusal::Rough);
         }
         // Nothing is built on a bridge.

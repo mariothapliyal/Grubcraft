@@ -86,7 +86,7 @@ impl Ice {
     }
 
     /// The deep river tiles that can freeze, as `(y, x)`, sorted.
-    pub(crate) fn tiles(&self) -> &[(i32, i32)] {
+    pub(crate) fn frozen(&self) -> &[(i32, i32)] {
         &self.tiles
     }
 
