@@ -190,6 +190,7 @@ impl Running {
         let seen: Vec<bool> = (self.world.shrines().iter())
             .map(|s| self.sees(s.at))
             .collect();
+        let stoneless = (self.art.as_ref()).is_none_or(|art| art.landmarks.shrine.is_none());
         let out = &mut self.instances;
         if self.world.titan().on() {
             for s in self.world.titan().seeps() {
@@ -232,13 +233,16 @@ impl Running {
             };
             let color = shrine_color(sh.holder.map(|p| color_of(&self.parties, p)));
             push_dashed_ring(out, at, 1.8, RING_DASHES, [0.55, 0.06, 0.2], color);
-            out.push(BoxInstance {
-                pos: at.to_array(),
-                facing: [0.0, 1.0],
-                size: [0.35, 1.1, 0.35],
-                color: [color[0], color[1], color[2], 0],
-                lift: 0.0,
-            });
+            // Where the pack has no stone for it, a pillar.
+            if stoneless {
+                out.push(BoxInstance {
+                    pos: at.to_array(),
+                    facing: [0.0, 1.0],
+                    size: [0.35, 1.1, 0.35],
+                    color: [color[0], color[1], color[2], 0],
+                    lift: 0.0,
+                });
+            }
             if let Some((taker, secs)) = sh.taking {
                 let c = color_of(&self.parties, taker);
                 let lit = fill_dashes(secs);

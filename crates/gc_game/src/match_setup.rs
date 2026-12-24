@@ -544,10 +544,12 @@ impl Running {
             show_blocked,
             fog,
             camp_memory,
+            settled_sites,
             river_watch,
             river_picture,
             land,
             scars,
+            tracks,
             theme_of_side,
             sky_news,
             debris_told,
@@ -732,10 +734,12 @@ impl Running {
         *show_blocked = false;
         fog.reset();
         camp_memory.reset();
+        settled_sites.clear();
         river_watch.reset();
         river_picture.reset();
         land.reset();
         scars.reset();
+        tracks.reset();
         *theme_of_side = None;
         // The last match's weather and fires are no news in this one.
         *sky_news = Default::default();

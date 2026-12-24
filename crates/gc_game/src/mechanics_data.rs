@@ -234,6 +234,11 @@ fn fog_of_war_entry() -> GuideEntry {
             ticks(u32::from(vision::VOLLEY_REVEAL_TICKS))
         ),
     );
+    fact(
+        &mut f,
+        "Tracks",
+        "Marching leaves tracks: rest the mouse on one in sight".to_string(),
+    );
     entry(
         "Fog of war",
         "Rule, Conquest",

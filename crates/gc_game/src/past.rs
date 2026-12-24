@@ -150,6 +150,7 @@ impl Running {
         self.siege.clear();
         self.arrows = field::Arrows::new(field::MAX_STUCK);
         self.aftermath.clear();
+        self.tracks.reset();
         self.take_in(past);
         // A countdown leapt over is not one running out.
         self.hud.news.countdown(&[]);
