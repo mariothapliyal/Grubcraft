@@ -53,11 +53,15 @@ pub enum Icon {
     Hurry,
     /// A cloud over two drops: the weather and the rivers.
     Cloud,
+    /// An open-ended spanner: a worker repairing.
+    Wrench,
+    /// A felling axe: a worker clearing ground.
+    Axe,
 }
 
 impl Icon {
     /// Every icon that draws something.
-    pub const ALL: [Icon; 31] = [
+    pub const ALL: [Icon; 33] = [
         Icon::Move,
         Icon::Attack,
         Icon::Hold,
@@ -89,6 +93,8 @@ impl Icon {
         Icon::Fight,
         Icon::Hurry,
         Icon::Cloud,
+        Icon::Wrench,
+        Icon::Axe,
     ];
 
     /// The pattern, top row first; `#` is ink.
@@ -416,6 +422,34 @@ impl Icon {
                 "..###.......",
                 "..#.........",
                 "............",
+            ],
+            Icon::Wrench => [
+                "............",
+                ".......##...",
+                "......##....",
+                "......##..##",
+                "......######",
+                ".....######.",
+                "....###.....",
+                "...###......",
+                "..###.......",
+                ".###........",
+                "###.........",
+                "##..........",
+            ],
+            Icon::Axe => [
+                "............",
+                ".....###....",
+                "....#####...",
+                "...#######..",
+                "...########.",
+                ".....#####..",
+                ".....##.#...",
+                "....##......",
+                "...##.......",
+                "..##........",
+                ".##.........",
+                "##..........",
             ],
             Icon::Hammer => [
                 "............",

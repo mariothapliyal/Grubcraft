@@ -8,7 +8,7 @@ use gc_platform::logln;
 use gc_sim::events::Event;
 use gc_sim::formation::GroupOrder;
 use gc_sim::gates::GateMode;
-use gc_sim::{MoraleState, PlayerId, StructureHandle};
+use gc_sim::{MoraleState, PlayerId, RegimentHandle, StructureHandle};
 use gc_ui::DrawList;
 use gc_ui::Icon;
 use gc_ui::alerts::{Alert, AlertData, AlertKind};
@@ -610,7 +610,10 @@ impl Running {
                 same_icon &= icon == this;
             }
             if let Some(f) = self.world.regiments.feedback(h) {
-                orders = orders.with(Orders::One(order_of(f.doing), f.waiting.map(wait_of)));
+                orders = orders.with(Orders::One(
+                    order_shown(&self.world, h, f.doing),
+                    f.waiting.map(wait_of),
+                ));
                 // The reasons of those who waver, together.
                 if r.morale != MoraleState::Steady {
                     why |= f.why;
@@ -1116,7 +1119,7 @@ impl Running {
                 };
                 let tab = gc_ui::Rect::new(x as i32 - 9, y as i32 - 18, 18, 18);
                 if open.intersect(tab) == Some(tab) {
-                    tabs.push((h, tab, order_of(f.doing)));
+                    tabs.push((h, tab, order_shown(&self.world, h, f.doing)));
                 }
             }
             for r in self.world.regiments.iter() {
@@ -1224,7 +1227,7 @@ impl Running {
                     .world
                     .regiments
                     .feedback(h)
-                    .map_or(UiOrder::Holding, |f| order_of(f.doing)),
+                    .map_or(UiOrder::Holding, |f| order_shown(&self.world, h, f.doing)),
             });
         }
         hud.view.clear();
@@ -1581,7 +1584,7 @@ impl Running {
                 max_models: stats.models,
                 hp: health(&self.world, h),
                 never_routs: never_routs(&self.world, &self.units.stats, h),
-                order: order_of(f.doing),
+                order: order_shown(&self.world, h, f.doing),
                 waiting: f.waiting.map(wait_of),
                 queued: r.queued,
                 state: card_state(r.morale),
@@ -2872,6 +2875,56 @@ pub(crate) fn order_of(d: gc_sim::Doing) -> UiOrder {
         Doing::Skirmishing => UiOrder::Skirmishing,
         Doing::AtTheRun => UiOrder::AtTheRun,
     }
+}
+
+/// What regiment `h` says it is doing: the simulation's `doing`, or for a
+/// worker with nothing more urgent, the job it has or that it has none.
+pub(crate) fn order_shown(
+    world: &gc_sim::World,
+    h: RegimentHandle,
+    doing: gc_sim::Doing,
+) -> UiOrder {
+    use gc_sim::Doing;
+    let order = order_of(doing);
+    let free = matches!(
+        doing,
+        Doing::Holding
+            | Doing::Marching
+            | Doing::ForcedMarch
+            | Doing::AtTheRun
+            | Doing::StandingFast
+    );
+    if !free || !world.is_worker(h) {
+        return order;
+    }
+    if world.clearing_of(h).is_some() {
+        return UiOrder::Clearing;
+    }
+    if let Some(s) = world.building_target(h)
+        && let Some(v) = world.structures().and_then(|all| all.get(s))
+    {
+        return if v.finished() && v.upgrading.is_none() {
+            UiOrder::Repairing
+        } else {
+            UiOrder::Building
+        };
+    }
+    if world.works_plans(h) {
+        return UiOrder::Building;
+    }
+    if let Some(node) = world.gathers_at(h)
+        && let Some(n) = (world.economy()).and_then(|e| e.nodes().find(|n| n.index == node))
+    {
+        return match n.resource {
+            gc_sim::Resource::Grub => UiOrder::GatheringGrub,
+            gc_sim::Resource::Marrow => UiOrder::GatheringMarrow,
+        };
+    }
+    let owner = world.regiments.get(h).map(|r| r.owner);
+    if doing == Doing::Holding && owner.is_some_and(|p| world.idle_workers(p).any(|w| w == h)) {
+        return UiOrder::Idle;
+    }
+    order
 }
 
 /// A regiment's morale as the UI's three states; a shattered one is routing.

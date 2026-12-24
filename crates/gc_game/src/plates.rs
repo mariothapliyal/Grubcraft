@@ -8,7 +8,7 @@ use gc_ui::hud::CardState;
 use gc_ui::plates::{HeroPlate, Plate, wanted};
 
 use crate::Running;
-use crate::hud::{card_state, health, order_of, project_ahead, troop_icon};
+use crate::hud::{card_state, health, order_shown, project_ahead, troop_icon};
 
 /// Past this camera distance the plates are the small ones. In Commander
 /// View the flags stand in their place.
@@ -118,7 +118,7 @@ impl Running {
             let order = (selected && mine)
                 .then(|| self.world.regiments.feedback(h))
                 .flatten()
-                .map(|f| order_of(f.doing));
+                .map(|f| order_shown(&self.world, h, f.doing));
             out.push(Plate {
                 id: h.index,
                 at,
