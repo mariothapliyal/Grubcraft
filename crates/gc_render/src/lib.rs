@@ -4020,7 +4020,11 @@ impl Renderer {
             draw_calls += draw_terrain(&mut pass, TerrainPass::Camera);
             split(&mut pass, "world/terrain");
             draw_calls += draw_boxes(&mut pass, other.map_or(&self.block_pipeline, |o| &o.block));
-            draw_calls += self.soldiers.draw_contacts(&mut pass);
+            // Patches in place of shadow at the feet; among grass, which has
+            // the real one, they only blot it.
+            if self.ultra.as_ref().is_none_or(|u| u.grass.is_none()) {
+                draw_calls += self.soldiers.draw_contacts(&mut pass);
+            }
             // The sky last, at the far plane: only pixels nothing covered.
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
