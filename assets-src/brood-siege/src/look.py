@@ -10,7 +10,7 @@ a.add_argument('--clip', nargs='*', default=[]); a.add_argument('--res', type=in
 a = a.parse_args()
 DIR = {'front': (.35, -1, .35), 'side': (1, 0, .12), 'back': (-.45, 1, .45), 'top': (.01, -.2, 1), 'under': (.3, -.6, -.7), 'q': (.75, -1, .5), 'head': (.6, -1, .3), 'rear': (.9, 1, .5), 'play': (.35, -1, 1.0), 'dead': (0, -1, .15), 'low': (.55, -1, .02)}
 bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.import_scene.gltf(filepath=f'{a.dir}/{a.name}_lod{a.lod}.glb')
-o = max((x for x in bpy.data.objects if x.type == 'MESH'), key=lambda x: len(x.vertex_groups)); arm = next(x for x in bpy.data.objects if x.type == 'ARMATURE')
+o = max((x for x in bpy.data.objects if x.type == 'MESH'), key=lambda x: len(x.vertex_groups)); arm = next((x for x in bpy.data.objects if x.type == 'ARMATURE'), None)
 for x in list(bpy.data.objects):
     if x not in (o, arm): bpy.data.objects.remove(x)
 m = bpy.data.materials.new('chk'); m.use_nodes = True; nt = m.node_tree; L = nt.links; b = nt.nodes['Principled BSDF']; N = nt.nodes.new
@@ -32,16 +32,18 @@ wl = w.node_tree.links; wl.new(tc.outputs['Generated'], mp.inputs[0]); wl.new(mp
 for n, e, r, s in (('k', 4.0, (.75, .25, -.6), .02), ('r', 1.6, (-1.0, .3, .5), .1)):
     l = bpy.data.objects.new(n, bpy.data.lights.new(n, 'SUN')); l.data.energy = e; l.data.angle = s; l.rotation_euler = r; sc.collection.objects.link(l)
 gm = bpy.data.meshes.new('g'); gm.from_pydata([(-60, -60, 0), (60, -60, 0), (60, 60, 0), (-60, 60, 0)], [], [(0, 1, 2, 3)]); go = bpy.data.objects.new('g', gm); gmat = bpy.data.materials.new('g'); gmat.use_nodes = True; gmat.node_tree.nodes['Principled BSDF'].inputs[0].default_value = (.16, .14, .10, 1); gmat.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = .9; gm.materials.append(gmat); sc.collection.objects.link(go)
+bpy.context.view_layer.update()
+if not arm and '_piece' in a.name: o.location = (0, 0, -min(v.co.z for v in o.data.vertices)); bpy.context.view_layer.update()
 bb = np.array([list(o.matrix_world @ v.co) for v in o.data.vertices]); lo_, hi_ = bb.min(0), bb.max(0); size = np.linalg.norm(hi_ - lo_)
 cam = bpy.data.objects.new('c', bpy.data.cameras.new('c')); sc.collection.objects.link(cam); sc.camera = cam; ims = []
-for tr in arm.animation_data.nla_tracks if arm.animation_data else []: tr.mute = True
+for tr in arm.animation_data.nla_tracks if arm and arm.animation_data else []: tr.mute = True
 if a.clip == ['ALL']:      # four moments of every move
     a.clip = [f'{x.name}:{round(x.frame_range[0] + (x.frame_range[1] - x.frame_range[0]) * q)}' for x in sorted(bpy.data.actions, key=lambda x: x.name) for q in (.25, .5, .75, 1)]
     print('CLIPS', ' '.join(dict.fromkeys(x.split(':')[0] for x in a.clip)))
 for cl in (a.clip or ['']):
     if cl:
         n, f = cl.split(':'); act = next(x for x in bpy.data.actions if x.name.split('_')[0] == n or x.name == n); arm.data.pose_position = 'POSE'; arm.animation_data.action = act; arm.animation_data.action_slot = act.slots[0]; sc.frame_set(int(f))
-    else: arm.data.pose_position = 'REST'
+    elif arm: arm.data.pose_position = 'REST'
     for v in a.views.split(','):
         v, _, z = v.partition('@'); z = [float(x) for x in z.split('/')] if z else []
         # view@zoom/x/y/z: closer in on a point (fractions of the model's box)

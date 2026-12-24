@@ -248,7 +248,7 @@ def leg(G, n, pts, q, claws=3, thorns=4, mat=SEG, knee=KNEE, dens=1.0, foot=.034
     inner = Path([hip, co, kn, an, ft], straight=True); k = inner.knots
     r = [(0, 0), (0, .085), (k[1] * .6, .085), (k[1], .070), (k[1] + .06, .058), (k[2] - .05, .052), (k[2], .058), (k[2] + .05, .044), (k[3] - .03, .036), (k[3], .036), (k[3] + .04, .026), (.93, .014), (.95, 0)]
     ff = sweep(inner, [(a, b * q) for a, b in r]); kv = np.unique(ff.kv)
-    G.add2('Flesh' + n, ff, ((8, kv), (6, kv[[0, 1, 3, 5, 6, 7, 9, 12]]), None, None), sc(flesh(fold=85, amp=.0028), q), chain(bn, [hip, co, kn, an, ft], .045 * q), feat=lambda u, v: dict(len=inner.length), dens=.6 * dn)
+    G.add2('Flesh' + n, ff, ((8, kv), (6, kv[[0, 1, 3, 5, 6, 7, 9, 12]]), (4, kv[[0, 5, 9, 12]]), None), sc(flesh(fold=85, amp=.0028), q), chain(bn, [hip, co, kn, an, ft], .045 * q), feat=lambda u, v: dict(len=inner.length), dens=.6 * dn)
     hp = Path([hip, co], straight=True); e = min(.35, .02 * q / hp.length + .06); armour(G, 'Coxa' + n, hp, [(0, .105), (.4, .118), (.8, .108), (1, .098)], -e, 1 + e, q, mat, bn[0], n=9, xs=ridged(3, .06, sx), dens=.7 * dn, l3=False)
     fp = Path([co, co + (kn - co) * .5 + V(0, 0, .028 * q), kn]); armour(G, 'Femur' + n, fp, [(0, .078), (.18, .094 * fat), (.45, .106 * fat), (.72, .096 * fat), (.9, .082), (1, .080)], .10, .90, q, mat, bn[1], xs=ridged(3, .09, 1.5), rx=.86, ry=1.10, dens=.95 * dn, l3=False)
     od = unit(unit(kn - co) - unit(an - kn)); od = unit(od + V(.15, 0, .25)); sd = unit(np.cross(od, unit(an - co))); al = np.cross(sd, od); R = np.stack([sd, al, od], 1)
@@ -278,7 +278,7 @@ def leg(G, n, pts, q, claws=3, thorns=4, mat=SEG, knee=KNEE, dens=1.0, foot=.034
         g = ft + V(0, 0, foot * q); cl = []
         for ang in ((-38, 26, 160) if claws == 3 else (-50, -8, 32, 160)):
             d = rz(ang) @ V(0, -1, 0); L = (.135 if ang != 160 else .085) * q * clawl; cl.append((spike(g, g + d * L - V(0, 0, foot * q), .021 * q * (.6 + .4 * fat), bend=(0, 0, .24), sink=.012 * q, tip_r=.0016 * q, n=6), bn[3]))
-        G.add2('Claws' + n, None, ((6, skn(cl[0][0], [.25, .5, .78])), (4, skn(cl[0][0], [.45])), (3, skn(cl[0][0], [])), None), sc(CLAW, q), None, inst=cl, feat=lambda u, v: dict(t=v), dens=1.1 * dn)
+        G.add2('Claws' + n, None, ((6, skn(cl[0][0], [.25, .5, .78])), (4, skn(cl[0][0], [.45])), (3, skn(cl[0][0], [.4])), None), sc(CLAW, q), None, inst=cl, feat=lambda u, v: dict(t=v), dens=1.1 * dn)
 
 # ------------------------------------------------------------------------------------------ small head parts
 def spikes(G, name, items, mat, two=False, lods=None, dens=1.0, l2=True, l3=False, nu=7, nv=6, feat=None):
