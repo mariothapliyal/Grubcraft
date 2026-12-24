@@ -869,10 +869,46 @@ impl Running {
         }
     }
 
+    /// `GC_FIGHT` (a dev knob, for screenshots): `X,Z,GAP` starts a Field
+    /// Battle's two armies GAP tiles apart about that tile, both led by
+    /// computer players: Katana and Yari against Chitin Guards.
+    fn staged_fight(&self, setup: &MatchStart, starts: &mut Vec<Vec2>) -> Option<MatchStart> {
+        let v = std::env::var("GC_FIGHT").ok()?;
+        let n: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        let &[x, z, gap] = &n[..] else { return None };
+        let (centre, half) = (Vec2::new(x, z), Vec2::new(0.0, gap / 2.0));
+        // North-west, north-east, south-west, south-east, north, south.
+        *starts = [-half, -half, half, half, -half, half]
+            .map(|o| centre + o)
+            .to_vec();
+        let mut setup = setup.clone();
+        let sides = [
+            (
+                gc_ui::lobby::Faction::EmberClans,
+                ["Katana Samurai", "Yari Ashigaru"],
+            ),
+            (
+                gc_ui::lobby::Faction::Brood,
+                ["Chitin Guard", "Chitin Guard"],
+            ),
+        ];
+        for (slot, (faction, men)) in setup.players.iter_mut().zip(sides) {
+            slot.kind = gc_ui::lobby::SlotKind::Ai;
+            slot.faction = faction;
+            let of = |n: &str| self.units.names.iter().position(|u| u == n);
+            let men: Vec<u16> = men.iter().filter_map(|n| Some(of(n)? as u16)).collect();
+            slot.army = men.iter().copied().cycle().take(8).collect();
+        }
+        Some(setup)
+    }
+
     /// Raise and deploy every side's army for a lobby Field Battle, and put
     /// a mind in charge of each AI player. Armies are a fixed mix from the
     /// faction's roster until production arrives (docs/06-game-modes.md).
     fn set_out_battle(&mut self, setup: &MatchStart) {
+        let mut starts = terrain_view::field_starts(&self.heightmap, setup.players.len());
+        let staged = self.staged_fight(setup, &mut starts);
+        let setup = staged.as_ref().unwrap_or(setup);
         let set = tagged_alloc::scope(Tag::Ai, || {
             battle::set_out(
                 setup,
@@ -880,7 +916,7 @@ impl Running {
                 &self.units.factions,
                 &self.units.points,
                 &self.units.heroes,
-                &terrain_view::field_starts(&self.heightmap, setup.players.len()),
+                &starts,
                 self.roll(),
                 self.online.as_ref().is_none_or(|o| o.host),
                 &mut self.minds,

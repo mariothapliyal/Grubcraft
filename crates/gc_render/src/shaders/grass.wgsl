@@ -10,6 +10,9 @@ struct BladeOut {
     @location(3) @interpolate(perspective, centroid) up: f32,
 };
 
+// Tufts of grass in a patch.
+const TUFTS: u32 = 71u;
+
 // Four numbers from 0 to 1 for a blade (pcg3d, Jarzynski and Olano 2020). A
 // hash of floats falls on a lattice here, and the grass stands in rows.
 fn blade_random(key: vec3<u32>) -> vec4<f32> {
@@ -78,14 +81,13 @@ fn vs_blade(@builtin(vertex_index) vi: u32, @location(0) patch_at: vec4<f32>) ->
     let corner = vi % verts;
     let r = blade_random(vec3<u32>(vec2<u32>(patch_at.xy), id));
     var xz = patch_at.xy + r.xy * patch_at.w;
-    // Blades grow in tufts, on a turned grid each tuft strays far from, some
-    // tight and some loose, so no rows show.
-    let q = vec2<f32>(xz.x * 1.93 + xz.y * 1.21, xz.y * 1.93 - xz.x * 1.21);
-    let tuft = floor(q) + 0.5;
-    let stray = vec2<f32>(hash2(tuft), hash2(tuft + 9.1)) - 0.5;
-    let hq = tuft + stray * 1.7;
-    let heart = vec2<f32>(hq.x * 1.93 - hq.y * 1.21, hq.y * 1.93 + hq.x * 1.21) / 5.189;
-    xz = mix(xz, heart, 0.5 * r.w * hash2(tuft + 23.7));
+    // Two in three blades grow in tufts, which stand anywhere in the patch
+    // (on a grid, however strayed, they would show rows), tight or loose.
+    let tuft = blade_random(vec3<u32>(vec2<u32>(patch_at.xy), 77777u + id % TUFTS));
+    if r.w < 0.66 {
+        let spread = (r.xy - 0.5) * (r.xy - 0.5) * sign(r.xy - 0.5) * 4.0;
+        xz = patch_at.xy + tuft.xy * patch_at.w + spread * mix(0.12, 0.5, tuft.z);
+    }
 
     let h0 = height_at(xz);
     let eye = distance(g.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));

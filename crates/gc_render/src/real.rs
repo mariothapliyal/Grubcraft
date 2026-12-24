@@ -42,7 +42,7 @@ pub(crate) fn look(look: Look) -> Look {
     }
     static K: OnceLock<[f32; 6]> = OnceLock::new();
     let [sun, sky, fog, exposure, contrast, saturation] = *K.get_or_init(|| {
-        let mut k = [1.7, 0.8, 0.9, 1.0, 1.12, 0.95];
+        let mut k = [1.6, 1.35, 0.9, 1.0, 1.05, 0.95];
         if let Ok(v) = std::env::var("GC_LOOK") {
             for (k, v) in k.iter_mut().zip(v.split(',')) {
                 *k = v.parse().unwrap_or(*k);
