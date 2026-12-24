@@ -133,7 +133,7 @@ def body(z_bot, z0, z1, z_top, r, seed, mat='frost', c=(0, 0), sides=6, r1=None,
     if z_top <= z1 + 0.01: pl.append((V(0, 0, 1), z1, 3))
     if z_bot >= z0 - 0.01: pl.append((V(0, 0, -1), -z0, 3))
     for k in range(chips):
-        a = ph + g.randint(sides) * TAU / sides; n = unit(V(math.cos(a), math.sin(a), g.uniform(-.5, .5))); z = g.uniform(z0, z1); f = (z - z0) / max(z1 - z0, 1e-3)
+        a = ph + g.randint(sides) * TAU / sides; n = unit(V(math.cos(a), math.sin(a), g.uniform(-.5, .5) * min(1, 0.35 * r / max(z1 - z0, 1e-3)))); z = g.uniform(z0, z1); f = (z - z0) / max(z1 - z0, 1e-3)
         pl.append((n, n @ (V(math.cos(a) * (r + (r1 - r) * f), math.sin(a) * (r + (r1 - r) * f), z) + C) - r * g.uniform(0.03, 0.09), 0))
     return Convex(pl, mat, seed=seed, dens=dens, foot=z0 - 0.3 * (z1 - z0))
 

@@ -20,7 +20,7 @@ def build():
         for sx, q in ((1, 0.42 + 0.1 * (i % 3)), (-1, 0.75)): m = unit(V(sx, 0, q)); pl.append((m, m @ V(0, 0, h), 3))
         for sx in (-1, 1):
             for sy in (-1, 1): m = unit(V(sx, sy * 1.2, 0)); pl.append((m, m @ V(sx * w, sy * 0.065, 0) - 0.035, 1))
-        for k in range(3): g = np.random.RandomState(i * 7 + k); m = unit(V(g.choice([-1, 1]), g.uniform(-.4, .4), g.uniform(-.7, .7))); pl.append((m, m @ V(np.sign(m[0]) * w, 0, g.uniform(0.6, 2.0)) - 0.03, 0))
+        for k in range(3): g = np.random.RandomState(i * 7 + k); m = unit(V(g.choice([-1, 1]), g.uniform(-.4, .4), g.uniform(-.05, .05))); pl.append((m, m @ V(np.sign(m[0]) * w, 0, g.uniform(0.6, 2.0)) - 0.03, 0))
         B.add(Convex(xf_planes(pl, R, p), 'frost', axis=ax, seed=600 + i), '34', keep=3 if i % 2 == 0 else 2, cut={'3': (ax, ax @ p + h * (0.5 + 0.08 * (i % 3)))})
         B.add(block(rect(0.52, 0.26), 0, 0.30, 'pewter_dark', bev=0.03, R=R, t=p - V(0, 0, 0.02), brk='break_metal', seed=i), '234', keep=1); B.add(bar(p + d * 0.12 - s * 0.2 + V(0, 0, 0.14), p + d * 0.12 + s * 0.2 + V(0, 0, 0.14), 0.09, 0.03, 'team', up=d), '234', keep=1)
         B.add(sweep([p + R @ V(sx * (w + 0.03), 0, zz) for sx, zz in ((-1, 0.2), (-1, 0.6), (-1, 1.0), (-1, 1.3))], prof(0.05, 0.09), 'pewter', up=d, step=(1, 3, 3)), '34'); B.add(sweep([p + R @ V((w + 0.03), 0, zz) for zz in (0.2, 0.6, 1.0, 1.3)], prof(0.05, 0.09), 'pewter', up=d, step=(1, 3, 3)), '34')

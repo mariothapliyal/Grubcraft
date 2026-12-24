@@ -13,7 +13,7 @@ def make(B, out, paint=True, states=None):
         items = B.pieces() if st == 'p' else B.items(st)
         if not items: continue
         for lod in range(4):
-            bud = LOD_BUDGET[B.kind][lod]; bud = int(bud * 0.9) if st == 'p' else bud
+            bud = getattr(B, 'budget', LOD_BUDGET[B.kind])[lod]; bud = int(bud * 0.9) if st == 'p' else bud
             nodes, n = B.mesh(items, max(lod, 1) if st == 'p' else lod, bud)
             facts['triangles'].setdefault(tag.strip('_') or 'finished', []).append(n)
             write_glb(f'{d}/{B.name}{tag}_lod{lod}.glb', nodes, B.name + tag, pivots=st == 'p')

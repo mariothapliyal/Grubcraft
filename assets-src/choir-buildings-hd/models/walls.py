@@ -127,16 +127,16 @@ def glass_wall():
 
 
 def singing_wall():
-    H, T = 1.95, 0.27; B = kit('singing-wall', H + 0.2, T, 4096); X = 0
+    H, T = 1.95, 0.27; B = kit('singing-wall', H, T, 4096); X = 0
     for k, l in enumerate('ABCH'):
         y0, y1 = (-0.5, 0.5) if l != 'H' else (-0.25, 0.25); X = glass_run(B, l, y0, y1, 1000 + 200 * k, H, T, 0.12, l3=True)
-        B.add(bar((0, y0, H + 0.035), (0, y1, H + 0.035), X * 2 + 0.10, 0.08, 'pewter_dark', bev=0.015, seed=k), l, keep=3); B.add(bar((0, y0, H + 0.08), (0, y1, H + 0.08), 0.05, 0.02, 'core', bev=0, brk='break_glass'), l)
+        B.add(bar((0, y0, H + 0.035), (0, y1, H + 0.035), X * 2 + 0.10, 0.08, 'pewter_dark', bev=0.015, seed=k), l + 'x', keep=3); B.add(bar((0, y0, H + 0.08), (0, y1, H + 0.08), 0.05, 0.02, 'core', bev=0, brk='break_glass'), l + 'x')
         for i in range(2 if l != 'H' else 1):       # merlons: capped blocks of quartz with a point of their own
-            y = y0 + (y1 - y0) * (i + .5) / (2 if l != 'H' else 1); q = rect(0.40, 0.27, 0, y); B.add(block(q, H + 0.07, H + 0.36, 'frost' if (i + k) % 2 else 'smoke', bev=0.02, chips=2, seed=1100 + 10 * k + i, brk='break_glass'), l, keep=3); B.add(ring_bars(rect(0.41, 0.28, 0, y), H + 0.33, 0.035, 0.055, 'pewter', bev=0.008), l, keep=1)
-            for j, (x, hh) in enumerate(((0.09, .30), (-0.10, .22), (0.0, .38))): B.add(crystal((x, y + .05 * (j - 1), H + 0.32), (x * .3, 0, 1), hh, 0.062, 1150 + 10 * k + 3 * i + j, 'violet' if j == 2 else 'frost', chips=0), l, keep=2 if j == 2 else 0)
+            y = y0 + (y1 - y0) * (i + .5) / (2 if l != 'H' else 1); q = rect(0.40, 0.27, 0, y); B.add(block(q, H + 0.07, H + 0.36, 'frost' if (i + k) % 2 else 'smoke', bev=0.02, chips=2, seed=1100 + 10 * k + i, brk='break_glass'), l + 'x', keep=3); B.add(ring_bars(rect(0.41, 0.28, 0, y), H + 0.33, 0.035, 0.055, 'pewter', bev=0.008), l + 'x', keep=1)
+            for j, (x, hh) in enumerate(((0.09, .30), (-0.10, .22), (0.0, .38))): B.add(crystal((x, y + .05 * (j - 1), H + 0.32), (x * .3, 0, 1), hh, 0.062, 1150 + 10 * k + 3 * i + j, 'violet' if j == 2 else 'frost', chips=0), l + 'x', keep=2 if j == 2 else 0)
         for i in range(1 if l != 'C' else 2):       # the voice: a violet lancet, or a pair of small bells, front and back
             y = 0 if l != 'C' else (-.22 + .44 * i)
             for s in (1, -1): lancet(B, (s * (X + 0.006), y, 0.76), (s, 0, 0), 0.24 if l != 'H' else .18, 0.76, looks=l, unlit='', seed=1200 + k + i, frame=0.035, bars=l in 'AB')
         for s in (1, -1):
-            for y in ((-0.34, -0.27, 0.27, 0.34) if l in 'AB' else ()): B.add(bar((s * (X + .004), y, 0.72), (s * (X + .004), y, 1.58 - .3 * (abs(y) > .3)), 0.022, 0.02, 'core', up=(s, 0, 0), bev=0, brk='break_glass'), l, keep=1 if abs(y) < .3 else 0)
+            for y in ((-0.34, -0.27, 0.27, 0.34) if l in 'AB' else ()): B.add(bar((s * (X + .004), y, 0.72), (s * (X + .004), y, 1.58 - .3 * (abs(y) > .3)), 0.022, 0.02, 'core', up=(s, 0, 0), bev=0, brk='break_glass'), l + 'y', keep=1 if abs(y) < .3 else 0)
     post(B, 'P', 2.15, 0.36, 1300, l3=True); post(B, 'E', 2.25, 0.40, 1350, l3=True, end=True); dropped(B, T, 0.2); cracks(B, X, H, seed=6); debris(B, 0.30, 3); return B

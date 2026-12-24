@@ -26,7 +26,7 @@ for f in files:
         if ob.type == 'MESH':
             ob.data.materials.clear(); ob.data.materials.append(mat(os.path.dirname(os.path.abspath(f)))); n += len(ob.data.polygons)
         if ob.parent is None: ob.parent = root
-    root.location = (p[0], p[1], 0); root.rotation_euler = (0, 0, math.radians(p[2]) if len(p) > 2 else 0); bpy.context.view_layer.update()
+    root.location = (p[0], p[1], p[3] if len(p) > 3 else 0); root.rotation_euler = (0, 0, math.radians(p[2]) if len(p) > 2 else 0); bpy.context.view_layer.update()
     for ob in bpy.data.objects:
         if ob.type == 'MESH':
             for c in ob.bound_box:

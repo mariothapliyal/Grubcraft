@@ -168,7 +168,7 @@ class Convex(Part):
         key = (min(lod, 3), tuple((tuple(np.round(c[0], 6)), round(c[1], 6)) for c in cuts))
         if key in s.cache:
             return s.cache[key]
-        pl = [p for p in s.planes if p[2] >= lod]
+        pl = [p for p in s.planes if p[2] >= lod and (p[2] == 3 or p in s.charts)]      # a bevel the chips hide has no chart: leave it out
         full = pl + [(tuple(map(float, c[0])), float(c[1]), c[2] if len(c) > 2 and c[2] else s.brk) for c in cuts]
         out = []
         for i, p in enumerate(full):
@@ -334,7 +334,7 @@ def crystal(base, axis, L, r, seed, mat='frost', tip=1.0, sink=0.12, chips=3, ta
     pl.append((V(0, 0, -1), sink, 3))
     for k in range(chips):      # chips along prism edges and shoulders
         i = g.randint(6); a = (ang[i] + ang[(i + 1) % 6] + (TAU if i == 5 else 0)) / 2 + g.uniform(-0.15, 0.15)
-        z = g.uniform(-0.6, 0.6)
+        z = g.uniform(-0.6, 0.6) * min(1, 2.5 * r / L)      # on a long crystal a tilted chip would slice the whole point off
         n = unit(V(math.cos(a), math.sin(a), z))
         w = max(off[i], off[(i + 1) % 6]) * 1.12
         pl.append((n, n @ V(w * math.cos(a), w * math.sin(a), L * g.uniform(0.15, 0.8)) - r * g.uniform(0.02, 0.10), 0))
@@ -539,7 +539,7 @@ class Building:
         base, hits = der[state] if der is not None else ('4', s.hits)
         out = []
         for p in s.parts:
-            if not (state in p.looks or (base in p.looks and ('x' not in p.looks or not hits))):
+            if not (state in p.looks or (base in p.looks and ('x' not in p.looks or not hits) and not ('y' in p.looks and state in 'gb'))):
                 continue
             cuts, gone = [], False
             for k, (c, r) in enumerate(hits):

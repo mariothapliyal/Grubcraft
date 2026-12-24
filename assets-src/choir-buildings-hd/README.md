@@ -18,4 +18,6 @@ chunk). Walls: `_run_b`, `_run_c`, `_half_run`, `_post`, `_end_post`, `_dropped`
 `_breach`, all to the wall kit's rules (`assets-src/buildings/wall-kits.ron`). The Choir has no gates: its troops walk through its walls.
 
 ## Credits
-Material scans from ambientCG.com, CC0: Ice001, Marble016, Metal032, Metal009, Rock035, Concrete034 (see `fetch_scans.py`). Shapes are original.
+Material scans from ambientCG.com, CC0: Ice001, Ice003, Marble016, Metal032, Rock035, Concrete034 (see `fetch_scans.py`). Shapes are original.
+
+Bridge, dam, siege stair, stakes, barricade and mine are in `models/works.py`. `lookkit.sh MODEL` renders every look of a kit side by side; `deliver.sh MODEL...` checks a built model and copies it to the project's shared folder. The Choir has no gates: its troops walk through their own walls. The Glass Stair is five tiles wide, as the ramp kit is, so the footprint check is told to expect that (`check.sh`).
