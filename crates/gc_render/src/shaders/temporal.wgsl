@@ -33,6 +33,8 @@ struct Temporal {
 // it moves (each move filters the past again, which softens it).
 const MOST_STILL: f32 = 14.0;
 const MOST_MOVING: f32 = 7.0;
+// The share of the past a man at a run keeps.
+const RUNNING_KEEPS: f32 = 0.2;
 // How many standard deviations from the mean the past may be.
 const HOLD_STILL: f32 = 1.35;
 const HOLD_MOVING: f32 = 1.0;
@@ -172,7 +174,10 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     var was = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let by = textureLoad(motion, nearest_at, 0).xy;
     let man = by.x < 4.0;
+    // How far he went by himself, in pixels of the screen.
+    var ran = 0.0;
     if man {
+        ran = length((in.uv + by - was) * t.size.zw);
         was = in.uv + by;
     }
     if t.jitter.z > 0.5 || then.w <= 0.0 || any(was < vec2<f32>(0.0)) || any(was > vec2<f32>(1.0)) || uncovered(was, man) {
@@ -189,7 +194,9 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     let kept = mean + away / max(out, 1.0);
     // A past far outside was of something else: it soon counts for less.
     let trust = 1.0 / (1.0 + 0.7 * max(out - 1.0, 0.0));
-    let count = min(before.a * trust, mix(MOST_STILL, MOST_MOVING, moving));
+    let count = min(before.a * trust, mix(MOST_STILL, MOST_MOVING, moving))
+        // A man running among others: what was gathered of him has them in it.
+        * mix(1.0, RUNNING_KEEPS, smoothstep(2.0, 9.0, ran));
     let c = (kept * count + now * knows) / (count + knows);
     return vec4<f32>(unsqueeze(c), count + knows);
 }
