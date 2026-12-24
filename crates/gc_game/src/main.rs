@@ -963,6 +963,9 @@ struct Running {
     volleys: Vec<motion::Volleys>,
     /// The match's regiment types.
     units: UnitTable,
+    /// The game's own table, while a recording is watched or restaged and
+    /// `units` is the one it was played on.
+    units_before: Option<UnitTable>,
     /// The regiment types not in play: the Conquest ones in a Field Battle
     /// or the sandbox, the Field Battle ones in Conquest. See
     /// [`Running::use_play`].

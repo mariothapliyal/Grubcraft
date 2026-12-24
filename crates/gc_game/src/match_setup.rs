@@ -99,6 +99,35 @@ impl UnitTable {
             heroes: Vec::new(),
         }
     }
+
+    /// The table `replay` was played on: its own stats, with the names,
+    /// models and the rest of this table's types in the order it names
+    /// them (see [`replays::places`]). One that names none is as this
+    /// table is.
+    fn as_recorded(&self, replay: &gc_replay::Replay, roster: usize) -> UnitTable {
+        fn pick<T: Clone>(all: &[T], places: &[usize]) -> Vec<T> {
+            (places.iter())
+                .filter_map(|&i| all.get(i).cloned())
+                .collect()
+        }
+        let names = &replay.header.unit_names;
+        let places = (!names.is_empty())
+            .then(|| replays::places(names, &self.names, roster))
+            .flatten()
+            .unwrap_or_else(|| (0..self.names.len()).collect());
+        UnitTable {
+            stats: replay.units.clone(),
+            data_stats: pick(&self.data_stats, &places),
+            names: pick(&self.names, &places),
+            factions: pick(&self.factions, &places),
+            points: pick(&self.points, &places),
+            models: pick(&self.models, &places),
+            roles: pick(&self.roles, &places),
+            breakers: pick(&self.breakers, &places),
+            undead: pick(&self.undead, &places),
+            heroes: pick(&self.heroes, &places),
+        }
+    }
 }
 
 /// Which regiment types the match plays with, and so which game it is.
@@ -246,8 +275,6 @@ impl Recording {
 pub(crate) struct Watching {
     pub(crate) replay: Arc<gc_replay::Replay>,
     pub(crate) title: String,
-    /// The unit stats to go back to afterwards.
-    stats_before: Vec<UnitStats>,
     /// The first tick whose state differs from the recording's, if any:
     /// the replay was made with other rules (docs/10-replays.md).
     pub(crate) diverged_at: Option<u32>,
@@ -285,7 +312,7 @@ impl Running {
             // A Field Battle plays on the roster table, and so does a replay
             // of one recorded since it has.
             MatchKind::Replay { replay, .. }
-                if replay.header.unit_names != self.unit_names(true) =>
+                if !(self.unit_types()).on_roster(&replay.header.unit_names) =>
             {
                 Play::Field
             }
@@ -297,13 +324,12 @@ impl Running {
         };
         let networked = matches!(&kind, MatchKind::Battle(start) if start.seed.is_some());
         let table = self.table_of(play);
-        let units = match &self.watching {
-            // A network match plays with the game data as built (whatever
-            // the sandbox tuned stays in the sandbox).
-            _ if networked => &table.data_stats,
-            // A replay played with its own; what was tuned before comes back.
-            Some(w) if std::ptr::eq(table, &self.units) => &w.stats_before,
-            _ => &table.stats,
+        // A network match plays with the game data as built (whatever the
+        // sandbox tuned stays in the sandbox).
+        let units = if networked {
+            &table.data_stats
+        } else {
+            &table.stats
         };
         // A lobby match plays on the map the lobby picked, its world seeded
         // with the lobby's map seed (the same on every machine). A replay is
@@ -346,10 +372,12 @@ impl Running {
         self.steer_in.reset();
         self.leave_ride();
         self.showroom = None;
-        // A replay played with its own unit table; what was tuned before
-        // comes back.
-        if let Some(w) = self.watching.take() {
-            self.units.stats = w.stats_before;
+        // A recording played with its own unit table; the game's comes
+        // back, as it was tuned.
+        if let Some(units) = self.units_before.take() {
+            self.units = units;
+        }
+        if self.watching.take().is_some() {
             // The replay lifted the fog itself; a sandbox does not inherit that.
             self.reveal_all = false;
         }
@@ -567,6 +595,7 @@ impl Running {
             matches: _,
             puppets: _,
             units: _,
+            units_before: _,
             other_units: _,
             play: _,
             sandbox: _,
@@ -812,14 +841,28 @@ impl Running {
         replays::UnitTypes {
             field: self.unit_names(false).to_vec(),
             conquest: self.unit_names(true).to_vec(),
+            roster: self.data.conquest_units.len(),
         }
+    }
+
+    /// The game's own table in play, also while a recording's is in its
+    /// place.
+    fn own_units(&self) -> &UnitTable {
+        self.units_before.as_ref().unwrap_or(&self.units)
+    }
+
+    /// Play on with the unit table of `replay`, until the next match.
+    fn take_units_of(&mut self, replay: &gc_replay::Replay) {
+        let roster = self.data.conquest_units.len();
+        let recorded = self.units.as_recorded(replay, roster);
+        self.units_before = Some(std::mem::replace(&mut self.units, recorded));
     }
 
     /// The names of the regiment types of Conquest's table, or the Field
     /// Battle one's.
     fn unit_names(&self, conquest: bool) -> &[String] {
         if conquest == self.play.roster_table() {
-            &self.units.names
+            &self.own_units().names
         } else {
             &self.other_units.names
         }
@@ -828,7 +871,7 @@ impl Running {
     /// The regiment types a match of `play` is played with.
     fn table_of(&self, play: Play) -> &UnitTable {
         if play.roster_table() == self.play.roster_table() {
-            &self.units
+            self.own_units()
         } else {
             &self.other_units
         }
@@ -1095,6 +1138,7 @@ impl Running {
     /// `SpawnCopy` orders).
     fn set_out_restage(&mut self, r: &Restaging, restaged: Restaged) {
         let Restaged { at, orders, me } = restaged;
+        self.take_units_of(&r.replay);
         let parties = replays::parties(&r.replay.header);
         self.seat(
             if parties.is_empty() {
@@ -1136,7 +1180,7 @@ impl Running {
     /// Set up watching `replay`: everyone's regiments in view, the sides
     /// named as they were, the camera over the armies.
     fn watch(&mut self, replay: Arc<gc_replay::Replay>, from: Option<WatchFrom>) {
-        let stats_before = std::mem::replace(&mut self.units.stats, replay.units.clone());
+        self.take_units_of(&replay);
         let parties = replays::parties(&replay.header);
         if !parties.is_empty() {
             self.parties = parties;
@@ -1173,7 +1217,6 @@ impl Running {
         self.watching = Some(Watching {
             title: replays::title(&replay.info(), self.menu.settings().colorblind_palette),
             replay,
-            stats_before,
             diverged_at: None,
             winding: None,
         });

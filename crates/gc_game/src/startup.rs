@@ -437,6 +437,7 @@ impl App {
             commander: false,
             volleys: vec![Default::default(); capacities.regiments as usize],
             units,
+            units_before: None,
             other_units,
             play: Play::Field,
             buildings: Arc::new(building_table),

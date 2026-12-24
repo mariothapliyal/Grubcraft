@@ -223,15 +223,41 @@ pub fn title(replay: &Info, colorblind: bool) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct UnitTypes {
     pub field: Vec<String>,
+    /// The roster's, then the creep camps'.
     pub conquest: Vec<String>,
+    /// How many of Conquest's are the roster's.
+    pub roster: usize,
+}
+
+impl UnitTypes {
+    /// Whether a recording that names `names` was played on Conquest's
+    /// table, as it is or as it was.
+    pub(crate) fn on_roster(&self, names: &[String]) -> bool {
+        !names.is_empty() && places(names, &self.conquest, self.roster).is_some()
+    }
+}
+
+/// Where in `table` each of a recording's unit types `names` is, if the
+/// recording can be shown with it. The table may have grown since, at its
+/// end or between the first `roster` types and the creep camps' after them
+/// (as when the siege crews joined the roster); but no roster type may have
+/// moved, for the rest of the game's data goes by their ids.
+pub(crate) fn places(names: &[String], table: &[String], roster: usize) -> Option<Vec<usize>> {
+    let mut from = 0;
+    (names.iter().enumerate())
+        .map(|(id, name)| {
+            let at = from + table.get(from..)?.iter().position(|n| n == name)?;
+            from = at + 1;
+            (at == id || at >= roster).then_some(at)
+        })
+        .collect()
 }
 
 /// Why this build can't show `replay`, if it can't: unit ids name entries
-/// in the game's unit table (Conquest's own in a Conquest match), so a
-/// table that names other types, or in another order, names other
-/// regiments (a file from before the header kept the names can only be
-/// checked for the table's size), and the game draws no more regiments
-/// than its capacity.
+/// in the game's unit table (Conquest's own in a Conquest match), so every
+/// type it names must be in the game's still (see [`places`]; a file from
+/// before the header kept the names can only be checked for the table's
+/// size), and the game draws no more regiments than its capacity.
 pub fn unplayable(replay: &Info, unit_types: &UnitTypes, capacity: Capacities) -> Option<String> {
     let types = if replay.conquest {
         &unit_types.conquest
@@ -244,10 +270,7 @@ pub fn unplayable(replay: &Info, unit_types: &UnitTypes, capacity: Capacities) -
     let same = if names.is_empty() {
         replay.units == types.len()
     } else {
-        // A table that has grown at its end since (the creep camps' types
-        // came after the roster's) still names the same regiments.
-        let begins = |t: &[String]| t.starts_with(names);
-        begins(types) || (!replay.conquest && begins(&unit_types.conquest))
+        unit_types.on_roster(names) || (!replay.conquest && unit_types.field.starts_with(names))
     };
     if !same {
         Some("Made with other unit data: this build can't show it".into())
@@ -417,6 +440,7 @@ mod tests {
         let types = |n: usize| UnitTypes {
             field: (0..n).map(|i| format!("unit {i}")).collect(),
             conquest: (0..=n).map(|i| format!("unit {i}")).collect(),
+            roster: n + 1,
         };
         let listed = list(&dir, &types(units.len()), Capacities::default(), 0, true);
         assert_eq!(listed.len(), 3, "{listed:?}");
@@ -503,6 +527,7 @@ mod tests {
         let types = UnitTypes {
             field: names(&["Spears", "Bows"]),
             conquest: names(&["Hand"]),
+            roster: 1,
         };
         let mut info = Info {
             units: 2,
@@ -522,5 +547,52 @@ mod tests {
         info.units = 1;
         info.header.unit_names = names(&["Hand"]);
         assert_eq!(unplayable(&info, &types, caps), None);
+    }
+
+    /// Siege crews joined the roster after some recordings were made, and
+    /// moved the creeps' types after it along.
+    #[test]
+    fn places_finds_the_types_of_a_table_that_has_grown() {
+        let names = |n: &[&str]| n.iter().map(|&s| s.to_string()).collect::<Vec<_>>();
+        let table = names(&["Hands", "Yari", "Sappers", "Gutworms", "Harpies", "Caravan"]);
+        let at = |n: &[&str]| places(&names(n), &table, 3);
+        assert_eq!(at(&["Hands", "Yari"]), Some(vec![0, 1]));
+        assert_eq!(
+            at(&["Hands", "Yari", "Gutworms", "Caravan"]),
+            Some(vec![0, 1, 3, 5])
+        );
+        // A roster type that moved, a changed order and a type since gone.
+        assert_eq!(at(&["Hands", "Sappers"]), None);
+        assert_eq!(at(&["Hands", "Yari", "Harpies", "Gutworms"]), None);
+        assert_eq!(at(&["Hands", "Yari", "Wyrms"]), None);
+    }
+
+    /// The golden replays are there to be watched too, and stay so when
+    /// the unit tables grow.
+    #[test]
+    fn every_golden_replay_opens() {
+        let data = crate::data::load();
+        let name = |u: &gc_data::UnitRecord| u.name().to_string();
+        let roster = data.conquest_units.iter().map(|u| &u.stats);
+        let types = UnitTypes {
+            field: data.units.iter().map(name).collect(),
+            conquest: roster.chain(data.creeps).map(name).collect(),
+            roster: data.conquest_units.len(),
+        };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replays");
+        let goldens = files(&dir);
+        assert!(!goldens.is_empty());
+        for path in goldens {
+            let info = Replay::read_header(&path).unwrap();
+            let why = unplayable(&info, &types, Capacities::default());
+            assert_eq!(why, None, "{}", path.display());
+            let named = info.header.unit_names.len();
+            assert!(
+                named == info.units || (named == 0 && info.units == types.field.len()),
+                "{} names {named} of its {} unit types",
+                path.display(),
+                info.units
+            );
+        }
     }
 }
