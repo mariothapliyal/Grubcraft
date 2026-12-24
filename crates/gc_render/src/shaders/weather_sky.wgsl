@@ -217,6 +217,9 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
         // Fair clouds are as white as sunlit paint; a storm's are only lit
         // round the break; the moon's are a faint silver.
         let bright = mix(mix(0.17 + ahead * 0.42, ahead * 0.42 * smoothstep(0.35, 0.98, cos_sun), storm), 0.05 + ahead * 0.10, s.sun.w);
+        // The last sun comes through a long way of air: dimmer, and rose.
+        let last = (1.0 - smoothstep(0.10, 0.32, s.sun.y)) * (1.0 - s.sun.w) * (1.0 - storm);
+        let sunlight = s.sun_color.rgb * mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.36, 0.34), last);
         var light = vec3<f32>(0.0);
         var seen = 1.0;
         for (var i = 0; i < STEPS; i++) {
@@ -231,7 +234,7 @@ fn sky_at(d: vec3<f32>, jitter: f32) -> vec4<f32> {
                 }
                 let direct = exp(-over * 1.25) + 0.30 * exp(-over * 0.28);
                 let powder = 1.0 - 0.6 * exp(-here * 5.0);
-                let lit = s.sun_color.rgb * (direct * powder * bright)
+                let lit = sunlight * (direct * powder * bright)
                     + mix(shade_low, shade_high, h);
                 let take = 1.0 - exp(-here * mix(5.0, 7.5, storm) * 3.0 / f32(STEPS) * (1.0 + 0.25 * near / 4.0));
                 light += seen * take * lit;

@@ -2700,6 +2700,7 @@ impl Running {
             // How far the view is from what it looks at, in tiles: the rain
             // the particles draw thins out with it, the veils take over.
             zoom: view_distance,
+            eye: self.eye_height(),
             ride: self.ride.is_some(),
         });
         // The Graphics preset's share of the looks that cost more (the

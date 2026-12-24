@@ -55,7 +55,7 @@ struct Grade {
     // The way out of the eye through the screen's middle, and what a step of
     // 1 across and up it (-1 to 1) adds
     ray: array<vec4<f32>, 3>,
-    // xyz: the way rain falls, w: how far the eye is above what it looks at
+    // xyz: the way rain falls, w: how far the eye is above the ground
     fall: vec4<f32>,
 };
 @group(0) @binding(3) var<uniform> grade: Grade;
@@ -393,7 +393,7 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
         let pixel = 2.0 * length(grade.ray[2].xyz) / f32(textureDimensions(src).y);
         let q = vec4<f32>(round, down / off, off, pixel);
         // What would fall past the ground is not there.
-        let ground = grade.fall.w / max(-d.y, 0.02);
+        let ground = grade.fall.w / max(-d.y, 1e-4);
         // Straight down the axis the cells run to nothing.
         let open = smoothstep(0.10, 0.28, off);
         // Rain shows against what is behind it: faint in the dark, brighter

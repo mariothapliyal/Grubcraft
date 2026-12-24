@@ -81,14 +81,15 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         + wx_dome_tap(p.x, q.y) + wx_dome_tap(q.x, q.y)) * 0.25);
     var c = sky.rgb;
     let s = dot(d, g.sun_dir.xyz);
-    let night = g.light_meta.z;
+    let night = g.sun_dir.w;
     if night > 0.0 && d.y > 0.0 {
+        let starry = g.light_meta.z;
         let hidden = smoothstep(0.0, 0.10, d.y) * sky.a * sky.a * (1.0 - 0.9 * pow(max(s, 0.0), 60.0));
         // The Milky Way: a band of dust and faint light across the stars.
         let band = 1.0 - smoothstep(0.0, 0.42, abs(dot(d, normalize(vec3<f32>(0.45, 0.35, -0.82)))));
         let dust = wx(vec2<f32>(atan2(d.z, d.x) * 0.32, d.y * 0.7)).r;
         c += (vec3<f32>(0.85, 0.9, 1.0) * stars(d) * 1.8
-            + vec3<f32>(0.10, 0.12, 0.19) * band * smoothstep(0.35, 0.8, dust)) * night * hidden;
+            + vec3<f32>(0.10, 0.12, 0.19) * band * smoothstep(0.35, 0.8, dust)) * starry * hidden;
         // The moon, a real disc with its seas, in place of the sun's glare.
         let m = smoothstep(0.99955, 0.99965, s);
         if m > 0.0 {
@@ -130,7 +131,7 @@ fn clouds(xz: vec2<f32>) -> f32 {
 fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     let mist = g.fx.z;
     let fogged = smoothstep(0.0045, 0.0085, g.fog.a) * (1.0 - g.quality.y);
-    let raining = smoothstep(0.55, 0.95, g.misc.w) * smoothstep(0.7, 0.95, g.light_meta.w) * (1.0 - g.quality.y);
+    let raining = smoothstep(0.35, 0.9, g.camera_pos.w) * (1.0 - g.quality.y);
     if mist <= 0.01 && fogged <= 0.0 && raining <= 0.0 {
         return 0.0;
     }
@@ -217,6 +218,10 @@ fn wx_snow(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     // Fresh on the crests, old and blue in the hollows.
     let fresh = smoothstep(0.55, 1.1, h);
     var c = mix(vec3<f32>(0.60, 0.68, 0.81), vec3<f32>(0.86, 0.88, 0.92), fresh);
+    // Under a high sun the eye narrows: or a field of snow would be a white
+    // sheet with nothing on it.
+    let glare = luma(g.sun_color.rgb) * max(g.sun_dir.y, 0.0) + luma(g.sky_ambient.rgb);
+    c *= clamp(1.45 / max(glare, 1e-3), 0.55, 1.0);
     // Close by, the grains catch the sun one by one.
     let close = 1.0 - smoothstep(0.012, 0.04, pixel);
     if close > 0.0 {
@@ -241,7 +246,10 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
         return r;
     }
     let xz = world.xz;
-    let level = smoothstep(0.90, 0.985, m.n.y);
+    // What lies under a river or a ford is wet already: no rain lands on it.
+    let dry_bed = smoothstep(-0.02, 0.03, world.y - water_surface(xz));
+    let level = smoothstep(0.90, 0.985, m.n.y) * dry_bed;
+    let rain = g.camera_pos.w;
     // Standing water: in the low places of a broad lie and a fine one, so a
     // pool has a ragged shore and smaller pools about it, and more of them
     // where the ground is trodden bare.
@@ -264,8 +272,9 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
         let silt = vec3<f32>(0.055, 0.044, 0.032);
         r.albedo = mix(r.albedo, mix(r.albedo * 0.55, silt, 0.5), pool);
         r.n = normalize(mix(r.n, vec3<f32>(0.0, 1.0, 0.0), pool));
-        let falling = smoothstep(0.55, 0.95, soak);
-        if falling > 0.0 && pixel < 0.04 {
+        let falling = smoothstep(0.1, 0.6, rain);
+        // (The governor's step "rain rings".)
+        if falling > 0.0 && pixel < 0.04 && g.quality.x > 1.5 && g.fx.x < 6.5 {
             var ring = rain_rings(xz, pixel);
             if pixel * 1.7 < 0.04 {
                 ring += rain_rings(xz * 1.7 + 5.0, pixel * 1.7);
@@ -283,7 +292,7 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
         r.glow += sky_color(vec3<f32>(up.x, abs(up.y), up.z), false) * (0.22 * pool * mix(1.0, 0.5, g.quality.y));
     }
     // Drops bursting on whatever they hit.
-    let falling = smoothstep(0.75, 0.97, soak) * (1.0 - smoothstep(0.02, 0.05, pixel)) * (1.0 - g.quality.y);
+    let falling = smoothstep(0.35, 0.9, rain) * dry_bed * (1.0 - smoothstep(0.02, 0.05, pixel)) * (1.0 - g.quality.y);
     if falling > 0.0 {
         let p = xz * 3.3;
         let cell = floor(p);

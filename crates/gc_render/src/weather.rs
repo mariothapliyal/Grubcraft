@@ -73,6 +73,7 @@ const WIND_DIR: glam::Vec2 = glam::Vec2::new(0.8, 0.6);
 /// and for each tile a second of wind.
 const DRIFT_CALM: f32 = 0.0006;
 const DRIFT_WIND: f32 = 0.0011;
+const DRIFT_ROUND: f32 = 10.0;
 /// A sky this much brighter or darker than the dome's (of its luminance), or
 /// a sun this far round, is a cut, not a change: the dome is made again whole.
 const CUT: f32 = 0.35;
@@ -207,7 +208,10 @@ impl WeatherGpu {
         // Always along the prevailing wind, as the shadows on the land go:
         // only its pace is the match's.
         let pace = DRIFT_CALM + DRIFT_WIND * glam::Vec2::from(wind).length();
-        p.drift = (p.drift - WIND_DIR * pace * dt).fract();
+        // Round once in `DRIFT_ROUND` repeats, a whole number of them for every
+        // layer (they drift at tenths of this: weather_sky.wgsl), or the
+        // clouds would jump.
+        p.drift = (p.drift - WIND_DIR * pace * dt) % DRIFT_ROUND;
         // A flash is laid over the dome where it is read (`wx_dome`).
         let shown = match p.shown {
             Some(old) if look.flash > 0.0 => old,
@@ -217,9 +221,8 @@ impl WeatherGpu {
         p.shown = Some(shown);
         p.phase = (p.phase + 1) % PHASES;
         let sun = shown.sun_dir();
-        let night = shown.stars.clamp(0.0, 1.0).sqrt();
         let sky = Sky {
-            sun: sun.extend(night).to_array(),
+            sun: sun.extend(shown.moonlit()).to_array(),
             sun_color: rgba(shown.sun_color, cover(&shown)),
             top: rgba(shown.hdr(shown.sky_top), shown.storm.clamp(0.0, 1.0)),
             horizon: rgba(shown.hdr(shown.sky_horizon), 0.0),
@@ -419,6 +422,31 @@ mod tests {
             assert_eq!(look.storm, 0.0);
             assert_eq!(look.in_weather(Weather::Snow, 1.0).storm, 0.0);
             assert!(look.in_weather(Weather::Rain, 1.0).storm > 0.5);
+        }
+        // Cloud hides the stars, and it is still night.
+        let night = LookPreset::Night.look();
+        for w in [Weather::Rain, Weather::Fog] {
+            assert_eq!(night.clouded(1.0, 0.0).in_weather(w, 1.0).moonlit(), 1.0);
+        }
+        assert_eq!(LookPreset::Noon.look().moonlit(), 0.0);
+    }
+
+    /// Every layer of the clouds is where it was when the drift comes round.
+    #[test]
+    fn the_drift_comes_round_without_a_jump() {
+        let shader = include_str!("shaders/weather_sky.wgsl");
+        let factors: Vec<f32> = shader
+            .split("s.drift.xy * ")
+            .skip(1)
+            .map(|rest| {
+                let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.'));
+                rest[..end.unwrap()].parse().unwrap()
+            })
+            .collect();
+        assert!(factors.len() >= 5);
+        for f in factors {
+            let turns = f * DRIFT_ROUND;
+            assert!((turns - turns.round()).abs() < 1e-3, "{f}");
         }
     }
 

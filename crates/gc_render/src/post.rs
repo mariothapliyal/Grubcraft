@@ -121,7 +121,7 @@ struct Grade {
     /// of 1 across and up the screen (-1 to 1) adds. Rain and snow fall
     /// through the world with it, not down the glass.
     ray: [[f32; 4]; 3],
-    /// xyz: the way rain falls, w: how far the eye is above what it looks at.
+    /// xyz: the way rain falls, w: how far the eye is above the ground.
     fall: [f32; 4],
 }
 
@@ -544,12 +544,12 @@ impl PostGpu {
             distort: screened.distort,
             ray: screened.ray.map(|v| v.extend(0.0).to_array()),
             fall: {
-                let [middle, right, _] = screened.ray;
+                let right = screened.ray[1];
                 // Rain always slants a little; a wind across the view more.
                 let slant = right.normalize_or_zero() * (screen_right_wind * 1.6);
                 (slant + glam::Vec3::new(0.10, -1.0, 0.06))
                     .normalize()
-                    .extend(air.zoom * middle.y.abs())
+                    .extend(air.eye)
                     .to_array()
             },
         };

@@ -34,3 +34,13 @@ On the cloud's software renderer (not an M4 figure), the same rainy battle at 12
 - Frame times on the M4 (the cloud machine has no graphics card).
 - The sky's drift follows the wind's strength but not its direction.
 - Snow keeps no footprints.
+
+## Seasons, hours and the review (2026-12-25)
+
+- **Seen in the running game**: noon, golden hour, dusk, night, overcast and storm; rain, snow and fog; spring, autumn and winter.
+- **Dusk** has its own realistic look: rose at the horizon, deep blue overhead, clouds lit the colour of the last sun.
+- **Autumn** turns the meadow russet and gold in drifts (`real_grass`), ground and blades alike. **Snow** under a high sun is toned down so its drifts still show.
+- **Rain at dusk and night** keeps more of the sky's light, so an army is still seen. The night is its own value (`Look::night`): cloud puts the stars out, and the moon stays the moon.
+- **Rain that falls now** (`camera_pos.w`) drives the splashes, rings and curtains; how soaked the ground is (`misc.w`) drives puddles and darkness, so nothing splashes once the rain has stopped, or on a riverbed.
+- **The dark dashes in low sun** came from the shafts' march: its jitter was fixed to the ray's direction in cells several pixels long. It is by screen pixel now (`shaft_light`).
+- **Changing tier** changes the sky's pipeline too (`OtherLooks::sky`), and Standard does no work for the sky.
