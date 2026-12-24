@@ -26,7 +26,8 @@ pub(crate) fn text(name: &str, built_in: &'static str) -> String {
 /// What goes in front of the world shader.
 pub(crate) fn head() -> String {
     format!(
-        "const REAL: bool = {};\n{}",
+        "const REAL: bool = {};\nconst WATER_SURFACE: bool = {};\n{}",
+        on(),
         on(),
         text("real.wgsl", include_str!("shaders/real.wgsl"))
     )
