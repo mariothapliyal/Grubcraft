@@ -1072,8 +1072,12 @@ impl Siege {
             for spot in (0..spots).filter(|&k| damage >= 0.25 * k as f32) {
                 let off = Vec2::new(hash(seed, spot, 4), hash(seed, spot, 5)) * look.size() * 0.3;
                 let at = up(centre + off, roof);
-                self.fx
-                    .smoke(at, thick * 0.7, if fire { 0.85 } else { 0.3 }, dt);
+                // A sheet's column is as wide as three tiles of a wall.
+                let smokes = !self.fx.sheets() || area >= 2.0 || seed.is_multiple_of(3);
+                if smokes {
+                    self.fx
+                        .smoke(at, thick * 0.7, if fire { 0.85 } else { 0.3 }, dt);
+                }
                 if fire {
                     // A sheet is a whole fire, as big as the building feeds.
                     let blaze = if self.fx.sheets() {

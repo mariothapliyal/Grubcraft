@@ -131,32 +131,33 @@ fn vs_battle_fx(p: FxIn) -> FxOut {
 }
 
 // A flame's light by its brightness, 0 to 1, in the HDR scale: dull red,
-// orange, yellow and a pale heart.
+// orange, yellow and a pale heart. The film curve keeps a colour's ratios past
+// 2 to 5, where it would else turn yellow by itself: so the green climbs with
+// the red there, or a dull pink line shows round every hot heart.
 fn fx_fire_ramp(h: f32) -> vec3<f32> {
     let x = clamp(h, 0.0, 1.0);
-    var c = vec3<f32>(1.5, 0.10, 0.008) * smoothstep(0.02, 0.30, x);
-    c = mix(c, vec3<f32>(5.0, 1.05, 0.07), smoothstep(0.25, 0.60, x));
-    c = mix(c, vec3<f32>(8.0, 3.3, 0.45), smoothstep(0.55, 0.88, x));
-    return mix(c, vec3<f32>(10.5, 6.8, 2.4), smoothstep(0.86, 1.0, x));
+    var c = vec3<f32>(1.3, 0.09, 0.006) * smoothstep(0.02, 0.30, x);
+    c = mix(c, vec3<f32>(2.6, 0.62, 0.03), smoothstep(0.25, 0.60, x));
+    c = mix(c, vec3<f32>(5.0, 4.4, 0.50), smoothstep(0.45, 0.88, x));
+    return mix(c, vec3<f32>(9.0, 6.6, 2.4), smoothstep(0.82, 1.0, x));
 }
 
-// Layer `i` of a sheet between its two pictures.
-fn fx_tap(in: FxOut, i: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+// Layer `i` of a sheet's picture whose cell starts at `cell`.
+fn fx_picture(in: FxOut, cell: vec2<f32>, i: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let layer = i32(in.sheet.x + i);
-    let a = in.uv + in.cells.xy;
-    let b = in.uv + in.cells.zw;
     if (in.sheet.z & FX_LARGE) != 0u {
-        return mix(
-            textureSampleGrad(fx_large, fx_sampler, a, layer, dx, dy),
-            textureSampleGrad(fx_large, fx_sampler, b, layer, dx, dy),
-            in.play.x,
-        );
+        return textureSampleGrad(fx_large, fx_sampler, in.uv + cell, layer, dx, dy);
     }
-    return mix(
-        textureSampleGrad(fx_small, fx_sampler, a, layer, dx, dy),
-        textureSampleGrad(fx_small, fx_sampler, b, layer, dx, dy),
-        in.play.x,
-    );
+    return textureSampleGrad(fx_small, fx_sampler, in.uv + cell, layer, dx, dy);
+}
+
+// Layer `i` of a sheet between its two pictures, or of the one it is at.
+fn fx_tap(in: FxOut, i: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    let first = fx_picture(in, in.cells.xy, i, dx, dy);
+    if in.play.x == 0.0 {
+        return first;
+    }
+    return mix(first, fx_picture(in, in.cells.zw, i, dx, dy), in.play.x);
 }
 
 @fragment
@@ -222,5 +223,7 @@ fn fs_battle_fx(in: FxOut) -> @location(0) vec4<f32> {
         }
     }
     let c = lit * in.air.w + in.air.rgb;
-    return vec4<f32>(c * a + own * in.air.w, a);
+    // (Light that covers nothing leaves its mark too: `MARKS` in particles.rs.)
+    let light = own * in.air.w;
+    return vec4<f32>(c * a + light, a - min(light.r, 1.0) / 64.0);
 }
