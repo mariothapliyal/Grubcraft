@@ -21,13 +21,13 @@ impl Folder {
     }
 
     /// The four levels of `look`, each `cuts` of its boxes finer.
-    fn levels(&self, look: &str, mesh: &Mesh) {
+    pub fn levels(&self, look: &str, mesh: &Mesh) {
         for (n, cuts) in [8, 4, 2, 1].into_iter().enumerate() {
             mesh.write(&self.0.join(format!("{look}_lod{n}.glb")), cuts);
         }
     }
 
-    fn maps(&self, names: &[&str], side: u32) {
+    pub fn maps(&self, names: &[&str], side: u32) {
         for name in names {
             let file = std::fs::File::create(self.0.join(format!("{name}.png"))).unwrap();
             let mut enc = png::Encoder::new(file, side, side);

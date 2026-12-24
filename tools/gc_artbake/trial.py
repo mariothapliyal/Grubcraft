@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Write baker configs that import every model delivered for the graphics revamp.
+
+    python3 tools/gc_artbake/trial.py SHARED OUT
+
+SHARED is the shared assets folder (its `revamp/` holds the deliveries, its
+`grubcraft/` today's sources) and OUT a folder outside the repository. Every
+model of today's configs that has a delivery is pointed at it, under the name
+the game knows it by; those without one go into `kept.ron` as they are and are
+told of. The units stay together in `models.ron`, since matched kills only join
+within a pack. All else, with what was delivered beyond today's models (damaged
+looks, collapse pieces, scenery), is cut by faction into packs under GitHub's
+100 MB, every look of a model beside the maps it shares.
+
+Then bake each: gc_artbake --config OUT/x.ron --shared SHARED --out OUT/x.pak
+"""
+
+import json
+import pathlib
+import re
+import struct
+import sys
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+TILES_PER_METRE = 0.606  # what the siege towers' looks and pieces are made in
+PACK_BYTES = 90e6
+KINDS = "Idle Walk Run Attack Attack2 Hit Die Cheer Shoot Block".split()
+TOWERS = {"Seiro", "Phase Arch", "Climbing Hulk", "Bone Belfry"}
+# Prefixes of today's names whose deliveries are called something else.
+KITS = {
+    "Resin Ramp": "brood/resin-ramp", "Glass Stair": "choir/glass-stair",
+    "Bone Ramp": "concord/earth-ramp", "Earth Ramp": "ember/earth-ramp",
+    "Stone Weir": "ember/weir", "Weir Kit": "ember/weir",
+    "Ossuary Dam": "concord/weir", "Ossuary Kit": "concord/weir",
+    "Glass Sluice": "choir/glass-sluice", "Glass Kit": "choir/glass-sluice",
+    "Chitin Dam": "brood/chitin-dam", "Chitin Kit": "brood/chitin-dam",
+    "Timber Bridge": "ember/bridge", "Bridge": "ember/bridge",
+    "Palisade Kit": "ember/palisade", "Bone Fence Kit L2": "concord/ossuary-wall",
+    "Bone Fence Kit L3": "concord/mausoleum-wall", "Bone Fence Kit": "concord/bone-fence",
+    "Titan Heart": "wild/heart", "Shrine Stone": "wild/shrine-stone",
+    "Rally Pennant": "wild/rally-pennant", "Waystation Ruin": "wild/waystation-ruin",
+    "Waystation Crates": "wild/waystation-crates", "Relic Barrow": "wild/relic-barrow",
+    "Hermit Hollow": "wild/hermit-hollow", "Titan Scar": "wild/scar",
+}
+LOOKS = {
+    "run-a": "", "end": "end-post", "broken": "cracked", "run-broken": "cracked",
+    "run-burnt": "burnt", "deck-a": "deck-a|deck|", "deck-burnt": "deck-burnt|deck-withered|deck-cracked",
+    "deck-withered": "deck-withered", "whole": "whole|",
+}
+
+
+def slug(name):
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", "-", name.replace("'", ""))
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def glb(path):
+    with open(path, "rb") as f:
+        head = f.read(20)
+        doc = json.loads(f.read(struct.unpack("<I", head[12:16])[0]))
+    return doc, path.stat().st_size
+
+
+class Deliveries:
+    def __init__(self, shared):
+        self.root = shared / "revamp"
+        self.looks = {}  # "ember/dojo" -> {"": path stem, "stage1": ...}
+        for path in sorted(self.root.glob("*/*/*_lod0.glb")):
+            folder = f"{path.parts[-3]}/{path.parts[-2]}"
+            stem = path.name[: -len("_lod0.glb")]
+            look = stem[len(path.parts[-2]) :].strip("_-") if stem.startswith(path.parts[-2]) else stem
+            self.looks.setdefault(folder, {})[look.replace("_", "-")] = stem
+        self.used = set()
+        self.weight = {}  # folder -> its maps' bytes by material, its meshes'
+        self.maps = {}
+
+    def folder(self, name, source):
+        """The delivery for today's model `name`, and which look of it."""
+        for prefix in sorted(KITS, key=len, reverse=True):
+            if name.startswith(prefix):
+                return KITS[prefix], slug(name[len(prefix) :].replace("#", "stage"))
+        base = re.sub(r" (#\d|Leaf|Whole|Chunk \d)$", "", name)
+        look = slug(name[len(base) :].replace("#", "stage").replace("Chunk ", "piece"))
+        faction = next((f for f in ("ember", "choir", "concord", "brood") if f"/{f}/" in source), None)
+        alias = slug(pathlib.PurePath(source).parent.name)
+        wanted = [slug(base), "the-" + slug(base), alias, slug(base).replace("-", ""), alias.replace("-", "")]
+        for w in wanted:
+            for f in (faction, "wild", "ember"):
+                if f"{f}/{w}" in self.looks:
+                    return f"{f}/{w}", look
+        return None, look
+
+    def pick(self, folder, look):
+        looks = self.looks.get(folder, {})
+        for one in LOOKS.get(look, look).split("|"):
+            if one in looks:
+                return one
+        return None
+
+    def textures(self, folder, stem, albedo=None):
+        """The `textures` of a look, and about how many bytes of maps."""
+        here = self.root / folder
+        doc, _ = glb(here / f"{stem}_lod0.glb")
+        shared = {str(pathlib.PurePath(i.get("uri", "")).parent) for i in doc.get("images", [])}
+        up = next((s for s in shared if s.startswith("..")), None)
+        maps = (here / up).resolve() if up else here
+        at = f"shared:revamp/{maps.parent.name}/{maps.name}"
+        plants = maps.name in ("_trees", "_undergrowth")
+        shaded = maps.name.startswith("_")
+        out = [f'albedo: "{at}/{albedo or "albedo"}.png"']
+        for name in ("team", "normal", "orm", "emissive", "glass"):
+            if (maps / f"{name}.png").exists() and not (plants and name == "team"):
+                out.append(f'{name}: Some("{at}/{name}.png")')
+        seasons = [s for s in ("Spring", "Autumn", "Winter", "Snow", "Charred")
+                   if (maps / f"albedo_{s.lower()}.png").exists()]
+        out += [f"{flag}: true" for flag, on in (("cutout", plants), ("shaded", shaded)) if on]
+        if seasons:
+            out.append(f"seasons: {json.dumps(seasons)}")
+        side = self.side(f"{maps.parent.name}/{maps.name}")
+        layers = 3 + len(seasons) + (maps / "glass.png").exists()
+        return f"textures: Some(({', '.join(out)})),", (at, albedo), layers * side * side * 4 / 3
+
+    def side(self, folder):
+        if not self.maps:
+            text = (REPO / "assets-src/map-sizes.ron").read_text()
+            for side, names in re.findall(r"(\d+): \[(.*?)\]", text, re.S):
+                self.maps.update(dict.fromkeys(re.findall(r'"([^"]+)"', names), int(side)))
+            self.usual = int(re.search(r"usual: (\d+)", text)[1])
+        return self.maps.get(folder, self.usual)
+
+    def weigh(self, folder, stem, key, room):
+        maps, meshes = self.weight.get(folder, ({}, 0.0))
+        maps[key] = room
+        levels = (self.root / folder / f"{stem}_lod{n}.glb" for n in range(4))
+        self.weight[folder] = maps, meshes + sum(p.stat().st_size for p in levels) / 2
+
+    def source(self, folder, stem):
+        return f"shared:revamp/{folder}/{stem}_lod0.glb"
+
+    def tall(self, folder, stem):
+        doc, _ = glb(self.root / folder / f"{stem}_lod0.glb")
+        at = [doc["accessors"][p["attributes"]["POSITION"]] for m in doc["meshes"] for p in m["primitives"]]
+        return max(a["max"][1] for a in at) - min(a["min"][1] for a in at)
+
+
+def rewrite(entry, have):
+    """Today's `entry` pointed at its delivery: its folder, or None, and it."""
+    name = re.search(r'name: "([^"]+)"', entry)[1]
+    old = re.search(r'\bsource: "([^"]+)"', entry)[1]
+    folder, wanted = have.folder(name, old)
+    look = have.pick(folder, wanted) if folder else None
+    if look is None:
+        return None, entry
+    stem = have.looks[folder][look]
+    have.used.add((folder, look))
+    textures, key, room = have.textures(folder, stem)
+    have.weigh(folder, stem, key, room)
+    entry = entry.replace(f'"{old}"', f'"{have.source(folder, stem)}"', 1)
+    entry = re.sub(r"\n +(lod_triangles|detail_tile|scale|turn|team|team_hue|team_tolerance): [^\n]*(?=\n)", "", entry)
+    entry = re.sub(r"textures: Some\(\((.*?)\)\),", lambda _: textures, entry, count=1, flags=re.S)
+    more = "made_lods: true,"
+    if "keep_origin: true" in entry:
+        if any(name.startswith(t + " ") for t in TOWERS):
+            more += f" scale: {TILES_PER_METRE},"
+    else:
+        more += f' sized_like: Some("{old}"),'
+    return folder, entry.replace("height:", f"{more}\n            height:", 1)
+
+
+def beyond(folder, look, stem, albedo, have, count):
+    """An entry for a look that no model of today's has."""
+    model = folder.split("/")[1]
+    textures, key, room = have.textures(folder, stem, albedo)
+    have.weigh(folder, stem, key, room)
+    doc, _ = glb(have.root / folder / f"{stem}_lod0.glb")
+    clips = {a.get("name") for a in doc.get("animations", [])}
+    clips = {k: k for k in KINDS if k in clips} if doc.get("skins") else {}
+    return (
+        f'        (\n            // {folder}: {look or "whole"} {albedo}\n'
+        f'            name: "{f"{count} {model}"[:24]}",\n'
+        f'            source: "{have.source(folder, stem)}",\n            made_lods: true,\n'
+        f"            height: {max(have.tall(folder, stem), 0.01):.3f},\n            keep_origin: true,\n"
+        f"            clips: {json.dumps(clips)},\n            {textures}\n        ),\n"
+    )
+
+
+def write(path, entries):
+    path.write_text("(\n    models: [\n" + "".join(entries) + "    ],\n)\n")
+    print(f"{path.name}: {len(entries)} models")
+
+
+def main():
+    shared, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+    out.mkdir(parents=True, exist_ok=True)
+    have = Deliveries(shared)
+    entry = re.compile(r"^        \(\n.*?^        \),\n?", re.S | re.M)
+    kept, folders = [], {}
+    for config in sorted((REPO / "assets-src/buildings").glob("*.ron")):
+        for old in entry.findall(config.read_text()):
+            folder, new = rewrite(old, have)
+            (kept if folder is None else folders.setdefault(folder, [])).append(new)
+    write(out / "kept.ron", kept)
+
+    text = (REPO / "assets-src/models.ron").read_text()
+    end = text.find("\n    ],\n") + 1
+    units, first = [], {}
+    for old in entry.findall(text[:end]):
+        folder, new = rewrite(old, have)
+        first.setdefault(folder, new)
+        units.append(new)
+    # Another man of a unit has its clips, moves and weapon.
+    for folder in have.looks:
+        m = re.fullmatch(r"(.+)-([b-z])", folder)
+        if m and m[1] in first:
+            stem = pathlib.PurePath(m[1]).name
+            new = first[m[1]].replace(f"revamp/{m[1]}/", f"revamp/{folder}/")
+            new = new.replace(f"/{stem}_lod0", f"/{stem}-{m[2]}_lod0")
+            units.append(re.sub(r'name: "([^"]+)"', lambda n: f'name: "{n[1]} {m[2].upper()}"', new, count=1))
+            have.used.add((folder, ""))
+    (out / "models.ron").write_text(text[: text.index("    models: [")] + "    models: [\n" + "".join(units) + text[end:])
+    print(f"models.ron: {len(units)} models")
+
+    count = 0
+    for folder, looks in have.looks.items():
+        for look, stem in looks.items():
+            if (folder, look) in have.used:
+                continue
+            coats = [] if look else sorted((have.root / folder).glob("albedo_*.png"))
+            coats = [c.stem for c in coats if c.stem.split("_")[1] in ("bay", "chestnut", "grey")]
+            for albedo in coats or ["albedo"]:
+                count += 1
+                new = beyond(folder, look, stem, albedo, have, count)
+                folders.setdefault(folder, []).append(new)
+
+    parts = {}
+    for folder in sorted(folders):
+        faction = folder.split("/")[0]
+        mine = parts.setdefault(faction, [])
+        maps, meshes = have.weight[folder]
+        size = lambda held: meshes + sum(v for k, v in maps.items() if k not in held)
+        if not mine or mine[-1][1] + size(mine[-1][2]) > PACK_BYTES:
+            mine.append([[], 0.0, set()])
+        part = mine[-1]
+        part[1] += size(part[2])
+        part[2].update(maps)
+        part[0] += folders[folder]
+    for faction, mine in parts.items():
+        for n, (entries, _, _) in enumerate(mine, 1):
+            write(out / f"{faction}-{n}.ron", entries)
+    names = [re.search(r'name: "([^"]+)"', e)[1] for e in kept + units if "shared:revamp/" not in e]
+    print("no delivery yet, left as they are:", ", ".join(names))
+
+
+if __name__ == "__main__":
+    main()

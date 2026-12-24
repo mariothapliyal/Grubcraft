@@ -175,4 +175,35 @@ mod tests {
         assert!((height("").unwrap() - 1.5).abs() < 1e-5);
         assert!(height(", keep_origin: true").unwrap_err().contains("scale"));
     }
+
+    #[test]
+    fn a_change_to_the_list_dates_the_packs_it_sizes() {
+        let dir = Folder::new("dated");
+        let block = Mesh::of(&[[-0.5, 0.0, -0.5, 0.5, 1.0, 0.5]]);
+        dir.levels("hut", &block);
+        dir.maps(&["albedo"], 1024);
+        // Two looks on one set of maps.
+        let look = |name: &str| {
+            format!(
+                r#"(name: "{name}", source: "repo:hut_lod0.glb", height: 1.0, made_lods: true,
+                    keep_origin: true, clips: {{}}, textures: Some((albedo: "repo:albedo.png")))"#
+            )
+        };
+        let models = format!("(models: [{}, {}])", look("Hut"), look("Hut #1"));
+        std::fs::write(dir.0.join("huts.ron"), models).unwrap();
+        let list = |usual: u32| {
+            std::fs::write(dir.0.join(LIST), format!("(usual: {usual}, sides: {{}})")).unwrap();
+        };
+        let mut opts = Options::new(&dir.0);
+        opts.repo_src.clone_from(&dir.0);
+        opts.config = dir.0.join("huts.ron");
+        opts.out = dir.0.join("huts.pak");
+        list(512);
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        crate::run(&opts, &assets).unwrap();
+        crate::manifest::check(&opts).unwrap();
+        list(1024);
+        let stale = crate::manifest::check(&opts).unwrap_err();
+        assert!(stale.contains("the side of repo:albedo.png"), "{stale}");
+    }
 }

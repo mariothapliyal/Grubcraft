@@ -47,17 +47,18 @@ In `assets-src/models.ron` or `assets-src/buildings/*.ron`:
     name: "Katana Samurai",
     source: "shared:revamp/ember/katana-samurai/katana-samurai_lod0.glb",
     made_lods: true,        // _lod1 to _lod3 are beside it; no lod_triangles
-    height: 1.6,
+    sized_like: Some("shared:grubcraft/ember/katana-samurai/katana-samurai.glb"),
+    height: 1.6,            // today's, of the model it is sized like
     clips: { … },
     textures: Some((
         albedo: "…/albedo.png", team: Some("…/team.png"), normal: Some("…/normal.png"), orm: Some("…/orm.png"),
-        side: 1024,         // left out, 512
     )),
 ),
 ```
 
 - **`made_lods`** bakes the four levels as they are: nothing is simplified, and no far mesh in vertex colours is made for a soldier's levels 2 and 3. Every level is turned and scaled as level 0 is.
-- **`textures.side`** is the size the maps have in the pack: 512, 1024, 2048 or 4096. Bigger maps are shrunk to it.
+- **`sized_like`** names today's source, and draws the new model at that one's scale. A model that is not `keep_origin` is scaled to `height` from the ground to its topmost point, spears and banners too, so one made anew with a lower banner would otherwise be drawn as a bigger man (the Usurer by 13%, the Gnawer 11% smaller). The baker says which heights it changed by over 2%. A `keep_origin` model is in tiles; the siege towers' looks and pieces are delivered in metres, so they need `scale: 0.606`.
+- **The maps' size in the pack** is 512, 1024, 2048 or 4096 texels a side, from [`assets-src/map-sizes.ron`](../assets-src/map-sizes.ron), the one list for every model with `made_lods`. Bigger maps are shrunk to it, so a delivery never needs baking again to change its size. `textures.side` overrides it for one model. After a change to the list, `gc_artbake --check` names the packs to bake again.
 - **`textures.cutout`** takes the albedo's alpha as the leaves' shape. The pack's full size and every mip keep the delivered map's share of leaf at a cutoff of 0.4, so trees do not go bald with distance, and what is painted in the holes never bleeds into the leaves.
 - **`textures.shaded`** reads `COLOR_0` as shade and sway. It cannot go with `detail_tile`, which reads surface classes from it.
 - **`textures.seasons: ["Autumn", "Snow"]`** and **`textures.glass`** add their layers.

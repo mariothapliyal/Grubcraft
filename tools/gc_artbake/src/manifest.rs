@@ -11,6 +11,7 @@
 //! otherwise reported as not checked. Only the files `models.ron` names are
 //! hashed, not the `.bin` or images a `.gltf` file points to.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gc_assets::manifest::{Manifest, hash_hex};
@@ -95,10 +96,12 @@ fn sources(config: &Config) -> Result<Vec<String>, String> {
 
 /// The maps whose side in the pack may come from the list the hand-made
 /// models share (`sizes.rs`), so a change there shows which packs it dates.
-fn listed_sides(config: &Config) -> impl Iterator<Item = (&str, u32)> {
+/// Each once, though many looks share them.
+fn listed_sides(config: &Config) -> BTreeMap<&str, u32> {
     (config.models.iter().filter(|m| m.made_lods))
         .filter_map(|m| m.textures.as_ref())
         .map(|t| (t.albedo.as_str(), t.side))
+        .collect()
 }
 
 fn side_key(albedo: &str) -> String {
