@@ -638,6 +638,9 @@ struct Globals {
     /// window's corner in tiles, z the share of the marks drawn (0 off, 1 on,
     /// a half under Clarity), w 1 with Full blood (blood is drawn red), else 0.
     marks: [f32; 4],
+    /// Which lights reach where ([`lights::cells`]).
+    light_area: [f32; 4],
+    light_cells: [[u32; 4]; lights::CELLS * lights::CELLS / 2],
 }
 
 /// The most a world colour may be before the samples are averaged, in the
@@ -3394,8 +3397,9 @@ impl Renderer {
                 0.0,
             ],
         };
-        let (lights_base, lights_extra) =
-            lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]);
+        let lit = &self.lights[..self.lights.len().min(self.light_cap())];
+        let (lights_base, lights_extra) = lights::pack(lit);
+        let (light_area, light_cells) = lights::cells(lit);
         self.trample_gate = self.quality.trample_gate();
         let mut globals = Globals {
             view_proj: frame.view_proj.to_cols_array_2d(),
@@ -3512,6 +3516,8 @@ impl Renderer {
                     f32::from(u8::from(self.full_blood)),
                 ]
             },
+            light_area,
+            light_cells,
         };
         // Ultra's marched shafts (in the world pass) take the place of the
         // strategy camera's screen-space ones (the composite's); a ride has
@@ -5366,10 +5372,10 @@ mod tests {
     #[test]
     fn globals_layout_is_stable() {
         // 3 matrices, 14 vectors, 48 for the lights, 4 appended, then Ultra's
-        // sixteen more lights and the ground marks' vector.
+        // sixteen more lights, the ground marks' vector and the lights' grid.
         assert_eq!(
             size_of::<Globals>(),
-            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 1) * 16
+            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 2 + 128) * 16
         );
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(std::mem::offset_of!(Globals, quality), 1184);
@@ -5393,7 +5399,7 @@ mod tests {
             .filter(|n| !n.is_empty())
             .collect();
         assert_eq!(
-            &names[names.len() - 7..],
+            &names[names.len() - 9..],
             [
                 "lights",
                 "quality",
@@ -5401,7 +5407,9 @@ mod tests {
                 "ext",
                 "fx",
                 "lights_extra",
-                "marks"
+                "marks",
+                "light_area",
+                "light_cells"
             ]
         );
     }

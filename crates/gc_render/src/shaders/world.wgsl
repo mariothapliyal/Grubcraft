@@ -80,6 +80,10 @@ struct Globals {
     // share of them drawn (0 off, 1 on, a half under Clarity), w 1 with Full
     // blood (blood is red) and 0 without (a dark stain in the soil).
     marks: vec4<f32>,
+    // Which lights reach where (`lights::cells`): xy the grid's corner in
+    // tiles, zw its cells per tile; then two words of bits a cell.
+    light_area: vec4<f32>,
+    light_cells: array<vec4<u32>, 128>,
 //#endif
 };
 
@@ -620,6 +624,19 @@ fn sun_ndl(n: vec3<f32>, world: vec3<f32>) -> f32 {
     return 0.0;
 }
 
+//#if high
+// The lights that may reach a point, a bit for each: its cell of the grid.
+fn lights_at(xz: vec2<f32>) -> vec2<u32> {
+    let c = (xz - g.light_area.xy) * g.light_area.zw;
+    if g.fx.w < 0.5 || any(c < vec2<f32>(0.0)) || any(c >= vec2<f32>(16.0)) {
+        return vec2<u32>(0u);
+    }
+    let i = u32(c.y) * 16u + u32(c.x);
+    let two = g.light_cells[i >> 1u];
+    return select(two.xy, two.zw, (i & 1u) == 1u);
+}
+
+//#endif
 // Light from the lamps, torches and fires round a point (the Rust side picks
 // the nearest few; none in daylight). A soft wrapped diffuse so a surface
 // edge-on to a lamp still takes some, a smooth fall to nothing at the
@@ -627,8 +644,16 @@ fn sun_ndl(n: vec3<f32>, world: vec3<f32>) -> f32 {
 fn local_lights(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
 //#if high
-    let count = u32(g.fx.w);
-    for (var i = 0u; i < count; i++) {
+    var near = lights_at(world.xz);
+    while (near.x | near.y) != 0u {
+        var i: u32;
+        if near.x != 0u {
+            i = countTrailingZeros(near.x);
+            near.x &= near.x - 1u;
+        } else {
+            i = 32u + countTrailingZeros(near.y);
+            near.y &= near.y - 1u;
+        }
         var at: vec4<f32>;
         var tint: vec4<f32>;
         if i < 24u {
@@ -1696,10 +1721,16 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let dpy = dpdy(in.world);
     let pixel = max(length(dpx.xz), length(dpy.xz));
     let h0 = height_at(in.world.xz);
+    // One call to `light_ground`, whichever ground it is: each call is a copy
+    // of all its code, and with two of them Apple's GPU drew this shader
+    // three times slower.
+    var m: GroundMat;
     if is_deep(in.world.xz, h0) {
-        return light_ground(in.world, deep_bed(in.world, h0), pixel);
+        m = deep_bed(in.world, h0);
+    } else {
+        m = ground_material(in.world, dpx, dpy, h0);
     }
-    return light_ground(in.world, ground_material(in.world, dpx, dpy, h0), pixel);
+    return light_ground(in.world, m, pixel);
 }
 
 // ------------------------------------------------------- the kept ground
@@ -1751,11 +1782,14 @@ fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
     let pixel = max(length(dpx.xz), length(dpy.xz));
     // Deep water's ground is never stored, and never read back.
     let h0 = height_at(in.world.xz);
-    if is_deep(in.world.xz, h0) {
-        return light_ground(in.world, deep_bed(in.world, h0), pixel);
+    let deep = is_deep(in.world.xz, h0);
+    var m: GroundMat;
+    if deep {
+        m = deep_bed(in.world, h0);
+    } else {
+        m = ground_material(in.world, dpx, dpy, h0);
     }
-    let m = ground_material(in.world, dpx, dpy, h0);
-    if !m.moves {
+    if !deep && !m.moves {
         let at = vec2<i32>(in.clip.xy);
         let tag = bitcast<u32>(distance(in.world, g.camera_pos.xyz));
         textureStore(keep_a, at, vec4<u32>(tag, bitcast<vec3<u32>>(m.albedo)));
@@ -2432,8 +2466,16 @@ fn water_lights(wp: vec3<f32>, wn: vec3<f32>, r: vec3<f32>) -> WaterLights {
     out.body = vec3<f32>(0.0);
     out.streak = vec3<f32>(0.0);
 //#if high
-    let count = u32(g.fx.w);
-    for (var i = 0u; i < count; i++) {
+    var near = lights_at(wp.xz);
+    while (near.x | near.y) != 0u {
+        var i: u32;
+        if near.x != 0u {
+            i = countTrailingZeros(near.x);
+            near.x &= near.x - 1u;
+        } else {
+            i = 32u + countTrailingZeros(near.y);
+            near.y &= near.y - 1u;
+        }
         var at: vec4<f32>;
         var tint: vec4<f32>;
         if i < 24u {
