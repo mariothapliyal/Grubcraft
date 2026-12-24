@@ -13,6 +13,7 @@ BANK = ([0, .18, .27, .42, .54, .58, .62], [.50, .50, .435, .165, .02, 0, -.15])
 PIECE = {     # distance to the middle line; open sides as (x0, x1, y0, y1) flags
     'straight': (lambda x, y: A(x), (0, 0, 1, 1)), 'corner': (lambda x, y: A(hyp(x - .5, y + .5) - .5), (0, 1, 1, 0)), 'tee': (lambda x, y: np.minimum(A(x), np.where(x > 0, A(y), 9)), (0, 1, 1, 1)),
     'cross': (lambda x, y: np.minimum(A(x), A(y)), (1, 1, 1, 1)), 'side': (lambda x, y: np.where(x > 0, 0, A(x)), (0, 1, 1, 1)), 'middle': (lambda x, y: 0 * A(x) + 0 * y, (1, 1, 1, 1)),     # two or three lines side by side read as one wide ditch
+    'side-end': (lambda x, y: hyp(np.maximum(0, -x), np.maximum(0, -y)), (0, 1, 0, 1)), 'side-end-b': (lambda x, y: hyp(np.maximum(0, x), np.maximum(0, -y)), (1, 0, 0, 1)), 'middle-end': (lambda x, y: 0 * x + np.maximum(0, -y), (1, 1, 0, 1)),     # they close a wide ditch
     'end': (lambda x, y: np.where(y > 0, A(x), hyp(x, y)), (0, 0, 0, 1)), 'lone': (lambda x, y: hyp(x, y), (0, 0, 0, 0))}
 def section(tab): f = PchipInterpolator(*tab); return lambda d: f(np.minimum(d, tab[0][-1]))
 def edge(x, y, op): return np.minimum.reduce([np.full(np.shape(x), 9.0)] + [e for o, e in zip(op, (x + .5, .5 - x, y + .5, .5 - y)) if o])
@@ -26,8 +27,9 @@ def tile(piece, tab, bottom, ext, amp=.02, seed=0, shape=None, flat=False):
         if shape: h = shape(h, x, y, d, k)
         P = np.stack([x, y, 0 * x], -1); h = h + amp * k * (noise(P, 5.5, seed, 3) - .15) * (1 if flat else 1 - .75 * smooth(.40, .5, h)) * smooth(ext, ext - .06, d) - .012 * k * np.maximum(0, noise(P, 17, seed + 3, 2))
         return np.stack([x, y, np.where(top, h, bottom)], -1)
-    f.share = sh; kx = [s * a for a in tab[0][1:-1] for s in (-1, 1)] + [0]; key = [] if piece in ('lone', 'middle') else [s * a for a in ((.18, .54) if tab is BANK else (.24, .44, .52)) for s in (-1, 1)]
-    mu = [(a - x0) / (x1 - x0) for a in key if x0 < a < x1 and not (piece == 'side' and a > 0)]; mv = [(a - y0) / (y1 - y0) for a in key if y0 < a < y1] if piece in ('corner', 'tee', 'cross') else []
+    f.share = sh; kx = [s * a for a in tab[0][1:-1] for s in (-1, 1)] + [0]; key = [] if piece in ('lone', 'middle', 'middle-end') else [s * a for a in ((.18, .54) if tab is BANK else (.24, .44, .52)) for s in (-1, 1)]
+    mu = [(a - x0) / (x1 - x0) for a in key if x0 < a < x1 and not (piece in ('side', 'side-end') and a > 0 or piece == 'side-end-b' and a < 0)]; mv = [(a - y0) / (y1 - y0) for a in key if y0 < a < y1] if piece in ('corner', 'tee', 'cross') else []
+    if piece in ('side-end', 'side-end-b', 'middle-end'): mv = [(-a - y0) / (y1 - y0) for a in (.52, .44, .24)]
     f.must = (mu, mv); f.piece = piece; f.rim = True; return f
 
 def soil(ditch=False):
@@ -77,19 +79,19 @@ def bank():
 
 def ditch():
     s = S.Structure('gnawed-ditch', 'wall', far=.7); s.ground = -.7; s.pieces = 4
-    s.names = {'4': '', 'c': '_corner', 't': '_tee', 'x': '_cross', 'e': '_end', 'l': '_lone', 'F': '_full', 'C': '_corner-full', 'T': '_tee-full', 'X': '_cross-full', 'E': '_end-full', 'L': '_lone-full', 's': '_side', 'm': '_middle', 'S': '_side-full', 'M': '_middle-full', 'W': '_causeway', 'w': '_causeway-side', '1': '_stage1', '2': '_stage2', 'D': '_damaged', 'G': '_damaged-full'}
+    s.names = {'4': '', 'c': '_corner', 't': '_tee', 'x': '_cross', 'e': '_end', 'l': '_lone', 'F': '_full', 'C': '_corner-full', 'T': '_tee-full', 'X': '_cross-full', 'E': '_end-full', 'L': '_lone-full', 's': '_side', 'm': '_middle', 'S': '_side-full', 'M': '_middle-full', 'a': '_side-end', 'b': '_side-end-b', 'n': '_middle-end', 'A': '_side-end-full', 'B': '_side-end-b-full', 'N': '_middle-end-full', 'W': '_causeway', 'w': '_causeway-side', '1': '_stage1', '2': '_stage2', 'D': '_damaged', 'G': '_damaged-full'}
     s.budget = (3000, 1000, 340, 130); M = soil(True); sec = section(DITCH); SH = S.shell(k=1.1); WL = -.12
     def dug(q, sd): return lambda h, x, y, d, k: np.where(h < 0, np.maximum(h, -.5 * q), h) + .03 * k * noise(np.stack([x, y, 0 * x], -1), 5, sd, 2) * (d < .45)
     def fallen(h, x, y, d, k): c = np.exp(-((y + .02 + .05 * np.sin(8 * x)) / .19) ** 2) * k; return h + np.where(d < .44, (-.06 - h) * c * .9 + .03 * c * noise(np.stack([x, y, 0 * x], -1), 8, 3, 2), 0)
-    FULL = dict(zip('4ctxelDsm', 'FCTXELGSM'))
-    for l, p, sh, sd in (('4', 'straight', None, 1), ('c', 'corner', None, 2), ('t', 'tee', None, 3), ('x', 'cross', None, 4), ('e', 'end', None, 5), ('l', 'lone', None, 6), ('s', 'side', None, 11), ('m', 'middle', None, 12), ('1', 'straight', dug(.32, 7), 7), ('2', 'straight', dug(.68, 8), 8), ('D', 'straight', fallen, 9)):
+    FULL = dict(zip('4ctxelDsmabn', 'FCTXELGSMABN'))
+    for l, p, sh, sd in (('4', 'straight', None, 1), ('c', 'corner', None, 2), ('t', 'tee', None, 3), ('x', 'cross', None, 4), ('e', 'end', None, 5), ('l', 'lone', None, 6), ('s', 'side', None, 11), ('m', 'middle', None, 12), ('a', 'side-end', None, 13), ('b', 'side-end-b', None, 14), ('n', 'middle-end', None, 15), ('1', 'straight', dug(.32, 7), 7), ('2', 'straight', dug(.68, 8), 8), ('D', 'straight', fallen, 9)):
         lk = l + FULL.get(l, ''); s.add('cut' + l, tile(p, DITCH, -.62, .615, amp=.030, seed=sd, shape=sh, flat=True), M, lk, keep=True, split=4 if l == '4' else 1, imp=1.0)
         if l not in '12m': chips(s, 'chip' + l, p, PIECE[p][0], sec, 5 if l != 'x' else 3, 30 + sd, lk, SH, size=.12, lo=.28, hi=.40)
         if l in FULL:      # the sheet runs into the sides; at open ends it stops flush with the tile
             op = PIECE[p][1]; w = beam_sheet([v_ * (.5 if o else .52) for v_, o in zip((-1, 1, -1, 1), op)], WL); w.piece = p; s.add('water' + l, w, water(), FULL[l], keep=True, split=0, dens=.8)
     # torn roots hanging out of the sides, a stitch of gnawed tooth-stumps in the bed
     R = lambda x, y, d: tube([(x * .50, y, -.04), (x * .39, y + d * .3, -.13), (x * .33, y + d, -.27), (x * .31, y + d * 1.3, -.40)], .024)
-    s.add('roots', R(-1, -.25, .10), S.root_mat(), '4FDG', insts=[(R(1, .10, .12), '4F'), (R(1, -.30, -.05), '4F'), (R(-1, .26, -.10), '4FDG'), (R(-1, .18, .08), 'tT'), (R(-1, -.2, -.1), 'tTeE'), (R(1, .2, .08), 'eE'), (R(1, .05, .1), 'lL'), (R(-1, -.05, -.1), 'lL'), (R(1, .2, -.1), '2'), (R(-1, -.22, .12), 'sS'), (R(-1, .28, -.06), 'sS')], dens=1.0, split=0, imp=.8)
+    s.add('roots', R(-1, -.25, .10), S.root_mat(), '4FDG', insts=[(R(1, .10, .12), '4F'), (R(1, -.30, -.05), '4F'), (R(-1, .26, -.10), '4FDG'), (R(-1, .18, .08), 'tT'), (R(-1, -.2, -.1), 'tTeE'), (R(1, .2, .08), 'eE'), (R(1, .05, .1), 'lL'), (R(-1, -.05, -.1), 'lL'), (R(1, .2, -.1), '2'), (R(-1, -.22, .12), 'sS'), (R(-1, .28, -.06), 'sSaA'), (R(1, .2, .1), 'bB')], dens=1.0, split=0, imp=.8)
     # the causeway: scutes laid level over a gullet that lets the water through
     for l, x1 in (('W', .62), ('w', .50)):
         b = move(beam(.62 + x1, -.62, .022, -.5, .5, sq=14), t=((x1 - .62) / 2, 0, 0)); s.add('span' + l, b, S.meat(k=1.6, tone=('#3f1c26', '#8a4c4a'), fold=36), l, keep=True, umin=6, dens=.7)
@@ -112,12 +114,12 @@ def fits(s, tab, open_of):
         for lod in range(4):
             ms = [m for m in s.mesh(l, lod) if m['name'][:3] in ('hea', 'cut')]; P = np.concatenate([m['P'] for m in ms]); op = PIECE[p][1]
             for o, ax, sg in zip(op, (0, 0, 1, 1), (-1, 1, -1, 1)):
-                if o and (p != 'side' or ax == 1): q = P[np.abs(P[:, ax] - sg * .5) < 1e-6]; q = q[q[:, 2] > (-.16 if tab is BANK else -.55)]; r[lod] = max(r.get(lod, 0), float(np.abs(q[:, 2] - sec(np.where((p == 'side') & (q[:, 0] > 0), 0, np.abs(q[:, 1 - ax])))).max()))
+                if o: q = P[np.abs(P[:, ax] - sg * .5) < 1e-6]; q = q[q[:, 2] > (-.16 if tab is BANK else -.55)]; r[lod] = max(r.get(lod, 0), float(np.abs(q[:, 2] - sec(PIECE[p][0](q[:, 0], q[:, 1]))).max()))
     return {k: round(v, 4) for k, v in r.items()}
 ALL = {'spoil-bank': bank, 'gnawed-ditch': ditch}
 def build(n): return ALL[n]()
 if __name__ == '__main__':
     for k in sys.argv[3:] or ALL:
-        s = build(k); s.build(sys.argv[1], size=int(sys.argv[2]) if len(sys.argv) > 2 else 2048); print('open sides off the shared section by', fits(s, BANK if k == 'spoil-bank' else DITCH, {'4': 'straight', 'c': 'corner', 't': 'tee', 'x': 'cross', 'e': 'end', '1': 'straight'} if False else {'4': 'straight', 'c': 'corner', 't': 'tee', 'x': 'cross', 'e': 'end', 'D': 'straight', **({'s': 'side'} if k != 'spoil-bank' else {})}))
+        s = build(k); s.build(sys.argv[1], size=int(sys.argv[2]) if len(sys.argv) > 2 else 2048); print('open sides off the shared section by', fits(s, BANK if k == 'spoil-bank' else DITCH, {'4': 'straight', 'c': 'corner', 't': 'tee', 'x': 'cross', 'e': 'end', 'D': 'straight', **({'s': 'side', 'm': 'middle', 'a': 'side-end', 'b': 'side-end-b', 'n': 'middle-end'} if k != 'spoil-bank' else {})}))
         if k == 'spoil-bank': print('highest point', max(float(m['P'][:, 2].max()) for l in '4bctxel' for m in s.mesh(l, 0)))
         else: print('causeway top', max(float(m['P'][:, 2].max()) for m in s.mesh('W', 0) + s.mesh('w', 0)))

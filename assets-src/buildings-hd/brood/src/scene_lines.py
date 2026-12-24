@@ -24,7 +24,8 @@ line('gnawed-ditch', [(-7, .6), (-3, .6)] + bend(-3, -2.4, 3, 90, 20, 4)[1:], ('
 # three lines side by side, and a causeway
 for x, k, tn in ((-5.5, 'side', 0), (-4.5, 'middle', 0), (-3.5, 'side', 180)):
     for j in range(4): put('gnawed-ditch', x, -5.5 + j, tn, f'_{k}-full' if j < 2 else f'_{k}')
-    LINES.append(('gnawed-ditch', (x, -6), (x, -2)))
+    LINES.append(('gnawed-ditch', (x, -6.5), (x, -1.5)))
+for x, a, b in ((-5.5, 'side-end', 'side-end-b'), (-4.5, 'middle-end', 'middle-end'), (-3.5, 'side-end-b', 'side-end')): put('gnawed-ditch', x, -1.5, 180, f'_{b}'); put('gnawed-ditch', x, -6.5, 0, f'_{a}-full')
 for j in range(4): put('gnawed-ditch', 1 + j, -4.6, 90, '_causeway' if j == 2 else '_full')
 LINES.append(('gnawed-ditch', (.5, -4.6), (4.5, -4.6)))
 C = [l for l in LINES if l[0] == 'gnawed-ditch']; vs, fs = [], []; h = .05
@@ -39,5 +40,5 @@ for i in range(-260, 260):
 g = bpy.data.meshes.new('g'); g.from_pydata(vs, [], fs); o = bpy.data.objects.new('g', g); sc.collection.objects.link(o); m = bpy.data.materials.new('gm'); m.use_nodes = True; m.node_tree.nodes['Principled BSDF'].inputs[0].default_value = (.12, .13, .07, 1); g.materials.append(m)
 w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (.55, .65, .8, 1); w.node_tree.nodes['Background'].inputs[1].default_value = .6
 l = bpy.data.objects.new('s', bpy.data.lights.new('s', 'SUN')); l.data.energy = 4.2; l.data.angle = .02; l.rotation_euler = (.8, .35, -.5); sc.collection.objects.link(l)
-c = bpy.data.objects.new('c', bpy.data.cameras.new('c')); sc.collection.objects.link(c); sc.camera = c; c.data.lens = 46; c.location = (1, -14, 13); c.rotation_euler = (Vector((-.8, -1.0, 0)) - c.location).to_track_quat('-Z', 'Y').to_euler()
+c = bpy.data.objects.new('c', bpy.data.cameras.new('c')); sc.collection.objects.link(c); sc.camera = c; c.data.lens = 46; c.location = (0, -15, 14); c.rotation_euler = (Vector((-.8, -1.8, 0)) - c.location).to_track_quat('-Z', 'Y').to_euler()
 sc.render.engine = 'CYCLES'; sc.cycles.samples = 28; sc.cycles.use_denoising = True; sc.render.resolution_x, sc.render.resolution_y = 1760, 990; sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'; sc.render.filepath = os.path.abspath(O); bpy.ops.render.render(write_still=True)
