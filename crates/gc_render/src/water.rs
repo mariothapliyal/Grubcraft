@@ -49,6 +49,8 @@ pub struct ChannelWater {
     pub tile: [u32; 2],
     /// Its share of water.
     pub full: f32,
+    /// Whether that is frozen over.
+    pub iced: bool,
 }
 
 /// The state of a tile's water, as the simulation's rules have it.
@@ -103,8 +105,9 @@ struct WaterMap {
     ice: Vec<WaterTile>,
     /// The channels' water, over the line, where there is any.
     channels: Vec<Option<f32>>,
-    /// 255 for a tile with a channel dug through it, whose bed is lower.
-    dug: Vec<u8>,
+    /// 255 for a tile a channel's water may reach, whose bed is lower, and
+    /// whether ice covers it.
+    dug: Vec<(u8, bool)>,
     /// The ground at each tile's middle, over the line.
     ground: Vec<f32>,
     /// The lowest ground of each block, and the highest water over the line.
@@ -454,7 +457,7 @@ impl Water {
             settled: Instant::now(),
             ice: vec![WaterTile::default(); n],
             channels: vec![None; n],
-            dug: vec![0; n],
+            dug: vec![(0, false); n],
             ground: t.ground.clone(),
             floors: t.floors.clone(),
             tops: Vec::new(),
@@ -520,25 +523,37 @@ impl Water {
     pub fn set_channels(&mut self, queue: &wgpu::Queue, channels: &[ChannelWater]) {
         let Some(m) = &mut self.map else { return };
         m.channels.fill(None);
-        m.dug.fill(0);
+        m.dug.fill((0, false));
         let side = i64::from(m.tiles);
         for c in channels.iter().filter(|c| c.full > 0.0) {
             let [x, z] = c.tile.map(i64::from);
             if x >= side || z >= side {
                 continue;
             }
-            m.dug[(z * side + x) as usize] = 255;
             // From the bed (half a tile down) up to the brim.
             let level = m.ground[(z * side + x) as usize] - CHANNEL_BED
                 + (CHANNEL_BED - CHANNEL_DOWN) * c.full.min(1.0);
-            // The tiles beside it take its level too, so it lies flat to its
-            // sides; where two channels meet, the higher.
+            // The tiles beside it take its level too, for the ditch may reach
+            // over their edge and the water lies flat to its sides; where two
+            // channels meet, the higher. A lower tile takes it no higher than
+            // its own brim would be, and a river's keeps the river's.
             for (dx, dz) in (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))) {
                 let (x, z) = (x + dx, z + dz);
-                if (0..side).contains(&x) && (0..side).contains(&z) {
-                    let at = &mut m.channels[(z * side + x) as usize];
-                    *at = Some(at.map_or(level, |l| l.max(level)));
+                if !(0..side).contains(&x) || !(0..side).contains(&z) {
+                    continue;
                 }
+                let i = (z * side + x) as usize;
+                let own = (dx, dz) == (0, 0);
+                if !own && m.own[i] > m.ground[i] {
+                    continue;
+                }
+                let level = if own {
+                    level
+                } else {
+                    level.min(m.ground[i] - CHANNEL_DOWN)
+                };
+                m.channels[i] = Some(m.channels[i].map_or(level, |l| l.max(level)));
+                m.dug[i] = (255, m.dug[i].1 || c.iced);
             }
         }
         m.upload_levels(queue);
@@ -635,7 +650,10 @@ impl WaterMap {
     fn upload_state(&self, queue: &wgpu::Queue) {
         let texels: Vec<[u8; 4]> = (self.ice.iter().zip(&self.silt))
             .zip(&self.dug)
-            .map(|((t, silt), &dug)| [t.ice, t.hole, (silt * 255.0) as u8, dug])
+            .map(|((t, silt), &(dug, iced))| {
+                let ice = if iced { 255 } else { t.ice };
+                [ice, t.hole, (silt * 255.0) as u8, dug]
+            })
             .collect();
         fill(
             queue,

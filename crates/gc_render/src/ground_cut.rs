@@ -43,11 +43,14 @@ pub struct GroundCut {
     /// right, looking from `from` to `to` with x east and z south, so that
     /// its bed runs on flat to that side.
     pub open: [bool; 2],
+    /// Whether it ends square there, at `from` and at `to`, with the ground
+    /// beyond left whole: against a causeway. (Else its end is round.)
+    pub square: [bool; 2],
 }
 
 impl GroundCut {
     /// How far (x, z) is from the ditch's middle.
-    fn distance(&self, x: f32, z: f32) -> f32 {
+    pub fn distance(&self, x: f32, z: f32) -> f32 {
         let from = glam::Vec2::from(self.from);
         let way = glam::Vec2::from(self.to) - from;
         let length = way.length();
@@ -58,6 +61,9 @@ impl GroundCut {
         };
         let to = glam::Vec2::new(x, z) - from;
         let along = to.dot(way);
+        if self.square[0] && along < 0.0 || self.square[1] && along > length {
+            return f32::INFINITY;
+        }
         let past = (-along).max(along - length).max(0.0);
         let right = way.perp_dot(to);
         let open = self.open[usize::from(right > 0.0)] && right.abs() <= OPEN;
@@ -350,6 +356,7 @@ mod tests {
             from,
             to,
             open: [false; 2],
+            square: [false; 2],
         };
         let cuts = [
             line([28.5, 28.5], [36.5, 36.5]),
@@ -397,6 +404,7 @@ mod tests {
             from: [4.5, 4.5],
             to: [9.5, 4.5],
             open: [false, true],
+            square: [true, false],
         };
         let drop = |x, z| drop_at(cut.distance(x, z));
         assert_eq!(drop(6.0, 4.5), STEPS as u8);
@@ -404,6 +412,8 @@ mod tests {
         assert_eq!(drop(6.0, 3.9), 0, "the left is a bank");
         assert_eq!(drop(6.0, 5.0), STEPS as u8, "the right runs on");
         assert_eq!(drop(10.2, 4.5), 0, "and it ends");
+        assert_eq!(drop(9.8, 4.5), STEPS as u8, "round");
+        assert_eq!((drop(4.5, 4.5), drop(4.4, 4.5)), (STEPS as u8, 0), "square");
     }
 
     #[test]
@@ -425,6 +435,7 @@ mod tests {
                     from: at(k),
                     to: at(k + 1),
                     open: [false; 2],
+                    square: [false; 2],
                 }
             })
             .collect();
@@ -442,6 +453,7 @@ mod tests {
             from: [40.0, 40.0],
             to: [41.0, 40.0],
             open: [false; 2],
+            square: [false; 2],
         });
         let before: BTreeMap<_, _> = (chunks.iter())
             .map(|(&at, c)| (at, c.indices.as_ptr()))
