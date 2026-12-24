@@ -43,3 +43,7 @@ python source/build_burnt_farmhouse.py .   python source/build_castle_keep.py .
 python source/film_textures.py AMBIENTCG_DIR textures <names>   # maps
 ```
 Needs `bpy` only for previews (`source/preview.py model.glb out.png view`); the glb writer is plain numpy (`source/film_lib.py`).
+
+
+## Final polish notes (Dec 24)
+Triangle counts now: spears 3.6k, arrows 45.8k, helmets 18.3k, keep 22.3k, burnt farmhouse 126.7k. Preview renders (Blender, not the game) use a ground plane at y=0; an earlier preview had it 2 cm low, which made lying pieces look like they floated. Materials added since the first draft: ishigaki, wood_fresh, mud, lacquer, gilt, rust, hat, feather, char, ash, ember maps.

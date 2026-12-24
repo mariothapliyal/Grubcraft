@@ -225,7 +225,7 @@ def build():
             p = np.stack([2 * U - 1, 2 * V - 1], -1) * 1.0
             u = p[..., 0] * np.sqrt(np.clip(1 - p[..., 1] ** 2 / 2, 0, 1)); v = p[..., 1] * np.sqrt(np.clip(1 - p[..., 0] ** 2 / 2, 0, 1))
             th = np.arctan2(v, u)
-            rho = 0.62 + 0.20 * np.sin(3 * th + ph[0]) + 0.12 * np.sin(5 * th + ph[1]) + 0.08 * np.sin(11 * th + ph[2]) + 0.05 * np.sin(23 * th + ph[3])
+            rho = 0.62 + 0.20 * np.sin(3 * th + ph[0]) + 0.12 * np.sin(5 * th + ph[1]) + 0.10 * np.sin(11 * th + ph[2]) + 0.08 * np.sin(23 * th + ph[3]) + 0.07 * np.sin(41 * th + ph[4]) + 0.05 * np.sin(67 * th + ph[5])
             return u * rho, v * rho
 
         def surf(U, V):
@@ -241,25 +241,25 @@ def build():
         S.sheet("burnt_thatch", surf, 44, 44, 0.12, label="thatch clump", uvfn=uvf)
         # loose stalks hanging from the frayed rim and from the rafters beneath
         rs = np.random.default_rng(abs(int(seed)) + 7)
-        th = np.linspace(0, 2 * np.pi, 90, endpoint=False)
+        th = np.linspace(0, 2 * np.pi, 260, endpoint=False)
         for t_ in th:
-            if rs.random() < 0.45: continue
+            if rs.random() < 0.25: continue
             U = 0.5 + 0.5 * np.cos(t_) * 0.999; V = 0.5 + 0.5 * np.sin(t_) * 0.999
             # edge point of the parameter square
             m = max(abs(np.cos(t_)), abs(np.sin(t_)))
             U = 0.5 + 0.5 * np.cos(t_) / m * 0.995; V = 0.5 + 0.5 * np.sin(t_) / m * 0.995
             pt = surf(np.array([U]), np.array([V]))[0]
             out = np.array([pt[0] - cx, 0, pt[2] - cz]); out = out / (np.linalg.norm(out) + 1e-6)
-            ln = rs.uniform(0.25, 0.9)
+            ln = rs.uniform(0.2, 1.25)
             q = pt + out * rs.uniform(0.0, 0.12) + [0, -ln, 0] + out * rs.uniform(-0.05, 0.1)
             S.tube("burnt_thatch", pt - [0, 0.04, 0], q, (0.007, 0.0012), seg=4, label="stalk")
-        for k in range(26):
+        for k in range(80):
             x = cx + rs.uniform(-0.8, 0.8) * rx; z = cz + rs.uniform(-0.8, 0.8) * rz
             q = np.array([x, roof_z(np.array([x]), np.array([z]))[0] - 0.6, z])
             S.tube("burnt_thatch", q, q + [rs.uniform(-0.1, 0.1), -rs.uniform(0.3, 0.9), rs.uniform(-0.1, 0.1)], (0.007, 0.0012), seg=4, label="stalk")
-    clump(-5.3, 2.9, 2.2, 2.3, 21)
-    clump(-6.0, -3.2, 1.5, 2.0, 22)
-    clump(-0.9, 1.1, 1.6, 1.2, 23, 0.15)
+    clump(-5.3, 2.9, 2.6, 2.6, 21, 0.35)
+    clump(-6.0, -3.2, 1.9, 2.3, 22, 0.35)
+    clump(-0.9, 1.1, 1.8, 1.4, 23, 0.25)
 
     # ---- fallen beams lying on the ash, stacked ----
     rr = np.random.default_rng(99)

@@ -372,7 +372,7 @@ def lacquer():
 def mud_map():
     N = 2048
     m1 = lowfreq(N, N, (8, 8), 121); m2 = lowfreq(N, N, (90, 90), 122)
-    col = np.array([0.15, 0.105, 0.065], f32)[None, None] * (0.55 + 0.9 * m1[..., None]) * (0.8 + 0.5 * m2[..., None])
+    col = np.array([0.26, 0.19, 0.12], f32)[None, None] * (0.55 + 0.9 * m1[..., None]) * (0.8 + 0.5 * m2[..., None])
     wet = np.clip((lowfreq(N, N, (16, 16), 123) - 0.55) * 4, 0, 1)
     h = 0.6 * m1 + 0.4 * m2
     nrm = normal_from_h(gaussian_filter(h, 1.5), 5.0)

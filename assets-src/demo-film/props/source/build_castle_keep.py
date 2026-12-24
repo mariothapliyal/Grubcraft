@@ -108,17 +108,18 @@ def gable(S, y_base, z_front, L, w, h, label="gable"):
             S.rbox("tiles", (L / 2 - 0.05, mid[0], mid[1]), ((L + 0.9) / 2, 0.11, ln / 2), r=0.04, axes=ax, label=label + " roof", tile=2.0)
 
 
-def tier(S, y0, a, b, h, windows=3):
+def tier(S, y0, a, b, h, windows=3, sink=0.0):
+    yb = y0; hh = h; y0 -= sink; h += sink
     """White plaster tier with dark base board, timber frames and shuttered windows."""
     S.rbox("plaster_white", (0, y0 + h / 2, 0), (a, h / 2, b), r=0.12, label="tier wall", tile=3.0)
-    S.rbox("wood_frame", (0, y0 + 0.35, 0), (a + 0.12, 0.35, b + 0.12), r=0.05, label="base board", tile=2.0)
+    S.rbox("wood_frame", (0, yb + 0.35, 0), (a + 0.12, 0.35, b + 0.12), r=0.05, label="base board", tile=2.0)
     S.rbox("wood_frame", (0, y0 + h - 0.2, 0), (a + 0.1, 0.2, b + 0.1), r=0.05, label="eave beam", tile=2.0)
-    wh = 0.5 * h
+    wh = 0.5 * hh
     for side, (ax, half_along, depth) in enumerate(((0, a, b), (1, b, a))):
         for sg in (1, -1):
             for i in range(windows if ax == 0 else max(2, windows - 1)):
                 c = (i - (windows - 1) / 2 if ax == 0 else i - (max(2, windows - 1) - 1) / 2) * (2 * half_along / (windows + 0.4))
-                p = (c, y0 + h * 0.55, sg * (depth + 0.02)) if ax == 0 else (sg * (depth + 0.02), y0 + h * 0.55, c)
+                p = (c, yb + hh * 0.55, sg * (depth + 0.02)) if ax == 0 else (sg * (depth + 0.02), yb + hh * 0.55, c)
                 half = (0.55, wh * 0.38, 0.07) if ax == 0 else (0.07, wh * 0.38, 0.55)
                 S.box("wood_frame", p, half, label="window")
                 # shutter slats (dark vertical bars)
@@ -155,9 +156,9 @@ def build():
     top1 = hip_roof(S, y1, 8.4, 6.4, 2.0, 3.9, label="roof 1")
     # front gable on the lower roof
     gable(S, y1 + 0.6, 6.4 + 2.0 - 0.9, 7.6, 2.6, 2.9, label="gable 1")
-    y2 = tier(S, top1 - 2.0, 5.7, 4.3, 4.0, windows=4)
+    y2 = tier(S, top1 - 2.0, 5.7, 4.3, 4.0, windows=4, sink=1.2)
     top2 = hip_roof(S, y2, 5.7, 4.3, 1.7, 3.2, label="roof 2")
-    y3 = tier(S, top2 - 1.6, 3.6, 2.7, 3.2, windows=3)
+    y3 = tier(S, top2 - 1.6, 3.6, 2.7, 3.2, windows=3, sink=1.2)
     top3 = hip_roof(S, y3, 3.6, 2.7, 1.5, 2.9, label="roof 3")
     gable(S, y3 + 0.45, 2.7 + 1.5 - 0.6, 3.6, 1.5, 1.9, label="gable 3")
     rl = 3.6 - 2.7

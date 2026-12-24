@@ -103,7 +103,8 @@ def build_spears():
         S.tube("wood_grey", (0, -0.25, 0), (0, 0.95, 0), (0.014, 0.013), seg=10, label="shaft")
         mud_sleeve(S, (0, -0.25, 0), (0, 0.13, 0), 0.014, seed=4)
         splinter_end(S, (0, 0.95, 0), (0, 1, 0), 0.0135, n=5, seed=9)
-    S.rbox("mud", (-0.9, 0.012, 0.5), (0.07, 0.014, 0.06), r=0.012, seed=3, label="mud mound")
+    with S.at(trans(-0.9, -0.004, 0.5)):
+        S.lathe("mud", [(0.0, 0.0), (0.09, 0.0), (0.075, 0.012), (0.04, 0.024), (0.015, 0.03), (0.0, 0.031)], seg=18, label="mud mound")
     # D: a head-less spear butt with iron ferrule lying near
     with S.at(lay(-0.5, -0.45, 2.4)):
         S.tube("wood_grey", (0, 0, 0), (0, 0.8, 0), (0.014, 0.0145), seg=10, label="shaft")
@@ -152,7 +153,9 @@ def arrow(S, M, seed=0, length=0.70, bury=0.14, base_xz=None):
         S.tube("rope", (0, y1 - 0.02 - fl, 0), (0, y1 - 0.01 - fl, 0), (r * 1.3, r * 1.3), seg=8, label="bind")
     if base_xz is not None and bury > 0.01:
         x, z = base_xz
-        S.rbox("mud", (x, 0.004, z), (0.016 + rg.uniform(0, 0.01), 0.006, 0.014 + rg.uniform(0, 0.01)), r=0.004, seed=seed, label="mud at entry")
+        m = rg.uniform(0.9, 1.4)
+        with S.at(trans(x, -0.003, z)):
+            S.lathe("mud", [(0.0, 0.0), (0.032 * m, 0.0), (0.028 * m, 0.006), (0.016 * m, 0.011), (0.006 * m, 0.0125), (0.0, 0.0125)], seg=14, label="mud at entry")
 
 
 def build_arrows():

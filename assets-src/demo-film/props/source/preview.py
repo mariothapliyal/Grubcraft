@@ -24,7 +24,7 @@ for m in bpy.data.materials:
 bpy.ops.mesh.primitive_plane_add(size=80, location=(0, 0, 0))
 g = bpy.context.object; gm = bpy.data.materials.new("ground"); gm.use_nodes = True
 gm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.20, 0.17, 0.10, 1); gm.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 1
-g.data.materials.append(gm); g.location = (0, 0, -0.02)  # blender z-up; glb imported with Y-up converted to Z-up
+g.data.materials.append(gm); g.location = (0, 0, 0.0)  # blender z-up; glb imported with Y-up converted to Z-up
 # sun + sky
 w = bpy.data.worlds.new("w"); bpy.context.scene.world = w; w.use_nodes = True
 bg = w.node_tree.nodes["Background"]; bg.inputs[0].default_value = (0.55, 0.68, 0.85, 1); bg.inputs[1].default_value = 0.9
