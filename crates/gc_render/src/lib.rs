@@ -52,6 +52,7 @@ mod ui_text;
 mod upload;
 mod variant;
 mod water_data;
+mod weather;
 
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -753,6 +754,8 @@ pub struct Renderer {
     terrain_shadow_pipeline: wgpu::RenderPipeline,
     block_shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
+    /// The realistic look's sky and weather pictures (weather.rs).
+    weather: weather::WeatherGpu,
     shadow_map: wgpu::TextureView,
     shadow_texture: wgpu::Texture,
     /// Ultra's near shadow map, made with the Ultra ground, and the buffers
@@ -1586,6 +1589,8 @@ impl Renderer {
                     },
                     count: None,
                 },
+                weather::layout_entry(27),
+                weather::layout_entry(28),
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1804,7 +1809,9 @@ impl Renderer {
         );
         let contact = contact::Contact::new(&device);
         let trample_blank = trample_blank_view(&device, &queue);
+        let weather = weather::WeatherGpu::new(&device);
         let static_gpu_bytes = rock.bytes
+            + weather.gpu_bytes()
             + contact.bytes()
             + ground.bytes
             + scenery_detail.bytes
@@ -1838,6 +1845,7 @@ impl Renderer {
             terrain_shadow_pipeline,
             block_shadow_pipeline,
             sky_pipeline,
+            weather,
             shadow_map,
             shadow_texture,
             near_shadow: None,
@@ -3048,6 +3056,14 @@ impl Renderer {
                     binding: 26,
                     resource: self.near_uniform.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 27,
+                    resource: wgpu::BindingResource::TextureView(&self.weather.dome),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 28,
+                    resource: wgpu::BindingResource::TextureView(&self.weather.noise),
+                },
             ],
         })
     }
@@ -3439,7 +3455,7 @@ impl Renderer {
                 look.autumn.clamp(0.0, 1.0),
             ],
             sky_top: rgba(look.hdr(look.sky_top), look.ice.clamp(0.0, 1.0)),
-            sky_horizon: rgba(look.hdr(look.sky_horizon), 0.0),
+            sky_horizon: rgba(look.hdr(look.sky_horizon), look.flash),
             light_meta: [
                 // Standard's text reads only the first BASE_LIGHTS.
                 self.lights.len().min(self.light_cap()).min(BASE_LIGHTS) as f32,
@@ -3757,6 +3773,13 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        self.weather.draw(
+            &self.queue,
+            &mut encoder,
+            &look,
+            frame.time_seconds,
+            self.wind,
+        );
         // Taken out for the frame, so the passes below can write to it.
         let mut timer = if self.timing { self.timer.take() } else { None };
         if let Some(t) = &mut timer {

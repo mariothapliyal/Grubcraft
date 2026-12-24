@@ -26,7 +26,11 @@ pub(crate) const WORLD: &str = include_str!("shaders/world.wgsl");
 
 /// The world shader's text for Standard (`high` false) or for High and Ultra.
 pub(crate) fn world_body(high: bool) -> String {
-    crate::variant::select(&crate::real::text("world.wgsl", WORLD), high)
+    let body = crate::variant::select(&crate::real::text("world.wgsl", WORLD), high);
+    if high && crate::real::on() {
+        return crate::weather::apply(&body).expect("the weather goes into world.wgsl");
+    }
+    body
 }
 
 /// The world shader for the Ultra entries: the High and Ultra text with

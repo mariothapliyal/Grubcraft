@@ -257,8 +257,11 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     rough = hem.a;
     let dry = albedo;
     let soaked = drench(n) * (1.0 - e.a);
-    albedo = albedo * (1.0 - WET_DARK * soaked * (1.0 - 0.5 * a.a));
-    rough = mix(rough, min(rough, 0.3), soaked * 0.7);
+    // Earth, rope and raw wood drink the rain: darker, and never as glossy
+    // as wet leather or paint (a sheen would turn them pale).
+    let porous = smoothstep(0.55, 0.9, rough);
+    albedo = albedo * (1.0 - mix(WET_DARK, 0.52, porous) * soaked * (1.0 - 0.5 * a.a));
+    rough = mix(rough, mix(min(rough, 0.3), rough * 0.75, porous), soaked * 0.7);
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
