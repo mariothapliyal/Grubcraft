@@ -125,6 +125,8 @@ From then on `scripts/art-files.py fetch` brings the files into `assets/art/` (g
 
 `gc_artbake --ship PACKS --out ART` compresses every pack of a folder with zstd and writes `art.list`, which has a line per file: the pack's name, both sizes and the file's SHA-256 ([`gc_assets::shipped`](../crates/gc_assets/src/shipped.rs)). `.pak` files stay as they are, so deleting that module and `ship.rs` undoes it.
 
+The pack named `scenery` holds the trees, bushes, grass and rocks. It is drawn as scenery and does not join the others (`gc_art::files::plants`); in a checkout with loose packs it is `assets/revamp/plants/scenery.pak`. The village's houses, haystack, fence, stall and banners come in the wild packs, and `gc_game::models` copies them out with their maps, by their old scenery names, while each pack is in memory.
+
 - **Why zstd and not xz**: xz is about a tenth smaller, but too slow to read at every start, so the game would unpack 2.3 GB at its first run and keep both. The packs' own bytes unpack from zstd in about 4 seconds on one thread, and the 16 MB frames let several share the work.
 - **Knowing its art**: the program has the list compiled in and wants exactly those files. The size of each is checked at the start and each frame's checksum as it is unpacked; the SHA-256 only after a download or before a repair.
 - **Memory**: `gc_art::files::each` unpacks one file at a time. The tables of all are joined first (`models::load_all`, about 650 MB for all four factions, let go once the GPU has them), without their maps; a second round gives each file's maps to `Renderer::set_maps` and drops it.

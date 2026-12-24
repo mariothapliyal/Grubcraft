@@ -1214,7 +1214,7 @@ impl Renderer {
                     max_texture_array_layers: adapter.limits().max_texture_array_layers,
                     // The skinning pass reads every model vertex, buildings
                     // included: as much at once as the GPU binds (it splits
-                    // them in two where that is under the vertices' size).
+                    // them where that is under the vertices' size).
                     max_storage_buffer_binding_size: adapter
                         .limits()
                         .max_storage_buffer_binding_size,
