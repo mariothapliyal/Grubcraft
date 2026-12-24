@@ -181,8 +181,9 @@ def smooth(x):
     return x * x * (3 - 2 * x)
 
 
-def march_params(phi):
-    """phi in [0,1): one full two-step cycle. At phi=0 this is the marchA pose, at 0.5 marchB."""
+def march_params(phi, style=0):
+    """phi in [0,1): one full two-step cycle. At phi=0 this is the marchA pose, at 0.5 marchB.
+    style 0 = 'march', 1 = 'march2' (bigger, lagging right-arm swing, slightly different sway)."""
     half = (phi * 2) % 1.0
     first = phi < 0.5          # left foot stance in the first half
     z_st = 0.34 - 0.64 * half
@@ -190,16 +191,24 @@ def march_params(phi):
     lift_st = 38 * smooth((half - 0.62) / 0.38)
     lift_sw = 38 * (1 - smooth(half / 0.55))
     hgt = 0.085 * np.sin(np.pi * min(1, half * 1.05)) ** 1.2
-    # note: in the first half the left foot is the forward stance foot; roles swap in the second half
     if first:
         L = (0.10, z_st, 4, lift_st, 0.0); R = (-0.10, z_sw, -4, lift_sw, hgt)
     else:
         R = (-0.10, z_st, -4, lift_st, 0.0); L = (0.10, z_sw, 4, lift_sw, hgt)
     c2 = np.cos(2 * np.pi * phi)
-    return dict(pelvis=(0.012 * np.sin(2 * np.pi * phi), 0.895 - 0.012 * np.cos(4 * np.pi * phi), 0.03),
-                lean=3, twist=5 * c2, pyaw=2.5 * c2,
-                feet=dict(L=L, R=R), head=(-5 * c2, 0), left='saya',
-                right=('swing', 0.02 + 0.32 * c2, 0.39 - 0.03 * c2), sword='sheath')
+    s2 = np.sin(2 * np.pi * phi)
+    twist = (5 if style == 0 else 7) * c2
+    roll = (3.0 if style == 0 else 3.8) * c2                      # shoulders tilt with each step
+    bob = (1.6 if style == 0 else 1.1) * np.sin(4 * np.pi * phi)   # head nods twice per cycle
+    if style == 0:
+        arm = ('swing', 0.02 + 0.32 * c2, 0.39 - 0.03 * c2)
+    else:
+        ph = 2 * np.pi * phi - 0.45
+        arm = ('swing', 0.05 + 0.42 * np.cos(ph), 0.37 - 0.05 * np.cos(ph))
+    return dict(pelvis=(0.012 * s2, 0.895 - 0.012 * np.cos(4 * np.pi * phi), 0.03),
+                lean=3, twist=twist, roll=roll, pyaw=2.5 * c2,
+                feet=dict(L=L, R=R), head=(-twist, bob), hroll=-0.55 * roll, left='saya',
+                right=arm, sword='sheath')
 
 
 def idle_params(phi):
@@ -237,7 +246,7 @@ def run(out, vid, lods, anim=True, kind='move'):
             bT, bQ = locals_from_world(bind_world)
             ibm = np.array([np.linalg.inv(w) for w in bind_world])
             if anim:
-                clips = (('idle', idle_params, 3.0), ('march', march_params, 2 * 0.55)) if kind == 'move' else (('guard', guard_params, 3.0),)
+                clips = (('idle', idle_params, 3.0), ('march', march_params, 2 * 0.55), ('march2', lambda p: march_params(p, 1), 2 * 0.55)) if kind == 'move' else (('guard', guard_params, 3.0),)
                 for cname, fn, secs in clips:
                     nf = int(round(secs * FPS))
                     Ws = []

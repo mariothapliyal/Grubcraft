@@ -48,7 +48,7 @@ triangles (target 2k); no reference-photo comparison yet; face texture is plain 
 
 ## Skinned version (v1 first)
 `vN/samurai_vN_skinned_lod{0,1,2}.glb`: same mesh as `stand` (bind pose = stand), skinned on one shared skeleton.
-lod0 carries the clips `idle` (3 s, 90 frames) and `march` (1.1 s, 33 frames), 30 fps, looped (last key = first);
+lod0 carries the clips `idle` (3 s, 90 frames), `march` and `march2` (1.1 s, 33 frames each, same 1.28 m stride; march2 has a bigger, lagging right-arm swing and slightly different sway), 30 fps, looped (last key = first). The march clips tilt the shoulders and nod the head;
 lod1/lod2 have the same skeleton and bind pose, no clips. Built by `src/skinexport.py` (needs the MakeHuman data
 and the ambientCG scans like the static build).
 - Skeleton, 23 bones, no scale, no finger bones, generic names, order fixed:
