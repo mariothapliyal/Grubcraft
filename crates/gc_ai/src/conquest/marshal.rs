@@ -23,6 +23,7 @@ use super::calls::{Calls, Say};
 use super::creeper::Creeper;
 use super::loads::Verdict;
 use super::menders;
+use super::moats::{self, Moats, Way};
 use super::pilgrim::Pilgrim;
 use super::raider::Raider;
 use super::saboteurs::Saboteurs;
@@ -438,6 +439,8 @@ pub struct Marshal {
     pub fordwatch: super::fordwatch::Fordwatch,
     /// Keeps regiments the way over a river won't bear out of the wave.
     loads: super::loads::Loads,
+    /// Gets its attacks over a moat.
+    moats: Moats,
     /// The new way over a river it watches (see [`super::crossings`]).
     crossings: super::crossings::Crossings,
     /// What it believes of each enemy's army, as of its last think. Only
@@ -498,6 +501,7 @@ impl Marshal {
             fordwatch: Default::default(),
             crossings: Default::default(),
             loads: Default::default(),
+            moats: Default::default(),
             belief: Vec::new(),
             odds: Vec::new(),
             wave: None,
@@ -1803,10 +1807,27 @@ impl Marshal {
         }
     }
 
+    /// Where a moat with no way over it lies before `at`, a regiment fills a
+    /// place in and the rest wait (see [`moats`]): whether it does.
+    fn fills_moat(&mut self, s: &Sense, going: &[&Seen], at: Vec2) -> bool {
+        let way = self.moats.steer(s, going, at, &mut self.wants);
+        let Way::Filling { crew, hold, ahead } = way else {
+            return false;
+        };
+        let rest: Vec<&Seen> = (going.iter().copied())
+            .filter(|r| r.handle != crew)
+            .collect();
+        march_at(s, &rest, hold, ahead, &mut self.wants, 3, true, PRESSING);
+        true
+    }
+
     /// At the target: every regiment goes for one of the nearest enemy
     /// buildings, towers first, spread over the few nearest.
     /// On a raid, main buildings next.
     fn knock_down(&mut self, s: &Sense, going: &[&Seen], at: Vec2, raiding: bool) {
+        if self.fills_moat(s, going, at) {
+            return;
+        }
         let rest = self.siege_works(s, going, at);
         let going = &rest[..];
         let mut targets = spymaster::enemy_sighted(s);
@@ -1830,6 +1851,15 @@ impl Marshal {
         });
         if targets.is_empty() {
             return;
+        }
+        // Behind a moat, only the gate: its causeway leads there.
+        let moat = match s.river >= crate::river::RiverUse::Times {
+            true => moats::full_moats(s, false),
+            false => Default::default(),
+        };
+        if !moat.is_empty() && targets.iter().any(|t| t.gate) {
+            let mid = centroid(going);
+            targets.retain(|t| t.gate || moats::first_on_way(&moat, mid, t.at).is_none());
         }
         // Towers first, then a gate by the target (it opens the way in),
         // then the buildings themselves; wall and barricade tiles only
@@ -2314,6 +2344,9 @@ impl Marshal {
             let rest = self.siege_works(s, going, foot);
             self.standing_off = false;
             self.ring(s, &rest, foot);
+            return;
+        }
+        if s.besieging() && self.fills_moat(s, going, at) {
             return;
         }
         let rest = self.siege_works(s, going, at);
@@ -3290,6 +3323,43 @@ fn cost_too_much(out: &[RegimentHandle], left: u32, set_out_with: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_attack_over_a_moat_goes_for_the_gate_or_waits_for_a_place_filled_in() {
+        use crate::conquest::moats::tests::{TARGET, moated};
+        use crate::difficulty::Difficulty;
+        let wants = |gate: bool| {
+            let (mut bed, foot, engine) = moated(gate);
+            // Off to the side, clear of the causeway.
+            let more = bed.regiment(0, crate::conquest::testbed::FOOT, (38, 70));
+            let s = bed.sense(Difficulty::General);
+            let mut m = Marshal::new(0, 4, 100);
+            let going: Vec<&Seen> = ([foot, more, engine].iter())
+                .filter_map(|&h| s.view.get(h))
+                .collect();
+            m.knock_down(&s, &going, TARGET, false);
+            let gate = bed.at((47, 59));
+            let house = bed.at((48, 56));
+            assert!(house.is_some());
+            let sent: Vec<_> = (m.wants.iter())
+                .map(|w| match w.act {
+                    Act::Siege(t) => (w.regiment, Some(t)),
+                    _ => (w.regiment, None),
+                })
+                .collect();
+            (sent, gate, house, foot)
+        };
+        let (sent, gate, house, _) = wants(true);
+        assert_eq!(sent.len(), 3);
+        assert!(gate.is_some() && sent[0].1 == gate, "{sent:?}");
+        // (The hall on their own side of it is anyone's.)
+        assert!(sent.iter().all(|w| w.1 != house), "{sent:?}");
+        // With no way over, one works and the others wait.
+        let (sent, _, _, foot) = wants(false);
+        let at_work: Vec<_> = sent.iter().filter(|w| w.1.is_some()).collect();
+        assert_eq!((sent.len(), at_work.len()), (3, 1), "{sent:?}");
+        assert_eq!(at_work[0].0, foot);
+    }
 
     #[test]
     fn a_few_ahead_of_the_army_do_not_turn_it_round() {

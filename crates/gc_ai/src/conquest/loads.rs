@@ -167,9 +167,12 @@ impl Loads {
         }
         // Those left behind go back, or stand where they are.
         for &(k, r, load) in &barred {
-            let home = (r.pos.distance(rally) > SHORT && !shut_to(s, r.pos, rally, load))
-                .then_some(rally)
-                .unwrap_or(r.pos);
+            let far = r.pos.distance(rally) > SHORT;
+            let home = if far && !shut_to(s, r.pos, rally, load) {
+                rally
+            } else {
+                r.pos
+            };
             hold_at(&mut wants[k], home, Vec2::ZERO);
             wants[k].group = GROUP;
         }
@@ -245,6 +248,7 @@ fn shut_to(s: &Sense, from: Vec2, to: Vec2, load: Load) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::single_range_in_vec_init)]
     use super::*;
     use crate::conquest::testbed::{Bed, ENGINE, FOOT, HEAVY, HOME, Land, RIVER};
     use crate::difficulty::Difficulty;

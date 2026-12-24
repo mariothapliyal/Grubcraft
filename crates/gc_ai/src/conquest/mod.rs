@@ -19,6 +19,7 @@ pub mod kit;
 mod loads;
 pub mod marshal;
 mod menders;
+mod moats;
 pub mod opening;
 mod pilgrim;
 pub mod placing;

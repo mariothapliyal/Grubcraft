@@ -323,7 +323,14 @@ impl Bed {
         (from, to): ((i32, i32), (i32, i32)),
         width: u8,
     ) {
-        let hand = self.regiment(party, WORKER, from);
+        // (Beside a channel's first tile: one stood on isn't dug.)
+        let by = match (building, from.0 == to.0, from.1 < RIVER.start) {
+            (CHANNEL, true, _) => (from.0 + 2, from.1),
+            (CHANNEL, false, true) => (from.0, from.1 - 2),
+            (CHANNEL, false, false) => (from.0, from.1 + 2),
+            _ => from,
+        };
+        let hand = self.regiment(party, WORKER, by);
         let c = |v: i32| (2 * v + 1) as i16;
         let path = DrawnPath::new(&[(c(from.0), c(from.1)), (c(to.0), c(to.1))], |_| true).unwrap();
         let draw = Command::DrawLine {
@@ -362,7 +369,10 @@ impl Bed {
     pub fn dam_at(&mut self, party: u8, x: i32) {
         self.line(party, DAM, ((x, RIVER.start - 2), (x, RIVER.end + 1)), 3);
         let rivers = self.world.flood().rivers();
-        assert!(rivers.dams().iter().any(|d| d.holding()), "holds");
+        assert!(
+            rivers.dams().iter().any(gc_sim::rivers::dams::Dam::holding),
+            "holds"
+        );
     }
 
     /// Take the dam's tile at `at` away and run till the dam breaks.
