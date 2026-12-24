@@ -41,6 +41,9 @@ def file(f, folder, look=''):
         if os.path.exists(p): return p
 def folder_of(n):
     """The faction and folder that hold a name's model, or None while it is not there."""
+    if n in BORROWED:                        # a hireling or creep with a model of its own by now
+        for f in S + ['wild']:
+            if file(f, slug(n)): return f, slug(n)
     m = MODEL[n]; k = slug(m); c = [ALIAS.get(m), k, k.replace('-', '_'), k.removeprefix('the-'), 'the-' + k]
     for f in ([faction(m)] if faction(m) != 'wild' else S) + ['wild']:
         for x in c:
@@ -79,7 +82,7 @@ def parts(n):
     if n in ('Stone Weir', 'Chitin Dam', 'Glass Sluice', 'Ossuary Dam'):
         for x in (-1, 0, 1): put(k, '', x, t=-90)
         return out
-    put(k, ''); return out
+    put(k, 'sprung' if n == 'Grave Hands' else ''); return out          # Grave Hands lie hidden until they spring
 # ---- backdrops: out of focus, darkest at the edges, lit where the subject stands
 def noise(rs, n, cells):
     a = Image.fromarray((rs.rand(cells + 1, cells + 1) * 255).astype('uint8')).resize((n, n), Image.BICUBIC); return np.asarray(a, float) / 255
@@ -140,7 +143,7 @@ def sheet(out):
 def render(n, ps, png, samples):
     import bpy
     from mathutils import Vector, Matrix
-    bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; f = faction(n); cloth, wash = BORROWED.get(n, (CLOTH, (1, 1, 1))); lin = [((v / 255 + .055) / 1.055) ** 2.4 for v in cloth]; mats = {}
+    bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; f = faction(n); cloth, wash = BORROWED.get(n, (CLOTH, (1, 1, 1))); wash = (1, 1, 1) if folder_of(n) and folder_of(n)[1] == slug(n) else wash; lin = [((v / 255 + .055) / 1.055) ** 2.4 for v in cloth]; mats = {}
     def mat(D):
         if D in mats: return mats[D]
         m = bpy.data.materials.new('m'); m.use_nodes = True; nt = m.node_tree; L = nt.links.new; N = nt.nodes.new; b = nt.nodes['Principled BSDF']; mats[D] = m
