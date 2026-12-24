@@ -13,7 +13,7 @@ for it in sys.argv[5:]:
         if o.type == 'ARMATURE':
             for tr in (o.animation_data.nla_tracks if o.animation_data else []): tr.mute = True
             if cl:
-                n, tm = cl.split(':'); a = [a for a in bpy.data.actions if a not in acts and a.name.split('.')[0].split('_')[0] == n][0]; o.animation_data.action = a
+                n, tm = cl.split(':'); a = [a for a in bpy.data.actions if a not in acts and (a.name.split('.')[0].split('_')[0] == n or a.name.startswith(n + '_') or a.name.split('.')[0] == n)][0]; o.animation_data.action = a
                 if a.slots: o.animation_data.action_slot = a.slots[0]
                 f = float(tm) * a.frame_range[1]; sc.frame_set(int(f)); pose = {b.name: b.matrix_basis.copy() for b in o.pose.bones}; o.animation_data_clear()
                 for b in o.pose.bones: b.matrix_basis = pose[b.name]
