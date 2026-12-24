@@ -2173,7 +2173,24 @@ mod tests {
             assert!(got.is_err(), "{moves} baked");
             got.unwrap_err()
         };
-        assert!(err(format!("[{}]", half("Kill", ", reach: Some(2.0)"))).contains("lacks a half"));
+        // A killer baked without victims meets those of a pack joined to his.
+        let killer = bake_bug_with(&format!("[{}]", half("Kill", ", reach: Some(2.0)")));
+        let victim = bake_bug_with(&format!("[{}]", half("Killed", "")));
+        let mut joined = gc_assets::model::ModelTables::default();
+        for bytes in [killer.0.unwrap(), victim.0.unwrap()] {
+            let pack = gc_assets::Pack::parse(&bytes).unwrap();
+            let one = gc_assets::model::Models::from_pack(&pack).unwrap();
+            assert!(one.anim.pairs.is_empty());
+            joined.append(&one).unwrap();
+        }
+        let q = joined.anim.pairs[0];
+        assert_eq!(
+            (joined.anim.pairs.len(), q.reach, q.contact),
+            (1, p.reach, p.contact)
+        );
+        let act = |m: u32| joined.anim.moves[m as usize].act();
+        assert_eq!((act(q.kill), act(q.killed)), (Act::Kill, Act::Killed));
+
         let long = r#"(anim: "Idle", act: "Killed", contact: Some(0.2), pair: Some("Bite"))"#;
         let e = err(format!("[{}, {long}]", half("Kill", ", reach: Some(2.0)")));
         assert!(e.contains("differ in length"), "{e}");

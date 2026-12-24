@@ -24,6 +24,9 @@
 //!   matched kill, the two halves of one move made for two men. A pack with
 //!   no kills leaves it out. Its records have their own schema,
 //!   [`PAIRS_SCHEMA`].
+//! - `anim/halves`, optional too: one [`HalfRecord`] per man's half of a
+//!   kill, so that joining packs pairs a killer of one with the victims of
+//!   another.
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -44,6 +47,9 @@ pub const FRAMES_PATH: &str = "anim/frames";
 pub const FITS_PATH: &str = "anim/fits";
 pub const FIXES_PATH: &str = "anim/fixes";
 pub const PAIRS_PATH: &str = "anim/pairs";
+/// The same for `anim/halves` alone.
+pub const HALVES_SCHEMA: u32 = 1;
+pub const HALVES_PATH: &str = "anim/halves";
 
 /// The anim tables that come all together, in the order
 /// [`AnimTables::write`] writes them (`anim/pairs` may follow).
@@ -422,6 +428,49 @@ pub struct PairRecord {
     pub victim_size: f32,
 }
 
+/// One man's half of a matched kill, kept so that packs baked apart can be
+/// paired when they are joined ([`AnimTables::append`]): a killer in one pack
+/// meets the victims in every other. 24 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct HalfRecord {
+    /// [`HalfRecord::pair_id`] of the kill's name.
+    pub pair: [u32; 2],
+    pub index: u32,
+    /// The killer's half's [`PairRecord::reach`]; 0 for the victim's.
+    pub reach: f32,
+    pub contact: f32,
+    pub victim_size: f32,
+}
+
+impl HalfRecord {
+    pub fn pair_id(name: &str) -> [u32; 2] {
+        let id = crate::AssetId::of(name).0;
+        [id as u32, (id >> 32) as u32]
+    }
+
+    pub fn kills(&self) -> bool {
+        self.reach > 0.0
+    }
+
+    /// The matched kill this half makes with `other`, if they are the two
+    /// sides of one.
+    pub fn meet(&self, other: &HalfRecord) -> Option<PairRecord> {
+        let (kill, killed) = if self.kills() {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        (kill.pair == killed.pair && kill.kills() && !killed.kills()).then(|| PairRecord {
+            kill: kill.index,
+            killed: killed.index,
+            reach: kill.reach,
+            contact: kill.contact,
+            victim_size: kill.victim_size,
+        })
+    }
+}
+
 impl FitRecord {
     pub fn weapon(&self) -> Weapon {
         Weapon::from_u8(self.weapon).unwrap_or(Weapon::Any)
@@ -461,6 +510,9 @@ pub struct Anim<'a> {
     pub fits: &'a [FitRecord],
     pub fixes: &'a [[f32; FIX_FLOATS]],
     pub pairs: &'a [PairRecord],
+    /// The halves of kills, paired in this pack or not; empty in packs from
+    /// before they were kept.
+    pub halves: &'a [HalfRecord],
 }
 
 impl<'a> Anim<'a> {
@@ -491,6 +543,11 @@ impl<'a> Anim<'a> {
             pairs: match pack.get_path(PAIRS_PATH) {
                 Some(entry) => read_table(PAIRS_SCHEMA, entry.bytes)
                     .map_err(|e| AnimError::Table(PAIRS_PATH, e))?,
+                None => &[],
+            },
+            halves: match pack.get_path(HALVES_PATH) {
+                Some(entry) => read_table(HALVES_SCHEMA, entry.bytes)
+                    .map_err(|e| AnimError::Table(HALVES_PATH, e))?,
                 None => &[],
             },
         };
@@ -574,6 +631,17 @@ impl<'a> Anim<'a> {
                 return Err(AnimError::Bad("pair", k));
             }
         }
+        for (k, h) in self.halves.iter().enumerate() {
+            let act = if h.kills() { Act::Kill } else { Act::Killed };
+            let made = (self.moves.get(h.index as usize)).is_some_and(|m| m.act() == act);
+            if !made
+                || !h.reach.is_finite()
+                || !(h.contact > 0.0 && h.contact < 1.0)
+                || !(h.victim_size.is_finite() && h.victim_size > 0.0)
+            {
+                return Err(AnimError::Bad("half", k));
+            }
+        }
         Ok(())
     }
 
@@ -637,6 +705,7 @@ pub struct AnimTables {
     pub fits: Vec<FitRecord>,
     pub fixes: Vec<[f32; FIX_FLOATS]>,
     pub pairs: Vec<PairRecord>,
+    pub halves: Vec<HalfRecord>,
 }
 
 impl AnimTables {
@@ -673,6 +742,23 @@ impl AnimTables {
             killed: p.killed + moves,
             ..*p
         }));
+        // Kills whose two men came in different packs. The halves must play
+        // as long and land together, as the baker asks of those in one pack.
+        let had = self.halves.len();
+        self.halves.extend(a.halves.iter().map(|h| HalfRecord {
+            index: h.index + moves,
+            ..*h
+        }));
+        let (old, new) = self.halves.split_at(had);
+        let length = |h: &HalfRecord| {
+            let m = &self.moves[h.index as usize];
+            (m.frames, m.fps)
+        };
+        for (one, other) in new.iter().flat_map(|n| old.iter().map(move |o| (o, n))) {
+            if one.contact == other.contact && length(one) == length(other) {
+                self.pairs.extend(one.meet(other));
+            }
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -702,6 +788,13 @@ impl AnimTables {
                 PAIRS_PATH,
                 Kind::Table,
                 &table_bytes(PAIRS_SCHEMA, &self.pairs),
+            );
+        }
+        if !self.halves.is_empty() {
+            pack.add(
+                HALVES_PATH,
+                Kind::Table,
+                &table_bytes(HALVES_SCHEMA, &self.halves),
             );
         }
     }

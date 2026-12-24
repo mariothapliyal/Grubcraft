@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Write baker configs that import every model delivered for the graphics revamp.
 
-    python3 tools/gc_artbake/trial.py SHARED OUT
+    python3 tools/gc_artbake/trial.py SHARED OUT [--only NAME FOLDER,FOLDER,...]
 
 SHARED is the shared assets folder (its `revamp/` holds the deliveries, its
 `grubcraft/` today's sources) and OUT a folder outside the repository. Every
 model of today's configs that has a delivery is pointed at it, under the name
 the game knows it by; those without one go into `kept.ron` as they are and are
-told of. The units stay together in `models.ron`, since matched kills only join
-within a pack. All else, with what was delivered beyond today's models (damaged
-looks, collapse pieces, scenery), is cut by faction into packs under GitHub's
-100 MB, every look of a model beside the maps it shares.
+told of. Looks that today's game has no model for (damaged, collapse pieces,
+scenery) get names of their own. The packs are cut by faction and kind (units,
+buildings, walls and works), each under GitHub's 100 MB, with every look of a
+model beside the maps it shares and the Ember men, who share a skeleton and its
+fight library, in one. `--only` writes NAME.ron with those deliveries alone.
 
 Then bake each: gc_artbake --config OUT/x.ron --shared SHARED --out OUT/x.pak
 """
@@ -49,6 +50,36 @@ LOOKS = {
 }
 
 
+# The clip files corrected for the Ember men's own skeleton, and the units
+# with a file of their own for every way to die (fight-library/FIXED.md).
+FIXED = ("ember-men-moves-2 ember-men-katana-3 ember-men-spear-3 men-shield-1 oni-kanabo-1 ember-men-victims-2 "
+         "ember-men-victims-3 ember-men-victims-4 ember-men-victims-5 ember-men-victims-pike-1 "
+         "ember-men-reactions-1").split()
+EMBER_MEN = {"Katana Samurai", "Yari Ashigaru", "The Ronin", "Hands", "Spectral Samurai", "Oni-Bound"}
+OWN_DEATHS = {"Bone Pikes": "bone-pikes", "Grubfolk Militia": "grubfolk-militia",
+              "Gravewardens": "gravewardens", "Yumi Ashigaru": "yumi-ashigaru"}
+
+
+def fixed(text):
+    return re.sub(rf"\b({'|'.join(FIXED)})\.glb", r"\1-fixed.glb", text)
+
+
+# Units the game draws with another's model today, by the one whose rig, clips
+# and moves they have.
+LIKE = {
+    "ember/ronin-blades": ("Ronin Blades", "Katana Samurai"),
+    "ember/ronin-bows": ("Ronin Bows", "Yumi Ashigaru"),
+    "concord/grubfolk-reeve": ("Grubfolk Reeve", "The Magnate"),
+    "concord/village-guard": ("Village Guard", "Grubfolk Militia"),
+    "concord/town-watch": ("Town Watch", "Grubfolk Militia"),
+    "concord/bazaar-guard": ("Bazaar Guard", "Grubfolk Militia"),
+    "concord/grubfolk-slingers": ("Grubfolk Slingers", "Crossbow Auditors"),
+    "wild/grubfolk-caravan": ("Grubfolk Caravan", "Caravan"),
+}
+WORKS = re.compile("wall|gate|fence|palisade|bridge|span|weir|dam$|sluice|ramp|stair|stakes|barricade|bank|moat|ditch|"
+                   "channel|levee|curtain|bulwark|resin-ridge|spike-pit|shard-mine|grave-hands|pustule")
+
+
 def slug(name):
     name = re.sub(r"(?<=[a-z])(?=[A-Z])", "-", name.replace("'", ""))
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
@@ -84,7 +115,7 @@ class Deliveries:
         faction = next((f for f in ("ember", "choir", "concord", "brood") if f"/{f}/" in source), None)
         alias = slug(pathlib.PurePath(source).parent.name)
         wanted = [slug(base), "the-" + slug(base), alias, slug(base).replace("-", ""), alias.replace("-", "")]
-        for w in wanted:
+        for w in wanted + [w.replace("-", "_") for w in wanted]:
             for f in (faction, "wild", "ember"):
                 if f"{f}/{w}" in self.looks:
                     return f"{f}/{w}", look
@@ -167,9 +198,8 @@ def rewrite(entry, have):
     return folder, entry.replace("height:", f"{more}\n            height:", 1)
 
 
-def beyond(folder, look, stem, albedo, have, count):
+def beyond(folder, look, stem, albedo, have, name):
     """An entry for a look that no model of today's has."""
-    model = folder.split("/")[1]
     textures, key, room = have.textures(folder, stem, albedo)
     have.weigh(folder, stem, key, room)
     doc, _ = glb(have.root / folder / f"{stem}_lod0.glb")
@@ -177,50 +207,123 @@ def beyond(folder, look, stem, albedo, have, count):
     clips = {k: k for k in KINDS if k in clips} if doc.get("skins") else {}
     return (
         f'        (\n            // {folder}: {look or "whole"} {albedo}\n'
-        f'            name: "{f"{count} {model}"[:24]}",\n'
+        f'            name: "{name}",\n'
         f'            source: "{have.source(folder, stem)}",\n            made_lods: true,\n'
         f"            height: {max(have.tall(folder, stem), 0.01):.3f},\n            keep_origin: true,\n"
         f"            clips: {json.dumps(clips)},\n            {textures}\n        ),\n"
     )
 
 
-def write(path, entries):
-    path.write_text("(\n    models: [\n" + "".join(entries) + "    ],\n)\n")
+def titled(folder, look, coat, taken):
+    """A name for a look that today's game has no model of, in the pack's 24 bytes."""
+    title = lambda t: re.sub(r"[-_]+", " ", t).title()
+    look = " ".join(filter(None, (title(look), title(coat[len("albedo") :]).strip())))
+    look = re.sub(r"^Piece ?(\d)", r"Chunk \1", look)
+    model = title(folder.split("/")[1])
+    if folder.startswith("scenery/_"):
+        model = ""
+    for n in range(1, 100):
+        end = f" {look}" if look else ""
+        end += f" {n}" if n > 1 else ""
+        name = (model[: 24 - len(end)].strip() + end).strip()[:24]
+        if name not in taken:
+            taken.add(name)
+            return name
+    raise SystemExit(f"no name left for {folder} {look}")
+
+
+def library(text, shared):
+    """`models.ron`'s move sets, by name: the file each is from, and its moves."""
+    sets = {}
+    for name, body in re.findall(r'^        "([^"]+)": \(\n(.*?)^        \),', text, re.S | re.M):
+        moves = [m.strip().rstrip(",") for m in re.findall(r'\(anim: "[^\n]*\)', body)]
+        sets[name] = re.search(r'from: "([^"]+)"', body)[1], moves
+    return sets
+
+
+def corrected(name, entry, sets, shared):
+    """A unit's `entry` with the corrected clips, adding the sets it then takes."""
+    entry = entry.replace("debt-collectors-staggers.glb", "debt-collectors-staggers-fixed.glb")
+    took = re.search(r"move_sets: \[(.*?)\]", entry)
+    names = re.findall(r'"([^"]+)"', took[1]) if took else []
+    own = next((o for o in OWN_DEATHS if name == o), None)
+    if name.rstrip(" bc") in EMBER_MEN or name == "Ronin Blades":
+        entry = fixed(entry)
+        for n in names:
+            sets[f"{n}, fixed"] = fixed(sets[n][0]), sets[n][1]
+        names = [f"{n}, fixed" for n in names]
+    elif own:
+        file = f"grubcraft/fight-library/foes/{OWN_DEATHS[own]}-deaths-fixed.glb"
+        mine = {a["name"] for a in glb(shared / file)[0]["animations"]}
+        anim = lambda m: re.match(r'\(anim: "([^"]+)"', m)[1]
+        now = []
+        for n in names:
+            source, moves = sets[n]
+            theirs, left = [m for m in moves if anim(m) in mine], [m for m in moves if anim(m) not in mine]
+            for made, at, some in ((f"{n}, {own}", f"shared:{file}", theirs), (f"{n}, rest", source, left)):
+                if some:
+                    sets[made] = at, some
+                    now.append(made)
+        names = now
+    if took:
+        entry = entry.replace(took[0], f"move_sets: {json.dumps(names)}")
+    return entry
+
+
+def write(path, entries, sets={}):
+    used = sorted({n for e in entries for m in re.findall(r"move_sets: \[(.*?)\]", e) for n in re.findall(r'"([^"]+)"', m)})
+    told = "".join(
+        f'        "{n}": (\n            from: "{sets[n][0]}",\n            moves: [\n'
+        + "".join(f"                {m},\n" for m in sets[n][1])
+        + "            ],\n        ),\n"
+        for n in used
+    )
+    path.write_text("(\n    models: [\n" + "".join(entries) + "    ],\n    move_sets: {\n" + told + "    },\n)\n")
     print(f"{path.name}: {len(entries)} models")
 
 
 def main():
     shared, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+    only = sys.argv[5].split(",") if len(sys.argv) > 5 else None
     out.mkdir(parents=True, exist_ok=True)
     have = Deliveries(shared)
-    entry = re.compile(r"^        \(\n.*?^        \),\n?", re.S | re.M)
+    each = re.compile(r"^        \(\n.*?^        \),\n?", re.S | re.M)
+    named = lambda e: re.search(r'name: "([^"]+)"', e)[1]
     kept, folders = [], {}
     for config in sorted((REPO / "assets-src/buildings").glob("*.ron")):
-        for old in entry.findall(config.read_text()):
+        for old in each.findall(config.read_text()):
             folder, new = rewrite(old, have)
             (kept if folder is None else folders.setdefault(folder, [])).append(new)
-    write(out / "kept.ron", kept)
 
     text = (REPO / "assets-src/models.ron").read_text()
     end = text.find("\n    ],\n") + 1
-    units, first = [], {}
-    for old in entry.findall(text[:end]):
+    sets, units, first = library(text[end:], shared), {}, {}
+    for old in each.findall(text[:end]):
         folder, new = rewrite(old, have)
+        if folder is None:
+            kept.append(new)
+            continue
         first.setdefault(folder, new)
-        units.append(new)
+        units.setdefault(folder, []).append(new)
     # Another man of a unit has its clips, moves and weapon.
+    like = {f: (n, next(e for es in units.values() for e in es if named(e) == of)) for f, (n, of) in LIKE.items() if f in have.looks}
     for folder in have.looks:
         m = re.fullmatch(r"(.+)-([b-z])", folder)
         if m and m[1] in first:
-            stem = pathlib.PurePath(m[1]).name
-            new = first[m[1]].replace(f"revamp/{m[1]}/", f"revamp/{folder}/")
-            new = new.replace(f"/{stem}_lod0", f"/{stem}-{m[2]}_lod0")
-            units.append(re.sub(r'name: "([^"]+)"', lambda n: f'name: "{n[1]} {m[2].upper()}"', new, count=1))
-            have.used.add((folder, ""))
-    (out / "models.ron").write_text(text[: text.index("    models: [")] + "    models: [\n" + "".join(units) + text[end:])
-    print(f"models.ron: {len(units)} models")
+            like[folder] = f"{named(first[m[1]])} {m[2]}", first[m[1]]
+    for folder, (name, of) in like.items():
+        stem = have.looks[folder][""]
+        textures, key, room = have.textures(folder, stem)
+        have.weigh(folder, stem, key, room)
+        new = re.sub(r'\bsource: "[^"]+"', lambda _: f'source: "{have.source(folder, stem)}"', of, count=1)
+        new = re.sub(r"textures: Some\(\((.*?)\)\),", lambda _: textures, new, count=1)
+        units[folder] = [new.replace(f'name: "{named(of)}"', f'name: "{name}"', 1)]
+        have.used.add((folder, ""))
+    for folder, entries in units.items():
+        units[folder] = [corrected(named(e), e, sets, shared) for e in entries]
 
-    count = 0
+    taken = {named(e) for es in [*folders.values(), *units.values(), kept] for e in es}
+    names = {}
     for folder, looks in have.looks.items():
         for look, stem in looks.items():
             if (folder, look) in have.used:
@@ -228,14 +331,22 @@ def main():
             coats = [] if look else sorted((have.root / folder).glob("albedo_*.png"))
             coats = [c.stem for c in coats if c.stem.split("_")[1] in ("bay", "chestnut", "grey")]
             for albedo in coats or ["albedo"]:
-                count += 1
-                new = beyond(folder, look, stem, albedo, have, count)
-                folders.setdefault(folder, []).append(new)
+                name = titled(folder, look, albedo, taken)
+                names[name] = f"{folder} {look} {albedo}"
+                (units if folder in units else folders).setdefault(folder, []).append(beyond(folder, look, stem, albedo, have, name))
 
+    if only:
+        write(out / f"{sys.argv[4]}.ron", [e for f in only for e in units.get(f, []) + folders.get(f, [])], sets)
+        return
+    write(out / "kept.ron", kept, sets)
+    men = {f for f, es in units.items() if any(named(e).rstrip(" bc") in EMBER_MEN or named(e) == "Ronin Blades" for e in es)}
     parts = {}
-    for folder in sorted(folders):
-        faction = folder.split("/")[0]
-        mine = parts.setdefault(faction, [])
+    for folder in sorted({*folders, *units}, key=lambda f: (f not in men, f)):
+        faction, model = folder.split("/")
+        kind = "-units" if folder in units else "-walls" if WORKS.search(model) else "-buildings"
+        if faction not in ("ember", "choir", "concord", "brood"):
+            kind = ""
+        mine = parts.setdefault(faction + kind, [])
         maps, meshes = have.weight[folder]
         size = lambda held: meshes + sum(v for k, v in maps.items() if k not in held)
         if not mine or mine[-1][1] + size(mine[-1][2]) > PACK_BYTES:
@@ -243,12 +354,11 @@ def main():
         part = mine[-1]
         part[1] += size(part[2])
         part[2].update(maps)
-        part[0] += folders[folder]
-    for faction, mine in parts.items():
+        part[0] += units.get(folder, []) + folders.get(folder, [])
+    for name, mine in parts.items():
         for n, (entries, _, _) in enumerate(mine, 1):
-            write(out / f"{faction}-{n}.ron", entries)
-    names = [re.search(r'name: "([^"]+)"', e)[1] for e in kept + units if "shared:revamp/" not in e]
-    print("no delivery yet, left as they are:", ", ".join(names))
+            write(out / (f"{name}-{n}.ron" if len(mine) > 1 else f"{name}.ron"), entries, sets)
+    print("no delivery yet, left as they are:", ", ".join(map(named, kept)))
 
 
 if __name__ == "__main__":
