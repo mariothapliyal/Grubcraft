@@ -509,7 +509,7 @@ class Hall:
             grid = grid and s.panel_hurt(p, W, T)
             us = np.linspace(0, W, int(W / (.25 if s.lod else .14)) + 1) if grid else np.sort(b - cut[i:e + 1]) if s.cut else np.array([0, W])
             vs = np.linspace(0, T, 6 if s.lod else 10) if grid else np.array([0, split, T]) if s.cut else np.array([0, T])
-            B.sheet(p, us, vs, mask=s.wall_ok(.05 if s.lod else .0) if grid else None, group=grp)
+            B.sheet(p, us, vs, mask=s.wall_ok(.13 if s.lod else .0) if grid else None, group=grp)
             i = e; j += 1
         if pl == 'N' and s.lod < 2 and s.n == 4 and not (h and s.lod) and st is s.STOREYS[0] and 'door' in st.sides['S'][5]:
             w = min(.76, (L - .3) / 2)
