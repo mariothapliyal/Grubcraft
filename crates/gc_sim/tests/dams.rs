@@ -1030,3 +1030,115 @@ fn a_sieges_dam_is_worked_by_whoever_holds_the_holding_by_it() {
             .any(|e| matches!(e, Event::Spillway { .. }))
     );
 }
+
+/// Whether `at` can be walked on (by anyone: no gates here).
+fn wades(w: &World, x: i32, y: i32) -> bool {
+    let p = FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF);
+    w.nav().walkable(0, p)
+}
+
+/// A column below the dam, in the next stretch down.
+const BELOW: i32 = 22;
+
+#[test]
+fn the_river_below_a_dam_runs_low_and_can_be_waded() {
+    let mut w = land(Land {
+        plain: true,
+        ..base()
+    });
+    let foot = spawn(&mut w, 0, 1, FxVec2::from_ints(BELOW, RIVER.start - 6));
+    dam(&mut w);
+    assert!(!wades(&w, BELOW, RIVER.start + 1), "deep at first");
+    run(&mut w, 70);
+    let rivers = w.flood().rivers();
+    assert!(rivers.any_bared());
+    for y in RIVER {
+        assert!(wades(&w, BELOW, y), "row {y} of the river bed");
+        assert!(rivers.bared(BELOW, y));
+    }
+    // Above the dam it is deep still, and far down it is as it was.
+    assert!(!wades(&w, 8, RIVER.start + 1));
+    assert!(!wades(&w, 60, RIVER.start + 1));
+    // It stays low once the reservoir is full.
+    seconds_to_full(&mut w, 0);
+    run(&mut w, 5);
+    assert!(wades(&w, BELOW, RIVER.start + 1));
+    // A regiment marches over.
+    let to = FxVec2::from_ints(BELOW, RIVER.end + 6);
+    assert!(order(
+        &mut w,
+        Command::MoveTo {
+            regiment: foot,
+            target: to,
+            facing: None,
+            files: 0,
+            pace: Fx::ZERO,
+            brigade: 0,
+        }
+    ));
+    run(&mut w, 25);
+    let at = w.regiments.get(foot).unwrap().position;
+    assert!(at.y.floor_int() >= RIVER.end, "over the river, at {at:?}");
+}
+
+#[test]
+fn the_spillway_brings_the_river_back_over_troops_in_its_bed() {
+    let mut w = land(Land {
+        plain: true,
+        ..base()
+    });
+    dam(&mut w);
+    seconds_to_full(&mut w, 0);
+    let foot = spawn(&mut w, 0, 1, FxVec2::from_ints(BELOW, RIVER.start + 2));
+    let before = w.regiments.get(foot).unwrap().models;
+    assert!(spill(&mut w, 0, true).is_some());
+    run(&mut w, 40);
+    let r = w.regiments.get(foot).unwrap();
+    assert!(r.models < before, "some of them drowned");
+    let y = r.position.y.floor_int();
+    assert!(!river(y), "washed up on a bank, at row {y}");
+    assert!(!wades(&w, BELOW, RIVER.start + 1), "deep again");
+}
+
+#[test]
+fn the_low_ground_below_a_dam_stays_dry_as_its_reservoir_fills() {
+    let mut w = land(Land {
+        plain: true,
+        ..base()
+    });
+    dam(&mut w);
+    seconds_to_full(&mut w, 0);
+    let rivers = w.flood().rivers();
+    let north = RIVER.start - 2;
+    assert!(rivers.shuts(8, north), "under the reservoir");
+    // (The dam's own stretch runs on to column 15.)
+    assert!(!rivers.shuts(DAM_X + 3, north), "below the dam");
+}
+
+#[test]
+fn a_river_without_a_ford_floods_and_takes_a_dam() {
+    let mut w = land(Land {
+        fords: &[],
+        plain: true,
+        spells: CHANGING,
+        seed: 1,
+        ..base()
+    });
+    assert!(w.flood().rivers().any());
+    dam(&mut w);
+    assert!(w.flood().rivers().dams()[0].holding());
+    let mut ran = false;
+    for seed in 1..8 {
+        let mut w = land(Land {
+            fords: &[],
+            spells: CHANGING,
+            seed,
+            ..base()
+        });
+        for _ in 0..30 {
+            run(&mut w, 1);
+            ran |= w.flood().rivers().running();
+        }
+    }
+    assert!(ran, "a storm sets a flood off down it");
+}

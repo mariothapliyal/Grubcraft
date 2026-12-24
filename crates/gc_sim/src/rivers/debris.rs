@@ -37,7 +37,7 @@ pub mod piers;
 
 use gc_fixed::{Fx, FxVec2};
 
-use super::{FLOOD_RISE, NONE, Rivers, Stretch, step_of, water_rise};
+use super::{FLOOD_RISE, NONE, Rivers, Stretch, step_of, low::water_rise};
 use crate::hash::StateHasher;
 use crate::regiments::{RegimentHandle, Regiments};
 use crate::terrain::{Cover, Flow, Growth, Terrain, index_in};
@@ -519,13 +519,13 @@ impl Rivers {
         if s == NONE {
             return lift;
         }
-        lift + i32::from(water_rise(
+        lift + water_rise(
             &self.stretches,
-            &self.swell,
+            &self.levels,
             self.fronts(),
             s,
             self.reach[i],
-        ))
+        )
     }
 
     /// A wood at `(x, y)` burnt out on tick `tick`: if it stood on a

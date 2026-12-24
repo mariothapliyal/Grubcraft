@@ -44,19 +44,22 @@
 //! **Dams** (stage 6, see [`dams`]): a dam drawn across a stretch holds
 //! back its water as a reservoir, stops the fronts that reach it while
 //! closed, and lets a front of its own go through its spillway or when
-//! it breaks.
+//! it breaks. The river below a closed one runs low (see [`low`]).
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 pub mod dams;
 pub mod debris;
+pub mod low;
 
 use crate::TICKS_PER_SECOND;
 use crate::flood::FLOOD_RISE;
 use crate::hash::StateHasher;
 use crate::sky::{Season, Spell, WET_FULL, WeatherKind};
+use crate::nav::Nav;
 use crate::terrain::{Flow, HEIGHT_UNITS, Terrain};
+use low::{BED_REACH, Bed, Levels, water_rise};
 
 /// Tiles of reach in a stretch.
 pub const STRETCH_TILES: u16 = 16;
@@ -180,6 +183,9 @@ pub struct Rivers {
     order: Arc<[u16]>,
     /// The fords, one group each, by stretch.
     groups: Arc<[Group]>,
+    /// For each river without a ford, the stretch halfway up its main stem:
+    /// where its floods are measured.
+    fordless: Arc<[u16]>,
     /// Every ford tile on a river, as `(y, x)`, sorted, with its group.
     ford_tiles: Arc<[((i32, i32), u16)]>,
     /// The floodplain, one group per stretch and height band.
@@ -192,8 +198,18 @@ pub struct Rivers {
     plains_shut: u16,
     /// The water in each stretch beyond its normal flow.
     store: Vec<u64>,
-    /// How far each stretch's store lifts its water, height units.
-    swell: Vec<u16>,
+    /// How far each stretch's store lifts its water, and dams above drop
+    /// it, height units.
+    levels: Levels,
+    /// Room to work out the low water in.
+    low_room: Vec<u16>,
+    /// The deep river a dam's low water may bare (see [`low`]), its tiles
+    /// as `(y, x)`, sorted, each with its bed; whether each bed is bared,
+    /// and how many are.
+    beds: Arc<[Bed]>,
+    bed_tiles: Arc<[((i32, i32), u16)]>,
+    bed_open: Vec<bool>,
+    beds_open: u16,
     /// Whether each group's fords are shut by the river (not the map-wide
     /// flood, which shuts every ford at once; see [`crate::flood`]).
     shut: Vec<bool>,
@@ -397,6 +413,9 @@ pub(crate) struct Turn {
     /// Floodplain groups that just shut, and just opened.
     plain_shut: Vec<u16>,
     plain_opened: Vec<u16>,
+    /// Beds of deep river just bared by low water, and just gone deep.
+    bed_opened: Vec<u16>,
+    bed_shut: Vec<u16>,
 }
 
 /// The way to a neighbour that a flow points.
@@ -487,24 +506,13 @@ fn fronts_rise<'a>(
         .unwrap_or(0)
 }
 
-/// How far stretch `here`'s water stands above the line at `reach`: its
-/// swell and the highest of `fronts` there.
-fn water_rise<'a>(
-    stretches: &[Stretch],
-    swell: &[u16],
-    fronts: impl IntoIterator<Item = &'a Front>,
-    here: u16,
-    reach: u16,
-) -> u16 {
-    swell[usize::from(here)].saturating_add(fronts_rise(stretches, fronts, here, reach))
-}
-
 impl Rivers {
     /// The rivers of `terrain`'s map, `map_tiles` a side, and which of
     /// the `fords` and summer fords (`shallows`), as `(y, x)` tiles, lie
     /// on each.
     pub(crate) fn new(
         terrain: &Terrain,
+        nav: &Nav,
         fords: &[(i32, i32)],
         shallows: &[(i32, i32)],
         map_tiles: u32,
@@ -704,9 +712,6 @@ impl Rivers {
                 g.fords.push((y, x));
             }
         }
-        if groups.is_empty() {
-            return none;
-        }
         for g in &mut groups {
             g.fords.sort_unstable();
             g.runs = crate::flood::runs_of(&g.fords);
@@ -717,7 +722,9 @@ impl Rivers {
             .collect();
         ford_tiles.sort_unstable();
         ford_tiles.dedup_by_key(|t| t.0);
+        let (beds, bed_tiles) = low::beds(terrain, nav, n, &reach, &stretch_of);
         let (plains, plain_tiles) = floodplain(terrain, n, &mut reach, &mut stretch_of);
+        let fordless = fordless(&stretches, &groups);
         let runs = (groups.iter().map(|g| g.runs.len()))
             .chain(plains.iter().map(|p| p.runs.len()))
             .sum();
@@ -731,6 +738,7 @@ impl Rivers {
             stretches: stretches.into(),
             order: order.into(),
             groups: groups.into(),
+            fordless: fordless.into(),
             threatened: Vec::with_capacity(ford_tiles.len()),
             threat_room: Vec::with_capacity(ford_tiles.len()),
             ford_tiles: ford_tiles.into(),
@@ -739,7 +747,10 @@ impl Rivers {
             plain_shut: alloc::vec![false; plains_n],
             plains_shut: 0,
             store: alloc::vec![0; count],
-            swell: alloc::vec![0; count],
+            levels: Levels::new(count),
+            low_room: Vec::with_capacity(count),
+            bed_open: alloc::vec![false; beds.len()],
+            beds_open: 0,
             shut: alloc::vec![false; groups_n],
             coming: alloc::vec![false; groups_n],
             fronts: [None; MAX_FRONTS],
@@ -749,18 +760,21 @@ impl Rivers {
                 opened: Vec::with_capacity(groups_n),
                 plain_shut: Vec::with_capacity(plains_n),
                 plain_opened: Vec::with_capacity(plains_n),
+                bed_opened: Vec::with_capacity(beds.len()),
+                bed_shut: Vec::with_capacity(beds.len()),
                 ..Turn::default()
             },
+            beds: beds.into(),
+            bed_tiles: bed_tiles.into(),
             runs: Vec::with_capacity(runs),
             debris: debris::Debris::new(banks, groups_n),
             dams: Vec::with_capacity(dams::MAX_DAMS),
         }
     }
 
-    /// Whether the map has rivers with fords: everything here runs only
-    /// then.
+    /// Whether the map has rivers: everything here runs only then.
     pub fn any(&self) -> bool {
-        !self.groups.is_empty()
+        !self.stretches.is_empty()
     }
 
     /// How many fords (groups of ford tiles on a river) there are.
@@ -791,7 +805,7 @@ impl Rivers {
     /// How far its store lifts the water of the stretch at tile `(x, y)`
     /// (0 off the rivers).
     pub fn swell(&self, x: i32, y: i32) -> u16 {
-        self.stretch_at(x, y).map_or(0, |s| self.swell[s])
+        self.stretch_at(x, y).map_or(0, |s| self.levels.swell[s])
     }
 
     /// The group of ford tile `(x, y)`, if a river's.
@@ -846,13 +860,14 @@ impl Rivers {
     }
 
     /// Whether the river has shut the tile `(x, y)` (see
-    /// [`Rivers::shuts`]) and a front is over it, so troops there are
-    /// swept away down the river.
+    /// [`Rivers::shuts`]), or is over a bed low water had bared there (see
+    /// [`low`]), and a front is over it, so troops there are swept away
+    /// down the river.
     pub fn carries(&self, x: i32, y: i32) -> bool {
         let Some(i) = crate::terrain::index_in(self.side, x, y) else {
             return false;
         };
-        self.shuts(x, y)
+        (self.shuts(x, y) || (self.on_bed(x, y) && !self.bared(x, y)))
             && fronts_rise(
                 &self.stretches,
                 self.fronts(),
@@ -917,9 +932,9 @@ impl Rivers {
     /// If `s` is not under [`Rivers::stretches`].
     pub fn reading(&self, s: usize, lift: u16) -> Reading {
         let st = &self.stretches[s];
-        let rise = water_rise(
+        let net = water_rise(
             &self.stretches,
-            &self.swell,
+            &self.levels,
             self.fronts(),
             s as u16,
             st.top,
@@ -931,7 +946,8 @@ impl Rivers {
         Reading {
             river: st.river,
             at: st.at,
-            rise: lift.saturating_add(rise),
+            rise: lift.saturating_add(net.max(0) as u16),
+            low: (-net).max(0) as u16,
             coming,
         }
     }
@@ -978,9 +994,10 @@ impl Rivers {
             reach: self.reach.clone(),
             stretch_of: self.stretch_of.clone(),
             stretches: self.stretches.clone(),
-            swell: self.swell.clone(),
+            levels: self.levels.clone(),
             fronts: [None; MAX_FRONTS],
             most: 0,
+            least: 0,
             snags: Vec::with_capacity(self.ford_tiles.len()),
         })
     }
@@ -988,11 +1005,12 @@ impl Rivers {
     /// Bring the terrain's copy of the water (made by [`Rivers::water`])
     /// up to date.
     pub(crate) fn write_water(&self, water: &mut RiverWater) {
-        water.swell.copy_from_slice(&self.swell);
+        water.levels.copy_from(&self.levels);
         water.fronts = self.fronts;
-        let swell = self.swell.iter().copied().max().unwrap_or(0);
+        let swell = self.levels.swell.iter().copied().max().unwrap_or(0);
         let crest = self.fronts().map(|f| f.crest).max().unwrap_or(0);
         water.most = swell.saturating_add(crest);
+        water.least = self.levels.lowest();
     }
 
     /// Where a front carries something it sweeps away at tile `(x, y)`:
@@ -1072,9 +1090,11 @@ impl Rivers {
             }
         }
         for s in 0..self.stretches.len() {
-            self.swell[s] = (self.store[s] / self.per_unit(s)).min(u64::from(MAX_SWELL)) as u16;
+            self.levels.swell[s] =
+                (self.store[s] / self.per_unit(s)).min(u64::from(MAX_SWELL)) as u16;
         }
         self.dam_swell();
+        self.low_second();
     }
 
     /// A storm `spell` began, in `season` (with seasons), on ground `wet`,
@@ -1130,11 +1150,11 @@ impl Rivers {
             crest /= 2;
         }
         let band = Band::of(crest);
-        // Which ford's river.
-        let g = &self.groups[((roll >> 40) % self.groups.len() as u64) as usize];
-        // Up the river's main stem from the ford, to where it sets off.
-        let mut start = g.stretch;
-        let want = g.first.saturating_add(SET_OFF_ABOVE);
+        // Which ford's river, or which river without one.
+        let (stretch, aim) = self.storm_target(roll >> 40);
+        // Up the river's main stem from there, to where it sets off.
+        let mut start = stretch;
+        let want = aim.saturating_add(SET_OFF_ABOVE);
         loop {
             let st = &self.stretches[usize::from(start)];
             if st.top >= want || st.up == NONE {
@@ -1149,7 +1169,7 @@ impl Rivers {
             .filter(|g| g.first <= top && self.stretches[usize::from(g.stretch)].holds(from))
             .map(|g| g.first)
             .max()
-            .unwrap_or(g.first.min(top));
+            .unwrap_or(aim.min(top));
         // Its crest where it sets off, so it is `crest` at the first ford.
         let crest_top = unfaded(crest, top - first);
         let lead = band.lead_seconds() * TICKS_PER_SECOND;
@@ -1161,6 +1181,19 @@ impl Rivers {
             .iter_mut()
             .find(|f| f.is_none())? = Some(front);
         Some(band)
+    }
+
+    /// The stretch and reach `roll` sends a storm's front down on: a ford,
+    /// or halfway along a river without one.
+    fn storm_target(&self, roll: u64) -> (u16, u16) {
+        let k = (roll % (self.groups.len() + self.fordless.len()) as u64) as usize;
+        match self.groups.get(k) {
+            Some(g) => (g.stretch, g.first),
+            None => {
+                let s = self.fordless[k - self.groups.len()];
+                (s, self.stretches[usize::from(s)].top)
+            }
+        }
     }
 
     /// One tick of the rivers, the map's water `lift` height units above
@@ -1178,6 +1211,8 @@ impl Rivers {
         turn.opened.clear();
         turn.plain_shut.clear();
         turn.plain_opened.clear();
+        turn.bed_opened.clear();
+        turn.bed_shut.clear();
         if !any {
             return &self.turn;
         }
@@ -1220,7 +1255,7 @@ impl Rivers {
         for (g, group) in self.groups.iter().enumerate() {
             // The highest the water is anywhere on the ford: a front
             // reaches its top first and falls last at its foot.
-            let water = lift + i32::from(self.highest(group.stretch, group.first, group.last));
+            let water = lift + self.highest(group.stretch, group.first, group.last);
             let need = (if self.shut[g] {
                 FLOOD_RISE / 2
             } else {
@@ -1235,6 +1270,7 @@ impl Rivers {
                 &mut self.turn.opened,
             );
         }
+        self.weigh_beds(lift);
         if second {
             self.weigh_plains(lift);
         }
@@ -1266,7 +1302,7 @@ impl Rivers {
     /// map's water `lift`.
     fn weigh_plains(&mut self, lift: i32) {
         for (p, plain) in self.plains.iter().enumerate() {
-            let water = lift + i32::from(self.highest(plain.stretch, plain.first, plain.last));
+            let water = lift + self.highest(plain.stretch, plain.first, plain.last);
             let mut need = i32::from(plain.height) + i32::from(WADING_DEPTH);
             if self.plain_shut[p] {
                 need -= i32::from(PLAIN_MARGIN);
@@ -1285,8 +1321,8 @@ impl Rivers {
     /// The highest the water of `stretch` stands over its line anywhere
     /// from reach `first` down to `last` (a front reaches the top first
     /// and falls last at the foot).
-    fn highest(&self, stretch: u16, first: u16, last: u16) -> u16 {
-        let at = |r| water_rise(&self.stretches, &self.swell, self.fronts(), stretch, r);
+    fn highest(&self, stretch: u16, first: u16, last: u16) -> i32 {
+        let at = |r| water_rise(&self.stretches, &self.levels, self.fronts(), stretch, r);
         at(first).max(at(last))
     }
 
@@ -1343,6 +1379,7 @@ impl Rivers {
         }
         self.debris.hash_into(h);
         self.hash_dams(h);
+        self.hash_low(h);
     }
 }
 
@@ -1353,10 +1390,12 @@ pub(crate) struct RiverWater {
     reach: Arc<[u16]>,
     stretch_of: Arc<[u16]>,
     stretches: Arc<[Stretch]>,
-    swell: Vec<u16>,
+    levels: Levels,
     fronts: [Option<Front>; MAX_FRONTS],
-    /// The most it raises the water anywhere, height units.
+    /// The most it raises the water anywhere, and the most dams drop it,
+    /// height units.
     most: u16,
+    least: u16,
     /// The ford tiles snagged with debris, as `(y, x)`, sorted (see
     /// [`debris`]).
     snags: Vec<(i32, i32)>,
@@ -1369,13 +1408,19 @@ impl RiverWater {
         self.most
     }
 
+    /// Whether it moves the water anywhere, up or down.
+    pub(crate) fn moves(&self) -> bool {
+        self.most > 0 || self.least > 0
+    }
+
     /// Whether tile `(x, y)` is a ford snagged with debris: slow to wade.
     pub(crate) fn snagged(&self, x: i32, y: i32) -> bool {
         self.snags.binary_search(&(y, x)).is_ok()
     }
 
-    /// How far it raises the water on tile `(x, y)`.
-    pub(crate) fn rise_at(&self, x: i32, y: i32) -> u16 {
+    /// How far it raises the water on tile `(x, y)` (negative: how far a
+    /// dam above drops it).
+    pub(crate) fn rise_at(&self, x: i32, y: i32) -> i32 {
         let Some(i) = crate::terrain::index_in(self.side, x, y) else {
             return 0;
         };
@@ -1385,7 +1430,7 @@ impl RiverWater {
         }
         water_rise(
             &self.stretches,
-            &self.swell,
+            &self.levels,
             self.fronts.iter().flatten(),
             s,
             self.reach[i],
@@ -1403,6 +1448,9 @@ pub struct Reading {
     /// How far its water stands above the map's line at its top, height
     /// units: the map-wide flood, its swell and any front over it.
     pub rise: u16,
+    /// How far a dam above has dropped it under the line there, height
+    /// units (see [`low`]).
+    pub low: u16,
     /// The worst front still to reach it (the soonest of the biggest
     /// band), if one is running or waiting.
     pub coming: Option<Coming>,
@@ -1455,6 +1503,23 @@ impl Gauge {
     }
 }
 
+/// For each river none of `groups` is a ford of, the stretch halfway up its
+/// main stem.
+fn fordless(stretches: &[Stretch], groups: &[Group]) -> Vec<u16> {
+    let river = |s: u16| stretches[usize::from(s)].river;
+    (0..stretches.len() as u16)
+        .filter(|&s| stretches[usize::from(s)].below == NONE)
+        .filter(|&s| groups.iter().all(|g| river(g.stretch) != river(s)))
+        .map(|mouth| {
+            let up = |s: &u16| Some(stretches[usize::from(*s)].up).filter(|&u| u != NONE);
+            let long = core::iter::successors(Some(mouth), up).count();
+            core::iter::successors(Some(mouth), up)
+                .nth(long / 2)
+                .unwrap_or(mouth)
+        })
+        .collect()
+}
+
 /// Gather into `runs` the runs of each of `list`, by `of`.
 fn gather<'a>(
     runs: &'a mut Vec<[i32; 4]>,
@@ -1486,7 +1551,8 @@ fn weigh(
 }
 
 /// The floodplain of the rivers on `terrain`'s map, `n` tiles a side
-/// (see the module docs): its groups, by stretch and height band, and its
+/// (see the module docs): its groups, by stretch, [`BED_REACH`] tiles of
+/// reach (so a dam parts them) and height band, and its
 /// tiles, sorted. Each floodplain tile takes the `reach` and `stretch_of`
 /// of the river tile nearest it.
 fn floodplain(
@@ -1505,7 +1571,7 @@ fn floodplain(
     for &i in &queue {
         from[i] = i as u32;
     }
-    let mut found: Vec<(u16, u16, usize)> = Vec::new();
+    let mut found: Vec<((u16, u16, u16), usize)> = Vec::new();
     let mut head = 0;
     while let Some(&i) = queue.get(head) {
         head += 1;
@@ -1537,18 +1603,19 @@ fn floodplain(
             steps[j] = steps[i] + 1;
             queue.push(j);
             let band = above as u16 / PLAIN_STEP;
-            found.push((stretch_of[from[j] as usize], band, j));
+            let r = from[j] as usize;
+            found.push(((stretch_of[r], reach[r] / BED_REACH, band), j));
         }
     }
-    found.sort_unstable_by_key(|&(s, b, j)| (s, b, j));
+    found.sort_unstable();
     let mut plains: Vec<Plain> = Vec::new();
     let mut tiles: Vec<PlainTile> = Vec::with_capacity(found.len());
-    for run in found.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
-        let (stretch, band) = (run[0].0, run[0].1);
+    for run in found.chunk_by(|a, b| a.0 == b.0) {
+        let (stretch, _, band) = run[0].0;
         let p = plains.len() as u16;
         let mut cells: Vec<(i32, i32)> = Vec::with_capacity(run.len());
         let (mut first, mut last) = (0, NONE);
-        for &(_, _, j) in run {
+        for &(_, j) in run {
             let r = from[j] as usize;
             (first, last) = (first.max(reach[r]), last.min(reach[r]));
             let (x, y) = xy(j);

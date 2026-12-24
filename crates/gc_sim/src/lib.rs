@@ -4428,8 +4428,17 @@ impl World {
         // own fords are weighed.
         self.flood_fords = turn.fords;
         if let Some(open) = turn.shallows {
-            let runs = self.flood.shallow_runs();
-            (self.nav).set_exposed_all(runs, open, &self.regiments);
+            let rivers = &self.flood.rivers;
+            if !open && rivers.any_bared() {
+                // Those a dam's low water has bared stay open.
+                let deep: Vec<_> = (self.flood.shallows())
+                    .filter(|&(x, y)| !rivers.bared(x, y))
+                    .map(|(x, y)| (y, x))
+                    .collect();
+                (self.nav).set_exposed_all(&flood::runs_of(&deep), false, &self.regiments);
+            } else {
+                (self.nav).set_exposed_all(self.flood.shallow_runs(), open, &self.regiments);
+            }
             self.events.shallows(open);
         }
     }
@@ -4488,12 +4497,31 @@ impl World {
             }
             None => {}
         }
+        self.bare_beds();
         // The floodplain shuts and opens whatever the map-wide flood does.
         for shut in [true, false] {
             let runs = self.flood.rivers.changed_plain_runs(shut);
             if !runs.is_empty() {
                 (self.nav).set_flooded_all(runs, shut, &self.regiments);
             }
+        }
+    }
+
+    /// Bring the walkable grid to the deep river the dams' low water bared
+    /// this tick, or went deep again over (see [`rivers::low`]).
+    fn bare_beds(&mut self) {
+        for open in [true, false] {
+            let mut tiles = self.flood.rivers.changed_beds(open);
+            if !open && self.flood.exposed() {
+                // The summer fords stay open while the summer's low water
+                // lasts.
+                tiles.retain(|&(y, x)| !self.flood.is_shallow(x, y));
+            }
+            if tiles.is_empty() {
+                continue;
+            }
+            tiles.sort_unstable();
+            (self.nav).set_exposed_all(&flood::runs_of(&tiles), open, &self.regiments);
         }
     }
 
@@ -4542,12 +4570,17 @@ impl World {
         stage
     }
 
-    /// One second of the summer fords gone deep again (with seasons):
-    /// regiments still standing in their deep water with nowhere else to
-    /// go (no order, or a chase, and not fighting, as in a shut ford) are
+    /// One second of the summer fords gone deep again (with seasons), and
+    /// the river beds a dam had bared: regiments still standing in their
+    /// deep water with nowhere else to go (no order, or a chase, and not fighting, as in a shut ford) are
     /// ordered to the nearest bank where their block fits.
     fn wade_out(&mut self) {
-        if self.flood.exposed() || self.flood.shallow_runs().is_empty() || self.season().is_none() {
+        let summer = !self.flood.exposed()
+            && !self.flood.shallow_runs().is_empty()
+            && self.season().is_some();
+        let rivers = &self.flood.rivers;
+        let dams = rivers.running_low() || rivers.running();
+        if !summer && !dams {
             return;
         }
         let mut stuck = core::mem::take(&mut self.stranded);
@@ -4559,7 +4592,11 @@ impl World {
                 && r.models[i] > 0
                 && (r.target[i].is_none() || r.attack_target[i].is_some())
                 && r.foe(i).is_none()
-                && self.flood.on_shallows(p)
+                && (summer && self.flood.on_shallows(p)
+                    || dams && {
+                        let (x, y) = (p.x.floor_int(), p.y.floor_int());
+                        self.flood.rivers.on_bed(x, y) && !self.flood.rivers.bared(x, y)
+                    })
                 && !self.terrain.on_deck(p)
                 && self.nav.blocked(r.owner[i], p)
         }));

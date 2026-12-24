@@ -1,12 +1,13 @@
 //! Dams (docs/39-water-engine.md, section 10): a dam is drawn straight
-//! across one stretch of a river with fords, bank to bank, and walked over
+//! across one stretch of a river, bank to bank, and walked over
 //! as a bridge is. Once every tile of it over the river is finished it
 //! **holds**: its stretch passes nothing on but what spills over its crest,
 //! and fills from the flow it holds back ([`FILL_SECONDS`] from empty in
 //! dry weather) and the rain, up to [`DAM_CREST`]. The reservoir is the
 //! stretch's swell, so the built machinery does the rest: its fords and
-//! low floodplain shut, buildings there drown, and the stretches running
-//! into it stand at least half as high (backwater).
+//! low floodplain above the dam shut, buildings there drown, and the
+//! stretches running into it stand at least half as high (backwater). The
+//! river below the dam runs low meanwhile (see [`super::low`]).
 //!
 //! A front coming down on a closed dam that isn't full stops there and
 //! fills it. The owner may open the **spillway** (at least a third full,
@@ -63,9 +64,9 @@ pub const STRAIN_NEWS_SECONDS: u16 = 30;
 /// A dam across a stretch of river.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dam {
-    stretch: u16,
+    pub(super) stretch: u16,
     /// The reach of its middle tile over the river.
-    reach: u16,
+    pub(super) reach: u16,
     owner: PlayerId,
     /// Its middle tile over the river, as `(x, y)`.
     at: (i32, i32),
@@ -76,7 +77,7 @@ pub struct Dam {
     /// Its tiles over the river, each with where it is (`(x, y)`).
     water: Vec<(StructureHandle, (i32, i32))>,
     /// Every tile over the river is finished and standing.
-    holding: bool,
+    pub(super) holding: bool,
     /// Its spillway is open.
     open: bool,
     /// What the open spillway drains a second.
@@ -98,6 +99,12 @@ impl Dam {
     /// Whose it is.
     pub fn owner(&self) -> PlayerId {
         self.owner
+    }
+
+    /// How far up the river its middle tile lies: the water nearer the
+    /// mouth is the river below it.
+    pub fn reach(&self) -> u16 {
+        self.reach
     }
 
     /// Its middle tile over the river, as `(x, y)`.
@@ -180,7 +187,7 @@ impl Rivers {
     pub fn dam_level(&self, k: usize) -> u16 {
         let d = &self.dams[k];
         if d.holding {
-            self.swell[d.stretch()].min(DAM_CREST)
+            self.levels.swell[d.stretch()].min(DAM_CREST)
         } else {
             0
         }
@@ -197,15 +204,15 @@ impl Rivers {
         (short * FILL_SECONDS).div_ceil(u64::from(DAM_CREST)) as u32
     }
 
-    /// The floodplain a full reservoir on stretch `s` puts under, as
-    /// `(x, y)`: of `s` itself, and the backwater of the stretches running
+    /// The floodplain a full reservoir behind a dam at `reach` of stretch
+    /// `s` puts under, as `(x, y)`: of `s` itself above the dam, and the backwater of the stretches running
     /// into it.
-    pub fn reservoir(&self, s: usize) -> impl Iterator<Item = (i32, i32)> + '_ {
+    pub fn reservoir(&self, s: usize, reach: u16) -> impl Iterator<Item = (i32, i32)> + '_ {
         (self.plain_tiles.iter())
             .filter(move |t| {
                 let p = &self.plains[usize::from(t.plain)];
                 let level = if usize::from(p.stretch) == s {
-                    DAM_CREST
+                    if p.first >= reach { DAM_CREST } else { 0 }
                 } else if usize::from(self.stretches[usize::from(p.stretch)].below) == s {
                     DAM_CREST / 2
                 } else {
@@ -289,10 +296,10 @@ impl Rivers {
             }
             let s = d.stretch();
             let level = (self.store[s] / self.per_unit(s)).min(u64::from(DAM_CREST)) as u16;
-            self.swell[s] = level;
+            self.levels.swell[s] = level;
             for (t, st) in self.stretches.iter().enumerate() {
                 if usize::from(st.below) == s {
-                    self.swell[t] = self.swell[t].max(level / 2);
+                    self.levels.swell[t] = self.levels.swell[t].max(level / 2);
                 }
             }
         }
@@ -433,10 +440,10 @@ impl Rivers {
         // at the next second's reckoning, which would count it twice).
         let s = d.stretch();
         self.store[s] = 0;
-        self.swell[s] = 0;
+        self.levels.swell[s] = 0;
         for t in 0..self.stretches.len() {
             if usize::from(self.stretches[t].below) == s {
-                self.swell[t] =
+                self.levels.swell[t] =
                     (self.store[t] / self.per_unit(t)).min(u64::from(super::MAX_SWELL)) as u16;
             }
         }
@@ -520,7 +527,7 @@ impl World {
     /// can't (the river's half of the check; the bridge's half is
     /// [`World::line_plan`]'s): drawn straight, [`DAM_WIDTHS`] deep, within
     /// 30 degrees of square across the flow at its middle; every tile of
-    /// it over the river in one stretch with a ford, no more than
+    /// it over the river in one stretch, no more than
     /// [`MAX_DAM_RIVER`] tiles of water across; no other dam within
     /// [`DAM_SPACING`] stretches; no more than [`DAMS_EACH`] of the
     /// player's and [`MAX_DAMS`] in all; and its full reservoir drowning no
@@ -555,7 +562,6 @@ impl World {
         if river
             .iter()
             .any(|t| usize::from(rivers.stretch_of[t.2]) != s)
-            || !rivers.has_ford(s)
             || river.len() > MAX_DAM_RIVER * usize::from(line.width)
         {
             return Err(Refusal::Undammable);
@@ -584,7 +590,7 @@ impl World {
         if dams.iter().any(|d| rivers.near(d.stretch(), s)) {
             return Err(Refusal::Undammable);
         }
-        let mut flooded: Vec<(i32, i32)> = rivers.reservoir(s).collect();
+        let mut flooded: Vec<(i32, i32)> = rivers.reservoir(s, rivers.reach[i]).collect();
         flooded.sort_unstable();
         let drowned = |p: crate::FxVec2| under(&flooded, p);
         let halls = self.conquest.as_ref().is_some_and(|c| {
@@ -838,7 +844,7 @@ impl World {
                 }
                 continue;
             }
-            let level_now = up.then(|| rivers.swell[d.stretch()].min(DAM_CREST));
+            let level_now = up.then(|| rivers.levels.swell[d.stretch()].min(DAM_CREST));
             let d = &mut rivers.dams[k];
             d.holding = up;
             d.cooldown = d.cooldown.saturating_sub(1);

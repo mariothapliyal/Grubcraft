@@ -319,8 +319,8 @@ pub enum Refusal {
     /// Within a creep camp's leash: clear the camp first (see
     /// [`crate::camps`]).
     Guarded,
-    /// A dam where none may stand: not across one stretch of a river with
-    /// a ford, too wide a river, or too near another dam (see
+    /// A dam where none may stand: not across one stretch of a river,
+    /// too wide a river, or too near another dam (see
     /// [`crate::rivers::dams`]).
     Undammable,
     /// A dam whose full reservoir would drown a main building, the Heart,

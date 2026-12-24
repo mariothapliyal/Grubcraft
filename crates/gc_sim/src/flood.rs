@@ -218,7 +218,7 @@ impl Flood {
             }
         }
         let shallows = crossings(&shallows, tiles, |x, y| nav.walkable_ground(x, y));
-        let rivers = Rivers::new(terrain, &fords, &shallows, map_tiles, seed);
+        let rivers = Rivers::new(terrain, nav, &fords, &shallows, map_tiles, seed);
         Flood {
             runs: runs_of(&fords).into(),
             fords: fords.into(),
@@ -264,9 +264,12 @@ impl Flood {
 
     /// Whether `p` is on a summer ford.
     pub fn on_shallows(&self, p: FxVec2) -> bool {
-        (self.shallows)
-            .binary_search(&(p.y.floor_int(), p.x.floor_int()))
-            .is_ok()
+        self.is_shallow(p.x.floor_int(), p.y.floor_int())
+    }
+
+    /// Whether the tile `(x, y)` is a summer ford.
+    pub(crate) fn is_shallow(&self, x: i32, y: i32) -> bool {
+        self.shallows.binary_search(&(y, x)).is_ok()
     }
 
     /// The winter's snow still to melt (0 with none).

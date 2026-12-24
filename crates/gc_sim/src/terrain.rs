@@ -847,15 +847,15 @@ impl Terrain {
         let (h, line) = (self.height(p), self.water_line_at(p));
         // Only ground a river could reach asks after its water.
         let rise = match &self.rivers {
-            Some(w) if w.most() > 0 && h < line + i32::from(w.most()) => {
+            Some(w) if w.moves() && h < line + i32::from(w.most()) => {
                 w.rise_at(p.x.floor_int(), p.y.floor_int())
             }
             _ => 0,
         };
         // Over land a river has risen over, as far as the water stands
         // over it, not above the line.
-        let up = (line + i32::from(rise) - h).clamp(0, i32::from(rise)) as u16;
-        (h < line + i32::from(rise) && !self.on_deck(p)).then_some(up)
+        let up = (line + rise - h).clamp(0, rise.max(0)) as u16;
+        (h < line + rise && !self.on_deck(p)).then_some(up)
     }
 
     /// The flow layer, one [`Flow`] byte a tile (empty: still water).
@@ -884,7 +884,20 @@ impl Terrain {
     pub fn river_rise(&self, p: FxVec2) -> u16 {
         (self.rivers.as_ref())
             .filter(|w| w.most() > 0)
-            .map_or(0, |w| w.rise_at(p.x.floor_int(), p.y.floor_int()))
+            .map_or(0, |w| {
+                w.rise_at(p.x.floor_int(), p.y.floor_int()).max(0) as u16
+            })
+    }
+
+    /// How far a dam up the river has dropped the water under its line on
+    /// the tile at `p` (0 off the rivers, and above no dam; see
+    /// [`crate::rivers::low`]).
+    pub fn river_low(&self, p: FxVec2) -> u16 {
+        (self.rivers.as_ref())
+            .filter(|w| w.moves())
+            .map_or(0, |w| {
+                (-w.rise_at(p.x.floor_int(), p.y.floor_int())).max(0) as u16
+            })
     }
 
     /// Whether `p` is in a river that is up ([`crate::rivers::DEEP_RISE`]
@@ -1127,6 +1140,12 @@ impl Terrain {
             && index_in(self.tiles, x, y).is_some_and(|i| {
                 u32::from(self.height[i]) + u32::from(depth) >= u32::from(self.level_of(i))
             })
+    }
+
+    /// How deep the tile `(x, y)`'s middle lies under its water's level,
+    /// height units (0 on dry land).
+    pub(crate) fn tile_depth(&self, x: i32, y: i32) -> u16 {
+        index_in(self.tiles, x, y).map_or(0, |i| self.level_of(i).saturating_sub(self.height[i]))
     }
 
     /// Whether no tile beside `(x, y)` (side by side, on the map) is a
