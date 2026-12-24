@@ -128,9 +128,16 @@ impl App {
         if let Some(scale) = opts.world_scale {
             renderer.set_world_scale(scale);
         }
+        let mut apart_faults = Vec::new();
         // The Graphics preset is known now: on Ultra the ground textures go
         // to the GPU before the first map, not on the first frame of it.
         {
+            gc_render::set_faction_ground(
+                models::load_faction_ground(&mut apart_faults)
+                    .map_err(|e| logln!("grubcraft: faction ground off: {e}"))
+                    .ok()
+                    .flatten(),
+            );
             renderer.set_ground_pack(
                 models::load_ground()
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
@@ -144,6 +151,9 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra detail off: {e}"))
                     .ok(),
             );
+            if let Err(e) = models::set_effect_sheets(&mut renderer, &mut apart_faults) {
+                logln!("grubcraft: effect sheets off: {e}");
+            }
             renderer.set_quality(&gc_render::Quality {
                 tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
                 clarity: settings.clarity,
@@ -220,6 +230,7 @@ impl App {
             models.map(|models| Art::new(&models, &buildings::Table::new(&game_data), opts.lod));
         let (village, mut art_faults) = loaded.map(|all| (all.village, all.faults)).unzip();
         let art_faults = art_faults.get_or_insert_default();
+        art_faults.append(&mut apart_faults);
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full

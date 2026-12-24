@@ -12,7 +12,7 @@
 //! by distance, and their instances sorted into one batch per model and
 //! level for the renderer ([`Scenery::frame`]).
 
-use gc_art::files::Fault;
+use gc_art::files::{Apart, Fault};
 use gc_assets::Pack;
 use gc_assets::model::{ModelTables, Models};
 use gc_assets::scenery::{Family, LODS};
@@ -45,7 +45,7 @@ pub fn load(
     if !gc_render::Renderer::realistic() || !wanted {
         return Ok(models);
     }
-    let plants = gc_art::files::plants().unwrap_or_else(|fault| {
+    let plants = gc_art::files::apart(Apart::Plants).unwrap_or_else(|fault| {
         logln!("grubcraft: art file off: {fault}");
         faults.push(fault);
         None

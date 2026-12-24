@@ -15,7 +15,9 @@ use gc_sim::{
 
 use crate::Party;
 use crate::ambient::town::Part;
+use crate::art::Art;
 use crate::bridge_deck::Decks;
+use crate::props::{self, Prop};
 use crate::scenery::{Extra, Model};
 use crate::wall_lines::{Kind, Shape, WallLines};
 use gc_ui::conquest::node_color;
@@ -2652,6 +2654,8 @@ pub fn push_reliquary_rings(foot: [i32; 4], glow: u8, out: &mut Vec<BoxInstance>
 /// raises the dead is aimed.
 const GRAVE_BONE_COLOR: [u8; 3] = [205, 198, 176];
 const GRAVE_BONE_LIT_COLOR: [u8; 3] = [250, 245, 225];
+/// How brightly a grave model shows while a raising is aimed.
+const GRAVE_LIT_HIGHLIGHT: u8 = 90;
 /// The bones' thickness and height, and their length for one corpse and
 /// the most a grave's bones grow to.
 const GRAVE_BONE_THICK: f32 = 0.1;
@@ -2683,20 +2687,36 @@ pub fn grave_marks(at: Vec2, dead: u16, lit: bool) -> [BoxInstance; 2] {
 }
 
 /// Draw the field's graves (Conquest, for a side whose meter is Tithe),
-/// those `seen` allows, as crossed bones; `lit` while a contract that raises
-/// the dead is being aimed.
+/// those `seen` allows, as crossed bones, or as grave models on `ground`
+/// where `art` has them; `lit` while a contract that raises the dead is
+/// being aimed.
 pub fn push_graves(
     world: &World,
     seen: impl Fn(Vec2) -> bool,
     lit: bool,
+    mut art: Option<&mut Art>,
+    ground: impl Fn(Vec2) -> f32,
     out: &mut Vec<BoxInstance>,
 ) {
     for (at, dead) in world.graves() {
         let at = crate::from_fx_vec(at);
-        if out.len() + 2 > MAX_BOX_INSTANCES {
-            return;
+        if !seen(at) {
+            continue;
         }
-        if seen(at) {
+        if let Some(art) = art.as_deref_mut()
+            && let Some(model) = art.props.grave(dead)
+        {
+            let prop = Prop {
+                scale: props::GRAVE_SCALE,
+                highlight: if lit { GRAVE_LIT_HIGHLIGHT } else { 0 },
+                still: true,
+                ..Prop::at(at)
+            };
+            if props::put(art, model, prop, ground(at)) {
+                continue;
+            }
+        }
+        if out.len() + 2 <= MAX_BOX_INSTANCES {
             out.extend(grave_marks(at, dead, lit));
         }
     }
@@ -3930,10 +3950,12 @@ mod tests {
                 || ["Grubfolk ", "Banner ", "Haystack", "Market Stall", "Wattle Fence"]
                     .iter()
                     .any(|p| n.starts_with(p))
-                // Small things still drawn as boxes, and sites as marks.
+                // Small things `props` draws none of yet (a plain chip, the
+                // other shots, the Ancestors' standard, torches), and sites
+                // as marks.
+                || ["Chips", "Standard Ancestors"].contains(&n)
                 || [
-                    "Chips", "Grave", "Item", "Ladder", "Raft", "Shots", "Standard", "Torch",
-                    "Beacon", "Bloodseep", "Hidden Way Hut", "Holding",
+                    "Shots ", "Torch", "Beacon", "Bloodseep", "Hidden Way Hut", "Holding",
                 ]
                 .iter()
                 .any(|p| n.starts_with(p))
@@ -3941,6 +3963,7 @@ mod tests {
         let lost: Vec<&str> = (models.models.iter().enumerate())
             .filter(|(m, r)| r.is_still() && !dressed.contains(m))
             .map(|(_, r)| r.name())
+            .filter(|n| !crate::props::names().any(|p| p == *n))
             .filter(|n| !replaced.contains(*n) && !laid(n) && !waiting(n))
             .collect();
         assert!(lost.is_empty(), "models that match no building: {lost:?}");

@@ -14,6 +14,7 @@
 use glam::{Vec2, Vec3};
 
 mod ambient;
+mod sheets;
 
 use crate::Tier;
 use crate::look::Weather;
@@ -106,6 +107,9 @@ pub struct Effects {
     /// Which tier's share of ground marks to keep (`tier`'s by default; a
     /// caller whose recipes stay plain can set this alone).
     marks: Tier,
+    /// Whether the big effects are drawn from picture sheets
+    /// (`effects/sheets.rs`).
+    sheets: bool,
 }
 
 /// A burst of light that rises and dies away in a fraction of a second: a
@@ -202,6 +206,7 @@ impl Effects {
             density: 1.0,
             tier: Tier::Standard,
             marks: Tier::Standard,
+            sheets: false,
         }
     }
 
@@ -442,6 +447,9 @@ impl Effects {
     /// frame; faster feet throw more.
     pub fn footstep(&mut self, pos: Vec3, dir: Vec2, speed: f32, color: [u8; 3]) {
         let hard = (speed / 3.0).clamp(0.6, 1.6);
+        if self.sheets {
+            return self.sheet_footstep(pos, dir, hard, color);
+        }
         for _ in 0..self.count(1.0) {
             let behind = -dir * (speed * 0.12);
             let drift = self.rng.disc() * 0.12;
@@ -472,6 +480,9 @@ impl Effects {
     /// building falling, a heavy foot coming down. `radius` is how far it
     /// reaches in tiles, `amount` roughly how many puffs (before density).
     pub fn dust_burst(&mut self, pos: Vec3, radius: f32, amount: f32, color: [u8; 3]) {
+        if self.sheets {
+            return self.sheet_dust_burst(pos, radius, amount, color);
+        }
         self.dust_cloud(pos, radius, amount, color);
         // A thin shock ring on the ground for the first moment.
         if self.density > 0.0 && amount >= 3.0 {
@@ -535,6 +546,11 @@ impl Effects {
         });
         let area = half * half * 4.0;
         self.heat(pos + Vec3::Y * 0.4, half + 0.8, strength.min(1.0) * 0.8);
+        if self.sheets {
+            self.sheet_ground_fire(pos, half, strength, dt);
+            self.embers(pos, half, area * 0.5 * strength * dt);
+            return;
+        }
         if self.rich() {
             self.tongues(pos, half, 0.22..0.4, area * 1.3 * strength * dt, 0.06);
         }
@@ -594,6 +610,9 @@ impl Effects {
             return;
         }
         let area = half * half * 4.0;
+        if self.sheets {
+            self.sheet_acid(pos, half, strength, dt);
+        }
         // Wide flat blobs that overlap into a patch, each living about as
         // long as the gap between frames needs to keep it unbroken.
         for _ in 0..self.count(area * 5.0 * dt) {
@@ -630,8 +649,10 @@ impl Effects {
     /// A blast tower's round coming down at `pos`: a burst of fire, a
     /// shock ring, dust and a few embers.
     pub fn blast(&mut self, pos: Vec3, reach: f32) {
-        self.dust_burst(pos, reach * 0.6, 8.0, [120, 100, 80]);
-        self.ring(pos + Vec3::Y * 0.1, [255, 160, 70], reach);
+        if !self.sheets {
+            self.dust_burst(pos, reach * 0.6, 8.0, [120, 100, 80]);
+            self.ring(pos + Vec3::Y * 0.1, [255, 160, 70], reach);
+        }
         self.flash(
             pos + Vec3::Y * 0.6,
             [255, 170, 80],
@@ -641,6 +662,11 @@ impl Effects {
             reach * 1.6,
         );
         self.heat(pos + Vec3::Y * 0.6, reach * 0.9, 1.0);
+        if self.sheets {
+            self.sheet_blast(pos, reach);
+            self.embers(pos, reach * 0.4, 14.0);
+            return;
+        }
         if self.rich() {
             self.fireballs(pos, reach);
             self.embers(pos, reach * 0.4, 8.0);
@@ -682,9 +708,20 @@ impl Effects {
         }
     }
 
+    /// Dust under men who meet or are struck at `pos`, out to `radius`.
+    pub fn battle_dust(&mut self, pos: Vec3, radius: f32, amount: f32, color: [u8; 3]) {
+        if self.sheets {
+            return self.sheet_battle_dust(pos, radius, amount, color);
+        }
+        self.dust_burst(pos, radius, amount, color);
+    }
+
     /// Puffs of dust rolling outward from `pos` like [`Effects::dust_burst`],
     /// without its ring on the ground: for dust off a wall, in the air.
     pub fn dust_cloud(&mut self, pos: Vec3, radius: f32, amount: f32, color: [u8; 3]) {
+        if self.sheets {
+            return self.sheet_dust(pos, radius, amount, color);
+        }
         for _ in 0..self.count(amount) {
             let ring = self.rng.disc();
             let out = ring.normalize_or_zero() * self.rng.between(0.3, 1.0);
@@ -803,6 +840,9 @@ impl Effects {
     /// frame (`dt` the frame time). `size` is the fire's radius in tiles
     /// (a house fire is about 1) and `dark` how black it is, 0 to 1.
     pub fn smoke(&mut self, pos: Vec3, size: f32, dark: f32, dt: f32) {
+        if self.sheets {
+            return self.sheet_smoke(pos, size, dark, dt);
+        }
         // High and Ultra: half the puffs, each bigger (the billow shader
         // erodes them into wisps), lit orange from within while they are
         // young.
@@ -885,6 +925,9 @@ impl Effects {
             size * 1.3 + 0.4,
             (size * 1.6).min(1.0),
         );
+        if self.sheets {
+            return self.sheet_flames(pos, size);
+        }
         if self.rich() {
             self.tongues(
                 pos,
@@ -1098,7 +1141,11 @@ impl Effects {
     /// The smoke and glow a fire-pot leaves behind it in flight, for `dt`
     /// seconds: call it every frame with the pot's position.
     pub fn trail(&mut self, pos: Vec3, dt: f32) {
-        for _ in 0..self.count(34.0 * dt) {
+        if self.sheets {
+            self.sheet_trail(pos, dt);
+        }
+        let puffs = if self.sheets { 0.0 } else { 34.0 * dt };
+        for _ in 0..self.count(puffs) {
             let at = self.rng.disc() * 0.06;
             let shade = self.rng.between(70.0, 120.0) as u8;
             let shape = self.puff();
@@ -1146,7 +1193,12 @@ impl Effects {
 
     /// Drops thrown from a wound at `pos` along `dir`.
     pub fn spray(&mut self, pos: Vec3, dir: Vec3, color: [u8; 3], amount: f32) {
-        for _ in 0..self.count(amount) {
+        let mut drops = amount;
+        if self.sheets && amount >= 3.0 && self.density > 0.0 {
+            self.sheet_blood(pos, dir, color, amount);
+            drops *= 0.4;
+        }
+        for _ in 0..self.count(drops) {
             let v = (dir.normalize_or_zero() + self.rng.direction() * 0.6).normalize_or_zero()
                 * self.rng.between(1.2, 3.4);
             self.out.push(Particle {
@@ -1166,7 +1218,12 @@ impl Effects {
 
     /// Glittering crystal shards from a Choir soldier hit at `pos`.
     pub fn shards(&mut self, pos: Vec3, dir: Vec3, amount: f32) {
-        for _ in 0..self.count(amount) {
+        let mut loose = amount;
+        if self.sheets && amount >= 4.0 && self.density > 0.0 {
+            self.sheet_glass(pos, dir, amount);
+            loose *= 0.4;
+        }
+        for _ in 0..self.count(loose) {
             let v = (dir.normalize_or_zero() * 0.7 + self.rng.direction()).normalize_or_zero()
                 * self.rng.between(1.0, 3.2);
             let tint = self.rng.between(0.0, 1.0);
@@ -1475,6 +1532,19 @@ impl Effects {
             seed: self.rng.byte(),
             ..Particle::default()
         });
+    }
+
+    /// A burning shot struck at `pos`: flames that flare up there for a
+    /// moment, embers and dark smoke.
+    pub fn fire_hit(&mut self, pos: Vec3) {
+        if self.sheets {
+            self.embers(pos, 0.2, 7.0);
+            self.sheet_rocket(pos, 1.1);
+            return;
+        }
+        self.flames(pos, 0.35, 0.4);
+        self.embers(pos, 0.2, 7.0);
+        self.smoke(pos, 0.4, 0.9, 0.3);
     }
 
     /// What a blow throws up at `pos`, flying along `dir`: sparks when it

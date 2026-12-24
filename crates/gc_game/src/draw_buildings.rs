@@ -75,17 +75,20 @@ impl Running {
     /// by the corpses lying there, brighter while a contract that raises
     /// the dead is aimed. Only those in sight, and only for a side whose
     /// meter is Tithe in its own match (not a replay).
-    fn push_graves(&mut self) {
+    pub(crate) fn push_graves(&mut self) {
         let side = self.sandbox.side;
         if self.watching.is_some() || self.world.meter(side) != gc_sim::Meter::Tithe {
             return;
         }
         let aiming = self.aiming_raise();
         let (fog, reveal) = (&self.fog, self.reveal_all);
+        let hm = &self.heightmap;
         buildings::push_graves(
             &self.world,
             |at| reveal || fog.sees_tile((at.x.floor() as i32, at.y.floor() as i32)),
             aiming,
+            self.art.as_mut(),
+            |at| hm.drawn_height(at.x, at.y),
             &mut self.instances,
         );
     }
@@ -273,7 +276,6 @@ impl Running {
             buildings::push_heart(&self.world, parties, &mut self.instances);
         }
         self.push_reliquary_reach();
-        self.push_graves();
     }
 
     /// Note how every building the viewer is shown is drawn, for the blows

@@ -16,9 +16,34 @@ use gc_assets::shipped::{self, ArtFile, FRAME};
 
 /// The folder of art files beside the game, or inside its Mac bundle.
 pub const FOLDER: &str = "art";
-/// The pack of trees, bushes, grass and rocks. It is drawn as scenery, so it
-/// is not one of those that join the soldiers and buildings.
-const PLANTS: &str = "scenery";
+/// The packs that do not join the soldiers and buildings: each has a folder of
+/// its own among a checkout's loose ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Apart {
+    /// Trees, bushes, grass and rocks, drawn as scenery.
+    Plants,
+    /// The ground of each faction's land.
+    FactionGround,
+    /// The battle effects' picture sheets.
+    Effects,
+}
+
+impl Apart {
+    const ALL: [Apart; 3] = [Apart::Plants, Apart::FactionGround, Apart::Effects];
+
+    /// Its folder in a checkout, and its file's name there and in the list.
+    fn place(self) -> (&'static str, &'static str) {
+        match self {
+            Apart::Plants => ("plants", "scenery"),
+            Apart::FactionGround => ("faction-ground", "faction-ground"),
+            Apart::Effects => ("effects", "effects"),
+        }
+    }
+
+    fn has(name: &str) -> bool {
+        Apart::ALL.iter().any(|pack| pack.place().1 == name)
+    }
+}
 /// Says where the art files are instead, for tests and odd installs.
 const ENV: &str = "GRUBCRAFT_ART";
 
@@ -98,6 +123,11 @@ impl Aligned {
         Ok(pack)
     }
 
+    /// Its bytes for good, for what is read as long as the game runs.
+    pub fn keep(self) -> &'static [u8] {
+        Box::leak(Box::new(self)).bytes()
+    }
+
     pub fn bytes(&self) -> &[u8] {
         &bytemuck::cast_slice(&self.words)[..self.len]
     }
@@ -114,25 +144,27 @@ fn loose() -> Option<PathBuf> {
     (!BUNDLED).then(|| std::env::var_os(ENV).map_or_else(checkout, PathBuf::from))
 }
 
-/// The plants' pack, or `None` if there is none to have.
-pub fn plants() -> Result<Option<Aligned>, Fault> {
+/// The pack `which`, or `None` if there is none to have.
+pub fn apart(which: Apart) -> Result<Option<Aligned>, Fault> {
     let files = list();
-    let pack = if let Some(file) = files.iter().find(|f| f.name == PLANTS) {
+    let (folder_name, name) = which.place();
+    let pack = if let Some(file) = files.iter().find(|f| f.name == name) {
         unpack(&folder(), file).map(Some)
     } else {
-        let path = loose().map(|dir| dir.join("plants/scenery.pak"));
+        let path = loose().map(|dir| dir.join(folder_name).join(format!("{name}.pak")));
         let path = path.filter(|p| files.is_empty() && p.exists());
         path.map(|p| Aligned::read(&p)).transpose()
     };
     pack.map_err(|why| Fault {
-        name: PLANTS.into(),
+        name: name.into(),
         why,
     })
 }
 
 /// Give `then` every pack of soldiers and buildings beside the game in turn,
-/// in the list's order, with only one in memory at a time. A file that is missing, damaged or refused
-/// by `then` is left out, and named in what this returns.
+/// in the list's order, with only one in memory at a time. A file that is
+/// missing, damaged or refused by `then` is left out, and named in what this
+/// returns.
 pub fn each(mut then: impl FnMut(&str, &[u8]) -> Result<(), String>) -> Vec<Fault> {
     let files = list();
     if files.is_empty() {
@@ -140,7 +172,7 @@ pub fn each(mut then: impl FnMut(&str, &[u8]) -> Result<(), String>) -> Vec<Faul
     }
     let folder = folder();
     (files.iter())
-        .filter(|file| file.name != PLANTS)
+        .filter(|file| !Apart::has(&file.name))
         .filter_map(|file| {
             let pack = unpack(&folder, file);
             let done = pack.and_then(|pack| then(&file.name, pack.bytes()));
@@ -157,7 +189,10 @@ fn each_loose(dir: &Path, mut then: impl FnMut(&str, &[u8]) -> Result<(), String
     let mut paths: Vec<PathBuf> = (std::fs::read_dir(dir).into_iter().flatten())
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "pak"))
-        .filter(|p| p.file_stem().is_some_and(|name| name != PLANTS))
+        .filter(|p| {
+            p.file_stem()
+                .is_some_and(|name| !Apart::has(&name.to_string_lossy()))
+        })
         .collect();
     paths.sort();
     (paths.iter())
@@ -286,7 +321,7 @@ mod tests {
     fn loose_packs_come_in_order_and_a_refused_one_is_named() {
         let dir = std::env::temp_dir().join(format!("gc-loose-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for name in ["b.pak", "a.pak", "c.pak", "a.manifest", "scenery.pak"] {
+        for name in ["b.pak", "a.pak", "c.pak", "a.manifest", "effects.pak"] {
             std::fs::write(dir.join(name), name).unwrap();
         }
         let mut seen = Vec::new();

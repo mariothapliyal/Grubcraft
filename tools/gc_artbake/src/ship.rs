@@ -1,7 +1,7 @@
 //! `--ship FOLDER --out FOLDER`: the packs of a folder as the compressed
 //! files that lie beside the game, and their list ([`gc_assets::shipped`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -40,20 +40,34 @@ fn packed(pack: &[u8], threads: usize) -> Result<Vec<u8>, String> {
     Ok(done.into_inner().expect("packing").concat())
 }
 
-/// Write every pack in `from` to `to` as an art file, with the list of them.
+/// Every pack in `from` and in the folders in it, by name.
+fn packs(from: &Path) -> Result<Vec<PathBuf>, String> {
+    let named = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let inside = |dir: &Path| -> Result<Vec<PathBuf>, String> {
+        std::fs::read_dir(dir)
+            .and_then(|all| all.map(|e| e.map(|e| e.path())).collect())
+            .map_err(|e| named(dir, e))
+    };
+    let mut paths = inside(from)?;
+    for folder in paths.clone().iter().filter(|p| p.is_dir()) {
+        paths.extend(inside(folder)?);
+    }
+    paths.retain(|p| p.extension().is_some_and(|x| x == "pak"));
+    paths.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
+    if let Some([a, b, ..]) = (paths.windows(2)).find(|p| p[0].file_stem() == p[1].file_stem()) {
+        return Err(format!("{} and {}: one name", a.display(), b.display()));
+    }
+    Ok(paths)
+}
+
+/// Write every pack in `from`, and in the folders in it, to `to` as an art
+/// file, with the list of them.
 pub(crate) fn run(from: &Path, to: &Path) -> Result<(), String> {
     let named = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
-    let mut packs = Vec::new();
-    for entry in std::fs::read_dir(from).map_err(|e| named(from, e))? {
-        let path = entry.map_err(|e| named(from, e))?.path();
-        if path.extension().is_some_and(|x| x == "pak") {
-            packs.push(path);
-        }
-    }
+    let packs = packs(from)?;
     if packs.is_empty() {
         return Err(format!("{}: no packs", from.display()));
     }
-    packs.sort();
     std::fs::create_dir_all(to).map_err(|e| named(to, e))?;
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let (mut list, mut unpacked, mut size) = (String::new(), 0, 0);
@@ -143,5 +157,16 @@ mod tests {
 
         std::fs::write(from.join("Big One.pak"), pack(9)).unwrap();
         assert!(run(&from, &to).unwrap_err().contains("Big One"));
+
+        // A pack in a folder of its own ships too, but not under a name that
+        // is taken.
+        std::fs::remove_file(from.join("Big One.pak")).unwrap();
+        std::fs::create_dir(from.join("own")).unwrap();
+        std::fs::write(from.join("own/lone.pak"), pack(9)).unwrap();
+        run(&from, &to).unwrap();
+        let list = std::fs::read_to_string(to.join(LIST)).unwrap();
+        assert!(list.contains("lone "));
+        std::fs::write(from.join("lone.pak"), pack(9)).unwrap();
+        assert!(run(&from, &to).unwrap_err().contains("one name"));
     }
 }

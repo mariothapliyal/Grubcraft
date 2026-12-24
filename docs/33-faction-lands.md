@@ -88,6 +88,10 @@ Walls, towers and unfinished buildings spread no land (Clans and Concord), so
 land follows the settled base, not the siege line. Only buildings the viewing
 side is shown count, as for the Brood.
 
+In the realistic look (`GC_REAL=1` on Ultra) these four painted grounds give way
+to textures: see docs/31, "The factions' ground". Everything else on this page,
+the grid and how the land spreads and fades, is the same there.
+
 Not built: land for tilled fields that grow crops, grave markers, and shards
 standing out of the ground. The ground changes of clearing, burning and
 flooding (docs/32) are separate; when they land they can write the same grid

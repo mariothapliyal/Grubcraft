@@ -8,8 +8,9 @@
 //! - g: sun exposure, 0.5 on flat ground, up on slopes that face the sun and
 //!   on ridges, down on slopes turned from it and in hollows;
 //! - b: canopy, how thickly trees stand over the tile (`set_canopy`, from
-//!   the game's own scatter; 0 until it is told);
-//! - a: spare.
+//!   the game's own scatter; 0 until it is told). Its lowest bit says instead
+//!   that a ditch is dug there, so that no grass stands in it (`DITCH`);
+//! - a: how dry the grass is, in patches (`patches`).
 //!
 //! All of it is picture only. The ground's palette reads it (`ground_material`
 //! in world.wgsl) under the habitat's and the lands' own colours, so a colour
@@ -151,9 +152,13 @@ pub fn set_canopy(texels: &mut [[u8; 4]], canopy: &[u8], side: usize) {
     for (t, s) in texels.iter_mut().zip(spread) {
         // The window averages, so a stand of trees reaches only so far;
         // stretch it to the top of the byte at a third of a full stand.
-        t[2] = byte((s * 3.0).min(1.0));
+        t[2] = byte((s * 3.0).min(1.0)) & !DITCH;
     }
 }
+
+/// The bit of the canopy byte that says a ditch is dug through the tile
+/// (`Renderer::set_ground_cuts`); `blade_growth` in grass.wgsl reads it.
+pub const DITCH: u8 = 1;
 
 /// The canopy count (`set_canopy`'s input) that makes a tile all canopy.
 pub const FULL_CANOPY: f32 = 8.0;
@@ -316,7 +321,7 @@ mod tests {
             }
         }
         set_canopy(&mut t, &trees, SIDE);
-        assert_eq!(at(&t, 15, 15)[2], 255, "the middle of a stand");
+        assert_eq!(at(&t, 15, 15)[2], !DITCH, "the middle of a stand");
         assert!(
             at(&t, 19, 15)[2] > 0 && at(&t, 19, 15)[2] < 255,
             "a crown overhangs: {}",

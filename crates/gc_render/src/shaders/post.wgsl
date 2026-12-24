@@ -52,6 +52,11 @@ struct Grade {
     // they move the picture (above zero a shimmering column over a fire,
     // below it a ring of shocked air).
     distort: array<vec4<f32>, 12>,
+    // The way out of the eye through the screen's middle, and what a step of
+    // 1 across and up it (-1 to 1) adds
+    ray: array<vec4<f32>, 3>,
+    // xyz: the way rain falls, w: how far the eye is above what it looks at
+    fall: vec4<f32>,
 };
 @group(0) @binding(3) var<uniform> grade: Grade;
 
@@ -309,22 +314,59 @@ fn rain_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f3
     return across * along * (0.55 + 0.45 * hash12(cell + vec2<f32>(11.0, 29.0)));
 }
 
-// Soft flakes: a disc in each occupied cell, wobbling as it falls.
-fn snow_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f32) -> f32 {
-    let scale = 44.0 * pow(0.72, i);
-    var p = vec2<f32>(uv.x * aspect, uv.y) * scale;
-    p.x += p.y * lean * 0.5;
-    p.y -= t * (0.16 + 0.07 * i) * scale;
-    p.x += sin(t * 0.8 + p.y * 0.6 + i * 2.1) * 0.35;
-    let cell = floor(p);
-    let f = fract(p);
-    let h = hash12(cell + vec2<f32>(i * 13.0, 9.0));
+// Rain and snow fall through the world round the eye, not down the glass:
+// each layer is the wall of a cylinder about the way they fall, some tiles
+// out, unrolled into cells. So streaks run together toward the ground under
+// a high camera, as they do from a tower, and stand upright to a rider.
+//
+// `q`: x the way round (0 to 1), y how far down the wall per tile of radius,
+// z how far off the axis the ray points (its sine), w the angle a pixel spans.
+const FALL_RADII = array<f32, 5>(44.0, 27.0, 16.0, 9.5, 5.5);
+
+fn falling_rain(q: vec4<f32>, t: f32, i: i32, density: f32) -> f32 {
+    var radii = FALL_RADII;
+    let near = f32(i) * 0.25;
+    let columns = floor(mix(620.0, 230.0, near));
+    let long = mix(0.13, 0.42, near);
+    let x = q.x * columns;
+    let column = floor(x);
+    let own = hash12(vec2<f32>(column, f32(i) * 31.0 + 7.0));
+    let y = q.y / long - t * (13.0 / (radii[i] * long)) * (0.85 + 0.3 * own) + own * 37.0;
+    let row = floor(y);
+    let h = hash12(vec2<f32>(column + f32(i) * 57.0, row));
     if h > density {
         return 0.0;
     }
-    let centre = vec2<f32>(0.5) + (vec2<f32>(hash12(cell + vec2<f32>(3.0, 1.0)), hash12(cell + vec2<f32>(8.0, 6.0))) - 0.5) * 0.5;
-    let radius = 0.12 + 0.02 * i + 0.06 * hash12(cell + vec2<f32>(21.0, 4.0));
-    return 1.0 - smoothstep(radius * 0.3, radius, length(f - centre));
+    // A streak never thinner than a pixel: a finer one is fainter instead.
+    let cell = 6.2831853 / columns * q.z;
+    let thin = mix(0.045, 0.06, near);
+    let width = max(thin, 0.9 * q.w / cell);
+    let at = 0.25 + 0.5 * hash12(vec2<f32>(row, column + 3.0));
+    let across = 1.0 - smoothstep(0.0, width, abs(fract(x) - at));
+    let f = fract(y);
+    let along = smoothstep(0.02, 0.6, f) * (1.0 - smoothstep(0.86, 0.96, f));
+    return across * along * min(thin / width * 1.6, 1.0) * (0.45 + 0.55 * h / density);
+}
+
+// Soft flakes, round on the screen, wandering as they come down.
+fn falling_snow(q: vec4<f32>, t: f32, i: i32, density: f32) -> f32 {
+    var radii = FALL_RADII;
+    let near = f32(i) * 0.25;
+    let columns = floor(mix(560.0, 150.0, near));
+    let side = 6.2831853 / columns;
+    let wander = sin(t * 0.9 + q.y * 9.0 + f32(i) * 2.1) * 0.30 + sin(t * 0.37 + q.x * 40.0) * 0.25;
+    let x = q.x * columns + wander;
+    let long = side * mix(1.6, 2.2, near);
+    let y = q.y / long - t * (1.9 / (radii[i] * long));
+    let cell = vec2<f32>(floor(x), floor(y));
+    let h = hash12(cell + vec2<f32>(f32(i) * 57.0, 9.0));
+    if h > density {
+        return 0.0;
+    }
+    let at = 0.28 + 0.44 * vec2<f32>(hash12(cell + vec2<f32>(3.0, 1.0)), hash12(cell + vec2<f32>(8.0, 6.0)));
+    let off = (vec2<f32>(fract(x), fract(y)) - at) * vec2<f32>(side * q.z, long * q.z * q.z);
+    let size = max(side * q.z * (0.13 + 0.10 * h / density), 1.1 * q.w);
+    return 1.0 - smoothstep(size * 0.35, size, length(off));
 }
 
 fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
@@ -336,25 +378,46 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
     var out = c;
     // A gust mask, rolling with the wind: the weather comes in sheets.
     let gust = 0.55 + 0.45 * smoothstep(0.3, 0.8, vnoise2(uv * vec2<f32>(2.2 * aspect, 1.1) - vec2<f32>(t * (0.05 + lean * 0.4), 0.0)));
-    if grade.air.x > 0.0 && layers > 0 {
-        let density = (0.05 + 0.34 * grade.air.x) * gust;
-        var rain = 0.0;
-        for (var i = 0; i < layers; i++) {
-            // Far layers are fine and many, near ones coarse and faint.
-            rain += rain_layer(uv, aspect, t, f32(i), density, lean) * (0.8 - 0.1 * f32(i));
-        }
+    if grade.air.x + grade.air.y > 0.0 && layers > 0 {
+        var radii = FALL_RADII;
+        let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        let d = normalize(grade.ray[0].xyz + grade.ray[1].xyz * ndc.x + grade.ray[2].xyz * ndc.y);
+        let axis = grade.fall.xyz;
+        let side = normalize(cross(axis, vec3<f32>(0.0, 0.0, 1.0)));
+        let down = dot(d, axis);
+        let off = max(sqrt(max(1.0 - down * down, 0.0)), 0.02);
+        let round = atan2(dot(d, cross(axis, side)), dot(d, side)) * 0.15915494 + 0.5;
+        let pixel = 2.0 * length(grade.ray[2].xyz) / f32(textureDimensions(src).y);
+        let q = vec4<f32>(round, down / off, off, pixel);
+        // What would fall past the ground is not there.
+        let ground = grade.fall.w / max(-d.y, 0.02);
+        // Straight down the axis the cells run to nothing.
+        let open = smoothstep(0.10, 0.28, off);
         // Rain shows against what is behind it: faint in the dark, brighter
-        // over light ground.
-        let tone = vec3<f32>(0.78, 0.86, 1.0) * (0.10 + 0.55 * luma);
-        out += tone * min(rain, 1.0) * (grade.air.x * 0.9 + 0.1) * strength;
-    }
-    if grade.air.y > 0.0 && layers > 0 {
-        let density = (0.05 + 0.25 * grade.air.y) * gust;
-        var snow = 0.0;
-        for (var i = 0; i < layers; i++) {
-            snow += snow_layer(uv, aspect, t, f32(i), density, lean) * (0.85 - 0.12 * f32(i));
+        // over light ground, and as gold as the light toward a low sun.
+        if grade.air.x > 0.0 {
+            let density = (0.08 + 0.40 * grade.air.x) * gust;
+            var rain = 0.0;
+            for (var i = 0; i < layers; i++) {
+                let seen = 1.0 - smoothstep(0.75, 1.0, radii[i] / (off * ground));
+                if seen > 0.0 {
+                    rain += falling_rain(q, t, i, density) * seen * (0.55 + 0.12 * f32(i));
+                }
+            }
+            let tone = mix(vec3<f32>(0.72, 0.82, 1.0), grade.light_tint.rgb, 0.3) * (0.09 + 0.60 * luma);
+            out += tone * min(rain, 1.0) * open * (grade.air.x * 0.9 + 0.1) * strength;
         }
-        out += vec3<f32>(0.92, 0.95, 1.0) * (0.14 + 0.6 * luma) * min(snow, 1.0) * strength;
+        if grade.air.y > 0.0 {
+            let density = (0.08 + 0.34 * grade.air.y) * gust;
+            var snow = 0.0;
+            for (var i = 0; i < layers; i++) {
+                let seen = 1.0 - smoothstep(0.75, 1.0, radii[i] / (off * ground));
+                if seen > 0.0 {
+                    snow += falling_snow(q, t, i, density) * seen * (0.9 - 0.08 * f32(i));
+                }
+            }
+            out += vec3<f32>(0.92, 0.95, 1.0) * (0.16 + 0.62 * luma) * min(snow, 1.0) * open * strength;
+        }
     }
     if grade.air.z > 0.0 {
         // The waste's dust: a warm veil in drifting bands, and grit blown
