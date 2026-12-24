@@ -110,7 +110,7 @@ const CHOIR: Primer = Primer {
     lessons: [
         l(
             "Your opening",
-            "You start with a Spire, a Resonator, 3 Tuners and 300 Grub. Put a Resonator on a seep at once, since it tunes that seep with no workers. Tuners only build.",
+            "You start with a Spire, two Resonators, 3 Tuners and 300 Grub. Each Resonator tunes one seep with no workers, so put another on a third seep early. Tuners only build.",
         ),
         l(
             "Your economy",

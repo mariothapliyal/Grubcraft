@@ -78,7 +78,7 @@
             ),
         ],
     ),
-    starting_buildings: ["Spire", "Resonator"],
+    starting_buildings: ["Spire", "Resonator", "Resonator"],
     starting_units: [("Tuner", 3)],
     buildings: [
         (

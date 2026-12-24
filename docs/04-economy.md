@@ -40,7 +40,7 @@ All four economies were tuned so that a **fully developed seep produces about 20
 
 | Faction | To saturate one seep | Ceiling | Main risk |
 |---|---|---|---|
-| Ember Clans | 5 Hands (250 Grub) + optional Granary | about 240/min | Hands killed in transit |
+| Ember Clans | 5 Hands (250 Grub) + optional Granary | about 200/min | Hands killed in transit |
 | Brood | 5 Gnawers (250 Grub, 5 larvae) + vein link | about 230/min | Pustule killed, vein cut |
 | Choir | 1 Resonator (175 Grub) per seep | about 109/min, up to about 140/min in a large chord | One pylon breaks the chord |
 | Concord | n/a (trade-based) | ~200/min per 3-caravan route of average length | Caravans raided |
@@ -61,10 +61,10 @@ A Marrow vein saturated by 3 workers (or one Siphon) yields about **50 Marrow pe
 
 | | Clans | Brood | Choir | Concord |
 |---|---|---|---|---|
-| Main building | Clan Hall | Hive | Spire + 1 Resonator | Counting House |
+| Main building | Clan Hall | Hive | Spire + 2 Resonators | Counting House |
 | Workers | 5 Hands | 6 Gnawers + 3 larvae | 3 Tuners | 4 Clerks + 1 Caravan |
 | Grub / Marrow | 250 / 0 | 300 / 0 | 300 / 0 | 350 / 0 |
-| Supply cap | 12 | 12 | 12 | 12 |
+| Supply cap | 12 | 12 | 16 | 12 |
 
 *Even early game (2026-10-30, faction rebalance PR 2): the Clans start with 250 Grub and the Concord with 350 (both were 300), so first armies come closer together. The Clans gather fastest and had their first army (450 Grub's worth) ready at about 3:40, the Choir at 4:35 and the Concord at 4:45; now they are at about 3:50, 4:30 and 4:10. The Brood's first wave (about 5:25) is set by the Brood swarm cut, which came next (#359, 2026-10-31: its first army at about 6:15).*
 
@@ -75,6 +75,8 @@ A Marrow vein saturated by 3 workers (or one Siphon) yields about **50 Marrow pe
 *Brood start (2026-11-22, balance tournament, docs/17): the Brood start with 6 Gnawers (was 4). The tournament on today's rules had the Brood's first army ready at about 5:44 (never, in 17 of 192 games) against 3:59 to 4:25 for the others, and the Brood winning 32 of 192 Conquest games: their Grub at 5 minutes was about half the others'. With 6 Gnawers first armies are ready from 4:01 to 4:32 (the Brood's at about 4:20), and the Brood win about two Conquest games in five. With 5 their first army came at 5:00 and the Clans beat them 82% on grown Medium maps.*
 
 *After frontage (2026-10-31, PR 5): `gather_percent: 125`, so 10 Grub take about 7.2 s and 5 Marrow about 9.6 s, and five Hands on a seep near the hall bring in about 210 Grub a minute (still about 9% more than before PR 1). With the hit point changes of [docs/17](17-unit-rosters.md#frontage-pass) the tournament reads Clans 53%, Brood 43%, Choir 48%, Concord 45%.*
+
+*The Choir's start (2026-12-24, on the rules with research, abilities and standards; Mario's choice): the Choir starts with 2 Resonators (was 1), so both of its home seeps are tuned from the first second, and Hands have `gather_percent: 115` (was 125): 10 Grub in about 7.8 s, 5 Marrow in about 10.4 s. Before, the Choir's first army came at 7:47 against the Clans' 4:02, and of 192 one-on-one games each the Clans won 118, the Brood 98, the Concord 94 and the Choir 69, with three lopsided pairings. Now first armies come from 4:22 to 6:22, the wins are 89, 88, 93 and 111, and one pairing is lopsided: the Choir beats the Concord in 78% on Ribcage Pass.*
 
 Every start position has 2 Grub seeps and 1 Marrow vein within its natural base area, a "natural expansion" with 2 more seeps nearby, and a Grubfolk hamlet within reach.
 

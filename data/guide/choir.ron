@@ -10,7 +10,7 @@
                 ("Cathedral", "The mid game: Harmonic Walkers, Glass Striders, the Skyglass Loom's Skyglass, the Conductor and a second hero. It costs Marrow, so build a Siphon first."),
             ],
             tips: [
-                (icon: Grub, text: "Tune the nearest seep with your starting Resonator; each Resonator tunes one seep."),
+                (icon: Grub, text: "Your two starting Resonators tune the two nearest seeps; each Resonator tunes one seep."),
                 (icon: Marrow, text: "Build a Siphon early so you have the Marrow for the Cathedral upgrade."),
                 (icon: Alarm, text: "Keep it away from the front; it is the only building that trains Tuners and Conductors."),
             ],
