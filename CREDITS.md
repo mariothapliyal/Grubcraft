@@ -9,6 +9,7 @@ The soldier and unit models baked into `assets/models.pak` (see `assets-src/mode
 | Model | Author | Licence | Dresses |
 |---|---|---|---|
 | Yari Ashigaru, made for Grubcraft on the Farmer (Ultimate Modular Men) | Grubcraft; body and rig by Quaternius | CC0 | Yari Ashigaru |
+| Yari Ashigaru 2K test model (branch only, not in the game pack), built for Grubcraft on the Farmer's rig (Ultimate Modular Men); head and neck from the MakeHuman base mesh; surfaces baked from Poly Haven photoscans (brown_leather, denim_fabric, hessian_230, lacquered_cherry_wood, rough_linen, rusty_metal_02, thatch_roof_angled) | Grubcraft; rig by Quaternius; head by the MakeHuman Community; textures by Poly Haven | CC0 | Yari Ashigaru (test) |
 | Ledger Clerk, made for Grubcraft on the Worker (Ultimate Modular Men) | Grubcraft; body and rig by Quaternius | CC0 | Ledger Clerk |
 | Caravan, made for Grubcraft (fully custom horse, wagon and cargo) | Grubcraft | CC0 | Caravan |
 | Bone Pikes, made for Grubcraft on the Farmer body and rig of Ultimate Modular Men | Grubcraft; body and rig by Quaternius | CC0 | Bone Pikes |
