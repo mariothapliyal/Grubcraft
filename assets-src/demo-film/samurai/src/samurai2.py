@@ -52,11 +52,14 @@ def sword_for(pose_name, rest):
     PS = POSES[pose_name]
 
     def fn(pose):
-        Rp = rot('y', PS['pyaw'])
+        Rp = rot('y', PS['pyaw']) @ rot('x', PS.get('pitch', 0.0)) @ rot('z', PS.get('rroll', 0.0))
         pelvis = pose.pt('root')
         if PS['sword'] == 'sheath':
             O = pelvis + Rp @ np.array([0.18, 0.20, 0.33])
             s = nz(Rp @ np.array([0.17, -0.30, -0.94]))
+        elif PS['sword'] == 'world':
+            O = np.array(PS['sO']); s = nz(np.array(PS['sD'])); e = nz(np.array(PS.get('sE', (0, 1.0, 0))))
+            return dict(O=O, s=s, e=nz(e - s * np.dot(e, s)), saya_hand_z=0.36)
         elif PS['sword'] == 'free':
             Rt = pose.R[rest.bi['spine03']]
             S0 = pose.pt('spine05')
@@ -295,14 +298,14 @@ def build2(vid, pose_name, lod):
     # ---- sword
     sw = info['sword']
     s_, O_ = sw['s'], sw['O']
-    guard = PS['sword'] in ('guard', 'free')
+    guard = PS['sword'] in ('guard', 'free', 'world')
     e_ = sw['e'] if 'e' in sw else nz(np.array([0, -1.0, 0]) - s_ * np.dot([0, -1.0, 0], s_)) if guard else nz(np.array([0, 1.0, 0]) - s_ * np.dot([0, 1.0, 0], s_))
     SR = np.stack([np.cross(e_, s_), e_, s_], 1)
     M.group = 'weapon'
     for p in sword_parts(D, guard, not guard):
         M.add(p.transformed(SR, O_))
     if guard:
-        Rp = rot('y', PS['pyaw'])
+        Rp = rot('y', PS['pyaw']) @ rot('x', PS.get('pitch', 0.0)) @ rot('z', PS.get('rroll', 0.0))
         pelvis = pose.pt('root')
         Os = pelvis + Rp @ np.array([0.18, 0.20, 0.33])
         ss = nz(Rp @ np.array([0.17, -0.30, -0.94]))

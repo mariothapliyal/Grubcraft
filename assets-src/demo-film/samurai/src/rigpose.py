@@ -33,7 +33,7 @@ def solve_pose(rest, pose_name, V, sword):
     px, py, pz = PS['pelvis']
     root0 = rest.J('root')
     root_pos = np.array([px, root0[1] + (py - 0.915), pz])
-    Rp = rot('y', PS['pyaw'])
+    Rp = rot('y', PS['pyaw']) @ rot('x', PS.get('pitch', 0.0)) @ rot('z', PS.get('rroll', 0.0))
     pose = Pose(rest, root_pos)
     pose.local['root'] = Rp
     for sd in ('L', 'R'):
@@ -107,8 +107,9 @@ def solve_pose(rest, pose_name, V, sword):
         palm_rest = (rest.J('wrist.' + side) + rest.J('finger3-1.' + side)) / 2 + p0 * 0.002
         Rt = pose.R[rest.bi['spine03']]
         if isinstance(mode, tuple):
-            _, fwd, down = mode
-            Wt = S + Rt @ np.array([sx * 0.07, -down, fwd])
+            fwd, down = mode[1], mode[2]
+            lat = mode[3] if len(mode) > 3 else 0.07
+            Wt = S + Rt @ np.array([sx * lat, -down, fwd])
             r_grip = 0.0125
             # swing arm: fist hangs, palm facing inward
             Eapprox, Wc = two_bone(S, Wt, L1, L2, Rt @ np.array([sx * 0.15, -1.0, -0.25]))

@@ -21,9 +21,6 @@ POSES = {
     'guard': dict(pelvis=(0.0, 0.875, 0.06), lean=7, twist=0, pyaw=0,
                   feet=dict(L=(0.12, -0.16, 4, 30), R=(-0.10, 0.36, -4, 0)),
                   head=(0, 2), left='tsuka_low', right='tsuka_hi', sword='guard'),
-    'cut': dict(pelvis=(0.0, 0.80, 0.10), lean=16, twist=8, roll=0, pyaw=0,
-                feet=dict(L=(0.14, 0.52, 8, 0), R=(-0.16, -0.30, -22, 42)),
-                head=(0, 8), left='tsuka_low', right='tsuka_hi', sword='free', sO=(0.0, 0.46, 0.26), sD=(0.0, -0.05, 1.0), sE=(0, -1.0, 0)),
     'marchA': dict(pelvis=(0.0, 0.885, 0.03), lean=3, twist=5, pyaw=0,
                    feet=dict(L=(0.10, 0.34, 4, 0), R=(-0.10, -0.30, -4, 38)),
                    head=(0, 0), left='saya', right=('swing', 0.34, 0.36), sword='sheath'),
@@ -34,7 +31,7 @@ POSES = {
 
 VARIANTS = {
     1: dict(name='kuwagata', crest='horns', mask=False, banner='sashimono', sode=5, jaw=1.0, nose=1.0, brow=1.0),
-    2: dict(name='crescent', crest='crescent', mask=False, sode=4, jaw=0.90, nose=0.88, brow=0.8),
+    2: dict(name='crescent', crest='crescent', mask=True, sode=4, jaw=0.90, nose=0.88, brow=0.8),
     4: dict(name='hero_red', crest='blade', mask=True, banner=None, sode=6, jaw=1.05, nose=1.0, brow=1.2),
     5: dict(name='hero_indigo', crest='horns', mask=True, banner=None, sode=6, jaw=0.95, nose=1.05, brow=1.1),
     3: dict(name='menpo', crest='blade', mask=True, banner='nobori', sode=5, jaw=1.10, nose=1.10, brow=1.35),
@@ -588,3 +585,5 @@ def build(vid, pose_name, lod, tune=None):
     for p in head_parts(D, V):
         M.add(p.transformed(Rh, Hc))
     return M
+
+import poses_film  # noqa: E402,F401  film poses
