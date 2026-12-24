@@ -1,10 +1,12 @@
 //! Computer players fight Sieges out (docs/48): a 1v1 played to its
 //! verdict and three more for fifteen minutes, so that every faction
-//! attacks once and defends once, an uneven 2v3 and a full 3v3 for ten, the
-//! last held to the simulation's heap budget. The attackers go for the
+//! attacks once and defends once, a 2v1 to its verdict, an uneven 2v3 and a
+//! full 3v3 for ten, the last held to the simulation's heap budget. The attackers go for the
 //! holdings act by act and the defenders take back what they lose, every
 //! side spends its war chest, supply stays inside the Siege's caps, and the
-//! attackers bring a siege train and work the walls with it.
+//! attackers bring a siege train and work the walls with it. In every one
+//! the defenders man their walls, and two to one the attackers get up on
+//! them (docs/26, "Holding a wall, and losing it").
 //!
 //! Not every 1v1's attackers take ground, so no single one is held to it,
 //! but half of the four are. Over every pair of factions and three seeds
@@ -15,12 +17,14 @@
 //! here, so this scenario does not show how badly it attacks. In ten minutes
 //! the 2v3 and the 3v3 take the open ground only.
 
+use std::collections::HashSet;
+
 use gc_ai::Difficulty;
 use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
 use gc_platform::tagged_alloc::{self, Tag};
 use gc_sim::events::Event;
 use gc_sim::siege::{SUPPLY_BASE, SUPPLY_MAX};
-use gc_sim::{PlayerId, TICKS_PER_SECOND, Win, World};
+use gc_sim::{PlayerId, RegimentHandle, TICKS_PER_SECOND, Win, World};
 use gc_ui::lobby::SiegeFortress;
 
 use super::{Report, Scenario};
@@ -29,8 +33,8 @@ use crate::siege_plan;
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "siege-match",
-    about: "Generals fight a 1v1 Siege to its verdict, three more for fifteen minutes, and a 2v3 and a 3v3 for ten",
-    budget_ms: 150_000,
+    about: "Generals fight a 1v1 Siege to its verdict, three more for fifteen minutes, a 2v1 to its verdict, and a 2v3 and a 3v3 for ten",
+    budget_ms: 180_000,
     run,
 };
 
@@ -66,6 +70,8 @@ pub(super) struct Played {
     pieces: usize,
     pub(super) engine_blows: usize,
     docked: bool,
+    /// The attackers' regiments that got up on a wall, and the defenders'.
+    up: [HashSet<RegimentHandle>; 2],
     /// The attackers' finished siege ramp tiles at the end, of the map's
     /// ramp sites' (docs/48, "The siege kit"; none on most maps).
     ramps: (usize, usize),
@@ -172,6 +178,9 @@ pub(super) fn play_sized(
             for (peak, u) in out.peak.iter_mut().zip(used) {
                 *peak = (*peak).max(u);
             }
+            for r in world.regiments.iter().filter(|r| world.on_wall(r.handle)) {
+                out.up[usize::from(!attacking(r.owner))].insert(r.handle);
+            }
             let pieces: Vec<_> = (world.regiments.iter())
                 .filter(|r| attacking(r.owner) && piece(r.unit) != 0)
                 .map(|r| r.handle)
@@ -235,6 +244,14 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, must: 
         format!("{label}: siege kit pieces at most / their blows on the works / a tower docked"),
         format!("{} / {} / {}", p.pieces, p.engine_blows, p.docked),
     );
+    report.metric(
+        format!("{label}: regiments up on the walls, attackers' / defenders'"),
+        format!("{} / {}", p.up[0].len(), p.up[1].len()),
+    );
+    report.check(
+        format!("the {label} defenders man their walls"),
+        !p.up[1].is_empty(),
+    );
     report.check(
         format!("the {label} attackers bring a siege train"),
         p.pieces >= 2,
@@ -287,6 +304,15 @@ fn run(real: &Real, report: &mut Report) {
     }
     report.metric("1v1s where the attackers took ground, of 4", took);
     report.check("the attackers take ground in half of the 1v1s", took >= 2);
+
+    // Two to one, the attackers get to the walls in numbers.
+    let sides = [CarrionConcord, CarrionConcord, EmberClans];
+    let strong = play(real, report, 0, &sides, 2, None);
+    report_played(report, "2v1", &strong, Must::ALL);
+    report.check(
+        "the 2v1 attackers get up on the walls",
+        !strong.up[0].is_empty(),
+    );
 
     let sides = [Brood, Choir, EmberClans, CarrionConcord, Brood];
     let minutes = Some(SIDES_MINUTES * 60 * SECOND);

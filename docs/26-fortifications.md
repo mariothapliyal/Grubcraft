@@ -138,6 +138,12 @@ A level 3 wall or a gatehouse is wide enough for two ranks: one melee regiment a
 | Veteran | Up to 3 regiments climb by a shut gate, on a stretch nobody holds if there is one, go along to the gate and stay, one a gate, till it is winched open. The rest strike the weakest piece they can get to, a gate counting as half. Foot go in by a gap at once; heavies and monsters stand 9 tiles off it while engines knock it wider, and with no engines do it themselves. | Archers go up by the gate first. Spears stand on Hold just behind a gap, breach or fallen gate enemies come near, archers behind them; no more than two holes at once. Workers mend what is under 75%, gaps first, and under fire only a gap nobody else holds. |
 | General | The same. | Both ranks filled on wide walls (4 regiments). Two regiments of foot go up against enemies by a gate. A barricade goes across behind the spears. Everyone falls back once the wall is seized, holed or failing and the enemy near it is 1, 1.5 or 3 times as strong; nobody goes back up there for 90 seconds, and the gate shut behind them is opened again when the enemy has gone. |
 
+In a Siege, from Veteran up:
+
+- **The defender mans early.** Its walls stand far from its hall, so it sends men up as soon as attackers come within 30 tiles of a walkway, wherever in the fortress that is, and not only when its town is attacked.
+- **The attacker storms together.** It waits out of the towers' reach until half its army is up, then goes in, and those still on the way come on as one body. It waits 5 minutes at most.
+- **A siege tower with no room to dock tries another stretch**, 3 tiles or more along, and leaves that one be for 2 minutes.
+
 ### Real use
 
 - **Small raid.** Two or three regiments up ladders still meet the defenders at the ladder's head at half strength, so a manned stone wall holds. An unmanned one no longer does: six seconds by the gate and the rest of the army walks in. Keep someone on the wall by every gate.
