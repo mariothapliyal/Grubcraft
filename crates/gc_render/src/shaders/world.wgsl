@@ -2050,7 +2050,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         let burnt = smoothstep(0.2, 0.55, scar.g + ragged) * smoothstep(0.0, 0.1, scar.g) * keep;
         let grit = 0.7 + 0.6 * nz(xz * 2.1);
         // Grass is trodden down to bare earth; earth is trodden dark.
-        let trod = mix(albedo * 0.5, srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)), grass_k);
+        let trod = mix(albedo * 0.42, srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)), grass_k);
         albedo = mix(albedo, trod * grit, worn * 0.85);
         albedo = mix(albedo, srgb_to_linear(vec3<f32>(0.27, 0.17, 0.1)) * grit, felled);
         if burnt > 0.0 {

@@ -49,7 +49,7 @@ const MANY: u16 = 400;
 const LIFE: [u16; 4] = [45, 60, 150, 240];
 const SOFT: u16 = 4;
 /// The wear a fresh track of each size shows.
-const WORN: [u8; 4] = [144, 176, 208, 240];
+const WORN: [u8; 4] = [176, 208, 240, 255];
 /// A track fades from sight over its last seconds.
 const FADING: u16 = 30;
 
