@@ -40,3 +40,6 @@ Known weak: cream cloth reads grainy, moustache is a bit blocky, lacquer is stil
 
 ### hero_red status (2026-12-24): UNFINISHED, stopped
 The separate red hero is paused as he stands (hands closed by per-finger curl + thumb search, smooth one-curve blade, shoulder plates hang, camera 22 deg from front). Detail work moves into the matched v2 cut / v3 parry poses.
+
+### Duel detail (v2 cut red, v3 parry indigo; lod0 only, no back banner on either pose)
+Same file names, body poses and crossed blades. Extra detail (src/detail.py + flags in samurai2.py): flat 6 mm braided lacing on chest and shoulder plates, chain-mail forearm sleeve (diamond relief) under seven laced splints, cloth folds on the sleeves, narrowed eyes with lids and a frowning brow, helmet bowl with 20 ribs, rivets and a rolled rim, seven laced neck-guard rows. Maps are unchanged (same atlas rects), so the existing v2 red and v3 indigo maps still fit. lod1 files also have no banner. Pair placement is as above (parry glb rotated 180 deg about Y at x 0.10, z 1.02). Duel camera positions: red from front-left 3 m (2.4,1.45,1.8 looking at 0,1.5,0.35); indigo from behind his right shoulder 2.5 m (0.9,1.75,3.4 looking at 0,1.6,1.0); side 4.7 m (-4.7,1.5,0.55).

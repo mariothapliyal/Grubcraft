@@ -2,6 +2,7 @@
 Body parts that show (head, hands, feet) are cut from the posed body; garments are
 continuous lofts that follow the posed body surface (ray-cast radii) with folds; armour is
 fitted to the same surface."""
+import os
 import numpy as np
 from geom import *
 from atlas import uvrect
@@ -160,11 +161,12 @@ def fold_noise(a, b, seed):
 
 
 def limb_garment(c, name, mat, path_pts, classes, nrings, nseg, k_fn, off_fn, fold=0.0, seed=0, hint=(0, 0, 1), s0=0.0, s1=1.0,
-                 power=2.0, pleats=0, pleat_amp=0.0, taper_end=None, cap_ends=True, spiral=None, rclamp=None):
+                 power=2.0, pleats=0, pleat_amp=0.0, taper_end=None, cap_ends=True, spiral=None, rclamp=None, diamond=None):
     """Loft along the smooth path; ring radius = body surface radius (ray cast) * (1+k(s)) + off(s) + folds."""
     pts = catmull(path_pts, 40)
     seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
     cum = np.concatenate([[0], np.cumsum(seg)])
+    Ltot = cum[-1]
     cum /= cum[-1]
     ss = np.linspace(s0, s1, nrings)
     F = tris_of(c, classes)
@@ -204,6 +206,10 @@ def limb_garment(c, name, mat, path_pts, classes, nrings, nseg, k_fn, off_fn, fo
             r = r * (1 + pleat_amp * np.sin(pleats * phis + 1.7 * s) * min(1.0, 0.2 + 1.5 * k_fn(s)))
         if spiral:
             r = r * (1 + spiral[1] * np.sin(2 * np.pi * (spiral[0] * s * 1.0 + phis / (2 * np.pi))))
+        if diamond:    # chain mail: diamond relief, one cell per `pitch` metres along the path, nseg/4 cells round
+            ps_ = (s - s0) * Ltot / diamond[0]
+            kp_ = nseg // 4
+            r = r + diamond[1] * np.sin(2 * np.pi * (ps_ + kp_ * phis / (2 * np.pi))) * np.sin(2 * np.pi * (ps_ - kp_ * phis / (2 * np.pi)))
         out.append(p[None] + r[:, None] * dirs)
     return loft(name, mat, np.array(out), cap_ends, cap_ends, R_(mat))
 
@@ -246,6 +252,12 @@ def body_solid(c, mask, name, mat, uvfn, target_tris=None):
 # ----------------------------------------------------------------------------- the build
 def build2(vid, pose_name, lod):
     D = LOD(lod)
+    D.nobanner = (vid, pose_name) in ((2, 'cut'), (3, 'parry'))
+    D.detail = D.nobanner and lod == 0 and not os.environ.get('NODETAIL')
+    if D.detail:
+        import geom
+        D.f = 2.2
+        geom.CAP[0] = 4; geom.RBOX_N[0] = 4
     n = D.n
     V = S1.VARIANTS[vid]
     c = make_ctx(vid, pose_name, D)
@@ -322,8 +334,12 @@ def build2(vid, pose_name, lod):
     add_armour(c, M, tor, V, D)
     M.group = 'helmet'
     add_helmet(c, M, V, D)
+    if D.detail:
+        import detail
+        detail.add_detail(c, M, tor, V, D, vid, pose_name)
     M.group = 'banner'
-    add_banner(c, M, tor, V, D)
+    if not D.nobanner:
+        add_banner(c, M, tor, V, D)
     M.group = None
     return M, c
 
@@ -363,9 +379,13 @@ def add_garments(c, M, tor, V, D):
         Wp = pose.pt('lowerarm01.' + side, 'tail') if False else h['W']
         path = [S - c.ey * 0.03, S + (E - S) * 0.5, E, E + (Wp - E) * 0.55, Wp]
         arm_cls = ['arm' + side]
+        det = getattr(D, 'detail', False)
         M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8),
                            lambda s: (0.12 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.035 + 0.07 * np.exp(-((s - 0.46) / 0.12) ** 2)) * (0.72 if getattr(D, 'hero', False) else 1.0),
-                           lambda s: 0.012 - 0.008 * s, fold=0.10, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=n(5, 3), pleat_amp=0.07, rclamp=(0.035, 0.085)))
+                           lambda s: 0.012 - 0.008 * s, fold=(0.11 if det else 0.10), seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=(4 if det else n(5, 3)), pleat_amp=(0.10 if det else 0.07), rclamp=(0.035, 0.085)))
+        if det:    # chain-mail sleeve over the forearm under the splints
+            M.add(limb_garment(c, 'mail' + side, 'metal', path, arm_cls, 112, 132, lambda s: 0.26, lambda s: 0.010, fold=0.0, seed=sx, hint=tuple(c.ez),
+                               s0=0.50, s1=0.93, rclamp=(0.035, 0.085), diamond=(0.0085, 0.0016)))
     # hakama (wide trousers) and leg wraps
     for side, sx in SIDES:
         Hh = pose.pt('upperleg01.' + side)
@@ -399,7 +419,23 @@ def add_armour(c, M, tor, V, D):
         o0 = tor.ring(a, fl + 0.006 * (1 - k / nlame), n(36, 12)); o1 = tor.ring(b, fl - 0.004, n(36, 12))
         i0 = tor.ring(a, fl - 0.010, n(36, 12)); i1 = tor.ring(b, fl - 0.014, n(36, 12))
         M.add(tube_solid('do%d' % k, 'lame', np.array([o0, o1]), np.array([i0, i1]), R_('lame')))
-    if getattr(D, 'hero', False):
+    if getattr(D, 'detail', False):
+        # flat braided lacing bands (about 6 mm wide) lying on each lame boundary, in pairs that pass through holes in the plate edge
+        NN = 120
+        for k in range(1, nlame + 1):
+            hb = h0 + step * k
+            hs = np.linspace(hb - 0.024, hb + 0.030, 5)
+            rings_c = []
+            for hh in hs:
+                kk = (hh - h0) / step
+                off = 0.024 + 0.006 * (1 - min(kk, nlame) / nlame) + 0.0024
+                rings_c.append(tor.ring(float(min(hh, h1 + 0.02)), float(off), NN))
+            for ia in range(0, NN, 2):
+                pts = np.array([rg[ia] for rg in rings_c])
+                cen = np.array([c.S0 + c.ey * hh for hh in hs])
+                nrm = nz(pts[2] - cen[2])
+                M.add(limb('lace%d_%d' % (k, ia), 'lacing', pts, [(0.0011, 0.0031)] * len(pts), n=6, hint=tuple(nrm), uv_rect=R_('lacing'), cap_rings=1))
+    elif getattr(D, 'hero', False):
         # individual lacing cords, short bands over each lame boundary so the plates still read between them
         NN = 96
         for k in range(1, nlame + 1):
@@ -499,7 +535,14 @@ def add_armour(c, M, tor, V, D):
                     G[i, j] = base + down * dd + wid * z + yaw_n * (0.004 * k + bulge * 0.65)
             M.add(patch_solid('sode%s%d' % (side, k), 'lame', G, 0.009, R_('lame'), normal_hint=yaw_n))
             Gs_.append(G)
-        if getattr(D, 'hero', False):
+        if getattr(D, 'detail', False):
+            ns_ = n(9, 4)
+            for ia in range(1, nz_ - 1):
+                pts = []
+                for G_ in Gs_:
+                    pts += [G_[ia, 0] + yaw_n * 0.0055, G_[ia, -1] + yaw_n * 0.0055]
+                M.add(limb('slace%s%d' % (side, ia), 'lacing', np.array(pts), [(0.0011, 0.0031)] * len(pts), n=6, hint=tuple(yaw_n), uv_rect=R_('lacing'), cap_rings=1))
+        elif getattr(D, 'hero', False):
             for ia in range(1, nz_ - 1, 2):
                 pts = []
                 for G_ in Gs_:
@@ -512,7 +555,10 @@ def add_armour(c, M, tor, V, D):
         d = nz(W - E)
         f_ = nz(c.ez - d * np.dot(c.ez, d))
         l_ = np.cross(d, f_)
-        if D.level < 2:
+        if getattr(D, 'detail', False):
+            import detail
+            detail.splints(c, M, side, E, W, d, f_, l_, D)
+        elif D.level < 2:
             for pk in range(3):
                 ang = np.radians(-60 + 60 * pk)
                 Gp = np.zeros((3, 5, 3))

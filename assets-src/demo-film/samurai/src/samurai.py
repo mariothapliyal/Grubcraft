@@ -291,6 +291,9 @@ def head_parts(D, V, with_face=True):
     P.append(patch_solid('visor', lac, G, 0.008, R_(lac), normal_hint=(0, 1, 0.3)))
     # shikoro: rear flaring lames
     hero = getattr(D, 'hero', False)
+    det_ = getattr(D, 'detail', False)
+    hero_ = hero
+    hero = hero or det_
     nl = 7 if hero else (5 if D.level == 0 else (4 if D.level == 1 else 2))
     for k in range(nl):
         y1 = 0.030 - k * (0.034 if hero else (0.040 if D.level == 0 else 0.052))
@@ -304,6 +307,7 @@ def head_parts(D, V, with_face=True):
                      lambda s, k=k, fl=fl: (0.104 + fl + 0.010 * (1 - s), 0.112 + fl + 0.010 * (1 - s)),
                      150, 390, n(26, 9), -h, 0.0, n(3, 2))
         P.append(patch_solid('shikoro%d' % k, 'lame', G, 0.007, R_('lame'), normal_hint=(0, 0, -1)))
+    hero = hero_
     if hero:
         for a_ in np.linspace(168, 372, 17):
             ar = np.radians(a_)

@@ -8,7 +8,8 @@ W, H, S = (int(args[0]), int(args[1]), int(args[2])) if len(args) >= 3 else (140
 cam_az = float(os.environ.get('CAM_AZ', 40)); cam_h = float(os.environ.get('CAM_H', 1.1)); cam_d = float(os.environ.get('CAM_D', 3.6))
 tgt = [float(v) for v in os.environ.get('TGT', '0,1.4,0.15').split(',')]
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=glb)
+for _g in glb.split(','):
+    bpy.ops.import_scene.gltf(filepath=_g)
 sc = bpy.context.scene
 if os.environ.get('GREY'):
     for m in bpy.data.materials:
@@ -50,6 +51,7 @@ fo.rotation_euler = (B(0, 1.1, 0.1) - fo.location).to_track_quat('-Z', 'Y').to_e
 # camera
 az = math.radians(cam_az)
 cp = B(tgt[0] + cam_d * math.sin(az), cam_h, tgt[2] + cam_d * math.cos(az))
+if os.environ.get('CAMPOS'): cp = B(*[float(v) for v in os.environ['CAMPOS'].split(',')])
 cd = bpy.data.cameras.new('cam'); cd.lens = float(os.environ.get('LENS', 62)); cd.sensor_width = 36
 co = bpy.data.objects.new('cam', cd); sc.collection.objects.link(co); sc.camera = co; co.location = cp
 co.rotation_euler = (B(*tgt) - cp).to_track_quat('-Z', 'Y').to_euler()
