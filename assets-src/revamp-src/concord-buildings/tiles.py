@@ -36,5 +36,5 @@ def main(png,which):
         if l=='full': n=n+'-full' if n else 'full'
         elif l: n=l
         j.append('%s/%s/%s%s_lod0.glb@%g,%g,%g'%(O,f,f,'_'+n if n else '',x,y,r)); h.append('%s,%g,%g,%g'%(s,x,y,r))
-    e=dict(os.environ); which!='bank' and e.update(HOLES=';'.join(h)); subprocess.run([sys.executable,H+'/render.py',png,'1800','950','32',';'.join(j),cam],env=e,check=True)
+    e=dict(os.environ); which!='bank' and e.update(HOLES=';'.join(h)); subprocess.run([sys.executable,H+'/render.py',png,'1500','800','20',';'.join(j),cam],env=e,check=True)
 if __name__=='__main__': main(*sys.argv[1:])
