@@ -2,6 +2,7 @@
 Body parts that show (head, hands, feet) are cut from the posed body; garments are
 continuous lofts that follow the posed body surface (ray-cast radii) with folds; armour is
 fitted to the same surface."""
+import os
 import numpy as np
 from geom import *
 from atlas import uvrect
@@ -158,7 +159,7 @@ def fold_noise(a, b, seed):
 
 
 def limb_garment(c, name, mat, path_pts, classes, nrings, nseg, k_fn, off_fn, fold=0.0, seed=0, hint=(0, 0, 1), s0=0.0, s1=1.0,
-                 power=2.0, pleats=0, pleat_amp=0.0, taper_end=None, cap_ends=True):
+                 power=2.0, pleats=0, pleat_amp=0.0, taper_end=None, cap_ends=True, creases=()):
     """Loft along the smooth path; ring radius = body surface radius (ray cast) * (1+k(s)) + off(s) + folds."""
     pts = catmull(path_pts, 40)
     seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
@@ -201,6 +202,9 @@ def limb_garment(c, name, mat, path_pts, classes, nrings, nseg, k_fn, off_fn, fo
         r = rr[i] * (1 + k_fn(s)) + off_fn(s)
         if fold:
             r = r * (1 + fold * np.array([fold_noise(phis[j] * 1.0 + s * 9, s * 12, seed + j % 3) for j in range(nseg)]) * min(1, 0.3 + k_fn(s)))
+        for (sc, amp, wd, fq) in creases:   # gathered creases at joints: diagonal ridges fading in and out round a joint
+            g = np.exp(-((s - sc) / wd) ** 2)
+            r = r * (1 + amp * g * (np.sin(fq * 2 * np.pi * (s - sc) / wd * 0.5 + 2 * phis + 1.3 * sc + seed) + 0.35 * np.sin(3 * phis + 9 * s + seed)))
         if pleats:
             r = r * (1 + pleat_amp * np.sin(pleats * phis + 1.7 * s) * min(1.0, 0.2 + 1.5 * k_fn(s)))
         out.append(p[None] + r[:, None] * dirs)
@@ -243,6 +247,113 @@ def body_solid(c, mask, name, mat, uvfn, target_tris=None):
     return p
 
 
+def split_faces(V, F, sel):
+    """Watertight local refinement: every edge of a selected face is split at its midpoint; neighbours split as needed."""
+    V = [tuple(v) for v in V]; V = np.asarray(V, float)
+    flag = {}
+    for fi in np.nonzero(sel)[0]:
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            e = tuple(sorted((F[fi][a], F[fi][b]))); flag[e] = None
+    newV = [V]
+    base = len(V)
+    mids = {}
+    for k, e in enumerate(flag):
+        mids[e] = base + k
+    newV.append(np.array([(V[e[0]] + V[e[1]]) / 2 for e in flag]))
+    out = []
+    for f in F:
+        a, b, c = f
+        ea, eb, ec = tuple(sorted((a, b))), tuple(sorted((b, c))), tuple(sorted((c, a)))
+        m = [mids.get(ea), mids.get(eb), mids.get(ec)]
+        cnt = sum(x is not None for x in m)
+        if cnt == 0:
+            out.append((a, b, c))
+        elif cnt == 3:
+            out += [(a, m[0], m[2]), (m[0], b, m[1]), (m[2], m[1], c), (m[0], m[1], m[2])]
+        else:
+            vs, ms = [a, b, c], m
+            if cnt == 1:
+                r = [i for i in range(3) if ms[i] is not None][0]      # rotate so the split edge is e0
+            else:
+                r = [i for i in range(3) if ms[i] is None][0]          # rotate so the unsplit edge is e0
+            a, b, c = vs[r], vs[(r + 1) % 3], vs[(r + 2) % 3]
+            m0, m1, m2 = ms[r], ms[(r + 1) % 3], ms[(r + 2) % 3]
+            if cnt == 1:
+                out += [(a, m0, c), (m0, b, c)]
+            else:
+                out += [(m1, c, m2), (a, b, m1), (a, m1, m2)]
+    return np.vstack(newV), np.array(out, int)
+
+
+MOUTH_CY = -0.0685      # mouth centre in the head frame (origin at eye level)
+
+
+def open_mouth(part, Oh, Rh, uvfn):
+    """Hero: a real open mouth. Subdivide the head faces round the mouth, drop the jaw, and pit the opening.
+    Returns the new head part and (zfront function) so teeth can sit just behind the lips."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    V = np.asarray(part.V, float); F = np.asarray(part.F, int)
+    for it in range(2):
+        L = (V - Oh) @ Rh
+        cen = L[F].mean(1)
+        sel = (np.abs(cen[:, 0]) < 0.055) & (cen[:, 1] > MOUTH_CY - 0.050) & (cen[:, 1] < MOUTH_CY + 0.040) & (cen[:, 2] > 0.0)
+        V, F = split_faces(V, F, sel)
+    L = (V - Oh) @ Rh
+    front = L[:, 2] > 0.0
+    tree = cKDTree(np.c_[L[front, 0], L[front, 1]]); zf0 = L[front, 2]
+    def zfront(x, y):
+        _, i = tree.query(np.c_[x, y], k=4)
+        return zf0[i].mean(1)
+    sm = lambda a: np.clip(a, 0, 1) ** 2 * (3 - 2 * np.clip(a, 0, 1))
+    x, y, z = L[:, 0], L[:, 1], L[:, 2]
+    # jaw drop: lower face, chin and the lip below the opening move down together, fading toward the neck
+    cy = MOUTH_CY + 0.002
+    dy = -0.0105 * sm((cy - y) / 0.008) * (1 - sm((-0.105 - y) / 0.055)) * sm((z + 0.055) / 0.06) * (1 - sm((np.abs(x) - 0.055) / 0.03))
+    L[:, 1] = y + dy
+    # opening: an ellipse pitted into the face, lips rolled round it
+    cyo = MOUTH_CY - 0.0042
+    a, b = 0.0225, 0.0150
+    q = (x / a) ** 2 + ((L[:, 1] - cyo) / b) ** 2
+    pit = np.clip(1 - q, 0, 1)
+    depth = 0.030 * np.clip(pit * 2.2, 0, 1) ** 0.6
+    rim = np.exp(-((np.sqrt(q) - 1.18) / 0.22) ** 2)
+    L[:, 2] = np.where(front, L[:, 2] - depth + 0.0030 * rim, L[:, 2])
+    # pull corners of the mouth back into a grimace
+    corner = np.exp(-(((np.abs(x) - 0.026) / 0.010) ** 2 + ((L[:, 1] - cyo) / 0.012) ** 2))
+    L[:, 0] = x * (1 + 0.06 * corner)
+    L[:, 1] = L[:, 1] + 0.003 * corner
+    # tuck the wings of skin that stick out sideways below the jaw in toward the neck, under the wrap
+    lim = 0.050 + 0.045 * sm((L[:, 1] + 0.128) / 0.04)
+    ax = np.abs(L[:, 0])
+    L[:, 0] = np.where(ax > lim, np.sign(L[:, 0]) * lim, L[:, 0])
+    Vn = Oh + L @ Rh.T
+    p = Part(part.name, part.mat, Vn, F, uvfn(Vn))
+    return p, zfront, cyo
+
+
+def mouth_teeth(Oh, Rh, zfront, cyo, rng, R_):
+    parts = []
+    def tooth(nm, xc, ytop, wd, ht, zc, tilt):
+        Rl = Rh @ rot('z', np.degrees(tilt))
+        cen = Oh + Rh @ np.array([xc, ytop - ht / 2, zc])
+        parts.append(rbox(nm, 'teeth', cen, (wd, ht, 0.0042), Rl, bevel=0.0007, uv_rect=R_('teeth'), n=3))
+    xs = np.linspace(-0.0150, 0.0150, 9)
+    for i, xc in enumerate(xs):   # upper row hangs from under the lip
+        wd = 0.0033 + rng.uniform(-0.0006, 0.0008) + (0.0008 if abs(xc) < 0.004 else 0)
+        ht = 0.0070 + rng.uniform(-0.0010, 0.0010) - 0.0012 * abs(xc) / 0.015
+        yt = cyo + 0.0108 - 0.0014 * (abs(xc) / 0.015) ** 2
+        tooth('tU%d' % i, xc, yt, wd, ht, zfront(np.array([xc]), np.array([yt]))[0] - 0.0105 - 0.0016 * (abs(xc) / 0.015) ** 2, np.radians(rng.uniform(-6, 6)))
+    xs = np.linspace(-0.0120, 0.0120, 8)
+    for i, xc in enumerate(xs):   # lower row, smaller, one or two gaps and one broken
+        if i in (2,): continue
+        wd = 0.0028 + rng.uniform(-0.0004, 0.0006)
+        ht = 0.0052 + rng.uniform(-0.0012, 0.0010) - (0.0020 if i == 5 else 0.0)
+        yb = cyo - 0.0128 + 0.0012 * (abs(xc) / 0.012) ** 2
+        tooth('tL%d' % i, xc, yb + ht, wd, ht, zfront(np.array([xc]), np.array([yb]))[0] - 0.0100 - 0.0014 * (abs(xc) / 0.012) ** 2, np.radians(rng.uniform(-8, 8)))
+    return parts
+
+
 # ----------------------------------------------------------------------------- the build
 def build2(vid, pose_name, lod):
     D = LOD(lod)
@@ -276,20 +387,29 @@ def build2(vid, pose_name, lod):
         u = np.where(back, 0.02, u); v = np.where(back, 0.02, v)
         x, y, w, h = R_('face')
         return np.stack([x + np.clip(u, 0, 1) * w, y + np.clip(v, 0, 1) * h], 1)
-    M.add(body_solid(c, c.cl['head'], 'head', 'face', head_uv, target_tris=([5000, 1100, 260, None][lod])))
+    headp = body_solid(c, c.cl['head'], 'head', 'face', head_uv, target_tris=([5000, 1100, 260, None][lod]))
+    if D.level >= 3:
+        headp, zfront, cyo = open_mouth(headp, Oh, Rh, head_uv)
+        for tp in mouth_teeth(Oh, Rh, zfront, cyo, np.random.default_rng(vid * 31 + 5), R_):
+            M.add(tp)
+    M.add(headp)
     # eyes
     for nm, ep in (('eyeL', eyeL), ('eyeR', eyeR)):
         e = ellipsoid(nm, 'eye', (0, 0, 0), (0.0117, 0.0117, 0.0117), rot('x', 90), nu=n(14, 6), nv=n(10, 4))
         xx, yy, ww, hh = R_('eye')
         L = e.V
         e.UV = np.stack([xx + (0.5 + L[:, 0] / 0.0235) * ww, yy + (0.5 - L[:, 1] / 0.0235) * hh], 1)
-        if lod < 2:
+        if lod != 2:
             M.add(e.transformed(Rh, ep))
             # heavy upper lid and a low lower lid so the eyes are not wide open
-            for ln, off, rad in (('lidU', (0, V.get('lidy', 0.0050), 0.0012), (0.0130, 0.0090, 0.0130)), ('lidL', (0, V.get('lidl', -0.0090), 0.0006), (0.0124, 0.0040, 0.0124))):
+            lidy_, lidl_ = (V.get('lidy', 0.0050) + (0.0045 if D.level >= 3 else 0), V.get('lidl', -0.0090) - (0.0012 if D.level >= 3 else 0))
+            for ln, off, rad in (('lidU', (0, lidy_, 0.0012), (0.0130, 0.0090, 0.0130)), ('lidL', (0, lidl_, 0.0006), (0.0124, 0.0040, 0.0124))):
                 lid = ellipsoid(nm + ln, 'skin', off, rad, nu=n(14, 6), nv=n(8, 4))
                 x0, y0, du, dv = R_('skin'); lid.UV = np.tile([x0 + du * 0.5, y0 + dv * 0.5], (len(lid.V), 1))
-                M.add(lid.transformed(Rh, ep))
+                lw = lid.transformed(Rh, ep)
+                if D.level >= 3:   # hero: lids take their colour from the painted face so they match the skin around the eye
+                    lw.UV = head_uv(lw.V); lw.mat = 'face'
+                M.add(lw)
     # hands, feet
     def skin_uv(Vw):
         x, y, w, h = R_('skin')
@@ -358,7 +478,7 @@ def add_garments(c, M, tor, V, D):
     if D.level != 2:
         # tenugui wrapped round the neck, hides the neck-to-chest seam and the ragged lower rim of the head mesh
         nk = [c.S0 + c.ey * 0.49, c.S0 + c.ey * 0.54, pose.pt('neck01'), pose.pt('neck02'), pose.pt('neck03'), pose.pt('neck03', 'tail'), pose.pt('neck03', 'tail') + c.ey * 0.028]
-        M.add(limb('neckwrap', 'kimono', np.array(nk), [0.066, 0.062, 0.060, 0.059, 0.058, 0.056, 0.050], n=n(24, 8), hint=tuple(c.ez), uv_rect=R_('kimono'), cap_rings=1))
+        M.add(limb('neckwrap', 'kimono', np.array(nk), [0.066, 0.062, 0.060, 0.059, 0.058, 0.057, 0.054], n=n(24, 8), hint=tuple(c.ez), uv_rect=R_('kimono'), cap_rings=1))
     # sleeves
     for side, sx in SIDES:
         h = c.info['hand' + side]
@@ -370,7 +490,8 @@ def add_garments(c, M, tor, V, D):
         arm_cls = ['arm' + side]
         M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8),
                            lambda s: 0.15 * np.sin(np.pi * min(1, s * 1.1)) ** 1.3 + 0.025,
-                           lambda s: 0.012 - 0.008 * s, fold=0.10, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0))
+                           lambda s: 0.012 - 0.008 * s, fold=0.10 if D.level < 3 else 0.16, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0,
+                           creases=((0.50, 0.075, 0.12, 1.6), (0.08, 0.06, 0.10, 1.4), (0.88, 0.04, 0.08, 1.2)) if D.level >= 3 else ()))
     # hakama (wide trousers) and leg wraps
     for side, sx in SIDES:
         Hh = pose.pt('upperleg01.' + side)
@@ -498,7 +619,7 @@ def add_armour(c, M, tor, V, D):
         out = c.ex * sx
         yaw_n = nz(out * 0.8 + c.ey * 0.35 + c.ez * 0.2)
         yaw_n = nz(yaw_n - down * np.dot(yaw_n, down))
-        base = S + yaw_n * 0.045 + c.ey * 0.035
+        base = S + yaw_n * (0.034 if D.level != 2 else 0.045) + c.ey * 0.030
         for k in range(ns):
             top = k * 0.062
             w = 0.15 + 0.012 * k
@@ -507,13 +628,19 @@ def add_armour(c, M, tor, V, D):
             wid = nz(np.cross(down, yaw_n))
             for i in range(nz_):
                 z = (i / (nz_ - 1) - 0.5) * w
-                bulge = 0.045 * (1 - (2 * z / w) ** 2)
+                bulge = (0.045 if D.level == 2 else 0.032) * (1 - (2 * z / w) ** 2)
                 for j in range(nzv):
                     dd = top + 0.070 * j / (nzv - 1)
                     G[i, j] = base + down * dd + wid * z + yaw_n * (0.004 * k + bulge * 0.65)
             if D.level != 2:
                 G = uneven(G, down, 0.0035 if D.level < 3 else 0.0045, k * 5 + (1 if side == 'L' else 2))
             M.add(patch_solid('sode%s%d' % (side, k), 'lamep', G, 0.009, R_('lamep'), normal_hint=yaw_n))
+            if D.level >= 3 and k == 0:   # the top plate hangs from cords that run up over the shoulder to the strap on the chest/back
+                for q, zf in enumerate((-0.30, 0.30)):
+                    top = G[int(round((nz_ - 1) * (0.5 + zf))), 0]
+                    sh0 = S + c.ey * 0.060 + wid * zf * w * 0.25 + yaw_n * 0.004
+                    mid = (top + sh0) / 2 + yaw_n * 0.012
+                    M.add(limb('sodecord%s%d' % (side, q), 'lacing', np.array([top, mid, sh0]), [0.0034] * 3, n=6, hint=tuple(yaw_n), uv_rect=R_('lacing'), cap_rings=1))
     # kote (forearm armour), suneate (shin guards)
     for side, sx in SIDES:
         h = c.info['hand' + side]

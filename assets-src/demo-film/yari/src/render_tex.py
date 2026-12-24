@@ -1,10 +1,10 @@
 """Cycles render of exported glbs with their PBR textures (Blender render, not the game).
 python render_tex.py out.png res view1,view2 glb1 [glb2 ...]  (glbs are placed side by side along X per view)"""
-import sys, math, bpy, mathutils
+import os, sys, math, bpy, mathutils
 from PIL import Image
 out, res, views = sys.argv[1], int(sys.argv[2]), sys.argv[3].split(',')
 glbs = sys.argv[4:]
-CAMS = {'hz1': (0.9, -1.9, 1.5, 0, -0.85, 1.1, 45), 'hz2': (-0.9, -1.9, 1.5, 0, -0.85, 1.1, 45), 'face': (0.35, -1.5, 1.75, 0, -0.45, 1.6, 40), 'hands': (0.55, -1.5, 1.45, 0, 0.3, 1.05, 50), 'hands2': (-0.7, -1.3, 1.3, 0, 0.3, 1.0, 50), 'front': (0, -5.0, 1.15, 0, 0, 1.05, 42), 'back': (0, 5.0, 1.15, 0, 0, 1.05, 42), 'side': (5.0, 0, 1.15, 0, 0, 1.05, 42), 'top': (0, -2.6, 4.4, 0, 0, .95, 42),
+CAMS = {'hz1': (0.9, -1.9, 1.5, 0, -0.85, 1.1, 45), 'hz2': (-0.9, -1.9, 1.5, 0, -0.85, 1.1, 45), 'face': (0.35, -1.5, 1.75, 0, -0.45, 1.6, 40), 'eyes': (0.05, -0.45, 1.64, 0, 0, 1.6, 60), 'head': (0.12, -1.0, 1.62, 0, 0, 1.52, 85), 'headfront': (0.0, -1.0, 1.55, 0, 0, 1.52, 85), 'shoulders': (0.2, -1.5, 1.5, 0, 0, 1.42, 70), 'hands': (0.55, -1.5, 1.45, 0, 0.3, 1.05, 50), 'hands2': (-0.7, -1.3, 1.3, 0, 0.3, 1.0, 50), 'front': (0, -5.0, 1.15, 0, 0, 1.05, 42), 'back': (0, 5.0, 1.15, 0, 0, 1.05, 42), 'side': (5.0, 0, 1.15, 0, 0, 1.05, 42), 'top': (0, -2.6, 4.4, 0, 0, .95, 42),
         'close': (0.25, -1.55, 1.55, 0, 0, 1.4, 60), 'closeb': (-0.25, 1.55, 1.55, 0, 0, 1.4, 60)}
 ims = []
 for g in glbs:
@@ -16,7 +16,7 @@ for g in glbs:
             if o.type == 'MESH':
                 for m in o.data.materials:
                     m.use_backface_culling = True
-        s = bpy.data.lights.new('s', 'SUN'); s.energy = 3.2; so = bpy.data.objects.new('s', s); sc.collection.objects.link(so); so.rotation_euler = (math.radians(50), 0, math.radians(-30))
+        s = bpy.data.lights.new('s', 'SUN'); s.energy = 3.2; so = bpy.data.objects.new('s', s); sc.collection.objects.link(so); so.rotation_euler = (math.radians(50), 0, math.radians(-30)) if not os.environ.get('LOWSIDE') else (math.radians(78), 0, math.radians(-62))
         w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (.6, .63, .68, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 1.0
         sc.render.engine = 'CYCLES'; sc.cycles.samples = 24; sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False
         sc.render.resolution_x = res; sc.render.resolution_y = int(res * 1.3)

@@ -40,7 +40,7 @@ def run_params(phi):
     P['feet'] = dict(L=L, R=R)
     P['lean'] = 22 + 1.5 * np.cos(4 * np.pi * phi); P['twist'] = -8 * c2; P['pyaw'] = 3 * c2
     P['roll'] = 3 * c2; P['head'] = (8 * c2, -12 + 2 * np.sin(4 * np.pi * phi)); P['hroll'] = -1.5 * 3 * c2
-    P['sp'] = dict(P['sp'], off=(-0.08, 0.18 + 0.015 * np.sin(4 * np.pi * phi), 0.30))
+    P['sp'] = dict(P['sp'], off=(0.0, 0.20 + 0.015 * np.sin(4 * np.pi * phi), 0.24))
     return P
 
 

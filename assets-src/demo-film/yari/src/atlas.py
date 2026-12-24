@@ -27,6 +27,7 @@ RECTS = {
     'nobori':  (1024, 2048, 512, 512),
     'wood':    (1536, 2048, 512, 512),
     'lamep':   (0,    2560, 512, 512),   # lame plates with chipped, worn edges (skirt, shoulder)
+    'teeth':   (1024, 2560, 256, 256),   # hero teeth: stained, off-white
     'lacqp':   (512,  2560, 512, 512),   # lacquer plates with chipped, worn edges (chest, forearm, shin)
 }
 RECTS = {k: tuple(v * K for v in r) for k, r in RECTS.items()}

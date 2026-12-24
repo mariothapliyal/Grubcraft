@@ -13,8 +13,8 @@ PAL = {
             cord=(150, 136, 108), brass=(150, 132, 90), wear=0.55, face_age=1, beard=False, tabi=(84, 74, 60), leather=(92, 62, 40), seed=11, skin=(188, 138, 100), expr='shout'),
     2: dict(lacquer=(30, 33, 40), lacing=(46, 42, 40), kimono=(72, 96, 146), hakama=(28, 42, 94), tsuka=(60, 44, 32), banner=(72, 112, 196),
             cord=(140, 128, 104), brass=(146, 130, 92), wear=0.8, face_age=0, beard=False, tabi=(92, 84, 70), leather=(84, 62, 46), seed=22, skin=(206, 158, 120), expr='snarl'),
-    4: dict(lacquer=(36, 30, 28), lacing=(66, 54, 42), kimono=(50, 74, 132), hakama=(36, 54, 108), tsuka=(54, 38, 28), banner=(74, 116, 200),
-            cord=(148, 130, 100), brass=(150, 132, 90), wear=0.9, face_age=2, beard=True, tabi=(70, 60, 48), leather=(76, 54, 38), seed=44, skin=(176, 124, 90), expr='snarl'),
+    4: dict(lacquer=(36, 30, 28), lacing=(66, 54, 42), kimono=(62, 76, 112), hakama=(44, 56, 92), tsuka=(54, 38, 28), banner=(74, 116, 200),
+            cord=(148, 130, 100), brass=(150, 132, 90), wear=0.9, face_age=2, beard=True, tabi=(70, 60, 48), leather=(76, 54, 38), seed=44, skin=(176, 124, 90), expr='hero_shout', hero=True, paint_eyes=False),
     3: dict(lacquer=(48, 38, 32), lacing=(60, 50, 40), kimono=(30, 44, 100), hakama=(58, 80, 130), tsuka=(62, 40, 28), banner=(84, 126, 210),
             cord=(158, 142, 112), brass=(150, 132, 90), wear=0.7, face_age=2, beard=True, tabi=(76, 66, 54), leather=(70, 50, 36), seed=33, skin=(168, 118, 84), expr='grim'),
 }
@@ -284,26 +284,46 @@ def paint_face(P, h, w, rng):
     d.rectangle([0, 0, W, px(0, 0.058)[1]], fill=hair)
     for sx in (-1, 1):
         d.polygon([px(sx * 0.07, 0.058), px(sx * 0.098, 0.058), px(sx * 0.098, -0.01), px(sx * 0.082, 0.0)], fill=hair)
-    # eyes: sclera, iris, lid lines
+    # eyes: sclera, iris, lid lines (the hero's real eyes are modelled, so nothing is painted there)
+    PE = P.get('paint_eyes', True)
+    de = d if PE else ImageDraw.Draw(Image.new('RGBA', (8, 8)))
+    ele = ell if PE else (lambda *a, **k: None)
     for sx in (-1, 1):
         ex = sx * 0.033
-        d.polygon([px(ex - sx * 0.013, 0.0), px(ex, 0.0072), px(ex + sx * 0.013, 0.001), px(ex, -0.0050)], fill=(222, 214, 200, 255))
-        ell(ex + sx * 0.0005, 0.0008, 0.0050, 0.0052, (38, 24, 18, 255))
-        ell(ex + sx * 0.0005, 0.0008, 0.0022, 0.0022, (8, 6, 6, 255))
-        ell(ex - sx * 0.0012, 0.0030, 0.0009, 0.0009, (250, 250, 250, 220))
-        d.line([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0074), px(ex + sx * 0.0135, 0.0012)], fill=(25, 15, 12, 255), width=int(1.8 * SS))
-        d.line([px(ex - sx * 0.012, -0.0004), px(ex, -0.0055), px(ex + sx * 0.0125, 0.0004)], fill=(80, 45, 38, 200), width=int(1.2 * SS))
+        de.polygon([px(ex - sx * 0.013, 0.0), px(ex, 0.0072), px(ex + sx * 0.013, 0.001), px(ex, -0.0050)], fill=(222, 214, 200, 255))
+        ele(ex + sx * 0.0005, 0.0008, 0.0050, 0.0052, (38, 24, 18, 255))
+        ele(ex + sx * 0.0005, 0.0008, 0.0022, 0.0022, (8, 6, 6, 255))
+        ele(ex - sx * 0.0012, 0.0030, 0.0009, 0.0009, (250, 250, 250, 220))
+        de.line([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0074), px(ex + sx * 0.0135, 0.0012)], fill=(25, 15, 12, 255), width=int(1.8 * SS))
+        de.line([px(ex - sx * 0.012, -0.0004), px(ex, -0.0055), px(ex + sx * 0.0125, 0.0004)], fill=(80, 45, 38, 200), width=int(1.2 * SS))
         # heavy upper lid (eyes half closed, not staring); battle faces narrow further
-        lidy = {'calm': 0.0014, 'shout': 0.0006, 'snarl': 0.0000, 'grim': 0.0003}[P.get('expr', 'calm')]
+        lidy = {'calm': 0.0014, 'shout': 0.0006, 'hero_shout': 0.0006, 'snarl': 0.0000, 'grim': 0.0003}[P.get('expr', 'calm')]
         sk = tuple(int(v * 0.80) for v in skin) + (255,)
-        d.polygon([px(ex - sx * 0.0140, 0.0006), px(ex - sx * 0.007, 0.0070), px(ex + sx * 0.007, 0.0072), px(ex + sx * 0.0140, 0.0014),
+        de.polygon([px(ex - sx * 0.0140, 0.0006), px(ex - sx * 0.007, 0.0070), px(ex + sx * 0.007, 0.0072), px(ex + sx * 0.0140, 0.0014),
                    px(ex + sx * 0.0125, 0.0003), px(ex, lidy), px(ex - sx * 0.0125, -0.0004)], fill=sk)
-        d.line([px(ex - sx * 0.0125, -0.0004), px(ex, lidy), px(ex + sx * 0.0125, 0.0000)], fill=(25, 15, 12, 255), width=int(2.0 * SS))
+        de.line([px(ex - sx * 0.0125, -0.0004), px(ex, lidy), px(ex + sx * 0.0125, 0.0000)], fill=(25, 15, 12, 255), width=int(2.0 * SS))
         # eyebrow
         xp = P.get('expr', 'calm')
-        dyi, dym, dyo, bw_ = {'calm': (0, 0, 0, 3.4), 'shout': (-0.0090, -0.0050, 0.0010, 4.6), 'snarl': (-0.0110, -0.0060, 0.0, 4.8), 'grim': (-0.0045, -0.0040, -0.0020, 4.4)}[xp]
+        dyi, dym, dyo, bw_ = {'calm': (0, 0, 0, 3.4), 'shout': (-0.0090, -0.0050, 0.0010, 4.6), 'hero_shout': (-0.0090, -0.0050, 0.0010, 4.6), 'snarl': (-0.0110, -0.0060, 0.0, 4.8), 'grim': (-0.0045, -0.0040, -0.0020, 4.4)}[xp]
         br = [px(sx * 0.014, 0.0245 + dyi), px(sx * 0.030, 0.0315 + dym), px(sx * 0.050, 0.0285 + dyo), px(sx * 0.058, 0.0205 + dyo)]
-        d.line(br, fill=(20, 15, 12, 255) if age != 1 else (70, 66, 62, 255), width=int((bw_ if age else bw_ - 0.8) * SS))
+        bm = [(sx * 0.014, 0.0245 + dyi), (sx * 0.030, 0.0315 + dym), (sx * 0.050, 0.0285 + dyo), (sx * 0.058, 0.0205 + dyo)]
+        brng = np.random.default_rng(P['seed'] + 17 + (3 if sx > 0 else 0))
+        seg = np.array(bm); cum = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(seg, axis=0), axis=1))]); cum /= cum[-1]
+        hc = (20, 15, 12) if age != 1 else (84, 80, 76)
+        thick = (0.0042 if age else 0.0032) * (bw_ / 4.0)
+        for _ in range(520):
+            tt = brng.random()
+            bx = np.interp(tt, cum, seg[:, 0]); by = np.interp(tt, cum, seg[:, 1])
+            tx = np.interp(min(tt + 0.05, 1), cum, seg[:, 0]) - np.interp(max(tt - 0.05, 0), cum, seg[:, 0]); ty = np.interp(min(tt + 0.05, 1), cum, seg[:, 1]) - np.interp(max(tt - 0.05, 0), cum, seg[:, 1])
+            tl = np.hypot(tx, ty) + 1e-9; tx, ty = tx / tl, ty / tl
+            off = (brng.random() - 0.5) * thick * (1.0 - 0.55 * tt)
+            x0, y0 = bx - ty * off, by + tx * off
+            ln = brng.uniform(0.0035, 0.0070)
+            ang = brng.uniform(-0.35, 0.35) + (0.5 if tt < 0.4 else 0.0)
+            ca, sa = np.cos(ang), np.sin(ang)
+            x1, y1 = x0 + (tx * ca - ty * sa) * ln, y0 + (tx * sa + ty * ca) * ln
+            g = int(brng.uniform(0.7, 1.35) * 20) if age != 1 else int(brng.uniform(60, 120))
+            d.line([px(x0, y0), px(x1, y1)], fill=(hc[0] + g // 3, hc[1] + g // 4, hc[2] + g // 5, int(brng.uniform(150, 245))), width=max(1, int(brng.uniform(0.7, 1.3) * SS)))
         if xp != 'calm':   # shadow under the pulled-down brow, glabella furrow
             sell(sx * 0.030, 0.0195 + dym, 0.026, 0.006, (30, 14, 10, 120))
             d.line([px(sx * 0.008, 0.030), px(sx * 0.010, 0.0185)], fill=(90, 50, 40, 190), width=int(1.6 * SS))
@@ -313,12 +333,17 @@ def paint_face(P, h, w, rng):
         d.line([px(sx * 0.010, -0.002), px(sx * 0.014, -0.022), px(sx * 0.0125, -0.0300)], fill=(150, 90, 70, 120), width=2 * SS)
     # mouth
     xp = P.get('expr', 'calm')
-    if xp == 'shout':      # mouth open in a roar: dark cavity, top teeth, tongue, stretched lips
+    if xp in ('shout', 'hero_shout'):      # mouth open in a roar: dark cavity, top teeth, tongue, stretched lips
         ell(0, -0.0585, 0.0235, 0.0165, (150, 70, 62, 255))
         ell(0, -0.0600, 0.0195, 0.0130, (34, 8, 10, 255))
-        d.polygon([px(-0.0165, -0.0508), px(0.0165, -0.0508), px(0.0150, -0.0572), px(-0.0150, -0.0572)], fill=(226, 218, 196, 255))
-        for k in range(-5, 6):
-            d.line([px(k * 0.0030, -0.0510), px(k * 0.0028, -0.0572)], fill=(120, 100, 84, 200), width=SS)
+        trng = np.random.default_rng(P['seed'] + 3)
+        if xp == 'shout':
+            xk = -0.0165
+            while xk < 0.0165:
+                wd = trng.uniform(0.0020, 0.0042); bt = -0.0572 + trng.uniform(-0.0010, 0.0006); g = int(trng.uniform(176, 214))
+                d.polygon([px(xk, -0.0508), px(xk + wd, -0.0508), px(xk + wd * 0.9, bt), px(xk + wd * 0.1, bt - 0.0004)], fill=(g, g - 12, g - 44, 255))
+                d.line([px(xk + wd, -0.0508), px(xk + wd * 0.95, bt)], fill=(70, 50, 40, 230), width=SS)
+                xk += wd + trng.uniform(0.0, 0.0006)
         ell(0, -0.0660, 0.0120, 0.0055, (170, 70, 70, 255))
         d.line([px(-0.0235, -0.0585), px(0, -0.0470), px(0.0235, -0.0585)], fill=(90, 40, 36, 255), width=int(1.4 * SS))
         for sx in (-1, 1):
@@ -355,7 +380,7 @@ def paint_face(P, h, w, rng):
             y = -hr.uniform(0.044, 0.130)
             half = 0.026 + (0.040 - 0.026) * np.clip((-y - 0.044) / 0.071, 0, 1) if -y < 0.115 else 0.040 * (1 - (-y - 0.115) / 0.02)
             x = hr.uniform(-1, 1) * half
-            if (0.0480 < -y < 0.0740 and abs(x) < 0.026 and P.get('expr') in ('shout', 'snarl')) or (-0.0595 < y < -0.0500 and abs(x) < 0.019):
+            if (0.0480 < -y < 0.0740 and abs(x) < 0.026 and P.get('expr') in ('shout', 'snarl', 'hero_shout')) or (-0.0595 < y < -0.0500 and abs(x) < 0.019):
                 continue
             if -y > 0.052 and -y < 0.070 and abs(x) < 0.030 and hr.random() < 0.55:
                 continue
@@ -373,6 +398,24 @@ def paint_face(P, h, w, rng):
             d.line([px(sx * 0.022, -0.045), px(sx * 0.03, -0.060)], fill=(120, 80, 62, 130), width=SS)
     if age == 2:
         d.line([px(0.048, 0.022), px(0.036, -0.014)], fill=(150, 80, 72, 200), width=int(1.2 * SS))   # scar
+    if P.get('hero'):
+        crng = np.random.default_rng(P['seed'] + 9)
+        for sx in (-1, 1):
+            for k in range(5):
+                a0 = np.radians(-30 + k * 26); L0 = crng.uniform(0.010, 0.017)
+                x0 = sx * 0.0485; y0 = 0.001 + 0.0012 * (k - 2)
+                d.line([px(x0, y0), px(x0 + sx * L0 * np.cos(a0), y0 + L0 * np.sin(a0))], fill=(96, 56, 46, 150), width=max(1, int(1.2 * SS)))
+            for k in range(3):
+                d.arc([px(sx * 0.033 - 0.014, -0.006 - 0.004 * k), px(sx * 0.033 + 0.014, -0.020 - 0.004 * k)], 20, 160, fill=(104, 62, 52, 90), width=max(1, SS))
+        for fy in (0.044, 0.051, 0.058):
+            d.line([px(-0.036, fy), px(-0.012, fy + 0.0025), px(0.012, fy + 0.0025), px(0.036, fy)], fill=(100, 60, 50, 110), width=max(1, int(1.3 * SS)))
+        for _ in range(7000):
+            x = crng.uniform(-0.062, 0.062); y = -crng.uniform(0.030, 0.125)
+            inside = (abs(x) < 0.04 + 0.02 * (y > -0.075)) and (y < -0.040 or abs(x) > 0.03)
+            if not inside or (abs(x) < 0.02 and -0.058 < y < -0.040) or (abs(x) < 0.026 and -0.075 < y < -0.050):
+                continue
+            g = int(crng.uniform(34, 70))
+            d.line([px(x, y), px(x + crng.uniform(-0.0012, 0.0012), y - crng.uniform(0.0015, 0.0035))], fill=(g, g - 4, g - 6, int(crng.uniform(70, 150))), width=max(1, int(0.8 * SS)))
     sh = sh.filter(ImageFilter.GaussianBlur(5 * SS))
     full = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     full = Image.alpha_composite(full, sh)
@@ -385,6 +428,21 @@ def paint_face(P, h, w, rng):
     edge = np.clip(np.abs(np.linspace(-1, 1, w)) * 1.0 - 0.80, 0, 0.2) / 0.2
     rgb = rgb * (1 - edge[None, :, None] * 0.0)
     ht = ht * 0.5
+    if P.get('hero'):
+        prng = np.random.default_rng(P['seed'] + 21)
+        pore = fbm(h, w, prng, 130, 3)
+        pores = blur((pore > 0.72) * 1.0, 0.7 * w / 512.0)
+        fine = fbm(h, w, prng, 260, 2)
+        ht = ht + 0.55 * fine - 0.9 * pores
+        rgb = rgb * (1 - 0.18 * pores[..., None]) * (0.96 + 0.08 * fine[..., None])
+        yy, xx = np.mgrid[0:h, 0:w].astype(float)
+        u = (xx / w - 0.5) * 0.20; v = (0.5 - yy / h) * 0.27 - 0.010
+        zones = np.exp(-((u / 0.05) ** 2 + ((v - 0.055) / 0.05) ** 2)) + np.exp(-(((np.abs(u) - 0.045) / 0.02) ** 2 + ((v + 0.01) / 0.03) ** 2)) + np.exp(-((u / 0.012) ** 2 + ((v + 0.01) / 0.045) ** 2))
+        sweat = np.clip(zones, 0, 1) * (0.5 + 0.7 * fbm(h, w, prng, 9, 4))
+        ro = np.clip(ro + 0.12, 0, 1) * (1 - 0.50 * np.clip((sweat - 0.35) * 2.0, 0, 1))
+        rgb = rgb * (1 - 0.10 * np.clip(sweat, 0, 1)[..., None])
+        grime = np.clip(fbm(h, w, prng, 5, 5) * 1.6 - 0.75, 0, 1) * (0.4 + 0.6 * np.clip(-v / 0.12, 0, 1) + 0.3 * (np.abs(u) > 0.05))
+        rgb = rgb * (1 - 0.35 * grime[..., None]) + col((64, 48, 36)) * 0.35 * grime[..., None]
     return rgb, ht, ro, me
 
 
@@ -527,12 +585,17 @@ def paint_tabi(P, h, w, rng):
 def paint_eye(P, h, w, rng):
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
     u = xx / w; v = yy / h
-    rgb = np.ones((h, w, 3)) * col((232, 226, 216))
+    n = fbm(h, w, rng, 10, 4)
+    rgb = np.ones((h, w, 3)) * col((214, 204, 190)) * (0.88 + 0.16 * n[..., None])
+    red = np.clip(fbm(h, w, rng, 18, 3) - 0.62, 0, 1) * 2.0
+    rgb = rgb * (1 - 0.35 * red[..., None]) + col((150, 70, 60)) * 0.35 * red[..., None]
     r = np.hypot(u - 0.5, (v - 0.5) * 2.0)
-    iris = r < 0.16
-    rgb = np.where(iris[..., None], col((58, 36, 24)) * (0.7 + 0.6 * fbm(h, w, rng, 8, 3))[..., None], rgb)
-    rgb = np.where((r < 0.07)[..., None], col((8, 6, 6)), rgb)
-    return rgb, np.zeros((h, w)), np.full((h, w), 0.12), np.zeros((h, w))
+    rim = np.clip((r - 0.12) / 0.05, 0, 1)
+    iris_c = col((128, 88, 48)) * (0.55 + 0.9 * fbm(h, w, rng, 24, 3))[..., None]
+    iris_c = iris_c * (1 - 0.55 * rim[..., None])
+    rgb = np.where((r < 0.17)[..., None], iris_c, rgb)
+    rgb = np.where((r < 0.065)[..., None], col((6, 5, 5)), rgb)
+    return rgb, np.zeros((h, w)), np.full((h, w), 0.10), np.zeros((h, w))
 
 
 def draw_crest(size=340):
@@ -610,6 +673,17 @@ def paint_lamep(P, h, w, rng):
     return edge_chips(*r, rng)
 
 
+def paint_teeth(P, h, w, rng):
+    base = col((196, 182, 146))
+    n1 = fbm(h, w, rng, 6, 4); n2 = fbm(h, w, rng, 30, 3)
+    rgb = base * (0.80 + 0.35 * n1[..., None])
+    stain = np.clip((n2 - 0.55) * 3, 0, 1)
+    rgb = rgb * (1 - 0.45 * stain[..., None]) + col((92, 66, 38)) * 0.45 * stain[..., None]
+    v = np.linspace(0, 1, h)[:, None] * np.ones((1, w))
+    rgb = rgb * (1 - 0.25 * np.clip(v * 2 - 1, 0, 1)[..., None])
+    return rgb, 0.3 * n2, 0.35 + 0.2 * n1, np.zeros((h, w))
+
+
 def paint_lacqp(P, h, w, rng):
     r = paint_lacquer(P, h, w, rng)
     return edge_chips(*r, rng)
@@ -621,7 +695,7 @@ PAINT = {
     'skin': paint_skin,
     'lacquer': paint_lacquer,
     'lacing': paint_lace,
-    'lame': paint_lame, 'lamep': paint_lamep, 'lacqp': paint_lacqp,
+    'lame': paint_lame, 'lamep': paint_lamep, 'lacqp': paint_lacqp, 'teeth': paint_teeth,
     'kimono': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['kimono'], 'Fabric045', 0.15),
     'hakama': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['hakama'], 'Fabric062', 0.7, stripes=0, gain=1.0),
     'leather': paint_scan_leather,
@@ -635,7 +709,7 @@ PAINT = {
     'cord': paint_cord,
     'tabi': paint_tabi,
 }
-NORMAL_STRENGTH = {'face': 0.4, 'skin': 0.5, 'lacquer': 1.4, 'lacing': 2.2, 'lame': 2.0, 'lamep': 2.0, 'lacqp': 1.4, 'kimono': 1.2, 'hakama': 1.4, 'leather': 1.5, 'metal': 1.2,
+NORMAL_STRENGTH = {'face': 0.9 if HERO else 0.4, 'skin': 0.5, 'lacquer': 1.4, 'lacing': 2.2, 'lame': 2.0, 'lamep': 2.0, 'lacqp': 1.4, 'kimono': 2.2 if HERO else 1.2, 'hakama': 1.4, 'leather': 1.5, 'metal': 1.2,
                    'hair': 1.0, 'straw': 2.0, 'tsuka': 2.2, 'saya': 0.5, 'blade': 0.4, 'brass': 0.8, 'cord': 2.0, 'tabi': 1.2}
 
 
@@ -656,6 +730,10 @@ def mudify(name, rgb, ht, ro, me, rng, k):
     sp = np.clip(blur(sp, 2.2) * 40 * (0.6 + 0.4 * v) - 0.35, 0, 1) * k
     m = np.clip(np.maximum(mudm, sp), 0, 1)
     mud_c = col((58, 44, 32)) * (0.75 + 0.5 * n2[..., None])
+    if name in ('kimono', 'hakama', 'banner'):
+        wp = np.clip((fbm(h, w, rng, 4, 4) - 0.52) * 5.0, 0, 1) * k
+        rgb = rgb * (1 - 0.38 * wp[..., None])
+        ro = ro * (1 - 0.45 * wp)
     rgb = rgb * (1 - 0.35 * wet[..., None]) * 1.0
     rgb = rgb * (1 - m[..., None]) + mud_c * m[..., None]
     ro = ro * (1 - 0.55 * wet) * (1 - m) + (0.92 * m + 0.0)
