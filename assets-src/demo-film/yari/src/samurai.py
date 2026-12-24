@@ -86,7 +86,7 @@ VARIANTS = {
     1: dict(name='A', banner=True, sode=2, kote=False, jaw=1.0, nose=1.0, brow=1.0, hatR=0.235, hatH=0.112, lidy=0.0040, lidl=-0.0080),
     2: dict(name='B', banner=False, sode=0, kote=False, jaw=0.90, nose=0.88, brow=0.8, hatR=0.255, hatH=0.098, lidy=0.0034, lidl=-0.0076),
     3: dict(name='C', banner=True, bw=0.07, sode=1, kote=True, jaw=1.10, nose=1.10, brow=1.35, hatR=0.222, hatH=0.128, lidy=0.0037, lidl=-0.0078),
-    4: dict(name='H', banner=True, bw=0.07, sode=3, kote=True, jaw=1.12, nose=1.05, brow=1.45, hatR=0.236, hatH=0.118, lidy=0.0035, lidl=-0.0077),
+    4: dict(name='H', banner=False, bw=0.07, sode=3, kote=True, jaw=1.12, nose=1.05, brow=1.45, hatR=0.236, hatH=0.118, lidy=0.0035, lidl=-0.0077),
 }
 
 

@@ -10,13 +10,13 @@ HERO = os.environ.get('HERO_TEX') == '1'
 PAL = {
     # one colour set: deep natural indigo cloth (faded, hem dirt), no red; skin, wood, iron, lacquer stay unsaturated
     1: dict(lacquer=(34, 30, 30), lacing=(52, 44, 38), kimono=(40, 60, 124), hakama=(32, 48, 108), tsuka=(30, 27, 30), banner=(78, 120, 204),
-            cord=(150, 136, 108), brass=(150, 132, 90), wear=0.55, face_age=1, beard=False, tabi=(84, 74, 60), leather=(92, 62, 40), seed=11, skin=(188, 138, 100), expr='shout'),
+            cord=(150, 136, 108), brass=(150, 132, 90), wear=0.55, face_age=1, beard=False, tabi=(84, 74, 60), leather=(92, 62, 40), seed=11, skin=(188, 138, 100), expr='shout', paint_eyes=False),
     2: dict(lacquer=(30, 33, 40), lacing=(46, 42, 40), kimono=(72, 96, 146), hakama=(28, 42, 94), tsuka=(60, 44, 32), banner=(72, 112, 196),
-            cord=(140, 128, 104), brass=(146, 130, 92), wear=0.8, face_age=0, beard=False, tabi=(92, 84, 70), leather=(84, 62, 46), seed=22, skin=(206, 158, 120), expr='snarl'),
+            cord=(140, 128, 104), brass=(146, 130, 92), wear=0.8, face_age=0, beard=False, tabi=(92, 84, 70), leather=(84, 62, 46), seed=22, skin=(206, 158, 120), expr='snarl', paint_eyes=False),
     4: dict(lacquer=(36, 30, 28), lacing=(66, 54, 42), kimono=(62, 76, 112), hakama=(44, 56, 92), tsuka=(54, 38, 28), banner=(74, 116, 200),
             cord=(148, 130, 100), brass=(150, 132, 90), wear=0.9, face_age=2, beard=True, tabi=(70, 60, 48), leather=(76, 54, 38), seed=44, skin=(176, 124, 90), expr='hero_shout', hero=True, paint_eyes=False),
     3: dict(lacquer=(48, 38, 32), lacing=(60, 50, 40), kimono=(30, 44, 100), hakama=(58, 80, 130), tsuka=(62, 40, 28), banner=(84, 126, 210),
-            cord=(158, 142, 112), brass=(150, 132, 90), wear=0.7, face_age=2, beard=True, tabi=(76, 66, 54), leather=(70, 50, 36), seed=33, skin=(168, 118, 84), expr='grim'),
+            cord=(158, 142, 112), brass=(150, 132, 90), wear=0.7, face_age=2, beard=True, tabi=(76, 66, 54), leather=(70, 50, 36), seed=33, skin=(168, 118, 84), expr='grim', paint_eyes=False),
 }
 
 
@@ -330,7 +330,8 @@ def paint_face(P, h, w, rng):
     # nose: nostrils, nose line
     for sx in (-1, 1):
         ell(sx * 0.0075, -0.0335, 0.0040, 0.0025, (50, 22, 20, 230))
-        d.line([px(sx * 0.010, -0.002), px(sx * 0.014, -0.022), px(sx * 0.0125, -0.0300)], fill=(150, 90, 70, 120), width=2 * SS)
+        if not P.get('hero'):
+            d.line([px(sx * 0.010, -0.002), px(sx * 0.014, -0.022), px(sx * 0.0125, -0.0300)], fill=(150, 90, 70, 120), width=2 * SS)
     # mouth
     xp = P.get('expr', 'calm')
     if xp in ('shout', 'hero_shout'):      # mouth open in a roar: dark cavity, top teeth, tongue, stretched lips
@@ -410,12 +411,26 @@ def paint_face(P, h, w, rng):
         for fy in (0.044, 0.051, 0.058):
             d.line([px(-0.036, fy), px(-0.012, fy + 0.0025), px(0.012, fy + 0.0025), px(0.036, fy)], fill=(100, 60, 50, 110), width=max(1, int(1.3 * SS)))
         for _ in range(7000):
-            x = crng.uniform(-0.062, 0.062); y = -crng.uniform(0.030, 0.125)
-            inside = (abs(x) < 0.04 + 0.02 * (y > -0.075)) and (y < -0.040 or abs(x) > 0.03)
+            x = crng.uniform(-0.074, 0.074); y = -crng.uniform(0.030, 0.150)
+            ex_ = 0.040 + 0.020 * (y > -0.075)
+            soft = np.clip((ex_ + 0.012 - abs(x)) / 0.022, 0, 1) * np.clip((-y - 0.030) / 0.022, 0, 1) * np.clip((0.130 + y) / 0.020, 0, 1)
+            inside = crng.random() < soft and (y < -0.040 or abs(x) > 0.03)
             if not inside or (abs(x) < 0.02 and -0.058 < y < -0.040) or (abs(x) < 0.026 and -0.075 < y < -0.050):
                 continue
             g = int(crng.uniform(34, 70))
             d.line([px(x, y), px(x + crng.uniform(-0.0012, 0.0012), y - crng.uniform(0.0015, 0.0035))], fill=(g, g - 4, g - 6, int(crng.uniform(70, 150))), width=max(1, int(0.8 * SS)))
+    if P.get('hero'):
+        mrng = np.random.default_rng(P['seed'] + 77)
+        for _ in range(90):   # dried mud: flecks and a few crusts, heavier low and on the right (windward) cheek
+            cx = mrng.normal(0.018, 0.045); cy = -abs(mrng.normal(0.045, 0.045)) + 0.02
+            for _k in range(mrng.integers(2, 9)):
+                x = cx + mrng.normal(0, 0.004); y = cy + mrng.normal(0, 0.004); r = mrng.uniform(0.0006, 0.0022)
+                g = int(mrng.uniform(48, 92))
+                ell(x, y, r, r * mrng.uniform(0.6, 1.0), (g, int(g * 0.8), int(g * 0.6), int(mrng.uniform(170, 235))))
+        for (cx, cy, ang, ln) in ((0.045, 0.012, 1.2, 0.011), (-0.030, -0.052, 0.4, 0.008), (0.022, 0.040, 2.0, 0.009), (-0.050, -0.030, 1.7, 0.007), (0.012, -0.100, 0.1, 0.010)):
+            p0 = (cx - np.cos(ang) * ln / 2, cy - np.sin(ang) * ln / 2); p1 = (cx + np.cos(ang) * ln / 2, cy + np.sin(ang) * ln / 2)
+            d.line([px(*p0), px(*p1)], fill=(110, 30, 26, 235), width=max(1, int(1.4 * SS)))
+            d.line([px(p0[0], p0[1] + 0.0013), px(p1[0], p1[1] + 0.0013)], fill=(214, 150, 130, 120), width=max(1, SS))
     sh = sh.filter(ImageFilter.GaussianBlur(5 * SS))
     full = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     full = Image.alpha_composite(full, sh)
@@ -439,7 +454,7 @@ def paint_face(P, h, w, rng):
         u = (xx / w - 0.5) * 0.20; v = (0.5 - yy / h) * 0.27 - 0.010
         zones = np.exp(-((u / 0.05) ** 2 + ((v - 0.055) / 0.05) ** 2)) + np.exp(-(((np.abs(u) - 0.045) / 0.02) ** 2 + ((v + 0.01) / 0.03) ** 2)) + np.exp(-((u / 0.012) ** 2 + ((v + 0.01) / 0.045) ** 2))
         sweat = np.clip(zones, 0, 1) * (0.5 + 0.7 * fbm(h, w, prng, 9, 4))
-        ro = np.clip(ro + 0.12, 0, 1) * (1 - 0.50 * np.clip((sweat - 0.35) * 2.0, 0, 1))
+        ro = np.clip(ro + 0.26, 0, 1) * (1 - 0.30 * np.clip((sweat - 0.45) * 2.0, 0, 1))
         rgb = rgb * (1 - 0.10 * np.clip(sweat, 0, 1)[..., None])
         grime = np.clip(fbm(h, w, prng, 5, 5) * 1.6 - 0.75, 0, 1) * (0.4 + 0.6 * np.clip(-v / 0.12, 0, 1) + 0.3 * (np.abs(u) > 0.05))
         rgb = rgb * (1 - 0.35 * grime[..., None]) + col((64, 48, 36)) * 0.35 * grime[..., None]
