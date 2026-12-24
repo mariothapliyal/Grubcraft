@@ -53,7 +53,7 @@ V, F, ui, _ = h.region(lambda C, N: (C[:, 1] > 1.53) & (np.abs(C[:, 0]) < .2)); 
 # eyes: burning, tiny pupils
 glow = Mat('eye', (0, 0, 0), (.2, .3), vcol=True, dirt=None, var=.05, emit='col')
 for k, (c, r) in enumerate(EY):
-    v, f = lathe([(r * np.sin(t), r * np.cos(t)) for t in np.linspace(.02, np.pi - .02, 14)], 20, c, axis=(0, 0, 1))
+    v, f = lathe([(r * np.sin(t), r * np.cos(t)) for t in np.linspace(np.pi - .02, .02, 14)], 20, c, axis=(0, 0, 1))
     u.add(f'Eye{k}', v, f, glow, 'Head', 60, 2.5, 'eyes', vcol=lambda P, N, c=c, r=r: np.where((np.linalg.norm((P - c)[:, :2] / [.7, 1.5], axis=1) < r * .24)[:, None], [.03, .0, .0], np.array([.95, .34, .03]) * (1.05 - .55 * np.clip(np.linalg.norm((P - c)[:, :2], axis=1) / r, 0, 1))[:, None]))
 bone = Mat('horn', (.50, .39, .24), (.28, .5), scan='Wood026', scale=2.2, amt=.35, bump=.6, bdist=.003, fine=(60, .6), var=.3, dirt=(.6, (.04, .022, .012)), vcol=True)
 ivory = Mat('ivory', (.62, .52, .34), (.25, .4), fine=(90, .4), bump=.3, bdist=.001, dirt=(.8, (.10, .05, .02)))
@@ -189,7 +189,7 @@ seal('SealArm', (.265, 1.5, .06), (.1, 1, .25), (1, 0, .1), .065, .17, 4)
 iron = Mat('iron', (.115, .105, .10), (.42, .68), metal=.85, scan='Metal017', scale=3, amt=.6, bump=.7, bdist=.0025, fine=(45, .8), var=.3, wear=((.42, .40, .38), .55, .32, 1.), dirt=(.9, (.055, .024, .010)))
 def hoop(c, ax, r, w, th=.016, rib=True):
     c = np.array(c, float); pr = [(r, -w), (r + th * .6, -w), (r + th * 1.2, -w * .85), (r + th, -w * .6), (r + th, w * .6), (r + th * 1.2, w * .85), (r + th * .6, w), (r, w)]; a = lathe(pr + pr[:1], 28, c, axis=ax); out = [a]; x, yv, z = basis(ax)
-    for i in range(6): t = i * np.pi / 3; d = x * np.sin(t) + z * np.cos(t); out.append(lathe([(0.0001, .016), (.007, .013), (.0105, .004), (.011, -.004)], 8, c + d * (r + th - .002), axis=d))
+    for i in range(6): t = i * np.pi / 3; d = x * np.sin(t) + z * np.cos(t); out.append(lathe([(.011, -.004), (.0105, .004), (.007, .013), (.0001, .016)], 8, c + d * (r + th - .002), axis=d))
     q = x * .0 + z; out.append(box(c + z * (r + th + .012), (.030, w * 1.5, .030), np.stack([x, yv, z]))); return merge(*out)
 def chain(p, dirs, n, s=.030, r=.0072):
     out = []; p = np.array(p, float)

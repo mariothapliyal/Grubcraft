@@ -42,5 +42,5 @@ for s in shots:
     c = (np.array([np.median(Q[:, 0]), 0, np.median(Q[:, 2])])); R = np.array([[math.cos(az), 0, math.sin(az)], [0, 1, 0], [-math.sin(az), 0, math.cos(az)]])
     dist = float(os.environ.get('DIST', 5.2)) / zoom; el = math.radians(float(os.environ.get('EL', 9))); look(cam, c + R @ [0, hy + dist * math.sin(el), dist * math.cos(el)], c + [0, hy, 0]); cam.data.lens = 70
     for l, p in LI: look(l, c + R @ np.array(p), c + [0, 1, 0])
-    sc.render.filepath = '/tmp/work/_s.png'; bpy.ops.render.render(write_still=True); ims.append(Image.open('/tmp/work/_s.png').convert('RGB')); bpy.data.objects.remove(o)
+    sc.render.filepath = f'/tmp/work/_s{os.getpid()}.png'; bpy.ops.render.render(write_still=True); ims.append(Image.open(f'/tmp/work/_s{os.getpid()}.png').convert('RGB')); bpy.data.objects.remove(o)
 cols = int(os.environ.get('COLS', len(ims))); rows = -(-len(ims) // cols); S = Image.new('RGB', (W * cols, H * rows)); [S.paste(i, ((k % cols) * W, (k // cols) * H)) for k, i in enumerate(ims)]; S.save(out)

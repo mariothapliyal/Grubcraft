@@ -349,6 +349,9 @@ class Unit:
             if disp and sub: n = vnormals(sv, st); sv = sv + n * np.asarray(disp(sv, n)).reshape(len(sv), -1)
             p['S'] = (sv, st); a, b = decimate(sv, st, int(low * .47)); p['LV'], p['LT'] = refine(a, b, 0, solid, 0., offset); p['solid'] = solid
         elif not decal: p['LV'], p['LT'] = decimate(HV, HT, low)
+        if not decal and not solid:
+            q = HV[HT] - HV.mean(0); vol = np.einsum('ij,ij->i', q[:, 0], np.cross(q[:, 1], q[:, 2])).sum(); ar = np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1).sum()
+            if vol < -.02 * ar ** 1.5: print('!! inside out?', name, flush=True)
         self.parts.append(p); print(f'[{time.time() - self.t0:5.0f}s] {name}: high {len(HT)} low {0 if decal else len(p["LT"])}', flush=True); return p
 
     # ---- assemble the low mesh
@@ -405,6 +408,8 @@ class Unit:
         me.set_sharp_from_angle(angle=math.radians(55))
 
     def bake(self, samples=8, aodist=.25, cage=.012, ray=.03):
+        if os.environ.get('NOBAKE'):   # maps are already in the work folder and nothing that shapes the unwrap changed
+            m = self.lo.data; c = np.empty(len(m.loops) * 3); m.corner_normals.foreach_get('vector', c); self.CN = c.reshape(-1, 3, 3); self.emissive = os.path.exists(self.work + '/emissive.png'); return
         sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False; R = self.res; sc.render.bake.margin = 0
         his = {}; mats = []; gm = {}
         for k, p in enumerate(self.parts):
@@ -468,8 +473,37 @@ class Unit:
             v, t = clean(v, t); ref = Ref(V0, T0, self.UV[s], self.CN[s], self.W[u], self.isl[s], p.get('solid', 0) * .6); uv, nn, ww = ref.sample(v, t); P.append(v[t]); UVo.append(uv); No.append(nn); Wo.append(ww)
         return dict(P=np.concatenate(P), UV=np.concatenate(UVo), N=np.concatenate(No), W=np.concatenate(Wo))
 
+    def solid(self, vox=.0065):
+        """the whole figure as one watertight skin: rasterise every surface, close it, fill it, mesh it"""
+        if vox in self.__dict__.setdefault('_sol', {}): return self._sol[vox]
+        from skimage.measure import marching_cubes
+        from scipy import ndimage as ndi
+        skip = np.array([p['thin'] is not None or bool(p.get('drop')) for p in self.parts]); t = np.concatenate([p['LV'][p['LT']] for k, p in enumerate(self.parts) if not skip[k] and not p['decal']])
+        lo = t.reshape(-1, 3).min(0) - 4 * vox; sh = np.ceil((t.reshape(-1, 3).max(0) + 4 * vox - lo) / vox).astype(int); O = np.zeros(sh, bool); L = np.max(np.linalg.norm(t - np.roll(t, 1, 1), axis=2), axis=1); n = np.ceil(L / (vox * .7)).astype(int).clip(1)
+        for m in np.unique(n):
+            i, j = np.meshgrid(np.arange(m + 1), np.arange(m + 1), indexing='ij'); q = i + j <= m; b = np.stack([i[q], j[q], m - i[q] - j[q]], 1) / m; p = np.einsum('kb,nbc->nkc', b, t[n == m]).reshape(-1, 3); c = np.floor((p - lo) / vox).astype(int); O[c[:, 0], c[:, 1], c[:, 2]] = True
+        O = ndi.binary_closing(O, ndi.generate_binary_structure(3, 1), iterations=2) | O; O = ndi.binary_fill_holes(O); f = ndi.gaussian_filter(O.astype(np.float32), .8); v, t, _, _ = marching_cubes(f, .55); v = v * vox + lo + vox * .5
+        l = sparse.csgraph.connected_components(sparse.coo_matrix((np.ones(len(t) * 2), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (len(v), len(v))), directed=False)[1]; c = np.bincount(l[t[:, 0]]); t = t[c[l[t[:, 0]]] > (300 if vox < .01 else c.max() * .02)]
+        a = v[t]; vol = np.einsum('ij,ij->i', a[:, 0], np.cross(a[:, 1], a[:, 2])).sum(); t = t if vol > 0 else t[:, ::-1]; u, i = np.unique(t, return_inverse=True); self._sol[vox] = (v[u], i.reshape(-1, 3)); print('solid skin', sh, len(t), flush=True); return self._sol[vox]
+
+    def level_solid(self, n):
+        P = []; UV = []; N = []; W = []; thin = [(k, p) for k, p in enumerate(self.parts) if p['thin'] is not None and (self.pi == k).any()]; used = 0
+        for k, p in thin:
+            s = self.pi == k; u, inv = np.unique(self.T[s], return_inverse=True); v, f = tube(*p['thin'], 3); v, t = refine(v, f, 0); v, t = clean(v, t); uv, nn, ww = Ref(self.P[u], inv.reshape(-1, 3), self.UV[s], self.CN[s], self.W[u], self.isl[s]).sample(v, t); P.append(v[t]); UV.append(uv); N.append(nn); W.append(ww); used += len(t)
+        s = ~np.isin(self.pi, [k for k, _ in thin] + [k for k, p in enumerate(self.parts) if p.get('drop')]); u, inv = np.unique(self.T[s], return_inverse=True); 
+        for vox in ((.0065, .009, .012, .016) if n > 1000 else (.016, .021, .027)):   # coarser until loops and tunnels no longer block the count
+            v, t = decimate(*self.solid(vox), n - used); v, t = clean(v, t)
+            if len(t) < 1.1 * (n - used): break
+        uv, nn, ww = Ref(self.P[u], inv.reshape(-1, 3), self.UV[s], self.CN[s], self.W[u], self.isl[s], .004).sample(v, t); P.append(v[t]); UV.append(uv); N.append(nn); W.append(ww); return dict(P=np.concatenate(P), UV=np.concatenate(UV), N=np.concatenate(N), W=np.concatenate(W))
+
+    def save(self): import pickle; pickle.dump({k: getattr(self, k) for k in ('P', 'T', 'W', 'pi', 'UV', 'CN', 'isl', 'emissive')} | {'parts': [{k: p[k] for k in ('name', 'LV', 'LT', 'thin', 'decal', 'solid', 'S', 'drop') if k in p} for p in self.parts]}, open(f'{self.work}/state.pkl', 'wb'))
+
+    def load(self):
+        import pickle
+        self.__dict__.update(pickle.load(open(f'{self.work}/state.pkl', 'rb'))); return self
+
     def export(self, out, levels=(8000, 2000, 400), clips=None):
-        os.makedirs(out, exist_ok=True); L = [dict(P=self.P[self.T], UV=self.UV, N=self.CN, W=self.W[self.T])] + [self.level(n) for n in levels]; rep = []
+        os.makedirs(out, exist_ok=True); self.save() if hasattr(self.parts[0].get('mat', 0), 'm') else None; L = [dict(P=self.P[self.T], UV=self.UV, N=self.CN, W=self.W[self.T])] + [self.level(n) if n > 3000 else self.level_solid(n) for n in levels]; rep = []
         for i, l in enumerate(L):
             m = index(l); path = f'{self.work}/{self.name}_lod{i}.glb'
             cl = [(self.old, c) for c in (self.clip.names if clips is None else clips)] if i == 0 else []

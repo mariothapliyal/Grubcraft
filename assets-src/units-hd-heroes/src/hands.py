@@ -7,7 +7,7 @@ OUT = sys.argv[1]; rng = np.random.default_rng(5)
 h = human.Human(age=.62, muscle=.62, weight=.36, asian=1., mods={'cheek/L-cheek-bones-incr': .7, 'cheek/L-cheek-volume-decr': .6, 'nose/nose-scale-horiz-incr': .4, 'expression/units/asian/eyebrows-LR-extern-up': .15})
 h.sharpen(.5, 6)
 rv.reset(); u = Unit('hands', '/mnt/project-files/assets-src/grubcraft/ember/hands/hands.glb'); d = Dress(u, h, 1); V0 = h.V; hw = d.hw
-d.skin('middleage_asian_male/middleage_lightskinned_male_diffuse2.png', tan=(.74, .60, .50), grime=.55, stubble=.7, body=lambda C, N: (np.abs(C[:, 0]) > .33) | ((C[:, 1] > 1.30) & (C[:, 2] > .02) & (np.abs(C[:, 0]) < .12)), head=lambda C, N: C[:, 1] < 1.76, low=(1700, 1500))
+d.skin('middleage_asian_male/middleage_lightskinned_male_diffuse2.png', tan=(.74, .60, .50), grime=.55, stubble=.7, body=lambda C, N: (np.abs(C[:, 0]) > .33) | (C[:, 1] < .125) | ((C[:, 1] > 1.30) & (C[:, 2] > .02) & (np.abs(C[:, 0]) < .12)), head=lambda C, N: C[:, 1] < 1.76, low=(1700, 1500))
 umber = Mat('umber', (.115, .058, .030), (.8, .95), scan='Fabric045', scale=7, amt=.8, bump=.7, bdist=.0018, var=.3, varf=5, wear=((.23, .14, .08), .35, .9, 0.), dirt=(.6, (.022, .013, .008)), mud=.15, mudh=.9)
 indigo = Mat('indigo', (.026, .036, .072), (.8, .95), scan='Fabric062', scale=7, amt=.8, bump=.7, bdist=.0018, var=.35, varf=5, wear=((.08, .10, .15), .4, .9, 0.), dirt=(.6, (.01, .01, .012)), mud=.75, mudh=.62)
 linen = Mat('linen', (.36, .30, .21), (.8, .95), scan='Fabric045', scale=7, amt=.8, bump=.7, bdist=.0018, dirt=(.7, (.08, .055, .035)), mud=.7, mudh=.36)

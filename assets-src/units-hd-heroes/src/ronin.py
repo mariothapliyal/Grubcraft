@@ -34,7 +34,7 @@ d.shirt('Yoke', navy, off=lambda V: .026 - .018 * sm(np.abs(V[:, 0]), .19, .24),
 G = d.coat(y1=1.345, yb=.70, off=.034, flare=.085, gap=.42, grow=.03); v, f = grid(G); wl = blend(hk)
 def cw(P): t = sm(P[:, 1], .98, 1.08)[:, None]; return wl(P) * (1 - t) + hw(P) * t
 u.add('Haori', v, f, navy, cw, 1700, 1., 'haori', sub=1, solid=.006, disp=lambda P, N: .002 * noise(P * [1, .5, 1], 18, 3, 6), keep=True)
-for s in 'LR': d.sleeve(s, navy, x0=.15, x1=.49, r0=.100, r1=.086, drop=.10, grow=.025, endpin=False, solid=.005, low=1050, name='Wide', gravity=.8); d.sleeve(s, lining, x0=.40, x1=.475, r0=.056, r1=.054, drop=.02, grow=.04, endpin=False, low=260, name='Inner')
+for s in 'LR': d.sleeve(s, navy, x0=.15, x1=.49, r0=.100, r1=.086, drop=.10, grow=.025, endpin=False, solid=.005, low=1050, name='Wide', gravity=.8); d.sleeve(s, lining, x0=.435, x1=.478, r0=.052, r1=.054, drop=.02, grow=.04, endpin=False, low=260, name='Inner')
 for s in 'LR': d.forearm(s, Mat('leather' + s, (.055, .032, .020), (.45, .7), scan='Leather030', scale=6, amt=.6, bump=.7, bdist=.002, wear=((.16, .10, .06), .5, .5, 0.), dirt=(.8, (.012, .008, .005))), x0=.47, x1=.575, turns=5, low=170)
 def band_edge(s):   # haori's own collar band along the open front
     e = G[:, 0] if s > 0 else G[:, -1]; i = G[:, 5] if s > 0 else G[:, -6]; k = nz(i - e); up = np.array([(s * .072, 1.492, -.02), (s * .076, 1.474, .035), (s * .082, 1.42, .100)]); up = up + nz(up - [0, 1.40, 0]) * .022; c = spline(np.concatenate([[(0, 1.505, -.075)], up, e[1:-1:4], e[-1:]]), 46); t = nz(np.gradient(c, axis=0)); o = nz(c - [0, 0, .0] - np.stack([0 * c[:, 0], c[:, 1], 0 * c[:, 0]], 1)); b = nz(np.cross(t, o)); g = []

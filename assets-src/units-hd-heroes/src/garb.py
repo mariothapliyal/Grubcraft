@@ -27,6 +27,15 @@ def cuff(G, d=.012, depth=.03):
     """turn the last ring inward so an open end reads as cloth with a hem"""
     G = np.asarray(G); a, b = G[-1], G[-4]; ax = nz(a.mean(0) - b.mean(0)); c = a.mean(0); r = a - c; L = np.linalg.norm(r, axis=1, keepdims=True); return np.concatenate([G, [c + r * (1 - .3 * d / L) + ax * .003], [c + r * (1 - d / L)], [c + r * (1 - 1.3 * d / L) - ax * depth]])
 
+def evenrim(V, F, it=14):
+    """smooth the cut edge along itself, so a neckline is a clean curve and not a row of body polygons"""
+    from collections import Counter
+    e = Counter(tuple(sorted((q[i], q[i - 1]))) for q in F for i in range(len(q))); E = np.array([k for k, n in e.items() if n == 1]); V = np.array(V, float)
+    if not len(E): return V
+    for _ in range(it): S = np.zeros_like(V); c = np.zeros(len(V)); [(np.add.at(S, E[:, a], V[E[:, b]]), np.add.at(c, E[:, a], 1)) for a, b in ((0, 1), (1, 0))]; m = c == 2; V[m] = V[m] * .4 + .6 * S[m] / 2
+    return V
+
+
 class Dress:
     def __init__(self, u, h, seed=0):
         self.u, self.h = u, h; self.T = h.tris(); self.hw = h.weights(k=10); g = lambda *k: h.W[:, [i for i, n in enumerate(SK.names) if n.startswith(k)]].sum(1)
@@ -68,13 +77,13 @@ class Dress:
         ey = Mat('eyes' + self.u.name, (0, 0, 0), (.08, .12), vcol=True, dirt=(.7, (.10, .04, .03)), var=.05)
         def eyc(P, N, c, r):
             d = np.linalg.norm((P - c - [0, 0, 0])[:, :2], axis=1) / r; k = np.array([.55, .50, .45]) * (1 - .3 * sm(d, .5, 1.))[:, None]; k = np.where((d < .50)[:, None], np.array(eyecol) * (1.7 - 1.3 * sm(d, .25, .5))[:, None], k); return np.where((d < .2)[:, None], .003, k)
-        for k, (c, r) in enumerate(EC): v, f = lathe([(r * np.sin(t), r * np.cos(t)) for t in np.linspace(.02, np.pi - .02, 18)], 28, c, axis=(0, 0, 1)); self.u.add(f'Eye{k}', v, f, ey, 'Head', 70, 2.6, 'eyes', sub=1, vcol=lambda P, N, c=c, r=r: eyc(P, N, c, r))
+        for k, (c, r) in enumerate(EC): v, f = lathe([(r * np.sin(t), r * np.cos(t)) for t in np.linspace(np.pi - .02, .02, 18)], 28, c, axis=(0, 0, 1)); self.u.add(f'Eye{k}', v, f, ey, 'Head', 70, 2.6, 'eyes', sub=1, vcol=lambda P, N, c=c, r=r: eyc(P, N, c, r))
 
     # ---- garments
     def shirt(self, name, mat, off=.013, keep=None, low=900, dens=.8, folds=.004, W=None, smooth=6, sub=2, solid=0., **kw):
         """body faces pushed out, smoothed into cloth, with drag folds"""
         h = self.h; Vs = lap_smooth(h.V, self.T, smooth, .6); n = vnormals(Vs, self.T); of = off(h.V) if callable(off) else off; sv = h.V; h.V = Vs + n * np.asarray(of).reshape(-1, 1)
-        V, F, _, _ = h.region(keep); h.V = sv
+        V, F, _, _ = h.region(keep); h.V = sv; V = evenrim(V, F)
         def dsp(P, N): a = np.abs(noise(P * [1.6, .7, 1.6], 11, 3, self.seed + 3)); return folds * (1 - 2 * np.clip(a * 2, 0, 1)) + folds * .5 * noise(P * [1, 2, 1], 24, 2, self.seed + 4)
         return self.u.add(name, V, F, mat, W or self.hw, low, dens, name, sub=sub, disp=dsp, solid=solid, uv=None if solid else h.ref(), **kw)
 
@@ -82,7 +91,7 @@ class Dress:
         sx = 1 if s == 'L' else -1; x = np.linspace(x0, x1, m); t = (x - x0) / (x1 - x0); y = np.interp(x, [.15, .334, .618], [1.428, 1.430, 1.436]); z = np.interp(x, [.15, .334, .618], [.050, .054, .084]); r = r0 + (r1 - r0) * t + bulge * np.sin(np.pi * t); a = np.arange(n) * 2 * np.pi / n * sx; d = drop * sm(t, 0., .85)
         G = np.stack([np.broadcast_to((sx * x)[:, None], (m, n)), y[:, None] + np.cos(a) * (r + d / 2)[:, None] - d[:, None] / 2, z[:, None] + np.sin(a) * r[:, None]], 2); pin = np.zeros((m, n)); pin[:2] = 1
         if endpin: pin[-3:] = 1
-        G = simgrid('sleeve', G, self.col(self.arm > .5), pin, grow=grow, gravity=gravity, **kw); c = G.mean(1, keepdims=True); G = c + (G - c) * (.80 + .20 * sm(np.linspace(0, 1, m), 0, .14))[:, None, None]
+        G = simgrid('sleeve', G, self.col(self.arm > .5), pin, grow=grow, gravity=gravity, **kw); c = G.mean(1, keepdims=True); G = c + (G - c) * (.60 + .40 * sm(np.linspace(0, 1, m), 0, .14))[:, None, None]
         if not solid: G = cuff(G)
         v, f = grid(G, True); return self.u.add(name + s, v, f, mat, W or self.sleevew, low, dens, name + s, sub=1, solid=solid, disp=lambda P, N: .0014 * noise(P, 30, 3, self.seed + 1))
 
@@ -90,7 +99,7 @@ class Dress:
         sx = 1 if s == 'L' else -1; t = np.linspace(0, 1, m); y = y0 + (y1 - y0) * t; cx = np.interp(y, [.08, .53, .95], [.121, .123, .098]) * sx; cz = np.interp(y, [.08, .53, .95], [.030, .052, .035]); r = np.interp(t, [0, .3, .82, .94, 1], [r0, .108, rk, (r1 + .012) if gather else rk, r1]); a = np.arange(n) * 2 * np.pi / n
         G = np.stack([cx[:, None] + np.sin(a) * r[:, None], np.broadcast_to(y[:, None], (m, n)), cz[:, None] + np.cos(a) * r[:, None]], 2); G[..., 0] = np.where(G[..., 0] * sx < .004, sx * .004, G[..., 0]); pin = np.zeros((m, n)); pin[:2] = 1
         if gather: pin[-3:] = 1
-        G = simgrid('trouser', G, self.col(self.leg > .4), pin, grow=grow, gravity=1.); G[..., 0] = np.where(G[..., 0] * sx < .002, sx * .002, G[..., 0]); self.over.append(grid(G[::2, ::2], True)); G = cuff(G); v, f = grid(G, True)
+        G = simgrid('trouser', G, self.col(self.leg > .4), pin, grow=grow, gravity=1.); G[..., 0] = np.where(G[..., 0] * sx < .002, sx * .002, G[..., 0]); self.over.append(grid(G[::2, ::2], True)); G = cuff(G); v, f = grid(G, True); f = [q[::-1] for q in f]
         return self.u.add(name + s, v, f, mat, W or self.legws[s], low, dens, name + s, sub=1, disp=lambda P, N: (.0022 * noise(P * [1, .5, 1], 22, 3, self.seed + 2)) * (np.abs(P[:, 0]) > .012))
 
     def drape(self, y0, L, flare=.06, off=.02, pleats=0, depth=.0, m=30, n=112, gap=None, grow=.03, seed=0, hem=None, gravity=1., legs=True, key='drape', frames=40, bend=.35):
@@ -143,7 +152,7 @@ class Dress:
             for i in range(n):
                 d = np.array([np.sin(a[i]), 0, np.cos(a[i])]); q = bv.ray_cast(Vector(np.array([cx[j], max(y[j], .11), cz[j]]) + d * .15), Vector(-d), .15); R[j, i] = .15 - q[3] if q[3] else .045
         R = ndi.gaussian_filter(R, (3, 2), mode=('nearest', 'wrap')) + off; ph = (np.linspace(0, turns, m)[:, None] + a[None] / (2 * np.pi)) % 1; R = R + roll * ph ** .8 * (1 - sm(ph, .88, 1.)); G = np.stack([cx[:, None] + np.sin(a) * R, np.broadcast_to(y[:, None], R.shape), cz[:, None] + np.cos(a) * R], 2)
-        v, f = grid(cuff(G), True); return self.u.add(name + s, v, f, mat, self.legws[s], low, .8, name + s, sub=2, disp=lambda P, N: .0008 * noise(P, 60, 2))
+        v, f = grid(cuff(G), True); f = [q[::-1] for q in f]; return self.u.add(name + s, v, f, mat, self.legws[s], low, .8, name + s, sub=2, disp=lambda P, N: .0008 * noise(P, 60, 2))
 
     def forearm(self, s, mat, x0=.36, x1=.545, off=.006, roll=.0025, turns=6, low=180, name='Bracer', n=36, m=48):
         sx = 1 if s == 'L' else -1; h = self.h; ar = self.T[(self.arm > .5)[self.T].all(1) & (h.V[self.T][..., 0] * sx > 0).all(1)]; bv = BVHTree.FromPolygons(h.V.tolist(), ar.tolist()); x = np.linspace(x0, x1, m); y = np.interp(x, [.15, .334, .618], [1.428, 1.430, 1.436]); z = np.interp(x, [.15, .334, .618], [.050, .054, .084]); a = np.arange(n) * 2 * np.pi / n * sx; R = np.zeros((m, n))

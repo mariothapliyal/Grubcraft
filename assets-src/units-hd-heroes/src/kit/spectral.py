@@ -4,7 +4,7 @@ from scipy import ndimage as ndi
 import mats as M
 from mats import L, over, tint, N
 from core import MeshPart, Part, Tab, smooth
-from human import Man, p_plain, katana, rigid, spline, tube, axisfn, cached, SK
+from human import Man, eyes, p_plain, katana, rigid, spline, tube, axisfn, cached, SK
 from armour import *
 import samurai
 from body import nz
@@ -49,6 +49,7 @@ def parts(vid):
         for q in m.eye: d = (c.pos - q) / [.017, .0085, .03]; e += SP * np.exp(-(d ** 2).sum(2) ** 1.2)[..., None]
         l['e'] = np.clip(e, 0, 1); return l
     out.append(MeshPart('head', m.submesh(hd, (0., 0., -.007, -.012), (900, 420, 160, 36)), m.skinw(m.headw > .3), void, dens=.8))
+    for p in eyes(m): p.paint = lambda c: {**L(c, a=(.6, .95, 1.), r=.4), 'e': SP * np.ones(c.shape + (1,))}; p.us = [7, 5, 4, 4]; p.vs = [6, 4, 3, 3]; f0 = p.f; e0 = m.eye[len([q for q in out if q.name.startswith('eye')])]; p.f = (lambda f0, e0: lambda u, v: e0 + (f0(u, v) - e0) * [1.25, .75, 1.25] + [0, 0, .004])(f0, e0); out.append(p)
     sk = ghost(lambda c: L(c, a=np.array([.30, .30, .29]) * (1 + .25 * N(c, .03))[..., None], r=.7, h=.0004 * N(c, .012, 4)), rim=.22)
     for s, sx in (('L', 1), ('R', -1)): out.append(MeshPart('hand' + s, m.submesh((m.arm > .5) & (m.V[:, 0] * sx > .535), 0., (1150, 460, 90, 16)), m.skinw((m.arm > .5) & (m.V[:, 0] * sx > .5), k=4), sk, dens=.9))
     cl = ghost(p_plain(lambda c: M.cloth(c, (.10, .115, .13)), dust=.2), rust=.25)
@@ -78,8 +79,6 @@ def parts(vid):
     for p in katana((.267, .828, -.225), (.170, -.376, -.911), (0, 1, 0), 'Hips', blade=False, scab=True, length=.70, lac=(.05, .05, .055), pre='s', grip=(-.30, -.27))[2:]: p.paint = ghost(p.paint); out.append(p)
     # soul flames at the hips, breath of light off the back and shoulders
     out.append(wisp('soul0', [(.40, .90, -.06), (.405, .955, -.075), (.40, 1.02, -.115), (.425, 1.08, -.17), (.41, 1.13, -.24)], .034, rigid('Hips'))); out.append(wisp('soul1', [(-.42, 1.02, -.03), (-.425, 1.065, -.045), (-.42, 1.12, -.08), (-.445, 1.165, -.125), (-.43, 1.205, -.18)], .028, rigid('Hips')))
-    for i, (x, y, z, s) in enumerate(((.12, 1.40, -.13, 1.), (-.13, 1.36, -.13, 1.15), (.02, 1.28, -.155, .9), (-.04, 1.44, -.11, .8), (.17, 1.22, -.12, .8))):
-        g = np.random.default_rng(i); pts = [(x, y, z)]; d = np.array([.25 * x, .055, -.050]) * s
-        for k in range(5): pts.append(tuple(np.array(pts[-1]) + d + g.normal(0, .012, 3) + [.016 * (-1) ** k, .008 * k, -.004 * k]))
-        out.append(wisp('wisp%d' % i, pts, .015 * s, rigid('Chest'), lods=((6, 11), (4, 7), (3, 4), None), dens=.45))
+    for i, (x, y, z, s) in enumerate(((.125, 1.43, -.105, 1.), (-.13, 1.42, -.105, 1.1), (.0, 1.33, -.165, 1.2), (.09, 1.24, -.165, .9), (-.095, 1.22, -.165, .9))):
+        pts = [np.array([x, y, z]) + s * np.array(q) * [np.sign(x + .01), 1, 1] for q in ((0, -.03, .015), (.006, .02, -.022), (-.002, .07, -.034), (.012, .125, -.060), (.004, .175, -.075))]; out.append(wisp('wisp%d' % i, pts, .024 * s, rigid('Chest'), lods=((7, 9), (5, 6), (3, 4), None), dens=.5))
     return out
