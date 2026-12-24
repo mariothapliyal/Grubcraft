@@ -223,6 +223,11 @@ impl Rivers {
         self.levels.lowest() > 0
     }
 
+    /// Whether a dam could bare any of the map's deep river.
+    pub(crate) fn has_beds(&self) -> bool {
+        !self.beds.is_empty()
+    }
+
     /// Whether low water below a dam has bared any deep river.
     pub fn any_bared(&self) -> bool {
         self.bed_open.any()

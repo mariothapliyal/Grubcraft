@@ -848,7 +848,7 @@ impl Grid {
         search.fit(self);
     }
 
-    /// Freeze the fords (`on`) or thaw them and bring the links up to
+    /// Freeze the fords and bared river beds (`on`) or thaw them and bring the links up to
     /// date, searching in `search`'s room. Only costs change (never
     /// whether a cell is blocked), so clearance, areas and portals stay as
     /// they are and only the sectors holding a ford are linked again.
@@ -857,7 +857,7 @@ impl Grid {
         self.frozen = on;
         let mut dirty = vec![false; (self.sectors * self.sectors) as usize];
         for i in 0..self.cost.len() {
-            if self.ground[i] != FORD {
+            if self.ground[i] != FORD && !self.is_exposed(i) {
                 continue;
             }
             let cost = self.cell_cost(i);

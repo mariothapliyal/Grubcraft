@@ -109,6 +109,8 @@ Cart Barricade	Cart Barricade
 Spike Pit	Spike Pit
 Stone Weir	Stone Weir
 Earth Ramp	Earth Ramp
+Earth Bank	Earth Bank
+Moat	Moat
 Hive	Hive
 Great Hive	Great Hive
 Throne Hive	Throne Hive
@@ -137,6 +139,8 @@ Husk Barricade	Husk Barricade
 Burrow Nest	Burrow Nest
 Chitin Dam	Chitin Dam
 Resin Ramp	Resin Ramp
+Spoil Bank	Spoil Bank
+Gnawed Ditch	Gnawed Ditch
 Spire	Spire
 Cathedral	Cathedral
 Grand Organ	Grand Organ
@@ -163,6 +167,8 @@ Glass Barricade	Glass Barricade
 Shard Mine	Shard Mine
 Glass Sluice	Glass Sluice
 Glass Stair	Glass Stair
+Crystal Levee	Crystal Levee
+Mirror Channel	Mirror Channel
 Counting House	Counting House
 Exchange	Exchange
 Grand Bourse	Grand Bourse
@@ -192,3 +198,5 @@ Coffin Barricade	Coffin Barricade
 Grave Hands	Grave Hands
 Ossuary Dam	Ossuary Dam
 Bone Ramp	Bone Ramp
+Grave Bank	Grave Bank
+Burial Ditch	Burial Ditch
