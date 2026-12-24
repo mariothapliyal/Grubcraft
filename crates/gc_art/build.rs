@@ -40,6 +40,15 @@ fn main() {
         std::fs::write(&plants, []).expect("write an empty plant pack");
     }
     println!("cargo:rustc-env=PLANTS={}", slashed(&plants));
+    // The factions' ground textures, the same. (In folders of their own: the
+    // packs in `revamp` itself are joined with the models.)
+    let mut ground = assets.join("revamp/faction-ground/faction-ground.pak");
+    println!("cargo:rerun-if-changed={}", ground.display());
+    if !ground.exists() {
+        ground = out_dir.join("no-faction-ground");
+        std::fs::write(&ground, []).expect("write an empty ground pack");
+    }
+    println!("cargo:rustc-env=FACTION_GROUND={}", slashed(&ground));
 }
 
 /// Join the soldier pack (`assets/models.pak`) and every building pack

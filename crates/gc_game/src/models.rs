@@ -54,6 +54,19 @@ pub fn load_ground() -> Result<(Ground<'static>, Ground<'static>), String> {
     Ok((ground, extra))
 }
 
+/// The embedded ground of each faction's land (`faction-ground.pak`), which
+/// the realistic look draws on Ultra; `None` in a build without the pack.
+pub fn load_faction_ground() -> Result<Option<Ground<'static>>, String> {
+    let bytes = gc_art::faction_ground();
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let pack = Pack::parse(bytes).map_err(|e| format!("embedded faction ground pack: {e}"))?;
+    Ground::factions_from_pack(&pack)
+        .map(Some)
+        .map_err(|e| format!("embedded faction ground pack: {e}"))
+}
+
 /// What a soldier is doing, which picks the clip he plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
