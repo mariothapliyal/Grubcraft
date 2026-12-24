@@ -3,6 +3,7 @@
 //! behaviour can be asked what it wants without playing a match.
 
 use gc_fixed::{Angle, Fx, FxVec2};
+use gc_sim::breaches::Wear;
 use gc_sim::drawn::DrawnPath;
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
 use gc_sim::scenario::DRILL_UNITS;
@@ -50,12 +51,16 @@ pub const BANK: u16 = 6;
 pub const CHANNEL: u16 = 7;
 pub const GATEHOUSE: u16 = 8;
 pub const BARRACKS: u16 = 9;
+pub const CASTLE: u16 = 10;
+pub const BARRICADE: u16 = 11;
 
 /// Unit types, by id.
 pub const WORKER: u16 = 0;
 pub const FOOT: u16 = 1;
 pub const HEAVY: u16 = 2;
 pub const ENGINE: u16 = 3;
+pub const ARCHER: u16 = 4;
+pub const SPEAR: u16 = 5;
 
 const MINUTE: u32 = 60 * TICKS_PER_SECOND;
 /// A hard winter in the fourth quarter of a 16-minute year.
@@ -365,6 +370,54 @@ impl Bed {
         panic!("{building} never finished");
     }
 
+    /// A wall of `party`'s of pieces of `building` right across the map
+    /// along row `y`, with a gate three wide from column `gate`.
+    pub fn wall_across(&mut self, party: u8, building: u16, y: i32, gate: i32) -> StructureHandle {
+        for x in (0..MAP).filter(|x| !(gate..gate + 3).contains(x)) {
+            let spawn = Command::SpawnStructure {
+                building,
+                tile: (x as i16, y as i16),
+                turn: 0,
+            };
+            let r = self.world.tick(&[PlayerCommand {
+                player: party,
+                command: spawn,
+            }]);
+            assert_eq!(r.commands_applied, 1, "{x}, {y}");
+        }
+        let turned = Command::SpawnStructure {
+            building: GATEHOUSE,
+            tile: (gate as i16, y as i16),
+            turn: 1,
+        };
+        assert!(self.order(party, turned));
+        self.at((gate, y)).unwrap()
+    }
+
+    /// Beat the wall tile at `tile` down to `wear` with foot of `party`'s
+    /// from `by`, who then go.
+    pub fn wear_down(&mut self, party: u8, tile: (i32, i32), by: (i32, i32), wear: Wear) {
+        let structure = self.at(tile).unwrap();
+        let regiment = self.regiment(party, FOOT, by);
+        assert!(self.order(
+            party,
+            Command::AttackStructure {
+                regiment,
+                structure
+            }
+        ));
+        for _ in 0..600 * TICKS_PER_SECOND {
+            let st = self.world.structures().unwrap();
+            if st.get(structure).is_none_or(|v| v.wear == wear) {
+                break;
+            }
+            self.world.tick(&[]);
+        }
+        assert!(self.order(party, Command::RemoveRegiment { regiment }));
+        let st = self.world.structures().unwrap();
+        assert_eq!(st.get(structure).map(|v| v.wear), Some(wear));
+    }
+
     /// Dam the river at column `x` for `party`, and wait till it holds.
     pub fn dam_at(&mut self, party: u8, x: i32) {
         self.line(party, DAM, ((x, RIVER.start - 2), (x, RIVER.end + 1)), 3);
@@ -412,7 +465,7 @@ impl Bed {
 }
 
 /// The roster: a worker, foot, heavy horse and a siege engine.
-fn units() -> [(UnitStats, ConquestUnit); 4] {
+fn units() -> [(UnitStats, ConquestUnit); 6] {
     let worker = UnitStats {
         models: 1,
         files: 1,
@@ -425,10 +478,19 @@ fn units() -> [(UnitStats, ConquestUnit); 4] {
         mass: Mass::Heavy,
         ..DRILL_UNITS[0]
     };
+    let archer = *DRILL_UNITS.iter().find(|u| u.range > Fx::ZERO).unwrap();
+    let spear = UnitStats {
+        reach: true,
+        ..DRILL_UNITS[0]
+    };
     let fighter = ConquestUnit {
         supply: 2,
         tier: 1,
         ..ConquestUnit::default()
+    };
+    let foot = ConquestUnit {
+        mans_walls: true,
+        ..fighter
     };
     [
         (
@@ -441,7 +503,7 @@ fn units() -> [(UnitStats, ConquestUnit); 4] {
                 ..ConquestUnit::default()
             },
         ),
-        (DRILL_UNITS[0], fighter),
+        (DRILL_UNITS[0], foot),
         (heavy, fighter),
         (
             heavy,
@@ -450,6 +512,8 @@ fn units() -> [(UnitStats, ConquestUnit); 4] {
                 ..fighter
             },
         ),
+        (archer, foot),
+        (spear, foot),
     ]
 }
 
@@ -513,5 +577,7 @@ fn buildings() -> Vec<BuildingStats> {
             depth: 3,
             ..house
         },
+        line(Role::Wall, Some(STONE)),
+        line(Role::Barricade, None),
     ]
 }

@@ -268,7 +268,8 @@ mod tests {
         assert!(bed.world.channels().any(|(_, wet, _)| wet), "fills");
         // Unseen, it says nothing; seen, it is worth a dam above.
         let s = bed.sense(Difficulty::General);
-        assert_eq!(moat_intakes(&s, s.world.flood().rivers()).len(), 1);
+        // (Corner to corner: the three river tiles by its end.)
+        assert_eq!(moat_intakes(&s, s.world.flood().rivers()).len(), 3);
         assert!(!dam_sites(&s, HOME, ENEMY).is_empty());
         // Fed above the dam it would not run dry.
         let mut bed = Bed::new(Land::default());

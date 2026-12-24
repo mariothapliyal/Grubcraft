@@ -29,9 +29,11 @@ pub mod scout;
 pub mod sovereign;
 pub mod spymaster;
 pub mod steward;
+mod storm;
 pub mod strategy;
 #[cfg(test)]
 pub(crate) mod testbed;
+mod walls;
 mod withdraw;
 
 use std::sync::Arc;

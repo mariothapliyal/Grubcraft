@@ -30,6 +30,8 @@ use super::saboteurs::Saboteurs;
 use super::scout::Scout;
 use super::sovereign::{self, PushPhase};
 use super::spymaster::{Sighted, WORKS_REACH, enemy_buildings, fights, friendly, unit_of};
+use super::storm::{self, Storm};
+use super::walls;
 use super::withdraw::{self, Withdrawal};
 use super::{Sense, spymaster};
 use crate::captain::{Captain, Ctx};
@@ -145,6 +147,10 @@ const GIVEN_UP_REACH: f32 = 12.0;
 const CLIMB_REACH: f32 = 14.0;
 /// The share of those knocking a base down that may climb its walls.
 const CLIMBERS_SHARE: usize = 2;
+/// The most sent up by a gate to open it from inside, and how long they may
+/// take over it, seconds.
+const CLIMBERS_MOST: usize = 3;
+const CLIMB_GRACE: u32 = 45;
 /// A Siege's defender weighs a retake against every attacker this near the
 /// ground, in tiles: those standing on it and those that would come back
 /// for it.
@@ -862,6 +868,7 @@ impl Marshal {
             army.iter().any(|a| a.handle == r.handle)
                 && !holders.contains(&r.handle)
                 && !manning.iter().any(|m| m.0 == r.handle)
+                && !(walls::uses(s) && walls::on_enemy_wall(s, r.handle))
         };
         // At a base it attacks, a few enemies (fresh from its barracks, say)
         // don't hold up a far bigger army: those nearest them, enough to
@@ -1339,6 +1346,11 @@ impl Marshal {
             .filter(|r| !self.sallies.iter().any(|x| x.0 == r.handle))
             .partition(|r| self.out.contains(&r.handle));
         let face = home.map_or(Vec2::Y, |h| (rally - h).normalize_or(Vec2::Y));
+        // Those up on an enemy's wall see to its gate.
+        let going = match self.goal {
+            Goal::Attack(_) | Goal::Heart(_) => storm::up_there(s, &going, &mut self.wants),
+            _ => going,
+        };
         self.send_to_reinforce(s, army);
         march(s, &staying, rally, face, &mut self.wants, 1, false);
         if !matches!(self.goal, Goal::Heart(_)) {
@@ -1877,7 +1889,10 @@ impl Marshal {
             };
             key(a).cmp(&key(b))
         });
-        targets.truncate(3);
+        let storm = Storm::at(s, at, AT_TARGET * 2.0);
+        if storm.is_none() {
+            targets.truncate(3);
+        }
         // No climbers among fewer than CLIMBERS_SHARE regiments.
         let held = if going.len() >= CLIMBERS_SHARE {
             enemy_walls_held(s)
@@ -1903,6 +1918,10 @@ impl Marshal {
                 self.send_up(s, r.handle, tile);
                 continue;
             }
+            if let Some(storm) = &storm {
+                self.storm(s, storm, (k, r), &targets, (&mut climbers, going.len()));
+                continue;
+            }
             // Keep at one it has already been sent to while it stands; one
             // that has stopped may be sent again.
             let current = s.world.siege_target(r.handle);
@@ -1920,6 +1939,54 @@ impl Marshal {
                 group: 0,
             });
         }
+    }
+
+    /// What an attack at `at` would have `going` do, for tests.
+    #[cfg(test)]
+    pub(super) fn knocks_down(&mut self, s: &Sense, going: &[&Seen], at: Vec2) -> Vec<Want> {
+        self.knock_down(s, going, at, false);
+        std::mem::take(&mut self.wants)
+    }
+
+    /// One regiment's part in an attack on a walled town (see [`storm`]):
+    /// up the wall by its gate, if there is room among the climbers, else
+    /// at what it can get to.
+    fn storm(
+        &mut self,
+        s: &Sense,
+        storm: &Storm,
+        (k, r): (usize, &Seen),
+        targets: &[Sighted],
+        (climbers, of): (&mut usize, usize),
+    ) {
+        let Some(want) = storm.order(s, (k, r), targets) else {
+            return;
+        };
+        // (Up already on its way: it keeps to it while it may.)
+        let at_wall = match want.act {
+            Act::Siege(t) => storm.walls.iter().any(|p| p.handle == t),
+            _ => false,
+        };
+        if at_wall
+            && *climbers + storm.up < ((of + storm.up) / CLIMBERS_SHARE).min(CLIMBERS_MOST)
+            && self.may_go_up(s, r.handle)
+        {
+            let on_way = match self.orders.last(r.handle) {
+                Some(Act::Climb(t)) => s.world.climb_check(r.handle, t).is_ok().then_some(t),
+                _ => None,
+            };
+            if let Some(tile) = on_way.or_else(|| storm.climb(s, r)) {
+                *climbers += 1;
+                self.send_up(s, r.handle, tile);
+                return;
+            }
+        }
+        if let Act::Siege(_) = want.act
+            && s.world.siege_target(r.handle).is_none()
+        {
+            self.orders.forget_landed(r.handle, s.now);
+        }
+        self.wants.push(want);
     }
 
     /// Against enemies near home, send up to [`WALL_MEN`] archers (or foot
@@ -1971,7 +2038,12 @@ impl Marshal {
         }
         // One that got up is timed afresh if sent again.
         self.climbing.retain(|c| !s.world.on_wall(c.0));
-        let late = s.now.saturating_sub(WALL_GRACE * gc_sim::TICKS_PER_SECOND);
+        let grace = if walls::uses(s) {
+            CLIMB_GRACE
+        } else {
+            WALL_GRACE
+        };
+        let late = s.now.saturating_sub(grace * gc_sim::TICKS_PER_SECOND);
         let stuck = self
             .climbing
             .iter()
