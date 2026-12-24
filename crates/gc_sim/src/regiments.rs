@@ -2301,6 +2301,14 @@ impl Regiments {
             .map(|i| self.view(i))
     }
 
+    /// `player`'s live regiments, in slot order, without reading each
+    /// one's whole [`RegimentView`] as [`Regiments::iter`] does.
+    pub fn owned_by(&self, player: PlayerId) -> impl Iterator<Item = RegimentHandle> + '_ {
+        (0..self.alive.len())
+            .filter(move |&i| self.alive[i] && self.owner[i] == player)
+            .map(|i| self.handle(i))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn step_movement(
         &mut self,
