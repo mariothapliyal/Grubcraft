@@ -278,7 +278,10 @@ def build2(vid, pose_name, lod):
         u = np.clip(0.5 + Vw[:, 0] / 1.3, 0, 1); v = np.clip(0.5 - Vw[:, 1] / 2.0, 0, 1)
         return np.stack([x + u * w, y + v * h], 1)
     for s in 'LR':
-        M.add(body_solid(c, c.cl['hand' + s], 'hand' + s, 'skin', skin_uv, target_tris=[3000, 450, 130][lod]))
+        hp_ = body_solid(c, c.cl['hand' + s], 'hand' + s, 'skin', skin_uv, target_tris=[3000, 450, 130][lod])
+        wr_ = pose.pt('wrist.' + s)
+        hp_.V = wr_ + (hp_.V - wr_) * 0.91
+        M.add(hp_)
         M.add(body_solid(c, c.cl['foot' + s], 'foot' + s, 'tabi', tabi_uv, target_tris=[700, 300, 90][lod]))
     # ---- sword
     sw = info['sword']
@@ -340,8 +343,8 @@ def add_garments(c, M, tor, V, D):
         path = [S - c.ey * 0.03, S + (E - S) * 0.5, E, E + (Wp - E) * 0.55, Wp]
         arm_cls = ['arm' + side]
         M.add(limb_garment(c, 'sleeve' + side, 'kimono', path, arm_cls, n(18, 6), n(18, 8),
-                           lambda s: 0.11 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.03,
-                           lambda s: 0.012 - 0.008 * s, fold=0.10, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0))
+                           lambda s: 0.12 * np.sin(np.pi * min(1, s * 1.15)) ** 1.3 + 0.035 + 0.07 * np.exp(-((s - 0.46) / 0.12) ** 2),
+                           lambda s: 0.012 - 0.008 * s, fold=0.24, seed=sx + 7, hint=tuple(c.ez), s0=0.0, s1=1.0, pleats=n(5, 3), pleat_amp=0.06))
     # hakama (wide trousers) and leg wraps
     for side, sx in SIDES:
         Hh = pose.pt('upperleg01.' + side)

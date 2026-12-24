@@ -284,12 +284,12 @@ def paint_face(P, h, w, rng):
     # eyes: sclera, iris, lid lines
     for sx in (-1, 1):
         ex = sx * 0.033
-        d.polygon([px(ex - sx * 0.013, 0.0), px(ex, 0.0040), px(ex + sx * 0.013, 0.001), px(ex, -0.0036)], fill=(214, 204, 190, 255))
-        ell(ex + sx * 0.0005, -0.0004, 0.0046, 0.0044, (38, 24, 18, 255))
-        ell(ex + sx * 0.0005, -0.0004, 0.0021, 0.0021, (8, 6, 6, 255))
+        d.polygon([px(ex - sx * 0.013, 0.0), px(ex, 0.0026), px(ex + sx * 0.013, 0.0006), px(ex, -0.0030)], fill=(214, 204, 190, 255))
+        ell(ex + sx * 0.0005, -0.0010, 0.0042, 0.0034, (38, 24, 18, 255))
+        ell(ex + sx * 0.0005, -0.0010, 0.0020, 0.0019, (8, 6, 6, 255))
         ell(ex - sx * 0.0012, 0.0030, 0.0009, 0.0009, (250, 250, 250, 220))
-        d.polygon([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0054), px(ex + sx * 0.0135, 0.0012), px(ex, 0.0030)], fill=(96, 58, 46, 255))
-        d.line([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0054), px(ex + sx * 0.0135, 0.0012)], fill=(25, 15, 12, 255), width=int(2.4 * SS))
+        d.polygon([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0040), px(ex + sx * 0.0135, 0.0012), px(ex, 0.0016)], fill=(96, 58, 46, 255))
+        d.line([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0040), px(ex + sx * 0.0135, 0.0012)], fill=(25, 15, 12, 255), width=int(2.6 * SS))
         d.line([px(ex - sx * 0.012, -0.0004), px(ex, -0.0055), px(ex + sx * 0.0125, 0.0004)], fill=(80, 45, 38, 200), width=int(1.2 * SS))
         # eyebrow
         br = [px(sx * 0.014, 0.0245), px(sx * 0.030, 0.0315), px(sx * 0.050, 0.0285), px(sx * 0.058, 0.0205)]
@@ -474,9 +474,9 @@ def paint_eye(P, h, w, rng):
     rgb = np.where(iris[..., None], col((58, 36, 24)) * (0.7 + 0.6 * fbm(h, w, rng, 8, 3))[..., None], rgb)
     rgb = np.where((r < 0.07)[..., None], col((8, 6, 6)), rgb)
     lid = col(P['skin']) * 0.82
-    up = np.clip((0.40 - v) * 30, 0, 1); lo = np.clip((v - 0.80) * 30, 0, 1)
+    up = np.clip((0.48 - v) * 30, 0, 1); lo = np.clip((v - 0.80) * 30, 0, 1)
     rgb = mix(rgb, lid[None, None, :] * np.ones((h, w, 1)), np.maximum(up, lo))
-    rgb = rgb * (1 - 0.6 * np.exp(-((v - 0.40) * 60) ** 2))[..., None]
+    rgb = rgb * (1 - 0.6 * np.exp(-((v - 0.48) * 60) ** 2))[..., None]
     return rgb, np.zeros((h, w)), np.full((h, w), 0.12), np.zeros((h, w))
 
 
