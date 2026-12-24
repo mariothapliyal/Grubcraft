@@ -21,7 +21,7 @@ def sprung(K):
         w, sc = arm(K, f'{T}a{i}', (x, y, max(.02, float(z(x, y)) - .06)), (lx, ly, 1), (*p, .1), s, cu, 10, thumb=20, fore=fo, bend=float(j.uniform(-25, 5)), key='hb', lods=(0, 1, 2, 3) if i < 6 else (0, 1, 2))
         for k in range(5): t = k * 1.257 + i; r = .10 * s / 1.6 * j.uniform(.9, 1.4); q = j.uniform(.03, .075); clod(K, f'{T}k{i}{k}', (x + r * np.cos(t), y + r * np.sin(t), float(z(x, y)) + .02), q, i * 9 + k, flat=.8, lods=(0, 1, 2) if k < 2 else (0, 1) if k < 4 else (0,), key=f'cl{k}earth')
         if i in (0, 3): u = nz((lx, ly, 1)); K.lash(f'{T}w{i}', w - u * .05 * sc, u, .034 * sc, 2, .007 * sc, b_, lods=(0, 1), k=3, uvkey='wl', mat='teamc') if 'mat' in K.lash.__code__.co_varnames else None; o = w - u * .06 * sc + V3(0, -.012 * sc, 0); K.sheet(f'{T}rg{i}', [[o + V3(.10 * q + .05 * v * q, -.02 * np.sin(q * 6), -.03 - .16 * q + .06 * v) for q in np.linspace(0, 1, 5)] for v in (0, 1)], 'teamc', b_, th=.004, hang=False, cols=(None, 3, 2, 2), rows=(None, 2, 2, 2), uvkey='rgw')
-    clods(K, T + 'c', z, .88, .82, 30, .06, 15); cc.skull(K, T + 's', (-.10, -.24, .20), .11, (.1, -1, .25), (0, .2, 1), b_, eyes=True, n=(24, 16), uvkey='ske'); arm(K, T + 'x', (.34, -.62, .04), (.5, -.9, .28), (0, .2, -1), 1.3, (20, 25, 15), 10, fore=.5, key='hb', lods=(0, 1))
+    clods(K, T + 'c', z, .88, .82, 20, .06, 15); cc.skull(K, T + 's', (-.10, -.24, .20), .11, (.1, -1, .25), (0, .2, 1), b_, eyes=True, n=(24, 16), uvkey='ske'); arm(K, T + 'x', (.34, -.62, .04), (.5, -.9, .28), (0, .2, -1), 1.3, (20, 25, 15), 10, fore=.5, key='hb', lods=(0, 1))
 def main(emit, REF, root):
     K = wm.Kit('grave-hands')
     for i, f in enumerate((hidden, digging, sprung)): K.xf = (np.eye(3), V3(STEP * i, 0, 0)); f(K)

@@ -9,7 +9,7 @@ Build: `python src_vg/run.py MODULE`, then `FAM=<family> ARGS="..." deliver.sh <
 | Module | Output | Check with |
 | --- | --- | --- |
 | `village_wagon` | `wild/grubfolk-caravan` | `--like Caravan --triangles 32000,10600,3100,1600` |
-| `grave_hands` | `concord/grave-hands` (plain = hidden, `_digging`, `_sprung`) | `--kind prop --triangles 14550,4750,1515,402` |
+| `grave_hands` | `concord/grave-hands` (plain = hidden, `_digging`, `_sprung`) | `--kind prop --triangles 14330,4750,1520,402` |
 | `graves` | `common/grave` (plain = medium, `_small`, `_large`) | `--kind prop --triangles 19500,8500,1500,300` |
 
 - `beasts.py` reads the finished revamp horse (`ember/horse`, grey coat) and farmer (`wild/folk-farmer`), bends them on
