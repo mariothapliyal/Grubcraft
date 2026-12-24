@@ -13,8 +13,11 @@ def pack(parts):
     def layout(d):
         items = []
         for p in parts:
-            w = int(np.ceil(p.perim * d * p.uvs)) + 2 * PAD
-            h = int(np.ceil(p.length * d * p.uvs)) + 2 * PAD
+            if getattr(p, 'isMesh', False):
+                w, h = p.rect(d); w += 2 * PAD; h += 2 * PAD
+            else:
+                w = int(np.ceil(p.perim * d * p.uvs)) + 2 * PAD
+                h = int(np.ceil(p.length * d * p.uvs)) + 2 * PAD
             items.append((h, w, p.name))
         items.sort(reverse=True)
         x = y = 0; rowh = 0; out = {}
@@ -31,10 +34,12 @@ def pack(parts):
         else: hi = mid
     return layout(lo), lo
 
-def lod_at(parts, lod, h):
+def lod_at(parts, lod, h, ps=None):
     meshes = []
     for p in parts:
         if p.min_lod > lod: continue
+        if getattr(p, 'isMesh', False):
+            V, uv, T = p.mesh(lod, ps.R, ps.H); meshes.append((p, V, uv, T)); continue
         V, uv, T, _ = gen_part(p, h, LOD_MIN[lod])
         T, vol = clean_orient(V, T)
         meshes.append((p, V, uv, T))
@@ -42,15 +47,15 @@ def lod_at(parts, lod, h):
 
 def count(meshes): return sum(len(m[3]) for m in meshes)
 
-def build_lod(parts, lod):
+def build_lod(parts, lod, ps=None):
     target = LOD_TRIS[lod]
     lo, hi = .002, .2
     for _ in range(18):
         mid = np.sqrt(lo * hi)
-        n = count(lod_at(parts, lod, mid))
+        n = count(lod_at(parts, lod, mid, ps))
         if n > target: lo = mid
         else: hi = mid
-    return lod_at(parts, lod, hi), hi
+    return lod_at(parts, lod, hi, ps), hi
 
 def merge(meshes, rects):
     P, UV, TRI, NRM, TAN, PID = [], [], [], [], [], []

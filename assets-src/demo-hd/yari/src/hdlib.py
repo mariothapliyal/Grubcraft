@@ -123,11 +123,17 @@ def gen_part(p, h, lod_min=(10, 4), nu=None, nv=None):
     st = p.fn(t)
     th = np.linspace(0, 2 * np.pi, nu + 1)
     c, s = np.cos(th), np.sin(th)
-    pw = st['pw'][:, None]
-    px = np.sign(c)[None] * np.abs(c)[None] ** (2.0 / pw)
-    py = np.sign(s)[None] * np.abs(s)[None] ** (2.0 / pw)
-    X = st['rx'][:, None] * px
-    Y = st['ry'][:, None] * py
+    if 'R' in st:
+        Rt = st['R']; ng = Rt.shape[1]; tg = np.linspace(0, 2 * np.pi, ng, endpoint=False)
+        Rp_ = np.concatenate([Rt, Rt[:, :1]], 1); tg_ = np.concatenate([tg, [2 * np.pi]])
+        Rr = np.stack([np.interp(th, tg_, Rp_[i]) for i in range(len(Rt))]) * np.where(st['m'] > 0, 1, 0)[:, None] * st['m'][:, None]
+        X = Rr * c[None]; Y = Rr * s[None]
+    else:
+        pw = st['pw'][:, None]
+        px = np.sign(c)[None] * np.abs(c)[None] ** (2.0 / pw)
+        py = np.sign(s)[None] * np.abs(s)[None] ** (2.0 / pw)
+        X = st['rx'][:, None] * px
+        Y = st['ry'][:, None] * py
     if p.disp is not None:
         d = p.disp(th[None, :] + 0 * t[:, None], t[:, None] + 0 * th[None, :])
         d = np.array(d, float); d[:, -1] = d[:, 0]
