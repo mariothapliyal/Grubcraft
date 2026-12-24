@@ -344,7 +344,9 @@ impl Bed {
             if self.world.structures().unwrap().iter().all(done) && self.world.plans().is_empty() {
                 // A tile its worker stood on is left out: drawn again.
                 let left = self.world.line_fits(party, building, &line);
-                if building == BANK && left.is_ok_and(|l| l.iter().any(|t| t.fits.is_ok())) {
+                if [BANK, PALISADE].contains(&building)
+                    && left.is_ok_and(|l| l.iter().any(|t| t.fits.is_ok()))
+                {
                     self.order(party, draw);
                     continue;
                 }

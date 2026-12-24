@@ -69,7 +69,7 @@ const TOWN: i32 = 20;
 pub(super) const RESERVE: u32 = 120;
 const SAVING_KEPT: u32 = 150;
 /// Grub in hand beyond its saving from which it raises the wall.
-const RICH: u32 = 500;
+pub(super) const RICH: u32 = 500;
 /// How long to wait before laying the ring out again: where none could be
 /// laid (a Choir's power fields grow), or what was laid is all drawn and
 /// the town still isn't walled (its base has grown, a piece couldn't go
@@ -254,6 +254,11 @@ impl Engineer {
         }
     }
 
+    /// Its gate, laid or still to lay.
+    pub(super) fn door(&self) -> Option<Door> {
+        self.works.as_ref()?.door
+    }
+
     /// No ring could be laid out: it looks again in a while, and towers may
     /// go up meanwhile once it is late enough.
     fn no_line_fits(&mut self, now: u32) {
@@ -398,6 +403,7 @@ impl Steward {
                 (look.tier >= 2 || late)
                     .then(|| self.wall(s, look, home, spare))
                     .flatten()
+                    .or_else(|| self.moat(s, look, (spare, bank.marrow)))
                     .or_else(|| self.traps(s, look, home, toward, spare))
                     .or_else(|| self.raise_bridge(s, look, spare))
             });
@@ -433,7 +439,7 @@ impl Steward {
     /// 2; a line only part of which fits is drawn tile by tile), then
     /// raising the stretches by the gate once rich. The order and the
     /// worker it sends, if any.
-    fn wall(&mut self, s: &Sense, look: &Look, home: Vec2, spare: u32) -> Option<Order> {
+    pub(super) fn wall(&mut self, s: &Sense, look: &Look, home: Vec2, spare: u32) -> Option<Order> {
         let wall = s.kit.wall()?;
         let walled = s.world.walled_town(s.party);
         let again = match &self.engineer.works {
