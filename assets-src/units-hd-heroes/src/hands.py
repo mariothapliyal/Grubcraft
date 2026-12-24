@@ -73,4 +73,4 @@ v, f = tube([at(.09) + X * q for q in (-.142, -.138, -.10, 0, .10, .138, .142)],
 v, f = merge(*[tube([at(.09) + X * (q + e) for e in (-.012, -.010, .010, .012)], [.066, .0725, .0725, .066], 26) for q in (-.105, .105)]); u.add('Hoops', v, f, iron, 'Wrist.R', 220, .9, 'hoops', sub=1, keep=True)
 if len(sys.argv) > 2: draft(u, sys.argv[2], [('Idle', .5, 25, 1.25, .95), ('Walk', .3, 205, 1.25, .95), ('Idle', .5, 20, 3.4, 1.6), ('Sword_Slash', .4, 330, 1.2, .95)])
 else:
-    u.assemble([(None, 0), ('Idle', .5), ('Walk', .3), ('Sword_Slash', .4), ('Death', 1.), ('Wave', .5)]); u.unwrap(); u.bake(); u.export(OUT, (8000, 2000, 400))
+    u.assemble([(None, 0), ('Idle', .5), ('Walk', .3), ('Sword_Slash', .4), ('Death', 1.), ('Wave', .5)], only=('Body', 'Head', 'HairCap')); u.unwrap(); u.bake(); u.export(OUT, (8000, 2000, 400))

@@ -83,4 +83,4 @@ v, f = lathe([(0, 0), (.03, .004), (.048, .03), (.055, .06), (.048, .09), (.032,
 v, f = merge(tube(gc + np.array([[np.cos(a) * .033, .119, np.sin(a) * .033] for a in np.arange(16) * 2 * np.pi / 16]), .005, 6, closed=True), tube([gc + [.03, .12, 0], gc + [.05, .20, .0], gc + [.09, .30, -.0]], .0045, 6), lathe([(0, .0), (.010, .0), (.012, .02), (0, .028)], 8, gc + [0, .248, 0])); u.add('GourdCord', v, f, team, 'Hips', 190, .8, 'gcord', sub=0, keep=True); u.parts[-1]['drop'] = True
 if len(sys.argv) > 2: draft(u, sys.argv[2], [('Idle_Sword', .5, 10, 1.25, .95), ('Walk', .3, 205, 1.25, .95), ('Idle_Sword', .5, 30, 3.4, 1.6), ('Sword_Slash', .4, 330, 1.2, .95)])
 else:
-    u.assemble([(None, 0), ('Idle_Sword', .5), ('Walk', .3), ('Sword_Slash', .4), ('Kick_Right', .4), ('Death', 1.)]); u.unwrap(); u.bake(); u.export(OUT, (8000, 2000, 400))
+    u.assemble([(None, 0), ('Idle_Sword', .5), ('Walk', .3), ('Sword_Slash', .4), ('Kick_Right', .4), ('Death', 1.)], only=('Body', 'Head', 'HairCap')); u.unwrap(); u.bake(); u.export(OUT, (8000, 2000, 400))

@@ -157,7 +157,7 @@ v, f = grid(np.array(G)); f = [tuple(reversed(q)) for q in f] if vnormals(v, np.
 nk = lambda P: (lambda W: [W.__setitem__((slice(None), SK.i['Body']), .6), W.__setitem__((slice(None), SK.i['Neck']), .4)] and W)(np.zeros((len(P), NB)))
 u.add('Bib', v, f, team, nk, 620, 1.5, sub=2, solid=.006, disp=lambda P, N: .0014 * noise(P, 30, 3, 6), keep=True)
 b = np.array(G); edge = np.concatenate([b[:, 0], b[-1, 1:-1], b[::-1, -1]]) + A(0, 0, .002); v, f = tube(spl(edge[::2], 80), .0052, 8); u.add('BibHem', v, f, gold, nk, 300, .8, sub=0, keep=True); u.parts[-1]['drop'] = True
-R1, a = ring(.032, 160, .772); X_ = nz(R1 - R1.mean(0)); yv = nz(np.cross(np.roll(R1, -1, 0) - R1, X_)); v, f = merge(*[tube(R1 + X_ * (.0078 * np.cos(a * 15 + p))[:, None] + yv * (.0078 * np.sin(a * 15 + p))[:, None], .0088, 7, closed=True) for p in (0, np.pi)]); u.add('Cord', v, f, rope, nk, 760, .8, sub=0, keep=True)
+R1, a = ring(.032, 160, .772); X_ = nz(R1 - R1.mean(0)); yv = nz(np.cross(np.roll(R1, -1, 0) - R1, X_)); v, f = merge(*[tube(R1 + X_ * (.0078 * np.cos(a * 15 + p))[:, None] + yv * (.0078 * np.sin(a * 15 + p))[:, None], .0088, 7, closed=True) for p in (0, np.pi)]); p = u.add('Cord', v, f, rope, nk, 760, .8, sub=0, keep=True); a_, q = tube(R1[::3], .0150, 8, closed=True); p['LV'], p['LT'] = a_, np.asarray([t for x in q for t in ((x[0], x[1], x[2]), (x[0], x[2], x[3]))]); p['uv'] = (a_, q, q.vt, q.ft)
 BL = []; SL = []; fr0 = R1[0]
 for x, dy, r in ((0, -.040, .026), (.052, -.024, .019), (-.052, -.024, .019)):
     c = R1[int(round(x * 200)) % 160] + A(0, dy, .018); BL.append(lathe([(r * np.sin(q), -r * np.cos(q)) for q in np.linspace(.02, 3.12, 16)], 20, c)); BL.append(tube(c + np.stack([r * 1.03 * np.sin(np.arange(24) * np.pi / 12), 0 * np.arange(24), r * 1.03 * np.cos(np.arange(24) * np.pi / 12)], 1), .0028, 6, closed=True)); BL.append(tube([c + [0, r * .9, 0], c + [0, r * 1.5, -.006]], .004, 6)); SL.append(box(c + [0, -r * .55, r * .72], (.004, r * .9, r * .5)))
@@ -175,7 +175,7 @@ for n in range(5):
     for k in range(K):
         t = .10 + .82 * (k + .5) / K; j = int(np.argmin(np.abs(sL - t))); a = k * 2.39996 + n; o = X[j] * np.cos(a) + Y[j] * np.sin(a); hot = sm(t, .50, .92); L.append((c[j] + o * rad(t) * .80, nz(T[j] + o * (.42 + .1 * rng.random())), A(0, .16, 0) - o * .20, rng.uniform(.12, .17) * (.75 + .45 * sm(t, .1, .5)), .024 + .010 * np.sin(np.pi * t), o, .10 + .85 * hot + .1 * rng.random(), 1000 + 60 * n + k))
     for k in range(5): a = k * 1.257; o = X[-4] * np.cos(a) + Y[-4] * np.sin(a); L.append((c[-6] + o * .012, nz(T[-4] + o * .28), -o * .2 + A(0, .1, 0), rng.uniform(.13, .19), .024, o, 1.1, 1500 + 10 * n + k))
-    locks(f'TailFire{n}', L, tw, .5, grp='TailFire', drop=False)
+    locks(f'TailFire{n}', L, tw, .5, grp='TailFire')
 # ---------------------------------------------------------------- fox-fires
 FF = []; L = []
 for n in range(3):

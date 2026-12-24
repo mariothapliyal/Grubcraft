@@ -355,7 +355,8 @@ class Unit:
         self.parts.append(p); print(f'[{time.time() - self.t0:5.0f}s] {name}: high {len(HT)} low {0 if decal else len(p["LT"])}', flush=True); return p
 
     # ---- assemble the low mesh
-    def assemble(self, poses, cull=True, cullmax=.02):
+    def assemble(self, poses, cull=True, cullmax=.02, only=None):
+        """only: names of the parts that may lose hidden triangles (the skin under clothes); the rest stay whole so no gap opens in a pose nobody tested"""
         P = []; T = []; W = []; pi = []; o = 0
         for k, p in enumerate(self.parts):
             if p['decal']: continue
@@ -374,8 +375,9 @@ class Unit:
                         s = Vector(s + N[f] * .0015); c_ = sum(bvh.ray_cast(s, Vector(r), 3.)[0] is None for r in d); free = max(free, c_ / n)
                         if free > .3: break
                     op[f] = max(op[f], free)
-            keep = np.array([self.parts[k]['keep'] for k in pi]); ok = (op > cullmax) | keep; print('culled', (~ok).sum(), 'of', len(T)); T, pi, op = T[ok], pi[ok], op[ok]
+            keep = np.array([self.parts[k]['keep'] or bool(only and self.parts[k]['name'] not in only) for k in pi]); ok = (op > cullmax) | keep; print('culled', (~ok).sum(), 'of', len(T)); T, pi, op = T[ok], pi[ok], op[ok]
         else: op[:] = 1
+        q = np.sort(T, 1); g = np.zeros(len(T), bool); g[np.unique(q, axis=0, return_index=True)[1]] = True; g &= (q[:, 0] < q[:, 1]) & (q[:, 1] < q[:, 2]); T, pi, op = T[g], pi[g], op[g]   # no doubled or collapsed triangles
         used = np.unique(T); m = -np.ones(len(P), int); m[used] = np.arange(len(used)); self.P, self.T, self.W, self.pi, self.op = P[used], m[T], W[used], pi, op
         print(f'[{time.time() - self.t0:5.0f}s] LOD0 {len(self.T)} tris;', {self.parts[k]['name']: int((pi == k).sum()) for k in np.unique(pi)}, flush=True)
 
@@ -494,7 +496,7 @@ class Unit:
         for vox in ((.0065, .009, .012, .016) if n > 1000 else (.016, .021, .027)):   # coarser until loops and tunnels no longer block the count
             v, t = decimate(*self.solid(vox), n - used); v, t = clean(v, t)
             if len(t) < 1.1 * (n - used): break
-        uv, nn, ww = Ref(self.P[u], inv.reshape(-1, 3), self.UV[s], self.CN[s], self.W[u], self.isl[s], .004).sample(v, t); P.append(v[t]); UV.append(uv); N.append(nn); W.append(ww); return dict(P=np.concatenate(P), UV=np.concatenate(UV), N=np.concatenate(N), W=np.concatenate(W))
+        uv, nn, ww = Ref(self.P[u], inv.reshape(-1, 3), self.UV[s], self.CN[s], self.W[u], self.isl[s], .004).sample(v, t); q = np.zeros((len(v), NB)); np.add.at(q, t, ww); ww = (q / np.maximum(q.sum(1, keepdims=True), 1e-9))[t]; P.append(v[t]); UV.append(uv); N.append(nn); W.append(ww); return dict(P=np.concatenate(P), UV=np.concatenate(UV), N=np.concatenate(N), W=np.concatenate(W))
 
     def save(self): import pickle; pickle.dump({k: getattr(self, k) for k in ('P', 'T', 'W', 'pi', 'UV', 'CN', 'isl', 'emissive')} | {'parts': [{k: p[k] for k in ('name', 'LV', 'LT', 'thin', 'decal', 'solid', 'S', 'drop') if k in p} for p in self.parts]}, open(f'{self.work}/state.pkl', 'wb'))
 
