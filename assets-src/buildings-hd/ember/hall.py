@@ -166,6 +166,7 @@ class Roof(HipRoof):
         p = Patch('x', W, s.S[pl], s.func(pl), 'tiles')
         P, N, T = p.frame(u, np.zeros(n))
         out = unit(np.cross(T, N))
+        out = unit(out * [1, 1, 0] + [0, 0, .06])       # upright, not leaning out with the slope
         c = P - N * .004 + out * .012
         keep = (cl(u) > .08) & (True if mask is None else mask(u, v, P))
         lab = [B.node] * n if group is None else group(u, v, P)
@@ -705,7 +706,7 @@ class Hall:
         for pl in 'SENW':
             W = r.L[pl]
             for i, x in enumerate(np.arange(-W / 2 + .30, W / 2 - .25, .33)):
-                if lod == 2 and i % 2 or lod == 3 and i % 4 != 1:
+                if lod == 2 and i % 2 or lod == 3 and i % 5 != 2:
                     continue
                 q = r.rafter(x, pl, z)
                 if np.linalg.norm(q[2] - q[0]) < .3:
@@ -880,19 +881,20 @@ class Hall:
         w, d, oy, h = b['w'] / 2, b['d'] / 2, b.get('oy', 0.0), b['h']
         inside = lambda o: abs(o[0]) < w + .03 and abs(o[1] - oy) < d + .03
         way = lambda o: abs(o[0]) < .75 and o[1] < oy - d + .3
-        lim = lambda o: abs(o[0]) > s.SIZE[0] / 2 + .4 or abs(o[1]) > s.SIZE[1] / 2 + .4
+        lim = lambda o: abs(o[0]) > s.SIZE[0] / 2 - .08 or abs(o[1]) > s.SIZE[1] / 2 - .08      # units walk right up to the edge
         fy, fx = -s.SIZE[1] / 2, s.SIZE[0] / 2
         for k, (x, y, n, sp) in enumerate(((w - .3, oy - d - .15, 26, .6), (w + .15, oy - .6, 20, .5), (-w - .15, oy + .8, 14, .5), (-.8, oy + d + .15, 10, .4))):
             shards(B, f'deb/{k}', (x, y, 0), n if s.lod == 0 else n // 2, sp, avoid=lambda o: inside(o) or way(o) or lim(o))
         for k, (x, y, z, n, sp) in enumerate(s.DEBRIS):
             shards(B, f'deb/in{k}', (x, y, z), n if s.lod == 0 else n // 2, sp)
         if s.lod < 3:
-            B.beam('deb/b0', (w + .16, oy - d + .05, .03), (w - .10, oy - d + .95, h + .42), .085, .095, 'charred', jag='01')
-            B.beam('deb/b1', (w - .55, fy + .02, .045), (w + .12, oy - d + .35, .06), .08, .09, 'charred', jag='01')
-            B.beam('deb/b3', (-w - .13, oy + .3, .04), (-w - .06, oy + 1.1, .05), .075, .085, 'wood', jag='01')
+            e = min(w + .16, s.SIZE[0] / 2 - .15)
+            B.beam('deb/b0', (e, oy - d + .05, .03), (w - .10, oy - d + .95, h + .42), .085, .095, 'charred', jag='01')
+            B.beam('deb/b1', (w - .55, fy + .20, .045), (e - .04, oy - d + .35, .06), .08, .09, 'charred', jag='01')
+            B.beam('deb/b3', (-e, oy + .3, .04), (-e + .06, oy + 1.1, .05), .075, .085, 'wood', jag='01')
         fr = [r for r in s.ROOFS if r.top == 'fish']
         if s.lod < 2 and fr and s.FISH_LOST:
-            shachi(B, f'fish/{s.FISH_LOST}', (w - .15, fy + .32, .14), 1, fr[0].fish, rotz(.6) @ rotx(1.45))
+            shachi(B, f'fish/{s.FISH_LOST}', (w - .85, fy + .15, .12), 1, fr[0].fish, rotz(1.62) @ rotx(1.45))
 
 
 def front_gable(B, key, sy, y0, y1, half, z0, h, oy=0.0, wall='plaster'):

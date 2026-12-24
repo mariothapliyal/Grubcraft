@@ -147,7 +147,7 @@ class Builder:
                 u, v = np.array([0, wid, 0, wid]), np.array([x0, x0, x0 + L, x0 + L])
                 q = [(0, 1, 3), (0, 3, 2)]
             s.mesh.add(s.node, p, u, v, q)
-        if s.lod >= 2 and min(w, h) < .12:
+        if s.lod == 3 and min(w, h) < .12:
             return
         for end in caps:
             sg = 1 if end == '1' else -1
@@ -231,7 +231,7 @@ class Builder:
         q = np.concatenate([np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:]], -1).reshape(-1, 3),
                             np.stack([i[:-1, :-1], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 3)])
         s.mesh.add(s.node, p, U, V, q, disp=P.reshape(-1, 3) - p.P(U, V).reshape(-1, 3), normal=N.reshape(-1, 3), tangent=T.reshape(-1, 3))
-        if cap and s.lod < 2:
+        if cap and (s.lod < 2 or cap == 'both'):
             for row, z, sg in ((-1, l[-1], 1), (0, 0, -1)):
                 if prof[row, 0] < .012 or (sg < 0 and cap != 'both'):
                     continue
@@ -303,7 +303,8 @@ class Builder:
         p = s.patch(key, W, H, func, 'cloth', dens, **par)
         us, vs = np.linspace(0, W, nu[s.lod] + 1), np.linspace(0, H, nv[s.lod] + 1)
         s.sheet(p, us, vs, mask=mask, jitter=.7 if mask else 0)
-        s.sheet(p, us, vs, mask=mask, flip=True, jitter=.7 if mask else 0)
+        # the back stands 5 mm off, so the two sides never fight
+        s.sheet(p, us, vs, prof=lambda u, v: 0 * u + .005, mask=mask, flip=True, jitter=.7 if mask else 0)
 
 
 class _Linked(Patch):
@@ -366,10 +367,13 @@ class HipRoof:
         return s.height(np.clip(t, 0, 1), np.where(t > .97, 0, c))
 
     def tiles(s, B, pl, mask=None, group=None, broken=False, key='roof', ends=True):
-        tile_sheet(B, f'{key}/{pl}', s.L[pl], s.S[pl], s.func(pl), s.clamp(pl), mask, group, broken, ends=ends)
+        tile_sheet(B, f'{key}/{pl}', s.L[pl], s.S[pl], s.func(pl), s.clamp(pl), mask, group, broken, ends=ends,
+                   knees=[s.runx, s.w - s.runx] if pl in 'SN' else [s.d / 2])
 
     def under(s, B, pl, mask=None, group=None, mat='plank_old', key='soffit', lift=-.075, flip=True, nu=(14, 6, 2, 1), nv=(6, 4, 2, 1), jitter=0, skirt=0, dens=.45, **par):
         """The boarding under the tiles: seen from below (flip) or, with flip=False, from above on a half-laid roof."""
+        if B.lod >= 2 and flip:
+            lift -= .07        # coarse chords of a hollow roof rise above the tiles; keep clear of them
         if flip:       # own patch, mirrored so that its outward side faces down
             f0, W = s.func(pl, lift), s.L[pl]
             f, cl = (lambda u, v: f0(W - u, v)), s.clamp(pl)
@@ -389,7 +393,8 @@ class HipRoof:
 
     def fascia(s, B, pl, group=None, mat='wood', key='fascia', h=.085, drop=-.085):
         f0, W = s.func(pl), s.L[pl]
-        p = B.patch(f'{key}/{pl}', W, h, lambda u, v: f0(u, np.full_like(u, .015)) + (v + drop)[..., None] * Z, mat, .8)
+        k = 1.8 if B.lod >= 2 else 1.0        # the far levels' boarding hangs lower; close the gap down to it
+        p = B.patch(f'{key}/{pl}', W, h, lambda u, v: f0(u, np.full_like(u, .015)) + ((v - h) * k + h + drop)[..., None] * Z, mat, .8)
         B.sheet(p, np.linspace(0, W, (16, 10, 6, 2)[B.lod] + 1), [0, h], group=group)
 
     def hip_pts(s, sx, sy, n=9, t0=-.015, t1=.985, z=0.0):
@@ -406,8 +411,9 @@ class HipRoof:
         return s.func(pl)(np.full(3, x + W / 2), v) + [0, 0, z]
 
 
-def tile_sheet(B, key, W, S, func, clamp=None, mask=None, group=None, broken=False, pitch=.15, course=.2, ends=True, rim='b', far=(1, 1)):
-    """Round-tile roofing over any surface: real rows close by, a smooth sheet far away (same paint)."""
+def tile_sheet(B, key, W, S, func, clamp=None, mask=None, group=None, broken=False, pitch=.15, course=.2, ends=True, rim='b', knees=()):
+    """knees: places along the eave where the roof's outline turns, which the far levels must not cut off.
+    Round-tile roofing over any surface: real rows close by, a smooth sheet far away (same paint)."""
     from .materials import tile_profile
     n = max(1, int(round(W / pitch)))
     pitch = W / n
@@ -420,18 +426,20 @@ def tile_sheet(B, key, W, S, func, clamp=None, mask=None, group=None, broken=Fal
         us = np.r_[(np.arange(n)[:, None] + fr).ravel(), n] * pitch
         vs = np.linspace(0, S, (m if broken else max(2, (m + 1) // 2)) + 1)
     elif lod == 1:
-        us = np.r_[(np.arange(n)[:, None] + [0, .24, .5, .76]).ravel(), n] * pitch if broken else \
-            np.r_[(np.arange(n)[:, None] + [0, .5]).ravel(), n] * pitch
-        vs = np.linspace(0, S, (m if broken else 3) + 1)
+        us = np.r_[(np.arange(n)[:, None] + [0, .5]).ravel(), n] * pitch
+        vs = np.linspace(0, S, ((m + 1) // 2 if broken else 3) + 1)
     else:
         k = max(1, int(round(W / .5))) if lod == 2 else max(2, int(W / 1.2)) if W > 1.2 else 1
         us = np.linspace(0, W, k + 1)
         if W > 2.5 and lod == 3:
-            us = np.array([0, W * .06, W * .32, W * .68, W * .94, W])
+            us = np.array([0, W * .06, W * .94, W])
         vs = np.linspace(0, S, (4 if S > 1 else 2) + 1) if lod == 2 else np.linspace(0, S, (3 if S > 1 else 2))
         if broken and lod == 2:
             us, vs = np.linspace(0, W, n // 2 + 1), np.linspace(0, S, m // 2 + 1)
-    prof = (lambda u, v: tile_profile(np.clip(u, 0, W - 1e-6), pitch)) if lod == 0 or (lod == 1 and broken) else \
+        if broken and lod == 3:
+            us, vs = np.linspace(0, W, 9), np.linspace(0, S, 5)
+        us = np.unique(np.r_[us, knees])
+    prof = (lambda u, v: tile_profile(np.clip(u, 0, W - 1e-6), pitch)) if lod == 0 else \
         (lambda u, v: np.where(np.abs((u / pitch) % 1 - .5) < .1, .036, .004)) if lod == 1 else (lambda u, v: 0 * u + .012)
     B.sheet(p, us, vs, prof, mask=mask, group=group, clamp=clamp, skirt=.05 if lod < 2 else .06, rim=rim)
     if ends and lod < 2:

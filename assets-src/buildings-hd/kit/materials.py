@@ -29,8 +29,27 @@ def scan(name, kind):
     return _cache[k]
 
 
+TEXEL = 0.001      # metres a texel, set by bake.py for each patch
+_mips = {}
+
+
+def _mip(a, k):
+    if k == 0:
+        return a
+    q = (id(a), k)
+    if q not in _mips:
+        b = _mip(a, k - 1)
+        H, W = b.shape[0] // 2 * 2, b.shape[1] // 2 * 2
+        b = b[:H, :W]
+        _mips[q] = (b[::2, ::2] + b[1::2, ::2] + b[::2, 1::2] + b[1::2, 1::2]) / 4
+    return _mips[q]
+
+
 def samp(a, x, y, size, turn=False):
-    """Bilinear, tiling every `size` metres. turn: swap axes (grain along v)."""
+    """Bilinear, tiling every `size` metres, from a copy shrunk to the texel size being painted (no speckle).
+    turn: swap axes (grain along v)."""
+    k = int(np.clip(np.floor(np.log2(max(TEXEL * a.shape[1] / size, 1))), 0, 6))
+    a = _mip(a, k)
     if turn:
         x, y = y, x
     H, W = a.shape[:2]
@@ -98,7 +117,7 @@ def ground_dirt(P, U, V, seed, top=0.45):
     return step(top, 0.0, P[..., 2] + (noise(P[..., 0] + P[..., 1], P[..., 2], 5, seed=seed % 97) - 0.5) * 0.35)
 
 
-SOOT = np.array([0.012, 0.011, 0.010], 'f4')
+SOOT = np.array([0.006, 0.0055, 0.005], 'f4')
 
 
 def soot(p, P, out):
@@ -118,7 +137,7 @@ def soot(p, P, out):
 
 
 # ------------------------------------------------------------------ wood
-def wood(p, U, V, P, N, colour=(0.20, 0.145, 0.105), wear=(0.42, 0.33, 0.25), rough=0.72, contrast=1.15, worn=0.8,
+def wood(p, U, V, P, N, colour=(0.285, 0.215, 0.16), wear=(0.50, 0.40, 0.31), rough=0.72, contrast=1.15, worn=0.8,
          cracks=1.0, bevel=0.012, ends=True):
     s = p.seed % 1000
     x, y = U + s * 0.137, V + s * 0.311
@@ -170,7 +189,7 @@ def splinter(p, U, V, P, N):
     return r
 
 
-def boards(p, U, V, P, N, w=0.19, colour=(0.25, 0.19, 0.14), along='v', gap=0.005, lap=0.0, wear=(0.46, 0.38, 0.29)):
+def boards(p, U, V, P, N, w=0.19, colour=(0.33, 0.26, 0.195), along='v', gap=0.005, lap=0.0, wear=(0.46, 0.38, 0.29)):
     """Boards w wide side by side, running along v (or u)."""
     s = p.seed % 1000
     a, l = (U, V) if along == 'v' else (V, U)
@@ -202,7 +221,7 @@ def plank_old(p, U, V, P, N):
 
 
 # ------------------------------------------------------------------ walls
-def plaster(p, U, V, P, N, colour=(0.84, 0.81, 0.74)):
+def plaster(p, U, V, P, N, colour=(0.90, 0.875, 0.81)):
     s = p.seed % 1000
     x, y = P[..., 0] + P[..., 1] + s * 0.21, P[..., 2] + s * 0.13
     c = tint('Plaster007', x, y, 1.15, colour, contrast=0.8, colour=0.9)
@@ -409,6 +428,17 @@ def tile_end(p, U, V, P, N):
     return soot(p, P, dict(rgb=c, h=0.010 * np.maximum(rim, sw), rough=0.6))
 
 
+def tile_block(p, U, V, P, N):
+    """Moulded ridge-end tile: a plain grey block with a raised comma-flame boss."""
+    r = max(p.W, p.H) * 0.30 if min(p.W, p.H) > 0.15 else 0.001
+    x, y = (U - p.W / 2) / r, (V - p.H * 0.5) / r
+    q = np.hypot(x, y)
+    m = np.maximum(step(1.05, 0.95, q) * step(0.78, 0.86, q), step(0.6, 0.5, q) * step(0.1, 0.4, np.cos(3 * np.arctan2(y, x) + q * 4)))
+    d, eh = edge(p, U, V, 0.02)
+    c = tint('Plaster007', U + p.seed % 31, V, 0.6, (0.28, 0.30, 0.33), contrast=1.4) * (0.7 + 0.5 * np.maximum(m, step(0.03, 0.0, d)))[..., None]
+    return soot(p, P, dict(rgb=c, h=0.012 * m + eh, rough=0.62))
+
+
 # ------------------------------------------------------------------ metal, cloth, odds and ends
 def bronze(p, U, V, P, N, colour=(0.66, 0.46, 0.20)):
     s = p.seed % 100
@@ -417,6 +447,12 @@ def bronze(p, U, V, P, N, colour=(0.66, 0.46, 0.20)):
     pat = step(0.56, 0.72, n)
     c = mix(c, lin((0.26, 0.36, 0.30)) * (0.6 + 0.8 * noise(U, V, 40)[..., None]), pat * 0.7)
     d, eh = edge(p, U, V, 0.008)
+    if p.par.get('scales'):      # overlapping fish scales
+        a, b = U / 0.026, V / 0.022
+        j = np.floor(b); f = b - j
+        g = np.hypot(((a + 0.5 * (j % 2)) % 1 - 0.5) * 1.1, f * 0.8)
+        eh = eh + 0.005 * np.clip(1 - g, 0, 1) - 0.002 * step(0.55, 0.62, g)
+        c = c * (0.55 + 0.6 * step(0.65, 0.35, g))[..., None]
     return soot(p, P, dict(rgb=c, h=0.003 * n + eh, rough=0.36 + 0.4 * pat, metal=1 - 0.8 * pat))
 
 

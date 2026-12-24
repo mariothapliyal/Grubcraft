@@ -23,7 +23,7 @@ KIND = dict(S=('bars', 'door', 'door', 'bars'), E=('win', 'plain', 'win'), N=('w
 POST = .16
 
 # ------------------------------------------------------------------ battle damage
-BURN = [(1.15, -.80, 2.15, 1.05), (-1.05, .75, 2.2, .85), (1.62, -.75, 1.35, .62)]
+BURN = [(1.12, -.78, 2.2, 1.55), (-1.02, .75, 2.25, 1.3), (1.62, -.80, 1.7, .95), (1.2, -1.25, 1.75, .6), (-1.1, 1.25, 1.7, .7)]
 ROOF_HOLES = [(1.08, -.74, .60), (-.98, .72, .46), (-.75, -1.25, .17), (.35, .9, .15)]
 WALL_HOLES = [(1.62, -.80, 1.50, .33), (1.25, -1.25, 1.62, .20), (-1.62, .82, 1.45, .26), (-1.1, 1.25, 1.5, .30), (.5, 1.25, 1.35, .22)]
 
@@ -39,7 +39,7 @@ def tile_gone(u, v, P):
     r = np.random.RandomState(4).rand(4096)
     k = (np.floor(P[..., 0] / .15).astype(int) * 61 + np.floor(P[..., 1] / .15).astype(int) * 17) % 4096
     near = roof_gap(P, .22)
-    return ~(roof_gap(P) | (near & (r[k] < .38)) | (r[k] < .018))
+    return ~(roof_gap(P) | (near & (r[k] < .38)) | (roof_gap(P, .42) & (r[k] < .06)))
 
 
 def wall_ok(grow):
@@ -91,12 +91,12 @@ class Dojo:
             H = np.hypot(BASE, .1)
             cut = lambda pl: (lambda u, v, P: v < H * (.42 + .20 * noise(u + ord(pl), 0 * u, 1.6, 2, 3) + (.25 if pl == 'N' else 0)))
             from kit.materials import stone_field
-            stone_base(B, 'base', 3.7, 3.1, BASE, .1, part=(lambda u, v, P: v < H * (.36 + .42 * noise(P[..., 0] * 1.0 + 5, P[..., 1] * 1.0, 1.3, 2, 3))) if lod < 3 else (lambda u, v, P: v < 0))
+            stone_base(B, 'base', 3.7, 3.1, BASE, .1, part=(lambda u, v, P: v < H * (.36 + .42 * noise(P[..., 0] * 1.0 + 5, P[..., 1] * 1.0, 1.3, 2, 3))) if lod < 2 else (lambda u, v, P: v < 0))
             z = .24
             B.quad('core/top', (-1.72, -1.42, z), (1, 0, 0), (0, 1, 0), 3.44, 2.84, 'earth', *((14, 12) if lod < 2 else (3, 3) if lod == 2 else (1, 1)), dens=.8)
-            if lod == 3:       # the low wall itself, as a plain block
+            if lod >= 2:       # the low wall itself, as a plain block
                 for k, (n, d, L, off) in dict(s=((0, -1, 0), (1, 0, 0), 3.7, 1.53), n=((0, 1, 0), (-1, 0, 0), 3.7, 1.53), e=((1, 0, 0), (0, 1, 0), 3.1, 1.83), w=((-1, 0, 0), (0, -1, 0), 3.1, 1.83)).items():
-                    B.sheet(B.patch(f'base/{k.upper()}', L, .51, lambda u, v, n=V3(*n), d=V3(*d), L=L, off=off: n * off + (u - L / 2)[..., None] * d + v[..., None] * Z, 'stone_wall'), [0, L], [0, .27])
+                    B.sheet(B.patch(f'base/{k.upper()}', L, .51, lambda u, v, n=V3(*n), d=V3(*d), L=L, off=off: n * (off - .42 * v)[..., None] + (u - L / 2)[..., None] * d + v[..., None] * Z, 'stone_wall'), [0, L], [0, .25])
             s.corners(1)
             return
         stone_base(B, 'base', 3.7, 3.1, BASE, .1)
@@ -143,12 +143,12 @@ class Dojo:
     # ---------------------------------------------------------------- timber
     def frame(s):
         B = s.skin()
-        far = s.far and s.n >= 3
+        far, lod_ = s.far and s.n >= 3, s.lod
         for pl, (o, ex, n, L, nb) in SIDES.items():
             for i in range(nb):
                 if pl == 'S' and i == 2:
                     continue
-                if far and i:
+                if (far or s.cut and lod_ == 3) and i:
                     continue
                 p = o + ex * L * i / nb
                 s.node(f'post_{pl}{i}')
@@ -163,7 +163,8 @@ class Dojo:
             spans = [(0, L)] if pl != 'S' else [(0, L / 2 - DOOR / 2), (L / 2 + DOOR / 2, L)]
             for j, (a, b) in enumerate(spans):
                 s.node(f'rail_{pl}{j}')
-                B.beam(f'sill/{pl}{j}', q + ex * a + Z * (BASE + .07), q + ex * b + Z * (BASE + .07), .14, .12, 'wood', caps='', faces='+-ud' if s.n == 2 else '+-u')
+                if not (s.cut and s.lod == 3):
+                    B.beam(f'sill/{pl}{j}', q + ex * a + Z * (BASE + .07), q + ex * b + Z * (BASE + .07), .14, .12, 'wood', caps='', faces='+-ud' if s.n == 2 else '+-u')
                 B.beam(f'mid/{pl}{j}', q + ex * a + Z * 1.05, q + ex * b + Z * 1.05, .13, .085, 'wood', caps='', faces='+-ud')
             if pl == 'S':
                 s.node('beam_S')
@@ -200,18 +201,21 @@ class Dojo:
                 # weatherboards below
                 s.node(low)
                 p = B.patch(f'boards/{pl}{i}', W, .40, plane_(o + n * .045 + Z * .62, ex), 'plank_old', 1.0, w=.105)
-                grid = s.hurt and lod < 2
+                q = plane_(o + Z * .62, ex)(*np.meshgrid(np.linspace(0, W, 9), np.linspace(0, 1.2, 9)))
+                grid = s.hurt and lod < 2 and not wall_ok(.12)(None, None, q).all()
                 m = wall_ok(-.02) if s.hurt else None
-                B.sheet(p, np.linspace(0, W, (13 if grid else 1) + 1), np.linspace(0, .40, (4 if grid else 1) + 1), mask=m if grid else None, skirt=.03 if s.hurt else 0, jitter=.7 if grid else 0)
+                B.sheet(p, np.linspace(0, W, ((13, 5)[lod] if grid else 1) + 1), np.linspace(0, .40, ((4, 2)[lod] if grid else 1) + 1), mask=m if grid else None, skirt=.03 if s.hurt else 0, jitter=.7 if grid else 0)
                 # plaster above, on a core of bamboo and mud
                 s.node(up)
                 H = .74
                 p = B.patch(f'plaster/{pl}{i}', W, H, plane_(o + n * .022 + Z * 1.09, ex), 'plaster', 1.0)
-                g = (12, 12) if grid and lod == 0 else (7, 7) if grid else (1, 1)
+                g = (12, 12) if grid and lod == 0 else (5, 5) if grid else (1, 1)
                 B.sheet(p, np.linspace(0, W, g[0] + 1), np.linspace(0, H, g[1] + 1), mask=wall_ok(.05) if grid else None, skirt=.02 if grid else 0, jitter=.9 if grid else 0)
                 if grid and ~wall_ok(.12)(*_probe(p)).all():
                     p = B.patch(f'lath/{pl}{i}', W, H, plane_(o + n * .004 + Z * 1.09, ex), 'lath', .8)
                     B.sheet(p, np.linspace(0, W, g[0] + 1), np.linspace(0, H, g[1] + 1), mask=wall_ok(-.10), skirt=.035, jitter=.8)
+                if s.cut and lod == 3:
+                    continue
                 if kind == 'win':
                     s.window(f'{pl}{i}', o + ex * W / 2 + n * .022 + Z * 1.44, ex, n, .50, .50)
                 elif kind == 'bars':
@@ -230,14 +234,19 @@ class Dojo:
         for j, (a, b) in enumerate(spans):
             W = b - a
             p = B.patch(f'inner/{pl}{j}', W, 1.45, plane_(o + ex * b - n * .05 + Z * BASE, -ex), 'plaster', .45)
-            grid = s.hurt and s.lod < 2
-            grp = None
-            if s.cut:
-                def grp(u, v, P, W=W, b=b):
-                    k = np.clip(((b - u) / L * nb).astype(int), 0, nb - 1)
-                    return np.array([[f'wall_{pl}{q}_{"upper" if vv > .56 else "lower"}' for q, vv in zip(r, w)] for r, w in zip(k, v)], object)
-            nx = nb if s.cut and pl != 'S' else 1
-            B.sheet(p, np.linspace(0, W, (int(W / .1) if grid else nx) + 1), np.linspace(0, 1.45, (14 if grid else 2 if s.cut else 1) + 1), mask=wall_ok(-.10) if grid else None, group=grp)
+            cuts = np.linspace(0, W, nb + 1) if pl != 'S' else np.array([0, W])
+            for q in range(len(cuts) - 1):        # bay by bay: only a holed bay needs a fine grid
+                bay = nb - 1 - q if pl != 'S' else (0, 3)[j]
+                if not s.hurt:
+                    if q == 0:
+                        B.sheet(p, [0, W], [0, 1.45])
+                    continue
+                grid = s.lod < 2 and not wall_ok(0)(*_probe(p, cuts[q], cuts[q + 1])).all()
+                us = np.linspace(cuts[q], cuts[q + 1], ((8, 5)[s.lod] if grid else 1) + 1)
+                for part, lo, hi in (('lower', 0, .58), ('upper', .58, 1.45)):
+                    if s.cut:
+                        s.node(f'wall_{pl}{bay}_{part}')
+                    B.sheet(p, us, np.linspace(lo, hi, ((3, 2)[s.lod] + (4, 3)[s.lod] * (lo > 0) if grid else 1) + 1), mask=wall_ok(-.10) if grid else None)
         if pl == 'N' and s.lod < 2 and s.n == 4:      # lamplit screens at the back of the hall, seen through the door
             for k in (-1, 1):
                 q = V3(k * .42, Y - .062, BASE + .06)
@@ -248,12 +257,10 @@ class Dojo:
         glow = 0.0 if s.hurt else 1.0
         grid = s.hurt and lod < 2
         d = .012 if bars else .018
-        p = B.patch(f'win/{key}', w, h, plane_(c - ex * w / 2 - Z * h / 2 + n * d, ex), 'shoji', 1.1, nx=4, ny=4, glow=glow)
-        g = 8 if grid else 1
-        torn = (lambda u, v, P: wall_ok(.03)(u, v, P) & (noise(u + s_(key), v, 7, 2, 9) < .60)) if grid else None
-        B.sheet(p, np.linspace(0, w, g + 1), np.linspace(0, h, g + 1), mask=torn)
-        if grid:
-            B.quad(f'win/{key}/void', c - ex * w / 2 - Z * h / 2 + n * .004, ex, Z, w, h, 'dark', dens=.2)
+        if s.n == 3:        # no paper yet
+            B.quad(f'win/{key}/open', c - ex * w / 2 - Z * h / 2 + n * d, ex, Z, w, h, 'dark', dens=.2)
+        else:
+            s.paper(key, c, ex, n, w, h, d, glow, grid)
         t = .045
         for nm, a, b in (('b', c - ex * (w / 2 + t) - Z * h / 2, c + ex * (w / 2 + t) - Z * h / 2), ('t', c - ex * (w / 2 + t) + Z * h / 2, c + ex * (w / 2 + t) + Z * h / 2),
                          ('l', c - ex * w / 2 - Z * h / 2, c - ex * w / 2 + Z * h / 2), ('r', c + ex * w / 2 - Z * h / 2, c + ex * w / 2 + Z * h / 2)):
@@ -266,6 +273,15 @@ class Dojo:
                 B.beam(f'win/{key}/{i}', c + ex * x + n * .035 - Z * h / 2, c + ex * x + n * .035 - Z * (h * .18 - .1 * (i - 2)), .03, .03, 'wood', up=n, caps='1', jag='1')
                 continue
             B.beam(f'win/{key}/{i}', c + ex * x + n * .035 - Z * h / 2, c + ex * x + n * .035 + Z * h / 2, .03, .03, 'wood', up=n, caps='', maxlod=1)
+
+    def paper(s, key, c, ex, n, w, h, d, glow, grid):
+        B, lod = s.B, s.lod
+        p = B.patch(f'win/{key}', w, h, plane_(c - ex * w / 2 - Z * h / 2 + n * d, ex), 'shoji', 1.1, nx=4, ny=4, glow=glow)
+        g = (7 if lod == 0 else 3) if grid else 1
+        torn = (lambda u, v, P: wall_ok(.03)(u, v, P) & (noise(u + s_(key), v, 7, 2, 9) < .60)) if grid else None
+        B.sheet(p, np.linspace(0, w, g + 1), np.linspace(0, h, g + 1), mask=torn)
+        if grid and wall_ok(0)(*_probe(p)).all():      # elsewhere the hole shows the hall
+            B.quad(f'win/{key}/void', c - ex * w / 2 - Z * h / 2 + n * .004, ex, Z, w, h, 'dark', dens=.2)
 
     # ---------------------------------------------------------------- roof
     def slab(s, pl):
@@ -299,18 +315,20 @@ class Dojo:
                 # tiles are going on from the left of the front; bare boards elsewhere
                 if pl == 'S':
                     ROOF.tiles(B, pl, mask=lambda u, v, P: (P[..., 0] < .55 - .30 * np.floor(v / .4) + .15 * np.sin(np.floor(v / .2) * 2.3)), broken=True)
-                ROOF.under(B, pl, mat='plank_new', key='deck', lift=-.02, flip=False, nu=(8, 5, 2, 1), dens=.6, along='u')
+                ROOF.under(B, pl, mat='plank_new', key='deck', lift=(-.02, -.02, -.09, -.17)[lod], flip=False, nu=(8, 5, 2, 1), dens=.6, along='u')
             else:
                 if lod < 3 or not s.hurt:
                     ROOF.tiles(B, pl, mask=tile_gone if s.hurt else None, group=g, broken=s.hurt)
                 else:
                     ROOF.tiles(B, pl)
-                if s.hurt and lod < 2:
-                    ROOF.under(B, pl, mat='plank_old', key='deck', lift=-.012, flip=False, nu=(20, 14, 4, 2), nv=(10, 7, 3, 1), jitter=.8,
-                               mask=lambda u, v, P: roof_gap(P, .42 if lod == 0 else .3) & ~roof_gap(P, -.13), group=g, skirt=.02, dens=.5)
+            # boards above and below share one grid, so a hole goes through both and no back shows
+            g2 = dict(nu=(13, 8, 4, 1), nv=(8, 5, 4, 1)) if s.hurt else dict(nu=(14, 6, 2, 1), nv=(4, 4, 4, 1))
+            if s.hurt and lod < 3:
+                ring = (.62, .7, 9)[lod]
+                ROOF.under(B, pl, mat='plank_old', key='deck', lift=-.012 if lod < 2 else -.09, flip=False,
+                           mask=lambda u, v, P: roof_gap(P, ring) & ~roof_gap(P, -.11), group=g, skirt=.02 if lod < 2 else 0, dens=.5, **g2)
             if lod < 3:
-                m = (lambda u, v, P: ~roof_gap(P, -.10)) if s.hurt else None
-                ROOF.under(B, pl, group=g, mask=m, nu=(20, 14, 6, 1) if s.hurt else (14, 6, 2, 1), nv=(10, 7, 4, 1) if s.hurt else (3, 2, 1, 1))
+                ROOF.under(B, pl, group=g, mask=(lambda u, v, P: ~roof_gap(P, -.11)) if s.hurt else None, **g2)
             if lod < 3 or n == 3:
                 ROOF.fascia(B, pl, group=g)
             if lod == 0 and not s.hurt or lod == 0 and s.hurt:       # rafter tails under the eaves
@@ -322,6 +340,13 @@ class Dojo:
                     B.beam(f'tail/{i % 6}', q[0], q[2], .055, .07, 'wood', caps='0', faces='+-d', dens=.8)
         if n == 3:
             return
+        if s.hurt and lod == 3:      # farthest level: the two great holes as black patches on a whole roof
+            s.node('roof_S')
+            for i, (x, y, r) in enumerate(ROOF_HOLES[:2]):
+                e = .05
+                z = lambda a, b: float(ROOF.z_at(np.array(a), np.array(b)))
+                nn = V3(z(x - e, y) - z(x + e, y), z(x, y - e) - z(x, y + e), 2 * e)
+                B.disc(f'hole/{i}', V3(x, y, z(x, y) + .07), nn, r, 'charred', segs=(6, 6, 6, 6), dens=.4)
         # ridges
         s.node('ridge_main')
         r, z = ROOF.rx, ROOF.z0 + ROOF.h
@@ -344,11 +369,14 @@ class Dojo:
                 B.box(f'ridge/end{i}', tip + d * .02 + Z * .055, (.13, .075, .17), 'ridge', rot=np.arctan2(d[1], d[0]) + np.pi / 2, dens=1.0)
                 B.lathe(f'ridge/tip{i}', [(.02, 0), (.052, .02), (.056, .05), (.03, .085), (.004, .10)], tip + d * .05 + Z * .05, 'bronze', (8, 6, 3, 3), axis=unit(d * V3(1, 1, .2)), cap=False)
         for sx in (-1, 1):
-            c = (sx * (r + .03), 0, z + .20)
+            c = (sx * (r - .03), 0, z + .19)
+            if lod < 2:
+                s.node('ridge_main')
+                B.box(f'ridge/oni{sx}', (sx * (r + .10), 0, z + .10), (.07, .24, .30), 'tile_block', dens=1.0)
             if s.hurt and sx > 0:
                 continue
             s.node('fish_l' if sx < 0 else 'fish_r')
-            shachi(B, f'fish/{sx}', c, sx, 1.0)
+            shachi(B, f'fish/{sx}', c, sx)
         for sx in (-1, 1):
             s.node(f'gable_{"w" if sx < 0 else "e"}')
             side_gable(B, f'gable/{sx}', sx, .92, 1.74, .50, 2.17, .50)
@@ -537,7 +565,7 @@ class Dojo:
             B.beam('deb/b2', (.55, -.95, .56), (1.35, .1, 1.35), .08, .09, 'charred', jag='1')
             B.beam('deb/b3', (-2.0, .35, .04), (-1.92, 1.2, .05), .075, .085, 'wood', jag='01')
         if s.lod < 2:
-            shachi(B, 'fish/1', (1.70, -1.60, .14), 1, 1.0, rotz(.6) @ rotx(1.45))
+            shachi(B, 'fish/1', (1.70, -1.60, .14), 1, .85, rotz(.6) @ rotx(1.45))
 
 
 def plane_(o, ex):
@@ -545,8 +573,8 @@ def plane_(o, ex):
     return plane(o, ex, Z)
 
 
-def _probe(p):
-    U, V = np.meshgrid(np.linspace(0, p.W, 12), np.linspace(0, p.H, 12))
+def _probe(p, a=0, b=None):
+    U, V = np.meshgrid(np.linspace(a, p.W if b is None else b, 12), np.linspace(0, p.H, 12))
     return U, V, p.P(U, V)
 
 
@@ -555,6 +583,8 @@ def s_(k):
 
 
 STATES = ['final', 'damaged', 'stage3', 'stage2', 'stage1', 'pieces']
+# collapse pieces must cost less than the standing building, so their levels start one step down
+LEVELS = {st: (0, 1, 2, 3) for st in STATES} | dict(pieces=(1, 2, 3, 3))
 
 
 def make(out, size=4096, only=None, tag='dojo'):
@@ -564,7 +594,7 @@ def make(out, size=4096, only=None, tag='dojo'):
     M = {}
     for lod in range(4):
         for st in STATES:
-            if st == 'pieces' and lod == 3:
+            if lod not in LEVELS[st]:
                 continue
             M[st, lod] = Dojo(at, st, lod).B.mesh
     print('patches', len(at.patches), 'density', round(at.pack(), 1), 'texels/m', round(time.time() - t0, 1), 's')
@@ -572,8 +602,11 @@ def make(out, size=4096, only=None, tag='dojo'):
     os.makedirs(out, exist_ok=True)
     tex = {k: f'{k}.png' for k in ('albedo', 'normal', 'orm', 'emissive')}
     for (st, lod), m in M.items():
-        tris.setdefault(st, []).append(m.triangles())
-        write_glb(f'{out}/{tag}_{st}_lod{lod}.glb', m, at, tex, f'{tag}_{st}', pivots=st == 'pieces')
+        nm = tag if st == 'final' else f'{tag}_{st}'
+        for k in range(4):
+            if LEVELS[st][k] == lod:
+                tris.setdefault(st, []).append(m.triangles())
+                write_glb(f'{out}/{nm}_lod{k}.glb', m, at, tex, nm, pivots=st == 'pieces')
     for k, v in tris.items():
         print(k, v, f'{len(M["pieces", 1].nodes)} nodes' if k == 'pieces' else '')
     json.dump(tris, open(f'{out}/triangles.json', 'w'), indent=1)

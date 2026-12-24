@@ -65,6 +65,7 @@ def _paint(key):
     if p.mat == 'impostor':
         return _impostor(p, U, V, sl)
     P, N, T = p.frame(U, V)
+    M.TEXEL = p.W / w
     r = M.MATS[p.mat](p, U.astype('f4'), V.astype('f4'), P.astype('f4'), N, **p.par.get('mat', {}))
     hh = np.broadcast_to(r['h'], U.shape).astype('f4')
     gy, gx = np.gradient(hh, p.H / h, p.W / w)
@@ -128,13 +129,14 @@ def _impostor(p, U, V, sl):
     wn = t0 * m[:, :1] + np.cross(n0, t0) * m[:, 1:2] + n0 * m[:, 2:3]
     loc = np.stack([(wn * T[ok]).sum(1), (wn * B[ok]).sum(1), np.maximum((wn * N[ok]).sum(1), .15)], -1)
     loc /= np.linalg.norm(loc, axis=1, keepdims=True)
+    deep = np.where(t > p.par['start'] + .45, .22, 1.0)[:, None]      # through a doorway: keep it dim
     for k in maps:
         buf = np.zeros((len(o), 3), 'u1')
         if k == 'normal':
             buf[:] = (128, 128, 255); buf[ok] = np.clip((loc * .5 + .5) * 255 + .5, 0, 255)
         else:
             buf[:] = {'orm': (40, 240, 0), 'albedo': (12, 11, 10)}.get(k, (0, 0, 0))
-            buf[ok] = maps[k][j, i]
+            buf[ok] = maps[k][j, i] * (deep if k in ('albedo', 'emissive') else 1)
         maps[k][sl] = buf.reshape(sh + (3,))
 
 
