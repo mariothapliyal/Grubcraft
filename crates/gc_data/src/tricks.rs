@@ -3,7 +3,7 @@
 //! does; the game checks at compile time that both number them alike).
 
 /// Each such ability as the rosters name it, and its bit.
-pub const BY_NAME: [(&str, u32); 21] = [
+pub const BY_NAME: [(&str, u32); 28] = [
     ("Terror", 1 << 0),
     ("Dread Light", 1 << 1),
     ("Ride Down", 1 << 2),
@@ -25,6 +25,14 @@ pub const BY_NAME: [(&str, u32); 21] = [
     ("Stitched Together", 1 << 18),
     ("Devour", 1 << 19),
     ("Kiai", 1 << 20),
+    ("Hunker", 1 << 21),
+    ("Root", 1 << 22),
+    ("Digest", 1 << 23),
+    // The next four bits are the targets' (below).
+    ("Interment", 1 << 28),
+    ("Sonic Pulse", 1 << 29),
+    ("Phase Charge", 1 << 30),
+    ("Larva Sac", 1 << 31),
 ];
 
 /// What a unit is to the abilities of others: heavy foot or cavalry, a
@@ -35,7 +43,14 @@ pub const AIR: u32 = 1 << 26;
 pub const CRYSTAL: u32 = 1 << 27;
 
 /// Every bit in use.
-pub const ALL: u32 = ((1 << BY_NAME.len()) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL;
+pub const ALL: u32 = {
+    let (mut all, mut k) = (ARMOURED | MONSTER | AIR | CRYSTAL, 0);
+    while k < BY_NAME.len() {
+        all |= BY_NAME[k].1;
+        k += 1;
+    }
+    all
+};
 
 /// The bit of the ability called `name`, if it has one.
 pub fn bit(name: &str) -> Option<u32> {

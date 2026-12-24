@@ -326,6 +326,20 @@ pub fn units_of(data: &GameData) -> Vec<ConquestUnit> {
                     })
                     .map(|b| b.trap_unit);
             }
+            // The dead a Mausoleum Engine inters, and what hatches from a
+            // Broodmother Bulk's sacs, by name.
+            let raised = if u.stats.tricks & gc_sim::tricks::INTERMENT != 0 {
+                Some("Bound Dead")
+            } else if u.stats.tricks & gc_sim::tricks::LARVA_SAC != 0 {
+                Some("Spawnlings")
+            } else {
+                None
+            };
+            if let Some(name) = raised {
+                c.raises = (data.conquest_units.iter())
+                    .position(|s| s.faction() == u.faction() && s.name() == name)
+                    .map(|s| s as UnitId);
+            }
             // The unit type a hero's ability summons, by its name.
             if let Some(k) = &mut c.kit {
                 k.summons = k.kit.summons().and_then(|name| {

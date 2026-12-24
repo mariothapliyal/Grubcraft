@@ -297,6 +297,8 @@ pub(crate) struct Conquest {
     pub(crate) honor: Honor,
     /// The Concord's Tithe and the field's graves (see [`crate::tithe`]).
     pub(crate) tithe: crate::tithe::Tithe,
+    /// The standards of fallen veterans (see [`crate::standards`]).
+    pub(crate) standards: crate::standards::Standards,
     /// Workers clearing land (see [`crate::clearing`]).
     pub(crate) clearing: Clearing,
     /// Walls planned ahead (see [`crate::blueprints`]).
@@ -355,6 +357,7 @@ impl Conquest {
             meters: setup.meters,
             honor: Honor::default(),
             tithe: crate::tithe::Tithe::new(setup.structures as usize),
+            standards: crate::standards::Standards::new(),
             clearing: Clearing::new(regiments, setup.build_percent),
             blueprints: Blueprints::default(),
             manning: crate::manning::Manning::new(setup.structures as usize),
@@ -1214,6 +1217,7 @@ impl Conquest {
         }
         self.honor.hash_into(h);
         self.tithe.hash_into(h);
+        self.standards.hash_into(h);
         self.blueprints.hash_into(regs, h);
         self.manning.hash_into(regs, h);
         self.hash_planting(regs, h);

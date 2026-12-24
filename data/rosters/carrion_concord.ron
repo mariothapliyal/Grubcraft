@@ -761,8 +761,9 @@
                     kind: Autocast,
                     cooldown: 15.0,
                     radius: 10.0,
-                    effect: "Raises up to 8 corpses nearby as a Bound Dead regiment for 30 s.",
+                    effect: "With an enemy within 30 tiles, raises up to 8 corpses within 10 tiles as a Bound Dead regiment for 30 s, by itself, at most every 15 s.",
                     primitives: [RaiseCorpses, Summon],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Siege Engine",

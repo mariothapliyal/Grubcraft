@@ -119,6 +119,28 @@ pub enum Event {
         regiment: RegimentHandle,
         trick: crate::tricks::Trick,
     },
+    /// A veteran regiment of `owner`'s fell to the last man and left its
+    /// standard at `at` (see [`crate::standards`]).
+    StandardFell {
+        owner: crate::PlayerId,
+        unit: crate::UnitId,
+        rank: u8,
+        at: FxVec2,
+    },
+    /// A regiment of `by`'s took up `owner`'s fallen standard.
+    StandardTaken {
+        owner: crate::PlayerId,
+        by: crate::PlayerId,
+        unit: crate::UnitId,
+        rank: u8,
+    },
+    /// `by` brought it home: back to its own side, or as a trophy.
+    StandardHome {
+        owner: crate::PlayerId,
+        by: crate::PlayerId,
+        unit: crate::UnitId,
+        rank: u8,
+    },
     /// A side finished study `item` of its match's research (see
     /// [`crate::research`]).
     Researched { owner: crate::PlayerId, item: u8 },
@@ -459,6 +481,11 @@ impl Events {
     /// Tell of a troop's own doing (see [`Event::Tricked`]).
     pub(crate) fn tricked(&mut self, regiment: RegimentHandle, trick: crate::tricks::Trick) {
         self.list.push(Event::Tricked { regiment, trick });
+    }
+
+    /// Tell of a fallen standard (see [`crate::standards`]).
+    pub(crate) fn standard(&mut self, e: Event) {
+        self.list.push(e);
     }
 
     /// Tell of a side's finished study (see [`Event::Researched`]).

@@ -3,14 +3,17 @@
 //! regiments that work by themselves, with no order from the player.
 //!
 //! [`UnitStats::tricks`] is a set of `u32` bits, as the baked unit tables
-//! hold it: the tricks a unit has, and above [`TARGETS`] what it is to
-//! those of others (armoured, a monster, in the air, crystal). The rules
+//! hold it: the tricks a unit has, and the four of [`TARGETS`] that say
+//! what it is to those of others (armoured, a monster, in the air,
+//! crystal). The rules
 //! run where the thing they change is worked out:
 //! - blows and volleys ([`crate::combat`]): [`RIDE_DOWN`], [`SCYTHING`],
 //!   [`AUDIT`] and [`GLINT`] hit some targets harder, [`UNFEELING`] feels
 //!   the flank and the rear less, and volleys that land leave [`ACID`],
 //!   [`SPORES`] or fear ([`SCREAMING`]); a [`SALVO`] bursts over whoever
-//!   stands near, friends too, and can't be aimed close;
+//!   stands near, friends too, and can't be aimed close; a [`LARVA_SAC`]
+//!   bursts and hatches; [`HUNKER`] and [`ROOT`] harden a regiment that
+//!   has stood its ground;
 //! - morale ([`crate::morale`]): enemies near [`TERROR`] or a
 //!   [`DREAD_LIGHT`] lose heart each second, whoever [`TERROR`] charges
 //!   does at once, and [`SWARM`] feels casualties less and a fallen hero
@@ -18,13 +21,15 @@
 //! - buildings ([`crate::structures`]): [`SONIC_BEAM`] and [`REPOSSESS`];
 //! - sight ([`crate::vision`]): [`HIGH_WATCH`];
 //! - once a second here: [`MENDING`] and [`TUNING`] heal, [`STITCHED`] and
-//!   [`DEVOUR`] eat, and [`KIAI`] is shouted; and at each death,
-//!   [`SHATTER`] bursts.
+//!   [`DEVOUR`] eat, [`DIGEST`] turns corpses into Grub, [`INTERMENT`]
+//!   raises them, [`KIAI`] is shouted, [`SONIC_PULSE`] throws a line back
+//!   and [`PHASE_CHARGE`] leaps into one; and at each death, [`SHATTER`]
+//!   bursts.
 //!
 //! None of them stacks with another regiment's of the same kind: two
 //! terrors are no worse than one, and two menders mend no faster.
 
-use gc_fixed::Fx;
+use gc_fixed::{Angle, Fx, FxVec2};
 
 use crate::combat::{Block, Combat, REACH, Side, Whose, placement};
 use crate::formation::MAX_MODELS;
@@ -32,7 +37,7 @@ use crate::heroes::full_hp;
 use crate::regiments::Regiments;
 use crate::research::{Effect, Lore};
 use crate::vision::Vision;
-use crate::{Stances, TICKS_PER_SECOND, UnitStats, World, morale};
+use crate::{RegimentHandle, Stances, TICKS_PER_SECOND, UnitStats, World, morale};
 
 /// Enemies within [`TERROR_TILES`] lose [`TERROR_DRAIN`] a second, and a
 /// regiment it charges [`TERROR_SHOCK`] at once.
@@ -81,18 +86,35 @@ pub const STITCHED: u32 = 1 << 18;
 pub const DEVOUR: u32 = 1 << 19;
 /// Once it fights, and every [`KIAI_TICKS`] after, it shouts.
 pub const KIAI: u32 = 1 << 20;
+/// Dug in (see [`DUG_TICKS`]), it defends better by [`HUNKER_DEFENCE`].
+pub const HUNKER: u32 = 1 << 21;
+/// Dug in, it defends better by [`ROOT_DEFENCE`] and shoots
+/// [`ROOT_RANGE`] further.
+pub const ROOT: u32 = 1 << 22;
+/// It eats corpses near it for [`DIGEST_GRUB`] each, and goes to them.
+pub const DIGEST: u32 = 1 << 23;
+/// With an enemy near, it raises the corpses round it.
+pub const INTERMENT: u32 = 1 << 28;
+/// As it meets the enemy, it throws back who stands before it.
+pub const SONIC_PULSE: u32 = 1 << 29;
+/// Sent at a regiment, it leaps the last stretch into a charge.
+pub const PHASE_CHARGE: u32 = 1 << 30;
+/// Its volleys burst over [`SAC_BURST`], friends and all, and a regiment
+/// hatches where they fall.
+pub const LARVA_SAC: u32 = 1 << 31;
 
-/// The bits from here up say what a unit is, not what it does.
-pub const TARGETS: u32 = 24;
 /// Heavy foot or cavalry.
-pub const ARMOURED: u32 = 1 << TARGETS;
-pub const MONSTER: u32 = 1 << (TARGETS + 1);
-pub const AIR: u32 = 1 << (TARGETS + 2);
+pub const ARMOURED: u32 = 1 << 24;
+pub const MONSTER: u32 = 1 << 25;
+pub const AIR: u32 = 1 << 26;
 /// One of the Choir's crystal regiments.
-pub const CRYSTAL: u32 = 1 << (TARGETS + 3);
+pub const CRYSTAL: u32 = 1 << 27;
+/// The bits that say what a unit is, not what it does.
+pub const TARGETS: u32 = ARMOURED | MONSTER | AIR | CRYSTAL;
 
-/// Every bit that means something.
-pub const ALL: u32 = ((KIAI << 1) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL;
+/// Every bit that means something: there is none to spare, so the next
+/// trick needs a wider set.
+pub const ALL: u32 = u32::MAX;
 
 /// How near [`TERROR`] is felt, edge to edge, in tiles.
 pub const TERROR_TILES: i32 = 10;
@@ -161,6 +183,51 @@ pub const KIAI_SHOCK: i16 = 12;
 pub const KIAI_HEART: i16 = 5;
 pub const KIAI_TICKS: u16 = 45 * TICKS_PER_SECOND as u16;
 
+/// How long a regiment that can [`HUNKER`] or [`ROOT`] stands on ground of
+/// its own choosing, out of a fight, before it is dug in. It stays so
+/// through any fight that comes to it, until it marches or attacks.
+pub const DUG_TICKS: u8 = 3 * TICKS_PER_SECOND as u8;
+pub const HUNKER_DEFENCE: i32 = 20;
+pub const ROOT_DEFENCE: i32 = 25;
+pub const ROOT_RANGE: Fx = Fx::from_int(6);
+/// Grub for each corpse eaten, how often, and how far from its middle it
+/// reaches, in tiles.
+pub const DIGEST_GRUB: u32 = 2;
+pub const DIGEST_TICKS: u32 = TICKS_PER_SECOND / 2;
+pub const DIGEST_TILES: u8 = 2;
+/// How far off it smells corpses and walks to them by itself, in tiles,
+/// and how near them an enemy keeps it away.
+pub const DIGEST_SMELL: i32 = 10;
+pub const DIGEST_SHY: i32 = 16;
+/// How far round it [`INTERMENT`] digs, how many it raises at most, for
+/// how long, how often, and how near an enemy must be, in tiles.
+pub const INTERMENT_TILES: u8 = 10;
+pub const INTERMENT_MOST: u16 = 8;
+pub const INTERMENT_LASTS: u16 = 30 * TICKS_PER_SECOND as u16;
+pub const INTERMENT_TICKS: u16 = 15 * TICKS_PER_SECOND as u16;
+pub const INTERMENT_FOE: i32 = 30;
+/// The pulse: how far it carries, within how much of an angle either side
+/// of straight ahead, how far it throws whoever isn't heavy, the morale
+/// and the melee defence it costs, for how long, and how often it comes.
+pub const PULSE_TILES: i32 = 8;
+pub const PULSE_ARC: i32 = 0x2000;
+pub const PULSE_THROW: i32 = 3;
+pub const PULSE_SHOCK: i16 = 6;
+pub const PULSE_DEFENCE: i32 = 20;
+pub const RUNG_TICKS: u16 = 5 * TICKS_PER_SECOND as u16;
+pub const PULSE_TICKS: u16 = 25 * TICKS_PER_SECOND as u16;
+/// The leap: how far from the foe, edge to edge, it is taken, how far
+/// short of him it ends, and how often it comes.
+pub const PHASE_NEAREST: i32 = 3;
+pub const PHASE_FURTHEST: i32 = 10;
+const PHASE_SHORT: Fx = Fx::from_ratio(3, 4);
+pub const PHASE_TICKS: u16 = 30 * TICKS_PER_SECOND as u16;
+/// How far a sac bursts, and how long what hatches from it lives.
+pub const SAC_BURST: Fx = Fx::from_int(2);
+pub const SAC_LASTS: u16 = 20 * TICKS_PER_SECOND as u16;
+/// The most sacs that hatch in a tick.
+pub(crate) const SACS_MOST: usize = 8;
+
 /// Something a regiment did by itself worth telling the players about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -169,6 +236,12 @@ pub enum Trick {
     Kiai,
     /// It swallowed men of the regiment it fights ([`DEVOUR`]).
     Devour,
+    /// It raised the dead round it ([`INTERMENT`]).
+    Interment,
+    /// It threw back the line before it ([`SONIC_PULSE`]).
+    SonicPulse,
+    /// It leapt at its foe ([`PHASE_CHARGE`]).
+    PhaseCharge,
 }
 
 impl UnitStats {
@@ -258,13 +331,55 @@ pub(crate) fn hit_by(regs: &mut Regiments, j: usize, tricks: u32) {
     }
 }
 
+/// How far a volley of a unit with `tricks` bursts over whoever stands by
+/// its target, if it does.
+pub(crate) fn burst_reach(tricks: u32) -> Option<Fx> {
+    if tricks & SALVO != 0 {
+        Some(SALVO_BURST)
+    } else if tricks & LARVA_SAC != 0 {
+        Some(SAC_BURST)
+    } else {
+        None
+    }
+}
+
 impl Regiments {
-    /// Melee defence acid has eaten away from regiment slot `i`.
-    pub(crate) fn acid_cost(&self, i: usize) -> i32 {
+    /// What digging in adds to the melee defence of regiment slot `i`, of
+    /// a unit with `stats`, less what acid and a pulse have cost it.
+    pub(crate) fn defence_shift(&self, i: usize, stats: &UnitStats) -> i32 {
+        let mut shift = 0;
+        if self.dug_in(i) {
+            if stats.has(HUNKER) {
+                shift += HUNKER_DEFENCE;
+            }
+            if stats.has(ROOT) {
+                shift += ROOT_DEFENCE;
+            }
+        }
         if self.acid_left[i] > 0 {
-            ACID_DEFENCE * i32::from(self.acid[i])
-        } else {
-            0
+            shift -= ACID_DEFENCE * i32::from(self.acid[i]);
+        }
+        if self.rung_left[i] > 0 {
+            shift -= PULSE_DEFENCE;
+        }
+        shift
+    }
+
+    /// Whether regiment slot `i` has dug in (see [`DUG_TICKS`]).
+    pub(crate) fn dug_in(&self, i: usize) -> bool {
+        self.dug[i] >= DUG_TICKS
+    }
+
+    /// Regiment slot `i` stood another tick, or left where it stood.
+    fn dig_in(&mut self, i: usize) {
+        if self.target[i].is_some()
+            || self.attack_target[i].is_some()
+            || self.falling_back[i] > 0
+            || self.morale_state[i].broken()
+        {
+            self.dug[i] = 0;
+        } else if self.engaged[i].is_none() {
+            self.dug[i] = (self.dug[i] + 1).min(DUG_TICKS);
         }
     }
 
@@ -363,15 +478,25 @@ impl World {
     /// forgotten.
     pub(crate) fn tricks(&mut self) {
         let play = in_play(&self.regiments, &self.units);
+        if let Some(c) = &mut self.conquest {
+            c.tithe.eaten = play & DIGEST != 0;
+        }
         self.shatter();
+        self.hatch_sacs();
         for i in 0..self.regiments.alive.len() {
             let regs = &self.regiments;
             if !regs.alive[i] || regs.models[i] == 0 {
                 continue;
             }
             let stats = self.units[usize::from(regs.unit[i])];
-            if stats.has(KIAI | DEVOUR) {
+            if stats.has(HUNKER | ROOT) {
+                self.regiments.dig_in(i);
+            }
+            if stats.has(KIAI | DEVOUR | SONIC_PULSE | INTERMENT | PHASE_CHARGE) {
                 self.by_itself(i, &stats);
+            }
+            if stats.has(DIGEST) {
+                self.digest(i);
             }
             if stats.has(REPOSSESS) {
                 self.pay_repossessed(i);
@@ -440,6 +565,18 @@ impl World {
         if regs.trick_wait[i] > 0 || regs.morale_state[i].broken() || regs.cannot_act(i) {
             return;
         }
+        // These don't wait for the lines to meet.
+        if stats.has(INTERMENT | PHASE_CHARGE) {
+            let done = if stats.has(INTERMENT) {
+                self.inter(i)
+            } else {
+                self.phase(i)
+            };
+            if let Some(trick) = done {
+                self.did(i, trick);
+            }
+            return;
+        }
         let Some(j) = regs.foe(i) else {
             return;
         };
@@ -466,6 +603,10 @@ impl World {
                 morale::shake(regs, k, KIAI_SHOCK, morale::WHY_TERROR);
             }
             Trick::Kiai
+        } else if stats.has(SONIC_PULSE) {
+            regs.trick_wait[i] = PULSE_TICKS;
+            self.sound_pulse(i, j);
+            Trick::SonicPulse
         } else {
             // Nobody swallows a monster or a hero, nor the last man.
             if self.units[usize::from(regs.unit[j])].has(MONSTER)
@@ -480,10 +621,266 @@ impl World {
             regs.mend(i, DEVOUR_HP * men, full);
             Trick::Devour
         };
+        self.did(i, trick);
+    }
+
+    /// Tell the players of regiment `i`'s `trick`.
+    fn did(&mut self, i: usize, trick: Trick) {
         if !self.scratch {
             let regiment = self.regiments.handle(i);
             self.events.tricked(regiment, trick);
         }
+    }
+
+    /// Whether an enemy regiment that `owner`'s side sees, and that isn't
+    /// running, stands within `tiles` of `at`.
+    fn foe_within(&self, owner: crate::PlayerId, at: FxVec2, tiles: i32) -> bool {
+        let regs = &self.regiments;
+        let reach = Fx::from_int(tiles);
+        (0..regs.alive.len()).any(|k| {
+            regs.fit(k)
+                && (regs.position[k] - at).length() <= reach
+                && regs.fights_party(&self.stances, owner, k)
+                && self.vision.sees(owner, k, regs.owner[k])
+        })
+    }
+
+    /// Regiment `i` raises the corpses round it, with an enemy near enough
+    /// for them to fight (looked for once a second).
+    fn inter(&mut self, i: usize) -> Option<Trick> {
+        if !(self.tick + i as u32).is_multiple_of(TICKS_PER_SECOND) {
+            return None;
+        }
+        let (owner, at) = (self.regiments.owner[i], self.regiments.position[i]);
+        let unit = self.raised_by(self.regiments.unit[i])?;
+        if !self.foe_within(owner, at, INTERMENT_FOE) {
+            return None;
+        }
+        let raised = self.conquest.as_mut()?.raise_up_to(
+            &mut self.regiments,
+            &self.nav,
+            &self.units,
+            &self.stances,
+            (owner, unit),
+            (INTERMENT_TILES, at, INTERMENT_MOST),
+            INTERMENT_LASTS,
+        );
+        self.start_seeing(raised.ok()?);
+        self.regiments.trick_wait[i] = INTERMENT_TICKS;
+        Some(Trick::Interment)
+    }
+
+    /// The unit type the dead a regiment of `unit` raises, or its sacs
+    /// hatch, are of.
+    fn raised_by(&self, unit: crate::UnitId) -> Option<crate::UnitId> {
+        (self.conquest.as_ref()?.units.get(usize::from(unit))?).raises
+    }
+
+    /// A regiment just put down looks about it from where it stands.
+    fn start_seeing(&mut self, h: RegimentHandle) {
+        self.vision.start(
+            &self.regiments,
+            &self.units,
+            &self.terrain,
+            h.index as usize,
+        );
+    }
+
+    /// The sacs that came down this tick hatch, where there is room (a
+    /// Field Battle has no brood to hatch).
+    fn hatch_sacs(&mut self) {
+        for k in 0..self.combat.sacs.len() {
+            let (owner, unit, at) = self.combat.sacs[k];
+            let Some(brood) = self.raised_by(unit) else {
+                continue;
+            };
+            if let Ok(h) = crate::abilities::summon_beside(
+                &mut self.regiments,
+                &self.nav,
+                &self.units,
+                owner,
+                brood,
+                at,
+                SAC_LASTS,
+            ) {
+                self.start_seeing(h);
+            }
+        }
+        self.combat.sacs.clear();
+    }
+
+    /// The pulse of regiment `i`, which has met `foe`: every enemy before
+    /// it within [`PULSE_TILES`] is shaken and out of step for a while, and
+    /// thrown back unless it is heavy, a hero, on a wall or held where it
+    /// stands. `i` goes after `foe`, unless it stands fast.
+    fn sound_pulse(&mut self, i: usize, foe: usize) {
+        let regs = &self.regiments;
+        let me = Block::of(regs, &self.units, i);
+        let ahead = Angle::of_vec(regs.position[foe] - regs.position[i]);
+        let gap = Fx::from_int(PULSE_TILES);
+        let foes = Whose::Foes(regs.owner[i], regs.band[i]);
+        let mut rung = [0usize; HEARD_MOST];
+        let mut n = 0;
+        let at = placement!(regs, &self.stances);
+        let reach = gap + me.radius() + self.combat.max_radius();
+        self.combat.each_near(&at, me.centre, reach, foes, |k| {
+            let off = ahead.delta_to(Angle::of_vec(regs.position[k] - me.centre));
+            if n < HEARD_MOST
+                && regs.models[k] > 0
+                && (k == foe || i32::from(off).abs() <= PULSE_ARC)
+                && me.touches(&Block::of(regs, &self.units, k), gap)
+            {
+                rung[n] = k;
+                n += 1;
+            }
+        });
+        for &k in &rung[..n] {
+            morale::shake(&mut self.regiments, k, PULSE_SHOCK, morale::WHY_TERROR);
+            self.regiments.rung_left[k] = RUNG_TICKS;
+            self.throw_back(k, me.centre);
+        }
+        let regs = &mut self.regiments;
+        if regs.engaged[i].is_none() && !regs.braced[i] && !regs.hold[i] {
+            let h = regs.handle(foe);
+            regs.take_on(i, h);
+        }
+    }
+
+    /// Regiment `k` is thrown away from `from` as far as its block has
+    /// open ground to land on, up to [`PULSE_THROW`] tiles, and out of its
+    /// fight.
+    fn throw_back(&mut self, k: usize, from: FxVec2) {
+        let regs = &self.regiments;
+        if self.units[usize::from(regs.unit[k])].mass == crate::Mass::Heavy
+            || regs.hero_level[k] > 0
+            || regs.on_wall[k]
+            || regs.held_fast(k)
+        {
+            return;
+        }
+        let (owner, here) = (regs.owner[k], regs.position[k]);
+        let away = (here - from).normalized();
+        let berth = regs.berth(&self.units, k);
+        let spot = (1..=PULSE_THROW)
+            .rev()
+            .map(|tiles| here + away * Fx::from_int(tiles))
+            .find(|&to| self.nav.fits(owner, to, berth) && self.nav.clear_line(owner, here, to));
+        let Some(to) = spot.filter(|&to| to != here) else {
+            return;
+        };
+        self.regiments.vanish_from_fight(k);
+        self.regiments.position[k] = to;
+        self.regiments.was_at[k] = to;
+    }
+
+    /// Regiment `i`, sent at an enemy [`PHASE_NEAREST`] to
+    /// [`PHASE_FURTHEST`] tiles off, is all at once before it at full
+    /// speed, if open ground lies between and there is room there. Never
+    /// onto braced points, out of or into what no charge crosses, or from a
+    /// shape that can't charge.
+    fn phase(&mut self, i: usize) -> Option<Trick> {
+        let regs = &self.regiments;
+        let j = regs.attack_target[i].and_then(|h| regs.resolve(h))?;
+        let owner = regs.owner[i];
+        if regs.target[i].is_none()
+            || regs.engaged[i].is_some()
+            || regs.falling_back[i] > 0
+            || regs.on_wall[i]
+            || regs.on_wall[j]
+            || regs.braced[j]
+            || !regs.fit(j)
+            || !regs.formation[i].can_charge()
+            || !regs.fights(&self.stances, i, j)
+            || !self.vision.sees(owner, j, regs.owner[j])
+            || !self.terrain.bears_charge(regs.position[i])
+            || !self.terrain.bears_charge(regs.position[j])
+        {
+            return None;
+        }
+        let (here, there) = (regs.position[i], regs.position[j]);
+        let facing = Angle::of_vec(there - here);
+        let way = (there - here).normalized();
+        // Its block as it will stand, turned to its foe.
+        let turned = Block::facing(regs, &self.units, i, here, facing);
+        let foe = Block::of(regs, &self.units, j);
+        let gap = (there - here).length() - turned.extent_along(way) - foe.extent_along(way);
+        if gap < Fx::from_int(PHASE_NEAREST) || gap > Fx::from_int(PHASE_FURTHEST) {
+            return None;
+        }
+        let to = here + way * (gap - PHASE_SHORT);
+        let landed = Block::facing(regs, &self.units, i, to, facing);
+        let berth = regs.berth(&self.units, i);
+        if !self.terrain.bears_charge(to)
+            || !self.nav.fits(owner, to, berth)
+            || !self.nav.clear_line(owner, here, to)
+            || (0..regs.alive.len()).any(|k| {
+                k != i
+                    && k != j
+                    && regs.alive[k]
+                    && regs.models[k] > 0
+                    && landed.touches(&Block::of(regs, &self.units, k), Fx::ZERO)
+            })
+        {
+            return None;
+        }
+        let regs = &mut self.regiments;
+        regs.position[i] = to;
+        regs.was_at[i] = to;
+        regs.facing[i] = facing;
+        regs.pace[i] = regs.speed[i];
+        regs.run_up[i] = crate::combat::RUN_UP_TICKS;
+        regs.momentum[i] = crate::regiments::hundredths_per_second(regs.speed[i]) as u16;
+        regs.trick_wait[i] = PHASE_TICKS;
+        Some(Trick::PhaseCharge)
+    }
+
+    /// Regiment `i` eats a corpse underfoot when it is time to, and with
+    /// nothing else to do goes to the nearest there are.
+    fn digest(&mut self, i: usize) {
+        let regs = &self.regiments;
+        if regs.engaged[i].is_some() || regs.morale_state[i].broken() || regs.cannot_act(i) {
+            return;
+        }
+        let (owner, here) = (regs.owner[i], regs.position[i]);
+        let clock = self.tick + i as u32;
+        let Some(c) = &mut self.conquest else {
+            return;
+        };
+        if !clock.is_multiple_of(DIGEST_TICKS) {
+            return;
+        }
+        if c.tithe.dig(here, DIGEST_TILES, 1) > 0 {
+            c.economy
+                .earn_grub(owner, DIGEST_GRUB, &self.regiments, &c.units);
+            return;
+        }
+        if !clock.is_multiple_of(TICKS_PER_SECOND) || self.regiments.hold[i] || !self.free(i) {
+            return;
+        }
+        let smell = Fx::from_int(DIGEST_SMELL);
+        let Some(c) = &self.conquest else {
+            return;
+        };
+        let nearest = (c.tithe.graves())
+            .map(|(at, _)| ((at - here).length(), at))
+            .filter(|&(d, at)| d <= smell && self.nav.joined(owner, here, at))
+            .min_by_key(|&(d, at)| (d, at.x.raw(), at.y.raw()));
+        let Some((_, at)) = nearest else {
+            return;
+        };
+        if self.foe_within(owner, at, DIGEST_SHY) {
+            return;
+        }
+        let h = self.regiments.handle(i);
+        let step = crate::orders::Step::Move {
+            target: at,
+            facing: None,
+            files: 0,
+            pace: Fx::ZERO,
+            hunt: false,
+            brigade: 0,
+        };
+        self.march(h, step);
     }
 
     /// Regiment `i`'s second: the hit points menders near it give it, and

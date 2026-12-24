@@ -500,9 +500,10 @@
             abilities: [
                 (
                     name: "Hunker",
-                    kind: Toggle,
-                    effect: "+20 melee defence, -50% speed.",
+                    kind: Passive,
+                    effect: "After standing 3 s where they were put, +20 melee defence, until they march or attack.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Metamorphosis",
@@ -542,8 +543,9 @@
                 (
                     name: "Digest",
                     kind: Autocast,
-                    effect: "Eats a corpse every 0.5 s within 2 tiles, 2 Grub each.",
+                    effect: "Eats a corpse every 0.5 s within 2 tiles, by itself, 2 Grub each. With nothing else to do it goes to corpses within 10 tiles, unless an enemy is near them or it is told to hold.",
                     primitives: [Economy, RaiseCorpses],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Mending Ooze",
@@ -691,9 +693,10 @@
             abilities: [
                 (
                     name: "Root",
-                    kind: Toggle,
-                    effect: "Cannot move; +25 melee defence; spine range +6.",
+                    kind: Passive,
+                    effect: "After standing 3 s where they were put, +25 melee defence and spine range +6, until they march or attack.",
                     primitives: [ModifyStat],
+                    built: Some(Rule),
                 ),
                 (
                     name: "Spines",
@@ -777,8 +780,9 @@
                 (
                     name: "Larva Sac",
                     kind: Passive,
-                    effect: "Each sac bursts over a 2-tile radius (can hit friends) and hatches a Spawnlings regiment at the impact point for 20 s.",
+                    effect: "Each sac bursts over a 2-tile radius (can hit friends) and hatches a Spawnlings regiment where it lands for 20 s.",
                     primitives: [SpawnVolley, Summon, AreaPulse],
+                    built: Some(Rule),
                 ),
             ],
             stats: (

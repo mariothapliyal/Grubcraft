@@ -539,11 +539,12 @@
             abilities: [
                 (
                     name: "Sonic Pulse",
-                    kind: Active,
+                    kind: Autocast,
                     cooldown: 25.0,
                     range: 8.0,
-                    effect: "Cone in front: enemy regiments are knocked back 3 tiles, lose 6 morale and suffer -20 melee defence for 5 s while they re-form.",
+                    effect: "As they meet the enemy, by themselves, at most every 25 s: enemy regiments within 8 tiles before them lose 6 morale and suffer -20 melee defence for 5 s, and all but the heavy are thrown back 3 tiles.",
                     primitives: [Knockback, ModifyMorale, ApplyStatus],
+                    built: Some(Rule),
                 ),
             ],
             stats: (
@@ -575,11 +576,12 @@
             abilities: [
                 (
                     name: "Phase Charge",
-                    kind: Active,
+                    kind: Autocast,
                     cooldown: 30.0,
                     range: 10.0,
-                    effect: "Blinks straight into contact with an enemy regiment, counting as a full-speed charge.",
+                    effect: "Ordered to attack a regiment, they leap the last 3 to 10 tiles into a full-speed charge, by themselves, at most every 30 s. Not through walls or friends, nor onto braced spears.",
                     primitives: [Teleport],
+                    built: Some(Rule),
                 ),
             ],
             stats: (

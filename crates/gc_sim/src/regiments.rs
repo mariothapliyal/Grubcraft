@@ -789,6 +789,10 @@ regiment_fields! {
     acid: u8 = 0,
     /// Ticks left that spores spoil its aim.
     spores_left: u16 = 0,
+    /// Ticks left that a pulse has it out of step, and ticks it has stood
+    /// where it was put, digging in (see [`crate::tricks`]).
+    rung_left: u16 = 0,
+    dug: u8 = 0,
     /// Ticks until it can shout or swallow again.
     trick_wait: u16 = 0,
     /// Grub it has taken back from a building and not yet been paid, in

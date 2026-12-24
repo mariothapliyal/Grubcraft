@@ -812,6 +812,13 @@ const _: () = {
         s::STITCHED,
         s::DEVOUR,
         s::KIAI,
+        s::HUNKER,
+        s::ROOT,
+        s::DIGEST,
+        s::INTERMENT,
+        s::SONIC_PULSE,
+        s::PHASE_CHARGE,
+        s::LARVA_SAC,
     ];
     let mut k = 0;
     while k < bits.len() {

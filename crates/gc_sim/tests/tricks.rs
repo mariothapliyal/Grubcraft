@@ -587,3 +587,161 @@ fn a_swarm_feels_its_dead_less() {
     assert!(lost(plain) > 15, "it was hurt: {plain}");
     assert!(lost(swarm) < lost(plain), "{swarm} against {plain}");
 }
+
+/// Runs `w` for `ticks`.
+fn run(w: &mut World, ticks: u32) {
+    for _ in 0..ticks {
+        w.tick(&[]);
+    }
+}
+
+#[test]
+fn a_regiment_digs_in_where_it_stands_and_loses_it_by_going() {
+    // The harm done to it by a foe that comes at it after `stood` ticks.
+    let harm = |tricks: u32, stood: u32, marches: bool| {
+        let mut w = world(&[with(0, foot()), with(tricks, foot())]);
+        let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        run(&mut w, stood);
+        if marches {
+            let target = FxVec2::from_ints(100, 98);
+            order(
+                &mut w,
+                1,
+                Command::MoveTo {
+                    regiment: foe,
+                    target,
+                    facing: Some(NORTH),
+                    files: 0,
+                    pace: Fx::ZERO,
+                    brigade: 0,
+                },
+            );
+        }
+        let me = spawn(&mut w, 0, MINE, 100, 92, SOUTH);
+        let before = hp(&w, foe);
+        attack(&mut w, 0, me, foe);
+        run(&mut w, 900);
+        before - hp(&w, foe)
+    };
+    let stood = 5 * 20;
+    let plain = harm(0, stood, false);
+    let (hunkered, rooted) = (
+        harm(tricks::HUNKER, stood, false),
+        harm(tricks::ROOT, stood, false),
+    );
+    assert!(hunkered * 100 < plain * 85, "{hunkered} of {plain}");
+    assert!(rooted < hunkered, "{rooted}, {hunkered}");
+    // One that is marching as the foe comes has dug nothing.
+    about(harm(tricks::HUNKER, stood, true), harm(0, stood, true), 100);
+}
+
+#[test]
+fn rooted_shooters_reach_further() {
+    let reach = bows().range.floor_int();
+    let hurt = |tricks: u32, off: i32| harm(with(tricks, bows()), foot(), (100, 100 - off), SOUTH, 0);
+    assert_eq!(hurt(tricks::ROOT, reach), 0);
+    let shot = |tricks: u32| {
+        let mut w = world(&[with(tricks, bows()), foot()]);
+        spawn(&mut w, 0, MINE, 100, 100 - reach - 4, SOUTH);
+        let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        let before = hp(&w, foe);
+        run(&mut w, 400);
+        before - hp(&w, foe)
+    };
+    assert_eq!(shot(0), 0);
+    assert!(shot(tricks::ROOT) > 0);
+}
+
+#[test]
+fn a_pulse_throws_the_line_back_but_not_the_heavy() {
+    let thrown = |mass: gc_sim::Mass| {
+        let mut w = world(&[
+            with(tricks::SONIC_PULSE, foot()),
+            UnitStats { mass, ..foot() },
+        ]);
+        let me = spawn(&mut w, 0, MINE, 100, 88, SOUTH);
+        let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        attack(&mut w, 0, me, foe);
+        let (mut told, mut furthest, mut last) = (0, Fx::ZERO, view(&w, foe).position);
+        for _ in 0..600 {
+            w.tick(&[]);
+            told += w
+                .events()
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Event::Tricked {
+                            trick: Trick::SonicPulse,
+                            ..
+                        }
+                    )
+                })
+                .count();
+            let at = view(&w, foe).position;
+            furthest = furthest.max((at - last).length());
+            last = at;
+        }
+        // It is back at it after being thrown.
+        assert!(view(&w, me).engaged || view(&w, foe).engaged);
+        (told, furthest)
+    };
+    let (told, far) = thrown(gc_sim::Mass::Medium);
+    assert!((1..=2).contains(&told), "{told}");
+    assert!(far > Fx::from_int(2), "{far:?}");
+    let (told, far) = thrown(gc_sim::Mass::Heavy);
+    assert!(told >= 1 && far < Fx::ONE, "{told} {far:?}");
+}
+
+#[test]
+fn striders_leap_the_last_stretch_into_a_charge() {
+    // The harm in the first moments of contact, and the tick it came.
+    let hit = |tricks: u32, braced: bool| {
+        let horse = UnitStats {
+            tricks,
+            hp_per_model: 1000,
+            morale: 0,
+            ..DRILL_UNITS[1]
+        };
+        let spears = UnitStats {
+            reach: true,
+            ..foot()
+        };
+        let mut w = world(&[horse, spears]);
+        let me = spawn(&mut w, 0, MINE, 100, 90, SOUTH);
+        let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        if braced {
+            order(&mut w, 1, Command::Brace { regiment: foe, on: true });
+        }
+        let before = hp(&w, foe);
+        attack(&mut w, 0, me, foe);
+        let (mut leapt, mut met) = (None, None);
+        for t in 0..200 {
+            // (The order's own tick is the first.)
+            if t > 0 {
+                w.tick(&[]);
+            }
+            if (w.events().iter()).any(|e| {
+                matches!(
+                    e,
+                    Event::Tricked {
+                        trick: Trick::PhaseCharge,
+                        ..
+                    }
+                )
+            }) {
+                leapt = Some(t);
+            }
+            if met.is_none() && view(&w, me).engaged {
+                met = Some(t);
+            }
+        }
+        (leapt, met.unwrap(), before - hp(&w, foe))
+    };
+    let (leapt, met, harm) = hit(tricks::PHASE_CHARGE, false);
+    let (none, walked, plain) = hit(0, false);
+    assert!(leapt.is_some() && none.is_none());
+    assert!(met + 5 < walked, "{met}, {walked}");
+    assert!(harm > plain, "{harm}, {plain}");
+    assert!(hit(tricks::PHASE_CHARGE, true).0.is_none());
+}

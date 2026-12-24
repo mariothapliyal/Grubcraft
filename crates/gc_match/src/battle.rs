@@ -1296,7 +1296,9 @@ pub(crate) mod tests {
             }
         }
         Played {
-            holder: m.world.verdict().map(|v| v.holder),
+            holder: (m.world.verdict())
+                .filter(|v| v.by != Win::Draw)
+                .map(|v| v.holder),
             ticks: m.world.tick_count(),
             first_contact,
             fielded,
