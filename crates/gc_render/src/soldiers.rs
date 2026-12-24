@@ -2328,6 +2328,7 @@ mod tests {
             clips: &[],
             bones: &[],
             textures: &[],
+            materials: &[],
             anim: Default::default(),
         }
     }

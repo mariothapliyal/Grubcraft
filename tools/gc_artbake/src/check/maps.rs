@@ -3,10 +3,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use gc_assets::material::Season;
+
 use super::Findings;
 use super::subject::Subject;
 use crate::Source;
-use crate::textures::{LARGEST_SIDE, Season};
+use crate::textures::{LARGEST_SIDE, season_suffix};
 
 /// The least texels a side a delivered map may have.
 const LEAST: u32 = 1024;
@@ -97,6 +99,7 @@ pub fn check(
         ("orm", true),
         ("team", !foliage),
         ("emissive", false),
+        ("glass", false),
     ] {
         let path = folder.join(format!("{map}.png"));
         if !path.is_file() {
@@ -114,12 +117,12 @@ pub fn check(
     }
     let mut seasons = Vec::new();
     for season in Season::ALL {
-        let map = season.map();
+        let map = format!("albedo{}", season_suffix(season));
         let path = folder.join(format!("{map}.png"));
         if path.is_file()
             && let Some((_, alpha)) = one(&map, &path, found)
         {
-            seasons.push(season.name());
+            seasons.push(format!("{season:?}").to_lowercase());
             if painted.cutout && !alpha {
                 found.wrong(format!(
                     "its leaves are cut out, but {map}.png has no alpha channel"
