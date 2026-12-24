@@ -27,3 +27,21 @@ Credits: leather grain from ambientCG Leather030 (CC0 1.0). Everything else is o
   Guard's Die (it ended propped on its horn), the Butting Grub's Die (it floated) and its Attack (the horn went
   half a metre into the ground). Every other clip is copied unchanged.
 - `render_check.py --scale 2.35` frames the Butting Grub.
+
+## Titan-spawn: camp creatures, the Old Mouth, the Titan's Heart and Titan Scar
+
+Finished files: `/mnt/project-files/assets-src/revamp/wild/<folder>/`. `src/titan_parts.py` holds the shared muscle, bone,
+stone, earth and lit pieces.
+
+| Script | Folder | Replaces | Skeleton and clips |
+|---|---|---|---|
+| `titan_heart.py` | `heart` | Titan Heart | its own (Idle, Cheer) |
+| `titan_scar.py` | `scar` | Titan Scar | its own (Idle) |
+| `old_mouth.py` | `old-mouth` | Old Mouth (borrowed the Colossus Maw) | Colossus Maw |
+| `gutworm.py` | `gutworm` | camp Gutworms (borrowed Burrowers) | Burrowers |
+| `bile_toad.py` | `bile-toad` | camp Bile Toads (borrowed Spitters) | Spitters |
+| `marrow_golem.py` | `marrow-golem` | camp Marrow Golems and Titan-spawn Tamers (borrowed Shellbacks) | Shellbacks |
+| `rib_harpy.py` | `rib-harpy` | camp Rib Harpies (borrowed Drone-Moths) | Drone-Moths |
+
+- Team mask: on the Heart and Scar it is what lights up in the holder's colour; on creatures a worn painted band.
+- Die is changed on the Old Mouth, gutworm, bile toad and marrow golem so the body lies on the ground (`loosen`, `lie_down`).

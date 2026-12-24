@@ -72,7 +72,7 @@ def larva(tone=CREAM, team=None, glow=True, wet=1.0):
             h = h + .014 * rim - .012 * w; col = mix(mix(col, srgb('#5b2f22'), rim * .7), srgb('#7fae3a'), w); e = (w * .5)[..., None] * srgb('#a8e05a'); t = t * (1 - w)
         return out(c, h, col, rough, 0.0, t, e)
     return m
-def sac_skin(lit=.5, tone=('#33501a', '#9cc23f'), vein='#2a3312'):
+def sac_skin(lit=.5, tone=('#33501a', '#9cc23f'), vein='#2a3312', glow='#a8e05a'):
     """A stretched, wet acid bag, lit from inside: bright where thin, dark along the veins and seams."""
     def m(c):
         P = c.P; n1 = noise(P, 2.4, 1, 3); n2 = noise(P, 9, 2, 3); n3 = noise(P, 60, 3, 2); w1 = noise(P, 2.6, 4, 3); w2 = noise(P, 6.5, 0, 3)
@@ -80,7 +80,7 @@ def sac_skin(lit=.5, tone=('#33501a', '#9cc23f'), vein='#2a3312'):
         s = c.get('seam'); thin = clamp(.55 + .4 * n1 + .15 * n2 - .75 * ve - .8 * s + .35 * bub * smooth(-.2, .5, n1))
         col = mix(srgb(tone[0]), srgb(tone[1]), thin); col = mix(col, srgb(vein), ve * .6); col = mix(col, srgb('#5a3a1c'), s * .8)
         h = .010 * n1 + .003 * n2 + .0006 * n3 + ve * .009 + bub * .004 - s * .010 + scan(P, c.N, 'Leather030', .5) * .0008
-        rough = .10 + .10 * clamp(n2) + .12 * s + .06 * np.abs(n3); return out(c, h, col, rough, emis=((thin ** 1.7) * lit)[..., None] * srgb('#a8e05a'))
+        rough = .10 + .10 * clamp(n2) + .12 * s + .06 * np.abs(n3); return out(c, h, col, rough, emis=((thin ** 1.7) * lit)[..., None] * srgb(glow))
     return m
 def slime(lit=.55): return lambda c: out(c, noise(c.P, 12, 1, 3) * .005, mix(srgb('#4d7020'), srgb('#c3e36a'), clamp(.5 + .5 * noise(c.P, 7, 2, 2))), .07, emis=(lit * clamp(.6 + .4 * noise(c.P, 9, 3, 2)))[..., None] * srgb('#a8e05a'))
 def gum(c):             # wet dark mouth lining

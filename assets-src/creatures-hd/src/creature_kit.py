@@ -217,7 +217,10 @@ class Creature:
                 n = unit(N[r].mean(0)); N[r] = n if np.linalg.norm(N[r].mean(0)) > .05 else N[r]
         nu, nv = len(us), len(vs); i = np.arange(nv * nu).reshape(nv, nu)
         a, b, c, d = i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]
-        T = np.stack([np.stack([a, b, c], -1), np.stack([a, c, d], -1)], 2).reshape(-1, 3)
+        T = np.stack([np.stack([a, b, c], -1), np.stack([a, c, d], -1)], 2)
+        if sh and (l or sh == .5):                # cut a plate's lining along the same diagonals as its outer face, or twisted far plates cross themselves
+            k = us[:-1] >= sh - 1e-6; T[:, k] = np.stack([np.stack([a, b, d], -1), np.stack([b, c, d], -1)], 2)[:, k]
+        T = T.reshape(-1, 3)
         F = P.reshape(-1, 3); ar = np.linalg.norm(np.cross(F[T[:, 1]] - F[T[:, 0]], F[T[:, 2]] - F[T[:, 0]]), axis=1)
         T = T[ar > 1e-10]
         if getattr(p.fn, 'share', None):        # a plate's outer and inner faces have different points along its two ends: stitch them
@@ -589,3 +592,8 @@ def lie_down(cr, clip='Die', root='Root', roll=120.0, full=180.0, start=.2, end=
     ms = cr.mesh(1); on = np.concatenate([[rest is None or m['name'].startswith(rest)] * len(m['P']) for m in ms]); par = np.linalg.norm(c.pose(clip, 0)[c.parent[c.name[root]]][:3, 1]) if c.name[root] in c.parent else 1.0
     for f in range(n):
         y = c.skin(ms, clip, f)[:, 1]; lo = mix(y.min(), y[on].min(), k[f]); tr[f, 1] -= lo * (k[f] if lo > 0 else 1.0) / par
+def loosen(cr, bones, k, clip='Die'):
+    """Lets joints curl only part of the way (1 - k) from the clip's first pose, for limbs fatter than the old ones."""
+    c = Clips(cr.rig); cr.rig = (c.j, c.bin)
+    for b in bones:
+        q = c.track(clip, b, 'rotation'); a = q[:1].astype(float); x = q.astype(float); x = x * np.sign((x * a).sum(-1, keepdims=True) + 1e-9); q[:] = unit(x * (1 - k) + a * k)

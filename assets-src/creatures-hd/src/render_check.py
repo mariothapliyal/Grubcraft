@@ -10,7 +10,7 @@ a.add_argument('--clip', nargs='*', default=[]); a.add_argument('--res', type=in
 a.add_argument('--scale', type=float, default=1); a = a.parse_args()
 V = {'front': ((1.5, -4, 1.7), (0, 0, .7), 62), 'side': ((4.6, .1, 1.0), (0, 0, .7), 66), 'back': ((-2.0, 4, 2.0), (0, .1, .6), 62), 'top': ((.01, -.6, 5), (0, .1, .6), 62), 'under': ((1.2, -2.2, -2.6), (0, .1, .6), 56),
      'dead': ((0, -4.6, 1.1), (0, 0, .75), 66), 'head': ((.75, -2.3, 1.5), (.02, -.55, 1.0), 85), 'shield': ((-.7, -2.4, 1.0), (-.42, -.7, .83), 110), 'shell': ((1.4, 2.0, 1.9), (.1, .4, .8), 85), 'leg': ((2.6, -.9, .8), (.58, .25, .42), 95),
-     'neck': ((1.9, -.3, 1.9), (.1, -.05, .95), 95), 'play': ((0, -9, 9), (0, 0, .5), 70), 'q': ((2.6, -3.2, 1.9), (0, 0, .65), 60), 'inner': ((-.2, -2.0, 2.4), (0, -.4, .95), 80)}
+     'neck': ((1.9, -.3, 1.9), (.1, -.05, .95), 95), 'play': ((0, -9, 9), (0, 0, .5), 70), 'q': ((2.6, -3.2, 1.9), (0, 0, .65), 60), 'tall': ((2.2, -6.2, 3.6), (0, 0, 1.02), 50), 'tallb': ((-3, 5.6, 3.6), (0, 0, 1.02), 50), 'mouth': ((1.6, -5.2, 4.2), (0, 0, 2.6), 85), 'nape': ((-2.2, 4.2, 4.6), (0, .1, 2.5), 80), 'long': ((8, -2.5, 3.2), (0, 1.5, 1.3), 62), 'site': ((1.0, -3.0, 2.6), (0, 0, .1), 60), 'site2': ((1.2, -1.3, .9), (.1, 0, .1), 50), 'inner': ((-.2, -2.0, 2.4), (0, -.4, .95), 80)}
 bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.import_scene.gltf(filepath=f'{a.dir}/{a.name}_lod{a.lod}.glb')
 o = max((x for x in bpy.data.objects if x.type == 'MESH'), key=lambda x: len(x.vertex_groups)); arm = next(x for x in bpy.data.objects if x.type == 'ARMATURE')
 for x in list(bpy.data.objects):
