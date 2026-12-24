@@ -14,7 +14,7 @@ mod subjects;
 use std::path::{Path, PathBuf};
 
 use gc_assets::manifest::{Manifest, hash_hex};
-use gc_assets::model::{BLOCKS_PER_LAYER, BLOCKS_PER_MATERIAL, ModelTables, Models, TEXTURE_SIZE};
+use gc_assets::model::{ModelTables, Models};
 use glam::{Vec2, Vec3};
 
 use crate::manifest::{FORMAT, Stale, manifest_path, read};
@@ -29,7 +29,7 @@ const COLUMNS: usize = 16;
 const CLOTH: [u8; 3] = [172, 160, 142];
 
 /// The model packs the game joins, in one order on every machine.
-fn packs(assets: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn packs(assets: &Path) -> Result<Vec<PathBuf>, String> {
     let buildings = assets.join("buildings");
     let mut out: Vec<PathBuf> = std::fs::read_dir(&buildings)
         .map_err(|e| format!("{}: {e}", buildings.display()))?
@@ -55,21 +55,30 @@ fn models(assets: &Path) -> Result<Vec<u8>, String> {
     Ok(pack.finish())
 }
 
-fn with_models<T>(
+pub(crate) fn with_models<T>(
     bytes: &[u8],
     then: impl FnOnce(&Models<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_pack(bytes, |pack| {
+        then(&Models::from_pack(pack).map_err(|e| e.to_string())?)
+    })
+}
+
+pub(crate) fn with_pack<T>(
+    bytes: &[u8],
+    then: impl FnOnce(&gc_assets::Pack<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let store = gc_assets::aligned_copy(bytes);
     let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-    let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
-    then(&Models::from_pack(&pack).map_err(|e| e.to_string())?)
+    then(&gc_assets::Pack::parse(view).map_err(|e| e.to_string())?)
 }
 
 /// The maps of material `m`, at full size.
 fn maps(models: &Models<'_>, m: usize) -> Maps {
-    let side = TEXTURE_SIZE as usize;
+    let record = models.material(m);
+    let side = record.side as usize;
     let layer = |l: usize| {
-        let at = m * BLOCKS_PER_MATERIAL + l * BLOCKS_PER_LAYER;
+        let at = record.layer(l).start;
         let mut out = vec![[0; 4]; side * side];
         for (k, block) in models.textures[at..at + (side / 4) * (side / 4)]
             .iter()

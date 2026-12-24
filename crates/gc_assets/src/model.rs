@@ -17,7 +17,9 @@
 //! - `models/textures`: [`LAYERS_PER_MATERIAL`] texture layers per material,
 //!   each [`TEXTURE_SIZE`] square, BC7-compressed (16 bytes per 4 × 4 block
 //!   of RGBA texels) with its mips down to one block (see [`MaterialLayer`]).
-//!   Models painted in vertex colours have none.
+//!   Models painted in vertex colours have none. Materials of another size
+//!   or with more layers are told of in `models/materials`
+//!   ([`crate::material`]).
 //!
 //! A pack may also hold shared skeletons and their moves ([`crate::anim`]);
 //! the clips of a model posed from a skeleton name rows of the joint pose
@@ -28,6 +30,7 @@ use core::fmt;
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::material::{self, MATERIALS_PATH, MaterialRecord};
 use crate::{Pack, TableError, read_table};
 
 /// Bumped whenever a record's layout or meaning changes. 2: vertices follow
@@ -64,7 +67,8 @@ pub const COARSE_MARK: u8 = 255;
 /// Levels of detail per model: full, then fewer triangles at each step.
 pub const LODS: usize = 4;
 
-/// Side of a material texture layer, in texels.
+/// Side of a plain material's texture layers, in texels (others say their
+/// own, [`MaterialRecord::side`]).
 pub const TEXTURE_SIZE: u32 = 512;
 /// Texels on a side of a compressed block.
 pub const BLOCK_SIDE: u32 = 4;
@@ -294,8 +298,11 @@ pub struct Models<'a> {
     /// Bone texture texels, four half floats each, row by row.
     pub bones: &'a [[u16; 4]],
     /// Material texture blocks: [`BLOCKS_PER_LAYER`] per layer, mip by mip,
-    /// each mip row by row.
+    /// each mip row by row, for plain materials.
     pub textures: &'a [Block],
+    /// What each material's textures are; empty when all are plain. Read
+    /// them with [`Models::material`].
+    pub materials: &'a [MaterialRecord],
     /// Shared skeletons and moves; empty in packs without them.
     pub anim: crate::anim::Anim<'a>,
 }
@@ -314,6 +321,10 @@ impl<'a> Models<'a> {
             clips: table(pack, CLIPS_PATH)?,
             bones: table(pack, BONES_PATH)?,
             textures: table(pack, TEXTURES_PATH)?,
+            materials: match pack.get_path(MATERIALS_PATH) {
+                Some(_) => table(pack, MATERIALS_PATH)?,
+                None => &[],
+            },
             anim: Default::default(),
         };
         m.anim = crate::anim::Anim::from_pack(pack, &m).map_err(ModelError::Anim)?;
@@ -321,9 +332,8 @@ impl<'a> Models<'a> {
         if rows > MAX_ROWS {
             return Err(ModelError::TooManyRows);
         }
-        if !m.textures.len().is_multiple_of(BLOCKS_PER_MATERIAL) || m.materials() > MAX_MATERIALS {
-            return Err(ModelError::BadTextures);
-        }
+        let materials = material::count(m.materials, m.textures.len());
+        let materials = materials.ok_or(ModelError::BadTextures)?;
         for (k, r) in m.models.iter().enumerate() {
             let bad = ModelError::OutOfRange(k);
             let verts_end = r.first_vertex as usize + r.vertex_count as usize;
@@ -354,7 +364,7 @@ impl<'a> Models<'a> {
                 v.bones.iter().any(|&b| u32::from(b) >= r.bones)
                     || v.weights.iter().map(|&w| u32::from(w)).sum::<u32>() != 255
                     || v.weights.windows(2).any(|w| w[1] > w[0])
-                    || v.material as usize > m.materials()
+                    || v.material as usize > materials
                     || (v.material != verts[0].material && !v.is_coarse())
             }) {
                 return Err(bad);
@@ -394,7 +404,12 @@ impl<'a> Models<'a> {
 
     /// Materials in the texture table.
     pub fn materials(&self) -> usize {
-        self.textures.len() / BLOCKS_PER_MATERIAL
+        material::count(self.materials, self.textures.len()).unwrap_or(0)
+    }
+
+    /// Material `n` (a vertex's `material` less one).
+    pub fn material(&self, n: usize) -> MaterialRecord {
+        material::nth(self.materials, n)
     }
 
     /// Rows in the bone texture.
@@ -499,6 +514,8 @@ pub struct ModelTables {
     pub clips: Vec<ClipRecord>,
     pub bones: Vec<[u16; 4]>,
     pub textures: Vec<Block>,
+    /// As [`Models::materials`]: empty while every material is plain.
+    pub materials: Vec<MaterialRecord>,
     pub anim: crate::anim::AnimTables,
 }
 
@@ -550,6 +567,15 @@ impl ModelTables {
                 ..*c
             }));
         self.bones.extend_from_slice(m.bones);
+        if !(self.materials.is_empty() && m.materials.is_empty()) {
+            let blocks = self.textures.len() as u32;
+            self.materials = material::spelled(&self.materials, usize::from(materials));
+            let theirs = material::spelled(m.materials, m.materials());
+            (self.materials).extend(theirs.into_iter().map(|r| MaterialRecord {
+                first_block: r.first_block + blocks,
+                ..r
+            }));
+        }
         self.textures.extend_from_slice(m.textures);
         self.anim.append(&m.anim, first_model);
         Ok(())
@@ -557,7 +583,27 @@ impl ModelTables {
 
     /// Materials in the texture table.
     pub fn materials(&self) -> usize {
-        self.textures.len() / BLOCKS_PER_MATERIAL
+        material::count(&self.materials, self.textures.len()).unwrap_or(0)
+    }
+
+    /// Add a material whose layers' blocks are `blocks`, and say which it is.
+    /// Its `first_block` is filled in.
+    pub fn add_material(
+        &mut self,
+        mut record: MaterialRecord,
+        blocks: &[Block],
+    ) -> Result<usize, ModelError> {
+        let n = self.materials();
+        if record.blocks() != blocks.len() || n >= MAX_MATERIALS {
+            return Err(ModelError::BadTextures);
+        }
+        if !(self.materials.is_empty() && record.is_plain()) {
+            record.first_block = self.textures.len() as u32;
+            self.materials = material::spelled(&self.materials, n);
+            self.materials.push(record);
+        }
+        self.textures.extend_from_slice(blocks);
+        Ok(n)
     }
 
     pub fn write(&self, pack: &mut crate::PackWriter) {
@@ -592,6 +638,15 @@ impl ModelTables {
             Kind::Table,
             &table_bytes(MODEL_SCHEMA, &self.textures),
         );
+        // Left out when it would say nothing, so that packs of plain
+        // materials are what they always were.
+        if !self.materials.is_empty() {
+            pack.add(
+                MATERIALS_PATH,
+                Kind::Table,
+                &table_bytes(MODEL_SCHEMA, &self.materials),
+            );
+        }
         self.anim.write(pack);
     }
 }
@@ -711,6 +766,7 @@ mod tests {
             }],
             bones: alloc::vec![[0; 4]; 2 * BONE_TEXELS_PER_ROW as usize],
             textures: Vec::new(),
+            materials: Vec::new(),
             anim: Default::default(),
         }
     }
@@ -735,6 +791,49 @@ mod tests {
             assert_eq!(m.clips[2].first_row, 4);
             let material = |k: usize| m.vertices[m.models[k].first_vertex as usize].material;
             assert_eq!([material(0), material(1), material(2)], [1, 0, 2]);
+        });
+    }
+
+    #[test]
+    fn packs_of_plain_and_sized_materials_join() {
+        let painted = |side: u32, flags: u16| {
+            let record = MaterialRecord {
+                first_block: 0,
+                side,
+                seasons: 0,
+                flags,
+            };
+            let mut t = one_model();
+            let fill = [side as u8 | 7; 16];
+            t.add_material(record, &alloc::vec![fill; record.blocks()])
+                .unwrap();
+            t.vertices.iter_mut().for_each(|v| v.material = 1);
+            t
+        };
+        let plain = painted(TEXTURE_SIZE, 0);
+        assert!(plain.materials.is_empty());
+        let (big, cut) = (painted(1024, 0), painted(TEXTURE_SIZE, material::CUTOUT));
+        for order in [[&plain, &big, &cut], [&cut, &plain, &big]] {
+            let mut joined = ModelTables::default();
+            for part in order {
+                parsed(part, |m| joined.append(&m.unwrap()).unwrap());
+            }
+            parsed(&joined, |m| {
+                let m = m.unwrap();
+                assert_eq!(m.materials(), 3);
+                for (k, part) in order.iter().enumerate() {
+                    assert_eq!(usize::from(m.vertices[k * 3].material), k + 1);
+                    let (now, own) = (m.material(k), material::nth(&part.materials, 0));
+                    assert_eq!((now.side, now.flags), (own.side, own.flags));
+                    let whole = now.layer(0).start..now.layer(2).end;
+                    assert_eq!(m.textures[whole], part.textures[..]);
+                }
+            });
+        }
+        let mut short = big;
+        short.textures.pop();
+        parsed(&short, |m| {
+            assert_eq!(m.err(), Some(ModelError::BadTextures));
         });
     }
 

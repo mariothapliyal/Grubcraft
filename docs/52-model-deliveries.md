@@ -1,0 +1,96 @@
+# 52 · Model deliveries
+
+How a hand-made model gets into a pack: what a delivery holds, the check it must pass, and the baker's settings for it. Built 2026-12-25 for the graphics revamp. Models from before it bake to the same bytes as ever, and the game draws nothing from this page until the renderer changes [at the end](#what-the-renderer-must-change) are made.
+
+## What a delivery is
+
+A folder named after the model (`katana-samurai/`), holding:
+
+- `katana-samurai_lod0.glb` to `_lod3.glb`: four levels of detail, each made by hand, on the same joints under the same names, all standing in the same place.
+- `albedo.png`, `normal.png` (OpenGL, green up), `orm.png` (occlusion, roughness, metalness), `team.png` (white takes the team colour), and where wanted `emissive.png` and `glass.png` (linear: red is clearness, green thickness, blue brightness within; for the Choir). All square, 1024, 2048 or 4096 a side, on one UV set.
+- Any other looks of it, four levels each, on the same maps: `dojo_stage1_lod0.glb`, `dojo_damaged_lod0.glb`, `dojo_pieces_lod0.glb`. Another man of the same unit is a folder of his own ending in a letter: `katana-samurai-b/`.
+
+Clips are read from level 0 only. A glTF may point at maps in another folder (`../_trees/albedo.png`), so that many models share one set.
+
+**Trees and plants** differ: the albedo's alpha is the leaves' shape; there is no team map; `COLOR_0` holds baked shade (red, green, blue) and how far the wind sways the vertex (alpha, 0 at the root, 1 at the tips); and the leaves' other looks are more albedo maps beside the summer one, `albedo_spring.png`, `_autumn`, `_winter`, `_snow` and `_charred`.
+
+## The check
+
+```
+cargo run --release -p gc_artbake -- --check-model DIR [--check-model DIR ...]
+    [--kind unit|building|wall|gate|tower|tree|plant|prop] [--like "Game Name"] [--triangles A,B,C,D]
+```
+
+It knows the model by the folder's name; `--kind` or `--like` say it otherwise. It prints PASS or FAIL for each folder, with every fault, and exits 1 if any failed. A fault is:
+
+| What | Limit |
+| --- | --- |
+| Files | a level or a needed map missing, a file misnamed, a map cut short, not square or of another size; a plant's albedo with nothing see-through in it |
+| Joints | not the ones the current model has, by name, parent and rest pose; lower levels not on level 0's |
+| Clips | one the game plays is not in level 0 |
+| Weights | a vertex on more than 4 bones, or on none |
+| Triangles | over 1.5 times the target, or under half of it (the finished model); a level with more than the one before |
+| Vertices | over 65,536 different ones in the four levels together |
+| Holes | over 1.5%, 2%, 4% and 8% of the picture at levels 0 to 3, in the worst of 25 views. Backs of faces are not drawn, so a face turned away is a hole |
+| Doorway | a gate's narrower than the widest unit or a column two abreast, at any level, measured as the game's clearance check does ([40](40-real-play-checks.md)) |
+| Size | a building past its footprint (a ramp or bridge row is 5 tiles by 1, a dam's 4 by 1), a walking unit wider than any gate, anything further than 8 tiles from its origin |
+| Mesh | no normals, tangents or texture coordinates, a second UV set, coordinates outside the atlas; a plant without `COLOR_0` |
+
+It looks at the rest pose, not the clips, and cannot tell which way a model faces.
+
+## The baker's settings
+
+In `assets-src/models.ron` or `assets-src/buildings/*.ron`:
+
+```ron
+(
+    name: "Katana Samurai",
+    source: "shared:revamp/ember/katana-samurai/katana-samurai_lod0.glb",
+    made_lods: true,        // _lod1 to _lod3 are beside it; no lod_triangles
+    height: 1.6,
+    clips: { … },
+    textures: Some((
+        albedo: "…/albedo.png", team: Some("…/team.png"), normal: Some("…/normal.png"), orm: Some("…/orm.png"),
+        side: 1024,         // left out, 512
+    )),
+),
+```
+
+- **`made_lods`** bakes the four levels as they are: nothing is simplified, and no far mesh in vertex colours is made for a soldier's levels 2 and 3. Every level is turned and scaled as level 0 is.
+- **`textures.side`** is the size the maps have in the pack: 512, 1024, 2048 or 4096. Bigger maps are shrunk to it.
+- **`textures.cutout`** takes the albedo's alpha as the leaves' shape. The pack's full size and every mip keep the delivered map's share of leaf at a cutoff of 0.4, so trees do not go bald with distance, and what is painted in the holes never bleeds into the leaves.
+- **`textures.shaded`** reads `COLOR_0` as shade and sway. It cannot go with `detail_tile`, which reads surface classes from it.
+- **`textures.seasons: ["Autumn", "Snow"]`** and **`textures.glass`** add their layers.
+
+Models whose `textures` are word for word the same share one material, whatever folder they are in.
+
+## Memory
+
+The game holds the maps of every pack at once. The whole game is to run in 6 GB, and `gc_artbake` refuses, before it starts, to bake a pack that would bring the maps of all packs together over 1.5 GB (`budget.rs`; a test holds the committed packs to it).
+
+| Side | One material of 3 layers | 235 of them |
+| --- | --- | --- |
+| 512 (today; 187 materials, 0.2 GB) | 1.0 MB | 0.25 GB |
+| 1024 | 4.2 MB | 1.0 GB |
+| 2048 | 16.8 MB | 3.9 GB: too much |
+| 4096 | 67 MB | |
+
+So **1024 is the size to use, and 2048 is for the few models seen closest**. A season or a glass layer costs a third of a material more. GitHub takes no file over 100 MB, and `models.pak` is at 89 MB today: at 1024 the units must be split over several packs, as the buildings are. The baker warns when a pack passes that.
+
+## The pack
+
+`models/materials` ([`gc_assets::material`](../crates/gc_assets/src/material.rs)) is a table with one 12-byte record per material: its first block, side, seasons and flags (`CUTOUT`, `SHADED`, `GLASS`). Its layers lie in `models/textures` in this order: albedo and team, normal with occlusion and roughness, emission with metalness, then the seasons it has, then glass. The table is left out of a pack whose materials are all three layers of 512, so packs from before it are unchanged, and `Models::material(n)` answers for both kinds. `ModelTables::append` joins them.
+
+## What the renderer must change
+
+Not done here; the renderer has its own thread. Until these are in, **a pack with any material that is not plain must not be joined into the game**: today's upload reads every material as three layers of 512.
+
+1. **`gc_render/src/soldiers.rs`, `upload_materials` and the test before it (`textures`)**: one array of `TEXTURE_SIZE` with `materials() * LAYERS_PER_MATERIAL` layers. It needs an array per side in use (512, 1024, 2048, 4096), filled from `Models::material(n)`: `layers()`, `layer(k)` for the blocks, `side` for the mips. A texture array's limit of 2,048 layers then counts per array.
+2. **`shaders/world.wgsl`, `out.layer = (material - 1) * 3`**: becomes a lookup from the material to its array and first layer. `fs_soldier_textured` there and `soldier_ultra.wgsl` read `layer`, `+ 1` and `+ 2` from the one array.
+3. **`soldier_ultra.wgsl`, `material = u32(in.layer / 3)`** finds the Ultra class map by layer: pass the material itself. Each revamped unit also needs a new class map in `detail-ultra.pak`, or none.
+4. **`CUTOUT`**: the albedo's alpha is not team. Discard under `material::CUTOFF` (0.4), in the shadow and depth passes too, with no back-face culling (the textured pipelines cull at `soldiers.rs` and `soldiers_ultra.rs`) and without turning the normal for a back face.
+5. **`SHADED`**: `ModelVertex::color` is not a colour but linear shade, with sway in its alpha. The sway replaces the detail parameters there.
+6. **Seasons**: `MaterialRecord::season(s)` is the layer to read in place of layer 0, or none.
+7. **`GLASS`**: `MaterialRecord::glass()` is the layer; a material without it draws as today.
+8. **Far soldiers**: hand-made levels 2 and 3 are textured, where today's are mostly vertex coloured far meshes drawn by a cheaper pipeline. Measure a full battle.
+9. **Vertices**: a revamped unit has about 23,000 over its levels and a building 30,000 or more, at 32 bytes. 235 of them are near 200 MB, which `soldiers.rs` binds in two halves; check that against the smallest storage binding we support.
