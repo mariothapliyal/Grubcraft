@@ -79,6 +79,7 @@ mod signatures;
 mod titan;
 mod town;
 mod wall_line;
+mod wall_lost;
 mod walls;
 
 use std::fmt::Write as _;
@@ -121,6 +122,7 @@ const SCENARIOS: &[Scenario] = &[
     dam_walkway::SCENARIO,
     dam_burst::SCENARIO,
     wall_line::SCENARIO,
+    wall_lost::SCENARIO,
     ai_ring::SCENARIO,
     ai_home::SCENARIO,
     ally_calls::SCENARIO,
