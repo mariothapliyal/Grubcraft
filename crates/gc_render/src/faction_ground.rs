@@ -1,6 +1,6 @@
 //! The ground of each faction's land in the realistic look on Ultra: the
 //! Clans' yards and fields, the Brood's growth, the Concord's ash and the
-//! Choir's crystal, from textures (`assets/revamp/faction-ground.pak`,
+//! Choir's crystal, from textures (`assets/revamp/faction-ground/faction-ground.pak`,
 //! [`FACTION_LAYERS`] kits) in place of world.wgsl's painted `faction_land`.
 //!
 //! The kits go behind the Ultra ground's in the same two texture arrays

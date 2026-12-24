@@ -870,7 +870,7 @@ Lavapipe at 1280 by 720, `--gpu-times --no-governor`, 40 frames, GPU time per fr
 
 In the realistic look on Ultra, the ground of each faction's land (docs/33) is
 drawn from textures: twelve kits, three a faction, in
-`assets/revamp/faction-ground.pak`. The pack goes in git no more than the
+`assets/revamp/faction-ground/faction-ground.pak`. The pack goes in git no more than the
 revamp's other packs do, and without it the lands look as they did.
 
 | Faction | Kits | Laid |

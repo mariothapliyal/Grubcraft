@@ -33,7 +33,7 @@
 //!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
-//!        gc_artbake --faction-ground [--shared DIR] [--out assets/revamp/faction-ground.pak] [--check]  (the ground of each faction's land)
+//!        gc_artbake --faction-ground [--shared DIR] [--out assets/revamp/faction-ground/faction-ground.pak] [--check]  (the ground of each faction's land)
 //!        gc_artbake --check-model DIR [--kind KIND] [--like NAME] [--triangles A,B,C,D]  (is a delivered model fit to bake?)
 //! A skinned model's levels 2 and 3 are small vertex coloured meshes
 //! (`coarse.rs`) where such a mesh's picture stays close to level 1's.

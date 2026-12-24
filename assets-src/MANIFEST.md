@@ -1149,7 +1149,7 @@ The Titan's Heart (`Titan Heart`), our own work, made for the game: built from c
 
 The small marks (`Shrine Stone`, `Rally Pennant`, `Waystation Ruin`, `Waystation Crates`, `Relic Barrow`, `Hermit Hollow`, `Titan Scar`), our own work: built from code by `design/landmarks/source/marks.py` in the same way, with one atlas between them. Sources under `assets-src/grubcraft/landmarks/marks/`.
 
-## The factions' ground (`assets/revamp/faction-ground.pak`, not in git)
+## The factions' ground (`assets/revamp/faction-ground/faction-ground.pak`, not in git)
 
 Twelve kits at 1,024 px, three a faction, for the ground of each faction's land in the realistic look (`docs/31-surface-detail.md`, "The factions' ground"). The roster and its order are `assets-src/faction-ground/materials.json`. The Clans' three are scans as they are; the other nine are our own work, made by `tools/ground_textures/faction_{brood,concord,choir}.py` from noise and shapes with some of the scans below in them (brood_resin and choir_shards use none). To make them again, with the scans in `sets/`:
 

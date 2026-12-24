@@ -4,9 +4,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// The one pack in `assets/revamp` that holds no models.
-const FACTION_GROUND: &str = "faction-ground.pak";
-
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
@@ -36,8 +33,9 @@ fn main() {
         std::fs::write(&plants, []).expect("write an empty plant pack");
     }
     println!("cargo:rustc-env=PLANTS={}", slashed(&plants));
-    // The factions' ground textures, the same.
-    let mut ground = assets.join("revamp").join(FACTION_GROUND);
+    // The factions' ground textures, the same. (In folders of their own: the
+    // packs in `revamp` itself are joined with the models.)
+    let mut ground = assets.join("revamp/faction-ground/faction-ground.pak");
     println!("cargo:rerun-if-changed={}", ground.display());
     if !ground.exists() {
         ground = out_dir.join("no-faction-ground");
@@ -70,7 +68,7 @@ fn join_models(assets: &Path, out_dir: &Path) -> PathBuf {
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "pak") && !p.ends_with(FACTION_GROUND))
+        .filter(|p| p.extension().is_some_and(|x| x == "pak"))
         .collect();
     new.sort();
     // Load `bytes` as a model pack and hand its models to `then`.

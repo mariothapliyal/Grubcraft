@@ -77,7 +77,7 @@ pub const SCENERY: Set = Set {
     default_out: "assets/scenery-ultra.pak",
 };
 
-/// `assets/revamp/faction-ground.pak`: three kits for each faction's land. Like
+/// `assets/revamp/faction-ground/faction-ground.pak`: three kits for each faction's land. Like
 /// the revamp's model packs it is not in the repository.
 pub const FACTIONS: Set = Set {
     config: "faction-ground/materials.json",
@@ -85,7 +85,7 @@ pub const FACTIONS: Set = Set {
     layers: FACTION_LAYERS,
     label: "faction ground",
     flag: "--faction-ground",
-    default_out: "assets/revamp/faction-ground.pak",
+    default_out: "assets/revamp/faction-ground/faction-ground.pak",
 };
 
 #[derive(Deserialize)]
