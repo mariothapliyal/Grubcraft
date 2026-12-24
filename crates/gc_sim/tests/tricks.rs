@@ -286,8 +286,10 @@ fn terror_and_dread_wear_at_a_fighting_regiment() {
     let calm = fighting_nerve(0, 11);
     let terror = fighting_nerve(tricks::TERROR, 11);
     let dread = fighting_nerve(tricks::DREAD_LIGHT, 11);
+    // What it drains in ten seconds, and what the calm regiment steadied
+    // in the seconds it lost nobody.
     assert!((11..=13).contains(&(calm - terror)), "{calm} {terror}");
-    assert!((13..=16).contains(&(calm - dread)), "{calm} {dread}");
+    assert!((4..=6).contains(&(terror - dread)), "{terror} {dread}");
     // Out of its reach it is just another regiment.
     assert_eq!(fighting_nerve(tricks::TERROR, 30), fighting_nerve(0, 30));
 }

@@ -1565,16 +1565,7 @@ impl Replay {
         info.bytes(&self.teams);
         info.var(u64::from(self.ticks));
         info.bool(self.conquest.is_some());
-        let mut w = Writer::default();
-        self.write_units(&mut w);
-        self.write_map(&mut w);
-        self.write_layers(&mut w);
-        self.write_generals(&mut w);
-        self.write_sky(&mut w);
-        self.write_conquest(&mut w);
-        self.write_roster(&mut w);
-        self.write_tail(&mut w);
-        let packed = lz4_flex::compress_prepend_size(&w.buf);
+        let packed = lz4_flex::compress_prepend_size(&self.body(Writer::default()));
         let mut out = Vec::with_capacity(10 + info.buf.len() + packed.len());
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&FORMAT.to_le_bytes());
@@ -1584,11 +1575,24 @@ impl Replay {
         out
     }
 
+    /// Everything after the info block, before it is compressed.
+    fn body(&self, mut w: Writer) -> Vec<u8> {
+        self.write_units(&mut w);
+        self.write_map(&mut w);
+        self.write_layers(&mut w);
+        self.write_generals(&mut w);
+        self.write_sky(&mut w);
+        self.write_conquest(&mut w);
+        self.write_roster(&mut w);
+        self.write_tail(&mut w);
+        w.buf
+    }
+
     /// The body as formats 2 to 9 stored it, as the one compressed block:
     /// for the tests of the older formats.
     #[cfg(test)]
     fn legacy_body(&self) -> Vec<u8> {
-        let mut w = Writer::default();
+        let mut w = Writer::before_tricks();
         self.write_head(&mut w);
         self.write_units(&mut w);
         w.bytes(&self.teams);
@@ -3027,7 +3031,7 @@ mod tests {
 
     #[test]
     fn a_format_5_replay_has_an_empty_header() {
-        let mut replay = record();
+        let mut replay = old_record();
         // Format 5 is format 6 without the header.
         let mut w = Writer::default();
         w.bytes(replay.note.as_bytes());
@@ -3110,7 +3114,7 @@ mod tests {
 
     #[test]
     fn an_older_file_reads_its_header_whole() {
-        let mut replay = record();
+        let mut replay = old_record();
         let old = older(&mut replay, 8, 0);
         let path = temp("header-old", &old);
         assert_eq!(Replay::read_header(&path).unwrap(), replay.info());
@@ -3226,23 +3230,35 @@ mod tests {
         assert_eq!(replay.setup().sky, replay.sky.sky());
     }
 
-    /// `replay`'s encoded `body` without its hero table (none), as files
-    /// before format 62 have it.
-    fn without_roster(replay: &Replay, body: &[u8]) -> Vec<u8> {
+    /// A recording that fits the formats before 77: no tricks anywhere.
+    fn old_record() -> Replay {
+        let mut replay = record();
+        for (_, commands) in &mut replay.turns {
+            for c in commands {
+                if let Command::TuneUnit { stats, .. } = &mut c.command {
+                    stats.tricks = 0;
+                }
+            }
+        }
+        replay
+    }
+
+    /// `replay`'s body as files before format 62 have it: without its hero
+    /// table (none) or any tricks.
+    fn body_61(replay: &Replay) -> Vec<u8> {
         assert!(replay.roster.is_empty());
-        let mut tail = Writer::default();
+        let mut tail = Writer::before_tricks();
         replay.write_tail(&mut tail);
+        let mut body = replay.body(Writer::before_tricks());
         let at = body.len() - tail.buf.len() - 1;
-        assert_eq!(body[at], 0, "an empty hero table");
-        [&body[..at], &body[at + 1..]].concat()
+        assert_eq!(body.remove(at), 0, "an empty hero table");
+        body
     }
 
     #[test]
     fn a_format_14_replay_has_no_unit_names() {
-        let mut replay = record();
+        let mut replay = old_record();
         replay.header.unit_names.clear();
-        let new = replay.encode();
-        let len = u32::from_le_bytes(new[6..10].try_into().unwrap()) as usize;
         let info = info_14(&replay);
         let mut old = MAGIC.to_vec();
         old.extend_from_slice(&14u16.to_le_bytes());
@@ -3250,9 +3266,8 @@ mod tests {
         old.extend_from_slice(&info);
         // The body as it was then: no growth, footing, flow or levels
         // layer, generals flag or sky after the map.
-        let body = lz4_flex::decompress_size_prepended(&new[10 + len..]).unwrap();
-        let body = without_roster(&replay, &body);
-        let mut map = Writer::default();
+        let body = body_61(&replay);
+        let mut map = Writer::before_tricks();
         replay.write_units(&mut map);
         replay.write_map(&mut map);
         let mut layers = Writer::default();
@@ -3282,7 +3297,7 @@ mod tests {
         assert!(replay.conquest.is_none());
         let info = info_14(replay);
         assert_eq!(info.last(), Some(&0));
-        let mut body = Writer::default();
+        let mut body = Writer::before_tricks();
         replay.write_units(&mut body);
         replay.write_map(&mut body);
         replay.write_tail(&mut body);
@@ -3296,7 +3311,7 @@ mod tests {
 
     #[test]
     fn a_format_11_replay_is_a_field_battle() {
-        let mut replay = record();
+        let mut replay = old_record();
         replay.header.unit_names.clear();
         let old = format_11(&replay);
         assert_eq!(Replay::decode(&old).unwrap(), replay);
@@ -3307,7 +3322,7 @@ mod tests {
 
     #[test]
     fn a_format_10_replay_has_no_map_choice() {
-        let mut replay = record();
+        let mut replay = old_record();
         replay.header = Header::default();
         let new = format_11(&replay);
         // Format 10 is format 11 without the map choice: the last byte of
@@ -3430,7 +3445,7 @@ mod tests {
 
     #[test]
     fn a_format_57_replay_has_no_map_maker() {
-        let replay = record();
+        let replay = old_record();
         assert_eq!(replay.header.map_maker, None);
         let new = replay.encode();
         let len = u32::from_le_bytes(new[6..10].try_into().unwrap()) as usize;
@@ -3454,8 +3469,7 @@ mod tests {
         old.extend_from_slice(&57u16.to_le_bytes());
         old.extend_from_slice(&(info.len() as u32).to_le_bytes());
         old.extend_from_slice(&info);
-        let body = lz4_flex::decompress_size_prepended(&new[10 + len..]).unwrap();
-        let body = without_roster(&replay, &body);
+        let body = body_61(&replay);
         old.extend_from_slice(&lz4_flex::compress_prepend_size(&body));
         assert_eq!(Replay::decode(&old).unwrap(), replay);
         let path = temp("header-57", &old);
@@ -3465,7 +3479,7 @@ mod tests {
 
     #[test]
     fn a_format_8_replay_has_no_system_trail() {
-        let mut replay = record();
+        let mut replay = old_record();
         let old = older(&mut replay, 8, 0);
         assert_eq!(Replay::decode(&old).unwrap(), replay);
     }
@@ -3524,7 +3538,7 @@ mod tests {
 
     #[test]
     fn a_format_7_replay_has_no_result() {
-        let mut replay = record();
+        let mut replay = old_record();
         // Format 7 is format 8 without the battle result.
         let old = older(&mut replay, 7, 1);
         assert_eq!(Replay::decode(&old).unwrap(), replay);
@@ -3532,7 +3546,7 @@ mod tests {
 
     #[test]
     fn a_format_6_replay_has_no_sim_version() {
-        let mut replay = record();
+        let mut replay = old_record();
         // Format 6 is format 7 without the sim version.
         let old = older(&mut replay, 6, 2);
         assert_eq!(Replay::decode(&old).unwrap(), replay);

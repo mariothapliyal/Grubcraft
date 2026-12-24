@@ -23,9 +23,22 @@ use gc_sim::{
 #[derive(Default)]
 pub struct Writer {
     pub buf: Vec<u8>,
+    /// Write unit stats as formats before 77 did, without their tricks:
+    /// for the tests of the older formats.
+    #[cfg(test)]
+    pub no_tricks: bool,
 }
 
 impl Writer {
+    /// A writer of what formats before 77 held.
+    #[cfg(test)]
+    pub fn before_tricks() -> Writer {
+        Writer {
+            no_tricks: true,
+            ..Writer::default()
+        }
+    }
+
     pub fn u8(&mut self, v: u8) {
         self.buf.push(v);
     }
@@ -111,6 +124,10 @@ impl Writer {
         self.u8(s.morale);
         self.u8(s.mass as u8);
         self.u8(s.weapons());
+        #[cfg(test)]
+        if self.no_tricks {
+            return;
+        }
         self.var(u64::from(s.tricks));
     }
 
