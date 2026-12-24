@@ -3373,6 +3373,7 @@ impl Combat {
         }
 
         // Volleys landing this tick.
+        self.sacs.clear();
         for v in 0..MAX_VOLLEYS {
             let vs = &mut self.volleys;
             if !vs.alive[v] || vs.impact[v] > tick {

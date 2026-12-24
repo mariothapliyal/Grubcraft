@@ -24,6 +24,7 @@ near a fight by `bodies.rs`. A regiment is a rectangle: centre, facing, files wi
 | `nav.rs` | The walking grid (`Grid`), searches (`Search`), routes per regiment (`Nav`), smoothing |
 | `nav_cells.rs` | `Cells<T>`: a grid layer in runs of 4,096 cells shared by `Arc` until written |
 | `nav_reblock.rs` | Changing the grid in a match: buildings, gates, floods, bridges, frost, burnt woods |
+| `nav_sector.rs` | The costs between a sector's portals (`SectorSearch`), which the links are made of: straight off over plain ground, else a search with a ring of buckets |
 | `gates.rs` | Gate settings, and opening and shutting doors each tick |
 | `brigades.rs` | Regiments ordered together marching as one body along one track |
 | `formation.rs` | Block sizes, soldier slots, plain group moves (`group_move`) |

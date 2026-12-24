@@ -496,7 +496,6 @@ impl World {
             c.tithe.eaten = play & DIGEST != 0;
         }
         self.shatter();
-        self.hatch_sacs();
         for i in 0..self.regiments.alive.len() {
             let regs = &self.regiments;
             if !regs.alive[i] || regs.models[i] == 0 {
@@ -506,7 +505,7 @@ impl World {
             if stats.has(HUNKER | ROOT) {
                 self.regiments.dig_in(i);
             }
-            if stats.has(KIAI | DEVOUR | SONIC_PULSE | INTERMENT | PHASE_CHARGE) {
+            if stats.has(KIAI | DEVOUR | SONIC_PULSE | PHASE_CHARGE) {
                 self.by_itself(i, &stats);
             }
             if stats.has(DIGEST) {
@@ -521,6 +520,22 @@ impl World {
                 && (self.tick + i as u32).is_multiple_of(TICKS_PER_SECOND)
             {
                 self.heal(i, &stats, play);
+            }
+        }
+    }
+
+    /// The tricks that put new regiments down, for the same reason as
+    /// [`World::abilities_late`]: theirs would take the slots of those wiped
+    /// out this tick before their dead are counted.
+    pub(crate) fn tricks_late(&mut self) {
+        self.hatch_sacs();
+        for i in 0..self.regiments.alive.len() {
+            let regs = &self.regiments;
+            if regs.alive[i] && regs.models[i] > 0 {
+                let stats = self.units[usize::from(regs.unit[i])];
+                if stats.has(INTERMENT) {
+                    self.by_itself(i, &stats);
+                }
             }
         }
     }
@@ -713,8 +728,7 @@ impl World {
         );
     }
 
-    /// The sacs that came down this tick hatch, where there is room (a
-    /// Field Battle has no brood to hatch).
+    /// The sacs that came down this tick hatch, where there is room.
     fn hatch_sacs(&mut self) {
         if self.combat.sacs.is_empty() {
             return;
@@ -739,7 +753,39 @@ impl World {
                 self.start_seeing(h);
             }
         }
-        self.combat.sacs.clear();
+    }
+
+    /// Whether regiment `i`, turned to `facing`, can be carried all at once
+    /// to `to` without passing through or landing on another regiment (but
+    /// for `foe`). Those already beside it don't count, only what is ahead.
+    fn way_is_free(&self, i: usize, facing: Angle, to: FxVec2, foe: Option<usize>) -> bool {
+        let regs = &self.regiments;
+        let here = regs.position[i];
+        let way = (to - here).normalized();
+        let far = (to - here).length();
+        let stands = |at| Block::facing(regs, &self.units, i, at, facing);
+        let start = stands(here);
+        let reach = far + start.radius() + self.combat.max_radius();
+        let front = start.extent_along(way);
+        (0..regs.alive.len()).all(|k| {
+            if k == i || Some(k) == foe || !regs.alive[k] || regs.models[k] == 0 {
+                return true;
+            }
+            let other = Block::of(regs, &self.units, k);
+            let off = other.centre - here;
+            if off.length() > reach || start.touches(&other, Fx::ZERO) && off.dot(way) <= front {
+                return true;
+            }
+            // Every tile of the way, and its end.
+            let mut gone = Fx::ONE;
+            while gone < far {
+                if stands(here + way * gone).touches(&other, Fx::ZERO) {
+                    return false;
+                }
+                gone += Fx::ONE;
+            }
+            !stands(to).touches(&other, Fx::ZERO)
+        })
     }
 
     /// The pulse of regiment `i`, which has met `foe`: every enemy before
@@ -767,8 +813,8 @@ impl World {
     }
 
     /// Regiment `k` is thrown away from `from` as far as its block has
-    /// open ground to land on, up to [`PULSE_THROW`] tiles, and out of its
-    /// fight.
+    /// open ground to land on and nobody behind it, up to [`PULSE_THROW`]
+    /// tiles, and out of its fight.
     fn throw_back(&mut self, k: usize, from: FxVec2) {
         let regs = &self.regiments;
         if self.units[usize::from(regs.unit[k])].mass == crate::Mass::Heavy
@@ -784,7 +830,11 @@ impl World {
         let spot = (1..=PULSE_THROW)
             .rev()
             .map(|tiles| here + away * Fx::from_int(tiles))
-            .find(|&to| self.nav.fits(owner, to, berth) && self.nav.clear_line(owner, here, to));
+            .find(|&to| {
+                self.nav.fits(owner, to, berth)
+                    && self.nav.clear_line(owner, here, to)
+                    && self.way_is_free(k, regs.facing[k], to, None)
+            });
         let Some(to) = spot.filter(|&to| to != here) else {
             return;
         };
@@ -827,18 +877,11 @@ impl World {
             return None;
         }
         let to = here + way * (gap - PHASE_SHORT);
-        let landed = Block::facing(regs, &self.units, i, to, facing);
         let berth = regs.berth(&self.units, i);
         if !self.terrain.bears_charge(to)
             || !self.nav.fits(owner, to, berth)
             || !self.nav.clear_line(owner, here, to)
-            || (0..regs.alive.len()).any(|k| {
-                k != i
-                    && k != j
-                    && regs.alive[k]
-                    && regs.models[k] > 0
-                    && landed.touches(&Block::of(regs, &self.units, k), Fx::ZERO)
-            })
+            || !self.way_is_free(i, facing, to, Some(j))
         {
             return None;
         }

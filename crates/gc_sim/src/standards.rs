@@ -3,8 +3,8 @@
 //!
 //! - **It falls.** A regiment of rank [`LEAST_RANK`] or more that is killed
 //!   to the last man leaves its standard where it stood, if its side can
-//!   raise its like again: not a hero, a worker, an engine, a company or
-//!   anything summoned.
+//!   raise its like again: not a hero, a worker, an engine, a company, a
+//!   recruited prisoner or anything summoned.
 //! - **It is taken up.** Once a second, a regiment standing still out of a
 //!   fight within [`REACH_TILES`] takes up the nearest, whoever's it is:
 //!   one each. It carries it until it breaks or dies, and then the
@@ -231,21 +231,9 @@ impl World {
             .filter(|s| s.carrier.is_none())
     }
 
-    /// The tick's fallen leave their standards, and once a second those on
-    /// the field are taken up, dropped, brought home or rot. Before the
-    /// tick's dead are forgotten.
-    pub(crate) fn tend_standards(&mut self) {
-        if self.conquest.is_none() {
-            return;
-        }
-        self.plant_fallen();
-        if self.tick.is_multiple_of(TICKS_PER_SECOND) {
-            self.pass_standards();
-        }
-    }
-
-    /// The regiments that fell this tick leave their standards.
-    fn plant_fallen(&mut self) {
+    /// The regiments that fell this tick leave their standards: before
+    /// anything new can take their slots.
+    pub(crate) fn plant_fallen(&mut self) {
         let Some(c) = &mut self.conquest else {
             return;
         };
@@ -261,6 +249,7 @@ impl World {
             if rank < LEAST_RANK
                 || regs.hero_level[i] > 0
                 || regs.summoned_left[i] > 0
+                || regs.turncoat[i]
                 || self.stances.is_world(owner)
             {
                 continue;
@@ -288,9 +277,12 @@ impl World {
         }
     }
 
-    /// Each standard's second: carried on, home, dropped, taken up or
-    /// rotten.
-    fn pass_standards(&mut self) {
+    /// Once a second, each standard is carried on, home, dropped, taken up
+    /// or rotten.
+    pub(crate) fn tend_standards(&mut self) {
+        if !self.tick.is_multiple_of(TICKS_PER_SECOND) {
+            return;
+        }
         let Some(c) = &mut self.conquest else {
             return;
         };

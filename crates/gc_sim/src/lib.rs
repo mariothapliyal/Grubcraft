@@ -2702,6 +2702,8 @@ impl World {
                 &self.roster,
                 &self.stances,
             );
+            self.plant_fallen();
+            self.tricks_late();
             self.abilities_late();
             self.tend_camps();
             self.tend_hamlets();

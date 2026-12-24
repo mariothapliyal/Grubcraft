@@ -655,13 +655,25 @@ fn rooted_shooters_reach_further() {
 
 #[test]
 fn a_pulse_throws_the_line_back_but_not_the_heavy() {
-    let thrown = |mass: gc_sim::Mass| {
+    let thrown = |mass: gc_sim::Mass, friend_behind: bool| {
         let mut w = world(&[
             with(tricks::SONIC_PULSE, foot()),
             UnitStats { mass, ..foot() },
+            UnitStats {
+                mass: gc_sim::Mass::Heavy,
+                ..foot()
+            },
         ]);
         let me = spawn(&mut w, 0, MINE, 100, 88, SOUTH);
         let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        if friend_behind {
+            let friend = spawn(&mut w, 1, 2, 100, 103, NORTH);
+            let hold = Command::Hold {
+                regiment: friend,
+                on: true,
+            };
+            order(&mut w, 1, hold);
+        }
         attack(&mut w, 0, me, foe);
         let (mut told, mut furthest, mut last) = (0, Fx::ZERO, view(&w, foe).position);
         for _ in 0..600 {
@@ -687,17 +699,20 @@ fn a_pulse_throws_the_line_back_but_not_the_heavy() {
         assert!(view(&w, me).engaged || view(&w, foe).engaged);
         (told, furthest)
     };
-    let (told, far) = thrown(gc_sim::Mass::Medium);
+    let (told, far) = thrown(gc_sim::Mass::Medium, false);
     assert!((1..=2).contains(&told), "{told}");
     assert!(far > Fx::from_int(2), "{far:?}");
-    let (told, far) = thrown(gc_sim::Mass::Heavy);
+    let (told, far) = thrown(gc_sim::Mass::Heavy, false);
     assert!(told >= 1 && far < Fx::ONE, "{told} {far:?}");
+    // Nor onto the second line, which is too heavy to go.
+    let (told, far) = thrown(gc_sim::Mass::Medium, true);
+    assert!(told >= 1 && far < Fx::from_int(2), "{told} {far:?}");
 }
 
 #[test]
 fn striders_leap_the_last_stretch_into_a_charge() {
     // The harm in the first moments of contact, and the tick it came.
-    let hit = |tricks: u32, braced: bool| {
+    let hit = |tricks: u32, braced: bool, friend_between: bool| {
         let horse = UnitStats {
             tricks,
             hp_per_model: 1000,
@@ -711,6 +726,9 @@ fn striders_leap_the_last_stretch_into_a_charge() {
         let mut w = world(&[horse, spears]);
         let me = spawn(&mut w, 0, MINE, 100, 90, SOUTH);
         let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        if friend_between {
+            spawn(&mut w, 0, MINE, 100, 94, SOUTH);
+        }
         if braced {
             order(
                 &mut w,
@@ -746,10 +764,13 @@ fn striders_leap_the_last_stretch_into_a_charge() {
         }
         (leapt, met.unwrap(), before - hp(&w, foe))
     };
-    let (leapt, met, harm) = hit(tricks::PHASE_CHARGE, false);
-    let (none, walked, plain) = hit(0, false);
+    let (leapt, met, harm) = hit(tricks::PHASE_CHARGE, false, false);
+    let (none, walked, plain) = hit(0, false, false);
     assert!(leapt.is_some() && none.is_none());
     assert!(met + 5 < walked, "{met}, {walked}");
     assert!(harm > plain, "{harm}, {plain}");
-    assert!(hit(tricks::PHASE_CHARGE, true).0.is_none());
+    assert!(hit(tricks::PHASE_CHARGE, true, false).0.is_none());
+    // Not through a friend: only once it has walked past him.
+    let (leapt, ..) = hit(tricks::PHASE_CHARGE, false, true);
+    assert!(leapt.is_none_or(|t| t > 10), "{leapt:?}");
 }

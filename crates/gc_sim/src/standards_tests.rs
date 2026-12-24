@@ -237,11 +237,17 @@ fn it_falls_with_its_bearer_and_rots_in_the_end() {
 }
 
 #[test]
-fn workers_and_the_summoned_neither_leave_nor_carry_one() {
+fn workers_the_recruited_and_the_summoned_leave_none() {
     let mut w = match_of(DRILL_UNITS[0]);
-    for (unit, summoned) in [(WORKER, false), (RAISED, false), (LINE, true)] {
+    for (unit, summoned, turncoat) in [
+        (WORKER, 0, false),
+        (RAISED, 0, false),
+        (LINE, 1000, false),
+        (LINE, 0, true),
+    ] {
         let h = spawn(&mut w, 0, unit, 60, 60);
-        w.regiments.summoned_left[slot(h)] = if summoned { 1000 } else { 0 };
+        w.regiments.summoned_left[slot(h)] = summoned;
+        w.regiments.turncoat[slot(h)] = turncoat;
         w.regiments.xp[slot(h)] = veterancy::xp_for(3);
         w.regiments.take_damage(slot(h), u32::MAX / 2);
         w.tick(&[]);
@@ -346,16 +352,7 @@ fn a_mausoleum_raises_the_dead_only_with_an_enemy_near() {
 
 #[test]
 fn a_sac_hatches_where_it_lands() {
-    let mut w = match_of(UnitStats {
-        tricks: tricks::LARVA_SAC,
-        models: 1,
-        files: 1,
-        range: Fx::from_int(40),
-        missile_damage: 10,
-        reload_ticks: 240,
-        accuracy: 30,
-        ..DRILL_UNITS[0]
-    });
+    let mut w = match_of(thrower(10));
     spawn(&mut w, 0, TRICKY, 60, 40);
     spawn(&mut w, 1, LINE, 60, 70);
     let mut hatched = None;
@@ -367,4 +364,41 @@ fn a_sac_hatches_where_it_lands() {
     assert_eq!(brood.owner, 0);
     assert!((brood.position - FxVec2::from_ints(60, 70)).length() < Fx::from_int(10));
     assert!(w.regiments.summoned_left(brood.handle) > 0);
+}
+
+/// One who throws a sac now and then, `damage` a hit.
+fn thrower(damage: u16) -> UnitStats {
+    UnitStats {
+        tricks: tricks::LARVA_SAC,
+        models: 1,
+        files: 1,
+        range: Fx::from_int(40),
+        missile_damage: damage,
+        reload_ticks: 240,
+        accuracy: 100,
+        ..DRILL_UNITS[0]
+    }
+}
+
+#[test]
+fn what_a_sac_hatches_does_not_bury_a_fallen_standard() {
+    let mut w = match_of(thrower(5000));
+    let foe = spawn(&mut w, 1, LINE, 60, 70);
+    // One man left, a veteran: the volley that fells him hatches a brood.
+    let men = w.regiments.models[slot(foe)];
+    w.regiments.kill_last(slot(foe), usize::from(men) - 1);
+    w.regiments.xp[slot(foe)] = veterancy::xp_for(2);
+    spawn(&mut w, 0, TRICKY, 60, 40);
+    for _ in 0..600 {
+        w.tick(&[]);
+        if w.regiments.resolve(foe).is_none() {
+            break;
+        }
+    }
+    assert!(w.regiments.resolve(foe).is_none(), "he fell");
+    assert!(
+        w.regiments.iter().any(|r| r.unit == RAISED),
+        "and it hatched"
+    );
+    assert_eq!(w.standards().unwrap().iter().count(), 1);
 }

@@ -10,7 +10,7 @@ A veteran regiment killed to the last man is not all lost.
 
 | | Rule |
 |---|---|
-| Leaves one | a regiment of veteran rank 1 or more, wiped out, that its side can raise again: not a hero, worker, trader, engine, hired company or anything summoned |
+| Leaves one | a regiment of veteran rank 1 or more, wiped out, that its side can raise again: not a hero, worker, trader, engine, hired company, recruited prisoner or anything summoned |
 | Taken up | by itself, by the nearest regiment standing still and out of a fight within 4 tiles, one each, whoever's it is |
 | Carried | at the bearer's own pace, until it breaks, dies or comes home. Then the standard lies there |
 | Home | within 8 tiles of a finished main or training building of the bearer's side |

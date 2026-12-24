@@ -115,6 +115,7 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
   `gc_render::Effects` recipes. It only collects; the frame hands the list on.
 - `field.rs`: volleys in flight (`Flight`) and arrows that stay (`Arrows`, a ring).
 - `aftermath.rs`: torn standards, trophies carried by the victor, crows, grime.
+- `standard_ui.rs`: the standards that count (gc_sim::standards): planted, carried, ringed, on the minimap, in tooltips, cards and news.
 - `fog.rs`: turns `World::sight` circles into the ground's veil. `FogView::sees_tile` is the test for
   "may the viewer see this now". It loops over every sight circle, so call it on short lists.
 
