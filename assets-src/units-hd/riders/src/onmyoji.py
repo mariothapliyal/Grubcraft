@@ -22,12 +22,13 @@ for p in u.parts[-2:]:   # slimmer thighs, so a wide stance never pushes through
     for q in ('HV', 'LV'):
         V = p[q]; sx = np.sign(V[:, 0].mean()); k = (1 - .30 * sm(V[:, 1], .46, .66))[:, None]; c = np.stack([np.interp(V[:, 1], [.08, .53, .95], [.121, .123, .098]) * sx, V[:, 1], np.interp(V[:, 1], [.08, .53, .95], [.030, .052, .035])], 1); p[q] = c + (V - c) * k
 # robe
-d.shirt('Yoke', silk, off=lambda V: .024 - .013 * sm(np.abs(V[:, 0]), .19, .24), keep=lambda C, N: (C[:, 1] > 1.30) & (C[:, 1] < 1.50) & (np.abs(C[:, 0]) < .28), low=620, folds=.004, smooth=10)
+d.shirt('Yoke', silk, off=lambda V: .024 - .013 * sm(np.abs(V[:, 0]), .19, .24), keep=lambda C, N: (C[:, 1] > 1.30) & (C[:, 1] < 1.50) & (np.abs(C[:, 0]) < .28), low=620, folds=.004, smooth=10); u.parts[-1].update(uv=None, keep=True)
 G = d.coat(y1=1.345, yb=.53, off=.030, flare=.12, gap=0, grow=.035, m=52, n=120, back=.10, key='kari'); 
 fr_ = .045; a_ = np.arange(120) * 2 * np.pi / 120; j0 = 26
 wl = lambda P: (lambda t, hp, lo, l: (lambda W: [W.__setitem__((slice(None), SK.i['Hips']), hp)] + [W.__setitem__((slice(None), SK.i[f'{b}.{s}']), (1 - hp) * q * (l if s == 'L' else 1 - l)) for s in 'LR' for b, q in (('UpperLeg', 1 - lo), ('LowerLeg', lo))] and W)(np.zeros((len(P), NB))))(1. - P[:, 1], 1 - sm(1. - P[:, 1], .0, .32), .3 * sm(1. - P[:, 1], .40, .5), sm(P[:, 0], -.11, .11))
 def cw(P): W = np.zeros((len(P), NB)); W = np.array(wl(P)); t = sm(P[:, 1], .98, 1.10)[:, None]; return W * (1 - t) + hw(P) * t
-v, f = grid(G[:22][::-1], True); u.add('RobeTop', v, f, silk, cw, 700, 1., 'robet', sub=1, disp=lambda P, N: .0035 * np.abs(noise(P * [1.5, .7, 1.5], 12, 3, 6)), keep=False)
+T_ = G[0]; c_ = T_.mean(0); r_ = T_ - c_; L_ = np.linalg.norm(r_, axis=1, keepdims=True); tuck = [c_ + r_ * (1 - q / L_) + [0, h_, 0] for q, h_ in ((.045, .004), (.022, .010), (.006, .007))]   # the top edge turns in under the yoke
+v, f = grid(np.concatenate([tuck, G[:22]])[::-1], True); u.add('RobeTop', v, f, silk, cw, 700, 1., 'robet', sub=1, disp=lambda P, N: .0035 * np.abs(noise(P * [1.5, .7, 1.5], 12, 3, 6)), keep=True)
 # skirts split at the sides: front and back panels, scarlet under-robe at the hem
 sp = lambda c, w: np.arange(c - w, c + w + 1) % 120
 P_ = [G[18:][:, sp(0, 27)], G[18:][:, sp(60, 32)]]; v, f = merge(*[grid(p) for p in P_]); u.add('RobeSkirt', v, f, silk, cw, 1500, 1., 'robes', sub=1, solid=.006, disp=lambda P, N: .0018 * noise(P * [1, .5, 1], 16, 3, 6), keep=True)
@@ -47,7 +48,7 @@ import garb; SG = []; sg_ = garb.simgrid
 def keepG(*a, **k): g = sg_(*a, **k); SG.append(g); return g
 garb.simgrid = keepG
 for s, sx in (('L', 1), ('R', -1)):
-    d.sleeve(s, silk, x0=.15, x1=.535, r0=.100, r1=.082, drop=.34, grow=.03, endpin=False, solid=.005, low=1500, dens=1., name='Wide', gravity=.9, n=80, bend=.6); W_ = u.parts[-1]
+    d.sleeve(s, silk, x0=.125, x1=.535, r0=.100, r1=.082, drop=.34, grow=.03, endpin=False, solid=.005, low=1500, dens=1., name='Wide', gravity=.9, n=80, bend=.6); W_ = u.parts[-1]
     q = W_['LV']; e = u.parts[-1]['HV']; lo_ = e[np.abs(e[:, 0]) > .50]; b = lo_[np.argmin(lo_[:, 1])]
     v, f = merge(*[tube([b + [0, .012, dz], b + [sx * .002, -.03, dz], b + [0, -.075, dz * 1.3], b + [0, -.115, dz * 1.4]], [.0045, .0055, .008, .012], 8) for dz in (-.03, .03)]); u.add('Tsuyu' + s, v, f, team, d.armw, 130, .7, 'tsu' + s, sub=0, keep=True); u.parts[-1]['drop'] = True
     G = SG[-1][-8:]; c = G.mean(1, keepdims=True); r = G - c; L = np.linalg.norm(r, axis=2, keepdims=True); G = c + r * np.maximum(1 - .014 / L, .5); k = np.linspace(0, 1, 5)[1:, None, None]; e_ = G[-1:] + [sx * .016, 0, 0] * k; v, f = grid(np.concatenate([G, e_]), True)   # scarlet lining follows the outer sleeve
@@ -103,4 +104,4 @@ a = np.arange(96) * 2 * np.pi / 96; cd = Mat('cord', (.20, .016, .012), (.7, .9)
 v, f = merge(*[tube(HC + np.stack([np.sin(a) * (R + .0045 * np.cos(a * 40 + p)), np.cos(a) * (R + .0045 * np.cos(a * 40 + p)), .0045 * np.sin(a * 40 + p)], 1), .0052, 6, closed=True) for p in (0, np.pi)]); u.add('HaloCord', v, f, cd, 'Halo', 620, .5, 'hcord', sub=0, keep=True)
 if len(sys.argv) > 2: draft(u, sys.argv[2], [('Idle_Staff', .5, 25, 1.2, .98), ('Walk_Staff', .3, 205, 1.2, .98), ('Idle_Staff', .5, 10, 5.5, 1.66), ('Spell_Call', .6, 330, 1.2, .98), ('Staff_Strike', .4, 60, 1.2, .98), ('Idle_Staff', .5, 40, 4, .12)])
 else:
-    u.assemble([(None, 0), ('Idle_Staff', .5), ('Walk_Staff', .3), ('Spell_Call', .6), ('Staff_Strike', .3), ('Death_Staff', .6)]); u.unwrap(); u.bake(); u.export(OUT, (8000, 2000, 400))
+    u.assemble([(None, 0), ('Idle_Staff', .5), ('Walk_Staff', .3), ('Spell_Call', .6), ('Staff_Strike', .3), ('Death_Staff', .6), ('Run_Staff', .3), ('Hit_Staff', .3), ('Wave', .8)]); u.unwrap(); u.bake(); u.export(OUT, (8000, 2000, 400))
