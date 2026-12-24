@@ -262,7 +262,9 @@ fn shaft_light(world: vec3<f32>) -> vec3<f32> {
     if strength < 0.004 || reach < 2.0 {
         return shaft_is;
     }
-    let jitter = gradient_noise(floor(vec2<f32>(ray.x, ray.z + ray.y * 0.7) * select(1100.0, 2600.0, REAL)));
+    // (Moved on every frame where frames are gathered.)
+    let jitter = fract(ns.shaft.z
+        + gradient_noise(floor(vec2<f32>(ray.x, ray.z + ray.y * 0.7) * select(1100.0, 2600.0, REAL))));
     // Spread the taps by the sun's width: a cloud deck's beams are broad.
     let spread = clamp(ns.soft.y * 24.0 / ns.soft.z, 0.0, 6.0);
     // Both maps are drawn without perspective, so a step along the ray is the

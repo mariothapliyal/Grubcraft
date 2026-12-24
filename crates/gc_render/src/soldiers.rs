@@ -46,9 +46,9 @@ const SKIN_GROUP: u32 = 128;
 /// Runs of soldiers one skinning pass can be told of (`Jobs` in world.wgsl).
 /// The game makes up to twenty-four a model (four levels of detail, on and
 /// off screen; living, dead and settled), buildings included, so this holds
-/// every one of some 2,000 models at once, in a table of 1.5 MB. Past it runs
+/// every one of some 3,400 models at once, in a table of 2.5 MB. Past it runs
 /// are left out, the last first.
-pub const MAX_JOBS: usize = 49_151;
+pub const MAX_JOBS: usize = 81_919;
 /// Storage buffers the posing and skinning passes bind: the model vertices
 /// (in two parts, or more where [`vertex_bindings`] says), the jobs, the skinned positions and shading, the instances,
 /// the palette and the anim tables.
@@ -580,6 +580,9 @@ pub(crate) struct ModelGpu {
     /// The world pass's own for the Ultra textured pipeline (the same
     /// bindings, the Ultra detail and the class maps), while that is made.
     pub ultra_group: Option<wgpu::BindGroup>,
+    /// The other buffer of positions and the groups that use it, where two
+    /// are written by turns (motion.rs).
+    spare: Option<Positions>,
     /// For the skinning pass.
     pub skin_group: wgpu::BindGroup,
     /// Per model, what the planner needs of it.
@@ -627,6 +630,14 @@ pub fn measure_budget(models: &Models<'_>, batches: &[SoldierBatch]) -> Budgeted
     out
 }
 
+/// A buffer of skinned positions and the groups that use it.
+struct Positions {
+    pos: wgpu::Buffer,
+    draw: wgpu::BindGroup,
+    skin: wgpu::BindGroup,
+    ultra: Option<wgpu::BindGroup>,
+}
+
 /// What the planner needs of a model.
 #[derive(Clone, Copy, Debug)]
 pub struct ModelInfo {
@@ -662,6 +673,7 @@ impl ModelGpu {
         self.fixed_bytes
             + self.detail.gpu_bytes()
             + self.skin_pos.size()
+            + self.spare.as_ref().map_or(0, |s| s.pos.size())
             + self.skin_shade.size()
             + self.palette.size()
             + self.still.gpu_bytes()
@@ -732,11 +744,44 @@ impl ModelGpu {
             self.palette = palette_buffer(device, self.palette_capacity);
         }
         if skin || palette {
+            self.spare = None;
             (self.bind_group, self.skin_group) = bind_groups(device, soldiers, &self.parts());
             if let Some(u) = &soldiers.ultra {
                 self.ultra_group = Some(u.bind_group(device, &self.parts()));
             }
         }
+    }
+}
+
+impl ModelGpu {
+    /// Write the other buffer of positions from now on. Whether the one put
+    /// by holds the last frame's.
+    fn turn_about(&mut self, device: &wgpu::Device, soldiers: &SoldiersGpu) -> bool {
+        let known =
+            (self.spare.as_ref()).is_some_and(|s| s.ultra.is_some() == self.ultra_group.is_some());
+        if !known {
+            let pos = skin_buffer(device, "skinned positions", self.skin_capacity);
+            let parts = Parts {
+                skin_pos: &pos,
+                ..self.parts()
+            };
+            let (draw, skin) = bind_groups(device, soldiers, &parts);
+            let ultra = (soldiers.ultra.as_ref())
+                .filter(|_| self.ultra_group.is_some())
+                .map(|u| u.bind_group(device, &parts));
+            self.spare = Some(Positions {
+                pos,
+                draw,
+                skin,
+                ultra,
+            });
+        }
+        let s = self.spare.as_mut().expect("just made");
+        std::mem::swap(&mut self.skin_pos, &mut s.pos);
+        std::mem::swap(&mut self.bind_group, &mut s.draw);
+        std::mem::swap(&mut self.skin_group, &mut s.skin);
+        std::mem::swap(&mut self.ultra_group, &mut s.ultra);
+        known
     }
 }
 
@@ -752,15 +797,17 @@ fn palette_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
 
 /// The two buffers the skinning pass writes, for `capacity` vertices.
 fn skin_buffers(device: &wgpu::Device, capacity: usize) -> (wgpu::Buffer, wgpu::Buffer) {
-    let make = |label| {
-        device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: (capacity * 12) as u64,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        })
-    };
+    let make = |label| skin_buffer(device, label, capacity);
     (make("skinned positions"), make("skinned normals"))
+}
+
+fn skin_buffer(device: &wgpu::Device, label: &str, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: (capacity * 12) as u64,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    })
 }
 
 /// How many model vertices each of the skinning pass's vertex bindings holds:
@@ -1034,6 +1081,9 @@ pub(crate) struct SoldiersGpu {
     pub ultra_on: bool,
     pub instances: wgpu::Buffer,
     pub models: Option<ModelGpu>,
+    /// How the men moved since the last frame, where frames are gathered,
+    /// and the buffer of the views it is seen through (temporal.rs).
+    pub motion: Option<(crate::motion::Motion, wgpu::Buffer)>,
     /// This frame's runs of soldiers, from `prepare`.
     draws: Vec<Draw>,
     /// This frame's runs drawn from kept meshes.
@@ -1482,6 +1532,7 @@ pub(crate) fn make(
         ultra_on: false,
         instances,
         models: None,
+        motion: None,
         draws: Vec::new(),
         jobs: Vec::new(),
         origins: Vec::new(),
@@ -1543,6 +1594,7 @@ impl SoldiersGpu {
     pub(crate) fn make_ultra_group(&mut self, device: &wgpu::Device) {
         if let (Some(u), Some(m)) = (&self.ultra, &mut self.models) {
             m.ultra_group = Some(u.bind_group(device, &m.parts()));
+            m.spare = None;
         }
     }
 
@@ -1719,6 +1771,28 @@ impl SoldiersGpu {
             // the buffers, so the borrow is taken afresh).
             if let Some(mut models) = self.models.take() {
                 models.grow(device, self, slots, palette);
+                if let Some((mut motion, views)) = self.motion.take() {
+                    motion.begin(top, models.turn_about(device, self));
+                    // (A thinned run's are not in `instances` as drawn.)
+                    let whole = self.runs.iter().zip(&self.loads);
+                    for (r, load) in whole
+                        .filter(|(r, l)| r.on_screen && !r.shadowless && l.n == r.full && l.n > 0)
+                    {
+                        let [mesh, _] = r.levels[load.lod].mesh;
+                        let run = r.first as usize..r.first as usize + r.full;
+                        for (i, s) in run.clone().zip(&instances[run]) {
+                            motion.note(i, s, mesh, self.origins[i]);
+                        }
+                    }
+                    let was = &models.spare.as_ref().expect("turned about").pos;
+                    motion.finish(
+                        device,
+                        queue,
+                        &views,
+                        [&models.skin_pos, was, &models.origins],
+                    );
+                    self.motion = Some((motion, views));
+                }
                 self.models = Some(models);
             }
             let models = self.models.as_ref().expect("models were just put back");
@@ -2025,6 +2099,24 @@ impl SoldiersGpu {
         (calls, drawn, tris)
     }
 
+    /// Draw how far the men on the screen moved; the number of draw calls.
+    pub fn draw_motion(&self, pass: &mut wgpu::RenderPass<'_>) -> u32 {
+        let (Some(models), Some((motion, _))) = (&self.models, &self.motion) else {
+            return 0;
+        };
+        if self.draws.is_empty() || !motion.bind(pass) {
+            return 0;
+        }
+        pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint32);
+        let mut calls = 0;
+        for d in (self.draws.iter()).filter(|d| d.on_screen && !d.shadowless) {
+            let [first, len] = d.level.drawn(false);
+            pass.draw_indexed(first..first + len, 0, d.first..d.end);
+            calls += 1;
+        }
+        calls
+    }
+
     /// Soft dark patches on the ground under the men drawn near enough (and
     /// whatever else is drawn at the finest levels), after the soldiers so
     /// they hide them; the number of draw calls.
@@ -2251,6 +2343,7 @@ pub(crate) fn upload(
         detail,
         bind_group,
         ultra_group: None,
+        spare: None,
         skin_group,
         levels: levels_of.collect(),
         split,
