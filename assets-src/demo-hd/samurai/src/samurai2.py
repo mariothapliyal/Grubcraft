@@ -280,6 +280,7 @@ def build2(vid, pose_name, lod):
     guard = PS['sword'] == 'guard'
     e_ = nz(np.array([0, -1.0, 0]) - s_ * np.dot([0, -1.0, 0], s_)) if guard else nz(np.array([0, 1.0, 0]) - s_ * np.dot([0, 1.0, 0], s_))
     SR = np.stack([np.cross(e_, s_), e_, s_], 1)
+    M.group = 'weapon'
     for p in sword_parts(D, guard, not guard):
         M.add(p.transformed(SR, O_))
     if guard:
@@ -291,10 +292,14 @@ def build2(vid, pose_name, lod):
         SRs = np.stack([np.cross(es, ss), es, ss], 1)
         for p in saya(D):
             M.add(p.transformed(SRs, Os))
+    M.group = None
     add_garments(c, M, tor, V, D)
     add_armour(c, M, tor, V, D)
+    M.group = 'helmet'
     add_helmet(c, M, V, D)
+    M.group = 'banner'
     add_banner(c, M, tor, V, D)
+    M.group = None
     return M, c
 
 
@@ -394,8 +399,10 @@ def add_armour(c, M, tor, V, D):
             side_w = 1.0 if (np.dot(nu, c.ex) * (1 if side == 'L' else -1) > -0.2) else 0.0
             alpha = max(alpha, th * 1.05 + 0.10) if side_w else alpha
         alpha = float(np.clip(alpha, 0.12, 1.0))
+        alpha0 = alpha
         nrow = 3 if D.level < 2 else 1
         for j in range(nrow):
+            alpha = float(np.clip(alpha0 + 0.05 * np.sin(k * 2.1 + j * 1.3) + 0.03 * j, 0.1, 1.1))
             top = 0.015 - j * 0.100
             na, nh = n(5, 3), n(3, 2)
             G = np.zeros((na, nh, 3))
@@ -406,7 +413,7 @@ def add_armour(c, M, tor, V, D):
                 top_pt = c.S0 + c.ey * 0.015 + dirh * r0
                 dn = np.cos(alpha) * (-c.ey) + np.sin(alpha) * dirh
                 for ih in range(nh):
-                    sdist = j * 0.100 + 0.112 * ih / (nh - 1)
+                    sdist = (j * 0.100 + 0.112 * ih / (nh - 1)) * (1 + 0.07 * np.sin(k * 1.7 + j * 2.3))
                     G[ia, ih] = top_pt + dn * sdist + dirh * (0.010 * j)
             M.add(patch_solid('kusazuri%d_%d' % (k, j), 'lame', G, 0.008, R_('lame'), normal_hint=nu))
     # sode (shoulder guards) with kimono sleeve under them

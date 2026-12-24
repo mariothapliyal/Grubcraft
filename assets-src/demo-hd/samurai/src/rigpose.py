@@ -57,7 +57,8 @@ def solve_pose(rest, pose_name, V, sword):
         knee_r = rest.J('lowerleg01.' + side)
         ank_r = rest.J('foot.' + side)
         L1, L2 = np.linalg.norm(knee_r - hip), np.linalg.norm(ank_r - knee_r)
-        bx, bz, yaw, lift = PS['feet'][side]
+        bx, bz, yaw, lift = PS['feet'][side][:4]
+        hgt = PS['feet'][side][4] if len(PS['feet'][side]) > 4 else 0.0
         f0 = rot('y', yaw) @ np.array([0, 0, 1.0])
         u0 = np.array([0, 1.0, 0])
         th = np.radians(lift)
@@ -69,7 +70,7 @@ def solve_pose(rest, pose_name, V, sword):
         # ankle offset from ball in foot frame, from the rest foot
         back = np.dot(ball_r - ank_r, [0, 0, 1.0])
         up = ank_h - ball_h
-        B = np.array([bx, ball_h, bz + (ball_r[2] - 0.07)])
+        B = np.array([bx, ball_h + hgt, bz + (ball_r[2] - 0.07)])
         A = B - f * back + u * up
         info['ankle' + side] = A
         info['ball' + side] = B

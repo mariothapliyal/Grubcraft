@@ -8,8 +8,8 @@ from atlas import RECTS, W as AW, H as AH
 PAL = {
     1: dict(lacquer=(38, 30, 27), lacing=(184, 40, 34), kimono=(198, 178, 130), hakama=(184, 42, 36), tsuka=(30, 27, 30),
             cord=(184, 40, 34), brass=(200, 160, 62), wear=0.55, face_age=1, beard=True, tabi=(226, 220, 204), leather=(92, 62, 40), seed=11, skin=(176, 126, 92)),
-    2: dict(lacquer=(30, 33, 42), lacing=(160, 34, 36), kimono=(180, 172, 152), hakama=(150, 36, 38), tsuka=(60, 44, 32),
-            cord=(160, 34, 36), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(198, 192, 174), leather=(84, 62, 46), seed=22, skin=(214, 170, 136)),
+    2: dict(lacquer=(30, 33, 42), lacing=(160, 34, 36), kimono=(150, 142, 122), hakama=(150, 36, 38), tsuka=(60, 44, 32),
+            cord=(160, 34, 36), brass=(196, 158, 70), wear=0.8, face_age=0, beard=False, tabi=(170, 162, 142), leather=(84, 62, 46), seed=22, skin=(192, 144, 108)),
     3: dict(lacquer=(78, 36, 26), lacing=(196, 64, 38), kimono=(150, 96, 58), hakama=(188, 70, 40), tsuka=(62, 40, 28),
             cord=(196, 64, 38), brass=(190, 150, 62), wear=0.7, face_age=2, beard=False, tabi=(214, 204, 184), leather=(70, 50, 36), seed=33, skin=(150, 104, 74)),
 }
@@ -74,7 +74,11 @@ def _scan(sid, kind):
     return np.asarray(Image.open(f).convert('RGB' if kind in ('Color', 'NormalGL') else 'L'), float) / 255.0
 
 
-def scan_crop(sid, kind, h, w, ox=0, oy=0):
+def scan_crop(sid, kind, h, w, ox=0, oy=0, zoom=1.0):
+    if zoom != 1.0:
+        a = scan_crop(sid, kind, int(h * zoom), int(w * zoom), ox, oy)
+        im = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).resize((w, h), Image.LANCZOS)
+        return np.asarray(im, float) / 255.0
     a = _scan(sid, kind)
     H, W = a.shape[:2]
     yi = (np.arange(h) + oy) % H
@@ -82,14 +86,14 @@ def scan_crop(sid, kind, h, w, ox=0, oy=0):
     return a[yi][:, xi]
 
 
-def paint_scan_cloth(P, h, w, rng, c, sid='Fabric062', dirt_bottom=0.0, stripes=0, tint_mix=1.0, gain=1.0):
+def paint_scan_cloth(P, h, w, rng, c, sid='Fabric062', dirt_bottom=0.0, stripes=0, tint_mix=1.0, gain=1.0, zoom=1.0):
     """Photoscanned CC0 weave (detail only) tinted to colour c; matte."""
     ox, oy = int(rng.integers(0, 1500)), int(rng.integers(0, 1500))
-    lum = scan_crop(sid, 'Color', h, w, ox, oy).mean(-1)
+    lum = scan_crop(sid, 'Color', h, w, ox, oy, zoom).mean(-1)
     lum = lum / (blur(lum, 25) + 1e-3)                    # high-pass ratio: weave detail around 1
     lum = np.clip(1 + (lum - 1) * (0.7 if sid == 'Fabric062' else 1.1), 0.6, 1.5)
-    ht = scan_crop(sid, 'Displacement', h, w, ox, oy)
-    ro = np.clip(scan_crop(sid, 'Roughness', h, w, ox, oy) * 0.15 + 0.78, 0.78, 0.95)
+    ht = scan_crop(sid, 'Displacement', h, w, ox, oy, zoom)
+    ro = np.clip(scan_crop(sid, 'Roughness', h, w, ox, oy, zoom) * 0.15 + 0.78, 0.78, 0.95)
     low = fbm(h, w, rng, 3, 4)
     yy = np.linspace(0, 1, h)[:, None] * np.ones((1, w))
     shade = 0.90 + 0.18 * low
@@ -129,7 +133,7 @@ def paint_lacquer(P, h, w, rng, lame=False):
     rgb = rgb * (0.80 + 0.45 * mott[..., None])
     # warm brown tint in highlights of lacquer
     rgb = rgb + col((20, 11, 6)) * blur(mott, 6)[..., None] * 0.6
-    wear = P['wear']
+    wear = P['wear'] * (0.12 if lame else 1.0)
     wmask = (fbm(h, w, rng, 6, 5) > 1 - 0.20 * wear) * 1.0
     wmask = blur(wmask, 1.2)
     sc = scratches(h, w, rng, int(260 * wear), 70, 1.0)
@@ -265,7 +269,7 @@ def paint_face(P, h, w, rng):
         ds.ellipse([a, b], fill=fill)
     # brow-socket shadow, under-eye, nose side shadows, cheek warmth, chin shade
     for sx in (-1, 1):
-        sell(sx * 0.034, 0.012, 0.030, 0.018, (90, 50, 40, 90))
+        sell(sx * 0.034, 0.014, 0.032, 0.020, (80, 45, 36, 150))
         sell(sx * 0.034, -0.012, 0.028, 0.010, (110, 60, 50, 55))
         sell(sx * 0.052, -0.040, 0.020, 0.020, (200, 80, 70, 50))
         sell(sx * 0.016, -0.030, 0.007, 0.012, (70, 35, 30, 90))
@@ -280,11 +284,12 @@ def paint_face(P, h, w, rng):
     # eyes: sclera, iris, lid lines
     for sx in (-1, 1):
         ex = sx * 0.033
-        d.polygon([px(ex - sx * 0.013, 0.0), px(ex, 0.0072), px(ex + sx * 0.013, 0.001), px(ex, -0.0050)], fill=(222, 214, 200, 255))
-        ell(ex + sx * 0.0005, 0.0008, 0.0050, 0.0052, (38, 24, 18, 255))
-        ell(ex + sx * 0.0005, 0.0008, 0.0022, 0.0022, (8, 6, 6, 255))
+        d.polygon([px(ex - sx * 0.013, 0.0), px(ex, 0.0040), px(ex + sx * 0.013, 0.001), px(ex, -0.0036)], fill=(214, 204, 190, 255))
+        ell(ex + sx * 0.0005, -0.0004, 0.0046, 0.0044, (38, 24, 18, 255))
+        ell(ex + sx * 0.0005, -0.0004, 0.0021, 0.0021, (8, 6, 6, 255))
         ell(ex - sx * 0.0012, 0.0030, 0.0009, 0.0009, (250, 250, 250, 220))
-        d.line([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0074), px(ex + sx * 0.0135, 0.0012)], fill=(25, 15, 12, 255), width=int(1.8 * SS))
+        d.polygon([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0054), px(ex + sx * 0.0135, 0.0012), px(ex, 0.0030)], fill=(96, 58, 46, 255))
+        d.line([px(ex - sx * 0.0135, 0.0004), px(ex, 0.0054), px(ex + sx * 0.0135, 0.0012)], fill=(25, 15, 12, 255), width=int(2.4 * SS))
         d.line([px(ex - sx * 0.012, -0.0004), px(ex, -0.0055), px(ex + sx * 0.0125, 0.0004)], fill=(80, 45, 38, 200), width=int(1.2 * SS))
         # eyebrow
         br = [px(sx * 0.014, 0.0245), px(sx * 0.030, 0.0315), px(sx * 0.050, 0.0285), px(sx * 0.058, 0.0205)]
@@ -468,6 +473,10 @@ def paint_eye(P, h, w, rng):
     iris = r < 0.16
     rgb = np.where(iris[..., None], col((58, 36, 24)) * (0.7 + 0.6 * fbm(h, w, rng, 8, 3))[..., None], rgb)
     rgb = np.where((r < 0.07)[..., None], col((8, 6, 6)), rgb)
+    lid = col(P['skin']) * 0.82
+    up = np.clip((0.40 - v) * 30, 0, 1); lo = np.clip((v - 0.80) * 30, 0, 1)
+    rgb = mix(rgb, lid[None, None, :] * np.ones((h, w, 1)), np.maximum(up, lo))
+    rgb = rgb * (1 - 0.6 * np.exp(-((v - 0.40) * 60) ** 2))[..., None]
     return rgb, np.zeros((h, w)), np.full((h, w), 0.12), np.zeros((h, w))
 
 
@@ -526,8 +535,8 @@ PAINT = {
     'lacquer': paint_lacquer,
     'lacing': paint_lace,
     'lame': paint_lame,
-    'kimono': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['kimono'], 'Fabric045', 0.15),
-    'hakama': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['hakama'], 'Fabric062', 0.7, stripes=0, gain=1.0),
+    'kimono': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['kimono'], 'Fabric045', 0.15, zoom=2.5),
+    'hakama': lambda P, h, w, r: paint_scan_cloth(P, h, w, r, P['hakama'], 'Fabric062', 0.7, zoom=3.5),
     'leather': paint_scan_leather,
     'metal': paint_scan_metal,
     'hair': paint_hair,
