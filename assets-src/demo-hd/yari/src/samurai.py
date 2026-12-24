@@ -24,10 +24,10 @@ POSES = {
                   head=(-2, 3), left=('grip', 1.16, (-0.2, 0.9, 0.0), 0.0158), right=('grip', 0.78, (0.3, 0.9, 0.0), 0.0158), sword='sheath', spear='level'),
     'march1': dict(pelvis=(0.0, 0.885, 0.03), lean=3, twist=5, pyaw=0,
                    feet=dict(L=(0.10, 0.34, 4, 0), R=(-0.10, -0.30, -4, 38)),
-                   head=(0, 0), left=('swing', 0.22, 0.56), right=('grip', 1.12, (0.8, 0.0, -0.6), 0.0158), sword='sheath', spear='upright'),
+                   head=(0, 0), left=('swing', -0.18, 0.57), right=('grip', 1.12, (0.8, 0.0, -0.6), 0.0158), sword='sheath', spear='upright'),
     'march2': dict(pelvis=(0.0, 0.885, 0.03), lean=3, twist=-5, pyaw=0,
                    feet=dict(L=(0.10, -0.30, 4, 38), R=(-0.10, 0.34, -4, 0)),
-                   head=(0, 0), left=('swing', -0.18, 0.57), right=('grip', 1.12, (0.8, 0.0, -0.6), 0.0158), sword='sheath', spear='upright'),
+                   head=(0, 0), left=('swing', 0.22, 0.56), right=('grip', 1.12, (0.8, 0.0, -0.6), 0.0158), sword='sheath', spear='upright'),
 }
 
 VARIANTS = {

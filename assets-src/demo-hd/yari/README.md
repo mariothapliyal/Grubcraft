@@ -34,3 +34,7 @@ The builder started from the samurai thread's scripts (same MakeHuman body), cha
 - Brace: right hand at the hip, left hand forward, spear straight ahead; arms are natural but the stance is stiff.
 - Static meshes only; the shared skeleton is the samurai thread's job.
 - No reenactor reference photo was available; built from written descriptions of ashigaru kit.
+
+## Skinned / animated (shared 23-bone skeleton)
+
+`yari_<V>_skinned_lod{0,1,2}.glb` per variant: the samurai thread's skeleton (23 bones, same names and order, no scales), max 4 weights/vertex. Clips are in lod0 (30 fps, loops, last key = first, in place): `idle` 3 s, `march` 1.1 s / 1.28 m per cycle (spear upright in right hand, left arm swings), `brace` 3 s (spear level, both hands on it, small breathing/sway). Spear is weighted to `weapon.R`, banner parts to `banner`, hat/hair/chin cord to `helmet`, short sword + scabbard to `hips` (`weapon.L` has no weights). Armour plates are rigid on one bone. Build: `python3 skinexport.py OUT --variants 1,2,3 --lods 0,1,2` (needs MH_DIR). Preview: `render_clip.py` (Blender render, not the game). Known flaws: in brace the spear only shifts a few cm, the left hand is not re-solved onto the shaft, so it can drift slightly; lod2 of B is ~4.2k tris.

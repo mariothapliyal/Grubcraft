@@ -61,7 +61,8 @@ def sword_for(pose_name, rest):
             Rt = pose.R[rest.bi['spine03']]
             s = nz(np.array([0.0, 0.08, 1.0]))
             O = pelvis + Rp @ np.array([-0.075, 0.20, 0.20]) - s * 0.78
-        return dict(O=O, s=s, saya_hand_z=0.0, sheath_O=so, sheath_s=ss)
+        O = O + s * PS.get('sp_off', 0.0)
+        return dict(O=O, s=s, saya_hand_z=0.0, sheath_O=so, sheath_s=ss, level=PS['spear'] == 'level')
     return fn
 
 
@@ -292,17 +293,23 @@ def build2(vid, pose_name, lod):
     e_ = nz(np.array([0, 1.0, 0]) - s_ * np.dot([0, 1.0, 0], s_)) if PS['spear'] == 'level' else nz(np.array([1.0, 0, 0]) - s_ * np.dot([1.0, 0, 0], s_))
     SR = np.stack([np.cross(e_, s_), e_, s_], 1)
     from samurai import spear_parts
+    M.group = 'spear'
     for p in spear_parts(D):
         M.add(p.transformed(SR, O_))
+    M.group = 'weapon'
     ss = sw['sheath_s']; es = nz(np.array([0, 1.0, 0]) - ss * np.dot([0, 1.0, 0], ss))
     SRs = np.stack([np.cross(es, ss), es, ss], 1)
     for p in sword_parts(D, False, True):
         M.add(p.transformed(SRs, sw['sheath_O']))
+    M.group = None
     add_garments(c, M, tor, V, D)
     add_armour(c, M, tor, V, D)
+    M.group = 'helmet'
     add_helmet(c, M, V, D)
+    M.group = 'banner'
     if V.get('banner'):
         add_banner(c, M, tor, V, D)
+    M.group = None
     return M, c
 
 

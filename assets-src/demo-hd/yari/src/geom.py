@@ -297,8 +297,11 @@ def arc_grid(center, ex, ey, ez, radius_fn, a0, a1, na, h0, h1, nh, flare=0.0):
 class Model:
     def __init__(self):
         self.parts = []
+        self.group = None      # tag given to parts added next ('helmet', 'banner', 'weapon', ...)
 
     def add(self, p):
+        if getattr(p, 'grp', None) is None:
+            p.grp = self.group
         self.parts.append(p)
         return p
 
