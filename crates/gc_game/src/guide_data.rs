@@ -1604,7 +1604,7 @@ mod tests {
                 matches!(u.from, From::Summoned(_))
             }
             "Siege Engine" => sim.breaker == Breaker::Siege,
-            "Covered Roof" => sim.engine.is_some_and(Engine::roofed),
+            "Stout Frame" => stats.has(gc_sim::tricks::ENGINE),
             "Siege Tower" => sim.engine == Some(Engine::Tower),
             "Wall-breaker" => sim.engine == Some(Engine::Breaker),
             "Resonant Blows" => sim.kit_twist == KitTwist::SpreadsHalf,

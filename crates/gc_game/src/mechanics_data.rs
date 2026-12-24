@@ -1486,10 +1486,11 @@ fn siege_entry() -> GuideEntry {
     );
     fact(
         &mut f,
-        "Roofs",
+        "Siege weapons",
         format!(
-            "Rams and siege towers take {}% from volleys",
-            siege_kit::ROOF_PERCENT
+            "Arrows do {}% to them and soldiers' blades {}%, and they never rout; bolts, blasts, monsters, heroes and fire do full damage",
+            gc_sim::tricks::ENGINE_ARROW_PERCENT,
+            gc_sim::tricks::ENGINE_BLADE_PERCENT
         ),
     );
     fact(

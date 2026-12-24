@@ -7,8 +7,8 @@
 //!   ([`ConquestUnit::engine`]) neither shoots at regiments nor wounds one
 //!   in melee (the Corpse Flinger's shots are the one exception: they hurt
 //!   the defenders on the wall tile they hit).
-//! - **Roofs.** Volleys at a roofed engine (a ram or siege tower) do
-//!   [`ROOF_PERCENT`] of their damage.
+//! - **Timber and hide.** Arrows barely scratch a siege weapon and its crew
+//!   never runs, in every mode ([`crate::tricks::ENGINE`]).
 //! - **Siege blows spread.** A blow from a siege or artillery regiment on a
 //!   wall tile also does [`SPREAD_PERCENT`] of its damage (the Resonance
 //!   Spike's [`SPREAD_HALF_PERCENT`]) to each wall tile touching it, so
@@ -39,7 +39,7 @@ use crate::{MAX_PARTIES, PlayerId, TICKS_PER_SECOND};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Engine {
-    /// Roofed, and its blows only harm buildings.
+    /// Its blows only harm buildings.
     Ram = 1,
     /// Docks at a raised wall for foot to cross.
     Tower = 2,
@@ -61,11 +61,6 @@ impl Engine {
             3 => Some(Engine::Breaker),
             _ => None,
         }
-    }
-
-    /// Whether volleys at it are cut by its roof.
-    pub fn roofed(self) -> bool {
-        matches!(self, Engine::Ram | Engine::Tower)
     }
 }
 
@@ -101,8 +96,6 @@ impl KitTwist {
     }
 }
 
-/// What volleys do to a roofed engine, in percent.
-pub const ROOF_PERCENT: u64 = 50;
 /// What a siege blow on a wall tile does to each wall tile touching it,
 /// in percent of the blow.
 pub const SPREAD_PERCENT: u64 = 33;

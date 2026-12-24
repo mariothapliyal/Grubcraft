@@ -265,7 +265,11 @@ pub(crate) fn update(
             continue;
         }
         let stats = &units[regs.unit[i] as usize];
-        if stats.morale != 0 {
+        if stats.has(tricks::ENGINE) {
+            // A siege weapon has no nerve to lose: its crew stays by it.
+            regs.morale[i] = fresh(stats);
+            regs.why[i] = 0;
+        } else if stats.morale != 0 {
             if regs.morale_state[i].broken() {
                 let home = home(regs, i);
                 flee(regs, combat, stances, vision, i, map_tiles, home);

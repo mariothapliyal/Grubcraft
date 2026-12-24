@@ -13,6 +13,7 @@ use gc_sim::structures::{Armour, Breaker, GATE, LINE, Role};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES,
     MatchSetup, PlayerCommand, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    tricks,
 };
 
 const MAP: u32 = 96;
@@ -373,28 +374,41 @@ fn engines_wound_no_regiment() {
 }
 
 #[test]
-fn a_roof_turns_half_of_every_volley() {
-    // The same archers shoot the same ram for a minute, in a Siege (where
-    // it has its roof) and in plain Conquest.
-    let lost = |make: Make| {
-        let mut w = world(make);
+fn arrows_barely_scratch_a_siege_weapon_and_its_crew_never_runs() {
+    // The same archers shoot the same ram for a minute, as a siege weapon
+    // and as plain timber, in a Siege and in plain Conquest.
+    let lost = |tricks: u32, siege: bool| {
+        let mut w = world(Make { siege, moat: false });
+        let mut stats = w.units()[usize::from(RAM)];
+        stats.tricks = tricks;
+        assert!(order(&mut w, A, Command::TuneUnit { unit: RAM, stats }));
         let ram = spawn(&mut w, A, RAM, 30, 20);
-        let archers = spawn(&mut w, D, ARCHERS, 30, 36);
-        let _ = archers;
+        spawn(&mut w, D, ARCHERS, 30, 36);
         let whole = regiment_hp(&w, ram);
         run(&mut w, 60);
         whole - regiment_hp(&w, ram)
     };
-    let roofed = lost(SIEGE);
-    let bare = lost(Make {
-        siege: false,
-        moat: false,
-    });
-    assert!(bare > 0, "the archers never hit");
-    assert!(
-        roofed * 10 >= bare * 3 && roofed * 10 <= bare * 7,
-        "roofed {roofed} against {bare} bare"
-    );
+    for siege in [true, false] {
+        let (engine, bare) = (lost(tricks::ENGINE, siege), lost(0, siege));
+        assert!(bare > 0, "the archers never hit");
+        assert!(engine * 4 <= bare, "{engine} against {bare} bare");
+    }
+    // Cut at by foot from both sides, it stands till it is wrecked.
+    let mut w = world(SIEGE);
+    let ram = spawn(&mut w, A, RAM, 30, 20);
+    for y in [16, 24] {
+        let foe = spawn(&mut w, D, FOOT, 30, y);
+        let target = ram;
+        assert!(order(&mut w, D, Command::Attack { regiment: foe, target }));
+    }
+    for _ in 0..240 * TICKS_PER_SECOND {
+        w.tick(&[]);
+        let Some(v) = w.regiments.get(ram) else {
+            return;
+        };
+        assert!(!v.morale.broken(), "the crew ran");
+    }
+    panic!("two regiments could not wreck it");
 }
 
 #[test]

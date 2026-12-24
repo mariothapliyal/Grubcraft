@@ -90,9 +90,12 @@ pub const MONSTER: u32 = 1 << (TARGETS + 1);
 pub const AIR: u32 = 1 << (TARGETS + 2);
 /// One of the Choir's crystal regiments.
 pub const CRYSTAL: u32 = 1 << (TARGETS + 3);
+/// A siege weapon or artillery piece: arrows do [`ENGINE_ARROW_PERCENT`]
+/// to it and blades [`ENGINE_BLADE_PERCENT`], and its crew never runs (see [`crate::morale`]).
+pub const ENGINE: u32 = 1 << (TARGETS + 4);
 
 /// Every bit that means something.
-pub const ALL: u32 = ((KIAI << 1) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL;
+pub const ALL: u32 = ((KIAI << 1) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL | ENGINE;
 
 /// How near [`TERROR`] is felt, edge to edge, in tiles.
 pub const TERROR_TILES: i32 = 10;
@@ -139,6 +142,12 @@ pub const MENDING_TILES: i32 = 6;
 pub const MENDING_SECONDS: u32 = 5;
 pub const TUNING_TILES: i32 = 8;
 pub const TUNING_SECONDS: u32 = 4;
+/// What arrows do to a siege weapon, in percent: its timber and hide stop
+/// most of them. Bolts, blasts, rockets, monsters, heroes and fire do all
+/// they do to anyone.
+pub const ENGINE_ARROW_PERCENT: u64 = 20;
+/// What the blades of men and horses do to a siege weapon, in percent.
+pub const ENGINE_BLADE_PERCENT: u64 = 50;
 pub const SALVO_BURST: Fx = Fx::from_int(3);
 /// What a burst does to the regiments beside its target, in percent of
 /// what the salvo would do aimed at them.

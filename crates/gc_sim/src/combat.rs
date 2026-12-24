@@ -1252,8 +1252,7 @@ impl Combat {
     }
 
     /// Tell which units are siege engines, by unit (a Siege's, see
-    /// [`crate::siege_kit`]): they shoot and strike only buildings, and a
-    /// roof covers rams and siege towers.
+    /// [`crate::siege_kit`]): they shoot and strike only buildings.
     pub(crate) fn set_engines(
         &mut self,
         engines: impl Iterator<Item = Option<crate::siege_kit::Engine>>,
@@ -3193,6 +3192,13 @@ impl Combat {
             }
             // Undead driven on by their general (see `generals`; `led` is
             // from the tick before, as generals update after combat).
+            // Men and horses hack slowly at a siege weapon's timber.
+            if defender.has(tricks::ENGINE)
+                && !attacker.has(tricks::MONSTER | tricks::ENGINE)
+                && regs.hero_level[i] == 0
+            {
+                landed = landed * tricks::ENGINE_BLADE_PERCENT / 100;
+            }
             if regs.led[i] && attacker.morale == 0 {
                 landed = landed * crate::generals::DRIVEN_PERCENT / 100;
             }
@@ -3403,9 +3409,7 @@ impl Combat {
                 continue;
             }
             let (mut expected, side) = falls_on(regs, units, terrain, j, &block, &fall);
-            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1))
-                * roof_percent(&self.engines, regs, j)
-                / 100;
+            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1));
             // A raised guard turns some of what comes at its front.
             if steering.blocks(regs, j, tick, fall.from) {
                 let kept = expected * steering::GUARD_MISSILE_PERCENT / 100;
@@ -3477,7 +3481,7 @@ impl Combat {
                     units,
                     nav,
                     k,
-                    expected * SPLASH_PERCENT / 100 * roof_percent(&self.engines, regs, k) / 100,
+                    expected * SPLASH_PERCENT / 100,
                     side,
                     rng,
                 );
@@ -3533,7 +3537,7 @@ impl Combat {
             let block = Block::of(regs, units, k);
             let (expected, side) = falls_on(regs, units, terrain, k, &block, fall);
             let expected =
-                expected * tricks::SALVO_PERCENT / 100 * roof_percent(&self.engines, regs, k) / 100;
+                expected * tricks::SALVO_PERCENT / 100;
             let (_, hp) = deal(regs, units, nav, k, expected, side, rng);
             if hp > 0 {
                 tricks::hit_by(regs, k, fall.tricks);
@@ -4088,6 +4092,15 @@ fn falls_on(
     } else {
         100
     };
+    // Arrows stick in a siege weapon's timber; a monster's or another siege
+    // weapon's shots break it.
+    let arrows = fall.kind == TowerShot::Arrows
+        && fall.tricks & (tricks::MONSTER | tricks::ENGINE) == 0;
+    let timber = if arrows && stats.has(tricks::ENGINE) {
+        tricks::ENGINE_ARROW_PERCENT
+    } else {
+        100
+    };
     let expected = u64::from(fall.shots)
         * u64::from(fall.accuracy)
         * density
@@ -4101,7 +4114,8 @@ fn falls_on(
         * VOLLEY_PACE_PERCENT
         / 100
         * bolt_percent
-        / 100;
+        * timber
+        / (100 * 100);
     // A bolt runs down one file and stops.
     let expected = if fall.kind == TowerShot::Bolt {
         let file = u64::from(formation::ranks(regs.files[j], regs.models[j]))
@@ -4123,15 +4137,6 @@ fn falls_on(
         expected
     };
     (expected, side)
-}
-
-/// What volleys do to regiment `j`, in percent, by the units' `engines`: a
-/// roofed siege engine's roof turns half (see [`crate::siege_kit`]).
-fn roof_percent(engines: &[Option<crate::siege_kit::Engine>], regs: &Regiments, j: usize) -> u64 {
-    match engines.get(usize::from(regs.unit[j])).copied().flatten() {
-        Some(e) if e.roofed() => crate::siege_kit::ROOF_PERCENT,
-        _ => 100,
-    }
 }
 
 /// Apply `expected` damage (in 1/256 hit points) to regiment `j`, rolled

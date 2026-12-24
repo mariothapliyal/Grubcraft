@@ -2627,7 +2627,7 @@ impl World {
             if self.tick.is_multiple_of(TICKS_PER_SECOND) {
                 towns::mend_in_towns(&conquest.structures.towns, &mut self.regiments, &self.units);
                 conquest.reinforce(&mut self.regiments, &self.units);
-                conquest.crumble(&mut self.regiments);
+                conquest.crumble(&mut self.regiments, &self.units);
                 if self.flood.rivers.floodplain_shut() {
                     (conquest.structures).drown(&self.flood.rivers, &mut self.nav, &self.regiments);
                 }

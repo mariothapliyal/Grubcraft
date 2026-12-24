@@ -447,3 +447,74 @@ fn prove_towers_army() {
         println!("{line}");
     }
 }
+
+/// How long each siege weapon lasts under each kind of attack, and whether
+/// a siege train gets to a held wall.
+#[test]
+#[ignore]
+fn prove_engines() {
+    let real = Real::load();
+    let last = |w: &mut World, e: RegimentHandle, secs: u32| {
+        let full = hp(w, e);
+        let ran = std::cell::Cell::new(false);
+        let t = until_ticks(w, secs, |w| {
+            if w.regiments.get(e).is_some_and(|v| v.morale.broken()) { ran.set(true); }
+            hp(w, e) == 0 || w.regiments.get(e).is_none()
+        });
+        let r = if ran.get() { "r" } else { "" };
+        t.map_or(format!("{:>3}%{r}", hp(w, e) * 100 / full), |t| format!("{:>3}s{r}", t / SECOND))
+    };
+    let foes: [(&str, usize); 9] = [("Yumi Ashigaru", 1), ("Yumi Ashigaru", 3), ("Yari Ashigaru", 1), ("Katana Samurai", 1), ("Katana Samurai", 3), ("Mounted Samurai", 1), ("Oni-Bound", 1), ("Ember Rocket Cart", 2), ("Yabusame Riders", 1)];
+    let towers = ["Watchtower", "Fire-Arrow Watchtower", "Ballista Yagura", "Horoku Tower"];
+    println!("engine: secs to die, or % left after 180 s (r: it ran) under {foes:?} then {towers:?}");
+    for e in ["Battering Ram", "Butting Grub", "Seiro", "Ishibiya", "Ember Rocket Cart", "Mausoleum Engine", "Broodmother Bulk", "Oni-Bound"] {
+        let mut line = format!("{e:18}");
+        for (foe, n) in foes {
+            let (mut w, _) = besieged(&real, "Palisade");
+            let v = spawn(&mut w, 0, &[(real.unit(e), centre(48, 30))], SOUTH)[0];
+            let men: Vec<_> = (0..n).map(|k| (real.unit(foe), centre(48 + 11 * (k as i32 - n as i32 / 2), 45))).collect();
+            let men = spawn(&mut w, 1, &men, NORTH);
+            let o: Vec<_> = men.iter().map(|&r| order(1, Command::Attack { regiment: r, target: v })).collect();
+            w.tick(&o);
+            line += &format!(" | {}", last(&mut w, v, 180));
+        }
+        for t in towers {
+            let mut w = world(&real, 9);
+            put_up(&mut w, 1, &[(real.building(t), (48, 46), 0)]);
+            let v = spawn(&mut w, 0, &[(real.unit(e), centre(48, 28))], SOUTH)[0];
+            line += &format!(" | {}", last(&mut w, v, 180));
+        }
+        println!("{line}");
+    }
+    println!("train of ram, tower, breaker and 2 regiments from 45 tiles out at a wall");
+    for (wall, held, ts) in [("Stone Wall", 0, 0), ("Stone Wall", 2, 0), ("Stone Wall", 2, 2), ("Castle Wall", 3, 3)] {
+        for sally in [false, true] {
+            let (mut w, hs) = besieged(&real, wall);
+            let men: Vec<_> = (0..held).map(|k| (real.unit("Yumi Ashigaru"), centre(38 + 9 * k, 66))).collect();
+            let men = spawn(&mut w, 1, &men, NORTH);
+            let o: Vec<_> = men.iter().enumerate().map(|(k, &r)| order(1, Command::ManWall { regiment: r, structure: hs[38 + 9 * k] })).collect();
+            w.tick(&o);
+            for k in 0..ts { put_up(&mut w, 1, &[(real.building(["Watchtower", "Ballista Yagura", "Watchtower"][k as usize]), (40 + 8 * k, 63), 0)]); }
+            for _ in 0..30 * SECOND { w.tick(&[]); }
+            let eng = spawn(&mut w, 0, &[(real.unit("Battering Ram"), centre(48, 15)), (real.unit("Seiro"), centre(40, 15)), (real.unit("Ishibiya"), centre(56, 15))], SOUTH);
+            let foot = spawn(&mut w, 0, &[(real.unit("Yari Ashigaru"), centre(44, 8)), (real.unit("Katana Samurai"), centre(56, 8))], SOUTH);
+            let mut o = vec![hit(0, eng[0], hs[48]), order(0, Command::Climb { regiment: eng[1], structure: hs[40] }), hit(0, eng[2], hs[56])];
+            if sally {
+                let s = spawn(&mut w, 1, &[(real.unit("Katana Samurai"), centre(48, 55))], NORTH)[0];
+                o.push(order(1, Command::Attack { regiment: s, target: eng[0] }));
+            }
+            w.tick(&o);
+            let mut said = [String::new(), String::new(), String::new()];
+            let mut open = [None; 3];
+            for t in 0..240 * SECOND {
+                w.tick(&[]);
+                for (k, x) in [48usize, 40, 56].into_iter().enumerate() {
+                    if said[k].is_empty() && hp(&w, eng[k]) == 0 { said[k] = format!("dead {}s", t / SECOND); }
+                    if open[k].is_none() && (alive(&w, hs[x]).is_none() || (k == 1 && w.dock_of(eng[1]).is_some_and(|d| d.1))) { open[k] = Some(t / SECOND); }
+                }
+            }
+            for k in 0..3 { if said[k].is_empty() { said[k] = format!("{}hp left", hp(&w, eng[k])); } }
+            println!("{wall:12} {held} bows {ts} towers sally {sally:5} | ram {} job {:?} | tower {} job {:?} | breaker {} job {:?} | foot {}", said[0], open[0], said[1], open[1], said[2], open[2], count(&w, &foot));
+        }
+    }
+}

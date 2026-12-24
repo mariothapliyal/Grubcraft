@@ -28,14 +28,15 @@ pub const BY_NAME: [(&str, u32); 21] = [
 ];
 
 /// What a unit is to the abilities of others: heavy foot or cavalry, a
-/// monster, in the air, crystal.
+/// monster, in the air, crystal, a siege weapon.
 pub const ARMOURED: u32 = 1 << 24;
 pub const MONSTER: u32 = 1 << 25;
 pub const AIR: u32 = 1 << 26;
 pub const CRYSTAL: u32 = 1 << 27;
+pub const ENGINE: u32 = 1 << 28;
 
 /// Every bit in use.
-pub const ALL: u32 = ((1 << BY_NAME.len()) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL;
+pub const ALL: u32 = ((1 << BY_NAME.len()) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL | ENGINE;
 
 /// The bit of the ability called `name`, if it has one.
 pub fn bit(name: &str) -> Option<u32> {
