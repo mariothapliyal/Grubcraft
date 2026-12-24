@@ -1,5 +1,5 @@
 """Where a detail level shows its missing backs: python seethru.py FOLDER SLUG LEVEL -> histogram of spots, by nearest joint"""
-import sys, numpy as np
+import sys, os, numpy as np; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy
 from mathutils.bvhtree import BVHTree
 from mathutils import Vector

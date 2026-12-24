@@ -30,10 +30,10 @@ from cloth import puff  # noqa: E402
 
 def lantern(U, c, bone, s=1.0, glow='amber', metal='blackiron', name='Lantern', dens=1.2):
     c = np.asarray(c, float); m = []
-    m.append(lathe([(.0, 0), (.012, -.004), (.02, -.016), (.05, -.034), (.054, -.042), (.044, -.046), (.0, -.046)], 16)); m.append(lathe([(.0, -.165), (.046, -.165), (.054, -.170), (.054, -.180), (.042, -.190), (.0, -.192)], 16))
+    m.append(fix(*lathe([(.0, 0), (.012, -.004), (.02, -.016), (.05, -.034), (.054, -.042), (.044, -.046), (.0, -.046)], 16))); m.append(fix(*lathe([(.0, -.165), (.046, -.165), (.054, -.170), (.054, -.180), (.042, -.190), (.0, -.192)], 16)))
     for k in range(6): a = np.pi / 3 * k; d = np.array([np.sin(a), 0, np.cos(a)]); m.append(tube([d * .045 + [0, -.044, 0], d * .049 + [0, -.105, 0], d * .046 + [0, -.167, 0]], .0034, 6))
     m.append(ring((0, -.106, 0), .049, .0028, (0, 1, 0), 18, 6)); m.append(ring((0, .018, 0), .02, .0034, (0, 0, 1), 14, 6))
-    U.add(name + 'Cage', tf(join(*m), None, c, s), metal, bone, 420, dens=dens, g2=(name, 'hull', 30), g3=(name, 'hull', 12)); U.add(name + 'Glow', tf(lathe([(.0, -.05), (.030, -.05), (.036, -.10), (.030, -.162), (.0, -.162)], 12), None, c, s), glow, bone, 60, dens=.8, imp=2)
+    U.add(name + 'Cage', tf(join(*m), None, c, s), metal, bone, 420, dens=dens, g2=(name, 'hull', 30), g3=(name, 'hull', 12)); U.add(name + 'Glow', tf(fix(*lathe([(.0, -.05), (.030, -.05), (.036, -.10), (.030, -.162), (.0, -.162)], 12)), None, c, s), glow, bone, 60, dens=.8, imp=2)
     return c
 
 

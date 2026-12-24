@@ -109,7 +109,7 @@ class Man:
         if s not in getattr(self, 'wr', {}): return V
         sx = 1 if s == 'L' else -1; El = self.U.rig.P['LowerArm.' + s]; f = S.seg(El, [sx * .618, 1.436, .084], El, self.wr[s]); t = smooth(V[:, 0] * sx, .30, .39)[:, None]; return V * (1 - t) + f(V) * t
 
-    def sleeve(self, name, s, mat, x0=.12, x1=.60, r=((0, .098), (.4, .082), (.8, .062), (1, .058)), grow=.05, tri=1200, nu=40, nv=60, seed=0, frames=26, sim=True, k=2, **kw):
+    def sleeve(self, name, s, mat, x0=.095, x1=.60, r=((0, .098), (.4, .082), (.8, .062), (1, .058)), grow=.05, tri=1200, nu=40, nv=60, seed=0, frames=26, sim=True, k=2, **kw):
         sx = 1 if s == 'L' else -1; x = np.linspace(x0, x1, nv); y = np.interp(x, [.15, .334, .618], [1.428, 1.430, 1.436]); z = np.interp(x, [.15, .334, .618], [.050, .054, .084]); u = np.linspace(0, 1, nv); rr = np.interp(u, *zip(*r)); th = np.linspace(0, 2 * np.pi, nu, endpoint=False)
         P = np.stack([np.repeat(sx * x[:, None], nu, 1), y[:, None] + np.cos(th) * rr[:, None], z[:, None] + np.sin(th) * rr[:, None]], 2); V, F = grid(P, True)
         if sim:
@@ -125,10 +125,10 @@ class Man:
         P = np.array([[c[i] + [sx * frill * .5 * np.sin(q * 9) * u[i], np.cos(q) * R, np.sin(q) * R] for q in a for R in [r0 + (r1 - r0) * u[i] + puff * np.sin(np.pi * u[i]) + frill * np.cos(q * 9) * u[i]]] for i in range(9)]); V, F = grid(P, True); f0 = F[30]; nn = np.cross(V[f0[1]] - V[f0[0]], V[f0[2]] - V[f0[0]]); F = F if nn @ (V[f0[0]] - c[1]) > 0 else [q[::-1] for q in F]
         self.U.add(name + s, (self.bend(V, s), F), mat, 'LowerArm.' + s, tri, mods=[('SOLIDIFY', dict(thickness=th, offset=0)), ('SUBSURF', dict(levels=1))], **kw)
 
-    def skirt(self, name, mat, y0, y1, r0=(.17, .13), flare=.12, pleat=.012, np_=17, gap=0.0, frames=40, nx=96, ny=50, th=.007, tri=1600, wt=None, hem=0.0, seed=0, zc=.035, front=0.0, colliders=(), sheet=True, k=2, **kw):
+    def skirt(self, name, mat, y0, y1, r0=(.17, .13), flare=.12, pleat=.012, np_=17, gap=0.0, frames=40, nx=96, ny=50, th=.007, tri=1600, wt=None, hem=0.0, seed=0, zc=.035, front=0.0, colliders=(), sheet=True, k=2, back=False, clear=.030, **kw):
         """cloth hung from the waist; gap = half angle of the opening in front (radians)"""
-        close = gap == 0; a = np.linspace(0, 2 * np.pi, nx, endpoint=False) if close else np.linspace(gap, 2 * np.pi - gap, nx); P = np.array([[(np.sin(t) * (r0[0] + flare * v + pleat * np.sin(t * np_ + seed) * v ** .5), y0 + (y1 - y0) * v, zc + np.cos(t) * (r0[1] + flare * v + pleat * np.sin(t * np_ + 1 + seed) * v ** .5 + front * max(np.cos(t), 0) * (1 - v))) for t in a] for v in np.linspace(0, 1, ny)]); V, F = grid(P, close)
-        m = (self.arm < .3) & (self.V[:, 1] < 1.2); v_, f_, _ = self.cut(self.V, m); pin = np.where(np.repeat(np.arange(ny), nx) == 0, 1., 0.); V = cloth.drape(V, F, pin, [(v_, f_), *colliders], frames, gap=.006); V, F, tv, u_ = cloth.refine(V, ny, nx, k, close)
+        close = gap == 0; a = np.linspace(0, 2 * np.pi, nx, endpoint=False) if close else np.linspace(gap, 2 * np.pi - gap, nx) + np.pi * back; P = np.array([[(np.sin(t) * (r0[0] + flare * v + pleat * np.sin(t * np_ + seed) * v ** .5), y0 + (y1 - y0) * v, zc + np.cos(t) * (r0[1] + flare * v + pleat * np.sin(t * np_ + 1 + seed) * v ** .5 + front * max(np.cos(t), 0) * (1 - v))) for t in a] for v in np.linspace(0, 1, ny)]); V, F = grid(P, close)
+        m = (self.arm < .3) & (self.V[:, 1] < 1.2); v_, f_, _ = self.cut(self.push(np.where(self.V[:, 1] > y0 - .06, .008, clear), 12), m); pin = np.where(np.repeat(np.arange(ny), nx) == 0, 1., 0.); V = cloth.drape(V, F, pin, [(v_, f_), *colliders], frames, gap=.006); V, F, tv, u_ = cloth.refine(V, ny, nx, k, close)
         if hem: V, F, _ = cloth.tear(V, F, tv, seed + 3, hem, 11, .0, u_)
         C = np.array([V[list(f)].mean(0) - [0, 0, zc] for f in F]); N = np.array([np.cross(V[f[1]] - V[f[0]], V[f[2]] - V[f[0]]) for f in F]); C[:, 1] = 0; F = F if (C * N).sum() > 0 else [f[::-1] for f in F]
         self.U.add(name, (V, F), mat, wt or self.legs_w(y0, y1), tri, sheet=sheet, th=th, **kw); return V, F
@@ -165,6 +165,12 @@ class Man:
         V = self.V[(self.arm < .2) & (self.V[:, 1] > min(y0, y1) - .03) & (self.V[:, 1] < max(y0, y1) + .03)]; a = np.arctan2(V[:, 0], V[:, 2] - zc); r = np.hypot(V[:, 0], V[:, 2] - zc); t = np.linspace(-np.pi, np.pi, n, endpoint=False); d = np.abs((a[None] - t[:, None] + np.pi) % (2 * np.pi) - np.pi); R = np.array([np.max(r[d_ < .16]) for d_ in d]); R = (R + np.roll(R, 1) + np.roll(R, -1)) / 3 + off
         P = np.array([[(np.sin(q) * w, y, zc + np.cos(q) * w) for q, w in zip(t, R)] for y in np.linspace(y0, y1, 4)]); V, F = grid(P, True); f0 = F[0]; nn = np.cross(V[f0[1]] - V[f0[0]], V[f0[2]] - V[f0[0]]); F = F if nn @ (V[f0[0]] - [0, V[f0[0]][1], zc]) > 0 else [f[::-1] for f in F]
         self.U.add(name, (V, F), mat, bone or self.spine_w, tri, mods=[('SOLIDIFY', dict(thickness=th, offset=1)), ('BEVEL', dict(width=.0015, segments=1, limit_method='ANGLE'))], **kw); self.R = lambda q: np.interp((q + np.pi) % (2 * np.pi) - np.pi, np.r_[t, np.pi], np.r_[R, R[0]]); return self.R
+
+    def front(self, x, y, off=.03, its=25):
+        """z of the clothed chest and belly at x, y"""
+        if not hasattr(self, 'fr_'):
+            from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator; V = self.push(0, its); q = V[(self.arm < .4) & (V[:, 2] > .05) & (self.N[:, 2] > .15) & (V[:, 1] > .7) & (V[:, 1] < 1.52)]; self.fr_ = LinearNDInterpolator(q[:, :2], q[:, 2]), NearestNDInterpolator(q[:, :2], q[:, 2])
+        a, b = np.broadcast_arrays(x, y); z = self.fr_[0](a, b); return np.where(np.isnan(z), self.fr_[1](a, b), z) + off
 
     def sash(self, name, pts, mat='team', w=.052, off=.006, tri=400, bone=None, imp=1.6, **kw):
         """a folded band of cloth along a curve on the trunk"""

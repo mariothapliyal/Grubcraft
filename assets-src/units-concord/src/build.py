@@ -4,6 +4,7 @@ import os, sys, time, math
 import numpy as np, bpy
 from mathutils.bvhtree import BVHTree
 from mathutils import Vector
+from mathutils.geometry import barycentric_transform
 import mats, geo
 from rig import Rig, write, quantise, GAME
 T0 = time.time()
@@ -78,6 +79,23 @@ def filled(V, F, cells=34):
     ed = np.concatenate([Q[:, [i, (i + 1) % 4]] for i in range(4)]); ed = np.concatenate([ed, ed[:, ::-1]]); M = sp.coo_matrix((np.ones(len(ed)), ed.T), shape=(len(X),) * 2).tocsr(); M.data[:] = 1; M = sp.diags(1 / np.asarray(M.sum(1)).ravel()) @ M
     for _ in range(3): X = X + .6 * (M @ X - X)
     return lo + (X + .5) * h, np.concatenate([Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]])
+
+
+def islands(F, uv):
+    """number of the texture patch each face belongs to"""
+    import scipy.sparse as sp; from scipy.sparse.csgraph import connected_components
+    k = np.concatenate([np.asarray(F).reshape(-1, 1), np.round(np.asarray(uv).reshape(-1, 2) * 1e5)], 1); _, i = np.unique(k, axis=0, return_inverse=True); i = i.reshape(-1, 3); n = i.max() + 1
+    c = connected_components(sp.coo_matrix((np.ones(len(i) * 2), (np.r_[i[:, 0], i[:, 1]], np.r_[i[:, 1], i[:, 2]])), shape=(n, n)), directed=False)[1]; return c[i[:, 0]]
+
+
+def folded(V, F, n=700):
+    """share of outside views that meet the back of a face"""
+    if len(F) < 4: return 1.0
+    V, F = np.asarray(V, float), np.asarray(F); t = BVHTree.FromPolygons(V.tolist(), F.tolist()); fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]); ar = np.linalg.norm(fn, axis=1); g = np.random.default_rng(2); D = geo.nz(g.normal(size=(n, 3))); X = V[F].mean(1)[g.choice(len(F), n, p=ar / ar.sum())]; bad = tot = 0
+    for x, d in zip(X, D):
+        k = t.ray_cast(Vector(x + d * 5), Vector(-d))[2]
+        if k is not None: tot += 1; bad += fn[k] @ d < 0
+    return bad / max(tot, 1)
 
 
 def compact(V, F, *att):
@@ -172,7 +190,15 @@ class Unit:
 
     # ---- detail levels
     def level(self, L):
-        P = self.parts; n = self.budget[L]; g = {}; plain = []
+        n = self.budget[L]; k = 1.0
+        for _ in range(4):
+            r = self.level_(L, n * k); t = sum(len(x[1]) for x in r)
+            if L == 0 or t < n * 1.12: break
+            k *= n / t
+        return r
+
+    def level_(self, L, n):
+        P = self.parts; g = {}; plain = []
         for p in P:
             q = p['g3'] if L == 3 else (p['g2'] if L == 2 else None)
             if q is None: plain.append(p)
@@ -186,6 +212,7 @@ class Unit:
             t = share[id(p)] / (2 if p['sheet'] else 1)
             if L >= 2 and not p['sheet'] and len(p['f']) > t: out += self.proxy([p], 'skin', int(max(t, 8))); continue      # thin and open pieces only thin out cleanly as one closed skin
             v, f, u = decimate(p['v'], p['f'], int(t), p['uv'].reshape(-1, 2))
+            if L and not p['sheet'] and len(p['f']) > t and folded(v, f) > .03: out += self.proxy([p], 'skin', int(max(t, 8))); continue
             u = np.asarray(u).reshape(-1, 3, 2)
             if len(f): out += self.sided(v, f, u, p, L)
         return out
@@ -193,7 +220,7 @@ class Unit:
     def sided(self, v, f, u, p, L):
         r = [(v, f, u, p['bone'])]
         if not p['sheet']: return r
-        N = np.zeros_like(v); fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]); [np.add.at(N, f[:, k], fn) for k in range(3)]; b = v - geo.nz(N) * (p['th'] * (1 + L * .5) if L < 2 else .0012); r.append((b, f[:, ::-1], u[:, ::-1], p['bone']))
+        N = np.zeros_like(v); fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]); [np.add.at(N, f[:, k], fn) for k in range(3)]; b = v - geo.nz(N) * (p['th'] if L < 1 else .0012); r.append((b, f[:, ::-1], u[:, ::-1], p['bone']))
         if L < 2:       # a rim joining front and back
             e = {}
             for i, t in enumerate(f):
@@ -213,7 +240,13 @@ class Unit:
         elif kind == 'bent':        # a tube through slices along the piece, for ribs and horns
             c = V.mean(0); d = np.linalg.svd(V - c, full_matrices=False)[2][:2]; e = V[np.argmax(((V - c) ** 2).sum(1))]; t = np.linalg.norm(V - e, axis=1); w = np.linspace(0, t.max(), 5); mid = np.array([V[np.abs(t - x) <= t.max() / 6].mean(0) for x in w]); v, f = geo.tube(mid, .0085, n)
         elif kind == 'skin':
-            v, f = filled(ps[0]['V'], ps[0]['F']); v, f, _ = decimate(v, f, n)
+            p = ps[0]
+            if 'solid' not in p: p['solid'] = filled(p['V'], p['F'])
+            for k in (1, 1.3, 1.7, 2.2):
+                v, f, _ = decimate(*p['solid'], int(n * k))
+                if folded(v, f) < .03: break
+            else:
+                import scipy.spatial as ss; h = ss.ConvexHull(V); v, f = compact(*(lambda a, b: (a, np.array(b)))(*geo.fix(V, [tuple(s) for s in self.orient(V, h)]))); v, f, _ = decimate(v, f, n)
         else:
             import scipy.spatial as ss
             h = ss.ConvexHull(V); v, f = geo.fix(V, [tuple(s) for s in self.orient(V, h)]); v, f = compact(v, np.array(f)); 
@@ -222,8 +255,18 @@ class Unit:
         sv, sf, su, so = [], [], [], []; o = 0
         for i, p in enumerate(ps): sv.append(p['v']); sf.append(p['f'] + o); su.append(p['uv']); so += [i] * len(p['f']); o += len(p['v'])
         sv, sf, su = np.concatenate(sv), np.concatenate(sf), np.concatenate(su); T = BVHTree.FromPolygons(sv.tolist(), sf.tolist()); C = v[f].mean(1); uu = np.zeros((len(f), 3, 2)); own = np.zeros(len(f), int)
+        isl = islands(sf, su); tree = {}
+        def corner(g, x):
+            if g not in tree: ids = np.flatnonzero(isl == g); tree[g] = ids, BVHTree.FromPolygons(sv.tolist(), sf[ids].tolist())
+            ids, t = tree[g]; q, _, k, _ = t.find_nearest(Vector(x)); k = ids[k]; return barycentric_transform(q, *[Vector(z) for z in sv[sf[k]]], *[Vector((*z, 0)) for z in su[k]])[:2]
+        memo = {}
         for i, c in enumerate(C):
-            k = T.find_nearest(Vector(c))[2]; own[i] = so[k]; uu[i] = su[k].mean(0) + (su[k] - su[k].mean(0)) * .45
+            k = T.find_nearest(Vector(c))[2]; own[i] = so[k]; g = isl[k]
+            for j in range(3):
+                q = (g, int(f[i][j]))
+                if q not in memo: memo[q] = corner(g, v[f[i][j]])
+                uu[i, j] = memo[q]
+            if not np.isfinite(uu[i]).all() or abs(np.linalg.det(np.stack([uu[i, 1] - uu[i, 0], uu[i, 2] - uu[i, 0]]))) < 1e-8: uu[i] = su[k].mean(0) + (su[k] - su[k].mean(0)) * .45
         if len({(p['bone'] if isinstance(p['bone'], str) else id(p['bone'])) for p in ps}) == 1: return [(v, f, uu, ps[0]['bone'])]
         cen = [(p['v'], p) for p in ps]
         def blend(X):
