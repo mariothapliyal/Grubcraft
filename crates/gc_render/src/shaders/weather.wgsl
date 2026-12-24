@@ -240,7 +240,9 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     // Earth shines when wet. Under grass the blades hide it: a meadow that
     // shone all over would read as snow against the light.
     let shine = 1.0 - 0.9 * m.grass;
-    r.rough = min(r.rough, mix(PLAIN_GROUND, mix(0.52, 0.34, damp), smoothstep(0.15, 0.6, wet) * shine));
+    if !REAL {
+        r.rough = min(r.rough, mix(PLAIN_GROUND, mix(0.52, 0.34, damp), smoothstep(0.15, 0.6, wet) * shine));
+    }
     r.wet = max(r.wet * (1.0 - 0.5 * pool), damp * soak * 0.22 * shine);
     if pool > 0.0 {
         let silt = vec3<f32>(0.055, 0.044, 0.032);
@@ -251,7 +253,7 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
             let ring = rain_rings(xz, pixel) + rain_rings(xz * 1.7 + 5.0, pixel * 1.7);
             r.n = normalize(r.n + vec3<f32>(ring.x, 0.0, ring.y) * (0.8 * pool * falling));
         }
-        r.rough = mix(r.rough, select(0.11, 0.5, REAL), pool);
+        r.rough = mix(r.rough, select(0.11, PLAIN_GROUND, REAL), pool);
         r.wet = max(r.wet, pool);
         r.grass = m.grass * (1.0 - pool);
         r.ao = mix(m.ao, 1.0, pool);
