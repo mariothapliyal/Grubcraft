@@ -228,4 +228,6 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | The Titan's Heart is a model (first of the Conquest landmarks), and workers say what they are at | built 2026-12-24: a beating heart in place of two boxes, dark before it opens, the holder's colour while held ([25](25-scenery-models.md#the-titans-heart)) | #522 |
 | Read the ground (DESIGN-14) | built 2026-12-24: armies leave tracks a scout can read on ground in sight ([35](35-ground-marks.md#tracks)) | #523 |
 | Models for the other marks of a Conquest map: the Shrine, the rally flag and the frontier sites | built 2026-12-24: seven small models in place of boxes and bare rings, lit in the holder's colour or dark once taken | #523 |
+| 6b, second part. Seven more troop abilities (DESIGN-1) | built 2026-12-24: digging in, eating the dead, raising them, the pulse, the leap and hatching sacs ([52](52-standards.md)) | |
+| 6d. Raise the standard (DESIGN-20) | built 2026-12-24: a veteran regiment wiped out leaves a standard that is brought home for its rank or hung as a trophy; computer players fetch them ([52](52-standards.md)) | |
 | The rest of waves 3 to 7 | planned | |
