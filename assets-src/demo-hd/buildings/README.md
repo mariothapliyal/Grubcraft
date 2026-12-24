@@ -16,12 +16,12 @@ To get self-contained glbs run the build scripts with `EMBED=1` (about 25 to 50 
 
 | Asset | Size (m) | LOD0 tris | LOD1 tris | LOD2 tris |
 |---|---|---|---|---|
-| farmhouse (thatched minka) | 12 x 8 walls, 14.9 x 10.6 roof, 7.9 high | 42,972 | 12,616 | 3,628 |
-| storehouse (kura) | 4.8 x 3.6 walls, 6 x 5.7 roof, 5.1 high | 19,812 | 3,164 | 916 |
-| nobori banner and pole | 5.4 high, cloth 0.62 x 2.5 | 8,124 | 3,020 | 1,228 |
-| fence (bamboo, 3 m section) | 3.0 x 1.4 | 2,588 | 448 | 168 |
-| handcart (with rice-straw bales) | 1.9 wide x 4 long | 5,732 | 3,632 | 1,252 |
-| straw bales (5 square, 2 round) | about 2.5 x 2 | 1,864 | 764 | 180 |
+| farmhouse (thatched minka) | 12 x 8 walls; bounds 15.1 x 12 (with veranda), 8.4 high | 42,972 | 12,616 | 3,628 |
+| storehouse (kura) | 4.8 x 3.6 walls; bounds 6.1 x 5.7, 5.3 high | 19,812 | 3,164 | 916 |
+| nobori banner and pole | 5.4 high, bounds 1.2 x 0.7, cloth 0.62 x 2.5 | 8,124 | 3,020 | 1,228 |
+| fence (bamboo, 3 m section) | 3.1 long x 1.4 high | 2,588 | 448 | 168 |
+| handcart (with rice-straw bales) | bounds 1.95 wide x 3.8 long x 1.7 high | 5,732 | 3,632 | 1,252 |
+| straw bales (5 square, 2 round) | bounds 2.3 x 1.6, 0.8 high | 1,864 | 764 | 180 |
 
 LOD0 is for close views, LOD1 for mid distance, LOD2 for the far play-height view (roof shape, walls, ridge only).
 The farmhouse roof is the bulk of LOD0: a 0.1 m grid heightfield (28.8k tris) so the eaves, hips and ridge read
