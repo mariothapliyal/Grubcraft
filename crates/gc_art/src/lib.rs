@@ -97,6 +97,11 @@ embed!(
     models, "grubcraft_models", env!("JOINED")
 );
 embed!(
+    /// The battle effects' picture sheets, empty where they were not there to
+    /// embed.
+    effects, "grubcraft_effects", env!("EFFECTS")
+);
+embed!(
     /// The surface detail layered over the models' own.
     detail, "grubcraft_detail", concat!(env!("ASSETS"), "/detail.pak")
 );

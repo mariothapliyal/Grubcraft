@@ -54,6 +54,19 @@ pub fn load_ground() -> Result<(Ground<'static>, Ground<'static>), String> {
     Ok((ground, extra))
 }
 
+/// Give the renderer the battle effects' picture sheets, in a game built with
+/// them. It draws with them in the realistic look.
+pub fn set_effect_sheets(renderer: &mut gc_render::Renderer) -> Result<(), String> {
+    let bytes = gc_art::effects();
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let pack = Pack::parse(bytes).map_err(|e| format!("embedded effect sheets: {e}"))?;
+    let sheets = gc_assets::effects::Effects::from_pack(&pack)
+        .map_err(|e| format!("embedded effect sheets: {e}"))?;
+    renderer.set_effect_sheets(sheets)
+}
+
 /// What a soldier is doing, which picks the clip he plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {

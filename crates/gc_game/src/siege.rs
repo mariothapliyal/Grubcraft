@@ -86,6 +86,18 @@ const WALL_STEP: f32 = 2.4;
 pub const SMOKES_BELOW: f32 = 0.7;
 const BURNS_BELOW: f32 = 0.35;
 
+/// `GC_FX_HURT=SHARE` (a dev knob): draw every building's damage as if it had
+/// no more than this share of its health left, to look at a burning town.
+fn hurt_knob() -> f32 {
+    static MOST: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        std::env::var("GC_FX_HURT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0)
+    })
+}
+
 /// Whether a building with `hp` of `max_hp` is badly enough hurt to burn.
 pub fn burns(hp: u32, max_hp: u32) -> bool {
     (hp as f32) < BURNS_BELOW * max_hp as f32
@@ -573,6 +585,11 @@ impl Siege {
         self.fx.set_marks_tier(tier);
     }
 
+    /// Draw the big effects from picture sheets.
+    pub fn set_sheets(&mut self, on: bool) {
+        self.fx.set_sheets(on);
+    }
+
     /// Forget everything (a new match, or a seek).
     pub fn clear(&mut self) {
         let regiments = self.struck.len();
@@ -580,7 +597,8 @@ impl Siege {
     }
 
     /// Note how building `look.handle` is drawn this frame.
-    pub fn remember(&mut self, look: Look) {
+    pub fn remember(&mut self, mut look: Look) {
+        look.hp = look.hp.min(hurt_knob());
         let i = look.handle.index as usize;
         if self.looks.len() <= i {
             self.looks.resize(i + 1, None);
@@ -797,9 +815,7 @@ impl Siege {
             .dust_cloud(p, radius, force.puffs as f32 * puffs, rgb(look.stuff.dust));
         if kind == Kind::Fire {
             // The shot bursts in flame.
-            self.fx.flames(p, 0.35, 0.4);
-            self.fx.embers(p, 0.2, 7.0);
-            self.fx.smoke(p, 0.4, 0.9, 0.3);
+            self.fx.fire_hit(p);
         }
         // Arrows stay in timber, flesh and bone.
         if kind == Kind::Arrows
@@ -877,6 +893,9 @@ impl Siege {
                 self.fx.chips(p, Vec2::ZERO, [190, 236, 250], 6.0, 0.05);
                 self.fx.motes(up(at, y + 0.3), 0.35, [214, 246, 255], 6.0);
                 self.fx.glow_puff(up(at, y + 0.2), [170, 226, 250]);
+                if self.fx.sheets() {
+                    self.fx.shards(up(at, y + 0.4), Vec3::Y, 6.0);
+                }
                 self.noise(Sound::Chime, at);
             }
             Trap::Hands => {
@@ -993,11 +1012,20 @@ impl Siege {
                 .dust_cloud(at, 0.9 + swell * 0.5, 1.0, rgb(look.stuff.dust));
         }
         let top = ground + look.top * 0.5;
+        if self.fx.sheets() && look.stuff.style == Style::Timber {
+            // It goes on burning where it stood, in a few places.
+            for k in 0..3 {
+                let off = Vec2::new(hash(7, k, 1), hash(7, k, 2)) * look.size() * 0.3;
+                self.fx.flames(up(look.centre() + off, ground), 0.6, dt);
+            }
+        }
         for _ in 0..self.spawns(14.0, dt) {
             let at = self.over(look, top);
             match look.stuff.style {
                 Style::Timber => {
-                    self.fx.flames(at, 0.7, 0.2);
+                    if !self.fx.sheets() {
+                        self.fx.flames(at, 0.7, 0.2);
+                    }
                     self.fx.embers(at, 0.2, 2.0);
                 }
                 Style::Bone => self.fx.motes(at, 0.3, GHOST, 2.0),
@@ -1040,7 +1068,13 @@ impl Siege {
                 self.fx
                     .smoke(at, thick * 0.7, if fire { 0.85 } else { 0.3 }, dt);
                 if fire {
-                    self.fx.flames(at - Vec3::Y * 0.15, 0.45, dt);
+                    // A sheet is a whole fire, as big as the building feeds.
+                    let blaze = if self.fx.sheets() {
+                        (0.4 + 0.1 * look.size().min_element() + 0.3 * damage).min(1.0)
+                    } else {
+                        0.45
+                    };
+                    self.fx.flames(at - Vec3::Y * 0.15, blaze, dt);
                     self.fx.embers(at, 0.3, 2.5 * dt);
                 }
             }
