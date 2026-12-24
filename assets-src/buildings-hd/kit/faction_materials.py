@@ -97,3 +97,43 @@ def cc_sack(p, U, V, P, N):
 
 
 M.MATS.update({k: v for k, v in globals().items() if k[:3] == 'cc_' and callable(v)})
+
+
+# ------------------------------------------------------------------ Brood shell and resin, Choir glass, live coals (ladders, beacon)
+def bd_chitin(p, U, V, P, N):
+    """Dark shell plates, one lapping the next along v, amber in the joints."""
+    s = p.seed % 100
+    k = (V / 0.11 + 0.25 * noise(U, V, 9, 2, s)) % 1
+    c = lin((0.27, 0.15, 0.11)) * ((0.45 + 0.9 * k) * (0.6 + 0.8 * noise(U + s, V * .3, 22, 4, s)))[..., None]
+    j = step(0.10, 0.03, k)
+    c = mix(c, lin((0.62, 0.36, 0.10)) * ONE, j * .6)
+    c = mix(c, lin((0.42, 0.20, 0.32)) * ONE, step(0.60, 0.80, noise(U, V, 7, 3, s + 2)) * .45)
+    return dict(rgb=c, h=0.008 * k + 0.002 * noise(U, V * .3, 40, 2, s), rough=0.30 + .25 * j, cav=1 - .4 * j)
+
+
+def bd_resin(p, U, V, P, N):
+    n = noise(U * 2, V, 9, 4, p.seed % 100)
+    return dict(rgb=mix(lin((0.40, 0.18, 0.05)) * ONE, lin((0.86, 0.54, 0.16)) * ONE, step(.3, .75, n)), h=0.006 * n, rough=0.22)
+
+
+def ch_glass(p, U, V, P, N):
+    """Pale cut glass: bright edges, a clear blue body, light caught in the flaws."""
+    s = p.seed % 100
+    e = np.minimum(np.minimum(U, p.W - U) / max(p.W, 1e-3), .5) * 2
+    f = noise(U + s, V, 7, 4, s)
+    vein = step(.025, 0, np.abs(noise(U, V * .5, 10, 3, s + 4) - .5))
+    c = mix(lin((0.20, 0.38, 0.50)) * ONE, lin((0.66, 0.82, 0.88)) * ONE, np.clip(f * .9 + .5 * step(.25, 0, e), 0, 1))
+    c = mix(c, lin((0.88, 0.96, 1.0)) * ONE, vein * .7)
+    return dict(rgb=c, h=0.001 * f, rough=0.12 + .15 * vein, emis=lin((0.35, 0.85, 1.0)) * (.10 * vein + .03 * f)[..., None])
+
+
+def coals(p, U, V, P, N):
+    """Burnt wood with live fire in its cracks."""
+    r = M.charred(p, U, V, P, N)
+    n = noise(P[..., 0] * 1.3 + P[..., 2], P[..., 1] * 1.3 + P[..., 2], 16, 3, 5)
+    hot = step(.05, .0, np.abs(n - .5)) + .8 * step(.66, .85, n)
+    hot = np.clip(hot, 0, 1)
+    return {**r, 'rgb': mix(r['rgb'], lin((0.9, 0.30, 0.06)) * ONE, hot * .8), 'emis': lin((1.0, 0.36, 0.06)) * (hot * 1.1)[..., None]}
+
+
+M.MATS.update({k: globals()[k] for k in ('bd_chitin', 'bd_resin', 'ch_glass', 'coals')})

@@ -79,3 +79,9 @@ the folder's name is a whole one (a bridge lane, a dam lane, one row of ramp). `
 
 Scans from [ambientCG](https://ambientcg.com) (CC0): Wood060, Plaster007, Rock035, Moss002, Metal017, Fabric030,
 Ground054. Everything else, the crest included, is original.
+
+## Pieces that were plain boxes
+
+`python ember/gaps.py OUT_DIR [spike-pit ladder beacon holding hidden-way-hut raft bridge-wreck]` builds the Spike Pit, wall
+ladders (timber, bone, chitin, glass), the Siege holdings and the river raft and bridge wreck. Same conventions as
+`works.py`; check with `--kind prop`.
