@@ -1,0 +1,38 @@
+"""python3 build.py SET [SIZE] [SAMPLES]: builds and bakes one atlas set into ../ember/SET.
+ONLY=name,name builds just those pieces into /tmp/walls-try (quick looks); COUNT=1 only counts triangles."""
+import os
+import sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+
+
+def sets():
+    import ember_walls as W
+    d = {'palisade': W.palisade, 'stone_wall': lambda: sum(W.stone_wall(), []), 'castle_wall': lambda: sum(W.castle_wall(), [])} 
+    try:
+        import ember_gates as G
+        d.update(G.SETS)
+    except ImportError:
+        pass
+    return d
+
+
+NEAR1 = {'gate': 5000, 'tower': 6000}
+if __name__ == '__main__':
+    name = sys.argv[1]
+    size = int(sys.argv[2]) if len(sys.argv) > 2 else 2048
+    spp = int(sys.argv[3]) if len(sys.argv) > 3 else 5
+    P = sets()[name]()
+    for p in P:         # the plain run carries the folder's name, as the importer wants
+        p.name = p.name.replace(' Run A', '')
+    only = os.environ.get('ONLY')
+    if only:
+        P = [p for p in P if p.name in only.split(',')]
+    for p in P:
+        print(f'{p.name:30s}', [p.tris(l) for l in (0, 2, 3)])
+    if not os.environ.get('COUNT'):
+        import bake
+        near = next((v for k, v in NEAR1.items() if name.startswith(k)), 1000)
+        t = {p.name: (near if p.tris(0) > near * 1.3 else int(p.tris(0) * 0.45)) for p in P}
+        bake.bake_set(P, '/tmp/walls-try/' + name if only else os.path.join(os.environ.get('OUT', '/mnt/project-files/assets-src/revamp/ember'), name), size, spp, t)
