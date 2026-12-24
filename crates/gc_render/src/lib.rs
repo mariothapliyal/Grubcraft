@@ -30,6 +30,7 @@ mod looks;
 mod overlay;
 mod particle_atlas;
 mod particles;
+mod plants;
 mod post;
 mod quality;
 mod real;
@@ -51,7 +52,9 @@ mod ui_pictures;
 mod ui_text;
 mod upload;
 mod variant;
+mod water;
 mod water_data;
+mod water_waves;
 
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,6 +111,7 @@ pub use quality::{
 pub use timing::GpuTimes;
 pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
 pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE};
+pub use water::{ChannelWater, WaterTile};
 pub use water_data::flow_vector;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
@@ -811,6 +815,10 @@ pub struct Renderer {
     /// text, made when the tier first wants them (see looks.rs).
     first_high: bool,
     other: Option<looks::OtherLooks>,
+    /// The water's own surface, for the realistic look (water.rs), and what it
+    /// needs of the map.
+    water: Option<water::Water>,
+    water_ground: Option<water::WaterGround>,
     other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
@@ -1863,6 +1871,8 @@ impl Renderer {
             ultra_failed: false,
             first_high,
             other: None,
+            water: None,
+            water_ground: None,
             other_failed: false,
             detail_pack: None,
             soldier_ultra_failed: false,
@@ -1990,6 +2000,7 @@ impl Renderer {
         self.refresh_near();
         self.refresh_trample();
         self.refresh_other();
+        self.refresh_water();
         // The Ultra soldier detail is made when the tier first is Ultra and
         // kept while it is High or Ultra (the frame-time governor steps
         // between the two, and making it again costs a shader compile and
@@ -2000,6 +2011,49 @@ impl Renderer {
         let has = self.soldiers.ultra.is_some();
         if (quality.tier == Tier::Ultra && !has) || (quality.tier == Tier::Standard && has) {
             self.refresh_soldier_ultra();
+        }
+    }
+
+    /// Make the water's surface when a tier first wants it.
+    fn refresh_water(&mut self) {
+        if self.water.is_some() || !real::on() || self.quality.tier == Tier::Standard {
+            return;
+        }
+        match water::Water::new(
+            &self.device,
+            &self.queue,
+            &self.bind_group_layout,
+            self.hdr_target,
+        ) {
+            Ok(mut w) => {
+                if let Some(ground) = &self.water_ground {
+                    w.set_map(&self.device, &self.queue, ground);
+                }
+                self.water = Some(w);
+            }
+            Err(e) => logln!("grubcraft: no water: {e}"),
+        }
+    }
+
+    /// How far each river tile's water runs below its level, a byte a tile as
+    /// [`Renderer::set_river_water`]'s are; `None` for none.
+    pub fn set_river_low(&mut self, values: Option<&[u8]>) {
+        if let Some(w) = &mut self.water {
+            w.set_low(&self.queue, values);
+        }
+    }
+
+    /// The ice on each tile's water and the holes in it; `None` for none.
+    pub fn set_water_tiles(&mut self, tiles: Option<&[WaterTile]>) {
+        if let Some(w) = &mut self.water {
+            w.set_tiles(&self.queue, tiles);
+        }
+    }
+
+    /// The dug channels that hold water now.
+    pub fn set_channels(&mut self, channels: &[ChannelWater]) {
+        if let Some(w) = &mut self.water {
+            w.set_channels(&self.queue, channels);
         }
     }
 
@@ -2440,6 +2494,7 @@ impl Renderer {
                 .as_ref()
                 .map_or(0, kept_ground::KeptGround::bytes)
             + self.trample.as_ref().map_or(0, trample::Trample::bytes)
+            + self.water.as_ref().map_or(0, |w| w.bytes)
             + self.post_targets.gpu_bytes
             + self.overlay.gpu_bytes
             + self.ui.gpu_bytes()
@@ -2483,9 +2538,48 @@ impl Renderer {
         Ok(())
     }
 
+    /// Upload the maps of `pack`, one of those the models given to
+    /// [`Renderer::set_models`] were joined from without their maps
+    /// ([`gc_assets::model::ModelTables::without_maps`]). `first_material` is
+    /// the number its first material has among theirs. Call it once for each
+    /// such pack before the first frame, so that only one need be in memory.
+    pub fn set_maps(
+        &mut self,
+        first_material: usize,
+        pack: &gc_assets::model::Models<'_>,
+    ) -> Result<(), String> {
+        let models = self.soldiers.models.as_ref().ok_or("no models yet")?;
+        models.set_maps(&self.device, &self.queue, first_material, pack)
+    }
+
     /// Upload the scenery models (trees, bushes, grass, rocks) once.
     pub fn set_scenery(&mut self, scenery: &gc_assets::scenery::Scenery<'_>) -> Result<(), String> {
         self.scenery.upload(&self.device, &self.queue, scenery)
+    }
+
+    /// Whether the realistic look is on (real.rs).
+    pub fn realistic() -> bool {
+        real::on()
+    }
+
+    /// Upload the realistic look's own scenery (plants.rs), after
+    /// [`Renderer::set_scenery`]: a batch's model past the scenery pack's is
+    /// one of these. The `n`th one's top moves `sways[n]` tiles in a gust.
+    pub fn set_plants(
+        &mut self,
+        models: &gc_assets::model::Models<'_>,
+        sways: &[f32],
+    ) -> Result<(), String> {
+        let plants = plants::Plants::new(
+            &self.device,
+            &self.queue,
+            &self.bind_group_layout,
+            self.hdr_target,
+            models,
+            sways,
+        )?;
+        self.scenery.set_plants(plants);
+        Ok(())
     }
 
     /// Hand over the frame's scenery: `instances` in runs, each run a batch
@@ -2609,8 +2703,12 @@ impl Renderer {
     /// Draw this ground from now on. What there was to work out about it is
     /// done ([`BakedTerrain::new`], off this thread on a loading screen):
     /// this only uploads it.
-    pub fn set_terrain(&mut self, t: BakedTerrain) {
+    pub fn set_terrain(&mut self, mut t: BakedTerrain) {
         let tiles = t.tiles;
+        self.water_ground = t.water.take();
+        if let (Some(w), Some(ground)) = (&mut self.water, &self.water_ground) {
+            w.set_map(&self.device, &self.queue, ground);
+        }
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("heightmap"),
             size: wgpu::Extent3d {
@@ -3205,6 +3303,11 @@ impl Renderer {
         let Some(terrain) = &mut self.terrain else {
             return;
         };
+        if let Some(w) = &mut self.water
+            && (values.is_some() || terrain.rivered)
+        {
+            w.set_rise(&self.queue, values);
+        }
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
         let base = |i: usize| terrain.water_base.get(i).copied().unwrap_or(0.0);
@@ -3650,6 +3753,14 @@ impl Renderer {
                 (0.0, terrain.max_height),
             );
         }
+        if let Some(w) = &mut self.water {
+            w.look(
+                &self.queue,
+                frame.view_proj,
+                frame.camera_pos,
+                terrain.water_level,
+            );
+        }
         if !self.options.draw_terrain {
             self.visible_chunks.clear();
             self.sun_chunks.clear();
@@ -4025,6 +4136,16 @@ impl Renderer {
             if self.ultra.as_ref().is_none_or(|u| u.grass.is_none()) {
                 draw_calls += self.soldiers.draw_contacts(&mut pass);
             }
+            // The water over its bed and all that stands in it.
+            if self.options.draw_terrain
+                && self.quality.tier != Tier::Standard
+                && let Some(w) = &self.water
+            {
+                let (calls, tris) = w.draw(&mut pass);
+                draw_calls += calls;
+                triangles += tris;
+            }
+            split(&mut pass, "world/water");
             // The sky last, at the far plane: only pixels nothing covered.
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
@@ -5269,6 +5390,7 @@ mod tests {
         // Ultra's shadows and light in the air (the three Ultra entries
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
+        sources.push(plants::shader_source());
         for high in [false, true] {
             sources.push(rock::world_source_for(high));
             sources.push(post(high));

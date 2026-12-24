@@ -28,19 +28,22 @@ fn main() {
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
     let joined = join_models(&assets, &out_dir);
     println!("cargo:rustc-env=JOINED={}", slashed(&joined));
-    let ground = faction_ground(&assets, &out_dir);
+    // The revamp's trees, bushes and rocks, or an empty file without them.
+    let mut plants = assets.join("revamp/plants/scenery.pak");
+    println!("cargo:rerun-if-changed={}", plants.display());
+    if !plants.exists() {
+        plants = out_dir.join("no-plants");
+        std::fs::write(&plants, []).expect("write an empty plant pack");
+    }
+    println!("cargo:rustc-env=PLANTS={}", slashed(&plants));
+    // The factions' ground textures, the same.
+    let mut ground = assets.join("revamp").join(FACTION_GROUND);
+    println!("cargo:rerun-if-changed={}", ground.display());
+    if !ground.exists() {
+        ground = out_dir.join("no-faction-ground");
+        std::fs::write(&ground, []).expect("write an empty ground pack");
+    }
     println!("cargo:rustc-env=FACTION_GROUND={}", slashed(&ground));
-}
-
-/// The factions' ground textures come with the revamp's packs, which are not
-/// in the repository: an empty file stands in where they are missing.
-fn faction_ground(assets: &Path, out_dir: &Path) -> PathBuf {
-    let from = assets.join("revamp").join(FACTION_GROUND);
-    println!("cargo:rerun-if-changed={}", from.display());
-    let bytes = std::fs::read(&from).unwrap_or_default();
-    let to = out_dir.join(FACTION_GROUND);
-    std::fs::write(&to, bytes).expect("write the faction ground pack");
-    to
 }
 
 /// Join the soldier pack (`assets/models.pak`) and every building pack

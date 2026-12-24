@@ -13,6 +13,7 @@
 //! level for the renderer ([`Scenery::frame`]).
 
 use gc_assets::Pack;
+use gc_assets::model::{ModelTables, Models};
 use gc_assets::scenery::{Family, LODS};
 use gc_map::def::Land;
 use gc_map::grown::Habitat;
@@ -26,12 +27,43 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Load the embedded scenery pack (baked by `tools/gc_scenebake`) onto the
 /// GPU and index its models by name. An error means the committed pack is
 /// broken: the game runs without scenery.
-pub fn load(renderer: &mut gc_render::Renderer) -> Result<SceneryModels, String> {
+pub fn load(
+    renderer: &mut gc_render::Renderer,
+    art: Option<&Models<'_>>,
+) -> Result<SceneryModels, String> {
     let pack = Pack::parse(gc_art::scenery()).map_err(|e| format!("embedded scenery pack: {e}"))?;
     let scenery = gc_assets::scenery::Scenery::from_pack(&pack)
         .map_err(|e| format!("embedded scenery pack: {e}"))?;
     renderer.set_scenery(&scenery)?;
-    Ok(SceneryModels::from_pack(&scenery))
+    let mut models = SceneryModels::from_pack(&scenery);
+    // `GC_PLANTS=0` (a dev knob) keeps the old ones, to compare.
+    let wanted = !std::env::var("GC_PLANTS").is_ok_and(|v| v == "0");
+    if gc_render::Renderer::realistic() && wanted && !gc_art::plants().is_empty() {
+        let pack = Pack::parse(gc_art::plants()).map_err(|e| format!("plant pack: {e}"))?;
+        let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
+        // With the village's houses and the banners, which came among the
+        // models that are not scenery.
+        let old = |name: &str| scenery.models.iter().find(|m| m.name() == slug(name));
+        let mut all = ModelTables::default();
+        all.append(&plants).map_err(|e| format!("plants: {e}"))?;
+        if let Some(m) = art {
+            for r in m.models.iter().filter(|r| old(r.name()).is_some()) {
+                (all.append_still(m, r)).map_err(|e| format!("{}: {e}", r.name()))?;
+            }
+        }
+        let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
+        let sways: Vec<f32> = (all.models.iter())
+            .map(|p| old(p.name()).map_or(0.0, |m| m.sway))
+            .collect();
+        renderer.set_plants(&all, &sways)?;
+        models.add_plants(&all);
+    }
+    Ok(models)
+}
+
+/// A delivered model's name ("Oak A") as the catalogue has it ("oak-a").
+fn slug(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
 }
 
 /// At most this many extra models (gathering spots, morale banners, trees
@@ -208,8 +240,33 @@ impl SceneryModels {
     /// in order.
     fn build<'a>(models: impl Iterator<Item = (&'a str, f32, f32)>) -> SceneryModels {
         let mut s = SceneryModels::default();
-        for (i, (name, height, radius)) in models.enumerate() {
-            let Ok(id) = u16::try_from(i) else { break };
+        for (name, height, radius) in models {
+            s.add(name, height, radius);
+        }
+        s
+    }
+
+    /// The models of a plant pack, numbered after these and taking the place
+    /// of those they are named after.
+    fn add_plants(&mut self, plants: &Models<'_>) {
+        for r in plants.models {
+            let own = &plants.vertices[r.first_vertex as usize..];
+            let [first, count] = r.lods[0].map(|n| n as usize);
+            let radius = (plants.indices[first..first + count].iter())
+                .map(|&i| own[usize::from(i)].pos)
+                .map(|[x, _, z]| f32::from(x).hypot(f32::from(z)))
+                .fold(0.0, f32::max)
+                / gc_assets::model::POSITION_SCALE;
+            self.add(&slug(r.name()), r.height, radius);
+        }
+    }
+
+    fn add(&mut self, name: &str, height: f32, radius: f32) {
+        let s = self;
+        {
+            let Ok(id) = u16::try_from(s.info.len()) else {
+                return;
+            };
             let known = Model::ALL.iter().position(|m| m.spec().name == name);
             let spec = known.map(|k| Model::ALL[k].spec());
             if let Some(k) = known {
@@ -224,7 +281,6 @@ impl SceneryModels {
                 radius,
             });
         }
-        s
     }
 
     /// Models in the pack.

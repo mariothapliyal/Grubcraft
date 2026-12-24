@@ -496,6 +496,10 @@ pub fn upload_ui(
     scale: f32,
 ) {
     buf.clear();
+    if crate::dev_views::on() {
+        renderer.set_ui(buf, scale);
+        return;
+    }
     if let Some(picture) = &draw.live {
         renderer.set_ui_picture(picture.id, &picture.rgba);
     }
