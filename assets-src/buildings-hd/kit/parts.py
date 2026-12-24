@@ -17,6 +17,7 @@ class Builder:
         s.atlas, s.state, s.lod, s.node = atlas, state, lod, node
         s.mesh = Mesh()
         s.prefix = ''       # set to 'D:' for parts whose damaged look has its own paint
+        s.swap = {}         # material name -> another one: how a faction dresses the same shapes
         s.par = {}          # parameters added to every patch made (e.g. burn=...)
 
     def piece(s, name):
@@ -25,6 +26,7 @@ class Builder:
 
     def patch(s, key, W, H, func, mat, dens=1.0, **par):
         key = s.prefix + key
+        mat = s.swap.get(mat, mat)
         p = s.atlas.patches.get(key)
         if p is None:
             p = s.atlas.patches[key] = Patch(key, W, H, func, mat, dens, **{**s.par, **par})

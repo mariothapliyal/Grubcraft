@@ -13,9 +13,9 @@ AO_RAYS, AO_DIST = 48, 1.6
 G = {}
 
 
-def _tracer(mesh):
+def _tracer(mesh, ground=-.002):
     P, _, _, UV, F = mesh
-    g = np.array([[-30, -30, -.002], [30, -30, -.002], [30, 30, -.002], [-30, 30, -.002]], float)
+    g = np.array([[-30, -30, ground], [30, -30, ground], [30, 30, ground], [-30, 30, ground]], float)
     P2 = np.r_[P, g]
     F2 = np.r_[F, np.array([[0, 1, 2], [0, 2, 3]]) + len(P)]
     return RayMeshIntersector(trimesh.Trimesh(P2, F2, process=False), scale_to_box=False)
@@ -140,7 +140,7 @@ def _impostor(p, U, V, sl):
         maps[k][sl] = buf.reshape(sh + (3,))
 
 
-def bake(atlas, scenes, out, jobs=4, only=None):
+def bake(atlas, scenes, out, jobs=4, only=None, ground=-.002):
     """scenes: state -> Mesh at the closest level (what shades what). Writes the PNGs."""
     S = atlas.size
     shm = {}
@@ -152,7 +152,7 @@ def bake(atlas, scenes, out, jobs=4, only=None):
     G.update(atlas=atlas, maps=maps, rays={}, uv={}, faces={}, vn={}, vt={})
     for st, me in scenes.items():
         m = me.merged(atlas)
-        G['rays'][st] = _tracer(m); G['uv'][st] = m[3]; G['faces'][st] = m[4]; G['vn'][st] = m[1]; G['vt'][st] = m[2]
+        G['rays'][st] = _tracer(m, ground); G['uv'][st] = m[3]; G['faces'][st] = m[4]; G['vn'][st] = m[1]; G['vt'][st] = m[2]
     ks = sorted(atlas.patches, key=lambda k: -atlas.patches[k].rect[2] * atlas.patches[k].rect[3])
     if only:
         ks = [k for k in ks if only(k)]

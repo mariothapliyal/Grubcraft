@@ -108,7 +108,7 @@ def edge(p, U, V, r=0.012, ends=True):
     if ends:
         d = np.minimum(d, np.minimum(V, p.H - V))
     d = np.maximum(d, 0)
-    r = min(r, p.W * 0.35)
+    r = max(min(r, p.W * 0.35), 1e-5)
     q = np.clip(1 - d / r, 0, 1)
     return d, -(1 - np.sqrt(np.maximum(1 - q * q * 0.92, 0))) * r * 0.8
 
@@ -530,6 +530,110 @@ def paper_lantern(p, U, V, P, N):
     m = crest((U - p.W * 0.25) / 0.06, (V - p.H / 2) / 0.06)
     c = mix(c, lin((0.30, 0.06, 0.04)) * np.ones(3, 'f4'), m)
     return dict(rgb=c, h=0.004 * rib, rough=0.7, emis=lin((1.0, 0.55, 0.2)) * ((0.6 + 0.4 * rib) * (1 - 0.7 * m) * 0.9)[..., None])
+
+
+# ------------------------------------------------------------------ works in water and earth (bridges, dams, ramps)
+def wet(r, P, U, V, top=0.10):
+    """Below the water line: dark, shiny and green."""
+    z = P[..., 2] + (noise(P[..., 0] + P[..., 1], P[..., 2] * 2, 7, 4, 5) - 0.5) * 0.22
+    a = step(top, top - 0.16, z)
+    g = a * step(0.35, 0.65, noise(U, V, 9, 4, 6)) * step(-0.9, -0.05, z)
+    c = r['rgb'] * mix(1.0, 0.55, a)[..., None]
+    c = mix(c, lin((0.20, 0.24, 0.10)) * (0.5 + noise(U, V, 40)[..., None]), g * 0.6)
+    line = step(0.05, 0.0, np.abs(z - top)) * 0.35          # the pale scum left at the last high water
+    c = mix(c, lin((0.52, 0.50, 0.42)) * np.ones(3, 'f4'), line)
+    return {**r, 'rgb': c, 'rough': mix(r['rough'], 0.38, a)}
+
+
+def wet_stone(p, U, V, P, N):
+    return wet(stone_wall(p, U, V, P, N), P, U, V)
+
+
+def wet_block(p, U, V, P, N):
+    return wet(stone_block(p, U, V, P, N), P, U, V)
+
+
+def wet_wood(p, U, V, P, N):
+    return wet(wood(p, U, V, P, N), P, U, V, -0.12)
+
+
+def wet_pole(p, U, V, P, N):
+    return wet(wood(p, U, V, P, N, colour=(0.36, 0.28, 0.20), wear=(0.5, 0.4, 0.3), bevel=0.0, worn=0.0, ends=False), P, U, V, -0.12)
+
+
+def trodden(p, U, V, P, N, colour=(0.44, 0.37, 0.29)):
+    """A walkway plank: grey, polished by feet along the middle, mud in the grain, nailed at both ends."""
+    r = wood(p, U, V, P, N, colour=colour, wear=(0.62, 0.54, 0.44), rough=0.78, contrast=1.3, bevel=0.004)
+    c = r['rgb'] * (0.8 + 0.4 * (p.seed % 13) / 13)
+    x = (V / p.H - 0.5) * 2
+    mud = step(0.50, 0.68, noise(P[..., 0] + 3, P[..., 1] + 7, 4.5, 5, 2)) * step(1.0, 0.5, np.abs(x))
+    c = mix(c, tint('Ground054', P[..., 0], P[..., 1], 0.6, (0.33, 0.27, 0.20)), mud * 0.75)
+    nail = 0
+    if p.H > 0.45:
+        a = (U % (p.W / 4)) - p.W / 8
+        for q in (0.075, p.H - 0.075):
+            nail = np.maximum(nail, step(0.011, 0.007, np.hypot(a, V - q)))
+        c = mix(c, lin((0.13, 0.11, 0.10)) * np.ones(3, 'f4'), nail)
+    return {**r, 'rgb': c, 'h': r['h'] + 0.002 * mud}
+
+
+def packed_earth(p, U, V, P, N):
+    """Tamped earth with trampled straw and stones in it."""
+    s = p.seed % 100
+    x, y = P[..., 0] + s, P[..., 1] + P[..., 2]
+    big = noise(x, y, 2.2, 5, s)
+    c = tint('Ground054', x, y, 0.8, (0.42, 0.33, 0.23), contrast=1.6) * (0.55 + 0.9 * big)[..., None]
+    st = step(0.055, 0.0, np.abs(noise(x + y * 0.4, y * 0.12 - x * 0.05, 46, 2, s + 4) - 0.5)) * step(0.5, 0.6, noise(x, y, 6, 3, s + 1))
+    c = mix(c, lin((0.62, 0.52, 0.31)) * np.ones(3, 'f4'), st * 0.7)
+    peb = step(0.76, 0.86, noise(x, y, 58, 1, s + 2)) * step(0.45, 0.6, noise(x, y, 5, 3, s + 6))
+    c = mix(c, lin((0.46, 0.43, 0.38)) * np.ones(3, 'f4'), peb * 0.5)
+    foot = step(0.52, 0.80, noise(x, y, 8, 2, s + 8))
+    return soot(p, P, dict(rgb=c * (1 - 0.25 * foot)[..., None], h=0.022 * big + 0.005 * peb + 0.003 * st - 0.012 * foot, rough=0.95 - 0.25 * step(0.6, 0.8, big) * foot))
+
+
+def burnt_earth(p, U, V, P, N):
+    r = packed_earth(p, U, V, P, N)
+    x, y = P[..., 0], P[..., 1]
+    a = step(0.62, 0.40, noise(x, y, 3.0, 5, 31))
+    c = mix(r['rgb'] * 0.45, SOOT * 2.2 * np.ones(3, 'f4'), a)
+    return {**r, 'rgb': mix(c, lin((0.42, 0.41, 0.39)) * np.ones(3, 'f4'), step(0.66, 0.8, noise(x, y, 12, 4, 9)) * 0.5)}
+
+
+def fascine(p, U, V, P, N):
+    """A bundle of brushwood: thin branches lying along v, tied every half metre."""
+    s = p.seed % 100
+    w = U + 0.010 * (noise(U, V * 0.4, 8, 2, s) - 0.5) + 0.02 * np.sin(V * 3 + s)
+    i = np.floor(w / 0.021)
+    f = w / 0.021 - i
+    k = _n[(i.astype(int) * 37 + s) & 255, (i.astype(int) * 11 + 5) & 255]
+    r = np.sqrt(np.maximum(1 - (2 * f - 1) ** 2, 0))
+    c = tint('Wood060', U * 2 + k * 3, V, 0.6, (0.42, 0.31, 0.20), turn=True, contrast=1.2) * ((0.45 + 0.9 * k) * (0.25 + 0.85 * r))[..., None]
+    b = step(0.030, 0.022, np.abs((V + 0.25) % 0.5 - 0.25))
+    c = mix(c, rope(p, U, V, P, N)['rgb'], b)
+    return dict(rgb=c, h=0.010 * r + 0.008 * k + 0.012 * b, rough=0.92, cav=mix(0.35 + 0.65 * r, 1.0, b))
+
+
+def stick_ends(p, U, V, P, N):
+    """The cut end of a bundle: packed stick ends (a fine close pack reads as straw)."""
+    d = p.par.get('stick', 0.024)
+    j = np.floor(V / (d * 0.87)); x = U / d + 0.5 * (j % 2); i = np.floor(x)
+    k = _n[(i.astype(int) * 37 + p.seed) & 255, (j.astype(int) * 91 + 7) & 255]
+    q = np.hypot(x - i - 0.5, (V / (d * 0.87) - j - 0.5)) * 2 + 0.25 * (k - 0.5)
+    m = step(1.0, 0.8, q)
+    c = lin((0.60, 0.47, 0.31)) * ((0.35 + 0.9 * k) * (0.12 + 0.88 * m) * (0.8 + 0.2 * np.cos(q * 14)))[..., None]
+    return dict(rgb=c, h=0.012 * m * (0.4 + k), rough=0.93, cav=0.3 + 0.7 * m)
+
+
+def wattle(p, U, V, P, N):
+    """Withies woven round upright stakes (which stand every 0.2 along u)."""
+    s = p.seed % 100
+    v = V + 0.006 * (noise(U, V, 6, 2, s) - 0.5)
+    i = np.floor(v / 0.034)
+    r = np.sqrt(np.maximum(1 - (2 * (v / 0.034 - i) - 1) ** 2, 0))
+    o = 0.5 + 0.5 * np.cos(np.pi * (U - 0.1) / 0.2 + np.pi * i)
+    k = _n[(i.astype(int) * 37 + s) & 255, (i.astype(int) * 11 + 5) & 255]
+    c = tint('Wood060', V * 3 + k, U + k * 4, 0.6, (0.46, 0.34, 0.21), contrast=1.2) * ((0.55 + 0.7 * k) * (0.2 + 0.45 * r + 0.45 * o * r))[..., None]
+    return soot(p, P, dict(rgb=c, h=0.014 * r * o + 0.006 * r, rough=0.9, cav=0.3 + 0.7 * r * (0.4 + 0.6 * o)))
 
 
 MATS = {k: v for k, v in globals().items() if callable(v) and getattr(v, '__code__', None) is not None
