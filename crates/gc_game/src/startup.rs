@@ -213,8 +213,8 @@ impl App {
             .map(roster::hero_type)
             .chain(std::iter::repeat_n(gc_ai::army::HeroType::No, creep_count))
             .collect();
-        let art =
-            models.map(|models| Art::new(&models, &buildings::Table::new(&game_data), opts.lod));
+        let art = (models.as_ref())
+            .map(|models| Art::new(models, &buildings::Table::new(&game_data), opts.lod));
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full
@@ -234,7 +234,7 @@ impl App {
         let capacities = Capacities::default();
         let nav = tagged_alloc::scope(Tag::Map, || heightmap.sim_nav_costs());
         let blocked_marks = blocked_marks(&nav, heightmap.tiles);
-        let scenery_models = scenery::load(&mut renderer).unwrap_or_else(|e| {
+        let scenery_models = scenery::load(&mut renderer, models.as_ref()).unwrap_or_else(|e| {
             logln!("grubcraft: scenery off: {e}");
             scenery::SceneryModels::default()
         });

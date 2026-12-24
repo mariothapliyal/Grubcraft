@@ -13,7 +13,7 @@
 //! level for the renderer ([`Scenery::frame`]).
 
 use gc_assets::Pack;
-use gc_assets::model::Models;
+use gc_assets::model::{ModelTables, Models};
 use gc_assets::scenery::{Family, LODS};
 use gc_map::def::Land;
 use gc_map::grown::Habitat;
@@ -27,7 +27,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Load the embedded scenery pack (baked by `tools/gc_scenebake`) onto the
 /// GPU and index its models by name. An error means the committed pack is
 /// broken: the game runs without scenery.
-pub fn load(renderer: &mut gc_render::Renderer) -> Result<SceneryModels, String> {
+pub fn load(
+    renderer: &mut gc_render::Renderer,
+    art: Option<&Models<'_>>,
+) -> Result<SceneryModels, String> {
     let pack = Pack::parse(gc_art::scenery()).map_err(|e| format!("embedded scenery pack: {e}"))?;
     let scenery = gc_assets::scenery::Scenery::from_pack(&pack)
         .map_err(|e| format!("embedded scenery pack: {e}"))?;
@@ -38,14 +41,22 @@ pub fn load(renderer: &mut gc_render::Renderer) -> Result<SceneryModels, String>
     if gc_render::Renderer::realistic() && wanted && !gc_art::plants().is_empty() {
         let pack = Pack::parse(gc_art::plants()).map_err(|e| format!("plant pack: {e}"))?;
         let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
-        let sways: Vec<f32> = (plants.models.iter())
-            .map(|p| {
-                let old = scenery.models.iter().find(|m| m.name() == slug(p.name()));
-                old.map_or(0.0, |m| m.sway)
-            })
+        // With the village's houses and the banners, which came among the
+        // models that are not scenery.
+        let old = |name: &str| scenery.models.iter().find(|m| m.name() == slug(name));
+        let mut all = ModelTables::default();
+        all.append(&plants).map_err(|e| format!("plants: {e}"))?;
+        if let Some(m) = art {
+            for r in m.models.iter().filter(|r| old(r.name()).is_some()) {
+                (all.append_still(m, r)).map_err(|e| format!("{}: {e}", r.name()))?;
+            }
+        }
+        let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
+        let sways: Vec<f32> = (all.models.iter())
+            .map(|p| old(p.name()).map_or(0.0, |m| m.sway))
             .collect();
-        renderer.set_plants(&plants, &sways)?;
-        models.add_plants(&plants);
+        renderer.set_plants(&all, &sways)?;
+        models.add_plants(&all);
     }
     Ok(models)
 }

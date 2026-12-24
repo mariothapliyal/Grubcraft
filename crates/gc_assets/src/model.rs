@@ -617,6 +617,40 @@ impl ModelTables {
         Ok(())
     }
 
+    /// Add the model `r` of `m` alone, with the materials it wears and none
+    /// of its clips: what a drawing that only stands needs of it. Its
+    /// vertices name their materials in their own bytes, so the tables hold
+    /// at most 255.
+    pub fn append_still(&mut self, m: &Models<'_>, r: &ModelRecord) -> Result<(), ModelError> {
+        let first = self.vertices.len();
+        let own = &m.vertices[r.first_vertex as usize..][..r.vertex_count as usize];
+        let mut here = alloc::collections::BTreeMap::new();
+        for v in own {
+            let mut v = *v;
+            if v.material > 0 {
+                let n = r.painted_with(&v) - 1;
+                if let alloc::collections::btree_map::Entry::Vacant(e) = here.entry(n) {
+                    let record = m.material(n);
+                    let blocks = &m.textures[record.first_block as usize..][..record.blocks()];
+                    let at = self.add_material(record, blocks)?;
+                    e.insert(u8::try_from(at + 1).map_err(|_| ModelError::BadTextures)?);
+                }
+                v.material = here[&n];
+            }
+            self.vertices.push(v);
+        }
+        let mut new = *r;
+        new.first_vertex = first as u32;
+        (new.first_material, new.first_clip, new.clip_count) = (0, 0, 0);
+        for lod in &mut new.lods {
+            let [at, n] = lod.map(|k| k as usize);
+            lod[0] = self.indices.len() as u32;
+            self.indices.extend_from_slice(&m.indices[at..at + n]);
+        }
+        self.models.push(new);
+        Ok(())
+    }
+
     /// Add every model of `m`, as [`ModelTables::append`] does, in place of
     /// those here with the same names: the old ones stay in the tables, for
     /// what other models share with them, under names nothing looks for.
@@ -877,6 +911,36 @@ mod tests {
             bytemuck::cast_slice::<_, u8>(whole.vertices),
             bytemuck::cast_slice::<_, u8>(bare.vertices)
         );
+    }
+
+    #[test]
+    fn a_model_taken_alone_keeps_its_own_materials() {
+        let mut two = one_model();
+        two.models.push(ModelRecord {
+            first_vertex: two.vertices.len() as u32,
+            ..two.models[0]
+        });
+        two.models[1].name[0] = b'b';
+        let all = two.vertices.clone();
+        two.vertices.extend(all);
+        two.textures = alloc::vec![[3; 16]; BLOCKS_PER_MATERIAL];
+        two.textures
+            .extend(alloc::vec![[5; 16]; BLOCKS_PER_MATERIAL]);
+        let half = two.vertices.len() / 2;
+        for (n, v) in two.vertices.iter_mut().enumerate() {
+            v.material = if n < half { 1 } else { 2 };
+        }
+        let mut alone = ModelTables::default();
+        parsed(&two, |m| {
+            let m = m.unwrap();
+            alone.append_still(&m, &m.models[1]).unwrap();
+        });
+        let m = alone.as_models().unwrap();
+        assert_eq!((m.models.len(), m.materials()), (1, 1));
+        assert_eq!(m.models[0].name(), "best");
+        assert!(m.vertices.iter().all(|v| v.material == 1));
+        assert!(m.textures.iter().all(|b| b[0] == 5));
+        assert_eq!(m.indices.len(), one_model().indices.len() * LODS);
     }
 
     #[test]
