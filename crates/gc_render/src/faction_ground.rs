@@ -26,7 +26,9 @@ static PACK: RwLock<Option<Ground<'static>>> = RwLock::new(None);
 /// The factions' ground textures, embedded by the game. Set it before
 /// `Renderer::set_ground_pack`, which makes the arrays they go in.
 pub fn set_faction_ground(pack: Option<Ground<'static>>) {
-    *PACK.write().unwrap_or_else(|e| e.into_inner()) = pack;
+    *PACK
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = pack;
 }
 
 /// The textures, where the look draws them. `GC_FACTION_GROUND=0` (a dev knob)
@@ -35,7 +37,9 @@ pub(crate) fn pack() -> Option<Ground<'static>> {
     if !crate::real::on() || std::env::var("GC_FACTION_GROUND").is_ok_and(|v| v == "0") {
         return None;
     }
-    *PACK.read().unwrap_or_else(|e| e.into_inner())
+    *PACK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// What is replaced in the Ultra world shader, each once.
