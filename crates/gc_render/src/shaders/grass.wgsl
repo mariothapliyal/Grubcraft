@@ -157,12 +157,15 @@ fn vs_blade(@builtin(vertex_index) vi: u32, @location(0) patch_at: vec4<f32>) ->
     return out;
 }
 
+// Wet blades are as dark as the wet ground between them (`wx_wet`).
+const WET_DARK_MEADOW: f32 = 0.45;
+
 @fragment
 fn fs_blade(in: BladeOut) -> @location(0) vec4<f32> {
     let n = normalize(in.n);
     let lit = sunlight_soft(in.world, n);
     let direct = max(dot(n, g.sun_dir.xyz), 0.0) * lit;
-    let albedo = in.albedo * (1.0 - WET_DARK * drench(n));
+    let albedo = in.albedo * (1.0 - select(WET_DARK, WET_DARK_MEADOW, REAL) * drench(n));
     // Light through the blade, where the sun is behind it.
     let v = normalize(in.world - g.camera_pos.xyz);
     let through = pow(max(dot(v, g.sun_dir.xyz), 0.0), 3.0) * lit * smoothstep(0.0, 0.25, in.up);

@@ -10,8 +10,10 @@
 
 struct Globals {
     view_proj: mat4x4<f32>,
+    // xyz: the eye, w: how hard it rains now (0 to 1)
     camera_pos: vec4<f32>,
-    // xyz: direction toward the sun (normalised)
+    // xyz: direction toward the sun (normalised) or, at night, the moon, w: 1
+    // when it is the moon
     sun_dir: vec4<f32>,
     // x: heightmap samples per tile, y: height of the max u16 value in tiles,
     // z: tiles per chunk side, w: quads per chunk side at level 0
@@ -46,6 +48,7 @@ struct Globals {
     air: vec4<f32>,
     // rgb: the sky overhead, a: how frozen the water is (`Look::ice`)
     sky_top: vec4<f32>,
+    // rgb: the sky at the horizon, a: how much lightning lights it now
     sky_horizon: vec4<f32>,
     // x: how many point lights (lights.rs), y: how much snow lies on the
     // ground (`Look::snow`), z: how many stars show, w: how much of the sky
@@ -4290,9 +4293,9 @@ fn far_lit(in: SoldierOut, n: vec3<f32>) -> vec4<f32> {
     let dry = in.albedo.rgb;
     let team = in.albedo.a;
     let metal = in.surface.y;
-    let soaked = drench(n) * (1.0 - metal);
-    var albedo = dry * (1.0 - WET_DARK * soaked * (1.0 - 0.5 * team));
-    var rough = mix(in.surface.x, min(in.surface.x, 0.3), soaked * 0.7);
+    let soaked = soak_model(dry, in.surface.x, drench(n) * (1.0 - metal), team);
+    var albedo = soaked.rgb;
+    var rough = soaked.a;
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - metal) * (1.0 - 0.75 * team);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);

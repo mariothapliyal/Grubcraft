@@ -1675,38 +1675,7 @@ impl Renderer {
         let block = |color, entry| make_block_pipeline(&device, &layout, &shader, color, entry);
         let block_pipeline = block(Target::Color(hdr_target, "fs_block"), "vs_block");
         let block_shadow_pipeline = block(Target::Shadow, "vs_block_shadow");
-        // The sky: one triangle at the far plane, drawn after everything else.
-        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("sky"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_sky"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: hdr_target.multisample(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_sky"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: hdr_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let sky_pipeline = make_sky_pipeline(&device, &layout, &shader, hdr_target);
 
         let mask = covered::Mask::new(&device, hdr_target);
         let mut soldiers =
@@ -3522,8 +3491,8 @@ impl Renderer {
         self.trample_gate = self.quality.trample_gate();
         let mut globals = Globals {
             view_proj: frame.view_proj.to_cols_array_2d(),
-            camera_pos: frame.camera_pos.extend(1.0).to_array(),
-            sun_dir: sun.extend(0.0).to_array(),
+            camera_pos: frame.camera_pos.extend(self.air.rain).to_array(),
+            sun_dir: sun.extend(look.moonlit()).to_array(),
             map: [
                 terrain.samples_per_tile as f32,
                 terrain.max_height,
@@ -3889,7 +3858,10 @@ impl Renderer {
         if let Some(t) = &mut timer {
             t.begin();
         }
-        if self.quality.tier == Tier::Standard {
+        // Only High's text reads the sky's pictures (`other` below is the
+        // text the first pipelines were not made from).
+        let other_text = self.other.is_some() && self.wants_other();
+        if other_text == self.first_high {
             self.weather.rest();
         } else {
             self.weather.draw(
@@ -4175,7 +4147,7 @@ impl Renderer {
             }
             split(&mut pass, "world/water");
             // The sky last, at the far plane: only pixels nothing covered.
-            pass.set_pipeline(&self.sky_pipeline);
+            pass.set_pipeline(other.map_or(&self.sky_pipeline, |o| &o.sky));
             pass.draw(0..3, 0..1);
             draw_calls += 1;
             split(&mut pass, "world/boxes+sky");
@@ -4444,6 +4416,46 @@ impl<'a> Target<'a> {
             Target::Shadow => ([None], None),
         }
     }
+}
+
+/// The sky: one triangle at the far plane, drawn after everything else.
+pub(crate) fn make_sky_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    hdr: Hdr,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sky"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_sky"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: hdr.multisample(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_sky"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: hdr.format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// The pipeline that draws the boxes: `entry` is the vertex shader, `color`
