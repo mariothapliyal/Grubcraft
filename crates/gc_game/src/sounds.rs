@@ -200,6 +200,8 @@ pub enum UiSound {
     Attack,
     /// A countdown that decides the match is running low.
     Countdown,
+    /// A study of yours is done.
+    Studied,
 }
 
 /// What a regiment type sounds like.
@@ -1905,6 +1907,7 @@ impl Sounds {
             UiSound::Move => SoundId::UiMove,
             UiSound::Attack => SoundId::UiAttack,
             UiSound::Countdown => SoundId::Charge,
+            UiSound::Studied => SoundId::Rally,
         };
         self.emit(id, 0.8, 0.0, PRI_UI, 0.0, 1.0, 0.0);
     }

@@ -308,6 +308,7 @@ mod prisoners_golden;
 mod profile;
 mod puppets;
 mod replays;
+mod research_words;
 mod resolution;
 #[cfg(test)]
 mod restage_golden;

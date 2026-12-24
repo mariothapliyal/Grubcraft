@@ -683,6 +683,11 @@ impl Running {
             why,
             shapes: &[],
             stats: stats_chips.filter(|_| n == 1),
+            abilities: unit
+                .filter(|_| n == 1)
+                .map_or(&[], |u| abilities_of(self.units.name(u))),
+            // Filled in where the panel is built, which holds the line.
+            research: "",
         };
         Some((name, selection))
     }
@@ -1156,6 +1161,21 @@ impl Running {
                 names.join(", ")
             })
             .unwrap_or_default();
+        // What your selected building studies.
+        let studying = self.picked_structure().and_then(|h| {
+            let s = self.world.structures()?.get(h)?;
+            let (item, percent) = self.studying(h)?;
+            (s.owner == self.sandbox.side).then(|| (self.study_title(item), percent))
+        });
+        // What a lone regiment's side has studied.
+        let studied = match self.focused().as_slice() {
+            &[h] => (self.world.regiments.get(h))
+                .filter(|r| r.owner == self.sandbox.side)
+                .and_then(|r| Some(self.world.research()?.lore(r.owner)))
+                .map(crate::research_words::lore_line)
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1329,7 +1349,11 @@ impl Running {
                         _ => None,
                     };
                     let mut tip = blurb.map_or(look, String::as_str);
-                    if matches!(card.slots[i], Some(Action::Evolve(_) | Action::Spillway)) {
+                    if matches!(
+                        card.slots[i],
+                        Some(Action::Evolve(_) | Action::Spillway | Action::Research(_))
+                    ) || matches!(card.slots[i], Some(Action::CallOff) if !card_tips[i].is_empty())
+                    {
                         tip = &card_tips[i];
                     }
                     if let Some(Action::Lay(b)) = card.slots[i]
@@ -1486,6 +1510,7 @@ impl Running {
                     upgrading: s
                         .upgrading
                         .map(|(to, percent)| (self.buildings.name(to), percent)),
+                    studying: studying.as_ref().map(|(name, p)| (name.as_str(), *p)),
                     makes: &makes,
                     queue: &queue[..queued],
                     // Your own finished ones only: a foundation grows none, and
@@ -1610,6 +1635,7 @@ impl Running {
             selection: selection.as_ref().map(|(name, s)| Selection {
                 name,
                 shapes: &shape_chips,
+                research: &studied,
                 ..*s
             }),
             help: hud.help.then_some(HelpScroll {
@@ -3080,6 +3106,8 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
         Some(Action::Evolve(_)) => (Icon::Ultimate, ""),
         // Its own line is the card's tip (see the card's loop above).
         Some(Action::Spillway) => (Icon::Flag, ""),
+        // Its own line is the card's tip (see the card's loop above).
+        Some(Action::Research(_)) => (Icon::Book, ""),
         Some(Action::CallOff) => (
             Icon::FallBack,
             "Call it off and get a part of the cost back.",
@@ -3087,6 +3115,31 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
         None => (Icon::None, ""),
     }
 }
+
+/// The abilities the troop `name` has that work, each a name and its rule,
+/// from the rosters (heroes' are buttons of their own).
+pub(crate) fn abilities_of(name: &str) -> &'static [(&'static str, &'static str)] {
+    static TROOPS: std::sync::OnceLock<TroopAbilities> = std::sync::OnceLock::new();
+    let troops = TROOPS.get_or_init(|| {
+        (crate::viewer::CATALOG.iter())
+            .filter(|c| !c.kind.starts_with("Hero"))
+            .map(|c| {
+                let built = (c.abilities.iter())
+                    .filter(|a| a.1 != PLANNED)
+                    .map(|a| (a.0, a.2))
+                    .collect();
+                (c.name, built)
+            })
+            .collect()
+    });
+    troops.get(name).map_or(&[], Vec::as_slice)
+}
+
+/// Each troop's working abilities, by its name.
+type TroopAbilities = std::collections::HashMap<&'static str, Vec<(&'static str, &'static str)>>;
+
+/// How the catalog marks an ability no rule does yet.
+const PLANNED: &str = "Planned, not in the game yet";
 
 /// Seconds a revive has left from the ticks the front of its queue has, or
 /// the "not under way" mark when nothing counts down yet.
@@ -3318,6 +3371,31 @@ fn never_routs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_troop_card_names_its_working_abilities_and_no_planned_one() {
+        let data = crate::data::load();
+        let units = crate::conquest::unit_stats(&data);
+        let mut with = 0;
+        for (u, stats) in data.conquest_units.iter().zip(&units) {
+            if u.hero() {
+                assert!(abilities_of(u.name()).is_empty(), "{}", u.name());
+                continue;
+            }
+            // Every troop whose ability works by itself has it named.
+            assert!(
+                stats.tricks == 0 || !abilities_of(u.name()).is_empty(),
+                "{}",
+                u.name()
+            );
+            with += usize::from(!abilities_of(u.name()).is_empty());
+        }
+        assert!(with > 20, "{with}");
+        // The catalog still marks a planned ability the way it is read.
+        assert!(
+            (crate::viewer::CATALOG.iter()).any(|c| c.abilities.iter().any(|a| a.1 == PLANNED))
+        );
+    }
     use crate::camera::RtsCamera;
 
     /// The mouse leaving the window lets go of its buttons and keeps the

@@ -11,7 +11,7 @@ use gc_ui::alerts::AlertKind;
 use gc_ui::news::{News, Objective};
 
 use crate::convert::from_fx_vec;
-use crate::{Running, buildings, ledger};
+use crate::{Running, buildings, ledger, sounds};
 
 /// Keys of the banners, the same from frame to frame.
 const RESULT: u32 = 0;
@@ -89,6 +89,11 @@ fn heart_words(mine: bool, ally: bool, holder: &str, pace: HeartPace) -> String 
         HeartPace::Slipping => ": nobody is on it, the count runs back",
     };
     format!("{who} the Titan's Heart{going}")
+}
+
+/// What the news says when your side's study `title` is done.
+fn studied_words(title: &str) -> String {
+    format!("{title} is studied")
 }
 
 /// The news line for regiments out of training.
@@ -206,6 +211,7 @@ impl Running {
     pub(crate) fn tell_progress(&mut self, catching_up: bool) {
         self.tell_throne(catching_up);
         self.tell_struck(catching_up);
+        self.tell_studied(catching_up);
         let Some(now) = self.holdings_snapshot() else {
             return;
         };
@@ -239,6 +245,40 @@ impl Running {
             };
             self.hud.note(kind, at.into(), tick);
             self.post(News::new(kind, text).at(at));
+        }
+    }
+
+    /// News of each study of yours that landed in the last tick; it jumps
+    /// to a building of yours that studies it. Others' studies are not told.
+    fn tell_studied(&mut self, catching_up: bool) {
+        if catching_up {
+            return;
+        }
+        let side = self.sandbox.side;
+        let landed: Vec<u8> = (self.world.events().iter())
+            .filter_map(|e| match *e {
+                Event::Researched { owner, item } if owner == side => Some(item),
+                _ => None,
+            })
+            .collect();
+        for item in landed {
+            let text = studied_words(&self.study_title(item));
+            let at = (self.data.research.get(usize::from(item))).and_then(|r| {
+                let structures = self.world.structures()?;
+                let b = (structures.iter())
+                    .find(|b| b.owner == side && structures.grew_from(b.building, r.building))?;
+                Some(buildings::centre_of(b.tile, b.width, b.depth))
+            });
+            let news = News::new(AlertKind::Built, text);
+            let news = match at {
+                Some(at) => {
+                    self.hud.note(AlertKind::Built, at, self.world.tick_count());
+                    news.at(at.to_array())
+                }
+                None => news,
+            };
+            self.ui_sound(sounds::UiSound::Studied);
+            self.post(news);
         }
     }
 
@@ -377,6 +417,11 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_study_is_named_in_the_news() {
+        assert_eq!(studied_words("Folded Steel 1"), "Folded Steel 1 is studied");
+    }
 
     #[test]
     fn the_words_read_plainly() {

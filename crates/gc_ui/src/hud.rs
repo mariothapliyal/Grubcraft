@@ -400,6 +400,12 @@ pub struct Selection<'a> {
     pub mercenary: Option<Mercenary>,
     /// A regiment alone: its stat chips.
     pub stats: Option<Stats>,
+    /// A regiment alone: the abilities that work for it, each a name and
+    /// its rule.
+    pub abilities: &'a [(&'a str, &'a str)],
+    /// A regiment alone: what its side has studied, in one line; empty for
+    /// nothing.
+    pub research: &'a str,
 }
 
 /// One regiment's fighting numbers and what is added to them now.
@@ -931,6 +937,9 @@ const TIP_STAT: u32 = 170;
 const TIP_SKY: u32 = 174;
 const TIP_SEASON: u32 = 175;
 const TIP_ORDERS: u32 = 176;
+const TIP_ABILITY: u32 = 180;
+/// The height of a line under the stat chips.
+const LINE: i32 = 16;
 
 /// What a tooltip says, about the button `id` at `anchor`.
 #[derive(Clone, Debug)]
@@ -2300,9 +2309,20 @@ impl Hud {
         let mut cards_x = inner.x;
         if let Some(sel) = &data.selection {
             let panel = Rect::new(inner.x, inner.y, plan.selection.min(inner.w), inner.h);
-            draw_selection(draw, panel, sel);
-            if let Some(stats) = sel.stats.filter(|_| plan.chips) {
-                self.stat_chips(draw, panel.right() + 8, inner.y, input, &stats);
+            // With the chips beside it, what it can do and what it has
+            // studied go under them; else they are lines of the panel.
+            let under = plan.chips;
+            let in_panel = Selection {
+                abilities: if under { &[] } else { sel.abilities },
+                research: if under { "" } else { sel.research },
+                ..*sel
+            };
+            draw_selection(draw, panel, &in_panel);
+            if let Some(stats) = sel.stats.filter(|_| under) {
+                let x = panel.right() + 8;
+                self.stat_chips(draw, x, inner.y, input, &stats);
+                let foot = Rect::new(x, inner.y + 2 * (CHIP_H + 6), inner.right() - x, LINE);
+                self.kit_lines(draw, foot, input, sel);
             }
             cards_x = panel.right() + 10;
         }
@@ -2353,6 +2373,42 @@ impl Hud {
             draw.text_bold(x.max(cards_x), inner.y - 2, 1, theme::WOAD, &more);
         }
         Some(r)
+    }
+
+    /// The abilities of a lone regiment, each with its rule as a tooltip,
+    /// and what it has studied, a line each from the top of `at`.
+    fn kit_lines(&mut self, draw: &mut DrawList, at: Rect, input: HudInput, s: &Selection) {
+        let mut y = at.y;
+        let mut x = at.x;
+        for (i, &(name, rule)) in s.abilities.iter().enumerate() {
+            let comma = if i + 1 < s.abilities.len() { "," } else { "" };
+            let word = format!("{name}{comma}");
+            let width = text_width(&word, 1);
+            if x + width > at.right() {
+                draw.text(x, y, 1, muted_ink(), &fit("...", 1, at.right() - x));
+                break;
+            }
+            draw.text_bold(x, y, 1, theme::WOAD, &word);
+            let r = Rect::new(x, y - 2, text_width(name, 1), LINE);
+            if r.contains(input.mouse.0, input.mouse.1) {
+                self.tip = Some(Tip {
+                    id: TIP_ABILITY + i as u32,
+                    anchor: r,
+                    name: name.into(),
+                    key: String::new(),
+                    text: rule.into(),
+                    note: String::new(),
+                });
+            }
+            x += width + 8;
+        }
+        if !s.abilities.is_empty() {
+            y += LINE;
+        }
+        if !s.research.is_empty() {
+            let line = fit(s.research, 1, at.w);
+            draw.text(at.x, y, 1, theme::INK, &line);
+        }
     }
 
     /// Attack, defence, range and speed, two by two from (`x`, `y`), with
@@ -2673,7 +2729,9 @@ fn tray_plan(room: i32, height: i32, data: &HudData, shapes: bool) -> TrayPlan {
         plan.width = plan.selection;
         if !show_cards && sel.stats.is_some() && plan.selection + 8 + CHIPS_W <= room {
             plan.chips = true;
-            plan.width += 8 + CHIPS_W;
+            // As wide as the lines under the chips need, while there is room.
+            let beside = kit_width(sel).clamp(CHIPS_W, room - plan.selection - 8);
+            plan.width += 8 + beside;
         }
     }
     if show_cards {
@@ -2687,6 +2745,14 @@ fn tray_plan(room: i32, height: i32, data: &HudData, shapes: bool) -> TrayPlan {
         }
     }
     plan
+}
+
+/// How wide the ability names and the research line want to be.
+fn kit_width(s: &Selection) -> i32 {
+    let names: i32 = (s.abilities.iter())
+        .map(|&(name, _)| text_width(name, 1) + text_width(",", 1) + 8)
+        .sum();
+    names.max(text_width(s.research, 1))
 }
 
 /// How wide the army shape chips are with their label.
@@ -2924,6 +2990,13 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
             line(theme::MADDER, true, None, warning);
         }
         line(theme::INK, false, None, &cost);
+    }
+    if !s.abilities.is_empty() {
+        let names: Vec<&str> = s.abilities.iter().map(|a| a.0).collect();
+        line(theme::WOAD, true, None, &names.join(", "));
+    }
+    if !s.research.is_empty() {
+        line(theme::INK, false, None, s.research);
     }
     if !s.formation.is_empty() {
         let text = format!("Formation: {}", s.formation);
