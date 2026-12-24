@@ -63,14 +63,9 @@ pub(crate) fn on() -> bool {
     views().is_some()
 }
 
-/// Whether `GC_MOATS` has the say of what is dug.
-pub(crate) fn digs() -> bool {
-    std::env::var_os("GC_MOATS").is_some()
-}
-
-/// `GC_MOATS`: the ditches, and the water in them.
-fn moats() -> Option<(Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>)> {
-    let text = std::env::var("GC_MOATS").ok()?;
+/// `GC_MOATS`: the ditches dug beside the match's own, and the water in them.
+pub(crate) fn moats() -> (Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>) {
+    let text = std::env::var("GC_MOATS").unwrap_or_default();
     let (mut cuts, mut water) = (Vec::new(), Vec::new());
     for moat in text.split(';') {
         let n: Vec<f32> = moat
@@ -94,7 +89,7 @@ fn moats() -> Option<(Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>)> 
             }
         }));
     }
-    Some((cuts, water))
+    (cuts, water)
 }
 
 /// A part of the scene `GC_STAGE` puts up.
@@ -232,12 +227,6 @@ impl Running {
             .max(self.heightmap.water_at(x, z));
         self.camera.yaw = yaw.to_radians();
         self.camera.pitch = pitch.to_radians();
-        if self.stats.frames == 0
-            && let Some((cuts, water)) = moats()
-        {
-            self.renderer.set_ground_cuts(&cuts);
-            self.renderer.set_channels(&water);
-        }
         // (A view that says nothing of the water leaves the match's own.)
         if (rise, ice, low) != (0.0, 0.0, 0.0) && self.stats.frames.is_multiple_of(*held) {
             let n = (self.heightmap.tiles * self.heightmap.tiles) as usize;

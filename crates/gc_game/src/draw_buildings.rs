@@ -21,8 +21,13 @@ fn tiles_key(tiles: impl Iterator<Item = gc_sim::StructureView>) -> u64 {
     tiles.fold(0xcbf2_9ce4_8422_2325u64, |k, s| {
         let h = (u64::from(s.handle.index) << 16) | u64::from(s.handle.generation);
         let at = (u64::from(s.tile.0 as u32) << 32) | u64::from(s.tile.1 as u32);
-        ((k ^ h).wrapping_mul(0x0100_0000_01b3) ^ at).wrapping_mul(0x0100_0000_01b3)
+        fold(fold(k, h), at)
     })
+}
+
+/// `value` folded into the key `k`.
+fn fold(k: u64, value: u64) -> u64 {
+    (k ^ value).wrapping_mul(0x0100_0000_01b3)
 }
 
 impl Running {
@@ -186,52 +191,61 @@ impl Running {
     /// ground and lay the water for them, if any has changed (after
     /// [`Running::settle_wall_lines`]).
     pub(crate) fn settle_ditches(&mut self) {
-        let Some(art) = &self.art else { return };
-        if crate::dev_views::digs() {
-            return;
-        }
         let b = &self.buildings;
-        let state: HashMap<_, _> = (self.world.channels())
-            .map(|(t, wet, covered)| (t, (wet, covered)))
-            .collect();
         let shown = buildings::shown_to(b, self.sandbox.side, self.reveal_all);
         let of = |kind| {
             (self.world.structures().into_iter())
                 .flat_map(gc_sim::Structures::iter)
                 .filter(move |s| b.line_kind(s.building) == Some(kind) && s.finished())
-                .filter(|s| shown(s) && art.looks.ditch_kit_for(s.building).is_some())
+                .filter(|s| shown(s))
         };
-        let moats: Vec<_> = of(wall_lines::Kind::Channel)
-            .map(|s| {
-                let (wet, covered) = state.get(&s.tile).copied().unwrap_or_default();
-                (s, wet, covered)
-            })
-            .collect();
-        let banks: Vec<_> = of(wall_lines::Kind::Bank).collect();
-        let what = (
-            (moats.iter().map(|m| (m.0.tile, m.1, m.2))).collect::<Vec<_>>(),
-            banks.iter().map(|s| s.tile).collect::<Vec<_>>(),
-            self.wall_lines_key,
-            self.renderer.draws_channels(),
+        let (moats, banks) = (
+            || of(wall_lines::Kind::Channel),
+            || of(wall_lines::Kind::Bank),
         );
-        if !self.ditches.stale(what) {
+        let water = (self.world.channels()).map(|((x, y), wet, covered)| {
+            [x as u32, y as u32, u32::from(wet) << 1 | u32::from(covered)]
+        });
+        // (The lines' key too: a tile's piece turns with its neighbours.)
+        let key = (water.flatten().map(u64::from))
+            .chain([
+                tiles_key(moats()),
+                tiles_key(banks()),
+                self.wall_lines_key,
+                u64::from(self.art.is_some()),
+            ])
+            .fold(tiles_key(std::iter::empty()), fold);
+        if !self.ditches.stale(key) {
             return;
         }
+        let state: HashMap<_, _> = (self.world.channels())
+            .map(|(t, wet, covered)| (t, (wet, covered)))
+            .collect();
+        let kit = |s: &StructureView| {
+            (self.art.as_ref()).is_some_and(|art| art.looks.ditch_kit_for(s.building).is_some())
+        };
         let lines = &self.wall_lines;
-        let moats: Vec<_> = (moats.into_iter())
-            .filter_map(|(s, wet, covered)| {
-                let shape = lines.shape(&s, wall_lines::Kind::Channel)?;
-                Some((s.tile, wet, covered, shape.clone()))
+        let moats: Vec<_> = (moats().filter(kit))
+            .filter_map(|s| {
+                let (wet, covered) = state.get(&s.tile).copied().unwrap_or_default();
+                Some(ditch_kit::Moat {
+                    tile: s.tile,
+                    wet,
+                    covered,
+                    shape: lines.shape(&s, wall_lines::Kind::Channel)?.clone(),
+                })
             })
             .collect();
-        let banks = (banks.iter())
-            .filter_map(|s| lines.shape(s, wall_lines::Kind::Bank))
-            .cloned();
+        let banks =
+            (banks().filter(kit)).filter_map(|s| lines.shape(&s, wall_lines::Kind::Bank).cloned());
         let hm = &self.heightmap;
         self.ditches.settle(&moats, banks, |p| {
             hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y)
         });
-        let (cuts, water) = self.ditches.cuts(&moats);
+        let (mut cuts, mut water) = self.ditches.cuts(&moats);
+        let asked = crate::dev_views::moats();
+        cuts.extend(asked.0);
+        water.extend(asked.1);
         self.renderer.set_ground_cuts(&cuts);
         self.renderer.set_channels(&water);
     }
@@ -534,17 +548,8 @@ impl Running {
             } else if let Some(kit) = art.looks.ditch_kit_for(s.building) {
                 if let Some(shape) = buildings::joined_piece(table, &self.wall_lines, &s) {
                     let sheet = !self.renderer.draws_channels();
-                    kit.pieces(&s, shape, self.ditches.dug(s.tile), sheet, &mut pieces);
-                    // Down the slope of the ground, so that a run has no
-                    // steps in it.
-                    for p in &mut pieces {
-                        let [back, on] = [-0.5, 0.5].map(|k| {
-                            let q = p.at + p.facing * k;
-                            ground(q.x, q.y)
-                        });
-                        p.pitch = (on - back).atan();
-                        p.lift += (on + back) / 2.0 - ground(p.at.x, p.at.y);
-                    }
+                    let (dug, ground) = (self.ditches.dug(s.tile), |p: Vec2| ground(p.x, p.y));
+                    kit.pieces(&s, shape, dug, sheet, ground, &mut pieces);
                 }
             } else if let Some(dam) = (art.looks.dam_kit_for(s.building))
                 .filter(|_| s.finished())

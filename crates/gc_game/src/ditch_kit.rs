@@ -9,13 +9,13 @@
 //! the walls between its lines off.
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use gc_assets::model::Models;
 use gc_render::{ChannelWater, GroundCut};
 use gc_sim::structures::StructureView;
-use glam::Vec2;
+use glam::{IVec2, Vec2};
 
+use crate::ambient::caravans::near_segment;
 use crate::bridge_kit::Piece;
 use crate::wall_kit::{BROKEN_BELOW, SLACK, pick};
 use crate::wall_lines::{Joint, Shape};
@@ -50,8 +50,9 @@ struct Wide {
     /// Open to +x.
     side: [usize; 2],
     middle: [usize; 2],
-    /// Closed at +z: open to +x, and to -x.
-    side_end: [[usize; 2]; 2],
+    /// Closed at +z: open to +x, and to -x (not every faction has that one).
+    side_end: [usize; 2],
+    side_end_b: Option<[usize; 2]>,
     middle_end: [usize; 2],
     causeway: usize,
     /// Its deck cut at +x.
@@ -90,10 +91,8 @@ impl DitchKit {
             Some(Wide {
                 side,
                 middle,
-                side_end: [
-                    both("Side End").unwrap_or(side),
-                    both("Side End B").unwrap_or(side),
-                ],
+                side_end: both("Side End").unwrap_or(side),
+                side_end_b: both("Side End B"),
                 middle_end: both("Middle End").unwrap_or(middle),
                 causeway,
                 causeway_side: dry("Causeway Side").unwrap_or(causeway),
@@ -117,17 +116,23 @@ impl DitchKit {
 
     /// The pieces of tile `s`, whose line's piece is `shape`, added to
     /// `out`. `sheet`: the renderer lays no water of its own in a moat, so
-    /// a full one shows the pieces with their own.
+    /// a full one shows the pieces with their own. They lie along the
+    /// `ground`, its height at a point.
     pub fn pieces(
         &self,
         s: &StructureView,
         shape: &Shape,
         dug: Dug,
         sheet: bool,
+        ground: impl Fn(Vec2) -> f32,
         out: &mut Vec<Piece>,
     ) {
-        let full = usize::from(dug.wet && sheet);
-        self.span(s, shape.from, shape.to, shape.ends, dug, full, out);
+        let first = out.len();
+        let dug = Dug {
+            wet: dug.wet && sheet,
+            ..dug
+        };
+        self.span(s, (shape.from, shape.to), shape.ends, dug, out);
         for (from, to, ends) in shape.arm_spans() {
             // An arm starts at the tile's own point, in the open.
             let ends = [Joint::Bare, ends[1]];
@@ -136,24 +141,27 @@ impl DitchKit {
                 mouth: [false; 2],
                 ..dug
             };
-            self.span(s, from, to, ends, dug, full, out);
+            self.span(s, (from, to), ends, dug, out);
+        }
+        // Down the slope of the ground, so that a run has no steps in it.
+        for p in &mut out[first..] {
+            let [back, on] = [-0.5, 0.5].map(|k| ground(p.at + p.facing * k));
+            p.pitch = (on - back).atan();
+            p.lift += (on + back) / 2.0 - ground(p.at);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn span(
         &self,
         s: &StructureView,
-        from: Vec2,
-        to: Vec2,
+        (from, to): (Vec2, Vec2),
         ends: [Joint; 2],
         dug: Dug,
-        full: usize,
         out: &mut Vec<Piece>,
     ) {
         let (dir, len) = ((to - from).normalize_or(Vec2::X), from.distance(to));
         let stops = [0, 1].map(|i| ends[i] == Joint::Stop && !dug.mouth[i]);
-        let (model, facing) = self.look(s, dir, stops, dug, full);
+        let (model, facing) = self.look(s, dir, stops, dug);
         // Two of them, end to end with the joints, over a slanting tile.
         let count = if len > 1.0 + SLACK { 2 } else { 1 };
         for k in 0..count {
@@ -167,7 +175,7 @@ impl DitchKit {
             let (model, facing) = if count == 1 || stop || stops == [false; 2] {
                 (model, facing)
             } else {
-                self.look(s, dir, [false; 2], dug, full)
+                self.look(s, dir, [false; 2], dug)
             };
             out.push(Piece {
                 model,
@@ -181,14 +189,8 @@ impl DitchKit {
 
     /// The model of a piece along `dir`, closed where it `stops`, and the way
     /// it faces.
-    fn look(
-        &self,
-        s: &StructureView,
-        dir: Vec2,
-        stops: [bool; 2],
-        dug: Dug,
-        full: usize,
-    ) -> (usize, Vec2) {
+    fn look(&self, s: &StructureView, dir: Vec2, stops: [bool; 2], dug: Dug) -> (usize, Vec2) {
+        let full = usize::from(dug.wet);
         if !s.finished() {
             return (self.going_up[usize::from(s.built_percent >= 50)], dir);
         }
@@ -212,9 +214,9 @@ impl DitchKit {
             match open {
                 [true, true] if closed => return (w.middle_end[full], facing),
                 [true, true] => return (w.middle[full], facing),
-                [true, false] if closed => return (w.side_end[0][full], facing),
-                [false, true] if closed && w.side_end[1] != w.side => {
-                    return (w.side_end[1][full], facing);
+                [true, false] if closed => return (w.side_end[full], facing),
+                [false, true] if closed && let Some(end) = w.side_end_b => {
+                    return (end[full], facing);
                 }
                 [true, false] | [false, true] => return (w.side[full], toward_open),
                 [false, false] => {}
@@ -235,56 +237,68 @@ impl DitchKit {
     }
 }
 
+/// A finished moat tile shown, and its piece of its line.
+pub struct Moat {
+    pub tile: (i32, i32),
+    /// Full of open water.
+    pub wet: bool,
+    /// Under a gate's causeway.
+    pub covered: bool,
+    pub shape: Shape,
+}
+
 /// The moats dug and the banks thrown up now.
 #[derive(Default)]
 pub struct Ditches {
     /// What it was all worked out for.
     key: u64,
     dug: HashMap<(i32, i32), Dug>,
+    /// The tiles the banks reach over, the least and the most.
+    reach: Option<(IVec2, IVec2)>,
     /// By tile, the crests of the banks that reach over it.
     banks: HashMap<(i32, i32), Vec<(Vec2, Vec2)>>,
 }
 
 impl Ditches {
-    /// Whether `state`, all that these are worked out from, has changed.
-    pub fn stale(&mut self, state: impl Hash) -> bool {
-        let mut h = DefaultHasher::new();
-        state.hash(&mut h);
-        let key = h.finish();
+    /// Whether `key`, of all that these are worked out from, has changed.
+    pub fn stale(&mut self, key: u64) -> bool {
         key != std::mem::replace(&mut self.key, key)
     }
 
-    /// Work them out again from the finished moat tiles shown (whether each
-    /// is full and covered, and its piece of its line) and the pieces of the
-    /// finished banks shown. `river` says whether water lies at a place.
+    /// Work them out again from the finished `moats` shown and the pieces of
+    /// the finished banks shown. `river` says whether water lies at a place.
     pub fn settle(
         &mut self,
-        moats: &[((i32, i32), bool, bool, Shape)],
+        moats: &[Moat],
         banks: impl Iterator<Item = Shape>,
         river: impl Fn(Vec2) -> bool,
     ) {
-        let by_tile: HashMap<_, _> = moats.iter().map(|m| (m.0, &m.3)).collect();
+        let by_tile: HashMap<_, _> = moats.iter().map(|m| (m.tile, &m.shape)).collect();
         self.dug = (moats.iter())
-            .map(|&(tile, wet, covered, ref shape)| {
+            .map(|m| {
+                let shape = &m.shape;
                 let (dir, mid) = way(shape);
                 let left = Vec2::new(dir.y, -dir.x);
                 let open = [left, -left].map(|side| beside(&by_tile, mid, dir, side));
                 let mouth = [shape.from - dir * 0.6, shape.to + dir * 0.6].map(&river);
                 let dug = Dug {
-                    wet,
-                    covered,
+                    wet: m.wet,
+                    covered: m.covered,
                     open,
                     mouth,
                 };
-                (tile, dug)
+                (m.tile, dug)
             })
             .collect();
         self.banks.clear();
+        self.reach = None;
         for shape in banks {
             let arms = shape.arms.iter().map(|&(a, b, _)| (a, b));
             for (a, b) in std::iter::once((shape.from, shape.to)).chain(arms) {
                 let min = (a.min(b) - BANK_FOOT).floor().as_ivec2();
                 let max = (a.max(b) + BANK_FOOT).floor().as_ivec2();
+                let (least, most) = self.reach.unwrap_or((min, max));
+                self.reach = Some((least.min(min), most.max(max)));
                 for y in min.y..=max.y {
                     for x in min.x..=max.x {
                         self.banks.entry((x, y)).or_default().push((a, b));
@@ -301,31 +315,25 @@ impl Ditches {
 
     /// The ground to cut for `moats`, and the water in them, for the
     /// renderer. A causeway lies on the ground as it is.
-    pub fn cuts(
-        &self,
-        moats: &[((i32, i32), bool, bool, Shape)],
-    ) -> (Vec<GroundCut>, Vec<ChannelWater>) {
-        let open_air = || moats.iter().filter(|m| !m.2);
+    pub fn cuts(&self, moats: &[Moat]) -> (Vec<GroundCut>, Vec<ChannelWater>) {
+        let open_air = || moats.iter().filter(|m| !m.covered);
         let cuts = open_air()
-            .flat_map(|(tile, _, _, shape)| {
-                let main = GroundCut {
-                    from: shape.from.to_array(),
-                    to: shape.to.to_array(),
-                    open: self.dug(*tile).open,
+            .flat_map(|m| {
+                let cut = |from: Vec2, to: Vec2, open| GroundCut {
+                    from: from.to_array(),
+                    to: to.to_array(),
+                    open,
                 };
-                let arms = shape.arms.iter().map(|&(a, b, _)| GroundCut {
-                    from: a.to_array(),
-                    to: b.to_array(),
-                    open: [false; 2],
-                });
-                std::iter::once(main).chain(arms)
+                let main = cut(m.shape.from, m.shape.to, self.dug(m.tile).open);
+                let arms = m.shape.arms.iter();
+                std::iter::once(main).chain(arms.map(move |&(a, b, _)| cut(a, b, [false; 2])))
             })
             .collect();
         let water = open_air()
-            .filter(|m| m.1)
-            .filter_map(|&((x, y), ..)| {
+            .filter(|m| m.wet)
+            .filter_map(|m| {
                 Some(ChannelWater {
-                    tile: [x.try_into().ok()?, y.try_into().ok()?],
+                    tile: [m.tile.0.try_into().ok()?, m.tile.1.try_into().ok()?],
                     full: 1.0,
                 })
             })
@@ -336,16 +344,15 @@ impl Ditches {
     /// How far above the ground a man stands at `p`: on a bank, on its slope
     /// or crest.
     pub fn stand(&self, p: Vec2) -> f32 {
-        if self.banks.is_empty() {
+        let at = p.floor().as_ivec2();
+        // (Every man drawn asks, and hardly any is near a bank.)
+        let near = |(least, most): (IVec2, IVec2)| at.clamp(least, most) == at;
+        if !self.reach.is_some_and(near) {
             return 0.0;
         }
-        let at = p.floor().as_ivec2();
         (self.banks.get(&(at.x, at.y)).into_iter().flatten())
             .map(|&(a, b)| {
-                let ab = b - a;
-                let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
-                let far = p.distance(a + ab * t);
-                let down = (far - BANK_FLAT) / (BANK_FOOT - BANK_FLAT);
+                let down = (near_segment(p, a, b) - BANK_FLAT) / (BANK_FOOT - BANK_FLAT);
                 BANK_CREST * (1.0 - down.clamp(0.0, 1.0))
             })
             .fold(0.0, f32::max)
@@ -392,8 +399,12 @@ mod tests {
     fn lines_dug_side_by_side_open_to_each_other() {
         let mut moats = Vec::new();
         for x in 0..5 {
-            moats.push(((x, 2), true, x == 4, along(x, 2.5)));
-            moats.push(((x, 3), true, x == 4, along(x, 3.5)));
+            moats.extend([2, 3].map(|y| Moat {
+                tile: (x, y),
+                wet: true,
+                covered: x == 4,
+                shape: along(x, y as f32 + 0.5),
+            }));
         }
         let mut d = Ditches::default();
         d.settle(&moats, std::iter::empty(), |p| p.x < 0.0);
