@@ -490,18 +490,17 @@ fn footprint(
     found: &mut Findings,
 ) {
     let going_up = look.contains("stage");
-    let Some(b) = (subject.building.as_ref()).filter(|_| is_main || going_up) else {
+    let Some((width, depth, eaves)) = subject.footprint().filter(|_| is_main || going_up) else {
         return;
     };
-    let over = if going_up { SCAFFOLD } else { EAVES };
-    let reach = f32::from(b.width.max(b.depth)) / 2.0 + over;
+    let over = if going_up { SCAFFOLD } else { eaves };
+    let reach = f32::from(width.max(depth)) / 2.0 + over;
     let far = [lo.x, lo.z, hi.x, hi.z].map(f32::abs);
     let far = far.into_iter().fold(0.0, f32::max);
     if far > reach {
         found.wrong(format!(
-            "{look} reaches {far:.2} tiles from its middle; its footprint of {} by {} allows \
-             {reach:.2}",
-            b.width, b.depth
+            "{look} reaches {far:.2} tiles from its middle; its footprint of {width} by {depth} \
+             allows {reach:.2}"
         ));
     }
 }

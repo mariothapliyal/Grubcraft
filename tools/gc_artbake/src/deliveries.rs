@@ -418,6 +418,19 @@ fn the_check_finds_each_fault_of_a_delivery() {
     let found = faults(&game, &dir, "prop");
     assert!(found.contains("follows joint 2 of a skin of 2"), "{found}");
 
+    // A ramp's row is five tiles wide, though a ramp is a tile in the rosters.
+    for (half, fits) in [(3.0, true), (3.3, false)] {
+        let row = Mesh::of(&[[-half, 0.0, -0.5, half, 0.3, 0.5]]);
+        let (dir, _) = new("row", &row);
+        let ask = check::Ask {
+            like: Some("Earth Ramp".into()),
+            triangles: Some([768, 192, 48, 12]),
+            ..check::Ask::default()
+        };
+        let found = check::faults(&ask, &dir.0, &game, &Options::new(&root())).join("\n");
+        assert_eq!(!found.contains("footprint of 5 by 1"), fits, "{found}");
+    }
+
     // Two posts and a lintel, `wide` apart.
     let gate = |wide: f32| {
         let (near, far) = (wide / 2.0, wide / 2.0 + 0.5);

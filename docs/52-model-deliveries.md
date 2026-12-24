@@ -33,7 +33,7 @@ It knows the model by the folder's name; `--kind` or `--like` say it otherwise. 
 | Vertices | over 65,536 different ones in the four levels together |
 | Holes | over 1.5%, 2%, 4% and 8% of the picture at levels 0 to 3, in the worst of 25 views. Backs of faces are not drawn, so a face turned away is a hole |
 | Doorway | a gate's narrower than the widest unit or a column two abreast, at any level, measured as the game's clearance check does ([40](40-real-play-checks.md)) |
-| Size | a building past its footprint, a walking unit wider than any gate, anything further than 8 tiles from its origin |
+| Size | a building past its footprint (a ramp or bridge row is 5 tiles by 1, a dam's 4 by 1), a walking unit wider than any gate, anything further than 8 tiles from its origin |
 | Mesh | no normals, tangents or texture coordinates, a second UV set, coordinates outside the atlas; a plant without `COLOR_0` |
 
 It looks at the rest pose, not the clips, and cannot tell which way a model faces.

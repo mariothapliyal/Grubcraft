@@ -10,7 +10,7 @@ use gc_data::conquest::{BUILDING_GATE, BUILDING_LINE, BuildingRecord, Class, Rol
 use glam::{Mat4, Vec3};
 use serde::Deserialize;
 
-use super::{Ask, Findings, clearance};
+use super::{Ask, EAVES, Findings, SCAFFOLD, clearance};
 use crate::gather::{Bones, SAME};
 use crate::{Config, ModelConfig, Options, Skeleton, Source, open, rig};
 
@@ -294,6 +294,20 @@ impl Subject<'_> {
             format!("; target {} / {} / {} / {}", t[0], t[1], t[2], t[3])
         });
         format!("{}{like}{targets}", self.kind.name())
+    }
+
+    /// The tiles across and along that a building may cover, and how far past
+    /// them it may reach when finished. A bridge, dam or ramp counts as one
+    /// tile in the rosters, but its models are laid a row at a time, as wide
+    /// as the widest that is drawn (`gc_sim`'s `BRIDGE_WIDTHS`, `DAM_WIDTHS`
+    /// and `RAMP_WIDTH`), with their kerb posts outside that.
+    pub fn footprint(&self) -> Option<(u8, u8, f32)> {
+        let b = self.building?;
+        Some(match Role::from_u8(b.role) {
+            Some(Role::Bridge | Role::Ramp) => (5, 1, SCAFFOLD),
+            Some(Role::Dam) => (4, 1, SCAFFOLD),
+            _ => (b.width, b.depth, EAVES),
+        })
     }
 
     /// Tiles per unit of its glTF, and the point of it that the baker puts at
