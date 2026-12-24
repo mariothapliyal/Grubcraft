@@ -408,9 +408,8 @@ pub fn tower_spots(ask: &TowerAsk, fits: &dyn Fn([i32; 4]) -> bool) -> Vec<Tile>
     let (w, d) = ask.size;
     let walls: HashSet<Tile> = ask.ring.iter().copied().collect();
     let middle = |t: Tile| Vec2::new(t.0 as f32 + w as f32 / 2.0, t.1 as f32 + d as f32 / 2.0);
-    let holds = |[x, y, w, d]: [i32; 4], t: &Tile| {
-        (x..x + w).contains(&t.0) && (y..y + d).contains(&t.1)
-    };
+    let holds =
+        |[x, y, w, d]: [i32; 4], t: &Tile| (x..x + w).contains(&t.0) && (y..y + d).contains(&t.1);
     // The places touching the wall from inside, round `at`.
     let places = |at: &[Tile]| {
         let mut seen = HashSet::new();
@@ -425,7 +424,10 @@ pub fn tower_spots(ask: &TowerAsk, fits: &dyn Fn([i32; 4]) -> bool) -> Vec<Tile>
                     if seen.insert((x, y))
                         && clear([x, y, w, d], &walls)
                         && inside(ask.ring, middle((x, y)))
-                        && !ask.gates.iter().any(|g| holds([x - 1, y - 1, w + 2, d + 2], g))
+                        && !ask
+                            .gates
+                            .iter()
+                            .any(|g| holds([x - 1, y - 1, w + 2, d + 2], g))
                     {
                         out.push(((x, y), middle((x, y)).distance(centre(t))));
                     }
@@ -783,7 +785,13 @@ mod tests {
     fn a_gate_needs_a_straight_stretch_clear_of_the_corners() {
         // Sides of 5 tiles leave 3 between the corners: just enough.
         let got = gates(4, &[], Vec2::new(100.0, 12.0), false);
-        assert_eq!(got, [GateSpot { tile: (14, 12), turn: 0 }]);
+        assert_eq!(
+            got,
+            [GateSpot {
+                tile: (14, 12),
+                turn: 0
+            }]
+        );
         // Sides of 4 leave too few.
         assert!(gates(3, &[], Vec2::new(100.0, 12.0), false).is_empty());
         // A wall that lays only part of a side moves the gate along it.
@@ -823,8 +831,9 @@ mod tests {
 
     fn all_covered(got: &[Tile], ring: &[Tile], range: f32) -> bool {
         ring.iter().all(|&t| {
-            (got.iter())
-                .any(|&(x, y)| centre(t).distance(Vec2::new(x as f32 + 1.0, y as f32 + 1.0)) <= range)
+            (got.iter()).any(|&(x, y)| {
+                centre(t).distance(Vec2::new(x as f32 + 1.0, y as f32 + 1.0)) <= range
+            })
         })
     }
 

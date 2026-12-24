@@ -62,11 +62,7 @@ pub fn cliff_snap(p: Vec2, ground: &dyn Fn(Tile) -> Ground) -> Option<Tile> {
             let touches = by_side || around(t, 1).any(|n| blocked(ground(n)));
             touches.then(|| (centre(t).distance(p), !by_side, t))
         })
-        .min_by(|a, b| {
-            a.0.total_cmp(&b.0)
-                .then(a.1.cmp(&b.1))
-                .then(a.2.cmp(&b.2))
-        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
         .map(|(_, _, t)| t)
 }
 
@@ -75,7 +71,11 @@ pub fn cliff_snap(p: Vec2, ground: &dyn Fn(Tile) -> Ground) -> Option<Tile> {
 /// how many tiles, and whether it is water. `None` if the end is closed (it
 /// touches such ground, or something built) or nothing is within
 /// [`MAX_GAP`] tiles.
-pub fn gap_to_rough(end: Tile, other: Tile, ground: &dyn Fn(Tile) -> Ground) -> Option<(u32, bool)> {
+pub fn gap_to_rough(
+    end: Tile,
+    other: Tile,
+    ground: &dyn Fn(Tile) -> Ground,
+) -> Option<(u32, bool)> {
     let here = ground(end);
     if blocked(here) || around(end, 1).any(|t| t != end && ground(t) == Ground::Built) {
         return None;
@@ -137,7 +137,11 @@ mod tests {
     fn an_end_near_a_cliff_snaps_to_the_tile_against_it() {
         // A tile and a half short, on the cliff's edge and just over it.
         for x in [18.6, 19.5, 20.4] {
-            assert_eq!(cliff_snap(Vec2::new(x, 10.5), &cliff), Some((19, 10)), "{x}");
+            assert_eq!(
+                cliff_snap(Vec2::new(x, 10.5), &cliff),
+                Some((19, 10)),
+                "{x}"
+            );
         }
     }
 
@@ -159,7 +163,13 @@ mod tests {
         };
         assert_eq!(cliff_snap(Vec2::new(19.4, 10.5), &ford), None);
         // A lone rock met by its corner only still has tiles beside it.
-        let rock = |t: Tile| if t == (10, 10) { cliff((30, 0)) } else { Ground::Open };
+        let rock = |t: Tile| {
+            if t == (10, 10) {
+                cliff((30, 0))
+            } else {
+                Ground::Open
+            }
+        };
         let got = cliff_snap(Vec2::new(11.6, 11.6), &rock);
         assert_eq!(got, Some((11, 11)));
     }
@@ -182,7 +192,13 @@ mod tests {
 
     #[test]
     fn an_end_joined_to_something_built_has_no_gap() {
-        let walled = |t: Tile| if t == (17, 11) { Ground::Built } else { cliff(t) };
+        let walled = |t: Tile| {
+            if t == (17, 11) {
+                Ground::Built
+            } else {
+                cliff(t)
+            }
+        };
         assert_eq!(gap_to_rough((17, 10), (5, 10), &walled), None);
         // A wall standing across the way closes it too.
         let across = |t: Tile| if t.0 == 19 { Ground::Built } else { cliff(t) };

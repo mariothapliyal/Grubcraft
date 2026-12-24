@@ -43,11 +43,11 @@ use glam::Vec2;
 use winit::keyboard::KeyCode;
 
 use crate::buildings::{self, Fit};
+use crate::convert::{fx_to_f32, fx_vec};
 use crate::drawn_tool::{self, Drag, centre_half};
 use crate::hud::Armed;
 use crate::ring_tool::{self, GateAsk, GateSpot, Piece, Tile, TowerAsk};
 use crate::rough_snap::{self, Ground};
-use crate::convert::{fx_to_f32, fx_vec};
 use crate::{Running, color_of, from_fx_vec};
 
 /// A seep or vein this near a main building of yours (in tiles) is one the
@@ -483,8 +483,8 @@ impl Running {
             return Ground::Walk;
         }
         let side = self.sandbox.side;
-        let built = self.built_at(t)
-            || (self.world.plans().iter()).any(|p| p.owner == side && p.tile == t);
+        let built =
+            self.built_at(t) || (self.world.plans().iter()).any(|p| p.owner == side && p.tile == t);
         if built {
             return Ground::Built;
         }
@@ -526,7 +526,11 @@ impl Running {
         };
         let ground = |t| self.line_ground(building, t);
         let on = !self.input.shift && self.meets_rough();
-        snap_point(at, anchors, on.then_some(&ground as &dyn Fn(Tile) -> Ground))
+        snap_point(
+            at,
+            anchors,
+            on.then_some(&ground as &dyn Fn(Tile) -> Ground),
+        )
     }
 
     /// The hint's words if an end of `line` stops a few tiles short of a
@@ -839,7 +843,7 @@ impl Running {
     fn way_out(&self, middle: Vec2) -> Vec2 {
         let side = self.sandbox.side;
         let bridges = (self.world.structures().into_iter())
-            .flat_map(|all| all.iter())
+            .flat_map(gc_sim::structures::Structures::iter)
             .filter(|s| s.owner == side)
             .filter(|s| self.buildings.is_bridge(s.building))
             .map(|s| s.tile);
@@ -885,7 +889,7 @@ impl Running {
         let side = self.sandbox.side;
         let mine = || {
             (self.world.structures().into_iter())
-                .flat_map(|all| all.iter())
+                .flat_map(gc_sim::structures::Structures::iter)
                 .filter(move |s| s.owner == side)
         };
         // A ring that already has a gate of yours in it needs none.
@@ -1188,7 +1192,8 @@ impl Running {
             });
             let towers = ring.towers.iter().map(|&t| (tower, None, t, 0));
             for (kind, at, tile, turn) in gates.chain(towers) {
-                let Some(stats) = kind.and_then(|b| self.buildings.stats.get(usize::from(b))) else {
+                let Some(stats) = kind.and_then(|b| self.buildings.stats.get(usize::from(b)))
+                else {
                     continue;
                 };
                 let (w, d) = stats.size(turn);
@@ -1992,7 +1997,10 @@ mod tests {
             built.contains("400 Grub") && built.contains("2 red pieces"),
             "{built}"
         );
-        assert!(ring_hint(3, Some("30 Grub"), 0, false, false, Spots::default()).contains("next corner"));
+        assert!(
+            ring_hint(3, Some("30 Grub"), 0, false, false, Spots::default())
+                .contains("next corner")
+        );
     }
 
     #[test]
@@ -2136,7 +2144,10 @@ mod tests {
         let p = Vec2::new(19.4, 10.5);
         assert_eq!(snap_point(p, &ends, Some(&cliff)), (18, 11));
         // With no anchor, the cliff; with snapping off, the tile under it.
-        assert_eq!(snap_point(Vec2::new(18.6, 10.5), &[], Some(&cliff)), (19, 10));
+        assert_eq!(
+            snap_point(Vec2::new(18.6, 10.5), &[], Some(&cliff)),
+            (19, 10)
+        );
         assert_eq!(snap_point(Vec2::new(18.6, 10.5), &[], None), (18, 10));
     }
 
@@ -2148,7 +2159,10 @@ mod tests {
             hidden: false,
         };
         let line = ring_hint(80, Some("800 Grub"), 0, true, false, spots);
-        assert!(line.contains("800 Grub") && line.contains("1 gate, 4 towers"), "{line}");
+        assert!(
+            line.contains("800 Grub") && line.contains("1 gate, 4 towers"),
+            "{line}"
+        );
         assert!(line.ends_with("T hides"), "{line}");
         let hidden = Spots {
             hidden: true,

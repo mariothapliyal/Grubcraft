@@ -318,7 +318,6 @@ mod resolution;
 #[cfg(test)]
 mod restage_golden;
 mod ring_tool;
-mod rough_snap;
 #[cfg(test)]
 mod river_ai;
 mod river_debris;
@@ -327,6 +326,7 @@ mod river_golden;
 mod river_watch;
 mod road;
 mod roster;
+mod rough_snap;
 mod sandbox;
 mod scars;
 mod scenery;
