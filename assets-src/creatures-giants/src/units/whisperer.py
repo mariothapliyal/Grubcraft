@@ -56,4 +56,4 @@ kv = fi[0][0].kv; G.add2('Fingers', None, ((7, kv), (4, kv[[0, 1, 3, 6]]), (3, k
 rng = np.random.default_rng(3); mo = [(blob(D(rng.uniform(-.5, .5), rng.uniform(-.5, .35), rng.uniform(1.3, 1.95)) * V(1, 1, .92), V(1, 1, 1) * .011 * S * rng.uniform(.6, 1.2)), 'Thorax') for _ in range(12)]; G.add('Motes', None, ((6, 4), (4, 3), None, None), sc(POD, .3), None, inst=mo)
 leg(G, 'L2', [D(*p) for p in ((.10, .22, .84), (.20, .22, .85), (.50, .18, 1.00), (.655, .16, .42), (.69, .16, 0))], .60, thorns=4, mat=SH(), knee=BONE)
 leg(G, 'L3', [D(*p) for p in ((.10, .42, .82), (.20, .46, .83), (.50, .60, .96), (.635, .66, .40), (.67, .70, 0))], .60, thorns=4, mat=SH(), knee=BONE)
-if __name__ == '__main__': G.main()
+if __name__ == '__main__': G.main(die=dict(roll=88, rest=('Trunk', 'Hips', 'Tergite', 'Head', 'Crest')))

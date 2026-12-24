@@ -46,11 +46,13 @@ class Giant(Creature):
     def occlusion(s, ray, P, N, n): return super().occlusion(ray, P + N * s.ao_off, N, n)
     def write(s, ms, path, lod):
         CK.write_glb(s, ms, path, clips=lod == 0)
-    def main(s):
+    def main(s, die=None):
+        """die: how the body comes to rest in its Die clip (see lie_down in the kit), where the old one ended propped up."""
         a = argparse.ArgumentParser(); a.add_argument('out'); a.add_argument('--size', type=int, default=2048); a.add_argument('--ss', type=int, default=1)
         a.add_argument('--rays', type=int, default=40); a.add_argument('--no-tex', action='store_true'); a.add_argument('-v', action='store_true'); a = a.parse_args()
         from PIL import Image
         os.makedirs(a.out, exist_ok=True); t0 = time.time(); s.layout(a.size); tri = []
+        if die: s.rig = copy.deepcopy(s.rig); CK.lie_down(s, **die)
         for l in range(4):
             ms = s.mesh(l); tri.append(sum(len(m['F']) for m in ms)); s.write(ms, f'{a.out}/{s.name}_lod{l}.glb', l)
             if l == 0: P = yup(np.concatenate([m['P'] for m in ms])); lo, hi = P.min(0), P.max(0)

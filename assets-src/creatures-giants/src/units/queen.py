@@ -65,4 +65,4 @@ for z, y in ((.075, -.02), (.0, -.075), (-.075, -.01), (.0, .07)): b = P[4] + V(
 spikes(G, 'Fingers', fi, sc(CLAW, .6), two=True, nu=6, nv=6)
 leg(G, 'L2', [D(*p) for p in ((.14, .18, .64), (.23, .18, .64), (.55, .14, .86), (.69, .12, .34), (.725, .12, 0))], .78, thorns=4)
 leg(G, 'L3', [D(*p) for p in ((.14, .42, .60), (.23, .44, .60), (.54, .54, .80), (.67, .62, .32), (.705, .66, 0))], .78, thorns=4)
-if __name__ == '__main__': G.main()
+if __name__ == '__main__': G.main(die=dict(roll=104, rest=('Gaster', 'Shield')))

@@ -206,8 +206,12 @@ class Creature:
         k = s.knots(p, l)
         if k is None: return None
         if len(p.lods[l]) > 2: fn = p.lods[l][2]        # a simpler stand-in shape at this level
+        if len(p.lods[l]) > 3: weight = p.lods[l][3]    # with its own weights
         us, vs = k; U, W = np.meshgrid(us, vs)
-        P = fn(U, W); N, du, dv = normals(fn, U, W)
+        P = fn(U, W); Un, Wn, sh = U, W, getattr(fn, 'share', None)
+        if sh and l >= 2:                       # far plates have no knots for their rounded rims: shade them as flat plates
+            o = U <= sh; t = clamp(np.where(o, U / sh, (U - sh) / (1 - sh)), .06, .94); Un = np.where(o, t * sh, sh + t * (1 - sh)); Wn = clamp(W, .12, .88)
+        N, du, dv = normals(fn, Un, Wn)
         for r in (0, -1):                       # closed tips: one normal for the whole ring
             if np.ptp(P[r], axis=0).max() < 1e-6:
                 n = unit(N[r].mean(0)); N[r] = n if np.linalg.norm(N[r].mean(0)) > .05 else N[r]
@@ -328,7 +332,7 @@ class Creature:
         from trimesh.ray.ray_pyembree import RayMeshIntersector
         ms = s.mesh(l); vv = np.concatenate([m['P'] for m in ms]); ff = np.concatenate([m['F'] for m in ms]); own = np.concatenate([[m['name']] * len(m['F']) for m in ms])
         t = trimesh.Trimesh(vv, ff, process=False); rng = np.random.default_rng(0); d = -unit(rng.normal(size=(n, 3))); c = (vv.max(0) + vv.min(0)) / 2
-        o = c - d * 4 + unit(np.cross(d, rng.normal(size=(n, 3)))) * (1.1 * np.sqrt(rng.random(n)))[:, None]
+        R = np.linalg.norm(vv.max(0) - vv.min(0)) / 2; o = c - d * R * 3 + unit(np.cross(d, rng.normal(size=(n, 3)))) * (.8 * R * np.sqrt(rng.random(n)))[:, None]
         h = RayMeshIntersector(t).intersects_first(o, d); g = h >= 0; b = np.einsum('ij,ij->i', np.cross(vv[ff[h, 1]] - vv[ff[h, 0]], vv[ff[h, 2]] - vv[ff[h, 0]]), d) > 0
         names, k = np.unique(own[h[g & b]], return_counts=True); return {a: round(float(x) / g.sum(), 6) for a, x in zip(names, k)}
 
@@ -515,3 +519,73 @@ def eye_mat(glow='#a8e05a', cell=.0060):
         lit = clamp(.55 + .35 * n + .3 * (r - .5)) * ed; g = srgb(glow)
         col = mix(srgb('#0c1206'), g * .45, lit * .6); return out(c, f * .0014, col, .09 + .12 * (1 - ed), emis=(lit ** 1.6 * .8)[..., None] * g)
     return m
+
+
+# ------------------------------------------------------------------------------------------- clips
+def qmul(a, b):
+    ax, ay, az, aw = np.moveaxis(a, -1, 0); bx, by, bz, bw = np.moveaxis(b, -1, 0)
+    return np.stack([aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz], -1)
+def qmat(q):
+    x, y, z, w = q; return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+class Clips:
+    """Reads and edits the clips of a rig (as read_glb gives it), in the glb's own axes."""
+    def __init__(s, rig):
+        s.j, b = rig; s.bin = bytearray(b); s.parent = {c: i for i, n in enumerate(s.j['nodes']) for c in n.get('children', [])}
+        s.name = {n.get('name'): i for i, n in enumerate(s.j['nodes'])}
+    def arr(s, i):
+        a = s.j['accessors'][i]; v = s.j['bufferViews'][a['bufferView']]; k = {'SCALAR': 1, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}[a['type']]
+        assert a['componentType'] == 5126 and not v.get('byteStride')
+        return np.frombuffer(s.bin, '<f4', a['count'] * k, v.get('byteOffset', 0) + a.get('byteOffset', 0)).reshape(-1, k) if k > 1 else np.frombuffer(s.bin, '<f4', a['count'], v.get('byteOffset', 0) + a.get('byteOffset', 0))
+    def track(s, clip, bone, path):
+        a = next(x for x in s.j['animations'] if x['name'] == clip); c = next(c for c in a['channels'] if c['target']['node'] == s.name[bone] and c['target']['path'] == path)
+        return s.arr(a['samplers'][c['sampler']]['output'])          # writable: changes go into the rig
+    def full(s, clip, bone, path, like):
+        """Gives a still track (two keys) as many keys as the bone `like` has. Call before any track()."""
+        a = next(x for x in s.j['animations'] if x['name'] == clip); ch = lambda b, p: next(c for c in a['channels'] if c['target']['node'] == s.name[b] and c['target']['path'] == p)
+        t0 = s.arr(a['samplers'][ch(like, 'rotation')['sampler']]['input']); sm = a['samplers'][ch(bone, path)['sampler']]; t, o = s.arr(sm['input']), s.arr(sm['output'])
+        if len(t) == len(t0): return
+        new = np.stack([np.interp(t0, t, o[:, i]) for i in range(o.shape[1])], 1).astype('<f4').tobytes()
+        s.bin = bytearray(bytes(s.bin) + b'\0' * (-len(s.bin) % 4)); s.j['bufferViews'].append({'buffer': 0, 'byteOffset': len(s.bin), 'byteLength': len(new)}); s.bin = bytearray(bytes(s.bin) + new)
+        s.j['accessors'].append({'bufferView': len(s.j['bufferViews']) - 1, 'componentType': 5126, 'count': len(t0), 'type': 'VEC4' if o.shape[1] == 4 else 'VEC3'})
+        a['samplers'].append({'input': a['samplers'][ch(like, 'rotation')['sampler']]['input'], 'output': len(s.j['accessors']) - 1, 'interpolation': 'LINEAR'}); ch(bone, path)['sampler'] = len(a['samplers']) - 1
+    def pose(s, clip, f):
+        """World matrix of every node at key f of a clip."""
+        T = {i: [np.array(n.get('translation', (0, 0, 0)), float), np.array(n.get('rotation', (0, 0, 0, 1)), float), np.array(n.get('scale', (1, 1, 1)), float)] for i, n in enumerate(s.j['nodes'])}
+        a = next(x for x in s.j['animations'] if x['name'] == clip)
+        for c in a['channels']:
+            o = s.arr(a['samplers'][c['sampler']]['output']); T[c['target']['node']][('translation', 'rotation', 'scale').index(c['target']['path'])] = o[min(f, len(o) - 1)].astype(float)
+        W = {}
+        def w(i):
+            if i not in W:
+                m = np.eye(4); m[:3, :3] = qmat(T[i][1]) * T[i][2]; m[:3, 3] = T[i][0]; W[i] = w(s.parent[i]) @ m if i in s.parent else m
+            return W[i]
+        for i in T: w(i)
+        return W
+    def skin(s, ms, clip, f):
+        """The mesh pieces' points (glb axes) at key f of a clip."""
+        sk = s.j['skins'][0]; ib = s.arr(sk['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1).astype(float); W = s.pose(clip, f)
+        M = np.stack([W[n] @ ib[i] for i, n in enumerate(sk['joints'])]); P = yup(np.concatenate([m['P'] for m in ms])); J = np.concatenate([m['J'] for m in ms]); w = np.concatenate([m['W'] for m in ms])
+        return np.einsum('nk,nkij,nj->ni', w, M[J, :3], np.c_[P, np.ones(len(P))])
+def bend_clip(cr, clip, bend, weight, root='Root'):
+    """Turns joints further up (-) or down (+) in one clip: bend={bone: degrees}, weight(t) 0..1 over the clip."""
+    c = Clips(cr.rig)
+    for b in bend: c.full(clip, b, 'rotation', root)
+    cr.rig = (c.j, c.bin)
+    for b, d in bend.items():
+        h = c.track(clip, b, 'rotation'); a = np.radians(d * weight(np.arange(len(h)) / (len(h) - 1))) / 2; h[:] = qmul(h.astype(float), np.stack([np.sin(a), 0 * a, 0 * a, np.cos(a)], -1))
+def lie_down(cr, clip='Die', root='Root', roll=120.0, full=180.0, start=.2, end=.7, rest=None, pitch=0.0, bend={}):
+    """A creature that dies by rolling onto its back (full degrees) rolls to `roll` instead and is set down so
+    that its lowest point rests on the ground. For horned or spined creatures, which the full roll props up.
+    rest: names (beginnings) of the parts
+    it comes to lie on; feet caught under them may press into the soil. bend={bone: degrees} lets the head or tail sag up or down as well. Only this clip is touched."""
+    c = Clips(cr.rig)
+    for b in bend: c.full(clip, b, 'rotation', root)
+    cr.rig = (c.j, c.bin); ro = c.track(clip, root, 'rotation'); tr = c.track(clip, root, 'translation'); n = len(ro); t = np.arange(n) / (n - 1); k = smooth(start, end, t)
+    a = np.radians((full - roll) * k) / 2; z = np.zeros(n); ro[:] = qmul(np.stack([z, z, np.sin(a), np.cos(a)], -1), ro.astype(float))
+    if pitch: a = np.radians(pitch * k) / 2; ro[:] = qmul(np.stack([np.sin(a), z, z, np.cos(a)], -1), ro.astype(float))
+    for b, d in bend.items():
+        h = c.track(clip, b, 'rotation'); a = np.radians(d * k) / 2; h[:] = qmul(h.astype(float), np.stack([np.sin(a), z, z, np.cos(a)], -1))
+    if not hasattr(cr, 'size'): cr.layout(2048)
+    ms = cr.mesh(1); on = np.concatenate([[rest is None or m['name'].startswith(rest)] * len(m['P']) for m in ms]); par = np.linalg.norm(c.pose(clip, 0)[c.parent[c.name[root]]][:3, 1]) if c.name[root] in c.parent else 1.0
+    for f in range(n):
+        y = c.skin(ms, clip, f)[:, 1]; lo = mix(y.min(), y[on].min(), k[f]); tr[f, 1] -= lo * (k[f] if lo > 0 else 1.0) / par
