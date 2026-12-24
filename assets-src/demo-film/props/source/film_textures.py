@@ -189,29 +189,60 @@ def _voronoi_ridge(H, W, ncell, seed):
     return up(ridge), up(cv)
 
 
-def charred(name, src="wood_frame"):
+def charred(name, src="wood_frame", ember=False):
     a, n, o = _load(src)
     H, W = a.shape[:2]
     L = luma(a)
-    ridge, cv = _voronoi_ridge(H, W, 900, 61)
-    crack = np.clip(1 - ridge / 7.0, 0, 1)                      # 1 on the cracks
-    cell = np.clip(ridge / 22.0, 0, 1)
-    ash = gaussian_filter(np.random.default_rng(62).random((H, W)).astype(f32), 14); ash = np.clip((ash - ash.mean()) / (ash.std() + 1e-6) * 0.5 + 0.35, 0, 1)
-    ash = np.clip((ash - 0.62) * 3, 0, 1) * 0.6
-    ember = np.clip(gaussian_filter(np.random.default_rng(63).random((H, W)).astype(f32), 40), 0, 1)
-    ember = np.clip((ember - ember.mean()) / (ember.std() + 1e-6) * 0.5 - 0.1, 0, 1)
-    char = np.array([0.045, 0.042, 0.040], f32)[None, None] * (0.55 + 1.3 * L[..., None]) * (0.65 + 0.5 * cell[..., None] * (0.6 + 0.8 * cv[..., None]))
-    char = char + np.array([0.020, 0.005, 0.0], f32) * crack[..., None] * 0.0
-    col = char * (1 - 0.85 * crack[..., None])                  # deep cracks are blackest
-    col = col + (np.array([0.30, 0.08, 0.02], f32) * (crack * ember * 0.22)[..., None])   # a faint ember glow in a few cracks
-    col = col * (1 - ash[..., None]) + np.array([0.22, 0.215, 0.20], f32) * (0.7 + 0.5 * L[..., None]) * ash[..., None]
-    h = np.clip(cell ** 0.6, 0, 1)
-    nrm = normal_from_h(gaussian_filter(h, 1.0), 6.0)
-    nrm = np.clip(0.5 * nrm + 0.5 * n + 0.25 * (0.5 - 0.5 * np.ones_like(nrm)), 0, 1)
-    nrm = nrm / np.maximum(np.linalg.norm(nrm * 2 - 1, axis=-1, keepdims=True), 1e-6) * 0 + nrm
-    ao = np.clip(0.35 + 0.65 * (1 - crack), 0, 1)
-    rg = np.clip(0.88 - 0.35 * ash + 0.0 * L, 0, 1)
+    ridge, cv = _voronoi_ridge(H, W, 700, 61)
+    crack = np.clip(1 - ridge / 8.0, 0, 1)                      # 1 on the cracks
+    cell = np.clip(ridge / 26.0, 0, 1)
+    rr = np.random.default_rng(62)
+
+    def blob(sig, seed, k=1.0, bias=0.0):
+        g = gaussian_filter(np.random.default_rng(seed).random((H, W)).astype(f32), sig)
+        return np.clip((g - g.mean()) / (g.std() + 1e-6) * 0.5 * k + 0.5 + bias, 0, 1)
+    ashm = np.clip((blob(18, 64) - 0.78) * 3.5, 0, 1) * 0.8 * (0.5 + 0.5 * cell)      # grey-white ash on the raised cell tops
+    brown = np.clip((blob(80, 65) - 0.66) * 4.0, 0, 1)                           # patches where the timber is only scorched
+    tone = 0.55 + 1.3 * L[..., None]
+    char = np.array([0.050, 0.046, 0.043], f32)[None, None] * tone * (0.55 + 0.7 * cell[..., None] * (0.6 + 0.8 * cv[..., None]))
+    col = char * (1 - 0.88 * crack[..., None])
+    scorch = a * np.array([0.55, 0.40, 0.28], f32) * 0.8
+    col = col * (1 - brown[..., None]) + scorch * brown[..., None]
+    col = col * (1 - ashm[..., None]) + np.array([0.50, 0.49, 0.46], f32) * (0.55 + 0.5 * L[..., None]) * ashm[..., None]
+    h = np.clip(cell ** 0.55, 0, 1)
+    nrm = normal_from_h(gaussian_filter(h, 1.0), 7.0)
+    nrm = np.clip(0.55 * nrm + 0.45 * n, 0, 1)
+    ao = np.clip(0.30 + 0.70 * (1 - crack), 0, 1)
+    rg = np.clip(0.88 - 0.3 * ashm + 0.0 * L, 0, 1)
     save(name, col, nrm, np.stack([ao, rg, np.zeros_like(ao)], -1))
+    if ember:
+        glow = np.clip(1 - ridge / 3.2, 0, 1) * np.clip((blob(45, 66) - 0.5) * 3.2, 0, 1)
+        glow = gaussian_filter(glow, 0.8)
+        emi = np.stack([glow * 1.0, glow * 0.30 * (0.6 + 0.8 * blob(20, 67)), glow * 0.04], -1)
+        Image.fromarray(u8(emi)).save(f"{OUT}/{name}_emissive.jpg", quality=92, subsampling=0)
+        print("saved", name, "emissive", flush=True)
+
+
+def ash_map(name, ember=False):
+    H = W = 2048
+    def blob(sig, seed, k=1.0):
+        g = gaussian_filter(np.random.default_rng(seed).random((H, W)).astype(f32), sig, mode="wrap")
+        return np.clip((g - g.mean()) / (g.std() + 1e-6) * 0.5 * k + 0.5, 0, 1)
+    big = blob(60, 91); mid = blob(14, 92); fine = blob(2.5, 93)
+    dark = np.clip((blob(40, 94) - 0.55) * 3, 0, 1)
+    base = 0.30 + 0.22 * mid + 0.08 * (fine - 0.5)
+    col = np.stack([base * 0.98, base, base * 0.96], -1) * (1 - 0.55 * dark[..., None]) * (0.75 + 0.4 * big[..., None])
+    h = 0.6 * mid + 0.4 * fine
+    nrm = normal_from_h(gaussian_filter(h, 1.2), 3.0)
+    ao = np.clip(0.6 + 0.4 * fine, 0, 1)
+    save(name, col, nrm, np.stack([ao, np.full((H, W), 0.97, f32), np.zeros((H, W), f32)], -1))
+    if ember:
+        r2, _ = _voronoi_ridge(H, W, 260, 95)
+        crack = np.clip(1 - r2 / 5.0, 0, 1) * np.clip((blob(50, 96) - 0.55) * 4, 0, 1)
+        crack = gaussian_filter(crack, 1.0)
+        emi = np.stack([crack, crack * 0.32, crack * 0.05], -1)
+        Image.fromarray(u8(emi)).save(f"{OUT}/{name}_emissive.jpg", quality=92, subsampling=0)
+        print("saved", name, "emissive", flush=True)
 
 
 def soot(name, src="plaster", dark=0.28):
@@ -327,4 +358,4 @@ def gilt():
 if __name__ == "__main__":
     for n in sys.argv[3:]:
         {"sashimono_red": lambda: sashimono("red"), "sashimono_indigo": lambda: sashimono("indigo"), "nobori": lambda: nobori(False), "nobori_mud": lambda: nobori(True), "feather": feather,
-         "lacquer": lacquer, "char": lambda: charred("char"), "soot_plaster": lambda: soot("soot_plaster"), "burnt_thatch": lambda: burnt_thatch("burnt_thatch"), "rust": rust, "hat": hat, "gilt": gilt}[n]()
+         "lacquer": lacquer, "char": lambda: charred("char"), "char_ember": lambda: charred("char_ember", ember=True), "ash": lambda: ash_map("ash"), "ash_ember": lambda: ash_map("ash_ember", True), "soot_plaster": lambda: soot("soot_plaster"), "burnt_thatch": lambda: burnt_thatch("burnt_thatch"), "rust": rust, "hat": hat, "gilt": gilt}[n]()
