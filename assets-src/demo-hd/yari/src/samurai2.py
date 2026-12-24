@@ -204,10 +204,10 @@ def body_solid(c, mask, name, mat, uvfn, target_tris=None):
         import fast_simplification as fs
         V0, F0 = V, F
         done = False
-        for mult in (1.0, 1.3, 1.7, 2.2, 3.0):
-            for agg in (7, 4, 2):
+        for mult in (1.0, 1.1, 1.2, 1.3, 1.45, 1.6, 1.8, 2.0, 2.3, 2.6, 3.0, 3.5, 4.0, 5.0):
+            for agg in (7, 4, 5, 2):
                 V2, F2 = fs.simplify(V0.astype(np.float32), F0.astype(np.int32),
-                                     target_reduction=max(0.0, 1 - target_tris * mult / len(F0)), agg=agg)
+                                     target_reduction=max(0.0, 1 - target_tris * mult / len(F0)), **({'agg': agg} if agg else {}))
                 t = Part(name, mat, V2.astype(float), F2.astype(int), np.zeros((len(V2), 2)))
                 t.fix()
                 if t.watertight()[0] and t.volume() > 0:
