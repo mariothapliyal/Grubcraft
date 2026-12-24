@@ -284,6 +284,12 @@ impl Running {
         }
         self.leave_marks();
         self.fell_scenery();
+        let units = &self.units;
+        self.tracks.tick(
+            &self.world,
+            self.heightmap.tiles,
+            (&units.stats, &units.roles, &units.breakers),
+        );
         self.check_replay_divergence();
         if self.online.is_some() {
             let tick = self.world.tick_count();

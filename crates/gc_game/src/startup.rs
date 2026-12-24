@@ -532,6 +532,7 @@ impl App {
             river_picture: Default::default(),
             land: Default::default(),
             scars: Default::default(),
+            tracks: Default::default(),
             data_label: format!(
                 "{:016x}   {} unit types",
                 game_data.short_hash(),

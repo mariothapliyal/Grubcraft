@@ -347,6 +347,7 @@ mod talk;
 #[cfg(test)]
 mod titan_golden;
 mod titan_ui;
+mod tracks;
 mod unfinished;
 mod updater;
 mod viewer;
@@ -1139,6 +1140,8 @@ struct Running {
     land: land::LandView,
     /// Turned earth and worn tracks on the ground.
     scars: scars::ScarView,
+    /// Where regiments have gone, for a scout to read.
+    tracks: tracks::Tracks,
     /// Data hash and size, for the overlay.
     data_label: String,
     seed: u64,
@@ -2610,6 +2613,7 @@ impl Running {
         } else {
             0.0
         };
+        let (fog, reveal) = (&self.fog, self.reveal_all);
         self.scars.update(
             self.last_frame,
             &mut self.renderer,
@@ -2617,6 +2621,7 @@ impl Running {
             (self.sandbox.side, self.reveal_all),
             self.heightmap.tiles,
             pace,
+            (&self.tracks, &|tile| reveal || fog.sees_tile(tile)),
         );
         let fx_speed = pace * self.effects.time_scale();
         self.renderer.set_effects_speed(fx_speed);

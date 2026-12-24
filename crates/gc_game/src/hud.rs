@@ -786,6 +786,27 @@ impl Running {
         Some((CAMP | i as u64, title, lines))
     }
 
+    /// The tracks on the ground under the mouse, for their tooltip: the
+    /// last thing asked, after regiments, buildings and everything else.
+    fn tracks_under_cursor(&self) -> Option<(u64, String, Vec<String>)> {
+        const TRACKS: u64 = 1 << 58;
+        if !self.can_hover_world() {
+            return None;
+        }
+        let p = self.ground_under_cursor()?;
+        let tile = (p.x.floor() as i32, p.y.floor() as i32);
+        let side = self.sandbox.side;
+        let (title, lines) = self.tracks.tip(
+            tile,
+            self.world.tick_count(),
+            |t| self.reveal_all || self.fog.sees_tile(t),
+            // A replay reads everyone's; a match, only other sides'.
+            |p| self.watching.is_some() || !self.world.stances().allied(side, p),
+        )?;
+        let id = TRACKS | (tile.1 as u64) << 16 | tile.0 as u64;
+        Some((id, title, lines))
+    }
+
     /// The regiment in the world the mouse is over, and whether it is an
     /// enemy's: a visible enemy block first, else one of yours. `None` over
     /// the HUD, while dragging a box, or off the window.
@@ -906,6 +927,7 @@ impl Running {
         // Not a regiment, then maybe a creep camp or an item.
         let thing = if hover.is_none() {
             self.camp_or_item_under_cursor()
+                .or_else(|| self.tracks_under_cursor())
         } else {
             None
         };
