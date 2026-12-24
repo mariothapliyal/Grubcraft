@@ -172,7 +172,7 @@ class Folk:
             q = raw[tr.query(X)[1]]; W = base(q) @ self.T; x = q[:, 0] * sx; w = W[:, i['Wrist.' + s]].copy(); W[:, i['Wrist.' + s]] = 0; W[:, i['LowerArm.' + s]] += w; return W
         self.sw = getattr(self, 'sw', {}); self.sw[s] = wf; self.U.add(name + s, (V, F), mat, wf, int(tri * 1.5), sheet=True, imp=imp * 1.4, single=bool(cuffmat))
         if cuffmat:
-            t = np.linspace(0, 2 * np.pi, 40, endpoint=False); c = G[:, -1].mean(0); R0 = np.linalg.norm(G[:, -1] - c, axis=1).mean() + .004; pr = [(-.004, -.004), (.003, .004), (.007, .002), (.010, -cuffw * .35), (.011, -cuffw * .7), (.007, -cuffw), (-.004, -cuffw + .002)]
+            t = np.linspace(0, 2 * np.pi, 40, endpoint=False); c = G[:, -1].mean(0); R0 = np.linalg.norm(G[:, -1] - c, axis=1).mean() + .004; pr = [(-.004, -.004), (.003, .004), (.007, .002), (.010, -cuffw * .35), (.011, -cuffw * .7), (.007, -cuffw), (-.004, -cuffw + .002), (-.020, -cuffw * .5), (-.036, -cuffw * .45)]
             C = np.array([[(c[0] + sx * dx, c[1] + np.cos(a) * (R0 + dr), c[2] + np.sin(a) * (R0 + dr)) for a in t] for dr, dx in pr]); V, F = grid(C, True); V = V + nz((V - c) * [0, 1, 1]) * (.004 * fbm(V, 28, 3, 7))[:, None]; V, F = axial(V, F); rawc = V.copy(); V = self.armfix(V, s); tc = cKDTree(V)
             def wc(X): W = np.zeros((len(X), len(self.rig.names))); W[:, i['LowerArm.' + s]] = 1; return W
             self.U.add('Cuff' + s, (V, F), cuffmat, wc if x1 > .36 else wf, 260, mods=[('SUBSURF', dict(levels=1))], dens=1.0, g3=('drop',))
