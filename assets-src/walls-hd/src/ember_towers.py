@@ -82,7 +82,7 @@ def pot(p, c, s=1.0, lit=True, lods=ALL):
     prof = [(0.09, 0.0), (0.18, 0.08), (0.205, 0.2), (0.16, 0.32), (0.095, 0.38), (0.115, 0.43)]
     lathe(p, 'clay', c, [(a * s, b * s) for a, b in prof], lods=lods, low=(6, 4), lowprof=[(a * s, b * s) for a, b in (prof[0], prof[2], prof[5])])
     c = np.asarray(c, float)
-    lathe(p, 'ember' if lit else 'rope', c + (0, 0, 0.415 * s), [(0.108 * s, 0), (0.07 * s, 0.03 * s), (0.001, 0.045 * s)], sides=8, lods=lods, low=(6, 4))
+    lathe(p, 'ember' if lit else 'rope', c + (0, 0, 0.415 * s), [(0.111 * s, 0), (0.07 * s, 0.03 * s), (0.001, 0.045 * s)], sides=10, lods=lods, low=(6, 4))
     p.lashing(c + (0, 0, 0.215 * s), (0, 0, 1), 0.200 * s, 0.07 * s, lods=(0,), turns=3)
 
 
@@ -189,6 +189,28 @@ def halves(p, chunks):
                         loop.append(j)
                     if len(loop) > 2:
                         caps.append((V[loop], [tuple(range(len(loop)))], q['lods'], tag(new[-1])))
+    for l in (0, 2):        # the cut side of a big roof, filled up to the edge of its first row of tiles
+        for sx in (1, -1):
+            n = tag(dict(c=np.array([sx * 0.3, 0, 99.0]), tag='roof'))
+            M = [q['V'] for q in new if q['tag'] == 'roof' and l in q['lods'] and len(q['F']) > 3 and np.ptp(q['V'][:, 0]) < 0.2 and np.ptp(q['V'][:, 1]) > 0.5 and tag(q) == n]
+            if not M:
+                continue
+            M = np.vstack(M)
+            x0 = (M[:, 0] * sx).min()
+            M = M[M[:, 0] * sx < x0 + 0.02]
+            z0 = M[:, 2].min()
+            for sy in (1, -1):
+                E = {}
+                for v in M[M[:, 1] * sy > 0]:
+                    k = round(float(v[1]), 2)
+                    E[k] = min(E.get(k, 99), float(v[2]))
+                if len(E) < 2:
+                    continue
+                k = sorted(E)
+                m = len(k)
+                V = np.array([((x0 + 0.004) * sx, y, E[y] + 0.012) for y in k] + [((x0 + 0.004) * sx, y, z0 - 0.02) for y in k])
+                F = [(i, i + 1, i + 1 + m, i + m) for i in range(m - 1)]
+                caps.append((V, F if sx > 0 else [tuple(reversed(f)) for f in F], (l,), n))
     p.lo = new
     for V, F, lods, t in caps:
         p.tag = t
