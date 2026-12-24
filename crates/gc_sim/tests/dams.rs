@@ -138,10 +138,14 @@ fn land(l: Land) -> World {
         turn_rate: 180 * 65_536 / 360,
         ..DRILL_UNITS[0]
     };
+    let ram = UnitStats {
+        mass: gc_sim::Mass::Heavy,
+        ..DRILL_UNITS[0]
+    };
     let mut w = World::new(&MatchSetup {
         seed: l.seed,
         capacities: Capacities { regiments: 16 },
-        units: &[worker, DRILL_UNITS[0]],
+        units: &[worker, DRILL_UNITS[0], ram],
         map_tiles: l.map as u32,
         nav: &nav,
         teams: l.teams,
@@ -254,6 +258,12 @@ fn land(l: Land) -> World {
                 supply: 1,
                 tier: 1,
                 clearing: l.style,
+                ..ConquestUnit::default()
+            },
+            ConquestUnit {
+                supply: 1,
+                tier: 1,
+                engine: Some(gc_sim::siege_kit::Engine::Ram),
                 ..ConquestUnit::default()
             },
         ],
@@ -1318,6 +1328,52 @@ fn a_channel_fills_from_the_river_and_leaves_the_gate_its_crossing() {
     run(&mut w, 60);
     assert_eq!(full(&w), 0);
     assert!(w.nav().walkable(1, at(0)));
+}
+
+/// As a reservoir comes up over a ford, it is too high for a siege engine
+/// before it is too high for foot.
+#[test]
+fn a_ford_running_high_stops_a_ram_before_it_stops_foot() {
+    let mut w = world(ClearStyle::STANDARD);
+    dam(&mut w);
+    let ford = (FORD.start + 2, RIVER.start + 1);
+    let high = |w: &World| w.flood().rivers().too_high_for_engines(ford.0, ford.1);
+    assert!(!high(&w));
+    for _ in 0..FILL_SECONDS {
+        if high(&w) {
+            break;
+        }
+        run(&mut w, 1);
+    }
+    assert!(high(&w) && !w.flood().rivers().shuts(ford.0, ford.1));
+    let from = |x: i32| mid((x, RIVER.start - 4));
+    let (foot, ram) = (spawn(&mut w, 0, 1, from(3)), spawn(&mut w, 0, 2, from(6)));
+    for regiment in [foot, ram] {
+        let target = mid((ford.0, RIVER.end + 4));
+        assert!(order(
+            &mut w,
+            Command::MoveTo {
+                regiment,
+                target,
+                facing: None,
+                files: 0,
+                pace: Fx::ZERO,
+                brigade: 0,
+            },
+        ));
+    }
+    let wading = |w: &World, r| {
+        let p = w.regiments.get(r).unwrap().position;
+        FORD.contains(&p.x.floor_int()) && river(p.y.floor_int())
+    };
+    let (mut foot_in, mut ram_in) = (false, false);
+    for _ in 0..12 * gc_sim::TICKS_PER_SECOND {
+        w.tick(&[]);
+        foot_in |= wading(&w, foot);
+        ram_in |= wading(&w, ram);
+    }
+    assert!(foot_in, "foot wade in");
+    assert!(!ram_in, "the ram goes round by the dam's walkway");
 }
 
 /// A line drawn aslant steps from corner to corner: the water follows it.
