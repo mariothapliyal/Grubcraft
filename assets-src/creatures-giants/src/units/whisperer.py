@@ -32,27 +32,27 @@ def ant(b, d, L, lv):
     ant(tip, unit(d + V(.05, -.1, .5)), L * .55, lv - 1)
 ant(D(.055, -.14, 1.61), unit(V(.40, -.12, 1.0)), .29 * S, 2)
 for i, l in enumerate(st):
-    kv = l[0][0].kv; G.add2(f'Antler{i}', None, ((8 - i, kv), (5, kv[[0, 1, 3, 6]]), (3, kv[[0, 1, 6]]) if i < 2 else None, (3, kv[[0, 1, 6]]) if i < 2 else None), sc(FUN, .4), None, inst=l, feat=lambda u, v: dict(crease=.5 * smooth(.5, 1, np.abs(np.sin(v * 25)))), dens=1.4)
-G.add2('Pods', None, ((8, 5), (5, 4), (4, 3), (4, 2)), sc(POD, .35), None, inst=pods, dens=1.4)
+    kv = l[0][0].kv; G.add2(f'Antler{i}', None, ((8 - i, kv), (5, kv[[0, 1, 3, 6]]), (3, kv[[0, 1, 6]]) if i < 2 else None, (3, kv[[0, 1, 6]]) if i < 1 else None), sc(FUN, .4), None, inst=l, feat=lambda u, v: dict(crease=.5 * smooth(.5, 1, np.abs(np.sin(v * 25)))), dens=1.4)
+G.add2('Pods', None, ((8, 5), (5, 4), (4, 3), (3, 2)), sc(POD, .35), None, inst=pods[::2], dens=1.4); G.add2('Pods2', None, ((8, 5), (5, 4), (4, 3), None), sc(POD, .35), None, inst=pods[1::2], dens=1.4)
 # ---- veil: ragged strips
-def strip(k, off, ln, out_, back, wd, th=.010):
+def strip(k, off, ln, out_, back, wd, th=.018):
     wd_ = unit(V(.72, .69, 0) if k else V(.5, .85, 0)); nn = V(wd_[1], -wd_[0], 0)
     def Q(v, t):
         rag = 1 - .20 * np.abs(np.sin((t * 2.5 + k * .37) * np.pi)) ** 1.5 * v; s = v * rag; w = wd * (.45 + .75 * np.sin(np.pi * clamp(.15 + .62 * s))) * (1 - .22 * np.exp(-((v - .7 + .05 * k) / .04) ** 2) * (t > .5) * (2 * t - 1))
         c = np.stack([off + out_ * s ** 1.5 + .025 * np.sin(5 * s + k), .11 + .02 * k + back * s ** .85, 1.385 - .030 * k - ln * s + .03 * np.sin(np.pi * s)], -1)
-        return (c + wd_ * (w * (t - .5))[..., None] + nn * ((.024 * np.sin(t * 2.2 * 2 * np.pi + 3 * s + k) + .02 * np.sin(4 * s + 2 * k)) * smooth(0, .3, v))[..., None]) * S
+        return (c + wd_ * (w * (t - .5))[..., None] + nn * ((.020 * np.sin(t * 1.4 * 2 * np.pi + 3 * s + k) + .02 * np.sin(4 * s + 2 * k)) * smooth(0, .3, v))[..., None]) * S
     f = slab(lambda v, t: (Q(v, t), plate_normal(Q, v, t)), th, share=.5, edge=.04, edge_s=.02)
     def feat(u, v): t = np.where(u <= .5, u / .5, 1 - (u - .5) / .5); return dict(edge=np.minimum(np.minimum(t, 1 - t) * wd, np.minimum(v + .05, 1 - v) * ln) * S, rib=clamp(1 - np.abs(np.sin((t * 2 + .1 * np.sin(5 * v)) * np.pi)) / .07) * .8, v=v)
     f.feat = feat; return f
 for k, a in enumerate(((.085, 1.30, .10, .44, .15), (.115, 1.22, .20, .30, .16), (.13, 1.26, .30, .14, .15), (.125, 1.02, .33, -.02, .12))):
-    f = strip(k, *a); G.add2(f'Veil{k}', f, sheet_lods(lambda th, k=k, a=a: strip(k, *a, th), 7, 13, k in (0, 2)), sc(membrane('#3a2142', '#8f6488', '#24121f', cell=.06, rough=.45, team=lambda c: smooth(.60, .63, c.get('v')) * smooth(.77, .74, c.get('v'))), .8), 'Thorax', feat=f.feat, dens=.8)
+    f = strip(k, *a); G.add2(f'Veil{k}', f, sheet_lods(lambda th, k=k, a=a: strip(k, *a, th), 9, 14, k == 0), sc(membrane('#3a2142', '#8f6488', '#24121f', cell=.06, rough=.45, team=lambda c: smooth(.60, .63, c.get('v')) * smooth(.77, .74, c.get('v'))), .8), 'Thorax', feat=f.feat, dens=.8)
 cl = sweep(Path([D(.0, .125, 1.39), D(.10, .10, 1.385), D(.155, .02, 1.36), D(.12, -.06, 1.33)]), [(0, .024 * S), (.1, .030 * S), (.5, .034 * S), (.85, .026 * S), (1, 0)]); G.add2('Yoke', cl, ((9, 12), (6, 6), (4, 4), None), sc(BONE, K), 'Thorax', feat=lambda u, v: dict(edge=.03))
 # ---- arms and fingers
 P = [D(*p) for p in ((.09, -.02, 1.27), (.17, -.08, 1.30), (.42, -.34, 1.18), (.38, -.60, 1.255), (.335, -.72, 1.305))]; arm(G, 'L1', P, .36, mat=SH(), knee=BONE)
 fi, fp = [], []
 for o, up in ((-1, .10), (0, .20), (1, .12), (1.9, -.12)):
     d = unit(V(o * .30 - .05, -.8, .35 + up)); ln = (.205 if o < 1.5 else .13) * S; b = P[4] + V(o * .010, .0, 0); tip = b + d * ln; fi.append((sweep(Path([b - d * .01, b + d * ln * .45 + V(0, 0, .030), tip]), [(0, 0), (.02, .014 * S), (.3, .010 * S), (.42, .0135 * S), (.52, .009 * S), (.72, .011 * S), (1, 0)]), 'L1.tarsus')); fp.append((pod(tip + d * .010, .025 * S), 'L1.tarsus'))
-kv = fi[0][0].kv; G.add2('Fingers', None, ((7, kv), (4, kv[[0, 1, 3, 6]]), (3, kv[[0, 1, 6]]), None), sc(SH(), .4), None, inst=fi, feat=lambda u, v: dict(edge=.02), dens=1.1); G.add2('Fingerpods', None, ((8, 5), (5, 4), (4, 3), (4, 2)), sc(POD, .3), None, inst=fp, dens=1.3)
+kv = fi[0][0].kv; G.add2('Fingers', None, ((7, kv), (4, kv[[0, 1, 3, 6]]), (3, kv[[0, 1, 6]]), None), sc(SH(), .4), None, inst=fi, feat=lambda u, v: dict(edge=.02), dens=1.1); G.add2('Fingerpods', None, ((8, 5), (5, 4), (4, 3), None), sc(POD, .3), None, inst=fp, dens=1.3)
 rng = np.random.default_rng(3); mo = [(blob(D(rng.uniform(-.5, .5), rng.uniform(-.5, .35), rng.uniform(1.3, 1.95)) * V(1, 1, .92), V(1, 1, 1) * .011 * S * rng.uniform(.6, 1.2)), 'Thorax') for _ in range(12)]; G.add('Motes', None, ((6, 4), (4, 3), None, None), sc(POD, .3), None, inst=mo)
 leg(G, 'L2', [D(*p) for p in ((.10, .22, .84), (.20, .22, .85), (.50, .18, 1.00), (.655, .16, .42), (.69, .16, 0))], .60, thorns=4, mat=SH(), knee=BONE)
 leg(G, 'L3', [D(*p) for p in ((.10, .42, .82), (.20, .46, .83), (.50, .60, .96), (.635, .66, .40), (.67, .70, 0))], .60, thorns=4, mat=SH(), knee=BONE)

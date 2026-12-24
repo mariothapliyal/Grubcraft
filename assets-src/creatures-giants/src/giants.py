@@ -310,7 +310,7 @@ def abdomen(G, ax, R, S, ry, n, team, K, mats, t0=.06, tl=2.0, name='Tergite', a
     f = ringed(ax, lambda t: float(R(t)) * S, n + 1, ry=ry); G.add('AbdBelly', f, tube_lods(f, 18, 12, 8, 6), sc(blend_mat(belly or chitin(tone=BLACKENED, rim=.022, pit=.012, mud=.4), flesh(), 'skin'), K), 'Abd', feat=f.feat, dens=.7); ed = np.linspace(t0, .965, n + 1)
     for i in range(n):
         p = backplate(ax, lambda t: (R(t) * S * .99, R(t) * S * ry), ed[i], ed[i + 1] + .03, *arc, lift=.005 * S, rise=rise * S, thick=.018 * S, bow=.12, flare=.014 * S, keel=.008 * S)
-        G.add(f'{name}{i}', p, plate_lods(p, 15, 7), sc(mats(band() if i in team else None), K), 'Abd', feat=p.feat, dens=.9)
+        G.add(f'{name}{i}', p, plate_lods(p, 15, 7, l3=i in team), sc(mats(band() if i in team else None), K), 'Abd', feat=p.feat, dens=.9)
 def sheet_us(n):
     """Knots for a thin slab with share .5: the same stations on both faces, so neither pokes through the other."""
     a = np.r_[0, .012, np.linspace(.05, .95, n), .988, 1] if n > 3 else np.linspace(0, 1, n + 2); return np.r_[a * .5, .5 + a[1:] * .5]
