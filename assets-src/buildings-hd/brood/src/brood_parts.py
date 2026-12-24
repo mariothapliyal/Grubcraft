@@ -157,7 +157,7 @@ def wreck(s, B, mat, seed=1, looks='R', n=5, height=.33, name='wreck', dens=.45,
     """Rubble: the core sunk to a burst heap with broken plates strewn over it and Grub leaking out."""
     X = B(np.linspace(0, 1, 41)[:, None], np.linspace(-1.57, 1.57, 41)[None]).reshape(-1, 3); lo, hi = X.min(0), X.max(0); h = (hi[2] - max(lo[2], 0)) * height * .97
     f = move(lathe([(0, h), (.30, h * .97), (.58, h * .80), (.80, h * .50), (.95, h * .12), (1.0, -.12), (.97, -.30), (0, -.34)], n=2.3, rm=lobes(seed, .05)), np.diag([(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, 1]), ((hi[0] + lo[0]) / 2, (hi[1] + lo[1]) / 2, 0))
-    s.add(name + '_core', lumpy(f, min(.13, h * .28), 1.6, seed + 3, 3), S.crack(S.meat(k=3.2, tone=('#2c141a', '#6e3b3e'), wet=.4), 9, size=.7, seep=.35), looks, dens=.3, imp=.7)
+    s.add(name + '_core', lumpy(f, min(.13, h * .28, .11 * min(hi[0] - lo[0], hi[1] - lo[1])), 1.6, seed + 3, 3), S.crack(S.meat(k=3.2, tone=('#2c141a', '#6e3b3e'), wet=.4), 9, size=.7, seep=.35), looks, dens=.3, imp=.7)
     g = np.random.default_rng(seed); I = []; W = np.ptp(B(np.array(.5), np.linspace(-1.5, 1.5, 9))[:, 0]); D = np.ptp(B(np.linspace(0, 1, 9), np.array(0.))[:, 1])
     for i in range(n):          # shards: a part of a plate each, its ends broken
         p0 = g.uniform(.15, .55); w = g.uniform(.24, .34); q0 = g.uniform(-1.3, .5); q = plate(B, p0, p0 + w, q0, q0 + g.uniform(.65, 1.0), thick=.10, seed=seed + i, wave=.02, keel=0)

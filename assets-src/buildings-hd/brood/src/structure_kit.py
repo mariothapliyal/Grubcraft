@@ -323,6 +323,7 @@ class Structure:
         own = [int(np.argmin([np.linalg.norm(cen[k] - cen[c]) for c in ch])) for k in range(len(units))]; res = [[] for _ in ch]
         for lod in range(4):
             eps = s.tolerance('4', lod)
+            for p in s.parts: p.fine = 1.0
             while True:
                 use = [k for k, (p, i, c, _) in enumerate(units) if not s.drop(p, eps, lod) or k in ch]
                 if sum(2 * (len(a) - 1) * (len(b) - 1) for k in use for a, b in [units[k][0].knots(eps)]) <= s.budget[lod] * (1.0 if lod < 3 else 1.6) or eps > 2: break
@@ -333,7 +334,8 @@ class Structure:
                     ms = [m for k in use if own[k] == j for m in s.tile(units[k][0], units[k][1].fn, *units[k][0].knots(e), units[k][2])]
                     if sum(len(m['F']) for m in ms) and sum(s.holes(ms=ms, n=20000).values()) < .02: break
                     e *= .72
-                res[j].append(ms)
+                n = lambda q: sum(len(m['F']) for m in q)
+                res[j].append(ms if not lod or n(ms) <= n(res[j][-1]) else res[j][-1])
         return res
 
     # ---- write
