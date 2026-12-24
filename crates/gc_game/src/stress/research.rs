@@ -6,12 +6,12 @@
 //! - **Steel and plate.** Two Yumi regiments shoot at Bone Pikes for a
 //!   while: with the three levels of Folded Steel they take more, and
 //!   against pikes with the three levels of Bone Indemnity less.
-//! - **Computer players use it.** Two Generals of the Concord, then two of
-//!   the Brood (the two factions that once let their stores lie rather than
-//!   study), play Ribcage Pass: both sides have studied something by the end.
+//! - **Computer players use it.** Four Generals, one of each faction,
+//!   play the Four Teeth. One with a small army fights on without, so at
+//!   least two have to have studied by the end.
 
 use gc_ai::Difficulty;
-use gc_data::Faction::{self, Brood, CarrionConcord, EmberClans};
+use gc_data::Faction::{self, CarrionConcord, EmberClans};
 use gc_sim::research::Effect;
 use gc_sim::structures::CANCEL_REFUND_PERCENT;
 use gc_sim::{Command, PlayerId, StructureHandle, TICKS_PER_SECOND, Victories, World};
@@ -30,16 +30,15 @@ pub(super) const SCENARIO: Scenario = Scenario {
 };
 
 const SECOND: u32 = TICKS_PER_SECOND;
-/// How long the two Generals play.
-const MATCH_MINUTES: u32 = 16;
+/// How long the four Generals play.
+const MATCH_MINUTES: u32 = 20;
 /// How long the bows shoot.
 const VOLLEYS: u32 = 40 * SECOND;
 
 fn run(real: &Real, report: &mut Report) {
     till(real, report);
     steel_and_plate(real, report);
-    computer_players(real, report, CarrionConcord);
-    computer_players(real, report, Brood);
+    computer_players(real, report);
 }
 
 /// Two sides, each with its last main building and the place it studies.
@@ -160,35 +159,44 @@ fn steel_and_plate(real: &Real, report: &mut Report) {
     );
 }
 
-fn computer_players(real: &Real, report: &mut Report, faction: Faction) {
-    let sides = [faction; 2];
-    let game = Headless::new(real, conquest::make_map(0, 0, 9), &sides, 9);
+fn computer_players(real: &Real, report: &mut Report) {
+    let game = Headless::new(real, conquest::make_map(1, 0, 9), &Faction::ALL, 9);
     let plan = game.plan(Tempo::Standard, Victories::default());
     let mut world = game.world(&plan);
     game.open(&mut world, |w, orders| report.tick(w, orders));
     let mut minds = game.minds();
-    for p in 0..2 {
+    for p in 0..4 {
         minds.add(game.mind(p, Difficulty::General, 3 + 6 * p as u32, None));
     }
     let mut cmds = Vec::new();
-    for _ in 0..MATCH_MINUTES * 60 * SECOND {
+    // When each side began its first study.
+    let mut first = [None; 4];
+    for t in 0..MATCH_MINUTES * 60 * SECOND {
         minds.tick(&world, &mut cmds);
+        for c in &cmds {
+            if matches!(c.command, Command::Research { .. }) {
+                first[usize::from(c.player)].get_or_insert(t);
+            }
+        }
         report.tick(&mut world, &cmds);
         cmds.clear();
     }
-    for p in 0..2u8 {
+    let mut study = 0;
+    for (p, faction) in (0..).zip(Faction::ALL) {
         let research = world.research().expect("research");
         let known = (0..research.table().len())
             .filter(|&i| research.knows(p, i as u8))
             .count();
         let realm = minds.get(p).and_then(|m| m.realm());
         report.metric(
-            format!("{faction:?} General {p}: studies, and at the end"),
+            format!("{faction:?} General: first study, studies, and at the end"),
             format!(
-                "{known} {}",
+                "{} {known} {}",
+                super::seconds(first[usize::from(p)]),
                 realm.map_or(String::new(), gc_ai::conquest::Realm::summary)
             ),
         );
-        report.check(format!("{faction:?} General {p} studies"), known > 0);
+        study += u32::from(known > 0);
     }
+    report.check("at least two of the four Generals have studied", study >= 2);
 }

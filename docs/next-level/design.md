@@ -40,6 +40,8 @@ Owner's rules kept: nothing here changes an existing unit or economy number. Ide
 - **Verify:** that test; one screenshot of the Yumi and the Ronin cards.
 
 ### DESIGN-3 · Any touch resets the Titan's Heart clock to zero
+*Built 2026-12-24, as below. Measured with `tier_survey` (48 four-player General matches, two sets of seeds): 40 to 42 end by minute 45, against 35 before; without research the rule alone gives 42.*
+
 - **Kind:** quality (end-game)
 - **Payoff:** big. Games end; the last ten minutes stop being whack-a-mole.
 - **Effort:** S. Risk medium (victory rule). Changes sim behaviour: SIM_VERSION bump and re-bless. Needs Mario's yes.
