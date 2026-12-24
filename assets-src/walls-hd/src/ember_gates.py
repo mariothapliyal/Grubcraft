@@ -264,7 +264,7 @@ def gatehouse(name, seed, top=None, crack=None, peel=0.32):
             p.box('black', (sx * 0.36, cy, 1.73), (0.08, 0.455, 0.075), lods=(0,))        # fills the wedge under the tiles
             p.box('black', (sx * 0.325, cy, 1.805), (0.045, 0.46, 0.09), lods=(0,))       # and the back of their top edge
         p.tag = 'cloth'
-        p.cloth((0.375, cy - 0.12, 1.60), (0, 1, 0), (0, 0, -1), 0.24, 0.80, wave=0.015, lods=(0, 2, 3), nu=4, nv=6, crest=0.2, N=(1, 0, 0), tatter=0.4 if crack else 0) if p.top(0, cy) > 1.7 else None
+        p.cloth((0.425, cy - 0.12, 1.60), (0, 1, 0), (0, 0, -1), 0.24, 0.80, wave=0.015, lods=(0, 2, 3), nu=4, nv=6, crest=0.2, N=(1, 0, 0), tatter=0.4 if crack else 0) if p.top(0, cy) > 1.7 else None
     # lintels and the walkway
     p.tag = 'frame'
     for x in (-0.31, 0.0, 0.31):
@@ -294,7 +294,7 @@ def gatehouse(name, seed, top=None, crack=None, peel=0.32):
         p.tag = 'cloth'
         if p.top(0, 0) > DZ + 0.3:
             for y in (-0.75, 0.0, 0.75):
-                p.cloth((sx * 0.485, y - sx * 0.31, DZ + 0.30), (0, sx, 0), (0, 0, -1), 0.62, 0.42, wave=0.014, lods=(0, 2, 3), nu=5, nv=3, crest=0.26, N=(sx, 0, 0))
+                p.cloth((sx * 0.525, y - sx * 0.31, DZ + 0.30), (0, sx, 0), (0, 0, -1), 0.62, 0.42, wave=0.014, lods=(0, 2, 3), nu=5, nv=3, crest=0.26, N=(sx, 0, 0))
         p.tag = 'trim'
     # roofed turrets at both ends: men still pass beneath
     zt = 3.62
