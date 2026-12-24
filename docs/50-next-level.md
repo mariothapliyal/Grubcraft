@@ -217,12 +217,13 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 3d. The hands of the genre (UI-5, GAME-APP-6) | built 2026-12-23: select by type, a group bar, Tab between types, several buildings at once | #513 |
 | 3, part two. Plates, grid buttons that explain themselves, islands at the screen's foot (UI-9, -10, -11, PRESENTATION-8) | built 2026-12-23: a plate over every regiment, buttons that say what is missing, and a minimap, tray and grid with the field between them; the economy is always whole at 1280 wide | #515 |
 | 3f. A camera with weight (GAME-APP-10) | built 2026-12-23 | #513 |
-| 3g. Colour-blind palettes, banners, settings in pages (UI-12, -13, GAME-APP-11) | built 2026-12-23; rebinding the keys (UI-14) still to come | #513 |
+| 3g. Colour-blind palettes, banners, settings in pages (UI-12, -13, GAME-APP-11) | built 2026-12-23; rebinding the keys (UI-14) built 2026-12-24 on the Controls page | #513, #522 |
 | 3h. The first ten minutes (UI-8, -17, DESIGN-10) | built 2026-12-23: Skirmish from the menu, a lobby that remembers, a welcome card, tutorial rings | #513 |
 | 4. A battle of thousands sounds like one (PRESENTATION-5) | built 2026-12-24: loudness that grows with the battle, marching, hooves, crowd and rumble, charges that crash, volleys that ripple | #513 |
 | 4. What stands still is drawn as standing still, and men have shadows at their feet (RENDER-5, PRESENTATION-9) | built 2026-12-24: the settled dead and the buildings are posed once, no longer every frame | #514 |
 | 4. Far soldiers are light (RENDER-2) | built 2026-12-24: far models of few triangles for every unit | #515 |
 | 6b, first part. Twenty-one troop abilities work by themselves (DESIGN-1) | built 2026-12-24: fear, healing, acid and spores, bursting rockets, paid demolition and more, as the rosters describe them; computer players train and keep healers | #519 |
-| 6c. Research (SIM-CONQUEST-2, [51](51-research.md)) | built 2026-12-24: three lines of three levels and a great work at tier 3 for every faction, priced in what each has to spare; computer players study what suits their army; the regiment card names abilities and studies | - |
-| 6d, first. The Heart keeps its count (DESIGN-3) | built 2026-12-24: a contested hold waits, an empty one runs back; 41 of 48 four-player General matches end by minute 45, up from 35 | - |
+| 6c. Research (SIM-CONQUEST-2, [51](51-research.md)) | built 2026-12-24: three lines of three levels and a great work at tier 3 for every faction, priced in what each has to spare; computer players study what suits their army; the regiment card names abilities and studies | #521 |
+| 6d, first. The Heart keeps its count (DESIGN-3) | built 2026-12-24: a contested hold waits, an empty one runs back; 43 of 48 four-player General matches end by minute 45, up from 35 | #521 |
+| The Titan's Heart is a model (first of the Conquest landmarks), and workers say what they are at | built 2026-12-24: a beating heart in place of two boxes, dark before it opens, the holder's colour while held ([25](25-scenery-models.md#the-titans-heart)) | #522 |
 | The rest of waves 3 to 7 | planned | |

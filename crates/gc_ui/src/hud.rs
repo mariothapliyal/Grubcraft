@@ -19,6 +19,7 @@ use crate::draw::{Color, DrawList, MapPicture, Rect, fit, mix, text_height, text
 use crate::group_bar::{self, GroupBar};
 use crate::hero::{self, HeroPanel};
 use crate::icons::{self, Icon};
+use crate::keys::{self, Action};
 use crate::match_kit::{self, KitData, KitTip};
 use crate::orders::{self, Order, Orders, Wait};
 use crate::placer::{self, PlacePicker};
@@ -48,18 +49,16 @@ const CARD_GAP: i32 = 4;
 pub const GRID_COLS: usize = 4;
 pub const GRID_ROWS: usize = 3;
 pub const GRID_SLOTS: usize = GRID_COLS * GRID_ROWS;
-/// The key on each slot (docs/08-ui-ux.md: one grid, the same keys everywhere).
-pub const GRID_KEYS: [char; GRID_SLOTS] =
-    ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
 /// The key text of a grid slot's tooltip: the grid key, and for a hero's
 /// ability also its key from the hero's eye (F6: 1 and 2, docs/46).
 fn slot_key_text(i: usize, icon: Icon) -> String {
     let hero = (HERO_SLOT_FIRST..HERO_SLOT_FIRST + HERO_ABILITIES).contains(&i)
         && matches!(icon, Icon::Skill | Icon::Ultimate);
     if hero {
-        format!("{} or {} in F6 view", GRID_KEYS[i], i - HERO_SLOT_FIRST + 1)
+        let key = keys::label(Action::slot(i));
+        format!("{key} or {} in F6 view", i - HERO_SLOT_FIRST + 1)
     } else {
-        GRID_KEYS[i].to_string()
+        keys::label(Action::slot(i))
     }
 }
 
@@ -493,47 +492,56 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         "Orders",
         &[
             ("L-click", "Select; twice or Ctrl: its type"),
-            ("L-drag", "Box select; Ctrl+A: whole army"),
+            ("L-drag", "Box select; {WholeArmy}: whole army"),
             ("Tab", "Next type selected (Shift: back)"),
             ("R-click", "March or attack; Alt: column; twice: run"),
             ("R-drag", "Line; Alt: deep; Ctrl: a road"),
-            ("Q, W, A", "Move, attack, advance; Shift queues"),
-            ("S", "Workers clear land, then drag"),
+            (
+                "{Slot1}, {Slot2}, {Slot5}",
+                "Move, attack, advance; Shift queues",
+            ),
+            ("{Slot6}", "Workers clear land, then drag"),
             ("Wall", "Click twice to draw; Shift: 15 deg"),
-            ("R or F", "Next formation (to Column, Wedge)"),
-            ("O", "Next army shape"),
-            ("Shift+O", "Save this army's shape"),
-            ("Z", "Brace spears; bows skirmish"),
-            ("E, X", "Burn woods; torches at night"),
-            ("S, D, V", "Hold; run; fall back"),
-            ("Ctrl+1-9", "Save a group (Alt: move into)"),
-            ("1-9", "Recall a group"),
-            ("Space", "Jump to alert"),
+            ("{Slot4} or {Slot8}", "Next formation (to Column, Wedge)"),
+            ("{ArmyShape}", "Next army shape"),
+            ("{SaveShape}", "Save this army's shape"),
+            ("{Slot9}", "Brace spears; bows skirmish"),
+            ("{Slot3}, {Slot10}", "Burn woods; torches at night"),
+            ("{Slot6}, {Slot7}, {Slot12}", "Hold; run; fall back"),
+            ("Ctrl+{Group1}-{Group9}", "Save a group (Alt: move into)"),
+            ("{Group1}-{Group9}", "Recall a group"),
+            ("{Alert}", "Jump to alert"),
             ("R, Wheel", "Turn a building you place"),
-            ("Q W E", "Selected gate: Auto, Locked, Open"),
+            (
+                "{Slot1} {Slot2} {Slot3}",
+                "Selected gate: Auto, Locked, Open",
+            ),
             ("Esc", "Cancel, or menu"),
         ],
     ),
     (
         "View",
         &[
-            ("Arrows", "Pan the camera"),
+            ("{Pan}", "Pan the camera"),
             ("Minimap", "L: look; R: order"),
-            ("Shift+M", "Large map"),
+            ("{BigMap}", "Large map"),
             ("Wheel", "Zoom"),
             ("Alt+Mid", "Rotate the view"),
-            (", . Home", "Turn the view; reset it"),
+            (
+                "{TurnLeft} {TurnRight} {ResetView}",
+                "Turn the view; reset it",
+            ),
             ("Shift+F2-5", "Saved view (Ctrl: save)"),
-            ("Y", "Ride a regiment"),
+            ("{Ride}", "Ride a regiment"),
             ("F6", "Hero's eye: WASD; hold Q wheel; E"),
-            ("F8", "Director camera"),
-            ("P", "Pause"),
+            ("{Director}", "Director camera"),
+            ("{Pause}", "Pause"),
             ("- =", "Slower, faster (offline)"),
-            ("M  N", "Mute; music"),
+            ("{Mute}  {Music}", "Mute; music"),
             ("F11", "Dev overlay"),
-            ("H or F1", "This scroll"),
-            ("U, J", "Guide; match report"),
-            ("F1", "Idle worker"),
+            ("{Scroll} or {IdleWorker}", "This scroll"),
+            ("{Guide}, {Report}", "Guide; match report"),
+            ("{IdleWorker}", "Idle worker"),
             ("Enter", "Chat to team; Shift: all"),
             ("Alt+L-drag", "Ping, wheel; click: look"),
         ],
@@ -543,7 +551,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         &[
             ("Tab", "Next side (none selected)"),
             ("I", "Computer plays side"),
-            ("B", "Place panel: Field types or any faction"),
+            ("{BuildMenu}", "Place panel: Field types or any faction"),
             ("[ ]", "Choose the type"),
             ("K", "Place buildings"),
             ("Del", "Remove under mouse"),
@@ -1656,7 +1664,7 @@ impl Hud {
                 TIP_HELP,
                 Icon::Help,
                 "Help",
-                "H or F1",
+                "{Scroll} or {IdleWorker}",
                 data.help.is_some(),
                 HudEvent::ToggleHelp,
                 "Open or close the Marshal's Scroll, the list of keys.",
@@ -1666,7 +1674,7 @@ impl Hud {
                 TIP_GUIDE,
                 Icon::Book,
                 "Guide",
-                "U",
+                "{Guide}",
                 false,
                 HudEvent::OpenGuide,
                 "Every building and troop: its role, stats and upgrades.",
@@ -1678,7 +1686,7 @@ impl Hud {
                 TIP_PLACE,
                 Icon::Flag,
                 "Place",
-                "B",
+                "{BuildMenu}",
                 picker.open || picker.placing,
                 HudEvent::TogglePlacer,
                 "Choose a troop type and a side, then click the field to put down regiments.",
@@ -2034,8 +2042,7 @@ impl Hud {
             draw.rect(cell, back);
             draw.border(cell, 2, edge);
             let inner = cell.inset(3);
-            let mut key = [0u8; 4];
-            let key = &*GRID_KEYS[i].encode_utf8(&mut key);
+            let key = &*keys::cell_label(Action::slot(i));
             let key_ink = if on { theme::MADDER } else { text };
             if let Some(picture) = slot.picture {
                 pictured_slot(draw, cell, slot, picture, (key, key_ink), (back, text));
@@ -2186,7 +2193,7 @@ impl Hud {
                 id: TIP_MAP + u32::from(large),
                 anchor: button,
                 name: name.to_string(),
-                key: "Shift+M".to_string(),
+                key: keys::label(Action::BigMap),
                 text: text.to_string(),
                 note: String::new(),
             });
@@ -3102,7 +3109,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     let x0 = r.x + PAD;
     let mut y = r.y + PAD - 4;
     draw.text_bold(x0, y, 1, theme::MADDER, "THE MARSHAL'S SCROLL");
-    let hint = "H or F1 closes";
+    let hint = "{Scroll} or {IdleWorker} closes";
     draw.text(
         r.right() - PAD - text_width(hint, 1),
         y,
@@ -5276,7 +5283,11 @@ mod tests {
         for (name, keys) in HELP_GROUPS {
             assert!(drew(&open, name), "{name}");
             for (key, what) in keys {
-                assert!(drew(&open, key.trim()) && drew(&open, what), "{key} {what}");
+                let (key, what) = (keys::fill(key), keys::fill(what));
+                assert!(
+                    drew(&open, key.trim()) && drew(&open, &what),
+                    "{key} {what}"
+                );
             }
         }
         assert!(drew(&open, "commanding red"), "the live notes");
@@ -5292,7 +5303,17 @@ mod tests {
         };
         let (all, in_match) = (keys(true), keys(false));
         for key in [
-            "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C", "Shift+V",
+            "I",
+            "{BuildMenu}",
+            "K",
+            "T",
+            "L",
+            "G",
+            "F9",
+            "F10",
+            "F12",
+            "C",
+            "Shift+V",
         ] {
             assert!(all.contains(&key), "{key}");
             assert!(!in_match.contains(&key), "{key}");
@@ -5309,7 +5330,7 @@ mod tests {
         assert_eq!(tab(false), ["Next type selected (Shift: back)"]);
         assert_eq!(tab(true).len(), 2);
         // The clock and sound keys still work against the computer.
-        for key in ["P", "- =", "M  N", "F11"] {
+        for key in ["{Pause}", "- =", "{Mute}  {Music}", "F11"] {
             assert!(in_match.contains(&key), "{key}");
         }
     }

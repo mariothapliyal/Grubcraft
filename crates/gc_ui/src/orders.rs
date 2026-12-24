@@ -36,6 +36,16 @@ pub enum Order {
     Skirmishing,
     /// Marching or closing at the run.
     AtTheRun,
+    /// A worker laying or raising a building.
+    Building,
+    /// A worker mending a finished building.
+    Repairing,
+    GatheringGrub,
+    GatheringMarrow,
+    /// A worker clearing ground.
+    Clearing,
+    /// A worker with nothing to do.
+    Idle,
 }
 
 impl Order {
@@ -54,6 +64,12 @@ impl Order {
             Order::StandingFast => "Standing fast",
             Order::Skirmishing => "Skirmishing back",
             Order::AtTheRun => "At the run",
+            Order::Building => "Building",
+            Order::Repairing => "Repairing",
+            Order::GatheringGrub => "Gathering Grub",
+            Order::GatheringMarrow => "Gathering Marrow",
+            Order::Clearing => "Clearing",
+            Order::Idle => "Idle",
         }
     }
 
@@ -72,6 +88,12 @@ impl Order {
             Order::StandingFast => Icon::Hold,
             Order::Skirmishing => Icon::Bow,
             Order::AtTheRun => Icon::Hurry,
+            Order::Building => Icon::Hammer,
+            Order::Repairing => Icon::Wrench,
+            Order::GatheringGrub => Icon::Grub,
+            Order::GatheringMarrow => Icon::Marrow,
+            Order::Clearing => Icon::Axe,
+            Order::Idle => Icon::Pause,
         }
     }
 }
@@ -251,6 +273,12 @@ mod tests {
             Order::StandingFast,
             Order::Skirmishing,
             Order::AtTheRun,
+            Order::Building,
+            Order::Repairing,
+            Order::GatheringGrub,
+            Order::GatheringMarrow,
+            Order::Clearing,
+            Order::Idle,
         ];
         let words: Vec<_> = all.iter().map(|o| o.word()).collect();
         assert_eq!(
@@ -266,7 +294,13 @@ mod tests {
                 "Running",
                 "Standing fast",
                 "Skirmishing back",
-                "At the run"
+                "At the run",
+                "Building",
+                "Repairing",
+                "Gathering Grub",
+                "Gathering Marrow",
+                "Clearing",
+                "Idle"
             ]
         );
         assert!(all.iter().all(|o| o.icon() != Icon::None));

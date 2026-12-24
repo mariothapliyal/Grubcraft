@@ -116,7 +116,7 @@ impl Running {
                 out.push(banner(ENDED, 0, AlertKind::Player, ended_words(why)));
             } else if let Some(mut w) = self.menu.network().waiting() {
                 if o.host && self.menu.network().paused_for_player() {
-                    w.push_str(". P: carry on without them");
+                    w.push_str(". {Pause}: carry on without them");
                 }
                 out.push(banner(WAITING, 1, AlertKind::Player, w));
             }

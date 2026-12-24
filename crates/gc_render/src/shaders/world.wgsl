@@ -99,6 +99,26 @@ const HIGHLIGHT: f32 = 1.6;
 // A highlight of 255 (`GHOST_HIGHLIGHT`) colours the model in its team
 // colour alone, for `fs_ghost`: a building about to be placed.
 const GHOST_FROM: f32 = 254.5 / 255.0;
+// A highlight of 254 (`BEACON_HIGHLIGHT`): the team parts give off the team
+// colour, as brightly as the tone byte says, and there is no highlight.
+const BEACON_FROM: f32 = 253.5 / 255.0;
+// The light a beacon's team parts give off at its brightest, in the team
+// colour's hue: a dim team colour shines as brightly as a pale one.
+const BEACON_LIGHT: f32 = 2.4;
+// Added to a textured beacon's brightness (0 to 1) where the tone travels, so
+// that it can't be taken for a tone (-1 to 1).
+const BEACON_TONE: f32 = 2.0;
+
+fn is_beacon(highlight: f32) -> bool {
+    return highlight >= BEACON_FROM && highlight < GHOST_FROM;
+}
+
+// The light a beacon's team parts give off, `lit` from 0 to 1 (`team`, the
+// team colour, linear).
+fn beacon_light(team: vec3<f32>, lit: f32) -> vec3<f32> {
+    let most = max(team.r, max(team.g, team.b));
+    return team / max(most, 0.05) * lit * BEACON_LIGHT;
+}
 
 // A ghost's colour at a pixel (`fs_ghost`): every other pixel is left out, so the ground
 // and what stands behind show through without sorting, and the rest is
@@ -4053,21 +4073,45 @@ fn skinned(v: SoldierIn) -> Posed {
     return out;
 }
 
+// The team colour and tone byte a model is painted with: a beacon's last
+// byte is its brightness, so it has no tone.
+fn paint_of(highlight: f32, team_color: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(team_color.rgb, select(team_color.a, 128.0 / 255.0, is_beacon(highlight)));
+}
+
+// A beacon's light on a vertex painted in vertex colours.
+fn light_beacon(
+    out: ptr<function, SoldierOut>,
+    team_material: vec2<u32>,
+    highlight: f32,
+    team_color: vec4<f32>,
+) {
+    if is_beacon(highlight) {
+        let team = f32(team_material.x) / 255.0;
+        (*out).glow += beacon_light(srgb_to_linear(team_color.rgb), team_color.a) * team;
+        (*out).highlight = 0.0;
+    }
+}
+
 @vertex
 fn vs_soldier(v: SoldierIn) -> SoldierOut {
-    var out = painted(skinned(v), v.team_material, v.vcolor, v.flags, v.team_color);
+    let paint = paint_of(v.flags.y, v.team_color);
+    var out = painted(skinned(v), v.team_material, v.vcolor, v.flags, paint);
     if v.detail_classes.y == COARSE_MARK {
-        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, v.team_color);
+        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, paint);
     }
+    light_beacon(&out, v.team_material, v.flags.y, v.team_color);
     return out;
 }
 
 @vertex
 fn vs_still(v: StillIn) -> SoldierOut {
-    var out = painted(still_posed(v), v.team_material, v.vcolor, v.flags, v.team_color);
+    let paint = paint_of(v.flags.y, v.team_color);
+    var out = painted(still_posed(v), v.team_material, v.vcolor, v.flags, paint);
     if v.detail_classes.y == COARSE_MARK {
-        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, v.team_color);
+        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, paint);
     }
+    light_beacon(&out, v.team_material, v.flags.y, v.team_color);
     return out;
 }
 
@@ -4236,6 +4280,10 @@ fn textured(
     out.tone = tone_of(team_color.a);
     out.detail = detail_classes.y | (u32(round(vcolor.a * 255.0)) << 8u);
     out.highlight = flags.y;
+    if is_beacon(flags.y) {
+        out.highlight = 0.0;
+        out.tone = BEACON_TONE + team_color.a;
+    }
     return out;
 }
 
@@ -4272,9 +4320,11 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     // Team parts are painted in greys, light grey (0.8 linear) taking the
     // whole team colour and darker greys (folds, occlusion) less of it.
     let grey = dot(a.rgb, vec3<f32>(0.3, 0.59, 0.11));
+    let beacon = max(in.tone - BEACON_TONE, 0.0);
+    let tone = select(in.tone, 0.0, in.tone >= BEACON_TONE);
     var albedo = mix(
-        a.rgb * tone_mul(in.tone),
-        in.team_color * min(grey * 1.25, 1.2) * tone_mul(in.tone / 3.0),
+        a.rgb * tone_mul(tone),
+        in.team_color * min(grey * 1.25, 1.2) * tone_mul(tone / 3.0),
         a.a,
     );
     // Surface detail over the baked atlas: the pattern's grain at its own
@@ -4336,10 +4386,11 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
+    let emitted = e.rgb + beacon_light(in.team_color, beacon) * a.a;
 //#if high
-    let c = shade_material(albedo, n, in.world, rough, e.a, ao, e.rgb, kernel) + albedo * rim(n, in.world);
+    let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted, kernel) + albedo * rim(n, in.world);
 //#else
-    let c = shade_material(albedo, n, in.world, rough, e.a, ao, e.rgb) + albedo * rim(n, in.world);
+    let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted) + albedo * rim(n, in.world);
 //#endif
     // The selection glows as brightly in rain as in the dry.
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);

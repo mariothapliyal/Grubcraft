@@ -23,12 +23,12 @@ const STEPS: [Step; 6] = [
     Step {
         title: "Gather",
         scene: gather,
-        text: "Select your workers and right-click a gold Grub seep. They haul it back to your hall. Keep every worker busy.",
+        text: "Right-click a gold Grub seep with your workers and they haul it home. Keys can be changed in Settings, Controls.",
     },
     Step {
         title: "Build",
         scene: build,
-        text: "Press B, pick a building, click the ground. Woods get cleared first (S, then drag, clears ground).",
+        text: "Press {BuildMenu}, pick a building, click the ground. Woods get cleared first ({Slot6}, then drag, clears ground).",
     },
     Step {
         title: "Train",
@@ -38,17 +38,17 @@ const STEPS: [Step; 6] = [
     Step {
         title: "Command",
         scene: command,
-        text: "Box regiments, right-click to move or attack, Shift to queue. A then click advances, fighting on the way. Archers behind.",
+        text: "Box regiments, right-click to move or attack, Shift to queue. {Slot5} then click advances, fighting on the way. Archers behind.",
     },
     Step {
         title: "Win",
         scene: win,
-        text: "Right-click enemy buildings to attack. Break every main building. Hold Shrines and Bloodseeps. J: the match report.",
+        text: "Right-click enemy buildings to attack. Break every main building. Hold Shrines and Bloodseeps. {Report}: the match report.",
     },
     Step {
         title: "Team up",
         scene: team,
-        text: "Alt+click pings; computer allies answer. Network: Enter chats team, Shift+Enter all, P pauses. Dropped? Play with friends, Rejoin.",
+        text: "Alt+click pings; computer allies answer. Network: Enter chats team, Shift+Enter all, {Pause} pauses. Dropped? Play with friends, Rejoin.",
     },
 ];
 
@@ -188,11 +188,11 @@ fn gather(a: &mut Art) {
 
 fn build(a: &mut Art) {
     a.worker(14, 50, FRIEND);
-    // The B key.
+    // The build menu's key.
     let key = a.at(12, 14, 22, 22);
     a.d.rect(key, theme::INK);
     a.d.rect(key.inset(2), theme::LINEN);
-    a.d.text_centered(key, 1, theme::INK, "B");
+    a.d.text_centered(key, 1, theme::INK, "{BuildMenu}");
     a.icon(46, 12, 22, Icon::Hammer, theme::INK);
     // A footprint being marked out, then the foundation rising in it.
     a.rect(84, 36, 62, 2, theme::INK);
@@ -281,7 +281,11 @@ mod tests {
     #[test]
     fn every_step_is_short_plain_ascii() {
         for s in &STEPS {
-            assert!(s.text.len() <= 130, "{} is wordy", s.title);
+            assert!(
+                crate::keys::fill(s.text).len() <= 130,
+                "{} is wordy",
+                s.title
+            );
             assert!(s.text.is_ascii() && s.title.is_ascii());
         }
     }

@@ -509,7 +509,11 @@ impl Running {
                 match key.physical_key {
                     PhysicalKey::Code(KeyCode::ArrowLeft) => self.ui_input.left = true,
                     PhysicalKey::Code(KeyCode::ArrowRight) => self.ui_input.right = true,
-                    PhysicalKey::Code(KeyCode::Escape | KeyCode::KeyJ) if !key.repeat => {
+                    PhysicalKey::Code(code)
+                        if !key.repeat
+                            && (code == KeyCode::Escape
+                                || self.bound_code(code) == KeyCode::KeyJ) =>
+                    {
                         self.ui_input.escape = true;
                     }
                     _ => {}

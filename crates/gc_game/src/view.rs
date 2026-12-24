@@ -63,7 +63,7 @@ impl Running {
         self.hands.glide.stop();
         self.director.start(&self.camera);
         self.tell(
-            "Director camera on: it follows the fight. Move the view, or press F8, to take over."
+            "Director camera on: it follows the fight. Move the view, or press {Director}, to take over."
                 .to_string(),
         );
     }
@@ -189,6 +189,7 @@ impl Running {
         if self.menu_open {
             // The menu eats key releases; don't resume with a key stuck down.
             self.input.turn = [false; 2];
+            self.input.arrows = [false; 4];
         } else {
             let [l, r] = self.input.turn;
             // Turning is a move of the view: back to the map.

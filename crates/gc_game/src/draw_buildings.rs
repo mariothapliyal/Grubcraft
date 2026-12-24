@@ -6,6 +6,7 @@ use gc_sim::{BuildingId, StructureView};
 use glam::{Vec2, Vec3};
 
 use crate::convert::{from_fx_vec, fx_vec};
+use crate::heart;
 use crate::models::Action;
 use crate::{
     RELIQUARY_RING_GLOW, Running, bridge_deck, bridge_kit, buildings, color_of, dam_kit, models,
@@ -263,7 +264,9 @@ impl Running {
             haste_glow,
             &mut self.instances,
         );
-        buildings::push_heart(&self.world, parties, &mut self.instances);
+        if art.as_ref().is_none_or(|art| art.heart.is_none()) {
+            buildings::push_heart(&self.world, parties, &mut self.instances);
+        }
         self.push_reliquary_reach();
         self.push_graves();
     }
@@ -407,6 +410,22 @@ impl Running {
                         ..Default::default()
                     },
                 );
+            }
+        }
+        // The Titan's Heart, over the middle of the map whoever is looking.
+        if let Some(model) = art.heart
+            && let Some(view) = self.world.heart()
+        {
+            let at = crate::from_fx_vec(view.at);
+            let at = Vec3::new(at.x, ground(at.x, at.y), at.y);
+            let beat = heart::beat(&view, &self.parties, time);
+            if let Some((from, colour, radius, strength)) = beat.light(at) {
+                (self.effects).regiment_light(from, colour, radius, strength, 0);
+            }
+            if let Some(spot) = art.place(model, 1.0, at)
+                && let Some(pose) = art.clips.pose(model, beat.action, beat.seconds)
+            {
+                art.buckets.push(model, spot, beat.instance(at, pose));
             }
         }
         // The bridge tiles (so the timber kit rails only a deck's outer

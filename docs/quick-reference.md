@@ -116,7 +116,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - `Alt`+left-click pings "Look here" for your allies; `Alt`+left-drag opens the wheel (up Attack, right On my way, down Defend, left Danger; let go near the middle for Look). Pings show on the ground, the minimap and as an edge badge for 6 s. In Conquest and Siege computer allies answer them, offline too (Look: a scout goes; Attack: the army attacks there; Defend or Danger: it comes to help), with a line of chat, or say why not. With nobody to hear: "Pings are for allies, and you have none here."
 - `P` pauses and carries on for everyone (3 pauses each, 60 s longest; others can carry on after 10 s). `Esc` menu, Surrender: click twice; your team votes (Yes/No at the top right), and a passed vote is a defeat. Offline it concedes at once. Greyed while armies deploy and once the battle is decided.
 
-**Not in the game:** key rebinding.
+**Changing keys:** Settings > Controls. Pick a tab (Grid, Battle, Powers, Camera, Groups), click an action and press its new key; `Esc` leaves it as it was. A key another action has is named, with **Swap** to trade them; **Reset keys to defaults** puts all back. The keys in this file are the defaults; the game's own text names yours. A key is a place on the keyboard: on a non-QWERTY layout the game shows the letter printed there once that key has been pressed (without a modifier). Fixed: `Esc`, `Enter`, `Tab`, the wall tool's `B`, `O`, `[`, `]`, `R` while placing a building, `F6` and everything in first person, saved views (`Shift+F2` to `F5`), and the sandbox and developer keys. Modifiers stay with their action (`Ctrl` for the whole army, `Shift` for the large map and saving a shape). Keys are saved in `settings.ron` on this computer and never sent.
 
 ## 2. Economy [docs/04-economy.md, docs/03-factions.md, docs/21-buildings.md]
 
@@ -321,7 +321,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - Campaign (planned, after M4). Co-op Siege, Naval maps, King of the Corpse (later). Drowned Tide and Feathered Republic (set aside).
 - Siege (docs/48): AI that follows a map's written routes, defender sectors and breach plugging, presentation extras (the story maps' opening flights and lines) and wet weather from a map's rain setting.
 - Codex. Not built of the teaching: the first-launch "how to read the screen" overlay.
-- Key rebinding, alternate grid layouts.
+- Alternate grid layouts (single keys can be moved, see section 1).
 - Keys cannot be rebound yet (Settings > Controls says so). All five volume sliders work (Master, Music, Effects, Unit voices, Interface). Your regiments answer in their faction's voice when you select and order them and bark when attacked or broken.
 - World: fire spreading to buildings, computer players planning for seasons, the Highland's own snowy weather (its high peaks already keep lying snow in any weather, #406, as a look only; snowfall is still map-wide).
 - Commander: a command to move the general to another regiment.

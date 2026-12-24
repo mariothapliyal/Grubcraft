@@ -263,7 +263,8 @@ Built with the match kit (`gc_ui::match_kit`, `gc_game/src/match_kit.rs`). Chat 
 - Five pages: **Graphics** (preset, fullscreen, V-sync, frame cap, clarity, tilt-shift, full blood), **Sound** (five volumes), **Interface** (name, colour, faction, UI scale, hints, check for updates), **Controls** (smooth camera, pan speed, edge scrolling, hero view, look speed, invert look, field of view, guard and sprint toggles; room is kept for key bindings) and **Accessibility** (larger text, colour-blind team palette, high-contrast banners, reduced shake). Each page has **Reset this page**, and the row under the pointer has a line of help. A test holds that every field of `Settings` is on a page or in the short list of file-only ones.
 - **Colour-blind team palette:** the sides are shown in orange, navy, sky, white, black and green on this computer only, and names follow ("Orange (Alex)"). A test holds them apart under deuteranopia and protanopia, and holds the theme's text at 4.5 to 1 or better.
 - **High-contrast banners:** a white and ink edge on the army standards, the Commander View banners and minimap dots.
-- Not built yet: key rebinding, resolution scale, a live memory/frame readout, subtitles for unit barks.
+- Keys: every grid, battle, power, camera and group key can be moved on Settings > Controls (`gc_ui::keys`). A clash is named and offered as a swap; a key the game had its own use for says what is lost. Any text that names a key says `{ActionId}` and shows the player's own.
+- Not built yet: resolution scale, a live memory/frame readout, subtitles for unit barks.
 
 ## Pause, speed, and fairness
 

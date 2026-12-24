@@ -9,8 +9,9 @@
 //! little state machine ([`ChatBox`]) the game feeds with keys, so it is
 //! tested here too.
 
-use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, tail, text_width, typable, wrap};
+use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, tail, text_width, wrap};
 use crate::hud::{HudEvent, HudInput, SlotState, WIDGET_KIT, muted_ink, slot_colors};
+use crate::keys::sayable;
 use crate::ui::{Press, theme};
 
 /// Longest chat line, in characters (`gc_net` cuts lines it carries to it).
@@ -257,7 +258,7 @@ impl ChatBox {
         };
         match key {
             ChatKey::Char(c) => {
-                if typable(c) && text.chars().count() < MAX_CHAT {
+                if sayable(c) && text.chars().count() < MAX_CHAT {
                     text.push(c);
                 }
                 ChatAction::None
@@ -468,7 +469,7 @@ pub fn vote_text(v: &VoteBanner) -> String {
 pub fn pause_lines(p: &PauseBanner) -> Vec<String> {
     let mut lines = vec![format!("Paused by {}: {} s", p.who, p.secs)];
     if p.can_resume {
-        lines.push("P: carry on".into());
+        lines.push("{Pause}: carry on".into());
     }
     match p.pauses_left {
         Some(0) => lines.push("You have no pauses left".into()),

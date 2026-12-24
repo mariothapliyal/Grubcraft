@@ -274,7 +274,7 @@ fn formations_entry() -> GuideEntry {
             gc_sim::WEDGE_DEFENCE
         ),
     );
-    fact(&mut f, "Keys", "R or F cycles the formation");
+    fact(&mut f, "Keys", "{Slot4} or {Slot8} cycles the formation");
     entry(
         "Formations and frontage",
         "Rule, battle",
@@ -1441,7 +1441,7 @@ fn post_game_entry() -> GuideEntry {
     fact(
         &mut f,
         "Opens",
-        "Two seconds after the match is decided, at the end of a replay, or any time with J",
+        "Two seconds after the match is decided, at the end of a replay, or any time with {Report}",
     );
     fact(
         &mut f,
@@ -1520,7 +1520,7 @@ fn controls_entry() -> GuideEntry {
     fact(
         &mut f,
         "Army",
-        "A box with fighters leaves workers out. Ctrl+A or All takes every fighting regiment",
+        "A box with fighters leaves workers out. {WholeArmy} or All takes every fighting regiment",
     );
     fact(
         &mut f,
@@ -1555,15 +1555,15 @@ fn controls_entry() -> GuideEntry {
     fact(
         &mut f,
         "Minimap",
-        "Click to look, right-click to order (Shift queues), Alt+click to ping. Shift+M opens a large one",
+        "Click to look, right-click to order (Shift queues), Alt+click to ping. {BigMap} opens a large one",
     );
     entry(
         "Controls",
         "Screen",
         "Keys",
         "The quick ways to pick and order an army. Filled control groups stand on tabs above the minimap, \
-         with their health, a red edge while they fight and a lock on a standing army. Press H for \
-         every key.",
+         with their health, a red edge while they fight and a lock on a standing army. Press {Scroll} for \
+         every key; Settings, Controls changes them.",
         f,
         "Formations and frontage, Restage",
     )

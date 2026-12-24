@@ -76,6 +76,10 @@ pub struct UiInput {
     pub down: bool,
     pub left: bool,
     pub right: bool,
+    /// The key that went down since the last frame, while the Controls page
+    /// is waiting for one: its `KeyCode` name, or `None` inside for a key
+    /// nothing can be put on.
+    pub key: Option<Option<&'static str>>,
 }
 
 impl UiInput {
@@ -91,6 +95,7 @@ impl UiInput {
         self.down = false;
         self.left = false;
         self.right = false;
+        self.key = None;
     }
 }
 

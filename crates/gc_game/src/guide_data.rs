@@ -46,8 +46,7 @@ const HERO_BREAK_OUT: &str =
 const HERO_REVIVE: &str =
     "At its building, at its level: 65% of the hire price and time at level 1, 15% more a level";
 /// docs/44: two abilities, ranked by level.
-const HERO_ABILITIES: &str =
-    "Two, on keys A and S: the first ranks up at levels 1, 4 and 7, the ultimate opens at level 6";
+const HERO_ABILITIES: &str = "Two, on keys {Slot5} and {Slot6}: the first ranks up at levels 1, 4 and 7, the ultimate opens at level 6";
 
 /// Taking command of a hero from its own eye (docs/46-first-person-hero.md).
 /// Each line is one row of the hero's Overview card; the numbers are the
@@ -723,7 +722,7 @@ fn how_it_fights(u: &RUnit) -> String {
         None => out.push("Fights hand to hand".into()),
     }
     if s.reach {
-        out.push("two ranks strike, and it can brace against a charge (Z)".into());
+        out.push("two ranks strike, and it can brace against a charge ({Slot9})".into());
     }
     // As `UnitStats::can_wedge` counts riders: fast, with a real charge.
     if s.speed >= 5.0 && s.charge_bonus >= 40 {
@@ -1869,6 +1868,8 @@ mod tests {
     }
 
     fn check_text(who: &str, text: &str, max: usize) {
+        // As shown, with the default keys in place of their names.
+        let text = &gc_ui::keys::fill(text);
         assert!(!text.trim().is_empty(), "{who}: empty text");
         assert!(
             text.len() <= max,

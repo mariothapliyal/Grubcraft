@@ -1413,6 +1413,23 @@ mod tests {
         let now: Vec<_> = world.idle_workers(0).collect();
         assert_eq!(now.len(), workers - 1);
         assert!(!now.contains(&idle[0]));
+
+        // Each says what it is at; the one with nothing to do says so.
+        use crate::hud::order_shown;
+        use gc_sim::Doing;
+        use gc_ui::orders::Order;
+        for doing in [Doing::Holding, Doing::Marching] {
+            assert_eq!(order_shown(&world, idle[0], doing), Order::GatheringGrub);
+        }
+        assert_eq!(order_shown(&world, idle[1], Doing::Holding), Order::Idle);
+        assert_eq!(
+            order_shown(&world, idle[0], Doing::Fighting),
+            Order::Fighting
+        );
+        assert_eq!(
+            order_shown(&world, idle[1], Doing::Marching),
+            Order::Marching
+        );
     }
 
     /// The map's Villages, Towns and Bazaar are the trade posts, at their

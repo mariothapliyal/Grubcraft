@@ -18,6 +18,7 @@ use winit::window::WindowId;
 use gc_sim::formation::GroupOrder;
 use glam::Vec2;
 
+use crate::bound_keys::is_modifier;
 use crate::coach::Tutorial;
 use crate::convert::{digit, mb, wheel_lines, wheel_rows};
 use crate::map_keys::print_memory;
@@ -41,6 +42,7 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(r) = self.running.as_mut() {
             r.save_recording_now();
+            r.menu.keep_letters();
             // Never quit halfway through swapping in an update.
             r.updater.shut_down();
         }
@@ -221,6 +223,7 @@ impl ApplicationHandler for App {
                     r.chat_key(&event);
                     return;
                 }
+                r.learn_letter(&event);
                 // First person takes its keys ahead of the grid.
                 if r.in_person() && r.person_key(&event) {
                     return;
@@ -238,10 +241,18 @@ impl ApplicationHandler for App {
                     if down && r.tuning_shown() && r.tune_key(code) {
                         return;
                     }
+                    // From here on `code` is the key the handler knows the
+                    // action by, wherever the player has put it. `raw` is
+                    // the key pressed, for what can't be moved.
+                    let raw = code;
+                    let code = r.bound_code(raw);
+                    if !down {
+                        r.let_go(raw);
+                    }
                     let reload_key = code == KeyCode::KeyR && r.input.shift;
                     // R turns the building being placed (Shift+R the other
                     // way), ahead of the grid's R and the dev reload.
-                    if code == KeyCode::KeyR
+                    if raw == KeyCode::KeyR
                         && down
                         && !event.repeat
                         && !r.input.command
@@ -268,7 +279,7 @@ impl ApplicationHandler for App {
                         && r.input.shift
                         && !r.input.alt
                         && !r.in_person()
-                        && let Some(view) = faction_powers::key_slot(code)
+                        && let Some(view) = faction_powers::key_slot(raw)
                     {
                         if r.input.command {
                             r.save_view(view);
@@ -321,7 +332,7 @@ impl ApplicationHandler for App {
                     // (a bridge's or dam's width) and Enter while it is armed,
                     // ahead of the sandbox's tools and their refusals, the
                     // build menu's B and the army shape's O.
-                    if grid_key && r.wall_key(code) {
+                    if grid_key && r.wall_key(raw) {
                         return;
                     }
                     let off = if r.online.is_some() && (clock || tool) {
@@ -485,7 +496,7 @@ impl ApplicationHandler for App {
                             r.input.arrows = [false; 4];
                             r.sandbox.dirty = true;
                         }
-                        KeyCode::KeyC if down && !event.repeat && r.sandbox_tools() => {
+                        _ if raw == KeyCode::KeyC && down && !event.repeat && r.sandbox_tools() => {
                             r.sandbox.page.toggle(SandboxPage::Credits);
                             r.sandbox.dirty = true;
                         }
@@ -1000,6 +1011,22 @@ impl Running {
         if key.state != ElementState::Pressed {
             return;
         }
+        self.learn_letter(key);
+        // The Controls page is waiting for a key: Esc is its way out, and
+        // nothing is typed.
+        if self.menu.capturing_key() {
+            if let PhysicalKey::Code(code) = key.physical_key
+                && !key.repeat
+                && !is_modifier(code)
+            {
+                if code == KeyCode::Escape {
+                    self.ui_input.escape = true;
+                } else {
+                    self.ui_input.key = Some(gc_ui::keys::known(&format!("{code:?}")));
+                }
+            }
+            return;
+        }
         if !self.input.command
             && let Some(text) = &key.text
         {
@@ -1267,7 +1294,11 @@ impl Running {
                     PhysicalKey::Code(KeyCode::ArrowDown) => self.ui_input.down = true,
                     PhysicalKey::Code(KeyCode::ArrowLeft) => self.ui_input.left = true,
                     PhysicalKey::Code(KeyCode::ArrowRight) => self.ui_input.right = true,
-                    PhysicalKey::Code(KeyCode::Escape | KeyCode::KeyU) if !key.repeat => {
+                    PhysicalKey::Code(code)
+                        if !key.repeat
+                            && (code == KeyCode::Escape
+                                || self.bound_code(code) == KeyCode::KeyU) =>
+                    {
                         self.ui_input.escape = true;
                     }
                     _ => {}

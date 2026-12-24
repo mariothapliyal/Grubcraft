@@ -1,0 +1,24 @@
+// The landmarks of a Conquest map (docs/25-scenery-models.md), baked into assets/buildings/landmarks.pak by
+// tools/gc_artbake
+// (`cargo run -p gc_artbake --release -- --config assets-src/buildings/landmarks.ron --out assets/buildings/landmarks.pak`).
+// The build script joins every pack in assets/buildings into the model pack, so these are looked up by
+// name like any model; no unit in data/ uses them.
+// Each is built from code in Blender (design/landmarks/source/) with its own small rig, painted in vertex
+// colours that are baked to the albedo map; the white of team.png is what glows in the holder's colour.
+// Clips: Idle (a double thump), Cheer (a strong fast beat); Walk and Run are Idle. Faces +z, stands on the
+// ground at the origin, `height` is the top of the model.
+(
+    models: [
+        (
+            name: "Titan Heart",
+            source: "shared:grubcraft/landmarks/heart/heart.glb",
+            height: 4.4,
+            clips: { "Idle": "Idle", "Walk": "Idle", "Run": "Idle", "Cheer": "Cheer" },
+            lod_triangles: (9000, 4200, 1800, 700),
+            textures: Some((
+                albedo: "shared:grubcraft/landmarks/heart/albedo.png",
+                team: Some("shared:grubcraft/landmarks/heart/team.png"),
+            )),
+        ),
+    ],
+)

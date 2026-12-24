@@ -8,7 +8,7 @@ use gc_platform::logln;
 use gc_sim::events::Event;
 use gc_sim::formation::GroupOrder;
 use gc_sim::gates::GateMode;
-use gc_sim::{MoraleState, PlayerId, StructureHandle};
+use gc_sim::{MoraleState, PlayerId, RegimentHandle, StructureHandle};
 use gc_ui::DrawList;
 use gc_ui::Icon;
 use gc_ui::alerts::{Alert, AlertData, AlertKind};
@@ -610,7 +610,10 @@ impl Running {
                 same_icon &= icon == this;
             }
             if let Some(f) = self.world.regiments.feedback(h) {
-                orders = orders.with(Orders::One(order_of(f.doing), f.waiting.map(wait_of)));
+                orders = orders.with(Orders::One(
+                    order_shown(&self.world, h, f.doing),
+                    f.waiting.map(wait_of),
+                ));
                 // The reasons of those who waver, together.
                 if r.morale != MoraleState::Steady {
                     why |= f.why;
@@ -1116,7 +1119,7 @@ impl Running {
                 };
                 let tab = gc_ui::Rect::new(x as i32 - 9, y as i32 - 18, 18, 18);
                 if open.intersect(tab) == Some(tab) {
-                    tabs.push((h, tab, order_of(f.doing)));
+                    tabs.push((h, tab, order_shown(&self.world, h, f.doing)));
                 }
             }
             for r in self.world.regiments.iter() {
@@ -1224,7 +1227,7 @@ impl Running {
                     .world
                     .regiments
                     .feedback(h)
-                    .map_or(UiOrder::Holding, |f| order_of(f.doing)),
+                    .map_or(UiOrder::Holding, |f| order_shown(&self.world, h, f.doing)),
             });
         }
         hud.view.clear();
@@ -1581,7 +1584,7 @@ impl Running {
                 max_models: stats.models,
                 hp: health(&self.world, h),
                 never_routs: never_routs(&self.world, &self.units.stats, h),
-                order: order_of(f.doing),
+                order: order_shown(&self.world, h, f.doing),
                 waiting: f.waiting.map(wait_of),
                 queued: r.queued,
                 state: card_state(r.morale),
@@ -1905,7 +1908,7 @@ impl Running {
         let clock = gc_ai::lens::clock;
         let mut line = if w.over(tick) {
             format!(
-                "Replay of {}, over at {}. J: report, Esc: menu",
+                "Replay of {}, over at {}. {{Report}}: report, Esc: menu",
                 w.title,
                 clock(tick)
             )
@@ -2468,7 +2471,7 @@ impl Running {
         if ride.camera.is_in_person() {
             return Some(format!("{name}'s eye - Tab frees the mouse, F6 steps out"));
         }
-        Some(format!("Riding with {name} - Y or Esc to return"))
+        Some(format!("Riding with {name} - {{Ride}} or Esc to return"))
     }
 
     /// Whether the Place panel and button are on offer: wherever B puts down
@@ -2648,7 +2651,7 @@ impl Running {
     fn place_hint(&self) -> Option<String> {
         (self.can_place() && self.sandbox.placing && !self.sandbox.building_tool).then(|| {
             format!(
-                "Placing {} for {} - click the field to place - B or Esc to stop",
+                "Placing {} for {} - click the field to place - {{BuildMenu}} or Esc to stop",
                 self.units.names[self.sandbox.unit as usize],
                 party_name(&self.parties, self.sandbox.side)
             )
@@ -2874,6 +2877,56 @@ pub(crate) fn order_of(d: gc_sim::Doing) -> UiOrder {
     }
 }
 
+/// What regiment `h` says it is doing: the simulation's `doing`, or for a
+/// worker with nothing more urgent, the job it has or that it has none.
+pub(crate) fn order_shown(
+    world: &gc_sim::World,
+    h: RegimentHandle,
+    doing: gc_sim::Doing,
+) -> UiOrder {
+    use gc_sim::Doing;
+    let order = order_of(doing);
+    let free = matches!(
+        doing,
+        Doing::Holding
+            | Doing::Marching
+            | Doing::ForcedMarch
+            | Doing::AtTheRun
+            | Doing::StandingFast
+    );
+    if !free || !world.is_worker(h) {
+        return order;
+    }
+    if world.clearing_of(h).is_some() {
+        return UiOrder::Clearing;
+    }
+    if let Some(s) = world.building_target(h)
+        && let Some(v) = world.structures().and_then(|all| all.get(s))
+    {
+        return if v.finished() && v.upgrading.is_none() {
+            UiOrder::Repairing
+        } else {
+            UiOrder::Building
+        };
+    }
+    if world.works_plans(h) {
+        return UiOrder::Building;
+    }
+    if let Some(node) = world.gathers_at(h)
+        && let Some(n) = (world.economy()).and_then(|e| e.nodes().find(|n| n.index == node))
+    {
+        return match n.resource {
+            gc_sim::Resource::Grub => UiOrder::GatheringGrub,
+            gc_sim::Resource::Marrow => UiOrder::GatheringMarrow,
+        };
+    }
+    let owner = world.regiments.get(h).map(|r| r.owner);
+    if doing == Doing::Holding && owner.is_some_and(|p| world.idle_workers(p).any(|w| w == h)) {
+        return UiOrder::Idle;
+    }
+    order
+}
+
 /// A regiment's morale as the UI's three states; a shattered one is routing.
 pub(crate) fn card_state(m: MoraleState) -> CardState {
     match m {
@@ -3040,14 +3093,14 @@ const WALL_TIP_PASS: &str = "Draw this wall: click its start, then each end or b
 const WALL_TIP_GROWN: &str = "Draw this wall: click its start, then each end or bend. It grows on its own along your root-veins, with no Gnawer; red tiles (off the veins, rock, trees) are left out. Right-click ends it; Shift locks 15-degree steps. O draws a ring.";
 
 /// The build-menu tooltip of a bridge.
-const DAM_TIP: &str = "Dam: drawn straight across a river with a ford. Holds a reservoir that drowns the fords and low ground upstream; open the spillway (O) to send a flood downstream. Breaks if a tile over the river falls.";
+const DAM_TIP: &str = "Dam: drawn straight across a river with a ford. Holds a reservoir that drowns the fords and low ground upstream; open the spillway ({ArmyShape}) to send a flood downstream. Breaks if a tile over the river falls.";
 const BRIDGE_TIP: &str = "Draw a bridge across a river: press on the near bank and drag to the far bank for a gentle curve, or click each bank for a straight one. [ and ] pick narrow, standard or wide. A worker builds it out from the bank, a tile at a time, and anyone can cross it. Troops on a tile that falls drop into the river. Right-click ends it.";
 
 /// The build-menu tooltip of a hidden trap.
 const TRAP_TIP: &str = "A hidden trap, laid like any building on one tile. Only you can see it. The first enemy regiment to walk onto it springs it, and it is gone. Nothing can be built on it. See the guide for what this one does.";
 
 /// The build-menu tooltips of stakes and a barricade.
-const STAKES_TIP: &str = "Draw a line of stakes at any angle: click its start, then each end or bend. Cheap and quick. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts are stopped dead. Spearmen and archers can plant a free line (C). Right-click ends it.";
+const STAKES_TIP: &str = "Draw a line of stakes at any angle: click its start, then each end or bend. Cheap and quick. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts are stopped dead. Spearmen and archers can plant a free line ({Slot11}). Right-click ends it.";
 const BARRICADE_TIP: &str = "Draw a barricade like a wall: click its start, then each end or bend. Nobody walks through. Your troops within 2 tiles take less from arrows and blows. Right-click ends it.";
 
 /// The build-menu tooltip for the wall `flags` describe.

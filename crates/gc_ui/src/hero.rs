@@ -8,9 +8,10 @@
 
 use crate::draw::{DrawList, Rect, fit, mix, text_width};
 use crate::hud::{
-    GRID_KEYS, HERO_ABILITIES, HERO_SLOT_FIRST, dim_ink, draw_portrait, health_color, ink_meter,
-    linen_light, muted_ink,
+    HERO_ABILITIES, HERO_SLOT_FIRST, dim_ink, draw_portrait, health_color, ink_meter, linen_light,
+    muted_ink,
 };
+use crate::keys::{self, Action};
 use crate::portraits;
 use crate::ui::theme;
 
@@ -249,7 +250,7 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
     for (a, key) in hero
         .abilities
         .iter()
-        .zip(&GRID_KEYS[HERO_SLOT_FIRST..HERO_SLOT_FIRST + HERO_ABILITIES])
+        .zip((HERO_SLOT_FIRST..).map(|i| keys::cell_label(Action::slot(i))))
     {
         let cell = Rect::new(cell_x, row_y, ABILITY_W, ROW_H);
         let (back, ink) = match (a.rank, a.cooldown_secs) {
@@ -263,14 +264,7 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
             let [r, g, b, _] = theme::INK;
             draw.rect(sweep_rect(cell, a.sweep), [r, g, b, 70]);
         }
-        let mut k = [0u8; 4];
-        draw.text(
-            cell.x + 3,
-            cell.y + 1,
-            1,
-            theme::MADDER,
-            key.encode_utf8(&mut k),
-        );
+        draw.text(cell.x + 3, cell.y + 1, 1, theme::MADDER, &key);
         // Short enough to clear the key letter: minutes from 100 seconds.
         let line = if a.rank == 0 {
             "-".to_string()
