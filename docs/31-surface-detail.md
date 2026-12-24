@@ -859,13 +859,30 @@ text. The kits are layers 20 to 31 of the Ultra ground's two arrays, so nothing
 new is bound (about 33 MB of GPU memory). What keeps it cheap:
 
 - The ground under a land that covers it whole is not worked out.
-- A point reads one kit, or two or three where they meet: each is one read of
-  each array (two where the anti-tiling turn blends).
+- A point reads one kit, or two or three where they meet, and none that could
+  not show: each is one read of each array (two in the narrow band where the
+  anti-tiling turn blends).
 - Nothing in `fg_land` depends on the time, so the kept ground holds every
   land. The old Brood and Choir lands moved, and were worked out afresh each
-  frame. What glows is `fg_glow`, called where the ground is lit: one texture
-  read, for the Brood's and the Choir's pixels only.
+  frame. What glows is `fg_glow`, called where the ground is lit, every
+  frame: the Choir's pixels cost one level lookup, the Brood's one only where
+  the pulse is passing, the others' none.
 - It lights nothing itself: the ground is still lit once a pixel.
 
 `GC_FACTION_GROUND=0` leaves the textures out, to compare. How to make the
 textures and the pack again is in `assets-src/MANIFEST.md`.
+
+Measured on the cloud's software renderer (lavapipe, 1280x760, Ultra, the start
+of a match on Ribcage Pass at `--distance 34`, 15 frames, each after a run to
+warm the shader cache). These compare old with new; they say nothing of a real
+GPU's times.
+
+| View | Old land, ms a frame | Textured, ms a frame |
+|---|---|---|
+| Brood, camera still | 1464 | 1193 (-19%) |
+| Brood, all ground redrawn (`--no-kept-ground`) | 1413 | 1435 (+2%) |
+| Choir, camera still | 1116 | 1048 (-6%) |
+| Concord, camera still | 1009 | 1034 (+2%) |
+
+The Clans' ground, in `conquest-ribcage-1v1` at 4:00, was within the runs'
+spread (about 5%) at `--distance 45`, still and redrawn.
