@@ -13,14 +13,15 @@
 use std::mem::offset_of;
 
 use crate::budget::{self, Figure, Load};
-use crate::detail::{DetailGpu, upload_bc7_layers};
+use crate::detail::{DetailGpu, upload_bc7_layers_from};
 use crate::still::{self, StillGpu};
 use crate::still_plan::{Casters, Order};
 use crate::upload::Uploader;
 use bytemuck::{Pod, Zeroable};
 use gc_assets::anim::{JointRecord, Role};
+use gc_assets::detail::{blocks_per_layer, mips_of};
 use gc_assets::model::{
-    BONE_TEXELS_PER_ROW, LAYERS_PER_MATERIAL, LODS, ModelVertex, Models, TEXTURE_MIPS, TEXTURE_SIZE,
+    BONE_TEXELS_PER_ROW, LODS, MAX_MATERIALS, ModelVertex, Models, TEXTURE_SIZE,
 };
 
 /// The finest level of detail the shadow pass draws, and the finest a figure
@@ -484,8 +485,7 @@ pub(crate) struct ModelGpu {
     palette_capacity: usize,
     /// What the bind groups hold besides buffers.
     bones: wgpu::TextureView,
-    srgb: wgpu::TextureView,
-    linear: wgpu::TextureView,
+    materials: Materials,
     sampler: wgpu::Sampler,
     detail: DetailGpu,
     /// For the shadow and world passes.
@@ -604,8 +604,7 @@ impl ModelGpu {
             palette: &self.palette,
             anim: &self.anim,
             bones: &self.bones,
-            srgb: &self.srgb,
-            linear: &self.linear,
+            materials: &self.materials,
             sampler: &self.sampler,
             detail: &self.detail.view,
             detail_sampler: &self.detail.sampler,
@@ -721,8 +720,7 @@ pub(crate) struct Parts<'a> {
     palette: &'a wgpu::Buffer,
     anim: &'a wgpu::Buffer,
     bones: &'a wgpu::TextureView,
-    srgb: &'a wgpu::TextureView,
-    linear: &'a wgpu::TextureView,
+    materials: &'a Materials,
     sampler: &'a wgpu::Sampler,
     detail: &'a wgpu::TextureView,
     detail_sampler: &'a wgpu::Sampler,
@@ -741,14 +739,6 @@ pub(crate) fn draw_group(
     let mut entries = vec![
         entry(0, m.skin_pos),
         wgpu::BindGroupEntry {
-            binding: 1,
-            resource: wgpu::BindingResource::TextureView(m.srgb),
-        },
-        wgpu::BindGroupEntry {
-            binding: 2,
-            resource: wgpu::BindingResource::TextureView(m.linear),
-        },
-        wgpu::BindGroupEntry {
             binding: 3,
             resource: wgpu::BindingResource::Sampler(m.sampler),
         },
@@ -763,6 +753,15 @@ pub(crate) fn draw_group(
             resource: wgpu::BindingResource::Sampler(detail_sampler),
         },
     ];
+    entries.push(entry(MATERIAL_TABLE, &m.materials.table));
+    for (bank, at) in m.materials.banks.iter().zip(BANK_BINDINGS) {
+        for (k, view) in [&bank.srgb, &bank.linear].into_iter().enumerate() {
+            entries.push(wgpu::BindGroupEntry {
+                binding: at + k as u32,
+                resource: wgpu::BindingResource::TextureView(view),
+            });
+        }
+    }
     if let Some(units) = units {
         entries.push(wgpu::BindGroupEntry {
             binding: 17,
@@ -1043,7 +1042,7 @@ fn soldier_pipeline(
 /// layer), its sampler, the skinned normals and tangents, where each
 /// instance's skinned vertices start, and the shared surface detail array and
 /// its repeating sampler. The Ultra group adds one (`soldiers_ultra.rs`).
-pub(crate) fn models_layout_entries() -> [wgpu::BindGroupLayoutEntry; 8] {
+pub(crate) fn models_layout_entries() -> [wgpu::BindGroupLayoutEntry; 13] {
     let materials = |binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -1079,6 +1078,20 @@ pub(crate) fn models_layout_entries() -> [wgpu::BindGroupLayoutEntry; 8] {
         storage(5),
         materials(6),
         sampler(7),
+        materials(BANK_BINDINGS[1]),
+        materials(BANK_BINDINGS[1] + 1),
+        materials(BANK_BINDINGS[2]),
+        materials(BANK_BINDINGS[2] + 1),
+        wgpu::BindGroupLayoutEntry {
+            binding: MATERIAL_TABLE,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
     ]
 }
 
@@ -1971,18 +1984,10 @@ pub(crate) fn upload(
         .features()
         .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
         && m.materials() > 0
-        && m.materials() * LAYERS_PER_MATERIAL <= device.limits().max_texture_array_layers as usize;
-    let materials = upload_materials(&mut up, m, textures);
-    let array_view = |format: wgpu::TextureFormat| {
-        materials.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(format),
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        })
-    };
-    let linear = materials.format();
-    let srgb_view = array_view(linear.add_srgb_suffix());
-    let linear_view = array_view(linear);
+        && bank_layers(m)
+            .iter()
+            .all(|&n| n <= device.limits().max_texture_array_layers);
+    let materials = Materials::upload(&mut up, m, textures);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("soldier materials"),
         mag_filter: wgpu::FilterMode::Linear,
@@ -2037,8 +2042,7 @@ pub(crate) fn upload(
         palette: &palette,
         anim: &anim,
         bones: &view,
-        srgb: &srgb_view,
-        linear: &linear_view,
+        materials: &materials,
         sampler: &sampler,
         detail: &detail.view,
         detail_sampler: &detail.sampler,
@@ -2071,8 +2075,7 @@ pub(crate) fn upload(
         anim,
         still,
         bones: view,
-        srgb: srgb_view,
-        linear: linear_view,
+        materials,
         sampler,
         detail,
         bind_group,
@@ -2203,40 +2206,127 @@ fn rig_of(joints: &[JointRecord]) -> ([u32; 4], Vec<u8>) {
     ([word(0), word(3), word(6), 0], fixes)
 }
 
-/// The material texture array, every layer with its mips (BC7); a single
-/// blank texel without `textures`, since the binding must exist.
-fn upload_materials(up: &mut Uploader<'_>, m: &Models<'_>, textures: bool) -> wgpu::Texture {
-    let (format, side, mips, layers) = if textures {
-        let layers = (m.materials() * LAYERS_PER_MATERIAL) as u32;
-        let format = wgpu::TextureFormat::Bc7RgbaUnorm;
-        (format, TEXTURE_SIZE, TEXTURE_MIPS, layers)
-    } else {
-        (wgpu::TextureFormat::Rgba8Unorm, 1, 1, 1)
-    };
-    let texture = up.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("soldier materials"),
-        size: wgpu::Extent3d {
-            width: side,
-            height: side,
-            depth_or_array_layers: layers,
-        },
-        mip_level_count: mips,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[format.add_srgb_suffix()],
-    });
-    if !textures {
-        return texture;
+/// Texels a side of the arrays the materials' maps lie in. A material goes in
+/// the array of its own size; one bigger than the last goes in that without
+/// its largest mips.
+const BANK_SIDES: [u32; 3] = [TEXTURE_SIZE, 1024, 2048];
+/// Each array's first binding (its layers as sRGB, the next as linear).
+const BANK_BINDINGS: [u32; 3] = [1, 18, 20];
+/// The binding of the materials' table (`material_table` in world.wgsl).
+const MATERIAL_TABLE: u32 = 22;
+
+/// One array of [`Materials`].
+struct Bank {
+    srgb: wgpu::TextureView,
+    linear: wgpu::TextureView,
+}
+
+/// Every model's maps on the GPU: an array of layers for each size of map,
+/// and which array and layer each material's start at.
+pub(crate) struct Materials {
+    banks: [Bank; BANK_SIDES.len()],
+    table: wgpu::Buffer,
+}
+
+/// The array a material of `side` texels a side goes in.
+fn bank_of(side: u32) -> usize {
+    let fits = BANK_SIDES.iter().position(|&s| side <= s);
+    fits.unwrap_or(BANK_SIDES.len() - 1)
+}
+
+/// How many layers each array of `m`'s maps has.
+fn bank_layers(m: &Models<'_>) -> [u32; BANK_SIDES.len()] {
+    let mut layers = [0; BANK_SIDES.len()];
+    for r in (0..m.materials()).map(|n| m.material(n)) {
+        layers[bank_of(r.side)] += r.layers() as u32;
     }
-    upload_bc7_layers(up, &texture, m.textures, TEXTURE_SIZE, TEXTURE_MIPS);
-    texture
+    layers
+}
+
+/// A material's entry in the table: its first layer in its array (bits 0 to
+/// 11), the array (12 and 13) and its flags (16 on).
+fn table_entry(bank: usize, first: u32, flags: u16) -> u32 {
+    first | (bank as u32) << 12 | u32::from(flags) << 16
+}
+
+impl Materials {
+    /// Upload every layer with its mips (BC7). An array nothing goes in, and
+    /// every array without `textures`, is a single blank texel, since the
+    /// binding must exist.
+    fn upload(up: &mut Uploader<'_>, m: &Models<'_>, textures: bool) -> Materials {
+        let layers = if textures { bank_layers(m) } else { [0; 3] };
+        let arrays: [wgpu::Texture; BANK_SIDES.len()] = std::array::from_fn(|k| {
+            let (format, side) = match layers[k] {
+                0 => (wgpu::TextureFormat::Rgba8Unorm, 1),
+                _ => (wgpu::TextureFormat::Bc7RgbaUnorm, BANK_SIDES[k]),
+            };
+            up.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("model materials"),
+                size: wgpu::Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: layers[k].max(1),
+                },
+                mip_level_count: if side == 1 { 1 } else { mips_of(side) },
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[format.add_srgb_suffix()],
+            })
+        });
+        let mut table = [0u32; MAX_MATERIALS + 1];
+        let mut next = [0; BANK_SIDES.len()];
+        for n in 0..if textures { m.materials() } else { 0 } {
+            let r = m.material(n);
+            let k = bank_of(r.side);
+            table[n] = table_entry(k, next[k], r.flags);
+            // A map bigger than its array leaves its largest mips behind.
+            let side = r.side.min(BANK_SIDES[k]);
+            let skip = blocks_per_layer(r.side) - blocks_per_layer(side);
+            for layer in 0..r.layers() {
+                let blocks = &m.textures[r.layer(layer)][skip..];
+                upload_bc7_layers_from(up, &arrays[k], blocks, side, mips_of(side), next[k]);
+                next[k] += 1;
+            }
+        }
+        let buffer = up.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("material table"),
+            size: size_of_val(&table) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        up.write(&buffer, 0, bytemuck::cast_slice(&table));
+        let banks = arrays.map(|t| {
+            let view = |format: wgpu::TextureFormat| {
+                t.create_view(&wgpu::TextureViewDescriptor {
+                    format: Some(format),
+                    dimension: Some(wgpu::TextureViewDimension::D2Array),
+                    ..Default::default()
+                })
+            };
+            Bank {
+                srgb: view(t.format().add_srgb_suffix()),
+                linear: view(t.format()),
+            }
+        });
+        Materials {
+            banks,
+            table: buffer,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_map_goes_in_the_array_of_its_size() {
+        assert_eq!([512, 1024, 2048, 4096].map(bank_of), [0, 1, 2, 2]);
+        // The most layers a GPU gives an array fit the entry's twelve bits.
+        assert_eq!(table_entry(2, 2047, 5), 2047 | 2 << 12 | 5 << 16);
+    }
 
     #[test]
     fn a_pitch_is_a_tip_toward_the_back_for_a_climb_and_the_front_for_a_descent() {

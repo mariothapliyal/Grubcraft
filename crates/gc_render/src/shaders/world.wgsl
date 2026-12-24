@@ -3152,6 +3152,13 @@ fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
 @group(1) @binding(1) var materials_srgb: texture_2d_array<f32>;
 @group(1) @binding(2) var materials_linear: texture_2d_array<f32>;
 @group(1) @binding(3) var material_sampler: sampler;
+// The bigger maps' arrays (1,024 and 2,048 texels a side), and for each
+// material where its layers start (`table_entry` in soldiers.rs).
+@group(1) @binding(18) var materials_1k_srgb: texture_2d_array<f32>;
+@group(1) @binding(19) var materials_1k_linear: texture_2d_array<f32>;
+@group(1) @binding(20) var materials_2k_srgb: texture_2d_array<f32>;
+@group(1) @binding(21) var materials_2k_linear: texture_2d_array<f32>;
+@group(1) @binding(22) var<uniform> material_table: array<vec4<u32>, 64>;
 @group(1) @binding(4) var<storage, read> skin_shade: array<u32>;
 @group(1) @binding(5) var<storage, read> skin_origin: array<u32>;
 // The shared surface detail: two layers (albedo and cavity, relief) per
@@ -3257,8 +3264,9 @@ struct TexturedOut {
     // World-space tangent; w is the bitangent's handedness.
     @location(3) @interpolate(perspective, centroid) tangent: vec4<f32>,
     @location(4) @interpolate(perspective, centroid) uv: vec2<f32>,
-    // The material's first layer in the array.
-    @location(5) @interpolate(flat) layer: i32,
+    // The material's first layer (bits 0 to 11) in its array (12 and 13), and
+    // the material itself (16 on).
+    @location(5) @interpolate(flat) maps: u32,
     @location(6) @interpolate(flat) team_color: vec3<f32>,
     // The soldier's tone, from -1 to 1 (0 leaves the model as painted).
     @location(7) @interpolate(flat) tone: f32,
@@ -4285,7 +4293,8 @@ fn textured(
     out.normal = p.normal;
     out.tangent = vec4<f32>(p.tangent, tangent_w.y);
     out.uv = vuv;
-    out.layer = (i32(team_material.y) - 1) * 3;
+    let material = max(team_material.y, 1u) - 1u;
+    out.maps = (material_table[material >> 2u][material & 3u] & 0x3fffu) | (material << 16u);
     out.team_color = srgb_to_linear(team_color.rgb);
     out.tone = tone_of(team_color.a);
     out.detail = detail_classes.y | (u32(round(vcolor.a * 255.0)) << 8u);
@@ -4322,11 +4331,47 @@ fn detail_sample(cls: u32, duv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> De
     );
 }
 
+// A material's three layers at `uv`: colour and team, normal with occlusion
+// and roughness, emission with metal.
+struct MaterialMaps {
+    a: vec4<f32>,
+    b: vec4<f32>,
+    e: vec4<f32>,
+};
+
+fn material_maps(maps: u32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> MaterialMaps {
+    let layer = i32(maps & 0xfffu);
+    switch (maps >> 12u) & 3u {
+        case 1u: {
+            return MaterialMaps(
+                textureSampleGrad(materials_1k_srgb, material_sampler, uv, layer, ddx, ddy),
+                textureSampleGrad(materials_1k_linear, material_sampler, uv, layer + 1, ddx, ddy),
+                textureSampleGrad(materials_1k_srgb, material_sampler, uv, layer + 2, ddx, ddy),
+            );
+        }
+        case 2u: {
+            return MaterialMaps(
+                textureSampleGrad(materials_2k_srgb, material_sampler, uv, layer, ddx, ddy),
+                textureSampleGrad(materials_2k_linear, material_sampler, uv, layer + 1, ddx, ddy),
+                textureSampleGrad(materials_2k_srgb, material_sampler, uv, layer + 2, ddx, ddy),
+            );
+        }
+        default: {
+            return MaterialMaps(
+                textureSampleGrad(materials_srgb, material_sampler, uv, layer, ddx, ddy),
+                textureSampleGrad(materials_linear, material_sampler, uv, layer + 1, ddx, ddy),
+                textureSampleGrad(materials_srgb, material_sampler, uv, layer + 2, ddx, ddy),
+            );
+        }
+    }
+}
+
 @fragment
 fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
-    let a = textureSample(materials_srgb, material_sampler, in.uv, in.layer);
-    let b = textureSample(materials_linear, material_sampler, in.uv, in.layer + 1);
-    let e = textureSample(materials_srgb, material_sampler, in.uv, in.layer + 2);
+    let maps = material_maps(in.maps, in.uv, dpdx(in.uv), dpdy(in.uv));
+    let a = maps.a;
+    let b = maps.b;
+    let e = maps.e;
     // Team parts are painted in greys, light grey (0.8 linear) taking the
     // whole team colour and darker greys (folds, occlusion) less of it.
     let grey = dot(a.rgb, vec3<f32>(0.3, 0.59, 0.11));

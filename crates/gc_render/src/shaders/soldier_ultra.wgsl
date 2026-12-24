@@ -97,9 +97,13 @@ fn ud_rnm(base: vec3<f32>, detail: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
-    let a = textureSample(materials_srgb, material_sampler, in.uv, in.layer);
-    let b = textureSample(materials_linear, material_sampler, in.uv, in.layer + 1);
-    let e = textureSample(materials_srgb, material_sampler, in.uv, in.layer + 2);
+    // Derivatives of the atlas coordinate, in uniform flow.
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    let maps = material_maps(in.maps, in.uv, uv_dx, uv_dy);
+    let a = maps.a;
+    let b = maps.b;
+    let e = maps.e;
     let grey = dot(a.rgb, vec3<f32>(0.3, 0.59, 0.11));
     let beacon = max(in.tone - BEACON_TONE, 0.0);
     let tone = select(in.tone, 0.0, in.tone >= BEACON_TONE);
@@ -115,9 +119,7 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     let t = normalize(in.tangent.xyz - n0 * dot(n0, in.tangent.xyz) + vec3<f32>(1e-5, 0.0, 0.0));
     let bt = cross(n0, t) * select(-1.0, 1.0, in.tangent.w >= 0.0);
 
-    // Derivatives of the atlas coordinate and the place, in uniform flow.
-    let uv_dx = dpdx(in.uv);
-    let uv_dy = dpdy(in.uv);
+    // Derivatives of the place, in uniform flow.
     let wp_dx = dpdx(in.world);
     let wp_dy = dpdy(in.world);
 
@@ -138,7 +140,7 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         class_a = 0u;
         class_b = 0u;
         share_b = 0.0;
-        let material = u32(in.layer / 3);
+        let material = in.maps >> 16u;
         if fade > 0.0 && material < textureNumLayers(unit_classes) {
             let side = vec2<i32>(textureDimensions(unit_classes));
             let at = clamp(vec2<i32>(floor(in.uv * vec2<f32>(side))), vec2<i32>(0), side - vec2<i32>(1));
