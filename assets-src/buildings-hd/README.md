@@ -20,11 +20,11 @@ sharing albedo, normal, orm, team and emissive (4K, and `_2k`). Metres, Y up, fa
 | Triangles | 0 | 1 | 2 | 3 |
 |---|---|---|---|---|
 | finished | 21,664 | 8,684 | 1,434 | 586 |
-| damaged | 29,951 | 10,959 | 1,955 | 592 |
+| damaged | 29,999 | 11,017 | 1,979 | 592 |
 | stage 3 | 9,919 | 4,180 | 775 | 376 |
 | stage 2 | 6,464 | 2,858 | 872 | 668 |
 | stage 1 | 4,288 | 1,921 | 682 | 298 |
-| pieces | 11,751 | 2,449 | 728 | 728 |
+| pieces | 11,809 | 2,473 | 728 | 728 |
 
 **Collapse:** `pieces` is the damaged building in 118 nodes with pivots at their centres. Swap it for `damaged` at the
 moment of death: nothing jumps until the parts move. `static_*` nodes stay on the ground.
