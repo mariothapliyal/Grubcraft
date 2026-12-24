@@ -30,7 +30,13 @@ def lathe(p, mat, c, prof, sides=10, lods=ALL, low=(6, 4), lowprof=None, scale=N
     q = np.linspace(0, t[-1], 26)
     p.add_hi(mat, *make(36, list(zip(np.interp(q, t, R[:, 0]), np.interp(q, t, R[:, 1])))), 'dense', cyl=None, scale=scale)
     for l in lods:
-        p.add_lo(*make(sides if l == 0 else low[0 if l == 2 else 1], prof if l == 0 else (lowprof or prof)), (l,), smooth=True)
+        k, pr = sides if l == 0 else low[0 if l == 2 else 1], prof if l == 0 else (lowprof or prof)
+        p.add_lo(*make(k, pr), (l,), smooth=True)
+        if pr[0][0] > 0.03:         # and its underside
+            V = np.array([(c[0] + pr[0][0] * math.cos(2 * math.pi * j / k), c[1] + pr[0][0] * math.sin(2 * math.pi * j / k), c[2] + pr[0][1]) for j in range(k)])
+            m = p.lo[-1]['c']
+            p.add_lo(V, [tuple(range(k - 1, -1, -1))], (l,), smooth=True)
+            p.lo[-1]['c'] = m           # stays with its bowl when the tower is sawn
 
 
 def sweep(p, mat, pts, w, h, up=(0, 0, 1), lods=ALL, taper=None):
@@ -76,7 +82,7 @@ def pot(p, c, s=1.0, lit=True, lods=ALL):
     prof = [(0.09, 0.0), (0.18, 0.08), (0.205, 0.2), (0.16, 0.32), (0.095, 0.38), (0.115, 0.43)]
     lathe(p, 'clay', c, [(a * s, b * s) for a, b in prof], lods=lods, low=(6, 4), lowprof=[(a * s, b * s) for a, b in (prof[0], prof[2], prof[5])])
     c = np.asarray(c, float)
-    lathe(p, 'ember' if lit else 'rope', c + (0, 0, 0.415 * s), [(0.108 * s, 0), (0.07 * s, 0.03 * s), (0.001, 0.045 * s)], sides=8, lods=lods, low=(6, 4))
+    lathe(p, 'ember' if lit else 'rope', c + (0, 0, 0.415 * s), [(0.111 * s, 0), (0.07 * s, 0.03 * s), (0.001, 0.045 * s)], sides=10, lods=lods, low=(6, 4))
     p.lashing(c + (0, 0, 0.215 * s), (0, 0, 1), 0.200 * s, 0.07 * s, lods=(0,), turns=3)
 
 
@@ -114,8 +120,112 @@ def side(k):
 UP = np.array([0, 0, 1.0])
 
 
+def line_boards(p, n):
+    """Gives the boards under a broken roof an upper side, seen where its tiles are gone; under a whole one it bends the
+    third level's boards, which are straight where the tiles sag, below them."""
+    for q in p.lo[n:]:
+        N = sum(np.cross(q['V'][f[1]] - q['V'][f[0]], q['V'][f[2]] - q['V'][f[0]]) for f in q['F'])
+        if len(q['F']) <= 6 and N[2] < -0.5 * np.linalg.norm(N) and np.ptp(q['V'] @ unit(N)) < 0.25:
+            if not p._top:
+                if 2 in q['lods'] and 0 not in q['lods'] and all(len(f) == 4 for f in q['F']):
+                    V, F, H = list(q['V']), [], np.ptp(q['V'][:, 2])
+                    for f in q['F']:
+                        i = min(range(4), key=lambda i: V[f[i]][2] + V[f[(i + 1) % 4]][2])
+                        a, b, c, d = f[i:] + f[:i]
+                        n = len(V)
+                        V += [(V[a] + V[d]) / 2 - (0, 0, 0.11 * H), (V[b] + V[c]) / 2 - (0, 0, 0.11 * H)]
+                        F += [(a, b, n + 1, n), (n, n + 1, c, d)]
+                    q.update(V=np.array(V), F=F)
+                continue
+            p.add_lo(q['V'], [tuple(reversed(f)) for f in q['F']], q['lods'])
+
+
+def halves(p, chunks):
+    """Saws what lies across the middle in two, and puts a dark solid inside each falling half, so that
+    its sawn side doesn't show through to the sky. Only the chunks have the solid."""
+    tag = lambda q: 'k:' + str(next(n for n, fn in chunks.items() if fn(q)))
+    new, caps = [], []
+    for q in list(p.lo):        # boards and the farthest roofs are single sheets: give the chunks their backs
+        down = all(np.cross(q['V'][f[1]] - q['V'][f[0]], q['V'][f[2]] - q['V'][f[0]])[2] <= 1e-9 for f in q['F'])
+        if q['tag'] in ('roof', 'skirt') and (q['lods'] == (3,) or down):
+            p.tag = q['tag'] + ' back'
+            p.add_lo(q['V'], [tuple(reversed(f)) for f in q['F']], (3,))
+    for q in p.lo:
+        x = q['V'][:, 0]
+        if q['smooth'] or min(x.max(), -x.min()) < 0.12:
+            new.append(q)
+            continue
+        for sx in (1, -1):
+            V, F, seen = [], [], {}
+            for f in q['F']:
+                P, D, out = q['V'][list(f)], q['V'][list(f), 0] * sx, []
+                for i in range(len(f)):
+                    j = (i + 1) % len(f)
+                    if D[i] >= 0:
+                        out.append(P[i])
+                    if (D[i] > 0 > D[j]) or (D[i] < 0 < D[j]):
+                        out.append(P[i] + (P[j] - P[i]) * D[i] / (D[i] - D[j]))
+                ids = []
+                for v in out:
+                    k = seen.setdefault(tuple(np.round(v, 6)), len(V))
+                    if k == len(V):
+                        V.append(v)
+                    if k not in ids:
+                        ids.append(k)
+                if len(ids) > 2 and max(abs(V[k][0]) for k in ids) > 1e-5:
+                    F.append(tuple(ids))
+            if F:
+                V = np.array(V)
+                new.append(dict(q, V=V, F=F, c=V.mean(0), lo=V.min(0), hi=V.max(0)))
+                E = {(a, b) for f in F for a, b in zip(f, f[1:] + f[:1])}       # close the sawn end, for the chunks only
+                nxt = {b: a for a, b in E if (b, a) not in E and abs(V[a][0]) < 1e-6 and abs(V[b][0]) < 1e-6}
+                while nxt:
+                    i0, j = nxt.popitem()
+                    loop = [i0]
+                    while j != i0 and j in nxt:
+                        loop.append(j)
+                        j = nxt.pop(j)
+                    if j != i0:
+                        loop.append(j)
+                    if len(loop) > 2:
+                        caps.append((V[loop], [tuple(range(len(loop)))], q['lods'], tag(new[-1])))
+    for l in (0, 2):        # the cut side of a big roof, filled up to the edge of its first row of tiles
+        for sx in (1, -1):
+            n = tag(dict(c=np.array([sx * 0.3, 0, 99.0]), tag='roof'))
+            M = [q['V'] for q in new if q['tag'] == 'roof' and l in q['lods'] and len(q['F']) > 3 and np.ptp(q['V'][:, 0]) < 0.2 and np.ptp(q['V'][:, 1]) > 0.5 and tag(q) == n]
+            if not M:
+                continue
+            M = np.vstack(M)
+            x0 = (M[:, 0] * sx).min()
+            M = M[M[:, 0] * sx < x0 + 0.02]
+            z0 = M[:, 2].min()
+            for sy in (1, -1):
+                E = {}
+                for v in M[M[:, 1] * sy > 0]:
+                    k = round(float(v[1]), 2)
+                    E[k] = min(E.get(k, 99), float(v[2]))
+                if len(E) < 2:
+                    continue
+                k = sorted(E)
+                m = len(k)
+                V = np.array([((x0 + 0.004) * sx, y, E[y] + 0.012) for y in k] + [((x0 + 0.004) * sx, y, z0 - 0.02) for y in k])
+                F = [(i, i + 1, i + 1 + m, i + m) for i in range(m - 1)]
+                caps.append((V, F if sx > 0 else [tuple(reversed(f)) for f in F], (l,), n))
+    p.lo = new
+    for V, F, lods, t in caps:
+        p.tag = t
+        p.add_lo(V, F, lods)
+    for a, b, cy, *lods in p.fill:
+        for sx in (-1, 1):
+            V = np.array([(x * sx, y * h[1] + cy, h[2]) for h in (a, b) for x, y in ((0, -1), (h[0], -1), (h[0], 1), (0, 1))])
+            F = [(3, 2, 1, 0), (4, 5, 6, 7)] + [(i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)]
+            p.tag = tag(dict(c=V.mean(0)))
+            p.add_lo(V, F if sx > 0 else [tuple(reversed(f)) for f in F], lods[0] if lods else ALL)
+
+
 def footing(p, h, foot=0.94, head=0.86):
     p.tag = 'base'
+    p.fill = [((foot - 0.07, foot - 0.07, -0.35), (head - 0.13, head - 0.13, h - 0.04), 0)]
     pier(p, 'stone', lambda z: (foot - (foot - head) * z / h,) * 2, -0.36, h, cell=(0.32, 0.29), jag=0.16)
 
 
@@ -123,6 +233,7 @@ def room(p, z0, z1, hw=0.72, wall='plaster', peel=0.3, vents=False):
     """The walled storey: sills, posts, plaster over weatherboards, a door behind a noren at the front."""
     whole = not p._top
     H = z1 - z0
+    p.fill.append(((hw - 0.06, hw - 0.06, z0 - 0.02), (hw - 0.06, hw - 0.06, z1 - 0.02), 0))
     p.tag = 'frame'
     for sx, sy in CORNERS:
         p.box('timber', (sx * hw, sy * hw, (z0 + z1) / 2), (0.16, 0.16, H), lods=ALL, grain=2)
@@ -179,7 +290,7 @@ def room(p, z0, z1, hw=0.72, wall='plaster', peel=0.3, vents=False):
     p.tag = 'trim'
     for z in (z0 + 0.25, z0 + dh - 0.2):
         p.box('iron', (0, -hw + 0.0, z), (0.45, 0.025, 0.05), lods=(0,), recipe='fine')
-    p.tag = 'cloth'
+    p.tag = 'railcloth'
     if p.top(0, -hw) > z0 + dh:
         for sx in (-1, 1):
             p.cloth((sx * 0.112 - 0.105, -hw - 0.095, z0 + dh + 0.04), s, -UP, 0.21, dh * 0.52, wave=0.014, lods=(0, 2), nu=3, nv=4, N=d)
@@ -187,7 +298,10 @@ def room(p, z0, z1, hw=0.72, wall='plaster', peel=0.3, vents=False):
 
 def skirt(p, z, lose=0.0, hw=0.99):
     p.tag = 'skirt'
+    n = len(p.lo)
     hip_roof(p, 0, 0, hw, hw, z, 0.72, up=0.10, trunc=0.62, segv=2, pitch=0.116, lose=lose, finial=False)
+    line_boards(p, n)
+    p.fill = getattr(p, 'fill', []) + [((0.84, 0.84, z - 0.05), (0.68, 0.68, z + 0.20), 0)]
     p.box('black', (0, 0, z + 0.27), (1.42, 1.42, 0.06), lods=(0, 2), grain=1)
     # brackets under the eave
     for k in range(4):
@@ -198,7 +312,7 @@ def skirt(p, z, lose=0.0, hw=0.99):
 
 def stilts(p, z0, zd, tops, px=0.62, lean=0.03, half=0.77):
     """Four lashed posts, cross-braced, carrying the deck; tops: the height of each corner post."""
-    p.tag = 'frame'
+    p.tag = 'posts'
     at = lambda q, z: np.array([q[0] * (px - lean * (z - z0)), q[1] * (px - lean * (z - z0)), z])
     for q, t in zip(CORNERS, tops):
         p.beam('timber', at(q, z0), at(q, t), 0.145, 0.145, lods=ALL, up=(1, 0, 0))
@@ -243,7 +357,7 @@ def parapet(p, zd, h=0.52, half=0.72, sides=(0, 1, 2, 3), wall='plaster', peel=0
                 u = a + (b - a) * i / n
                 p.beam('timber', at(u, 0, 0.015), at(u, h - 0.03, 0.015), 0.07, 0.07, lods=(0,), up=d)
             if cloth and b - a > 1:
-                p.tag = 'cloth'
+                p.tag = 'railcloth'
                 for u in (-0.36, 0.36):
                     c = at(u - 0.24, h + 0.01, 0.065)
                     if p.top(c[0], c[1]) > c[2]:
@@ -261,7 +375,12 @@ def toproof(p, z, hx, hy, H, cy=0.0, lose=0.0, up=0.14, px=0.60, posts=True):
         for u in (-w, w):
             p.beam('raw', c + d * o + s * u * 0.98 + UP * (z - 0.38), c + d * o + s * u * 0.55 + UP * (z - 0.13), 0.05, 0.05, lods=(0,))
     p.tag = 'roof'
+    n = len(p.lo)
     hip_roof(p, 0, cy, hx, hy, z, H, up=up, segv=3, pitch=0.112, lose=lose, finial=True)
+    line_boards(p, n)
+    p.fill = getattr(p, 'fill', []) + [
+        ((hx * 0.97, hy * 0.97, z - 0.01), (hx * 0.5, hy * 0.5, z + 0.365 * H), cy, (0, 2)), ((hx * 0.5, hy * 0.5, z + 0.365 * H), (hx * 0.04, hy * 0.04, z + 0.93 * H), cy, (0, 2)),
+        ((hx * 0.92, hy * 0.92, z - 0.01), (0.03, 0.03, z + 0.95 * H), cy, (3,))]
     p.tag = 'cloth'
     for sx in (-1, 1):
         lantern(p, sx * hx * 0.86, cy - hy * 0.86, z + up * 0.45, 0.075, 0.2)
@@ -276,7 +395,6 @@ def doorstep(p, h):
             y = -0.93 - 0.13 * i
             p.box('stone', (0, y - 0.05, (z - 0.25) / 2), (0.56 - 0.0 * i, 0.20, z + 0.25), lods=(0, 2), recipe='stone')
     else:
-        p.tag = 'trim'
         ladder(p, (0, -1.16, 0.0), (0, -0.84, h + 0.05), along=(1, 0, 0))
 
 
@@ -319,14 +437,14 @@ def ballista(p, at, scale=1.3, tilt=-0.21, stand=True):
         C('bronze', pts[-2], np.array(pts[-1]) + (sx * 0.02, 0.05, 0), 0.036, 0.018, lods=(0,), sides=6)
         C('rope', pts[-2], (0, 0.30, 0.78), 0.013, lods=(0, 2), sides=4, low=3, fat=1.5)
     # bolt: shaft, iron head, vanes
-    C('raw', (0, 0.32, 0.78), (0, -0.96, 0.78), 0.028, lods=ALL, sides=6)
-    C('iron', (0, -0.90, 0.78), (0, -1.02, 0.78), 0.036, 0.055, lods=(0,), sides=6)
-    C('iron', (0, -1.02, 0.78), (0, -1.24, 0.78), 0.058, 0.004, lods=ALL, sides=6)
+    C('raw', (0, 0.32, 0.78), (0, -0.79, 0.78), 0.028, lods=ALL, sides=6)
+    C('iron', (0, -0.73, 0.78), (0, -0.85, 0.78), 0.036, 0.055, lods=(0,), sides=6)
+    C('iron', (0, -0.85, 0.78), (0, -1.03, 0.78), 0.058, 0.004, lods=ALL, sides=6)
     for a in (0, 2.09, 4.19):
         v = np.array([math.sin(a), 0, math.cos(a)])
         q = [np.array([0, 0.30, 0.78]) + v * 0.02, np.array([0, 0.30, 0.78]) + v * 0.085, np.array([0, 0.18, 0.78]) + v * 0.085, np.array([0, 0.08, 0.78]) + v * 0.02]
         t = np.cross(v, (0, 1, 0)) * 0.004
-        V, F = prism(np.array([X(i - t) for i in q]), np.array([X(i + t) for i in q]))
+        V, F = prism(np.array([X(i + t) for i in q]), np.array([X(i - t) for i in q]))
         p.solid('team', V, F, (0,), 'fine')
     # windlass
     C('timber', (-0.20, 0.60, 0.75), (0.20, 0.60, 0.75), 0.065, lods=(0, 2), sides=8)
@@ -358,7 +476,7 @@ def frame_a(p, zd, piv, xs=0.52, xt=0.44, big=False):
     """The trebuchet's two A-frames and axle."""
     if p.top(0, 0) < zd + 0.6:
         return
-    p.tag = 'frame'
+    p.tag = 'posts'
     yb = (-0.50, 0.62)
     c = 0.08
     for sx in (-1, 1):
@@ -396,7 +514,7 @@ def arm(p, x, piv, L=1.6, back=0.8, ang=-0.77, pot_s=1.3):
     pc = np.array([x, tip[1] - 0.05, tip[2] - 0.40 - 0.43 * pot_s])
     pot(p, pc, pot_s)
     # the sling: a net under the pot and four cords
-    lathe(p, 'rope', pc + (0, 0, -0.02), [(0.02, -0.03), (0.13 * pot_s, 0.0), (0.205 * pot_s, 0.10 * pot_s)], sides=8, lods=(0,), scale=0.16)
+    lathe(p, 'rope', pc + (0, 0, -0.02), [(0.02, -0.03), (0.13 * pot_s, 0.0), (0.188 * pot_s, 0.10 * pot_s)], sides=8, lods=(0,), scale=0.16)
     for a in range(4):
         v = np.array([math.cos(a * math.pi / 2 + 0.78), math.sin(a * math.pi / 2 + 0.78), 0]) * 0.20 * pot_s
         p.log('rope', tip, pc + v + UP * 0.10 * pot_s, 0.012, lods=(0, 2) if a % 2 else (0,), sides=4, low=3, fat=1.6, cut=False, wob=0)
@@ -497,10 +615,10 @@ def bow(name, seed, lvl=1, top=None, crack=None, peel=0.3):
     p.tag = 'gear'
     if lvl == 1:
         for sx in (-1, 1):
-            p.tag = 'frame'
+            p.tag = 'posts'
             p.beam('timber', (sx * 0.60, 0.0, ZD), (sx * 0.57, 0.02, zr - 0.05), 0.12, 0.12, lods=(0, 2, 3), up=(1, 0, 0))
         p.tag = 'gear'
-        ballista(p, (0, -0.10, ZD + 0.015), 1.25)
+        ballista(p, (0.02, -0.10, ZD + 0.015), 1.25)
         if not top:
             for sx in (-1, 1):
                 lathe(p, 'bronze', (sx * 0.58, -0.58, front), [(0.10, 0), (0.115, 0.03), (0.06, 0.09), (0.085, 0.16), (0.001, 0.25)], sides=8, low=(4, 4))
@@ -514,11 +632,11 @@ def bow(name, seed, lvl=1, top=None, crack=None, peel=0.3):
             pier(p, 'stone', lambda z: (0.155 - 0.02 * (z / 2.0),) * 2, 0.0, 2.02, q[0] * 0.85, q[1] * 0.85, cell=(0.30, 0.30), jag=0.1, far=(2, 3))
             p.box('dstone', (q[0] * 0.85, q[1] * 0.85, 2.05), (0.36, 0.36, 0.09), lods=(0, 2), recipe='stone')
         p.tag = 'gear'
-        ballista(p, (0, -0.12, ZD + 0.015), 1.22)
+        ballista(p, (0.02, -0.12, ZD + 0.015), 1.22)
         for sx in (-1, 1):
             p.beam('timber', (sx * 0.34, 0.30, ZD), (sx * 0.20, 0.10, ZD + 1.35), 0.09, 0.10, lods=(0, 2), up=(1, 0, 0))
         p.beam('black', (-0.30, 0.10, ZD + 1.32), (0.30, 0.10, ZD + 1.32), 0.12, 0.10, lods=(0, 2))
-        ballista(p, (0, -0.06, ZD + 0.79), 1.05, stand=False)
+        ballista(p, (0.02, -0.06, ZD + 0.79), 1.05, stand=False)
         p.beam('team', (-0.60, -0.57, zr - 0.30), (0.60, -0.57, zr - 0.30), 0.09, 0.14, lods=ALL, recipe='flat')
         bolts(p, 0.52, ZD)
         bolts(p, -0.52, ZD)
@@ -545,14 +663,14 @@ def blast(name, seed, lvl=1, top=None, crack=None, peel=0.3):
     frame_a(p, ZD, piv, big=lvl == 2, xt=0.44 if lvl == 1 else 0.47)
     p.tag = 'gear'
     if lvl == 1:
-        t = arm(p, 0.0, piv)
+        t = arm(p, 0.03, piv)       # a hair off the middle, so that it falls whole
         weight(p, t, 0.60, 0.46, 0.56, hang=0.30)
     else:
         for x in (-0.23, 0.23):
             t = arm(p, x, piv, back=0.85, pot_s=1.0)
         weight(p, t, 0.80, 0.48, 0.70, hang=0.34, xs=(1, 1))
         if p.top(0, 0) > piv + 1:
-            nobori(p, 0.0, 0.08, piv + 0.05, piv + 1.25, w=0.62, dirn=(0, 1, 0), drop=0.42, crest=True)
+            nobori(p, 0.03, 0.08, piv + 0.05, piv + 1.25, w=0.62, dirn=(0, 1, 0), drop=0.42, crest=True)
     if p.top(-0.5, 0.45) > ZD + 0.6:
         p.tag = 'gear'
         p.box('raw', (-0.50, 0.12, ZD + 0.05), (0.36, 0.72, 0.09), lods=(0, 2), grain=1)
@@ -616,15 +734,18 @@ def tower_set(make, name, seed, lvl, zd, h):
     def build():
         p = make(name, seed, lvl)
         s = site(seed + 1, 2.5, zd + 1.3 if lvl == 1 else h - 1.6, lvl, make)
-        stages = {1: {'base'}, 2: {'base', 'frame'}, 3: {'base', 'base2', 'frame', 'wall', 'skirt', 'brace', 'deck', 'deck2'}}
+        stages = {1: {'base'}, 2: {'base', 'frame'}, 3: {'base', 'base2', 'frame', 'posts', 'wall', 'skirt', 'brace', 'deck', 'deck2', 'rail', 'railcloth'}}
         if lvl == 2:
-            stages = {3: stages[3] | {'head', 'rail'}}
-        eave = zd + 1.0
-        z = lambda q: q['c'][2]
-        x = lambda q: q['c'][0]
-        finish(p, stages, {1: lambda q: z(q) > eave and x(q) < 0, 2: lambda q: z(q) > eave and x(q) >= 0,
-                           3: lambda q: zd - 0.55 < z(q) <= eave and x(q) < 0, 4: lambda q: zd - 0.55 < z(q) <= eave and x(q) >= 0,
-                           5: lambda q: z(q) <= zd - 0.55 and x(q) < 0, 6: lambda q: z(q) <= zd - 0.55 and x(q) >= 0}, s)
+            stages = {3: stages[3] | {'head'}}
+        eave, low = zd + 1.0, zd - (0.55 if zd > 3.1 else 0.75)
+        z = lambda q: min(q['c'][2], eave) if make is bow and q.get('tag') == 'gear' else q['c'][2]       # an engine falls whole
+        x = lambda q: q['c'][0] + (0.1 if q.get('tag') == 'gear' else 0)        # the engine's middle falls with one half
+        chunks = {1: lambda q: z(q) > eave and x(q) < 0, 2: lambda q: z(q) > eave and x(q) >= 0,
+                           3: lambda q: low < z(q) <= eave and x(q) < 0, 4: lambda q: low < z(q) <= eave and x(q) >= 0,
+                           5: lambda q: z(q) <= low and x(q) < 0, 6: lambda q: z(q) <= low and x(q) >= 0}
+        halves(p, chunks)
+        finish(p, stages, {n: (lambda q, n=n, fn=fn: q['tag'] == f'k:{n}' if str(q['tag']).startswith('k:') else fn(q)) for n, fn in chunks.items()}, s)
+        p.only = lambda q: str(q['tag'])[:2] not in ('s:', 'k:') and not str(q['tag']).endswith(' back')
         out = [p, s]
         ring = lambda x, y: max(abs(x), abs(y)) < 0.80
         ledge = 0.45 if zd != 3.05 else 1.10        # most of it lies on the footing's own ledge

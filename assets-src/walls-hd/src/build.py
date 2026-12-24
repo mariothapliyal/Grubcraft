@@ -37,4 +37,8 @@ if __name__ == '__main__':
         import bake
         near = next((v for k, v in NEAR1.items() if name.startswith(k)), 6000 if name not in ('palisade', 'stone_wall', 'castle_wall') else 1000)
         t = {p.name: max(near if p.tris(0) > near * 1.3 else int(p.tris(0) * 0.45), int(p.tris(0) * 0.36)) for p in P}
+        for p in P:
+            for nm, (fn, _) in p.derived.items():       # falling pieces are light already: thin them less, or gaps open
+                if ' Piece' in nm and 'gate' not in name:
+                    t[nm] = int(0.6 * sum(len(f) - 2 for q in p.lo if 0 in q['lods'] and fn(q) for f in q['F']))
         bake.bake_set(P, '/tmp/walls-try/' + name if only else os.path.join(os.environ.get('OUT', '/mnt/project-files/assets-src/revamp/ember'), name), size, spp, t)
