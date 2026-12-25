@@ -363,8 +363,8 @@ impl Running {
         {
             buildings::push_nodes(&self.world, &mut self.instances);
         }
-        // (The realistic look draws the Choir's lines, the flow along the
-        // Brood's veins and what a power hastes its own way:
+        // (The realistic look draws the Choir's lines and fields, the flow
+        // along the Brood's veins and what a power hastes its own way:
         // `draw_spells.rs`.)
         let old_look = !self.spells.on();
         buildings::push_veins(
@@ -389,20 +389,14 @@ impl Running {
                 &mut self.instances,
             );
         }
-        // The fields of power stand out while a building that needs one is
-        // being placed.
-        let lit = self.laying().is_some_and(|id| {
-            (self.buildings.stats.get(usize::from(id)))
-                .is_some_and(|s| s.flags & gc_sim::structures::NEEDS_POWER != 0)
-        });
-        buildings::push_fields(
-            &self.world,
-            self.sandbox.side,
-            self.reveal_all,
-            lit,
-            &mut self.instances,
-        );
         if old_look {
+            buildings::push_fields(
+                &self.world,
+                self.sandbox.side,
+                self.reveal_all,
+                self.laying_needs_power(),
+                &mut self.instances,
+            );
             buildings::push_haste(
                 &self.world,
                 buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
@@ -414,6 +408,15 @@ impl Running {
             buildings::push_heart(&self.world, parties, &mut self.instances);
         }
         self.push_reliquary_reach();
+    }
+
+    /// Whether a building that needs power is being placed: the fields of
+    /// power stand out then.
+    pub(crate) fn laying_needs_power(&self) -> bool {
+        self.laying().is_some_and(|id| {
+            (self.buildings.stats.get(usize::from(id)))
+                .is_some_and(|s| s.flags & gc_sim::structures::NEEDS_POWER != 0)
+        })
     }
 
     /// Note how every building the viewer is shown is drawn, for the blows

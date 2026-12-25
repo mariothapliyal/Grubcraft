@@ -3,14 +3,14 @@
 
 use gc_render::{Band, Mark, Ribbon, Rim, Sigil};
 use gc_sim::{RegimentHandle, Structures};
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 
 use gc_sim::structures::Role;
 
 use crate::convert::from_fx_vec;
 use crate::siege::Style;
 use crate::spells::{ACID_HEART, BRUISE, GLASS, GRUB, ICE, LEAP_TILES, VIOLET};
-use crate::{Running, buildings, fx_to_f32, spells};
+use crate::{Running, buildings, fx_to_f32, power_edge, spells};
 
 impl Running {
     /// The abilities cast this tick (hero, slot and where) that the viewer
@@ -153,7 +153,7 @@ impl Running {
         let now = self.atmosphere_seconds();
         let mut threads = self.choir_lines(now);
         threads.append(&mut self.wakes);
-        let sites = self.building_marks(now);
+        let sites = self.building_marks(now, |at, r| cull.sees(at.extend(ground(at)).xzy(), r));
         let (sigils, ribbons) = self.spells.frame(
             self.effects.recipes(),
             dt,
@@ -240,9 +240,10 @@ impl Running {
     }
 
     /// The guts that carry the Brood's Grub home, the veins that feed each of
-    /// its buildings as it grows, and the light running round each building
-    /// that a power hastes, of those shown.
-    fn building_marks(&self, now: f32) -> Vec<Sigil> {
+    /// its buildings as it grows, the light running round each building that a
+    /// power hastes, of those shown, and the outline of the Choir's fields of
+    /// power: as [`buildings::push_fields`] says whose and when they stand out.
+    fn building_marks(&self, now: f32, sees: impl Fn(Vec2, f32) -> bool) -> Vec<Sigil> {
         let Some(structures) = self.world.structures() else {
             return Vec::new();
         };
@@ -304,6 +305,32 @@ impl Running {
                     ..mark
                 });
             }
+        }
+        let strength = if self.laying_needs_power() { 1.0 } else { 0.7 };
+        let fields: Vec<_> = (self.world.power_fields())
+            .filter(|f| self.reveal_all || f.owner == self.sandbox.side)
+            .collect();
+        for (i, f) in fields.iter().enumerate() {
+            let [x, y, w, d] = f.foot.map(|v| v as f32);
+            let half = Vec2::new(w, d) * 0.5;
+            let (at, out) = (Vec2::new(x, y) + half, half + f.reach as f32);
+            if !sees(at, out.length() + 2.0) {
+                continue;
+            }
+            let parts = power_edge::open_edge(&fields, i).into_iter();
+            marks.extend(parts.map(|part| Sigil {
+                at,
+                half: out,
+                dir: part,
+                mark: Mark::Field,
+                rim: Rim::Sound,
+                color: ICE,
+                heart: GLASS,
+                age: now % 600.0,
+                grow: f.reach as f32,
+                strength,
+                seed: f.building.index as u8,
+            }));
         }
         marks
     }

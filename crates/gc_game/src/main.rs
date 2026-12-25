@@ -264,6 +264,7 @@ mod person_ranged;
 mod picking;
 mod plates;
 mod post_game;
+mod power_edge;
 #[cfg(test)]
 mod presentation_bench;
 mod ramp_kit;

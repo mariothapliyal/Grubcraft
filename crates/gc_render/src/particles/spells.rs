@@ -20,6 +20,9 @@ pub const MAX_RIBBONS: usize = 512;
 /// `SIGIL_GRID` and `RIBBON_STEPS`.
 const SIGIL_GRID: u32 = 28;
 const RIBBON_STEPS: u32 = 20;
+/// Pieces round the edge of a [`Mark::Field`]: the shader's `FIELD_STEPS`.
+/// Only its edge is laid out, for it may span half the screen.
+const FIELD_STEPS: u32 = 96;
 
 /// What a sigil shows. The order is the shader's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +54,12 @@ pub enum Mark {
     /// A living gut along the length, swallowing toward `dir`: what swells
     /// in it shines as `heart` (black for one that lies dry).
     Gut,
+    /// The edge of a field of power, `grow` tiles outside the footprint it is
+    /// laid round (`half` reaches to the edge): a plucked string, trembling
+    /// between beads of glass, lit on the side it powers. Full `strength`
+    /// makes it broader too. `dir` is the part of it drawn, from where to
+    /// where, as [`Sigil::field_edge`] counts (on past 1, if it must).
+    Field,
 }
 
 /// How a [`Mark::Rim`] looks: the order is the shader's.
@@ -131,6 +140,28 @@ pub struct Ribbon {
     pub seed: u8,
 }
 
+impl Sigil {
+    /// The place `along` (0 to 1) round the edge of a field that reaches `reach`
+    /// tiles past a footprint `foot` tiles either way from its middle, seen from
+    /// there: `sp_field_corner` in the shader.
+    pub fn field_edge(foot: Vec2, reach: f32, along: f32) -> Vec2 {
+        let bend = reach * std::f32::consts::FRAC_PI_2;
+        let mut left = along * (4.0 * (foot.x + foot.y) + bend * 4.0);
+        // Straight along a side, then round its corner, four times over.
+        let (mut out, mut side) = (Vec2::X, Vec2::new(foot.y, foot.x));
+        for _ in 0..3 {
+            if left <= side.x * 2.0 + bend {
+                break;
+            }
+            left -= side.x * 2.0 + bend;
+            (out, side) = (out.perp(), Vec2::new(side.y, side.x));
+        }
+        let up = out.perp();
+        let (sin, cos) = ((left - side.x * 2.0).max(0.0) / reach).sin_cos();
+        out * side.y + up * (left.min(side.x * 2.0) - side.x) + (out * cos + up * sin) * reach
+    }
+}
+
 fn byte(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0) as u8
 }
@@ -148,7 +179,10 @@ struct SigilInstance {
 
 impl From<&Sigil> for SigilInstance {
     fn from(s: &Sigil) -> SigilInstance {
-        let dir = s.dir.normalize_or(Vec2::Y);
+        let dir = match s.mark {
+            Mark::Field => s.dir,
+            _ => s.dir.normalize_or(Vec2::Y),
+        };
         let [r, g, b] = s.color;
         SigilInstance {
             at: [s.at.x, s.at.y, s.half.x, s.half.y],
@@ -193,6 +227,9 @@ struct Kind {
     grid: Option<wgpu::Buffer>,
     corners: u32,
     count: u32,
+    /// How many of them, the last ones, are fields' edges, which have corners
+    /// of their own after the others' in `grid`.
+    fields: u32,
 }
 
 #[derive(Default)]
@@ -232,7 +269,11 @@ impl Spells {
             return;
         }
         self.sigils.clear();
-        (self.sigils).extend(sigils.iter().take(MAX_SIGILS).map(SigilInstance::from));
+        let kept = &sigils[..sigils.len().min(MAX_SIGILS)];
+        let field = |s: &&Sigil| s.mark == Mark::Field;
+        (self.sigils).extend(kept.iter().filter(|s| !field(s)).map(SigilInstance::from));
+        ground.fields = (kept.len() - self.sigils.len()) as u32;
+        (self.sigils).extend(kept.iter().filter(field).map(SigilInstance::from));
         self.ribbons.clear();
         (self.ribbons).extend(ribbons.iter().take(MAX_RIBBONS).map(RibbonInstance::from));
         (ground.count, air.count) = (self.sigils.len() as u32, self.ribbons.len() as u32);
@@ -257,11 +298,21 @@ impl Spells {
             match &kind.grid {
                 Some(grid) => {
                     pass.set_index_buffer(grid.slice(..), wgpu::IndexFormat::Uint16);
-                    pass.draw_indexed(0..kind.corners, 0, 0..kind.count);
+                    let plain = kind.count - kind.fields;
+                    let edge = kind.corners..kind.corners + FIELD_STEPS * 12;
+                    for (corners, which) in [(0..kind.corners, 0..plain), (edge, plain..kind.count)]
+                    {
+                        if !which.is_empty() {
+                            pass.draw_indexed(corners, 0, which);
+                            calls += 1;
+                        }
+                    }
                 }
-                None => pass.draw(0..kind.corners, 0..kind.count),
+                None => {
+                    pass.draw(0..kind.corners, 0..kind.count);
+                    calls += 1;
+                }
             }
-            calls += 1;
         }
         calls
     }
@@ -270,7 +321,7 @@ impl Spells {
 /// The High and Ultra world shader with the spells behind it.
 pub(crate) fn source() -> String {
     format!(
-        "{}\nconst SIGIL_GRID: u32 = {SIGIL_GRID}u;\nconst RIBBON_STEPS: u32 = {RIBBON_STEPS}u;\n{}",
+        "{}\nconst SIGIL_GRID: u32 = {SIGIL_GRID}u;\nconst RIBBON_STEPS: u32 = {RIBBON_STEPS}u;\nconst FIELD_STEPS: u32 = {FIELD_STEPS}u;\n{}",
         crate::rock::world_source_for(true),
         crate::real::text("spells.wgsl", include_str!("../shaders/spells.wgsl"))
     )
@@ -364,10 +415,14 @@ fn make(device: &wgpu::Device, world_layout: &wgpu::BindGroupLayout, hdr: crate:
         MAX_RIBBONS,
     );
     // The grid's corners are shared, so each is worked out once.
-    let row = SIGIL_GRID as u16 + 1;
-    let grid: Vec<u16> = (0..SIGIL_GRID as u16)
-        .flat_map(|z| (0..SIGIL_GRID as u16).map(move |x| z * row + x))
-        .flat_map(|c| [c, c + 1, c + row, c + row, c + 1, c + row + 1])
+    let squares = |wide: u32, long: u32| {
+        let row = wide as u16 + 1;
+        (0..long as u16)
+            .flat_map(move |z| (0..wide as u16).map(move |x| z * row + x))
+            .flat_map(move |c| [c, c + 1, c + row, c + row, c + 1, c + row + 1])
+    };
+    let grid: Vec<u16> = squares(SIGIL_GRID, SIGIL_GRID)
+        .chain(squares(2, FIELD_STEPS))
         .collect();
     let grid = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("spells' grid"),
@@ -381,6 +436,7 @@ fn make(device: &wgpu::Device, world_layout: &wgpu::BindGroupLayout, hdr: crate:
             grid: Some(grid),
             corners: SIGIL_GRID * SIGIL_GRID * 6,
             count: 0,
+            fields: 0,
         },
         Kind {
             pipeline: air,
@@ -388,6 +444,7 @@ fn make(device: &wgpu::Device, world_layout: &wgpu::BindGroupLayout, hdr: crate:
             grid: None,
             corners: RIBBON_STEPS * 6,
             count: 0,
+            fields: 0,
         },
     ]
 }
@@ -411,13 +468,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_fields_edge_runs_all_round_it_at_its_reach() {
+        let (foot, reach) = (Vec2::new(2.0, 1.5), 6.0);
+        let round = 4.0 * 3.5 + std::f32::consts::TAU * reach;
+        let at = |i: usize| Sigil::field_edge(foot, reach, i as f32 / 400.0);
+        for i in 0..400 {
+            let out = (at(i).abs() - foot).max(Vec2::ZERO).length();
+            assert!((out - reach).abs() < 1e-3, "{i}: {out}");
+            let step = at(i).distance(at(i + 1));
+            assert!((step / (round / 400.0) - 1.0).abs() < 0.01, "{i}: {step}");
+        }
+    }
+
+    #[test]
     fn the_layouts_are_the_shaders() {
         assert_eq!(size_of::<SigilInstance>(), 44);
         assert_eq!(size_of::<RibbonInstance>(), 60);
         let text = source();
         for (name, value) in [
             ("MARK_RIM", Mark::Rim as u32),
-            ("MARK_GUT", Mark::Gut as u32),
+            ("MARK_FIELD", Mark::Field as u32),
             ("BAND_WISP", Band::Wisp as u32),
         ] {
             let line = format!("const {name}: u32 = {value}u;");

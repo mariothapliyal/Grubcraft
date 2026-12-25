@@ -17,6 +17,7 @@ const MARK_LEDGER: u32 = 8u;
 const MARK_STREAK: u32 = 9u;
 const MARK_RIM: u32 = 10u;
 const MARK_GUT: u32 = 11u;
+const MARK_FIELD: u32 = 12u;
 
 const BAND_SLASH: u32 = 0u;
 const BAND_BEAM: u32 = 1u;
@@ -90,6 +91,31 @@ fn sp_corner(vi: u32) -> vec2<u32> {
     return vec2<u32>(c & 1u, c >> 1u);
 }
 
+// Corner `vi` of the band along a field's edge, `reach` tiles outside a
+// footprint `foot` tiles either way from the middle, of the part of it `part`
+// (0 to 1 is all of it): where it is, how far it is outside the edge, and how
+// far round. (`Sigil::field_edge` in spells.rs.)
+fn sp_field_corner(vi: u32, foot: vec2<f32>, reach: f32, part: vec2<f32>) -> vec4<f32> {
+    let d = array<f32, 3>(-1.8, 0.0, 0.7)[vi % 3u];
+    let bend = reach * TURN * 0.25;
+    let whole = 4.0 * (foot.x + foot.y) + bend * 4.0;
+    let along = mix(part.x, part.y, f32(vi / 3u) / f32(FIELD_STEPS)) * whole;
+    // Straight along a side, then round its corner, four times over.
+    var left = select(along, along - whole, along > whole);
+    var out = vec2<f32>(1.0, 0.0);
+    var side = foot.yx;
+    for (var i = 0; i < 3 && left > side.x * 2.0 + bend; i++) {
+        left -= side.x * 2.0 + bend;
+        out = vec2<f32>(-out.y, out.x);
+        side = side.yx;
+    }
+    let up = vec2<f32>(-out.y, out.x);
+    let a = max(left - side.x * 2.0, 0.0) / reach;
+    let away = out * cos(a) + up * sin(a);
+    let at = out * side.y + up * (min(left, side.x * 2.0) - side.x) + away * (reach + d);
+    return vec4<f32>(at, d, along);
+}
+
 @vertex
 fn vs_sigil(p: SigilIn) -> SigilOut {
     var out: SigilOut;
@@ -97,10 +123,19 @@ fn vs_sigil(p: SigilIn) -> SigilOut {
     let uv = vec2<f32>(grid) / f32(SIGIL_GRID) * 2.0 - 1.0;
     // A little past the edge, for what glows over it.
     let over = p.at.zw * 1.06 + 0.35;
-    let q = uv * over;
+    var q = uv * over;
     let along = p.look.xy;
     let across = vec2<f32>(-along.y, along.x);
-    let xz = p.at.xy + across * q.x + along * q.y;
+    var xz = p.at.xy + across * q.x + along * q.y;
+    out.half = p.at.zw;
+    if p.kind.x == MARK_FIELD {
+        let foot = p.at.zw - p.look.w;
+        let edge = sp_field_corner(p.vi, foot, p.look.w, p.look.xy);
+        xz = p.at.xy + edge.xy;
+        q = edge.zw;
+        // (All the way round.)
+        out.half = vec2<f32>(4.0 * (foot.x + foot.y) + p.look.w * TURN);
+    }
     let y = max(height_at(xz), water_surface(xz)) + 0.1;
     let world = vec3<f32>(xz.x, y, xz.y);
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
@@ -110,7 +145,6 @@ fn vs_sigil(p: SigilIn) -> SigilOut {
     let nearer = g.view_proj * vec4<f32>(world - normalize(from_eye) * min(0.45, length(from_eye) * 0.3), 1.0);
     out.clip.z = nearer.z / nearer.w * out.clip.w;
     out.q = q;
-    out.half = p.at.zw;
     out.look = p.look.zw;
     out.color = vec4<f32>(srgb_to_linear(p.color.rgb), p.color.a);
     out.heart = srgb_to_linear(p.heart.rgb);
@@ -189,6 +223,32 @@ fn sp_sigil(in: SigilOut, px: f32) -> Paint {
     let a = atan2(in.q.y, in.q.x);
     let pu = px / big;
     let mark = in.kind.x;
+
+    if mark == MARK_FIELD {
+        // x outward of the edge, y round it.
+        let lit = smoothstep(0.7, 1.0, in.color.a);
+        let d = in.q.x;
+        let round_ = in.half.x;
+        // A whole number of waves, so there is no seam.
+        let spans = max(round(round_ / 2.6), 1.0);
+        let k = in.q.y / round_ * spans;
+        let swing = sin(k * TURN * 0.5) * (0.11 + 0.05 * lit) * cos(age * 2.6 + seed);
+        let w = 0.035 + 0.035 * lit;
+        let string = min(sp_line(d - swing, w, px) + sp_line(d + swing, w, px) * 0.7, 1.0);
+        let bead_at = vec2<f32>((fract(k + 0.5) - 0.5) * round_ / spans, d);
+        let bead = 1.0 - smoothstep(0.07 + 0.04 * lit, 0.07 + 0.04 * lit + max(px, 0.05), length(bead_at));
+        // A note running round.
+        let note = pow(fract(k / spans * 3.0 - age * 0.09), 14.0);
+        let within = step(d, 0.0) * exp(d * 2.2) * smoothstep(-1.8, -1.0, d);
+        let halo = sp_bump(d, 0.0, 0.2 + 0.1 * lit);
+        out.own = c * (string * 1.1 + halo * 0.22 + within * (0.1 + 0.3 * lit))
+            + hot * (bead * 1.3 + string * (0.25 + 0.5 * lit + note * 1.8));
+        // Quiet while nothing is being placed by it.
+        out.own *= 0.8 + 0.3 * lit;
+        // Dark under it, so it reads on the pale ground of the Choir.
+        out.ink = vec4<f32>(0.0, 0.0, 0.0, 1.0) * (sp_bump(d, 0.0, 0.26) * 0.42 + within * 0.1);
+        return out;
+    }
     // A brush's hairs and a flame's unrest.
     let hair = 0.55 + 0.45 * vnoise(vec2<f32>(a * 9.0 + seed, r * 1.4));
 

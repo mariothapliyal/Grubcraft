@@ -100,6 +100,10 @@ In the realistic look (`GC_REAL`) the big effects are animated pictures instead 
 
 **What carries the harvest.** The Brood's flow from a node home is a gut on the ground that swallows lumps toward the hive, grey and still where it is cut off (`Mark::Gut`; `buildings::vein_flows` says where they run); the Choir's tuning beams are threads of light. Without the realistic look both stay flat ribbons.
 
+**The Choir's fields of power** are edged with a plucked string that trembles between beads of glass (`Mark::Field`): quiet as a rule, broad and bright with a glow on the powered side while a building that needs power is being placed. Fields that overlap get one outline round them all (`power_edge.rs`). Only the edge is laid out (`FIELD_STEPS` pieces of it), not the whole field, so many of them cost little.
+
+**Where shots land** on a building is found on its own model (`skin.rs`), eight triangles to a box, so that twenty regiments shooting at one hall cost well under a millisecond a volley (up to 14 when every triangle was tried, on the cloud machine).
+
 **Hatching.** A cocooned regiment sits in real sacs with a rim of slime; when it hatches the sacs burst and the split husks lie there for a while (`Husks` in `cocoon.rs`; they are cleared when a match is set up or wound back).
 
 **Looking at them.** `GC_STAGE` stands up a scene and has heroes cast, powers used (free in a staged match), regiments storm a building or evolve; `GC_RAZE` brings buildings down; `GC_FILM` steps the clock evenly for a software GPU. All are described at the top of `gc_game/src/dev_views.rs`.
