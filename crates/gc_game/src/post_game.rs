@@ -229,6 +229,7 @@ pub fn build(
             .map(|d| deadliest_line(d, parties, units)),
         funny: funny_line(chronicle.most_routed(), &all, parties, units),
         rounds: None,
+        tale: None,
     };
     (data, targets)
 }
@@ -306,6 +307,7 @@ impl Running {
         );
         let mut data = data;
         data.rounds = self.rounds_card();
+        data.tale = self.siege_tale();
         self.post_game = Some(PostGameScreen::new(data));
         self.post_game_targets = targets;
         self.post_game_due = None;

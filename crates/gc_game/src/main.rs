@@ -343,6 +343,7 @@ mod siege_golden;
 mod siege_kit;
 mod siege_names;
 mod siege_plan;
+mod siege_retold;
 mod siege_titles;
 mod siege_ui;
 mod site_marks;
