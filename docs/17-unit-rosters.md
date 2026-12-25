@@ -66,7 +66,14 @@ Since 2026-12-25 (approved by Mario) numbers follow five plain rules, not win ra
 
 A Brood evolution is paid on top of what it grew from: Spitters 30 / 15 and Burrowers 60 / 15 (from Skitterlings), Mantid Reapers and Shellbacks 100 / 40 (from a Chitin Guard). Flying units still walk, so their numbers wait until they fly.
 
-To check a number, fight every regiment against every other at equal cost: `cargo test --release -p gc_game duel_table -- --ignored --nocapture` (`gc_game/src/duels.rs`; `DUEL_SET` tries numbers without touching the rosters). The [balance tournament](#balance-tournament) is only a check that whole matches hold up. With these rules, 384 Conquest games a set at Veteran gave the Clans 109 wins of 192, the Brood 103, the Choir 79 and the Concord 90, with one pair outside the band (the Choir against the Concord on grown Medium land, 25%).
+To check a number, fight every regiment against every other at equal cost: `cargo test --release -p gc_game duel_table -- --ignored --nocapture` (`gc_game/src/duels.rs`; `DUEL_SET` tries numbers without touching the rosters). The [balance tournament](#balance-tournament) is only a check that whole matches hold up. With these rules and every other rules change of December 2026 (sieges, fog, land, bridges, the computer players), 384 Conquest games gave, in wins of 192:
+
+| Conquest wins of 192 | Clans | Brood | Choir | Concord |
+|---|---|---|---|---|
+| Veteran | 124 | 79 | 67 | 101 |
+| General | 134 | 78 | 79 | 76 |
+
+The Clans lead mostly on the small Ribcage Pass; on grown Medium land at Veteran they lose to the Concord (33%). Field Battles are less even: the Brood win 146 of 192, the Concord 95, the Clans 73 and the Choir 67.
 
 ## Shared rules
 

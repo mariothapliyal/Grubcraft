@@ -171,6 +171,9 @@ player has used all of them a Shift order is refused and an attack-move marches 
 - Fog of war (Conquest): 32 tiles edge to edge, each regiment and building every `SIGHT_EVERY` 4
   ticks. A sighting lingers 3 seconds. Fog banks halve it.
 - Buildings watch as `Post`s, collected and counting-sorted into cells every tick.
+- Enemy buildings stay as last seen (`remembered.rs`): one that goes out of a party's sight is kept
+  for it till it sees the spot. Show and order by `Structures::known`, `recall` and `missed_on`; plain
+  `iter` and `get` tell the truth. `World::sees_building` is sight at this moment.
 - Hills and thick woods block it (`lines.rs`): `Terrain::clear_line` from eye to eye, at most 64
   looks along a line, the same both ways. `Vision::behind` marks who has somebody in reach but the
   ground between; with no fog a regiment is looked at every `LINES_EVERY` 8 ticks.

@@ -362,8 +362,8 @@ fn fog_of_war_entry() -> GuideEntry {
         "Fog of war",
         "Rule, Conquest",
         "core",
-        "In Conquest you see only what your regiments and buildings see. Buildings you have seen \
-         stay on the map; a regiment that leaves your sight leaves a ring where it was last seen. \
+        "In Conquest you see only what your regiments and buildings see. Buildings stay as you \
+         last saw them, even once fallen; a regiment out of sight leaves a ring where it was. \
          In every mode hills, woods, tall grass and the dark hide regiments, and springing out of \
          hiding or over a crest shakes the victim's nerve.",
         f,
