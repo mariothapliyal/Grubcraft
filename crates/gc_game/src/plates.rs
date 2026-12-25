@@ -12,7 +12,7 @@ use crate::hud::{card_state, health, order_shown, project_ahead, troop_icon};
 
 /// Past this camera distance the plates are the small ones. In Commander
 /// View the flags stand in their place.
-const FAR_FROM: f32 = 110.0;
+pub(crate) const FAR_FROM: f32 = 110.0;
 /// Up to this camera distance the standard a shaken regiment plants reads on
 /// the field, and its plate doesn't say the same again.
 const STANDARD_READS: f32 = 50.0;
@@ -145,6 +145,7 @@ impl Running {
                 order,
                 fighting: busy,
                 far,
+                last_seen: None,
             });
         }
     }

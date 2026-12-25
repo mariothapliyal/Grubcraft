@@ -40,6 +40,9 @@ const SLOT_DUMP: usize = 10;
 const SLOT_LAST: usize = GRID_SLOTS - 1;
 /// A dam's Spillway button (Q's place; its own key is O).
 const SLOT_SPILLWAY: usize = 0;
+/// Leave wall (F, free beside R for Formation): a wall piece's or gate's
+/// card, and the battle grid of a regiment up on a wall.
+const SLOT_LEAVE: usize = SLOT_BUILD;
 /// The battle grid's free slots, where a regiment's evolutions go: F (the
 /// Ultimate slot, no hero shown) and C (Stakes, which Brood soldiers lack).
 const EVOLVE_SLOTS: [usize; 2] = [SLOT_BUILD, 10];
@@ -83,6 +86,8 @@ pub enum Action {
     SetGate(GateMode),
     /// Open the selected dam's spillway, or shut it if it is open.
     Spillway,
+    /// Everyone on the selected wall falls back.
+    LeaveWall,
     /// Cocoon the selected regiments of the form this unit evolves from,
     /// to come out as this unit.
     Evolve(UnitId),
@@ -139,6 +144,9 @@ impl Running {
                     s.upgrading.is_none() && self.studying(s.handle).is_some(),
                 );
             }
+            if own && s.finished() && self.holds_men(s.building) {
+                slots[SLOT_LEAVE] = Some(Action::LeaveWall);
+            }
             if s.finished() && self.buildings.is_dam(s.building) && self.picked_dam().is_some() {
                 slots[SLOT_SPILLWAY] = Some(Action::Spillway);
             }
@@ -146,7 +154,7 @@ impl Running {
         }
         let focused = self.focused();
         let Some(&worker) = focused.iter().find(|&&h| self.is_worker(h)) else {
-            return self.evolve_card();
+            return self.regiment_card();
         };
         let faction = self.world.regiments.get(worker).and_then(|r| {
             self.data
@@ -186,6 +194,25 @@ impl Running {
     fn ramps_offered(&self) -> bool {
         !self.world.ramp_sites().is_empty()
             && (self.world.siege_view()).is_some_and(|v| v.attacks(self.sandbox.side))
+    }
+
+    /// The card for a selection of fighters: their evolutions, and Leave
+    /// wall for any up on one.
+    fn regiment_card(&self) -> Option<Card> {
+        let evolve = self.evolve_card();
+        if self.wall_held().is_none() {
+            return evolve;
+        }
+        let mut slots = evolve.map_or([None; GRID_SLOTS], |c| c.slots);
+        // An evolution in that place makes way, to the second's.
+        if slots[SLOT_LEAVE].is_some() {
+            slots[EVOLVE_SLOTS[1]] = slots[SLOT_LEAVE];
+        }
+        slots[SLOT_LEAVE] = Some(Action::LeaveWall);
+        Some(Card {
+            slots,
+            whole: false,
+        })
     }
 
     /// The card for a selection of Brood regiments that can evolve: one
@@ -483,6 +510,9 @@ impl Running {
     ) -> Option<&'static str> {
         let side = self.sandbox.side;
         let structure = self.picked_structure();
+        if action == Action::LeaveWall {
+            return self.fall_back_quote().err();
+        }
         if let Action::Lay(b) = action
             && nothing_to_research(
                 &self.buildings,
@@ -525,7 +555,8 @@ impl Running {
             | Action::WorkPlans
             | Action::CallOff
             | Action::Research(_)
-            | Action::SetGate(_) => None,
+            | Action::SetGate(_)
+            | Action::LeaveWall => None,
             // Its words are `spillway_why`'s; this only greys the button.
             Action::Spillway => self.spillway_refusal(),
         }
@@ -628,6 +659,9 @@ impl Running {
                         cost = price(detail, r.cost_grub, r.cost_marrow);
                     }
                     label.push_str(self.units.names.get(usize::from(u)).map_or("", |n| n));
+                    if let Some(note) = self.kept_note(u) {
+                        tips[i] = note;
+                    }
                 }
                 Action::Evolve(u) => {
                     let quote = self.evolve_quote(u);
@@ -654,6 +688,14 @@ impl Running {
                     self.study_tip(item, &mut tips[i]);
                 }
                 Action::SetGate(mode) => label.push_str(gate_name(mode)),
+                Action::LeaveWall => {
+                    label.push_str("Leave wall");
+                    detail.push_str("{Slot8}");
+                    tips[i] = self.fall_back_quote().map_or_else(
+                        |_| "Everyone of yours on this wall falls back.".into(),
+                        |(_, words)| words,
+                    );
+                }
                 Action::Spillway => {
                     label.push_str(if self.spillway_open() {
                         "Close"
@@ -740,6 +782,12 @@ impl Running {
             return true;
         }
         match action {
+            Action::LeaveWall => {
+                if let Ok((structure, _)) = self.fall_back_quote() {
+                    self.order(Command::LeaveWall { structure });
+                }
+                return true;
+            }
             Action::OpenBuild => {
                 self.set_build_menu(true);
                 return true;
@@ -1029,6 +1077,9 @@ impl Running {
     /// The selected dam's card lines: how full its reservoir is (once it
     /// holds), what that comes to in words, and a note on the spillway.
     pub fn dam_lines(&self) -> Option<(Option<f32>, String, Option<String>)> {
+        if let Some(line) = self.picked_structure().and_then(|h| self.broken_line(h)) {
+            return Some((None, line, None));
+        }
         let k = self.picked_dam_of_ours()?;
         let rivers = self.world.flood().rivers();
         let dam = &rivers.dams()[k];
@@ -1053,6 +1104,49 @@ impl Running {
             line,
             dam.open().then(|| "Spillway open".into()),
         ))
+    }
+
+    /// What the card of a broken dam of yours says, if `h` is a tile of one:
+    /// what mending it takes, or why it can't be mended now.
+    fn broken_line(&self, h: StructureHandle) -> Option<String> {
+        let m = self.world.dam_mending(self.sandbox.side, h)?;
+        match m.refused {
+            // Not yours.
+            Some(Refusal::Unknown) => None,
+            Some(why) => Some(format!("Broken dam: {}", mend_why(why))),
+            None => {
+                let n = m.gap.len() as u32;
+                Some(format!(
+                    "Broken dam: send a worker to mend it ({n} {}, {})",
+                    buildings::plural(n as usize, "tile", "tiles"),
+                    buildings::price_text(m.grub, m.marrow)
+                ))
+            }
+        }
+    }
+
+    /// The broken dam of yours under the cursor, as the tile there and why
+    /// it can't be mended now, if it can't.
+    fn broken_under_cursor(&self) -> Option<(StructureHandle, Option<Refusal>)> {
+        let side = self.sandbox.side;
+        if self.world.flood().rivers().broken_dams().is_empty() {
+            return None;
+        }
+        let h = self.building_under_cursor(|o| o == side)?;
+        let m = self.world.dam_mending(side, h)?;
+        Some((h, m.refused))
+    }
+
+    /// The line under the cursor over a broken dam of yours with workers
+    /// selected.
+    pub fn mend_hint(&self) -> Option<String> {
+        if !self.conquest_match() || !self.selection_all_workers() {
+            return None;
+        }
+        Some(match self.broken_under_cursor()?.1 {
+            None => "Right-click to mend the dam".into(),
+            Some(why) => mend_why(why).into(),
+        })
     }
 
     /// How the selected building is set, if it is a gate.
@@ -1218,8 +1312,10 @@ impl Running {
         self.building_under_cursor(|o| self.world.hostile(side, o))
     }
 
-    /// A right-click on a raised wall of an enemy: the selected regiments
-    /// that can climb it are sent up ladders, and the rest lay siege to it.
+    /// A right-click on a raised wall of an enemy storms it: the selected
+    /// foot go up ladders side by side along it, not in a queue at one spot
+    /// (up to two over each siege tower docked at it), archers with them
+    /// shoot whoever holds it, and the rest lay siege to it.
     /// Ctrl+right-click sends all of them to siege instead (returns false,
     /// leaving that to the usual right-click). Returns whether any
     /// regiment was sent up.
@@ -1230,21 +1326,115 @@ impl Running {
         let Some(wall) = self.enemy_wall_under_cursor() else {
             return false;
         };
+        // One that is gone without the viewer knowing has no pieces to share
+        // out: they all go for it, as at a wall they can't climb.
+        if self.unaware_of(wall) {
+            return false;
+        }
         let (up, rest): (Vec<_>, Vec<_>) = (self.selected.regiments().iter())
             .partition(|&&h| self.world.climb_check(h, wall).is_ok());
         if up.is_empty() {
             return false;
         }
-        self.orders(up.into_iter().map(|regiment| Command::Climb {
-            regiment,
-            structure: wall,
-        }));
+        let orders = self.storm(up, wall);
+        self.orders(orders);
         if !rest.is_empty() {
             let selected = std::mem::replace(&mut self.selected, Picked::from(rest));
             self.issue_siege(wall);
             self.selected = selected;
         }
         true
+    }
+
+    /// What each of `up`, who can all climb the enemy's `wall`, does in a
+    /// storm of it (see [`Self::climb_right_click`]).
+    fn storm(&self, up: Vec<RegimentHandle>, wall: StructureHandle) -> Vec<Command> {
+        let regiments = &self.world.regiments;
+        let views: Vec<_> = up.iter().filter_map(|&h| regiments.get(h)).collect();
+        let stats = |r: &gc_sim::RegimentView| &self.world.units()[usize::from(r.unit)];
+        let (towers, men): (Vec<_>, Vec<_>) =
+            (views.into_iter()).partition(|r| stats(r).has(gc_sim::tricks::ENGINE));
+        let (archers, foot): (Vec<_>, Vec<_>) =
+            (men.into_iter()).partition(|r| stats(r).range > gc_fixed::Fx::ZERO);
+        let Some(all) = self.world.structures() else {
+            return Vec::new();
+        };
+        let Some(struck) = all.get(wall) else {
+            return Vec::new();
+        };
+        let at = |s: &StructureView| buildings::centre_of(s.tile, s.width, s.depth);
+        let middle = at(&struck);
+        let side = self.sandbox.side;
+        // The wall it is a piece of, not another beyond it: out from there.
+        let wall_of = self.world.walkway_from(wall);
+        let near = |h: &StructureHandle| {
+            let p = at(&all.get(*h)?);
+            (p.distance(middle) < STORM_TILES).then_some((*h, p))
+        };
+        let pieces: Vec<_> = wall_of.iter().filter_map(near).collect();
+        let on_it = |h: &StructureHandle| pieces.iter().any(|p| p.0 == *h);
+        // The enemies up there, near enough to be the ones holding it.
+        let holders: Vec<_> = (regiments.iter())
+            .filter(|r| self.world.hostile(side, r.owner) && self.world.sees(side, r.handle))
+            .filter(|r| self.world.wall_tiles(r.handle).iter().any(on_it))
+            .map(|r| (r.handle, from_fx_vec(r.position)))
+            .collect();
+        // A siege tower docked at it already stays there, and has room for
+        // some to go over it.
+        let docked = |r: RegimentHandle| {
+            let (tile, there) = self.world.dock_of(r)?;
+            (there && on_it(&tile)).then_some(tile)
+        };
+        let cover = !foot.is_empty() && !holders.is_empty();
+        let (shoot, climb) = if cover {
+            (archers, foot)
+        } else {
+            (Vec::new(), foot.into_iter().chain(archers).collect())
+        };
+        let pushed: Vec<_> = (towers.iter())
+            .filter(|r| docked(r.handle).is_none())
+            .collect();
+        let mut orders: Vec<Command> = (pushed.iter())
+            .map(|r| Command::Climb {
+                regiment: r.handle,
+                structure: wall,
+            })
+            .collect();
+        orders.extend(shoot.iter().filter_map(|r| {
+            let p = from_fx_vec(r.position);
+            let nearest = (holders.iter())
+                .min_by(|a, b| p.distance_squared(a.1).total_cmp(&p.distance_squared(b.1)))?;
+            Some(Command::Attack {
+                regiment: r.handle,
+                target: nearest.0,
+            })
+        }));
+        if let Some(first) = climb.first() {
+            let pieces: Vec<_> = (pieces.iter().copied())
+                .filter(|p| self.world.climb_check(first.handle, p.0).is_ok())
+                .collect();
+            let men: Vec<_> = (climb.iter())
+                .map(|r| (r.handle, from_fx_vec(r.position)))
+                .collect();
+            let mut over = Vec::new();
+            for r in regiments.iter().filter(|r| r.owner == side) {
+                let Some(spot) = docked(r.handle).and_then(|t| near(&t)) else {
+                    continue;
+                };
+                over.push((spot, self.world.dock_room(r.handle)));
+            }
+            // One pushed up now has its spot kept for it.
+            over.extend(pushed.first().map(|_| ((wall, middle), 0)));
+            orders.extend(
+                (ladders((wall, middle), &pieces, &men, &over).into_iter()).map(
+                    |(regiment, structure)| Command::Climb {
+                        regiment,
+                        structure,
+                    },
+                ),
+            );
+        }
+        orders
     }
 
     /// The line under the cursor over an enemy wall with regiments
@@ -1255,7 +1445,7 @@ impl Running {
             return Some("Right-click to attack the wall".into());
         }
         if climbers > 0 {
-            return Some("Right-click to climb the wall on ladders (Ctrl: attack it)".into());
+            return Some("Right-click to storm the wall on ladders (Ctrl: attack it)".into());
         }
         Some(
             match why? {
@@ -1310,6 +1500,21 @@ impl Running {
         // foundation nothing has started, and one is enough.
         let spent = (self.selected.regiments().iter())
             .any(|&h| has_flag(regiments, units, h, UNIT_CONSUMED));
+        // A broken dam's standing tiles take a worker to mend the gap, even
+        // one of the Brood's, which a dam doesn't use up.
+        let broken = self.broken_under_cursor();
+        if let Some((structure, None)) = broken {
+            self.orders(
+                (self.selected.regiments().to_vec().into_iter()).map(|regiment| {
+                    Command::Construct {
+                        regiment,
+                        structure,
+                    }
+                }),
+            );
+            self.tell("Mend the dam".into());
+            return true;
+        }
         let mend = self.building_under_cursor(|o| o == side).filter(|&h| {
             self.world
                 .structures()
@@ -1334,7 +1539,14 @@ impl Running {
         let job = match (mend, self.node_near(at).filter(|&n| gathers(n))) {
             (Some(structure), _) => Job::Mend(structure),
             (None, Some(node)) => Job::Gather(node),
-            (None, None) => return false,
+            (None, None) => {
+                // Say why the dam under the cursor can't be mended.
+                let Some((_, Some(why))) = broken else {
+                    return false;
+                };
+                self.refuse(mend_why(why).into());
+                return true;
+            }
         };
         let work = |regiment| match job {
             Job::Mend(structure) => Command::Construct {
@@ -1659,6 +1871,60 @@ fn menu_page(
     slots
 }
 
+/// Why a broken dam can't be mended, in the panel's words.
+fn mend_why(why: Refusal) -> &'static str {
+    match why {
+        // The tiles that fell are not rough: something stands there now.
+        Refusal::Rough => "Something stands in the gap.",
+        other => buildings::why(other),
+    }
+}
+
+/// How far along a wall from the piece clicked a storm spreads, in tiles.
+const STORM_TILES: f32 = 24.0;
+/// How far apart along a wall regiments put up their ladders, in tiles.
+const LADDERS_APART: f32 = 5.0;
+
+/// Where each of `men` (with where they stand) climbs a wall: first `over`
+/// the siege towers at it (each tower's piece and how many it has room
+/// for), then one each at the piece `clicked` and at the others of `pieces`
+/// (the wall's, nearest along it first), all [`LADDERS_APART`]. Each spot
+/// takes whoever is nearest it; with more regiments than spots, they go up
+/// behind others.
+fn ladders<R: Copy, S: Copy>(
+    clicked: (S, Vec2),
+    pieces: &[(S, Vec2)],
+    men: &[(R, Vec2)],
+    over: &[((S, Vec2), u8)],
+) -> Vec<(R, S)> {
+    let mut spots: Vec<(S, Vec2)> = Vec::new();
+    for &p in std::iter::once(&clicked).chain(pieces) {
+        let taken = over.iter().map(|o| &o.0).chain(&spots);
+        if taken
+            .into_iter()
+            .all(|s| s.1.distance(p.1) >= LADDERS_APART)
+        {
+            spots.push(p);
+        }
+    }
+    if spots.is_empty() {
+        spots.push(clicked);
+    }
+    let mut left = men.to_vec();
+    let order = (over.iter())
+        .flat_map(|&(spot, room)| std::iter::repeat_n(spot, room.into()))
+        .chain(spots.iter().copied().cycle());
+    let mut out = Vec::with_capacity(men.len());
+    for spot in order.take(men.len()) {
+        let to = |m: &(R, Vec2)| m.1.distance_squared(spot.1);
+        let next = (0..left.len()).min_by(|&a, &b| to(&left[a]).total_cmp(&to(&left[b])));
+        if let Some(k) = next {
+            out.push((left.swap_remove(k).0, spot.0));
+        }
+    }
+    out
+}
+
 /// Of the `selected` regiments, how many `check` lets man a wall, and
 /// if none can, why: the first refusal given by a regiment that can man
 /// walls at all (`Refusal::Unknown` means it can't, or not that wall).
@@ -1681,6 +1947,37 @@ fn man_verdict<T: Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_storm_puts_its_ladders_side_by_side() {
+        let wall: Vec<_> = (0..40).map(|x| (x, Vec2::new(x as f32, 10.0))).collect();
+        // Out from the piece clicked, as they join.
+        let mut along = wall.clone();
+        along.sort_by_key(|p| (p.0 - 20i32).abs());
+        let men: Vec<_> = (0..4)
+            .map(|k| (k, Vec2::new(10.0 + 6.0 * k as f32, 0.0)))
+            .collect();
+        let mut up = ladders(wall[20], &along, &men, &[]);
+        up.sort_unstable();
+        let spots: Vec<i32> = up.iter().map(|u| u.1).collect();
+        for (k, a) in spots.iter().enumerate() {
+            assert!(
+                spots[k + 1..].iter().all(|b| (*a - *b).abs() >= 5),
+                "{spots:?}"
+            );
+        }
+        assert!(spots.contains(&20));
+        // Two over a tower docked beside the piece clicked, the rest on
+        // ladders clear of it.
+        let up = ladders(wall[20], &along, &men, &[(wall[22], 2)]);
+        assert_eq!(up.iter().filter(|u| u.1 == 22).count(), 2);
+        assert!(up.iter().all(|u| u.1 == 22 || (u.1 - 22).abs() >= 5));
+        // One still on its way has its spot kept.
+        let up = ladders(wall[20], &along, &men, &[(wall[20], 0)]);
+        assert!(up.iter().all(|u| (u.1 - 20).abs() >= 5));
+        // A wall one piece long: they go up one behind another.
+        assert_eq!(ladders(wall[0], &wall[..1], &men, &[]).len(), 4);
+    }
 
     #[test]
     fn manning_goes_to_those_who_can_and_names_the_refusal() {

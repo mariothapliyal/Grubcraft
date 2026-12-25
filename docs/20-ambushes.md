@@ -8,11 +8,14 @@ Hiding regiments in woods and tall grass, spotting them, and the surprise when a
 - **Fighting or shooting gives you away.** A regiment in melee is seen by everyone; one that looses a volley stays seen for 5 seconds. Once seen, a regiment stays seen for 3 seconds after it slips back out of sight. Allies share what they see.
 - **You can't target what you can't see.** Attack orders need a target your side can see; archers only shoot what their side sees; a regiment chasing an enemy that vanishes marches to where it was last seen. Hidden archers hold their fire until you order them to shoot, so they don't give themselves away.
 - **Springing an ambush.** A regiment that hits an enemy in melee whose side hadn't seen it until less than 4 seconds before springs an ambush: the victim loses 20 morale at once and is *caught off guard* for 6 seconds (its blows deal 70% damage), and its friends within 16 tiles lose 5 morale. An ordered volley from hiding costs its target 10 morale. Each hidden regiment springs one ambush. Since holding until bloodied ([05](05-combat.md#morale)), the lost morale can't break a regiment above its breaking point: an ambush tells by how fast the victim is cut down while off guard, and it breaks with no nerve left once it gets there.
-- **Hidden regiments don't hold the field.** A Field Battle is won by holding the field with no enemy in sight still standing, so an army whose visible regiments have all broken has lost, however many it still has hiding. An army with no enemy left standing at all holds it wherever it stands.
+- **Hidden regiments don't hold the field.** A Field Battle is won by holding the field with no enemy in sight still standing, so an army whose visible regiments have all broken has lost, unless what it still has hiding is a third or more of the winner's strength (by hit points). An army with no enemy left standing at all holds it wherever it stands.
 - **The AI plays fair and sets ambushes.** Computer players see only what their side sees. The Veteran and General can choose the **Ambush** doctrine when a wood lies off a flank between the armies: the line holds while up to three regiments (its fast troops, or the ends of its line in an army without any) slip into the trees, wait, and strike the enemy's flank once it is locked in melee or walks past.
 - **On screen:** woods and tall grass are drawn on the generated maps, enemies you can't see aren't drawn, your hidden regiments carry a moss-green flag above the treetops, and an **Ambush!** alert, drum and horn sound when one is sprung.
 - **Woods slow and shield** (with the terrain rules in [05 · Combat](05-combat.md#terrain)): regiments in a wood march at 85% pace (cavalry and monsters 70%), and the trees catch 30% of the arrows shot into or out of it.
-- **Later:** unit traits (scouts, stealthy, tall, detectors), fog of war with line of sight and dead ground behind ridges (M3), Brood burrowing, and ambush stances and ambush battles on the campaign.
+- **Hills hide armies** (2026-12-25). Nobody sees over a ridge or through 6 tiles of trees, in every mode. A regiment behind a hill stands in **dead ground**: unseen till an enemy crests the rise, comes within 4 tiles, or it fights or shoots. Charging over the crest springs an ambush. See [Line of sight and dead ground](#line-of-sight-and-dead-ground).
+- **Scouts and sneaks** (2026-12-25). Scouts spot hidden regiments from twice as far, stealthy troops are spotted from half as far, Drone-Moths find everyone within 10 tiles, and riders, monsters and siege weapons are too tall to hide well.
+- **Last seen** (2026-12-25). Where an enemy slips out of sight, a mark stays: a ring on the ground, a faded plate with how long ago, and a ring on the minimap.
+- **Later:** Brood burrowing, and ambush stances and ambush battles on the campaign.
 
 ## What makes an ambush
 
@@ -20,7 +23,7 @@ Every ambush in history and in games has the same five parts. Each needs a rule 
 
 | Part | Question | Grubcraft's answer |
 |---|---|---|
-| **Somewhere to hide** | Where can a regiment be and not be seen? | Cover on the map: woods and tall grass now; later dead ground behind ridges, fog banks and tunnels |
+| **Somewhere to hide** | Where can a regiment be and not be seen? | Cover on the map: woods and tall grass, dead ground behind hills, the dark; later tunnels |
 | **A way to be found** | When does the enemy see it? | Spotting distances by cover and movement; fighting and shooting reveal; allies share sight |
 | **A reason to walk into it** | Why would the enemy come close? | The ground: woods beside fords, passes and the open fields where lines meet; bait, a feint, a line that pins them |
 | **A payoff** | What does springing it win? | Morale: a big shock to the victim and its friends, and a few seconds caught off guard, on top of the flank or rear hit an ambush usually lands |
@@ -70,6 +73,50 @@ Every tick, for each regiment and each other party, the simulation decides wheth
 
 Any regiment can spot, including routers: running for your life doesn't make you blind.
 
+### Line of sight and dead ground
+
+*Built 2026-12-25, `gc_sim/src/lines.rs` and `vision.rs`.* A side sees a regiment only along a clear line from eye to eye:
+
+- **The ground stops it.** The line is blocked where the land between stands over it. Eyes are as high as what stands there:
+
+| Who looks, or is looked at | Eyes above the ground |
+|---|---|
+| Men | 0.9 tile |
+| Riders, monsters, siege weapons (**Tall**) | 1.6 tiles |
+| Field works | 0.9 tile |
+| Other buildings | 2 tiles |
+| Main buildings and outposts | 4 tiles |
+| Towers | 5 tiles |
+| Flyers and the War Kite's High Watch | 6 tiles |
+
+- **Thick woods stop it.** Trees are 3 tiles high, and a line through 6 tiles of them or more is blocked. Trees within 10 tiles of someone standing in that wood don't count for him: he looks out between the trunks. (The other side may be looking right at him, but he is in cover, so he still has to be spotted.)
+- **Both ways.** If A sees B's ground, B sees A's. The high ground is not a private window: whoever holds the crest sees both slopes, and is seen from both.
+- **Dead ground** is where nobody hostile has a clear line. In a Field Battle (no fog of war) a clear line reaches any distance, as before; in Conquest it reaches as far as sight does.
+- **Within 4 tiles**, edge to edge, a regiment is noticed whatever stands between.
+- **Melee, a volley (5 seconds) and burning woods** give a regiment away over any hill, as they do from cover.
+- **Rumours and held Shrines** see their whole circle, hills or not.
+- **Out of dead ground, an ambush.** A regiment that comes over the crest and hits within 4 seconds of being first seen springs an ambush, with the same morale shock and off-guard time as from a wood. Not if the two sides come into each other's view at the same moment with nobody already watching: that is a meeting, not an ambush.
+- **Archers in dead ground do shoot** at what a friend on the crest sees; the volley then gives them away for 5 seconds. Only a volley they were ordered to loose shakes its target as an ambush does.
+- **At night** a regiment with its torches lit can't be ambushed over a crest either.
+- **Buildings look too**, with or without fog of war: a tower on the crest shows what is beyond it.
+- **An army behind a hill is still on the field.** Only cover takes a regiment out of the reckoning of who holds it, so a Field Battle never ends because one side stood behind a ridge.
+- **Your own regiment** in dead ground (or cover) that no enemy sees carries the moss-green flag. In fog of war only cover shows the flag: over dead ground it would tell you that an enemy you can't see is near.
+
+A map with neither woods nor tall grass nor fog of war (test fields) has no sight rules at all, as before; every map a match is played on has them.
+
+### Traits
+
+*Built 2026-12-25 (`gc_sim/src/tricks.rs`).* Spotting distances above are for an ordinary pair. Percentages multiply.
+
+| Trait | What it does | Who |
+|---|---|---|
+| **Scout** | Spots hidden regiments (woods, grass, dark) from 200% of the distance | War Kite, Glass Striders, Debt Collectors |
+| **Stealthy** | Spotted from 50% of the distance; tall grass hides it marching too | Skitterlings, Burrowers |
+| **Antennae** | Finds every regiment hiding within 10 tiles, behind a hill too | Drone-Moths |
+| **Tall** | Tall grass never hides it; in a wood it is spotted from 150%; it sees, and is seen, over lower rises | Cavalry, monsters, siege weapons, artillery |
+
+No price or number of any unit changed with them.
+
 ### What hiding changes
 
 - **Attack orders need a target your side can see.** You can't click what isn't drawn, and the simulation rejects an order naming a hidden regiment, so a computer player can't cheat by guessing.
@@ -78,7 +125,7 @@ Any regiment can spot, including routers: running for your life doesn't make you
 - **Hidden archers hold their fire** at enemies who can't see them, until you order them to shoot (or the enemy spots them). Without this rule archers in a wood would loose at the first enemy in range and give the ambush away. Melee regiments never charge on their own anyway; you order the charge.
 - **Champions come out only between regiments that see each other** ([05 · Champions before battle](05-combat.md#champions-before-battle)), and a regiment hiding in cover never sends one out, since he would give it away.
 - **Unseen enemies don't frighten anyone.** A regiment in melee loses morale when nearby enemies outnumber nearby friends; enemies hidden from its side don't count until they show themselves. A routing regiment runs from the enemies its side can see, and rallies once none has been near for a while, so its flight doesn't give away a hidden regiment either.
-- **Hidden regiments don't hold the field.** A Field Battle ends when one side has held the field for 10 seconds: it has regiments standing in sight, and no enemy it can see is still standing. Regiments hidden in cover don't count for either side, so an army whose regiments in sight have all broken has lost, however many it still has hiding (spring the ambush while there is a battle to spring it on), and a beaten army's survivors rallying in a wood don't drag the battle on. Two armies both wholly out of each other's sight are still facing each other. With no enemy left standing anywhere, the winner holds the field even if its whole army stands in a wood. (Since review fix R5 the simulation itself rules on this every tick, `gc_sim::verdict`, so the game, the golden replays, the AI test harnesses and every machine in a network match agree on who won; the ruling is part of the state hash.)
+- **Hidden regiments don't hold the field.** A Field Battle ends when one side has held the field for 10 seconds: it has regiments standing in sight, and no enemy it can see is still standing. Regiments hidden in cover count only while they are an army and not survivors: with a third or more of the winner's hit points they keep the battle going (since 2026-12-25), and with less, an army whose regiments in sight have all broken has lost (spring the ambush while there is a battle to spring it on), so a beaten army's survivors rallying in a wood don't drag the battle on. Two armies both wholly out of each other's sight are still facing each other. With no enemy left standing anywhere, the winner holds the field even if its whole army stands in a wood. (Since review fix R5 the simulation itself rules on this every tick, `gc_sim::verdict`, so the game, the golden replays, the AI test harnesses and every machine in a network match agree on who won; the ruling is part of the state hash.)
 
 ### Springing an ambush
 
@@ -107,7 +154,11 @@ The [UI principles](08-ui-ux.md#ui-principles) say nothing important is hidden. 
 - **Orders follow sight**: right-clicking where a hidden enemy stands is a move, not an attack.
 - **The sandbox** follows the side you command, so `Tab` shows each side's view; `Shift`+`V` reveals every regiment for testing (not in Field Battles or network matches, and starting one switches it off).
 
-Planned with the M3 interface: a tooltip on any regiment showing whether it is hidden and the distance it would be spotted at; a faint "last seen" ghost where an enemy vanished; the hidden marker on the army tray.
+- **Last seen** (built 2026-12-25, `gc_game/src/last_seen.rs`): an enemy regiment that goes out of sight leaves a dashed ring in its side's colour where it was last seen, a faded plate with its unit and the seconds since, and a ring on the minimap. Rest the mouse on it for whose it was and how many men it had. It goes when the regiment is seen again, when that open ground comes back into sight, when one of yours stands on it, or after 90 seconds. It never tells what you didn't see: a regiment that moves on or dies out of sight changes nothing. Workers leave none.
+- **Buildings as last seen** (built 2026-12-26, `gc_sim/src/remembered.rs` and `gc_game/src/known.rs`): see [below](#buildings-as-last-seen).
+- **The fog follows the hills** in Conquest: ground behind a ridge stays dim until somebody can see it.
+
+Still planned: a tooltip on any regiment showing the distance it would be spotted at; the hidden marker on the army tray.
 
 **In the dark** ([32](32-changing-land.md#torches-and-night-battles-stage-3b-idea-9), built 2026-10-24): at night the open hides as cover does, within 6 tiles standing and 12 marching, and torches give a regiment away and light the ground 10 tiles round it. A torch-bearer can't be ambushed, and two regiments that stumble on each other in the dark ambush neither.
 
@@ -117,24 +168,25 @@ An ambush must be answerable or it is just a trap. What the victim can do:
 
 | Answer | How it works now | Later |
 |---|---|---|
-| **Look first** | Send a fast regiment along the edge of a wood: within 4 tiles anything in it is revealed for everyone on your side | Scout units see further and spot hidden regiments at double distance |
+| **Look first** | Send a fast regiment along the edge of a wood: within 4 tiles anything in it is revealed for everyone on your side Scouts do it from twice as far | A computer general that probes woods it is about to pass |
 | **Keep your distance** | March more than 10 tiles from woods and grass and nothing in them can surprise you from outside the 4-second window | The AI's Marshal avoids routes beside woods when it believes the enemy has reserves it hasn't seen |
 | **Advance slowly** | A slow advance gives ambushers time to be seen before contact; a line that is already facing the wood takes the hit on its front | |
 | **Keep a reserve** | A reserve behind the line can turn and catch an ambusher in its own flank once it is committed and seen | |
 | **Make it come out** | Hidden archers can't shoot without revealing themselves; a hidden melee regiment has to charge to do anything | Burning a wood with fire pots or rockets (Ember Clans) flushes it |
-| **Detectors and reveal** | | Drone-Moths' *Antennae* and the Onmyōji's *Divination* reveal hidden and burrowed regiments in a radius ([17](17-unit-rosters.md)) |
-| **High ground** | | With line of sight (M3), high ground sees over grass and into the edge of woods from further away |
+| **Detectors and reveal** | Drone-Moths' *Antennae* find every hidden regiment within 10 tiles | The Onmyōji's *Divination* reveals hidden and burrowed regiments in a radius ([17](17-unit-rosters.md)) |
+| **High ground** | Hold the crest: from it you see both slopes, and nobody waits unseen behind it | |
+| **Watch the last-seen marks** | Three plates vanished behind a rise are three regiments behind that rise | |
 
 ## Factions and units
 
-Every faction can hide in woods. Unit traits that change the numbers come with the unit schema that carries them (the `flags` and `vision` fields proposed in [17 · Unit Rosters](17-unit-rosters.md#schema-proposals)):
+Every faction can hide in woods and behind hills. The first four traits are built (see [Traits](#traits)); Burrows is planned:
 
 | Trait | Effect | Who |
 |---|---|---|
-| **Scout** | Spots hidden regiments at double distance | Ember Clans War Kite, Choir Glass Striders, Concord outriders |
-| **Stealthy** | Spotted at half distance; hides in grass while walking | Brood Skitterlings and Burrowers, Grubfolk hunters' companies |
-| **Tall** | Can't hide in grass; spotted at 1.5× distance in woods | Cavalry, monsters (Broodmother Bulk, Colossus Maw), siege engines |
-| **Detector** | Reveals hidden and burrowed regiments within a radius | Brood Drone-Moths (*Antennae*, 10 tiles) |
+| **Scout** | Spots hidden regiments at double distance | Ember Clans War Kite, Choir Glass Striders, Concord Debt Collectors |
+| **Stealthy** | Spotted at half distance; hides in grass while walking | Brood Skitterlings and Burrowers |
+| **Tall** | Can't hide in grass; spotted at 1.5× distance in woods | Cavalry, monsters, siege weapons |
+| **Detector** | Reveals hidden regiments within a radius | Brood Drone-Moths (*Antennae*, 10 tiles) |
 | **Burrows** | Hidden anywhere while tunnelling; surfacing next to an enemy springs an ambush, and its blows count as rear hits for 3 s (*Ambush* passive) | Brood Burrowers, the Devourer's *Burrow Charge*, Gutworm creeps |
 
 Faction leanings, so ambushes feel different by army:
@@ -152,12 +204,18 @@ Computer players follow the same rules ([18 · AI](18-ai.md#spymaster-perception
 
 The **Ambush** doctrine: *a hidden force strikes the flank once the lines are locked.* It is Hammer and anvil with the hammers hidden. An army with no fast troops (the Ember Clans' spears and bows, the Choir, the Concord as the rosters stand) hides the outer regiments of its line instead: a third of its line regiments, at most three, when it has at least four. Infantry has to hide closer to strike inside the surprise window, but the hiding places are close to the line anyway.
 
-1. **Is there somewhere to hide?** While the armies are still at least 35 tiles apart and nobody has come to blows, the Captain looks for a hiding place for each of its hammers (up to three): a spot where the whole block (all five points) fits in a wood, or in tall grass, off one end of the line, between the line and the enemy and no more than halfway to it, at least 20 tiles from any enemy it can see, and reachable at least 1.5 times sooner than any enemy could get there. It tries places 2 tiles apart and prefers woods, a short march, and a spot about 8 tiles past the end of the line and 10 in front of it: beside where the enemy will be when it meets the line.
+1. **Is there somewhere to hide?** While the armies are still at least 35 tiles apart and nobody has come to blows, the Captain looks for a hiding place for each of its hammers (up to three): a spot where the whole block (all five points) fits in a wood, in tall grass, or behind a hill that hides it from every enemy in sight and from where they will be as they come on, off one end of the line, between the line and the enemy and no more than halfway to it, at least 20 tiles from any enemy it can see, and reachable at least 1.5 times sooner than any enemy could get there. It tries places 2 tiles apart and prefers woods, a short march, and a spot about 8 tiles past the end of the line and 10 in front of it: beside where the enemy will be when it meets the line.
 2. **Choosing it.** The doctrine scores as Hammer and anvil does (or, with no fast troops, 0.4 plus 0.3 for cunning), plus a bonus when there is somewhere to hide: more for cunning and patient personalities, less for headlong ones, a little more for a wood than for grass and when expecting to lose; then each personality's liking for it (`ambush` in `data/ai/personalities.ron`: the Deep Hive and the Dissonance like it most, the Long Ledger least). The Veteran and General can choose it; the Recruit can't.
 3. **Slipping in.** The ambushers march into the trees while the enemy is far away, then stand still, facing where the enemy will come from. The rest of the army holds: while anyone lies in wait it has 25 seconds more patience in a stand-off, doesn't march out to meet an enemy coming on, and doesn't advance just to bring its archers into range.
 4. **Springing it.** An ambusher strikes when an enemy regiment is locked in melee within 35 tiles of it, when an enemy comes within 12 tiles of it (edge to edge), or once it has been spotted with an enemy within 20. It picks its target the way a hammer does once the enemy line is locked: engaged enemies, exposed flanks and wavering regiments first, and swings round to the flank if it isn't already there.
 5. **After it.** A sprung ambusher is a hammer for the rest of the battle, and the doctrine stays Ambush while any of the ambushers is still in the fight. If the battle moves away (the line and every enemy in sight more than 45 tiles from the hiding place), it gives up and rejoins as a hammer.
 6. **Once a battle.** Nobody slips away into hiding once anyone has come to blows.
+
+### Looking for an army it can't see
+
+*Built 2026-12-25.* Two armies either side of a ridge see nobody, and each could wait for the other for ever. In a Field Battle, a Captain with no enemy in sight waits as long as its general has patience for (about 5 to 25 seconds, 25 more with an ambush laid), then marches in line, at the pace of its slowest regiment, to where the enemy was last seen. Having found nobody there, or never having seen them, it tries the far side of the map, its middle and its quarters in turn. It halts and forms up where it stands as soon as it sees them. In Conquest the Marshal goes to targets on the map, so the question doesn't come up. Test: `gc_ai/tests/ridge.rs`.
+
+Scouts: a Conquest computer player counts a Scout or a Drone-Moth half as good again when it picks whom to send looking.
 
 ### Walking into one
 
@@ -168,7 +226,7 @@ Later (with the Spymaster's belief, AI-2 and AI-3):
 - With missing enemies and woods near its route, cautious personalities probe the woods with a fast regiment, keep their distance, or advance more slowly; reckless ones march on.
 - The Warlord's rehearsal (built, AI-2) can only rehearse what it believes: its scratch worlds hold only the regiments it sees, and every commander in them sees only what its side would, so a hidden reserve or an ambush still surprises it ([18](18-ai.md#rehearsal-thinking-ahead-with-the-real-simulation)). Where there is cover it rehearses laying an ambush of its own too.
 
-## Fog of war and line of sight (M3)
+## Fog of war and line of sight
 
 Woods and grass are the first step of fog of war. When the vision grid of [10 · Architecture](10-architecture.md#fog-of-war) arrives with Conquest:
 
@@ -178,7 +236,18 @@ Woods and grass are the first step of fog of war. When the vision grid of [10 ·
 - **Gut Fog** (map setting, [04](04-economy.md)) shrinks sight and spotting in lowlands while it lies.
 - **Explored ground** is remembered; enemies are not.
 
-*Built (2026-10-17, Conquest step 5b): sight ranges and the cover rule on top, in `gc_sim::vision` (see [06 · Game modes](06-game-modes.md#conquest) for the numbers). Every regiment sees 32 tiles and buildings by their role; sight is edge to edge with the same block test as spotting. Coming into sight never springs an ambush: the surprise clock only counts cover, so a regiment walking over the horizon is no ambush but one charging out of a wood still is. A regiment out of sight in the fog doesn't count as hidden (no moss-green flag). Each regiment and building looks round it five times a second (each on its own tick, to spread the work). A regiment that leaves a side's sight stays in it for 3 seconds (as a lost sighting lingers in cover), so sight doesn't flicker at the edge. Archers that carry further than their own side's sight shoot at whatever a friend sees; only cover, not being out of the target's sight, makes them hold their fire. Buildings are remembered once seen; for now a remembered building is drawn as it stands now (its damage, and its fall), not as it was last seen. Line of sight, dead ground and Gut Fog are still to come.*
+*Built (2026-10-17, Conquest step 5b): sight ranges and the cover rule on top, in `gc_sim::vision` (see [06 · Game modes](06-game-modes.md#conquest) for the numbers). Every regiment sees 32 tiles and buildings by their role; sight is edge to edge with the same block test as spotting. Coming into sight never springs an ambush: the surprise clock only counts cover, so a regiment walking over the horizon is no ambush but one charging out of a wood still is. A regiment out of sight in the fog doesn't count as hidden (no moss-green flag). Each regiment and building looks round it five times a second (each on its own tick, to spread the work). A regiment that leaves a side's sight stays in it for 3 seconds (as a lost sighting lingers in cover), so sight doesn't flicker at the edge. Archers that carry further than their own side's sight shoot at whatever a friend sees; only cover, not being out of the target's sight, makes them hold their fire. Buildings are remembered once seen, as they were last seen (see [below](#buildings-as-last-seen)). Gut Fog came with the living world ([47](47-the-reach-lives.md)). Line of sight and dead ground were built 2026-12-25, see [above](#line-of-sight-and-dead-ground).*
+
+### Buildings as last seen
+
+*Built 2026-12-26.* In fog of war an enemy building you have seen stays as you last saw it, on the field and the minimap, until you see the spot again: its damage, how far built it is, its level, its gate open or shut, and the ground its faction spreads round it.
+
+- **You aren't told that it fell.** A building that is knocked down, called off or built over where your side can't see it goes on standing for you. It vanishes, with no fall and no sound, when one of yours sees the spot. If you watched it go, you know at once, and so does everyone when a side is out of the match.
+- **Ordering against it tells you nothing.** It can be clicked and attacked like any other, a wall can be stormed, and your building and wall plans won't fit on its ground. The regiment marches there and stops when the place comes into sight. If your own blow knocks a building down, your side knows it, however far off it was shot from.
+- **Computer players know no more than you.** One that is gone still counts for them, to march on, keep away from or besiege, till their men see the spot.
+- The simulation keeps which building is gone without whom knowing (`Structures::missed`; at most 256, the oldest forgotten first): it is part of the match's state, since an attack on one is an order like any other. How each looked when last seen is kept by the game alone (`known::Known`), so after leaping about in a replay the look is as things stand.
+
+*What still tells:* paths are found over the true ground, so a march may be planned through a gap you haven't seen; a river falls or rises for all to see when a dam goes; a channel is seen to fill or drain; the hint for storming a wall that still stands goes by the wall as it is now; and a computer player still reads the present hit points of a building that stands out of its sight.
 
 ## Ambushes on the campaign and in the living world
 
@@ -223,8 +292,8 @@ No new commands and no new wire format. Cover is computed from the heights and s
 | Step | What | Who | Status |
 |---|---|---|---|
 | **A · Hiding and surprise** | Cover layer; seen and hidden, spotting, lingering, shared sight; targeting and hold-fire rules; springing an ambush; woods and grass on the generated maps; trees, tufts, hidden marker and the Ambush! alert; AI fair sight and the Ambush doctrine; tests | This thread, Opus (sim rules are Opus work by the [staffing plan](15-staffing-plan.md)) | Built (see below) |
-| **B · Traits and terrain** | Unit schema with scout, stealthy, tall and detector flags and a `vision` stat; forest slow-down and arrows into trees (with the terrain rules); last-seen ghosts and tooltips | Opus for the schema and sim (forest slow-down and arrows into trees: the Terrain effects thread, which owns the combat and terrain rules); the unit data thread for numbers; Sonnet for the UI | Forest slow-down and arrows into trees built (2026-10-16); the rest next |
-| **C · Fog of war** | Sight ranges, line of sight and dead ground, the explored layer, minimap fog, Gut Fog; Brood burrowing and reveal abilities | M3 economy and sim core thread (Opus), Conquest UI (Sonnet) | With M3 |
+| **B · Traits and terrain** | Unit schema with scout, stealthy, tall and detector flags and a `vision` stat; forest slow-down and arrows into trees (with the terrain rules); last-seen ghosts and tooltips | Opus for the schema and sim (forest slow-down and arrows into trees: the Terrain effects thread, which owns the combat and terrain rules); the unit data thread for numbers; Sonnet for the UI | Built (forest slow-down and arrows into trees 2026-10-16, traits and last-seen marks 2026-12-25), but for the spotting-distance tooltip |
+| **C · Fog of war** | Sight ranges, line of sight and dead ground, the explored layer, minimap fog, Gut Fog; Brood burrowing and reveal abilities | M3 economy and sim core thread (Opus), Conquest UI (Sonnet) | Built, but for Brood burrowing |
 | **D · Campaign ambushes** | Lie in wait posture, ambush battles with column deployment, the shown spotting chance, ambush encounter cards | Campaign track C-2 and C-3 | With the campaign |
 
 **Model strength.** Step A is mostly deterministic simulation rules and AI tactics, the two places the staffing plan reserves for Opus, so it is built by Opus in one thread (rendering and UI parts are small enough not to need a separate Sonnet thread). Step B's data numbers and step C's interface can go to Sonnet, with Haiku for test drills, as the staffing plan describes.
@@ -240,7 +309,21 @@ Step A is built:
 - **How often the AI ambushes:** in 144 Veteran battles (every pair of factions, 24 each) the generals laid 208 ambushes, sending 502 regiments into hiding; 157 of those sprang, and 322 were called off when the battle moved away from them (usually because their own army advanced after waiting out its patience), which leaves room for a smarter plan later. Before ambushers could be line infantry, no live army could set one: only the Brood has fast troops, and an army of nothing but fast troops never chose Hammer and anvil.
 - **Balance with woods:** two Veteran AIs a side, 192 battles a pair (seeds 2001 to 2192, after the weapons and formations of PR #35), the first faction's wins, with the same seeds without woods in brackets: Clans v Brood 60% (59), Clans v Choir 62% (42), Clans v Concord 52% (53), Brood v Choir 57% (45), Brood v Concord 52% (54), Choir v Concord 47% (56). Without woods every pair is within 42% to 59%; with them two are outside (Clans v Brood just, Clans v Choir by three points). **Woods cost the Choir 9 to 20 points in each of its pairs.** It isn't the AI's fair sight (with every general seeing everything the Choir does no better: 70%, 52%, 52%), and only partly the Ambush doctrine (without it: 55%, 54%, 45%); without line-infantry ambushers the table moves elsewhere instead (Clans v Brood 63%, Brood v Choir 40%). Since then pushing through friends and lines that push have moved the table much further than the woods did; the [Field Battle balance](17-unit-rosters.md#field-battle-balance) passes that followed (Bone Pikes defence 52, Skitterling morale 63, Shardling morale 57) bring every pair to 49% to 54% on maps with woods. Woods now help the Clans against the Choir: on bare maps the Choir wins 78% of that pair, with woods 49%. The AI's counterplay (probing woods, keeping its distance) is still to come.
 
-Built since (2026-10-16): forest slow-down and arrows into trees. Not yet: unit traits, last-seen ghosts and tooltips (step B); line of sight and dead ground (the rest of step C: sight ranges and fog of war came with Conquest step 5b, 2026-10-17); campaign ambushes (step D).
+Built since (2026-10-16): forest slow-down and arrows into trees. Built 2026-12-25: unit traits and last-seen marks (step B); line of sight and dead ground (step C, whose sight ranges came 2026-10-17); computer players that hide behind ridges and look for armies they can't see. Not yet: the spotting-distance tooltip (step B), Brood burrowing (step C), campaign ambushes (step D).
+
+## Real use
+
+How armies of each size meet the sight rules in play:
+
+- **One regiment** fits behind any rise a tile or so higher than the ground its watchers stand on. From the foot of a ridge it is hidden from the whole plain beyond; halfway up it is still hidden from anyone lower than the crest's shadow. Men lying in wait stand a few tiles below the crest: on it, they are seen from both sides.
+- **A line of regiments** 60 tiles wide needs a ridge as long. Where the ridge ends, the end regiments are seen while the middle is not: what shows is a decoy worth using.
+- **A column on the march** is hidden for as long as the hill runs beside it. The enemy sees it go behind (last-seen marks appear one after another) and has to guess where it comes out.
+- **In combat**, a regiment that charges over a crest is seen for the last few tiles only: infantry at 3 tiles a second needs to start within 12 tiles of its victim, cavalry within about 18.
+- **Archers** behind a crest with a friend on it shoot over it, and show for 5 seconds a volley. In practice they are seen whenever they shoot, and hidden while they wait.
+- **Towers and keeps** see over low rises. A wall hides nobody; building bodies don't block sight (only ground and trees do), so siege rules that announce mines, bombardments and arrow storms are unchanged.
+- **Earth banks, moats and walls** don't change sight: only the land the map was made with and its woods do. Felling or burning a wood does open the view.
+- **Bridges, fords and gates**: water never rises over its own level, so a river valley is open along its length, and a ford under a bluff is the ambush ground it looks like.
+- **Night, fog and rain** shorten how far sight reaches; hills then block what is left.
 
 ## Open questions
 

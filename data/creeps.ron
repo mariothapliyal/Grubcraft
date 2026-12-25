@@ -2,7 +2,8 @@
 // (docs/47-the-reach-lives.md, stage 1; docs/07-world-and-maps.md, "Creep
 // camps"), then the Grubfolk hamlets' garrisons (stage 2) and their
 // mercenaries (stage 2b).
-// Same fields as units.ron.
+// Same fields as units.ron, and `counts_as` for the monsters and the
+// armoured (who beats whom, docs/05-combat.md): these have no class to say it.
 // Compiled into the asset pack by gc_bake; the game never reads this file
 // directly.
 //
@@ -68,6 +69,7 @@
         charge_bonus: 10,
         never_routs: true,
         mass: Heavy,
+        counts_as: Some(Monster),
         points: 100,
     ),
     (
@@ -105,6 +107,7 @@
         charge_bonus: 0,
         never_routs: true,
         mass: Heavy,
+        counts_as: Some(Monster),
         points: 100,
     ),
     // The hamlets' garrisons (docs/47 stage 2): a Village's can be beaten
@@ -218,6 +221,7 @@
         charge_bonus: 10,
         morale: 70,
         mass: Heavy,
+        counts_as: Some(Monster),
         points: 100,
     ),
     // A ronin mercenary company's swords and bows (docs/47 stage 3,
@@ -239,6 +243,7 @@
         charge_bonus: 25,
         morale: 70,
         swing_room: true,
+        counts_as: Some(Armoured),
         points: 100,
     ),
     (

@@ -2,8 +2,9 @@
 //! by weight", "Real use"), on the real game data: Mounted Samurai riding
 //! into the front of braced Bone Pikes and of unbraced ones, into Katana
 //! Samurai from the front, the flank and the rear, into Bone Pikes locked
-//! with Katana from the side, up a hill and through woods, with the
-//! casualties on both sides printed; and two Generals bracing their spears
+//! with Yari from the side, up a hill and through woods, with the
+//! casualties on both sides printed; horse riding at a General's pikes on
+//! the march; and two Generals bracing their spears
 //! and pulling their horse out to charge again in a Conquest match.
 
 use gc_fixed::{Angle, FxVec2};
@@ -21,11 +22,10 @@ use gc_ui::lobby::Tempo;
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "charges",
-    about: "horse into braced and unbraced pikes, front, flank and rear, uphill, through woods, and Generals bracing and charging again",
-    // Up to four Conquest matches of up to 40 minutes, most of it: three
-    // full ones since heroes (docs/43) take about 21 s; with Shrines and the
-    // Pilgrim (docs/47, stage 4) four matches took 30.7 s.
-    budget_ms: 46_000,
+    about: "horse into braced and unbraced pikes, front, flank and rear, uphill, through woods, a General's pikes meeting horse on the march, and Generals bracing and charging again",
+    // Up to twelve Conquest matches of up to 40 minutes, most of it, at
+    // about 8 s each; one or two are usually enough.
+    budget_ms: 120_000,
     run,
 };
 
@@ -33,6 +33,11 @@ const TILES: u32 = 64;
 const HORSE: &str = "Mounted Samurai";
 const PIKES: &str = "Bone Pikes";
 const KATANA: &str = "Katana Samurai";
+const YARI: &str = "Yari Ashigaru";
+/// Rides of the horse at a General's pikes.
+const RIDES: u32 = 24;
+/// Conquest matches to look for a brace and a pull-out in.
+const SEEDS: [u64; 12] = [148, 161, 124, 123, 125, 143, 149, 151, 163, 165, 140, 162];
 
 /// What one charge did, over the 4 s after the horse met its target.
 #[derive(Clone, Copy)]
@@ -78,7 +83,8 @@ struct Field {
     /// Ground: a hill under the target, woods on the way.
     hill: bool,
     woods: bool,
-    /// Katana Samurai locked with the target from the north first.
+    /// Yari Ashigaru locked with the target from the north first (heavy
+    /// foot, which beats spears, breaks them before the horse is there).
     locked: bool,
 }
 
@@ -123,11 +129,11 @@ fn charge(real: &Real, report: &mut Report, field: Field) -> Hit {
         ));
     }
     if field.locked {
-        let katana = spawn(&mut world, 0, &[(real.unit(KATANA), centre(32, 37))], SOUTH)[0];
+        let yari = spawn(&mut world, 0, &[(real.unit(YARI), centre(32, 37))], SOUTH)[0];
         orders.push(order(
             0,
             Command::Attack {
-                regiment: katana,
+                regiment: yari,
                 target,
             },
         ));
@@ -238,7 +244,7 @@ fn run(real: &Real, report: &mut Report) {
         },
     );
     report.metric(
-        format!("{HORSE} into the flank of {PIKES} locked with {KATANA}"),
+        format!("{HORSE} into the flank of {PIKES} locked with {YARI}"),
         locked.line(),
     );
     report.check(
@@ -269,18 +275,21 @@ fn run(real: &Real, report: &mut Report) {
         uphill.bonus < front.bonus && woods.bonus < front.bonus,
     );
 
-    // A match goes its own way with any change to how battles play out, so
-    // a few are played, until both have been seen. Pull-outs are rare: on
-    // 2026-11-29 main gave 2 in matches 123 to 127 (both in 126); with men
-    // pushing enemies and wrapping round them, 125 and 134 of matches 123
-    // to 134 give both, 134 soonest; with routs scattering (stage 4) none
-    // of those gave a brace, and 140, 141 and 148 of 135 to 150 give both;
-    // with hamlets' garrisons on the map (docs/47, stage 2) only 126 of
-    // those six gave a pull-out; with frontier sites (stage 3) none did,
-    // and 122, 142, 146, 150, 151, 160, 161 and 163 of 120 to 167 give both;
-    // with Shrines and the Pilgrim (stage 4) the first four were needed.
+    let [met, set] = general_meets_horse(real, report);
+    report.metric("horse that rode at a General's pikes head on", met);
+    report.metric("of those, met by points set against them", set);
+    report.check(
+        "a General's pikes on the march nearly always meet horse with their points set",
+        met >= RIDES && set * 10 >= met * 9,
+    );
+
+    // The same in whole matches, where the army is the Marshal's. A match
+    // goes its own way with any change to how battles play out, and in half
+    // of them neither side trains horse at all (11 of 24 did on 2026-12-25,
+    // and 8 of those gave a brace), so matches are played until both have
+    // been seen.
     let mut seen = [0u32; 2];
-    for seed in [142, 122, 150, 163, 146, 151] {
+    for seed in SEEDS {
         let more = ai_match(real, report, seed);
         seen = [seen[0] + more[0], seen[1] + more[1]];
         if seen.iter().all(|&n| n > 0) {
@@ -330,4 +339,98 @@ fn ai_match(real: &Real, report: &mut Report, seed: u64) -> [u32; 2] {
         super::clock(Some(world.tick_count())),
     );
     seen
+}
+
+/// Four Bone Pikes under a General march on Katana Samurai, and two
+/// Mounted Samurai ride at the pikes, `RIDES` times over from other places
+/// and at other moments: how many of the charges met pikes head on, and how
+/// many of those met points set against them.
+fn general_meets_horse(real: &Real, report: &mut Report) -> [u32; 2] {
+    let mut met = [0u32; 2];
+    for ride in 0..RIDES {
+        let arena = Arena::new(128);
+        let mut world = arena.world(real, u64::from(ride), 0);
+        let (pike, horse) = (real.unit(PIKES), real.unit(HORSE));
+        let line = |unit, y, n: i32| -> Vec<_> {
+            (0..n)
+                .map(|k| (unit, centre(64 + (2 * k + 1 - n) * 7, y)))
+                .collect()
+        };
+        let pikes = spawn(&mut world, 1, &line(pike, 96, 4), NORTH);
+        spawn(&mut world, 0, &line(real.unit(KATANA), 40, 3), SOUTH);
+        let side = 8 * (ride as i32 % 4);
+        let riders = spawn(
+            &mut world,
+            0,
+            &[
+                (horse, centre(48 + side, 30)),
+                (horse, centre(80 - side, 30)),
+            ],
+            SOUTH,
+        );
+        let mut minds = gc_ai::Minds::new(arena.ai_terrain());
+        minds.add(gc_ai::Mind::new(gc_ai::MindConfig {
+            party: 1,
+            difficulty: Difficulty::General,
+            personality: ride as usize,
+            seed: u64::from(ride),
+        }));
+        let sets_off = (2 + ride) * TICKS_PER_SECOND;
+        let mut struck = [false; 2];
+        let mut cmds = Vec::new();
+        for tick in 0..60 * TICKS_PER_SECOND {
+            cmds.clear();
+            minds.tick(&world, &mut cmds);
+            if tick >= sets_off && tick % TICKS_PER_SECOND == 0 {
+                for (&h, done) in riders.iter().zip(struck) {
+                    let Some(v) = world.regiments.get(h).filter(|_| !done) else {
+                        continue;
+                    };
+                    let near = |p: &&gc_sim::RegimentHandle| {
+                        world
+                            .regiments
+                            .get(**p)
+                            .map_or(i32::MAX, |p| (p.position - v.position).length().raw())
+                    };
+                    if let Some(&target) = pikes.iter().min_by_key(near) {
+                        cmds.push(order(
+                            0,
+                            Command::Attack {
+                                regiment: h,
+                                target,
+                            },
+                        ));
+                    }
+                }
+            }
+            let braced: Vec<bool> = pikes
+                .iter()
+                .map(|&p| world.regiments.get(p).is_some_and(|v| v.braced))
+                .collect();
+            report.tick(&mut world, &cmds);
+            for (h, done) in riders.iter().zip(&mut struck) {
+                let Some(v) = world.regiments.get(*h).filter(|v| v.engaged && !*done) else {
+                    continue;
+                };
+                *done = true;
+                // The pike it struck, if it came at that one's points.
+                let hit = pikes
+                    .iter()
+                    .zip(&braced)
+                    .filter_map(|(&p, &b)| Some((world.regiments.get(p)?, b)))
+                    .min_by_key(|(p, _)| (p.position - v.position).length().raw());
+                if let Some((p, b)) = hit
+                    && p.facing
+                        .wrapping_add(Angle::HALF)
+                        .delta_to(v.facing)
+                        .unsigned_abs()
+                        < 0x2000
+                {
+                    met[0] += 1;
+                    met[1] += u32::from(b);
+                }
+            }
+        }
+    }
+    met
 }

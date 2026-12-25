@@ -128,7 +128,7 @@ impl Writer {
         if self.no_tricks {
             return;
         }
-        self.var(u64::from(s.tricks));
+        self.var(s.tricks);
     }
 
     pub fn building(&mut self, b: &BuildingStats) {
@@ -728,6 +728,11 @@ impl Writer {
                 self.structure(structure);
                 self.bool(open);
             }
+            // Format 80.
+            Command::LeaveWall { structure } => {
+                self.u8(77);
+                self.structure(structure);
+            }
             Command::SetGate { structure, mode } => {
                 self.u8(28);
                 self.structure(structure);
@@ -850,6 +855,12 @@ impl Writer {
                 self.u8(75);
                 self.u8(beacon);
             }
+            // Format 81.
+            Command::Council { what, at } => {
+                self.u8(78);
+                self.u8(what);
+                self.vec(at);
+            }
             // Format 70.
             Command::SpawnCopy {
                 unit,
@@ -922,6 +933,14 @@ impl<'a> Reader<'a> {
 
     pub fn remaining(&self) -> usize {
         self.buf.len()
+    }
+
+    /// Room to set aside for `n` things about to be read. What is read can
+    /// take many times the bytes a file holds it in, so a file's own count
+    /// is trusted only this far; a longer list grows as it is read.
+    pub fn room_for(&self, n: usize) -> usize {
+        const MOST: usize = 4096;
+        n.min(self.remaining()).min(MOST)
     }
 
     pub fn take(&mut self, n: usize) -> Option<&'a [u8]> {
@@ -1537,6 +1556,9 @@ impl<'a> Reader<'a> {
                 structure: self.structure()?,
                 open: self.bool()?,
             },
+            77 => Command::LeaveWall {
+                structure: self.structure()?,
+            },
             28 => Command::SetGate {
                 structure: self.structure()?,
                 mode: gc_sim::gates::GateMode::from_u8(self.u8()?)?,
@@ -1620,6 +1642,10 @@ impl<'a> Reader<'a> {
                 company: self.u8()?,
             },
             75 => Command::LightBeacon { beacon: self.u8()? },
+            78 => Command::Council {
+                what: self.u8()?,
+                at: self.vec()?,
+            },
             76 => Command::Research {
                 structure: self.structure()?,
                 item: self.u8()?,
@@ -1841,6 +1867,10 @@ mod tests {
             Command::DismissCompany { company: 1 },
             Command::Outbid { company: 2 },
             Command::LightBeacon { beacon: 1 },
+            Command::Council {
+                what: 3,
+                at: FxVec2::from_ints(70, -2),
+            },
             Command::Research {
                 structure: StructureHandle {
                     index: 3,
@@ -1983,6 +2013,12 @@ mod tests {
                     generation: 2,
                 },
                 mode: gc_sim::gates::GateMode::Open,
+            },
+            Command::LeaveWall {
+                structure: StructureHandle {
+                    index: 5,
+                    generation: 1,
+                },
             },
             Command::Spillway {
                 structure: StructureHandle {

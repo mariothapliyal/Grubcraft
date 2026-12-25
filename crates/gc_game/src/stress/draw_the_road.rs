@@ -14,7 +14,7 @@ use gc_sim::scenario::NORTH;
 use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND, World};
 use glam::Vec2;
 
-use super::arena::{Arena, Real, centre, of, order, spawn};
+use super::arena::{Arena, Real, centre, members, of, order, spawn};
 use super::{Report, Scenario, seconds};
 use crate::road;
 
@@ -107,9 +107,7 @@ fn walk(real: &Real, report: &mut Report, by_road: bool) -> Walk {
         .map(|i| (kinds[i], centre(39 + 10 * i as i32, 100)))
         .collect();
     let army = spawn(&mut world, 0, &line, NORTH);
-    let mut members: Vec<GroupMember> = of(&world, &army)
-        .map(|v| GroupMember::of(&v, &real.units[usize::from(v.unit)]))
-        .collect();
+    let mut members: Vec<GroupMember> = members(real, &world, &army);
     let arrange = |m: &mut [GroupMember], o: GroupOrder, out: &mut Vec<Command>| {
         arranged_move(m, o, Arrangement::Preset(Preset::Line), out);
     };

@@ -253,7 +253,7 @@ fn write_stats(w: &mut Writer, s: &UnitStats) {
     w.u8(s.morale);
     w.u8(s.mass as u8);
     w.u8(s.weapons());
-    w.var(u64::from(s.tricks));
+    w.var(s.tricks);
 }
 
 fn read_stats(r: &mut Reader) -> Option<UnitStats> {
@@ -677,6 +677,10 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.structure(structure);
             w.bool(open);
         }
+        Command::LeaveWall { structure } => {
+            w.u8(75);
+            w.structure(structure);
+        }
         Command::SetGate { structure, mode } => {
             w.u8(26);
             w.structure(structure);
@@ -797,6 +801,11 @@ pub fn write_command(w: &mut Writer, c: &Command) {
         Command::LightBeacon { beacon } => {
             w.u8(73);
             w.u8(beacon);
+        }
+        Command::Council { what, at } => {
+            w.u8(76);
+            w.u8(what);
+            w.vec(at);
         }
         Command::Outbid { company } => {
             w.u8(70);
@@ -1079,6 +1088,9 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
             structure: r.structure()?,
             open: r.bool()?,
         },
+        75 => Command::LeaveWall {
+            structure: r.structure()?,
+        },
         26 => Command::SetGate {
             structure: r.structure()?,
             mode: gc_sim::gates::GateMode::from_u8(r.u8()?)?,
@@ -1161,6 +1173,10 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
         69 => Command::DismissCompany { company: r.u8()? },
         70 => Command::Outbid { company: r.u8()? },
         73 => Command::LightBeacon { beacon: r.u8()? },
+        76 => Command::Council {
+            what: r.u8()?,
+            at: r.vec()?,
+        },
         74 => Command::Research {
             structure: r.structure()?,
             item: r.u8()?,
@@ -1396,6 +1412,10 @@ mod tests {
             Command::DismissCompany { company: 0 },
             Command::Outbid { company: 1 },
             Command::LightBeacon { beacon: 2 },
+            Command::Council {
+                what: 1,
+                at: FxVec2::from_ints(12, 40),
+            },
             Command::Research {
                 structure: StructureHandle {
                     index: 6,
@@ -1536,6 +1556,12 @@ mod tests {
             },
             Command::Run { regiment: h(7, 1) },
             Command::HandOver { to: 2 },
+            Command::LeaveWall {
+                structure: StructureHandle {
+                    index: 7,
+                    generation: 1,
+                },
+            },
             Command::Spillway {
                 structure: StructureHandle {
                     index: 8,
@@ -1859,11 +1885,13 @@ mod tests {
             Command::DismissCompany { .. } => "DismissCompany",
             Command::Outbid { .. } => "Outbid",
             Command::LightBeacon { .. } => "LightBeacon",
+            Command::Council { .. } => "Council",
             Command::Research { .. } => "Research",
             Command::SpawnCopy { .. } => "SpawnCopy",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
             Command::Spillway { .. } => "Spillway",
+            Command::LeaveWall { .. } => "LeaveWall",
             Command::BuildWall { .. } => "BuildWall",
             Command::DrawLine { .. } => "DrawLine",
             Command::PlanLine { .. } => "PlanLine",
@@ -1877,7 +1905,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 70] = [
+    const KINDS: [&str; 72] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1933,11 +1961,13 @@ mod tests {
         "DismissCompany",
         "Outbid",
         "LightBeacon",
+        "Council",
         "Research",
         "SpawnCopy",
         "FocusTower",
         "SetGate",
         "Spillway",
+        "LeaveWall",
         "BuildWall",
         "DrawLine",
         "PlanLine",

@@ -405,6 +405,9 @@ pub struct Selection<'a> {
     /// A regiment alone: what its side has studied, in one line; empty for
     /// nothing.
     pub research: &'a str,
+    /// A regiment alone: what it carries, how it stands and its side's
+    /// trophies, a line each.
+    pub notes: &'a [String],
 }
 
 /// One regiment's fighting numbers and what is added to them now.
@@ -838,6 +841,8 @@ pub struct HoverCard<'a> {
     pub why: u16,
     /// What its side has studied ("Studied: weapons 2"), or nothing.
     pub studied: &'a str,
+    /// What it carries, how it stands and its side's trophies, a line each.
+    pub notes: &'a [String],
 }
 
 /// A thing in the world under the mouse that is not a regiment (a creep
@@ -868,7 +873,7 @@ fn rested<T: PartialEq + Copy>(seen: &mut Option<(T, u64)>, id: T, now_ms: u64) 
 }
 
 /// The size of a tooltip box for `lines` rows up to `width` pixels long.
-fn tip_size(width: i32, lines: usize) -> (i32, i32) {
+pub(crate) fn tip_size(width: i32, lines: usize) -> (i32, i32) {
     (
         width + 2 * TIP_PAD,
         lines as i32 * TIP_ROW + 2 * TIP_PAD - 2,
@@ -876,7 +881,7 @@ fn tip_size(width: i32, lines: usize) -> (i32, i32) {
 }
 
 /// A tooltip's box: shadow, linen, and a weld line inside the edge.
-fn tip_frame(draw: &mut DrawList, r: Rect) {
+pub(crate) fn tip_frame(draw: &mut DrawList, r: Rect) {
     draw.shadow(r, 3);
     draw.boxed(r, linen_light(), 2);
     draw.border(r.inset(3), 1, theme::WELD);
@@ -897,7 +902,12 @@ fn tip_beside_mouse(screen: (i32, i32), mouse: (i32, i32), w: i32, h: i32) -> Re
 
 /// A tooltip's bold title and, under it, `body` in ink, one line each, in
 /// the frame `r`. Returns the y of the last line drawn.
-fn tip_title_and_lines(draw: &mut DrawList, r: Rect, title: &str, body: &[String]) -> i32 {
+pub(crate) fn tip_title_and_lines(
+    draw: &mut DrawList,
+    r: Rect,
+    title: &str,
+    body: &[String],
+) -> i32 {
     let mut ty = r.y + TIP_PAD - 1;
     draw.text_bold(r.x + TIP_PAD, ty, 1, theme::MADDER, title);
     for line in body {
@@ -1563,9 +1573,11 @@ impl Hud {
             text_width(c.studied, 1),
         ]
         .into_iter()
+        .chain(c.notes.iter().map(|n| text_width(n, 1)))
         .max()
         .unwrap_or(1);
-        let lines = 4 + i32::from(why.is_some()) + i32::from(!c.studied.is_empty());
+        let lines =
+            4 + i32::from(why.is_some()) + i32::from(!c.studied.is_empty()) + c.notes.len() as i32;
         let (w, h) = tip_size(widest, lines as usize);
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
@@ -1590,6 +1602,10 @@ impl Hud {
         if !c.studied.is_empty() {
             ty += ROW;
             draw.text(tx, ty, 1, theme::WOAD, c.studied);
+        }
+        for note in c.notes {
+            ty += ROW;
+            draw.text(tx, ty, 1, theme::INK, note);
         }
         Some(r)
     }
@@ -2994,6 +3010,9 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         && let Some(why) = orders::why_text(s.why)
     {
         line(s.state.ink(), false, None, &why);
+    }
+    for note in s.notes {
+        line(theme::WOAD, true, None, note);
     }
     if s.general {
         let text = "Your general rides here: guard him";
@@ -5624,6 +5643,7 @@ mod tests {
             state: CardState::Wavering,
             why: orders::why::REAR | orders::why::FLANK | orders::why::FIRE,
             studied: "",
+            notes: &[],
         }
     }
 
@@ -5686,6 +5706,7 @@ mod tests {
             enemy: true,
             state: CardState::Steady,
             studied: "Studied: armour 1",
+            notes: &[],
             ..other
         };
         let t = later + 20;
@@ -5931,6 +5952,7 @@ mod tests {
                 tuning: None,
                 shooting: None,
                 gate: None,
+                wear: None,
                 dam: None,
                 tips_open: None,
             }),

@@ -354,7 +354,7 @@ fn a_copied_regiment_takes_the_field_worn_and_a_copied_hero_with_its_items() {
 
 #[test]
 fn a_swarm_feels_its_hero_generals_fall_more() {
-    let lost = |tricks: u32| {
+    let lost = |tricks: u64| {
         let mut w = field(1, false);
         w.units[usize::from(LINE)].tricks = tricks;
         let line = spawn(&mut w, 0, LINE, 40, 50);

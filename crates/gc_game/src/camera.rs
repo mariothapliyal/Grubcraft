@@ -117,6 +117,15 @@ impl RtsCamera {
         unproject(self.view_proj().inverse(), ndc)
     }
 
+    /// This camera as a film shot, for a film to end on it.
+    pub fn film(&self) -> FilmShot {
+        FilmShot {
+            eye: self.eye(),
+            target: self.target(),
+            fov_y: FOV_Y,
+        }
+    }
+
     /// The directions that are right and up on the screen.
     pub fn screen_axes(&self) -> (Vec3, Vec3) {
         let back = self.offset_dir();
@@ -379,6 +388,7 @@ impl Glide {
 pub enum ActiveCamera<'a> {
     Rts(&'a RtsCamera),
     Ride(&'a FollowCamera, f32),
+    Film(FilmShot, f32),
 }
 
 impl ActiveCamera<'_> {
@@ -386,6 +396,7 @@ impl ActiveCamera<'_> {
         match self {
             Self::Rts(c) => c.view_proj(),
             Self::Ride(c, aspect) => c.view_proj(aspect),
+            Self::Film(c, aspect) => c.view_proj(aspect),
         }
     }
 
@@ -393,6 +404,7 @@ impl ActiveCamera<'_> {
         match self {
             Self::Rts(c) => c.eye(),
             Self::Ride(c, _) => c.eye(),
+            Self::Film(c, _) => c.eye,
         }
     }
 
@@ -401,6 +413,7 @@ impl ActiveCamera<'_> {
         match self {
             Self::Rts(c) => c.forward(),
             Self::Ride(c, _) => c.forward(),
+            Self::Film(c, _) => c.forward(),
         }
     }
 
@@ -415,6 +428,7 @@ impl ActiveCamera<'_> {
         match self {
             Self::Rts(c) => c.listener(),
             Self::Ride(c, _) => c.listener(),
+            Self::Film(c, _) => c.listener(),
         }
     }
 
@@ -424,6 +438,7 @@ impl ActiveCamera<'_> {
         match self {
             Self::Rts(c) => c.distance,
             Self::Ride(..) => MIN_DISTANCE,
+            Self::Film(c, _) => c.view().1,
         }
     }
 
@@ -431,6 +446,7 @@ impl ActiveCamera<'_> {
         match self {
             Self::Rts(c) => c.pixel_scale(height),
             Self::Ride(c, _) => c.pixel_scale(height),
+            Self::Film(c, _) => height / (2.0 * (c.fov_y * 0.5).tan()),
         }
     }
 
@@ -440,6 +456,7 @@ impl ActiveCamera<'_> {
         match self {
             Self::Rts(c) => c.focus_height,
             Self::Ride(c, _) => c.ground(),
+            Self::Film(c, _) => c.target.y,
         }
     }
 
@@ -448,6 +465,49 @@ impl ActiveCamera<'_> {
         match self {
             Self::Rts(c) => (c.focus, c.distance),
             Self::Ride(c, _) => c.scenery_view(),
+            Self::Film(c, _) => c.view(),
+        }
+    }
+}
+
+/// A free camera for films (a Siege's opening): an eye, what it looks at
+/// and its field of view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FilmShot {
+    pub eye: Vec3,
+    pub target: Vec3,
+    /// Vertical, radians.
+    pub fov_y: f32,
+}
+
+/// The far end of what a film shot draws, in tiles.
+const FILM_FAR: f32 = 1500.0;
+
+impl FilmShot {
+    pub fn view_proj(&self, aspect: f32) -> Mat4 {
+        let view = look_at_mat4(self.eye, self.target, Vec3::Y);
+        perspective(self.fov_y, aspect, 0.5, FILM_FAR) * view
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        (self.target - self.eye).normalize_or(Vec3::NEG_Z)
+    }
+
+    /// The ground the shot is about, and how far off it is seen from.
+    pub fn view(&self) -> (Vec2, f32) {
+        let at = Vec2::new(self.target.x, self.target.z);
+        let far = self.eye.distance(self.target);
+        (at, far.clamp(MIN_DISTANCE, MAX_DISTANCE))
+    }
+
+    pub fn listener(&self) -> Listener {
+        let forward = self.forward();
+        let ahead = Vec2::new(forward.x, forward.z).normalize_or(Vec2::NEG_Y);
+        let (position, distance) = self.view();
+        Listener {
+            position,
+            right: Vec2::new(-ahead.y, ahead.x),
+            distance,
         }
     }
 }

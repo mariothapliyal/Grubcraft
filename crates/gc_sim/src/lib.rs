@@ -22,6 +22,7 @@ mod ability_tests;
 pub mod arrange;
 pub mod blueprints;
 pub mod bodies;
+pub mod breaches;
 pub mod bridges;
 pub mod brigades;
 #[cfg(test)]
@@ -33,8 +34,10 @@ pub mod clearing;
 pub mod combat;
 pub mod companies;
 pub mod conquest;
+pub mod council;
 pub mod deploy;
 pub mod drawn;
+pub mod drops;
 pub mod economy;
 pub mod events;
 pub mod evolve;
@@ -58,12 +61,16 @@ mod hash;
 mod hero_tests;
 pub mod heroes;
 pub mod honor;
+pub mod ice;
 pub mod items;
 pub mod larvae;
+pub mod lines;
 pub mod manning;
+pub mod moats;
 pub mod morale;
 pub mod nav;
 pub mod orders;
+mod passages;
 pub mod power;
 pub mod powers;
 #[cfg(test)]
@@ -74,6 +81,7 @@ pub mod ramps;
 mod regiments;
 pub mod reinforce;
 pub mod relations;
+mod remembered;
 pub mod research;
 pub mod rivers;
 mod room;
@@ -87,6 +95,9 @@ mod siege_tests;
 pub mod sites;
 pub mod sky;
 pub mod stances;
+pub mod standards;
+#[cfg(test)]
+mod standards_tests;
 mod state;
 #[cfg(test)]
 mod steer_tests;
@@ -108,6 +119,8 @@ pub mod veins;
 pub mod verdict;
 pub mod veterancy;
 pub mod vision;
+#[cfg(test)]
+mod wait_tests;
 pub mod walls;
 
 pub use champions::Challenge;
@@ -147,7 +160,7 @@ use events::Events;
 use formation::MAX_MODELS;
 use gc_fixed::{Angle, Fx, FxVec2, Pcg32};
 use generals::Generals;
-use nav::Nav;
+use nav::{Load, Nav};
 use sky::SkyState;
 pub use sky::{Air, Daylight, Sky, Spell, Weather, WeatherKind};
 use vision::Vision;
@@ -179,7 +192,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 129;
+pub const SIM_VERSION: u32 = 135;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -509,7 +522,7 @@ pub struct UnitStats {
     pub discipline: bool,
     /// What it does that these numbers don't say, and what it is to others
     /// that do: the bits of [`tricks`].
-    pub tricks: u32,
+    pub tricks: u64,
 }
 
 impl UnitStats {
@@ -560,9 +573,7 @@ impl UnitStats {
             h.u8(self.mass as u8);
             h.u8(self.weapons());
         }
-        if self.tricks != 0 {
-            h.u32(self.tricks);
-        }
+        tricks::hash_into(self.tricks, h);
     }
 
     /// The weapon flags as `WEAPON_*` bits.
@@ -616,7 +627,7 @@ impl UnitStats {
     /// flankers), with a real charge (a bonus of 40 or more), no bows,
     /// and at least [`WEDGE_RANKS`] riders.
     pub fn can_wedge(&self) -> bool {
-        self.speed >= Fx::from_int(5)
+        self.speed >= tricks::HORSE_SPEED
             && self.charge_bonus >= 40
             && self.range.raw() == 0
             && self.models >= WEDGE_RANKS
@@ -1106,9 +1117,17 @@ pub enum Command {
         structure: StructureHandle,
         open: bool,
     },
+    /// Conquest: everyone the issuer has on the wall `structure` is a piece
+    /// of falls back to the next wall or the keep, and the gate is shut
+    /// behind them (see [`manning::withdraw`]).
+    LeaveWall { structure: StructureHandle },
     /// Siege: light beacon `beacon` (see [`siege_beats`]), while a
     /// defender holds it; its relief army comes to the issuer.
     LightBeacon { beacon: u8 },
+    /// Siege: the issuer calls move `what` of the war council at `at`, paid
+    /// from the war chest (see [`council::Move`]; `at` is not looked at for
+    /// a move that isn't aimed).
+    Council { what: u8, at: FxVec2 },
     /// Conquest: set one of the issuer's gates Auto, Locked or Open (see
     /// [`gates`]). Takes effect once it is built.
     SetGate {
@@ -1338,6 +1357,7 @@ impl Command {
             | Command::SetGate { .. }
             | Command::Spillway { .. }
             | Command::LightBeacon { .. }
+            | Command::Council { .. }
             | Command::BuildWall { .. }
             | Command::DrawLine { .. }
             | Command::PlanLine { .. }
@@ -1346,6 +1366,7 @@ impl Command {
             | Command::DropPlan { .. }
             | Command::WorkPlan { .. }
             | Command::ManWall { .. }
+            | Command::LeaveWall { .. }
             | Command::Climb { .. }
             | Command::PlantStakes { .. }
             | Command::Rally { .. }
@@ -1390,6 +1411,9 @@ pub struct World {
     combat: Combat,
     /// The working lists for men's bodies (see [`bodies`]): not state.
     body_scratch: bodies::Scratch,
+    /// Who goes through which bridge or gate just now: not state (see
+    /// [`passages`]).
+    filing: passages::Filing,
     units: Vec<UnitStats>,
     map_tiles: u32,
     nav: Nav,
@@ -1488,6 +1512,7 @@ impl World {
             siege: None,
             combat: Combat::new(setup.capacities.regiments as usize),
             body_scratch: bodies::Scratch::new(),
+            filing: passages::Filing::default(),
             units: setup.units.iter().map(|u| u.sanitized()).collect(),
             map_tiles: setup.map_tiles,
             nav,
@@ -1522,7 +1547,11 @@ impl World {
             companies: companies::Companies::default(),
             hamlet_moves: Vec::new(),
             camp_moves: Vec::new(),
-            regiments: Regiments::with_capacity(setup.capacities.regiments),
+            regiments: {
+                let mut regs = Regiments::with_capacity(setup.capacities.regiments);
+                regs.loads = setup.units.iter().map(|u| load_of(u, None)).collect();
+                regs
+            },
         }
         .with_air()
     }
@@ -1588,6 +1617,9 @@ impl World {
         }
         self.conquest = Some(Conquest::new(setup, self.regiments.capacity()));
         self.roster = setup.units.to_vec();
+        self.regiments.loads = (self.units.iter().enumerate())
+            .map(|(u, stats)| load_of(stats, self.roster.get(u)))
+            .collect();
         self.combat.reserve_towers();
         let conquest = self.conquest.as_ref().unwrap();
         self.combat.set_civil((0..self.units.len()).map(|u| {
@@ -2096,8 +2128,12 @@ impl World {
     pub fn climb_check(&self, r: RegimentHandle, h: StructureHandle) -> Result<(), Refusal> {
         let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
         let i = self.regiments.resolve(r).ok_or(Refusal::Unknown)?;
-        if !self.may_assault(self.regiments.owner[i], h) {
+        let owner = self.regiments.owner[i];
+        if !self.may_assault(owner, h) {
             return Err(Refusal::Unknown);
+        }
+        if c.structures.get(h).is_none() {
+            return c.climb_remembered(i, &self.regiments, h);
         }
         c.climb_check(i, &self.regiments, h).map(|_| ())
     }
@@ -2123,14 +2159,12 @@ impl World {
     }
 
     /// Whether `player`'s regiments may assault building `h`: an enemy's,
-    /// and in fog of war only one their side has seen.
+    /// and in fog of war only one their side has seen. It may be gone without
+    /// their side knowing: they are sent there and find out.
     fn may_assault(&self, player: PlayerId, h: StructureHandle) -> bool {
-        let Some(s) = self.conquest.as_ref().map(|c| &c.structures) else {
-            return false;
-        };
-        s.owner(h)
-            .is_some_and(|enemy| self.stances.hostile(player, enemy))
-            && s.get(h).is_some_and(|v| v.seen_by(player))
+        (self.structures())
+            .and_then(|s| s.recall(player, h))
+            .is_some_and(|v| self.stances.hostile(player, v.owner))
     }
 
     /// Whether regiment `h` stands on a wall (see [`manning`]).
@@ -2147,6 +2181,12 @@ impl World {
         self.conquest
             .as_ref()
             .map_or(&[], |c| c.manning.tiles_of(h))
+    }
+
+    /// The pieces of raised wall joined to wall piece `h` that can be
+    /// walked along from it, itself first and the nearest along it next.
+    pub fn walkway_from(&self, h: StructureHandle) -> Vec<StructureHandle> {
+        (self.conquest.as_ref()).map_or(Vec::new(), |c| c.walkway_from(h))
     }
 
     /// What raising `player`'s wall tile `h` a level would do: the next
@@ -2535,6 +2575,13 @@ impl World {
         );
         self.nav.plan(&mut self.regiments, &self.units, self.tick);
         self.combat.mark_holders(&self.regiments, &self.nav);
+        self.filing.tell_off(
+            &self.regiments,
+            &self.units,
+            &self.stances,
+            &self.vision,
+            &self.nav,
+        );
         self.regiments.step_movement(
             &mut self.nav,
             &self.terrain,
@@ -2542,6 +2589,7 @@ impl World {
             &self.units,
             &self.stances,
             &self.steering,
+            &self.filing,
             self.tick,
         );
         // Men near a fight are pushed off their slots before melee picks
@@ -2589,6 +2637,14 @@ impl World {
                 &self.vision,
                 self.tick,
             );
+            conquest.drops(
+                &mut self.combat,
+                &self.regiments,
+                &self.units,
+                &self.stances,
+                &self.vision,
+                self.tick,
+            );
             // Burning ground sets the growth under it alight.
             for (x, y) in conquest.structures.kindle.drain(..) {
                 self.fires.kindle(&self.terrain, x, y);
@@ -2612,7 +2668,7 @@ impl World {
             if self.tick.is_multiple_of(TICKS_PER_SECOND) {
                 towns::mend_in_towns(&conquest.structures.towns, &mut self.regiments, &self.units);
                 conquest.reinforce(&mut self.regiments, &self.units);
-                conquest.crumble(&mut self.regiments);
+                conquest.crumble(&mut self.regiments, &self.units);
                 if self.flood.rivers.floodplain_shut() {
                     (conquest.structures).drown(&self.flood.rivers, &mut self.nav, &self.regiments);
                 }
@@ -2635,6 +2691,7 @@ impl World {
                 &mut conquest.structures.decks,
                 &mut self.nav,
                 &mut self.terrain,
+                &mut self.brigades,
                 &mut self.regiments,
                 &self.units,
             );
@@ -2643,6 +2700,7 @@ impl World {
                 &mut ramped,
                 &conquest.structures,
                 &mut self.nav,
+                &mut self.brigades,
                 &mut self.regiments,
                 &self.units,
             );
@@ -2699,6 +2757,8 @@ impl World {
                 &self.roster,
                 &self.stances,
             );
+            self.plant_fallen();
+            self.tricks_late();
             self.abilities_late();
             self.tend_camps();
             self.tend_hamlets();
@@ -2706,7 +2766,9 @@ impl World {
             self.tend_companies();
             self.tend_titan();
             self.tend_shrines();
+            self.tend_council();
             self.tend_siege();
+            self.tend_standards();
             if !self.gut_fog.banks.is_empty() && self.tick.is_multiple_of(TICKS_PER_SECOND) {
                 self.gut_fog.tend(self.tick);
                 self.vision.drift(self.gut_fog.banks.iter().map(|b| b.at));
@@ -2819,8 +2881,9 @@ impl World {
             );
             if let Some(conquest) = &self.conquest {
                 let s = &conquest.structures;
-                self.events
-                    .fallen(&s.tolled, &s.struck, &s.twisted, &s.sprung, &s.fallen);
+                self.events.fallen(
+                    &s.tolled, &s.struck, &s.twisted, &s.sprung, &s.fallen, &s.seized,
+                );
             }
         }
         self.tick += 1;
@@ -2984,7 +3047,7 @@ impl World {
                 }
                 // Behind anything it is still to do, its work included.
                 let mut plan = self.regiments.plan(i);
-                if self.free(i) && plan.queue.is_empty() {
+                if self.free(i) && plan.queue.is_empty() && !self.held_by_water(i) {
                     self.start_step(i, step)
                 } else {
                     plan.queue.push(step) && self.regiments.set_plan(i, plan)
@@ -3033,12 +3096,13 @@ impl World {
                 _ => false,
             },
             Command::Hold { regiment, on } => {
-                // The wall holds a regiment on it already.
-                let done = !self.on_wall(regiment)
-                    && self.commands(pc.player, regiment)
-                    && self.regiments.hold(regiment, on);
+                // (On a wall it keeps to its stretch: see `manning::along`.)
+                let done = self.commands(pc.player, regiment) && self.regiments.hold(regiment, on);
                 if done && on {
                     self.regiments.fresh(regiment, None);
+                    if let Some(c) = &mut self.conquest {
+                        c.halt_along(regiment);
+                    }
                 }
                 done
             }
@@ -3143,9 +3207,10 @@ impl World {
                 structure,
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
-                    self.stances.can_command(pc.player, self.regiments.owner[r])
+                    let owner = self.regiments.owner[r];
+                    self.stances.can_command(pc.player, owner)
                         && !self.leaving_company(regiment)
-                        && self.may_assault(self.regiments.owner[r], structure)
+                        && self.may_assault(owner, structure)
                         && !self.regiments.morale_state[r].broken()
                 });
                 let (Some(r), Some(conquest)) = (r, &mut self.conquest) else {
@@ -3318,18 +3383,30 @@ impl World {
                     _ => false,
                 }
             }
+            Command::LeaveWall { structure } => self.leave_the_wall(pc.player, structure),
             Command::Climb {
                 regiment,
                 structure,
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
-                    self.stances.can_command(pc.player, self.regiments.owner[r])
+                    let owner = self.regiments.owner[r];
+                    self.stances.can_command(pc.player, owner)
                         && !self.leaving_company(regiment)
-                        && self.may_assault(self.regiments.owner[r], structure)
+                        && self.may_assault(owner, structure)
                 });
                 let (Some(r), Some(conquest)) = (r, &mut self.conquest) else {
                     return false;
                 };
+                if conquest.structures.get(structure).is_none() {
+                    // A wall that is gone, though its side doesn't know: it
+                    // goes there and finds out.
+                    if (conquest.climb_remembered(r, &self.regiments, structure)).is_err() {
+                        return false;
+                    }
+                    conquest.stop_work(r);
+                    (conquest.structures).besiege(&mut self.regiments, r, structure);
+                    return true;
+                }
                 conquest.climb_wall(r, structure, &mut self.regiments, &self.units, &self.nav)
             }
             Command::PlantStakes { regiment, building } => {
@@ -3386,9 +3463,14 @@ impl World {
             Command::Construct {
                 regiment,
                 structure,
-            } => match (self.worker_of(pc.player, regiment), &mut self.conquest) {
-                (Some(r), Some(c)) => c.construct(pc.player, r, structure, &mut self.regiments),
-                _ => false,
+            } => match self.worker_of(pc.player, regiment) {
+                Some(r) => {
+                    self.mend_dam(pc.player, r, structure)
+                        || (self.conquest.as_mut()).is_some_and(|c| {
+                            c.construct(pc.player, r, structure, &mut self.regiments)
+                        })
+                }
+                None => false,
             },
             Command::CallOff { structure } => self
                 .conquest
@@ -3458,6 +3540,7 @@ impl World {
             }
             Command::Spillway { structure, open } => self.spillway(pc.player, structure, open),
             Command::LightBeacon { beacon } => self.light_beacon(pc.player, beacon),
+            Command::Council { what, at } => self.call_council(pc.player, what, at),
             Command::SetGate { structure, mode } => self.conquest.as_mut().is_some_and(|c| {
                 let s = &mut c.structures;
                 let Some(i) = s.usable(structure, pc.player).filter(|&i| s.is_gate(i)) else {
@@ -3945,6 +4028,9 @@ impl World {
                 conquest.economy.refund(t.owner, grub, marrow);
                 continue;
             };
+            // The rank of a fallen one whose standard came home.
+            let rank = conquest.standards.claim(t.owner, t.unit);
+            self.regiments.xp[h.index as usize] = veterancy::xp_for(rank);
             let u = conquest.unit(t.unit);
             if let Some(growth) = u.hero {
                 let stats = &self.units[usize::from(t.unit)];
@@ -3999,6 +4085,29 @@ impl World {
                 .conquest
                 .as_ref()
                 .is_none_or(|c| !c.has_job(&self.regiments, i))
+    }
+
+    /// Whether slot `i` waits at the water's edge to finish its march: its
+    /// queued orders wait too. (One a wall or a cliff stopped goes on to
+    /// the next.) It is the water that stops it if any lies shut between.
+    fn held_by_water(&self, i: usize) -> bool {
+        let Some(orders::Wait {
+            march: orders::Step::Move { target, .. },
+            open,
+        }) = self.regiments.plan(i).waits
+        else {
+            return false;
+        };
+        let (tread, here) = (self.regiments.tread(i), self.regiments.position[i]);
+        let way = target - here;
+        let steps = way.x.abs().max(way.y.abs()).ceil_int().max(1);
+        open || (0..=steps)
+            .map(|k| here + way * Fx::from_ratio(k, steps))
+            .filter(|&p| self.nav.blocked(tread, p))
+            .any(|p| {
+                let (x, y) = (p.x.floor_int(), p.y.floor_int());
+                self.terrain.tile_under_water(x, y) || self.nav.flooded(p) || self.moat_at(p)
+            })
     }
 
     /// Send regiment `h` on the march `step` (a [`orders::Step::Move`]);
@@ -4083,6 +4192,7 @@ impl World {
     /// attack-move that sees an enemy near turns on it, setting its march
     /// aside; one with nothing left to do takes up its next queued step.
     fn advance_orders(&mut self) {
+        self.ways_open();
         for i in 0..self.regiments.alive.len() {
             let regs = &self.regiments;
             if !regs.alive[i]
@@ -4095,6 +4205,18 @@ impl World {
                 continue;
             }
             let plan = regs.plan(i);
+            // Waiting for a way there: off again, if it isn't after an
+            // enemy or still walking out of the water.
+            if let Some(orders::Wait { march, open: true }) = plan.waits
+                && regs.attack_target[i].is_none()
+                && (regs.target[i].is_none() || regs.seeks_place(i))
+                && !self.brigades.steers(regs, i)
+            {
+                self.regiments.set_wait(i, None);
+                self.nav.lost(i);
+                self.start_step(i, march);
+                continue;
+            }
             // One a brigade steers has not arrived when it gets to the
             // point it was given to walk at: its brigade sends it on
             // (see `Brigades::step`).
@@ -4140,13 +4262,51 @@ impl World {
             }
             while !led && self.free(i) {
                 let mut plan = self.regiments.plan(i);
-                let Some(step) = plan.queue.pop() else {
+                // (Looked along the way only if something is queued.)
+                let Some(step) = plan.queue.pop().filter(|_| !self.held_by_water(i)) else {
                     break;
                 };
                 self.regiments.set_plan(i, plan);
                 if self.start_step(i, step) {
                     break;
                 }
+            }
+        }
+    }
+
+    /// Regiments that every way was shut to (see [`orders::Wait`]) set out
+    /// again where water that fell, froze or was bridged has opened one.
+    /// Only then is it looked at, by whether the two ends are joined: a
+    /// waiting regiment costs no search. One a gate or a wall kept out does
+    /// not walk in when that opens, long after it was told to; one held by
+    /// water takes any way that opens.
+    fn ways_open(&mut self) {
+        let freed = self.nav.take_freed();
+        if freed == nav::Freed::default() {
+            return;
+        }
+        for i in 0..self.regiments.alive.len() {
+            let regs = &self.regiments;
+            if !regs.alive[i] {
+                continue;
+            }
+            let (tread, here) = (regs.tread(i), regs.position[i]);
+            if let Some(wait) = regs.plan(i).waits
+                && let orders::Step::Move { target, .. } = wait.march
+                && !wait.open
+                && self.nav.way_to(tread, here, target)
+            {
+                let open = freed.water || self.held_by_water(i);
+                let wait = orders::Wait { open: true, ..wait };
+                self.regiments.set_wait(i, open.then_some(wait));
+            } else if let Some(target) = regs.target[i]
+                && freed.water
+                && regs.attack_target[i].is_some()
+                && self.nav.ends_short(i)
+                && self.nav.way_to(tread, here, target)
+            {
+                // Sent at an enemy, it stood as near as it could get.
+                self.nav.lost(i);
             }
         }
     }
@@ -4158,7 +4318,7 @@ impl World {
         let (here, there) = (regs.position[i], regs.position[j]);
         let range = self.units[usize::from(regs.unit[i])].range;
         (range > Fx::ZERO && (self.terrain).in_range(self.vision.reach_at(range, j), here, there))
-            || self.nav.joined(regs.owner[i], here, there)
+            || self.nav.joined(regs.tread(i), here, there)
     }
 
     /// The nearest enemy regiment slot `i`'s side can see and get at,
@@ -4223,7 +4383,7 @@ impl World {
                     || !self.can_get_at(i, j)
                     // Looking further, only one with open ground straight
                     // to it: not over a wall or across deep water.
-                    || (wide && self.nav.blocks(owner, here, regs.position[j]))
+                    || (wide && self.nav.blocks(self.regiments.tread(i), here, regs.position[j]))
                 {
                     return;
                 }
@@ -4428,8 +4588,8 @@ impl World {
         // own fords are weighed.
         self.flood_fords = turn.fords;
         if let Some(open) = turn.shallows {
-            let runs = self.flood.shallow_runs();
-            (self.nav).set_exposed_all(runs, open, &self.regiments);
+            let tiles = (self.flood.shallows()).map(|(x, y)| (y, x)).collect();
+            self.expose(tiles, open);
             self.events.shallows(open);
         }
     }
@@ -4488,6 +4648,12 @@ impl World {
             }
             None => {}
         }
+        self.bare_beds();
+        self.fill_moats();
+        for high in [true, false] {
+            let runs = self.flood.rivers.changed_high_runs(high);
+            (self.nav).set_barred_all(Load::Engine, runs, high, &self.regiments);
+        }
         // The floodplain shuts and opens whatever the map-wide flood does.
         for shut in [true, false] {
             let runs = self.flood.rivers.changed_plain_runs(shut);
@@ -4495,6 +4661,29 @@ impl World {
                 (self.nav).set_flooded_all(runs, shut, &self.regiments);
             }
         }
+    }
+
+    /// Bring the walkable grid to the deep river the dams' low water bared
+    /// this tick, or went deep again over (see [`rivers::low`]).
+    fn bare_beds(&mut self) {
+        for open in [true, false] {
+            let tiles = self.flood.rivers.changed_beds(open);
+            self.expose(tiles, open);
+        }
+    }
+
+    /// Open the deep water on `tiles`, as `(y, x)`, on the walkable grid,
+    /// or shut it again but where something else still makes it passable
+    /// (see [`flood::Flood::passable_deep`]).
+    fn expose(&mut self, mut tiles: Vec<(i32, i32)>, open: bool) {
+        if !open {
+            tiles.retain(|&(y, x)| !self.flood.passable_deep(x, y));
+        }
+        if tiles.is_empty() {
+            return;
+        }
+        tiles.sort_unstable();
+        (self.nav).set_exposed_all(&flood::runs_of(&tiles), open, &self.regiments);
     }
 
     /// The rivers' part of [`World::flash`]: storms, fronts and fords, and
@@ -4516,14 +4705,16 @@ impl World {
         if second {
             self.weigh_dams();
         }
+        // (The dikes first: the turn tells what shut and opened by them.)
+        if second && let Some(c) = &self.conquest {
+            (self.flood.rivers).set_piers(c.structures.piers(), &self.terrain);
+            (self.flood.rivers).set_dikes(&c.structures, &self.terrain);
+        }
         let lift = self.water_lift();
         let turn = self.flood.rivers.tick(lift, second);
         let (coming, stage, water) = (turn.coming, turn.stage, turn.water);
         if water && let Some(copy) = self.terrain.rivers_mut() {
             self.flood.rivers.write_water(copy);
-        }
-        if second && let Some(c) = &self.conquest {
-            (self.flood.rivers).set_piers(c.structures.piers(), &self.terrain);
         }
         if second && !self.weather_lets_fire() {
             self.flood.rivers.douse_jams();
@@ -4542,12 +4733,17 @@ impl World {
         stage
     }
 
-    /// One second of the summer fords gone deep again (with seasons):
-    /// regiments still standing in their deep water with nowhere else to
-    /// go (no order, or a chase, and not fighting, as in a shut ford) are
+    /// One second of the summer fords gone deep again (with seasons), and
+    /// the river beds a dam had bared: regiments still standing in their
+    /// deep water (or a siege engine in a ford now too high for it) with
+    /// nowhere else to go (no order, or a chase, and not fighting, as in a shut ford) are
     /// ordered to the nearest bank where their block fits.
     fn wade_out(&mut self) {
-        if self.flood.exposed() || self.flood.shallow_runs().is_empty() || self.season().is_none() {
+        let rivers = &self.flood.rivers;
+        let wet = (self.conquest.as_ref()).is_some_and(|c| c.structures.moated());
+        // (A river bed may shut on a fight long over once its water is
+        // back, so a map with beds is always looked over.)
+        if self.season().is_none() && !rivers.has_beds() && !wet && !self.nav.bars_any() {
             return;
         }
         let mut stuck = core::mem::take(&mut self.stranded);
@@ -4559,9 +4755,11 @@ impl World {
                 && r.models[i] > 0
                 && (r.target[i].is_none() || r.attack_target[i].is_some())
                 && r.foe(i).is_none()
-                && self.flood.on_shallows(p)
                 && !self.terrain.on_deck(p)
-                && self.nav.blocked(r.owner[i], p)
+                && self.nav.blocked(r.tread(i), p)
+                && (self.flood.deep_again(p.x.floor_int(), p.y.floor_int())
+                    || wet && self.moat_at(p)
+                    || !self.nav.blocked(r.owner[i], p))
         }));
         self.send_to_bank(stuck);
     }
@@ -4578,7 +4776,7 @@ impl World {
     }
 
     /// One second of a flash flood (see [`rivers`]): a regiment in a ford
-    /// the river has shut, with a front over it, is swept away. The front
+    /// the river has shut, or on the bed a dam had bared, with a front over it, is swept away. The front
     /// carries it down the river ([`rivers::CARRY_TILES`]);
     /// [`rivers::DROWN_PERCENT`] of it
     /// drowns, and the rest wash up on the nearest bank there, in
@@ -4586,7 +4784,7 @@ impl World {
     /// A rehearsal leaves its troops in the fords: it shares a walkable
     /// grid it never shuts them on, so they could wash up in another.
     fn sweep_away(&mut self) {
-        if self.scratch || !self.flood.rivers.flooding() {
+        if self.scratch || !self.flood.rivers.running() {
             return;
         }
         let mut swept = 0u16;
@@ -4600,7 +4798,7 @@ impl World {
             if !self.flood.rivers.carries(x, y) || self.terrain.on_deck(p) {
                 continue;
             }
-            let (owner, h) = (r.owner[i], r.handle(i));
+            let (tread, h) = (r.tread(i), r.handle(i));
             let drown = u32::from(r.models[i]) * rivers::DROWN_PERCENT / 100;
             self.regiments.kill_last(i, drown as usize);
             swept = swept.saturating_add(1);
@@ -4617,9 +4815,16 @@ impl World {
             let (cx, cy) = self.flood.rivers.carried(&self.terrain, x, y);
             let to = FxVec2::new(Fx::from_int(cx) + Fx::HALF, Fx::from_int(cy) + Fx::HALF);
             // Washed up there, or failing any bank near it, back by the ford.
-            let bank = bridges::wash_up(&self.nav, &mut self.regiments, &self.units, i, to);
-            if !self.nav.walkable(owner, bank) {
-                bridges::wash_up(&self.nav, &mut self.regiments, &self.units, i, p);
+            let World {
+                nav,
+                brigades,
+                regiments: regs,
+                units,
+                ..
+            } = self;
+            let bank = bridges::wash_up(nav, brigades, regs, units, i, to);
+            if !nav.walkable(tread, bank) {
+                bridges::wash_up(nav, brigades, regs, units, i, p);
             }
         }
         // One event for them all, so the event list's room holds.
@@ -4635,7 +4840,7 @@ impl World {
         for &i in &stuck {
             let (h, here) = (self.regiments.handle(i), self.regiments.position[i]);
             let berth = self.regiments.berth(&self.units, i);
-            let bank = self.nav.settle(self.regiments.owner[i], here, berth);
+            let bank = self.nav.settle(self.regiments.tread(i), here, berth);
             if bank == here {
                 continue;
             }
@@ -4645,9 +4850,12 @@ impl World {
                 files: 0,
                 pace: Fx::ZERO,
             };
+            // It takes its march up again from the bank.
+            let wait = self.brigades.let_go(&mut self.regiments, i);
             if self.regiments.order(h, order) {
                 // Its march is now to the bank, and hunts nobody.
                 self.regiments.on_hunt(i, None);
+                self.regiments.set_wait(i, wait);
                 self.leave_off(h);
             }
         }
@@ -4672,13 +4880,62 @@ impl World {
         if let Some(c) = &mut self.conquest {
             c.economy.set_season(season.grub_percent());
         }
-        let frozen =
-            season == sky::Season::Winter && self.terrain.rise() == 0 && !self.terrain.river_up();
+        let winter = season == sky::Season::Winter;
+        let still = self.terrain.rise() == 0 && !self.flood.rivers.restless();
+        let frozen = winter && still;
         if frozen != self.terrain.frozen() {
             // Routes cost the frozen fords as open ground till the thaw.
             self.nav.set_frozen(frozen, &self.regiments);
         }
         self.terrain.set_frozen(frozen);
+        self.freeze_rivers(winter, still);
+    }
+
+    /// One second of the deep rivers' ice (see [`ice`]): it comes to bear
+    /// troops or breaks up, holes freeze over, and heavy regiments on it go
+    /// through. (A rehearsal leaves it as it found it: it shares the
+    /// walkable grid.)
+    fn freeze_rivers(&mut self, winter: bool, still: bool) {
+        if self.scratch {
+            return;
+        }
+        let snow = self.sky.weather().kind == WeatherKind::Snow;
+        let ice = &mut self.flood.ice;
+        let mut broken = Vec::new();
+        if let Some(thick) = ice.second(winter, snow, still) {
+            let tiles = ice.frozen().to_vec();
+            let runs = flood::runs_of(&tiles);
+            for load in [Load::Heavy, Load::Engine] {
+                (self.nav).set_barred_all(load, &runs, thick, &self.regiments);
+            }
+            self.expose(tiles.clone(), thick);
+            self.events.ice(thick);
+            if !thick {
+                broken = tiles;
+            }
+        } else if ice.thick() {
+            let mut closed = Vec::new();
+            ice.freeze_holes(&mut closed);
+            self.expose(closed, true);
+            broken = self.flood.ice.crack(&self.regiments, &self.terrain);
+            if let Some(&(y, x)) = broken.first() {
+                self.expose(broken.clone(), false);
+                self.events.ice_broke((x, y));
+            }
+        }
+        if !broken.is_empty() {
+            // Those on it go in, and struggle out.
+            let on = |x: i32, y: i32| broken.binary_search(&(y, x)).is_ok();
+            let brigades = &mut self.brigades;
+            bridges::drop_where(
+                on,
+                &self.nav,
+                brigades,
+                &mut self.regiments,
+                &self.units,
+                |p| p,
+            );
+        }
     }
 
     /// Where the year stands (`None` in a match with no seasons): the
@@ -4759,28 +5016,31 @@ impl World {
         self.vision.fogged()
     }
 
-    /// Where `party`'s side can see in fog of war, as circles (centre and
-    /// radius, in tiles) into `out`, which is cleared first: a circle round
-    /// each of the side's regiments and buildings, reaching as far as it
-    /// sees straight out from its longer sides. For the game's drawing of
-    /// the fog; the simulation's own sight is edge to edge, so it reaches a
-    /// little further at the corners and less off the short sides.
-    pub fn sight(&self, party: PlayerId, out: &mut Vec<(FxVec2, Fx)>) {
+    /// Where `party`'s side looks round from in fog of war, into `out`,
+    /// which is cleared first: one [`lines::Look`] for each of the side's
+    /// regiments and buildings, reaching as far as it sees straight out
+    /// from its longer sides, and for each rumour. The simulation's own
+    /// sight is edge to edge, so it reaches a little further at the corners
+    /// and less off the short sides.
+    pub fn looks(&self, party: PlayerId, out: &mut Vec<lines::Look>) {
         out.clear();
         let friend = |owner| !self.stances.hostile(party, owner);
-        // Round a block: as far as its sight reaches straight out from its
-        // longer sides.
-        let round =
-            |b: combat::Block, sight: Fx| (b.centre, sight + b.half_width.max(b.half_depth));
+        let round = |b: combat::Block, sight: Fx, eyes| lines::Look {
+            at: b.centre,
+            reach: sight + b.half_width.max(b.half_depth),
+            eyes,
+        };
         let regs = &self.regiments;
         for i in (0..regs.alive.len()).filter(|&i| regs.alive[i] && friend(regs.owner[i])) {
+            let unit = &self.units[usize::from(regs.unit[i])];
             out.push(round(
                 combat::Block::of(regs, &self.units, i),
-                self.vision.sight(&self.units[usize::from(regs.unit[i])]),
+                self.vision.sight(unit),
+                Some(lines::eyes_of(unit)),
             ));
         }
         let posts = self.vision.posts().filter(|&(owner, ..)| friend(owner));
-        out.extend(posts.map(|(_, block, sight)| round(block, sight)));
+        out.extend(posts.map(|(_, block, sight, eyes)| round(block, sight, eyes)));
     }
 
     /// Whether `party` may go after regiment `h`: it sees it, or only the
@@ -4813,6 +5073,14 @@ impl World {
         (0..n).map(move |k| i.map_or(FxVec2::ZERO, |i| self.regiments.off_slot(i, k as u16)))
     }
 
+    /// The middle line of the bridge regiment `h` is on or within a few
+    /// tiles of either end of, mouth to mouth, if it bends; empty otherwise.
+    pub fn winding(&self, h: RegimentHandle) -> &[FxVec2] {
+        self.regiments.resolve(h).map_or(&[], |i| {
+            passages::winding(self.nav.passages(), self.regiments.position[i])
+        })
+    }
+
     /// Where each soldier of regiment `h` stands, in slot order: his slot,
     /// or where his body has been pushed to off it (see [`bodies`]);
     /// nothing if `h` is gone.
@@ -4831,6 +5099,25 @@ impl World {
             let owner = self.regiments.owner[i];
             !(self.deploying() && self.stances.hostile(party, owner))
                 && self.vision.sees(party, i, owner)
+        })
+    }
+
+    /// Whether `party`'s side sees building `v`, or the spot where it stood,
+    /// at this moment, as fog of war has it: its own and its allies' always.
+    /// (That it has seen it once is [`structures::StructureView::seen_by`].)
+    pub fn sees_building(&self, party: PlayerId, v: &structures::StructureView) -> bool {
+        self.structures().is_none_or(|s| {
+            !s.in_fog()
+                || self.vision.sees_building(
+                    &self.regiments,
+                    &self.combat,
+                    &self.units,
+                    &self.stances,
+                    &self.terrain,
+                    s,
+                    party,
+                    v,
+                )
         })
     }
 
@@ -4871,12 +5158,14 @@ impl World {
         verdict::holding_the_field(&self.regiments, &self.stances, &self.vision)
     }
 
-    /// Whether cover hides regiment `h` from every enemy of its owner (see
-    /// [`vision`]; being out of sight in fog of war is not hiding).
+    /// Whether cover or the lie of the land hides regiment `h` from every
+    /// enemy of its owner (see [`vision`]; being out of reach in fog of war
+    /// is not hiding).
     pub fn hidden(&self, h: RegimentHandle) -> bool {
-        self.regiments
-            .resolve(h)
-            .is_some_and(|i| self.vision.hidden(i, self.regiments.owner[i]))
+        self.regiments.resolve(h).is_some_and(|i| {
+            let owner = self.regiments.owner[i];
+            self.vision.hidden(i, owner) || self.vision.in_dead_ground(i, owner)
+        })
     }
 
     /// Whether regiment `h` is caught off guard by an ambush: its blows deal
@@ -5084,6 +5373,7 @@ impl World {
                 }
                 // Only while the rivers hold anything.
                 self.flood.rivers().hash_into(h);
+                self.flood.ice().hash_into(h);
             }
             other => unreachable!("no hash for system {other}"),
         }
@@ -5146,6 +5436,19 @@ pub mod streams {
     pub const GUT_FOG: u64 = 6;
 }
 
+/// What a unit type with `stats`, `unit` in Conquest, weighs on the ground
+/// (see [`nav::Load`]): siege engines and artillery most, then heavy
+/// cavalry and monsters.
+fn load_of(stats: &UnitStats, unit: Option<&ConquestUnit>) -> Load {
+    if stats.mass != Mass::Heavy {
+        Load::Foot
+    } else if unit.is_some_and(|u| u.engine.is_some() || u.breaker.is_engine()) {
+        Load::Engine
+    } else {
+        Load::Heavy
+    }
+}
+
 /// Slot `i` was just sent somewhere: if its block would hang over the
 /// water there, it stands back from the edge instead (see [`Nav::settle`]),
 /// and if a friend is going to that very spot already, it takes a place
@@ -5154,7 +5457,7 @@ pub mod streams {
 fn stand_back(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, combat: &Combat, i: usize) {
     if let Some(target) = regs.target[i] {
         let berth = regs.berth(units, i);
-        let target = nav.settle(regs.owner[i], target, berth);
+        let target = nav.settle(regs.tread(i), target, berth);
         regs.spot[i] = target;
         regs.target[i] = Some(combat.own_place(regs, units, nav, i, target, false));
         regs.set_seeks_place(i, true);

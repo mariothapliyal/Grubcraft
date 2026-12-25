@@ -940,13 +940,31 @@ const RIVER_STORM: &[gc_sim::Spell] = &[
     },
 ];
 
+/// The names of a recording's `units` unit types, as the game's own
+/// recordings keep them, so that the game can still show it once its table
+/// has grown: the Field types, or the roster's and then the creeps'.
+fn unit_names(data: &gc_data::GameData, units: usize) -> Vec<String> {
+    let name = |u: &gc_data::UnitRecord| u.name().to_string();
+    let names: Vec<String> = if units == data.units.len() {
+        data.units.iter().map(name).collect()
+    } else {
+        (crate::conquest::unit_records(data).take(units))
+            .map(name)
+            .collect()
+    };
+    assert_eq!(names.len(), units, "every unit type has a name");
+    names
+}
+
 #[test]
 #[ignore = "records the golden replays; run by hand (see the module docs)"]
 fn record_golden_replays() {
     let only = std::env::var("GOLDEN").ok();
     let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name);
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replays");
-    let write = |name: &str, replay: gc_replay::Replay| {
+    let data = crate::data::load();
+    let write = |name: &str, mut replay: gc_replay::Replay| {
+        replay.header.unit_names = unit_names(&data, replay.units.len());
         let path = folder.join(format!("{name}.{}", gc_replay::EXTENSION));
         replay.save(&path).unwrap();
         replay.verify().expect("the recording plays back");
@@ -960,6 +978,10 @@ fn record_golden_replays() {
     if wanted(crate::siege_golden::NAME) {
         let replay = crate::siege_golden::record();
         write(crate::siege_golden::NAME, replay);
+    }
+    if wanted(crate::walls_golden::NAME) {
+        let replay = crate::walls_golden::record();
+        write(crate::walls_golden::NAME, replay);
     }
     if wanted(crate::dam_golden::NAME) {
         let replay = crate::dam_golden::record();
@@ -1268,10 +1290,6 @@ fn record(golden: &Golden) -> gc_replay::Replay {
     // generated map.
     replay.header.map = (golden.map != 0).then_some(golden.map as u8);
     replay.header.map_maker = Some(gc_map::MAP_MAKER);
-    if golden.full_rosters {
-        let names = data.conquest_units.iter().map(|u| u.name().to_string());
-        replay.header.unit_names = names.collect();
-    }
     replay
 }
 

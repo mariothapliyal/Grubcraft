@@ -10,7 +10,7 @@
                 ("Cathedral", "The mid game: Harmonic Walkers, Glass Striders, the Skyglass Loom's Skyglass, the Conductor and a second hero. It costs Marrow, so build a Siphon first."),
             ],
             tips: [
-                (icon: Grub, text: "Tune the nearest seep with your starting Resonator; each Resonator tunes one seep."),
+                (icon: Grub, text: "Your two starting Resonators tune the two nearest seeps; each Resonator tunes one seep."),
                 (icon: Marrow, text: "Build a Siphon early so you have the Marrow for the Cathedral upgrade."),
                 (icon: Alarm, text: "Keep it away from the front; it is the only building that trains Tuners and Conductors."),
             ],
@@ -179,14 +179,14 @@
         (
             name: "Light Curtain",
             blurb: "A wall of light you draw inside your power. Your troops walk through it; enemies can't, until the power fails.",
-            summary: "A wall of light you draw inside your power: press and drag for a smooth curve, or click corner to corner for sharp ones; right-click to finish. Shift keeps it straight. Your own troops walk straight through it, so the Choir needs no gates. Enemies can't, until its power is cut and it drops.",
+            summary: "A wall of light you draw inside your power: press and drag for a smooth curve, or click corner to corner for sharp ones; right-click to finish. Shift keeps it straight and turns off snapping to walls and cliffs. Your own troops walk straight through it, so the Choir needs no gates. Enemies can't, until its power is cut and it drops.",
             notes: [
                 ("Glass Wall", "Twice and a half as tough, still open to your own troops. Keep its power safe."),
             ],
             tips: [
                 (icon: Move, text: "Your army marches through your own curtains, so wall every way in and keep moving freely."),
                 (icon: Alarm, text: "Guard the Resonators that power it: lose them and the curtain drops for everyone."),
-                (icon: Hammer, text: "B plans it as a blueprint (press {Slot5} with Tuners selected to build it); O rings your base."),
+                (icon: Hammer, text: "B plans a blueprint ({Slot5} with Tuners builds it); O rings your base and shows tower spots."),
             ],
         ),
         (
@@ -197,9 +197,9 @@
                 ("Singing Wall", "The Choir's toughest wall: four times a Light Curtain. Needs tier 2."),
             ],
             tips: [
-                (icon: Hammer, text: "Select the curtain and press {Guide}: the joined stretch is paid now, then raised a tile at a time."),
+                (icon: Alarm, text: "It fails in steps: cracked, parapet gone, then a gap foot can use. A worker can patch it."),
                 (icon: Alarm, text: "It still drops without power, so guard the pylons behind it."),
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
+                (icon: Flag, text: "Man it with a right-click. {Slot8} with it selected falls all on it back to the next wall."),
             ],
         ),
         (
@@ -208,9 +208,9 @@
             summary: "Level 3, the top: humming crystal, 4 times as tough as a Light Curtain. Needs tier 2. Your troops walk through it; it drops without power. Select a Glass Wall and press {Guide}. Its twist: its song slows whoever strikes it for 3 s, to half as many blows and a slower walk.",
             notes: [],
             tips: [
-                (icon: Alarm, text: "Right-click an enemy raised wall with foot or archers to climb it; spears stop climbers."),
+                (icon: Alarm, text: "Storm an enemy's raised wall (right-click it); hold by a gate 6 s to winch it open."),
                 (icon: Grub, text: "Each tile costs 20 Grub and 5 Marrow, paid for the whole stretch up front."),
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
+                (icon: Flag, text: "Two ranks fit: spears at the parapet, archers behind. Plug a gap with spears and a barricade."),
             ],
         ),
         (
@@ -253,7 +253,7 @@
         (
             name: "Shard Stakes",
             blurb: "Draw shards that stop enemy riders and beasts dead; foot troops pass at half pace. Wears down each time.",
-            summary: "A line of glass shards set point up that you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead, hurt and disordered. It wears down each time.",
+            summary: "A line of glass shards set point up that you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead for 4 seconds, hurt and disordered, then pick their way on. It wears down each time.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Draw it like a wall, at any angle. It costs little and goes up fast."),
@@ -286,7 +286,7 @@
         (
             name: "Glass Sluice",
             blurb: "Straight across a river with a ford: holds a reservoir. O opens the spillway to flood downstream.",
-            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub and 1 Marrow a tile. Finished bank to bank, it holds a reservoir that drowns the fords and low ground above it. Select it and press {ArmyShape} to open the spillway: a flood comes down the river below. If a tile over the river falls, the whole reservoir comes down.",
+            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub and 1 Marrow a tile. It drowns the fords above it, and the river below runs low. {ArmyShape} opens the spillway to flood downstream. If a tile over the river falls it bursts; a worker sent to a standing tile mends it.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Needs a river with a ford. Two dams each, six on the map."),
@@ -303,6 +303,28 @@
                 (icon: Hammer, text: "Put four workers on it: a ramp goes up in under two minutes."),
                 (icon: Alarm, text: "Rim towers shoot your builders. Hold the foot with your army first."),
                 (icon: Move, text: "A column three abreast or the biggest monster climbs it at once."),
+            ],
+        ),
+        (
+            name: "Crystal Levee",
+            blurb: "A low bank that holds a flood off the land behind it. Everyone walks over it.",
+            summary: "You draw it like a wall, a tile at a time, and Tuners raise it. Anyone walks over it. From high ground to high ground, it holds a flood up to half a tile deep off the land behind it. A stone wall or gate holds a full tile; palisades, fences, ridges and light curtains hold none.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Run it from high ground to high ground: a gap lets the flood round behind."),
+                (icon: Alarm, text: "A flood over half a tile deep tops it. A stone wall holds a full tile."),
+                (icon: Move, text: "It stops no soldier, so it needs a wall or an army behind it in a fight."),
+            ],
+        ),
+        (
+            name: "Mirror Channel",
+            blurb: "A moat that fills from a river or lake. Full, nobody crosses it, nor any ladder or ram.",
+            summary: "Drawn like a wall and dug by Tuners. It fills from a river or lake beside it, or a full channel tile. Nobody crosses a full one, so no ladder, ram or siege tower reaches the wall behind. Attackers fill in a tile by striking it, drain it with a dam upstream, or walk over when the rivers freeze.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Draw two lines, two tiles wide, and start at the water so nothing slips through."),
+                (icon: Move, text: "In front of your own gate it leaves a causeway, so your army can come out."),
+                (icon: Alarm, text: "A dam upstream or a hard frost leaves it open. Keep men on the wall."),
             ],
         ),
     ],
@@ -330,7 +352,7 @@
         (
             name: "Glass Striders",
             tagline: "Cavalry: fast crystal riders.",
-            summary: "Fast crystal cavalry. Strong against archers and artillery behind a screen; spears and braced lines stop them. Needs Marrow and power.",
+            summary: "Fast crystal cavalry. Strong against archers behind a screen; spears and braced lines stop them. Needs Marrow and power.",
         ),
         (
             name: "Skyglass",
@@ -365,12 +387,12 @@
         (
             name: "Resonance Spike",
             tagline: "Ram: its blows ring half their force along a wall.",
-            summary: "A ram for gates. Attackers train it at their main building in a Siege. It harms only structures (x3 against Fortified), its blows spread half, not a third, to the wall tiles each side, and its roof halves damage from volleys. Escort it to a gate: a gate with defending foot in it is braced and takes a third less.",
+            summary: "A ram for gates. Attackers train it at their main building in a Siege. It harms only structures (x3 against Fortified), its blows spread half, not a third, to the wall tiles each side, arrows barely scratch it, blades do half, and its crew never runs. Escort it to a gate: a gate with defending foot in it is braced and takes a third less.",
         ),
         (
             name: "Phase Arch",
             tagline: "Siege tower: Choir foot phase onto the wall from it.",
-            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Its roof halves damage from volleys. Docked, Choir foot within 6 tiles phase up.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it. Arrows barely scratch it, blades do half; its crew never runs. Docked, Choir foot within 6 tiles phase up.",
         ),
         (
             name: "Shatter Harp",

@@ -292,6 +292,9 @@ impl Running {
             // A replay keeps everyone's.
             |p| self.watching.is_some() || !self.world.stances().allied(self.sandbox.side, p),
         );
+        if self.watching.is_none() {
+            (self.last_seen).tick(&self.world, &self.fog, self.sandbox.side);
+        }
         self.check_replay_divergence();
         if self.online.is_some() {
             let tick = self.world.tick_count();

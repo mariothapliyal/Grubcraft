@@ -19,10 +19,10 @@ pub const CONQUEST_UNITS_PATH: &str = "data/conquest_units";
 pub const POWERS_PATH: &str = "data/powers";
 pub const RESEARCH_PATH: &str = "data/research";
 /// Bump whenever [`BuildingRecord`]'s layout or meaning changes.
-pub const BUILDING_SCHEMA: u32 = 17;
+pub const BUILDING_SCHEMA: u32 = 18;
 /// Bump whenever [`ConquestUnitRecord`]'s layout or meaning changes (or
 /// [`crate::UNIT_SCHEMA`], whose record it holds).
-pub const CONQUEST_UNIT_SCHEMA: u32 = 10;
+pub const CONQUEST_UNIT_SCHEMA: u32 = 11;
 /// Bump whenever [`PowerRecord`]'s layout or meaning changes.
 pub const POWER_SCHEMA: u32 = 4;
 /// Bump whenever [`ResearchRecord`]'s layout or meaning changes.
@@ -64,10 +64,16 @@ pub enum Role {
     /// A drawn siege ramp up a cliff at a Siege's ramp site (see
     /// `gc_sim::ramps`). Added in building schema 17 (FORMAT 75).
     Ramp = 14,
+    /// A drawn earth bank that holds a flood back (see
+    /// `gc_sim::rivers::dikes`). Added in building schema 18.
+    Bank = 15,
+    /// A drawn channel or moat (see `gc_sim::moats`). Added in building
+    /// schema 18.
+    Channel = 16,
 }
 
 impl Role {
-    pub const ALL: [Role; 15] = [
+    pub const ALL: [Role; 17] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -83,6 +89,8 @@ impl Role {
         Role::Trap,
         Role::Dam,
         Role::Ramp,
+        Role::Bank,
+        Role::Channel,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -368,7 +376,7 @@ const UNIT_FLAGS: u16 = (1 << 15) - 1;
 /// [`ConquestUnitRecord::kit`]'s low byte: which siege engine a unit is
 /// (schema 9, docs/48-siege.md, "The siege kit").
 pub const PIECE_NONE: u8 = 0;
-/// A roofed ram that hits only buildings.
+/// A ram that hits only buildings.
 pub const PIECE_RAM: u8 = 1;
 /// A siege tower that docks at a raised wall for foot to cross.
 pub const PIECE_TOWER: u8 = 2;
@@ -778,6 +786,8 @@ pub fn validate_building(b: &BuildingRecord, count: usize) -> Result<(), &'stati
         Role::Ramp,
         Role::Stakes,
         Role::Barricade,
+        Role::Bank,
+        Role::Channel,
     ]
     .iter()
     .any(|&r| b.role == r as u8)
@@ -787,9 +797,16 @@ pub fn validate_building(b: &BuildingRecord, count: usize) -> Result<(), &'stati
     }
     // A bridge goes up levels (braced, then reinforced piers); a dam, a
     // ramp or a field work doesn't.
-    if [Role::Dam, Role::Ramp, Role::Stakes, Role::Barricade]
-        .iter()
-        .any(|&r| b.role == r as u8)
+    if [
+        Role::Dam,
+        Role::Ramp,
+        Role::Stakes,
+        Role::Barricade,
+        Role::Bank,
+        Role::Channel,
+    ]
+    .iter()
+    .any(|&r| b.role == r as u8)
         && b.upgrades_from != NONE
     {
         return Err("a dam, ramp or field work has no levels");
@@ -998,7 +1015,7 @@ mod tests {
         // Changing these means bumping the schemas.
         assert_eq!(size_of::<BuildingRecord>(), 72);
         assert_eq!(align_of::<BuildingRecord>(), 4);
-        assert_eq!(size_of::<ConquestUnitRecord>(), 112);
+        assert_eq!(size_of::<ConquestUnitRecord>(), 116);
         assert_eq!(align_of::<ConquestUnitRecord>(), 4);
         assert_eq!(size_of::<PowerRecord>(), 48);
         assert_eq!(align_of::<PowerRecord>(), 4);

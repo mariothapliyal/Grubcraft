@@ -115,6 +115,7 @@ impl World {
             combat_rng: Pcg32::new(seed, streams::COMBAT),
             combat: Combat::new(n as usize).like(&self.combat).untold(),
             body_scratch: crate::bodies::Scratch::new(),
+            filing: crate::passages::Filing::default(),
             units: self.units.clone(),
             map_tiles: self.map_tiles,
             nav: self.nav.sharing(n as usize),
@@ -245,6 +246,7 @@ impl World {
         w.combat_rng = self.combat_rng.clone();
         w.judge = self.judge.clone();
         w.regiments.party_morale.clone_from(&regs.party_morale);
+        w.regiments.loads = regs.loads.clone();
         let mut copied = alloc::vec![false; capacity as usize];
         for &i in &picked {
             if w.regiments.copy_from(regs, i) {
