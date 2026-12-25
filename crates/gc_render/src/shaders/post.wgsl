@@ -460,7 +460,7 @@ fn lens_ghosts(uv: vec2<f32>) -> vec3<f32> {
             case 0: { k = 0.45; tint = vec3<f32>(1.0, 0.75, 0.5); }
             case 1: { k = 0.9; tint = vec3<f32>(0.6, 0.85, 1.0); }
             case 2: { k = 1.4; tint = vec3<f32>(0.7, 1.0, 0.7); }
-            case 3: { k = 2.0; tint = vec3<f32>(1.0, 0.6, 0.9); }
+            case 3: { k = 2.0; tint = vec3<f32>(0.3, 0.2, 0.26); }
             default: { k = -0.5; tint = vec3<f32>(1.0, 0.9, 0.6); }
         }
         let at = uv + (vec2<f32>(0.5) - uv) * k;
