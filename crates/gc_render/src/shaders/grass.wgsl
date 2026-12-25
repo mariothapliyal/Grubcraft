@@ -120,10 +120,9 @@ fn vs_blade(@builtin(vertex_index) vi: u32, @location(0) patch_at: vec4<f32>) ->
         along = select(0.0, 1.0, corner == 2u);
         across = select(select(-1.0, 1.0, corner == 1u), 0.0, corner == 2u);
     } else {
-        // Two quads' worth in three triangles: root pair, middle pair, tip.
-        var a = array<vec2<f32>, 9>(
-            vec2<f32>(0.0, -1.0), vec2<f32>(0.0, 1.0), vec2<f32>(0.5, -0.72),
-            vec2<f32>(0.5, -0.72), vec2<f32>(0.0, 1.0), vec2<f32>(0.5, 0.72),
+        // Root pair, middle pair, tip (NEAR_BLADE in grass.rs joins them).
+        var a = array<vec2<f32>, 5>(
+            vec2<f32>(0.0, -1.0), vec2<f32>(0.0, 1.0),
             vec2<f32>(0.5, -0.72), vec2<f32>(0.5, 0.72), vec2<f32>(1.0, 0.0),
         );
         along = a[corner].x;
