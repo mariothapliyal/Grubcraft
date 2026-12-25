@@ -1346,10 +1346,7 @@ impl Steward {
             if !self.time_to_expand(s, look) {
                 return None;
             }
-            // Saving up for it: where can wait until it can pay.
-            if s.world.may_lay(s.party, b.id).is_err() {
-                return Some((b, Vec2::ZERO));
-            }
+            // With nowhere to put it, no saving up for it either.
             Some((b, self.expansion_site(s, look, self.home?)?))
         };
         // The opening's production buildings after the first go up
@@ -1830,9 +1827,11 @@ impl Steward {
 
     /// Whether it has all the workers its level keeps at the seeps it
     /// works. That is under a dozen on one base, which must not hold back
-    /// its tier for good where there is nowhere to expand to.
+    /// its tier for good where there is nowhere to expand to. (Not while its
+    /// opening keeps the workers few to attack early.)
     fn staffed(&self, s: &Sense) -> bool {
         matches!(s.kit.economy, EconomyStyle::Shared | EconomyStyle::Veins)
+            && s.plan.early.worker_cap.is_none()
             && self.ledger.workers >= self.ledger.want_workers.max(STAFFED_LEAST)
     }
 

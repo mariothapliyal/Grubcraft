@@ -297,10 +297,10 @@ impl Orders {
     /// way in.
     fn set_against_horse(&self, view: &Perception, r: &Seen) -> bool {
         let told = self.bracing.get(r.handle.index as usize).copied().flatten();
+        // (In a fight already, its points still count against the next.)
         !r.engaged
-            && (told.is_some_and(|(h, at)| h == r.handle && view.tick < at + stances::BRACE_KEEP)
-                || r.braced
-                    && stances::horse_coming(view, self.hands.party, r, stances::BRACE_WITHIN))
+            && told.is_some_and(|(h, at)| h == r.handle && view.tick < at + stances::BRACE_KEEP)
+            || r.braced && stances::horse_coming(view, self.hands.party, r, stances::BRACE_WITHIN)
     }
 
     /// Whether the last order sent to `r` plainly isn't being carried out,
