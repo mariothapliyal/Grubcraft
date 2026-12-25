@@ -155,7 +155,8 @@ pub fn wanted(
     // Spears set their points against cavalry coming at their front, and
     // lift them once it has gone.
     if unit.stats.reach {
-        if !r.braced && !r.falling_back && horse_coming(view, party, r, BRACE_WITHIN) {
+        if !r.braced && !r.falling_back && !r.in_fire && horse_coming(view, party, r, BRACE_WITHIN)
+        {
             return Some(Command::Brace { regiment, on: true });
         }
         if r.braced && !horse_coming(view, party, r, BRACE_LIFT) {
