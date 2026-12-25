@@ -4,13 +4,16 @@
 //! with the same choices would.
 
 use super::{MapPreviewKey, Menu, MenuAction, Screen, Stack, centered, preview_key};
-use crate::draw::{LINE_H, MapPicture, PARTS, PICTURE_SIDE, Rect, fit, text_width, wrap};
+use crate::draw::{
+    HEAD, HEADLET, LINE_H, MapPicture, PARTS, PICTURE_SIDE, Rect, fit, text_width, wrap,
+};
 use crate::lobby::{
     AI_LEVELS, COLORS, CONQUEST_MAP_PLAYERS, CONQUEST_MAPS, DEFAULT_CONQUEST_MAP, Faction,
     LobbySettings, LocalNetwork, MAX_PLAYERS, MapSize, MatchStart, Network, SHIPPED_CONQUEST_MAPS,
     SlotEdit, SlotKind,
 };
 use crate::remember::{SkirmishMemory, hosted_default};
+use crate::skin::{PLAIN, Part};
 use crate::ui::{ButtonStyle, Ui, theme};
 
 /// The shipped maps' sides in tiles, in the order of [`CONQUEST_MAPS`].
@@ -160,28 +163,37 @@ impl<N: Network> Menu<N> {
 
         // Your faction: four cards in their dyes.
         let card_w = (w - 3 * gap) / 4;
-        let card_h = if tall { 100 } else { 40 };
+        let card_h = if tall { 104 } else { 40 };
         for (i, &f) in Faction::ALL.iter().enumerate() {
             let r = Rect::new(x + i as i32 * (card_w + gap), y, card_w, card_h);
             let picked = self.settings.faction == f;
             if ui.row(r, picked) {
                 self.settings.faction = f;
             }
-            ui.draw.rect(
-                Rect::new(r.x + 8, r.y + 6, r.w - 16, 8),
-                theme::faction_dye(f),
-            );
-            let name = fit(f.name(), 1, r.w - 24);
-            ui.draw.text_bold(r.x + 12, r.y + 18, 1, theme::INK, &name);
-            if tall {
-                let line = crate::primers::primer(f).tagline;
-                for (k, part) in wrap(line, 1, r.w - 24).iter().take(3).enumerate() {
-                    let at = r.y + 20 + LINE_H + k as i32 * LINE_H;
-                    ui.label(r.x + 12, at, 1, theme::INK_MUTED, part);
-                }
-            }
-            if picked {
-                ui.draw.border(r.inset(-3), 3, theme::MADDER);
+            // Their crest, and beside it their name and how they play.
+            let side = if tall { 76 } else { r.h - 4 };
+            let crest = Rect::new(r.x + 8, r.y + (r.h - side) / 2, side, side);
+            ui.draw.sprite(crest, Part::crest(f), PLAIN);
+            let left = crest.right() + 6;
+            let room = r.right() - 8 - left;
+            let line = crate::primers::primer(f).tagline;
+            let said = if tall {
+                wrap(line, 1, room)
+            } else {
+                Vec::new()
+            };
+            let said = &said[..said.len().min(4)];
+            let scale = if text_width(f.name(), HEAD) <= room {
+                HEAD
+            } else {
+                HEADLET
+            };
+            let text_h = 21 + said.len() as i32 * LINE_H;
+            let top = r.y + (r.h - text_h) / 2;
+            let ink = if picked { theme::LINEN } else { theme::INK };
+            ui.label(left, top, scale, theme::GOLD, &fit(f.name(), scale, room));
+            for (k, part) in said.iter().enumerate() {
+                ui.label(left, top + 21 + k as i32 * LINE_H, 1, ink, part);
             }
         }
         y += card_h + if tall { 14 } else { 8 };
@@ -233,13 +245,9 @@ impl<N: Network> Menu<N> {
         } else {
             "You against one.".to_string()
         };
-        ui.section(x, y, w, "MAP");
-        let at = x + text_width("MAP", 1) + 16;
-        ui.draw.rect(
-            Rect::new(at - 4, y, text_width(&sides, 1) + 8, LINE_H),
-            theme::GROUND,
-        );
-        ui.label(at, y, 1, theme::INK, &sides);
+        let sides_w = text_width(&sides, 1);
+        ui.section(x, y, w - sides_w - 12, "Map");
+        ui.label_right(x + w, y, 1, theme::INK, &sides);
         y += LINE_H + 8;
 
         // The maps: six across, two down.
@@ -291,9 +299,6 @@ impl<N: Network> Menu<N> {
                 };
                 let line = Rect::new(r.x, ty + LINE_H, r.w, LINE_H);
                 ui.label_centered(line, 1, theme::INK_MUTED, &fit(&facts, 1, r.w - 4));
-            }
-            if i == selected {
-                ui.draw.border(r.inset(-2), 3, theme::MADDER);
             }
         }
         // One map is made at a time: the next one without a picture, and

@@ -2,12 +2,10 @@
 //! that take a new player from the first workers to a won match.
 //! Docs: docs/08-ui-ux.md#guide.
 //!
-//! There are no textures in the UI pass, so each picture is drawn from
-//! rectangles and the HUD's pixel icons on a 160 by 88 grid scaled to fit.
+//! Each picture is three of the interface's icons, one leading to the next.
 
-use crate::conquest::{GRUB_NODE, MARROW_NODE};
-use crate::draw::{Color, DrawList, LINE_H, Rect, fit, wrap};
-use crate::hud::rgb;
+use crate::draw::{Color, DrawList, LINE_H, Rect, fit, text_width, wrap};
+use crate::hud::ICON_METAL;
 use crate::icons::{self, Icon};
 use crate::ui::theme;
 
@@ -15,39 +13,63 @@ use crate::ui::theme;
 struct Step {
     title: &'static str,
     text: &'static str,
-    /// Paints the step's picture.
-    scene: fn(&mut Art),
+    /// The step's picture: what leads to what.
+    scene: [(Icon, Color); 3],
 }
 
 const STEPS: [Step; 6] = [
     Step {
         title: "Gather",
-        scene: gather,
-        text: "Right-click a gold Grub seep with your workers and they haul it home. Keys can be changed in Settings, Controls.",
+        scene: [
+            (Icon::Pitchfork, ICON_METAL),
+            (Icon::Grub, theme::GRUB),
+            (Icon::Castle, ICON_METAL),
+        ],
+        text: "Right-click a gold Grub seep with your workers: Grub buys everything. White Marrow veins pay for tiers, elites and heroes.",
     },
     Step {
         title: "Build",
-        scene: build,
+        scene: [
+            (Icon::Trowel, ICON_METAL),
+            (Icon::Hammer, ICON_METAL),
+            (Icon::Tower, ICON_METAL),
+        ],
         text: "Press {BuildMenu}, pick a building, click the ground. Woods get cleared first ({Slot6}, then drag, clears ground).",
     },
     Step {
         title: "Train",
-        scene: train,
+        scene: [
+            (Icon::Castle, ICON_METAL),
+            (Icon::Grub, theme::GRUB),
+            (Icon::Host, ICON_METAL),
+        ],
         text: "Select a building, press a button to hire (five queue). Heroes: hire one, select it, press F6 (Settings first).",
     },
     Step {
         title: "Command",
-        scene: command,
+        scene: [
+            (Icon::Host, ICON_METAL),
+            (Icon::Move, ICON_METAL),
+            (Icon::Attack, theme::BAD_INK),
+        ],
         text: "Box regiments, right-click to move or attack, Shift to queue. {Slot5} then click advances, fighting on the way. Archers behind.",
     },
     Step {
         title: "Win",
-        scene: win,
+        scene: [
+            (Icon::Fight, ICON_METAL),
+            (Icon::Castle, theme::BAD_INK),
+            (Icon::Trophy, theme::GOLD),
+        ],
         text: "Right-click enemy buildings to attack. Break every main building. Hold Shrines and Bloodseeps. {Report}: the match report.",
     },
     Step {
         title: "Team up",
-        scene: team,
+        scene: [
+            (Icon::Friends, ICON_METAL),
+            (Icon::Flag, theme::GOLD),
+            (Icon::Handshake, ICON_METAL),
+        ],
         text: "Alt+click pings; computer allies answer. Network: Enter chats team, Shift+Enter all, {Pause} pauses. Dropped? Play with friends, Rejoin.",
     },
 ];
@@ -64,6 +86,10 @@ pub(crate) fn draw(draw: &mut DrawList, area: Rect) {
     draw.boxed(area, theme::FIELD_CLOTH, 2);
     let inner = area.inset(10);
     draw.text_bold(inner.x, inner.y, 2, theme::MADDER_INK, "Quick start");
+    let keys = "Keys can be changed in Settings, Controls.";
+    let x = inner.x + text_width("Quick start", 2) + 20;
+    let keys = fit(keys, 1, (inner.right() - x).max(0));
+    draw.text(x, inner.y + 11, 1, theme::INK_MUTED, &keys);
     let top = inner.y + 2 * LINE_H + 6;
     let n = STEPS.len() as i32;
     let row_h = ((inner.bottom() - top - (n - 1) * GAP) / n).clamp(40, ART_H + 12);
@@ -85,9 +111,9 @@ fn draw_step(d: &mut DrawList, row: Rect, i: usize, step: &Step) {
         scene(d, art, step.scene);
         x = art.right() + 14;
     }
-    // A numbered stitch-red badge, then the title.
+    // A numbered red badge, then the title.
     let badge = Rect::new(x, row.y + 8, 24, 24);
-    d.rect(badge, theme::MADDER);
+    d.gloss(badge, 3, theme::PRIMARY);
     d.text_centered(badge, 1, theme::LINEN, &(i + 1).to_string());
     d.text_bold(badge.right() + 8, row.y + 5, 2, theme::INK, step.title);
     let room = row.right() - x - 10;
@@ -101,177 +127,24 @@ fn draw_step(d: &mut DrawList, row: Rect, i: usize, step: &Step) {
     }
 }
 
-/// A small coordinate frame: pieces are placed on a 160 by 88 grid.
-struct Art<'a> {
-    d: &'a mut DrawList,
-    r: Rect,
-}
-
-impl Art<'_> {
-    fn at(&self, x: i32, y: i32, w: i32, h: i32) -> Rect {
-        let sx = |v: i32| v * self.r.w / ART_W;
-        let sy = |v: i32| v * self.r.h / ART_H;
-        Rect::new(
-            self.r.x + sx(x),
-            self.r.y + sy(y),
-            sx(w).max(1),
-            sy(h).max(1),
-        )
-    }
-
-    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color) {
-        let r = self.at(x, y, w, h);
-        self.d.rect(r, c);
-    }
-
-    /// A building: walls, a darker roof band and a door.
-    fn hall(&mut self, x: i32, y: i32, w: i32, h: i32, wall: Color) {
-        self.rect(x, y, w, h, theme::EDGE);
-        self.rect(x + 2, y + 2, w - 4, h - 4, wall);
-        self.rect(x + 2, y + 2, w - 4, h / 3, theme::INK_MUTED);
-        self.rect(x + w / 2 - 4, y + h - 14, 8, 12, theme::EDGE);
-    }
-
-    /// A worker: a head over a body.
-    fn worker(&mut self, x: i32, y: i32, c: Color) {
-        self.rect(x + 1, y, 5, 5, theme::EDGE);
-        self.rect(x, y + 5, 7, 8, c);
-    }
-
-    /// A regiment: a block of troops in rows.
-    fn regiment(&mut self, x: i32, y: i32, cols: i32, rows: i32, c: Color) {
-        for row in 0..rows {
-            for col in 0..cols {
-                self.rect(x + col * 8, y + row * 8, 6, 6, c);
-            }
+/// Three pictures on a dark plate, an arrow from each to the next.
+fn scene(d: &mut DrawList, r: Rect, [a, b, c]: [(Icon, Color); 3]) {
+    d.fill(r, 4, 3, theme::CLOTH);
+    d.outline(r, 4, 2, theme::LINE);
+    let side = (r.h * 48 / 100).min(r.w / 4);
+    let y = r.y + (r.h - side) / 2;
+    let step = (r.w - side) / 2 - side / 5;
+    let middle = r.x + (r.w - side) / 2;
+    for (k, (picture, color)) in [a, b, c].into_iter().enumerate() {
+        let x = middle + (k as i32 - 1) * step;
+        icons::icon(d, Rect::new(x, y, side, side), picture, color);
+        if k < 2 {
+            let small = side / 3;
+            let gap = x + side + (step - side - small) / 2;
+            let at = Rect::new(gap, r.y + (r.h - small) / 2, small, small);
+            icons::icon(d, at, Icon::Play, theme::INK_MUTED);
         }
     }
-
-    /// A dashed line from `x0` to `x1` along `y`.
-    fn dashes(&mut self, x0: i32, x1: i32, y: i32, c: Color) {
-        let mut x = x0;
-        while x < x1 {
-            self.rect(x, y, 5, 2, c);
-            x += 9;
-        }
-    }
-
-    fn icon(&mut self, x: i32, y: i32, side: i32, i: Icon, c: Color) {
-        let r = self.at(x, y, side, side);
-        icons::icon(self.d, r, i, c);
-    }
-}
-
-const FOE: Color = theme::MADDER;
-const FRIEND: Color = theme::WOAD;
-
-fn scene(d: &mut DrawList, r: Rect, paint: fn(&mut Art)) {
-    d.rect(r, [188, 200, 140, 255]);
-    d.border(r, 2, theme::EDGE);
-    paint(&mut Art { d, r: r.inset(2) });
-}
-
-fn gather(a: &mut Art) {
-    // A seep of gold, a hall, and workers walking between them.
-    for (x, y) in [(10, 40), (20, 34), (18, 48), (28, 42)] {
-        a.rect(x, y, 8, 8, rgb(GRUB_NODE));
-        a.rect(x, y, 8, 2, [255, 235, 140, 255]);
-    }
-    a.rect(52, 60, 6, 6, rgb(MARROW_NODE));
-    a.hall(110, 30, 40, 36, theme::LINEN_DK);
-    for (x, y) in [(48, 42), (68, 50), (88, 44)] {
-        a.worker(x, y, FRIEND);
-    }
-    a.dashes(36, 106, 70, theme::INK_MUTED);
-    a.icon(112, 6, 20, Icon::Grub, theme::INK);
-}
-
-fn build(a: &mut Art) {
-    a.worker(14, 50, FRIEND);
-    // The build menu's key.
-    let key = a.at(12, 14, 22, 22);
-    a.d.rect(key, theme::EDGE);
-    a.d.rect(key.inset(2), theme::GROUND);
-    a.d.text_centered(key, 1, theme::INK, "{BuildMenu}");
-    a.icon(46, 12, 22, Icon::Hammer, theme::INK);
-    // A footprint being marked out, then the foundation rising in it.
-    a.rect(84, 36, 62, 2, theme::EDGE);
-    a.rect(84, 36, 2, 40, theme::EDGE);
-    a.rect(144, 36, 2, 40, theme::EDGE);
-    a.rect(84, 74, 62, 2, theme::EDGE);
-    a.hall(92, 46, 46, 28, theme::CLOTH);
-    a.rect(92, 62, 46, 12, theme::LINE);
-    a.dashes(36, 80, 60, theme::INK_MUTED);
-    a.icon(120, 8, 20, Icon::Supply, theme::INK);
-}
-
-fn train(a: &mut Art) {
-    a.hall(8, 22, 44, 40, theme::LINEN_DK);
-    // The queue: the front slot filling, the rest waiting.
-    for k in 0..5 {
-        let x = 62 + k * 18;
-        a.rect(x, 24, 16, 16, theme::EDGE);
-        a.rect(
-            x + 2,
-            26,
-            12,
-            12,
-            if k == 0 { theme::WELD } else { theme::GROUND },
-        );
-    }
-    a.rect(62, 44, 16, 4, theme::EDGE);
-    a.rect(63, 45, 9, 2, theme::WODE);
-    // Hired regiments march out.
-    a.regiment(66, 58, 3, 2, FRIEND);
-    a.regiment(104, 58, 3, 2, FRIEND);
-    a.icon(12, 66, 14, Icon::Sword, theme::INK);
-}
-
-fn command(a: &mut Art) {
-    // A selection box round our regiment, an arrow of dashes to the enemy.
-    a.regiment(12, 40, 4, 3, FRIEND);
-    let sel = a.at(8, 36, 44, 34);
-    a.d.border(sel, 1, theme::WODE);
-    a.dashes(56, 100, 52, theme::INK_MUTED);
-    a.regiment(112, 38, 4, 3, FOE);
-    a.icon(76, 24, 14, Icon::Attack, theme::INK);
-    a.icon(6, 6, 14, Icon::Move, theme::INK);
-    a.icon(24, 6, 14, Icon::Bow, theme::INK);
-    a.icon(42, 6, 14, Icon::Spear, theme::INK);
-}
-
-fn win(a: &mut Art) {
-    // The enemy's hall comes down; ours stands with its info button.
-    a.hall(100, 26, 46, 40, FOE);
-    a.rect(104, 20, 4, 8, theme::EDGE);
-    a.rect(124, 18, 8, 10, theme::EDGE);
-    a.icon(100, 6, 14, Icon::Flag, theme::INK);
-    a.hall(10, 36, 40, 34, FRIEND);
-    let info = a.at(34, 30, 16, 16);
-    a.d.rect(info, theme::EDGE);
-    a.d.rect(info.inset(1), theme::WELD);
-    icons::icon(a.d, info.inset(2), Icon::Info, theme::INK);
-    a.dashes(58, 96, 52, theme::INK_MUTED);
-    a.regiment(60, 56, 3, 2, FRIEND);
-}
-
-fn team(a: &mut Art) {
-    // Our regiment talks in a chat bubble, a ping flag marks a spot with its ring.
-    a.regiment(8, 50, 3, 2, FRIEND);
-    a.rect(8, 10, 66, 24, theme::EDGE);
-    a.rect(10, 12, 62, 20, theme::GROUND);
-    a.rect(14, 18, 44, 2, theme::INK_MUTED);
-    a.rect(14, 24, 30, 2, theme::INK_MUTED);
-    a.rect(20, 34, 6, 6, theme::GROUND);
-    a.icon(108, 8, 18, Icon::Flag, theme::INK);
-    let ring = a.at(96, 30, 40, 36);
-    a.d.border(ring, 2, FOE);
-    a.regiment(104, 52, 2, 2, FOE);
-    // The P key: pause.
-    let key = a.at(132, 66, 20, 20);
-    a.d.rect(key, theme::EDGE);
-    a.d.rect(key.inset(2), theme::GROUND);
-    a.d.text_centered(key, 1, theme::INK, "P");
 }
 
 #[cfg(test)]

@@ -460,7 +460,7 @@ impl Guide {
         ui.draw
             .rect(Rect::new(0, 0, ui.screen.0, ui.screen.1), theme::SCRIM);
         ui.panel(l.panel);
-        ui.banner(l.panel.x + 24, l.panel.y - 10, 2, "Guide");
+        ui.banner(l.panel.x + 8, l.panel.y + 4, 2, "Guide");
         if ui.button(l.close, "Close", ButtonStyle::Normal, true) {
             event = GuideEvent::Close;
         }

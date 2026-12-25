@@ -144,6 +144,11 @@ pub const HEAD: i32 = -1;
 const HEAD_PX: u8 = 19;
 pub const HEAD_H: i32 = 20;
 
+/// The text scale of a heading in a narrow place.
+pub const HEADLET: i32 = -3;
+const HEADLET_PX: u8 = 16;
+const HEADLET_H: i32 = 17;
+
 /// The text scale of a caption under something larger.
 pub const SMALL: i32 = -2;
 const SMALL_PX: u8 = 12;
@@ -154,6 +159,7 @@ const SMALL_H: i32 = 13;
 pub fn face_of(scale: i32) -> (Face, u8) {
     match scale {
         HEAD => (Face::Title, HEAD_PX),
+        HEADLET => (Face::Title, HEADLET_PX),
         SMALL => (Face::Body, SMALL_PX),
         ..=1 => (Face::Body, BODY_PX),
         _ => (Face::Title, TITLE_PX.saturating_mul(scale.min(8) as u8)),
@@ -180,6 +186,7 @@ pub fn text_width(text: &str, scale: i32) -> i32 {
 pub fn text_height(scale: i32) -> i32 {
     match scale {
         HEAD => HEAD_H,
+        HEADLET => HEADLET_H,
         SMALL => SMALL_H,
         _ => LINE_H * scale,
     }

@@ -608,7 +608,7 @@ impl<N: Network> Menu<N> {
                         s.player_color = i;
                     }
                     if s.player_color == i {
-                        ui.draw.border(sq.inset(-3), 3, theme::MADDER);
+                        ui.draw.outline(sq.inset(-3), 5, 4, theme::WELD_HI);
                     }
                 }
             }

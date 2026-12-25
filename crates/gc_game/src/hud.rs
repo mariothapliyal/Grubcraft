@@ -2035,7 +2035,7 @@ impl Running {
     fn net_chip(&self) -> Option<(String, gc_ui::Color)> {
         let o = self.online.as_ref().filter(|o| o.ended.is_none())?;
         if o.desync.is_some() {
-            return Some(("out of sync".into(), theme::MADDER));
+            return Some(("out of sync".into(), theme::BAD_INK));
         }
         let turns = self.menu.network().input_delay()?;
         let ms = turns * gc_net::TURN.as_millis() as u32;

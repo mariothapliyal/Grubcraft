@@ -4,7 +4,9 @@
 //! length changes under the player (games found on the network) calls
 //! `reserve_ids` for the rows it does not draw.
 
-use crate::draw::{Color, DrawList, HEAD, Rect, fit, tail, text_height, text_width, typable};
+use crate::draw::{
+    Color, DrawList, HEAD, HEADLET, Rect, fit, tail, text_height, text_width, typable,
+};
 use crate::icons::{Icon, icon};
 use crate::skin::{Fade, PLAIN, Part};
 
@@ -359,6 +361,7 @@ impl Ui {
         let scale = match r.h {
             44.. if text_width(label, 2) <= room => 2,
             30.. if text_width(label, HEAD) <= room => HEAD,
+            26.. if text_width(label, HEADLET) <= room => HEADLET,
             _ => 1,
         };
         let label = fit(label, scale, room);

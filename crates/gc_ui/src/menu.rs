@@ -1758,7 +1758,7 @@ impl<N: Network> Menu<N> {
                 }
                 _ => {
                     let (text, color) = if slot.kind == SlotKind::Human && is_me && lobby.is_host {
-                        ("Host", theme::MADDER)
+                        ("Host", theme::MADDER_INK)
                     } else if slot.kind == SlotKind::Ai {
                         (
                             AI_LEVELS[slot.ai_level as usize % AI_LEVELS.len()],
@@ -2312,8 +2312,16 @@ impl<N: Network> Menu<N> {
         y += LINE_H + 12;
         let gap = 12;
         let bw = (w - 3 * gap) / 4;
+        // Their crests, in a window tall enough for them.
+        let side = panel.bottom() - 60 - LINE_H - 8 - 44 - 6 - y;
+        let side = if side >= 40 { side.min(84) } else { 0 };
         for (i, f) in Faction::ALL.iter().enumerate() {
-            let r = Rect::new(x + i as i32 * (bw + gap), y, bw, 52);
+            let at = x + i as i32 * (bw + gap);
+            if side > 0 {
+                let crest = Rect::new(at + (bw - side) / 2, y, side, side);
+                ui.draw.sprite(crest, Part::crest(*f), PLAIN);
+            }
+            let r = Rect::new(at, y + side + 6, bw, 44);
             if ui.button(r, f.short_name(), ButtonStyle::Normal, true) {
                 self.primer_faction = *f;
                 self.go(ui, Screen::Primer);
@@ -2356,8 +2364,7 @@ impl<N: Network> Menu<N> {
                 card_w,
                 card_h,
             );
-            ui.draw.rect(r, theme::CLOTH);
-            ui.draw.border(r, 2, theme::EDGE);
+            ui.draw.boxed(r, theme::GROUND, 1);
             let badge = format!("{}  {}", i + 1, lesson.title);
             ui.label(
                 r.x + 12,

@@ -15,9 +15,9 @@ const MARGIN: i32 = 12;
 const ROW_H: i32 = 30;
 const LINE_H: i32 = 16;
 /// Room for text across the right panel.
-const TEXT_W: i32 = RIGHT_W - 24;
+const TEXT_W: i32 = RIGHT_W - 40;
 /// The column a stat's label has in the Stats tab.
-const LABEL_W: i32 = 120;
+const LABEL_W: i32 = 112;
 const VALUE_W: i32 = TEXT_W - LABEL_W - 8;
 /// Animation buttons.
 const CLIP_W: i32 = 84;
@@ -291,13 +291,13 @@ impl Viewer {
 
     fn left_panel(&mut self, ui: &mut Ui, r: Rect, action: &mut ViewerAction) {
         ui.panel(r);
-        ui.label(r.x + 14, r.y + 12, 2, theme::INK, "Units");
+        ui.label(r.x + 18, r.y + 13, 2, theme::GOLD, "Units");
         // Faction tabs, two by two.
-        let tab_w = (r.w - 28 - 8) / 2;
+        let tab_w = (r.w - 36 - 8) / 2;
         let tabs_y = r.y + 44;
         for (k, f) in Faction::ALL.into_iter().enumerate() {
             let tab = Rect::new(
-                r.x + 14 + (k as i32 % 2) * (tab_w + 8),
+                r.x + 18 + (k as i32 % 2) * (tab_w + 8),
                 tabs_y + (k as i32 / 2) * 40,
                 tab_w,
                 34,
@@ -311,7 +311,7 @@ impl Viewer {
                 self.show_faction(k);
             }
         }
-        let back = Rect::new(r.x + 14, r.bottom() - 14 - 44, r.w - 28, 44);
+        let back = Rect::new(r.x + 18, r.bottom() - 14 - 44, r.w - 36, 44);
         if ui.button(back, "Back", ButtonStyle::Normal, true) {
             *action = ViewerAction::Back;
         }
@@ -332,7 +332,7 @@ impl Viewer {
         self.top = self.top.min(rows.len().saturating_sub(per_page));
         let mut picked = None;
         for (k, &i) in rows.iter().skip(self.top).take(per_page).enumerate() {
-            let row = Rect::new(r.x + 14, list_top + k as i32 * ROW_H, r.w - 28, ROW_H - 4);
+            let row = Rect::new(r.x + 18, list_top + k as i32 * ROW_H, r.w - 36, ROW_H - 4);
             let e = &self.entries[i];
             if ui.row(row, i == self.selected) {
                 picked = Some(i);
@@ -342,7 +342,7 @@ impl Viewer {
             } else {
                 theme::INK
             };
-            let room = r.w - 28 - 12 - text_width(&e.tag, 1) - 16;
+            let room = r.w - 36 - 12 - text_width(&e.tag, 1) - 16;
             let name = fit(&e.name, 1, room);
             ui.label(row.x + 8, row.y + 4, 1, color, &name);
             ui.label_right(row.right() - 8, row.y + 4, 1, theme::INK_MUTED, &e.tag);
@@ -356,7 +356,7 @@ impl Viewer {
         } else {
             format!("{}-{} of {}", self.top + 1, shown, rows.len())
         };
-        ui.label(r.x + 14, count_y, 1, theme::INK_MUTED, &text);
+        ui.label(r.x + 18, count_y, 1, theme::INK_MUTED, &text);
     }
 
     fn right_panel(&mut self, ui: &mut Ui, r: Rect) {
@@ -365,27 +365,27 @@ impl Viewer {
             return;
         };
         let faction = Faction::ALL[e.faction.min(Faction::ALL.len() - 1)];
-        ui.label(r.x + 12, r.y + 12, 1, theme::MADDER_INK, faction.name());
+        ui.label(r.x + 20, r.y + 16, 1, theme::MADDER_INK, faction.name());
         ui.label(
-            r.x + 12,
-            r.y + 30,
+            r.x + 20,
+            r.y + 32,
             2,
-            theme::INK,
-            &fit(&e.name, 2, r.w - 24),
+            theme::GOLD,
+            &fit(&e.name, 2, r.w - 40),
         );
         ui.label(
-            r.x + 12,
+            r.x + 20,
             r.y + 62,
             1,
             theme::INK_MUTED,
             &fit(&e.kind, 1, TEXT_W),
         );
-        let tab_w = (r.w - 24 - 8) / 2;
+        let tab_w = (r.w - 40 - 8) / 2;
         for (k, (tab, label)) in [(Tab::Stats, "Stats"), (Tab::Abilities, "Abilities")]
             .into_iter()
             .enumerate()
         {
-            let button = Rect::new(r.x + 12 + k as i32 * (tab_w + 8), r.y + 86, tab_w, 34);
+            let button = Rect::new(r.x + 20 + k as i32 * (tab_w + 8), r.y + 86, tab_w, 34);
             let style = if self.tab == tab {
                 ButtonStyle::Primary
             } else {
@@ -408,16 +408,16 @@ impl Viewer {
             match line {
                 Line::Fact { label, text } => {
                     if let Some(label) = label {
-                        ui.label(r.x + 12, y, 1, theme::INK_MUTED, label);
+                        ui.label(r.x + 20, y, 1, theme::INK_MUTED, label);
                     }
-                    ui.label(r.x + 12 + LABEL_W + 8, y, 1, theme::INK, text);
+                    ui.label(r.x + 20 + LABEL_W + 8, y, 1, theme::INK, text);
                 }
-                Line::Text { color, text } => ui.label(r.x + 12, y, 1, *color, text),
+                Line::Text { color, text } => ui.label(r.x + 20, y, 1, *color, text),
             }
         }
         if lines.len() > room {
             ui.label(
-                r.x + 12,
+                r.x + 20,
                 r.bottom() - 22,
                 1,
                 theme::INK_MUTED,

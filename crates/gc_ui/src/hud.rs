@@ -4292,7 +4292,7 @@ mod tests {
             },
         ];
         for top in meters {
-            for net in [None, Some(("out of sync", theme::MADDER))] {
+            for net in [None, Some(("out of sync", theme::BAD_INK))] {
                 let extras = Extras {
                     top: Some(top),
                     status: Some(StatusStrip {
@@ -5894,7 +5894,7 @@ mod tests {
         );
         let lit = rects[1];
         assert!(
-            d.quads.iter().any(|q| q.color == theme::WELD
+            d.quads.iter().any(|q| q.color == theme::CHOSEN
                 && lit.contains(i32::from(q.pos[0]), i32::from(q.pos[1])))
         );
     }
