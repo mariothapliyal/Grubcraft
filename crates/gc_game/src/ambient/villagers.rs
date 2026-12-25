@@ -25,6 +25,7 @@ use glam::Vec2;
 
 use super::hamlets::{Hamlets, Node, Rng, Spot};
 use super::wildlife::{reach, turn_toward};
+use crate::camp_marks::nearest;
 use crate::folk::people::{self, Job, Temper};
 use crate::folk::talk::{self, Cue, Hour};
 
@@ -102,12 +103,28 @@ enum Then {
     Greet,
 }
 
+/// What somebody stands and does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum What {
+    Rest,
+    Work,
+    /// Putting a burnt house back up.
+    Hammer,
+    /// Looking at soldiers, waving to them, shrinking from them.
+    Watch,
+    Wave,
+    Cower,
+    /// Talking with somebody at `with`; `first` opens.
+    Chat {
+        with: Vec2,
+        first: bool,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Task {
-    /// Standing about for `left` seconds.
-    Rest {
-        left: f32,
-    },
+    /// At one thing for `left` seconds.
+    Stay { what: What, left: f32 },
     /// Going to node `hop` on the way to node `goal`.
     Go {
         hop: usize,
@@ -115,35 +132,9 @@ enum Task {
         run: bool,
         then: Then,
     },
-    /// Working, or putting a burnt house back up.
-    Work {
-        left: f32,
-    },
-    Hammer {
-        left: f32,
-    },
-    /// Looking at soldiers, waving to them, shrinking from them.
-    Watch {
-        left: f32,
-    },
-    Wave {
-        left: f32,
-    },
-    Cower {
-        left: f32,
-    },
-    /// Talking with somebody at `with`; `first` opens.
-    Chat {
-        left: f32,
-        with: Vec2,
-        first: bool,
-    },
     /// Out of sight indoors at node `door`: `left` seconds, which stop while
     /// there is a reason to stay in.
-    Inside {
-        door: usize,
-        left: f32,
-    },
+    Inside { door: usize, left: f32 },
 }
 
 #[derive(Clone, Debug)]
@@ -183,9 +174,15 @@ struct Around<'a> {
     /// The soldiers near, and how the hamlet counts whose they are.
     passing: &'a [(Vec2, Stance)],
     hour: Hour,
-    /// Raining or snowing.
-    wet: bool,
+    weather: WeatherKind,
     ruin: bool,
+}
+
+impl Around<'_> {
+    /// Raining or snowing.
+    fn wet(&self) -> bool {
+        matches!(self.weather, WeatherKind::Rain | WeatherKind::Snow)
+    }
 }
 
 /// Words over somebody's head.
@@ -248,14 +245,6 @@ pub struct Villagers {
     pub held: Option<Held>,
 }
 
-/// What the viewer sees of the field's soldiers: where every regiment is, and
-/// where the ones in melee are.
-#[derive(Clone, Copy)]
-pub struct Eyes<'a> {
-    pub armies: &'a [Vec2],
-    pub fights: &'a [Vec2],
-}
-
 /// A regiment in view, and whose it is.
 #[derive(Clone, Copy, Debug)]
 pub struct Army {
@@ -280,11 +269,12 @@ pub struct Day<'a> {
 
 impl Villager {
     fn pick(&mut self, range: (f32, f32)) -> f32 {
-        range.0 + (range.1 - range.0) * self.rng.unit()
+        self.rng.between(range)
     }
 
     fn rest(&mut self) -> Task {
-        Task::Rest {
+        Task::Stay {
+            what: What::Rest,
             left: self.pick(REST),
         }
     }
@@ -334,7 +324,7 @@ impl Villager {
             || (a.uneasy && self.job.shy())
             || (!a.ruin
                 && self.job != Job::Dog
-                && ((a.hour == Hour::Night && !self.watchman) || (a.wet && self.job.shy())))
+                && ((a.hour == Hour::Night && !self.watchman) || (a.wet() && self.job.shy())))
     }
 
     /// How much this one likes to go to `node` (number `i`) now.
@@ -363,7 +353,7 @@ impl Villager {
             // The day's work done, they gather where the others are.
             (Hour::Dusk, Spot::Well) => trade + 6.0,
             (Hour::Dusk, Spot::Stall) => trade + 2.0,
-            (_, Spot::Door) if a.wet => trade + 4.0,
+            (_, Spot::Door) if a.wet() => trade + 4.0,
             _ => trade,
         }
     }
@@ -374,7 +364,7 @@ impl Villager {
         if a.ruin || a.hour == Hour::Night {
             return 0.0;
         }
-        let wet = if a.wet { 0.4 } else { 0.0 };
+        let wet = if a.wet() { 0.4 } else { 0.0 };
         match self.job {
             Job::Farmer | Job::Trader => 0.5 + wet,
             Job::Child | Job::Smith | Job::Granny | Job::Reeve => 0.25 + wet,
@@ -426,14 +416,16 @@ impl Villager {
                 };
             }
             Then::Greet => {
-                return Task::Wave {
+                return Task::Stay {
+                    what: What::Wave,
                     left: self.pick(WAVE),
                 };
             }
             Then::Settle => {}
         }
         if a.ruin && self.job.grown() && self.job != Job::Granny {
-            return Task::Hammer {
+            return Task::Stay {
+                what: What::Hammer,
                 left: self.pick(WORK),
             };
         }
@@ -441,16 +433,20 @@ impl Villager {
             return self.rest();
         }
         match (self.job, a.nodes[node].spot) {
-            (Job::Farmer, Spot::Haystack) | (Job::Trader, Spot::Stall) => Task::Work {
+            (Job::Farmer, Spot::Haystack) | (Job::Trader, Spot::Stall) => Task::Stay {
+                what: What::Work,
                 left: self.pick(WORK),
             },
-            (Job::Smith, Spot::Door) if node == self.home => Task::Work {
+            (Job::Smith, Spot::Door) if node == self.home => Task::Stay {
+                what: What::Work,
                 left: self.pick(WORK),
             },
-            (Job::Granny, Spot::Door) | (Job::Porter, Spot::Stall) => Task::Work {
+            (Job::Granny, Spot::Door) | (Job::Porter, Spot::Stall) => Task::Stay {
+                what: What::Work,
                 left: self.pick(PAUSE),
             },
-            (Job::Child | Job::Dog, _) => Task::Work {
+            (Job::Child | Job::Dog, _) => Task::Stay {
+                what: What::Work,
                 left: self.pick((1.5, 4.0)),
             },
             _ => self.rest(),
@@ -459,16 +455,8 @@ impl Villager {
 
     /// The door nearest the person: where to run in an alarm.
     fn nearest_door(&self, nodes: &[Node]) -> Option<usize> {
-        nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.spot == Spot::Door)
-            .min_by(|a, b| {
-                a.1.at
-                    .distance_squared(self.pos)
-                    .total_cmp(&b.1.at.distance_squared(self.pos))
-            })
-            .map(|(i, _)| i)
+        let doors = (nodes.iter().enumerate()).filter(|(_, n)| n.spot == Spot::Door);
+        nearest(doors.map(|(i, n)| (i, n.at)), self.pos, f32::INFINITY)
     }
 
     /// Fear first: in an alarm everybody out of doors makes for the nearest
@@ -526,22 +514,24 @@ impl Villager {
         self.used = self.pick(if stance == Stance::Wary { UNEASY } else { USED });
         self.task = match stance {
             Stance::Friendly if self.job == Job::Child => {
-                let near = (0..a.nodes.len()).min_by(|&i, &j| {
-                    let d = |k: usize| a.nodes[k].at.distance_squared(at);
-                    d(i).total_cmp(&d(j))
-                });
+                let nodes = (a.nodes.iter().enumerate()).map(|(i, n)| (i, n.at));
+                let near = nearest(nodes, at, f32::INFINITY);
                 self.go(near.unwrap_or(self.at), a.nodes.len(), true, Then::Greet)
             }
-            Stance::Friendly => Task::Wave {
+            Stance::Friendly => Task::Stay {
+                what: What::Wave,
                 left: self.pick(WAVE),
             },
-            Stance::Neutral => Task::Watch {
+            Stance::Neutral => Task::Stay {
+                what: What::Watch,
                 left: self.pick(LOOK),
             },
-            Stance::Wary | Stance::Hostile if self.temper == Temper::Anxious => Task::Cower {
+            Stance::Wary | Stance::Hostile if self.temper == Temper::Anxious => Task::Stay {
+                what: What::Cower,
                 left: self.pick(STARE),
             },
-            Stance::Wary | Stance::Hostile => Task::Watch {
+            Stance::Wary | Stance::Hostile => Task::Stay {
+                what: What::Watch,
                 left: self.pick(STARE),
             },
         };
@@ -549,12 +539,8 @@ impl Villager {
 
     /// The nearest soldiers this one can see.
     fn soldiers(&self, a: &Around) -> Option<(Vec2, Stance)> {
-        (a.passing.iter().copied())
-            .filter(|(at, _)| at.distance(self.pos) < WATCH)
-            .min_by(|x, y| {
-                x.0.distance_squared(self.pos)
-                    .total_cmp(&y.0.distance_squared(self.pos))
-            })
+        let near = (a.passing.iter().enumerate()).map(|(i, p)| (i, p.0));
+        Some(a.passing[nearest(near, self.pos, WATCH)?])
     }
 
     fn step(&mut self, dt: f32, a: &Around) {
@@ -567,44 +553,18 @@ impl Villager {
         self.notice(a);
         let left = |left: f32| (left > dt).then_some(left - dt);
         match self.task {
-            Task::Rest { left: l } => {
-                self.task = match left(l) {
-                    Some(left) => Task::Rest { left },
-                    None => self.choose(a),
+            Task::Stay { what, left: l } => {
+                let toward = match what {
+                    What::Chat { with, .. } => Some(with),
+                    What::Watch | What::Wave | What::Cower => self.soldiers(a).map(|s| s.0),
+                    _ => None,
                 };
-            }
-            Task::Work { left: l } => {
-                self.task = match left(l) {
-                    Some(left) => Task::Work { left },
-                    None => self.choose(a),
-                };
-            }
-            Task::Hammer { left: l } => {
-                self.task = match left(l) {
-                    Some(left) if a.ruin => Task::Hammer { left },
-                    _ => self.choose(a),
-                };
-            }
-            Task::Chat {
-                left: l,
-                with,
-                first,
-            } => {
-                self.facing = turn_toward(self.facing, with - self.pos, TURN * dt);
-                self.task = match left(l) {
-                    Some(left) => Task::Chat { left, with, first },
-                    None => self.choose(a),
-                };
-            }
-            Task::Watch { left: l } | Task::Wave { left: l } | Task::Cower { left: l } => {
-                if let Some((at, _)) = self.soldiers(a) {
+                if let Some(at) = toward {
                     self.facing = turn_toward(self.facing, at - self.pos, TURN * dt);
                 }
-                self.task = match (left(l), self.task) {
-                    (None, _) => self.choose(a),
-                    (Some(left), Task::Wave { .. }) => Task::Wave { left },
-                    (Some(left), Task::Cower { .. }) => Task::Cower { left },
-                    (Some(left), _) => Task::Watch { left },
+                self.task = match left(l) {
+                    Some(left) if what != What::Hammer || a.ruin => Task::Stay { what, left },
+                    _ => self.choose(a),
                 };
             }
             Task::Inside { door, left: l } => {
@@ -622,7 +582,8 @@ impl Villager {
                     self.at = door;
                     self.pos = a.nodes[door].at;
                     self.facing = -a.nodes[door].look;
-                    self.task = Task::Rest {
+                    self.task = Task::Stay {
+                        what: What::Rest,
                         left: self.pick((0.5, 2.0)),
                     };
                 }
@@ -689,17 +650,19 @@ impl Villager {
     fn doing(&self) -> Option<Doing> {
         Some(match self.task {
             Task::Inside { .. } => return None,
-            Task::Rest { .. } | Task::Watch { .. } => Doing::Stand,
-            Task::Work { .. } => Doing::Work,
-            Task::Hammer { .. } => Doing::Hammer,
-            Task::Wave { .. } if self.job == Job::Child => Doing::Work,
-            Task::Wave { .. } => Doing::Wave,
-            Task::Cower { .. } => Doing::Cower,
-            // Turn and turn about.
-            Task::Chat { left, first, .. } if (left / TURNS) as u32 % 2 == u32::from(first) => {
-                Doing::Talk
-            }
-            Task::Chat { .. } => Doing::Stand,
+            Task::Stay { what, left } => match what {
+                What::Rest | What::Watch => Doing::Stand,
+                What::Work => Doing::Work,
+                What::Hammer => Doing::Hammer,
+                What::Wave if self.job == Job::Child => Doing::Work,
+                What::Wave => Doing::Wave,
+                What::Cower => Doing::Cower,
+                // Turn and turn about.
+                What::Chat { first, .. } if (left / TURNS) as u32 % 2 == u32::from(first) => {
+                    Doing::Talk
+                }
+                What::Chat { .. } => Doing::Stand,
+            },
             Task::Go { run: false, .. } => Doing::Walk,
             Task::Go { run: true, .. } => Doing::Run,
         })
@@ -758,7 +721,8 @@ impl Group {
                         left: 0.0,
                     }
                 } else {
-                    Task::Rest {
+                    Task::Stay {
+                        what: What::Rest,
                         left: 0.5 + 4.0 * rng.unit(),
                     }
                 };
@@ -799,7 +763,7 @@ impl Group {
 
     /// `dt` seconds of everybody's day; `held` is who the viewer is talking
     /// to.
-    fn step(&mut self, dt: f32, a: &Around, held: Option<Held>, weather: WeatherKind) {
+    fn step(&mut self, dt: f32, a: &Around, held: Option<Held>) {
         for (k, p) in self.people.iter_mut().enumerate() {
             match held.filter(|h| h.who == k) {
                 Some(h) if !a.alarm && !p.indoors() => {
@@ -809,14 +773,19 @@ impl Group {
             }
         }
         self.chat(held.map(|h| h.who));
-        self.speak(dt, a, weather);
+        self.speak(dt, a);
     }
 
     /// Two people standing about near each other fall to talking.
     fn chat(&mut self, held: Option<usize>) {
         let free = |k: usize, p: &Villager| {
-            matches!(p.task, Task::Rest { .. })
-                && p.talked <= 0.0
+            matches!(
+                p.task,
+                Task::Stay {
+                    what: What::Rest,
+                    ..
+                }
+            ) && p.talked <= 0.0
                 && p.job.talks()
                 && held != Some(k)
         };
@@ -834,14 +803,17 @@ impl Group {
             for (k, with, first) in [(i, to, true), (j, from, false)] {
                 let p = &mut self.people[k];
                 p.talked = left + p.pick(TALKED_OUT);
-                p.task = Task::Chat { left, with, first };
+                p.task = Task::Stay {
+                    what: What::Chat { with, first },
+                    left,
+                };
             }
             self.people[i].cue = Some(Cue::Chat);
         }
     }
 
     /// At most one of them speaks at a time: whoever has most cause.
-    fn speak(&mut self, dt: f32, a: &Around, weather: WeatherKind) {
+    fn speak(&mut self, dt: f32, a: &Around) {
         self.quiet = (self.quiet - dt).max(0.0);
         self.idle = (self.idle - dt).max(0.0);
         if let Some(s) = &mut self.said {
@@ -864,7 +836,10 @@ impl Group {
             let p = self.people.get(k)?;
             let standing = matches!(
                 p.task,
-                Task::Rest { .. } | Task::Work { .. } | Task::Hammer { .. }
+                Task::Stay {
+                    what: What::Rest | What::Work | What::Hammer,
+                    ..
+                }
             );
             standing.then_some((k, cue))
         });
@@ -876,7 +851,7 @@ impl Group {
             return;
         }
         let pick = (self.rng.unit() * 997.0) as u32;
-        let text = talk::bark(self.people[who].job, cue, a.hour, weather, pick);
+        let text = talk::bark(self.people[who].job, cue, a.hour, a.weather, pick);
         if text.is_empty() {
             return;
         }
@@ -886,9 +861,8 @@ impl Group {
             cue,
             left: SAID,
         });
-        let between = |r: (f32, f32), u: f32| r.0 + (r.1 - r.0) * u;
-        self.quiet = SAID + between(QUIET, self.rng.unit());
-        self.idle = SAID + between(IDLE, self.rng.unit());
+        self.quiet = SAID + self.rng.between(QUIET);
+        self.idle = SAID + self.rng.between(IDLE);
     }
 
     /// Something good happened: whoever is out cheers it, or for a trade
@@ -912,7 +886,10 @@ impl Group {
         for k in out {
             let p = &mut self.people[k];
             p.cue = Some(cue);
-            p.task = Task::Wave { left: p.pick(WAVE) };
+            p.task = Task::Stay {
+                what: What::Wave,
+                left: p.pick(WAVE),
+            };
         }
     }
 }
@@ -1017,11 +994,11 @@ impl Villagers {
                     uneasy: close(i, &passing, Stance::Wary),
                     passing: &passing,
                     hour: day.hour,
-                    wet: matches!(day.weather, WeatherKind::Rain | WeatherKind::Snow),
+                    weather: day.weather,
                     ruin,
                 };
                 let held = self.held.filter(|h| h.site == i);
-                g.step(dt, &around, held, day.weather);
+                g.step(dt, &around, held);
                 g.nodes = nodes;
             }
         }
@@ -1310,8 +1287,16 @@ mod tests {
         let mut greeted = false;
         for _ in 0..600 {
             v.advance(0.1, at[1], 30.0, &h, day, free);
-            greeted |= (out(&v, at[1]).iter())
-                .any(|p| p.job == Job::Child && matches!(p.task, Task::Wave { .. }));
+            greeted |= (out(&v, at[1]).iter()).any(|p| {
+                p.job == Job::Child
+                    && matches!(
+                        p.task,
+                        Task::Stay {
+                            what: What::Wave,
+                            ..
+                        }
+                    )
+            });
         }
         assert!(greeted);
     }
@@ -1386,7 +1371,7 @@ mod tests {
             uneasy: false,
             passing: &[],
             hour: Hour::Day,
-            wet: false,
+            weather: WeatherKind::Clear,
             ruin: false,
         };
         let mut reached = false;

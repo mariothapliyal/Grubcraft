@@ -3247,18 +3247,25 @@ impl Running {
                 // and bolt or fly from the soldiers the viewer sees (so unseen
                 // armies give nothing away).
                 let (world, viewer, reveal) = (&self.world, self.sandbox.side, self.reveal_all);
-                let threats: Vec<Vec2> = world
-                    .regiments
-                    .iter()
-                    .filter(|r| reveal || world.sees(viewer, r.handle))
-                    .map(|r| from_fx_vec(r.position))
-                    .collect();
-                let fights: Vec<Vec2> = world
-                    .regiments
-                    .iter()
-                    .filter(|r| r.engaged && (reveal || world.sees(viewer, r.handle)))
-                    .map(|r| from_fx_vec(r.position))
-                    .collect();
+                // The Grubfolk's own guards worry neither villagers nor
+                // carters: `armies` and `strangers` are everybody else.
+                let (mut threats, mut fights) = (Vec::new(), Vec::new());
+                let (mut armies, mut strangers) = (Vec::new(), Vec::new());
+                for r in world.regiments.iter() {
+                    if !(reveal || world.sees(viewer, r.handle)) {
+                        continue;
+                    }
+                    let at = from_fx_vec(r.position);
+                    threats.push(at);
+                    if r.engaged {
+                        fights.push(at);
+                    }
+                    if r.owner != gc_sim::GRUBFOLK {
+                        let owner = r.owner;
+                        armies.push(ambient::villagers::Army { at, owner });
+                        strangers.push(at);
+                    }
+                }
                 let shown = buildings::shown_to(&self.buildings, viewer, reveal);
                 let reach = ambient::wildlife::reach(view_distance)
                     + ambient::wildlife::CELL as f32
@@ -3301,18 +3308,7 @@ impl Running {
                     tame,
                     &threats,
                 );
-                // The Grubfolk's own guards worry neither villagers nor
-                // carters.
-                let armies: Vec<ambient::villagers::Army> = (world.regiments.iter())
-                    .filter(|r| r.owner != gc_sim::GRUBFOLK)
-                    .filter(|r| reveal || world.sees(viewer, r.handle))
-                    .map(|r| ambient::villagers::Army {
-                        at: from_fx_vec(r.position),
-                        owner: r.owner,
-                    })
-                    .collect();
-                let strangers: Vec<Vec2> = armies.iter().map(|a| a.at).collect();
-                let eyes = ambient::villagers::Eyes {
+                let eyes = ambient::Eyes {
                     armies: &strangers,
                     fights: &fights,
                 };

@@ -575,24 +575,6 @@ pub fn bark(job: Job, cue: Cue, hour: Hour, weather: WeatherKind, pick: u32) -> 
     }
 }
 
-/// The way from one place to another in a word: map north is toward
-/// smaller `z`.
-pub fn way(from: glam::Vec2, to: glam::Vec2) -> &'static str {
-    const WAYS: [&str; 8] = [
-        "east",
-        "south-east",
-        "south",
-        "south-west",
-        "west",
-        "north-west",
-        "north",
-        "north-east",
-    ];
-    let d = to - from;
-    let eighth = (d.y.atan2(d.x) / std::f32::consts::FRAC_PI_4).round() as i32;
-    WAYS[eighth.rem_euclid(8) as usize]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -653,15 +635,6 @@ mod tests {
         f.stance = Stance::Neutral;
         f.ruined = true;
         assert!(answer(&p, &f, Topic::News, 0).contains("burned"));
-    }
-
-    #[test]
-    fn north_is_up_the_map() {
-        let o = glam::Vec2::new(50.0, 50.0);
-        assert_eq!(way(o, glam::Vec2::new(50.0, 10.0)), "north");
-        assert_eq!(way(o, glam::Vec2::new(90.0, 90.0)), "south-east");
-        assert_eq!(way(o, glam::Vec2::new(10.0, 50.0)), "west");
-        assert_eq!(way(o, glam::Vec2::new(10.0, 48.0)), "west");
     }
 
     #[test]

@@ -211,18 +211,14 @@ pub fn roster(site: (i32, i32), size: Size) -> Vec<Person> {
     for (k, &job) in jobs.iter().enumerate() {
         let temper = Temper::ALL[pick(Temper::ALL.len())];
         // Grown-ups share homes in twos; children and dogs go with one.
-        let kin = if job.grown() {
-            let nth = grown.iter().position(|&g| g == k).unwrap_or(0);
-            grown.get(nth ^ 1).copied()
+        let (kin, family, home) = if job.grown() {
+            let nth = grown.iter().take_while(|&&g| g < k).count();
+            let home = nth / 2;
+            let family = FAMILIES[(family + home * 7) % FAMILIES.len()];
+            (grown.get(nth ^ 1).copied(), family, home)
         } else {
-            Some(grown[pick(grown.len())])
-        };
-        let (family, home) = if job.grown() {
-            let nth = grown.iter().position(|&g| g == k).unwrap_or(0) / 2;
-            (FAMILIES[(family + nth * 7) % FAMILIES.len()], nth)
-        } else {
-            let k = kin.unwrap_or(0);
-            (people[k].family, people[k].home)
+            let kin = grown[pick(grown.len())];
+            (Some(kin), people[kin].family, people[kin].home)
         };
         let dog_or = |name| if job == Job::Dog { DOGS[dog] } else { name };
         people.push(Person {

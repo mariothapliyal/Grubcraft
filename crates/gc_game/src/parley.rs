@@ -25,7 +25,8 @@
 use std::time::Instant;
 
 use gc_sim::hamlets::{
-    Hire, HireQuote, LOT_GRUB, Quote, RUMOUR_REACH, RUMOUR_TILES, Refused, TRADE_TILES, item_price,
+    HamletKind, Hire, HireQuote, LOT_GRUB, Quote, RUMOUR_REACH, RUMOUR_TILES, Refused, TRADE_TILES,
+    item_price,
 };
 use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle};
 use gc_ui::hud::{GRID_SLOTS, Mercenary, SlotState};
@@ -50,6 +51,12 @@ pub const SLOT_RUMOUR: usize = 8;
 pub const SLOT_SHOP: usize = 9;
 /// How many of a shop's items have a button (the Bazaar stocks four).
 pub const SHOP_BUTTONS: usize = GRID_SLOTS - SLOT_SHOP;
+
+/// Where a `kind` of hamlet has its Talk button: the last slot, unless the
+/// shop fills it.
+fn talk_slot(kind: HamletKind) -> Option<usize> {
+    (kind.shop().0 < SHOP_BUTTONS).then_some(GRID_SLOTS - 1)
+}
 
 /// How brightly the ring of a rumour's reach, and the circle it would show,
 /// glow while one is being aimed.
@@ -150,7 +157,7 @@ impl Running {
     }
 
     /// The name and kind of hamlet `k`.
-    fn hamlet_called(&self, k: usize) -> Option<(&'static str, gc_sim::hamlets::HamletKind)> {
+    fn hamlet_called(&self, k: usize) -> Option<(&'static str, HamletKind)> {
         let kind = self.world.hamlets().nth(k)?.kind;
         Some((hamlet_marks::hamlet_name(k, kind), kind))
     }
@@ -286,8 +293,8 @@ impl Running {
         }
         // Talk goes in the last slot left over; where none is (the Bazaar),
         // clicking anybody there talks to them.
-        if let Some(slot) = all.iter_mut().rev().find(|a| a.label.is_empty()) {
-            *slot = Running::talk_button();
+        if let Some(slot) = talk_slot(kind) {
+            all[slot] = Running::talk_button();
         }
         all
     }
@@ -408,10 +415,8 @@ impl Running {
             return self.talk_press(k, slot);
         }
         if slot > SLOT_GIFT_BIG {
-            let talk = (self.parley_cache.as_ref())
-                .and_then(|c| c.answers.get(slot))
-                .is_some_and(|a| a.label == Running::talk_button().label);
-            if talk {
+            let talk = (self.hamlet_called(k)).and_then(|(_, kind)| talk_slot(kind));
+            if talk == Some(slot) {
                 self.talk_to(k, 0);
                 return true;
             }
@@ -535,7 +540,7 @@ impl Running {
     /// The Rumour button: its price and what it shows, or the wait until the
     /// next, or why not. Asked at the hamlet's own middle, which is always
     /// in its reach.
-    fn rumour_answer(&self, k: usize, name: &str, kind: gc_sim::hamlets::HamletKind) -> Answer {
+    fn rumour_answer(&self, k: usize, name: &str, kind: HamletKind) -> Answer {
         let (label, icon) = ("Rumour", Icon::Book);
         let Some(middle) = self.world.hamlets().nth(k).map(|h| h.at) else {
             return Answer::default();

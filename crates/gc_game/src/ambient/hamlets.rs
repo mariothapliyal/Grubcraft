@@ -95,6 +95,11 @@ impl Rng {
         Rng(x)
     }
 
+    /// A number in `range`.
+    pub fn between(&mut self, range: (f32, f32)) -> f32 {
+        range.0 + (range.1 - range.0) * self.unit()
+    }
+
     pub fn unit(&mut self) -> f32 {
         let mut x = self.0;
         x ^= x << 13;

@@ -19,9 +19,12 @@ use super::people::{self, Job, Person};
 use super::talk::{self, Cue, Facts, Hour, Price, Topic, Trouble};
 use crate::ambient::hamlets::Hamlets;
 use crate::ambient::villagers::{Doing, Held, Seen};
+use crate::camp_marks::nearest;
 use crate::hamlet_marks::{self, HamletMark};
 use crate::models::{Action, Clips};
 use crate::parley::{Answer, Parley};
+use crate::river_watch::capitalised;
+use crate::tracks::way_word;
 use crate::{Running, from_fx_vec};
 
 /// The talk page's button back to the market.
@@ -122,12 +125,18 @@ pub fn held(
 pub struct Conversation {
     /// Which of the hamlet's people (`people::roster`).
     pub who: usize,
+    pub name: String,
     /// The last thing they said.
     pub said: String,
     /// The trouble they are pointing the way to.
     pub points_to: Option<Vec2>,
     /// How many things have been said, so they don't repeat themselves.
     turn: u32,
+}
+
+/// What the panel says when nobody of yours is near enough.
+fn too_far() -> String {
+    format!("(Too far off to talk. Bring one of your regiments within {MEET_TILES} tiles.)")
 }
 
 /// Somebody who asked you to clear a creep camp.
@@ -148,26 +157,18 @@ pub struct Word {
 }
 
 impl Running {
-    /// The hamlet and which of its people is under the mouse, of those in
-    /// sight.
-    pub fn villager_under_cursor(&self) -> Option<(usize, Seen)> {
-        let p = self.ground_under_cursor()?;
+    /// The hamlet and which of its people is at ground point `p` (under the
+    /// mouse), of those in sight.
+    pub fn villager_at(&self, p: Vec2) -> Option<(usize, Seen)> {
         // They stand taller than the point under the mouse: the nearest
         // of those whose body the mouse is on.
-        let seen = (self.ambient.villagers.seen().iter())
-            .filter(|v| v.job.talks())
-            .filter(|v| {
-                self.reveal_all
-                    || (self.fog).sees_tile((v.pos.x.floor() as i32, v.pos.y.floor() as i32))
-            })
-            .filter(|v| v.pos.distance(p) < REACH)
-            .min_by(|a, b| {
-                a.pos
-                    .distance_squared(p)
-                    .total_cmp(&b.pos.distance_squared(p))
-            })?;
+        let seen = self.ambient.villagers.seen();
+        let spots = (seen.iter().enumerate())
+            .filter(|(_, v)| v.job.talks() && (self.reveal_all || self.fog.sees_at(v.pos)))
+            .map(|(i, v)| (i, v.pos));
+        let v = seen[nearest(spots, p, REACH)?];
         let homes = homes(&self.ambient.hamlets, self.hamlet_memory.marks());
-        Some((homes.get(seen.site).copied()??.hamlet, *seen))
+        Some((homes.get(v.site).copied()??.hamlet, v))
     }
 
     /// The people of hamlet `k`, and its site.
@@ -179,21 +180,22 @@ impl Running {
         Some((site, roster))
     }
 
-    /// The tooltip of the villager under the mouse.
-    pub fn villager_tip(&self) -> Option<(u64, String, Vec<String>)> {
-        let (k, seen) = self.villager_under_cursor()?;
+    /// The tooltip of the villager at ground point `p`.
+    pub fn villager_tip(&self, p: Vec2) -> Option<(u64, String, Vec<String>)> {
+        let (k, seen) = self.villager_at(p)?;
         let (_, roster) = self.people_of(k)?;
         let p = roster.get(seen.who)?;
         let kind = self.world.hamlets().nth(k)?.kind;
         let id = (k as u64) << 8 | seen.who as u64;
         let of = format!(
             "{} of {}",
-            capital(p.job.word()),
+            capitalised(p.job.word()),
             hamlet_marks::hamlet_name(k, kind)
         );
-        let how = match self.may_talk(k) {
-            Ok(()) => "Click to talk",
-            Err(_) => "Too far from your regiments to talk",
+        let how = if self.can_talk(k) {
+            "Click to talk"
+        } else {
+            "Too far from your regiments to talk"
         };
         Some((id, p.name(), vec![of, how.to_string()]))
     }
@@ -206,13 +208,15 @@ impl Running {
         };
         let Some(p) = roster.get(who) else { return };
         let turn = self.world.tick_count() / (20 * gc_sim::TICKS_PER_SECOND);
-        let said = match self.may_talk(k) {
-            Ok(()) => talk::greeting(p, &self.facts(k, p, &roster), turn),
-            Err(why) => why,
+        let said = if self.can_talk(k) {
+            talk::greeting(p, &self.facts(k, p, &roster), turn)
+        } else {
+            too_far()
         };
         if let Some(parley) = &mut self.parley {
             parley.chat = Some(Conversation {
                 who,
+                name: p.name(),
                 said,
                 points_to: None,
                 turn,
@@ -220,20 +224,16 @@ impl Running {
         }
     }
 
-    /// Whether hamlet `k`'s people can hear you, or why not.
-    fn may_talk(&self, k: usize) -> Result<(), String> {
-        let near = |m: &HamletMark| {
+    /// Whether hamlet `k`'s people can hear you.
+    fn can_talk(&self, k: usize) -> bool {
+        (self.hamlet_memory.marks().get(k)).is_some_and(|m| {
             let at = from_fx_vec(m.view.at);
-            (self.world.regiments.iter())
-                .filter(|r| r.owner == self.sandbox.side)
-                .any(|r| from_fx_vec(r.position).distance(at) <= MEET_TILES as f32)
-        };
-        match self.hamlet_memory.marks().get(k) {
-            Some(m) if m.met && m.in_sight && near(m) => Ok(()),
-            _ => Err(format!(
-                "(Too far off to talk. Bring one of your regiments within {MEET_TILES} tiles.)"
-            )),
-        }
+            m.met
+                && m.in_sight
+                && (self.world.regiments.iter())
+                    .filter(|r| r.owner == self.sandbox.side)
+                    .any(|r| from_fx_vec(r.position).distance(at) <= MEET_TILES as f32)
+        })
     }
 
     /// What `p` of hamlet `k` knows, all of it true and all of it the
@@ -282,47 +282,41 @@ impl Running {
     /// The trouble nearest a hamlet at `at` that the viewer knows of: a
     /// caravan beset first, since it won't wait.
     fn trouble(&self, at: Vec2) -> Option<Trouble> {
-        let side = self.sandbox.side;
-        let nearest = |all: &mut dyn Iterator<Item = (usize, Vec2)>, reach: f32| {
-            all.map(|(i, p)| (i, p, p.distance(at)))
-                .filter(|&(_, _, d)| d <= reach)
-                .min_by(|a, b| a.2.total_cmp(&b.2))
-        };
-        let mut caravans = (self.world.sites().iter().enumerate())
+        let caravans = (self.shown_sites())
             .filter(|(_, s)| {
-                s.setup.kind == SiteKind::Caravan
-                    && s.seen_by(side)
-                    && s.caravan.is_some()
-                    && s.taken.is_none()
+                s.setup.kind == SiteKind::Caravan && s.caravan.is_some() && s.taken.is_none()
             })
-            .map(|(i, s)| (i, from_fx_vec(s.setup.at)));
-        if let Some((site, p, d)) = nearest(&mut caravans, CARAVAN_TILES) {
+            .map(|(i, s)| (i, self.site_spot(s)));
+        if let Some(site) = nearest(caravans, at, CARAVAN_TILES) {
+            let to = self.site_spot(self.world.sites().get(site)?) - at;
             return Some(Trouble::Caravan {
                 site,
-                way: talk::way(at, p),
-                tiles: d as u32,
+                way: way_word(to),
+                tiles: to.length() as u32,
             });
         }
         let camps = self.camp_memory.views();
-        let mut wild = (camps.iter().enumerate())
+        let wild = (camps.iter().enumerate())
             .filter(|(_, c)| c.mood != Mood::Cleared && c.master.is_none())
             .map(|(i, c)| (i, from_fx_vec(c.at)));
-        let (camp, p, d) = nearest(&mut wild, CREEPS_NEAR_TILES as f32)?;
+        let camp = nearest(wild, at, CREEPS_NEAR_TILES as f32)?;
+        let to = from_fx_vec(camps[camp].at) - at;
         let creep = camps[camp].creeps.iter().flatten().next()?;
         Some(Trouble::Creeps {
             camp,
             what: self.units.name(*creep).to_string(),
-            way: talk::way(at, p),
-            tiles: d as u32,
+            way: way_word(to),
+            tiles: to.length() as u32,
         })
     }
 
     /// The talk page's buttons.
     pub fn talk_answers(&self, k: usize) -> [Answer; GRID_SLOTS] {
         let mut all: [Answer; GRID_SLOTS] = Default::default();
-        let state = match self.may_talk(k) {
-            Ok(()) => SlotState::Ready,
-            Err(_) => SlotState::Blocked,
+        let state = if self.can_talk(k) {
+            SlotState::Ready
+        } else {
+            SlotState::Blocked
         };
         for (slot, topic) in Topic::ALL.into_iter().enumerate() {
             all[slot] = Answer {
@@ -383,23 +377,20 @@ impl Running {
         let Some(p) = roster.get(chat.who) else {
             return true;
         };
-        let (mut said, mut points_to) = (String::new(), None);
-        match self.may_talk(k) {
-            Err(why) => said = why,
-            Ok(()) => {
-                let facts = self.facts(k, p, &roster);
-                said.push_str(&talk::answer(p, &facts, topic, chat.turn));
-                if topic == Topic::Trouble && facts.stance != Stance::Hostile {
-                    points_to = self.take_ask(k, chat.who, facts.trouble.as_ref());
-                }
+        let (mut said, mut points_to) = (too_far(), None);
+        if self.can_talk(k) {
+            let facts = self.facts(k, p, &roster);
+            said = talk::answer(p, &facts, topic, chat.turn);
+            if topic == Topic::Trouble && facts.stance != Stance::Hostile {
+                points_to = self.take_ask(k, chat.who, facts.trouble.as_ref());
             }
         }
         if let Some(p) = &mut self.parley {
             p.chat = Some(Conversation {
-                who: chat.who,
                 said,
                 points_to,
                 turn: chat.turn + 1,
+                ..chat
             });
         }
         self.ui_sound(crate::sounds::UiSound::Select);
@@ -418,13 +409,14 @@ impl Running {
                 };
                 (self.folk.asks).retain(|a| (a.hamlet, a.camp) != (hamlet, *camp));
                 self.folk.asks.push(ask);
-                (AlertKind::Camp, self.camp_memory.views().get(*camp)?.at)
+                let at = self.camp_memory.views().get(*camp)?.at;
+                (AlertKind::Camp, from_fx_vec(at))
             }
-            Trouble::Caravan { site, .. } => {
-                (AlertKind::Site, self.world.sites().get(*site)?.setup.at)
-            }
+            Trouble::Caravan { site, .. } => (
+                AlertKind::Site,
+                self.site_spot(self.world.sites().get(*site)?),
+            ),
         };
-        let at = from_fx_vec(at);
         self.hud.note(kind, at, self.world.tick_count());
         Some(at)
     }
@@ -478,17 +470,10 @@ impl Running {
         let face = |job: Job| gc_ui::portraits::cell(job.model());
         panel.speaker = Some(Speaker {
             name: p.name(),
-            job: capital(p.job.word()),
+            job: capitalised(p.job.word()),
             picture: face(p.job).or_else(|| face(p.job.stand_in())),
             said: chat.said.clone(),
         });
-    }
-
-    /// The name of whoever the viewer is talking to.
-    fn speaker_name(&self) -> Option<String> {
-        let p = self.parley.as_ref()?;
-        let (_, roster) = self.people_of(p.hamlet)?;
-        Some(roster.get(p.chat.as_ref()?.who)?.name())
     }
 
     /// The words over villagers' heads, where they show on a screen of
@@ -504,16 +489,16 @@ impl Running {
         (self.ambient.villagers.seen().iter())
             .filter_map(|v| {
                 let speaks = talking == Some((v.site, v.who));
-                let text = if speaks {
-                    self.speaker_name()?.into()
-                } else {
-                    v.says?.into()
-                };
-                let tile = (v.pos.x.floor() as i32, v.pos.y.floor() as i32);
-                if v.pos.distance(focus) > EARSHOT || !(self.reveal_all || self.fog.sees_tile(tile))
+                if v.pos.distance(focus) > EARSHOT || !(self.reveal_all || self.fog.sees_at(v.pos))
                 {
                     return None;
                 }
+                let text = if speaks {
+                    let chat = self.parley.as_ref()?.chat.as_ref()?;
+                    chat.name.clone().into()
+                } else {
+                    v.says?.into()
+                };
                 let foot = self.heightmap.height_at(v.pos.x, v.pos.y);
                 let head = glam::Vec3::new(v.pos.x, foot + HEAD, v.pos.y);
                 let [x, y] = crate::hud::project_ahead(view_proj, head, screen)?;
@@ -525,12 +510,4 @@ impl Running {
             })
             .collect()
     }
-}
-
-/// `word` with a capital.
-fn capital(word: &str) -> String {
-    let mut c = word.chars();
-    c.next()
-        .map(|f| f.to_uppercase().chain(c).collect())
-        .unwrap_or_default()
 }

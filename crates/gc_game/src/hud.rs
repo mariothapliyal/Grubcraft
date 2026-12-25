@@ -762,7 +762,7 @@ impl Running {
                 lines,
             ));
         }
-        if let Some((id, name, lines)) = self.villager_tip() {
+        if let Some((id, name, lines)) = self.villager_tip(p) {
             return Some((VILLAGER | id, name, lines));
         }
         if let Some(k) = crate::hamlet_marks::hamlet_at(self.hamlet_memory.marks(), p) {

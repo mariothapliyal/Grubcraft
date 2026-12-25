@@ -16,8 +16,8 @@ use glam::{Vec2, Vec3};
 
 use crate::effects;
 
+use super::Eyes;
 use super::hamlets::{Hamlets, Rng, Size, route_clear};
-use super::villagers::Eyes;
 use super::wildlife::{reach, turn_toward};
 use crate::folk::people::Job;
 
@@ -473,7 +473,7 @@ impl Train {
         if go >= ahead {
             self.forward = !self.forward;
             self.along = self.along.clamp(0.0, route.len());
-            self.unload = UNLOAD.0 + (UNLOAD.1 - UNLOAD.0) * self.rng.unit();
+            self.unload = self.rng.between(UNLOAD);
         }
     }
 
