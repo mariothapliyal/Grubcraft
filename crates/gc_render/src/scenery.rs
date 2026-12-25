@@ -483,10 +483,12 @@ impl Draw {
     /// its shadow shows, and far off, where it is small. Nearer casters
     /// keep their level off screen, so the big shadows near the camera do
     /// not change as their casters come into view. A leafy plant's coarsest
-    /// level is pictures of itself, whose shadow looks like the model's
-    /// even in Ultra's near map; a wood of them is most of the sun's work.
+    /// level is pictures of itself, whose shadow on the ground looks like the
+    /// model's, so one off screen casts that at any distance. On screen it
+    /// would leave the crowns pale and flat: their depth is the shade the
+    /// leaves cast on each other.
     fn shadow_lod(&self) -> usize {
-        if self.leafy || (!self.on_screen && self.lod >= SHADOW_LOD) {
+        if !self.on_screen && (self.leafy || self.lod >= SHADOW_LOD) {
             LODS - 1
         } else {
             self.lod.max(SHADOW_LOD)
@@ -499,7 +501,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn leafy_plants_cast_their_coarsest_shadow() {
+    fn leafy_plants_off_screen_cast_their_coarsest_shadow() {
         let draw = |leafy, on_screen, lod| Draw {
             model: 0,
             lod,
@@ -511,8 +513,10 @@ mod tests {
             end: 1,
         };
         for lod in 0..LODS {
-            assert_eq!(draw(true, true, lod).shadow_lod(), LODS - 1);
-            assert_eq!(draw(false, true, lod).shadow_lod(), lod.max(SHADOW_LOD));
+            assert_eq!(draw(true, false, lod).shadow_lod(), LODS - 1);
+            for leafy in [false, true] {
+                assert_eq!(draw(leafy, true, lod).shadow_lod(), lod.max(SHADOW_LOD));
+            }
         }
         assert_eq!(draw(false, false, 0).shadow_lod(), SHADOW_LOD);
     }
