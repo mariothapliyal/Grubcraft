@@ -1308,7 +1308,7 @@ fn block_of(
         files: r.files,
         models: r.models,
         file_spacing: fx_to_f32(file_spacing),
-        rank_spacing: fx_to_f32(rank_spacing),
+        rank_spacing: fx_to_f32(r.rank_spacing(rank_spacing)),
         speed: fx_to_f32(stats.speed),
         engaged: r.engaged,
         routing: r.morale.broken(),
@@ -2043,6 +2043,9 @@ impl Running {
                 let slots = self.manned_slots(r.handle);
                 self.puppets.stand_on_wall(r.handle, slots.into_iter());
             }
+            let winding = self.world.winding(r.handle);
+            self.puppets
+                .wind_along(r.handle, winding.iter().map(|&p| from_fx_vec(p)));
             // Men nobody can see only keep their places (and fall): those
             // hidden, out of sight of camera and sun, or under a Commander
             // View block. The hero whose eye the view is at keeps his

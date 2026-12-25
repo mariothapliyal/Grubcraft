@@ -47,6 +47,7 @@ use core::cmp::Reverse;
 
 use gc_fixed::{Angle, Fx, FxVec2};
 
+use crate::passages::{self, Passage};
 use crate::regiments::Regiments;
 use crate::room::Room;
 use crate::structures::Refusal;
@@ -1104,6 +1105,10 @@ pub fn tread(owner: PlayerId, load: Load) -> PlayerId {
 /// [`cells`]).
 #[derive(Clone)]
 pub struct Nav {
+    /// The decks and gates standing, and the passages they make (see
+    /// [`crate::passages`]): worked out from them, not state.
+    built: passages::Built,
+    passages: Arc<Vec<Passage>>,
     /// The grid each side may walk; empty on an open plane with no map
     /// (tests), where everyone walks straight. The first is shared by every
     /// side without one of its own.
@@ -1246,6 +1251,8 @@ impl Nav {
     /// worlds, see `World::scratch`).
     pub fn sharing(&self, regiments: usize) -> Nav {
         let mut nav = Nav::on(self.grids.clone(), regiments);
+        nav.built = self.built.clone();
+        nav.passages = self.passages.clone();
         nav.view = self.view;
         nav.side = self.side;
         nav.parties = self.parties;
@@ -1256,6 +1263,8 @@ impl Nav {
     fn on(grids: Vec<Arc<Grid>>, regiments: usize) -> Nav {
         let search = Search::for_grids(&grids);
         Nav {
+            built: passages::Built::default(),
+            passages: Arc::new(Vec::new()),
             grids,
             view: [0; VIEWS],
             barred: [0; LOADS],
@@ -1417,7 +1426,8 @@ impl Nav {
     ) -> Option<(usize, bool)> {
         let grid = grid_for(&self.grids, &self.view, party)?;
         let before = core::mem::take(&mut self.search.work);
-        let found = find(grid, &mut self.search, from, to, berth, out);
+        let found = find(grid, &mut self.search, from, to, berth, out)
+            .map(|f| through(grid, &self.passages, from, out, f));
         self.owed += core::mem::replace(&mut self.search.work, before);
         found
     }
@@ -1764,7 +1774,9 @@ impl Nav {
             let way = &mut self.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS];
             let berth = regs.berth(units, i);
             let grid = grid_for(&self.grids, &self.view, regs.tread(i)).expect("a map");
-            match find(grid, &mut self.search, regs.position[i], t, berth, way) {
+            let from = regs.position[i];
+            let found = find(grid, &mut self.search, from, t, berth, way);
+            match found.map(|f| through(grid, &self.passages, from, way, f)) {
                 Some((len, partial)) => {
                     self.route[i] = Route::Waypoints;
                     self.way_len[i] = len as u8;
@@ -1796,6 +1808,7 @@ impl Nav {
         let need = grid.need(from, to, regs.berth(units, i));
         grid.open_cell(from)
             && grid.open_cell(to)
+            && !passages::on_way(&self.passages, here, t)
             && grid.segment_within(here, t, need, u8::MAX, &mut self.search.work)
     }
 
@@ -1964,6 +1977,19 @@ impl Nav {
             (Route::Waypoints | Route::Rerouting, 0) => self.stop(i),
             _ => {}
         }
+    }
+
+    /// The waypoints slot `i` has still to walk; none on a straight walk.
+    pub(crate) fn waypoints(&self, i: usize) -> &[FxVec2] {
+        match self.route.get(i) {
+            Some(Route::Waypoints | Route::Rerouting) => self.ahead(i),
+            _ => &[],
+        }
+    }
+
+    /// The passages there are (see [`crate::passages`]).
+    pub(crate) fn passages(&self) -> &[Passage] {
+        &self.passages
     }
 
     /// The waypoints slot `i` has still to walk.
@@ -2149,6 +2175,23 @@ pub(crate) fn going_of(terrain: &crate::Terrain, map_tiles: u32) -> Vec<u8> {
 fn grid_for<'a>(grids: &'a [Arc<Grid>], view: &Views, party: PlayerId) -> Option<&'a Grid> {
     let v = view.get(usize::from(party)).copied().unwrap_or(0);
     grids.get(usize::from(v)).map(|g| &**g)
+}
+
+/// The way [`find`] found, laid through the middle of the passages it goes
+/// through (see [`crate::passages`]).
+fn through(
+    grid: &Grid,
+    passages: &[Passage],
+    from: FxVec2,
+    way: &mut [FxVec2],
+    (n, partial): (usize, bool),
+) -> (usize, bool) {
+    if passages.is_empty() {
+        return (n, partial);
+    }
+    let open = |a, b| grid.segment_within(a, b, CLEARANCE, u8::MAX, &mut 0);
+    let (n, cut) = passages::guide(passages, from, way, n, open);
+    (n, partial || cut)
 }
 
 /// Find a route from `from` to `to` for a regiment wanting `berth` (cells

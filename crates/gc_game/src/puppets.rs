@@ -1287,6 +1287,9 @@ pub struct Puppets {
     /// Per regiment, the wall tiles it stands on (empty: in its block), set
     /// by [`Puppets::stand_on_wall`]; and per puppet how high he stands.
     wall: Vec<Vec<WallSlot>>,
+    /// Per regiment, the middle line of the winding bridge it is on (empty:
+    /// none), set by [`Puppets::wind_along`].
+    winding: Vec<Vec<Vec2>>,
     lift: Vec<f32>,
     /// How far the simulation has each soldier pushed off his slot (see
     /// `gc_sim::bodies`), by regiment slot and soldier: his slot moves by
@@ -1375,6 +1378,7 @@ impl Puppets {
             time: 0.0,
             dt: 0.0,
             wall: vec![Vec::new(); regiment_capacity],
+            winding: vec![Vec::new(); regiment_capacity],
             ladder: vec![0.0; regiment_capacity],
             lift: vec![0.0; regiment_capacity * SLOTS],
             body: vec![Vec2::ZERO; regiment_capacity * SLOTS],
@@ -1512,6 +1516,16 @@ impl Puppets {
         held.clear();
         held.extend(slots);
         self.ladder[handle.index as usize] = 0.0;
+    }
+
+    /// Bend regiment `handle`'s block along `line`, the middle of the bridge
+    /// it is on, from now on; an empty line keeps it square. Call it every
+    /// frame before the regiment's update.
+    pub fn wind_along(&mut self, handle: RegimentHandle, line: impl Iterator<Item = Vec2>) {
+        if let Some(held) = self.winding.get_mut(handle.index as usize) {
+            held.clear();
+            held.extend(line);
+        }
     }
 
     /// Where the simulation has regiment `handle`'s soldiers off their
@@ -2421,6 +2435,7 @@ impl Puppets {
         let band = self.band(r);
         let pressing = block.engaged && !block.routing;
         let dent = self.dent(r, block, right);
+        let bend = Bend::of(&self.winding[r], block.centre, block.facing);
         for k in 0..models {
             let i = r * SLOTS + k;
             let rank = f32::from(k as u16 / files);
@@ -2449,7 +2464,8 @@ impl Puppets {
                 local += d.push * (d.depth * (1.0 - off * off).max(0.0) * fade);
             }
             // Where the simulation's body for him stands, off his slot.
-            let mut slot = block.centre + right * local.x + back * local.y + self.body[i];
+            let square = block.centre + right * local.x + back * local.y;
+            let mut slot = bend.as_ref().map_or(square, |b| b.put(square, local)) + self.body[i];
             if mess > 0.0 {
                 // Jostled about: each soldier wanders round his slot.
                 let wander = Vec2::from_angle(self.time * DISORDER_RATE * tau + man.wander);
@@ -3111,6 +3127,101 @@ fn slot_offset(k: u16, files: u16, models: u16, file_spacing: f32, rank_spacing:
     )
 }
 
+/// How far past the end of a winding bridge a block still bends with it in
+/// full, in tiles; it is square twice as far out.
+const BEND_REACH: f32 = 3.0;
+
+/// Where a man of a block standing square at `square` is drawn while his
+/// regiment is on the bridge whose middle is `line` (empty: it doesn't
+/// bend), for the stress suite.
+#[cfg(test)]
+pub(crate) fn drawn_on_bend(line: &[Vec2], centre: Vec2, facing: Vec2, square: Vec2) -> Vec2 {
+    let from = square - centre;
+    let right = Vec2::new(-facing.y, facing.x);
+    let local = Vec2::new(from.dot(right), -from.dot(facing));
+    Bend::of(line, centre, facing).map_or(square, |b| b.put(square, local))
+}
+
+/// How a block's ranks follow a winding bridge, so a deep column goes round
+/// the bend with it rather than sticking out over the water.
+struct Bend {
+    /// The bridge's middle line: where each leg of it starts, the way it
+    /// runs and how far along the line that is.
+    legs: Vec<(Vec2, Vec2, f32)>,
+    /// How far along the line its middle is, and how far to its own right.
+    at: f32,
+    off: f32,
+    /// 1 going the way the line runs, -1 the other way.
+    way: f32,
+    /// How far it follows: 0 (square, facing across the bridge) to 1.
+    share: f32,
+}
+
+impl Bend {
+    fn of(line: &[Vec2], centre: Vec2, facing: Vec2) -> Option<Bend> {
+        if line.len() < 2 {
+            return None;
+        }
+        let mut legs = Vec::with_capacity(line.len() - 1);
+        let mut best = (f32::INFINITY, 0.0, 0.0, Vec2::ZERO);
+        let mut walked = 0.0;
+        for (k, leg) in line.windows(2).enumerate() {
+            let along = leg[1] - leg[0];
+            let long = along.length().max(1e-3);
+            let dir = along / long;
+            legs.push((leg[0], dir, walked));
+            // (Straight on past its ends.)
+            let from = if k == 0 { f32::NEG_INFINITY } else { 0.0 };
+            let to = if k + 2 == line.len() {
+                f32::INFINITY
+            } else {
+                long
+            };
+            let t = (centre - leg[0]).dot(dir).clamp(from, to);
+            let off = centre - (leg[0] + dir * t);
+            if off.length_squared() < best.0 {
+                let right = off.dot(Vec2::new(-dir.y, dir.x));
+                best = (off.length_squared(), walked + t, right, dir);
+            }
+            walked += long;
+        }
+        let (_, at, right, dir) = best;
+        let along = facing.dot(dir);
+        let way = along.signum();
+        // Out beyond its ends the block squares up again.
+        let past = (-at).max(at - walked).max(0.0);
+        let share =
+            ((along.abs() - 0.7) / 0.2).clamp(0.0, 1.0) * (2.0 - past / BEND_REACH).clamp(0.0, 1.0);
+        (share > 0.0).then_some(Bend {
+            legs,
+            at,
+            off: right * way,
+            way,
+            share,
+        })
+    }
+
+    /// The point `at` along the line (straight on past its ends) and the
+    /// way it runs there.
+    fn point(&self, at: f32) -> (Vec2, Vec2) {
+        let k = self.legs.partition_point(|leg| leg.2 <= at).max(1) - 1;
+        let (from, dir, walked) = self.legs[k];
+        (from + dir * (at - walked), dir)
+    }
+
+    /// Where the man who would stand at `square` in a square block stands:
+    /// `local` is his place in it (to its right, and back).
+    fn put(&self, square: Vec2, local: Vec2) -> Vec2 {
+        let at = self.at - local.y * self.way;
+        // Rounding the corners of the line off.
+        let bent = [-0.5, 0.0, 0.5].map(|d| {
+            let (p, dir) = self.point(at + d);
+            p + Vec2::new(-dir.y, dir.x) * self.way * (local.x + self.off)
+        });
+        square.lerp((bent[0] + bent[1] + bent[2]) / 3.0, self.share)
+    }
+}
+
 /// A stable pseudo-random value in [0, 1) per soldier and purpose.
 fn unit_hash(h: RegimentHandle, k: usize, salt: u32) -> f32 {
     mix(h.index, u32::from(h.generation), k as u32, salt)
@@ -3181,6 +3292,30 @@ mod tests {
             lift,
             half: Vec2::ZERO,
         }
+    }
+
+    /// On a bridge that bends, a deep column's ranks keep to its middle.
+    #[test]
+    fn a_column_bends_with_its_bridge() {
+        let line: Vec<Vec2> = (0..=20)
+            .map(|k| Vec2::from_angle(k as f32 * 0.08) * 12.0)
+            .collect();
+        let dir = (line[11] - line[9]).normalize();
+        for facing in [dir, -dir] {
+            let bend = Bend::of(&line, line[10], facing).expect("along the bridge");
+            for back in [-5.0, -2.0, 0.0, 2.0, 5.0] {
+                let square = line[10] - facing * back;
+                let man = bend.put(square, Vec2::new(0.0, back));
+                assert!((man.length() - 12.0).abs() < 0.2, "{back}: {man}");
+                assert!((man.distance(line[10]) - f32::abs(back)).abs() < 0.3);
+            }
+            // The man on the right of the front rank stays there.
+            let right = Vec2::new(-facing.y, facing.x);
+            let man = bend.put(line[10] + right, Vec2::new(1.0, 0.0));
+            assert!(man.distance(line[10] + right) < 0.1);
+        }
+        // Facing across it, the block stays square.
+        assert!(Bend::of(&line, line[10], Vec2::new(-dir.y, dir.x)).is_none());
     }
 
     #[test]

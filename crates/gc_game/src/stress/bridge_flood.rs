@@ -42,10 +42,10 @@ const WEAK: [(i32, i32); 3] = [(30, ROW), (30, ROW + 1), (30, ROW + 2)];
 /// sweep line (50%), so the flood and its logs decide when it goes.
 const WEAKEN_TO: u32 = 58;
 /// When the column's head sets off: a regiment is on the weak span when
-/// the flood takes it (checked: 47.5 s and 48.5 s do it, 48.25 s and
-/// 48.75 s don't; the closed-up column crosses quickly since columns grow
-/// forward as they narrow, 2026-11-01).
-const SET_OFF: u32 = 48 * SECOND + SECOND / 2;
+/// the flood takes it, and the rest short of it (checked: 53 s and 53.25 s
+/// do it, 52.75 s and 53.5 s don't; the column closes its ranks on a
+/// bridge and crosses quickly since 2026-12-25).
+const SET_OFF: u32 = 53 * SECOND;
 /// How many regiments lead the column, and how long after them the rest
 /// set off (closed up, the whole column would be over before the last
 /// lane went, with none left to go round).

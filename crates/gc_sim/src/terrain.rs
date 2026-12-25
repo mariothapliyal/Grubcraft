@@ -1358,7 +1358,7 @@ impl Terrain {
 }
 
 /// Put `key` in the sorted set `set` (`on`) or take it out.
-fn set_member(set: &mut Vec<u32>, key: u32, on: bool) {
+pub(crate) fn set_member<T: Ord>(set: &mut Vec<T>, key: T, on: bool) {
     match (set.binary_search(&key), on) {
         (Err(at), true) => set.insert(at, key),
         (Ok(at), false) => {

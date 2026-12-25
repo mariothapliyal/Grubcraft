@@ -81,6 +81,7 @@ mod siege_tower;
 mod siege_weapons;
 mod signatures;
 mod standards;
+mod taking_turns;
 mod titan;
 mod town;
 mod wall_line;
@@ -123,6 +124,7 @@ const SCENARIOS: &[Scenario] = &[
     big_army::GATE,
     big_army::BRIDGE,
     mountain::SCENARIO,
+    taking_turns::SCENARIO,
     bridge_flood::SCENARIO,
     bridge_flood_armies::SCENARIO,
     dam_walkway::SCENARIO,

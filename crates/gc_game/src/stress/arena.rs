@@ -8,6 +8,7 @@ use std::cell::OnceCell;
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_map::Map;
 use gc_map::def::{CoverKind, CoverOp, MapDef, Mode, Shape, SizeClass, Symmetry, TerrainOp};
+use gc_sim::formation::GroupMember;
 use gc_sim::siege::{HoldingKind, HoldingSetup, LineSetup, SiegeSetup, WorkSetup};
 use gc_sim::terrain::Cover;
 use gc_sim::{
@@ -447,6 +448,13 @@ pub(crate) fn spawn(
         .collect();
     new.sort_unstable_by_key(|h| h.index);
     new
+}
+
+/// `army`'s regiments as a group order takes them.
+pub(crate) fn members(real: &Real, world: &World, army: &[RegimentHandle]) -> Vec<GroupMember> {
+    of(world, army)
+        .map(|v| GroupMember::of(&v, &real.units[usize::from(v.unit)]))
+        .collect()
 }
 
 /// A Timber Bridge of `player` 0's across columns `span`, rows `rows`
