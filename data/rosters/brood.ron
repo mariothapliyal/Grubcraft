@@ -189,7 +189,7 @@
             armour: Living,
             footprint: (2, 2),
             attack: Some((range: 32.0, damage: 32, reload: 6.0, shots: 1, shot: Bolt, quirk: Drags)),
-            effect: "Bolt tower: one heavy bolt that runs down a single file of soldiers, twice as hard on monsters, riders and engines, and shoots those first. Its harpoon drags the regiment it hits 3 tiles toward it and halts it, unless it is locked in a fight.",
+            effect: "Bolt tower: one heavy bolt that runs down a single file of soldiers, twice as hard on monsters, riders and engines, and shoots those first. Its harpoon drags the regiment it hits 3 tiles toward it, unless it is locked in a fight.",
         ),
         (
             name: "Harpoon Gullet",
@@ -807,7 +807,7 @@
                 (
                     name: "Stout Frame",
                     kind: Passive,
-                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage.",
+                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage, and so does charge cavalry to one that shoots.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),
@@ -1064,7 +1064,7 @@
                 (
                     name: "Stout Frame",
                     kind: Passive,
-                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage.",
+                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage, and so does charge cavalry to one that shoots.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),
@@ -1107,7 +1107,7 @@
                 (
                     name: "Stout Frame",
                     kind: Passive,
-                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage.",
+                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage, and so does charge cavalry to one that shoots.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),
@@ -1158,7 +1158,7 @@
                 (
                     name: "Stout Frame",
                     kind: Passive,
-                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage.",
+                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage, and so does charge cavalry to one that shoots.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),

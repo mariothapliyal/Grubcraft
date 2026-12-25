@@ -23,7 +23,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::match_setup::WatchFrom;
-use crate::{MatchKind, Restaging, Running, color_of, hud, replays};
+use crate::{MatchKind, Restaging, Running, color_of, hud};
 
 /// How long after a match is decided the screen opens by itself.
 pub const OPEN_AFTER: Duration = Duration::from_secs(2);
@@ -562,8 +562,7 @@ impl Running {
             self.refuse("This match was not recorded, so it cannot be watched.".into());
             return None;
         };
-        if let Some(why) = replays::unplayable(&replay.info(), &self.unit_types(), self.capacities)
-        {
+        if let Some(why) = self.cannot_show(&replay) {
             self.refuse(why);
             return None;
         }

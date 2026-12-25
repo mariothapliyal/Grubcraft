@@ -399,15 +399,11 @@ fn arrows_barely_scratch_a_siege_weapon_and_its_crew_never_runs() {
     let ram = spawn(&mut w, A, RAM, 30, 20);
     for y in [16, 24] {
         let foe = spawn(&mut w, D, FOOT, 30, y);
-        let target = ram;
-        assert!(order(
-            &mut w,
-            D,
-            Command::Attack {
-                regiment: foe,
-                target
-            }
-        ));
+        let attack = Command::Attack {
+            regiment: foe,
+            target: ram,
+        };
+        assert!(order(&mut w, D, attack));
     }
     for _ in 0..240 * TICKS_PER_SECOND {
         w.tick(&[]);
@@ -417,6 +413,27 @@ fn arrows_barely_scratch_a_siege_weapon_and_its_crew_never_runs() {
         assert!(!v.morale.broken(), "the crew ran");
     }
     panic!("two regiments could not wreck it");
+}
+
+#[test]
+fn two_rams_that_meet_fight_it_out_and_a_ram_wounds_no_foot() {
+    for (siege, foe_unit) in [(false, RAM), (true, RAM), (false, FOOT)] {
+        let mut w = world(Make { siege, moat: false });
+        let mut stats = w.units()[usize::from(RAM)];
+        stats.tricks = tricks::ENGINE;
+        assert!(order(&mut w, A, Command::TuneUnit { unit: RAM, stats }));
+        let ram = spawn(&mut w, A, RAM, 30, 20);
+        let foe = spawn(&mut w, D, foe_unit, 30, 24);
+        let whole = regiment_hp(&w, foe);
+        let attack = Command::Attack {
+            regiment: ram,
+            target: foe,
+        };
+        assert!(order(&mut w, A, attack));
+        run(&mut w, 60);
+        let hurt = w.regiments.get(foe).is_none() || regiment_hp(&w, foe) < whole;
+        assert_eq!(hurt, foe_unit == RAM);
+    }
 }
 
 #[test]

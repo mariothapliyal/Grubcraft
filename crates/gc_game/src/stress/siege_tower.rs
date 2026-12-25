@@ -5,13 +5,13 @@
 //! then two attacker foot regiments are sent up it onto the walkway,
 //! through the defenders holding it.
 
-use gc_fixed::FxVec2;
 use gc_sim::scenario::NORTH;
-use gc_sim::siege::{HoldingKind, HoldingSetup, LineSetup, SiegeSetup, WorkSetup};
-use gc_sim::structures::StructureHandle;
-use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, World};
+use gc_sim::siege::WorkSetup;
+use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND};
 
-use super::arena::{Arena, Real, SOUTH, centre, hp, order, soldiers, spawn, until_ticks};
+use super::arena::{
+    Real, SOUTH, centre, hp, order, soldiers, spawn, structure_at, until_ticks, walled_siege,
+};
 use super::{Report, Scenario, seconds};
 
 pub(super) const SCENARIO: Scenario = Scenario {
@@ -21,7 +21,6 @@ pub(super) const SCENARIO: Scenario = Scenario {
     run,
 };
 
-const TILES: u32 = 96;
 const SECOND: u32 = TICKS_PER_SECOND;
 const ATTACKER: PlayerId = 0;
 const DEFENDER: PlayerId = 1;
@@ -46,43 +45,14 @@ const CLIMB_LIMIT_SECS: u32 = 60;
 const FIGHT_SECS: u32 = 20;
 
 fn run(real: &Real, report: &mut Report) {
-    let arena = Arena::new(TILES);
-    let mut world = arena.world(real, 9, 5_000);
-    let stone = real.building("Stone Wall");
-    let watchtower = real.building("Watchtower");
-    let laid = world.siege(&SiegeSetup {
-        attackers: 1 << ATTACKER,
-        clock_ticks: 0,
-        attacker_percent: 130,
-        holdings: &[HoldingSetup {
-            at: FxVec2::from_ints(88, 88),
-            act: 3,
-            last: true,
-            adds_time: false,
-            holder: Some(DEFENDER),
-            kind: HoldingKind::Ground,
-        }],
-        works: &[WorkSetup {
-            building: watchtower,
-            tile: (WATCHTOWER.0 as i16, WATCHTOWER.1 as i16),
-            turn: 0,
-            owner: DEFENDER,
-            hp_percent: 100,
-        }],
-        lines: &[LineSetup {
-            building: stone,
-            from: (0, WALL_Y as i16),
-            to: ((TILES - 1) as i16, WALL_Y as i16),
-            owner: DEFENDER,
-            hp_percent: 100,
-        }],
-        beacons: &[],
-        relief: &[],
-        ways: &[],
-        dams: &[],
-        ramps: &[],
-    });
-    report.check("the Siege is laid with its wall and watchtower", laid);
+    let watchtower = WorkSetup {
+        building: real.building("Watchtower"),
+        tile: (WATCHTOWER.0 as i16, WATCHTOWER.1 as i16),
+        turn: 0,
+        owner: DEFENDER,
+        hp_percent: 100,
+    };
+    let mut world = walled_siege(real, 9, WALL_Y, &[watchtower]);
     let wall =
         structure_at(&world, (TOWER_X, WALL_Y)).expect("the wall stands at the tower's column");
 
@@ -208,11 +178,4 @@ fn run(real: &Real, report: &mut Report) {
         "the attackers over the tower fight the walkway's holders",
         left < holders,
     );
-}
-
-/// The structure on tile `at`, if one stands there.
-fn structure_at(world: &World, at: (i32, i32)) -> Option<StructureHandle> {
-    world
-        .structures()
-        .and_then(|s| s.iter().find(|v| v.tile == at).map(|v| v.handle))
 }
