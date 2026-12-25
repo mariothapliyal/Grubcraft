@@ -2315,6 +2315,13 @@ fn is_breaker(u: &KitUnit) -> bool {
     )
 }
 
+/// One that hurts only buildings and other siege weapons, never a regiment:
+/// a ram or a siege tower.
+fn only_breaks(s: &Sense, u: &KitUnit) -> bool {
+    (s.world.units().get(usize::from(u.id)))
+        .is_some_and(|t| t.has(gc_sim::tricks::ENGINE) && t.range == gc_fixed::Fx::ZERO)
+}
+
 pub(super) fn class_slot(c: Class) -> usize {
     match c {
         Class::Line => 0,
