@@ -169,7 +169,7 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
     let burnable = burnable_ring(world, h.at);
     let men_before = arena::soldiers(world, &raiders);
     let grub_before = world.bank(0).map_or(0, |b| b.grub);
-    let mut orders: Vec<PlayerCommand> = raiders
+    let attack: Vec<PlayerCommand> = raiders
         .iter()
         .map(|&r| {
             arena::order(
@@ -181,6 +181,12 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
             )
         })
         .collect();
+    // A hill or trees may hide the garrison from where they start: they
+    // march on the green until one of them sees it, and attack then.
+    let mut orders: Vec<PlayerCommand> = (raiders.iter())
+        .map(|&r| arena::move_to(0, r, h.at))
+        .collect();
+    let mut attacked = None;
 
     let (mut hostile, mut fell, mut sacked, mut raised, mut ruined) =
         (None, None, None, None, None);
@@ -188,6 +194,10 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
     let mut on_green = None;
     let (mut burnt, mut loot) = (0u32, (0, 0));
     for t in 0..RAID_SECS * SECOND {
+        if attacked.is_none() && world.sees(0, garrison) {
+            attacked = Some(t);
+            orders.clone_from(&attack);
+        }
         report.tick(world, &orders);
         orders.clear();
         for e in world.events() {
@@ -253,13 +263,19 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
         }
     }
 
-    let hostile_ok = hostile.is_some_and(|t| t <= 2 * SECOND + 2);
+    let hostile_ok = hostile
+        .zip(attacked)
+        .is_some_and(|(t, from)| t <= from + 2 * SECOND + 2);
     // From the first raider back on the green after the guard is down.
     let sacked_ok =
         sacked.is_some_and(|t| on_green.is_some_and(|f| t <= f + (SACK_SECS + 5) * SECOND));
     let (grub, marrow) = h.kind.store();
     let bank = world.bank(0).map_or(0, |b| b.grub);
     let rebuilt_after = sacked.zip(raised).map(|(s, r)| r - s);
+    report.metric(
+        format!("{name}: garrison seen and attacked after"),
+        seconds(attacked),
+    );
     report.metric(
         format!("{name}: Hostile to the raiders after"),
         seconds(hostile),
@@ -290,7 +306,7 @@ fn raid(real: &Real, report: &mut Report, world: &mut World, k: usize, name: &st
         ),
     );
     report.check(
-        format!("{name}: Hostile to the raiders within two seconds"),
+        format!("{name}: Hostile to the raiders within two seconds of the attack"),
         hostile_ok,
     );
     report.check(
