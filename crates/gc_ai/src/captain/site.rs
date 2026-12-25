@@ -485,6 +485,7 @@ impl Captain {
     /// [`Captain::press`]) holds a moment and then goes straight on.
     pub(super) fn hold_bridgehead(&mut self, ctx: &mut Ctx, ours: &[&Seen], fighting: &[&Seen]) {
         let Some((b, exit)) = self.bridgehead else {
+            self.bridgehead_quiet_since = None;
             return;
         };
         let t = ctx.terrain;
@@ -536,6 +537,24 @@ impl Captain {
             ctx.journal.note(
                 ctx.view.tick,
                 "Across the water: forming up on the far bank".to_string(),
+            );
+            return;
+        }
+        // Too few ever come together there (cut off, or gone another way),
+        // and the enemy may hold a bridgehead of its own and wait as well:
+        // in the end it goes to them. One sent to attack goes straight on.
+        let quiet = !wading && self.closing <= 1.0 && !ours.iter().any(|r| r.engaged);
+        self.bridgehead_quiet_since = quiet.then(|| self.bridgehead_quiet_since.unwrap_or(now));
+        let tired =
+            (self.bridgehead_quiet_since).is_some_and(|s| (now - s) as f32 / TICKS > RIVER_TIRED);
+        if tired {
+            self.bridgehead = None;
+            self.bridgehead_quiet_since = None;
+            self.landed_since = None;
+            self.fetching |= !self.pressing;
+            ctx.journal.note(
+                now,
+                "Tired of waiting at the bridgehead: going to them".to_string(),
             );
             return;
         }

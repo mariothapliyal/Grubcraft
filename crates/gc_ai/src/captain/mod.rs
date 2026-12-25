@@ -493,6 +493,9 @@ pub struct Captain {
     /// Since when some have stood at its bridgehead with nobody in the
     /// water.
     landed_since: Option<u32>,
+    /// Since when it has held a bridgehead with nobody in the water, nobody
+    /// fighting and nobody coming.
+    bridgehead_quiet_since: Option<u32>,
     /// Waiting behind the water for a flood's crest to pass (see
     /// [`crate::river`]).
     awaiting_crest: bool,
@@ -617,6 +620,7 @@ impl Captain {
             river_quiet_since: None,
             crest_since: None,
             landed_since: None,
+            bridgehead_quiet_since: None,
             awaiting_crest: false,
             watching_since: None,
             waiting_since: None,

@@ -358,6 +358,43 @@ fn going_over_to_a_bridgehead_forgets_the_covered_end() {
 }
 
 #[test]
+fn a_bridgehead_nobody_comes_to_is_given_up_in_the_end() {
+    // The army never comes together there, and the enemy never comes on.
+    let mut view = field(Vec2::new(128.0, 160.0), Vec2::new(40.0, 40.0));
+    let mut mind = Mind::new();
+    let n = MAP as usize;
+    let heights = (0..n * n)
+        .map(|t| {
+            if (110..130).contains(&(t / n)) {
+                0.0
+            } else {
+                2.0
+            }
+        })
+        .collect();
+    mind.terrain = Terrain::open(MAP).with_heights(heights, 1.0);
+    for pressing in [false, true] {
+        let mut c = Captain::new();
+        c.started = true;
+        c.posture = Posture::Advance;
+        c.crossing = true;
+        c.pressing = pressing;
+        c.bridgehead = Some((Vec2::new(200.0, 100.0), Vec2::new(200.0, 105.0)));
+        let mut held = 0;
+        while c.bridgehead.is_some() && held < 300 {
+            held += 1;
+            view.tick = held * TICKS_PER_SECOND;
+            let (ours, fighting) = sides(&view);
+            c.hold_bridgehead(&mut mind.ctx(&view), &ours, &fighting);
+        }
+        assert!((60..=110).contains(&held), "held it for {held} s");
+        // It goes to them itself; one sent to attack goes straight on.
+        assert_eq!(c.fetching, !pressing);
+        assert!(c.crossing);
+    }
+}
+
+#[test]
 fn falling_back_forgets_the_covered_end() {
     let mut view = field(Vec2::new(128.0, 160.0), Vec2::new(128.0, 80.0));
     // Long enough into the battle that it may fall back at once.
