@@ -144,6 +144,8 @@ struct Draw {
     on_screen: bool,
     /// A caster with nothing in the wind, which goes in the kept map.
     still: bool,
+    /// A plant with leaves cut out of its texture.
+    leafy: bool,
     first: u32,
     end: u32,
 }
@@ -369,10 +371,11 @@ impl SceneryGpu {
         for b in batches {
             let end = b.first.saturating_add(b.count).min(count as u32);
             let model = usize::from(b.model);
-            let sways = match (models.models.get(model), &self.plants) {
-                (Some(m), _) => m.sways,
+            let (sways, leafy) = match (models.models.get(model), &self.plants) {
+                (Some(m), _) => (m.sways, false),
                 (None, Some(p)) if model - models.models.len() < p.len() => {
-                    p.sways(model - models.models.len())
+                    let plant = model - models.models.len();
+                    (p.sways(plant), p.leafy(plant))
                 }
                 _ => continue,
             };
@@ -385,6 +388,7 @@ impl SceneryGpu {
                 shadow: b.shadow,
                 on_screen: b.on_screen,
                 still: b.shadow && !b.moves && !sways,
+                leafy,
                 first: b.first,
                 end,
             });
@@ -478,9 +482,11 @@ impl Draw {
     /// went dark). Off screen and at least that far, the coarsest: only
     /// its shadow shows, and far off, where it is small. Nearer casters
     /// keep their level off screen, so the big shadows near the camera do
-    /// not change as their casters come into view.
+    /// not change as their casters come into view. A leafy plant's coarsest
+    /// level is pictures of itself, whose shadow looks like the model's
+    /// even in Ultra's near map; a wood of them is most of the sun's work.
     fn shadow_lod(&self) -> usize {
-        if !self.on_screen && self.lod >= SHADOW_LOD {
+        if self.leafy || (!self.on_screen && self.lod >= SHADOW_LOD) {
             LODS - 1
         } else {
             self.lod.max(SHADOW_LOD)
@@ -491,6 +497,25 @@ impl Draw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leafy_plants_cast_their_coarsest_shadow() {
+        let draw = |leafy, on_screen, lod| Draw {
+            model: 0,
+            lod,
+            shadow: true,
+            on_screen,
+            still: false,
+            leafy,
+            first: 0,
+            end: 1,
+        };
+        for lod in 0..LODS {
+            assert_eq!(draw(true, true, lod).shadow_lod(), LODS - 1);
+            assert_eq!(draw(false, true, lod).shadow_lod(), lod.max(SHADOW_LOD));
+        }
+        assert_eq!(draw(false, false, 0).shadow_lod(), SHADOW_LOD);
+    }
 
     #[test]
     fn scenery_layouts_are_stable() {
