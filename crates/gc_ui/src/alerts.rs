@@ -206,12 +206,13 @@ pub(crate) fn idle_button(field: Rect) -> Rect {
 /// in `over` every rectangle that now takes the mouse from the battlefield.
 /// `field` is the screen between the bars (see
 /// [`HudLayout::field`](crate::hud::HudLayout::field)). A badge that would
-/// lie on `groups`, the control-group bar, stands above it.
+/// lie on one of `solid` (the control-group bar and the hero's panel, lowest
+/// first) stands above it.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     draw: &mut DrawList,
     field: Rect,
-    groups: Option<Rect>,
+    solid: &[Rect],
     input: HudInput,
     press: &mut Press,
     data: AlertData,
@@ -224,8 +225,10 @@ pub fn draw(
         let Some((mut r, side)) = badge_for(a.at, field) else {
             continue;
         };
-        if let Some(bar) = groups.filter(|b| b.intersect(r).is_some()) {
-            r.y = bar.y - BADGE - ARROW * 2;
+        for piece in solid {
+            if piece.intersect(r).is_some() {
+                r.y = piece.y - BADGE - ARROW * 2;
+            }
         }
         let hot = r.contains(input.mouse.0, input.mouse.1);
         let (hit, _) = press.widget(
@@ -321,7 +324,7 @@ mod tests {
         draw(
             &mut d,
             field(top),
-            None,
+            &[],
             input,
             &mut press,
             data,
@@ -329,6 +332,46 @@ mod tests {
             &mut events,
         );
         (events, over)
+    }
+
+    #[test]
+    fn a_badge_stands_above_the_bar_and_the_panel_on_it() {
+        let field = field(0);
+        let bar = Rect::new(0, field.bottom() - 40, 300, 40);
+        let panel = Rect::new(6, bar.y - 90, 140, 84);
+        let badge = |solid: &[Rect], at| {
+            let alerts = [Alert {
+                at,
+                ..alert([0.0; 2])
+            }];
+            let data = AlertData {
+                alerts: &alerts,
+                idle_workers: None,
+            };
+            let (mut d, mut over, mut events) = Default::default();
+            let input = HudInput::default();
+            let mut press = Press::default();
+            draw(
+                &mut d,
+                field,
+                solid,
+                input,
+                &mut press,
+                data,
+                &mut over,
+                &mut events,
+            );
+            over[0]
+        };
+        // Past the bottom left corner: over the bar alone, then over both.
+        let at = [-900.0, 960.0];
+        assert!(badge(&[], at).intersect(bar).is_some());
+        assert!(badge(&[bar], at).intersect(panel).is_some());
+        let r = badge(&[bar, panel], at);
+        assert!(r.bottom() < panel.y);
+        // Far from both it stays where it was.
+        let away = [2000.0, 100.0];
+        assert_eq!(badge(&[bar, panel], away), badge(&[], away));
     }
 
     #[test]

@@ -210,7 +210,7 @@ mod tests {
         alerts::draw(
             &mut DrawList::default(),
             field,
-            Some(bar),
+            &[bar],
             HudInput::default(),
             &mut Press::default(),
             AlertData {

@@ -1401,10 +1401,12 @@ impl Hud {
             }
         }
         let first_badge = self.over.len();
+        let panel = data.hero.as_ref().and_then(|h| hero::panel(foot, h.view));
+        let solid: Vec<Rect> = group_bar.into_iter().chain(panel).collect();
         alerts::draw(
             draw,
             layout.field,
-            group_bar,
+            &solid,
             input,
             &mut self.press,
             data.alerts,

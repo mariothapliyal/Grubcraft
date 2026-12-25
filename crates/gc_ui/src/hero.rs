@@ -196,6 +196,14 @@ pub fn panel_top(bar_top: i32, view: bool) -> i32 {
     }
 }
 
+/// The whole panel, with its Hero view button or without; `None` when it is
+/// not drawn.
+pub fn panel(bar_top: i32, view: bool) -> Option<Rect> {
+    let r = panel_rect(bar_top);
+    let top = panel_top(bar_top, view);
+    (r.y >= 0).then(|| Rect::new(r.x, top, r.w, r.bottom() - top))
+}
+
 /// Where the Hero view button stands on the panel; `None` on a screen too
 /// short for it.
 pub fn view_button(bar_top: i32) -> Option<Rect> {
