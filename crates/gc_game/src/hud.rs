@@ -1857,6 +1857,14 @@ impl Running {
         let marks = draw.quads.len() - before;
         draw.quads.rotate_right(marks);
         self.hud.plates = plates;
+        // A Siege's title, lower left, clear of the minimap and the
+        // button over it.
+        let foot = (self.hud.hud.islands().iter())
+            .filter(|r| r.x < screen.0 / 3 && r.y > screen.1 / 2)
+            .map(|r| r.y)
+            .min()
+            .unwrap_or(screen.1 * 88 / 100);
+        self.titles.draw(&mut self.hud.draw, screen, foot - 68);
         let asked = self.hud.draw.quads.len() + self.hud.draw.dropped;
         self.hud.quad_peak = self.hud.quad_peak.max(asked);
         if self.hud.draw.dropped > 0 && !self.hud.drop_told {

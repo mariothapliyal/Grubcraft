@@ -521,6 +521,7 @@ impl Running {
             // Mercenary companies hired, unpaid, gone or turned.
             news.extend(self.company_news());
         }
+        self.siege_title_events(old_news);
         // Old news is not refused again either.
         if let (Some(why), false) = (refused, old_news) {
             self.refuse(why.to_string());

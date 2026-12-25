@@ -180,6 +180,12 @@ impl Running {
             self.commander = false;
             return;
         }
+        // A Siege's title is shown while the field is.
+        // `GC_OPENING_AT` holds it too, for screenshots.
+        let held = self.opening_held.is_some() && self.titles.settled();
+        if !held && !self.paused && !self.menu_open && self.post_game.is_none() {
+            self.titles.advance(dt);
+        }
         // The unit viewer's camera orbits the model on show.
         if let Some(viewer) = &mut self.viewer {
             self.hands.glide.stop();

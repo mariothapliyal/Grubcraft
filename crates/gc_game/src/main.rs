@@ -932,6 +932,10 @@ struct Running {
     siege: siege::Siege,
     /// The breaches and gates lately told, so a run of falling walls is one.
     breaches: siege_ui::Breaches,
+    /// The Siege's titles, showing and waiting (see [`siege_titles`]).
+    titles: siege_titles::Titles,
+    /// Whether the attackers have been in the last objective yet.
+    keep_entered: bool,
     /// A Siege's opening flight, while it flies (see [`opening`]).
     opening: Option<opening::Opening>,
     /// Whether matches open with it, and `GC_OPENING_AT`: the second of it

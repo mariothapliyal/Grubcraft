@@ -420,6 +420,8 @@ impl App {
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
             breaches: siege_ui::Breaches::default(),
+            titles: siege_titles::Titles::default(),
+            keep_entered: false,
             opening: None,
             // A measured run (`--frames`) has no opening, unless a
             // screenshot asks for one.

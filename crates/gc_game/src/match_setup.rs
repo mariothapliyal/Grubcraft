@@ -450,6 +450,7 @@ impl Running {
             self.take_in(past);
         } else if let Some(hour) = opening_hour.filter(|_| self.opens) {
             self.begin_opening(hour);
+            self.siege_start_title(hour);
         }
         if let Some(note) = map_note {
             self.tell(note.into());
@@ -516,6 +517,8 @@ impl Running {
             arrows,
             siege,
             breaches,
+            titles,
+            keep_entered,
             opening,
             opens: _,
             opening_held: _,
@@ -710,6 +713,8 @@ impl Running {
         *arrows = field::Arrows::new(field::MAX_STUCK);
         siege.clear();
         *breaches = Default::default();
+        titles.clear();
+        *keep_entered = false;
         *opening = None;
         *skip_release = None;
         *gate_swings = Default::default();

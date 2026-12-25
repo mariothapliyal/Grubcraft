@@ -402,6 +402,9 @@ impl Running {
             return;
         };
         opening.t = held.unwrap_or(opening.t + dt);
+        if rejoining {
+            self.titles.clear();
+        }
         if opening.over() || rejoining {
             self.opening = None;
         }
