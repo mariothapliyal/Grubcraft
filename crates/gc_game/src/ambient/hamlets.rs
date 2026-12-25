@@ -157,7 +157,7 @@ impl Ground<'_> {
 
     /// Whether a tile (row by row) is woods, thicket or not.
     fn wooded(&self, tile: usize) -> bool {
-        self.map.cover.get(tile) == Some(&(gc_sim::Cover::Wood as u8)) || self.map.is_thicket(tile)
+        self.map.is_wood(tile) || self.map.is_thicket(tile)
     }
 }
 
@@ -585,6 +585,21 @@ impl Hamlets {
     /// how the simulation's hamlets find their scenery.
     pub fn site_at(&self, p: Vec2) -> Option<usize> {
         (0..self.sites.len()).find(|&i| self.sites[i].0.distance(p) <= 1.5)
+    }
+
+    /// The same hamlets with nothing burnt yet.
+    pub fn unburnt(&self) -> Hamlets {
+        let n = self.sites.len();
+        Hamlets {
+            sites: (self.sites.iter().zip(&self.fresh))
+                .map(|((centre, _), models)| (*centre, models.clone()))
+                .collect(),
+            sizes: self.sizes.clone(),
+            reaches: self.reaches.clone(),
+            ruined: vec![None; n],
+            fresh: self.fresh.clone(),
+            simulated: vec![false; n],
+        }
     }
 
     /// Whether site `i` has been ruined.

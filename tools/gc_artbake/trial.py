@@ -72,7 +72,7 @@ LOOKS = {
 # The clip files corrected for the Ember men's own skeleton, and the units
 # with a file of their own for every way to die (fight-library/FIXED.md).
 FIXED = ("ember-men-moves-2 ember-men-katana-3 ember-men-spear-3 men-shield-1 oni-kanabo-1 ember-men-victims-2 "
-         "ember-men-victims-3 ember-men-victims-4 ember-men-victims-5 ember-men-victims-pike-1 "
+         "ember-men-victims-3 ember-men-victims-4 ember-men-victims-5 ember-men-victims-6 ember-men-victims-pike-1 "
          "ember-men-reactions-1").split()
 EMBER_MEN = {"Katana Samurai", "Yari Ashigaru", "The Ronin", "Hands", "Spectral Samurai", "Oni-Bound"}
 OWN_DEATHS = {"Bone Pikes": "bone-pikes", "Grubfolk Militia": "grubfolk-militia",
@@ -313,13 +313,15 @@ def corrected(name, entry, sets, shared):
             sets[f"{n}, fixed"] = fixed(sets[n][0]), sets[n][1]
         names = [f"{n}, fixed" for n in names]
     elif own:
-        file = f"grubcraft/fight-library/foes/{OWN_DEATHS[own]}-deaths-fixed.glb"
-        mine = {a["name"] for a in glb(shared / file)[0]["animations"]}
+        files = [f"grubcraft/fight-library/foes/{OWN_DEATHS[own]}-deaths{n}-fixed.glb" for n in ("", "-2")]
+        mine = {a["name"]: f for f in files for a in glb(shared / f)[0]["animations"]}
         anim = lambda m: re.match(r'\(anim: "([^"]+)"', m)[1]
         now = []
         for n in names:
             source, moves = sets[n]
             theirs, left = [m for m in moves if anim(m) in mine], [m for m in moves if anim(m) not in mine]
+            # (A set's moves are all in one of the two files.)
+            file = mine[anim(theirs[0])] if theirs else None
             for made, at, some in ((f"{n}, {own}", f"shared:{file}", theirs), (f"{n}, rest", source, left)):
                 if some:
                     sets[made] = at, some

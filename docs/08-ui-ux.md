@@ -278,6 +278,7 @@ Built with the match kit (`gc_ui::match_kit`, `gc_game/src/match_kit.rs`). Chat 
 
 ## Post-game
 
+- **The war scroll** opens first ([54](54-war-scroll.md)): the match told on a long ink scroll, saved as a picture on request. The report is a button away.
 - The headline ("Victory", "Defeat") is a great title on a gold or red band once the match is won or lost.
 - Summary: winner, graphs (income, army value, supply over time), key battles list with "Watch" and "Restage this battle" buttons, MVP regiment (most kills), funniest stat ("Most Grub lost to raids").
 - Save replay (automatic).

@@ -99,13 +99,39 @@ pub(crate) fn read(
     slice.map_async(wgpu::MapMode::Read, |_| {});
     device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
     let mapped = slice.get_mapped_range().ok()?;
-    Some(
-        mapped
-            .chunks_exact(padded as usize)
-            .flat_map(|r| &r[..row as usize])
-            .copied()
-            .collect(),
-    )
+    let mut out = Vec::with_capacity(row as usize * height as usize);
+    for r in mapped.chunks_exact(padded as usize) {
+        out.extend_from_slice(&r[..row as usize]);
+    }
+    Some(out)
+}
+
+/// The world as a frame drew it, before the interface: sRGB, RGBA bytes.
+pub struct Photograph {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
+pub(crate) fn photograph(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    picture: &wgpu::Texture,
+) -> Option<Photograph> {
+    let mut rgba = read(device, queue, picture)?;
+    if matches!(
+        picture.format(),
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+    ) {
+        for px in rgba.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+    }
+    Some(Photograph {
+        width: picture.width() as usize,
+        height: picture.height() as usize,
+        rgba,
+    })
 }
 
 /// `GC_SHOT=N[+M...]:PATH` (a dev knob): the frames, counted from the first
@@ -162,17 +188,10 @@ pub(crate) fn shoot(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::
     if !frames.contains(&now) {
         return;
     }
-    let Some(mut px) = read(device, queue, texture) else {
+    let Some(Photograph { mut rgba, .. }) = photograph(device, queue, texture) else {
         return;
     };
-    let bgra = matches!(
-        texture.format(),
-        wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm
-    );
-    for p in px.as_chunks_mut::<4>().0 {
-        if bgra {
-            p.swap(0, 2);
-        }
+    for p in rgba.as_chunks_mut::<4>().0 {
         p[3] = 255;
     }
     let save = || -> Result<(), Box<dyn std::error::Error>> {
@@ -184,7 +203,7 @@ pub(crate) fn shoot(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::
         );
         png.set_color(png::ColorType::Rgba);
         png.set_depth(png::BitDepth::Eight);
-        png.write_header()?.write_image_data(&px)?;
+        png.write_header()?.write_image_data(&rgba)?;
         Ok(())
     };
     if let Err(e) = save() {

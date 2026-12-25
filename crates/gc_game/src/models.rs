@@ -1612,6 +1612,71 @@ mod tests {
     }
 
     #[test]
+    fn riders_and_heroes_kill_men_and_riders_die_in_the_saddle() {
+        let models = load().unwrap();
+        let clips = Clips::new(&models);
+        let by = |name: &str| models.by_name(name).unwrap();
+        let kills = |killer: &str, victim: &str, n: usize| {
+            let (k, v) = (by(killer), by(victim));
+            let own = clips.best_kills(k, v).count();
+            assert!(own >= n, "{killer} on {victim}: {own}");
+            for seed in 0..own as u32 {
+                let p = clips.kill_pair(k, v, seed).unwrap();
+                assert_eq!((p.kill.act, p.killed.act), (Act::Kill, Act::Killed));
+                assert_eq!(p.kill.frames, p.killed.frames);
+                assert!((0.1..0.5).contains(&p.contact), "{killer}: {}", p.contact);
+            }
+        };
+        let riders = [
+            "Mounted Samurai",
+            "The Daimyo",
+            "Yabusame Riders",
+            "Glass Striders",
+            "Debt Collectors",
+        ];
+        // A rider has two or more ways to kill a man on foot and one to
+        // knock another rider down, and falls to swords and spears.
+        for rider in riders {
+            for man in [
+                "Katana Samurai",
+                "Yumi Ashigaru",
+                "Tuner",
+                "Grubfolk Militia",
+            ] {
+                kills(rider, man, 2);
+            }
+            for other in riders {
+                kills(rider, other, 1);
+            }
+            for man in [
+                "Katana Samurai",
+                "Yari Ashigaru",
+                "The Ronin",
+                "Bone Pikes",
+                "Grubfolk Militia",
+            ] {
+                kills(man, rider, 1);
+            }
+        }
+        // Every hero has a kill of his own.
+        for hero in crate::data::load()
+            .conquest_units
+            .iter()
+            .filter(|u| u.hero())
+        {
+            for man in [
+                "Katana Samurai",
+                "Tuner",
+                "Bone Pikes",
+                "Grubfolk Militia",
+                "The Usurer",
+            ] {
+                kills(hero.name(), man, 1);
+            }
+        }
+    }
+
+    #[test]
     fn a_soldier_varies_his_blows_and_his_regiment_its_staggers() {
         let models = load().unwrap();
         let clips = Clips::new(&models);

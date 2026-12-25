@@ -44,7 +44,6 @@
 use std::sync::OnceLock;
 
 use gc_map::def::Land;
-use gc_sim::Cover;
 use gc_sim::hamlets::HamletKind;
 use gc_sim::sites::SiteKind;
 use glam::Vec2;
@@ -270,7 +269,7 @@ fn lands_of(map: &gc_map::Map) -> Vec<(String, Vec2)> {
         for y in cy - LAND_REACH..cy + LAND_REACH {
             for i in y * tiles + cx - LAND_REACH..y * tiles + cx + LAND_REACH {
                 same += u32::from(map.land_at(i) == Some(land));
-                woods += u32::from(map.cover.get(i) == Some(&(Cover::Wood as u8)));
+                woods += u32::from(map.is_wood(i));
             }
         }
         let all = (4 * LAND_REACH * LAND_REACH) as f32;

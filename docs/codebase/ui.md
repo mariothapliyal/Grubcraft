@@ -5,7 +5,8 @@ For a developer new to the area. Sizes are lines including tests, as of 2026-12-
 ## The shape of it
 
 - `crates/gc_ui` (about 21,800 lines) lays out and draws every menu, the battle HUD, the Guide, the lobby, the match report and the Place panel. It has no GPU code and knows nothing of the simulation. It depends only on `gc_data`, `gc_platform`, `gc_type`, `ron` and `serde`.
-- `crates/gc_type` holds the two typefaces, their measures (`set`, `advance`, `width`, `baseline`) and their rasteriser.
+- `crates/gc_scroll` paints the war scroll on the CPU ([54](../54-war-scroll.md)).
+- `crates/gc_type` holds the two typefaces and the war scroll's, their measures (`set`, `advance`, `width`, `baseline`) and their rasteriser.
 - `crates/gc_game/src` holds the glue: it reads the world, fills plain structs (`HudData`, `GuideData`, `PostGame` and so on), hands them to `gc_ui`, and turns the events that come back into simulation commands. Most of it is `impl Running` spread over many files.
 - `crates/gc_render` draws the result. `ui_text.rs` and `shaders/ui.wgsl` draw the UI (`Renderer::set_ui`), where kinds 5 to 14 are the textured look (`ui_text/skin.rs`); `overlay.rs` and `shaders/overlay.wgsl` draw the developer overlay's text (`Renderer::set_overlay`).
 - `gc_net` depends on `gc_ui`, because the lobby model and the `Network` trait live in `gc_ui::lobby`. `gc_match` reads the lobby types and `PLAYER_COLORS` from there too.
@@ -49,6 +50,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `guide_data.rs`, `mechanics_data.rs` | Join rosters, `data/guide/*.ron` and simulation constants into `GuideData`. `blurb_book` and `tip_book` feed tooltips and building tips |
 | `coach.rs` | The First Harvest tutorial and the contextual hints, both decided from one `Snapshot` |
 | `load_tips.rs` | The tips the loading screen shows (their rules are in `quick-reference.md`) |
+| `tale.rs`, `war_scroll.rs` | The war scroll: its words from the `Chronicle`, and the photographs of the past ([54](../54-war-scroll.md)) |
 | `post_game.rs` | Builds the match report from the `Chronicle`; opens it, and runs Watch and Restage |
 | `siege_ui.rs`, `titan_ui.rs`, `company_ui.rs`, `parley.rs`, `site_ui.rs`, `sky_news.rs` | Words, marks, tooltips and news of each system |
 | `camp_marks.rs`, `hamlet_marks.rs`, `site_marks.rs` | Remembered views of world sites, for fog |

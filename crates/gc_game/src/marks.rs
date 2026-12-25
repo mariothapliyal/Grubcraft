@@ -305,7 +305,11 @@ impl Running {
                             self.cinema
                                 .blow(l.centre(), focus, distance, cinema::BUILDING_FELL);
                             self.director.note(l.centre(), director::BUILDING_FELL);
-                            self.scars.scorch(l.min, l.max, 1.0);
+                            // (The ground's marks are the match's, not the war
+                            // scroll's stage's.)
+                            if !self.on_stage() {
+                                self.scars.scorch(l.min, l.max, 1.0);
+                            }
                             let gate = l.part == crate::ambient::town::Part::Gate;
                             let wall = l.role == gc_sim::structures::Role::Wall;
                             if (gate || wall)
