@@ -24,7 +24,7 @@ use gc_sim::{
 const MAP: i32 = 64;
 const SECOND: u32 = gc_sim::TICKS_PER_SECOND;
 const WATER: u16 = 256;
-const START_GRUB: u32 = 1000;
+const START_GRUB: u32 = 5_000;
 /// The low ground beside the river, when it is floodplain: a little above
 /// the river's line (floodplain lies under a tile above it).
 const PLAIN: u16 = WATER + 32;
@@ -267,7 +267,7 @@ fn land(l: Land) -> World {
                 ..ConquestUnit::default()
             },
         ],
-        structures: 128,
+        structures: 512,
         start,
         ..ConquestSetup::default()
     }));
@@ -1476,5 +1476,105 @@ fn a_bridge_keeps_off_a_channel() {
             },
         );
         assert_eq!(laid, !dug);
+    }
+}
+
+/// The water is let in last: a tile next to one still to dig stays dry, so
+/// the workers get to every tile of a moat, however it is drawn.
+#[test]
+fn workers_dig_every_tile_of_a_moat() {
+    let east = |x: i32, y: i32| ((x, y), (x + 24, y));
+    let r = RIVER.end;
+    let plans: [(&str, &[((i32, i32), (i32, i32))]); 7] = [
+        ("one row", &[((20, r), (20, r + 14))]),
+        ("two rows", &[((20, r), (20, r + 14)), ((21, r), (21, r + 14))]),
+        (
+            "three rows",
+            &[
+                ((20, r), (20, r + 14)),
+                ((22, r), (22, r + 14)),
+                ((21, r), (21, r + 14)),
+            ],
+        ),
+        ("a corner", &[((20, r), (20, r + 10)), east(20, r + 11)]),
+        (
+            "round a town",
+            &[
+                ((20, r), (20, r + 16)),
+                ((21, r + 16), (36, r + 16)),
+                ((36, r), (36, r + 15)),
+            ],
+        ),
+        (
+            "two rows round a camp, the inner first",
+            &[
+                ((21, r), (21, r + 12)),
+                ((22, r + 12), (32, r + 12)),
+                ((32, r), (32, r + 11)),
+                ((22, r), (31, r)),
+                ((20, r), (20, r + 13)),
+                ((21, r + 13), (33, r + 13)),
+                ((33, r), (33, r + 12)),
+            ],
+        ),
+        (
+            "three rows round a camp, the outer last",
+            &[
+                ((21, r), (21, r + 12)),
+                ((22, r + 12), (32, r + 12)),
+                ((32, r), (32, r + 11)),
+                ((22, r), (31, r)),
+                ((20, r), (20, r + 13)),
+                ((21, r + 13), (33, r + 13)),
+                ((33, r), (33, r + 12)),
+                ((19, r), (19, r + 14)),
+                ((20, r + 14), (34, r + 14)),
+                ((34, r), (34, r + 13)),
+            ],
+        ),
+    ];
+    for (name, lines) in plans {
+        for hands in [1, 4] {
+            let mut w = land(Land {
+                map: 96,
+                plain: true,
+                wooded: false,
+                ..base()
+            });
+            hall(&mut w);
+            let men: Vec<_> = (0..hands).map(|k| worker(&mut w, 26 + k, r + 6)).collect();
+            let c = |v: i32| (2 * v + 1) as i16;
+            let mut asked = 0;
+            for (k, &(from, to)) in lines.iter().enumerate() {
+                let path =
+                    DrawnPath::new(&[(c(from.0), c(from.1)), (c(to.0), c(to.1))], |_| true)
+                        .unwrap();
+                asked += path.wall_tiles().len();
+                let regiment = Some(men[k % men.len()]);
+                let draw = Command::DrawLine {
+                    regiment,
+                    building: CHANNEL,
+                    path,
+                    width: 1,
+                };
+                assert!(order(&mut w, draw), "{name}");
+            }
+            // (A player sends whoever is done to the next one undug.)
+            for _ in 0..80 {
+                let structure = (w.structures().unwrap().iter())
+                    .find(|s| s.building == CHANNEL && s.built_percent < 100)
+                    .map(|s| s.handle);
+                let Some(structure) = structure else { break };
+                let idle: Vec<_> = w.idle_workers(0).collect();
+                for regiment in idle {
+                    order(&mut w, Command::Construct { regiment, structure });
+                }
+                run(&mut w, 5);
+            }
+            run(&mut w, 2);
+            let dug = w.channels().count();
+            let full = w.channels().filter(|c| c.1).count();
+            assert_eq!((dug, full), (asked, asked), "{name}, {hands} at work");
+        }
     }
 }
