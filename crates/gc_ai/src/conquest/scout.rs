@@ -12,7 +12,7 @@ use glam::Vec2;
 use super::strategy::Scouting;
 use super::{Sense, spymaster};
 use crate::orders::{ROUTINE, Want};
-use crate::perception::{Seen, fx, v2};
+use crate::perception::{Seen, fx, segment_distance, v2};
 
 /// The scout needs an army of at least this many fighters (itself counted)
 /// before it is taken from it: a level that scouts all game can spare one
@@ -20,6 +20,9 @@ use crate::perception::{Seen, fx, v2};
 /// the first waves decide the early game.
 const MIN_ARMY: usize = 2;
 const MIN_ARMY_EARLY: usize = 4;
+/// Once it has seen every start, a level that scouts all game keeps one out
+/// only from an army this big.
+const SPARE_ARMY: usize = 10;
 /// How far a regiment sees a base from.
 const SIGHT: f32 = 38.0;
 /// A place counts as looked at once a regiment of its own comes this near.
@@ -53,6 +56,19 @@ const STALE: f32 = 45.0;
 /// How much of the time a place would take to reach counts against it, as a
 /// share of the time since it was last seen.
 const TRAVEL_COST: f32 = 0.5;
+/// It keeps this far from a creep camp not yet cleared: what wakes one,
+/// the depth of its own ranks and a little more.
+const CAMP_BERTH: f32 = gc_sim::camps::AGGRO_TILES as f32 + 8.0;
+/// And from an enemy building it has seen: a tower's reach and a little
+/// more, any other so as not to walk into it.
+const TOWER_BERTH: f32 = 3.0;
+const TOWN_BERTH: f32 = 10.0;
+/// Standing still this long on its way, it can't get to where it is going.
+const STUCK: u32 = 8 * TICKS_PER_SECOND;
+/// It turns for the next point of its way within this many tiles of one,
+/// and the points lie at most this far apart.
+const TURN: f32 = 8.0;
+const STRETCH: f32 = 70.0;
 /// The group of the scout's orders (the army's are brigade groups, see
 /// `crate::orders::brigade_group`).
 const GROUP: u32 = u32::MAX - 9;
@@ -167,6 +183,11 @@ pub struct Scout {
     /// The place it was last driven back from on the way to it. It is kept
     /// from one trip to the next, and from one regiment to the next.
     driven_back: Option<usize>,
+    /// The points its way to the place leads by, the last first: round the
+    /// creep camps, which kill a lone regiment and follow it home.
+    way: Vec<Vec2>,
+    /// Where it was when it last got anywhere, and the tick.
+    stood: (Vec2, u32),
     /// The tick it took its regiment (the first time).
     taken: Option<u32>,
     home: Option<Vec2>,
@@ -274,7 +295,22 @@ impl Scout {
         // An early scout has a limit on how long it stays out.
         let returning = matches!(self.duty.leg(), Some(Leg::Returning { .. }));
         if early && !returning && self.taken.is_some_and(|t| s.now >= t + EARLY_LIMIT) {
-            self.duty.set_leg(Leg::Returning { since: s.now });
+            self.go_home(s, pos, rally);
+        }
+        // With every start seen, it scouts on only while the army can spare
+        // it: with the regiments few it comes home to fight.
+        if !early && !returning && !self.asked() && !self.spares(fighters.len()) {
+            self.go_home(s, pos, rally);
+        }
+        if let Some(Leg::Returning { since }) = self.duty.leg() {
+            // Back at the rally point it gives the regiment back (an early
+            // scout for good), before it thinks of falling back: with an enemy
+            // at home the army needs it.
+            let late = s.now >= since + HOME_LIMIT;
+            if late || rally.is_none_or(|r| r.distance(pos) <= HOME) {
+                self.duty = if early { Duty::Done } else { Duty::Unsent };
+                return;
+            }
         }
         // Enemy fighters near: fall back, and leave the place it was going
         // to alone for a while.
@@ -296,6 +332,26 @@ impl Scout {
         if self.duty.falling_back(s.now) {
             return;
         }
+        // Stuck short of a point of its way (a building it couldn't know of
+        // stands there): on to the next, or the place can't be got to.
+        if self.stood.0.distance(pos) >= 2.0 {
+            self.stood = (pos, s.now);
+        } else if let Some(Leg::Travelling { target, .. }) = self.duty.leg()
+            && s.now >= self.stood.1 + STUCK
+        {
+            self.stood.1 = s.now;
+            if self.way.len() > 1 {
+                self.way.pop();
+            } else {
+                self.leave(target, s.now);
+                self.duty.set_leg(Leg::Choosing);
+            }
+        }
+        // On to the next point of its way before it gets to this one, so it
+        // never stops; the last is the place itself.
+        while self.way.len() > 1 && self.way.last().is_some_and(|p| p.distance(pos) <= TURN) {
+            self.way.pop();
+        }
         // Where it was going: reached, given up on, or its place now has a
         // friend's building by it.
         if let Some(Leg::Travelling {
@@ -312,17 +368,14 @@ impl Scout {
                 self.duty.set_leg(Leg::Choosing);
             }
         }
-        if let Some(Leg::Returning { since }) = self.duty.leg() {
-            // Back at the rally point it gives the regiment back, for good.
-            let late = s.now >= since + HOME_LIMIT;
-            if late || rally.is_none_or(|r| r.distance(pos) <= HOME) {
-                self.duty = Duty::Done;
-            }
-            return;
-        }
         if self.duty.leg() == Some(Leg::Choosing) {
             if let Some(t) = self.next(s, pos) {
-                let d = self.places[t].at.distance(pos);
+                self.way = way_there(s, pos, self.places[t].at);
+                self.stood = (pos, s.now);
+                let stops = std::iter::once(pos).chain(self.way.iter().rev().copied());
+                let d: f32 = (stops.clone().zip(stops.skip(1)))
+                    .map(|(a, b)| a.distance(b))
+                    .sum();
                 let trip_ends =
                     s.now + ((d / pace.max(0.5)) * 2.0 + 30.0) as u32 * TICKS_PER_SECOND;
                 self.duty.set_leg(Leg::Travelling {
@@ -331,9 +384,15 @@ impl Scout {
                 });
             } else if early && self.starts_left() == 0 {
                 // It has seen what it was sent for.
-                self.duty.set_leg(Leg::Returning { since: s.now });
+                self.go_home(s, pos, rally);
             }
         }
+    }
+
+    /// Call it home, by a way as safe as the one out.
+    fn go_home(&mut self, s: &Sense, pos: Vec2, rally: Option<Vec2>) {
+        self.way = rally.map_or_else(Vec::new, |r| way_there(s, pos, r));
+        self.duty.set_leg(Leg::Returning { since: s.now });
     }
 
     /// The orders for its regiment now, if it has one.
@@ -350,9 +409,13 @@ impl Scout {
             (self.home.or(rally), ROUTINE + 1)
         } else {
             match leg {
-                Leg::Travelling { target, .. } => (Some(self.places[target].at), ROUTINE),
+                Leg::Travelling { target, .. } => {
+                    let next = self.way.last().copied();
+                    (Some(next.unwrap_or(self.places[target].at)), ROUTINE)
+                }
                 // Nothing worth a look just now: it stays where it is.
                 Leg::Choosing if self.level != Scouting::Early => return,
+                Leg::Returning { .. } if self.way.len() > 1 => (self.way.last().copied(), ROUTINE),
                 Leg::Choosing | Leg::Returning { .. } => (rally.or(self.home), ROUTINE),
             }
         };
@@ -423,6 +486,9 @@ impl Scout {
         if done || !asked && fighters.len() < min_army {
             return;
         }
+        if self.level == Scouting::Always && !asked && !self.spares(fighters.len()) {
+            return;
+        }
         // One early look is for finding where the enemies are: with a single
         // start they could hold, the map has told it already.
         if self.level == Scouting::Early && !asked && self.starts_left() < unknown_starts {
@@ -448,6 +514,15 @@ impl Scout {
             };
             self.taken.get_or_insert(s.now);
         }
+    }
+
+    /// Whether an army of so many regiments can do without one, for a level
+    /// that scouts all game: for a first look at the starts always, then only
+    /// a big one. (A regiment gone from an army of four is a quarter of it: a
+    /// General that always had one out beat a Veteran 117 to 51 over the four
+    /// factions, one that keeps to this 139 to 20.)
+    fn spares(&self, regiments: usize) -> bool {
+        self.starts_left() > 0 || regiments >= SPARE_ARMY
     }
 
     /// How many starts an enemy might hold that none of its regiments has
@@ -553,10 +628,69 @@ impl Scout {
                         format!("lost, waiting for a spare regiment, {tally}")
                     }
                 }
-                Duty::Unsent => "none yet".to_string(),
+                Duty::Unsent if self.taken.is_some() => {
+                    format!("home until the army is bigger, {tally}")
+                }
+                Duty::Unsent => format!("none yet, {tally}"),
             }
         }
     }
+}
+
+/// The points of the way from `from` to `to` that keeps clear of the creep
+/// camps and the enemy towns it has seen, the last first (see
+/// [`Scout::way`]).
+fn way_there(s: &Sense, from: Vec2, to: Vec2) -> Vec<Vec2> {
+    let camps = (super::guarded_posts(s).into_iter()).map(|c| (c, CAMP_BERTH));
+    let towns = (spymaster::enemy_buildings(s).into_iter())
+        .map(|b| (b.at, (b.range() + TOWER_BERTH).max(TOWN_BERTH)));
+    // (What stands by the place itself can't be gone round: shunned, it
+    // sent the search over the whole map first.)
+    let shun: Vec<(Vec2, f32)> = (camps.chain(towns))
+        .filter(|&(at, berth)| at.distance(to) > berth && at.distance(from) > berth)
+        .collect();
+    let clear = |a: Vec2, b: Vec2| {
+        (shun.iter()).all(|&(c, berth)| segment_distance(c, a, b) >= berth - 1.0)
+    };
+    if clear(from, to) {
+        return vec![to];
+    }
+    turns(from, to, &s.terrain.way_round(from, to, &shun), clear)
+}
+
+/// The fewest points that say the way of `tiles` from `from` to `to`, the
+/// last first: the walk between two of them finds its own way, so the
+/// straight line between them must be `clear`.
+fn turns(from: Vec2, to: Vec2, tiles: &[Vec2], clear: impl Fn(Vec2, Vec2) -> bool) -> Vec<Vec2> {
+    let mut way = Vec::new();
+    let mut at = from;
+    let mut rest = tiles;
+    while !rest.is_empty() {
+        // The furthest point the straight walk to is clear and is about as
+        // long as the way itself: with rock or water between, the walk
+        // could go the other way round.
+        let (mut long, mut last) = (0.0, at);
+        let mut take = 1;
+        for (k, &p) in rest.iter().enumerate() {
+            long += last.distance(p);
+            last = p;
+            let straight = at.distance(p);
+            if straight > STRETCH {
+                break;
+            }
+            if long <= 1.15 * straight + 2.0 && (clear(at, p) || straight <= TURN) {
+                take = k + 1;
+            }
+        }
+        at = rest[take - 1];
+        way.push(at);
+        rest = &rest[take..];
+    }
+    // (The place itself, not the tile it is on.)
+    way.pop();
+    way.push(to);
+    way.reverse();
+    way
 }
 
 /// A place at `at`, a `start` or not, that nobody has looked at yet.
@@ -667,6 +801,41 @@ mod tests {
         );
         assert_eq!(compass(home, home + Vec2::new(-50.0, 0.0)), Some("west"));
         assert_eq!(compass(home, home + Vec2::new(5.0, 5.0)), None);
+    }
+
+    #[test]
+    fn a_way_round_a_camp_is_walked_in_a_few_clear_stretches() {
+        let side = 128 * gc_sim::nav::CELLS_PER_TILE as usize;
+        let ground = crate::terrain::Terrain::new(&vec![gc_sim::nav::OPEN; side * side], 128);
+        let (from, to, camp) = (
+            Vec2::new(20.5, 60.5),
+            Vec2::new(110.5, 60.5),
+            Vec2::new(60.0, 61.0),
+        );
+        let clear = |a, b| segment_distance(camp, a, b) >= CAMP_BERTH - 1.0;
+        let tiles = ground.way_round(from, to, &[(camp, CAMP_BERTH)]);
+        let mut way = turns(from, to, &tiles, clear);
+        assert_eq!(way[0], to, "the last first");
+        assert!(way.len() <= 8, "{way:?}");
+        way.push(from);
+        for w in way.windows(2) {
+            assert!(clear(w[1], w[0]) || w[0].distance(w[1]) <= TURN, "{w:?}");
+        }
+        // With nothing to say the way by, straight there.
+        assert_eq!(turns(from, to, &[], clear), vec![to]);
+    }
+
+    #[test]
+    fn a_small_army_spares_a_scout_only_to_find_the_enemy() {
+        let at = Vec2::new(50.0, 50.0);
+        let mut scout = Scout {
+            places: vec![place(at, true), place(at * 2.0, false)],
+            ..Scout::default()
+        };
+        assert!(scout.spares(MIN_ARMY));
+        scout.places[0].seen = Some(100);
+        assert!(!scout.spares(SPARE_ARMY - 1));
+        assert!(scout.spares(SPARE_ARMY));
     }
 
     #[test]
