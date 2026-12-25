@@ -240,8 +240,10 @@ impl Throne {
         Some(since + EXILE_TICKS)
     }
 
+    /// Whether `party` is out. Asked of any number an order may carry, so
+    /// one that is no party's is never out.
     pub(crate) fn is_out(&self, party: PlayerId) -> bool {
-        self.out & (1 << party) != 0
+        usize::from(party) < MAX_PARTIES && self.out & (1 << party) != 0
     }
 
     /// The parties that are out, as a bitmask.
