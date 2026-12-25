@@ -1125,6 +1125,30 @@ impl Terrain {
         i32::from(self.tile_level(x, y)) + i32::from(self.rise) - i32::from(self.low)
     }
 
+    /// The map's edge in tiles, 0 on flat ground.
+    pub(crate) fn edge(&self) -> i32 {
+        self.tiles
+    }
+
+    /// How high the ground of a tile on the map stands, or its water where
+    /// that is higher: `rise_at` of [`crate::lines`], for many tiles.
+    pub(crate) fn rises(&self) -> impl Fn(i32, i32) -> i32 + '_ {
+        let (height, levels, side) = (&self.height[..], &self.levels[..], self.tiles);
+        let (own, up) = (
+            !levels.is_empty(),
+            i32::from(self.rise) - i32::from(self.low),
+        );
+        let line = i32::from(self.water_level);
+        move |x, y| {
+            let i = (y * side + x) as usize;
+            let level = match own {
+                true if levels[i] != 0 => i32::from(levels[i]),
+                _ => line,
+            };
+            i32::from(height[i]).max(level + up)
+        }
+    }
+
     /// Whether any tile has water at its own level rather than the map's
     /// line.
     pub fn has_own_levels(&self) -> bool {
