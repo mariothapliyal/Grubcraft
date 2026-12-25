@@ -2252,7 +2252,14 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // Marks on the ground (and none on rock): mud where rain has soaked it,
     // worn tracks of bare dirt where armies have marched, turned earth where
     // trees were felled, scorch.
-    let scar_uv = xz / f32(textureDimensions(scar_map).x);
+    var scar_uv = xz / f32(textureDimensions(scar_map).x);
+    if REAL {
+        // A mark is kept by the tile: looked up a little aside, by noise, its
+        // edge wanders instead of running straight from tile to tile.
+        let aside = vec2<f32>(vnoise(xz * 0.9), vnoise(xz * 0.9 + vec2<f32>(19.0, 7.0))) - 0.5;
+        let small = vec2<f32>(vnoise(xz * 2.9 + vec2<f32>(5.0, 31.0)), vnoise(xz * 2.9)) - 0.5;
+        scar_uv = (xz + aside * 1.5 + small * 0.6) / f32(textureDimensions(scar_map).x);
+    }
     let scar = textureSampleLevel(scar_map, soft_sampler, scar_uv, 0.0);
     if scar.r + scar.g + scar.b + scar.a > 0.03 && rock < 1.0 {
         let keep = 1.0 - rock;
