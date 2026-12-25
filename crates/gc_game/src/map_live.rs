@@ -258,6 +258,7 @@ impl Running {
                 colour: crate::buildings::heart_color(&heart, &self.parties),
             });
         }
+        marks.extend((self.last_seen_dots()).map(|(at, colour)| Mark::LastSeen { at, colour }));
         let picked = self.selected.regiments();
         for r in self.world.regiments.iter() {
             if !(r.owner == side || self.reveal_all || self.world.sees(side, r.handle)) {

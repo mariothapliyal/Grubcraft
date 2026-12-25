@@ -550,6 +550,7 @@ impl Running {
             land,
             scars,
             tracks,
+            last_seen,
             theme_of_side,
             sky_news,
             debris_told,
@@ -741,6 +742,7 @@ impl Running {
         land.reset();
         scars.reset();
         tracks.reset();
+        last_seen.reset();
         *theme_of_side = None;
         // The last match's weather and fires are no news in this one.
         *sky_news = Default::default();

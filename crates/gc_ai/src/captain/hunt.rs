@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// Looking for an army it can't see ([`Captain::seek_army`]).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Seeking {
+    /// Since when no enemy standing has been in sight.
+    since: Option<u32>,
+    /// Where the army stood when it first had to look: the enemy's side of
+    /// the map is across from it.
+    home: Option<Vec2>,
+    /// Where it is going, and the tick it gives that up.
+    goal: Option<(Vec2, u32)>,
+    /// Places it has been to and found empty, since it last saw anyone.
+    empty: Vec<Vec2>,
+}
+
+/// The army has looked at a place once its line is this near it, tiles.
+const LOOKED_AT: f32 = 12.0;
+/// Two places this near each other are one to look at, tiles.
+const SAME_PLACE: f32 = 25.0;
+
 impl Captain {
     /// Nobody left standing against us: hunters chase routers, everyone
     /// else stands in formation.
@@ -19,6 +38,11 @@ impl Captain {
         self.waiting_since = None;
         let our_c = centroid(ours);
         let sweep = self.search_for(ctx, ours, our_c);
+        let pace = if sweep.is_none() {
+            self.seek_army(ctx, ours, our_c)
+        } else {
+            0.0
+        };
         let mut sweepers: u16 = 0;
         for k in 0..self.members.len() {
             let m = self.members[k];
@@ -48,7 +72,7 @@ impl Captain {
                     }
                     None => (self.place(ctx, m.slot), self.forward),
                 };
-                wants.push(slot_move(m.handle, to, facing, 0.0));
+                wants.push(slot_move(m.handle, to, facing, pace));
             }
             self.members[k] = m;
         }
@@ -100,6 +124,108 @@ impl Captain {
         }
         let (_, spot) = self.search?;
         Some((spot, (spot - our_c).normalize_or(self.forward)))
+    }
+
+    /// An army it can't see, behind a hill or in a wood, may be waiting for
+    /// it as it waits for them, and two armies either side of a ridge would
+    /// stand there for ever. After as long as its general has patience for
+    /// (longer with an ambush laid), it marches in line to where they were
+    /// last seen; having found nobody there, or never having seen them, to
+    /// the far side of the map, its middle and its quarters in turn. The
+    /// pace to march at (the slowest regiment's), 0 while it stands.
+    fn seek_army(&mut self, ctx: &mut Ctx, ours: &[&Seen], our_c: Vec2) -> f32 {
+        let (view, now) = (ctx.view, ctx.view.tick);
+        let tiles = ctx.terrain.map_tiles() as f32;
+        // Routers in sight are chased, and the line stands till they rally.
+        let routers = (view.regiments.iter()).any(|r| view.hostile(ctx.party, r.owner));
+        if !self.roams || !view.enemy_stands || routers || tiles <= 0.0 {
+            self.seeking.since = None;
+            return 0.0;
+        }
+        let since = *self.seeking.since.get_or_insert(now);
+        let home = *self.seeking.home.get_or_insert(our_c);
+        let line = line_centre(&self.members, ours, our_c);
+        let p = ctx.persona;
+        let patience = (6.0 + 20.0 * p.patience() - 5.0 * p.aggression()).max(3.0)
+            + if self.lying_in_wait() {
+                ambush::WAIT_LONGER
+            } else {
+                0.0
+            };
+        if self.seeking.goal.is_none() && ((now - since) as f32) < patience * TICKS {
+            return 0.0;
+        }
+        let pace = (ours.iter())
+            .map(|r| view.unit(r).speed)
+            .fold(f32::MAX, f32::min);
+        if let Some((at, until)) = self.seeking.goal {
+            let there = place_at(ctx, at, self.forward, Vec2::ZERO);
+            if line.distance(there) > LOOKED_AT && now < until {
+                return pace;
+            }
+            self.seeking.empty.push(at);
+        }
+        let empty = &self.seeking.empty;
+        let fresh = |at: Vec2| empty.iter().all(|e| e.distance(at) > SAME_PLACE);
+        let unseen: Vec<&Seen> = view
+            .last_seen()
+            .filter(|f| !f.broken() && fresh(f.pos))
+            .collect();
+        let known = (!unseen.is_empty()).then(|| nearest_army(ctx.party, our_c, &unseen));
+        let share = |x: f32, y: f32| Vec2::new(x, y) * tiles;
+        let places = [
+            Vec2::splat(tiles) - home,
+            share(0.5, 0.5),
+            share(0.25, 0.25),
+            share(0.75, 0.25),
+            share(0.75, 0.75),
+            share(0.25, 0.75),
+        ];
+        let goal = known
+            .filter(|&at| fresh(at))
+            .or_else(|| places.into_iter().find(|&at| fresh(at)));
+        let Some(goal) = goal else {
+            // All looked at, and nobody met: round again.
+            self.seeking.empty.clear();
+            self.seeking.goal = None;
+            return pace;
+        };
+        let goal = ctx.terrain.clamp(goal, 8.0);
+        // Twice as long as the straight way takes, and some more.
+        let time = 2.0 * goal.distance(line) / pace.max(0.5) + 20.0;
+        self.seeking.goal = Some((goal, now + (time * TICKS) as u32));
+        self.leave_hiding();
+        self.started = true;
+        self.forward = (goal - line).normalize_or(self.forward);
+        self.anchor = goal;
+        self.leave_cover();
+        self.layout(ctx);
+        let what = if known.is_some() {
+            "Nobody in sight: marching to where they were last seen"
+        } else {
+            "Nobody in sight: marching to find them"
+        };
+        ctx.journal.note(now, what.to_string());
+        pace
+    }
+
+    /// The enemy is in sight: a line on its way to look for them halts where
+    /// it is, and fights from there.
+    pub(super) fn found_them(&mut self, ctx: &Ctx, ours: &[&Seen]) {
+        let marching = self.seeking.goal.is_some();
+        let home = self.seeking.home;
+        self.seeking = Seeking {
+            home,
+            ..Seeking::default()
+        };
+        if marching {
+            let line = line_centre(&self.members, ours, centroid(ours));
+            self.anchor = ctx.terrain.clamp(line, 4.0);
+            self.posture = Posture::Hold;
+            self.standoff_since = ctx.view.tick;
+            self.leave_cover();
+            self.relayout = true;
+        }
     }
 
     /// Chase the nearest router within the leash. Returns whether it hunts.

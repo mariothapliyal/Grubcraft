@@ -12,7 +12,7 @@ use crate::buildings::price_text;
 use crate::guide_data::{fact, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
-    TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, morale,
+    TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, lines, morale,
     prisoners, relations, shrines, siege, siege_kit, sites, terrain, titan, tricks, vision,
 };
 use gc_ui::guide::GuideEntry;
@@ -255,6 +255,19 @@ fn fog_of_war_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Hills",
+        format!(
+            "Nobody sees over one, but hears within {}",
+            fx_tiles(vision::EARSHOT)
+        ),
+    );
+    fact(
+        &mut f,
+        "Thick woods",
+        format!("No sight through {} tiles of trees", lines::WOOD_DEPTH),
+    );
+    fact(
+        &mut f,
         "In a wood",
         format!(
             "Seen within {} standing, {} marching",
@@ -289,6 +302,21 @@ fn fog_of_war_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Scouts",
+        format!("Spot the hidden from {}% as far", tricks::SCOUT_PERCENT),
+    );
+    fact(
+        &mut f,
+        "Stealthy troops",
+        format!("Spotted from {}% as far", tricks::STEALTHY_PERCENT),
+    );
+    fact(
+        &mut f,
+        "Last seen",
+        format!("The mark stays {}", ticks(crate::last_seen::KEPT)),
+    );
+    fact(
+        &mut f,
         "Ambush",
         format!(
             "Costs the victim {} morale, and its blows deal {}% for {}",
@@ -316,8 +344,9 @@ fn fog_of_war_entry() -> GuideEntry {
         "core",
         "In Conquest you see only what your regiments and buildings can see. A building you have \
          seen stays on the map, and so do the dead and the arrows on the ground; a regiment drops \
-         out of view when it leaves your sight. Woods, tall grass and the dark hide regiments, and \
-         springing out of hiding shakes the victim's nerve.",
+         out of view when it leaves your sight, and a ring marks where it was last seen. Hills, \
+         woods, tall grass and the dark hide regiments in every mode, and springing out of hiding \
+         or over a crest shakes the victim's nerve.",
         f,
         "Morale, Gut Fog, Shrines",
     )

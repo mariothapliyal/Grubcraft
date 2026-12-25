@@ -27,6 +27,9 @@ const STEPS: [(i32, i32); 8] = [
     (-1, -1),
 ];
 
+/// How high above the ground a man's eyes are, in tiles.
+const EYES: f32 = gc_sim::lines::EYES as f32 / gc_sim::terrain::HEIGHT_UNITS as f32;
+
 #[derive(Clone)]
 pub struct Terrain {
     map_tiles: u32,
@@ -41,6 +44,8 @@ pub struct Terrain {
     /// Ground height at each tile's centre, tiles, row by row; empty when
     /// the map has no heights (tests' open planes).
     height: Vec<f32>,
+    /// See [`Terrain::hilly`].
+    hilly: bool,
     /// Ground lower than this is under water: deep water is blocked, the
     /// rest is a ford.
     water_level: f32,
@@ -168,6 +173,7 @@ impl Terrain {
             cost: Vec::new(),
             clear: Vec::new(),
             height: Vec::new(),
+            hilly: false,
             water_level: f32::MIN,
             water_levels: Vec::new(),
             cover: Vec::new(),
@@ -197,6 +203,7 @@ impl Terrain {
             cost: nav.to_vec(),
             clear: vec![0; nav.len()],
             height: Vec::new(),
+            hilly: false,
             water_level: f32::MIN,
             water_levels: Vec::new(),
             cover: Vec::new(),
@@ -222,6 +229,9 @@ impl Terrain {
     pub fn with_heights(mut self, heights: Vec<f32>, water_level: f32) -> Terrain {
         let n = self.map_tiles as usize;
         if heights.len() == n * n && n > 0 {
+            let (lo, hi) =
+                (heights.iter()).fold((f32::MAX, f32::MIN), |(lo, hi), &h| (lo.min(h), hi.max(h)));
+            self.hilly = hi - lo > 2.0 * EYES;
             self.height = heights;
             self.water_level = water_level;
         }
@@ -647,6 +657,27 @@ impl Terrain {
         let x = (p.x.floor() as i32).clamp(0, n - 1);
         let y = (p.y.floor() as i32).clamp(0, n - 1);
         self.height[(y * n + x) as usize]
+    }
+
+    /// Whether the ground rises and falls enough to hide anyone.
+    pub fn hilly(&self) -> bool {
+        self.hilly
+    }
+
+    /// Whether a hill stands between men at `a` and `b`, so that neither
+    /// sees the other: the simulation's rule (`gc_sim::lines`), by the
+    /// minds' heights and without its trees.
+    pub fn hill_between(&self, a: Vec2, b: Vec2) -> bool {
+        if self.height.is_empty() {
+            return false;
+        }
+        let rise = |p: Vec2| self.height(p).max(self.water_level);
+        let (za, zb) = (rise(a) + EYES, rise(b) + EYES);
+        let n = a.distance(b).min(64.0) as i32;
+        (1..n).any(|k| {
+            let t = k as f32 / n as f32;
+            rise(a.lerp(b, t)) > za + (zb - za) * t
+        })
     }
 
     /// Whether `p` is off the map or on ground no regiment crosses (a cliff

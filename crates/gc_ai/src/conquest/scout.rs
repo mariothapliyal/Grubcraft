@@ -6,7 +6,7 @@
 //! leaves it out of the army, its battles and its waves), falls back from
 //! enemy fighters it sees, and is replaced after a while if it dies.
 
-use gc_sim::{RegimentHandle, TICKS_PER_SECOND};
+use gc_sim::{RegimentHandle, TICKS_PER_SECOND, tricks};
 use glam::Vec2;
 
 use super::strategy::Scouting;
@@ -53,6 +53,8 @@ const STALE: f32 = 45.0;
 /// How much of the time a place would take to reach counts against it, as a
 /// share of the time since it was last seen.
 const TRAVEL_COST: f32 = 0.5;
+/// How much more a regiment that spots men in hiding is worth as a scout.
+const KEEN: f32 = 1.5;
 /// The group of the scout's orders (the army's are brigade groups, see
 /// `crate::orders::brigade_group`).
 const GROUP: u32 = u32::MAX - 9;
@@ -437,8 +439,13 @@ impl Scout {
         if self.places.iter().all(|p| p.own) {
             return;
         }
-        // The fastest, and best one that sees far (`gc_sim::tricks`).
-        let eyes = |r: &Seen| s.view.pace(r) * fx(s.view.unit(r).stats.sight());
+        // The fastest, and best one that sees far or spots men in hiding
+        // (`gc_sim::tricks`).
+        let eyes = |r: &Seen| {
+            let stats = &s.view.unit(r).stats;
+            let keen = stats.has(tricks::SCOUT | tricks::ANTENNAE);
+            s.view.pace(r) * fx(stats.sight()) * if keen { KEEN } else { 1.0 }
+        };
         let fastest = waiting.iter().max_by(|a, b| eyes(a).total_cmp(&eyes(b)));
         if let Some(r) = fastest {
             self.duty = Duty::Out {

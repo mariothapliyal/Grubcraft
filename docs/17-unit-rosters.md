@@ -125,6 +125,7 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
 - **War Kite**
   - **Fire Pots** · passive — Its drops set structures burning (3 damage a second for 5 s). [ApplyStatus]
   - **High Watch** · passive — In fog of war it sees 44 tiles instead of the usual 32. [Reveal]
+  - **Scout** · passive — Spots regiments hidden in woods, tall grass or the dark from twice as far as others do. [Reveal]
   - *Flags: flying, anti-air.*
 - **Oni-Bound**
   - **Terror** · aura · radius 10 — Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10. [ModifyMorale]
@@ -210,6 +211,7 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
 - **Skitterlings** (existing)
   - **Swarm Instinct** · passive — Loses 30% less morale from casualties, but 50% more when a hero of yours dies nearby. [ModifyMorale]
   - **Metamorphosis** · order — Evolves into Spitters or Burrowers. [Transform]
+  - **Stealthy** · passive — Hidden, it is spotted only from half the usual distance, and tall grass hides it on the march too. [ModifyStat]
 - **Chitin Guard**
   - **Hunker** · toggle — +20 melee defence, −50% speed. [ModifyStat]
   - **Metamorphosis** · order — Evolves into Mantid Reapers or Shellbacks. [Transform]
@@ -222,6 +224,7 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
 - **Burrowers**
   - **Tunnel** · toggle — Burrowed: hidden, crosses cliffs and rib-ridges, speed 2.5, cannot fight. [Burrow]
   - **Ambush** · passive — For 3 s after surfacing, its blows count as rear hits. [ModifyStat]
+  - **Stealthy** · passive — Hidden, it is spotted only from half the usual distance, and tall grass hides it on the march too. [ModifyStat]
   - *Flags: burrows.*
 - **Mantid Reapers**
   - **Scything Arms** · passive — +30% damage to Monsters (on top of the Spear class bonus against Cavalry). [ModifyStat]
@@ -231,7 +234,7 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
   - *Flags: anti-air.*
 - **Drone-Moths**
   - **Spore Bomb** · passive — Regiments hit shoot 15% less accurately for 6 s. [ApplyStatus]
-  - **Antennae** · aura · radius 10 — Detects burrowed and hidden units. [Reveal]
+  - **Antennae** · aura · radius 10 — Finds every regiment hiding within 10 tiles, however well it hides. [Reveal]
   - *Flags: flying, detector.*
 - **Broodmother Bulk**
   - **Larva Sac** · passive — Each sac bursts over a 2-tile radius (can hit friends) and hatches a Spawnlings regiment at the impact point for 20 s. [SpawnVolley, Summon, AreaPulse]
@@ -307,6 +310,7 @@ The Choir has no summoned units.
   - **Sonic Pulse** · active · 25 s · range 8 — Cone in front: enemy regiments are knocked back 3 tiles, lose 6 morale and suffer −20 melee defence for 5 s while they re-form. [Knockback, ModifyMorale, ApplyStatus]
 - **Glass Striders** (new)
   - **Phase Charge** · active · 30 s · range 10 — Blinks straight into contact with an enemy regiment, counting as a full-speed charge. [Teleport]
+  - **Scout** · passive — Spots regiments hidden in woods, tall grass or the dark from twice as far as others do. [Reveal]
 - **Skyglass**
   - **Glint** · passive — +50% damage to air regiments. [ModifyStat]
   - *Flags: flying, anti-air, direct fire.*
@@ -403,6 +407,7 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
   - *Flags: undead.*
 - **Debt Collectors**
   - **Repossess** · passive — Takes back half the Grub price of the enemy buildings it tears down, blow by blow. [Economy]
+  - **Scout** · passive — Spots regiments hidden in woods, tall grass or the dark from twice as far as others do. [Reveal]
   - *Living riders on undead horses: they rout.*
 - **Lantern Wraiths**
   - **Dread Light** · aura · radius 8 — Enemy regiments within 8 tiles lose 1.5 morale a second. [ModifyMorale]

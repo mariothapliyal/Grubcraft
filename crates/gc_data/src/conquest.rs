@@ -1015,7 +1015,7 @@ mod tests {
         // Changing these means bumping the schemas.
         assert_eq!(size_of::<BuildingRecord>(), 72);
         assert_eq!(align_of::<BuildingRecord>(), 4);
-        assert_eq!(size_of::<ConquestUnitRecord>(), 112);
+        assert_eq!(size_of::<ConquestUnitRecord>(), 116);
         assert_eq!(align_of::<ConquestUnitRecord>(), 4);
         assert_eq!(size_of::<PowerRecord>(), 48);
         assert_eq!(align_of::<PowerRecord>(), 4);

@@ -1083,8 +1083,8 @@ impl Vision {
     }
 
     /// Without fog of war: the enemy parties that the ground hides
-    /// regiment `i` from (every one with nobody that has a clear line to
-    /// it; none if it has no enemies).
+    /// regiment `i` from (each with regiments, none of which has a clear line to
+    /// it).
     fn overlooked(
         &mut self,
         regs: &Regiments,
@@ -1104,7 +1104,7 @@ impl Vision {
             if friends & party != 0 || clear & party != 0 {
                 continue;
             }
-            foes |= party;
+            foes |= self.allies[usize::from(regs.owner[j])];
             let them = Block::of(regs, units, j);
             let stats = &units[usize::from(regs.unit[j])];
             if finds(terrain, (&me, eyes), (&them, stats)) {
@@ -1112,7 +1112,7 @@ impl Vision {
                 self.seen_by[i] = w as u16;
             }
         }
-        if foes == 0 { 0 } else { !friends & !clear }
+        foes & !friends & !clear
     }
 
     /// Who touches burning woods, and who stands in a fire's light.

@@ -369,6 +369,7 @@ impl Mind {
                 crests,
                 low_ground: None,
             };
+            self.captain.roams = true;
             self.captain.think(&mut ctx, &mut self.wants);
             self.smoke_out(view, world);
             let eyes: Vec<_> = (view.regiments.iter())

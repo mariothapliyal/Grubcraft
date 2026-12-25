@@ -469,6 +469,11 @@ pub struct Captain {
     /// It is the one attacking (a Conquest army on the march): it goes on
     /// to the enemy rather than wait for them. Set with [`Captain::press`].
     pressing: bool,
+    /// It leads a whole side of a Field Battle: with no enemy in sight it
+    /// goes and looks for them ([`Captain::seek_army`]). A Conquest battle's
+    /// waits for its Marshal's word.
+    pub(crate) roams: bool,
+    seeking: hunt::Seeking,
     pub estimate: Option<Estimate>,
     /// What it expected when it first weighed the fight up.
     pub first_estimate: Option<Estimate>,
@@ -591,6 +596,8 @@ impl Captain {
             finishing: false,
             fetching: false,
             pressing: false,
+            roams: false,
+            seeking: hunt::Seeking::default(),
             estimate: None,
             first_estimate: None,
             members: Vec::new(),
@@ -745,6 +752,7 @@ impl Captain {
         }
         self.search = None;
         self.searched.clear();
+        self.found_them(ctx, &ours);
         self.read_sides(ctx);
         self.update_frame(ctx, &ours, &fighting);
         let now = view.tick;

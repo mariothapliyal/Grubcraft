@@ -534,6 +534,7 @@ impl App {
             land: Default::default(),
             scars: Default::default(),
             tracks: Default::default(),
+            last_seen: Default::default(),
             data_label: format!(
                 "{:016x}   {} unit types",
                 game_data.short_hash(),

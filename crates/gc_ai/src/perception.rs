@@ -295,6 +295,9 @@ pub struct Perception {
     pub stances: Stances,
     /// The two parties whose champions are fighting between the lines now.
     pub champions: Option<[PlayerId; 2]>,
+    /// An enemy regiment that hasn't broken is on the field, seen or not. A
+    /// side knows as much: the battle would be over otherwise.
+    pub enemy_stands: bool,
     /// Index into `regiments` by pool index, for handle lookups.
     by_index: Vec<u32>,
     /// Every enemy seen and still on the field, as last seen, and the tick
@@ -365,6 +368,9 @@ impl Perception {
             .challenge()
             .filter(|c| c.outcome(self.tick) == Outcome::Fighting)
             .map(|c| c.sides);
+        self.enemy_stands = party.is_some_and(|p| {
+            (world.regiments.iter()).any(|r| world.hostile(p, r.owner) && !r.morale.broken())
+        });
         self.regiments.clear();
         self.by_index.clear();
         self.by_index.resize(world.regiments.capacity(), NONE);

@@ -72,6 +72,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 82: a unit's tricks may pass 32 bits (nothing to read in older files);
 /// - 80: the order to leave a wall (command tag 77; nothing to read in
 ///   older files);
 /// - 79: earth banks and channels, two new roles in the building table
@@ -168,7 +169,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 80;
+pub const FORMAT: u16 = 82;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.

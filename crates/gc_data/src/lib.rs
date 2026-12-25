@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn record_layout_is_stable() {
         // Changing this means bumping UNIT_SCHEMA.
-        assert_eq!(size_of::<UnitRecord>(), 80);
+        assert_eq!(size_of::<UnitRecord>(), 84);
         assert_eq!(align_of::<UnitRecord>(), 4);
     }
 

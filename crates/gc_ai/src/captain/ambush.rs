@@ -4,7 +4,7 @@
 //!
 //! While the armies are still apart, the Captain looks for a hiding place
 //! for each of its hammers: a spot where the whole block fits in a
-//! wood (or tall grass), off one end of the line, between it and the enemy,
+//! wood (or tall grass) or behind a hill the enemy can't see over, off one end of the line, between it and the enemy,
 //! well clear of any enemy it can see and reachable long before the enemy
 //! gets there; best just past the end of the line and a little in front of
 //! it, beside where the enemy will be when it meets the line. The
@@ -106,6 +106,18 @@ struct Hideout {
 }
 
 impl Captain {
+    /// The army goes to look for the enemy: nobody waits in hiding any more.
+    pub(super) fn leave_hiding(&mut self) {
+        for h in &mut self.ambush.hideouts {
+            h.sprung = true;
+        }
+        for m in &mut self.members {
+            if m.role == Role::Ambusher || m.home == Role::Ambusher {
+                (m.role, m.home) = (Role::Hammer, Role::Hammer);
+            }
+        }
+    }
+
     /// Whether any ambusher is still lying in wait (or on its way there).
     pub(super) fn lying_in_wait(&self) -> bool {
         self.doctrine == Doctrine::Ambush && self.ambush.hideouts.iter().any(|h| !h.sprung)
@@ -129,7 +141,7 @@ impl Captain {
         fighting: &[&Seen],
         (line, shock): (usize, usize),
     ) -> Option<f32> {
-        if !ctx.terrain.has_cover() {
+        if !ctx.terrain.has_cover() && !ctx.terrain.hilly() {
             return None;
         }
         // Once laid, the plan stands while any of its regiments is still in
@@ -142,7 +154,7 @@ impl Captain {
         }
         let view = ctx.view;
         let class = ambusher_class(line, shock)?;
-        let (_, wood) = ours
+        let (_, hide) = ours
             .iter()
             .filter(|r| view.unit(r).class == class)
             .find_map(|r| self.hiding_place(ctx, r, fighting, &[]))?;
@@ -150,7 +162,7 @@ impl Captain {
         let margin = self.estimate.map_or(0.0, |e| e.margin);
         Some(
             0.25 * p.cunning() + 0.15 * p.patience() - 0.15 * p.aggression()
-                + if wood { 0.05 } else { 0.0 }
+                + if hide == Hide::Wood { 0.05 } else { 0.0 }
                 + if margin < 0.0 { 0.1 } else { 0.0 },
         )
     }
@@ -226,16 +238,15 @@ impl Captain {
         }
     }
 
-    /// The best place near the line for `r` to hide, and whether it is a
-    /// wood (rather than tall grass). `taken` are hiding places already
-    /// given out.
+    /// The best place near the line for `r` to hide, and what hides it
+    /// there. `taken` are hiding places already given out.
     fn hiding_place(
         &self,
         ctx: &Ctx,
         r: &Seen,
         fighting: &[&Seen],
         taken: &[Vec2],
-    ) -> Option<(Vec2, bool)> {
+    ) -> Option<(Vec2, Hide)> {
         let terrain = ctx.terrain;
         let view = ctx.view;
         let right = right_of(self.forward);
@@ -248,7 +259,19 @@ impl Captain {
                 .map(move |i| from + i as f32 * SEARCH_STEP)
                 .take_while(move |&v| v <= to)
         };
-        let mut best: Option<(f32, Vec2, bool)> = None;
+        let mut best: Option<(f32, Vec2, Hide)> = None;
+        // The enemy's middle and both its ends, where they stand and on the
+        // way here: a hill must hide the block from all of them.
+        let side = |f: &Seen| (f.pos - self.enemy_at).dot(right);
+        let (left_end, right_end) = (fighting.iter()).fold((0.0f32, 0.0f32), |(lo, hi), f| {
+            (lo.min(side(f)), hi.max(side(f)))
+        });
+        let mut coming = [Vec2::ZERO; 9];
+        for (k, at) in coming.iter_mut().enumerate() {
+            let near = [0.65, 0.35, 0.0][k / 3];
+            let end = [left_end, right_end, 0.0][k % 3];
+            *at = self.enemy_at.lerp(self.anchor, near) + right * end;
+        }
         for ahead in steps(-6.0, (gap * 0.5).min(SEARCH_AHEAD)) {
             for across in steps(-reach, reach) {
                 // Off an end of the line, not in front of its middle.
@@ -260,9 +283,6 @@ impl Captain {
                     continue;
                 }
                 let facing = (self.enemy_at - c).normalize_or(self.forward);
-                let Some(wood) = block_cover(ctx, c, facing, r) else {
-                    continue;
-                };
                 if taken.iter().any(|t| t.distance(c) < r.width + 2.0) {
                     continue;
                 }
@@ -277,16 +297,33 @@ impl Captain {
                 if !clear {
                     continue;
                 }
-                let score = if wood { 1.0 } else { 0.6 }
-                    - ours / 40.0
+                let place = -ours / 40.0
                     - (across.abs() - half_line - BEST_OUT).abs() / 30.0
                     - (ahead - BEST_AHEAD).abs() / 40.0;
+                let beats = |hide: Hide| best.is_none_or(|(s, _, _)| hide.worth() + place > s);
+                // Cover first: a hill hides only from one side of it. The
+                // look over the hills is the dear one, so it comes last.
+                let cover = block_cover(ctx, c, facing, r);
+                let hill = || {
+                    beats(Hide::Hill) && {
+                        let block = points(c, facing, r);
+                        (coming.iter())
+                            .all(|&eyes| block.iter().all(|&p| terrain.hill_between(p, eyes)))
+                    }
+                };
+                let hide = match cover {
+                    Some(Hide::Wood) => Hide::Wood,
+                    _ if terrain.hilly() && hill() => Hide::Hill,
+                    Some(grass) => grass,
+                    None => continue,
+                };
+                let score = hide.worth() + place;
                 if best.is_none_or(|(s, _, _)| score > s) {
-                    best = Some((score, c, wood));
+                    best = Some((score, c, hide));
                 }
             }
         }
-        best.map(|(_, c, wood)| (c, wood))
+        best.map(|(_, c, hide)| (c, hide))
     }
 
     /// An ambusher's turn: into its hiding place and still, until it is
@@ -354,26 +391,46 @@ impl Captain {
     }
 }
 
-/// Whether `r`'s block, standing at `c` facing `facing`, would be wholly in
-/// cover: `Some(true)` all in a wood, `Some(false)` all in woods and tall
-/// grass, `None` not hidden. (The simulation hides a block with four of its
-/// five points covered; all five leaves room for the block to settle.)
-fn block_cover(ctx: &Ctx, c: Vec2, facing: Vec2, r: &Seen) -> Option<bool> {
-    let right = right_of(facing);
-    let (w, d) = (r.width * 0.5, r.depth * 0.5);
-    let mut wood = true;
-    for p in [
-        c,
-        c + right * w + facing * d,
-        c + right * w - facing * d,
-        c - right * w + facing * d,
-        c - right * w - facing * d,
-    ] {
+/// What hides an ambusher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hide {
+    Wood,
+    /// Dead ground: a hill between it and them.
+    Hill,
+    Grass,
+}
+
+impl Hide {
+    /// How good a place it is, among others as near: a hill may be walked
+    /// round, and grass hides nobody who stands tall.
+    fn worth(self) -> f32 {
+        match self {
+            Hide::Wood => 1.0,
+            Hide::Hill => 0.8,
+            Hide::Grass => 0.6,
+        }
+    }
+}
+
+/// The five points of `r`'s block, standing at `c` facing `facing`: its
+/// middle, then its corners.
+fn points(c: Vec2, facing: Vec2, r: &Seen) -> [Vec2; 5] {
+    let (w, d) = (right_of(facing) * r.width * 0.5, facing * r.depth * 0.5);
+    [c, c + w + d, c + w - d, c - w + d, c - w - d]
+}
+
+/// What cover `r`'s block, standing at `c` facing `facing`, would be wholly
+/// in: a wood, or woods and tall grass; `None` not hidden. (The simulation
+/// hides a block with four of its five points covered; all five leaves room
+/// for the block to settle.)
+fn block_cover(ctx: &Ctx, c: Vec2, facing: Vec2, r: &Seen) -> Option<Hide> {
+    let mut hide = Hide::Wood;
+    for p in points(c, facing, r) {
         match ctx.terrain.cover(p) {
             Cover::Wood => {}
-            Cover::Grass => wood = false,
+            Cover::Grass => hide = Hide::Grass,
             Cover::Open => return None,
         }
     }
-    Some(wood)
+    Some(hide)
 }
