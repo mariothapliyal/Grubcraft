@@ -1,5 +1,6 @@
 //! Platform glue for Grubcraft: the clipboard, memory accounting, per-OS process stats, the log file and crash reports, atomic file writes, updating the game in place.
 
+mod big_blocks;
 pub mod clipboard;
 pub mod diag;
 pub mod fsutil;
