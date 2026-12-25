@@ -777,7 +777,15 @@ impl Looks {
             stages: stages_of(table, models, &wall_kits),
             hurt: (table.names.iter())
                 .map(|name| {
-                    HURT_LOOKS.map(|look| models.by_name(&crate::wall_kit::look_name(name, look)))
+                    HURT_LOOKS.map(|look| {
+                        // Two names cut to the same few letters (the Castle
+                        // Keep's and the Castle Wall's) can't tell whose
+                        // look it is: neither wears it.
+                        let cut = |n: &String| crate::wall_kit::look_name(n, look);
+                        let own = cut(name);
+                        let sharers = table.names.iter().filter(|&n| cut(n) == own).count();
+                        models.by_name(&own).filter(|_| sharers == 1)
+                    })
                 })
                 .collect(),
             crews: (table.factions.iter())
@@ -4086,6 +4094,9 @@ mod tests {
         assert_eq!(model(&s), Some("Watchtower Damaged"));
         s.hp = 29;
         assert_eq!(model(&s), Some("Watchto Battlements Lost"));
+        // Not the Castle Wall's, whose name is cut to the same letters.
+        s.building = keep;
+        assert_eq!(model(&s), Some("Castle Keep Damaged"));
         (s.building, s.hp) = (hall, 100);
         // An upgrade shows the old hall, then the upgrade going up (or the
         // old hall while the upgrade has no model), with a crew at work.
