@@ -21,10 +21,10 @@ use crate::river::{Crest, RiverUse, drowns};
 use crate::terrain::Terrain;
 
 /// The priority of getting clear: before anything else.
-const FLEE: u8 = u8::MAX;
+pub(crate) const FLEE: u8 = u8::MAX;
 /// How far a regiment caught in burning woods marches away from the fire,
 /// in tiles.
-const FLEE_FIRE: f32 = 8.0;
+pub(crate) const FLEE_FIRE: f32 = 8.0;
 
 /// How far from a ford's tiles a regiment is clear of it.
 const CLEAR_OF_FORD: f32 = 2.5;
