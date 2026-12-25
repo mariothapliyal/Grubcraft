@@ -100,10 +100,9 @@ impl Running {
         depth: f32,
         d: f32,
         seed: u32,
-        fine: bool,
     ) {
         // Thin strokes in the realistic look, where thick ones read as toys.
-        let (thick, color) = if fine {
+        let (thick, color) = if gc_render::Renderer::realistic() {
             (0.05, [214, 158, 84, DISORDER_GLOW / 2])
         } else {
             (0.12, [235, 150, 40, DISORDER_GLOW])

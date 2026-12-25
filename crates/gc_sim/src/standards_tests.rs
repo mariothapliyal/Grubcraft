@@ -322,6 +322,35 @@ fn a_reclaimer_goes_to_the_dead_and_is_paid_for_them() {
     assert!(corpses(&w) > 10);
 }
 
+/// It waits for the water to let it finish its march: the dead by the bank
+/// don't call it off.
+#[test]
+fn a_reclaimer_waiting_at_the_water_leaves_the_dead() {
+    let mut w = match_of(UnitStats {
+        tricks: tricks::DIGEST,
+        models: 1,
+        files: 1,
+        ..DRILL_UNITS[0]
+    });
+    let me = spawn(&mut w, 0, TRICKY, 60, 60);
+    bury(&mut w, 10, 60, 64);
+    let march = crate::orders::Step::Move {
+        target: FxVec2::from_ints(60, 40),
+        facing: None,
+        files: 0,
+        pace: Fx::ZERO,
+        hunt: false,
+        brigade: 0,
+    };
+    let wait = crate::orders::Wait { march, open: true };
+    w.regiments.set_wait(slot(me), Some(wait));
+    for _ in 0..2 * crate::TICKS_PER_SECOND {
+        w.tick += 1;
+        w.digest(slot(me));
+    }
+    assert!(w.regiments.plan(slot(me)).waits.is_some());
+}
+
 #[test]
 fn a_mausoleum_raises_the_dead_only_with_an_enemy_near() {
     let mut w = match_of(UnitStats {

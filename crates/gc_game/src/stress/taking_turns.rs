@@ -14,6 +14,7 @@ use super::arena::{
     Arena, EAST, Real, WEST, centre, gated_wall, grid, members, of, order, soldiers, spawn,
     timber_bridge,
 };
+use super::drawn::Drawn;
 use super::{Report, Scenario, seconds};
 
 pub(super) const SCENARIO: Scenario = Scenario {
@@ -34,7 +35,8 @@ const GATE_X: i32 = 46;
 const SIDE: usize = 6;
 /// How long a fight on the bridge is watched, in seconds.
 const FIGHT: u32 = 60;
-/// The most men, in percent, seen past the passage's edge: a man at the end
+/// The most men, in percent, whose places are past the passage's edge (where
+/// they are drawn is a stricter matter: see [`Drawn`]): a man at the end
 /// of a rank brushes it as he turns in or out, more at a gate, which is one
 /// tile long and three wide.
 const OFF_BRIDGE: f32 = 2.0;
@@ -48,6 +50,14 @@ const OFF_FIGHT: f32 = 8.0;
 /// Two men of different regiments nearer than this, in tiles, stand in the
 /// same place.
 const INSIDE: f32 = 0.2;
+
+/// How far from the edge a man may be drawn, in tiles: as he shifts his
+/// weight or steps in to strike.
+const SHORE: f32 = 0.25;
+
+/// How long the men are given to come up once their regiments stand, in
+/// seconds.
+const SETTLE: u32 = 5;
 
 /// Who crosses.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -204,6 +214,11 @@ fn play(real: &Real, report: &mut Report, case: &Case) {
         format!("{name}: under {most} percent of men off its edge"),
         off < most,
     );
+    report.metric(format!("{name}: men drawn over the water"), seen.over_water);
+    report.check(
+        format!("{name}: not one man in a thousand is drawn over the water"),
+        seen.over_water * 1000 <= seen.men,
+    );
     let inside = percent(seen.inside, seen.men);
     report.metric(
         format!("{name}: men inside one of another regiment, percent"),
@@ -264,11 +279,14 @@ fn cross(real: &Real, report: &mut Report, case: &Case, east: i32, seen: &mut Se
         all.extend(b);
     }
     let start = soldiers(&world, &all);
+    let mut drawn = Drawn::new(&world);
     report.tick(&mut world, &orders);
     let mut done = None;
     for t in 1..=case.limit * TICKS_PER_SECOND {
         report.tick(&mut world, &[]);
+        drawn.tick(&world);
         if t % 5 == 0 {
+            seen.over_water += drawn.off_ground(&world, SHORE);
             seen.look(&world, &all, (&xs, &ys), along_x, case);
         }
         if of(&world, &all).all(|v| !v.moving) {
@@ -282,6 +300,14 @@ fn cross(real: &Real, report: &mut Report, case: &Case, east: i32, seen: &mut Se
         report.check(
             format!("{name}: all over and standing within {} s", case.limit),
             done.is_some(),
+        );
+        for _ in 0..SETTLE * TICKS_PER_SECOND {
+            report.tick(&mut world, &[]);
+            drawn.tick(&world);
+        }
+        report.check(
+            format!("{name}: everyone is drawn at his place at the end"),
+            drawn.astray(&world, 1.0) == 0,
         );
         report.check(
             format!("{name}: no soldier lost"),
@@ -300,6 +326,8 @@ struct Seen {
     men: u32,
     off: u32,
     inside: u32,
+    /// Those drawn further than [`SHORE`] from ground they can stand on.
+    over_water: u32,
 }
 
 impl Seen {

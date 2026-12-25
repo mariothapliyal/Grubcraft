@@ -2078,27 +2078,27 @@ impl Running {
                 // On an earth bank, down in a ditch, on a frozen river or
                 // in a low one: all meet the ground beside them.
                 let lift = standing.lift(p);
-                return puppets::Footing {
+                return puppets::Stand {
                     lift,
                     joined: lift != 0.0,
-                    ..puppets::Footing::ground(p)
+                    ..puppets::Stand::ground(p)
                 };
             }
             // A dam's walkway stands on the river line plane the dam is
             // drawn on (the surface), not the deck height of a bridge.
             if dams.has_at(p) {
-                return puppets::Footing {
+                return puppets::Stand {
                     lift: dam_kit::DAM_TOP + standing.plane_lift(p),
-                    ..puppets::Footing::ground(p)
+                    ..puppets::Stand::ground(p)
                 };
             }
             match decks.footing(p, || wet(p)) {
-                Some((at, top)) => puppets::Footing {
+                Some((at, top)) => puppets::Stand {
                     at,
                     lift: top - standing.base(at),
                     joined: true,
                 },
-                None => puppets::Footing::ground(p),
+                None => puppets::Stand::ground(p),
             }
         };
         // Footsteps and wear follow the effects clock: none behind the menu
@@ -2261,7 +2261,6 @@ impl Running {
                     depth,
                     block.disorder,
                     r.handle.index,
-                    self.spells.on(),
                 );
             }
             // A regiment hasted, marching, steadfast, summoned, sung to,
