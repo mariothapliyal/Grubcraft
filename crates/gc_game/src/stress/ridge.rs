@@ -1,6 +1,7 @@
 //! Hills that hide armies (docs/20-ambushes.md, "Line of sight and dead
 //! ground"). Two regiments and Mounted Samurai lie behind a long ridge while
-//! an enemy column marches past its foot. Nobody may see them till they
+//! an enemy column marches past its foot, watched by a friend on the
+//! crest's far end. Nobody may see them till they
 //! come over the crest, and they must spring an ambush; with a War Kite over
 //! the ridge first, the column's side must see them all. Then a whole Field
 //! Battle between two computer players on hilly grown land: it must be
@@ -26,8 +27,8 @@ const TILES: u32 = 128;
 const TOP: i32 = 50;
 const SLOPE: i32 = 5;
 /// The road the column marches along, and where the ambushers lie.
-const ROAD: i32 = 66;
-const LAIR: i32 = 38;
+const ROAD: i32 = 62;
+const LAIR: i32 = 40;
 /// The longest a battle between the computer players may take.
 const BATTLE_MINUTES: u32 = 12;
 
@@ -59,6 +60,9 @@ fn column(real: &Real, report: &mut Report, kite: bool) {
     let hidden = spawn(&mut world, 0, &lair, SOUTH);
     let marching: Vec<_> = (0..5).map(|k| (yari, centre(10 + 9 * k, ROAD))).collect();
     let column = spawn(&mut world, 1, &marching, EAST);
+    // Somebody has to watch the road for them, or both sides stumble on each
+    // other: a regiment on the far end of the crest.
+    spawn(&mut world, 0, &[(yari, centre(104, TOP + 1))], SOUTH);
     if kite {
         let up = [(real.unit("War Kite"), centre(68, 56))];
         spawn(&mut world, 1, &up, EAST);

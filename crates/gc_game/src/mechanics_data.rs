@@ -307,7 +307,7 @@ fn fog_of_war_entry() -> GuideEntry {
     );
     fact(
         &mut f,
-        "Stealthy troops",
+        "Stealthy",
         format!("Spotted from {}% as far", tricks::STEALTHY_PERCENT),
     );
     fact(
@@ -342,11 +342,10 @@ fn fog_of_war_entry() -> GuideEntry {
         "Fog of war",
         "Rule, Conquest",
         "core",
-        "In Conquest you see only what your regiments and buildings can see. A building you have \
-         seen stays on the map, and so do the dead and the arrows on the ground; a regiment drops \
-         out of view when it leaves your sight, and a ring marks where it was last seen. Hills, \
-         woods, tall grass and the dark hide regiments in every mode, and springing out of hiding \
-         or over a crest shakes the victim's nerve.",
+        "In Conquest you see only what your regiments and buildings see. Buildings you have seen \
+         stay on the map; a regiment that leaves your sight leaves a ring where it was last seen. \
+         In every mode hills, woods, tall grass and the dark hide regiments, and springing out of \
+         hiding or over a crest shakes the victim's nerve.",
         f,
         "Morale, Gut Fog, Shrines",
     )

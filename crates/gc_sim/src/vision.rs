@@ -1112,7 +1112,13 @@ impl Vision {
                 self.seen_by[i] = w as u16;
             }
         }
-        foes & !friends & !clear
+        // A party with nobody on the field sees no more than those the
+        // ground blinds.
+        if foes & !clear == 0 {
+            0
+        } else {
+            !friends & !clear
+        }
     }
 
     /// Who touches burning woods, and who stands in a fire's light.
