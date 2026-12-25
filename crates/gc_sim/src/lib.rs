@@ -147,8 +147,8 @@ pub use structures::{
 };
 pub use terrain::{Cover, Flow, Footing, Ground, Growth, Terrain};
 pub use verdict::{
-    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HOLD_TICKS, HeartPace,
-    HeartView, Verdict, Victories, Win,
+    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HEART_WAKES, HOLD_TICKS,
+    HeartPace, HeartView, Verdict, Victories, Win,
 };
 pub use vision::Ambush;
 pub use walls::WallRaise;
@@ -1678,8 +1678,13 @@ impl World {
         let mut v = setup.victories;
         v.heart &= setup.heart.is_some();
         if v.any() {
-            self.judge
-                .conquest(verdict::Throne::new(v, setup.heart, setup.build_percent));
+            // The Titan wakes only where its other events happen too.
+            self.judge.conquest(verdict::Throne::new(
+                v,
+                setup.heart,
+                setup.build_percent,
+                self.titan.on(),
+            ));
             // ...and in fog of war.
             if let Some(c) = &mut self.conquest {
                 c.structures.fog();
@@ -2856,10 +2861,22 @@ impl World {
                 self.tick,
             );
         }
-        if !self.hamlets.is_empty() || !self.sites.is_empty() || !self.shrines.list.is_empty() {
+        // Once the Titan has begun to wake, everyone sees who stands at the
+        // Heart while it beats.
+        let bared = (self.heart())
+            .filter(|h| h.woken() && self.titan.beating(self.tick))
+            .map(|h| h.at);
+        if !self.hamlets.is_empty()
+            || !self.sites.is_empty()
+            || !self.shrines.list.is_empty()
+            || self.titan.on()
+        {
             let rumours = (self.hamlets.services.rumours.iter()).map(|r| (r.owner, r.at));
             let watches = self.sites.watches().chain(self.shrines.watches());
-            self.vision.hear(rumours.chain(watches));
+            let beat =
+                (bared.into_iter()).flat_map(|at| verdict::parties(u8::MAX).map(move |p| (p, at)));
+            // First, as only so many fit.
+            self.vision.hear(beat.chain(rumours).chain(watches));
         }
         self.vision.update(
             &mut self.regiments,

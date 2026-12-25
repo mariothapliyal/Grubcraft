@@ -26,6 +26,8 @@
 //!   enemy there holds it; [`HEART_HOLD_TICKS`] of holding wins. The count
 //!   waits while enemies stand there too and runs back while none of the
 //!   side's own do ([`HeartPace`]); an enemy who takes it starts afresh.
+//!   In a match with Titan Events the Titan **wakes** late on: from each
+//!   of [`HEART_WAKES`] a shorter hold wins.
 //!
 //! In any match a side can also **surrender** ([`crate::Command::Concede`],
 //! given by each of its players once a team's vote passes): once every
@@ -51,6 +53,13 @@ pub const EXILE_TICKS: u32 = 90 * TICKS_PER_SECOND;
 pub const HEART_UNLOCK_TICKS: u32 = 20 * 60 * TICKS_PER_SECOND;
 /// How long the Heart must be held, all told, to win.
 pub const HEART_HOLD_TICKS: u32 = 3 * 60 * TICKS_PER_SECOND;
+/// The Titan wakes: from each of these ticks into the battle (at Standard
+/// tempo, scaled as the unlock is), holding the Heart this long wins. Only
+/// with the Titan Events on.
+pub const HEART_WAKES: [(u32, u32); 2] = [
+    (30 * 60 * TICKS_PER_SECOND, 2 * 60 * TICKS_PER_SECOND),
+    (36 * 60 * TICKS_PER_SECOND, 60 * TICKS_PER_SECOND),
+];
 /// How near the Heart (in tiles) a regiment holds or contests it.
 pub const HEART_REACH: Fx = Fx::from_int(6);
 
@@ -153,6 +162,15 @@ pub struct HeartView {
     pub held: Option<(PlayerId, u32)>,
     /// What that hold is doing.
     pub pace: HeartPace,
+    /// How long it must be held now, all told, to win.
+    pub hold: u32,
+}
+
+impl HeartView {
+    /// Whether the Titan has begun to wake (see [`HEART_WAKES`]).
+    pub fn woken(&self) -> bool {
+        self.hold < HEART_HOLD_TICKS
+    }
 }
 
 /// How a hold on the Titan's Heart is going. One regiment that gets a foot
@@ -170,13 +188,18 @@ pub enum HeartPace {
 }
 
 /// Conquest's rulings (see the module docs).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct Throne {
     victories: Victories,
     /// The Heart's middle and unlock tick, if the map has one and it counts.
     heart: Option<(FxVec2, u32)>,
     held: Option<(PlayerId, u32)>,
     pace: HeartPace,
+    /// The ticks into the battle of [`HEART_WAKES`], if the Titan wakes.
+    wakes: Option<[u32; HEART_WAKES.len()]>,
+    /// How long the Heart must be held, as of the last look. It follows
+    /// from the battle's clock, so it isn't hashed.
+    hold: u32,
     /// Parties that have had a main building: only they can be put out.
     had_main: u8,
     /// Parties put out.
@@ -189,14 +212,47 @@ pub(crate) struct Throne {
 
 impl Throne {
     /// The rulings for a match played for `victories`, with the Heart at
-    /// `heart` unlocking at `HEART_UNLOCK_TICKS` scaled by `percent`.
-    pub(crate) fn new(victories: Victories, heart: Option<FxVec2>, percent: u32) -> Throne {
-        let unlock = (u64::from(HEART_UNLOCK_TICKS) * u64::from(percent) / 100) as u32;
+    /// `heart` unlocking at `HEART_UNLOCK_TICKS` scaled by `percent`, and
+    /// whether the Titan `wakes` late in it.
+    pub(crate) fn new(
+        victories: Victories,
+        heart: Option<FxVec2>,
+        percent: u32,
+        wakes: bool,
+    ) -> Throne {
+        let scale = |t: u32| (u64::from(t) * u64::from(percent) / 100) as u32;
         Throne {
             victories,
-            heart: heart.filter(|_| victories.heart).map(|at| (at, unlock)),
-            ..Throne::default()
+            heart: (heart.filter(|_| victories.heart)).map(|at| (at, scale(HEART_UNLOCK_TICKS))),
+            held: None,
+            pace: HeartPace::default(),
+            wakes: wakes.then(|| HEART_WAKES.map(|(from, _)| scale(from))),
+            hold: HEART_HOLD_TICKS,
+            had_main: 0,
+            out: 0,
+            paused: 0,
+            exiled: [None; MAX_PARTIES],
         }
+    }
+
+    /// The Titan stirs, `battle` ticks into the battle: a shorter hold wins
+    /// from now on. Whoever holds the Heart has no longer left to wait than
+    /// before, but doesn't win by it there and then.
+    fn wake(&mut self, now: u32, battle: u32) {
+        let hold = (self.wakes.iter().flatten())
+            .zip(HEART_WAKES)
+            .filter(|&(&from, _)| battle >= from)
+            .map(|(_, (_, hold))| hold)
+            .min()
+            .unwrap_or(HEART_HOLD_TICKS);
+        if hold == self.hold {
+            return;
+        }
+        if let Some((_, since)) = &mut self.held {
+            let left = (*since + self.hold).saturating_sub(now).min(hold);
+            *since = (now + left).saturating_sub(hold);
+        }
+        self.hold = hold;
     }
 
     /// Whether the rulings want to know who has a main building.
@@ -212,6 +268,7 @@ impl Throne {
             open: battle >= unlock,
             held: self.held,
             pace: self.pace,
+            hold: self.hold,
         })
     }
 
@@ -287,6 +344,7 @@ impl Throne {
             self.out |= put_out;
         }
         if self.heart.is_some() {
+            self.wake(now, battle);
             let at_heart = self.at_heart(regs, battle) & !self.out & stances.players_mask();
             let alone = one_side(at_heart, stances);
             let defended =
@@ -320,7 +378,7 @@ impl Throne {
                 (None, None) => None,
             };
             if let Some((holder, since)) = self.held
-                && now - since >= HEART_HOLD_TICKS
+                && now - since >= self.hold
             {
                 return (
                     put_out,

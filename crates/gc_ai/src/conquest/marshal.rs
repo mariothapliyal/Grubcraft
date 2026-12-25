@@ -3314,6 +3314,7 @@ fn ground(s: &Sense) -> Option<gc_sim::HeartView> {
             .filter(|_| !rival_taking(s, pick))
             .map(|p| (p, pick.since)),
         pace: HeartPace::Counting,
+        hold: gc_sim::HEART_HOLD_TICKS,
     })
 }
 
@@ -3506,9 +3507,11 @@ fn brawl_at_heart(s: &Sense) -> bool {
 }
 
 /// Whether an enemy has held the Heart (held as `holder` says, from
-/// [`heart_holder`]) for [`HEART_ALARM`] or more.
+/// [`heart_holder`]) for [`HEART_ALARM`] or more, or a third of the hold
+/// that wins once the Titan wakes and that is shorter.
 fn heart_alarm(s: &Sense, holder: Option<(bool, u32)>) -> bool {
-    holder.is_some_and(|(enemy, since)| enemy && s.world.tick_count() >= since + HEART_ALARM)
+    let alarm = ground(s).map_or(HEART_ALARM, |h| HEART_ALARM.min(h.hold / 3));
+    holder.is_some_and(|(enemy, since)| enemy && s.world.tick_count() >= since + alarm)
 }
 
 /// Whether an attack under way turns for the Heart, standing as `heart`
@@ -3521,9 +3524,11 @@ fn heart_comes_first(s: &Sense, heart: HeartNow) -> bool {
 }
 
 /// Whether an enemy has held the Heart a while (see [`heart_alarm`]) and
-/// it knows of no other enemy: nobody else will stop them.
+/// it knows of no other enemy, so nobody else will stop them, or the Titan
+/// has begun to wake, so nobody else may have the time.
 fn lone_alarm(s: &Sense, holder: Option<(bool, u32)>) -> bool {
-    heart_alarm(s, holder) && spymaster::enemies(s).len() < 2
+    heart_alarm(s, holder)
+        && (spymaster::enemies(s).len() < 2 || ground(s).is_some_and(|h| h.woken()))
 }
 
 fn we_hold_heart(s: &Sense) -> bool {

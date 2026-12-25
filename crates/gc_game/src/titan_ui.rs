@@ -137,9 +137,14 @@ pub fn hermit_line() -> &'static str {
     "The hermit tells you where the next Tremor will open"
 }
 
-/// The news line for the Heart's beat.
-pub fn heartbeat_line() -> &'static str {
-    "The Titan's Heart beats: regiments near it heal"
+/// The news line for the Heart's beat, whether or not the Titan has begun
+/// to wake.
+pub fn heartbeat_line(woken: bool) -> &'static str {
+    if woken {
+        "The Titan's Heart beats: regiments near it heal, and everyone sees who stands there"
+    } else {
+        "The Titan's Heart beats: regiments near it heal"
+    }
 }
 
 /// The news line for a Shrine changing hands, as the viewer's side is
@@ -346,7 +351,10 @@ impl Running {
                         lines.push(told(bloom_line()).at(p));
                     }
                 }
-                Event::Heartbeat { .. } => lines.push(told(heartbeat_line())),
+                Event::Heartbeat { .. } => {
+                    let woken = world.heart().is_some_and(|h| h.woken());
+                    lines.push(told(heartbeat_line(woken)));
+                }
                 Event::HermitTold { player, .. } if player == side => {
                     lines.push(told(hermit_line()));
                 }
@@ -426,7 +434,9 @@ mod tests {
     fn the_news_reads_plainly_and_only_the_viewers_shrines_count() {
         assert!(beacon_line().starts_with("The ground shakes"));
         assert_eq!(opened_line(), "A Bloodseep has opened");
-        assert!(heartbeat_line().contains("regiments near it heal"));
+        for woken in [false, true] {
+            assert!(heartbeat_line(woken).contains("regiments near it heal"));
+        }
         assert_eq!(shrine_line(true, false), Some("You took a Shrine"));
         assert_eq!(shrine_line(false, true), Some("You lost a Shrine"));
         assert_eq!(shrine_line(false, false), None);

@@ -19,7 +19,7 @@ use crate::test_util::spawn;
 use crate::titan::{BEACON_SECS, BLOODSEEP_GRUB, HEARTBEAT_TILES, TitanSetup};
 use crate::{
     BuildingStats, Capacities, ConquestSetup, MAX_PARTIES, MatchSetup, TICKS_PER_SECOND, UnitStats,
-    World,
+    Victories, Win, World,
 };
 
 const MAP: u32 = 128;
@@ -38,6 +38,16 @@ fn at(p: (i32, i32)) -> FxVec2 {
 /// Bloodseep at `SEEP`, the Heart at `HEART` and a Shrine at `shrine`;
 /// Titan Events only if `titan`.
 fn world(titan: bool, shrine: Option<(i32, i32)>, fog: GutFogLevel) -> World {
+    world_for(titan, shrine, fog, Victories::default())
+}
+
+/// [`world`], played for `victories` (in fog of war, if for any).
+fn world_for(
+    titan: bool,
+    shrine: Option<(i32, i32)>,
+    fog: GutFogLevel,
+    victories: Victories,
+) -> World {
     let side = (MAP as i32 * CELLS_PER_TILE) as usize;
     let nav = vec![1u8; side * side];
     let units: [UnitStats; 1] = [DRILL_UNITS[0]];
@@ -102,6 +112,7 @@ fn world(titan: bool, shrine: Option<(i32, i32)>, fog: GutFogLevel) -> World {
         start,
         build_percent: QUICK,
         heart: Some(at(HEART)),
+        victories,
         meters,
         titan: titan.then_some(TitanSetup {
             bloodseeps: &seeps,
@@ -228,6 +239,49 @@ fn the_heartbeat_heals_and_steadies_only_those_near_the_heart() {
     assert!(log.iter().any(|e| matches!(e, Event::Heartbeat { .. })));
     assert!(hurt(&w, near) > near0, "healed");
     assert_eq!(hurt(&w, far), far0, "too far");
+}
+
+/// At the quick tempo the Heart opens at 120 s and the Titan stirs at 180 s
+/// and 216 s. A hold from the start is cut short each time, but never won
+/// at the very moment.
+#[test]
+fn the_titan_wakes_and_a_shorter_hold_wins() {
+    let won = |titan: bool| {
+        let mut w = world_for(titan, None, GutFogLevel::Off, Victories::BOTH);
+        spawn(&mut w, 0, SOLDIERS, HEART.0 + 2, HEART.1);
+        let mut holds = Vec::new();
+        while w.verdict().is_none() {
+            run(&mut w, 1, &mut Vec::new());
+            holds.push(w.heart().unwrap().hold / TICKS_PER_SECOND);
+        }
+        holds.dedup();
+        let v = w.verdict().unwrap();
+        assert_eq!((v.holder, v.by), (0, Win::Heart));
+        (v.tick.div_ceil(TICKS_PER_SECOND), holds)
+    };
+    let (asleep, holds) = won(false);
+    assert!((299..=302).contains(&asleep), "{asleep}");
+    assert_eq!(holds, [180]);
+    let (woken, holds) = won(true);
+    assert!((274..=278).contains(&woken), "{woken}");
+    assert_eq!(holds, [180, 120, 60]);
+}
+
+#[test]
+fn a_woken_titans_beat_shows_everyone_who_stands_at_the_heart() {
+    let mut w = world_for(true, None, GutFogLevel::Off, Victories::BOTH);
+    let mine = spawn(&mut w, 0, SOLDIERS, HEART.0 + 2, HEART.1);
+    spawn(&mut w, 1, SOLDIERS, 20, 100);
+    let mut log = Vec::new();
+    // It beats at 120 s too, but sleeps still.
+    run(&mut w, 125, &mut log);
+    assert!(w.titan().beating(w.tick_count()) && !w.sees(1, mine));
+    run(&mut w, 50, &mut log);
+    assert!(!w.sees(1, mine));
+    run(&mut w, 10, &mut log);
+    assert!(w.sees(1, mine), "the beat at 180 s shows it");
+    run(&mut w, 40, &mut log);
+    assert!(!w.sees(1, mine), "and it is hidden again after");
 }
 
 #[test]

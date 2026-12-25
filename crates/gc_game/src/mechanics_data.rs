@@ -1300,6 +1300,21 @@ fn titan_events_entry() -> GuideEntry {
             morale_points(titan::HEARTBEAT_MORALE)
         ),
     );
+    let [(first, two), (last, one)] = gc_sim::HEART_WAKES;
+    let of = |t: u32| minutes(t / gc_sim::TICKS_PER_SECOND / 60);
+    fact(
+        &mut f,
+        "The Titan wakes",
+        format!(
+            "From minute {} holding the Heart for {} wins, from minute {} for {}; whoever is \
+             holding it then has no longer left than before. From then on everyone sees who \
+             stands at the Heart while it beats",
+            first / gc_sim::TICKS_PER_SECOND / 60,
+            of(two),
+            last / gc_sim::TICKS_PER_SECOND / 60,
+            of(one)
+        ),
+    );
     fact(&mut f, "Tempo", "Faster tempos bring every time forward");
     entry(
         "Titan Events",
@@ -1308,7 +1323,8 @@ fn titan_events_entry() -> GuideEntry {
         &format!(
             "The Titan stirs. Tremors open Bloodseeps, rich seeps far from every start, so they \
              are always contested. A Marrow Bloom refills a creep-guarded vein. Every {} the \
-             Titan's Heart beats and heals everyone near it, creeps too. A lobby switch turns all \
+             Titan's Heart beats and heals everyone near it, creeps too. Late in the match the \
+             Titan wakes, and a shorter hold on its Heart wins. A lobby switch turns all \
              of it off.",
             minutes(titan::HEARTBEAT_MINUTES)
         ),

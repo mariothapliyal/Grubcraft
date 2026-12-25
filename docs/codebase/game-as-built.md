@@ -36,7 +36,7 @@ Notes on the modes:
 4. **Minute 10 and every 10 after: the Heartbeat.** For 30 s all living troops heal and gain morale.
 5. **12, 24, 36: Tremors.** A beacon stands a minute, then a Bloodseep opens at a contested spot: 5,000 Grub at double rate.
 6. **From 15: Marrow Blooms.** Every 4 to 7 min a guarded vein refills.
-7. **20: the Heart unlocks.** Any unit within 6 tiles of it for 3 minutes wins. The count waits while enemies are there too, and runs back while none of the holder's side is.
+7. **20: the Heart unlocks.** Any unit within 6 tiles of it for 3 minutes wins. The count waits while enemies are there too, and runs back while none of the holder's side is. From minute 30 two minutes win, from 36 one (Titan Events on).
 8. **25 to 45: decision.** In the last survey of four-player General games, 41 of 96 were decided by minute 30, the average end was 33:42 and 13 of 96 were still open at minute 45.
 
 Upkeep keeps leaders in check: income is 100% up to 60 supply, 75% up to 100 and 55% above it. The supply cap is 150.
