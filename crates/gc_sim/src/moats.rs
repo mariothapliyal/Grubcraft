@@ -4,8 +4,8 @@
 //! a lake beside it, or from a full channel tile beside it (corner to
 //! corner too, whoever dug it). Nobody walks through a full one, so no
 //! ladder, ram or siege tower gets to the wall behind it. The water is let
-//! in last: a tile beside one of its side's still to dig stays dry until
-//! that is dug, or the diggers would be cut off from it.
+//! in last: a tile within [`DIG_ROOM`] of one of its side's still to dig
+//! stays dry until that is dug, or the diggers would be cut off from it.
 //!
 //! An attacker gets over by:
 //!
@@ -54,6 +54,10 @@ const LIFT: i32 = HEIGHT_UNITS as i32;
 pub const CROSSING_SIDE: i32 = 1;
 pub const CROSSING_REACH: i32 = 10;
 
+/// How far round a tile still to dig its side's others stay dry, tiles: a
+/// way in to it over a moat five wide.
+const DIG_ROOM: i32 = 2;
+
 /// Room for one weighing of the channels.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Room {
@@ -88,17 +92,19 @@ impl Structures {
     }
 
     /// Whether the dug channel tile `s`, not full yet, is kept dry for those
-    /// digging one beside it.
+    /// digging one near it.
     fn kept_dry(&self, s: usize) -> bool {
         let [x, y, _, _] = self.footprint(s);
-        self.moat[s] & WET == 0
-            && (DIRS.iter()).any(|&(dx, dy)| {
-                self.walked_slot((x + dx, y + dy)).is_some_and(|t| {
-                    self.stats_of(t).is_channel()
-                        && !self.finished(t)
-                        && self.shares(self.owner_of(s), self.owner_of(t))
-                })
+        let being_dug = |tile| {
+            self.walked_slot(tile).is_some_and(|t| {
+                self.stats_of(t).is_channel()
+                    && !self.finished(t)
+                    && self.shares(self.owner_of(s), self.owner_of(t))
             })
+        };
+        let near = -DIG_ROOM..=DIG_ROOM;
+        self.moat[s] & WET == 0
+            && (near.clone()).any(|dy| near.clone().any(|dx| being_dug((x + dx, y + dy))))
     }
 
     /// The land the crossing of gate slot `g` covers a channel on.
