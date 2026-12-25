@@ -569,6 +569,16 @@ impl Perception {
             .extend(self.memory.iter().filter(|(m, _)| keep(m)).copied());
     }
 
+    /// A view of `regiments`, whose pool indices count up from 0, at `tick`.
+    #[cfg(test)]
+    pub(crate) fn stub(tick: u32, regiments: Vec<Seen>) -> Perception {
+        let mut view = Perception::new();
+        view.tick = tick;
+        view.by_index = (0..regiments.len() as u32).collect();
+        view.regiments = regiments;
+        view
+    }
+
     /// The regiment a handle refers to, if it is still on the field.
     pub fn get(&self, h: RegimentHandle) -> Option<&Seen> {
         let k = *self.by_index.get(h.index as usize)?;

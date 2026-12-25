@@ -28,7 +28,7 @@ mod powers;
 mod ransom;
 mod riverwork;
 mod shelter;
-mod siegework;
+pub(super) mod siegework;
 mod study;
 mod wallwork;
 mod watch;
@@ -1374,8 +1374,13 @@ impl Steward {
         // A Siege's supply comes from holdings, not housing, and it can't
         // expand: production, and what the army needs beside it.
         let wanted: Option<(&KitBuilding, Vec2)> = if siege {
-            more()
+            // Its camp by the front comes before a sixth place to train at
+            // home.
+            (production < siegework::PRODUCERS)
+                .then(more)
+                .flatten()
                 .or(forward.map(|(b, near, _)| (b, near)))
+                .or_else(more)
                 .or_else(hatch)
                 .or_else(|| self.chamber(s, look))
                 .or_else(|| self.hero_hall(s, look))

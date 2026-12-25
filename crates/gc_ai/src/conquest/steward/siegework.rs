@@ -6,7 +6,9 @@
 //! it builds a siege ramp up a map's ramp site once its army holds the
 //! foot.
 
-use gc_sim::structures::{BuildingStats, GATE, LINE, Role, StructureHandle};
+use gc_sim::structures::{
+    BuildingStats, GATE, LINE, NEEDS_POWER, POWERS_FIELD, Role, StructureHandle,
+};
 use gc_sim::{Command, PlayerId};
 
 use glam::Vec2;
@@ -18,7 +20,7 @@ use crate::perception::v2;
 
 /// Production buildings it keeps to spend the war chest, and the most it
 /// adds while Grub piles up unspent, one for each so much of it.
-const PRODUCERS: usize = 5;
+pub(super) const PRODUCERS: usize = 5;
 const PRODUCERS_MORE: usize = 4;
 const PILED_UP: u32 = 2_500;
 /// Workers it keeps: defenders more, to mend the fortress.
@@ -54,14 +56,28 @@ const PARTY_WAIT: u32 = 60 * gc_sim::TICKS_PER_SECOND;
 /// its own, in tiles, it puts up a main building there (at a holding of
 /// its own) and then this many production buildings within
 /// `FORWARD_NEAR` of the ground, so that what it trains, and those coming
-/// back to refill, have least far to walk. Not with an enemy regiment
-/// within `FORWARD_CLEAR` of the ground; each a little back from it
-/// towards home, off the holding's yard.
+/// back to refill, have least far to walk. With no holding near, its camp
+/// on the road ([`camp_on_the_way`]) gets the production alone. Not while
+/// the enemy is stronger within `FORWARD_CLEAR` of the ground than its own
+/// side is; each a little back from it towards home, off the holding's
+/// yard.
 const FORWARD_FAR: f32 = 64.0;
 const FORWARD_PRODUCERS: usize = 2;
 const FORWARD_NEAR: f32 = 24.0;
 const FORWARD_CLEAR: f32 = 24.0;
 const FORWARD_BACK: f32 = 10.0;
+/// How many times the enemy's soldiers by a camp its side's there must be
+/// for its builders to work under their guard.
+const GUARDED: u32 = 2;
+/// A camp on the road: this far short of the ground it fights for next,
+/// in tiles (out of its works' reach, and a short march from them), and
+/// further back a step at a time while that is no place for one.
+const CAMP_OUT: f32 = 52.0;
+const CAMP_STEP: f32 = 4.0;
+/// How far from an enemy wall an army gathers, in tiles.
+const WALL_CLEAR: f32 = 12.0;
+/// Holdings this near where it gathers may have its camp, in tiles.
+const CAMP_HOLDING: f32 = 40.0;
 /// How far out of a tower's reach in clear air a building has to stand, in
 /// tiles: a tower added to reaches a little further.
 const TOWER_CLEAR: f32 = 4.0;
@@ -101,6 +117,61 @@ pub(super) fn under_towers(s: &Sense, p: Vec2) -> bool {
     })
 }
 
+/// Whether an army can gather at `p` out of the fortress's reach: clear of
+/// its towers, and of the walls its men shoot from.
+///
+/// (On the big Conquest maps one of the first act's grounds lies on the
+/// line of the bailey wall: nearest the next ground, it was where the army
+/// gathered, under the wall, and it lost several armies there.)
+pub(in crate::conquest) fn clear_of_works(s: &Sense, p: Vec2) -> bool {
+    !under_towers(s, p)
+        && s.world.structures().is_none_or(|st| {
+            !st.iter().any(|v| {
+                s.view.rival(s.party, v.owner)
+                    && v2(v.centre()).distance(p) <= WALL_CLEAR
+                    && (st.buildings().get(usize::from(v.building)))
+                        .is_some_and(|b| b.flags & (LINE | GATE) != 0)
+            })
+        })
+}
+
+/// Where a besieger whose nearest ground, `held`, is a long march from the
+/// ground it fights for next, `next`, makes its camp: on the road between
+/// them, [`CAMP_OUT`] short of the fortress. `None` when `held` is near
+/// enough to camp at, or nowhere between will do.
+///
+/// (Without one it gathered, trained and refilled at the first ground it
+/// took: on the big Conquest maps that is 160 tiles from the walls, so
+/// most of its army was always on the road and it came at them a few
+/// regiments at a time.)
+pub(in crate::conquest) fn camp_on_the_way(s: &Sense, held: Vec2, next: Vec2) -> Option<Vec2> {
+    let road = held.distance(next);
+    let back = (held - next).normalize_or_zero();
+    let land = s.terrain.ground_near(held)?;
+    (0..)
+        .map(|k| CAMP_OUT + CAMP_STEP * k as f32)
+        .take_while(|out| out + CAMP_HOLDING <= road)
+        .map(|out| next + back * out)
+        .find(|&p| s.terrain.walkable(p) && s.terrain.is_on(land, p) && !under_towers(s, p))
+}
+
+/// Whether builders can work at `at`: no enemy by it, or its side's army
+/// there well the stronger.
+fn guarded(s: &Sense, at: Vec2) -> bool {
+    let near = |ours: bool| {
+        (s.view.regiments.iter())
+            .filter(|r| r.pos.distance(at) <= FORWARD_CLEAR && !r.broken())
+            .filter(|r| match ours {
+                true => !s.view.hostile(s.party, r.owner) && !s.kit.all_workers.contains(&r.unit),
+                false => s.view.rival(s.party, r.owner),
+            })
+            .map(|r| u32::from(r.models))
+            .sum::<u32>()
+    };
+    let foes = near(false);
+    foes == 0 || near(true) >= GUARDED * foes
+}
+
 /// Whether it still has supply to arm with.
 pub(super) fn arming(s: &Sense) -> bool {
     s.world
@@ -123,43 +194,67 @@ impl Steward {
             return None;
         }
         let (rally, home) = (rally?, self.home?);
-        // The ground it gathers by: a holding of its side's.
-        let camp = (s.world.holdings().iter())
+        // The ground it gathers by: holdings of its side's, the nearest
+        // first, or with none near, its camp on the road.
+        let mut camps: Vec<(Vec2, Option<PlayerId>)> = (s.world.holdings().iter())
             .filter(|h| h.kind.is_ground() && spymaster::friendly(s, h.holder))
-            .min_by(|a, b| {
-                v2(a.at)
-                    .distance(rally)
-                    .total_cmp(&v2(b.at).distance(rally))
-            })?;
-        let at = v2(camp.at);
+            .map(|h| (v2(h.at), h.holder))
+            .filter(|c| c.0.distance(rally) <= CAMP_HOLDING && clear_of_works(s, c.0))
+            .collect();
+        camps.sort_by(|a, b| a.0.distance(rally).total_cmp(&b.0.distance(rally)));
+        if camps.is_empty() {
+            camps.push((rally, None));
+        }
+        (camps.into_iter()).find_map(|(at, holder)| self.camp_building(s, look, home, at, holder))
+    }
+
+    /// What it puts up next at its camp at `at`, a holding `holder` holds
+    /// or a place on the road, if it can now.
+    fn camp_building<'k>(
+        &self,
+        s: &Sense<'k>,
+        look: &Look,
+        home: Vec2,
+        at: Vec2,
+        holder: Option<PlayerId>,
+    ) -> Option<(&'k KitBuilding, Vec2, (Vec2, f32))> {
         // A main building already by the ground: its camp, unless that is
         // home, and the front still near enough home to need none.
         let hall = (look.mine.iter())
             .filter(|m| m.stats.role == Role::Main && m.at().distance(at) <= FORWARD_FAR)
             .min_by(|a, b| a.at().distance(at).total_cmp(&b.at().distance(at)));
-        if hall.is_some_and(|m| m.at().distance(home) <= 1.0) {
+        if hall.is_some_and(|m| m.at().distance(home) <= 1.0) || !guarded(s, at) {
             return None;
         }
-        let foes_near = (s.view.regiments.iter())
-            .any(|r| s.view.rival(s.party, r.owner) && r.pos.distance(at) <= FORWARD_CLEAR);
-        if foes_near {
-            return None;
-        }
+        let near = || (look.mine.iter()).filter(|m| m.at().distance(at) <= FORWARD_NEAR);
         let pick = match hall {
             // A main building only at a holding of its own (an ally's
-            // won't found a camp), and then production once it stands; by
-            // an ally's holding, production only.
-            None if camp.holder == Some(s.party) => s.kit.main().map(|b| (b, true)),
+            // won't found a camp, nor will the road), and then production
+            // once it stands; elsewhere production only.
+            None if holder == Some(s.party) => s.kit.main().map(|b| (b, true)),
             Some(h) if !h.finished() => return None,
             _ => {
-                let producers = (look.mine.iter())
+                let producers = near()
                     .filter(|m| m.stats.role != Role::Main && trains_fighters(s, m.view.building))
-                    .filter(|m| m.at().distance(at) <= FORWARD_NEAR)
                     .count();
-                (producers < FORWARD_PRODUCERS)
+                let b = (producers < FORWARD_PRODUCERS)
                     .then(|| self.production_type(s, look))
-                    .flatten()
-                    .map(|b| (b, false))
+                    .flatten()?;
+                // The Choir's need a field of power to stand in first.
+                if b.stats.flags & NEEDS_POWER == 0 {
+                    Some((b, false))
+                } else {
+                    match near().find(|m| m.stats.flags & POWERS_FIELD != 0) {
+                        Some(m) if !m.finished() => return None,
+                        Some(_) => Some((b, false)),
+                        None => (s.kit.buildings.iter())
+                            .filter(|b| b.stats.flags & POWERS_FIELD != 0)
+                            .filter(|b| b.stats.flags & NEEDS_POWER == 0)
+                            .filter(|b| b.stats.role != Role::Main && b.stats.tier <= 1)
+                            .min_by_key(|b| b.stats.cost_grub)
+                            .map(|b| (b, false)),
+                    }
+                }
             }
         };
         let (b, main) = pick?;
