@@ -320,7 +320,7 @@
         (
             name: "Stake Line",
             blurb: "Draw stakes that stop enemy riders and beasts dead; foot troops pass at half pace. Wears down each time.",
-            summary: "A line of sharpened stakes you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead, hurt and disordered. It wears down each time.",
+            summary: "A line of sharpened stakes you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead for 4 seconds, hurt and disordered, then pick their way on. It wears down each time.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Draw it like a wall, at any angle. It costs little and goes up fast."),
@@ -414,7 +414,7 @@
         (
             name: "Battering Ram",
             tagline: "Siege: triple damage to Fortified buildings.",
-            summary: "A covered ram that breaks buildings, above all Fortified halls, towers and walls (triple). In a Siege it harms only structures and takes half damage from volleys. Escort it with spears. Build one or two before assaulting a base; cavalry and heavy infantry catch it.",
+            summary: "A ram that breaks buildings, above all Fortified halls, towers and walls (triple). It harms no troops. Arrows barely scratch it, blades do half, and its crew never runs, so stop it with bolt towers, monsters or several regiments at once. Escort yours with spears.",
         ),
         (
             name: "Katana Samurai",
@@ -434,7 +434,7 @@
         (
             name: "Ember Rocket Cart",
             tagline: "Artillery: long-range fire.",
-            summary: "Long-range artillery that outranges archers. Its rockets burst on whoever stands near where they land, friends too, and it cannot fire at troops closer than 10 tiles. Keep it behind a line of spears: it is helpless once cavalry arrives.",
+            summary: "Long-range artillery that outranges archers. Its rockets burst on whoever stands near where they land, friends too, and it cannot fire at troops closer than 10 tiles. Keep it behind a line of spears: arrows barely scratch it, but cavalry wrecks it.",
         ),
         (
             name: "War Kite",
@@ -474,7 +474,7 @@
         (
             name: "Seiro",
             tagline: "Siege tower: docks on a raised wall and puts foot on it.",
-            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Its roof halves damage from volleys.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Arrows barely scratch it, blades do half, and its crew never runs.",
         ),
         (
             name: "Ishibiya",

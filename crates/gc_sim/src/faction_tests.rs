@@ -32,11 +32,13 @@ const BEETLES: u16 = 1;
 const BONES: u16 = 2;
 /// Raised or hired: 16 soldiers of 7 hit points.
 const RAISED: u16 = 3;
+/// Undead and one great body of 800 hit points.
+const HEARSE: u16 = 4;
 const RAISE: u8 = 0;
 const INDENTURE: u8 = 1;
 const HIRE: u8 = 2;
 
-fn units() -> [UnitStats; 4] {
+fn units() -> [UnitStats; 5] {
     let base = DRILL_UNITS[0];
     [
         base,
@@ -51,6 +53,13 @@ fn units() -> [UnitStats; 4] {
             models: 16,
             files: 8,
             hp_per_model: 7,
+            morale: 0,
+            ..base
+        },
+        UnitStats {
+            models: 1,
+            files: 1,
+            hp_per_model: 800,
             morale: 0,
             ..base
         },
@@ -173,7 +182,7 @@ fn world(grub: u32, meter: Meter) -> World {
     meters[0] = meter;
     assert!(w.conquest(&ConquestSetup {
         buildings: &[hall, chamber, reliquary],
-        units: &[trained, evolved, undead, raised],
+        units: &[trained, evolved, undead, raised, undead],
         structures: 64,
         posts: &[FxVec2::from_ints(100, 100)],
         start,
@@ -420,6 +429,15 @@ fn an_indentured_regiment_stays_and_crumbles_away_from_its_keepers() {
     w.regiments.position[i] = FxVec2::from_ints(110, 110);
     seconds(&mut w, 121);
     assert_eq!(models(&w, h), 14);
+}
+
+#[test]
+fn one_great_undead_body_crumbles_a_tenth_at_a_time() {
+    let mut w = tithed(0);
+    let h = spawn(&mut w, 0, HEARSE, 110, 110);
+    seconds(&mut w, 121);
+    let hp = w.regiments.model_hp(h).expect("it doesn't vanish whole")[0];
+    assert_eq!(hp, 800 - 2 * 80);
 }
 
 #[test]

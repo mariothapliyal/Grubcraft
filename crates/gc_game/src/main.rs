@@ -973,6 +973,9 @@ struct Running {
     volleys: Vec<motion::Volleys>,
     /// The match's regiment types.
     units: UnitTable,
+    /// The game's own tables, while a recording is watched or restaged and
+    /// `units` and `buildings` are the ones it was played on.
+    own_tables: Option<match_setup::OwnTables>,
     /// The regiment types not in play: the Conquest ones in a Field Battle
     /// or the sandbox, the Field Battle ones in Conquest. See
     /// [`Running::use_play`].
@@ -2528,8 +2531,9 @@ impl Running {
         }
         if !viewing {
             self.push_arrows(now);
-            self.push_council_shots(now, game_dt.as_secs_f32() * self.effects.time_scale());
-            self.push_siege(&cull);
+            let shot_dt = game_dt.as_secs_f32() * self.effects.time_scale();
+            self.push_council_shots(now, shot_dt);
+            self.push_siege(&cull, shot_dt);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
                 let hm = &self.heightmap;
                 let (reveal, fog) = (self.reveal_all, &self.fog);

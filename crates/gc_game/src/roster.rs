@@ -116,9 +116,12 @@ pub fn hero_type(unit: &ConquestUnitRecord) -> gc_ai::army::HeroType {
 /// points a Grub and six a Marrow, times its faction's
 /// [`field_price_percent`], to the nearest 10 (a Yari Ashigaru regiment is
 /// 360). 0 for a troop a Field Battle army can't take: the ones the sandbox
-/// leaves out, and summoned troops (a power calls them, nobody buys them).
+/// leaves out, summoned troops (a power calls them, nobody buys them), and
+/// rams, whose blows harm only buildings: a Field Battle has none.
 pub fn field_points(unit: &ConquestUnitRecord) -> u32 {
-    if left_out(unit) || unit.tier == 0 {
+    let for_walls =
+        unit.stats.tricks & gc_data::tricks::ENGINE != 0 && unit.stats.range().raw() == 0;
+    if left_out(unit) || unit.tier == 0 || for_walls {
         return 0;
     }
     if unit.hero() {
@@ -424,6 +427,10 @@ mod tests {
             world.tick(&attacks);
             for _ in 0..40 * gc_sim::TICKS_PER_SECOND {
                 world.tick(&[]);
+            }
+            // A ram has one body, and wounds no troops.
+            if field_points(&data.conquest_units[unit]) == 0 {
+                continue;
             }
             assert!(
                 soldiers(&world) < before,

@@ -6,11 +6,12 @@
 
 use gc_fixed::FxVec2;
 use gc_sim::scenario::NORTH;
-use gc_sim::siege::{HoldingKind, HoldingSetup, LineSetup, SiegeSetup};
-use gc_sim::structures::StructureHandle;
-use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND, World};
+use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 
-use super::arena::{Arena, Real, SOUTH, centre, hp, move_to, order, put_up, soldiers, spawn};
+use super::arena::{
+    Arena, Real, SOUTH, centre, hp, move_to, order, put_up, soldiers, spawn, structure_at,
+    walled_siege,
+};
 use super::{Report, Scenario, seconds};
 
 pub(super) const SCENARIO: Scenario = Scenario {
@@ -54,52 +55,11 @@ fn run(real: &Real, report: &mut Report) {
     stakes(real, report);
 }
 
-/// A Siege with player 1's stone wall right across the map.
-fn siege(real: &Real) -> World {
-    let mut world = Arena::new(TILES).world(real, 9, 5_000);
-    let laid = world.siege(&SiegeSetup {
-        attackers: 1,
-        clock_ticks: 0,
-        attacker_percent: 130,
-        holdings: &[HoldingSetup {
-            at: FxVec2::from_ints(88, 88),
-            act: 3,
-            last: true,
-            adds_time: false,
-            holder: Some(1),
-            kind: HoldingKind::Ground,
-        }],
-        works: &[],
-        lines: &[LineSetup {
-            building: real.building("Stone Wall"),
-            from: (0, WALL_Y as i16),
-            to: ((TILES - 1) as i16, WALL_Y as i16),
-            owner: 1,
-            hp_percent: 100,
-        }],
-        beacons: &[],
-        relief: &[],
-        ways: &[],
-        dams: &[],
-        ramps: &[],
-        hosts: &[],
-    });
-    assert!(laid, "the Siege is laid");
-    world.tick(&[]);
-    world
-}
-
-fn wall_at(world: &World, x: i32) -> Option<StructureHandle> {
-    (world.structures()?.iter())
-        .find(|s| s.tile == (x, WALL_Y))
-        .map(|s| s.handle)
-}
-
 /// `kit` comes 45 tiles at a wall two archer regiments and two towers hold.
 fn assault(real: &Real, report: &mut Report, kit: [&str; 3]) {
-    let mut world = siege(real);
+    let mut world = walled_siege(real, 9, WALL_Y, &[]);
     let [_, _, yumi] = real.ember_line();
-    let walls = COLUMNS.map(|x| wall_at(&world, x).expect("the wall stands"));
+    let walls = COLUMNS.map(|x| structure_at(&world, (x, WALL_Y)).expect("the wall stands"));
     let men = spawn(
         &mut world,
         1,
@@ -154,9 +114,9 @@ fn assault(real: &Real, report: &mut Report, kit: [&str; 3]) {
     for t in 0..ASSAULT_SECS * SECOND {
         report.tick(&mut world, &[]);
         let there = [
-            wall_at(&world, COLUMNS[0]).is_none(),
+            structure_at(&world, (COLUMNS[0], WALL_Y)).is_none(),
             world.dock_of(engines[1]).is_some_and(|(_, docked)| docked),
-            wall_at(&world, COLUMNS[2]).is_none(),
+            structure_at(&world, (COLUMNS[2], WALL_Y)).is_none(),
         ];
         for (d, there) in done.iter_mut().zip(there) {
             *d = d.or(there.then_some(t));
@@ -180,7 +140,7 @@ fn assault(real: &Real, report: &mut Report, kit: [&str; 3]) {
 fn stands(real: &Real, report: &mut Report, engine: &str) {
     let [_, katana, yumi] = real.ember_line();
     let left = |foes: &[(u16, FxVec2)], report: &mut Report| {
-        let mut world = siege(real);
+        let mut world = walled_siege(real, 9, WALL_Y, &[]);
         let it = spawn(&mut world, 0, &[(real.unit(engine), centre(48, 30))], SOUTH)[0];
         let whole = hp(&world, it).max(1);
         let foes = spawn(&mut world, 1, foes, NORTH);

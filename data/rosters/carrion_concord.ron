@@ -798,7 +798,7 @@
                 (
                     name: "Stout Frame",
                     kind: Passive,
-                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage.",
+                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage, and so does charge cavalry to one that shoots.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),
@@ -1085,7 +1085,7 @@
                 (
                     name: "Stout Frame",
                     kind: Passive,
-                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage.",
+                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage, and so does charge cavalry to one that shoots.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),
@@ -1128,7 +1128,7 @@
                 (
                     name: "Stout Frame",
                     kind: Passive,
-                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage.",
+                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage, and so does charge cavalry to one that shoots.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),
@@ -1179,7 +1179,7 @@
                 (
                     name: "Stout Frame",
                     kind: Passive,
-                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage.",
+                    effect: "Arrows do a fifth of their damage to it and soldiers' blades half, and it never routs. Bolts, blasts, monsters, heroes and fire do full damage, and so does charge cavalry to one that shoots.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),

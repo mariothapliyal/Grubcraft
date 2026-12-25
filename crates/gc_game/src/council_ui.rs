@@ -426,7 +426,8 @@ impl Running {
                             });
                         }
                         let high = self.heightmap.height_at(pos.x, pos.y) + lift + 0.3;
-                        self.effects.fire_trail(Vec3::new(pos.x, high, pos.y), dt);
+                        self.effects
+                            .fire_trail(Vec3::new(pos.x, high, pos.y), 0.45, dt);
                     }
                 }
                 Move::ArrowStorm => {

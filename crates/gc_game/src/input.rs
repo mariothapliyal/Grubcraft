@@ -1148,18 +1148,16 @@ impl Running {
                 }
             }
             MenuAction::WatchReplay(path) => match gc_replay::Replay::load(&path) {
-                Ok(r) => {
-                    match replays::unplayable(&r.info(), &self.unit_types(), self.capacities) {
-                        None => {
-                            logln!("grubcraft: watching {}", path.display());
-                            self.start_match(MatchKind::Replay {
-                                replay: Arc::new(r),
-                                from: None,
-                            });
-                        }
-                        Some(why) => self.menu.tell(why),
+                Ok(r) => match self.cannot_show(&r) {
+                    None => {
+                        logln!("grubcraft: watching {}", path.display());
+                        self.start_match(MatchKind::Replay {
+                            replay: Arc::new(r),
+                            from: None,
+                        });
                     }
-                }
+                    Some(why) => self.menu.tell(why),
+                },
                 Err(e) => self.menu.tell(format!("Can't open that replay: {e}")),
             },
             MenuAction::StartMatch(setup) => {

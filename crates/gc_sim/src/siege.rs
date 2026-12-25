@@ -600,8 +600,7 @@ impl crate::World {
         c.structures.share(siege.defenders);
         c.structures.cap_supply(siege.supply_caps());
         c.structures.set_ramp_sites(setup.ramps);
-        // Siege engines strike only buildings, under roofs (see
-        // `siege_kit`).
+        // Siege engines strike only buildings (see `siege_kit`).
         let engines = (0..self.units.len()).map(|u| c.unit(u as crate::UnitId).engine);
         self.combat.set_engines(engines);
         // A map's works stand on cleared ground: the woods under them go

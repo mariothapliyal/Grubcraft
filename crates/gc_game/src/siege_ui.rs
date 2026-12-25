@@ -112,10 +112,10 @@ pub fn gate_news(attacker: bool) -> &'static str {
 }
 
 /// How close in tiles, and how soon in ticks, a second wall or gate falling
-/// counts as the same breach: a wall-breaker felling several tiles makes one
-/// sound and one line.
+/// counts as the same breach: a stretch under fire falls a tile at a time,
+/// and only the first hole in it is news.
 pub const BREACH_RADIUS: f32 = 20.0;
-pub const BREACH_GAP_TICKS: u32 = 8 * TICKS_PER_SECOND;
+pub const BREACH_GAP_TICKS: u32 = 60 * TICKS_PER_SECOND;
 
 /// The breaches and gates told lately, so a run of falling tiles is told once.
 #[derive(Default)]

@@ -1,12 +1,12 @@
 //! The siege kit (docs/48-siege.md, "The siege kit"): the engines an
-//! attacker trains at a camp in a Siege, and the rules they bring. Every
-//! rule here is a Siege's alone, so Conquest and Field Battles play exactly
-//! as they did.
+//! attacker trains at a camp in a Siege, and the rules they bring. The first
+//! two hold in every mode (the kit itself is trained in a Siege alone, but
+//! the Clans' ram is anyone's); the rest are a Siege's alone.
 //!
 //! - **Engines hit only buildings.** A ram or siege tower wounds no
-//!   regiment in any mode; nor in a Siege does a wall-breaker, which shoots
-//!   at none either ([`ConquestUnit::engine`]; the Corpse Flinger's shots are the one exception: they hurt
-//!   the defenders on the wall tile they hit).
+//!   regiment in any mode, but another siege weapon. In a Siege nor does a wall-breaker, and it shoots
+//!   at none ([`ConquestUnit::engine`]), but for the Corpse Flinger, whose
+//!   shots hurt the defenders on the wall tile they hit.
 //! - **Timber and hide.** Arrows barely scratch a siege weapon and its crew
 //!   never runs, in every mode ([`crate::tricks::ENGINE`]).
 //! - **Siege blows spread.** A blow from a siege or artillery regiment on a

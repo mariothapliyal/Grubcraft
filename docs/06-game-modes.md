@@ -65,7 +65,7 @@ The Total War experience in a 10-minute bite: two or more armies, one battlefiel
 - **Rout:** an army whose regiments are all routed, shattered or dead loses.
 - **Victory points:** some maps have 1 to 3 capture points; holding the majority when time expires wins.
 - **Time limit:** default 20 min, then victory points, then remaining point value decides.
-- *Built so far:* neither victory points nor a time limit exist yet. A Field Battle is won by **holding the field**: the first side with fighting regiments left and no enemy fighting regiments in its sight for 10 seconds wins (`gc_sim/src/verdict.rs`), which covers the rout rule above.
+- *Built so far:* neither victory points nor a time limit exist yet. A Field Battle is won by **holding the field**: the first side with fighting regiments left and no enemy fighting regiments in its sight for 10 seconds wins (unless enemies it can't see still have a third of its strength) (`gc_sim/src/verdict.rs`), which covers the rout rule above.
 
 ### Field Battle extras
 - **Pause** (team-voted in multiplayer, free in solo sandbox). Giving orders while paused is allowed only in solo.
