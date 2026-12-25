@@ -111,9 +111,9 @@ jobs:
         include:
           - { name: macOS arm64, os: macos-15, debug: true, release: true }
           - { name: Windows x64, os: windows-latest, debug: true }
-          - { name: "Windows x64, release", os: windows-latest, release: true }
+          - { name: Windows x64 release, os: windows-latest, release: true }
           - { name: Linux x64, os: ubuntu-latest, debug: true }
-          - { name: "Linux x64, release", os: ubuntu-latest, release: true }
+          - { name: Linux x64 release, os: ubuntu-latest, release: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
