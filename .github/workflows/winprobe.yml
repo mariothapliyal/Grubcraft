@@ -1,0 +1,27 @@
+name: Windows loading probe
+on:
+  push:
+    branches: ['claude/project-thread-r32q40-winprobe']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/art
+      - run: ./scripts/bundle-windows.ps1
+        shell: pwsh
+      - shell: pwsh
+        run: |
+          Expand-Archive target/Grubcraft-Windows.zip -DestinationPath target/smoke
+          $env:SMOKE_HIDDEN_FRAMES = '0'
+          $env:GC_UP_OLD = '1'
+          echo '=== OLD'
+          python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 2
+          Remove-Item env:GC_UP_OLD
+          echo '=== NEW'
+          python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 2
+          exit 0

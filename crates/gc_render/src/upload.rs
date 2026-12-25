@@ -20,6 +20,9 @@ const PLACED_AT: usize = 512;
 
 /// Writes to the GPU that keep at most about [`SLICE`] bytes staged; what
 /// is left is handed over when it is dropped.
+/// Probe: microseconds in write_texture or gathering, in hand_over; calls.
+pub static SPENT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+fn spend(k: usize, n: u64) { SPENT[k].fetch_add(n, std::sync::atomic::Ordering::Relaxed); }
 pub(crate) struct Uploader<'a> {
     pub device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
@@ -56,6 +59,11 @@ impl<'a> Uploader<'a> {
 
     /// Submit what is staged and wait for the GPU, which frees the staging.
     fn hand_over(&mut self) {
+        let t = std::time::Instant::now();
+        self.hand_over_();
+        spend(1, t.elapsed().as_micros() as u64);
+    }
+    fn hand_over_(&mut self) {
         let copies = self.texels.take().map(|texels| {
             texels.buffer.unmap();
             texels.copies.finish()
@@ -110,11 +118,17 @@ impl<'a> Uploader<'a> {
         layout: wgpu::TexelCopyBufferLayout,
         size: wgpu::Extent3d,
     ) {
+        spend(2, 1);
+        let t = std::time::Instant::now();
+        self.texture_(to, data, layout, size);
+        spend(0, t.elapsed().as_micros() as u64);
+    }
+    fn texture_(&mut self, to: wgpu::TexelCopyTextureInfo<'_>, data: &[u8], layout: wgpu::TexelCopyBufferLayout, size: wgpu::Extent3d) {
         let row = layout.bytes_per_row.map_or(data.len(), |row| row as usize);
         // Each row takes a multiple of 256 bytes.
         let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
         let len = data.len().div_ceil(row.max(1)) * padded;
-        if len > SLICE {
+        if len > SLICE || std::env::var_os("GC_UP_OLD").is_some() {
             self.queue.write_texture(to, data, layout, size);
             self.count(len);
             return;

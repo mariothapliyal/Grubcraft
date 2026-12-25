@@ -57,7 +57,7 @@ mod timing;
 mod trample;
 mod ui_pictures;
 mod ui_text;
-mod upload;
+pub mod upload;
 mod variant;
 mod water;
 mod water_data;

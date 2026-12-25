@@ -80,12 +80,22 @@ impl Loaded {
             renderer.set_maps(0, embedded)?;
         }
         // Those that failed the first time are not among `first_material`.
+        let spent = |what: &str| { let n: Vec<u64> = gc_render::upload::SPENT.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+            logln!("PROBE {what}: texture {} ms (with its hand-overs), hand-over {} ms, calls {}", n[0]/1000, n[1]/1000, n[2]); };
+        spent("before maps");
+        let began = std::time::Instant::now();
+        let mut in_maps = std::time::Duration::ZERO;
         let mut faults = gc_art::files::each(|name, bytes| {
-            let Some((_, first)) = self.first_material.iter().find(|(n, _)| n == name) else {
+            let t = std::time::Instant::now();
+            let done = (|| { let Some((_, first)) = self.first_material.iter().find(|(n, _)| n == name) else {
                 return Ok(());
             };
-            with_models(bytes, |m| renderer.set_maps(*first, m))
+            with_models(bytes, |m| renderer.set_maps(*first, m)) })();
+            in_maps += t.elapsed();
+            done
         });
+        spent("after maps");
+        logln!("PROBE maps {:?}, of it giving {:?}, the rest unpacking", began.elapsed(), in_maps);
         // (One that failed the first time is known already.)
         faults.retain(|f| self.first_material.iter().any(|(name, _)| *name == f.name));
         for fault in &faults {
