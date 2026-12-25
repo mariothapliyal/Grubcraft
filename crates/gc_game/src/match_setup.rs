@@ -344,7 +344,7 @@ impl Running {
             MatchKind::Sandbox { roster: true } => Play::SandboxRoster,
             MatchKind::Sandbox { roster: false } => Play::Field,
         };
-        let networked = matches!(&kind, MatchKind::Battle(start) if start.seed.is_some());
+        let networked = kind.start().is_some_and(|start| start.seed.is_some());
         let table = self.table_of(play);
         // A network match plays with the game data as built (whatever the
         // sandbox tuned stays in the sandbox).
@@ -455,8 +455,8 @@ impl Running {
         // armies.
         self.thread.given = networked.then(Vec::new);
         self.siege_start = siege_start;
-        self.online = match &kind {
-            MatchKind::Battle(start) if networked => Some(online::Online::new(
+        self.online = match kind.start() {
+            Some(start) if networked => Some(online::Online::new(
                 self.menu.net().is_host(),
                 start.clone(),
             )),
@@ -1139,7 +1139,9 @@ impl Running {
 
     /// Take up a match where its recording stopped: this machine's player
     /// has their side again, and the computer players theirs, as they were.
-    /// Whoever else played it over the network, the computer stands in for.
+    /// Whoever else played it over the network, the computer stands in for,
+    /// unless it goes on over the network: then the host's machine waits for
+    /// them (`Running::cover_dropped` if they never come).
     fn take_up(&mut self, c: Unfinished) {
         let start = &c.start;
         let players = &start.players;
@@ -1153,6 +1155,7 @@ impl Running {
                 }
                 let level = match slot.kind {
                     SlotKind::Ai => gc_ai::Difficulty::from_index(usize::from(slot.ai_level)),
+                    _ if self.online.is_some() => continue,
                     _ => gc_match::cover::COVER_LEVEL,
                 };
                 self.minds.add(if self.play == Play::Conquest {

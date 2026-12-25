@@ -1,5 +1,6 @@
-//! Going on with a match that was left before its end: "Continue" on the
-//! main menu.
+//! Going on with a match that was left before its end: "Continue" and
+//! "Saved matches" on the main menu, alone or with the friends who played it
+//! (whoever goes on with it hosts it: `gc_net::Lan::resume`).
 //!
 //! Every match is recorded and saved each minute and on the way out, so
 //! nothing has to be saved by hand and a crash costs a minute at most. The
@@ -15,8 +16,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use gc_platform::logln;
 use gc_replay::{Info, Replay};
 use gc_sim::{Capacities, RegimentHandle, StructureHandle, TICKS_PER_SECOND};
-use gc_ui::lobby::{GameMode, MatchStart};
+use gc_ui::lobby::{GameMode, MatchStart, SlotKind};
 use gc_ui::post_game::clock;
+use gc_ui::{Network, SavedMatch};
 use glam::Vec2;
 
 use crate::coach::Tutorial;
@@ -134,12 +136,31 @@ fn read(resume: &[u8]) -> Option<(MatchStart, u64, Desk)> {
     Some((start, roll, Desk::read(desk).unwrap_or_default()))
 }
 
-/// A match that can be gone on with.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Found {
-    path: PathBuf,
-    /// "Conquest, 23:40".
-    pub(crate) label: String,
+/// Whether the match of `info` was left before its end, under this build's
+/// rules: what is worth keeping longer than a replay.
+pub(crate) fn is_save(info: &Info) -> bool {
+    let h = &info.header;
+    h.result.is_none()
+        && h.desync_tick.is_none()
+        && info.ticks >= WORTH_IT
+        && h.sim_version == Some(gc_sim::SIM_VERSION)
+        && !h.resume.is_empty()
+}
+
+/// The matches that can be gone on with, newest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Found {
+    matches: Vec<SavedMatch>,
+    /// The one "Continue" goes on with.
+    next: Option<usize>,
+}
+
+/// The other people in the match `start` began, by name.
+fn friends(start: &MatchStart) -> Vec<String> {
+    (start.players.iter().enumerate())
+        .filter(|&(i, s)| i != start.local_player && s.kind == SlotKind::Human)
+        .map(|(_, s)| s.name.clone())
+        .collect()
 }
 
 /// What decides whether a recording's match can be gone on with here.
@@ -147,21 +168,33 @@ struct Here {
     unit_types: replays::UnitTypes,
     capacity: Capacities,
     data_hash: u64,
+    /// Whether sides are named by the colour-blind palette's colours.
+    colorblind: bool,
 }
 
 impl Here {
-    /// What the main menu calls the match recorded in a file of `info`, if
-    /// it can be gone on with.
-    fn label(&self, info: &Info) -> Option<String> {
-        let h = &info.header;
-        let open = h.result.is_none() && h.desync_tick.is_none() && info.ticks >= WORTH_IT;
-        let same = h.sim_version == Some(gc_sim::SIM_VERSION) && h.data_hash == self.data_hash;
-        if !open || !same || replays::unplayable(info, &self.unit_types, self.capacity).is_some() {
+    /// The match recorded in the file `path` of `info` as the menu lists it,
+    /// if it can be gone on with.
+    fn saved(&self, info: &Info, path: PathBuf) -> Option<SavedMatch> {
+        let same = info.header.data_hash == self.data_hash;
+        if !is_save(info)
+            || !same
+            || replays::unplayable(info, &self.unit_types, self.capacity).is_some()
+        {
             return None;
         }
-        let (start, ..) = read(&h.resume).filter(|(start, ..)| self.fits(start, info))?;
+        let (start, ..) = read(&info.header.resume).filter(|(start, ..)| self.fits(start, info))?;
         let mode = start.settings.mode.name();
-        Some(format!("{mode}, {}", clock(info.ticks / TICKS_PER_SECOND)))
+        Some(SavedMatch {
+            label: format!("{mode}, {}", clock(info.ticks / TICKS_PER_SECOND)),
+            title: replays::title(info, self.colorblind),
+            detail: match replays::saved_when(&path) {
+                Some(when) => format!("{}, {when}", start.settings.map_name()),
+                None => start.settings.map_name().into(),
+            },
+            friends: friends(&start),
+            path,
+        })
     }
 
     /// Whether `start` can be what the match of `info` began as: a side for
@@ -174,38 +207,52 @@ impl Here {
             && info.header.map_maker == Some(gc_map::MAP_MAKER)
     }
 
-    /// The newest match in `dir` that can be gone on with.
-    fn newest(&self, dir: &Path) -> Option<Found> {
-        let files = gc_replay::files_in(dir).ok()?.into_iter().rev();
-        self.pick(files.filter_map(|path| Some((Replay::read_header(&path).ok()?, path))))
+    /// The matches in `dir` that can be gone on with.
+    fn all(&self, dir: &Path) -> Found {
+        let files = gc_replay::files_in(dir).unwrap_or_default().into_iter();
+        let read = |path: PathBuf| Some((Replay::read_header(&path).ok()?, path));
+        self.pick(files.rev().filter_map(read))
     }
 
-    /// The first of `matches`, newest first, that can be gone on with. One
-    /// left behind for a newer match of its mode has been given up.
-    fn pick(&self, matches: impl Iterator<Item = (Info, PathBuf)>) -> Option<Found> {
+    /// Those of `matches`, newest first, that can be gone on with. Continue
+    /// takes the newest, but not one left behind for a newer match of its
+    /// mode: that one has been given up, unless it is asked for.
+    fn pick(&self, matches: impl Iterator<Item = (Info, PathBuf)>) -> Found {
+        let mut found = Found::default();
         let mut since: Vec<GameMode> = Vec::new();
+        let mut shared: Vec<(u64, Vec<gc_replay::Player>)> = Vec::new();
         for (info, path) in matches.filter(|(info, _)| info.ticks >= WORTH_IT) {
             let Some((start, ..)) = read(&info.header.resume) else {
                 continue;
             };
-            let mode = start.settings.mode;
-            if since.contains(&mode) {
-                continue;
+            // A player who came back to a friend's match has a recording of
+            // it from each time: the newest is the one that got furthest.
+            if !friends(&start).is_empty() {
+                let which = (info.seed, info.header.players.clone());
+                if shared.contains(&which) {
+                    continue;
+                }
+                shared.push(which);
             }
-            if let Some(label) = self.label(&info) {
-                return Some(Found { path, label });
+            let mode = start.settings.mode;
+            let given_up = since.contains(&mode);
+            if let Some(saved) = self.saved(&info, path) {
+                if found.next.is_none() && !given_up {
+                    found.next = Some(found.matches.len());
+                }
+                found.matches.push(saved);
             }
             since.push(mode);
         }
-        None
+        found
     }
 }
 
-/// The match the main menu offers to go on with, and the search for it.
+/// The matches the menu offers to go on with, and the search for them.
 #[derive(Default)]
 pub(crate) struct Shelf {
-    found: Option<Found>,
-    looking: Option<Receiver<Option<Found>>>,
+    found: Found,
+    looking: Option<Receiver<Found>>,
 }
 
 impl Shelf {
@@ -217,24 +264,24 @@ impl Shelf {
             .name("unfinished".into())
             .spawn(move || {
                 // Nobody listens any more if it was asked again since.
-                let _ = say.send(here.newest(&replays::folder()));
+                let _ = say.send(here.all(&replays::folder()));
             });
         if let Err(e) = &started {
-            logln!("grubcraft: could not look for an unfinished match: {e}");
+            logln!("grubcraft: could not look for unfinished matches: {e}");
         }
         self.looking = started.is_ok().then_some(heard);
     }
 
-    /// The match found, once the search is over.
-    fn poll(&mut self) -> Option<&Found> {
+    /// The matches found, once the search is over.
+    fn poll(&mut self) -> &Found {
         match self.looking.as_ref().map(Receiver::try_recv) {
             Some(Err(TryRecvError::Empty)) | None => {}
             Some(answer) => {
-                self.found = answer.ok().flatten();
+                self.found = answer.unwrap_or_default();
                 self.looking = None;
             }
         }
-        self.found.as_ref()
+        &self.found
     }
 }
 
@@ -244,10 +291,11 @@ impl Running {
             unit_types: self.unit_types(),
             capacity: self.capacities,
             data_hash: self.data_hash,
+            colorblind: self.menu.settings().colorblind_palette,
         }
     }
 
-    /// Find the match "Continue" goes on with.
+    /// Find the matches that can be gone on with.
     pub(crate) fn look_for_unfinished(&mut self) {
         let here = self.here();
         self.shelf.look(here);
@@ -263,26 +311,39 @@ impl Running {
             && self.battle.as_ref().is_some_and(|b| b.outcome.is_none())
     }
 
-    /// Tell the main menu what it can offer to continue.
+    /// Tell the menu which matches can be gone on with. The one on screen is
+    /// resumed instead.
     pub(crate) fn offer_unfinished(&mut self) {
-        let offer = !self.at_play();
-        let found = self.shelf.poll().filter(|_| offer);
-        self.menu.set_unfinished(found.map(|f| f.label.as_str()));
+        if self.at_play() {
+            let playing = (self.recording.as_ref()).map(|r| r.saver.path().to_owned());
+            let found = self.shelf.poll();
+            let others: Vec<SavedMatch> = (found.matches.iter())
+                .filter(|m| Some(&m.path) != playing.as_ref())
+                .cloned()
+                .collect();
+            self.menu.set_saves(&others, None);
+        } else {
+            let found = self.shelf.poll();
+            self.menu.set_saves(&found.matches, found.next);
+        }
     }
 
-    /// "Continue": go on with the match found.
-    pub(crate) fn continue_match(&mut self) {
-        let Some(path) = self.shelf.found.as_ref().map(|f| f.path.clone()) else {
-            return;
-        };
+    /// Go on with the match saved at `path`: alone, or `online`, hosting it
+    /// for the friends who played it.
+    pub(crate) fn continue_match(&mut self, path: PathBuf, online: bool) {
         // It may be the match on screen, played on since it was last saved.
         self.save_recording_now();
         let here = self.here();
         let loaded = Replay::load(&path).map_err(|e| e.to_string());
         let unfinished = loaded.and_then(|replay| {
-            let (start, roll, desk) = (here.label(&replay.info()))
+            let (mut start, roll, desk) = (here.saved(&replay.info(), path.clone()))
                 .and_then(|_| read(&replay.header.resume))
                 .ok_or("it is over, or was saved by another version of the game")?;
+            if online {
+                self.host_again(&start, &replay)?;
+                // What makes it a network match.
+                start.seed = Some(start.settings.map_seed);
+            }
             Ok(Unfinished {
                 start,
                 roll,
@@ -302,6 +363,19 @@ impl Running {
             }
             Err(why) => (self.menu).tell(format!("That match can't be continued: {why}")),
         }
+    }
+
+    /// Open the match of `start` to the friends who played it, from where
+    /// its recording stops.
+    fn host_again(&mut self, start: &MatchStart, replay: &Replay) -> Result<(), String> {
+        // What is on the network now ends with it, as when hosting anew.
+        self.menu.net().leave();
+        let me = self.menu.profile();
+        let password = self.menu.saves_password().to_owned();
+        let turns = (0..replay.ticks).map(|t| replay.commands_at(t).to_vec());
+        (self.menu.net())
+            .resume(&me, start, turns.collect(), &password)
+            .map_err(|e| e.to_string())
     }
 
     /// Have the recording carry what is on screen, before it is saved.
@@ -434,6 +508,7 @@ pub(crate) mod tests {
             },
             capacity: Capacities { regiments: 64 },
             data_hash: 5,
+            colorblind: false,
         };
         let mut open = Info {
             regiments: 64,
@@ -462,12 +537,16 @@ pub(crate) mod tests {
     #[test]
     fn only_an_open_match_of_this_build_is_offered() {
         let (here, open) = here_and_open();
-        assert_eq!(here.label(&open).as_deref(), Some("Conquest, 5:00"));
+        let saved = |info: &Info| here.saved(info, PathBuf::new());
+        assert_eq!(
+            saved(&open).map(|m| m.label).as_deref(),
+            Some("Conquest, 5:00")
+        );
 
         let no = |change: fn(&mut Info)| {
             let mut info = open.clone();
             change(&mut info);
-            here.label(&info).is_none()
+            saved(&info).is_none()
         };
         assert!(no(|i| i.header.result = won()));
         assert!(no(|i| i.header.sim_version = Some(gc_sim::SIM_VERSION - 1)));
@@ -496,11 +575,45 @@ pub(crate) mod tests {
         let picked = |newest_first: &[&Info]| {
             let files = (newest_first.iter().enumerate())
                 .map(|(i, &info)| (info.clone(), PathBuf::from(i.to_string())));
-            here.pick(files).map(|found| found.path)
+            let found = here.pick(files);
+            found.next.map(|i| found.matches[i].path.clone())
         };
         assert_eq!(picked(&[&open, &over]), Some("0".into()));
         assert_eq!(picked(&[&over, &open]), None, "given up");
         assert_eq!(picked(&[&battle, &open]), Some("1".into()));
         assert_eq!(picked(&[&short, &open]), Some("1".into()));
+    }
+
+    #[test]
+    fn every_open_match_is_listed_and_a_friends_match_once() {
+        let (here, open) = here_and_open();
+        let mut over = open.clone();
+        over.header.result = won();
+        let mut online = start();
+        online.players[1] = Slot {
+            kind: SlotKind::Human,
+            name: "Alex".into(),
+            ..Slot::open(1)
+        };
+        let mut with_alex = open.clone();
+        with_alex.header.resume = packed(&online, 1);
+        with_alex.seed = 9;
+        let mut another = with_alex.clone();
+        another.seed = 10;
+        // Alex's match was gone on with later, to its end.
+        let mut ended = another.clone();
+        ended.header.result = won();
+        let newest_first = [
+            &over, &open, &with_alex, &with_alex, &ended, &another, &open,
+        ];
+        let files = (newest_first.iter().enumerate())
+            .map(|(i, &info)| (info.clone(), PathBuf::from(i.to_string())));
+        let found = here.pick(files);
+        let listed: Vec<_> = (found.matches.iter())
+            .map(|m| (m.path.to_str().unwrap(), m.friends.len()))
+            .collect();
+        assert_eq!(listed, [("1", 0), ("2", 1), ("6", 0)]);
+        assert_eq!(found.matches[1].friends, ["Alex"]);
+        assert_eq!(found.next, None, "all given up for the one that is over");
     }
 }

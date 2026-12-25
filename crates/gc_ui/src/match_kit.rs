@@ -354,7 +354,7 @@ pub fn catch_up_lines(c: &CatchUpBanner) -> [String; 2] {
     if c.rejoining {
         [
             format!("Rejoining: catching up, {percent}%"),
-            "The computer plays your side until you have caught up.".into(),
+            "Your side is yours again as soon as you have caught up.".into(),
         ]
     } else {
         [

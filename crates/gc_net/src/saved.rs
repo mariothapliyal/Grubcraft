@@ -15,6 +15,7 @@ pub fn write_start(start: &MatchStart, roll: u64) -> Vec<u8> {
         players: start.players.clone(),
         you: start.local_player as u8,
         input_delay: 0,
+        pass: 0,
     };
     let mut bytes = vec![PROTOCOL];
     bytes.extend(roll.to_le_bytes());

@@ -240,6 +240,7 @@ mod tests {
             color: 0,
             faction: Faction::Brood,
             version: "t".into(),
+            pass: 0,
         }
     }
 

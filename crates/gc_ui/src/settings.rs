@@ -269,6 +269,9 @@ pub struct Settings {
     /// the Play screen's Rejoin button after a crash or restart; empty for
     /// none. The password is never saved.
     pub last_game: String,
+    /// What gets this player's place in that game back from any address
+    /// ([`crate::lobby::Network::pass`]), in hexadecimal; empty for none.
+    pub last_pass: String,
     /// Look for a newer build of the game on the main menu and offer to
     /// install it (downloaded zips only).
     pub check_for_updates: bool,
@@ -317,6 +320,7 @@ impl Default for Settings {
             guard_toggle: false,
             sprint_toggle: false,
             last_game: String::new(),
+            last_pass: String::new(),
             check_for_updates: true,
             skirmish: SkirmishMemory::default(),
             host: None,
@@ -373,6 +377,8 @@ impl Settings {
             .filter(|&c| crate::draw::typable(c))
             .take(64)
             .collect();
+        self.last_pass.retain(|c| c.is_ascii_hexdigit());
+        self.last_pass.truncate(32);
         self.ui_scale = self.ui_scale.clamp(75, 150);
         self.pan_speed = self
             .pan_speed
