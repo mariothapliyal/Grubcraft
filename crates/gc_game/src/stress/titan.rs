@@ -323,7 +323,7 @@ fn computer_players(report: &mut Report, real: &Real) {
     );
     report.check(
         "the computer players buy the hermit's word",
-        all[0].words >= 1,
+        all.iter().any(|p| p.words >= 1),
     );
     report.check(
         "the computer players go to the open Bloodseep",

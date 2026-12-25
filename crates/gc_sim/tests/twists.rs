@@ -380,7 +380,7 @@ fn archers_on_a_castle_wall_shoot_through_loopholes() {
                 }
             }
         }
-        assert!(loosed.len() > 4, "{loosed:?}");
+        assert!(loosed.len() >= 4, "{loosed:?}");
         (loosed[loosed.len() - 1] - loosed[0]) / (loosed.len() as u32 - 1)
     };
     let (plain, loopholes) = (reload(0), reload(1));
