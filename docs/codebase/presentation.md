@@ -95,6 +95,8 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
   damage, tops, wall kits), `push` (boxes), health bars, ghosts, auras, ladders, gate leaves, crews.
   `WallSides` says which side of a drawn wall is outside. `shown_to` is the one test of whether a side
   is shown a building (it remembers buildings seen before).
+- `known.rs`: `Known`, the buildings as the viewer knows them: those in sight as they are, the rest as
+  last seen, even once gone. Draw, pick and mark buildings from it, not from `world.structures()`.
 - `wall_kit.rs`, `bridge_kit.rs`, `dam_kit.rs`, `ramp_kit.rs`, `siege_kit.rs`: kits of separate pieces.
   Pieces are chosen from the tile alone, so every screen and frame agrees. Each kit file states its
   model space (one unit a tile, which axis is outside).

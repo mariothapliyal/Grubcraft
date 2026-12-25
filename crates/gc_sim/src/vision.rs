@@ -84,7 +84,7 @@ use gc_fixed::{Fx, FxVec2};
 
 use crate::combat::{Block, Combat, Whose, placement};
 use crate::fire::Fires;
-use crate::lines;
+use crate::lines::{self, Hill};
 use crate::morale;
 use crate::regiments::{RegimentHandle, Regiments};
 use crate::room::Room;
@@ -315,27 +315,45 @@ fn keenest(traits: u64, usual: Fx) -> Fx {
 /// Whether blocks `a` and `b`, each with its eyes so high above the ground,
 /// have a clear line between them: from edge to edge, or from middle to
 /// middle.
-fn clear(ground: &Terrain, (a, up): (&Block, i32), (b, uq): (&Block, i32)) -> bool {
+/// (`hill`: see [`Terrain::clear_line_by`].)
+fn clear(
+    ground: &Terrain,
+    (a, up): (&Block, i32),
+    (b, uq): (&Block, i32),
+    hill: &mut Hill,
+) -> bool {
     let (near, far) = (a.nearest(b.centre), b.nearest(a.centre));
-    ground.clear_line((near, up), (far, uq)) || ground.clear_line((a.centre, up), (b.centre, uq))
+    ground.clear_line_by((near, up), (far, uq), hill)
+        || ground.clear_line_by((a.centre, up), (b.centre, uq), hill)
 }
 
 /// Whether a regiment of `stats` drawn up as `them` finds `me`, seen so
 /// high above the ground, wherever the ground lies between: it has a clear
 /// line to it, hears it, or feels it.
-fn finds(ground: &Terrain, me: (&Block, i32), (them, stats): (&Block, &UnitStats)) -> bool {
+fn finds(
+    ground: &Terrain,
+    me: (&Block, i32),
+    (them, stats): (&Block, &UnitStats),
+    hill: &mut Hill,
+) -> bool {
     let heard = if stats.has(tricks::ANTENNAE) {
         tricks::ANTENNAE_TILES
     } else {
         EARSHOT
     };
-    notices(ground, me, (them, lines::eyes_of(stats)), heard)
+    notices(ground, me, (them, lines::eyes_of(stats)), heard, hill)
 }
 
 /// Whether what stands as `them` finds `me`, each with its eyes so high
 /// above the ground: within `heard`, or by a clear line.
-fn notices(ground: &Terrain, me: (&Block, i32), them: (&Block, i32), heard: Fx) -> bool {
-    me.0.touches(them.0, heard) || clear(ground, me, them)
+fn notices(
+    ground: &Terrain,
+    me: (&Block, i32),
+    them: (&Block, i32),
+    heard: Fx,
+    hill: &mut Hill,
+) -> bool {
+    me.0.touches(them.0, heard) || clear(ground, me, them, hill)
 }
 
 /// The side of a cell posts are sorted into, in tiles.
@@ -1105,6 +1123,8 @@ impl Vision {
         let eyes = lines::eyes_of(&units[usize::from(regs.unit[i])]);
         let n = self.watchers.len();
         let (mut clear, mut foes) = (0u8, 0u8);
+        // Foes stand together, so the same hill mostly hides it from the next.
+        let mut hill = Hill::default();
         let first = usize::from(self.seen_by[i]).min(n - 1);
         for w in core::iter::once(first).chain(0..n) {
             let j = usize::from(self.watchers[w]);
@@ -1115,7 +1135,7 @@ impl Vision {
             foes |= self.allies[usize::from(regs.owner[j])];
             let them = Block::of(regs, units, j);
             let stats = &units[usize::from(regs.unit[j])];
-            if finds(terrain, (&me, eyes), (&them, stats)) {
+            if finds(terrain, (&me, eyes), (&them, stats), &mut hill) {
                 clear |= self.allies[usize::from(regs.owner[j])];
                 self.seen_by[i] = w as u16;
             }
@@ -1131,7 +1151,7 @@ impl Vision {
             }
             foes |= self.allies[owner];
             let post = (&s.block(slot), lines::tower_eyes(stats.role));
-            if notices(terrain, (&me, eyes), post, EARSHOT) {
+            if notices(terrain, (&me, eyes), post, EARSHOT, &mut hill) {
                 clear |= self.allies[owner];
             }
         }
@@ -1219,6 +1239,7 @@ impl Vision {
         far: Option<Fx>,
     ) -> Spotted {
         let (mut seen_near, mut seen_far, mut behind) = (0u8, 0u8, 0u8);
+        let mut hill = Hill::default();
         let eyes = lines::eyes_of(&units[usize::from(regs.unit[i])]);
         // What gives itself away is seen over any hill.
         let level = self.exposed(regs, i);
@@ -1265,7 +1286,7 @@ impl Vision {
                     seen_near |= self.allies[party];
                 }
                 if looks(seen_far, party, &them, half(far, fog)) {
-                    if level || finds(terrain, (&me, eyes), (&them, stats)) {
+                    if level || finds(terrain, (&me, eyes), (&them, stats), &mut hill) {
                         seen_far |= self.allies[party];
                     } else {
                         behind |= self.allies[party];
@@ -1340,6 +1361,7 @@ impl Vision {
             return (seen, 0);
         }
         let mut behind = 0u8;
+        let mut hill = Hill::default();
         // Only cells a post seeing `me` could stand in.
         let furthest = if lit {
             self.post_lit_sight
@@ -1369,7 +1391,7 @@ impl Vision {
                 {
                     let clear = match (over, post.eyes) {
                         (Some((terrain, high)), Some(eyes)) => {
-                            notices(terrain, (me, high), (&post.block, eyes), EARSHOT)
+                            notices(terrain, (me, high), (&post.block, eyes), EARSHOT, &mut hill)
                         }
                         _ => true,
                     };
@@ -1511,6 +1533,7 @@ impl Vision {
             usual
         };
         let mut seen = known;
+        let mut hill = Hill::default();
         for &whose in whose {
             combat.each_near(
                 at,
@@ -1534,7 +1557,8 @@ impl Vision {
                         return;
                     }
                     let them = Block::of(regs, units, j);
-                    if block.touches(&them, sight) && finds(terrain, (block, eyes), (&them, stats))
+                    if block.touches(&them, sight)
+                        && finds(terrain, (block, eyes), (&them, stats), &mut hill)
                     {
                         seen |= self.allies[party];
                     }

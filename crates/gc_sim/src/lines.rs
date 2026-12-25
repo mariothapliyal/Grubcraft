@@ -45,6 +45,9 @@ pub const WOOD_EDGE: i32 = 10;
 /// steps, as a hill in its way mostly shows at once, before it is walked
 /// tile by tile.
 const LOOKS: i32 = 64;
+/// How many of those looks apart it is looked along first: shares no factor
+/// with one less than [`LOOKS`], so that going round takes in all of them.
+const STRIDE: i32 = 5;
 /// The fraction bits of an [`Fx`].
 const SHIFT: u32 = Fx::ONE.raw().trailing_zeros();
 
@@ -97,6 +100,51 @@ impl Look {
     }
 }
 
+/// How far along the last long line of sight found blocked the hill stood,
+/// in [`LOOKS`]ths from the end asked from (see [`Terrain::clear_line_by`]).
+#[derive(Clone, Copy)]
+pub(crate) struct Hill(i32);
+
+impl Default for Hill {
+    fn default() -> Hill {
+        Hill(LOOKS / 2)
+    }
+}
+
+/// The tiles passed along one axis in `n` even steps: after `k` of them, the
+/// tile `from + way * k / n` is on (rounded toward `from`), without dividing
+/// at each. (`way` is less than 2^15 tiles, as on any map.)
+struct Steps {
+    at: i32,
+    /// What is left over of the division so far, in `n`ths.
+    over: i32,
+    whole: i32,
+    part: i32,
+    n: i32,
+}
+
+impl Steps {
+    fn new(from: Fx, way: Fx, n: i32) -> Steps {
+        Steps {
+            at: from.raw(),
+            over: 0,
+            whole: way.raw() / n,
+            part: way.raw() % n,
+            n,
+        }
+    }
+
+    fn next(&mut self) -> i32 {
+        self.at += self.whole;
+        self.over += self.part;
+        if self.over.abs() >= self.n {
+            self.at += self.part.signum();
+            self.over -= self.part.signum() * self.n;
+        }
+        self.at >> SHIFT
+    }
+}
+
 impl Terrain {
     /// The ground's height at tile (`x`, `y`), the water's where it is
     /// under it: what a line of sight must clear.
@@ -110,46 +158,88 @@ impl Terrain {
     /// through less than [`WOOD_DEPTH`] tiles of trees, not counting those
     /// within [`WOOD_EDGE`] of someone standing among them.
     pub fn clear_line(&self, a: (FxVec2, i32), b: (FxVec2, i32)) -> bool {
+        self.clear_line_by(a, b, &mut Hill::default())
+    }
+
+    /// [`Terrain::clear_line`], looking first where the last line asked
+    /// about ran into a hill: `hill` only saves time, and never changes the
+    /// answer. For asking about many lines from one place `a`.
+    pub(crate) fn clear_line_by(
+        &self,
+        a: (FxVec2, i32),
+        b: (FxVec2, i32),
+        hill: &mut Hill,
+    ) -> bool {
         if self.is_flat() && !self.has_cover() {
             return true;
         }
         // Looked at from the lesser end whoever asks, so both get the same
         // answer.
-        let ((p, up), (q, uq)) = if (a.0.x, a.0.y) <= (b.0.x, b.0.y) {
-            (a, b)
+        let turned = (a.0.x, a.0.y) > (b.0.x, b.0.y);
+        let ((p, up), (q, uq)) = if turned { (b, a) } else { (a, b) };
+        // With both ends on the map, so is all between them.
+        let ends = [p.x, p.y, q.x, q.y].map(Fx::floor_int);
+        if ends.iter().all(|&v| (0..self.edge()).contains(&v)) {
+            let rise = self.rises();
+            self.line(p, q, ends, (up, uq), turned, hill, rise)
         } else {
-            (b, a)
-        };
-        let d = q - p;
-        let tiles = (isqrt_u64(d.length_sq_raw()) >> SHIFT) as i32;
-        if tiles < 2 {
-            return true;
+            let rise = |x, y| self.rise_at(x, y);
+            self.line(p, q, ends, (up, uq), turned, hill, rise)
         }
-        let zp = self.rise_at(p.x.floor_int(), p.y.floor_int()) + up;
-        let zq = self.rise_at(q.x.floor_int(), q.y.floor_int()) + uq;
-        let along = |from: Fx, way: Fx, k: i32, n: i32| {
-            let step = i64::from(way.raw()) * i64::from(k) / i64::from(n);
-            ((i64::from(from.raw()) + step) >> SHIFT) as i32
-        };
+    }
+
+    /// [`Terrain::clear_line_by`] from `p` to `q`, on tiles `ends`, with
+    /// `rise` telling how high the ground stands.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn line(
+        &self,
+        p: FxVec2,
+        q: FxVec2,
+        [px, py, qx, qy]: [i32; 4],
+        (up, uq): (i32, i32),
+        turned: bool,
+        hill: &mut Hill,
+        rise: impl Fn(i32, i32) -> i32,
+    ) -> bool {
+        let d = q - p;
+        let (zp, zq) = (rise(px, py) + up, rise(qx, qy) + uq);
         // Heights fit 17 bits, and no map is 2^13 tiles across: nothing
         // below overflows.
-        if tiles > LOOKS
-            && (1..LOOKS).any(|k| {
-                let (x, y) = (along(p.x, d.x, k, LOOKS), along(p.y, d.y, k, LOOKS));
-                self.rise_at(x, y) * LOOKS > zp * (LOOKS - k) + zq * k
-            })
-        {
-            return false;
+        // (Longer than `LOOKS` tiles, rounded down.)
+        let far = u64::from(Fx::from_int(LOOKS + 1).raw().unsigned_abs());
+        if d.length_sq_raw() >= far * far {
+            let blocked = |k: i32| {
+                let along = |from: Fx, way: Fx| {
+                    let step = i64::from(way.raw()) * i64::from(k) / i64::from(LOOKS);
+                    ((i64::from(from.raw()) + step) >> SHIFT) as i32
+                };
+                rise(along(p.x, d.x), along(p.y, d.y)) * LOOKS > zp * (LOOKS - k) + zq * k
+            };
+            // From the last hill on, a few looks at a time, as a hill is
+            // mostly wider than that: each of them once.
+            let first = if turned { LOOKS - hill.0 } else { hill.0 };
+            let found = (0..LOOKS - 1)
+                .map(|m| 1 + (first - 1 + m * STRIDE) % (LOOKS - 1))
+                .find(|&k| blocked(k));
+            if let Some(k) = found {
+                hill.0 = if turned { LOOKS - k } else { k };
+                return false;
+            }
         }
-        let n = tiles;
+        let n = (isqrt_u64(d.length_sq_raw()) >> SHIFT) as i32;
+        if n < 2 {
+            return true;
+        }
         // Trees passed, and how many of the last looks in a row were trees.
         let (mut trees, mut run) = (0, 0);
-        let mut leaving = self.cover_at(p.x.floor_int(), p.y.floor_int()) == Cover::Wood;
-        let entering = self.cover_at(q.x.floor_int(), q.y.floor_int()) == Cover::Wood;
+        let mut leaving = self.cover_at(px, py) == Cover::Wood;
+        let entering = self.cover_at(qx, qy) == Cover::Wood;
+        let (mut xs, mut ys) = (Steps::new(p.x, d.x, n), Steps::new(p.y, d.y, n));
         for k in 1..n {
-            let (x, y) = (along(p.x, d.x, k, n), along(p.y, d.y, k, n));
+            let (x, y) = (xs.next(), ys.next());
             let line = zp * (n - k) + zq * k;
-            let ground = self.rise_at(x, y);
+            let ground = rise(x, y);
             if ground * n > line {
                 return false;
             }
@@ -359,6 +449,81 @@ mod tests {
             g.clear_line((at(24, 10), 9 * 256), (at(35, 10), 9 * 256)),
             "over the trees"
         );
+    }
+
+    /// Looking first where the last hill stood never changes the answer, and
+    /// stepping along the line passes the tiles that dividing gives.
+    #[test]
+    fn a_hint_never_changes_the_answer() {
+        let side = 300i32;
+        let heights: Vec<u16> = (0..side * side)
+            .map(|i| {
+                let (x, y) = (i % side, i / side);
+                (256 + (x * 31 % 97) * (y * 17 % 89) / 12) as u16
+            })
+            .collect();
+        let g = Terrain::new(
+            &Ground {
+                heights: &heights,
+                ..Ground::FLAT
+            },
+            side as u32,
+        );
+        let mut hill = Hill::default();
+        let (mut clear, mut long) = (0, 0);
+        for k in 0..20_000 {
+            let place = |a: i32, b: i32| {
+                FxVec2::new(
+                    Fx::from_ratio(k * a % (side * 7), 7),
+                    Fx::from_ratio(k * b % (side * 7), 7),
+                )
+            };
+            let (a, b) = ((place(37, 11), EYES * 4), (place(5, 23), HIGH_EYES));
+            let sees = g.clear_line_by(a, b, &mut hill);
+            assert_eq!(sees, g.clear_line_by(a, b, &mut Hill(1 + k % (LOOKS - 1))));
+            assert_eq!(sees, g.clear_line(b, a));
+            clear += i32::from(sees);
+            long += i32::from(sees && (a.0 - b.0).length() > Fx::from_int(LOOKS));
+            let d = b.0 - a.0;
+            let n = (d.length().floor_int()).max(1);
+            let mut xs = Steps::new(a.0.x, d.x, n);
+            for j in 1..n {
+                let step = i64::from(d.x.raw()) * i64::from(j) / i64::from(n);
+                let x = (i64::from(a.0.x.raw()) + step) >> SHIFT;
+                assert_eq!(i64::from(xs.next()), x);
+            }
+        }
+        assert!(
+            clear > 1000 && long > 100,
+            "{clear} clear, {long} of them long"
+        );
+    }
+
+    /// The quick way to a tile's height is the usual one, in flood and in
+    /// low water, where water has its own level and where it hasn't.
+    #[test]
+    fn rises_are_what_a_line_must_clear() {
+        let n = (SIDE * SIDE) as usize;
+        let heights: Vec<u16> = (0..n).map(|i| 100 + (i * 37 % 900) as u16).collect();
+        let own: Vec<u16> = (0..n).map(|i| [0, 0, 700][i % 3]).collect();
+        for levels in [&own[..], &[]] {
+            let ground = Ground {
+                heights: &heights,
+                water_level: 400,
+                water_levels: levels,
+                ..Ground::FLAT
+            };
+            let mut g = Terrain::new(&ground, SIDE as u32);
+            for (rise, low) in [(0, 0), (90, 0), (0, 60)] {
+                g.set_rise(rise);
+                g.set_low(low);
+                let rises = g.rises();
+                for i in 0..SIDE * SIDE {
+                    let (x, y) = (i % SIDE, i / SIDE);
+                    assert_eq!(rises(x, y), g.rise_at(x, y), "({x}, {y})");
+                }
+            }
+        }
     }
 
     #[test]
