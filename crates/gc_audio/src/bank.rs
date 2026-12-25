@@ -477,7 +477,7 @@ impl SoundId {
 
     /// How many music themes there are: the factions', the menus' and the
     /// Siege's three acts.
-    pub const THEME_COUNT: u8 = 8;
+    pub const THEME_COUNT: u8 = SoundId::THEMES.len() as u8;
 
     /// The theme number of the Siege's music for `act` (1 to 3; others are
     /// clamped to those).

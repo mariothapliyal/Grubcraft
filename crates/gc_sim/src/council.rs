@@ -65,6 +65,8 @@ const STONE_WALL_REACH: i32 = 1;
 /// hit points.
 pub const STORM_SECS: u32 = 10;
 pub const STORM_HP: u32 = 22;
+/// What a second of it does to a siege engine: as any arrow.
+const ENGINE_STORM_HP: u32 = STORM_HP * tricks::ENGINE_ARROW_PERCENT as u32 / 100;
 /// How long a mine is dug, and how far from its point walls fall.
 pub const MINE_SECS: u32 = 45;
 pub const MINE_TILES: i32 = 1;
@@ -195,17 +197,28 @@ pub struct UnderWay {
     pub what: Move,
     pub by: PlayerId,
     pub at: FxVec2,
-    /// The tick it was called on, and the one it is over by.
+    /// The tick it was called on.
     pub since: u32,
-    pub until: u32,
     /// Seconds the defenders have dug at a mine.
     pub dug: u8,
 }
 
+impl UnderWay {
+    /// The tick it is over by.
+    pub fn until(&self) -> u32 {
+        self.since + self.what.lasts()
+    }
+}
+
+/// The tick stone `k` of the bombardment called on tick `since` lands.
+pub fn stone_lands(since: u32, k: u32) -> u32 {
+    since + WARN_SECS * TICKS_PER_SECOND + k * (BARRAGE_SECS * TICKS_PER_SECOND) / STONES
+}
+
 /// Where stone `k` of the bombardment called at `at` on tick `since`
-/// lands, and on which tick: scattered over the whole circle, the same on
-/// every machine, so the game can throw it before it lands.
-pub fn stone_at(at: FxVec2, since: u32, k: u32) -> (FxVec2, u32) {
+/// lands: scattered over the whole circle, the same on every machine, so
+/// the game can throw it before it lands.
+pub fn stone_at(at: FxVec2, since: u32, k: u32) -> FxVec2 {
     // Sunflower seeds: each a golden angle on, the k-th out by the root of
     // its share of the circle; taken in a jumbled order, so they don't
     // spiral outward. (7 and STONES share no factor.)
@@ -213,9 +226,7 @@ pub fn stone_at(at: FxVec2, since: u32, k: u32) -> (FxVec2, u32) {
     let turn = Angle(((seed * 25_033 + since * 7_919) & 0xffff) as u16);
     let share = Fx::from_ratio((2 * seed + 1) as i32, 2 * STONES as i32);
     let out = Fx::from_int(BARRAGE_TILES) * share.sqrt();
-    let falls =
-        since + WARN_SECS * TICKS_PER_SECOND + k * (BARRAGE_SECS * TICKS_PER_SECOND) / STONES;
-    (at + turn.to_vec() * out, falls)
+    at + turn.to_vec() * out
 }
 
 /// The war council in play.
@@ -370,7 +381,6 @@ impl World {
                     by: player,
                     at,
                     since: now,
-                    until: now + what.lasts(),
                     dug: 0,
                 });
             }
@@ -440,9 +450,7 @@ impl World {
             } else {
                 regs.speed_up(i, lasts, ASSAULT_MARCH);
             }
-            if regs.fit(i) {
-                regs.steadfast_left[i] = regs.steadfast_left[i].max(lasts);
-            }
+            regs.steady(i, lasts);
         }
     }
 
@@ -462,9 +470,8 @@ impl World {
             match u.what {
                 Move::Bombardment => {
                     for k in 0..STONES {
-                        let (to, falls) = stone_at(u.at, u.since, k);
-                        if falls == now {
-                            self.stone_falls(to);
+                        if stone_lands(u.since, k) == now {
+                            self.stone_falls(stone_at(u.at, u.since, k));
                         }
                     }
                 }
@@ -472,7 +479,7 @@ impl World {
                     let start = WARN_SECS * TICKS_PER_SECOND;
                     if since >= start
                         && (since - start).is_multiple_of(TICKS_PER_SECOND)
-                        && now < u.until
+                        && now < u.until()
                     {
                         self.arrows_fall(u.by, u.at);
                     }
@@ -491,7 +498,7 @@ impl World {
                 }
                 _ => {}
             }
-            if now < u.until {
+            if now < u.until() {
                 return true;
             }
             if u.what == Move::Mine {
@@ -520,15 +527,11 @@ impl World {
         let Some(c) = &mut self.conquest else {
             return;
         };
-        let s = &mut c.structures;
-        for i in 0..s.slots() {
-            if s.stands(i)
-                && s.stats_of(i).role != Role::Main
+        let hp = STONE_WALL_HP * HP_SCALE;
+        (c.structures).wear_down_all(hp, &mut self.nav, &self.regiments, |s, i| {
+            s.stats_of(i).role != Role::Main
                 && near(nearest_point(s.footprint(i), at), at, STONE_WALL_REACH)
-            {
-                s.wear_down(i, STONE_WALL_HP * HP_SCALE, &mut self.nav, &self.regiments);
-            }
-        }
+        });
     }
 
     /// A second of `by`'s arrow storm on `at`.
@@ -540,7 +543,7 @@ impl World {
                 && near(regs.position[j], at, BARRAGE_TILES)
             {
                 let engine = self.units[usize::from(regs.unit[j])].has(tricks::ENGINE);
-                self.hurt(j, if engine { STORM_HP / 5 } else { STORM_HP });
+                self.hurt(j, if engine { ENGINE_STORM_HP } else { STORM_HP });
             }
         }
     }
@@ -584,20 +587,15 @@ impl World {
 
     /// `by`'s mine under `at` springs: the wall over it comes down.
     fn mine_springs(&mut self, by: PlayerId, at: FxVec2) {
-        let mut fell = 0u8;
-        if let Some(c) = &mut self.conquest {
-            let s = &mut c.structures;
-            for i in 0..s.slots() {
-                if s.stands(i)
-                    && s.wall_piece(i)
-                    && self.stances.hostile(by, s.owner_of(i))
+        let stances = &self.stances;
+        let fell = self.conquest.as_mut().map_or(0, |c| {
+            (c.structures).wear_down_all(u32::MAX, &mut self.nav, &self.regiments, |s, i| {
+                s.wall_piece(i)
+                    && stances.hostile(by, s.owner_of(i))
                     && near(nearest_point(s.footprint(i), at), at, MINE_TILES)
-                {
-                    s.wear_down(i, u32::MAX, &mut self.nav, &self.regiments);
-                    fell = fell.saturating_add(1);
-                }
-            }
-        }
+            })
+        });
+        let fell = fell.min(255) as u8;
         self.events.hamlet(Event::MineSprung { by, at, fell });
     }
 }

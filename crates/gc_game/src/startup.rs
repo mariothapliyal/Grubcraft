@@ -415,6 +415,7 @@ impl App {
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
             breaches: siege_ui::Breaches::default(),
+            holding_names: Default::default(),
             gate_swings: buildings::GateSwings::default(),
             aftermath: aftermath::Aftermath::default(),
             ruin_clock: 0.0,

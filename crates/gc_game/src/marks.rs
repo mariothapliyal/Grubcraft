@@ -31,6 +31,12 @@ impl Running {
         let mut wall_lines = self.wall_alerts();
         // Breaches and gates down in a Siege.
         let mut works_lines: Vec<News> = Vec::new();
+        // (A mine's own news tells of the wall it brings down.)
+        for e in self.world.events() {
+            if let Event::MineSprung { at, .. } = *e {
+                (self.breaches).admit(false, self.world.tick_count(), from_fx_vec(at));
+            }
+        }
         let terrain = self.world.terrain();
         let in_wood = |p| terrain.cover(p) == gc_sim::Cover::Wood;
         let heightmap = &self.heightmap;

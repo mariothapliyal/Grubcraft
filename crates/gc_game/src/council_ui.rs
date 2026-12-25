@@ -4,8 +4,10 @@
 //! down. The moves are the simulation's (`gc_sim::council`); this only
 //! shows them and sends `Command::Council`.
 
+use std::ops::Range;
+
 use gc_render::BoxInstance;
-use gc_sim::council::{self, Move, STONES, UnderWay, stone_at};
+use gc_sim::council::{self, Move, STONES, UnderWay, stone_at, stone_lands};
 use gc_sim::events::Event;
 use gc_sim::{Command, PlayerId, Refusal, TICKS_PER_SECOND};
 use gc_ui::council::CouncilButton;
@@ -112,9 +114,10 @@ pub fn tip(what: Move) -> String {
         ),
         Move::ArrowStorm => format!(
             "Arrows fall for {} seconds on every enemy in a circle of ground, {} seconds after \
-             you call. Siege engines take a fifth of the harm.",
+             you call. Siege engines take {}% of the harm.",
             council::STORM_SECS,
-            council::WARN_SECS
+            council::WARN_SECS,
+            gc_sim::tricks::ENGINE_ARROW_PERCENT
         ),
         Move::Masons => format!(
             "For {} seconds your side's walls, gates and towers round the point are mended. \
@@ -201,7 +204,7 @@ fn fallen_line(names: &[&str]) -> String {
 /// A move under way, for the Siege panel, `left` ticks from its end; none
 /// for one there is nothing to wait for.
 pub fn under_way_line(u: &UnderWay, now: u32) -> String {
-    let left = cooling_secs(u.until.saturating_sub(now));
+    let left = cooling_secs(u.until().saturating_sub(now));
     if u.what == Move::Mine && u.dug > 0 {
         return format!(
             "Mine: {left} s, dug out {}/{}",
@@ -210,6 +213,16 @@ pub fn under_way_line(u: &UnderWay, now: u32) -> String {
         );
     }
     format!("{}: {left} s", name(u.what))
+}
+
+/// The seconds of the storm `u` with arrows landing within `ticks`.
+fn waves(u: &UnderWay, ticks: Range<f32>) -> Range<u32> {
+    let first = (u.since + council::WARN_SECS * TICKS_PER_SECOND) as f32;
+    let second = |t: f32| (t - first) / TICKS_PER_SECOND as f32;
+    // (A wave's arrows land over the second from its start.)
+    let from = (second(ticks.start) - 1.0).max(0.0) as u32;
+    let to = (second(ticks.end) + 1.0).max(0.0) as u32;
+    from..to.min(council::STORM_SECS)
 }
 
 /// Where arrow `k` of the storm's `wave` second lands.
@@ -380,7 +393,7 @@ impl Running {
                 Move::Bombardment | Move::ArrowStorm if waited < warn => {
                     1.0 - waited as f32 / warn as f32
                 }
-                Move::Mine => (u.until.saturating_sub(now)) as f32 / u.what.lasts() as f32,
+                Move::Mine => (u.until().saturating_sub(now)) as f32 / u.what.lasts() as f32,
                 _ => continue,
             };
             let r = tiles as f32 * left;
@@ -409,12 +422,12 @@ impl Running {
                 Move::Bombardment => {
                     let back = from();
                     for k in 0..STONES {
-                        let (to, falls) = stone_at(u.at, u.since, k);
-                        let left = (falls as f32 - now) / STONE_FLIGHT;
+                        let left = (stone_lands(u.since, k) as f32 - now) / STONE_FLIGHT;
                         if !(0.0..1.0).contains(&left) {
                             continue;
                         }
-                        let pos = from_fx_vec(to) + back * STONE_FROM * left;
+                        let to = from_fx_vec(stone_at(u.at, u.since, k));
+                        let pos = to + back * STONE_FROM * left;
                         let lift = STONE_ARC * (std::f32::consts::PI * left).sin();
                         for (size, color, turn, up) in STONE_BLOCKS {
                             self.instances.push(BoxInstance {
@@ -431,8 +444,12 @@ impl Running {
                     }
                 }
                 Move::ArrowStorm => {
+                    let waves = waves(u, now..now + ARROW_FLIGHT);
+                    if waves.is_empty() {
+                        continue;
+                    }
                     let back = from();
-                    for wave in 0..council::STORM_SECS {
+                    for wave in waves {
                         for k in 0..ARROWS {
                             let (to, falls) = arrow_at(u, wave, k);
                             let left = (falls - now) / ARROW_FLIGHT;
@@ -466,11 +483,10 @@ impl Running {
                 Move::Bombardment => {
                     // (The world counts the tick on once it is played.)
                     for k in 0..STONES {
-                        let (to, falls) = stone_at(u.at, u.since, k);
-                        if falls + 1 != now {
+                        if stone_lands(u.since, k) + 1 != now {
                             continue;
                         }
-                        let p = from_fx_vec(to);
+                        let p = from_fx_vec(stone_at(u.at, u.since, k));
                         self.effects.blast_landed(ground(p));
                         self.cinema.blow(p, focus, distance, STONE_SHAKE);
                         if let Some(s) = &self.sounds {
@@ -479,8 +495,13 @@ impl Running {
                     }
                 }
                 Move::ArrowStorm => {
+                    let tick = now as f32;
+                    let waves = waves(u, tick - 2.0..tick);
+                    if waves.is_empty() {
+                        continue;
+                    }
                     let back = self.thrown_from(u.by, from_fx_vec(u.at));
-                    for wave in 0..council::STORM_SECS {
+                    for wave in waves {
                         for k in 0..ARROWS {
                             let (to, falls) = arrow_at(u, wave, k);
                             if falls.ceil() as u32 + 1 != now {
@@ -526,7 +547,7 @@ impl Running {
     /// it means to the viewer.
     pub(crate) fn act_fallen(&self, act: u8) -> (String, String) {
         let names = self.siege_names();
-        let fell: Vec<&str> = (self.world.holdings().iter().zip(&names))
+        let fell: Vec<&str> = (self.world.holdings().iter().zip(names))
             .filter(|(h, _)| h.act == act && !h.last && h.kind.is_ground())
             .map(|(_, n)| n.as_str())
             .collect();
@@ -629,7 +650,6 @@ mod tests {
             by: 0,
             at: gc_fixed::FxVec2::from_ints(40, 40),
             since: 900,
-            until: 900 + Move::ArrowStorm.lasts(),
             dug: 0,
         };
         for wave in 0..council::STORM_SECS {
@@ -637,7 +657,7 @@ mod tests {
                 let (p, falls) = arrow_at(&u, wave, k);
                 assert!(p.distance(Vec2::splat(40.0)) <= council::BARRAGE_TILES as f32 + 0.01);
                 let warned = (u.since + council::WARN_SECS * TICKS_PER_SECOND) as f32;
-                assert!((warned..=u.until as f32).contains(&falls));
+                assert!((warned..=u.until() as f32).contains(&falls));
             }
         }
     }

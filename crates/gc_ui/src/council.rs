@@ -5,8 +5,10 @@
 //! ([`crate::powers`]), one that can't be called now is dim but still
 //! clicks, so the game can say why.
 
-use crate::draw::{DrawList, LINE_H, Rect, fit, text_width, wrap};
-use crate::hud::{HudInput, SlotState, muted_ink, slot_colors};
+use crate::draw::{DrawList, Rect, fit, text_width, wrap};
+use crate::hud::{
+    HudInput, SlotState, muted_ink, slot_colors, tip_frame, tip_size, tip_title_and_lines,
+};
 use crate::icons::{Icon, icon};
 use crate::ui::{Press, theme};
 
@@ -81,7 +83,7 @@ impl Council {
                 called = Some(i);
             }
             if over {
-                tip = Some((r, b.tip));
+                tip = Some((r, b.name, b.tip));
             }
             let (back, edge, text) = slot_colors(b.state, over && b.state == SlotState::Ready);
             draw.rect(r, back);
@@ -100,17 +102,13 @@ impl Council {
             self.over.push(r);
         }
         self.press.end_frame(input.left_released);
-        if let Some((r, text)) = tip.filter(|t| !t.1.is_empty()) {
-            let lines = wrap(text, 1, TIP_W - 16);
-            let w = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0) + 16;
-            let h = lines.len() as i32 * LINE_H + 10;
+        if let Some((r, title, text)) = tip.filter(|t| !t.2.is_empty()) {
+            let lines = wrap(text, 1, TIP_W);
+            let wide = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
+            let (w, h) = tip_size(wide.max(text_width(title, 1) + 8), lines.len() + 1);
             let card = Rect::new((r.x - w - 8).max(0), r.y, w, h);
-            draw.shadow(card, 3);
-            draw.boxed(card, theme::LINEN, 2);
-            for (k, line) in lines.iter().enumerate() {
-                let y = card.y + 5 + k as i32 * LINE_H;
-                draw.text(card.x + 8, y, 1, theme::INK, line);
-            }
+            tip_frame(draw, card);
+            tip_title_and_lines(draw, card, title, &lines);
         }
         called
     }

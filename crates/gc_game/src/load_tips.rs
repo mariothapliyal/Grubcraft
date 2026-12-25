@@ -64,4 +64,11 @@ mod tests {
         assert!(ANY.iter().all(|t| field.contains(t)));
         assert!(!field.contains(&CONQUEST[0]));
     }
+
+    /// The numbers a tip gives are the rules'.
+    #[test]
+    fn the_siege_tips_say_the_rules_numbers() {
+        assert_eq!(gc_sim::siege::KEEP_HOLD_SECS, 120, "{}", SIEGE[0]);
+        assert_eq!(gc_sim::council::COUNTERMINE_SECS, 10, "{}", SIEGE[5]);
+    }
 }

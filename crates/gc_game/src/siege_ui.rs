@@ -219,8 +219,10 @@ fn panel_place(
 
 impl Running {
     /// The names of this Siege's holdings (see [`crate::siege_names`]).
-    pub(crate) fn siege_names(&self) -> Vec<String> {
-        holding_names(self.world.holdings(), self.heightmap.siege.as_ref())
+    /// They hang on the land alone, so they are made once a match.
+    pub(crate) fn siege_names(&self) -> &[String] {
+        (self.holding_names)
+            .get_or_init(|| holding_names(self.world.holdings(), self.heightmap.siege.as_ref()))
     }
 
     /// The last objective's name, as it reads inside a sentence.
@@ -236,7 +238,7 @@ impl Running {
     pub(crate) fn holding_tip(&self, p: Vec2) -> Option<(usize, String, Vec<String>)> {
         let (i, h) = (self.world.holdings().iter().enumerate())
             .find(|(_, h)| from_fx_vec(h.at).distance(p) <= TAKE_TILES as f32)?;
-        let name = self.siege_names().swap_remove(i);
+        let name = self.siege_names()[i].clone();
         let holder = match h.holder {
             Some(p) => format!("Held by {}", gc_match::battle::party_name(&self.parties, p)),
             None => "Held by nobody".to_string(),

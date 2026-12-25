@@ -534,6 +534,13 @@ impl Regiments {
         self.march_left[i] = self.march_left[i].max(ticks);
     }
 
+    /// Slot `i`, unless it is broken, can't rout for `ticks` at least.
+    pub(crate) fn steady(&mut self, i: usize, ticks: u16) {
+        if self.fit(i) {
+            self.steadfast_left[i] = self.steadfast_left[i].max(ticks);
+        }
+    }
+
     /// Slot `i`'s hit points left, every soldier's.
     pub(crate) fn hp_left(&self, i: usize) -> u32 {
         let m = crate::formation::MAX_MODELS as usize;

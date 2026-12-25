@@ -329,6 +329,17 @@ pub struct Holding {
     pub dam_at: Option<(i32, i32)>,
 }
 
+impl Holding {
+    /// The attackers have it: the first time, it may put time on the clock
+    /// that ends at `clock_end` (0 for none).
+    fn first_take(&mut self, clock_end: &mut u32) {
+        if !self.taken_once && self.adds_time && *clock_end > 0 {
+            *clock_end += ADD_SECS * TICKS_PER_SECOND;
+        }
+        self.taken_once = true;
+    }
+}
+
 /// A beacon in play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Beacon {
@@ -805,11 +816,8 @@ impl crate::World {
         });
         let Some((by, from)) = taken else { return keep };
         let by_attackers = attackers & owner_bit(by) != 0 && holding.kind.is_ground();
-        if by_attackers && !holding.taken_once {
-            holding.taken_once = true;
-            if holding.adds_time && siege.clock_end > 0 {
-                siege.clock_end += ADD_SECS * TICKS_PER_SECOND;
-            }
+        if by_attackers {
+            holding.first_take(&mut siege.clock_end);
         }
         (self.events).hamlet(Event::HoldingTaken {
             holding: k as u8,
@@ -872,7 +880,6 @@ impl crate::World {
             return;
         };
         siege.acts_fallen = act;
-        let mut adds = 0;
         for h in (siege.holdings.iter_mut()).filter(|h| h.act == act && h.kind.is_ground()) {
             h.locked = true;
             h.taking = None;
@@ -880,22 +887,14 @@ impl crate::World {
                 h.holder = Some(by);
                 h.since = self.tick;
             }
-            if !h.taken_once {
-                h.taken_once = true;
-                adds += u32::from(h.adds_time);
-            }
-        }
-        if siege.clock_end > 0 {
-            siege.clock_end += adds * ADD_SECS * TICKS_PER_SECOND;
+            h.first_take(&mut siege.clock_end);
         }
         let lasts = (FALL_BACK_SECS * TICKS_PER_SECOND) as u16;
         let regs = &mut self.regiments;
         for i in 0..regs.alive.len() {
             if regs.alive[i] && siege.defends(regs.owner[i]) {
                 crate::morale::rally_now(regs, i);
-                if regs.fit(i) {
-                    regs.steadfast_left[i] = regs.steadfast_left[i].max(lasts);
-                }
+                regs.steady(i, lasts);
             }
         }
         self.events.hamlet(Event::ActFallen { act });

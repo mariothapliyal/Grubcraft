@@ -80,6 +80,16 @@ pub enum Armed {
     Council(u8),
 }
 
+impl Armed {
+    /// Whether a right click only puts it down, ordering nothing.
+    pub fn put_down_by_right_click(self) -> bool {
+        matches!(
+            self,
+            Armed::Power(_) | Armed::Wall(..) | Armed::Rumour(_) | Armed::Council(_)
+        )
+    }
+}
+
 /// Slots of the command grid, row by row (docs/08-ui-ux.md#screen-layout-1080p-reference).
 pub const SLOT_MOVE: usize = 0;
 pub const SLOT_ATTACK: usize = 1;
@@ -2086,10 +2096,7 @@ impl Running {
             return;
         }
         // As on the field, it puts an aimed order down.
-        let aimed = matches!(
-            self.hud.armed,
-            Some(Armed::Power(_) | Armed::Wall(..) | Armed::Rumour(_) | Armed::Council(_))
-        );
+        let aimed = self.hud.armed.is_some_and(Armed::put_down_by_right_click);
         self.hud.armed = None;
         if !aimed {
             self.hud.map_aim = Some(at);

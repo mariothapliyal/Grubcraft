@@ -910,29 +910,20 @@ impl Running {
                 self.road_preview = None;
                 // While the armies deploy an order places, and a power or
                 // wall being aimed takes the right button: no road then.
-                let aiming = matches!(
-                    self.hud.armed,
-                    Some(
-                        hud::Armed::Power(_)
-                            | hud::Armed::Wall(..)
-                            | hud::Armed::Rumour(_)
-                            | hud::Armed::Council(_)
-                    )
-                );
+                let aiming = self
+                    .hud
+                    .armed
+                    .is_some_and(hud::Armed::put_down_by_right_click);
                 self.road_on = self.input.command && !aiming && !self.world.deploying();
             }
             (MouseButton::Right, ElementState::Released) => {
                 // A right-click puts down a power being aimed, and orders
                 // nothing; any other armed order it takes the place of.
-                if matches!(
-                    self.hud.armed,
-                    Some(
-                        hud::Armed::Power(_)
-                            | hud::Armed::Wall(..)
-                            | hud::Armed::Rumour(_)
-                            | hud::Armed::Council(_)
-                    )
-                ) {
+                if self
+                    .hud
+                    .armed
+                    .is_some_and(hud::Armed::put_down_by_right_click)
+                {
                     self.hud.armed = None;
                     self.input.right_down = None;
                     return;

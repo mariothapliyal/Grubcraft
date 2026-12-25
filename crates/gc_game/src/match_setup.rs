@@ -553,6 +553,7 @@ impl Running {
             arrows,
             siege,
             breaches,
+            holding_names,
             gate_swings,
             aftermath,
             ruin_clock,
@@ -744,6 +745,7 @@ impl Running {
         *arrows = field::Arrows::new(field::MAX_STUCK);
         siege.clear();
         *breaches = Default::default();
+        *holding_names = Default::default();
         *gate_swings = Default::default();
         aftermath.clear();
         *ruin_clock = 0.0;

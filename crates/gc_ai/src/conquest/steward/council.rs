@@ -12,7 +12,7 @@ use gc_sim::{Command, Refusal, TICKS_PER_SECOND};
 use glam::Vec2;
 
 use super::super::Sense;
-use super::super::spymaster::{fights, friendly};
+use super::super::spymaster::{enemy_structures, fights, friendly};
 use super::{Clicks, Steward};
 use crate::perception::{Seen, to_fx_vec, v2};
 
@@ -114,6 +114,16 @@ fn grounds(s: &Sense) -> Vec<Vec2> {
     to.into_iter().map(|h| v2(h.at)).collect()
 }
 
+/// The first ground its side's army is up at, and the regiments there.
+fn front<'a>(s: &'a Sense) -> Option<(Vec2, Vec<&'a Seen>)> {
+    grounds(s).into_iter().find_map(|g| {
+        let up: Vec<&Seen> = friends(s)
+            .filter(|r| !r.broken() && fights(s, r) && r.pos.distance(g) <= UP_REACH)
+            .collect();
+        (up.len() >= UP).then_some((g, up))
+    })
+}
+
 /// Where to aim `what` to do some good now, if anywhere.
 fn aim(s: &Sense, what: Move) -> Option<Vec2> {
     let circle = council::BARRAGE_TILES as f32;
@@ -126,24 +136,19 @@ fn aim(s: &Sense, what: Move) -> Option<Vec2> {
             .max_by_key(|&(n, _)| n)
             .map(|(_, at)| at)
     };
-    let up = |at: Vec2| -> Vec<&Seen> {
-        friends(s)
-            .filter(|r| !r.broken() && fights(s, r) && r.pos.distance(at) <= UP_REACH)
-            .collect()
-    };
     match what {
         Move::Bombardment => {
             let clear = |at: &Vec2| friends(s).all(|r| r.pos.distance(*at) > circle + OWN_CLEAR);
             clump(CLUMP).filter(clear).or_else(|| {
-                let ground = grounds(s).into_iter().find(|&g| up(g).len() >= UP)?;
+                let (ground, _) = front(s)?;
                 works(s, ground).into_iter().find(clear)
             })
         }
         Move::Mine => {
             // Under the wall between its army and the ground it fights
             // for, where no enemy foot stands ready to dig.
-            let ground = grounds(s).into_iter().find(|&g| up(g).len() >= UP)?;
-            let from = middle(&up(ground))?;
+            let (ground, ours) = front(s)?;
+            let from = middle(&ours)?;
             (walls(s).into_iter())
                 .filter(|w| w.distance(ground) <= UP_REACH && w.distance(from) <= UP_REACH)
                 .filter(|w| {
@@ -156,8 +161,7 @@ fn aim(s: &Sense, what: Move) -> Option<Vec2> {
                 })
         }
         Move::GreatAssault => {
-            let ground = grounds(s).into_iter().find(|&g| up(g).len() >= UP)?;
-            let ours = up(ground);
+            let (_, ours) = front(s)?;
             let met = ours.iter().filter(|r| r.engaged).count() >= 2;
             met.then(|| middle(&ours))?
         }
@@ -180,16 +184,20 @@ fn aim(s: &Sense, what: Move) -> Option<Vec2> {
         }
         Move::ArrowStorm => clump(CLUMP),
         Move::Masons => {
-            let hurt: Vec<(Vec2, u32)> = (s.world.structures()?.iter())
+            let st = s.world.structures()?;
+            let hurt: Vec<(Vec2, u32)> = (st.iter())
                 .filter(|v| friendly(s, Some(v.owner)) && v.finished() && v.hp < v.max_hp)
                 .filter(|v| {
                     matches!(
-                        s.world.structures().unwrap().buildings()[usize::from(v.building)].role,
+                        st.buildings()[usize::from(v.building)].role,
                         Role::Wall | Role::Defence
                     )
                 })
                 .map(|v| (v2(v.centre()), v.max_hp - v.hp))
                 .collect();
+            if hurt.iter().map(|h| h.1).sum::<u32>() < MASONS_WORTH {
+                return None;
+            }
             let reach = council::MASONS_TILES as f32;
             (hurt.iter())
                 .map(|&(at, _)| {
@@ -218,21 +226,11 @@ fn middle(rs: &[&Seen]) -> Option<Vec2> {
 /// The enemy's towers, gates and walls about `ground`, towers first, the
 /// nearest first.
 fn works(s: &Sense, ground: Vec2) -> Vec<Vec2> {
-    let Some(st) = s.world.structures() else {
-        return Vec::new();
-    };
-    let mut of: Vec<(bool, f32, Vec2)> = (st.iter())
-        .filter(|v| s.view.rival(s.party, v.owner))
-        .filter_map(|v| {
-            let role = st.buildings()[usize::from(v.building)].role;
-            let at = v2(v.centre());
-            let far = at.distance(ground);
-            (matches!(role, Role::Wall | Role::Defence) && far <= UP_REACH).then_some((
-                role == Role::Wall,
-                far,
-                at,
-            ))
-        })
+    let mut of: Vec<(bool, f32, Vec2)> = enemy_structures(s, !s.besieging())
+        .into_iter()
+        .filter(|b| matches!(b.role, Role::Wall | Role::Defence))
+        .map(|b| (b.role == Role::Wall, b.at.distance(ground), b.at))
+        .filter(|w| w.1 <= UP_REACH)
         .collect();
     of.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     of.into_iter().map(|w| w.2).collect()
@@ -240,13 +238,9 @@ fn works(s: &Sense, ground: Vec2) -> Vec<Vec2> {
 
 /// The middles of the enemy's wall pieces.
 fn walls(s: &Sense) -> Vec<Vec2> {
-    let Some(st) = s.world.structures() else {
-        return Vec::new();
-    };
-    (st.iter())
-        .filter(|v| s.view.rival(s.party, v.owner) && v.finished())
-        .filter(|v| st.buildings()[usize::from(v.building)].role == Role::Wall)
-        .map(|v| v2(v.centre()))
+    (enemy_structures(s, !s.besieging()).into_iter())
+        .filter(|b| b.role == Role::Wall)
+        .map(|b| b.at)
         .collect()
 }
 

@@ -930,6 +930,8 @@ struct Running {
     siege: siege::Siege,
     /// The breaches and gates lately told, so a run of falling walls is one.
     breaches: siege_ui::Breaches,
+    /// This match's holdings' names, once asked for.
+    holding_names: std::cell::OnceCell<Vec<String>>,
     /// How far open each gate's door leaves are drawn.
     gate_swings: buildings::GateSwings,
     /// Fallen standards, crows and grime (see [`aftermath`]).
