@@ -605,11 +605,7 @@ impl ApplicationHandler for App {
                 match r.stats.frames {
                     1 => r.memory_timeline.mark("frame 1"),
                     2 => r.memory_timeline.mark("frame 2"),
-                    10 => {
-                        // What the first frames let go of the uploads.
-                        gc_platform::memory::give_back_freed();
-                        r.memory_timeline.mark("frame 10");
-                    }
+                    10 => r.memory_timeline.mark("frame 10"),
                     120 => r.memory_timeline.mark("frame 120"),
                     _ => {}
                 }

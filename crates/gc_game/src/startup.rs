@@ -185,6 +185,7 @@ impl App {
         let mut art_faults = Vec::new();
         let loaded = models::load_all()
             .and_then(|mut all| {
+                self.memory_timeline.mark("models read");
                 art_faults.append(&mut all.faults);
                 art_faults.extend(all.show(&mut renderer, detail.as_ref())?);
                 Ok(all)
@@ -232,7 +233,6 @@ impl App {
         let art = models.map(|models| Art::new(&models, &building_table, opts.lod));
         let village = loaded.map(|all| all.village);
         art_faults.append(&mut apart_faults);
-        gc_platform::memory::give_back_freed();
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full

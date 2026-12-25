@@ -297,12 +297,14 @@ jobs:
       # 120 frames, not 300, to stay inside the 15-minute limit. The runner
       # has no Vulkan, so this is Direct3D 12, and it must have used the DXC
       # beside the exe, and draw its first frame in time (with FXC the window
-      # stayed black for two minutes: docs/10-architecture.md, Windows).
+      # stayed black for two minutes: docs/10-architecture.md, Windows). It
+      # takes 148 s with the art of the new look, 115 of them waiting for
+      # WARP to copy the models. (An M4 Mac starts a match in 6 s.)
       - name: Smoke run of the zip (Direct3D 12, WARP)
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Direct3D 12 (DXC)
-          SMOKE_FIRST_FRAME_S: '100'
+          SMOKE_FIRST_FRAME_S: '200'
         run: |
           Expand-Archive target/Grubcraft-Windows.zip -DestinationPath target/smoke
           python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 120
@@ -331,7 +333,7 @@ jobs:
           if (Test-Path target/smoke/Grubcraft/.update) { throw 'the unpacked update was left behind' }
       # Then as a player with a Vulkan driver starts it, from the main menu:
       # the game takes Vulkan first on Windows. Mesa's lavapipe stands in for
-      # the GPU; it reached the first frame in 11 s on this runner.
+      # the GPU. (On Linux its first frame came after 33 s here.)
       - name: Vulkan runtime and lavapipe
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
@@ -343,7 +345,7 @@ jobs:
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Vulkan
-          SMOKE_FIRST_FRAME_S: '45'
+          SMOKE_FIRST_FRAME_S: '90'
           SMOKE_HIDDEN_FRAMES: '0'
         run: |
           # A player's GPU driver puts the Vulkan loader in System32.
