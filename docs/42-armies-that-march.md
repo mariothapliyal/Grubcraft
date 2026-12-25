@@ -1281,6 +1281,29 @@ bridge and 0.8% on a 3-wide one; the worst single fight had 4.8%. What is
 left is mostly one to four men, where the front rank of one regiment
 touches the rear rank of the one before it.
 
+### Where the men are drawn
+
+A man whose place is over the water is drawn on the nearest ground on the
+way in to the middle of his regiment. But one catching up with a regiment
+that had turned onto a bridge went straight for his place, over the water
+beside the deck: up to 1 in 40 of the men seen at a crossing, some more
+than a tile out. Now (`gc_game::puppets`, `way_round` and `keep_dry`):
+
+- With water, a cliff or a wall in his way, he follows the way his
+  regiment came, for the last point of it he can walk straight to.
+- He goes along the edge of firm ground, not off it. He takes the straight
+  way, whatever lies between, only when nobody could walk to his place
+  (the bridge fell, the gate was shut behind them, a power carried the
+  regiment off) or it is 12 tiles away, so that none is left behind.
+- Two men fighting close in on each other no further than the ground goes.
+- Going round, or 3 tiles behind, he gathers speed as a man of the front
+  rank does, so fewer trail far behind than before.
+
+`taking-turns` draws every frame of its crossings and fights and holds
+that not one man in a thousand is drawn more than a quarter tile from
+firm ground (over 40 fights: about 1 in 4,000), and that everyone is at his
+place once the regiments stand.
+
 ### What it does not do yet
 
 - A very big army still takes longer through one narrow gate than when
@@ -1292,10 +1315,10 @@ touches the rear rank of the one before it.
   another 15 s to reach its place. More gates are the answer in play.
 - Openings more than 6 tiles wide (a wall its own side walks through)
   have no turns either: there is room.
-- In a fight on a bridge some men stand past the deck's edge, over the
-  water: 5% over 24 fights, most where the armies meet at the very end of
-  the bridge (up to a third of those at the river). It was so before too.
-  Letting a regiment narrow while it fights was tried: it got no better
-  (6 to 7%), so its frontage is not the cause. Still to be found.
+- In a fight on a bridge the simulation still counts about 5% of the men
+  near it as past the edge: ends of the ranks of regiments on the bank,
+  whose block reaches out over the river. None of them is drawn there (see
+  "Where the men are drawn" above). Letting a regiment narrow while it
+  fights was tried, and it got no better.
 - Fords and narrow streets are not passages: there regiments still trail
   and push as before.
