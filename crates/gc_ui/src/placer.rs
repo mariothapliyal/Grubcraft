@@ -324,11 +324,11 @@ fn strip(
         let (fill, ink, pad) = if let Some(dye) = item.dye {
             if chosen {
                 draw.rect(b.inset(-3), theme::WELD);
-                draw.border(b.inset(-3), 2, theme::INK);
+                draw.border(b.inset(-3), 2, theme::EDGE);
             }
             let dye = rgb(dye);
             let fill = if down {
-                mix(dye, theme::INK, 0.3)
+                mix(dye, theme::EDGE, 0.3)
             } else if hot {
                 mix(dye, [255, 250, 230, 255], 0.25)
             } else {
@@ -337,10 +337,10 @@ fn strip(
             (fill, [255, 250, 235, 255], 6)
         } else {
             let fill = match (down, hot, chosen) {
-                (true, _, _) => mix(theme::WELD, theme::INK, 0.2),
-                (_, _, true) => theme::WELD,
-                (_, true, _) => mix(theme::LINEN_DK, theme::LINEN, 0.5),
-                _ => theme::LINEN_DK,
+                (true, _, _) => theme::CLOTH_DOWN,
+                (_, _, true) => [128, 84, 34, 255],
+                (_, true, _) => theme::CLOTH_HOT,
+                _ => theme::CLOTH,
             };
             (fill, theme::INK, 8)
         };
@@ -380,12 +380,12 @@ pub(crate) fn draw(
     let mouse = input.mouse;
     let mut tip = None;
     draw.shadow(r, 4);
-    draw.cloth(r, theme::LINEN);
+    draw.plate(r, theme::GROUND);
     over.push(r);
 
     // Title, with a close box.
     let y = r.y + PAD - 4;
-    draw.text_bold(r.x + PAD, y, 1, theme::MADDER, "PLACE REGIMENTS");
+    draw.text_bold(r.x + PAD, y, 1, theme::MADDER_INK, "PLACE REGIMENTS");
     let close = close_rect(r);
     let (clicked, _) = press.widget(
         WIDGET_PLACE_SIDE + 1000,
@@ -403,14 +403,14 @@ pub(crate) fn draw(
         if hot {
             mix(theme::WELD, [255, 240, 190, 255], 0.4)
         } else {
-            theme::LINEN_DK
+            theme::LINE
         },
         2,
     );
     let x = close.x + 5;
     for k in 0..8 {
-        draw.rect(Rect::new(x + k, close.y + 5 + k, 2, 2), theme::INK);
-        draw.rect(Rect::new(x + 7 - k, close.y + 5 + k, 2, 2), theme::INK);
+        draw.rect(Rect::new(x + k, close.y + 5 + k, 2, 2), theme::EDGE);
+        draw.rect(Rect::new(x + 7 - k, close.y + 5 + k, 2, 2), theme::EDGE);
     }
     if hot {
         tip = Some(PlaceTip {
@@ -424,7 +424,7 @@ pub(crate) fn draw(
 
     // Sides.
     let sy = r.y + PAD + 26;
-    draw.text_bold(r.x + PAD, sy + 6, 1, theme::WOAD, "Side");
+    draw.text_bold(r.x + PAD, sy + 6, 1, theme::WOAD_INK, "Side");
     for (i, s) in p.sides.iter().enumerate() {
         let b = side_rect(r, i);
         if b.right() > r.right() - PAD {
@@ -444,10 +444,10 @@ pub(crate) fn draw(
         let chosen = i == p.side;
         if chosen {
             draw.rect(b.inset(-3), theme::WELD);
-            draw.border(b.inset(-3), 2, theme::INK);
+            draw.border(b.inset(-3), 2, theme::EDGE);
         }
         let fill = if down {
-            mix(rgb(s.color), theme::INK, 0.3)
+            mix(rgb(s.color), theme::EDGE, 0.3)
         } else if hot {
             mix(rgb(s.color), [255, 250, 230, 255], 0.25)
         } else {
@@ -547,10 +547,10 @@ pub(crate) fn draw(
         let hot = b.contains(mouse.0, mouse.1);
         let chosen = i == p.current;
         let fill = match (down, hot, chosen) {
-            (true, _, _) => mix(theme::WELD, theme::INK, 0.2),
-            (_, _, true) => theme::WELD,
-            (_, true, _) => mix(theme::LINEN_DK, theme::LINEN, 0.5),
-            _ => theme::LINEN_DK,
+            (true, _, _) => theme::CLOTH_DOWN,
+            (_, _, true) => [128, 84, 34, 255],
+            (_, true, _) => theme::CLOTH_HOT,
+            _ => theme::CLOTH,
         };
         draw.boxed(b, fill, 2);
         let isz = if tier == Tier::Tiny { 16 } else { 24 };
@@ -567,7 +567,7 @@ pub(crate) fn draw(
         if chosen {
             let tag = if p.placing { "placing" } else { "chosen" };
             let tw = text_width(tag, 1);
-            draw.text(b.right() - 8 - tw, name_y, 1, theme::MADDER, tag);
+            draw.text(b.right() - 8 - tw, name_y, 1, theme::MADDER_INK, tag);
         }
         if !tier.one_line() {
             let detail_y = if tier == Tier::Tight {
@@ -594,14 +594,14 @@ pub(crate) fn draw(
     // What exists but cannot be placed yet.
     if tier.greyed() && !p.later.is_empty() {
         let mut y = row_rect(r, tier, p, p.rows.len()).y + 2;
-        draw.text_bold(r.x + PAD, y, 1, theme::WOAD, "Not placeable yet");
-        draw.rect(Rect::new(r.x + PAD, y + 17, r.w - 2 * PAD, 1), theme::INK);
+        draw.text_bold(r.x + PAD, y, 1, theme::WOAD_INK, "Not placeable yet");
+        draw.rect(Rect::new(r.x + PAD, y + 17, r.w - 2 * PAD, 1), theme::EDGE);
         y += 24;
         for line in &plan.reason {
             draw.text(r.x + PAD, y, 1, muted_ink(), line);
             y += 16;
         }
-        let grey = mix(theme::INK, theme::LINEN, 0.45);
+        let grey = theme::INK_MUTED;
         for (g, lines) in p.later.iter().zip(&plan.later) {
             if y + 16 > r.bottom() - 6 {
                 break;

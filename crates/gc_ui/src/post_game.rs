@@ -14,7 +14,7 @@
 //! overlap it. Escape is "Back to the field".
 
 pub use crate::conquest::clock;
-use crate::draw::{LINE_H, Rect, fit, mix, text_width, wrap};
+use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
 use crate::hud::rgb;
 use crate::ui::{ButtonStyle, Press, Ui, theme};
 
@@ -349,15 +349,15 @@ impl PostGameScreen {
 
         // Grid: top, middle and bottom lines, and a tick for each step of
         // minutes along the bottom.
-        let grid = mix(theme::LINEN, theme::INK, 0.12);
+        let grid = theme::LINE;
         for k in 0..=2 {
             let y = plot.y + (plot.h - 1) * k / 2;
             ui.draw.rect(Rect::new(plot.x, y, plot.w, 1), grid);
         }
         ui.draw
-            .rect(Rect::new(plot.x, plot.y, 1, plot.h), theme::INK);
+            .rect(Rect::new(plot.x, plot.y, 1, plot.h), theme::EDGE);
         ui.draw
-            .rect(Rect::new(plot.x, plot.bottom() - 1, plot.w, 1), theme::INK);
+            .rect(Rect::new(plot.x, plot.bottom() - 1, plot.w, 1), theme::EDGE);
         ui.label_right(
             plot.x - 4,
             plot.y - 4,
@@ -374,7 +374,7 @@ impl PostGameScreen {
         let mut m = 0;
         while m * 60 <= total {
             let x = plot.x + (m * 60) as i32 * (plot.w - 1) / total as i32;
-            ui.draw.rect(Rect::new(x, plot.bottom(), 1, 4), theme::INK);
+            ui.draw.rect(Rect::new(x, plot.bottom(), 1, 4), theme::EDGE);
             let label = format!("{m}m");
             let lw = text_width(&label, 1);
             let lx = (x - lw / 2).clamp(area.x + 2, area.right() - 2 - lw);
@@ -446,7 +446,7 @@ impl PostGameScreen {
             if y + LINE_H > area.bottom() {
                 break;
             }
-            ui.draw.rect(Rect::new(x, y + 3, 10, 10), theme::INK);
+            ui.draw.rect(Rect::new(x, y + 3, 10, 10), theme::EDGE);
             ui.draw.rect(Rect::new(x + 1, y + 4, 8, 8), rgb(p.color));
             ui.label(x + 14, y, 1, theme::INK, &name);
             x += w;
@@ -459,7 +459,7 @@ impl PostGameScreen {
             l.battles.x,
             l.battles.y + 2,
             1,
-            theme::MADDER,
+            theme::MADDER_INK,
             "Biggest battles",
         );
         let mut event = None;
@@ -523,7 +523,7 @@ impl PostGameScreen {
         // Play both sides: the rounds take the room of the two stats.
         if let Some(rounds) = &self.data.rounds {
             ui.draw
-                .text_bold(area.x, area.y, 1, theme::MADDER, "Both sides");
+                .text_bold(area.x, area.y, 1, theme::MADDER_INK, "Both sides");
             for (k, line) in rounds.lines.iter().take(3).enumerate() {
                 let y = area.y + LINE_H + 4 + k as i32 * (LINE_H + 4);
                 ui.label(area.x, y, 1, theme::INK, &fit(line, 1, area.w));
@@ -544,7 +544,7 @@ impl PostGameScreen {
         ];
         for (k, (title, text)) in stats.into_iter().enumerate() {
             let y = area.y + k as i32 * (STATS_H / 2);
-            ui.draw.text_bold(area.x, y, 1, theme::MADDER, title);
+            ui.draw.text_bold(area.x, y, 1, theme::MADDER_INK, title);
             ui.label(area.x, y + LINE_H + 2, 1, theme::INK, &fit(text, 1, area.w));
         }
     }

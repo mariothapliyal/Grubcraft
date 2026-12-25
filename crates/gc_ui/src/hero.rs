@@ -6,10 +6,10 @@
 //! (keys A and S), which the game fills from [`HeroPanel::abilities`].
 //! Drawn above the bar's left end, over the battlefield.
 
-use crate::draw::{DrawList, Rect, fit, mix, text_width};
+use crate::draw::{DrawList, Rect, fit, text_width};
 use crate::hud::{
-    HERO_ABILITIES, HERO_SLOT_FIRST, dim_ink, draw_portrait, health_color, ink_meter, linen_light,
-    muted_ink,
+    HERO_ABILITIES, HERO_SLOT_FIRST, dim_ink, draw_portrait, health_color, ink_meter, muted_ink,
+    raised,
 };
 use crate::keys::{self, Action};
 use crate::portraits;
@@ -193,12 +193,11 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
         return;
     }
     over.push(r);
-    draw.shadow(r, 3);
-    draw.cloth(r, theme::LINEN);
+    draw.plate(r, theme::GROUND);
 
     let portrait = Rect::new(r.x + 10, r.y + 10, PORTRAIT, PORTRAIT);
     if let Some(secs) = hero.revive_secs {
-        draw.rect(portrait, theme::LINEN_DK);
+        draw.rect(portrait, theme::LINE);
         if let Some(cell) = portraits::cell(hero.name) {
             portraits::picture(draw, portrait, cell, portraits::DIMMED);
         }
@@ -208,20 +207,20 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
             format!("{}:{:02}", secs / 60, secs % 60)
         };
         for (text, y, ink) in [
-            ("DEAD", portrait.y + 20, theme::MADDER),
+            ("DEAD", portrait.y + 20, theme::BAD_INK),
             (&t, portrait.bottom() - 18, theme::INK),
         ] {
             let x = portrait.x + (portrait.w - text_width(text, 1)) / 2;
             portraits::caption(draw, (x, y), text, ink, theme::LINEN_DK);
         }
-        draw.border(portrait, 1, theme::INK);
+        draw.border(portrait, 1, theme::EDGE);
     } else {
         draw_portrait(draw, portrait, hero.color, hero.name, 3);
     }
 
     let x = portrait.right() + 6;
     let w = r.right() - 10 - x;
-    draw.text_bold(x, r.y + 9, 1, theme::INK, &fit(hero.name, 1, w));
+    draw.text_bold(x, r.y + 9, 1, theme::GOLD, &fit(hero.name, 1, w));
     let sub = format!("Lv {} {}", hero.level, hero.role);
     draw.text(x, r.y + 25, 1, muted_ink(), &fit(&sub, 1, w));
     let hp_frac = hero.hp as f32 / hero.max_hp.max(1) as f32;
@@ -236,12 +235,7 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
     } else {
         format!("{}/{}", hero.hp, hero.max_hp)
     };
-    draw.meter(
-        Rect::new(x, r.y + 54, w, 4),
-        hero.xp,
-        XP_COLOR,
-        theme::LINEN_DK,
-    );
+    draw.meter(Rect::new(x, r.y + 54, w, 4), hero.xp, XP_COLOR, theme::LINE);
     draw.text(x, r.y + 58, 1, muted_ink(), &fit(&hp, 1, w));
 
     // Ranks and cooldowns, then the three item slots.
@@ -254,17 +248,16 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
     {
         let cell = Rect::new(cell_x, row_y, ABILITY_W, ROW_H);
         let (back, ink) = match (a.rank, a.cooldown_secs) {
-            (0, _) => (theme::LINEN, dim_ink()),
-            (_, 0) => (theme::LINEN_DK, theme::INK),
-            _ => (theme::LINEN_DK, muted_ink()),
+            (0, _) => (theme::CLOTH_OFF, dim_ink()),
+            (_, 0) => (theme::CLOTH, theme::INK),
+            _ => (theme::CLOTH, muted_ink()),
         };
         draw.boxed(cell, back, 2);
         if a.rank > 0 && a.cooldown_secs > 0 {
             // The shade draws back up as the cooldown runs out.
-            let [r, g, b, _] = theme::INK;
-            draw.rect(sweep_rect(cell, a.sweep), [r, g, b, 70]);
+            draw.rect(sweep_rect(cell, a.sweep), [0, 0, 0, 130]);
         }
-        draw.text(cell.x + 3, cell.y + 1, 1, theme::MADDER, &key);
+        draw.text(cell.x + 3, cell.y + 1, 1, theme::GOLD, &key);
         // Short enough to clear the key letter: minutes from 100 seconds.
         let line = if a.rank == 0 {
             "-".to_string()
@@ -283,12 +276,12 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
         let cell = item_cell(bar_top, slot);
         // An empty slot is dimmed; a full one is lit and shows its initial.
         let back = match item {
-            Some(_) => linen_light(),
-            None => mix(theme::LINEN, theme::LINEN_DK, 0.35),
+            Some(_) => raised(),
+            None => theme::FIELD,
         };
         draw.boxed(cell, back, 2);
         if let Some(initial) = item.and_then(|i| i.name.chars().next()) {
-            draw.text_centered(cell, 1, theme::MADDER, &initial.to_string());
+            draw.text_centered(cell, 1, theme::MADDER_INK, &initial.to_string());
         }
     }
 }

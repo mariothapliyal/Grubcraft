@@ -504,7 +504,7 @@ impl<N: Network> Menu<N> {
             let text_y = r.y + (r.h - LINE_H) / 2;
             let name = fit(a.name(), 1, col - key_w - 18);
             ui.label(r.x + 6, text_y, 1, theme::INK, &name);
-            ui.label(r.right() - 6 - key_w, text_y, 1, theme::MADDER, &key);
+            ui.label(r.right() - 6 - key_w, text_y, 1, theme::MADDER_INK, &key);
         }
 
         let mut below = top + half as i32 * (row_h + 3) + 8;

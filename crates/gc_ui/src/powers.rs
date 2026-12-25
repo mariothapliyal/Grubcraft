@@ -7,7 +7,7 @@
 //! [`SlotState::Blocked`] is dim but still clicks, so the game can say why.
 
 use crate::draw::{DrawList, Rect, fit, text_width};
-use crate::hud::{HudEvent, HudInput, SlotState, WIDGET_POWER, muted_ink, slot_colors};
+use crate::hud::{HudEvent, HudInput, SlotState, WIDGET_POWER, muted_ink, slot_colors, slot_face};
 use crate::keys::{self, Action};
 use crate::ui::{Press, theme};
 
@@ -86,15 +86,14 @@ pub(crate) fn draw(
         if clicked && b.state != SlotState::Off {
             events.push(HudEvent::Power(i));
         }
-        let (back, edge, text) = slot_colors(b.state, hot);
-        draw.rect(r, back);
-        draw.border(r, 2, edge);
+        let (_, _, text) = slot_colors(b.state, hot);
+        slot_face(draw, r, b.state, hot, false);
         let inner = r.inset(5);
         let key = &*keys::label(Action::power(i));
         let key_color = if b.state == SlotState::Off || b.state == SlotState::Blocked {
             muted_ink()
         } else {
-            theme::MADDER
+            theme::GOLD
         };
         draw.text(inner.x, inner.y, 1, key_color, key);
         let x = inner.x + text_width(key, 1) + 8;

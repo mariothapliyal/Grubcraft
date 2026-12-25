@@ -365,7 +365,7 @@ impl Viewer {
             return;
         };
         let faction = Faction::ALL[e.faction.min(Faction::ALL.len() - 1)];
-        ui.label(r.x + 12, r.y + 12, 1, theme::MADDER, faction.name());
+        ui.label(r.x + 12, r.y + 12, 1, theme::MADDER_INK, faction.name());
         ui.label(
             r.x + 12,
             r.y + 30,

@@ -1,5 +1,5 @@
 //! The interface's two typefaces, both under the SIL Open Font License (the
-//! texts are beside the files in `fonts/`): Grenze 700 for titles, Fira Sans
+//! texts are beside the files in `fonts/`): Cormorant SC 700 for titles, Fira Sans
 //! Condensed 500 for everything else. `gc_ui` measures with them and
 //! `gc_render` draws with them, so what is laid out is what appears.
 //!
@@ -15,7 +15,7 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
-static GRENZE: &[u8] = include_bytes!("../fonts/grenze-700.ttf");
+static CORMORANT: &[u8] = include_bytes!("../fonts/cormorant-sc-700.ttf");
 static FIRA: &[u8] = include_bytes!("../fonts/fira-sans-condensed-500.ttf");
 
 /// Advances and pen positions come in steps of this much of a pixel, so they
@@ -24,7 +24,7 @@ pub const STEP: f32 = 0.125;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Face {
-    /// Grenze 700, for titles.
+    /// Cormorant SC 700, for titles.
     Title,
     /// Fira Sans Condensed 500, for everything else.
     Body,
@@ -101,7 +101,7 @@ impl Font {
 fn font(face: Face) -> Option<&'static Font> {
     static FONTS: [OnceLock<Option<Font>>; 2] = [OnceLock::new(), OnceLock::new()];
     let (slot, data) = match face {
-        Face::Title => (0, GRENZE),
+        Face::Title => (0, CORMORANT),
         Face::Body => (1, FIRA),
     };
     FONTS[slot].get_or_init(|| Font::parse(data)).as_ref()

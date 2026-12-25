@@ -237,7 +237,7 @@ impl<N: Network> Menu<N> {
         let at = x + text_width("MAP", 1) + 16;
         ui.draw.rect(
             Rect::new(at - 4, y, text_width(&sides, 1) + 8, LINE_H),
-            theme::LINEN,
+            theme::GROUND,
         );
         ui.label(at, y, 1, theme::INK, &sides);
         y += LINE_H + 8;
@@ -358,7 +358,7 @@ impl<N: Network> Menu<N> {
         let Some(p) = found else {
             ui.draw.rect(r, theme::FIELD_CLOTH);
             ui.draw.text_centered(r, 1, theme::DISABLED_INK, "...");
-            ui.draw.border(r, 1, theme::INK);
+            ui.draw.border(r, 1, theme::EDGE);
             return false;
         };
         self.thumbnails.put(cell, &p.picture);
@@ -374,7 +374,7 @@ impl<N: Network> Menu<N> {
                 ui.draw.rect(Rect::new(x - 2, y - 2, 4, 4), theme::MADDER);
             }
         }
-        ui.draw.border(r, 1, theme::INK);
+        ui.draw.border(r, 1, theme::EDGE);
         true
     }
 }

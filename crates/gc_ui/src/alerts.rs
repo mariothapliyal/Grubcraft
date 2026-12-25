@@ -101,20 +101,20 @@ impl AlertKind {
 
     pub fn color(self) -> [u8; 4] {
         match self {
-            AlertKind::Attack => theme::MADDER,
+            AlertKind::Attack => theme::BAD_INK,
             AlertKind::Ambush => theme::WELD,
             AlertKind::Rout => ROUT,
-            AlertKind::Ping => theme::WOAD,
+            AlertKind::Ping => theme::WOAD_INK,
             AlertKind::Camp => theme::WELD,
-            AlertKind::Site => theme::WODE,
-            AlertKind::Titan => theme::MADDER,
-            AlertKind::Dam => theme::WOAD,
-            AlertKind::Siege => theme::MADDER,
-            AlertKind::Built => theme::WODE,
-            AlertKind::Trained => theme::WODE,
+            AlertKind::Site => theme::GOOD_INK,
+            AlertKind::Titan => theme::BAD_INK,
+            AlertKind::Dam => theme::WOAD_INK,
+            AlertKind::Siege => theme::BAD_INK,
+            AlertKind::Built => theme::GOOD_INK,
+            AlertKind::Trained => theme::GOOD_INK,
             AlertKind::Hero => theme::WELD,
-            AlertKind::Weather => theme::WOAD,
-            AlertKind::Player => theme::MADDER,
+            AlertKind::Weather => theme::WOAD_INK,
+            AlertKind::Player => theme::BAD_INK,
             AlertKind::Note => theme::INK_MUTED,
         }
     }
@@ -240,9 +240,9 @@ pub fn draw(
         }
         let color = a.kind.color();
         let filled = a.fresh || hot;
-        draw.boxed(r, if filled { color } else { theme::LINEN }, 2);
+        draw.boxed(r, if filled { color } else { theme::GROUND }, 2);
         let ink = if filled {
-            theme::INK
+            theme::EDGE
         } else {
             mix(color, theme::INK, 0.35)
         };
@@ -268,9 +268,9 @@ pub fn draw(
         draw.boxed(
             r,
             if hot {
-                mix(theme::LINEN_DK, theme::LINEN, 0.5)
+                mix(theme::LINE, theme::GROUND, 0.5)
             } else {
-                theme::LINEN_DK
+                theme::LINE
             },
             2,
         );

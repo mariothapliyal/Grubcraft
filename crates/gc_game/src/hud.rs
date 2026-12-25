@@ -193,6 +193,50 @@ struct Readout {
     idle_workers: Option<u32>,
 }
 
+/// What a side's stores took in lately, for the top bar's "+210 a min":
+/// every rise of Grub and Marrow from one tick seen to the next.
+#[derive(Default)]
+struct Gains {
+    side: Option<PlayerId>,
+    tick: u32,
+    had: [u32; 2],
+    /// A slot for every five seconds of the last minute, the newest first.
+    slots: [[u32; 2]; 12],
+}
+
+const GAIN_SLOT: u32 = 5 * gc_sim::TICKS_PER_SECOND;
+
+impl Gains {
+    fn see(&mut self, side: PlayerId, tick: u32, have: [u32; 2]) {
+        if self.side != Some(side) || tick < self.tick {
+            *self = Gains {
+                side: Some(side),
+                tick,
+                had: have,
+                ..Gains::default()
+            };
+            return;
+        }
+        let passed = (tick / GAIN_SLOT - self.tick / GAIN_SLOT) as usize;
+        for _ in 0..passed.min(self.slots.len()) {
+            self.slots.rotate_right(1);
+            self.slots[0] = [0; 2];
+        }
+        for i in 0..2 {
+            self.slots[0][i] += have[i].saturating_sub(self.had[i]);
+        }
+        (self.tick, self.had) = (tick, have);
+    }
+
+    /// Grub (0) or Marrow (1) a minute. Young matches count what time there
+    /// has been.
+    fn rate(&self, which: usize) -> u32 {
+        let sum: u32 = self.slots.iter().map(|s| s[which]).sum();
+        let minute = 60 * gc_sim::TICKS_PER_SECOND;
+        sum * minute / self.tick.clamp(minute / 3, minute)
+    }
+}
+
 /// Everything the HUD keeps between frames.
 #[derive(Default)]
 pub struct HudState {
@@ -201,6 +245,7 @@ pub struct HudState {
     /// What this side has finished, to tell of the next.
     pub(crate) ledger: Ledger,
     pub(crate) throne: ThroneSeen,
+    gains: Gains,
     hud: Hud,
     pub draw: DrawList,
     /// Mouse events collected since the last frame (position is filled in
@@ -774,6 +819,9 @@ impl Running {
         if let Some((id, title, lines)) = self.titan_tip_at(p) {
             return Some((TITAN | id, title, lines));
         }
+        if let Some(tip) = self.node_tip(p, &seen) {
+            return Some(tip);
+        }
         let camps = self.camp_memory.views();
         let i = crate::camp_marks::camp_at(camps, p)?;
         let c = camps[i];
@@ -789,6 +837,34 @@ impl Running {
             lines.push(crate::site_marks::barrow_line().to_string());
         }
         Some((CAMP | i as u64, title, lines))
+    }
+
+    /// The seep or vein at `p`: what it is, what it gives and how to get it.
+    fn node_tip(&self, p: Vec2, seen: &dyn Fn(Vec2) -> bool) -> Option<(u64, String, Vec<String>)> {
+        const NODE: u64 = 1 << 57;
+        const REACH: f32 = 2.5;
+        let n = (self.world.economy()?.nodes())
+            .filter(|n| seen(crate::from_fx_vec(n.at)))
+            .find(|n| crate::from_fx_vec(n.at).distance(p) < REACH)?;
+        let (title, for_what) = match (n.resource, n.temporary) {
+            (gc_sim::Resource::Grub, true) => {
+                ("Spilled Grub", "Grub pays for everything you build.")
+            }
+            (gc_sim::Resource::Grub, _) => ("Grub seep", "Grub pays for everything you build."),
+            (gc_sim::Resource::Marrow, _) => (
+                "Marrow vein",
+                "Marrow pays for tiers, elite troops, heroes and research.",
+            ),
+        };
+        let left = match n.left {
+            0 => "Nearly dry: only dregs are left".to_string(),
+            left => format!("{left} of {} left, {} at work", n.full, n.workers),
+        };
+        let mut lines = vec![for_what.to_string(), left];
+        if self.idle_workers(self.sandbox.side).next().is_some() {
+            lines.push("Select workers and right-click it to gather".to_string());
+        }
+        Some((NODE | u64::from(n.index), title.to_string(), lines))
     }
 
     /// The tracks on the ground under the mouse, for their tooltip: the
@@ -913,6 +989,9 @@ impl Running {
         {
             // Workers are Conquest's own, and a replay gives nobody orders.
             let workers = self.conquest_match() && self.watching.is_none();
+            if let Some(b) = self.world.bank(side) {
+                self.hud.gains.see(side, tick, [b.grub, b.marrow]);
+            }
             self.hud.readout = self.top_bar().map(|top| Readout {
                 tick,
                 side,
@@ -1918,7 +1997,7 @@ impl Running {
         let panel = gc_ui::Rect::new(x, foot - tall - 2 * pad - row * (h + 3 * pad), w, tall);
         let draw = &mut self.hud.draw;
         draw.shadow(panel, 3);
-        draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
+        draw.boxed(panel, gc_ui::ui::theme::GROUND, 2);
         for (i, line) in lines.iter().enumerate() {
             let y = panel.y + pad / 2 + h * i as i32;
             draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
@@ -2441,6 +2520,8 @@ impl Running {
         Some(TopBar {
             grub: b.grub,
             marrow: b.marrow,
+            grub_rate: self.hud.gains.rate(0),
+            marrow_rate: self.hud.gains.rate(1),
             supply_used: b.supply_used,
             supply_cap: b.supply_cap,
             upkeep_percent: b.upkeep_percent(),

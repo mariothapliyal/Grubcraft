@@ -563,7 +563,7 @@ impl Guide {
             let hot = row.contains(mouse.0, mouse.1);
             let is_sel = i == selected;
             let (fill, ink, dim) = if is_sel {
-                (theme::MADDER, theme::LINEN, theme::LINEN_DK)
+                (theme::PRIMARY, theme::LINEN, theme::INK)
             } else if held {
                 (theme::CLOTH_DOWN, theme::INK, theme::INK_MUTED)
             } else if hot {
@@ -627,7 +627,7 @@ impl Guide {
             l.card.x + 12,
             l.card.y + 8,
             2,
-            theme::MADDER,
+            theme::MADDER_INK,
             &fit(&e.name, 2, room),
         );
         ui.label(
@@ -845,7 +845,7 @@ fn draw_lines(ui: &mut Ui, area: Rect, lines: &[Line], scroll: usize) {
         }
         match line {
             Line::Heading(t) => {
-                ui.draw.text_bold(area.x, y, 1, theme::MADDER, t);
+                ui.draw.text_bold(area.x, y, 1, theme::MADDER_INK, t);
             }
             Line::Fact(label, text) => {
                 if let Some(label) = label {

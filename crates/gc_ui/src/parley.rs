@@ -38,7 +38,7 @@ const BAR_AT: i32 = 64;
 const BAR_H: i32 = 10;
 
 fn ink_muted() -> Color {
-    mix(theme::INK, theme::LINEN, 0.3)
+    theme::INK_MUTED
 }
 
 /// The filled part of a bar for `value` between `lo` and `hi`: it grows out
@@ -61,8 +61,8 @@ fn labelled_bar(
 ) {
     draw.text(x, y, 1, ink_muted(), label);
     let track = Rect::new(x + BAR_AT, y + (LINE_H - BAR_H) / 2, w, BAR_H);
-    draw.rect(track.inset(-1), theme::INK);
-    let empty = mix(theme::LINEN, theme::INK, 0.15);
+    draw.rect(track.inset(-1), theme::EDGE);
+    let empty = theme::FIELD;
     if lo == 0 {
         // One-way: fills from the left.
         draw.meter(track, v as f32 / hi.max(1) as f32, theme::WODE, empty);
@@ -72,7 +72,7 @@ fn labelled_bar(
         let color = if v < 0 { theme::MADDER } else { theme::WODE };
         draw.rect(bar_fill(track, lo, hi, v), color);
         let mid = track.x + track.w / 2;
-        draw.rect(Rect::new(mid, track.y - 2, 1, track.h + 4), theme::INK);
+        draw.rect(Rect::new(mid, track.y - 2, 1, track.h + 4), theme::EDGE);
     }
     let num = format!("{v:+}");
     draw.text(track.right() + 6, y, 1, theme::INK, &num);
@@ -87,7 +87,7 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
     let line = LINE_H + 2;
     let mut y = inner.y - 2;
     let head = format!("{}  -  {}", p.title, p.kind);
-    draw.text_bold(inner.x, y, 1, theme::MADDER, &head);
+    draw.text_bold(inner.x, y, 1, theme::MADDER_INK, &head);
     y += line + 2;
     if !p.met {
         draw.text(inner.x, y, 1, theme::INK, "Not yet met");
@@ -120,7 +120,7 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
         let x = inner.x + left_w + 12;
         let col = Rect::new(x, top, inner.right() - x, inner.bottom() - top);
         let mut cy = col.y;
-        draw.text_bold(col.x, cy, 1, theme::WOAD, "Market");
+        draw.text_bold(col.x, cy, 1, theme::WOAD_INK, "Market");
         cy += line;
         for q in &p.quotes {
             for l in wrap(q, 1, col.w.max(80)) {
@@ -144,11 +144,11 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
         let lines = wrap(w, 1, inner.w.max(80));
         let h = lines.len() as i32 * line + 6;
         let band = Rect::new(inner.x - 4, inner.bottom() - h, inner.w + 8, h);
-        draw.rect(band, mix(theme::LINEN, [255, 250, 230, 255], 0.45));
+        draw.rect(band, mix(theme::GROUND, [255, 250, 230, 255], 0.45));
         draw.border(band, 1, theme::MADDER);
         for (i, l) in lines.iter().enumerate() {
             let at = band.y + 3 + i as i32 * line;
-            draw.text_bold(band.x + 4, at, 1, theme::MADDER, l);
+            draw.text_bold(band.x + 4, at, 1, theme::MADDER_INK, l);
         }
     }
 }

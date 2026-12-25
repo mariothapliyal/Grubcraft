@@ -493,9 +493,9 @@ impl Canvas<'_> {
         match *m {
             Mark::Node { marrow, spent, .. } => {
                 let mut colour = if marrow {
-                    [226, 214, 196]
+                    [236, 236, 244]
                 } else {
-                    [188, 210, 72]
+                    [255, 190, 64]
                 };
                 if spent {
                     colour = shade(colour, 0.45);

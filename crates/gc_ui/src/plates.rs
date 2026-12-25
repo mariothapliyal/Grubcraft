@@ -26,7 +26,7 @@ const SHIFTS: i32 = 3;
 /// regiment nearly done, and what is gone.
 const STRONG: Color = [146, 190, 82, 255];
 const WEAK: Color = [232, 104, 76, 255];
-const GONE: Color = [92, 72, 50, 255];
+const GONE: Color = [58, 50, 46, 255];
 /// The white rag of flight, as on the standard.
 const ROUTING: Color = [245, 245, 240, 255];
 /// Under this share of its strength a regiment's bar is [`WEAK`].
@@ -180,8 +180,8 @@ pub fn draw(
         if let Some(order) = p.order {
             let tab = Rect::new(r.right() + 1, r.bottom() - ORDER, ORDER, ORDER);
             if tab.right() <= field.right() {
-                draw.rect(tab, theme::INK);
-                draw.rect(tab.inset(1), theme::LINEN);
+                draw.rect(tab, theme::EDGE);
+                draw.rect(tab.inset(1), theme::GROUND);
                 icon(draw, tab.inset(2), order.icon(), theme::INK);
             }
         }
@@ -193,9 +193,9 @@ pub fn draw(
 /// wavering, white routing) while shaken.
 fn ground(draw: &mut DrawList, r: Rect, p: &Plate) {
     if p.selected {
-        draw.rect(r.inset(-1), theme::LINEN);
+        draw.rect(r.inset(-1), theme::WELD_HI);
     }
-    draw.rect(r, theme::INK);
+    draw.rect(r, theme::EDGE);
     draw.rect(Rect::new(r.x + 1, r.y + 1, r.w - 2, 3), rgb(p.team));
     let shaken = match p.state {
         CardState::Steady => return,
@@ -212,18 +212,18 @@ fn bar(draw: &mut DrawList, r: Rect, p: &Plate) {
     draw.rect(r, GONE);
     let full = (r.w as f32 * p.health.clamp(0.0, 1.0)).round() as i32;
     let color = if p.health < WEAK_UNDER { WEAK } else { STRONG };
-    draw.rect(Rect::new(r.x, r.y, full, r.h), color);
+    draw.gloss(Rect::new(r.x, r.y, full, r.h), 0, color);
     if let Some(at) = p.break_at {
         let x = r.w * i32::from(at) / 100;
-        let ink = if x < full { theme::INK } else { theme::LINEN };
+        let ink = if x < full { theme::EDGE } else { theme::LINEN };
         draw.rect(Rect::new(r.x + x, r.y, 1, r.h), ink);
     }
 }
 
 /// The unit's mark on the team's colour.
 fn mark(draw: &mut DrawList, r: Rect, p: &Plate) {
-    draw.rect(r, rgb(p.team));
-    icon(draw, r.inset(2), p.icon, crate::hud::ink_on(p.team));
+    draw.gloss(r, 2, rgb(p.team));
+    icon(draw, r.inset(1), p.icon, crate::hud::ink_on(p.team));
 }
 
 fn far_plate(draw: &mut DrawList, r: Rect, p: &Plate) {

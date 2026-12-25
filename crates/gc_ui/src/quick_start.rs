@@ -63,7 +63,7 @@ const MIN_ART_ROW: i32 = 60;
 pub(crate) fn draw(draw: &mut DrawList, area: Rect) {
     draw.boxed(area, theme::FIELD_CLOTH, 2);
     let inner = area.inset(10);
-    draw.text_bold(inner.x, inner.y, 2, theme::MADDER, "Quick start");
+    draw.text_bold(inner.x, inner.y, 2, theme::MADDER_INK, "Quick start");
     let top = inner.y + 2 * LINE_H + 6;
     let n = STEPS.len() as i32;
     let row_h = ((inner.bottom() - top - (n - 1) * GAP) / n).clamp(40, ART_H + 12);
@@ -77,7 +77,7 @@ pub(crate) fn draw(draw: &mut DrawList, area: Rect) {
 }
 
 fn draw_step(d: &mut DrawList, row: Rect, i: usize, step: &Step) {
-    d.boxed(row, theme::LINEN, 2);
+    d.boxed(row, theme::GROUND, 2);
     let mut x = row.x + 8;
     if row.h >= MIN_ART_ROW {
         let side = row.h - 12;
@@ -126,15 +126,15 @@ impl Art<'_> {
 
     /// A building: walls, a darker roof band and a door.
     fn hall(&mut self, x: i32, y: i32, w: i32, h: i32, wall: Color) {
-        self.rect(x, y, w, h, theme::INK);
+        self.rect(x, y, w, h, theme::EDGE);
         self.rect(x + 2, y + 2, w - 4, h - 4, wall);
         self.rect(x + 2, y + 2, w - 4, h / 3, theme::INK_MUTED);
-        self.rect(x + w / 2 - 4, y + h - 14, 8, 12, theme::INK);
+        self.rect(x + w / 2 - 4, y + h - 14, 8, 12, theme::EDGE);
     }
 
     /// A worker: a head over a body.
     fn worker(&mut self, x: i32, y: i32, c: Color) {
-        self.rect(x + 1, y, 5, 5, theme::INK);
+        self.rect(x + 1, y, 5, 5, theme::EDGE);
         self.rect(x, y + 5, 7, 8, c);
     }
 
@@ -167,7 +167,7 @@ const FRIEND: Color = theme::WOAD;
 
 fn scene(d: &mut DrawList, r: Rect, paint: fn(&mut Art)) {
     d.rect(r, [188, 200, 140, 255]);
-    d.border(r, 2, theme::INK);
+    d.border(r, 2, theme::EDGE);
     paint(&mut Art { d, r: r.inset(2) });
 }
 
@@ -190,17 +190,17 @@ fn build(a: &mut Art) {
     a.worker(14, 50, FRIEND);
     // The build menu's key.
     let key = a.at(12, 14, 22, 22);
-    a.d.rect(key, theme::INK);
-    a.d.rect(key.inset(2), theme::LINEN);
+    a.d.rect(key, theme::EDGE);
+    a.d.rect(key.inset(2), theme::GROUND);
     a.d.text_centered(key, 1, theme::INK, "{BuildMenu}");
     a.icon(46, 12, 22, Icon::Hammer, theme::INK);
     // A footprint being marked out, then the foundation rising in it.
-    a.rect(84, 36, 62, 2, theme::INK);
-    a.rect(84, 36, 2, 40, theme::INK);
-    a.rect(144, 36, 2, 40, theme::INK);
-    a.rect(84, 74, 62, 2, theme::INK);
+    a.rect(84, 36, 62, 2, theme::EDGE);
+    a.rect(84, 36, 2, 40, theme::EDGE);
+    a.rect(144, 36, 2, 40, theme::EDGE);
+    a.rect(84, 74, 62, 2, theme::EDGE);
     a.hall(92, 46, 46, 28, theme::CLOTH);
-    a.rect(92, 62, 46, 12, theme::LINEN_DK);
+    a.rect(92, 62, 46, 12, theme::LINE);
     a.dashes(36, 80, 60, theme::INK_MUTED);
     a.icon(120, 8, 20, Icon::Supply, theme::INK);
 }
@@ -210,16 +210,16 @@ fn train(a: &mut Art) {
     // The queue: the front slot filling, the rest waiting.
     for k in 0..5 {
         let x = 62 + k * 18;
-        a.rect(x, 24, 16, 16, theme::INK);
+        a.rect(x, 24, 16, 16, theme::EDGE);
         a.rect(
             x + 2,
             26,
             12,
             12,
-            if k == 0 { theme::WELD } else { theme::LINEN },
+            if k == 0 { theme::WELD } else { theme::GROUND },
         );
     }
-    a.rect(62, 44, 16, 4, theme::INK);
+    a.rect(62, 44, 16, 4, theme::EDGE);
     a.rect(63, 45, 9, 2, theme::WODE);
     // Hired regiments march out.
     a.regiment(66, 58, 3, 2, FRIEND);
@@ -243,12 +243,12 @@ fn command(a: &mut Art) {
 fn win(a: &mut Art) {
     // The enemy's hall comes down; ours stands with its info button.
     a.hall(100, 26, 46, 40, FOE);
-    a.rect(104, 20, 4, 8, theme::INK);
-    a.rect(124, 18, 8, 10, theme::INK);
+    a.rect(104, 20, 4, 8, theme::EDGE);
+    a.rect(124, 18, 8, 10, theme::EDGE);
     a.icon(100, 6, 14, Icon::Flag, theme::INK);
     a.hall(10, 36, 40, 34, FRIEND);
     let info = a.at(34, 30, 16, 16);
-    a.d.rect(info, theme::INK);
+    a.d.rect(info, theme::EDGE);
     a.d.rect(info.inset(1), theme::WELD);
     icons::icon(a.d, info.inset(2), Icon::Info, theme::INK);
     a.dashes(58, 96, 52, theme::INK_MUTED);
@@ -258,19 +258,19 @@ fn win(a: &mut Art) {
 fn team(a: &mut Art) {
     // Our regiment talks in a chat bubble, a ping flag marks a spot with its ring.
     a.regiment(8, 50, 3, 2, FRIEND);
-    a.rect(8, 10, 66, 24, theme::INK);
-    a.rect(10, 12, 62, 20, theme::LINEN);
+    a.rect(8, 10, 66, 24, theme::EDGE);
+    a.rect(10, 12, 62, 20, theme::GROUND);
     a.rect(14, 18, 44, 2, theme::INK_MUTED);
     a.rect(14, 24, 30, 2, theme::INK_MUTED);
-    a.rect(20, 34, 6, 6, theme::LINEN);
+    a.rect(20, 34, 6, 6, theme::GROUND);
     a.icon(108, 8, 18, Icon::Flag, theme::INK);
     let ring = a.at(96, 30, 40, 36);
     a.d.border(ring, 2, FOE);
     a.regiment(104, 52, 2, 2, FOE);
     // The P key: pause.
     let key = a.at(132, 66, 20, 20);
-    a.d.rect(key, theme::INK);
-    a.d.rect(key.inset(2), theme::LINEN);
+    a.d.rect(key, theme::EDGE);
+    a.d.rect(key.inset(2), theme::GROUND);
     a.d.text_centered(key, 1, theme::INK, "P");
 }
 

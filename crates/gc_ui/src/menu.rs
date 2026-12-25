@@ -16,6 +16,7 @@ use crate::lobby::{
 use crate::portraits;
 use crate::remember::{HostMemory, hosted_default};
 use crate::settings::{GraphicsStatus, Settings};
+use crate::skin::{Fade, PLAIN, Part};
 use crate::ui::{ButtonStyle, Ui, theme};
 
 mod settings_pages;
@@ -394,7 +395,7 @@ fn update_strip(
     let w = ui.screen.0;
     let strip_w = (main.w + 240).min(w - 24);
     let strip = Rect::new(
-        (w - strip_w) / 2,
+        main.x.min(w - strip_w - 12),
         main.y + main.h + 12,
         strip_w,
         UPDATE_STRIP_H,
@@ -409,6 +410,9 @@ fn update_strip(
     ui.button(r, label, ButtonStyle::Normal, true)
         .then_some(action)
 }
+
+/// The left edge of the main menu's column.
+const LEFT: i32 = 64;
 
 fn centered(screen: (i32, i32), w: i32, h: i32) -> Rect {
     let w = w.min(screen.0 - 24);
@@ -682,7 +686,7 @@ impl<N: Network> Menu<N> {
         let Some(p) = self.current_preview() else {
             ui.draw.rect(r, theme::FIELD_CLOTH);
             ui.draw.text_centered(r, 1, theme::DISABLED_INK, "...");
-            ui.draw.border(r, 2, theme::INK);
+            ui.draw.border(r, 2, theme::EDGE);
             return;
         };
         ui.draw.picture(r, &p.picture);
@@ -696,7 +700,7 @@ impl<N: Network> Menu<N> {
                 ui.draw.rect(Rect::new(x - 2, y - 2, 5, 5), theme::MADDER);
             }
         }
-        ui.draw.border(r, 2, theme::INK);
+        ui.draw.border(r, 2, theme::EDGE);
     }
 
     /// Whether the Controls page is waiting for a key.
@@ -750,7 +754,10 @@ impl<N: Network> Menu<N> {
             }
         }
         let (w, h) = ui.screen;
-        ui.draw.rect(Rect::new(0, 0, w, h), theme::SCRIM);
+        // The main menu shades its own side of the scene.
+        if self.screen != Screen::Main || (self.welcome && !self.in_match) {
+            ui.draw.rect(Rect::new(0, 0, w, h), theme::SCRIM);
+        }
         let mut escape = ui.input.escape;
         if escape && ui.text_focused() {
             ui.reset();
@@ -781,41 +788,47 @@ impl<N: Network> Menu<N> {
         // makes room for it only in a window too short to fit it below, so
         // the buttons don't move when the line appears in most windows.
         let show_update = self.update.is_some() && !self.in_match;
-        // The line under the name goes where the window is short.
+        // Short windows lose the line under the name, then room.
         let tall = h >= 560;
-        let head = if tall { 104 } else { 74 };
-        let layout = |below: i32| {
-            // Up to 66 pixels for each button and its gap, less in a short window.
-            let step = ((h - below - head - 12 - 48) / count).clamp(33, 66);
-            let panel = centered((w, h - below), 460, head + count * step + 12);
-            (step, panel)
-        };
-        let (mut step, mut panel) = layout(0);
-        if show_update && panel.y + panel.h + 12 + UPDATE_STRIP_H > h - 32 {
-            (step, panel) = layout(UPDATE_STRIP_H + 12);
-        }
-        let (button_h, gap) = (step - step / 5, step / 5);
-        ui.panel(panel);
-        // The game's name, hung from the top of the cloth.
-        let title = "GRUBCRAFT";
-        let banner_w = crate::draw::text_width(title, 3) + 40;
-        ui.banner(panel.x + (panel.w - banner_w) / 2, panel.y - 14, 3, title);
+        let mark_w = if tall { 440.min(w - 48) } else { 300 };
+        let mark = Rect::new(
+            LEFT - 26,
+            if tall { 34 } else { 8 },
+            mark_w,
+            mark_w * 130 / 640,
+        );
+        let head = mark.bottom() + if tall { 52 } else { 6 };
+        let below = 36 + i32::from(show_update) * (UPDATE_STRIP_H + 12);
+        let step = ((h - below - head) / count).clamp(26, 50);
+        let panel = Rect::new(LEFT, head, 380.min(w - 2 * LEFT), count * step);
+        let (button_h, gap) = (step - step / 8, step / 8);
+        // The scene stays clear at the right; the column stands in shade.
+        let shade = Rect::new(0, 0, (w * 3 / 5).max(620), h);
+        ui.draw.fade(shade, Fade::Right, [5, 5, 7, 235]);
+        ui.draw
+            .fade(Rect::new(0, h - 140, w, 140), Fade::Up, [5, 5, 7, 200]);
+        ui.draw.inner(Rect::new(0, 0, w, h), 220, [0, 0, 0, 120]);
+        ui.draw.sprite(mark, Part::Wordmark, PLAIN);
         if tall {
-            ui.label_centered(
-                Rect::new(panel.x, panel.y + 72, panel.w, 16),
+            ui.label(
+                LEFT + 2,
+                mark.bottom() + 6,
                 1,
                 theme::INK_MUTED,
                 "Command regiments across the body of a fallen Titan",
             );
+            let line = Rect::new(LEFT, mark.bottom() + 32, 360, 1);
+            ui.draw.fade(line, Fade::Right, theme::BRONZE);
         }
         let mut stack = Stack {
-            x: panel.x + 50,
-            y: panel.y + head,
-            w: panel.w - 100,
+            x: panel.x,
+            y: panel.y,
+            w: panel.w,
             gap,
         };
         let mut action = MenuAction::None;
-        if self.in_match && ui.button(stack.next(button_h), "Resume", ButtonStyle::Primary, true) {
+        if self.in_match && ui.menu_item(stack.next(button_h), "Resume", ButtonStyle::Primary, true)
+        {
             action = MenuAction::Resume;
         }
         // The match that was left comes first: the way back in.
@@ -827,7 +840,7 @@ impl<N: Network> Menu<N> {
             };
             let r = stack.next(button_h);
             let label = fit(&format!("Continue ({what})"), 2, r.w - 16);
-            if ui.button(r, &label, style, true) {
+            if ui.menu_item(r, &label, style, true) {
                 action = MenuAction::Continue;
             }
         }
@@ -836,10 +849,10 @@ impl<N: Network> Menu<N> {
         } else {
             ButtonStyle::Primary
         };
-        if ui.button(stack.next(button_h), "Skirmish", primary, true) {
+        if ui.menu_item(stack.next(button_h), "Skirmish", primary, true) {
             self.go(ui, Screen::Skirmish);
         }
-        if ui.button(
+        if ui.menu_item(
             stack.next(button_h),
             "Play with friends",
             ButtonStyle::Normal,
@@ -852,23 +865,23 @@ impl<N: Network> Menu<N> {
         } else {
             "Sandbox"
         };
-        if ui.button(stack.next(button_h), sandbox, ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), sandbox, ButtonStyle::Normal, true) {
             action = MenuAction::StartSandbox;
         }
         if surrender {
             action = self.surrender_item(ui, stack.next(button_h), action);
         }
-        if ui.button(stack.next(button_h), "Replays", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Replays", ButtonStyle::Normal, true) {
             self.go(ui, Screen::Replays);
             action = MenuAction::ListReplays;
         }
-        if ui.button(stack.next(button_h), "Learn", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Learn", ButtonStyle::Normal, true) {
             self.go(ui, Screen::Learn);
         }
-        if ui.button(stack.next(button_h), "Guide", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Guide", ButtonStyle::Normal, true) {
             action = MenuAction::OpenGuide;
         }
-        if ui.button(
+        if ui.menu_item(
             stack.next(button_h),
             "Unit viewer",
             ButtonStyle::Normal,
@@ -876,7 +889,7 @@ impl<N: Network> Menu<N> {
         ) {
             action = MenuAction::OpenViewer;
         }
-        if ui.button(stack.next(button_h), "Settings", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Settings", ButtonStyle::Normal, true) {
             self.go(ui, Screen::Settings);
         }
         let quit = if cfg!(target_os = "macos") {
@@ -884,7 +897,7 @@ impl<N: Network> Menu<N> {
         } else {
             "Exit"
         };
-        if ui.button(stack.next(button_h), quit, ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), quit, ButtonStyle::Normal, true) {
             action = MenuAction::Quit;
         }
         if show_update
@@ -931,7 +944,7 @@ impl<N: Network> Menu<N> {
             "Surrender"
         };
         // Never the primary button: Enter must not give up the match.
-        let clicked = ui.button(r, label, ButtonStyle::Normal, usable);
+        let clicked = ui.menu_item(r, label, ButtonStyle::Normal, usable);
         if let SurrenderItem::Off(why) = self.surrender {
             let (mx, my) = ui.input.mouse;
             if r.contains(mx, my) {
@@ -988,7 +1001,7 @@ impl<N: Network> Menu<N> {
             w: card_w,
             gap: sp(12),
         };
-        ui.label(s.x, s.y, 2, theme::MADDER, "Host a game");
+        ui.label(s.x, s.y, 2, theme::MADDER_INK, "Host a game");
         s.skip(sp(40));
         let hint_y = s.y;
         s.skip(sp(34));
@@ -1110,13 +1123,13 @@ impl<N: Network> Menu<N> {
             w: card_w,
             gap: sp(12),
         };
-        ui.label(s.x, s.y, 2, theme::MADDER, "Join a game");
+        ui.label(s.x, s.y, 2, theme::MADDER_INK, "Join a game");
         s.skip(sp(40));
         ui.label(s.x, s.y, 1, theme::INK_MUTED, "Games on your network:");
         s.skip(sp(24));
         let list = Rect::new(s.x, s.y, s.w, sp(112));
         ui.draw.rect(list, theme::FIELD_CLOTH);
-        ui.draw.border(list, 2, theme::INK);
+        ui.draw.border(list, 2, theme::EDGE);
         let games: Vec<_> = self.net.discovered().to_vec();
         if games.is_empty() {
             ui.label_centered(list, 1, theme::DISABLED_INK, "No games found yet");
@@ -1321,7 +1334,7 @@ impl<N: Network> Menu<N> {
         // (a shipped Conquest map has its own size, and no Size).
         let sized = settings.has_map_size();
         const HEADING: &str = "Match rules";
-        ui.label(panel.x + 164, panel.y + 24, 1, theme::MADDER, HEADING);
+        ui.label(panel.x + 164, panel.y + 24, 1, theme::MADDER_INK, HEADING);
         let after = panel.x + 164 + text_width(HEADING, 1) + 12;
         let size_r = Rect::new(after, panel.y + 14, 200, sp(36));
         // The footer, after Leave: a Field Battle has Army, then whether
@@ -2275,7 +2288,7 @@ impl<N: Network> Menu<N> {
         let x = panel.x + 24;
         let w = panel.w - 48;
         let mut y = panel.y + 64;
-        ui.label(x, y, 2, theme::MADDER, "First Harvest");
+        ui.label(x, y, 2, theme::MADDER_INK, "First Harvest");
         y += 2 * LINE_H + 4;
         let intro = "A guided first match: gather Grub, build, train a regiment, march it, \
                      make a group, use a hero, hold the Titan's Heart and hit the enemy, with \
@@ -2344,9 +2357,15 @@ impl<N: Network> Menu<N> {
                 card_h,
             );
             ui.draw.rect(r, theme::CLOTH);
-            ui.draw.border(r, 2, theme::INK);
+            ui.draw.border(r, 2, theme::EDGE);
             let badge = format!("{}  {}", i + 1, lesson.title);
-            ui.label(r.x + 12, r.y + 8, 1, theme::MADDER, &fit(&badge, 1, room));
+            ui.label(
+                r.x + 12,
+                r.y + 8,
+                1,
+                theme::MADDER_INK,
+                &fit(&badge, 1, room),
+            );
             for (k, line) in wrap(lesson.text, 1, room).iter().enumerate() {
                 let ly = r.y + 8 + LINE_H + 4 + k as i32 * LINE_H;
                 if ly + LINE_H > r.bottom() - 2 {

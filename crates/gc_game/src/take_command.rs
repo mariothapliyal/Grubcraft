@@ -306,7 +306,7 @@ fn draw_hint_at(draw: &mut gc_ui::DrawList, screen: (i32, i32), line: &str, top:
     let w = gc_ui::draw::text_width(&line, 1) + 16;
     let r = gc_ui::Rect::new((screen.0 - w) / 2, top, w, gc_ui::draw::LINE_H + 8);
     draw.shadow(r, 3);
-    draw.boxed(r, theme::LINEN, 2);
+    draw.boxed(r, theme::GROUND, 2);
     draw.text_centered(r, 1, theme::INK, &line);
 }
 
@@ -1226,8 +1226,8 @@ impl Running {
         let falling = self.fx.fall.is_some();
         self.draw_edges(screen);
         let cross = |draw: &mut gc_ui::DrawList, r: Rect| {
-            draw.rect(Rect::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), theme::INK);
-            draw.rect(r, theme::LINEN);
+            draw.rect(Rect::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), theme::EDGE);
+            draw.rect(r, theme::GROUND);
         };
         // The crosshair opens for a moment at a confirmed hit; a fallen
         // hero aims at nothing.
@@ -1254,16 +1254,16 @@ impl Running {
                 cross(&mut self.hud.draw, r);
                 if progress < 1.0 {
                     // Still reloading: the arm greys, and lights as it fills.
-                    self.hud.draw.rect(r, theme::LINEN_DK);
+                    self.hud.draw.rect(r, theme::LINE);
                     let lit = person_ranged::arm_lit(r, i, person_ranged::arm_fill(i, progress));
-                    self.hud.draw.rect(lit, theme::LINEN);
+                    self.hud.draw.rect(lit, theme::GROUND);
                 }
             }
             if let Some((accuracy, _, crouch)) = ranged {
                 let text = person_ranged::aim_text(accuracy, crouch);
                 let r = person_ranged::aim_rect(cx, cy, &text);
                 self.hud.draw.shadow(r, 2);
-                self.hud.draw.boxed(r, theme::INK, 2);
+                self.hud.draw.boxed(r, theme::EDGE, 2);
                 let ink = if crouch { theme::WELD } else { theme::LINEN };
                 self.hud.draw.text(r.x + 4, r.y + 2, 1, ink, &text);
             }
@@ -1306,7 +1306,7 @@ impl Running {
             rows * h + (rows - 1) * gap + pad,
         );
         self.hud.draw.shadow(panel, 3);
-        self.hud.draw.boxed(panel, theme::LINEN, 2);
+        self.hud.draw.boxed(panel, theme::GROUND, 2);
         for (i, text) in lines.iter().enumerate() {
             let tw = gc_ui::draw::text_width(text, 1);
             let y = panel.y + pad / 2 + i as i32 * (h + gap);
@@ -1381,24 +1381,24 @@ impl Running {
         let bar = person_hud::stamina_rect(cx, cy);
         let low = person_hud::stamina_low(stamina);
         self.hud.draw.shadow(bar, 2);
-        self.hud.draw.rect(bar, theme::INK);
+        self.hud.draw.rect(bar, theme::EDGE);
         self.hud.draw.meter(
             bar.inset(2),
             f32::from(stamina) / 100.0,
             if low { theme::MADDER } else { theme::WELD },
-            theme::LINEN_DK,
+            theme::LINE,
         );
         // The number as well as the colour, so the warning is not colour alone.
         let text = person_hud::stamina_text(stamina);
         let w = gc_ui::draw::text_width(&text, 1);
         let below = bar.bottom() + 1;
         let back = Rect::new(cx - w / 2 - 3, below, w + 6, gc_ui::draw::text_height(1));
-        self.hud.draw.rect(back, theme::INK);
+        self.hud.draw.rect(back, theme::EDGE);
         self.hud.draw.text(cx - w / 2, below, 1, theme::TEXT, &text);
         if let Some(word) = guard.word() {
             let r = person_hud::guard_rect(cx, cy, word);
             self.hud.draw.shadow(r, 2);
-            self.hud.draw.boxed(r, theme::INK, 2);
+            self.hud.draw.boxed(r, theme::EDGE, 2);
             let ww = gc_ui::draw::text_width(word, 1);
             self.hud
                 .draw
@@ -1508,7 +1508,7 @@ impl Running {
         let text = person_hud::status_text(message, screen.0);
         let r = person_hud::status_rect(screen, &text);
         self.hud.draw.shadow(r, 2);
-        self.hud.draw.boxed(r, theme::LINEN, 2);
+        self.hud.draw.boxed(r, theme::GROUND, 2);
         self.hud.draw.text(r.x + 8, r.y + 4, 1, theme::INK, &text);
     }
 
@@ -1538,7 +1538,7 @@ impl Running {
         let lit = self.wheel.picked().or(self.last_group_key.map(|(n, _)| n));
         for (t, r) in tiles.iter().zip(rects) {
             self.hud.draw.shadow(r, 2);
-            self.hud.draw.boxed(r, theme::LINEN, 2);
+            self.hud.draw.boxed(r, theme::GROUND, 2);
             if lit == Some(t.label % 10) {
                 self.hud.draw.border(r, 2, theme::WELD);
             }
@@ -1555,11 +1555,11 @@ impl Running {
                 } else {
                     theme::WODE
                 },
-                theme::LINEN_DK,
+                theme::LINE,
             );
             self.hud
                 .draw
-                .meter(bar(y + 7), t.morale, theme::INK_MUTED, theme::LINEN_DK);
+                .meter(bar(y + 7), t.morale, theme::INK_MUTED, theme::LINE);
         }
     }
 
@@ -1574,7 +1574,7 @@ impl Running {
             self.hud.draw.shadow(r, 2);
             self.hud
                 .draw
-                .boxed(r, if lit { theme::WELD } else { theme::LINEN }, 2);
+                .boxed(r, if lit { theme::WELD } else { theme::GROUND }, 2);
             self.hud.draw.text(
                 r.x + person_hud::WHEEL_PAD,
                 r.y + person_hud::WHEEL_PAD / 2,
@@ -1587,14 +1587,14 @@ impl Running {
         let (dx, dy) = (cx + (k.x * 80.0) as i32, cy + (k.y * 50.0) as i32);
         self.hud
             .draw
-            .rect(Rect::new(dx - 4, dy - 4, 8, 8), theme::INK);
+            .rect(Rect::new(dx - 4, dy - 4, 8, 8), theme::EDGE);
         self.hud
             .draw
             .rect(Rect::new(dx - 3, dy - 3, 6, 6), theme::MADDER);
         let line = person_hud::wheel_line(self.wheel.picked(), screen.0);
         let r = person_hud::wheel_line_rect(screen, &line);
         self.hud.draw.shadow(r, 2);
-        self.hud.draw.boxed(r, theme::LINEN, 2);
+        self.hud.draw.boxed(r, theme::GROUND, 2);
         self.hud
             .draw
             .text(r.x + 8, r.y + (r.h - th) / 2, 1, theme::INK, &line);
