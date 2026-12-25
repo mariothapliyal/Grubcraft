@@ -428,7 +428,11 @@ impl Running {
         }
         for fall in self.siege.wreckage() {
             let look = fall.look;
-            let Some(wreck) = art.wrecks.of(look.building).filter(|_| fall.age >= 0.0) else {
+            let Some(wreck) = art
+                .wrecks
+                .of(look.building)
+                .filter(|_| fall.age >= 0.0 && fall.dropped < 6.0)
+            else {
                 continue;
             };
             let [r, g, b] = look.colour;
@@ -462,7 +466,7 @@ impl Running {
                         frames: pose.rows,
                         flags,
                         color: [r, g, b, gc_render::TONE_NEUTRAL],
-                        lift: floor + l.lift,
+                        lift: floor + l.lift - fall.dropped,
                         scale: 1.0,
                         ..Default::default()
                     },
