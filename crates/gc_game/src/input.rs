@@ -595,6 +595,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 r.frame();
+                // From the end of the frame, so that a slow frame is not
+                // taken for a window nobody draws.
+                r.played_at = Instant::now();
                 if r.quit {
                     event_loop.exit();
                 }
@@ -660,6 +663,7 @@ impl ApplicationHandler for App {
             if r.quit {
                 event_loop.exit();
             }
+            let unseen = r.play_unseen(Instant::now());
             // The next frame waits for the later of the pause after a
             // skipped frame and Settings' frame cap (no frames nobody asked
             // for).
@@ -667,7 +671,10 @@ impl ApplicationHandler for App {
                 .max()
                 .filter(|&at| Instant::now() < at);
             match wait {
-                Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+                Some(at) => {
+                    let at = unseen.map_or(at, |u| at.min(u));
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(at));
+                }
                 None => {
                     r.resume_at = None;
                     event_loop.set_control_flow(ControlFlow::Poll);

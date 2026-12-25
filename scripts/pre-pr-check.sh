@@ -112,7 +112,7 @@ else
   step "Tests (debug, the whole workspace; includes the clearance check)"
   run cargo test --workspace
   step "Data reload tests (dev feature)"
-  run cargo test -p gc_game --features dev
+  run cargo test -p gc_game --bins --features dev sandbox
 fi
 
 step "Determinism in release mode"

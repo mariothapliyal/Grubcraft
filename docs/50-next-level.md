@@ -234,4 +234,8 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | Balance: the Choir starts with two Resonators, the Clans' Hands gather a little slower | built 2026-12-24, Mario's choice: three lopsided pairings down to one ([04](04-economy.md)) | #524 |
 | Omens (DESIGN-18, [55](55-omens.md)) | built 2026-12-26: a lobby setting, None by default, that makes one thing different for a whole Conquest match; eight of them, or one by lot | |
 | The Titan wakes (DESIGN-15, [06](06-game-modes.md)) | built 2026-12-26 as its own commit: from minute 30 a hold of 2 minutes wins, from minute 36 of 1; each Heartbeat then shows who stands at the Heart | |
+| Nonsense orders (INFRA-13) | built 2026-12-26: `gc_net/tests/nonsense.rs` plays every recorded battle with random and spoilt orders mixed in. It found one fault (a hand-over to a player who isn't there), fixed | |
+| Maps grow faster (INFRA-6, steps 1 and 2) | built 2026-12-26: the walks run on a ring of buckets, one thread a start; the land is the same tile for tile. The largest measured maps (768 tiles) take 3.8 to 4.2 s instead of 4.8 to 5.8 on four cores, and other large maps about 5% less, so the shaping steps are what is left | |
+| Net turns without frames (INFRA-4, step 1) | built 2026-12-26: a network match goes on by itself when no frame is drawn for two ticks (a minimised window). The simulation already runs on a thread of its own; moving `Lan` to one is still open | |
+| Shorter CI (INFRA-8, steps 2 and part of 1) | built 2026-12-26: Linux and Windows run the debug tests and the release checks as two jobs side by side (30 and 28 minutes before, about 17 and 23 expected); the `dev` feature runs only its own tests | |
 | The rest of waves 3 to 7 | planned | |

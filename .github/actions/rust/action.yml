@@ -8,6 +8,9 @@ inputs:
   alsa:
     description: Install the ALSA headers on Linux (sound output).
     default: 'false'
+  cache-key:
+    description: Tells apart the build caches of jobs that share a job id (a matrix that builds different things on one system).
+    default: ''
 
 runs:
   using: composite
@@ -25,3 +28,5 @@ runs:
         if [ -n "$TARGETS" ]; then rustup target add $TARGETS; fi
         rustc -Vv
     - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.cache-key }}

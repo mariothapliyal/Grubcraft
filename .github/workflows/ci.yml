@@ -101,44 +101,55 @@ jobs:
   test:
     # The determinism tests must produce identical hashes on every platform:
     # this is what lets Mac and Windows players share a lockstep match.
+    # Linux and Windows run the debug tests and the release checks side by
+    # side, which saves the slowest systems 6 to 13 minutes. Mac machines are
+    # few and quick, so one runs both.
     name: Test (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS arm64, os: macos-15 }
-          - { name: Windows x64, os: windows-latest }
-          - { name: Linux x64, os: ubuntu-latest }
+          - { name: macOS arm64, os: macos-15, debug: true, release: true }
+          - { name: Windows x64, os: windows-latest, debug: true }
+          - { name: Windows x64 release, os: windows-latest, release: true }
+          - { name: Linux x64, os: ubuntu-latest, debug: true }
+          - { name: Linux x64 release, os: ubuntu-latest, release: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/rust
         with:
           alsa: 'true'
+          cache-key: ${{ matrix.name }}
       - run: cargo test --workspace
+        if: matrix.debug
+      # Only the tests of the code the feature adds; the rest have just run.
       - name: Data reload tests (dev feature)
-        if: runner.os == 'Linux'
-        run: cargo test -p gc_game --features dev
+        if: matrix.debug && runner.os == 'Linux'
+        run: cargo test -p gc_game --bins --features dev sandbox
       - name: Determinism in release mode
+        if: matrix.release
         run: cargo test --release -p gc_sim --test determinism
       - name: Golden replays in release mode
+        if: matrix.release
         run: cargo run --release -p gc_replay -- verify replays
       # Each golden whole, with the match on its own thread as the game plays
       # it. The debug run above plays only the start of each.
       - name: Golden replays through a twin
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_match twin
       - name: Maps are valid and fair
+        if: matrix.release
         run: cargo run --release -p gc_mapcheck -- check
       # One Warlord battle played twice must match. The 72-battle Warlord
       # against General contest is a balance run and runs in batch.yml.
       - name: Warlord determinism in release mode
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_ai --test versus a_warlord_battle_plays_out_the_same_every_time
       # Whole AI-only Conquest games, which take minutes in a debug build:
       # the "AI uses it" checks (docs/40-real-play-checks.md).
       - name: Conquest AI games in release mode
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_game ai_only -- --ignored
       # The real-play stress scenarios (docs/40-real-play-checks.md): a
       # gate, a bridge under fire, a retreat through woods and a computer
@@ -147,10 +158,10 @@ jobs:
       # real-match screenshots, which take an hour or more, run once per
       # batch of merges in batch.yml.
       - name: Stress scenarios in release mode
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_game stress_suite -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux' && !cancelled()
+        if: matrix.release && runner.os == 'Linux' && !cancelled()
         with:
           name: stress-report
           path: target/stress/report.txt
@@ -164,26 +175,28 @@ jobs:
       # instruction counts below (Linux) are the real guard against
       # slowdowns. Memory and hashes are held on every system.
       - name: Simulation benchmark and budgets
+        if: matrix.release
         shell: bash
         run: bash scripts/bench-retry.sh ${{ runner.os != 'Linux' && '--warn-on-time' || '' }}
       - name: Big-map benchmark and budgets (six-player Conquest, 768 tiles)
+        if: matrix.release
         shell: bash
         run: bash scripts/bench-retry.sh --scenario conquest-6p ${{ runner.os != 'Linux' && '--warn-on-time' || '' }}
       # An hour of six-player Conquest on a 640-tile map, held to the
       # 6 GB budget and the simulation's big-map heap budget (seconds in
       # release).
       - name: Conquest soak
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_game conquest_soak -- --ignored --nocapture
       # Counts instructions under valgrind, which a busy runner cannot skew,
       # and compares them with tools/gc_bench/baseline.json.
       - name: Benchmark instruction counts
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: |
           sudo apt-get install -y valgrind
           python3 scripts/bench-gate.py
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux' && !cancelled()
+        if: matrix.release && runner.os == 'Linux' && !cancelled()
         with:
           name: bench-instructions
           path: target/bench/instructions.json

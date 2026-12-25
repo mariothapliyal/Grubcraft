@@ -748,10 +748,10 @@ const SETTLE_ROUNDS: usize = 2;
 fn true_unfairness(r: &Raster, step: &[u8]) -> u32 {
     let n = r.height.n;
     let mut walk: starts::Walks = Default::default();
-    for (j, &s) in r.starts.iter().enumerate() {
-        let d = ways::walk(step, n, tile_index(n, s), &[]);
+    let from: Vec<usize> = r.starts.iter().map(|&s| tile_index(n, s)).collect();
+    for (j, d) in ways::walks(step, n, &from, &[]).iter().enumerate() {
         for (row, &k) in walk.iter_mut().zip(&r.starts) {
-            row[j] = walk_to(&d, n, k).map_or(u32::MAX, |(d, _)| d);
+            row[j] = walk_to(d, n, k).map_or(u32::MAX, |(d, _)| d);
         }
     }
     starts::unfairness(&walk, r.starts.len())
@@ -1469,10 +1469,8 @@ fn walks_from(map: &crate::Map, from: &[Pos]) -> (Vec<u8>, Vec<Vec<u32>>) {
     let cost: Vec<u8> = (map.standable(&ground).iter().zip(&ground))
         .map(|(&ok, g)| if ok { g.cost() as u8 } else { 0 })
         .collect();
-    let walks = from
-        .iter()
-        .map(|&s| ways::walk(&cost, n, tile_index(n, s), &[]))
-        .collect();
+    let from: Vec<usize> = from.iter().map(|&s| tile_index(n, s)).collect();
+    let walks = ways::walks(&cost, n, &from, &[]);
     (cost, walks)
 }
 

@@ -695,6 +695,7 @@ impl Running {
             hidden_check: _,
             resume_at: _,
             frame_due: _,
+            played_at: _,
             fullscreen: _,
             refresh: _,
             overlay: _,
