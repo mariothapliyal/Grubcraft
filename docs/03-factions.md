@@ -287,7 +287,7 @@ A guild of merchant-necromancers who run the Reach's trade roads, buy the dead a
 - Caravans are big, slow and visible. Raiding them is the main way to hurt the Concord, and escorting them is the main way to defend. Long routes are rich and dangerous; short routes are safe and poor.
 - Every map guarantees a hamlet within reach of every start position, and Waystations let the Concord trade even if hamlets are hostile or razed.
 
-*Built (2026-10-17, faction depth stage 6): Concord caravans.* A unit with the **trades** trait (the Caravan; baked from `trade: Some((base: 37, per_tile_tenths: 11))` in `data/rosters/carrion_concord.ron`) takes `Command::Trade { regiment, post }`. It walks to the trade post, loads for 8 seconds (at Standard tempo; the tempo scales it like gathering), carries the cargo to its owner's main building nearest the post and banks it as Grub, cut by upkeep like any Grub brought in, then goes back, until it is given another order (a caravan stopped with cargo keeps it and banks it the next time it gets home). A delivery pays **37 Grub plus 1.1 for each whole tile** of straight line between the post and that main building (a post 40 tiles out pays 81; the pay was 40 plus 1.2 until 2026-10-30). A **trade post** is:
+*Built (2026-10-17, faction depth stage 6): Concord caravans.* A unit with the **trades** trait (the Caravan; baked from `trade: Some((base: 50, per_tile_tenths: 6))` in `data/rosters/carrion_concord.ron`) takes `Command::Trade { regiment, post }`. It walks to the trade post, loads for 8 seconds (at Standard tempo; the tempo scales it like gathering), carries the cargo to its owner's main building nearest the post and banks it as Grub, cut by upkeep like any Grub brought in, then goes back, until it is given another order (a caravan stopped with cargo keeps it and banks it the next time it gets home). A delivery pays **37 Grub plus 1.1 for each whole tile** of straight line between the post and that main building (a post 40 tiles out pays 81; the pay was 40 plus 1.2 until 2026-10-30). A **trade post** is:
   - one of the map's neutral hamlets, any Village, Town or Bazaar on the map, at **full rate** (the map generator is unchanged; `gc_game` hands the simulation their tile centres, in the map's order, and an order names one by that index; a caravan trades once its centre is within 3 tiles of it);
   - your own finished **Waystation** (the `TradePost` building flag), at **half rate** (50%);
   - an allied player's finished main building, at **full rate**, and **the ally gains a 20% bonus** on top of each delivery (a 100 Grub delivery gives the ally 20), banked, cut by the ally's own upkeep, when the caravan gets home. Allied means on the same team and not at war.
@@ -348,7 +348,7 @@ Cost, hit points, build time and size for each: [21 · Buildings](21-buildings.m
 | Bone Pikes | 1 | 19 | 100 / 0 | Undead pike line, never routs |
 | Crossbow Auditors | 1 | 12 | 125 / 0 | Living, armour-piercing ranged |
 | Gravewardens | 2 | 12 | 170 / 40 | Undead heavy infantry, shrugs off flank and rear hits (added in 17) |
-| Debt Collectors | 2 | 6 | 190 / 50 | Bone-horse heavy cavalry; hits on buildings steal Grub |
+| Debt Collectors | 2 | 6 | 190 / 50 | Bone-horse heavy cavalry; paid for the enemy buildings they tear down |
 | Lantern Wraiths | 2 | 4 | 140 / 40 | Air, drains enemy morale |
 | Mausoleum Engine | 3 | 1 | 240 / 120 | Mobile crypt siege, raises dead around it |
 | The Insolvent | 3 | 1 | 260 / 150 | Stitched flesh giant monster |

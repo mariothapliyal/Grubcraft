@@ -21,8 +21,10 @@ pub mod anim;
 pub mod detail;
 pub mod ground;
 pub mod manifest;
+pub mod material;
 pub mod model;
 pub mod scenery;
+pub mod shipped;
 mod table;
 mod writer;
 

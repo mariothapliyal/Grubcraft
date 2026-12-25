@@ -131,6 +131,11 @@ pub struct Art {
     /// The crow of the battlefield's aftermath, if the pack has it (else
     /// the crows are boxes).
     pub crow: Option<usize>,
+    /// The Titan's Heart's model, if the pack has it (else it is boxes).
+    pub heart: Option<usize>,
+    /// The models of the Shrine, the rally pennant and the frontier sites,
+    /// each if the pack has it.
+    pub landmarks: crate::landmarks::Landmarks,
     /// The villagers' models, by `ambient::villagers::Kind`, if the pack
     /// has them all.
     pub folk: Option<[usize; 4]>,
@@ -167,6 +172,8 @@ impl Art {
             fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
             dove: models.by_name("Dove"),
             crow: models.by_name("Crow"),
+            heart: models.by_name(crate::heart::MODEL),
+            landmarks: crate::landmarks::Landmarks::new(|name| models.by_name(name)),
             folk: ambient::villagers::Kind::ALL
                 .map(|k| models.by_name(k.model()))
                 .into_iter()

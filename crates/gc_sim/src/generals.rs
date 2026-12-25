@@ -400,12 +400,12 @@ fn fall(regs: &mut Regiments, units: &[UnitStats], stances: &Stances, g: &Genera
                     regs.disorder(j);
                 }
             } else {
-                morale::shake(
-                    regs,
-                    j,
-                    if close { PANIC } else { PANIC_FAR },
-                    morale::WHY_GENERAL,
-                );
+                let points = match (close, g.hero) {
+                    (true, true) => units[regs.unit[j] as usize].hero_shock(PANIC),
+                    (true, false) => PANIC,
+                    (false, _) => PANIC_FAR,
+                };
+                morale::shake(regs, j, points, morale::WHY_GENERAL);
             }
         } else if regs.engaged[j] == Some(g.regiment) && stances.hostile(regs.owner[j], g.party) {
             morale::shift(regs, j, FELLED_BOOST);

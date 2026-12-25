@@ -8,6 +8,8 @@ use std::cell::OnceCell;
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_map::Map;
 use gc_map::def::{CoverKind, CoverOp, MapDef, Mode, Shape, SizeClass, Symmetry, TerrainOp};
+use gc_sim::formation::GroupMember;
+use gc_sim::siege::{HoldingKind, HoldingSetup, LineSetup, SiegeSetup, WorkSetup};
 use gc_sim::terrain::Cover;
 use gc_sim::{
     Capacities, Command, ConquestSetup, MatchSetup, PlayerCommand, PlayerId, RegimentHandle,
@@ -111,6 +113,19 @@ impl Arena {
             shape,
             mode: Mode::Set,
             height: FORD_BED,
+            edge,
+            to: None,
+        });
+    }
+
+    /// Deep water whose banks shelve down to it over `edge` tiles,
+    /// three quarters of a tile deep: nobody wades it, until a dam above runs it low.
+    pub fn shelving_river(&mut self, xs: Range<i32>, ys: Range<i32>, edge: i32) {
+        let shape = Arena::rect(xs, ys);
+        self.paint().terrain.push(TerrainOp {
+            shape,
+            mode: Mode::Set,
+            height: WATER_LINE - 12,
             edge,
             to: None,
         });
@@ -328,6 +343,11 @@ impl Arena {
             .filter(|_| factions.iter().any(Option::is_some))
             .map(crate::conquest::power_of)
             .collect();
+        // Nor has a side without a faction anything to study.
+        let research: Vec<_> = (real.data.research.iter())
+            .filter(|_| factions.iter().any(Option::is_some))
+            .map(crate::conquest::study_of)
+            .collect();
         assert!(world.conquest(&ConquestSetup {
             buildings: &real.table.stats,
             units: &real.conquest_units,
@@ -336,6 +356,7 @@ impl Arena {
             posts,
             powers: &powers,
             meters,
+            research: &research,
             ..ConquestSetup::default()
         }));
         world
@@ -429,6 +450,13 @@ pub(crate) fn spawn(
     new
 }
 
+/// `army`'s regiments as a group order takes them.
+pub(crate) fn members(real: &Real, world: &World, army: &[RegimentHandle]) -> Vec<GroupMember> {
+    of(world, army)
+        .map(|v| GroupMember::of(&v, &real.units[usize::from(v.unit)]))
+        .collect()
+}
+
 /// A Timber Bridge of `player` 0's across columns `span`, rows `rows`
 /// deep, and each tile with its handle, row by row within each column.
 pub(crate) fn timber_bridge(
@@ -462,16 +490,20 @@ pub(crate) fn raise_dam(
             .worker;
     let builder = spawn(world, 0, &[(worker, centre(from.0, from.1))], EAST)[0];
     let path = gc_sim::drawn::DrawnPath::straight((*span.start(), row + 1), (*span.end(), row + 1));
+    let weir = real.building("Stone Weir");
     let drawn = world.tick(&[order(
         0,
         Command::DrawLine {
             regiment: Some(builder),
-            building: real.building("Stone Weir"),
+            building: weir,
             path,
             width: 3,
         },
     )]);
-    assert_eq!(drawn.commands_applied, 1, "the dam is drawn");
+    if drawn.commands_applied != 1 {
+        let why = world.dam_preview(0, weir, &gc_sim::walls::Line::drawn(path, 3));
+        panic!("the dam is refused: {why:?}");
+    }
     let held = until_ticks(world, 900, |w| {
         w.flood()
             .rivers()
@@ -562,6 +594,51 @@ pub(crate) fn put_up(
                 .handle
         })
         .collect()
+}
+
+/// The structure on tile `at`, if one stands there.
+pub(crate) fn structure_at(world: &World, at: (i32, i32)) -> Option<StructureHandle> {
+    (world.structures()?.iter())
+        .find(|v| v.tile == at)
+        .map(|v| v.handle)
+}
+
+/// How wide the map of a [`walled_siege`] is, in tiles.
+pub(crate) const WALLED_TILES: u32 = 96;
+
+/// A Siege on flat ground: player 0 attacks, and player 1's Stone Wall runs
+/// right across the map on row `wall_y`, with player 1's `works` beside it.
+pub(crate) fn walled_siege(real: &Real, seed: u64, wall_y: i32, works: &[WorkSetup]) -> World {
+    let mut world = Arena::new(WALLED_TILES).world(real, seed, 5_000);
+    let laid = world.siege(&SiegeSetup {
+        attackers: 1,
+        clock_ticks: 0,
+        attacker_percent: 130,
+        holdings: &[HoldingSetup {
+            at: FxVec2::from_ints(88, 88),
+            act: 3,
+            last: true,
+            adds_time: false,
+            holder: Some(1),
+            kind: HoldingKind::Ground,
+        }],
+        works,
+        lines: &[LineSetup {
+            building: real.building("Stone Wall"),
+            from: (0, wall_y as i16),
+            to: ((WALLED_TILES - 1) as i16, wall_y as i16),
+            owner: 1,
+            hp_percent: 100,
+        }],
+        beacons: &[],
+        relief: &[],
+        ways: &[],
+        dams: &[],
+        ramps: &[],
+        hosts: &[],
+    });
+    assert!(laid, "the Siege is laid");
+    world
 }
 
 /// March `regiment` of `player`'s to `to`.

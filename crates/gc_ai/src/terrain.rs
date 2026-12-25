@@ -27,6 +27,9 @@ const STEPS: [(i32, i32); 8] = [
     (-1, -1),
 ];
 
+/// How high above the ground a man's eyes are, in tiles.
+const EYES: f32 = gc_sim::lines::EYES as f32 / gc_sim::terrain::HEIGHT_UNITS as f32;
+
 #[derive(Clone)]
 pub struct Terrain {
     map_tiles: u32,
@@ -41,6 +44,8 @@ pub struct Terrain {
     /// Ground height at each tile's centre, tiles, row by row; empty when
     /// the map has no heights (tests' open planes).
     height: Vec<f32>,
+    /// See [`Terrain::hilly`].
+    hilly: bool,
     /// Ground lower than this is under water: deep water is blocked, the
     /// rest is a ford.
     water_level: f32,
@@ -99,6 +104,23 @@ pub struct Water {
     /// many times that list has changed (see
     /// `gc_sim::rivers::Rivers::threats`), or `None` with none.
     pub wave: Option<u32>,
+    /// Which deep river beds the low water below a dam has bared, to be
+    /// waded (see `gc_sim::rivers::Rivers::bared_stamp`): 0 with none.
+    pub bared: u64,
+    /// The deep rivers' ice bears foot (docs/39, section 13), and which
+    /// holes heavies have broken in it: 0 while it doesn't.
+    pub ice: u64,
+}
+
+/// What thick `ice` looks like now, as a number that changes with its holes:
+/// 0 while it bears nobody.
+fn ice_stamp(ice: &gc_sim::ice::Ice) -> u64 {
+    if !ice.thick() {
+        return 0;
+    }
+    ice.holes().fold(1, |h: u64, (x, y)| {
+        (h.wrapping_mul(0x100_0000_01b3)).wrapping_add((x as u64) << 32 | y as u64 | 1 << 63)
+    })
 }
 
 impl Water {
@@ -112,6 +134,8 @@ impl Water {
                 let rivers = flood.rivers();
                 (!rivers.threatened().is_empty()).then(|| rivers.threats())
             },
+            bared: flood.rivers().bared_stamp(),
+            ice: ice_stamp(flood.ice()),
         }
     }
 }
@@ -125,9 +149,13 @@ struct WetTile {
     /// Row by row.
     t: usize,
     /// A ford (some of it walkable as the map began), a summer ford (some
-    /// of it deep), or both.
+    /// of it deep), or both. (Neither: deep river a dam or the frost has
+    /// opened at least once.)
     ford: bool,
     shallow: bool,
+    /// Deep river that foot can cross now: a dam above has bared its bed,
+    /// or it is frozen thick.
+    bare: bool,
     /// The water is shutting it, or about to.
     out: bool,
     /// Its cells' costs as the match began, row by row.
@@ -203,6 +231,12 @@ fn soft_stamp(ground: &gc_sim::Terrain) -> (u32, u32) {
     (ground.soaked(), ground.rubble_moves())
 }
 
+/// A tile no way crosses (see [`Terrain::cheapest`]).
+const NO_WAY: u32 = u32::MAX;
+/// How many tiles of open ground it goes round rather than cross one it
+/// shuns (see [`Terrain::way_round`]).
+const SHUNNED: u32 = 12;
+
 impl Terrain {
     /// An open plane `map_tiles` across (zero: unbounded), as tests use.
     pub fn open(map_tiles: u32) -> Terrain {
@@ -212,6 +246,7 @@ impl Terrain {
             cost: Vec::new(),
             clear: Vec::new(),
             height: Vec::new(),
+            hilly: false,
             water_level: f32::MIN,
             water_levels: Vec::new(),
             cover: Vec::new(),
@@ -242,6 +277,7 @@ impl Terrain {
             cost: nav.to_vec(),
             clear: vec![0; nav.len()],
             height: Vec::new(),
+            hilly: false,
             water_level: f32::MIN,
             water_levels: Vec::new(),
             cover: Vec::new(),
@@ -268,6 +304,9 @@ impl Terrain {
     pub fn with_heights(mut self, heights: Vec<f32>, water_level: f32) -> Terrain {
         let n = self.map_tiles as usize;
         if heights.len() == n * n && n > 0 {
+            let (lo, hi) =
+                (heights.iter()).fold((f32::MAX, f32::MIN), |(lo, hi), &h| (lo.min(h), hi.max(h)));
+            self.hilly = hi - lo > 2.0 * EYES;
             self.height = heights;
             self.water_level = water_level;
         }
@@ -406,18 +445,31 @@ impl Terrain {
         let flood = world.flood();
         let fords: Vec<_> = flood.fords().collect();
         let shallows: Vec<_> = flood.shallows().collect();
-        self.set_water(water, &fords, &shallows, flood.rivers().threatened());
+        // The deep river foot can cross: beds bared below a dam, and thick
+        // ice (both listed row by row).
+        let row_first = |(x, y): (i32, i32)| (y, x);
+        let mut bare: Vec<_> = flood.rivers().bared_tiles().map(row_first).collect();
+        if flood.ice().thick() {
+            let ice = flood.ice();
+            bare.extend(ice.tiles().filter(|&(x, y)| ice.bears(x, y)).map(row_first));
+            bare.sort_unstable();
+            bare.dedup();
+        }
+        let wave = flood.rivers().threatened();
+        self.set_water(water, &fords, &shallows, wave, &bare);
     }
 
     /// The water now `water`, over the `fords` and summer fords
     /// (`shallows`), as (column, row), with a flash flood shutting the
-    /// `wave` tiles (as (row, column), sorted).
+    /// `wave` tiles, and the deep river on the `bare` tiles crossed on foot
+    /// (both as (row, column), sorted).
     fn set_water(
         &mut self,
         water: Water,
         fords: &[(i32, i32)],
         shallows: &[(i32, i32)],
         wave: &[(i32, i32)],
+        bare: &[(i32, i32)],
     ) {
         let was = core::mem::replace(&mut self.water, water);
         if was == water || self.side == 0 {
@@ -427,6 +479,7 @@ impl Terrain {
         if self.wet_tiles.is_empty() {
             self.find_wet_tiles(fords, shallows);
         }
+        self.add_bare_tiles(bare);
         self.shut.clear();
         for i in 0..self.wet_tiles.len() {
             let w = &mut self.wet_tiles[i];
@@ -434,7 +487,10 @@ impl Terrain {
             w.out = water.keep_off || wave.binary_search(&(y, x)).is_ok();
             // A summer ford going deep again shuts as surely as a flood.
             let ends = w.shallow && was.summer && !water.summer;
-            if (w.out && (w.ford || water.summer)) || ends {
+            // So does a bared bed the water comes back over, and ice that
+            // breaks.
+            let bared = core::mem::replace(&mut w.bare, bare.binary_search(&(y, x)).is_ok());
+            if (w.out && (w.ford || water.summer)) || ends || (bared && !w.bare) {
                 self.shut.push((x, y));
             }
             self.wet_tile(i);
@@ -463,33 +519,61 @@ impl Terrain {
                 w.shallow |= !ford;
                 continue;
             }
-            let ((x, y), side) = (self.tile_cell(t), self.side);
-            let mut base = [0; TILE_CELLS];
-            for (k, b) in base.iter_mut().enumerate() {
-                let (cx, cy) = (x + k as i32 % CELLS_PER_TILE, y + k as i32 / CELLS_PER_TILE);
-                *b = begun[(cy * side + cx) as usize];
-            }
             wet.push(WetTile {
                 t,
                 ford,
                 shallow: !ford,
+                bare: false,
                 out: false,
-                base,
+                base: self.tile_costs(begun, t),
             });
         }
         self.wet_tiles = wet;
     }
 
+    /// The costs `cells` (one a cell of the map) has on tile `t`.
+    fn tile_costs(&self, cells: &[u8], t: usize) -> [u8; TILE_CELLS] {
+        let ((x, y), side) = (self.tile_cell(t), self.side);
+        core::array::from_fn(|k| {
+            let (cx, cy) = (x + k as i32 % CELLS_PER_TILE, y + k as i32 / CELLS_PER_TILE);
+            cells[(cy * side + cx) as usize]
+        })
+    }
+
+    /// Put the deep river tiles `bare` (as (row, column)) among the wet
+    /// ones, those not there yet: their cells are still as the match began,
+    /// for nothing else changes deep water.
+    fn add_bare_tiles(&mut self, bare: &[(i32, i32)]) {
+        let n = self.map_tiles as i32;
+        let new: Vec<usize> = (bare.iter())
+            .map(|&(y, x)| (y * n + x) as usize)
+            .filter(|&t| self.wet_tiles.binary_search_by_key(&t, |w| w.t).is_err())
+            .collect();
+        for t in new {
+            self.wet_tiles.push(WetTile {
+                t,
+                ford: false,
+                shallow: false,
+                bare: false,
+                out: false,
+                base: self.tile_costs(&self.cost, t),
+            });
+        }
+        self.wet_tiles.sort_by_key(|w| w.t);
+    }
+
     /// Wet tile `i`'s cells as the water has them, and the clearance round
     /// it if any changed: walkable cells of a ford out of the water's reach
-    /// are blocked, and deep cells of an open summer ford can be waded.
+    /// are blocked, and deep cells of an open summer ford, of a bed a dam
+    /// has bared or under thick ice can be crossed.
     /// Thicket still standing is left blocked.
     fn wet_tile(&mut self, i: usize) {
         let w = &self.wet_tiles[i];
         if self.growth.get(w.t) == Some(&(Growth::Thicket as u8)) {
             return;
         }
-        let open_deep = w.shallow && self.water.summer && !w.out;
+        // (A bared bed the river comes back over is no longer listed bare.)
+        let open_deep = w.bare || w.shallow && self.water.summer && !w.out;
         let ((x, y), side) = (self.tile_cell(w.t), self.side);
         let mut changed = false;
         for (k, &b) in w.base.iter().enumerate() {
@@ -662,6 +746,29 @@ impl Terrain {
         self.height[(y * n + x) as usize]
     }
 
+    /// Whether the ground rises and falls enough to hide anyone.
+    pub fn hilly(&self) -> bool {
+        self.hilly
+    }
+
+    /// Whether a hill stands between those at `a` and `b`, each with its
+    /// eyes so high above the ground (height units), so that neither sees
+    /// the other: the simulation's rule (`gc_sim::lines`), by the
+    /// minds' heights and without its trees.
+    pub fn hill_between(&self, (a, ea): (Vec2, i32), (b, eb): (Vec2, i32)) -> bool {
+        if self.height.is_empty() {
+            return false;
+        }
+        let rise = |p: Vec2| self.height(p).max(self.water_level_at(p));
+        let eyes = |e: i32| e as f32 / gc_sim::terrain::HEIGHT_UNITS as f32;
+        let (za, zb) = (rise(a) + eyes(ea), rise(b) + eyes(eb));
+        let n = a.distance(b).min(64.0) as i32;
+        (1..n).any(|k| {
+            let t = k as f32 / n as f32;
+            rise(a.lerp(b, t)) > za + (zb - za) * t
+        })
+    }
+
     /// Whether `p` is off the map or on ground no regiment crosses (a cliff
     /// or deep water).
     pub fn blocked(&self, p: Vec2) -> bool {
@@ -797,7 +904,6 @@ impl Terrain {
         if (sx, sy) == (gx, gy) {
             return Vec::new();
         }
-        const NO_WAY: u32 = u32::MAX;
         if self.thicket_step((gy * n + gx) as usize, per_thicket) == NO_WAY {
             return Vec::new();
         }
@@ -869,7 +975,6 @@ impl Terrain {
     /// impassable), with thicket priced at `per_thicket` open tiles.
     #[inline]
     fn thicket_step(&self, t: usize, per_thicket: u32) -> u32 {
-        const NO_WAY: u32 = u32::MAX;
         let (x, y) = self.tile_cell(t);
         let c = (y * self.side + x) as usize;
         if self.growth[t] == Growth::Thicket as u8 {
@@ -900,7 +1005,6 @@ impl Terrain {
         scratch: &mut ThicketScratch,
     ) -> Option<(i32, i32, i32, i32)> {
         use std::cmp::Reverse;
-        const NO_WAY: u32 = u32::MAX;
         const BLOCK: i32 = 4;
         let n = self.map_tiles as i32;
         let total = (cn * cn) as usize;
@@ -953,7 +1057,6 @@ impl Terrain {
             scratch.coarse_cost[bi] = cost;
             cost
         };
-
         let (sx, sy) = start;
         let (gx, gy) = goal;
         let s_idx = (sy * cn + sx) as usize;
@@ -962,7 +1065,6 @@ impl Terrain {
             let (dx, dy) = ((x - gx).unsigned_abs(), (y - gy).unsigned_abs());
             40 * dx.max(dy) + 16 * dx.min(dy)
         };
-
         scratch.seen[s_idx] = stamp;
         scratch.best[s_idx] = 0;
         scratch.came[s_idx] = s_idx as u32;
@@ -1076,7 +1178,6 @@ impl Terrain {
         scratch: &mut ThicketScratch,
     ) -> Option<Vec<(i32, i32)>> {
         use std::cmp::Reverse;
-        const NO_WAY: u32 = u32::MAX;
         let n = self.map_tiles as i32;
         let (x0, y0, x1, y1) = bounds;
         let bw = x1 - x0 + 1;
@@ -1180,6 +1281,127 @@ impl Terrain {
         }
         way.reverse();
         Some(way)
+    }
+
+    /// The cheapest way from `from` to `to` where ground within so many
+    /// tiles of each of `shun` costs [`SHUNNED`] times as much: round them
+    /// where there is a way round, past them where there is none. Tile by
+    /// tile, the first after `from`; empty with no way at all.
+    pub fn way_round(&self, from: Vec2, to: Vec2, shun: &[(Vec2, f32)]) -> Vec<Vec2> {
+        let n = self.map_tiles as i32;
+        if self.side == 0 {
+            return Vec::new();
+        }
+        let tile = |p: Vec2| {
+            ((p.x.floor() as i32).clamp(0, n - 1) + (p.y.floor() as i32).clamp(0, n - 1) * n)
+                as usize
+        };
+        let mid = |t: usize| Vec2::new((t as i32 % n) as f32 + 0.5, (t as i32 / n) as f32 + 0.5);
+        let mut shunned = vec![false; (n * n) as usize];
+        for &(s, reach) in shun {
+            let r = reach.ceil() as i32;
+            for y in -r..=r {
+                for x in -r..=r {
+                    let p = s + Vec2::new(x as f32, y as f32);
+                    let t = tile(p);
+                    if self.inside(p, 0.5) && mid(t).distance(s) <= reach {
+                        shunned[t] = true;
+                    }
+                }
+            }
+        }
+        // (Where it stands and where it is going may be tight ground.)
+        let ends = [tile(from), tile(to)];
+        let step = |t: usize| {
+            if !ends.contains(&t) && !self.walkable(mid(t)) {
+                return NO_WAY;
+            }
+            let c = match self.cost(mid(t)) {
+                BLOCKED => OPEN,
+                c => c,
+            };
+            10 * u32::from(c) * if shunned[t] { SHUNNED } else { 1 }
+        };
+        let way = self.cheapest(ends[0], ends[1], step);
+        way.into_iter().map(mid).collect()
+    }
+
+    /// The cheapest way over tiles from `start` to `goal`, where `step` is
+    /// what stepping onto a tile costs, in tenths of an open tile (never
+    /// less than 10), [`NO_WAY`] where it can't be: `start` left out, and
+    /// empty with no way.
+    fn cheapest(&self, start: usize, goal: usize, step: impl Fn(usize) -> u32) -> Vec<usize> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let n = self.map_tiles as i32;
+        // (Each is asked for up to a dozen times. None costs nothing.)
+        let mut costs = vec![0u32; (n * n) as usize];
+        let mut step = |t: usize| {
+            if costs[t] == 0 {
+                costs[t] = step(t);
+            }
+            costs[t]
+        };
+        // A*, guessing what is left as open ground the shortest way (no
+        // step costs less).
+        let (gx, gy) = (goal as i32 % n, goal as i32 / n);
+        let guess = |x: i32, y: i32| {
+            let (dx, dy) = ((x - gx).unsigned_abs(), (y - gy).unsigned_abs());
+            10 * dx.max(dy) + 4 * dx.min(dy)
+        };
+        let mut best = vec![u32::MAX; (n * n) as usize];
+        let mut came = vec![u32::MAX; (n * n) as usize];
+        let mut todo = BinaryHeap::new();
+        best[start] = 0;
+        todo.push(Reverse((0u32, start)));
+        while let Some(Reverse((f, t))) = todo.pop() {
+            if t == goal {
+                break;
+            }
+            let (d, x, y) = (best[t], t as i32 % n, t as i32 / n);
+            if f > d + guess(x, y) {
+                continue;
+            }
+            for (dx, dy) in STEPS {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= n || ny >= n {
+                    continue;
+                }
+                let u = (ny * n + nx) as usize;
+                let c = step(u);
+                if c == NO_WAY {
+                    continue;
+                }
+                // Diagonals cost 1.4 times, and don't squeeze between two
+                // tiles that can't be stepped on.
+                let c = if dx != 0 && dy != 0 {
+                    if step((y * n + nx) as usize) == NO_WAY
+                        || step((ny * n + x) as usize) == NO_WAY
+                    {
+                        continue;
+                    }
+                    c * 14 / 10
+                } else {
+                    c
+                };
+                if d + c < best[u] {
+                    best[u] = d + c;
+                    came[u] = t as u32;
+                    todo.push(Reverse((d + c + guess(nx, ny), u)));
+                }
+            }
+        }
+        if best[goal] == u32::MAX {
+            return Vec::new();
+        }
+        let mut way = Vec::new();
+        let mut t = goal;
+        while t != start {
+            way.push(t);
+            t = came[t] as usize;
+        }
+        way.reverse();
+        way
     }
 
     /// Whether a regiment's centre can stand at `p`.
@@ -1457,6 +1679,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_way_goes_round_what_it_shuns_and_past_it_where_it_must() {
+        let side = 64 * CELLS_PER_TILE as usize;
+        let ground = Terrain::new(&vec![OPEN; side * side], 64);
+        let (from, to) = (Vec2::new(5.5, 32.5), Vec2::new(58.5, 32.5));
+        let camp = Vec2::new(32.0, 32.0);
+        let near = |way: &[Vec2]| {
+            (way.iter())
+                .map(|p| p.distance(camp))
+                .fold(f32::MAX, f32::min)
+        };
+        let round = ground.way_round(from, to, &[(camp, 10.0)]);
+        assert!(near(&round) > 10.0, "{}", near(&round));
+        assert_eq!(round.last(), Some(&to));
+        // Shunned from edge to edge, it still gets there.
+        let past = ground.way_round(from, to, &[(camp, 40.0)]);
+        assert_eq!(past.last(), Some(&to));
+        // Nothing to shun: straight.
+        assert!(near(&ground.way_round(from, to, &[])) < 1.0);
+    }
+
     /// A 16-tile map: tile (5, 5) half ford and half deep, tile (6, 5)
     /// wholly deep, the rest open.
     fn river() -> Terrain {
@@ -1489,10 +1732,10 @@ mod tests {
             keep_off: true,
             ..Water::default()
         };
-        t.set_water(flood, &fords, &shallows, &[]);
+        t.set_water(flood, &fords, &shallows, &[], &[]);
         assert_eq!(t.cost(ford), BLOCKED);
         assert!(t.ford_shut_near(ford, 1.0));
-        t.set_water(Water::default(), &fords, &shallows, &[]);
+        t.set_water(Water::default(), &fords, &shallows, &[], &[]);
         assert_eq!(
             (t.cost(ford), t.cost(deep)),
             (FORD, BLOCKED),
@@ -1502,13 +1745,13 @@ mod tests {
             summer: true,
             ..Water::default()
         };
-        t.set_water(summer, &fords, &shallows, &[]);
+        t.set_water(summer, &fords, &shallows, &[], &[]);
         assert_eq!(
             (t.cost(deep), t.cost(bar)),
             (FORD, FORD),
             "summer fords open"
         );
-        t.set_water(Water::default(), &fords, &shallows, &[]);
+        t.set_water(Water::default(), &fords, &shallows, &[], &[]);
         assert_eq!(
             (t.cost(ford), t.cost(deep), t.cost(bar)),
             (FORD, BLOCKED, BLOCKED)
@@ -1522,12 +1765,40 @@ mod tests {
             summer: true,
             ..Water::default()
         };
-        t.set_water(wave, &fords, &shallows, &[(5, 6)]);
+        t.set_water(wave, &fords, &shallows, &[(5, 6)], &[]);
         assert_eq!(
             (t.cost(ford), t.cost(bar)),
             (FORD, BLOCKED),
             "only the wave's tiles"
         );
+    }
+
+    #[test]
+    fn a_bared_bed_and_thick_ice_are_ways_over_till_the_water_is_back() {
+        let mut t = river();
+        let (bed, ford) = (Vec2::new(6.5, 5.5), Vec2::new(5.9, 5.5));
+        let bared = Water {
+            bared: 7,
+            ..Water::default()
+        };
+        t.set_water(bared, &[(5, 5)], &[], &[], &[(5, 6)]);
+        assert_eq!(t.cost(bed), FORD, "waded");
+        assert!(t.walkable(bed));
+        assert!(!t.ford_shut_near(bed, 1.0));
+        t.set_water(Water::default(), &[(5, 5)], &[], &[], &[]);
+        assert_eq!((t.cost(bed), t.cost(ford)), (BLOCKED, FORD), "deep again");
+        assert!(t.ford_shut_near(bed, 1.0), "a way over has shut");
+        // Under thick ice it is dry ground, but for the holes.
+        t.frozen = true;
+        let ice = Water {
+            ice: 1,
+            ..Water::default()
+        };
+        t.set_water(ice, &[(5, 5)], &[], &[], &[(5, 5), (5, 6)]);
+        assert_eq!(t.cost(bed), OPEN);
+        let hole = Water { ice: 2, ..ice };
+        t.set_water(hole, &[(5, 5)], &[], &[], &[(5, 5)]);
+        assert!(t.blocked(bed), "a hole");
     }
 
     #[test]

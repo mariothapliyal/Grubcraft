@@ -1143,3 +1143,8 @@ Licence line, as the pages gave it on 2026-12-01 (`fetch.py` stops when a page d
 
 Each is turned into a colour change (the set's colour as its ratio to its own mean, with a per-class contrast and only a share of its hue kept, since the baked atlas owns the colour), a cavity (the set's occlusion map, or the hollows of its height where it has none), a normal, a roughness change and a height (see `prepare_detail_ultra.py`). Bricks096, Bricks105 and Planks039 are twice as wide as they are tall and are halved and stacked so they tile both ways. Bronze (Metal017) is an eroded, mostly grey set with beige patches; it reads as weathered bronze only as a grain over the baked colour.
 
+## Landmarks (`assets/buildings/landmarks.pak`)
+
+The Titan's Heart (`Titan Heart`), our own work, made for the game: built from code by `design/landmarks/source/heart.py` in the shared folder (Blender's Python module, `bpy` 5.3.1), with its textures painted and baked by the same script. No third-party art. Sources in the shared folder under `assets-src/grubcraft/landmarks/heart/`; settings in `assets-src/buildings/landmarks.ron`.
+
+The small marks (`Shrine Stone`, `Rally Pennant`, `Waystation Ruin`, `Waystation Crates`, `Relic Barrow`, `Hermit Hollow`, `Titan Scar`), our own work: built from code by `design/landmarks/source/marks.py` in the same way, with one atlas between them. Sources under `assets-src/grubcraft/landmarks/marks/`.

@@ -20,11 +20,11 @@
 //! - **Hold** for the line (anchor and wings) standing to receive the
 //!   enemy once it comes within [`HOLD_WITHIN`]: it gives ground slowly and
 //!   doesn't chase. The Captain's next move or attack lifts it.
-//! - **Brace** for spears or pikes standing with charging cavalry riding
-//!   at their front within [`BRACE_WITHIN`] tiles, or marching with it
-//!   within [`BRACE_HALT`] (inside about 45 degrees of straight on, the arc
-//!   braced points stop a charge in); the
-//!   points come up again once none is within [`BRACE_LIFT`].
+//! - **Brace** for spears or pikes, standing or on the march, with charging
+//!   cavalry riding at their front within [`BRACE_WITHIN`] tiles (inside
+//!   about 45 degrees of straight on, the arc braced points stop a charge
+//!   in); the points come up again once none is within [`BRACE_LIFT`]. No
+//!   other order goes to them meanwhile (see [`crate::Orders::decide`]).
 //! - **Skirmish** for every regiment that shoots and marches at least
 //!   [`SKIRMISH_SPEED`] (not slow engines): it steps back from melee on
 //!   its own, quicker than the Captain could tell it to.
@@ -50,12 +50,34 @@ pub const SKIRMISH_SPEED: f32 = 2.5;
 /// within [`BRACE_LIFT`].
 pub const BRACE_WITHIN: f32 = 30.0;
 pub const BRACE_LIFT: f32 = 45.0;
-/// Spears on the march stop and brace only for cavalry this near.
-pub const BRACE_HALT: f32 = 20.0;
+/// Once told to set its points, a regiment keeps them set this long at
+/// least, in ticks: horse weaves on its way in.
+pub const BRACE_KEEP: u32 = 3 * gc_sim::TICKS_PER_SECOND;
 /// How squarely a foe must be ahead of the spears, and coming at them, to
 /// be met braced: the cosine of the angle off straight on (about 45
 /// degrees, the arc braced points stop a charge in).
 const BRACE_ARC_COS: f32 = 0.7;
+
+/// Whether enemy cavalry is riding at the front of `r`, `within` tiles of
+/// it.
+pub fn horse_coming(view: &Perception, party: PlayerId, r: &Seen, within: f32) -> bool {
+    view.regiments.iter().any(|f| {
+        if !view.hostile(party, f.owner)
+            || f.broken()
+            || f.engaged
+            || f.still
+            || !view.unit(f).stats.can_wedge()
+        {
+            return false;
+        }
+        let off = r.pos - f.pos;
+        let gap = off.length();
+        let to_us = if gap > 0.0 { off / gap } else { off };
+        gap - f.radius() - r.radius() < within
+            && r.facing.dot(-to_us) > BRACE_ARC_COS
+            && f.facing.dot(to_us) > BRACE_ARC_COS
+    })
+}
 
 /// The order `r` should be given now, if any. `part` is what the battle's
 /// Captain has it doing (see [`Captain::part_of`]).
@@ -133,29 +155,11 @@ pub fn wanted(
     // Spears set their points against cavalry coming at their front, and
     // lift them once it has gone.
     if unit.stats.reach {
-        let riding_at_us = |within: f32| {
-            view.regiments.iter().any(|f| {
-                if !view.hostile(party, f.owner)
-                    || f.broken()
-                    || f.engaged
-                    || f.still
-                    || !view.unit(f).stats.can_wedge()
-                {
-                    return false;
-                }
-                let off = r.pos - f.pos;
-                let gap = off.length();
-                let to_us = if gap > 0.0 { off / gap } else { off };
-                gap - f.radius() - r.radius() < within
-                    && r.facing.dot(-to_us) > BRACE_ARC_COS
-                    && f.facing.dot(to_us) > BRACE_ARC_COS
-            })
-        };
-        let within = if r.moving { BRACE_HALT } else { BRACE_WITHIN };
-        if !r.braced && !r.falling_back && riding_at_us(within) {
+        if !r.braced && !r.falling_back && !r.in_fire && horse_coming(view, party, r, BRACE_WITHIN)
+        {
             return Some(Command::Brace { regiment, on: true });
         }
-        if r.braced && !riding_at_us(BRACE_LIFT) {
+        if r.braced && !horse_coming(view, party, r, BRACE_LIFT) {
             return Some(Command::Brace {
                 regiment,
                 on: false,

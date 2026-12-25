@@ -11,6 +11,9 @@
 //! are ignored) so this file stays independent of the baker's strict ones;
 //! the tests below fail if a roster and its guide file drift apart.
 
+use crate::research_words;
+use gc_sim::research::Effect;
+use gc_sim::tricks::{COUNTER_PERCENT, Kind as FightKind};
 use std::collections::HashMap;
 
 use gc_data::Faction;
@@ -44,8 +47,7 @@ const HERO_BREAK_OUT: &str =
 const HERO_REVIVE: &str =
     "At its building, at its level: 65% of the hire price and time at level 1, 15% more a level";
 /// docs/44: two abilities, ranked by level.
-const HERO_ABILITIES: &str =
-    "Two, on keys A and S: the first ranks up at levels 1, 4 and 7, the ultimate opens at level 6";
+const HERO_ABILITIES: &str = "Two, on keys {Slot5} and {Slot6}: the first ranks up at levels 1, 4 and 7, the ultimate opens at level 6";
 
 /// Taking command of a hero from its own eye (docs/46-first-person-hero.md).
 /// Each line is one row of the hero's Overview card; the numbers are the
@@ -69,6 +71,55 @@ struct Roster {
     /// The engines its attackers train at a camp in a Siege (docs/48).
     #[serde(default)]
     siege_kit: Vec<RUnit>,
+    /// What its buildings study (docs/51-research.md).
+    #[serde(default)]
+    research: Vec<RStudy>,
+}
+
+/// A line of research: its levels are studied in order.
+#[derive(Deserialize)]
+struct RStudy {
+    name: String,
+    at: String,
+    effect: REffect,
+    levels: Vec<RLevel>,
+}
+
+#[derive(Deserialize)]
+struct RLevel {
+    tier: u8,
+    cost: Cost,
+    time: f64,
+}
+
+/// What a line does, by the simulation's names.
+#[derive(Deserialize, Clone, Copy)]
+enum REffect {
+    Weapons,
+    Armour,
+    Nerve,
+    Charge,
+    Volleys,
+    March,
+    Mending,
+    Walls,
+    Flanks,
+}
+
+impl REffect {
+    fn sim(self) -> Effect {
+        match self {
+            REffect::Weapons => Effect::Weapons,
+            REffect::Armour => Effect::Armour,
+            REffect::Nerve => Effect::Nerve,
+            REffect::Charge => Effect::Charge,
+            REffect::Volleys => Effect::Volleys,
+            REffect::March => Effect::March,
+            REffect::Mending => Effect::Mending,
+            REffect::Walls => Effect::Walls,
+            REffect::Flanks => Effect::Flanks,
+        }
+    }
 }
 
 impl Roster {
@@ -141,6 +192,8 @@ enum Role {
     Ramp,
     Stakes,
     Barricade,
+    Bank,
+    Channel,
     Trap,
     #[serde(other)]
     Other,
@@ -486,6 +539,10 @@ pub fn load() -> GuideData {
 /// Join rosters and guide text into a [`GuideData`].
 pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
     let mut factions = Vec::new();
+    let data = crate::data::load();
+    let kinds: Kinds = (data.conquest_units.iter())
+        .map(|u| (u.name(), gc_match::stats_of(&u.stats).kind()))
+        .collect();
     let mut tiers = crate::mechanics_data::TierPrices::new();
     for (i, f) in Faction::ALL.into_iter().enumerate() {
         let roster: Roster = ron::from_str(src.rosters[i])
@@ -503,7 +560,7 @@ pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
             roster.tier_price(2),
             roster.tier_price(3),
         ));
-        factions.push(faction_guide(f, &roster, &text));
+        factions.push(faction_guide(f, &roster, &text, &kinds));
     }
     Ok(GuideData {
         factions,
@@ -603,8 +660,14 @@ fn building_flag_text(f: BuildingFlag, b: &RBuilding) -> Option<String> {
         BuildingFlag::Line if b.role == Role::Barricade => {
             "Drawn like a wall at any angle; blocks walking, and troops of yours within 2 tiles take less damage".into()
         }
+        BuildingFlag::Line if b.role == Role::Bank => {
+            "Drawn like a wall at any angle; anyone walks over it, and from high ground to high ground it holds a flood half a tile deep off the land behind it".into()
+        }
+        BuildingFlag::Line if b.role == Role::Channel => {
+            "Drawn like a wall at any angle; fills from a river or lake beside it or a full channel tile, and nobody crosses a full one".into()
+        }
         BuildingFlag::Line if b.role == Role::Bridge => {
-            "Drawn bank to bank across water along a gentle curve, three to five tiles wide ([ and ]); anyone can cross it, troops on a tile that falls drop in the river, and logs and rafts coming down jam on or strike its piers (less once braced or reinforced)".into()
+            "Drawn bank to bank across water along a gentle curve, three to five tiles wide ([ and ]); anyone can cross it, regiments take turns and keep to the right when friends come the other way, troops on a tile that falls drop in the river, and logs and rafts coming down jam on or strike its piers (less once braced or reinforced)".into()
         }
         BuildingFlag::Line if b.role == Role::Dam => {
             "Drawn straight across a river with a ford, three or four tiles deep ([ and ]); holds a reservoir that drowns the fords and low ground upstream; O opens the spillway for a flood downstream; it breaks if a tile over the river falls".into()
@@ -629,8 +692,8 @@ fn building_flag_text(f: BuildingFlag, b: &RBuilding) -> Option<String> {
 }
 
 /// A roster flag in words, or `None` for one no rule uses yet (flying,
-/// anti-air, terror, detecting, friendly or direct fire): a card lists only
-/// what the battle does.
+/// anti-air, detecting, direct fire) or that an ability on the card tells
+/// (terror, friendly fire): a card lists only what the battle does.
 fn unit_flag_text(f: Flag) -> Option<&'static str> {
     Some(match f {
         Flag::Crystal => "Crystal",
@@ -648,6 +711,30 @@ fn unit_flag_text(f: Flag) -> Option<&'static str> {
         | Flag::Terror
         | Flag::Other => return None,
     })
+}
+
+/// What a kind of regiment is called on a card.
+pub(crate) fn fight_kind_name(kind: FightKind) -> &'static str {
+    match kind {
+        FightKind::Spears => "Spears",
+        FightKind::Swarm => "Light foot",
+        FightKind::Swords => "Heavy foot",
+        FightKind::Shooters => "Shooters",
+        FightKind::Horse => "Cavalry",
+        FightKind::Monster => "Monsters",
+        FightKind::Engine => "Artillery",
+        FightKind::Other => "Heroes and workers",
+    }
+}
+
+/// The names of the kinds that pass `is`, one after another.
+pub(crate) fn kinds_where(is: impl Fn(FightKind) -> bool) -> String {
+    join(
+        FightKind::ALL
+            .into_iter()
+            .filter(|&k| is(k))
+            .map(fight_kind_name),
+    )
 }
 
 /// How a regiment fights, from the numbers the battle does use: reach,
@@ -672,7 +759,7 @@ fn how_it_fights(u: &RUnit) -> String {
         None => out.push("Fights hand to hand".into()),
     }
     if s.reach {
-        out.push("two ranks strike, and it can brace against a charge (Z)".into());
+        out.push("two ranks strike, and it can brace against a charge ({Slot9})".into());
     }
     // As `UnitStats::can_wedge` counts riders: fast, with a real charge.
     if s.speed >= 5.0 && s.charge_bonus >= 40 {
@@ -711,6 +798,8 @@ fn role_name(r: Role) -> &'static str {
         Role::Ramp => "Siege ramp",
         Role::Stakes => "Stakes",
         Role::Barricade => "Barricade",
+        Role::Bank => "Earth bank",
+        Role::Channel => "Channel",
         Role::Trap => "Trap",
         Role::Other => "Building",
     }
@@ -885,11 +974,18 @@ fn ability_upgrade(a: &Ability, hero: bool) -> GuideUpgrade {
 
 // ---- the join -------------------------------------------------------------
 
-fn faction_guide(f: Faction, r: &Roster, t: &GuideFile) -> FactionGuide {
+/// What each unit counts as for who beats whom, as the simulation says.
+type Kinds<'a> = HashMap<&'a str, FightKind>;
+
+fn faction_guide(f: Faction, r: &Roster, t: &GuideFile, kinds: &Kinds<'_>) -> FactionGuide {
     let text_b: HashMap<&str, &BuildingText> =
         t.buildings.iter().map(|b| (b.name.as_str(), b)).collect();
     let text_u: HashMap<&str, &UnitText> = t.units.iter().map(|u| (u.name.as_str(), u)).collect();
-    let ctx = Ctx { r, text_u: &text_u };
+    let ctx = Ctx {
+        r,
+        text_u: &text_u,
+        kinds,
+    };
     let buildings = r
         .buildings
         .iter()
@@ -908,6 +1004,7 @@ fn faction_guide(f: Faction, r: &Roster, t: &GuideFile) -> FactionGuide {
 struct Ctx<'a> {
     r: &'a Roster,
     text_u: &'a HashMap<&'a str, &'a UnitText>,
+    kinds: &'a Kinds<'a>,
 }
 
 impl Ctx<'_> {
@@ -930,6 +1027,35 @@ impl Ctx<'_> {
             .iter()
             .filter(|u| matches!(&u.from, From::Building(b) if b == building))
             .collect()
+    }
+
+    /// A card for each level of each study done at `building`.
+    fn studies<'b>(&'b self, building: &'b str) -> impl Iterator<Item = GuideUpgrade> + 'b {
+        let here = self.r.research.iter().filter(move |s| s.at == building);
+        here.flat_map(move |s| {
+            let effect = s.effect.sim();
+            s.levels.iter().zip(1u8..).map(move |(l, level)| {
+                let mut facts = Facts::new();
+                // The other great work: the choice between the two.
+                if !effect.leveled() {
+                    let other = (self.r.research.iter())
+                        .find(|o| o.at == s.at && !o.effect.sim().leveled() && o.name != s.name);
+                    if let Some(other) = other {
+                        fact(&mut facts, "Shuts out", other.name.clone());
+                    }
+                }
+                GuideUpgrade {
+                    name: research_words::title(&s.name, effect, level),
+                    tag: format!("Study, tier {}", l.tier),
+                    cost: format!("{}, {}", cost_text(l.cost), secs(l.time)),
+                    benefit: format!(
+                        "Every regiment you have and raise: {}.",
+                        research_words::effect_words(effect, level)
+                    ),
+                    facts,
+                }
+            })
+        })
     }
 
     fn evolutions_of(&self, parent: &str) -> Vec<&RUnit> {
@@ -1161,6 +1287,7 @@ impl Ctx<'_> {
                 facts: Facts::new(),
             });
         }
+        upgrades.extend(self.studies(&b.name));
         if evolves {
             for u in self
                 .r
@@ -1293,6 +1420,20 @@ impl Ctx<'_> {
             );
         }
         fact(&mut links, "How it fights", how_it_fights(u));
+        let kind = (self.kinds.get(name.as_str()).copied()).unwrap_or(FightKind::Other);
+        let beaten = kinds_where(|k| kind.beats(k));
+        if !beaten.is_empty() {
+            let more = COUNTER_PERCENT - 100;
+            fact(
+                &mut links,
+                "Strong against",
+                format!("{beaten} (+{more}% damage)"),
+            );
+        }
+        let beats_it = kinds_where(|k| k.beats(kind));
+        if !beats_it.is_empty() {
+            fact(&mut links, "Weak against", beats_it);
+        }
 
         let mut upgrades: Vec<GuideUpgrade> = kids.iter().map(|k| self.evolution(k)).collect();
         upgrades.extend(ability_cards(&u.abilities, false));
@@ -1460,13 +1601,29 @@ mod tests {
         assert_eq!(seen, Kit::ALL.len());
     }
 
-    /// No card promises a class multiplier (no rule applies one): every
-    /// regiment says how it fights from its own numbers instead.
+    /// Every regiment says how it fights from its own numbers, and what the
+    /// simulation makes it strong and weak against; nothing else does.
     #[test]
-    fn every_regiment_says_how_it_fights_and_no_card_promises_a_counter() {
+    fn every_regiment_says_how_it_fights_and_whom_it_beats() {
         let d = load();
+        let troop = |name: &str| {
+            let mut all = d.factions.iter().flat_map(|f| &f.troops);
+            all.find(|e| e.name == name).unwrap()
+        };
+        let yari = troop("Yari Ashigaru");
+        assert_eq!(
+            fact_of(&yari.links, "Strong against"),
+            "Cavalry, Monsters (+50% damage)"
+        );
+        assert_eq!(fact_of(&yari.links, "Weak against"), "Heavy foot");
+        let cart = troop("Ember Rocket Cart");
+        assert!(cart.links.iter().all(|(l, _)| l != "Strong against"));
         for (f, r) in d.factions.iter().zip(rosters()) {
-            for e in f.buildings.iter().chain(&f.troops) {
+            let heroes = f
+                .troops
+                .iter()
+                .filter(|e| r.heroes.iter().any(|h| h.stats.name == e.name));
+            for e in f.buildings.iter().chain(heroes) {
                 for (l, v) in &e.links {
                     assert!(
                         l != "Strong against" && l != "Weak against" && !v.contains("(x"),
@@ -1514,14 +1671,14 @@ mod tests {
                 matches!(u.from, From::Summoned(_))
             }
             "Siege Engine" => sim.breaker == Breaker::Siege,
-            "Covered Roof" => sim.engine.is_some_and(Engine::roofed),
+            "Stout Frame" => stats.has(gc_sim::tricks::ENGINE),
             "Siege Tower" => sim.engine == Some(Engine::Tower),
             "Wall-breaker" => sim.engine == Some(Engine::Breaker),
             "Resonant Blows" => sim.kit_twist == KitTwist::SpreadsHalf,
             "No Bridge" => sim.kit_twist == KitTwist::Phases,
             "Acid Spit" => sim.kit_twist == KitTwist::Acid,
             "Corpse Shot" => sim.kit_twist == KitTwist::Raises,
-            _ => false,
+            _ => gc_data::tricks::bit(name).is_some_and(|b| stats.tricks & b != 0),
         }
     }
 
@@ -1788,6 +1945,8 @@ mod tests {
     }
 
     fn check_text(who: &str, text: &str, max: usize) {
+        // As shown, with the default keys in place of their names.
+        let text = &gc_ui::keys::fill(text);
         assert!(!text.trim().is_empty(), "{who}: empty text");
         assert!(
             text.len() <= max,
@@ -1924,6 +2083,26 @@ mod tests {
     }
 
     #[test]
+    fn every_study_has_a_guide_card_with_the_datas_numbers() {
+        let d = load();
+        let data = crate::data::load();
+        for r in data.research {
+            let f = usize::from(r.faction);
+            let building = data.buildings[usize::from(r.building)].name();
+            let title = r.name().to_string();
+            let page = find(&d, f, true, building);
+            let card = (page.upgrades.iter())
+                .find(|u| u.name == title)
+                .unwrap_or_else(|| panic!("{building}: no {title}"));
+            assert_eq!(card.tag, format!("Study, tier {}", r.tier), "{title}");
+            let time = secs(f64::from(r.ticks) / f64::from(gc_sim::TICKS_PER_SECOND));
+            let price =
+                crate::buildings::price_text(u32::from(r.cost_grub), u32::from(r.cost_marrow));
+            assert_eq!(card.cost, format!("{price}, {time}"), "{title}");
+        }
+    }
+
+    #[test]
     fn each_gate_guides_the_player_to_its_gatehouse() {
         let d = load();
         for (f, gate, house) in [
@@ -1980,7 +2159,7 @@ mod tests {
             .collect();
         assert_eq!(evo.len(), 4);
         let spit = evo.iter().find(|u| u.name == "Spitters").unwrap();
-        assert_eq!(spit.cost, "50 Grub, 15 Marrow, 15 s in the cocoon");
+        assert_eq!(spit.cost, "30 Grub, 15 Marrow, 15 s in the cocoon");
         // A unit.
         let yari = find(&d, 0, false, "Yari Ashigaru");
         assert_eq!(fact_of(&yari.facts, "Cost"), "120 Grub");
@@ -2015,14 +2194,17 @@ mod tests {
                 .any(|u| u.tag == "Ultimate (level 6)")
         );
         assert_eq!(daimyo.upgrades.len(), 2);
-        // Research is honest about not existing.
-        let forge = find(&d, 0, true, "Forge");
-        let research = forge
+        // The Granary's research is still only planned, and says so.
+        let granary = find(&d, 0, true, "Granary");
+        let research = granary
             .upgrades
             .iter()
             .find(|u| u.name == "Research")
             .unwrap();
         assert_eq!(research.cost, "not designed yet");
+        // The Forge lists each level of each line, then the two great works.
+        let forge = find(&d, 0, true, "Forge");
+        assert_eq!(forge.upgrades.len(), 3 * 3 + 2);
         // A production building lists what it trains.
         let dojo = find(&d, 0, true, "Dojo");
         assert_eq!(dojo.upgrades.len(), 3);

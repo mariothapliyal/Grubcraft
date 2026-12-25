@@ -32,6 +32,9 @@ impl Running {
     /// replacing it. The order's mark shows at once, before the simulation
     /// has heard of it.
     pub fn issue_march(&mut self, mut order: GroupOrder, hunt: bool, queue: bool) {
+        if self.all_routing() {
+            return;
+        }
         // Nothing queues while the armies deploy: an order places.
         let queue = queue && !self.world.deploying();
         // Two or more sent together march as a brigade
@@ -212,6 +215,9 @@ impl Running {
     /// column of march, and deploys there, or on meeting an enemy, in its
     /// shape (see [`column`]).
     pub(crate) fn issue_column(&mut self, mut order: GroupOrder) {
+        if self.all_routing() {
+            return;
+        }
         self.fill_group();
         if self.group.is_empty() {
             return;
@@ -497,6 +503,9 @@ impl Running {
     /// Send the selection to attack `target` (after what they are doing,
     /// if `queue`).
     pub(crate) fn issue_attack(&mut self, target: RegimentHandle, queue: bool) {
+        if self.all_routing() {
+            return;
+        }
         let queue = queue && !self.world.deploying();
         if !self.selected.regiments().is_empty() {
             self.attack_mark = Some((target, Instant::now()));
@@ -520,6 +529,9 @@ impl Running {
 
     /// Send the selection to attack the building `structure`.
     pub(crate) fn issue_siege(&mut self, structure: StructureHandle) {
+        if self.all_routing() {
+            return;
+        }
         if !self.selected.regiments().is_empty() {
             self.ui_sound(sounds::UiSound::Attack);
             self.voice_line(VoiceLine::Order);
@@ -683,6 +695,19 @@ impl Running {
         })
     }
 
+    /// Whether everything selected is routing, and so takes no order: says
+    /// so if it is.
+    fn all_routing(&mut self) -> bool {
+        let mut selected = (self.selected.regiments().iter())
+            .filter_map(|&h| self.world.regiments.get(h))
+            .peekable();
+        let all = selected.peek().is_some() && selected.all(|r| r.morale.broken());
+        if all {
+            self.refuse("Routing: they take no orders until they rally".into());
+        }
+        all
+    }
+
     /// R (or F): the selection's next formation, Line, Tight, Loose, then Shield
     /// wall when any of them carry shields. Regiments without shields form
     /// Tight instead of a shield wall.
@@ -701,7 +726,7 @@ impl Running {
         };
         let Some(first) = ready().next() else {
             if !self.selected.regiments().is_empty() {
-                self.refuse("Locked in melee or running: no new formation".into());
+                self.refuse("Locked in melee or routing: no new formation".into());
             }
             return;
         };
@@ -919,6 +944,9 @@ impl Running {
             .filter(|r| !r.morale.broken() && !r.falling_back)
             .collect();
         if mine.is_empty() {
+            if !self.selected.regiments().is_empty() {
+                self.refuse("Routing or falling back: they won't stand".into());
+            }
             return;
         }
         let on = mine.iter().any(|r| !r.hold);
@@ -943,6 +971,9 @@ impl Running {
     pub(crate) fn run(&mut self) {
         if self.world.deploying() {
             self.refuse("No running until the battle begins".into());
+            return;
+        }
+        if self.all_routing() {
             return;
         }
         let ready: Vec<_> = self
@@ -1082,6 +1113,9 @@ impl Running {
             .map(|r| r.handle)
             .collect();
         if ready.is_empty() {
+            if !self.selected.regiments().is_empty() {
+                self.refuse("Routing or already falling back".into());
+            }
             return;
         }
         for regiment in ready {

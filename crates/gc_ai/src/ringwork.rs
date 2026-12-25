@@ -974,8 +974,8 @@ fn lay_with(site: &Site, front: Option<(i32, i32)>, curved: bool) -> Option<Layo
 
 /// Where the way out of the town toward `toward` (a tile, far off or
 /// near) crosses the ring `layout` laid on `site`, and the way it goes
-/// there: the place for a gate. `None` when no way leads out (the ground
-/// closes the town of itself, or the ring is closed already).
+/// there: the place for a gate. `None` only when no way leads out (the
+/// ground closes the town of itself, or the ring is closed already).
 pub fn way_out(site: &Site, layout: &Layout, toward: (i32, i32)) -> Option<Door> {
     way_out_of(site, &layout.town, toward)
 }
@@ -988,17 +988,21 @@ pub fn way_out_cut(site: &Site, cut: &Cut, toward: (i32, i32)) -> Option<Door> {
 
 fn way_out_of(site: &Site, inside: &[bool], toward: (i32, i32)) -> Option<Door> {
     let n = site.ground.len();
-    // The shortest ways from the kept ground, walls not yet built aside.
+    // The shortest ways from the kept ground, walls not yet built aside:
+    // from what the ring leaves inside, as a curve or a straightened line
+    // may take the edge off it (see `Site::core`), and a way begun out
+    // there never crosses the ring.
     let mut came = vec![usize::MAX; n];
     let mut dist = vec![u32::MAX; n];
     let mut todo = std::collections::VecDeque::new();
-    for i in (0..n).filter(|&i| site.keep[i]) {
+    for i in (0..n).filter(|&i| site.keep[i] && inside[i]) {
         dist[i] = 0;
         todo.push_back(i);
     }
     while let Some(i) = todo.pop_front() {
         for b in site.beside(i) {
-            if dist[b] == u32::MAX && site.walked(b) {
+            // Round what must stay outside: no gate fits in front of it.
+            if dist[b] == u32::MAX && site.walked(b) && !site.out[b] {
                 dist[b] = dist[i] + 1;
                 came[b] = i;
                 todo.push_back(b);
@@ -1539,6 +1543,29 @@ mod tests {
         assert!(l_shift.closes && closed(&s_shift, &l_shift));
         assert!(l_shift.town(&s_shift, shifted.step(-1)));
         assert!(!l_shift.town(&s_shift, shifted.step(1)));
+    }
+
+    #[test]
+    fn a_ring_over_the_edge_of_the_kept_ground_still_has_a_way_out() {
+        // Round towns of many shapes, their curves cutting some corners
+        // off: a way out is found toward every side.
+        for (a, b) in (5..=11).flat_map(|a| (5..=11).map(move |b| (a, b))) {
+            let mut s = Site::round((200, 200));
+            for dy in -b..=b {
+                for dx in -a..=a {
+                    if (dx * dx * b * b + dy * dy * a * a) <= a * a * b * b {
+                        s.keep_tile((200 + dx, 200 + dy));
+                    }
+                }
+            }
+            let l = lay(&s, None).unwrap();
+            for k in 0..24 {
+                let (sin, cos) = (k as f32 * std::f32::consts::TAU / 24.0).sin_cos();
+                let toward = (200 + (cos * 150.0) as i32, 200 + (sin * 150.0) as i32);
+                let door = way_out(&s, &l, toward);
+                assert!(door.is_some(), "{a} by {b}, toward {toward:?}");
+            }
+        }
     }
 
     #[test]

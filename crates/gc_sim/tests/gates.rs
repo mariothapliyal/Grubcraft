@@ -484,3 +484,20 @@ fn each_side_walks_through_its_own_gate_and_not_the_others() {
         ));
     }
 }
+
+#[test]
+fn one_a_gate_kept_out_does_not_walk_in_when_it_opens() {
+    let (mut w, gate) = walled(&[]);
+    let foe = spawn(&mut w, 1, 31, 40, NORTH);
+    move_to(&mut w, 1, foe, 31, 20);
+    for _ in 0..30 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    let y = |w: &World| w.regiments.get(foe).unwrap().position.y;
+    assert!(y(&w) > Fx::from_int(30), "kept out");
+    assert!(set_gate(&mut w, 0, gate, GateMode::Open));
+    for _ in 0..30 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    assert!(y(&w) > Fx::from_int(30), "that order is long over");
+}

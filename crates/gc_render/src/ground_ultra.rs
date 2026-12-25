@@ -55,7 +55,7 @@ const SPLICES: [Splice; 7] = [
     },
     Splice {
         section: "worn",
-        from: "        albedo = mix(albedo, srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)) * grit, worn * 0.85);\n",
+        from: "        albedo = mix(albedo, trod * grit, worn * 0.85);\n",
         to: "        albedo = mix(albedo, srgb_to_linear(vec3<f32>(0.27, 0.17, 0.1)) * grit, felled);\n",
     },
     Splice {
@@ -489,7 +489,7 @@ mod tests {
         assert!(source.contains("ur_land(xz)"));
         assert!(!source.contains("soil * 0.9, smoothstep(0.82, 0.95, n.y)"));
         assert!(!source.contains("let r = rock_surface(world"));
-        assert!(!source.contains("srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)) * grit"));
+        assert!(!source.contains("trod * grit"));
         assert!(!source.contains("mix(albedo, SNOW_ALBEDO, cover * 0.92)"));
     }
 

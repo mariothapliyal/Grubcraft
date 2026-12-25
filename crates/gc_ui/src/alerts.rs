@@ -275,7 +275,7 @@ pub fn draw(
             2,
         );
         let ink = if n > 0 { theme::INK } else { muted_ink() };
-        draw.text_centered(r, 1, ink, &format!("F1 Idle {n}"));
+        draw.text_centered(r, 1, ink, &format!("{{IdleWorker}} Idle {n}"));
         over.push(r);
     }
 }

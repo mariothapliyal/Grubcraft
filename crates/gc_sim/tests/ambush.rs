@@ -211,6 +211,31 @@ fn a_regiment_marching_in_a_wood_is_seen_from_further() {
 }
 
 #[test]
+fn nobody_fears_a_horror_he_does_not_see() {
+    // A horror five tiles off, in a wood that hides it or in the open.
+    let nerve = |cover: Cover| {
+        let horror = UnitStats {
+            tricks: gc_sim::tricks::TERROR,
+            ..DRILL_UNITS[0]
+        };
+        let units = [DRILL_UNITS[0], horror];
+        let mut w = world_with(1, &units, &patch(cover, 10, 30, 10, 30), &[]);
+        let afraid = spawn(&mut w, 0, 0, tile(20), tile(28), NORTH);
+        let horror = spawn(&mut w, 1, 1, tile(20), tile(20), SOUTH);
+        for (owner, regiment) in [(0, afraid), (1, horror)] {
+            let hold = Command::Hold { regiment, on: true };
+            assert!(order(&mut w, owner, hold));
+        }
+        let before = morale(&w, afraid);
+        run(&mut w, 5 * SECOND);
+        (w.sees(0, horror), before - morale(&w, afraid))
+    };
+    assert_eq!(nerve(Cover::Wood), (false, 0));
+    let (seen, lost) = nerve(Cover::Open);
+    assert!(seen && (4..=6).contains(&lost), "{lost}");
+}
+
+#[test]
 fn tall_grass_hides_only_regiments_standing_still() {
     let mut w = world(&patch(Cover::Grass, 4, 60, 10, 30));
     let hid = spawn(&mut w, 1, SPEARS, tile(10), tile(20), EAST);

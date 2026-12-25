@@ -162,6 +162,7 @@ fn run(real: &Real, report: &mut Report) {
     let mut longest_still = vec![0u32; behind.len()];
     let mut swept = None;
     let mut reopened = None;
+    let mut bridge_gone = None;
     let mut bridge_low = tile_hp(&world, hit).map_or(0, |(hp, _)| hp);
     for _ in 0..AFTER_SECONDS * SECOND {
         report.tick(&mut world, &[]);
@@ -173,13 +174,21 @@ fn run(real: &Real, report: &mut Report) {
         if reopened.is_none() && !world.flood().rivers().shuts(47, FORD_ABOVE.start + 1) {
             reopened = Some(now);
         }
-        bridge_low = bridge_low.min(tile_hp(&world, hit).map_or(0, |(hp, _)| hp));
+        let bridge_now = tile_hp(&world, hit).map_or(0, |(hp, _)| hp);
+        bridge_low = bridge_low.min(bridge_now);
+        if bridge_now == 0 && bridge_gone.is_none() {
+            bridge_gone = Some(now);
+        }
         for (k, &r) in behind.iter().enumerate() {
             match of(&world, &[r]).next() {
                 // Standing still short of the river, not over it at the far
-                // bank among the others.
+                // bank among the others. (Once the flood has the bridge
+                // below too there is no way over here, its fords' banks being
+                // sheer: those still short of it wait as near as they can
+                // get.)
                 Some(v)
                     if !v.moving
+                        && bridge_gone.is_none()
                         && !near(v.position, goals[k])
                         && v.position.x.floor_int() < RIVER.start =>
                 {
@@ -213,6 +222,7 @@ fn run(real: &Real, report: &mut Report) {
         "longest still behind the gap",
         seconds(longest_still.iter().copied().max()),
     );
+    report.metric("bridge below gone at", seconds(bridge_gone));
     report.metric(
         "bridge tile hit points, before / lowest after",
         format!("{hit_before} / {bridge_low}"),

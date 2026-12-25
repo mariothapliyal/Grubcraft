@@ -17,13 +17,16 @@ pub const BUILDINGS_PATH: &str = "data/buildings";
 pub const CONQUEST_UNITS_PATH: &str = "data/conquest_units";
 /// Pack path of the faction powers table (the faction meters' abilities).
 pub const POWERS_PATH: &str = "data/powers";
+pub const RESEARCH_PATH: &str = "data/research";
 /// Bump whenever [`BuildingRecord`]'s layout or meaning changes.
-pub const BUILDING_SCHEMA: u32 = 17;
+pub const BUILDING_SCHEMA: u32 = 18;
 /// Bump whenever [`ConquestUnitRecord`]'s layout or meaning changes (or
 /// [`crate::UNIT_SCHEMA`], whose record it holds).
-pub const CONQUEST_UNIT_SCHEMA: u32 = 9;
+pub const CONQUEST_UNIT_SCHEMA: u32 = 11;
 /// Bump whenever [`PowerRecord`]'s layout or meaning changes.
 pub const POWER_SCHEMA: u32 = 4;
+/// Bump whenever [`ResearchRecord`]'s layout or meaning changes.
+pub const RESEARCH_SCHEMA: u32 = 1;
 /// An index field that names nothing.
 pub const NONE: u16 = u16::MAX;
 /// Largest footprint side, in tiles (docs/21: buildings are 2×2 to 5×5,
@@ -61,10 +64,16 @@ pub enum Role {
     /// A drawn siege ramp up a cliff at a Siege's ramp site (see
     /// `gc_sim::ramps`). Added in building schema 17 (FORMAT 75).
     Ramp = 14,
+    /// A drawn earth bank that holds a flood back (see
+    /// `gc_sim::rivers::dikes`). Added in building schema 18.
+    Bank = 15,
+    /// A drawn channel or moat (see `gc_sim::moats`). Added in building
+    /// schema 18.
+    Channel = 16,
 }
 
 impl Role {
-    pub const ALL: [Role; 15] = [
+    pub const ALL: [Role; 17] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -80,6 +89,8 @@ impl Role {
         Role::Trap,
         Role::Dam,
         Role::Ramp,
+        Role::Bank,
+        Role::Channel,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -365,7 +376,7 @@ const UNIT_FLAGS: u16 = (1 << 15) - 1;
 /// [`ConquestUnitRecord::kit`]'s low byte: which siege engine a unit is
 /// (schema 9, docs/48-siege.md, "The siege kit").
 pub const PIECE_NONE: u8 = 0;
-/// A roofed ram that hits only buildings.
+/// A ram that hits only buildings.
 pub const PIECE_RAM: u8 = 1;
 /// A siege tower that docks at a raised wall for foot to cross.
 pub const PIECE_TOWER: u8 = 2;
@@ -642,6 +653,95 @@ pub fn validate_power(
     Ok(())
 }
 
+/// [`ResearchRecord::effect`]: what a study does for its side
+/// (docs/51-research.md), in `gc_sim::research::Effect`'s order. The first
+/// three come in levels.
+pub const EFFECT_WEAPONS: u8 = 0;
+pub const EFFECT_ARMOUR: u8 = 1;
+pub const EFFECT_NERVE: u8 = 2;
+pub const EFFECT_CHARGE: u8 = 3;
+pub const EFFECT_VOLLEYS: u8 = 4;
+pub const EFFECT_MARCH: u8 = 5;
+pub const EFFECT_MENDING: u8 = 6;
+pub const EFFECT_WALLS: u8 = 7;
+pub const EFFECT_FLANKS: u8 = 8;
+/// Levels a line of research has at most.
+pub const MAX_RESEARCH_LEVEL: u8 = 3;
+
+/// One study (docs/51-research.md), in [`Faction`] order and then the
+/// roster's.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct ResearchRecord {
+    /// UTF-8, zero-padded.
+    pub name: [u8; NAME_BYTES],
+    /// The building that does it (an index into the building table).
+    pub building: u16,
+    pub cost_grub: u16,
+    pub cost_marrow: u16,
+    /// Simulation ticks it takes at Standard tempo.
+    pub ticks: u16,
+    /// A [`Faction`] as `u8`.
+    pub faction: u8,
+    /// Main-building tier it needs.
+    pub tier: u8,
+    /// The line it is a level of, in its building. Two studies of one line
+    /// and level shut each other out.
+    pub line: u8,
+    /// Which level: 1 to [`MAX_RESEARCH_LEVEL`].
+    pub level: u8,
+    /// An `EFFECT_*`.
+    pub effect: u8,
+    pub pad: u8,
+}
+
+impl ResearchRecord {
+    pub fn name(&self) -> &str {
+        name_of(&self.name)
+    }
+
+    pub fn faction(&self) -> Faction {
+        // Validated when the table is loaded.
+        Faction::from_u8(self.faction).unwrap_or(Faction::EmberClans)
+    }
+}
+
+/// The rules study `i` of the whole table satisfies.
+pub fn validate_research(
+    table: &[ResearchRecord],
+    i: usize,
+    buildings: &[BuildingRecord],
+) -> Result<(), &'static str> {
+    let r = &table[i];
+    validate_name(&r.name)?;
+    let Some(b) = buildings.get(usize::from(r.building)) else {
+        return Err("no such building");
+    };
+    if b.faction != r.faction {
+        return Err("it is studied in its own faction's building");
+    }
+    if r.tier == 0 || r.tier > MAX_TIER {
+        return Err("tier is 1 to 3");
+    }
+    if r.level == 0 || r.level > MAX_RESEARCH_LEVEL {
+        return Err("a line has levels 1 to 3");
+    }
+    if r.effect > EFFECT_FLANKS {
+        return Err("unknown effect");
+    }
+    if r.effect > EFFECT_NERVE && r.level != 1 {
+        return Err("only weapons, armour and nerve come in levels");
+    }
+    if r.ticks == 0 {
+        return Err("it takes some time");
+    }
+    let line = |o: &ResearchRecord| (o.building, o.line) == (r.building, r.line);
+    if r.level > 1 && !table.iter().any(|o| line(o) && o.level == r.level - 1) {
+        return Err("its line lacks the level below");
+    }
+    Ok(())
+}
+
 /// The rules every building record satisfies on its own; `count` is the
 /// number of buildings, for the index fields. Shared by the baker and the
 /// loader.
@@ -686,6 +786,8 @@ pub fn validate_building(b: &BuildingRecord, count: usize) -> Result<(), &'stati
         Role::Ramp,
         Role::Stakes,
         Role::Barricade,
+        Role::Bank,
+        Role::Channel,
     ]
     .iter()
     .any(|&r| b.role == r as u8)
@@ -695,9 +797,16 @@ pub fn validate_building(b: &BuildingRecord, count: usize) -> Result<(), &'stati
     }
     // A bridge goes up levels (braced, then reinforced piers); a dam, a
     // ramp or a field work doesn't.
-    if [Role::Dam, Role::Ramp, Role::Stakes, Role::Barricade]
-        .iter()
-        .any(|&r| b.role == r as u8)
+    if [
+        Role::Dam,
+        Role::Ramp,
+        Role::Stakes,
+        Role::Barricade,
+        Role::Bank,
+        Role::Channel,
+    ]
+    .iter()
+    .any(|&r| b.role == r as u8)
         && b.upgrades_from != NONE
     {
         return Err("a dam, ramp or field work has no levels");
@@ -906,7 +1015,7 @@ mod tests {
         // Changing these means bumping the schemas.
         assert_eq!(size_of::<BuildingRecord>(), 72);
         assert_eq!(align_of::<BuildingRecord>(), 4);
-        assert_eq!(size_of::<ConquestUnitRecord>(), 108);
+        assert_eq!(size_of::<ConquestUnitRecord>(), 116);
         assert_eq!(align_of::<ConquestUnitRecord>(), 4);
         assert_eq!(size_of::<PowerRecord>(), 48);
         assert_eq!(align_of::<PowerRecord>(), 4);

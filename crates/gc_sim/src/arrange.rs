@@ -64,7 +64,7 @@ impl Role {
     /// (the game sets the role from the unit's class when it has one): fast
     /// regiments ride the wings, regiments that shoot well stand behind.
     pub fn guess(stats: &UnitStats) -> Role {
-        if stats.speed >= Fx::from_int(5) {
+        if stats.speed >= crate::tricks::HORSE_SPEED {
             Role::Flanker
         } else if stats.range >= Fx::from_int(10) {
             Role::Ranged

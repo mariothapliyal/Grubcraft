@@ -16,6 +16,7 @@ use gc_sim::{Growth, PlayerId, World};
 use glam::{Vec2, Vec3};
 
 use crate::scenery::{self, Extra, Model, Stood};
+use crate::tracks::{Eyes, Tracks};
 
 /// Wear builds this often.
 const EVERY: Duration = Duration::from_millis(250);
@@ -52,6 +53,12 @@ pub struct ScarView {
     tiles: usize,
     /// Wear per tile, 0 to 1.
     wear: Vec<f32>,
+    /// The tracks in sight, as [`Tracks::paint`] gave them, and those asked
+    /// for now: they show as wear while the tile is in sight and no longer.
+    shown: Vec<(u32, u8)>,
+    seen: Vec<(u32, u8)>,
+    /// The tracks' stamp round and the viewer they were last asked for.
+    asked: Option<(u32, PlayerId, bool)>,
     /// What the renderer is given.
     grid: Vec<u8>,
     /// When wear was last added and last healed.
@@ -158,8 +165,8 @@ impl ScarView {
         renderer: &mut Renderer,
         world: &World,
         (side, reveal_all): (PlayerId, bool),
-        tiles: u32,
-        pace: f32,
+        (tiles, pace): (u32, f32),
+        (tracks, eyes): (&Tracks, &Eyes),
     ) {
         if self.last.is_some_and(|t| now.duration_since(t) < EVERY) {
             return;
@@ -189,8 +196,17 @@ impl ScarView {
             self.heal(HEAL * secs);
         }
         self.soak(world.terrain());
+        // Neither the tracks nor what is in sight change between rounds.
+        let ask = Some((tracks.round, side, reveal_all));
+        if self.asked != ask {
+            self.asked = ask;
+            tracks.paint(|tile| eyes.see(tile), &mut self.seen);
+            self.show_tracks();
+        }
         if self.dirty {
             self.dirty = false;
+            // Stamping and healing write the plain wear.
+            self.lay_tracks();
             let marked = self.grid.iter().any(|&b| b != 0);
             renderer.set_scars(marked.then_some(self.grid.as_slice()));
         }
@@ -223,8 +239,33 @@ impl ScarView {
         if self.tiles != tiles {
             self.tiles = tiles;
             self.soaked = 0;
+            self.shown.clear();
             self.wear = vec![0.0; tiles * tiles];
             self.grid = vec![0; tiles * tiles * 4];
+        }
+    }
+
+    /// Have the tracks in `seen` in place of those shown before, for
+    /// [`ScarView::lay_tracks`] to lay.
+    fn show_tracks(&mut self) {
+        if self.seen == self.shown {
+            return;
+        }
+        for &(i, _) in &self.shown {
+            let i = i as usize;
+            self.grid[i * 4 + 2] = (self.wear[i] * 255.0).round() as u8;
+        }
+        std::mem::swap(&mut self.shown, &mut self.seen);
+        self.dirty = true;
+    }
+
+    /// Lay the shown tracks over the wear, whichever is deeper.
+    fn lay_tracks(&mut self) {
+        for &(i, worn) in &self.shown {
+            let at = i as usize * 4 + 2;
+            if let Some(b) = self.grid.get_mut(at) {
+                *b = (*b).max(worn);
+            }
         }
     }
 
@@ -313,6 +354,21 @@ mod tests {
         }
         assert_eq!(worn(&v, 0, 0), 255);
         v.stamp(Vec2::new(40.0, 40.0), 3.0, 0.5);
+    }
+
+    #[test]
+    fn a_track_shows_as_wear_only_while_it_is_given() {
+        let mut v = view();
+        v.stamp(Vec2::new(10.5, 10.5), 2.0, 0.2);
+        let (own, at) = (worn(&v, 10, 10), 10 * 32 + 10);
+        v.seen = vec![(at, 240)];
+        v.show_tracks();
+        v.lay_tracks();
+        assert_eq!(worn(&v, 10, 10), 240);
+        v.seen.clear();
+        v.show_tracks();
+        v.lay_tracks();
+        assert_eq!(worn(&v, 10, 10), own);
     }
 
     #[test]

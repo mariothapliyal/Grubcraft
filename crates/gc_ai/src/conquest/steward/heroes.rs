@@ -1,8 +1,8 @@
 //! Heroes for the Steward (docs/43-heroes.md, docs/18-ai.md "Steward"):
 //! once it is at the second tier, with a building that trains soldiers and
 //! an army enough, it puts up its faction's hero building by the hall
-//! (saving for it); it hires a hero as soon as it may (one a tier), in the
-//! order the roster lists them, and revives a fallen one as soon as it can
+//! (saving for it); it hires a hero as soon as it may (one a tier), its best
+//! fighter first ([`might`]), and revives a fallen one as soon as it can
 //! pay, saving for either when nothing else is saved for (a building due
 //! still comes first).
 //! Heroes march with the army like any regiment, and cast their two
@@ -11,8 +11,10 @@
 //! slot buys the dearest item there the Steward can pay for with Grub to
 //! spare (docs/47, stage 2b).
 
-use gc_sim::Command;
+use core::cmp::Reverse;
+
 use gc_sim::structures::Refusal;
+use gc_sim::{Command, UnitStats};
 use glam::Vec2;
 
 use super::super::Sense;
@@ -66,10 +68,14 @@ impl Steward {
             return;
         }
         for m in (look.mine.iter()).filter(|m| m.finished() && !self.is_busy(m.view.handle)) {
-            for hero in s.kit.trained_at(s.world, m.view.building) {
-                if hero.unit.hero.is_none() {
-                    continue;
-                }
+            let mut heroes: Vec<_> = (s.kit.trained_at(s.world, m.view.building))
+                .filter(|u| u.unit.hero.is_some())
+                .collect();
+            heroes.sort_by_key(|u| {
+                let info = s.view.units.get(usize::from(u.id));
+                Reverse(info.map_or(0, |i| might(&i.stats)))
+            });
+            for hero in heroes {
                 match s.world.can_train(s.party, m.view.handle, hero.id) {
                     Ok(()) => {}
                     // Short of the price it saves for him, so the army
@@ -151,7 +157,7 @@ impl Steward {
                         Some((slot, s.world.buy_check(s.party, me.handle, k, slot).ok()?))
                     })
                     .filter(|(_, (_, q))| spare >= q.grub + SHOP_SPARE)
-                    .max_by_key(|&(slot, (_, q))| (q.grub, q.marrow, core::cmp::Reverse(slot)));
+                    .max_by_key(|&(slot, (_, q))| (q.grub, q.marrow, Reverse(slot)));
                 if let Some((slot, _)) = best {
                     clicks.give(
                         s.now,
@@ -168,5 +174,33 @@ impl Steward {
     }
 }
 
+/// How much of a fighter a hero is: his health times the harder of his two
+/// blows. (Hired in the roster's order, the Clans' two fighters came first
+/// and the Concord's third, so it met them with its Magnate and Undertaker.)
+fn might(u: &UnitStats) -> u32 {
+    u32::from(u.hp_per_model) * u32::from(u.melee_damage.max(u.missile_damage))
+}
+
 /// Grub it keeps back beyond what it saves for before buying an item.
 const SHOP_SPARE: u32 = 300;
+
+#[cfg(test)]
+mod tests {
+    use gc_sim::scenario::DRILL_UNITS;
+
+    use super::*;
+
+    #[test]
+    fn a_fighter_outranks_a_hero_who_only_lasts_or_only_shoots() {
+        let hero = |hp_per_model, melee_damage, missile_damage| UnitStats {
+            hp_per_model,
+            melee_damage,
+            missile_damage,
+            ..DRILL_UNITS[0]
+        };
+        let fighter = might(&hero(400, 40, 0));
+        assert!(fighter > might(&hero(500, 10, 0)));
+        assert!(fighter > might(&hero(150, 10, 60)));
+        assert_eq!(fighter, might(&hero(400, 10, 40)));
+    }
+}

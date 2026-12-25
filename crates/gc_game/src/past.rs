@@ -150,6 +150,9 @@ impl Running {
         self.siege.clear();
         self.arrows = field::Arrows::new(field::MAX_STUCK);
         self.aftermath.clear();
+        self.tracks.reset();
+        self.known.reset();
+        self.last_seen.reset();
         self.take_in(past);
         // A countdown leapt over is not one running out.
         self.hud.news.countdown(&[]);
@@ -173,6 +176,7 @@ impl Running {
         }
         self.scars.felled(&past.cleared, self.heightmap.tiles);
         // The titles and thrones won on the way there are no news.
+        self.titles.clear();
         self.cinema.reset();
         self.was_deploying = self.world.deploying();
     }

@@ -171,6 +171,8 @@ impl Kit {
                     | Role::Ramp
                     | Role::Stakes
                     | Role::Barricade
+                    | Role::Bank
+                    | Role::Channel
                     | Role::Trap
             ) && s.upgrades_from.is_none()
                 && s.tier <= 1

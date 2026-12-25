@@ -179,12 +179,7 @@ impl App {
             }
         };
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
-        // The roster's units, then the creep camps' Titan-spawn (see
-        // `creeps`), which no army buys.
-        let mut other_units = UnitTable::of(
-            (game_data.conquest_units.iter().map(|u| &u.stats)).chain(game_data.creeps),
-            models.as_ref(),
-        );
+        let mut other_units = UnitTable::of(conquest::unit_records(&game_data), models.as_ref());
         let creep_count = game_data.creeps.len();
         other_units.roles = (game_data.conquest_units.iter())
             .map(|u| army_shape::role_of(u.class()))
@@ -205,8 +200,8 @@ impl App {
             ))
             .collect();
         // A Field Battle army buys roster troops at points from their cost.
-        other_units.points = (game_data.conquest_units.iter())
-            .map(roster::field_points)
+        other_units.points = (0..game_data.conquest_units.len())
+            .map(|at| roster::field_points(game_data.conquest_units, at))
             .chain(std::iter::repeat_n(0, creep_count))
             .collect();
         other_units.heroes = (game_data.conquest_units.iter())
@@ -419,6 +414,17 @@ impl App {
             ambient: ambient::Ambient::new(opts.fell_demo, opts.hamlet_demo),
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
+            breaches: siege_ui::Breaches::default(),
+            holding_names: Default::default(),
+            titles: siege_titles::Titles::default(),
+            opening: None,
+            // A measured run (`--frames`) has no opening, unless a
+            // screenshot asks for one.
+            opens: opts.frames.is_none() || std::env::var_os("GC_OPENING_AT").is_some(),
+            opening_held: std::env::var("GC_OPENING_AT")
+                .ok()
+                .and_then(|v| v.parse().ok()),
+            skip_release: None,
             gate_swings: buildings::GateSwings::default(),
             aftermath: aftermath::Aftermath::default(),
             ruin_clock: 0.0,
@@ -437,6 +443,7 @@ impl App {
             commander: false,
             volleys: vec![Default::default(); capacities.regiments as usize],
             units,
+            own_tables: None,
             other_units,
             play: Play::Field,
             buildings: Arc::new(building_table),
@@ -528,10 +535,14 @@ impl App {
             reveal_all: false,
             fog: Default::default(),
             camp_memory: Default::default(),
+            settled_sites: Vec::new(),
             river_watch: Default::default(),
             river_picture: Default::default(),
             land: Default::default(),
             scars: Default::default(),
+            tracks: Default::default(),
+            known: Default::default(),
+            last_seen: Default::default(),
             data_label: format!(
                 "{:016x}   {} unit types",
                 game_data.short_hash(),
@@ -575,6 +586,7 @@ impl App {
             coach: coach::Coach::default(),
             debris_told: None,
             jam_told: None,
+            ice_told: None,
             data_hash: game_data.short_hash(),
             quit: false,
             sounds,
@@ -617,7 +629,7 @@ impl App {
             if let Some(path) = &opts.watch {
                 match gc_replay::Replay::load(path) {
                     Ok(replay) => {
-                        match replays::unplayable(&replay.info(), &r.unit_types(), r.capacities) {
+                        match r.cannot_show(&replay) {
                             None => {
                                 let replay = Arc::new(replay);
                                 let from = watch_from();
@@ -641,6 +653,16 @@ impl App {
             }
             if let Some(choice) = opts.conquest {
                 let mut setup = conquest::quick_conquest(choice, r.menu.settings(), opts.seed);
+                opts.set_sky(&mut setup);
+                r.start_match_now(MatchKind::Battle(setup));
+            }
+            // `GC_SIEGE=MAP[:defend]`, a dev knob for screenshots: a Siege
+            // against one computer player, on map MAP of the lobby's list.
+            if let Ok(knob) = std::env::var("GC_SIEGE") {
+                let mut parts = knob.split(':');
+                let map = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+                let defend = parts.next() == Some("defend");
+                let mut setup = conquest::quick_siege(map, defend, r.menu.settings(), opts.seed);
                 opts.set_sky(&mut setup);
                 r.start_match_now(MatchKind::Battle(setup));
             }

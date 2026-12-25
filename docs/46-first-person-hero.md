@@ -18,7 +18,7 @@ Heroes are built ([43](43-heroes.md), [44](44-hero-abilities.md)): a hero is a o
 
 - Possessing ordinary regiments or single soldiers.
 - Field Battles (heroes reach them in H3). Conquest only; `Steer`, `Strike` and `Guard` are refused unless `hero_of(regiment)` is a hero.
-- Controller support (the input layer is written so a pad can plug in), key rebinding (the game has none), VR, split screen, observers (the game has none).
+- Controller support (the input layer is written so a pad can plug in), key rebinding of the hero's own keys (the rest of the game's can be moved since 2026-12-24), VR, split screen, observers (the game has none).
 - Climbing walls, manning towers, hitting structures with a swing. Heroes do not man walls; a structure is attacked with an ordinary Attack order from the army wheel or the commander overlay.
 - Reversed-Z or other renderer-wide depth changes.
 

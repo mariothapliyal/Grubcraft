@@ -16,10 +16,11 @@ use serde::{Deserialize, Serialize};
 
 pub mod army;
 pub mod conquest;
+pub mod tricks;
 
 pub use conquest::{
     BUILDINGS_PATH, BuildingRecord, CONQUEST_UNITS_PATH, ConquestUnitRecord, POWERS_PATH,
-    PowerRecord,
+    PowerRecord, RESEARCH_PATH, ResearchRecord,
 };
 
 /// Pack path of the unit table.
@@ -30,7 +31,7 @@ pub const CREEPS_PATH: &str = "data/creeps";
 /// Pack path of the data manifest (the data hash).
 pub const MANIFEST_PATH: &str = "data/manifest";
 /// Bump whenever [`UnitRecord`]'s layout or meaning changes.
-pub const UNIT_SCHEMA: u32 = 7;
+pub const UNIT_SCHEMA: u32 = 9;
 /// Longest unit name, in UTF-8 bytes.
 pub const NAME_BYTES: usize = 32;
 /// Most soldiers in one regiment. Must equal `gc_sim::formation::MAX_MODELS`
@@ -148,9 +149,26 @@ pub struct UnitRecord {
     pub points: u16,
     /// Zero; keeps the record free of padding.
     pub reserved: u16,
+    /// [`tricks`] bits: what its abilities do in the simulation, and what
+    /// it is to others': the lower half, then the upper. Read them with
+    /// [`UnitRecord::tricks`].
+    pub tricks: [u32; 2],
 }
 
 impl UnitRecord {
+    /// Its [`tricks`] bits.
+    pub fn tricks(&self) -> u64 {
+        u64::from(self.tricks[0]) | u64::from(self.tricks[1]) << 32
+    }
+
+    /// The same record with the [`tricks`] bits `bits`.
+    pub fn with_tricks(self, bits: u64) -> UnitRecord {
+        UnitRecord {
+            tricks: [bits as u32, (bits >> 32) as u32],
+            ..self
+        }
+    }
+
     pub fn name(&self) -> &str {
         name_of(&self.name)
     }
@@ -209,6 +227,8 @@ pub enum DataError {
     BadConquestUnit(usize, &'static str),
     /// A faction power record failed validation; the index is its row.
     BadPower(usize, &'static str),
+    /// A study's record failed validation; the index is its row.
+    BadResearch(usize, &'static str),
 }
 
 impl fmt::Display for DataError {
@@ -224,6 +244,7 @@ impl fmt::Display for DataError {
             DataError::BadBuilding(i, why) => write!(f, "building {i}: {why}"),
             DataError::BadConquestUnit(i, why) => write!(f, "Conquest unit {i}: {why}"),
             DataError::BadPower(i, why) => write!(f, "faction power {i}: {why}"),
+            DataError::BadResearch(i, why) => write!(f, "study {i}: {why}"),
         }
     }
 }
@@ -247,6 +268,8 @@ pub struct GameData<'a> {
     pub conquest_units: &'a [ConquestUnitRecord],
     /// Every faction meter's abilities (see [`conquest`]).
     pub powers: &'a [PowerRecord],
+    /// What every faction can study (see [`conquest`]).
+    pub research: &'a [ResearchRecord],
     /// The creep camps' Titan-spawn, for Conquest.
     pub creeps: &'a [UnitRecord],
     /// BLAKE3 hash of every data table, as computed by the baker.
@@ -289,6 +312,11 @@ impl<'a> GameData<'a> {
             conquest::validate_power(p, buildings.len(), conquest_units)
                 .map_err(|why| DataError::BadPower(i, why))?;
         }
+        let research = table::<ResearchRecord>(pack, RESEARCH_PATH, conquest::RESEARCH_SCHEMA)?;
+        for i in 0..research.len() {
+            conquest::validate_research(research, i, buildings)
+                .map_err(|why| DataError::BadResearch(i, why))?;
+        }
 
         let manifest = pack
             .get_path(MANIFEST_PATH)
@@ -302,6 +330,7 @@ impl<'a> GameData<'a> {
             buildings,
             conquest_units,
             powers,
+            research,
             creeps,
             hash,
         })
@@ -412,6 +441,9 @@ pub fn validate_stats(u: &UnitRecord) -> Result<(), &'static str> {
     if u.weapons & !(WEAPON_REACH | WEAPON_SWING_ROOM | WEAPON_SHIELD | WEAPON_DISCIPLINE) != 0 {
         return Err("unknown weapon flags");
     }
+    if u.tricks() & !tricks::ALL != 0 {
+        return Err("unknown tricks");
+    }
     if u.reserved != 0 {
         return Err("reserved bytes must be zero");
     }
@@ -425,7 +457,7 @@ mod tests {
     #[test]
     fn record_layout_is_stable() {
         // Changing this means bumping UNIT_SCHEMA.
-        assert_eq!(size_of::<UnitRecord>(), 76);
+        assert_eq!(size_of::<UnitRecord>(), 84);
         assert_eq!(align_of::<UnitRecord>(), 4);
     }
 

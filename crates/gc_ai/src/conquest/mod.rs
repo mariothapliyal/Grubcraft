@@ -12,18 +12,30 @@
 mod beat;
 pub mod calls;
 pub mod creeper;
+mod crossings;
+mod floodland;
 pub mod fordwatch;
 pub mod kit;
+mod loads;
 pub mod marshal;
+mod menders;
+mod moats;
 pub mod opening;
+pub mod pace;
 mod pilgrim;
 pub mod placing;
 pub mod raider;
+mod saboteurs;
 pub mod scout;
 pub mod sovereign;
 pub mod spymaster;
 pub mod steward;
+mod storm;
 pub mod strategy;
+#[cfg(test)]
+pub(crate) mod testbed;
+mod walls;
+mod wallwatch;
 mod withdraw;
 
 use std::sync::Arc;
@@ -156,6 +168,24 @@ impl Sense<'_> {
     }
 }
 
+/// What regiment `r` weighs on the ground, as the sim counts it (see
+/// [`gc_sim::nav::Load`]): siege engines and artillery most, then heavy
+/// cavalry and monsters.
+fn march_load(s: &Sense, r: &crate::perception::Seen) -> gc_sim::nav::Load {
+    use gc_sim::nav::Load;
+    use gc_sim::structures::Breaker;
+    let unit = spymaster::unit_of(s, r);
+    if s.view.unit(r).stats.mass != gc_sim::Mass::Heavy {
+        Load::Foot
+    } else if unit.is_some_and(|u| {
+        u.engine.is_some() || matches!(u.breaker, Breaker::Siege | Breaker::Artillery)
+    }) {
+        Load::Engine
+    } else {
+        Load::Heavy
+    }
+}
+
 /// A start further than this from home, tiles, is someone else's.
 const OTHER_START: f32 = 30.0;
 
@@ -172,6 +202,15 @@ fn other_starts<'a>(s: &'a Sense, home: Vec2) -> impl Iterator<Item = Vec2> + 'a
         .iter()
         .copied()
         .filter(move |p| p.distance(home) > OTHER_START)
+}
+
+/// The posts of the creep camps not yet cleared: nothing is built near
+/// them, and a lone regiment goes round them.
+fn guarded_posts(s: &Sense) -> Vec<Vec2> {
+    (s.view.camps().iter())
+        .filter(|c| c.mood != gc_sim::camps::Mood::Cleared)
+        .map(|c| crate::perception::v2(c.at))
+        .collect()
 }
 
 /// A Conquest mind's economy and army.

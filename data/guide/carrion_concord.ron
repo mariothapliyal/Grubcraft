@@ -5,7 +5,7 @@
         (
             name: "Counting House",
             blurb: "Your starting base: trains Ledger Clerks and Caravans, takes Marrow. Upgrade to the Exchange for heavies and cavalry.",
-            summary: "Your starting base. It trains Ledger Clerks and Caravans, receives the Marrow your Clerks mine, and is where caravan routes start. It is Fortified. Upgrade it to the Exchange for undead heavies, cavalry, wraiths and a second hero. Workers clear woods and scrub (S) to make room; cleared ground is open. Damaged living regiments refill near it.",
+            summary: "Your starting base. It trains Ledger Clerks and Caravans, receives the Marrow your Clerks mine, and is where caravan routes start. It is Fortified. Upgrade it to the Exchange for undead heavies, cavalry, wraiths and a second hero. Workers clear woods and scrub ({Slot6}) to make room; cleared ground is open. Damaged living regiments refill near it.",
             notes: [
                 ("Exchange", "The mid game: Gravewardens, Debt Collectors, Lantern Wraiths and a second hero. It costs Marrow, so put Clerks on a vein first."),
             ],
@@ -86,7 +86,7 @@
         (
             name: "Guildhall",
             blurb: "Trains Crossbow Auditors and Debt Collectors. Build it beside the Ossuary so crossbows shoot over your undead pikes.",
-            summary: "Trains your living troops: Crossbow Auditors and Debt Collectors. Build it beside the Ossuary so crossbows shoot over your undead pikes, and so cavalry can punish a stalled enemy. Damaged living regiments refill near it.",
+            summary: "Trains your living troops: Crossbow Auditors and Debt Collectors. Build it beside the Ossuary so crossbows shoot over your undead pikes, and so cavalry can punish a stalled enemy. Damaged living regiments refill near it. It also studies terms, armour and nerve.",
             notes: [],
             tips: [
                 (icon: Heart, text: "Train living troops here to back your undead, which never rout but fight slowly."),
@@ -110,7 +110,7 @@
             blurb: "Two crossbows, ground and air, paying 1 Grub per 4 damage dealt. Build it at seeps and gates; it won't stop an army.",
             summary: "Two crossbows that shoot ground and air (siege engines first, then whoever attacks your buildings, then the nearest; right-click an enemy with it selected to pick its target), and every 4 damage they deal earns you 1 Grub. It is Fortified. Build one at your seeps and gates: it pays for itself while it kills, but it will not stop a real army.",
             notes: [
-                ("Toll House", "Level 2 at tier 2, upgraded in place with V: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
+                ("Toll House", "Level 2 at tier 2, upgraded in place with {Slot12}: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
             ],
             tips: [
                 (icon: Grub, text: "Build it at seeps and gates where enemies pass, so its shots earn Grub while it fights."),
@@ -120,13 +120,13 @@
         ),
         (
             name: "Toll House",
-            blurb: "Level 2 of the Tollgate: more range, damage and hit points; it still earns Grub as it hits. Press V at tier 2.",
-            summary: "Level 2 of the Tollgate, upgraded in place. Its two crossbows hit for 6 a shot (up from 5), reach 34 tiles (up from 30) and the tower has 1500 hit points (up from 1000). It still earns 1 Grub for every 4 damage it deals. It costs 85 Grub and 50 Marrow. Press V on a finished Tollgate (tier 2); it takes 30 seconds and keeps firing.",
+            blurb: "Level 2 of the Tollgate: more range, damage and hit points; it still earns Grub as it hits. Press {Slot12} at tier 2.",
+            summary: "Level 2 of the Tollgate, upgraded in place. Its two crossbows hit for 6 a shot (up from 5), reach 34 tiles (up from 30) and the tower has 1500 hit points (up from 1000). It still earns 1 Grub for every 4 damage it deals. It costs 85 Grub and 50 Marrow. Press {Slot12} on a finished Tollgate (tier 2); it takes 30 seconds and keeps firing.",
             notes: [],
             tips: [
                 (icon: Grub, text: "Keep it at seeps and gates, since it still earns 1 Grub for every 4 damage it deals."),
                 (icon: Marrow, text: "Save 50 Marrow for it, since the upgrade costs 85 Grub and 50 Marrow."),
-                (icon: Hammer, text: "Upgrade it with V; it keeps shooting and earning Grub for the 30 seconds it takes."),
+                (icon: Hammer, text: "Upgrade it with {Slot12}; it keeps shooting and earning Grub for the 30 seconds it takes."),
             ],
         ),
         (
@@ -134,7 +134,7 @@
             blurb: "Bolt tower: a heavy bolt down a file of soldiers; each soldier it kills pays you 3 Grub.",
             summary: "Bolt tower: one heavy bolt every 5 seconds that runs down a single file of soldiers, twice as hard on monsters, riders and engines. It shoots siege engines first, then big soldiers, then whoever attacks your buildings. Each soldier it kills pays you 3 Grub. A shield wall does not stop the bolt.",
             notes: [
-                ("Debt Collector's Bolt", "Level 2 at tier 2, upgraded in place with V: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
+                ("Debt Collector's Bolt", "Level 2 at tier 2, upgraded in place with {Slot12}: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
             ],
             tips: [
                 (icon: Grub, text: "Place it on a road where columns march, so every soldier it kills pays 3 Grub."),
@@ -144,8 +144,8 @@
         ),
         (
             name: "Debt Collector's Bolt",
-            blurb: "Level 2 of the Collector's Bolt: more range, damage and hit points; kills still pay Grub. Press V at tier 2.",
-            summary: "Level 2 of the Collector's Bolt, upgraded in place. Its bolt hits for 49 (up from 38), reaches 38 tiles (up from 34) and the tower has 1425 hit points (up from 950). Each soldier it kills still pays 3 Grub. It costs 110 Grub and 50 Marrow. Press V on a finished Collector's Bolt (tier 2); it takes 30 seconds and keeps firing.",
+            blurb: "Level 2 of the Collector's Bolt: more range, damage and hit points; kills still pay Grub. Press {Slot12} at tier 2.",
+            summary: "Level 2 of the Collector's Bolt, upgraded in place. Its bolt hits for 49 (up from 38), reaches 38 tiles (up from 34) and the tower has 1425 hit points (up from 950). Each soldier it kills still pays 3 Grub. It costs 110 Grub and 50 Marrow. Press {Slot12} on a finished Collector's Bolt (tier 2); it takes 30 seconds and keeps firing.",
             notes: [],
             tips: [
                 (icon: Grub, text: "Keep it on a road where columns march, since each soldier it kills still pays 3 Grub."),
@@ -158,7 +158,7 @@
             blurb: "Blast tower: shells packed blocks; its kills rise as Bone Pikes. Blind within 8 tiles, so guard it.",
             summary: "Blast tower: six shots every 6 seconds into the fullest enemy block in range, harder the more packed it is, with half splashing on nearby regiments. Siege engines first. It cannot hit enemies within 8 tiles of it, so guard it with troops. Every 10 soldiers it kills rise beside it as a regiment of 10 Bone Pikes, yours for 30 seconds.",
             notes: [
-                ("Ossuary Catapult", "Level 2 at tier 2, upgraded in place with V: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
+                ("Ossuary Catapult", "Level 2 at tier 2, upgraded in place with {Slot12}: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
             ],
             tips: [
                 (icon: Spear, text: "Guard it with troops, since enemies within 8 tiles of it are safe from its shots."),
@@ -168,8 +168,8 @@
         ),
         (
             name: "Ossuary Catapult",
-            blurb: "Level 2 of the Corpse Catapult: more range, damage and hit points; its kills still rise as Bone Pikes. Press V.",
-            summary: "Level 2 of the Corpse Catapult, upgraded in place. It fires six shots every 6 seconds, 6 damage each (up from 5), reaches 40 tiles (up from 36) and has 1350 hit points (up from 900). It still raises Bone Pikes from every 10 soldiers it kills. It costs 125 Grub and 75 Marrow. Press V on a finished Corpse Catapult (tier 2); it takes 30 seconds.",
+            blurb: "Level 2 of the Corpse Catapult: more range, damage and hit points; its kills still rise as Bone Pikes. Press {Slot12}.",
+            summary: "Level 2 of the Corpse Catapult, upgraded in place. It fires six shots every 6 seconds, 6 damage each (up from 5), reaches 40 tiles (up from 36) and has 1350 hit points (up from 900). It still raises Bone Pikes from every 10 soldiers it kills. It costs 125 Grub and 75 Marrow. Press {Slot12} on a finished Corpse Catapult (tier 2); it takes 30 seconds.",
             notes: [],
             tips: [
                 (icon: Spear, text: "Guard it with troops, since enemies within 8 tiles of it are still safe from its shots."),
@@ -191,37 +191,37 @@
         (
             name: "Bone Fence",
             blurb: "A wall you draw, priced and built a tile at a time by a worker. Blocks passage except through gates.",
-            summary: "A wall you draw: drag for a smooth curve, or click corner to corner; right-click to finish. Shift keeps it straight; O draws a ring; B plans a blueprint. A worker builds it a tile at a time, clearing trees and brush in its way last; rock, water and buildings are left out (red).",
+            summary: "A wall you draw: drag for a smooth curve, or click corner to corner; right-click to finish. Ends snap to walls, cliffs and deep water; Shift keeps it straight and stops the snapping; O draws a ring; B plans a blueprint. A worker builds it a tile at a time, clearing trees and brush in its way last; rock, water and buildings are left out (red).",
             notes: [
                 ("Ossuary Wall", "Twice and a half as tough: worth it on any stretch the living will test."),
             ],
             tips: [
                 (icon: Alarm, text: "Close a choke point end to end, since regiments file through a gap just one tile wide."),
-                (icon: Hammer, text: "B plans it as a blueprint: workers pay tile by tile when you press A or right-click the blue tiles."),
-                (icon: Move, text: "Press O to ring your base: it leans on cliffs and marks where an Iron Gate would suit."),
+                (icon: Hammer, text: "B plans it as a blueprint: workers pay tile by tile when you press {Slot5} or right-click the blue tiles."),
+                (icon: Move, text: "Press O to ring your base: gold spots show where an Iron Gate and towers would suit. T hides them."),
             ],
         ),
         (
             name: "Ossuary Wall",
-            blurb: "Tier 2 of the Bone Fence: 2.5 times as tough. Select a Bone Fence and press U to raise its stretch.",
-            summary: "Level 2 of the Bone Fence: stacked bone bound in iron, 2.5 times as tough. Select a Bone Fence and press U: the joined stretch is paid now and a worker raises it a tile at a time while it stays up.",
+            blurb: "Tier 2 of the Bone Fence: 2.5 times as tough. Select a Bone Fence and press {Guide} to raise its stretch.",
+            summary: "Level 2 of the Bone Fence: stacked bone bound in iron, 2.5 times as tough. Select a Bone Fence and press {Guide}: the joined stretch is paid now and a worker raises it a tile at a time while it stays up.",
             notes: [
                 ("Mausoleum Wall", "The Concord's toughest wall: four times a Bone Fence. Needs tier 2."),
             ],
             tips: [
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Hammer, text: "Select the wall and press U: the joined stretch is paid now, then raised a tile at a time."),
-                (icon: Alarm, text: "Raise the side facing the enemy first; it stays standing while workers raise it."),
+                (icon: Flag, text: "Right-click it with foot or archers to man it: they drop stones on whoever is at its foot."),
+                (icon: Alarm, text: "It fails in steps: cracked, parapet gone, then a gap foot can use. A worker can patch it."),
+                (icon: Move, text: "{Slot8} with it selected: all on it fall back to the next wall, and the gate shuts after."),
             ],
         ),
         (
             name: "Mausoleum Wall",
-            blurb: "Tier 3 of the Bone Fence: 4 times as tough, and it mends from nearby deaths. Needs tier 2; press U on an Ossuary Wall.",
-            summary: "Level 3, the top: a lantern-lit wall of burial niches, 4 times as tough as a Bone Fence. Needs tier 2. Select an Ossuary Wall and press U to raise its stretch. Its twist: every soldier who dies near it, friend or foe, mends it by 15.",
+            blurb: "Tier 3 of the Bone Fence: 4 times as tough, and it mends from nearby deaths. Needs tier 2; press {Guide} on an Ossuary Wall.",
+            summary: "Level 3, the top: a lantern-lit wall of burial niches, 4 times as tough as a Bone Fence. Needs tier 2. Select an Ossuary Wall and press {Guide} to raise its stretch. Its twist: every soldier who dies near it, friend or foe, mends it by 15.",
             notes: [],
             tips: [
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Alarm, text: "Right-click an enemy raised wall with foot or archers to climb it; spears stop climbers."),
+                (icon: Flag, text: "Two ranks fit: spears at the parapet, archers behind. Plug a gap with spears and a barricade."),
+                (icon: Alarm, text: "Storm an enemy's raised wall (right-click it); hold by a gate 6 s to winch it open."),
                 (icon: Grub, text: "Each tile costs 20 Grub and 5 Marrow, paid for the whole stretch up front."),
             ],
         ),
@@ -233,20 +233,20 @@
                 ("Gate of Debts", "Half as tough again, with a walk on top for archers or foot. It goes up on its own, with no worker, and the bars keep working."),
             ],
             tips: [
-                (icon: Flag, text: "Select it, then Q, W or E: Auto, Locked or Open. Lock it under attack; open it for a sally."),
+                (icon: Flag, text: "Select it, then {Slot1}, {Slot2} or {Slot3}: Auto, Locked or Open. Lock it under attack; open it for a sally."),
                 (icon: Hammer, text: "Place it on your own Bone Fence and it replaces that stretch: R turns it to run along the wall."),
-                (icon: Hammer, text: "Press V to raise it to a Gate of Debts: archers or foot can man its top."),
+                (icon: Hammer, text: "Press {Slot12} to raise it to a Gate of Debts: archers or foot can man its top."),
             ],
         ),
         (
             name: "Gate of Debts",
-            blurb: "Tier 2 of the Iron Gate: half as tough again, with a walkway on top. Select an Iron Gate and press V.",
-            summary: "Level 2 of the Iron Gate: an arch of stacked bone and ledger-stones with a walk on top, half as tough again. Select an Iron Gate and press V: it goes up on its own, with no worker, and the bars keep working. Archers or foot can man the walk, and it joins a raised wall beside it into one walkway.",
+            blurb: "Tier 2 of the Iron Gate: half as tough again, with a walkway on top. Select an Iron Gate and press {Slot12}.",
+            summary: "Level 2 of the Iron Gate: an arch of stacked bone and ledger-stones with a walk on top, half as tough again. Select an Iron Gate and press {Slot12}: it goes up on its own, with no worker, and the bars keep working. Archers or foot can man the walk, and it joins a raised wall beside it into one walkway.",
             notes: [],
             tips: [
                 (icon: Flag, text: "Alt+right-click it with foot or archers to man it: they shoot further, take half from arrows."),
-                (icon: Alarm, text: "Enemies can climb it on ladders; spears stop climbers. Lock the bars under attack."),
-                (icon: Move, text: "A raised wall touching it joins its walk, so one regiment can hold both."),
+                (icon: Alarm, text: "Enemies 6 s on it or the wall beside it winch it open. Keep men on the wall by every gate."),
+                (icon: Move, text: "Two ranks fit: spears in front, archers behind. A raised wall beside it joins the walkway."),
             ],
         ),
         (
@@ -264,24 +264,24 @@
         ),
         (
             name: "Braced Bone Causeway",
-            blurb: "Tier 2 of the Bone Causeway: twice as tough. Select a causeway and press U to raise the whole joined span.",
-            summary: "Level 2 of the Bone Causeway: braced, iron-banded bone piers, twice as tough. Select a causeway and press U: the whole joined causeway is paid now and raised a span at a time, and troops keep crossing meanwhile.",
+            blurb: "Tier 2 of the Bone Causeway: twice as tough. Select a causeway and press {Guide} to raise the whole joined span.",
+            summary: "Level 2 of the Bone Causeway: braced, iron-banded bone piers, twice as tough. Select a causeway and press {Guide}: the whole joined causeway is paid now and raised a span at a time, and troops keep crossing meanwhile.",
             notes: [
                 ("Iron-Shod Causeway", "More than three times as tough, and debris glances off its cutwaters."),
             ],
             tips: [
-                (icon: Hammer, text: "Select the bridge and press U: the joined bridge is paid now, then raised a span at a time."),
+                (icon: Hammer, text: "Select the bridge and press {Guide}: the joined bridge is paid now, then raised a span at a time."),
                 (icon: Move, text: "Troops keep crossing while it is raised; the deck never closes."),
                 (icon: Alarm, text: "Upgrade bridges on rivers an enemy can reach first: they take blows and debris best."),
             ],
         ),
         (
             name: "Iron-Shod Causeway",
-            blurb: "Tier 3 of the Bone Causeway: over three times as tough, and it sheds debris. Needs tier 2; press U on a braced causeway.",
-            summary: "Level 3, the top: iron-shod stone footings with cutwaters facing upstream, more than three times a plain causeway's toughness, and it sheds debris instead of catching it. Needs tier 2. Select a Braced Bone Causeway and press U.",
+            blurb: "Tier 3 of the Bone Causeway: over three times as tough, and it sheds debris. Needs tier 2; press {Guide} on a braced causeway.",
+            summary: "Level 3, the top: iron-shod stone footings with cutwaters facing upstream, more than three times a plain causeway's toughness, and it sheds debris instead of catching it. Needs tier 2. Select a Braced Bone Causeway and press {Guide}.",
             notes: [],
             tips: [
-                (icon: Hammer, text: "Select the bridge and press U: the joined bridge is paid now, then raised a span at a time."),
+                (icon: Hammer, text: "Select the bridge and press {Guide}: the joined bridge is paid now, then raised a span at a time."),
                 (icon: Move, text: "Troops keep crossing while it is raised; the deck never closes."),
                 (icon: Alarm, text: "Upgrade bridges on rivers an enemy can reach first: they take blows and debris best."),
             ],
@@ -289,11 +289,11 @@
         (
             name: "Bone Stakes",
             blurb: "Draw stakes that stop enemy riders and beasts dead; foot troops pass at half pace. Wears down each time.",
-            summary: "A line of sharpened bone stakes you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead, hurt and disordered. It wears down each time.",
+            summary: "A line of sharpened bone stakes you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead for 4 seconds, hurt and disordered, then pick their way on. It wears down each time.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Draw it like a wall, at any angle. It costs little and goes up fast."),
-                (icon: Spear, text: "Spearmen and archers can plant a free line with Plant stakes (C): stand 10 s."),
+                (icon: Spear, text: "Spearmen and archers can plant a free line with Plant stakes ({Slot11}): stand 10 s."),
                 (icon: Alarm, text: "Ranks that charge into it are stopped dead; keep your own charges off it."),
             ],
         ),
@@ -322,12 +322,12 @@
         (
             name: "Ossuary Dam",
             blurb: "Straight across a river with a ford: holds a reservoir. O opens the spillway to flood downstream.",
-            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub and 1 Marrow a tile. Finished bank to bank, it holds a reservoir that drowns the fords and low ground above it. Select it and press O to open the spillway: a flood comes down the river below. If a tile over the river falls, the whole reservoir comes down.",
+            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub and 1 Marrow a tile. It drowns the fords above it, and the river below runs low. {ArmyShape} opens the spillway to flood downstream. If a tile over the river falls it bursts; a worker sent to a standing tile mends it.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Needs a river with a ford. Two dams each, six on the map."),
                 (icon: Alarm, text: "Check the blue tint first: your own buildings in it would drown."),
-                (icon: Move, text: "Press O on it to send a flood downstream. Mend a weak tile before it bursts."),
+                (icon: Move, text: "Press {ArmyShape} on it to send a flood downstream. Mend a weak tile before it bursts."),
             ],
         ),
         (
@@ -341,12 +341,34 @@
                 (icon: Move, text: "A column three abreast or the biggest monster climbs it at once."),
             ],
         ),
+        (
+            name: "Grave Bank",
+            blurb: "A low bank that holds a flood off the land behind it. Everyone walks over it.",
+            summary: "You draw it like a wall, a tile at a time, and Workers raise it. Anyone walks over it. From high ground to high ground, it holds a flood up to half a tile deep off the land behind it. A stone wall or gate holds a full tile; palisades, fences, ridges and light curtains hold none.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Run it from high ground to high ground: a gap lets the flood round behind."),
+                (icon: Alarm, text: "A flood over half a tile deep tops it. A stone wall holds a full tile."),
+                (icon: Move, text: "It stops no soldier, so it needs a wall or an army behind it in a fight."),
+            ],
+        ),
+        (
+            name: "Burial Ditch",
+            blurb: "A moat that fills from a river or lake. Full, nobody crosses it, nor any ladder or ram.",
+            summary: "Drawn like a wall and dug by Workers. It fills from a river or lake beside it, or a full channel tile. Nobody crosses a full one, so no ladder, ram or siege tower reaches the wall behind. Attackers fill in a tile by striking it, drain it with a dam upstream, or walk over when the rivers freeze.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Draw two lines, two tiles wide, and start at the water so nothing slips through."),
+                (icon: Move, text: "In front of your own gate it leaves a causeway, so your army can come out."),
+                (icon: Alarm, text: "A dam upstream or a hard frost leaves it open. Keep men on the wall."),
+            ],
+        ),
     ],
     units: [
         (
             name: "Ledger Clerk",
             tagline: "Worker: mines Marrow, builds and repairs.",
-            summary: "The Concord's worker. Carries 5 Marrow per trip to a Counting House (your Grub comes from caravans and trade), and builds and repairs Concord structures. Weak fighters, so keep them out of raids. They can also clear woods, scrub and thicket (S). Clerks burn it: twice as fast as other workers, but it pays no timber.",
+            summary: "The Concord's worker. Carries 5 Marrow per trip to a Counting House (your Grub comes from caravans and trade), and builds and repairs Concord structures. Weak fighters, so keep them out of raids. They can also clear woods, scrub and thicket ({Slot6}). Clerks burn it: twice as fast as other workers, but it pays no timber.",
         ),
         (
             name: "Caravan",
@@ -361,7 +383,7 @@
         (
             name: "Crossbow Auditors",
             tagline: "Crossbows: steady ranged fire.",
-            summary: "Living crossbowmen. They shoot far and hard, but are fragile in melee and rout normally, so stand them behind your undead pikes.",
+            summary: "Living crossbowmen. They shoot far and hard, hardest at heavy infantry and cavalry, but are fragile in melee and rout normally, so stand them behind your undead pikes.",
         ),
         (
             name: "Gravewardens",
@@ -371,12 +393,12 @@
         (
             name: "Debt Collectors",
             tagline: "Cavalry: a big charge for raiding.",
-            summary: "Heavy living cavalry with a big charge, made for raiding. Strong against archers and artillery; spears stop them. Needs Marrow.",
+            summary: "Heavy living cavalry with a big charge, made for raiding: they are paid half the Grub price of whatever buildings they tear down. Strong against archers; spears stop them. Needs Marrow.",
         ),
         (
             name: "Lantern Wraiths",
             tagline: "Undead scouts that never rout.",
-            summary: "Fast undead scouts that never rout. They walk for now; flight is planned. They crumble if they stray over 30 tiles from every Reliquary and main building.",
+            summary: "Fast undead scouts that never rout and chill every enemy near them. They walk for now; flight is planned. They crumble if they stray over 30 tiles from every Reliquary and main building.",
         ),
         (
             name: "Mausoleum Engine",
@@ -386,7 +408,7 @@
         (
             name: "The Insolvent",
             tagline: "Monster: huge, undead and never routs.",
-            summary: "A stitched-together tier-3 monster that never routs. Focused ranged fire and heroes bring it down.",
+            summary: "A stitched-together tier-3 monster that never routs, frightens every enemy near it and mends itself from the corpses under its feet. Focused ranged fire and heroes bring it down.",
         ),
         (
             name: "Bound Dead",
@@ -415,13 +437,13 @@
         ),
         (
             name: "Coffin Ram",
-            tagline: "Ram: breaks gates, roofed against volleys.",
-            summary: "A ram for gates. Attackers train it at their main building in a Siege. It harms only structures (x3 against Fortified), its blows spread a third to the wall tiles each side, and its roof halves damage from volleys. Escort it to a gate: a gate with defending foot in it is braced and takes a third less.",
+            tagline: "Ram: breaks gates, shrugs off arrows.",
+            summary: "A ram for gates. Attackers train it at their main building in a Siege. It harms only structures (x3 against Fortified), its blows spread a third to the wall tiles each side, arrows barely scratch it, blades do half, and its crew never runs. Escort it to a gate: a gate with defending foot in it is braced and takes a third less.",
         ),
         (
             name: "Bone Belfry",
             tagline: "Siege tower: docks on a raised wall and puts foot on it.",
-            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Its roof halves damage from volleys.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Arrows barely scratch it, blades do half, and its crew never runs.",
         ),
         (
             name: "Corpse Flinger",

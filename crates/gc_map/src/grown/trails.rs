@@ -112,12 +112,16 @@ fn step_costs(map: &Map, seed: u32) -> Vec<u32> {
         .collect()
 }
 
-/// A slow wobble in what fresh ground costs, from 6 to 13 (about 1 to 2
-/// over its 6), so trails wander as real paths do instead of running
-/// dead straight: value noise with a point every [`WANDER`] tiles.
+/// A slow wobble in what fresh ground costs, from 3 to 43, so trails wander
+/// as real paths do instead of running dead straight: value noise with a
+/// point every [`WANDER`] tiles, and a broader one.
 fn wander(seed: u32, x: usize, y: usize) -> u32 {
-    let at = |v: usize| (v as i64) * i64::from(ONE) / WANDER as i64;
-    6 + value_noise(seed, at(x), at(y)) as u32 * 8 / 65_536
+    let noise = |salt: u32, cell: usize| {
+        let at = |v: usize| (v as i64) * i64::from(ONE) / cell as i64;
+        value_noise(seed ^ salt, at(x), at(y)) as u32
+    };
+    let v = (noise(0, WANDER) + noise(0x5a17, 3 * WANDER)) / 2;
+    3 + (v * v / 65_536) * 40 / 65_536
 }
 
 /// Ground a trail would be lost in: soft ground (wet woodland and bog).

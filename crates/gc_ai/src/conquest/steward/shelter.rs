@@ -36,11 +36,7 @@ impl Steward {
         if reach <= 0.0 {
             return;
         }
-        let foes: Vec<Vec2> = (s.view.regiments.iter())
-            .filter(|r| spymaster::fights(s, r))
-            .filter(|r| s.view.rival(s.party, r.owner) && !r.broken())
-            .map(|r| r.pos)
-            .collect();
+        let foes: Vec<Vec2> = spymaster::foes_in_sight(s).map(|r| r.pos).collect();
         if foes.is_empty() {
             return;
         }
@@ -62,7 +58,7 @@ impl Steward {
         // Where each worker in danger runs, those to one place in one click.
         let mut runs: Vec<(Vec2, Vec<&Seen>)> = Vec::new();
         for w in &look.workers {
-            if self.runs(w.handle) {
+            if self.runs(w.handle) || self.wallwork.stays(w.handle) {
                 continue;
             }
             let Some(foe) = near(w.pos) else { continue };

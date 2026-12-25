@@ -39,6 +39,8 @@ fn lived_in(role: Role) -> bool {
             | Role::Dam
             | Role::Stakes
             | Role::Barricade
+            | Role::Bank
+            | Role::Channel
             | Role::Trap
     )
 }

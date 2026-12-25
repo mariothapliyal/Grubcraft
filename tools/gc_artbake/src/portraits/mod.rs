@@ -14,7 +14,7 @@ mod subjects;
 use std::path::{Path, PathBuf};
 
 use gc_assets::manifest::{Manifest, hash_hex};
-use gc_assets::model::{BLOCKS_PER_LAYER, BLOCKS_PER_MATERIAL, ModelTables, Models, TEXTURE_SIZE};
+use gc_assets::model::{ModelTables, Models};
 use glam::{Vec2, Vec3};
 
 use crate::manifest::{FORMAT, Stale, manifest_path, read};
@@ -29,7 +29,7 @@ const COLUMNS: usize = 16;
 const CLOTH: [u8; 3] = [172, 160, 142];
 
 /// The model packs the game joins, in one order on every machine.
-fn packs(assets: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn packs(assets: &Path) -> Result<Vec<PathBuf>, String> {
     let buildings = assets.join("buildings");
     let mut out: Vec<PathBuf> = std::fs::read_dir(&buildings)
         .map_err(|e| format!("{}: {e}", buildings.display()))?
@@ -55,21 +55,30 @@ fn models(assets: &Path) -> Result<Vec<u8>, String> {
     Ok(pack.finish())
 }
 
-fn with_models<T>(
+pub(crate) fn with_models<T>(
     bytes: &[u8],
     then: impl FnOnce(&Models<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_pack(bytes, |pack| {
+        then(&Models::from_pack(pack).map_err(|e| e.to_string())?)
+    })
+}
+
+pub(crate) fn with_pack<T>(
+    bytes: &[u8],
+    then: impl FnOnce(&gc_assets::Pack<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let store = gc_assets::aligned_copy(bytes);
     let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-    let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
-    then(&Models::from_pack(&pack).map_err(|e| e.to_string())?)
+    then(&gc_assets::Pack::parse(view).map_err(|e| e.to_string())?)
 }
 
 /// The maps of material `m`, at full size.
 fn maps(models: &Models<'_>, m: usize) -> Maps {
-    let side = TEXTURE_SIZE as usize;
+    let record = models.material(m);
     let layer = |l: usize| {
-        let at = m * BLOCKS_PER_MATERIAL + l * BLOCKS_PER_LAYER;
+        let side = record.layer_side(l) as usize;
+        let at = record.layer(l).start;
         let mut out = vec![[0; 4]; side * side];
         for (k, block) in models.textures[at..at + (side / 4) * (side / 4)]
             .iter()
@@ -83,10 +92,11 @@ fn maps(models: &Models<'_>, m: usize) -> Maps {
         out
     };
     Maps {
-        side,
+        side: record.side as usize,
         albedo: layer(0),
         shade: layer(1),
         emit: layer(2),
+        emit_side: record.layer_side(2) as usize,
     }
 }
 
@@ -100,11 +110,11 @@ fn view(p: Vec3, (yaw, pitch): (f32, f32)) -> Vec3 {
 /// One subject's picture, [`CELL`] a side.
 fn draw(
     models: &Models<'_>,
-    cache: &mut std::collections::HashMap<u8, Maps>,
+    cache: &mut std::collections::HashMap<usize, Maps>,
     subject: &Subject,
 ) -> Result<Vec<[u8; 4]>, String> {
     let team = linear_rgb(subject.cloth.unwrap_or(CLOTH));
-    let mut triangles: Vec<([Corner; 3], u8, Option<f32>)> = Vec::new();
+    let mut triangles: Vec<([Corner; 3], usize, Option<f32>)> = Vec::new();
     let mut head = None;
     for part in &subject.parts {
         match part {
@@ -116,7 +126,10 @@ fn draw(
                 head = mesh.head.zip(mesh.hips);
                 let turned = turned(*turn);
                 for tri in mesh.indices.chunks_exact(3) {
-                    let material = mesh.vertices[usize::from(tri[0])].material;
+                    let material = match &mesh.vertices[usize::from(tri[0])] {
+                        v if v.material == 0 => 0,
+                        v => models.models[model].painted_with(v),
+                    };
                     let corner = |i: u16| {
                         let v = &mesh.vertices[usize::from(i)];
                         let p = &mesh.posed[usize::from(i)];
@@ -133,7 +146,7 @@ fn draw(
                     if material > 0 {
                         cache
                             .entry(material)
-                            .or_insert_with(|| maps(models, usize::from(material) - 1));
+                            .or_insert_with(|| maps(models, material - 1));
                     }
                     triangles.push((
                         [corner(tri[0]), corner(tri[1]), corner(tri[2])],

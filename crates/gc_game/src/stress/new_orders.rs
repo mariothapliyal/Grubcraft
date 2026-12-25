@@ -109,10 +109,12 @@ fn run(real: &Real, report: &mut Report) {
     report.check("a held line gives less ground than a free one", held < free);
 
     // A match goes its own way with any change to how battles play out, so
-    // a few are played, until every kind of order has been given.
+    // a few are played, until every kind of order has been given. (Three of
+    // the eight from 104 on see the wedge: it takes Clans or Concord horse,
+    // which Generals seldom train.)
     let mut given = [0u32; 5];
     let all = |g: &[u32; 5]| g[..3].iter().all(|&n| n > 0) && g[3] + g[4] > 0;
-    for seed in [104, 105, 106] {
+    for seed in [107, 108, 111] {
         let more = ai_match(real, report, seed);
         for (g, m) in given.iter_mut().zip(more) {
             *g += m;

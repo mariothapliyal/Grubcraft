@@ -4,14 +4,14 @@
 
 use gc_match::battle::party_name;
 use gc_sim::events::Event;
-use gc_sim::siege::KEEP_HOLD_SECS;
+use gc_sim::siege::{EXTRA_SECS, KEEP_HOLD_SECS};
 use gc_sim::structures::Role;
-use gc_sim::{EXILE_TICKS, HEART_HOLD_TICKS, PlayerId, TICKS_PER_SECOND};
+use gc_sim::{EXILE_TICKS, HEART_HOLD_TICKS, HeartPace, PlayerId, TICKS_PER_SECOND};
 use gc_ui::alerts::AlertKind;
 use gc_ui::news::{News, Objective};
 
 use crate::convert::from_fx_vec;
-use crate::{Running, buildings, ledger};
+use crate::{Running, buildings, ledger, sounds};
 
 /// Keys of the banners, the same from frame to frame.
 const RESULT: u32 = 0;
@@ -75,14 +75,25 @@ pub(crate) fn result_words(outcome: &str) -> String {
     outcome.replacen("  ", ": ", 1)
 }
 
-/// The banner's words for who holds the Titan's Heart.
-fn heart_words(mine: bool, ally: bool, holder: &str) -> String {
+/// The banner's words for who holds the Titan's Heart, and how the hold is
+/// going.
+fn heart_words(mine: bool, ally: bool, holder: &str, pace: HeartPace) -> String {
     let who = match (mine, ally) {
         (true, _) => "You hold".to_string(),
         (_, true) => "Your side holds".to_string(),
         _ => format!("{holder} holds"),
     };
-    format!("{who} the Titan's Heart")
+    let going = match pace {
+        HeartPace::Counting => "",
+        HeartPace::Contested => ": contested, the count waits",
+        HeartPace::Slipping => ": the holder has left, the count runs back",
+    };
+    format!("{who} the Titan's Heart{going}")
+}
+
+/// What the news says when your side's study `title` is done.
+fn studied_words(title: &str) -> String {
+    format!("{title} is studied")
 }
 
 /// The news line for regiments out of training.
@@ -105,7 +116,7 @@ impl Running {
                 out.push(banner(ENDED, 0, AlertKind::Player, ended_words(why)));
             } else if let Some(mut w) = self.menu.network().waiting() {
                 if o.host && self.menu.network().paused_for_player() {
-                    w.push_str(". P: carry on without them");
+                    w.push_str(". {Pause}: carry on without them");
                 }
                 out.push(banner(WAITING, 1, AlertKind::Player, w));
             }
@@ -147,11 +158,15 @@ impl Running {
                 )
             });
         }
-        if let Some((holder, since)) = world.heart().and_then(|h| h.held) {
+        if let Some(heart) = world.heart()
+            && let Some((holder, since)) = heart.held
+        {
             let held = now.saturating_sub(since);
             let ally = me.is_some_and(|me| !world.hostile(me, holder));
-            let text = heart_words(me == Some(holder), ally, &party_name(&self.parties, holder));
+            let name = party_name(&self.parties, holder);
+            let text = heart_words(me == Some(holder), ally, &name, heart.pace);
             out.push(Objective {
+                waits: heart.pace != HeartPace::Counting,
                 left_secs: Some(secs(HEART_HOLD_TICKS.saturating_sub(held))),
                 bar: Some(thousandths(held, HEART_HOLD_TICKS)),
                 ..banner(HEART, 4, AlertKind::Titan, text)
@@ -163,10 +178,11 @@ impl Running {
                 .any(|h| h.last && h.holder.is_some_and(|p| view.attacks(p)));
             let keep_of = KEEP_HOLD_SECS * TICKS_PER_SECOND;
             if holds && view.keep_held > 0 {
+                let keep = self.last_objective_name();
                 let text = if attacks {
-                    "Your side holds the keep"
+                    format!("Your side holds {keep}")
                 } else {
-                    "The attackers hold the keep"
+                    format!("The attackers hold {keep}")
                 };
                 out.push(Objective {
                     left_secs: Some(secs(keep_of.saturating_sub(view.keep_held))),
@@ -175,12 +191,25 @@ impl Running {
                 });
             }
             if let Some(end) = view.clock_end {
-                let text = if attacks {
-                    "Take the keep before the clock runs out"
-                } else if me.is_some_and(|me| view.defends(me)) {
-                    "Hold out until the clock runs out"
+                // Past the clock's end the attackers in the keep fight on.
+                let (end, extra) = if view.extra_time {
+                    (end + EXTRA_SECS * TICKS_PER_SECOND, true)
                 } else {
-                    "The Siege clock"
+                    (end, false)
+                };
+                let text = if extra && attacks {
+                    format!("Extra time: stay in {}", self.last_objective_name())
+                } else if extra {
+                    format!("Extra time: clear {}", self.last_objective_name())
+                } else if attacks {
+                    format!(
+                        "Take {} before the clock runs out",
+                        self.last_objective_name()
+                    )
+                } else if me.is_some_and(|me| view.defends(me)) {
+                    "Hold out until the clock runs out".to_string()
+                } else {
+                    "The Siege clock".to_string()
                 };
                 out.push(Objective {
                     left_secs: Some(secs(end.saturating_sub(world.battle_ticks()))),
@@ -196,6 +225,7 @@ impl Running {
     pub(crate) fn tell_progress(&mut self, catching_up: bool) {
         self.tell_throne(catching_up);
         self.tell_struck(catching_up);
+        self.tell_studied(catching_up);
         let Some(now) = self.holdings_snapshot() else {
             return;
         };
@@ -229,6 +259,40 @@ impl Running {
             };
             self.hud.note(kind, at.into(), tick);
             self.post(News::new(kind, text).at(at));
+        }
+    }
+
+    /// News of each study of yours that landed in the last tick; it jumps
+    /// to a building of yours that studies it. Others' studies are not told.
+    fn tell_studied(&mut self, catching_up: bool) {
+        if catching_up {
+            return;
+        }
+        let side = self.sandbox.side;
+        let landed: Vec<u8> = (self.world.events().iter())
+            .filter_map(|e| match *e {
+                Event::Researched { owner, item } if owner == side => Some(item),
+                _ => None,
+            })
+            .collect();
+        for item in landed {
+            let text = studied_words(&self.study_title(item));
+            let at = (self.data.research.get(usize::from(item))).and_then(|r| {
+                let structures = self.world.structures()?;
+                let b = (structures.iter())
+                    .find(|b| b.owner == side && structures.grew_from(b.building, r.building))?;
+                Some(buildings::centre_of(b.tile, b.width, b.depth))
+            });
+            let news = News::new(AlertKind::Built, text);
+            let news = match at {
+                Some(at) => {
+                    self.hud.note(AlertKind::Built, at, self.world.tick_count());
+                    news.at(at.to_array())
+                }
+                None => news,
+            };
+            self.ui_sound(sounds::UiSound::Studied);
+            self.post(news);
         }
     }
 
@@ -369,12 +433,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_finished_study_is_named_in_the_news() {
+        assert_eq!(studied_words("Folded Steel 1"), "Folded Steel 1 is studied");
+    }
+
+    #[test]
     fn the_words_read_plainly() {
         assert_eq!(
-            heart_words(false, false, "Red"),
+            heart_words(false, false, "Red", HeartPace::Counting),
             "Red holds the Titan's Heart"
         );
-        assert_eq!(heart_words(true, true, "Red"), "You hold the Titan's Heart");
+        assert_eq!(
+            heart_words(true, true, "Red", HeartPace::Contested),
+            "You hold the Titan's Heart: contested, the count waits"
+        );
         assert_eq!(
             result_words("DEFEAT  Red holds the field after 7:06"),
             "DEFEAT: Red holds the field after 7:06"
