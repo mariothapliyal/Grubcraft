@@ -1479,7 +1479,7 @@ fn a_bridge_keeps_off_a_channel() {
     }
 }
 
-/// The water is let in last: a tile next to one still to dig stays dry, so
+/// The water is let in last: tiles near one still to dig stay dry, so
 /// the workers get to every tile of a moat, however it is drawn.
 #[test]
 fn workers_dig_every_tile_of_a_moat() {
