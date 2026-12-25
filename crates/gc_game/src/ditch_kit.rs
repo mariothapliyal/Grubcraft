@@ -17,7 +17,7 @@ use glam::{IVec2, Vec2};
 
 use crate::ambient::caravans::near_segment;
 use crate::bridge_kit::Piece;
-use crate::wall_kit::{BROKEN_BELOW, SLACK, pick};
+use crate::wall_kit::{BROKEN_BELOW, SLACK, look_name, pick};
 use crate::wall_lines::{Joint, Shape};
 
 /// A bank's section: its crest, flat this far from its middle line, then
@@ -56,9 +56,8 @@ struct Wide {
     /// Open to +x.
     side: [usize; 2],
     middle: [usize; 2],
-    /// Closed at +z: open to +x, and to -x (not every faction has that one).
-    side_end: [usize; 2],
-    side_end_b: Option<[usize; 2]>,
+    /// Closed at +z: open to +x, and to -x.
+    side_end: [[usize; 2]; 2],
     middle_end: [usize; 2],
     causeway: usize,
     /// Its deck cut at +x.
@@ -82,26 +81,23 @@ pub struct Dug {
 impl DitchKit {
     /// The kit of the line called `name`, if the pack has all of it.
     pub fn new(models: &Models<'_>, name: &str) -> Option<DitchKit> {
-        let one = |n: &str| models.by_name(n);
-        let dry = |look: &str| one(format!("{name} {look}").trim_end());
+        let dry = |look: &str| match look {
+            "" => models.by_name(name),
+            _ => models.by_name(&look_name(name, look)),
+        };
         // Of a bank there is the one.
         let both = |look: &str| {
             let d = dry(look)?;
-            let full = format!("{name} {look}");
-            Some([d, one(&format!("{} Full", full.trim_end())).unwrap_or(d)])
+            Some([d, dry(format!("{look} Full").trim_start()).unwrap_or(d)])
         };
-        // Not every faction's has the last few: the nearest it has.
         let wide = || {
-            let (side, middle) = (both("Side")?, both("Middle")?);
-            let causeway = dry("Causeway")?;
             Some(Wide {
-                side,
-                middle,
-                side_end: both("Side End").unwrap_or(side),
-                side_end_b: both("Side End B"),
-                middle_end: both("Middle End").unwrap_or(middle),
-                causeway,
-                causeway_side: dry("Causeway Side").unwrap_or(causeway),
+                side: both("Side")?,
+                middle: both("Middle")?,
+                side_end: [both("Side End")?, both("Side End B")?],
+                middle_end: both("Middle End")?,
+                causeway: dry("Causeway")?,
+                causeway_side: dry("Causeway Side")?,
             })
         };
         Some(DitchKit {
@@ -220,10 +216,8 @@ impl DitchKit {
             match open {
                 [true, true] if closed => return (w.middle_end[full], facing),
                 [true, true] => return (w.middle[full], facing),
-                [true, false] if closed => return (w.side_end[full], facing),
-                [false, true] if closed && let Some(end) = w.side_end_b => {
-                    return (end[full], facing);
-                }
+                [true, false] if closed => return (w.side_end[0][full], facing),
+                [false, true] if closed => return (w.side_end[1][full], facing),
                 [true, false] | [false, true] => return (w.side[full], toward_open),
                 [false, false] => {}
             }
