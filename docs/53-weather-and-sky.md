@@ -60,3 +60,14 @@ Rain and snow are drawn after the frames are gathered, so they stay sharp.
 - **Creeps** wear their own models where the pack has them (`creeps::model_for`), and borrow a faction's where it has not. A **Titan scar** lies 2.4 times its model's size, about the ground it is claimed from.
 
 Dev knobs for pictures: `GC_VIEWS="@NAME[:K],,YAW,PITCH,DISTANCE;..."` looks at a place by name (`dev_views.rs` lists them, and the game prints each one's spot), `GC_VIEW_FROM=FRAME` starts the views later, `GC_GUT_FOG=1` makes heavy Gut Fog, and `GC_SPILL=rising` or `open` shows every Bloodseep so.
+
+## The land past the map's edge (2026-12-25)
+
+The map no longer ends in a void: ground, woods, water and grass go on for 224 tiles past each edge, or the width of a smaller map (`beyond.rs`), the map's own seen in a mirror, so the join has no seam and a river runs on.
+
+- **Nothing is stored for it.** The shaders read the map's textures mirrored (`fold`, `fold_tile`, `slope_at` in `world.wgsl`; `soft_sampler` mirrors by itself). Terrain chunks, tree chunks, water blocks and grass patches are drawn at their real places out there, so culling, levels of detail and shadows work as they do on the map. A chunk west or north of the map has a negative number, sent as `u32` and read back signed.
+- **It is only scenery.** The simulation, the minimap and the camera's limits know nothing of it. Buildings, camps, sites and a faction's land are left out (`land_at` ends a land three tiles past the edge).
+- **The edge of play** shows from above as ground a shade darker and greyer (`out_of_play`), and not at all from a hero's eyes.
+- **The air** thickens outward and has taken all of it before it ends (`far_land`), so there is no end to see. The ground does not rise: the haze and the woods close the view without it.
+- A mirrored tree is turned, so it does not read as the same tree.
+- **What it costs** (software renderer, a GPU's times are far shorter and **not measured on an M4**; Ultra / High / Balanced / Battery, seconds a frame). A hero at the edge looking out: 1.0 / 0.5 / 0.5 / 0.4 with the void, 3.0 / 2.2 / 2.2 / 2.2 with land. The same hero looking inland: 2.7 / 2.4 / 2.3 / 2.4 before, 3.1 / 2.6 / 2.5 / 2.5 after. From above a corner: 1.9 / 0.7 / 0.7 / 0.7, now 3.9 / 2.2 / 2.4 / 2.3, against 19.5 over a wood in the middle at Ultra, which has not changed. So a view over the edge costs about what any other view does, and no longer less.

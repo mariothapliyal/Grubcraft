@@ -53,7 +53,8 @@ pub(crate) fn at_ultra(text: &str) -> String {
 /// front of the world shader.
 pub(crate) fn world_head() -> String {
     let mut head = format!(
-        "const SMALL_RELIEF: f32 = {SMALL_RELIEF:?};\nconst CRAG_RELIEF: f32 = {CRAG_RELIEF:?};\nconst SPIRE_RELIEF: f32 = {SPIRE_RELIEF:?};\nconst WARP: f32 = {WARP:?};\nconst LAND_BROOD: u32 = {}u;\nconst LAND_CLANS: u32 = {}u;\nconst LAND_CHOIR: u32 = {}u;\nconst LAND_CONCORD: u32 = {}u;\n",
+        "const SMALL_RELIEF: f32 = {SMALL_RELIEF:?};\nconst CRAG_RELIEF: f32 = {CRAG_RELIEF:?};\nconst SPIRE_RELIEF: f32 = {SPIRE_RELIEF:?};\nconst WARP: f32 = {WARP:?};\nconst LAND_BEYOND: f32 = {:?};\nconst LAND_BROOD: u32 = {}u;\nconst LAND_CLANS: u32 = {}u;\nconst LAND_CHOIR: u32 = {}u;\nconst LAND_CONCORD: u32 = {}u;\n",
+        crate::beyond::LAND_BEYOND as f32,
         crate::LAND_BROOD,
         crate::LAND_CLANS,
         crate::LAND_CHOIR,

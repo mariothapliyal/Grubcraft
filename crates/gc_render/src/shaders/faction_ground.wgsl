@@ -75,7 +75,7 @@ const FG_INSIDE: f32 = 0.82;
 // Whether a faction's land hides all of the ground under it at `xz`, whatever
 // its noise and its height do at the edge (`fg_land`'s cover is 1).
 fn fg_covered(xz: vec2<f32>) -> bool {
-    return textureSampleLevel(land_map, soft_sampler, xz / f32(textureDimensions(land_map).x), 0.0).r > FG_INSIDE;
+    return land_at(xz).r > FG_INSIDE;
 }
 
 // The most covered of the four tiles nearest `xz`: its cover and its kind.
@@ -312,11 +312,11 @@ fn fg_height(layer: i32, p: vec2<f32>, px: f32, m: f32) -> f32 {
 // wandering border), whether the pulse is there now, and only then the kit.
 fn fg_glow(xz: vec2<f32>, px: f32) -> vec3<f32> {
     let tiles = f32(textureDimensions(land_map).x);
-    let kind = u32(round(textureLoad(land_map, vec2<i32>(clamp(xz, vec2<f32>(0.0), vec2<f32>(tiles - 1.0))), 0).g * 255.0));
+    let kind = u32(round(textureLoad(land_map, fold_tile(vec2<i32>(floor(xz)), vec2<i32>(i32(tiles))), 0).g * 255.0));
     if kind != LAND_BROOD && kind != LAND_CHOIR {
         return vec3<f32>(0.0);
     }
-    let land = textureSampleLevel(land_map, soft_sampler, xz / tiles, 0.0);
+    let land = land_at(xz);
     let cover = smoothstep(0.45, 0.8, land.r);
     if cover <= 0.0 {
         return vec3<f32>(0.0);
