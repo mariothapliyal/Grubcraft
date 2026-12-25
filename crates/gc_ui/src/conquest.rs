@@ -714,7 +714,7 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
             draw,
             Rect::new(inner.x, y, inner.w, 8),
             level.clamp(0.0, 1.0),
-            theme::WOAD,
+            theme::WOAD_INK,
         );
         y += 12;
     }

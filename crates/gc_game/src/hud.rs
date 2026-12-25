@@ -1721,7 +1721,7 @@ impl Running {
             .filter(|n| tick.saturating_sub(n.last) <= NOTE_FRESH)
             .map(|n| MapRing {
                 at: n.at.to_array(),
-                color: gc_ui::ui::theme::MADDER,
+                color: gc_ui::ui::theme::BAD_INK,
                 beat,
             })
             .collect();
@@ -2040,9 +2040,9 @@ impl Running {
         let turns = self.menu.network().input_delay()?;
         let ms = turns * gc_net::TURN.as_millis() as u32;
         let color = match ms {
-            0..=150 => theme::WODE,
-            151..=300 => theme::WELD,
-            _ => theme::MADDER,
+            0..=150 => theme::GOOD_INK,
+            151..=300 => theme::WAVER_INK,
+            _ => theme::BAD_INK,
         };
         Some((format!("{ms} ms"), color))
     }

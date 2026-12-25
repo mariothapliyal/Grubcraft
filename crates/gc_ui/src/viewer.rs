@@ -519,7 +519,7 @@ fn ability_lines(e: &Entry) -> Vec<Line> {
             });
         }
         lines.push(Line::Text {
-            color: theme::MADDER,
+            color: theme::GOLD,
             text: fit(name, 1, TEXT_W),
         });
         for text in wrap(how, 1, TEXT_W) {

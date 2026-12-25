@@ -251,11 +251,12 @@ impl CardState {
         }
     }
 
-    /// The colour of its words: darker than the bar where it is pale.
+    /// The colour of its words: paler than the bar, to be read.
     pub fn ink(self) -> Color {
         match self {
+            CardState::Steady => theme::WOAD_INK,
             CardState::Wavering => theme::WAVER_INK,
-            _ => self.bar(),
+            CardState::Routing => theme::BAD_INK,
         }
     }
 
@@ -1610,7 +1611,7 @@ impl Hud {
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
         let (tx, mut ty) = (r.x + PAD, r.y + PAD - 1);
-        draw.text_bold(tx, ty, 1, theme::MADDER_INK, &title);
+        draw.text_bold(tx, ty, 1, theme::GOLD, &title);
         ty += ROW;
         draw.text(tx, ty, 1, theme::INK, &count);
         ty += ROW;
@@ -3180,7 +3181,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     let _ = content;
     let x0 = r.x + PAD;
     let mut y = r.y + PAD - 4;
-    draw.text_bold(x0, y, 1, theme::MADDER_INK, "THE MARSHAL'S SCROLL");
+    draw.text_bold(x0, y, 1, theme::GOLD, "THE MARSHAL'S SCROLL");
     let hint = "{Scroll} or {IdleWorker} closes";
     draw.text(
         r.right() - PAD - text_width(hint, 1),
@@ -3203,7 +3204,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
                 if cy + 16 > limit {
                     break;
                 }
-                draw.text_bold(col_x, cy, 1, theme::MADDER_INK, key);
+                draw.text_bold(col_x, cy, 1, theme::GOLD, key);
                 draw.text(col_x + widths[g].0, cy, 1, theme::INK, what);
                 cy += ROW;
             }
@@ -3249,7 +3250,7 @@ fn deploy_panel(
         inner.x,
         inner.y,
         1,
-        theme::MADDER_INK,
+        theme::GOLD,
         &fit("DEPLOYMENT", 1, inner.w),
     );
     draw.text(

@@ -308,7 +308,7 @@ impl Running {
         draw.text_bold(x, y, scale, theme::INK, head);
         for r in &rows {
             y += line;
-            let color = if r.last { theme::MADDER } else { theme::INK };
+            let color = if r.last { theme::BAD_INK } else { theme::INK };
             draw.text(x, y, scale, color, &r.name);
             let sx = x + name_w + 8;
             let sw = gc_ui::Rect::new(sx, y, swatch, swatch);
