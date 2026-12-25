@@ -25,7 +25,7 @@ use crate::{TICKS_PER_SECOND, UnitStats};
 /// How often a regiment on a wall throws down (4 s).
 pub const DROP_TICKS: u32 = 4 * TICKS_PER_SECOND;
 /// What each stone takes, in hit points.
-pub const DROP_HP: u32 = 4;
+pub const DROP_HP: u32 = 3;
 /// How far from a piece's walls its soldiers' stones reach, in tiles:
 /// as far as men strike a wall from (and a ram at the gate, and the
 /// ladders' feet).

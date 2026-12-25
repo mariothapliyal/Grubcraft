@@ -125,7 +125,13 @@ fn by_the_computer(real: &Real, report: &mut Report) {
     let Some(&east) = world.ramp_sites().get(1) else {
         return;
     };
-    pull_towers(&mut world, report, east.foot_point());
+    // (It may choose any of the sites its army holds.)
+    let feet: Vec<_> = (world.ramp_sites().iter())
+        .map(RampSetup::foot_point)
+        .collect();
+    for foot in feet {
+        pull_towers(&mut world, report, foot);
+    }
     let spear = real.unit("Yari Ashigaru");
     let army: Vec<(u16, FxVec2)> = (0..4)
         .map(|k| (spear, behind(&east, 8) + FxVec2::from_ints(0, 4 * k - 6)))

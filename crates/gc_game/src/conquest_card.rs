@@ -1921,10 +1921,10 @@ mod tests {
             .collect();
         let mut up = ladders(wall[20], &wall, &men, 0);
         up.sort();
-        let spots: Vec<_> = up.iter().map(|u| u.1).collect();
+        let spots: Vec<i32> = up.iter().map(|u| u.1).collect();
         for (k, a) in spots.iter().enumerate() {
             assert!(
-                spots[k + 1..].iter().all(|b| a.abs_diff(*b) >= 5),
+                spots[k + 1..].iter().all(|b| (*a - *b).abs() >= 5),
                 "{spots:?}"
             );
         }
