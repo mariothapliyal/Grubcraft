@@ -13,6 +13,7 @@
 use gc_platform::logln;
 
 mod baked;
+mod bridge_bend;
 mod budget;
 mod contact;
 mod covered;
@@ -101,6 +102,7 @@ const CHUNK_INSTANCE_BYTES: u64 = 12;
 /// Fixed capacity of the box instance buffer (soldiers and markers); never reallocated.
 pub const MAX_BOX_INSTANCES: usize = 65_536;
 pub use baked::BakedTerrain;
+pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
 pub use faction_ground::set_faction_ground;

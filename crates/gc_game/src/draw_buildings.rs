@@ -9,7 +9,7 @@ use crate::convert::{from_fx_vec, fx_vec};
 use crate::heart;
 use crate::models::Action;
 use crate::{
-    RELIQUARY_RING_GLOW, Running, bridge_deck, bridge_kit, buildings, color_of, dam_kit, models,
+    RELIQUARY_RING_GLOW, Running, bridge_kit, bridge_span, buildings, color_of, dam_kit, models,
     ramp_kit, scenery, siege, swing, wall_kit, wall_lines,
 };
 
@@ -107,24 +107,51 @@ impl Running {
         Some((view, buildings::building_ghost_colour(fit, colour)))
     }
 
-    /// Work out again how high the bridges' decks are drawn if a bridge
-    /// tile has been added or lost since last time (see [`bridge_deck`]).
+    /// Lay out the bridges again if a bridge tile has been added or lost, or
+    /// looks otherwise (finished, worn), since last time (see
+    /// [`bridge_span`]).
     pub(crate) fn settle_decks(&mut self) {
-        // Every bridge tile's handle and place, folded together, and every
-        // dam tile's: a tile added or lost changes it (a new map starts it
-        // again), and only that kind is worked out again.
+        // Every bridge tile's handle, place and look folded together, and
+        // every dam tile's: any change to one changes it (a new map starts
+        // it again), and only that kind is worked out again.
         let b = &self.buildings;
-        let tiles_of = |dam: bool| {
-            (self.world.structures().into_iter())
-                .flat_map(gc_sim::Structures::iter)
-                .filter(move |s| b.is_dam(s.building) == dam && b.is_deck(s.building))
+        let state = |s: &StructureView| bridge_span::TileState {
+            building: s.building,
+            finished: s.finished(),
+            wear: bridge_kit::wear(s.hp, s.max_hp),
         };
-        let keys = (tiles_key(tiles_of(false)), tiles_key(tiles_of(true)));
+        // (One walk over the map's structures: this runs every frame.)
+        let (mut bridges, mut dams) = (Vec::new(), Vec::new());
+        for s in (self.world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
+            if b.is_deck(s.building) {
+                (if b.is_dam(s.building) {
+                    &mut dams
+                } else {
+                    &mut bridges
+                })
+                .push(s);
+            }
+        }
+        let looks = bridges.iter().fold(0u64, |k, s| {
+            let s = state(s);
+            let look = u64::from(s.building) << 3 | u64::from(s.finished) << 2 | s.wear as u64;
+            (k ^ look).wrapping_mul(0x0100_0000_01b3)
+        });
+        let keys = (
+            tiles_key(bridges.iter().copied()) ^ looks,
+            tiles_key(dams.iter().copied()),
+        );
         let bridges: Option<Vec<_>> = (keys.0 != self.decks_key.0).then(|| {
-            tiles_of(false)
+            (bridges.iter())
                 .map(|s| {
-                    let axis = bridge_kit::snap(buildings::kit_piece(&s).1).abs();
-                    (s.tile, (axis.x as i32, axis.y as i32))
+                    let axis = bridge_kit::snap(buildings::kit_piece(s).1).abs();
+                    bridge_span::DeckTile {
+                        tile: s.tile,
+                        owner: s.owner,
+                        drawing: (s.drawing).and_then(|id| Some((id, self.world.drawing(id)?))),
+                        axis: (axis.x as i32, axis.y as i32),
+                        state: state(s),
+                    }
                 })
                 .collect()
         });
@@ -135,11 +162,15 @@ impl Running {
             return;
         };
         let hm = &self.heightmap;
-        self.decks = bridge_deck::Decks::new(
-            tiles,
-            |p| hm.drawn_height(p.x, p.y),
-            |p| hm.height_at(p.x, p.y) >= hm.water_at(p.x, p.y),
-        );
+        let land = bridge_span::Land {
+            bed: &|p| hm.height_at(p.x, p.y),
+            water: &|p| hm.water_at(p.x, p.y),
+        };
+        let looks = self.art.as_ref().map(|art| &art.looks);
+        self.decks = bridge_span::Decks::new(&tiles, &land, |building| {
+            let kit = *looks?.kit_for(building)?;
+            Some((kit, self.buildings.level(building)))
+        });
         self.decks_key.0 = keys.0;
     }
 
@@ -487,8 +518,7 @@ impl Running {
                 art.buckets.push(model, spot, beat.instance(at, pose));
             }
         }
-        // The bridge tiles (so the timber kit rails only a deck's outer
-        // edges) and how high each deck is.
+        // The bridges, laid out whole.
         let decks = &self.decks;
         // Which side of each kit wall is outside.
         let table = &self.buildings;
@@ -511,20 +541,8 @@ impl Running {
             pieces.clear();
             if let Some(kit) = art.looks.ramp_kit_for(s.building) {
                 kit.pieces(rows, &s, &|p: Vec2| ground(p.x, p.y), &mut pieces);
-            } else if let Some(kit) = art.looks.kit_for(s.building) {
-                let dir = (s.line.and_then(|line| buildings::wall_piece(line, s.tile)))
-                    .map_or(Vec2::X, |p| p.dir);
-                let tile = bridge_kit::Tile {
-                    s: &s,
-                    dir,
-                    level: self.buildings.level(s.building),
-                    joined: &|t| decks.has(t),
-                    floor: (decks.floor(s.tile))
-                        .unwrap_or_else(|| ground(s.tile.0 as f32 + 0.5, s.tile.1 as f32 + 0.5)),
-                    drawn: &|p: Vec2| ground(p.x, p.y),
-                    bed: &|p: Vec2| hm.height_at(p.x, p.y),
-                };
-                kit.pieces(&tile, &mut pieces);
+            } else if art.looks.kit_for(s.building).is_some() {
+                decks.pieces(s.tile, &|p: Vec2| ground(p.x, p.y), &mut pieces);
             } else if let Some(dam) = (art.looks.dam_kit_for(s.building))
                 .filter(|_| s.finished())
                 .zip(self.dam_layout.get(s.tile))
@@ -542,6 +560,7 @@ impl Running {
                     facing: at.facing(),
                     lift: 0.0,
                     pitch: 0.0,
+                    bend: None,
                 });
             } else if let Some(kit) = art.looks.wall_kit_for(s.building) {
                 // As the lines join it to its neighbours: a post at each
@@ -596,9 +615,14 @@ impl Running {
                     let pos = p.at + shake;
                     let lift = ground(p.at.x, p.at.y) + p.lift + rise - ground(pos.x, pos.y);
                     let at = Vec3::new(pos.x, ground(pos.x, pos.y) + lift, pos.y);
-                    let steady = art.steady[p.model].filter(|_| at_rest);
+                    // (A bent piece is posed afresh: a kept mesh is straight.)
+                    let steady = art.steady[p.model].filter(|_| at_rest && p.bend.is_none());
+                    let spot = match &p.bend {
+                        Some(bend) => art.place_bent(p.model, bend, at),
+                        None => art.place(p.model, 1.0, at),
+                    };
                     let (Some(spot), Some(pose)) = (
-                        art.place(p.model, 1.0, at),
+                        spot,
                         steady.or_else(|| art.clips.pose(p.model, Action::Idle, time)),
                     ) else {
                         continue;
@@ -607,7 +631,7 @@ impl Running {
                     if p.pitch != 0.0 {
                         [flags[2], flags[3]] = gc_render::pitch_bytes(p.pitch);
                     }
-                    let piece = SoldierInstance {
+                    let mut piece = SoldierInstance {
                         pos: pos.to_array(),
                         facing: p.facing.to_array(),
                         frames: pose.rows,
@@ -617,6 +641,9 @@ impl Running {
                         scale: 1.0,
                         ..Default::default()
                     };
+                    if let Some(bend) = p.bend {
+                        bend.put(&mut piece);
+                    }
                     art.buckets
                         .push_building(p.model, spot, piece, steady.is_some());
                 }
