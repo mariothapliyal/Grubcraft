@@ -46,12 +46,10 @@ impl Running {
         // in, and a shaft showing through a wall would look wrong).
         // Only buildings the viewer is shown, so arrows don't trace hidden
         // ones.
-        let world = &self.world;
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
+        let known = &self.known;
         let dry = |p: Vec2| {
             let ground = heightmap.height_at(p.x, p.y);
-            (ground >= heightmap.water_at(p.x, p.y) && !buildings::covers(world, shown, p))
-                .then_some(ground)
+            (ground >= heightmap.water_at(p.x, p.y) && !known.covers(p)).then_some(ground)
         };
         // Where each volley came from, as the arrows in the air are drawn, so
         // they come down where they were seen to. One pass over the volleys
@@ -240,6 +238,11 @@ impl Running {
                 Event::Fallen { structure } => {
                     let side = self.sandbox.side;
                     let look = self.siege.look(structure);
+                    // One that fell out of sight stays as it was last seen
+                    // till the viewer finds out.
+                    if !self.reveal_all && self.unaware_of(structure) {
+                        continue;
+                    }
                     let friendly = look.is_some_and(|l| !self.world.hostile(side, l.owner));
                     if self.reveal_all || friendly || shown.contains(&structure) {
                         // A defender's wall or gate felled in a Siege: a
@@ -292,7 +295,7 @@ impl Running {
                         let at = buildings::centre_of(sprung.tile, 1, 1);
                         let y = self.heightmap.drawn_height(at.x, at.y);
                         self.siege.sprung(sprung.structure, at, y, sprung.trap);
-                    } else {
+                    } else if !self.unaware_of(sprung.structure) {
                         self.siege.forget(sprung.structure);
                     }
                 }

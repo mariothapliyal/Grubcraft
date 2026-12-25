@@ -541,6 +541,7 @@ impl App {
             land: Default::default(),
             scars: Default::default(),
             tracks: Default::default(),
+            known: Default::default(),
             last_seen: Default::default(),
             data_label: format!(
                 "{:016x}   {} unit types",

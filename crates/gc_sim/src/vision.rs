@@ -70,7 +70,8 @@
 //! line to it; cover still hides it within that, and buildings spot into cover as regiments do.
 //! Coming into sight over open ground is no surprise: only cover, the
 //! dark and dead ground within sight spring ambushes. A
-//! building is known to a party once seen, and stays known.
+//! building is known to a party once seen, and stays known, even once it is
+//! gone, till the party sees the spot again (see [`crate::remembered`]).
 //!
 //! Sightings are kept for [`MAX_PARTIES`](crate::MAX_PARTIES) parties,
 //! the combat grid's owner slots; the sim refuses regiments for parties

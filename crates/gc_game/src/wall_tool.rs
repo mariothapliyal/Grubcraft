@@ -597,11 +597,19 @@ impl Running {
             let line = self.bridge_click_line(building, from, to);
             return self.world.line_plan(side, building, &line);
         }
-        if blueprint {
+        let mut plan = if blueprint {
             self.world.blueprint(side, building, from, to)
         } else {
             self.world.wall_plan(side, building, from, to)
+        }?;
+        // A building the viewer doesn't know is gone still takes up its
+        // ground.
+        for t in &mut plan {
+            if self.known.gone_over([t.tile.0, t.tile.1, 1, 1]) {
+                t.fits = Err(Refusal::Built);
+            }
         }
+        Ok(plan)
     }
 
     /// The bridge a click on each bank draws: straight, as wide as chosen.

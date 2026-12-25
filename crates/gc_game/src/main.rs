@@ -298,6 +298,7 @@ mod hero_casts;
 #[cfg(test)]
 mod hero_golden;
 mod hud;
+mod known;
 mod landmarks;
 mod last_seen;
 mod lens;
@@ -1188,6 +1189,8 @@ struct Running {
     scars: scars::ScarView,
     /// Where regiments have gone, for a scout to read.
     tracks: tracks::Tracks,
+    /// The buildings the viewer is shown, those out of sight as last seen.
+    known: known::Known,
     /// Where the enemies out of sight were last seen.
     last_seen: last_seen::LastSeen,
     /// Data hash and size, for the overlay.
@@ -1825,6 +1828,7 @@ impl Running {
         };
         self.poll_loading();
         self.play_match(now, game_dt);
+        self.look_at_buildings();
         self.look_at_own_zone();
         self.update_post_game();
         let alpha = self.alpha;
@@ -2669,7 +2673,7 @@ impl Running {
             self.last_frame,
             &mut self.renderer,
             &self.world,
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+            &self.known,
             self.heightmap.tiles,
             &self.buildings,
         );
@@ -2906,9 +2910,8 @@ impl Running {
             let sun = look.sun_dir().y;
             let dusk = ambient::touches::dusk_of(sun);
             let (reveal, fog) = (self.reveal_all, &self.fog);
-            let shown = buildings::shown_to(&self.buildings, self.sandbox.side, reveal);
-            for s in (self.world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
-                let Some(look) = self.siege.look(s.handle).filter(|_| shown(&s)) else {
+            for s in self.known.iter() {
+                let Some(look) = self.siege.look(s.handle) else {
                     continue;
                 };
                 let centre = look.centre();
@@ -2987,13 +2990,10 @@ impl Running {
                     .filter(|r| r.engaged && (reveal || world.sees(viewer, r.handle)))
                     .map(|r| from_fx_vec(r.position))
                     .collect();
-                let shown = buildings::shown_to(&self.buildings, viewer, reveal);
                 let reach = ambient::wildlife::reach(view_distance)
                     + ambient::wildlife::CELL as f32
                     + ambient::wildlife::TAME;
-                let towns: Vec<Vec2> = (world.structures().into_iter())
-                    .flat_map(gc_sim::Structures::iter)
-                    .filter(|s| shown(s))
+                let towns: Vec<Vec2> = (self.known.iter())
                     .map(|s| buildings::centre_of(s.tile, s.width, s.depth))
                     .filter(|c| c.distance(view_focus) <= reach)
                     .collect();

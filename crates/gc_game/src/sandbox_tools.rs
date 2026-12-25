@@ -7,8 +7,8 @@ use gc_platform::tagged_alloc::Tag;
 use gc_platform::{logln, tagged_alloc};
 use gc_render::BoxInstance;
 use gc_sim::{
-    BuildingId, BuildingStats, Formation, PlayerCommand, PlayerId, RegimentHandle, StructureHandle,
-    UnitId, UnitStats,
+    BuildingId, BuildingStats, Formation, PlayerCommand, PlayerId, Refusal, RegimentHandle,
+    StructureHandle, UnitId, UnitStats,
 };
 use glam::Vec2;
 use winit::keyboard::KeyCode;
@@ -238,6 +238,11 @@ impl Running {
             self.world.can_build(id, tile, turn)
         }
         .err()
+        // One the viewer doesn't know is gone still takes up its ground.
+        .or_else(|| {
+            let foot = [tile.0, tile.1, i32::from(width), i32::from(depth)];
+            self.known.gone_over(foot).then_some(Refusal::Built)
+        })
         .map(buildings::why);
         Some((stats, tile, why))
     }

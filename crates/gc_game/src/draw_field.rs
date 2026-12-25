@@ -429,12 +429,7 @@ impl Running {
     /// stuck arrows and rubble as boxes, and dust, smoke, fire and sparks as
     /// particles. Their sounds play here too.
     pub(crate) fn push_siege(&mut self, cull: &gc_render::Cull, dt: f32) {
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
-        let standing = self
-            .world
-            .structures()
-            .into_iter()
-            .flat_map(|all| all.iter().filter(move |v| shown(v)).map(|v| v.handle));
+        let standing = self.known.iter().map(|v| v.handle);
         let hm = &self.heightmap;
         self.siege.push(
             |p| hm.drawn_height(p.x, p.y),
