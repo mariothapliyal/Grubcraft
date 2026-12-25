@@ -104,7 +104,6 @@ pub fn record() -> Replay {
         header.players = source.header.players.clone();
         header.map = source.header.map;
         header.restaged = true;
-        header.unit_names = source.header.unit_names.clone();
     }
     let stats = rec.tick(&mut world, &orders);
     assert_eq!(stats.commands_rejected, 0, "every copy is set down");
