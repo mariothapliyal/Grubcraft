@@ -14,13 +14,13 @@
 
 use std::time::{Duration, Instant};
 
-use gc_match::chronicle::{Battle, Chronicle, MIN_LOST, SAMPLE_SECS};
+use gc_match::chronicle::{Chronicle, MIN_LOST, SAMPLE_SECS};
 use gc_match::restage;
 use gc_sim::{TICKS_PER_SECOND, World};
 
 use super::{Report, Scenario};
 use crate::headless::Real;
-use crate::restage_golden::{self, FACTIONS, RESTAGED_MINUTES};
+use crate::restage_golden::{self, FACTIONS, RESTAGED_MINUTES, between_players};
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "after-battle",
@@ -272,13 +272,4 @@ fn health(world: &World, p: gc_sim::PlayerId) -> u32 {
         .filter_map(|r| world.health_of(r.handle))
         .map(|(left, _)| left)
         .sum()
-}
-
-/// The biggest battle both players lost soldiers in (a camp fight can be
-/// bigger).
-fn between_players<'a>(battles: &[&'a Battle]) -> Option<&'a Battle> {
-    battles
-        .iter()
-        .copied()
-        .find(|b| b.lost[0] > 0 && b.lost[1] > 0)
 }

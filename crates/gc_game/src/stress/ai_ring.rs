@@ -62,7 +62,8 @@ fn run(real: &Real, report: &mut Report) {
 }
 
 /// Play the match of `seed`, to the limit or until both towns are walled
-/// all round: when each was, and how many gates each has at the end.
+/// all round: when each was, and how many gates each had then (its enemy
+/// may break them down later).
 fn play(
     real: &Real,
     report: &mut Report,
@@ -82,6 +83,13 @@ fn play(
         minds.add(game.mind(p, Difficulty::General, 7, None));
     }
     let mut walled = [None; FACTIONS.len()];
+    let mut gates = [0; FACTIONS.len()];
+    let count = |world: &gc_sim::World, p: u8, gates: bool| {
+        (world.structures().unwrap().iter())
+            .filter(|s| s.owner == p && (s.line.is_some() || s.gate.is_some()))
+            .filter(|s| (real.table.stats[usize::from(s.building)].flags & GATE != 0) == gates)
+            .count()
+    };
     let mut cmds = Vec::new();
     let end = LIMIT_MINUTES * 60 * TICKS_PER_SECOND;
     while world.verdict().is_none() && world.tick_count() < end {
@@ -95,6 +103,7 @@ fn play(
         for (p, at) in walled.iter_mut().enumerate() {
             if at.is_none() && world.walled_town(p as u8) {
                 *at = Some(t);
+                gates[p] = count(&world, p as u8, true);
             }
         }
         if walled.iter().all(Option::is_some) {
@@ -102,12 +111,6 @@ fn play(
         }
     }
     let at = super::clock;
-    let count = |p: u8, gates: bool| {
-        (world.structures().unwrap().iter())
-            .filter(|s| s.owner == p && (s.line.is_some() || s.gate.is_some()))
-            .filter(|s| (real.table.stats[usize::from(s.building)].flags & GATE != 0) == gates)
-            .count()
-    };
     report.metric(
         format!("match {seed}, game time played"),
         at(Some(world.tick_count())),
@@ -119,7 +122,11 @@ fn play(
         );
         report.metric(
             format!("match {seed}, {faction:?} wall tiles and gates"),
-            format!("{} and {}", count(p as u8, false), count(p as u8, true)),
+            format!(
+                "{} and {}",
+                count(&world, p as u8, false),
+                count(&world, p as u8, true)
+            ),
         );
         let (curved, lines) = crate::wall_survey::drawn_walls(&world, p as u8);
         report.metric(
@@ -127,5 +134,5 @@ fn play(
             format!("{curved} of {lines}"),
         );
     }
-    (walled, core::array::from_fn(|p| count(p as u8, true)))
+    (walled, gates)
 }
