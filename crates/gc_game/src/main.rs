@@ -1807,7 +1807,8 @@ impl Running {
         gc_ui::keys::show(&self.menu.settings().keys);
         // A film (`GC_FILM`, screen.rs in gc_render) is drawn slower than it
         // plays: each frame is a thirtieth (or so) of a second of the match.
-        let now = if dev_views::filming() {
+        // (An online match keeps to the real clock, which paces its turns.)
+        let now = if dev_views::filming() && self.online.is_none() {
             self.last_frame + Duration::from_secs(1) / dev_views::film_rate()
         } else {
             Instant::now()

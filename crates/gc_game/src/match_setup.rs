@@ -987,6 +987,10 @@ impl Running {
     /// computer players: Katana and Yari, or the units `GC_FIGHT_MEN` names
     /// ("A,B,C"), against Chitin Guards.
     fn staged_fight(&self, setup: &MatchStart, starts: &mut Vec<Vec2>) -> Option<MatchStart> {
+        // (Never against other people.)
+        if self.online.is_some() {
+            return None;
+        }
         let v = std::env::var("GC_FIGHT").ok()?;
         let n: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
         let &[x, z, gap] = &n[..] else { return None };

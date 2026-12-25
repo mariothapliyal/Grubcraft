@@ -249,6 +249,10 @@ impl Running {
     /// Put up `GC_STAGE`'s scene at the first frame, and send its regiments
     /// off once they stand.
     fn stage_scene(&mut self) {
+        // (Never in a match with other people, or in a recording.)
+        if self.online.is_some() || self.watching.is_some() {
+            return;
+        }
         let frame = self.stats.frames;
         self.raze_scene(frame);
         static PARTS: OnceLock<Vec<Staged>> = OnceLock::new();
