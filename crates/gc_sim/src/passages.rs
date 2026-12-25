@@ -27,6 +27,7 @@ use gc_fixed::{Fx, FxVec2};
 use crate::UnitStats;
 use crate::brigades::right_of;
 use crate::formation;
+use crate::generals::near;
 use crate::nav::Nav;
 use crate::ramps::centre;
 use crate::regiments::Regiments;
@@ -52,6 +53,8 @@ const NARROW: Fx = Fx::from_int(3);
 /// How far past the far mouth it hurries on, so as not to stop up the way
 /// out, once its last rank is out.
 const AWAY: Fx = Fx::from_int(4);
+/// How far behind their places men trail as they come out.
+const TRAIL: Fx = Fx::ONE;
 /// How squarely one out of it faces away from it to be coming from it (as
 /// a cosine).
 const OUTWARD: Fx = Fx::from_ratio(4, 5);
@@ -66,7 +69,7 @@ const WIDEST: i32 = 6;
 /// With an enemy this near, in tiles, one standing idle in a passage holds
 /// its ground: friends don't walk through it to get at him. (Not so far as
 /// an archer over the river holds up a column.)
-const HOLD_FOE: Fx = Fx::from_int(10);
+const HOLD_FOE: i32 = 10;
 /// How many ticks a regiment takes to close its ranks up, and the share of
 /// the room between them, in percent, that goes when it has.
 pub(crate) const CLOSED: u8 = 8;
@@ -222,6 +225,22 @@ impl Passage {
             let past = -d.dot(inward);
             (past >= Fx::ZERO && d.dot(right_of(inward)).abs() < self.half + SLACK)
                 .then_some((end, past))
+        })
+    }
+
+    /// How far along it a block `deep` (half its depth) stands that is in
+    /// it, or just outside facing in, with its front ranks in it (past the
+    /// ends, then). One facing away has just got over: its friends may
+    /// come on past it.
+    fn reached(&self, p: FxVec2, facing: FxVec2, deep: Fx) -> Option<Fx> {
+        self.inside(p).or_else(|| {
+            let (end, past) = self.just_out(p)?;
+            let at = if end == 1 {
+                self.length() + past
+            } else {
+                -past
+            };
+            (past < deep && facing.dot(self.mouths[end].1) > OUTWARD).then_some(at)
         })
     }
 
@@ -706,10 +725,15 @@ impl Pass {
         self.to_mouth < Fx::ONE && self.left > Fx::ZERO
     }
 
+    /// Whether it has come so near the mouth that it narrows, or is past it.
+    fn at_mouth(&self) -> bool {
+        let from = if self.lane > Fx::ZERO { MEET } else { NARROW };
+        self.to_mouth < self.deep + from
+    }
+
     /// Whether it narrows to [`Pass::files`] now.
     pub(crate) fn narrow(&self) -> bool {
-        let from = if self.lane > Fx::ZERO { MEET } else { NARROW };
-        self.to_mouth < self.deep + from && self.left > -self.deep
+        self.at_mouth() && self.left > -self.deep
     }
 
     /// How near `point` of its way it starts to wheel: early at the turn
@@ -728,9 +752,17 @@ impl Pass {
         (self.left <= Fx::ZERO && self.left > -self.deep).then(|| self.run * Fx::from_int(2))
     }
 
-    /// Whether it is out at the far side.
-    pub(crate) fn out(&self) -> bool {
-        self.left <= Fx::ZERO
+    /// Whether its last rank is out at the far side too, and the men who
+    /// trail it: it hurries on a little way ([`AWAY`]), and is on open
+    /// ground like any other.
+    pub(crate) fn gone(&self) -> bool {
+        self.left <= -self.deep - TRAIL
+    }
+
+    /// Whether it goes through now, narrowed or with its last men still
+    /// coming out: those waiting by the way let it by.
+    pub(crate) fn through(&self) -> bool {
+        self.at_mouth() && !self.gone()
     }
 
     /// Whether it is on the bank it sets out from, clear of the mouth.
@@ -751,18 +783,23 @@ impl Pass {
     /// Whether it steps out, from a little before the passage to a little
     /// past it, so as not to hold up those behind it.
     pub(crate) fn hurries(&self) -> bool {
-        self.pressed && self.near()
+        self.pressed && self.to_mouth < ZONE
     }
 
-    /// `point` of its way, on its own side when friends come the other way.
+    /// `point` of its way, on its own side when friends come the other way
+    /// (until it is out: what is next on its way may be a corner).
     pub(crate) fn in_lane(&self, point: FxVec2) -> FxVec2 {
-        point + right_of(self.run) * self.lane
+        if self.left > Fx::ZERO {
+            point + right_of(self.run) * self.lane
+        } else {
+            point
+        }
     }
 
     /// Whether it is so near the passage that it minds only those going
     /// through with it.
     pub(crate) fn near(&self) -> bool {
-        self.to_mouth < ZONE
+        self.to_mouth < ZONE && !self.gone()
     }
 
     /// Whether `other` goes through the same passage.
@@ -827,18 +864,24 @@ impl Filing {
             }
             // One left standing there with a foe near holds its ground: its
             // friends stand behind it, and don't walk through it.
-            if regs.engaged[i].is_some() || holds_deck(regs, units, stances, vision, passages, i) {
-                let here = regs.position[i];
-                self.fighting
-                    .extend(passages.iter().enumerate().filter_map(|(k, p)| {
-                        let at = p.inside(here)?;
-                        Some((
-                            k as u16,
-                            at,
-                            close_up(half_depth(regs, units, i, regs.files[i]), regs.closed[i]),
-                            i as u32,
-                        ))
-                    }));
+            let here = regs.position[i];
+            let (fights, idle) = (regs.engaged[i].is_some(), regs.idle(i));
+            if (fights || idle) && passages.iter().any(|p| p.near((here, here))) {
+                let deep = close_up(half_depth(regs, units, i, regs.files[i]), regs.closed[i]);
+                let facing = regs.facing[i].to_vec();
+                let was = self.fighting.len();
+                (self.fighting).extend(passages.iter().enumerate().filter_map(|(k, p)| {
+                    Some((k as u16, p.reached(here, facing, deep)?, deep, i as u32))
+                }));
+                if !fights
+                    && self.fighting.len() > was
+                    && !foe_near(regs, units, stances, vision, i)
+                {
+                    self.fighting.truncate(was);
+                }
+            }
+            // (It has no way to go either.)
+            if fights || idle {
                 continue;
             }
             // Held fast on the bank, or backing away there, it has no turn.
@@ -894,7 +937,7 @@ impl Filing {
                 }
             }
             let p = &passages[usize::from(me.which)];
-            if met && me.to_mouth < MEET && p.half >= TWO_WAY {
+            if met && !me.gone() && me.to_mouth < MEET && p.half >= TWO_WAY {
                 me.lane = p.half / 2;
                 me.aside += me.lane;
                 me.files = files_in(regs, units, i, me.lane - LANE_EDGE);
@@ -910,28 +953,22 @@ fn lone_man(regs: &Regiments, units: &[UnitStats], i: usize) -> bool {
     !regs.is_block(i) && stats.spacing(regs.formation[i]).0 <= Fx::ONE
 }
 
-/// Whether regiment `i` stands idle in a passage with a foe near that its
-/// side sees.
-fn holds_deck(
+/// Whether a foe is so near regiment `i` that, idle in a passage or at its
+/// end facing in, it holds its ground: one its side sees.
+fn foe_near(
     regs: &Regiments,
     units: &[UnitStats],
     stances: &Stances,
     vision: &Vision,
-    passages: &[Passage],
     i: usize,
 ) -> bool {
-    let here = regs.position[i];
-    let near = HOLD_FOE.raw() as u64;
-    regs.idle(i)
-        && passages.iter().any(|p| p.inside(here).is_some())
-        && (0..regs.alive.len()).any(|j| {
-            regs.alive[j]
-                && !regs.morale_state[j].broken()
-                && regs.fights(stances, i, j)
-                && (regs.position[j] - here).length_sq_raw() < near * near
-                && !lone_man(regs, units, j)
-                && vision.sees(regs.owner[i], j, regs.owner[j])
-        })
+    (0..regs.alive.len()).any(|j| {
+        regs.fit(j)
+            && near(regs.position[j], regs.position[i], HOLD_FOE)
+            && regs.fights(stances, i, j)
+            && !lone_man(regs, units, j)
+            && vision.sees(regs.owner[i], j, regs.owner[j])
+    })
 }
 
 /// How many files of regiment `i` have their outermost men within `out` of
@@ -1009,7 +1046,10 @@ fn pass_of(
         let pass = pass(which, exit, -past);
         let on = |v: FxVec2| v.normalized().dot(pass.run) > OUTWARD;
         let far = (target - here).dot(pass.run) > Fx::ZERO || (target - here).length() > pass.deep;
-        if past < pass.deep + AWAY && far && on(regs.facing[i].to_vec()) {
+        // (Another passage close by is what it minds, once clear of this.)
+        let next = first.is_some_and(|_| from.1 < QUEUE);
+        let away = if next { TRAIL } else { AWAY };
+        if past < pass.deep + away && far && on(regs.facing[i].to_vec()) {
             return Some(pass);
         }
     }
@@ -1164,6 +1204,24 @@ mod tests {
             [9, 4, 1, 3],
         ];
         assert_eq!(openings(&gates), [[3, 8, 3, 1], [9, 1, 1, 6]]);
+    }
+
+    #[test]
+    fn one_at_the_end_facing_in_reaches_the_deck() {
+        let passages = bent();
+        let p = &passages[0];
+        let (mouth, inward) = p.mouths[1];
+        let off = mouth - inward * Fx::from_int(2);
+        let out = FxVec2::ZERO - inward;
+        let deep = Fx::from_int(3);
+        // Its front ranks are on the deck: it stands 2 tiles past the end.
+        let at = p.reached(off, inward, deep).unwrap();
+        assert!((at - p.length() - Fx::from_int(2)).abs() < Fx::from_ratio(1, 10));
+        // Too shallow to reach it, or facing away, just over.
+        assert_eq!(p.reached(off, inward, Fx::ONE), None);
+        assert_eq!(p.reached(off, out, deep), None);
+        // On the deck, however it faces.
+        assert!(p.reached(p.line[p.line.len() / 2], out, deep).is_some());
     }
 
     #[test]

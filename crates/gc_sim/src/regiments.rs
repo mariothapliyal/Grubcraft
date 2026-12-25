@@ -1539,7 +1539,7 @@ impl Regiments {
             .unwrap_or(1)
             .max(self.files_floor[i].min(frontage));
         // (Waiting its turn, no narrower than that, whatever is beside it.)
-        let waiting = pass.map_or(1, |p| p.files.min(frontage));
+        let waiting = (pass.filter(|p| !p.gone())).map_or(1, |p| p.files.min(frontage));
         let fit = through.unwrap_or(fit.max(waiting));
         if fit < files {
             // Halve the gap each step: a sudden narrows closes quickly.
@@ -2425,14 +2425,12 @@ impl Regiments {
             // Its ranks close up to go through, and open out again after. If
             // it has to fight there they stay as they are: opened out, they
             // would stand among the men close behind.
-            let close = pass.is_some_and(Pass::narrow) && self.engaged[i].is_none();
-            self.closed[i] = if close {
-                (self.closed[i] + 1).min(CLOSED)
-            } else if filing.holds(i) {
-                self.closed[i]
-            } else {
-                self.closed[i].saturating_sub(1)
-            };
+            // (One in a fight has no [`Pass`].)
+            if pass.is_some_and(Pass::narrow) {
+                self.closed[i] = (self.closed[i] + 1).min(CLOSED);
+            } else if self.closed[i] > 0 && !filing.holds(i) {
+                self.closed[i] -= 1;
+            }
             // On a wall, the wall holds it where it stands.
             if !self.alive[i] || self.on_wall[i] {
                 continue;
@@ -2611,7 +2609,7 @@ impl Regiments {
                         continue;
                     };
                     // (Those behind it wait on its turn into a passage.)
-                    if turns.is_some_and(Pass::hurries) {
+                    if turns.is_some_and(|p| p.narrow() && p.hurries()) {
                         pace
                     } else {
                         slower
@@ -2635,7 +2633,7 @@ impl Regiments {
                 let ghost = self.stuck[i].through();
                 let full = step;
                 // (Those waiting by the way let one whose turn it is by.)
-                let step = if ghost || turns.is_some_and(|p| p.narrow() || p.out()) {
+                let step = if ghost || turns.is_some_and(Pass::through) {
                     step
                 } else {
                     crate::combat::pushing(step, self.crowd[i])
@@ -2752,7 +2750,7 @@ impl Regiments {
                         .friend_in_the_way(self, units, stances, i, next, dir)
                         .and_then(|j| match (turns, filing.of(j)) {
                             // (Those going through with it take turns.)
-                            (Some(a), Some(b)) if a.shares(b) => Err(Fx::ZERO),
+                            (Some(a), Some(b)) if a.shares(b) && !a.gone() => Err(Fx::ZERO),
                             _ => Ok(j),
                         });
                     // Following a friend marching on ahead (its route goes
@@ -2847,7 +2845,12 @@ impl Regiments {
                 }
                 let stepped = (self.position[i] - was).dot(dir).max(Fx::ZERO);
                 self.set_keep(i, KEEP_STEPPED, stepped > Fx::ZERO);
-                self.momentum[i] = ease_momentum(coasting, hundredths_per_second(stepped));
+                // (Hurrying over the open ground at either end is no charge.)
+                let run = match turns {
+                    Some(p) if p.hurries() && !p.narrow() => stepped.min(full),
+                    _ => stepped,
+                };
+                self.momentum[i] = ease_momentum(coasting, hundredths_per_second(run));
                 if ghost {
                     self.stuck[i].step_through();
                 } else if stepped * 4 < full

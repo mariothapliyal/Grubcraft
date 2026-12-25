@@ -172,7 +172,45 @@ fn run(real: &Real, report: &mut Report) {
     }
 }
 
+/// How much farther east the second army starts, in tiles: a fight goes
+/// very differently with where the armies meet, so it is played from each
+/// and judged by all together.
+const STARTS: [i32; 4] = [-3, 0, 3, 6];
+
 fn play(real: &Real, report: &mut Report, case: &Case) {
+    let mut seen = Seen::default();
+    let fight = case.who == Who::Foes;
+    let starts = if fight { &STARTS[..] } else { &[0] };
+    for &start in starts {
+        cross(real, report, case, start, &mut seen);
+    }
+    let name = case.name;
+    let off = percent(seen.off, seen.men);
+    report.metric(
+        format!("{name}: men off its edge, percent"),
+        format!("{off:.1}"),
+    );
+    let most = match case.bridge {
+        None => OFF_GATE,
+        Some(_) if case.bend > 0 => OFF_BENT,
+        Some(_) => OFF_BRIDGE,
+    };
+    report.check(
+        format!("{name}: under {most} percent of men off its edge"),
+        off < most,
+    );
+    let inside = percent(seen.inside, seen.men);
+    report.metric(
+        format!("{name}: men inside one of another regiment, percent"),
+        format!("{inside:.1}"),
+    );
+    report.check(
+        format!("{name}: regiments keep out of each other"),
+        inside < 3.0,
+    );
+}
+
+fn cross(real: &Real, report: &mut Report, case: &Case, east: i32, seen: &mut Seen) {
     let mut arena = Arena::new(TILES);
     if case.bridge.is_some() {
         arena.river(RIVER, 0..TILES as i32);
@@ -216,13 +254,12 @@ fn play(real: &Real, report: &mut Report, case: &Case) {
     let mut all = a;
     if case.who != Who::OneArmy {
         let owner = u8::from(case.who == Who::Foes);
-        let b = spawn(&mut world, owner, &placed(70, 1), back);
+        let b = spawn(&mut world, owner, &placed(70 + east, 1), back);
         orders.extend(send(real, &world, owner, &b, to(21), back, 2));
         all.extend(b);
     }
     let start = soldiers(&world, &all);
     report.tick(&mut world, &orders);
-    let mut seen = Seen::default();
     let mut done = None;
     for t in 1..=case.limit * TICKS_PER_SECOND {
         report.tick(&mut world, &[]);
@@ -234,9 +271,8 @@ fn play(real: &Real, report: &mut Report, case: &Case) {
             break;
         }
     }
-    let fight = case.who == Who::Foes;
     let name = case.name;
-    if !fight {
+    if case.who != Who::Foes {
         report.metric(format!("{name}: all over and standing"), seconds(done));
         report.check(
             format!("{name}: all over and standing within {} s", case.limit),
@@ -247,29 +283,6 @@ fn play(real: &Real, report: &mut Report, case: &Case) {
             soldiers(&world, &all) == start,
         );
     }
-    let off = percent(seen.off, seen.men);
-    report.metric(
-        format!("{name}: men off its edge, percent"),
-        format!("{off:.1}"),
-    );
-    let most = match case.bridge {
-        None => OFF_GATE,
-        Some(_) if case.bend > 0 => OFF_BENT,
-        Some(_) => OFF_BRIDGE,
-    };
-    report.check(
-        format!("{name}: under {most} percent of men off its edge"),
-        off < most,
-    );
-    let inside = percent(seen.inside, seen.men);
-    report.metric(
-        format!("{name}: men inside one of another regiment, percent"),
-        format!("{inside:.1}"),
-    );
-    report.check(
-        format!("{name}: regiments keep out of each other"),
-        inside < 3.0,
-    );
 }
 
 fn percent(n: u32, of: u32) -> f32 {
