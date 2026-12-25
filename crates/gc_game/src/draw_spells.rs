@@ -202,9 +202,9 @@ impl Running {
                 let [from, to] = l.at.map(|p| over(p, 2.6));
                 if l.harmony > 0 {
                     let more = f32::from(l.harmony) / 100.0;
-                    line(from, to, 0.34, (0.75 + more * 0.25).min(1.0), VIOLET)
+                    line(from, to, 0.5, (0.75 + more * 0.25).min(1.0), VIOLET)
                 } else {
-                    line(from, to, 0.2, 0.5, ICE)
+                    line(from, to, 0.28, 0.5, ICE)
                 }
             });
         let tuned = (self.world.structures().zip(self.world.economy()))

@@ -532,10 +532,12 @@ fn fs_ribbon(in: RibbonOut) -> @location(0) vec4<f32> {
     } else if band == BAND_THREAD {
         let y = v - 0.45 * sin(tiles * 2.1 + age * 9.0 + seed) * sin(3.14159 * u) - 0.2 * sin(tiles * 5.3 - age * 13.0);
         let w = 0.5 / max(in.look.y * 14.0, 1.0);
-        let line = exp(-(y * y) / (max(w, 0.12) * max(w, 0.12)));
+        let line = exp(-(y * y) / (max(w, 0.2) * max(w, 0.2)));
         let bead = pow(0.5 + 0.5 * cos((tiles * 0.7 - age * 2.6) * TURN * 0.5), 10.0);
         let head = smoothstep(grow + 0.02, grow - 0.02, u) * smoothstep(0.0, 0.06, u);
         own = (c * line * 1.1 + hot * line * bead * 4.0 + c * exp(-y * y * 5.0) * 0.18 * (1.0 - v * v)) * head;
+        // A dark sheath, or its light is lost over pale crystal ground.
+        ink = vec4<f32>(c * 0.06, 1.0) * (exp(-y * y * 4.5) * 0.9 * (1.0 - v * v) * head);
     } else if band == BAND_PILLAR {
         // From the ground (0) up.
         let streak = vnoise(vec2<f32>(v * 6.0 + seed, tiles * 0.7 - age * 5.0)) * 0.6 + 0.4;
