@@ -53,7 +53,8 @@ pub const GRAIN_SECS: u32 = 20;
 pub const GRAIN_GRUB: u32 = 100;
 /// The first upkeep of the Militia sent falls due after this long.
 pub const FREE_SECS: u32 = 180;
-/// Paid in place of a Militia that can't come: no supply, no room.
+/// Paid in place of a Militia that can't come (no supply, no room), or of
+/// showing the base of a rival who has none.
 pub const THANKS_GRUB: u32 = 60;
 /// How long the green must be stood on in all, and who frightens a hamlet:
 /// a player it is Hostile to, or a waking camp, this near (tiles).
@@ -246,13 +247,17 @@ impl World {
         }
     }
 
-    /// Whose regiments, that can fight and aren't broken, stand within
-    /// `tiles` of `at`, as a bitmask.
+    /// Whose regiments, that fight (no workers, no siege engines) and
+    /// aren't broken, stand within `tiles` of `at`, as a bitmask.
     fn armies_by(&self, at: FxVec2, tiles: i32) -> u8 {
         let regs = &self.regiments;
+        let engine = |unit: crate::UnitId| {
+            (self.roster.get(usize::from(unit)))
+                .is_some_and(|u| u.engine.is_some() || u.breaker.is_engine())
+        };
         (0..regs.alive.len())
             .filter(|&r| regs.fit(r) && near(regs.position[r], at, tiles))
-            .filter(|&r| !self.combat.civil_unit(regs.unit[r]))
+            .filter(|&r| !self.combat.civil_unit(regs.unit[r]) && !engine(regs.unit[r]))
             .fold(0, |m, r| m | 1 << regs.owner[r])
     }
 
@@ -335,8 +340,11 @@ impl World {
                     .map(|(n, c)| (n as u8, c.setup.at))
             }
             PleaKind::Guard => {
+                // (Not of an ally of theirs: that is for them to settle.)
                 let foes = self.stances.band_foes(band_of(k));
-                let afraid = self.armies_by(middle, FEAR_TILES) & foes != 0
+                let there = self.armies_by(middle, FEAR_TILES) & foes;
+                let afraid = (0..MAX_PARTIES as PlayerId)
+                    .any(|q| there >> q & 1 == 1 && self.stances.rival(p, q))
                     || (self.camps.list.iter())
                         .any(|c| c.mood == Mood::Awake && near(c.setup.at, middle, FEAR_TILES));
                 afraid.then_some((0, middle))
@@ -379,12 +387,14 @@ impl World {
         };
         let k = usize::from(plea.hamlet);
         let h = &self.hamlets.list[k];
-        if !h.standing() || self.hamlets.ledger.stance(k, p) < Stance::Neutral {
+        if !h.standing() || self.hamlets.ledger.stance(k, p) < Stance::Neutral || self.is_out(p) {
             return self.end_plea(p, PleaEnd::Lapsed);
         }
         let ours = |q: PlayerId| self.stances.allied(p, q);
+        // (Nobody the hamlet fights stands guard for it.)
+        let feared = self.stances.band_foes(band_of(k));
         let we_stand = |tiles| {
-            let there = self.armies_by(plea.at, tiles);
+            let there = self.armies_by(plea.at, tiles) & !feared;
             (0..MAX_PARTIES as PlayerId).any(|q| there >> q & 1 == 1 && ours(q))
         };
         let done = match plea.kind {
@@ -462,6 +472,8 @@ impl World {
                         at: crate::structures::footprint_centre(f),
                         until: self.tick + RUMOUR_SECS * TICKS_PER_SECOND,
                     });
+                } else if let Some(c) = &mut self.conquest {
+                    c.economy.refund(p, THANKS_GRUB, 0);
                 }
             }
         }

@@ -91,6 +91,8 @@ impl Default for Phase {
 pub struct Pilgrim {
     regiment: Option<RegimentHandle>,
     phase: Phase,
+    /// The end of the plea it last went to: one trip each.
+    helped: Option<u32>,
 }
 
 impl Pilgrim {
@@ -181,7 +183,15 @@ impl Pilgrim {
                 let standards =
                     lying(s, |at| at.distance(rally) <= REACH).map(|at| (Errand::Standard, at));
                 let plea = (s.world.plea(s.party))
-                    .filter(|p| matches!(p.kind, PleaKind::Guard | PleaKind::Toll))
+                    .filter(|p| match p.kind {
+                        PleaKind::Guard => true,
+                        // Nor is the rival there as far as it knows.
+                        PleaKind::Toll => !(s.view.last_seen()).any(|r| {
+                            s.view.rival(s.party, r.owner) && r.pos.distance(v2(p.at)) <= CLEAR
+                        }),
+                        PleaKind::SeedGrain | PleaKind::LeanWinter => false,
+                    })
+                    .filter(|p| self.helped != Some(p.until))
                     .map(|p| (Errand::Plea, v2(p.at)));
                 // A standard rots, a hamlet asks for a few minutes; a
                 // Shrine stays where it is.
@@ -234,6 +244,7 @@ impl Pilgrim {
             Errand::Plea => s.world.plea(s.party).map(|p| p.until),
             _ => None,
         };
+        self.helped = ends.or(self.helped);
         self.regiment = Some(r.handle);
         self.phase = Phase::Out {
             errand,

@@ -61,12 +61,18 @@ fn run(real: &Real, report: &mut Report) {
 
 pub(crate) fn game(real: &Real) -> Headless<'_> {
     let sides = [Faction::EmberClans, Faction::Brood];
-    game_on(real, MapSize::Medium, &sides, SEED)
+    game_on(real, MapSize::Medium, &sides, [SEED; 2])
 }
 
-fn game_on<'a>(real: &'a Real, size: MapSize, sides: &[Faction], seed: u64) -> Headless<'a> {
+/// A game on the map grown from the first seed, played from the second.
+fn game_on<'a>(
+    real: &'a Real,
+    size: MapSize,
+    sides: &[Faction],
+    [land, seed]: [u64; 2],
+) -> Headless<'a> {
     let tiles = size.conquest_tiles();
-    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, seed);
+    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, land);
     Headless::new(real, map, sides, seed)
 }
 
@@ -187,7 +193,7 @@ fn crowd(real: &Real, report: &mut Report) {
         Faction::EmberClans,
         Faction::Brood,
     ];
-    let game = game_on(real, MapSize::Large, &sides, SEED);
+    let game = game_on(real, MapSize::Large, &sides, [SEED; 2]);
     let mut ends = Vec::new();
     let mut asked = [0; 6];
     for _ in 0..2 {
@@ -256,7 +262,7 @@ fn ten_matches_answered() {
             [Faction::EmberClans, Faction::Brood],
             [Faction::CarrionConcord, Faction::Choir],
         ][n as usize % 2];
-        let game = game_on(&real, MapSize::Medium, &sides, SEED + n % 3);
+        let game = game_on(&real, MapSize::Medium, &sides, [SEED + n % 3, SEED + n]);
         let mut world = fresh(&game);
         let counts = computer_players(&game, &mut world, 16 * 60, |w, c| {
             w.tick(c);

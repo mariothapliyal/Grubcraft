@@ -49,7 +49,9 @@ pub fn thanks_words(kind: PleaKind) -> String {
         ),
         PleaKind::LeanWinter => "The gift counts twice".into(),
         PleaKind::Toll => {
-            format!("They show you that rival's base for {RUMOUR_SECS} seconds")
+            format!(
+                "They show you that rival's base for {RUMOUR_SECS} seconds ({THANKS_GRUB} Grub if it has none)"
+            )
         }
     }
 }

@@ -5,6 +5,7 @@ use crate::camps::CampSetup;
 use crate::hamlets::UPKEEP_SECS;
 use crate::pleas::*;
 use crate::relations::Deed;
+use crate::structures::Breaker;
 
 const HALL: (i32, i32) = (40, 60);
 const THEIR_HALL: (i32, i32) = (120, 120);
@@ -185,6 +186,11 @@ fn a_guard_on_the_green_wins_friendly_prices_for_a_while() {
     assert_eq!(w.plea(0).map(|p| p.kind), Some(PleaKind::Guard));
     let usual = w.hamlets.quote(0, 0, true).unwrap().marrow;
     spawn(&mut w, 0, SOLDIERS, MIDDLE.0, MIDDLE.1 - 4);
+    // An engine stands no guard.
+    let kind = core::mem::replace(&mut w.roster[usize::from(SOLDIERS)].breaker, Breaker::Siege);
+    run(&mut w, 5, &mut log);
+    assert_eq!(w.plea(0).unwrap().stood, 0);
+    w.roster[usize::from(SOLDIERS)].breaker = kind;
     run(&mut w, GUARD_SECS - 5, &mut log);
     assert!(w.plea(0).is_some(), "not a minute yet");
     run(&mut w, 8, &mut log);
@@ -194,6 +200,15 @@ fn a_guard_on_the_green_wins_friendly_prices_for_a_while() {
     assert!(w.hamlets.quote(0, 0, true).unwrap().marrow > usual);
     // (With the raider gone, or it would ask for a guard again.)
     w.regiments.despawn(raider);
+    // Unless they turn it Wary.
+    w.hamlets.ledger.remember(0, 0, Deed::Attacked, 1);
+    run(&mut w, 2, &mut log);
+    assert!(w.favour(0).is_some());
+    assert!(
+        w.hamlets
+            .quote(0, 0, true)
+            .is_none_or(|q| q.marrow <= usual)
+    );
     run(&mut w, FAVOUR_SECS + 3, &mut log);
     assert_eq!(w.favour(0), None);
 }

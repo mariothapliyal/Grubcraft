@@ -321,11 +321,11 @@ impl Hamlets {
     }
 
     /// The stance hamlet `k` prices things for `player` by: its own, or
-    /// Friendly while it owes them a favour (see [`crate::pleas`]).
+    /// Friendly while it owes them a favour and isn't Wary of them (see [`crate::pleas`]).
     fn price_stance(&self, k: usize, player: PlayerId) -> Stance {
-        match self.pleas.favours(k, player) {
-            true => Stance::Friendly,
-            false => self.ledger.stance(k, player),
+        match self.ledger.stance(k, player) {
+            Stance::Neutral if self.pleas.favours(k, player) => Stance::Friendly,
+            stance => stance,
         }
     }
 
