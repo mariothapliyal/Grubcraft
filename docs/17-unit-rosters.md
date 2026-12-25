@@ -79,11 +79,11 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
 | Hands | 1 | Worker | 50 / 0 | 1 | 12 | Clan Hall | 1 × 20 | 1 | 3.0 | 180 | 1.0 / 1.0 | 5 / 5 / 2 | 0 | — | |
 | Yari Ashigaru | 1 | Spear | 120 / 0 | 4 | 22 | Dojo | 28 × 9 | 8 | 3.0 | 60 | 0.75 / 0.85 | 25 / 45 / 2 | 20 | 60 | |
 | Yumi Ashigaru | 1 | Ranged | 130 / 0 | 3 | 22 | Dojo | 16 × 8 | 8 | 3.0 | 70 | 0.8 / 1.0 | 15 / 20 / 2 | 5 | 50 | 30, 4, 4.0 s, 32% |
-| Battering Ram | 1 | Siege | 100 / 0 | 4 | 25 | Ember Workshop | 1 × 300 | 1 | 2.0 | 45 | 1.5 / 3.0 | 20 / 10 / 40 | 0 | 50 | |
+| Battering Ram | 1 | Siege | 100 / 0 | 4 | 25 | Ember Workshop | 1 × 600 | 1 | 2.0 | 45 | 1.5 / 3.0 | 20 / 10 / 40 | 0 | 50 | |
 | Katana Samurai | 2 | Heavy | 160 / 40 | 5 | 30 | Dojo | 16 × 14 | 8 | 3.0 | 75 | 0.8 / 0.9 | 50 / 45 / 5 | 30 | 80 | |
 | Mounted Samurai | 2 | Cavalry | 180 / 40 | 5 | 32 | Stables | 8 × 30 | 4 | 6.5 | 140 | 1.4 / 2.0 | 40 / 30 / 6 | 80 | 70 | |
 | Yabusame Riders (new) | 2 | Cavalry | 170 / 40 | 5 | 30 | Stables | 8 × 22 | 4 | 6.0 | 140 | 1.4 / 2.0 | 30 / 25 / 3 | 20 | 60 | 24, 4, 3.5 s, 30% |
-| Ember Rocket Cart | 2 | Artillery | 150 / 60 | 4 | 35 | Ember Workshop | 4 × 25 | 4 | 2.0 | 40 | 2.5 / 2.5 | 5 / 10 / 2 | 0 | 45 | 60, 12, 10.0 s, 20% |
+| Ember Rocket Cart | 2 | Artillery | 150 / 60 | 4 | 35 | Ember Workshop | 4 × 75 | 4 | 2.0 | 40 | 2.5 / 2.5 | 5 / 10 / 2 | 0 | 45 | 60, 12, 10.0 s, 20% |
 | War Kite | 2 | Air | 140 / 40 | 3 | 28 | Kite Loft | 4 × 18 | 4 | 7.0 | 120 | 2.0 / 2.0 | 20 / 15 / 2 | 0 | 50 | 6, 5, 6.0 s, 50% |
 | Oni-Bound | 3 | Monster | 250 / 150 | 6 | 50 | Ancestor Shrine | 1 × 520 | 1 | 2.75 | 90 | 3.0 / 3.0 | 60 / 40 / 32 | 40 | 90 | |
 
@@ -108,7 +108,7 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
   - *Flags: anti-air.*
 - **Battering Ram**
   - **Siege Engine** · passive — Its blows only harm structures (×3.0 against Fortified). [ModifyStat]
-  - **Covered Roof** · passive — Takes 50% less damage from ranged volleys. [ModifyStat]
+  - **Stout Frame** · passive — Arrows do a fifth to it and soldiers' blades half, and it never routs. [ModifyStat]
   - *Flags: siege only.*
 - **Katana Samurai**
   - **Kiai** · autocast · 45 s · radius 6 — A battle shout as they meet the enemy, by themselves, at most every 45 s: enemy regiments within 6 tiles lose 12 morale; the samurai gain 5. [AreaPulse, ModifyMorale]
@@ -119,6 +119,7 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
 - **Yabusame Riders** (new)
   - **Parthian Shot** · passive — Can loose volleys while moving, at 75% accuracy; skirmishes by default (the Skirmish order is built since 2026-11-20; this ability, shooting on the move, is not yet). [ModifyStat]
 - **Ember Rocket Cart**
+  - **Stout Frame** · passive — Arrows do a fifth to it and soldiers' blades half, and it never routs. [ModifyStat]
   - **Rocket Salvo** · passive — Each volley also bursts at half strength on every other regiment within 3 tiles of where it lands, friends too. Cannot fire at regiments closer than 10 tiles. [Damage, AreaPulse]
   - **Screaming Fire** · passive — Regiments hit lose 4 extra morale per salvo. [ModifyMorale]
   - *Flags: friendly fire. Cannot fire at targets closer than 10 tiles (proposed min range).*
@@ -192,7 +193,7 @@ A swarm that changes shape mid-battle and feeds on the dead. **Metamorphosis** (
 | Mantid Reapers | 2 | Spear | 70 / 25 | 4 | 15 | Chitin Guard | 12 × 11 | 6 | 3.25 | 90 | 1.0 / 1.1 | 47 / 35 / 6 | 25 | 65 | |
 | Shellbacks | 2 | Heavy | 75 / 25 | 5 | 15 | Chitin Guard | 8 × 23 | 4 | 1.5 | 40 | 1.3 / 1.3 | 21 / 70 / 4 | 0 | 75 | 18, 3, 3.0 s, 40% |
 | Drone-Moths | 2 | Air | 100 / 25 | 3 | 25 | Moth Roost | 6 × 11 | 3 | 7.5 | 150 | 1.6 / 1.6 | 17 / 15 / 2 | 0 | 40 | 5, 4, 8.0 s, 50% |
-| Broodmother Bulk | 2 | Artillery | 160 / 60 | 4 | 35 | Gorge | 1 × 380 | 1 | 1.75 | 45 | 3.0 / 3.0 | 15 / 25 / 8 | 0 | 55 | 45, 10, 12.0 s, 30% |
+| Broodmother Bulk | 2 | Artillery | 160 / 60 | 4 | 35 | Gorge | 1 × 600 | 1 | 1.75 | 45 | 3.0 / 3.0 | 15 / 25 / 8 | 0 | 55 | 45, 10, 12.0 s, 30% |
 | Colossus Maw | 3 | Monster | 260 / 140 | 6 | 55 | Gorge | 1 × 600 | 1 | 2.5 | 70 | 3.5 / 3.5 | 55 / 35 / 28 | 50 | 95 | |
 
 Every Brood regiment hatches from a larva, which can come from any Hive or Hatchery Pit. Gnawers hatch at a Hive and tier-1 fighters at a Hatchery Pit, so the Pit is the Brood's barracks (2026-11-27, Mario: 11 regiments by 5:00 was too many). With the Pit and a Recruit's 30 s between regiments ([18](18-ai.md)), the AI's Brood have about 7 fighting regiments at 5:00 on Recruit (down from 10 or 11) and 6 on Veteran (down from 9 or 10). Dearer Skitterlings were tried and dropped: at 90 Grub and 3 supply the Brood won 3 of 192 Conquest games at Veteran, and at 75 Grub 35 of 192; at 65 they win 73 of 192, as before the Pit (75).
@@ -237,6 +238,7 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
   - **Antennae** · aura · radius 10 — Finds every regiment hiding within 10 tiles, however well it hides. [Reveal]
   - *Flags: flying, detector.*
 - **Broodmother Bulk**
+  - **Stout Frame** · passive — Arrows do a fifth to it and soldiers' blades half, and it never routs. [ModifyStat]
   - **Larva Sac** · passive — Each sac bursts over a 2-tile radius (can hit friends) and hatches a Spawnlings regiment at the impact point for 20 s. [SpawnVolley, Summon, AreaPulse]
   - *Flags: friendly fire.*
 - **Colossus Maw**
@@ -361,7 +363,7 @@ The Choir has no summoned units.
 
 ## 4 · The Carrion Concord
 
-Merchant-necromancers: cheap undead that never break, beside living specialists that do (all but the Ledger Clerks: no faction's workers rout). **The dead don't rout** (signature): undead regiments ignore morale. Instead they **crumble**: more than 30 tiles from every Reliquary and main building, one that was not summoned loses one model every 60 s, and they can only be reinforced with Tithe, never Grub. *Built: undead never rout, and Grub never refills them; crumbling and the Tithe refill came in 2026-11-21.*
+Merchant-necromancers: cheap undead that never break, beside living specialists that do (all but the Ledger Clerks: no faction's workers rout). **The dead don't rout** (signature): undead regiments ignore morale. Instead they **crumble**: more than 30 tiles from every Reliquary and main building, one that was not summoned loses one model every 60 s (a regiment of one great body, a tenth of it), and they can only be reinforced with Tithe, never Grub. *Built: undead never rout, and Grub never refills them; crumbling and the Tithe refill came in 2026-11-21.*
 
 ### Regiments
 
@@ -374,7 +376,7 @@ Merchant-necromancers: cheap undead that never break, beside living specialists 
 | Gravewardens (new) | 2 | Heavy | 170 / 40 | 5 | 30 | Ossuary | 12 × 18 | 6 | 2.5 | 55 | 0.9 / 1.0 | 45 / 50 / 6 | 15 | — | |
 | Debt Collectors | 2 | Cavalry | 190 / 50 | 5 | 34 | Guildhall | 6 × 34 | 3 | 6.0 | 120 | 1.5 / 2.1 | 45 / 40 / 7 | 70 | 65 | |
 | Lantern Wraiths | 2 | Air | 140 / 40 | 3 | 28 | Lantern Spire | 4 × 16 | 4 | 6.5 | 140 | 1.8 / 1.8 | 30 / 25 / 3 | 0 | — | 8, 3, 3.0 s, 40% |
-| Mausoleum Engine | 3 | Siege | 240 / 120 | 4 | 50 | Ossuary | 1 × 500 | 1 | 1.5 | 30 | 3.5 / 4.0 | 20 / 40 / 30 | 0 | — | 40, 14, 9.0 s, 30% |
+| Mausoleum Engine | 3 | Siege | 240 / 120 | 4 | 50 | Ossuary | 1 × 800 | 1 | 1.5 | 30 | 3.5 / 4.0 | 20 / 40 / 30 | 0 | — | 40, 14, 9.0 s, 30% |
 | The Insolvent | 3 | Monster | 260 / 150 | 6 | 55 | Ossuary | 1 × 640 | 1 | 2.5 | 60 | 3.5 / 3.5 | 50 / 35 / 30 | 40 | — | |
 
 **Summoned**
@@ -414,6 +416,7 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
   - **Undead** · passive — As above. [ModifyMorale]
   - *Flags: flying, undead.*
 - **Mausoleum Engine**
+  - **Stout Frame** · passive — Arrows do a fifth to it and soldiers' blades half, and it never routs. [ModifyStat]
   - **Interment** · autocast · 15 s · radius 10 — Raises up to 8 corpses nearby as a Bound Dead regiment for 30 s. [RaiseCorpses, Summon]
   - **Siege Engine** · passive — ×3.0 damage to Fortified structures. [ModifyStat]
   - *Flags: undead.*

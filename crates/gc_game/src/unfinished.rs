@@ -430,6 +430,7 @@ pub(crate) mod tests {
             unit_types: replays::UnitTypes {
                 field: Vec::new(),
                 conquest: names.clone(),
+                roster: names.len(),
             },
             capacity: Capacities { regiments: 64 },
             data_hash: 5,

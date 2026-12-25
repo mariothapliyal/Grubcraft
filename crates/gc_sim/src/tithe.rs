@@ -424,20 +424,18 @@ pub(crate) fn facing_foe(
 }
 
 impl Regiments {
-    /// Slot `i`'s last soldier crumbles away: to dust, so not one of the
+    /// Slot `i`'s last soldier (or a tenth of one great body) crumbles away: to dust, so not one of the
     /// tick's dead (no corpse, no Tithe, no mending).
     pub(crate) fn crumble_one(&mut self, i: usize, stats: &UnitStats) {
         let last = usize::from(self.models[i]);
         if last == 0 {
             return;
         }
-        let hp = self.hp[i * crate::MAX_MODELS as usize + last - 1];
+        let mut hp = u32::from(self.hp[i * crate::MAX_MODELS as usize + last - 1]);
         // One great body wears away; it doesn't fall to dust in one go.
-        let hp = if self.full_models[i] == 1 {
-            u32::from(hp).min(self.full_hp(i, stats).div_ceil(CRUMBLE_PARTS))
-        } else {
-            u32::from(hp)
-        };
+        if self.full_models[i] == 1 {
+            hp = hp.min(self.full_hp(i, stats).div_ceil(CRUMBLE_PARTS));
+        }
         let dead = self.deaths[i];
         self.take_damage(i, hp.max(1));
         self.deaths[i] = dead;

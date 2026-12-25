@@ -120,6 +120,9 @@ pub const ALL: u64 = ((KIAI << 1) - 1)
     | ANTENNAE
     | TALL;
 
+/// Set on a hero's shots alone, never on a unit: arrows of its own kind.
+const HERO_SHOT: u64 = 1 << 63;
+
 /// How near [`TERROR`] is felt, edge to edge, in tiles.
 pub const TERROR_TILES: i32 = 10;
 /// Morale lost, in tenths of a point a second.
@@ -250,12 +253,18 @@ pub(crate) fn from_on_high(usual: Fx) -> Fx {
     usual * HIGH_SIGHT / crate::vision::SIGHT
 }
 
-/// What a blow by `a` does to `d`, in percent, for the tricks of `a`;
-/// `broken`: `d` is running.
-pub(crate) fn blow_percent(a: &UnitStats, d: &UnitStats, broken: bool) -> u64 {
+/// What a blow by `a` (a `hero`?) does to `d`, in percent, for the tricks of
+/// both; `broken`: `d` is running.
+pub(crate) fn blow_percent(a: &UnitStats, hero: bool, d: &UnitStats, broken: bool) -> u64 {
     let mut percent = 100;
+    // Men and horses hack slowly at a siege weapon's timber, but charging
+    // horse rides down the crew of one that shoots.
+    let ridden_down = d.range > Fx::ZERO && a.can_wedge();
+    if d.has(ENGINE) && !hero && !a.has(MONSTER | ENGINE) && !ridden_down {
+        percent = ENGINE_BLADE_PERCENT;
+    }
     if broken && a.has(RIDE_DOWN) {
-        percent = RIDE_DOWN_PERCENT;
+        percent = percent * RIDE_DOWN_PERCENT / 100;
     }
     if a.has(SCYTHING) && d.has(MONSTER) {
         percent = percent * SCYTHING_PERCENT / 100;
@@ -263,13 +272,17 @@ pub(crate) fn blow_percent(a: &UnitStats, d: &UnitStats, broken: bool) -> u64 {
     percent
 }
 
-/// What the blades of `a` (no hero) do to `d`, in percent: men and horses
-/// hack slowly at a siege weapon's timber, but charging horse rides down
-/// the crew of one that shoots.
-pub(crate) fn timber_percent(a: &UnitStats, d: &UnitStats) -> u64 {
-    let ridden_down = d.range > Fx::ZERO && a.can_wedge();
-    if d.has(ENGINE) && !a.has(MONSTER | ENGINE) && !ridden_down {
-        ENGINE_BLADE_PERCENT
+/// The tricks a shot of `a`'s (a `hero`?) carries to where it lands.
+pub(crate) fn of_shot(a: &UnitStats, hero: bool) -> u64 {
+    if hero { a.tricks | HERO_SHOT } else { a.tricks }
+}
+
+/// What arrows with these `tricks` ([`of_shot`]) do to `d`, in percent: they
+/// stick in a siege weapon's timber, but a hero's, a monster's or another
+/// siege weapon's shots break it.
+pub(crate) fn arrow_percent(tricks: u64, d: &UnitStats) -> u64 {
+    if d.has(ENGINE) && tricks & (MONSTER | ENGINE | HERO_SHOT) == 0 {
+        ENGINE_ARROW_PERCENT
     } else {
         100
     }
