@@ -449,7 +449,9 @@ impl Water {
             state_map,
             blocks: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("water blocks"),
-                size: u64::from(across * across) * size_of::<Block>() as u64,
+                // (With the land past the map's edge.)
+                size: u64::from(across + 2 * crate::beyond::reach(tiles).div_ceil(BLOCK)).pow(2)
+                    * size_of::<Block>() as u64,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -585,19 +587,22 @@ impl Water {
             if top <= floor {
                 continue;
             }
-            let corner = |c: usize| (c as u32 * BLOCK) as f32;
-            let min = Vec3::new(corner(i % across), floor, corner(i / across));
-            let max = Vec3::new(min.x + BLOCK as f32, top, min.z + BLOCK as f32);
-            if !crate::aabb_visible(&planes, min, max) {
-                continue;
+            // The block, and its images past the map's edge.
+            let from = [i % across, i / across].map(|c| (c as u32 * BLOCK) as f32);
+            for (_, [x, z]) in crate::images(from, BLOCK as f32, m.tiles as f32) {
+                let min = Vec3::new(x, floor, z);
+                let max = Vec3::new(x + BLOCK as f32, top, z + BLOCK as f32);
+                if !crate::aabb_visible(&planes, min, max) {
+                    continue;
+                }
+                let near = eye.distance(eye.clamp(min, max));
+                // (Still water between two banks needs no fine mesh.)
+                let k = QUADS
+                    .iter()
+                    .position(|&(to, _)| near < to && !m.channel_only[i])
+                    .unwrap_or(QUADS.len() - 1);
+                lists[k].push([x, z, BLOCK as f32, QUADS[k].1 as f32]);
             }
-            let near = eye.distance(eye.clamp(min, max));
-            // (Still water between two banks needs no fine mesh.)
-            let k = QUADS
-                .iter()
-                .position(|&(to, _)| near < to && !m.channel_only[i])
-                .unwrap_or(QUADS.len() - 1);
-            lists[k].push([min.x, min.z, BLOCK as f32, QUADS[k].1 as f32]);
         }
         let mut all = Vec::with_capacity(lists.iter().map(Vec::len).sum());
         for (list, drawn) in lists.iter().zip(&mut self.drawn) {

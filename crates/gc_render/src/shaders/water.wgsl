@@ -295,7 +295,7 @@ fn wt_mirror(wp: vec3<f32>, r: vec3<f32>, sun: f32, off: f32) -> vec3<f32> {
             break;
         }
         let at = wp.xz + side * gone;
-        let ground = sample_height(vec2<i32>(at * g.map.x));
+        let ground = sample_height(vec2<i32>(fold(at) * g.map.x));
         let tree = textureSampleLevel(ecology, soft_sampler, at / tiles, 0.0).b;
         let top = ground + tree * 2.4;
         let y = wp.y + rise;

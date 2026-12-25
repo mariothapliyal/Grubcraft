@@ -339,9 +339,16 @@ impl Marks {
             return;
         }
         let dirty = &self.dirty;
+        // (A chunk past the map's edge, its number negative or too big, shows
+        // the marks of the one it mirrors.)
+        let own = |c: u32| {
+            let (c, n) = (c as i32, chunks_per_side as i32);
+            let c = if c < 0 { -1 - c } else { c };
+            (if c >= n { 2 * n - 1 - c } else { c }) as u32
+        };
         let seen = levels.iter().flatten().any(|&[cx, cz, _]| {
             dirty
-                .get((cz * chunks_per_side + cx) as usize)
+                .get((own(cz) * chunks_per_side + own(cx)) as usize)
                 .copied()
                 .unwrap_or(false)
         });

@@ -63,7 +63,7 @@ fn plant_look(entry: u32, at: vec2<f32>) -> vec2<u32> {
         return vec2<u32>(0u);
     }
     let own = 0.08 + 0.84 * hash2(at * 2.3 + vec2<f32>(5.0, 11.0));
-    if (seasons & (1u << PLANT_SNOW)) != 0u && snow_lying(look_byte(vec2<i32>(at))) > own {
+    if (seasons & (1u << PLANT_SNOW)) != 0u && snow_lying(look_on(at)) > own {
         return vec2<u32>(3u + countOneBits(seasons & ((1u << PLANT_SNOW) - 1u)), 1u);
     }
     if (seasons & (1u << PLANT_AUTUMN)) != 0u && g.air.w > own {
@@ -86,7 +86,7 @@ fn plant_growth(v: PlantIn) -> f32 {
     if own > 1.0 - PLANTS_LEFT {
         return 1.0;
     }
-    let cover = textureSampleLevel(land_map, soft_sampler, v.at / f32(textureDimensions(land_map).x), 0.0).r;
+    let cover = land_at(v.at).r;
     let gone = 0.15 + 0.5 * own;
     return 1.0 - smoothstep(gone - 0.1, gone + 0.1, cover);
 }
