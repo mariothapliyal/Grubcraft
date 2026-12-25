@@ -1882,7 +1882,6 @@ impl Running {
             self.push_clearing_marks();
             self.push_power_aim();
             self.push_rumour_aim();
-            let hm = &self.heightmap;
             self.siege.set_density(self.preset().effects_density());
             // Behind the menu its time stands still, as the particles' do.
             let siege_dt = if self.menu_open && self.online.is_none() {
@@ -1890,7 +1889,8 @@ impl Running {
             } else {
                 game_dt.as_secs_f32()
             };
-            (self.siege).advance(siege_dt, |p| hm.drawn_height(p.x, p.y));
+            let standing = standing!(self);
+            (self.siege).advance(siege_dt, |p| standing.base(p));
             self.settle_decks();
             self.note_building_looks();
             self.push_buildings();
@@ -2707,10 +2707,10 @@ impl Running {
             self.push_arrows(now);
             self.push_siege(&cull);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
-                let hm = &self.heightmap;
+                let standing = standing!(self);
                 let (reveal, fog) = (self.reveal_all, &self.fog);
                 self.aftermath.crows(
-                    |p| hm.drawn_height(p.x, p.y),
+                    |p| standing.base(p),
                     |at, radius| {
                         cull.sees(at, radius) && (reveal || fog.sees_at(Vec2::new(at.x, at.z)))
                     },

@@ -70,7 +70,7 @@ fn fg_patch(p: vec2<f32>) -> f32 {
 }
 
 // The spread of a land past which it hides all of the ground under it.
-const FG_INSIDE: f32 = 0.82;
+const FG_INSIDE: f32 = 0.88;
 
 // Whether a faction's land hides all of the ground under it at `xz`, whatever
 // its noise and its height do at the edge (`fg_land`'s cover is 1).
@@ -119,7 +119,7 @@ fn fg_clans(xz: vec2<f32>, dist: f32, dx: vec2<f32>, dy: vec2<f32>, px: f32) -> 
         let pick = hash2(cell + vec2<f32>(7.0, 3.0));
         var plot = 0.0;
         var ragged = 0.0;
-        if at.r > 0.6 && at.b * 63.75 > 3.6 && pick > 0.12 {
+        if at.r > 0.4 && at.b * 63.75 > 3.2 && pick > 0.12 {
             // Its edge breaks up into the paths between the plots.
             ragged = vnoise(xz * 6.0) * 0.6 + vnoise(xz * 13.0) * 0.4;
             let edge = 0.5 * FG_PLOT - max(abs(xz.x - mid.x), abs(xz.y - mid.y));
@@ -259,7 +259,9 @@ fn fg_choir(xz: vec2<f32>, dist: f32, dx: vec2<f32>, dy: vec2<f32>) -> FgKit {
 }
 
 fn fg_frayed(xz: vec2<f32>, spread: f32) -> f32 {
-    return spread + (fbm(xz * 0.3) - 0.5) * 0.5;
+    // Tongues and bays of a few tiles, and tufts of the ground under it left
+    // standing along the edge.
+    return spread + (fbm(xz * 0.3) - 0.5) * 0.5 + (fg_patch(xz * 1.7) - 0.5) * 0.3;
 }
 
 // The land at `xz`, if any: `spread`, `dist` and `px` as `faction_land` has
