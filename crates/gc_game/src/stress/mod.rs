@@ -34,6 +34,7 @@ mod bridge_flood;
 mod bridge_flood_armies;
 mod brigade;
 pub(crate) mod camps;
+mod carry_on;
 mod charges;
 mod column_of_march;
 mod company_turns;
@@ -125,6 +126,7 @@ const SCENARIOS: &[Scenario] = &[
     taking_turns::SCENARIO,
     bridge_flood::SCENARIO,
     bridge_flood_armies::SCENARIO,
+    carry_on::SCENARIO,
     dam_walkway::SCENARIO,
     dam_burst::SCENARIO,
     low_water::SCENARIO,

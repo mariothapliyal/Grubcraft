@@ -361,6 +361,7 @@ impl Nav {
             // Alike again: back on the others' grids, its own not brought up
             // to date first.
             self.view.copy_within(..MAX_PARTIES, first);
+            self.freed.water = true;
             self.drop_unwalked();
             let boxes = self.grids[0].groups(all);
             let boxes: Vec<[i32; 4]> = boxes.into_iter().map(|(g, _)| g).collect();
@@ -568,6 +569,11 @@ impl Nav {
             Change::Bridged(on) | Change::Exposed(on) => on,
             Change::Opened(open) => open,
         };
+        match change {
+            _ if !freed || changed.is_empty() => {}
+            Change::Built(_) | Change::Opened(_) => self.freed.built = true,
+            _ => self.freed.water = true,
+        }
         // Any route passing near a change is found again (walking the old
         // way meanwhile: if the change blocks it, the regiment stops at
         // the edge and looks again then), and, once ground is freed, any

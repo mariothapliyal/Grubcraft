@@ -1213,9 +1213,38 @@ number changed.
   width; nobody shares the deck with them.
 - **Gates and dam walkways:** the same rules.
 - **A bridge that falls** under a column: the men on it wash up as
-  before, and those waiting go round by another bridge.
+  before, and those waiting go round by another bridge, or wait for a
+  way if there is none.
 - **Computer players** move by the same orders, so they queue and share
   the deck without rules of their own.
+
+### When every way is shut
+
+A flood that shuts every ford, or a bridge that falls, used to end a
+regiment's order: it went as near as it could, stopped, and stood there
+for good. Now it keeps the order (`gc_sim::orders::Wait`).
+
+- It goes as near as it can and waits there.
+- When the water falls or freezes, or a bridge goes up, and that opens a
+  way, it sets out again on the same order: same place, same facing, same
+  attack-move.
+- Any new order ends the wait: a move, an attack, Halt or Brace. So does
+  running away.
+- One the water sweeps off a ford, or drops off a fallen bridge, comes
+  ashore and then carries on in the same way.
+- A friend that pushes past a waiting regiment moves it aside and it
+  walks back to its place, still waiting.
+- Orders queued behind the crossing wait too. A regiment a wall or a
+  cliff stops goes on to its next order, as before.
+- Only water does this, a full moat's included. A regiment told to go to
+  a place behind a gate or a wall doesn't walk in when that opens,
+  perhaps minutes after it was told to.
+- Waiting costs no search for a way. The regiments that wait are looked
+  at only in a tick in which ground came open, and then by whether the
+  two banks are joined, which the game knows already.
+
+`STRESS=carry-on` plays it with 12 regiments: at a flooded ford all are
+over 31 s after it opens, by a bridge put up later 25 s after.
 
 ### What it measured
 

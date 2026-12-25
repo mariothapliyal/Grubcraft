@@ -827,6 +827,15 @@ impl Brigades {
         regs.step_arc[i] = Fx::ZERO;
     }
 
+    /// Regiment slot `i` is in the water: it leaves its brigade, still on
+    /// its order (unless it has had another since the brigade last looked).
+    pub(crate) fn let_go(&mut self, regs: &mut Regiments, i: usize) {
+        let set = self.members[i].set;
+        if self.slot(regs, i).is_some() && regs.target[i].is_none_or(|t| t == set) {
+            self.release(regs, i);
+        }
+    }
+
     /// Regiment slot `i` leaves its brigade and marches on alone to where
     /// its order sent it.
     fn release(&mut self, regs: &mut Regiments, i: usize) {

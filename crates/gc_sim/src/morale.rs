@@ -498,6 +498,7 @@ pub(crate) fn rally_now(regs: &mut Regiments, i: usize) {
     regs.target[i] = None;
     regs.target_facing[i] = None;
     regs.pace[i] = regs.speed[i];
+    regs.set_wait(i, None);
 }
 
 /// Regiment `i` loses `points` of morale at once, as [`shift`] does, and

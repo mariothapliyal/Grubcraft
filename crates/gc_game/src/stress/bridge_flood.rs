@@ -106,12 +106,9 @@ fn run(real: &Real, report: &mut Report) {
     // the water.
     let mut on_span = 0;
     let mut washed_up = true;
-    // The regiments the fall caught (on the span, or routed by it), and the
-    // orders given again to those that came to a halt short of the far
-    // bank, washed up or rallied, as a player would. The rest go round on
-    // their own.
+    // The regiments the fall caught (on the span, or routed by it). Nobody
+    // is given another order: they pick themselves up and go round.
     let mut caught: Vec<RegimentHandle> = Vec::new();
-    let mut reordered = 0;
     // Regiment-ticks over the river, off the deck, after the first tick of
     // washing up.
     let mut in_river = 0u32;
@@ -141,18 +138,9 @@ fn run(real: &Real, report: &mut Report) {
             }));
         }
         if t > SET_OFF && t % SECOND == 0 {
-            for (i, &r) in column.iter().enumerate() {
-                let Some(v) = of(&world, &[r]).next() else {
-                    continue;
-                };
-                if v.morale == MoraleState::Routing && !caught.contains(&r) {
-                    caught.push(r);
-                }
-                let short = (goals[i] - v.position).length() > Fx::from_int(3);
-                let halted = !v.moving && v.morale != MoraleState::Routing;
-                if caught.contains(&r) && halted && short {
-                    orders.push(move_to(0, v.handle, goals[i]));
-                    reordered += 1;
+            for v in of(&world, &column) {
+                if v.morale == MoraleState::Routing && !caught.contains(&v.handle) {
+                    caught.push(v.handle);
                 }
             }
         }
@@ -235,7 +223,6 @@ fn run(real: &Real, report: &mut Report) {
         .max()
         .flatten();
     report.metric("regiments the fall caught", caught.len());
-    report.metric("orders given again to those halted short", reordered);
     report.metric("regiments short of the gap", behind.len());
     report.metric("slowest on its way round", seconds(slowest));
     report.metric("all across and standing", seconds(done));

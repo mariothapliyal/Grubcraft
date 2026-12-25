@@ -49,8 +49,13 @@ const HARD: &[Spell] = &[
 ];
 
 fn world() -> World {
+    world_with(true)
+}
+
+/// With the ford, or deep from end to end.
+fn world_with(forded: bool) -> World {
     let river = |i: i32| RIVER.contains(&(i / MAP));
-    let ford = |i: i32| river(i) && FORD.contains(&(i % MAP));
+    let ford = |i: i32| forded && river(i) && FORD.contains(&(i % MAP));
     let heights: Vec<u16> = (0..MAP * MAP)
         .map(|i| match () {
             _ if ford(i) => WATER - 40,
@@ -222,4 +227,16 @@ fn the_thaw_drops_those_on_the_ice_in_the_river() {
     assert_eq!(told, 1);
     assert!(!w.nav().walkable(0, mid(10, 31)), "deep again");
     assert!(!RIVER.contains(&row(&w, foot)), "out on a bank");
+}
+
+#[test]
+fn a_march_with_no_way_over_goes_on_when_the_river_freezes() {
+    let mut w = world_with(false);
+    let foot = spawn(&mut w, FOOT, 10, 26);
+    march(&mut w, foot, 10, 40);
+    until(&mut w, 60 * SECOND, |_| false);
+    assert!(row(&w, foot) < RIVER.start, "no way over");
+    until(&mut w, 14 * MINUTE + 30 * SECOND, |_| false);
+    assert!(w.flood().ice().thick());
+    assert!(row(&w, foot) >= RIVER.end, "over the ice");
 }

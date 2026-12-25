@@ -16,6 +16,7 @@
 
 use alloc::vec::Vec;
 
+use crate::brigades::Brigades;
 use crate::conquest::{Conquest, overlaps};
 use crate::drawn::DrawnPath;
 use crate::nav::Nav;
@@ -219,6 +220,7 @@ pub(crate) fn settle_ramps(
     changes: &mut Vec<([i32; 4], bool)>,
     structures: &Structures,
     nav: &mut Nav,
+    brigades: &mut Brigades,
     regs: &mut Regiments,
     units: &[UnitStats],
 ) {
@@ -235,7 +237,7 @@ pub(crate) fn settle_ramps(
     }
     if !fallen.is_empty() {
         nav.set_built_all(&fallen, true, regs);
-        crate::bridges::drop_from(&fallen, nav, regs, units, |p| {
+        crate::bridges::drop_from(&fallen, nav, brigades, regs, units, |p| {
             let at = (p.x.floor_int(), p.y.floor_int());
             structures.ramp_site_at(at).map_or(p, RampSetup::foot_point)
         });
