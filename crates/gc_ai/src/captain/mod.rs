@@ -484,6 +484,18 @@ pub struct Captain {
     withdrawn_at: Option<u32>,
     withdrawals: u32,
     standoff_since: u32,
+    /// Since when it has had no enemy standing in sight.
+    unseen_since: Option<u32>,
+    /// Since when both sides have only stood and watched over the water.
+    river_quiet_since: Option<u32>,
+    /// Since when a flood has held it behind the water.
+    crest_since: Option<u32>,
+    /// Since when some have stood at its bridgehead with nobody in the
+    /// water.
+    landed_since: Option<u32>,
+    /// Since when it has held a bridgehead with nobody in the water, nobody
+    /// fighting and nobody coming.
+    bridgehead_quiet_since: Option<u32>,
     /// Waiting behind the water for a flood's crest to pass (see
     /// [`crate::river`]).
     awaiting_crest: bool,
@@ -604,6 +616,11 @@ impl Captain {
             withdrawn_at: None,
             withdrawals: 0,
             standoff_since: 0,
+            unseen_since: None,
+            river_quiet_since: None,
+            crest_since: None,
+            landed_since: None,
+            bridgehead_quiet_since: None,
             awaiting_crest: false,
             watching_since: None,
             waiting_since: None,
@@ -745,6 +762,7 @@ impl Captain {
         }
         self.search = None;
         self.searched.clear();
+        self.unseen_since = None;
         self.read_sides(ctx);
         self.update_frame(ctx, &ours, &fighting);
         let now = view.tick;

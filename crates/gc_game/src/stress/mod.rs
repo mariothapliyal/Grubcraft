@@ -84,6 +84,7 @@ mod town;
 mod wall_line;
 mod wall_lost;
 mod walls;
+mod winding_river;
 
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -155,6 +156,7 @@ const SCENARIOS: &[Scenario] = &[
     research::SCENARIO,
     dropped::SCENARIO,
     high_water::SCENARIO,
+    winding_river::SCENARIO,
     prisoners::SCENARIO,
     camps::SCENARIO,
     hamlets::SCENARIO,

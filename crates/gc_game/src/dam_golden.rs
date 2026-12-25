@@ -26,20 +26,20 @@ use crate::conquest_golden::{Kit, main_of, regiments_of};
 use crate::headless::{Headless, Real};
 
 pub const NAME: &str = "conquest-dam-1v1";
-/// A grown map with a ford 30 tiles from the first start, toward the
-/// second (as `river_ai`'s dam test). One seed for the world and the map.
-const SEED: u64 = 11;
+/// A grown map with a river by the first start (as `river_ai`'s dam
+/// test). One seed for the world and the map.
+const SEED: u64 = 18;
 const MINUTES: u32 = 9;
 const FACTIONS: [Faction; 2] = [Faction::EmberClans, Faction::EmberClans];
 /// The first side's stores: enough for tier 2 and the dam at once.
 const STORES: (u32, u32) = (2_000, 600);
 /// The dam's line, bank to bank, and its walkway (standard, 4 deep): where
 /// a General drew one on this map.
-const DAM: ((i32, i32), (i32, i32)) = ((63, 99), (63, 104));
+const DAM: ((i32, i32), (i32, i32)) = ((44, 84), (49, 84));
 const WIDTH: u8 = 4;
 /// The tile of it over the river the second side hacks at, and where its
 /// soldiers are put down beside it, on the bank.
-const HACKED: (i32, i32) = (63, 101);
+const HACKED: (i32, i32) = (46, 84);
 /// How many regiments hack at the dam, and how far from the hacked tile
 /// they are set down, tiles.
 const HACKERS: usize = 3;
