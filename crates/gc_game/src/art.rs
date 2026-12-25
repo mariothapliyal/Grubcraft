@@ -7,7 +7,7 @@
 //! posing it each frame.
 
 use gc_assets::model::{BONE_TEXELS_PER_ROW, LODS, Models};
-use gc_render::{Cull, Figure, SHADOW_MIN_LOD, Shown, SoldierBatch, SoldierInstance};
+use gc_render::{Bend, Cull, Figure, SHADOW_MIN_LOD, Shown, SoldierBatch, SoldierInstance};
 use glam::{Vec2, Vec3};
 
 use crate::models::{Action, Pose};
@@ -79,6 +79,19 @@ impl Size {
             height,
             middle: height * 0.5,
             reach: reach.max(height) + REACH_ROOM,
+        }
+    }
+
+    /// A bridge's piece of this size, laid along `bend`. A tile of deck is
+    /// a hand thick and a tile wide, so it counts as a tile tall, or it would
+    /// be at its coarsest a few tiles from the camera.
+    fn bent(self, bend: &Bend) -> Size {
+        let stretched = bend.wide.max(bend.deep).max(bend.long).max(1.0);
+        let up = bend.high[0].abs().max(bend.high[1].abs());
+        Size {
+            height: self.height.max(1.0),
+            middle: self.middle,
+            reach: (self.reach + self.middle.abs()) * stretched + up,
         }
     }
 
@@ -235,6 +248,17 @@ impl Art {
     /// none when it is worth no drawing (see [`LodView::place`]).
     pub fn place(&self, model: usize, scale: f32, pos: Vec3) -> Option<Spot> {
         self.view.place(self.sizes[model].scaled(scale), pos)
+    }
+
+    /// The same for a piece of a bridge bent by `bend` (see
+    /// [`Size::bent`]). A deck's coarsest level is one flat face showing the
+    /// dark under its boards, so no piece goes that far down.
+    pub fn place_bent(&self, model: usize, bend: &Bend, pos: Vec3) -> Option<Spot> {
+        let spot = self.view.place(self.sizes[model].bent(bend), pos)?;
+        Some(Spot {
+            lod: spot.lod.min(LODS - 2),
+            ..spot
+        })
     }
 
     /// Gather the buckets into one instance list with a batch per bucket:

@@ -28,7 +28,8 @@ const LINE_MODELS: u16 = 9;
 const BRIDGE_WIDTH: f32 = gc_sim::drawn::BRIDGE_WIDTHS[0] as f32;
 /// How many one-tile bridge models lie side by side in the measure of a
 /// model's deck (two lanes, each with its rail on the outside). Drawn
-/// bridges are built from the timber kit's pieces instead (`bridge_kit`).
+/// bridges are built from a kit's pieces instead (`bridge_kit`), which
+/// `drawn_bridges_leave_their_deck_open` measures.
 const BRIDGE_LANES: f32 = 2.0;
 /// The narrowest dam a player can draw, in lanes across the flow
 /// (`gc_sim::rivers::dams::DAM_WIDTHS`): every lane a tile wide, the
@@ -318,6 +319,46 @@ fn passages_fit_the_widest_unit_and_a_column() {
         fixed.is_empty(),
         "fixed, so take them off clearance::KNOWN: {fixed:?}"
     );
+}
+
+/// The lantern of the timber kit in the repository hangs 0.3 tiles in from the
+/// rail at waist height: a stand-in, which the revamp's kits (none of whose
+/// lanterns hang so low) take the place of.
+const LOW_LANTERN: &str = "Bridge Lantern Post";
+
+/// Between the rails, posts, heads and crowns of every faction's bridge kit
+/// in the pack, the narrowest bridge leaves open what the widest unit and a
+/// column of line troops need.
+#[test]
+fn drawn_bridges_leave_their_deck_open() {
+    let data = crate::data::load();
+    let models = crate::models::load().expect("model pack");
+    let needed = (widest_body(&data, &models).0 + 2.0 * MARGIN).max(widest_column(&data).0);
+    let floor = crate::buildings::DECK_TOP;
+    let mut kits = 0;
+    for name in crate::bridge_kit::KITS {
+        let Some(kit) = crate::bridge_kit::BridgeKit::new(&models, name) else {
+            continue;
+        };
+        kits += 1;
+        for m in kit.along_the_edges() {
+            // It stands on the outer lane, whose middle is half a tile in.
+            let inner = blocked(&triangles(&models, m), 0, floor + BAND.0, floor + BAND.1)
+                .into_iter()
+                .fold(0.5, |inner: f32, (a, _)| inner.min(a));
+            let open = 2.0 * (BRIDGE_WIDTH / 2.0 - 0.5 + inner);
+            let piece = models.models[m].name();
+            println!("{piece}: {open:.2} open");
+            if open < needed - MARGIN && LOW_LANTERN == piece {
+                continue;
+            }
+            assert!(
+                open >= needed - MARGIN,
+                "{piece} leaves {open:.2} of the {needed:.2} tiles needed"
+            );
+        }
+    }
+    assert!(kits > 0, "no bridge kit in the pack");
 }
 
 /// The widest breach one struck wall tile can open in a Siege (docs/48,

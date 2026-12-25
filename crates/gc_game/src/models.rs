@@ -944,6 +944,16 @@ pub struct Look {
     pub scale: f32,
 }
 
+/// The tone byte a unit's body is drawn with: a siege engine, whole or
+/// wrecked, has one of its own, which no man is given.
+pub fn tone_of(tone: u8, engine: bool) -> u8 {
+    match tone {
+        _ if engine => gc_render::TONE_ENGINE,
+        gc_render::TONE_ENGINE => gc_render::TONE_NEUTRAL + 1,
+        tone => tone,
+    }
+}
+
 /// The look of a soldier whose stable look value is `seed`
 /// (`puppets::Soldier::look`).
 pub fn look(seed: u8) -> Look {
