@@ -892,7 +892,7 @@ impl Terrain {
 
     /// Whether the rivers stand anywhere but at the line, up or down.
     pub fn rivers_moved(&self) -> bool {
-        self.rivers.as_ref().is_some_and(|w| w.moves())
+        self.rivers.as_ref().is_some_and(crate::rivers::RiverWater::moves)
     }
 
     /// How far the river on the tile at `p` stands above the line, or,
