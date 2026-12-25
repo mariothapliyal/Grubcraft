@@ -50,11 +50,12 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 - `Running::frame` (`main.rs`) is the frame. `Running::step` (`turns.rs`) plays one simulation tick with everything that watches a tick. `Running::start_match` (`making.rs`) begins a match, a replay or a restaged battle; `Running::install` (`match_setup.rs`) puts the made one on screen.
 - `about_to_wait` (`input.rs`) decides pacing: poll and redraw, or wait until the next capped frame, or sleep while the window is hidden.
 
-The frame, the window and the network run on the main thread. Four things run beside it:
+The frame and the window run on the main thread. Five things run beside it:
 
 - **The match thread** (`gc_match::twin`, `match_thread.rs`). The match has two identical worlds a tick apart. The frame reads the front one; the thread plays the next tick on the other and does the computer players' thinking, and the two change places when the frame takes the tick. `GC_MATCH_THREAD=0` or a single core keeps everything in the frame.
 - **The making thread** (`making.rs`). Every match, replay and restaged battle started from the menu is made here (the map, the world, the pictures of the land, the computer players' terrain, and a saved match played on to where it stopped), while the loading screen is up.
 - **The rebuild thread** (`gc_match::rebuild`, `past.rs`). A replay on screen wound on to a later tick.
+- **The network thread** (`gc_net::Shared`). During an online match it answers packets and lets the host's turns come due, whatever the frame is doing. The frame still takes the turns and hands over orders.
 - **The saver thread** (`gc_replay::saver`). Writes each recording; the frame only says what is new.
 
 Smaller ones: map previews, the replay list, the search for a match to continue (`unfinished.rs`), the updater, audio, texture and world-map jobs, and the AI's battle rehearsals (`gc_ai` rehearsal on `gc_platform::thread::workers_leaving(2)`).
