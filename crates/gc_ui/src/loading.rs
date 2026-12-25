@@ -68,7 +68,7 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
     let banner_w = text_width(&card.title, 3) + 40;
     ui.banner(
         panel.x + (panel.w - banner_w) / 2,
-        panel.y - 14,
+        panel.y + 10,
         3,
         &card.title,
     );

@@ -268,11 +268,11 @@ impl PostGameScreen {
         ui.draw
             .rect(Rect::new(0, 0, ui.screen.0, ui.screen.1), theme::SCRIM);
         ui.panel(l.panel);
-        // Room for the banner: the panel less the length text on the right.
+        // Room for the title: the panel less the length text on the right.
         let room = (l.panel.w - 48 - 160 - 40).max(64);
         ui.banner(
-            l.panel.x + 24,
-            l.panel.y - 10,
+            l.panel.x + 8,
+            l.panel.y + 6,
             2,
             &fit(&self.data.headline, 2, room),
         );
@@ -459,7 +459,7 @@ impl PostGameScreen {
             l.battles.x,
             l.battles.y + 2,
             1,
-            theme::MADDER_INK,
+            theme::GOLD,
             "Biggest battles",
         );
         let mut event = None;
@@ -523,7 +523,7 @@ impl PostGameScreen {
         // Play both sides: the rounds take the room of the two stats.
         if let Some(rounds) = &self.data.rounds {
             ui.draw
-                .text_bold(area.x, area.y, 1, theme::MADDER_INK, "Both sides");
+                .text_bold(area.x, area.y, 1, theme::GOLD, "Both sides");
             for (k, line) in rounds.lines.iter().take(3).enumerate() {
                 let y = area.y + LINE_H + 4 + k as i32 * (LINE_H + 4);
                 ui.label(area.x, y, 1, theme::INK, &fit(line, 1, area.w));
@@ -544,7 +544,7 @@ impl PostGameScreen {
         ];
         for (k, (title, text)) in stats.into_iter().enumerate() {
             let y = area.y + k as i32 * (STATS_H / 2);
-            ui.draw.text_bold(area.x, y, 1, theme::MADDER_INK, title);
+            ui.draw.text_bold(area.x, y, 1, theme::GOLD, title);
             ui.label(area.x, y + LINE_H + 2, 1, theme::INK, &fit(text, 1, area.w));
         }
     }

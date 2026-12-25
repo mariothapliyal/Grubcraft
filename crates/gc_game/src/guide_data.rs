@@ -1717,7 +1717,6 @@ mod tests {
     /// reaches its last line.
     #[test]
     fn every_mechanics_entry_fits_the_guide_and_scrolls_to_its_end() {
-        use gc_ui::draw::SOLID;
         use gc_ui::guide::{Guide, GuideTab};
         use gc_ui::{Ui, UiInput};
 
@@ -1735,7 +1734,7 @@ mod tests {
                     ui.begin_frame(UiInput::default(), screen);
                     g.frame(&mut ui);
                     ui.end_frame();
-                    for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
+                    for q in ui.draw.quads.iter().filter(|q| q.ch().is_some()) {
                         assert!(
                             i32::from(q.pos[0]) + i32::from(q.size[0]) <= screen.0
                                 && i32::from(q.pos[1]) + 16 <= screen.1,
@@ -1744,7 +1743,7 @@ mod tests {
                         );
                     }
                     let mut glyphs: Vec<_> =
-                        ui.draw.quads.iter().filter(|q| q.glyph != SOLID).collect();
+                        ui.draw.quads.iter().filter(|q| q.ch().is_some()).collect();
                     glyphs.sort_by_key(|q| (q.pos[1], q.pos[0]));
                     text = glyphs.iter().filter_map(|q| q.ch()).collect();
                     let before = g.scroll();

@@ -2270,7 +2270,7 @@ impl Hud {
                 x,
                 strip.y + (strip.h - text_height(1)) / 2,
                 1,
-                theme::MADDER_INK,
+                theme::GOLD,
                 SHAPE_LABEL,
             );
         }

@@ -655,6 +655,42 @@ const RIDE_PICK_HEIGHT: f32 = 3.0;
 const MOST_FIRES_DRAWN: usize = 96;
 /// Thickness of the ground plate drawn under a selected regiment.
 const PLATE_HEIGHT: f32 = 0.05;
+
+/// The mark round a chosen regiment of `size` (width, depth): a bracket at
+/// each corner and a line along the front, on the ground.
+fn regiment_mark(
+    pos: Vec2,
+    facing: Vec2,
+    size: Vec2,
+    color: [u8; 4],
+    lift: f32,
+    out: &mut Vec<BoxInstance>,
+) {
+    const THICK: f32 = 0.14;
+    let side = Vec2::new(-facing.y, facing.x);
+    let half = size / 2.0;
+    let arm = (size * 0.3).min(Vec2::splat(1.2));
+    let mut piece = |x: f32, z: f32, w: f32, d: f32| {
+        out.push(BoxInstance {
+            pos: (pos + side * x + facing * z).to_array(),
+            facing: facing.to_array(),
+            size: [w, PLATE_HEIGHT, d],
+            color,
+            lift,
+        });
+    };
+    for x in [-1.0, 1.0] {
+        for z in [-1.0, 1.0] {
+            // The front is one whole line, so only the back has arms across.
+            if z < 0.0 {
+                piece(x * (half.x - arm.x / 2.0), z * half.y, arm.x, THICK);
+            }
+            let along = half.y - arm.y / 2.0;
+            piece(x * (half.x - THICK / 2.0), z * along, THICK, arm.y);
+        }
+    }
+    piece(0.0, half.y, size.x, THICK);
+}
 /// The command grid's default keys, slot by slot (`gc_ui::keys::Action`).
 const GRID_CODES: [KeyCode; gc_ui::hud::GRID_SLOTS] = [
     KeyCode::KeyQ,
@@ -2002,18 +2038,15 @@ impl Running {
                 && (selected || marked == Some(r.handle) || tower_target == Some(r.handle))
                 && ridden != Some(r.handle)
             {
-                self.instances.push(BoxInstance {
-                    pos: pos.to_array(),
-                    facing: facing.to_array(),
-                    size: [width + 0.3, PLATE_HEIGHT, depth + 0.3],
-                    color: if selected {
-                        // Darker than the team colour so the soldiers on it stand out.
-                        [cr / 2 + 20, cg / 2 + 20, cb / 2 + 20, 255]
-                    } else {
-                        [255, 40, 20, 255]
-                    },
-                    lift: up,
-                });
+                // Brighter than the team colour, to be seen on any ground.
+                let lit = |c: u8| 255 - (255 - c) / 4 * 3;
+                let color = if selected {
+                    [lit(cr), lit(cg), lit(cb), 255]
+                } else {
+                    [255, 40, 20, 255]
+                };
+                let size = Vec2::new(width + 0.5, depth + 0.5);
+                regiment_mark(pos, facing, size, color, up, &mut self.instances);
             }
             let stance = stance_of(&self.world, &r, stats);
             let block = block_of(&r, stats, pos, facing, under_trees, stance);
