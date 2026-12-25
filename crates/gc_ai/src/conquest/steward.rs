@@ -21,6 +21,7 @@ mod dikework;
 mod engineer;
 mod envoy;
 mod frontier;
+mod ground;
 mod heroes;
 mod meters;
 mod moatwork;
@@ -44,22 +45,13 @@ use super::Sense;
 use super::beat::Beat;
 use super::kit::{EconomyStyle, KitBuilding, KitUnit};
 use super::strategy::{Early, Fortify};
-use super::{marshal, menders, pace, placing, sovereign, spymaster};
+use super::{guarded_posts, marshal, menders, pace, placing, sovereign, spymaster};
 use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
 use crate::perception::{Class, Seen, segment_distance, to_fx, to_fx_vec, v2};
 
 /// Ticks between looks.
 const THINK_TICKS: u32 = TICKS_PER_SECOND / 2;
-/// The posts of the creep camps not yet cleared: nothing is built near
-/// them.
-fn guarded_posts(s: &Sense) -> Vec<Vec2> {
-    (s.view.camps().iter())
-        .filter(|c| c.mood != gc_sim::camps::Mood::Cleared)
-        .map(|c| v2(c.at))
-        .collect()
-}
-
 /// A node is served by a drop-off within this many tiles of it.
 const SERVE: f32 = 22.0;
 /// A seep this near a creep camp not yet cleared (tiles) is not built by:
@@ -232,6 +224,8 @@ pub struct Steward {
     mends: Vec<(StructureHandle, u32)>,
     /// The leave to train its level's pace has given it (see [`super::pace`]).
     leave: pace::Leave,
+    /// Where it sends no worker (see `ground`).
+    ground: ground::Ground,
     /// Nodes it found no spot to tune from.
     untunable: Vec<u16>,
     /// Where one more building that links sings best with the rest, when
@@ -381,6 +375,9 @@ impl Steward {
                 .iter()
                 .find(|m| m.stats.role == Role::Main)
                 .map(Mine::at);
+        }
+        if let Some(home) = self.home {
+            self.ground.update(s, &look, home);
         }
         let reaction = s.reaction;
         // A building waiting on its ground being cleared is still being
@@ -963,7 +960,10 @@ impl Steward {
                 .workers
                 .iter()
                 .any(|w| s.world.building_target(w.handle) == Some(m.view.handle));
-            if building || besieger && siegework::under_towers(s, m.at()) || self.raided(s, m.at())
+            if building
+                || besieger && siegework::under_towers(s, m.at())
+                || self.raided(s, m.at())
+                || !besieger && !line && self.deadly(look, m.at())
             {
                 continue;
             }
@@ -1363,9 +1363,10 @@ impl Steward {
             opening_more || grown
         };
         let more = || {
-            want_more
-                .then(|| self.production_type(s, look))
+            (!siege)
+                .then(|| self.missing_type(s, look))
                 .flatten()
+                .or_else(|| want_more.then(|| self.production_type(s, look)).flatten())
                 .map(|b| (b, self.inner_spot(look)))
         };
         // A Siege's supply comes from holdings, not housing, and it can't
@@ -1549,6 +1550,7 @@ impl Steward {
         free.into_iter()
             .filter(|p| !claimed.contains(p))
             .filter(|&p| look.mine.iter().any(|m| m.at().distance(p) <= SERVE))
+            .filter(|&p| !self.shuns(look, p))
             .min_by(|a, b| a.distance(home).total_cmp(&b.distance(home)))
     }
 
@@ -1627,6 +1629,37 @@ impl Steward {
             .filter(|b| !have(b.id))
             .max_by_key(|b| (fighters(b), std::cmp::Reverse(b.stats.cost_grub)))
             .or_else(|| options.max_by_key(|b| (fighters(b), std::cmp::Reverse(b.stats.cost_grub))))
+    }
+
+    /// A kind of barracks it could put up now that trains a class of soldier
+    /// its own barracks don't. (The Concord's Ossuary trains only pikes:
+    /// until its second barracks its army was all pikes.)
+    fn missing_type<'k>(&self, s: &Sense<'k>, look: &Look) -> Option<&'k KitBuilding> {
+        let classes = |b: BuildingId| {
+            let mut has = [false; 3];
+            for u in s.kit.trained_at(s.world, b) {
+                if u.fighter
+                    && u.unit.tier <= 1
+                    && !is_breaker(u)
+                    && let Some(k) = class_of(s, u.id)
+                {
+                    has[k] = true;
+                }
+            }
+            has
+        };
+        let mut has = [false; 3];
+        for m in (look.mine.iter()).filter(|m| m.stats.role == Role::Production) {
+            let c = classes(m.view.building);
+            has = std::array::from_fn(|k| has[k] || c[k]);
+        }
+        if has == [false; 3] || has == [true; 3] {
+            return None;
+        }
+        (s.kit.buildings.iter())
+            .filter(|b| b.stats.role == Role::Production && b.stats.tier <= 1)
+            .filter(|b| b.stats.upgrades_from.is_none())
+            .find(|b| (classes(b.id).iter().zip(has)).any(|(&new, old)| new && !old))
     }
 
     /// Whether a building the opening asks for is still to go up: its
@@ -1731,6 +1764,7 @@ impl Steward {
             .filter(|&p| look.mine.iter().all(|m| m.at().distance(p) > SERVE))
             .filter(|&p| theirs.iter().all(|t| t.distance(p) > SERVE + 6.0))
             .filter(|&p| foes.iter().all(|f| f.distance(p) > 20.0))
+            .filter(|&p| !self.shuns(look, p))
             // Nothing is built by a camp not yet cleared.
             .filter(|&p| guarded.iter().all(|g| g.distance(p) > GUARDED))
             .collect();
@@ -1966,6 +2000,21 @@ impl Steward {
         let mut mine: Vec<&Mine> = look.mine.iter().filter(|m| m.finished()).collect();
         if let Some(front) = rally.filter(|_| besieger) {
             mine.sort_by(|a, b| a.at().distance(front).total_cmp(&b.at().distance(front)));
+        }
+        // Anyone else at the one that trains what the army is shortest of:
+        // under a level's pace the first to buy took all the leave there
+        // was, and it was always the one with the cheapest soldiers.
+        if !besieger {
+            let total = (tally.by_class.iter().sum::<usize>()).max(1) as f32;
+            let need = |m: &Mine| {
+                (s.kit.units.iter())
+                    .filter(|u| u.fighter && u.unit.tier <= look.tier && !is_breaker(u))
+                    .filter(|u| s.world.trains(s.party, m.view.building, u.id))
+                    .filter_map(|u| class_of(s, u.id))
+                    .map(|k| mix[k] - tally.by_class[k] as f32 / total)
+                    .fold(-1.0, f32::max)
+            };
+            mine.sort_by_cached_key(|m| std::cmp::Reverse((need(m) * 1000.0) as i32));
         }
         for m in mine {
             if self.queued(p, m.view.handle) >= QUEUE {

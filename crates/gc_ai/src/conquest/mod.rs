@@ -204,6 +204,15 @@ fn other_starts<'a>(s: &'a Sense, home: Vec2) -> impl Iterator<Item = Vec2> + 'a
         .filter(move |p| p.distance(home) > OTHER_START)
 }
 
+/// The posts of the creep camps not yet cleared: nothing is built near
+/// them, and a lone regiment goes round them.
+fn guarded_posts(s: &Sense) -> Vec<Vec2> {
+    (s.view.camps().iter())
+        .filter(|c| c.mood != gc_sim::camps::Mood::Cleared)
+        .map(|c| crate::perception::v2(c.at))
+        .collect()
+}
+
 /// A Conquest mind's economy and army.
 pub struct Realm {
     kit: Arc<Kit>,

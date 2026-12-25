@@ -58,6 +58,8 @@ pub(crate) struct Met {
     pub lead: f32,
     /// When its first field work, wall and tower went up, in seconds.
     pub works: [Option<u32>; 3],
+    /// When it first saw a building of the other side's (seconds).
+    pub found: Option<u32>,
     /// Its workers, tier, unspent Grub and supply of fighters lost so far
     /// at each of [`MARKS`].
     pub state: Vec<[u32; 4]>,
@@ -137,6 +139,7 @@ pub(crate) fn meet(
     let (mut on, mut sum, mut looks) = (false, 0u64, 0u32);
     let mut cmds = Vec::new();
     let mut alive = HashMap::new();
+    let mut told = String::new();
     let name = |u: u16| {
         // (Creeps and hired companies come after the factions' units.)
         (real.data.conquest_units.get(usize::from(u))).map_or("creep or company", |u| u.name())
@@ -194,6 +197,9 @@ pub(crate) fn meet(
             alive = now;
         }
         for b in (world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
+            if b.owner == them as PlayerId && b.seen_by(me) {
+                met.found.get_or_insert(t / TICKS_PER_SECOND);
+            }
             let kind = match real.data.buildings[usize::from(b.building)].role() {
                 Role::Barricade | Role::Stakes => 0,
                 Role::Wall => 1,
@@ -202,6 +208,30 @@ pub(crate) fn meet(
             };
             if b.owner == me {
                 met.works[kind].get_or_insert(t / TICKS_PER_SECOND);
+            }
+        }
+        // What its scout is about, as it changes.
+        if diary
+            && let Some(scout) = minds
+                .iter()
+                .find(|m| m.party() == me)
+                .and_then(|m| m.realm())
+                .map(|r| &r.marshal.scout)
+        {
+            let at = scout
+                .regiment()
+                .and_then(|h| world.regiments.get(h))
+                .map(|r| r.position);
+            let note = scout.note(t);
+            if !note.starts_with("lost")
+                && (note != told || at.is_some() && t.is_multiple_of(20 * TICKS_PER_SECOND))
+            {
+                println!(
+                    "  {}s scout: {note} at {:?}",
+                    t / TICKS_PER_SECOND,
+                    at.map(|p| (p.x.floor_int(), p.y.floor_int()))
+                );
+                told = note;
             }
         }
         if diary && t.is_multiple_of(MINUTE) {
@@ -356,6 +386,16 @@ fn line(name: &str, mets: &[&Met]) {
             )
         });
     println!("{:<34} {}", "", works.collect::<Vec<_>>().join(", "));
+    let found: Vec<f32> = (mets.iter().filter_map(|m| m.found))
+        .map(|t| t as f32)
+        .collect();
+    println!(
+        "{:<34} found the enemy in {} of {} at {}",
+        "",
+        found.len(),
+        mets.len(),
+        spread(found, clock)
+    );
     let first = |f: fn(&(u32, u32)) -> u32| {
         (mets.iter().filter_map(|m| m.attacks.first()))
             .map(|a| f(a) as f32)
@@ -411,6 +451,11 @@ fn level_survey() {
     let medium = gc_ui::lobby::MapSize::Medium.conquest_tiles();
     // `SURVEY_MAP=0` plays the small map alone, 1 the grown one.
     let mut maps = vec![(0, 0), (6, medium)];
+    // `SURVEY_LAND=9` plays the grown land of that choice alone (7 plains,
+    // 8 mixed, 9 wild).
+    if let Ok(k) = std::env::var("SURVEY_LAND") {
+        maps = vec![(k.parse::<usize>().expect("a number"), medium)];
+    }
     if let Ok(k) = std::env::var("SURVEY_MAP") {
         maps = vec![maps[k.parse::<usize>().expect("a number")]];
     }
