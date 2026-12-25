@@ -104,6 +104,14 @@ pub(super) fn play(
     play_sized(real, report, (choice, castle), factions, attackers, ticks)
 }
 
+/// The seed every Siege here plays, unless a check needs more matches.
+const SEED: u64 = 11;
+/// How many 2v1s it plays at most to see an attacker up on the walls. In
+/// about one match in two nobody gets up: of seeds 11 to 18, four had
+/// somebody up with hills hiding armies and five without (2026-12-25), and
+/// the attackers won all sixteen.
+const CLIMB_MATCHES: u64 = 4;
+
 /// [`play`] with a fortress of `fortress` (on a map without its own works).
 pub(super) fn play_sized(
     real: &Real,
@@ -113,9 +121,23 @@ pub(super) fn play_sized(
     attackers: usize,
     ticks: Option<u32>,
 ) -> Played {
+    let place = (choice, fortress);
+    play_seeded(real, report, place, factions, attackers, ticks, SEED)
+}
+
+/// [`play_sized`] on the seed `seed`.
+fn play_seeded(
+    real: &Real,
+    report: &mut Report,
+    (choice, fortress): (usize, SiegeFortress),
+    factions: &[Faction],
+    attackers: usize,
+    ticks: Option<u32>,
+    seed: u64,
+) -> Played {
     let before = tagged_alloc::live_bytes(Tag::Sim);
     let (game, mut world, roles) = tagged_alloc::scope(Tag::Sim, || {
-        siege_plan::headless_sized(real, choice, factions, attackers, 11, fortress)
+        siege_plan::headless_sized(real, choice, factions, attackers, seed, fortress)
     });
     let mut minds = game.minds();
     for i in 0..factions.len() {
@@ -309,9 +331,18 @@ fn run(real: &Real, report: &mut Report) {
     let sides = [CarrionConcord, CarrionConcord, EmberClans];
     let strong = play(real, report, 0, &sides, 2, None);
     report_played(report, "2v1", &strong, Must::ALL);
+    let mut up = strong.up[0].len();
+    let mut played = 1;
+    while up == 0 && played < CLIMB_MATCHES {
+        let castle = (0, SiegeFortress::Castle);
+        let seed = SEED + played;
+        up = play_seeded(real, report, castle, &sides, 2, None, seed).up[0].len();
+        played += 1;
+    }
+    report.metric("2v1s played until an attacker was up on the walls", played);
     report.check(
-        "the 2v1 attackers get up on the walls",
-        !strong.up[0].is_empty(),
+        format!("the 2v1 attackers get up on the walls, in one of {CLIMB_MATCHES} matches"),
+        up > 0,
     );
 
     let sides = [Brood, Choir, EmberClans, CarrionConcord, Brood];
