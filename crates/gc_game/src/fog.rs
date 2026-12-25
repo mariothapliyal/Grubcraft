@@ -36,6 +36,69 @@ pub struct FogView {
     last: Option<(Instant, PlayerId)>,
     /// The renderer was last given no ground fog though the grid stands.
     hidden: bool,
+    mist: Mist,
+}
+
+/// How often the soft fog of the realistic look is moved on, and how long it
+/// takes to come most of the way to where the side's sight now ends.
+const MIST_EVERY: Duration = Duration::from_millis(50);
+const MIST_SECONDS: f32 = 0.35;
+/// How the soft fog spreads a tile's light over its neighbours, on either
+/// side of it: the edge is about five tiles from clear to dark.
+const MIST_SPREAD: [u32; 7] = [1, 6, 15, 20, 15, 6, 1];
+
+/// The fog of war as the realistic look draws it: the grid with its edges
+/// spread soft, easing after it, so a regiment's sight opens and closes like
+/// mist. Only a picture: what is in sight is the grid's to say.
+#[derive(Clone, Default)]
+struct Mist {
+    goal: Vec<u8>,
+    shown: Vec<u8>,
+    room: Vec<u32>,
+    last: Option<Instant>,
+}
+
+impl Mist {
+    /// Set out for `grid`, a map `tiles` across; be there at once if `now`.
+    fn aim(&mut self, grid: &[u8], tiles: usize, now: bool) {
+        let reach = MIST_SPREAD.len() / 2;
+        let spread = |at: usize, value: &dyn Fn(usize) -> u32| -> u32 {
+            (MIST_SPREAD.iter().enumerate())
+                .map(|(k, w)| w * value((at + k).saturating_sub(reach).min(tiles - 1)))
+                .sum()
+        };
+        self.room.clear();
+        for row in grid.chunks_exact(tiles) {
+            (self.room).extend((0..tiles).map(|x| spread(x, &|x| u32::from(row[x]))));
+        }
+        let whole: u32 = MIST_SPREAD.iter().sum::<u32>().pow(2);
+        self.goal.clear();
+        for y in 0..tiles {
+            self.goal.extend((0..tiles).map(|x| {
+                let sum = spread(y, &|y| self.room[y * tiles + x]);
+                ((sum + whole / 2) / whole) as u8
+            }));
+        }
+        if now || self.shown.len() != self.goal.len() {
+            self.shown.clone_from(&self.goal);
+        }
+    }
+
+    /// `dt` seconds on; whether anything moved.
+    fn ease(&mut self, dt: f32) -> bool {
+        let share = 1.0 - (-dt / MIST_SECONDS).exp();
+        let mut moved = false;
+        for (shown, &goal) in self.shown.iter_mut().zip(&self.goal) {
+            if *shown != goal {
+                let left = f32::from(goal) - f32::from(*shown);
+                // (At least a step, or it would never quite get there.)
+                let step = (left * share).abs().max(1.0).copysign(left);
+                *shown = (f32::from(*shown) + step).round() as u8;
+                moved = true;
+            }
+        }
+        moved
+    }
 }
 
 /// `side`'s bit in the marks of who has seen what.
@@ -143,7 +206,9 @@ impl FogView {
 
     /// Draw the ground for `side` if the match is in fog and it is
     /// `viewing` through its eyes, else without fog. Call it every frame;
-    /// it only redraws a few times a second.
+    /// it only redraws a few times a second. `soft` is the realistic look's
+    /// fog.
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         now: Instant,
@@ -152,6 +217,7 @@ impl FogView {
         side: PlayerId,
         tiles: u32,
         viewing: bool,
+        soft: bool,
     ) {
         if !(viewing && world.fog()) {
             renderer.set_fog(None);
@@ -162,11 +228,39 @@ impl FogView {
             .last
             .is_some_and(|(t, s)| s == side && now.duration_since(t) < EVERY)
         {
+            if soft {
+                self.drift(now, renderer);
+            }
             return;
         }
+        // (Another side's sight, or a new match's, is there at once.)
+        let same = self.side() == Some(side) && self.mist.last.is_some();
         self.last = Some((now, side));
         self.look(world, side, tiles);
-        renderer.set_fog(Some(&self.canvas.grid));
+        if !soft {
+            self.mist.last = None;
+            renderer.set_fog(Some(&self.canvas.grid));
+            return;
+        }
+        self.mist.aim(&self.canvas.grid, tiles as usize, !same);
+        if same {
+            self.drift(now, renderer);
+        } else {
+            self.mist.last = Some(now);
+            renderer.set_fog(Some(&self.mist.shown));
+        }
+    }
+
+    /// Move the soft fog on.
+    fn drift(&mut self, now: Instant, renderer: &mut Renderer) {
+        let dt = (self.mist.last).map_or(EVERY, |t| now.saturating_duration_since(t));
+        if self.hidden || dt < MIST_EVERY {
+            return;
+        }
+        self.mist.last = Some(now);
+        if self.mist.ease(dt.as_secs_f32()) {
+            renderer.set_fog(Some(&self.mist.shown));
+        }
     }
 
     /// After [`FogView::update`]: leave the ground fog undrawn, or draw it
@@ -177,7 +271,12 @@ impl FogView {
             renderer.set_fog(None);
             self.hidden = true;
         } else if std::mem::take(&mut self.hidden) {
-            renderer.set_fog(self.grid());
+            let soft = self.last.is_some() && self.mist.last.is_some();
+            renderer.set_fog(if soft {
+                Some(&self.mist.shown)
+            } else {
+                self.grid()
+            });
         }
     }
 
@@ -293,6 +392,22 @@ mod tests {
         let lit: Vec<usize> = (0..64).filter(|&i| f.grid[i] == 255).collect();
         assert_eq!(lit, vec![27, 28, 35, 36]);
         assert_eq!(f.grid[0], UNEXPLORED);
+    }
+
+    #[test]
+    fn the_soft_fog_spreads_the_edge_and_eases_after_it() {
+        let mut m = Mist::default();
+        let half: Vec<u8> = (0..256).map(|i| if i % 16 < 8 { 255 } else { 0 }).collect();
+        m.aim(&half, 16, true);
+        let row = m.shown[..16].to_vec();
+        assert!(row.is_sorted_by(|a, b| a >= b), "{row:?}");
+        assert_eq!((row[0], row[4], row[11], row[15]), (255, 255, 0, 0));
+        assert!((120..=180).contains(&row[7]) && (75..=135).contains(&row[8]));
+        // It is on its way for a while, and gets there.
+        m.aim(&[0; 256], 16, false);
+        assert!(m.ease(0.1) && (128..255).contains(&m.shown[0]));
+        while m.ease(0.1) {}
+        assert_eq!(m.shown, m.goal);
     }
 
     #[test]

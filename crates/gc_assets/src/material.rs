@@ -156,6 +156,15 @@ pub(crate) fn count(records: &[MaterialRecord], blocks: usize) -> Option<usize> 
     (n <= MAX_MATERIALS).then_some(n)
 }
 
+/// The same for tables already checked, whose maps may have been left out.
+pub(crate) fn counted(records: &[MaterialRecord], blocks: usize) -> usize {
+    if blocks == 0 {
+        records.len()
+    } else {
+        count(records, blocks).unwrap_or(0)
+    }
+}
+
 /// Material `n` of a pack with these `records`.
 pub(crate) fn nth(records: &[MaterialRecord], n: usize) -> MaterialRecord {
     (records.get(n).copied()).unwrap_or_else(|| MaterialRecord::plain(n))

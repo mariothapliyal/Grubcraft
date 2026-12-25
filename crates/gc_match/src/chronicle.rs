@@ -12,6 +12,7 @@
 use std::collections::VecDeque;
 
 use gc_ai::perception::v2;
+use gc_sim::economy::{GRUB_LOAD, MARROW_LOAD};
 use gc_sim::events::{Event, VolleyId};
 use gc_sim::structures::{Role, StructureHandle};
 use gc_sim::{MAX_PARTIES, PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitId, World};
@@ -28,12 +29,19 @@ pub const MIN_LOST: u32 = 20;
 /// Watch opens a battle this many seconds before its first death, to see
 /// the armies meet.
 pub const LEAD_IN_SECS: u32 = 10;
+/// A battle's moments are weighed so many seconds at a time.
+pub const FURY_SECS: u32 = 4;
+/// Regiments this near each other, in tiles, march as one army.
+const ARMY_TILES: f32 = 30.0;
+/// The most happenings and the most fallen regiments remembered: more than
+/// the longest match has, and 100 KB of each.
+const MOST_KEPT: usize = 4096;
 /// Volleys in the air remembered at once, to know who loosed each one when
 /// it lands; more than enough for six armies of archers and towers.
 const VOLLEYS: usize = 512;
 
 /// Each player's state at one moment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sample {
     /// Ticks since the start of the match.
     pub tick: u32,
@@ -45,6 +53,8 @@ pub struct Sample {
     pub army: [u32; MAX_PARTIES],
     /// Supply used.
     pub supply: [u32; MAX_PARTIES],
+    /// The middle of each player's biggest gathering of soldiers.
+    pub army_at: [Option<Vec2>; MAX_PARTIES],
 }
 
 /// One battle: deaths close together in time and place.
@@ -61,6 +71,22 @@ pub struct Battle {
     pub lost: [u32; MAX_PARTIES],
     /// The players' regiments that lost soldiers or killed in it.
     pub regiments: Vec<RegimentHandle>,
+    /// The moment to picture it at: the tick its deadliest
+    /// [`FURY_SECS`] seconds came to an end, where those deaths were, and
+    /// how many.
+    pub fury: Fury,
+    /// The spell of [`FURY_SECS`] now being counted: when it began, and
+    /// what it has cost so far.
+    pub spell: Fury,
+}
+
+/// A few seconds of a battle: the tick they ended on (or, of a spell under
+/// way, began on), the soldiers they cost, and the middle of their deaths.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fury {
+    pub tick: u32,
+    pub killed: u32,
+    pub at: Vec2,
 }
 
 impl Battle {
@@ -72,6 +98,23 @@ impl Battle {
     /// The tick Watch opens it at.
     pub fn watch_from(&self) -> u32 {
         self.first.saturating_sub(LEAD_IN_SECS * TICKS_PER_SECOND)
+    }
+
+    /// Count `lost` deaths at `at` towards its deadliest spell.
+    fn rage(&mut self, at: Vec2, lost: u32, tick: u32) {
+        if tick.saturating_sub(self.spell.tick) >= FURY_SECS * TICKS_PER_SECOND {
+            self.spell = Fury {
+                tick,
+                killed: 0,
+                at,
+            };
+        }
+        let s = &mut self.spell;
+        s.at = (s.at * s.killed as f32 + at * lost as f32) / (s.killed + lost).max(1) as f32;
+        s.killed += lost;
+        if s.killed > self.fury.killed {
+            self.fury = Fury { tick, ..*s };
+        }
     }
 
     /// The parties that lost soldiers in it.
@@ -94,6 +137,50 @@ pub struct Deeds {
     pub routs: u32,
     /// Whether it was still on the field at the end (or when last seen).
     pub alive: bool,
+}
+
+/// A regiment killed to the last soldier.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FallenRegiment {
+    pub tick: u32,
+    pub owner: PlayerId,
+    pub unit: UnitId,
+    pub at: Vec2,
+}
+
+/// What one hired hero did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeroDeeds {
+    pub owner: PlayerId,
+    pub unit: UnitId,
+    /// The highest level it reached.
+    pub level: u8,
+    /// Times it fell.
+    pub falls: u32,
+    /// Whether it lay dead when last seen.
+    pub dead: bool,
+}
+
+/// Something the whole field heard of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    /// A river's great flood came.
+    GreatFlood,
+    /// A dam gave way.
+    DamBurst,
+    /// The ice broke under an army.
+    IceBroke,
+    /// A player's building came down: its type.
+    BuildingFell { owner: PlayerId, building: u16 },
+    /// A hero fell.
+    HeroFell { owner: PlayerId, unit: UnitId },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Happening {
+    pub tick: u32,
+    pub at: Vec2,
+    pub what: What,
 }
 
 /// A regiment as it stood at the end of the last tick, to place the deaths
@@ -162,6 +249,47 @@ fn clock_left(end: Option<u32>, now: u32, since: u32) -> Option<u32> {
     (left > 0).then_some(left / TICKS_PER_SECOND)
 }
 
+/// Ticks in one of the slots a player's income is kept in, a minute's worth.
+const RATE_SLOT: u32 = 5 * TICKS_PER_SECOND;
+const RATE_SLOTS: usize = 12;
+/// A rise in one tick of more than this many workers' loads at once is a
+/// lump (an order taken back, a prize), not income.
+const LUMP_LOADS: u32 = 4;
+
+/// What each player's workers and tolls brought in over the last minute.
+#[derive(Clone, Default)]
+struct Rates {
+    /// The tick of the first rise it could have seen, and the slot being
+    /// filled (tick / [`RATE_SLOT`]).
+    since: Option<u32>,
+    slot: u32,
+    /// Grub and Marrow by slot (round and round) and player.
+    slots: [[[u32; 2]; MAX_PARTIES]; RATE_SLOTS],
+}
+
+impl Rates {
+    /// Tick `tick` begins: slots a minute old are emptied.
+    fn turn_to(&mut self, tick: u32) {
+        self.since.get_or_insert(tick);
+        let slot = tick / RATE_SLOT;
+        let passed = slot.saturating_sub(self.slot).min(RATE_SLOTS as u32);
+        for k in 0..passed {
+            self.slots[(slot - k) as usize % RATE_SLOTS] = Default::default();
+        }
+        self.slot = slot;
+    }
+
+    fn add(&mut self, p: usize, rise: [u32; 2]) {
+        let load = [GRUB_LOAD, MARROW_LOAD];
+        let into = &mut self.slots[self.slot as usize % RATE_SLOTS][p];
+        for ((sum, rise), load) in into.iter_mut().zip(rise).zip(load) {
+            if rise <= LUMP_LOADS * load {
+                *sum += rise;
+            }
+        }
+    }
+}
+
 /// The chronicle of one match. Feed it every tick with [`Chronicle::observe`].
 #[derive(Clone, Default)]
 pub struct Chronicle {
@@ -181,6 +309,7 @@ pub struct Chronicle {
     /// since the last sample.
     banked: [Option<(u32, u32)>; MAX_PARTIES],
     gained: [u32; MAX_PARTIES],
+    rates: Rates,
     /// Who loosed each volley still in the air, oldest first.
     volleys: VecDeque<(VolleyId, RegimentHandle)>,
     /// Every regiment after the last tick, and after this one, by slot.
@@ -195,6 +324,12 @@ pub struct Chronicle {
     /// Set once the Siege is decided, which ends its moments: the seconds
     /// that were then left on its clock, if it had any to run.
     decided: Option<Option<u32>>,
+    fallen: Vec<FallenRegiment>,
+    heroes: Vec<HeroDeeds>,
+    happenings: Vec<Happening>,
+    /// Every building after the last tick: its party, type and middle (one
+    /// that has fallen is gone from the world when its event is read).
+    standing: Vec<(StructureHandle, PlayerId, u16, Vec2)>,
 }
 
 /// The regiment `h` in a list kept by slot, if that slot still holds it.
@@ -238,6 +373,7 @@ impl Chronicle {
         }
         self.read_events(world, tick);
         self.read_siege(world, tick);
+        self.note_happenings(world, tick);
         std::mem::swap(&mut self.last, &mut self.now);
         self.close_quiet(tick);
         if tick > 0 && tick.is_multiple_of(SAMPLE_SECS * TICKS_PER_SECOND) {
@@ -327,16 +463,38 @@ impl Chronicle {
         &self.siege
     }
 
+    /// The Grub and Marrow player `p` takes in a minute, going by the last
+    /// one, without lumps such as an order taken back. A young match counts
+    /// what time there has been.
+    pub fn income_rate(&self, p: PlayerId, tick: u32) -> [u32; 2] {
+        let minute = 60 * TICKS_PER_SECOND;
+        let seen = tick.saturating_sub(self.rates.since.unwrap_or(tick));
+        let seen = seen.clamp(minute / 3, minute);
+        [0, 1].map(|which| {
+            let slots = self.rates.slots.iter();
+            let sum: u32 = slots
+                .filter_map(|s| s.get(usize::from(p)).map(|g| g[which]))
+                .sum();
+            sum * minute / seen
+        })
+    }
+
     /// Count what each player banked this tick: any rise in their Grub and
     /// Marrow (spending only ever lowers them).
     fn bank(&mut self, world: &World) {
         let Some(economy) = world.economy() else {
             return;
         };
+        self.rates.turn_to(world.tick_count());
         for p in 0..self.players {
             let (grub, marrow) = economy.store(p as PlayerId);
             if let Some((was_grub, was_marrow)) = self.banked[p] {
-                self.gained[p] += grub.saturating_sub(was_grub) + marrow.saturating_sub(was_marrow);
+                let rise = [
+                    grub.saturating_sub(was_grub),
+                    marrow.saturating_sub(was_marrow),
+                ];
+                self.gained[p] += rise[0] + rise[1];
+                self.rates.add(p, rise);
             }
             self.banked[p] = Some((grub, marrow));
         }
@@ -386,6 +544,77 @@ impl Chronicle {
         for e in world.events() {
             if let Event::Losses { regiment, lost } = *e {
                 self.losses(regiment, u32::from(lost), tick);
+            }
+        }
+    }
+
+    fn happened(&mut self, tick: u32, at: Vec2, what: What) {
+        if self.happenings.len() < MOST_KEPT {
+            self.happenings.push(Happening { tick, at, what });
+        }
+    }
+
+    /// The heroes' levels and falls, and what the whole field heard of.
+    fn note_happenings(&mut self, world: &World, tick: u32) {
+        for h in world.heroes() {
+            if usize::from(h.owner) >= self.players {
+                continue;
+            }
+            let known = (self.heroes.iter()).position(|d| (d.owner, d.unit) == (h.owner, h.unit));
+            let k = known.unwrap_or_else(|| {
+                self.heroes.push(HeroDeeds {
+                    owner: h.owner,
+                    unit: h.unit,
+                    level: h.level,
+                    falls: 0,
+                    dead: false,
+                });
+                self.heroes.len() - 1
+            });
+            let d = &mut self.heroes[k];
+            d.level = d.level.max(h.level);
+            let fell = h.dead() && !d.dead;
+            d.dead = h.dead();
+            if fell {
+                d.falls += 1;
+                let (owner, unit) = (h.owner, h.unit);
+                self.happened(tick, v2(h.at), What::HeroFell { owner, unit });
+            }
+        }
+        for e in world.events() {
+            let tile = |(x, y): (i32, i32)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            match *e {
+                Event::GreatFlood { .. } => self.happened(tick, Vec2::ZERO, What::GreatFlood),
+                Event::DamBurst { at, .. } => self.happened(tick, tile(at), What::DamBurst),
+                // (Once a minute at most: it goes on breaking under an army.)
+                Event::IceBroke { at }
+                    if !(self.happenings.iter().rev())
+                        .take_while(|h| h.tick + 60 * TICKS_PER_SECOND > tick)
+                        .any(|h| h.what == What::IceBroke) =>
+                {
+                    self.happened(tick, tile(at), What::IceBroke);
+                }
+                Event::Fallen { structure } => {
+                    let was = self.standing.iter().find(|s| s.0 == structure);
+                    if let Some(&(_, owner, building, at)) = was
+                        && usize::from(owner) < self.players
+                    {
+                        self.happened(tick, at, What::BuildingFell { owner, building });
+                    }
+                }
+                _ => {}
+            }
+        }
+        // (Buildings are few and seldom new: once a second is often enough,
+        // and one that rose and fell within it is no loss to the tale.)
+        if tick.is_multiple_of(TICKS_PER_SECOND) {
+            self.standing.clear();
+            if let Some(all) = world.structures() {
+                self.standing.extend(all.iter().map(|s| {
+                    let half = Vec2::new(f32::from(s.width), f32::from(s.depth)) * 0.5;
+                    let at = Vec2::new(s.tile.0 as f32, s.tile.1 as f32) + half;
+                    (s.handle, s.owner, s.building, at)
+                }));
             }
         }
     }
@@ -448,12 +677,20 @@ impl Chronicle {
         {
             self.credit(f, melee);
         }
-        if by_slot(&self.now, h, |r| r.handle).is_none()
-            && let Some((_, k)) = by_slot(&self.deeds_at, h, |d| d.0)
-        {
-            self.deeds[k].alive = false;
-        }
         let players = self.players;
+        if by_slot(&self.now, h, |r| r.handle).is_none() {
+            if let Some((_, k)) = by_slot(&self.deeds_at, h, |d| d.0) {
+                self.deeds[k].alive = false;
+            }
+            if usize::from(victim.owner) < players && self.fallen.len() < MOST_KEPT {
+                self.fallen.push(FallenRegiment {
+                    tick,
+                    owner: victim.owner,
+                    unit: victim.unit,
+                    at: victim.at,
+                });
+            }
+        }
         let owner = usize::from(victim.owner);
         let foe_owner = foe.and_then(|f| self.find(f)).map(|f| usize::from(f.owner));
         // Only fights a player is in: a camp's creeps fighting nobody's
@@ -486,6 +723,11 @@ impl Chronicle {
                 reach: 0.0,
                 lost: [0; MAX_PARTIES],
                 regiments: Vec::new(),
+                fury: Fury::default(),
+                spell: Fury {
+                    tick,
+                    ..Fury::default()
+                },
             });
             self.open.len() - 1
         });
@@ -495,6 +737,7 @@ impl Chronicle {
         b.centre = (b.centre * before + at * lost as f32) / (before + lost as f32);
         b.reach = b.reach.max(b.centre.distance(at));
         b.last = tick;
+        b.rage(at, lost, tick);
         b.lost[usize::from(victim.owner).min(MAX_PARTIES - 1)] += lost;
         let fought = (usize::from(victim.owner) < players).then_some(victim.handle);
         for h in fought.into_iter().chain(foe) {
@@ -547,7 +790,31 @@ impl Chronicle {
                 None => u32::from(r.models),
             };
         }
+        for p in 0..self.players {
+            let men =
+                |r: &gc_sim::RegimentView| usize::from(r.owner) == p && !world.is_worker(r.handle);
+            let army: Vec<(Vec2, f32)> = (world.regiments.iter().filter(men))
+                .map(|r| (v2(r.position), f32::from(r.models)))
+                .collect();
+            s.army_at[p] = gathering(&army);
+        }
         self.samples.push(s);
+    }
+
+    /// The players' regiments killed to the last soldier, in the order they
+    /// fell.
+    pub fn fallen(&self) -> &[FallenRegiment] {
+        &self.fallen
+    }
+
+    /// What each hired hero did, in the order they were first seen.
+    pub fn heroes(&self) -> &[HeroDeeds] {
+        &self.heroes
+    }
+
+    /// What the whole field heard of, in the order it happened.
+    pub fn happenings(&self) -> &[Happening] {
+        &self.happenings
     }
 
     /// Every battle kept, the biggest (most soldiers killed) first. One
@@ -580,6 +847,19 @@ impl Chronicle {
     }
 }
 
+/// The middle of the biggest gathering among regiments standing at these
+/// places with so many soldiers each; `None` of none.
+fn gathering(army: &[(Vec2, f32)]) -> Option<Vec2> {
+    let near = |c: Vec2| {
+        (army.iter()).filter(move |(at, _)| at.distance_squared(c) <= ARMY_TILES * ARMY_TILES)
+    };
+    let (heart, _) = (army.iter())
+        .map(|&(c, _)| (c, near(c).map(|r| r.1).sum::<f32>()))
+        .reduce(|a, b| if b.1 > a.1 { b } else { a })?;
+    let (sum, men) = near(heart).fold((Vec2::ZERO, 0.0), |(s, n), &(at, m)| (s + at * m, n + m));
+    Some(if men > 0.0 { sum / men } else { heart })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,6 +875,31 @@ mod tests {
         assert_eq!(clock_left(None, 60 * s, 0), None);
     }
 
+    #[test]
+    fn an_army_is_its_biggest_gathering() {
+        let v = Vec2::new;
+        assert_eq!(gathering(&[]), None);
+        let army = [
+            (v(0.0, 0.0), 30.0),
+            (v(100.0, 0.0), 20.0),
+            (v(110.0, 0.0), 20.0),
+        ];
+        assert_eq!(gathering(&army), Some(v(105.0, 0.0)));
+    }
+
+    #[test]
+    fn a_battle_is_pictured_at_its_deadliest_seconds() {
+        let mut c = Chronicle::new(2);
+        let t = TICKS_PER_SECOND;
+        c.join(last(0, 0, 10.0), None, 5, t);
+        c.join(last(0, 0, 12.0), None, 12, 10 * t);
+        c.join(last(1, 1, 16.0), None, 12, 11 * t);
+        c.join(last(0, 0, 10.0), None, 9, 20 * t);
+        let fury = c.open[0].fury;
+        assert_eq!((fury.tick, fury.killed), (11 * t, 24));
+        assert!((fury.at.x - 14.0).abs() < 0.01);
+    }
+
     fn last(index: u32, owner: PlayerId, x: f32) -> Last {
         Last {
             handle: RegimentHandle {
@@ -606,6 +911,26 @@ mod tests {
             at: Vec2::new(x, 0.0),
             foe: None,
         }
+    }
+
+    #[test]
+    fn income_is_the_last_minutes_and_an_order_taken_back_is_none() {
+        let mut c = Chronicle::new(2);
+        let t = TICKS_PER_SECOND;
+        for tick in 0..120 * t {
+            c.rates.turn_to(tick);
+            if tick % t == 0 {
+                c.rates.add(1, [GRUB_LOAD, 0]);
+            }
+        }
+        // The slot being filled is the twelfth, full on its last tick.
+        assert_eq!(c.income_rate(1, 120 * t - 1), [60 * GRUB_LOAD, 0]);
+        assert_eq!(c.income_rate(0, 120 * t - 1), [0, 0]);
+        c.rates.add(1, [400, 100]);
+        assert_eq!(c.income_rate(1, 120 * t - 1), [60 * GRUB_LOAD, 0]);
+        // A minute with nothing coming in empties it.
+        c.rates.turn_to(181 * t);
+        assert_eq!(c.income_rate(1, 181 * t), [0, 0]);
     }
 
     #[test]

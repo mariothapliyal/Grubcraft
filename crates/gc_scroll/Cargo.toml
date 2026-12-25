@@ -1,0 +1,15 @@
+[package]
+name = "gc_scroll"
+description = "The war scroll: a match's tale painted in ink on paper, as one tall picture, with no GPU code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gc_type.workspace = true
+glam.workspace = true
+
+[lints]
+workspace = true

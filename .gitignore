@@ -4,3 +4,6 @@
 .claude/worktrees/
 /logs/
 __pycache__/
+# Art files and packs too big for git (docs/52-model-deliveries.md)
+/assets/art/
+/assets/revamp/

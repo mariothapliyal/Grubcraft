@@ -17,7 +17,7 @@ use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
 /// Bumped whenever any message changes shape. Machines on different
 /// protocols cannot talk; the joiner is told which build the host runs.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const PROTOCOL: u8 = 71;
+pub const PROTOCOL: u8 = 73;
 
 const MAGIC: [u8; 2] = *b"GC";
 
@@ -78,6 +78,8 @@ pub struct Beacon {
     pub version: String,
     /// Whether the match has started (then it can't be joined).
     pub playing: bool,
+    /// Whether it is a saved match waiting for those who played it.
+    pub saved: bool,
     /// Whether joining needs a password.
     pub locked: bool,
 }
@@ -90,6 +92,7 @@ impl Beacon {
         w.u8(self.max_players);
         w.str(&self.version);
         w.bool(self.playing);
+        w.bool(self.saved);
         w.bool(self.locked);
     }
 
@@ -101,6 +104,7 @@ impl Beacon {
             max_players: r.u8()?,
             version: r.str()?,
             playing: r.bool()?,
+            saved: r.bool()?,
             locked: r.bool()?,
         })
     }
@@ -123,6 +127,8 @@ pub enum Msg {
         name: String,
         faction: Faction,
         color: u8,
+        /// The [`Msg::Start`] pass of the match I want back into, or 0.
+        pass: u128,
     },
     /// Host → joiner: you're in, in this slot.
     Welcome { slot: u8 },
@@ -142,13 +148,19 @@ pub enum Msg {
         players: Vec<Slot>,
         you: u8,
         input_delay: u8,
+        /// The reader's way back into their place, from any address.
+        pass: u128,
+        /// Names the match ([`gc_ui::lobby::MatchStart::id`]).
+        id: u64,
     },
     /// Player → host: my world is built (or why it could not be).
     Loaded { error: Option<String> },
     /// Host → everyone: the commands for one turn, in the order to apply them.
+    /// With `more`, the turn has others too, in the next one of these.
     Bundle {
         turn: u32,
         commands: Vec<PlayerCommand>,
+        more: bool,
     },
     /// Player → host: my orders, to be put in a coming turn.
     Orders { commands: Vec<PlayerCommand> },
@@ -162,7 +174,8 @@ pub enum Msg {
     /// the host (it adapts to the slowest connection).
     Delay { turns: u8 },
     /// Host → everyone: the match is paused while `who` reconnects, for
-    /// at most `seconds` more. An empty `who` means it carries on.
+    /// at most `seconds` more ([`NO_HURRY`]: for as long as it takes). An
+    /// empty `who` means it carries on.
     Wait { who: String, seconds: u16 },
     /// Host → everyone: a player's world stopped matching the host's at
     /// `tick`; everyone saves a desync report.
@@ -202,6 +215,17 @@ pub enum Msg {
 
 /// A player number that is nobody: no vote, no pause.
 pub const NOBODY: u8 = u8::MAX;
+/// [`Msg::Wait`]'s seconds when the match waits for as long as it takes.
+pub const NO_HURRY: u16 = u16::MAX;
+
+fn write_pass(w: &mut Writer, pass: u128) {
+    w.u64(pass as u64);
+    w.u64((pass >> 64) as u64);
+}
+
+fn read_pass(r: &mut Reader) -> Option<u128> {
+    Some(u128::from(r.u64()?) | u128::from(r.u64()?) << 64)
+}
 
 fn write_slot(w: &mut Writer, s: &Slot) {
     w.u8(match s.kind {
@@ -417,6 +441,7 @@ impl Msg {
                 name,
                 faction,
                 color,
+                pass,
             } => {
                 w.u8(0);
                 w.str(version);
@@ -424,6 +449,7 @@ impl Msg {
                 w.str(name);
                 w.u8(faction.index() as u8);
                 w.u8(*color);
+                write_pass(&mut w, *pass);
             }
             Msg::Welcome { slot } => {
                 w.u8(1);
@@ -452,6 +478,8 @@ impl Msg {
                 players,
                 you,
                 input_delay,
+                pass,
+                id,
             } => {
                 w.u8(5);
                 w.u64(*map_hash);
@@ -462,6 +490,8 @@ impl Msg {
                 }
                 w.u8(*you);
                 w.u8(*input_delay);
+                write_pass(&mut w, *pass);
+                w.u64(*id);
             }
             Msg::Loaded { error } => {
                 w.u8(6);
@@ -473,9 +503,14 @@ impl Msg {
                     }
                 }
             }
-            Msg::Bundle { turn, commands } => {
+            Msg::Bundle {
+                turn,
+                commands,
+                more,
+            } => {
                 w.u8(7);
                 w.var(u64::from(*turn));
+                w.bool(*more);
                 write_player_commands(&mut w, commands);
             }
             Msg::Orders { commands } => {
@@ -579,6 +614,7 @@ impl Msg {
                 name: r.str()?,
                 faction: read_faction(&mut r)?,
                 color: r.u8()?,
+                pass: read_pass(&mut r)?,
             },
             1 => Msg::Welcome {
                 slot: r.u8().filter(|&s| usize::from(s) < MAX_PLAYERS)?,
@@ -616,6 +652,8 @@ impl Msg {
                     you: r.u8().filter(|&you| usize::from(you) < players.len())?,
                     players,
                     input_delay: r.u8()?,
+                    pass: read_pass(&mut r)?,
+                    id: r.u64()?,
                 }
             }
             6 => Msg::Loaded {
@@ -623,6 +661,7 @@ impl Msg {
             },
             7 => Msg::Bundle {
                 turn: r.var_as()?,
+                more: r.bool()?,
                 commands: read_player_commands(&mut r)?,
             },
             8 => Msg::Orders {
@@ -761,6 +800,7 @@ mod tests {
             name: "Alex".into(),
             faction: Faction::Choir,
             color: 3,
+            pass: u128::MAX - 5,
         });
         round_trip(Msg::Welcome { slot: 2 });
         round_trip(Msg::Refuse {
@@ -796,6 +836,8 @@ mod tests {
                 players: slots[..2].to_vec(),
                 you: 2,
                 input_delay: 2,
+                pass: 1 << 90,
+                id: 1 << 60,
             },
             Msg::Start {
                 map_hash: 0,
@@ -806,6 +848,8 @@ mod tests {
                 players: slots.to_vec(),
                 you: 1,
                 input_delay: 2,
+                pass: 1 << 90,
+                id: 1 << 60,
             },
             Msg::Start {
                 map_hash: 0,
@@ -817,6 +861,8 @@ mod tests {
                 players: slots.to_vec(),
                 you: 1,
                 input_delay: 2,
+                pass: 1 << 90,
+                id: 1 << 60,
             },
             // More players than Ribcage Pass has starts.
             Msg::Start {
@@ -829,6 +875,8 @@ mod tests {
                 players: slots[..3].to_vec(),
                 you: 1,
                 input_delay: 2,
+                pass: 1 << 90,
+                id: 1 << 60,
             },
         ];
         for m in refused {
@@ -846,6 +894,8 @@ mod tests {
             players: slots[..4].to_vec(),
             you: 1,
             input_delay: 2,
+            pass: 1 << 90,
+            id: 9,
         });
         round_trip(Msg::Start {
             map_hash: u64::MAX,
@@ -853,6 +903,8 @@ mod tests {
             players: slots.to_vec(),
             you: 1,
             input_delay: 2,
+            pass: 1 << 90,
+            id: 9,
         });
         round_trip(Msg::Loaded { error: None });
         round_trip(Msg::Loaded {
@@ -860,6 +912,7 @@ mod tests {
         });
         round_trip(Msg::Bundle {
             turn: 123_456,
+            more: true,
             commands: vec![PlayerCommand {
                 player: 1,
                 command: Command::MoveTo {

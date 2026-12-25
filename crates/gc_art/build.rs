@@ -22,16 +22,37 @@ fn main() {
     }
     // With `/` on Windows too: the assembler reads `\\` as an escape.
     let slashed = |dir: &Path| dir.display().to_string().replace('\\', "/");
+    // What players download never looks in the checkout it was built from.
+    println!("cargo:rerun-if-env-changed=GRUBCRAFT_BUNDLED");
+    let bundled = std::env::var("GRUBCRAFT_BUNDLED").unwrap_or_default();
+    println!("cargo:rustc-env=BUNDLED={bundled}");
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
-    println!("cargo:rustc-env=JOINED={}", slashed(&out_dir));
-    join_models(&assets, &out_dir);
+    // Every model has a newer one among the art files that lie beside the
+    // game, so once those are released (docs/52, "Shipping the packs beside
+    // the game") the program goes without the older ones.
+    println!("cargo:rustc-check-cfg=cfg(built_in_models)");
+    let list = assets.join("art.list");
+    println!("cargo:rerun-if-changed={}", list.display());
+    let released = std::fs::read_to_string(&list).is_ok_and(|l| !l.trim().is_empty());
+    if !released {
+        println!("cargo:rustc-cfg=built_in_models");
+        let joined = join_models(&assets, &out_dir);
+        println!("cargo:rustc-env=JOINED={}", slashed(&joined));
+    }
+    // A development build with `assets/revamp/LOOSE` (git-ignored) there
+    // reads the joined pack from disk as it runs: embedded, it is copied some
+    // six times over by a build, a gigabyte and more each time.
+    println!("cargo:rustc-check-cfg=cfg(loose_models)");
+    if cfg!(unix) && assets.join("revamp/LOOSE").exists() {
+        println!("cargo:rustc-cfg=loose_models");
+    }
 }
 
 /// Join the soldier pack (`assets/models.pak`) and every building pack
 /// (`assets/buildings/*.pak`, by name) into the one model pack the game
 /// embeds. They are kept apart in the repository because GitHub refuses
 /// files over 100 MB, and so each faction's buildings bake on their own.
-fn join_models(assets: &Path, out_dir: &Path) {
+fn join_models(assets: &Path, out_dir: &Path) -> PathBuf {
     use gc_assets::model::{ModelTables, Models};
     let buildings = assets.join("buildings");
     println!("cargo:rerun-if-changed={}", buildings.display());
@@ -73,5 +94,21 @@ fn join_models(assets: &Path, out_dir: &Path) {
         eprintln!("error: the joined model pack does not load: {e}");
         std::process::exit(1);
     }
-    std::fs::write(out_dir.join("models.pak"), bytes).expect("write joined model pack");
+    write_afresh(out_dir, "models", &bytes)
+}
+
+/// Write a file to embed, under a new name each time: the compiler keeps what
+/// it assembled from a path it has seen (an incremental build), whatever the
+/// file says now.
+fn write_afresh(out_dir: &Path, stem: &str, bytes: &[u8]) -> PathBuf {
+    for old in std::fs::read_dir(out_dir).into_iter().flatten().flatten() {
+        let name = old.file_name().to_string_lossy().into_owned();
+        if name.starts_with(stem) && name.ends_with(".pak") {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let path = out_dir.join(format!("{stem}-{}.pak", now.map_or(0, |t| t.as_millis())));
+    std::fs::write(&path, bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    path
 }

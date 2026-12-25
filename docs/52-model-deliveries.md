@@ -1,6 +1,6 @@
 # 52 · Model deliveries
 
-How a hand-made model gets into a pack: what a delivery holds, the check it must pass, and the baker's settings for it. Built 2026-12-25 for the graphics revamp. Models from before it bake to the same bytes as ever, and the game draws nothing from this page until the renderer changes [at the end](#what-the-renderer-must-change) are made.
+How a hand-made model gets into a pack: what a delivery holds, the check it must pass, and the baker's settings for it. Built 2026-12-25 for the graphics revamp. Models from before it bake to the same bytes as ever (but for a pack with matched kills, which also gets a table of their halves), and the game draws nothing from this page until the renderer changes [at the end](#what-the-renderer-must-change) are made.
 
 ## What a delivery is
 
@@ -68,7 +68,7 @@ Models whose `textures` are word for word the same share one material, whatever 
 
 ## Memory
 
-The game holds the maps of every pack at once. The whole game is to run in 6 GB, and `gc_artbake` refuses, before it starts, to bake a pack that would bring the maps of all packs together over 1.5 GB (`budget.rs`; a test holds the committed packs to it).
+The game holds the maps of every pack at once. The whole game is to run in 6 GB, and `gc_artbake` refuses, before it starts, to bake a pack that would bring the maps of all packs over what they take today and a little room: 210 MB for the packs in git, 1,700 MB for the revamp's in `assets/revamp`, which take 1,628 MB (`budget.rs`; a test holds the packs that are there to it). A new model that does not fit needs smaller maps, or the limit raised on purpose.
 
 | Side | One material of 3 layers | 235 of them |
 | --- | --- | --- |
@@ -93,6 +93,7 @@ Vertices are 549 MB of all four and indices 100 MB, so the meshes weigh on the c
 `python3 tools/gc_artbake/trial.py SHARED OUT` writes a config for each faction's units, buildings, and walls and works, every pack under 90 MB:
 
 - A delivery that replaces one of today's models takes its name, clips, moves and scale. The rest get names of their own: the model's name and its look, cut to the 24 bytes a name may have ("Stone W Battlements Lost").
+- Units that would be longer or wider than their room in a block at today's scale are drawn by a height of their own (`HEIGHTS` in `trial.py`: the Gnawer, Burrowers and Butting Grub). `tools/gc_artbake/mine_stages.py` cuts the Shard Mine's being-built looks from its finished model.
 - Collapse pieces that come as nodes of one file (`nodes`) become a model each, "Dojo Piece 1" and on, standing in its place in the building. A name is the building's first 15 letters and the number. Small parts are grouped with their neighbours, to 40 pieces at most.
 - The corrected fight library clips (`FIXED.md` beside them) are used on the units they were made for.
 - Models that share a skeleton must stay in one pack, as the Ember men do: their moves belong to the skeleton. Matched kills need not, since joining packs pairs them (`anim/halves`), so the baker only says which halves of a kill a pack lacks. Joining fails if the two halves differ in length or contact. A pack from before that table, as today's `models.pak` is, pairs only within itself: bake it again if one of its units is to share a kill with a unit in another pack.
@@ -105,24 +106,35 @@ The packs are not committed.
 
 ## Shipping the packs beside the game
 
-**Not wired yet**: the game still has its art inside the program, and nothing calls this. The first match does not need it. All four factions do: their 2.3 GB would pass the 2 GB a Windows program may have, and the Mac app would hold them twice.
+The packs are too big to build into the game: all four factions' 2.3 GB would pass the 2 GB a Windows program may have, and the Mac app would hold them twice. They lie beside it as compressed files, which it reads when it starts.
+
+The art was first released on 26 December 2026. A build that lists art files (`assets/art.list`) draws the realistic look and has no older models in it; `GC_REAL=0` or `1` (a dev knob) says otherwise for one run. Putting files on the art release makes them public for good, which is Mario's decision.
+
+### While art is being made
+
+Put `.pak` files in `assets/revamp/` (git ignores it), or name another folder in `GRUBCRAFT_ART`. To try new packs, empty `assets/art.list` in your checkout (and don't commit that): the game then reads them as they are when it starts, with `GC_REAL=1` for the new look: no rebuild, nothing to compress. A model takes the place of the built-in one of its name.
+
+### Releasing art
+
+1. `gc_artbake --ship PACKS --out ART`.
+2. `scripts/art-files.py publish ART --public` adds the files the release `art` lacks. By hand only; nothing in CI calls it. Never remove a file from that release: builds that are out there name it.
+3. Commit `ART/art.list` as `assets/art.list`, with the packs' configs (`assets-src/revamp-packs/`).
+
+From then on `scripts/art-files.py fetch` brings the files into `assets/art/` (git ignores it), checking each hash (on a Mac with Python from python.org, set `SSL_CERT_FILE=/etc/ssl/cert.pem` for it); CI keeps them in its cache (`.github/actions/art`). The bundle scripts put them in `Grubcraft.app/Contents/Resources/art` before signing, and in `Grubcraft/art` on Windows. A bundled game looks nowhere else, so its smoke run fails if a bundle lacks them.
+
+### How it works
 
 `gc_artbake --ship PACKS --out ART` compresses every pack of a folder with zstd and writes `art.list`, which has a line per file: the pack's name, both sizes and the file's SHA-256 ([`gc_assets::shipped`](../crates/gc_assets/src/shipped.rs)). `.pak` files stay as they are, so deleting that module and `ship.rs` undoes it.
 
+Four packs do not join the soldiers and buildings (`gc_art::files::Apart`). With loose packs each has a folder of its own, and `--ship` looks in those too: `plants/scenery.pak` (trees, bushes, grass and rocks), `faction-ground/faction-ground.pak` (the ground of each faction's land) `effects/effects.pak` (the battle effects' picture sheets) and `portraits/portraits.png` with `portraits.txt` (the portraits of the new models and the names of their cells, which `--ship` makes one pack of; they are left out, and the log says so, if the names are not those of `assets/portraits.txt`). The ground and the sheets stay in memory, about 77 MB, and only the realistic look loads them. The village's houses, haystack, fence, stall and banners come in the wild packs, and `gc_game::models` copies them out with their maps, by their old scenery names, while each pack is in memory.
+
 - **Why zstd and not xz**: xz is about a tenth smaller, but too slow to read at every start, so the game would unpack 2.3 GB at its first run and keep both. The packs' own bytes unpack from zstd in about 4 seconds on one thread, and the 16 MB frames let several share the work.
-- **Knowing its art**: the program is to have the list compiled in. It needs exactly those files; the size of each is checked at start, each frame's checksum as it is unpacked, and the SHA-256 after a download only.
-- **Missing or damaged**: say which file, and offer to fetch it again. Never play on with boxes.
-- **Updates**: a file's name has its hash, so an update fetches the names the install lacks and deletes those the new list has not. The split of models over packs should then stay as it is: `trial.py` moves models between packs when one is added, so commit the configs before the first release.
-
-What whoever wires it has to deal with:
-
-1. **Memory**: art inside the program is read from it page by page, art from a file is on the heap. Unpack, upload and drop one pack at a time. Joining all of them first, as `gc_art`'s build script does, would take over 4 GB.
-2. **Mac**: the files go in `Contents/Resources` before `bundle-macos.sh` signs the app, since any later change breaks its seal. An app started from its download folder may not see files beside itself.
-3. **Windows**: `gc_platform::update` never deletes files a new version dropped.
-4. **The updater** fetches one whole zip under a name the installed copies know, so the first release with art must still be such a zip: about 1.1 GB with all four, under GitHub's 2 GB.
-5. **Releases**: `latest.yml` deletes and makes its release anew at every push. The art needs a release of its own that stays.
-6. **CI**: the packs are too much for git, so the build has to fetch them by hash and keep them.
-7. **`smoke-run.py`** has to fail when art is missing.
+- **Knowing its art**: the program has the list compiled in and wants exactly those files. The size of each is checked at the start and each frame's checksum as it is unpacked; the SHA-256 only after a download or before a repair.
+- **Memory**: `gc_art::files::each` unpacks one file at a time. A Mac's allocator keeps big freed blocks for the next that asks, and they count as the game's (1.6 GB after the models), so there the game maps blocks of 8 MB and more itself, and they go back when freed (`gc_platform::big_blocks`). The tables of all are joined first (`models::load_all`, about 650 MB for all four factions, let go once the GPU has them), without their maps; a second round gives each file's maps to `Renderer::set_maps` and drops it.
+- **Missing or damaged**: the log names the file (`art file off`, which fails `smoke-run.py`), the main menu says so and offers Fetch them, or says how many when there are more than three. Without a pack of soldiers or buildings no match starts: the main menu says why and greys every way into one, and `--battle` and its like open the menu instead. The ground, plants, effect sheets and portraits have a built-in stand-in, so a match still starts without those.
+- **The older models**: the 502 models of `assets/models.pak` and `assets/buildings/*.pak` (324 MB) all have a newer one in the packs. `gc_art/build.rs` builds them in only while `art.list` is empty, so the first release of the art takes them out of the program by itself. They stay in the repository until then. Ultra's class maps for the older soldiers' materials are then not used either. `detail-ultra.pak` still carries the older soldiers' class maps then, which the game leaves unused; baking it again without them makes the program a little smaller.
+- **Updates**: a file's name has its hash, so an update fetches the names the install lacks and deletes those the new list has not ([docs/10](10-architecture.md), Updates). The split of models over packs should then stay as it is: `trial.py` moves models between packs when one is added, so commit the configs before the first release.
+- **Installs from before**: they know only the whole zip, so that is still made under its old name: about 1.1 GB with all four factions, under GitHub's 2 GB.
 
 ## What the renderer must change
 

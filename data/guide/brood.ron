@@ -254,7 +254,7 @@
         (
             name: "Ribbed Chitin Span",
             blurb: "Tier 2 of the Chitin Span: twice as tough. Select a span and press {Guide} to raise the whole joined bridge.",
-            summary: "Level 2 of the Chitin Span: ribbed chitin struts grown under the deck, twice as tough. Select a span and press {Guide}: the whole joined span is paid now and Gnawers raise it a plate at a time, and troops keep crossing meanwhile.",
+            summary: "Level 2 of the Chitin Span: ribbed chitin struts and arches grown under the deck, twice as tough. Select a span and press {Guide}: the whole joined span is paid now and Gnawers raise it a plate at a time, and troops keep crossing meanwhile.",
             notes: [
                 ("Rooted Chitin Span", "More than three times as tough, and debris glances off its prows."),
             ],

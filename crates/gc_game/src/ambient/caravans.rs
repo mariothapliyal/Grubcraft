@@ -16,9 +16,10 @@ use glam::{Vec2, Vec3};
 
 use crate::effects;
 
+use super::Eyes;
 use super::hamlets::{Hamlets, Rng, Size, route_clear};
-use super::villagers::{Eyes, Kind};
 use super::wildlife::{reach, turn_toward};
+use crate::folk::people::Job;
 
 /// The longest a route is, in tiles, and the least (a hamlet this near
 /// another is not worth a cart). A hamlet has this many routes at most.
@@ -69,6 +70,10 @@ const CALM: f32 = 6.0;
 /// (tiles), and waits this long (seconds) before it starts.
 const BLOCK_LOOK: f32 = 3.5;
 const BLOCKED: f32 = 3.0;
+/// Soldiers stand across the way when their regiment's middle is this far
+/// ahead of the caravan at most, and this far to its side: half a wide line
+/// of them and a cart's length. It turns back from them too.
+const ACROSS: Vec2 = Vec2::new(9.0, 6.0);
 /// How far past the camera's reach a caravan is handed over (tiles).
 const KEEP: f32 = 8.0;
 /// How far along its route `--hamlet-demo` puts a caravan, in tiles, and
@@ -305,7 +310,7 @@ fn route_between(map: &Map, hamlets: &Hamlets, i: usize, j: usize) -> Option<Rou
 }
 
 /// How far `p` is from the segment `a`-`b`.
-pub(super) fn near_segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+pub(crate) fn near_segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let ab = b - a;
     let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
     p.distance(a + ab * t)
@@ -366,7 +371,13 @@ pub fn dust_of(
             continue;
         }
         for w in c.wheels() {
-            fx.footstep(dt, Vec3::new(w.x, ground(w), w.y), c.facing, DUST_PACE);
+            fx.footstep(
+                dt,
+                Vec3::new(w.x, ground(w), w.y),
+                c.facing,
+                DUST_PACE,
+                |_| f32::MIN,
+            );
         }
     }
 }
@@ -401,7 +412,7 @@ impl Train {
     fn pace(&self) -> f32 {
         match self.load {
             Load::Cart => CART_PACE,
-            Load::Porters(_) => Kind::Porter.pace().0,
+            Load::Porters(_) => Job::Porter.pace().0,
         }
     }
 
@@ -428,21 +439,25 @@ impl Train {
         if near(eyes.fights, ALARM) {
             self.hold = CALM;
         }
-        self.still = self.hold > 0.0 || (army && self.looked < LOOK);
+        let heading = route.heading(self.forward);
+        let soldiers = eyes.armies.iter().any(|a| {
+            let to = *a - pos;
+            (0.0..ACROSS.x).contains(&to.dot(heading)) && to.dot(heading.perp()).abs() < ACROSS.y
+        });
+        self.still = self.hold > 0.0 || (army && !soldiers && self.looked < LOOK);
         if self.still {
             self.hold = (self.hold - dt).max(0.0);
             return;
         }
-        let heading = route.heading(self.forward);
         if self.unload > 0.0 {
             self.unload -= dt;
             // Turn about for the way back: slowly, the way a cart does.
             self.facing = turn_toward(self.facing, heading, self.turn_rate() * dt);
             return;
         }
-        // A building put up across the way turns it back.
+        // A building put up across the way turns it back, and so do soldiers.
         let tile = pos + heading * BLOCK_LOOK;
-        if occupied((tile.x.floor() as i32, tile.y.floor() as i32)) {
+        if soldiers || occupied((tile.x.floor() as i32, tile.y.floor() as i32)) {
             self.forward = !self.forward;
             self.unload = BLOCKED;
             return;
@@ -458,7 +473,7 @@ impl Train {
         if go >= ahead {
             self.forward = !self.forward;
             self.along = self.along.clamp(0.0, route.len());
-            self.unload = UNLOAD.0 + (UNLOAD.1 - UNLOAD.0) * self.rng.unit();
+            self.unload = self.rng.between(UNLOAD);
         }
     }
 
@@ -494,7 +509,7 @@ impl Train {
             Load::Cart => {
                 out.push(piece(Piece::Cart, pos, 1.0, 0.0));
                 // The drover walks by the ox's flank, stepping to match.
-                let rate = pace / Kind::Farmer.pace().0;
+                let rate = pace / Job::Farmer.pace().0;
                 out.push(piece(
                     Piece::Drover,
                     pos + facing * 1.1 + side * 1.0,
@@ -509,7 +524,7 @@ impl Train {
                     out.push(piece(
                         Piece::Porter,
                         at,
-                        pace / Kind::Porter.pace().0,
+                        pace / Job::Porter.pace().0,
                         0.9 * f32::from(k),
                     ));
                 }
@@ -739,7 +754,7 @@ mod tests {
         // with the army still there.
         let mut c = set_at(set_at(0.0).routes[0].len() / 2.0);
         let (start, here) = (c.trains[0].along, mid(&c));
-        let near = [here + Vec2::new(5.0, 0.0)];
+        let near = [here + c.routes[0].heading(true).perp() * (ACROSS.y + 1.0)];
         let army = Eyes {
             armies: &near,
             fights: &[],
@@ -797,6 +812,26 @@ mod tests {
         let mut c = set_at(along);
         c.trains[0].step(0.1, &r, QUIET, &free);
         assert!(c.trains[0].forward && c.trains[0].along > along);
+    }
+
+    #[test]
+    fn soldiers_across_the_way_turn_it_back_and_it_never_reaches_them() {
+        let r = set_at(0.0).routes[0];
+        let along = r.len() * 0.4;
+        let mut c = set_at(along);
+        let line = [r.at(along + 12.0)];
+        let eyes = Eyes {
+            armies: &line,
+            fights: &[],
+        };
+        let mut turned = false;
+        for _ in 0..300 {
+            c.trains[0].step(0.1, &r, eyes, &free);
+            turned |= !c.trains[0].forward;
+            let gap = r.at(c.trains[0].along).distance(line[0]);
+            assert!(gap > ACROSS.x - 0.5, "{gap} tiles from the soldiers");
+        }
+        assert!(turned && c.trains[0].along < along);
     }
 
     #[test]

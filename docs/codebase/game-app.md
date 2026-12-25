@@ -54,6 +54,7 @@ The frame, the window and the network run on the main thread. Four things run be
 
 - **The match thread** (`gc_match::twin`, `match_thread.rs`). The match has two identical worlds a tick apart. The frame reads the front one; the thread plays the next tick on the other and does the computer players' thinking, and the two change places when the frame takes the tick. `GC_MATCH_THREAD=0` or a single core keeps everything in the frame.
 - **The making thread** (`making.rs`). Every match, replay and restaged battle started from the menu is made here (the map, the world, the pictures of the land, the computer players' terrain, and a saved match played on to where it stopped), while the loading screen is up.
+- **The war scroll's painter** (`war_scroll.rs`). Lives while the scroll hangs; owns the sheet.
 - **The rebuild thread** (`gc_match::rebuild`, `past.rs`). A replay on screen wound on to a later tick.
 - **The saver thread** (`gc_replay::saver`). Writes each recording; the frame only says what is new.
 

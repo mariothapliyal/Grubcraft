@@ -60,6 +60,7 @@ fn profile(name: &str) -> Profile {
         color: 0,
         faction: gc_ui::lobby::Faction::EmberClans,
         version: "test".into(),
+        pass: 0,
     }
 }
 

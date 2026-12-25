@@ -406,16 +406,6 @@ impl Tracks {
         let way = if t.flags & CROSSED != 0 {
             "Going more than one way".to_string()
         } else {
-            const WAYS: [&str; 8] = [
-                "north",
-                "north-east",
-                "east",
-                "south-east",
-                "south",
-                "south-west",
-                "west",
-                "north-west",
-            ];
             format!("Heading {}", WAYS[usize::from(t.way % 8)])
         };
         let age = (tick / TICKS_PER_SECOND).saturating_sub(u32::from(t.at));
@@ -480,6 +470,23 @@ fn size(mass: u16) -> usize {
         _ if mass >= REGIMENT => 1,
         _ => 0,
     }
+}
+
+/// The eighths of the compass, clockwise from north.
+const WAYS: [&str; 8] = [
+    "north",
+    "north-east",
+    "east",
+    "south-east",
+    "south",
+    "south-west",
+    "west",
+    "north-west",
+];
+
+/// The way `v` points in a word.
+pub fn way_word(v: Vec2) -> &'static str {
+    WAYS[usize::from(way_of(v))]
 }
 
 /// The eighth of the compass `v` points to: 0 north (up the map), clockwise.

@@ -1,6 +1,6 @@
-//! The Siege's titles (docs/48-siege.md, "Presentation"): a large line, a
-//! thin bronze rule and a line under it, lower left, with nothing behind
-//! them. The opening flight's captions are set the same way. A Siege's big
+//! The Siege's titles (docs/48-siege.md, "Presentation"): a large line in
+//! gold, a thin bronze rule and a line under it, lower left, with only a
+//! soft dark behind them. The opening flight's captions are set the same way. A Siege's big
 //! moments are told by one. A title slides
 //! in, holds and fades; it never takes a click or a key, and two that come
 //! together are shown one after the other.
@@ -11,6 +11,7 @@ use gc_match::chronicle::SiegeFact;
 use gc_sim::events::Event;
 use gc_ui::draw::{Color, DrawList, Rect, text_height, text_width, wrap};
 use gc_ui::lobby::TimeOfDay;
+use gc_ui::skin::Fade;
 use gc_ui::ui::theme;
 
 use crate::Running;
@@ -237,13 +238,11 @@ fn faded(color: Color, alpha: f32) -> Color {
     [color[0], color[1], color[2], a as u8]
 }
 
-/// Text over the bare picture: a dark copy a little down and right of it,
-/// so it reads on snow as well as at night.
+/// Text over the bare picture: a black copy a little under it, so it reads
+/// on snow as well as at night.
 fn lit_text(draw: &mut DrawList, x: i32, y: i32, scale: i32, alpha: f32, color: Color, text: &str) {
-    let under = faded(theme::INK, alpha * 0.9);
-    let d = scale.max(1);
-    draw.text(x + d, y + d, scale, under, text);
-    draw.text(x + 1, y + 1, scale, under, text);
+    let under = faded([0, 0, 0, 210], alpha);
+    draw.text(x + 1, y + 2, scale, under, text);
     draw.text(x, y, scale, faded(color, alpha), text);
 }
 
@@ -270,14 +269,15 @@ pub fn caption(
     let (gap, rule) = (8, 2);
     let top = foot - body_h - gap - rule - gap - text_height(big);
     let x = left + dx;
-    lit_text(draw, x, top, big, alpha.0, theme::LINEN_HI, title);
     let width = text_width(title, big).max(220);
+    let words = (lines.iter().map(|l| text_width(l, 2))).fold(width, i32::max);
+    // A soft dark under all of it, as the land behind may be pale.
+    let under = Rect::new(x + 10, top + 14, words - 20, foot - top - 20);
+    draw.shade(under, 44, faded([0, 0, 0, 150], alpha.0));
+    lit_text(draw, x, top, big, alpha.0, theme::GOLD, title);
     let y = top + text_height(big) + gap;
-    draw.rect(
-        Rect::new(x + 1, y + 1, width, rule),
-        faded(theme::INK, alpha.0 * 0.8),
-    );
-    draw.rect(Rect::new(x, y, width, rule), faded(theme::WELD, alpha.0));
+    let line = Rect::new(x, y, words + 40, rule);
+    draw.fade(line, Fade::Right, faded(theme::WELD, alpha.0));
     let mut y = y + rule + gap;
     for line in &lines {
         lit_text(draw, x, y, 2, alpha.1, theme::LINEN, line);

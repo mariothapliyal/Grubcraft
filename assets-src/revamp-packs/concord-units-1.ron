@@ -1,0 +1,706 @@
+(
+    models: [
+        (
+            name: "Bazaar Guard",
+            source: "shared:revamp/concord/bazaar-guard/bazaar-guard_lod0.glb",
+            move_sets: ["Kill victims, Grubfolk Militia", "Kill victims 2, Grubfolk Militia", "Kill victims 3, Grubfolk Militia", "Kanabo victims, Grubfolk Militia", "Katana victims 3, Grubfolk Militia", "Spear victims 3, Grubfolk Militia", "Shield victims 1, Grubfolk Militia", "Pike victims 1, Grubfolk Militia", "Kill victims 4, Grubfolk Militia", "Kill victims 5, Grubfolk Militia", "Kill victims 6, Grubfolk Militia", "Library hits, rest", "Library deaths, Grubfolk Militia", "Militia unhorse, rest"],
+            // Its own kill of an Ember man (docs/33, stage 5), made in Blender on this rig.
+            moves_from: Some("shared:grubcraft/fight-library/foes/grubfolk-militia-kills.glb"),
+            moves: [
+                (anim: "K_Militia_Spear_Kill", act: "Kill", contact: Some(0.367), pair: Some("Militia_Spear"), reach: Some(2.799)),
+            ],
+            held_by: {"Weapon": "Wrist.R", "Shield": "Wrist.L"},
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/grubfolk-militia/grubfolk-militia.glb"),
+            height: 1.378,
+            clips: {
+                "Idle": "Militia_Idle", "Walk": "Militia_Walk", "Run": "Militia_Run", "Attack": "Militia_Attack", "Block": "Militia_Block", "Hit": "Militia_Hit", "Die": "Militia_Die", "Cheer": "Militia_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/bazaar-guard/albedo.png", team: Some("shared:revamp/concord/bazaar-guard/team.png"), normal: Some("shared:revamp/concord/bazaar-guard/normal.png"), orm: Some("shared:revamp/concord/bazaar-guard/orm.png"))),
+        ),
+        (
+            name: "Bone Pikes",
+            source: "shared:revamp/concord/bone-pikes/bone-pikes_lod0.glb",
+            move_sets: ["Kill victims, Bone Pikes", "Kill victims 2, Bone Pikes", "Kill victims 3, Bone Pikes", "Kanabo victims, Bone Pikes", "Katana victims 3, Bone Pikes", "Spear victims 3, Bone Pikes", "Shield victims 1, Bone Pikes", "Pike victims 1, Bone Pikes", "Kill victims 4, Bone Pikes", "Kill victims 5, Bone Pikes", "Kill victims 6, Bone Pikes", "Library deaths, Bone Pikes", "Bone Pikes pike 1, rest", "Pike unhorse, rest"],
+            // Its own kill of an Ember man (docs/33, stage 5), made in Blender on this rig.
+            moves_from: Some("shared:grubcraft/fight-library/foes/bone-pikes-kills.glb"),
+            moves: [
+                (anim: "K_Pike_Thrust_Kill", act: "Kill", weapon: "Polearm", contact: Some(0.433), pair: Some("Pike_Thrust"), reach: Some(4.4)),
+            ],
+            held_by: {"Weapon": "Wrist.R"},
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/bone-pikes/bone-pikes.glb"),
+            height: 1.858,
+            clips: {
+                "Idle": "Pikes_Idle", "Walk": "Pikes_Walk", "Run": "Pikes_Run", "Attack": "Pikes_Attack", "Attack2": "Pikes_Attack2", "Block": "Pikes_Block", "Hit": "Pikes_Hit", "Die": "Pikes_Die", "Cheer": "Pikes_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/bone-pikes/albedo.png", team: Some("shared:revamp/concord/bone-pikes/team.png"), normal: Some("shared:revamp/concord/bone-pikes/normal.png"), orm: Some("shared:revamp/concord/bone-pikes/orm.png"), emissive: Some("shared:revamp/concord/bone-pikes/emissive.png"))),
+            weapon: Some("Polearm"),
+        ),
+        (
+            name: "Bound Dead",
+            source: "shared:revamp/concord/bound-dead/bound-dead_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/bound-dead/bound-dead.glb"),
+            height: 1.1,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/concord/bound-dead/albedo.png", team: Some("shared:revamp/concord/bound-dead/team.png"), normal: Some("shared:revamp/concord/bound-dead/normal.png"), orm: Some("shared:revamp/concord/bound-dead/orm.png"), emissive: Some("shared:revamp/concord/bound-dead/emissive.png"))),
+        ),
+        (
+            name: "Caravan",
+            source: "shared:revamp/concord/caravan/caravan_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/caravan/caravan.glb"),
+            height: 2.075,
+            clips: {
+                "Idle": "Caravan_Idle", "Walk": "Caravan_Walk", "Run": "Caravan_Run", "Hit": "Caravan_Hit", "Die": "Caravan_Die", "Cheer": "Caravan_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/caravan/albedo.png", team: Some("shared:revamp/concord/caravan/team.png"), normal: Some("shared:revamp/concord/caravan/normal.png"), orm: Some("shared:revamp/concord/caravan/orm.png"), emissive: Some("shared:revamp/concord/caravan/emissive.png"))),
+        ),
+        (
+            name: "Crossbow Auditors",
+            source: "shared:revamp/concord/crossbow-auditors/crossbow-auditors_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
+            held_by: {"Weapon": "Wrist.R"},
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/crossbow-auditors/crossbow-auditors.glb"),
+            height: 1.243,
+            clips: {
+                "Idle": "Auditor_Idle", "Walk": "Auditor_Walk", "Run": "Auditor_Run", "Shoot": "Auditor_Shoot", "Attack": "Auditor_Attack", "Hit": "Auditor_Hit", "Die": "Auditor_Die", "Cheer": "Auditor_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/crossbow-auditors/albedo.png", team: Some("shared:revamp/concord/crossbow-auditors/team.png"), normal: Some("shared:revamp/concord/crossbow-auditors/normal.png"), orm: Some("shared:revamp/concord/crossbow-auditors/orm.png"), emissive: Some("shared:revamp/concord/crossbow-auditors/emissive.png"))),
+        ),
+        (
+            name: "Debt Collectors",
+            source: "shared:revamp/concord/debt-collectors/debt-collectors_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/debt-collectors/debt-collectors.glb"),
+            height: 1.663,
+            clips: {
+                "Idle": "Cav_Idle", "Walk": "Cav_Walk", "Run": "Cav_Run", "Attack": "Cav_Attack", "Attack2": "Cav_Attack2", "Hit": "Cav_Hit", "Die": "Cav_Die", "Cheer": "Cav_Cheer",
+            },
+            contacts: {"Attack": 0.33, "Attack2": 0.53},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/debt-collectors-staggers-fixed.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/concord/debt-collectors/albedo.png", team: Some("shared:revamp/concord/debt-collectors/team.png"), normal: Some("shared:revamp/concord/debt-collectors/normal.png"), orm: Some("shared:revamp/concord/debt-collectors/orm.png"), emissive: Some("shared:revamp/concord/debt-collectors/emissive.png"))),
+            move_sets: ["Debt collect", "Debt rider kills", "Debt rider deaths"],
+        ),
+        (
+            name: "Gravewardens",
+            source: "shared:revamp/concord/gravewardens/gravewardens_lod0.glb",
+            move_sets: ["Kill victims, Gravewardens", "Kill victims 2, Gravewardens", "Kill victims 3, Gravewardens", "Kanabo victims, Gravewardens", "Katana victims 3, Gravewardens", "Spear victims 3, Gravewardens", "Shield victims 1, Gravewardens", "Pike victims 1, Gravewardens", "Kill victims 4, Gravewardens", "Kill victims 5, Gravewardens", "Kill victims 6, Gravewardens", "Library deaths, Gravewardens", "Concord shield 1, Gravewardens", "Concord shield 1, rest"],
+            // Its own kill of an Ember man (docs/33, stage 5), made in Blender on this rig.
+            moves_from: Some("shared:grubcraft/fight-library/foes/gravewardens-kills.glb"),
+            moves: [
+                (anim: "K_Mace_Smash_Kill", act: "Kill", weapon: "SwordShield", contact: Some(0.4), pair: Some("Mace_Smash"), reach: Some(1.652)),
+            ],
+            held_by: {"Weapon": "Wrist.R", "Shield": "Wrist.L"},
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/gravewardens/gravewardens.glb"),
+            height: 1.266,
+            clips: {
+                "Idle": "Wardens_Idle", "Walk": "Wardens_Walk", "Run": "Wardens_Run", "Attack": "Wardens_Attack", "Attack2": "Wardens_Attack2", "Block": "Wardens_Block", "Hit": "Wardens_Hit", "Die": "Wardens_Die", "Cheer": "Wardens_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/gravewardens/albedo.png", team: Some("shared:revamp/concord/gravewardens/team.png"), normal: Some("shared:revamp/concord/gravewardens/normal.png"), orm: Some("shared:revamp/concord/gravewardens/orm.png"), emissive: Some("shared:revamp/concord/gravewardens/emissive.png"))),
+            weapon: Some("SwordShield"),
+        ),
+        (
+            name: "Grubfolk Militia",
+            source: "shared:revamp/concord/grubfolk-militia/grubfolk-militia_lod0.glb",
+            move_sets: ["Kill victims, Grubfolk Militia", "Kill victims 2, Grubfolk Militia", "Kill victims 3, Grubfolk Militia", "Kanabo victims, Grubfolk Militia", "Katana victims 3, Grubfolk Militia", "Spear victims 3, Grubfolk Militia", "Shield victims 1, Grubfolk Militia", "Pike victims 1, Grubfolk Militia", "Kill victims 4, Grubfolk Militia", "Kill victims 5, Grubfolk Militia", "Kill victims 6, Grubfolk Militia", "Library hits, rest", "Library deaths, Grubfolk Militia", "Militia unhorse, rest"],
+            // Its own kill of an Ember man (docs/33, stage 5), made in Blender on this rig.
+            moves_from: Some("shared:grubcraft/fight-library/foes/grubfolk-militia-kills.glb"),
+            moves: [
+                (anim: "K_Militia_Spear_Kill", act: "Kill", contact: Some(0.367), pair: Some("Militia_Spear"), reach: Some(2.799)),
+            ],
+            held_by: {"Weapon": "Wrist.R", "Shield": "Wrist.L"},
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/grubfolk-militia/grubfolk-militia.glb"),
+            height: 1.378,
+            clips: {
+                "Idle": "Militia_Idle", "Walk": "Militia_Walk", "Run": "Militia_Run", "Attack": "Militia_Attack", "Block": "Militia_Block", "Hit": "Militia_Hit", "Die": "Militia_Die", "Cheer": "Militia_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/grubfolk-militia/albedo.png", team: Some("shared:revamp/concord/grubfolk-militia/team.png"), normal: Some("shared:revamp/concord/grubfolk-militia/normal.png"), orm: Some("shared:revamp/concord/grubfolk-militia/orm.png"), emissive: Some("shared:revamp/concord/grubfolk-militia/emissive.png"))),
+        ),
+        (
+            name: "Grubfolk Reeve",
+            source: "shared:revamp/concord/grubfolk-reeve/grubfolk-reeve_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Magnate kill"],
+            held_by: {"Weapon": "Wrist.R"},
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/the-magnate/the-magnate.glb"),
+            height: 1.199,
+            clips: {
+                "Idle": "Magnate_Idle", "Walk": "Magnate_Walk", "Run": "Magnate_Run", "Attack": "Magnate_Attack", "Hit": "Magnate_Hit", "Die": "Magnate_Die", "Cheer": "Magnate_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/grubfolk-reeve/albedo.png", team: Some("shared:revamp/concord/grubfolk-reeve/team.png"), normal: Some("shared:revamp/concord/grubfolk-reeve/normal.png"), orm: Some("shared:revamp/concord/grubfolk-reeve/orm.png"))),
+        ),
+        (
+            name: "Grubfolk Slingers",
+            source: "shared:revamp/concord/grubfolk-slingers/grubfolk-slingers_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
+            held_by: {"Weapon": "Wrist.R"},
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/crossbow-auditors/crossbow-auditors.glb"),
+            height: 1.243,
+            clips: {
+                "Idle": "Auditor_Idle", "Walk": "Auditor_Walk", "Run": "Auditor_Run", "Shoot": "Auditor_Shoot", "Attack": "Auditor_Attack", "Hit": "Auditor_Hit", "Die": "Auditor_Die", "Cheer": "Auditor_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/grubfolk-slingers/albedo.png", team: Some("shared:revamp/concord/grubfolk-slingers/team.png"), normal: Some("shared:revamp/concord/grubfolk-slingers/normal.png"), orm: Some("shared:revamp/concord/grubfolk-slingers/orm.png"))),
+        ),
+        (
+            name: "Lantern Wraiths",
+            source: "shared:revamp/concord/lantern-wraiths/lantern-wraiths_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6"],
+            held_by: {"Weapon": "Wrist.R"},
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/lantern-wraiths/lantern-wraiths.glb"),
+            height: 1.192,
+            clips: {
+                "Idle": "Wraith_Idle", "Walk": "Wraith_Walk", "Run": "Wraith_Run", "Attack": "Wraith_Attack", "Hit": "Wraith_Hit", "Die": "Wraith_Die", "Cheer": "Wraith_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/lantern-wraiths/albedo.png", team: Some("shared:revamp/concord/lantern-wraiths/team.png"), normal: Some("shared:revamp/concord/lantern-wraiths/normal.png"), orm: Some("shared:revamp/concord/lantern-wraiths/orm.png"), emissive: Some("shared:revamp/concord/lantern-wraiths/emissive.png"))),
+        ),
+        (
+            name: "Ledger Clerk",
+            source: "shared:revamp/concord/ledger-clerk/ledger-clerk_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
+            held_by: {"Weapon": "Wrist.R"},
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/ledger-clerk/ledger-clerk.glb"),
+            height: 1.294,
+            clips: {
+                "Idle": "Clerk_Idle", "Walk": "Clerk_Walk", "Run": "Clerk_Run", "Attack": "Clerk_Attack", "Hit": "Clerk_Hit", "Die": "Clerk_Die", "Cheer": "Clerk_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/ledger-clerk/albedo.png", team: Some("shared:revamp/concord/ledger-clerk/team.png"), normal: Some("shared:revamp/concord/ledger-clerk/normal.png"), orm: Some("shared:revamp/concord/ledger-clerk/orm.png"))),
+        ),
+        (
+            name: "Mausoleum Engine",
+            source: "shared:revamp/concord/mausoleum-engine/mausoleum-engine_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/mausoleum-engine/mausoleum-engine.glb"),
+            height: 2.581,
+            clips: {
+                "Idle": "Engine_Idle", "Walk": "Engine_Walk", "Run": "Engine_Run", "Attack": "Engine_Attack", "Attack2": "Engine_Interment", "Hit": "Engine_Hit", "Die": "Engine_Die", "Cheer": "Engine_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/mausoleum-engine/albedo.png", team: Some("shared:revamp/concord/mausoleum-engine/team.png"), normal: Some("shared:revamp/concord/mausoleum-engine/normal.png"), orm: Some("shared:revamp/concord/mausoleum-engine/orm.png"), emissive: Some("shared:revamp/concord/mausoleum-engine/emissive.png"))),
+        ),
+        (
+            name: "The Insolvent",
+            source: "shared:revamp/concord/the-insolvent/the-insolvent_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
+            made_lods: true, sized_like: Some("shared:grubcraft/concord/the-insolvent/the-insolvent.glb"),
+            height: 1.232,
+            clips: {
+                "Idle": "Insolvent_Idle", "Walk": "Insolvent_Walk", "Run": "Insolvent_Run", "Attack": "Insolvent_Attack", "Attack2": "Insolvent_Attack2", "Hit": "Insolvent_Hit", "Die": "Insolvent_Die", "Cheer": "Insolvent_Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/concord/the-insolvent/albedo.png", team: Some("shared:revamp/concord/the-insolvent/team.png"), normal: Some("shared:revamp/concord/the-insolvent/normal.png"), orm: Some("shared:revamp/concord/the-insolvent/orm.png"), emissive: Some("shared:revamp/concord/the-insolvent/emissive.png"))),
+        ),
+    ],
+    move_sets: {
+        "Bone Pikes pike 1, rest": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-moves-2.glb",
+            moves: [
+                (anim: "F_Pike_Guard", act: "Idle", weapon: "Polearm"),
+                (anim: "F_Pike_Push", act: "Attack", weapon: "Polearm", contact: Some(0.433)),
+                (anim: "F_Pike_High", act: "Attack", weapon: "Polearm", contact: Some(0.467)),
+                (anim: "F_Pike_Low", act: "Attack", weapon: "Polearm", contact: Some(0.5)),
+                (anim: "F_Pike_JabJab", act: "Attack", weapon: "Polearm", contact: Some(0.5)),
+                (anim: "F_Pike_Beat", act: "Attack", weapon: "Polearm", contact: Some(0.533)),
+                (anim: "F_Pike_Block", act: "Block", weapon: "Polearm"),
+                (anim: "F_Pike_Parry", act: "Parry", weapon: "Polearm"),
+                (anim: "F_Pike_Hit_A", act: "Hit", weapon: "Polearm"),
+                (anim: "F_Pike_Hit_B", act: "Hit", weapon: "Polearm"),
+                (anim: "F_Pike_Death_A", act: "Death", weapon: "Polearm"),
+                (anim: "F_Pike_Death_B", act: "Death", weapon: "Polearm"),
+                (anim: "K_Pike_Lift_Kill", act: "Kill", weapon: "Polearm", contact: Some(0.433), pair: Some("Pike_Lift"), reach: Some(4.184)),
+            ],
+        ),
+        "Concord shield 1, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "F_Shield1_Death_A", act: "Death", weapon: "SwordShield"),
+                (anim: "F_Shield1_Death_B", act: "Death", weapon: "SwordShield"),
+            ],
+        ),
+        "Concord shield 1, rest": (
+            from: "shared:grubcraft/fight-library/ember-men/men-shield-1.glb",
+            moves: [
+                (anim: "F_Shield1_Guard", act: "Idle", weapon: "SwordShield"),
+                (anim: "F_Shield1_Blow_1", act: "Attack", weapon: "SwordShield", contact: Some(0.4)),
+                (anim: "F_Shield1_Blow_2", act: "Attack", weapon: "SwordShield", contact: Some(0.367)),
+                (anim: "F_Shield1_Blow_3", act: "Attack", weapon: "SwordShield", contact: Some(0.4)),
+                (anim: "F_Shield1_Blow_4", act: "Attack", weapon: "SwordShield", contact: Some(0.367)),
+                (anim: "F_Shield1_Blow_5", act: "Attack", weapon: "SwordShield", contact: Some(0.667)),
+                (anim: "F_Shield1_Blow_6", act: "Attack", weapon: "SwordShield", contact: Some(0.467)),
+                (anim: "F_Shield1_Block", act: "Block", weapon: "SwordShield"),
+                (anim: "F_Shield1_Parry", act: "Parry", weapon: "SwordShield"),
+                (anim: "F_Shield1_Hit_A", act: "Hit", weapon: "SwordShield"),
+                (anim: "F_Shield1_Hit_B", act: "Hit", weapon: "SwordShield"),
+                (anim: "K_Shield1_Bash_Kill", act: "Kill", weapon: "SwordShield", contact: Some(0.433), pair: Some("Shield1_Bash"), reach: Some(1.212)),
+                (anim: "K_Shield1_Thrust_Kill", act: "Kill", weapon: "SwordShield", contact: Some(0.367), pair: Some("Shield1_Thrust"), reach: Some(1.65)),
+            ],
+        ),
+        "Debt collect": (
+            from: "shared:grubcraft/fight-library/foes/debt-collectors-kills.glb",
+            moves: [
+                (anim: "K_Debt_Collect_Kill", act: "Kill", contact: Some(0.533), pair: Some("Debt_Collect"), reach: Some(2.29)),
+            ],
+        ),
+        "Debt rider deaths": (
+            from: "shared:grubcraft/fight-library/foes/debt-collectors-deaths-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Killed", act: "Killed", contact: Some(0.533), pair: Some("Unhorse_Thrust")),
+                (anim: "K_Unhorse_Cut_Killed", act: "Killed", contact: Some(0.667), pair: Some("Unhorse_Cut")),
+                (anim: "K_Joust_Killed", act: "Killed", contact: Some(0.667), pair: Some("Joust")),
+            ],
+        ),
+        "Debt rider kills": (
+            from: "shared:grubcraft/fight-library/foes/debt-collectors-kills-2.glb",
+            moves: [
+                (anim: "K_Rider_Trample_Kill", act: "Kill", contact: Some(0.667), pair: Some("Rider_Trample"), reach: Some(2.2)),
+                (anim: "K_Debt_Gaff_Kill", act: "Kill", contact: Some(0.533), pair: Some("Debt_Gaff"), reach: Some(2.7)),
+                (anim: "K_Joust_Kill", act: "Kill", contact: Some(0.667), pair: Some("Joust"), reach: Some(2.9)),
+            ],
+        ),
+        "Kanabo victims": (
+            from: "shared:grubcraft/fight-library/ember-men/oni-kanabo-1.glb",
+            moves: [
+                (anim: "K_Kanabo_Smash_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Smash")),
+                (anim: "K_Kanabo_Sweep_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Sweep")),
+            ],
+        ),
+        "Kanabo victims, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Kanabo_Smash_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Smash")),
+                (anim: "K_Kanabo_Sweep_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Sweep")),
+            ],
+        ),
+        "Kanabo victims, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Kanabo_Smash_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Smash")),
+                (anim: "K_Kanabo_Sweep_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Sweep")),
+            ],
+        ),
+        "Kanabo victims, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Kanabo_Smash_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Smash")),
+                (anim: "K_Kanabo_Sweep_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Sweep")),
+            ],
+        ),
+        "Katana victims 3": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-katana-3.glb",
+            moves: [
+                (anim: "K_Katana_Kesa_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Kesa")),
+                (anim: "K_Katana_Rising_Killed", act: "Killed", contact: Some(0.433), pair: Some("Katana_Rising")),
+                (anim: "K_Katana_Parry_Cut_Killed", act: "Killed", contact: Some(0.5), pair: Some("Katana_Parry_Cut")),
+            ],
+        ),
+        "Katana victims 3, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Katana_Kesa_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Kesa")),
+                (anim: "K_Katana_Rising_Killed", act: "Killed", contact: Some(0.433), pair: Some("Katana_Rising")),
+                (anim: "K_Katana_Parry_Cut_Killed", act: "Killed", contact: Some(0.5), pair: Some("Katana_Parry_Cut")),
+            ],
+        ),
+        "Katana victims 3, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Katana_Kesa_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Kesa")),
+                (anim: "K_Katana_Rising_Killed", act: "Killed", contact: Some(0.433), pair: Some("Katana_Rising")),
+                (anim: "K_Katana_Parry_Cut_Killed", act: "Killed", contact: Some(0.5), pair: Some("Katana_Parry_Cut")),
+            ],
+        ),
+        "Katana victims 3, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Katana_Kesa_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Kesa")),
+                (anim: "K_Katana_Rising_Killed", act: "Killed", contact: Some(0.433), pair: Some("Katana_Rising")),
+                (anim: "K_Katana_Parry_Cut_Killed", act: "Killed", contact: Some(0.5), pair: Some("Katana_Parry_Cut")),
+            ],
+        ),
+        "Kill victims": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-moves-2.glb",
+            moves: [
+                (anim: "K_Katana_Thrust_Killed", act: "Killed", contact: Some(0.467), pair: Some("Katana_Thrust")),
+                (anim: "K_Katana_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Cut")),
+                (anim: "K_Spear_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Spear_Thrust")),
+            ],
+        ),
+        "Kill victims 2": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-2.glb",
+            moves: [
+                (anim: "K_Pike_Thrust_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Thrust")),
+                (anim: "K_Militia_Spear_Killed", act: "Killed", contact: Some(0.367), pair: Some("Militia_Spear")),
+                (anim: "K_Mace_Smash_Killed", act: "Killed", contact: Some(0.4), pair: Some("Mace_Smash")),
+                (anim: "K_Blade_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Blade_Thrust")),
+            ],
+        ),
+        "Kill victims 2, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Pike_Thrust_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Thrust")),
+                (anim: "K_Militia_Spear_Killed", act: "Killed", contact: Some(0.367), pair: Some("Militia_Spear")),
+                (anim: "K_Mace_Smash_Killed", act: "Killed", contact: Some(0.4), pair: Some("Mace_Smash")),
+                (anim: "K_Blade_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Blade_Thrust")),
+            ],
+        ),
+        "Kill victims 2, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Pike_Thrust_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Thrust")),
+                (anim: "K_Militia_Spear_Killed", act: "Killed", contact: Some(0.367), pair: Some("Militia_Spear")),
+                (anim: "K_Mace_Smash_Killed", act: "Killed", contact: Some(0.4), pair: Some("Mace_Smash")),
+                (anim: "K_Blade_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Blade_Thrust")),
+            ],
+        ),
+        "Kill victims 2, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Pike_Thrust_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Thrust")),
+                (anim: "K_Militia_Spear_Killed", act: "Killed", contact: Some(0.367), pair: Some("Militia_Spear")),
+                (anim: "K_Mace_Smash_Killed", act: "Killed", contact: Some(0.4), pair: Some("Mace_Smash")),
+                (anim: "K_Blade_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Blade_Thrust")),
+            ],
+        ),
+        "Kill victims 3": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-3.glb",
+            moves: [
+                (anim: "K_Brood_Pin_Killed", act: "Killed", contact: Some(0.433), pair: Some("Brood_Pin")),
+                (anim: "K_Brood_Bite_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Bite")),
+                (anim: "K_Brood_Reap_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Reap")),
+                (anim: "K_Rider_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Cut")),
+                (anim: "K_Rider_Lance_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Lance")),
+            ],
+        ),
+        "Kill victims 3, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Brood_Pin_Killed", act: "Killed", contact: Some(0.433), pair: Some("Brood_Pin")),
+                (anim: "K_Brood_Bite_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Bite")),
+                (anim: "K_Brood_Reap_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Reap")),
+                (anim: "K_Rider_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Cut")),
+                (anim: "K_Rider_Lance_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Lance")),
+            ],
+        ),
+        "Kill victims 3, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Brood_Pin_Killed", act: "Killed", contact: Some(0.433), pair: Some("Brood_Pin")),
+                (anim: "K_Brood_Bite_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Bite")),
+                (anim: "K_Brood_Reap_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Reap")),
+                (anim: "K_Rider_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Cut")),
+                (anim: "K_Rider_Lance_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Lance")),
+            ],
+        ),
+        "Kill victims 3, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Brood_Pin_Killed", act: "Killed", contact: Some(0.433), pair: Some("Brood_Pin")),
+                (anim: "K_Brood_Bite_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Bite")),
+                (anim: "K_Brood_Reap_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Reap")),
+                (anim: "K_Rider_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Cut")),
+                (anim: "K_Rider_Lance_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Lance")),
+            ],
+        ),
+        "Kill victims 4": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-4.glb",
+            moves: [
+                (anim: "K_Walker_Fork_Killed", act: "Killed", contact: Some(0.467), pair: Some("Walker_Fork")),
+                (anim: "K_Debt_Collect_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Collect")),
+            ],
+        ),
+        "Kill victims 4, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Walker_Fork_Killed", act: "Killed", contact: Some(0.467), pair: Some("Walker_Fork")),
+                (anim: "K_Debt_Collect_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Collect")),
+            ],
+        ),
+        "Kill victims 4, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Walker_Fork_Killed", act: "Killed", contact: Some(0.467), pair: Some("Walker_Fork")),
+                (anim: "K_Debt_Collect_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Collect")),
+            ],
+        ),
+        "Kill victims 4, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Walker_Fork_Killed", act: "Killed", contact: Some(0.467), pair: Some("Walker_Fork")),
+                (anim: "K_Debt_Collect_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Collect")),
+            ],
+        ),
+        "Kill victims 5": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-5.glb",
+            moves: [
+                (anim: "K_Maw_Toss_Killed", act: "Killed", contact: Some(0.5), pair: Some("Maw_Toss")),
+                (anim: "K_Bulk_Crush_Killed", act: "Killed", contact: Some(0.5), pair: Some("Bulk_Crush")),
+            ],
+        ),
+        "Kill victims 5, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Maw_Toss_Killed", act: "Killed", contact: Some(0.5), pair: Some("Maw_Toss")),
+                (anim: "K_Bulk_Crush_Killed", act: "Killed", contact: Some(0.5), pair: Some("Bulk_Crush")),
+            ],
+        ),
+        "Kill victims 5, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Maw_Toss_Killed", act: "Killed", contact: Some(0.5), pair: Some("Maw_Toss")),
+                (anim: "K_Bulk_Crush_Killed", act: "Killed", contact: Some(0.5), pair: Some("Bulk_Crush")),
+            ],
+        ),
+        "Kill victims 5, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Maw_Toss_Killed", act: "Killed", contact: Some(0.5), pair: Some("Maw_Toss")),
+                (anim: "K_Bulk_Crush_Killed", act: "Killed", contact: Some(0.5), pair: Some("Bulk_Crush")),
+            ],
+        ),
+        "Kill victims 6": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-6.glb",
+            moves: [
+                (anim: "K_Bell_Toll_Killed", act: "Killed", contact: Some(0.733), pair: Some("Bell_Toll")),
+                (anim: "K_Debt_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Gaff")),
+                (anim: "K_Devourer_Shake_Killed", act: "Killed", contact: Some(0.433), pair: Some("Devourer_Shake")),
+                (anim: "K_Maestro_Finale_Killed", act: "Killed", contact: Some(0.433), pair: Some("Maestro_Finale")),
+                (anim: "K_Magnate_Cane_Killed", act: "Killed", contact: Some(0.433), pair: Some("Magnate_Cane")),
+                (anim: "K_Onmyoji_Lift_Killed", act: "Killed", contact: Some(1.067), pair: Some("Onmyoji_Lift")),
+                (anim: "K_Queen_Embrace_Killed", act: "Killed", contact: Some(0.467), pair: Some("Queen_Embrace")),
+                (anim: "K_Refractor_Sweep_Killed", act: "Killed", contact: Some(0.5), pair: Some("Refractor_Sweep")),
+                (anim: "K_Rider_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Rider_Gaff")),
+                (anim: "K_Rider_Side_Cut_Killed", act: "Killed", contact: Some(0.6), pair: Some("Rider_Side_Cut")),
+                (anim: "K_Rider_Trample_Killed", act: "Killed", contact: Some(0.667), pair: Some("Rider_Trample")),
+                (anim: "K_Undertaker_Dig_Killed", act: "Killed", contact: Some(0.467), pair: Some("Undertaker_Dig")),
+                (anim: "K_Usurer_Lunge_Killed", act: "Killed", contact: Some(0.467), pair: Some("Usurer_Lunge")),
+                (anim: "K_Whisper_Mind_Killed", act: "Killed", contact: Some(0.533), pair: Some("Whisper_Mind")),
+                (anim: "K_Yabusame_Shot_Killed", act: "Killed", contact: Some(0.9), pair: Some("Yabusame_Shot")),
+            ],
+        ),
+        "Kill victims 6, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-2-fixed.glb",
+            moves: [
+                (anim: "K_Bell_Toll_Killed", act: "Killed", contact: Some(0.733), pair: Some("Bell_Toll")),
+                (anim: "K_Debt_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Gaff")),
+                (anim: "K_Devourer_Shake_Killed", act: "Killed", contact: Some(0.433), pair: Some("Devourer_Shake")),
+                (anim: "K_Maestro_Finale_Killed", act: "Killed", contact: Some(0.433), pair: Some("Maestro_Finale")),
+                (anim: "K_Magnate_Cane_Killed", act: "Killed", contact: Some(0.433), pair: Some("Magnate_Cane")),
+                (anim: "K_Onmyoji_Lift_Killed", act: "Killed", contact: Some(1.067), pair: Some("Onmyoji_Lift")),
+                (anim: "K_Queen_Embrace_Killed", act: "Killed", contact: Some(0.467), pair: Some("Queen_Embrace")),
+                (anim: "K_Refractor_Sweep_Killed", act: "Killed", contact: Some(0.5), pair: Some("Refractor_Sweep")),
+                (anim: "K_Rider_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Rider_Gaff")),
+                (anim: "K_Rider_Side_Cut_Killed", act: "Killed", contact: Some(0.6), pair: Some("Rider_Side_Cut")),
+                (anim: "K_Rider_Trample_Killed", act: "Killed", contact: Some(0.667), pair: Some("Rider_Trample")),
+                (anim: "K_Undertaker_Dig_Killed", act: "Killed", contact: Some(0.467), pair: Some("Undertaker_Dig")),
+                (anim: "K_Usurer_Lunge_Killed", act: "Killed", contact: Some(0.467), pair: Some("Usurer_Lunge")),
+                (anim: "K_Whisper_Mind_Killed", act: "Killed", contact: Some(0.533), pair: Some("Whisper_Mind")),
+                (anim: "K_Yabusame_Shot_Killed", act: "Killed", contact: Some(0.9), pair: Some("Yabusame_Shot")),
+            ],
+        ),
+        "Kill victims 6, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-2-fixed.glb",
+            moves: [
+                (anim: "K_Bell_Toll_Killed", act: "Killed", contact: Some(0.733), pair: Some("Bell_Toll")),
+                (anim: "K_Debt_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Gaff")),
+                (anim: "K_Devourer_Shake_Killed", act: "Killed", contact: Some(0.433), pair: Some("Devourer_Shake")),
+                (anim: "K_Maestro_Finale_Killed", act: "Killed", contact: Some(0.433), pair: Some("Maestro_Finale")),
+                (anim: "K_Magnate_Cane_Killed", act: "Killed", contact: Some(0.433), pair: Some("Magnate_Cane")),
+                (anim: "K_Onmyoji_Lift_Killed", act: "Killed", contact: Some(1.067), pair: Some("Onmyoji_Lift")),
+                (anim: "K_Queen_Embrace_Killed", act: "Killed", contact: Some(0.467), pair: Some("Queen_Embrace")),
+                (anim: "K_Refractor_Sweep_Killed", act: "Killed", contact: Some(0.5), pair: Some("Refractor_Sweep")),
+                (anim: "K_Rider_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Rider_Gaff")),
+                (anim: "K_Rider_Side_Cut_Killed", act: "Killed", contact: Some(0.6), pair: Some("Rider_Side_Cut")),
+                (anim: "K_Rider_Trample_Killed", act: "Killed", contact: Some(0.667), pair: Some("Rider_Trample")),
+                (anim: "K_Undertaker_Dig_Killed", act: "Killed", contact: Some(0.467), pair: Some("Undertaker_Dig")),
+                (anim: "K_Usurer_Lunge_Killed", act: "Killed", contact: Some(0.467), pair: Some("Usurer_Lunge")),
+                (anim: "K_Whisper_Mind_Killed", act: "Killed", contact: Some(0.533), pair: Some("Whisper_Mind")),
+                (anim: "K_Yabusame_Shot_Killed", act: "Killed", contact: Some(0.9), pair: Some("Yabusame_Shot")),
+            ],
+        ),
+        "Kill victims 6, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-2-fixed.glb",
+            moves: [
+                (anim: "K_Bell_Toll_Killed", act: "Killed", contact: Some(0.733), pair: Some("Bell_Toll")),
+                (anim: "K_Debt_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Gaff")),
+                (anim: "K_Devourer_Shake_Killed", act: "Killed", contact: Some(0.433), pair: Some("Devourer_Shake")),
+                (anim: "K_Maestro_Finale_Killed", act: "Killed", contact: Some(0.433), pair: Some("Maestro_Finale")),
+                (anim: "K_Magnate_Cane_Killed", act: "Killed", contact: Some(0.433), pair: Some("Magnate_Cane")),
+                (anim: "K_Onmyoji_Lift_Killed", act: "Killed", contact: Some(1.067), pair: Some("Onmyoji_Lift")),
+                (anim: "K_Queen_Embrace_Killed", act: "Killed", contact: Some(0.467), pair: Some("Queen_Embrace")),
+                (anim: "K_Refractor_Sweep_Killed", act: "Killed", contact: Some(0.5), pair: Some("Refractor_Sweep")),
+                (anim: "K_Rider_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Rider_Gaff")),
+                (anim: "K_Rider_Side_Cut_Killed", act: "Killed", contact: Some(0.6), pair: Some("Rider_Side_Cut")),
+                (anim: "K_Rider_Trample_Killed", act: "Killed", contact: Some(0.667), pair: Some("Rider_Trample")),
+                (anim: "K_Undertaker_Dig_Killed", act: "Killed", contact: Some(0.467), pair: Some("Undertaker_Dig")),
+                (anim: "K_Usurer_Lunge_Killed", act: "Killed", contact: Some(0.467), pair: Some("Usurer_Lunge")),
+                (anim: "K_Whisper_Mind_Killed", act: "Killed", contact: Some(0.533), pair: Some("Whisper_Mind")),
+                (anim: "K_Yabusame_Shot_Killed", act: "Killed", contact: Some(0.9), pair: Some("Yabusame_Shot")),
+            ],
+        ),
+        "Kill victims, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Katana_Thrust_Killed", act: "Killed", contact: Some(0.467), pair: Some("Katana_Thrust")),
+                (anim: "K_Katana_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Cut")),
+                (anim: "K_Spear_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Spear_Thrust")),
+            ],
+        ),
+        "Kill victims, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Katana_Thrust_Killed", act: "Killed", contact: Some(0.467), pair: Some("Katana_Thrust")),
+                (anim: "K_Katana_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Cut")),
+                (anim: "K_Spear_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Spear_Thrust")),
+            ],
+        ),
+        "Kill victims, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Katana_Thrust_Killed", act: "Killed", contact: Some(0.467), pair: Some("Katana_Thrust")),
+                (anim: "K_Katana_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Cut")),
+                (anim: "K_Spear_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Spear_Thrust")),
+            ],
+        ),
+        "Library deaths": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-reactions-1.glb",
+            moves: [
+                (anim: "F_Death_Back", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Knees", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Crumple", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+            ],
+        ),
+        "Library deaths, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "F_Death_Back", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Knees", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Crumple", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+            ],
+        ),
+        "Library deaths, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "F_Death_Back", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Knees", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Crumple", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+            ],
+        ),
+        "Library deaths, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "F_Death_Back", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Knees", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Crumple", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+            ],
+        ),
+        "Library hits": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-moves-2.glb",
+            moves: [
+                (anim: "F_Hit_Chest", act: "Hit"),
+                (anim: "F_Hit_Head", act: "Hit"),
+            ],
+        ),
+        "Library hits, rest": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-moves-2.glb",
+            moves: [
+                (anim: "F_Hit_Chest", act: "Hit"),
+                (anim: "F_Hit_Head", act: "Hit"),
+            ],
+        ),
+        "Magnate kill": (
+            from: "shared:grubcraft/fight-library/foes/the-magnate-kills.glb",
+            moves: [
+                (anim: "K_Magnate_Cane_Kill", act: "Kill", contact: Some(0.433), pair: Some("Magnate_Cane"), reach: Some(1.5)),
+            ],
+        ),
+        "Militia unhorse, rest": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-unhorse-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Kill", act: "Kill", contact: Some(0.533), pair: Some("Unhorse_Thrust"), reach: Some(2.95)),
+            ],
+        ),
+        "Pike unhorse, rest": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-unhorse-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Kill", act: "Kill", weapon: "Polearm", contact: Some(0.533), pair: Some("Unhorse_Thrust"), reach: Some(4.3)),
+            ],
+        ),
+        "Pike victims 1": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-pike-1.glb",
+            moves: [
+                (anim: "K_Pike_Lift_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Lift")),
+            ],
+        ),
+        "Pike victims 1, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Pike_Lift_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Lift")),
+            ],
+        ),
+        "Pike victims 1, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Pike_Lift_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Lift")),
+            ],
+        ),
+        "Pike victims 1, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Pike_Lift_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Lift")),
+            ],
+        ),
+        "Shield victims 1": (
+            from: "shared:grubcraft/fight-library/ember-men/men-shield-1.glb",
+            moves: [
+                (anim: "K_Shield1_Bash_Killed", act: "Killed", contact: Some(0.433), pair: Some("Shield1_Bash")),
+                (anim: "K_Shield1_Thrust_Killed", act: "Killed", contact: Some(0.367), pair: Some("Shield1_Thrust")),
+            ],
+        ),
+        "Shield victims 1, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Shield1_Bash_Killed", act: "Killed", contact: Some(0.433), pair: Some("Shield1_Bash")),
+                (anim: "K_Shield1_Thrust_Killed", act: "Killed", contact: Some(0.367), pair: Some("Shield1_Thrust")),
+            ],
+        ),
+        "Shield victims 1, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Shield1_Bash_Killed", act: "Killed", contact: Some(0.433), pair: Some("Shield1_Bash")),
+                (anim: "K_Shield1_Thrust_Killed", act: "Killed", contact: Some(0.367), pair: Some("Shield1_Thrust")),
+            ],
+        ),
+        "Shield victims 1, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Shield1_Bash_Killed", act: "Killed", contact: Some(0.433), pair: Some("Shield1_Bash")),
+                (anim: "K_Shield1_Thrust_Killed", act: "Killed", contact: Some(0.367), pair: Some("Shield1_Thrust")),
+            ],
+        ),
+        "Spear victims 3": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-spear-3.glb",
+            moves: [
+                (anim: "K_Spear_High_Killed", act: "Killed", contact: Some(0.4), pair: Some("Spear_High")),
+                (anim: "K_Spear_Beat_Killed", act: "Killed", contact: Some(0.467), pair: Some("Spear_Beat")),
+            ],
+        ),
+        "Spear victims 3, Bone Pikes": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Spear_High_Killed", act: "Killed", contact: Some(0.4), pair: Some("Spear_High")),
+                (anim: "K_Spear_Beat_Killed", act: "Killed", contact: Some(0.467), pair: Some("Spear_Beat")),
+            ],
+        ),
+        "Spear victims 3, Gravewardens": (
+            from: "shared:grubcraft/fight-library/foes/gravewardens-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Spear_High_Killed", act: "Killed", contact: Some(0.4), pair: Some("Spear_High")),
+                (anim: "K_Spear_Beat_Killed", act: "Killed", contact: Some(0.467), pair: Some("Spear_Beat")),
+            ],
+        ),
+        "Spear victims 3, Grubfolk Militia": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-deaths-fixed.glb",
+            moves: [
+                (anim: "K_Spear_High_Killed", act: "Killed", contact: Some(0.4), pair: Some("Spear_High")),
+                (anim: "K_Spear_Beat_Killed", act: "Killed", contact: Some(0.467), pair: Some("Spear_Beat")),
+            ],
+        ),
+    },
+)

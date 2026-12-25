@@ -5,11 +5,13 @@ use gc_assets::model::LODS;
 use gc_render::{BoxInstance, HitStyle, SoldierInstance};
 use gc_sim::PlayerId;
 use gc_sim::structures::TowerShot;
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 use super::*;
 use crate::art::Spot;
 use crate::convert::{drawn_position, from_fx_vec, push_dots, spread_hash};
+use crate::missiles::Missile;
+use crate::props::{self, Prop};
 
 impl Running {
     /// Update what the viewer remembers of the camps: a camp whose post is in
@@ -71,7 +73,9 @@ impl Running {
         for d in self.world.items_on_ground() {
             let at = from_fx_vec(d.at);
             if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
-                camp_marks::push_item_marker(&mut self.instances, at, time);
+                let ground = self.heightmap.drawn_height(at.x, at.y);
+                let art = self.art.as_mut().map(|art| (art, ground));
+                camp_marks::push_item_marker(&mut self.instances, art, at, time);
             }
         }
     }
@@ -97,6 +101,12 @@ impl Running {
         d: f32,
         seed: u32,
     ) {
+        // Thin strokes in the realistic look, where thick ones read as toys.
+        let (thick, color) = if gc_render::Renderer::realistic() {
+            (0.05, [214, 158, 84, DISORDER_GLOW / 2])
+        } else {
+            (0.12, [235, 150, 40, DISORDER_GLOW])
+        };
         let half = (width / 2.0 + 0.4, depth / 2.0 + 0.4);
         let corners = buildings::block_corners(centre, facing, half);
         let length = DISORDER_DASH * (0.3 + 0.7 * d);
@@ -114,8 +124,8 @@ impl Running {
                 instances.push(BoxInstance {
                     pos: (a + edge * t + out * (0.25 * d * spread_hash(seed, dash, 1))).to_array(),
                     facing: [skew.y, -skew.x],
-                    size: [length, PLATE_HEIGHT, 0.12],
-                    color: [235, 150, 40, DISORDER_GLOW],
+                    size: [length, PLATE_HEIGHT, thick],
+                    color,
                     lift: 0.01,
                 });
             }
@@ -129,6 +139,7 @@ impl Running {
         let side = self.sandbox.side;
         let [cr, cg, cb] = color_of(&self.parties, side);
         let zoom = self.banner_zoom();
+        let faction = self.faction_of(side);
         let edged = self.menu.settings().high_contrast_banners;
         let (pole, flag) = (ARMY_POLE.map(|v| v * zoom), ARMY_FLAG.map(|v| v * zoom));
         for n in 0..self.armies.len() {
@@ -147,10 +158,29 @@ impl Running {
             }
             let at = sum / count as f32;
             let facing = Vec2::Y;
+            let ground = self.heightmap.drawn_height(at.x, at.y);
+            let stand = self.art.as_mut().and_then(|art| {
+                let model = art.props.standards[faction.index()]?;
+                Some((art, model, ground, 0.0))
+            });
+            // The bars stand out from a model's cloth, which folds.
+            let modelled = stand.is_some();
+            let thick = if modelled {
+                0.48 * zoom
+            } else {
+                flag[2] + 0.05
+            };
+            let color = [cr, cg, cb];
             let (mid, lift) =
-                push_standard(&mut self.instances, at, facing, pole, flag, [cr, cg, cb]);
+                push_standard(&mut self.instances, stand, at, facing, pole, flag, color);
             if edged {
-                push_edges(&mut self.instances, mid, facing, flag, lift);
+                // As deep as the bars, to stand out from a model's cloth.
+                let deep = if modelled {
+                    [flag[0], flag[1], thick]
+                } else {
+                    flag
+                };
+                push_edges(&mut self.instances, mid, facing, deep, lift);
             }
             // Its number, in bars down the flag.
             let bars = army_label(n);
@@ -159,7 +189,7 @@ impl Running {
                 self.instances.push(BoxInstance {
                     pos: mid.to_array(),
                     facing: facing.to_array(),
-                    size: [flag[0] * 0.8, step * 0.4, flag[2] + 0.05],
+                    size: [flag[0] * 0.8, step * 0.4, thick],
                     color: [240, 232, 210, 0],
                     lift: lift + step * (k as f32 + 1.0) - step * 0.2,
                 });
@@ -181,7 +211,11 @@ impl Running {
             .hud
             .hover_own
             .filter(|h| !self.selected.regiments().contains(h));
-        for h in self.selected.regiments().iter().copied().chain(hovered) {
+        // Not the way of the hero the view is at: it runs from his own feet.
+        let held = self.embodied();
+        let shown =
+            (self.selected.regiments().iter().copied().chain(hovered)).filter(|&h| Some(h) != held);
+        for h in shown {
             let Some(r) = self.world.regiments.get(h) else {
                 continue;
             };
@@ -277,19 +311,23 @@ impl Running {
     /// (as a plain box) without one, or when far away. Only those the camera
     /// (or the sun, for shadows) can see are drawn. A body lying down gets a
     /// level of detail coarser than a man standing at the same spot, and
-    /// past the coarsest a box, so the dead of a whole battle cost little to
-    /// draw. The living take the renderer's room for soldiers first.
+    /// past the coarsest a box (not in the realistic look), so the dead of a
+    /// whole battle cost little to draw. The living take the renderer's room for soldiers first.
     pub(crate) fn push_corpses(&mut self, cull: &gc_render::Cull) {
         profile::zone!("corpses");
         let living = self.art.as_ref().map_or(0, |a| a.buckets.len());
         let mut room = gc_render::MAX_SOLDIER_INSTANCES.saturating_sub(living);
         let viewer = self.fogged_viewer();
+        let standing = standing!(self);
         for c in self.puppets.corpses() {
             if !viewer.is_none_or(|side| c.seen.by(side)) {
                 continue;
             }
             let [r, g, b] = color_of(&self.parties, c.owner);
-            let ground = self.heightmap.height_at(c.pos.x, c.pos.y);
+            // Those who fell on a bridge lie on its deck while that stands,
+            // and those on a bank or in a ditch, there.
+            let raised = standing.lift(c.pos);
+            let ground = standing.base(c.pos) + raised;
             let model = self.units.models.get(c.unit as usize).copied().flatten();
             // Whether the model path has already found him on screen.
             let mut seen = false;
@@ -306,8 +344,12 @@ impl Running {
                     };
                     // Still standing, waiting for the blow, he is a man.
                     let lying = age >= 0.0 && art.view.force.is_none();
+                    // (Among the realistic look's men a box is seen for what
+                    // it is: there he stays a man at the coarsest.)
+                    let coarsest = LODS - usize::from(gc_render::Renderer::realistic());
+                    let lod = spot.lod + if lying { CORPSE_LOD_BIAS } else { 0 };
                     let spot = Spot {
-                        lod: spot.lod + if lying { CORPSE_LOD_BIAS } else { 0 },
+                        lod: lod.min(coarsest),
                         ..spot
                     };
                     // Out of soldier room, he is drawn as a box instead.
@@ -319,6 +361,10 @@ impl Running {
                             look.tone,
                             if c.yielded { 0.0 } else { aftermath::DEAD_DIRT },
                         );
+                        // A wrecked engine keeps its timber, as it had whole.
+                        let engine = (self.units.breakers.get(usize::from(c.unit)))
+                            .is_some_and(|b| *b != gc_sim::structures::Breaker::Regiment);
+                        let tone = models::tone_of(tone, engine);
                         // At rest in his last pose, he is drawn from a
                         // kept mesh until he sinks.
                         let settled = c.sink == 0.0
@@ -333,7 +379,7 @@ impl Running {
                             frames: pose.rows,
                             flags: models::pose_flags(pose, 0, flat),
                             color: [wr, wg, wb, tone],
-                            lift: c.lift - 0.5 * c.sink,
+                            lift: c.lift + raised - 0.5 * c.sink,
                             scale: look.scale,
                             feet: models::dying_feet(age),
                             layers: if spot.blends() {
@@ -343,6 +389,7 @@ impl Running {
                             },
                             ..Default::default()
                         };
+                        let model = art.dressed(model, c.look);
                         if settled {
                             art.buckets.push_settled(model, spot, body);
                         } else {
@@ -366,16 +413,17 @@ impl Running {
                 facing: c.facing.to_array(),
                 size: [0.4, 0.14, SOLDIER_HEIGHT * 0.8],
                 color: [r / 2, g / 2, b / 2, 0],
-                lift: c.lift - 0.16 * c.sink,
+                lift: c.lift + raised - 0.16 * c.sink,
             });
         }
     }
 
     /// Arrows that killed soldiers who fell this frame stay in their bodies.
     pub(crate) fn keep_arrows_in_the_fallen(&mut self) {
+        let standing = standing!(self);
         for l in self.puppets.drain_lodged() {
             // On the ground the body is drawn on (`push_corpses`).
-            let ground = self.heightmap.height_at(l.pos.x, l.pos.y);
+            let ground = standing.height(l.pos);
             self.arrows.stick(l.pos, l.dir, ground, field::IN_BODY);
         }
     }
@@ -385,13 +433,13 @@ impl Running {
     /// see, at most [`BLOWS_SHOWN`] a frame.
     pub(crate) fn show_blows(&mut self, cull: &gc_render::Cull) {
         self.effects.set_full_blood(self.menu.settings().full_blood);
-        let hm = &self.heightmap;
         // A rejoining player catching up sees the blows but doesn't hear them.
         let heard = !(self.online.is_some() && self.menu.net().catching_up());
         let mut sounded = 0;
         let (reveal, fog) = (self.reveal_all, &self.fog);
+        let standing = standing!(self);
         let on_screen = self.puppets.drain_impacts().filter_map(|i| {
-            let at = glam::Vec3::new(i.pos.x, hm.height_at(i.pos.x, i.pos.y), i.pos.y);
+            let at = glam::Vec3::new(i.pos.x, standing.height(i.pos), i.pos.y);
             // A fight in the fog is neither seen nor heard.
             (cull.in_view(at, 1.0) && (reveal || fog.sees_at(i.pos))).then_some((i, at))
         });
@@ -430,10 +478,12 @@ impl Running {
     /// particles. Their sounds play here too.
     pub(crate) fn push_siege(&mut self, cull: &gc_render::Cull, dt: f32) {
         let standing = self.known.iter().map(|v| v.handle);
-        let hm = &self.heightmap;
+        let heights = standing!(self);
         self.siege.push(
-            |p| hm.drawn_height(p.x, p.y),
+            |p| heights.base(p),
+            &mut self.wakes,
             gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
+            self.art.as_mut(),
             &mut self.instances,
         );
         for (p, y) in self.siege.burning() {
@@ -460,11 +510,16 @@ impl Running {
     /// Arrows loosed out of a wood or into one stick in the branches as often
     /// as the simulation's trees catch them. Only a picture; the simulation
     /// decides what they hit. Those that come down stay (`leave_marks`).
-    pub(crate) fn push_arrows(&mut self, now: f32) {
+    ///
+    /// `dt` is the effects' clock since the last frame, for what the shots
+    /// draw behind them.
+    pub(crate) fn push_arrows(&mut self, now: f32, dt: f32) {
+        self.wakes.clear();
         let terrain = self.world.terrain();
         // An arrow is drawn while it flies over ground in sight.
         let (reveal, fog) = (self.reveal_all, &self.fog);
         let seen = |p: Vec2| reveal || fog.sees_at(p);
+        let mut models = 0;
         for v in self.world.volleys() {
             // A tower's arrows leave from the top of its model and come down
             // to the usual height by the end of the flight.
@@ -487,6 +542,64 @@ impl Running {
                 terrain.cover(p) == gc_sim::Cover::Wood
             });
             let lifted = |t: f32| start.map_or(ARROW_HEIGHT, |top| top + (ARROW_HEIGHT - top) * t);
+            let hm = &self.heightmap;
+            // The way arrow `k` of this kind points at `t`: along the map
+            // and, in radians, nose up.
+            let heading = |k: Option<usize>, t: f32| {
+                let place = |t: f32| {
+                    let at = k.map_or_else(|| flight.from.lerp(flight.aim, t), |k| flight.at(k, t));
+                    let height = hm.drawn_height(at.x, at.y) + lifted(t) + flight.arc(v.kind, t);
+                    (at, height)
+                };
+                let (a, b) = (place((t - 0.02).max(0.0)), place((t + 0.02).min(1.0)));
+                let along = (b.0 - a.0).normalize_or(flight.dir);
+                (along, (b.1 - a.1).atan2(a.0.distance(b.0)))
+            };
+            // What a war machine or a tower's engine throws is itself.
+            let (missile, shots) = (self.arrows.told(v.id))
+                .filter(|_| self.spells.on())
+                .unwrap_or_default();
+            if !missile.is_light()
+                && let Some(art) = self.art.as_mut()
+                && let Some(model) = art.props.missiles[missile as usize]
+            {
+                let seconds = flight_ticks / gc_sim::TICKS_PER_SECOND as f32;
+                // A war machine's fly high; those of one salvo a breath
+                // after each other.
+                let kind = match missile {
+                    Missile::Bolt => TowerShot::Bolt,
+                    Missile::Rocket => TowerShot::Arrows,
+                    _ => TowerShot::Blast,
+                };
+                for k in 0..missile.drawn(shots) {
+                    let one = missile.drawn(shots) == 1;
+                    let place = |t: f32| {
+                        let t = t.clamp(0.0, 1.0);
+                        let at = if one {
+                            flight.from.lerp(flight.aim, t)
+                        } else {
+                            flight.at(k, t)
+                        };
+                        let up = hm.drawn_height(at.x, at.y) + lifted(t) + flight.arc(kind, t);
+                        Vec3::new(at.x, up + 0.15, at.y)
+                    };
+                    let here = place(flown);
+                    let flat = Vec2::new(here.x, here.z);
+                    if !seen(flat) {
+                        continue;
+                    }
+                    let ground = |p: Vec2| hm.drawn_height(p.x, p.y);
+                    let turn = now * 0.45 + k as f32;
+                    missile.draw(art, model, place, flown, ground, flight.dir, turn);
+                    self.wakes.extend(missile.fly(
+                        self.effects.recipes(),
+                        |ago| place(flown - ago / seconds),
+                        now / gc_sim::TICKS_PER_SECOND as f32,
+                        dt,
+                    ));
+                }
+                continue;
+            }
             // A tower's bolt or blast is one round, straight at its aim.
             if v.kind != TowerShot::Arrows {
                 let at = flight.from.lerp(flight.aim, flown);
@@ -494,7 +607,29 @@ impl Running {
                     continue;
                 }
                 let lift = lifted(flown) + flight.arc(v.kind, flown);
-                if v.kind == TowerShot::Bolt {
+                let bolt = v.kind == TowerShot::Bolt;
+                if let Some(art) = self.art.as_mut()
+                    && let Some(model) = art.props.missiles[if bolt {
+                        Missile::Bolt
+                    } else {
+                        Missile::FirePot
+                    } as usize]
+                {
+                    let (facing, pitch) = heading(None, flown);
+                    // The models' origins are their middles, the boxes'
+                    // lifts their bottoms. A pot does not tip.
+                    let (up, pitch) = if bolt { (0.07, pitch) } else { (0.21, 0.0) };
+                    let prop = Prop {
+                        facing,
+                        pitch,
+                        lift: lift + up,
+                        ..Prop::at(at)
+                    };
+                    if props::put(art, model, prop, hm.drawn_height(at.x, at.y)) {
+                        continue;
+                    }
+                }
+                if bolt {
                     self.instances.push(BoxInstance {
                         pos: at.to_array(),
                         facing: flight.dir.to_array(),
@@ -526,12 +661,37 @@ impl Running {
                 if !seen(at) {
                     continue;
                 }
+                let lift = lifted(t) + flight.arc(TowerShot::Arrows, t);
+                // Those the camera does not see take none of the models' room.
+                let up = hm.drawn_height(at.x, at.y) + lift;
+                if (self.art.as_ref()).is_some_and(|art| {
+                    !(art.view.cull).sees(glam::Vec3::new(at.x, up, at.y), field::ARROW_SIZE[2])
+                }) {
+                    continue;
+                }
+                if models < field::MAX_ARROW_MODELS
+                    && let Some(art) = self.art.as_mut()
+                    && let Some(model) = art.props.missiles[missile as usize].or(art.props.arrow)
+                {
+                    let (facing, pitch) = heading(Some(k), t);
+                    let prop = Prop {
+                        facing,
+                        pitch,
+                        lift: lift + field::ARROW_SIZE[1] * 0.5,
+                        scale: missile.scale(),
+                        ..Prop::at(at)
+                    };
+                    models += 1;
+                    if props::put(art, model, prop, hm.drawn_height(at.x, at.y)) {
+                        continue;
+                    }
+                }
                 self.instances.push(BoxInstance {
                     pos: at.to_array(),
                     facing: flight.dir.to_array(),
                     size: field::ARROW_SIZE,
                     color: field::ARROW_COLOR,
-                    lift: lifted(t) + flight.arc(TowerShot::Arrows, t),
+                    lift,
                 });
             }
         }

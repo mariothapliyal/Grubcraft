@@ -76,6 +76,9 @@ impl Running {
             return;
         };
         self.hands.glide.stop();
+        if ride.camera.is_in_person() {
+            self.fx.back = ride.camera.back_goal();
+        }
         // The hero is told to stop where it stands (unless it is gone), and
         // nothing of first person may stay down behind it.
         if let Some(h) = self.steer_in.live_hero()
@@ -129,7 +132,8 @@ impl Running {
         };
         // The hero fell: the view waits at its eye, then lifts.
         if self.fx.fall.is_some() {
-            return self.update_fall(dt);
+            self.update_fall(dt);
+            return self.clear_boom(dt);
         }
         let mut target = self
             .world
@@ -149,16 +153,23 @@ impl Running {
         // A hero's regiment is gone because it died: the eye falls with it.
         if target.is_none() && self.in_person() && self.hero_has_fallen() {
             self.begin_fall();
-            return self.update_fall(dt);
+            self.update_fall(dt);
+            return self.clear_boom(dt);
         }
         let target = target.map(|(t, _)| t);
+        // (Fallen, he is gone, and the view stays where they were.)
+        let feet = target.map(|t| self.hero_feet(handle, t.centre));
         let heightmap = &self.heightmap;
         match (target, &mut self.ride) {
             (Some(target), Some(ride)) => {
+                if let Some(feet) = feet {
+                    ride.camera.stand_at(feet);
+                }
                 ride.camera.update(dt, target, |p| ground_of(heightmap, p));
             }
             _ => self.leave_ride(),
         }
+        self.clear_boom(dt);
     }
 
     pub(crate) fn update_camera(&mut self, dt: f32) {
@@ -370,6 +381,16 @@ impl Running {
             }
             None => (self.camera.focus, self.camera.distance),
         }
+    }
+
+    /// How far the eye is above the ground under it, in tiles.
+    pub(crate) fn eye_height(&self) -> f32 {
+        let eye = match (self.opening_shot(), &self.ride) {
+            (Some(shot), _) => shot.eye,
+            (None, Some(ride)) => ride.camera.eye(),
+            (None, None) => self.camera.eye(),
+        };
+        eye.y - self.heightmap.height_at(eye.x, eye.z)
     }
 
     /// The way the camera looks over the map, as a unit vector.
