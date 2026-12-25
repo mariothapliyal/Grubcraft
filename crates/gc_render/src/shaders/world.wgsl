@@ -420,7 +420,10 @@ fn out_of_sight_mist(c: vec3<f32>, seen: f32) -> vec3<f32> {
     }
     let known = mix(0.45, 1.0, smoothstep(0.15, 0.5, seen)) * (1.0 - smoothstep(0.6, 1.0, seen));
     let light = 0.055 * known;
-    return c + vec3<f32>(0.86, 1.0, 1.16) * light * light / (light + luma(c) + 1e-4);
+    // Half the ground's own colour, or a wide field of it looks like water.
+    let own = clamp(c / (luma(c) + 1e-4), vec3<f32>(0.6), vec3<f32>(1.5));
+    let tint = mix(vec3<f32>(0.9, 1.0, 1.1), own, 0.5);
+    return c + tint * light * light / (light + luma(c) + 1e-4);
 }
 
 fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
