@@ -86,7 +86,7 @@ pub(crate) fn draw(
         if clicked && b.state != SlotState::Off {
             events.push(HudEvent::Power(i));
         }
-        let (_, _, text) = slot_colors(b.state, hot);
+        let (_, text) = slot_colors(b.state, hot);
         slot_face(draw, r, b.state, hot, false);
         let inner = r.inset(5);
         let key = &*keys::label(Action::power(i));
@@ -203,7 +203,7 @@ mod tests {
         assert!(ready.quads.len() > letters, "{}", ready.quads.len());
         let has = |d: &DrawList, c| d.quads.iter().any(|q| q.color == c);
         assert!(has(&armed, theme::LINEN) && !has(&ready, theme::LINEN));
-        let (dim, ..) = slot_colors(SlotState::Blocked, false);
+        let (dim, _) = slot_colors(SlotState::Blocked, false);
         assert!(has(&blocked, dim) && !has(&ready, dim));
         assert!(has(&ready, theme::INK) && !has(&blocked, theme::INK));
     }

@@ -730,7 +730,7 @@ fn chat_box(draw: &mut DrawList, field: Rect, b: &ChatBox, now_ms: u64) {
     draw.text(x0, y, 1, theme::INK, shown);
     if (now_ms / 500).is_multiple_of(2) {
         let cx = x0 + text_width(shown, 1);
-        draw.rect(Rect::new(cx, y + 1, 2, LINE_H - 2), theme::EDGE);
+        draw.rect(Rect::new(cx, y + 1, 2, LINE_H - 2), theme::WELD_HI);
     }
 }
 
@@ -781,7 +781,7 @@ fn vote_banner(
         if clicked {
             events.push(HudEvent::SurrenderVote(vote));
         }
-        let (mut back, _, ink) = slot_colors(SlotState::Ready, hot);
+        let (mut back, ink) = slot_colors(SlotState::Ready, hot);
         if down {
             back = mix(back, theme::EDGE, 0.35);
         }

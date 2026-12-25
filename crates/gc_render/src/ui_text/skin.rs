@@ -7,7 +7,7 @@
 
 /// The first code of a look quad, and how many kinds there are.
 const FIRST: u32 = 0x0011_0000;
-const KINDS: u32 = 16;
+const KINDS: u32 = 9;
 /// Kinds are drawn as these numbers and up in `ui.wgsl`.
 const SHAPES: u32 = 5;
 /// The kinds that need a place in a picture.
@@ -111,6 +111,12 @@ fn upload(
     } else {
         bytes.iter().map(|&v| f32::from(v) / 255.0).collect()
     };
+    // Fine enough that the darkest colours, where the curve is steepest,
+    // land on their own value.
+    const STEPS: usize = 1 << 14;
+    let encode: Vec<u8> = (0..=STEPS)
+        .map(|i| encoded(i as f32 / STEPS as f32))
+        .collect();
     let levels = 6;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -150,7 +156,7 @@ fn upload(
         }
         let texels: Vec<u8> = (level.iter().enumerate())
             .map(|(i, &v)| match srgb && i % 4 < 3 {
-                true => encoded(v),
+                true => encode[(v * STEPS as f32 + 0.5) as usize],
                 false => (v * 255.0 + 0.5) as u8,
             })
             .collect();
@@ -263,7 +269,7 @@ mod tests {
         assert!(look(u32::MAX, &parts).is_none());
         let (kind, at, more) = look((17 << 21) | (FIRST + ICON), &parts).unwrap();
         assert_eq!((kind, at, more[0]), (SHAPES + ICON, [96, 96], 96));
-        let (kind, _, more) = look(9 << 21 | FIRST, &parts).unwrap();
+        let (kind, _, more) = look((9 << 21) | FIRST, &parts).unwrap();
         assert_eq!((kind, more[0]), (SHAPES, 9));
     }
 }

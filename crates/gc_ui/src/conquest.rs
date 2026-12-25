@@ -24,9 +24,13 @@ use crate::ui::{Press, theme};
 const TOP_GAP: i32 = 24;
 const TOP_GAP_TIGHT: i32 = 14;
 /// A Grub gathering spot on the minimap: a warm gold.
-pub const GRUB_NODE: [u8; 3] = [230, 190, 60];
+pub const GRUB_NODE: [u8; 3] = bare(theme::GRUB);
 /// A Marrow gathering spot on the minimap: bone white.
-pub const MARROW_NODE: [u8; 3] = [235, 225, 200];
+pub const MARROW_NODE: [u8; 3] = bare(theme::MARROW);
+
+const fn bare([r, g, b, _]: Color) -> [u8; 3] {
+    [r, g, b]
+}
 /// How many queue slots the tray shows.
 pub const QUEUE_SLOTS: usize = 5;
 pub(crate) const QUEUE_SLOT_MAX_W: i32 = 64;
@@ -548,7 +552,8 @@ pub(crate) fn draw_structure(
         }
         let lit = open || held || r.contains(input.mouse.0, input.mouse.1);
         draw.boxed(r, if lit { theme::WELD } else { theme::GROUND }, 2);
-        icons::icon(draw, r.inset(2), Icon::Info, theme::INK);
+        let ink = if lit { theme::EDGE } else { theme::INK };
+        icons::icon(draw, r.inset(2), Icon::Info, ink);
     }
 
     let left = card.right() + CARD_GAP;
@@ -609,10 +614,7 @@ pub(crate) fn draw_structure(
         if last {
             let x = Rect::new(rect.right() - 13, rect.y + 1, 12, 12);
             draw.rect(x, theme::MADDER);
-            for n in 0..8 {
-                draw.rect(Rect::new(x.x + 2 + n, x.y + 2 + n, 1, 2), theme::GROUND);
-                draw.rect(Rect::new(x.x + 9 - n, x.y + 2 + n, 1, 2), theme::GROUND);
-            }
+            icons::icon(draw, x, Icon::Cross, theme::LINEN);
         }
         if hot {
             draw.border(rect, 2, theme::WELD);
@@ -788,7 +790,8 @@ pub(crate) fn draw_tips(
         }
         let lit = held || x.contains(input.mouse.0, input.mouse.1);
         draw.boxed(x, if lit { theme::WELD } else { theme::GROUND }, 1);
-        draw.text_centered(x, 1, theme::INK, "x");
+        let ink = if lit { theme::EDGE } else { theme::INK };
+        icons::icon(draw, x.inset(3), Icon::Cross, ink);
     }
     let mut y = r.y + PAD + 22;
     for (line, lines) in card.lines.iter().zip(&wrapped) {

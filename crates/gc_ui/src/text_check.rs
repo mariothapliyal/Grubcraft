@@ -120,7 +120,7 @@ pub(crate) fn text_keeps_to_its_place(what: &str, draw: &DrawList, screen: (i32,
             let Some(over) = ink.intersect(place(draw, p)) else {
                 continue;
             };
-            let patch = |i: usize| draw.quads[i].is_soft().then(|| place(draw, i));
+            let patch = |i: usize| draw.quads[i].is_patch().then(|| place(draw, i));
             let hidden = (p + 1..a.quads.0)
                 .filter_map(|i| solid(i).or_else(|| patch(i)))
                 .any(|r| r.intersect(over) == Some(over));

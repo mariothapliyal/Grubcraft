@@ -249,56 +249,6 @@ def slot(wear, metal, rim, w=48, h=48):
     return shrink(rgb, a)
 
 
-def ring(wear, side=72):
-    """A round frame: a hero's portrait, a faction's crest."""
-    p = Plate(side, side)
-    r = np.hypot(p.x - side / 2, p.y - side / 2)
-    d = side / 2 - 1 - r
-    p.add(np.clip(d, 0, 2), smooth(-0.1, 0.2, d) * smooth(8.2, 7.9, d), IRON * 0.7, 0.55)
-    p.add(cord(d, 3.4, 1.7) + 1, smooth(1.6, 1.9, d) * smooth(5.2, 4.9, d), BRONZE, 0.25)
-    p.add(cord(d, 6.9, 0.5) + 0.5, smooth(6.3, 6.5, d) * smooth(7.5, 7.3, d), GOLD, 0.2)
-    ang = np.arctan2(p.y - side / 2, p.x - side / 2)
-    for k in range(16):
-        a0 = k * np.pi / 8
-        q = np.hypot(p.x - side / 2 - np.cos(a0) * (side / 2 - 4.4), p.y - side / 2 - np.sin(a0) * (side / 2 - 4.4))
-        big = 1.9 if k % 4 == 0 else 1.0
-        p.add(np.sqrt(np.clip(1 - (q / big) ** 2, 0, 1)) * big + 2.2, smooth(big + 0.1, big - 0.15, q), GOLD, 0.2)
-    del ang
-    rgb, a = p.lit(wear)
-    rgb, a = inner_shade(p, np.maximum(d, 0), 7.4, 6, 0.6, rgb, np.where(d > -0.2, a, 0))
-    a = np.where(d > -0.2, a, 0)
-    return shrink(rgb, a)
-
-
-def rule(wear, w=240, h=18):
-    """A divider: a tapering bar with a cut stone in the middle and scrolls."""
-    p = Plate(w, h)
-    cx, cy = w / 2, h / 2
-    x = np.abs(p.x - cx)
-    half = 0.95 * smooth(w / 2, w / 2 - 70, x) + 0.05
-    dy = np.abs(p.y - cy)
-    p.add(np.sqrt(np.clip(1 - (dy / half) ** 2, 0, 1)) * half, smooth(half + 0.12, half - 0.12, dy) * smooth(w / 2, w / 2 - 40, x), BRONZE, 0.25)
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            pts, wd = spiral((12, 0.6), 0.0, 24, 7.2, (0.95, 0.4))
-            q = np.stack([cx + sx * pts[:, 0], cy + sy * pts[:, 1]], -1)
-            p.curve(q, wd, GOLD, 0.8)
-    gem = np.abs(p.x - cx) / 7.5 + np.abs(p.y - cy) / 7.5
-    p.add((1 - gem) * 4 + 1, smooth(1.02, 0.97, gem), BRONZE, 0.2)
-    p.add((0.6 - gem) * 5 + 2, smooth(0.6, 0.56, gem), np.array([0.75, 0.16, 0.08]), 0.1)
-    return shrink(*p.lit(wear))
-
-
-def track(wear, w=30, h=18):
-    """What a meter lies in."""
-    p = Plate(w, h)
-    d = box(p.x, p.y, w, h, 3)
-    p.add(np.clip(d, 0, 1), smooth(-0.1, 0.15, d) * smooth(2.1, 1.9, d), BRONZE * 0.7, 0.4)
-    rgb, a = p.lit(wear)
-    rgb, a = inner_shade(p, d, 1.9, 2.4, 0.7, rgb, a)
-    return shrink(rgb, a)
-
-
 def wordmark(wear, font, text, w=640, h=130):
     """The game's name cut in bronze: a rounded chisel with a dark rim."""
     img = Image.new("L", (w * K, h * K))
@@ -399,28 +349,28 @@ def main(icons_json, textures, font, out):
         ("SlotHot", slot(wear, BRONZE, 2.6), 12),
         ("SlotGold", slot(wear, GOLD * 1.2, 3.0), 12),
         ("Map", plain(wear, 60, 60, 8, 3.2, BRONZE), 18),
-        ("Track", track(wear), 6),
-        ("Ring", ring(wear), 0),
-        ("Rule", rule(wear), 0),
         ("Wordmark", wordmark(wear, font, "GRUBCRAFT"), 0),
     ]
     for name in ("Ember", "Brood", "Choir", "Concord"):
         source = dict(names)[name]
         parts.append((name + "Crest", crest(wear, fitted(icon_mask(icons, source, 768), 768)), 0))
 
-    # Rows, tallest first, with room between for the smaller mips.
+    # Rows, tallest first, each part in the first row with room for it, and
+    # room between for the smaller mips.
     side, pad = 2048, 16
     atlas = Image.new("RGBA", (side, side))
-    x = y = row = 0
-    where = []
+    rows, used, where = [], 0, []  # a row: its top, its height, its next free x
     for name, px, corner in sorted(parts, key=lambda p: -p[1].shape[0]):
         h, w = px.shape[:2]
-        if x + w + pad > side:
-            x, y, row = 0, y + row + pad, 0
-        atlas.paste(Image.fromarray(px, "RGBA"), (x + pad // 2, y + pad // 2))
-        where.append((name, x + pad // 2, y + pad // 2, w, h, corner * S))
-        x, row = x + w + pad, max(row, h)
-    used = y + row + pad
+        row = next((r for r in rows if r[1] >= h + pad and r[2] + w + pad <= side), None)
+        if row is None:
+            row = [used, h + pad, 0]
+            rows.append(row)
+            used += h + pad
+        x, y = row[2] + pad // 2, row[0] + pad // 2
+        atlas.paste(Image.fromarray(px, "RGBA"), (x, y))
+        where.append((name, x, y, w, h, corner * S))
+        row[2] += w + pad
     tall = -(-used // 64) * 64
     assert tall <= side
     atlas.crop((0, 0, side, tall)).save(out / "ui-skin.png", optimize=True)

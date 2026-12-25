@@ -444,7 +444,7 @@ impl Feed {
             self.press
                 .widget(id, r, input.mouse, input.left_pressed, input.left_released);
         draw.boxed(r, if hot { theme::WELD_HI } else { theme::WELD }, 2);
-        draw.text_centered(r, 1, theme::INK, label);
+        draw.text_centered(r, 1, theme::EDGE, label);
         clicked
     }
 

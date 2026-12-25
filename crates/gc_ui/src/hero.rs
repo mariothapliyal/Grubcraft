@@ -8,8 +8,7 @@
 
 use crate::draw::{DrawList, Rect, fit, text_width};
 use crate::hud::{
-    HERO_ABILITIES, HERO_SLOT_FIRST, dim_ink, draw_portrait, health_color, ink_meter, muted_ink,
-    raised,
+    HERO_ABILITIES, HERO_SLOT_FIRST, draw_portrait, health_color, ink_meter, muted_ink, raised,
 };
 use crate::keys::{self, Action};
 use crate::portraits;
@@ -248,7 +247,7 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
     {
         let cell = Rect::new(cell_x, row_y, ABILITY_W, ROW_H);
         let (back, ink) = match (a.rank, a.cooldown_secs) {
-            (0, _) => (theme::CLOTH_OFF, dim_ink()),
+            (0, _) => (theme::CLOTH_OFF, theme::OFF_EDGE),
             (_, 0) => (theme::CLOTH, theme::INK),
             _ => (theme::CLOTH, muted_ink()),
         };

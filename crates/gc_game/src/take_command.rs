@@ -1227,7 +1227,7 @@ impl Running {
         self.draw_edges(screen);
         let cross = |draw: &mut gc_ui::DrawList, r: Rect| {
             draw.rect(Rect::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), theme::EDGE);
-            draw.rect(r, theme::GROUND);
+            draw.rect(r, theme::LINEN);
         };
         // The crosshair opens for a moment at a confirmed hit; a fallen
         // hero aims at nothing.
@@ -1256,7 +1256,7 @@ impl Running {
                     // Still reloading: the arm greys, and lights as it fills.
                     self.hud.draw.rect(r, theme::LINE);
                     let lit = person_ranged::arm_lit(r, i, person_ranged::arm_fill(i, progress));
-                    self.hud.draw.rect(lit, theme::GROUND);
+                    self.hud.draw.rect(lit, theme::LINEN);
                 }
             }
             if let Some((accuracy, _, crouch)) = ranged {
@@ -1579,7 +1579,7 @@ impl Running {
                 r.x + person_hud::WHEEL_PAD,
                 r.y + person_hud::WHEEL_PAD / 2,
                 1,
-                theme::INK,
+                if lit { theme::EDGE } else { theme::INK },
                 slice.label(),
             );
         }

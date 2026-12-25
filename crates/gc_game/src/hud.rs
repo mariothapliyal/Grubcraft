@@ -193,50 +193,6 @@ struct Readout {
     idle_workers: Option<u32>,
 }
 
-/// What a side's stores took in lately, for the top bar's "+210 a min":
-/// every rise of Grub and Marrow from one tick seen to the next.
-#[derive(Default)]
-struct Gains {
-    side: Option<PlayerId>,
-    tick: u32,
-    had: [u32; 2],
-    /// A slot for every five seconds of the last minute, the newest first.
-    slots: [[u32; 2]; 12],
-}
-
-const GAIN_SLOT: u32 = 5 * gc_sim::TICKS_PER_SECOND;
-
-impl Gains {
-    fn see(&mut self, side: PlayerId, tick: u32, have: [u32; 2]) {
-        if self.side != Some(side) || tick < self.tick {
-            *self = Gains {
-                side: Some(side),
-                tick,
-                had: have,
-                ..Gains::default()
-            };
-            return;
-        }
-        let passed = (tick / GAIN_SLOT - self.tick / GAIN_SLOT) as usize;
-        for _ in 0..passed.min(self.slots.len()) {
-            self.slots.rotate_right(1);
-            self.slots[0] = [0; 2];
-        }
-        for (slot, (now, had)) in self.slots[0].iter_mut().zip(have.iter().zip(self.had)) {
-            *slot += now.saturating_sub(had);
-        }
-        (self.tick, self.had) = (tick, have);
-    }
-
-    /// Grub (0) or Marrow (1) a minute. Young matches count what time there
-    /// has been.
-    fn rate(&self, which: usize) -> u32 {
-        let sum: u32 = self.slots.iter().map(|s| s[which]).sum();
-        let minute = 60 * gc_sim::TICKS_PER_SECOND;
-        sum * minute / self.tick.clamp(minute / 3, minute)
-    }
-}
-
 /// Everything the HUD keeps between frames.
 #[derive(Default)]
 pub struct HudState {
@@ -245,7 +201,6 @@ pub struct HudState {
     /// What this side has finished, to tell of the next.
     pub(crate) ledger: Ledger,
     pub(crate) throne: ThroneSeen,
-    gains: Gains,
     hud: Hud,
     pub draw: DrawList,
     /// Mouse events collected since the last frame (position is filled in
@@ -989,9 +944,6 @@ impl Running {
         {
             // Workers are Conquest's own, and a replay gives nobody orders.
             let workers = self.conquest_match() && self.watching.is_none();
-            if let Some(b) = self.world.bank(side) {
-                self.hud.gains.see(side, tick, [b.grub, b.marrow]);
-            }
             self.hud.readout = self.top_bar().map(|top| Readout {
                 tick,
                 side,
@@ -1896,7 +1848,7 @@ impl Running {
         for &([x, y], rank) in &chevrons {
             if room(draw) >= MARK_QUADS {
                 // Ink under gold, so they read on grass and sky alike.
-                gc_ui::hud::draw_chevrons(draw, x + 1, y + 1, rank, gc_ui::ui::theme::INK);
+                gc_ui::hud::draw_chevrons(draw, x + 1, y + 1, rank, gc_ui::ui::theme::EDGE);
                 gc_ui::hud::draw_chevrons(draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
             }
         }
@@ -2517,11 +2469,13 @@ impl Running {
             return None;
         }
         let b = self.world.bank(self.sandbox.side)?;
+        let tick = self.world.tick_count();
+        let [grub_rate, marrow_rate] = self.chronicle.income_rate(self.sandbox.side, tick);
         Some(TopBar {
             grub: b.grub,
             marrow: b.marrow,
-            grub_rate: self.hud.gains.rate(0),
-            marrow_rate: self.hud.gains.rate(1),
+            grub_rate,
+            marrow_rate,
             supply_used: b.supply_used,
             supply_cap: b.supply_cap,
             upkeep_percent: b.upkeep_percent(),

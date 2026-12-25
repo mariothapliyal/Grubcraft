@@ -537,7 +537,7 @@ impl UiPass {
         quads: &[UiQuad],
         scale: f32,
     ) {
-        if !self.skin.loaded {
+        if !self.skin.loaded && !quads.is_empty() {
             self.skin = Skin::new(device, queue);
             self.rebind(device);
         }

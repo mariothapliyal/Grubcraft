@@ -95,7 +95,6 @@ const STUFF: u32 = 10u;
 const FRAME: u32 = 11u;
 const SPRITE: u32 = 12u;
 const ICON: u32 = 13u;
-const SWEEP: u32 = 14u;
 
 // How far outside a box of half size `half` with corners rounded by `r`.
 fn rounded(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
@@ -175,8 +174,6 @@ fn look(in: QuadOut) -> vec4<f32> {
             case 1u: { t = u.x; }
             case 2u: { t = 1.0 - u.y; }
             case 3u: { t = u.y; }
-            case 4u: { t = 1.0 - abs(u.x * 2.0 - 1.0); }
-            case 5u: { t = 1.0 - length(u * 2.0 - 1.0); }
             default: {}
         }
         t = saturate(t);
@@ -194,13 +191,6 @@ fn look(in: QuadOut) -> vec4<f32> {
         let r = min(f32(param >> 1u), min(half.x, half.y));
         let d = rounded(p, half, r);
         return vec4<f32>(color.rgb * light, color.a * saturate(0.5 - d / soft));
-    }
-    if in.glyph == SWEEP {
-        // What is left of a wait, clockwise from noon, out of 1024.
-        let turn = fract(atan2(p.x, -p.y) / 6.2831853 + 1.0);
-        let gone = 1.0 - f32(param) / 1024.0;
-        let edge = soft / max(length(p) * 6.2831853, 1.0);
-        return vec4<f32>(color.rgb, color.a * smoothstep(gone - edge, gone + edge, turn));
     }
     if in.glyph == ICON {
         let side = vec2<f32>(in.more.xy);

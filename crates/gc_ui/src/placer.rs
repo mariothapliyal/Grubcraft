@@ -379,7 +379,6 @@ pub(crate) fn draw(
     let (r, tier) = (plan.panel, plan.tier);
     let mouse = input.mouse;
     let mut tip = None;
-    draw.shadow(r, 4);
     draw.plate(r, theme::GROUND);
     over.push(r);
 
@@ -407,11 +406,8 @@ pub(crate) fn draw(
         },
         2,
     );
-    let x = close.x + 5;
-    for k in 0..8 {
-        draw.rect(Rect::new(x + k, close.y + 5 + k, 2, 2), theme::EDGE);
-        draw.rect(Rect::new(x + 7 - k, close.y + 5 + k, 2, 2), theme::EDGE);
-    }
+    let ink = if hot { theme::EDGE } else { theme::INK };
+    icons::icon(draw, close.inset(3), Icon::Cross, ink);
     if hot {
         tip = Some(PlaceTip {
             id: 300,
@@ -595,7 +591,7 @@ pub(crate) fn draw(
     if tier.greyed() && !p.later.is_empty() {
         let mut y = row_rect(r, tier, p, p.rows.len()).y + 2;
         draw.text_bold(r.x + PAD, y, 1, theme::WOAD_INK, "Not placeable yet");
-        draw.rect(Rect::new(r.x + PAD, y + 17, r.w - 2 * PAD, 1), theme::EDGE);
+        draw.rect(Rect::new(r.x + PAD, y + 17, r.w - 2 * PAD, 1), theme::LINE);
         y += 24;
         for line in &plan.reason {
             draw.text(r.x + PAD, y, 1, muted_ink(), line);

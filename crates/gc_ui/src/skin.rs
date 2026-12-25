@@ -18,7 +18,6 @@ const STUFF: u32 = 5;
 const FRAME: u32 = 6;
 const SPRITE: u32 = 7;
 const ICON: u32 = 8;
-const SWEEP: u32 = 9;
 
 /// The skin's parts, in the order of `assets/ui-skin.txt`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,12 +33,6 @@ pub enum Part {
     SlotHot,
     SlotGold,
     Map,
-    /// What a meter or a slider lies in.
-    Track,
-    /// A round frame, drawn whole.
-    Ring,
-    /// A divider with a cut stone in its middle, 240 by 18.
-    Rule,
     /// The game's name, 640 by 130.
     Wordmark,
     EmberCrest,
@@ -68,10 +61,6 @@ pub enum Fade {
     Left,
     Down,
     Up,
-    /// Full in the middle, gone at both ends.
-    Ends,
-    /// Full in the middle, gone at the rim.
-    Round,
 }
 
 /// White: a part as it was baked.
@@ -82,13 +71,19 @@ impl Quad {
     fn kind(&self) -> Option<u32> {
         (self.glyph & 0x001f_ffff)
             .checked_sub(FIRST)
-            .filter(|&k| k <= SWEEP)
+            .filter(|&k| k <= ICON)
     }
 
     /// Whether this is a shadow, a glow or a wash of light: it has no edge
     /// and may reach outside what it belongs to.
     pub fn is_soft(&self) -> bool {
         matches!(self.kind(), Some(SHADE | FADE | INNER))
+    }
+
+    /// Whether this is a shadow laid under words over a picture.
+    #[cfg(test)]
+    pub fn is_patch(&self) -> bool {
+        self.kind() == Some(SHADE)
     }
 
     /// Whether this is a filled shape that hides what is under it.
@@ -159,33 +154,8 @@ impl DrawList {
         self.look(r, SPRITE, part as u32, tint);
     }
 
-    /// What is left of a wait over `r`: `left` (0 to 1) of a clock's face,
-    /// the part before noon.
-    pub fn sweep(&mut self, r: Rect, left: f32, color: Color) {
-        let left = (left.clamp(0.0, 1.0) * 1024.0) as u32;
-        if left > 0 {
-            self.look(r, SWEEP, left, color);
-        }
-    }
-
     pub(crate) fn icon_cell(&mut self, r: Rect, cell: u32, color: Color) {
         self.look(r, ICON, cell, color);
-    }
-
-    /// A divider: the rule with its stone, centred on `y`, as wide as `w`
-    /// allows.
-    pub fn rule(&mut self, x: i32, y: i32, w: i32) {
-        let side = (w - 240).max(0) / 2;
-        let gold = crate::ui::theme::BRONZE;
-        if side > 0 {
-            let line = |x| Rect::new(x, y, side + 40, 1);
-            self.fade(line(x), Fade::Left, gold);
-            self.fade(line(x + w - side - 40), Fade::Right, gold);
-        }
-        let w2 = w.min(240);
-        let h = 18 * w2 / 240;
-        let at = Rect::new(x + (w - w2) / 2, y - h / 2, w2, h);
-        self.sprite(at, Part::Rule, PLAIN);
     }
 }
 
@@ -201,8 +171,8 @@ mod tests {
         for (n, part) in [
             (0, Part::Panel),
             (6, Part::SlotGold),
-            (11, Part::Wordmark),
-            (15, last),
+            (8, Part::Wordmark),
+            (12, last),
         ] {
             let name = file.lines().nth(n).unwrap().split('\t').next().unwrap();
             assert_eq!(name, format!("{part:?}"));
@@ -217,7 +187,5 @@ mod tests {
         d.frame(Rect::new(10, 10, 80, 80), Part::Tip, PLAIN);
         assert_eq!((d.quads[0].pos, d.quads[0].size), ([0, 0], [52, 52]));
         assert!(d.quads.iter().all(|q| q.ch().is_none()));
-        d.sweep(Rect::new(0, 0, 9, 9), 0.0, PLAIN);
-        assert_eq!(d.quads.len(), 2, "a wait that is over draws nothing");
     }
 }

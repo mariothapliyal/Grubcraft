@@ -6,7 +6,8 @@
 //! own. Like the rest of this crate it knows nothing of the simulation: the
 //! game fills a [`ParleyPanel`] with words and numbers each frame.
 
-use crate::draw::{Color, DrawList, LINE_H, Rect, fit, mix, wrap};
+use crate::draw::{Color, DrawList, LINE_H, Rect, fit, wrap};
+use crate::hud::raised;
 use crate::ui::theme;
 
 /// What the panel shows for one hamlet.
@@ -72,7 +73,10 @@ fn labelled_bar(
         let color = if v < 0 { theme::MADDER } else { theme::WODE };
         draw.rect(bar_fill(track, lo, hi, v), color);
         let mid = track.x + track.w / 2;
-        draw.rect(Rect::new(mid, track.y - 2, 1, track.h + 4), theme::EDGE);
+        draw.rect(
+            Rect::new(mid, track.y - 2, 1, track.h + 4),
+            theme::INK_MUTED,
+        );
     }
     let num = format!("{v:+}");
     draw.text(track.right() + 6, y, 1, theme::INK, &num);
@@ -144,7 +148,7 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
         let lines = wrap(w, 1, inner.w.max(80));
         let h = lines.len() as i32 * line + 6;
         let band = Rect::new(inner.x - 4, inner.bottom() - h, inner.w + 8, h);
-        draw.rect(band, mix(theme::GROUND, [255, 250, 230, 255], 0.45));
+        draw.rect(band, raised());
         draw.border(band, 1, theme::MADDER);
         for (i, l) in lines.iter().enumerate() {
             let at = band.y + 3 + i as i32 * line;

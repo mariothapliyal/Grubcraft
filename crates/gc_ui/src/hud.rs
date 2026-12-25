@@ -879,9 +879,7 @@ fn tip_size(width: i32, lines: usize) -> (i32, i32) {
 
 /// A tooltip's box: near-black leather in a thin bronze frame.
 fn tip_frame(draw: &mut DrawList, r: Rect) {
-    draw.shade(r, 12, [0, 0, 0, 180]);
-    draw.leather(r.inset(2), 5, theme::GROUND);
-    draw.frame(r, Part::Tip, PLAIN);
+    draw.plate(r, theme::GROUND);
 }
 
 /// Where a `w` by `h` tooltip goes beside the mouse: right of it, left of
@@ -978,21 +976,20 @@ impl From<KitTip> for Tip {
     }
 }
 
-/// A button's background, edge and text colours: dim while it can't be
-/// used, lit under the mouse (`hot`) and weld yellow while it waits for a
-/// click.
-pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) {
+/// A button's background and text colours: dim while it can't be used, lit
+/// under the mouse (`hot`) and bronze while it waits for a click.
+pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color) {
     match state {
-        SlotState::Off | SlotState::Blocked => (theme::CLOTH_OFF, dim_ink(), muted_ink()),
-        SlotState::Ready if hot => (theme::CLOTH_HOT, theme::WELD, theme::LINEN),
-        SlotState::Ready => (theme::CLOTH, theme::EDGE, theme::INK),
-        SlotState::Armed => (theme::CHOSEN, theme::WELD_HI, theme::LINEN),
+        SlotState::Off | SlotState::Blocked => (theme::CLOTH_OFF, muted_ink()),
+        SlotState::Ready if hot => (theme::CLOTH_HOT, theme::LINEN),
+        SlotState::Ready => (theme::CLOTH, theme::INK),
+        SlotState::Armed => (theme::CHOSEN, theme::LINEN),
     }
 }
 
 /// A command button's sunk face and metal frame.
 pub(crate) fn slot_face(draw: &mut DrawList, r: Rect, state: SlotState, hot: bool, down: bool) {
-    let (mut back, ..) = slot_colors(state, hot);
+    let (mut back, _) = slot_colors(state, hot);
     if down {
         back = mix(back, theme::EDGE, 0.35);
     }
@@ -1065,7 +1062,7 @@ fn pictured_slot(
         right(line, first + 14 * k as i32);
     }
     let mut x = inner.right() - 1 - text_width(slot.price, 1);
-    for (part, ink) in price_parts(slot.price, slot.short, text) {
+    for (part, ink) in price_parts(slot.price, slot.short, text, slot.state == SlotState::Off) {
         portraits::caption(draw, (x, top), part, ink, back);
         x += text_width(part, 1);
     }
@@ -1075,9 +1072,9 @@ fn pictured_slot(
 const PICTURE_MIN: i32 = 24;
 
 /// A price ("180/40") cut into its Grub and its Marrow, what is short of
-/// either in madder.
-fn price_parts(price: &str, short: [bool; 2], ink: Color) -> Vec<(&str, Color)> {
-    let pick = |short: bool, own: Color| match (short, ink == muted_ink()) {
+/// either in red, and all of it in `ink` on a button that is `off`.
+fn price_parts(price: &str, short: [bool; 2], ink: Color, off: bool) -> Vec<(&str, Color)> {
+    let pick = |short: bool, own: Color| match (short, off) {
         (true, _) => theme::BAD_INK,
         (_, true) => ink,
         _ => own,
@@ -1179,11 +1176,6 @@ fn syllables(word: &str) -> impl Iterator<Item = usize> {
             && !split_pair
             && vowel(rest.get(onset))
     })
-}
-
-/// A disabled outline.
-pub(crate) fn dim_ink() -> Color {
-    theme::OFF_EDGE
 }
 
 /// Secondary text.
@@ -2088,8 +2080,8 @@ impl Hud {
             }
             // A blocked button keeps its ink: what is short, or its badge,
             // says why.
-            let (back, _, text) = match slot.state {
-                SlotState::Blocked => (theme::CLOTH_OFF, theme::OFF_EDGE, theme::INK),
+            let (back, text) = match slot.state {
+                SlotState::Blocked => (theme::CLOTH_OFF, theme::INK),
                 state => slot_colors(state, hot),
             };
             slot_face(draw, cell, slot.state, hot, down && on);
@@ -2137,7 +2129,9 @@ impl Hud {
             } else {
                 let x = inner.right() - text_width(slot.price, 1);
                 let mut x = x;
-                for (part, ink) in price_parts(slot.price, slot.short, text) {
+                for (part, ink) in
+                    price_parts(slot.price, slot.short, text, slot.state == SlotState::Off)
+                {
                     draw.text(x, inner.y - 2, 1, ink, part);
                     x += text_width(part, 1);
                 }
@@ -2302,7 +2296,7 @@ impl Hud {
             } else {
                 SlotState::Ready
             };
-            let (_, _, text) = slot_colors(state, over);
+            let (_, text) = slot_colors(state, over);
             slot_face(draw, rect, state, over, down);
             if chip.on {
                 let x = rect.x + (rect.w - text_width(chip.label, 1)) / 2;
@@ -3176,9 +3170,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         return None;
     }
     let r = Rect::new(r.x, r.y, w, h);
-    draw.shadow(r, 4);
-    let content = draw.plate(r, theme::GROUND);
-    let _ = content;
+    draw.plate(r, theme::GROUND);
     let x0 = r.x + PAD;
     let mut y = r.y + PAD - 4;
     draw.text_bold(x0, y, 1, theme::GOLD, "THE MARSHAL'S SCROLL");
@@ -3198,7 +3190,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         for g in (c..groups.len()).step_by(columns) {
             let (name, keys) = groups[g];
             draw.text_bold(col_x, cy, 1, theme::WOAD_INK, name);
-            draw.rect(Rect::new(col_x, cy + 17, *cw, 1), theme::EDGE);
+            draw.rect(Rect::new(col_x, cy + 17, *cw, 1), theme::LINE);
             cy += 24;
             for (key, what) in keys {
                 if cy + 16 > limit {
@@ -3214,7 +3206,7 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     if !notes.is_empty() {
         let mut ny = r.bottom() - PAD - notes_h + 4;
         draw.text_bold(x0, ny, 1, theme::WOAD_INK, "Now");
-        draw.rect(Rect::new(x0, ny + 17, inner_w, 1), theme::EDGE);
+        draw.rect(Rect::new(x0, ny + 17, inner_w, 1), theme::LINE);
         ny += 24;
         for line in &notes {
             draw.text(x0, ny, 1, theme::INK, line);
@@ -3323,7 +3315,7 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     // A madder ring while it fights, a linen line inside the frame so that
     // it shows against a red side's too.
     if c.engaged {
-        draw.border(portrait.inset(3), 1, theme::GROUND);
+        draw.border(portrait.inset(3), 1, theme::LINEN);
         draw.border(portrait.inset(4), 2, theme::MADDER);
     }
     // What it is doing, in the portrait's top left corner; a shaken one
@@ -4792,7 +4784,7 @@ mod tests {
         assert_ne!(blocked, short);
         assert_ne!(blocked, locked);
         // Only the Grub is short, so the Marrow keeps its colour.
-        let inks = price_parts("150/20", [true, false], theme::INK);
+        let inks = price_parts("150/20", [true, false], theme::INK, false);
         assert_eq!(
             inks,
             [
@@ -4915,7 +4907,7 @@ mod tests {
             let l = |v: u8| (f32::from(v) / 255.0).powf(2.2);
             0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2]) + 0.05
         };
-        let (back, _, text) = slot_colors(SlotState::Blocked, false);
+        let (back, text) = slot_colors(SlotState::Blocked, false);
         let contrast = light(text) / light(back);
         assert!(contrast > 4.4, "{contrast}");
         assert_ne!(back, slot_colors(SlotState::Ready, false).0);

@@ -355,9 +355,11 @@ impl PostGameScreen {
             ui.draw.rect(Rect::new(plot.x, y, plot.w, 1), grid);
         }
         ui.draw
-            .rect(Rect::new(plot.x, plot.y, 1, plot.h), theme::EDGE);
-        ui.draw
-            .rect(Rect::new(plot.x, plot.bottom() - 1, plot.w, 1), theme::EDGE);
+            .rect(Rect::new(plot.x, plot.y, 1, plot.h), theme::INK_MUTED);
+        ui.draw.rect(
+            Rect::new(plot.x, plot.bottom() - 1, plot.w, 1),
+            theme::INK_MUTED,
+        );
         ui.label_right(
             plot.x - 4,
             plot.y - 4,
@@ -374,7 +376,8 @@ impl PostGameScreen {
         let mut m = 0;
         while m * 60 <= total {
             let x = plot.x + (m * 60) as i32 * (plot.w - 1) / total as i32;
-            ui.draw.rect(Rect::new(x, plot.bottom(), 1, 4), theme::EDGE);
+            ui.draw
+                .rect(Rect::new(x, plot.bottom(), 1, 4), theme::INK_MUTED);
             let label = format!("{m}m");
             let lw = text_width(&label, 1);
             let lx = (x - lw / 2).clamp(area.x + 2, area.right() - 2 - lw);

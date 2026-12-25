@@ -492,14 +492,7 @@ impl Canvas<'_> {
         let c = m.at() * self.scale;
         match *m {
             Mark::Node { marrow, spent, .. } => {
-                let mut colour = if marrow {
-                    [236, 236, 244]
-                } else {
-                    [255, 190, 64]
-                };
-                if spent {
-                    colour = shade(colour, 0.45);
-                }
+                let colour = gc_ui::conquest::node_color(marrow, spent);
                 if marrow {
                     self.diamond(c, 8.0, EDGE);
                     self.diamond(c, 5.5, colour);
