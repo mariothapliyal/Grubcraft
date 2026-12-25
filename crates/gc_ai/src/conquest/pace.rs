@@ -222,4 +222,17 @@ mod tests {
         leave.grow(&levy, 30 * MINUTE as u32);
         assert!(!leave.allows(MOST_LEAVE as u32 + 1), "{leave:?}");
     }
+
+    /// In a Siege nobody waits two minutes for a first regiment, and a
+    /// Veteran can fill its walls again.
+    #[test]
+    fn a_siege_raises_fighters_from_its_first_minute() {
+        for level in [Difficulty::Recruit, Difficulty::Veteran] {
+            let levy = Pace::of(level).levy.unwrap();
+            let minute = MINUTE as u32;
+            assert_eq!(levy.between(0, minute), 0.0);
+            assert!(levy.in_siege().between(0, minute) >= 5.0);
+            assert!(levy.in_siege().between(0, 10 * minute) > 2.0 * levy.between(0, 10 * minute));
+        }
+    }
 }
