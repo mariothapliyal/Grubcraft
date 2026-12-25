@@ -181,6 +181,7 @@ mod atmosphere;
 #[cfg(test)]
 mod balance_gate;
 mod bound_keys;
+mod bridge_fall;
 mod bridge_kit;
 mod bridge_span;
 mod buildings;
