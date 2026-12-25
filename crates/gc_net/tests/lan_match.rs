@@ -446,6 +446,23 @@ fn three_machines_play_in_lockstep_through_lost_late_and_doubled_packets() {
     assert_eq!(m.recorders[0].replay().first_difference(&replay), None);
 }
 
+/// A host that looks only three times a second, but plays all that has come
+/// due when it does, keeps the match at full speed.
+#[test]
+fn a_host_with_few_frames_slows_nobody() {
+    let mut m = Match::start(&["Alex"], &[], OnDrop::Wait);
+    m.run(&[], 60, Match::turns(60));
+    let from = m.ticks();
+    for _ in 0..30 {
+        let frame = Duration::from_millis(330);
+        m.run_busy(frame, frame);
+        m.run(&[], u32::MAX, STEP);
+    }
+    let played = m.ticks()[1] - from[1];
+    let real = (Duration::from_millis(331) * 30).as_millis() / TURN.as_millis();
+    assert!(u128::from(played) + 5 >= real, "{played} of {real}");
+}
+
 /// The host's computer thinks for 0.9 s over one tick: nobody else sees it,
 /// and the host is back with them at once.
 #[test]
@@ -497,7 +514,7 @@ fn a_slow_host_is_not_left_behind() {
     m.run(&[], 60, Match::turns(60));
     m.run_busy(Duration::from_secs(10), TURN * 2);
     let ticks = m.ticks();
-    assert!(ticks[1] <= ticks[0] + 5, "{ticks:?}");
+    assert!(ticks[1] <= ticks[0] + 12, "{ticks:?}");
     m.run(&[], 300, Match::turns(300));
     m.settle();
     assert_eq!(m.desyncs(), []);

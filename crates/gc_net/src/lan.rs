@@ -111,9 +111,11 @@ const MAX_QUEUED_ORDERS: usize = 16 * MAX_ARMY;
 const MAX_HOST_LAG: u32 = 20;
 /// A host's game behind for longer than this is slow, not hitching. The
 /// turns then keep no further ahead of it than [`SLOW_HOST_LAG`] until it
-/// has caught up, or its orders would come that much later all match.
+/// has caught up, or its orders would come that much later all match. (Any
+/// closer, and a host that draws few frames a second, playing several turns
+/// in each, would find too few of them ready and slow everyone down.)
 const HITCH_LONGEST: Duration = Duration::from_secs(2);
-const SLOW_HOST_LAG: u32 = 2;
+const SLOW_HOST_LAG: u32 = 8;
 /// A joiner without a turn for this long is told what it waits for.
 const STARVED_AFTER: Duration = Duration::from_secs(1);
 /// A player with more messages than this waiting (one catching up on a

@@ -56,7 +56,7 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
 
 The game holds its `Lan` by `gc_net::Shared`, whose thread also calls `Lan::pump` every 4 ms during a match,
 so turns close and packets are answered when no frame is drawn. Up to `MAX_HOST_LAG` (20) turns come due
-ahead of the host's own game, or `SLOW_HOST_LAG` (2) once it has been behind for `HITCH_LONGEST` (2 s).
+ahead of the host's own game, or `SLOW_HOST_LAG` (8) once it has been behind for `HITCH_LONGEST` (2 s).
 
 ### Dropping, covering and rejoining
 - A silent joiner is `lost`; with **Wait** the host holds the match up to 90 s, then `peer_gone`.
