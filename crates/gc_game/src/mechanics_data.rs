@@ -1400,13 +1400,13 @@ fn omens_entry() -> GuideEntry {
     entry(
         "Omens",
         "World, lobby setting",
-        "",
+        "M4",
         "A lobby setting for Conquest, None unless the host changes it. An Omen makes one thing \
          different for the whole match, the same for everyone. The host picks one, or By lot, \
          which draws one that suits the map. The loading screen says which it is and what it \
          does, and so does the news as the match begins.",
         f,
-        "Titan Events, Gut Fog, Rivers, floods and dams",
+        "Titan Events, Gut Fog",
     )
 }
 
