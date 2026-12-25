@@ -208,14 +208,18 @@ mod tests {
     use super::*;
     use crate::field::Arrows;
 
-    /// The art of the pack with the realistic look's props; none in a build
-    /// without the revamp's packs, which are not in git.
-    fn realistic() -> Option<(Models<'static>, Art)> {
+    /// The models with the realistic look's props among them, or `None` in a
+    /// checkout without the new art files (`GRUBCRAFT_ART`): there these tests
+    /// have nothing to look at.
+    fn models() -> Option<Models<'static>> {
         let models = crate::models::load().unwrap();
-        if names().all(|n| models.by_name(n).is_none()) {
-            eprintln!("not checked: this build has no revamp packs");
-            return None;
-        }
+        let there = models.by_name(names().next().unwrap()).is_some();
+        there.then_some(models)
+    }
+
+    /// The art of the pack with the realistic look's props.
+    fn realistic() -> Option<(Models<'static>, Art)> {
+        let models = models()?;
         let table = crate::buildings::Table::new(&crate::data::load());
         let mut art = Art::new(&models, &table, None);
         art.props = Props::new(|n| models.by_name(n), true);
@@ -337,15 +341,13 @@ mod tests {
         }
     }
 
-    /// They come with the revamp's packs, which are not in git: a build has
-    /// all of them or none.
     #[test]
     fn every_name_is_in_the_pack() {
-        let models = crate::models::load().unwrap();
-        let missing: Vec<_> = names().filter(|n| models.by_name(n).is_none()).collect();
-        assert!(
-            missing.is_empty() || missing.len() == names().count(),
-            "{missing:?}"
-        );
+        let Some(models) = models() else {
+            return;
+        };
+        for n in names() {
+            assert!(models.by_name(n).is_some(), "{n}");
+        }
     }
 }

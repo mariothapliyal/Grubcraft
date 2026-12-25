@@ -579,6 +579,16 @@ fn atlas_group(
     (group, bytes)
 }
 
+/// What the clouds and lights leave in the drawn image's alpha, which is 1
+/// before them: more by how much they cover, a little less for light added
+/// (`fx_mark` in particles.wgsl). temporal.wgsl gathers fewer frames there, as
+/// it cannot follow how they move.
+const MARKS: wgpu::BlendComponent = wgpu::BlendComponent {
+    src_factor: wgpu::BlendFactor::One,
+    dst_factor: wgpu::BlendFactor::One,
+    operation: wgpu::BlendOperation::Add,
+};
+
 /// The particle pipeline made from the Standard world shader (`high` false)
 /// or from the High and Ultra one.
 fn pipeline(
@@ -599,7 +609,7 @@ fn pipeline(
             5 => Unorm8x4, 6 => Unorm8x4, 7 => Float32x3, 8 => Uint8x4
         ],
     };
-    // Premultiplied: alpha for dust and smoke, and a zero alpha adds light.
+    // Premultiplied: alpha for dust and smoke, and next to none adds light.
     let premultiplied = wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
         dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
@@ -636,7 +646,7 @@ fn pipeline(
                 format: hdr.format,
                 blend: Some(wgpu::BlendState {
                     color: premultiplied,
-                    alpha: premultiplied,
+                    alpha: MARKS,
                 }),
                 write_mask: wgpu::ColorWrites::ALL,
             })],

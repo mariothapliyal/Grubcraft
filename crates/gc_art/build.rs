@@ -32,23 +32,22 @@ fn main() {
     if cfg!(unix) && assets.join("revamp/LOOSE").exists() {
         println!("cargo:rustc-cfg=loose_models");
     }
-    // The revamp's trees, bushes and rocks, or an empty file without them.
-    let mut plants = assets.join("revamp/plants/scenery.pak");
-    println!("cargo:rerun-if-changed={}", plants.display());
-    if !plants.exists() {
-        plants = out_dir.join("no-plants");
-        std::fs::write(&plants, []).expect("write an empty plant pack");
+    // The revamp's trees, bushes and rocks, and the factions' ground textures.
+    // In folders of their own: the packs in `revamp` itself are joined with
+    // the models.
+    for (var, pack) in [
+        ("PLANTS", "plants/scenery.pak"),
+        ("FACTION_GROUND", "faction-ground/faction-ground.pak"),
+    ] {
+        let mut path = assets.join("revamp").join(pack);
+        println!("cargo:rerun-if-changed={}", path.display());
+        if !path.exists() {
+            // They are not in git: an empty file does without.
+            path = out_dir.join(format!("no-{var}"));
+            std::fs::write(&path, []).expect("write an empty pack");
+        }
+        println!("cargo:rustc-env={var}={}", slashed(&path));
     }
-    println!("cargo:rustc-env=PLANTS={}", slashed(&plants));
-    // The factions' ground textures, the same. (In folders of their own: the
-    // packs in `revamp` itself are joined with the models.)
-    let mut ground = assets.join("revamp/faction-ground/faction-ground.pak");
-    println!("cargo:rerun-if-changed={}", ground.display());
-    if !ground.exists() {
-        ground = out_dir.join("no-faction-ground");
-        std::fs::write(&ground, []).expect("write an empty ground pack");
-    }
-    println!("cargo:rustc-env=FACTION_GROUND={}", slashed(&ground));
     // The battle effects' picture sheets (`gc_artbake --effects`), which are
     // not in the repository yet: an empty file where there are none.
     let effects = assets.join("revamp/effects/effects.pak");

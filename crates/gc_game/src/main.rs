@@ -360,6 +360,7 @@ mod viewer;
 mod wall_kit;
 mod wall_lines;
 mod wall_tool;
+mod wreck;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1588,7 +1589,8 @@ impl Running {
     /// down; a frame later than that starts the count again from now.
     fn next_frame_due(&self, now: Instant) -> Option<Instant> {
         let (cap, held) = self.frame_rate();
-        if cap == 0 || held || self.opts_gpu_times {
+        // (A film's clock runs ahead of the wall's: it would wait for it.)
+        if cap == 0 || held || self.opts_gpu_times || dev_views::filming() {
             return None;
         }
         let period = Duration::from_secs(1) / cap;
@@ -2144,8 +2146,12 @@ impl Running {
                 (buildings::Aura::Acid, u16::from(r.acid)),
                 (buildings::Aura::Spores, u16::from(r.spored)),
             ];
+            // A worker is no block to frame: a town of them hurried would be a
+            // heap of squares. What harms one still shows.
+            let worker = self.world.is_worker(r.handle);
             for (aura, left) in auras {
-                if left == 0 {
+                let harms = matches!(aura, buildings::Aura::Acid | buildings::Aura::Spores);
+                if left == 0 || (worker && !harms) {
                     continue;
                 }
                 buildings::push_regiment_aura(
@@ -2336,6 +2342,8 @@ impl Running {
                     }
                 }
                 let dirt = self.aftermath.dirt(r.handle);
+                let engine = (self.units.breakers.get(usize::from(r.unit)))
+                    .is_some_and(|b| *b != gc_sim::structures::Breaker::Regiment);
                 // Soldiers at a building they attack face it: blades close
                 // up to the wall and swing at it, archers shoot.
                 let siege = &mut self.siege;
@@ -2443,6 +2451,11 @@ impl Running {
                         }
                         let look = models::look(s.look);
                         let ([wr, wg, wb], tone) = aftermath::worn([cr, cg, cb], look.tone, dirt);
+                        let tone = match tone {
+                            _ if engine => gc_render::TONE_ENGINE,
+                            gc_render::TONE_ENGINE => gc_render::TONE_NEUTRAL + 1,
+                            tone => tone,
+                        };
                         // The rate keeps loops out of step; blows are timed by
                         // their own progress, so it leaves fights alone.
                         let seconds = time * look.rate + s.phase * 4.0;
@@ -2781,6 +2794,7 @@ impl Running {
             // How far the view is from what it looks at, in tiles: the rain
             // the particles draw thins out with it, the veils take over.
             zoom: view_distance,
+            eye: self.eye_height(),
             ride: self.ride.is_some(),
         });
         // The Graphics preset's share of the looks that cost more (the
@@ -2873,7 +2887,13 @@ impl Running {
                 view_focus,
                 view_distance,
                 sun,
-                density,
+                // Rain and snow beat them out of the air.
+                match self.atmosphere.weather() {
+                    (gc_render::Weather::Rain | gc_render::Weather::Snow, share) => {
+                        density * (1.0 - share)
+                    }
+                    _ => density,
+                },
                 &self.heightmap,
                 |tile| reveal || fog.sees_tile(tile),
                 &mut self.effects,
@@ -2947,8 +2967,11 @@ impl Running {
                     // Forge sparks, and lanterns on the gates and towers of the
                     // viewer's own walled town (an enemy's ring is not for
                     // them to see closed).
-                    let walled = (reveal || look.owner == self.sandbox.side)
-                        && self.world.walled_town(look.owner);
+                    // The realistic look lights every gate and tower, which
+                    // tells nothing.
+                    let walled = gc_render::Renderer::realistic()
+                        || (reveal || look.owner == self.sandbox.side)
+                            && self.world.walled_town(look.owner);
                     ambient::town::emit(
                         look,
                         walled,
@@ -3148,7 +3171,17 @@ impl Running {
                 self.effects.mist(
                     dt.as_secs_f32() * fx_speed,
                     density,
-                    (self.atmosphere.mist(), MIST_TINT, wind),
+                    // The realistic look's own mist (weather.wgsl) lies on the
+                    // water already, without puffs that the banks cut.
+                    (
+                        if gc_render::Renderer::realistic() {
+                            0.0
+                        } else {
+                            self.atmosphere.mist()
+                        },
+                        MIST_TINT,
+                        wind,
+                    ),
                     (view_focus, view_distance, Vec2::new(eye.x, eye.z)),
                     |p| heightmap.surface_at(p.x, p.y),
                     |p| {

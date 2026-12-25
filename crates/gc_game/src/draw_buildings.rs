@@ -401,6 +401,7 @@ impl Running {
                 .map_or(footprint, |w| w.min(footprint));
             self.siege.remember(siege::Look {
                 handle: s.handle,
+                building: s.building,
                 min: centre - walls,
                 max: centre + walls,
                 base,
@@ -421,6 +422,9 @@ impl Running {
                 } else {
                     1.0
                 },
+                takes_fire: (self.art.as_ref())
+                    .and_then(|art| art.looks.wall_kit_for(s.building))
+                    .is_none_or(wall_kit::WallKit::takes_fire),
                 part: self.buildings.town_part(s.building),
             });
         }
@@ -466,7 +470,55 @@ impl Running {
                 }
             }
         }
+        for fall in self.siege.wreckage() {
+            let look = fall.look;
+            let Some(wreck) = art.wrecks.of(look.building).filter(|_| fall.age >= 0.0) else {
+                continue;
+            };
+            let [r, g, b] = look.colour;
+            let lying: Vec<_> = wreck
+                .lying(
+                    look.centre(),
+                    look.facing,
+                    fall.way,
+                    fall.age,
+                    fall.sunk,
+                    fall.in_a_row,
+                    fall.seed,
+                )
+                .collect();
+            for l in lying {
+                // (Drawn from its origin, which is not where the piece is.)
+                let at = Vec3::new(look.centre().x, look.base, look.centre().y);
+                let still = art.clips.pose(l.model, Action::Idle, time);
+                let (Some(spot), Some(pose)) = (art.place(l.model, 1.0, at), still) else {
+                    continue;
+                };
+                let mut flags = models::pose_flags(pose, 0, false);
+                [flags[2], flags[3]] = l.tip;
+                let floor = look.base - ground(l.pos.x, l.pos.y);
+                art.buckets.push(
+                    l.model,
+                    spot,
+                    SoldierInstance {
+                        pos: l.pos.to_array(),
+                        facing: look.facing.to_array(),
+                        frames: pose.rows,
+                        flags,
+                        color: [r, g, b, gc_render::TONE_NEUTRAL],
+                        lift: floor + l.lift,
+                        scale: 1.0,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
         for fall in self.siege.sinking() {
+            // (Not one that breaks into pieces, once it does.)
+            let breaks = (art.wrecks.of(fall.building)).is_some_and(crate::wreck::Wreck::breaks);
+            if breaks && fall.going {
+                continue;
+            }
             let at = Vec3::new(fall.pos.x, ground(fall.pos.x, fall.pos.y), fall.pos.y);
             let still = art.clips.pose(fall.model, Action::Idle, time);
             if let (Some(spot), Some(pose)) = (art.place(fall.model, 1.0, at), still) {
@@ -575,6 +627,7 @@ impl Running {
             } else if let Some(kit) = art.looks.wall_kit_for(s.building) {
                 // As the lines join it to its neighbours: a post at each
                 // joint, an end post only where the wall stops.
+                let dropped = self.world.powered(s.handle) == Some(false);
                 let mut lay = |centre: Vec2, dir: Vec2, len: f32, ends, arm| {
                     let tile = wall_kit::Tile {
                         s: &s,
@@ -584,6 +637,7 @@ impl Running {
                         out: sides.out(&s, centre, dir),
                         ends,
                         arm,
+                        dropped,
                     };
                     kit.pieces(&tile, &mut pieces);
                 };
@@ -604,6 +658,10 @@ impl Running {
                         let (centre, dir, len) = buildings::kit_piece(&s);
                         lay(centre, dir, len, [wall_lines::Joint::Stop; 2], false);
                     }
+                }
+                // (It falls the way it stood.)
+                if let Some(run) = pieces.first() {
+                    self.siege.stands(s.handle, run.facing);
                 }
             }
             // At rest (built, unshaken, not alight) it is drawn from kept

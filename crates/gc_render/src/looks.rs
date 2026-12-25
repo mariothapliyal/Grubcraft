@@ -9,14 +9,16 @@
 //! does not compile the Standard text unless the governor (or the player)
 //! brings the tier down. Only the pipelines whose fragment or vertex shader
 //! reaches code that differs between the texts are here: the terrain and the
-//! kept ground's two, the boxes, the scenery, the soldiers and the particles.
-//! Everything else (the shadow passes, the sky, the contact quads, the
+//! kept ground's two, the boxes, the scenery, the soldiers, the particles and
+//! the sky. Everything else (the shadow passes, the contact quads, the
 //! skinning) compiles to the same code from either text.
 
 use crate::ground_ultra::Layouts;
 use crate::particles::ParticlesGpu;
 use crate::soldiers::{SoldierPipelines, SoldiersGpu};
-use crate::{CHUNK_INSTANCE_BYTES, Hdr, Target, make_block_pipeline, make_pipeline, rock};
+use crate::{
+    CHUNK_INSTANCE_BYTES, Hdr, Target, make_block_pipeline, make_pipeline, make_sky_pipeline, rock,
+};
 
 pub(crate) struct OtherLooks {
     pub terrain: wgpu::RenderPipeline,
@@ -28,6 +30,7 @@ pub(crate) struct OtherLooks {
     /// kept.
     pub soldiers: SoldierPipelines,
     pub particles: wgpu::RenderPipeline,
+    pub sky: wgpu::RenderPipeline,
 }
 
 impl OtherLooks {
@@ -92,6 +95,7 @@ impl OtherLooks {
         );
         let soldier_pipelines = soldiers.other_pipelines(device, &world, hdr);
         let particles = particles.other_pipeline(device, hdr, high);
+        let sky = make_sky_pipeline(device, layouts.world, &world, hdr);
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(format!("the world's other shader text failed: {e}"));
         }
@@ -102,6 +106,7 @@ impl OtherLooks {
             scenery,
             soldiers: soldier_pipelines,
             particles,
+            sky,
         })
     }
 }

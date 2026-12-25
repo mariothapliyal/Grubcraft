@@ -10,8 +10,10 @@
 
 struct Globals {
     view_proj: mat4x4<f32>,
+    // xyz: the eye, w: how hard it rains now (0 to 1)
     camera_pos: vec4<f32>,
-    // xyz: direction toward the sun (normalised)
+    // xyz: direction toward the sun (normalised) or, at night, the moon, w: 1
+    // when it is the moon
     sun_dir: vec4<f32>,
     // x: heightmap samples per tile, y: height of the max u16 value in tiles,
     // z: tiles per chunk side, w: quads per chunk side at level 0
@@ -46,6 +48,7 @@ struct Globals {
     air: vec4<f32>,
     // rgb: the sky overhead, a: how frozen the water is (`Look::ice`)
     sky_top: vec4<f32>,
+    // rgb: the sky at the horizon, a: how much lightning lights it now
     sky_horizon: vec4<f32>,
     // x: how many point lights (lights.rs), y: how much snow lies on the
     // ground (`Look::snow`), z: how many stars show, w: how much of the sky
@@ -360,7 +363,9 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
     let breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
-    let dark = 1.0 - min((0.1 + 0.9 * seen) * (1.0 + breath), 1.0);
+    // (Real shade is deep already: a shroud as dark over it would be black.)
+    let least = select(0.1, 0.3, REAL);
+    let dark = 1.0 - min((least + (1.0 - least) * seen) * (1.0 + breath), 1.0);
     // The rim: where `seen` crosses between the two ends of the edge.
     let rim = exp(-pow((seen - 0.78) / 0.09, 2.0)) * clamp(luma(g.sun_color.rgb), 0.0, 1.0);
     let warm = g.sun_color.rgb / max(luma(g.sun_color.rgb), 0.05);
@@ -576,7 +581,13 @@ fn rim(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let edge = 1.0 - max(dot(n, v), 0.0);
     let f = edge * edge * edge;
     let back = 0.35 + 0.65 * max(dot(-v, g.sun_dir.xyz), 0.0);
-    return (g.sun_color.rgb * back * 0.6 + g.sky_ambient.rgb) * f * g.sky_ambient.a;
+    let edged = (g.sun_color.rgb * back * 0.6 + g.sky_ambient.rgb) * f * g.sky_ambient.a;
+    if REAL {
+        // Light thrown back by the bright ground, on the sides that hard sun
+        // leaves dark: a commander must read them against the grass.
+        return edged + ambient_light(n) * 0.35 + g.sun_color.rgb * (0.03 * (1.0 - 0.6 * n.y));
+    }
+    return edged;
 }
 
 // How much sunlight reaches a surface: 0 in shadow, 1 in full sun. Eight
@@ -710,6 +721,18 @@ fn drench(n: vec3<f32>) -> f32 {
 
 // How much darker wet cloth, wood, leaves and stone are than dry, at most.
 const WET_DARK: f32 = 0.24;
+
+// A model's colour (rgb) and roughness (a) once it is `soaked` (`drench`):
+// earth, rope and raw wood drink the rain, so they go darker than cloth and
+// never as glossy as wet leather or paint (a sheen would turn them pale). A
+// team's own colour keeps half its brightness.
+fn soak_model(albedo: vec3<f32>, rough: f32, soaked: f32, team: f32) -> vec4<f32> {
+    let porous = smoothstep(0.55, 0.9, rough);
+    return vec4<f32>(
+        albedo * (1.0 - mix(WET_DARK, 0.52, porous) * soaked * (1.0 - 0.5 * team)),
+        mix(rough, mix(min(rough, 0.3), rough * 0.75, porous), soaked * 0.7),
+    );
+}
 
 // Settled snow's colour (linear), and how much of it lies on a surface facing
 // `n`: only on what faces up, and thinner the steeper it is.
@@ -2960,9 +2983,12 @@ fn marked_ground(
     if fine > 0.0 && mk.x > 0.02 {
         let cx = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(texel, 0.0), 0.0).x;
         let cz = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(0.0, texel), 0.0).x;
-        tilt = -vec2<f32>(cx - raw.x, cz - raw.x) * per * RUT_DEPTH * fine * fade;
+        tilt = -vec2<f32>(cx - raw.x, cz - raw.x) * per * RUT_DEPTH * select(1.0, 0.22, REAL) * fine * fade;
     }
-    let comp = smoothstep(0.03, 0.38, mk.x + ragged * smoothstep(0.0, 0.1, mk.x)) * flat_ground;
+    // (The realistic look bares the soil only where many have trodden: one
+    // man's standing place is pressed grass, not a clod of earth.)
+    let trod = mk.x + ragged * smoothstep(0.0, 0.1, mk.x);
+    let comp = select(smoothstep(0.03, 0.38, trod), 0.85 * smoothstep(0.12, 1.0, trod), REAL) * flat_ground;
     r.n = normalize(n_in + vec3<f32>(tilt.x, 0.0, tilt.y) * flat_ground);
     // Trodden earth: bare soil in place of grass, a little darker, turned
     // soil lying in grit; wetter while fresh.
@@ -3075,10 +3101,19 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                 let to_eye = normalize(g.camera_pos.xyz - world);
                 let r = reflect(-to_eye, n);
                 let sky_share = select(1.0, 0.5, g.quality.y > 0.5);
-                let mirror = (0.05 + 0.7 * pow(1.0 - max(dot(to_eye, n), 0.0), 3.0)) * wetness * wetness * sky_share;
+                let graze = pow(1.0 - max(dot(to_eye, n), 0.0), 3.0);
+                let mirror = select(0.05 + 0.7 * graze, 0.03 + 0.25 * graze, REAL) * wetness * wetness * sky_share;
                 albedo = albedo * (1.0 - mirror);
-                emit = emit + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror;
-                rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
+                var mirrored = sky_color(vec3<f32>(r.x, abs(r.y), r.z), false);
+                if REAL {
+                    mirrored = dulled(mirrored);
+                }
+                emit = emit + mirrored * mirror;
+                // (A low sun's highlight makes a white sheet of every pool: the
+                // realistic look leaves them the sky alone.)
+                if !REAL {
+                    rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
+                }
             }
 //#if high
             if tier > 1.5 && g.fx.x < 7.5 {
@@ -3094,6 +3129,12 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
                     emit = emit + albedo * g.sun_color.rgb * max(dot(n, g.sun_dir.xyz), 0.0) * spot * 0.6;
                 }
             }
+        }
+        // Rain on flat ground: a sun behind broken cloud has no highlight, or
+        // every pool between here and it is a white sheet. So with the moon, and mostly with a
+        // low sun over a bog.
+        if REAL && rough < PLAIN_GROUND {
+            rough = mix(rough, PLAIN_GROUND, max(max(smoothstep(0.15, 0.45, g.misc.w), g.sun_dir.w), 0.6) * smoothstep(0.75, 0.9, n.y));
         }
         // The lighting model follows the roughness alone (a glow of any size
         // must not switch plain ground to the highlight's), the glow added
@@ -3374,6 +3415,45 @@ struct TexturedOut {
 // The soldier's tone byte (128 neutral) as -1 to 1.
 fn tone_of(byte: f32) -> f32 {
     return clamp((byte * 255.0 - 128.0) / 128.0, -1.0, 1.0);
+}
+
+// A man's cloth and lacquer lean to his side's colour (linear), dark cloth
+// the most, and none of it is black: sides are told apart by more than their
+// banners. `team` is how much of the surface wears the colour already.
+fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3<f32> {
+    let l = luma(albedo);
+    let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
+    let lean = (1.0 - metal) * (1.0 - team) * (1.0 - smoothstep(0.10, 0.40, l));
+    return mix(albedo, hue * (l * 1.4 + 0.022), 0.34 * lean) + 0.008 * lean;
+}
+
+// Old timber and pitch in a building's shade would be holes in the picture:
+// the darkest of its paint (linear) is lifted to where its boards show.
+fn weathered(albedo: vec3<f32>, metal: f32) -> vec3<f32> {
+    return albedo + (albedo * 0.8 + 0.014) * exp(-luma(albedo) * 28.0) * (1.0 - metal);
+}
+
+// A siege engine's tone (TONE_ENGINE in soldiers.rs), which no man has.
+const ENGINE_TONE: f32 = -1.0 / 128.0;
+
+fn is_engine(tone: f32) -> bool {
+    return REAL && abs(tone - ENGINE_TONE) < 0.002;
+}
+
+// A siege engine's timber, rope and hide are as painted; its red lacquer and
+// its crew's blue cloth take its side's colour (linear), or a violet cart
+// would pass for a red one.
+fn engine_paint(albedo: vec3<f32>, side: vec3<f32>) -> vec3<f32> {
+    let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
+    let lacquer = smoothstep(2.4, 4.5, albedo.r / max(albedo.g, 0.004));
+    let blue = smoothstep(1.5, 2.6, albedo.b / max(albedo.r, 0.004));
+    return mix(albedo, hue * (luma(albedo) * 1.3 + 0.01), 0.9 * max(lacquer, blue));
+}
+
+// What wet ground mirrors of a sky this bright: silt and ripples keep a
+// puddle under a breaking sun from shining like snow.
+fn dulled(sky: vec3<f32>) -> vec3<f32> {
+    return sky / (1.0 + 2.5 * luma(sky));
 }
 
 // What a tone does to colour: up to 8% lighter or darker with a faint
@@ -4270,7 +4350,19 @@ fn far_paint(
     let tinted = srgb_to_linear(team_color.rgb) * min(vcolor.a * 1.25, 1.2) * tone_mul(tone / 3.0);
     let a = u32(round(vuv.x * 65535.0));
     let e = u32(round(vuv.y * 65535.0));
-    (*out).albedo = vec4<f32>(mix(own, tinted, team), team);
+    var cloth = own;
+    // Men have a tone each; a building has none.
+    if REAL {
+        let metal = f32(u32(round(vuv.x * 65535.0)) >> 8u) / 255.0;
+        if is_engine(tone) {
+            cloth = engine_paint(own, srgb_to_linear(team_color.rgb));
+        } else if abs(tone) > 0.004 {
+            cloth = side_cloth(own, srgb_to_linear(team_color.rgb), metal, 0.0);
+        } else {
+            cloth = weathered(own, metal);
+        }
+    }
+    (*out).albedo = vec4<f32>(mix(cloth, tinted, team), team);
     (*out).surface = vec4<f32>(f32(a & 255u) / 255.0, f32(a >> 8u) / 255.0, tangent_w.y, 1.0);
     let glow = vec3<f32>(f32(e >> 11u) / 31.0, f32((e >> 5u) & 63u) / 63.0, f32(e & 31u) / 31.0);
     (*out).glow = srgb_to_linear(glow);
@@ -4326,9 +4418,9 @@ fn far_lit(in: SoldierOut, n: vec3<f32>) -> vec4<f32> {
     let dry = in.albedo.rgb;
     let team = in.albedo.a;
     let metal = in.surface.y;
-    let soaked = drench(n) * (1.0 - metal);
-    var albedo = dry * (1.0 - WET_DARK * soaked * (1.0 - 0.5 * team));
-    var rough = mix(in.surface.x, min(in.surface.x, 0.3), soaked * 0.7);
+    let soaked = soak_model(dry, in.surface.x, drench(n) * (1.0 - metal), team);
+    var albedo = soaked.rgb;
+    var rough = soaked.a;
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - metal) * (1.0 - 0.75 * team);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
@@ -4529,12 +4621,9 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     rough = hem.a;
 //#endif
     let dry = albedo;
-    let soaked = drench(n) * (1.0 - e.a);
-    // Earth, rope and raw wood drink the rain: darker, and never as glossy
-    // as wet leather or paint (a sheen would turn them pale).
-    let porous = smoothstep(0.55, 0.9, rough);
-    albedo = albedo * (1.0 - mix(WET_DARK, 0.52, porous) * soaked * (1.0 - 0.5 * a.a));
-    rough = mix(rough, mix(min(rough, 0.3), rough * 0.75, porous), soaked * 0.7);
+    let soaked = soak_model(albedo, rough, drench(n) * (1.0 - e.a), a.a);
+    albedo = soaked.rgb;
+    rough = soaked.a;
     // Snow settles on helmets, shoulders and roofs, and not on metal.
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
