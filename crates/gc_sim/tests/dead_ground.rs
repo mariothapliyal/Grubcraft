@@ -129,7 +129,10 @@ fn an_army_behind_a_ridge_is_hidden_until_someone_looks_over_it() {
         run(&mut w, SETTLE);
         assert!(!w.sees(0, theirs) && !w.sees(1, ours), "fog {fog}");
         // In fog of war it isn't told: it would give away who is near.
-        assert!(w.hidden(ours) != fog && w.hidden(theirs) != fog, "fog {fog}");
+        assert!(
+            w.hidden(ours) != fog && w.hidden(theirs) != fog,
+            "fog {fog}"
+        );
         assert!(!attack(&mut w, 0, ours, theirs), "nobody to name");
         // A friend on the crest sees down both sides, and is seen.
         let lookout = spawn(&mut w, 0, SPEARS, 48, 20);
