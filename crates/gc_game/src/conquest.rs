@@ -1727,10 +1727,9 @@ mod tests {
             .handle;
         let known = std::cell::RefCell::new(crate::known::Known::default());
         let mut land = crate::land::LandView::default();
-        // (`sees`: whether the viewer sees the hall's ground now.)
-        let mut look = |world: &World, sees: bool| {
+        let mut look = |world: &World| {
             let mut known = known.borrow_mut();
-            known.look(world, &table, 0, false, |_| sees);
+            known.look(world, &table, 0, false);
             let spread = land.remembered(world, &known, &table);
             assert_eq!(
                 known.covers(buildings::centre_of(hall.tile, 1, 1)),
@@ -1743,7 +1742,7 @@ mod tests {
             );
             known.get(hall.handle)
         };
-        assert_eq!(look(&world, false), None, "not seen yet");
+        assert_eq!(look(&world), None, "not seen yet");
         let at = gc_fixed::FxVec2::from_ints(hall.tile.0 - 6, hall.tile.1 - 6);
         let come = Command::SpawnRegiment {
             unit: 0,
@@ -1752,7 +1751,7 @@ mod tests {
         };
         order(&mut world, 0, come);
         run(&mut world, 8);
-        look(&world, true).unwrap();
+        look(&world).unwrap();
         let scout = (world.regiments.iter())
             .filter(|r| r.owner == 0)
             .max_by_key(|r| r.handle.index)
@@ -1774,7 +1773,7 @@ mod tests {
         let set = |s: gc_sim::StructureView| s.gate.unwrap();
         let now = world.structures().unwrap().get(gate).unwrap();
         assert_eq!(set(now), mode);
-        look(&world, false).unwrap();
+        look(&world).unwrap();
         assert_ne!(set(known.borrow().get(gate).unwrap()), mode, "as last seen");
         // It falls out of sight.
         order(
@@ -1783,11 +1782,11 @@ mod tests {
             Command::RemoveStructure { structure: handle },
         );
         run(&mut world, 40);
-        assert_eq!(look(&world, false).unwrap().hp, hall.hp);
+        assert_eq!(look(&world).unwrap().hp, hall.hp);
         // Someone comes and sees.
         order(&mut world, 0, come);
         run(&mut world, 8);
-        assert_eq!(look(&world, true), None);
+        assert_eq!(look(&world), None);
     }
 
     /// Every faction's opening spreads land of its own kind: the Brood from

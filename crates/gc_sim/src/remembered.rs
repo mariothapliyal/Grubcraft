@@ -12,6 +12,7 @@
 use alloc::vec::Vec;
 
 use crate::PlayerId;
+use crate::conquest::overlaps;
 use crate::hash::StateHasher;
 use crate::structures::{StructureHandle, StructureView, Structures};
 
@@ -47,6 +48,13 @@ impl Remembered {
         self.fresh = (self.fresh + 1).min(self.list.len());
     }
 
+    /// Whether building `h` went since the parties last looked, so that
+    /// whoever watched it go doesn't know yet.
+    pub(crate) fn just_gone(&self, h: StructureHandle) -> bool {
+        let old = self.list.len() - self.fresh;
+        self.list[old..].iter().any(|v| v.handle == h)
+    }
+
     /// Whether anything is remembered at all.
     pub(crate) fn is_empty(&self) -> bool {
         self.list.is_empty()
@@ -73,9 +81,13 @@ impl Remembered {
         }
     }
 
-    /// The sides in `out` are out of the match, which everyone is told.
-    pub(crate) fn forget_sides(&mut self, out: u8) {
-        self.list.retain(|v| out & (1 << v.owner) == 0);
+    /// The sides in `out` are out of the match, which everyone is told, and
+    /// remember nothing themselves.
+    fn forget_sides(&mut self, out: u8) {
+        self.list.retain_mut(|v| {
+            v.seen &= !out;
+            v.seen != 0 && out & (1 << v.owner) == 0
+        });
         self.fresh = self.fresh.min(self.list.len());
     }
 
@@ -112,6 +124,13 @@ impl Structures {
         (self.remembered.list.iter().copied()).filter(move |v| v.seen_by(party))
     }
 
+    /// The buildings a computer player of `party` reckons with: all that
+    /// stand, seen or not (it asks who has seen them where that matters),
+    /// and those gone that it doesn't know are.
+    pub fn reckoned(&self, party: PlayerId) -> impl Iterator<Item = StructureView> + '_ {
+        self.iter().chain(self.missed(party))
+    }
+
     /// Where building `h` stands, or stood if someone still remembers it. Ask
     /// only about one a party was told of already.
     pub fn place_of(&self, h: StructureHandle) -> Option<gc_fixed::FxVec2> {
@@ -128,6 +147,19 @@ impl Structures {
             .filter(|v| v.seen_by(party))
     }
 
+    /// Whether a building that is gone without `party` knowing stood on some
+    /// of `foot`: to `party` that ground is still taken.
+    pub(crate) fn missed_on(&self, party: PlayerId, foot: [i32; 4]) -> bool {
+        self.missed(party).any(|v| overlaps(v.footprint(), foot))
+    }
+
+    /// The parties in `out` are about to lose all their buildings, which
+    /// everyone is told.
+    pub(crate) fn out_of_mind(&mut self, out: u8) {
+        self.unsee(out);
+        self.remembered.forget_sides(out);
+    }
+
     /// Building slot `i` is about to go: those who have seen it keep it in
     /// mind (see [`Remembered::look`], which leaves out who sees it go).
     pub(crate) fn keep_in_mind(&mut self, i: usize) {
@@ -135,8 +167,9 @@ impl Structures {
             return;
         }
         let gone = self.view(i);
-        // Its owner knows.
-        let seen = gone.seen & !(1 << gone.owner);
+        // Its owner knows, and the world's own creatures don't care.
+        let players = (1u8 << crate::MAX_PLAYERS) - 1;
+        let seen = gone.seen & players & !(1 << gone.owner);
         if seen != 0 {
             self.remembered.add(StructureView {
                 seen,
@@ -148,12 +181,13 @@ impl Structures {
         }
     }
 
-    /// Whether `party` remembers building `h`, which is gone.
-    pub(crate) fn remembers(&self, party: PlayerId, h: StructureHandle) -> bool {
+    /// Whether building `h` is gone without `party` knowing.
+    pub fn remembers(&self, party: PlayerId, h: StructureHandle) -> bool {
         self.remembered.find(h).is_some_and(|v| v.seen_by(party))
     }
 
-    /// `party`'s regiment stands where building `h` was: its side knows now.
+    /// `party`'s side knows now that building `h` is gone: its regiment
+    /// stands where it was, or knocked it down.
     pub(crate) fn found_gone(&mut self, party: PlayerId, h: StructureHandle) {
         let side = (0..crate::MAX_PARTIES as PlayerId)
             .filter(|&p| self.shares(party, p))

@@ -297,7 +297,7 @@ impl Running {
             return Vec::new();
         };
         let looks = self.art.as_ref().map(|a| &a.looks);
-        let mut sides = buildings::WallSides::new(&self.world, &self.buildings, self.known.iter());
+        let mut sides = buildings::WallSides::new(&self.world, &self.buildings, self.known.gone());
         (self.world.wall_tiles(h).iter())
             .filter_map(|&t| structures.get(t))
             .map(|s| {

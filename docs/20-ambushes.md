@@ -243,11 +243,11 @@ Woods and grass are the first step of fog of war. When the vision grid of [10 ·
 *Built 2026-12-26.* In fog of war an enemy building you have seen stays as you last saw it, on the field and the minimap, until you see the spot again: its damage, how far built it is, its level, its gate open or shut, and the ground its faction spreads round it.
 
 - **You aren't told that it fell.** A building that is knocked down, called off or built over where your side can't see it goes on standing for you. It vanishes, with no fall and no sound, when one of yours sees the spot. If you watched it go, you know at once, and so does everyone when a side is out of the match.
-- **Ordering against it tells you nothing.** It can be clicked and attacked like any other, a wall can be stormed, and your building and wall plans won't fit on its ground. The regiment marches there and stops when the place comes into sight.
+- **Ordering against it tells you nothing.** It can be clicked and attacked like any other, a wall can be stormed, and your building and wall plans won't fit on its ground. The regiment marches there and stops when the place comes into sight. If your own blow knocks a building down, your side knows it, however far off it was shot from.
 - **Computer players know no more than you.** One that is gone still counts for them, to march on, keep away from or besiege, till their men see the spot.
 - The simulation keeps which building is gone without whom knowing (`Structures::missed`; at most 256, the oldest forgotten first): it is part of the match's state, since an attack on one is an order like any other. How each looked when last seen is kept by the game alone (`known::Known`), so after leaping about in a replay the look is as things stand.
 
-*What still tells:* paths are found over the true ground, so a march may be planned through a gap you haven't seen; a river falls or rises for all to see when a dam goes; and a computer player still reads the present hit points of a building that stands out of its sight.
+*What still tells:* paths are found over the true ground, so a march may be planned through a gap you haven't seen; a river falls or rises for all to see when a dam goes; a channel is seen to fill or drain; the hint for storming a wall that still stands goes by the wall as it is now; and a computer player still reads the present hit points of a building that stands out of its sight.
 
 ## Ambushes on the campaign and in the living world
 

@@ -147,6 +147,7 @@ impl Running {
         let b = &self.buildings;
         let dams: Vec<(i32, i32)> = (self.world.structures().into_iter())
             .flat_map(gc_sim::Structures::iter)
+            .chain(self.known.gone())
             .filter(|s| b.is_dam(s.building))
             .map(|s| s.tile)
             .collect();
@@ -169,7 +170,9 @@ impl Running {
         if key == self.wall_lines_key {
             return;
         }
-        self.wall_lines = wall_lines::WallLines::new(&self.world, &mut self.wall_anchors, tiles());
+        let tiles: Vec<_> = tiles().collect();
+        self.wall_lines =
+            wall_lines::WallLines::new(&self.world, &mut self.wall_anchors, tiles.into_iter());
         self.wall_lines_key = key;
     }
 
@@ -187,7 +190,7 @@ impl Running {
             &self.buildings,
             ground,
             |p| color_of(parties, p),
-            self.field_buildings().into_iter(),
+            self.field_buildings().into_owned().into_iter(),
             |s| {
                 let art = art.as_ref()?;
                 if art.looks.kit_for(s.building).is_some() {
@@ -348,7 +351,7 @@ impl Running {
     /// fallen buildings sinking (after `Art::begin`).
     pub(crate) fn push_building_models(&mut self) {
         let ghost = self.building_ghost_view();
-        let shown = self.field_buildings();
+        let shown = self.field_buildings().into_owned();
         let picked = self.selected.structures();
         let Some(art) = &mut self.art else {
             return;
@@ -432,7 +435,7 @@ impl Running {
         let decks = &self.decks;
         // Which side of each kit wall is outside.
         let table = &self.buildings;
-        let mut sides = buildings::WallSides::new(&self.world, table, self.known.iter());
+        let mut sides = buildings::WallSides::new(&self.world, table, self.known.gone());
         let mut pieces = Vec::new();
         // How far each row of a siege ramp is built (only in a Siege).
         let rows = &mut self.ramp_rows;

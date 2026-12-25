@@ -144,7 +144,7 @@ fn sighted(s: &Sense, keep: impl Fn(&StructureView, &BuildingStats) -> bool) -> 
     };
     let table = st.buildings();
     // One that is gone without its side knowing it still reckons with.
-    (st.iter().chain(st.missed(s.party)))
+    st.reckoned(s.party)
         .filter_map(|v| Some((v, table.get(usize::from(v.building))?)))
         .filter(|(v, b)| keep(v, b))
         .map(|(v, b)| {
@@ -322,7 +322,7 @@ pub fn works_ahead(s: &Sense) -> bool {
     };
     let table = st.buildings();
     let holdings = s.world.holdings();
-    (st.iter().chain(st.missed(s.party)))
+    st.reckoned(s.party)
         .filter(|v| s.view.rival(s.party, v.owner))
         .filter(|v| {
             table

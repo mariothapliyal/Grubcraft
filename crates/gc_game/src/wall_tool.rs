@@ -505,16 +505,17 @@ impl Running {
     }
 
     /// Whether a building stands on tile `t` (another side's traps, which
-    /// are hidden, aside).
+    /// are hidden, aside), or did as far as the viewer knows.
     fn built_at(&self, (x, y): Tile) -> bool {
         let side = self.sandbox.side;
-        self.world.structures().is_some_and(|all| {
-            all.iter().any(|s| {
-                (s.tile.0..s.tile.0 + i32::from(s.width)).contains(&x)
-                    && (s.tile.1..s.tile.1 + i32::from(s.depth)).contains(&y)
-                    && (s.owner == side || !self.buildings.is_trap(s.building))
-            })
-        })
+        let at = |s: &gc_sim::StructureView| {
+            let [x0, y0, w, d] = s.footprint();
+            (x0..x0 + w).contains(&x) && (y0..y0 + d).contains(&y)
+        };
+        let stands = self.world.structures().is_some_and(|all| {
+            (all.iter()).any(|s| at(&s) && (s.owner == side || !self.buildings.is_trap(s.building)))
+        });
+        stands || self.known.gone().any(|s| at(&s))
     }
 
     /// The tile picked for an end at ground point `at`: an anchor's, else a
@@ -597,19 +598,11 @@ impl Running {
             let line = self.bridge_click_line(building, from, to);
             return self.world.line_plan(side, building, &line);
         }
-        let mut plan = if blueprint {
+        if blueprint {
             self.world.blueprint(side, building, from, to)
         } else {
             self.world.wall_plan(side, building, from, to)
-        }?;
-        // A building the viewer doesn't know is gone still takes up its
-        // ground.
-        for t in &mut plan {
-            if self.known.gone_over([t.tile.0, t.tile.1, 1, 1]) {
-                t.fits = Err(Refusal::Built);
-            }
         }
-        Ok(plan)
     }
 
     /// The bridge a click on each bank draws: straight, as wide as chosen.

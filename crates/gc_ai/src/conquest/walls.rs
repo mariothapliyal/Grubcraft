@@ -70,7 +70,7 @@ pub fn pieces(s: &Sense, keep: impl Fn(&StructureView) -> bool) -> Vec<Piece> {
     };
     let table = st.buildings();
     // (By its type first: most buildings are no wall.)
-    (st.iter().chain(st.missed(s.party)))
+    st.reckoned(s.party)
         .filter_map(|v| {
             Some((
                 table.get(usize::from(v.building)).filter(|b| is_wall(b))?,

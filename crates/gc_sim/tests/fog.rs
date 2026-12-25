@@ -328,8 +328,48 @@ fn an_attack_on_a_building_that_is_gone_marches_there_to_see() {
         assert!(!knows(&w, 0, hall), "it stopped once it saw ({fell_first})");
         let at = w.regiments.get(scout).unwrap().position;
         assert!(at.x > Fx::from_int(60), "{at:?}");
+        run(&mut w, 5 * TICKS_PER_SECOND);
+        let since = w.regiments.get(scout).unwrap().position;
+        let on = (since - at).length_sq_raw();
+        let few = u64::from(Fx::from_int(4).raw().unsigned_abs());
+        assert!(on <= few * few, "it stands: {at:?} then {since:?}");
         // Now it is known to be gone, there is nothing to attack.
         assert!(!order(&mut w, 0, attack));
+    }
+}
+
+/// Whoever shoots a building down knows it, though nobody on their side sees
+/// the spot: the others shooting with them stay where they are.
+#[test]
+fn a_building_shot_down_out_of_sight_is_known_to_be_gone() {
+    let long = UnitStats {
+        range: Fx::from_int(60),
+        missile_damage: 200,
+        ..DRILL_UNITS[2]
+    };
+    let mut w = with_units(ANNIHILATION, &[DRILL_UNITS[0], long]);
+    let (_, hall) = seen_and_left(&mut w);
+    let archers = [90, 110].map(|y| spawn_as(&mut w, 0, 1, 50, y));
+    for regiment in archers {
+        assert!(order(
+            &mut w,
+            0,
+            Command::AttackStructure {
+                regiment,
+                structure: hall,
+            },
+        ));
+    }
+    until(&mut w, 600 * TICKS_PER_SECOND, |w| {
+        let stands = w.structures().unwrap().get(hall);
+        assert!(!stands.is_some_and(|v| w.sees_building(0, &v)));
+        stands.is_none()
+    });
+    assert!(!knows(&w, 0, hall), "they knocked it down");
+    run(&mut w, 10 * TICKS_PER_SECOND);
+    for h in archers {
+        let at = w.regiments.get(h).unwrap().position;
+        assert!(at.x < Fx::from_int(54), "it stayed: {at:?}");
     }
 }
 

@@ -89,7 +89,7 @@ use crate::morale;
 use crate::regiments::{RegimentHandle, Regiments};
 use crate::room::Room;
 use crate::sky::Air;
-use crate::structures::Structures;
+use crate::structures::{StructureView, Structures};
 use crate::terrain::{Cover, Terrain};
 use crate::{PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats, tricks};
 
@@ -1438,8 +1438,7 @@ impl Vision {
             if usize::from(v.owner) >= PARTIES || !(fresh || looks_now(v.handle.index, tick)) {
                 return 0;
             }
-            let (w, d) = (i32::from(v.width), i32::from(v.depth));
-            let block = crate::structures::foot_block([v.tile.0, v.tile.1, w, d]);
+            let block = crate::structures::foot_block(v.footprint());
             let role = structures.buildings()[usize::from(v.building)].role;
             // (Only those who don't know yet are asked.)
             let known = self.allies[usize::from(v.owner)] | !v.seen;
@@ -1452,6 +1451,36 @@ impl Vision {
             )
         });
         structures.remembered = remembered;
+    }
+
+    /// Whether `party`'s side sees building `v` now (see
+    /// [`crate::World::sees_building`]).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sees_building(
+        &self,
+        regs: &Regiments,
+        combat: &Combat,
+        units: &[UnitStats],
+        stances: &Stances,
+        terrain: &Terrain,
+        structures: &Structures,
+        party: PlayerId,
+        v: &StructureView,
+    ) -> bool {
+        let (o, p) = (usize::from(v.owner), usize::from(party));
+        if o >= PARTIES || p >= PARTIES || self.allies[p] & (1 << o) != 0 {
+            return true;
+        }
+        let at = placement!(regs, stances);
+        let block = crate::structures::foot_block(v.footprint());
+        let eyes = lines::tower_eyes(structures.buildings()[usize::from(v.building)].role);
+        // (Only this side is asked.)
+        let others = !self.allies[p];
+        let all = [Whose::Enemies(v.owner), Whose::Friends(v.owner)];
+        let seen = self.who_sees(
+            &at, regs, combat, units, terrain, &block, o, eyes, others, &all,
+        );
+        seen & (1 << p) != 0
     }
 
     /// The parties in `known`, and those that see `block`, a building's of

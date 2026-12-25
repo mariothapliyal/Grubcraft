@@ -339,7 +339,7 @@ impl Conquest {
                 // Unfinished bridges count as built (see `settle_decks`).
                 fits: nav.deck_footing(tile.0, tile.1).and_then(|()| {
                     // (A channel, dry or not: full, it would shut the deck.)
-                    if s.channel_on(tile) {
+                    if s.channel_on(tile) || s.missed_on(player, [tile.0, tile.1, 1, 1]) {
                         Err(Refusal::Built)
                     } else if water(tile) || ground(tile) {
                         Ok(())

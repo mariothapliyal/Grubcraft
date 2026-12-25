@@ -2079,15 +2079,15 @@ pub struct WallSides<'a> {
 }
 
 impl<'a> WallSides<'a> {
-    /// `known` are the buildings the viewer is shown.
+    /// `gone` are the buildings gone without the viewer knowing.
     pub fn new(
         world: &'a World,
         table: &Table,
-        known: impl Iterator<Item = StructureView>,
+        gone: impl Iterator<Item = StructureView>,
     ) -> WallSides<'a> {
         let halls = (world.structures().into_iter())
             .flat_map(gc_sim::Structures::iter)
-            .chain(known)
+            .chain(gone)
             .filter(|s| {
                 (table.stats.get(usize::from(s.building)))
                     .is_some_and(|st| matches!(st.role, Role::Main | Role::Outpost))
