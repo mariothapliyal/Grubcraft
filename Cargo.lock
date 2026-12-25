@@ -961,6 +961,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gc_scroll"
+version = "0.1.0"
+dependencies = [
+ "gc_type",
+ "glam",
+]
+
+[[package]]
 name = "gc_sfx"
 version = "0.1.0"
 dependencies = [

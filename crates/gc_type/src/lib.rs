@@ -1,6 +1,6 @@
-//! The interface's two typefaces, both under the SIL Open Font License (the
+//! The interface's two typefaces and the war scroll's own, all under the SIL Open Font License (the
 //! texts are beside the files in `fonts/`): Cormorant SC 700 for titles, Fira Sans
-//! Condensed 500 for everything else. `gc_ui` measures with them and
+//! Condensed 500 for everything else, IM Fell English for the scroll's tale. `gc_ui` measures with them and
 //! `gc_render` draws with them, so what is laid out is what appears.
 //!
 //! The files are cut down by `scripts/subset_fonts.py`, which also makes the
@@ -16,6 +16,7 @@ use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 static CORMORANT: &[u8] = include_bytes!("../fonts/cormorant-sc-700.ttf");
+static FELL: &[u8] = include_bytes!("../fonts/im-fell-english.ttf");
 static FIRA: &[u8] = include_bytes!("../fonts/fira-sans-condensed-500.ttf");
 
 /// Advances and pen positions come in steps of this much of a pixel, so they
@@ -28,6 +29,10 @@ pub enum Face {
     Title,
     /// Fira Sans Condensed 500, for everything else.
     Body,
+    /// IM Fell English, an old book's hand, for the war scroll
+    /// (`gc_scroll`). It is set into pictures only: a [`GlyphCode`] can't
+    /// name it.
+    Book,
 }
 
 /// Characters below this are found in a table: Latin, which is nearly all
@@ -78,7 +83,7 @@ impl Font {
             others,
             missing: latin['?' as usize]?,
             em: f32::from(measures.units_per_em),
-            capital: measures.cap_height?,
+            capital: measures.cap_height.unwrap_or(0.66 * f32::from(measures.units_per_em)),
             face,
         })
     }
@@ -99,10 +104,11 @@ impl Font {
 /// The parsed face. `None` only if the built-in file is broken, which the
 /// tests rule out; text is then left undrawn rather than crash the game.
 fn font(face: Face) -> Option<&'static Font> {
-    static FONTS: [OnceLock<Option<Font>>; 2] = [OnceLock::new(), OnceLock::new()];
+    static FONTS: [OnceLock<Option<Font>>; 3] = [const { OnceLock::new() }; 3];
     let (slot, data) = match face {
         Face::Title => (0, CORMORANT),
         Face::Body => (1, FIRA),
+        Face::Book => (2, FELL),
     };
     FONTS[slot].get_or_init(|| Font::parse(data)).as_ref()
 }
