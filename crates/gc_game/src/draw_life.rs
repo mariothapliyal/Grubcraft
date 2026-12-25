@@ -16,12 +16,7 @@ impl Running {
     /// Hand the renderer the scenery near the camera, minus what stands
     /// under a building the viewer can see.
     pub(crate) fn push_scenery(&mut self, focus: Vec2, distance: f32, cull: &gc_render::Cull) {
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
-        let rects = self.world.structures().into_iter().flat_map(|all| {
-            all.iter()
-                .filter(shown)
-                .map(|s| (s.tile.0, s.tile.1, s.width, s.depth))
-        });
+        let rects = (self.known.iter()).map(|s| (s.tile.0, s.tile.1, s.width, s.depth));
         self.scenery.set_footprints(rects);
         if self.fell_at == Some(self.stats.frames) {
             let (fx, fy) = (focus.x as i32, focus.y as i32);
@@ -85,14 +80,14 @@ impl Running {
         let fallen = self
             .aftermath
             .standards(self.fogged_viewer(), |p| ground_of(map, p));
-        let carried = self.aftermath.trophies(
-            |h| {
-                let r = world.regiments.get(h)?;
-                (!self.commander && (self.reveal_all || world.sees(viewer, h)))
-                    .then(|| drawn_pose(prev, alpha, &r))
-            },
-            |p| ground_of(map, p),
-        );
+        // Where a regiment that is drawn and carries something is.
+        let pose = |h| {
+            let r = world.regiments.get(h)?;
+            (!self.commander && (self.reveal_all || world.sees(viewer, h)))
+                .then(|| drawn_pose(prev, alpha, &r))
+        };
+        let carried = self.aftermath.trophies(pose, |p| ground_of(map, p));
+        let standing = self.standard_extras(pose, |p| ground_of(map, p));
         let piled = self.wood_piles(focus, distance);
         let hamlets: Vec<scenery::Extra> = if self.commander {
             Vec::new()
@@ -115,6 +110,7 @@ impl Running {
                 .chain(logs)
                 .chain(fallen)
                 .chain(carried)
+                .chain(standing)
                 .chain(stumps)
                 .chain(piled)
                 .chain(hamlets),
@@ -139,10 +135,9 @@ impl Running {
         }
         let reach = scenery::stump_reach(distance);
         let (reveal, fog) = (self.reveal_all, &self.fog);
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, reveal);
         let mut looks = Vec::new();
-        for s in (self.world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
-            let Some(look) = self.siege.look(s.handle).filter(|_| shown(&s)) else {
+        for s in self.known.iter() {
+            let Some(look) = self.siege.look(s.handle) else {
                 continue;
             };
             let centre = look.centre();
@@ -560,28 +555,22 @@ impl Running {
     /// them: what stores they park beside and go to, and what is in the way.
     pub(crate) fn town_sites(&self, focus: Vec2, out: &mut Vec<ambient::town::Site>) {
         let (reveal, fog) = (self.reveal_all, &self.fog);
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, reveal);
         let reach = ambient::town::RUN_REACH + 16.0;
         out.clear();
-        out.extend(
-            (self.world.structures().into_iter())
-                .flat_map(gc_sim::Structures::iter)
-                .filter(|s| shown(s))
-                .filter_map(|s| {
-                    let look = self.siege.look(s.handle)?;
-                    let c = look.centre();
-                    (c.distance(focus) <= reach).then_some(ambient::town::Site {
-                        id: ambient::id_of(s.handle),
-                        owner: look.owner,
-                        role: look.role,
-                        part: look.part,
-                        finished: look.finished,
-                        visible: reveal || fog.sees_tile((c.x.floor() as i32, c.y.floor() as i32)),
-                        min: look.min,
-                        max: look.max,
-                    })
-                }),
-        );
+        out.extend(self.known.iter().filter_map(|s| {
+            let look = self.siege.look(s.handle)?;
+            let c = look.centre();
+            (c.distance(focus) <= reach).then_some(ambient::town::Site {
+                id: ambient::id_of(s.handle),
+                owner: look.owner,
+                role: look.role,
+                part: look.part,
+                finished: look.finished,
+                visible: reveal || fog.sees_tile((c.x.floor() as i32, c.y.floor() as i32)),
+                min: look.min,
+                max: look.max,
+            })
+        }));
     }
 
     /// The buildings walkers start from, go to and walk round: those the
@@ -597,13 +586,10 @@ impl Running {
             return Vec::new();
         };
         let (reveal, fog) = (self.reveal_all, &self.fog);
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, reveal);
         let mut homes = Vec::new();
-        for s in (self.world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
+        for s in self.known.iter() {
             let centre = buildings::centre_of(s.tile, s.width, s.depth);
-            if !shown(&s)
-                || centre.distance(focus)
-                    > ambient::walkers::REACH + ambient::walkers::OBSTACLE_MARGIN
+            if centre.distance(focus) > ambient::walkers::REACH + ambient::walkers::OBSTACLE_MARGIN
             {
                 continue;
             }
@@ -646,6 +632,8 @@ impl Running {
                                 | Role::Ramp
                                 | Role::Stakes
                                 | Role::Barricade
+                                | Role::Bank
+                                | Role::Channel
                                 | Role::Trap
                         )
                     ),

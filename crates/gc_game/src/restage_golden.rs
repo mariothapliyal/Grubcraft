@@ -1,7 +1,8 @@
 //! "Restage this battle" headless (docs/47-the-reach-lives.md, stage 5), and
 //! its golden replay (`replays/restaged-1v1.gcr`): two General computer
-//! players play twelve minutes of Conquest at Swift tempo on a grown Medium
-//! map with Titan Events on; the chronicle finds its battles; the biggest is
+//! players play twenty minutes of Conquest at Swift tempo on a grown Medium
+//! map with Titan Events on; the chronicle finds its battles; the biggest
+//! between the two (not a camp's) is
 //! set out again on the same map from the moment Watch opens it, every
 //! regiment as it stood (its soldiers, frontage, veteran rank, and a hero's
 //! level and items), and two General computer players fight it for three
@@ -28,10 +29,10 @@ use crate::conquest::{self, LandOptions};
 use crate::headless::{Headless, Real};
 
 pub const NAME: &str = "restaged-1v1";
-pub const SEED: u64 = 0x7175;
+pub const SEED: u64 = 0x717c;
 pub const FACTIONS: [Faction; 2] = [Faction::EmberClans, Faction::Brood];
 /// How long the Conquest match is played, at most.
-pub const SOURCE_MINUTES: u32 = 12;
+pub const SOURCE_MINUTES: u32 = 20;
 /// How long the restaged battle is played.
 pub const RESTAGED_MINUTES: u32 = 3;
 
@@ -89,12 +90,19 @@ pub fn minds(replay: &Replay, sides: &[gc_sim::PlayerId]) -> Minds {
     minds
 }
 
-/// The source match, its biggest battle restaged and fought for
+/// The first of `battles` in which both players lost soldiers: not a fight
+/// with a camp.
+pub fn between_players<'a>(battles: &[&'a Battle]) -> Option<&'a Battle> {
+    (battles.iter().copied()).find(|b| b.lost[0] > 0 && b.lost[1] > 0)
+}
+
+/// The source match, its biggest battle between the players restaged and fought for
 /// [`RESTAGED_MINUTES`] by computer players, recorded.
 pub fn record() -> Replay {
     let real = Real::load();
     let (source, chronicle) = source(&real, |t| t());
-    let battle = chronicle.biggest_battles()[0].clone();
+    let battle = (between_players(&chronicle.biggest_battles()).cloned())
+        .expect("the players fight each other");
     let (_, mut world, orders) = restaged(&source, &battle);
     let sides = restage::sides(&orders);
     let mut minds = minds(&source, &sides);
@@ -115,7 +123,7 @@ pub fn record() -> Replay {
     }
     let mut replay = rec.finish();
     replay.note = format!(
-        "{NAME}: restaged from gc_game's restage_golden.rs: the biggest battle ({} killed, from {}) \
+        "{NAME}: restaged from gc_game's restage_golden.rs: the biggest battle between its players ({} killed, from {}) \
          of a {SOURCE_MINUTES}-minute Conquest match of two Generals, seed {SEED:#x}, Medium grown \
          map, Swift tempo, Titan Events on; Ember Clans v Brood, {} regiments copied, fought by two \
          Generals for {RESTAGED_MINUTES} minutes",

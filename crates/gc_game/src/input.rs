@@ -91,6 +91,9 @@ impl ApplicationHandler for App {
             r.person_release_eaten(&event);
             return;
         }
+        if r.opening_event(&event) {
+            return;
+        }
         if r.menu_open {
             if r.viewer_event(&event) {
                 r.person_release_eaten(&event);
@@ -125,6 +128,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(f) => {
                 r.input.focused = f;
+                // A skipping click's release may never come.
+                r.skip_release = None;
                 // So are Alt (as in Alt+Tab), Shift and the rest: plates and
                 // orders must not go by a key nobody holds.
                 if !f {
@@ -910,19 +915,20 @@ impl Running {
                 self.road_preview = None;
                 // While the armies deploy an order places, and a power or
                 // wall being aimed takes the right button: no road then.
-                let aiming = matches!(
-                    self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
-                );
+                let aiming = self
+                    .hud
+                    .armed
+                    .is_some_and(hud::Armed::put_down_by_right_click);
                 self.road_on = self.input.command && !aiming && !self.world.deploying();
             }
             (MouseButton::Right, ElementState::Released) => {
                 // A right-click puts down a power being aimed, and orders
                 // nothing; any other armed order it takes the place of.
-                if matches!(
-                    self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
-                ) {
+                if self
+                    .hud
+                    .armed
+                    .is_some_and(hud::Armed::put_down_by_right_click)
+                {
                     self.hud.armed = None;
                     self.input.right_down = None;
                     return;
@@ -1396,6 +1402,55 @@ impl Running {
         self.renderer.clear_ui();
         self.input.left_down = None;
         self.input.right_down = None;
+    }
+}
+
+impl Running {
+    /// While a Siege's opening flies, any key or click skips it and gives no
+    /// order: whether `event` was taken.
+    fn opening_event(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::MouseInput {
+            state: ElementState::Released,
+            button,
+            ..
+        } = event
+            && self.skip_release == Some(*button)
+        {
+            self.skip_release = None;
+            return true;
+        }
+        // Its release was lost if the button goes down again.
+        if let WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button,
+            ..
+        } = event
+            && self.skip_release == Some(*button)
+        {
+            self.skip_release = None;
+        }
+        if self.opening.is_none() || self.menu_open {
+            return false;
+        }
+        match event {
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                if key.state == ElementState::Pressed && !key.repeat {
+                    self.opening = None;
+                }
+                true
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if *state == ElementState::Pressed {
+                    self.opening = None;
+                    self.skip_release = Some(*button);
+                }
+                true
+            }
+            WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::RotationGesture { .. } => true,
+            _ => false,
+        }
     }
 }
 

@@ -90,6 +90,13 @@ fn gen_cmd(recipe: &str, size: &str, seed: &str, out: &str) -> Result<(), String
         gc_map::grown::describe(tiles, seed, wild, fairness, players)
     } else if let Some(wild) = Wildness::ALL
         .into_iter()
+        .find(|w| is(&format!("ConquestLand-{}", w.name())))
+    {
+        // (The lobby's "Land" Conquest maps.)
+        gc_map::grown::describe_conquest(tiles()?, seed, wild)
+            .ok_or_else(|| format!("{size} isn't a size the Conquest maps come in"))?
+    } else if let Some(wild) = Wildness::ALL
+        .into_iter()
         .find(|w| is(&format!("Conquest-{}", w.name())))
     {
         let tiles = tiles()?;
@@ -236,7 +243,7 @@ fn main() -> ExitCode {
         Some("battle") => exit(battle_cmd(&args[1..])),
         _ => {
             eprintln!(
-                "usage: gc_mapcheck check [FILE|DIR]...\n       gc_mapcheck png FILE OUT.png\n       gc_mapcheck gen RECIPE SIZE SEED OUT.ron\n         (RECIPE: Pass Ford Hill Open, Plains Mixed Wild, Land-* Measured-*, Conquest-*, Teeth Bowl Fen, HollowLung Marrowfen)\n       gc_mapcheck battle AREA ROUTE FEATURE fort|open SEED OUT.ron"
+                "usage: gc_mapcheck check [FILE|DIR]...\n       gc_mapcheck png FILE OUT.png\n       gc_mapcheck gen RECIPE SIZE SEED OUT.ron\n         (RECIPE: Pass Ford Hill Open, Plains Mixed Wild, Land-* Measured-*, Conquest-* ConquestLand-*, Teeth Bowl Fen, HollowLung Marrowfen)\n       gc_mapcheck battle AREA ROUTE FEATURE fort|open SEED OUT.ron"
             );
             ExitCode::FAILURE
         }

@@ -17,7 +17,7 @@ use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
 /// Bumped whenever any message changes shape. Machines on different
 /// protocols cannot talk; the joiner is told which build the host runs.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const PROTOCOL: u8 = 66;
+pub const PROTOCOL: u8 = 71;
 
 const MAGIC: [u8; 2] = *b"GC";
 
@@ -246,12 +246,13 @@ fn read_slot(r: &mut Reader) -> Option<Slot> {
             2 => SlotKind::Ai,
             _ => return None,
         },
-        name: r.str()?,
+        // The host cuts these; a changed host's might not be.
+        name: short_name(&r.str()?),
         faction: read_faction(r)?,
         color: r.u8()?,
         team: r.u8().filter(|&t| usize::from(t) < MAX_PLAYERS)?,
         ready: r.bool()?,
-        version: r.str()?,
+        version: short_name(&r.str()?),
         ai_level: r.u8()?,
         army: read_army(r)?,
     })
@@ -1112,5 +1113,19 @@ mod tests {
         let cut = short_name(&long);
         assert!(cut.len() <= MAX_NAME);
         assert_eq!(cut, "é".repeat(12));
+    }
+
+    #[test]
+    fn a_lobby_with_long_names_is_read_with_them_cut() {
+        let long = Slot {
+            name: "n".repeat(400),
+            version: "v".repeat(400),
+            ..Slot::open(0)
+        };
+        let mut w = Writer::new();
+        write_slot(&mut w, &long);
+        let read = read_slot(&mut Reader::new(&w.buf)).expect("a slot");
+        assert_eq!(read.name, "n".repeat(MAX_NAME));
+        assert_eq!(read.version, "v".repeat(MAX_NAME));
     }
 }

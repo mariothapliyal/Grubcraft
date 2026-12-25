@@ -4,8 +4,13 @@
 //!
 //! A side wins by **holding the field**: it still has regiments fighting,
 //! and none of its enemies' fighting regiments are in its sight, for
-//! [`HOLD_TICKS`] in a row (looked at once a second). Allies share the hold. Once decided, the
-//! verdict stands for the rest of the match; the battle itself goes on.
+//! [`HOLD_TICKS`] in a row (looked at once a second). Enemies it can't see
+//! only keep the battle going while they have a third of its strength
+//! ([`SURVIVORS`]). Allies share the hold. Once decided, the verdict stands
+//! for the rest of the match; the battle itself goes on.
+//! When both sides have been fielded and nobody is left to hold it, not
+//! even one running, for as long (or [`EMPTY_TICKS`] with none but the
+//! broken), nobody won ([`Win::Draw`]).
 //!
 //! Conquest is won otherwise (docs/06-game-modes.md, "Victory conditions"),
 //! by whichever of these the lobby turned on ([`Victories`]):
@@ -37,6 +42,9 @@ use crate::{MAX_PARTIES, PlayerId, TICKS_PER_SECOND};
 
 /// How long a side must hold the field to win.
 pub const HOLD_TICKS: u32 = 10 * TICKS_PER_SECOND;
+/// How long a Field Battle lasts with nobody on either side standing, but
+/// some still running, who may yet rally.
+pub const EMPTY_TICKS: u32 = 60 * TICKS_PER_SECOND;
 /// How long a Conquest player with no main building has to lay one.
 pub const EXILE_TICKS: u32 = 90 * TICKS_PER_SECOND;
 /// When the Titan's Heart can first be held, at Standard tempo: minute 20.
@@ -56,9 +64,9 @@ pub enum Win {
     Annihilation,
     /// A side held the Titan's Heart.
     Heart,
-    /// The last players in a Conquest match were put out together, or
-    /// everyone conceded: nobody won (the verdict's holder is the lowest of
-    /// them).
+    /// The last players in a Conquest match were put out together, the last
+    /// regiments of a Field Battle fell together, or everyone conceded:
+    /// nobody won (the verdict's holder is the lowest of them).
     Draw,
     /// Every enemy of the holder's side surrendered.
     Surrender,
@@ -88,11 +96,19 @@ impl Win {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Verdict {
     /// The party holding the field, the last standing or holding the
-    /// Heart when it was decided (its allies won too).
+    /// Heart when it was decided (its allies won too). See
+    /// [`Verdict::winner`] for one that may be a draw.
     pub holder: PlayerId,
     /// The tick it was decided on, counted from the start of the match.
     pub tick: u32,
     pub by: Win,
+}
+
+impl Verdict {
+    /// The holder, unless nobody won.
+    pub fn winner(&self) -> Option<PlayerId> {
+        (self.by != Win::Draw).then_some(self.holder)
+    }
 }
 
 /// The parties with a main building finished (`built`) and with one going
@@ -385,6 +401,10 @@ fn fighting(regs: &Regiments, i: usize) -> bool {
 pub(crate) struct Judge {
     /// The party holding the field and the tick it took it, while one does.
     held: Option<(PlayerId, u32)>,
+    /// Parties that have had a regiment standing on the field, and the tick
+    /// since when nobody has.
+    fielded: u8,
+    empty: Option<u32>,
     decided: Option<Verdict>,
     /// Conquest's rulings, which take the place of holding the field.
     throne: Option<Throne>,
@@ -469,6 +489,33 @@ impl Judge {
                 by: Win::Field,
             });
         }
+        self.look_for_a_draw(regs, stances, now);
+    }
+
+    /// Whether the last of both sides fell together, or ran and never
+    /// rallied: nobody is left to hold the field.
+    fn look_for_a_draw(&mut self, regs: &Regiments, stances: &Stances, now: u32) {
+        let (mut standing, mut running) = (0u8, false);
+        for i in 0..regs.alive.len() {
+            if fighting(regs, i) {
+                standing |= 1 << regs.owner[i];
+            } else {
+                running |= regs.alive[i] && regs.models[i] > 0;
+            }
+        }
+        self.fielded |= standing & stances.players_mask();
+        if standing != 0 || self.fielded == 0 || one_side(self.fielded, stances).is_some() {
+            self.empty = None;
+            return;
+        }
+        let since = *self.empty.get_or_insert(now);
+        if now - since >= if running { EMPTY_TICKS } else { HOLD_TICKS } {
+            self.decided = self.decided.or(Some(Verdict {
+                holder: self.fielded.trailing_zeros() as PlayerId,
+                tick: now,
+                by: Win::Draw,
+            }));
+        }
     }
 
     /// Party `party` surrenders (see the module docs). Refused once the
@@ -551,7 +598,21 @@ impl Judge {
             t.hash_into(h);
         }
         h.u8(self.conceded);
+        h.u8(self.fielded);
+        h.u32(self.empty.map_or(0, |t| t + 1));
     }
+}
+
+/// Enemies out of sight are survivors, not an army, when the side holding
+/// the field has more than this many times their hit points.
+const SURVIVORS: u64 = 3;
+
+/// The hit points of the regiments still fighting of the parties in `mask`.
+fn strength(regs: &Regiments, mask: u8) -> u64 {
+    (0..regs.alive.len())
+        .filter(|&i| fighting(regs, i) && mask & (1 << regs.owner[i]) != 0)
+        .map(|i| u64::from(regs.hp_left(i)))
+        .sum()
 }
 
 /// The party holding the field, if one is: it has regiments still fighting
@@ -559,9 +620,10 @@ impl Judge {
 /// regiments. It must also have one not hidden from its enemies, so
 /// survivors rallying in a wood don't drag a battle on; two armies out of
 /// each other's sight are still facing each other, and so are two armies
-/// hidden from each other only by the dark. With no enemy left
-/// standing at all, hiding doesn't matter. Among allies that qualify, the
-/// lowest-numbered party is named.
+/// hidden from each other only by the dark or a hill. An army standing in a
+/// wood is still in the battle too, seen or not (see [`SURVIVORS`]). With no enemy
+/// left standing at all, hiding doesn't matter. Among allies that qualify,
+/// the lowest-numbered party is named.
 pub(crate) fn holding_the_field(
     regs: &Regiments,
     stances: &Stances,
@@ -589,8 +651,9 @@ pub(crate) fn holding_the_field(
             && !(0..regs.alive.len()).any(|i| {
                 fighting(regs, i)
                     && foes & (1 << regs.owner[i]) != 0
-                    && vision.faces(p, i, regs.owner[i])
+                    && vision.on_field(p, i, regs.owner[i])
             })
+            && strength(regs, foes) * SURVIVORS < strength(regs, standing & !foes)
     })
 }
 

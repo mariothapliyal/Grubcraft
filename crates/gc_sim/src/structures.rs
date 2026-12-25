@@ -77,6 +77,12 @@ pub enum Role {
     /// A drawn siege ramp up a cliff, at a Siege map's ramp site (see
     /// `gc_sim::ramps`).
     Ramp = 14,
+    /// A drawn earth bank, walked over, that keeps a flood off the land
+    /// behind it (see `gc_sim::rivers::dikes`).
+    Bank = 15,
+    /// A drawn channel that fills from a river or lake beside it and bars
+    /// the way: a moat (see `gc_sim::moats`).
+    Channel = 16,
 }
 
 impl Role {
@@ -88,14 +94,19 @@ impl Role {
             Role::Main => 32,
             Role::Outpost => 28,
             Role::Defence => 36,
-            Role::Wall | Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade | Role::Ramp => {
-                8
-            }
+            Role::Wall
+            | Role::Bridge
+            | Role::Dam
+            | Role::Stakes
+            | Role::Barricade
+            | Role::Ramp
+            | Role::Bank
+            | Role::Channel => 8,
             _ => 20,
         })
     }
 
-    pub const ALL: [Role; 15] = [
+    pub const ALL: [Role; 17] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -111,6 +122,8 @@ impl Role {
         Role::Trap,
         Role::Dam,
         Role::Ramp,
+        Role::Bank,
+        Role::Channel,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -223,6 +236,11 @@ impl Armour {
 }
 
 impl Breaker {
+    /// Whether it is an engine: a ram, a cart or the like.
+    pub(crate) fn is_engine(self) -> bool {
+        matches!(self, Breaker::Siege | Breaker::Artillery)
+    }
+
     pub fn from_u8(v: u8) -> Option<Breaker> {
         [
             Breaker::Regiment,
@@ -319,8 +337,8 @@ pub enum Refusal {
     /// Within a creep camp's leash: clear the camp first (see
     /// [`crate::camps`]).
     Guarded,
-    /// A dam where none may stand: not across one stretch of a river with
-    /// a ford, too wide a river, or too near another dam (see
+    /// A dam where none may stand: not across one stretch of a river,
+    /// too wide a river, or too near another dam (see
     /// [`crate::rivers::dams`]).
     Undammable,
     /// A dam whose full reservoir would drown a main building, the Heart,
@@ -560,15 +578,31 @@ impl BuildingStats {
     pub fn spares_builder(&self) -> bool {
         matches!(
             self.role,
-            Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade
+            Role::Bridge
+                | Role::Dam
+                | Role::Ramp
+                | Role::Stakes
+                | Role::Barricade
+                | Role::Bank
+                | Role::Channel
         )
     }
 
-    /// Whether it is walked through, built or not, so it never stands on
-    /// the walkable grid: stakes (see [`crate::fieldworks`]) and traps
-    /// (see [`crate::traps`]).
+    /// Whether it is walked through or over, built or not, so it never
+    /// stands on the walkable grid: stakes (see [`crate::fieldworks`]),
+    /// traps (see [`crate::traps`]), earth banks (see
+    /// [`crate::rivers::dikes`]) and channels, but for those full of water
+    /// (see [`crate::moats`]).
     pub fn walked_through(&self) -> bool {
-        matches!(self.role, Role::Stakes | Role::Trap)
+        matches!(
+            self.role,
+            Role::Stakes | Role::Trap | Role::Bank | Role::Channel
+        )
+    }
+
+    /// Whether it is a channel (see [`crate::moats`]).
+    pub fn is_channel(&self) -> bool {
+        self.role == Role::Channel
     }
 
     /// Whether only its owner ever sees it: a trap (see [`crate::traps`]).
@@ -718,6 +752,8 @@ pub struct StructureView {
     /// A gate open to everyone (its gates swung back); a shut one still
     /// lets its own side through unless it is Locked.
     pub open: bool,
+    /// How far gone a wall tile is (see [`crate::breaches`]).
+    pub wear: crate::breaches::Wear,
     /// A tile of a drawn wall: the ends of the line it was drawn in, in
     /// tiles, `[x0, y0, x1, y1]` (None for any other building). On a curve,
     /// the line along the curve near it (see [`crate::drawn::DrawnPath::chord`]).
@@ -738,8 +774,13 @@ impl StructureView {
 
     /// Centre of the footprint.
     pub fn centre(&self) -> FxVec2 {
+        footprint_centre(self.footprint())
+    }
+
+    /// The tiles it covers, `[x, y, width, depth]`.
+    pub fn footprint(&self) -> [i32; 4] {
         let (x, y) = self.tile;
-        footprint_centre([x, y, i32::from(self.width), i32::from(self.depth)])
+        [x, y, i32::from(self.width), i32::from(self.depth)]
     }
 }
 
@@ -748,6 +789,15 @@ pub(crate) fn footprint_centre([x, y, w, d]: [i32; 4]) -> FxVec2 {
     FxVec2::new(
         Fx::from_int(x) + Fx::from_ratio(w, 2),
         Fx::from_int(y) + Fx::from_ratio(d, 2),
+    )
+}
+
+/// The footprint `[x, y, width, depth]` (tiles) as a block, for sight.
+pub(crate) fn foot_block(foot: [i32; 4]) -> Block {
+    Block::square(
+        footprint_centre(foot),
+        Fx::from_ratio(foot[2], 2),
+        Fx::from_ratio(foot[3], 2),
     )
 }
 
@@ -961,6 +1011,9 @@ pub struct Structures {
     /// off for it, and how many times in a row that brought it no nearer.
     siege_gap: Vec<Fx>,
     siege_stalls: Vec<u8>,
+    /// By regiment slot: whether it is on its way to a building that is gone
+    /// (see [`Structures::go_and_see`]), to halt once its side finds out.
+    seeking: Vec<bool>,
     /// By regiment slot: soldiers a Corpse Flinger's shots have killed on
     /// the walls toward its next raising (see [`crate::siege_kit`]).
     pub(crate) flung: Vec<u8>,
@@ -1016,6 +1069,8 @@ pub struct Structures {
     seen: Vec<u8>,
     /// Fog of war: buildings are known only once seen.
     fog: bool,
+    /// Buildings gone that some party doesn't know are.
+    pub(crate) remembered: crate::remembered::Remembered,
     /// Towers, by slot (see [`crate::towers`]): ticks until the next
     /// volley, the regiment its owner told it to shoot, hit points toward
     /// a Tollgate's next Grub or soldiers toward a Corpse Catapult's next
@@ -1049,6 +1104,21 @@ pub struct Structures {
     /// dry ground (a bridge's builders reach it from the bank).
     pub(crate) drawing: Vec<u32>,
     pub(crate) ashore: Vec<bool>,
+    /// A channel tile's water: [`crate::moats::WET`] and
+    /// [`crate::moats::COVERED`] bits (0 for any other building).
+    pub(crate) moat: Vec<u8>,
+    /// A gate: seconds an enemy up on the wall has been at its winch (see
+    /// [`crate::manning::along`]), and the gates just opened so.
+    pub(crate) winched: Vec<u8>,
+    /// A wall tile beaten down to a gap, and one whose builders an enemy is
+    /// close by (see [`crate::breaches`]).
+    pub(crate) gapped: Vec<bool>,
+    pub(crate) under_fire: Vec<bool>,
+    pub(crate) seized: Vec<StructureHandle>,
+    /// The channel tiles iced over now, as `(x, y)`, sorted, and room to
+    /// weigh them in.
+    pub(crate) moat_ice: Vec<(i32, i32)>,
+    pub(crate) moat_room: crate::moats::Room,
     /// Every line drawn in the match (see [`crate::drawn`]).
     pub(crate) drawings: crate::drawn::Drawings,
 }
@@ -1124,6 +1194,7 @@ impl Structures {
             siege_clock: vec![0; regiments],
             siege_gap: vec![Fx::ZERO; regiments],
             siege_stalls: vec![0; regiments],
+            seeking: vec![false; regiments],
             flung: vec![0; regiments],
             fallen: Vec::with_capacity(n),
             rubble: Vec::with_capacity(8),
@@ -1145,6 +1216,7 @@ impl Structures {
             mending: Vec::with_capacity(n),
             seen: vec![0; n],
             fog: false,
+            remembered: crate::remembered::Remembered::default(),
             reload: vec![0; n],
             focus: vec![None; n],
             tally: vec![0; n],
@@ -1161,6 +1233,13 @@ impl Structures {
             line: vec![[0; 4]; n],
             drawing: vec![crate::drawn::NO_DRAWING; n],
             ashore: vec![false; n],
+            moat: vec![0; n],
+            winched: vec![0; n],
+            gapped: vec![false; n],
+            under_fire: vec![false; n],
+            seized: Vec::with_capacity(n),
+            moat_ice: Vec::new(),
+            moat_room: Default::default(),
             drawings: crate::drawn::Drawings::default(),
         }
     }
@@ -1268,7 +1347,7 @@ impl Structures {
         self.resolve(h).map(|i| self.view(i))
     }
 
-    fn view(&self, i: usize) -> StructureView {
+    pub(crate) fn view(&self, i: usize) -> StructureView {
         let b = &self.buildings[self.building[i] as usize];
         let (width, depth) = b.size(self.turn[i]);
         StructureView {
@@ -1295,6 +1374,7 @@ impl Structures {
             seen: self.seen(i),
             gate: self.is_gate(i).then_some(self.gate[i]),
             open: self.gate_door[i].others,
+            wear: self.wear_of(i),
             line: self.is_line(i).then(|| self.line[i].map(i32::from)),
             drawing: (self.is_line(i) && self.drawing[i] != crate::drawn::NO_DRAWING)
                 .then_some(self.drawing[i]),
@@ -1461,12 +1541,7 @@ impl Structures {
 
     /// Building slot `i`'s footprint as a block, for sight.
     pub(crate) fn block(&self, i: usize) -> Block {
-        let [x, y, w, d] = self.footprint(i);
-        Block::square(
-            footprint_centre([x, y, w, d]),
-            Fx::from_ratio(w, 2),
-            Fx::from_ratio(d, 2),
-        )
+        foot_block(self.footprint(i))
     }
 
     /// How far building slot `i` sees (see [`Role::sight`]).
@@ -1485,6 +1560,11 @@ impl Structures {
     /// Play in fog of war from now on.
     pub(crate) fn fog(&mut self) {
         self.fog = true;
+        self.remembered.reserve();
+    }
+
+    pub(crate) fn in_fog(&self) -> bool {
+        self.fog
     }
 
     /// The parties that have seen building slot `i`: all of them outside
@@ -1496,6 +1576,15 @@ impl Structures {
     /// Parties in `mask` have now seen building slot `i`.
     pub(crate) fn mark_seen(&mut self, i: usize, mask: u8) {
         self.seen[i] |= mask;
+    }
+
+    /// Nobody has seen the buildings of the parties in `out`.
+    pub(crate) fn unsee(&mut self, out: u8) {
+        for (seen, &owner) in self.seen.iter_mut().zip(&self.owner) {
+            if out & (1 << owner) != 0 {
+                *seen = 0;
+            }
+        }
     }
 
     /// Centre of building slot `i`'s footprint.
@@ -1536,7 +1625,14 @@ impl Structures {
     /// The footprint of the finished main building of `owner`'s nearest
     /// `here`: where a caravan's cargo comes home to.
     pub(crate) fn nearest_main(&self, owner: PlayerId, here: FxVec2) -> Option<[i32; 4]> {
-        self.nearest_finished(owner, here, |i| self.stats_of(i).role == Role::Main)
+        self.main_near(owner, here).map(|i| self.footprint(i))
+    }
+
+    /// The finished main building of `owner`'s nearest `here`.
+    pub(crate) fn main_near(&self, owner: PlayerId, here: FxVec2) -> Option<usize> {
+        (self.finished_of(owner))
+            .filter(|&i| self.stats_of(i).role == Role::Main)
+            .min_by_key(|&i| (nearest_point(self.footprint(i), here) - here).length_sq_raw())
     }
 
     /// `owner`'s supply cap: what their finished buildings add, up to
@@ -1600,6 +1696,32 @@ impl Structures {
             self.fell(i);
             self.remove(i, nav, regs);
         }
+    }
+
+    /// Every standing building that `hit` picks loses `scaled` hit points
+    /// (in 1/[`HP_SCALE`]); those left with none fall together. How many.
+    pub(crate) fn wear_down_all(
+        &mut self,
+        scaled: u32,
+        nav: &mut Nav,
+        regs: &Regiments,
+        hit: impl Fn(&Structures, usize) -> bool,
+    ) -> usize {
+        // (Allocates only once something falls.)
+        let mut gone = Vec::new();
+        for i in 0..self.hp.len() {
+            if self.stands(i) && hit(self, i) {
+                self.hp[i] = self.hp[i].saturating_sub(scaled);
+                if self.hp[i] == 0 {
+                    gone.push(i);
+                }
+            }
+        }
+        for &i in &gone {
+            self.fell(i);
+        }
+        self.remove_all(&gone, nav, regs);
+        gone.len()
     }
 
     /// One second of floods: each building but a bridge whose middle
@@ -1666,7 +1788,8 @@ impl Structures {
 
     /// Whether a building of type `building` may stand with its north-west
     /// tile at `tile`, turned `turn` quarter turns: on the map, on ground
-    /// regiments can walk, clear of other buildings (see `Nav::footing`),
+    /// regiments can walk (some of it, for a drawn line's), clear of other
+    /// buildings (see `Nav::footing`),
     /// and with no regiment standing on it (none looked for without `regs`:
     /// for laying out what is built later) or node (`nodes`) within it.
     /// `spare` counts what stands on a tile that will be gone first:
@@ -1691,7 +1814,7 @@ impl Structures {
             return Err(Refusal::Unknown);
         }
         let foot @ [_, _, w, d] = b.footprint(tile, turn);
-        nav.footing(foot, spare)?;
+        nav.footing(foot, b.flags & LINE != 0, spare)?;
         // No regiment's centre on ground it couldn't stand on once the
         // building is up.
         let margin = Fx::from_ratio(i32::from(CLEARANCE), CELLS_PER_TILE);
@@ -1783,6 +1906,10 @@ impl Structures {
         self.line[i] = [0; 4];
         self.drawing[i] = crate::drawn::NO_DRAWING;
         self.ashore[i] = false;
+        self.moat[i] = 0;
+        self.winched[i] = 0;
+        self.gapped[i] = false;
+        self.under_fire[i] = false;
         if self.buildings[building as usize].walked_through() {
             let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
             self.walked_tiles.insert(at, (tile, index));
@@ -1930,6 +2057,7 @@ impl Structures {
             .filter(|&&i| self.walls_ground(i))
             .map(|&i| self.footprint(i))
             .collect();
+        let water = slots.iter().any(|&i| self.full(i));
         // One by one, so a builder handed on to another of them is handed
         // on again.
         for &i in slots {
@@ -1939,7 +2067,7 @@ impl Structures {
             self.ground_down(i);
             self.free_slot(i);
         }
-        nav.set_built_all(&feet, false, regs);
+        nav.freeing(water, |nav| nav.set_built_all(&feet, false, regs));
     }
 
     /// Free building slot `i` (standing, or just brought to nothing).
@@ -1947,7 +2075,8 @@ impl Structures {
         self.hand_on_wall(i, regs);
         self.shut_door(i, nav, regs);
         if self.walls_ground(i) {
-            nav.set_built(self.footprint(i), false, regs);
+            let foot = self.footprint(i);
+            nav.freeing(self.full(i), |nav| nav.set_built(foot, false, regs));
         }
         self.ground_down(i);
         self.free_slot(i);
@@ -1982,6 +2111,7 @@ impl Structures {
 
     /// Mark slot `i` free, its ground already given back.
     fn free_slot(&mut self, i: usize) {
+        self.keep_in_mind(i);
         self.traps -= u32::from(self.stats_of(i).role == Role::Trap);
         if self.stats_of(i).walked_through() {
             self.walked_tiles.retain(|&(_, s)| s as usize != i);
@@ -2021,6 +2151,7 @@ impl Structures {
         self.siege_clock[r] = 0;
         self.siege_gap[r] = Fx::MAX;
         self.siege_stalls[r] = 0;
+        self.seeking[r] = false;
     }
 
     /// Regiment slot `r` was given another order: it leaves off attacking.
@@ -2034,11 +2165,46 @@ impl Structures {
     }
 
     /// The building regiment slot `r` was sent to, if any (and if both
-    /// still stand).
+    /// still stand, or its side doesn't know the building is gone).
     pub(crate) fn siege_of(&self, regs: &Regiments, r: usize) -> Option<StructureHandle> {
         self.siege[r].filter(|&s| {
-            regs.alive[r] && regs.generation[r] == self.siege_gen[r] && self.resolve(s).is_some()
+            regs.alive[r]
+                && regs.generation[r] == self.siege_gen[r]
+                && (self.resolve(s).is_some() || self.remembers(regs.owner[r], s))
         })
+    }
+
+    /// Regiment slot `r` is on its way to building `target`, which is gone
+    /// without its side knowing: it goes right up to where it stood, as to
+    /// one that stands. It stops when its side sees the spot (see
+    /// [`crate::remembered`]), and there at the latest.
+    fn go_and_see(
+        &mut self,
+        regs: &mut Regiments,
+        units: &[UnitStats],
+        r: usize,
+        target: StructureHandle,
+    ) {
+        // Whoever watched it go learns so at the end of this tick.
+        if self.remembered.just_gone(target) {
+            return;
+        }
+        let owner = regs.owner[r];
+        let Some(v) = self.recall(owner, target) else {
+            self.siege[r] = None;
+            return;
+        };
+        self.seeking[r] = true;
+        let way = Approach::of(regs, &units[usize::from(regs.unit[r])], r, v.footprint());
+        if way.gap > way.reach() {
+            if regs.target[r].is_none() {
+                self.close_in(regs, r, &way);
+            }
+            return;
+        }
+        way.arrive(regs, r);
+        self.found_gone(owner, target);
+        self.siege[r] = None;
     }
 
     /// One tick of regiments attacking buildings: close in, then hit.
@@ -2051,6 +2217,7 @@ impl Structures {
         air: crate::Air,
     ) {
         self.fallen.clear();
+        self.seized.clear();
         self.struck.clear();
         self.consumed.clear();
         self.climbed.clear();
@@ -2069,6 +2236,11 @@ impl Structures {
         for r in 0..self.siege.len() {
             let Some(target) = self.siege_of(regs, r) else {
                 // No order, or the building or the regiment is gone.
+                let same = regs.alive[r] && regs.generation[r] == self.siege_gen[r];
+                if self.siege[r].is_some() && self.seeking[r] && same {
+                    // Its side has just seen that there is nothing there.
+                    regs.halt(r);
+                }
                 self.siege[r] = None;
                 continue;
             };
@@ -2087,6 +2259,10 @@ impl Structures {
             }
             // Standing (in reach or not) until its next blow or try.
             if self.siege_clock[r] > 0 && regs.target[r].is_none() {
+                continue;
+            }
+            if self.resolve(target).is_none() {
+                self.go_and_see(regs, units, r, target);
                 continue;
             }
             let s = target.index as usize;
@@ -2196,17 +2372,17 @@ impl Structures {
             }
             // In a Siege an engine's blow on a wall spreads along it (see
             // `siege_kit`).
-            if in_siege && matches!(breaker, Breaker::Siege | Breaker::Artillery) {
+            if in_siege && breaker.is_engine() {
                 let half = kind.is_some_and(|k| k.kit_twist == KitTwist::SpreadsHalf);
                 let percent = if half {
                     SPREAD_HALF_PERCENT
                 } else {
                     SPREAD_PERCENT
                 };
-                self.spread_blow(s, dealt * percent / 100, nav, regs);
+                self.spread_blow(s, dealt * percent / 100, nav, regs, r);
             }
             if self.hp[s] == 0 {
-                self.bring_down(s, nav, regs);
+                self.bring_down(s, nav, regs, r);
                 self.siege[r] = None;
             }
         }
@@ -2227,6 +2403,12 @@ impl Structures {
         } else {
             OTHER_HAND
         };
+        // With an enemy close by, a wall goes up slowly.
+        let pace = if self.under_fire[s] {
+            crate::breaches::UNDER_FIRE_PERCENT
+        } else {
+            100
+        };
         if self.finished(s) && self.upgrade_to[s].is_some() && self.by_hand(s) {
             // A drawn wall going up a level: the builders raise it.
             self.crew[s] += 1;
@@ -2241,10 +2423,11 @@ impl Structures {
                 return false;
             }
             self.crew[s] += 1;
-            self.heal(s, REPAIR_HP);
+            self.heal(s, REPAIR_HP * pace / 100);
             return true;
         }
         self.crew[s] += 1;
+        let hand = hand * pace / 100;
         // Hit points rise with the work done, from the foundation's to
         // full, so damage taken while building stays taken.
         let full = u64::from(self.work_full[s].max(1));
@@ -2299,22 +2482,29 @@ impl Structures {
         self.siege_clock[r] = RETRY_TICKS;
     }
 
-    /// Building slot `s` falls to blows: down it comes, leaving rubble (in a
+    /// Building slot `s` falls to regiment slot `by`'s blows, whose side
+    /// knows it, seen or not: down it comes, leaving rubble (in a
     /// Siege a wall's or gate's spreads round the breach, see
     /// [`crate::siege_kit`]).
-    fn bring_down(&mut self, s: usize, nav: &mut Nav, regs: &Regiments) {
+    fn bring_down(&mut self, s: usize, nav: &mut Nav, regs: &Regiments, by: usize) {
+        let h = self.handle(s);
         self.fell(s);
         let [x, y, w, d] = self.footprint(s);
         let breach = self.in_siege() && self.wall_piece(s);
         let n = if breach { BREACH_RUBBLE_TILES } else { 0 };
-        self.rubble.push([x - n, y - n, w + 2 * n, d + 2 * n]);
+        // (A channel filled in leaves firm ground.)
+        if !self.stats_of(s).is_channel() {
+            self.rubble.push([x - n, y - n, w + 2 * n, d + 2 * n]);
+        }
         self.remove(s, nav, regs);
+        self.found_gone(regs.owner[by], h);
     }
 
     /// `damage` (scaled) spreads from wall slot `s`, struck by an engine,
     /// to each wall tile of its side touching it, at most two, nearest
-    /// first (see [`crate::siege_kit`]); one it leaves at none falls.
-    fn spread_blow(&mut self, s: usize, damage: u64, nav: &mut Nav, regs: &Regiments) {
+    /// first (see [`crate::siege_kit`]); one it leaves at none falls. Regiment
+    /// slot `r` struck.
+    fn spread_blow(&mut self, s: usize, damage: u64, nav: &mut Nav, regs: &Regiments, r: usize) {
         if damage == 0 || self.stats_of(s).role != Role::Wall {
             return;
         }
@@ -2333,7 +2523,7 @@ impl Structures {
         for (_, j) in near.into_iter().take(SPREAD_TILES) {
             self.hp[j] = self.hp[j].saturating_sub(u32::try_from(damage).unwrap_or(u32::MAX));
             if self.hp[j] == 0 {
-                self.bring_down(j, nav, regs);
+                self.bring_down(j, nav, regs, r);
             }
         }
     }
@@ -2430,7 +2620,10 @@ impl Structures {
             if self.is_line(i) {
                 self.line[i].iter().for_each(|&v| h.u16(v as u16));
                 h.u32(self.drawing[i]);
-                h.u8(u8::from(self.ashore[i]));
+                h.u8(u8::from(self.ashore[i])
+                    | self.moat[i] << 1
+                    | u8::from(self.gapped[i]) << 4
+                    | u8::from(self.under_fire[i]) << 5);
             }
             if self.stats_of(i).flags & LARVAE != 0 {
                 h.u8(self.larvae[i]);
@@ -2451,7 +2644,7 @@ impl Structures {
             if self.stats_of(i).attack.is_some() {
                 self.hash_tower(i, h);
             }
-            if self.is_door(i) {
+            if self.is_door(i) || self.gapped[i] {
                 self.hash_gate(i, h);
             }
         }
@@ -2469,6 +2662,7 @@ impl Structures {
             h.u16(s);
         }
         self.hash_pools(h);
+        self.remembered.hash_into(h);
         for r in 0..self.siege.len() {
             match self.siege_of(regs, r) {
                 Some(s) => {
@@ -2478,6 +2672,10 @@ impl Structures {
                     h.u16(self.siege_clock[r]);
                     h.i32(self.siege_gap[r].raw());
                     h.u8(self.siege_stalls[r]);
+                    // (Only ever set in fog of war.)
+                    if self.seeking[r] {
+                        h.u8(1);
+                    }
                 }
                 None => h.u8(0),
             }

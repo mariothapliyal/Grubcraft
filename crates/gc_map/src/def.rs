@@ -236,6 +236,25 @@ pub enum Kind {
     FrontierSlot,
 }
 
+impl Kind {
+    /// How far round it, in tiles, no wood stands: a camp, a Shrine or a
+    /// site among trees would never be seen, and what is drawn there and
+    /// what the rules hold must agree. `None` where the woods may stand.
+    pub fn glade(self) -> Option<i32> {
+        match self {
+            Kind::Heart | Kind::CreepCamp | Kind::OldMouth => Some(5),
+            Kind::Shrine => Some(4),
+            Kind::Bloodseep | Kind::FrontierSlot => Some(3),
+            Kind::Start
+            | Kind::GrubSeep
+            | Kind::MarrowVein
+            | Kind::Village
+            | Kind::Town
+            | Kind::Bazaar => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Object {
     pub kind: Kind,

@@ -4,7 +4,7 @@
 //! behind.
 
 use gc_fixed::{Angle, Fx, FxVec2};
-use gc_sim::fieldworks::{PLANT_TICKS, STAKE_PACE_PERCENT};
+use gc_sim::fieldworks::{PLANT_TICKS, STAKE_HELD_TICKS, STAKE_PACE_PERCENT};
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, LINE, Role, WallTwist};
 use gc_sim::{
@@ -242,19 +242,27 @@ fn riders_charging_into_stakes_are_stopped_and_hurt() {
     let stakes_before = stakes_hp(&w);
     move_to(&mut w, 1, riders, 27, ROW - 12);
     let mut shaken = false;
+    let (mut stood, mut longest, mut at) = (0, 0, None);
     for _ in 0..12 * TICKS_PER_SECOND {
         w.tick(&[]);
         let r = w.regiments.iter().find(|r| r.handle == riders).unwrap();
         shaken |= r.disorder > 0;
+        stood = if at == Some(r.position) { stood + 1 } else { 0 };
+        at = Some(r.position);
+        longest = longest.max(stood);
     }
     assert!(hp(&w) < before, "hurt on the stakes");
-    let r = w.regiments.iter().find(|r| r.handle == riders).unwrap();
     assert!(
-        r.position.y > Fx::from_int(ROW),
-        "stopped short: {:?}",
-        r.position
+        longest + 5 > u32::from(STAKE_HELD_TICKS),
+        "stopped dead: {longest}"
     );
     assert!(shaken, "thrown into disorder");
+    // Their orders keep: they pick their way through and go on.
+    for _ in 0..20 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    let r = w.regiments.iter().find(|r| r.handle == riders).unwrap();
+    assert!(r.position.y < Fx::from_int(ROW - 8), "{:?}", r.position);
     assert!(stakes_hp(&w) < stakes_before, "the stakes wear");
 }
 

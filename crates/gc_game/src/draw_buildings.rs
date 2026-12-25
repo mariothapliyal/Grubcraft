@@ -114,6 +114,7 @@ impl Running {
         let tiles_of = |dam: bool| {
             (self.world.structures().into_iter())
                 .flat_map(gc_sim::Structures::iter)
+                .chain(self.known.gone())
                 .filter(move |s| b.is_dam(s.building) == dam && b.is_deck(s.building))
         };
         let keys = (tiles_key(tiles_of(false)), tiles_key(tiles_of(true)));
@@ -146,6 +147,7 @@ impl Running {
         let b = &self.buildings;
         let dams: Vec<(i32, i32)> = (self.world.structures().into_iter())
             .flat_map(gc_sim::Structures::iter)
+            .chain(self.known.gone())
             .filter(|s| b.is_dam(s.building))
             .map(|s| s.tile)
             .collect();
@@ -162,18 +164,15 @@ impl Running {
     /// in sight has been added or lost since last time (see [`wall_lines`]).
     pub(crate) fn settle_wall_lines(&mut self) {
         let b = &self.buildings;
-        let shown = buildings::shown_to(b, self.sandbox.side, self.reveal_all);
-        let tiles = || {
-            (self.world.structures().into_iter())
-                .flat_map(gc_sim::Structures::iter)
-                .filter(|s| shown(s))
-                .filter_map(|s| Some((s, b.line_kind(s.building)?)))
-        };
+        let shown = self.field_buildings();
+        let tiles = || (shown.iter().copied()).filter_map(|s| Some((s, b.line_kind(s.building)?)));
         let key = tiles_key(tiles().map(|(s, _)| s));
         if key == self.wall_lines_key {
             return;
         }
-        self.wall_lines = wall_lines::WallLines::new(&self.world, &mut self.wall_anchors, tiles());
+        let tiles: Vec<_> = tiles().collect();
+        self.wall_lines =
+            wall_lines::WallLines::new(&self.world, &mut self.wall_anchors, tiles.into_iter());
         self.wall_lines_key = key;
     }
 
@@ -191,7 +190,7 @@ impl Running {
             &self.buildings,
             ground,
             |p| color_of(parties, p),
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+            self.field_buildings().into_owned().into_iter(),
             |s| {
                 let art = art.as_ref()?;
                 if art.looks.kit_for(s.building).is_some() {
@@ -265,7 +264,7 @@ impl Running {
         );
         buildings::push_haste(
             &self.world,
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+            self.known.in_sight(),
             haste_glow,
             &mut self.instances,
         );
@@ -279,13 +278,11 @@ impl Running {
     /// Note how every building the viewer is shown is drawn, for the blows
     /// on it and its fall (see [`siege`]).
     pub(crate) fn note_building_looks(&mut self) {
-        let Some(structures) = self.world.structures() else {
-            return;
-        };
         let hm = &self.heightmap;
         let ground = |x, z| hm.drawn_height(x, z);
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
-        for s in structures.iter().filter(|s| shown(s)) {
+        // (A slot freed by one the viewer doesn't know is gone may hold another
+        // by now, whose look is the one to keep.)
+        for s in self.known.gone().chain(self.known.standing()) {
             let Some(stats) = self.buildings.stats.get(usize::from(s.building)) else {
                 continue;
             };
@@ -354,16 +351,16 @@ impl Running {
     /// fallen buildings sinking (after `Art::begin`).
     pub(crate) fn push_building_models(&mut self) {
         let ghost = self.building_ghost_view();
+        let shown = self.field_buildings().into_owned();
         let picked = self.selected.structures();
-        let (Some(art), Some(structures)) = (&mut self.art, self.world.structures()) else {
+        let Some(art) = &mut self.art else {
             return;
         };
         let hm = &self.heightmap;
         // As the skinning shader clamps it, so the lift lands where meant.
         let ground = |x, z| hm.drawn_height(x, z);
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
         let time = self.puppets.time();
-        self.gate_swings.update(structures.iter(), time);
+        self.gate_swings.update(shown.iter().copied(), time);
         // The building being placed: its finished model, see-through in the
         // colour that says whether it fits.
         if let Some((view, [r, g, b, _])) = ghost
@@ -438,21 +435,21 @@ impl Running {
         let decks = &self.decks;
         // Which side of each kit wall is outside.
         let table = &self.buildings;
-        let mut sides = buildings::WallSides::new(&self.world, table);
+        let mut sides = buildings::WallSides::new(&self.world, table, self.known.gone());
         let mut pieces = Vec::new();
         // How far each row of a siege ramp is built (only in a Siege).
         let rows = &mut self.ramp_rows;
         rows.refresh(self.world.ramp_sites());
         if rows.any() {
             rows.begin();
-            for s in structures.iter().filter(|s| shown(s)) {
+            for s in &shown {
                 if art.looks.ramp_kit_for(s.building).is_some() {
-                    rows.add(&s);
+                    rows.add(s);
                 }
             }
         }
         let rows = &*rows;
-        for s in structures.iter().filter(|s| shown(s)) {
+        for s in shown {
             let [r, g, b] = color_of(&self.parties, s.owner);
             pieces.clear();
             if let Some(kit) = art.looks.ramp_kit_for(s.building) {

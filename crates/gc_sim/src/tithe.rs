@@ -28,7 +28,8 @@
 //!   [`crate::reinforce`]).
 //! - Crumbling: an undead regiment that isn't summoned, more than
 //!   [`KEEP_TILES`] from every one of its owner's finished Reliquaries and
-//!   main buildings, loses its last soldier every [`CRUMBLE_SECONDS`].
+//!   main buildings, loses its last soldier every [`CRUMBLE_SECONDS`]
+//!   (one great body, a part in [`CRUMBLE_PARTS`] of it).
 //!
 //! Every player's Tithe and the graves are in the state hash.
 
@@ -56,6 +57,9 @@ pub const TITHE_TILES: i32 = 12;
 pub const KEEP_TILES: i32 = 30;
 /// Seconds out of reach for each soldier an undead regiment crumbles.
 pub const CRUMBLE_SECONDS: u8 = 60;
+/// An undead regiment of one great body (a Mausoleum Engine, The Insolvent)
+/// crumbles by one part in this many at a time.
+pub const CRUMBLE_PARTS: u32 = 10;
 /// The most graves on the field.
 pub const MAX_GRAVES: usize = 48;
 /// How near a grave a soldier falls to lie in it, in tiles.
@@ -88,6 +92,10 @@ pub(crate) struct Tithe {
     /// Scratch: the finished Reliquaries standing, as (slot, owner),
     /// listed at the tick's first death.
     keepers: Vec<(u32, PlayerId)>,
+    /// Whether anyone on the field eats the dead
+    /// ([`crate::tricks::DIGEST`]), so that they lie there for him with no
+    /// Tithe player in the match. Set every tick, so not hashed.
+    pub(crate) eaten: bool,
 }
 
 impl Tithe {
@@ -96,6 +104,7 @@ impl Tithe {
             points: [0; MAX_PARTIES],
             graves: Vec::with_capacity(MAX_GRAVES),
             keepers: Vec::with_capacity(structures),
+            eaten: false,
         }
     }
 
@@ -189,7 +198,7 @@ impl Tithe {
 
     /// The dead of tick `tick` lie down, and pay the Reliquaries near
     /// them; once a second the old graves rot. Nothing in a match with no
-    /// Tithe player.
+    /// Tithe player and nobody who eats the dead ([`Tithe::eaten`]).
     pub(crate) fn collect(
         &mut self,
         meters: &[Meter; MAX_PARTIES],
@@ -197,7 +206,7 @@ impl Tithe {
         regs: &Regiments,
         tick: u32,
     ) {
-        if !meters.contains(&Meter::Tithe) {
+        if !meters.contains(&Meter::Tithe) && !self.eaten {
             return;
         }
         if tick.is_multiple_of(TICKS_PER_SECOND) {
@@ -283,7 +292,7 @@ impl Conquest {
     /// Once a second: every undead regiment out of its keepers' reach
     /// counts a second, and crumbles a soldier when its time is up (gone,
     /// with the last).
-    pub(crate) fn crumble(&mut self, regs: &mut Regiments) {
+    pub(crate) fn crumble(&mut self, regs: &mut Regiments, units: &[UnitStats]) {
         if !self.units.iter().any(|u| u.undead) {
             return;
         }
@@ -304,7 +313,7 @@ impl Conquest {
                 continue;
             }
             regs.crumble[i] = 0;
-            regs.crumble_one(i);
+            regs.crumble_one(i, &units[usize::from(regs.unit[i])]);
             if regs.models[i] == 0 {
                 regs.vanish_from_fight(i);
                 self.remove(i, regs);
@@ -420,16 +429,20 @@ pub(crate) fn facing_foe(
 }
 
 impl Regiments {
-    /// Slot `i`'s last soldier crumbles away: to dust, so not one of the
+    /// Slot `i`'s last soldier (or a tenth of one great body) crumbles away: to dust, so not one of the
     /// tick's dead (no corpse, no Tithe, no mending).
-    pub(crate) fn crumble_one(&mut self, i: usize) {
+    pub(crate) fn crumble_one(&mut self, i: usize, stats: &UnitStats) {
         let last = usize::from(self.models[i]);
         if last == 0 {
             return;
         }
-        let hp = self.hp[i * crate::MAX_MODELS as usize + last - 1];
+        let mut hp = u32::from(self.hp[i * crate::MAX_MODELS as usize + last - 1]);
+        // One great body wears away; it doesn't fall to dust in one go.
+        if self.full_models[i] == 1 {
+            hp = hp.min(self.full_hp(i, stats).div_ceil(CRUMBLE_PARTS));
+        }
         let dead = self.deaths[i];
-        self.take_damage(i, u32::from(hp.max(1)));
+        self.take_damage(i, hp.max(1));
         self.deaths[i] = dead;
     }
 }

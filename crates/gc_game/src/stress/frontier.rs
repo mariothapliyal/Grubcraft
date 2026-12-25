@@ -152,11 +152,10 @@ fn scar(real: &Real, report: &mut Report, world: &mut World) {
         .get(mine)
         .map_or(0.0, |r| tiles(r.position - at));
     report.metric("regiment from the scar, tiles", format!("{gone:.0}"));
-    let mut circles = Vec::new();
-    world.sight(1, &mut circles);
-    let watched = circles
-        .iter()
-        .any(|&(c, r)| tiles(c - at) < 1.0 && r > gc_fixed::Fx::from_int(10));
+    let mut looks = Vec::new();
+    world.looks(1, &mut looks);
+    let watched =
+        (looks.iter()).any(|l| tiles(l.at - at) < 1.0 && l.reach > gc_fixed::Fx::from_int(10));
     report.metric("fog of war", world.fog());
     report.check(
         "the scar watches for its side after its finder walks off",

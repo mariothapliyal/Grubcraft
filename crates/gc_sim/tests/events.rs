@@ -135,6 +135,9 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 | Event::Tolled { .. }
                 | Event::Tricked { .. }
                 | Event::Researched { .. }
+                | Event::StandardFell { .. }
+                | Event::StandardTaken { .. }
+                | Event::StandardHome { .. }
                 | Event::Twist { .. }
                 | Event::Sprung(_)
                 | Event::Cleared { .. }
@@ -167,7 +170,10 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 Event::Cast { .. } | Event::CastRefused { .. } | Event::Whiff { .. } => {
                     unreachable!("no heroes in a field battle")
                 }
-                Event::Shallows { .. } => unreachable!("no seasons here"),
+                Event::GateSeized { .. } => unreachable!("no walls here"),
+                Event::Shallows { .. } | Event::Ice { .. } | Event::IceBroke { .. } => {
+                    unreachable!("no seasons here")
+                }
                 Event::FlashFlood { .. } | Event::GreatFlood { .. } => {
                     unreachable!("no storms here")
                 }
@@ -189,6 +195,11 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 | Event::HoldingTaken { .. }
                 | Event::BeaconLit { .. }
                 | Event::ReliefCame { .. }
+                | Event::CouncilCalled { .. }
+                | Event::MineFoiled { .. }
+                | Event::MineSprung { .. }
+                | Event::ActFallen { .. }
+                | Event::LastMinute
                 | Event::WayFound { .. } => {
                     unreachable!("no Titan, Shrines or Siege in a field battle")
                 }

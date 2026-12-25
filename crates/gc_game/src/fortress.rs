@@ -628,13 +628,7 @@ fn gate(
     toward: (i32, i32),
     others: &[Door],
 ) -> Option<Door> {
-    // The ways out start from the kept ground the ring keeps in (a
-    // straightened line may take the edge off what it was asked to).
-    let mut ways = site.clone();
-    for i in 0..ways.keep.len() {
-        ways.keep[i] &= first.town(site, site.tile(i));
-    }
-    let way = ringwork::way_out(&ways, first, toward)?;
+    let way = ringwork::way_out(site, first, toward)?;
     ringwork::door_places(way).find(|&d| {
         ringwork::door_fits(site, d) && others.iter().all(|o| apart(o.mid, d.mid) >= GATE_APART)
     })

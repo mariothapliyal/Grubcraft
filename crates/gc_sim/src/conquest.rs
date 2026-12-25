@@ -297,6 +297,8 @@ pub(crate) struct Conquest {
     pub(crate) honor: Honor,
     /// The Concord's Tithe and the field's graves (see [`crate::tithe`]).
     pub(crate) tithe: crate::tithe::Tithe,
+    /// The standards of fallen veterans (see [`crate::standards`]).
+    pub(crate) standards: crate::standards::Standards,
     /// Workers clearing land (see [`crate::clearing`]).
     pub(crate) clearing: Clearing,
     /// Walls planned ahead (see [`crate::blueprints`]).
@@ -355,6 +357,7 @@ impl Conquest {
             meters: setup.meters,
             honor: Honor::default(),
             tithe: crate::tithe::Tithe::new(setup.structures as usize),
+            standards: crate::standards::Standards::new(),
             clearing: Clearing::new(regiments, setup.build_percent),
             blueprints: Blueprints::default(),
             manning: crate::manning::Manning::new(setup.structures as usize),
@@ -394,10 +397,14 @@ impl Conquest {
         self.structures.wither(nav, regs);
         self.structures.link_power();
         // After the power, which the Choir's walls read.
+        if tick.is_multiple_of(crate::TICKS_PER_SECOND) {
+            self.structures.note_fire(regs, stances);
+        }
+        self.structures.open_gaps(regs, nav);
         self.structures
             .work_gates(regs, nav, stances, steering, tick);
         // After every building that fell or lost power this tick.
-        self.man_walls(regs, stats, nav, stances, terrain);
+        self.man_walls(regs, stats, nav, stances, terrain, tick);
         // On those still up there.
         self.fling_corpses(regs, stats, nav, stances);
         // After every death of the tick so far (a fall off a wall hurts but
@@ -630,6 +637,9 @@ impl Conquest {
         let foot = b.footprint(tile, turn);
         let replaced = self.replaces(player, b, foot);
         self.check(&replaced, building, tile, turn, nav, regs, terrain)?;
+        if self.structures.missed_on(player, foot) {
+            return Err(Refusal::Built);
+        }
         if !replaced.is_empty() && overgrown(terrain, foot) {
             // The wall would stand open while the rest was cleared: clear
             // it first.
@@ -1195,6 +1205,7 @@ impl Conquest {
             .filter(|s| out & (1 << s.owner) != 0)
             .map(|s| s.handle)
             .collect();
+        self.structures.out_of_mind(out);
         self.structures.despawn_all(&gone, nav, regs);
         self.blueprints.drop_sides(out);
     }
@@ -1214,6 +1225,8 @@ impl Conquest {
         }
         self.honor.hash_into(h);
         self.tithe.hash_into(h);
+        self.standards.hash_into(h);
+        self.research.hash_trophies(h);
         self.blueprints.hash_into(regs, h);
         self.manning.hash_into(regs, h);
         self.hash_planting(regs, h);

@@ -9,10 +9,11 @@ use gc_ui::alerts::AlertKind;
 use gc_ui::news::News;
 use glam::Vec2;
 
+use crate::aftermath::Colours;
 use crate::convert::{from_fx_vec, season_news};
 use crate::{
     DEBRIS_NEWS_SECONDS, JAM_NEWS_SECONDS, Running, THUNDER_REACH, aftermath, attacker_of,
-    band_word, buildings, cinema, color_of, director, lying_bodies, quiet_since,
+    band_word, buildings, cinema, color_of, director, lying_bodies, quiet_since, siege, siege_ui,
 };
 
 /// A dam's line, at the dam.
@@ -28,6 +29,15 @@ impl Running {
     /// stay in the ground, and in the soldiers it killed; a regiment wiped
     /// out leaves its last soldiers where they stood.
     pub(crate) fn leave_marks(&mut self) {
+        let mut wall_lines = self.wall_alerts();
+        // Breaches and gates down in a Siege.
+        let mut works_lines: Vec<News> = Vec::new();
+        // (A mine's own news tells of the wall it brings down.)
+        for e in self.world.events() {
+            if let Event::MineSprung { at, fell: 1.., .. } = *e {
+                (self.breaches).admit(false, self.world.tick_count(), from_fx_vec(at));
+            }
+        }
         let terrain = self.world.terrain();
         let in_wood = |p| terrain.cover(p) == gc_sim::Cover::Wood;
         let heightmap = &self.heightmap;
@@ -36,12 +46,10 @@ impl Running {
         // in, and a shaft showing through a wall would look wrong).
         // Only buildings the viewer is shown, so arrows don't trace hidden
         // ones.
-        let world = &self.world;
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
+        let known = &self.known;
         let dry = |p: Vec2| {
             let ground = heightmap.height_at(p.x, p.y);
-            (ground >= heightmap.water_at(p.x, p.y) && !buildings::covers(world, shown, p))
-                .then_some(ground)
+            (ground >= heightmap.water_at(p.x, p.y) && !known.covers(p)).then_some(ground)
         };
         // Where each volley came from, as the arrows in the air are drawn, so
         // they come down where they were seen to. One pass over the volleys
@@ -154,8 +162,15 @@ impl Running {
                             .filter(|&(_, d)| d <= aftermath::TAKE_RADIUS)
                             .min_by(|a, b| a.1.total_cmp(&b.1))
                             .map(|(h, _)| h);
-                        self.aftermath
-                            .wiped(regiment, at, facing, tint, dead, victor);
+                        let counts = world.events().iter().any(|e| {
+                            matches!(*e, Event::StandardFell { regiment: r, .. } if r == regiment)
+                        });
+                        let colours = match victor {
+                            _ if counts => Colours::Count,
+                            Some(victor) => Colours::Taken(victor),
+                            None => Colours::Torn,
+                        };
+                        (self.aftermath).wiped(regiment, at, facing, tint, dead, colours);
                         // The crows that come stand on the bodies.
                         (self.aftermath).bodies(regiment, at, lying_bodies(&self.puppets));
                     }
@@ -223,12 +238,46 @@ impl Running {
                 Event::Fallen { structure } => {
                     let side = self.sandbox.side;
                     let look = self.siege.look(structure);
+                    // One that fell out of sight stays as it was last seen
+                    // till the viewer finds out.
+                    if !self.reveal_all && self.unaware_of(structure) {
+                        continue;
+                    }
                     let friendly = look.is_some_and(|l| !self.world.hostile(side, l.owner));
                     if self.reveal_all || friendly || shown.contains(&structure) {
+                        // A defender's wall or gate felled in a Siege: a
+                        // breach or a gate down, told once for a run of them.
+                        let mut works = None;
                         if let Some(l) = look {
                             self.cinema
                                 .blow(l.centre(), focus, distance, cinema::BUILDING_FELL);
                             self.director.note(l.centre(), director::BUILDING_FELL);
+                            let gate = l.part == crate::ambient::town::Part::Gate;
+                            let wall = l.role == gc_sim::structures::Role::Wall;
+                            if (gate || wall)
+                                && !old_news
+                                && let Some(view) = self.world.siege_view()
+                                && view.defends(l.owner)
+                            {
+                                works = Some((gate, l.centre(), view.attacks(side)));
+                            }
+                        }
+                        if let Some((gate, at, attacker)) = works
+                            && self.breaches.admit(gate, self.world.tick_count(), at)
+                        {
+                            let line = if gate {
+                                siege_ui::gate_news(attacker)
+                            } else {
+                                siege_ui::breach_news(attacker)
+                            };
+                            works_lines
+                                .push(News::new(AlertKind::Siege, line).at(at.to_array()));
+                            let sound = if gate {
+                                siege::Sound::GateDown
+                            } else {
+                                siege::Sound::Breach
+                            };
+                            self.siege.cue(sound, at);
                         }
                         self.siege.fallen(structure);
                     } else {
@@ -246,7 +295,7 @@ impl Running {
                         let at = buildings::centre_of(sprung.tile, 1, 1);
                         let y = self.heightmap.drawn_height(at.x, at.y);
                         self.siege.sprung(sprung.structure, at, y, sprung.trap);
-                    } else {
+                    } else if !self.unaware_of(sprung.structure) {
                         self.siege.forget(sprung.structure);
                     }
                 }
@@ -256,6 +305,20 @@ impl Running {
                     "The rivers have gone down: the fords are open again"
                 }),
                 Event::Season { season } => weather.push(season_news(season)),
+                Event::Ice { thick } => weather.push(if thick {
+                    "The rivers have frozen hard: foot can cross anywhere, heavy troops break the ice"
+                } else {
+                    "The river ice is breaking up"
+                }),
+                // Told of where the viewer sees it, and not over and over.
+                Event::IceBroke { at } => {
+                    let now = self.world.tick_count();
+                    if (self.reveal_all || self.fog.sees_tile(at))
+                        && quiet_since(&mut self.ice_told, now, JAM_NEWS_SECONDS)
+                    {
+                        weather.push("The ice broke under heavy troops");
+                    }
+                }
                 // A hero's ability goes off with a burst where it was aimed,
                 // when that is seen.
                 Event::Cast { at, .. } => {
@@ -428,8 +491,11 @@ impl Running {
             .is_multiple_of(gc_sim::TICKS_PER_SECOND)
         {
             let (fog, reveal) = (&self.fog, self.reveal_all);
-            watched = (self.river_watch)
-                .look(self.world.flood().rivers(), |t| reveal || fog.sees_tile(t));
+            // A dry summer's low water is told map-wide, on its own.
+            let dry = self.world.terrain().low() > 0;
+            watched = (self.river_watch).look(self.world.flood().rivers(), dry, |t| {
+                reveal || fog.sees_tile(t)
+            });
         }
         if let Some(w) = &watched {
             weather.push(w.as_str());
@@ -452,6 +518,8 @@ impl Running {
         if !old_news {
             news.extend((weather.into_iter()).map(|w| News::new(AlertKind::Weather, w)));
             news.extend(town);
+            news.append(&mut wall_lines);
+            news.append(&mut works_lines);
             news.extend(prisoners.map(|p| News::new(AlertKind::Rout, p)));
             news.extend(executed.map(|e| News::new(AlertKind::Player, e)));
             news.append(&mut dam_lines);
@@ -464,17 +532,24 @@ impl Running {
             // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom,
             // the Heart's beat, Shrines taken or lost.
             news.extend(self.titan_news());
+            // Fallen standards: lost, taken, home or hung.
+            news.extend(self.standard_news());
             // A Siege's holdings changing hands.
             news.extend(self.siege_news());
+            news.extend(self.council_news());
             // Mercenary companies hired, unpaid, gone or turned.
             news.extend(self.company_news());
         }
+        self.siege_title_events(old_news);
         // Old news is not refused again either.
         if let (Some(why), false) = (refused, old_news) {
             self.refuse(why.to_string());
         }
         for n in news {
             self.post(n);
+        }
+        if !old_news {
+            self.council_lands();
         }
         for b in self.world.blows() {
             self.puppets.struck(b);

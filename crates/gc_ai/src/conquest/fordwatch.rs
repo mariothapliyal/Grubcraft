@@ -199,7 +199,7 @@ fn same_crest(a: &Crest, b: &Crest) -> bool {
 }
 
 /// Turn want `w` into standing at `at`, facing `face` (if any).
-fn hold_at(w: &mut Want, at: Vec2, face: Vec2) {
+pub(super) fn hold_at(w: &mut Want, at: Vec2, face: Vec2) {
     w.act = Act::Move {
         to: at,
         facing: face.try_normalize(),
@@ -211,6 +211,19 @@ fn hold_at(w: &mut Want, at: Vec2, face: Vec2) {
 /// Whether regiment `r`'s way ahead runs into a ford one of `crests` is
 /// on, within [`LOOK_AHEAD`]: and if so where to hold it, how far it is.
 fn on_way<'c>(s: &Sense, r: &Seen, crests: &[&'c Crest]) -> Option<OnWay<'c>> {
+    let on = |tile: &(i32, i32)| crests.iter().find(|c| c.ford.contains(tile)).copied();
+    let (hold, tiles, crest) = short_of(s, r, |tile| on(&tile))?;
+    Some(OnWay { hold, tiles, crest })
+}
+
+/// The first tile of regiment `r`'s way ahead that `hit` picks, within
+/// [`LOOK_AHEAD`]: where it would stand [`HOLD_BACK`] short of it, how far
+/// it is, and what `hit` made of it.
+pub(super) fn short_of<T>(
+    s: &Sense,
+    r: &Seen,
+    hit: impl Fn((i32, i32)) -> Option<T>,
+) -> Option<(Vec2, f32, T)> {
     let route = s.world.route(r.handle);
     if route.is_empty() {
         return None;
@@ -226,16 +239,12 @@ fn on_way<'c>(s: &Sense, r: &Seen, crests: &[&'c Crest]) -> Option<OnWay<'c>> {
             let at = from.lerp(p, k as f32 / steps as f32);
             let here = walked + length * k as f32 / steps as f32;
             let tile = (at.x.floor() as i32, at.y.floor() as i32);
-            if let Some(&c) = crests.iter().find(|c| c.ford.contains(&tile)) {
+            if let Some(what) = hit(tile) {
                 let back = (trail.iter().rev())
                     .find(|(_, d)| here - d >= HOLD_BACK)
                     .map_or(trail[0].0, |t| t.0);
                 let hold = s.terrain.nearest_walkable(back, 4.0).unwrap_or(back);
-                return Some(OnWay {
-                    hold,
-                    tiles: here,
-                    crest: c,
-                });
+                return Some((hold, here, what));
             }
             trail.push((at, here));
             if here > LOOK_AHEAD {

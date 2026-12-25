@@ -337,8 +337,10 @@ fn siege(real: &Real, report: &mut Report) {
             report.tick(world, &cmds);
         }
     };
-    // (Its opening's army is all it needs: which ground, not how it goes.)
-    play(&mut world, &mut minds, 300);
+    // (Its opening's army is all it needs: which ground, not how it goes.
+    // Two Generals can stand before the keep, the last ground, in five
+    // minutes, so it is asked well before that.)
+    play(&mut world, &mut minds, 90);
     let last = |w: &World| {
         w.holdings()
             .iter()

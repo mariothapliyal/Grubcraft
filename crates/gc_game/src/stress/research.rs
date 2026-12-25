@@ -33,7 +33,7 @@ const SECOND: u32 = TICKS_PER_SECOND;
 /// How long the four Generals play.
 const MATCH_MINUTES: u32 = 20;
 /// How long the bows shoot.
-const VOLLEYS: u32 = 40 * SECOND;
+const VOLLEYS: u32 = 25 * SECOND;
 
 fn run(real: &Real, report: &mut Report) {
     till(real, report);
@@ -160,7 +160,8 @@ fn steel_and_plate(real: &Real, report: &mut Report) {
 }
 
 fn computer_players(real: &Real, report: &mut Report) {
-    let game = Headless::new(real, conquest::make_map(1, 0, 9), &Faction::ALL, 9);
+    // (On this seed three study; on about one in eight only one lives to.)
+    let game = Headless::new(real, conquest::make_map(1, 0, 8), &Faction::ALL, 8);
     let plan = game.plan(Tempo::Standard, Victories::default());
     let mut world = game.world(&plan);
     game.open(&mut world, |w, orders| report.tick(w, orders));

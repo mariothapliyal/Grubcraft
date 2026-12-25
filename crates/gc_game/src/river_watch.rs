@@ -102,8 +102,14 @@ impl RiverWatch {
     /// sees a tile). Returns what the river watch tells the viewer, if
     /// anything: "The Brackwater is rising upriver: its crest reaches a
     /// ford in about 40 s". The map-wide flood, which shuts every ford at
-    /// once, is told on its own, so it is not read here.
-    pub fn look(&mut self, rivers: &Rivers, sees: impl Fn((i32, i32)) -> bool) -> Option<String> {
+    /// once, is told on its own, so it is not read here. `dry` is a dry
+    /// summer, whose low water is told on its own too.
+    pub fn look(
+        &mut self,
+        rivers: &Rivers,
+        dry: bool,
+        sees: impl Fn((i32, i32)) -> bool,
+    ) -> Option<String> {
         let count = rivers.stretches();
         if self.last.len() != count {
             let seed = layout_seed(rivers);
@@ -126,7 +132,7 @@ impl RiverWatch {
                 self.coming[usize::from(now.river)] = true;
             }
         }
-        self.chip = self.chip_now(&sees);
+        self.chip = self.chip_now(&sees).or_else(|| self.dammed(dry, &sees));
         // A crest no stretch still waits for has gone by: the next one is
         // news again.
         for (told, &c) in self.told.iter_mut().zip(&self.coming) {
@@ -172,10 +178,22 @@ impl RiverWatch {
     }
 
     /// The worst river the viewer saw at the last look, for the top bar,
-    /// if any is up or higher: "the Brackwater in flood, rising". (Low
-    /// water is told map-wide, with what it opens.)
+    /// if any is up or higher: "the Brackwater in flood, rising"; else one
+    /// a dam has left low. (A dry summer's low water is told map-wide, with
+    /// what it opens.)
     pub fn chip(&self) -> Option<&str> {
         self.chip.as_deref()
+    }
+
+    /// A river the viewer saw running low below a dam.
+    fn dammed(&self, dry: bool, sees: &impl Fn((i32, i32)) -> bool) -> Option<String> {
+        if dry {
+            return None;
+        }
+        (self.last.iter())
+            .map(|(r, _)| r)
+            .find(|r| Gauge::of(r.rise, r.low) == Gauge::Low && sees(r.at))
+            .map(|r| format!("{} low: dammed upstream", self.name(r.river)))
     }
 
     fn chip_now(&self, sees: impl Fn((i32, i32)) -> bool) -> Option<String> {
@@ -432,7 +450,7 @@ mod tests {
                 continue;
             }
             let rivers = w.flood().rivers();
-            told.extend(watch.look(rivers, |_| true));
+            told.extend(watch.look(rivers, false, |_| true));
             chips.extend(watch.chip().map(str::to_owned));
         }
         let river = watch.name(0).to_owned();
@@ -461,7 +479,7 @@ mod tests {
             w.tick(&[]);
             if w.tick_count().is_multiple_of(gc_sim::TICKS_PER_SECOND) {
                 let rivers = w.flood().rivers();
-                assert_eq!(blind.look(rivers, |_| false), None);
+                assert_eq!(blind.look(rivers, false, |_| false), None);
                 assert_eq!(blind.chip(), None);
             }
         }

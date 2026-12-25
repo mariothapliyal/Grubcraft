@@ -124,8 +124,12 @@ impl ResearchStats {
     }
 }
 
+/// Where a side's trophies are in its [`Lore`]: the two top bits.
+const TROPHIES_SHIFT: u16 = 14;
+const _: () = assert!(crate::standards::MOST_TROPHIES <= 3);
+
 /// What a side's studies come to, packed: two bits for each effect with
-/// levels, then one for each other.
+/// levels, then one for each other; and in the top two bits its trophies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Lore(pub u16);
 
@@ -163,9 +167,14 @@ impl Lore {
         100 - u64::from(ARMOUR_PERCENT * self.level(Effect::Armour))
     }
 
+    /// Trophies its side holds that count (see [`crate::standards`]).
+    pub fn trophies(self) -> u8 {
+        (self.0 >> TROPHIES_SHIFT) as u8
+    }
+
     /// What its breaking point is lower by.
     pub(crate) fn nerve(self) -> u8 {
-        NERVE_BREAK * self.level(Effect::Nerve)
+        NERVE_BREAK * self.level(Effect::Nerve) + crate::standards::TROPHY_BREAK * self.trophies()
     }
 
     /// Damage it does to buildings, in percent.
@@ -335,10 +344,27 @@ impl Research {
         lore.raise(r.effect, r.level);
     }
 
+    /// `player` hung another trophy (see [`crate::standards`]).
+    pub(crate) fn hang(&mut self, player: PlayerId) {
+        if let Some(lore) = self.lore.get_mut(usize::from(player))
+            && lore.trophies() < crate::standards::MOST_TROPHIES
+        {
+            lore.0 += 1 << TROPHIES_SHIFT;
+        }
+    }
+
+    /// The trophies' part of the state hash. (Studies are hashed by what is
+    /// known, in a match that has any.)
+    pub(crate) fn hash_trophies(&self, h: &mut StateHasher) {
+        for lore in &self.lore {
+            h.u8(lore.trophies());
+        }
+    }
+
     /// One tick: studies go on, and every regiment has its side's lore.
     pub(crate) fn update(&mut self, structures: &Structures, regs: &mut Regiments) {
         self.done.clear();
-        if self.table.is_empty() {
+        if self.table.is_empty() && self.lore == [Lore::default(); MAX_PARTIES] {
             return;
         }
         // One whose building fell or changed hands is lost.

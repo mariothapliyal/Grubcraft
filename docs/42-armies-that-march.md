@@ -476,7 +476,7 @@ The stress scenarios play each march twice on the same ground:
 | `brigade-gate`: 8 regiments, four abreast, through one Gate | 38.0 s, 10.4 s, 119 | 42.3 s, 2.2 s, 26 |
 | `brigade-column-gate`: 12 regiments, two abreast, through one Gate | 36.1 s, 13.2 s, 161 | 30.8 s, 5.6 s, 64 |
 | `brigade-corner`: 8 regiments back round the corner of a thicket (the brigade lets go) | 58.4 s, 20.8 s, 78 | 58.0 s, 20.4 s, 82 |
-| `brigade-big-gate`: 24 regiments, eight abreast, through one Gate (the brigade lets go) | 45.3 s, 17.0 s, 469 | 46.4 s, 17.2 s, 510 |
+| `brigade-big-gate`: 24 regiments, eight abreast, through one Gate (the brigade lets go) | 45.3 s, 17.0 s, 469 (52.0 s, 23.0 s, 383 since they take turns) | 46.4 s, 17.2 s, 510 (52.8 s, 23.6 s, 396) |
 
 The first three are held to arriving no more than 15% later than apart,
 no further apart and in no more disorder; the two where the brigade lets
@@ -858,6 +858,11 @@ the measuring found, so a later look starts from here:
 - **Route search** is about 4% of a drill tick, so item 15 has little to
   win until something else makes searches dearer.
 
+Turn-taking came back on 2026-12-25 in another form ([Over a
+bridge](#over-a-bridge-in-full)): the waiters stand beside the way out
+instead of in it, and ranks close up on the deck, which is what makes it
+faster than pushing through.
+
 ## Advance in line in full
 
 ### What was wrong
@@ -1152,3 +1157,168 @@ deployed when they were 32 tiles off, stood formed in line facing them
 - The computer generals march in column already (their own rule) and do
   not use this order.
 
+## Over a bridge in full
+
+### What was wrong
+
+Mario, 2026-12-25, of two armies meeting on a bridge: "look at the
+pathfinding of the troops". Measured in a new stress scenario,
+`taking-turns` (six regiments a side, sent as a player sends them):
+regiments went onto a bridge from every side at once and stood inside
+each other (a third of the men on a 4-wide bridge with friends coming the
+other way, 13 to 18% in a fight), hung off its edge, and left half the
+deck empty.
+
+### What was built
+
+`SIM_VERSION` 133 (provisional), `gc_sim::passages`. A **passage** is a
+bridge's or a dam's deck, or the way under a gate: a middle line, a width
+and two mouths, found from the walkable grid whenever it changes. No unit
+number changed.
+
+1. **The way.** A route through a passage is laid along its middle, bends
+   and all: in square at the mouth, straight out at the far side until
+   the last rank is off it.
+2. **The width.** A regiment goes as many files wide as the deck holds
+   (four on a 3-wide bridge), with its ranks closed up by 40% while it is
+   on it. They open again when it is off. In a fight on the deck they
+   stay closed up: opened out, they would stand among the men behind.
+3. **The turn.** Regiments going the same way go one behind another, the
+   one with least of the way left first. The rest keep their ranks and
+   wait on the bank, out of the way of those coming out. One is waited
+   for only by those behind it on the same way, so no ring of regiments
+   can wait on each other. With others behind it, a regiment steps out
+   (half as fast again) from 12 tiles before the mouth until it is 4
+   tiles clear of the far one, so the file stays closed up and the way
+   out doesn't fill. Once its last men are clear it is on open ground
+   like any other: it only hurries, minds its friends and the walls
+   again, and hits no harder in a charge for having hurried.
+4. **Two ways at once.** When friends come the other way, each side keeps
+   to its right-hand half where the passage is 3 tiles wide or more.
+5. **Fighting.** Regiments behind a fight on the deck stand behind it
+   instead of walking into it. So they do behind one that has beaten its
+   foe and stands there with another in sight within 10 tiles, and behind
+   one just off the end of the deck that faces in, its front ranks on it
+   (which lets out those coming off at that end).
+6. **Brigades.** Members leave their place in the brigade 16 tiles before
+   a mouth, so the brigade doesn't pull its wings over the water.
+7. **Drawing** (`gc_game::puppets`). The block on screen is bent along
+   the middle line of a bridge that bends.
+
+### Real use
+
+- **One regiment:** narrows on the way up, crosses at the deck's full
+  width, and takes its own shape again on the far side.
+- **An army, one way:** files over regiment by regiment without gaps.
+- **Two friendly armies:** two lanes, both moving.
+- **Two enemy armies:** the first regiments meet on the deck, front to
+  front; the rest stand behind them in order. Archers who can't get on
+  shoot from the bank.
+- **Workers and heroes** alone don't queue: they slip by, as before.
+- **Big things** (engines, great beasts): take the middle and the whole
+  width; nobody shares the deck with them.
+- **Gates and dam walkways:** the same rules.
+- **A bridge that falls** under a column: the men on it wash up as
+  before, and those waiting go round by another bridge, or wait for a
+  way if there is none.
+- **Computer players** move by the same orders, so they queue and share
+  the deck without rules of their own.
+
+### When every way is shut
+
+A flood that shuts every ford, or a bridge that falls, used to end a
+regiment's order: it went as near as it could, stopped, and stood there
+for good. Now it keeps the order (`gc_sim::orders::Wait`).
+
+- It goes as near as it can and waits there.
+- When the water falls or freezes, or a bridge goes up, and that opens a
+  way, it sets out again on the same order: same place, same facing, same
+  attack-move.
+- Any new order ends the wait: a move, an attack, Halt or Brace. So does
+  running away.
+- One the water sweeps off a ford, or drops off a fallen bridge, comes
+  ashore and then carries on in the same way.
+- A friend that pushes past a waiting regiment moves it aside and it
+  walks back to its place, still waiting.
+- Orders queued behind the crossing wait too, and end with the wait. A
+  regiment a wall or a cliff stops goes on to its next order, as before.
+- Only water does this, a full moat's included (it then takes any way
+  that opens, by a gate too). A regiment told to go to
+  a place behind a gate or a wall doesn't walk in when that opens,
+  perhaps minutes after it was told to.
+- Waiting costs no search for a way. The regiments that wait are looked
+  at only in a tick in which ground came open, and then by whether the
+  two banks are joined, which the game knows already.
+
+`STRESS=carry-on` plays it with 12 regiments: at a flooded ford all are
+over 31 s after it opens, by a bridge put up later 25 s after.
+
+### What it measured
+
+Before and after, `STRESS=taking-turns` and the scenarios named:
+
+| Crossing | Time | Men inside another regiment |
+|---|---|---|
+| 4-wide bridge, one way | 23.2 s (was over 33 s) | 0% (was 7%) |
+| 3-wide bridge, one way | 24.6 s (was 32.5 s) | 0% (was 14%) |
+| 4-wide bridge, both ways | 26.7 s (was 38.0 s) | 0% (was 33%) |
+| 3-wide bridge, both ways | 26.9 s (was 35.5 s) | 0.6% (was 30%) |
+| Bent 4-wide bridge, one way | 27.8 s | 0% |
+| Bent 4-wide bridge, both ways | 29.9 s | 0.1% |
+| Gate, both ways | 26.2 s (was 31.9 s) | 0% (was 17%) |
+| 4-wide bridge, 4 fights | | 0.7% (one fight was 13%) |
+| 3-wide bridge, 4 fights | | 0.2% (one fight was 18%) |
+| `gate` (200 soldiers) | 21.2 s (was 20.6 s) | |
+| `dam-walkway`, both ways | 34.0 s (was 35.2 s) | |
+| `bridge-flood-armies` | 32.8 s (was 34.3 s) | |
+| `army-bridge` (16 regiments, 2 wide) | 32.0 s (was 31.5 s) | |
+| `army-gate` (48 regiments, one gate) | 68.9 s (was 49.1 s) | |
+
+A fight goes very differently with where the armies meet, so the
+scenario plays each from four starts and judges them together. Played
+from 24 starts, the men inside another regiment average 0.9% on a 4-wide
+bridge and 0.8% on a 3-wide one; the worst single fight had 4.8%. What is
+left is mostly one to four men, where the front rank of one regiment
+touches the rear rank of the one before it.
+
+### Where the men are drawn
+
+A man whose place is over the water is drawn on the nearest ground on the
+way in to the middle of his regiment. But one catching up with a regiment
+that had turned onto a bridge went straight for his place, over the water
+beside the deck: up to 1 in 40 of the men seen at a crossing, some more
+than a tile out. Now (`gc_game::puppets`, `way_round` and `keep_dry`):
+
+- With water, a cliff or a wall in his way, he follows the way his
+  regiment came, for the last point of it he can walk straight to.
+- He goes along the edge of firm ground, not off it. He takes the straight
+  way, whatever lies between, only when nobody could walk to his place
+  (the bridge fell, the gate was shut behind them, a power carried the
+  regiment off) or it is 12 tiles away, so that none is left behind.
+- Two men fighting close in on each other no further than the ground goes.
+- Going round, or 3 tiles behind, he gathers speed as a man of the front
+  rank does, so fewer trail far behind than before.
+
+`taking-turns` draws every frame of its crossings and fights and holds
+that not one man in a thousand is drawn more than a quarter tile from
+firm ground (over 40 fights: about 1 in 4,000), and that everyone is at his
+place once the regiments stand.
+
+### What it does not do yet
+
+- A very big army still takes longer through one narrow gate than when
+  its regiments walked through each other: 48 regiments, 69 s against
+  49 s. The old time can't be had honestly. It put 41 men a second
+  through an opening three tiles wide, ten ranks a second, which only men
+  standing inside each other can do. Four abreast, ranks closed up and
+  stepping out, 936 men need about 45 s to pass, and the last regiment
+  another 15 s to reach its place. More gates are the answer in play.
+- Openings more than 6 tiles wide (a wall its own side walks through)
+  have no turns either: there is room.
+- In a fight on a bridge the simulation still counts about 5% of the men
+  near it as past the edge: ends of the ranks of regiments on the bank,
+  whose block reaches out over the river. None of them is drawn there (see
+  "Where the men are drawn" above). Letting a regiment narrow while it
+  fights was tried, and it got no better.
+- Fords and narrow streets are not passages: there regiments still trail
+  and push as before.

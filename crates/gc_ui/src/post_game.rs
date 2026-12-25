@@ -22,6 +22,10 @@ use crate::ui::{ButtonStyle, Press, Ui, theme};
 pub const MAX_BATTLES: usize = 5;
 /// The graph tabs, in the order of [`PostGame::graphs`].
 pub const GRAPH_NAMES: [&str; 3] = ["Income", "Army value", "Supply"];
+/// The tab a Siege's retelling has, after the graphs' own numbers; it
+/// stands first and opens first.
+pub const TALE_TAB: usize = 3;
+const TALE_NAME: &str = "The siege";
 /// What each graph's vertical axis counts, shown over the chart.
 const GRAPH_CAPTIONS: [&str; 3] = [
     "Grub and Marrow banked a minute",
@@ -93,6 +97,16 @@ pub struct PostGame {
     pub funny: Option<String>,
     /// A Siege played on both sides: how the rounds went.
     pub rounds: Option<RoundsCard>,
+    /// A Siege retold.
+    pub tale: Option<SiegeTale>,
+}
+
+/// A Siege retold on its own tab: how it went in a line, and its moments.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SiegeTale {
+    pub verdict: String,
+    /// Each moment's seconds into the match and its sentence, in order.
+    pub moments: Vec<(u32, String)>,
 }
 
 /// What a Siege's Play both sides adds to the screen.
@@ -231,10 +245,20 @@ pub struct PostGameScreen {
 
 impl PostGameScreen {
     pub fn new(data: PostGame) -> PostGameScreen {
+        let tab = if data.tale.is_some() { TALE_TAB } else { 0 };
         PostGameScreen {
             data,
-            tab: 0,
+            tab,
             press: Press::default(),
+        }
+    }
+
+    /// The tabs there are, left to right.
+    fn tabs(&self) -> &'static [usize] {
+        if self.data.tale.is_some() {
+            &[TALE_TAB, 0, 1, 2]
+        } else {
+            &[0, 1, 2]
         }
     }
 
@@ -242,13 +266,16 @@ impl PostGameScreen {
         &self.data
     }
 
-    /// The graph showing (0 income, 1 army value, 2 supply).
+    /// The tab showing (0 income, 1 army value, 2 supply, or
+    /// [`TALE_TAB`]).
     pub fn tab(&self) -> usize {
         self.tab
     }
 
     pub fn select_tab(&mut self, tab: usize) {
-        self.tab = tab.min(2);
+        if self.tabs().contains(&tab) {
+            self.tab = tab;
+        }
     }
 
     /// Draw the screen and handle this frame's input (`ui.input`).
@@ -259,10 +286,12 @@ impl PostGameScreen {
         if ui.input.escape {
             event = PostGameEvent::Back;
         }
+        let tabs = self.tabs();
+        let at = tabs.iter().position(|&t| t == self.tab).unwrap_or(0);
         if ui.input.left {
-            self.tab = (self.tab + 2) % 3;
+            self.tab = tabs[(at + tabs.len() - 1) % tabs.len()];
         } else if ui.input.right {
-            self.tab = (self.tab + 1) % 3;
+            self.tab = tabs[(at + 1) % tabs.len()];
         }
 
         ui.draw
@@ -286,18 +315,33 @@ impl PostGameScreen {
             &fit(&length, 1, room),
         );
 
-        for (i, r) in l.tabs.iter().enumerate() {
+        let left = Rect::new(l.tabs[0].x, l.tabs[0].y, l.legend.w, l.tabs[0].h);
+        let n = tabs.len() as i32;
+        let tab_w = (left.w - (n - 1) * 6) / n;
+        for (k, &i) in tabs.iter().enumerate() {
             let style = if self.tab == i {
                 ButtonStyle::Primary
             } else {
                 ButtonStyle::Normal
             };
-            if ui.button(*r, GRAPH_NAMES[i], style, true) {
+            let r = Rect::new(left.x + k as i32 * (tab_w + 6), left.y, tab_w, left.h);
+            let name = GRAPH_NAMES.get(i).copied().unwrap_or(TALE_NAME);
+            if ui.button(r, &fit(name, 1, tab_w - 8), style, true) {
                 self.tab = i;
             }
         }
-        self.chart(ui, l.chart);
-        self.legend(ui, l.legend);
+        if let (TALE_TAB, Some(tale)) = (self.tab, &self.data.tale) {
+            let area = Rect::new(
+                l.chart.x,
+                l.chart.y,
+                l.chart.w,
+                l.legend.bottom() - l.chart.y,
+            );
+            retelling(ui, area, tale);
+        } else {
+            self.chart(ui, l.chart);
+            self.legend(ui, l.legend);
+        }
         if let Some(e) = self.battles(ui, &l) {
             event = e;
         }
@@ -550,6 +594,50 @@ impl PostGameScreen {
     }
 }
 
+/// The Siege's verdict and under it its moments, each with its time.
+fn retelling(ui: &mut Ui, area: Rect, tale: &SiegeTale) {
+    ui.draw.boxed(area, theme::FIELD_CLOTH, 2);
+    let x = area.x + 10;
+    let room = (area.w - 20).max(0);
+    let mut y = area.y + 8;
+    for line in wrap(&tale.verdict, 1, room).iter().take(2) {
+        ui.draw.text_bold(x, y, 1, theme::MADDER, line);
+        y += LINE_H + 2;
+    }
+    ui.draw.rect(Rect::new(x, y + 2, room, 2), theme::WELD);
+    y += 10;
+    let time_w = text_width("00:00:00", 1).min(room / 3);
+    let words = (room - time_w).max(0);
+    // Sentences wrap where all of them have the room to; else each is cut
+    // to its line.
+    let wrapped: Vec<Vec<String>> = (tale.moments.iter())
+        .map(|(_, text)| wrap(text, 1, words))
+        .collect();
+    let lines: usize = wrapped.iter().map(Vec::len).sum();
+    let gap = 3;
+    let tall = lines as i32 * LINE_H + tale.moments.len() as i32 * gap;
+    let fits = y + tall <= area.bottom() - 4;
+    for ((secs, text), parts) in tale.moments.iter().zip(wrapped) {
+        let parts = if fits {
+            parts
+        } else {
+            vec![fit(text, 1, words)]
+        };
+        if y + parts.len() as i32 * LINE_H > area.bottom() - 2 {
+            break;
+        }
+        ui.label(x, y, 1, theme::INK_MUTED, &clock(*secs));
+        for part in parts {
+            ui.label(x + time_w, y, 1, theme::INK, &part);
+            y += LINE_H;
+        }
+        y += gap;
+    }
+    if tale.moments.is_empty() {
+        ui.label(x, y, 1, theme::INK_MUTED, "Nothing to tell yet.");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -603,7 +691,37 @@ mod tests {
             deadliest: Some("Ashigaru of Mario: 51 kills".into()),
             funny: Some("The Skitterlings of Brood broke and ran 4 times and lived.".into()),
             rounds: None,
+            tale: None,
         }
+    }
+
+    #[test]
+    fn a_sieges_screen_opens_on_its_retelling() {
+        let mut d = data();
+        d.tale = Some(SiegeTale {
+            verdict: "Held to the last minute".into(),
+            moments: (0..12)
+                .map(|i| (i * 70, format!("The holding {i} fell.")))
+                .collect(),
+        });
+        let mut s = PostGameScreen::new(d);
+        let mut ui = Ui::new();
+        assert_eq!(s.tab(), TALE_TAB);
+        for screen in SCREENS {
+            frame(&mut s, &mut ui, screen, UiInput::default());
+            let t = text_of(&ui);
+            for want in [
+                "The siege",
+                "Held to the last minute",
+                "The holding 11 fell.",
+            ] {
+                assert!(t.contains(want), "missing {want:?} at {screen:?} in\n{t}");
+            }
+        }
+        key(&mut s, &mut ui, |i| i.right = true);
+        assert_eq!(s.tab(), 0);
+        key(&mut s, &mut ui, |i| i.left = true);
+        assert_eq!(s.tab(), TALE_TAB);
     }
 
     fn frame(

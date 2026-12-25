@@ -534,6 +534,13 @@ impl Regiments {
         self.march_left[i] = self.march_left[i].max(ticks);
     }
 
+    /// Slot `i`, unless it is broken, can't rout for `ticks` at least.
+    pub(crate) fn steady(&mut self, i: usize, ticks: u16) {
+        if self.fit(i) {
+            self.steadfast_left[i] = self.steadfast_left[i].max(ticks);
+        }
+    }
+
     /// Slot `i`'s hit points left, every soldier's.
     pub(crate) fn hp_left(&self, i: usize) -> u32 {
         let m = crate::formation::MAX_MODELS as usize;
@@ -668,7 +675,7 @@ impl World {
             self.provoke(player, t);
         }
         if walking && let Some(i) = self.regiments.resolve(hero) {
-            self.regiments.target[i] = None;
+            self.end_walk(i);
         }
         true
     }
@@ -756,20 +763,27 @@ impl World {
         let Some(i) = self.regiments.resolve(r) else {
             return call_off(self);
         };
+        // Called off on the way there, if it had set out.
+        let give_up = |w: &mut World| {
+            if p.toward.is_some() {
+                w.end_walk(i);
+            }
+            call_off(w);
+        };
         // Whoever commands the hero's side now (an ally it was handed to).
         let by = self.stances.commander(h.owner);
         if let Err(why) = self.cast_check(by, r, p.slot, p.target) {
             // It can no longer go off (the target hid, the hero was
             // stunned): told, as a refusal at the cast is.
             self.events.cast_refused(r, p.slot, why);
-            return call_off(self);
+            return give_up(self);
         }
         let to = match p.target {
             CastTarget::Hero => self.regiments.position[i],
             CastTarget::Point(at) => at,
             CastTarget::Regiment(t) => match self.regiments.resolve(t) {
                 Some(j) => self.regiments.position[j],
-                None => return call_off(self),
+                None => return give_up(self),
             },
         };
         let reach = Fx::from_int(i32::from(a.range));
@@ -785,7 +799,7 @@ impl World {
                     self.heroes.get_mut(k).ready_at[usize::from(p.slot)] = ready;
                     // Walked there to cast: it stops where it cast from.
                     if p.toward.is_some() && self.regiments.resolve(r) == Some(i) {
-                        self.regiments.target[i] = None;
+                        self.end_walk(i);
                     }
                     self.events.cast(r, p.slot, to);
                 }
@@ -811,7 +825,7 @@ impl World {
             }
             // It got as near as it can, and that is not near enough.
             self.events.cast_refused(r, p.slot, Refusal::Rough);
-            return call_off(self);
+            return give_up(self);
         }
         let step = crate::orders::Step::Move {
             target: to,
@@ -828,6 +842,13 @@ impl World {
             toward: Some(to),
             ..p
         });
+    }
+
+    /// Slot `i`'s walk to a cast is over: it goes no further, nor later on
+    /// if the way was shut (see [`crate::orders::Wait`]).
+    fn end_walk(&mut self, i: usize) {
+        self.regiments.target[i] = None;
+        self.regiments.set_wait(i, None);
     }
 
     /// A move, attack or work order for regiment `h` calls off its
@@ -1114,7 +1135,7 @@ impl World {
     /// open to it on its own side's grid (its own gates open, enemy gates
     /// and walls shut). Out of any fight. Where it landed.
     fn blink(&mut self, i: usize, to: FxVec2) -> Result<FxVec2, Refusal> {
-        let (p, from) = (self.regiments.owner[i], self.regiments.position[i]);
+        let (p, from) = (self.regiments.tread(i), self.regiments.position[i]);
         let stats = &self.units[usize::from(self.regiments.unit[i])];
         let berth = Regiments::berth_of(stats, Formation::Line, stats.files, stats.models);
         if !self.nav.walkable(p, to) || !self.nav.clear_line(p, from, to) {
@@ -1360,7 +1381,7 @@ impl World {
 /// A regiment of `unit` of `player`'s put down for `lasts` ticks at the
 /// nearest free ground within [`SUMMON_TILES`] of `at` that a straight
 /// line from `at` reaches (so not through a wall).
-fn summon_beside(
+pub(crate) fn summon_beside(
     regs: &mut Regiments,
     nav: &crate::nav::Nav,
     units: &[UnitStats],

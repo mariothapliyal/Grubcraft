@@ -12,6 +12,13 @@
 //!   half its price.
 //! - **Healers.** A cut-up Chitin Guard rests by a Reclaimer and is whole
 //!   again; one out of its reach is not.
+//! - **Digging in.** Chitin Guard and Shellbacks left standing dig in, and
+//!   are out again as they march.
+//! - **The dead.** On the ground of a fight a Reclaimer is paid for the
+//!   corpses, and a Mausoleum Engine with an enemy near raises Bound Dead.
+//! - **The pulse and the leap.** Harmonic Walkers throw a line back and lay
+//!   it open as they meet it; Glass Striders leap the last tiles into a
+//!   charge; what a Broodmother Bulk's sacs land on finds Spawnlings there.
 //! - **Computer players use them.** Two Generals of the Brood, then two of
 //!   the Choir, on Ribcage Pass: a healer is trained once there is an army,
 //!   and kept by its regiments and out of melee.
@@ -51,6 +58,11 @@ fn run(real: &Real, report: &mut Report) {
     rockets(real, report);
     repossession(real, report);
     healers(real, report);
+    dig_in(real, report);
+    the_dead(real, report);
+    pulse(real, report);
+    leap(real, report);
+    sacs(real, report);
     computer_players(real, report, Brood);
     computer_players(real, report, Choir);
 }
@@ -269,6 +281,203 @@ fn healers(real: &Real, report: &mut Report) {
     );
 }
 
+/// March `h` of side `p` against `foe` for up to `secs` and say when it did
+/// `trick`, in ticks.
+fn until(
+    world: &mut World,
+    report: &mut Report,
+    (h, foe): (RegimentHandle, RegimentHandle),
+    trick: Trick,
+    secs: u32,
+) -> Option<u32> {
+    report.tick(world, &[attack(0, h, foe)]);
+    (0..secs * SECOND).find(|_| {
+        report.tick(world, &[]);
+        let did = |e: &Event| matches!(*e, Event::Tricked { regiment, trick: t } if regiment == h && t == trick);
+        world.events().iter().any(did)
+    })
+}
+
+fn dig_in(real: &Real, report: &mut Report) {
+    let mut world = arena(real, 66);
+    let two = [
+        (real.unit("Chitin Guard"), centre(30, 30)),
+        (real.unit("Shellbacks"), centre(30, 60)),
+    ];
+    let two = spawn(&mut world, 0, &two, EAST);
+    let dug = |w: &World| {
+        let dug = |&&h: &&RegimentHandle| w.regiments.get(h).is_some_and(|r| r.dug_in);
+        two.iter().filter(dug).count()
+    };
+    for _ in 0..5 * SECOND {
+        report.tick(&mut world, &[]);
+    }
+    let standing = dug(&world);
+    let on = [
+        move_to(0, two[0], centre(50, 30)),
+        move_to(0, two[1], centre(50, 60)),
+    ];
+    report.tick(&mut world, &on);
+    for _ in 0..2 * SECOND {
+        report.tick(&mut world, &[]);
+    }
+    let marching = dug(&world);
+    report.check(
+        "Chitin Guard and Shellbacks dig in where they stand, and out to march",
+        standing == 2 && marching == 0,
+    );
+}
+
+/// Yari wiped out by bows, who are gone then; where they fell.
+fn killing_ground(real: &Real, report: &mut Report, seed: u64) -> World {
+    let mut world = arena(real, seed);
+    let yari = [(real.unit("Yari Ashigaru"), centre(40, 48)); 2];
+    let yari = spawn(&mut world, 0, &yari, EAST);
+    let bows = real.unit("Crossbow Auditors");
+    let bows: Vec<_> = (0..4).map(|k| (bows, centre(54, 36 + 8 * k))).collect();
+    spawn(&mut world, 1, &bows, WEST);
+    let hold: Vec<_> = (yari.iter())
+        .map(|&regiment| order(0, Command::Hold { regiment, on: true }))
+        .collect();
+    report.tick(&mut world, &hold);
+    for _ in 0..90 * SECOND {
+        report.tick(&mut world, &[]);
+        if yari.iter().all(|&h| world.regiments.get(h).is_none()) {
+            break;
+        }
+    }
+    let gone: Vec<_> = (world.regiments.iter())
+        .map(|r| {
+            let regiment = r.handle;
+            order(r.owner, Command::RemoveRegiment { regiment })
+        })
+        .collect();
+    report.tick(&mut world, &gone);
+    world
+}
+
+fn the_dead(real: &Real, report: &mut Report) {
+    let mut world = killing_ground(real, report, 67);
+    let grub = |w: &World| w.bank(1).map_or(0, |b| b.grub);
+    let before = grub(&world);
+    // It goes to them by itself.
+    let eater = (real.unit("Reclaimer"), centre(48, 48));
+    spawn(&mut world, 1, &[eater], WEST);
+    for _ in 0..30 * SECOND {
+        report.tick(&mut world, &[]);
+    }
+    let paid = grub(&world).saturating_sub(before);
+    report.metric("Grub for the dead in 30 s", paid);
+    report.check(
+        "a Reclaimer goes to the dead and is paid for them",
+        paid >= 10,
+    );
+
+    let mut world = killing_ground(real, report, 68);
+    let engine = (real.unit("Mausoleum Engine"), centre(46, 48));
+    let engine = spawn(&mut world, 1, &[engine], WEST)[0];
+    let bound = real.unit("Bound Dead");
+    let raised = |w: &World| w.regiments.iter().filter(|r| r.unit == bound).count();
+    for _ in 0..5 * SECOND {
+        report.tick(&mut world, &[]);
+    }
+    let alone = raised(&world);
+    let foe = [(real.unit("Yari Ashigaru"), centre(22, 48))];
+    let foe = spawn(&mut world, 0, &foe, EAST)[0];
+    let hold = Command::Hold {
+        regiment: foe,
+        on: true,
+    };
+    report.tick(&mut world, &[order(0, hold)]);
+    let mut at = None;
+    for t in 0..20 * SECOND {
+        report.tick(&mut world, &[]);
+        if raised(&world) > 0 {
+            at = Some(t);
+            break;
+        }
+    }
+    report.metric("the dead stand up after", super::seconds(at));
+    report.check(
+        "a Mausoleum Engine raises them with an enemy near, and only then",
+        alone == 0 && at.is_some() && world.regiments.get(engine).is_some(),
+    );
+}
+
+fn pulse(real: &Real, report: &mut Report) {
+    let mut world = arena(real, 69);
+    let ours = [(real.unit("Harmonic Walkers"), centre(30, 48))];
+    let ours = spawn(&mut world, 0, &ours, EAST)[0];
+    let foe = [(real.unit("Crossbow Auditors"), centre(46, 48))];
+    let foe = spawn(&mut world, 1, &foe, WEST)[0];
+    let hold = Command::Hold {
+        regiment: foe,
+        on: true,
+    };
+    report.tick(&mut world, &[order(1, hold)]);
+    let x = |w: &World| w.regiments.get(foe).map_or(Fx::ZERO, |r| r.position.x);
+    let before = x(&world);
+    let at = until(&mut world, report, (ours, foe), Trick::SonicPulse, 40);
+    let rung = world.regiments.get(foe).is_some_and(|r| r.rung);
+    for _ in 0..2 * SECOND {
+        report.tick(&mut world, &[]);
+    }
+    let thrown = x(&world) - before;
+    report.metric(
+        "the pulse after, and how far it threw them",
+        format!(
+            "{} {:.1}",
+            super::seconds(at),
+            crate::convert::fx_to_f32(thrown)
+        ),
+    );
+    report.check(
+        "Walkers throw the line back and leave its armour ringing",
+        at.is_some() && rung && thrown > Fx::ONE,
+    );
+}
+
+fn leap(real: &Real, report: &mut Report) {
+    let mut world = arena(real, 70);
+    let ours = [(real.unit("Glass Striders"), centre(20, 48))];
+    let ours = spawn(&mut world, 0, &ours, EAST)[0];
+    let foe = [(real.unit("Crossbow Auditors"), centre(50, 48))];
+    let foe = spawn(&mut world, 1, &foe, WEST)[0];
+    let before = hp(&world, foe);
+    let at = until(&mut world, report, (ours, foe), Trick::PhaseCharge, 40);
+    for _ in 0..SECOND {
+        report.tick(&mut world, &[]);
+    }
+    let left = hp(&world, foe) * 100 / before;
+    report.metric(
+        "the leap after, and the foe left a second on, %",
+        format!("{} {left}", super::seconds(at)),
+    );
+    report.check(
+        "Striders leap the last tiles and hit home at once",
+        at.is_some() && left < 97,
+    );
+}
+
+fn sacs(real: &Real, report: &mut Report) {
+    let mut world = arena(real, 71);
+    let ours = [(real.unit("Broodmother Bulk"), centre(24, 48))];
+    let ours = spawn(&mut world, 0, &ours, EAST)[0];
+    let foe = [(real.unit("Crossbow Auditors"), centre(56, 48))];
+    let foe = spawn(&mut world, 1, &foe, WEST)[0];
+    let hatched = real.unit("Spawnlings");
+    report.tick(&mut world, &[attack(0, ours, foe)]);
+    let mut near = false;
+    for _ in 0..40 * SECOND {
+        report.tick(&mut world, &[]);
+        let there = world.regiments.get(foe).map(|r| r.position);
+        near |= world.regiments.iter().any(|r| {
+            r.unit == hatched && there.is_some_and(|p| (r.position - p).length() < Fx::from_int(8))
+        });
+    }
+    report.check("a Bulk's sacs hatch Spawnlings among the enemy", near);
+}
+
 /// What was seen of one side's healers.
 #[derive(Default, Debug)]
 struct Seen {
@@ -295,7 +504,7 @@ fn computer_players(real: &Real, report: &mut Report, faction: Faction) {
     let heals = |unit: u16| {
         // (The world's own creeps come after the rosters' units.)
         (real.data.conquest_units.get(usize::from(unit)))
-            .is_some_and(|u| u.stats.tricks & (MENDING | TUNING) != 0)
+            .is_some_and(|u| u.stats.tricks() & (MENDING | TUNING) != 0)
     };
     let reach = Fx::from_int(WITH_THEM * WITH_THEM);
     let mut seen = [Seen::default(), Seen::default()];

@@ -1,10 +1,10 @@
 # Written by `cargo run -p gc_artbake --release -- --portraits` beside portraits.png
 # and checked by the same with `--check`. Do not edit by hand. Hashes are XXH3-128.
 manifest = 1
-pack = 99fe1e0cefc76de0e93a563a232ab4ed
-pack_bytes = 1827446
-list = f588d5b8ccae71687c1bd2b5bc5628c6
-code = 029c868d536b7cdd58274a1c3a6558a7
+pack = 5bfd1bac11ba6adc0075968f0dd161a2
+pack_bytes = 1852796
+list = b3670b4fb85ed0ae2b64915d7c2687e4
+code = ac3897f83113f2c216f96effe6ca8a15
 source models.pak = 418ae722fe4c8698dfc97dc31e758da5
 source buildings/bridges.pak = a33a1192b1642fd61d2626377df805ec
 source buildings/brood.pak = a01a9704920ee0c0b7125b4cbdd6fc9d
