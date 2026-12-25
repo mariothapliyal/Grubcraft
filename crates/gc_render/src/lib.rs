@@ -122,6 +122,7 @@ pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
 pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE};
 pub use water::{ChannelWater, WaterTile};
 pub use water_data::flow_vector;
+pub use weather::draws_ground_fog;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
 pub use budget::Figure;
@@ -659,7 +660,12 @@ struct Globals {
     /// Which lights reach where ([`lights::cells`]).
     light_area: [f32; 4],
     light_cells: [[u32; 4]; lights::CELLS * lights::CELLS / 2],
+    /// The Gut Fog's banks ([`Renderer::set_gut_fog`]).
+    gut: [[f32; 4]; GUT_BANKS],
 }
+
+/// The most banks of Gut Fog there can be.
+const GUT_BANKS: usize = 4;
 
 /// The most a world colour may be before the samples are averaged, in the
 /// HDR scale (sunlit white paint is about 1.7): High and Ultra only.
@@ -901,6 +907,8 @@ pub struct Renderer {
     full_blood: bool,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
     wind: [f32; 2],
+    /// The Gut Fog's banks (see [`Renderer::set_gut_fog`]).
+    gut_fog: [[f32; 4]; GUT_BANKS],
     /// How deep into the view a contact shadow has faded to nothing, in
     /// tiles; 0 for never ([`Renderer::set_contact_reach`]).
     contact_reach: f32,
@@ -1896,6 +1904,7 @@ impl Renderer {
             trample_gate: 0.0,
             full_blood: false,
             wind: [0.0; 2],
+            gut_fog: [[0.0; 4]; GUT_BANKS],
             contact_reach: 0.0,
             chunk_indices,
             chunk_instances,
@@ -2038,7 +2047,7 @@ impl Renderer {
             Ok(mut w) => {
                 if let Some(ground) = &self.water_ground {
                     w.set_map(&self.device, &self.queue, ground);
-                    w.catch_up(&self.queue, &self.water_said);
+                    w.catch_up(&self.water_said);
                 }
                 self.water = Some(w);
             }
@@ -2051,7 +2060,7 @@ impl Renderer {
     pub fn set_river_low(&mut self, values: Option<&[u8]>) {
         self.water_said.low = values.map(<[u8]>::to_vec);
         if let Some(w) = &mut self.water {
-            w.set_low(&self.queue, values);
+            w.set_low(values);
         }
     }
 
@@ -2059,7 +2068,7 @@ impl Renderer {
     pub fn set_water_tiles(&mut self, tiles: Option<&[WaterTile]>) {
         self.water_said.tiles = tiles.map(<[WaterTile]>::to_vec);
         if let Some(w) = &mut self.water {
-            w.set_tiles(&self.queue, tiles);
+            w.set_tiles(tiles);
         }
     }
 
@@ -2070,7 +2079,7 @@ impl Renderer {
         }
         self.water_said.channels = channels.to_vec();
         if let Some(w) = &mut self.water {
-            w.set_channels(&self.queue, channels);
+            w.set_channels(channels);
         }
     }
 
@@ -2372,6 +2381,16 @@ impl Renderer {
     /// (the sky's, from the game).
     pub fn set_wind(&mut self, wind: [f32; 2]) {
         self.wind = wind;
+    }
+
+    /// The banks of Gut Fog, from the next frame on: each one's middle, its
+    /// reach and the height of the ground there, in tiles. The realistic look
+    /// draws them as fog on High and Ultra.
+    pub fn set_gut_fog(&mut self, banks: impl Iterator<Item = [f32; 4]>) {
+        self.gut_fog = [[0.0; 4]; GUT_BANKS];
+        for (to, bank) in self.gut_fog.iter_mut().zip(banks) {
+            *to = bank;
+        }
     }
 
     /// Keep at most `bytes` of posed meshes for what stands still
@@ -3432,7 +3451,7 @@ impl Renderer {
         if let Some(w) = &mut self.water
             && (values.is_some() || terrain.rivered)
         {
-            w.set_rise(&self.queue, values);
+            w.set_rise(values);
         }
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
@@ -3768,6 +3787,11 @@ impl Renderer {
             },
             light_area,
             light_cells,
+            gut: if self.quality.clarity {
+                [[0.0; 4]; GUT_BANKS]
+            } else {
+                self.gut_fog
+            },
         };
         // Ultra's marched shafts (in the world pass) take the place of the
         // strategy camera's screen-space ones (the composite's); a ride has
@@ -5853,10 +5877,11 @@ mod tests {
     #[test]
     fn globals_layout_is_stable() {
         // 3 matrices, 14 vectors, 48 for the lights, 4 appended, then Ultra's
-        // sixteen more lights, the ground marks' vector and the lights' grid.
+        // sixteen more lights, the ground marks' vector, the lights' grid
+        // and the Gut Fog's banks.
         assert_eq!(
             size_of::<Globals>(),
-            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 2 + 128) * 16
+            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 2 + 128 + 4) * 16
         );
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(std::mem::offset_of!(Globals, quality), 1184);
@@ -5880,7 +5905,7 @@ mod tests {
             .filter(|n| !n.is_empty())
             .collect();
         assert_eq!(
-            &names[names.len() - 9..],
+            &names[names.len() - 10..],
             [
                 "lights",
                 "quality",
@@ -5890,7 +5915,8 @@ mod tests {
                 "lights_extra",
                 "marks",
                 "light_area",
-                "light_cells"
+                "light_cells",
+                "gut"
             ]
         );
     }

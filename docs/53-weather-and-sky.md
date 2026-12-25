@@ -49,3 +49,14 @@ At low angles the sky under the horizon (past the edge of the map) keeps the
 horizon's own light and fades to the air's colour lower down, and clouds lose
 their shape in the last few degrees: a hard dark band stood there before.
 Rain and snow are drawn after the frames are gathered, so they stay sharp.
+
+## Lands, places and events (2026-12-25)
+
+- **The lands' ground** (`shaders/lands.wgsl`, put in the same way as `weather.wgsl`). The realistic look has its own heather, dried crust, sand ripples, bone, straw and moss; the painted versions read as flat patches in the new light. The Highland's snow thins toward bare tiles instead of ending on their squares, and summer browns the grass half as much.
+- **The haze** may never fill a colour channel (`AIR_MOST` in `look.rs`). A channel at 1.0 blew up through the inverse film curve and put a violet halo on far hills.
+- **Shrines, the Heart, camps, frontier sites and Bloodseeps** stand in a glade: the trees round them keep off and only a wood's bushes grow there (`Room` in `scenery.rs`). The simulation still has its wood on those tiles, so the bushes say "cover" and go when it is cleared; a thicket nobody can enter keeps its firs; the map generator could open them for real.
+- **A Bloodseep** has its own two models. In the minute before a Tremor its seal comes up out of heaving ground under a pillar of sparks; once open it lights the ground red and steams (`tend_spills` in `landmarks.rs`). A pack without the models keeps the amber pillar.
+- **Gut Fog** is fog with depth (`gut_fog` in `weather.wgsl`): each bank is a low rolling dome walked through in six steps, only by rays that cross it. It hides at most 74 percent of what stands in it, shows only where the viewer sees the ground, and Clarity turns it off as before. Standard and the painted look keep the puffs.
+- **Creeps** wear their own models where the pack has them (`creeps::model_for`), and borrow a faction's where it has not. A **Titan scar** lies 2.4 times its model's size, about the ground it is claimed from.
+
+Dev knobs for pictures: `GC_VIEWS="@NAME[:K],,YAW,PITCH,DISTANCE;..."` looks at a place by name (`dev_views.rs` lists them, and the game prints each one's spot), `GC_VIEW_FROM=FRAME` starts the views later, `GC_GUT_FOG=1` makes heavy Gut Fog, and `GC_SPILL=rising` or `open` shows every Bloodseep so.

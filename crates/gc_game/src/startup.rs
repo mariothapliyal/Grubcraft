@@ -148,7 +148,7 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
                     .ok(),
             );
-            if !renderer.set_ui_portraits(gc_art::portraits()) {
+            if !renderer.set_ui_portraits(crate::data::portraits()) {
                 logln!("grubcraft: portraits off: the embedded atlas can't be read");
             }
             renderer.set_detail(
@@ -190,12 +190,7 @@ impl App {
             }
         };
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
-        // The roster's units, then the creep camps' Titan-spawn (see
-        // `creeps`), which no army buys.
-        let mut other_units = UnitTable::of(
-            (game_data.conquest_units.iter().map(|u| &u.stats)).chain(game_data.creeps),
-            models.as_ref(),
-        );
+        let mut other_units = UnitTable::of(conquest::unit_records(&game_data), models.as_ref());
         let creep_count = game_data.creeps.len();
         other_units.roles = (game_data.conquest_units.iter())
             .map(|u| army_shape::role_of(u.class()))
@@ -449,6 +444,7 @@ impl App {
             commander: false,
             volleys: vec![Default::default(); capacities.regiments as usize],
             units,
+            own_tables: None,
             other_units,
             play: Play::Field,
             buildings: Arc::new(building_table),
@@ -632,7 +628,7 @@ impl App {
             if let Some(path) = &opts.watch {
                 match gc_replay::Replay::load(path) {
                     Ok(replay) => {
-                        match replays::unplayable(&replay.info(), &r.unit_types(), r.capacities) {
+                        match r.cannot_show(&replay) {
                             None => {
                                 let replay = Arc::new(replay);
                                 let from = watch_from();
