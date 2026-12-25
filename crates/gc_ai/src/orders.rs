@@ -92,9 +92,28 @@ pub fn attack_group(target: RegimentHandle) -> u32 {
     target.index.saturating_add(2)
 }
 
+/// The group for siege engines sent to knock down `target` together, one
+/// per building.
+pub fn siege_group(target: gc_sim::structures::StructureHandle) -> u32 {
+    SIEGE_GROUPS.saturating_add(target.index)
+}
+const SIEGE_GROUPS: u32 = 0x0800_0000;
+
 /// Orders at this priority or below are routine: they wait while attention
 /// is short, keeping some in hand for urgent ones.
 pub const ROUTINE: u8 = 1;
+/// Ticks an order waits for attention before it goes ahead of the others of
+/// its priority. (The first ones decided took all of it each look, so in a
+/// long fight the last never went: a Siege's engines stood where they were
+/// built for a quarter of an hour.)
+const OVERDUE: u32 = 5 * gc_sim::TICKS_PER_SECOND;
+/// How long after the look it was last wanted at an order still counts as
+/// waiting: looks at the whole army come less often than a battle's.
+const STILL_WANTED: u32 = 2 * gc_sim::TICKS_PER_SECOND;
+/// The most orders' worth of attention left for those overdue that another
+/// look decides (a battle looks more often than the army behind it, and
+/// took all there was the moment there was any).
+const SET_ASIDE: u8 = 2;
 /// How many times a move that stops short is re-sent before giving up on it
 /// (its destination may be somewhere it can't reach).
 const RETRIES: u8 = 2;
@@ -110,6 +129,28 @@ struct Sent {
     retries: u8,
 }
 
+/// An order waiting for attention.
+#[derive(Clone, Copy, Debug)]
+struct Waiting {
+    regiment: RegimentHandle,
+    since: u32,
+    /// The look it was last wanted at.
+    seen: u32,
+    priority: u8,
+    group: u32,
+}
+
+impl Waiting {
+    /// Whether it is still waiting, rather than long since dropped.
+    fn wanted(&self, now: u32) -> bool {
+        now <= self.seen + STILL_WANTED
+    }
+
+    fn overdue(&self, now: u32) -> bool {
+        now >= self.since + OVERDUE && self.wanted(now)
+    }
+}
+
 #[derive(Clone)]
 pub struct Orders {
     hands: Hands,
@@ -117,6 +158,9 @@ pub struct Orders {
     sent: Vec<Option<Sent>>,
     /// When each regiment was last told to brace, by pool index.
     bracing: Vec<Option<(RegimentHandle, u32)>>,
+    /// Each regiment's order waiting for attention, by pool index (see
+    /// [`OVERDUE`]).
+    waiting: Vec<Option<Waiting>>,
     /// Groups already paid for in this look (a handful at most), kept to
     /// reuse its room.
     paid_groups: Vec<u32>,
@@ -136,6 +180,7 @@ impl Orders {
             hands: Hands::new(party, reaction_ticks, orders_per_minute, 3.0),
             sent: Vec::new(),
             bracing: Vec::new(),
+            waiting: Vec::new(),
             paid_groups: Vec::new(),
             decided: [0; 8],
             waited: [0; 8],
@@ -149,8 +194,29 @@ impl Orders {
     pub fn decide(&mut self, view: &Perception, wants: &mut [Want]) {
         let now = view.tick;
         self.hands.refresh(now);
-        // Most urgent first; among equals, the order they were decided.
-        wants.sort_by_key(|w| std::cmp::Reverse(w.priority));
+        // Most urgent first; among equals, those overdue, the longest
+        // waiting first, then the order they were decided.
+        let waiting = std::mem::take(&mut self.waiting);
+        let overdue = |w: &Want| {
+            (waiting.get(w.regiment.index as usize).copied().flatten())
+                .filter(|x| x.regiment == w.regiment && x.overdue(now))
+        };
+        wants.sort_by_key(|w| {
+            let since = overdue(w).map_or(u32::MAX, |x| x.since);
+            (std::cmp::Reverse(w.priority), since)
+        });
+        // Those overdue that aren't among these.
+        // (One of a group stands for all: they go on one order.)
+        let mut others: Vec<Waiting> = Vec::new();
+        for x in waiting.iter().flatten().filter(|x| x.overdue(now)) {
+            if !wants.iter().any(|w| w.regiment == x.regiment) {
+                match (others.iter_mut()).find(|o| o.group != 0 && o.group == x.group) {
+                    Some(o) => o.since = o.since.min(x.since),
+                    None => others.push(*x),
+                }
+            }
+        }
+        self.waiting = waiting;
         let mut paid_groups = std::mem::take(&mut self.paid_groups);
         paid_groups.clear();
         for w in wants.iter() {
@@ -158,6 +224,11 @@ impl Orders {
             if self.sent.len() <= i {
                 self.sent.resize(i + 1, None);
             }
+            if self.waiting.len() <= i {
+                self.waiting.resize(i + 1, None);
+            }
+            let waited =
+                (self.waiting[i].take()).filter(|x| x.regiment == w.regiment && x.wanted(now));
             let Some(r) = view.get(w.regiment) else {
                 continue;
             };
@@ -186,8 +257,23 @@ impl Orders {
                 } else {
                     0.0
                 };
-                if self.hands.attention < 1.0 + keep {
+                // ...and any, some for those that have waited longer.
+                let since = (waited.filter(|x| x.overdue(now))).map_or(u32::MAX, |x| x.since);
+                let owed = (others
+                    .iter()
+                    .filter(|x| x.priority >= w.priority && x.since < since))
+                .take(usize::from(SET_ASIDE))
+                .count();
+                let keep = keep + owed as f32;
+                if self.hands.attention < (1.0 + keep).min(self.hands.cap) {
                     self.waited[(w.priority as usize).min(7)] += 1;
+                    self.waiting[i] = Some(Waiting {
+                        regiment: w.regiment,
+                        since: waited.map_or(now, |x| x.since),
+                        seen: now,
+                        priority: w.priority,
+                        group: w.group,
+                    });
                     continue;
                 }
                 self.hands.attention -= 1.0;
@@ -555,5 +641,61 @@ mod group_tests {
         // on another's order.
         assert_ne!(attack_group(h(3)), attack_group(h(65)));
         assert!(attack_group(h(0)) > 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A long battle that wants more orders than there is attention for,
+    /// and looks more often, doesn't keep the regiments behind it waiting
+    /// for good.
+    #[test]
+    fn an_order_long_waited_for_goes_ahead() {
+        const FIGHTING: usize = 20;
+        const WAITING: usize = 4;
+        let all: Vec<Seen> = (0..(FIGHTING + WAITING) as u32)
+            .map(|i| Seen::stub(i, 10.0 * i as f32, 0.0))
+            .collect();
+        let mut orders = Orders::new(0, 0, 60);
+        let mut battle_orders = 0;
+        let minute = 60 * gc_sim::TICKS_PER_SECOND;
+        for tick in (0..minute).step_by(4) {
+            let view = Perception::stub(tick, all.clone());
+            // The battle's regiments are wanted somewhere new at each look.
+            let to = |r: &Seen, y: f32| Want {
+                regiment: r.handle,
+                act: Act::Move {
+                    to: r.pos + Vec2::new(0.0, y),
+                    facing: None,
+                    pace: 1.0,
+                    hunt: false,
+                },
+                priority: 2,
+                group: 0,
+            };
+            let y = if tick % 8 == 0 { 40.0 } else { 80.0 };
+            let mut battle: Vec<Want> = all[..FIGHTING].iter().map(|r| to(r, y)).collect();
+            let before = orders.spent;
+            orders.decide(&view, &mut battle);
+            battle_orders += orders.spent - before;
+            // The army behind it is looked at once a second.
+            if tick % gc_sim::TICKS_PER_SECOND == 8 {
+                let mut rest: Vec<Want> = all[FIGHTING..].iter().map(|r| to(r, 40.0)).collect();
+                orders.decide(&view, &mut rest);
+            }
+        }
+        for r in &all[FIGHTING..] {
+            assert!(
+                orders.sent[r.handle.index as usize].is_some(),
+                "regiment {} never had its order",
+                r.handle.index
+            );
+        }
+        assert!(
+            battle_orders > 30,
+            "the battle had only {battle_orders} orders"
+        );
     }
 }

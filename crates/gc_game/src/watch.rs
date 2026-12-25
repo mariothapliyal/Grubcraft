@@ -8,6 +8,7 @@ use glam::{Vec2, Vec3};
 
 use crate::art::Size;
 use crate::fx_vec;
+use crate::puppets::Footing;
 
 /// How far past a regiment's men (tiles) the view is looked for before its
 /// puppets are left unwatched, so they are whole again before they show: men
@@ -16,6 +17,37 @@ use crate::fx_vec;
 const WATCH_MARGIN: f32 = 3.0;
 /// The farthest [`gc_sim::nav::Nav::open_around`] looks, in tiles.
 const OPEN_LOOK_TILES: i32 = 16;
+
+/// The ground the soldiers of one block walk on.
+pub struct BlockGround<'a> {
+    nav: &'a gc_sim::nav::Nav,
+    owner: PlayerId,
+    centre: Vec2,
+    /// Nothing within this of the centre is blocked, squared (none: 0).
+    open: f32,
+    /// The centre is on firm ground itself.
+    sighted: bool,
+}
+
+impl BlockGround<'_> {
+    fn in_the_open(&self, p: Vec2) -> bool {
+        p.distance_squared(self.centre) < self.open
+    }
+}
+
+impl Footing for BlockGround<'_> {
+    fn firm(&self, p: Vec2) -> bool {
+        self.in_the_open(p) || {
+            let p = fx_vec(p);
+            self.nav.standable(self.owner, p)
+                && (!self.sighted || self.nav.clear_line(self.owner, fx_vec(self.centre), p))
+        }
+    }
+
+    fn dry(&self, p: Vec2) -> bool {
+        self.in_the_open(p) || self.nav.standable(self.owner, fx_vec(p))
+    }
+}
 
 /// Where soldiers of `owner`'s block centred at `centre`, its men within
 /// `extent` of it, may stand: ground in plain sight of the centre (not up a
@@ -27,19 +59,18 @@ pub fn firm_ground(
     owner: PlayerId,
     centre: Vec2,
     extent: f32,
-) -> impl Fn(Vec2) -> bool {
+) -> BlockGround<'_> {
     let tiles = (extent.ceil() as i32 + 1).min(OPEN_LOOK_TILES);
     let at = fx_vec(centre);
-    // Nothing within `tiles` of the centre is blocked.
     let open = nav.open_around(owner, at, tiles);
-    let sighted = open || nav.standable(owner, at);
     // Short by a tile, as the look is by whole cells.
     let near = (tiles - 1) as f32;
-    move |p: Vec2| {
-        (open && p.distance_squared(centre) <= near * near) || {
-            let p = fx_vec(p);
-            nav.standable(owner, p) && (!sighted || nav.clear_line(owner, at, p))
-        }
+    BlockGround {
+        nav,
+        owner,
+        centre,
+        open: if open { near * near } else { 0.0 },
+        sighted: open || nav.standable(owner, at),
     }
 }
 
