@@ -21,7 +21,7 @@ const TALL: f32 = 0.8;
 const MOST: usize = 2048;
 
 /// A patch as the shader reads it: its corner, the vertices a blade has and
-/// its side.
+/// the share of its blades this preset draws.
 type Patch = [f32; 4];
 
 pub(crate) struct Grass {
@@ -39,7 +39,7 @@ fn share(eye: f32) -> f32 {
 /// What goes behind the Ultra world shader.
 pub(crate) fn source() -> String {
     format!(
-        "\nconst BLADES_NEAR: f32 = {BLADES}.0;\nconst BLADE_FULL: f32 = {FULL:?};\nconst BLADE_REACH: f32 = {REACH:?};\n{}",
+        "\nconst PATCH_SIDE: f32 = {PATCH:?};\nconst BLADES_NEAR: f32 = {BLADES}.0;\nconst BLADE_FULL: f32 = {FULL:?};\nconst BLADE_REACH: f32 = {REACH:?};\n{}",
         crate::real::text("grass.wgsl", include_str!("shaders/grass.wgsl"))
     )
 }
@@ -117,13 +117,14 @@ impl Grass {
         // The nearest first: they hide what is behind, and stay if too many.
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
         found.truncate(MOST);
+        let kept = f32::from(kept) / 100.0;
         let patches: Vec<Patch> = found
             .iter()
             .map(|&(near, [x, z])| {
                 let verts = if near < PLAIN { 9 } else { 3 };
-                let blades = (BLADES as f32 * share(near) * f32::from(kept) / 100.0).ceil() as u32;
+                let blades = (BLADES as f32 * share(near) * kept).ceil() as u32;
                 self.counts.push(blades.min(BLADES) * verts);
-                [x, z, verts as f32, PATCH]
+                [x, z, verts as f32, kept]
             })
             .collect();
         if !patches.is_empty() {

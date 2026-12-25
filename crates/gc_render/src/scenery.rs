@@ -499,6 +499,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn leafy_plants_cast_their_coarsest_shadow() {
+        let draw = |leafy, on_screen, lod| Draw {
+            model: 0,
+            lod,
+            shadow: true,
+            on_screen,
+            still: false,
+            leafy,
+            first: 0,
+            end: 1,
+        };
+        for lod in 0..LODS {
+            assert_eq!(draw(true, true, lod).shadow_lod(), LODS - 1);
+            assert_eq!(draw(false, true, lod).shadow_lod(), lod.max(SHADOW_LOD));
+        }
+        assert_eq!(draw(false, false, 0).shadow_lod(), SHADOW_LOD);
+    }
+
+    #[test]
     fn scenery_layouts_are_stable() {
         // The vertex attribute offsets in `make` and the shader's inputs
         // depend on these.
