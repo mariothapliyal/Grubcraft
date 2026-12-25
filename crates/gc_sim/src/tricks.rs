@@ -1048,7 +1048,7 @@ impl World {
 
     /// Regiment `i` eats a corpse underfoot when it is time to, and with
     /// nothing else to do goes to the nearest there are.
-    fn digest(&mut self, i: usize) {
+    pub(crate) fn digest(&mut self, i: usize) {
         let regs = &self.regiments;
         if regs.engaged[i].is_some() || regs.morale_state[i].broken() || regs.cannot_act(i) {
             return;
@@ -1066,7 +1066,12 @@ impl World {
                 .earn_grub(owner, DIGEST_GRUB, &self.regiments, &c.units);
             return;
         }
-        if !clock.is_multiple_of(TICKS_PER_SECOND) || self.regiments.hold[i] || !self.free(i) {
+        // (One waiting at the water's edge has a march to finish.)
+        if !clock.is_multiple_of(TICKS_PER_SECOND)
+            || self.regiments.hold[i]
+            || !self.free(i)
+            || self.held_by_water(i)
+        {
             return;
         }
         let smell = Fx::from_int(DIGEST_SMELL);

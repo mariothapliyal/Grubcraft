@@ -74,7 +74,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
 /// - 83: 81 and 82 together (the first file format with both);
-/// - 82: a unit's tricks may pass 32 bits (nothing to read in older files);
+/// - 82: a unit's tricks may pass 32 bits (nothing to read in older files;
+///   82 itself has no war council hosts);
 /// - 81: the Siege war council's order (command tag 78) and the hosts it
 ///   brings (read as none; `gc_sim::council`);
 /// - 80: the order to leave a wall (command tag 77; nothing to read in
@@ -534,7 +535,8 @@ impl SiegeRecord {
                 })
                 .collect::<Option<_>>()?;
         }
-        if format >= 81 {
+        // (82 was the fog branch's, before the two met.)
+        if format == 81 || format >= 83 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_HOST)?;
             record.hosts = (0..n)
                 .map(|_| {

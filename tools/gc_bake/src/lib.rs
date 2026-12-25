@@ -237,7 +237,7 @@ fn unit_record(file: &Path, def: &Stats, points: u16) -> Result<UnitRecord, Bake
     }
     .with_tricks(match def.counts_as {
         Some(rosters::CountsAs::Armoured) => gc_data::tricks::ARMOURED,
-        Some(rosters::CountsAs::Monster) => gc_data::tricks::MONSTER,
+        Some(rosters::CountsAs::Monster) => gc_data::tricks::MONSTER | gc_data::tricks::TALL,
         None => 0,
     });
     gc_data::validate_stats(&record).map_err(|why| bad(why.into()))?;
