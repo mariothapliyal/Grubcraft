@@ -1195,7 +1195,7 @@ number changed.
    to its right-hand half where the passage is 3 tiles wide or more.
 5. **Fighting.** Regiments behind a fight on the deck stand behind it
    instead of walking into it. So they do behind one that has beaten its
-   foe and stands there with another within 10 tiles.
+   foe and stands there with another in sight within 10 tiles.
 6. **Brigades.** Members leave their place in the brigade 16 tiles before
    a mouth, so the brigade doesn't pull its wings over the water.
 7. **Drawing** (`gc_game::puppets`). The block on screen is bent along
@@ -1236,9 +1236,10 @@ for good. Now it keeps the order (`gc_sim::orders::Wait`).
   ashore and then carries on in the same way.
 - A friend that pushes past a waiting regiment moves it aside and it
   walks back to its place, still waiting.
-- Orders queued behind the crossing wait too. A regiment a wall or a
-  cliff stops goes on to its next order, as before.
-- Only water does this, a full moat's included. A regiment told to go to
+- Orders queued behind the crossing wait too, and end with the wait. A
+  regiment a wall or a cliff stops goes on to its next order, as before.
+- Only water does this, a full moat's included (it then takes any way
+  that opens, by a gate too). A regiment told to go to
   a place behind a gate or a wall doesn't walk in when that opens,
   perhaps minutes after it was told to.
 - Waiting costs no search for a way. The regiments that wait are looked

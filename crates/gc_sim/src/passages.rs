@@ -31,6 +31,7 @@ use crate::nav::Nav;
 use crate::ramps::centre;
 use crate::regiments::Regiments;
 use crate::stances::Stances;
+use crate::vision::Vision;
 
 /// How far before its mouth a way into a passage turns to go in square on,
 /// in tiles, where there is open ground that far.
@@ -803,6 +804,7 @@ impl Filing {
         regs: &Regiments,
         units: &[UnitStats],
         stances: &Stances,
+        vision: &Vision,
         nav: &Nav,
     ) {
         for &i in &self.list {
@@ -820,17 +822,12 @@ impl Filing {
                 continue;
             }
             // A lone man (a worker, a hero) slips by, and holds nobody up.
-            if !regs.is_block(i)
-                && units[usize::from(regs.unit[i])]
-                    .spacing(regs.formation[i])
-                    .0
-                    <= Fx::ONE
-            {
+            if lone_man(regs, units, i) {
                 continue;
             }
             // One left standing there with a foe near holds its ground: its
             // friends stand behind it, and don't walk through it.
-            if regs.engaged[i].is_some() || holds_deck(regs, stances, passages, i) {
+            if regs.engaged[i].is_some() || holds_deck(regs, units, stances, vision, passages, i) {
                 let here = regs.position[i];
                 self.fighting
                     .extend(passages.iter().enumerate().filter_map(|(k, p)| {
@@ -907,8 +904,22 @@ impl Filing {
     }
 }
 
-/// Whether regiment `i` stands idle in a passage with a foe near.
-fn holds_deck(regs: &Regiments, stances: &Stances, passages: &[Passage], i: usize) -> bool {
+/// Whether regiment `i` is one man, or no bigger than one.
+fn lone_man(regs: &Regiments, units: &[UnitStats], i: usize) -> bool {
+    let stats = &units[usize::from(regs.unit[i])];
+    !regs.is_block(i) && stats.spacing(regs.formation[i]).0 <= Fx::ONE
+}
+
+/// Whether regiment `i` stands idle in a passage with a foe near that its
+/// side sees.
+fn holds_deck(
+    regs: &Regiments,
+    units: &[UnitStats],
+    stances: &Stances,
+    vision: &Vision,
+    passages: &[Passage],
+    i: usize,
+) -> bool {
     let here = regs.position[i];
     let near = HOLD_FOE.raw() as u64;
     regs.idle(i)
@@ -918,6 +929,8 @@ fn holds_deck(regs: &Regiments, stances: &Stances, passages: &[Passage], i: usiz
                 && !regs.morale_state[j].broken()
                 && regs.fights(stances, i, j)
                 && (regs.position[j] - here).length_sq_raw() < near * near
+                && !lone_man(regs, units, j)
+                && vision.sees(regs.owner[i], j, regs.owner[j])
         })
 }
 

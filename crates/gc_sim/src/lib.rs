@@ -2564,8 +2564,13 @@ impl World {
         );
         self.nav.plan(&mut self.regiments, &self.units, self.tick);
         self.combat.mark_holders(&self.regiments, &self.nav);
-        self.filing
-            .tell_off(&self.regiments, &self.units, &self.stances, &self.nav);
+        self.filing.tell_off(
+            &self.regiments,
+            &self.units,
+            &self.stances,
+            &self.vision,
+            &self.nav,
+        );
         self.regiments.step_movement(
             &mut self.nav,
             &self.terrain,
@@ -4053,7 +4058,7 @@ impl World {
 
     /// Whether slot `i` waits at the water's edge to finish its march: its
     /// queued orders wait too. (One a wall or a cliff stopped goes on to
-    /// the next.) What stops it is the first shut tile straight ahead.
+    /// the next.) It is the water that stops it if any lies shut between.
     fn held_by_water(&self, i: usize) -> bool {
         let Some(orders::Wait { march, open }) = self.regiments.plan(i).waits else {
             return false;
@@ -4066,8 +4071,8 @@ impl World {
         let steps = way.x.abs().max(way.y.abs()).ceil_int().max(1);
         open || (0..=steps)
             .map(|k| here + way * Fx::from_ratio(k, steps))
-            .find(|&p| self.nav.blocked(tread, p))
-            .is_some_and(|p| {
+            .filter(|&p| self.nav.blocked(tread, p))
+            .any(|p| {
                 let (x, y) = (p.x.floor_int(), p.y.floor_int());
                 self.terrain.tile_under_water(x, y) || self.nav.flooded(p) || self.moat_at(p)
             })
@@ -4240,7 +4245,8 @@ impl World {
     /// again where water that fell, froze or was bridged has opened one.
     /// Only then is it looked at, by whether the two ends are joined: a
     /// waiting regiment costs no search. One a gate or a wall kept out does
-    /// not walk in when that opens, long after it was told to.
+    /// not walk in when that opens, long after it was told to; one held by
+    /// water takes any way that opens.
     fn ways_open(&mut self) {
         let freed = self.nav.take_freed();
         if freed == nav::Freed::default() {
@@ -4257,8 +4263,9 @@ impl World {
                 && !wait.open
                 && self.nav.way_to(tread, here, target)
             {
+                let open = freed.water || self.held_by_water(i);
                 let wait = orders::Wait { open: true, ..wait };
-                self.regiments.set_wait(i, freed.water.then_some(wait));
+                self.regiments.set_wait(i, open.then_some(wait));
             } else if let Some(target) = regs.target[i]
                 && freed.water
                 && regs.attack_target[i].is_some()

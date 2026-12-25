@@ -762,6 +762,9 @@ impl World {
             // It can no longer go off (the target hid, the hero was
             // stunned): told, as a refusal at the cast is.
             self.events.cast_refused(r, p.slot, why);
+            if p.toward.is_some() {
+                self.end_walk(i);
+            }
             return call_off(self);
         }
         let to = match p.target {
@@ -769,7 +772,12 @@ impl World {
             CastTarget::Point(at) => at,
             CastTarget::Regiment(t) => match self.regiments.resolve(t) {
                 Some(j) => self.regiments.position[j],
-                None => return call_off(self),
+                None => {
+                    if p.toward.is_some() {
+                        self.end_walk(i);
+                    }
+                    return call_off(self);
+                }
             },
         };
         let reach = Fx::from_int(i32::from(a.range));

@@ -1277,12 +1277,21 @@ impl Regiments {
         }
     }
 
+    /// Slot `i` waits no more, and drops the orders queued behind its wait:
+    /// it stands where it is.
+    pub(crate) fn give_up_wait(&mut self, i: usize) {
+        if self.plan(i).waits.is_some() {
+            self.set_plan(i, Plan::NONE);
+        }
+    }
+
     /// What slot `i`, in the water, is to do once it is ashore: take up the
     /// march it is on again.
     pub(crate) fn wait_ashore(&self, i: usize) -> Option<Wait> {
         // (One waiting already may only be on its way back to its place.)
-        let waits = self.plan(i).waits;
-        waits.or_else(|| self.march(i).map(|march| Wait { march, open: true }))
+        let waits = self.plan(i).waits.map(|w| w.march);
+        let march = waits.or_else(|| self.march(i))?;
+        Some(Wait { march, open: true })
     }
 
     /// The march slot `i` is on, to take up again: none for one on no
@@ -1874,7 +1883,7 @@ impl Regiments {
             return false;
         }
         self.braced[i] = true;
-        self.set_wait(i, None);
+        self.give_up_wait(i);
         self.target[i] = None;
         self.target_facing[i] = None;
         self.drill[i] = false;

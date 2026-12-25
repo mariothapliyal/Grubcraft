@@ -337,3 +337,21 @@ fn queued_orders_wait_behind_the_crossing() {
     let at = w.regiments.get(h).unwrap().position;
     assert_eq!((at.x.floor_int(), at.y.floor_int()), (40, 50));
 }
+
+#[test]
+fn one_that_braces_drops_what_was_queued_behind_the_crossing() {
+    let mut w = world();
+    let h = spawn(&mut w, 0, 32, 22);
+    until_flooded(&mut w, true);
+    march(&mut w, h, 32, 42, false);
+    run(&mut w, 20);
+    let i = w.regiments.resolve(h).unwrap();
+    let mut plan = w.regiments.plan(i);
+    let step = plan.waits.unwrap().march;
+    assert!(plan.queue.push(step) && w.regiments.set_plan(i, plan));
+    w.regiments.give_up_wait(i);
+    let at = row(&w, h);
+    until_flooded(&mut w, false);
+    run(&mut w, 30);
+    assert_eq!(row(&w, h), at);
+}
