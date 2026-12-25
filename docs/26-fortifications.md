@@ -149,7 +149,7 @@ A level 3 wall or a gatehouse is wide enough for two ranks: one melee regiment a
 
 In a Siege, from Veteran up:
 
-- **The defender mans early.** Its walls stand far from its hall, so it sends men up as soon as attackers come within 30 tiles of a walkway, wherever in the fortress that is, and not only when its town is attacked.
+- **The defender mans early.** Its walls stand far from its hall, so it sends men up as soon as attackers come within 30 tiles of a walkway, wherever in the fortress that is, and not only when its town is attacked. With nobody in sight it still keeps its men up by the earliest act's ground its side holds, from the first minute: fog hides a march, and men sent once the storm shows walk into the fight for the wall and never get up. The time to climb starts once they have had time to walk there, a second a tile.
 - **The attacker storms together.** It waits out of the towers' reach until half its army is up, then goes in, and those still on the way come on as one body. It waits 5 minutes at most.
 - **A siege tower with no room to dock tries another stretch**, 3 tiles or more along, and leaves that one be for 2 minutes.
 
