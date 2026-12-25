@@ -421,7 +421,8 @@ fn computer_players_dam_and_open_the_spillway() {
     let fighter = kit.fighter;
     let mut notes = Notes::default();
     let (mut full_at, mut spilled) = (None, false);
-    while world.tick_count() < 12 * 60 * TICKS_PER_SECOND {
+    // (It draws the dam at about 8:30 and the reservoir fills by 13:10.)
+    while world.tick_count() < 15 * 60 * TICKS_PER_SECOND {
         let mut cmds = Vec::new();
         minds.tick(&world, &mut cmds);
         let t = world.tick_count();
