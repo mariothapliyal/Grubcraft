@@ -7,7 +7,7 @@
 
 use crate::draw::{DrawList, Rect, fit, text_width, wrap};
 use crate::hud::{
-    HudInput, SlotState, muted_ink, slot_colors, slot_face, tip_frame, tip_size,
+    HudInput, SlotState, muted_ink, price_ink, slot_colors, slot_face, tip_frame, tip_size,
     tip_title_and_lines,
 };
 use crate::icons::{Icon, icon};
@@ -15,11 +15,9 @@ use crate::ui::{Press, theme};
 
 /// The least width of a button, its height with its price under its name
 /// and with both on one line, and the gap under it.
-pub const BUTTON_W: i32 = 236;
+pub const BUTTON_W: i32 = 264;
 const BUTTON_H: i32 = 40;
 const SMALL_H: i32 = 26;
-/// The least width of two columns of names.
-const TIGHT_W: i32 = 264;
 const GAP: i32 = 3;
 /// The side of the picture by a price, and the room between its two parts.
 const COIN: i32 = 13;
@@ -45,10 +43,9 @@ pub struct CouncilButton<'a> {
 }
 
 /// How the buttons are set, by the room there is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
     /// A column, the price under the name.
-    #[default]
     Full,
     /// A column, the price at the end of the name's line.
     Small,
@@ -66,15 +63,6 @@ impl Form {
             BUTTON_H
         } else {
             SMALL_H
-        }
-    }
-
-    /// The least width of the buttons.
-    pub fn width(self) -> i32 {
-        if self == Form::Tight {
-            TIGHT_W
-        } else {
-            BUTTON_W
         }
     }
 
@@ -99,17 +87,13 @@ fn price_width(price: [u32; 2]) -> i32 {
 }
 
 /// A button's price, each part by its own picture and in its own colour,
-/// red where it is short, and quiet on a button that can't be pressed.
+/// red where it is short.
 fn draw_price(draw: &mut DrawList, (mut x, y): (i32, i32), b: &CouncilButton, hot: bool) {
     let kinds = [(Icon::Grub, theme::GRUB), (Icon::Marrow, theme::MARROW)];
     for (k, (pic, own)) in kinds.into_iter().enumerate() {
         icon(draw, Rect::new(x, y + 1, COIN, COIN), pic, own);
         let n = b.price[k].to_string();
-        let ink = match (b.short[k], hot) {
-            (true, _) => theme::BAD_INK,
-            (_, true) => theme::LINEN,
-            _ => own,
-        };
+        let ink = price_ink(b.short[k], hot.then_some(theme::LINEN), own);
         draw.text(x + COIN + 3, y, 1, ink, &n);
         x += COIN + 3 + text_width(&n, 1) + COIN_GAP;
     }
@@ -120,6 +104,8 @@ fn draw_price(draw: &mut DrawList, (mut x, y): (i32, i32), b: &CouncilButton, ho
 pub struct Council {
     press: Press,
     over: Vec<Rect>,
+    /// The box that says what the move under the mouse does.
+    tip: Option<(Rect, String, Vec<String>)>,
 }
 
 impl Council {
@@ -131,11 +117,12 @@ impl Council {
     /// Nothing is drawn this frame.
     pub fn hide(&mut self) {
         self.over.clear();
+        self.tip = None;
         self.press = Press::default();
     }
 
-    /// Draw `buttons` down from (`x`, `y`), `w` wide: the one clicked, if
-    /// any.
+    /// Draw `buttons` down from `at` (x and y), as wide as its third: the
+    /// one clicked, if any. [`Council::draw_tip`] then draws its tip.
     pub fn frame(
         &mut self,
         draw: &mut DrawList,
@@ -150,6 +137,7 @@ impl Council {
         let mut tip = None;
         for (i, b) in buttons.iter().enumerate() {
             let r = form.button(at, i);
+            self.over.push(r);
             let over = r.contains(input.mouse.0, input.mouse.1);
             let (clicked, down) = self.press.widget(
                 i as u32,
@@ -171,18 +159,23 @@ impl Council {
             let pic = Rect::new(r.x + 6, r.y + (r.h - pic) / 2, pic, pic);
             icon(draw, pic, b.icon, text);
             let (left, right) = (pic.right() + 7, r.right() - 7);
-            let wide = if b.detail.is_empty() {
-                price_width(b.price)
-            } else {
-                text_width(b.detail, 1)
-            };
+            // While it rests, a thread of gold along its foot fills up.
+            let rest = b.resting.clamp(0.0, 1.0);
+            if rest > 0.0 {
+                let track = Rect::new(r.x + 5, r.bottom() - 5, r.w - 10, 2);
+                draw.meter(track, 1.0 - rest, theme::WELD, theme::EDGE);
+            }
             if form == Form::Tight {
                 draw.text(left, r.y + 5, 1, text, &fit(b.name, 1, right - left));
-                self.over.push(r);
                 continue;
             }
             // The price stands under the name, or at the line's end.
             let (under, room) = if small {
+                let wide = if b.detail.is_empty() {
+                    price_width(b.price)
+                } else {
+                    text_width(b.detail, 1)
+                };
                 let x = (right - wide).max(left);
                 ((x, r.y + 5), x - left - 6)
             } else {
@@ -199,16 +192,9 @@ impl Council {
                 let detail = fit(b.detail, 1, right - under.0);
                 draw.text(under.0, under.1, 1, ink, &detail);
             }
-            // While it rests, a thread of gold along its foot fills up.
-            let rest = b.resting.clamp(0.0, 1.0);
-            if rest > 0.0 {
-                let track = Rect::new(r.x + 5, r.bottom() - 5, r.w - 10, 2);
-                draw.meter(track, 1.0 - rest, theme::WELD, theme::EDGE);
-            }
-            self.over.push(r);
         }
         self.press.end_frame(input.left_released);
-        if let Some((r, b)) = tip.filter(|t| !t.1.tip.is_empty()) {
+        self.tip = tip.filter(|t| !t.1.tip.is_empty()).map(|(r, b)| {
             let mut lines = wrap(b.tip, 1, TIP_W);
             if form == Form::Tight {
                 let [grub, marrow] = b.price;
@@ -220,10 +206,18 @@ impl Council {
             let wide = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
             let (w, h) = tip_size(wide.max(text_width(b.name, 1) + 8), lines.len() + 1);
             let card = Rect::new((at.0 - w - 8).max(0), r.y, w, h);
-            tip_frame(draw, card);
-            tip_title_and_lines(draw, card, b.name, &lines);
-        }
+            (card, b.name.to_string(), lines)
+        });
         called
+    }
+
+    /// Draw the box that says what the move under the mouse does, over
+    /// whatever is drawn before it.
+    pub fn draw_tip(&self, draw: &mut DrawList) {
+        if let Some((card, title, lines)) = &self.tip {
+            tip_frame(draw, *card);
+            tip_title_and_lines(draw, *card, title, lines);
+        }
     }
 }
 
@@ -276,11 +270,11 @@ mod tests {
 
     #[test]
     fn on_the_least_window_the_names_stand_whole_in_two_columns() {
-        let at = (100, 50, TIGHT_W);
+        let at = (100, 50, BUTTON_W);
         let all: Vec<Rect> = (0..4).map(|i| Form::Tight.button(at, i)).collect();
         let foot = 50 + Form::Tight.height(4);
         for (i, r) in all.iter().enumerate() {
-            assert!(r.right() <= 100 + TIGHT_W && r.bottom() <= foot, "{r:?}");
+            assert!(r.right() <= 100 + BUTTON_W && r.bottom() <= foot, "{r:?}");
             assert!(all[..i].iter().all(|o| o.intersect(*r).is_none()));
         }
         let room = all[0].w - 6 - (SMALL_H - 8) - 7 - 7;

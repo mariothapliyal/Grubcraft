@@ -1085,14 +1085,20 @@ fn pictured_slot(
 /// The smallest a button's picture gets to make room for its name.
 const PICTURE_MIN: i32 = 24;
 
+/// The ink of one part of a price: red where it is `short`, else `over`,
+/// else its `own`.
+pub(crate) fn price_ink(short: bool, over: Option<Color>, own: Color) -> Color {
+    if short {
+        theme::BAD_INK
+    } else {
+        over.unwrap_or(own)
+    }
+}
+
 /// A price ("180/40") cut into its Grub and its Marrow, what is short of
 /// either in red, and all of it in `ink` on a button that is `off`.
 fn price_parts(price: &str, short: [bool; 2], ink: Color, off: bool) -> Vec<(&str, Color)> {
-    let pick = |short: bool, own: Color| match (short, off) {
-        (true, _) => theme::BAD_INK,
-        (_, true) => ink,
-        _ => own,
-    };
+    let pick = |short, own| price_ink(short, off.then_some(ink), own);
     match price.find('/') {
         _ if price.is_empty() => Vec::new(),
         Some(at) => vec![

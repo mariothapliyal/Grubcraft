@@ -66,16 +66,16 @@ pub const BEACON_TIP: &str =
 /// how it stands on the right.
 pub struct Beat {
     pub icon: Icon,
-    pub label: String,
+    pub label: &'static str,
     pub value: String,
     pub ink: Color,
 }
 
 impl Beat {
-    pub fn new(icon: Icon, label: &str, value: impl Into<String>, ink: Color) -> Beat {
+    pub fn new(icon: Icon, label: &'static str, value: impl Into<String>, ink: Color) -> Beat {
         Beat {
             icon,
-            label: label.to_string(),
+            label,
             value: value.into(),
             ink,
         }
@@ -243,6 +243,8 @@ struct Place {
     panel: gc_ui::Rect,
     /// How far apart its lines are.
     line: i32,
+    /// How many lines there is room for.
+    shown: usize,
     /// How the council's buttons are set. Only in full do they have a
     /// heading, and on the least window the panel has none either.
     form: Form,
@@ -252,14 +254,15 @@ struct Place {
 /// heading and `buttons` council buttons under those: at the field's top
 /// right, under the `powers` power buttons where those reach that far. It
 /// closes up where a button of `over`, the HUD's other panels, stands low
-/// in that corner.
+/// in that corner, and shows fewer lines rather than run under one. `None`
+/// where there is no room for the buttons.
 fn panel_place(
     screen: (i32, i32),
     w: i32,
-    (lines, buttons): (i32, usize),
+    (lines, buttons): (usize, usize),
     powers: usize,
     over: &[gc_ui::Rect],
-) -> Place {
+) -> Option<Place> {
     const OFF: i32 = 8;
     let field = gc_ui::hud::HudLayout::new(screen).field;
     let x = screen.0 - w - OFF;
@@ -283,24 +286,40 @@ fn panel_place(
         2 * PAD + heads + form.height(buttons)
     };
     let h = text_height(1);
-    let room = foot - y - 4;
+    let room = foot - y - 2;
+    let count = lines.max(1) as i32;
     let form = [(Form::Full, h + 1), (Form::Small, h - 1)]
         .into_iter()
-        .find(|&(form, line)| lines * line + rest(form) <= room)
+        .find(|&(form, line)| count * line + rest(form) <= room)
         .map_or(Form::Tight, |(form, _)| form);
     // Letters are 12 tall, so lines may close up a little under their height.
-    let line = ((room - rest(form)) / lines.max(1)).clamp(h - 4, h + 5);
-    let w = if form == Form::Tight && buttons > 0 {
-        w.max(form.width() + 2 * PAD)
-    } else {
-        w
-    };
-    let x = screen.0 - w - OFF;
-    Place {
-        panel: gc_ui::Rect::new(x, y, w, lines * line + rest(form)),
+    let line = ((room - rest(form)) / count).clamp(h - 4, h + 5);
+    let shown = usize::try_from((room - rest(form)) / line).unwrap_or(0);
+    let shown = shown.min(lines);
+    let tall = shown as i32 * line + rest(form);
+    (tall <= room).then(|| Place {
+        panel: gc_ui::Rect::new(x, y, w, tall),
         line,
+        shown,
         form,
+    })
+}
+
+/// Which of `lines` lines are shown where there is room for `room`: those
+/// `settled` go first, then the earliest, the last ones standing longest.
+fn lines_kept(settled: &[bool], lines: usize, room: usize) -> Vec<bool> {
+    let mut kept = vec![true; lines];
+    let mut over = lines.saturating_sub(room);
+    let done = (0..lines).filter(|&i| settled.get(i) == Some(&true));
+    let rest = (0..lines).filter(|&i| settled.get(i) != Some(&true));
+    for i in done.chain(rest) {
+        if over == 0 {
+            break;
+        }
+        kept[i] = false;
+        over -= 1;
     }
+    kept
 }
 
 impl Running {
@@ -406,8 +425,10 @@ impl Running {
             holder: String,
             taking: Option<(u8, [u8; 3])>,
             last: bool,
+            /// Held for good: nothing more happens there.
+            settled: bool,
         }
-        let rows: Vec<Row> = panel_order(holdings)
+        let mut rows: Vec<Row> = panel_order(holdings)
             .into_iter()
             .map(|i| {
                 let h = &holdings[i];
@@ -427,6 +448,7 @@ impl Running {
                     holder: h.taking.map_or(holder, |(_, s)| taking_text(s)),
                     taking: h.taking.map(|(p, s)| (s, color_of(&self.parties, p))),
                     last: h.last,
+                    settled: h.locked,
                 }
             })
             .collect();
@@ -454,17 +476,28 @@ impl Running {
             w = w.max(MARK + wide(&r.name) + crown + GAP + wide(&r.holder));
         }
         for b in &beats {
-            w = w.max(MARK + wide(&b.label) + GAP + wide(&b.value));
+            w = w.max(MARK + wide(b.label) + GAP + wide(&b.value));
         }
         let buttons = self.council_buttons();
         if buttons > 0 {
-            w = w.max(Form::Full.width());
+            w = w.max(gc_ui::council::BUTTON_W);
         }
-        let lines = (rows.len() + beats.len()) as i32;
+        let lines = rows.len() + beats.len();
         let over: Vec<gc_ui::Rect> = self.hud.covered().collect();
         let powers = self.offered_powers().count();
-        let Place { panel, line, form } =
-            panel_place(screen, w + 2 * PAD, (lines, buttons), powers, &over);
+        let place = panel_place(screen, w + 2 * PAD, (lines, buttons), powers, &over);
+        let Some(place) = place else {
+            self.hud.council.hide();
+            return None;
+        };
+        let Place {
+            panel, line, form, ..
+        } = place;
+        // On a very small window the holdings lost or won for good go first.
+        let settled: Vec<bool> = rows.iter().map(|r| r.settled).collect();
+        let mut kept = lines_kept(&settled, lines, place.shown).into_iter();
+        rows.retain(|_| kept.next() == Some(true));
+        beats.retain(|_| kept.next() == Some(true));
         let draw = &mut self.hud.draw;
         draw.plate(panel, theme::GROUND);
         let (x, right) = (panel.x + PAD, panel.right() - PAD);
@@ -514,13 +547,7 @@ impl Running {
                 Some(_) => theme::LINEN,
                 None => theme::INK_MUTED,
             };
-            draw.text(
-                right - text_width(&r.holder, scale),
-                ty,
-                scale,
-                ink,
-                &r.holder,
-            );
+            draw.text_right(right, ty, scale, ink, &r.holder);
             y += line;
         }
         for b in &beats {
@@ -531,14 +558,8 @@ impl Running {
                 b.icon,
                 theme::INK_MUTED,
             );
-            draw.text(x + MARK, ty, scale, theme::INK, &b.label);
-            draw.text(
-                right - text_width(&b.value, scale),
-                ty,
-                scale,
-                b.ink,
-                &b.value,
-            );
+            draw.text(x + MARK, ty, scale, theme::INK, b.label);
+            draw.text_right(right, ty, scale, b.ink, &b.value);
             y += line;
         }
         if buttons > 0 {
@@ -682,14 +703,14 @@ mod tests {
             let field = HudLayout::new(screen).field;
             let powers = gc_ui::powers::row_rect(field, 4).unwrap();
             let idle = gc_ui::Rect::new(field.right() - 120, field.bottom() - 36, 112, 28);
-            let place = panel_place(screen, 240, (8, 0), 4, &[idle]);
+            let place = panel_place(screen, 240, (8, 0), 4, &[idle]).unwrap();
             let panel = place.panel;
             assert!(panel.intersect(powers).is_none(), "{screen:?}: {panel:?}");
             assert!(panel.intersect(idle).is_none(), "{screen:?}: {panel:?}");
             assert!(place.line >= text_height(1) - 4);
         }
         // With room, the corner itself and the lines well apart.
-        let place = panel_place((1280, 720), 240, (8, 0), 4, &[]);
+        let place = panel_place((1280, 720), 240, (8, 0), 4, &[]).unwrap();
         assert_eq!(place.panel.y, gc_ui::hud::TOP_BAR_HEIGHT + 8);
         assert_eq!(place.line, text_height(1) + 5);
     }
@@ -699,19 +720,31 @@ mod tests {
         use gc_ui::hud::HudLayout;
         for (screen, lines, form) in [
             ((853, 480), 8, Form::Tight),
-            ((853, 480), 10, Form::Tight),
+            ((853, 480), 13, Form::Tight),
             ((800, 600), 8, Form::Small),
-            ((800, 600), 10, Form::Small),
+            ((800, 600), 10, Form::Tight),
             ((1280, 760), 8, Form::Full),
             ((1920, 1080), 12, Form::Full),
         ] {
             let field = HudLayout::new(screen).field;
-            let place = panel_place(screen, 256, (lines, 4), 4, &[]);
+            let idle = gc_ui::Rect::new(field.right() - 120, field.bottom() - 36, 112, 28);
+            let place = panel_place(screen, 284, (lines, 4), 4, &[idle]).unwrap();
+            assert!(place.panel.intersect(idle).is_none(), "{screen:?} {lines}");
+            assert!(place.shown >= lines.min(8), "{screen:?} {lines}");
             assert_eq!(place.form, form, "{screen:?}");
             let foot = place.panel.bottom();
             assert!(foot <= field.bottom(), "{screen:?}: {foot}");
             assert!(place.panel.right() < screen.0);
         }
+    }
+
+    #[test]
+    fn lines_go_settled_ones_first_when_there_is_no_room() {
+        let settled = [true, false, true, false];
+        let kept = |room| lines_kept(&settled, 6, room);
+        assert_eq!(kept(9), [true; 6]);
+        assert_eq!(kept(5), [false, true, true, true, true, true]);
+        assert_eq!(kept(3), [false, false, false, true, true, true]);
     }
 
     fn holding(act: u8, last: bool) -> Holding {

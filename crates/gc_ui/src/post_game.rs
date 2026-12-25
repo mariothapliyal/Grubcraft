@@ -677,9 +677,7 @@ fn retelling(ui: &mut Ui, area: Rect, tale: &SiegeTale) {
         }
         let last = k + 1 == tale.moments.len();
         let ink = if last { theme::GOLD } else { theme::INK };
-        let time = clock(*secs);
-        let time_x = x + time_w - text_width(&time, 1);
-        ui.label(time_x, y, 1, theme::INK_MUTED, &time);
+        ui.label_right(x + time_w, y, 1, theme::INK_MUTED, &clock(*secs));
         let bead = Rect::new(x + time_w + THREAD / 2 - 3, y + 5, 7, 7);
         if let Some(from) = above {
             let thread = Rect::new(bead.x + 3, from, 1, bead.y - from);
