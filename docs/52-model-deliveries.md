@@ -108,17 +108,17 @@ The packs are not committed.
 
 The packs are too big to build into the game: all four factions' 2.3 GB would pass the 2 GB a Windows program may have, and the Mac app would hold them twice. They lie beside it as compressed files, which it reads when it starts.
 
-**No art has been released yet**: `assets/art.list` is empty, so builds have no art files, carry the older models instead, and everything below does nothing. Putting files on the art release makes them public for good, which is Mario's decision.
+The art was first released on 26 December 2026. A build that lists art files (`assets/art.list`) draws the realistic look and has no older models in it; `GC_REAL=0` or `1` (a dev knob) says otherwise for one run. Putting files on the art release makes them public for good, which is Mario's decision.
 
 ### While art is being made
 
-Put `.pak` files in `assets/revamp/` (git ignores it), or name another folder in `GRUBCRAFT_ART`. While the list is empty the game reads them as they are when it starts: no rebuild, nothing to compress. A model takes the place of the built-in one of its name.
+Put `.pak` files in `assets/revamp/` (git ignores it), or name another folder in `GRUBCRAFT_ART`. To try new packs, empty `assets/art.list` in your checkout (and don't commit that): the game then reads them as they are when it starts, with `GC_REAL=1` for the new look: no rebuild, nothing to compress. A model takes the place of the built-in one of its name.
 
 ### Releasing art
 
 1. `gc_artbake --ship PACKS --out ART`.
 2. `scripts/art-files.py publish ART --public` adds the files the release `art` lacks. By hand only; nothing in CI calls it. Never remove a file from that release: builds that are out there name it.
-3. Commit `ART/art.list` as `assets/art.list`, with the packs' configs.
+3. Commit `ART/art.list` as `assets/art.list`, with the packs' configs (`assets-src/revamp-packs/`).
 
 From then on `scripts/art-files.py fetch` brings the files into `assets/art/` (git ignores it), checking each hash; CI keeps them in its cache (`.github/actions/art`). The bundle scripts put them in `Grubcraft.app/Contents/Resources/art` before signing, and in `Grubcraft/art` on Windows. A bundled game looks nowhere else, so its smoke run fails if a bundle lacks them.
 

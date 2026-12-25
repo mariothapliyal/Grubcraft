@@ -75,7 +75,7 @@ Graphics stage 5 (ground marks, soldier hems, foliage lighting and wind; see [31
 
 ### The realistic look at each setting (2026-12-25)
 
-With `GC_REAL=1` every Graphics setting draws the same look: the textured ground, the new sky, water, weather, trees and models. (Before, only Ultra had the ground, and Battery and Balanced fell back to the painted sky.) A lighter setting draws it smaller, thinner and with coarser maps. `gc_render::Spend` (`quality.rs`) holds the dials and `resolution.rs` says what each setting gets; `GC_SPEND=SHED,SIZE,BLADES,PLANTS,FIGURES,SHADOW_HALVED` tries another set in one run.
+In the realistic look, which every build with art files draws ([docs/52](52-model-deliveries.md)), every Graphics setting draws the same look: the textured ground, the new sky, water, weather, trees and models. (Before, only Ultra had the ground, and Battery and Balanced fell back to the painted sky.) A lighter setting draws it smaller, thinner and with coarser maps. `gc_render::Spend` (`quality.rs`) holds the dials and `resolution.rs` says what each setting gets; `GC_SPEND=SHED,SIZE,BLADES,PLANTS,FIGURES,SHADOW_HALVED` tries another set in one run.
 
 | | Battery | Balanced | High | Ultra |
 |---|---|---|---|---|

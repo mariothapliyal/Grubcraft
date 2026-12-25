@@ -1,6 +1,6 @@
 # Weather and sky for the realistic look
 
-Built 2026-12-25 for the graphics revamp (`GC_REAL=1`, at every setting). Render only: the simulation's weather, clock and seasons drive it as before ([30](30-cinematic-lighting.md), [32](32-changing-land.md)). The painted look keeps its world shader unchanged; the new rain and snow in the composite are shared by both.
+Built 2026-12-25 for the graphics revamp (the realistic look, at every setting). Render only: the simulation's weather, clock and seasons drive it as before ([30](30-cinematic-lighting.md), [32](32-changing-land.md)). The painted look keeps its world shader unchanged; the new rain and snow in the composite are shared by both.
 
 ## The parts
 
