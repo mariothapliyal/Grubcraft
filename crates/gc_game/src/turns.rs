@@ -37,7 +37,8 @@ impl Running {
         }
         let catching_up = self.catching_up();
         let most = self.fast_forward();
-        self.seat_match(catching_up || most.is_some());
+        let hurried = catching_up || most.is_some();
+        self.seat_match(hurried);
         let ticks = if self.online.is_some() {
             self.online_turns(now)
         } else {
@@ -45,6 +46,9 @@ impl Running {
         };
         self.hear_allies();
         if ticks > 0 {
+            if hurried {
+                self.puppets.hurried();
+            }
             if self.watching.is_none() && !self.columns.is_empty() {
                 self.watch_columns();
             }
