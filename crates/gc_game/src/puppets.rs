@@ -39,6 +39,9 @@ const SLOT_JITTER: f32 = 0.07;
 const CATCH_UP: f32 = 1.35;
 /// Extra speed per tile of distance from the slot, so stragglers close gaps.
 const PULL_PER_TILE: f32 = 1.5;
+/// A block this far from where it was a frame ago, over what it can walk in
+/// that time, was set down there (a faction power): its men go with it.
+const SET_DOWN: f32 = 4.0;
 /// Below this distance a soldier is standing in its slot.
 const SETTLED: f32 = 0.03;
 /// Turn speed for a soldier's facing, radians per second.
@@ -1311,6 +1314,8 @@ pub struct Puppets {
     /// update.
     watched: Vec<bool>,
     away: Vec<bool>,
+    /// Whether the match has been hurried on since its last update.
+    hurried: Vec<bool>,
     /// Per regiment, whether its men may hold partners, to clear them only
     /// once when it stops fighting.
     paired: Vec<bool>,
@@ -1409,6 +1414,7 @@ impl Puppets {
             stance: vec![(Stance::None, Stance::None, f32::NEG_INFINITY); regiment_capacity],
             watched: vec![true; regiment_capacity],
             away: vec![false; regiment_capacity],
+            hurried: vec![false; regiment_capacity],
             paired: vec![false; regiment_capacity],
             general: vec![NO_GENERAL; regiment_capacity],
             abouts: vec![0; regiment_capacity],
@@ -1500,6 +1506,21 @@ impl Puppets {
         if let Some(w) = self.watched.get_mut(handle.index as usize) {
             *w = watched;
         }
+    }
+
+    /// The match has been hurried on by more than its men could keep up
+    /// with: at their next update they are put where they would be, and
+    /// whatever blows they were trading are long over.
+    pub fn hurried(&mut self) {
+        self.hurried.fill(true);
+    }
+
+    /// Regiment `r`'s men are no longer where they were fighting.
+    fn break_off(&mut self, r: usize) {
+        let men = r * SLOTS..(r + 1) * SLOTS;
+        self.partner[men.clone()].fill(NONE);
+        self.act[men.clone()].fill((Act::None, 0.0));
+        self.brandish[men].fill(f32::NEG_INFINITY);
     }
 
     /// How far from its centre the men of `block` may be: its ranks and
@@ -2374,15 +2395,13 @@ impl Puppets {
         let fresh = self.owner[r] != Some(block.handle);
         self.owner[r] = Some(block.handle);
         if fresh {
-            self.partner[r * SLOTS..(r + 1) * SLOTS].fill(NONE);
-            self.act[r * SLOTS..(r + 1) * SLOTS].fill((Act::None, 0.0));
+            self.break_off(r);
             self.reeling[r * SLOTS..(r + 1) * SLOTS].fill(f32::NEG_INFINITY);
             self.told[r * SLOTS..(r + 1) * SLOTS].fill(None);
             self.filled[r * SLOTS..(r + 1) * SLOTS].fill(self.time);
             self.lift[r * SLOTS..(r + 1) * SLOTS].fill(0.0);
             self.last_fall[r] = (Vec2::ZERO, f32::NEG_INFINITY);
             self.glance[r * SLOTS..(r + 1) * SLOTS].fill(Head::default());
-            self.brandish[r * SLOTS..(r + 1) * SLOTS].fill(f32::NEG_INFINITY);
             for k in 0..SLOTS {
                 self.looks[r * SLOTS + k] = look_of(block.handle, k);
                 self.consts[r * SLOTS + k] = SlotConst::of(block.handle, k);
@@ -2397,9 +2416,16 @@ impl Puppets {
             self.stance[r] = (self.stance[r].1, block.stance, self.time);
         }
         let watched = self.watched[r];
-        // Coming back into sight: place them as if they were first seen,
-        // but walking.
-        let back_in_sight = !fresh && watched && self.away[r];
+        let hurried = std::mem::take(&mut self.hurried[r]);
+        let walked = block.speed * CATCH_UP * dt.max(0.0);
+        let set_down =
+            !fresh && (hurried || self.centre[r].distance(block.centre) > SET_DOWN + walked);
+        if set_down {
+            self.break_off(r);
+        }
+        // Coming back into sight, or set down elsewhere: place them as if
+        // they were first seen, but walking.
+        let back_in_sight = !fresh && watched && (self.away[r] || set_down);
         let placed = fresh || back_in_sight;
         self.away[r] = !watched;
         self.unit[r] = block.unit;
@@ -2407,7 +2433,7 @@ impl Puppets {
         self.ploughed_by[r] = block.ploughed_by.filter(|_| block.ploughed > 0.0);
         self.fighter[r] = block.fighter;
         self.models[r] = models as u16;
-        self.drift[r] = if fresh {
+        self.drift[r] = if fresh || set_down {
             Vec2::ZERO
         } else if dt <= 0.0 {
             // Paused: men the camera comes to meanwhile are caught in stride.
@@ -3571,6 +3597,38 @@ mod tests {
         }
     }
 
+    /// A block sent across the map by a power takes its men with it, and a
+    /// man dealing a killing blow is not held where he dealt it.
+    #[test]
+    fn a_block_set_down_elsewhere_brings_its_men() {
+        for hurried in [false, true] {
+            let mut p = Puppets::new(2, 64);
+            let mut b = block(1, Vec2::new(20.0, 20.0), Vec2::NEG_Y, false);
+            for _ in 0..30 {
+                p.advance(0.016);
+                handed(&mut p, &b);
+            }
+            let man = b.handle.index as usize * SLOTS;
+            p.act[man] = (Act::Kill, p.time);
+            p.killing[man].spot = b.centre;
+            p.killing[man].front = true;
+            // Hurried on, a few tiles are as far out of place as many.
+            b.centre.x += if hurried { 3.0 } else { 90.0 };
+            if hurried {
+                p.hurried();
+            }
+            p.advance(0.016);
+            let men = handed(&mut p, &b);
+            assert_eq!(men.len(), 8);
+            for (k, s) in men.iter().enumerate() {
+                let at = b.centre + slot_offset(k as u16, b.files, b.models, 1.0, 1.0);
+                assert!(s.pos.distance(at) < 0.3, "{k}: {} for {at}", s.pos);
+                assert!(s.fight.is_none(), "{:?}", s.fight);
+                assert!(s.speed < 0.5, "{}", s.speed);
+            }
+        }
+    }
+
     #[test]
     fn a_block_first_met_out_of_sight_stands_in_its_places() {
         let mut p = Puppets::new(1, 8);
@@ -3610,7 +3668,7 @@ mod tests {
         let mut p = Puppets::new(1, 4);
         let mut b = block(0, Vec2::ZERO, Vec2::NEG_Y, false);
         p.update(&b, 0, 0.016, |_| {});
-        b.centre.y -= 10.0;
+        b.centre.y -= SET_DOWN;
         let mut speeds = Vec::new();
         p.update(&b, 0, 0.016, |s| speeds.push(s.speed));
         // One frame in, nobody is near marching pace.
