@@ -31,7 +31,6 @@ impl Running {
     /// host's turns, the replay being watched, or this machine's own clock.
     /// Returns how many there were.
     pub(crate) fn play_match(&mut self, now: Instant, game_dt: Duration) -> u32 {
-        self.played_at = now;
         if self.loading.is_some() {
             // The others hear from this machine while it makes its match.
             self.menu.net().pump(now);
@@ -78,6 +77,7 @@ impl Running {
         self.online.as_ref()?;
         if now >= self.played_at + UNSEEN_TURNS {
             self.play_match(now, Duration::ZERO);
+            self.played_at = Instant::now();
         }
         Some(self.played_at + UNSEEN_TURNS)
     }

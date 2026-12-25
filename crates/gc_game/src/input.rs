@@ -595,6 +595,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 r.frame();
+                // From the end of the frame, so that a slow frame is not
+                // taken for a window nobody draws.
+                r.played_at = Instant::now();
                 if r.quit {
                     event_loop.exit();
                 }
