@@ -1868,7 +1868,11 @@ impl Renderer {
             look: Look::default(),
             lights: Vec::new(),
             distortions: Vec::new(),
-            quality: Quality::default(),
+            // The game's first tier, so that nothing is made for another.
+            quality: Quality {
+                tier: options.first_tier,
+                ..Quality::default()
+            },
             air: Air::default(),
             filmic_tuned: true,
             peak_white: 1.0,

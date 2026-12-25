@@ -92,13 +92,15 @@ Time for one frame, ms, of the software renderer (lavapipe, 1280x760, 13 frames,
 
 | Scene | Battery | Balanced | High | Ultra |
 |---|---|---|---|---|
-| Ember base, close | 646 | 867 | 938 | 1,534 |
-| Ember base | 556 | 736 | 821 | 1,289 |
-| Ember base, far | 470 | 500 | 652 | 1,067 |
-| Ember base, night and rain | 588 | 667 | 963 | 1,276 |
-| Battle by a wood | 1,279 | 1,356 | 2,290 | 3,163 |
-| Woods in rain | 1,230 | 1,378 | 2,400 | not measured since |
-| GPU memory | 444 MB | 514 MB | 766 MB | 804 MB |
+| Ember base, close | 625 | 757 | 992 | 1,294 |
+| Ember base | 513 | 740 | 802 | 1,159 |
+| Ember base, far | 454 | 639 | 739 | 1,208 |
+| Ember base, night and rain | 520 | 790 | 926 | 1,230 |
+| Battle by a wood | 1,133 | 1,494 | 3,012 | 4,752 |
+| Woods in rain | 1,194 | 1,433 | 3,147 | 5,317 |
+| GPU memory, most of the six | 373 MB | 454 MB | 787 MB | 826 MB |
+
+The ground's and the scenery's shaders have the tier written in (`rock::at_tier`), so the tiers do not share pipelines: another tier's are made the first time it is drawn, a hitch, and the last one's are kept, so the governor's steps between Ultra and High pay it once.
 
 What each dial saves, from Ultra on the Ember base, one at a time to Battery's value: the drawn size 22%, the extras 16%, the figures' detail 11%, the plants 7% and the blades 3% (both inside the noise there); texture size saves memory, not time. Tried and not kept, because they saved nothing past the noise: one shadow tap in place of eight, no cloud shadows, one ground layer in place of three (5%).
 
