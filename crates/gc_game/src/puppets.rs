@@ -105,9 +105,9 @@ const DUEL_LEASH: f32 = 0.6;
 const LEASH_BOLD: f32 = 0.6;
 /// A matched kill plays only when the two stand within the leash of its
 /// reach, as the killer is warped onto it; a big body (cavalry, monsters)
-/// lunges forward onto it as far as the boldest man strays, since one
-/// alone, a beast among men, keeps its foes further off than the length
-/// of its kill. It steps back no further than a man does.
+/// and a hero on his own lunge forward onto it as far as the boldest man
+/// strays, since one alone, a beast among men, keeps its foes further off
+/// than the length of its kill. They step back no further than a man does.
 const HEAVY_LUNGE: f32 = DUEL_LEASH + LEASH_BOLD;
 /// Choosing a new man, the soldiers already fighting him make him seem
 /// further away by this much times their number squared, in tiles squared,
@@ -2918,6 +2918,7 @@ impl Puppets {
                         let front = hero.is_some() || killer % SLOTS < self.front(kr);
                         let lunge = match self.fighter[kr].mass {
                             Mass::Heavy => HEAVY_LUNGE,
+                            _ if self.models[kr] == 1 => HEAVY_LUNGE,
                             _ => DUEL_LEASH,
                         };
                         let pair = match hero {
