@@ -172,6 +172,8 @@
 // (`gc_platform::diag::alert`).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+mod standing;
 mod aftermath;
 mod ambient;
 mod army_shape;
@@ -1007,6 +1009,9 @@ struct Running {
     volleys: Vec<motion::Volleys>,
     /// The match's regiment types.
     units: UnitTable,
+    /// The game's own tables, while a recording is watched or restaged and
+    /// `units` and `buildings` are the ones it was played on.
+    own_tables: Option<match_setup::OwnTables>,
     /// The regiment types not in play: the Conquest ones in a Field Battle
     /// or the sandbox, the Field Battle ones in Conquest. See
     /// [`Running::use_play`].
@@ -1631,6 +1636,15 @@ impl Running {
             .unwrap_or(self.menu.settings().graphics)
     }
 
+    /// What to draw of it now: the preset's share less what the governor has
+    /// shed, and Clarity.
+    fn quality(&self) -> gc_render::Quality {
+        gc_render::Quality {
+            clarity: self.menu.settings().clarity,
+            ..resolution::drawn(self.preset(), self.governor.level())
+        }
+    }
+
     /// Every half second, set the world's resolution (Balanced and Battery)
     /// or what is shed (High and Ultra) from the GPU's time for the frames
     /// since (see `resolution`), unless `--world-scale` or `--gpu-times`
@@ -1691,6 +1705,7 @@ impl Running {
         self.graphics_told = Some(key);
         self.menu
             .set_graphics_status(gc_ui::settings::GraphicsStatus {
+                realistic: gc_render::Renderer::realistic(),
                 ultra_offered: key.2,
                 held: self
                     .governor
@@ -1877,7 +1892,6 @@ impl Running {
             self.push_clearing_marks();
             self.push_power_aim();
             self.push_rumour_aim();
-            let hm = &self.heightmap;
             self.siege.set_density(self.preset().effects_density());
             // Behind the menu its time stands still, as the particles' do.
             let siege_dt = if self.menu_open && self.online.is_none() {
@@ -1885,7 +1899,8 @@ impl Running {
             } else {
                 game_dt.as_secs_f32()
             };
-            (self.siege).advance(siege_dt, |p| hm.drawn_height(p.x, p.y));
+            let standing = standing!(self);
+            (self.siege).advance(siege_dt, |p| standing.base(p));
             self.settle_decks();
             self.note_building_looks();
             self.push_buildings();
@@ -1904,10 +1919,11 @@ impl Running {
         // A selected tower's chosen target stays marked while it holds.
         let tower_target = self.picked_structure().and_then(|h| self.tower_focus(h));
         let cull = self.renderer.cull(view_proj, &self.sure_islands());
+        let counts_as = pixel_scale * self.quality().spend.detail();
         if let Some(art) = &mut self.art {
-            art.begin(eye, forward, pixel_scale, cull);
+            art.begin(eye, forward, counts_as, cull);
             self.renderer
-                .set_contact_reach(art::contact_reach(art.man_height, pixel_scale));
+                .set_contact_reach(art::contact_reach(art.man_height, counts_as));
         }
         if !viewing {
             self.push_building_models();
@@ -1968,14 +1984,17 @@ impl Running {
         // Soldiers on a finished bridge stand on its deck, as high as it is
         // drawn there. Most maps have none, and then this is one test of
         // an empty list.
-        let terrain = self.world.terrain();
+        let world = &self.world;
+        let terrain = world.terrain();
         let (decks, hm) = (&self.decks, &self.heightmap);
         let (dams, ditches) = (&self.dam_layout, &self.ditches);
-        let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
+        let standing = standing!(self);
+        let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y) && !standing.on_ice(p);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
-                // On an earth bank, or down in a ditch: both slope.
-                let lift = ditches.stand(p);
+                // On an earth bank, down in a ditch, on a frozen river or
+                // in a low one: all meet the ground beside them.
+                let lift = standing.lift(p);
                 return puppets::Footing {
                     lift,
                     joined: lift != 0.0,
@@ -1985,16 +2004,15 @@ impl Running {
             // A dam's walkway stands on the river line plane the dam is
             // drawn on (the surface), not the deck height of a bridge.
             if dams.has_at(p) {
-                let up = hm.surface_at(p.x, p.y) - hm.drawn_height(p.x, p.y);
                 return puppets::Footing {
-                    lift: dam_kit::DAM_TOP + up,
+                    lift: dam_kit::DAM_TOP + standing.plane_lift(p),
                     ..puppets::Footing::ground(p)
                 };
             }
             match decks.footing(p, || wet(p)) {
                 Some((at, top)) => puppets::Footing {
                     at,
-                    lift: top - hm.drawn_height(at.x, at.y),
+                    lift: top - standing.base(at),
                     joined: true,
                 },
                 None => puppets::Footing::ground(p),
@@ -2214,19 +2232,12 @@ impl Running {
                     &mut self.instances,
                 );
             }
-            // Over a bridge what flies above them flies as far above the deck.
-            let raised = if r.on_wall {
-                0.0
-            } else {
-                decks.raise(pos, hm.drawn_height(pos.x, pos.y))
-            };
+            // What flies above them flies as far above a deck, bank or ice.
+            let raised = if r.on_wall { 0.0 } else { standing.lift(pos) };
             if !r.on_wall {
-                decks.carry(
-                    &mut self.instances,
-                    marks,
-                    &|p| hm.drawn_height(p.x, p.y),
-                    &wet,
-                );
+                let up = |p| standing.flat_lift(p);
+                let everywhere = standing.afloat_anywhere();
+                decks.carry(&mut self.instances, marks, &up, &wet, everywhere);
             }
             // Your regiments that no enemy can see carry a moss-green flag
             // above the treetops.
@@ -2339,8 +2350,9 @@ impl Running {
                 if self.menu.settings().high_contrast_banners {
                     push_edges(&mut self.instances, mid, facing, size, lift);
                 }
+                // (Its block lies over the banks of a ditch or a low river.)
                 for mark in &mut self.instances[first..] {
-                    mark.lift += raised;
+                    mark.lift += raised.max(0.0);
                 }
                 // Keep the puppets marching (and falling) out of sight.
                 self.puppets.update_on(
@@ -2435,11 +2447,7 @@ impl Running {
                         let along = (i as f32 - (count - 1) as f32 / 2.0) * TORCH_LIGHT_SPACING;
                         let at = pos + side * along;
                         effects.regiment_light(
-                            glam::Vec3::new(
-                                at.x,
-                                heightmap.height_at(at.x, at.y) + TORCH_LIGHT_HEIGHT,
-                                at.y,
-                            ),
+                            glam::Vec3::new(at.x, standing.height(at) + TORCH_LIGHT_HEIGHT, at.y),
                             colour,
                             radius,
                             strength,
@@ -2535,8 +2543,14 @@ impl Running {
                                 s.facing = (w.centre() - s.pos).normalize_or(s.facing);
                             }
                         }
-                        let ground = heightmap.height_at(s.pos.x, s.pos.y);
-                        let at = glam::Vec3::new(s.pos.x, ground + s.lift, s.pos.y);
+                        // On what bears him, or on the bed he wades on.
+                        let drawn = standing.base(s.pos) + s.lift;
+                        let feet = if s.lift > 0.0 {
+                            drawn
+                        } else {
+                            heightmap.height_at(s.pos.x, s.pos.y) + ditches.stand(s.pos)
+                        };
+                        let at = glam::Vec3::new(s.pos.x, feet, s.pos.y);
                         let Some(spot) = view.place(body, at) else {
                             return;
                         };
@@ -2550,18 +2564,21 @@ impl Running {
                                 .any(decked);
                         let speed = if at_rail { 0.0 } else { s.speed };
                         effects.footstep(fx_dt, at, toward, speed, |p| {
-                            let dry =
-                                walked.frozen() || walked.on_deck(fx_vec(Vec2::new(p.x, p.z)));
+                            let dry = walked.on_deck(fx_vec(Vec2::new(p.x, p.z)))
+                                || standing.on_ice(Vec2::new(p.x, p.z));
                             if dry {
                                 f32::MIN
                             } else {
+                                let at = fx_vec(Vec2::new(p.x, p.z));
                                 heightmap.water_at(p.x, p.z)
+                                    + walked.river_level(at) as f32
+                                        / gc_sim::terrain::HEIGHT_UNITS as f32
                             }
                         });
                         if torchlit && torch_bearer(s.phase) {
                             let hand = glam::Vec3::new(
                                 s.pos.x - s.facing.y * 0.12,
-                                ground + body.height * TORCH_HEIGHT,
+                                drawn + body.height * TORCH_HEIGHT,
                                 s.pos.y + s.facing.x * 0.12,
                             );
                             effects.torch(hand, fx_dt * torch_flames);
@@ -2742,10 +2759,10 @@ impl Running {
             self.push_arrows(now, fx_dt);
             self.push_siege(&cull);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
-                let hm = &self.heightmap;
+                let standing = standing!(self);
                 let (reveal, fog) = (self.reveal_all, &self.fog);
                 self.aftermath.crows(
-                    |p| hm.drawn_height(p.x, p.y),
+                    |p| standing.base(p),
                     |at, radius| {
                         cull.sees(at, radius) && (reveal || fog.sees_at(Vec2::new(at.x, at.z)))
                     },
@@ -2831,6 +2848,7 @@ impl Running {
             &mut self.renderer,
             &self.world,
             self.heightmap.tiles,
+            |tile| self.reveal_all || self.fog.sees_tile(tile),
         );
         self.land.update(
             self.last_frame,
@@ -2874,6 +2892,9 @@ impl Running {
             live && !viewing && !self.commander,
             &cull,
         );
+        if live && !viewing && !self.commander {
+            self.tend_spills(dt.as_secs_f32() * fx_speed, &cull);
+        }
         // Blows behind the menu, in Commander View (where the soldiers are
         // blocks) and under the unit viewer show nothing, and don't pile up.
         if viewing || self.commander || !live {
@@ -2917,6 +2938,23 @@ impl Running {
             .set_filmic(self.atmosphere.extra(atmosphere::Extra::Filmic) > 0.5);
         let wind = self.atmosphere.wind();
         self.renderer.set_wind([wind.x, wind.y]);
+        // (Not from the saddle, where a bank round the eye would fill the
+        // screen, nor over the unit viewer.)
+        let fogless = self.ride.is_some() || self.viewer.is_some();
+        // The simulation moves a bank once a second: the way it has gone
+        // since is its next step's share.
+        let second = gc_sim::TICKS_PER_SECOND;
+        let share =
+            ((self.world.tick_count() % second) as f32 + self.alpha).max(0.0) / second as f32;
+        let banks = self.world.gut_fog().banks().iter().filter(|_| !fogless);
+        let banks = banks.map(|b| {
+            let step = crate::fx_to_f32(gc_sim::gut_fog::DRIFT_PACE) * share;
+            let at = from_fx_vec(b.at);
+            let at = at + (from_fx_vec(b.to) - at).clamp_length_max(step);
+            let reach = gc_sim::gut_fog::BANK_TILES as f32;
+            [at.x, at.y, reach, self.heightmap.surface_at(at.x, at.y)]
+        });
+        self.renderer.set_gut_fog(banks);
         // What the weather puts in the air, for the High and Ultra looks
         // (mist banks on the water, the rain and snow veils).
         let (rain, snow) = self.atmosphere.precipitation();
@@ -2933,12 +2971,8 @@ impl Running {
         });
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).
-        let (tier, shed) = resolution::drawn(self.preset(), self.governor.level());
-        self.renderer.set_quality(&gc_render::Quality {
-            tier,
-            clarity: self.menu.settings().clarity,
-            shed,
-        });
+        let quality = self.quality();
+        self.renderer.set_quality(&quality);
         // Battery keeps fewer posed meshes of what stands still.
         let kept = if self.preset() == gc_ui::settings::GraphicsPreset::Battery {
             gc_render::STILL_CACHE_BYTES_BATTERY
@@ -2947,8 +2981,8 @@ impl Running {
         };
         self.renderer.set_still_cache(kept);
         // The recipes make High's fire and Ultra's flashes by the same tier.
-        self.effects.set_tier(tier);
-        self.siege.set_marks_tier(tier);
+        self.effects.set_tier(quality.tier);
+        self.siege.set_marks_tier(quality.tier);
         let sheets = self.renderer.effect_sheets();
         self.effects.set_sheets(sheets);
         self.siege.set_sheets(sheets);
@@ -3312,7 +3346,7 @@ impl Running {
                     // The realistic look's own mist (weather.wgsl) lies on the
                     // water already, without puffs that the banks cut.
                     (
-                        if gc_render::Renderer::realistic() {
+                        if gc_render::draws_ground_fog(quality.tier) {
                             0.0
                         } else {
                             self.atmosphere.mist()
@@ -3332,8 +3366,9 @@ impl Running {
                 );
                 // Gut Fog: a bank is a patch of the same mist, on any ground,
                 // pale and sickly, that follows the bank as it drifts.
+                // (The realistic look draws the banks as fog: `set_gut_fog`.)
                 let banks = self.world.gut_fog().banks();
-                if !banks.is_empty() {
+                if !banks.is_empty() && !gc_render::draws_ground_fog(quality.tier) {
                     let reach = gc_sim::gut_fog::BANK_TILES as f32;
                     let in_bank = |p: Vec2| {
                         (banks.iter())
@@ -3402,7 +3437,7 @@ impl Running {
         if fx_speed > 0.0 {
             let (reveal, fog) = (self.reveal_all, &self.fog);
             let fire_dt = dt.as_secs_f32() * fx_speed;
-            let t = self.world.terrain();
+            let standing = standing!(self);
             for p in self.world.flood().rivers().jam_fires() {
                 let at = from_fx_vec(p);
                 if at.distance_squared(view_focus) > view_distance * view_distance
@@ -3410,7 +3445,7 @@ impl Running {
                 {
                     continue;
                 }
-                let water = river_debris::surface(heightmap, t, p);
+                let water = standing.water_surface(at);
                 self.effects
                     .blaze(glam::Vec3::new(at.x, water, at.y), 1.6, fire_dt);
             }
@@ -3470,7 +3505,7 @@ impl Running {
             glows.clear();
         }
         // Bursts of light (Ultra) the viewer sees, with the same sight filter.
-        let (tier_now, shed_now) = resolution::drawn(self.preset(), self.governor.level());
+        let now_drawn = self.quality();
         let mut flashes = self.effects.take_flashes();
         let mut heats = self.effects.take_heats();
         let sees =
@@ -3483,7 +3518,7 @@ impl Running {
             // reduced shake, and the big ones are rationed (`Lights::flash`).
             let settings = self.menu.settings();
             if lights::flashes_lit(
-                tier_now == gc_render::Tier::Ultra,
+                now_drawn.tier == gc_render::Tier::Ultra,
                 settings.clarity,
                 settings.reduced_shake,
             ) {
@@ -3503,7 +3538,7 @@ impl Running {
         effects::in_sight_stamps(
             &mut stamps,
             showing,
-            shed_now >= gc_render::SHED_MARKS_AT,
+            now_drawn.shed >= gc_render::SHED_MARKS_AT,
             |tile| reveal || fog.sees_tile(tile),
         );
         self.renderer
@@ -3515,7 +3550,7 @@ impl Running {
             view_focus,
             view_distance,
             ambient::touches::dusk_of(look.sun_dir().y),
-            lights::light_cap(tier_now == gc_render::Tier::Ultra, shed_now),
+            lights::light_cap(now_drawn.tier == gc_render::Tier::Ultra, now_drawn.shed),
         );
         self.renderer.set_lights(&lights);
         // The air over fires and blasts, bent in the composite (High and

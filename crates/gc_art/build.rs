@@ -32,12 +32,15 @@ fn main() {
     if cfg!(unix) && assets.join("revamp/LOOSE").exists() {
         println!("cargo:rustc-cfg=loose_models");
     }
-    // The revamp's trees, bushes and rocks, and the factions' ground textures.
+    // The revamp's trees, bushes and rocks, the factions' ground textures and
+    // the portraits of its models, with the name of each cell.
     // In folders of their own: the packs in `revamp` itself are joined with
     // the models.
     for (var, pack) in [
         ("PLANTS", "plants/scenery.pak"),
         ("FACTION_GROUND", "faction-ground/faction-ground.pak"),
+        ("NEW_PORTRAITS", "portraits/portraits.png"),
+        ("NEW_PORTRAITS_LIST", "portraits/portraits.txt"),
     ] {
         let mut path = assets.join("revamp").join(pack);
         println!("cargo:rerun-if-changed={}", path.display());

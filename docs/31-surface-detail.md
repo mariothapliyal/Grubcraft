@@ -124,7 +124,7 @@ The adapter preference (a discrete GPU before an integrated one), the `Capabilit
 
 ## Water, stage 2: a surface of its own (2026-12-25, the realistic look)
 
-With `GC_REAL=1`, on High and Ultra, the ground no longer paints the water into itself. The ground is drawn as a dry bed and the water is a mesh laid over it, so the bed, reeds, stones and wading soldiers are all seen through it, and it can swell, freeze, run low or stand in a moat without the ground knowing. The standard tiers and the old look keep the water of stage 1.
+With `GC_REAL=1` the ground no longer paints the water into itself. The ground is drawn as a dry bed and the water is a mesh laid over it, so the bed, reeds, stones and wading soldiers are all seen through it, and it can swell, freeze, run low or stand in a moat without the ground knowing. The standard tiers and the old look keep the water of stage 1.
 
 ### How it is drawn (`water.rs`, `shaders/water.wgsl`)
 
@@ -139,7 +139,12 @@ With `GC_REAL=1`, on High and Ultra, the ground no longer paints the water into 
 
 ### What the rules can tell it
 
-`Renderer::set_river_low` (how far below its level a tile runs, as below a dam), `set_water_tiles` (ice and the holes in it) and `set_channels` (a dug moat or channel and how full it is). The game calls `set_channels` (below); low rivers and thick ice wait for the graphics side of the water rules.
+`Renderer::set_river_low` (how far below its level a tile runs, as below a dam), `set_water_tiles` (ice and the holes in it) and `set_channels` (a dug moat or channel and how full it is). In a match:
+
+- **Rivers** (`gc_game/src/river_watch.rs`, `RiverPicture`): ten times a second it reads how each river tile stands over or under its line, and sends what changed. A river below a closed dam is drawn low, with its bed and banks bare, and fills again when the spillway opens.
+- **Thick ice** grows over the deep river and its fords in about three seconds once it bears troops, and goes the same way. A match joined in a hard winter starts frozen. A hole is ragged, with plates of ice afloat in it, and shows only once the viewer has the tile in sight, so it doesn't tell of an army in the fog.
+- **On the ice** men, the fallen, marks, banners and standards are drawn at the ice's height, on frozen fords and, once it is thick, on the deep river. In a hole they are in the water, and in a low river they wade where it is drawn. One place works out every such height, on a deck, bank, ditch, ice or water: `standing.rs`.
+- The lower tiers and the old look don't draw low water or thick ice: a bared bed is shown under the river's usual water there.
 
 ### Ditches: the ground cut under moats (`ground_cut.rs`)
 
@@ -160,7 +165,7 @@ The game digs what the rules say: each finished channel tile gives its piece of 
 - **On an earth bank** men are drawn up its slope and over its crest, and in a dry moat down on its bed. A frozen one keeps its water under ice, and they walk on that.
 - Where the water is the old kind (High and Ultra without `GC_REAL`, and the lower tiers) a full moat shows the piece with water modelled in it.
 
-`MOAT_SCENE=out.gcr cargo test --release -p gc_game moat_scene -- --ignored` records a match to look at: workers dig a two-wide moat with a bend from the river, with a palisade, a gate and an earth bank, and six regiments march out over the causeway and back. Seen there: the moat fills from the river as it is dug, and the regiments cross with none stuck.
+`MOAT_SCENE=out.gcr cargo test --release -p gc_game moat_scene -- --ignored` records a match to look at: workers dig a two-wide moat with a bend from the river, with a palisade, a gate and an earth bank, and six regiments march out over the causeway and back. Seen there: the moat fills from the river as it is dug, and the regiments cross with none stuck. `MOAT_FACTION=Brood` (`Concord`, `Choir`) has another faction dig it, and `MOAT_WINTER=1` plays on till the river and the moat freeze, the army crosses the ice and a regiment too heavy for it breaks through.
 
 ### What it costs
 
@@ -799,7 +804,7 @@ The sixth stage of the graphics plan: Ultra's sun shadows get three looks, and U
 **What reaches the GPU, and when**
 
 - *Far map, unchanged in size.* The sun's shadow map stays 2048 by 2048 (`SHADOW_SIZE`). Its lookup on Ultra is now PCSS-lite (below). The shader text is spliced in `shadow_ultra.wgsl` by `shadow_ultra.rs` behind the Ultra entries of `world.wgsl`, so no shared shader file changed. Standard and High get neither the splice nor the new bindings.
-- *Near map.* A second 2048 by 2048 `Depth16` map (8 MiB, `near_map_bytes`) is bound at binding 25, with a 112-byte `NearShadow` uniform at binding 26. It covers a square of 24 to 40 tiles (`near_side`: the zoom times 0.7, rounded up to a multiple of 4 and clamped), centred on the point the camera looks at (where the view ray is the camera's zoom distance from the eye); for a ride or first person (`Air::ride`, set by the game) it is centred 0.3 of its side (7 to 12 tiles) ahead of the eye along the ground. The centre snaps to whole texels, so the square does not swim as the camera moves. It has the same light orientation and depth range as the far map. It is redrawn every frame, and only when Ultra is drawn, the look is not shed, the sun is above 0.03 of its length (`NEAR_SUN_LOW`) and the camera is no more than 220 tiles from what it looks at (`NEAR_REACH`; farther, the square would be a sliver of the view). The near pass draws the terrain chunks the square touches, and every scenery caster, soldier and box that the far map's pass draws (no culling to the square). The scene's texels are about 0.012 to 0.02 tile. The pass is timed as `shadow near`; the timing table grew from 32 to 36 queries (`MAX_QUERIES`).
+- *Near map.* A second 2048 by 2048 `Depth16` map (8 MiB, `shadows::map_bytes`) is bound at binding 25, with a 112-byte `NearShadow` uniform at binding 26. It covers a square of 24 to 40 tiles (`near_side`: the zoom times 0.7, rounded up to a multiple of 4 and clamped), centred on the point the camera looks at (where the view ray is the camera's zoom distance from the eye); for a ride or first person (`Air::ride`, set by the game) it is centred 0.3 of its side (7 to 12 tiles) ahead of the eye along the ground. The centre snaps to whole texels, so the square does not swim as the camera moves. It has the same light orientation and depth range as the far map. It is redrawn every frame, and only when Ultra is drawn, the look is not shed, the sun is above 0.03 of its length (`NEAR_SUN_LOW`) and the camera is no more than 220 tiles from what it looks at (`NEAR_REACH`; farther, the square would be a sliver of the view). The near pass draws the terrain chunks the square touches, and every scenery caster, soldier and box that the far map's pass draws (no culling to the square). The scene's texels are about 0.012 to 0.02 tile. The pass is timed as `shadow near`; the timing table grew from 32 to 36 queries (`MAX_QUERIES`).
 - *Light shafts.* No new map. The world's `finish` marches twelve steps along the view ray through the air, spaced as t to the power 1.5 (the last covers an eighth of the reach) and jittered by interleaved gradient noise of the ray direction. The phase is Henyey-Greenstein with g 0.5 (`SHAFT_ANISOTROPY`). What is added is the sun's colour times a strength times (the lit share of the steps minus `SHAFT_BASE`, 0.85); the strength is the look's shafts knob times the phase times the air's thickness, capped at 0.7 (`SHAFT_MOST`). So fully lit air is lifted a little (by up to 0.15 x 0.7 = about 0.1 of the sun's colour, a haze toward the sun), shadowed air has light taken off, and no pixel keeps less than 0.7 of its colour (`SHAFT_LEAST`; the first version let it fall to 0.45, which crushed first person to black). The reach is 100 tiles (`SHAFT_REACH` in `lib.rs`, with `SHAFT_SCATTER`), and the strength is scaled by the look's shafts knob. On Ultra with the strategy camera the marched shafts replace the screen-space shafts of the composite (`lib.rs` zeroes them where the near uniform's shaft strength is above 0). A ride or first person has no marched shafts and keeps its screen-space ones.
 
 **Ultra only, and what each look needs**
@@ -891,7 +896,7 @@ Lavapipe at 1280 by 720, `--gpu-times --no-governor`, 40 frames, GPU time per fr
 
 ## The factions' ground (2026-12-25)
 
-In the realistic look on Ultra, the ground of each faction's land (docs/33) is
+In the realistic look, the ground of each faction's land (docs/33) is
 drawn from textures: twelve kits, three a faction, in
 `assets/revamp/faction-ground/faction-ground.pak`. The pack goes in git no more than the
 revamp's other packs do, and without it the lands look as they did.

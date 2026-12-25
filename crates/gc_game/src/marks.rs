@@ -49,17 +49,19 @@ impl Running {
         let terrain = self.world.terrain();
         let in_wood = |p| terrain.cover(p) == gc_sim::Cover::Wood;
         let heightmap = &self.heightmap;
-        // Arrows that come down in the water are lost, and so are those that
+        // Arrows that come down in the water are lost (or on its ice, which
+        // goes at the thaw from under them), and so are those that
         // land on a building (the picture has no roof or wall to stick them
         // in, and a shaft showing through a wall would look wrong).
         // Only buildings the viewer is shown, so arrows don't trace hidden
         // ones.
         let world = &self.world;
+        let standing = standing!(self);
         let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
         let dry = |p: Vec2| {
             let ground = heightmap.height_at(p.x, p.y);
             (ground >= heightmap.water_at(p.x, p.y) && !buildings::covers(world, shown, p))
-                .then_some(ground)
+                .then(|| standing.height(p))
         };
         // What happened while catching up online is old news.
         let old_news = self.online.is_some() && self.menu.net().catching_up();
@@ -134,8 +136,7 @@ impl Running {
                         self.puppets.shot_down(target, flight.dir, lost);
                         if self.reveal_all || self.world.sees(self.sandbox.side, target) {
                             let p = from_fx_vec(at);
-                            let ground = self.heightmap.height_at(p.x, p.y);
-                            let spot = glam::Vec3::new(p.x, ground, p.y);
+                            let spot = glam::Vec3::new(p.x, standing.height(p), p.y);
                             let (missile, shots) = told.unwrap_or_default();
                             if !matches!(missile, Missile::Arrow | Missile::Bolt) {
                                 let n = if missile.is_light() {
@@ -151,7 +152,7 @@ impl Running {
                                 };
                                 for k in 0..n {
                                     let p = if n == 1 { p } else { flight.at(k, 1.0) };
-                                    let y = self.heightmap.height_at(p.x, p.y);
+                                    let y = standing.height(p);
                                     let fx = self.effects.recipes();
                                     missile.burst(fx, glam::Vec3::new(p.x, y, p.y), false, size);
                                 }
@@ -227,8 +228,8 @@ impl Running {
                         && !(f.charge > 0 && foe.index < regiment.index)
                     {
                         let p = from_fx_vec(r.position).lerp(from_fx_vec(f.position), 0.5);
-                        let ground = self.heightmap.height_at(p.x, p.y);
-                        self.effects.charge_hit(glam::Vec3::new(p.x, ground, p.y));
+                        let at = glam::Vec3::new(p.x, standing.height(p), p.y);
+                        self.effects.charge_hit(at);
                         self.cinema.blow(p, focus, distance, cinema::CHARGE_HIT);
                         self.director.note(p, director::CHARGE_HIT);
                     }
@@ -335,8 +336,8 @@ impl Running {
                 Event::Cast { at, .. } => {
                     let p = from_fx_vec(at);
                     if self.reveal_all || self.fog.sees_tile((p.x as i32, p.y as i32)) {
-                        let ground = self.heightmap.height_at(p.x, p.y);
-                        self.effects.cast(glam::Vec3::new(p.x, ground, p.y));
+                        let at = glam::Vec3::new(p.x, standing.height(p), p.y);
+                        self.effects.cast(at);
                     }
                 }
                 Event::Surrendered {
@@ -485,7 +486,7 @@ impl Running {
                             && !self.menu.settings().clarity
                             && self.viewer.is_none()
                         {
-                            let ground = self.heightmap.height_at(at.x, at.y);
+                            let ground = standing.height(at);
                             self.effects
                                 .strike_at(glam::Vec3::new(at.x, ground, at.y), distance);
                         }

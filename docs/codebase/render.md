@@ -70,6 +70,10 @@ its shader text must not change by accident: `the_standard_text_has_none_of_the_
 guards it. High and Standard are two texts of one file; both sets of pipelines can exist at once,
 one of them in `OtherLooks`. Ultra splices more text in and adds packs loaded from disk.
 
+In the realistic look (`GC_REAL=1`) Standard is not used: Battery, Balanced and High draw at
+`Tier::High` with the Ultra ground, and `Quality::spend` (a `Spend`) says how much of the look each
+pays for. The table is in docs/12, "The realistic look at each setting".
+
 The governor (`quality.rs`) sheds Ultra and High looks one step at a time when the GPU is late:
 shafts first, then the near shadow map, then soft shadow edges, then smaller things. Balanced can
 lower the world's resolution. A new expensive look needs a step in `SHED_ORDER` and a lane to

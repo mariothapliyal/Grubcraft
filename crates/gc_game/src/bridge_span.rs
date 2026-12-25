@@ -159,12 +159,6 @@ impl Decks {
         Some(span.floor(along) + DECK_TOP)
     }
 
-    /// How far over the ground there, `ground` high, what stands at `p` is
-    /// raised: up to the deck if a bridge is there.
-    pub fn raise(&self, p: Vec2, ground: f32) -> f32 {
-        self.top_at(p).map_or(0.0, |top| (top - ground).max(0.0))
-    }
-
     /// Where a soldier standing at `p` is drawn and how high the deck is
     /// there: off its edge and the rail, where the corner of a tile sticks
     /// out past them. None off a bridge, and on a bank (`wet` is whether
@@ -225,36 +219,47 @@ impl Decks {
 
     /// Lay the flat marks from `first` on (one regiment's plate and
     /// outlines) on the decks they cross, not on the water under those:
-    /// each cut into pieces about a tile across and lifted onto the deck.
+    /// each cut into pieces about a tile across and raised by `up` there.
     /// Where any lies on a deck, the pieces out over `water` beside it are
-    /// left out. `ground` is the height marks are drawn from.
+    /// left out. `everywhere` is whether `up` raises marks off the decks too
+    /// (a frozen river's ice).
     pub fn carry(
         &self,
         marks: &mut Vec<BoxInstance>,
         first: usize,
-        ground: &dyn Fn(Vec2) -> f32,
+        up: &dyn Fn(Vec2) -> f32,
         water: &dyn Fn(Vec2) -> bool,
+        everywhere: bool,
     ) {
-        if self.places.is_empty() || !self.near(&marks[first..]) {
-            return;
-        }
         let on_deck = |m: &BoxInstance| cut_up(m).any(|c| self.has(tile_of(Vec2::from(c.pos))));
-        if !marks[first..].iter().any(on_deck) {
+        let decked = !self.places.is_empty()
+            && self.near(&marks[first..])
+            && marks[first..].iter().any(on_deck);
+        if !decked && !everywhere {
             return;
         }
-        let whole = marks.split_off(first);
-        marks.extend(whole.iter().flat_map(cut_up).filter_map(|m| {
-            let at = Vec2::from(m.pos);
-            let up = match self.top_at(at) {
-                Some(top) => top + 0.01 - ground(at),
-                None if water(at) => return None,
-                None => 0.0,
-            };
-            Some(BoxInstance {
-                lift: m.lift + up,
-                ..m
-            })
-        }));
+        for mark in marks.split_off(first) {
+            let from = marks.len();
+            let mut raised = decked;
+            marks.extend(cut_up(&mark).filter_map(|m| {
+                let at = Vec2::from(m.pos);
+                let on = self.has(tile_of(at));
+                if decked && !on && water(at) {
+                    return None;
+                }
+                let up = up(at) + if on { 0.01 } else { 0.0 };
+                raised |= up != 0.0;
+                Some(BoxInstance {
+                    lift: m.lift + up,
+                    ..m
+                })
+            }));
+            // One that lies on plain ground stays whole.
+            if !raised {
+                marks.truncate(from);
+                marks.push(mark);
+            }
+        }
     }
 
     /// Whether any of `marks` may reach a bridge.
@@ -951,8 +956,9 @@ mod tests {
             lift: 0.0,
         };
         let water = |p: Vec2| (3.0..9.0).contains(&p.x);
+        let up = |p: Vec2| decks.top_at(p).map_or(0.0, |top| top - WATER);
         let mut marks = vec![plate(30.0), plate(6.0)];
-        decks.carry(&mut marks, 1, &|_| WATER, &water);
+        decks.carry(&mut marks, 1, &up, &water, false);
         assert_eq!(marks[0].size, [5.0, 0.05, 4.0]);
         // Five across: the outer two are over the water, and left out.
         assert_eq!(marks.len(), 1 + 3 * 4);
@@ -962,8 +968,13 @@ mod tests {
         }
         // One that crosses no deck is left whole.
         let mut far = vec![plate(30.0)];
-        decks.carry(&mut far, 0, &|_| WATER, &water);
+        decks.carry(&mut far, 0, &up, &water, false);
         assert_eq!(far.len(), 1);
+        // On a frozen river the pieces on its ice are raised.
+        let ice = |p: Vec2| if p.x < 30.0 { 0.5 } else { 0.0 };
+        decks.carry(&mut far, 0, &ice, &water, true);
+        assert_eq!(far.len(), 5 * 4);
+        assert!(far.iter().all(|m| m.lift == ice(Vec2::from(m.pos))));
     }
 
     #[test]

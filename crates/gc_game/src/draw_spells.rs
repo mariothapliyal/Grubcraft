@@ -20,9 +20,8 @@ impl Running {
             return;
         }
         let world = &self.world;
-        let hm = &self.heightmap;
-        let ground =
-            |p: Vec2| Vec3::new(p.x, hm.height_at(p.x, p.y).max(hm.water_at(p.x, p.y)), p.y);
+        let standing = standing!(self);
+        let ground = |p: Vec2| Vec3::new(p.x, standing.height(p), p.y);
         let sees = |p: Vec2| {
             self.reveal_all || self.fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32))
         };
@@ -136,8 +135,8 @@ impl Running {
             self.renderer.set_spells(&[], &[]);
             return;
         }
-        let hm = &self.heightmap;
-        let ground = |p: Vec2| hm.height_at(p.x, p.y).max(hm.water_at(p.x, p.y));
+        let standing = standing!(self);
+        let ground = |p: Vec2| standing.height(p);
         let foot = |l: &crate::siege::Look| Vec3::new(l.centre().x, l.base, l.centre().y);
         for l in downs {
             // Under a stone hall's roof there is a fire lit; a wall is only
@@ -175,8 +174,9 @@ impl Running {
         else {
             return;
         };
+        let standing = standing!(self);
         for prop in husks {
-            let ground = self.heightmap.drawn_height(prop.pos.x, prop.pos.y);
+            let ground = standing.base(prop.pos);
             crate::props::put(art, model, prop, ground);
         }
     }

@@ -27,7 +27,7 @@ struct Globals {
     sun_view_proj: mat4x4<f32>,
     // x: how far to push the lookup out along the surface normal (tiles),
     // y: 1 with shadows on, z: where shadows start fading toward the map's
-    // edge (`SHADOW_FADE` in shadows.rs)
+    // edge (`SHADOW_FADE` in shadows.rs), w: see `finer`
     shadow: vec4<f32>,
     // The camera's view backwards, for the sky.
     inv_view_proj: mat4x4<f32>,
@@ -87,6 +87,9 @@ struct Globals {
     // tiles, zw its cells per tile; then two words of bits a cell.
     light_area: vec4<f32>,
     light_cells: array<vec4<u32>, 128>,
+    // The Gut Fog's banks (`Renderer::set_gut_fog`): xy the middle, z the
+    // reach, w the ground's height there, in tiles; a reach of 0 for none.
+    gut: array<vec4<f32>, 4>,
 //#endif
 };
 
@@ -142,6 +145,13 @@ fn ghost_shade(clip: vec4<f32>, n: vec3<f32>, world: vec3<f32>, tint: vec3<f32>)
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
+
+// A texture coordinate's derivatives are taken times this: textures are read
+// as finely as the frames gathered over time show them, not as the smaller
+// frame drawn would (1 when no frames are gathered).
+fn finer() -> f32 {
+    return g.shadow.w;
+}
 @group(0) @binding(1) var heightmap: texture_2d<u32>;
 @group(0) @binding(2) var shadow_map: texture_depth_2d;
 @group(0) @binding(3) var shadow_sampler: sampler_comparison;
@@ -523,6 +533,12 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     return min(1.0 - exp(-tau), BANK_MOST * mist);
 }
 
+// The Gut Fog, which the painted look draws as puffs (weather.wgsl has the
+// realistic look's).
+fn gut_fog(c: vec3<f32>, world: vec3<f32>, dist: f32) -> vec3<f32> {
+    return c;
+}
+
 //#endif
 // Fade lit colour into the air, which is warmer toward the sun. Its colours
 // are in the HDR scale.
@@ -538,7 +554,7 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     if g.quality.x > 0.5 {
         amount = 1.0 - (1.0 - amount) * (1.0 - fog_bank(world, dist));
     }
-    let out = mix(c, mix(g.fog.rgb, g.haze.rgb, toward), amount);
+    let out = mix(gut_fog(c, world, dist), mix(g.fog.rgb, g.haze.rgb, toward), amount);
     // No world colour past the ceiling before the samples are averaged: one
     // blazing sample would drag its whole pixel to white (docs/30:55). A
     // Globals value, so a display with more headroom can raise it.
@@ -1792,8 +1808,8 @@ fn cut_face(ground: GroundMat, cut: f32) -> GroundMat {
 @fragment
 fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     // Derivatives first, while control flow is uniform.
-    let dpx = dpdx(in.world) * FINER;
-    let dpy = dpdy(in.world) * FINER;
+    let dpx = dpdx(in.world) * finer();
+    let dpy = dpdy(in.world) * finer();
     let pixel = max(length(dpx.xz), length(dpy.xz));
     let h0 = height_at(in.world.xz);
     // One call to `light_ground`, whichever ground it is: each call is a copy
@@ -1855,8 +1871,8 @@ fn oct_wrap(v: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
-    let dpx = dpdx(in.world) * FINER;
-    let dpy = dpdy(in.world) * FINER;
+    let dpx = dpdx(in.world) * finer();
+    let dpy = dpdy(in.world) * finer();
     let pixel = max(length(dpx.xz), length(dpy.xz));
     // Deep water's ground is never stored, and never read back.
     let h0 = height_at(in.world.xz);
@@ -1889,8 +1905,8 @@ fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
-    let dpx = dpdx(in.world) * FINER;
-    let dpy = dpdy(in.world) * FINER;
+    let dpx = dpdx(in.world) * finer();
+    let dpy = dpdy(in.world) * finer();
     let pixel = max(length(dpx.xz), length(dpy.xz));
     let h0 = height_at(in.world.xz);
     let at = vec2<i32>(in.clip.xy);
@@ -4589,9 +4605,30 @@ fn material_maps(maps: u32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> Ma
     }
 }
 
+struct SideWorn {
+    albedo: vec3<f32>,
+    shine: vec3<f32>,
+}
+
+// How the realistic look wears a side's colour: `albedo` and `shine` of a
+// surface whose material flags are `maps`. Men have a tone each, a siege
+// engine its own and a building none.
+fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, maps: u32, side: vec3<f32>, tone: f32, metal: f32, team: f32) -> SideWorn {
+    if is_engine(tone) {
+        return SideWorn(mix(engine_paint(albedo, side), albedo, team), shine);
+    }
+    if abs(tone) <= 0.004 {
+        return SideWorn(weathered(albedo, metal), shine);
+    }
+    if (maps & GLASSY) != 0u {
+        return SideWorn(side_glass(albedo, side, team), side_glass(shine, side, team));
+    }
+    return SideWorn(side_cloth(albedo, side, metal, team), shine);
+}
+
 @fragment
 fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
-    let maps = material_maps(in.maps, in.uv, dpdx(in.uv) * FINER, dpdy(in.uv) * FINER);
+    let maps = material_maps(in.maps, in.uv, dpdx(in.uv) * finer(), dpdy(in.uv) * finer());
     let a = maps.a;
     let b = maps.b;
     let e = maps.e;
@@ -4606,9 +4643,10 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
         a.a,
     );
     var shine = e.rgb;
-    if REAL && (in.maps & GLASSY) != 0u && abs(tone) > 0.004 && !is_engine(tone) {
-        albedo = side_glass(albedo, in.team_color, a.a);
-        shine = side_glass(shine, in.team_color, a.a);
+    if REAL {
+        let worn = side_worn(albedo, shine, in.maps, in.team_color, tone, e.a, a.a);
+        albedo = worn.albedo;
+        shine = worn.shine;
     }
     // Surface detail over the baked atlas: the pattern's grain at its own
     // repeat, which shades the colour, leans the normal, shifts the roughness

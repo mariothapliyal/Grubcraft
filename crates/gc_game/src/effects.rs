@@ -507,6 +507,18 @@ impl Field {
         }
     }
 
+    /// `amount` embers drifting up from within `spread` of `pos`.
+    pub fn cinders(&mut self, pos: Vec3, spread: f32, amount: f32) {
+        self.fx.embers(pos, spread, amount);
+    }
+
+    /// The ground heaving up round `pos`, for `dt` seconds.
+    pub fn heave(&mut self, pos: Vec3, radius: f32, dt: f32) {
+        if self.fx.chance(9.0 * dt) {
+            self.impact(pos, radius, 2.0, 5.0, 0.9);
+        }
+    }
+
     /// A torch held at `pos`, for `dt` seconds.
     pub fn torch(&mut self, pos: Vec3, dt: f32) {
         self.fx.torch(pos, dt);

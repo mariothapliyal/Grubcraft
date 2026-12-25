@@ -1,16 +1,18 @@
 //! Smooth edges and full resolution from many frames, for the realistic look:
-//! the world is drawn with one sample a pixel, smaller than the screen and
-//! moved by a part of a pixel each frame, and `shaders/temporal.wgsl` gathers
-//! the frames into one picture of the screen's size. It takes the place of the
-//! multisampling, at under half of what a frame costs with it.
+//! the world is drawn with one sample a pixel, smaller than the screen
+//! (`Spend::size`) and moved by a part of a pixel each frame, and
+//! `shaders/temporal.wgsl` gathers the frames into one picture of the screen's
+//! size. It takes the place of the multisampling, at under half of what a
+//! frame costs with it.
 //!
 //! `GC_TEMPORAL=0` turns it off, to compare.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DMat4, Mat4, Vec2, Vec3};
 
-/// The world's size as a share of the screen's, each way.
-pub(crate) const SHARE: f32 = 0.67;
+/// The smallest the world is drawn, as a share of the screen each way: the
+/// gathered frames fill in more than one frame scaled up could.
+pub(crate) const LEAST_SHARE: f32 = 0.4;
 /// How much the gathered picture is sharpened (`Cinema::sharpen`).
 pub(crate) const SHARPEN: f32 = 0.5;
 /// How many places the picture is moved through before they come round again:
