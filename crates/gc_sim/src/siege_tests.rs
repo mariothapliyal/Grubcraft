@@ -15,8 +15,8 @@ use crate::scenario::DRILL_UNITS;
 use crate::siege::{
     ADD_SECS, ATTACKER_PERCENT, BOUND_SUPPLY, BeaconSetup, CHEST_GRUB_PER_MIN,
     CHEST_MARROW_PER_MIN, EXTRA_SECS, HUT_HOLD_SECS, HoldingKind, HoldingSetup, KEEP_HOLD_SECS,
-    LineSetup, PAY_SECS, ROAD_POINTS, ReliefSetup, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup,
-    TAKE_SECS, TOWER_CAP, WaySetup, WorkSetup,
+    LineSetup, PAY_SECS, ROAD_POINTS, ReliefSetup, STORES_LEAST_PERCENT, SUPPLY_BASE,
+    SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS, TOWER_CAP, WaySetup, WorkSetup,
 };
 use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, StructureView, Trap, WallTwist};
 use crate::test_util::{order, spawn};
@@ -279,6 +279,28 @@ fn the_war_chest_pays_every_five_seconds_the_attackers_more() {
 }
 
 #[test]
+fn the_defenders_stores_run_down_over_the_clock() {
+    let mut w = world();
+    let mut log = Vec::new();
+    let stores = |w: &World| w.siege_view().unwrap().stores;
+    let before = w.bank(A).unwrap().supply_cap;
+    assert_eq!(stores(&w), 100);
+    run(&mut w, CLOCK_SECS / 2, &mut log);
+    let half = 100 - (100 - STORES_LEAST_PERCENT) / 2;
+    assert_eq!(stores(&w), half);
+    assert_eq!(w.bank(A).unwrap().supply_cap, before, "not the attackers'");
+    assert_eq!(
+        w.bank(D1).unwrap().supply_cap,
+        (SUPPLY_BASE + SUPPLY_PER_HOLDING) * half / 100
+    );
+    // Time put on the clock doesn't fill them, and they stop at the least.
+    run(&mut w, CLOCK_SECS / 2 - 1, &mut log);
+    w.siege.as_mut().unwrap().clock_end += 600 * TICKS_PER_SECOND;
+    run(&mut w, 60, &mut log);
+    assert_eq!(stores(&w), STORES_LEAST_PERCENT);
+}
+
+#[test]
 fn nobody_gathers_or_lays_a_new_hall_and_towers_are_capped() {
     let mut w = world();
     let worker = spawn(&mut w, D1, WORKERS, 60, 100);
@@ -371,7 +393,8 @@ fn taking_a_holding_shakes_the_defenders_adds_time_and_raises_supply() {
         w.bank(A).unwrap().supply_cap,
         attackers(SUPPLY_BASE + SUPPLY_PER_HOLDING)
     );
-    assert_eq!(w.bank(D1).unwrap().supply_cap, SUPPLY_BASE);
+    let stores = w.siege_view().unwrap().stores;
+    assert_eq!(w.bank(D1).unwrap().supply_cap, SUPPLY_BASE * stores / 100);
 }
 
 #[test]

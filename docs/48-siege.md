@@ -100,6 +100,8 @@ An aimed move needs one of the side's regiments or holdings within 24 tiles of i
 
 **Acts fall for good.** Once the attackers hold half an act's ground or more, and the defenders neither hold nor are taking any of it, the act falls: its ground is locked to the attackers, and ground nobody took goes with it (with the time it would have added). The defenders fall back in good order: their broken regiments rally and none rout for 20 s.
 
+**The stores run down.** The defenders are shut in. Their pay and their supply cap fall evenly from full to 50% over the clock the match started with, and stay there; the Siege panel says how much is left. The defence is strongest at the start and thinnest at the end, so holding ground early buys time and every attack after it costs the garrison more. What holdings pay is not cut. Regiments over the shrunken cap stay: the garrison just can't replace them. Added because attackers seldom won between even computer players: they took the first ground and then met a garrison that refilled as fast as they did until the clock ran out.
+
 **Extra time.** When the clock runs out with attackers in the keep the Siege goes on, 5 minutes at most, until they hold it or are driven out.
 
 ### Real use

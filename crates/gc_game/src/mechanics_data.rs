@@ -1372,6 +1372,14 @@ fn siege_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Stores",
+        format!(
+            "The defenders' pay and supply cap fall evenly to {}% over the clock the match starts with",
+            siege::STORES_LEAST_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
         "Take",
         format!(
             "Stand within {} for {}",

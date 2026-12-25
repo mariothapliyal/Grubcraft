@@ -129,15 +129,13 @@ impl Move {
         (self as u8) < 4
     }
 
-    /// Its price: (Grub, Marrow). The attackers' are mostly Marrow, which a
-    /// siege heaps up, so the council never costs them the army that has to
-    /// go through the breach.
+    /// Its price: (Grub, Marrow).
     pub fn cost(self) -> (u32, u32) {
         match self {
-            Move::Bombardment => (1500, 1500),
-            Move::Mine => (1000, 1000),
-            Move::FreshHost => (1000, 2000),
-            Move::GreatAssault => (500, 1500),
+            Move::Bombardment => (3500, 400),
+            Move::Mine => (2500, 200),
+            Move::FreshHost => (3000, 300),
+            Move::GreatAssault => (2000, 300),
             Move::ArrowStorm => (3000, 300),
             Move::Masons => (2500, 200),
             Move::Townsfolk => (2500, 200),

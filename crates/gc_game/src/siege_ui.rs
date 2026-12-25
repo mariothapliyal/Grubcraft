@@ -56,6 +56,11 @@ pub fn news_line(name: &str, by_me: bool, lost: bool, attackers: bool, held: boo
 pub const BEACON_TIP: &str =
     "Light the beacon you hold. A relief army comes about 6 minutes later.";
 
+/// What is left of the defenders' stores, as the panel says it.
+fn stores_line(percent: u32) -> String {
+    format!("Defenders' stores: {percent}%")
+}
+
 /// A beacon's line in the panel: "Beacon: unlit", "Beacon lit: relief in
 /// 3:12" (`left` ticks to go), "Relief has come", or "No relief came"
 /// (`came`: how many of its regiments came, once its time came).
@@ -332,7 +337,7 @@ impl Running {
             })
             .collect();
         let now = self.world.tick_count();
-        let mut beats: Vec<String> = Vec::new();
+        let mut beats = vec![stores_line(view.stores)];
         for b in self.world.siege_beacons() {
             let left = b.lit.map_or(0, |(_, comes)| comes.saturating_sub(now));
             beats.push(beacon_line(b.lit.is_some(), b.came, left));

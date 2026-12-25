@@ -72,6 +72,10 @@ pub const START_STORE: (u32, u32) = (5000, 1500);
 pub const ATTACKER_PERCENT: u32 = 130;
 /// How often the chest pays, seconds.
 pub const PAY_SECS: u32 = 5;
+/// The defenders are shut in: their stores run down evenly from full to
+/// this many percent over the clock the match started with, and stay there.
+/// Their chest and their supply cap are this share of what they were.
+pub const STORES_LEAST_PERCENT: u32 = 50;
 /// What each holding pays its holder a minute, on top.
 pub const HOLDING_GRUB_PER_MIN: u32 = 200;
 pub const HOLDING_MARROW_PER_MIN: u32 = 50;
@@ -370,6 +374,9 @@ pub struct SiegeView {
     pub keep_held: u32,
     /// The attackers' share of the chest and the supply cap, percent.
     pub attacker_percent: u32,
+    /// What is left of the defenders' stores: their share of the chest and
+    /// the supply cap, percent.
+    pub stores: u32,
     /// How many acts have fallen.
     pub acts_fallen: u8,
     /// Whether the clock has run out with the attackers in the last
@@ -400,6 +407,10 @@ pub struct Siege {
     /// Ticks the attackers have held the last objective.
     pub(crate) keep_held: u32,
     pub(crate) attacker_percent: u32,
+    /// The clock the match started with, ticks; 0 for none.
+    clock: u32,
+    /// What is left of the defenders' stores, percent.
+    pub(crate) stores: u32,
     /// Towers each player has laid.
     pub(crate) towers_laid: [u8; MAX_PARTIES],
     pub(crate) beacons: Vec<Beacon>,
@@ -438,6 +449,8 @@ impl Siege {
             clock_end: setup.clock_ticks,
             keep_held: 0,
             attacker_percent: setup.attacker_percent,
+            clock: setup.clock_ticks,
+            stores: 100,
             towers_laid: [0; MAX_PARTIES],
             beacons: (setup.beacons.iter().take(MAX_BEACONS))
                 .map(|&b| Beacon {
@@ -494,12 +507,22 @@ impl Siege {
     }
 
     /// Player `p`'s share of the chest and of the supply cap, percent:
-    /// `attacker_percent` for an attacker, 100 for a defender.
+    /// `attacker_percent` for an attacker, what is left of the stores for a
+    /// defender.
     fn share(&self, p: PlayerId) -> u32 {
         if self.attacks(p) {
             self.attacker_percent
         } else {
-            100
+            self.stores
+        }
+    }
+
+    /// The defenders' stores `now` battle ticks in (see
+    /// [`STORES_LEAST_PERCENT`]).
+    fn eat_stores(&mut self, now: u32) {
+        if self.clock > 0 {
+            let gone = u64::from(100 - STORES_LEAST_PERCENT) * u64::from(now.min(self.clock));
+            self.stores = 100 - (gone / u64::from(self.clock)) as u32;
         }
     }
 
@@ -541,6 +564,7 @@ impl Siege {
             clock_end: (self.clock_end > 0).then_some(self.clock_end),
             keep_held: self.keep_held,
             attacker_percent: self.attacker_percent,
+            stores: self.stores,
             acts_fallen: self.acts_fallen,
             extra_time: self.extra_time,
         }
@@ -552,6 +576,7 @@ impl Siege {
         h.u32(self.clock_end);
         h.u32(self.keep_held);
         h.u32(self.attacker_percent);
+        h.u32(self.stores);
         for n in self.towers_laid {
             h.u8(n);
         }
@@ -776,6 +801,10 @@ impl crate::World {
             }
         }
         self.acts_fall();
+        let now = self.battle_ticks();
+        if let Some(siege) = &mut self.siege {
+            siege.eat_stores(now);
+        }
         self.pay_the_chest();
         let caps = self.siege.as_ref().map(Siege::supply_caps);
         if let (Some(c), Some(caps)) = (&mut self.conquest, caps) {
