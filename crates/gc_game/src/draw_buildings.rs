@@ -539,9 +539,14 @@ impl Running {
             let look = fall.look;
             // (A bridge comes down in the pieces it was laid in.)
             let falls = fall.age >= 0.0 && look.role != gc_sim::structures::Role::Bridge;
-            let Some(wreck) = art.wrecks.of(look.building).filter(|_| falls) else {
+            let wreck = art.wreck(look.building, look.finished);
+            let Some(wreck) = wreck.filter(|_| falls) else {
                 continue;
             };
+            // Once all of it has come to rest it is drawn from kept meshes.
+            let rest = fall.age > crate::wreck::AT_REST
+                && fall.sunk == 0.0
+                && fall.in_a_row.fract() == 0.0;
             let [r, g, b] = look.colour;
             let lying: Vec<_> = wreck
                 .lying(
@@ -557,14 +562,18 @@ impl Running {
             for l in lying {
                 // (Drawn from its origin, which is not where the piece is.)
                 let at = Vec3::new(look.centre().x, look.base, look.centre().y);
-                let still = art.clips.pose(l.model, Action::Idle, time);
+                let steady = art.steady[l.model].filter(|_| rest);
+                let still = steady.or_else(|| art.clips.pose(l.model, Action::Idle, time));
                 let (Some(spot), Some(pose)) = (art.place(l.model, 1.0, at), still) else {
                     continue;
                 };
                 let mut flags = models::pose_flags(pose, 0, false);
                 [flags[2], flags[3]] = l.tip;
-                let floor = look.base - ground(l.pos.x, l.pos.y);
-                art.buckets.push(
+                // It lands on the ground where it comes down, which may lie
+                // lower or higher than the building's floor.
+                let down = (ground(l.on.x, l.on.y) - look.base) * l.landed;
+                let floor = look.base + down - ground(l.pos.x, l.pos.y);
+                art.buckets.push_building(
                     l.model,
                     spot,
                     SoldierInstance {
@@ -577,6 +586,7 @@ impl Running {
                         scale: 1.0,
                         ..Default::default()
                     },
+                    steady.is_some(),
                 );
             }
         }
@@ -604,7 +614,8 @@ impl Running {
         for fall in self.siege.sinking() {
             // (Not one that breaks into pieces, once it does.)
             let breaks = self.buildings.is_bridge(fall.building)
-                || (art.wrecks.of(fall.building)).is_some_and(crate::wreck::Wreck::breaks);
+                || (art.wreck(fall.building, fall.finished))
+                    .is_some_and(crate::wreck::Wreck::breaks);
             if breaks && fall.going {
                 continue;
             }
@@ -743,8 +754,9 @@ impl Running {
             }
             // At rest (built, unshaken, not alight) it is drawn from kept
             // meshes: the models that hold one pose are.
-            let at_rest =
-                s.finished() && !self.siege.shaking(s.handle) && !siege::burns(s.hp, s.max_hp);
+            let alight = siege::burns(s.hp, s.max_hp)
+                && (art.looks.wall_kit_for(s.building)).is_none_or(wall_kit::WallKit::takes_fire);
+            let at_rest = s.finished() && !self.siege.shaking(s.handle) && !alight;
             if !pieces.is_empty() {
                 let highlight = if picked.contains(&s.handle) { 40 } else { 0 };
                 let (shake, rise) = self.siege.jolt(s.handle);

@@ -38,12 +38,12 @@ struct Placed {
 /// around `centre`.
 fn scene(art: &Art, models: &Models<'_>, centre: Vec2) -> Vec<Placed> {
     let soldiers: Vec<usize> = (0..models.models.len())
-        .filter(|&m| !models.models[m].is_still())
+        .filter(|&m| !models.models[m].is_still() && !models.models[m].replaced())
         .filter(|&m| art.clips.death(m, f32::INFINITY, None, 0).is_some())
         .take(4)
         .collect();
     let still: Vec<usize> = (0..models.models.len())
-        .filter(|&m| art.steady[m].is_some())
+        .filter(|&m| art.steady[m].is_some() && !models.models[m].replaced())
         .take(4)
         .collect();
     assert!(!soldiers.is_empty(), "no soldier has a death clip");

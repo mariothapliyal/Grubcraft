@@ -29,10 +29,11 @@ and, a few times a second, fills a grid for the renderer, four bytes a tile:
 | A | spare |
 
 The land is not a ring round each building. It spreads from tile to tile
-(`Land::spread`), spending a source's reach on the ground it crosses, and the
+(`land::spread`), spending a source's reach on the ground it crosses, and the
 ground costs more in some patches than in others, the same every match. So it
 runs out in tongues, falls short in bays, and goes round what is in its way.
-Nothing lies on water or cliffs, and they stop the Clans' and the Concord's
+Nothing lies on water or cliffs (the map's own water: ice, a flood or a
+bridge changes nothing), and they stop the Clans' and the Concord's
 land. The Brood's and the Choir's shows where they can build, so theirs
 carries on past a river and never runs past its reach. The last tiles thin to
 nothing (4 for the Clans and the Concord, 2.5 for the others). A building
@@ -46,7 +47,8 @@ is under 0.05; where there is cover it gathers the four nearest kinds too).
 
 The cover creeps: it grows 0.3 of a full cover a second when a building links
 and fades at 0.6 a second when one is lost, so the land spreads and withdraws
-instead of switching. The very first look at a map shows the land as it
+instead of switching. Where it heads is worked out on a thread of its own when
+a building is finished or lost, and taken up at the next redraw. The very first look at a map shows the land as it
 stands, so loading a game does not replay the growth. Once the cover has
 stopped moving and the sources are the same, nothing is recomputed or
 uploaded, so a settled land costs nothing between changes. It runs on

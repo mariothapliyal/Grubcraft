@@ -258,6 +258,7 @@ impl Art {
             },
             buckets: Buckets {
                 of: vec![Vec::new(); count * BUCKETS],
+                used: Vec::with_capacity(count * BUCKETS),
                 count: 0,
             },
             ghost: None,
@@ -271,8 +272,7 @@ impl Art {
     /// where `pixel_scale` is the camera's (`RtsCamera::pixel_scale` for a
     /// viewport of the window's height).
     pub fn begin(&mut self, eye: Vec3, forward: Vec3, pixel_scale: f32, cull: Cull) {
-        self.buckets.of.iter_mut().for_each(Vec::clear);
-        self.buckets.count = 0;
+        self.buckets.clear();
         self.ghost = None;
         self.view = LodView {
             eye,
@@ -281,6 +281,17 @@ impl Art {
             cull,
             force: self.view.force,
         };
+    }
+
+    /// What a building of this type breaks into as it comes down, if its
+    /// pack has the pieces and it stood `finished`: one going up falls as
+    /// the little there is of it.
+    pub fn wreck(
+        &self,
+        building: gc_sim::BuildingId,
+        finished: bool,
+    ) -> Option<&crate::wreck::Wreck> {
+        (self.wrecks.at(self.looks.place(building))).filter(|_| finished)
     }
 
     /// How tall each model is.
@@ -340,9 +351,9 @@ impl Art {
         };
         self.full.clear();
         self.full.extend(
-            (self.buckets.of.iter().enumerate())
-                .filter(|(_, b)| !b.is_empty())
-                .map(|(k, _)| (figure(k), k)),
+            (self.buckets.used.iter())
+                .map(|&k| k as usize)
+                .map(|k| (figure(k), k)),
         );
         self.full.sort_unstable();
         let eye = Vec2::new(self.view.eye.x, self.view.eye.z);
@@ -385,6 +396,8 @@ fn bucket_of(model: usize, spot: Spot) -> usize {
 /// and whether they are dead or stand still ([`BUCKETS`]).
 pub struct Buckets {
     of: Vec<Vec<SoldierInstance>>,
+    /// Those that hold any: a few hundred of some fifty thousand.
+    used: Vec<u32>,
     /// Figures in them all.
     count: usize,
 }
@@ -423,7 +436,17 @@ impl Buckets {
         }
     }
 
+    fn clear(&mut self) {
+        for k in self.used.drain(..) {
+            self.of[k as usize].clear();
+        }
+        self.count = 0;
+    }
+
     fn put(&mut self, bucket: usize, figure: SoldierInstance) {
+        if self.of[bucket].is_empty() {
+            self.used.push(bucket as u32);
+        }
         self.of[bucket].push(figure);
         self.count += 1;
     }

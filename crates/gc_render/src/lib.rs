@@ -835,6 +835,9 @@ pub struct Renderer {
     /// Counts the ground's reshapings (`set_terrain`, `set_river_water`),
     /// which the kept shadow map is drawn again after.
     land_changes: u64,
+    /// Counts the maps (`set_terrain`), after which the frames gathered over
+    /// time start anew. A river that rises or a ditch is no new picture.
+    maps: u64,
     shadow_sampler: wgpu::Sampler,
     /// Soft edges for the fog map, and the ground tint blended between
     /// its texels.
@@ -1661,15 +1664,19 @@ impl Renderer {
             source: wgpu::ShaderSource::Wgsl(rock::world_source_for(first_high).into()),
         });
 
-        let hdr_format = if small_hdr {
+        // (Frames gathered over time smooth the edges instead of the
+        // multisampling below, where they are. The gathering reads the marks
+        // that clouds and lights leave in the alpha, which the small format
+        // does not have.)
+        let gathers = options.msaa >= 4 && temporal::wanted();
+        let hdr_format = if small_hdr && !gathers {
             wgpu::TextureFormat::Rg11b10Ufloat
         } else {
             wgpu::TextureFormat::Rgba16Float
         };
         // Anti-aliasing needs the HDR image drawn multisampled and resolved.
-        // (Frames gathered over time smooth the edges instead, where they are.)
-        let temporal = (options.msaa >= 4 && temporal::wanted())
-            .then(|| temporal::Temporal::new(&device, (config.width, config.height)));
+        let temporal =
+            gathers.then(|| temporal::Temporal::new(&device, (config.width, config.height)));
         let samples = {
             let f = adapter.get_texture_format_features(hdr_format);
             let ok = options.msaa >= 4
@@ -1873,6 +1880,7 @@ impl Renderer {
             sun_chunks_before: ChunkList::default(),
             chunk_changes: 0,
             land_changes: 0,
+            maps: 0,
             shadow_sampler,
             soft_sampler,
             rock,
@@ -2880,6 +2888,7 @@ impl Renderer {
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.land_changes += 1;
+        self.maps += 1;
         // A new map is a new match: nothing of the last one's stays kept.
         if let Some(models) = &mut self.soldiers.models {
             models.forget_still();
@@ -3663,8 +3672,8 @@ impl Renderer {
             let size = self.world_size();
             match &mut self.temporal {
                 Some(t) => {
-                    let land = self.land_changes;
-                    let begun = t.begin(&self.queue, frame.view_proj, frame.camera_pos, land, size);
+                    let map = self.maps;
+                    let begun = t.begin(&self.queue, frame.view_proj, frame.camera_pos, map, size);
                     self.post_targets.now = t.now();
                     begun
                 }

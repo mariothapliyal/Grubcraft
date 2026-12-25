@@ -60,7 +60,7 @@ fn place(i: u32) -> Vec2 {
 struct Seen {
     view_proj: Mat4,
     eye: Vec3,
-    land: u64,
+    map: u64,
 }
 
 /// The way `view_proj` looks.
@@ -318,14 +318,14 @@ impl Temporal {
     }
 
     /// Start a frame seen through `view_proj` from `eye`, the world drawn at
-    /// `drawn`'s size; `land` changes with the map. Returns the matrix to draw
+    /// `drawn`'s size; `map` changes with the map. Returns the matrix to draw
     /// it with, and a number from 0 to 1 for noise that changes every frame.
     pub fn begin(
         &mut self,
         queue: &wgpu::Queue,
         view_proj: Mat4,
         eye: Vec3,
-        land: u64,
+        map: u64,
         drawn: (u32, u32),
     ) -> (Mat4, f32) {
         self.frame = self.frame.wrapping_add(1);
@@ -333,7 +333,7 @@ impl Temporal {
         let size = Vec2::new(drawn.0 as f32, drawn.1 as f32);
         let moved = place(self.frame) / size;
         let past = self.seen.filter(|s| {
-            s.land == land
+            s.map == map
                 && s.eye.distance(eye) < CUT_TILES
                 && forward(s.view_proj).dot(forward(view_proj)) > CUT_TURN
         });
@@ -360,7 +360,7 @@ impl Temporal {
         self.seen = Some(Seen {
             view_proj,
             eye,
-            land,
+            map,
         });
         (
             shifted(view_proj, moved),

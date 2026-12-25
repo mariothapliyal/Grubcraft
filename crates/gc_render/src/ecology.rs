@@ -90,11 +90,14 @@ pub(crate) fn texels(
         .collect();
     // A 3 by 3 blur, so the filtered texel does not show the tile grid.
     let soft = blur3(&raw, side);
+    // (Nothing else reads the patches, and they take a while to work out.)
+    let real = crate::real::on();
     soft.iter()
         .enumerate()
         .map(|(i, &[m, e])| {
             let at = [(i % side) as f32 + 0.5, (i / side) as f32 + 0.5];
-            [byte(m), byte(e), 0, byte(patches(at, m))]
+            let dry = if real { byte(patches(at, m)) } else { 0 };
+            [byte(m), byte(e), 0, dry]
         })
         .collect()
 }

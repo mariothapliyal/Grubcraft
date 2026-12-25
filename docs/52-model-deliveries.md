@@ -1,6 +1,6 @@
 # 52 · Model deliveries
 
-How a hand-made model gets into a pack: what a delivery holds, the check it must pass, and the baker's settings for it. Built 2026-12-25 for the graphics revamp. Models from before it bake to the same bytes as ever, and the game draws nothing from this page until the renderer changes [at the end](#what-the-renderer-must-change) are made.
+How a hand-made model gets into a pack: what a delivery holds, the check it must pass, and the baker's settings for it. Built 2026-12-25 for the graphics revamp. Models from before it bake to the same bytes as ever (but for a pack with matched kills, which also gets a table of their halves), and the game draws nothing from this page until the renderer changes [at the end](#what-the-renderer-must-change) are made.
 
 ## What a delivery is
 

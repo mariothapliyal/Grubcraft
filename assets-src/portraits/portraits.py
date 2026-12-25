@@ -3,15 +3,16 @@
 portraits.py OUT [--only NAME ...] [--faction ember] [--new] [--part K/N] [--samples 40]
 portraits.py OUT --sheet          joins what is there into atlases and a picture to look at
 
-Names, order, 96 px cells, angles, framing and upgrade pips are those of tools/gc_artbake/src/portraits (names.txt is
-assets/portraits.txt).  For each name, in OUT/<faction>/: <Name>.png (96, on the backdrop), large/<Name>.png (384, on the
+Names, order, 96 px cells, angles, framing and upgrade pips are those of tools/gc_artbake/src/portraits (the names are
+read from assets/portraits.txt).  For each name, in OUT/<faction>/: <Name>.png (96, on the backdrop), large/<Name>.png (384, on the
 backdrop), cut/<Name>.png (96, clear ground and the soft dark line, as today's atlas), cut-large/<Name>.png (384, clear)."""
 import argparse, math, os, re, sys, glob
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 HERE = os.path.dirname(os.path.abspath(__file__)); REVAMP = os.environ.get('REVAMP', '/mnt/project-files/assets-src/revamp'); BIG, CELL, COLUMNS = 384, 96, 16
 CLOTH = (172, 160, 142)
-names = [l.split('\t') for l in open(f'{HERE}/names.txt').read().splitlines()]; ORDER = [n for n, _ in names]; MODEL = dict(names); UNITS = set(ORDER[:ORDER.index('Clan Hall')])
+NAMES = f'{HERE}/../../assets/portraits.txt'
+names = [l.split('\t') for l in open(NAMES).read().splitlines()]; ORDER = [n for n, _ in names]; MODEL = dict(names); UNITS = set(ORDER[:ORDER.index('Clan Hall')])
 FIRST = dict(ember='Clan Hall', brood='Hive', choir='Spire', concord='Counting House'); S = list(FIRST)
 def faction(n):
     if n in ORDER[5:19]: return 'wild'
@@ -141,7 +142,7 @@ def sheet(out):
             if os.path.exists(p): Z.paste(Image.open(p).convert('RGBA'), (i % COLUMNS * CELL, i // COLUMNS * CELL))
             elif not sub: lost.append(n)
         Z.save(f'{out}/atlas/{kind}.png')
-    open(f'{out}/atlas/portraits.txt', 'w').write(open(f'{HERE}/names.txt').read()); open(f'{out}/atlas/missing.txt', 'w').write('\n'.join(lost) + '\n'); print(len(ORDER) - len(lost), 'of', len(ORDER), 'missing:', ', '.join(lost))
+    open(f'{out}/atlas/portraits.txt', 'w').write(open(NAMES).read()); open(f'{out}/atlas/missing.txt', 'w').write('\n'.join(lost) + '\n'); print(len(ORDER) - len(lost), 'of', len(ORDER), 'missing:', ', '.join(lost))
 # ---- Blender
 def render(n, ps, png, samples):
     import bpy

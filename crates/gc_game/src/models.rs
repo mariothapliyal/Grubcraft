@@ -946,11 +946,13 @@ pub struct Look {
 }
 
 /// The tone byte a unit's body is drawn with: a siege engine, whole or
-/// wrecked, has one of its own, which no man is given.
+/// wrecked, has one of its own, which no man is given. Nor is he given the
+/// neutral one: the realistic look takes that for a building, without his
+/// side's colours.
 pub fn tone_of(tone: u8, engine: bool) -> u8 {
     match tone {
         _ if engine => gc_render::TONE_ENGINE,
-        gc_render::TONE_ENGINE => gc_render::TONE_NEUTRAL + 1,
+        gc_render::TONE_ENGINE | gc_render::TONE_NEUTRAL => gc_render::TONE_NEUTRAL + 1,
         tone => tone,
     }
 }

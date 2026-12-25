@@ -43,7 +43,7 @@ fn main() {
         ("NEW_PORTRAITS_LIST", "portraits/portraits.txt"),
     ] {
         let mut path = assets.join("revamp").join(pack);
-        println!("cargo:rerun-if-changed={}", path.display());
+        watch(&path);
         if !path.exists() {
             // They are not in git: an empty file does without.
             path = out_dir.join(format!("no-{var}"));
@@ -54,13 +54,19 @@ fn main() {
     // The battle effects' picture sheets (`gc_artbake --effects`), which are
     // not in the repository yet: an empty file where there are none.
     let effects = assets.join("revamp/effects/effects.pak");
-    // (Cargo takes a missing file for a changed one, every time.)
-    if effects.exists() {
-        println!("cargo:rerun-if-changed={}", effects.display());
-    }
+    watch(&effects);
     let sheets = std::fs::read(&effects).unwrap_or_default();
     let sheets = write_afresh(&out_dir, "effects", &sheets);
     println!("cargo:rustc-env=EFFECTS={}", slashed(&sheets));
+}
+
+/// Run this again when `path` changes, if it is there: cargo takes a missing
+/// file for a changed one, and would join the packs and build the game anew
+/// every time.
+fn watch(path: &Path) {
+    if path.exists() {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
 }
 
 /// Join the soldier pack (`assets/models.pak`) and every building pack
@@ -82,7 +88,8 @@ fn join_models(assets: &Path, out_dir: &Path) -> PathBuf {
     packs.extend(more);
     // The revamp's packs, after everything their models replace.
     let revamp = assets.join("revamp");
-    println!("cargo:rerun-if-changed={}", revamp.display());
+    // (Its folder tells of the ones inside it too.)
+    watch(if revamp.exists() { &revamp } else { assets });
     let mut new: Vec<PathBuf> = std::fs::read_dir(&revamp)
         .into_iter()
         .flatten()
@@ -113,17 +120,11 @@ fn join_models(assets: &Path, out_dir: &Path) -> PathBuf {
     for path in &new {
         println!("cargo:rerun-if-changed={}", path.display());
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let old = joined.models.len();
-        if let Err(e) = with_models(&bytes, |m| joined.append(m).map_err(|e| e.to_string())) {
+        // A new model takes the old one's name; the game finds models by it.
+        let added = |m: &Models<'_>| joined.append_over(m).map_err(|e| e.to_string());
+        if let Err(e) = with_models(&bytes, added) {
             eprintln!("error: {}: {e}", path.display());
             std::process::exit(1);
-        }
-        // A new model takes the old one's name; the game finds models by it.
-        let (before, added) = joined.models.split_at_mut(old);
-        for o in before {
-            if added.iter().any(|n| n.name() == o.name()) {
-                o.name[0] = b'~';
-            }
         }
     }
     let mut pack = gc_assets::PackWriter::new();

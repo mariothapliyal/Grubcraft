@@ -87,7 +87,7 @@ impl Plants {
             return Err("this GPU has no BC7 textures".into());
         }
         let mut up = crate::upload::Uploader::new(device, queue);
-        let materials = Materials::upload(&mut up, m, true, halved);
+        let materials = Materials::upload(&mut up, m, true, halved)?;
         let mut vertices = m.vertices.to_vec();
         let mut models = Vec::with_capacity(m.models.len());
         for (r, &sway) in m.models.iter().zip(sways) {

@@ -929,7 +929,7 @@ impl Looks {
     }
 
     /// Where building type `building` is in the tables here.
-    fn place(&self, building: BuildingId) -> usize {
+    pub(crate) fn place(&self, building: BuildingId) -> usize {
         let id = usize::from(building);
         self.places.get(id).copied().unwrap_or(id)
     }
@@ -1015,7 +1015,7 @@ impl Looks {
     /// has.
     fn worn(&self, s: &StructureView) -> Option<usize> {
         let hp = crate::siege::health(s.hp, s.max_hp);
-        let looks = self.hurt.get(usize::from(s.building))?;
+        let looks = self.hurt.get(self.place(s.building))?;
         (looks.iter().zip(HURT_BELOW).rev())
             .filter(|&(_, below)| hp < below)
             .find_map(|(&look, _)| look)

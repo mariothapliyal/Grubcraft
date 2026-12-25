@@ -5,6 +5,7 @@
 use glam::{Mat4, Vec3};
 
 use crate::{Hdr, Target, make_pipeline};
+use wgpu::util::DeviceExt;
 
 /// A patch's side, tiles.
 const PATCH: f32 = 4.0;
@@ -15,6 +16,10 @@ const FULL: f32 = 24.0;
 const REACH: f32 = 100.0;
 /// Past this distance a blade is one triangle.
 const PLAIN: f32 = 20.0;
+/// Vertices of a blade nearer than that, and the triangles they make. The
+/// GPU works each vertex out once, where three lone triangles took nine.
+const NEAR_VERTICES: u32 = 5;
+const NEAR_BLADE: [u16; 9] = [0, 1, 2, 2, 1, 3, 2, 3, 4];
 /// The tallest a blade stands over the ground, for culling.
 const TALL: f32 = 0.8;
 /// The most patches drawn.
@@ -27,8 +32,10 @@ type Patch = [f32; 4];
 pub(crate) struct Grass {
     pipeline: wgpu::RenderPipeline,
     patches: wgpu::Buffer,
-    /// Each patch's vertices to draw.
-    counts: Vec<u32>,
+    /// The corners of a patch's near blades, in triangles.
+    corners: wgpu::Buffer,
+    /// Each patch's blades to draw, and whether they are near.
+    counts: Vec<(u32, bool)>,
 }
 
 /// The share of the blades that may stand at `eye` tiles (the shader's).
@@ -51,6 +58,9 @@ impl Grass {
         shader: &wgpu::ShaderModule,
         hdr: Hdr,
     ) -> Grass {
+        let corners: Vec<u16> = (0..BLADES as u16)
+            .flat_map(|blade| NEAR_BLADE.map(|c| blade * NEAR_VERTICES as u16 + c))
+            .collect();
         Grass {
             pipeline: make_pipeline(
                 device,
@@ -70,6 +80,11 @@ impl Grass {
                 size: (MOST * size_of::<Patch>()) as u64,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
+            }),
+            corners: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("grass blades"),
+                contents: bytemuck::cast_slice(&corners),
+                usage: wgpu::BufferUsages::INDEX,
             }),
             counts: Vec::new(),
         }
@@ -123,9 +138,9 @@ impl Grass {
         let patches: Vec<Patch> = found
             .iter()
             .map(|&(near, [x, z])| {
-                let verts = if near < PLAIN { 9 } else { 3 };
+                let verts = if near < PLAIN { NEAR_VERTICES } else { 3 };
                 let blades = (BLADES as f32 * share(near) * kept).ceil() as u32;
-                self.counts.push(blades.min(BLADES) * verts);
+                self.counts.push((blades.min(BLADES), near < PLAIN));
                 [x, z, verts as f32, kept]
             })
             .collect();
@@ -142,10 +157,17 @@ impl Grass {
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, self.patches.slice(..));
-        for (i, &count) in self.counts.iter().enumerate() {
-            pass.draw(0..count, i as u32..i as u32 + 1);
+        pass.set_index_buffer(self.corners.slice(..), wgpu::IndexFormat::Uint16);
+        let mut triangles = 0;
+        for (i, &(blades, near)) in self.counts.iter().enumerate() {
+            let patch = i as u32..i as u32 + 1;
+            if near {
+                pass.draw_indexed(0..blades * NEAR_BLADE.len() as u32, 0, patch);
+            } else {
+                pass.draw(0..blades * 3, patch);
+            }
+            triangles += u64::from(blades) * if near { NEAR_BLADE.len() as u64 / 3 } else { 1 };
         }
-        let vertices: u64 = self.counts.iter().map(|&c| u64::from(c)).sum();
-        (self.counts.len() as u32, vertices / 3)
+        (self.counts.len() as u32, triangles)
     }
 }

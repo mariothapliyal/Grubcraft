@@ -654,6 +654,13 @@ impl Running {
                     continue;
                 }
                 let lift = lifted(t) + flight.arc(TowerShot::Arrows, t);
+                // Those the camera does not see take none of the models' room.
+                let up = hm.drawn_height(at.x, at.y) + lift;
+                if (self.art.as_ref()).is_some_and(|art| {
+                    !(art.view.cull).sees(glam::Vec3::new(at.x, up, at.y), field::ARROW_SIZE[2])
+                }) {
+                    continue;
+                }
                 if models < field::MAX_ARROW_MODELS
                     && let Some(art) = self.art.as_mut()
                     && let Some(model) = art.props.missiles[missile as usize].or(art.props.arrow)

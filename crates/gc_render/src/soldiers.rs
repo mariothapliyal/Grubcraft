@@ -388,11 +388,15 @@ fn share(use_: &[u8], shared: u8) -> Option<(Vec<Laid>, [[u32; 2]; LODS])> {
 /// can: a level is copied out only where it would not lie together.
 fn level_vertices(m: &Models<'_>) -> Levels {
     let mut out = Levels {
-        vertices: Vec::new(),
-        indices: Vec::new(),
-        models: Vec::new(),
+        vertices: Vec::with_capacity(m.vertices.len()),
+        indices: Vec::with_capacity(m.indices.len()),
+        models: Vec::with_capacity(m.models.len()),
     };
     for r in m.models {
+        if r.replaced() {
+            out.models.push(Default::default());
+            continue;
+        }
         let mesh = |lod: usize| {
             let [first, count] = r.lods[lod];
             &m.indices[first as usize..(first + count) as usize]
@@ -2175,7 +2179,7 @@ pub(crate) fn upload(
             mapped_at_creation: false,
         })
     };
-    let levels = level_vertices(m);
+    let mut levels = level_vertices(m);
     // The skinning pass's bindings must hold the vertices (see
     // `vertex_split`), and the buffer itself must fit.
     let count = levels.vertices.len() as u64;
@@ -2201,6 +2205,9 @@ pub(crate) fn upload(
         bytemuck::cast_slice(&levels.indices),
         wgpu::BufferUsages::INDEX,
     );
+    // Hundreds of megabytes with all the art, done with before the maps.
+    levels.vertices = Vec::new();
+    levels.indices = Vec::new();
     let origins = empty(
         "skin origins",
         MAX_SOLDIER_INSTANCES * 4,
@@ -2254,7 +2261,7 @@ pub(crate) fn upload(
         && bank_layers(m)
             .iter()
             .all(|&n| n <= device.limits().max_texture_array_layers);
-    let materials = Materials::upload(&mut up, m, textures, halved);
+    let materials = Materials::upload(&mut up, m, textures, halved)?;
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("soldier materials"),
         mag_filter: wgpu::FilterMode::Linear,
@@ -2499,9 +2506,9 @@ pub(crate) struct Materials {
     banks: [Bank; BANK_SIDES.len()],
     table: wgpu::Buffer,
     arrays: [wgpu::Texture; BANK_SIDES.len()],
-    /// Each material's record, and its first layer in its array. Empty when
-    /// the models draw without maps.
-    places: Vec<(MaterialRecord, u32)>,
+    /// Each material's record, and its first layer in its array, if any
+    /// model wears it. Empty when the models draw without maps.
+    places: Vec<(MaterialRecord, Option<u32>)>,
     /// How many times the maps' sides are halved.
     halved: u8,
 }
@@ -2512,18 +2519,39 @@ fn bank_of(side: u32) -> usize {
     fits.unwrap_or(BANK_SIDES.len() - 1)
 }
 
+/// Which of `m`'s materials a model that may be drawn wears: not those of
+/// models others have replaced alone, which would fill the GPU for nothing.
+fn worn(m: &Models<'_>) -> Vec<bool> {
+    let mut worn = vec![false; m.materials()];
+    for r in m.models.iter().filter(|r| !r.replaced()) {
+        let own = &m.vertices[r.first_vertex as usize..][..r.vertex_count as usize];
+        for v in own.iter().filter(|v| v.material > 0) {
+            worn[r.painted_with(v) - 1] = true;
+        }
+    }
+    worn
+}
+
+/// The materials of `m` that are worn, by number.
+fn worn_materials(m: &Models<'_>) -> impl Iterator<Item = (usize, MaterialRecord)> {
+    (worn(m).into_iter().enumerate())
+        .filter(|&(_, worn)| worn)
+        .map(|(n, _)| (n, m.material(n)))
+}
+
 /// How many layers each array of `m`'s maps has.
 fn bank_layers(m: &Models<'_>) -> [u32; BANK_SIDES.len()] {
     let mut layers = [0; BANK_SIDES.len()];
-    for r in (0..m.materials()).map(|n| m.material(n)) {
+    for (_, r) in worn_materials(m) {
         layers[bank_of(r.side)] += r.layers() as u32;
     }
     layers
 }
 
-/// Bytes of all of `m`'s maps, whether or not it holds them itself.
+/// Bytes of all of `m`'s maps that are worn, whether or not it holds them
+/// itself.
 fn map_bytes(m: &Models<'_>) -> u64 {
-    let blocks: usize = (0..m.materials()).map(|n| m.material(n).blocks()).sum();
+    let blocks: usize = worn_materials(m).map(|(_, r)| r.blocks()).sum();
     (blocks * size_of::<Block>()) as u64
 }
 
@@ -2578,7 +2606,7 @@ impl Materials {
         m: &Models<'_>,
         textures: bool,
         halved: u8,
-    ) -> Materials {
+    ) -> Result<Materials, String> {
         let layers = if textures { bank_layers(m) } else { [0; 3] };
         let arrays: [wgpu::Texture; BANK_SIDES.len()] = std::array::from_fn(|k| {
             let (format, side) = match layers[k] {
@@ -2603,13 +2631,14 @@ impl Materials {
         let mut table = [0u32; MAX_MATERIALS];
         let mut next = [0; BANK_SIDES.len()];
         let mut places = Vec::new();
-        let drawn = if textures { m.materials() } else { 0 };
-        for (n, entry) in table.iter_mut().enumerate().take(drawn) {
-            let r = m.material(n);
-            let k = bank_of(r.side);
-            *entry = table_entry(k, next[k], &r);
-            places.push((r, next[k]));
-            next[k] += r.layers() as u32;
+        if textures {
+            places.extend((0..m.materials()).map(|n| (m.material(n), None)));
+            for (n, r) in worn_materials(m) {
+                let k = bank_of(r.side);
+                table[n] = table_entry(k, next[k], &r);
+                places[n].1 = Some(next[k]);
+                next[k] += r.layers() as u32;
+            }
         }
         let buffer = up.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("material table"),
@@ -2639,10 +2668,9 @@ impl Materials {
             halved,
         };
         if !m.textures.is_empty() {
-            let put = materials.put(up, 0, m);
-            debug_assert_eq!(put, Ok(()), "a pack's own maps fit it");
+            materials.put(up, 0, m)?;
         }
-        materials
+        Ok(materials)
     }
 
     /// Upload the maps of `m`, whose materials are those from `first` on in
@@ -2653,7 +2681,7 @@ impl Materials {
         }
         let own = (0..m.materials()).map(|n| m.material(n));
         let places = self.places.get(first..first + own.len());
-        let alike = |places: &&[(MaterialRecord, u32)]| {
+        let alike = |places: &&[(MaterialRecord, Option<u32>)]| {
             let look = |r: &MaterialRecord| (r.side, r.seasons, r.flags);
             places
                 .iter()
@@ -2668,6 +2696,9 @@ impl Materials {
             return Err("a glow layer of half size is not drawn yet".into());
         }
         for (r, &(_, at)) in own.zip(places) {
+            let Some(at) = at else {
+                continue;
+            };
             let k = bank_of(r.side);
             // A map bigger than its array leaves its largest mips behind, as do
             // all of them where the maps are halved.
