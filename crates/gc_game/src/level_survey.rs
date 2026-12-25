@@ -121,7 +121,13 @@ pub(crate) fn meet(
         let steady = gc_ai::conquest::opening::find("Steady");
         let yardstick = env_number("SURVEY_YARDSTICK", Difficulty::Veteran.index() as u64);
         let yardstick = Difficulty::from_index(yardstick as usize);
-        minds.add(game.mind(them, yardstick, 0, steady));
+        // (`SURVEY_EVEN=1`: with a personality and an opening of its own, as
+        // the side surveyed has, so equal levels come out even.)
+        let (temper, opening) = match std::env::var_os("SURVEY_EVEN") {
+            Some(_) => (temper, None),
+            None => (0, steady),
+        };
+        minds.add(game.mind(them, yardstick, temper, opening));
     }
     game.open(&mut world, World::tick);
     let start = game.map.starts()[them];
@@ -387,7 +393,7 @@ fn line(name: &str, mets: &[&Met]) {
 /// Every level, faction and personality, over `SURVEY_SEEDS` seeds from
 /// `SURVEY_FROM` on Ribcage Pass and a grown Medium land, against a player
 /// who does nothing and against a Veteran. `SURVEY_FOE=Idle` plays one
-/// foe, `SURVEY_LEVELS=02` some levels, `SURVEY_OPENING=Steady` one opening,
+/// foe, `SURVEY_LEVELS=02` some levels, `SURVEY_SIDES=2` some factions, `SURVEY_OPENING=Steady` one opening,
 /// and `SURVEY_FULL=1` prints each match and personality. The Veteran is an
 /// Ember Clans one: `SURVEY_MIRROR=1` gives it the other side's faction, and
 /// `SURVEY_YARDSTICK=2` makes it a General.
@@ -400,6 +406,7 @@ fn level_survey() {
     let minutes = env_number("SURVEY_MINUTES", 20) as u32;
     let only = std::env::var("SURVEY_FOE").unwrap_or_default();
     let picked = std::env::var("SURVEY_LEVELS").unwrap_or_default();
+    let sides = std::env::var("SURVEY_SIDES").unwrap_or_default();
     let full = std::env::var_os("SURVEY_FULL").is_some();
     let medium = gc_ui::lobby::MapSize::Medium.conquest_tiles();
     // `SURVEY_MAP=0` plays the small map alone, 1 the grown one.
@@ -417,6 +424,9 @@ fn level_survey() {
                 continue;
             }
             for f in Faction::ALL {
+                if !sides.is_empty() && !sides.contains(&(f as usize).to_string()) {
+                    continue;
+                }
                 for temper in 0..2 {
                     for seed in from..from + seeds {
                         for map in maps.clone() {
@@ -454,6 +464,9 @@ fn level_survey() {
             }
             line(&format!("{} (all)", level.name()), &of(None, None));
             for f in Faction::ALL {
+                if of(Some(f), None).is_empty() {
+                    continue;
+                }
                 line(&format!("  {f:?}"), &of(Some(f), None));
                 for t in (0..2).filter(|_| full) {
                     let who = gc_ai::personality::pick(f, t);

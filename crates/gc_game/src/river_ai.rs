@@ -276,7 +276,8 @@ fn computer_players_clear_jams_off_their_bridges_and_mend_them() {
     let mut hackers = Vec::new();
     let fighter = Kit::of(&real.data, &real.table, SIDES[1]).fighter;
     let mut fighters = Vec::new();
-    let end = 4 * 60 * TICKS_PER_SECOND;
+    // (Its worker keeps off until its soldiers have seen the hackers off.)
+    let end = 6 * 60 * TICKS_PER_SECOND;
     while world.tick_count() < end {
         cmds.clear();
         minds.tick(&world, &mut cmds);
