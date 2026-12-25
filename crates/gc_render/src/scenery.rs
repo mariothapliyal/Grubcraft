@@ -486,6 +486,7 @@ impl SceneryGpu {
                 .collect(),
         });
         self.draws.clear();
+        self.caster_draws.clear();
         self.still_version += 1;
         Ok(())
     }

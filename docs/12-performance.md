@@ -116,6 +116,17 @@ What each dial saves, from Ultra on the Ember base, one at a time to Battery's v
 
 A wood is the dearest thing in view, and most of that is its shadow. On Battery and Balanced leafy plants cast the shadow of their coarsest level. Tried at every setting, it took 29% off the battle by a wood on Ultra and 20% on High, but on an M4 the trees looked flat, because their leaves shade each other less, so High and Ultra keep the finer casters.
 
+Each of the sun's maps is given only the scenery that can touch it, the nearest to the sun first, so that leaves hidden behind others are not cut out (`SceneryGpu::cast`, `scenery.rs`). This does not change a dot of the maps. From a hero's eye, which sees three times the trees the camera over the map does, two more things save work, and only there: a leaf's holes are read from its map once instead of up to eight times (`fs_plant_shadow_quick`), and leafy plants past 60 tiles cast the shadow of their coarsest level into the far map. Software renderer, ms a frame before and after, one run each:
+
+| Scene | Far shadow map | Near shadow map | Whole frame |
+|---|---|---|---|
+| Hero in the open facing a wood, Ultra | 4,886 to 1,778 | 510 to 277 | 7,051 to 4,223 |
+| Hero at the edge of a wood, Ultra | 2,787 to 1,067 | 3,455 to 1,929 | 8,476 to 5,418 |
+| The same two on High | 5,046 to 1,652, and 2,720 to 912 | none | 6,487 to 2,907, and 4,509 to 2,521 |
+| Over the map, battle by a wood, Ultra | 2,242 to 1,673 | 2,947 to 2,401 | 7,368 to 6,026 |
+
+Reading a leaf's map is most of the pass there, because the software renderer unpacks the texture by hand; a graphics chip does that for nearly nothing, so expect a smaller gain on one. Choosing the casters takes 0.5 to 1.9 ms of the processor on the same busy cloud machine. Tried and not kept: leaving plants under 1.6 tiles out of the far map (nothing saved). Not tried: drawing the far map every second or third frame, whose cost would come back as a longer frame each time.
+
 With every pack loaded the models' textures are about 1.6 GB and their vertices 0.6 GB. By that count, not by a measurement, the GPU holds about 2.4 GB on High and Ultra, 1.2 GB on Balanced and 0.9 GB on Battery.
 
 ### Simulation tick (low tier, 6 players, late game)
