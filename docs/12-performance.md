@@ -100,6 +100,16 @@ Time for one frame, ms, of the software renderer (lavapipe, 1280x760, 13 frames,
 | Woods in rain | 1,194 | 1,433 | 3,147 | 5,317 |
 | GPU memory, most of the six | 373 MB | 454 MB | 787 MB | 826 MB |
 
+On a MacBook with an M4 (2560x1520, `classic-wild`, governor and vsync off, whole frames timed over 300, with the Ember, wild, siege and common packs loaded, not every faction's):
+
+| Scene, ms a frame | Battery | Balanced | High | Ultra |
+|---|---|---|---|---|
+| Ember base | 9.7 | 11.1 | 13.3 | 17.8 |
+| Battle | 9.1 | 10.6 | 12.8 | 19.0 |
+| GPU memory | 724 MB | 933 MB | 1,757 MB | 1,833 MB |
+
+A bank of Gut Fog that fills the view adds about 1.3 ms on Balanced and 2.1 ms on Ultra there (`land-mixed`; the fog of war was lifted only in the view with the bank, so part of that is not the fog's). A wood has not been timed on the M4.
+
 The ground's and the scenery's shaders have the tier written in (`rock::at_tier`), so the tiers do not share pipelines: another tier's are made the first time it is drawn, a hitch, and the last one's are kept, so the governor's steps between Ultra and High pay it once.
 
 What each dial saves, from Ultra on the Ember base, one at a time to Battery's value: the drawn size 22%, the extras 16%, the figures' detail 11%, the plants 7% and the blades 3% (both inside the noise there); texture size saves memory, not time. Tried and not kept, because they saved nothing past the noise: one shadow tap in place of eight, no cloud shadows, one ground layer in place of three (5%).
