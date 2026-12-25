@@ -28,7 +28,9 @@
 //! of them, and `1,Katana Samurai,X,Z,at,X,Z` a regiment that attacks toward
 //! the second place. `0,The Ronin,X,Z,cast,SLOT,X,Z` is a hero of the top
 //! level who casts ability SLOT (0 or 1) at the second place (or at the enemy
-//! nearest it) on frame 60, or the one given as a last value.
+//! nearest it) on frame 60, or the one given as a last value; without
+//! `cast` a hero stands or attacks as a regiment does. `GC_HERO_VIEW` finds
+//! either, in the order they are written.
 //! `2,Overclock,X,Z,power,FRAME[,X,Z]` uses a faction power (free in a staged
 //! match) on what of that player's stands there, a shift going to the building
 //! at the second place, and `1,Skitterlings,X,Z,evolve,FRAME,Spitters` has the
@@ -353,10 +355,21 @@ impl Running {
                 let way = (to - place(part.from)).normalize_or(glam::Vec2::Y);
                 let facing = gc_fixed::Angle::of_vec(crate::fx_vec(way));
                 if frame == 0 {
-                    order(gc_sim::Command::SpawnRegiment {
-                        unit: unit as gc_sim::UnitId,
-                        position: crate::fx_vec(place(part.from)),
-                        facing,
+                    let (unit, position) =
+                        (unit as gc_sim::UnitId, crate::fx_vec(place(part.from)));
+                    order(if gc_sim::abilities::Kit::named(&part.name).is_some() {
+                        gc_sim::Command::SpawnHero {
+                            unit,
+                            position,
+                            facing,
+                            level: 10,
+                        }
+                    } else {
+                        gc_sim::Command::SpawnRegiment {
+                            unit,
+                            position,
+                            facing,
+                        }
                     });
                     continue;
                 }

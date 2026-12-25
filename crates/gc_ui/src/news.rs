@@ -639,19 +639,22 @@ fn banner_place(field: Rect, w: i32, blocks: &[Rect]) -> (i32, i32) {
         .unwrap_or((middle, under(middle)))
 }
 
+/// Where the log button stands with nothing in its way, under a row of
+/// `powers` buttons.
+pub(crate) fn log_place(field: Rect, powers: usize) -> Rect {
+    let under = if powers > 0 { powers::ROW_BOTTOM } else { 8 };
+    Rect::new(field.x + INDENT, field.y + under, LOG_W, LOG_H)
+}
+
 /// Where the log button and the strips stand: down the left, under the power
 /// buttons, clear of the cards and banners.
 fn feed_column(field: Rect, view: &NewsView, banners: Option<Rect>) -> Rect {
     let least = LOG_H + GAP + 2 * (2 * LINE_H + 2 * PAD + GAP);
     let w = STRIP_W.min(field.w - INDENT - 8);
-    let under_powers = if view.powers > 0 {
-        powers::ROW_BOTTOM
-    } else {
-        8
-    };
+    let log = log_place(field, view.powers);
     let blocks: Vec<Rect> = (view.avoid.iter().copied()).chain(banners).collect();
     let span = |x: i32| {
-        let mut top = field.y + under_powers;
+        let mut top = log.y;
         let mut bottom = field.bottom() - 8;
         let across = |r: &&Rect| r.x < x + w && r.right() > x;
         // Below what starts at the top, above what stands lower down.
@@ -664,7 +667,7 @@ fn feed_column(field: Rect, view: &NewsView, banners: Option<Rect>) -> Rect {
         }
         Rect::new(x, top, w, (bottom - top).max(0))
     };
-    let here = span(field.x + INDENT);
+    let here = span(log.x);
     if here.h >= least {
         return here;
     }

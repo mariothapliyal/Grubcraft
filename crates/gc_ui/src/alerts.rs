@@ -208,8 +208,9 @@ pub(crate) fn idle_button(field: Rect) -> Rect {
 /// in `over` every rectangle that now takes the mouse from the battlefield.
 /// `field` is the screen between the bars (see
 /// [`HudLayout::field`](crate::hud::HudLayout::field)). A badge that would
-/// lie on one of `solid` (the minimap, the control-group bar and the hero's
-/// panel, lowest first) stands above it.
+/// lie on one of `solid` stands clear of it: under a piece in the upper half
+/// (the power buttons, the log's button; highest first), above one in the
+/// lower (the minimap, the control-group bar, the hero's panel; lowest first).
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     draw: &mut DrawList,
@@ -228,20 +229,25 @@ pub fn draw(
         let Some((mut r, side)) = badge_for(a.at, field) else {
             continue;
         };
-        let mut lifted = false;
+        let mut step = 0;
         for piece in solid {
             if piece.intersect(r).is_some() {
-                r.y = piece.y - STACK;
-                lifted = true;
+                if piece.y + piece.h / 2 < field.y + field.h / 2 {
+                    r.y = piece.bottom() + ARROW * 2;
+                    step = STACK;
+                } else {
+                    r.y = piece.y - STACK;
+                    step = -STACK;
+                }
             }
         }
-        // Badges lifted off one piece would all land on the same place: each
-        // stands above the ones before it, as far as the field goes.
-        while lifted
-            && r.y - STACK >= field.y
+        // Badges moved off one piece would all land on the same place: each
+        // stands past the ones before it, as far as the field goes.
+        while step != 0
+            && (field.y..=field.bottom() - BADGE).contains(&(r.y + step))
             && over[first..].iter().any(|b| b.intersect(r).is_some())
         {
-            r.y -= STACK;
+            r.y += step;
         }
         let hot = r.contains(input.mouse.0, input.mouse.1);
         let (hit, _) = press.widget(
@@ -383,6 +389,11 @@ mod tests {
         // Two of them stand one above the other, both in reach of the mouse.
         let two = badges(&[bar, panel], &[at, [-900.0, 900.0]]);
         assert!(two[0].intersect(two[1]).is_none(), "{two:?}");
+        // At the top, under the power buttons, two of them side by side.
+        let powers = Rect::new(0, field.y, 900, 52);
+        let up = badges(&[powers], &[[300.0, -500.0], [340.0, -500.0]]);
+        assert!(up.iter().all(|b| b.y > powers.bottom()), "{up:?}");
+        assert!(up[0].intersect(up[1]).is_none(), "{up:?}");
         // Far from both it stays where it was.
         let away = [2000.0, 100.0];
         assert_eq!(badge(&[bar, panel], away), badge(&[], away));

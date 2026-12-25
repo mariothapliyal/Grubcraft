@@ -7,7 +7,7 @@
 
 /// The first code of a look quad, and how many kinds there are.
 const FIRST: u32 = 0x0011_0000;
-const KINDS: u32 = 9;
+const KINDS: u32 = 10;
 /// Kinds are drawn as these numbers and up in `ui.wgsl`.
 const SHAPES: u32 = 5;
 /// The kinds that need a place in a picture.
