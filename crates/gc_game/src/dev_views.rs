@@ -6,6 +6,15 @@
 //! the rivers; left out, the water is the match's own. A
 //! ninth other than 0 sets a regiment down at X,Z (in the sandbox).
 //!
+//! In place of X, `@NAME` or `@NAME:K` is the first (or `K`th, from 0) of a
+//! kind of place, and Z is then left empty: `hamlet`, `bazaar`, `shrine`,
+//! `seep`, `heart`, `camp`, `boss`, `waystation`, `caravan`, `scar`,
+//! `barrow`, `hermit`, `gutfog` or a land (`meadow`, `forest`, `fen`,
+//! `highland`, `waste`, `valley`; the second is at the edge of its woods). Such a view lifts the fog of war, and
+//! where every place is gets printed at the first frame. `GC_VIEW_FROM` is
+//! the frame the first view gives way to the second from, counted as if it
+//! had just begun there (after `GC_PLAY_FROM` has hurried the match on, say).
+//!
 //! `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from one place to another, each
 //! full of that much water (0 dry to 1), the ground cut away under them.
 //!
@@ -17,28 +26,55 @@
 
 use std::sync::OnceLock;
 
-use crate::Running;
+use gc_sim::hamlets::HamletKind;
+use gc_sim::sites::SiteKind;
+use glam::Vec2;
 
-fn views() -> Option<&'static (Vec<[f32; 9]>, u64)> {
-    static VIEWS: OnceLock<Option<(Vec<[f32; 9]>, u64)>> = OnceLock::new();
+use crate::Running;
+use crate::convert::from_fx_vec;
+
+/// The views of `GC_VIEWS` and how they pass.
+struct Views {
+    views: Vec<View>,
+    /// Frames each is held for.
+    held: u64,
+    /// The frame they pass from.
+    from: u64,
+}
+
+struct View {
+    numbers: [f32; 9],
+    /// The place it looks at, in place of its first two numbers.
+    place: Option<(String, usize)>,
+}
+
+fn view_of(text: &str) -> View {
+    let mut numbers = [0.0, 0.0, 0.0, 50.0, 45.0, 0.0, 0.0, 0.0, 0.0];
+    for (to, n) in numbers.iter_mut().zip(text.split(',')) {
+        *to = n.trim().parse().unwrap_or(*to);
+    }
+    let place = text.split(',').next().and_then(|f| {
+        let name = f.trim().strip_prefix('@')?;
+        let (name, k) = name.split_once(':').unwrap_or((name, "0"));
+        Some((name.to_owned(), k.parse().unwrap_or(0)))
+    });
+    View { numbers, place }
+}
+
+fn env_number(name: &str) -> Option<u64> {
+    std::env::var(name).ok()?.parse().ok()
+}
+
+fn views() -> Option<&'static Views> {
+    static VIEWS: OnceLock<Option<Views>> = OnceLock::new();
     VIEWS
         .get_or_init(|| {
             let text = std::env::var("GC_VIEWS").ok()?;
-            let views = text
-                .split(';')
-                .map(|v| {
-                    let mut view = [0.0, 0.0, 0.0, 50.0, 45.0, 0.0, 0.0, 0.0, 0.0];
-                    for (to, n) in view.iter_mut().zip(v.split(',')) {
-                        *to = n.trim().parse().unwrap_or(*to);
-                    }
-                    view
-                })
-                .collect();
-            let held = std::env::var("GC_VIEW_FRAMES")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(4);
-            Some((views, held))
+            Some(Views {
+                views: text.split(';').map(view_of).collect(),
+                held: env_number("GC_VIEW_FRAMES").unwrap_or(4).max(1),
+                from: env_number("GC_VIEW_FROM").unwrap_or(0),
+            })
         })
         .as_ref()
 }
@@ -118,6 +154,43 @@ fn staged() -> Vec<Staged> {
     text.split(';').filter_map(part).collect()
 }
 
+/// Half the side of the square a land is judged by, in tiles.
+const LAND_REACH: usize = 14;
+
+/// For each land the map has, the middle of its openest ground, then of its
+/// edge of the woods.
+fn lands_of(map: &gc_map::Map) -> Vec<(&'static str, Vec2)> {
+    let tiles = map.tiles as usize;
+    let middles = || (LAND_REACH..tiles.saturating_sub(LAND_REACH)).step_by(7);
+    let mut best = [[(0.0, Vec2::ZERO); 2]; 6];
+    for (cy, cx) in middles().flat_map(|y| middles().map(move |x| (y, x))) {
+        let Some(land) = map.land_at(cy * tiles + cx) else {
+            continue;
+        };
+        let (mut same, mut woods) = (0, 0);
+        for y in cy - LAND_REACH..cy + LAND_REACH {
+            for i in y * tiles + cx - LAND_REACH..y * tiles + cx + LAND_REACH {
+                same += u32::from(map.land_at(i) == Some(land));
+                woods += u32::from(map.cover.get(i) == Some(&2));
+            }
+        }
+        let all = (4 * LAND_REACH * LAND_REACH) as f32;
+        let (same, woods) = (same as f32 / all, woods as f32 / all);
+        let scores = [same - woods, same - (woods - 0.4).abs() * 2.0];
+        for (b, score) in best[land as usize].iter_mut().zip(scores) {
+            if score > b.0 {
+                *b = (score, Vec2::new(cx as f32, cy as f32));
+            }
+        }
+    }
+    let names = ["meadow", "forest", "fen", "highland", "waste", "valley"];
+    (names.into_iter().zip(best))
+        .flat_map(|(name, spots)| spots.map(|(score, at)| (name, score, at)))
+        .filter(|&(_, score, _)| score > 0.0)
+        .map(|(name, _, at)| (name, at))
+        .collect()
+}
+
 impl Running {
     /// Put up `GC_STAGE`'s scene at the first frame, and send its regiments
     /// off once they stand.
@@ -193,17 +266,71 @@ impl Running {
         }
     }
 
+    /// Every place `GC_VIEWS` can look at by name.
+    fn places(&self) -> Vec<(&'static str, Vec2)> {
+        let world = &self.world;
+        let hamlets = world.hamlets().map(|h| match h.kind {
+            HamletKind::Bazaar => ("bazaar", h.at),
+            _ => ("hamlet", h.at),
+        });
+        let sites = world.sites().iter().map(|s| {
+            let name = match s.setup.kind {
+                SiteKind::Waystation => "waystation",
+                SiteKind::Caravan => "caravan",
+                SiteKind::Scar => "scar",
+                SiteKind::Barrow => "barrow",
+                SiteKind::Hermit => "hermit",
+            };
+            (name, s.setup.at)
+        });
+        let camps = world
+            .camps()
+            .map(|c| (if c.boss { "boss" } else { "camp" }, c.at));
+        hamlets
+            .chain(sites)
+            .chain(camps)
+            .chain(world.shrines().iter().map(|s| ("shrine", s.at)))
+            .chain(world.titan().seeps().map(|s| ("seep", s.at)))
+            .chain(world.heart().map(|h| ("heart", h.at)))
+            .chain(world.gut_fog().banks().iter().map(|b| ("gutfog", b.at)))
+            .map(|(name, at)| (name, from_fx_vec(at)))
+            .chain(lands_of(&self.heightmap))
+            .collect()
+    }
+
     /// Put the camera at this frame's view.
     pub(crate) fn dev_view(&mut self) {
         self.stage_scene();
-        let Some((views, held)) = views() else { return };
-        let at = (self.stats.frames / held) as usize;
-        let mut view = views[at.min(views.len() - 1)];
+        let Some(Views { views, held, from }) = views() else {
+            return;
+        };
+        if self.stats.frames == 0 && views.iter().any(|v| v.place.is_some()) {
+            for (name, at) in self.places() {
+                eprintln!("GC_VIEWS: {name} at {:.0},{:.0}", at.x, at.y);
+            }
+        }
+        let frame = self.stats.frames.saturating_sub(*from);
+        let at = (frame / held) as usize;
+        let view_at = |k: usize| {
+            let View { numbers, place } = views.get(k)?;
+            let mut numbers = *numbers;
+            if let Some((name, k)) = place {
+                let mut places = self.places().into_iter().filter(|(n, _)| n == name);
+                let at = places.nth(*k)?.1;
+                [numbers[0], numbers[1]] = at.to_array();
+            }
+            Some((numbers, place.is_some()))
+        };
+        let Some((mut view, placed)) = view_at(at.min(views.len() - 1)) else {
+            return;
+        };
+        let next = view_at(at + 1);
+        self.reveal_all |= placed;
         // `GC_VIEW_GLIDE=1`: on the way to the next one, easing in and out.
         if std::env::var("GC_VIEW_GLIDE").is_ok_and(|v| v == "1")
-            && let Some(next) = views.get(at + 1)
+            && let Some((next, _)) = next
         {
-            let t = (self.stats.frames % held) as f32 / *held as f32;
+            let t = (frame % held) as f32 / *held as f32;
             for (v, n) in view.iter_mut().zip(next) {
                 *v += (n - *v) * t * t * (3.0 - 2.0 * t);
             }
@@ -234,7 +361,7 @@ impl Running {
             self.renderer.set_channels(&water);
         }
         // (A view that says nothing of the water leaves the match's own.)
-        if (rise, ice, low) != (0.0, 0.0, 0.0) && self.stats.frames.is_multiple_of(*held) {
+        if (rise, ice, low) != (0.0, 0.0, 0.0) && frame.is_multiple_of(*held) {
             let n = (self.heightmap.tiles * self.heightmap.tiles) as usize;
             let level = |v: f32| (v > 0.0).then(|| vec![(v * 128.0) as u8; n]);
             self.renderer.set_river_water(level(rise).as_deref());
@@ -245,7 +372,7 @@ impl Running {
             };
             self.renderer.set_water_tiles(Some(&vec![ice; n]));
         }
-        if men != 0.0 && self.stats.frames.is_multiple_of(*held) {
+        if men != 0.0 && frame.is_multiple_of(*held) {
             self.human_orders.push(gc_sim::PlayerCommand {
                 player: 0,
                 command: gc_sim::Command::SpawnRegiment {

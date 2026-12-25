@@ -4,7 +4,9 @@
 //! boxes). None of them blocks the ground.
 
 use gc_render::{BEACON_HIGHLIGHT, SoldierInstance, TONE_NEUTRAL};
+use gc_sim::TICKS_PER_SECOND;
 use gc_sim::sites::SiteKind;
+use gc_sim::titan::BEACON_SECS;
 use glam::{Vec2, Vec3};
 
 use crate::Running;
@@ -12,6 +14,7 @@ use crate::color_of;
 use crate::from_fx_vec;
 use crate::models::{self, Action, Pose};
 use crate::site_marks;
+use crate::titan_ui::{BEACON, SEEP_RED};
 
 /// The models' names in the pack (`assets-src/buildings/landmarks.ron`).
 pub const SHRINE: &str = "Shrine Stone";
@@ -21,6 +24,10 @@ const CRATES: &str = "Waystation Crates";
 const BARROW: &str = "Relic Barrow";
 const HOLLOW: &str = "Hermit Hollow";
 const SCAR: &str = "Titan Scar";
+/// A Bloodseep under its seal, and with the seal broken. Without them the
+/// place is a ring, then a Grub seep.
+const SEEP: &str = "Bloodseep";
+const SEEP_OPEN: &str = "Bloodseep Open";
 
 /// The crystal and carvings of a Shrine nobody holds: dull stone.
 const UNHELD: [u8; 3] = [72, 70, 74];
@@ -29,6 +36,10 @@ const FIRE: [u8; 3] = [255, 135, 30];
 /// The faint glow down a Titan scar: a wound's ember.
 const WOUND: [u8; 3] = [225, 62, 30];
 /// Team parts of a site that is taken: cold.
+/// How far the light of a Bloodseep reaches, tiles, and the glows one upon
+/// another in the pillar over a coming one.
+const SPILL_LIGHT: f32 = 8.0;
+const PILLAR: usize = 9;
 const COLD: [u8; 3] = [52, 46, 42];
 
 /// The marks' models, each if the pack has it.
@@ -41,6 +52,8 @@ pub struct Landmarks {
     barrow: Option<usize>,
     hollow: Option<usize>,
     scar: Option<usize>,
+    seep: Option<usize>,
+    pub seep_open: Option<usize>,
 }
 
 impl Landmarks {
@@ -53,6 +66,8 @@ impl Landmarks {
             barrow: by_name(BARROW),
             hollow: by_name(HOLLOW),
             scar: by_name(SCAR),
+            seep: by_name(SEEP),
+            seep_open: by_name(SEEP_OPEN),
         }
     }
 
@@ -100,10 +115,115 @@ pub fn lit_instance(at: Vec2, pose: Pose, colour: [u8; 3], lit: f32) -> SoldierI
     }
 }
 
+/// What a Bloodseep's place shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spill {
+    /// A Tremor is coming: its seal comes up out of the ground, this many
+    /// seconds ago.
+    Rising(f32),
+    /// The Tremor broke it open, this many seconds ago.
+    Open(f32),
+}
+
+/// How deep the seal starts under the ground (tiles), and the seconds it
+/// takes to come up.
+const SEAL_DEEP: f32 = 1.7;
+const SEAL_RISES: f32 = 4.0;
+
+impl Spill {
+    /// Its glow's colour, how bright it is and how high it stands, at `time`.
+    fn look(self, time: f32) -> ([u8; 3], f32, f32) {
+        match self {
+            Spill::Rising(since) => {
+                let up = (since / SEAL_RISES).clamp(0.0, 1.0);
+                // It throbs faster as the minute runs out.
+                let rate = 2.0 + since * 0.12;
+                let lit = 0.6 + 0.4 * (time * rate).sin();
+                (BEACON, lit, -SEAL_DEEP * (1.0 - up) * (1.0 - up))
+            }
+            Spill::Open(_) => (SEEP_RED, 0.55 + 0.2 * (time * 1.9).sin(), 0.0),
+        }
+    }
+}
+
 impl Running {
+    /// The Bloodseeps the viewer knows of, and what each shows.
+    pub(crate) fn spills(&self) -> Vec<(Vec2, Spill)> {
+        let tick = self.world.tick_count();
+        let titan = self.world.titan();
+        // `GC_SPILL=rising` or `open`, a dev knob for screenshots: every
+        // Bloodseep is, from the start.
+        if let Ok(knob) = std::env::var("GC_SPILL") {
+            let spill = match knob.as_str() {
+                "rising" => Spill::Rising(self.puppets.time()),
+                _ => Spill::Open(self.puppets.time()),
+            };
+            return titan.seeps().map(|s| (from_fx_vec(s.at), spill)).collect();
+        }
+        let coming = (self.world.coming_seep(self.sandbox.side, tick)).map(|s| s.node);
+        // Seconds from tick `t` to what is drawn now.
+        let since = |t: u32| (tick as f32 + self.alpha - t as f32) / TICKS_PER_SECOND as f32;
+        (titan.seeps().filter(|_| titan.on()))
+            .filter_map(|s| {
+                let spill = match s.opened_at {
+                    Some(t) => Spill::Open(since(t)),
+                    // (A hermit's word comes before the beacon: the ground
+                    // stirs only from the beacon's minute on.)
+                    None => {
+                        let t = s.opens.filter(|_| coming == Some(s.node))?;
+                        Spill::Rising((since(t) + BEACON_SECS as f32).max(0.0))
+                    }
+                };
+                Some((from_fx_vec(s.at), spill))
+            })
+            .collect()
+    }
+
+    /// The light, sparks and steam of the Bloodseeps on screen, for `dt`
+    /// seconds: a pillar of sparks over one to come, that shows from across
+    /// the field, and red light and steam over an open one.
+    pub(crate) fn tend_spills(&mut self, dt: f32, cull: &gc_render::Cull) {
+        let real = (self.art.as_ref()).is_some_and(|a| a.landmarks.seep_open.is_some());
+        if !real || dt <= 0.0 {
+            return;
+        }
+        let time = self.puppets.time();
+        for (at, spill) in self.spills() {
+            let foot = Vec3::new(at.x, self.heightmap.drawn_height(at.x, at.y), at.y);
+            if !cull.in_view(foot + Vec3::Y * 4.0, 10.0) {
+                continue;
+            }
+            let (colour, lit, _) = spill.look(time);
+            let fx = &mut self.effects;
+            fx.regiment_light(foot + Vec3::Y * 1.4, colour, SPILL_LIGHT, lit * 1.6, 0);
+            match spill {
+                Spill::Rising(since) => {
+                    for k in 0..PILLAR {
+                        let up = 0.8 + k as f32 * 0.8;
+                        let thin = 1.0 - k as f32 / PILLAR as f32;
+                        fx.lamp(foot + Vec3::Y * up, colour, 1.1 * thin, lit * thin, dt);
+                    }
+                    fx.cinders(foot + Vec3::Y * 0.6, 1.3, 26.0 * dt);
+                    fx.hearth(foot + Vec3::Y * 0.3, 1.2, dt);
+                    if since > 0.0 && since < SEAL_RISES {
+                        fx.heave(foot, 2.4, dt);
+                    }
+                }
+                Spill::Open(since) => {
+                    if since < 1.5 {
+                        fx.heave(foot, 3.0, dt * 2.0);
+                    }
+                    fx.cinders(foot + Vec3::Y * 0.4, 0.9, 5.0 * dt);
+                    fx.hearth(foot + Vec3::Y * 0.4, 0.9, dt * 0.7);
+                }
+            }
+        }
+    }
+
     /// The marks' models (after `Art::begin`): every Shrine, the pennants of
     /// the selected buildings and the sites the viewer has found.
     pub(crate) fn push_landmarks(&mut self) {
+        let spills = self.spills();
         let Some(art) = &mut self.art else {
             return;
         };
@@ -157,6 +277,17 @@ impl Running {
                 }
             });
         }
+        for (at, spill) in spills {
+            let model = match spill {
+                Spill::Rising(_) => marks.seep,
+                Spill::Open(_) => marks.seep_open,
+            };
+            let (colour, lit, lift) = spill.look(time);
+            put(model, at, &|pose| SoldierInstance {
+                lift,
+                ..lit_instance(at, pose, colour, lit)
+            });
+        }
         let (side, all) = (self.sandbox.side, self.reveal_all);
         for (k, s) in self.world.sites().iter().enumerate() {
             if !site_marks::shown(s, side, all) {
@@ -190,6 +321,14 @@ mod tests {
         for kind in SiteKind::ALL {
             assert_eq!(marks.site(kind).is_none(), kind == SiteKind::Caravan);
         }
+    }
+
+    #[test]
+    fn a_seal_comes_up_and_stays_up() {
+        let lift = |since| Spill::Rising(since).look(1.0).2;
+        assert_eq!(lift(0.0), -SEAL_DEEP);
+        assert!(lift(1.0) < lift(2.0) && lift(2.0) < 0.0);
+        assert_eq!((lift(SEAL_RISES), lift(50.0)), (0.0, 0.0));
     }
 
     #[test]

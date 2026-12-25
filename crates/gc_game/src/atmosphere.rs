@@ -775,7 +775,13 @@ impl Atmosphere {
         look.wet = self.soaked * share;
         look.snow = self.settled * share;
         if let Some(year) = year {
-            look.dry = year.dry;
+            // (The realistic look's own grass is part straw already.)
+            let straw = if gc_render::Renderer::realistic() {
+                0.45
+            } else {
+                1.0
+            };
+            look.dry = year.dry * straw;
             look.autumn = year.autumn;
         }
         look.ice = self.ice;

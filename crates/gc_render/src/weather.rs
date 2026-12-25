@@ -3,6 +3,7 @@
 //! Two parts. [`apply`] puts `shaders/weather.wgsl` into the High and Ultra
 //! text of the world shader: it renames world.wgsl's own sky, cloud shadow,
 //! mist, snow and `light_ground` functions and adds new ones of those names,
+//! (and `shaders/lands.wgsl`, the ground of the lands' habitats, the same way),
 //! so the ground, the water, the grass, the scenery and the soldiers all
 //! draw the new weather with no change to their files. [`WeatherGpu`] owns the two
 //! textures those read: tiling noise made once, and a dome with the whole sky
@@ -16,14 +17,17 @@ use crate::look::{Look, rgba};
 
 /// The names world.wgsl's own functions take, and the constants that are
 /// scaled. Each `from` must be there exactly once.
-const RENAMES: [(&str, &str); 9] = [
+const RENAMES: [(&str, &str); 11] = [
     ("fn clouds(", "fn clouds_painted("),
     ("fn sky_color(", "fn sky_color_painted("),
     ("fn sky_clouds(", "fn sky_clouds_painted("),
     ("fn fs_sky(", "fn fs_sky_painted("),
     ("fn fog_bank(", "fn fog_bank_painted("),
+    ("fn gut_fog(", "fn gut_fog_painted("),
     ("fn snow_blanket(", "fn snow_blanket_painted("),
     ("fn light_ground(", "fn light_ground_painted("),
+    // (shaders/lands.wgsl)
+    ("fn habitat_ground(", "fn habitat_ground_painted("),
     // Snow on a roof, a helmet or a crown is as white as on the ground; a
     // team's colours are spared where the models shade them.
     (
@@ -48,11 +52,13 @@ pub(crate) fn apply(body: &str) -> Result<String, String> {
         }
         out = out.replace(from, to);
     }
-    out.push('\n');
-    out.push_str(
-        &crate::real::text("weather.wgsl", include_str!("shaders/weather.wgsl"))
-            .replace("\r\n", "\n"),
-    );
+    for (name, built_in) in [
+        ("weather.wgsl", include_str!("shaders/weather.wgsl")),
+        ("lands.wgsl", include_str!("shaders/lands.wgsl")),
+    ] {
+        out.push('\n');
+        out.push_str(&crate::real::text(name, built_in).replace("\r\n", "\n"));
+    }
     Ok(out)
 }
 

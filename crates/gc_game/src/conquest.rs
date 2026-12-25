@@ -467,6 +467,8 @@ impl LandOptions {
         LandOptions {
             titan: settings.titan_events,
             gut_fog: match settings.gut_fog {
+                // (`GC_GUT_FOG`, a dev knob for screenshots: heavy fog.)
+                _ if std::env::var_os("GC_GUT_FOG").is_some() => GutFogLevel::Heavy,
                 FogSetting::Off => GutFogLevel::Off,
                 FogSetting::Light => GutFogLevel::Light,
                 FogSetting::Heavy => GutFogLevel::Heavy,

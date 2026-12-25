@@ -455,6 +455,29 @@ fn clear_radius(site: Site) -> i32 {
     }
 }
 
+/// How far round a site (tiles) no tree of a wood stands over it either: a
+/// Shrine or a frontier site among trees would never be seen. Never more
+/// than its [`clear_radius`].
+fn glade_radius(site: Site) -> i32 {
+    match site {
+        Site::Heart => 5,
+        Site::Shrine => 4,
+        Site::Bloodseep | Site::FrontierSlot => 3,
+        _ => -1,
+    }
+}
+
+/// What may stand on a tile for the sites near it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Room {
+    /// All the land grows.
+    Free,
+    /// No bushes, rocks or lone trees on open ground.
+    Clear,
+    /// Nor a wood's trees.
+    Glade,
+}
+
 /// What the placement reads of a map.
 pub struct Terrain<'a> {
     pub tiles: u32,
@@ -1273,15 +1296,20 @@ pub fn lod_for(class: usize, eye: f32) -> u8 {
 
 /// Tiles near a site, where open ground keeps its bushes, rocks and lone
 /// trees off.
-fn keep_clear(t: &Terrain) -> Vec<bool> {
+fn keep_clear(t: &Terrain) -> Vec<Room> {
     let n = t.tiles as i32;
-    let mut clear = vec![false; (n as usize) * (n as usize)];
+    let mut clear = vec![Room::Free; (n as usize) * (n as usize)];
     for &(site, (sx, sy)) in &t.sites {
         let r = clear_radius(site);
+        let glade = glade_radius(site);
         for y in (sy - r).max(0)..=(sy + r).min(n - 1) {
             for x in (sx - r).max(0)..=(sx + r).min(n - 1) {
-                if (x - sx) * (x - sx) + (y - sy) * (y - sy) <= r * r {
-                    clear[(y * n + x) as usize] = true;
+                let far = (x - sx) * (x - sx) + (y - sy) * (y - sy);
+                let room = &mut clear[(y * n + x) as usize];
+                if far <= glade * glade {
+                    *room = Room::Glade;
+                } else if far <= r * r {
+                    *room = (*room).max(Room::Clear);
                 }
             }
         }
@@ -1587,7 +1615,7 @@ impl Placer<'_> {
 
 fn build_chunk(
     t: &Terrain,
-    clear: &[bool],
+    clear: &[Room],
     seed: u64,
     models: &SceneryModels,
     cx: u32,
@@ -1661,10 +1689,14 @@ fn build_chunk(
                 // the land's grass, bushes and lone trees.
                 Some(Habitat::Trail) => {}
                 Some(Habitat::GravelBar | Habitat::Beach) => placer.pebbles(&tile, &mut rng),
-                _ => placer.tile(&tile, cover, thicket, clear[i], &mut rng),
+                _ => {
+                    // (A wood's glade grows what open ground does.)
+                    let cover = if clear[i] == Room::Glade { 0 } else { cover };
+                    placer.tile(&tile, cover, thicket, clear[i] > Room::Free, &mut rng);
+                }
             }
             if let Some(habitat) = habitat {
-                placer.habitat_dressing(&tile, habitat, clear[i], &mut rng);
+                placer.habitat_dressing(&tile, habitat, clear[i] > Room::Free, &mut rng);
             }
         }
     }

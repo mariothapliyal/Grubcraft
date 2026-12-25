@@ -52,6 +52,17 @@ pub const BORROWED: [(&str, &str); 14] = [
     (RONIN[1], "Yumi Ashigaru"),
 ];
 
+/// The models made for the creeps, which they wear when the pack has them
+/// (the rest go by their own unit's name).
+const OWN: [(&str, &str); 6] = [
+    (GUTWORMS, "Gutworm"),
+    (BILE_TOADS, "Bile Toad"),
+    (MARROW_GOLEMS, "Marrow Golem"),
+    (HIRES[3], "Marrow Golem"),
+    (RIB_HARPIES, "Rib Harpy"),
+    (OLD_MOUTH, "Old Mouth"),
+];
+
 /// A ronin company's swords and bows (in `data/creeps.ron`).
 pub const RONIN: [&str; 2] = ["Ronin Blades", "Ronin Bows"];
 
@@ -67,6 +78,13 @@ const COMPANY_ROSTERS: [[&str; MAX_ROSTER]; 3] = [
 
 /// A lost caravan at a frontier site (also in `data/creeps.ron`).
 pub const CARAVAN: &str = "Grubfolk Caravan";
+
+/// The model a unit called `name` is drawn with, by `find`: the creep's own
+/// if the pack has it, else [`model_name`]'s.
+pub fn model_for<M>(name: &str, find: impl Fn(&str) -> Option<M>) -> Option<M> {
+    let own = OWN.iter().find(|(unit, _)| *unit == name);
+    find(own.map_or(name, |&(_, own)| own)).or_else(|| find(model_name(name)))
+}
 
 /// The model name a unit called `name` is drawn with: its own, or for a
 /// creep without one the faction model it borrows.
@@ -568,6 +586,21 @@ mod tests {
                 "no {borrowed} to borrow"
             );
         }
+    }
+
+    #[test]
+    fn a_creep_wears_its_own_model_where_there_is_one() {
+        let pack = |names: &'static [&'static str]| {
+            move |n: &str| names.iter().find(|&&m| m == n).copied()
+        };
+        let old = pack(&["Burrowers", "Grubfolk Militia", "Caravan"]);
+        let new = pack(&["Burrowers", "Gutworm", "Caravan", "Grubfolk Caravan"]);
+        assert_eq!(model_for(GUTWORMS, old), Some("Burrowers"));
+        assert_eq!(model_for(GUTWORMS, new), Some("Gutworm"));
+        assert_eq!(model_for(CARAVAN, old), Some("Caravan"));
+        assert_eq!(model_for(CARAVAN, new), Some("Grubfolk Caravan"));
+        assert_eq!(model_for(GARRISONS[1], old), Some("Grubfolk Militia"));
+        assert_eq!(model_for("Burrowers", new), Some("Burrowers"));
     }
 
     #[test]

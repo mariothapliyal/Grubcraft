@@ -182,7 +182,93 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     return 1.0 - through;
 }
 
+// The Gut Fog's own colour, a sick pale flesh, how thick it is at the ground
+// and how quickly it thins with height (tiles).
+const GUT_TINT = vec3<f32>(0.70, 0.46, 0.38);
+const GUT_THICK: f32 = 0.75;
+const GUT_DEEP: f32 = 1.9;
+// The most of what stands in it that it hides.
+const GUT_MOST: f32 = 0.74;
+const GUT_STEPS: i32 = 6;
+
+// `c` seen through the Gut Fog: each bank is a low dome of fog, walked
+// through in a few steps from where the ray enters it. Only what lies in or
+// behind a bank pays for the steps.
+fn gut_fog(c: vec3<f32>, world: vec3<f32>, dist: f32) -> vec3<f32> {
+    if g.gut[0].z <= 0.0 {
+        return c;
+    }
+    let ray = (world - g.camera_pos.xyz) / max(dist, 1e-3);
+    let across = max(dot(ray.xz, ray.xz), 1e-5);
+    var out = c;
+    for (var b = 0; b < 4; b++) {
+        let bank = g.gut[b];
+        if bank.z <= 0.0 {
+            break;
+        }
+        // Where the ray is inside the bank's round and under its top.
+        let to = bank.xy - g.camera_pos.xz;
+        let mid = dot(to, ray.xz) / across;
+        let off = to - ray.xz * mid;
+        let reach = bank.z * 1.35;
+        let half2 = (reach * reach - dot(off, off)) / across;
+        if half2 <= 0.0 {
+            continue;
+        }
+        let half = sqrt(half2);
+        var near = max(mid - half, 0.0);
+        let far = min(mid + half, dist);
+        let top = bank.w + GUT_DEEP * 4.0;
+        if ray.y < -1e-3 {
+            near = max(near, (top - g.camera_pos.y) / ray.y);
+        }
+        if near >= far {
+            continue;
+        }
+        let stride = (far - near) / f32(GUT_STEPS);
+        var tau = 0.0;
+        var lit = 0.0;
+        for (var i = 0; i < GUT_STEPS; i++) {
+            let p = g.camera_pos.xyz + ray * (near + (f32(i) + 0.5) * stride);
+            let slow = g.misc.y * 0.004;
+            let roll = smoothstep(0.38, 0.65, wx(p.xz / 52.0 + vec2<f32>(slow, -slow * 0.7)).r * 0.6
+                + wx(p.xz / 19.0 + vec2<f32>(-slow * 1.9, slow) + p.y * 0.025).r * 0.4);
+            let round = distance(p.xz, bank.xy) / bank.z + (0.5 - roll) * 0.45;
+            let high = max(p.y - bank.w, 0.0) / (GUT_DEEP * (0.35 + 0.95 * roll));
+            let here = GUT_THICK * stride * exp(-high) * (0.08 + 1.2 * roll * roll) * (1.0 - smoothstep(0.70, 1.12, round));
+            lit += here * exp(-tau) * (0.45 + 0.45 * roll + 0.22 * min(high, 1.5));
+            tau += here;
+        }
+        if tau <= 0.002 {
+            continue;
+        }
+        let glow = GUT_TINT * (g.sun_color.rgb * 0.42 + g.sky_ambient.rgb) * lit / tau * 1.3;
+        // It is seen only where the viewer sees the ground.
+        let seen = smoothstep(0.8, 0.98, seen_at(world.xz));
+        out = mix(out, glow, GUT_MOST * (1.0 - exp(-tau)) * seen);
+    }
+    return out;
+}
+
 // ---- snow
+
+// The Highland keeps its snow a tile at a time. Toward a barer tile it thins
+// away (1 to 0), or the snow line would run round squares.
+fn wx_kept_edge(xz: vec2<f32>, lying: f32) -> f32 {
+    if lying <= g.light_meta.y + 0.01 {
+        return 1.0;
+    }
+    let corner = vec2<i32>(floor(xz - 0.5));
+    let f = fract(xz - 0.5);
+    let at = vec4<f32>(
+        snow_lying(look_byte(corner)),
+        snow_lying(look_byte(corner + vec2<i32>(1, 0))),
+        snow_lying(look_byte(corner + vec2<i32>(0, 1))),
+        snow_lying(look_byte(corner + vec2<i32>(1, 1))),
+    );
+    let smoothed = mix(mix(at.x, at.y, f.x), mix(at.z, at.w, f.x), f.y);
+    return clamp(2.0 * min(smoothed / lying, 1.0) - 1.0, 0.0, 1.0);
+}
 
 // How much of the ground at `xz` lying snow covers: it fills the hollows
 // first and leaves the windswept rises until there is a lot of it.
@@ -191,14 +277,16 @@ fn snow_blanket(xz: vec2<f32>, lying: f32) -> f32 {
         return 0.0;
     }
     let n = wx(xz / 41.0).b * 0.6 + wx(xz / 9.3 + 0.21).b * 0.4;
-    let edge = mix(0.86, 0.02, sqrt(lying));
+    let edge = mix(0.86, 0.02, sqrt(lying * wx_kept_edge(xz, lying)));
     return smoothstep(edge, edge + 0.13, n);
 }
 
 // The height of the drifts at `xz` (tiles of a repeat), long across the wind.
 fn wx_drift(xz: vec2<f32>) -> f32 {
     let p = vec2<f32>(dot(xz, vec2<f32>(-WIND_DIR.y, WIND_DIR.x)), dot(xz, WIND_DIR));
-    return wx(p / vec2<f32>(26.0, 19.0)).a * 0.55 + wx(xz / 15.0).b * 1.1;
+    // (In fields: ripples from one end of a hill to the other are stripes.)
+    let combed = smoothstep(0.38, 0.62, wx(xz / 83.0 + 0.6).b);
+    return wx(p / vec2<f32>(26.0, 19.0)).a * 0.42 * combed + wx(xz / 15.0).b * 1.1;
 }
 
 fn wx_snow(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {

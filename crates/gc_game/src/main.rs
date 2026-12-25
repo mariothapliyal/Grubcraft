@@ -2719,6 +2719,9 @@ impl Running {
             live && !viewing && !self.commander,
             &cull,
         );
+        if live && !viewing && !self.commander {
+            self.tend_spills(dt.as_secs_f32() * fx_speed, &cull);
+        }
         // Blows behind the menu, in Commander View (where the soldiers are
         // blocks) and under the unit viewer show nothing, and don't pile up.
         if viewing || self.commander || !live {
@@ -2762,6 +2765,12 @@ impl Running {
             .set_filmic(self.atmosphere.extra(atmosphere::Extra::Filmic) > 0.5);
         let wind = self.atmosphere.wind();
         self.renderer.set_wind([wind.x, wind.y]);
+        let banks = self.world.gut_fog().banks().iter().map(|b| {
+            let at = from_fx_vec(b.at);
+            let reach = gc_sim::gut_fog::BANK_TILES as f32;
+            [at.x, at.y, reach, self.heightmap.height_at(at.x, at.y)]
+        });
+        self.renderer.set_gut_fog(banks);
         // What the weather puts in the air, for the High and Ultra looks
         // (mist banks on the water, the rain and snow veils).
         let (rain, snow) = self.atmosphere.precipitation();
@@ -3170,8 +3179,11 @@ impl Running {
                 );
                 // Gut Fog: a bank is a patch of the same mist, on any ground,
                 // pale and sickly, that follows the bank as it drifts.
+                // (The realistic look draws the banks as fog: `set_gut_fog`.)
                 let banks = self.world.gut_fog().banks();
-                if !banks.is_empty() {
+                if !banks.is_empty()
+                    && !(gc_render::Renderer::realistic() && tier != gc_render::Tier::Standard)
+                {
                     let reach = gc_sim::gut_fog::BANK_TILES as f32;
                     let in_bank = |p: Vec2| {
                         (banks.iter())
