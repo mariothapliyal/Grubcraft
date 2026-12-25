@@ -8,8 +8,11 @@ use gc_render::BoxInstance;
 use gc_sim::events::Event;
 use gc_sim::siege::{Holding, HoldingKind, TAKE_SECS, TAKE_TILES};
 use gc_sim::{PlayerId, TICKS_PER_SECOND};
-use gc_ui::draw::{text_height, text_width};
+use gc_ui::council::Form;
+use gc_ui::draw::{Color, HEADLET, SMALL, fit, text_height, text_width};
+use gc_ui::icons::{Icon, icon};
 use gc_ui::news::News;
+use gc_ui::skin::Fade;
 use gc_ui::ui::theme;
 use glam::Vec2;
 
@@ -23,6 +26,9 @@ pub use crate::titan_ui::NEUTRAL;
 /// The dashes of a holding's outer ring; the inner one that fills as it
 /// is taken has a Shrine's (holdings are taken as Shrines are).
 const RING_DASHES: usize = 16;
+/// How much taller a holding's standard is than the post it stands in for.
+const STANDARD_TALLER: f32 = 1.6;
+use crate::props::{self, Prop};
 use crate::titan_ui::{FILL_DASHES, fill_dashes};
 
 /// The holdings' places in the panel: by act, the last objective at the
@@ -56,33 +62,66 @@ pub fn news_line(name: &str, by_me: bool, lost: bool, attackers: bool, held: boo
 pub const BEACON_TIP: &str =
     "Light the beacon you hold. A relief army comes about 6 minutes later.";
 
-/// What is left of the defenders' stores, as the panel says it.
-fn stores_line(percent: u32) -> String {
-    format!("Defenders' stores: {percent}%")
+/// A line of the panel under the holdings: what it is about on the left,
+/// how it stands on the right.
+pub struct Beat {
+    pub icon: Icon,
+    pub label: &'static str,
+    pub value: String,
+    pub ink: Color,
 }
 
-/// A beacon's line in the panel: "Relief: beacon unlit", "Beacon lit: relief in
-/// 3:12" (`left` ticks to go), "Relief has come", or "No relief came"
-/// (`came`: how many of its regiments came, once its time came).
-pub fn beacon_line(lit: bool, came: Option<u8>, left: u32) -> String {
-    if came == Some(0) {
-        "No relief came".to_string()
-    } else if came.is_some() {
-        "Relief has come".to_string()
-    } else if lit {
-        format!("Beacon lit: relief in {}", crate::company_ui::clock(left))
-    } else {
-        "Relief: beacon unlit".to_string()
+impl Beat {
+    pub fn new(icon: Icon, label: &'static str, value: impl Into<String>, ink: Color) -> Beat {
+        Beat {
+            icon,
+            label,
+            value: value.into(),
+            ink,
+        }
     }
+}
+
+/// What is left of the defenders' stores.
+fn stores_beat(percent: u32) -> Beat {
+    let ink = if percent > 75 {
+        theme::INK
+    } else {
+        theme::WAVER_INK
+    };
+    Beat::new(
+        Icon::Supply,
+        "Defenders' stores",
+        format!("{percent}%"),
+        ink,
+    )
+}
+
+/// A beacon's line in the panel: its relief army is "not called", comes "in
+/// 3:12" (`left` ticks to go), "has come", or "never came" (`came`: how many
+/// of its regiments came, once its time came).
+pub fn relief_beat(lit: bool, came: Option<u8>, left: u32) -> Beat {
+    let (value, ink) = if came == Some(0) {
+        ("never came".to_string(), theme::INK_MUTED)
+    } else if came.is_some() {
+        ("has come".to_string(), theme::INK)
+    } else if lit {
+        let clock = crate::company_ui::clock(left);
+        (format!("in {clock}"), theme::WAVER_INK)
+    } else {
+        ("not called".to_string(), theme::INK_MUTED)
+    };
+    Beat::new(Icon::Torch, "Relief army", value, ink)
 }
 
 /// A hidden way's line in the panel.
-pub fn way_line(open: bool) -> &'static str {
-    if open {
-        "Hidden way: found"
+pub fn way_beat(open: bool) -> Beat {
+    let (value, ink) = if open {
+        ("found", theme::WAVER_INK)
     } else {
-        "Hidden way: shut"
-    }
+        ("shut", theme::INK_MUTED)
+    };
+    Beat::new(Icon::Compass, "Hidden way", value, ink)
 }
 
 /// The news of a beacon lit, with `left` ticks until its relief, or
@@ -191,35 +230,96 @@ pub fn way_found_news(attacker: bool) -> String {
     }
 }
 
-/// Where the Siege panel stands, `w` wide with `lines` lines over
-/// buttons `tail` tall, and how far
-/// apart they are: at the field's top right, under the `powers` power
-/// buttons where those reach that far. Its lines close up where a button of
-/// `over`, the HUD's other panels, stands low in that corner.
+/// The room between the panel's edge and what is in it.
+const PAD: i32 = 10;
+/// The panel's heading with the rule under it, and the council's heading.
+const HEAD_ROOM: i32 = 24;
+const COUNCIL_ROOM: i32 = 24;
+/// The widest a holder's name is written.
+const HOLDER_W: i32 = 116;
+
+/// Where the Siege panel stands and how it is set.
+struct Place {
+    panel: gc_ui::Rect,
+    /// How far apart its lines are.
+    line: i32,
+    /// How many lines there is room for.
+    shown: usize,
+    /// How the council's buttons are set. Only in full do they have a
+    /// heading, and on the least window the panel has none either.
+    form: Form,
+}
+
+/// Where the Siege panel stands, `w` wide with `lines` lines under its
+/// heading and `buttons` council buttons under those: at the field's top
+/// right, under the `powers` power buttons where those reach that far. It
+/// closes up where a button of `over`, the HUD's other panels, stands low
+/// in that corner, and shows fewer lines rather than run under one. `None`
+/// where there is no room for the buttons.
 fn panel_place(
     screen: (i32, i32),
     w: i32,
-    (lines, tail): (i32, i32),
+    (lines, buttons): (usize, usize),
     powers: usize,
     over: &[gc_ui::Rect],
-) -> (gc_ui::Rect, i32) {
-    const PAD: i32 = 8;
+) -> Option<Place> {
+    const OFF: i32 = 8;
     let field = gc_ui::hud::HudLayout::new(screen).field;
-    let x = screen.0 - w - PAD;
+    let x = screen.0 - w - OFF;
     let row = gc_ui::powers::row_rect(field, powers).filter(|r| r.right() > x);
-    let y = row.map_or(gc_ui::hud::TOP_BAR_HEIGHT + PAD, |r| r.bottom());
+    let y = row.map_or(gc_ui::hud::TOP_BAR_HEIGHT + OFF, |r| r.bottom());
     // Under a panel hanging from the top bar (the prisoners').
     let y = (over.iter())
-        .filter(|r| r.right() > x && r.y > 0 && r.y <= field.y + PAD)
+        .filter(|r| r.right() > x && r.y > 0 && r.y <= field.y + OFF)
         .map(|r| r.bottom() + 4)
         .fold(y, i32::max);
     let foot = (over.iter())
         .filter(|r| r.right() > x && r.y > field.y + field.h / 2)
         .map(|r| r.y)
         .fold(field.bottom(), i32::min);
+    let rest = |form: Form| {
+        let heads = match form {
+            Form::Full if buttons > 0 => HEAD_ROOM + COUNCIL_ROOM,
+            Form::Full | Form::Small => HEAD_ROOM,
+            Form::Tight => 0,
+        };
+        2 * PAD + heads + form.height(buttons)
+    };
     let h = text_height(1);
-    let line = ((foot - y - 2 * PAD - tail) / lines.max(1)).clamp(h, h + 6);
-    (gc_ui::Rect::new(x, y, w, lines * line + PAD + tail), line)
+    let room = foot - y - 2;
+    let count = lines.max(1) as i32;
+    let form = [(Form::Full, h + 1), (Form::Small, h - 1)]
+        .into_iter()
+        .find(|&(form, line)| count * line + rest(form) <= room)
+        .map_or(Form::Tight, |(form, _)| form);
+    // Letters are 12 tall, so lines may close up a little under their height.
+    let line = ((room - rest(form)) / count).clamp(h - 4, h + 5);
+    let shown = usize::try_from((room - rest(form)) / line).unwrap_or(0);
+    let shown = shown.min(lines);
+    let tall = shown as i32 * line + rest(form);
+    (tall <= room).then(|| Place {
+        panel: gc_ui::Rect::new(x, y, w, tall),
+        line,
+        shown,
+        form,
+    })
+}
+
+/// Which of `lines` lines are shown where there is room for `room`: those
+/// `settled` go first, then the earliest, the last ones standing longest.
+fn lines_kept(settled: &[bool], lines: usize, room: usize) -> Vec<bool> {
+    let mut kept = vec![true; lines];
+    let mut over = lines.saturating_sub(room);
+    let done = (0..lines).filter(|&i| settled.get(i) == Some(&true));
+    let rest = (0..lines).filter(|&i| settled.get(i) != Some(&true));
+    for i in done.chain(rest) {
+        if over == 0 {
+            break;
+        }
+        kept[i] = false;
+        over -= 1;
+    }
+    kept
 }
 
 impl Running {
@@ -310,112 +410,166 @@ impl Running {
         };
 
         // A watcher outside the Siege sees no side of its own.
-        let head = if view.attacks(side) {
-            "You attack"
+        let (sign, head) = if view.attacks(side) {
+            (Icon::Sword, "You attack")
         } else if view.defends(side) {
-            "You defend"
+            (Icon::Castle, "You defend")
         } else {
-            "Watching"
+            (Icon::Eye, "The siege")
         };
-        // Each row: the name, a swatch of the holder's colour, the holder
-        // and how far a taking has got.
+        // Each row: the holder's colour, the name, and who holds it or how
+        // far a taking has got, which also fills the row.
         struct Row {
             name: String,
             swatch: [u8; 3],
             holder: String,
-            taking: String,
+            taking: Option<(u8, [u8; 3])>,
             last: bool,
+            /// Held for good: nothing more happens there.
+            settled: bool,
         }
-        let rows: Vec<Row> = panel_order(holdings)
+        let mut rows: Vec<Row> = panel_order(holdings)
             .into_iter()
             .map(|i| {
                 let h = &holdings[i];
+                let mut holder = match h.holder {
+                    Some(p) if p == side && self.watching.is_none() => "You".to_string(),
+                    p => fit(&who(p), 1, HOLDER_W),
+                };
+                if h.locked {
+                    holder += ", for good";
+                }
                 Row {
                     name: match h.kind {
-                        HoldingKind::Hut { .. } => format!("{} (hidden way):", names[i]),
-                        _ => format!("{}:", names[i]),
+                        HoldingKind::Hut { .. } => format!("{} (hidden way)", names[i]),
+                        _ => names[i].clone(),
                     },
                     swatch: h.holder.map_or(NEUTRAL, |p| color_of(&self.parties, p)),
-                    holder: who(h.holder),
-                    taking: match h.taking {
-                        Some((_, s)) => taking_text(s),
-                        None if h.locked => "for good".to_string(),
-                        None => String::new(),
-                    },
+                    holder: h.taking.map_or(holder, |(_, s)| taking_text(s)),
+                    taking: h.taking.map(|(p, s)| (s, color_of(&self.parties, p))),
                     last: h.last,
+                    settled: h.locked,
                 }
             })
             .collect();
         let now = self.world.tick_count();
-        let mut beats = vec![stores_line(view.stores)];
+        let mut beats = vec![stores_beat(view.stores)];
         for b in self.world.siege_beacons() {
             let left = b.lit.map_or(0, |(_, comes)| comes.saturating_sub(now));
-            beats.push(beacon_line(b.lit.is_some(), b.came, left));
+            beats.push(relief_beat(b.lit.is_some(), b.came, left));
         }
         for w in self.world.siege_ways() {
-            beats.push(way_line(w.open).to_string());
+            beats.push(way_beat(w.open));
         }
         for u in self.world.council_under_way() {
-            beats.push(crate::council_ui::under_way_line(u, now));
+            beats.push(crate::council_ui::under_way_beat(u, now));
         }
 
-        let scale = 1;
-        let (h, pad) = (text_height(scale), 8);
-        let swatch = h;
-        let name_w = rows
-            .iter()
-            .map(|r| text_width(&r.name, scale))
-            .max()
-            .unwrap_or(0);
-        let mut w = text_width(head, scale);
+        // Two columns: what, and how it stands.
+        const MARK: i32 = 20;
+        const GAP: i32 = 16;
+        const CROWN: i32 = 18;
+        let wide = |s: &str| text_width(s, 1);
+        let mut w = MARK + text_width(head, HEADLET);
         for r in &rows {
-            let tail = if r.taking.is_empty() {
-                0
-            } else {
-                8 + text_width(&r.taking, scale)
-            };
-            let row_w = name_w + 8 + swatch + 4 + text_width(&r.holder, scale) + tail;
-            w = w.max(row_w);
+            let crown = if r.last { CROWN } else { 0 };
+            w = w.max(MARK + wide(&r.name) + crown + GAP + wide(&r.holder));
         }
         for b in &beats {
-            w = w.max(text_width(b, scale));
+            w = w.max(MARK + wide(b.label) + GAP + wide(&b.value));
         }
         let buttons = self.council_buttons();
         if buttons > 0 {
             w = w.max(gc_ui::council::BUTTON_W);
         }
-        let lines = 1 + rows.len() as i32 + beats.len() as i32;
-        let tail = gc_ui::council::height(buttons);
+        let lines = rows.len() + beats.len();
         let over: Vec<gc_ui::Rect> = self.hud.covered().collect();
         let powers = self.offered_powers().count();
-        let (panel, line) = panel_place(screen, w + 2 * pad, (lines, tail), powers, &over);
+        let place = panel_place(screen, w + 2 * PAD, (lines, buttons), powers, &over);
+        let Some(place) = place else {
+            self.hud.council.hide();
+            return None;
+        };
+        let Place {
+            panel, line, form, ..
+        } = place;
+        // On a very small window the holdings lost or won for good go first.
+        let settled: Vec<bool> = rows.iter().map(|r| r.settled).collect();
+        let mut kept = lines_kept(&settled, lines, place.shown).into_iter();
+        rows.retain(|_| kept.next() == Some(true));
+        beats.retain(|_| kept.next() == Some(true));
         let draw = &mut self.hud.draw;
-        draw.shadow(panel, 3);
-        draw.boxed(panel, theme::LINEN, 2);
-        let x = panel.x + pad;
-        let mut y = panel.y + pad / 2 + 2;
-        draw.text_bold(x, y, scale, theme::INK, head);
+        draw.plate(panel, theme::GROUND);
+        let (x, right) = (panel.x + PAD, panel.right() - PAD);
+        let mut y = panel.y + PAD;
+        if form != Form::Tight {
+            icon(draw, gc_ui::Rect::new(x, y, 16, 16), sign, theme::GOLD);
+            draw.text(x + MARK, y - 1, HEADLET, theme::GOLD, head);
+            let rule = gc_ui::Rect::new(x, y + HEAD_ROOM - 6, right - x, 1);
+            draw.fade(rule, Fade::Right, theme::BRONZE);
+            y += HEAD_ROOM;
+        }
+        // Lines closer than body text's take the caption's.
+        let scale = if line < text_height(1) { SMALL } else { 1 };
+        let up = (line - text_height(scale)) / 2;
+        let mark = (line - 1).min(13);
+        // Where a mark `side` across stands in the middle of the line at `y`.
+        let middle = |y: i32, side: i32| y + (line - side) / 2;
         for r in &rows {
-            y += line;
-            let color = if r.last { theme::MADDER } else { theme::INK };
-            draw.text(x, y, scale, color, &r.name);
-            let sx = x + name_w + 8;
-            let sw = gc_ui::Rect::new(sx, y, swatch, swatch);
-            draw.rect(sw, [r.swatch[0], r.swatch[1], r.swatch[2], 255]);
-            draw.border(sw, 1, theme::INK);
-            let hx = sx + swatch + 4;
-            draw.text(hx, y, scale, theme::INK, &r.holder);
-            if !r.taking.is_empty() {
-                let tx = hx + text_width(&r.holder, scale) + 8;
-                draw.text(tx, y, scale, theme::WAVER_INK, &r.taking);
+            if let Some((secs, [cr, cg, cb])) = r.taking {
+                let bar = gc_ui::Rect::new(x - 3, y, right - x + 6, line - 1);
+                let done = bar.w * i32::from(secs.min(TAKE_SECS)) / i32::from(TAKE_SECS);
+                draw.fill(bar, 2, 0, theme::FIELD);
+                draw.fill(
+                    gc_ui::Rect::new(bar.x, bar.y, done, bar.h),
+                    2,
+                    2,
+                    [cr, cg, cb, 150],
+                );
             }
+            let ty = y + up;
+            let swatch = gc_ui::Rect::new(x + 1, middle(y, mark), mark, mark);
+            draw.fill(swatch, 3, 0, theme::EDGE);
+            let [cr, cg, cb] = r.swatch;
+            draw.gloss(swatch.inset(1), 2, [cr, cg, cb, 255]);
+            let ink = if r.last { theme::GOLD } else { theme::INK };
+            draw.text(x + MARK, ty, scale, ink, &r.name);
+            if r.last {
+                let at = x + MARK + text_width(&r.name, scale) + 4;
+                icon(
+                    draw,
+                    gc_ui::Rect::new(at, middle(y, mark), mark, mark),
+                    Icon::Crown,
+                    ink,
+                );
+            }
+            let ink = match r.taking {
+                Some(_) => theme::LINEN,
+                None => theme::INK_MUTED,
+            };
+            draw.text_right(right, ty, scale, ink, &r.holder);
+            y += line;
         }
         for b in &beats {
+            let ty = y + up;
+            icon(
+                draw,
+                gc_ui::Rect::new(x, middle(y, mark + 2), mark + 2, mark + 2),
+                b.icon,
+                theme::INK_MUTED,
+            );
+            draw.text(x + MARK, ty, scale, theme::INK, b.label);
+            draw.text_right(right, ty, scale, b.ink, &b.value);
             y += line;
-            draw.text(x, y, scale, theme::INK, b);
         }
         if buttons > 0 {
-            self.run_council((panel.x + pad, y + line, panel.w - 2 * pad), input);
+            if form == Form::Full {
+                let rule = gc_ui::Rect::new(x, y + 2, right - x, 1);
+                draw.fade(rule, Fade::Right, theme::BRONZE);
+                draw.text(x, y + 5, HEADLET, theme::GOLD, "War council");
+                y += COUNCIL_ROOM;
+            }
+            self.run_council((x, y, right - x), form, input);
         } else {
             self.hud.council.hide();
         }
@@ -438,13 +592,29 @@ impl Running {
             };
             push_dashed_ring(out, at, TAKE_TILES as f32, dashes, dash, color);
             let height = if h.last { 2.4 } else { tall };
-            out.push(BoxInstance {
-                pos: at.to_array(),
-                facing: [0.0, 1.0],
-                size: [0.35, height, 0.35],
-                color: [color[0], color[1], color[2], 0],
-                lift: 0.0,
+            // Its holder's own standard stands there, where there is a model.
+            let model = h.holder.and_then(|p| {
+                let faction = self.parties.get(usize::from(p))?.faction?;
+                self.art.as_ref()?.props.standards[faction.index()]
             });
+            let planted = (self.art.as_mut().zip(model)).is_some_and(|(art, model)| {
+                let prop = Prop {
+                    scale: height * STANDARD_TALLER / props::STANDARD_POLE,
+                    color,
+                    still: true,
+                    ..Prop::at(at)
+                };
+                props::put(art, model, prop, self.heightmap.drawn_height(at.x, at.y))
+            });
+            if !planted {
+                out.push(BoxInstance {
+                    pos: at.to_array(),
+                    facing: [0.0, 1.0],
+                    size: [0.35, height, 0.35],
+                    color: [color[0], color[1], color[2], 0],
+                    lift: 0.0,
+                });
+            }
             if let Some((taker, secs)) = h.taking {
                 let c = color_of(&self.parties, taker);
                 for k in 0..fill_dashes(secs) {
@@ -533,15 +703,48 @@ mod tests {
             let field = HudLayout::new(screen).field;
             let powers = gc_ui::powers::row_rect(field, 4).unwrap();
             let idle = gc_ui::Rect::new(field.right() - 120, field.bottom() - 36, 112, 28);
-            let (panel, line) = panel_place(screen, 220, (9, 0), 4, &[idle]);
+            let place = panel_place(screen, 240, (8, 0), 4, &[idle]).unwrap();
+            let panel = place.panel;
             assert!(panel.intersect(powers).is_none(), "{screen:?}: {panel:?}");
             assert!(panel.intersect(idle).is_none(), "{screen:?}: {panel:?}");
-            assert!(line >= text_height(1));
+            assert!(place.line >= text_height(1) - 4);
         }
         // With room, the corner itself and the lines well apart.
-        let (panel, line) = panel_place((1280, 720), 220, (9, 0), 4, &[]);
-        assert_eq!(panel.y, gc_ui::hud::TOP_BAR_HEIGHT + 8);
-        assert_eq!(line, text_height(1) + 6);
+        let place = panel_place((1280, 720), 240, (8, 0), 4, &[]).unwrap();
+        assert_eq!(place.panel.y, gc_ui::hud::TOP_BAR_HEIGHT + 8);
+        assert_eq!(place.line, text_height(1) + 5);
+    }
+
+    #[test]
+    fn the_council_closes_up_on_a_small_window_and_stays_on_the_field() {
+        use gc_ui::hud::HudLayout;
+        for (screen, lines, form) in [
+            ((853, 480), 8, Form::Tight),
+            ((853, 480), 13, Form::Tight),
+            ((800, 600), 8, Form::Small),
+            ((800, 600), 10, Form::Tight),
+            ((1280, 760), 8, Form::Full),
+            ((1920, 1080), 12, Form::Full),
+        ] {
+            let field = HudLayout::new(screen).field;
+            let idle = gc_ui::Rect::new(field.right() - 120, field.bottom() - 36, 112, 28);
+            let place = panel_place(screen, 284, (lines, 4), 4, &[idle]).unwrap();
+            assert!(place.panel.intersect(idle).is_none(), "{screen:?} {lines}");
+            assert!(place.shown >= lines.min(8), "{screen:?} {lines}");
+            assert_eq!(place.form, form, "{screen:?}");
+            let foot = place.panel.bottom();
+            assert!(foot <= field.bottom(), "{screen:?}: {foot}");
+            assert!(place.panel.right() < screen.0);
+        }
+    }
+
+    #[test]
+    fn lines_go_settled_ones_first_when_there_is_no_room() {
+        let settled = [true, false, true, false];
+        let kept = |room| lines_kept(&settled, 6, room);
+        assert_eq!(kept(9), [true; 6]);
+        assert_eq!(kept(5), [false, true, true, true, true, true]);
+        assert_eq!(kept(3), [false, false, false, true, true, true]);
     }
 
     fn holding(act: u8, last: bool) -> Holding {
@@ -603,16 +806,17 @@ mod tests {
 
     #[test]
     fn the_beat_lines_say_where_each_stands() {
-        assert_eq!(beacon_line(false, None, 0), "Relief: beacon unlit");
-        assert_eq!(beacon_line(true, Some(0), 0), "No relief came");
+        let relief = |lit, came, left| relief_beat(lit, came, left).value;
+        assert_eq!(relief(false, None, 0), "not called");
+        assert_eq!(relief(true, Some(0), 0), "never came");
         assert_eq!(relief_news(false, 0), "The relief never came");
         assert_eq!(
-            beacon_line(true, None, TICKS_PER_SECOND * (3 * 60 + 12)),
-            "Beacon lit: relief in 3:12"
+            relief(true, None, TICKS_PER_SECOND * (3 * 60 + 12)),
+            "in 3:12"
         );
-        assert_eq!(beacon_line(true, Some(3), 0), "Relief has come");
-        assert_eq!(way_line(false), "Hidden way: shut");
-        assert_eq!(way_line(true), "Hidden way: found");
+        assert_eq!(relief(true, Some(3), 0), "has come");
+        assert_eq!(way_beat(false).value, "shut");
+        assert_eq!(way_beat(true).value, "found");
         let mins = format!("about {} minutes", gc_sim::siege::BEACON_DELAY_SECS / 60);
         assert!(BEACON_TIP.contains(&mins), "{BEACON_TIP}");
     }

@@ -31,8 +31,10 @@
 //!        gc_artbake --portraits [--check]  (the interface's pictures of units and buildings)
 //!        gc_artbake --detail [--out assets/detail.pak] [--check]  (the shared detail textures)
 //!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
+//!        gc_artbake --effects [--shared DIR] [--out FILE]  (the battle effects' picture sheets)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
+//!        gc_artbake --faction-ground [--shared DIR] [--out assets/revamp/faction-ground/faction-ground.pak] [--check]  (the ground of each faction's land)
 //!        gc_artbake --check-model DIR [--kind KIND] [--like NAME] [--triangles A,B,C,D]  (is a delivered model fit to bake?)
 //! A skinned model's levels 2 and 3 are small vertex coloured meshes
 //! (`coarse.rs`) where such a mesh's picture stays close to level 1's.
@@ -48,6 +50,7 @@ mod coarse;
 mod deliveries;
 mod detail;
 mod detail_ultra;
+mod effects;
 mod gather;
 mod manifest;
 mod portraits;
@@ -410,11 +413,12 @@ struct Options {
     check: bool,
     /// Bake or check the shared detail textures instead of a model pack.
     detail: bool,
-    terrain: bool,
-    /// The Ultra rock and bark kits (`--scenery-ultra`), the terrain mode's other pack.
-    scenery_ultra: bool,
+    /// The pack of ground kits to bake or check (one of `terrain::SETS`).
+    ground: Option<&'static terrain::Set>,
     /// The Ultra detail pack (`--detail-ultra`).
     detail_ultra: bool,
+    /// The battle effects' sheets (`--effects`).
+    effects: bool,
     /// Draw or check the interface's portraits (`--portraits`).
     portraits: bool,
     /// Print the pack's size by level (`--table`).
@@ -432,9 +436,9 @@ impl Options {
             report: false,
             check: false,
             detail: false,
-            terrain: false,
-            scenery_ultra: false,
+            ground: None,
             detail_ultra: false,
+            effects: false,
             portraits: false,
             table: false,
         }
@@ -460,6 +464,10 @@ fn main() {
     let mut packs = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if let Some(&set) = terrain::SETS.iter().find(|s| s.flag == flag) {
+            opts.ground = Some(set);
+            continue;
+        }
         match flag.as_str() {
             "--report" => {
                 opts.report = true;
@@ -481,12 +489,8 @@ fn main() {
                 opts.detail = true;
                 continue;
             }
-            "--terrain" => {
-                opts.terrain = true;
-                continue;
-            }
-            "--scenery-ultra" => {
-                opts.scenery_ultra = true;
+            "--effects" => {
+                opts.effects = true;
                 continue;
             }
             "--detail-ultra" => {
@@ -520,21 +524,18 @@ fn main() {
     if opts.detail && !out_given {
         opts.out = root.join("assets/detail.pak");
     }
-    if opts.terrain && !out_given {
-        opts.out = root.join(terrain::GROUND.default_out);
+    if let Some(set) = opts.ground
+        && !out_given
+    {
+        opts.out = root.join(set.default_out);
     }
-    if opts.scenery_ultra && !out_given {
-        opts.out = root.join(terrain::SCENERY.default_out);
+    if opts.effects && !out_given {
+        opts.out = root.join(effects::DEFAULT_OUT);
     }
     if opts.detail_ultra && !out_given {
         opts.out = root.join(detail_ultra::DEFAULT_OUT);
     }
     let detail_dir = opts.repo_src.join("detail");
-    let set = if opts.scenery_ultra {
-        &terrain::SCENERY
-    } else {
-        &terrain::GROUND
-    };
     if opts.portraits && !out_given {
         opts.out = root.join("assets/portraits.png");
     }
@@ -551,14 +552,21 @@ fn main() {
         portraits::check(&root, &opts.out)
     } else if opts.portraits {
         portraits::run(&root, &opts.out)
+    } else if opts.effects && opts.check {
+        Err("--effects has no --check: the sheets are not in the repository".into())
+    } else if opts.effects {
+        effects::run(&opts.shared, &opts.out)
     } else if opts.detail_ultra && opts.check {
         detail_ultra::check(&opts.shared, &opts.repo_src, &opts.out)
     } else if opts.detail_ultra {
         detail_ultra::run(&opts.shared, &opts.repo_src, &opts.out)
-    } else if (opts.terrain || opts.scenery_ultra) && opts.check {
-        terrain::check(&opts.shared, &opts.repo_src, &opts.out, set)
-    } else if opts.terrain || opts.scenery_ultra {
-        terrain::run(&opts.shared, &opts.repo_src, &opts.out, set)
+    } else if let Some(set) = opts.ground {
+        let go = if opts.check {
+            terrain::check
+        } else {
+            terrain::run
+        };
+        go(&opts.shared, &opts.repo_src, &opts.out, set)
     } else if opts.detail && opts.check {
         detail::check(&detail_dir, &opts.out)
     } else if opts.detail {
@@ -576,7 +584,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --ship FOLDER --out FOLDER\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
+        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --effects [--shared DIR] [--out FILE]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --faction-ground [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --ship FOLDER --out FOLDER\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
     );
     std::process::exit(2);
 }

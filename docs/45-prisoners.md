@@ -24,7 +24,7 @@ Reviewed on Opus before building (2026-11-28). The review's ten points are folde
   - The regiment leaves the field at once, as a shattered regiment that goes home does. In Conquest that frees its supply.
 - **What you see:**
   - The men stand still for three seconds, then sink away (there is no kneeling move in the fight library yet).
-  - The news tells the captor "12 prisoners taken" and the owner "12 of your soldiers gave themselves up", for surrenders they can see.
+  - The news tells the captor "12 prisoners taken" and the owner "12 of your soldiers surrendered", for surrenders they can see.
   - Field Battle results add a *Prisoners taken* line for each side.
 
 ### Holding them (Conquest)

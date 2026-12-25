@@ -26,8 +26,8 @@ use crate::match_setup::MatchKind;
 use crate::sandbox_tools::sandbox_tool;
 use crate::startup::{App, GPU_TIMES_FROM};
 use crate::{
-    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, models,
-    replays, selection, sounds, viewer,
+    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, replays,
+    selection, sounds, viewer,
 };
 
 /// What P leaves `paused` as offline. A replay played to its end stays
@@ -92,6 +92,10 @@ impl ApplicationHandler for App {
             return;
         }
         if r.opening_event(&event) {
+            return;
+        }
+        if r.reading_scroll() && !r.menu_open && r.war_scroll_event(&event) {
+            r.person_release_eaten(&event);
             return;
         }
         if r.menu_open {
@@ -502,7 +506,7 @@ impl ApplicationHandler for App {
                             r.sandbox.dirty = true;
                         }
                         _ if raw == KeyCode::KeyC && down && !event.repeat && r.sandbox_tools() => {
-                            r.sandbox.page.toggle(SandboxPage::Credits);
+                            r.sandbox.page.turn_credits();
                             r.sandbox.dirty = true;
                         }
                         KeyCode::KeyH
@@ -876,9 +880,20 @@ impl Running {
                         .is_none()
                         .then(|| self.company_at_cursor())
                         .flatten();
-                    let own = match caravan.or(company) {
-                        Some(_) => None,
-                        None => self.own_regiment_at_cursor(reach),
+                    // So is a villager, unless it stands in among your
+                    // soldiers.
+                    let side_at = |h| self.world.regiments.get(h).map(|r| r.owner);
+                    let villager = (building.is_none() && caravan.or(company).is_none())
+                        .then(|| self.ground_under_cursor())
+                        .flatten()
+                        .and_then(|p| self.villager_at(p))
+                        .filter(|_| {
+                            self.regiment_containing_cursor().and_then(side_at) != Some(side)
+                        });
+                    let own = if caravan.or(company).is_some() || villager.is_some() {
+                        None
+                    } else {
+                        self.own_regiment_at_cursor(reach)
                     };
                     match own {
                         Some(h) => self.click_troop(h),
@@ -892,6 +907,8 @@ impl Running {
                                 self.open_company(k);
                             } else if let Some(b) = building {
                                 self.click_building(b, before);
+                            } else if let Some((k, v)) = villager {
+                                self.talk_to(k, v.who);
                             } else if let Some(k) = self.hamlet_under_cursor() {
                                 // Nothing of yours there: the hamlet's
                                 // garrison or green opens its parley panel.
@@ -992,6 +1009,7 @@ impl Running {
         self.menu_open = true;
         // The menu takes the screen; the report can be opened again after.
         self.post_game = None;
+        self.close_war_scroll();
         if !self.in_person() {
             self.leave_ride();
         }
@@ -1113,7 +1131,7 @@ impl Running {
                 }
             }
             MenuAction::Resume => self.close_menu(),
-            MenuAction::Continue => self.continue_match(),
+            MenuAction::Continue { path, online } => self.continue_match(path, online),
             MenuAction::Surrender => self.surrender_now(),
             MenuAction::Quit => self.quit = true,
             MenuAction::Update => self.updater.install(),
@@ -1185,21 +1203,15 @@ impl Running {
     /// Open the unit viewer over the menu, on the unit called `unit` (or the
     /// first one with a model, for "start").
     pub(crate) fn open_viewer(&mut self, unit: &str) {
-        let models = match models::load() {
-            Ok(m) if self.art.is_some() => m,
-            result => {
-                if let Err(e) = result {
-                    logln!("grubcraft: unit viewer: {e}");
-                }
-                self.menu
-                    .tell("The unit viewer needs the 3D models, which did not load.".into());
-                return;
-            }
+        let Some(entries) = self.viewer_entries.clone() else {
+            self.menu
+                .tell("The unit viewer needs the 3D models, which did not load.".into());
+            return;
         };
         self.leave_ride();
         let heightmap = &self.heightmap;
         let mut viewer = viewer::Viewer::new(
-            &models,
+            entries,
             heightmap.tiles as f32,
             |p| heightmap.height_at(p.x, p.y),
             &self.camera,

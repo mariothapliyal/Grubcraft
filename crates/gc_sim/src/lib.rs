@@ -2106,6 +2106,20 @@ impl World {
         (self.conquest.as_ref()).and_then(|c| c.structures.drawings.get(id).copied())
     }
 
+    /// Set down `line` of `owner`'s drawn building `building`, whole, now and
+    /// free, wherever the ground lets it. Whether any went up. For scenes and
+    /// tests to stage: no command does it, so never in a match others play.
+    pub fn stage_line(
+        &mut self,
+        owner: PlayerId,
+        building: BuildingId,
+        line: &walls::Line,
+    ) -> bool {
+        let ground = (&mut self.nav, &self.regiments, &self.terrain);
+        (self.conquest.as_mut())
+            .is_some_and(|c| c.lay_finished_line(owner, building, line, 100, ground))
+    }
+
     /// Whether regiment `r` may man wall tile `h` (see
     /// [`Command::ManWall`]), or why not.
     pub fn man_check(&self, r: RegimentHandle, h: StructureHandle) -> Result<(), Refusal> {

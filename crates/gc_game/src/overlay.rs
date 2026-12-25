@@ -133,9 +133,9 @@ impl Running {
         // The menu covers the field, so the tuner waits behind it.
         let mut text = if self.menu_open {
             String::new()
-        } else if self.sandbox.page == SandboxPage::Credits {
-            credits::lines().join("\n")
-        } else if self.showroom.is_some() || self.post_game.is_some() {
+        } else if let SandboxPage::Credits(page) = self.sandbox.page {
+            credits::pages().swap_remove(page)
+        } else if self.showroom.is_some() || self.report_up() {
             String::new()
         } else {
             self.tuner_text()

@@ -1,11 +1,64 @@
 //! Scenes staged in the sandbox to look at: the siege, the wall, the bridge
 //! and the march through the gates.
 
+use gc_sim::formation::{GroupMember, GroupOrder, group_move};
 use gc_sim::{BuildingId, PlayerCommand, UnitId};
 use glam::Vec2;
 
 use crate::convert::{from_fx_vec, fx_vec};
 use crate::{Running, SIEGE_SCENE_DISTANCE, SceneBuilding, buildings};
+
+/// One bridge of `GC_BRIDGES`: `NAME;WIDTH;MEN,MEN;X,Z;X,Z;...`, bridges
+/// apart by `|`: laid along those points (in tiles), with that many regiments
+/// of player 0 sent over it from its first end and of player 1 from its last.
+struct StagedBridge {
+    building: String,
+    width: u8,
+    men: [usize; 2],
+    points: Vec<Vec2>,
+}
+
+impl StagedBridge {
+    /// Its two armies: whose, how many regiments, the end they cross from
+    /// and the way that end's bridge runs.
+    fn armies(&self) -> [(u8, usize, Vec2, Vec2); 2] {
+        let p = &self.points;
+        let n = p.len();
+        [
+            (0, self.men[0], p[0], (p[1] - p[0]).normalize_or(Vec2::X)),
+            (
+                1,
+                self.men[1],
+                p[n - 1],
+                (p[n - 2] - p[n - 1]).normalize_or(Vec2::X),
+            ),
+        ]
+    }
+}
+
+/// `GC_BRIDGES`, a dev knob for `--bridge-scene`.
+fn staged_bridges() -> Option<Vec<StagedBridge>> {
+    let text = std::env::var("GC_BRIDGES").ok()?;
+    let pair = |v: &str| -> Option<Vec2> {
+        let (x, z) = v.split_once(',')?;
+        Some(Vec2::new(x.trim().parse().ok()?, z.trim().parse().ok()?))
+    };
+    (text.split('|'))
+        .map(|b| {
+            let mut parts = b.split(';');
+            let building = parts.next()?.trim().to_string();
+            let width = parts.next()?.trim().parse().ok()?;
+            let men = pair(parts.next()?)?;
+            let points: Vec<Vec2> = parts.map(pair).collect::<Option<_>>()?;
+            (points.len() >= 2).then_some(StagedBridge {
+                building,
+                width,
+                men: [men.x as usize, men.y as usize],
+                points,
+            })
+        })
+        .collect()
+}
 
 impl Running {
     /// `--siege`: Ember Clans troops of every kind attack buildings in
@@ -118,7 +171,7 @@ impl Running {
     /// Stage `--wall-scene`: a Clan Hall, a Stone Wall south of it (a
     /// straight stretch, then a diagonal one), and archers inside sent up
     /// onto its walkway, the camera close over it: to see a raised kit wall
-    /// manned in a real match.
+    /// manned in a real match. `GC_WALL` names another wall to build.
     pub(crate) fn stage_wall_scene(&mut self) {
         let Some(step) = self.wall_scene else {
             return;
@@ -131,7 +184,7 @@ impl Running {
         let (x0, row) = (focus.x as i32 - 4, focus.y as i32 + 10);
         let (Some(hall), Some(wall), Some(archers)) = (
             building("Clan Hall"),
-            building("Stone Wall"),
+            building(std::env::var("GC_WALL").as_deref().unwrap_or("Stone Wall")),
             self.units.names.iter().position(|n| n == "Yumi Ashigaru"),
         ) else {
             self.wall_scene = None;
@@ -218,6 +271,17 @@ impl Running {
             self.bridge_scene = None;
             return;
         };
+        if let Some(lines) = staged_bridges() {
+            if step == 0 {
+                lines
+                    .iter()
+                    .for_each(|l| self.lay_staged_bridge(l, soldiers));
+            } else if !self.march_staged(&lines, soldiers) {
+                return;
+            }
+            self.bridge_scene = (step == 0).then_some((1, [at, far]));
+            return;
+        }
         let focus = self.camera.focus.round();
         let (fx, fy) = (focus.x as i32, focus.y as i32);
         match step {
@@ -322,6 +386,83 @@ impl Running {
             }
             _ => {}
         }
+    }
+
+    /// Lay one of `GC_BRIDGES` whole, its armies drawn up behind its ends.
+    fn lay_staged_bridge(&mut self, b: &StagedBridge, soldiers: usize) {
+        let id = (0..self.buildings.len() as BuildingId)
+            .find(|&id| self.buildings.name(id) == b.building);
+        let half: Vec<(i16, i16)> = (b.points.iter())
+            .map(|p| ((p.x * 2.0).round() as i16, (p.y * 2.0).round() as i16))
+            .collect();
+        let path = gc_sim::drawn::DrawnPath::new(&half, |_| false);
+        let laid = id.zip(path).is_some_and(|(id, path)| {
+            let line = gc_sim::walls::Line::drawn(path, b.width);
+            match self.world.line_fits(0, id, &line) {
+                Err(why) => eprintln!("bridge scene: {why:?}"),
+                Ok(tiles) => {
+                    for t in tiles.iter().filter(|t| t.fits.is_err()) {
+                        eprintln!("bridge scene: {:?}", t);
+                    }
+                }
+            }
+            self.world.stage_line(0, id, &line)
+        });
+        eprintln!("bridge scene: {} laid: {laid}", b.building);
+        self.hud.placer = false;
+        self.sandbox.placing = false;
+        for (player, men, at, way) in b.armies() {
+            let across = Vec2::new(-way.y, way.x);
+            for k in 0..men {
+                let row = (k / 3) as f32;
+                let file = (k % 3) as f32 - 1.0;
+                let position = at - way * (3.0 + 3.0 * row) + across * file * 7.0;
+                self.human_orders.push(PlayerCommand {
+                    player,
+                    command: gc_sim::Command::SpawnRegiment {
+                        unit: soldiers as UnitId,
+                        position: fx_vec(position),
+                        facing: gc_fixed::Angle::of_vec(fx_vec(way)),
+                    },
+                });
+            }
+        }
+    }
+
+    /// Send the armies of `GC_BRIDGES` over their bridges, once they are
+    /// there. Whether they were.
+    fn march_staged(&mut self, bridges: &[StagedBridge], soldiers: usize) -> bool {
+        let mut orders = Vec::new();
+        for b in bridges {
+            let ends = [b.points[0], b.points[b.points.len() - 1]];
+            for (player, _, at, way) in b.armies() {
+                let to = if at == ends[0] { ends[1] } else { ends[0] };
+                // As a player sends them: all picked and one order given.
+                let mut army: Vec<_> = (self.world.regiments.iter())
+                    .filter(|r| {
+                        let near = from_fx_vec(r.position).distance(at) < 22.0;
+                        r.owner == player && usize::from(r.unit) == soldiers && near
+                    })
+                    .map(|r| GroupMember::of(&r, &self.units.stats[usize::from(r.unit)]))
+                    .collect();
+                let mut sent = Vec::new();
+                group_move(
+                    &mut army,
+                    GroupOrder {
+                        target: fx_vec(to + way * 14.0),
+                        facing: Some(gc_fixed::Angle::of_vec(fx_vec(way))),
+                        width: None,
+                        brigade: 1 + u16::from(player),
+                    },
+                    &mut sent,
+                );
+                orders.extend((sent.into_iter()).map(|command| PlayerCommand { player, command }));
+            }
+        }
+        let wanted = bridges.iter().any(|b| b.men != [0, 0]);
+        let there = !orders.is_empty() || !wanted;
+        self.human_orders.extend(orders);
+        there
     }
 
     /// Stage `--gate-march`: every gate in a wall run east to west, a

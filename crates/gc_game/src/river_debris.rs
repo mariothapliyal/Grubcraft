@@ -5,7 +5,6 @@
 //! sits low on the bed.
 
 use gc_sim::rivers::debris::{Kind, Seen};
-use gc_sim::terrain::HEIGHT_UNITS;
 use glam::{Vec2, Vec3};
 
 use crate::scenery::{Extra, Model, fall_of, turn_of};
@@ -27,16 +26,25 @@ const RAFT_TIMBER: [u8; 3] = [130, 110, 84];
 const WRECK_TIMBERS: usize = 2;
 const WRECK_TIMBER: [u8; 3] = [112, 106, 100];
 
-/// The river's surface at `at` (tiles) on `map`: the water's own level,
-/// eased between tile centres as it is drawn ([`gc_map::Map::water_at`]),
-/// so a piece riding over a fall slides down it with the water instead of
-/// dropping a step at the tile edge; raised by a flood or dropped by low
-/// water as the map's line is, and by the rivers' rise.
-pub fn surface(map: &gc_map::Map, t: &gc_sim::terrain::Terrain, at: gc_fixed::FxVec2) -> f32 {
-    let (x, y) = (at.x.floor_int(), at.y.floor_int());
-    let lift = t.water_line_at(at) - i32::from(t.tile_level(x, y)) + i32::from(t.river_rise(at));
-    let p = crate::from_fx_vec(at);
-    map.water_at(p.x, p.y) + lift as f32 / HEIGHT_UNITS as f32
+/// Where a piece floats, and the way it goes.
+fn lie(p: &Seen, surface: &impl Fn(gc_fixed::FxVec2) -> f32) -> (Vec2, Vec2, f32) {
+    let way = Some(crate::from_fx_vec(p.way))
+        .filter(|w| w.length_squared() > 0.01)
+        .map_or(Vec2::X, Vec2::normalize);
+    let y = surface(p.at) - if p.grounded { AGROUND } else { 0.0 };
+    (crate::from_fx_vec(p.at), way, y)
+}
+
+/// The rafts among `pieces` on tiles `seen`, for the raft model: each one's
+/// middle, way and height.
+pub fn rafts<'a>(
+    pieces: impl Iterator<Item = Seen> + 'a,
+    surface: impl Fn(gc_fixed::FxVec2) -> f32 + 'a,
+    seen: impl Fn((i32, i32)) -> bool + 'a,
+) -> impl Iterator<Item = (Vec2, Vec2, f32)> + 'a {
+    pieces
+        .filter(move |p| p.kind == Kind::Raft && seen((p.at.x.floor_int(), p.at.y.floor_int())))
+        .map(move |p| lie(&p, &surface))
 }
 
 /// The trunks to draw for `pieces`, floating at the river's `surface` at
@@ -52,11 +60,7 @@ pub fn extras<'a>(
     pieces
         .filter(move |p| seen((p.at.x.floor_int(), p.at.y.floor_int())))
         .flat_map(move |p| {
-            let at = crate::from_fx_vec(p.at);
-            let way = Some(crate::from_fx_vec(p.way))
-                .filter(|w| w.length_squared() > 0.01)
-                .map_or(Vec2::X, Vec2::normalize);
-            let y = surface(p.at) - if p.grounded { AGROUND } else { 0.0 };
+            let (at, way, y) = lie(&p, &surface);
             // Base upstream, so the trunk lies across where the piece is.
             let base = at - way * (LOG_LENGTH / 2.0);
             let turn = turn_of(way);

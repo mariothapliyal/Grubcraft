@@ -70,6 +70,44 @@ One particle system for every effect, in `gc_render` (`particles.rs`, `effects.r
 
 **Limits.** No soft depth fade against buildings and scenery, only against the ground (a second pass would be needed). Dust colour is one tan; it will follow the ground tint of the land later.
 
+## Battle effects from picture sheets (graphics revamp)
+
+In the realistic look (`GC_REAL`) the big effects are animated pictures instead of handfuls of puffs. Render only, like the rest.
+
+**What.** Fifteen sheets of 64 frames each (`gc_assets::effects::SHEETS`): two fires, embers, a smoke column and a puff, three dusts, two bursts, water splash and spray, acid, blood and breaking glass. `gc_artbake --effects` packs them from the source pictures as BC7 (43 MB on the GPU, from the first time High or Ultra is drawn) into `assets/revamp/effects/effects.pak`, which the build embeds when it is there. Without it, or on Standard, the small particles stay.
+
+**How.** The recipes of `Effects` make the same calls; with `set_sheets(true)` they push a few particles whose `Shape` is a sheet's (`effects/sheets.rs`), and `ParticlesGpu` hands those to `BattleFx` (`particles/battle_fx.rs`). The CPU moves them, drops what is out of sight, trims each quad to the part of its picture that shows, sorts them from the back and draws them in one instanced call. Smoke and dust carry how light gets through them from six sides, so the sun, the sky and nearby fires light them; all of that is worked out at the corners, and a pixel costs one to four texture reads (a sheet at 30 pictures a second or more goes from one to the next at once; slower ones blend two). A fire that burns on is asked for every frame at the same place and stays one picture.
+
+**Real use.** What costs time is how much of the screen the clouds cover, one over another. Every frame that is added up first (in screens' worth) and held to a budget, 2.5 on Ultra and 1.8 on High: past it dust goes first, then sparks, then more and more of the smoke columns, and only then, when a whole town burns close by, under half of its fires. Bursts, blood, water and glass always stay, so what happens in the fight can be read. A cloud round the camera fades out. Men wading a ford throw up water instead of dust. A wall burns along its length, but only one of its tiles in three smokes, as a column is three wide.
+
+**With the frames gathered over time** (`temporal.rs`), which cannot follow what drops, sparks and smoke do: they leave a mark in the drawn image's alpha (`MARKS`), and where it stands far fewer past frames count, so they neither smear nor fade.
+
+**Cost (2026-12-25 NZDT, on lavapipe in the cloud container, a software GPU; not an M4 figure).** Every building of a fortress burning (`GC_FX_HURT=0.15` on the Siege golden at 6:30, `GC_VIEWS=78,80,20,42,34`), High, with the frames gathered over time, GPU time a frame, two runs each: 2,018 and 2,302 ms with the sheets, 2,041 and 2,155 ms with the small particles (`GC_FX_SHEETS=0`). The runs differ from each other by more than the two do. Before the gathering, which draws under half as many pixels, the sheets cost about a fifth more than the small particles did.
+
+## Spells, powers, missiles and falling buildings (graphics revamp)
+
+*Built 2026-12-25. Realistic look only (`GC_REAL`), render only: the simulation only tells what happened, so golden replays are unchanged. The old look keeps its dust bursts, box outlines and box ribbons.*
+
+**What was there.** All 24 hero abilities shared one burst of dust with a small lavender flash. Faction powers had no burst, only a coloured box outline round the regiment; chords, links and tuning beams were flat boxes; a phase shift and a hatching showed nothing. Every war machine's shot was an arrow or a plain box, and every building fell in the same dust.
+
+**What each side looks like, so a player can tell what hit them.** The Ember Clans are brushwork in fire: gold rays, seals and sword strokes. The Brood is veins, slime and spores in green and violet. The Choir is glass: thin rings of split light and standing notes. The Concord is cold green souls, iron chains and coins. An area ability draws a ring at its true reach for as long as it works, and a regiment under a power keeps a rim of that power's kind round its feet.
+
+**How.** Two things are drawn new each frame, with no picture files (`gc_render/src/particles/spells.rs`, `shaders/spells.wgsl`): a **sigil**, a round or block-shaped figure laid over the ground and what stands on it (waves, seals, suns, cracks, veins, harmonics, rims), and a **ribbon**, a band in the air that turns to face the eye (sword strokes, beams, threads, shafts of light, chains, smoke). Each comes with a few particles (`effects/magic.rs`). `gc_game/src/spells.rs` holds one short score per ability and power, played by the seconds since it began; `draw_spells.rs` feeds it. A wave's crest is at most a third of a tile wide, so it passes over men without hiding them.
+
+**Missiles** (`gc_game/src/missiles.rs`). A war machine throws its own: rockets and fire pots with a tail of flame, stones, bones with ghost light, balls of acid, glass. Brood shooters spit and Choir shooters throw splinters. Each has a wake, a launch and a burst of its own, on a wall or among men; only real arrows stay standing where they fell.
+
+**Falling buildings.** Over the pieces a building breaks into (`wreck.rs`): an Ember hall goes up in sparks and fire as its roof comes in, a wall rolls out a ring of dust, a Choir building rings once and is glass, the Concord's let go the souls built into them, and the Brood's burst.
+
+**What carries the harvest.** The Brood's flow from a node home is a gut on the ground that swallows lumps toward the hive, grey and still where it is cut off (`Mark::Gut`; `buildings::vein_flows` says where they run); the Choir's tuning beams are threads of light. Without the realistic look both stay flat ribbons.
+
+**The Choir's fields of power** are edged with a plucked string that trembles between beads of glass (`Mark::Field`): quiet as a rule, broad and bright with a glow on the powered side while a building that needs power is being placed. Fields that overlap get one outline round them all (`power_edge.rs`). Only the edge is laid out (`FIELD_STEPS` pieces of it), not the whole field, so many of them cost little.
+
+**Where shots land** on a building is found on its own model (`skin.rs`), eight triangles to a box, so that twenty regiments shooting at one hall cost well under a millisecond a volley (up to 14 when every triangle was tried, on the cloud machine).
+
+**Hatching.** A cocooned regiment sits in real sacs with a rim of slime; when it hatches the sacs burst and the split husks lie there for a while (`Husks` in `cocoon.rs`; they are cleared when a match is set up or wound back).
+
+**Looking at them.** `GC_STAGE` stands up a scene and has heroes cast, powers used (free in a staged match), regiments storm a building or evolve; `GC_RAZE` brings buildings down; `GC_FILM` steps the clock evenly for a software GPU. All are described at the top of `gc_game/src/dev_views.rs`.
+
 ## Built: a look per land
 
 *Built 2026-10-24, the pull request after stage 2. Render and lobby only: the simulation never reads any of it, so golden replays are unchanged.*

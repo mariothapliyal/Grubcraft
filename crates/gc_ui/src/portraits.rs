@@ -4,7 +4,7 @@
 //! name the list lacks has no picture, and is shown by its first letter.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use crate::draw::{Color, DrawList, Rect, text_width};
 use crate::hud::rgb;
@@ -15,7 +15,7 @@ pub const LIST: &str = include_str!("../../../assets/portraits.txt");
 
 /// The ground a picture stands on: dark enough for bone and crystal, light
 /// enough for black cloth.
-pub const PLATE: Color = [128, 112, 90, 255];
+pub const PLATE: Color = [118, 104, 88, 255];
 /// A picture as it is, and one on a button that can't be pressed.
 pub const LIT: Color = [255, 255, 255, 255];
 pub const DIMMED: Color = [200, 190, 175, 120];
@@ -27,9 +27,22 @@ static CELLS: LazyLock<HashMap<&'static str, u16>> = LazyLock::new(|| {
         .collect()
 });
 
-/// The cell that shows `name`, a unit or a building.
+/// The names of the cells an atlas has after those of [`LIST`]: the
+/// villagers, whom only the revamp's art has pictures of.
+static MORE: OnceLock<Vec<String>> = OnceLock::new();
+
+/// The atlas in use has cells for `names` after those of [`LIST`]. Only the
+/// first call counts.
+pub fn has_more(names: Vec<String>) {
+    let _ = MORE.set(names);
+}
+
+/// The cell that shows `name`, a unit, a building or a villager.
 pub fn cell(name: &str) -> Option<u16> {
-    CELLS.get(name).copied()
+    CELLS.get(name).copied().or_else(|| {
+        let at = MORE.get()?.iter().position(|n| n == name)?;
+        u16::try_from(CELLS.len() + at).ok()
+    })
 }
 
 /// The picture in `cell`, square and as large as `r` holds, in its middle.
@@ -41,21 +54,29 @@ pub fn picture(draw: &mut DrawList, r: Rect, cell: u16, tint: Color) {
 
 /// The picture in `cell` on its plate, which fills `r`.
 pub fn plated(draw: &mut DrawList, r: Rect, cell: u16, tint: Color) {
-    draw.rect(r, PLATE);
+    ground(draw, r);
     picture(draw, r, cell, tint);
+    draw.inner(r, (r.w / 4).max(4) as u32, [0, 0, 0, 120]);
+}
+
+/// The light a picture stands in: dusk behind the shoulders, dark at the
+/// feet.
+fn ground(draw: &mut DrawList, r: Rect) {
+    draw.fill(r, 2, 7, PLATE);
 }
 
 /// The picture in `cell` on its plate, filling `r`, in a thin frame of
 /// colour `color`.
 pub fn framed(draw: &mut DrawList, r: Rect, cell: u16, color: [u8; 3]) {
-    draw.rect(r, PLATE);
+    ground(draw, r);
     picture(draw, r.inset(2), cell, LIT);
-    draw.border(r, 1, theme::INK);
-    draw.border(r.inset(1), 2, rgb(color));
+    draw.inner(r.inset(2), (r.w / 4).max(4) as u32, [0, 0, 0, 110]);
+    draw.outline(r, 3, 2, theme::EDGE);
+    draw.outline(r.inset(1), 2, 4, rgb(color));
 }
 
-/// `text` with its top left at (`x`, `y`), on a patch of `ground` two pixels
-/// wider each side, so that it reads over a picture.
+/// `text` with its top left at (`x`, `y`), on a soft patch of `ground`, so
+/// that it reads over a picture.
 pub fn caption(
     draw: &mut DrawList,
     (x, y): (i32, i32),
@@ -63,8 +84,10 @@ pub fn caption(
     ink: Color,
     [r, g, b, _]: Color,
 ) {
-    let patch = Rect::new(x - 2, y + 1, text_width(text, 1) + 4, 14);
-    draw.rect(patch, [r, g, b, 230]);
+    let dark = |v: u8| v / 3;
+    let patch = Rect::new(x - 1, y + 3, text_width(text, 1) + 2, 11);
+    draw.shade(patch, 5, [dark(r), dark(g), dark(b), 235]);
+    draw.text(x, y + 1, 1, [0, 0, 0, 200], text);
     draw.text(x, y, 1, ink, text);
 }
 

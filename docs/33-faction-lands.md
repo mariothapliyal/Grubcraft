@@ -24,22 +24,44 @@ and, a few times a second, fills a grid for the renderer, four bytes a tile:
 | Byte | What it holds |
 |---|---|
 | R | cover, 0 bare to 255 fully covered |
-| G | whose land: a `LAND_*` kind (`gc_render`, shared with the shader) |
+| G | whose land, in the low three bits: a `LAND_*` kind (`gc_render`, shared with the shader); and in the next three, what the ground there is worked as: a yard (below) |
 | B | distance to the nearest source in quarter tiles, up to 63.75 |
-| A | spare |
+| A | how much of that yard the tile is, or how far abandoned land has withered |
 
-Each source covers fully out to 70% of its reach from the building's edge and
-thins to nothing at the reach. A building linked to another shown building
-adds a corridor of land (2.6 tiles each side) between the two, so the network
-is joined up even where the reaches do not meet. `Renderer::set_land` uploads
+Whatever reads the green byte for whose land it is must mask it with 7
+(`& 7u`): the yard lies in the bits above.
+
+The land is not a ring round each building. It spreads from tile to tile
+(`land::spread`), spending a source's reach on the ground it crosses, and the
+ground costs more in some patches than in others, the same every match. So the
+Clans' and the Concord's runs out in tongues, falls short in bays, and goes
+round what is in its way.
+Nothing lies on water or cliffs (the map's own water: ice, a flood or a
+bridge changes nothing), and they stop the Clans' and the Concord's
+land. The Brood's and the Choir's shows where they can build, so theirs lies as
+far as the rules say, measured straight from the building's edge, past a river
+too, and never further. So it is no clean ring, up to 2 tiles of its edge are
+missing in small bays. The Brood's has deep bays as well, up to
+half its reach, crossed by veins and patches that run on to where it ends.
+The last tiles thin to nothing (4 for the Clans and the
+Concord, 1.5 for the others). A building
+linked to another shown building adds a wandering corridor of land (2.6 tiles
+each side) between the two, so the network is joined up even where the
+reaches do not meet; the Clans' and the Concord's buildings link to the
+nearest main building or outpost of their side within 26 tiles. `Renderer::set_land` uploads
 the grid as an `Rgba8Unorm` texture (binding 16, a tile each, 2.4 MB on a
 768-tile map; one fetch a pixel, and the shader draws nothing where the cover
 is under 0.05; where there is cover it gathers the four nearest kinds too).
 
-The cover creeps: it grows 0.3 of a full cover a second when a building links
-and fades at 0.6 a second when one is lost, so the land spreads and withdraws
-instead of switching. The very first look at a map shows the land as it
-stands, so loading a game does not replay the growth. Once the cover has
+The land creeps out from a new building, its ragged edge moving 0.8 tiles a
+second and each tile it reaches covered in under two seconds. When a building
+is lost, what no other building holds withers where it lies, then draws back
+from its edge, 0.13 tiles a second for the Clans and the Concord (a minute or
+two for a farm) and 0.35 for the Brood and the Choir, whose land shows where
+they can build. Where it heads is worked out on a thread of its own when
+a building is finished or lost, and taken up at the next redraw. The very first look at a map shows the land as it
+stands, and so does a change of the side watched or a jump in a replay, so
+loading a game does not replay the growth. Once the cover has
 stopped moving and the sources are the same, nothing is recomputed or
 uploaded, so a settled land costs nothing between changes. It runs on
 wall-clock time, so it also keeps growing while the game is paused.
@@ -80,23 +102,68 @@ and a fading tile keeps the look of the land it had.
 
 | Faction | Spreads from | Look |
 |---|---|---|
-| Ember Clans | every finished building except walls and towers: 10 tiles from a Hall, 6 from an outpost, 2.5 from the rest | tilled earth: fields of about six tiles with furrows turned their own way, between yards of trodden earth |
+| Ember Clans | every finished building except walls and towers: a reach of 14 tiles from a Hall, 8 from an outpost, 4.5 from the rest, on ground that costs 0.5 to 2.6 a tile | tilled earth: fields of about six tiles with furrows turned their own way, between yards of trodden earth |
 | Shard Choir | each finished powering building's field of power (`World::power_fields`: Spire 8, Resonator 6) | frosted lavender ground with pale cracks, glinting crystal dust and faint rings that spread out from the source |
 | Carrion Concord | the same as the Clans | grey ash, dried and split, with flecks of bone |
 
-Walls, towers and unfinished buildings spread no land (Clans and Concord), so
-land follows the settled base, not the siege line. Only buildings the viewing
+Walls and towers spread no land (Clans and Concord), so land follows the
+settled base, not the siege line. A building of theirs still going up breaks the
+earth 1.5 tiles round it. Only buildings the viewing
 side is shown count, as for the Brood.
 
-Not built: land for tilled fields that grow crops, grave markers, and shards
-standing out of the ground. The ground changes of clearing, burning and
-flooding (docs/32) are separate; when they land they can write the same grid
-or a sibling.
+In the realistic look (what players see since the art files were released) these four painted grounds give way
+to textures: see docs/31, "The factions' ground". Everything else on this page,
+the grid and how the land spreads and fades, is the same there.
+
+## Yards
+
+The ground round a building is worked by its trade (`land::yard_of`), and
+`faction_ground.wgsl` draws each in its faction's way:
+
+| Yard | Round | Clans | Brood | Concord | Choir |
+|---|---|---|---|---|---|
+| Court | halls, outposts, heroes' halls | paved court | hardened resin | grave slabs | plates |
+| Garden | housing | kitchen beds | fungus | graves in rows | hoar frost |
+| Store | economy | straw and sawdust | amber pits | sorted bones | loose shards |
+| Drill | production | raked, trodden earth | raw flesh | pale raked ash | polished plate |
+| Forge | tech | cinders and ash | black resin | soot | dark violet plate |
+| Site | a building going up | broken earth | none | broken earth | none |
+| Ruin | where a building was lost | grey, dry land that grass takes back in tufts, then patches | the same | the same | the same |
+
+A lost building's plot is remembered for about three minutes where other land
+still lies. The Clans' fields (`fg_field`) are irregular parcels of about six
+tiles, ploughed along the slope, and only where the land is wide enough to hold
+a whole one. Crops follow the year: green and gold in summer, stubble in autumn,
+bare earth in winter, when snow drifts into the hollows of the Clans' and the
+Concord's land. Where feet have worn the ground (docs/35), each land shows a path of its own:
+stepping stones in pale dust, trails of hard amber resin, bone gravel, polished plate.
+
+## What stands on it
+
+`ambient/yards.rs` stands a few things round each finished building and, on
+about one edge tile in fourteen, along the edge of the land: haystacks, hurdles
+and torches (Clans), glowcaps and ribs (Brood), headstones, bones and torches
+(Concord), crystals (Choir). A hash of the building or the tile picks them, so a
+base looks the same each time. Nothing stands on a slope, in water or against a
+wall, and they are for looks only: soldiers walk through them, so they are kept
+small and close to the walls. They are settled twice a second, near the camera,
+and only in the realistic look. The land clears wild plants, so what is planted
+here leans by a hair, and `plant_growth` in `plants.wgsl` leaves it standing.
+
+Hurdles stand on the ways between the Clans' fields, never in the crops, over a
+seep or across one another (`Placed::off_the_crops` and `crosses`). To know where
+the fields lie, `fields.rs` holds the same sums as `fg_field` in
+`faction_ground.wgsl`; a test compares their numbers, so change both together. A
+hurdle is wickerwork (`surface_kind::WICKERWORK`): its shadow is cast by a model
+with the gaps in it, and some sun comes through to its shaded side. Headstones and
+crystals are models that lie on their long side (+x), stood on end; a stone's foot
+goes into the ground, where a felled tree rests on it.
 
 ## Tuning
 
-The numbers are constants at the top of `land.rs` (growth and fade speed,
-corridor width, and the Clans' and Concord's reaches) and in each land's
+The numbers are constants at the top of `land.rs` (how fast it creeps and draws back,
+corridor width, how far it wanders, what the ground costs, and the Clans' and
+Concord's reaches) and in each land's
 function (`brood_land`, `clans_land`, `choir_land`, `concord_land`: colours,
 widths, glow strength). The Brood's and the Choir's reach is the simulation's
 (docs/21: Hive 15 tiles, Pustule 8; Spire 8, Resonator 6); the Clans' and

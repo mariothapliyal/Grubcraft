@@ -75,8 +75,10 @@ fn ug_far(ux: vec2<f32>, uy: vec2<f32>, win: vec2<f32>) -> f32 {
 // footprint `ug_far` measures would pick a level too fine along the view and
 // shimmer).
 fn ug_lod_iso(ux: vec2<f32>, uy: vec2<f32>) -> f32 {
-    let a = length(ux) * UG_SIDE;
-    let b = length(uy) * UG_SIDE;
+    // The side as uploaded: the lighter presets halve it.
+    let side = f32(textureDimensions(ground_color).x);
+    let a = length(ux) * side;
+    let b = length(uy) * side;
     return log2(max(sqrt(a * b), 1.0));
 }
 
@@ -291,6 +293,11 @@ fn ug_albedo(layer: i32, base: vec3<f32>, tex: vec3<f32>) -> vec3<f32> {
         chroma = min(chroma, 0.35);
         own = 0.0;
     }
+    if REAL && g.quality.y < 0.5 {
+        // The scan leads: more of its own light and dark, and its own colour.
+        let r = pow(ratio, vec3<f32>(1.35));
+        return mix(base * muted(r, max(chroma, 0.7)), tex * 0.75, max(own, 0.3));
+    }
     return mix(base * muted(ratio, chroma), tex, own);
 }
 
@@ -327,6 +334,9 @@ struct UgOut {
 fn ug_slot(layer: i32, ta: vec4<f32>, base: vec3<f32>, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m: f32) -> UgOut {
     var o: UgOut;
     o.col = ug_albedo(layer, base, ta.rgb);
+    if REAL && layer == 4 {
+        o.col = real_earth(o.col) * 1.1;
+    }
     let n = ug_normal(layer, xz, dx, dy, m);
     o.tilt = n.xy;
     o.ao = n.w;
@@ -416,7 +426,12 @@ struct RockU {
 // (the plane whose relief stands higher takes the pixel, so a diagonal face
 // does not smear one plane into another). The albedo is the kit's own colour.
 fn rock_surface_ultra(layer: i32, p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> RockU {
-    var w = pow(abs(ng), vec3<f32>(4.0));
+    // The planes go by the way the face drawn here lies. The normal is the
+    // whole slope's, smoother than its broken face: by that alone a sheer
+    // facet of a gentle slope took the ground's plane, drawn out into streaks.
+    let face = cross(dpx, dpy);
+    let lies = mix(ng, face / max(length(face), 1e-12) * sign(dot(face, ng) + 1e-12), 0.85);
+    var w = pow(abs(lies), vec3<f32>(4.0));
     w = w / (w.x + w.y + w.z);
     let m = ug_blend(vec2<f32>(p.x + p.y * 0.8, p.z + p.y * 1.3));
     var c0 = vec4<f32>(0.0);
@@ -428,7 +443,7 @@ fn rock_surface_ultra(layer: i32, p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, d
     let rt = 1.0 / gm_tile(u32(layer));
     let far = ug_far(vec2<f32>(length(dpx) * rt, 0.0), vec2<f32>(length(dpy) * rt, 0.0), UG_FAR);
     let wmin = max(w.x, max(w.y, w.z)) - (0.5 - 0.3 * far);
-    var ax = vec2<f32>(p.z, -p.y);
+    var ax = vec2<f32>(p.z + ROCK_SIDE_SHIFT, -p.y);
     var ay = vec2<f32>(p.x, -p.z);
     var az = vec2<f32>(p.x, -p.y);
     let axx = vec2<f32>(dpx.z, -dpx.y);
@@ -680,6 +695,24 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
     return r;
 }
 
+// The habitat pattern at `at` (tiles) and how much of it there is (0 to 1),
+// from the four tiles about it: it gives way to its neighbours over a tile,
+// not along the tile's edge.
+fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
+    let corner = floor(at - 0.5);
+    let f = at - 0.5 - corner;
+    let four = vec4<u32>(textureGather(3, ground_look, soft_sampler, (corner + 1.0) / tiles) * 255.0 + 0.5) & vec4<u32>(15u);
+    let share = vec4<f32>((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
+    var best = vec2<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let own = dot(share, select(vec4<f32>(0.0), vec4<f32>(1.0), four == vec4<u32>(four[i])));
+        if four[i] > 0u && own > best.y {
+            best = vec2<f32>(f32(four[i]), own);
+        }
+    }
+    return vec2<f32>(best.x, smoothstep(0.15, 0.7, best.y));
+}
+
 // ==== declare
     var nd = n;
     var wet = 0.0;
@@ -699,8 +732,16 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
         var hg = Habitat(vec3<f32>(0.0), 0.0, 0.0);
         if has_look {
             pat = look & 15u;
+            var cover = 1.0;
+            if REAL {
+                let near = ug_pattern(look_at, look_tiles);
+                pat = u32(near.x);
+                cover = near.y;
+            }
             if pat > 0u {
                 hg = habitat_ground(pat, xz, pixel);
+                hg.k = hg.k * cover;
+                hg.wet = hg.wet * cover;
             }
         }
         // Layer 5 is mud (brown) or, under the damp habitat, the damp's green.
@@ -719,7 +760,7 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
             case GROUND_GRAVEL: { pri[6] = clamp(hg.k * 1.2, 0.0, 1.0); }
             case GROUND_MOSS: { pri[8] = clamp(hg.k * 1.8, 0.0, 1.0); }
             case GROUND_BOG: { pri[8] = hg.k * 0.5; }
-            case GROUND_RIPPLE: { pri[9] = hg.k * 0.7; }
+            case GROUND_RIPPLE: { pri[9] = hg.k * select(0.7, 1.25, REAL); }
             case GROUND_HEATHER, GROUND_STRAW, GROUND_FLOWERS: { pri[2] = hg.k * 0.6; }
             default: {}
         }
@@ -884,6 +925,15 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
                     wet = hg.wet;
                 }
                 case GROUND_DAMP: { wet = hg.wet; }
+                case GROUND_RIPPLE, GROUND_CRUST, GROUND_BONE, GROUND_STRAW: {
+                    if !REAL {
+                        albedo = mix(albedo, hg.albedo, hg.k);
+                    } else if pat != GROUND_RIPPLE {
+                        // Paint, on the surface under it. (Sand is its layer.)
+                        albedo = mix(albedo, real_earth(hg.albedo) * (0.55 + 0.9 * ug_h), hg.k * 0.8);
+                    }
+                    wet = hg.wet;
+                }
                 default: {
                     albedo = mix(albedo, hg.albedo, hg.k);
                     wet = hg.wet;
@@ -904,7 +954,13 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
             // The path's own earth, its pebbles standing out of the ground
             // where the track is thin.
             let pt = ug_color(11, pxz, dpx.xz, dpy.xz, ug_blend(xz));
-            let path_col = mix(albedo * 0.42, ug_albedo(11, ug_track(), pt.rgb), grass_k) * grit;
+            var path_col = mix(albedo * 0.42, ug_albedo(11, ug_track(), pt.rgb), grass_k) * grit;
+            if REAL {
+                // Trodden turf, not a gravel path: the scan is pale stones.
+                let trodden = srgb_to_linear(vec3<f32>(0.33, 0.29, 0.225));
+                let grain = muted(min(pt.rgb / gm_mean(11u), vec3<f32>(2.5)), 0.4);
+                path_col = mix(albedo * 0.55, trodden * grain, 0.35 + 0.45 * grass_k) * grit;
+            }
             let path_k = smoothstep(0.1, 0.9, worn + (pt.w - ug_h) * 0.35 * worn) * 0.9;
             albedo = mix(albedo, path_col, path_k);
         }

@@ -11,7 +11,8 @@ told of. Looks that today's game has no model for (damaged, collapse pieces,
 scenery) get names of their own. The packs are cut by faction and kind (units,
 buildings, walls and works), each under GitHub's 100 MB, with every look of a
 model beside the maps it shares and the Ember men, who share a skeleton and its
-fight library, in one. `--only` writes NAME.ron with those deliveries alone.
+fight library, in one. `--only` writes NAME.ron with those deliveries alone. Without it, OUT must
+hold no other .ron files: an earlier run may have cut the packs otherwise.
 
 Then bake each: gc_artbake --config OUT/x.ron --shared SHARED --out OUT/x.pak
 """
@@ -29,6 +30,13 @@ PACK_BYTES = 90e6
 MOST_PIECES = 40  # the pieces a collapse is drawn with
 KINDS = "Idle Walk Run Attack Attack2 Hit Die Cheer Shoot Block".split()
 TOWERS = {"Seiro", "Phase Arch", "Climbing Hulk", "Bone Belfry"}
+# Units drawn by a height of their own, not at today's scale (`sized_like`):
+# at that these are longer or wider than the room their unit takes in its
+# block (crates/gc_game/src/footprints.rs).
+HEIGHTS = {"Gnawer": 0.526, "Burrowers": 0.532, "Butting Grub": 1.54}
+# The Gnawer's killing bite was made on a man two thirds its size; drawn an
+# eighth smaller, the men it bites are three quarters.
+SMALLER = {"Brood bite": ("victim_size: Some(0.6667)", "victim_size: Some(0.75)")}
 # Prefixes of today's names whose deliveries are called something else.
 KITS = {
     "Resin Ramp": "brood/resin-ramp", "Glass Stair": "choir/glass-stair",
@@ -50,6 +58,9 @@ CALLED = {
     "ember/bridge": "Timber Bridge", "ember/weir": "Stone Weir", "ember/earth-ramp": "Earth Ramp",
     "concord/bridge": "Bone Causeway", "concord/weir": "Ossuary Dam", "concord/earth-ramp": "Bone Ramp",
     "concord/stakes": "Bone Stakes", "concord/barricade": "Coffin Barricade", "ember/barricade": "Cart Barricade",
+    # (What `bridge_kit.rs` puts on every bridge of theirs.)
+    "ember/bridge-heads": "Bridge", "brood/bridge-heads": "Chitin Span",
+    "choir/bridge-heads": "Glass Span", "concord/bridge-heads": "Bone Causeway",
 }
 LOOKS = {
     "run-a": "", "end": "end-post", "broken": "cracked", "run-broken": "cracked",
@@ -61,7 +72,7 @@ LOOKS = {
 # The clip files corrected for the Ember men's own skeleton, and the units
 # with a file of their own for every way to die (fight-library/FIXED.md).
 FIXED = ("ember-men-moves-2 ember-men-katana-3 ember-men-spear-3 men-shield-1 oni-kanabo-1 ember-men-victims-2 "
-         "ember-men-victims-3 ember-men-victims-4 ember-men-victims-5 ember-men-victims-pike-1 "
+         "ember-men-victims-3 ember-men-victims-4 ember-men-victims-5 ember-men-victims-6 ember-men-victims-pike-1 "
          "ember-men-reactions-1").split()
 EMBER_MEN = {"Katana Samurai", "Yari Ashigaru", "The Ronin", "Hands", "Spectral Samurai", "Oni-Bound"}
 OWN_DEATHS = {"Bone Pikes": "bone-pikes", "Grubfolk Militia": "grubfolk-militia",
@@ -200,6 +211,8 @@ def rewrite(entry, have):
     if "keep_origin: true" in entry:
         if any(name.startswith(t + " ") for t in TOWERS):
             more += f" scale: {TILES_PER_METRE},"
+    elif name in HEIGHTS:
+        entry = re.sub(r"height: [\d.]+", f"height: {HEIGHTS[name]}", entry, count=1)
     else:
         more += f' sized_like: Some("{old}"),'
     return folder, entry.replace("height:", f"{more}\n            height:", 1)
@@ -281,6 +294,8 @@ def library(text, shared):
     sets = {}
     for name, body in re.findall(r'^        "([^"]+)": \(\n(.*?)^        \),', text, re.S | re.M):
         moves = [m.strip().rstrip(",") for m in re.findall(r'\(anim: "[^\n]*\)', body)]
+        if name in SMALLER:
+            moves = [m.replace(*SMALLER[name]) for m in moves]
         sets[name] = re.search(r'from: "([^"]+)"', body)[1], moves
     return sets
 
@@ -308,13 +323,15 @@ def corrected(name, entry, sets, shared):
             sets[f"{n}, fixed"] = fixed(sets[n][0]), sets[n][1]
         names = [f"{n}, fixed" for n in names]
     elif own:
-        file = f"grubcraft/fight-library/foes/{OWN_DEATHS[own]}-deaths-fixed.glb"
-        mine = {a["name"] for a in glb(shared / file)[0]["animations"]}
+        files = [f"grubcraft/fight-library/foes/{OWN_DEATHS[own]}-deaths{n}-fixed.glb" for n in ("", "-2")]
+        mine = {a["name"]: f for f in files for a in glb(shared / f)[0]["animations"]}
         anim = lambda m: re.match(r'\(anim: "([^"]+)"', m)[1]
         now = []
         for n in names:
             source, moves = sets[n]
             theirs, left = [m for m in moves if anim(m) in mine], [m for m in moves if anim(m) not in mine]
+            # (A set's moves are all in one of the two files.)
+            file = mine[anim(theirs[0])] if theirs else None
             for made, at, some in ((f"{n}, {own}", f"shared:{file}", theirs), (f"{n}, rest", source, left)):
                 if some:
                     sets[made] = at, some
@@ -398,7 +415,7 @@ def main():
     if only:
         write(out / f"{sys.argv[4]}.ron", [e for f in only for e in units.get(f, []) + folders.get(f, [])], sets)
         return
-    write(out / "kept.ron", kept, sets)
+    configs = {"kept": kept}
     men = {f for f, es in units.items() if any(ember_man(named(e)) for e in es)}
     parts = {}
     for folder in sorted({*folders, *units}, key=lambda f: (f not in men, f)):
@@ -419,7 +436,15 @@ def main():
         part[0] += units.get(folder, []) + folders.get(folder, [])
     for name, mine in parts.items():
         for n, (entries, _, _) in enumerate(mine, 1):
-            write(out / (f"{name}-{n}.ron" if len(mine) > 1 else f"{name}.ron"), entries, sets)
+            configs[f"{name}-{n}" if len(mine) > 1 else name] = entries
+    # One left from an earlier cut of the packs would be baked with these, its
+    # models twice in the game.
+    stale = sorted({p.name for p in out.glob("*.ron")} - {f"{name}.ron" for name in configs})
+    if stale:
+        sys.exit(f"{out} holds configs that are not of today's packs, so nothing is written; "
+                 f"move them (and their .pak files) away: {', '.join(stale)}")
+    for name, entries in configs.items():
+        write(out / f"{name}.ron", entries, sets)
     print("no delivery yet, left as they are:", ", ".join(map(named, kept)))
 
 

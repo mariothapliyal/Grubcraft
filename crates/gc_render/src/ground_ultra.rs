@@ -8,18 +8,27 @@
 //! shader as they were. See docs/31-surface-detail.md, "Ultra textures,
 //! stage 1", and `shaders/world_ultra.wgsl`.
 
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+use gc_assets::detail::blocks_per_layer;
 use gc_assets::ground::{EXTRA_LAYERS, Ground, GroundArray, GroundMaterial, LAYERS, MIPS, SIDE};
+use gc_assets::model::Block;
+use gc_platform::logln;
 
 use crate::detail::upload_bc7_layers_from;
 use crate::upload::Uploader;
-use crate::{CHUNK_INSTANCE_BYTES, Hdr, Target, make_pipeline, rock};
+use crate::{CHUNK_INSTANCE_BYTES, Hdr, Target, Tier, make_pipeline, rock};
 
 /// The Ultra shader's text with LF line ends. A Windows checkout may turn the
 /// file's line ends into CRLF, and the section markers and splice anchors
 /// span lines, so everything matches on LF text.
 fn ultra() -> &'static str {
     static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LF.get_or_init(|| include_str!("shaders/world_ultra.wgsl").replace("\r\n", "\n"))
+    LF.get_or_init(|| {
+        crate::real::text("world_ultra.wgsl", include_str!("shaders/world_ultra.wgsl"))
+            .replace("\r\n", "\n")
+    })
 }
 
 /// Anisotropy of the Ultra ground sampler: first-person views graze the
@@ -163,50 +172,77 @@ pub(crate) fn material_table(materials: &[GroundMaterial]) -> String {
     out
 }
 
-/// The world shader for Ultra: the Standard source with the Ultra ground in
+/// The world shader as `tier` draws the Ultra ground: the Standard source with the Ultra ground in
 /// it and the pack's material table written in front.
-pub(crate) fn world_source(materials: &[GroundMaterial]) -> Result<String, String> {
+pub(crate) fn world_source(materials: &[GroundMaterial], tier: Tier) -> Result<String, String> {
     let head = rock::world_head();
     let body = crate::shadow_ultra::apply(&rock::world_body(true))?;
-    Ok(format!(
-        "{head}{}{}{}",
+    let whole = format!(
+        "{head}{}{}{}{}",
         material_table(materials),
         splice(&body)?,
         section("functions"),
+        if crate::real::on() {
+            crate::grass::source()
+        } else {
+            String::new()
+        },
+    );
+    Ok(rock::at_tier(
+        &crate::faction_ground::hook(whole, materials)?,
+        tier,
     ))
 }
 
-/// The arrays, sampler and pipelines of the Ultra ground.
+/// The arrays and sampler of the Ultra ground, and the pipelines of the tier
+/// that is drawn.
 pub(crate) struct UltraGround {
     pub color: wgpu::TextureView,
     pub normal: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
+    pub bytes: u64,
+    materials: Vec<GroundMaterial>,
+    pub now: GroundLooks,
+    /// The last other tier's, kept because the frame-time governor goes back
+    /// and forth and a compile in mid-match is a hitch.
+    spare: Option<GroundLooks>,
+    /// A tier's, being made beside the game ([`UltraGround::make_ready`]).
+    coming: Option<(Tier, JoinHandle<Result<GroundLooks, String>>)>,
+}
+
+/// The pipelines that draw with the Ultra ground's arrays. Their shaders have
+/// the tier written in, so they draw at no other.
+pub(crate) struct GroundLooks {
+    tier: Tier,
     pub terrain: wgpu::RenderPipeline,
     /// The scenery's, with the Ultra bark (see scenery_ultra.rs).
     pub scenery: wgpu::RenderPipeline,
-    pub bytes: u64,
+    /// The blades of grass, with the realistic look.
+    pub grass: Option<crate::grass::Grass>,
     /// The kept ground's two pipelines, where it is on.
     pub kept: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
 }
 
 /// Pipeline layouts the Ultra pipelines are made with: the world's, and
 /// with the kept ground's two images where that is on.
-pub(crate) struct Layouts<'a> {
-    pub world: &'a wgpu::PipelineLayout,
-    pub keep: Option<&'a wgpu::PipelineLayout>,
-    pub kept: Option<&'a wgpu::PipelineLayout>,
+pub(crate) struct Layouts {
+    pub world: wgpu::PipelineLayout,
+    pub keep: Option<wgpu::PipelineLayout>,
+    pub kept: Option<wgpu::PipelineLayout>,
 }
 
 impl UltraGround {
     /// Upload `ground` and build the pipelines, when the GPU takes BC7 and
     /// enough array layers; otherwise none (Ultra then draws the Standard
-    /// ground).
+    /// ground). The textures' sides are `halved` times.
     pub fn new(
         up: &mut Uploader<'_>,
         ground: &Ground<'_>,
         extra: &Ground<'_>,
-        layouts: &Layouts<'_>,
+        layouts: &Layouts,
         hdr: Hdr,
+        tier: Tier,
+        halved: u8,
     ) -> Result<UltraGround, String> {
         let device = up.device;
         if !device
@@ -215,26 +251,42 @@ impl UltraGround {
         {
             return Err("the GPU does not read BC7".into());
         }
-        if LAYERS + EXTRA_LAYERS > device.limits().max_texture_array_layers as usize {
+        // The factions' ground goes behind the other kits.
+        let factions = crate::faction_ground::pack();
+        let layers = LAYERS + EXTRA_LAYERS + factions.map_or(0, |f| f.materials.len());
+        if layers > device.limits().max_texture_array_layers as usize {
             return Err("too few texture array layers".into());
         }
+        let (side, mips) = (SIDE >> halved, MIPS - u32::from(halved));
+        // Each layer is its mips, the largest first: the ones left out go.
+        let whole = blocks_per_layer(SIDE);
+        let skip = whole - blocks_per_layer(side);
+        let put = |up: &mut Uploader<'_>, texture: &_, blocks: &[Block], first: u32| {
+            for (n, layer) in blocks.chunks_exact(whole).enumerate() {
+                upload_bc7_layers_from(up, texture, &layer[skip..], side, mips, first + n as u32);
+            }
+        };
         let mut array = |which: GroundArray, format, label: &str| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
-                    width: SIDE,
-                    height: SIDE,
-                    depth_or_array_layers: (LAYERS + EXTRA_LAYERS) as u32,
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: layers as u32,
                 },
-                mip_level_count: MIPS,
+                mip_level_count: mips,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            upload_bc7_layers_from(up, &texture, ground.array(which), SIDE, MIPS, 0);
-            upload_bc7_layers_from(up, &texture, extra.array(which), SIDE, MIPS, LAYERS as u32);
+            put(up, &texture, ground.array(which), 0);
+            put(up, &texture, extra.array(which), LAYERS as u32);
+            if let Some(f) = &factions {
+                let first = crate::faction_ground::FIRST as u32;
+                put(up, &texture, f.array(which), first);
+            }
             texture.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
@@ -264,10 +316,96 @@ impl UltraGround {
             .materials
             .iter()
             .chain(extra.materials)
+            .chain(factions.map_or(&[][..], |f| f.materials))
             .copied()
             .collect();
-        let source = world_source(&materials)?;
-        let scenery_source = crate::scenery_ultra::shader_source(&materials)?;
+        let now = GroundLooks::new(device, &materials, layouts, hdr, tier)?;
+        // Per layer with every mip: 4/3 of a byte a texel (BC7 is one), two arrays.
+        let bytes = (size_of_val(ground.textures)
+            + size_of_val(extra.textures)
+            + factions.map_or(0, |f| size_of_val(f.textures))) as u64
+            >> (2 * halved);
+        Ok(UltraGround {
+            color,
+            normal,
+            sampler,
+            bytes,
+            materials,
+            now,
+            spare: None,
+            coming: None,
+        })
+    }
+
+    /// The tier the pipelines in use draw at.
+    pub fn draws_at(&self) -> Tier {
+        self.now.tier
+    }
+
+    /// Whether the pipelines of `tier` are made, or being made.
+    pub fn ready_for(&self, tier: Tier) -> bool {
+        self.now.tier == tier
+            || self.spare.as_ref().is_some_and(|s| s.tier == tier)
+            || self.coming.as_ref().is_some_and(|c| c.0 == tier)
+    }
+
+    /// Make `tier`'s pipelines on a thread of their own, for `draw_at` to
+    /// take when the governor first goes there: in a frame of a match the
+    /// compile is a hitch.
+    pub fn make_ready(&mut self, device: &wgpu::Device, layouts: Layouts, hdr: Hdr, tier: Tier) {
+        if self.ready_for(tier) {
+            return;
+        }
+        let (device, materials) = (device.clone(), self.materials.clone());
+        let made = std::thread::Builder::new()
+            .name("ground looks".into())
+            .spawn(move || {
+                let start = Instant::now();
+                let looks = GroundLooks::new(&device, &materials, &layouts, hdr, tier);
+                logln!(
+                    "grubcraft: the ground's {tier:?} look made ready in {:.0} ms, beside the game",
+                    start.elapsed().as_secs_f32() * 1000.0
+                );
+                looks
+            });
+        // (Without a thread it is made when it is wanted.)
+        self.coming = made.ok().map(|thread| (tier, thread));
+    }
+
+    /// Draw at `tier` from here on: with the pipelines made for it before, or
+    /// made now.
+    pub fn draw_at(
+        &mut self,
+        device: &wgpu::Device,
+        layouts: &Layouts,
+        hdr: Hdr,
+        tier: Tier,
+    ) -> Result<(), String> {
+        if self.now.tier == tier {
+            return Ok(());
+        }
+        let next = match self.spare.take() {
+            Some(s) if s.tier == tier => s,
+            _ => match self.coming.take_if(|c| c.0 == tier) {
+                Some((_, thread)) => thread.join().map_err(|_| "its thread died")??,
+                None => GroundLooks::new(device, &self.materials, layouts, hdr, tier)?,
+            },
+        };
+        self.spare = Some(std::mem::replace(&mut self.now, next));
+        Ok(())
+    }
+}
+
+impl GroundLooks {
+    fn new(
+        device: &wgpu::Device,
+        materials: &[GroundMaterial],
+        layouts: &Layouts,
+        hdr: Hdr,
+        tier: Tier,
+    ) -> Result<GroundLooks, String> {
+        let source = world_source(materials, tier)?;
+        let scenery_source = crate::scenery_ultra::shader_source(materials, tier)?;
         // A shader or pipeline a backend refuses (its own code generation can
         // fail where naga's validation passed) would otherwise only reach the
         // uncaptured-error handler and leave the terrain undrawn: with the
@@ -292,20 +430,26 @@ impl UltraGround {
                 },
             )
         };
-        let terrain = pipeline(layouts.world, "fs_terrain");
-        let kept = layouts.keep.zip(layouts.kept).map(|(keep, kept)| {
-            (
-                pipeline(keep, "fs_terrain_keep"),
-                pipeline(kept, "fs_terrain_kept"),
-            )
-        });
+        let terrain = pipeline(&layouts.world, "fs_terrain");
+        let grass = crate::real::on()
+            .then(|| crate::grass::Grass::new(device, &layouts.world, &shader, hdr));
+        let kept = layouts
+            .keep
+            .as_ref()
+            .zip(layouts.kept.as_ref())
+            .map(|(keep, kept)| {
+                (
+                    pipeline(keep, "fs_terrain_keep"),
+                    pipeline(kept, "fs_terrain_kept"),
+                )
+            });
         let scenery_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scenery.wgsl, Ultra bark"),
             source: wgpu::ShaderSource::Wgsl(scenery_source.into()),
         });
         let scenery = crate::scenery::color_pipeline(
             device,
-            layouts.world,
+            &layouts.world,
             &scenery_shader,
             "scenery ultra",
             hdr,
@@ -315,15 +459,11 @@ impl UltraGround {
                 "the Ultra ground's shader or pipelines failed: {e}"
             ));
         }
-        // Per layer with every mip: 4/3 of a byte a texel (BC7 is one), two arrays.
-        let bytes = (size_of_val(ground.textures) + size_of_val(extra.textures)) as u64;
-        Ok(UltraGround {
-            color,
-            normal,
-            sampler,
+        Ok(GroundLooks {
+            tier,
             terrain,
             scenery,
-            bytes,
+            grass,
             kept,
         })
     }
@@ -557,25 +697,28 @@ mod tests {
 
     #[test]
     fn the_ultra_source_validates_and_has_every_entry_point() {
-        let source = world_source(&pack_materials()).expect("builds");
-        let module = naga::front::wgsl::parse_str(&source)
+        for tier in [Tier::Standard, Tier::High, Tier::Ultra] {
+            let source = world_source(&pack_materials(), tier).expect("builds");
+            assert!(!source.contains("g.quality.x"), "the tier is written in");
+            let module = naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        for name in [
-            "vs_terrain",
-            "fs_terrain",
-            "fs_terrain_keep",
-            "fs_terrain_kept",
-        ] {
-            assert!(
-                module.entry_points.iter().any(|e| e.name == name),
-                "{name} is an entry point"
-            );
+            for name in [
+                "vs_terrain",
+                "fs_terrain",
+                "fs_terrain_keep",
+                "fs_terrain_kept",
+            ] {
+                assert!(
+                    module.entry_points.iter().any(|e| e.name == name),
+                    "{name} is an entry point"
+                );
+            }
         }
     }
 

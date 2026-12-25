@@ -1,0 +1,496 @@
+(
+    models: [
+        (
+            // common/bridge-wreck: whole albedo
+            name: "Bridge Wreck",
+            source: "shared:revamp/common/bridge-wreck/bridge-wreck_lod0.glb",
+            made_lods: true,
+            height: 0.663,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/bridge-wreck/albedo.png", team: Some("shared:revamp/common/bridge-wreck/team.png"), normal: Some("shared:revamp/common/bridge-wreck/normal.png"), orm: Some("shared:revamp/common/bridge-wreck/orm.png"), emissive: Some("shared:revamp/common/bridge-wreck/emissive.png"))),
+        ),
+        (
+            // common/chips: bone1 albedo
+            name: "Chips Bone1",
+            source: "shared:revamp/common/chips/chips_bone1_lod0.glb",
+            made_lods: true,
+            height: 0.072,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: bone2 albedo
+            name: "Chips Bone2",
+            source: "shared:revamp/common/chips/chips_bone2_lod0.glb",
+            made_lods: true,
+            height: 0.080,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: bone3 albedo
+            name: "Chips Bone3",
+            source: "shared:revamp/common/chips/chips_bone3_lod0.glb",
+            made_lods: true,
+            height: 0.090,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: crystal1 albedo
+            name: "Chips Crystal1",
+            source: "shared:revamp/common/chips/chips_crystal1_lod0.glb",
+            made_lods: true,
+            height: 0.069,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: crystal2 albedo
+            name: "Chips Crystal2",
+            source: "shared:revamp/common/chips/chips_crystal2_lod0.glb",
+            made_lods: true,
+            height: 0.060,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: crystal3 albedo
+            name: "Chips Crystal3",
+            source: "shared:revamp/common/chips/chips_crystal3_lod0.glb",
+            made_lods: true,
+            height: 0.055,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: whole albedo
+            name: "Chips",
+            source: "shared:revamp/common/chips/chips_lod0.glb",
+            made_lods: true,
+            height: 0.078,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: shell1 albedo
+            name: "Chips Shell1",
+            source: "shared:revamp/common/chips/chips_shell1_lod0.glb",
+            made_lods: true,
+            height: 0.156,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: shell2 albedo
+            name: "Chips Shell2",
+            source: "shared:revamp/common/chips/chips_shell2_lod0.glb",
+            made_lods: true,
+            height: 0.080,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: shell3 albedo
+            name: "Chips Shell3",
+            source: "shared:revamp/common/chips/chips_shell3_lod0.glb",
+            made_lods: true,
+            height: 0.057,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: stone1 albedo
+            name: "Chips Stone1",
+            source: "shared:revamp/common/chips/chips_stone1_lod0.glb",
+            made_lods: true,
+            height: 0.156,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: stone2 albedo
+            name: "Chips Stone2",
+            source: "shared:revamp/common/chips/chips_stone2_lod0.glb",
+            made_lods: true,
+            height: 0.078,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: stone3 albedo
+            name: "Chips Stone3",
+            source: "shared:revamp/common/chips/chips_stone3_lod0.glb",
+            made_lods: true,
+            height: 0.138,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: timber1 albedo
+            name: "Chips Timber1",
+            source: "shared:revamp/common/chips/chips_timber1_lod0.glb",
+            made_lods: true,
+            height: 0.078,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: timber2 albedo
+            name: "Chips Timber2",
+            source: "shared:revamp/common/chips/chips_timber2_lod0.glb",
+            made_lods: true,
+            height: 0.031,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/chips: timber3 albedo
+            name: "Chips Timber3",
+            source: "shared:revamp/common/chips/chips_timber3_lod0.glb",
+            made_lods: true,
+            height: 0.027,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/chips/albedo.png", team: Some("shared:revamp/common/chips/team.png"), normal: Some("shared:revamp/common/chips/normal.png"), orm: Some("shared:revamp/common/chips/orm.png"), emissive: Some("shared:revamp/common/chips/emissive.png"))),
+        ),
+        (
+            // common/grave: large albedo
+            name: "Grave Large",
+            source: "shared:revamp/common/grave/grave_large_lod0.glb",
+            made_lods: true,
+            height: 1.433,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/grave/albedo.png", team: Some("shared:revamp/common/grave/team.png"), normal: Some("shared:revamp/common/grave/normal.png"), orm: Some("shared:revamp/common/grave/orm.png"))),
+        ),
+        (
+            // common/grave: whole albedo
+            name: "Grave",
+            source: "shared:revamp/common/grave/grave_lod0.glb",
+            made_lods: true,
+            height: 0.812,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/grave/albedo.png", team: Some("shared:revamp/common/grave/team.png"), normal: Some("shared:revamp/common/grave/normal.png"), orm: Some("shared:revamp/common/grave/orm.png"))),
+        ),
+        (
+            // common/grave: small albedo
+            name: "Grave Small",
+            source: "shared:revamp/common/grave/grave_small_lod0.glb",
+            made_lods: true,
+            height: 0.730,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/grave/albedo.png", team: Some("shared:revamp/common/grave/team.png"), normal: Some("shared:revamp/common/grave/normal.png"), orm: Some("shared:revamp/common/grave/orm.png"))),
+        ),
+        (
+            // common/item: whole albedo
+            name: "Item",
+            source: "shared:revamp/common/item/item_lod0.glb",
+            made_lods: true,
+            height: 0.700,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/item/albedo.png", team: Some("shared:revamp/common/item/team.png"), normal: Some("shared:revamp/common/item/normal.png"), orm: Some("shared:revamp/common/item/orm.png"), emissive: Some("shared:revamp/common/item/emissive.png"))),
+        ),
+        (
+            // common/ladder: bone albedo
+            name: "Ladder Bone",
+            source: "shared:revamp/common/ladder/ladder_bone_lod0.glb",
+            made_lods: true,
+            height: 2.300,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/ladder/albedo.png", team: Some("shared:revamp/common/ladder/team.png"), normal: Some("shared:revamp/common/ladder/normal.png"), orm: Some("shared:revamp/common/ladder/orm.png"), emissive: Some("shared:revamp/common/ladder/emissive.png"))),
+        ),
+        (
+            // common/ladder: chitin albedo
+            name: "Ladder Chitin",
+            source: "shared:revamp/common/ladder/ladder_chitin_lod0.glb",
+            made_lods: true,
+            height: 2.378,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/ladder/albedo.png", team: Some("shared:revamp/common/ladder/team.png"), normal: Some("shared:revamp/common/ladder/normal.png"), orm: Some("shared:revamp/common/ladder/orm.png"), emissive: Some("shared:revamp/common/ladder/emissive.png"))),
+        ),
+        (
+            // common/ladder: glass albedo
+            name: "Ladder Glass",
+            source: "shared:revamp/common/ladder/ladder_glass_lod0.glb",
+            made_lods: true,
+            height: 2.360,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/ladder/albedo.png", team: Some("shared:revamp/common/ladder/team.png"), normal: Some("shared:revamp/common/ladder/normal.png"), orm: Some("shared:revamp/common/ladder/orm.png"), emissive: Some("shared:revamp/common/ladder/emissive.png"))),
+        ),
+        (
+            // common/ladder: whole albedo
+            name: "Ladder",
+            source: "shared:revamp/common/ladder/ladder_lod0.glb",
+            made_lods: true,
+            height: 2.300,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/ladder/albedo.png", team: Some("shared:revamp/common/ladder/team.png"), normal: Some("shared:revamp/common/ladder/normal.png"), orm: Some("shared:revamp/common/ladder/orm.png"), emissive: Some("shared:revamp/common/ladder/emissive.png"))),
+        ),
+        (
+            // common/raft: whole albedo
+            name: "Raft",
+            source: "shared:revamp/common/raft/raft_lod0.glb",
+            made_lods: true,
+            height: 0.402,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/raft/albedo.png", team: Some("shared:revamp/common/raft/team.png"), normal: Some("shared:revamp/common/raft/normal.png"), orm: Some("shared:revamp/common/raft/orm.png"), emissive: Some("shared:revamp/common/raft/emissive.png"))),
+        ),
+        (
+            // common/shots: acid-glob albedo
+            name: "Shots Acid Glob",
+            source: "shared:revamp/common/shots/shots_acid-glob_lod0.glb",
+            made_lods: true,
+            height: 0.329,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: ballista-bolt albedo
+            name: "Shots Ballista Bolt",
+            source: "shared:revamp/common/shots/shots_ballista-bolt_lod0.glb",
+            made_lods: true,
+            height: 0.182,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: bone-shot albedo
+            name: "Shots Bone Shot",
+            source: "shared:revamp/common/shots/shots_bone-shot_lod0.glb",
+            made_lods: true,
+            height: 0.373,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: crossbow-bolt albedo
+            name: "Shots Crossbow Bolt",
+            source: "shared:revamp/common/shots/shots_crossbow-bolt_lod0.glb",
+            made_lods: true,
+            height: 0.083,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: fire-arrow albedo
+            name: "Shots Fire Arrow",
+            source: "shared:revamp/common/shots/shots_fire-arrow_lod0.glb",
+            made_lods: true,
+            height: 0.078,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: fire-pot albedo
+            name: "Shots Fire Pot",
+            source: "shared:revamp/common/shots/shots_fire-pot_lod0.glb",
+            made_lods: true,
+            height: 0.549,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: glass-shard albedo
+            name: "Shots Glass Shard",
+            source: "shared:revamp/common/shots/shots_glass-shard_lod0.glb",
+            made_lods: true,
+            height: 0.138,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: harpoon albedo
+            name: "Shots Harpoon",
+            source: "shared:revamp/common/shots/shots_harpoon_lod0.glb",
+            made_lods: true,
+            height: 0.145,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: whole albedo
+            name: "Shots",
+            source: "shared:revamp/common/shots/shots_lod0.glb",
+            made_lods: true,
+            height: 0.060,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: rocket albedo
+            name: "Shots Rocket",
+            source: "shared:revamp/common/shots/shots_rocket_lod0.glb",
+            made_lods: true,
+            height: 0.127,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/shots: stone albedo
+            name: "Shots Stone",
+            source: "shared:revamp/common/shots/shots_stone_lod0.glb",
+            made_lods: true,
+            height: 0.361,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/shots/albedo.png", team: Some("shared:revamp/common/shots/team.png"), normal: Some("shared:revamp/common/shots/normal.png"), orm: Some("shared:revamp/common/shots/orm.png"), emissive: Some("shared:revamp/common/shots/emissive.png"))),
+        ),
+        (
+            // common/standard: ancestors albedo
+            name: "Standard Ancestors",
+            source: "shared:revamp/common/standard/standard_ancestors_lod0.glb",
+            made_lods: true,
+            height: 4.795,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/standard/albedo.png", team: Some("shared:revamp/common/standard/team.png"), normal: Some("shared:revamp/common/standard/normal.png"), orm: Some("shared:revamp/common/standard/orm.png"), emissive: Some("shared:revamp/common/standard/emissive.png"))),
+        ),
+        (
+            // common/standard: brood-fallen albedo
+            name: "Standard Brood Fallen",
+            source: "shared:revamp/common/standard/standard_brood-fallen_lod0.glb",
+            made_lods: true,
+            height: 2.748,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/standard/albedo.png", team: Some("shared:revamp/common/standard/team.png"), normal: Some("shared:revamp/common/standard/normal.png"), orm: Some("shared:revamp/common/standard/orm.png"), emissive: Some("shared:revamp/common/standard/emissive.png"))),
+        ),
+        (
+            // common/standard: brood albedo
+            name: "Standard Brood",
+            source: "shared:revamp/common/standard/standard_brood_lod0.glb",
+            made_lods: true,
+            height: 7.966,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/standard/albedo.png", team: Some("shared:revamp/common/standard/team.png"), normal: Some("shared:revamp/common/standard/normal.png"), orm: Some("shared:revamp/common/standard/orm.png"), emissive: Some("shared:revamp/common/standard/emissive.png"))),
+        ),
+        (
+            // common/standard: choir-fallen albedo
+            name: "Standard Choir Fallen",
+            source: "shared:revamp/common/standard/standard_choir-fallen_lod0.glb",
+            made_lods: true,
+            height: 2.730,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/standard/albedo.png", team: Some("shared:revamp/common/standard/team.png"), normal: Some("shared:revamp/common/standard/normal.png"), orm: Some("shared:revamp/common/standard/orm.png"), emissive: Some("shared:revamp/common/standard/emissive.png"))),
+        ),
+        (
+            // common/standard: choir albedo
+            name: "Standard Choir",
+            source: "shared:revamp/common/standard/standard_choir_lod0.glb",
+            made_lods: true,
+            height: 7.910,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/standard/albedo.png", team: Some("shared:revamp/common/standard/team.png"), normal: Some("shared:revamp/common/standard/normal.png"), orm: Some("shared:revamp/common/standard/orm.png"), emissive: Some("shared:revamp/common/standard/emissive.png"))),
+        ),
+        (
+            // common/standard: concord-fallen albedo
+            name: "Standard Concord Fallen",
+            source: "shared:revamp/common/standard/standard_concord-fallen_lod0.glb",
+            made_lods: true,
+            height: 3.062,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/standard/albedo.png", team: Some("shared:revamp/common/standard/team.png"), normal: Some("shared:revamp/common/standard/normal.png"), orm: Some("shared:revamp/common/standard/orm.png"), emissive: Some("shared:revamp/common/standard/emissive.png"))),
+        ),
+        (
+            // common/standard: concord albedo
+            name: "Standard Concord",
+            source: "shared:revamp/common/standard/standard_concord_lod0.glb",
+            made_lods: true,
+            height: 7.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/standard/albedo.png", team: Some("shared:revamp/common/standard/team.png"), normal: Some("shared:revamp/common/standard/normal.png"), orm: Some("shared:revamp/common/standard/orm.png"), emissive: Some("shared:revamp/common/standard/emissive.png"))),
+        ),
+        (
+            // common/standard: fallen albedo
+            name: "Standard Fallen",
+            source: "shared:revamp/common/standard/standard_fallen_lod0.glb",
+            made_lods: true,
+            height: 3.084,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/standard/albedo.png", team: Some("shared:revamp/common/standard/team.png"), normal: Some("shared:revamp/common/standard/normal.png"), orm: Some("shared:revamp/common/standard/orm.png"), emissive: Some("shared:revamp/common/standard/emissive.png"))),
+        ),
+        (
+            // common/standard: whole albedo
+            name: "Standard",
+            source: "shared:revamp/common/standard/standard_lod0.glb",
+            made_lods: true,
+            height: 7.696,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/standard/albedo.png", team: Some("shared:revamp/common/standard/team.png"), normal: Some("shared:revamp/common/standard/normal.png"), orm: Some("shared:revamp/common/standard/orm.png"), emissive: Some("shared:revamp/common/standard/emissive.png"))),
+        ),
+        (
+            // common/torch: hand albedo
+            name: "Torch Hand",
+            source: "shared:revamp/common/torch/torch_hand_lod0.glb",
+            made_lods: true,
+            height: 0.585,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/torch/albedo.png", team: Some("shared:revamp/common/torch/team.png"), normal: Some("shared:revamp/common/torch/normal.png"), orm: Some("shared:revamp/common/torch/orm.png"), emissive: Some("shared:revamp/common/torch/emissive.png"))),
+        ),
+        (
+            // common/torch: whole albedo
+            name: "Torch",
+            source: "shared:revamp/common/torch/torch_lod0.glb",
+            made_lods: true,
+            height: 1.689,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/torch/albedo.png", team: Some("shared:revamp/common/torch/team.png"), normal: Some("shared:revamp/common/torch/normal.png"), orm: Some("shared:revamp/common/torch/orm.png"), emissive: Some("shared:revamp/common/torch/emissive.png"))),
+        ),
+        (
+            // common/torch: standing albedo
+            name: "Torch Standing",
+            source: "shared:revamp/common/torch/torch_standing_lod0.glb",
+            made_lods: true,
+            height: 1.689,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/common/torch/albedo.png", team: Some("shared:revamp/common/torch/team.png"), normal: Some("shared:revamp/common/torch/normal.png"), orm: Some("shared:revamp/common/torch/orm.png"), emissive: Some("shared:revamp/common/torch/emissive.png"))),
+        ),
+    ],
+    move_sets: {
+    },
+)

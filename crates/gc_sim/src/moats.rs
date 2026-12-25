@@ -265,6 +265,17 @@ impl World {
                 })
         })
     }
+
+    /// The channel tiles full of water that ice covers, thick enough to
+    /// bear foot (for drawing: to [`World::channels`] they are not wet).
+    pub fn iced_channels(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        let s = self.conquest.as_ref().map(|c| &c.structures);
+        s.into_iter().flat_map(|s| {
+            (s.walked_tiles.iter())
+                .filter(|&&(_, i)| s.moat[i as usize] & (WET | ICED) == WET | ICED)
+                .map(|&(t, _)| t)
+        })
+    }
 }
 
 /// The water tiles beside tile `(x, y)` a channel there fills from: those

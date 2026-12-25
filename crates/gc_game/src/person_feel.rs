@@ -150,53 +150,15 @@ impl Lock {
 // ---------------------------------------------------------------------------
 // The screen edge: vignette and the low-health wash
 
-/// Steps in a stepped edge band.
-const BAND_STEPS: i32 = 6;
-
-/// A stepped band round the screen's edge, dark at the rim and clear
-/// inside: rectangles with the alpha each is drawn at (0 to `most`, scaled
-/// by `strength`, 0 to 1). The HUD draws them in a colour of its choice.
-#[cfg(test)]
-pub fn edge_bands(screen: (i32, i32), strength: f32, most: f32) -> Vec<(Rect, u8)> {
-    let mut out = Vec::new();
-    for_each_band(screen, strength, most, |r, a| out.push((r, a)));
-    out
-}
-
-/// `edge_bands` without the allocation: each band is handed to `f`.
-pub fn for_each_band(screen: (i32, i32), strength: f32, most: f32, mut f: impl FnMut(Rect, u8)) {
-    let strength = strength.clamp(0.0, 1.0);
-    if strength <= 0.0 || screen.0 <= 0 || screen.1 <= 0 {
-        return;
-    }
-    let step = (screen.0.min(screen.1) / 18).max(2);
-    for i in 0..BAND_STEPS {
-        let fade = 1.0 - i as f32 / BAND_STEPS as f32;
-        let alpha = (most * strength * fade * fade).round().clamp(0.0, 255.0) as u8;
-        if alpha == 0 {
-            continue;
-        }
-        let o = i * step;
-        let (w, h) = (screen.0 - 2 * o, screen.1 - 2 * o);
-        if w <= 0 || h <= 0 {
-            break;
-        }
-        f(Rect::new(o, o, w, step.min(h)), alpha);
-        f(Rect::new(o, o + h - step.min(h), w, step.min(h)), alpha);
-        let inner = h - 2 * step;
-        if inner > 0 {
-            f(Rect::new(o, o + step, step.min(w), inner), alpha);
-            f(
-                Rect::new(o + w - step.min(w), o + step, step.min(w), inner),
-                alpha,
-            );
-        }
-    }
+/// How far in from the screen's edge a dark or red edge reaches, in UI
+/// pixels: a third of the shorter side.
+pub fn edge_depth(screen: (i32, i32)) -> u32 {
+    (screen.0.min(screen.1) / 3).max(0) as u32
 }
 
 /// How much of the low-health wash shows: none above 35% of full health,
-/// full at 10% or less. (A grey wash on the screen edge: the view is
-/// drained of colour where the eye is least looking.)
+/// full at 10% or less. (Red at the screen's edge, where the eye is least
+/// looking.)
 pub fn low_hp_strength(hp: u32, max_hp: u32) -> f32 {
     if max_hp == 0 || hp == 0 {
         return 0.0;
@@ -289,28 +251,15 @@ pub fn bearing(yaw: f32, to: Vec2, from: Vec2) -> f32 {
     wrap(d.y.atan2(d.x) - yaw)
 }
 
-/// The side of the marker's box, in UI pixels.
-pub const MARKER_SIZE: i32 = 18;
-/// How much of the screen's foot no marker covers, in UI pixels.
-const FOOT_CLEAR: i32 = 140;
+/// How much of the screen's foot the markers' ring keeps clear of (the hero
+/// panel is 126 tall with its margin), in UI pixels.
+const FOOT_CLEAR: i32 = 130;
 
-/// Where a marker for a blow from `rel` sits on a `screen` of UI pixels: on
-/// an ellipse round the crosshair, kept wholly on screen.
-pub fn marker_rect(screen: (i32, i32), rel: f32) -> Rect {
-    let (cx, cy) = (screen.0 as f32 / 2.0, screen.1 as f32 / 2.0);
-    let (rx, ry) = (screen.0 as f32 * 0.30, screen.1 as f32 * 0.30);
-    let x = cx + rel.sin() * rx;
-    let y = cy - rel.cos() * ry;
-    let half = MARKER_SIZE / 2;
-    // Clear of the hero panel and the group strip along the foot (the
-    // panel is 126 tall with its margin), but never above the middle.
-    let lowest = (screen.1 - FOOT_CLEAR).max(screen.1 / 2 + 2 * MARKER_SIZE) - MARKER_SIZE;
-    Rect::new(
-        (x.round() as i32 - half).clamp(0, (screen.0 - MARKER_SIZE).max(0)),
-        (y.round() as i32 - half).clamp(0, lowest.max(0)),
-        MARKER_SIZE,
-        MARKER_SIZE,
-    )
+/// The square whose circle, round the crosshair, the markers lie on, on a
+/// `screen` of UI pixels.
+pub fn marker_ring(screen: (i32, i32)) -> Rect {
+    let half = (screen.1 * 3 / 10).min(screen.1 / 2 - FOOT_CLEAR).max(60);
+    Rect::new(screen.0 / 2 - half, screen.1 / 2 - half, 2 * half, 2 * half)
 }
 
 // ---------------------------------------------------------------------------
@@ -656,28 +605,6 @@ mod tests {
     }
 
     #[test]
-    fn edge_bands_fade_inward_and_stay_on_screen() {
-        let screen = (1280, 720);
-        assert!(edge_bands(screen, 0.0, 200.0).is_empty());
-        let bands = edge_bands(screen, 1.0, 200.0);
-        assert!(!bands.is_empty());
-        for (r, a) in &bands {
-            assert!(r.x >= 0 && r.y >= 0 && r.right() <= screen.0 && r.bottom() <= screen.1);
-            assert!(*a > 0 && *a <= 200);
-        }
-        let first = bands[0].1;
-        let last = bands[bands.len() - 1].1;
-        assert!(first > last, "darker at the rim");
-        // Stronger is darker.
-        let weak = edge_bands(screen, 0.3, 200.0);
-        assert!(weak[0].1 < first);
-        // A tiny screen does not panic or leave the screen.
-        for (r, _) in edge_bands((40, 30), 1.0, 200.0) {
-            assert!(r.right() <= 40 && r.bottom() <= 30);
-        }
-    }
-
-    #[test]
     fn the_low_health_wash_starts_at_35_percent_and_is_full_at_10() {
         assert_eq!(low_hp_strength(100, 100), 0.0);
         assert_eq!(low_hp_strength(35, 100), 0.0);
@@ -726,17 +653,12 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_sits_on_the_side_the_blow_came_from_and_on_screen() {
+    fn the_markers_ring_is_round_the_crosshair_and_on_screen() {
         for screen in [(1280, 720), (1024, 576), (640, 360)] {
-            let ahead = marker_rect(screen, 0.0);
-            let right = marker_rect(screen, PI / 2.0);
-            let left = marker_rect(screen, -PI / 2.0);
-            let behind = marker_rect(screen, PI);
-            assert!(ahead.y < screen.1 / 2 && behind.y > screen.1 / 2);
-            assert!(right.x > screen.0 / 2 && left.x < screen.0 / 2);
-            for r in [ahead, right, left, behind, marker_rect(screen, 2.0)] {
-                assert!(r.x >= 0 && r.y >= 0 && r.right() <= screen.0 && r.bottom() <= screen.1);
-            }
+            let r = marker_ring(screen);
+            assert_eq!(r.w, r.h);
+            assert_eq!((r.x + r.w / 2, r.y + r.h / 2), (screen.0 / 2, screen.1 / 2));
+            assert!(r.x >= 0 && r.y >= 0 && r.right() <= screen.0 && r.bottom() <= screen.1);
         }
     }
 

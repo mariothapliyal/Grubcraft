@@ -892,14 +892,22 @@ fn hamlets_entry() -> GuideEntry {
             tiles(hamlets::CLEAR_TILES)
         ),
     );
+    fact(
+        &mut f,
+        "Talk",
+        format!(
+            "Click a villager with a regiment within {} for news, advice and what they need",
+            tiles(hamlets::MEET_TILES)
+        ),
+    );
     entry(
         "Hamlets",
         "World, Conquest",
         "M4",
-        "Grubfolk hamlets are places, not scenery: a garrison, a store and a mind about you. \
-         Villages are small, Towns bigger, and the Bazaar the richest. They trade, hire out troops, \
-         sell rumours and items, and remember how you treat them. They only fight those they have \
-         turned Hostile to. Select a hamlet to open its parley panel.",
+        "Grubfolk hamlets are places, not scenery: a garrison, a store and a mind about you. They \
+         trade, hire out troops, sell rumours and items, and fight only those they are Hostile to. \
+         Their people wave at friends, look strangers over and run from enemies. Ask one about \
+         trouble, and they mark on the map what you could do for them.",
         f,
         "The market, Mercenaries, Reputation, Raiding and ruin",
     )
@@ -1738,8 +1746,13 @@ fn post_game_entry() -> GuideEntry {
     let mut f = Rows::new();
     fact(
         &mut f,
-        "Opens",
-        "Two seconds after the match is decided, at the end of a replay, or any time with {Report}",
+        "War scroll",
+        "Unrolls two seconds after the match is decided, and at the end of a replay",
+    );
+    fact(
+        &mut f,
+        "Report",
+        "From the scroll's Match report button, or any time with {Report}",
     );
     fact(
         &mut f,
@@ -1772,9 +1785,10 @@ fn post_game_entry() -> GuideEntry {
         "Post-game report",
         "Screen",
         "M4",
-        "When a match ends you get a report: who won, graphs of income, army value and supply, the \
-         biggest battles, the deadliest regiment and one odd stat. Watch jumps to a battle in the \
-         replay. Back to the field returns to the map, and J opens or closes the report any time.",
+        "When a match ends a war scroll unrolls and tells its story, its battles painted from the \
+         match itself. Save picture keeps it as a picture on this computer. Match report shows who \
+         won, graphs of income, army value and supply, the biggest battles and the deadliest \
+         regiment. Watch jumps to a battle in the replay. J opens or closes the report any time.",
         f,
         "Restage",
     )

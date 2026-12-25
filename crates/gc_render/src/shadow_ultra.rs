@@ -14,7 +14,13 @@
 /// turn the file's into CRLF, and the anchors span lines).
 fn ultra() -> &'static str {
     static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LF.get_or_init(|| include_str!("shaders/shadow_ultra.wgsl").replace("\r\n", "\n"))
+    LF.get_or_init(|| {
+        crate::real::text(
+            "shadow_ultra.wgsl",
+            include_str!("shaders/shadow_ultra.wgsl"),
+        )
+        .replace("\r\n", "\n")
+    })
 }
 
 /// The text of a section of shadow_ultra.wgsl: from the line after

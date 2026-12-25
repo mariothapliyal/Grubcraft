@@ -1,0 +1,557 @@
+(
+    models: [
+        (
+            name: "Hands",
+            // Ember Clans worker, on the Farmer body and rig: mallet in the
+            // right hand, a back basket of glowing Grub.
+            source: "shared:revamp/ember/hands/hands_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/hands/hands.glb"),
+            height: 1.11,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/hands/albedo.png", team: Some("shared:revamp/ember/hands/team.png"), normal: Some("shared:revamp/ember/hands/normal.png"), orm: Some("shared:revamp/ember/hands/orm.png"), emissive: Some("shared:revamp/ember/hands/emissive.png"))),
+        ),
+        (
+            name: "Katana Samurai",
+            // Ember Clans roster art: made in Blender on the Farmer body and
+            // rig like the Yari Ashigaru; the katana rides the right wrist.
+            source: "shared:revamp/ember/katana-samurai/katana-samurai_lod0.glb",
+            move_sets: ["Kill victims, fixed", "Kill victims 2, fixed", "Kill victims 3, fixed", "Kanabo victims, fixed", "Katana victims 3, fixed", "Spear victims 3, fixed", "Shield victims 1, fixed", "Pike victims 1, fixed", "Kill victims 4, fixed", "Kill victims 5, fixed", "Kill victims 6, fixed", "Ember finishers, fixed", "Ember reactions, fixed", "Library deaths, fixed", "Ember katana 3, fixed", "Ember spear 3, fixed", "Ember unhorse, fixed"],
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/katana-samurai/katana-samurai.glb"),
+            height: 1.6,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/katana-samurai/albedo.png", team: Some("shared:revamp/ember/katana-samurai/team.png"), normal: Some("shared:revamp/ember/katana-samurai/normal.png"), orm: Some("shared:revamp/ember/katana-samurai/orm.png"))),
+            weapon: Some("TwoHanded"),
+            // The Ember men's fight library (docs/33): Quaternius's CC0
+            // Universal Animation Library moves retargeted onto this rig in
+            // Blender (design/faction-looks/fight-library/MOVES.md). They are
+            // the skeleton's, so every model on it may play them.
+            moves_from: Some("shared:grubcraft/fight-library/ember-men/ember-men-moves-2-fixed.glb"),
+            moves: [
+                (anim: "F_Katana_Idle", act: "Idle", weapon: "TwoHanded"),
+                (anim: "F_Katana_Attack", act: "Attack", weapon: "TwoHanded", contact: Some(0.467)),
+                (anim: "F_Katana_Block", act: "Block", weapon: "TwoHanded"),
+                (anim: "F_Katana_Block", act: "Parry", weapon: "TwoHanded"),
+                (anim: "F_Spear_Thrust", act: "Attack", weapon: "Spear", contact: Some(0.333)),
+                (anim: "F_Spear_Parry", act: "Parry", weapon: "Spear"),
+                // A single cut joined with its recovery, guard to guard: a
+                // katana man's second blow.
+                (anim: "F_Katana_Cut_A", act: "Attack", weapon: "TwoHanded", contact: Some(0.4)),
+                // A sideways cut joined the same way: his third.
+                (anim: "F_Katana_Cut_B", act: "Attack", weapon: "TwoHanded", contact: Some(0.467)),
+                // The library's hits, which any man of the rig plays beside his
+                // own: each man staggers his own way. (Its death is left out:
+                // the body drifts half a metre back as he falls, off the spot
+                // where he lies and is finished.)
+                (anim: "F_Hit_Chest", act: "Hit"),
+                (anim: "F_Hit_Head", act: "Hit"),
+                // Matched kills (docs/33, stage 5): each pair made together in
+                // Blender, the victim `reach` metres in front of the killer.
+                // The victims' halves are the "Kill victims" set below.
+                (anim: "K_Katana_Thrust_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.467), pair: Some("Katana_Thrust"), reach: Some(1.538)),
+                (anim: "K_Katana_Cut_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.4), pair: Some("Katana_Cut"), reach: Some(1.438)),
+                (anim: "K_Spear_Thrust_Kill", act: "Kill", weapon: "Spear", contact: Some(0.333), pair: Some("Spear_Thrust"), reach: Some(3.754)),
+            ],
+        ),
+        (
+            name: "Katana Samurai b",
+            // Ember Clans roster art: made in Blender on the Farmer body and
+            // rig like the Yari Ashigaru; the katana rides the right wrist.
+            source: "shared:revamp/ember/katana-samurai-b/katana-samurai-b_lod0.glb",
+            move_sets: ["Kill victims, fixed", "Kill victims 2, fixed", "Kill victims 3, fixed", "Kanabo victims, fixed", "Katana victims 3, fixed", "Spear victims 3, fixed", "Shield victims 1, fixed", "Pike victims 1, fixed", "Kill victims 4, fixed", "Kill victims 5, fixed", "Kill victims 6, fixed", "Ember finishers, fixed", "Ember reactions, fixed", "Library deaths, fixed", "Ember katana 3, fixed", "Ember spear 3, fixed", "Ember unhorse, fixed"],
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/katana-samurai/katana-samurai.glb"),
+            height: 1.6,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/katana-samurai-b/albedo.png", team: Some("shared:revamp/ember/katana-samurai-b/team.png"), normal: Some("shared:revamp/ember/katana-samurai-b/normal.png"), orm: Some("shared:revamp/ember/katana-samurai-b/orm.png"))),
+            weapon: Some("TwoHanded"),
+            // The Ember men's fight library (docs/33): Quaternius's CC0
+            // Universal Animation Library moves retargeted onto this rig in
+            // Blender (design/faction-looks/fight-library/MOVES.md). They are
+            // the skeleton's, so every model on it may play them.
+            moves_from: Some("shared:grubcraft/fight-library/ember-men/ember-men-moves-2-fixed.glb"),
+            moves: [
+                (anim: "F_Katana_Idle", act: "Idle", weapon: "TwoHanded"),
+                (anim: "F_Katana_Attack", act: "Attack", weapon: "TwoHanded", contact: Some(0.467)),
+                (anim: "F_Katana_Block", act: "Block", weapon: "TwoHanded"),
+                (anim: "F_Katana_Block", act: "Parry", weapon: "TwoHanded"),
+                (anim: "F_Spear_Thrust", act: "Attack", weapon: "Spear", contact: Some(0.333)),
+                (anim: "F_Spear_Parry", act: "Parry", weapon: "Spear"),
+                // A single cut joined with its recovery, guard to guard: a
+                // katana man's second blow.
+                (anim: "F_Katana_Cut_A", act: "Attack", weapon: "TwoHanded", contact: Some(0.4)),
+                // A sideways cut joined the same way: his third.
+                (anim: "F_Katana_Cut_B", act: "Attack", weapon: "TwoHanded", contact: Some(0.467)),
+                // The library's hits, which any man of the rig plays beside his
+                // own: each man staggers his own way. (Its death is left out:
+                // the body drifts half a metre back as he falls, off the spot
+                // where he lies and is finished.)
+                (anim: "F_Hit_Chest", act: "Hit"),
+                (anim: "F_Hit_Head", act: "Hit"),
+                // Matched kills (docs/33, stage 5): each pair made together in
+                // Blender, the victim `reach` metres in front of the killer.
+                // The victims' halves are the "Kill victims" set below.
+                (anim: "K_Katana_Thrust_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.467), pair: Some("Katana_Thrust"), reach: Some(1.538)),
+                (anim: "K_Katana_Cut_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.4), pair: Some("Katana_Cut"), reach: Some(1.438)),
+                (anim: "K_Spear_Thrust_Kill", act: "Kill", weapon: "Spear", contact: Some(0.333), pair: Some("Spear_Thrust"), reach: Some(3.754)),
+            ],
+        ),
+        (
+            name: "Katana Samurai c",
+            // Ember Clans roster art: made in Blender on the Farmer body and
+            // rig like the Yari Ashigaru; the katana rides the right wrist.
+            source: "shared:revamp/ember/katana-samurai-c/katana-samurai-c_lod0.glb",
+            move_sets: ["Kill victims, fixed", "Kill victims 2, fixed", "Kill victims 3, fixed", "Kanabo victims, fixed", "Katana victims 3, fixed", "Spear victims 3, fixed", "Shield victims 1, fixed", "Pike victims 1, fixed", "Kill victims 4, fixed", "Kill victims 5, fixed", "Kill victims 6, fixed", "Ember finishers, fixed", "Ember reactions, fixed", "Library deaths, fixed", "Ember katana 3, fixed", "Ember spear 3, fixed", "Ember unhorse, fixed"],
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/katana-samurai/katana-samurai.glb"),
+            height: 1.6,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/katana-samurai-c/albedo.png", team: Some("shared:revamp/ember/katana-samurai-c/team.png"), normal: Some("shared:revamp/ember/katana-samurai-c/normal.png"), orm: Some("shared:revamp/ember/katana-samurai-c/orm.png"))),
+            weapon: Some("TwoHanded"),
+            // The Ember men's fight library (docs/33): Quaternius's CC0
+            // Universal Animation Library moves retargeted onto this rig in
+            // Blender (design/faction-looks/fight-library/MOVES.md). They are
+            // the skeleton's, so every model on it may play them.
+            moves_from: Some("shared:grubcraft/fight-library/ember-men/ember-men-moves-2-fixed.glb"),
+            moves: [
+                (anim: "F_Katana_Idle", act: "Idle", weapon: "TwoHanded"),
+                (anim: "F_Katana_Attack", act: "Attack", weapon: "TwoHanded", contact: Some(0.467)),
+                (anim: "F_Katana_Block", act: "Block", weapon: "TwoHanded"),
+                (anim: "F_Katana_Block", act: "Parry", weapon: "TwoHanded"),
+                (anim: "F_Spear_Thrust", act: "Attack", weapon: "Spear", contact: Some(0.333)),
+                (anim: "F_Spear_Parry", act: "Parry", weapon: "Spear"),
+                // A single cut joined with its recovery, guard to guard: a
+                // katana man's second blow.
+                (anim: "F_Katana_Cut_A", act: "Attack", weapon: "TwoHanded", contact: Some(0.4)),
+                // A sideways cut joined the same way: his third.
+                (anim: "F_Katana_Cut_B", act: "Attack", weapon: "TwoHanded", contact: Some(0.467)),
+                // The library's hits, which any man of the rig plays beside his
+                // own: each man staggers his own way. (Its death is left out:
+                // the body drifts half a metre back as he falls, off the spot
+                // where he lies and is finished.)
+                (anim: "F_Hit_Chest", act: "Hit"),
+                (anim: "F_Hit_Head", act: "Hit"),
+                // Matched kills (docs/33, stage 5): each pair made together in
+                // Blender, the victim `reach` metres in front of the killer.
+                // The victims' halves are the "Kill victims" set below.
+                (anim: "K_Katana_Thrust_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.467), pair: Some("Katana_Thrust"), reach: Some(1.538)),
+                (anim: "K_Katana_Cut_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.4), pair: Some("Katana_Cut"), reach: Some(1.438)),
+                (anim: "K_Spear_Thrust_Kill", act: "Kill", weapon: "Spear", contact: Some(0.333), pair: Some("Spear_Thrust"), reach: Some(3.754)),
+            ],
+        ),
+        (
+            name: "Oni-Bound",
+            // Ember Clans monster: the Farmer body bulked bone by bone into a
+            // red oni, with horns, tusks, a tiger hide, a shimenawa rope, iron
+            // shackles and a studded kanabo. Half again a man's size.
+            source: "shared:revamp/ember/oni-bound/oni-bound_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/oni-bound/oni-bound.glb"),
+            height: 1.85,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Kick_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Punch_Right",
+            },
+            textures: Some((albedo: "shared:revamp/ember/oni-bound/albedo.png", team: Some("shared:revamp/ember/oni-bound/team.png"), normal: Some("shared:revamp/ember/oni-bound/normal.png"), orm: Some("shared:revamp/ember/oni-bound/orm.png"), emissive: Some("shared:revamp/ember/oni-bound/emissive.png"))),
+            weapon: Some("AxeMace"),
+            // Its kanabo's moves (docs/33, stage 5), made two-handed in
+            // Blender on the men's rig it shares; its kills were made on a
+            // man two thirds its size, as it is drawn half as big again
+            // (design/faction-looks/fight-library/kanabo-1/NOTES.md).
+            moves_from: Some("shared:grubcraft/fight-library/ember-men/oni-kanabo-1-fixed.glb"),
+            moves: [
+                (anim: "F_Kanabo_Guard", act: "Idle", weapon: "AxeMace"),
+                (anim: "F_Kanabo_Smash", act: "Attack", weapon: "AxeMace", contact: Some(0.633)),
+                (anim: "F_Kanabo_Sweep", act: "Attack", weapon: "AxeMace", contact: Some(0.6)),
+                (anim: "F_Kanabo_Rising", act: "Attack", weapon: "AxeMace", contact: Some(0.567)),
+                (anim: "F_Kanabo_Ram", act: "Attack", weapon: "AxeMace", contact: Some(0.5)),
+                (anim: "F_Kanabo_Block", act: "Block", weapon: "AxeMace"),
+                (anim: "F_Kanabo_Parry", act: "Parry", weapon: "AxeMace"),
+                (anim: "F_Kanabo_Finish", act: "Finish", weapon: "AxeMace", contact: Some(0.567)),
+                (anim: "K_Kanabo_Smash_Kill", act: "Kill", weapon: "AxeMace", contact: Some(0.467), pair: Some("Kanabo_Smash"), reach: Some(1.04), victim_size: Some(0.6667)),
+                (anim: "K_Kanabo_Sweep_Kill", act: "Kill", weapon: "AxeMace", contact: Some(0.467), pair: Some("Kanabo_Sweep"), reach: Some(0.92), victim_size: Some(0.6667)),
+            ],
+        ),
+        (
+            name: "The Ronin",
+            // Ember Clans hero, on the Farmer body and rig: haori, hakama
+            // and a long katana with a glowing edge.
+            source: "shared:revamp/ember/ronin/ronin_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/ronin/ronin.glb"),
+            height: 1.12,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Kick_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/ronin/albedo.png", team: Some("shared:revamp/ember/ronin/team.png"), normal: Some("shared:revamp/ember/ronin/normal.png"), orm: Some("shared:revamp/ember/ronin/orm.png"), emissive: Some("shared:revamp/ember/ronin/emissive.png"))),
+            weapon: Some("TwoHanded"),
+        ),
+        (
+            name: "Ronin Blades",
+            // Ember Clans roster art: made in Blender on the Farmer body and
+            // rig like the Yari Ashigaru; the katana rides the right wrist.
+            source: "shared:revamp/ember/ronin-blades/ronin-blades_lod0.glb",
+            move_sets: ["Kill victims, fixed", "Kill victims 2, fixed", "Kill victims 3, fixed", "Kanabo victims, fixed", "Katana victims 3, fixed", "Spear victims 3, fixed", "Shield victims 1, fixed", "Pike victims 1, fixed", "Kill victims 4, fixed", "Kill victims 5, fixed", "Kill victims 6, fixed", "Ember finishers, fixed", "Ember reactions, fixed", "Library deaths, fixed", "Ember katana 3, fixed", "Ember spear 3, fixed", "Ember unhorse, fixed"],
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/katana-samurai/katana-samurai.glb"),
+            height: 1.6,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/ronin-blades/albedo.png", team: Some("shared:revamp/ember/ronin-blades/team.png"), normal: Some("shared:revamp/ember/ronin-blades/normal.png"), orm: Some("shared:revamp/ember/ronin-blades/orm.png"))),
+            weapon: Some("TwoHanded"),
+            // The Ember men's fight library (docs/33): Quaternius's CC0
+            // Universal Animation Library moves retargeted onto this rig in
+            // Blender (design/faction-looks/fight-library/MOVES.md). They are
+            // the skeleton's, so every model on it may play them.
+            moves_from: Some("shared:grubcraft/fight-library/ember-men/ember-men-moves-2-fixed.glb"),
+            moves: [
+                (anim: "F_Katana_Idle", act: "Idle", weapon: "TwoHanded"),
+                (anim: "F_Katana_Attack", act: "Attack", weapon: "TwoHanded", contact: Some(0.467)),
+                (anim: "F_Katana_Block", act: "Block", weapon: "TwoHanded"),
+                (anim: "F_Katana_Block", act: "Parry", weapon: "TwoHanded"),
+                (anim: "F_Spear_Thrust", act: "Attack", weapon: "Spear", contact: Some(0.333)),
+                (anim: "F_Spear_Parry", act: "Parry", weapon: "Spear"),
+                // A single cut joined with its recovery, guard to guard: a
+                // katana man's second blow.
+                (anim: "F_Katana_Cut_A", act: "Attack", weapon: "TwoHanded", contact: Some(0.4)),
+                // A sideways cut joined the same way: his third.
+                (anim: "F_Katana_Cut_B", act: "Attack", weapon: "TwoHanded", contact: Some(0.467)),
+                // The library's hits, which any man of the rig plays beside his
+                // own: each man staggers his own way. (Its death is left out:
+                // the body drifts half a metre back as he falls, off the spot
+                // where he lies and is finished.)
+                (anim: "F_Hit_Chest", act: "Hit"),
+                (anim: "F_Hit_Head", act: "Hit"),
+                // Matched kills (docs/33, stage 5): each pair made together in
+                // Blender, the victim `reach` metres in front of the killer.
+                // The victims' halves are the "Kill victims" set below.
+                (anim: "K_Katana_Thrust_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.467), pair: Some("Katana_Thrust"), reach: Some(1.538)),
+                (anim: "K_Katana_Cut_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.4), pair: Some("Katana_Cut"), reach: Some(1.438)),
+                (anim: "K_Spear_Thrust_Kill", act: "Kill", weapon: "Spear", contact: Some(0.333), pair: Some("Spear_Thrust"), reach: Some(3.754)),
+            ],
+        ),
+        (
+            name: "Spectral Samurai",
+            // Ember Clans summoned ancestors, made like the Katana Samurai:
+            // grave-green o-yoroi, an empty face with glowing eyes, spirit-lit
+            // lacing and a torn hakama hem, two soul flames at the hips.
+            source: "shared:revamp/ember/spectral-samurai/spectral-samurai_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/spectral-samurai/spectral-samurai.glb"),
+            height: 1.16,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/spectral-samurai/albedo.png", team: Some("shared:revamp/ember/spectral-samurai/team.png"), normal: Some("shared:revamp/ember/spectral-samurai/normal.png"), orm: Some("shared:revamp/ember/spectral-samurai/orm.png"), emissive: Some("shared:revamp/ember/spectral-samurai/emissive.png"))),
+            weapon: Some("TwoHanded"),
+        ),
+        (
+            name: "Yari Ashigaru",
+            // Made for Grubcraft in Blender on Quaternius's Farmer body and
+            // rig (docs/09-art-and-audio.md, Fidelity); the spear rides the
+            // right wrist.
+            source: "shared:revamp/ember/yari-ashigaru/yari-ashigaru_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/yari-ashigaru/yari-ashigaru.glb"),
+            height: 1.6,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/yari-ashigaru/albedo.png", team: Some("shared:revamp/ember/yari-ashigaru/team.png"), normal: Some("shared:revamp/ember/yari-ashigaru/normal.png"), orm: Some("shared:revamp/ember/yari-ashigaru/orm.png"))),
+            weapon: Some("Spear"),
+        ),
+        (
+            name: "Yari Ashigaru b",
+            // Made for Grubcraft in Blender on Quaternius's Farmer body and
+            // rig (docs/09-art-and-audio.md, Fidelity); the spear rides the
+            // right wrist.
+            source: "shared:revamp/ember/yari-ashigaru-b/yari-ashigaru-b_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/yari-ashigaru/yari-ashigaru.glb"),
+            height: 1.6,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/yari-ashigaru-b/albedo.png", team: Some("shared:revamp/ember/yari-ashigaru-b/team.png"), normal: Some("shared:revamp/ember/yari-ashigaru-b/normal.png"), orm: Some("shared:revamp/ember/yari-ashigaru-b/orm.png"))),
+            weapon: Some("Spear"),
+        ),
+        (
+            name: "Yari Ashigaru c",
+            // Made for Grubcraft in Blender on Quaternius's Farmer body and
+            // rig (docs/09-art-and-audio.md, Fidelity); the spear rides the
+            // right wrist.
+            source: "shared:revamp/ember/yari-ashigaru-c/yari-ashigaru-c_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/yari-ashigaru/yari-ashigaru.glb"),
+            height: 1.6,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
+                "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/ember/yari-ashigaru-c/albedo.png", team: Some("shared:revamp/ember/yari-ashigaru-c/team.png"), normal: Some("shared:revamp/ember/yari-ashigaru-c/normal.png"), orm: Some("shared:revamp/ember/yari-ashigaru-c/orm.png"))),
+            weapon: Some("Spear"),
+        ),
+        (
+            name: "Battering Ram",
+            // Ember Clans siege: a roofed ram shed on four wheels under wet
+            // hides, with team-colour war curtains, a spiked iron ram head on
+            // a slung log, lanterns, nobori, and four crew walking inside.
+            source: "shared:revamp/ember/battering-ram/battering-ram_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/battering-ram/battering-ram.glb"),
+            height: 2.0,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Ram_Strike", "Hit": "Hit",
+                "Die": "Death", "Cheer": "Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/ember/battering-ram/albedo.png", team: Some("shared:revamp/ember/battering-ram/team.png"), normal: Some("shared:revamp/ember/battering-ram/normal.png"), orm: Some("shared:revamp/ember/battering-ram/orm.png"), emissive: Some("shared:revamp/ember/battering-ram/emissive.png"))),
+        ),
+        (
+            name: "The Daimyo",
+            // Ember Clans general hero on Quaternius's CC0 white horse: red
+            // lacquer armour, a gold-crested horo cape, glowing katana and a
+            // gunbai war fan. The horse wears a bamen face mask.
+            source: "shared:revamp/ember/daimyo/daimyo_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/daimyo/daimyo.glb"),
+            height: 1.57,
+            clips: {
+                "Idle": "Ride_Idle", "Walk": "Ride_Walk", "Run": "Ride_Run", "Attack": "Ride_Slash",
+                "Attack2": "Ride_Rear", "Hit": "Ride_Hit", "Die": "Ride_Death", "Cheer": "Ride_Rally",
+            },
+            contacts: {"Attack": 0.43, "Attack2": 0.57},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/mounted-samurai-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            move_sets: ["Rider cut", "Samurai rider kills", "Samurai rider deaths"],
+            textures: Some((albedo: "shared:revamp/ember/daimyo/albedo.png", team: Some("shared:revamp/ember/daimyo/team.png"), normal: Some("shared:revamp/ember/daimyo/normal.png"), orm: Some("shared:revamp/ember/daimyo/orm.png"), emissive: Some("shared:revamp/ember/daimyo/emissive.png"))),
+        ),
+        (
+            name: "Fire Spirit",
+            // The Onmyoji's summon: a kitsune of flame, fully custom on its
+            // own 29-bone rig with clips made in its script. The rest pose
+            // stands on the ground; every clip lifts it into a hover.
+            source: "shared:revamp/ember/fire-spirit/fire-spirit_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/fire-spirit/fire-spirit.glb"),
+            height: 0.93,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Lunge",
+                "Shoot": "Spirit_Bolt", "Hit": "Hit", "Die": "Death", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.4},
+            textures: Some((albedo: "shared:revamp/ember/fire-spirit/albedo.png", team: Some("shared:revamp/ember/fire-spirit/team.png"), normal: Some("shared:revamp/ember/fire-spirit/normal.png"), orm: Some("shared:revamp/ember/fire-spirit/orm.png"), emissive: Some("shared:revamp/ember/fire-spirit/emissive.png"))),
+        ),
+        (
+            name: "Mounted Samurai",
+            // Ember Clans cavalry: a Farmer-rig rider grafted onto
+            // Quaternius's CC0 Horse in one 58-bone skeleton. Black lacquer
+            // armour, crescent kabuto and sashimono; the horse wears tack.
+            source: "shared:revamp/ember/mounted-samurai/mounted-samurai_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/ember/mounted-samurai/mounted-samurai.glb"),
+            height: 2.08,
+            clips: {
+                "Idle": "Ride_Idle", "Walk": "Ride_Walk", "Run": "Ride_Run", "Attack": "Ride_Slash",
+                "Attack2": "Ride_Rear", "Hit": "Ride_Hit", "Die": "Ride_Death", "Cheer": "Ride_Cheer",
+            },
+            contacts: {"Attack": 0.43, "Attack2": 0.57},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/mounted-samurai-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            move_sets: ["Rider cut", "Samurai rider kills", "Samurai rider deaths"],
+            textures: Some((albedo: "shared:revamp/ember/mounted-samurai/albedo.png", team: Some("shared:revamp/ember/mounted-samurai/team.png"), normal: Some("shared:revamp/ember/mounted-samurai/normal.png"), orm: Some("shared:revamp/ember/mounted-samurai/orm.png"))),
+        ),
+    ],
+    move_sets: {
+        "Ember finishers, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-finishers-1.glb",
+            moves: [
+                (anim: "F_Katana_Finish_Stab", act: "Finish", weapon: "TwoHanded", contact: Some(0.667)),
+                (anim: "F_Katana_Finish_Chop", act: "Finish", weapon: "TwoHanded", contact: Some(0.633)),
+                (anim: "F_Spear_Finish_Stab", act: "Finish", weapon: "Spear", contact: Some(0.6)),
+            ],
+        ),
+        "Ember katana 3, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-katana-3-fixed.glb",
+            moves: [
+                (anim: "F_Katana_Blow_1", act: "Attack", weapon: "TwoHanded", contact: Some(0.4)),
+                (anim: "F_Katana_Blow_2", act: "Attack", weapon: "TwoHanded", contact: Some(0.433)),
+                (anim: "F_Katana_Blow_3", act: "Attack", weapon: "TwoHanded", contact: Some(0.433)),
+                (anim: "F_Katana_Blow_4", act: "Attack", weapon: "TwoHanded", contact: Some(0.433)),
+                (anim: "F_Katana_Blow_5", act: "Attack", weapon: "TwoHanded", contact: Some(0.433)),
+                (anim: "F_Katana_Blow_6", act: "Attack", weapon: "TwoHanded", contact: Some(0.433)),
+                (anim: "K_Katana_Kesa_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.4), pair: Some("Katana_Kesa"), reach: Some(1.285)),
+                (anim: "K_Katana_Rising_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.433), pair: Some("Katana_Rising"), reach: Some(1.415)),
+                (anim: "K_Katana_Parry_Cut_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.5), pair: Some("Katana_Parry_Cut"), reach: Some(1.59)),
+            ],
+        ),
+        "Ember reactions, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-reactions-1-fixed.glb",
+            moves: [
+                (anim: "F_Katana_Hit_A", act: "Hit", weapon: "TwoHanded"),
+                (anim: "F_Katana_Hit_B", act: "Hit", weapon: "TwoHanded"),
+                (anim: "F_Katana_Stagger", act: "Stagger", weapon: "TwoHanded"),
+                (anim: "F_Katana_Hit_A", act: "Stagger", weapon: "TwoHanded"),
+                (anim: "F_Katana_Hit_B", act: "Stagger", weapon: "TwoHanded"),
+                (anim: "F_Katana_Death_A", act: "Death", weapon: "TwoHanded"),
+                (anim: "F_Katana_Death_B", act: "Death", weapon: "TwoHanded"),
+            ],
+        ),
+        "Ember spear 3, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-spear-3-fixed.glb",
+            moves: [
+                (anim: "F_Spear_Guard_B", act: "Idle", weapon: "Spear"),
+                (anim: "F_Spear_Blow_1", act: "Attack", weapon: "Spear", contact: Some(0.4)),
+                (anim: "F_Spear_Blow_2", act: "Attack", weapon: "Spear", contact: Some(0.4)),
+                (anim: "F_Spear_Blow_3", act: "Attack", weapon: "Spear", contact: Some(0.567)),
+                (anim: "F_Spear_Blow_4", act: "Attack", weapon: "Spear", contact: Some(0.467)),
+                (anim: "F_Spear_Blow_5", act: "Attack", weapon: "Spear", contact: Some(0.5)),
+                (anim: "F_Spear_Block", act: "Block", weapon: "Spear"),
+                (anim: "F_Spear_Hit_A", act: "Hit", weapon: "Spear"),
+                (anim: "F_Spear_Hit_B", act: "Hit", weapon: "Spear"),
+                (anim: "F_Spear_Death_A", act: "Death", weapon: "Spear"),
+                (anim: "F_Spear_Death_B", act: "Death", weapon: "Spear"),
+                (anim: "K_Spear_High_Kill", act: "Kill", weapon: "Spear", contact: Some(0.4), pair: Some("Spear_High"), reach: Some(3.641)),
+                (anim: "K_Spear_Beat_Kill", act: "Kill", weapon: "Spear", contact: Some(0.467), pair: Some("Spear_Beat"), reach: Some(3.609)),
+            ],
+        ),
+        "Ember unhorse, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-unhorse-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Cut_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.667), pair: Some("Unhorse_Cut"), reach: Some(2.7)),
+                (anim: "K_Unhorse_Thrust_Kill", act: "Kill", weapon: "Spear", contact: Some(0.533), pair: Some("Unhorse_Thrust"), reach: Some(3.75)),
+            ],
+        ),
+        "Kanabo victims, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/oni-kanabo-1-fixed.glb",
+            moves: [
+                (anim: "K_Kanabo_Smash_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Smash")),
+                (anim: "K_Kanabo_Sweep_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Sweep")),
+            ],
+        ),
+        "Katana victims 3, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-katana-3-fixed.glb",
+            moves: [
+                (anim: "K_Katana_Kesa_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Kesa")),
+                (anim: "K_Katana_Rising_Killed", act: "Killed", contact: Some(0.433), pair: Some("Katana_Rising")),
+                (anim: "K_Katana_Parry_Cut_Killed", act: "Killed", contact: Some(0.5), pair: Some("Katana_Parry_Cut")),
+            ],
+        ),
+        "Kill victims 2, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-2-fixed.glb",
+            moves: [
+                (anim: "K_Pike_Thrust_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Thrust")),
+                (anim: "K_Militia_Spear_Killed", act: "Killed", contact: Some(0.367), pair: Some("Militia_Spear")),
+                (anim: "K_Mace_Smash_Killed", act: "Killed", contact: Some(0.4), pair: Some("Mace_Smash")),
+                (anim: "K_Blade_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Blade_Thrust")),
+            ],
+        ),
+        "Kill victims 3, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-3-fixed.glb",
+            moves: [
+                (anim: "K_Brood_Pin_Killed", act: "Killed", contact: Some(0.433), pair: Some("Brood_Pin")),
+                (anim: "K_Brood_Bite_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Bite")),
+                (anim: "K_Brood_Reap_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Reap")),
+                (anim: "K_Rider_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Cut")),
+                (anim: "K_Rider_Lance_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Lance")),
+            ],
+        ),
+        "Kill victims 4, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-4-fixed.glb",
+            moves: [
+                (anim: "K_Walker_Fork_Killed", act: "Killed", contact: Some(0.467), pair: Some("Walker_Fork")),
+                (anim: "K_Debt_Collect_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Collect")),
+            ],
+        ),
+        "Kill victims 5, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-5-fixed.glb",
+            moves: [
+                (anim: "K_Maw_Toss_Killed", act: "Killed", contact: Some(0.5), pair: Some("Maw_Toss")),
+                (anim: "K_Bulk_Crush_Killed", act: "Killed", contact: Some(0.5), pair: Some("Bulk_Crush")),
+            ],
+        ),
+        "Kill victims 6, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-6-fixed.glb",
+            moves: [
+                (anim: "K_Bell_Toll_Killed", act: "Killed", contact: Some(0.733), pair: Some("Bell_Toll")),
+                (anim: "K_Debt_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Gaff")),
+                (anim: "K_Devourer_Shake_Killed", act: "Killed", contact: Some(0.433), pair: Some("Devourer_Shake")),
+                (anim: "K_Maestro_Finale_Killed", act: "Killed", contact: Some(0.433), pair: Some("Maestro_Finale")),
+                (anim: "K_Magnate_Cane_Killed", act: "Killed", contact: Some(0.433), pair: Some("Magnate_Cane")),
+                (anim: "K_Onmyoji_Lift_Killed", act: "Killed", contact: Some(1.067), pair: Some("Onmyoji_Lift")),
+                (anim: "K_Queen_Embrace_Killed", act: "Killed", contact: Some(0.467), pair: Some("Queen_Embrace")),
+                (anim: "K_Refractor_Sweep_Killed", act: "Killed", contact: Some(0.5), pair: Some("Refractor_Sweep")),
+                (anim: "K_Rider_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Rider_Gaff")),
+                (anim: "K_Rider_Side_Cut_Killed", act: "Killed", contact: Some(0.6), pair: Some("Rider_Side_Cut")),
+                (anim: "K_Rider_Trample_Killed", act: "Killed", contact: Some(0.667), pair: Some("Rider_Trample")),
+                (anim: "K_Undertaker_Dig_Killed", act: "Killed", contact: Some(0.467), pair: Some("Undertaker_Dig")),
+                (anim: "K_Usurer_Lunge_Killed", act: "Killed", contact: Some(0.467), pair: Some("Usurer_Lunge")),
+                (anim: "K_Whisper_Mind_Killed", act: "Killed", contact: Some(0.533), pair: Some("Whisper_Mind")),
+                (anim: "K_Yabusame_Shot_Killed", act: "Killed", contact: Some(0.9), pair: Some("Yabusame_Shot")),
+            ],
+        ),
+        "Kill victims, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-moves-2-fixed.glb",
+            moves: [
+                (anim: "K_Katana_Thrust_Killed", act: "Killed", contact: Some(0.467), pair: Some("Katana_Thrust")),
+                (anim: "K_Katana_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Cut")),
+                (anim: "K_Spear_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Spear_Thrust")),
+            ],
+        ),
+        "Library deaths, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-reactions-1-fixed.glb",
+            moves: [
+                (anim: "F_Death_Back", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Knees", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Crumple", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+            ],
+        ),
+        "Pike victims 1, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-pike-1-fixed.glb",
+            moves: [
+                (anim: "K_Pike_Lift_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Lift")),
+            ],
+        ),
+        "Rider cut": (
+            from: "shared:grubcraft/fight-library/foes/mounted-samurai-kills.glb",
+            moves: [
+                (anim: "K_Rider_Cut_Kill", act: "Kill", contact: Some(0.4), pair: Some("Rider_Cut"), reach: Some(1.546)),
+            ],
+        ),
+        "Samurai rider deaths": (
+            from: "shared:grubcraft/fight-library/foes/mounted-samurai-deaths-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Killed", act: "Killed", contact: Some(0.533), pair: Some("Unhorse_Thrust")),
+                (anim: "K_Unhorse_Cut_Killed", act: "Killed", contact: Some(0.667), pair: Some("Unhorse_Cut")),
+                (anim: "K_Joust_Killed", act: "Killed", contact: Some(0.667), pair: Some("Joust")),
+            ],
+        ),
+        "Samurai rider kills": (
+            from: "shared:grubcraft/fight-library/foes/mounted-samurai-kills-2.glb",
+            moves: [
+                (anim: "K_Rider_Trample_Kill", act: "Kill", contact: Some(0.667), pair: Some("Rider_Trample"), reach: Some(2.2)),
+                (anim: "K_Rider_Side_Cut_Kill", act: "Kill", contact: Some(0.6), pair: Some("Rider_Side_Cut"), reach: Some(2.15)),
+                (anim: "K_Joust_Kill", act: "Kill", contact: Some(0.667), pair: Some("Joust"), reach: Some(2.6)),
+            ],
+        ),
+        "Shield victims 1, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/men-shield-1-fixed.glb",
+            moves: [
+                (anim: "K_Shield1_Bash_Killed", act: "Killed", contact: Some(0.433), pair: Some("Shield1_Bash")),
+                (anim: "K_Shield1_Thrust_Killed", act: "Killed", contact: Some(0.367), pair: Some("Shield1_Thrust")),
+            ],
+        ),
+        "Spear victims 3, fixed": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-spear-3-fixed.glb",
+            moves: [
+                (anim: "K_Spear_High_Killed", act: "Killed", contact: Some(0.4), pair: Some("Spear_High")),
+                (anim: "K_Spear_Beat_Killed", act: "Killed", contact: Some(0.467), pair: Some("Spear_Beat")),
+            ],
+        ),
+    },
+)

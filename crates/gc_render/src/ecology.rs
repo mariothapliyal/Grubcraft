@@ -8,8 +8,9 @@
 //! - g: sun exposure, 0.5 on flat ground, up on slopes that face the sun and
 //!   on ridges, down on slopes turned from it and in hollows;
 //! - b: canopy, how thickly trees stand over the tile (`set_canopy`, from
-//!   the game's own scatter; 0 until it is told);
-//! - a: spare.
+//!   the game's own scatter; 0 until it is told). Its lowest bit says instead
+//!   that a ditch is dug there, so that no grass stands in it (`DITCH`);
+//! - a: how dry the grass is, in patches (`patches`).
 //!
 //! All of it is picture only. The ground's palette reads it (`ground_material`
 //! in world.wgsl) under the habitat's and the lands' own colours, so a colour
@@ -89,9 +90,53 @@ pub(crate) fn texels(
         .collect();
     // A 3 by 3 blur, so the filtered texel does not show the tile grid.
     let soft = blur3(&raw, side);
+    // (Nothing else reads the patches, and they take a while to work out.)
+    let real = crate::real::on();
     soft.iter()
-        .map(|&[m, e]| [byte(m), byte(e), 0, 0])
+        .enumerate()
+        .map(|(i, &[m, e])| {
+            let at = [(i % side) as f32 + 0.5, (i / side) as f32 + 0.5];
+            let dry = if real { byte(patches(at, m)) } else { 0 };
+            [byte(m), byte(e), 0, dry]
+        })
         .collect()
+}
+
+/// How dry the grass is at `at` (tiles) where the ground holds `moist`: 0
+/// lush to 1 straw, in patches from a hundred tiles down to a few. The
+/// realistic look's grass reads it (`shaders/real.wgsl`).
+fn patches(at: [f32; 2], moist: f32) -> f32 {
+    let of = |scale: f32, off: f32| fbm([at[0] / scale + off, at[1] / scale + off]);
+    let d = 0.5 * of(95.0, 0.0) + 0.32 * of(23.0, 11.0) + 0.18 * of(6.0, 5.0);
+    // The noise lies in the middle of its range: stretched to the byte's.
+    ((d - (moist - 0.4) * 0.22) - 0.25) / 0.5
+}
+
+/// Four octaves of value noise, 0 to 1.
+fn fbm(mut p: [f32; 2]) -> f32 {
+    let hash = |x: f32, z: f32| {
+        let mut h = (x as i32 as u32).wrapping_mul(0x8da6_b343)
+            ^ (z as i32 as u32).wrapping_mul(0xd816_3841);
+        h = (h ^ (h >> 13)).wrapping_mul(0x2c1b_3c6d);
+        h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
+        ((h ^ (h >> 15)) >> 8) as f32 / 16_777_216.0
+    };
+    let mut a = 0.5;
+    let mut sum = 0.0;
+    for _ in 0..4 {
+        let (i, j) = (p[0].floor(), p[1].floor());
+        let ease = |f: f32| f * f * (3.0 - 2.0 * f);
+        let (u, v) = (ease(p[0] - i), ease(p[1] - j));
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        sum += a * mix(
+            mix(hash(i, j), hash(i + 1.0, j), u),
+            mix(hash(i, j + 1.0), hash(i + 1.0, j + 1.0), u),
+            v,
+        );
+        p = [p[0] * 1.6 - p[1] * 1.2 + 7.3, p[0] * 1.2 + p[1] * 1.6 + 7.3];
+        a *= 0.5;
+    }
+    sum / 0.9375
 }
 
 /// Write the trees' canopy into the blue byte: `canopy` is how many trees
@@ -110,9 +155,13 @@ pub fn set_canopy(texels: &mut [[u8; 4]], canopy: &[u8], side: usize) {
     for (t, s) in texels.iter_mut().zip(spread) {
         // The window averages, so a stand of trees reaches only so far;
         // stretch it to the top of the byte at a third of a full stand.
-        t[2] = byte((s * 3.0).min(1.0));
+        t[2] = byte((s * 3.0).min(1.0)) & !DITCH;
     }
 }
+
+/// The bit of the canopy byte that says a ditch is dug through the tile
+/// (`Renderer::set_ground_cuts`); `blade_growth` in grass.wgsl reads it.
+pub const DITCH: u8 = 1;
 
 /// The canopy count (`set_canopy`'s input) that makes a tile all canopy.
 pub const FULL_CANOPY: f32 = 8.0;
@@ -275,7 +324,7 @@ mod tests {
             }
         }
         set_canopy(&mut t, &trees, SIDE);
-        assert_eq!(at(&t, 15, 15)[2], 255, "the middle of a stand");
+        assert_eq!(at(&t, 15, 15)[2], !DITCH, "the middle of a stand");
         assert!(
             at(&t, 19, 15)[2] > 0 && at(&t, 19, 15)[2] < 255,
             "a crown overhangs: {}",

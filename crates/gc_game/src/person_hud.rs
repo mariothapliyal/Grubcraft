@@ -6,7 +6,7 @@
 //!
 //! Everything is laid out in UI pixels (`ui_screen`), so the UI scale and
 //! the larger-text setting move it all together, and in the same ink on
-//! linen boxes as the hero panel, which stays readable in high contrast.
+//! leather boxes as the hero panel, which stays readable in high contrast.
 //! Nothing here moves or shakes, so reduced shake needs nothing from it.
 
 use gc_ui::Rect;
@@ -138,7 +138,7 @@ pub fn wheel_line(picked: Option<usize>, screen_w: i32) -> String {
     }
 }
 
-/// The group line's box: centred under the slices, on the same linen as
+/// The group line's box: centred under the slices, on the same leather as
 /// the rest so it reads over any ground, and inside the screen.
 pub fn wheel_line_rect(screen: (i32, i32), text: &str) -> Rect {
     let w = text_width(text, 1) + 16;
