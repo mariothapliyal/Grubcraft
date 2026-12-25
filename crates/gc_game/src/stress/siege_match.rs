@@ -25,10 +25,13 @@ use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
 use gc_platform::tagged_alloc::{self, Tag};
 use gc_sim::events::Event;
 use gc_sim::siege::{EXTRA_SECS, SUPPLY_BASE, SUPPLY_MAX};
+use gc_sim::structures::Role;
 use gc_sim::{PlayerId, RegimentHandle, TICKS_PER_SECOND, Win, World};
 use gc_ui::lobby::SiegeFortress;
+use glam::Vec2;
 
 use super::{Report, Scenario};
+use crate::convert::from_fx_vec;
 use crate::headless::Real;
 use crate::siege_plan;
 
@@ -80,6 +83,9 @@ pub(super) struct Played {
     /// Main buildings the attackers put up during the match: their
     /// forward camps (docs/48 stage 5b).
     pub(super) forward_halls: usize,
+    /// The most barracks and their like the attackers had standing at once
+    /// over [`FORWARD_FAR`] from every main building they started with.
+    pub(super) forward_works: usize,
     /// How often each move of the war council was called, mines that
     /// sprang and were foiled, and acts that fell.
     pub(super) calls: [usize; gc_sim::council::MOVES],
@@ -87,15 +93,17 @@ pub(super) struct Played {
     pub(super) acts_fallen: u8,
 }
 
-/// The attackers' finished main buildings.
-fn attackers_halls(world: &World, attacking: impl Fn(PlayerId) -> bool) -> usize {
-    world.structures().map_or(0, |s| {
+/// How far from home the attackers' buildings count as forward, in tiles.
+const FORWARD_FAR: f32 = 64.0;
+
+/// Where the attackers' finished buildings of `role` stand.
+fn attackers_works(world: &World, attacking: impl Fn(PlayerId) -> bool, role: Role) -> Vec<Vec2> {
+    world.structures().map_or_else(Vec::new, |s| {
         (s.iter())
             .filter(|v| attacking(v.owner) && v.finished())
-            .filter(|v| {
-                s.buildings()[usize::from(v.building)].role == gc_sim::structures::Role::Main
-            })
-            .count()
+            .filter(|v| s.buildings()[usize::from(v.building)].role == role)
+            .map(|v| from_fx_vec(v.centre()))
+            .collect()
     })
 }
 
@@ -158,7 +166,7 @@ fn play_seeded(
         capped: true,
         ..Played::default()
     };
-    let halls_at_start = attackers_halls(&world, attacking);
+    let home = attackers_works(&world, attacking, Role::Main);
     let mut cmds = Vec::new();
     while world.verdict().is_none()
         && world.battle_ticks() <= end(&world) + (EXTRA_SECS + 1) * SECOND
@@ -195,6 +203,12 @@ fn play_seeded(
                 Event::ActFallen { act } => out.acts_fallen = act,
                 _ => {}
             }
+        }
+        if world.battle_ticks().is_multiple_of(10 * SECOND) {
+            let forward = (attackers_works(&world, attacking, Role::Production).iter())
+                .filter(|p| home.iter().all(|h| h.distance(**p) > FORWARD_FAR))
+                .count();
+            out.forward_works = out.forward_works.max(forward);
         }
         if world.battle_ticks().is_multiple_of(SECOND) {
             let mut used = [0; 2];
@@ -236,7 +250,8 @@ fn play_seeded(
             .count()
     });
     out.ramps = (ramp_tiles, site_tiles);
-    out.forward_halls = attackers_halls(&world, attacking).saturating_sub(halls_at_start);
+    out.forward_halls =
+        (attackers_works(&world, attacking, Role::Main).len()).saturating_sub(home.len());
     out
 }
 
