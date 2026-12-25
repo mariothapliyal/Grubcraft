@@ -3286,7 +3286,7 @@ impl Running {
                     // The realistic look's own mist (weather.wgsl) lies on the
                     // water already, without puffs that the banks cut.
                     (
-                        if gc_render::draws_ground_fog(tier) {
+                        if gc_render::draws_ground_fog(quality.tier) {
                             0.0
                         } else {
                             self.atmosphere.mist()
@@ -3308,7 +3308,7 @@ impl Running {
                 // pale and sickly, that follows the bank as it drifts.
                 // (The realistic look draws the banks as fog: `set_gut_fog`.)
                 let banks = self.world.gut_fog().banks();
-                if !banks.is_empty() && !gc_render::draws_ground_fog(tier) {
+                if !banks.is_empty() && !gc_render::draws_ground_fog(quality.tier) {
                     let reach = gc_sim::gut_fog::BANK_TILES as f32;
                     let in_bank = |p: Vec2| {
                         (banks.iter())
