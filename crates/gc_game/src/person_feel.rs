@@ -511,8 +511,7 @@ impl Feel {
 // ---------------------------------------------------------------------------
 // Sounds
 
-/// A sound of the hero's own, from the existing banks (there are no
-/// footstep, dodge or guard samples: see `Sounds::person`).
+/// A sound of the hero's own (see `Sounds::person`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PersonSound {
     /// A foot came down; running or walking.
@@ -523,6 +522,8 @@ pub enum PersonSound {
     HitConfirm,
     /// A sidestep.
     Dodge,
+    /// The hero let a melee blow go, in his faction's voice.
+    Swing { faction: u8 },
 }
 
 #[cfg(test)]

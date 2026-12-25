@@ -74,6 +74,45 @@ If we change either model, say so in the credit ("adapted from ..."). The battle
 | Chant (Shard Choir battle cries) | christislord | https://opengameart.org/content/chant |
 | Bell dings/chimes (Shard Choir battle cries) | PWL | https://opengameart.org/content/bell-dingschimes |
 
+<!-- sound recordings: written by assets-src/sound-upgrade/credits.py -->
+## Sound recordings (CC-BY and OGA-BY: credit required)
+
+Cut, levelled, pitched and layered for Grubcraft.
+
+| Asset | Author | Licence | Source |
+|---|---|---|---|
+| Sound: Male screaming | AlbertTrepat | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/222530/ |
+| Sound: horse-gallop-loop | AntumDeluge | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://opengameart.org/content/horse-gallop-loop |
+| Sound: Rushing Water | bruce965 | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/403321/ |
+| Sound: yell 2; yell 1 | Corsica_S | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/163728/ https://freesound.org/s/163729/ |
+| Sound: Wood_Chop_03 | dheming | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/240984/ |
+| Sound: Goahti door creaks | el-bee | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/318892/ |
+| Sound: Sheep | Erdie | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/34538/ |
+| Sound: screaming_male_painII; screaming_male_horror; screaming_male_painIII | GabrielaUPF | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/220289/ https://freesound.org/s/220291/ https://freesound.org/s/220293/ |
+| Sound: Horse Whinny 1 | GoodListener | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/322445/ |
+| Sound: Cicadas | harrietniamh | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/400096/ |
+| Sound: Horse Whinny, Close, A; Snapping, Wooden Fence, N; Snapping, Wooden Fence, O | InspectorJ | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/419231/ https://freesound.org/s/352194/ https://freesound.org/s/352201/ |
+| Sound: Falling logs 01 | Jagadamba | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/258042/ |
+| Sound: jc-sounds-fantasy-sfx-pack-vol-1 | JC Sounds | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://opengameart.org/content/jc-sounds-fantasy-sfx-pack-vol-1 |
+| Sound: Rainfall on hat 2 | juskiddink | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/114521/ |
+| Sound: sheep bleats 02 160830_0957 | klankbeeld | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/360547/ |
+| Sound: Robin hoods Bay insect (cricket ?) | m.newlove | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/195498/ |
+| Sound: Rain - Medium/Heavy | manychefsbroth | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/151875/ |
+| Sound: 11-male-human-paindeath-sounds | Michel Baradari | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://opengameart.org/content/11-male-human-paindeath-sounds |
+| Sound: HorseNeigh02(03); Horse_Neigh 01; Horse_Neigh 02; Horse Running By In Dirt 01 | n_audioman | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/321947/ https://freesound.org/s/321950/ https://freesound.org/s/321957/ https://freesound.org/s/321942/ |
+| Sound: Tree stump breaks and falls | speedygonzo | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/257650/ |
+| Sound: fleshy-fight-sounds | will_leamon | [OGA-BY 3.0](https://opengameart.org/content/oga-by-30-faq) | https://opengameart.org/content/fleshy-fight-sounds |
+| Sound: ArrowHit03 | Yap_Audio_Production | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://freesound.org/s/218462/ |
+
+## Sound recordings and instruments (credit welcome)
+
+| Asset | Author | Licence | Source |
+|---|---|---|---|
+| MuseScore General and Fluid (R3) soundfonts, the instruments the music is played on | S. Christian Collins, Frank Wen, Michael Cowgill and contributors | MIT (parts CC0) | https://musescore.org |
+| Sound effects | 000600, 13GPanska_Langerova_Lucie, aaronstar, Adam_N, albertgrinyo, andrebola, andrescompovigo, Anthousai, artisticdude, bastipictures, Ben Jaszczak & Brian Nelson, benjaminharveydesign, blue2107, bobv2, BoredtoInsanity, CapsLok, Chobiboko, CkSned, cms4f, cybergrrl, cydon, d00121058, DallasBass, dankri2, dauser, Deganoth, Duasun, edsward, eksaa, erothebest, estefaniabonnin, EZduzziteh, Fantozzi, FngerSounds, FractalStudios, Framing_Noise, genel, gfrog, HaelDB, hoffy1138, Iamgiorgio, Independent.nu, JarredGibb, JohnsonBrandEditing, josepharaoh99, joseppujol, junkfood2121, ken788, Kingcornz, Kinoton, kvgarlic, ldezem, LokiF, lordhell666, lwdickens, macdaddyno1, Maxyspb, midimagician, miekyj, Ogrebane, PaulMorek, Phinster, ProductionNow, Quaker540, qubodup, raoul_slayer, raremess, ReadeOnly, rightpurdy, rubberduck, s9ames, SamuelGremaud, Samulis, saturdaysoundguy, scorpion67890, SierraHWills, spectral9, spookymodem, srkrgt, ssierra1202, StarNinjas, syrvive, the_yura, thearxx08, toiletrolltube, tran5ient, Trollarch2, vasili081123, Vehicle, Veiler, Veridiansunrise, Yoyodaman234 | CC0 | https://freesound.org and https://opengameart.org (each one in `assets/audio/SOURCES.md`) |
+
+<!-- end of the sound recordings -->
+
 ## Fonts (SIL Open Font License 1.1)
 
 | Asset | Author | Licence | Source |

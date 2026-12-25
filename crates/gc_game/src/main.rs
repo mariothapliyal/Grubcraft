@@ -1938,6 +1938,9 @@ impl Running {
         }
         let dt = gap.min(Duration::from_millis(250));
         self.last_frame = now;
+        if let Some(sounds) = &mut self.sounds {
+            sounds.tick_clock(gap);
+        }
         // The screen's refresh rate, asked of the OS once a second (it is a
         // display mode query on a Mac), for the frame cap and the budget.
         if self
@@ -3106,6 +3109,11 @@ impl Running {
             |p| heightmap.height_at(p.x, p.y),
             |tile| scenery.occupied_at(tile),
         );
+        for (at, down) in self.ambient.felling.drain_heard() {
+            if let Some(sounds) = &mut self.sounds {
+                sounds.felled(at, down);
+            }
+        }
         let (view_focus, view_distance) = self.view_focus();
         let mut sky = atmosphere::SkyView::of(&self.world);
         if self.opening.is_some() {

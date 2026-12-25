@@ -293,6 +293,33 @@ impl Running {
                             },
                         })
                     },
+                    |sites| {
+                        let shown = crate::buildings::shown_to(&self.buildings, viewer, reveal);
+                        sites.extend(
+                            (world.structures().into_iter())
+                                .flat_map(gc_sim::Structures::iter)
+                                .filter(|s| shown(s))
+                                .filter_map(|s| {
+                                    let look = self.siege.look(s.handle)?;
+                                    let c = look.centre();
+                                    let tile = (c.x.floor() as i32, c.y.floor() as i32);
+                                    let visible = reveal || fog.sees_tile(tile);
+                                    Some(sounds::Site {
+                                        at: c,
+                                        faction: (self.buildings.faction(s.building))
+                                            .map_or(0, |f| f.index() as u8),
+                                        busy: visible
+                                            && look.finished
+                                            && crate::ambient::bases::lived_in(look.role),
+                                        gate: visible
+                                            && look.finished
+                                            && look.part == crate::ambient::town::Part::Gate,
+                                        works: look.part == crate::ambient::town::Part::Forge
+                                            || look.role == gc_sim::structures::Role::Production,
+                                    })
+                                }),
+                        );
+                    },
                 );
             });
         }

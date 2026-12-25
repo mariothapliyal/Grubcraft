@@ -922,10 +922,19 @@ impl Running {
                         self.person_sound(PersonSound::Dodge);
                     }
                 }
-                Command::Strike { power, .. } => {
+                Command::Strike {
+                    regiment, power, ..
+                } => {
                     self.fx
                         .feel
                         .swing(power == gc_sim::steering::Power::Heavy, calm);
+                    // A shot is heard as its volley instead; in melee a
+                    // ranged hero strikes like any other.
+                    let engaged = (self.world.regiments.get(regiment)).is_some_and(|r| r.engaged);
+                    if engaged || self.ranged_of(regiment).is_none() {
+                        let faction = self.faction_of(side).index() as u8;
+                        self.person_sound(PersonSound::Swing { faction });
+                    }
                 }
                 _ => {}
             }
