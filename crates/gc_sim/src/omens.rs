@@ -6,8 +6,9 @@ use crate::relations::START_LIKING;
 use crate::titan::TREMOR_MINUTES;
 
 /// The numbers an Omen may change, those of a match without one as the
-/// default. The state hashes those it keeps only where they differ, so that
-/// a match without an Omen hashes as it did before there were any.
+/// default. The state hashes the last two only where they differ, so that a
+/// match without an Omen hashes as it did before there were any; the
+/// Tremors' minutes show in it when one opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OmenRules {
     /// The minutes of the Tremors at Standard tempo (see [`crate::titan`]).

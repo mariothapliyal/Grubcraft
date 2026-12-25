@@ -966,10 +966,10 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The light is eighth from the end; a stranger's is
+            // The light is tenth from the end; a stranger's is
             // refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 8;
+            let at = bad.len() - 10;
             bad[at] = TimeOfDay::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -987,9 +987,9 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The weather is seventh from the end; a stranger's is refused.
+            // The weather is ninth from the end; a stranger's is refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 7;
+            let at = bad.len() - 9;
             bad[at] = WeatherSetting::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -1008,9 +1008,9 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The seasons are sixth from the end; a stranger's is refused.
+            // The seasons are eighth from the end; a stranger's is refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 6;
+            let at = bad.len() - 8;
             bad[at] = YearSetting::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }

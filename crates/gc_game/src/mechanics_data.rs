@@ -1902,7 +1902,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 29] = [
+    const WANTED: [&str; 30] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",

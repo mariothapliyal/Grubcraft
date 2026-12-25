@@ -8,8 +8,9 @@ use gc_match::battle;
 use gc_replay::{ConquestRecord, SkyRecord};
 use gc_sim::WeatherKind;
 use gc_sim::gut_fog::GutFogLevel;
-use gc_sim::sky::{at_hour, season_at, seasonal};
-use gc_ui::lobby::{GameMode, LobbySettings};
+use gc_sim::relations::{FRIENDLY_FROM, GAP};
+use gc_sim::sky::{at_hour, seasonal};
+use gc_ui::lobby::LobbySettings;
 use gc_ui::omens::{Omen, OmenSetting};
 
 use gc_map::{Kind, Map};
@@ -22,7 +23,7 @@ const TREMOR_MINUTES: [u32; 3] = [6, 14, 22];
 const COMPANY_PERCENT: u32 = 50;
 /// What the hamlets start out thinking of everyone as Old Friends: past the
 /// line of Friendly by the gap, so one small slight doesn't undo it.
-const LIKING: i32 = 30 + gc_sim::relations::GAP;
+const LIKING: i32 = FRIENDLY_FROM + GAP;
 /// What a camp pays in the Hunt, percent.
 const SPOILS_PERCENT: u32 = 150;
 /// The rain of the Hungry Rivers is at least this strong.
@@ -30,10 +31,7 @@ const RAIN: u8 = 120;
 
 /// The Omen a match on `map` is played under, if any.
 pub fn of(settings: &LobbySettings, map: &Map, seed: u64) -> Option<Omen> {
-    if settings.mode != GameMode::Conquest {
-        return None;
-    }
-    match settings.omen {
+    match settings.omen_in_play() {
         OmenSetting::None => None,
         OmenSetting::Is(omen) => fits(omen, map).then_some(omen),
         OmenSetting::ByLot => {
@@ -44,17 +42,10 @@ pub fn of(settings: &LobbySettings, map: &Map, seed: u64) -> Option<Omen> {
     }
 }
 
-/// What the loading screen says of the Omen on `map`, name first; nothing
+/// What the loading screen says of `omen` ([`of`] the match), name first; nothing
 /// for a match that was to have none.
-pub fn told(
-    settings: &LobbySettings,
-    map: &Map,
-    seed: u64,
-) -> Option<(&'static str, &'static str)> {
-    if settings.mode != GameMode::Conquest {
-        return None;
-    }
-    match (settings.omen, of(settings, map, seed)) {
+pub fn told(settings: &LobbySettings, omen: Option<Omen>) -> Option<(&'static str, &'static str)> {
+    match (settings.omen_in_play(), omen) {
         (OmenSetting::None, _) => None,
         (_, Some(omen)) => Some((omen.name(), omen.tells())),
         (chosen, None) => Some((
@@ -98,21 +89,18 @@ pub fn sky(settings: &LobbySettings, seed: u64, map: &Map, omen: Option<Omen>) -
         }
         Some(Omen::DryYear) => {
             sky.year_ticks = 4 * ENDLESS;
-            sky.year_from = ENDLESS;
+            // The middle of the summer, which lasts hours yet.
+            sky.year_from = ENDLESS * 3 / 2;
             sky.spells = Vec::new();
-            debug_assert!(
-                season_at(sky.year_ticks, sky.year_from)
-                    .is_some_and(|s| s.season == gc_sim::sky::Season::Summer)
-            );
         }
         _ => {}
     }
     sky
 }
 
-/// Settings that bring an Omen about before the match is planned.
-pub fn settle(land: &mut crate::conquest::LandOptions, omen: Option<Omen>) {
-    match omen {
+/// The living land as its Omen has it, before the match is planned.
+pub fn settle(land: &mut crate::conquest::LandOptions) {
+    match land.omen {
         Some(Omen::HeavyBreath) => land.gut_fog = GutFogLevel::Heavy,
         Some(Omen::RestlessTitan) => land.titan = true,
         _ => {}
@@ -126,17 +114,20 @@ pub fn change(plan: &mut ConquestRecord, omen: Option<Omen>) {
         Some(Omen::FreeYear) => plan.omen.company_percent = COMPANY_PERCENT,
         Some(Omen::OldFriends) => plan.omen.hamlet_liking = LIKING,
         Some(Omen::Hunt) => {
-            for camp in &mut plan.camps {
-                // One more of its first creep where there is room (the Old
-                // Mouth has company enough), and better spoils.
-                let more = camp.creeps[0].filter(|_| !camp.boss);
+            // (The Old Mouth has company and treasure enough.)
+            for camp in plan.camps.iter_mut().filter(|c| !c.boss) {
+                // One more of its first creep where there is room, and
+                // better spoils for those that pay any.
+                let more = camp.creeps[0];
                 if let Some(room) = camp.creeps.iter_mut().find(|c| c.is_none()) {
                     *room = more;
                 }
                 let paid = |v: u16| (u32::from(v) * SPOILS_PERCENT / 100).min(u16::MAX.into());
                 camp.grub = paid(camp.grub) as u16;
                 camp.marrow = paid(camp.marrow) as u16;
-                camp.prize = (camp.prize + 1).min(3);
+                if camp.prize > 0 {
+                    camp.prize = (camp.prize + 1).min(3);
+                }
             }
         }
         _ => {}

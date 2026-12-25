@@ -148,7 +148,7 @@ impl Stance {
     /// The stance liking `liking` gives with none before it.
     fn fresh(liking: i32) -> Stance {
         match liking {
-            l if l >= 30 => Stance::Friendly,
+            l if l >= FRIENDLY_FROM => Stance::Friendly,
             l if l >= 0 => Stance::Neutral,
             l if l > -30 => Stance::Wary,
             _ => Stance::Hostile,
@@ -163,7 +163,7 @@ impl Stance {
         }
         // The line `was` must be crossed by the gap: the one above it on
         // the way up, below it on the way down.
-        let lines = [-30, 0, 30];
+        let lines = [-30, 0, FRIENDLY_FROM];
         let past = if fresh > was {
             liking >= lines[was as usize] + GAP
         } else {
@@ -172,6 +172,9 @@ impl Stance {
         if past { fresh } else { was }
     }
 }
+
+/// The liking a hamlet turns Friendly at (and [`GAP`] past it coming up).
+pub const FRIENDLY_FROM: i32 = 30;
 
 /// A liking from its memories' sum (in 256ths), -100 to 100, that began
 /// `warmth` above [`START_LIKING`].
@@ -204,6 +207,12 @@ struct Memory {
     trust: i32,
 }
 
+impl Memory {
+    fn wrong(&self) -> bool {
+        self.liking < 0
+    }
+}
+
 /// What a hamlet thinks of a player, for the screen and the computer
 /// players.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,7 +232,8 @@ pub struct Ledger {
     stances: Vec<Stance>,
     hamlets: usize,
     /// How far above [`START_LIKING`] every hamlet starts out (0 but for
-    /// an Omen, see [`crate::omens`]).
+    /// an Omen, see [`crate::omens`]). It is gone while the hamlet
+    /// remembers a wrong, so an attack makes an old friend an enemy too.
     warmth: i32,
 }
 
@@ -254,7 +264,9 @@ impl Ledger {
 
     /// Hamlet `h`'s liking of player `p`, -100 to 100.
     pub fn liking(&self, h: usize, p: PlayerId) -> i32 {
-        liking_of(self.warmth, self.of(h, p).map(|m| m.liking).sum())
+        let wronged = self.of(h, p).any(Memory::wrong);
+        let warmth = if wronged { 0 } else { self.warmth };
+        liking_of(warmth, self.of(h, p).map(|m| m.liking).sum())
     }
 
     /// Hamlet `h`'s trust in player `p`, 0 to 100.
@@ -369,20 +381,22 @@ impl Ledger {
     ) {
         // Every (hamlet, player)'s liking summed in one pass over the
         // memories, on the stack.
-        let mut sums = [0i32; crate::hamlets::MAX_HAMLETS * MAX_PARTIES];
+        let mut sums = [(0i32, false); crate::hamlets::MAX_HAMLETS * MAX_PARTIES];
         for m in &self.memories {
             if let Some(s) = sums.get_mut(usize::from(m.of) * MAX_PARTIES + usize::from(m.about)) {
-                *s += m.liking;
+                s.0 += m.liking;
+                s.1 |= m.wrong();
             }
         }
         for h in 0..self.hamlets {
             for p in (0..MAX_PARTIES as PlayerId).filter(|p| players >> p & 1 == 1) {
                 let was = self.stance(h, p);
-                let sum = sums
+                let (sum, wronged) = sums
                     .get(h * MAX_PARTIES + usize::from(p))
                     .copied()
-                    .unwrap_or(0);
-                let mut now = Stance::from_liking(liking_of(self.warmth, sum), was);
+                    .unwrap_or_default();
+                let warmth = if wronged { 0 } else { self.warmth };
+                let mut now = Stance::from_liking(liking_of(warmth, sum), was);
                 if was == Stance::Hostile && now != Stance::Hostile && holds(h, p) {
                     now = Stance::Hostile;
                 }
@@ -429,7 +443,10 @@ mod tests {
         }
         l.remember_with_kin(0, 1, Deed::Attacked, Deed::KinAttacked);
         l.settle(0b11, |_, _| false, |_, _, _| {});
-        assert!(l.stance(0, 1) < Stance::Neutral, "an attack still counts");
+        // As without the Omen: the friendship is over.
+        assert_eq!((l.stance(0, 1), l.liking(0, 1)), (Stance::Hostile, -40));
+        assert_eq!((l.stance(1, 1), l.liking(1, 1)), (Stance::Wary, -15));
+        assert_eq!(l.stance(0, 0), Stance::Friendly);
     }
 
     #[test]

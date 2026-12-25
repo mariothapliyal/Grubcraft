@@ -496,7 +496,7 @@ impl LandOptions {
 impl LandOptions {
     /// The lobby's settings, under `omen`.
     pub fn of(settings: &LobbySettings, omen: Option<Omen>) -> LandOptions {
-        let mut land = LandOptions {
+        LandOptions {
             titan: settings.titan_events,
             gut_fog: match settings.gut_fog {
                 FogSetting::Off => GutFogLevel::Off,
@@ -504,9 +504,7 @@ impl LandOptions {
                 FogSetting::Heavy => GutFogLevel::Heavy,
             },
             omen,
-        };
-        crate::omens::settle(&mut land, omen);
-        land
+        }
     }
 }
 
@@ -520,8 +518,9 @@ pub fn plan_with(
     tempo: Tempo,
     victories: Victories,
     seed: u64,
-    land: LandOptions,
+    mut land: LandOptions,
 ) -> ConquestRecord {
+    crate::omens::settle(&mut land);
     let mut start = [(0, 0); MAX_PARTIES];
     let mut meters = [Meter::NotBuilt; MAX_PARTIES];
     for ((s, m), &f) in start.iter_mut().zip(&mut meters).zip(factions) {

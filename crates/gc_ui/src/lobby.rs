@@ -967,6 +967,14 @@ impl LobbySettings {
         self.mode.has_buildings() && made_map(self.map)
     }
 
+    /// The Omen setting where it counts: a Conquest match.
+    pub fn omen_in_play(&self) -> OmenSetting {
+        match self.mode {
+            GameMode::Conquest => self.omen,
+            _ => OmenSetting::None,
+        }
+    }
+
     /// Whether the Size setting means anything for the picked map: every
     /// Field Battle map and the made Conquest maps.
     pub fn has_map_size(&self) -> bool {

@@ -1302,36 +1302,35 @@ impl<N: Network> Menu<N> {
         );
         ui.panel(panel);
         ui.header(panel, "Lobby", "");
-        let host_name = lobby
-            .slots
-            .iter()
-            .find(|s| s.kind == SlotKind::Human)
-            .map_or("", |s| s.name.as_str());
-        // The host sits in the rows below; a Conquest match has its Omen
-        // where the name would be.
-        let build = if lobby.settings.mode == GameMode::Conquest {
-            format!("Build {}", lobby.host_version)
-        } else {
-            format!("Host: {host_name}   Build {}", lobby.host_version)
-        };
-        let build_x = panel.right() - 24 - text_width(&build, 1);
-        ui.label(build_x, panel.y + 24, 1, theme::INK_MUTED, &build);
-
         // Match settings: the host edits, everyone sees.
         let mut settings = lobby.settings.clone();
         let col_w = (panel.w - 48 - 36) / 4;
         let y = panel.y + sp(64);
         let slot_rect = |i: i32| Rect::new(panel.x + 24 + i * (col_w + 12), y, col_w, sp(36));
         // How big the map is has no room in the four columns: it sits in
-        // the header, between the title and the host's name, clear of them
+        // the header, between the title and the build, clear of them
         // (a shipped Conquest map has its own size, and no Size).
         let sized = settings.has_map_size();
         const HEADING: &str = "Match rules";
         ui.label(panel.x + 164, panel.y + 24, 1, theme::MADDER, HEADING);
         let after = panel.x + 164 + text_width(HEADING, 1) + 12;
-        let size_r = Rect::new(after, panel.y + 14, 200, sp(36));
+        let conquest = settings.mode == GameMode::Conquest;
+        let size_w = if conquest { 164 } else { 200 };
+        let size_r = Rect::new(after, panel.y + 14, size_w, sp(36));
         let omen_x = if sized { size_r.right() + 12 } else { after };
-        let omen_r = Rect::new(omen_x, size_r.y, (build_x - 12 - omen_x).min(236), size_r.h);
+        let omen_r = Rect::new(omen_x, size_r.y, 205, size_r.h);
+        // The header's right end: the host (whom the rows below show too,
+        // so not in a Conquest match, which has its Omen there) and the
+        // build, as much of it as there is room for.
+        let mut build = format!("Build {}", lobby.host_version);
+        if !conquest {
+            let host = (lobby.slots.iter()).find(|s| s.kind == SlotKind::Human);
+            build = format!("Host: {}   {build}", host.map_or("", |s| s.name.as_str()));
+        }
+        let from = if conquest { omen_r } else { size_r }.right() + 12;
+        let end = panel.right() - 24;
+        let build = fit(&build, 1, end - from);
+        ui.label_right(end, panel.y + 24, 1, theme::INK_MUTED, &build);
         // The footer, after Leave: a Field Battle has Army, then whether
         // champions may duel before a battle with a computer player. A
         // Conquest match has no Army, and which victories count and how
@@ -1551,11 +1550,7 @@ impl<N: Network> Menu<N> {
             // over the map code's row.
             if strip.y + 38 + 14 <= strip.bottom() - sp(36) {
                 // An Omen says what it does in the place of that.
-                let omen = if settings.mode == GameMode::Conquest {
-                    settings.omen.brief()
-                } else {
-                    ""
-                };
+                let omen = settings.omen_in_play().brief();
                 let hint = if !omen.is_empty() {
                     omen
                 } else if crate::lobby::story_map(settings.map).is_some()
