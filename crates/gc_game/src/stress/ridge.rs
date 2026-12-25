@@ -29,6 +29,9 @@ const SLOPE: i32 = 5;
 /// The road the column marches along, and where the ambushers lie.
 const ROAD: i32 = 62;
 const LAIR: i32 = 40;
+/// An ambush within this long of coming over the crest is that ambush,
+/// ticks.
+const SURPRISE: u32 = 30 * TICKS_PER_SECOND;
 /// The longest a battle between the computer players may take.
 const BATTLE_MINUTES: u32 = 12;
 
@@ -115,9 +118,13 @@ fn column(real: &Real, report: &mut Report, kite: bool) {
             }
         }
         report.tick(&mut world, &orders);
-        sprung += (world.events().iter())
-            .filter(|e| matches!(e, Event::Ambush(a) if hidden.contains(&a.ambusher)))
-            .count();
+        // Once a fight has ended, whoever ran and rallied out of sight may
+        // well surprise somebody.
+        if charged.is_none_or(|c| t < c + SURPRISE) {
+            sprung += (world.events().iter())
+                .filter(|e| matches!(e, Event::Ambush(a) if hidden.contains(&a.ambusher)))
+                .count();
+        }
     }
     let left = soldiers(&world, &column);
     report.metric(format!("{label}: came over the crest at"), seconds(charged));

@@ -499,9 +499,13 @@ pub struct Captain {
     /// Since when some have stood at its bridgehead with nobody in the
     /// water.
     landed_since: Option<u32>,
-    /// Since when it has held a bridgehead with nobody in the water, nobody
-    /// fighting and nobody coming.
-    bridgehead_quiet_since: Option<u32>,
+    /// Since when it has held a bridgehead with nobody in the water,
+    /// nobody fighting, nobody coming and its regiments no nearer to it,
+    /// and how near they were then, in tiles on average.
+    bridgehead_quiet_since: Option<(u32, f32)>,
+    /// Until when it looks for no ford to make a bridgehead at, having
+    /// given one up.
+    no_ford_until: u32,
     /// The most enemy soldiers it has known of at once, and when it first
     /// had any in sight.
     most_seen: f32,
@@ -634,6 +638,7 @@ impl Captain {
             bridgehead_quiet_since: None,
             most_seen: 0.0,
             met_at: None,
+            no_ford_until: 0,
             awaiting_crest: false,
             watching_since: None,
             waiting_since: None,
@@ -796,6 +801,7 @@ impl Captain {
         }
         if self.beaten(ctx, &ours, &fighting) || self.fetching {
             self.waiting_since = None;
+            self.stop_bridgehead_clocks();
             self.finish(ctx, &fighting, wants);
             return;
         }

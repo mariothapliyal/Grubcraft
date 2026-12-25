@@ -299,6 +299,9 @@ impl Captain {
     ) -> Option<(Vec2, Vec2)> {
         let t = ctx.terrain;
         let river = self.river?;
+        if ctx.view.tick < self.no_ford_until {
+            return None;
+        }
         let our_c = centroid(ours);
         // Not by a ford the water is shutting: the crossing would be called
         // off as soon as chosen (see `hold_bridgehead`).
@@ -463,8 +466,7 @@ impl Captain {
     /// it is sent to attack (`note` says why).
     fn call_off_crossing(&mut self, ctx: &mut Ctx, ours: &[&Seen], note: &str) {
         let t = ctx.terrain;
-        self.bridgehead = None;
-        self.landed_since = None;
+        self.drop_bridgehead();
         // Only a crossing it chose itself is called off: one sent to
         // attack still presses on (see `press`), or it would halt at
         // the bank for good.
@@ -478,6 +480,18 @@ impl Captain {
         ctx.journal.note(ctx.view.tick, note.to_string());
     }
 
+    /// Forget the bridgehead, reached or not.
+    fn drop_bridgehead(&mut self) {
+        self.bridgehead = None;
+        self.stop_bridgehead_clocks();
+    }
+
+    /// Time spent on something else isn't time spent waiting at it.
+    pub(super) fn stop_bridgehead_clocks(&mut self) {
+        self.landed_since = None;
+        self.bridgehead_quiet_since = None;
+    }
+
     /// Crossing to a bridgehead: the line's place is beyond the ford until
     /// most of the army is across, and it fights on from there.
     /// If the enemy comes to watch the ford before anyone has gone into the
@@ -485,7 +499,6 @@ impl Captain {
     /// [`Captain::press`]) holds a moment and then goes straight on.
     pub(super) fn hold_bridgehead(&mut self, ctx: &mut Ctx, ours: &[&Seen], fighting: &[&Seen]) {
         let Some((b, exit)) = self.bridgehead else {
-            self.bridgehead_quiet_since = None;
             return;
         };
         let t = ctx.terrain;
@@ -532,8 +545,7 @@ impl Captain {
         self.landed_since = landed.then(|| self.landed_since.unwrap_or(now));
         let settled = (self.landed_since).is_some_and(|s| (now - s) as f32 / TICKS > LANDED_WAIT);
         if settled || across as f32 >= ours.len() as f32 * ACROSS_SHARE {
-            self.bridgehead = None;
-            self.landed_since = None;
+            self.drop_bridgehead();
             ctx.journal.note(
                 ctx.view.tick,
                 "Across the water: forming up on the far bank".to_string(),
@@ -542,16 +554,22 @@ impl Captain {
         }
         // Too few ever come together there (cut off, or gone another way),
         // and the enemy may hold a bridgehead of its own and wait as well:
-        // in the end it goes to them. One sent to attack goes straight on.
+        // in the end it goes on towards them, over the next water without
+        // looking for another. Still on the way there, it isn't waiting.
         let quiet = !wading && self.closing <= 1.0 && !ours.iter().any(|r| r.engaged);
-        self.bridgehead_quiet_since = quiet.then(|| self.bridgehead_quiet_since.unwrap_or(now));
-        let tired =
-            (self.bridgehead_quiet_since).is_some_and(|s| (now - s) as f32 / TICKS > RIVER_TIRED);
+        let off = ours.iter().map(|r| r.pos.distance(b)).sum::<f32>() / ours.len().max(1) as f32;
+        self.bridgehead_quiet_since = quiet.then_some(match self.bridgehead_quiet_since {
+            Some((since, was)) if off > was - NEARER => (since, was),
+            _ => (now, off),
+        });
+        let tired = (self.bridgehead_quiet_since)
+            .is_some_and(|(s, _)| (now - s) as f32 / TICKS > RIVER_TIRED);
         if tired {
-            self.bridgehead = None;
-            self.bridgehead_quiet_since = None;
-            self.landed_since = None;
-            self.fetching |= !self.pressing;
+            self.drop_bridgehead();
+            self.no_ford_until = now + (2.0 * RIVER_TIRED * TICKS) as u32;
+            // One that expects to lose has waited long enough for them.
+            let losing = self.estimate.is_some_and(|e| e.margin < LOSING);
+            self.fetching |= losing && !self.pressing;
             ctx.journal.note(
                 now,
                 "Tired of waiting at the bridgehead: going to them".to_string(),
@@ -614,6 +632,8 @@ const CREST_PATIENCE: f32 = 90.0;
 /// crossing is done.
 const LANDED: f32 = 10.0;
 const LANDED_WAIT: f32 = 30.0;
+/// An army this much nearer its bridgehead, tiles, is still on its way.
+const NEARER: f32 = 2.0;
 
 /// The least distance from where a crossing comes out that a shut ford
 /// calls it off, tiles: the river can be wider at the ford than where the

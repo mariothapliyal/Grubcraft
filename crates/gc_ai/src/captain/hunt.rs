@@ -37,6 +37,7 @@ impl Captain {
         // Time spent here isn't time spent waiting for an enemy in sight.
         self.waiting_since = None;
         self.river_quiet_since = None;
+        self.stop_bridgehead_clocks();
         let our_c = centroid(ours);
         let sweep = self.search_for(ctx, ours, our_c);
         let pace = if sweep.is_none() {
