@@ -168,17 +168,27 @@ impl Running {
         let Some(tiles) = bridges else {
             return;
         };
+        self.decks_key.0 = keys.0;
         let hm = &self.heightmap;
         let land = bridge_span::Land {
             bed: &|p| hm.height_at(p.x, p.y),
             water: &|p| hm.water_at(p.x, p.y),
         };
         let looks = self.art.as_ref().map(|art| &art.looks);
-        self.decks = bridge_span::Decks::new(&tiles, &land, |building| {
+        let decks = bridge_span::Decks::new(&tiles, &land, |building| {
             let kit = *looks?.kit_for(building)?;
             Some((kit, self.buildings.level(building)))
         });
-        self.decks_key.0 = keys.0;
+        // What a tile seen to fall took with it comes down.
+        let old = std::mem::replace(&mut self.decks, decks);
+        let Some(art) = &self.art else { return };
+        for piece in old.lost(&self.decks) {
+            if let Some((born, colour)) = self.siege.span_fell(piece.at) {
+                let tall = art.sizes[piece.model].height;
+                let (bed, water) = ((land.bed)(piece.at), (land.water)(piece.at));
+                (self.siege.spans).drop(piece, tall, colour, born, bed, water);
+            }
+        }
     }
 
     /// The dams: which lane each tile is, and which way the water runs
@@ -503,11 +513,9 @@ impl Running {
         }
         for fall in self.siege.wreckage() {
             let look = fall.look;
-            let Some(wreck) = art
-                .wrecks
-                .of(look.building)
-                .filter(|_| fall.age >= 0.0 && fall.dropped < 6.0)
-            else {
+            // (A bridge comes down in the pieces it was laid in.)
+            let falls = fall.age >= 0.0 && look.role != gc_sim::structures::Role::Bridge;
+            let Some(wreck) = art.wrecks.of(look.building).filter(|_| falls) else {
                 continue;
             };
             let [r, g, b] = look.colour;
@@ -541,16 +549,38 @@ impl Running {
                         frames: pose.rows,
                         flags,
                         color: [r, g, b, gc_render::TONE_NEUTRAL],
-                        lift: floor + l.lift - fall.dropped,
+                        lift: floor + l.lift,
                         scale: 1.0,
                         ..Default::default()
                     },
                 );
             }
         }
+        let now = self.siege.time();
+        for down in self.siege.spans.iter() {
+            let p = down.piece();
+            let at = Vec3::new(p.at.x, down.height(now), p.at.y);
+            let spot = match &p.bend {
+                Some(bend) => art.place_bent(p.model, bend, at),
+                None => art.place(p.model, 1.0, at),
+            };
+            let still = art.clips.pose(p.model, Action::Idle, time);
+            let (Some(spot), Some(pose)) = (spot, still) else {
+                continue;
+            };
+            let mut figure = SoldierInstance {
+                frames: pose.rows,
+                flags: models::pose_flags(pose, 0, false),
+                scale: 1.0,
+                ..Default::default()
+            };
+            down.put(&mut figure, now, |p| ground(p.x, p.y));
+            art.buckets.push(p.model, spot, figure);
+        }
         for fall in self.siege.sinking() {
             // (Not one that breaks into pieces, once it does.)
-            let breaks = (art.wrecks.of(fall.building)).is_some_and(crate::wreck::Wreck::breaks);
+            let breaks = self.buildings.is_bridge(fall.building)
+                || (art.wrecks.of(fall.building)).is_some_and(crate::wreck::Wreck::breaks);
             if breaks && fall.going {
                 continue;
             }

@@ -809,6 +809,24 @@ fn stages_of(
     stages
 }
 
+/// The [`HURT_LOOKS`] of the building `name`. Names cut to fit can be shared
+/// ("Great H" is a Great Hive and a Great Horoku Tower), so a look has to
+/// wear the maps of the building it is of, as every delivered one does.
+fn hurt_looks(models: &Models<'_>, name: &str) -> [Option<usize>; HURT_LOOKS.len()] {
+    let maps = |m: usize| {
+        let r = &models.models[m];
+        (models.close_vertices(m))
+            .find(|v| v.material != 0)
+            .map(|v| r.painted_with(v))
+    };
+    let whole = models.by_name(name).and_then(maps);
+    HURT_LOOKS.map(|look| {
+        models
+            .by_name(&crate::wall_kit::look_name(name, look))
+            .filter(|&m| maps(m) == whole)
+    })
+}
+
 impl Looks {
     pub fn new(table: &Table, models: &Models<'_>) -> Looks {
         let scale = gc_assets::model::POSITION_SCALE;
@@ -853,17 +871,7 @@ impl Looks {
             // models unused, unless its kit is missing.
             stages: stages_of(table, models, &wall_kits),
             hurt: (table.names.iter())
-                .map(|name| {
-                    HURT_LOOKS.map(|look| {
-                        // Two names cut to the same few letters (the Castle
-                        // Keep's and the Castle Wall's) can't tell whose
-                        // look it is: neither wears it.
-                        let cut = |n: &String| crate::wall_kit::look_name(n, look);
-                        let own = cut(name);
-                        let sharers = table.names.iter().filter(|&n| cut(n) == own).count();
-                        models.by_name(&own).filter(|_| sharers == 1)
-                    })
-                })
+                .map(|name| hurt_looks(models, name))
                 .collect(),
             crews: (table.factions.iter())
                 .map(|&f| models.by_name(worker_of(f)))
@@ -2351,14 +2359,15 @@ pub fn push(
         out.push(BoxInstance {
             pos: centre.to_array(),
             facing: across.to_array(),
-            size: [len + BAR_FRAME * 2.0, BAR_THICK, BAR_DEPTH],
+            // Below zero, as neither box may cast a shadow.
+            size: [len + BAR_FRAME * 2.0, -BAR_THICK, BAR_DEPTH],
             color: BAR_BACK,
             lift,
         });
         out.push(BoxInstance {
             pos: (centre - right * ((len - fill) / 2.0)).to_array(),
             facing: across.to_array(),
-            size: [fill, BAR_THICK + BAR_FRAME, BAR_DEPTH + BAR_FRAME],
+            size: [fill, -(BAR_THICK + BAR_FRAME), BAR_DEPTH + BAR_FRAME],
             color: flashed(bar_colour(frac), flash(s.handle)),
             lift: lift - BAR_FRAME / 2.0,
         });
@@ -3999,8 +4008,12 @@ mod tests {
                 .map(|k| models.by_name(&stage_name(&table.names[i], k)))
                 .collect();
             // Bridges are built from the timber kit, and some walls from
-            // wall kits.
-            if stats.is_bridge() || stats.role == Role::Ramp || looks.wall_kits[i].is_some() {
+            // wall kits, moats and banks from ditch kits.
+            if stats.is_bridge()
+                || stats.role == Role::Ramp
+                || looks.wall_kits[i].is_some()
+                || looks.ditch_kits[i].is_some()
+            {
                 continue;
             }
             if own.iter().any(Option::is_some) {
@@ -4174,8 +4187,8 @@ mod tests {
                     .any(|p| n.contains(p))
                 || n == "Palisade Tips Lost"
                 || n.starts_with("Palisade Half Run Stage")
-                // The houses and banners the scenery takes (scenery.rs).
-                || ["Grubfolk ", "Banner ", "Haystack", "Market Stall", "Wattle Fence"]
+                // The houses the scenery takes (scenery.rs).
+                || ["Grubfolk ", "Haystack", "Market Stall", "Wattle Fence"]
                     .iter()
                     .any(|p| n.starts_with(p))
                 // Small things `props` draws none of yet (a plain chip, the
@@ -4252,18 +4265,31 @@ mod tests {
         assert_eq!(looks.crew_of(&s), None);
         s.built_percent = 100;
         assert_eq!(model(&s), Some("Clan Hall"));
-        // (The hurt looks come with the new art files, which are not in git.)
+        // Hurt, it is holed; a tower loses its top as well.
+        // (Only the art files have those looks.)
         if models.by_name("Clan Hall Damaged").is_some() {
-            // Hurt, it is holed; a tower loses its top as well.
             s.hp = 59;
             assert_eq!(model(&s), Some("Clan Hall Damaged"));
             s.building = id(&table, "Watchtower");
             assert_eq!(model(&s), Some("Watchtower Damaged"));
             s.hp = 29;
             assert_eq!(model(&s), Some("Watchto Battlements Lost"));
-            // Not the Castle Wall's, whose name is cut to the same letters.
-            s.building = keep;
-            assert_eq!(model(&s), Some("Castle Keep Damaged"));
+            // One that shares its cut name with another's look keeps its own.
+            for (name, look) in [
+                ("Castle Keep", "Castle Keep Damaged"),
+                ("Great Hive", "Great Hive Damaged"),
+                ("Great Bell Tower", "Great Bell Tower Damaged"),
+                ("Ossuary", "Ossuary Damaged"),
+                ("Ossuary Catapult", "Ossuary Catapult Damaged"),
+                ("Great Horoku Tower", "Great H Battlements Lost"),
+                ("Great Ballista Yagura", "Great B Battlements Lost"),
+            ] {
+                // (A build may have only some factions' art.)
+                if models.by_name(look).is_some() {
+                    s.building = id(&table, name);
+                    assert_eq!(model(&s), Some(look));
+                }
+            }
         }
         (s.building, s.hp) = (hall, 100);
         // An upgrade shows the old hall, then the upgrade going up (or the

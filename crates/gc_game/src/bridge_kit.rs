@@ -512,16 +512,16 @@ pub(crate) fn pick(tile: (i32, i32), n: usize) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const HEAD: usize = 20;
     const TOWER: usize = 21;
     const CROWN: usize = 22;
-    const ARCH: usize = 23;
+    pub const ARCH: usize = 23;
     const APRON: usize = 24;
 
-    fn kit() -> BridgeKit {
+    pub fn kit() -> BridgeKit {
         BridgeKit {
             decks: [0, 1, 2],
             broken: 3,
