@@ -91,6 +91,9 @@ impl ApplicationHandler for App {
             r.person_release_eaten(&event);
             return;
         }
+        if r.opening_event(&event) {
+            return;
+        }
         if r.menu_open {
             if r.viewer_event(&event) {
                 r.person_release_eaten(&event);
@@ -1398,6 +1401,45 @@ impl Running {
         self.renderer.clear_ui();
         self.input.left_down = None;
         self.input.right_down = None;
+    }
+}
+
+impl Running {
+    /// While a Siege's opening flies, any key or click skips it and gives no
+    /// order: whether `event` was taken.
+    fn opening_event(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::MouseInput {
+            state: ElementState::Released,
+            button,
+            ..
+        } = event
+            && self.skip_release == Some(*button)
+        {
+            self.skip_release = None;
+            return true;
+        }
+        if self.opening.is_none() || self.menu_open {
+            return false;
+        }
+        match event {
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                if key.state == ElementState::Pressed && !key.repeat {
+                    self.opening = None;
+                }
+                true
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if *state == ElementState::Pressed {
+                    self.opening = None;
+                    self.skip_release = Some(*button);
+                }
+                true
+            }
+            WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::RotationGesture { .. } => true,
+            _ => false,
+        }
     }
 }
 

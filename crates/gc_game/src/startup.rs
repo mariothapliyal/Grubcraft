@@ -420,6 +420,14 @@ impl App {
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
             breaches: siege_ui::Breaches::default(),
+            opening: None,
+            // A measured run (`--frames`) has no opening, unless a
+            // screenshot asks for one.
+            opens: opts.frames.is_none() || std::env::var_os("GC_OPENING_AT").is_some(),
+            opening_held: std::env::var("GC_OPENING_AT")
+                .ok()
+                .and_then(|v| v.parse().ok()),
+            skip_release: None,
             gate_swings: buildings::GateSwings::default(),
             aftermath: aftermath::Aftermath::default(),
             ruin_clock: 0.0,
@@ -645,6 +653,16 @@ impl App {
             }
             if let Some(choice) = opts.conquest {
                 let mut setup = conquest::quick_conquest(choice, r.menu.settings(), opts.seed);
+                opts.set_sky(&mut setup);
+                r.start_match_now(MatchKind::Battle(setup));
+            }
+            // `GC_SIEGE=MAP[:defend]`, a dev knob for screenshots: a Siege
+            // against one computer player, on map MAP of the lobby's list.
+            if let Ok(knob) = std::env::var("GC_SIEGE") {
+                let mut parts = knob.split(':');
+                let map = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+                let defend = parts.next() == Some("defend");
+                let mut setup = conquest::quick_siege(map, defend, r.menu.settings(), opts.seed);
                 opts.set_sky(&mut setup);
                 r.start_match_now(MatchKind::Battle(setup));
             }
