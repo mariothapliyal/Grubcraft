@@ -2628,7 +2628,9 @@ impl Renderer {
     /// Instances past [`MAX_SCENERY_INSTANCES`] are left out and counted in
     /// [`RenderStats::dropped`]. Does nothing before [`Renderer::set_scenery`].
     pub fn set_scenery_frame(&mut self, instances: &[SceneryInstance], batches: &[SceneryBatch]) {
-        self.scenery.set_frame(&self.queue, instances, batches);
+        let plain_shadows = self.quality.spend.shadow_halved > 0;
+        self.scenery
+            .set_frame(&self.queue, instances, batches, plain_shadows);
     }
 
     /// Show `text` in the dev overlay (lines separated by `\n`), or hide it

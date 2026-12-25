@@ -83,6 +83,7 @@ With `GC_REAL=1` every Graphics setting draws the same look: the textured ground
 | Grass plants, flowers and pebbles | 40% | 60% | 80% | all |
 | Size a figure or tree counts as when its detail is chosen | 50% | 60% | 80% | 100% |
 | Shadow map | 1024 | 1024 | 2048 | two of 2048 |
+| Shadows of trees and bushes | from their simplest model | from their simplest model | full | full |
 | Texture sides | a quarter | half | full | full |
 
 Trees, bushes, rocks and buildings are never left out: units hide behind them and stop at them. Texture size (`RendererOptions::halve_maps`) is settled when the game starts, so changing it takes a restart; everything else follows the setting at once. High eased off by the governor draws what Balanced does, and Ultra past its last step what High does.
@@ -101,7 +102,7 @@ Time for one frame, ms, of the software renderer (lavapipe, 1280x760, 13 frames,
 
 What each dial saves, from Ultra on the Ember base, one at a time to Battery's value: the drawn size 22%, the extras 16%, the figures' detail 11%, the plants 7% and the blades 3% (both inside the noise there); texture size saves memory, not time. Tried and not kept, because they saved nothing past the noise: one shadow tap in place of eight, no cloud shadows, one ground layer in place of three (5%).
 
-A wood was the dearest thing in view, and most of that was its shadow. Leafy plants now cast the shadow of their coarsest level at every setting: the battle by a wood went from 6,448 to 3,163 ms on Ultra and 3,595 to 2,290 on High, and the pictures look the same.
+A wood is the dearest thing in view, and most of that is its shadow. On Battery and Balanced leafy plants cast the shadow of their coarsest level. Tried at every setting, it took 29% off the battle by a wood on Ultra and 20% on High, but on an M4 the trees looked flat, because their leaves shade each other less, so High and Ultra keep the finer casters.
 
 With every pack loaded the models' textures are about 1.6 GB and their vertices 0.6 GB. By that count, not by a measurement, the GPU holds about 2.4 GB on High and Ultra, 1.2 GB on Balanced and 0.9 GB on Battery.
 
