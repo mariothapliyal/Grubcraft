@@ -4,7 +4,7 @@
 //! name the list lacks has no picture, and is shown by its first letter.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use crate::draw::{Color, DrawList, Rect, text_width};
 use crate::hud::rgb;
@@ -27,9 +27,22 @@ static CELLS: LazyLock<HashMap<&'static str, u16>> = LazyLock::new(|| {
         .collect()
 });
 
-/// The cell that shows `name`, a unit or a building.
+/// The names of the cells an atlas has after those of [`LIST`]: the
+/// villagers, whom only the revamp's art has pictures of.
+static MORE: OnceLock<Vec<String>> = OnceLock::new();
+
+/// The atlas in use has cells for `names` after those of [`LIST`]. Only the
+/// first call counts.
+pub fn has_more(names: Vec<String>) {
+    let _ = MORE.set(names);
+}
+
+/// The cell that shows `name`, a unit, a building or a villager.
 pub fn cell(name: &str) -> Option<u16> {
-    CELLS.get(name).copied()
+    CELLS.get(name).copied().or_else(|| {
+        let at = MORE.get()?.iter().position(|n| n == name)?;
+        u16::try_from(CELLS.len() + at).ok()
+    })
 }
 
 /// The picture in `cell`, square and as large as `r` holds, in its middle.

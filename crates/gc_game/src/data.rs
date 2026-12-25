@@ -15,15 +15,30 @@ pub fn load() -> GameData<'static> {
 }
 
 /// The atlas of portraits: of the revamp's models where they are to hand and
-/// their cells are those the interface asks for, else of the models in git.
+/// their first cells are those the interface asks for, else of the models in
+/// git. Any cells after those (the villagers) are made known to it.
 pub fn portraits() -> &'static [u8] {
-    let ours = (gc_ui::portraits::LIST.lines()).map(|l| l.split('\t').next().unwrap_or(l));
-    let new = gc_art::new_portraits_list();
-    if !new.is_empty() && core::str::from_utf8(new).is_ok_and(|l| l.lines().eq(ours)) {
-        gc_art::new_portraits()
-    } else {
-        gc_art::portraits()
+    match new_portraits() {
+        Some(more) => {
+            gc_ui::portraits::has_more(more);
+            gc_art::new_portraits()
+        }
+        None => gc_art::portraits(),
     }
+}
+
+/// The names the revamp's atlas has after the interface's own, or nothing if
+/// it is not to hand or does not begin with those.
+fn new_portraits() -> Option<Vec<String>> {
+    let mut new = core::str::from_utf8(gc_art::new_portraits_list())
+        .ok()?
+        .lines();
+    for ours in gc_ui::portraits::LIST.lines() {
+        if new.next()? != ours.split('\t').next()? {
+            return None;
+        }
+    }
+    Some(new.map(str::to_owned).collect())
 }
 
 #[cfg(test)]
