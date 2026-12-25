@@ -1418,6 +1418,13 @@ impl Siege {
         (1.0 - left / RUBBLE_SINK).clamp(0.0, 1.0)
     }
 
+    /// Whether any of a bridge came down just now.
+    pub fn span_falling(&self) -> bool {
+        self.falls
+            .iter()
+            .any(|f| over_water(f.look.role) && self.time - f.born < SPAN_FELL)
+    }
+
     /// When the bridge tile that came down nearest `p` just now lets go, and
     /// its side's colour, if one did.
     pub fn span_fell(&self, p: Vec2) -> Option<(f32, [u8; 3])> {
