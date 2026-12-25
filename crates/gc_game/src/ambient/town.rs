@@ -569,6 +569,7 @@ mod tests {
             role: Role::Production,
             finished: true,
             hp: 1.0,
+            building: 0,
             takes_fire: true,
             part,
         }

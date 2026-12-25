@@ -7,7 +7,7 @@
 //! posing it each frame.
 
 use gc_assets::model::{BONE_TEXELS_PER_ROW, LODS, Models};
-use gc_render::{Cull, Figure, SHADOW_MIN_LOD, Shown, SoldierBatch, SoldierInstance};
+use gc_render::{Bend, Cull, Figure, SHADOW_MIN_LOD, Shown, SoldierBatch, SoldierInstance};
 use glam::{Vec2, Vec3};
 
 use crate::models::{Action, Pose};
@@ -82,6 +82,19 @@ impl Size {
         }
     }
 
+    /// A bridge's piece of this size, laid along `bend`. A tile of deck is
+    /// a hand thick and a tile wide, so it counts as a tile tall, or it would
+    /// be at its coarsest a few tiles from the camera.
+    fn bent(self, bend: &Bend) -> Size {
+        let stretched = bend.wide.max(bend.deep).max(bend.long).max(1.0);
+        let up = bend.high[0].abs().max(bend.high[1].abs());
+        Size {
+            height: self.height.max(1.0),
+            middle: self.middle,
+            reach: (self.reach + self.middle.abs()) * stretched + up,
+        }
+    }
+
     /// Model `model`'s. A still one (a wall, a building, an engine) is held
     /// from where it stands, however it is turned or tipped over: many are
     /// far wider than they are tall.
@@ -113,6 +126,8 @@ pub struct Art {
     pub clips: models::Clips,
     /// Which models dress the buildings, stage by stage.
     pub looks: buildings::Looks,
+    /// What each building comes down as.
+    pub wrecks: crate::wreck::Wrecks,
     /// The small things drawn as models in place of boxes.
     pub props: crate::props::Props,
     /// How big each model is.
@@ -173,6 +188,7 @@ impl Art {
             clips,
             sizes: (0..count).map(|m| Size::of(models, &looks, m)).collect(),
             looks,
+            wrecks: crate::wreck::Wrecks::new(buildings, models),
             fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
             dove: models.by_name("Dove"),
             crow: models.by_name("Crow"),
@@ -232,6 +248,17 @@ impl Art {
     /// none when it is worth no drawing (see [`LodView::place`]).
     pub fn place(&self, model: usize, scale: f32, pos: Vec3) -> Option<Spot> {
         self.view.place(self.sizes[model].scaled(scale), pos)
+    }
+
+    /// The same for a piece of a bridge bent by `bend` (see
+    /// [`Size::bent`]). A deck's coarsest level is one flat face showing the
+    /// dark under its boards, so no piece goes that far down.
+    pub fn place_bent(&self, model: usize, bend: &Bend, pos: Vec3) -> Option<Spot> {
+        let spot = self.view.place(self.sizes[model].bent(bend), pos)?;
+        Some(Spot {
+            lod: spot.lod.min(LODS - 2),
+            ..spot
+        })
     }
 
     /// Gather the buckets into one instance list with a batch per bucket:

@@ -229,7 +229,7 @@
         (
             name: "Braced Glass Span",
             blurb: "Tier 2 of the Glass Span: twice as tough. Select a span and press {Guide} to raise the whole joined bridge.",
-            summary: "Level 2 of the Glass Span: braced glass struts under the deck, twice as tough. Select a span and press {Guide}: the whole joined span is paid now and raised a tile at a time, and troops keep crossing meanwhile.",
+            summary: "Level 2 of the Glass Span: braced glass struts and arches under the deck, twice as tough. Select a span and press {Guide}: the whole joined span is paid now and raised a tile at a time, and troops keep crossing meanwhile.",
             notes: [
                 ("Anchored Glass Span", "More than three times as tough, and debris glances off its footings."),
             ],
