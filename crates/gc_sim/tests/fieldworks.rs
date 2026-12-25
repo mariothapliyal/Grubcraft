@@ -252,7 +252,10 @@ fn riders_charging_into_stakes_are_stopped_and_hurt() {
         longest = longest.max(stood);
     }
     assert!(hp(&w) < before, "hurt on the stakes");
-    assert!(longest + 5 > u32::from(STAKE_HELD_TICKS), "stopped dead: {longest}");
+    assert!(
+        longest + 5 > u32::from(STAKE_HELD_TICKS),
+        "stopped dead: {longest}"
+    );
     assert!(shaken, "thrown into disorder");
     // Their orders keep: they pick their way through and go on.
     for _ in 0..20 * TICKS_PER_SECOND {

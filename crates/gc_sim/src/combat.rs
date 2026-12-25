@@ -3534,8 +3534,7 @@ impl Combat {
         for &k in &beside[..n] {
             let block = Block::of(regs, units, k);
             let (expected, side) = falls_on(regs, units, terrain, k, &block, fall);
-            let expected =
-                expected * tricks::SALVO_PERCENT / 100;
+            let expected = expected * tricks::SALVO_PERCENT / 100;
             let (_, hp) = deal(regs, units, nav, k, expected, side, rng);
             if hp > 0 {
                 tricks::hit_by(regs, k, fall.tricks);
@@ -4092,8 +4091,8 @@ fn falls_on(
     };
     // Arrows stick in a siege weapon's timber; a monster's or another siege
     // weapon's shots break it.
-    let arrows = fall.kind == TowerShot::Arrows
-        && fall.tricks & (tricks::MONSTER | tricks::ENGINE) == 0;
+    let arrows =
+        fall.kind == TowerShot::Arrows && fall.tricks & (tricks::MONSTER | tricks::ENGINE) == 0;
     let timber = if arrows && stats.has(tricks::ENGINE) {
         tricks::ENGINE_ARROW_PERCENT
     } else {

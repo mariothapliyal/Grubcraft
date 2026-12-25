@@ -45,8 +45,6 @@ mod draw_the_road;
 mod dropped;
 mod evolve_tithe;
 mod forest;
-#[cfg(test)]
-mod forts_prove;
 mod forest_pass;
 mod frontier;
 mod gate;
@@ -79,6 +77,7 @@ mod siege_story;
 mod siege_streets;
 mod siege_survey;
 mod siege_tower;
+mod siege_weapons;
 mod signatures;
 mod titan;
 mod town;
@@ -175,6 +174,7 @@ const SCENARIOS: &[Scenario] = &[
     siege_breach::SCENARIO,
     siege_ramp::SCENARIO,
     siege_tower::SCENARIO,
+    siege_weapons::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

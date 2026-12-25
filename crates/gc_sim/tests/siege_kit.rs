@@ -400,7 +400,14 @@ fn arrows_barely_scratch_a_siege_weapon_and_its_crew_never_runs() {
     for y in [16, 24] {
         let foe = spawn(&mut w, D, FOOT, 30, y);
         let target = ram;
-        assert!(order(&mut w, D, Command::Attack { regiment: foe, target }));
+        assert!(order(
+            &mut w,
+            D,
+            Command::Attack {
+                regiment: foe,
+                target
+            }
+        ));
     }
     for _ in 0..240 * TICKS_PER_SECOND {
         w.tick(&[]);
