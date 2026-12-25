@@ -24,7 +24,7 @@ pub const STANDING_BY_TILES: f32 = 12.0;
 /// The moment to restage `battle` of the match `replay` recorded, and the
 /// orders that set its armies out as they stood then ([`copy_battle`]): of
 /// each second from when Watch opens it to its last death with the most
-/// players there (a long camp fight can be over before the enemy comes),
+/// teams there (a long camp fight can be over before the enemy comes),
 /// the one when their regiments that fought it had the most soldiers on
 /// the field near it (an army that came late is in the fight then). Ties
 /// go to the earliest. One pass over the recording, on which `go_on` is asked
@@ -48,13 +48,19 @@ pub fn fullest(
         if now >= from && (now - from).is_multiple_of(second) {
             let mut soldiers = [0u32; MAX_PARTIES];
             for r in (world.regiments.iter())
-                .filter(|r| battle.regiments.contains(&r.handle))
+                .filter(|r| battle.regiments.contains(&r.handle) && !world.is_worker(r.handle))
                 .filter(|r| v2(r.position).distance(battle.centre) <= near)
             {
                 soldiers[usize::from(r.owner)] += u32::from(r.models);
             }
             let there = &soldiers[..players.min(MAX_PARTIES)];
-            let sides = there.iter().filter(|&&n| n > 0).count();
+            let mut teams: Vec<u8> = (there.iter().zip(&replay.teams))
+                .filter(|&(&n, _)| n > 0)
+                .map(|(_, &team)| team)
+                .collect();
+            teams.sort_unstable();
+            teams.dedup();
+            let sides = teams.len();
             let full = (sides, there.iter().sum::<u32>());
             if full > most {
                 (best, most) = (now, full);
