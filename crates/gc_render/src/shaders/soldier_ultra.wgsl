@@ -112,11 +112,17 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         in.team_color * min(grey * 1.25, 1.2) * tone_mul(tone / 3.0),
         a.a,
     );
+    var shine = e.rgb;
     // Men have a tone each; a building has none.
     if is_engine(tone) {
         albedo = mix(engine_paint(albedo, in.team_color), albedo, a.a);
     } else if REAL && abs(tone) > 0.004 {
-        albedo = side_cloth(albedo, in.team_color, e.a, a.a);
+        if (in.maps & GLASSY) != 0u {
+            albedo = side_glass(albedo, in.team_color, a.a);
+            shine = side_glass(shine, in.team_color, a.a);
+        } else {
+            albedo = side_cloth(albedo, in.team_color, e.a, a.a);
+        }
     } else if REAL {
         albedo = weathered(albedo, e.a);
     }
@@ -270,7 +276,7 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
-    let emitted = e.rgb + beacon_light(in.team_color, beacon) * a.a;
+    let emitted = shine + beacon_light(in.team_color, beacon) * a.a;
     let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted, kernel) + albedo * rim(n, in.world);
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }
