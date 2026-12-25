@@ -2,11 +2,13 @@
 //! dams the river where its enemies' way crosses a ford near its hall, so
 //! the reservoir drowns that ford (a moat with a door it holds); a Warlord
 //! also dams a stretch above the fords on the enemy's side, a flood it
-//! keeps in hand.
+//! keeps in hand. Either dams it to bare a road over deep water to the
+//! enemy, or to run an enemy moat dry (see `damsites`).
 //!
 //! It opens the spillway when the reservoir is two thirds full or more and
 //! an enemy army is wading a ford below, never with its own troops in
-//! those fords; a Warlord also opens it on a hurt enemy bridge below, and
+//! those fords (or on the bed the dam has bared), nor with more than one
+//! about to be for every two of the enemy's; a Warlord also opens it on a hurt enemy bridge below, and
 //! to drain a dam of its own that is breaking. It shuts it again once the
 //! reservoir has drained, to fill it again.
 
@@ -17,13 +19,15 @@ use gc_sim::walls::Line;
 use gc_sim::{Command, TICKS_PER_SECOND};
 use glam::Vec2;
 
+use super::damsites::dam_sites;
 use super::engineer::{Order, banks, tile_mid};
 use super::riverwork::ARMY_REGIMENTS;
 use super::{Look, Steward};
 use crate::conquest::Sense;
 use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
-use crate::river::{RiverUse, below_dam};
+use crate::perception::{Seen, v2};
+use crate::river::{RiverUse, below_dam, ways_over};
 
 /// How many dams `s`'s party has.
 fn own_dams(s: &Sense) -> usize {
@@ -38,12 +42,12 @@ const USE_EVERY: u32 = 2 * TICKS_PER_SECOND;
 /// The farthest from its hall a moat's ford lies, tiles, and as a share of
 /// the way to the nearest enemy start (so on a small map a moat stays on
 /// its own side).
-const MOAT_REACH: f32 = 64.0;
-const MOAT_SHARE: f32 = 0.4;
+pub(super) const MOAT_REACH: f32 = 64.0;
+pub(super) const MOAT_SHARE: f32 = 0.4;
 /// The farthest from its hall it dams the river for a flood to let go,
 /// tiles, and as a share of the way to the nearest enemy start.
-const WEAPON_REACH: f32 = 90.0;
-const WEAPON_SHARE: f32 = 0.6;
+pub(super) const WEAPON_REACH: f32 = 90.0;
+pub(super) const WEAPON_SHARE: f32 = 0.6;
 /// Grub it keeps beyond a dam's price when it has not saved for it.
 const DAM_SPARE: u32 = 250;
 /// How long it saves for a dam it found a line for but couldn't pay for,
@@ -61,6 +65,11 @@ const ORDER_WAIT: u32 = 30 * TICKS_PER_SECOND;
 const TRIES: u8 = 4;
 /// Regiments this near a ford tile count as in it, tiles.
 const IN_FORD: f32 = 2.5;
+/// How far along its way it looks at most for one of its own regiments
+/// coming to a ford below the dam before the flood does, tiles; and how many
+/// enemies in the fords make up for each that will.
+const WADING_SOON: f32 = 40.0;
+const WORTH: usize = 2;
 /// A Warlord lets the flood go on an enemy bridge tile below with less
 /// than this of its hit points, percent.
 const HURT_BRIDGE: u32 = 75;
@@ -139,29 +148,8 @@ impl Steward {
             return None;
         }
         let enemy = super::super::nearest_other_start(s, home)?;
-        let mut sites: Vec<(f32, usize)> = Vec::new();
-        for (st, fords) in rivers.ford_groups() {
-            if rivers.dams().iter().any(|d| d.stretch() == st) {
-                continue;
-            }
-            let at = ford_middle(fords);
-            let d = at.distance(home);
-            // A moat: a ford near its hall, on the way the enemy comes.
-            let way = home.distance(enemy);
-            let moat_reach = MOAT_REACH.min(MOAT_SHARE * way);
-            if d <= moat_reach && (at - home).dot(enemy - home) > 0.0 {
-                sites.push((d, st));
-            } else if s.river >= RiverUse::Masters
-                && d <= WEAPON_REACH.min(WEAPON_SHARE * way)
-                && floods_their_side(rivers, st, home, enemy)
-            {
-                // After any moat.
-                sites.push((d + MOAT_REACH, st));
-            }
-        }
-        sites.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (line, tiles) = timed(Planner::Dam, || {
-            sites.iter().find_map(|&(_, st)| dam_line(s, b.id, st))
+            (dam_sites(s, home, enemy).into_iter()).find_map(|st| dam_line(s, b.id, st))
         })?;
         let price = (
             u32::from(b.stats.cost_grub) * tiles,
@@ -285,8 +273,9 @@ impl Steward {
             }
             let below = below_dam(rivers, d.stretch());
             // (The fords on its own stretch are drowned.)
-            let (theirs, ours) = in_fords_below(s, rivers, &below[1..]);
-            let why = if ours > 0 {
+            let (theirs, ours, soon) =
+                in_fords_below(s, rivers, &below[1..], rivers.spill_lead_seconds(k));
+            let why = if ours > 0 || soon * WORTH > theirs {
                 None
             } else if breaking {
                 Some("Our dam is breaking: draining it".to_string())
@@ -316,7 +305,7 @@ impl Steward {
 }
 
 /// The middle of ford tiles `fords` (as `(row, column)`).
-fn ford_middle(fords: &[(i32, i32)]) -> Vec2 {
+pub(super) fn ford_middle(fords: &[(i32, i32)]) -> Vec2 {
     let n = fords.len().max(1) as f32;
     fords
         .iter()
@@ -324,40 +313,57 @@ fn ford_middle(fords: &[(i32, i32)]) -> Vec2 {
         / n
 }
 
-/// Whether a dam on stretch `st` would let a flood down on the enemy's
-/// side: a ford below it nearer `enemy` than `home`.
-fn floods_their_side(rivers: &Rivers, st: usize, home: Vec2, enemy: Vec2) -> bool {
-    let below = below_dam(rivers, st);
-    (rivers.ford_groups())
-        .filter(|&(b, _)| b != st && below.contains(&b))
-        .any(|(_, fords)| {
-            let at = ford_middle(fords);
-            at.distance(enemy) < at.distance(home)
-        })
+/// Whether the way of its regiment `r` runs over any of the tiles `fords`
+/// (as `(row, column)`, sorted) within `lead` seconds' march.
+fn about_to_wade(s: &Sense, r: &Seen, fords: &[(i32, i32)], lead: u32) -> bool {
+    let mut from = r.pos;
+    let mut left = WADING_SOON.min(lead as f32 * s.view.unit(r).speed);
+    for p in s.world.route(r.handle).iter().map(|&p| v2(p)) {
+        let length = from.distance(p);
+        let steps = length.min(left).ceil().max(1.0) as i32;
+        let towards = (p - from).normalize_or_zero();
+        for k in 0..=steps {
+            let q = from + towards * (k as f32).min(length);
+            let t = (q.y.floor() as i32, q.x.floor() as i32);
+            if fords.binary_search(&t).is_ok() {
+                return true;
+            }
+        }
+        left -= length;
+        if left <= 0.0 {
+            return false;
+        }
+        from = p;
+    }
+    false
 }
 
-/// The seen enemy regiments, and its own, in the fords on stretches
-/// `below`.
-fn in_fords_below(s: &Sense, rivers: &Rivers, below: &[usize]) -> (usize, usize) {
-    let fords: Vec<Vec2> = (rivers.ford_groups())
+/// The seen enemy regiments in the fords (and beds the dam has bared) on
+/// stretches `below`, its own there, and its own who will be before the
+/// flood is, `lead` seconds off.
+fn in_fords_below(s: &Sense, rivers: &Rivers, below: &[usize], lead: u32) -> (usize, usize, usize) {
+    let mut fords: Vec<(i32, i32)> = (ways_over(rivers).into_iter())
         .filter(|(b, _)| below.contains(b))
-        .flat_map(|(_, f)| f.iter().map(|&(y, x)| tile_mid((x, y))))
+        .flat_map(|(_, f)| f)
         .collect();
     if fords.is_empty() {
-        return (0, 0);
+        return (0, 0, 0);
     }
-    let (mut theirs, mut ours) = (0, 0);
+    fords.sort_unstable();
+    let near = |p: Vec2| (fords.iter()).any(|&(y, x)| tile_mid((x, y)).distance(p) <= IN_FORD);
+    let (mut theirs, mut ours, mut soon) = (0, 0, 0);
     for r in &s.view.regiments {
-        if !fords.iter().any(|f| f.distance(r.pos) <= IN_FORD) {
-            continue;
-        }
         if r.owner == s.party {
-            ours += 1;
+            if near(r.pos) {
+                ours += 1;
+            } else if about_to_wade(s, r, &fords, lead) {
+                soon += 1;
+            }
         } else if s.view.rival(s.party, r.owner) {
-            theirs += 1;
+            theirs += usize::from(near(r.pos));
         }
     }
-    (theirs, ours)
+    (theirs, ours, soon)
 }
 
 /// Whether a seen enemy bridge tile on stretches `below` is hurt under

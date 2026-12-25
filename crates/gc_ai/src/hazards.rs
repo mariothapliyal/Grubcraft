@@ -415,4 +415,54 @@ mod tests {
         let back = Vec2::new(4.5, 24.5);
         assert_eq!(caught(back, Some(FAR_BANK), 4).0, None);
     }
+
+    #[test]
+    fn an_army_gets_off_the_plain_when_a_dams_flood_is_coming() {
+        use crate::conquest::testbed::{Bed, FOOT, Land, RIVER as ROWS};
+        let mut bed = Bed::new(Land {
+            plain: 5,
+            ..Land::default()
+        });
+        bed.dam_at(1, 20);
+        while !bed.world.flood().rivers().dam_loaded(0) {
+            bed.run(10);
+        }
+        let r = bed.regiment(0, FOOT, (60, ROWS.start - 2));
+        let clears = |bed: &Bed| {
+            let mut wants = Vec::new();
+            let crests = crate::river::crests(&bed.world);
+            Hazards {
+                view: &bed.view,
+                world: &bed.world,
+                terrain: &bed.terrain,
+                party: 0,
+                river: RiverUse::Times,
+                crests: &crests,
+                eyes: &[],
+            }
+            .get_clear(|_| true, &mut wants);
+            wants
+        };
+        assert!(clears(&bed).is_empty(), "none let go yet");
+        let structure = bed.world.flood().rivers().dams()[0].tiles()[0];
+        let open = gc_sim::Command::Spillway {
+            structure,
+            open: true,
+        };
+        assert!(bed.order(1, open));
+        let mut wants = clears(&bed);
+        while wants.is_empty() {
+            let rivers = bed.world.flood().rivers();
+            assert!(!rivers.shuts(60, ROWS.start - 2), "caught by it");
+            assert!(rivers.running(), "gone by");
+            bed.run(1);
+            wants = clears(&bed);
+        }
+        let Some(Act::Move { to, .. }) = wants.first().map(|w| w.act) else {
+            panic!("{wants:?}");
+        };
+        assert_eq!(wants[0].regiment, r);
+        let rivers = bed.world.flood().rivers();
+        assert!(!rivers.on_floodplain(to.x as i32, to.y as i32), "{to}");
+    }
 }

@@ -101,9 +101,9 @@ pub(crate) fn on() -> bool {
     views().is_some()
 }
 
-/// `GC_MOATS`: the ditches, and the water in them.
-fn moats() -> Option<(Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>)> {
-    let text = std::env::var("GC_MOATS").ok()?;
+/// `GC_MOATS`: the ditches dug beside the match's own, and the water in them.
+pub(crate) fn moats() -> (Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>) {
+    let text = std::env::var("GC_MOATS").unwrap_or_default();
     let (mut cuts, mut water) = (Vec::new(), Vec::new());
     for moat in text.split(';') {
         let n: Vec<f32> = moat
@@ -117,6 +117,7 @@ fn moats() -> Option<(Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>)> 
             from: [x0, z0],
             to: [x1, z1],
             open: [false; 2],
+            square: [false; 2],
         });
         let steps = (x1 - x0).abs().max((z1 - z0).abs()).ceil().max(1.0) as u32;
         water.extend((0..=steps).map(|k| {
@@ -124,10 +125,11 @@ fn moats() -> Option<(Vec<gc_render::GroundCut>, Vec<gc_render::ChannelWater>)> 
             gc_render::ChannelWater {
                 tile: [at(x0, x1), at(z0, z1)],
                 full,
+                iced: false,
             }
         }));
     }
-    Some((cuts, water))
+    (cuts, water)
 }
 
 /// A part of the scene `GC_STAGE` puts up.
@@ -260,7 +262,7 @@ impl Running {
                     });
                 } else if !(self.world.structures().into_iter())
                     .flat_map(gc_sim::Structures::iter)
-                    .any(|s| (s.tile.0, s.tile.1) == tile)
+                    .any(|s| s.tile == tile)
                 {
                     eprintln!("GC_STAGE: no {} on {tile:?}", part.name);
                 }
@@ -387,12 +389,6 @@ impl Running {
             .max(self.heightmap.water_at(x, z));
         self.camera.yaw = yaw.to_radians();
         self.camera.pitch = pitch.to_radians();
-        if self.stats.frames == 0
-            && let Some((cuts, water)) = moats()
-        {
-            self.renderer.set_ground_cuts(&cuts);
-            self.renderer.set_channels(&water);
-        }
         // (A view that says nothing of the water leaves the match's own.)
         if (rise, ice, low) != (0.0, 0.0, 0.0) && changes {
             let n = (self.heightmap.tiles * self.heightmap.tiles) as usize;

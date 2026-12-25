@@ -8,6 +8,7 @@ use glam::{Vec2, Vec3};
 
 use crate::art::{Art, Size};
 use crate::models::Action;
+use crate::scenery::{Extra, Model, facing_of};
 
 /// Dead under one grave from which it shows the middle model, and the large.
 const GRAVE_DEAD: [u16; 2] = [4, 10];
@@ -37,6 +38,12 @@ const FALLEN: [&str; 4] = [
     "Standard Choir Fallen",
     "Standard Concord Fallen",
 ];
+/// What a shaken regiment plants, and the last what is taken from a dead one.
+const MORALE: [(Model, &str); 3] = [
+    (Model::BannerWavering, "Banner Wavering"),
+    (Model::BannerRouting, "Banner Routing"),
+    (Model::BannerShattered, "Banner Shattered"),
+];
 const ARROW: &str = "Shots";
 const BOLT: &str = "Shots Ballista Bolt";
 const FIRE_POT: &str = "Shots Fire Pot";
@@ -58,6 +65,7 @@ pub fn names() -> impl Iterator<Item = &'static str> {
         .chain(LADDERS)
         .chain(STANDARDS)
         .chain(FALLEN)
+        .chain(MORALE.map(|(_, name)| name))
         .chain(CHIPS.into_iter().flatten())
 }
 
@@ -70,6 +78,8 @@ pub struct Props {
     pub ladders: [Option<usize>; 4],
     pub standards: [Option<usize>; 4],
     pub fallen: [Option<usize>; 4],
+    /// As [`MORALE`] has them.
+    morale: [Option<usize>; 3],
     pub arrow: Option<usize>,
     pub bolt: Option<usize>,
     pub fire_pot: Option<usize>,
@@ -91,6 +101,7 @@ impl Props {
             ladders: LADDERS.map(|n| find(n).or(plain)),
             standards: STANDARDS.map(&find),
             fallen: FALLEN.map(&find),
+            morale: MORALE.map(|(_, name)| find(name)),
             arrow: find(ARROW),
             bolt: find(BOLT),
             fire_pot: find(FIRE_POT),
@@ -105,6 +116,20 @@ impl Props {
             .into_iter()
             .chain(self.chips.into_iter().flatten())
             .any(|m| m == Some(model))
+    }
+
+    /// Scenery's `banner` as a model with team cloth, which scenery's own has
+    /// not, and its place; `None` if it is no banner or has no model.
+    pub fn banner(&self, banner: &Extra) -> Option<(usize, Prop)> {
+        let k = MORALE.iter().position(|&(m, _)| m == banner.model)?;
+        let prop = Prop {
+            facing: facing_of(banner.turn),
+            scale: banner.scale,
+            // Scenery's tints are half the colour they show.
+            color: banner.tint.map(|c| c.saturating_mul(2)),
+            ..Prop::at(Vec2::new(banner.at.x, banner.at.z))
+        };
+        Some((self.morale[k]?, prop))
     }
 
     /// The model of a grave of `dead` corpses.
@@ -283,6 +308,30 @@ mod tests {
             // The cloth flies to the model's +x, as the box flag does.
             assert!(hi.x > 3.0 && (hi.y - STANDARD_POLE).abs() < 1.0, "{hi}");
         }
+    }
+
+    #[test]
+    fn a_shaken_regiments_banner_is_its_teams() {
+        let Some((models, art)) = realistic() else {
+            return;
+        };
+        let red = [220, 40, 40];
+        let mut banner = Extra {
+            model: Model::BannerWavering,
+            at: Vec3::new(3.0, 1.0, 5.0),
+            turn: 64,
+            scale: 0.8,
+            tint: red.map(|c| c / 2),
+            phase: 0,
+            lean: 0,
+            fall: 0,
+        };
+        let (m, prop) = art.props.banner(&banner).unwrap();
+        assert_eq!(models.models[m].name(), "Banner Wavering");
+        assert_eq!((prop.color, prop.pos), (red, Vec2::new(3.0, 5.0)));
+        assert!(prop.facing.distance(Vec2::Y) < 1e-5 && prop.scale == 0.8);
+        banner.model = Model::Haystack;
+        assert!(art.props.banner(&banner).is_none());
     }
 
     #[test]

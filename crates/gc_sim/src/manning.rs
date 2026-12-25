@@ -959,7 +959,7 @@ impl Conquest {
         let Some(r) = self.let_go(k, regs) else {
             return;
         };
-        let at = nav.settle(regs.owner[r], at, regs.berth(units, r));
+        let at = nav.settle(regs.tread(r), at, regs.berth(units, r));
         regs.position[r] = at;
     }
 

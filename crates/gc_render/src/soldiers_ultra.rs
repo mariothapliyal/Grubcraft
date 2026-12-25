@@ -78,12 +78,12 @@ pub(crate) fn shader_source(params: &[ClassParams]) -> Result<String, String> {
     if params.len() != CLASSES {
         return Err(format!("{} class parameters, not {CLASSES}", params.len()));
     }
-    Ok(format!(
+    Ok(rock::at_ultra(&format!(
         "{}\n{}{}",
         rock::world_source_ultra()?,
         class_table(params),
         ultra()
-    ))
+    )))
 }
 
 /// The Ultra detail's textures, the group layout and the textured pipeline.

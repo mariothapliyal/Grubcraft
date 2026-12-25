@@ -341,6 +341,7 @@ impl Mind {
                 journal: &mut self.journal,
                 next_slip: &mut self.next_slip,
                 crests,
+                low_ground: None,
             };
             realm.tick(world, ctx, out);
             // No fires of its own in Conquest: its workers and buildings
@@ -366,6 +367,7 @@ impl Mind {
                 journal: &mut self.journal,
                 next_slip: &mut self.next_slip,
                 crests,
+                low_ground: None,
             };
             self.captain.think(&mut ctx, &mut self.wants);
             self.smoke_out(view, world);
