@@ -15,14 +15,16 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::time::Duration;
 
 use gc_match::rebuild::Rebuild;
 use gc_platform::logln;
 use gc_platform::tagged_alloc::Tag;
 use gc_platform::thread::spawn_named;
-use gc_render::{Figure, SCROLL_SCENES, SCROLL_STRIP, SCROLL_WIDE, ScrollStrip, ScrollView};
+use gc_render::{
+    Figure, Photograph, SCROLL_SCENES, SCROLL_STRIP, SCROLL_WIDE, ScrollStrip, ScrollView,
+};
 use gc_replay::Replay;
 use gc_scroll::{Photo, Scroll, Tale};
 use gc_sim::{TICKS_PER_SECOND, World};
@@ -31,12 +33,22 @@ use glam::{Vec2, Vec3};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+use crate::ambient::Ambient;
+use crate::atmosphere::{Atmosphere, SkyView};
 use crate::camera::RtsCamera;
 use crate::convert::from_fx_vec;
 use crate::puppets::Puppets;
-use crate::tale::{Shot, Source, tell};
-use crate::{NORMAL_SPEED, Running, TICK, hud, replays};
+use crate::tale::{MOST_BATTLES, Shot, Source, tell};
+use crate::{NORMAL_SPEED, RUIN_CHECK, Running, TICK, hud, replays};
 
+const _: () = assert!(SCROLL_WIDE as usize == gc_scroll::SHEET);
+// (And the end's.)
+const _: () = assert!(MOST_BATTLES < SCROLL_SCENES);
+
+/// Strips the painter may be ahead of the screen by: each is 8 MB.
+const AHEAD: usize = 2;
+/// Seconds for the field to fade away behind it.
+const FADE: f32 = 0.7;
 /// The past is drawn in frames this long, whatever the screen's own.
 const FILM_STEP: Duration = Duration::from_millis(80);
 /// How many of them lead up to the photograph: time for the lines to close,
@@ -61,7 +73,9 @@ const WHEEL: f32 = 110.0;
 
 enum Job {
     Write(Box<Tale>),
-    Paint(usize, Photo),
+    /// A scene from its photograph, trimmed against the second one, of the
+    /// field with nobody on it.
+    Paint(usize, Photo, Option<Photograph>),
     Save(PathBuf),
 }
 
@@ -75,7 +89,7 @@ enum Done {
 }
 
 /// The painter's thread: it holds the sheet, and ends with the scroll.
-fn paint(jobs: &Receiver<Job>, done: &Sender<Done>) -> Option<()> {
+fn paint(jobs: &Receiver<Job>, done: &SyncSender<Done>) -> Option<()> {
     let mut scroll: Option<Scroll> = None;
     for job in jobs {
         match job {
@@ -92,8 +106,11 @@ fn paint(jobs: &Receiver<Job>, done: &Sender<Done>) -> Option<()> {
                 }
                 scroll = Some(s);
             }
-            Job::Paint(k, photo) => {
+            Job::Paint(k, mut photo, bare) => {
                 let Some(s) = &mut scroll else { continue };
+                if let Some(bare) = &bare {
+                    sharpen(&mut photo, bare);
+                }
                 s.scene(k, &photo);
                 if let Some(a) = s.scenes.get(k) {
                     // With the rows the strips repeat of each other.
@@ -141,9 +158,9 @@ enum Reel {
     /// About to look for the next.
     Next,
     /// The match is being played back to it.
-    Winding(usize, Rebuild<()>),
+    Winding(Rebuild<()>),
     /// It is on the stage: this many frames more, then the photograph.
-    Filming(usize, Box<Stage>, u32),
+    Filming(Box<Stage>, u32),
     /// All taken.
     Out,
 }
@@ -161,6 +178,7 @@ pub(crate) struct WarScroll {
     /// The moments, and the places on the scroll their pictures go, in the
     /// order they happened.
     shots: Vec<(usize, Shot)>,
+    /// The one the reel is at.
     shot: usize,
     replay: Option<Arc<Replay>>,
     reel: Reel,
@@ -168,8 +186,6 @@ pub(crate) struct WarScroll {
     past: Option<World>,
     /// Whether the stage is what the frame is drawing now.
     staged: bool,
-    /// The stage stands still and empty, for the second photograph.
-    bare: bool,
     /// The first one, till then.
     taken: Option<Photo>,
     /// Seconds since the sheet was hung.
@@ -183,7 +199,7 @@ pub(crate) struct WarScroll {
     /// The drag under way: where the cursor was last.
     held: Option<f64>,
     saving: bool,
-    saved: Option<PathBuf>,
+    saved: bool,
     line: String,
     /// What was clicked this frame.
     asked: ScrollEvent,
@@ -232,12 +248,21 @@ struct Stage {
     jam_told: Option<u32>,
     ice_told: Option<u32>,
     sounds: Option<crate::sounds::Sounds>,
+    atmosphere: Atmosphere,
+    effects: crate::effects::Field,
+    lights: crate::lights::Lights,
+    haze: crate::haze::Haze,
+    ambient: Ambient,
+    ruin_clock: f32,
 }
 
 impl Stage {
     fn new(r: &Running, world: World, replay: Arc<Replay>, shot: &Shot) -> Stage {
         let regiments = r.capacities.regiments as usize;
         let was_deploying = world.deploying();
+        let atmosphere = r.atmosphere.at_rest(SkyView::of(&world), &r.heightmap);
+        let mut ambient = Ambient::new(false, false);
+        ambient.hamlets = r.ambient.hamlets.unburnt();
         Stage {
             replay,
             fresh: true,
@@ -279,20 +304,217 @@ impl Stage {
             jam_told: None,
             ice_told: None,
             sounds: None,
+            atmosphere,
+            effects: crate::effects::Field::new(None),
+            lights: Default::default(),
+            haze: Default::default(),
+            ambient,
+            // What is burnt already is seen to at once.
+            ruin_clock: RUIN_CHECK,
         }
     }
 
+    /// Every field of the game is named here, so that a new one that
+    /// remembers something from frame to frame can't be left out unnoticed.
     fn swap(&mut self, r: &mut Running) {
+        let Running {
+            world,
+            prev_positions,
+            alpha,
+            sim_clock,
+            puppets,
+            volleys,
+            siege,
+            spells,
+            husks,
+            arrows,
+            aftermath,
+            gate_swings,
+            cinema,
+            was_deploying,
+            director,
+            camera,
+            ride,
+            reveal_all,
+            selected,
+            order_marks,
+            attack_mark,
+            armies,
+            speed,
+            paused,
+            lens,
+            show_blocked,
+            commander,
+            hud,
+            camp_memory,
+            hamlet_memory,
+            settled_sites,
+            hired_names,
+            river_watch,
+            sky_news,
+            debris_told,
+            jam_told,
+            ice_told,
+            sounds,
+            atmosphere,
+            effects,
+            lights,
+            haze,
+            ambient,
+            ruin_clock,
+
+            // The ground's own marks are the match's at its end, in the
+            // paintings too: the frame changes none of them on the stage.
+            scenery: _,
+            scars: _,
+            tracks: _,
+            land: _,
+            river_picture: _,
+
+            // Worked out again from the world each frame.
+            heightmap: _,
+            decks: _,
+            decks_key: _,
+            dam_layout: _,
+            ramp_rows: _,
+            ditches: _,
+            wall_lines: _,
+            wall_anchors: _,
+            wall_lines_key: _,
+            fog: _,
+
+            // Not of the match, or not touched while a report is up.
+            person_free: _,
+            wheel: _,
+            predict: _,
+            person_t: _,
+            person_lead: _,
+            fx: _,
+            drill: _,
+            parties: _,
+            battle: _,
+            pending: _,
+            human_orders: _,
+            execute_armed: _,
+            zone_look: _,
+            said_left_out: _,
+            idle_from: _,
+            formation_pick: _,
+            shown_formation: _,
+            group: _,
+            group_commands: _,
+            last_brigade: _,
+            boxed: _,
+            control_groups: _,
+            army_plan: _,
+            road: _,
+            road_on: _,
+            road_preview: _,
+            columns: _,
+            last_group_key: _,
+            last_right: _,
+            hands: _,
+            attack_warn: _,
+            parley: _,
+            parley_cache: _,
+            rob: _,
+            company: _,
+            theme_of_side: _,
+            renderer: _,
+            talk: _,
+            map_key: _,
+            minds: _,
+            thread: _,
+            matches: _,
+            units: _,
+            own_tables: _,
+            other_units: _,
+            play: _,
+            sandbox: _,
+            blocked_marks: _,
+            showroom: _,
+            chronicle: _,
+            post_game: _,
+            war_scroll: _,
+            post_game_targets: _,
+            post_game_due: _,
+            post_game_auto: _,
+            siege_start: _,
+            seed: _,
+            match_started: _,
+            online: _,
+            recording: _,
+            watching: _,
+            loading: _,
+            shelf: _,
+            look_grabbed: _,
+            steer_in: _,
+            person_down: _,
+            window: _,
+            start_distance: _,
+            person_clock: _,
+            instances: _,
+            siege_scene: _,
+            gate_scene: _,
+            wall_scene: _,
+            bridge_scene: _,
+            art: _,
+            buildings: _,
+            data: _,
+            army_shapes: _,
+            last_frame: _,
+            started: _,
+            input: _,
+            stats: _,
+            memory_timeline: _,
+            hidden_check: _,
+            resume_at: _,
+            frame_due: _,
+            fullscreen: _,
+            refresh: _,
+            overlay: _,
+            opts_gpu_times: _,
+            quality_override: _,
+            auto_resolution: _,
+            governor: _,
+            governed_preset: _,
+            no_governor: _,
+            caps: _,
+            graphics_told: _,
+            occluders: _,
+            scenery_models: _,
+            viewer: _,
+            viewer_scroll: _,
+            guide: _,
+            guide_scroll: _,
+            turn_scroll: _,
+            tip_book: _,
+            blurb_book: _,
+            data_label: _,
+            capacities: _,
+            menu: _,
+            updater: _,
+            ui: _,
+            ui_input: _,
+            ui_quads: _,
+            menu_open: _,
+            play_from: _,
+            hold_camera: _,
+            still_at: _,
+            fell_at: _,
+            coach: _,
+            data_hash: _,
+            quit: _,
+            replay_list: _,
+            map_previews: _,
+            wakes: _,
+        } = r;
         macro_rules! swap {
             ($($field:ident)*) => {
-                $(std::mem::swap(&mut self.$field, &mut r.$field);)*
+                $(std::mem::swap(&mut self.$field, $field);)*
             };
         }
-        swap!(world prev_positions alpha sim_clock puppets volleys siege spells husks arrows
-            aftermath gate_swings cinema was_deploying director camera ride reveal_all selected
-            order_marks attack_mark armies speed paused lens show_blocked commander hud
-            camp_memory hamlet_memory settled_sites hired_names river_watch sky_news debris_told
-            jam_told ice_told sounds);
+        swap!(world prev_positions alpha sim_clock puppets volleys siege spells husks arrows aftermath gate_swings cinema was_deploying director camera ride reveal_all selected order_marks attack_mark armies speed paused lens show_blocked commander hud camp_memory hamlet_memory settled_sites hired_names river_watch sky_news debris_told jam_told ice_told sounds atmosphere effects lights haze ambient ruin_clock);
     }
 }
 
@@ -302,7 +524,7 @@ fn cover_top(r: &Running, p: Vec2) -> f32 {
     let side = map.tiles as f32 - 1.0;
     let q = p.clamp(Vec2::ZERO, Vec2::splat(side));
     let tile = q.y as usize * map.tiles as usize + q.x as usize;
-    let wood = map.cover.get(tile) == Some(&(gc_sim::Cover::Wood as u8));
+    let wood = map.is_wood(tile);
     map.height_at(q.x, q.y).max(map.water_at(q.x, q.y)) + if wood { 3.2 } else { 0.0 }
 }
 
@@ -406,8 +628,7 @@ fn mist(r: &Running, camera: &RtsCamera) -> Vec<f32> {
                 }
                 t += 0.6 + t * 0.03;
             }
-            let k = ((t - near) / (far - near)).clamp(0.0, 1.0);
-            out.push(k * k * (3.0 - 2.0 * k));
+            out.push(crate::land::smooth(near, far, t));
         }
     }
     out
@@ -501,7 +722,7 @@ fn change(seen: [f32; 3], bare: [f32; 3]) -> f32 {
 
 /// Trim the figures of `photo` to what is not in `bare`, the same view with
 /// nobody in it.
-fn sharpen(photo: &mut Photo, bare: &gc_render::Photograph) {
+fn sharpen(photo: &mut Photo, bare: &Photograph) {
     if (bare.width, bare.height) != (photo.width, photo.height) {
         return;
     }
@@ -528,6 +749,17 @@ fn sharpen(photo: &mut Photo, bare: &gc_render::Photograph) {
     }
 }
 
+/// How large the sheet is drawn, and its left edge, in a window of this
+/// `size` with buttons `side` wide on its right: as wide as leaves them
+/// their room.
+fn hung(size: (f32, f32), side: f32) -> (f32, f32) {
+    let wide = (size.0 - side * 1.15)
+        .min(size.1 * 1.16)
+        .clamp(size.0 * 0.4, SCROLL_WIDE as f32 * 1.25);
+    let left = ((size.0 - wide) * 0.5).min(size.0 - side - wide).max(0.0);
+    (left, wide / SCROLL_WIDE as f32)
+}
+
 /// A place left to the mist, where a moment couldn't be played back.
 fn lost_in_mist() -> Photo {
     Photo {
@@ -541,19 +773,42 @@ fn lost_in_mist() -> Photo {
 }
 
 impl WarScroll {
-    /// How large the sheet is drawn, and its left edge, in a window of this
-    /// size: as wide as leaves the buttons their room.
-    fn hung(&self, size: (f32, f32), side: f32) -> (f32, f32) {
-        let wide = (size.0 - side * 1.15)
-            .min(size.1 * 1.16)
-            .clamp(size.0 * 0.4, SCROLL_WIDE as f32 * 1.25);
-        let left = ((size.0 - wide) * 0.5).min(size.0 - side - wide).max(0.0);
-        (left, wide / SCROLL_WIDE as f32)
+    fn new(
+        jobs: Sender<Job>,
+        done: Receiver<Done>,
+        shots: Vec<(usize, Shot)>,
+        replay: Option<Arc<Replay>>,
+    ) -> WarScroll {
+        WarScroll {
+            jobs,
+            done,
+            height: None,
+            places: Vec::new(),
+            ink: Vec::new(),
+            shots,
+            shot: 0,
+            replay,
+            reel: Reel::Next,
+            past: None,
+            staged: false,
+            taken: None,
+            age: 0.0,
+            top: -HEADROOM,
+            unrolled: 0.0,
+            by_itself: true,
+            wanted: 0.0,
+            held: None,
+            saving: false,
+            saved: false,
+            line: String::new(),
+            asked: ScrollEvent::None,
+        }
     }
 
-    /// Whether the frame being drawn shows the field with nobody on it.
-    pub(crate) fn empties_field(&self) -> bool {
-        self.staged && self.bare
+    /// Whether the frame being drawn shows the past standing still, with
+    /// nobody on the field, for the second photograph.
+    pub(crate) fn bare_stage(&self) -> bool {
+        self.staged && matches!(self.reel, Reel::Filming(_, left) if left < BARE_FRAMES)
     }
 
     fn all_painted(&self) -> bool {
@@ -614,7 +869,7 @@ impl WarScroll {
     }
 
     fn view(&self, size: (f32, f32), side: f32) -> ScrollView {
-        let (left, scale) = self.hung(size, side);
+        let (left, scale) = hung(size, side);
         let mut scenes = [[0.0, 0.0, 1.0, 0.0]; SCROLL_SCENES];
         for (s, (place, ink)) in scenes.iter_mut().zip(self.places.iter().zip(&self.ink)) {
             // (Until it is painted its place is bare on the sheet itself.)
@@ -627,7 +882,7 @@ impl WarScroll {
             unrolled: self.unrolled,
             roller: gc_scroll::sheet::ROLLER as f32,
             silk: gc_scroll::sheet::SILK.0 as f32,
-            opacity: (self.age / 0.7).clamp(0.0, 1.0),
+            opacity: (self.age / FADE).clamp(0.0, 1.0),
             scenes,
         }
     }
@@ -646,7 +901,7 @@ impl WarScroll {
         ScrollPanel {
             finished: self.all_painted(),
             saving: self.saving,
-            saved: self.saved.is_some(),
+            saved: self.saved,
             line,
         }
     }
@@ -683,7 +938,9 @@ impl Running {
             buildings: &self.buildings,
             won: battle.and_then(|b| b.won),
             me: battle.and_then(|b| b.me),
-            portraits: gc_render::decode_rgba(crate::data::portraits()),
+            portraits: (!self.chronicle.heroes().is_empty())
+                .then(|| gc_render::decode_rgba(crate::data::portraits()))
+                .flatten(),
             pictured: replay.is_some(),
         });
         let mut shots: Vec<(usize, Shot)> = match &replay {
@@ -692,7 +949,7 @@ impl Running {
         };
         shots.sort_by_key(|(_, s)| s.tick);
         let (jobs, to_paint) = channel();
-        let (painted, done) = channel();
+        let (painted, done) = sync_channel(AHEAD);
         // It ends when the scroll is put away: nobody listens any more.
         let painter = spawn_named(Tag::Ui, "war scroll", move || paint(&to_paint, &painted));
         if painter.is_err() || jobs.send(Job::Write(Box::new(tale))).is_err() {
@@ -700,38 +957,18 @@ impl Running {
             self.open_post_game();
             return;
         }
-        self.war_scroll = Some(Box::new(WarScroll {
-            jobs,
-            done,
-            height: None,
-            places: Vec::new(),
-            ink: Vec::new(),
-            shots,
-            shot: 0,
-            replay,
-            reel: Reel::Next,
-            past: None,
-            staged: false,
-            bare: false,
-            taken: None,
-            age: 0.0,
-            top: -HEADROOM,
-            unrolled: 0.0,
-            by_itself: true,
-            wanted: 0.0,
-            held: None,
-            saving: false,
-            saved: None,
-            line: String::new(),
-            asked: ScrollEvent::None,
-        }));
+        self.war_scroll = Some(Box::new(WarScroll::new(jobs, done, shots, replay)));
         self.sandbox.dirty = true;
         self.take_over_input();
     }
 
     /// Roll it up and put it away.
     pub(crate) fn close_war_scroll(&mut self) {
-        if self.war_scroll.take().is_some() {
+        if let Some(w) = self.war_scroll.take() {
+            if matches!(w.reel, Reel::Filming(..)) {
+                // The past's smoke is none of the match's.
+                self.renderer.clear_particles();
+            }
             self.renderer.hang_scroll(None);
             self.sandbox.dirty = true;
             self.reset_ui_input();
@@ -741,6 +978,24 @@ impl Running {
     /// The scroll is on screen.
     pub(crate) fn reading_scroll(&self) -> bool {
         self.war_scroll.is_some()
+    }
+
+    /// Whether nothing of the field can be seen behind the scroll, nor need
+    /// be drawn for a photograph.
+    pub(crate) fn scroll_covers(&self) -> bool {
+        (self.war_scroll.as_ref()).is_some_and(|w| w.height.is_some() && w.age >= FADE && !w.staged)
+            && !self.menu_open
+            && self.guide.is_none()
+            && self.loading.is_none()
+            && self.post_game.is_none()
+    }
+
+    /// The window's size and how wide the buttons beside the scroll are, in
+    /// its pixels.
+    fn scroll_room(&self) -> ((f32, f32), f32) {
+        let size = self.window.inner_size();
+        let side = gc_ui::war_scroll::SIDE as f32 * self.ui_scale();
+        ((size.width as f32, size.height as f32), side)
     }
 
     /// What is being drawn is the past, for the scroll's painter.
@@ -780,7 +1035,7 @@ impl Running {
                     w.saving = false;
                     w.line = format!("Saved in {}", tail_of(&path));
                     logln!("grubcraft: war scroll saved: {}", path.display());
-                    w.saved = Some(path);
+                    w.saved = true;
                 }
                 Done::Saved(Err(e)) => {
                     w.saving = false;
@@ -789,10 +1044,8 @@ impl Running {
             }
         }
         self.wind_reel(&mut w);
-        let size = self.window.inner_size();
-        let size = (size.width as f32, size.height as f32);
-        let side = gc_ui::war_scroll::SIDE as f32 * self.ui_scale();
-        let (_, scale) = w.hung(size, side);
+        let (size, side) = self.scroll_room();
+        let (_, scale) = hung(size, side);
         w.unroll(dt, size.1 / scale);
         self.renderer
             .set_scroll_view(w.height.map(|_| w.view(size, side)));
@@ -803,32 +1056,37 @@ impl Running {
     fn wind_reel(&mut self, w: &mut WarScroll) {
         let lead = FILM_STEP * FILM_FRAMES;
         let lead = (lead.as_secs_f32() * TICKS_PER_SECOND as f32) as u32;
+        let starts = |s: &Shot, r: &Replay| s.tick.min(r.ticks).saturating_sub(lead);
         match std::mem::replace(&mut w.reel, Reel::Out) {
             Reel::Next => {
                 let (Some((_, shot)), Some(replay)) = (w.shots.get(w.shot), &w.replay) else {
                     w.past = None;
                     return;
                 };
-                let tick = shot.tick.min(replay.ticks).saturating_sub(lead);
+                let tick = starts(shot, replay);
                 let past = w.past.take().filter(|p| p.tick_count() <= tick);
                 let rebuild = Rebuild::start(replay.clone(), past, tick, (), |(), _| {});
-                w.reel = Reel::Winding(w.shot, rebuild);
-                w.shot += 1;
+                w.reel = Reel::Winding(rebuild);
             }
-            Reel::Winding(k, mut rebuild) => match (rebuild.poll(), &w.replay) {
-                (None, _) => w.reel = Reel::Winding(k, rebuild),
+            Reel::Winding(mut rebuild) => match (rebuild.poll(), &w.replay) {
+                (None, _) => w.reel = Reel::Winding(rebuild),
                 (Some(Ok((world, ()))), Some(replay)) => {
-                    w.past = Some(world.clone());
-                    let stage = Stage::new(self, world, replay.clone(), &w.shots[k].1);
-                    w.reel = Reel::Filming(k, Box::new(stage), FILM_FRAMES + BARE_FRAMES);
+                    // The next goes on from where this one ends, unless it
+                    // begins before that.
+                    let ends = world.tick_count() + lead;
+                    if (w.shots.get(w.shot + 1)).is_some_and(|(_, s)| starts(s, replay) < ends) {
+                        w.past = Some(world.clone());
+                    }
+                    let stage = Stage::new(self, world, replay.clone(), &w.shots[w.shot].1);
+                    w.reel = Reel::Filming(Box::new(stage), FILM_FRAMES + BARE_FRAMES);
                 }
                 (Some(why), _) => {
                     if let Err(why) = why {
                         logln!("grubcraft: a scene of the war scroll is left out: {why}");
                     }
                     // (Nor can any later one be played back.)
-                    for (place, _) in &w.shots[k..] {
-                        let _ = w.jobs.send(Job::Paint(*place, lost_in_mist()));
+                    for (place, _) in &w.shots[w.shot..] {
+                        let _ = w.jobs.send(Job::Paint(*place, lost_in_mist(), None));
                     }
                 }
             },
@@ -852,13 +1110,12 @@ impl Running {
         };
         // Not till the field has faded from sight.
         let hidden = w.height.is_some() && w.age > 0.8;
-        if let Reel::Filming(_, stage, left) = &mut w.reel
+        if let Reel::Filming(stage, left) = &mut w.reel
             && hidden
         {
             stage.swap(self);
             if std::mem::take(&mut stage.fresh) {
                 self.fresh_puppets();
-                self.effects.clear();
                 self.renderer.clear_particles();
             }
             if *left > BARE_FRAMES {
@@ -879,10 +1136,9 @@ impl Running {
             if *left == BARE_FRAMES || *left == 0 {
                 self.renderer.photograph();
             }
-            w.bare = *left < BARE_FRAMES;
             w.staged = true;
         }
-        let (staged, bare) = (w.staged, w.bare);
+        let (staged, bare) = (w.staged, w.bare_stage());
         self.war_scroll = Some(w);
         if staged && bare {
             (Duration::ZERO, Duration::ZERO)
@@ -895,7 +1151,7 @@ impl Running {
 
     /// Whether this frame is drawn with nobody on the field.
     pub(crate) fn bare_stage(&self) -> bool {
-        self.war_scroll.as_ref().is_some_and(|w| w.empties_field())
+        self.war_scroll.as_ref().is_some_and(|w| w.bare_stage())
     }
 
     /// How much faster the stage's time runs than the clock's, for a frame
@@ -917,7 +1173,7 @@ impl Running {
             return;
         };
         if std::mem::take(&mut w.staged)
-            && let Reel::Filming(k, mut stage, left) = std::mem::replace(&mut w.reel, Reel::Out)
+            && let Reel::Filming(mut stage, left) = std::mem::replace(&mut w.reel, Reel::Out)
         {
             let picture = self.renderer.take_photograph();
             // The first photograph, or the second that shows the bare field.
@@ -934,9 +1190,9 @@ impl Running {
                         figures_across: FIGURES_ACROSS,
                     });
                 }
-                (Some(bare), Some(mut photo)) => {
-                    sharpen(&mut photo, &bare);
-                    let _ = w.jobs.send(Job::Paint(w.shots[k].0, photo));
+                (Some(bare), Some(photo)) => {
+                    let place = w.shots[w.shot].0;
+                    let _ = w.jobs.send(Job::Paint(place, photo, Some(bare)));
                     done = true;
                 }
                 (None, taken) => w.taken = taken,
@@ -944,7 +1200,9 @@ impl Running {
             stage.swap(self);
             if done {
                 w.reel = Reel::Next;
-                self.effects.clear();
+                w.shot += 1;
+                // (Or it is there already, from before this one.)
+                w.past.get_or_insert(stage.world);
                 self.renderer.clear_particles();
             } else {
                 // (A frame the window skipped takes no photograph: again.)
@@ -952,7 +1210,7 @@ impl Running {
                     None => left.max(BARE_FRAMES + 1),
                     Some(_) => left.max(1),
                 };
-                w.reel = Reel::Filming(k, stage, left);
+                w.reel = Reel::Filming(stage, left);
             }
         }
         let asked = std::mem::take(&mut w.asked);
@@ -997,14 +1255,15 @@ impl Running {
         }
         self.ui.end_frame();
         hud::upload_ui(&mut self.renderer, &mut self.ui_quads, &self.ui.draw, scale);
+        if self.scroll_covers() {
+            self.renderer.set_covered([[0.0, 0.0, 1e6, 1e6]]);
+        }
     }
 
     /// Mouse and keys while the scroll hangs. True when the event is dealt
     /// with.
     pub(crate) fn war_scroll_event(&mut self, event: &WindowEvent) -> bool {
-        let size = self.window.inner_size();
-        let size = (size.width as f32, size.height as f32);
-        let side = gc_ui::war_scroll::SIDE as f32 * self.ui_scale();
+        let (size, side) = self.scroll_room();
         let cursor = self.input.cursor;
         let report = |r: &Running, code| r.bound_code(code) == KeyCode::KeyJ;
         let to_report = matches!(event, WindowEvent::KeyboardInput { event: key, .. }
@@ -1012,7 +1271,7 @@ impl Running {
         let Some(w) = &mut self.war_scroll else {
             return false;
         };
-        let (_, scale) = w.hung(size, side);
+        let (_, scale) = hung(size, side);
         let page = size.1 / scale * 0.8;
         match event {
             WindowEvent::CursorMoved { position, .. } => {
@@ -1085,32 +1344,12 @@ mod tests {
     use super::*;
 
     fn scroll(scenes: &[[f32; 3]], height: f32) -> WarScroll {
-        let (jobs, _) = channel();
         let (_, done) = channel();
         WarScroll {
-            jobs,
-            done,
             height: Some(height),
             places: scenes.to_vec(),
             ink: vec![None; scenes.len()],
-            shots: Vec::new(),
-            shot: 0,
-            replay: None,
-            reel: Reel::Out,
-            past: None,
-            staged: false,
-            bare: false,
-            taken: None,
-            age: 0.0,
-            top: -HEADROOM,
-            unrolled: 0.0,
-            by_itself: true,
-            wanted: 0.0,
-            held: None,
-            saving: false,
-            saved: None,
-            line: String::new(),
-            asked: ScrollEvent::None,
+            ..WarScroll::new(channel().0, done, Vec::new(), None)
         }
     }
 
@@ -1165,7 +1404,6 @@ mod tests {
 
     #[test]
     fn it_leaves_the_buttons_their_room() {
-        let w = scroll(&[], 8000.0);
         for (size, side) in [
             ((800.0, 600.0), 204.0),
             ((1280.0, 800.0), 204.0),
@@ -1173,7 +1411,7 @@ mod tests {
             ((3840.0, 2160.0), 408.0),
             ((3440.0, 1440.0), 204.0),
         ] {
-            let (left, scale) = w.hung(size, side);
+            let (left, scale) = hung(size, side);
             assert!(left >= 0.0);
             assert!(left + scale * 1440.0 <= size.0 - side + 1.0, "{size:?}");
             assert!(scale > 0.3);

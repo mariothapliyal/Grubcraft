@@ -142,7 +142,6 @@ pub struct Deeds {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FallenRegiment {
     pub tick: u32,
-    pub regiment: RegimentHandle,
     pub owner: PlayerId,
     pub unit: UnitId,
     pub at: Vec2,
@@ -533,7 +532,6 @@ impl Chronicle {
             if usize::from(victim.owner) < players && self.fallen.len() < MOST_KEPT {
                 self.fallen.push(FallenRegiment {
                     tick,
-                    regiment: h,
                     owner: victim.owner,
                     unit: victim.unit,
                     at: victim.at,

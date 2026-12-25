@@ -5894,6 +5894,7 @@ mod tests {
             include_str!("shaders/overlay.wgsl").to_string(),
             include_str!("shaders/covered.wgsl").to_string(),
             include_str!("shaders/ui.wgsl").to_string(),
+            include_str!("shaders/scroll.wgsl").to_string(),
             // The ground marks' passes (one text, no variants).
             include_str!("shaders/trample.wgsl").to_string(),
         ];

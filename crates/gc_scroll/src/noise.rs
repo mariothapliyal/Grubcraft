@@ -1,4 +1,5 @@
-//! Smooth random numbers over the plane, for paper grain and brush hairs.
+//! Smooth random numbers over the plane, for paper grain and brush hairs,
+//! and what else is done to whole grids of numbers.
 
 /// A number in 0..1 for a whole-number place.
 pub(crate) fn hash(x: i32, y: i32, seed: u32) -> f32 {
@@ -41,6 +42,49 @@ pub(crate) fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
 
 pub(crate) fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+/// A grid `size` cells wide and tall read at `x`, `y` (cell middles on whole
+/// numbers), blended between the four cells about it.
+pub(crate) fn between<const N: usize>(
+    size: (usize, usize),
+    x: f32,
+    y: f32,
+    cell: impl Fn(usize, usize) -> [f32; N],
+) -> [f32; N] {
+    let x = x.clamp(0.0, size.0 as f32 - 1.0);
+    let y = y.clamp(0.0, size.1 as f32 - 1.0);
+    let (ix, iy) = (x as usize, y as usize);
+    let (jx, jy) = ((ix + 1).min(size.0 - 1), (iy + 1).min(size.1 - 1));
+    let (a, b, c, d) = (cell(ix, iy), cell(jx, iy), cell(ix, jy), cell(jx, jy));
+    let (s, t) = (x - ix as f32, y - iy as f32);
+    std::array::from_fn(|i| mix(mix(a[i], b[i], s), mix(c[i], d[i], s), t))
+}
+
+/// A blur of about `r` pixels, twice over a box.
+pub(crate) fn blurred(src: &[f32], w: usize, r: usize) -> Vec<f32> {
+    let h = src.len() / w;
+    let mut a = src.to_vec();
+    for _ in 0..2 {
+        // Along the rows, then (turned over) along the columns.
+        for (w, h) in [(w, h), (h, w)] {
+            let mut out = vec![0.0; a.len()];
+            for y in 0..h {
+                let row = &a[y * w..(y + 1) * w];
+                let mut sum = row[0] * (r + 1) as f32;
+                for k in 0..r {
+                    sum += row[k.min(w - 1)];
+                }
+                for x in 0..w {
+                    sum += row[(x + r).min(w - 1)];
+                    sum -= if x > r { row[x - r - 1] } else { row[0] };
+                    out[x * h + y] = sum / (2 * r + 1) as f32;
+                }
+            }
+            a = out;
+        }
+    }
+    a
 }
 
 /// Do `work` on every row of `pixels` (`across` of them to a row), a band of

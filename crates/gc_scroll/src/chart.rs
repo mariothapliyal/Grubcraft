@@ -7,7 +7,7 @@ use gc_type::Face;
 use glam::Vec2;
 
 use crate::canvas::{Area, CINNABAR, Canvas, Hand, Ink, SUMI, Side, pigment};
-use crate::noise::{fbm, hash, mix, noise, smoothstep};
+use crate::noise::{between, blurred, fbm, hash, mix, noise, smoothstep};
 use crate::{Land, Tale};
 
 /// The river's blue-grey, and the woods' green-black.
@@ -19,17 +19,9 @@ impl Land {
     /// `field` read between its samples at `x`, `y` in 0 to 1.
     fn read(&self, field: &[f32], x: f32, y: f32) -> f32 {
         let n = self.side as f32;
-        let fx = (x * n - 0.5).clamp(0.0, n - 1.0);
-        let fy = (y * n - 0.5).clamp(0.0, n - 1.0);
-        let (ix, iy) = (fx as usize, fy as usize);
-        let (jx, jy) = ((ix + 1).min(self.side - 1), (iy + 1).min(self.side - 1));
-        let at = |x: usize, y: usize| field[y * self.side + x];
-        let (s, t) = (fx - ix as f32, fy - iy as f32);
-        mix(
-            mix(at(ix, iy), at(jx, iy), s),
-            mix(at(ix, jy), at(jx, jy), s),
-            t,
-        )
+        between((self.side, self.side), x * n - 0.5, y * n - 0.5, |x, y| {
+            [field[y * self.side + x]]
+        })[0]
     }
 
     fn sound(&self) -> bool {
@@ -44,7 +36,8 @@ impl Land {
 }
 
 /// Draw the map of `tale` into the square `a`.
-pub fn draw(canvas: &mut Canvas, a: Area, land: &Land, tale: &Tale) {
+pub fn draw(canvas: &mut Canvas, a: Area, tale: &Tale) {
+    let land = &tale.land;
     if !land.sound() {
         return;
     }
@@ -71,8 +64,8 @@ pub fn draw(canvas: &mut Canvas, a: Area, land: &Land, tale: &Tale) {
     let wet: Vec<f32> = (land.water.iter())
         .map(|&d| f32::from(u8::from(d > 0.0)))
         .collect();
-    let shore = soften(&wet, land.side, 2);
-    let broad = soften(&wet, land.side, 5);
+    let shore = blurred(&wet, land.side, 2);
+    let broad = blurred(&wet, land.side, 5);
 
     // The washes: high ground, the shaded sides of hills, and water.
     canvas.glaze(a, |x, y| {
@@ -241,52 +234,17 @@ fn curve(way: &[Vec2]) -> Vec<Vec2> {
     for k in 0..way.len().saturating_sub(1) as isize {
         for s in 0..8 {
             let t = s as f32 / 8.0;
-            out.push(at(k - 1).catmull(at(k), at(k + 1), at(k + 2), t));
+            out.push(catmull(at(k - 1), at(k), at(k + 1), at(k + 2), t));
         }
     }
     out.extend(way.last());
     out
 }
 
-trait Catmull {
-    fn catmull(self, b: Vec2, c: Vec2, d: Vec2, t: f32) -> Vec2;
-}
-
-impl Catmull for Vec2 {
-    /// Between `b` and `c`, with `self` before them and `d` after.
-    fn catmull(self, b: Vec2, c: Vec2, d: Vec2, t: f32) -> Vec2 {
-        let a = self;
-        0.5 * (2.0 * b
-            + (c - a) * t
-            + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t
-            + (3.0 * b - a - 3.0 * c + d) * t * t * t)
-    }
-}
-
-/// Each cell as the mean of those within `r` of it, twice over.
-fn soften(field: &[f32], side: usize, r: usize) -> Vec<f32> {
-    let mut from = field.to_vec();
-    for _ in 0..2 {
-        for along in [true, false] {
-            let mut to = vec![0.0; from.len()];
-            for a in 0..side {
-                for b in 0..side {
-                    let (lo, hi) = (b.saturating_sub(r), (b + r).min(side - 1));
-                    let sum: f32 = (lo..=hi)
-                        .map(|c| {
-                            if along {
-                                from[a * side + c]
-                            } else {
-                                from[c * side + a]
-                            }
-                        })
-                        .sum();
-                    let k = if along { a * side + b } else { b * side + a };
-                    to[k] = sum / (hi - lo + 1) as f32;
-                }
-            }
-            from = to;
-        }
-    }
-    from
+/// Between `b` and `c`, with `a` before them and `d` after.
+fn catmull(a: Vec2, b: Vec2, c: Vec2, d: Vec2, t: f32) -> Vec2 {
+    0.5 * (2.0 * b
+        + (c - a) * t
+        + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t
+        + (3.0 * b - a - 3.0 * c + d) * t * t * t)
 }

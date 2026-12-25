@@ -59,7 +59,6 @@ impl Area {
 pub enum Side {
     Left,
     Middle,
-    Right,
 }
 
 /// A run of writing: face, pixels to the em and ink.
@@ -83,9 +82,14 @@ impl Hand {
         steps as f32 * gc_type::STEP * self.size / 100.0
     }
 
-    /// `text` broken into lines no wider than `room`, the first ones narrower
-    /// by `inset` for `inset_lines` of them (round a tall first letter).
-    pub fn wrap(&self, text: &str, room: f32, inset: f32, inset_lines: usize) -> Vec<String> {
+    /// `text` broken into lines no wider than `room`.
+    pub fn wrap(&self, text: &str, room: f32) -> Vec<String> {
+        self.wrap_round(text, room, 0.0, 0)
+    }
+
+    /// The same, the first `inset_lines` narrower by `inset` (round a tall
+    /// first letter).
+    pub fn wrap_round(&self, text: &str, room: f32, inset: f32, inset_lines: usize) -> Vec<String> {
         let mut lines = Vec::new();
         let mut line = String::new();
         for word in text.split_whitespace() {
@@ -110,6 +114,22 @@ impl Hand {
             lines.push(line);
         }
         lines
+    }
+}
+
+/// Every pixel the letters of `text` touch, and how much of it, from `x` on
+/// with their feet on `y`.
+fn glyphs(hand: Hand, x: f32, y: f32, text: &str, mut dab: impl FnMut(i32, i32, f32)) {
+    let mut pen = x;
+    for ch in text.chars() {
+        if let Some(g) = gc_type::rasterize(hand.face, ch, hand.size, pen.fract()) {
+            let (left, top) = (pen.floor() as i32 + g.left, y as i32 + g.top);
+            for (k, &c) in (0u32..).zip(&g.coverage).filter(|(_, c)| **c > 0) {
+                let (px, py) = ((k % g.width) as i32, (k / g.width) as i32);
+                dab(left + px, top + py, f32::from(c) / 255.0);
+            }
+        }
+        pen += hand.width(ch.encode_utf8(&mut [0; 4]));
     }
 }
 
@@ -284,55 +304,29 @@ impl Canvas {
     /// A line of writing with its letters' feet on `y`. Gives back its width.
     pub fn write(&mut self, hand: Hand, x: f32, y: f32, side: Side, text: &str) -> f32 {
         let wide = hand.width(text);
-        let mut pen = match side {
+        let from = match side {
             Side::Left => x,
             Side::Middle => x - wide * 0.5,
-            Side::Right => x - wide,
         };
-        for ch in text.chars() {
-            if let Some(g) = gc_type::rasterize(hand.face, ch, hand.size, pen.fract()) {
-                let (left, top) = (pen.floor() as i32 + g.left, y as i32 + g.top);
-                for (k, &c) in g.coverage.iter().enumerate() {
-                    if c == 0 {
-                        continue;
-                    }
-                    let px = left + (k as u32 % g.width) as i32;
-                    let py = top + (k as u32 / g.width) as i32;
-                    // Ink soaks unevenly into the paper.
-                    let soak = 0.80 + 0.20 * noise(px as f32 * 0.3, py as f32 * 0.3, 77);
-                    self.dab(px, py, f32::from(c) / 255.0 * soak, hand.ink);
-                }
-            }
-            pen += hand.width(ch.encode_utf8(&mut [0; 4]));
-        }
+        glyphs(hand, from, y, text, |px, py, much| {
+            // Ink soaks unevenly into the paper.
+            let soak = 0.80 + 0.20 * noise(px as f32 * 0.3, py as f32 * 0.3, 77);
+            self.dab(px, py, much * soak, hand.ink);
+        });
         wide
     }
 
     /// Writing in paper colour, cut out of a seal: gives back light instead
     /// of taking it.
     fn cut(&mut self, hand: Hand, x: f32, y: f32, text: &str) {
-        let mut pen = x - hand.width(text) * 0.5;
-        for ch in text.chars() {
-            if let Some(g) = gc_type::rasterize(hand.face, ch, hand.size, pen.fract()) {
-                for (k, &c) in g.coverage.iter().enumerate() {
-                    let px = pen.floor() as i32 + g.left + (k as u32 % g.width) as i32;
-                    let py = y as i32 + g.top + (k as u32 / g.width) as i32;
-                    if c == 0
-                        || px < 0
-                        || py < 0
-                        || px >= self.width as i32
-                        || py >= self.height as i32
-                    {
-                        continue;
-                    }
-                    let at = &mut self.rgb[py as usize * self.width + px as usize];
-                    let t = f32::from(c) / 255.0 * 0.94;
-                    let paper = [240.0, 226.0, 196.0];
-                    *at = std::array::from_fn(|i| mix(f32::from(at[i]), paper[i], t) as u8);
-                }
+        let (w, h) = (self.width as i32, self.height as i32);
+        glyphs(hand, x - hand.width(text) * 0.5, y, text, |px, py, much| {
+            if (0..w).contains(&px) && (0..h).contains(&py) {
+                let at = &mut self.rgb[(py * w + px) as usize];
+                let paper = [240.0, 226.0, 196.0];
+                *at = std::array::from_fn(|i| mix(f32::from(at[i]), paper[i], much * 0.94) as u8);
             }
-            pen += hand.width(ch.encode_utf8(&mut [0; 4]));
-        }
+        });
     }
 
     /// A seal pressed in cinnabar: `words` one under the other, cut out of a

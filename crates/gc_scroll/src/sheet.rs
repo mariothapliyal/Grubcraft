@@ -16,7 +16,7 @@ use crate::{Dye, Photo, Tale, Weave, chart, jpeg};
 /// The picture's width, in pixels.
 pub const SHEET: usize = 1440;
 /// The paper's left and right edges on it: silk either side.
-pub const PAPER: (i32, i32) = (112, SHEET as i32 - 112);
+const PAPER: (i32, i32) = (112, SHEET as i32 - 112);
 /// The silk's own edges: the rollers stick out past it.
 pub const SILK: (i32, i32) = (44, SHEET as i32 - 44);
 /// How tall the roller at the foot is, with the silk below the paper.
@@ -101,8 +101,7 @@ fn mount(canvas: &mut Canvas, foot: i32, tale: &Tale) {
     let grey = 0.3 * base[0] + 0.59 * base[1] + 0.11 * base[2];
     let deep: [f32; 3] = base.map(|v| (mix(grey, v, 0.72) * 92.0 + 16.0).min(120.0));
     let gold = [196.0, 158.0, 92.0];
-    let silk = Area::new(SILK.0, 0, SILK.1 - SILK.0, height - ROLLER / 2);
-    canvas.fill(silk, |x, y| {
+    let silk = |x: i32, y: i32| {
         let thread = 0.93 + 0.07 * ((x + y) & 1) as f32 + 0.06 * (hash(x, y / 3, seed) - 0.5);
         let worn = 0.90 + 0.2 * fbm(x as f32 * 0.01, y as f32 * 0.01, 3, seed ^ 9);
         let figure = woven(tale.weave, x as f32, y as f32) * 0.52;
@@ -115,9 +114,19 @@ fn mount(canvas: &mut Canvas, foot: i32, tale: &Tale) {
             .max(y - foot);
         let under = mix(0.62, 1.0, smoothstep(0.0, 12.0, near as f32));
         std::array::from_fn(|i| mix(deep[i], gold[i], figure) * thread * worn * hem * under)
-    });
-    // A narrow gold ribbon round the paper.
+    };
+    // All round the paper, but not where the paper will hide it.
     let (l, r) = PAPER;
+    let end = height - ROLLER / 2;
+    let wide = SILK.1 - SILK.0;
+    let sides =
+        [(SILK.0, l), (r, SILK.1)].map(|(x, to)| Area::new(x, SILK_TOP, to - x, foot - SILK_TOP));
+    canvas.fill(Area::new(SILK.0, 0, wide, SILK_TOP), silk);
+    canvas.fill(Area::new(SILK.0, foot, wide, end - foot), silk);
+    for a in sides {
+        canvas.fill(a, silk);
+    }
+    // A narrow gold ribbon round the paper.
     let band = Area::new(l - 9, SILK_TOP - 9, r - l + 18, foot - SILK_TOP + 18);
     canvas.fill(band, |x, y| {
         let k = 0.80 + 0.2 * (((x + y) / 3) & 1) as f32;
@@ -128,6 +137,9 @@ fn mount(canvas: &mut Canvas, foot: i32, tale: &Tale) {
     // Old paper is browner towards its edges.
     canvas.glaze(paper, |x, y| {
         let rim = (x - l).min(r - 1 - x).min(y - SILK_TOP).min(foot - 1 - y) as f32;
+        if rim >= 94.0 {
+            return (0.0, [1.0; 3]);
+        }
         let wob = fbm(x as f32 * 0.02, y as f32 * 0.02, 3, seed ^ 15) * 60.0;
         (
             0.30 * smoothstep(70.0, 0.0, rim + wob - 24.0),
@@ -255,15 +267,13 @@ impl<'a> Desk<'a> {
     fn all(&mut self, tale: &Tale) {
         self.head(tale);
         self.passage(&tale.opening);
-        if let Some(land) = &tale.land {
-            self.y += 34.0;
-            let side = 1090;
-            let a = Area::new((SHEET as i32 - side) / 2, self.y as i32, side, side);
-            if let Some(c) = &mut self.canvas {
-                chart::draw(c, a, land, tale);
-            }
-            self.y += side as f32 + 10.0;
+        self.y += 34.0;
+        let side = 1090;
+        let a = Area::new((SHEET as i32 - side) / 2, self.y as i32, side, side);
+        if let Some(c) = &mut self.canvas {
+            chart::draw(c, a, tale);
         }
+        self.y += side as f32 + 10.0;
         for (k, b) in tale.battles.iter().enumerate() {
             self.heading(Some(k + 1), &b.heading, &b.when);
             if tale.pictured {
@@ -328,7 +338,7 @@ impl<'a> Desk<'a> {
         let room = TEXT.1 - TEXT.0 - 10.0;
         // The title in one line, or two when it is long.
         let hand = Hand::new(Face::Title, 104.0, SUMI);
-        let lines = hand.wrap(&tale.title, room, 0.0, 0);
+        let lines = hand.wrap(&tale.title, room);
         for line in &lines {
             let hand = Self::fit(Face::Title, 104.0, SUMI, line, room);
             self.write(hand, MIDDLE, self.y, Side::Middle, line);
@@ -430,7 +440,7 @@ impl<'a> Desk<'a> {
         let letter = first.to_string();
         let inset = tall.width(&letter) + 14.0;
         let hand = Hand::new(Face::Book, BOOK, SUMI);
-        let lines = hand.wrap(chars.as_str(), TEXT.1 - TEXT.0, inset, 2);
+        let lines = hand.wrap_round(chars.as_str(), TEXT.1 - TEXT.0, inset, 2);
         let top = self.y;
         self.write(tall, TEXT.0 - 4.0, top + LINE + 1.0, Side::Left, &letter);
         let last = lines.len().saturating_sub(1);
@@ -445,6 +455,14 @@ impl<'a> Desk<'a> {
             self.y += LINE;
         }
         self.y = self.y.max(top + 2.0 * LINE) - 14.0;
+    }
+
+    /// `text` in as many lines as it takes.
+    fn lines(&mut self, hand: Hand, x: f32, side: Side, room: f32, text: &str) {
+        for line in hand.wrap(text, room) {
+            self.write(hand, x, self.y, side, &line);
+            self.y += LINE;
+        }
     }
 
     /// A line stretched to `room` between its words.
@@ -474,10 +492,13 @@ impl<'a> Desk<'a> {
         if let Some(c) = &mut self.canvas {
             c.blot(at, 8.0, CINNABAR, 0.9, seed);
         }
-        for line in hand.wrap(text, TEXT.1 - TEXT.0 - 46.0, 0.0, 0) {
-            self.write(hand, TEXT.0 + 46.0, self.y, Side::Left, &line);
-            self.y += LINE;
-        }
+        self.lines(
+            hand,
+            TEXT.0 + 46.0,
+            Side::Left,
+            TEXT.1 - TEXT.0 - 46.0,
+            text,
+        );
         self.y -= 30.0;
     }
 
@@ -534,10 +555,7 @@ impl<'a> Desk<'a> {
         self.write(hand, from, self.y, Side::Left, &hero.name);
         self.y += 56.0;
         let hand = Hand::new(Face::Book, BOOK, SUMI);
-        for line in hand.wrap(&hero.words, room, 0.0, 0) {
-            self.write(hand, from, self.y, Side::Left, &line);
-            self.y += LINE;
-        }
+        self.lines(hand, from, Side::Left, room, &hero.words);
         self.y = self.y.max(top + side as f32);
     }
 
@@ -547,10 +565,7 @@ impl<'a> Desk<'a> {
         self.write(hand, MIDDLE, self.y, Side::Middle, title);
         self.y += 46.0;
         let hand = Hand::new(Face::Book, BOOK, SUMI);
-        for line in hand.wrap(words, TEXT.1 - TEXT.0 - 80.0, 0.0, 0) {
-            self.write(hand, MIDDLE, self.y, Side::Middle, &line);
-            self.y += LINE;
-        }
+        self.lines(hand, MIDDLE, Side::Middle, TEXT.1 - TEXT.0 - 80.0, words);
         self.y -= 34.0;
     }
 
@@ -575,10 +590,13 @@ impl<'a> Desk<'a> {
         }
         self.y += 62.0;
         let hand = Hand::new(Face::Book, BOOK, SUMI);
-        for line in hand.wrap(&lost.words, TEXT.1 - TEXT.0 - 60.0, 0.0, 0) {
-            self.write(hand, MIDDLE, self.y, Side::Middle, &line);
-            self.y += LINE;
-        }
+        self.lines(
+            hand,
+            MIDDLE,
+            Side::Middle,
+            TEXT.1 - TEXT.0 - 60.0,
+            &lost.words,
+        );
         self.y -= 36.0;
     }
 

@@ -2866,7 +2866,7 @@ impl Running {
         // Every model is in: arrows, standards and chips among them.
         if let Some(art) = &mut self.art {
             art.finish();
-            if self.war_scroll.as_ref().is_some_and(|w| w.empties_field()) {
+            if self.war_scroll.as_ref().is_some_and(|w| w.bare_stage()) {
                 art.soldiers.clear();
                 art.batches.clear();
             }
@@ -2963,7 +2963,7 @@ impl Running {
         );
         self.tend_ruins(
             dt.as_secs_f32() * fx_speed,
-            live && !viewing && !self.commander && !staged,
+            live && !viewing && !self.commander,
             &cull,
         );
         if live && !viewing && !self.commander {
@@ -3615,9 +3615,12 @@ impl Running {
             now_drawn.shed >= gc_render::SHED_MARKS_AT,
             |tile| reveal || fog.sees_tile(tile),
         );
-        self.renderer
-            .stamp_ground([view_focus.x, view_focus.y], &stamps);
-        self.scars.resolve(&self.renderer.take_resolved_marks());
+        // (Nor does the past leave a second set of its marks.)
+        if !staged {
+            self.renderer
+                .stamp_ground([view_focus.x, view_focus.y], &stamps);
+            self.scars.resolve(&self.renderer.take_resolved_marks());
+        }
         let lights = self.lights.frame(
             dt.as_secs_f32() * fx_speed,
             glows,

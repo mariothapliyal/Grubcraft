@@ -70,6 +70,7 @@ grubcraft/
 │  ├─ gc_net/        transport, lockstep turns, lobby protocol, discovery
 │  ├─ gc_present/    interpolation, soldier puppets, effects triggers       (later)
 │  ├─ gc_render/     wgpu renderer: terrain, instancing, VAT, fog, UI batch
+│  ├─ gc_scroll/     the war scroll at a match's end, painted into one tall picture (docs/54)
 │  ├─ gc_type/       the interface's two typefaces: measures and glyph rasteriser
 │  ├─ gc_ui/         game UI (immediate mode; menus, lobby, settings, battle HUD minimap and army tray built)
 │  ├─ gc_audio/      mixer, voices, ADPCM decoder, music layers, cpal output

@@ -248,10 +248,14 @@ impl Running {
         self.post_game_auto = false;
     }
 
+    /// Whether the match report or the war scroll covers the field.
+    pub(crate) fn report_up(&self) -> bool {
+        self.post_game.is_some() || self.reading_scroll()
+    }
+
     /// Queue the screen to open by itself, once per match.
     pub(crate) fn post_game_soon(&mut self) {
-        let open = self.post_game.is_some() || self.reading_scroll();
-        if !self.post_game_auto && self.post_game_due.is_none() && !open {
+        if !self.post_game_auto && self.post_game_due.is_none() && !self.report_up() {
             self.post_game_due = Some(Instant::now() + OPEN_AFTER);
         }
     }

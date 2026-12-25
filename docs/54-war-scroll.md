@@ -22,7 +22,7 @@ When a match is decided, a long ink scroll unrolls over the field and tells its 
 The scenes are the match, not drawings of it.
 
 1. **Wind.** The recording is played forward on a thread (`gc_match::rebuild`) to 3.2 seconds before the battle's worst moment. Scenes are taken in time order, each wound on from the last.
-2. **Stage.** Behind the scroll the past world is swapped for the live one for the length of a frame (`Stage` in `gc_game/src/war_scroll.rs`), so every part of the game draws it as it draws a match: models, blows, blood, weather. What remembers things between frames (news, sounds, marks, effects) is swapped with it, so nothing of the past leaks into the match.
+2. **Stage.** Behind the scroll the past world is swapped for the live one for the length of a frame (`Stage` in `gc_game/src/war_scroll.rs`), so every part of the game draws it as it draws a match: models, blows, blood, weather. What remembers things between frames (news, sounds, effects, the sky, villagers) is swapped with it, so nothing of the past leaks into the match: `Stage::swap` names every field of the game, and a new one does not compile until it is put on one side or the other. The weather is that moment's, at rest. The ground is not: woods felled and earth worn later in the match are felled and worn in the scene too.
 3. **Photograph.** The camera stands low beside the two nearest foes, side on to their lines, where nothing is in the way. After 40 frames of 80 milliseconds of game time one is copied out before the interface is drawn. Five more frames of the same instant are drawn with nobody on the field, and the last is copied too: the difference is who stood where.
 4. **Paint.** A thread of its own (`gc_scroll`) lays the picture on the paper: the ground in broad pale washes, the figures with a finer brush, in outline and a wash of their side's colour, and what is far off left to the mist.
 
@@ -38,7 +38,7 @@ The match was already over, so nothing is captured or kept while it is played be
 | The hanging sheet with its rollers | `gc_render/src/scroll.rs`, `shaders/scroll.wgsl` |
 | The buttons beside it | `gc_ui/src/war_scroll.rs` |
 
-- The sheet reaches the graphics card in strips of 1,000 rows, one a frame at most.
+- The sheet reaches the graphics card in strips of 1,000 rows, one a frame at most. Once it hides the whole field, nothing of the field is shaded except while a scene is filmed.
 - The JPEG encoder is our own (`gc_scroll/src/jpeg.rs`): the picture files we already read are PNG, and a PNG of the scroll is over 30 MB.
 - The tale is set in IM Fell English (`gc_type`'s `Face::Book`).
 

@@ -21,7 +21,7 @@ pub mod sheet;
 
 use glam::Vec2;
 
-pub use sheet::{PAPER, SHEET, Scroll};
+pub use sheet::{SHEET, Scroll};
 
 /// A dye or a team's colour, sRGB.
 pub type Dye = [u8; 3];
@@ -132,7 +132,7 @@ pub struct Tale {
     pub silk: Dye,
     pub weave: Weave,
     pub opening: String,
-    pub land: Option<Land>,
+    pub land: Land,
     pub towns: Vec<Mark>,
     pub marches: Vec<March>,
     /// In the order they were fought.

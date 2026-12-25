@@ -8,7 +8,7 @@
 
 use crate::Photo;
 use crate::canvas::{Area, Canvas, Ink};
-use crate::noise::{by_rows, fbm, mix, noise, smoothstep};
+use crate::noise::{between, blurred, by_rows, fbm, mix, noise, smoothstep};
 
 /// How a picture is painted.
 #[derive(Clone, Copy, Debug)]
@@ -63,46 +63,10 @@ fn fitted(photo: &Photo, w: usize, h: usize) -> Vec<Px> {
 }
 
 fn sample(photo: &Photo, x: f32, y: f32) -> Px {
-    let x = x.clamp(0.0, photo.width as f32 - 1.0);
-    let y = y.clamp(0.0, photo.height as f32 - 1.0);
-    let (ix, iy) = (x as usize, y as usize);
-    let (jx, jy) = (
-        (ix + 1).min(photo.width - 1),
-        (iy + 1).min(photo.height - 1),
-    );
-    let (u, v) = (x - ix as f32, y - iy as f32);
-    let at = |x: usize, y: usize, i: usize| f32::from(photo.rgba[(y * photo.width + x) * 4 + i]);
-    std::array::from_fn(|i| {
-        let top = mix(at(ix, iy, i), at(jx, iy, i), u);
-        let foot = mix(at(ix, jy, i), at(jx, jy, i), u);
-        mix(top, foot, v)
+    between((photo.width, photo.height), x, y, |x, y| {
+        let at = (y * photo.width + x) * 4;
+        std::array::from_fn(|i| f32::from(photo.rgba[at + i]))
     })
-}
-
-/// A blur of about `r` pixels, twice over a box.
-fn blurred(src: &[f32], w: usize, r: usize) -> Vec<f32> {
-    let h = src.len() / w;
-    let mut a = src.to_vec();
-    for _ in 0..2 {
-        // Along the rows, then (turned over) along the columns.
-        for (w, h) in [(w, h), (h, w)] {
-            let mut out = vec![0.0; a.len()];
-            for y in 0..h {
-                let row = &a[y * w..(y + 1) * w];
-                let mut sum = row[0] * (r + 1) as f32;
-                for k in 0..r {
-                    sum += row[k.min(w - 1)];
-                }
-                for x in 0..w {
-                    sum += row[(x + r).min(w - 1)];
-                    sum -= if x > r { row[x - r - 1] } else { row[0] };
-                    out[x * h + y] = sum / (2 * r + 1) as f32;
-                }
-            }
-            a = out;
-        }
-    }
-    a
 }
 
 /// Sums over every rectangle from the top left corner: of the colours, and
@@ -143,8 +107,7 @@ impl Sums {
 }
 
 /// Each pixel as the calmest of the four corners round it.
-fn patches(px: &[Px], w: usize, h: usize, r: i32) -> Vec<Px> {
-    let sums = Sums::new(px, w, h);
+fn patches(sums: &Sums, w: usize, h: usize, r: i32) -> Vec<Px> {
     let mut out = vec![[0.0; 3]; w * h];
     by_rows(&mut out, w, |y, row| {
         for (x, px) in row.iter_mut().enumerate() {
@@ -221,14 +184,11 @@ impl<'a, T: Copy> Overlay<'a, T> {
 
     /// `N` values of a cell, blended between the four about a pixel.
     fn at<const N: usize>(&self, x: usize, y: usize, of: impl Fn(T) -> [f32; N]) -> [f32; N] {
-        let fx = (self.from.0 + x as f32 * self.step.0).clamp(0.0, self.across as f32 - 1.0);
-        let fy = (self.from.1 + y as f32 * self.step.1).clamp(0.0, self.down as f32 - 1.0);
-        let (ix, iy) = (fx as usize, fy as usize);
-        let (jx, jy) = ((ix + 1).min(self.across - 1), (iy + 1).min(self.down - 1));
-        let cell = |x: usize, y: usize| of(self.cells[y * self.across + x]);
-        let (a, b, c, d) = (cell(ix, iy), cell(jx, iy), cell(ix, jy), cell(jx, jy));
-        let (s, t) = (fx - ix as f32, fy - iy as f32);
-        std::array::from_fn(|i| mix(mix(a[i], b[i], s), mix(c[i], d[i], s), t))
+        let u = self.from.0 + x as f32 * self.step.0;
+        let v = self.from.1 + y as f32 * self.step.1;
+        between((self.across, self.down), u, v, |x, y| {
+            of(self.cells[y * self.across + x])
+        })
     }
 }
 
@@ -274,8 +234,9 @@ pub fn paint(photo: &Photo, w: usize, h: usize, how: Manner) -> Painted {
     } else {
         how.patch
     };
-    let flat = patches(&sharp, w, h, fine);
-    let ground = (folk.as_ref()).map(|_| patches(&sharp, w, h, how.patch * 2));
+    let sums = Sums::new(&sharp, w, h);
+    let flat = patches(&sums, w, h, fine);
+    let ground = (folk.as_ref()).map(|_| patches(&sums, w, h, how.patch * 2));
     by_rows(&mut glaze, w, |y, row| {
         for (x, out) in row.iter_mut().enumerate() {
             let k = y * w + x;
@@ -381,6 +342,10 @@ fn rim(x: f32, y: f32, w: f32, h: f32, ragged: f32, seed: u32) -> f32 {
     }
     let side = x.min(w - x);
     let foot = y.min(h - y);
+    // (Further in than it ever frays: 2.4 times `ragged`, and the ramp.)
+    if side.min(foot) > ragged * 2.1 + 20.0 {
+        return 1.0;
+    }
     // The brush went across: long streaks at the sides, waves above and below.
     let streaks = fbm(x * 0.012, y * 0.16, 3, seed ^ 61);
     let waves = fbm(x * 0.013, y * 0.03, 4, seed ^ 71);

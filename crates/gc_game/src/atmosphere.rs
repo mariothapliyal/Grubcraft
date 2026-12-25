@@ -647,6 +647,27 @@ impl Atmosphere {
         self.storm = Storm::new();
     }
 
+    /// The air of the same match at another moment, under `sky` and at rest:
+    /// what falls has settled, what is wet has soaked and what froze is ice.
+    pub fn at_rest(&self, sky: SkyView, map: &Map) -> Atmosphere {
+        let mut air = Atmosphere {
+            preset: self.preset,
+            forced: self.forced,
+            weather: self.weather,
+            fade: self.fade,
+            season_flag: self.season_flag,
+            weather_preview: self.weather_preview,
+            look_preview: self.look_preview,
+            ..Atmosphere::new(self.look_flag, None)
+        };
+        air.follow(sky);
+        air.look(1e4, map, Vec2::ZERO, 1.0, false);
+        // (The lands' shares start right where the camera is.)
+        air.shares = None;
+        air.storm = Storm::new();
+        air
+    }
+
     /// F9: the next prepared look.
     pub fn next_preset(&mut self) {
         self.look_preview = true;

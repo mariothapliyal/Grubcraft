@@ -5,6 +5,8 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::particle_atlas::halve;
+
 /// The sheet's width, in pixels.
 pub const SCROLL_WIDE: u32 = 1440;
 /// The rows of the sheet one strip holds.
@@ -42,17 +44,8 @@ impl ScrollStrip {
         let mut mips = vec![full];
         let (mut w, mut h) = (wide, ROWS as usize);
         for _ in 1..MIPS {
-            let from = &mips[mips.len() - 1];
-            let mut to = Vec::with_capacity(w * h);
-            for y in 0..h / 2 {
-                for x in 0..w / 2 {
-                    for i in 0..4 {
-                        let at = |dx, dy| u32::from(from[((2 * y + dy) * w + 2 * x + dx) * 4 + i]);
-                        to.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8);
-                    }
-                }
-            }
-            mips.push(to);
+            let half = halve(&mips[mips.len() - 1], w, h);
+            mips.push(half);
             (w, h) = (w / 2, h / 2);
         }
         ScrollStrip { k, mips }
@@ -339,17 +332,5 @@ mod tests {
         for (level, m) in (0..).zip(&strip.mips) {
             assert_eq!(m.len() as u32, (SCROLL_WIDE >> level) * (ROWS >> level) * 4);
         }
-    }
-
-    #[test]
-    fn the_shader_is_sound() {
-        let module = naga::front::wgsl::parse_str(include_str!("shaders/scroll.wgsl"))
-            .unwrap_or_else(|e| panic!("{e}"));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
-        )
-        .validate(&module)
-        .expect("a sound shader");
     }
 }

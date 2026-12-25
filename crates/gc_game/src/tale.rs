@@ -11,10 +11,11 @@ use gc_sim::{PlayerId, RegimentHandle, TICKS_PER_SECOND, Verdict, Win, World};
 use glam::Vec2;
 
 use crate::convert::from_fx_vec;
+use crate::river_watch::capitalised as cap;
 use crate::{buildings, hamlet_marks, river_watch};
 
 /// The most battles a scroll tells of: the biggest.
-const MOST_BATTLES: usize = 5;
+pub(crate) const MOST_BATTLES: usize = 5;
 /// The most lines under "What Else Befell".
 const MOST_CHANCES: usize = 6;
 /// The map's picture is painted from so many samples a side.
@@ -134,14 +135,6 @@ fn times(n: u32) -> String {
     }
 }
 
-/// `text` as a sentence begins.
-fn cap(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |c| {
-        c.to_uppercase().collect::<String>() + chars.as_str()
-    })
-}
-
 /// "Mario", "Mario and Luigi", "Mario, Luigi and Wario".
 fn list(names: &[String]) -> String {
     crate::post_game::join_names(names)
@@ -150,6 +143,11 @@ fn list(names: &[String]) -> String {
 /// "the seventh minute".
 fn minute(tick: u32) -> String {
     format!("the {} minute", ordinal(tick / (60 * TICKS_PER_SECOND) + 1))
+}
+
+/// "Brackwater" of "the Brackwater".
+fn bare(name: &str) -> &str {
+    name.trim_start_matches("the ")
 }
 
 /// A span of time: "forty seconds", "three minutes".
@@ -227,10 +225,14 @@ impl Teller<'_> {
             })
     }
 
-    /// One of several ways of saying it, the same each time for `k`.
-    fn say<'t>(&self, k: u32, ways: &[&'t str]) -> &'t str {
+    /// One of `ways` of saying it, the same each time for `k`.
+    fn pick(&self, k: u32, ways: usize) -> usize {
         let h = (self.seed ^ k.wrapping_mul(0x9E37_79B9)).wrapping_mul(0x85EB_CA6B);
-        ways[(h >> 13) as usize % ways.len()]
+        (h >> 13) as usize % ways
+    }
+
+    fn say<'t>(&self, k: u32, ways: &[&'t str]) -> &'t str {
+        ways[self.pick(k, ways.len())]
     }
 
     fn place(&self, at: Vec2) -> Place {
@@ -272,9 +274,7 @@ impl Teller<'_> {
             p.y as usize * map.tiles as usize + p.x as usize
         };
         let around = || (0..24).map(|k| Vec2::from_angle(k as f32 * 2.4) * (2.0 + 0.45 * k as f32));
-        let wooded = around()
-            .filter(|&d| map.cover.get(tile(d)) == Some(&(gc_sim::Cover::Wood as u8)))
-            .count();
+        let wooded = around().filter(|&d| map.is_wood(tile(d))).count();
         if wooded >= 9 {
             return Place::Woods;
         }
@@ -324,18 +324,17 @@ impl Teller<'_> {
 
     fn heading(&self, k: usize, b: &Battle, place: &Place, said: &[String]) -> String {
         let last = b.last + 60 * TICKS_PER_SECOND >= self.end;
-        let bare = |r: &str| r.trim_start_matches("the ").to_string();
         let k = k as u32;
         let first = match place {
             Place::Town(p) if last => format!("The Last Stand of {}", self.name(*p)),
-            Place::Town(p) => match self.say(k, &["a", "b"]) {
-                "a" => format!("The Storm on {}", self.name(*p)),
+            Place::Town(p) => match self.pick(k, 2) {
+                0 => format!("The Storm on {}", self.name(*p)),
                 _ => format!("At the Gates of {}", self.name(*p)),
             },
             Place::Hamlet(h) => format!("The Fight for {h}"),
-            Place::River(r) => match self.say(k, &["a", "b", "c"]) {
-                "a" => format!("The Battle of the {}", bare(r)),
-                "b" => format!("Blood on the {}", bare(r)),
+            Place::River(r) => match self.pick(k, 3) {
+                0 => format!("The Battle of the {}", bare(r)),
+                1 => format!("Blood on the {}", bare(r)),
                 _ => format!("The Crossing of the {}", bare(r)),
             },
             Place::Woods => self
@@ -380,8 +379,8 @@ impl Teller<'_> {
                     .filter(|&p| p != *home)
                     .map(name)
                     .collect();
-                match self.say(k, &["a", "b"]) {
-                    "a" => format!(
+                match self.pick(k, 2) {
+                    0 => format!(
                         "{} carried the war to the halls of {host}.",
                         cap(&list(&foes))
                     ),
@@ -391,9 +390,9 @@ impl Teller<'_> {
                     ),
                 }
             }
-            _ if who.len() > 1 => match self.say(k, &["a", "b", "c"]) {
-                "a" => format!("{} met {by}.", cap(&list(&who))),
-                "b" => format!("{} came to blows {by}.", cap(&list(&who))),
+            _ if who.len() > 1 => match self.pick(k, 3) {
+                0 => format!("{} met {by}.", cap(&list(&who))),
+                1 => format!("{} came to blows {by}.", cap(&list(&who))),
                 _ => format!("Here {by} the armies of {} found each other.", list(&who)),
             },
             _ => format!("There was slaughter {by}."),
@@ -402,8 +401,8 @@ impl Teller<'_> {
         let long = span(b.last.saturating_sub(b.first));
         let killed = b.killed();
         let worst = b.fury;
-        out.push(match self.say(k + 31, &["a", "b"]) {
-            "a" => format!(
+        out.push(match self.pick(k + 31, 2) {
+            0 => format!(
                 "They fought for {long}, and {} never left the field.",
                 count(killed, "soldier", "soldiers")
             ),
@@ -588,7 +587,7 @@ fn land(map: &Map) -> Land {
     let wood = spots()
         .map(|(x, y)| {
             let tile = y as usize * map.tiles as usize + x as usize;
-            u8::from(map.cover.get(tile) == Some(&(gc_sim::Cover::Wood as u8)))
+            u8::from(map.is_wood(tile))
         })
         .collect();
     Land {
@@ -758,7 +757,6 @@ pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
     });
 
     let siege = s.world.siege_view().is_some();
-    let bare = |r: &str| r.trim_start_matches("the ").to_string();
     let by = verdict.map(|v| v.by);
     let title = match (&greatest, by) {
         _ if siege && by == Some(Win::Keep) => "The Keep That Fell".into(),
@@ -968,7 +966,7 @@ pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
         silk: dye(lead),
         weave,
         opening,
-        land: Some(land(s.map)),
+        land: land(s.map),
         towns: (0..players)
             .filter_map(|p| {
                 Some(Mark {

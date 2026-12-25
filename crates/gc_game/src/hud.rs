@@ -885,8 +885,7 @@ impl Running {
     /// menu or nothing).
     pub fn hud_drawn(&self) -> bool {
         self.guide.is_none()
-            && self.post_game.is_none()
-            && !self.reading_scroll()
+            && !self.report_up()
             && !self.menu_open
             && self.match_started
             && self.showroom.is_none()
@@ -898,6 +897,9 @@ impl Running {
     /// for leaving out what is under them; none when the HUD is not drawn.
     /// (The tray may go before this frame is drawn.)
     pub(crate) fn sure_islands(&self) -> Vec<[f32; 4]> {
+        if self.scroll_covers() {
+            return vec![[0.0, 0.0, 1.0, 1.0]];
+        }
         if !self.hud_drawn() {
             return Vec::new();
         }
