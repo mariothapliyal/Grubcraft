@@ -88,7 +88,9 @@ fn hero_looks() -> Option<&'static (Vec<[f32; 4]>, u64)> {
     static LOOKS: OnceLock<Option<(Vec<[f32; 4]>, u64)>> = OnceLock::new();
     LOOKS
         .get_or_init(|| {
-            let text = std::env::var("GC_HERO_VIEW").ok().filter(|v| !v.is_empty())?;
+            let text = std::env::var("GC_HERO_VIEW")
+                .ok()
+                .filter(|v| !v.is_empty())?;
             let look = |v: &str| {
                 let mut look = [0.0; 4];
                 for (to, n) in look.iter_mut().zip(v.split(',')) {
