@@ -551,11 +551,25 @@ struct Placed {
 
 struct Chunk {
     /// What stands here, by class (see [`Info::class`]), so a frame can skip
-    /// a whole class that is out of reach.
+    /// a whole class that is out of reach. Grass and pebbles stand in the
+    /// order of their [`lot`]s ([`Chunk::grown`]).
     classes: [Box<[Placed]>; 3],
     /// A sphere round everything in it, for culling.
     centre: Vec3,
     radius: f32,
+}
+
+impl Chunk {
+    /// What stands here of `class` with `share` percent of the grass and
+    /// pebbles, always the same ones.
+    fn grown(&self, class: usize, share: u8) -> &[Placed] {
+        let all = &self.classes[class];
+        if class < 2 || share >= 100 {
+            all
+        } else {
+            &all[..all.partition_point(|p| lot(p) < share)]
+        }
+    }
 }
 
 /// A building footprint: north-west tile, width and depth.
@@ -1036,9 +1050,9 @@ impl Scenery {
         }
         let reach =
             std::array::from_fn::<f32, 3, _>(|c| REACH_NEAR[c] + distance * REACH_PER_ZOOM[c]);
-        let grown = u32::from(self.spend.plants);
+        let grown = self.spend.plants;
         // How far off a thing counts as when its level is chosen.
-        let farther = 100.0 / f32::from(self.spend.figures.max(1));
+        let farther = 1.0 / self.spend.detail();
         let widest = reach[0].max(reach[1]);
         self.near.clear();
         for (k, c) in self.chunks.iter().enumerate() {
@@ -1094,12 +1108,8 @@ impl Scenery {
             let felling = felled_chunks[n.chunk as usize];
             for (class, lod) in n.lods.iter().enumerate() {
                 let Some(lod) = *lod else { continue };
-                for p in &chunk.classes[class] {
+                for p in chunk.grown(class, grown) {
                     if !n.screen && !models.info[usize::from(p.model)].shadow {
-                        continue;
-                    }
-                    // Grass and pebbles thin out, always the same ones.
-                    if class == 2 && lot(p) >= grown {
                         continue;
                     }
                     if blocked {
@@ -1179,12 +1189,9 @@ impl Scenery {
         for (i, n) in near.iter().enumerate() {
             // At most what its classes in reach hold (buildings may hide
             // some): too many, and this chunk and every one farther go.
-            let most: usize = n
-                .lods
-                .iter()
-                .zip(&chunks[n.chunk as usize].classes)
-                .filter(|(lod, _)| lod.is_some())
-                .map(|(_, slice)| slice.len())
+            let most: usize = (n.lods.iter().enumerate())
+                .filter(|(_, lod)| lod.is_some())
+                .map(|(class, _)| chunks[n.chunk as usize].grown(class, grown).len())
                 .sum();
             if total + most > MAX_SCENERY_INSTANCES {
                 break;
@@ -1286,9 +1293,8 @@ pub fn lod_for(class: usize, eye: f32) -> u8 {
 }
 
 /// A number from 0 to 99 of `p`'s own, from where it stands.
-fn lot(p: &Placed) -> u32 {
-    let at = u32::from(p.x) << 16 | u32::from(p.y);
-    (at.wrapping_mul(0x9E37_79B1) >> 16) * 100 >> 16
+fn lot(p: &Placed) -> u8 {
+    (crate::puppets::mix(p.x.into(), p.y.into(), 0, 0) * 100.0) as u8
 }
 
 /// Tiles near a site, where open ground keeps its bushes, rocks and lone
@@ -1692,10 +1698,11 @@ fn build_chunk(
         (lo, hi) = (0.0, 0.0);
     }
     let Out {
-        classes,
+        mut classes,
         height,
         radius,
     } = placer.out;
+    classes[2].sort_by_key(lot);
     // Scenery on cliffs stands on the renderer's relief, up to this much
     // higher than the heights here.
     let cliffs = (oy..(oy + CHUNK).min(n)).any(|y| {
@@ -2030,6 +2037,9 @@ mod tests {
         let w = World::new();
         let mut s = w.build(7, &models());
         let focus = Vec2::new(20.0, 20.0);
+        let class_of: Vec<_> = (s.models.info.iter())
+            .map(|m| usize::from(m.class))
+            .collect();
         let mut counts = |plants, figures| {
             s.set_spend(gc_render::Spend {
                 plants,
@@ -2039,8 +2049,8 @@ mod tests {
             let (_, batches) = s.frame(focus, 10.0, true, &Cull::EVERYTHING);
             let mut classes = [0; 3];
             let mut levels = 0;
-            for b in batches.to_vec() {
-                let class = usize::from(s.models.info[usize::from(b.model)].class);
+            for b in batches {
+                let class = class_of[usize::from(b.model)];
                 classes[class] += b.count;
                 levels += u32::from(b.lod) * u32::from(class < 2) * b.count;
             }

@@ -27,9 +27,7 @@ struct Globals {
     sun_view_proj: mat4x4<f32>,
     // x: how far to push the lookup out along the surface normal (tiles),
     // y: 1 with shadows on, z: where shadows start fading toward the map's
-    // edge (`SHADOW_FADE` in shadows.rs), w: how much finer than the drawn
-    // pixel textures are read, as a share of it (the frames gathered over
-    // time show more than one frame has; 1 without them)
+    // edge (`SHADOW_FADE` in shadows.rs), w: see `finer`
     shadow: vec4<f32>,
     // The camera's view backwards, for the sky.
     inv_view_proj: mat4x4<f32>,
@@ -144,6 +142,13 @@ fn ghost_shade(clip: vec4<f32>, n: vec3<f32>, world: vec3<f32>, tint: vec3<f32>)
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
+
+// A texture coordinate's derivatives are taken times this: textures are read
+// as finely as the frames gathered over time show them, not as the smaller
+// frame drawn would (1 when no frames are gathered).
+fn finer() -> f32 {
+    return g.shadow.w;
+}
 @group(0) @binding(1) var heightmap: texture_2d<u32>;
 @group(0) @binding(2) var shadow_map: texture_depth_2d;
 @group(0) @binding(3) var shadow_sampler: sampler_comparison;
@@ -1780,8 +1785,8 @@ fn cut_face(ground: GroundMat, cut: f32) -> GroundMat {
 @fragment
 fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     // Derivatives first, while control flow is uniform.
-    let dpx = dpdx(in.world) * g.shadow.w;
-    let dpy = dpdy(in.world) * g.shadow.w;
+    let dpx = dpdx(in.world) * finer();
+    let dpy = dpdy(in.world) * finer();
     let pixel = max(length(dpx.xz), length(dpy.xz));
     let h0 = height_at(in.world.xz);
     // One call to `light_ground`, whichever ground it is: each call is a copy
@@ -1843,8 +1848,8 @@ fn oct_wrap(v: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
-    let dpx = dpdx(in.world) * g.shadow.w;
-    let dpy = dpdy(in.world) * g.shadow.w;
+    let dpx = dpdx(in.world) * finer();
+    let dpy = dpdy(in.world) * finer();
     let pixel = max(length(dpx.xz), length(dpy.xz));
     // Deep water's ground is never stored, and never read back.
     let h0 = height_at(in.world.xz);
@@ -1877,8 +1882,8 @@ fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
-    let dpx = dpdx(in.world) * g.shadow.w;
-    let dpy = dpdy(in.world) * g.shadow.w;
+    let dpx = dpdx(in.world) * finer();
+    let dpy = dpdy(in.world) * finer();
     let pixel = max(length(dpx.xz), length(dpy.xz));
     let h0 = height_at(in.world.xz);
     let at = vec2<i32>(in.clip.xy);
@@ -4557,7 +4562,7 @@ fn material_maps(maps: u32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> Ma
 
 @fragment
 fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
-    let maps = material_maps(in.maps, in.uv, dpdx(in.uv) * g.shadow.w, dpdy(in.uv) * g.shadow.w);
+    let maps = material_maps(in.maps, in.uv, dpdx(in.uv) * finer(), dpdy(in.uv) * finer());
     let a = maps.a;
     let b = maps.b;
     let e = maps.e;

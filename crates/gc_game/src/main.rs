@@ -1605,6 +1605,15 @@ impl Running {
             .unwrap_or(self.menu.settings().graphics)
     }
 
+    /// What to draw of it now: the preset's share less what the governor has
+    /// shed, and Clarity.
+    fn quality(&self) -> gc_render::Quality {
+        gc_render::Quality {
+            clarity: self.menu.settings().clarity,
+            ..resolution::drawn(self.preset(), self.governor.level())
+        }
+    }
+
     /// Every half second, set the world's resolution (Balanced and Battery)
     /// or what is shed (High and Ultra) from the GPU's time for the frames
     /// since (see `resolution`), unless `--world-scale` or `--gpu-times`
@@ -1665,6 +1674,7 @@ impl Running {
         self.graphics_told = Some(key);
         self.menu
             .set_graphics_status(gc_ui::settings::GraphicsStatus {
+                realistic: gc_render::Renderer::realistic(),
                 ultra_offered: key.2,
                 held: self
                     .governor
@@ -1877,12 +1887,11 @@ impl Running {
         // A selected tower's chosen target stays marked while it holds.
         let tower_target = self.picked_structure().and_then(|h| self.tower_focus(h));
         let cull = self.renderer.cull(view_proj, &self.sure_islands());
-        let (.., spend) = resolution::drawn(self.preset(), self.governor.level());
+        let counts_as = pixel_scale * self.quality().spend.detail();
         if let Some(art) = &mut self.art {
-            let counts_as = pixel_scale * f32::from(spend.figures) / 100.0;
             art.begin(eye, forward, counts_as, cull);
             self.renderer
-                .set_contact_reach(art::contact_reach(art.man_height, pixel_scale));
+                .set_contact_reach(art::contact_reach(art.man_height, counts_as));
         }
         if !viewing {
             self.push_building_models();
@@ -2787,13 +2796,8 @@ impl Running {
         });
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).
-        let (tier, shed, spend) = resolution::drawn(self.preset(), self.governor.level());
-        self.renderer.set_quality(&gc_render::Quality {
-            tier,
-            clarity: self.menu.settings().clarity,
-            shed,
-            spend,
-        });
+        let quality = self.quality();
+        self.renderer.set_quality(&quality);
         // Battery keeps fewer posed meshes of what stands still.
         let kept = if self.preset() == gc_ui::settings::GraphicsPreset::Battery {
             gc_render::STILL_CACHE_BYTES_BATTERY
@@ -2802,8 +2806,8 @@ impl Running {
         };
         self.renderer.set_still_cache(kept);
         // The recipes make High's fire and Ultra's flashes by the same tier.
-        self.effects.set_tier(tier);
-        self.siege.set_marks_tier(tier);
+        self.effects.set_tier(quality.tier);
+        self.siege.set_marks_tier(quality.tier);
         let sheets = self.renderer.effect_sheets();
         self.effects.set_sheets(sheets);
         self.siege.set_sheets(sheets);
@@ -3319,7 +3323,7 @@ impl Running {
             glows.clear();
         }
         // Bursts of light (Ultra) the viewer sees, with the same sight filter.
-        let (tier_now, shed_now, _) = resolution::drawn(self.preset(), self.governor.level());
+        let now_drawn = self.quality();
         let mut flashes = self.effects.take_flashes();
         let mut heats = self.effects.take_heats();
         let sees =
@@ -3332,7 +3336,7 @@ impl Running {
             // reduced shake, and the big ones are rationed (`Lights::flash`).
             let settings = self.menu.settings();
             if lights::flashes_lit(
-                tier_now == gc_render::Tier::Ultra,
+                now_drawn.tier == gc_render::Tier::Ultra,
                 settings.clarity,
                 settings.reduced_shake,
             ) {
@@ -3352,7 +3356,7 @@ impl Running {
         effects::in_sight_stamps(
             &mut stamps,
             showing,
-            shed_now >= gc_render::SHED_MARKS_AT,
+            now_drawn.shed >= gc_render::SHED_MARKS_AT,
             |tile| reveal || fog.sees_tile(tile),
         );
         self.renderer
@@ -3364,7 +3368,7 @@ impl Running {
             view_focus,
             view_distance,
             ambient::touches::dusk_of(look.sun_dir().y),
-            lights::light_cap(tier_now == gc_render::Tier::Ultra, shed_now),
+            lights::light_cap(now_drawn.tier == gc_render::Tier::Ultra, now_drawn.shed),
         );
         self.renderer.set_lights(&lights);
         // The air over fires and blasts, bent in the composite (High and

@@ -261,8 +261,8 @@ fn plant_light(in: PlantOut, color: vec4<f32>, relief: vec4<f32>, leafy: f32) ->
 
 @fragment
 fn fs_plant_leaves(in: PlantOut) -> @location(0) vec4<f32> {
-    let ddx = dpdx(in.uv) * g.shadow.w;
-    let ddy = dpdy(in.uv) * g.shadow.w;
+    let ddx = dpdx(in.uv) * finer();
+    let ddy = dpdy(in.uv) * finer();
     let color = plant_color(in.entry, in.look, in.uv, ddx, ddy);
     let relief = plant_relief(in.entry, in.uv, ddx, ddy);
     // What moves freely is leaf and twig; bark is brown and still.
@@ -272,7 +272,7 @@ fn fs_plant_leaves(in: PlantOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_plant_solid(in: PlantOut) -> @location(0) vec4<f32> {
-    let ddx = dpdx(in.uv) * g.shadow.w;
-    let ddy = dpdy(in.uv) * g.shadow.w;
+    let ddx = dpdx(in.uv) * finer();
+    let ddy = dpdy(in.uv) * finer();
     return plant_light(in, plant_color(in.entry, in.look, in.uv, ddx, ddy), plant_relief(in.entry, in.uv, ddx, ddy), 0.0);
 }

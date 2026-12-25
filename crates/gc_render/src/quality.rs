@@ -38,9 +38,6 @@ pub struct Spend {
     /// How tall a figure or building counts as when its level of detail is
     /// chosen.
     pub figures: u8,
-    /// How many times the models' and the ground's maps are halved. Read only
-    /// when they are uploaded.
-    pub halved: u8,
     /// How many times the sides of the sun's shadow map are halved.
     pub shadow_halved: u8,
 }
@@ -52,9 +49,15 @@ impl Default for Spend {
             blades: 100,
             plants: 100,
             figures: 100,
-            halved: 0,
             shadow_halved: 0,
         }
+    }
+}
+
+impl Spend {
+    /// The share of its size a figure or a plant counts as.
+    pub fn detail(&self) -> f32 {
+        f32::from(self.figures.max(1)) / 100.0
     }
 }
 
@@ -74,6 +77,9 @@ pub struct Quality {
     /// ([`Quality::trample_gate`]). The order is `SHED_ORDER`.
     pub shed: u8,
     pub spend: Spend,
+    /// The tier the preset draws at when nothing is shed: what is costly to
+    /// make again is kept for it while the governor holds a lower one.
+    pub ceiling: Tier,
 }
 
 /// What the weather puts in the air, each 0 to 1: the game sets it from its
@@ -191,6 +197,11 @@ pub const SHED_FLUTTER_AT: u8 = 8;
 pub const SHED_MARKS_AT: u8 = 9;
 
 impl Quality {
+    /// Whether the preset draws at `tier`, now or once the governor lets it.
+    pub(crate) fn may_reach(&self, tier: Tier) -> bool {
+        self.tier.max(self.ceiling) >= tier
+    }
+
     /// The four lanes of `Globals.quality`: x the tier, y 1 under Clarity,
     /// z and w the contact field's corner (the renderer writes them).
     pub(crate) fn lanes(self) -> [f32; 4] {

@@ -20,7 +20,7 @@
 
 use std::sync::OnceLock;
 
-use gc_render::{Spend, Tier};
+use gc_render::{Quality, Renderer, Spend, Tier};
 use gc_ui::settings::GraphicsPreset;
 
 /// Frames measured before each decision (about half a second at 60 fps).
@@ -43,16 +43,25 @@ pub struct Aim {
 /// What `preset` asks for; `None` for a fixed full resolution (High and
 /// Ultra).
 pub fn aim(preset: GraphicsPreset) -> Option<Aim> {
+    // The realistic look draws these two at about half size already, and the
+    // renderer no smaller than two fifths.
+    let floor = |painted, realistic| {
+        if Renderer::realistic() {
+            realistic
+        } else {
+            painted
+        }
+    };
     match preset {
         GraphicsPreset::High | GraphicsPreset::Ultra => None,
         // Lower only when the frames fall behind.
         GraphicsPreset::Balanced => Some(Aim {
-            floor: 0.7,
+            floor: floor(0.7, 0.75),
             busy: 0.85,
         }),
         // Keep the GPU half idle, for the battery's sake and a cooler laptop.
         GraphicsPreset::Battery => Some(Aim {
-            floor: 0.5,
+            floor: floor(0.5, 0.8),
             busy: 0.5,
         }),
     }
@@ -361,7 +370,6 @@ const BATTERY: Spend = Spend {
     blades: 0,
     plants: 40,
     figures: 50,
-    halved: 2,
     shadow_halved: 1,
 };
 const BALANCED: Spend = Spend {
@@ -369,7 +377,6 @@ const BALANCED: Spend = Spend {
     blades: 25,
     plants: 60,
     figures: 60,
-    halved: 1,
     shadow_halved: 1,
 };
 const HIGH: Spend = Spend {
@@ -377,34 +384,55 @@ const HIGH: Spend = Spend {
     blades: 60,
     plants: 80,
     figures: 80,
-    halved: 0,
     shadow_halved: 0,
 };
 
-/// The tier and extras to draw at: what `preset` asks for, less what the
-/// governor has shed at `level`. Ultra held at High's looks keeps every extra
-/// shed (`SHED_STEPS`, which the renderer reads below Ultra only for the ones
-/// High also has, the ground's marks), so a look shed four steps earlier does
-/// not come back at the most overloaded step.
-pub fn drawn(preset: GraphicsPreset, level: u8) -> (Tier, u8, Spend) {
-    let (tier, shed, spend) = if gc_render::Renderer::realistic() {
-        realistic(preset, level)
-    } else {
-        let (tier, shed) = painted(preset, level);
-        (tier, shed, Spend::default())
+/// What to draw: what `preset` asks for, less what the governor has shed at
+/// `level` (Clarity is the caller's to add). Ultra held at High's looks keeps
+/// every extra shed (`SHED_STEPS`, which the renderer reads below Ultra only
+/// for the ones High also has, the ground's marks), so a look shed four steps
+/// earlier does not come back at the most overloaded step.
+pub fn drawn(preset: GraphicsPreset, level: u8) -> Quality {
+    let at = |level| {
+        if let Some(trial) = trial() {
+            trial
+        } else if Renderer::realistic() {
+            realistic(preset, level)
+        } else {
+            let (tier, shed) = painted(preset, level);
+            (tier, shed, Spend::default())
+        }
     };
-    trial().unwrap_or((tier, shed, spend))
+    let (tier, shed, spend) = at(level);
+    Quality {
+        tier,
+        clarity: false,
+        shed,
+        spend,
+        ceiling: at(0).0,
+    }
 }
 
-/// `GC_SPEND=SHED,SIZE,BLADES,PLANTS,FIGURES,HALVED,SHADOW_HALVED`
-/// (a dev knob) tries
+/// How many times to halve the sides of the textures at `preset`: with every
+/// pack loaded they are most of the GPU memory. They are uploaded once, so
+/// this follows the preset the game starts at.
+pub fn halve_maps(preset: GraphicsPreset) -> u8 {
+    match preset {
+        _ if !Renderer::realistic() => 0,
+        GraphicsPreset::Battery => 2,
+        GraphicsPreset::Balanced => 1,
+        GraphicsPreset::High | GraphicsPreset::Ultra => 0,
+    }
+}
+
+/// `GC_SPEND=SHED,SIZE,BLADES,PLANTS,FIGURES,SHADOW_HALVED` (a dev knob) tries
 /// another spend; a shed of 20 or more is that less 20, with Ultra's tier.
 fn trial() -> Option<(Tier, u8, Spend)> {
     static TRIAL: OnceLock<Option<(Tier, u8, Spend)>> = OnceLock::new();
     *TRIAL.get_or_init(|| {
         let set = std::env::var("GC_SPEND").ok()?;
         let n: Vec<u8> = set.split(',').map_while(|v| v.parse().ok()).collect();
-        let [shed, size, blades, plants, figures, halved, shadow_halved] = n[..] else {
+        let [shed, size, blades, plants, figures, shadow_halved] = n[..] else {
             return None;
         };
         let tier = if shed >= 20 { Tier::Ultra } else { Tier::High };
@@ -413,7 +441,6 @@ fn trial() -> Option<(Tier, u8, Spend)> {
             blades,
             plants,
             figures,
-            halved,
             shadow_halved,
         };
         Some((tier, shed % 20, spend))
@@ -588,7 +615,6 @@ mod capability_tests {
                     && b.blades <= a.blades
                     && b.plants <= a.plants
                     && b.figures <= a.figures
-                    && b.halved >= a.halved
                     && b.shadow_halved >= a.shadow_halved,
                 "{w:?}"
             );

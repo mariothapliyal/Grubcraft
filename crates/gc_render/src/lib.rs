@@ -331,6 +331,9 @@ pub struct RendererOptions {
     /// who starts on High does not wait for both; the other text's are made
     /// when the tier first needs them.
     pub first_tier: Tier,
+    /// How many times the sides of the models', plants' and Ultra ground's
+    /// textures are halved.
+    pub halve_maps: u8,
 }
 
 impl Default for RendererOptions {
@@ -352,6 +355,7 @@ impl Default for RendererOptions {
             ultra_shadows: true,
             filmic: true,
             first_tier: Tier::Standard,
+            halve_maps: 0,
         }
     }
 }
@@ -1964,13 +1968,14 @@ impl Renderer {
     }
 
     /// Which looks to draw from the next frame on: the Graphics preset's
-    /// tier and Clarity. Nothing is rebuilt; the shaders read it each
-    /// frame, so it may change as often as the game likes.
+    /// tier, its spend and Clarity. The shaders read them each frame, so most
+    /// changes cost nothing; another `spend.size` or `spend.shadow_halved`
+    /// makes the images it sizes again.
     ///
-    /// On Ultra the ground is the Ultra roster (see
-    /// [`Renderer::set_ground_pack`]), made when the tier first is Ultra
-    /// (a hitch of a fraction of a second, so the game sets the tier before
-    /// the map loads) and dropped again when it falls.
+    /// On Ultra, and at every tier of the realistic look, the ground is the
+    /// Ultra roster (see [`Renderer::set_ground_pack`]), made when it is
+    /// first wanted (a hitch of a fraction of a second, so the game sets the
+    /// tier before the map loads) and dropped when it no longer is.
     pub fn set_quality(&mut self, quality: &Quality) {
         let size = self.world_size();
         self.quality = *quality;
@@ -1988,14 +1993,14 @@ impl Renderer {
         self.refresh_other();
         self.refresh_water();
         // The Ultra soldier detail is made when the tier first is Ultra and
-        // kept while it is High or Ultra (the frame-time governor steps
-        // between the two, and making it again costs a shader compile and
-        // the pack's upload in the middle of a match); the draw takes the
-        // pipeline of the tier it is at. It is dropped when the tier falls to
-        // Standard (the preset left Ultra), the models change or the pack does.
+        // kept while the preset is Ultra (the frame-time governor steps the
+        // tier down and up again, and making it again costs a shader compile
+        // and the pack's upload in the middle of a match); the draw takes the
+        // pipeline of the tier it is at. It is dropped when the preset leaves
+        // Ultra, the models change or the pack does.
         self.soldiers.ultra_on = quality.tier == Tier::Ultra;
         let has = self.soldiers.ultra.is_some();
-        if (quality.tier == Tier::Ultra && !has) || (quality.tier == Tier::Standard && has) {
+        if has != quality.may_reach(Tier::Ultra) && (has || quality.tier == Tier::Ultra) {
             self.refresh_soldier_ultra();
         }
     }
@@ -2123,7 +2128,7 @@ impl Renderer {
     /// Make or drop the Ultra soldier detail to match the tier and the
     /// models (made on Ultra, kept on High once made).
     fn refresh_soldier_ultra(&mut self) {
-        let kept = self.quality.tier == Tier::High && self.soldiers.ultra.is_some();
+        let kept = self.quality.may_reach(Tier::Ultra) && self.soldiers.ultra.is_some();
         let want = (self.quality.tier == Tier::Ultra || kept)
             && self.options.ultra_detail
             && self.detail_pack.is_some()
@@ -2274,7 +2279,7 @@ impl Renderer {
             &extra,
             &layouts,
             self.hdr_target,
-            self.quality.spend.halved,
+            self.options.halve_maps,
         ) {
             Ok(u) => {
                 drop(up);
@@ -2558,7 +2563,7 @@ impl Renderer {
             &self.soldiers,
             models,
             detail,
-            self.quality.spend.halved,
+            self.options.halve_maps,
         )?);
         // The kept shadow map may hold shadows of the old ones.
         self.land_changes += 1;
@@ -2610,7 +2615,7 @@ impl Renderer {
             self.hdr_target,
             models,
             sways,
-            self.quality.spend.halved,
+            self.options.halve_maps,
         )?;
         self.scenery.set_plants(plants);
         Ok(())
@@ -2735,8 +2740,11 @@ impl Renderer {
     pub fn set_world_scale(&mut self, scale: f32) {
         let step = (scale.clamp(MIN_WORLD_SCALE, 1.0) * 20.0).round() / 20.0;
         if step.is_finite() && step != self.world_scale {
+            let size = self.world_size();
             self.world_scale = step;
-            self.remake_world_targets();
+            if self.world_size() != size {
+                self.remake_world_targets();
+            }
         }
     }
 
@@ -3049,13 +3057,16 @@ impl Renderer {
     /// after Ultra). A new map starts empty; what the old held goes to the
     /// scars.
     fn refresh_trample(&mut self) {
+        let may_grow = self.quality.may_reach(Tier::Ultra);
         let want = match self.quality.tier {
             Tier::Standard => 0,
+            // Never shown at this preset.
+            _ if !may_grow && self.quality.trample_gate() == 0.0 => 0,
             Tier::High => trample::TEXELS_HIGH,
             Tier::Ultra => trample::TEXELS_ULTRA,
         };
         let have = self.trample.as_ref().map_or(0, |t| t.per);
-        if want == have || (want > 0 && have > want) {
+        if want == have || (want > 0 && have > want && may_grow) {
             return;
         }
         // What the old map held is not lost with it: it goes to the scars.
@@ -4158,7 +4169,7 @@ impl Renderer {
             pass.set_bind_group(0, &terrain.near_bind_group, &[]);
             draw_calls += draw_terrain(&mut pass, TerrainPass::Near);
             if self.options.draw_blocks {
-                draw_calls += self.scenery.draw(&mut pass, Part::NearShadow, None).0;
+                draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
             }
             draw_calls += self.soldiers.draw(&mut pass, true, None, Which::All).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
@@ -5431,8 +5442,14 @@ mod tests {
             );
             let camera = perspective(0.61, 1.7, 1.0, 1080.0)
                 * look_at_mat4(focus + away * back, focus, Vec3::Y);
-            let (sun_map, texel) =
-                shadows::sun_view_proj(camera, sun, 512.0, top + 6.0, shadows::SHADOW_RANGE, SHADOW_SIZE);
+            let (sun_map, texel) = shadows::sun_view_proj(
+                camera,
+                sun,
+                512.0,
+                top + 6.0,
+                shadows::SHADOW_RANGE,
+                SHADOW_SIZE,
+            );
             let sweep = Sweep {
                 toward_sun: sun,
                 floor,

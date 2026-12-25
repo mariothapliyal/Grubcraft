@@ -71,6 +71,40 @@ The Graphics preset also picks how much the picture costs (`gc_render::Tier`, se
 
 Graphics stage 5 (ground marks, soldier hems, foliage lighting and wind; see [31](31-surface-detail.md#graphics-stage-5-the-battlefield-remembers-2026-12-02)) is High and Ultra only, with the marks map at 4 MB on High and 16 MB on Ultra (the 16 MB stays resident after a governor step down from Ultra to High, and going from High to Ultra starts a fresh, empty map); on lavapipe the Ultra battle scene measured about 1.04 times the base Ultra frame and High about 1.09 (means of three runs, inside the 8 to 10% run-to-run spread, so a bound and not a figure; not a real-GPU number, and the Mac cost is unmeasured), and the marks are the governor's ninth Ultra step (since stage 6). Graphics stage 6 (Ultra shadows and light shafts; see [31](31-surface-detail.md#graphics-stage-6-ultra-shadows-and-light-shafts-2026-12-02)) adds an 8 MiB near shadow map and a twelve-step shafts march on Ultra only, and the governor sheds the shafts first and the near map second. On lavapipe (two Ultra runs per cell) the frame is 1.13 times the base's in a battle, 1.03 in first person (which has no marched shafts) and 1.32 in a wild view toward the golden-hour sun, where the shafts are strongest; the near pass alone is about 6% of the frame in all three, and High is the same code as before (0.95 to 1.01, noise). Lavapipe overstates a real GPU's cost and the Mac cost is unmeasured; see [31](31-surface-detail.md#graphics-stage-6-ultra-shadows-and-light-shafts-2026-12-02) for the table.
 
+### The realistic look at each setting (2026-12-25)
+
+With `GC_REAL=1` every Graphics setting draws the same look: the textured ground, the new sky, water, weather, trees and models. (Before, only Ultra had the ground, and Battery and Balanced fell back to the painted sky.) A lighter setting draws it smaller, thinner and with coarser maps. `gc_render::Spend` (`quality.rs`) holds the dials and `resolution.rs` says what each setting gets; `GC_SPEND=SHED,SIZE,BLADES,PLANTS,FIGURES,SHADOW_HALVED` tries another set in one run.
+
+| | Battery | Balanced | High | Ultra |
+|---|---|---|---|---|
+| World drawn at, each way, before the frames are gathered | 50% (down to 40%) | 55% (down to 40%) | 60% | 67% |
+| Ultra's extras (near and soft shadows, sunbeams, soldier and bark detail, relief) | none | none | relief | all |
+| Grass blades near the camera | none | 25% | 60% | all |
+| Grass plants, flowers and pebbles | 40% | 60% | 80% | all |
+| Size a figure or tree counts as when its detail is chosen | 50% | 60% | 80% | 100% |
+| Shadow map | 1024 | 1024 | 2048 | two of 2048 |
+| Texture sides | a quarter | half | full | full |
+
+Trees, bushes, rocks and buildings are never left out: units hide behind them and stop at them. Texture size (`RendererOptions::halve_maps`) is settled when the game starts, so changing it takes a restart; everything else follows the setting at once. High eased off by the governor draws what Balanced does, and Ultra past its last step what High does.
+
+Time for one frame, ms, of the software renderer (lavapipe, 1280x760, 13 frames, one run each, about 10% noise; read them against each other, they are not a Mac's), and the GPU memory with five packs loaded:
+
+| Scene | Battery | Balanced | High | Ultra |
+|---|---|---|---|---|
+| Ember base, close | 646 | 867 | 938 | 1,534 |
+| Ember base | 556 | 736 | 821 | 1,289 |
+| Ember base, far | 470 | 500 | 652 | 1,067 |
+| Ember base, night and rain | 588 | 667 | 963 | 1,276 |
+| Battle by a wood | 1,279 | 1,356 | 2,290 | 3,163 |
+| Woods in rain | 1,230 | 1,378 | 2,400 | not measured since |
+| GPU memory | 444 MB | 514 MB | 766 MB | 804 MB |
+
+What each dial saves, from Ultra on the Ember base, one at a time to Battery's value: the drawn size 22%, the extras 16%, the figures' detail 11%, the plants 7% and the blades 3% (both inside the noise there); texture size saves memory, not time. Tried and not kept, because they saved nothing past the noise: one shadow tap in place of eight, no cloud shadows, one ground layer in place of three (5%).
+
+A wood was the dearest thing in view, and most of that was its shadow. Leafy plants now cast the shadow of their coarsest level at every setting: the battle by a wood went from 6,448 to 3,163 ms on Ultra and 3,595 to 2,290 on High, and the pictures look the same.
+
+With every pack loaded the models' textures are about 1.6 GB and their vertices 0.6 GB. By that count, not by a measurement, the GPU holds about 2.4 GB on High and Ultra, 1.2 GB on Balanced and 0.9 GB on Battery.
+
 ### Simulation tick (low tier, 6 players, late game)
 | System | Budget |
 |---|---|

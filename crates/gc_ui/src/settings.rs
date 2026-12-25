@@ -9,12 +9,6 @@ use serde::{Deserialize, Serialize};
 use crate::lobby::Faction;
 use crate::remember::{HostMemory, SkirmishMemory};
 
-/// Whether the game draws the realistic look, as the renderer reads it
-/// (`gc_render`'s `real::on`); it goes when the painted look does.
-fn realistic_look() -> bool {
-    std::env::var("GC_REAL").is_ok_and(|v| v == "1")
-}
-
 /// How the game spends the GPU (the game's `resolution` module does the
 /// resolution part, and the renderer's `Quality` the looks that cost more).
 ///
@@ -95,8 +89,8 @@ impl GraphicsPreset {
 
     /// One line for the Settings screen: what the preset costs and what it is
     /// for (at most about 100 characters, the screen's width).
-    pub fn describe(self) -> &'static str {
-        if realistic_look() {
+    pub fn describe(self, realistic: bool) -> &'static str {
+        if realistic {
             return self.describe_realistic();
         }
         match self {
@@ -158,6 +152,8 @@ impl GraphicsPreset {
 /// (the menu cannot know: it has no GPU).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GraphicsStatus {
+    /// The game draws the realistic look, whose presets differ in other ways.
+    pub realistic: bool,
     /// Ultra is in the Graphics stepper: the GPU times its passes and is not
     /// a software renderer, so the governor can hold it to the frame time.
     pub ultra_offered: bool,
@@ -518,7 +514,7 @@ mod tests {
     #[test]
     fn every_preset_has_a_note_that_fits_the_settings_screen() {
         for g in GraphicsPreset::ALL {
-            for note in [g.describe(), g.describe_realistic()] {
+            for note in [false, true].map(|realistic| g.describe(realistic)) {
                 assert!(note.starts_with(g.name()), "{note}");
                 assert!(note.chars().count() <= 104, "{note}");
             }

@@ -112,8 +112,14 @@ impl App {
         let settings = gc_ui::settings::settings_path()
             .as_deref()
             .map_or_else(Settings::default, Settings::load);
+        let preset = opts.quality.unwrap_or(settings.graphics);
+        let quality = gc_render::Quality {
+            clarity: settings.clarity,
+            ..crate::resolution::drawn(preset, 0)
+        };
         let render_options = gc_render::RendererOptions {
-            first_tier: crate::resolution::drawn(opts.quality.unwrap_or(settings.graphics), 0).0,
+            first_tier: quality.tier,
+            halve_maps: crate::resolution::halve_maps(preset),
             ..opts.render
         };
         let mut renderer = tagged_alloc::scope(Tag::Render, || {
@@ -153,14 +159,7 @@ impl App {
             if let Err(e) = models::set_effect_sheets(&mut renderer) {
                 logln!("grubcraft: effect sheets off: {e}");
             }
-            let preset = opts.quality.unwrap_or(settings.graphics);
-            let (tier, shed, spend) = crate::resolution::drawn(preset, 0);
-            renderer.set_quality(&gc_render::Quality {
-                tier,
-                clarity: settings.clarity,
-                shed,
-                spend,
-            });
+            renderer.set_quality(&quality);
         }
         // The game opens on the map a two-player battle from a new lobby
         // would be on, or on one opened with `--map`.
