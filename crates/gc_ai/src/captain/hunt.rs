@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// With no enemy in sight for this long it goes to look even for a whole
+/// army, seconds. Longer than any ambusher lies waiting in its wood.
+const UNSEEN_WAIT: f32 = 100.0;
+
 impl Captain {
     /// Nobody left standing against us: hunters chase routers, everyone
     /// else stands in formation.
@@ -17,6 +21,7 @@ impl Captain {
         }
         // Time spent here isn't time spent waiting for an enemy in sight.
         self.waiting_since = None;
+        self.river_quiet_since = None;
         let our_c = centroid(ours);
         let sweep = self.search_for(ctx, ours, our_c);
         let mut sweepers: u16 = 0;
@@ -59,7 +64,8 @@ impl Captain {
     /// battle isn't over until it is found. Where to look, and which way
     /// to sweep, if there is anyone to look for. Only for what is left of
     /// a beaten army, or one it has gone to fetch: a whole army that steps
-    /// into a wood is waiting there for it to walk in.
+    /// into a wood is waiting there for it to walk in, so it only goes
+    /// after that one when nobody has shown for [`UNSEEN_WAIT`].
     pub(super) fn search_for(
         &mut self,
         ctx: &mut Ctx,
@@ -72,7 +78,11 @@ impl Captain {
                 .filter(|f| f.morale != MoraleState::Shattered)
         };
         let mine = Force::of(view, ours.iter().copied()).soldiers;
-        if !self.fetching && Force::of(view, unseen()).soldiers > mine * FINISH_SHARE {
+        // But two armies that lost sight of each other, each waiting for the
+        // other to show, would wait for ever: in the end it goes to look.
+        let since = *self.unseen_since.get_or_insert(view.tick);
+        let tired = (view.tick - since) as f32 / TICKS > UNSEEN_WAIT;
+        if !(self.fetching || tired) && Force::of(view, unseen()).soldiers > mine * FINISH_SHARE {
             self.search = None;
             return None;
         }

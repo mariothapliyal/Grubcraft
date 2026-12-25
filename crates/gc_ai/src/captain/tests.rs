@@ -130,6 +130,107 @@ fn pressing_on_or_stopping_drops_the_wait_behind_the_water() {
     assert!(!c.crossing, "still crossing with no ford to go for");
 }
 
+/// Two hundred seconds of standing with the enemy where `view` has it and
+/// nobody coming on: whether it went over the water, and when.
+fn wait_by_the_river(view: &Perception, near: f32, margin: f32) -> Option<u32> {
+    let mut mind = Mind::new();
+    let mut c = Captain::new();
+    c.started = true;
+    c.posture = Posture::Hold;
+    c.river = Some(ground::Crossing {
+        near,
+        far: near + 10.0,
+    });
+    c.estimate = Some(Estimate {
+        margin,
+        ours_break: 0.0,
+        theirs_break: 0.0,
+        ours_lost: 0.0,
+        theirs_lost: 0.0,
+    });
+    let mut view = view.clone();
+    (0..200).find(|s| {
+        view.tick = s * TICKS_PER_SECOND;
+        let (ours, theirs) = sides(&view);
+        c.choose_posture(&mut mind.ctx(&view), &ours, &theirs);
+        c.crossing
+    })
+}
+
+#[test]
+fn two_armies_watching_each_other_over_a_river_dont_wait_for_ever() {
+    // The enemy stands at the only way over: every ford is watched.
+    let view = field(Vec2::new(128.0, 160.0), Vec2::new(128.0, 100.0));
+    let even = wait_by_the_river(&view, 10.0, 0.0).expect("it goes over in the end");
+    let weaker = wait_by_the_river(&view, 10.0, -0.1).expect("so does the weaker");
+    // After giving them a fair time to come; the weaker waits longer.
+    assert!(even >= site::RIVER_TIRED as u32, "{even} s");
+    assert!(weaker > even, "{weaker} s against {even} s");
+}
+
+#[test]
+fn an_army_expecting_to_lose_goes_to_fetch_them_over_the_river() {
+    let view = field(Vec2::new(128.0, 160.0), Vec2::new(128.0, 100.0));
+    assert!(wait_by_the_river(&view, 10.0, 2.0 * LOSING).is_some());
+}
+
+#[test]
+fn a_far_river_is_marched_up_to_and_then_waited_at() {
+    // The water is 100 tiles ahead: too far to be a bank to hold.
+    let enemy = Vec2::new(128.0, 90.0);
+    let far = field(Vec2::new(128.0, 230.0), enemy);
+    let mut mind = Mind::new();
+    mind.terrain = river_across();
+    let mut c = Captain::new();
+    c.started = true;
+    c.line_width = 20.0;
+    c.enemy_at = enemy;
+    let mut look = |c: &mut Captain, view: &Perception| {
+        c.next_ground = 0;
+        let (ours, theirs) = sides(view);
+        c.choose_ground(&mut mind.ctx(view), &ours, &theirs);
+        c.river.is_some()
+    };
+    c.posture = Posture::Hold;
+    c.anchor = Vec2::new(128.0, 230.0);
+    assert!(!look(&mut c, &far));
+    // On the march its place is by the enemy, over the water already; it
+    // sees the river when the men come up to it.
+    c.posture = Posture::Advance;
+    c.anchor = Vec2::new(128.0, 95.0);
+    assert!(!look(&mut c, &far));
+    let near = field(Vec2::new(128.0, 160.0), enemy);
+    assert!(look(&mut c, &near), "it walks into the river");
+    // Once over a river it chose to cross, it waits at the next one.
+    c.crossing = true;
+    let over = field(Vec2::new(128.0, 105.0), enemy);
+    look(&mut c, &over);
+    assert!(!c.crossing);
+}
+
+#[test]
+fn a_whole_army_that_vanished_is_looked_for_in_the_end() {
+    let spot = Vec2::new(128.0, 100.0);
+    let mut view = field(Vec2::new(128.0, 160.0), spot);
+    let foe = sides(&view).1[0].handle;
+    view.lose_sight(foe);
+    let mut mind = Mind::new();
+    let mut c = Captain::new();
+    let mut looks = |view: &Perception| {
+        let (ours, _) = sides(view);
+        let looking = c.search_for(&mut mind.ctx(view), &ours, ours[0].pos);
+        looking.map(|(at, _)| at)
+    };
+    // As strong as we are, it may be lying in wait for us: not at once.
+    let start = view.tick;
+    assert_eq!(looks(&view), None);
+    view.tick = start + 60 * TICKS_PER_SECOND;
+    assert_eq!(looks(&view), None);
+    // But nobody else will end the battle.
+    view.tick = start + 200 * TICKS_PER_SECOND;
+    assert_eq!(looks(&view), Some(spot));
+}
+
 /// Open ground two tiles high with a river across the whole field, from
 /// 110 to 130 tiles down it, wadeable everywhere.
 fn river_across() -> Terrain {
@@ -335,4 +436,17 @@ fn the_line_does_not_stand_below_an_enemys_loaded_dam() {
         c.choose_ground(&mut ctx, &ours, &fighting);
         assert_eq!(low(c.anchor), !threatened, "{}", c.anchor);
     }
+}
+
+#[test]
+fn rain_that_never_lets_up_doesnt_hold_it_for_ever() {
+    // One flood after another: always a crest on the ford.
+    let mut c = Captain::new();
+    let holds: Vec<bool> = (0..200)
+        .map(|s| c.hold_for_crest(s * TICKS_PER_SECOND) == site::CrestWait::Hold)
+        .collect();
+    let gave_up = holds.iter().position(|&h| !h).expect("it stops waiting");
+    // Longer than one crest takes, and once tired of them it stays so.
+    assert!((60..150).contains(&gave_up), "{gave_up} s");
+    assert!(holds[gave_up..].iter().all(|h| !h));
 }

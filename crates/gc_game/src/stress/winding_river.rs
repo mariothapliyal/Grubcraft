@@ -24,7 +24,8 @@ pub(super) const SCENARIO: Scenario = Scenario {
 };
 
 const TILES: u32 = 256;
-const SEED: u64 = 7;
+/// Land where the way crosses a river at each wildness.
+const SEED: u64 = 1;
 const LIMIT_SECONDS: u32 = 400;
 
 fn run(real: &Real, report: &mut Report) {

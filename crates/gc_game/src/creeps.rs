@@ -276,7 +276,8 @@ pub fn hamlets_of(data: &GameData, map: &Map) -> Vec<HamletSetup> {
 /// turn (shuffled) so a map of four slots has one of every kind. The
 /// hermit's hollow is only there with Titan Events (`hermit`): it takes a
 /// drawn place in the turn, so a map of four slots then lacks one other
-/// kind. A lost caravan's attackers and a relic barrow's guard are camps
+/// kind. A guarded kind with no room for its camp gives way to the next
+/// unguarded one. A lost caravan's attackers and a relic barrow's guard are camps
 /// added to `camps` (none past [`MAX_CAMPS`]).
 pub fn sites_of(
     data: &GameData,
@@ -340,7 +341,9 @@ pub fn sites_of(
             }
             _ => {
                 let mut turn = (1..kinds.len()).map(|k| kinds[(n + k) % kinds.len()]);
-                let Some(unguarded) = turn.find(|&k| !guarded(k)) else {
+                // (One hermit is enough.)
+                let fits = |&k: &SiteKind| !guarded(k) && k != SiteKind::Hermit;
+                let Some(unguarded) = turn.find(fits) else {
                     continue;
                 };
                 kind = unguarded;

@@ -39,7 +39,7 @@ pub(super) const SCENARIO: Scenario = Scenario {
 
 const SECOND: u32 = TICKS_PER_SECOND;
 /// A map with a hermit's hollow among its sites.
-const SEED: u64 = 0x7175;
+const SEED: u64 = 1;
 /// Another map for the computer players.
 const OTHER_SEED: u64 = 0x7174;
 /// How long the computer players play, seconds (the first Tremor is at

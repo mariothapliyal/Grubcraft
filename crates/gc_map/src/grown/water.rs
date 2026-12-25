@@ -71,7 +71,7 @@ pub(super) struct Water {
 const AVOID: i32 = 6;
 /// How high (tiles) the clearings are raised on the drainage copy.
 const MOUND: i32 = 10;
-/// Drained tiles of the thinnest river, as a width: a river is
+/// Tiles every river has beyond what its water adds: a river is
 /// `1.4 + 2 * sqrt(2 * flow / threshold)` tiles wide, at most
 /// [`Dials::widest`].
 const MIN_WIDTH: i32 = ONE * 14 / 10;
@@ -89,8 +89,6 @@ const LEAVES: usize = 8;
 const REACH_POINTS: usize = REACH / 2;
 /// The most loops one river leaves behind as a lake.
 const OXBOWS: usize = 1;
-/// A river at least this wide (fixed-point tiles) may part round an island.
-const PARTS: i32 = ONE * 38 / 10;
 /// The smallest lake, in tiles.
 const MIN_LAKE: usize = 300;
 /// About how many tiles of river lie between fords.
@@ -796,7 +794,7 @@ impl Rivers<'_> {
         }
     }
 
-    /// Where a big river parts: second arms round islands, each from one
+    /// Where a river parts: second arms round islands, each from one
     /// of the course's points to another.
     fn arms(
         &self,
@@ -817,7 +815,7 @@ impl Rivers<'_> {
             }
             let (a, b) = (course[from], course[to]);
             let w = width(a.u);
-            if w < PARTS || chance > self.dials.parts {
+            if chance > self.dials.parts {
                 from += 12;
                 continue;
             }

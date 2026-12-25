@@ -659,7 +659,9 @@ fn dam_sites() {
                 d.tiles().iter().filter_map(at).collect::<Vec<_>>(),
             )
         });
-        println!("seed {seed} start {start:?} up {up:?} full, ford tiles below {full:?} level {most} of {DAM_CREST} {tiles:?}");
+        println!(
+            "seed {seed} start {start:?} up {up:?} full, ford tiles below {full:?} level {most} of {DAM_CREST} {tiles:?}"
+        );
     };
     std::thread::scope(|s| {
         for _ in 0..3 {

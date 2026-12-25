@@ -184,6 +184,26 @@ impl Captain {
                     None => {}
                 }
             }
+            // Nobody comes on, nobody fights: over in the end.
+            let standoff = self.river.is_some()
+                && !self.crossing
+                && !crest
+                && quiet
+                && !watching
+                && self.onlooking.is_none();
+            let since = standoff.then(|| self.river_quiet_since.unwrap_or(now));
+            self.river_quiet_since = since;
+            let tired = site::RIVER_TIRED * if margin < 0.0 { 1.5 } else { 1.0 };
+            if since.is_some_and(|s| (now - s) as f32 / TICKS > tired) {
+                self.crossing = true;
+                self.baiting = false;
+                // One that expects to lose has waited long enough for them.
+                self.fetching |= losing;
+                ctx.journal.note(
+                    now,
+                    "Tired of waiting: going over the water to them".to_string(),
+                );
+            }
             let behind_water = self.river.is_some() && !self.crossing;
             // Behind water it waits for them; while its champion fights it
             // watches; whatever the plan.

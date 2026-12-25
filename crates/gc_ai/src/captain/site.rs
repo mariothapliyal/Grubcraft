@@ -20,7 +20,25 @@ impl Captain {
         // On a beat of its own, so several AIs don't all look in one tick.
         let phase = u32::from(ctx.party) * 13 % GROUND_TICKS;
         self.next_ground = (now / GROUND_TICKS + 1) * GROUND_TICKS + phase;
-        let river = ground::crossing(t, self.anchor, self.enemy_at);
+        // From where the line is: on the march its place is by the enemy,
+        // over the water. (A river a long way ahead is no bank to hold: it
+        // marches on, and waits when it comes up to it.)
+        let line = if self.posture == Posture::Advance {
+            line_centre(&self.members, ours, centroid(ours))
+        } else {
+            self.anchor
+        };
+        let river = ground::crossing(t, line, self.enemy_at)
+            .filter(|r| self.crossing || r.near < BANK_AHEAD);
+        // Over the water it chose to cross: it waits at the next one.
+        if river.is_none()
+            && self.crossing
+            && !self.pressing
+            && self.bridgehead.is_none()
+            && !ours.iter().any(|r| t.water(r.pos))
+        {
+            self.crossing = false;
+        }
         if river.is_some() != self.river.is_some() && !self.crossing {
             let note = if river.is_some() {
                 "Water between us: waiting for them to cross"
@@ -234,6 +252,14 @@ impl Captain {
 /// enemy isn't watching (seconds): two armies each waiting for the other
 /// to cross would otherwise wait for ever.
 pub(super) const RIVER_WAIT: f32 = 45.0;
+/// Water further ahead than this isn't one it waits behind, tiles.
+const BANK_AHEAD: f32 = 60.0;
+/// With no ford left unwatched, it goes straight over in the end when
+/// nobody has come on or fought for this long (seconds), and a side that
+/// expects to lose after half as long again: rivers wind over the whole of
+/// a grown map, and two armies watching each other over one would never
+/// fight.
+pub(super) const RIVER_TIRED: f32 = 100.0;
 /// A ford is unwatched when it comes out at least this far from every
 /// enemy regiment, tiles; and worth going for only if it is at most this
 /// much further from the army than from the enemy (who must see us go
@@ -331,6 +357,7 @@ impl Captain {
         let own_crossing = self.crossing && !self.pressing && self.bridgehead.is_none() && !wading;
         let Some(river) = self.river.filter(|_| !self.crossing || own_crossing) else {
             self.awaiting_crest = false;
+            self.crest_since = None;
             return CrestWait::Clear;
         };
         // The ford the line would wade: straight ahead over the water.
@@ -348,9 +375,12 @@ impl Captain {
             && self.awaiting_crest
             && ctx.terrain.ford_shut_near(line, reach)
         {
-            return CrestWait::Hold;
+            return self.hold_for_crest(now);
         }
         if let Some(c) = self.crest_on(ctx, ours, line, reach) {
+            if self.tired_of_crests(now) {
+                return self.hold_for_crest(now);
+            }
             let note = crest_note(c, now);
             if own_crossing {
                 self.call_off_crossing(ctx, ours, &note);
@@ -358,8 +388,9 @@ impl Captain {
                 ctx.journal.note(now, note);
             }
             self.awaiting_crest = true;
-            return CrestWait::Hold;
+            return self.hold_for_crest(now);
         }
+        self.crest_since = None;
         if std::mem::take(&mut self.awaiting_crest) {
             ctx.journal.note(
                 now,
@@ -368,6 +399,22 @@ impl Captain {
             return CrestWait::Passed;
         }
         CrestWait::Clear
+    }
+
+    /// Held by a flood for [`CREST_PATIENCE`] already: in rain that never
+    /// lets up one crest follows another, and it can't wait for the last.
+    fn tired_of_crests(&self, now: u32) -> bool {
+        (self.crest_since).is_some_and(|s| (now - s) as f32 / TICKS > CREST_PATIENCE)
+    }
+
+    /// A flood holds it behind the water, until it is tired of waiting.
+    pub(super) fn hold_for_crest(&mut self, now: u32) -> CrestWait {
+        self.crest_since.get_or_insert(now);
+        if self.tired_of_crests(now) {
+            self.awaiting_crest = false;
+            return CrestWait::Clear;
+        }
+        CrestWait::Hold
     }
 
     /// How near a bridgehead's exit a shut ford tile calls the crossing off
@@ -436,6 +483,7 @@ impl Captain {
         if !wading
             && across == 0
             && !self.pressing
+            && !self.tired_of_crests(ctx.view.tick)
             && let Some(c) = self.crest_on(ctx, ours, exit, self.shut_reach())
         {
             let note = crest_note(c, ctx.view.tick);
@@ -460,8 +508,15 @@ impl Captain {
             self.call_off_crossing(ctx, ours, &format!("{cause}: {then}"));
             return;
         }
-        if across as f32 >= ours.len() as f32 * ACROSS_SHARE {
+        // Some stand at the bridgehead and nobody comes after them (the rest
+        // may be over as well, round a loop of the river): long enough.
+        let landed = !wading && ours.iter().any(|r| r.pos.distance(b) < LANDED);
+        let now = ctx.view.tick;
+        self.landed_since = landed.then(|| self.landed_since.unwrap_or(now));
+        let settled = (self.landed_since).is_some_and(|s| (now - s) as f32 / TICKS > LANDED_WAIT);
+        if settled || across as f32 >= ours.len() as f32 * ACROSS_SHARE {
             self.bridgehead = None;
+            self.landed_since = None;
             ctx.journal.note(
                 ctx.view.tick,
                 "Across the water: forming up on the far bank".to_string(),
@@ -515,6 +570,15 @@ fn crest_note(c: &crate::river::Crest, now: u32) -> String {
         s => format!("{flood} reaches the ford in {s} s: waiting for the crest to pass"),
     }
 }
+
+/// How long floods hold it behind the water at most, seconds: longer than
+/// a crest takes to pass.
+const CREST_PATIENCE: f32 = 90.0;
+/// A regiment this near the bridgehead has landed, tiles; and with some
+/// landed and nobody in the water for this long, seconds, the crossing is
+/// done.
+const LANDED: f32 = 8.0;
+const LANDED_WAIT: f32 = 30.0;
 
 /// The least distance from where a crossing comes out that a shut ford
 /// calls it off, tiles: the river can be wider at the ford than where the
