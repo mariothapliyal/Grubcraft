@@ -39,7 +39,7 @@ const MINUTES: u32 = 7;
 const LIGHT_AT: u32 = 5 * TICKS_PER_SECOND;
 const MARCH_AT: u32 = 10 * TICKS_PER_SECOND;
 /// When both sides call on their war council: a host each, and a storm of
-/// stones and one of arrows on the ground they fight for.
+/// stones and one of arrows by their foremost regiments.
 const COUNCIL_AT: u32 = 180 * TICKS_PER_SECOND;
 
 /// Both sides' orders this tick.
@@ -61,9 +61,15 @@ fn script(world: &World, kit: &Kit, out: &mut Vec<PlayerCommand>) {
     ];
     for (k, (player, what)) in calls.into_iter().enumerate() {
         if t == COUNCIL_AT + k as u32 * TICKS_PER_SECOND {
+            // Where the player's own foremost regiment stands.
+            let at = (world.regiments.iter())
+                .filter(|r| r.owner == player && r.unit != kit.worker)
+                .map(|r| r.position)
+                .min_by_key(|&p| (p - target).length_sq_raw())
+                .unwrap_or(target);
             let command = Command::Council {
                 what: what as u8,
-                at: target,
+                at,
             };
             out.push(PlayerCommand { player, command });
         }
