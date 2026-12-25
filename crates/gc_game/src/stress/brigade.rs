@@ -17,7 +17,7 @@
 use gc_fixed::FxVec2;
 use gc_sim::{TICKS_PER_SECOND, World};
 
-use super::arena::{Arena, Real, WEST, gated_wall, grid, march_as, spawn};
+use super::arena::{Arena, March, Real, WEST, gated_wall, grid, march_as, spawn};
 use super::{Report, Scenario, seconds};
 
 pub(super) const FORD: Scenario = Scenario {
@@ -38,21 +38,23 @@ pub(super) const GATE: Scenario = Scenario {
     name: "brigade-gate",
     about: "8 regiments ordered as one group march through one Gate",
     budget_ms: 8_000,
-    run: |real, report| gate(real, report, 8, 4, 96, BETTER),
+    run: |real, report| gate(real, report, 8, 4, 96, 1, BETTER),
 };
 
 pub(super) const COLUMN_GATE: Scenario = Scenario {
     name: "brigade-column-gate",
     about: "12 regiments ordered as one group, two abreast, march through one Gate",
     budget_ms: 8_000,
-    run: |real, report| gate(real, report, 12, 2, 80, BETTER),
+    run: |real, report| gate(real, report, 12, 2, 80, 1, BETTER),
 };
 
+// (From five starts: which regiments of so many go first, and so when the
+// last is through, moves by 15% with a tile more or less to walk.)
 pub(super) const BIG_GATE: Scenario = Scenario {
     name: "brigade-big-gate",
     about: "24 regiments ordered as one group, eight abreast, march through one Gate",
     budget_ms: 12_000,
-    run: |real, report| gate(real, report, 24, 8, 96, AS_APART),
+    run: |real, report| gate(real, report, 24, 8, 96, 5, AS_APART),
 };
 
 const TILES: u32 = 128;
@@ -80,34 +82,53 @@ const AS_APART: Limits = Limits {
     disorder: 125,
 };
 
-/// Play the march of `placed` (unit, where) to `goals` on the ground
-/// `build` makes, apart and then as a brigade, and hold the brigade to
-/// the march apart.
+/// What the marches of one kind came to, on average (see [`March`]).
+struct Average {
+    done: Option<u32>,
+    /// From the first regiment arriving to the last.
+    spread: Option<u32>,
+    disorder: u32,
+}
+
+/// Play the march of each of `armies` (unit, where) to `goals` on the
+/// ground `build` makes, apart and then as a brigade, and hold the brigade
+/// to the march apart, on the average of them.
 fn compare(
     real: &Real,
     report: &mut Report,
     build: impl Fn() -> World,
-    placed: &[(u16, FxVec2)],
+    armies: &[Vec<(u16, FxVec2)>],
     goals: &[FxVec2],
     limits: Limits,
 ) {
     let mut runs = Vec::new();
     for (name, number) in [("apart", 0), ("as a brigade", 1)] {
-        let mut world = build();
-        let army = spawn(&mut world, 0, placed, WEST);
-        let run = march_as(
-            real,
-            &mut world,
-            report,
-            &army,
-            goals,
-            number,
-            LIMIT,
-            |_, _| {},
-        );
+        let marches: Vec<March> = (armies.iter())
+            .map(|placed| {
+                let mut world = build();
+                let army = spawn(&mut world, 0, placed, WEST);
+                march_as(
+                    real,
+                    &mut world,
+                    report,
+                    &army,
+                    goals,
+                    number,
+                    LIMIT,
+                    |_, _| {},
+                )
+            })
+            .collect();
+        let mean = |sum: u32| sum / armies.len() as u32;
+        let done: Option<u32> = marches.iter().map(|m| m.done).sum();
+        let first: Option<u32> = marches.iter().map(|m| m.first).sum();
+        let run = Average {
+            done: done.map(mean),
+            spread: done.zip(first).map(|(last, first)| mean(last - first)),
+            disorder: mean(marches.iter().map(|m| m.disorder).sum()),
+        };
         report.metric(format!("{name}: last regiment arrives"), seconds(run.done));
-        let spread = run.done.zip(run.first).map(|(last, first)| last - first);
-        report.metric(format!("{name}: first to last"), seconds(spread));
+        report.metric(format!("{name}: first to last"), seconds(run.spread));
         report.metric(
             format!("{name}: regiment-seconds in disorder"),
             format!("{:.1}", run.disorder as f32 / TICKS_PER_SECOND as f32),
@@ -118,11 +139,11 @@ fn compare(
         );
         report.check(
             format!("{name}: no soldier lost"),
-            run.soldiers.1 == run.soldiers.0,
+            marches.iter().all(|m| m.soldiers.1 == m.soldiers.0),
         );
-        runs.push((run, spread));
+        runs.push(run);
     }
-    let [(apart, wide), (together, close)] = &runs[..] else {
+    let [apart, together] = &runs[..] else {
         unreachable!("two runs");
     };
     if let (Some(a), Some(b)) = (apart.done, together.done) {
@@ -143,7 +164,8 @@ fn compare(
     };
     report.check(
         within("arrives no further apart", limits.spread),
-        (close.zip(*wide)).is_some_and(|(close, wide)| close * 100 <= wide * limits.spread),
+        (together.spread.zip(apart.spread))
+            .is_some_and(|(close, wide)| close * 100 <= wide * limits.spread),
     );
     report.check(
         within("marches in no more disorder", limits.disorder),
@@ -185,7 +207,7 @@ fn ford(real: &Real, report: &mut Report) {
         real,
         report,
         build,
-        &army(real, 8, 4, (64, 96)),
+        &[army(real, 8, 4, (64, 96))],
         &places(8, 4, (64, 24)),
         BETTER,
     );
@@ -203,20 +225,22 @@ fn corner(real: &Real, report: &mut Report) {
         real,
         report,
         build,
-        &army(real, 8, 4, (40, 100)),
+        &[army(real, 8, 4, (40, 100))],
         &places(8, 4, (40, 20)),
         AS_APART,
     );
 }
 
 /// `count` regiments, `abreast` to a row, their front row at `south`,
-/// through one Gate to the north of the map.
+/// through one Gate to the north of the map; and again from a tile further
+/// back, `starts` times in all.
 fn gate(
     real: &Real,
     report: &mut Report,
     count: usize,
     abreast: usize,
     south: i32,
+    starts: i32,
     limits: Limits,
 ) {
     const WALL_ROW: i32 = 60;
@@ -226,11 +250,14 @@ fn gate(
         gated_wall(real, &mut world, TILES, WALL_ROW, GATE_X);
         world
     };
+    let armies: Vec<_> = (0..starts)
+        .map(|k| army(real, count, abreast, (64, south + k)))
+        .collect();
     compare(
         real,
         report,
         build,
-        &army(real, count, abreast, (64, south)),
+        &armies,
         &places(count, abreast, (64, 8)),
         limits,
     );
