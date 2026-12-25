@@ -1365,7 +1365,7 @@ fn titan_events_entry() -> GuideEntry {
         ),
     );
     let [(first, two), (last, one)] = gc_sim::HEART_WAKES;
-    let of = |t: u32| minutes(t / gc_sim::TICKS_PER_SECOND / 60);
+    let mins = |t: u32| t / gc_sim::TICKS_PER_SECOND / 60;
     fact(
         &mut f,
         "Waking",
@@ -1373,10 +1373,10 @@ fn titan_events_entry() -> GuideEntry {
             "From minute {} holding the Heart for {} wins, from minute {} for {}; whoever is \
              holding it then has no longer left than before. From then on everyone sees who \
              stands at the Heart while it beats",
-            first / gc_sim::TICKS_PER_SECOND / 60,
-            of(two),
-            last / gc_sim::TICKS_PER_SECOND / 60,
-            of(one)
+            mins(first),
+            minutes(mins(two)),
+            mins(last),
+            minutes(mins(one))
         ),
     );
     fact(&mut f, "Tempo", "Faster tempos bring every time forward");

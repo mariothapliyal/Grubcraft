@@ -2886,7 +2886,6 @@ impl World {
             let reach = Fx::from_int(titan::HEARTBEAT_TILES);
             let beat = (bared.into_iter())
                 .flat_map(|at| verdict::parties(u8::MAX).map(move |p| (p, at, reach)));
-            // First, as only so many fit.
             self.vision.hear(beat.chain(watched));
         }
         self.vision.update(

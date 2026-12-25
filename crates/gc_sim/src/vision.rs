@@ -94,7 +94,8 @@ use crate::terrain::{Cover, Terrain};
 use crate::{PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats, tricks};
 
 /// The most watch posts that aren't buildings: a rumour a player, the
-/// map's Titan scars and its held Shrines.
+/// beating Heart for every party, the map's Titan scars and its held
+/// Shrines.
 const WATCHES: usize =
     2 * crate::MAX_PARTIES + crate::sites::MAX_SITES + crate::shrines::MAX_SHRINES;
 

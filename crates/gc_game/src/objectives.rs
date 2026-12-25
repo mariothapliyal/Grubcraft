@@ -405,19 +405,20 @@ impl Running {
         let seen = &self.hud.throne;
         let follows = seen.tick.is_some_and(|t| t + 1 == now);
         let mut news = Vec::new();
+        let of_heart = |text| {
+            let mut told = News::new(AlertKind::Titan, text);
+            told.at = heart.map(|h| from_fx_vec(h.at).to_array());
+            told
+        };
         if follows && !catching_up && world.verdict().is_none() {
             if heart_open && !seen.heart_open {
                 let hold = gc_ai::lens::clock(heart_hold);
                 let text = format!("The Titan's Heart can be held: hold it for {hold} to win");
-                let mut opened = News::new(AlertKind::Titan, text);
-                opened.at = world.heart().map(|h| from_fx_vec(h.at).to_array());
-                news.push(opened);
+                news.push(of_heart(text));
             }
             if heart_hold < seen.heart_hold {
                 let first = seen.heart_hold == HEART_HOLD_TICKS;
-                let mut woke = News::new(AlertKind::Titan, waking_words(first, heart_hold));
-                woke.at = heart.map(|h| from_fx_vec(h.at).to_array());
-                news.push(woke);
+                news.push(of_heart(waking_words(first, heart_hold)));
             }
             for p in players.filter(|&p| Some(p) != me) {
                 let bit = 1u8 << p;
