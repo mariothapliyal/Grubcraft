@@ -72,6 +72,7 @@ pub mod nav;
 pub mod omens;
 pub mod orders;
 mod passages;
+pub mod pleas;
 pub mod power;
 pub mod powers;
 #[cfg(test)]
@@ -193,7 +194,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 135;
+pub const SIM_VERSION: u32 = 136;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1093,6 +1094,9 @@ pub enum Command {
     /// with one of their regiments within [`hamlets::TRADE_TILES`] of it
     /// (see [`sites`]).
     Rob { site: u8 },
+    /// Conquest: the issuer keeps the grain a hamlet asked them for, lying
+    /// at the camp they cleared (see [`pleas`]).
+    KeepGrain,
     /// Conquest: the issuer hires mercenary company `company`, with one of
     /// their regiments near it (see [`companies`]).
     HireCompany { company: u8 },
@@ -1351,6 +1355,7 @@ impl Command {
             | Command::Rumour { .. }
             | Command::BuyItem { .. }
             | Command::Rob { .. }
+            | Command::KeepGrain
             | Command::HireCompany { .. }
             | Command::DismissCompany { .. }
             | Command::Outbid { .. }
@@ -3559,6 +3564,7 @@ impl World {
             Command::Rumour { hamlet, at } => self.rumour(pc.player, hamlet, at),
             Command::BuyItem { hero, hamlet, slot } => self.buy_item(pc.player, hero, hamlet, slot),
             Command::Rob { site } => self.rob(pc.player, site),
+            Command::KeepGrain => self.keep_grain(pc.player),
             Command::HireCompany { company } => self.hire_company(pc.player, company),
             Command::DismissCompany { company } => self.dismiss_company(pc.player, company),
             Command::Outbid { company } => self.outbid(pc.player, company),

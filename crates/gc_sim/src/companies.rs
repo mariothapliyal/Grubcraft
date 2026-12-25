@@ -435,7 +435,7 @@ impl crate::World {
         // All of it: its units' own supply is counted once they are the
         // player's.
         let supply = u32::from(self.companies.list[k].setup.kind.rule().supply);
-        if c.supply_used(&self.regiments, player) + supply > c.structures.supply_cap(player) {
+        if !c.has_supply(&self.regiments, player, supply) {
             return Err(Refused::NoSupply);
         }
         if !c.economy.can_afford(player, q.grub, q.marrow) {

@@ -1033,6 +1033,11 @@ fn record_golden_replays() {
         println!("{}", replay.note);
         write(crate::frontier_golden::NAME, replay);
     }
+    if wanted(crate::pleas_golden::NAME) {
+        let replay = crate::pleas_golden::record();
+        println!("{}", replay.note);
+        write(crate::pleas_golden::NAME, replay);
+    }
     if wanted(crate::titan_golden::NAME) {
         let replay = crate::titan_golden::record();
         println!("{}", replay.note);
