@@ -261,12 +261,10 @@ pub fn caption(
 ) {
     let left = (screen.0 / 20).max(16);
     let room = (screen.0 * 3 / 5).max(240);
-    // A long title steps down a size rather than run off the screen.
-    let big = if text_width(title, 4) <= screen.0 - 2 * left {
-        4
-    } else {
-        3
-    };
+    // A long title steps down in size rather than run under the panels on
+    // the right.
+    let fits = |&scale: &i32| text_width(title, scale) <= room;
+    let big = [4, 3].into_iter().find(fits).unwrap_or(2);
     let lines = wrap(body, 2, room);
     let body_h = text_height(2) * lines.len() as i32;
     let (gap, rule) = (8, 2);
