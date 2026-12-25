@@ -833,7 +833,7 @@ impl Running {
 
     /// The seep or vein at `p`: what it is, what it gives and how to get it.
     fn node_tip(&self, p: Vec2, seen: &dyn Fn(Vec2) -> bool) -> Option<(u64, String, Vec<String>)> {
-        const NODE: u64 = 1 << 57;
+        const NODE: u64 = 1 << 54;
         const REACH: f32 = 2.5;
         let n = (self.world.economy()?.nodes())
             .filter(|n| seen(crate::from_fx_vec(n.at)))
@@ -862,7 +862,7 @@ impl Running {
     /// The tracks on the ground under the mouse, for their tooltip: the
     /// last thing asked, after regiments, buildings and everything else.
     fn tracks_under_cursor(&self) -> Option<(u64, String, Vec<String>)> {
-        const TRACKS: u64 = 1 << 58;
+        const TRACKS: u64 = 1 << 53;
         if !self.can_hover_world()
             || self.hud.armed.is_some()
             || self.pick_building(|_| true).is_some()

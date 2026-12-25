@@ -782,6 +782,19 @@ impl Siege {
         self.looks[i] = Some(look);
     }
 
+    /// Building `h` comes back into sight: if it was finished meanwhile, it
+    /// did not grow before the viewer's eyes.
+    pub fn seen_again(&mut self, h: StructureHandle) {
+        if let Some(old) = (self
+            .looks
+            .get_mut(h.index as usize)
+            .and_then(Option::as_mut))
+        .filter(|old| old.handle == h)
+        {
+            old.finished = true;
+        }
+    }
+
     /// Every building as last drawn.
     pub fn looks(&self) -> impl Iterator<Item = &Look> {
         self.looks.iter().flatten()

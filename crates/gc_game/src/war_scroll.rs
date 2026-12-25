@@ -464,6 +464,7 @@ impl Stage {
             chronicle: _,
             post_game: _,
             war_scroll: _,
+            viewer_entries: _,
             post_game_targets: _,
             post_game_due: _,
             post_game_auto: _,

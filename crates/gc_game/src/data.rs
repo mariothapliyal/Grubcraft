@@ -95,7 +95,10 @@ mod tests {
         let data = super::load();
         // The atlas is cut in cells the renderer's size, one for each name.
         let mut faults = Vec::new();
-        for png in [gc_art::portraits(), super::new_portraits(&mut faults).unwrap_or_else(gc_art::portraits)] {
+        for png in [
+            gc_art::portraits(),
+            super::new_portraits(&mut faults).unwrap_or_else(gc_art::portraits),
+        ] {
             let [w, h] = [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
             let side = gc_render::PORTRAIT_SIDE;
             assert_eq!((w % side, h % side), (0, 0), "{w} by {h}");

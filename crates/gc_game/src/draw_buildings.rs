@@ -1,8 +1,6 @@
 //! What the frame draws of buildings: ghosts, decks, dams, wall lines and
 //! the models of every building.
 
-use std::collections::{HashMap, HashSet};
-
 use gc_render::SoldierInstance;
 use gc_sim::{BuildingId, StructureView};
 use glam::{Vec2, Vec3};
@@ -12,7 +10,7 @@ use crate::heart;
 use crate::models::Action;
 use crate::{
     RELIQUARY_RING_GLOW, Running, bridge_kit, bridge_span, buildings, color_of, dam_kit, ditch_kit,
-    models, ramp_kit, scenery, siege, swing, wall_kit, wall_lines,
+    known, models, ramp_kit, scenery, siege, swing, wall_kit, wall_lines,
 };
 
 /// The tiles' handles and places folded together: a tile added or lost
@@ -255,12 +253,20 @@ impl Running {
             || of(wall_lines::Kind::Channel),
             || of(wall_lines::Kind::Bank),
         );
-        let water = (self.world.channels()).map(|((x, y), wet, covered)| {
-            [x as u32, y as u32, u32::from(wet) << 1 | u32::from(covered)]
+        // (What the viewer knows of the water in them, or on a Siege's opening
+        // flight, how it is.)
+        let shown = (self.walls_revealed() && !self.reveal_all).then(|| known::moats(&self.world));
+        let state = |s: &StructureView| match &shown {
+            Some(all) => all.get(&s.tile).copied().unwrap_or_default(),
+            None => self.known.moat(s.handle),
+        };
+        let water = moats().map(|s| {
+            let known::Moat { wet, covered, iced } = state(&s);
+            let bits = u32::from(iced) << 2 | u32::from(wet) << 1 | u32::from(covered);
+            [s.tile.0 as u32, s.tile.1 as u32, bits]
         });
-        let ice = (self.world.iced_channels()).map(|(x, y)| [x as u32, y as u32, 4]);
         // (The lines' key too: a tile's piece turns with its neighbours.)
-        let key = (water.chain(ice).flatten().map(u64::from))
+        let key = (water.flatten().map(u64::from))
             .chain([
                 tiles_key(moats()),
                 tiles_key(banks()),
@@ -271,21 +277,17 @@ impl Running {
         if !self.ditches.stale(key) {
             return;
         }
-        let state: HashMap<_, _> = (self.world.channels())
-            .map(|(t, wet, covered)| (t, (wet, covered)))
-            .collect();
-        let iced: HashSet<_> = self.world.iced_channels().collect();
         let kit = |s: &StructureView| {
             (self.art.as_ref()).is_some_and(|art| art.looks.ditch_kit_for(s.building).is_some())
         };
         let lines = &self.wall_lines;
         let moats: Vec<_> = (moats().filter(kit))
             .filter_map(|s| {
-                let (wet, covered) = state.get(&s.tile).copied().unwrap_or_default();
+                let known::Moat { wet, covered, iced } = state(&s);
                 Some(ditch_kit::Moat {
                     tile: s.tile,
-                    wet: wet || iced.contains(&s.tile),
-                    iced: iced.contains(&s.tile),
+                    wet,
+                    iced,
                     covered,
                     shape: lines.shape(&s, wall_lines::Kind::Channel)?.clone(),
                 })
@@ -464,6 +466,9 @@ impl Running {
                 })
                 .filter(|w| w.min_element() > 0.25)
                 .map_or(footprint, |w| w.min(footprint));
+            if !self.known.is_steady(s.handle) {
+                self.siege.seen_again(s.handle);
+            }
             self.siege.remember(siege::Look {
                 handle: s.handle,
                 building: s.building,
@@ -715,7 +720,7 @@ impl Running {
             } else if let Some(kit) = art.looks.wall_kit_for(s.building) {
                 // As the lines join it to its neighbours: a post at each
                 // joint, an end post only where the wall stops.
-                let dropped = self.world.powered(s.handle) == Some(false);
+                let dropped = self.known.is_dropped(s.handle);
                 let mut lay = |centre: Vec2, dir: Vec2, len: f32, ends, arm| {
                     let tile = wall_kit::Tile {
                         s: &s,

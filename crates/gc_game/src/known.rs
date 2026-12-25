@@ -10,6 +10,7 @@
 //! knowing is the simulation's to say ([`gc_sim::Structures::missed`]).
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use gc_sim::structures::{StructureHandle, StructureView};
 use gc_sim::{PlayerId, World};
@@ -18,12 +19,47 @@ use glam::Vec2;
 use crate::Running;
 use crate::buildings::{Table, covers, shown_to};
 
+/// How a moat's tile lies: what is in it, and whether a causeway covers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Moat {
+    pub wet: bool,
+    pub covered: bool,
+    /// Full, and under ice.
+    pub iced: bool,
+}
+
+/// Every dug tile of a moat as it lies now.
+pub fn moats(world: &World) -> HashMap<(i32, i32), Moat> {
+    let mut all: HashMap<_, _> = (world.channels())
+        .map(|(tile, wet, covered)| {
+            let iced = false;
+            (tile, Moat { wet, covered, iced })
+        })
+        .collect();
+    for tile in world.iced_channels() {
+        let moat: &mut Moat = all.entry(tile).or_default();
+        (moat.wet, moat.iced) = (true, true);
+    }
+    all
+}
+
+/// What the viewer knows of a building that its view does not say.
+#[derive(Clone, Copy, Default)]
+struct More {
+    moat: Moat,
+    /// It needs power and has none.
+    dropped: bool,
+    /// It was in sight at the look before, too.
+    steady: bool,
+}
+
 /// The buildings the viewer is shown, as the viewer knows them.
 #[derive(Clone, Default)]
 pub struct Known {
     all: Vec<StructureView>,
     /// Which of them are in sight, or ones whose news the viewer always has.
     live: Vec<bool>,
+    more: Vec<More>,
     /// How many of them still stand; the rest, at the end, are gone.
     standing: usize,
     /// By building slot, where the one that stands there is in `all`.
@@ -33,6 +69,7 @@ pub struct Known {
     /// The list before this one, kept for its room.
     last: Vec<StructureView>,
     was_live: Vec<bool>,
+    last_more: Vec<More>,
     /// The tick they were last looked at on.
     tick: u32,
 }
@@ -48,8 +85,10 @@ impl Known {
     pub fn look(&mut self, world: &World, table: &Table, side: PlayerId, reveal: bool) {
         std::mem::swap(&mut self.all, &mut self.last);
         std::mem::swap(&mut self.live, &mut self.was_live);
+        std::mem::swap(&mut self.more, &mut self.last_more);
         self.all.clear();
         self.live.clear();
+        self.more.clear();
         let tick = world.tick_count();
         let ticks = tick.saturating_sub(self.tick);
         self.tick = tick;
@@ -65,7 +104,8 @@ impl Known {
             return;
         };
         let (last, slots, stood) = (&self.last, &self.slots, self.standing);
-        let before = |h| place(last, slots, stood, h).map(|k| last[k]);
+        let before = |h| place(last, slots, stood, h).map(|k| (last[k], self.last_more[k]));
+        let moats = moats(world);
         // Each is looked for as often as the simulation looks, in turn.
         let due = |slot: u32| {
             let since = slot.wrapping_add(tick) % gc_sim::vision::SIGHT_EVERY;
@@ -78,14 +118,32 @@ impl Known {
                     Some(k) if !due(s.handle.index) => self.was_live[k],
                     _ => world.sees_building(side, &s),
                 };
-            let view = if live { None } else { before(s.handle) };
-            self.all.push(view.unwrap_or(s));
+            let was = place(last, slots, stood, s.handle);
+            let now = || More {
+                moat: moats.get(&s.tile).copied().unwrap_or_default(),
+                dropped: world.powered(s.handle) == Some(false),
+                steady: live && was.is_some_and(|k| self.was_live[k]),
+            };
+            let old = if live { None } else { before(s.handle) };
+            let (view, more) = old.unwrap_or_else(|| (s, now()));
+            self.all.push(view);
             self.live.push(live);
+            self.more.push(More {
+                steady: live && more.steady,
+                ..more
+            });
         }
         let standing = self.all.len();
         if !reveal {
-            (self.all).extend((structures.missed(side)).map(|s| before(s.handle).unwrap_or(s)));
-            self.live.resize(self.all.len(), false);
+            for s in structures.missed(side) {
+                let (view, more) = before(s.handle).unwrap_or((s, More::default()));
+                self.all.push(view);
+                self.live.push(false);
+                self.more.push(More {
+                    steady: false,
+                    ..more
+                });
+            }
         }
         self.standing = standing;
         self.slots.fill(None);
@@ -130,6 +188,24 @@ impl Known {
     /// Whether building `h` is shown as it stands now.
     pub fn is_live(&self, h: StructureHandle) -> bool {
         self.place(h).is_some_and(|k| self.live[k])
+    }
+
+    /// Whether building `h` is in sight and was at the look before, so that
+    /// what changed about it changed before the viewer's eyes.
+    pub fn is_steady(&self, h: StructureHandle) -> bool {
+        self.place(h).is_some_and(|k| self.more[k].steady)
+    }
+
+    /// Whether building `h` stands without the power it needs, as far as the
+    /// viewer knows.
+    pub fn is_dropped(&self, h: StructureHandle) -> bool {
+        self.place(h).is_some_and(|k| self.more[k].dropped)
+    }
+
+    /// How moat tile `h` lies, as far as the viewer knows.
+    pub fn moat(&self, h: StructureHandle) -> Moat {
+        self.place(h)
+            .map_or_else(Moat::default, |k| self.more[k].moat)
     }
 
     /// Building `h` as the viewer knows it, if it is shown.
