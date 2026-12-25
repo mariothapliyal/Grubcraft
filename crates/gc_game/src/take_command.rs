@@ -922,10 +922,17 @@ impl Running {
                         self.person_sound(PersonSound::Dodge);
                     }
                 }
-                Command::Strike { power, .. } => {
+                Command::Strike {
+                    regiment, power, ..
+                } => {
                     self.fx
                         .feel
                         .swing(power == gc_sim::steering::Power::Heavy, calm);
+                    // A shot is heard as its volley instead.
+                    if self.ranged_of(regiment).is_none() {
+                        let faction = self.faction_of(side).index() as u8;
+                        self.person_sound(PersonSound::Swing { faction });
+                    }
                 }
                 _ => {}
             }

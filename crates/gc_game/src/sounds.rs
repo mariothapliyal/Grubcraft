@@ -19,8 +19,16 @@
 //! the lands come from the ground around the camera, so a river on one side
 //! or a forest on the other can be heard. One-shots from far off arrive a
 //! little late.
+//!
+//! Round these: the men's own voices ([`men`]), single deeds ([`deeds`]) and
+//! the place the camera is over ([`place`]).
 
 mod battle;
+mod deeds;
+mod men;
+mod place;
+
+pub use place::Site;
 
 use crate::camera::Listener;
 use crate::from_fx_vec;
@@ -39,6 +47,9 @@ use gc_sim::{
     World,
 };
 use glam::Vec2;
+use men::{Limiter, Men};
+use place::Place;
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 /// How far the camera "hears" at the nearest zoom, and extra per unit of
@@ -449,11 +460,17 @@ impl Fires {
     /// What the sum sounds like: louder for more fires, towards the side they
     /// are on, dull when far.
     fn mix(&self, radius: f32) -> BedMix {
+        self.summed(radius, FIRE_FILL, FIRE_MAX)
+    }
+
+    /// [`mix`](Fires::mix) of anything summed this way, filling by `fill` up
+    /// to `most`.
+    fn summed(&self, radius: f32, fill: f32, most: f32) -> BedMix {
         if self.near <= 0.0 {
             return BedMix::default();
         }
         BedMix {
-            level: (1.0 - (-FIRE_FILL * self.near).exp()).min(FIRE_MAX),
+            level: (1.0 - (-fill * self.near).exp()).min(most),
             pan: (self.side / self.near / (radius * 0.5)).clamp(-1.0, 1.0),
             dull: FIRE_DULL_MIN + (1.0 - FIRE_DULL_MIN) * self.far / self.near,
         }
@@ -627,6 +644,10 @@ struct Seen {
     cry_quiet: [u32; 4],
     /// Ticks before which it does not bark again, by [`BARK_COOLDOWN`]'s kinds.
     bark_quiet: [u32; 2],
+    /// Tick before which no more of its men are heard dying.
+    death_quiet: u32,
+    /// Where the player last saw it and what it sounds like.
+    last: Option<(Vec2, Option<Voice>)>,
 }
 
 impl Seen {
@@ -759,6 +780,17 @@ pub struct Sounds {
     paused: bool,
     /// False while no match is on screen (the menu is up): the beds are off.
     live: bool,
+    /// The last tick observed, and how light it was (0 night to 1 day).
+    tick: u32,
+    light: f32,
+    /// The men's own sounds, and the place the camera is over.
+    men: Men,
+    place: Place,
+    /// Trees heard felled: the axe's, then the crash's.
+    felling: [Limiter; 2],
+    /// Steps and swings of the hero held in first person.
+    steps: Cell<u32>,
+    swings: Cell<u32>,
     /// When the output may next be reopened, and how long to wait after
     /// that if it fails again. Kept after a success, so a stream that dies
     /// again at once still waits.
@@ -859,6 +891,13 @@ impl Sounds {
                     heard: true,
                     paused: false,
                     live: true,
+                    tick: 0,
+                    light: 1.0,
+                    men: Men::default(),
+                    place: Place::default(),
+                    felling: [Limiter::default(); 2],
+                    steps: Cell::new(0),
+                    swings: Cell::new(0),
                     reopen: None,
                 };
                 sounds.apply_state();
@@ -887,6 +926,9 @@ impl Sounds {
         self.fire = BedMix::default();
         self.kindled_at = None;
         self.passed_at = None;
+        self.men = Men::default();
+        self.place = Place::default();
+        self.felling = [Limiter::default(); 2];
         self.voice.forget();
         self.silence();
     }
@@ -995,8 +1037,9 @@ impl Sounds {
                     audio.sample_rate()
                 );
                 self.audio = audio;
-                // The new output knows none of the beds.
+                // The new output knows none of the beds, nor the place.
                 self.beds.forget();
+                self.place.resend();
                 self.apply_state();
                 // A stream that dies again at once waits too, instead of
                 // being rebuilt every frame.
@@ -1019,6 +1062,8 @@ impl Sounds {
     /// `voice` says what a regiment type sounds like (None for a type it
     /// doesn't know: it makes no cries). `known` says whether the player
     /// has seen a building: an unseen tower shoots and tolls unheard.
+    /// `around` fills in the buildings the viewer knows of, asked only when
+    /// the ground is listened to.
     /// `viewer` is the side the player commands: its regiments bark when
     /// attacked or broken, unless `barks` is off (watching a replay: nobody
     /// is commanding).
@@ -1033,11 +1078,14 @@ impl Sounds {
         known: impl Fn(StructureHandle) -> bool,
         sees: impl Fn(Vec2) -> bool,
         voice: impl Fn(UnitId) -> Option<Voice>,
+        mut around: impl FnMut(&mut Vec<Site>),
     ) {
         self.focus = listener.position;
         self.right = listener.right;
         self.hearing = HEAR_BASE + listener.distance * HEAR_PER_ZOOM;
         let tick = world.tick_count();
+        self.tick = tick;
+        self.light = f32::from(world.daylight().light()) / 1000.0;
 
         if self.heard && !heard {
             self.audio.drop_waiting();
@@ -1049,6 +1097,7 @@ impl Sounds {
         let now = self.clock as f32;
         self.regiments_told(world, heard, barks, (viewer, now), &shown, &voice);
         self.charges(world, heard, &shown, &voice);
+        self.deeds(world, heard, (viewer, barks), &shown, &sees, &voice);
         self.duel(world, heard, &shown, &voice);
 
         let mut battle = Battle::default();
@@ -1064,6 +1113,8 @@ impl Sounds {
             {
                 self.play_at(SoundId::Clash, at, 0.4, 1.0, PRI_BLOWS);
             }
+            let v = voice(r.unit);
+            men::note(self.seen_mut(r.handle), at, v, shown(r.handle));
             // What the player can't see makes no part of any bed.
             if self.hushed {
                 continue;
@@ -1076,16 +1127,22 @@ impl Sounds {
                 marching: !r.still,
                 charging: r.charge > 0 && !r.braced,
             };
+            if doing.charging && v.is_some_and(|v| v.mounted) {
+                self.charging_horses(tick, r.handle.index, at);
+            }
             battle.add(
                 doing,
-                voice(r.unit),
+                v,
                 offset.length(),
                 offset.dot(self.right),
                 self.hearing,
             );
         }
         self.hushed = false;
-        self.beds_told(world, heard, &battle);
+        self.beds_told(world, heard, &battle, &mut around, &sees);
+        if heard && self.live && !self.paused {
+            self.calls(tick, battle.fighting());
+        }
 
         let intensity = scape::loudness(battle.fighting(), scape::MUSIC_FLOOR_DB);
         let byte = (intensity * INTENSITY_STEPS).round() as u8;
@@ -1101,7 +1158,14 @@ impl Sounds {
     /// and the crackle of the fires. The sky sets the rain and the wind's
     /// strength, and a flood the water's. Off while a rejoining player
     /// catches up or no match is on screen.
-    fn beds_told(&mut self, world: &World, heard: bool, battle: &Battle) {
+    fn beds_told(
+        &mut self,
+        world: &World,
+        heard: bool,
+        battle: &Battle,
+        around: &mut impl FnMut(&mut Vec<Site>),
+        sees: &impl Fn(Vec2) -> bool,
+    ) {
         let still = Battle::default();
         let battle = if self.paused { &still } else { battle };
         let tick = world.tick_count();
@@ -1114,6 +1178,7 @@ impl Sounds {
         {
             self.land_at = Some(tick);
             self.listen(world);
+            self.listen_around(world, around, sees);
         }
         let hush = self.hush;
         let land = self.land;
@@ -1135,6 +1200,7 @@ impl Sounds {
         beds[LANDS..LANDS + LAND_COUNT].copy_from_slice(&land.lands);
         beds[RAIN] = rain;
         beds[FIRE] = self.fire;
+        self.place_beds(&mut beds, battle.fighting());
         for mix in &mut beds {
             *mix = mix.scaled(hush);
         }
@@ -1202,6 +1268,8 @@ impl Sounds {
                 quiet_until: 0,
                 cry_quiet: [0; 4],
                 bark_quiet: [0; 2],
+                death_quiet: 0,
+                last: None,
             });
         }
         slot.as_mut().expect("just filled")
@@ -1307,6 +1375,7 @@ impl Sounds {
                     }
                 }
                 Event::Losses { regiment, lost } => {
+                    self.losses(world, regiment, lost, heard, shown, voice);
                     if barking && lost > 0 {
                         self.bark(
                             world,
@@ -1578,15 +1647,14 @@ impl Sounds {
                         );
                     }
                 }
-                // A Bell Tower tolls: no bell is recorded, so the low tone
-                // that marks a wavering regiment stands in, heard far off.
+                // A Bell Tower's bell, heard far off.
                 Event::Tolled { structure } => {
                     let Some(st) = world.structures().and_then(|s| s.get(structure)) else {
                         continue;
                     };
                     self.hushed = !heard || !known(structure);
                     let at = crate::buildings::centre_of(st.tile, st.width, st.depth);
-                    self.play_at(SoundId::Waver, at, 1.0, 1.5, PRI_MORALE);
+                    self.play_at(SoundId::Toll, at, 1.0, 1.5, PRI_MORALE);
                 }
                 // A shout is the regiment's own battle cry; a man-eater's
                 // bite a heavy blow, low.
@@ -1623,7 +1691,7 @@ impl Sounds {
                             self.play_at_speed(SoundId::ArrowImpact, at, 1.0, 1.2, PRI_ARROWS, 0.7);
                         }
                         TowerShot::Blast => {
-                            self.play_at(SoundId::SiegeImpact, at, 0.9, 1.4, PRI_BLOWS);
+                            self.play_at(SoundId::Blast, at, 0.9, 1.4, PRI_BLOWS);
                         }
                     }
                 }
@@ -1816,6 +1884,15 @@ impl Sounds {
             Sound::Sprung => (SoundId::SiegeImpact, 0.5, 1.0, PRI_BLOWS),
         };
         self.play_at(sound, noise.at, gain, reach, priority);
+        match noise.sound {
+            // Timbers break in any building's fall.
+            Sound::Collapse => self.play_at(SoundId::Timber, noise.at, 0.8, 1.6, PRI_MORALE),
+            // Now and then the engine's frame is heard to strain.
+            Sound::Launch if hash01(noise.at + Vec2::splat(self.tick as f32 % 97.0)) < 0.35 => {
+                self.play_at(SoundId::Creak, noise.at, 0.5, 1.0, PRI_ARROWS);
+            }
+            _ => {}
+        }
     }
 
     /// A blow landing on a soldier at `at` (a point on the ground the
@@ -1823,8 +1900,18 @@ impl Sounds {
     /// shield, else the sound of what it went into (`style`: flesh, ichor,
     /// glass or bone) under the clang of armour and the thump of a heavy or
     /// crushing blow. The weapon sets the pitch: spears higher, heavy
-    /// weapons lower, and a little different for every blow.
-    pub fn blow(&self, at: Vec2, hit: Hit, style: HitStyle, armoured: bool, weapon: Weapon) {
+    /// weapons lower, and a little different for every blow. `faction` is
+    /// the striker's, as [`SoundId::strain`] numbers them.
+    pub fn blow(
+        &self,
+        at: Vec2,
+        hit: Hit,
+        style: HitStyle,
+        armoured: bool,
+        weapon: Weapon,
+        faction: u8,
+    ) {
+        self.effort(at, faction, matches!(hit, Hit::Parried | Hit::Blocked));
         let jitter = 0.94 + 0.12 * hash01(at);
         let speed = jitter
             * match weapon {
@@ -1867,23 +1954,20 @@ impl Sounds {
         }
     }
 
-    /// A sound of the hero held in first person: centred, at the eye. The
-    /// banks have no footstep, dodge or guard samples, so these borrow:
-    /// footfalls are the heavy thump pitched down and quiet (louder and a
-    /// little faster at a sprint), a clink is the parry's ring of steel, a
-    /// confirmed blow the clang of armour (brighter), a sidestep the arrow
-    /// release slowed to a whoosh.
+    /// A sound of the hero held in first person: centred, at the eye. A
+    /// clink is the parry's ring of steel and a confirmed blow the clang of
+    /// armour (brighter).
     pub fn person(&self, sound: crate::person_feel::PersonSound) {
         use crate::person_feel::PersonSound as P;
         if self.hushed {
             return;
         }
         let (id, gain, speed, priority) = match sound {
-            P::Footfall { sprint: false } => (SoundId::HitHeavy, 0.09, 0.55, PRI_ARROWS),
-            P::Footfall { sprint: true } => (SoundId::HitHeavy, 0.15, 0.68, PRI_ARROWS),
+            P::Footfall { sprint } => return self.footfall(sprint),
+            P::Swing { faction } => return self.own_swing(faction),
             P::GuardClink => (SoundId::HitParry, 0.75, 0.95, PRI_CRY),
             P::HitConfirm => (SoundId::HitArmour, 0.4, 1.15, PRI_CRY),
-            P::Dodge => (SoundId::ArrowRelease, 0.3, 0.6, PRI_BLOWS),
+            P::Dodge => (SoundId::Swing, 0.4, 0.75, PRI_BLOWS),
         };
         self.emit(id, gain, 0.0, priority, 0.0, speed, 0.0);
     }
@@ -2042,6 +2126,8 @@ mod tests {
                 quiet_until: 900,
                 cry_quiet: [900; 4],
                 bark_quiet: [0; 2],
+                death_quiet: 0,
+                last: None,
             });
             4
         ];
@@ -2084,6 +2170,8 @@ mod tests {
             quiet_until: 0,
             cry_quiet: [0; 4],
             bark_quiet: [0; 2],
+            death_quiet: 0,
+            last: None,
         };
         assert!(seen.may_cry(Cry::Charge, 50));
         seen.cried(Cry::Charge, 50);
@@ -2522,6 +2610,8 @@ mod tests {
             quiet_until: 0,
             cry_quiet: [0; 4],
             bark_quiet: [0; 2],
+            death_quiet: 0,
+            last: None,
         };
         assert_eq!(seen.bark_quiet, [0, 0], "a fresh regiment may bark at once");
         let mut seen = seen;
