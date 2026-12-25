@@ -903,7 +903,7 @@ revamp's other packs do, and without it the lands look as they did.
 
 | Faction | Kits | Laid |
 |---|---|---|
-| Ember Clans | trodden yard, stone paving, tilled plot | paving round the walls, plots of 5 tiles with green or gold crops where the land is open, yards and paths between |
+| Ember Clans | trodden yard, stone paving, tilled plot | paving round the walls, fields of about 6 tiles that follow the slope, with crops for the season, where the land is open; yards and paths between |
 | Brood | flesh, resin, fringe | resin round the hives and in pools, veined flesh, a fringe that creeps over the soil; the veins pulse |
 | Carrion Concord | ash, slabs, bones | grave slabs round the buildings, burnt and pale ash, drifts of bones |
 | Shard Choir | frost, plates, shards | crystal plates round what sings, frost further out, loose shards; light runs along the plates' cracks |
@@ -917,12 +917,16 @@ new is bound (about 33 MB of GPU memory). What keeps it cheap:
 - A point reads one kit, or two or three where they meet, and none that could
   not show: each is one read of each array (two in the narrow band where the
   anti-tiling turn blends).
-- Nothing in `fg_land` depends on the time, so the kept ground holds every
+- Nothing in `fg_land` depends on the time (the season and lying snow are in the kept ground's key), so the kept ground holds every
   land. The old Brood and Choir lands moved, and were worked out afresh each
   frame. What glows is `fg_glow`, called where the ground is lit, every
   frame: the Choir's pixels cost one level lookup, the Brood's one only where
   the pulse is passing, the others' none.
 - It lights nothing itself: the ground is still lit once a pixel.
+
+Each building's yard, the paths, the scorch and the withering of lost land are
+worked into the same kits by colour, height and tilt, so they add no texture
+(docs/33, "Yards").
 
 `GC_FACTION_GROUND=0` leaves the textures out, to compare. How to make the
 textures and the pack again is in `assets-src/MANIFEST.md`.

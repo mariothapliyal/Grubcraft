@@ -1229,6 +1229,7 @@ struct Running {
     /// The rivers' water drawn as high as it stands.
     river_picture: river_watch::RiverPicture,
     land: land::LandView,
+    yards: draw_life::Yards,
     /// Turned earth and worn tracks on the ground.
     scars: scars::ScarView,
     /// Where regiments have gone, for a scout to read.
@@ -2906,7 +2907,10 @@ impl Running {
             self.last_frame,
             &mut self.renderer,
             &self.world,
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+            (
+                (self.sandbox.side, self.reveal_all),
+                buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+            ),
             self.heightmap.tiles,
             &self.buildings,
         );
@@ -2926,7 +2930,7 @@ impl Running {
             &self.world,
             (side, reveal),
             (self.heightmap.tiles, pace),
-            (&self.tracks, &eyes),
+            (&self.tracks, &eyes, self.siege.looks().copied()),
         );
         let fx_speed = pace * self.effects.time_scale();
         self.renderer.set_effects_speed(fx_speed);

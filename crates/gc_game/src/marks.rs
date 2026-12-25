@@ -285,6 +285,7 @@ impl Running {
                             self.cinema
                                 .blow(l.centre(), focus, distance, cinema::BUILDING_FELL);
                             self.director.note(l.centre(), director::BUILDING_FELL);
+                            self.scars.scorch(l.min, l.max, 1.0);
                         }
                         self.siege.fallen(structure);
                     } else {

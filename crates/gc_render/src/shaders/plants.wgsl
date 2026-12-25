@@ -79,7 +79,9 @@ const PLANTS_LEFT: f32 = 0.08;
 // as a faction's land comes to lie there (paving, crops, flesh), each in its
 // own time, to the one in twelve that grows on; trees and rocks stay.
 fn plant_growth(v: PlantIn) -> f32 {
-    if (v.kind & 255u) != DETAIL_FOLIAGE {
+    // (What is planted on the land, `ambient::yards`, is tipped by a hair, as
+    // nothing that grew there is.)
+    if (v.kind & 255u) != DETAIL_FOLIAGE || tip_of(v.kind).x > 0.0 {
         return 1.0;
     }
     let own = hash2(v.at * 1.9 + vec2<f32>(17.0, 3.0));

@@ -6,13 +6,30 @@ use gc_sim::MoraleState;
 use gc_sim::rivers::debris::Kind;
 use glam::{Vec2, Vec3};
 
+use crate::ambient::yards::{Placed, Thing};
 use crate::convert::{banner_model, drawn_pose, from_fx_vec};
 use crate::models::Action;
 use crate::props::{self, Prop};
 use crate::{
-    CROW_SCALE, RUIN_CHECK, Running, ambient, buildings, color_of, ground_of, lying_bodies, models,
-    river_debris, scenery,
+    CROW_SCALE, Duration, Instant, RUIN_CHECK, Running, ambient, buildings, color_of, ground_of,
+    land, lying_bodies, models, river_debris, scenery,
 };
+
+/// What stands about the yards is drawn this far from the camera's ground
+/// point, in tiles, and settled for this much further, so that it need not be
+/// settled again until the camera has moved that far.
+const YARDS_REACH: f32 = 90.0;
+const YARDS_SLACK: f32 = 6.0;
+/// The Choir's chips among `props::Props::chips`.
+const CRYSTAL_CHIPS: usize = 3;
+
+/// What stands about the yards in view, as last settled.
+#[derive(Default)]
+pub(crate) struct Yards {
+    last: Option<Instant>,
+    focus: Vec2,
+    placed: Vec<Placed>,
+}
 
 impl Running {
     /// Hand the renderer the scenery near the camera, minus what stands
@@ -33,6 +50,7 @@ impl Running {
                     .filter(|&(x, y)| (x - fx).pow(2) + (y - fy).pow(2) <= 144),
             );
         }
+        self.furnish_yards(focus, distance);
         let map = &self.heightmap;
         let nodes = self
             .world
@@ -159,6 +177,23 @@ impl Running {
             .filter(move |p| props.fallen[p.faction.index()].is_none())
             .map(|p| p.extra(ground_of(map, p.at)));
         let piled = self.wood_piles(focus, distance);
+        let mut yards = Vec::with_capacity(self.yards.placed.len());
+        for p in &self.yards.placed {
+            let ground = ground_of(map, p.at);
+            if let Some(extra) = p.extra(ground) {
+                yards.push(extra);
+            } else if let Some(art) = self.art.as_mut() {
+                let model = match p.thing {
+                    Thing::Grave(dead) => props.grave(dead),
+                    Thing::Torch => props.torch,
+                    Thing::Shard(k) => props.chips[CRYSTAL_CHIPS][usize::from(k)],
+                    Thing::Scenery(_) | Thing::Headstone => None,
+                };
+                if let Some(model) = model {
+                    props::put(art, model, p.prop(), ground);
+                }
+            }
+        }
         let hamlets: Vec<scenery::Extra> = if self.commander {
             Vec::new()
         } else {
@@ -181,6 +216,7 @@ impl Running {
                 .chain(fallen)
                 .chain(stumps)
                 .chain(piled)
+                .chain(yards)
                 .chain(hamlets),
         );
         self.scenery.set_spend(self.quality().spend);
@@ -194,6 +230,57 @@ impl Running {
             self.scenery.occluders(origin, &mut self.occluders);
             self.renderer.set_contacts(origin, version, &self.occluders);
         }
+    }
+
+    /// Settle what stands about the yards near `focus` and along the edges of
+    /// the lands (`ambient::yards`), a couple of times a second and when the
+    /// camera has moved some way.
+    fn furnish_yards(&mut self, focus: Vec2, distance: f32) {
+        if self.commander || self.viewer.is_some() || !gc_render::Renderer::realistic() {
+            self.yards.placed.clear();
+            return;
+        }
+        let now = self.last_frame;
+        let fresh =
+            (self.yards.last).is_some_and(|t| now.duration_since(t) < Duration::from_millis(500));
+        if fresh && self.yards.focus.distance(focus) < YARDS_SLACK {
+            return;
+        }
+        // (A little past where it is drawn, for the way the camera goes.)
+        let reach = YARDS_REACH.min(scenery::stump_reach(distance)) + YARDS_SLACK;
+        let reveal = self.reveal_all;
+        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, reveal);
+        let mut looks = Vec::new();
+        for s in (self.world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
+            let Some(look) = self.siege.look(s.handle).filter(|_| shown(&s)) else {
+                continue;
+            };
+            if look.centre().distance(focus) <= reach + 8.0 {
+                let kind = (self.buildings.faction(s.building)).map_or(0, land::kind_of);
+                looks.push((look, kind, buildings::facing_of(s.turn)));
+            }
+        }
+        let hm = &self.heightmap;
+        let free = |p: Vec2| {
+            hm.height_at(p.x, p.y) > hm.water_at(p.x, p.y) + ambient::walkers::SHORE
+                && !looks.iter().any(|(l, ..)| l.gap(p) < ambient::yards::CLEAR)
+        };
+        let ground = |p: Vec2| ground_of(hm, p);
+        let mut placed = Vec::new();
+        for (look, kind, facing) in &looks {
+            if look.centre().distance(focus) <= reach {
+                placed.extend(ambient::yards::about(look, *kind, *facing, ground, free));
+            }
+        }
+        let edge = (self.land.edges(focus, reach))
+            .filter_map(|(tile, kind, cover, out)| ambient::yards::at_edge(tile, kind, cover, out))
+            .filter(|p| ambient::yards::stands(p.at, ground) && free(p.at));
+        placed.extend(edge);
+        self.yards = Yards {
+            last: Some(now),
+            focus,
+            placed,
+        };
     }
 
     /// The stacks and heaps of logs against the finished halls and

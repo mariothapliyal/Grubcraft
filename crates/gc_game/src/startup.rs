@@ -542,6 +542,7 @@ impl App {
             river_watch: Default::default(),
             river_picture: Default::default(),
             land: Default::default(),
+            yards: Default::default(),
             scars: Default::default(),
             tracks: Default::default(),
             data_label: format!(

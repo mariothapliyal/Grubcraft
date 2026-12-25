@@ -610,6 +610,7 @@ impl Running {
             river_watch,
             river_picture,
             land,
+            yards,
             scars,
             tracks,
             theme_of_side,
@@ -807,6 +808,7 @@ impl Running {
         river_watch.reset();
         river_picture.reset();
         land.reset();
+        *yards = Default::default();
         scars.reset();
         tracks.reset();
         *theme_of_side = None;

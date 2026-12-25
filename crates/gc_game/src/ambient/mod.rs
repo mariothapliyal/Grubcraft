@@ -17,6 +17,7 @@ pub mod town;
 pub mod villagers;
 pub mod walkers;
 pub mod wildlife;
+pub mod yards;
 
 use glam::Vec2;
 
