@@ -97,7 +97,7 @@ class Person:
             for f in range(1, 6):
                 for j in range(1, 4):
                     n = f'finger{f}-{j}.{sd}'; d = r.dir(n); pal = nz(np.cross(r.J(f'finger5-1.{sd}') - r.J(f'finger2-1.{sd}'), r.dir(f'finger3-1.{sd}'))) * (1 if sd == 'L' else -1); a = ((74, 82, 50)[j - 1] if f > 1 else (30, 30, 34)[j - 1]) if g else ((26, 36, 22)[j - 1] + (f - 2) * 4 if f > 1 else 14)
-                    p.local[n] = axis_angle(nz(np.cross(d, -pal)), np.radians(a))
+                    p.local[n] = axis_angle(nz(np.cross(d, -pal)), np.radians(a if sp.get('curl', 1) > 0 or f == 1 else -a if g else -((9, 13, 9)[j - 1] + (f - 2) * 3)))      # -1 folds the fingers to the palm; the first four people were made with 1, which bends them back
         p.fk(); Vp = p.skin(); d = Vp - r.V; P[:len(Vp)] += d; s.fing = {(f, j, sd): p.pt(f'finger{f}-{j}.{sd}', w_) for f in range(1, 6) for j in range(1, 4) for sd in 'LR' for w_ in ('head',)}; s.tip = {(f, sd): p.pt(f'finger{f}-3.{sd}', 'tail') for f in range(1, 6) for sd in 'LR'}
         # ---- fit: joints of the hamlet rig
         k = sp['scale']; s.k = k; J2 = dict(sp['joints']); s.J = J2; sh, hip = J['upperarm01.L'], J['upperleg01.L']; V3 = lambda *a: np.array(a, float); s.M = {}

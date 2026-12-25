@@ -136,9 +136,9 @@ def skin_parts(p, collar=.835, sleeve={'L': .5, 'R': .5}, tone='#f0d2ae', keepne
     PP, CC = np.concatenate(PP), np.concatenate(CC); eyes = [p.bind(p.eye[s][0][None], p.nearW(p.eye[s][0][None]))[0] for s in 'LR']; er = p.eye['L'][1]
     ck = C_ = CC[(PP[:, 1] > eyes[0][1] - .035) & (PP[:, 1] < eyes[0][1] - .02) & (PP[:, 2] > .05)].mean(0); plain = (ck / ck.mean())[None]
     def brow(X, col):
-        cb, th, lift = p.sp['brow']
+        cb, th, lift = p.sp['brow']; hf = p.sp.get('hf', 1.)
         for e, x in zip(eyes, (1, -1)):
-            u = (X[:, 0] * x - .0065) / .030; yc = e[1] + er * (lift + .25 * np.sin(np.clip(u, 0, 1) * 2.4) - .35 * np.clip(u, 0, 1) ** 2); w_ = .0030 * th * ss(-.05, .15, u) * (1 - .75 * ss(.45, 1.05, u)); h_ = noise(np.stack([X[:, 0] * x * .8 - X[:, 1] * .9, X[:, 1] * .15 + X[:, 0] * x * .1, 0 * u], 1), 1500, 3, 9); a_ = ss(1.25, .55, np.abs(X[:, 1] - yc) / np.maximum(w_, 1e-5) + (h_ - .5) * .9) * (X[:, 2] > .03) * (u > -.1) * ss(1.06, .92, u); col = mix(col, hx(cb) * (.7 + .6 * h_)[:, None], a_ * .85)
+            u = (X[:, 0] * x / hf - .0065) / .030; yc = e[1] + er * (lift + .25 * np.sin(np.clip(u, 0, 1) * 2.4) - .35 * np.clip(u, 0, 1) ** 2); w_ = .0030 * th * ss(-.05, .15, u) * (1 - .75 * ss(.45, 1.05, u)); h_ = noise(np.stack([X[:, 0] * x * .8 - X[:, 1] * .9, X[:, 1] * .15 + X[:, 0] * x * .1, 0 * u], 1), 1500, 3, 9); a_ = ss(1.25, .55, np.abs(X[:, 1] - yc) / np.maximum(w_, 1e-5) + (h_ - .5) * .9) * (X[:, 2] > .03) * (u > -.1) * ss(1.06, .92, u); col = mix(col, hx(cb) * (.7 + .6 * h_)[:, None], a_ * .85)
         return col
     def mat(head):
         q = PP[:, 1] > .78 if head else PP[:, 1] < .80; T_ = cKDTree(PP[q]); C = CC[q]
@@ -176,8 +176,8 @@ def front_near(p, x, y): q = p.fb[p.fb[:, 2] > .03]; return float(q[np.argmin(np
 def brows(p, col, thick=1., lift=1.55, light=None):
     out = []
     for e, x in zip(p.eyes, (1, -1)):
-        r = p.eye['L'][1]; q = [(.0075, e[1] + r * (lift - .1)), (.0145, e[1] + r * (lift + .15)), (.023, e[1] + r * (lift + .25)), (.0325, e[1] + r * (lift - .25))]
-        out.append(tube([V3(x * a, b, front(p, x * a, b) + .0002) for a, b in q], np.array([.0026, .0034, .0030, .001]) * thick, hairm(col, light, 1400), sides=6, n=9, squash=.55, side=(0, 1, 0), bone='Head', keep=1, dens=1.6, share=.4, prism=False))
+        r = p.eye['L'][1]; hf = p.sp.get('hf', 1.); q = [(.0075, e[1] + r * (lift - .1)), (.0145, e[1] + r * (lift + .15)), (.023, e[1] + r * (lift + .25)), (.0325, e[1] + r * (lift - .25))]
+        out.append(tube([V3(x * a * hf, b, front(p, x * a * hf, b) + .0002) for a, b in q], np.array([.0026, .0034, .0030, .001]) * thick, hairm(col, light, 1400), sides=6, n=9, squash=.55, side=(0, 1, 0), bone='Head', keep=1, dens=1.6, share=.4, prism=False))
         out[-1].flow[:] = nz(V3(x, .35, 0))
     return out
 
@@ -185,7 +185,7 @@ def brows(p, col, thick=1., lift=1.55, light=None):
 def shell(p, th, ph, off, c=None, smoothk=2, wide=14):
     """a skin over the head in directions (azimuth from the front, angle from the crown): grid of points in B"""
     if not hasattr(p, 'fb'): front(p, 0, .9)
-    c = V3(0, np.mean([e[1] for e in p.eyes]) + .018, .012 + .0) if c is None else c; v = p.fb - c; v = v[(p.fb[:, 1] > .868) & (np.hypot(p.fb[:, 0], p.fb[:, 2]) < .098) & ((p.fb[:, 1] > .895) | (np.hypot(p.fb[:, 0], p.fb[:, 2] + .01) < .056))]; r = np.linalg.norm(v, axis=1); d = v / r[:, None]; t = cKDTree(d); D = np.stack([np.sin(ph) * np.sin(th), np.cos(ph), np.sin(ph) * np.cos(th)], -1); sh = D.shape[:2]; q = t.query_ball_point(D.reshape(-1, 3), 2 * np.sin(np.radians(wide / 2))); nr = t.query(D.reshape(-1, 3))[1]
+    c = V3(0, np.mean([e[1] for e in p.eyes]) + .018, .012 + .0) if c is None else c; v = p.fb - c; v = v[(p.fb[:, 1] > .868) & (np.hypot(p.fb[:, 0], p.fb[:, 2]) < .098 * p.sp.get('hf', 1.)) & ((p.fb[:, 1] > .895) | (np.hypot(p.fb[:, 0], p.fb[:, 2] + .01) < .056))]; r = np.linalg.norm(v, axis=1); d = v / r[:, None]; t = cKDTree(d); D = np.stack([np.sin(ph) * np.sin(th), np.cos(ph), np.sin(ph) * np.cos(th)], -1); sh = D.shape[:2]; q = t.query_ball_point(D.reshape(-1, 3), 2 * np.sin(np.radians(wide / 2))); nr = t.query(D.reshape(-1, 3))[1]
     R = np.array([np.percentile(r[i], 88) if len(i) else r[n] for i, n in zip(q, nr)]).reshape(sh)
     for _ in range(smoothk):
         R = (np.roll(R, 1, 1) + np.roll(R, -1, 1) + 2 * R) / 4; R[1:-1] = (R[:-2] + R[2:] + 2 * R[1:-1]) / 4

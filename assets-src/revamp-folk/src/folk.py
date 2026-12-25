@@ -6,6 +6,10 @@ WHO = {
     'trader': dict(rest=dict(gender=0., asian=0, age=.62, weight=.62, muscle=.5), skin='middleage_caucasian_female/middleage_lightskinned_female_diffuse.png', scale=.580, joints=J(.102, hip=.055), grip='', head=1.06, brow=('#4a2e1d', .95, 1.62), iris='#6d7a4a', mods={'cheek/l-cheek-bones-incr': .4, 'cheek/r-cheek-bones-incr': .4}),
     'smith': dict(rest=dict(gender=1., asian=0, age=.62, weight=.80, muscle=.95), skin='middleage_caucasian_male/middleage_lightskinned_male_diffuse.png', scale=.590, joints=J(.130, hip=.064), grip='R', head=1.02, brow=('#33211a', 1.5, 1.55), iris='#6b4d2e', wide=1.08, deep=1.04, arm=1.08, mods={'nose/nose-volume-incr': .5, 'chin/chin-width-incr': .5}),
     'granny': dict(rest=dict(gender=0., asian=0, age=1.0, weight=.72, muscle=.35), skin='old_caucasian_female/old_lightskinned_female_diffuse.png', scale=.555, joints=J(.100, hip=.055), grip='R', head=1.10, brow=('#bdb7ac', .8, 1.62), iris='#5d7183', mods={'nose/nose-point-down': .4, 'nose/nose-volume-incr': .4, 'head/head-age-incr': .6}),
+    'farmer': dict(rest=dict(gender=1., asian=0, age=.84, weight=.60, muscle=.60), skin='old_caucasian_male/old_lightskinned_male_diffuse.png', scale=.580, joints=J(.118, hip=.060), grip='R', head=1.06, brow=('#c0b9ab', 1.4, 1.62), iris='#6b5233', mods={'nose/nose-volume-incr': .7, 'nose/nose-point-width-incr': .5, 'cheek/l-cheek-volume-incr': .7, 'cheek/r-cheek-volume-incr': .7, 'ears/l-ear-scale-incr': .4, 'ears/r-ear-scale-incr': .4}, curl=-1, tall=1.072),
+    'porter': dict(rest=dict(gender=1., asian=0, age=.52, weight=.64, muscle=.80), skin='middleage_caucasian_male/middleage_lightskinned_male_diffuse.png', scale=.580, joints=J(.124, hip=.061), grip='', head=1.05, brow=('#3f2a1c', 1.3, 1.60), iris='#5d6b4a', wide=1.03, mods={'nose/nose-volume-incr': .3, 'chin/chin-width-incr': .4, 'cheek/l-cheek-volume-incr': .4, 'cheek/r-cheek-volume-incr': .4}, curl=-1, tall=1.014),
+    # made as tall in the trunk as the others, with a child's big head and short limbs, and brought to size at the end
+    'child': dict(rest=dict(gender=1., asian=0, weight=.55, muscle=.5, child=True), skin='young_caucasian_male/young_lightskinned_male_diffuse.png', scale=.600, joints=J(.100, .165, .138, hip=.058), grip='', head=1.05, brow=('#5a3f2a', .9, 1.62), iris='#5a6f86', mods={'cheek/l-cheek-volume-incr': .3, 'cheek/r-cheek-volume-incr': .3}, hf=1.22, curl=-1, tall=.760),
 }
 
 import sys, os
@@ -43,11 +47,11 @@ class Wear:
     """cuts and sews; X = pose F"""
     def __init__(s, kind): s.p = Person(WHO[kind]); s.kind = kind; s.P = []; v, f, *_ = compact(s.p.Vall, s.p.body_tris()); s.col = kit.simp(v, f, 9000)
 
-    def top(s, low=.55, neck=.845, sleeve=.5, off=.006, loose=.006, sub=2, sim=True, cuffpin=True, shrink=-.05, frames=30, bend=.5, neckw=.047, **kw):
+    def top(s, low=.55, neck=.845, sleeve=.5, off=.006, loose=.006, sub=2, sim=True, cuffpin=True, shrink=-.05, frames=30, bend=.5, neckw=.047, neckf=.012, **kw):
         """shirt or coat body with sleeves to `sleeve` of the forearm (negative: of the upper arm, None: none)"""
         p = s.p
         def keep(V, W):
-            m = (V[:, 1] > low - .02) & ((np.hypot(V[:, 0], (V[:, 2] + .010) * .92) > neckw + .012 * ss(.0, .05, V[:, 2])) | (V[:, 1] < neck - .05) | ((V[:, 2] < -.03) & (V[:, 1] < neck + .012))) & (V[:, 1] < neck + .035)
+            m = (V[:, 1] > low - .02) & ((np.hypot(V[:, 0], (V[:, 2] + .010) * .92) > neckw + neckf * ss(.0, .05, V[:, 2])) | (V[:, 1] < neck - .05) | ((V[:, 2] < -.03) & (V[:, 1] < neck + .012))) & (V[:, 1] < neck + .035)
             for sd in 'LR':
                 S2, E2, W2, du, dl = p.M[sd]; fa = W[:, BI[f'Arm.{sd}.L']] > .5
                 if sleeve is None: m &= (W[:, BI[f'Arm.{sd}.U']] + W[:, BI[f'Arm.{sd}.L']]) < .55
@@ -76,7 +80,7 @@ class Wear:
     def add(s, *a): [s.P.extend(x) if isinstance(x, list) else s.P.append(x) for x in a]
 
     def legs(s, mat, low=.12, top=.56, off=.008, loose=.008, frames=25):
-        p = s.p; V, Q, W = p.region('helper-tights', lambda V, W: (V[:, 1] > low) & (V[:, 1] < top) & (W[:, [BI[b] for b in ('Arm.L.U', 'Arm.R.U', 'Arm.L.L', 'Arm.R.L')]].sum(1) < .1), 2); A = adjacency(len(V), Q); V = smooth(V, A, 8, .5); V += vnormals(V, Q) * (off + loose * ss(.5, .3, V[:, 1]))[:, None]; V0 = V; V = drape(V, Q, ss(.02, .004, edge_dist(V, Q)), s.col, frames=frames, shrink=-.10, bend=.3); s.clean(V, V0); s.trousers = V; return garment(p, V, Q, W, mat, .004, lining=False, name='legs')
+        p = s.p; V, Q, W = p.region('helper-tights', lambda V, W: (V[:, 1] > low) & (V[:, 1] < top) & (W[:, [BI[b] for b in ('Arm.L.U', 'Arm.R.U', 'Arm.L.L', 'Arm.R.L')]].sum(1) < .1), 2); A = adjacency(len(V), Q); V = smooth(V, A, 8, .5); V += vnormals(V, Q) * (off + loose * ss(.5, .3, V[:, 1]))[:, None]; V0 = V; V = drape(V, Q, ss(.02, .004, edge_dist(V, Q)), s.col, frames=frames, shrink=-.10, bend=.3); s.clean(V, V0); s.trousers, s.trQ = V, Q; return garment(p, V, Q, W, mat, .004, lining=False, name='legs')
 
     def panel(s, X, Q, W, keep, off, mat, relax=6, thick=.004, **kw):
         """an apron or bodice cut out of a finished garment and lifted off it"""
@@ -125,7 +129,28 @@ class Wear:
         for a in s.P:
             if a.W is not None: a.prism = None
         if os.environ.get('DRAFT'): size, budgets = 1024, budgets[:1]
-        n = 'folk-' + s.kind; rig = HamletRig(s.p); import json; os.makedirs(f'{kit.OUT}/{n}', exist_ok=True); json.dump({sd: dict(c=s.hand(sd)[0].tolist(), d=shaftdir(s.p, sd)[0].tolist()) for sd in 'LR'}, open(f'{kit.OUT}/{n}/grip.json', 'w')); kit.build(n, s.P, budgets, size, rig, weights_fn(rig, s.p), low=[] if os.environ.get('DRAFT') else s.core(), ao_dist=.30, ao_rays=int(os.environ.get('AO', 24))); return rig
+        n = 'folk-' + s.kind; rig = HamletRig(s.p); import json; os.makedirs(f'{kit.OUT}/{n}', exist_ok=True); json.dump({sd: dict(c=s.hand(sd)[0].tolist(), d=shaftdir(s.p, sd)[0].tolist()) for sd in 'LR'}, open(f'{kit.OUT}/{n}/grip.json', 'w')); kit.build(n, s.P, budgets, size, rig, weights_fn(rig, s.p), low=[] if os.environ.get('DRAFT') else s.core(), ao_dist=.30, ao_rays=int(os.environ.get('AO', 24)))
+        if 'tall' in WHO[s.kind]: tosize(f'{kit.OUT}/{n}', n, WHO[s.kind]['tall'], getattr(s, 'blade', None))
+        return rig
+
+
+def tosize(d, n, tall, blade=None):
+    """scale every level so that the crown (hat and hair, not what the hand holds) stands `tall` high"""
+    import glob, json; from slim import load, save, view; k = None
+    for f in sorted(glob.glob(f'{d}/{n}_lod*.glb')):
+        j, b = load(f); sk = j['skins'][0]; J_ = sk['joints']; hd = [j['nodes'][i]['name'] for i in J_].index('Head'); pr = [p for m in j['meshes'] for p in m['primitives']]
+        for p in pr:
+            a = p['attributes']; P = view(j, b, a['POSITION'])
+            if k is None: w = (view(j, b, a['WEIGHTS_0']) * (view(j, b, a['JOINTS_0']) == hd)).sum(1); k = float(tall / P[w > .5][:, 1].max()); print('  scaled by %.4f' % k)
+            P[:] = P * k; A = j['accessors'][a['POSITION']]; A['min'], A['max'] = P.min(0).tolist(), P.max(0).tolist()
+        view(j, b, sk['inverseBindMatrices'])[:, 12:15] *= k
+        for i in J_:
+            if 'translation' in j['nodes'][i]: j['nodes'][i]['translation'] = [x * k for x in j['nodes'][i]['translation']]
+        save(f, j, b)
+    q = json.load(open(d + '/facts.json')); q['size'] = [round(x * k, 3) for x in q['size']]; q['lowest'] = round(q['lowest'] * k, 4); json.dump(q, open(d + '/facts.json', 'w')); g = json.load(open(d + '/grip.json')); g['k'] = k; g['fore'] = float(WHO[n[5:]]['joints']['fore'])
+    for sd in 'LR': g[sd]['c'] = [x * k for x in g[sd]['c']]
+    if blade is not None: g['R']['b'] = list(map(float, blade))
+    json.dump(g, open(d + '/grip.json', 'w'))
 
 
 def trader():
@@ -306,6 +331,135 @@ def granny():
     for i in range(46): t = rg.uniform(0, 6.28); rr = np.sqrt(rg.uniform(.1, 1)); f = w * np.cos(t) + L_ * np.sin(t); a = c - d * .50 + f * .026 * rr; s.add(tube([a, a - d * rg.uniform(.088, .112) + f * .016 * rr], [.0026, .0012], 'straw', sides=3, n=2, prism=False, bone='Arm.R.L', keep=0, share=.15))
     for z in (.428, .445): s.add(tube([c - d * z + (w * np.cos(a_) + L_ * np.sin(a_)) * (.0165 if z < .44 else .0185) for a_ in np.linspace(0, PI2_, 13)[:-1]], .0036, 'rope', sides=5, closed=True, bone='Arm.R.L', keep=1, share=.3))
     return s
+
+
+def cuff(s, sd, at, r, mat, thick=.0085):
+    """a sleeve rolled up"""
+    p = s.p; S2, E2, W2, du, dl = p.M[sd]; O = ortho(dl); c = E2 + dl * at; th = np.linspace(0, PI2_, 21)[:-1]; t = tube([c + r * (np.cos(a) * O[1] + np.sin(a) * O[2]) for a in th], thick, mat, sides=8, closed=True, lump=.18, seed=3, squash=1.3, keep=2); t.W = p.nearW(np.array([c]), 12).repeat(len(t.V), 0); t.V = p.bind(t.V, t.W); s.add(t)
+
+
+def kerchief(s, mat, r=.052, y=.846, th=.0125, knot=True):
+    p = s.p; a = np.linspace(0, PI2_, 29)[:-1]; front(p, 0, .9); f = p.fb[np.hypot(p.fb[:, 0], p.fb[:, 2] + .01) < .085]; yy = y - .012 * np.cos(a) + .002 * np.sin(5 * a); az = np.arctan2(f[:, 0], f[:, 2] + .01); f = f[np.abs(f[:, 1] - y + .012 * np.cos(az)) < .010]; q = radial(f, V3(0, y, -.010), a, 80, .35, th * .55); q[:, 1] = yy
+    for _ in range(3): q = (np.roll(q, 1, 0) + np.roll(q, -1, 0) + 2 * q) / 4
+    r = q[0, 2] + .006; t = tube(q, th, mat, sides=9, closed=True, lump=.16, seed=4, squash=1.15, keep=2, share=.7); t.prism = None; t.W = np.tile(rigid('Spine') * .75 + rigid('Neck') * .25, (len(t.V), 1)); t.floor, t.floor2 = 300, 60; s.add(t)
+    if knot:
+        k = V3(0, y - .016, -.006 + r + .008); b = Body().ell(k, V3(.012, .011, .010), k=.004)
+        for x in (1, -1): b.chain([k, k + V3(.012 * x, -.018, .004), k + V3(.019 * x, -.042, .003)], [.007, .011, .004], k=.006, side=(0, 0, 1), sq=.5)
+        s.add(sculpt(b, .0018, mat, 9000, W=lambda v: np.tile(rigid('Spine'), (len(v), 1)), amp=.0014, nf=70, keep=1, share=.5))
+
+
+def moustache(p, col, light, k=1.):
+    ny = p.eyes[0][1] - .043 * k; z = lambda x, y: front(p, x, y); out = []
+    for x in (1, -1): out.append(tube([V3(.001 * x, ny, z(0, ny) + .002), V3(.014 * x, ny - .004, z(.014 * x, ny - .004) + .004), V3(.028 * x, ny - .013, z(.027 * x, ny - .013) + .005), V3(.040 * x, ny - .019, z(.034 * x, ny - .019) + .006)], [.0062, .0082, .0062, .0012], hairm(col, light), sides=8, n=11, lump=.12, bone='Head', keep=2, share=.6, prism=False)); out[-1].floor = 120; out[-1].flow[:] = nz(V3(x, -.35, 0))
+    return out
+
+
+def workwear(s, shirt, legs, belt=.606, hem=.40, sleeve=.5, roll=.034, patch=(), kpatch=None, boot='#5a3a28', btop=.17, legpatch='#7e8a55', trim=LIME, flare=.16, loose=.008, neck={}, low=.13):
+    """the hamlet's everyday dress: trousers, boots, a belted tunic with a stitched hem, sleeves turned up"""
+    p = s.p; s.add(s.legs(fab(legs, hem=0, dirt=.6, patch=kpatch or [(.062, .300, 1, .022, legpatch)]), low=low, loose=loose)); s.add(boots(p, hide(boot, hem=0), top=btop))
+    tu, Qt = s.skirt(waist=.62, hem=hem, flare=flare, pleats=10, amp=.03, frames=40, shrink=0, bend=1.2, puff=.016, extra=[(s.trousers, tris(s.trQ))]); Wt = skirtW(top=.55, full=.38, slack=.85)(tu); sh = fab(shirt, trim=trim, hem=.011, dirt=.2, patch=patch); s.add(garment(p, tu, Qt, Wt, sh, .005, name='tunic', share=.9)); tp, Qs, Ws = s.top(**{**dict(low=.60, neck=.842, sleeve=sleeve, off=.006, loose=.010), **neck}); s.add(garment(p, tp, Qs, Ws, fab(shirt, hem=.006, dirt=.1, patch=patch), .004, lining=False, name='shirt', share=1.2))
+    if roll:
+        for sd in 'LR': cuff(s, sd, p.J['fore'] * sleeve - .009, roll, fab(shirt, hem=0, dirt=.1))
+    return tu, Qt, Wt, tp, Qs, Ws
+
+
+def beltbag(s, al, a, y, k, col):
+    r = ringpts(al, y + .03, off=.018 + .012 * k); c = r[int((np.radians(a) + np.pi) / PI2_ * len(r)) % len(r)]; o = nz(c * [1, 0, 1]); sd = V3(o[2], 0, -o[0]); b = Body().ell(c + V3(0, -.034 * k, 0), V3(.026, .034, .017) * k, x=sd, k=.01).ell(c + V3(0, -.012 * k, 0) + o * .002, V3(.027, .018, .019) * k, x=sd, k=.004); s.add(sculpt(b, .0016, hide(col, hem=0), 20000, bone='Root', share=.6, keep=2)); s.add(ball(c + o * .021 * k + V3(0, -.022 * k, 0), .0042 * k, brass, res=1, bone='Root', keep=0, share=.3))
+    for z in (-.012, .012): s.add(tube([c + sd * z * k + V3(0, .014, 0) + o * -.002, c + sd * z * k + V3(0, -.004, 0) + o * .012 * k], .0032, strap(), sides=5, n=3, bone='Root', keep=0, prism=False, share=.3))
+
+
+def buckle(s, r): z = r[len(r) // 2]; s.add(tube([z + V3(a, b, .002) for a, b in ((-.014, -.014), (.014, -.014), (.014, .014), (-.014, .014))], .0032, brass, sides=6, closed=True, bone='Root', keep=0, share=.3))
+
+
+def quilted(base):
+    """a leather waistcoat stitched down in diamonds over its stuffing"""
+    m = hide(base, wear=.6, hem=.009)
+    def f(c):
+        X = c.P.astype(float); o = m(c); a = np.arctan2(X[:, 0], X[:, 2] + .004) * .098; u, w = (a + X[:, 1] * .8) * 32, (a - X[:, 1] * .8) * 32; g = np.minimum(np.abs(np.sin(u * np.pi)), np.abs(np.sin(w * np.pi))); e = ss(.010, .016, c.attr[:, 0]); st = ss(.14, .05, g) * e * (np.sin((u + w) * 34) > -.2); q = ss(0, .75, g) * e; col = o['c'] * (1.05 - .52 * ss(.35, 0, g) * e + .10 * q)[:, None]; return dict(c=mix(col, hx('#b99a63') * .8, st * .45), h=o['h'] + q * .0034, r=.74 + 0 * g)
+    return f
+
+
+def strawplait(cc, up):
+    """a hat sewn from one long plait, wound from the crown out"""
+    def f(c):
+        d = c.P.astype(float) - cc; h = d @ up; q = d - np.outer(h, up); r = np.linalg.norm(q, axis=1); O = ortho(up); a = np.arctan2(q @ O[1], q @ O[2]); l = r + np.clip(.066 - h, 0, .06) * .9 + a / PI2_ * .0066; k = l / .0066; row = np.floor(k); v = k - row; n = noise(c.P.astype(float), 40, 4, 3); n2 = noise(c.P.astype(float), 9, 3, 7); br = np.sin(a * np.maximum(r, .02) * 700 + np.where(v < .5, 1, -1) * v * 7 + row * 1.7); hg = np.sin(np.pi * v) ** .6; col = mix(hx('#8f6c33'), hx('#e6c987'), .30 + .45 * hg + .16 * br + .35 * (n - .5) + .30 * (n2 - .5)); return dict(c=col * (.62 + .38 * ss(.08, .7, c.ao))[:, None], h=hg * .0011 + br * .0004 * hg, r=.72 + .1 * n)
+    return f
+
+
+def lit(q, k=.55):
+    """a face under a wide brim: keep the shade the game's own light will cast out of the maps"""
+    m = q.mat
+    def f(c): c.ao = 1 - (1 - c.ao) * (1 - k); r = m(c); return dict(r, ao=r.get('ao', c.ao))
+    q.mat = f; return q
+
+
+def farmer():
+    s = Wear('farmer'); p = s.p; s.add(skin_parts(p, .83, dict(L=.40, R=.40))); lit(s.P[0], .9); s.add([lit(fl(q, 90), .7) for q in brows(p, '#b5ad9e', 1.1, light='#ebe6da')])
+    tu, Qt, Wt, tp, Qs, Ws = workwear(s, '#a58c5c', '#5a4632', sleeve=.44, patch=[(.042, .455, 1, .023, '#7e8a45')], hem=.385); al = np.concatenate([tp, tu]); s.add(band(p, ringpts(al, lambda t: .606 - .008 * np.cos(t), off=.010), .026, .005, strap('#4a2f1c'), name='belt', share=.6)); r = ringpts(al, .600, off=.017); buckle(s, r); beltbag(s, al, 70, .572, 1.0, '#6d4b2e')
+    # quilted waistcoat, open in front and laced across
+    gap = lambda X: .017 + .012 * ss(.72, .82, X[:, 1]); arm = Ws[:, [6, 7, 8, 9]].sum(1); A_ = adjacency(len(tp), Qs); tps = smooth(tp, A_, 30, .5, fix=np.unique(border(Qs))); V, q, w = s.panel(tps, Qs, Ws, lambda X: (X[:, 1] < .858 - .080 * ss(.045, .0, np.abs(X[:, 0])) * (X[:, 2] > 0)) & (np.abs(X[:, 0]) < .130 - .033 * ss(.690, .745, X[:, 1])) & (arm < .45) & ~((np.abs(X[:, 0]) < gap(X)) & (X[:, 2] > 0)), .0120, None, relax=20); w = w.copy(); w[:, [6, 7, 8, 9]] *= .6; w /= w.sum(1, keepdims=True); s.add(garment(p, V, q, w, quilted('#5d3d2a'), .007, lining=False, name='bodice', share=1.2)); lit(s.P[-1], .35); B = p.bind(V, w)
+    for i in range(5):
+        y = .640 + i * .031; q_ = B[(np.abs(B[:, 1] - y) < .010) & (B[:, 2] > 0) & (np.abs(B[:, 0]) < .042)]; g_ = [float(np.percentile(np.abs(q_[q_[:, 0] * x > 0][:, 0]), 12)) + .008 for x in (1, -1)]; zz = float(np.percentile(q_[:, 2], 75)) + .0035; P_ = [V3(g_[0], y + .004, zz), V3(.006, y - .002, zz + .0025), V3(-.006, y - .002, zz + .0025), V3(-g_[1], y + .004, zz)]; t = tube(P_, .0027, fab(LIME, hem=0, dirt=0), sides=6, n=8, keep=1, prism=False, share=.35); t.W = np.tile(rigid('Spine'), (len(t.V), 1)); s.add(t)
+        for e in (P_[0], P_[-1]): s.add(ball(e, (.0056, .0056, .0036), 'bone', res=1, bone='Spine', keep=1, share=.2))
+    kerchief(s, fab('#8a8f55', hem=0, dirt=.1), knot=True)
+    # white hair under the straw, moustache
+    HA = ('#a8a295', '#eeeae0'); s.add([lit(q, .7) for q in moustache(p, '#b8b1a4', '#f4f1e9')]); s.add(cap(p, lambda a: 68 + 30 * ss(40, 75, abs(a)) + 38 * ss(80, 140, abs(a)), .0075, hairm(*HA, co=meridians((0, .95, 0), (0, 1, -.3)), dark=.6), tuck=True, n=20, thick=.006, keep=3, bump=lambda G: nz(G - V3(0, .95, 0)) * ((noise(G.reshape(-1, 3), 90, 2, 4).reshape(G.shape[:2]) - .5) * .006)[..., None], share=.8)); s.add(locks(p, *HA, (122, 178), 84, 104, 20, .32, off=.013))
+    a = np.linspace(0, PI2_, 49)[:-1]; e = lambda A: 63 + 15 * ss(35, 120, abs(A)); base = shell(p, a[None], np.radians([[e(np.degrees((x + np.pi) % PI2_ - np.pi)) for x in a]]), np.full((1, 48), .012), smoothk=0)[0]
+    for _ in range(4): base = (np.roll(base, 1, 0) + np.roll(base, -1, 0) + 2 * base) / 4
+    cc = base.mean(0); up = nz(np.cross(base[12] - base[0], base[24] - base[0])); up = up * np.sign(up[1]); base = base - np.outer((base - cc) @ up, up); R3 = []
+    for k, h in ((.05, .068), (.42, .067), (.68, .061), (.85, .048), (.95, .026), (1.0, .006), (1.10, .000), (1.42, -.002), (1.80, -.006), (2.15, -.012), (2.42, -.019), (2.43, -.023), (2.0, -.013), (1.5, -.006), (1.06, -.005), (.96, .012), (.88, .040), (.55, .058)):
+        f = ss(1.1, 2.4, k); R3.append(cc + (base - cc) * k * (1 + .018 * f * np.sin(a * 7 + .6))[:, None] + np.outer(h + f * (.006 * np.sin(a * 2 + .9) + .0045 * np.sin(a * 5 + 2)) - .010 * f * np.cos(a), up))
+    ha = loft(R3, strawplait(cc, up), bone='Head', crease=75, share=1.7, keep=3); ha.floor, ha.floor2, ha.floor3 = 1300, 170, 44; s.add(ha); q = tube(cc + (base - cc) * 1.02 + up * .013, .0085, fab('#8aa540', hem=0, dirt=0, thread=700), sides=7, closed=True, squash=.35, side=up, bone='Head', keep=2, share=.5); q.prism = None; q.floor, q.floor2 = 300, 48; s.add(q); rg = np.random.default_rng(5)
+    for i in range(22): t = rg.uniform(0, PI2_); k = int(t / PI2_ * 48) % 48; o = R3[10][k]; d = nz(o - cc); s.add(tube([o - d * .004, o + d * rg.uniform(.005, .012) + V3(rg.uniform(-.004, .004), rg.uniform(-.005, .003), 0)], [.0013, .0005], lambda c: dict(c=np.tile(hx('#c9a55c'), (len(c.P), 1)), h=0, r=.8, ao=1.), sides=3, n=2, prism=False, bone='Head', keep=0, share=.15))
+    # the hoe
+    c, _ = s.hand('R'); d, L_ = shaftdir(p, 'R'); w = nz(np.cross(d, L_)); ph = np.radians(float(os.environ.get('HOE', HOE))); b = L_ * np.cos(ph) + w * np.sin(ph); o = np.cross(d, b); s.blade = b; e = c + d * .630
+    s.add(tube([c - d * .17, c - d * .05 + w * .002, c + d * .2 - w * .002, e], [.0098, .0092, .0090, .0092], staffwood('#8f6b40', '#4a3420'), sides=9, n=20, lump=.06, seed=6, bone='Arm.R.L', keep=3, share=.8)); s.add(tube([e - d * .040, e - d * .006], [.0135, .0145], steel, sides=10, n=3, crease=50, bone='Arm.R.L', keep=2, share=.4)); s.add(tube([e - d * .030 + b * .008, e - d * .020 + b * .032, e - d * .030 + b * .052], [.0085, .0070, .0060], steel, sides=7, n=6, bone='Arm.R.L', keep=2, share=.3))
+    G = np.array([[e - d * (.028 + .040 * t ** 1.6) + b * (.044 + .072 * t) + o * (wd * u) - d * .004 * u * u for u in (-1, -.6, -.2, .2, .6, 1)] for t, wd in ((0, .020), (.12, .030), (.4, .035), (.75, .038), (1, .040))]); q = sheet(G, .0048, steel, bone='Arm.R.L', crease=45, keep=3, share=.7); q.floor3 = 12; s.add(q); s.tip = G[-1].mean(0); return s
+
+
+HOE = -85.      # the way the blade looks round the shaft, so that it lies right when both hands chop
+
+
+def porter():
+    s = Wear('porter'); p = s.p; s.add(skin_parts(p, .83, dict(L=.36, R=.36))); s.add([fl(q, 90) for q in brows(p, '#3f2a1c', 1.0, light='#6a4a30')]); TUN = '#85754f'
+    tu, Qt, Wt, tp, Qs, Ws = workwear(s, TUN, '#4d4434', sleeve=.40, patch=[(-.045, .455, 1, .022, '#7e8a45')], hem=.390, roll=.037, kpatch=[(-.064, .300, 1, .022, '#7e8a55')]); al = np.concatenate([tp, tu]); s.add(band(p, ringpts(al, lambda t: .604 - .010 * np.cos(t), off=.007), .032, .006, strap('#4f321e'), name='belt', share=.6)); buckle(s, ringpts(al, .594, off=.014)); beltbag(s, al, 74, .570, 1.05, '#6d4b2e'); kerchief(s, fab('#8a8a5a', hem=0, dirt=.1), knot=False, th=.0135)
+    # pack frame, and the sack lashed to it
+    arm = Ws[:, [6, 7, 8, 9]].sum(1); B = p.bind(tp, Ws); nn = vnormals(B, Qs); B, nn = B[arm < .4], nn[arm < .4]; bk = lambda y: float(np.percentile(B[(np.abs(B[:, 1] - y) < .02) & (np.abs(B[:, 0]) < .05)][:, 2], 3)); z0 = min(bk(.66), bk(.74), bk(.80)) - .012; wd = staffwood('#8a6a44', '#3f2c1a')
+    for x in (1, -1): s.add(tube([V3(.070 * x, .565, z0 - .004), V3(.066 * x, .70, z0), V3(.060 * x, .82, z0), V3(.054 * x, .925, z0 - .010)], [.0085, .0080, .0078, .0070], wd, sides=8, n=9, lump=.08, seed=3 + x, bone='Spine', keep=2, share=.5))
+    for y, h in ((.610, .080), (.745, .074), (.885, .066)): s.add(tube([V3(-h, y, z0 - .010), V3(0, y + .003, z0 - .012), V3(h, y, z0 - .010)], .0068, wd, sides=7, n=5, lump=.08, seed=8, bone='Spine', keep=1, share=.35))
+    for x in (1, -1): s.add(tube([V3(.078 * x, .568, z0 - .006), V3(.074 * x, .562, z0 - .055), V3(.070 * x, .572, z0 - .105)], .0068, wd, sides=7, n=6, bone='Spine', keep=1, share=.3))
+    zc = z0 - .066; b = Body(); b.ell((0, .715, zc), (.086, .112, .054), k=.03).ell((.012, .650, zc - .006), (.090, .066, .060), k=.03).ell((-.010, .790, zc + .004), (.066, .066, .046), k=.03).cone((0, .84, zc + .006), (.002, .868, zc + .008), .026, .019, k=.018).ell((.003, .893, zc + .008), (.038, .017, .032), k=.008)
+    def folds(P): d = P - V3(0, 0, zc); a = np.arctan2(d[:, 0], d[:, 2]); return a
+    sk = fab('#b59d6d', hem=0, dirt=.35, thread=900, wear=.7, patch=[(.030, .690, -1, .024, '#8a7a55')]); v, f = b.mesh(.0032, 60000, .0035, 26); N_ = vnormals(v, f); a = folds(v); g = ss(.74, .85, v[:, 1]); v = v + N_ * ((np.sin(a * 11 + 2 * np.sin(v[:, 1] * 40)) * .0030 * g) + .0022 * np.sin(v[:, 1] * 60 + a * 3) * (1 - g))[:, None]
+    def belted(v, y, r): return v - nz((v - V3(0, 0, zc)) * [1, 0, 1]) * (.007 * np.exp(-((v[:, 1] - y) / .010) ** 2))[:, None]
+    for y in (.660, .755): v = belted(v, y, 0)
+    cv, hh, N_, _ = curvature(v, f); at = np.stack([np.full(len(v), .5), cv, hh], 1); q = Part(v, f, sk, bone='Spine', flow=np.tile([0, -1., 0], (len(v), 1)), attr=at, hi=(v, N_, at), share=1.3, keep=3); q.floor2, q.floor3 = 150, 44; s.add(q); th = np.linspace(0, PI2_, 33)[:-1]
+    for y in (.660, .755): o = radial(v[np.abs(v[:, 1] - y) < .006], V3(0, y, zc), th, 92, .25, .0015); o[:, 1] += .006 * np.sin(2 * th); s.add(tube(o, .0048, 'rope', sides=6, closed=True, bone='Spine', keep=2, share=.4)); s.P[-1].prism = None
+    for y in (.864, .871): o = radial(v[np.abs(v[:, 1] - y) < .005], V3(0, y, zc + .008), th[::2], 90, .3, .001); s.add(tube(o, .0036, 'rope', sides=5, closed=True, bone='Spine', keep=0, share=.3))
+    q = tube([V3(-.098, .592, z0 - .058), V3(0, .590, z0 - .060), V3(.098, .592, z0 - .058)], [.027, .028, .027], fab('#66753f', two=('#c9b98f', lambda P: .8 * (np.abs(np.sin(P[:, 0] * 62)) > .90)), hem=0, dirt=.2), sides=14, n=9, lump=.05, crease=70, bone='Spine', keep=2, share=.6); q.floor = 380; s.add(q)
+    # shoulder straps
+    tr = cKDTree(B)
+    for x in (1, -1):
+        P_ = spline([V3(.056 * x, .868, z0 + .002), V3(.066 * x, .858, -.030), V3(.074 * x, .845, .020), V3(.076 * x, .790, .080), V3(.078 * x, .715, .100), V3(.098 * x, .655, .070), V3(.112 * x, .632, .010), V3(.096 * x, .622, -.050), V3(.070 * x, .615, z0 + .002)], 40)
+        for _ in range(4): d_, i = tr.query(P_[2:-2], k=8); n_ = nz(nn[i].mean(1)); P_[2:-2] += n_ * np.maximum(((B[i].mean(1) - P_[2:-2]) * n_).sum(1) + .005, -.02)[:, None]; P_[1:-1] = (P_[:-2] + P_[2:] + 2 * P_[1:-1]) / 4
+        bn = np.array([nz(nn[tr.query(q_, k=8)[1]].mean(0)) for q_ in P_]); t = ribbon(P_, bn, .021, .0045, strap('#5a3a24'), keep=3, share=.6); t.W = np.tile(rigid('Spine'), (len(t.V), 1)); s.add(t); s.add(ball(P_[14] + bn[14] * .004, (.006, .006, .004), brass, res=1, bone='Spine', keep=0, share=.2))
+    # hair, soft green cap
+    HA = ('#4a3120', '#80593a'); s.add(cap(p, lambda a: 66 + 34 * ss(38, 76, abs(a)) - 10 * ss(80, 92, abs(a)) * ss(118, 100, abs(a)) + 34 * ss(98, 145, abs(a)), .0060, hairm(*HA, 1100, co=meridians((0, .95, 0), (0, 1, -.35))), tuck=True, n=18, thick=.005, keep=3, bump=lambda G: nz(G - V3(0, .95, 0)) * ((noise(G.reshape(-1, 3), 120, 2, 4).reshape(G.shape[:2]) - .5) * .005)[..., None], share=1.2)); s.add(locks(p, *HA, (118, 178), 82, 104, 18, .28, off=.010, r=.0045))
+    a = np.linspace(0, PI2_, 41)[:-1]; e = lambda A: 58 + 22 * ss(35, 120, abs(A)); base = shell(p, a[None], np.radians([[e(np.degrees((x + np.pi) % PI2_ - np.pi)) for x in a]]), np.full((1, 40), .011), smoothk=0)[0]; cc = base.mean(0); up = nz(np.cross(base[10] - base[0], base[20] - base[0])); up = up * np.sign(up[1]); R3 = []
+    for h, k, bk_ in ((-.004, .97, 0), (.004, 1.05, 0), (.014, 1.17, -.002), (.026, 1.24, -.005), (.038, 1.19, -.009), (.048, 1.02, -.013), (.055, .74, -.016), (.058, .42, -.018), (.057, .10, -.018)): q = cc + (base - cc) * k + up * h + V3(-.10 * bk_, 0, bk_); q += nz(base - cc) * (.0032 * np.sin(a * 8 + h * 50) + .0020 * np.sin(a * 13 - h * 90))[:, None] * ss(0, .015, h) * ss(.058, .035, h) + np.outer(-.004 * np.sin(a + .8) * ss(.01, .04, h), up); R3.append(q)
+    q = loft(R3, fab('#5c7a42', hem=0, dirt=0, thread=600, wear=.7), bone='Head', crease=180, share=1.0); q.floor, q.floor2, q.floor3 = 560, 90, 26; s.add(q); q = tube(cc + (base - cc) * 1.045 + up * .001, .0088, fab('#8aa540', hem=0, dirt=0, thread=500), sides=8, closed=True, lump=.10, squash=1.2, seed=5, bone='Head', keep=2, share=.6); q.prism = None; q.floor, q.floor2 = 340, 56; s.add(q); s.add(ball(cc + up * .058 + V3(0, 0, -.018), (.006, .005, .006), fab('#5c7a42', hem=0, dirt=0), res=1, bone='Head', keep=1, share=.3)); return s
+
+
+def child():
+    s = Wear('child'); p = s.p; s.add(skin_parts(p, .83, dict(L=.50, R=.50), low=.095, wide=.115)); s.add([fl(q, 70) for q in brows(p, '#5f432c', .8, light='#8a6444')])
+    tu, Qt, Wt, tp, Qs, Ws = workwear(s, '#b04a30', '#64553c', sleeve=.55, hem=.385, roll=.029, flare=.22, neck=dict(neckw=.049, neckf=.028, neck=.842), low=.105, patch=[(.040, .460, 1, .024, '#7e8a45'), (-.040, .770, 1, .018, '#8a7a45'), (.030, .720, -1, .026, '#7e8a55')], kpatch=[(.052, .290, 1, .021, '#7e8a55')], btop=.185, loose=.004); al = np.concatenate([tp, tu]); q = band(p, ringpts(al, lambda t: .604 - .010 * np.cos(t), off=.007), .024, .005, strap('#5a3a22'), name='belt', share=.6); s.add(q); buckle(s, ringpts(al, .594, off=.014)); beltbag(s, al, 66, .572, .95, '#6d4b2e'); kerchief(s, fab('#c4b283', hem=0, dirt=.1), r=.047, th=.0105, knot=False); childhair(s); [lit(q, .4) for q in s.P if q.name == 'shirt']
+    return s
+
+
+def childhair(s):
+    p = s.p; HA = ('#5b3e27', '#9a7048'); ey = p.eyes[0][1]; c0 = V3(0, ey + .018, 0)
+    s.add(cap(p, lambda a: 58 + 38 * ss(38, 76, abs(a)) - 8 * ss(80, 92, abs(a)) * ss(116, 100, abs(a)) + 32 * ss(98, 145, abs(a)), .010, hairm(*HA, 800, co=meridians(c0, (0, 1, -.35))), tuck=True, n=22, m=60, thick=.006, keep=3, bump=lambda G: nz(G - c0) * ((noise(G.reshape(-1, 3), 70, 2, 4).reshape(G.shape[:2]) - .5) * .008)[..., None], share=1.6)); s.add(locks(p, *HA, (0, 180), 3, 62, 120, .40, r=.0080, off=.0155)); s.add(locks(p, *HA, (0, 42), 40, 54, 26, .30, r=.0065, off=.0125, seed=5)); s.add(locks(p, *HA, (108, 178), 64, 100, 56, .28, r=.0070, off=.0135, seed=7))
+
 
 
 if __name__ == '__main__':

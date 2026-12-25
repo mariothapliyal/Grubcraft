@@ -29,13 +29,12 @@ class Body:
     def __init__(s, path, scale=1., wrist=None):
         s.j, s.d = load(path); n = s.j['nodes']; sk = s.j['skins'][0]; s.J = sk['joints']; s.names = [n[i]['name'] for i in s.J]; ib = view(s.j, s.d, sk['inverseBindMatrices']); s.G = {}
         for k, m in enumerate(s.names): g = np.linalg.inv(ib[k].reshape(4, 4).T.astype(float)); s.G[m] = (g[:3, :3] / np.linalg.norm(g[:3, :3], axis=0), g[:3, 3])
-        up = {c: i for i, x in enumerate(n) for c in x.get('children', [])}; s.par = {m: n[up[i]].get('name') if n[up[i]].get('name') in s.names else None for m, i in zip(s.names, s.J)}; s.node = dict(zip(s.names, s.J)); s.k = scale
+        import os; g = os.path.join(os.path.dirname(path), 'grip.json'); gr = json.load(open(g)) if os.path.exists(g) else {}; scale = gr.get('k', scale); up = {c: i for i, x in enumerate(n) for c in x.get('children', [])}; s.par = {m: n[up[i]].get('name') if n[up[i]].get('name') in s.names else None for m, i in zip(s.names, s.J)}; s.node = dict(zip(s.names, s.J)); s.k = scale
         s.at = {m: g[1] for m, g in s.G.items()}; s.wr = {}; s.sole = []
         for sd, x in (('L', 1), ('R', -1)):
-            e = s.at[f'Arm.{sd}.L']; s.wr[sd] = e + (nz(V3(.10 * x, -.985, .13)) * .150 if wrist is None else np.asarray(wrist) * [x, 1, 1] * scale)
+            e = s.at[f'Arm.{sd}.L']; s.wr[sd] = e + (nz(V3(.10 * x, -.985, .13)) * gr.get('fore', .150) * gr.get('k', 1.) if wrist is None else np.asarray(wrist) * [x, 1, 1] * scale)
             f = s.at[f'Leg.{sd}.L']; s.sole += [(f'Leg.{sd}.L', V3(f[0] + a, 0, z) ) for a in (-.02, .02) for z in (-.045 * scale, .085 * scale)]
-        import os
-        g = os.path.join(os.path.dirname(path), 'grip.json'); s.grip = json.load(open(g)) if os.path.exists(g) else None
+        s.grip = gr or None
 
     def old(s, clip, t):
         """rotations relative to the rest pose of an old clip, in the parent's frame: bone -> D (model axes)"""
@@ -72,13 +71,13 @@ class Body:
 
     def shaft(s, sd, a):
         """the closed hand at a given place on a shaft that points a given way: turn about the shaft until the elbow is an upper arm away"""
-        x = 1 if sd == 'L' else -1; S, E = s.at[f'Arm.{sd}.U'], s.at[f'Arm.{sd}.L']; c, d0 = (np.array(s.grip[sd][k]) for k in 'cd'); G, T = a['shaft']; T = nz(T); l1 = np.linalg.norm(E - S); u0, f0 = nz(E - S), nz(s.wr[sd] - E); g0 = c - E; ref = V3(x, 0, 0); B0 = frame(d0, g0); best = None
+        x = 1 if sd == 'L' else -1; S, E = s.at[f'Arm.{sd}.U'], s.at[f'Arm.{sd}.L']; c, d0 = (np.array(s.grip[sd][k]) for k in 'cd'); G, T = a['shaft']; T = nz(T); l1 = np.linalg.norm(E - S); u0, f0 = nz(E - S), nz(s.wr[sd] - E); g0 = c - E; ref = V3(x, 0, 0); B0 = frame(d0, g0); best = None; bl = nz(V3(*a['blade'])) if 'blade' in a else None; b0 = np.array(s.grip[sd].get('b', (0, 0, 0)))
         for slide in np.linspace(-.12, .12, 25):
             for r in np.arange(0, 360, 2.):
                 Dl = R(T, r) @ frame(T, V3(-x, .2, .9)) @ B0.T; el = G + T * slide - Dl @ g0; e = abs(np.linalg.norm(el - S) - l1); u = nz(el - S); f = Dl @ f0
-                cost = e * 60 + abs(slide) * 4 + .8 * max(0, u[1] + .35) + .7 * max(0, -u[0] * x) + 1.2 * max(0, u[2] - .45) + .8 * max(0, .10 - f[2]) + .5 * max(0, -np.cross(u, f) @ V3(-1, 0, 0) - .2)
+                cost = e * 60 + abs(slide) * 4 + .8 * max(0, u[1] + .35) + .7 * max(0, -u[0] * x) + 1.2 * max(0, u[2] - .45) + .8 * max(0, .10 - f[2]) + .5 * max(0, -np.cross(u, f) @ V3(-1, 0, 0) - .2) + (0 if bl is None else 1.0 * (1 - (Dl @ b0) @ bl))
                 if best is None or cost < best[0]: best = (cost, Dl, u, e, slide)
-        _, Dl, u, e, slide = best; s.err = max(getattr(s, 'err', 0), e); f = Dl @ f0; h0 = nz(np.cross(u0, V3(0, 0, 1))); h1 = Dl @ h0; h1 = nz(h1 - u * (h1 @ u)); hb = np.cross(u, f); hb = nz(hb) if np.linalg.norm(hb) > .1 else h1; h = nz(h1 * .5 + hb * .5) if h1 @ hb > 0 else hb; return frame(u, h) @ frame(u0, h0).T, Dl, V3(0, 0, 0)
+        s.cost, Dl, u, e, slide = best; s.err = max(getattr(s, 'err', 0), e); f = Dl @ f0; h0 = nz(np.cross(u0, V3(0, 0, 1))); h1 = Dl @ h0; h1 = nz(h1 - u * (h1 @ u)); hb = np.cross(u, f); hb = nz(hb) if np.linalg.norm(hb) > .1 else h1; h = nz(h1 * .5 + hb * .5) if h1 @ hb > 0 else hb; return frame(u, h) @ frame(u0, h0).T, Dl, V3(0, 0, 0)
 
     def solve(s, q):
         """q: pos, root, spine, neck, head (matrices), L, R (arms), legs: 'plant' or {side: (hip angle, knee angle, out)}. Returns bone -> (world turn D, world head)"""
@@ -87,7 +86,7 @@ class Body:
         child('Spine', D['Root'] @ q.get('spine', I)); child('Neck', D['Spine'] @ q.get('neck', I)); child('Head', D['Neck'] @ q.get('head', I))
         for sd in 'LR':
             a = q[sd]
-            if isinstance(a, dict) and 'world' in a: g, tt = a['world']; M = D['Spine'].T; a = dict(shaft=(M @ (V3(*g) - H['Spine']) + s.at['Spine'], M @ nz(V3(*tt))))
+            if isinstance(a, dict) and 'world' in a: g, tt = a['world']; M = D['Spine'].T; bw = {'blade': M @ V3(*a['blade'])} if 'blade' in a else {}; a = dict(**bw, shaft=(M @ (V3(*g) - H['Spine']) + s.at['Spine'], M @ nz(V3(*tt))))
             if isinstance(a, dict) and 'onshaft' in a:
                 g, tt = a['onshaft']; M = D['Spine'].T; tg = M @ (V3(*g) - H['Spine']) + s.at['Spine']; tt = M @ nz(V3(*tt)); m_ = V3(1 if sd == 'L' else -1, 1, 1); of = V3(0, 0, 0)
                 for _ in range(5): a = dict(a0 := q[sd], wrist=(tg - of) * m_ / s.k); a.pop('onshaft'); D2 = s.arm(sd, a)[1]; of = D2 @ (np.array(s.grip[sd]['c']) - s.wr[sd])
@@ -265,6 +264,33 @@ def people(b, kind):
             q = dict(pos=(-.006 * u, -.006, -.010), root=Y(-4 * u), spine=X(17) @ Y(-7 * u), neck=X(0), head=X(3) @ Y(5 * u) @ Z(5), stepL=(.010, 0, .028), stepR=(.010, 0, -.016), R=dict(world=(G, T)), L=dict(onshaft=(G + T * .150, T), elbow=(1, -.8, -.1), palm=(-.7, 0, -.7), lim=110)); return q
         b.bake('Cheer', 1.9, sweep)
 
+    if kind == 'farmer':
+        st = upright(.02); k = b.k; idle(b, hang, st, 2.0, 3, 3, .7); walk(b, swing('L', 20, 16, .16), upright(.10), .90, 4); run(b, swing('L', 38, 60, .16), upright(.22, .9, .16, (.16, -1, -.1), .25), .86, 5)
+        talk(b, 'L', st, 3.6, 0, 3); wave(b, 'L', st, 2); cower(b, brim, lambda t, tr: dict(wrist=(.155, .800, .190), elbow=(1, -.7, .1), palm=(-.6, -.2, -.6), lim=95), 2.0, 40, 24); hammer(b, 'L', st, stoop=2, up=(.205, .890, .100)); point(b, 'L', st, 2)
+        def hoe(t):         # both hands on the shaft: lift, chop, draw the earth back
+            u = seq(t, [(0, [0.]), (.10, [-.04]), (.40, [1.]), (.46, [1.]), (.92, [0.])])[0]; pull = seq(t, [(0, [0.]), (.40, [0.]), (.66, [1.]), (.92, [0.])])[0]; lift = seq(t, [(0, [0.]), (.44, [0.]), (.64, [0.]), (.80, [1.]), (.95, [0.])])[0] * 0
+            an = np.radians(HOE_A[0] * (1 - u) + HOE_A[1] * u); G = V3(-.080 * (1 - u) + .050 * u, .625 * (1 - u) + HOE_Y * u, .135 * (1 - u) + .140 * u - .030 * pull * u) * k; T = nz(V3(.10, -np.sin(an), np.cos(an))); bow = 9 * (1 - u) + 40 * u + 3 * pull * u
+            q = dict(pos=crouch(20 * u) * k + V3(0, -.004, -.012 * u), root=X(3 * u) @ Y(-4), spine=X(bow) @ Y(-4 + 6 * u), neck=X(-3 - 4 * u), head=X(3 - 3 * u) @ Y(2), stepL=(.012, 0, .060), stepR=(.012, 0, -.050), R=dict(world=(G, T), blade=(0, -np.cos(an), -np.sin(an))), L=dict(onshaft=(G + T * .165 * k, T), elbow=(1, -.8, -.1), palm=(-.7, 0, -.7), lim=110)); return q
+        b.bake('Cheer', 1.5, hoe)
+    if kind == 'porter':
+        hold = lambda t: dict(wrist=(.135, .715 + .0015 * sn(t, 2), .085), elbow=(1, -.75, 0), palm=(-.2, 0, -1), lim=110); idle(b, hold, hold, 2.0, 4, 3, .7); walk(b, hold, hold, .85, 7); run(b, hold, hold, .82, 7)
+        talk(b, 'R', hold, 3.2, 1, 4); wave(b, 'R', hold, 3); cower(b, cover(.012, .004), cover(.012, .004), 2.0, 40, 24); hammer(b, 'R', hold, stoop=3); point(b, 'R', hold, 3)
+        def mop(t):         # wipes his brow with the back of the wrist, blows out, settles the straps
+            x = seq(t, [(0, [.115]), (.12, [.105]), (.36, [.052]), (.44, [.052]), (.66, [.105]), (.80, [.115])])[0]; q = dict(pos=(-.006, -.004 + .002 * sn(t, 2), 0), root=Z(1.0), spine=X(3 - 2.5 * sn(t, 1, -.1)) @ Z(-2), neck=X(-4), head=X(-7 + 3 * sn(t, 2, .1)) @ Y(-6 + (x - .07) * 160) @ Z(3), stepL=(.010, 0, .014), stepR=(.010, 0, -.012), L=hold(t), R=dict(wrist=(x, .972 + .004 * sn(t, 2), .104 + (.115 - x) * .22), elbow=(1, .05, .15), palm=(-.35, -.35, -1), lim=110, lift=(0, .012, 0))); return q
+        b.bake('Cheer', 1.5, mop)
+    if kind == 'child':
+        k = b.k; idle(b, hang, hang, 2.0, 0, 5, 1.1); walk(b, swing('L', 26, 20, .14), swing('R', 26, 20, .14), 1.0, 0); run(b, swing('L', 42, 72, .16), swing('R', 42, 72, .16), .95, 0)
+        talk(b, 'RL', None, 2.4, 2, 0, 1.1); wave(b, 'R', hang, 0, 1.25); cv = cover(-.030, .006); cower(b, cv, cv, 2.0, 46, 26); hammer(b, 'R', None, steady(), 1.4); point(b, 'R', hang)
+        def jump(t):        # up on the toes and off the ground, both arms waving
+            a = np.clip((t - .22) / .60, 0, 1); h = .20 * a * (1 - a) * 4 * .75; c = seq(t, [(0, [.55]), (.10, [1.]), (.24, [0.]), (.78, [0.]), (.92, [.75])])[0]; w = sn(t, 2); up = seq(t, [(.05, [0.]), (.30, [1.]), (.70, [1.]), (.95, [0.])])[0]; tk = np.sin(np.pi * a); q = dict(pos=crouch(30 * c) + V3(0, h, .02 * c), spine=X(9 * c - 4 * up), neck=X(-4 * c), head=X(-6 * up - 4 * c) @ Z(3 * sn(t)), legs='plant', stepL=(.012, h + .035 * tk, -.030 * tk), stepR=(.012, h + .020 * tk, -.010 * tk))
+            for sd, s_ in (('L', w), ('R', -w)): q[sd] = dict(upper=(.72 + .10 * (1 - up), .60 + .22 * up, .22), fore=(.30 + .26 * s_, 1., .10), palm=(-.1, .05, 1), lift=(-.006, .020, 0), lim=100)
+            return q
+        b.bake('Cheer', 2 / 3, jump)
+
+
+HOE_A = (-14., 59.); HOE_Y = .430
+def brim(t, tr): return dict(wrist=(.150, .905 + .002 * tr, .060), elbow=(1, .10, .30), palm=(-1, -.3, .2), lift=(0, .012, 0), lim=110)
+
 
 def gestures(b, kind):
     """the three who were here before: the hand that holds a hoe or a strap keeps to it"""
@@ -275,6 +301,6 @@ def gestures(b, kind):
 
 
 if __name__ == '__main__':
-    src, dst, kind = sys.argv[1:4]; old = kind in ('farmer', 'porter', 'child')
+    src, dst, kind = sys.argv[1:4]; old = len(sys.argv) > 4 and sys.argv[4] == 'old'      # 'old': gestures only, for the first farmer, porter and child
     b = Body(src, .68 if kind == 'child' else 1., (.018, -.158, .018) if old else None)
     print(kind); (gestures if old else people)(b, kind); save(dst, b.j, b.d); print('  shaft miss', getattr(b, 'err', None))
