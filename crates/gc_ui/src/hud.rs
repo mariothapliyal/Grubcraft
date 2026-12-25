@@ -1402,7 +1402,11 @@ impl Hud {
         }
         let first_badge = self.over.len();
         let panel = data.hero.as_ref().and_then(|h| hero::panel(foot, h.view));
-        let solid: Vec<Rect> = group_bar.into_iter().chain(panel).collect();
+        let solid: Vec<Rect> = [layout.map_island]
+            .into_iter()
+            .chain(group_bar)
+            .chain(panel)
+            .collect();
         alerts::draw(
             draw,
             layout.field,

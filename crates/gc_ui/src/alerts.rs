@@ -16,6 +16,8 @@ const BADGE: i32 = 28;
 const EDGE: i32 = 10;
 /// How far the arrow's tip sticks out of the badge.
 const ARROW: i32 = 4;
+/// How far a badge steps up to stand above another.
+const STACK: i32 = BADGE + ARROW * 2;
 const IDLE_W: i32 = 112;
 const IDLE_H: i32 = 28;
 const MARGIN: i32 = 8;
@@ -206,8 +208,8 @@ pub(crate) fn idle_button(field: Rect) -> Rect {
 /// in `over` every rectangle that now takes the mouse from the battlefield.
 /// `field` is the screen between the bars (see
 /// [`HudLayout::field`](crate::hud::HudLayout::field)). A badge that would
-/// lie on one of `solid` (the control-group bar and the hero's panel, lowest
-/// first) stands above it.
+/// lie on one of `solid` (the minimap, the control-group bar and the hero's
+/// panel, lowest first) stands above it.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     draw: &mut DrawList,
@@ -221,14 +223,25 @@ pub fn draw(
 ) {
     // Badges can overlap; the one drawn last is on top and takes the click.
     let mut clicked = None;
+    let first = over.len();
     for a in data.alerts {
         let Some((mut r, side)) = badge_for(a.at, field) else {
             continue;
         };
+        let mut lifted = false;
         for piece in solid {
             if piece.intersect(r).is_some() {
-                r.y = piece.y - BADGE - ARROW * 2;
+                r.y = piece.y - STACK;
+                lifted = true;
             }
+        }
+        // Badges lifted off one piece would all land on the same place: each
+        // stands above the ones before it, as far as the field goes.
+        while lifted
+            && r.y - STACK >= field.y
+            && over[first..].iter().any(|b| b.intersect(r).is_some())
+        {
+            r.y -= STACK;
         }
         let hot = r.contains(input.mouse.0, input.mouse.1);
         let (hit, _) = press.widget(
@@ -339,11 +352,8 @@ mod tests {
         let field = field(0);
         let bar = Rect::new(0, field.bottom() - 40, 300, 40);
         let panel = Rect::new(6, bar.y - 90, 140, 84);
-        let badge = |solid: &[Rect], at| {
-            let alerts = [Alert {
-                at,
-                ..alert([0.0; 2])
-            }];
+        let badges = |solid: &[Rect], at: &[[f32; 2]]| {
+            let alerts: Vec<Alert> = at.iter().map(|&at| alert(at)).collect();
             let data = AlertData {
                 alerts: &alerts,
                 idle_workers: None,
@@ -361,14 +371,18 @@ mod tests {
                 &mut over,
                 &mut events,
             );
-            over[0]
+            over
         };
+        let badge = |solid: &[Rect], at| badges(solid, &[at])[0];
         // Past the bottom left corner: over the bar alone, then over both.
         let at = [-900.0, 960.0];
         assert!(badge(&[], at).intersect(bar).is_some());
         assert!(badge(&[bar], at).intersect(panel).is_some());
         let r = badge(&[bar, panel], at);
         assert!(r.bottom() < panel.y);
+        // Two of them stand one above the other, both in reach of the mouse.
+        let two = badges(&[bar, panel], &[at, [-900.0, 900.0]]);
+        assert!(two[0].intersect(two[1]).is_none(), "{two:?}");
         // Far from both it stays where it was.
         let away = [2000.0, 100.0];
         assert_eq!(badge(&[bar, panel], away), badge(&[], away));
