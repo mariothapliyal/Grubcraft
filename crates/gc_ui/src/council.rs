@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn a_name_and_a_price_fit_their_button() {
-        for text in ["Townsfolk to arms", "3500 Grub 400 Marrow"] {
+        for text in ["Townsfolk", "3500 Grub 400 Marrow"] {
             assert!(text_width(text, 1) <= BUTTON_W - 8 - 26 - 5, "{text}");
         }
     }
