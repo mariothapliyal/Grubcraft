@@ -4090,10 +4090,11 @@ impl World {
     /// queued orders wait too. (One a wall or a cliff stopped goes on to
     /// the next.) It is the water that stops it if any lies shut between.
     fn held_by_water(&self, i: usize) -> bool {
-        let Some(orders::Wait { march, open }) = self.regiments.plan(i).waits else {
-            return false;
-        };
-        let orders::Step::Move { target, .. } = march else {
+        let Some(orders::Wait {
+            march: orders::Step::Move { target, .. },
+            open,
+        }) = self.regiments.plan(i).waits
+        else {
             return false;
         };
         let (tread, here) = (self.regiments.tread(i), self.regiments.position[i]);
@@ -4258,9 +4259,10 @@ impl World {
                     self.regiments.set_plan(i, plan);
                 }
             }
-            while !led && self.free(i) && !self.held_by_water(i) {
+            while !led && self.free(i) {
                 let mut plan = self.regiments.plan(i);
-                let Some(step) = plan.queue.pop() else {
+                // (Looked along the way only if something is queued.)
+                let Some(step) = plan.queue.pop().filter(|_| !self.held_by_water(i)) else {
                     break;
                 };
                 self.regiments.set_plan(i, plan);
@@ -4848,8 +4850,7 @@ impl World {
                 pace: Fx::ZERO,
             };
             // It takes its march up again from the bank.
-            self.brigades.let_go(&mut self.regiments, i);
-            let wait = self.regiments.wait_ashore(i);
+            let wait = self.brigades.let_go(&mut self.regiments, i);
             if self.regiments.order(h, order) {
                 // Its march is now to the bank, and hunts nobody.
                 self.regiments.on_hunt(i, None);

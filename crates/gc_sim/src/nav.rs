@@ -1735,11 +1735,8 @@ impl Nav {
                 match self.route[i] {
                     // Keep aiming at the target unless the route ends
                     // short of it (the target was on blocked ground).
-                    Route::Waypoints if !self.partial[i] => {
-                        let last = i * MAX_WAYPOINTS + self.way_len[i] as usize - 1;
-                        if self.way[last] == self.goal[i] {
-                            self.way[last] = t;
-                        }
+                    Route::Waypoints if !self.partial[i] && !self.ends_short(i) => {
+                        self.way[i * MAX_WAYPOINTS + usize::from(self.way_len[i]) - 1] = t;
                     }
                     // Tried again once the target is somewhere else.
                     Route::Failed => continue,

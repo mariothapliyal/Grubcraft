@@ -8,8 +8,10 @@ use gc_fixed::{Angle, Fx, FxVec2};
 
 use crate::events::Event;
 use crate::nav::{BLOCKED, CELLS_PER_TILE};
+use crate::ramps::centre;
 use crate::scenario::DRILL_UNITS;
 use crate::sky::{Spell, Weather, WeatherKind};
+use crate::test_util::order;
 use crate::{
     Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, Sky, TICKS_PER_SECOND,
     World,
@@ -77,12 +79,11 @@ fn world() -> World {
 }
 
 fn mid(x: i32, y: i32) -> FxVec2 {
-    FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF)
+    centre((x, y))
 }
 
 fn give(w: &mut World, player: u8, command: Command) {
-    let done = w.tick(&[PlayerCommand { player, command }]);
-    assert_eq!(done.commands_applied, 1);
+    assert!(order(w, player, command));
 }
 
 fn spawn(w: &mut World, player: u8, x: i32, y: i32) -> RegimentHandle {

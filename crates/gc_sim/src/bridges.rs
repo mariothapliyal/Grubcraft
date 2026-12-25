@@ -199,8 +199,7 @@ pub(crate) fn wash_up(
         bank = nav.settle(tread, p, 0);
     }
     regs.jump_to(i, bank);
-    brigades.let_go(regs, i);
-    let wait = regs.wait_ashore(i);
+    let wait = brigades.let_go(regs, i);
     regs.halt(i);
     regs.set_wait(i, wait);
     bank

@@ -1707,12 +1707,12 @@ pub(crate) mod tests {
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_lens_panel_shows_its_economy_belief_and_plan() {
         let factions = [Faction::EmberClans, Faction::Choir];
-        // Whether anybody weighs up the other's army by eight minutes
-        // depends on how the game goes, so the first of a few seeds where
+        // Whether anybody weighs up the other's army by ten minutes (a
+        // Veteran's first attack falls due at about eight) depends on how the game goes, so the first of a few seeds where
         // somebody does counts; every game's panel is laid out alike.
         let mut last = String::new();
         let weighed = [8, 1, 2, 3, 4, 5].into_iter().any(|seed| {
-            let played = play(0, 0, &factions, &[Difficulty::Veteran], seed, 8);
+            let played = play(0, 0, &factions, &[Difficulty::Veteran], seed, 10);
             let mut weighed = false;
             for (p, side) in played.sides.iter().enumerate() {
                 let find = |label: &str| {
@@ -1742,7 +1742,7 @@ pub(crate) mod tests {
             }
             weighed
         });
-        // By eight minutes the armies have met, and somebody weighed up
+        // By ten minutes the armies have met, and somebody weighed up
         // the other's.
         assert!(weighed, "{last}");
     }

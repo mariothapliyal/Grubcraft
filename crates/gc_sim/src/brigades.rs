@@ -29,7 +29,7 @@ use crate::combat::{Block, ELBOW_ROOM, OPEN_GROUND};
 use crate::formation::{GROUP_GAP, middle_of};
 use crate::hash::StateHasher;
 use crate::nav::{self, Nav};
-use crate::orders::Step;
+use crate::orders::{Step, Wait};
 use crate::regiments::Regiments;
 use crate::{MAX_PARTIES, PlayerId, Terrain, UnitStats};
 
@@ -829,11 +829,14 @@ impl Brigades {
 
     /// Regiment slot `i` is in the water: it leaves its brigade, still on
     /// its order (unless it has had another since the brigade last looked).
-    pub(crate) fn let_go(&mut self, regs: &mut Regiments, i: usize) {
+    /// What it is to do once it is ashore (see [`Regiments::wait_ashore`]),
+    /// to be set when it has been halted or sent to the bank.
+    pub(crate) fn let_go(&mut self, regs: &mut Regiments, i: usize) -> Option<Wait> {
         let set = self.members[i].set;
         if self.slot(regs, i).is_some() && regs.target[i].is_none_or(|t| t == set) {
             self.release(regs, i);
         }
+        regs.wait_ashore(i)
     }
 
     /// Regiment slot `i` leaves its brigade and marches on alone to where
