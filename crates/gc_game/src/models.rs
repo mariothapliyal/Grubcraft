@@ -261,13 +261,14 @@ fn nth(all: &[MoveClip], k: u32) -> Option<MoveClip> {
 /// Where a soldier of look `look` starts in a list of moves, salted per
 /// list, so that the man whose first blow is a thrust does not also always
 /// stagger and fall the same way.
-fn by_look(look: u32, salt: u32) -> u32 {
+pub(crate) fn by_look(look: u32, salt: u32) -> u32 {
     (crate::puppets::mix(look, 0, 0, salt) * 256.0) as u32
 }
 
 const SWING_SALT: u32 = 41;
 const STAGGER_SALT: u32 = 42;
 const DEATH_SALT: u32 = 43;
+pub(crate) const DRESS_SALT: u32 = 44;
 
 /// A matched kill: the killer's and the victim's halves of one move, made
 /// together, as long as each other and played as made (not retimed like an
