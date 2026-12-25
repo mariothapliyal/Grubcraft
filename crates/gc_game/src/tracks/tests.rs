@@ -313,3 +313,10 @@ fn time_painting_a_big_trodden_map() {
     t.fade(1, false);
     println!("paint {paint:?}, fade {:?}", start.elapsed());
 }
+
+#[test]
+fn a_way_in_words_has_north_up_the_map() {
+    assert_eq!(way_word(Vec2::new(0.0, -40.0)), "north");
+    assert_eq!(way_word(Vec2::new(40.0, 40.0)), "south-east");
+    assert_eq!(way_word(Vec2::new(-40.0, -2.0)), "west");
+}

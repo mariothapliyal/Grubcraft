@@ -617,27 +617,29 @@ impl Running {
                 );
             }
         }
-        if let Some(folk) = art.folk {
+        {
+            use crate::folk::people::Job;
             let (reveal, fog) = (self.reveal_all, &self.fog);
             for v in self.ambient.villagers.seen() {
                 let tile = (v.pos.x.floor() as i32, v.pos.y.floor() as i32);
                 if !(reveal || fog.sees_tile(tile)) {
                     continue;
                 }
-                let model = folk[v.kind.index()];
+                let Some(model) = art.folk[v.job.index()] else {
+                    continue;
+                };
                 let foot = Vec3::new(v.pos.x, ground(v.pos.x, v.pos.y), v.pos.y);
-                let size = match v.kind {
-                    ambient::villagers::Kind::Dog => art.animals.dog,
+                let size = match v.job {
+                    Job::Dog => art.animals.dog,
                     _ => 1.0,
                 };
                 let Some(spot) = art.place(model, size, foot) else {
                     continue;
                 };
-                let (action, rate) = match v.doing {
-                    ambient::villagers::Doing::Stand => (Action::Idle, 1.0),
-                    ambient::villagers::Doing::Walk => (Action::Walk, 1.0 / size),
-                    ambient::villagers::Doing::Run => (Action::Run, 1.0 / size),
-                    ambient::villagers::Doing::Work => (Action::Cheer, 1.0),
+                let action = crate::folk::scene::action(&art.clips, model, v.doing);
+                let rate = match action {
+                    Action::Walk | Action::Run => 1.0 / size,
+                    _ => 1.0,
                 };
                 let Some(pose) = art.clips.pose(model, action, (time + v.phase) * rate) else {
                     continue;
@@ -659,6 +661,7 @@ impl Running {
             }
         }
         {
+            use crate::folk::people::Job;
             use ambient::caravans::Piece;
             let (reveal, fog) = (self.reveal_all, &self.fog);
             let town = self.ambient.town.seen();
@@ -669,12 +672,8 @@ impl Running {
                 }
                 let model = match c.piece {
                     Piece::Cart => art.cart,
-                    Piece::Drover => art
-                        .folk
-                        .map(|f| f[ambient::villagers::Kind::Farmer.index()]),
-                    Piece::Porter => art
-                        .folk
-                        .map(|f| f[ambient::villagers::Kind::Porter.index()]),
+                    Piece::Drover => art.folk[Job::Farmer.index()],
+                    Piece::Porter => art.folk[Job::Porter.index()],
                 };
                 let Some(model) = model else {
                     continue;

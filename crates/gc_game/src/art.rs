@@ -163,9 +163,9 @@ pub struct Art {
     /// The models of the Shrine, the rally pennant and the frontier sites,
     /// each if the pack has it.
     pub landmarks: crate::landmarks::Landmarks,
-    /// The villagers' models, by `ambient::villagers::Kind`, if the pack
-    /// has them all.
-    pub folk: Option<[usize; 4]>,
+    /// The villagers' models, by `folk::people::Job`, each its stand-in's
+    /// where the pack lacks its own.
+    pub folk: [Option<usize>; crate::folk::people::Job::ALL.len()],
     /// The ox cart of the caravans between hamlets, if the pack has it.
     pub cart: Option<usize>,
     /// The insects' models, by `ambient::insects::Kind`, if the pack has
@@ -238,11 +238,9 @@ impl Art {
             crow: models.by_name("Crow"),
             heart: models.by_name(crate::heart::MODEL),
             landmarks: crate::landmarks::Landmarks::new(|name| models.by_name(name)),
-            folk: ambient::villagers::Kind::ALL
-                .map(|k| models.by_name(k.model()))
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .and_then(|v| v.try_into().ok()),
+            folk: crate::folk::people::Job::ALL.map(|j| {
+                (models.by_name(j.model())).or_else(|| models.by_name(j.stand_in().model()))
+            }),
             cart: models.by_name("Oxcart"),
             insects: ambient::insects::Kind::ALL
                 .map(|k| models.by_name(k.model()))

@@ -871,9 +871,20 @@ impl Running {
                         .is_none()
                         .then(|| self.company_at_cursor())
                         .flatten();
-                    let own = match caravan.or(company) {
-                        Some(_) => None,
-                        None => self.own_regiment_at_cursor(reach),
+                    // So is a villager, unless it stands in among your
+                    // soldiers.
+                    let side_at = |h| self.world.regiments.get(h).map(|r| r.owner);
+                    let villager = (building.is_none() && caravan.or(company).is_none())
+                        .then(|| self.ground_under_cursor())
+                        .flatten()
+                        .and_then(|p| self.villager_at(p))
+                        .filter(|_| {
+                            self.regiment_containing_cursor().and_then(side_at) != Some(side)
+                        });
+                    let own = if caravan.or(company).is_some() || villager.is_some() {
+                        None
+                    } else {
+                        self.own_regiment_at_cursor(reach)
                     };
                     match own {
                         Some(h) => self.click_troop(h),
@@ -887,6 +898,8 @@ impl Running {
                                 self.open_company(k);
                             } else if let Some(b) = building {
                                 self.click_building(b, before);
+                            } else if let Some((k, v)) = villager {
+                                self.talk_to(k, v.who);
                             } else if let Some(k) = self.hamlet_under_cursor() {
                                 // Nothing of yours there: the hamlet's
                                 // garrison or green opens its parley panel.

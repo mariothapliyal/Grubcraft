@@ -594,6 +594,7 @@ impl Running {
             attack_warn,
             parley,
             parley_cache,
+            folk,
             rob,
             company,
             hired_names,
@@ -792,6 +793,7 @@ impl Running {
         *attack_warn = None;
         *parley = None;
         *parley_cache = None;
+        *folk = Default::default();
         *rob = None;
         *company = None;
         hired_names.clear();

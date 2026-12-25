@@ -225,6 +225,7 @@ mod field;
 #[cfg(test)]
 mod field_balance;
 mod fog;
+mod folk;
 mod footprints;
 mod fortress;
 #[cfg(test)]
@@ -1120,6 +1121,9 @@ struct Running {
     parley: Option<parley::Parley>,
     /// The parley panel and buttons as last built.
     parley_cache: Option<parley::ParleyCache>,
+    /// What the Grubfolk have asked of the viewer, and the news they pass
+    /// on.
+    folk: folk::scene::Word,
     /// The lost caravan whose Rob button is open.
     rob: Option<site_ui::RobOpen>,
     /// The mercenary company whose card is open.
@@ -3238,7 +3242,7 @@ impl Running {
                 && self.art.as_ref().is_some_and(|a| {
                     a.fauna.iter().any(Option::is_some)
                         || a.dove.is_some()
-                        || a.folk.is_some()
+                        || a.folk.iter().any(Option::is_some)
                         || a.cart.is_some()
                 });
             if showing {
@@ -3247,18 +3251,28 @@ impl Running {
                 // and bolt or fly from the soldiers the viewer sees (so unseen
                 // armies give nothing away).
                 let (world, viewer, reveal) = (&self.world, self.sandbox.side, self.reveal_all);
-                let threats: Vec<Vec2> = world
-                    .regiments
-                    .iter()
-                    .filter(|r| reveal || world.sees(viewer, r.handle))
-                    .map(|r| from_fx_vec(r.position))
-                    .collect();
-                let fights: Vec<Vec2> = world
-                    .regiments
-                    .iter()
-                    .filter(|r| r.engaged && (reveal || world.sees(viewer, r.handle)))
-                    .map(|r| from_fx_vec(r.position))
-                    .collect();
+                // The Grubfolk's own guards worry neither villagers nor
+                // carters: `armies` and `strangers` are everybody else.
+                let (mut threats, mut fights) = (Vec::new(), Vec::new());
+                let (mut armies, mut strangers, mut yours) = (Vec::new(), Vec::new(), Vec::new());
+                for r in world.regiments.iter() {
+                    if !(reveal || world.sees(viewer, r.handle)) {
+                        continue;
+                    }
+                    let at = from_fx_vec(r.position);
+                    threats.push(at);
+                    if r.engaged {
+                        fights.push(at);
+                    }
+                    if r.owner != gc_sim::GRUBFOLK {
+                        let owner = r.owner;
+                        armies.push(ambient::villagers::Army { at, owner });
+                        strangers.push(at);
+                    }
+                    if r.owner == viewer {
+                        yours.push(at);
+                    }
+                }
                 let shown = buildings::shown_to(&self.buildings, viewer, reveal);
                 let reach = ambient::wildlife::reach(view_distance)
                     + ambient::wildlife::CELL as f32
@@ -3301,16 +3315,27 @@ impl Running {
                     tame,
                     &threats,
                 );
-                let eyes = ambient::villagers::Eyes {
-                    armies: &threats,
+                let eyes = ambient::Eyes {
+                    armies: &strangers,
                     fights: &fights,
                 };
+                let homes = folk::scene::homes(&self.ambient.hamlets, self.hamlet_memory.marks());
+                let light = world.daylight();
+                self.ambient.villagers.held =
+                    folk::scene::held(self.parley.as_ref(), &homes, &self.ambient.hamlets, &yours);
                 self.ambient.villagers.advance(
                     step,
                     view_focus,
                     view_distance,
                     &self.ambient.hamlets,
-                    eyes,
+                    ambient::villagers::Day {
+                        armies: &armies,
+                        fights: &fights,
+                        hour: folk::talk::Hour::of(light.light(), light.rising()),
+                        weather: world.weather().kind,
+                        stance: &|site, owner| folk::scene::stance(world, &homes, site, owner),
+                        gone: &|site| homes[site].is_some_and(|h| h.razed),
+                    },
                     |t| scenery.occupied_at(t),
                 );
                 self.ambient

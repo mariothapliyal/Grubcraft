@@ -222,7 +222,7 @@ Clearing looks like the faction that does it (`ambient::felling::Style`, from th
 
 ## Stage 5b as built: the villagers
 
-*2026-10-24. Game and the creature pack only; nothing in the simulation.*
+*2026-10-24. Game and the creature pack only; nothing in the simulation. Who they are and how they behave was redone on 2026-12-26: see [The people of a hamlet](#the-people-of-a-hamlet).*
 
 ### What a player sees
 
@@ -241,7 +241,34 @@ Clearing looks like the faction that does it (`ambient::felling::Style`, from th
 
 ### Not yet
 
-- Villagers carrying things round a hamlet (a load going from a haystack to the barn; the caravans between hamlets are [stage 6b](#stage-6b-as-built-caravans-between-hamlets)), other fauna, and villagers who react to a particular faction.
+- Villagers carrying things round a hamlet (a load going from a haystack to the barn; the caravans between hamlets are [stage 6b](#stage-6b-as-built-caravans-between-hamlets)), and other fauna.
+
+## The people of a hamlet
+
+*2026-12-26. Game only; nothing in the simulation, nothing sent, no rule or price changed. This replaces the behaviour of stage 5b above.*
+
+Until now a hamlet's villagers were a handful of nameless figures. Two faults also made most hamlets look dead: they stopped to stare at any regiment within 15 tiles, and their own garrison stands on the green, so they stared at it for ever; and a hamlet that burnt never got its people back when it was rebuilt.
+
+### What a player sees
+
+- **Everybody is somebody.** A Village has 7 people, a Town 11 and the Bazaar 14, each with a name, a trade (reeve, trader, smith, farmer, porter, elder, child, and a dog), a temper and a home they share with kin. They come from the hamlet's site, so every player meets the same people in the same match, and again the next time that map is played.
+- **A day.** They come out at dawn in their own time, work (the farmer at the haystacks, the trader behind a stall, the smith at their own door), stop to talk to each other in twos, gather at the well at dusk and go home at night. One porter walks the watch, and the dog stays out. Children and elders keep in out of rain and snow.
+- **They know your soldiers.** How they take a regiment follows how their hamlet counts its owner. *Friendly:* they wave, and the children run up. *Neutral:* they look it over and go back to work. *Wary:* they stare, and the children and elders are sent in. *Hostile* within 20 tiles: everybody runs home and bars the door, as they do from a fight within 40. An army that stays is soon old news. Their own garrison worries nobody.
+- **They remember.** They cheer a gift, a trade and a creep camp you clear near them. When the hamlet is burnt they come out, once it is quiet, to pick through it and hammer it back together, and cheer when it stands again. A razed Bazaar stays empty.
+- **They speak.** A few words show over one head at a time in each hamlet. The words follow what is happening: your banners, the weather, the hour, a fire.
+- **You can talk to them.** Click a villager, or press **Talk** in the parley panel for the reeve. See [Talking to villagers](08-ui-ux.md#talking-to-villagers).
+
+### How it works
+
+- `folk::people` is who they are: `roster(site, size)` works everybody out from the hamlet's tile. `folk::talk` is what they say, from `Facts` that `folk::scene` reads out of what the viewer knows of the match. `ambient::villagers` is where they walk and what they do.
+- `Villagers::advance` takes a `Day`: the regiments in view with their owners, where fighting is, the hour, the weather, how the hamlet at a site counts an owner, and whether a site is empty for good. `Villagers::moment` makes a hamlet show it is glad; `Villagers::held` is whoever the viewer is talking to, who stops and turns to them.
+- They still hop from place to place round the ring, each standing a little aside from the place itself so that nobody stands in anybody.
+- **Models.** `FolkReeve`, `FolkTrader`, `FolkSmith` and `FolkGranny` stand beside the farmer, porter, child and dog. A pack without one shows the farmer or the porter in its place (`Job::stand_in`). The gestures are clips in slots the Grubfolk do not otherwise use: Attack is talking, Attack2 a wave, Block cowering, Hit hammering and Shoot pointing. A model without one stands, or does its work, instead (`folk::scene::action`).
+
+### Not yet
+
+- Hamlets that ask for help themselves, with rewards: that changes the rules, and waits for the balance measurement.
+- Villagers carrying things round a hamlet.
 
 ## Stage 6 as built: crows over the dead
 
@@ -406,7 +433,7 @@ Workers' real traffic already wears paths, so nothing was added: workers are reg
 ### What a player sees
 
 - **Crows on the bodies.** The crows that come to a wiped-out regiment no longer only peck at the ground between the dead: after the one on the standard's stub, each lands on a body of its own (the nearest the flock's centre first, up to thirteen) and stands on its chest pecking. The rest of a big flock stand on the ground among them as before. They rise with the flock when soldiers come near and go back to the same bodies. A body that sinks away to make room for newer dead (a very big battle) leaves its crow standing on the ground where it lay.
-- **Ruined hamlets.** A Village, Town or Bazaar where a fight leaves twelve of the fallen among its houses (the dead the viewer has seen) is ruined: its cottages and barn are burnt out, charred black but still standing, and smoulder for three minutes (a thin smoke from each, dying down); its haystacks are burnt to ash, its well scorched, its wattle fences knocked flat and its market stalls tipped over. Its people hide indoors and do not come out again, and none are found there by a camera that comes later. About fourteen seconds on, crows come to roost: one on the ridge of each house and the barn (six at most) and two on the green. They stay for the rest of the match, put up and circling whenever soldiers come within a tile and a half of the hamlet's edge and settling back on the same roofs once they have gone. A house a player later builds over sends its crow down to the green. A viewer joining an online match late sees a hamlet ruined where the dead of an earlier fight lie (it is ruined at the first count after catching up, not during it).
+- **Ruined hamlets.** (Since 2026-12-26 only in matches without playable hamlets, such as a Field Battle. In Conquest a hamlet burns when it is sacked, so one you can still trade with never looks burnt.) A Village, Town or Bazaar where a fight leaves twelve of the fallen among its houses (the dead the viewer has seen) is ruined: its cottages and barn are burnt out, charred black but still standing, and smoulder for three minutes (a thin smoke from each, dying down); its haystacks are burnt to ash, its well scorched, its wattle fences knocked flat and its market stalls tipped over. Its people hide indoors and do not come out again, and none are found there by a camera that comes later. About fourteen seconds on, crows come to roost: one on the ridge of each house and the barn (six at most) and two on the green. They stay for the rest of the match, put up and circling whenever soldiers come within a tile and a half of the hamlet's edge and settling back on the same roofs once they have gone. A house a player later builds over sends its crow down to the green. A viewer joining an online match late sees a hamlet ruined where the dead of an earlier fight lie (it is ruined at the first count after catching up, not during it).
 
 ### How it works
 

@@ -795,6 +795,18 @@ impl Clips {
         self.by_model.get(model)?.actions[action as usize]
     }
 
+    /// Whether `model` has a move of its own for `action`, not one it falls
+    /// back on.
+    pub fn has(&self, model: usize, action: Action) -> bool {
+        let own = |a: Action| self.clip(model, a).filter(|c| c.act == want(a).act);
+        match action {
+            Action::Attack2 => {
+                own(action).is_some_and(|c| own(Action::Attack).is_none_or(|a| a != c))
+            }
+            _ => own(action).is_some(),
+        }
+    }
+
     /// The pose for `action` `seconds` into its move, looping.
     pub fn pose(&self, model: usize, action: Action, seconds: f32) -> Option<Pose> {
         Some(self.clip(model, action)?.looping(seconds))

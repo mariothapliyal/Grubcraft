@@ -16,9 +16,10 @@ use glam::{Vec2, Vec3};
 
 use crate::effects;
 
+use super::Eyes;
 use super::hamlets::{Hamlets, Rng, Size, route_clear};
-use super::villagers::{Eyes, Kind};
 use super::wildlife::{reach, turn_toward};
+use crate::folk::people::Job;
 
 /// The longest a route is, in tiles, and the least (a hamlet this near
 /// another is not worth a cart). A hamlet has this many routes at most.
@@ -411,7 +412,7 @@ impl Train {
     fn pace(&self) -> f32 {
         match self.load {
             Load::Cart => CART_PACE,
-            Load::Porters(_) => Kind::Porter.pace().0,
+            Load::Porters(_) => Job::Porter.pace().0,
         }
     }
 
@@ -472,7 +473,7 @@ impl Train {
         if go >= ahead {
             self.forward = !self.forward;
             self.along = self.along.clamp(0.0, route.len());
-            self.unload = UNLOAD.0 + (UNLOAD.1 - UNLOAD.0) * self.rng.unit();
+            self.unload = self.rng.between(UNLOAD);
         }
     }
 
@@ -508,7 +509,7 @@ impl Train {
             Load::Cart => {
                 out.push(piece(Piece::Cart, pos, 1.0, 0.0));
                 // The drover walks by the ox's flank, stepping to match.
-                let rate = pace / Kind::Farmer.pace().0;
+                let rate = pace / Job::Farmer.pace().0;
                 out.push(piece(
                     Piece::Drover,
                     pos + facing * 1.1 + side * 1.0,
@@ -523,7 +524,7 @@ impl Train {
                     out.push(piece(
                         Piece::Porter,
                         at,
-                        pace / Kind::Porter.pace().0,
+                        pace / Job::Porter.pace().0,
                         0.9 * f32::from(k),
                     ));
                 }

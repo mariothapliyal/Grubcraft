@@ -13,6 +13,8 @@
 //! camera moves, selections and orders. Map positions are in tiles, with
 //! north (smaller z) at the top of the minimap.
 
+use std::borrow::Cow;
+
 use crate::alerts::{self, AlertData};
 use crate::conquest::{self, STOCK_TIPS, StructurePanel, TipsCard, TopBar};
 use crate::draw::{Color, DrawList, MapPicture, Rect, fit, mix, text_height, text_width, wrap};
@@ -818,7 +820,40 @@ pub struct Hud {
     /// A selected hamlet's parley panel, which takes the army tray's place
     /// while it is set. The game sets and clears it each frame.
     pub parley: Option<crate::parley::ParleyPanel>,
+    /// Words over people's heads in the world, under everything else. The
+    /// game sets them each frame.
+    pub bubbles: Vec<Bubble>,
 }
+
+/// A few words over somebody's head.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bubble {
+    /// Where the bubble's tail points, in UI pixels.
+    pub at: (i32, i32),
+    pub text: Cow<'static, str>,
+    /// A name rather than words: whoever is talking to you.
+    pub name: bool,
+}
+
+/// Draw `b`'s words on a slip of linen over its point.
+fn draw_bubble(draw: &mut DrawList, b: &Bubble) {
+    let w = text_width(&b.text, 1) + 14;
+    let (x, y) = (b.at.0 - w / 2, b.at.1 - LINE - 14);
+    let slip = Rect::new(x, y, w, LINE + 6);
+    draw.shade(slip.inset(-2), 5, theme::SHADOW);
+    let linen = if b.name { theme::GOLD } else { BUBBLE };
+    draw.fill(slip, 5, 0, linen);
+    for n in 0..5 {
+        draw.rect(
+            Rect::new(b.at.0 - 4 + n, slip.bottom() + n, 9 - 2 * n, 1),
+            linen,
+        );
+    }
+    draw.text(x + 7, y + 3, 1, theme::EDGE, &b.text);
+}
+
+/// The linen of a [`Bubble`].
+const BUBBLE: Color = [238, 226, 198, 236];
 
 /// A regiment in the world under the mouse, for the hover card.
 #[derive(Clone, Copy, Debug)]
@@ -1315,6 +1350,9 @@ impl Hud {
         let input = away(covered || on_maps.mouse == NOWHERE);
         self.over.clear();
         self.islands.clear();
+        for b in &self.bubbles {
+            draw_bubble(draw, b);
+        }
         self.islands.push(layout.map_island);
         self.islands.push(layout.grid_island);
         island(draw, layout.map_island);
