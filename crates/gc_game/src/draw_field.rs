@@ -468,9 +468,9 @@ impl Running {
             .structures()
             .into_iter()
             .flat_map(|all| all.iter().filter(move |v| shown(v)).map(|v| v.handle));
-        let hm = &self.heightmap;
+        let heights = standing!(self);
         self.siege.push(
-            |p| hm.drawn_height(p.x, p.y),
+            |p| heights.base(p),
             gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
             self.art.as_mut(),
             &mut self.instances,

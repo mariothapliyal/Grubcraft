@@ -82,6 +82,7 @@ With `GC_REAL=1` every Graphics setting draws the same look: the textured ground
 | Grass blades near the camera | none | 25% | 60% | all |
 | Grass plants, flowers and pebbles | 40% | 60% | 80% | all |
 | Size a figure or tree counts as when its detail is chosen | 50% | 60% | 80% | 100% |
+| Water: its level (floods, low rivers), thick ice, the holes in it, moats | all | all | all | all |
 | Shadow map | 1024 | 1024 | 2048 | two of 2048 |
 | Shadows of trees and bushes | from their simplest model | from their simplest model | full | full |
 | Texture sides | a quarter | half | full | full |

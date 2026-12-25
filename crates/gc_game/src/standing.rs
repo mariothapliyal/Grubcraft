@@ -45,8 +45,8 @@ pub struct Standing<'a> {
 impl Standing<'_> {
     /// Where the renderer stands things at `p` before any lift.
     pub fn base(&self, p: Vec2) -> f32 {
-        let (bed, surface) = self.water(p);
-        bed.max(surface - WADING)
+        let (bed, line, [up, _]) = self.water(p);
+        bed.max(line + up - WADING)
     }
 
     /// How high what stands at `p` is drawn.
@@ -64,21 +64,21 @@ impl Standing<'_> {
     pub fn flat_lift(&self, p: Vec2) -> f32 {
         match self.decks.top_at(p) {
             Some(top) => (top - self.base(p)).max(0.0),
-            None if self.on_ice(p) => self.plane_lift(p),
-            None => 0.0,
+            None => self.afloat(p),
         }
     }
 
     /// How high the water at `p` is drawn, or would be over dry ground.
     pub fn water_surface(&self, p: Vec2) -> f32 {
-        self.water(p).1
+        let (_, line, [up, low]) = self.water(p);
+        line + up - low
     }
 
     /// How far over the renderer's base the water line plane there is that
     /// it draws a dam on (or the ground, where that is higher).
     pub fn plane_lift(&self, p: Vec2) -> f32 {
-        let (bed, surface) = self.water(p);
-        bed.max(surface) - bed.max(surface - WADING)
+        let (bed, line, [up, _]) = self.water(p);
+        bed.max(line + up) - bed.max(line + up - WADING)
     }
 
     /// Whether what stands at `p` is on ice that bears it (or on ground of a
@@ -93,14 +93,32 @@ impl Standing<'_> {
             && !terrain.on_deck(fx_vec(p))
     }
 
-    /// How high the ground at `p` is, and the water there drawn.
-    fn water(&self, p: Vec2) -> (f32, f32) {
+    /// Whether any water on the map bears, or lies lower than, what the
+    /// renderer's base has it at.
+    pub fn afloat_anywhere(&self) -> bool {
+        self.world.terrain().frozen() || self.rivers.runs_low()
+    }
+
+    /// Up onto the ice, or down with the water of a river that runs low.
+    fn afloat(&self, p: Vec2) -> f32 {
+        // (Every man drawn asks, and most maps have neither.)
+        if !self.afloat_anywhere() {
+            return 0.0;
+        }
+        let (bed, line, [up, low]) = self.water(p);
+        let surface = line + up - low;
+        let under = if self.on_ice(p) { 0.0 } else { WADING };
+        bed.max(surface - under) - bed.max(line + up - WADING)
+    }
+
+    /// The ground at `p`, the water's line there before the rivers move, and
+    /// how far the river there is drawn over that and under it.
+    fn water(&self, p: Vec2) -> (f32, f32, [f32; 2]) {
         let t = self.world.terrain();
         // A flood or low water of the whole map.
         let moved = t.water_line() - i32::from(t.water_level());
         let line = self.map.water_at(p.x, p.y) + moved as f32 / HEIGHT_UNITS as f32;
-        let bed = self.map.height_at(p.x, p.y);
-        (bed, line + self.rivers.drawn_at(p))
+        (self.map.height_at(p.x, p.y), line, self.rivers.drawn_at(p))
     }
 }
 
@@ -173,7 +191,7 @@ mod tests {
         let map = land.map();
         let line = map.water_at(DEEP.x, DEEP.y);
         standing(&land, &w, |s| {
-            let low = -s.rivers.drawn_at(DEEP);
+            let low = s.rivers.drawn_at(DEEP)[1];
             assert!(low > 0.5, "{low}");
             let want = (line - low - WADING).max(map.height_at(DEEP.x, DEEP.y));
             assert!((s.height(DEEP) - want).abs() < 1e-4);

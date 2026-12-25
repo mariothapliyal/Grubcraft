@@ -21,7 +21,8 @@ pub(crate) struct GroundKey {
     pub view: [u32; 16],
     pub camera: [u32; 3],
     /// `Renderer::land_changes`: the land's heights, the rivers and the
-    /// ecology texture (`BakedTerrain`) all bump it.
+    /// ecology texture (`BakedTerrain`) all bump it. With
+    /// `Renderer::low_changes`: what counts as deep water.
     pub land: u64,
     /// The water line.
     pub water: u32,

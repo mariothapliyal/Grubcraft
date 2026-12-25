@@ -1890,7 +1890,8 @@ impl Running {
             } else {
                 game_dt.as_secs_f32()
             };
-            (self.siege).advance(siege_dt, |p| hm.drawn_height(p.x, p.y));
+            let standing = standing!(self);
+            (self.siege).advance(siege_dt, |p| standing.base(p));
             self.settle_decks();
             self.note_building_looks();
             self.push_buildings();
@@ -2208,7 +2209,7 @@ impl Running {
             let raised = if r.on_wall { 0.0 } else { standing.lift(pos) };
             if !r.on_wall {
                 let up = |p| standing.flat_lift(p);
-                let everywhere = terrain.frozen();
+                let everywhere = standing.afloat_anywhere();
                 decks.carry(&mut self.instances, marks, &up, &wet, everywhere);
             }
             // Your regiments that no enemy can see carry a moss-green flag
@@ -2707,10 +2708,10 @@ impl Running {
             self.push_arrows(now);
             self.push_siege(&cull);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
-                let hm = &self.heightmap;
+                let standing = standing!(self);
                 let (reveal, fog) = (self.reveal_all, &self.fog);
                 self.aftermath.crows(
-                    |p| hm.drawn_height(p.x, p.y),
+                    |p| standing.base(p),
                     |at, radius| {
                         cull.sees(at, radius) && (reveal || fog.sees_at(Vec2::new(at.x, at.z)))
                     },

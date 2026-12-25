@@ -809,6 +809,9 @@ pub struct Renderer {
     /// Counts the ground's reshapings (`set_terrain`, `set_river_water`),
     /// which the kept shadow map is drawn again after.
     land_changes: u64,
+    /// Goes up when a river falls or fills again: only the ground kept
+    /// under it is worked out anew.
+    low_changes: u64,
     shadow_sampler: wgpu::Sampler,
     /// Soft edges for the fog map, and the ground tint blended between
     /// its texels.
@@ -1845,6 +1848,7 @@ impl Renderer {
             sun_chunks_before: ChunkList::default(),
             chunk_changes: 0,
             land_changes: 0,
+            low_changes: 0,
             shadow_sampler,
             soft_sampler,
             rock,
@@ -2042,8 +2046,7 @@ impl Renderer {
     pub fn set_river_low(&mut self, values: Option<&[u8]>) {
         self.water_said.low = values.map(<[u8]>::to_vec);
         self.rivers_stale = true;
-        // (As when they rise.)
-        self.land_changes += 1;
+        self.low_changes += 1;
         if let Some(w) = &mut self.water {
             w.set_low(values);
         }
@@ -4013,7 +4016,7 @@ impl Renderer {
                 let key = kept_ground::GroundKey {
                     view: frame.view_proj.to_cols_array().map(f32::to_bits),
                     camera: frame.camera_pos.to_array().map(f32::to_bits),
-                    land: self.land_changes,
+                    land: self.land_changes + self.low_changes,
                     water: terrain.water_level.to_bits(),
                     // The tier, and the extras the governor has shed (they are in
                     // what is stored).
@@ -4518,9 +4521,11 @@ const RIVER_BYTES: u32 = 8;
 
 /// The river map's `n` texels for an `Rgba16Float` texture, little-endian
 /// half floats: red each tile's own level over the line (`base`) with how
-/// far the river there is up or down (`said`), green the level alone (for
-/// the falls' white water, so a swollen river's sloping rise doesn't froth),
-/// blue the thick ice on it and alpha the hole broken in that, 0 to 1.
+/// far the river there has risen (`said`), green the level alone (for the
+/// falls' white water, so a swollen river's sloping rise doesn't froth), blue
+/// how low the river runs under that, and alpha the thick ice on it, 0 to 1
+/// (0 where it is broken). What stands in the water stands by the red alone
+/// (`ground_at`): a dam stays up when the river below it falls.
 fn river_texels(n: usize, base: &[f32], said: &water::WaterSaid) -> Vec<u8> {
     fn at<T: Copy + Default>(v: Option<&Vec<T>>, n: usize, i: usize) -> T {
         v.filter(|v| v.len() == n).map_or(T::default(), |v| v[i])
@@ -4528,10 +4533,15 @@ fn river_texels(n: usize, base: &[f32], said: &water::WaterSaid) -> Vec<u8> {
     let mut out = Vec::with_capacity(n * RIVER_BYTES as usize);
     for i in 0..n {
         let b = base.get(i).copied().unwrap_or(0.0);
-        let up = f32::from(at(said.rise.as_ref(), n, i)) - f32::from(at(said.low.as_ref(), n, i));
+        let level = |v| f32::from(at(v, n, i)) / 128.0;
         let WaterTile { ice, hole } = at(said.tiles.as_ref(), n, i);
-        let share = |byte: u8| f32::from(byte) / 255.0;
-        for v in [b + up / 128.0, b, share(ice), share(hole)] {
+        let ice = f32::from(ice.saturating_sub(hole)) / 255.0;
+        for v in [
+            b + level(said.rise.as_ref()),
+            b,
+            level(said.low.as_ref()),
+            ice,
+        ] {
             out.extend_from_slice(&half(v).to_le_bytes());
         }
     }

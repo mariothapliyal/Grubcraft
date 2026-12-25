@@ -334,23 +334,30 @@ impl RiverPicture {
         picture
     }
 
-    /// How far the river at `p` is drawn over its line (or under it, less
-    /// than 0), tiles, eased between tile centres as the renderer does.
-    pub fn drawn_at(&self, p: glam::Vec2) -> f32 {
+    /// Whether a river is drawn below its line anywhere.
+    pub fn runs_low(&self) -> bool {
+        self.moved[1]
+    }
+
+    /// How far the river at `p` is drawn over its line and under it, tiles,
+    /// eased between tile centres as the renderer does.
+    pub fn drawn_at(&self, p: glam::Vec2) -> [f32; 2] {
+        let on = [self.moved[0], self.runs_low()];
         let n = self.made_for.map_or(0, |(side, _)| side as i32);
-        if n == 0 || self.moved == [false; 2] {
-            return 0.0;
+        if n == 0 || on == [false; 2] {
+            return [0.0; 2];
         }
         let from = p - 0.5;
         let (tile, f) = (from.floor().as_ivec2(), from - from.floor());
-        let [up, low] = &self.levels;
-        let at = |x: i32, y: i32| {
-            let (x, y) = ((tile.x + x).clamp(0, n - 1), (tile.y + y).clamp(0, n - 1));
-            let i = (y * n + x) as usize;
-            (f32::from(up[i]) - f32::from(low[i])) / 128.0
+        let ease = |v: &[u8]| {
+            let at = |x: i32, y: i32| {
+                let (x, y) = ((tile.x + x).clamp(0, n - 1), (tile.y + y).clamp(0, n - 1));
+                f32::from(v[(y * n + x) as usize]) / 128.0
+            };
+            let row = |y| at(0, y) + (at(1, y) - at(0, y)) * f.x;
+            row(0) + (row(1) - row(0)) * f.y
         };
-        let row = |y| at(0, y) + (at(1, y) - at(0, y)) * f.x;
-        row(0) + (row(1) - row(0)) * f.y
+        [0, 1].map(|k| if on[k] { ease(&self.levels[k]) } else { 0.0 })
     }
 
     /// How the water stands now, into `next`: on the river's tiles, and as

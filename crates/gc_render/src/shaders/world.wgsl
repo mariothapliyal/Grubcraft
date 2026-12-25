@@ -234,7 +234,7 @@ fn river_at(xz: vec2<f32>) -> vec2<f32> {
     return river_state(xz).rg;
 }
 
-// All of it: the thick ice on it and the holes in that too.
+// All of it: how low the river runs and the thick ice on it too.
 fn river_state(xz: vec2<f32>) -> vec4<f32> {
     let s = xz - vec2<f32>(0.5);
     let i = vec2<i32>(floor(s));
@@ -1737,7 +1737,8 @@ fn is_deep(xz: vec2<f32>, h0: f32) -> bool {
     if h0 + deep_water_depth() >= g.ext.y {
         return false;
     }
-    return water_surface(xz) - h0 > deep_water_depth() && cliff_weight(xz) <= 0.0;
+    let rv = river_state(xz);
+    return g.misc.x + rv.x - rv.b - h0 > deep_water_depth() && cliff_weight(xz) <= 0.0;
 }
 
 // The ground under deep water, cheaply: the palette's soil going to grass
@@ -2605,25 +2606,17 @@ fn water_lights(wp: vec3<f32>, wn: vec3<f32>, r: vec3<f32>) -> WaterLights {
 }
 
 // How much of the water at `xz`, `depth` deep, is under ice, 0 to 1. A cold
-// winter's freezes the shallows and the fords; a hard one's (`state.b`, the
-// rules') bears an army on the deep river too, till something heavy goes
-// through (`state.a`): a ragged hole down to the dark water. As water.wgsl
-// has it, with less noise.
-fn frozen_share(xz: vec2<f32>, depth: f32, state: vec4<f32>) -> f32 {
+// winter's freezes the shallows and the fords; a hard one's (`thick`, the
+// river map's) bears an army on the deep river too, till something heavy goes
+// through: a ragged hole down to the dark water. As water.wgsl has it, with
+// less noise.
+fn frozen_share(xz: vec2<f32>, depth: f32, thick: f32) -> f32 {
     let shallow = g.sky_top.w * (1.0 - smoothstep(0.3, 0.42, depth));
-    if state.b <= 0.0 {
+    if thick <= 0.0 {
         return shallow;
     }
-    let thick = smoothstep(0.35, 0.65, state.b + (vnoise(xz * 1.9) - 0.5) * 0.3);
-    return max(shallow, thick) * (1.0 - broken_ice(xz, state.a));
-}
-
-fn broken_ice(xz: vec2<f32>, hole: f32) -> f32 {
-    if hole <= 0.0 {
-        return 0.0;
-    }
     let ragged = (vnoise(xz * 1.3 + 5.0) - 0.5) * 0.5 + (vnoise(xz * 4.1 + 29.0) - 0.5) * 0.3;
-    return smoothstep(0.38, 0.44, hole + ragged);
+    return max(shallow, smoothstep(0.47, 0.53, thick + ragged * (1.0 - thick)));
 }
 
 // The water's colour at a pixel whose ground point is `world`, for High and
@@ -2761,7 +2754,7 @@ fn water_rebuilt(
 
     // Frozen water: a pale sheet of ice, as in the standard look, over the bed
     // and the ripples.
-    let frozen = frozen_share(xz, depth, rv);
+    let frozen = frozen_share(xz, depth, rv.a);
     if frozen > 0.0 {
         let cloudy = 0.8 + 0.35 * vnoise(wp.xz * 0.45 + vec2<f32>(3.0, 29.0));
         let crack = 1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.7) - 0.5));
@@ -2815,7 +2808,7 @@ fn water_standard(c_bed: vec3<f32>, world: vec3<f32>, surface: f32, depth: f32, 
     // is lit flat under the water's own shadow. It lies where the
     // simulation lets an army cross: the shallows and fords, and in a hard
     // winter the deep river, but for the holes broken in it.
-    let frozen = frozen_share(xz, depth, rv);
+    let frozen = frozen_share(xz, depth, rv.a);
     if frozen > 0.0 {
         let cloudy = 0.8 + 0.35 * vnoise(wp.xz * 0.45 + vec2<f32>(3.0, 29.0));
         let crack = 1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.7) - 0.5));
@@ -3088,7 +3081,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     // level and where a river is up (eased between tile centres, so it
     // steps down where a highland river falls).
     let rv = river_state(xz);
-    let surface = g.misc.x + rv.x;
+    let surface = g.misc.x + rv.x - rv.b;
     let depth = surface - ground;
     let tier = g.quality.x;
     var c: vec3<f32>;

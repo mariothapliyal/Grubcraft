@@ -124,7 +124,7 @@ The adapter preference (a discrete GPU before an integrated one), the `Capabilit
 
 ## Water, stage 2: a surface of its own (2026-12-25, the realistic look)
 
-With `GC_REAL=1` the ground no longer paints the water into itself. The ground is drawn as a dry bed and the water is a mesh laid over it, so the bed, reeds, stones and wading soldiers are all seen through it, and it can swell, freeze, run low or stand in a moat without the ground knowing. The standard tiers and the old look keep the water of stage 1.
+With `GC_REAL=1` the ground no longer paints the water into itself. The ground is drawn as a dry bed and the water is a mesh laid over it, so the bed, reeds, stones and wading soldiers are all seen through it, and it can swell, freeze, run low or stand in a moat without the ground knowing. The old look keeps the water of stage 1.
 
 ### How it is drawn (`water.rs`, `shaders/water.wgsl`)
 
@@ -144,7 +144,7 @@ With `GC_REAL=1` the ground no longer paints the water into itself. The ground i
 - **Rivers** (`gc_game/src/river_watch.rs`, `RiverPicture`): ten times a second it reads how each river tile stands over or under its line, and sends what changed. A river below a closed dam is drawn low, with its bed and banks bare, and fills again when the spillway opens.
 - **Thick ice** grows over the deep river and its fords in about three seconds once it bears troops, and goes the same way. A match joined in a hard winter starts frozen. A hole is ragged, with plates of ice afloat in it, and shows only once the viewer has the tile in sight, so it doesn't tell of an army in the fog.
 - **On the ice** men, the fallen, marks, banners and standards are drawn at the ice's height, on frozen fords and, once it is thick, on the deep river. In a hole they are in the water, and in a low river they wade where it is drawn. One place works out every such height, on a deck, bank, ditch, ice or water: `standing.rs`.
-- The lower tiers and the old look don't draw low water or thick ice: a bared bed is shown under the river's usual water there.
+- **The old look** has all three too, so that where an army can cross is seen at every setting: the river map that every shader reads the water's height from holds how low it runs and where thick ice lies whole (`river_texels`), and the painted water drops by the one and freezes over by the other (`frozen_share`, world.wgsl). It costs no more reads than the height did.
 
 ### Ditches: the ground cut under moats (`ground_cut.rs`)
 
@@ -163,7 +163,7 @@ The game digs what the rules say: each finished channel tile gives its piece of 
 - **Under a gate's causeway** nothing is cut: the causeway's own piece lies on the ground, and the ditch ends square against it.
 - **On a slope** a piece tips with the ground, so a run has no steps in it.
 - **On an earth bank** men are drawn up its slope and over its crest, and in a dry moat down on its bed. A frozen one keeps its water under ice, and they walk on that.
-- Where the water is the old kind (High and Ultra without `GC_REAL`, and the lower tiers) a full moat shows the piece with water modelled in it.
+- Where the water is the old kind (without `GC_REAL`) a full moat shows the piece with water modelled in it.
 
 `MOAT_SCENE=out.gcr cargo test --release -p gc_game moat_scene -- --ignored` records a match to look at: workers dig a two-wide moat with a bend from the river, with a palisade, a gate and an earth bank, and six regiments march out over the causeway and back. Seen there: the moat fills from the river as it is dug, and the regiments cross with none stuck. `MOAT_FACTION=Brood` (`Concord`, `Choir`) has another faction dig it, and `MOAT_WINTER=1` plays on till the river and the moat freeze, the army crosses the ice and a regiment too heavy for it breaks through.
 
