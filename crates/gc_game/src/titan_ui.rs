@@ -177,7 +177,7 @@ impl Running {
 
     /// The next Bloodseep the viewer knows of at `tick`: the one with a
     /// beacon, or the one a hermit told them of before it.
-    fn coming_seep(&self, tick: u32) -> Option<u16> {
+    pub(crate) fn coming_seep(&self, tick: u32) -> Option<u16> {
         (self.world.coming_seep(self.sandbox.side, tick)).map(|s| s.node)
     }
 
@@ -193,7 +193,7 @@ impl Running {
         let stoneless = (self.art.as_ref()).is_none_or(|art| art.landmarks.shrine.is_none());
         // The Bloodseep's own model and its sparks (landmarks.rs) stand for
         // the pillar.
-        let pillar = (self.art.as_ref()).is_none_or(|art| art.landmarks.seep_open.is_none());
+        let pillar = !self.own_seeps();
         let out = &mut self.instances;
         if self.world.titan().on() {
             for s in self.world.titan().seeps() {

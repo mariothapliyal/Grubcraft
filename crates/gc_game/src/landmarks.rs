@@ -8,6 +8,7 @@ use gc_sim::TICKS_PER_SECOND;
 use gc_sim::sites::SiteKind;
 use gc_sim::titan::BEACON_SECS;
 use glam::{Vec2, Vec3};
+use std::sync::OnceLock;
 
 use crate::Running;
 use crate::color_of;
@@ -35,11 +36,14 @@ const UNHELD: [u8; 3] = [72, 70, 74];
 const FIRE: [u8; 3] = [255, 135, 30];
 /// The faint glow down a Titan scar: a wound's ember.
 const WOUND: [u8; 3] = [225, 62, 30];
-/// Team parts of a site that is taken: cold.
 /// How far the light of a Bloodseep reaches, tiles, and the glows one upon
 /// another in the pillar over a coming one.
 const SPILL_LIGHT: f32 = 8.0;
 const PILLAR: usize = 9;
+/// How many times its model's size a Titan scar lies: a wound some six tiles
+/// long, that fills the ground a regiment claims it from.
+const SCAR_SIZE: f32 = 2.4;
+/// Team parts of a site that is taken: cold.
 const COLD: [u8; 3] = [52, 46, 42];
 
 /// The marks' models, each if the pack has it.
@@ -52,8 +56,8 @@ pub struct Landmarks {
     barrow: Option<usize>,
     hollow: Option<usize>,
     scar: Option<usize>,
-    seep: Option<usize>,
-    pub seep_open: Option<usize>,
+    /// The Bloodseep, sealed and open: both or neither.
+    seeps: Option<[usize; 2]>,
 }
 
 impl Landmarks {
@@ -66,8 +70,7 @@ impl Landmarks {
             barrow: by_name(BARROW),
             hollow: by_name(HOLLOW),
             scar: by_name(SCAR),
-            seep: by_name(SEEP),
-            seep_open: by_name(SEEP_OPEN),
+            seeps: by_name(SEEP).zip(by_name(SEEP_OPEN)).map(|(a, b)| [a, b]),
         }
     }
 
@@ -147,20 +150,34 @@ impl Spill {
 }
 
 impl Running {
-    /// The Bloodseeps the viewer knows of, and what each shows.
-    pub(crate) fn spills(&self) -> Vec<(Vec2, Spill)> {
+    /// Whether the pack has the Bloodseep's own models, which stand in place
+    /// of the amber pillar over a coming one and the Grub seep of an open one.
+    pub(crate) fn own_seeps(&self) -> bool {
+        (self.art.as_ref()).is_some_and(|art| art.landmarks.seeps.is_some())
+    }
+
+    /// The Bloodseeps the viewer knows of, and what each shows; none without
+    /// models to show it.
+    fn spills(&self) -> Vec<(Vec2, Spill)> {
+        if !self.own_seeps() {
+            return Vec::new();
+        }
         let tick = self.world.tick_count();
         let titan = self.world.titan();
         // `GC_SPILL=rising` or `open`, a dev knob for screenshots: every
         // Bloodseep is, from the start.
-        if let Ok(knob) = std::env::var("GC_SPILL") {
-            let spill = match knob.as_str() {
-                "rising" => Spill::Rising(self.puppets.time()),
-                _ => Spill::Open(self.puppets.time()),
+        static KNOB: OnceLock<Option<bool>> = OnceLock::new();
+        let knob = KNOB.get_or_init(|| Some(std::env::var("GC_SPILL").ok()? == "rising"));
+        if let Some(rising) = knob {
+            let time = self.puppets.time();
+            let spill = if *rising {
+                Spill::Rising(time)
+            } else {
+                Spill::Open(time)
             };
             return titan.seeps().map(|s| (from_fx_vec(s.at), spill)).collect();
         }
-        let coming = (self.world.coming_seep(self.sandbox.side, tick)).map(|s| s.node);
+        let coming = self.coming_seep(tick);
         // Seconds from tick `t` to what is drawn now.
         let since = |t: u32| (tick as f32 + self.alpha - t as f32) / TICKS_PER_SECOND as f32;
         (titan.seeps().filter(|_| titan.on()))
@@ -183,8 +200,7 @@ impl Running {
     /// seconds: a pillar of sparks over one to come, that shows from across
     /// the field, and red light and steam over an open one.
     pub(crate) fn tend_spills(&mut self, dt: f32, cull: &gc_render::Cull) {
-        let real = (self.art.as_ref()).is_some_and(|a| a.landmarks.seep_open.is_some());
-        if !real || dt <= 0.0 {
+        if dt <= 0.0 {
             return;
         }
         let time = self.puppets.time();
@@ -235,14 +251,13 @@ impl Running {
                 let Some(model) = model else {
                     return;
                 };
-                let spot = art.place(
-                    model,
-                    1.0,
-                    Vec3::new(at.x, hm.drawn_height(at.x, at.y), at.y),
-                );
-                let pose = art.clips.pose(model, Action::Idle, time);
-                if let (Some(spot), Some(pose)) = (spot, pose) {
-                    art.buckets.push(model, spot, instance(pose));
+                let Some(pose) = art.clips.pose(model, Action::Idle, time) else {
+                    return;
+                };
+                let instance = instance(pose);
+                let foot = Vec3::new(at.x, hm.drawn_height(at.x, at.y), at.y);
+                if let Some(spot) = art.place(model, instance.scale, foot) {
+                    art.buckets.push(model, spot, instance);
                 }
             };
         // A Shrine stands where its ring is, seen or not; who holds it shows
@@ -278,10 +293,10 @@ impl Running {
             });
         }
         for (at, spill) in spills {
-            let model = match spill {
-                Spill::Rising(_) => marks.seep,
-                Spill::Open(_) => marks.seep_open,
-            };
+            let model = (marks.seeps).map(|[sealed, open]| match spill {
+                Spill::Rising(_) => sealed,
+                Spill::Open(_) => open,
+            });
             let (colour, lit, lift) = spill.look(time);
             put(model, at, &|pose| SoldierInstance {
                 lift,
@@ -297,8 +312,14 @@ impl Running {
             let at = from_fx_vec(s.setup.at);
             let taken = self.settled_sites.get(k) == Some(&true);
             let (colour, lit) = site_glow(kind, taken, time);
-            put(marks.site(kind), at, &|pose| {
-                lit_instance(at, pose, colour, lit)
+            let scale = if kind == SiteKind::Scar {
+                SCAR_SIZE
+            } else {
+                1.0
+            };
+            put(marks.site(kind), at, &|pose| SoldierInstance {
+                scale,
+                ..lit_instance(at, pose, colour, lit)
             });
             if kind == SiteKind::Waystation && !taken {
                 put(marks.crates, at, &|pose| {

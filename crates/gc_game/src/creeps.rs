@@ -86,8 +86,9 @@ pub fn model_for<M>(name: &str, find: impl Fn(&str) -> Option<M>) -> Option<M> {
     find(own.map_or(name, |&(_, own)| own)).or_else(|| find(model_name(name)))
 }
 
-/// The model name a unit called `name` is drawn with: its own, or for a
-/// creep without one the faction model it borrows.
+/// The model name a unit called `name` is drawn with in a pack that has none
+/// of the creeps' own (and in its portrait): its own, or for a creep the
+/// faction model it borrows. [`model_for`] is what the field shows.
 pub fn model_name(name: &str) -> &str {
     BORROWED
         .iter()

@@ -6,14 +6,14 @@
 // gap between two is (x), and a number for the plate (y).
 fn ld_plates(p: vec2<f32>) -> vec2<f32> {
     let cell = floor(p);
-    var near = vec2<f32>(8.0);
+    var near = vec2<f32>(64.0);
     var plate = 0.0;
     for (var j = -1; j <= 1; j++) {
         for (var i = -1; i <= 1; i++) {
             let c = cell + vec2<f32>(f32(i), f32(j));
             let id = hash2(c);
-            let mid = c + 0.15 + 0.7 * vec2<f32>(id, hash2(c + 17.3));
-            let d = length(p - mid);
+            let mid = c + 0.15 + 0.7 * vec2<f32>(id, fract(id * 57.31));
+            let d = dot(p - mid, p - mid);
             if d < near.x {
                 near = vec2<f32>(d, near.x);
                 plate = id;
@@ -22,7 +22,7 @@ fn ld_plates(p: vec2<f32>) -> vec2<f32> {
             }
         }
     }
-    return vec2<f32>(near.y - near.x, plate);
+    return vec2<f32>(sqrt(near.y) - sqrt(near.x), plate);
 }
 
 // Pale bone dust: grey and buff in drifts, never one clean sheet.

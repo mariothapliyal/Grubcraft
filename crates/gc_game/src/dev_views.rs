@@ -26,6 +26,8 @@
 
 use std::sync::OnceLock;
 
+use gc_map::def::Land;
+use gc_sim::Cover;
 use gc_sim::hamlets::HamletKind;
 use gc_sim::sites::SiteKind;
 use glam::Vec2;
@@ -159,10 +161,10 @@ const LAND_REACH: usize = 14;
 
 /// For each land the map has, the middle of its openest ground, then of its
 /// edge of the woods.
-fn lands_of(map: &gc_map::Map) -> Vec<(&'static str, Vec2)> {
+fn lands_of(map: &gc_map::Map) -> Vec<(String, Vec2)> {
     let tiles = map.tiles as usize;
     let middles = || (LAND_REACH..tiles.saturating_sub(LAND_REACH)).step_by(7);
-    let mut best = [[(0.0, Vec2::ZERO); 2]; 6];
+    let mut best = [[(0.0, Vec2::ZERO); 2]; Land::ALL.len()];
     for (cy, cx) in middles().flat_map(|y| middles().map(move |x| (y, x))) {
         let Some(land) = map.land_at(cy * tiles + cx) else {
             continue;
@@ -171,7 +173,7 @@ fn lands_of(map: &gc_map::Map) -> Vec<(&'static str, Vec2)> {
         for y in cy - LAND_REACH..cy + LAND_REACH {
             for i in y * tiles + cx - LAND_REACH..y * tiles + cx + LAND_REACH {
                 same += u32::from(map.land_at(i) == Some(land));
-                woods += u32::from(map.cover.get(i) == Some(&2));
+                woods += u32::from(map.cover.get(i) == Some(&(Cover::Wood as u8)));
             }
         }
         let all = (4 * LAND_REACH * LAND_REACH) as f32;
@@ -183,11 +185,10 @@ fn lands_of(map: &gc_map::Map) -> Vec<(&'static str, Vec2)> {
             }
         }
     }
-    let names = ["meadow", "forest", "fen", "highland", "waste", "valley"];
-    (names.into_iter().zip(best))
-        .flat_map(|(name, spots)| spots.map(|(score, at)| (name, score, at)))
+    (Land::ALL.into_iter().zip(best))
+        .flat_map(|(land, spots)| spots.map(|(score, at)| (land, score, at)))
         .filter(|&(_, score, _)| score > 0.0)
-        .map(|(name, _, at)| (name, at))
+        .map(|(land, _, at)| (format!("{land:?}").to_ascii_lowercase(), at))
         .collect()
 }
 
@@ -268,7 +269,10 @@ impl Running {
     }
 
     /// Every place `GC_VIEWS` can look at by name.
-    fn places(&self) -> Vec<(&'static str, Vec2)> {
+    fn places(&self) -> Vec<(String, Vec2)> {
+        // (The lands stay where they are, and take a while to find.)
+        static LANDS: OnceLock<Vec<(String, Vec2)>> = OnceLock::new();
+        let lands = LANDS.get_or_init(|| lands_of(&self.heightmap));
         let world = &self.world;
         let hamlets = world.hamlets().map(|h| match h.kind {
             HamletKind::Bazaar => ("bazaar", h.at),
@@ -294,8 +298,8 @@ impl Running {
             .chain(world.titan().seeps().map(|s| ("seep", s.at)))
             .chain(world.heart().map(|h| ("heart", h.at)))
             .chain(world.gut_fog().banks().iter().map(|b| ("gutfog", b.at)))
-            .map(|(name, at)| (name, from_fx_vec(at)))
-            .chain(lands_of(&self.heightmap))
+            .map(|(name, at)| (name.to_string(), from_fx_vec(at)))
+            .chain(lands.iter().cloned())
             .collect()
     }
 
@@ -349,17 +353,16 @@ impl Running {
         let Some((mut view, placed)) = view_at(at.min(views.len() - 1)) else {
             return;
         };
-        let next = view_at(at + 1);
-        self.reveal_all |= placed;
         // `GC_VIEW_GLIDE=1`: on the way to the next one, easing in and out.
         if std::env::var("GC_VIEW_GLIDE").is_ok_and(|v| v == "1")
-            && let Some((next, _)) = next
+            && let Some((next, _)) = view_at(at + 1)
         {
             let t = (frame % held) as f32 / *held as f32;
             for (v, n) in view.iter_mut().zip(next) {
                 *v += (n - *v) * t * t * (3.0 - 2.0 * t);
             }
         }
+        self.reveal_all |= placed;
         let [x, z, yaw, pitch, distance, rise, ice, low, men] = view;
         if self.stats.frames == 0 {
             // What the ground is there: how high (a share of the most) and wet.

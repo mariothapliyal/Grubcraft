@@ -21,6 +21,7 @@ use gc_map::{Kind as Site, Map};
 use gc_render::{
     Cull, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
 };
+use gc_sim::Cover;
 use glam::{Vec2, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -456,14 +457,14 @@ fn clear_radius(site: Site) -> i32 {
 }
 
 /// How far round a site (tiles) no tree of a wood stands over it either: a
-/// Shrine or a frontier site among trees would never be seen. Never more
-/// than its [`clear_radius`].
-fn glade_radius(site: Site) -> i32 {
+/// Shrine, a camp or a frontier site among trees would never be seen. Never more
+/// than its [`clear_radius`]; `None` where the woods may stand.
+fn glade_radius(site: Site) -> Option<i32> {
     match site {
-        Site::Heart => 5,
-        Site::Shrine => 4,
-        Site::Bloodseep | Site::FrontierSlot => 3,
-        _ => -1,
+        Site::Heart | Site::CreepCamp | Site::OldMouth => Some(5),
+        Site::Shrine => Some(4),
+        Site::Bloodseep | Site::FrontierSlot => Some(3),
+        _ => None,
     }
 }
 
@@ -1306,10 +1307,9 @@ fn keep_clear(t: &Terrain) -> Vec<Room> {
             for x in (sx - r).max(0)..=(sx + r).min(n - 1) {
                 let far = (x - sx) * (x - sx) + (y - sy) * (y - sy);
                 let room = &mut clear[(y * n + x) as usize];
-                if far <= glade * glade {
-                    *room = Room::Glade;
-                } else if far <= r * r {
-                    *room = (*room).max(Room::Clear);
+                if far <= r * r {
+                    let open = glade.is_some_and(|g| far <= g * g);
+                    *room = (*room).max(if open { Room::Glade } else { Room::Clear });
                 }
             }
         }
@@ -1690,8 +1690,10 @@ fn build_chunk(
                 Some(Habitat::Trail) => {}
                 Some(Habitat::GravelBar | Habitat::Beach) => placer.pebbles(&tile, &mut rng),
                 _ => {
-                    // (A wood's glade grows what open ground does.)
-                    let cover = if clear[i] == Room::Glade { 0 } else { cover };
+                    // A wood's glade grows tall grass: the rules still hide
+                    // men there, and slow them, as in the wood.
+                    let glade = clear[i] == Room::Glade && cover == Cover::Wood as u8;
+                    let cover = if glade { Cover::Grass as u8 } else { cover };
                     placer.tile(&tile, cover, thicket, clear[i] > Room::Free, &mut rng);
                 }
             }
