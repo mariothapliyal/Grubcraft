@@ -356,8 +356,7 @@ impl Updater {
     pub fn new(wanted: bool, faults: &[Fault]) -> Updater {
         // Only an install has files of its own to put back.
         let fixable = !gc_art::files::list().is_empty() && zip_names().is_some();
-        let names: Vec<&str> = faults.iter().map(|f| &*f.name).collect();
-        let broken = (fixable && !faults.is_empty()).then(|| names.join(", "));
+        let broken = (fixable && !faults.is_empty()).then(|| named(faults));
         Updater {
             on: wanted && can_update(),
             phase: Arc::new(Mutex::new(quiet(broken.as_ref()))),
@@ -366,6 +365,12 @@ impl Updater {
             stop: Arc::new(AtomicBool::new(false)),
             worker: None,
         }
+    }
+
+    /// Whether art files were missing or damaged at the start and the main
+    /// menu can fetch them.
+    pub fn can_repair(&self) -> bool {
+        self.broken.is_some()
     }
 
     /// Look for a newer build on a thread, if none was looked for in a
@@ -494,6 +499,15 @@ impl Updater {
             Phase::Failed(e) => UpdateNote::Failed(format!("Update failed: {e}")),
         })
     }
+}
+
+/// The files of `faults` in a line's room: their names, or how many.
+fn named(faults: &[Fault]) -> String {
+    if faults.len() > 3 {
+        return format!("{} files", faults.len());
+    }
+    let names: Vec<&str> = faults.iter().map(|f| &*f.name).collect();
+    names.join(", ")
 }
 
 /// How long ago `time` was, roughly ("made 3 hours ago").
@@ -638,6 +652,16 @@ mod tests {
         set(&phase, Phase::Installing);
         report(&phase, None, names);
         assert!(matches!(*phase.lock().unwrap(), Phase::Installing));
+    }
+
+    #[test]
+    fn many_missing_files_are_counted_not_named() {
+        let faults = ["ember-units-1", "heads-ember", "wild-1", "wild-2"].map(|name| Fault {
+            name: name.into(),
+            why: "missing".into(),
+        });
+        assert_eq!(named(&faults[..2]), "ember-units-1, heads-ember");
+        assert_eq!(named(&faults), "4 files");
     }
 
     #[test]

@@ -327,6 +327,8 @@ pub struct Menu<N: Network = LocalNetwork> {
     graphics: GraphicsStatus,
     /// The main menu's update line, when there is news.
     update: Option<UpdateNote>,
+    /// Why no match can start ([`Menu::set_no_matches`]).
+    no_matches: Option<&'static str>,
     /// See [`Menu::set_unfinished`].
     unfinished: Option<String>,
 }
@@ -471,6 +473,7 @@ impl<N: Network> Menu<N> {
             primer_faction: Faction::EmberClans,
             graphics: GraphicsStatus::default(),
             update: None,
+            no_matches: None,
             unfinished: None,
         };
         if welcome {
@@ -607,6 +610,12 @@ impl<N: Network> Menu<N> {
     /// frame the menu is open.
     pub fn set_update(&mut self, note: Option<UpdateNote>) {
         self.update = note;
+    }
+
+    /// Why no match can start (the game's art is missing), or `None`. The
+    /// main menu says it and greys every way into a match.
+    pub fn set_no_matches(&mut self, why: Option<&'static str>) {
+        self.no_matches = why;
     }
 
     /// The match the main menu offers to go on with, as "Conquest, 23:40"
@@ -765,7 +774,9 @@ impl<N: Network> Menu<N> {
             escape = false;
         }
         match self.screen {
-            Screen::Main if self.welcome && !self.in_match => self.welcome_card(ui, escape),
+            Screen::Main if self.welcome && !self.in_match && self.no_matches.is_none() => {
+                self.welcome_card(ui, escape)
+            }
             Screen::Main => self.main_screen(ui, escape),
             Screen::Skirmish => self.skirmish_screen(ui, escape),
             Screen::Play => self.play_screen(ui, escape),
@@ -812,8 +823,13 @@ impl<N: Network> Menu<N> {
             ui.label_centered(
                 Rect::new(panel.x, panel.y + 72, panel.w, 16),
                 1,
-                theme::INK_MUTED,
-                "Command regiments across the body of a fallen Titan",
+                if self.no_matches.is_some() {
+                    theme::BAD_INK
+                } else {
+                    theme::INK_MUTED
+                },
+                self.no_matches
+                    .unwrap_or("Command regiments across the body of a fallen Titan"),
             );
         }
         let mut stack = Stack {
@@ -823,6 +839,7 @@ impl<N: Network> Menu<N> {
             gap,
         };
         let mut action = MenuAction::None;
+        let playable = self.no_matches.is_none();
         if self.in_match && ui.button(stack.next(button_h), "Resume", ButtonStyle::Primary, true) {
             action = MenuAction::Resume;
         }
@@ -835,7 +852,7 @@ impl<N: Network> Menu<N> {
             };
             let r = stack.next(button_h);
             let label = fit(&format!("Continue ({what})"), 2, r.w - 16);
-            if ui.button(r, &label, style, true) {
+            if ui.button(r, &label, style, playable) {
                 action = MenuAction::Continue;
             }
         }
@@ -844,14 +861,14 @@ impl<N: Network> Menu<N> {
         } else {
             ButtonStyle::Primary
         };
-        if ui.button(stack.next(button_h), "Skirmish", primary, true) {
+        if ui.button(stack.next(button_h), "Skirmish", primary, playable) {
             self.go(ui, Screen::Skirmish);
         }
         if ui.button(
             stack.next(button_h),
             "Play with friends",
             ButtonStyle::Normal,
-            true,
+            playable,
         ) {
             self.go(ui, Screen::Play);
         }
@@ -860,17 +877,22 @@ impl<N: Network> Menu<N> {
         } else {
             "Sandbox"
         };
-        if ui.button(stack.next(button_h), sandbox, ButtonStyle::Normal, true) {
+        if ui.button(stack.next(button_h), sandbox, ButtonStyle::Normal, playable) {
             action = MenuAction::StartSandbox;
         }
         if surrender {
             action = self.surrender_item(ui, stack.next(button_h), action);
         }
-        if ui.button(stack.next(button_h), "Replays", ButtonStyle::Normal, true) {
+        if ui.button(
+            stack.next(button_h),
+            "Replays",
+            ButtonStyle::Normal,
+            playable,
+        ) {
             self.go(ui, Screen::Replays);
             action = MenuAction::ListReplays;
         }
-        if ui.button(stack.next(button_h), "Learn", ButtonStyle::Normal, true) {
+        if ui.button(stack.next(button_h), "Learn", ButtonStyle::Normal, playable) {
             self.go(ui, Screen::Learn);
         }
         if ui.button(stack.next(button_h), "Guide", ButtonStyle::Normal, true) {
@@ -880,7 +902,7 @@ impl<N: Network> Menu<N> {
             stack.next(button_h),
             "Unit viewer",
             ButtonStyle::Normal,
-            true,
+            playable,
         ) {
             action = MenuAction::OpenViewer;
         }
@@ -910,7 +932,8 @@ impl<N: Network> Menu<N> {
         }
         // Why a button did nothing (the unit viewer without its models),
         // on the bottom line between the version and the hint.
-        if let Some((text, _)) = &self.message {
+        let said = self.message.as_ref().map(|(text, _)| &**text);
+        if let Some(text) = said.or(self.no_matches.filter(|_| !tall)) {
             let side = 12 + text_width(&version, 1).max(text_width(hint, 1)) + 16;
             let room = (w - 2 * side).max(64);
             let line = Rect::new(0, h - 24, w, 16);
@@ -2966,6 +2989,34 @@ mod tests {
         h.menu.set_unfinished(None);
         h.frame(UiInput::default());
         assert!(!h.has("Continue") && !h.has("before you update"));
+    }
+
+    #[test]
+    fn no_match_starts_while_the_art_is_missing() {
+        let mut h = Harness::new();
+        h.menu.set_unfinished(Some("Conquest, 23:40"));
+        h.menu.set_no_matches(Some("Matches are off: no art."));
+        h.frame(UiInput::default());
+        assert!(h.has("Matches are off"));
+        for way in [
+            "Continue (Conquest, 23:40)",
+            "Skirmish",
+            "Play with friends",
+            "Sandbox",
+            "Replays",
+            "Learn",
+            "Unit viewer",
+        ] {
+            assert!(
+                matches!(action_of_click(&mut h, way), MenuAction::None),
+                "{way}"
+            );
+            assert_eq!(h.menu.screen, Screen::Main, "{way}");
+        }
+        h.menu.set_no_matches(None);
+        h.frame(UiInput::default());
+        h.click("Skirmish");
+        assert_eq!(h.menu.screen, Screen::Skirmish);
     }
 
     #[test]

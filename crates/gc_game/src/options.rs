@@ -490,7 +490,10 @@ fn showroom_models(spec: &str) -> Vec<usize> {
         eprintln!("grubcraft: {e}");
         std::process::exit(1);
     });
-    let models = loaded.models();
+    let models = loaded.models().unwrap_or_else(|| {
+        eprintln!("grubcraft: --showroom: the art files are missing");
+        std::process::exit(1);
+    });
     showroom::choose(spec, &models).unwrap_or_else(|unknown| {
         let names: Vec<&str> = models
             .models

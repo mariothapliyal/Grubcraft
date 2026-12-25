@@ -124,7 +124,7 @@ impl Studio {
         let detail = models::load_detail().expect("the surface detail");
         all.show(&mut renderer, Some(&detail))
             .expect("models the GPU takes");
-        let models = all.models();
+        let models = all.models().expect("models");
         let game_data = data::load();
         let art = Art::new(&models, &buildings::Table::new(&game_data), None);
         let map = make_map(battle_map(&gc_ui::lobby::LobbySettings::default(), 2));
@@ -331,6 +331,10 @@ fn the_world_beside_opaque_interface_looks_the_same() {
             studio.picture(&placed, FRAMES)
         };
         let whole = under(&[]);
+        // High and Ultra's glow spreads far past what glows, so bright
+        // things under the interface no longer lend a little light beside
+        // it: up to 4 of 255 with the newer models, too little to see.
+        let near = if tier == Tier::Ultra { 4 } else { 2 };
         // The islands first, so the pair uncovers ground kept under them.
         for rects in [&islands[..], &pair[..]] {
             let cut = under(rects);
@@ -338,7 +342,7 @@ fn the_world_beside_opaque_interface_looks_the_same() {
             for (i, (p, q)) in whole.chunks_exact(4).zip(cut.chunks_exact(4)).enumerate() {
                 let (x, y) = ((i as u32 % WIDTH) as f32, (i as u32 / WIDTH) as f32);
                 let inside = (rects.iter()).any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3]);
-                let apart = p.iter().zip(q).any(|(&a, &b)| a.abs_diff(b) > 2);
+                let apart = p.iter().zip(q).any(|(&a, &b)| a.abs_diff(b) > near);
                 match inside {
                     true => hidden += usize::from(apart),
                     false => beside += usize::from(apart),

@@ -191,7 +191,10 @@ impl App {
                 None
             }
         };
-        let models = loaded.as_ref().map(models::Loaded::models);
+        // Without the older models built in, a match with art files missing
+        // would have soldiers nobody sees: the menu says so, and starts none.
+        let playable = (loaded.as_ref()).map_or(gc_art::models().is_some(), models::Loaded::whole);
+        let models = loaded.as_ref().and_then(models::Loaded::models);
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
         let mut other_units = UnitTable::of(conquest::unit_records(&game_data), models.as_ref());
         let creep_count = game_data.creeps.len();
@@ -367,12 +370,21 @@ impl App {
         if opts.seed != gc_ui::lobby::DEFAULT_MAP_SEED {
             menu.set_host_map_seed(opts.seed);
         }
-        let show_menu = opts.menu.unwrap_or(
-            opts.frames.is_none()
-                && opts.battle.is_none()
-                && opts.conquest.is_none()
-                && opts.watch.is_none(),
-        );
+        if !playable {
+            logln!("grubcraft: models off: no match starts without the art files");
+            menu.set_no_matches(Some(if updater.can_repair() {
+                "Matches are off until the missing art files are back."
+            } else {
+                "No art, no matches: run scripts/art-files.py fetch."
+            }));
+        }
+        let show_menu = !playable
+            || opts.menu.unwrap_or(
+                opts.frames.is_none()
+                    && opts.battle.is_none()
+                    && opts.conquest.is_none()
+                    && opts.watch.is_none(),
+            );
         let sounds = if opts.audio {
             tagged_alloc::scope(Tag::Audio, || {
                 sounds::Sounds::start(capacities.regiments as usize, volumes)
@@ -607,6 +619,9 @@ impl App {
             r.repaint_parties();
             r.menu.set_in_match(r.match_started);
             r.look_for_unfinished();
+            if !playable {
+                return Ok(());
+            }
             if let Some(unit) = &opts.viewer {
                 r.open_viewer(unit);
             }

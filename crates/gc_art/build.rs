@@ -27,8 +27,18 @@ fn main() {
     let bundled = std::env::var("GRUBCRAFT_BUNDLED").unwrap_or_default();
     println!("cargo:rustc-env=BUNDLED={bundled}");
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
-    let joined = join_models(&assets, &out_dir);
-    println!("cargo:rustc-env=JOINED={}", slashed(&joined));
+    // Every model has a newer one among the art files that lie beside the
+    // game, so once those are released (docs/52, "Shipping the packs beside
+    // the game") the program goes without the older ones.
+    println!("cargo:rustc-check-cfg=cfg(built_in_models)");
+    let list = assets.join("art.list");
+    println!("cargo:rerun-if-changed={}", list.display());
+    let released = std::fs::read_to_string(&list).is_ok_and(|l| !l.trim().is_empty());
+    if !released {
+        println!("cargo:rustc-cfg=built_in_models");
+        let joined = join_models(&assets, &out_dir);
+        println!("cargo:rustc-env=JOINED={}", slashed(&joined));
+    }
     // A development build with `assets/revamp/LOOSE` (git-ignored) there
     // reads the joined pack from disk as it runs: embedded, it is copied some
     // six times over by a build, a gigabyte and more each time.

@@ -71,7 +71,7 @@ macro_rules! place {
 /// A function that gives the file at `$path`, which the build script watches
 /// and whose folders it writes with `/`, so that Windows' `\` is no escape.
 macro_rules! embed {
-    ($(#[$doc:meta])* $name:ident, $symbol:literal, $path:expr) => {
+    ($(#[$doc:meta])* $vis:vis $name:ident, $symbol:literal, $path:expr) => {
         global_asm!(
             place!($symbol),
             ".quad 3f - 2f",
@@ -84,7 +84,7 @@ macro_rules! embed {
         );
 
         $(#[$doc])*
-        pub fn $name() -> &'static [u8] {
+        $vis fn $name() -> &'static [u8] {
             unsafe extern "C" {
                 #[link_name = $symbol]
                 static HEAD: Head;
@@ -95,15 +95,23 @@ macro_rules! embed {
     };
 }
 
-#[cfg(not(loose_models))]
+/// The soldiers and buildings built into the program: none once the art files
+/// beside the game hold newer ones of them all (see `build.rs`).
+pub fn models() -> Option<&'static [u8]> {
+    #[cfg(built_in_models)]
+    return Some(built_in_models());
+    #[cfg(not(built_in_models))]
+    None
+}
+#[cfg(all(built_in_models, not(loose_models)))]
 embed!(
     /// The soldiers and buildings, joined by the build script.
-    models, "grubcraft_models", env!("JOINED")
+    built_in_models, "grubcraft_models", env!("JOINED")
 );
 /// The soldiers and buildings, joined by the build script, mapped from the
 /// file it left (a development build: see `LOOSE` there).
-#[cfg(loose_models)]
-pub fn models() -> &'static [u8] {
+#[cfg(all(built_in_models, loose_models))]
+fn built_in_models() -> &'static [u8] {
     use std::os::fd::AsRawFd;
     use std::sync::OnceLock;
     unsafe extern "C" {
@@ -138,32 +146,32 @@ pub fn models() -> &'static [u8] {
 }
 embed!(
     /// The surface detail layered over the models' own.
-    detail, "grubcraft_detail", concat!(env!("ASSETS"), "/detail.pak")
+    pub detail, "grubcraft_detail", concat!(env!("ASSETS"), "/detail.pak")
 );
 embed!(
     /// The same for the Ultra preset.
-    detail_ultra, "grubcraft_detail_ultra", concat!(env!("ASSETS"), "/detail-ultra.pak")
+    pub detail_ultra, "grubcraft_detail_ultra", concat!(env!("ASSETS"), "/detail-ultra.pak")
 );
 embed!(
     /// The Ultra ground textures.
-    terrain_ultra, "grubcraft_terrain_ultra", concat!(env!("ASSETS"), "/terrain-ultra.pak")
+    pub terrain_ultra, "grubcraft_terrain_ultra", concat!(env!("ASSETS"), "/terrain-ultra.pak")
 );
 embed!(
     /// The Ultra rock and bark.
-    scenery_ultra, "grubcraft_scenery_ultra", concat!(env!("ASSETS"), "/scenery-ultra.pak")
+    pub scenery_ultra, "grubcraft_scenery_ultra", concat!(env!("ASSETS"), "/scenery-ultra.pak")
 );
 embed!(
     /// The trees, rocks and what lies about.
-    scenery, "grubcraft_scenery", concat!(env!("ASSETS"), "/scenery.pak")
+    pub scenery, "grubcraft_scenery", concat!(env!("ASSETS"), "/scenery.pak")
 );
 embed!(
     /// The sound bank written by `cargo run -p gc_sfx`.
-    sounds, "grubcraft_sounds", concat!(env!("ASSETS"), "/audio/sounds.gcsnd")
+    pub sounds, "grubcraft_sounds", concat!(env!("ASSETS"), "/audio/sounds.gcsnd")
 );
 
 embed!(
     /// The atlas of unit and building portraits (`gc_artbake --portraits`).
-    portraits, "grubcraft_portraits", concat!(env!("ASSETS"), "/portraits.png")
+    pub portraits, "grubcraft_portraits", concat!(env!("ASSETS"), "/portraits.png")
 );
 
 #[cfg(test)]
@@ -186,6 +194,10 @@ mod tests {
             assert!(embedded == disk, "{file}");
             assert_eq!(embedded.as_ptr().align_offset(16), 0, "{file}");
         }
-        assert_eq!(models().as_ptr().align_offset(16), 0);
+        // The older models go when the newer ones are released, and not before.
+        assert_eq!(models().is_none(), !files::list().is_empty());
+        if let Some(models) = models() {
+            assert_eq!(models.as_ptr().align_offset(16), 0);
+        }
     }
 }

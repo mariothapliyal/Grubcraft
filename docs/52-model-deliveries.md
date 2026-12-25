@@ -108,7 +108,7 @@ The packs are not committed.
 
 The packs are too big to build into the game: all four factions' 2.3 GB would pass the 2 GB a Windows program may have, and the Mac app would hold them twice. They lie beside it as compressed files, which it reads when it starts.
 
-**No art has been released yet**: `assets/art.list` is empty, so builds have no art files and everything below does nothing. Putting files on the art release makes them public for good, which is Mario's decision.
+**No art has been released yet**: `assets/art.list` is empty, so builds have no art files, carry the older models instead, and everything below does nothing. Putting files on the art release makes them public for good, which is Mario's decision.
 
 ### While art is being made
 
@@ -131,7 +131,8 @@ Four packs do not join the soldiers and buildings (`gc_art::files::Apart`). With
 - **Why zstd and not xz**: xz is about a tenth smaller, but too slow to read at every start, so the game would unpack 2.3 GB at its first run and keep both. The packs' own bytes unpack from zstd in about 4 seconds on one thread, and the 16 MB frames let several share the work.
 - **Knowing its art**: the program has the list compiled in and wants exactly those files. The size of each is checked at the start and each frame's checksum as it is unpacked; the SHA-256 only after a download or before a repair.
 - **Memory**: `gc_art::files::each` unpacks one file at a time. The tables of all are joined first (`models::load_all`, about 650 MB for all four factions, let go once the GPU has them), without their maps; a second round gives each file's maps to `Renderer::set_maps` and drops it.
-- **Missing or damaged**: the log names the file (`art file off`, which fails `smoke-run.py`), the main menu says so and offers Fetch them, and until then the built-in models of the same names are drawn. Once those are gone from the program, a match must not start without its art.
+- **Missing or damaged**: the log names the file (`art file off`, which fails `smoke-run.py`), the main menu says so and offers Fetch them, or says how many when there are more than three. Without a pack of soldiers or buildings no match starts: the main menu says why and greys every way into one, and `--battle` and its like open the menu instead. The ground, plants, effect sheets and portraits have a built-in stand-in, so a match still starts without those.
+- **The older models**: the 502 models of `assets/models.pak` and `assets/buildings/*.pak` (324 MB) all have a newer one in the packs. `gc_art/build.rs` builds them in only while `art.list` is empty, so the first release of the art takes them out of the program by itself. They stay in the repository until then. Ultra's class maps for the older soldiers' materials are then not used either.
 - **Updates**: a file's name has its hash, so an update fetches the names the install lacks and deletes those the new list has not ([docs/10](10-architecture.md), Updates). The split of models over packs should then stay as it is: `trial.py` moves models between packs when one is added, so commit the configs before the first release.
 - **Installs from before**: they know only the whole zip, so that is still made under its old name: about 1.1 GB with all four factions, under GitHub's 2 GB.
 
