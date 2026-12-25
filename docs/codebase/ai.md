@@ -61,7 +61,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - `reading.rs`: guesses an enemy commander's plan by running "shadow" Captains and seeing which moves like him.
 
 **Fighting (both modes)**
-- `captain/mod.rs`: the battle's state and `Captain::think`. `doctrine.rs`: which plan, and laying the line out. `posture.rs`: form, advance, hold, withdraw. `roles.rs`: what each regiment does by `Role`. `site.rs`: choosing ground, bridgeheads, waiting for floods. `ambush.rs`: hiding regiments. `team.rs`: several armies on one field. `hunt.rs`: chasing a beaten army.
+- `captain/mod.rs`: the battle's state and `Captain::think`. `doctrine.rs`: which plan, and laying the line out. `posture.rs`: form, advance, hold, withdraw. `roles.rs`: what each regiment does by `Role`. `site.rs`: choosing ground, bridgeheads, waiting for floods. `ambush.rs`: hiding regiments in cover or behind hills. `team.rs`: several armies on one field. `hunt.rs`: chasing a beaten army, and looking for one out of sight.
 - `estimator.rs`: a formula that says who wins a fight and by how much. A test holds it to calling at least 80 percent of drill battles.
 - `rehearsal.rs`: the Warlord copies the battle into scratch worlds on worker threads and plays plans forward. Field Battles only.
 - `stances.rs`, `casting.rs`, `firing.rs`: hold, skirmish, run, column and wedge; hero casts; burning woods an enemy stands in.
@@ -142,7 +142,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 
 - `gc_ai/tests/drills.rs`: small set battles with one right answer (hold the ford, use the hill, do not chase). The best place for a new battle behaviour.
 - `gc_ai/tests/versus.rs`: levels against each other and against `ChargeBot` on a flat field, equal armies. Also: the same battle twice is identical, and no mind ever steers a hero by hand. Hand-run sweeps and knob studies are here too.
-- `gc_ai/tests/estimator.rs`: the estimator against real battles. `ambush.rs`, `fire.rs`, `weather.rs`, `waterways.rs`, `cleared_ground.rs`: one subject each.
+- `gc_ai/tests/estimator.rs`: the estimator against real battles. `ambush.rs`, `ridge.rs`, `fire.rs`, `weather.rs`, `waterways.rs`, `cleared_ground.rs`: one subject each.
 - `gc_ai/tests/placing.rs`: every spot picked is legal and never walls workers in.
 - `gc_game/src/conquest_ai.rs`: whole Conquest matches. CI runs the tests named `ai_only...` in release (the filter is the name, so the name matters). Hand-run measuring tools: `conquest_ai_watch` (trace one match), `conquest_arena` (level against level), `tier_survey` (tier and finish times), `match_speed` (cost a tick).
 - `gc_game/src/balance_gate.rs`: the balance tournament between factions, in the batch run and on PRs that touch balance paths. `field_balance.rs`: the Field Battle table on full rosters, by hand.

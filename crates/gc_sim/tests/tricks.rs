@@ -38,7 +38,7 @@ fn bows() -> UnitStats {
     }
 }
 
-fn with(tricks: u32, unit: UnitStats) -> UnitStats {
+fn with(tricks: u64, unit: UnitStats) -> UnitStats {
     UnitStats { tricks, ..unit }
 }
 
@@ -226,7 +226,7 @@ fn spores_spoil_an_aim() {
 
 /// Morale points of a regiment of 60, standing still for `seconds` with a
 /// foe that has `tricks` `gap` tiles off.
-fn nerve(tricks: u32, gap: i32, seconds: u32) -> u8 {
+fn nerve(tricks: u64, gap: i32, seconds: u32) -> u8 {
     let theirs = UnitStats {
         morale: 60,
         ..foot()
@@ -258,7 +258,7 @@ fn nobody_takes_heart_beside_a_horror() {
 
 /// Morale of a regiment ten seconds into a fight it can't lose, with or
 /// without a horror near it.
-fn fighting_nerve(horror: u32, off: i32) -> u8 {
+fn fighting_nerve(horror: u64, off: i32) -> u8 {
     let theirs = UnitStats {
         morale: 100,
         ..foot()
@@ -320,7 +320,7 @@ fn a_horror_that_charges_home_shakes_whom_it_hits() {
 
 #[test]
 fn a_salvo_bursts_on_friend_and_foe_and_not_at_its_feet() {
-    let hurt = |mine: u32, gap: i32| {
+    let hurt = |mine: u64, gap: i32| {
         let mut w = world(&[with(mine, bows()), foot()]);
         let me = spawn(&mut w, 0, MINE, 100, 100 - gap, SOUTH);
         let aimed = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
@@ -474,7 +474,7 @@ fn glass_bursts_as_it_dies() {
 #[test]
 fn menders_heal_the_quiet_and_tuners_the_crystal() {
     // Shoot at a regiment, take the archers away, and see what comes back.
-    let back = |healer: u32, hurt: u32| {
+    let back = |healer: u64, hurt: u64| {
         let mut w = world(&[
             with(hurt, foot()),
             with(healer, foot()),

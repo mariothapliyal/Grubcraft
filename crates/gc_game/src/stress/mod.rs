@@ -65,6 +65,7 @@ mod prisoners;
 mod rally;
 mod reinforce;
 mod research;
+mod ridge;
 mod river_match;
 mod river_raid;
 mod siege_beats;
@@ -136,6 +137,7 @@ const SCENARIOS: &[Scenario] = &[
     gated_towns::SCENARIO,
     new_orders::SCENARIO,
     reinforce::SCENARIO,
+    ridge::SCENARIO,
     river_match::SCENARIO,
     river_raid::SCENARIO,
     brigade::FORD,

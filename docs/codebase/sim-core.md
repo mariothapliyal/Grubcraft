@@ -37,6 +37,7 @@ Design: docs/05 (combat), docs/10 (architecture), docs/28 (every soldier fights)
 | `items.rs` | Hero items and their bonuses |
 | `prisoners.rs` | Surrender, held lots, ransom, recruiting, execution |
 | `vision.rs` | Fog, hiding, ambushes. Off on maps with neither cover nor fog |
+| `lines.rs` | Whether a hill or a deep wood stands between two places (line of sight), for `vision.rs` |
 | `orders.rs` | `Step`, `Queue`, `Plan` and the `Plans` pool behind Shift orders and attack-move |
 | `events.rs` | What happened this tick, for sound, alerts, the chronicle and the summary |
 | `deploy.rs` | The deployment phase of a Field Battle |

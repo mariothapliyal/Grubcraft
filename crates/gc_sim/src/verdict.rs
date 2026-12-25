@@ -573,8 +573,8 @@ fn strength(regs: &Regiments, mask: u8) -> u64 {
 /// regiments. It must also have one not hidden from its enemies, so
 /// survivors rallying in a wood don't drag a battle on; two armies out of
 /// each other's sight are still facing each other, and so are two armies
-/// hidden from each other only by the dark. An army standing in a wood is
-/// still in the battle too, seen or not (see [`SURVIVORS`]). With no enemy
+/// hidden from each other only by the dark or a hill. An army standing in a
+/// wood is still in the battle too, seen or not (see [`SURVIVORS`]). With no enemy
 /// left standing at all, hiding doesn't matter. Among allies that qualify,
 /// the lowest-numbered party is named.
 pub(crate) fn holding_the_field(
@@ -604,7 +604,7 @@ pub(crate) fn holding_the_field(
             && !(0..regs.alive.len()).any(|i| {
                 fighting(regs, i)
                     && foes & (1 << regs.owner[i]) != 0
-                    && vision.faces(p, i, regs.owner[i])
+                    && vision.on_field(p, i, regs.owner[i])
             })
             && strength(regs, foes) * SURVIVORS < strength(regs, standing & !foes)
     })

@@ -14,7 +14,7 @@ different match. So presentation may use floats, frame time and its own random n
 here needs no `SIM_VERSION` bump and no golden replay re-bless.
 
 The reverse also holds: if a picture needs a fact, read it through a view (`RegimentView`,
-`StructureView`, `World::events`, `World::volleys`, `World::sight`). Do not reach into sim state.
+`StructureView`, `World::events`, `World::volleys`, `World::looks`). Do not reach into sim state.
 
 ## Clocks
 
@@ -115,8 +115,9 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
   `gc_render::Effects` recipes. It only collects; the frame hands the list on.
 - `field.rs`: volleys in flight (`Flight`) and arrows that stay (`Arrows`, a ring).
 - `aftermath.rs`: torn standards, trophies carried by the victor, crows, grime.
-- `fog.rs`: turns `World::sight` circles into the ground's veil. `FogView::sees_tile` is the test for
-  "may the viewer see this now". It loops over every sight circle, so call it on short lists.
+- `last_seen.rs`: the marks where enemies went out of sight: rings, faded plates, minimap rings.
+- `fog.rs`: turns `World::looks` into the ground's veil, hills and woods in the way. `FogView::sees_tile` is the test for
+  "may the viewer see this now". It reads the painted tiles, so it is cheap.
 
 ### Ambient life (`ambient/`)
 Doc 34 is the design. Each module keeps its own state, has an `advance`, a `hush` (forget, when nobody

@@ -319,6 +319,9 @@ const SHY_GAP: f32 = 20.0;
 /// stand. It forms again if they gather past the second share.
 const FINISH_SHARE: f32 = 0.35;
 const REFORM_SHARE: f32 = 0.5;
+/// This long after a Field Battle's armies first meet, it doesn't take the
+/// few it sees for all that is left, unless it has seen twice as many.
+const VANGUARD_SECONDS: f32 = 30.0;
 /// Finishing off: an enemy regiment already set upon counts this many
 /// tiles further away, so the hunters spread out.
 const FINISH_SPREAD: f32 = 20.0;
@@ -469,6 +472,11 @@ pub struct Captain {
     /// It is the one attacking (a Conquest army on the march): it goes on
     /// to the enemy rather than wait for them. Set with [`Captain::press`].
     pressing: bool,
+    /// It leads a whole side of a Field Battle: with no enemy in sight it
+    /// goes and looks for them ([`Captain::seek_army`]). A Conquest battle's
+    /// waits for its Marshal's word.
+    pub(crate) roams: bool,
+    seeking: hunt::Seeking,
     pub estimate: Option<Estimate>,
     /// What it expected when it first weighed the fight up.
     pub first_estimate: Option<Estimate>,
@@ -484,8 +492,6 @@ pub struct Captain {
     withdrawn_at: Option<u32>,
     withdrawals: u32,
     standoff_since: u32,
-    /// Since when it has had no enemy standing in sight.
-    unseen_since: Option<u32>,
     /// Since when both sides have only stood and watched over the water.
     river_quiet_since: Option<u32>,
     /// Since when a flood has held it behind the water.
@@ -496,6 +502,10 @@ pub struct Captain {
     /// Since when it has held a bridgehead with nobody in the water, nobody
     /// fighting and nobody coming.
     bridgehead_quiet_since: Option<u32>,
+    /// The most enemy soldiers it has known of at once, and when it first
+    /// had any in sight.
+    most_seen: f32,
+    met_at: Option<u32>,
     /// Waiting behind the water for a flood's crest to pass (see
     /// [`crate::river`]).
     awaiting_crest: bool,
@@ -603,6 +613,8 @@ impl Captain {
             finishing: false,
             fetching: false,
             pressing: false,
+            roams: false,
+            seeking: hunt::Seeking::default(),
             estimate: None,
             first_estimate: None,
             members: Vec::new(),
@@ -616,11 +628,12 @@ impl Captain {
             withdrawn_at: None,
             withdrawals: 0,
             standoff_since: 0,
-            unseen_since: None,
             river_quiet_since: None,
             crest_since: None,
             landed_since: None,
             bridgehead_quiet_since: None,
+            most_seen: 0.0,
+            met_at: None,
             awaiting_crest: false,
             watching_since: None,
             waiting_since: None,
@@ -762,7 +775,7 @@ impl Captain {
         }
         self.search = None;
         self.searched.clear();
-        self.unseen_since = None;
+        self.found_them(ctx, &ours);
         self.read_sides(ctx);
         self.update_frame(ctx, &ours, &fighting);
         let now = view.tick;
@@ -805,7 +818,13 @@ impl Captain {
         } else {
             FINISH_SHARE
         };
-        let beaten = theirs <= mine * share;
+        self.most_seen = self.most_seen.max(theirs);
+        let met = *self.met_at.get_or_insert(view.tick);
+        // The first few to come over a hill are not all there are.
+        let vanguard = self.roams
+            && theirs > self.most_seen * 0.5
+            && (view.tick - met) as f32 / TICKS < VANGUARD_SECONDS;
+        let beaten = !vanguard && theirs <= mine * share;
         if beaten != self.finishing {
             self.finishing = beaten;
             let note = if beaten {

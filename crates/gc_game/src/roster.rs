@@ -120,7 +120,7 @@ pub fn hero_type(unit: &ConquestUnitRecord) -> gc_ai::army::HeroType {
 /// rams, whose blows harm only buildings: a Field Battle has none.
 pub fn field_points(unit: &ConquestUnitRecord) -> u32 {
     let for_walls =
-        unit.stats.tricks & gc_data::tricks::ENGINE != 0 && unit.stats.range().raw() == 0;
+        unit.stats.tricks() & gc_data::tricks::ENGINE != 0 && unit.stats.range().raw() == 0;
     if left_out(unit) || unit.tier == 0 || for_walls {
         return 0;
     }

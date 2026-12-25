@@ -158,8 +158,10 @@ impl Mind {
         config: MindConfig,
         knobs: Knobs,
         persona: &'static Personality,
-        captain: Captain,
+        mut captain: Captain,
     ) -> Mind {
+        // A mind leads a whole side.
+        captain.roams = true;
         let mut journal = Journal::new();
         journal.note(
             0,

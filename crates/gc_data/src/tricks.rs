@@ -3,7 +3,7 @@
 //! does; the game checks at compile time that both number them alike).
 
 /// Each such ability as the rosters name it, and its bit.
-pub const BY_NAME: [(&str, u32); 21] = [
+pub const BY_NAME: [(&str, u64); 24] = [
     ("Terror", 1 << 0),
     ("Dread Light", 1 << 1),
     ("Ride Down", 1 << 2),
@@ -25,20 +25,35 @@ pub const BY_NAME: [(&str, u32); 21] = [
     ("Stitched Together", 1 << 18),
     ("Devour", 1 << 19),
     ("Kiai", 1 << 20),
+    ("Scout", 1 << 32),
+    ("Stealthy", 1 << 33),
+    ("Antennae", 1 << 34),
 ];
 
 /// What a unit is to the abilities of others: heavy foot or cavalry, a
 /// monster, in the air, crystal, a siege weapon.
-pub const ARMOURED: u32 = 1 << 24;
-pub const MONSTER: u32 = 1 << 25;
-pub const AIR: u32 = 1 << 26;
-pub const CRYSTAL: u32 = 1 << 27;
-pub const ENGINE: u32 = 1 << 28;
+pub const ARMOURED: u64 = 1 << 24;
+pub const MONSTER: u64 = 1 << 25;
+pub const AIR: u64 = 1 << 26;
+pub const CRYSTAL: u64 = 1 << 27;
+pub const ENGINE: u64 = 1 << 28;
+
+/// A rider, a monster or a siege weapon: it stands head and shoulders over
+/// the grass.
+pub const TALL: u64 = 1 << 35;
 
 /// Every bit in use.
-pub const ALL: u32 = ((1 << BY_NAME.len()) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL | ENGINE;
+pub const ALL: u64 = {
+    let mut all = ARMOURED | MONSTER | AIR | CRYSTAL | ENGINE | TALL;
+    let mut k = 0;
+    while k < BY_NAME.len() {
+        all |= BY_NAME[k].1;
+        k += 1;
+    }
+    all
+};
 
 /// The bit of the ability called `name`, if it has one.
-pub fn bit(name: &str) -> Option<u32> {
+pub fn bit(name: &str) -> Option<u64> {
     BY_NAME.iter().find(|(n, _)| *n == name).map(|&(_, b)| b)
 }

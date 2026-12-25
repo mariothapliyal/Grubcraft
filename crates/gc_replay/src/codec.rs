@@ -128,7 +128,7 @@ impl Writer {
         if self.no_tricks {
             return;
         }
-        self.var(u64::from(s.tricks));
+        self.var(s.tricks);
     }
 
     pub fn building(&mut self, b: &BuildingStats) {

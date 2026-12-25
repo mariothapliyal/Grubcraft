@@ -292,6 +292,7 @@ mod hero_casts;
 mod hero_golden;
 mod hud;
 mod landmarks;
+mod last_seen;
 mod lens;
 mod map_live;
 mod map_picture;
@@ -818,6 +819,9 @@ const _: () = {
         s::STITCHED,
         s::DEVOUR,
         s::KIAI,
+        s::SCOUT,
+        s::STEALTHY,
+        s::ANTENNAE,
     ];
     let mut k = 0;
     while k < bits.len() {
@@ -827,6 +831,7 @@ const _: () = {
     assert!(bits.len() == d::BY_NAME.len() && d::ALL == s::ALL);
     assert!(d::ARMOURED == s::ARMOURED && d::MONSTER == s::MONSTER);
     assert!(d::AIR == s::AIR && d::CRYSTAL == s::CRYSTAL && d::ENGINE == s::ENGINE);
+    assert!(d::TALL == s::TALL);
 };
 
 /// A road preview: (points, shift, alt, waypoints, the last leg's moves).
@@ -1152,6 +1157,8 @@ struct Running {
     scars: scars::ScarView,
     /// Where regiments have gone, for a scout to read.
     tracks: tracks::Tracks,
+    /// Where the enemies out of sight were last seen.
+    last_seen: last_seen::LastSeen,
     /// Data hash and size, for the overlay.
     data_label: String,
     seed: u64,
@@ -1885,6 +1892,7 @@ impl Running {
         if !viewing {
             self.push_camp_marks();
             self.push_hamlet_marks();
+            self.push_last_seen();
             self.push_site_marks();
             self.push_titan_marks();
             self.push_siege_marks();

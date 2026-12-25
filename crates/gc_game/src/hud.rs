@@ -730,6 +730,7 @@ impl Running {
         const HAMLET: u64 = 1 << 61;
         const SITE: u64 = 1 << 60;
         const TITAN: u64 = 1 << 59;
+        const LAST_SEEN: u64 = 1 << 57;
         if !self.can_hover_world() {
             return None;
         }
@@ -759,6 +760,9 @@ impl Running {
                 title,
                 lines,
             ));
+        }
+        if let Some((id, title, lines)) = self.last_seen_tip(p) {
+            return Some((LAST_SEEN | u64::from(id), title, lines));
         }
         if let Some(k) = crate::hamlet_marks::hamlet_at(self.hamlet_memory.marks(), p) {
             let (title, lines) = self.hamlet_tip(k)?;
@@ -1125,6 +1129,7 @@ impl Running {
         let mut plates = std::mem::take(&mut self.hud.plates);
         let hovered = hover.map(|(h, _)| h);
         self.unit_plates(view_proj, screen, open, hovered, &picked, &mut plates);
+        self.last_seen_plates(view_proj, screen, open, &mut plates);
         self.hud.picked = picked;
         let bare =
             |h: gc_sim::RegimentHandle| plates.binary_search_by_key(&h.index, |p| p.id).is_err();
@@ -3491,8 +3496,7 @@ mod tests {
                 continue;
             }
             // Every troop whose ability works by itself has it named.
-            // The bits from `ARMOURED` up say what it is, not what it does.
-            let works = stats.tricks & (gc_sim::tricks::ARMOURED - 1);
+            let works = stats.tricks & gc_sim::tricks::ABILITIES;
             assert!(
                 works == 0 || !abilities_of(u.name()).is_empty(),
                 "{}",

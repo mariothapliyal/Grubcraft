@@ -3,7 +3,7 @@
 
 use gc_ui::lobby::GameMode;
 
-const ANY: [&str; 10] = [
+const ANY: [&str; 12] = [
     "Only the men who touch the enemy strike: a longer line brings more blades to bear than a deeper block.",
     "Blows on the flank and the rear kill faster, and a regiment losing men fast is a regiment about to run.",
     "The tick on a regiment's health bar is its breaking point. Until it is down to that, it will not run.",
@@ -13,6 +13,8 @@ const ANY: [&str; 10] = [
     "At night an unlit regiment in the open is seen only from close by. Torches ({Slot10}) light the way, and give it away.",
     "Fire runs with the wind, and wet ground stops it. Woods where an enemy hides burn like any others.",
     "Inside a river's bend there is water on three sides: one way in to hold, and one way out to lose.",
+    "Nobody sees over a hill. Keep a reserve on the far slope, and send someone up yours to look.",
+    "A ring on the ground marks where an enemy was last seen. Whoever went behind that ridge may still be there.",
     "Hover any regiment to see what it is doing, how its nerve holds, and why.",
 ];
 

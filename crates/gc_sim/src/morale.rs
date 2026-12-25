@@ -305,7 +305,7 @@ fn check(
     vision: &Vision,
     i: usize,
     tick: u32,
-    play: u32,
+    play: u64,
 ) -> bool {
     let stats = &units[regs.unit[i] as usize];
     let full = i32::from(regs.full_models[i].max(1));

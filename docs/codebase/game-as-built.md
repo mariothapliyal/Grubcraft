@@ -106,7 +106,7 @@ What does decide a fight:
 | Sky | Weather spells, day and night, four seasons of 8 min | `sky.rs` |
 | Gut Fog | Drifting banks on low ground, off by default | `gut_fog.rs` |
 
-**Sight** is one number for everybody, 32 tiles, cut by night, fog and rain. Only Shrines, scars and rumours add to it.
+**Sight** is one number for everybody, 32 tiles, cut by night, fog and rain, and stopped by hills and thick woods (`lines.rs`). Only Shrines, scars and rumours add to it.
 
 **Building in the land:** walls of three levels with a faction twist, gates and gatehouses, men on walls, bolt and blast towers, stakes, barricades, traps, walled towns (a closed ring gives cover and healing), siege ramps, ladders, towers and engines. Code: `drawn.rs`, `walls.rs`, `gates.rs`, `manning.rs`, `towers.rs`, `towns.rs`, `twists.rs`, `traps.rs`, `fieldworks.rs`, `ramps.rs`.
 
