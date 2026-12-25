@@ -1360,7 +1360,7 @@ impl World {
 /// A regiment of `unit` of `player`'s put down for `lasts` ticks at the
 /// nearest free ground within [`SUMMON_TILES`] of `at` that a straight
 /// line from `at` reaches (so not through a wall).
-fn summon_beside(
+pub(crate) fn summon_beside(
     regs: &mut Regiments,
     nav: &crate::nav::Nav,
     units: &[UnitStats],

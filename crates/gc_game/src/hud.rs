@@ -32,6 +32,7 @@ use crate::ledger::Ledger;
 use crate::objectives::ThroneSeen;
 use crate::past::Winding;
 use crate::selection;
+use crate::standard_ui::regiment_notes;
 use crate::tracks::Eyes;
 use crate::{Running, from_fx_vec, fx_vec, sounds};
 use gc_match::battle::party_name;
@@ -695,6 +696,7 @@ impl Running {
                 .map_or(&[], |u| abilities_of(self.units.name(u))),
             // Filled in where the panel is built, which holds the line.
             research: "",
+            notes: &[],
         };
         Some((name, selection))
     }
@@ -731,6 +733,7 @@ impl Running {
         const SITE: u64 = 1 << 60;
         const TITAN: u64 = 1 << 59;
         const LAST_SEEN: u64 = 1 << 57;
+        const STANDARD: u64 = 1 << 58;
         if !self.can_hover_world() {
             return None;
         }
@@ -776,6 +779,9 @@ impl Running {
         }
         if let Some((id, title, lines)) = self.titan_tip_at(p) {
             return Some((TITAN | id, title, lines));
+        }
+        if let Some((id, title, lines)) = self.standard_tip_at(p) {
+            return Some((STANDARD | id, title, lines));
         }
         let camps = self.camp_memory.views();
         let i = crate::camp_marks::camp_at(camps, p)?;
@@ -1208,13 +1214,17 @@ impl Running {
             (s.owner == self.sandbox.side).then(|| (self.study_title(item), percent))
         });
         // What a lone regiment's side has studied.
-        let studied = match self.focused().as_slice() {
-            &[h] => (self.world.regiments.get(h))
-                .filter(|r| r.owner == self.sandbox.side)
-                .map(|r| studied_by(&self.world, &self.data, r))
-                .unwrap_or_default(),
-            _ => String::new(),
+        let lone = match self.focused().as_slice() {
+            &[h] => self.world.regiments.get(h),
+            _ => None,
         };
+        let studied = lone
+            .filter(|r| r.owner == self.sandbox.side)
+            .map(|r| studied_by(&self.world, &self.data, r))
+            .unwrap_or_default();
+        let lone_notes = lone
+            .map(|r| regiment_notes(&self.world, &self.units, &r))
+            .unwrap_or_default();
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1388,16 +1398,8 @@ impl Running {
                         _ => None,
                     };
                     let mut tip = blurb.map_or(look, String::as_str);
-                    if matches!(
-                        card.slots[i],
-                        Some(
-                            Action::Evolve(_)
-                                | Action::Spillway
-                                | Action::Research(_)
-                                | Action::LeaveWall
-                        )
-                    ) || matches!(card.slots[i], Some(Action::CallOff) if !card_tips[i].is_empty())
-                    {
+                    // What was worked out for this very button comes first.
+                    if !card_tips[i].is_empty() {
                         tip = &card_tips[i];
                     }
                     if let Some(Action::Lay(b)) = card.slots[i]
@@ -1611,8 +1613,12 @@ impl Running {
         }
         let over_field = hud.draw.quads.len();
         // The regiment the mouse rests on: its card, after the delay.
-        let hover_studied = (hover.and_then(|(h, _)| self.world.regiments.get(h)))
+        let hovered = hover.and_then(|(h, _)| self.world.regiments.get(h));
+        let hover_studied = hovered
             .map(|r| studied_by(&self.world, &self.data, r))
+            .unwrap_or_default();
+        let hover_notes = hovered
+            .map(|r| regiment_notes(&self.world, &self.units, &r))
             .unwrap_or_default();
         let hover_card = hover.and_then(|(h, enemy)| {
             let r = self.world.regiments.get(h)?;
@@ -1632,6 +1638,7 @@ impl Running {
                 state: card_state(r.morale),
                 why: f.why,
                 studied: &hover_studied,
+                notes: &hover_notes,
             })
         });
         // A hamlet's parley buttons go over the grid's first row.
@@ -1684,6 +1691,7 @@ impl Running {
                 name,
                 shapes: &shape_chips,
                 research: &studied,
+                notes: &lone_notes,
                 ..*s
             }),
             help: hud.help.then_some(HelpScroll {
@@ -3496,7 +3504,8 @@ mod tests {
                 continue;
             }
             // Every troop whose ability works by itself has it named.
-            let works = stats.tricks & gc_sim::tricks::ABILITIES;
+            // The `TARGETS` bits say what it is, not what it does.
+            let works = stats.tricks & !gc_sim::tricks::TARGETS;
             assert!(
                 works == 0 || !abilities_of(u.name()).is_empty(),
                 "{}",

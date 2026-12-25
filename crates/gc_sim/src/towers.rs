@@ -350,7 +350,8 @@ fn drag(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, to: FxVe
     if !nav.walkable(tread, at) || !nav.clear_line(tread, from, at) {
         return;
     }
-    regs.position[j] = at;
+    regs.jump_to(j, at);
+    regs.halt(j);
 }
 
 /// Whether regiment slot `j` is an enemy of `owner`'s that their side can

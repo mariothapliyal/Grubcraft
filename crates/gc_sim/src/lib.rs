@@ -91,6 +91,9 @@ mod siege_tests;
 pub mod sites;
 pub mod sky;
 pub mod stances;
+pub mod standards;
+#[cfg(test)]
+mod standards_tests;
 mod state;
 #[cfg(test)]
 mod steer_tests;
@@ -183,7 +186,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 134;
+pub const SIM_VERSION: u32 = 135;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -618,7 +621,7 @@ impl UnitStats {
     /// flankers), with a real charge (a bonus of 40 or more), no bows,
     /// and at least [`WEDGE_RANKS`] riders.
     pub fn can_wedge(&self) -> bool {
-        self.speed >= Fx::from_int(5)
+        self.speed >= tricks::HORSE_SPEED
             && self.charge_bonus >= 40
             && self.range.raw() == 0
             && self.models >= WEDGE_RANKS
@@ -2713,6 +2716,8 @@ impl World {
                 &self.roster,
                 &self.stances,
             );
+            self.plant_fallen();
+            self.tricks_late();
             self.abilities_late();
             self.tend_camps();
             self.tend_hamlets();
@@ -2721,6 +2726,7 @@ impl World {
             self.tend_titan();
             self.tend_shrines();
             self.tend_siege();
+            self.tend_standards();
             if !self.gut_fog.banks.is_empty() && self.tick.is_multiple_of(TICKS_PER_SECOND) {
                 self.gut_fog.tend(self.tick);
                 self.vision.drift(self.gut_fog.banks.iter().map(|b| b.at));
@@ -3966,6 +3972,9 @@ impl World {
                 conquest.economy.refund(t.owner, grub, marrow);
                 continue;
             };
+            // The rank of a fallen one whose standard came home.
+            let rank = conquest.standards.claim(t.owner, t.unit);
+            self.regiments.xp[h.index as usize] = veterancy::xp_for(rank);
             let u = conquest.unit(t.unit);
             if let Some(growth) = u.hero {
                 let stats = &self.units[usize::from(t.unit)];

@@ -455,6 +455,23 @@ impl Block {
         }
     }
 
+    /// Regiment `i`'s block if its centre were at `centre` and it faced
+    /// `facing`.
+    pub(crate) fn facing(
+        regs: &Regiments,
+        units: &[UnitStats],
+        i: usize,
+        centre: FxVec2,
+        facing: Angle,
+    ) -> Block {
+        let forward = facing.to_vec();
+        Block {
+            forward,
+            right: FxVec2::new(-forward.y, forward.x),
+            ..Block::at(regs, units, i, centre)
+        }
+    }
+
     /// Regiment `i`'s block at `centre` at the frontage it was given,
     /// though it marches narrower now (see [`Regiments::narrowed`]).
     pub(crate) fn drawn_up(
@@ -478,7 +495,7 @@ impl Block {
         self.half_width + self.half_depth
     }
 
-    fn extent_along(&self, axis: FxVec2) -> Fx {
+    pub(crate) fn extent_along(&self, axis: FxVec2) -> Fx {
         self.half_width * self.right.dot(axis).abs()
             + self.half_depth * self.forward.dot(axis).abs()
     }
@@ -626,6 +643,9 @@ pub struct Combat {
     /// Volleys loosed this tick: (volley, shooter, target), for vision
     /// and the tick's events.
     loosed: Vec<(VolleyId, Shooter, RegimentHandle)>,
+    /// Sacs that came down this tick (see [`tricks::LARVA_SAC`]): whose and
+    /// where. Hatched the same tick.
+    pub(crate) sacs: Vec<(PlayerId, FxVec2)>,
     /// Tower volleys that came down this tick, one for each regiment they
     /// fell on (see [`crate::towers`]). No room is kept for them until a
     /// match has buildings ([`Combat::reserve_towers`]).
@@ -897,6 +917,7 @@ impl Combat {
                 free: (0..MAX_VOLLEYS as u32).rev().collect(),
             },
             loosed: Vec::with_capacity(MAX_VOLLEYS),
+            sacs: Vec::with_capacity(tricks::SACS_MOST),
             tower_hits: Room::NONE,
             landed: Vec::with_capacity(MAX_VOLLEYS),
             blows: Room::of(regiment_capacity * MAX_BLOWS_PER_REGIMENT),
@@ -3151,7 +3172,7 @@ impl Combat {
             // `UnitStats::melee_defence_in`).
             let defence =
                 defender.melee_defence_in(regs.formation[j], side == Side::Front, regs.still(j))
-                    - regs.acid_cost(j);
+                    + regs.defence_shift(j, defender);
             // A hero's ability may inspire it (see `abilities`).
             let attack = i32::from(attacker.melee_attack) + regs.attack_bonus(i);
             let hit = hit_percent(attack, defence) as u32;
@@ -3301,6 +3322,9 @@ impl Combat {
             // Up on a wall it shoots further, and along the wall's whole
             // length without turning (not from the head of a ladder).
             let mut range = stats.range;
+            if stats.has(tricks::ROOT) && regs.dug_in(i) {
+                range += tricks::ROOT_RANGE;
+            }
             if regs.on_wall[i] && !regs.climber[i] {
                 range = range * crate::manning::WALL_RANGE_PERCENT / 100;
             }
@@ -3350,6 +3374,7 @@ impl Combat {
         }
 
         // Volleys landing this tick.
+        self.sacs.clear();
         for v in 0..MAX_VOLLEYS {
             let vs = &mut self.volleys;
             if !vs.alive[v] || vs.impact[v] > tick {
@@ -3367,6 +3392,10 @@ impl Combat {
                 lost,
                 kind: vs.kind[v],
             };
+            // A sac hatches wherever it comes down, on someone or not.
+            if vs.tricks[v] & tricks::LARVA_SAC != 0 && self.sacs.len() < tricks::SACS_MOST {
+                self.sacs.push((vs.owner[v], vs.aim[v]));
+            }
             let Some(j) = regs.resolve(vs.target[v]) else {
                 if self.tell {
                     self.landed.push(landed(0));
@@ -3425,8 +3454,8 @@ impl Combat {
             if hp > 0 {
                 tricks::hit_by(regs, j, fall.tricks);
             }
-            if fall.tricks & tricks::SALVO != 0 {
-                self.burst(regs, units, stances, terrain, nav, j, &fall, rng);
+            if let Some(reach) = tricks::burst_reach(fall.tricks) {
+                self.burst(regs, units, stances, terrain, nav, j, (&fall, reach), rng);
             }
             let Some(t) = tower else {
                 continue;
@@ -3496,7 +3525,7 @@ impl Combat {
     }
 
     /// A salvo that came down on regiment `j` bursts over everyone within
-    /// [`tricks::SALVO_BURST`] of where it was aimed, friend or foe, for
+    /// `burst` of where it was aimed, friend or foe, for
     /// [`tricks::SALVO_PERCENT`] of what it would do aimed at them.
     #[allow(clippy::too_many_arguments)]
     fn burst(
@@ -3507,7 +3536,7 @@ impl Combat {
         terrain: &Terrain,
         nav: &Nav,
         j: usize,
-        fall: &Fall,
+        (fall, burst): (&Fall, Fx),
         rng: &mut Pcg32,
     ) {
         let spot = Block::square(fall.aim, Fx::ONE / 2, Fx::ONE / 2);
@@ -3516,12 +3545,12 @@ impl Combat {
         let owner = fall.owner;
         for whose in [Whose::Foes(owner, 0), Whose::Friends(owner)] {
             let place = placement!(regs, stances);
-            let reach = tricks::SALVO_BURST + spot.radius() + self.max_radius;
+            let reach = burst + spot.radius() + self.max_radius;
             self.each_near(&place, fall.aim, reach, whose, |k| {
                 if n < tricks::BURST_MOST
                     && k != j
                     && regs.models[k] > 0
-                    && Block::of(regs, units, k).touches(&spot, tricks::SALVO_BURST)
+                    && Block::of(regs, units, k).touches(&spot, burst)
                 {
                     beside[n] = k;
                     n += 1;
@@ -3715,7 +3744,7 @@ impl Combat {
         let side = them.side_facing(me.centre);
         let defence =
             defender.melee_defence_in(regs.formation[j], side == Side::Front, regs.still(j))
-                - regs.acid_cost(j);
+                + regs.defence_shift(j, defender);
         let attack = i32::from(attacker.melee_attack) + regs.attack_bonus(i);
         let hit = hit_percent(attack, defence) as u32;
         let charge = 100

@@ -312,19 +312,19 @@ Before the lines meet, each side may send out its best fighter to duel the other
 
 ## Counters (soft rock-paper-scissors)
 
-**Planned, not built.** No rule applies a class multiplier today, and the Guide no longer shows one; it says how each regiment fights from its own numbers. What does work already: braced reach weapons stop a charge at their front, a charge hits with its speed, flank and rear blows hit harder, and class changes damage to buildings.
+**Built (2026-12-25).** Every fighting regiment is one **kind**, read from its own numbers (`UnitStats::kind` in `gc_sim::tricks`), and does 50% more damage, in melee and with volleys, to the kinds it beats (`Kind::beats`, `COUNTER_PERCENT`). Nothing is weakened or immune, so a well-placed "wrong" army can still win.
 
-| Unit type | Strong against (planned) | Weak against (planned) |
-|---|---|---|
-| Spear / pike | Cavalry | Ranged, heavy infantry |
-| Cavalry | Ranged, artillery, routing units | Spears, braced lines |
-| Ranged | Infantry in the open, monsters | Cavalry, air |
-| Heavy infantry | Light infantry, swarms | Ranged, monsters |
-| Air | Artillery, workers, isolated ranged | Anti-air ranged, air |
-| Monster | Infantry, morale | Focused ranged, heroes |
-| Artillery | Blocks of infantry, structures | Everything that reaches it |
+| Kind | Who | Beats | Falls to |
+|---|---|---|---|
+| Spears | Weapons with reach, no armour (Yari Ashigaru, Bone Pikes, Mantid Reapers) | Horse, monsters | Swords |
+| Swords ("Heavy foot" in the game) | Armoured foot (Katana Samurai, Chitin Guard, Gravewardens) | Spears, swarms | Shooters, monsters |
+| Swarms ("Light foot" in the game) | Unarmoured foot with short weapons (Skitterlings, Shardlings, Burrowers) | Shooters | Swords, monsters |
+| Shooters | Unarmoured troops who shoot (Yumi Ashigaru, Prism Lancers, Crossbow Auditors, Spitters), and the flyers | Swords, monsters | Swarms, horse |
+| Horse | Armoured troops at 5 tiles a second or more | Shooters | Spears |
+| Monsters | The Monster class | Swords, swarms | Spears, shooters |
+| Artillery | Range of 38 tiles or more | Nothing: its work is buildings and walls | Nothing |
 
-Counters are to be multipliers between 0.7× and 1.5×, never hard immunities, so a well-positioned "wrong" army can still win. The proposed class-by-class table is in [17 · Unit Rosters](17-unit-rosters.md#classes-and-counters).
+Heroes and workers (one model, no monster or artillery) count as no kind. The world's own troops have a kind too: Marrow Golems, Titan-spawn Tamers and the Old Mouth are monsters, Ronin Blades heavy foot, hamlet guards spears, Gutworms light foot, and Bile Toads, Rib Harpies, Slingers and Ronin Bows shooters. The Guide's unit cards say "Strong against" and "Weak against", and its Mechanics tab has "Who beats whom". The computer players' battle estimator does not count the bonus yet. The balance rules this belongs to are in [17 · Unit Rosters](17-unit-rosters.md#balance-rules).
 
 ## Structures in combat
 
@@ -352,7 +352,7 @@ The simulation models each regiment as a formation (position, facing, width, dep
 - **The commander on the field (2026-10-24):** in a Field Battle each player's general rides with their best fighting regiment, steadies the regiments near him, speaks before the lines meet, and when he falls his side panics, as in [35 · The commander on the field](37-commander.md). Since H3 (2026-11-29) a side's first hero in a Field Battle is its general instead ([43](43-heroes.md#heroes-in-field-battles)); a side without one still has a soldier.
 - **Morale:** Steady, Wavering, Routing and Shattered work as described above, driven by casualties, flank and rear hits, being outnumbered nearby, being pinned, and nearby routs. Winning a fight lifts morale. Routers are slower than their pursuers and rally after 10 s with no enemy within 20 tiles. A second rout within 2 minutes shatters a regiment: it runs, then stands for good in a Field Battle; in Conquest it leaves the field after 10 s with no enemy within 20 tiles, freeing its supply (2026-11-01: shattered regiments that stood on the map for the rest of a match filled whole armies' supply, so long AI games stalled with both sides "full" and tiny armies). Concord undead (the Bone Pikes) never rout. A battered regiment never recovers its full morale. **Prisoners (2026-11-28, [45](45-prisoners.md)):** a routing or shattered regiment that has run for 5 s, is caught (an enemy regiment, not workers, touches its block) and has no fighting friend within 8 tiles gives itself up. Its men are prisoners of the catcher's side and it leaves the field at once, not killed (no standard, trophy, experience or Tithe). Non-fighters, heroes, regiments with a general, summoned regiments and units nothing trains never give up. **Recruit and mass execution (Conquest, 2026-11-28, #447):** the captor can recruit a held lot for half its ransom price, or execute it into a grave ([45 · Prisoners](45-prisoners.md)).
 - **Reinforcement (Conquest, 2026-11-21, #412):** a standing regiment short of soldiers gets one back every 3 s (every 2 s in its own walled town) near its side's reinforcement points, paying each soldier's share of Grub and Marrow. Veterancy is kept. See [04 · Economy](04-economy.md#reinforcement-total-war-replenishment).
-- **Not yet:** the other faction exceptions, and Conquest's gentler rules. The Charge order, the full Retreat toward a structure (with Conquest), terrain beyond high ground and fords (see [Terrain](#terrain)), air and counters also come later.
+- **Not yet:** the other faction exceptions, and Conquest's gentler rules. The Charge order, the full Retreat toward a structure (with Conquest), terrain beyond high ground and fords (see [Terrain](#terrain)) and air also come later.
 
 <a id="battle-pace"></a>**Built so far (battle pace, 2026-10-18):** battles were over too fast, so two constants in `gc_sim::combat` slow the killing. `BATTLE_PACE_PERCENT = 70` scales melee blows to 70% of their damage; `VOLLEY_PACE_PERCENT = 85` (the average of 70 and 100) scales volleys to 85%. Volleys are slowed half as much because the approach, where most arrows fly, does not get longer: slowing them as much as melee dropped the Clans to about 28% wins, and not slowing them pushed the Clans to 60-75%. Melee is at 70 and not 50 because at 50 holding a ford stopped paying off (defenders killed foes trickling out of a ford too slowly; the `holding_the_ford_pays_off` drill in `gc_ai` failed). The steady per-second morale drains (flank and rear shock, pinned, half strength, outnumbered) follow the melee pace (`BATTLE_PACE_PERCENT` in `morale::check`), so a regiment does not break before it has been hurt; casualty losses and recovery are unscaled. Fights (first contact to the end) now last about 105 to 140 s instead of 95 to 120 s, and whole battles about 170 to 200 s instead of 175 s. `SIM_VERSION` is 22; the goldens were re-blessed (the scripted Conquest golden marches at 145 s, not 150 s, since slower fights kept side 0 from reaching the enemy main building in 6 minutes).
 

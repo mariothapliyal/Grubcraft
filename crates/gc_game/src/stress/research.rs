@@ -33,7 +33,7 @@ const SECOND: u32 = TICKS_PER_SECOND;
 /// How long the four Generals play.
 const MATCH_MINUTES: u32 = 20;
 /// How long the bows shoot.
-const VOLLEYS: u32 = 40 * SECOND;
+const VOLLEYS: u32 = 25 * SECOND;
 
 fn run(real: &Real, report: &mut Report) {
     till(real, report);

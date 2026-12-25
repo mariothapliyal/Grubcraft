@@ -39,12 +39,11 @@
 //!   `100 / gather_percent` of the time.
 //!
 //! - **Gathering speed** is per worker type
-//!   ([`ConquestUnit::gather_percent`]): the Clans' Hands fill a load in
-//!   two thirds of the time, which with the walk brings in about a fifth
-//!   more.
+//!   ([`ConquestUnit::gather_percent`]): the Clans' Hands and the
+//!   Brood's Gnawers fill a load in 87% of the time.
 //!
 //! Five workers on a seep seven tiles from their hall bring in about 200
-//! Grub a minute (the Clans' Hands about 240), and three on a vein about
+//! Grub a minute (the Clans' Hands a little more), and three on a vein about
 //! 50 Marrow, as docs/04 sets; a tuned seep about 109 and a tuned vein
 //! about 40, since a tuner needs no workers or supply.
 

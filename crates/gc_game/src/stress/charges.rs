@@ -2,7 +2,7 @@
 //! by weight", "Real use"), on the real game data: Mounted Samurai riding
 //! into the front of braced Bone Pikes and of unbraced ones, into Katana
 //! Samurai from the front, the flank and the rear, into Bone Pikes locked
-//! with Katana from the side, up a hill and through woods, with the
+//! with Yari from the side, up a hill and through woods, with the
 //! casualties on both sides printed; and two Generals bracing their spears
 //! and pulling their horse out to charge again in a Conquest match.
 
@@ -33,6 +33,7 @@ const TILES: u32 = 64;
 const HORSE: &str = "Mounted Samurai";
 const PIKES: &str = "Bone Pikes";
 const KATANA: &str = "Katana Samurai";
+const YARI: &str = "Yari Ashigaru";
 
 /// What one charge did, over the 4 s after the horse met its target.
 #[derive(Clone, Copy)]
@@ -78,7 +79,8 @@ struct Field {
     /// Ground: a hill under the target, woods on the way.
     hill: bool,
     woods: bool,
-    /// Katana Samurai locked with the target from the north first.
+    /// Yari Ashigaru locked with the target from the north first (heavy
+    /// foot, which beats spears, breaks them before the horse is there).
     locked: bool,
 }
 
@@ -123,11 +125,11 @@ fn charge(real: &Real, report: &mut Report, field: Field) -> Hit {
         ));
     }
     if field.locked {
-        let katana = spawn(&mut world, 0, &[(real.unit(KATANA), centre(32, 37))], SOUTH)[0];
+        let yari = spawn(&mut world, 0, &[(real.unit(YARI), centre(32, 37))], SOUTH)[0];
         orders.push(order(
             0,
             Command::Attack {
-                regiment: katana,
+                regiment: yari,
                 target,
             },
         ));
@@ -238,7 +240,7 @@ fn run(real: &Real, report: &mut Report) {
         },
     );
     report.metric(
-        format!("{HORSE} into the flank of {PIKES} locked with {KATANA}"),
+        format!("{HORSE} into the flank of {PIKES} locked with {YARI}"),
         locked.line(),
     );
     report.check(

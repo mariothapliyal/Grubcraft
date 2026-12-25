@@ -18,7 +18,7 @@ const ANY: [&str; 12] = [
     "Hover any regiment to see what it is doing, how its nerve holds, and why.",
 ];
 
-const CONQUEST: [&str; 9] = [
+const CONQUEST: [&str; 10] = [
     "Upkeep takes a quarter of your Grub once your army is past 60 supply, and nearly half past 100.",
     "Repairs are free: a worker on a damaged wall costs you nothing but his time.",
     "A regiment short of men refills beside your hall once it has stood out of the fight for three seconds.",
@@ -27,6 +27,7 @@ const CONQUEST: [&str; 9] = [
     "Press {Slot12} on a finished tower, from tier 2, for half as many hit points again and four tiles more range.",
     "A broken regiment caught with no friend near gives itself up. Buy it back with Ransom, or take enemies into your own army with Recruit.",
     "Heroes grow from every enemy that dies near them, and a fallen hero comes back at the level he had.",
+    "A veteran regiment wiped out leaves its standard. Bring it home and the next of its kind starts as a veteran.",
     "Long heavy rain shuts the fords. Troops caught in one are lost to the river.",
 ];
 

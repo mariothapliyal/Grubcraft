@@ -405,6 +405,9 @@ pub struct Selection<'a> {
     /// A regiment alone: what its side has studied, in one line; empty for
     /// nothing.
     pub research: &'a str,
+    /// A regiment alone: what it carries, how it stands and its side's
+    /// trophies, a line each.
+    pub notes: &'a [String],
 }
 
 /// One regiment's fighting numbers and what is added to them now.
@@ -838,6 +841,8 @@ pub struct HoverCard<'a> {
     pub why: u16,
     /// What its side has studied ("Studied: weapons 2"), or nothing.
     pub studied: &'a str,
+    /// What it carries, how it stands and its side's trophies, a line each.
+    pub notes: &'a [String],
 }
 
 /// A thing in the world under the mouse that is not a regiment (a creep
@@ -1563,9 +1568,11 @@ impl Hud {
             text_width(c.studied, 1),
         ]
         .into_iter()
+        .chain(c.notes.iter().map(|n| text_width(n, 1)))
         .max()
         .unwrap_or(1);
-        let lines = 4 + i32::from(why.is_some()) + i32::from(!c.studied.is_empty());
+        let lines =
+            4 + i32::from(why.is_some()) + i32::from(!c.studied.is_empty()) + c.notes.len() as i32;
         let (w, h) = tip_size(widest, lines as usize);
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
@@ -1590,6 +1597,10 @@ impl Hud {
         if !c.studied.is_empty() {
             ty += ROW;
             draw.text(tx, ty, 1, theme::WOAD, c.studied);
+        }
+        for note in c.notes {
+            ty += ROW;
+            draw.text(tx, ty, 1, theme::INK, note);
         }
         Some(r)
     }
@@ -2994,6 +3005,9 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         && let Some(why) = orders::why_text(s.why)
     {
         line(s.state.ink(), false, None, &why);
+    }
+    for note in s.notes {
+        line(theme::WOAD, true, None, note);
     }
     if s.general {
         let text = "Your general rides here: guard him";
@@ -5624,6 +5638,7 @@ mod tests {
             state: CardState::Wavering,
             why: orders::why::REAR | orders::why::FLANK | orders::why::FIRE,
             studied: "",
+            notes: &[],
         }
     }
 
@@ -5686,6 +5701,7 @@ mod tests {
             enemy: true,
             state: CardState::Steady,
             studied: "Studied: armour 1",
+            notes: &[],
             ..other
         };
         let t = later + 20;

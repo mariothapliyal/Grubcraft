@@ -659,6 +659,9 @@ impl Running {
                         cost = price(detail, r.cost_grub, r.cost_marrow);
                     }
                     label.push_str(self.units.names.get(usize::from(u)).map_or("", |n| n));
+                    if let Some(note) = self.kept_note(u) {
+                        tips[i] = note;
+                    }
                 }
                 Action::Evolve(u) => {
                     let quote = self.evolve_quote(u);

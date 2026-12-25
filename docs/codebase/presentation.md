@@ -116,6 +116,7 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 - `field.rs`: volleys in flight (`Flight`) and arrows that stay (`Arrows`, a ring).
 - `aftermath.rs`: torn standards, trophies carried by the victor, crows, grime.
 - `last_seen.rs`: the marks where enemies went out of sight: rings, faded plates, minimap rings.
+- `standard_ui.rs`: the standards that count (gc_sim::standards): planted, carried, ringed, on the minimap, in tooltips, cards and news.
 - `fog.rs`: turns `World::looks` into the ground's veil, hills and woods in the way. `FogView::sees_tile` is the test for
   "may the viewer see this now". It reads the painted tiles, so it is cheap.
 

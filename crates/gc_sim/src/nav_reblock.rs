@@ -1497,21 +1497,32 @@ impl Grid {
             Vec::with_capacity(old.edge_to.len()),
         );
         first.push(0);
+        // Sectors whose nodes have the numbers they had.
+        let kept: Vec<bool> = (0..dirty.len())
+            .map(|s| !dirty[s] && self.nodes_in(s) == old.nodes_in(s))
+            .collect();
         for (u, &p) in partner.iter().enumerate() {
-            let cell = self.node_cell[u];
-            self.link_across(u, p, &mut to, &mut cost);
-            let s = self.sector_of(cell) as usize;
+            let s = self.sector_of(self.node_cell[u]) as usize;
             if dirty[s] {
+                self.link_across(u, p, &mut to, &mut cost);
                 self.link_within(u, place[u], &costs[s], &mut to, &mut cost);
+                first.push(to.len() as u32);
+                continue;
+            }
+            // The same node, by its place in the sector, in the old graph;
+            // its first edge was to its partner.
+            let was = old.nodes_in(s)[place[u] as usize] as usize;
+            let edges = old.edge_first[was] as usize..old.edge_first[was + 1] as usize;
+            let across = self.sector_of(self.node_cell[p as usize]) as usize;
+            if kept[s] && kept[across] && old.edge_to[edges.start] == p {
+                to.extend_from_slice(&old.edge_to[edges.clone()]);
+                cost.extend_from_slice(&old.edge_cost[edges]);
             } else {
-                // The same node, by its place in the sector, in the old
-                // graph; its first edge was to its partner.
-                let was = old.sector_nodes[old.sector_first[s] as usize + place[u] as usize];
+                self.link_across(u, p, &mut to, &mut cost);
                 let nodes_here = self.nodes_in(s);
-                for e in old.edge_first[was as usize] + 1..old.edge_first[was as usize + 1] {
-                    let v = old.edge_to[e as usize];
-                    to.push(nodes_here[old.place[v as usize] as usize]);
-                    cost.push(old.edge_cost[e as usize]);
+                for e in edges.skip(1) {
+                    to.push(nodes_here[old.place[old.edge_to[e] as usize] as usize]);
+                    cost.push(old.edge_cost[e]);
                 }
             }
             first.push(to.len() as u32);
@@ -1606,10 +1617,13 @@ impl OldGraph {
         }
     }
 
+    /// The nodes of sector `s`, in order.
+    fn nodes_in(&self, s: usize) -> &[u32] {
+        &self.sector_nodes[self.sector_first[s] as usize..self.sector_first[s + 1] as usize]
+    }
+
     fn cells_of(&self, s: usize) -> impl Iterator<Item = u32> + '_ {
-        self.sector_nodes[self.sector_first[s] as usize..self.sector_first[s + 1] as usize]
-            .iter()
-            .map(|&n| self.node_cell[n as usize])
+        self.nodes_in(s).iter().map(|&n| self.node_cell[n as usize])
     }
 }
 

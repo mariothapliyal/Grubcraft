@@ -1590,6 +1590,17 @@ impl Sounds {
                         gc_sim::tricks::Trick::Devour => {
                             self.play_at_speed(SoundId::HitHeavy, at, 1.0, 1.2, PRI_BLOWS, 0.6);
                         }
+                        // The dead get up under a low toll; the glass rings
+                        // as it throws a line back, and as it leaps.
+                        gc_sim::tricks::Trick::Interment => {
+                            self.play_at_speed(SoundId::Waver, at, 1.0, 1.0, PRI_BLOWS, 0.6);
+                        }
+                        gc_sim::tricks::Trick::SonicPulse => {
+                            self.play_at_speed(SoundId::ChoirCharge, at, 1.0, 1.4, PRI_CHARGE, 0.7);
+                        }
+                        gc_sim::tricks::Trick::PhaseCharge => {
+                            self.play_at(SoundId::ChoirCharge, at, 1.0, 1.4, PRI_CHARGE);
+                        }
                     }
                 }
                 Event::Landed {

@@ -80,6 +80,7 @@ mod siege_survey;
 mod siege_tower;
 mod siege_weapons;
 mod signatures;
+mod standards;
 mod titan;
 mod town;
 mod wall_line;
@@ -155,6 +156,7 @@ const SCENARIOS: &[Scenario] = &[
     possessed::SCENARIO,
     abilities::SCENARIO,
     signatures::SCENARIO,
+    standards::SCENARIO,
     research::SCENARIO,
     dropped::SCENARIO,
     high_water::SCENARIO,

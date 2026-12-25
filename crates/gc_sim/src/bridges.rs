@@ -192,7 +192,7 @@ pub(crate) fn wash_up(
     if !nav.walkable(tread, bank) {
         bank = nav.settle(tread, p, 0);
     }
-    regs.position[i] = bank;
+    regs.jump_to(i, bank);
     regs.halt(i);
     bank
 }

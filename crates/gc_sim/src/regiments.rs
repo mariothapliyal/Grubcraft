@@ -796,7 +796,11 @@ regiment_fields! {
     acid: u8 = 0,
     /// Ticks left that spores spoil its aim.
     spores_left: u16 = 0,
-    /// Ticks until it can shout or swallow again.
+    /// Ticks left that a pulse has it out of step, and ticks it has stood
+    /// where it was put, digging in (see [`crate::tricks`]).
+    rung_left: u16 = 0,
+    dug: u8 = 0,
+    /// Ticks until its ability is ready again (see [`crate::tricks`]).
     trick_wait: u16 = 0,
     /// Grub it has taken back from a building and not yet been paid, in
     /// [`crate::tricks::REPOSSESS_SCALE`]ths.
@@ -974,6 +978,14 @@ impl Regiments {
         self.generation[i] = self.generation[i].wrapping_add(1);
         self.free.push(h.index);
         true
+    }
+
+    /// The handle of the regiment that slot `i` was last given up by.
+    pub(crate) fn last_handle(&self, i: usize) -> RegimentHandle {
+        RegimentHandle {
+            index: i as u32,
+            generation: self.generation[i].wrapping_sub(1),
+        }
     }
 
     /// Make free slot `h.index` the next one [`Regiments::spawn`] fills, with
@@ -1287,7 +1299,7 @@ impl Regiments {
         files: u16,
     ) -> Option<usize> {
         let i = self.resolve(h)?;
-        self.position[i] = position;
+        self.jump_to(i, position);
         self.facing[i] = facing;
         if files != 0 {
             self.set_frontage(i, files);
@@ -2053,6 +2065,15 @@ impl Regiments {
         self.was_at.copy_from_slice(&self.position);
     }
 
+    /// Slot `i` is all at once at `to`, not having walked there (put down,
+    /// dragged, thrown, washed ashore): nothing it dug or gained on the way
+    /// goes with it.
+    pub(crate) fn jump_to(&mut self, i: usize, to: FxVec2) {
+        self.position[i] = to;
+        self.was_at[i] = to;
+        self.dug[i] = 0;
+    }
+
     /// How far regiment `i` has moved this tick so far: nothing after a
     /// jump of more than a tile (placed, or swept along).
     pub(crate) fn moved(&self, i: usize) -> FxVec2 {
@@ -2231,6 +2252,8 @@ impl Regiments {
                 0
             },
             spored: self.spores_left[i] > 0,
+            dug_in: self.dug_in(i),
+            rung: self.rung_left[i] > 0,
             hunting: plan.hunt.is_some(),
             diverted: plan.diverted,
             abouts: self.abouts[i],
@@ -2319,6 +2342,14 @@ impl Regiments {
         (0..self.alive.len())
             .filter(|&i| self.alive[i])
             .map(|i| self.view(i))
+    }
+
+    /// `player`'s live regiments, in slot order, without reading each
+    /// one's whole [`RegimentView`] as [`Regiments::iter`] does.
+    pub fn owned_by(&self, player: PlayerId) -> impl Iterator<Item = RegimentHandle> + '_ {
+        (0..self.alive.len())
+            .filter(move |&i| self.alive[i] && self.owner[i] == player)
+            .map(|i| self.handle(i))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2971,6 +3002,10 @@ pub struct RegimentView {
     /// aim (see [`crate::tricks`]).
     pub acid: u8,
     pub spored: bool,
+    /// Dug in or rooted where it stands (see [`crate::tricks`]).
+    pub dug_in: bool,
+    /// Its armour rings from a Sonic Pulse: less defence for a while.
+    pub rung: bool,
     /// On an attack-move (see [`crate::orders`]).
     pub hunting: bool,
     /// On an attack-move and turned aside to fight what it met.

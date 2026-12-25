@@ -874,6 +874,7 @@ impl Regiments {
             &mut self.untouchable_left,
             &mut self.acid_left,
             &mut self.spores_left,
+            &mut self.rung_left,
         ] {
             for left in lefts.iter_mut() {
                 *left = left.saturating_sub(1);

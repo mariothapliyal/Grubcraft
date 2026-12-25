@@ -54,3 +54,67 @@ pub(crate) fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> Reg
         .find(|h| !before.contains(h))
         .unwrap()
 }
+
+/// The buildings of [`conquest`]: a main building, and a hall that trains.
+pub(crate) const HALL: u16 = 0;
+pub(crate) const BARRACKS: u16 = 1;
+
+/// A flat, open Conquest match of `units`, for two players with plenty in
+/// store. Each has a finished [`HALL`], player 0's at (10, 10) and player
+/// 1's at (110, 110).
+pub(crate) fn conquest(units: &[(UnitStats, crate::ConquestUnit)]) -> World {
+    use crate::structures::{Armour, Role, Trap, WallTwist};
+    let stats: Vec<_> = units.iter().map(|u| u.0).collect();
+    let costs: Vec<_> = units.iter().map(|u| u.1).collect();
+    let mut w = world(&stats);
+    let hall = crate::BuildingStats {
+        role: Role::Main,
+        tier: 1,
+        upgrades_from: None,
+        cost_grub: 100,
+        cost_marrow: 0,
+        build_ticks: 40,
+        hp: 3000,
+        armour: Armour::Fortified,
+        width: 4,
+        depth: 4,
+        supply: 60,
+        flags: 0,
+        attack: None,
+        field: 0,
+        tunes: None,
+        links: 0,
+        twist: WallTwist::None,
+        trap: Trap::None,
+    };
+    let barracks = crate::BuildingStats {
+        role: Role::Production,
+        supply: 0,
+        ..hall
+    };
+    let mut start = [(0, 0); crate::MAX_PARTIES];
+    start[..2].fill((5000, 1000));
+    assert!(w.conquest(&crate::ConquestSetup {
+        buildings: &[hall, barracks],
+        units: &costs,
+        structures: 64,
+        start,
+        ..crate::ConquestSetup::default()
+    }));
+    for (player, tile) in [(0, (10, 10)), (1, (110, 110))] {
+        let command = Command::SpawnStructure {
+            building: HALL,
+            tile,
+            turn: 0,
+        };
+        assert!(order(&mut w, player, command));
+    }
+    w
+}
+
+/// Play `w` on for `s` seconds.
+pub(crate) fn seconds(w: &mut World, s: u32) {
+    for _ in 0..s * crate::TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+}

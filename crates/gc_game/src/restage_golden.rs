@@ -28,7 +28,7 @@ use crate::conquest::{self, LandOptions};
 use crate::headless::{Headless, Real};
 
 pub const NAME: &str = "restaged-1v1";
-pub const SEED: u64 = 0x7175;
+pub const SEED: u64 = 0x717c;
 pub const FACTIONS: [Faction; 2] = [Faction::EmberClans, Faction::Brood];
 /// How long the Conquest match is played, at most.
 pub const SOURCE_MINUTES: u32 = 12;

@@ -9,11 +9,13 @@
 //! [`GuideEntry`]: a summary, a "Numbers" table and a "See also" row.
 
 use crate::buildings::price_text;
-use crate::guide_data::{fact, num, secs, tiles};
+use crate::guide_data::{fact, fight_kind_name, kinds_where, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, lines, morale,
-    prisoners, relations, shrines, siege, siege_kit, sites, terrain, titan, tricks, vision,
+    prisoners, relations, shrines, siege, siege_kit, sites, standards, terrain, titan,
+    tricks::{self, Kind},
+    vision,
 };
 use gc_ui::guide::GuideEntry;
 
@@ -87,7 +89,9 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         fog_of_war_entry(),
         formations_entry(),
         charges_entry(),
+        counters_entry(),
         morale_entry(),
+        standards_entry(),
         research_entry(),
         prisoners_entry(),
         creeps_entry(),
@@ -447,6 +451,30 @@ fn charges_entry() -> GuideEntry {
     )
 }
 
+fn counters_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    for kind in Kind::ALL {
+        let beaten = kinds_where(|k| kind.beats(k));
+        if !beaten.is_empty() {
+            fact(&mut f, fight_kind_name(kind), format!("Beat {beaten}"));
+        }
+    }
+    entry(
+        "Who beats whom",
+        "Rule, battle",
+        "core",
+        &format!(
+            "Every fighting regiment has something it beats, and does {}% more damage to it, in \
+             melee and with arrows. Its card in the Guide says what it is strong and weak against. \
+             Artillery beats no troops: it is for walls and buildings. Heroes and workers count as \
+             nothing here. A good position can still win the wrong match-up.",
+            tricks::COUNTER_PERCENT - 100
+        ),
+        f,
+        "Formations and frontage, Charges",
+    )
+}
+
 fn morale_entry() -> GuideEntry {
     let mut f = Rows::new();
     fact(
@@ -623,6 +651,62 @@ fn prisoners_entry() -> GuideEntry {
          your stockade and work for you. Their owner can ransom them back, you can recruit them \
          for less, or you can put them all to death, after which that owner's regiments never \
          surrender to you again. Lose the stockade and they walk free.",
+        f,
+        "Morale",
+    )
+}
+
+fn standards_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Leaves one",
+        format!(
+            "A regiment of Veteran rank {} or more, not a hero, worker, engine or summoned one",
+            standards::LEAST_RANK
+        ),
+    );
+    fact(
+        &mut f,
+        "Take up",
+        format!(
+            "Stand within {}, out of a fight; one each",
+            tiles(standards::REACH_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Home",
+        format!(
+            "Within {} of a finished main or training building of the bearer's side",
+            tiles(standards::HOME_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Trophy",
+        format!(
+            "Breaking point {}% lower each, up to {}",
+            standards::TROPHY_BREAK,
+            standards::MOST_TROPHIES
+        ),
+    );
+    fact(
+        &mut f,
+        "Rots",
+        format!(
+            "After {} on the ground in all",
+            secs(u32::from(standards::LIES_SECONDS))
+        ),
+    );
+    entry(
+        "Fallen standards",
+        "Rule, Conquest",
+        "core",
+        "A veteran regiment wiped out leaves its standard. Any regiment standing by can take it \
+         up, and drops it if it breaks or dies. Bring your own side's home and the next regiment \
+         of that kind trained by its owner starts with the fallen's rank. Bring an enemy's home \
+         and it hangs as a trophy: your regiments hold out longer.",
         f,
         "Morale",
     )
@@ -1719,13 +1803,15 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 26] = [
+    const WANTED: [&str; 28] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
         "Formations and frontage",
         "Charges",
+        "Who beats whom",
         "Morale",
+        "Fallen standards",
         "Research",
         "Prisoners",
         "Creep camps",
@@ -1833,6 +1919,16 @@ mod tests {
             &(siege::BEACON_DELAY_SECS / 60).to_string(),
         );
         has("Siege", "Hidden way", &siege::HUT_HOLD_SECS.to_string());
+        has(
+            "Fallen standards",
+            "Take up",
+            &standards::REACH_TILES.to_string(),
+        );
+        has(
+            "Fallen standards",
+            "Home",
+            &standards::HOME_TILES.to_string(),
+        );
         has("Morale", "Breaking point", &morale::LINE_BREAK.to_string());
         has("Prisoners", "Stockade", &prisoners::MAIN_HOLDS.to_string());
         has(

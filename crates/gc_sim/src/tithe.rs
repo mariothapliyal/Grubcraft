@@ -92,6 +92,10 @@ pub(crate) struct Tithe {
     /// Scratch: the finished Reliquaries standing, as (slot, owner),
     /// listed at the tick's first death.
     keepers: Vec<(u32, PlayerId)>,
+    /// Whether anyone on the field eats the dead
+    /// ([`crate::tricks::DIGEST`]), so that they lie there for him with no
+    /// Tithe player in the match. Set every tick, so not hashed.
+    pub(crate) eaten: bool,
 }
 
 impl Tithe {
@@ -100,6 +104,7 @@ impl Tithe {
             points: [0; MAX_PARTIES],
             graves: Vec::with_capacity(MAX_GRAVES),
             keepers: Vec::with_capacity(structures),
+            eaten: false,
         }
     }
 
@@ -193,7 +198,7 @@ impl Tithe {
 
     /// The dead of tick `tick` lie down, and pay the Reliquaries near
     /// them; once a second the old graves rot. Nothing in a match with no
-    /// Tithe player.
+    /// Tithe player and nobody who eats the dead ([`Tithe::eaten`]).
     pub(crate) fn collect(
         &mut self,
         meters: &[Meter; MAX_PARTIES],
@@ -201,7 +206,7 @@ impl Tithe {
         regs: &Regiments,
         tick: u32,
     ) {
-        if !meters.contains(&Meter::Tithe) {
+        if !meters.contains(&Meter::Tithe) && !self.eaten {
             return;
         }
         if tick.is_multiple_of(TICKS_PER_SECOND) {

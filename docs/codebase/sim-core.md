@@ -33,7 +33,8 @@ Design: docs/05 (combat), docs/10 (architecture), docs/28 (every soldier fights)
 | `stances.rs` | Who is hostile, allied or handed over. Titan-spawn and grubfolk are parties 6 and 7 |
 | `heroes.rs` | `Heroes`: the roster of up to three heroes a player, levels, experience, falling and returning, ability zones |
 | `abilities.rs` | `Kit`: two abilities for each of twelve heroes, with helpers (`round`, `on_line`, `blink`, `shake`, `hurt`) |
-| `tricks.rs` | What a troop does by itself (`UnitStats::tricks` bits: terror, acid, salvos, healing). Its rules are called from combat, morale, vision and structures; `World::tricks` does the rest |
+| `tricks.rs` | What a troop does by itself (`UnitStats::tricks` bits: terror, acid, salvos, healing). Its rules are called from combat, morale, vision and structures; `World::tricks` does the rest, and `World::tricks_late` what puts new regiments down, once the tick's dead are counted |
+| `standards.rs` | Fallen standards ([52](../52-standards.md)): planted by `World::plant_fallen` right after the tick's dead are counted, before anything new can take their slots; carried, brought home or rotten in `World::tend_standards`, once a second. The trophies are two bits of the side's `Lore` |
 | `items.rs` | Hero items and their bonuses |
 | `prisoners.rs` | Surrender, held lots, ransom, recruiting, execution |
 | `vision.rs` | Fog, hiding, ambushes. Off on maps with neither cover nor fog |

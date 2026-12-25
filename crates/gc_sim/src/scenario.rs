@@ -290,17 +290,12 @@ impl Drill {
     }
 
     fn pick_regiment(&mut self, world: &World, player: PlayerId) -> Option<RegimentHandle> {
-        let owned = world.regiments.iter().filter(|r| r.owner == player).count() as u32;
+        let owned = world.regiments.owned_by(player).count() as u32;
         if owned == 0 {
             return None;
         }
         let nth = self.rng.below(owned) as usize;
-        world
-            .regiments
-            .iter()
-            .filter(|r| r.owner == player)
-            .nth(nth)
-            .map(|r| r.handle)
+        world.regiments.owned_by(player).nth(nth)
     }
 }
 

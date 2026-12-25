@@ -4,7 +4,7 @@
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
-use gc_sim::tricks::{self, Trick};
+use gc_sim::tricks::{self, Kind, Trick};
 use gc_sim::{
     Capacities, Command, MatchSetup, MoraleState, PlayerCommand, RegimentHandle, RegimentView,
     UnitStats, World,
@@ -124,16 +124,64 @@ const AHEAD: (i32, i32) = (100, 88);
 #[test]
 fn some_blows_and_volleys_are_made_for_a_target() {
     let melee = |mine, theirs| harm(with(mine, foot()), with(theirs, foot()), AHEAD, SOUTH, 1200);
-    let plain = melee(0, 0);
-    about(melee(tricks::SCYTHING, tricks::MONSTER), plain, 130);
-    about(melee(tricks::SCYTHING, tricks::ARMOURED), plain, 100);
+    let tried = |mine, theirs| (melee(mine, theirs), melee(0, theirs));
+    let (sweep, plain) = tried(tricks::SCYTHING, tricks::MONSTER);
+    about(sweep, plain, 130);
+    let (sweep, plain) = tried(tricks::SCYTHING, tricks::ARMOURED);
+    about(sweep, plain, 100);
     let far = (100, 80);
     let shots = |mine, theirs| harm(with(mine, bows()), with(theirs, foot()), far, SOUTH, 1200);
-    let plain = shots(0, 0);
-    about(shots(tricks::AUDIT, tricks::ARMOURED), plain, 130);
-    about(shots(tricks::AUDIT, tricks::MONSTER), plain, 100);
-    about(shots(tricks::GLINT, tricks::AIR), plain, 150);
-    about(shots(tricks::GLINT, 0), plain, 100);
+    let tried = |mine, theirs| (shots(mine, theirs), shots(0, theirs));
+    for (mine, theirs, percent) in [
+        (tricks::AUDIT, tricks::ARMOURED, 130),
+        (tricks::AUDIT, tricks::MONSTER, 100),
+        (tricks::GLINT, tricks::AIR, 150),
+        (tricks::GLINT, 0, 100),
+    ] {
+        let (with, plain) = tried(mine, theirs);
+        about(with, plain, percent);
+    }
+}
+
+/// Each kind hits what it beats half as hard again, and only that; whoever
+/// fights alone counters nobody.
+#[test]
+fn a_regiment_hits_the_kind_it_beats_harder() {
+    let spears = UnitStats {
+        reach: true,
+        ..foot()
+    };
+    let swords = UnitStats {
+        reach: false,
+        tricks: tricks::ARMOURED,
+        ..foot()
+    };
+    let monster = with(tricks::MONSTER, foot());
+    let hero = UnitStats {
+        models: 1,
+        ..swords
+    };
+    assert_eq!(
+        [spears, swords, monster, bows(), hero].map(|u| u.kind()),
+        [
+            Kind::Spears,
+            Kind::Swords,
+            Kind::Monster,
+            Kind::Shooters,
+            Kind::Other
+        ]
+    );
+    let melee = |mine, theirs| harm(mine, theirs, AHEAD, SOUTH, 1200);
+    about(melee(spears, monster), melee(spears, spears), 150);
+    about(melee(spears, swords), melee(spears, spears), 100);
+    let shots = |theirs| harm(bows(), theirs, (100, 80), SOUTH, 1200);
+    about(shots(swords), shots(spears), 150);
+    for a in Kind::ALL {
+        assert!(!a.beats(a) && !Kind::Engine.beats(a) && !Kind::Other.beats(a));
+        for b in Kind::ALL {
+            assert!(!(a.beats(b) && b.beats(a)), "{a:?} and {b:?}");
+        }
+    }
 }
 
 #[test]
@@ -586,4 +634,191 @@ fn a_swarm_feels_its_dead_less() {
     let lost = |left: u8| u32::from(100 - left);
     assert!(lost(plain) > 15, "it was hurt: {plain}");
     assert!(lost(swarm) < lost(plain), "{swarm} against {plain}");
+}
+
+/// Runs `w` for `ticks`.
+fn run(w: &mut World, ticks: u32) {
+    for _ in 0..ticks {
+        w.tick(&[]);
+    }
+}
+
+#[test]
+fn a_regiment_digs_in_where_it_stands_and_loses_it_by_going() {
+    // The harm done to it by a foe that comes at it after `stood` ticks.
+    let harm = |tricks: u64, stood: u32, marches: bool| {
+        let mut w = world(&[with(0, foot()), with(tricks, foot())]);
+        let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        run(&mut w, stood);
+        if marches {
+            let target = FxVec2::from_ints(100, 98);
+            order(
+                &mut w,
+                1,
+                Command::MoveTo {
+                    regiment: foe,
+                    target,
+                    facing: Some(NORTH),
+                    files: 0,
+                    pace: Fx::ZERO,
+                    brigade: 0,
+                },
+            );
+        }
+        let me = spawn(&mut w, 0, MINE, 100, 92, SOUTH);
+        let before = hp(&w, foe);
+        attack(&mut w, 0, me, foe);
+        run(&mut w, 900);
+        before - hp(&w, foe)
+    };
+    let stood = 5 * 20;
+    let plain = harm(0, stood, false);
+    let (hunkered, rooted) = (
+        harm(tricks::HUNKER, stood, false),
+        harm(tricks::ROOT, stood, false),
+    );
+    assert!(hunkered * 100 < plain * 85, "{hunkered} of {plain}");
+    assert!(rooted < hunkered, "{rooted}, {hunkered}");
+    // One that is marching as the foe comes has dug nothing.
+    about(harm(tricks::HUNKER, stood, true), harm(0, stood, true), 100);
+}
+
+#[test]
+fn rooted_shooters_reach_further() {
+    let reach = bows().range.floor_int();
+    let hurt =
+        |tricks: u64, off: i32| harm(with(tricks, bows()), foot(), (100, 100 - off), SOUTH, 0);
+    assert_eq!(hurt(tricks::ROOT, reach), 0);
+    let shot = |tricks: u64| {
+        let mut w = world(&[with(tricks, bows()), foot()]);
+        spawn(&mut w, 0, MINE, 100, 100 - reach - 4, SOUTH);
+        let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        let before = hp(&w, foe);
+        run(&mut w, 400);
+        before - hp(&w, foe)
+    };
+    assert_eq!(shot(0), 0);
+    assert!(shot(tricks::ROOT) > 0);
+}
+
+#[test]
+fn a_pulse_throws_the_line_back_but_not_the_heavy() {
+    let thrown = |mass: gc_sim::Mass, friend_behind: bool| {
+        let mut w = world(&[
+            with(tricks::SONIC_PULSE, foot()),
+            UnitStats { mass, ..foot() },
+            UnitStats {
+                mass: gc_sim::Mass::Heavy,
+                ..foot()
+            },
+        ]);
+        let me = spawn(&mut w, 0, MINE, 100, 88, SOUTH);
+        let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        if friend_behind {
+            let friend = spawn(&mut w, 1, 2, 100, 103, NORTH);
+            let hold = Command::Hold {
+                regiment: friend,
+                on: true,
+            };
+            order(&mut w, 1, hold);
+        }
+        attack(&mut w, 0, me, foe);
+        let (mut told, mut furthest, mut last) = (0, Fx::ZERO, view(&w, foe).position);
+        for _ in 0..600 {
+            w.tick(&[]);
+            told += w
+                .events()
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Event::Tricked {
+                            trick: Trick::SonicPulse,
+                            ..
+                        }
+                    )
+                })
+                .count();
+            let at = view(&w, foe).position;
+            furthest = furthest.max((at - last).length());
+            last = at;
+        }
+        // It is back at it after being thrown.
+        assert!(view(&w, me).engaged || view(&w, foe).engaged);
+        (told, furthest)
+    };
+    let (told, far) = thrown(gc_sim::Mass::Medium, false);
+    assert!((1..=2).contains(&told), "{told}");
+    assert!(far > Fx::from_int(2), "{far:?}");
+    let (told, far) = thrown(gc_sim::Mass::Heavy, false);
+    assert!(told >= 1 && far < Fx::ONE, "{told} {far:?}");
+    // Nor onto the second line, which is too heavy to go.
+    let (told, far) = thrown(gc_sim::Mass::Medium, true);
+    assert!(told >= 1 && far < Fx::from_int(2), "{told} {far:?}");
+}
+
+#[test]
+fn striders_leap_the_last_stretch_into_a_charge() {
+    // The harm in the first moments of contact, and the tick it came.
+    let hit = |tricks: u64, braced: bool, friend_between: bool| {
+        let horse = UnitStats {
+            tricks,
+            hp_per_model: 1000,
+            morale: 0,
+            ..DRILL_UNITS[1]
+        };
+        let spears = UnitStats {
+            reach: true,
+            ..foot()
+        };
+        let mut w = world(&[horse, spears]);
+        let me = spawn(&mut w, 0, MINE, 100, 90, SOUTH);
+        let foe = spawn(&mut w, 1, THEIRS, 100, 100, NORTH);
+        if friend_between {
+            spawn(&mut w, 0, MINE, 100, 94, SOUTH);
+        }
+        if braced {
+            order(
+                &mut w,
+                1,
+                Command::Brace {
+                    regiment: foe,
+                    on: true,
+                },
+            );
+        }
+        let before = hp(&w, foe);
+        attack(&mut w, 0, me, foe);
+        let (mut leapt, mut met) = (None, None);
+        for t in 0..200 {
+            // (The order's own tick is the first.)
+            if t > 0 {
+                w.tick(&[]);
+            }
+            if (w.events().iter()).any(|e| {
+                matches!(
+                    e,
+                    Event::Tricked {
+                        trick: Trick::PhaseCharge,
+                        ..
+                    }
+                )
+            }) {
+                leapt = Some(t);
+            }
+            if met.is_none() && view(&w, me).engaged {
+                met = Some(t);
+            }
+        }
+        (leapt, met.unwrap(), before - hp(&w, foe))
+    };
+    let (leapt, met, harm) = hit(tricks::PHASE_CHARGE, false, false);
+    let (none, walked, plain) = hit(0, false, false);
+    assert!(leapt.is_some() && none.is_none());
+    assert!(met + 5 < walked, "{met}, {walked}");
+    assert!(harm > plain, "{harm}, {plain}");
+    assert!(hit(tricks::PHASE_CHARGE, true, false).0.is_none());
+    // Not through a friend: only once it has walked past him.
+    let (leapt, ..) = hit(tricks::PHASE_CHARGE, false, true);
+    assert!(leapt.is_none_or(|t| t > 10), "{leapt:?}");
 }

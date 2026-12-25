@@ -211,6 +211,8 @@ mod director;
 mod draw_buildings;
 mod draw_field;
 mod draw_life;
+#[cfg(test)]
+mod duels;
 mod effects;
 #[cfg(test)]
 mod faction_golden;
@@ -262,6 +264,7 @@ mod presentation_bench;
 mod ramp_kit;
 mod sandbox_tools;
 mod scenes;
+mod standard_ui;
 mod startup;
 mod steer_input;
 mod steer_predict;
@@ -819,6 +822,13 @@ const _: () = {
         s::STITCHED,
         s::DEVOUR,
         s::KIAI,
+        s::HUNKER,
+        s::ROOT,
+        s::DIGEST,
+        s::INTERMENT,
+        s::SONIC_PULSE,
+        s::PHASE_CHARGE,
+        s::LARVA_SAC,
         s::SCOUT,
         s::STEALTHY,
         s::ANTENNAE,
@@ -1895,6 +1905,7 @@ impl Running {
             self.push_last_seen();
             self.push_site_marks();
             self.push_titan_marks();
+            self.push_standard_marks();
             self.push_siege_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they

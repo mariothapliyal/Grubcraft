@@ -840,7 +840,7 @@ impl ConquestRecord {
         }
         let research = if format >= 78 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_RESEARCH)?;
-            let mut research = Vec::with_capacity(n.min(r.remaining()));
+            let mut research = Vec::with_capacity(r.room_for(n));
             for _ in 0..n {
                 research.push(r.study()?.sanitized());
             }
@@ -850,7 +850,7 @@ impl ConquestRecord {
         };
         let camps = if format >= 64 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_CAMPS)?;
-            let mut camps = Vec::with_capacity(n.min(r.remaining()));
+            let mut camps = Vec::with_capacity(r.room_for(n));
             for _ in 0..n {
                 let at = r.vec()?;
                 let mut creeps = [None; MAX_CAMP_REGIMENTS];
@@ -874,7 +874,7 @@ impl ConquestRecord {
         };
         let hamlets = if format >= 65 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_HAMLETS)?;
-            let mut hamlets = Vec::with_capacity(n.min(r.remaining()));
+            let mut hamlets = Vec::with_capacity(r.room_for(n));
             for _ in 0..n {
                 let at = r.vec()?;
                 let kind = HamletKind::from_u8(r.u8()?)?;
@@ -1710,14 +1710,14 @@ impl Replay {
     /// `info` is the info block, for format 10 and later; older formats
     /// have it at the start of the body.
     fn read_body(r: &mut Reader, format: u16, info: Option<Info>) -> Option<Replay> {
-        // Counts are checked against the bytes left before allocating.
+        // Counts are checked before allocating (see `Reader::room_for`).
         let mut info = match info {
             Some(info) => info,
             None => Replay::read_head(r, format)?,
         };
         let map_tiles = info.map_tiles;
         let n: usize = r.var_as()?;
-        let mut units = Vec::with_capacity(n.min(r.remaining()));
+        let mut units = Vec::with_capacity(r.room_for(n));
         for _ in 0..n {
             units.push(r.stats()?);
         }
@@ -1795,7 +1795,7 @@ impl Replay {
             info.ticks = r.var_as()?;
         }
         let n: usize = r.var_as()?;
-        let mut turns = Vec::with_capacity(n.min(r.remaining()));
+        let mut turns = Vec::with_capacity(r.room_for(n));
         let mut tick = 0u32;
         for i in 0..n {
             let delta: u32 = r.var_as()?;
@@ -1804,14 +1804,14 @@ impl Replay {
             }
             tick = tick.checked_add(delta)?;
             let count: usize = r.var_as()?;
-            let mut commands = Vec::with_capacity(count.min(r.remaining()));
+            let mut commands = Vec::with_capacity(r.room_for(count));
             for _ in 0..count {
                 commands.push(r.command()?);
             }
             turns.push((tick, commands));
         }
         let n: usize = r.var_as()?;
-        let mut checkpoints = Vec::with_capacity(n.min(r.remaining()));
+        let mut checkpoints = Vec::with_capacity(r.room_for(n));
         let mut tick = 0u32;
         for _ in 0..n {
             tick = tick.checked_add(r.var_as()?)?;
@@ -1913,7 +1913,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
     let build = text(r)?;
     let data_hash = r.u64()?;
     let n: usize = r.var_as()?;
-    let mut players = Vec::with_capacity(n.min(r.remaining()));
+    let mut players = Vec::with_capacity(r.room_for(n));
     for _ in 0..n {
         let name = text(r)?;
         let color = r.bytes()?.try_into().ok()?;
@@ -1953,7 +1953,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
     let mut unit_names = Vec::new();
     if format >= 15 {
         let n: usize = r.var_as()?;
-        unit_names.reserve(n.min(r.remaining()));
+        unit_names.reserve(r.room_for(n));
         for _ in 0..n {
             unit_names.push(text(r)?);
         }

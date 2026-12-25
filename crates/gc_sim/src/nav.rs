@@ -197,9 +197,12 @@ pub(crate) const DIRS: [(i32, i32); 8] = [
 mod cells;
 #[path = "nav_reblock.rs"]
 mod reblock;
+#[path = "nav_sector.rs"]
+mod sector;
 use cells::Cells;
 use reblock::Areas;
 pub(crate) use reblock::Door;
+use sector::SectorSearch;
 
 /// The walkable map and its portal graph. Built when the match starts, and
 /// shared with any scratch world on the same map (see [`Nav::sharing`]);
@@ -704,10 +707,6 @@ struct Search {
     g: Vec<u32>,
     parent: Vec<u32>,
     seen: Vec<u32>,
-    /// Cells [`Search::reach`] is done once it has settled (marked with
-    /// its stamp), and the weights it reads.
-    want: Vec<u32>,
-    weights: Vec<u32>,
     stamp: u32,
     /// [`SECTOR_HEAP`] entries at most.
     heap: BinaryHeap<Reverse<(u32, u32)>>,
@@ -728,6 +727,8 @@ struct Search {
     /// Sectors linked during a change made on several grids, kept while
     /// it lasts (see [`Search::linked`]); `None` at any other time.
     linked: Option<Vec<Linked>>,
+    /// Room for [`Grid::sector_costs`].
+    within: SectorSearch,
 }
 
 /// A sector's links within it as [`Grid::sector_costs`] found them, and
@@ -794,8 +795,6 @@ impl Search {
             g: vec![0; cells],
             parent: vec![NONE; cells],
             seen: vec![0; cells],
-            want: vec![0; cells],
-            weights: vec![0; cells],
             stamp: 0,
             heap: BinaryHeap::with_capacity(SECTOR_HEAP),
             node_g: vec![0; 2],
@@ -809,19 +808,20 @@ impl Search {
             chain: Room::of(CHAIN_CAPACITY),
             work: 0,
             linked: None,
+            within: SectorSearch::new(),
         }
     }
 
     /// The links of sector `sec`, with nodes at `cells`, found earlier in
-    /// this change on a grid whose sector weighed the same as the weights
-    /// [`Search::weigh`] just noted: a sector's links depend on nothing
+    /// this change on a grid whose sector weighed the same as the one
+    /// `within` just weighed: a sector's links depend on nothing
     /// else. (Which of its nodes share an area only spares searches for
     /// nodes that can't be reached.) A gate swinging changes the same
     /// sectors alike on every grid that sees it shut, so each is searched
     /// once, not once a side.
     fn linked(&self, sec: u32, cells: &[u32]) -> Option<&[u32]> {
         (self.linked.as_ref()?.iter())
-            .find(|l| l.sec == sec && l.cells == cells && l.weights == self.weights)
+            .find(|l| l.sec == sec && l.cells == cells && l.weights == self.within.weights())
             .map(|l| l.costs.as_slice())
     }
 
@@ -831,7 +831,7 @@ impl Search {
         if let Some(linked) = &mut self.linked {
             linked.push(Linked {
                 sec,
-                weights: self.weights.clone(),
+                weights: self.within.weights().to_vec(),
                 cells,
                 costs: costs.to_vec(),
             });
@@ -843,7 +843,11 @@ impl Search {
     /// whether the goal was reached (true without a goal). Afterwards
     /// [`Search::cost_to`] gives the cost to each cell reached.
     fn sector(&mut self, grid: &Grid, sec: u32, from: u32, to: Option<u32>, berth: u8) -> bool {
-        self.next_stamp();
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.seen.fill(0);
+            self.stamp = 1;
+        }
         let (x0, y0, x1, y1) = grid.sector_bounds(sec);
         let local = |c: u32| {
             let (x, y) = grid.xy(c);
@@ -892,98 +896,6 @@ impl Search {
             }
         }
         to.is_none()
-    }
-
-    /// A fresh stamp for a search's marks.
-    fn next_stamp(&mut self) {
-        self.stamp = self.stamp.wrapping_add(1);
-        if self.stamp == 0 {
-            self.seen.fill(0);
-            self.want.fill(0);
-            self.stamp = 1;
-        }
-    }
-
-    /// Note sector `sec`'s weights for `berth` (see [`Grid::weight`]), 0
-    /// on cells that aren't open, for [`Search::reach`]: one sector's
-    /// worth of searches reads them instead of working each out again.
-    fn weigh(&mut self, grid: &Grid, sec: u32, berth: u8) {
-        let (x0, y0, x1, y1) = grid.sector_bounds(sec);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let c = grid.idx(x, y);
-                let w = if grid.open_cell(c) {
-                    grid.weight(c, berth)
-                } else {
-                    0
-                };
-                self.weights[((y - y0) * SECTOR + (x - x0)) as usize] = w;
-            }
-        }
-    }
-
-    /// [`Search::sector`] with no goal over the weights [`Search::weigh`]
-    /// noted for sector `sec`, stopping once it has settled every cell of
-    /// `wanted` (all in the sector): their costs from `from` are known
-    /// then (other cells' may not be), or every reachable cell's if some
-    /// of `wanted` can't be reached.
-    fn reach(&mut self, grid: &Grid, sec: u32, from: u32, wanted: &[u32]) {
-        self.next_stamp();
-        let (x0, y0, x1, y1) = grid.sector_bounds(sec);
-        let (w, h) = (x1 - x0, y1 - y0);
-        let local = |c: u32| {
-            let (x, y) = grid.xy(c);
-            ((y - y0) * SECTOR + (x - x0)) as usize
-        };
-        let mut unsettled = 0;
-        for &c in wanted {
-            let l = local(c);
-            if self.want[l] != self.stamp {
-                self.want[l] = self.stamp;
-                unsettled += 1;
-            }
-        }
-        self.heap.clear();
-        let l0 = local(from);
-        self.seen[l0] = self.stamp;
-        self.g[l0] = 0;
-        self.heap.push(Reverse((0, l0 as u32)));
-        let open = |weights: &[u32], x: i32, y: i32| {
-            x >= 0 && y >= 0 && x < w && y < h && weights[(y * SECTOR + x) as usize] > 0
-        };
-        while let Some(Reverse((g, l))) = self.heap.pop() {
-            let l = l as usize;
-            if g != self.g[l] {
-                continue; // a stale entry
-            }
-            if self.want[l] == self.stamp {
-                self.want[l] = 0;
-                unsettled -= 1;
-                if unsettled == 0 {
-                    return;
-                }
-            }
-            let (x, y) = (l as i32 % SECTOR, l as i32 / SECTOR);
-            let here = self.weights[l];
-            for (k, &(dx, dy)) in DIRS.iter().enumerate() {
-                let (nx, ny) = (x + dx, y + dy);
-                if !open(&self.weights, nx, ny) {
-                    continue;
-                }
-                let diagonal = k >= 4;
-                if diagonal && !(open(&self.weights, x + dx, y) && open(&self.weights, x, y + dy)) {
-                    continue;
-                }
-                let nl = (ny * SECTOR + nx) as usize;
-                let ng = g + if diagonal { 7 } else { 5 } * (here + self.weights[nl]);
-                if (self.seen[nl] != self.stamp || ng < self.g[nl]) && self.heap.len() < SECTOR_HEAP
-                {
-                    self.seen[nl] = self.stamp;
-                    self.g[nl] = ng;
-                    self.heap.push(Reverse((ng, nl as u32)));
-                }
-            }
-        }
     }
 
     /// Cost to `c` found by the last [`Search::sector`] in sector `sec`.
@@ -2868,8 +2780,7 @@ impl Grid {
     /// The walking cost between every two portal nodes of sector `sec`
     /// inside it (row by row, in the sector's order; [`NONE`] where there
     /// is no way). A way costs the same both ways, so each node's search
-    /// only looks for the nodes after it, in its own area, and stops once
-    /// it has found them.
+    /// only looks for the nodes after it, in its own area.
     fn sector_costs(&self, search: &mut Search, sec: usize) -> Vec<u32> {
         let nodes = self.nodes_in(sec);
         let n = nodes.len();
@@ -2877,42 +2788,37 @@ impl Grid {
         if n < 2 {
             return costs;
         }
-        search.weigh(self, sec as u32, GRAPH_BERTH);
-        // The nodes' cells, while the search keeps sectors it links.
-        let cells: Option<Vec<u32>> = (search.linked.is_some())
-            .then(|| nodes.iter().map(|&u| self.node_cell[u as usize]).collect());
-        if let Some(found) = cells.as_deref().and_then(|c| search.linked(sec as u32, c)) {
+        let (x0, y0, x1, y1) = self.sector_bounds(sec as u32);
+        search.within.weigh(x1 - x0, y1 - y0, |x, y| {
+            let c = self.idx(x0 + x, y0 + y);
+            if self.open_cell(c) {
+                self.weight(c, GRAPH_BERTH)
+            } else {
+                0
+            }
+        });
+        let cells: Vec<u32> = nodes.iter().map(|&u| self.node_cell[u as usize]).collect();
+        if let Some(found) = search.linked(sec as u32, &cells) {
             return found.to_vec();
         }
-        let mut wanted = Vec::with_capacity(n);
-        for (a, &u) in nodes.iter().enumerate() {
-            let cell = self.node_cell[u as usize];
-            let area = self.area.get(cell as usize);
-            wanted.clear();
-            wanted.extend(
-                nodes[a + 1..]
-                    .iter()
-                    .map(|&v| self.node_cell[v as usize])
-                    .filter(|&c| self.area.get(c as usize) == area),
-            );
-            if wanted.is_empty() {
-                continue;
-            }
-            search.reach(self, sec as u32, cell, &wanted);
-            for (b, &v) in nodes.iter().enumerate().skip(a + 1) {
-                let to = self.node_cell[v as usize];
-                if self.area.get(to as usize) != area {
-                    continue;
-                }
-                if let Some(c) = search.cost_to(self, sec as u32, to) {
-                    costs[a * n + b] = c;
-                    costs[b * n + a] = c;
-                }
+        let place = |c: u32| {
+            let (x, y) = self.xy(c);
+            (x - x0, y - y0)
+        };
+        let area = |c: u32| self.area.get(c as usize);
+        let (mut after, mut to, mut found) = (Vec::new(), Vec::new(), Vec::new());
+        for (a, &from) in cells.iter().enumerate() {
+            after.clear();
+            after.extend((a + 1..n).filter(|&b| area(cells[b]) == area(from)));
+            to.clear();
+            to.extend(after.iter().map(|&b| place(cells[b])));
+            search.within.costs(place(from), &to, &mut found);
+            for (&b, &cost) in after.iter().zip(&found) {
+                costs[a * n + b] = cost;
+                costs[b * n + a] = cost;
             }
         }
-        if let Some(cells) = cells {
-            search.remember(sec as u32, cells, &costs);
-        }
+        search.remember(sec as u32, cells, &costs);
         costs
     }
 

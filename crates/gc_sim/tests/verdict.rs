@@ -117,3 +117,24 @@ fn the_field_held_long_enough_decides_the_battle_for_good() {
     world.tick(&[]);
     assert_eq!(world.verdict(), Some(decided));
 }
+
+#[test]
+fn nobody_left_on_either_side_is_a_draw() {
+    let mut world = world(&[]);
+    // A field nobody has come to yet is not one everybody died on.
+    for _ in 0..2 * HOLD_TICKS {
+        world.tick(&[]);
+    }
+    assert_eq!(world.verdict(), None);
+    world.tick(&[spawn(0, 20), spawn(1, 44)]);
+    for _ in 0..TICKS_PER_SECOND {
+        world.tick(&[]);
+    }
+    let mut both = remove_all(&world, 0);
+    both.extend(remove_all(&world, 1));
+    world.tick(&both);
+    for _ in 0..HOLD_TICKS + 2 * TICKS_PER_SECOND {
+        world.tick(&[]);
+    }
+    assert_eq!(world.verdict().map(|v| v.by), Some(Win::Draw));
+}

@@ -85,14 +85,14 @@ impl Running {
         let fallen = self
             .aftermath
             .standards(self.fogged_viewer(), |p| ground_of(map, p));
-        let carried = self.aftermath.trophies(
-            |h| {
-                let r = world.regiments.get(h)?;
-                (!self.commander && (self.reveal_all || world.sees(viewer, h)))
-                    .then(|| drawn_pose(prev, alpha, &r))
-            },
-            |p| ground_of(map, p),
-        );
+        // Where a regiment that is drawn and carries something is.
+        let pose = |h| {
+            let r = world.regiments.get(h)?;
+            (!self.commander && (self.reveal_all || world.sees(viewer, h)))
+                .then(|| drawn_pose(prev, alpha, &r))
+        };
+        let carried = self.aftermath.trophies(pose, |p| ground_of(map, p));
+        let standing = self.standard_extras(pose, |p| ground_of(map, p));
         let piled = self.wood_piles(focus, distance);
         let hamlets: Vec<scenery::Extra> = if self.commander {
             Vec::new()
@@ -115,6 +115,7 @@ impl Running {
                 .chain(logs)
                 .chain(fallen)
                 .chain(carried)
+                .chain(standing)
                 .chain(stumps)
                 .chain(piled)
                 .chain(hamlets),

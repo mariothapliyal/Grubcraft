@@ -9,6 +9,7 @@ use gc_ui::alerts::AlertKind;
 use gc_ui::news::News;
 use glam::Vec2;
 
+use crate::aftermath::Colours;
 use crate::convert::{from_fx_vec, season_news};
 use crate::{
     DEBRIS_NEWS_SECONDS, JAM_NEWS_SECONDS, Running, THUNDER_REACH, aftermath, attacker_of,
@@ -155,8 +156,15 @@ impl Running {
                             .filter(|&(_, d)| d <= aftermath::TAKE_RADIUS)
                             .min_by(|a, b| a.1.total_cmp(&b.1))
                             .map(|(h, _)| h);
-                        self.aftermath
-                            .wiped(regiment, at, facing, tint, dead, victor);
+                        let counts = world.events().iter().any(|e| {
+                            matches!(*e, Event::StandardFell { regiment: r, .. } if r == regiment)
+                        });
+                        let colours = match victor {
+                            _ if counts => Colours::Count,
+                            Some(victor) => Colours::Taken(victor),
+                            None => Colours::Torn,
+                        };
+                        (self.aftermath).wiped(regiment, at, facing, tint, dead, colours);
                         // The crows that come stand on the bodies.
                         (self.aftermath).bodies(regiment, at, lying_bodies(&self.puppets));
                     }
@@ -483,6 +491,8 @@ impl Running {
             // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom,
             // the Heart's beat, Shrines taken or lost.
             news.extend(self.titan_news());
+            // Fallen standards: lost, taken, home or hung.
+            news.extend(self.standard_news());
             // A Siege's holdings changing hands.
             news.extend(self.siege_news());
             // Mercenary companies hired, unpaid, gone or turned.
