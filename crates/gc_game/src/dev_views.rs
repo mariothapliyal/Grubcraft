@@ -17,7 +17,8 @@
 //!
 //! `GC_HERO_VIEW="N,YAW,PITCH,BACK;..."` does the same from the Nth hero: at
 //! its eye, or BACK tiles behind it. With BACK under 0 the hero is selected on
-//! the map instead, seen from -BACK tiles.
+//! the map instead, seen from -BACK tiles. `GC_BARE=1` leaves the interface
+//! off such shots, and off any other run.
 //!
 //! `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from one place to another, each
 //! full of that much water (0 dry to 1), the ground cut away under them.
@@ -135,9 +136,10 @@ pub(crate) fn film_rate() -> u32 {
     })
 }
 
-/// Whether the views are on, and the interface so off.
-pub(crate) fn on() -> bool {
-    views().is_some()
+/// Whether the interface is off: for `GC_VIEWS`, or by `GC_BARE`.
+pub(crate) fn bare() -> bool {
+    static BARE: OnceLock<bool> = OnceLock::new();
+    views().is_some() || *BARE.get_or_init(|| std::env::var_os("GC_BARE").is_some())
 }
 
 /// `GC_MOATS`: the ditches dug beside the match's own, and the water in them.

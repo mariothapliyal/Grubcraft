@@ -496,7 +496,7 @@ pub fn upload_ui(
     scale: f32,
 ) {
     buf.clear();
-    if crate::dev_views::on() {
+    if crate::dev_views::bare() {
         renderer.set_ui(buf, scale);
         return;
     }
