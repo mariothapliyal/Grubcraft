@@ -135,7 +135,7 @@ impl Running {
             String::new()
         } else if self.sandbox.page == SandboxPage::Credits {
             credits::lines().join("\n")
-        } else if self.showroom.is_some() || self.post_game.is_some() {
+        } else if self.showroom.is_some() || self.report_up() {
             String::new()
         } else {
             self.tuner_text()

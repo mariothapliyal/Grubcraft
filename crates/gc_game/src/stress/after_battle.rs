@@ -139,6 +139,7 @@ fn run(real: &Real, report: &mut Report) {
     report.check("watching a tick costs under 0.2 ms", per_tick < 200.0);
 
     restaged(report, &source, &chronicle);
+    scroll(real, report, &source, &world, &chronicle);
 }
 
 /// The biggest battle set out again from the recording: every regiment as
@@ -281,4 +282,81 @@ fn between_players<'a>(battles: &[&'a Battle]) -> Option<&'a Battle> {
         .iter()
         .copied()
         .find(|b| b.lost[0] > 0 && b.lost[1] > 0)
+}
+
+/// The war scroll of the match (docs/54-war-scroll.md): its tale, the
+/// moments it would photograph, and the sheet painted and saved, with a
+/// stand-in for the photographs.
+fn scroll(
+    real: &Real,
+    report: &mut Report,
+    source: &gc_replay::Replay,
+    world: &gc_sim::World,
+    chronicle: &Chronicle,
+) {
+    let map = gc_map::Map::from_ground(source.map_tiles, &source.setup().ground);
+    let units: Vec<String> = (crate::conquest::unit_records(&real.data))
+        .map(|u| u.name().to_string())
+        .collect();
+    let began = Instant::now();
+    let (tale, shots) = crate::tale::tell(&crate::tale::Source {
+        chronicle,
+        world,
+        map: &map,
+        parties: &crate::replays::parties(&source.header),
+        units: &units,
+        buildings: &real.table,
+        won: None,
+        me: None,
+        portraits: None,
+        pictured: true,
+    });
+    report.metric(
+        "telling the war scroll's tale",
+        format!("{:.0} ms", began.elapsed().as_secs_f64() * 1e3),
+    );
+    report.check(
+        "the scroll tells of a battle, and each has its moment",
+        !tale.battles.is_empty() && shots.len() == tale.battles.len() + 1,
+    );
+    report.check(
+        "every moment is in the match and on the map",
+        shots.iter().all(|s| {
+            let on = |v: f32| (0.0..map.tiles as f32).contains(&v);
+            s.tick <= source.ticks && on(s.at.x) && on(s.at.y)
+        }),
+    );
+    report.check(
+        "battles are told in the order they were fought",
+        shots.windows(2).all(|w| w[0].tick <= w[1].tick),
+    );
+    let began = Instant::now();
+    let mut sheet = gc_scroll::Scroll::new(&tale);
+    let written = began.elapsed();
+    let photo = gc_scroll::Photo {
+        width: 320,
+        height: 180,
+        rgba: (0..320 * 180u32)
+            .flat_map(|k| [(k % 251) as u8, (k % 113) as u8, (k % 71) as u8, 255])
+            .collect(),
+        ..Default::default()
+    };
+    for k in 0..sheet.scenes.len() {
+        sheet.scene(k, &photo);
+    }
+    let file = sheet.file();
+    report.metric(
+        "the scroll written, then painted and saved",
+        format!(
+            "{} rows in {} ms, {} ms",
+            sheet.canvas.height,
+            written.as_millis(),
+            (began.elapsed() - written).as_millis()
+        ),
+    );
+    report.check("a place for every scene", sheet.scenes.len() == shots.len());
+    report.check(
+        "the picture is a JPEG",
+        file.is_some_and(|f| f.starts_with(&[0xFF, 0xD8]) && f.ends_with(&[0xFF, 0xD9])),
+    );
 }

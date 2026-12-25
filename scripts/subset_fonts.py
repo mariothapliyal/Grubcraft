@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Cut the interface's two faces down to what the game draws.
+"""Cut the interface's two faces, and the war scroll's, down to what the game draws.
 
 Usage: subset_fonts.py CORMORANT_LATIN CORMORANT_LATIN_EXT FIRA_LATIN FIRA_LATIN_EXT
+       subset_fonts.py IM_FELL_ENGLISH
 
 The inputs are the 700 and 500 weight files of the npm packages
 @fontsource/cormorant-sc and @fontsource/fira-sans-condensed (files/*.woff), which
-split each face by script; the two halves are joined here.
+split each face by script; the two halves are joined here. IM Fell English is
+the whole face, IMFeENrm28P.ttf from https://github.com/google/fonts.
 
 Writes crates/gc_type/fonts/*.ttf. Needs fontTools. The digits are pointed
 at the face's lining, tabular figures, so numbers that change keep their width
@@ -46,7 +48,8 @@ def figures(font, feature):
 def cut(source, out):
     font = TTFont(source)
     # Lining figures (Cormorant's own go up and down), then tabular ones.
-    lining, tabular = figures(font, "lnum"), figures(font, "tnum")
+    swaps = "GSUB" in font
+    lining, tabular = (figures(font, f) if swaps else {} for f in ("lnum", "tnum"))
     for table in font["cmap"].tables:
         for code in range(ord("0"), ord("9") + 1):
             if code in table.cmap:
@@ -70,7 +73,7 @@ def join(sources, name):
         for i, source in enumerate(sources):
             parts.append(f"{temp}/{i}.ttf")
             cut(source, parts[-1])
-        font = Merger().merge(parts)
+        font = Merger().merge(parts) if len(parts) > 1 else TTFont(parts[0])
     # A rebuild must give the same bytes.
     font.recalcTimestamp = False
     font["head"].created = font["head"].modified = 3_600_000_000
@@ -78,6 +81,9 @@ def join(sources, name):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 2:
+        join(sys.argv[1:], "im-fell-english.ttf")
+        sys.exit()
     if len(sys.argv) != 5:
         sys.exit(__doc__)
     join(sys.argv[1:3], "cormorant-sc-700.ttf")

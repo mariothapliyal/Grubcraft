@@ -641,6 +641,7 @@ impl Running {
             showroom: _,
             chronicle: _,
             post_game: _,
+            war_scroll: _,
             post_game_targets: _,
             post_game_due: _,
             post_game_auto: _,

@@ -58,6 +58,7 @@ Read in order the first time; afterwards each document stands alone.
 | 50 | [The next level](50-next-level.md) | The plan from the end-to-end read of the code (2026-12-22): where the game stands, measured, and seven waves of work ranked by payoff (freezes and false promises first, then the match on its own core, save and continue, the interface, how battles look and sound, a better opponent, the rules the game has been promising, and a lighter build), with every finding specced in [next-level/](next-level/) |
 | 52 | [Model deliveries](52-model-deliveries.md) | How a hand-made model gets into a pack (2026-12-25): what a delivery holds, the check it must pass, maps of 1K and 2K and their memory budget, plants, and what the renderer must change before any of it is drawn |
 | 53 | [Weather and sky](53-weather-and-sky.md) | The realistic look's sky, clouds, rain, snow, fog and wet or snowy ground (built on the graphics-revamp branch): how the parts fit, the lines that hook them into the renderer, what they cost and what is left |
+| 54 | [The war scroll](54-war-scroll.md) | The ink scroll that tells a finished match: its map, its battles painted from the match itself, heroes, losses, and the picture it saves (built 2026-12-26) |
 | — | [The codebase, area by area](codebase/README.md) | How the code works today: ten pages, one per area, for anyone new to it. Start here before changing code |
 | — | [Glossary](glossary.md) | Terms used across the docs |
 | — | [ADR 0001: Engine and language](adr/0001-engine-and-language.md) | Why a custom Rust engine |
