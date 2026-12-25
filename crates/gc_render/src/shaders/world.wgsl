@@ -1764,7 +1764,8 @@ fn faction_land(xz: vec2<f32>, spread: f32, dist: f32, px: f32) -> Land {
     if covers.y > most { most = covers.y; id = ids.y; }
     if covers.z > most { most = covers.z; id = ids.z; }
     if covers.w > most { id = ids.w; }
-    let kind = u32(round(id * 255.0));
+    // (Its yard is over the kind: land.rs.)
+    let kind = u32(round(id * 255.0)) & 7u;
     var l: Land;
     switch kind {
         case LAND_CLANS: { l = clans_land(xz, px); }

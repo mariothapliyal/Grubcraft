@@ -28,9 +28,9 @@ pub(crate) struct GroundKey {
     /// The quality tier: what counts as deep water, and so what is stored,
     /// depends on it (`deep_water_depth` in world.wgsl).
     pub tier: u8,
-    /// How dry the season is, how wet the ground and how much snow lies,
-    /// each in `weather_step`s.
-    pub weather: [u32; 3],
+    /// How dry the season is, how wet the ground, how much snow lies and how
+    /// far it is into autumn (the fields' crops), each in `weather_step`s.
+    pub weather: [u32; 4],
 }
 
 /// A weather amount (0 to 1) in `steps`. Rain soaks the ground and snow
@@ -287,9 +287,10 @@ pub(crate) struct Marks {
     pub version: u64,
 }
 
-/// How far a change to a tile shows, in tiles: the maps are blurred over a
-/// tile and their edges ragged by a quarter.
-const MARK_REACH: u32 = 2;
+/// How far a change to a tile shows, in tiles, for each `MarkMap`: the maps are
+/// blurred over a tile and their edges ragged by a quarter, and a field on the
+/// Clans' land is there or not by the land at its middle (`fg_field`).
+const MARK_REACH: [u32; 2] = [2, 7];
 
 impl Marks {
     /// Note `map` as sent: `values` (`tiles × tiles` tiles of four bytes),
@@ -297,6 +298,7 @@ impl Marks {
     pub fn sent(&mut self, map: MarkMap, values: Option<&[u8]>, tiles: u32, chunk_tiles: u32) {
         let side = tiles.div_ceil(chunk_tiles);
         let row = tiles as usize * 4;
+        let reach = MARK_REACH[map as usize];
         let old = &mut self.sent[map as usize];
         if old.len() != row * tiles as usize {
             // A new map: everything changed.
@@ -318,8 +320,8 @@ impl Marks {
                 }
                 let (x, y) = (x as u32, y as u32);
                 let near = |v: u32| {
-                    v.saturating_sub(MARK_REACH) / chunk_tiles
-                        ..=((v + MARK_REACH) / chunk_tiles).min(side - 1)
+                    v.saturating_sub(reach) / chunk_tiles
+                        ..=((v + reach) / chunk_tiles).min(side - 1)
                 };
                 for cy in near(y) {
                     for cx in near(x) {
