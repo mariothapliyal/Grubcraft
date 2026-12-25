@@ -17,6 +17,7 @@ use glam::{Vec2, Vec3};
 use crate::camp_marks::push_dashed_ring;
 use crate::faction_powers::cooling_secs;
 use crate::hud::Armed;
+use crate::siege_names::mid;
 use crate::{Running, buildings, color_of, field, from_fx_vec, fx_vec, spread_hash};
 
 /// How long a stone or an arrow is seen in the air before it lands, ticks,
@@ -175,6 +176,21 @@ pub fn called_line(what: Move, ours: bool) -> &'static str {
         (Move::Townsfolk, false) => "The town takes up arms against you",
         (Move::StandFast, true) => "Your men stand fast",
         (Move::StandFast, false) => "The defenders stand fast",
+    }
+}
+
+/// "The Old Wall and the West Farm have fallen", of places by their names.
+fn fallen_line(names: &[&str]) -> String {
+    match names {
+        [] => "The outer ground has fallen".into(),
+        [one] => format!("{one} has fallen"),
+        [first, rest @ .., last] => {
+            let mut line = (*first).to_string();
+            for n in rest {
+                line += &format!(", {}", mid(n));
+            }
+            format!("{line} and {} have fallen", mid(last))
+        }
     }
 }
 
@@ -502,6 +518,25 @@ impl Running {
         }
     }
 
+    /// An act's fall told: what fell ("The Old Wall has fallen"), and what
+    /// it means to the viewer.
+    pub(crate) fn act_fallen(&self, act: u8) -> (String, String) {
+        let names = self.siege_names();
+        let fell: Vec<&str> = (self.world.holdings().iter().zip(&names))
+            .filter(|(h, _)| h.act == act && !h.last && h.kind.is_ground())
+            .map(|(_, n)| n.as_str())
+            .collect();
+        let title = fallen_line(&fell);
+        let side = self.sandbox.side;
+        let attacker = self.world.siege_view().is_some_and(|v| v.attacks(side));
+        let line = if attacker {
+            format!("{title}. That ground is ours for good.")
+        } else {
+            format!("{title}. That ground is lost for good. Fall back!")
+        };
+        (title, line)
+    }
+
     /// The news of the council's moves, of acts fallen and of the clock run
     /// out with the attackers in the keep.
     pub(crate) fn council_news(&self) -> Vec<News> {
@@ -537,6 +572,7 @@ impl Running {
                     },
                     Some(at),
                 )),
+                Event::ActFallen { act } => Some(told(&self.act_fallen(act).1, None)),
                 Event::LastMinute => Some(told(
                     if attacker {
                         "Time is up, but you are in the keep. Hold on!"
@@ -571,6 +607,15 @@ mod tests {
         assert_eq!(detail(m, Ok(()), 0, false), "3500 Grub 400 Marrow");
         assert_eq!(detail(m, Err(Refusal::Cooling), 21, false), "Ready in 2 s");
         assert_eq!(detail(m, Ok(()), 0, true), "Pick a place");
+    }
+
+    #[test]
+    fn an_acts_fall_names_its_places() {
+        assert_eq!(fallen_line(&["The Dyke"]), "The Dyke has fallen");
+        assert_eq!(
+            fallen_line(&["The Dyke", "West Farm", "The Old Wall"]),
+            "The Dyke, West Farm and the Old Wall have fallen"
+        );
     }
 
     #[test]

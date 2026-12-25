@@ -162,6 +162,7 @@ mod tests {
             taken_once: false,
             kind,
             dam_at: None,
+            locked: false,
         }
     }
 
