@@ -794,52 +794,7 @@ pub fn lay_lines(site: &Site, front: Option<(i32, i32)>) -> Option<Layout> {
     lay_with(site, front, false)
 }
 
-/// The minimum cut of a [`Site`] and the town ground inside it, before
-/// its walls are smoothed into lines and curves.
-#[derive(Clone, Debug)]
-pub struct Cut {
-    in_cut: Vec<bool>,
-    inside: Vec<bool>,
-}
-
-impl Cut {
-    /// Whether tile `t` of `site` is inside the cut.
-    pub fn inside(&self, site: &Site, t: (i32, i32)) -> bool {
-        site.index(t).is_some_and(|i| self.inside[i])
-    }
-
-    /// Whether `door` already lies on this cut (or on standing wall) with
-    /// its inside behind it, its outside in front, and its clearway off
-    /// the cut — so pinning `door` on `site` does not need a second
-    /// max-flow cut.
-    pub fn fits_door(&self, site: &Site, door: Door) -> bool {
-        let all_on_cut = door.tiles().into_iter().all(|t| {
-            site.index(t)
-                .is_some_and(|i| self.in_cut[i] || site.ground[i] == Ground::Walled)
-        });
-        let back_in = self.inside(site, door.step(-1));
-        let front_out = site.index(door.step(1)).is_some_and(|i| !self.inside[i]);
-        let way_clear = [-2, -1, 1, 2]
-            .into_iter()
-            .all(|k| site.index(door.step(k)).is_none_or(|i| !self.in_cut[i]));
-        all_on_cut && back_in && front_out && way_clear
-    }
-
-    /// Remove `door`'s tiles from the cut (after [`Site::set_door`] marks
-    /// them [`Ground::Walled`]).
-    pub fn remove_door(&mut self, site: &Site, door: Door) {
-        for t in door.tiles() {
-            if let Some(i) = site.index(t) {
-                self.in_cut[i] = false;
-            }
-        }
-    }
-}
-
-/// Solve the minimum cut on `site` and the town ground inside it, without
-/// building wall curves or lines. `None` when nothing is kept or the kept
-/// ground runs to the square's rim.
-pub fn cut_town(site: &Site) -> Option<Cut> {
+fn lay_with(site: &Site, front: Option<(i32, i32)>, curved: bool) -> Option<Layout> {
     let n = site.ground.len();
     if !site.keep.iter().any(|&k| k) {
         return None;
@@ -850,20 +805,6 @@ pub fn cut_town(site: &Site) -> Option<Cut> {
         in_cut[i] = true;
     }
     let inside = site.spread((0..n).filter(|&i| site.keep[i]), |i| in_cut[i]);
-    Some(Cut { in_cut, inside })
-}
-
-/// Build the wall [`Layout`] from an already-solved [`Cut`] on `site`,
-/// facing `front` and optionally smoothing stretches into curves.
-pub fn layout_from_cut(
-    site: &Site,
-    cut: &Cut,
-    front: Option<(i32, i32)>,
-    curved: bool,
-) -> Option<Layout> {
-    let n = site.ground.len();
-    let in_cut = &cut.in_cut;
-    let inside = &cut.inside;
     // The cut in order round the town (round each part of it, where the
     // cut leaves it in parts), in chains between the cliffs and walls that
     // close the rest; ground that can't be walled now is a gap.
@@ -895,6 +836,7 @@ pub fn layout_from_cut(
         chains.extend(open.take());
         round.extend(edge);
     }
+    let in_cut = &in_cut;
     let gap = |g: Ground| (0..n).filter(move |&i| in_cut[i] && site.ground[i] == g);
     let core = site.core();
     let ok = |t: (i32, i32)| {
@@ -967,27 +909,13 @@ pub fn layout_from_cut(
     Some(layout)
 }
 
-fn lay_with(site: &Site, front: Option<(i32, i32)>, curved: bool) -> Option<Layout> {
-    let cut = cut_town(site)?;
-    layout_from_cut(site, &cut, front, curved)
-}
-
 /// Where the way out of the town toward `toward` (a tile, far off or
 /// near) crosses the ring `layout` laid on `site`, and the way it goes
 /// there: the place for a gate. `None` only when no way leads out (the
 /// ground closes the town of itself, or the ring is closed already).
 pub fn way_out(site: &Site, layout: &Layout, toward: (i32, i32)) -> Option<Door> {
-    way_out_of(site, &layout.town, toward)
-}
-
-/// [`way_out`], against a [`Cut`] before its walls are smoothed into a
-/// [`Layout`].
-pub fn way_out_cut(site: &Site, cut: &Cut, toward: (i32, i32)) -> Option<Door> {
-    way_out_of(site, &cut.inside, toward)
-}
-
-fn way_out_of(site: &Site, inside: &[bool], toward: (i32, i32)) -> Option<Door> {
     let n = site.ground.len();
+    let inside = &layout.town;
     // The shortest ways from the kept ground, walls not yet built aside:
     // from what the ring leaves inside, as a curve or a straightened line
     // may take the edge off it (see `Site::core`), and a way begun out
@@ -1481,68 +1409,6 @@ mod tests {
         let town = s.spread((0..n).filter(|&i| s.keep[i]), |i| laid[i]);
         assert!(!town[s.index(door.step(1)).unwrap()]);
         assert!(town[s.index(door.step(-1)).unwrap()]);
-
-        // Cut-reuse fast path: on-cut gate produces an identical layout without
-        // a second max-flow solve.
-        let mut s_fast = site(&[
-            "...............",
-            "...............",
-            "...............",
-            "...............",
-            "...............",
-            ".....KKKKK.....",
-            ".....KKKKK.....",
-            ".....KKKKK.....",
-            ".....KKKKK.....",
-            ".....KKKKK.....",
-            "...............",
-            "...............",
-            "...............",
-            "...............",
-            "...............",
-        ]);
-        let mut cut = cut_town(&s_fast).unwrap();
-        let fast_door = way_out_cut(&s_fast, &cut, (400, 207)).unwrap();
-        assert_eq!(fast_door, door);
-        assert!(cut.fits_door(&s_fast, fast_door));
-        s_fast.set_door(fast_door);
-        cut.remove_door(&s_fast, fast_door);
-        let l_fast = layout_from_cut(&s_fast, &cut, Some(fast_door.mid), true).unwrap();
-        assert_eq!(l_fast.pieces, l.pieces);
-        assert_eq!(l_fast.closes, l.closes);
-        assert_eq!(l_fast.clear, l.clear);
-
-        // Shifted fallback gate: pushing the gate off the initial cut fails
-        // fits_door cleanly and falls back to lay(&site, ...), still closing
-        // the ring around the pinned gate.
-        let mut s_shift = site(&[
-            "...............",
-            "...............",
-            "...............",
-            "...............",
-            "...............",
-            ".....KKKKK.....",
-            ".....KKKKK.....",
-            ".....KKKKK.....",
-            ".....KKKKK.....",
-            ".....KKKKK.....",
-            "...............",
-            "...............",
-            "...............",
-            "...............",
-            "...............",
-        ]);
-        let cut_shift = cut_town(&s_shift).unwrap();
-        let shifted = Door {
-            mid: (door.mid.0 + 1, door.mid.1),
-            out: door.out,
-        };
-        assert!(!cut_shift.fits_door(&s_shift, shifted));
-        s_shift.set_door(shifted);
-        let l_shift = lay(&s_shift, Some(shifted.mid)).unwrap();
-        assert!(l_shift.closes && closed(&s_shift, &l_shift));
-        assert!(l_shift.town(&s_shift, shifted.step(-1)));
-        assert!(!l_shift.town(&s_shift, shifted.step(1)));
     }
 
     #[test]

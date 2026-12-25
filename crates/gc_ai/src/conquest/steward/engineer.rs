@@ -1236,8 +1236,8 @@ fn lay_works(s: &Sense, look: &Look, home: Vec2, no_gate: &[(i32, i32)]) -> Opti
     let mut site = ring_site(s, look, home)?;
     let toward = super::super::nearest_other_start(s, home).map_or(tile_of(home), tile_of);
     let gate = s.kit.gate();
-    let mut cut = ringwork::cut_town(&site)?;
-    let way = ringwork::way_out_cut(&site, &cut, toward);
+    let mut first = ringwork::lay(&site, None)?;
+    let way = ringwork::way_out(&site, &first, toward);
     // A gate of its own the ring runs through already.
     let standing = look
         .mine
@@ -1250,7 +1250,7 @@ fn lay_works(s: &Sense, look: &Look, home: Vec2, no_gate: &[(i32, i32)]) -> Opti
             } else {
                 ((v.tile.0 + 1, v.tile.1), (0, 1))
             };
-            let side = |k: i32| cut.inside(&site, (mid.0 + along.0 * k, mid.1 + along.1 * k));
+            let side = |k: i32| first.town(&site, (mid.0 + along.0 * k, mid.1 + along.1 * k));
             let out = match (side(-1), side(1)) {
                 (true, false) => along,
                 (false, true) => (-along.0, -along.1),
@@ -1285,17 +1285,13 @@ fn lay_works(s: &Sense, look: &Look, home: Vec2, no_gate: &[(i32, i32)]) -> Opti
     let door = standing.or(new);
     let layout = match door {
         Some(d) => {
-            let reuse = cut.fits_door(&site, d);
             site.set_door(d);
-            if reuse {
-                cut.remove_door(&site, d);
-                ringwork::layout_from_cut(&site, &cut, Some(d.mid), true)
-                    .or_else(|| ringwork::lay(&site, Some(d.mid)))?
-            } else {
-                ringwork::lay(&site, Some(d.mid))?
-            }
+            ringwork::lay(&site, Some(d.mid))?
         }
-        None => ringwork::layout_from_cut(&site, &cut, way.map(|d| d.mid), true)?,
+        None => {
+            first.face(&site, way.map(|d| d.mid));
+            first
+        }
     };
     Some(Works {
         gate: new.map(gate_at),

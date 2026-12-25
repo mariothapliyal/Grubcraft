@@ -171,11 +171,6 @@ pub struct ThicketScratch {
     best: Vec<u32>,
     came: Vec<u32>,
     todo: std::collections::BinaryHeap<std::cmp::Reverse<(u32, usize)>>,
-    corridor_stamp: u32,
-    corridor: Vec<u32>,
-    coarse_cost_stamp: u32,
-    coarse_seen: Vec<u32>,
-    coarse_cost: Vec<u32>,
 }
 
 impl ThicketScratch {
@@ -194,35 +189,6 @@ impl ThicketScratch {
             self.stamp += 1;
         }
         self.stamp
-    }
-
-    /// Prepare the coarse active-corridor mask for `len` blocks.
-    fn prepare_corridor(&mut self, len: usize) -> u32 {
-        if self.corridor.len() < len {
-            self.corridor.resize(len, 0);
-        }
-        if self.corridor_stamp == u32::MAX {
-            self.corridor.fill(0);
-            self.corridor_stamp = 1;
-        } else {
-            self.corridor_stamp += 1;
-        }
-        self.corridor_stamp
-    }
-
-    /// Prepare the lazy coarse-block cost cache for `len` blocks.
-    fn prepare_coarse_cost(&mut self, len: usize) -> u32 {
-        if self.coarse_seen.len() < len {
-            self.coarse_seen.resize(len, 0);
-            self.coarse_cost.resize(len, 0);
-        }
-        if self.coarse_cost_stamp == u32::MAX {
-            self.coarse_seen.fill(0);
-            self.coarse_cost_stamp = 1;
-        } else {
-            self.coarse_cost_stamp += 1;
-        }
-        self.coarse_cost_stamp
     }
 }
 
@@ -904,79 +870,19 @@ impl Terrain {
         if (sx, sy) == (gx, gy) {
             return Vec::new();
         }
-        if self.thicket_step((gy * n + gx) as usize, per_thicket) == NO_WAY {
+        if self.thicket_step_xy(gx, gy, (gy * n + gx) as usize, per_thicket) == NO_WAY {
             return Vec::new();
         }
-        // Small maps run tile-level A* directly without coarse pre-pass overhead.
-        if n <= 64 {
-            return self
-                .thicket_astar_box(
-                    (sx, sy),
-                    (gx, gy),
-                    per_thicket,
-                    (0, 0, n - 1, n - 1),
-                    None,
-                    scratch,
-                )
-                .unwrap_or_default();
-        }
-        // Coarse 4x4 block pre-pass to find the active corridor on large maps.
-        const BLOCK: i32 = 4;
-        const CORRIDOR_PAD: i32 = 4;
-        let cn = (n + BLOCK - 1) / BLOCK;
-        let Some(bounds) = self.thicket_coarse_corridor(
-            (sx / BLOCK, sy / BLOCK),
-            (gx / BLOCK, gy / BLOCK),
-            cn,
-            per_thicket,
-            CORRIDOR_PAD,
-            scratch,
-        ) else {
-            // If no coarse block path exists, no tile path can exist either.
-            return Vec::new();
-        };
-        let mask = Some((cn, scratch.corridor_stamp));
-        if let Some(way) =
-            self.thicket_astar_box((sx, sy), (gx, gy), per_thicket, bounds, mask, scratch)
-        {
-            return way;
-        }
-        // Fallback: thin obstacles inside a coarse block may have blocked the
-        // coarse corridor; try a wider padded bounding box, then the full map.
-        let dist = (sx - gx).abs().max((sy - gy).abs());
-        let pad = 64.max(dist / 2);
-        let wide = (
-            (sx.min(gx) - pad).max(0),
-            (sy.min(gy) - pad).max(0),
-            (sx.max(gx) + pad).min(n - 1),
-            (sy.max(gy) + pad).min(n - 1),
-        );
-        if let Some(way) =
-            self.thicket_astar_box((sx, sy), (gx, gy), per_thicket, wide, None, scratch)
-        {
-            return way;
-        }
-        if wide != (0, 0, n - 1, n - 1) {
-            return self
-                .thicket_astar_box(
-                    (sx, sy),
-                    (gx, gy),
-                    per_thicket,
-                    (0, 0, n - 1, n - 1),
-                    None,
-                    scratch,
-                )
-                .unwrap_or_default();
-        }
-        Vec::new()
+        // Exact tile-level A* using generation-stamped scratch buffers.
+        self.thicket_astar((sx, sy), (gx, gy), per_thicket, scratch)
     }
 
-    /// Cost to step onto tile `t`, in tenths of an open tile (`u32::MAX` when
-    /// impassable), with thicket priced at `per_thicket` open tiles.
+    /// Cost to step onto tile `(x, y)` (row-major index `t`), in tenths of an
+    /// open tile (`u32::MAX` when impassable), with thicket priced at
+    /// `per_thicket` open tiles.
     #[inline]
-    fn thicket_step(&self, t: usize, per_thicket: u32) -> u32 {
-        let (x, y) = self.tile_cell(t);
-        let c = (y * self.side + x) as usize;
+    fn thicket_step_xy(&self, x: i32, y: i32, t: usize, per_thicket: u32) -> u32 {
+        let c = (y * CELLS_PER_TILE * self.side + x * CELLS_PER_TILE) as usize;
         if self.growth[t] == Growth::Thicket as u8 {
             match self.under[c] {
                 // Rock or deep water under it: clearing opens no way.
@@ -992,249 +898,63 @@ impl Terrain {
         }
     }
 
-    /// Coarse 4x4 block A* pre-pass. Marks blocks within `pad` of the coarse
-    /// path in `scratch.corridor` and returns the tight tile bounding box
-    /// `(x0, y0, x1, y1)`, or `None` if no coarse path exists.
-    fn thicket_coarse_corridor(
+    /// Exact tile-level A* from `start` to `goal` using generation-stamped
+    /// `scratch` buffers, returning the thicket tiles along the cheapest path.
+    fn thicket_astar(
         &self,
         start: (i32, i32),
         goal: (i32, i32),
-        cn: i32,
         per_thicket: u32,
-        pad: i32,
         scratch: &mut ThicketScratch,
-    ) -> Option<(i32, i32, i32, i32)> {
+    ) -> Vec<(i32, i32)> {
         use std::cmp::Reverse;
-        const BLOCK: i32 = 4;
         let n = self.map_tiles as i32;
-        let total = (cn * cn) as usize;
-        let stamp = scratch.prepare(total);
-        let cost_stamp = scratch.prepare_coarse_cost(total);
+        let stamp = scratch.prepare((n * n) as usize);
 
-        let block_cost = |bx: i32, by: i32, scratch: &mut ThicketScratch| -> u32 {
-            let bi = (by * cn + bx) as usize;
-            if scratch.coarse_seen[bi] == cost_stamp {
-                return scratch.coarse_cost[bi];
-            }
-            let x0 = bx * BLOCK;
-            let y0 = by * BLOCK;
-            let x1 = (x0 + BLOCK).min(n);
-            let y1 = (y0 + BLOCK).min(n);
-            let mut open_min = NO_WAY;
-            let mut thicket_min = NO_WAY;
-            let mut open_n = 0u32;
-            let mut thicket_n = 0u32;
-            for y in y0..y1 {
-                let row = (y * n) as usize;
-                for x in x0..x1 {
-                    let t = row + x as usize;
-                    let c = self.thicket_step(t, per_thicket);
-                    if c == NO_WAY {
-                        continue;
-                    }
-                    if self.growth[t] == Growth::Thicket as u8 {
-                        thicket_min = thicket_min.min(c);
-                        thicket_n += 1;
-                    } else {
-                        open_min = open_min.min(c);
-                        open_n += 1;
-                    }
-                }
-            }
-            let cost = if open_n == 0 && thicket_n == 0 {
-                NO_WAY
-            } else if open_n == 0 {
-                thicket_min.saturating_mul(BLOCK as u32)
-            } else if thicket_n == 0 {
-                open_min.saturating_mul(BLOCK as u32)
-            } else {
-                let num = u64::from(open_n) * u64::from(open_min)
-                    + u64::from(thicket_n) * u64::from(thicket_min);
-                let avg = num * BLOCK as u64 / u64::from(open_n + thicket_n);
-                avg.min(u64::from(u32::MAX - 1)) as u32
-            };
-            scratch.coarse_seen[bi] = cost_stamp;
-            scratch.coarse_cost[bi] = cost;
-            cost
-        };
         let (sx, sy) = start;
         let (gx, gy) = goal;
-        let s_idx = (sy * cn + sx) as usize;
-        let g_idx = (gy * cn + gx) as usize;
+        let s_idx = (sy * n + sx) as usize;
+        let g_idx = (gy * n + gx) as usize;
         let guess = |x: i32, y: i32| -> u32 {
             let (dx, dy) = ((x - gx).unsigned_abs(), (y - gy).unsigned_abs());
-            40 * dx.max(dy) + 16 * dx.min(dy)
+            10 * dx.max(dy) + 4 * dx.min(dy)
         };
+
         scratch.seen[s_idx] = stamp;
         scratch.best[s_idx] = 0;
         scratch.came[s_idx] = s_idx as u32;
         scratch.todo.push(Reverse((guess(sx, sy), s_idx)));
 
         let mut found = false;
-        while let Some(Reverse((f, b))) = scratch.todo.pop() {
-            if b == g_idx {
+        while let Some(Reverse((f, idx))) = scratch.todo.pop() {
+            if idx == g_idx {
                 found = true;
                 break;
             }
-            let d = scratch.best[b];
-            let (x, y) = (b as i32 % cn, b as i32 / cn);
-            if f > d.saturating_add(guess(x, y)) {
-                continue;
-            }
-            let mut card_ok = [false; 4];
-            for (ci, &(dx, dy)) in STEPS[..4].iter().enumerate() {
-                let (nx, ny) = (x + dx, y + dy);
-                if nx < 0 || ny < 0 || nx >= cn || ny >= cn {
-                    continue;
-                }
-                let c = block_cost(nx, ny, scratch);
-                if c == NO_WAY {
-                    continue;
-                }
-                card_ok[ci] = true;
-                let u = (ny * cn + nx) as usize;
-                let nd = d.saturating_add(c);
-                if scratch.seen[u] != stamp || nd < scratch.best[u] {
-                    scratch.seen[u] = stamp;
-                    scratch.best[u] = nd;
-                    scratch.came[u] = b as u32;
-                    scratch
-                        .todo
-                        .push(Reverse((nd.saturating_add(guess(nx, ny)), u)));
-                }
-            }
-            // Diagonals: STEPS[4..8] = [(1,1), (1,-1), (-1,1), (-1,-1)]
-            // Cardinal indices: 0:(1,0), 1:(-1,0), 2:(0,1), 3:(0,-1)
-            const DIAG_CARD: [(usize, usize); 4] = [(0, 2), (0, 3), (1, 2), (1, 3)];
-            for (di, &(dx, dy)) in STEPS[4..].iter().enumerate() {
-                let (c1, c2) = DIAG_CARD[di];
-                if !card_ok[c1] || !card_ok[c2] {
-                    continue;
-                }
-                let (nx, ny) = (x + dx, y + dy);
-                let c = block_cost(nx, ny, scratch);
-                if c == NO_WAY {
-                    continue;
-                }
-                let c = c.saturating_mul(14) / 10;
-                let u = (ny * cn + nx) as usize;
-                let nd = d.saturating_add(c);
-                if scratch.seen[u] != stamp || nd < scratch.best[u] {
-                    scratch.seen[u] = stamp;
-                    scratch.best[u] = nd;
-                    scratch.came[u] = b as u32;
-                    scratch
-                        .todo
-                        .push(Reverse((nd.saturating_add(guess(nx, ny)), u)));
-                }
-            }
-        }
-        if !found {
-            return None;
-        }
-        let cgen = scratch.prepare_corridor(total);
-        let (mut min_bx, mut min_by) = (cn - 1, cn - 1);
-        let (mut max_bx, mut max_by) = (0, 0);
-        let mut b = g_idx;
-        loop {
-            let (bx, by) = (b as i32 % cn, b as i32 / cn);
-            let x0 = (bx - pad).max(0);
-            let y0 = (by - pad).max(0);
-            let x1 = (bx + pad).min(cn - 1);
-            let y1 = (by + pad).min(cn - 1);
-            min_bx = min_bx.min(x0);
-            min_by = min_by.min(y0);
-            max_bx = max_bx.max(x1);
-            max_by = max_by.max(y1);
-            for py in y0..=y1 {
-                let row = (py * cn) as usize;
-                for px in x0..=x1 {
-                    scratch.corridor[row + px as usize] = cgen;
-                }
-            }
-            if b == s_idx {
-                break;
-            }
-            b = scratch.came[b] as usize;
-        }
-        Some((
-            min_bx * BLOCK,
-            min_by * BLOCK,
-            ((max_bx + 1) * BLOCK - 1).min(n - 1),
-            ((max_by + 1) * BLOCK - 1).min(n - 1),
-        ))
-    }
-
-    /// Tile-level A* restricted to `bounds` `(x0, y0, x1, y1)` and optionally
-    /// to active coarse 4x4 blocks `(cn, corridor_gen)`. Returns `None` if no
-    /// path reaches `goal` within the restriction.
-    fn thicket_astar_box(
-        &self,
-        start: (i32, i32),
-        goal: (i32, i32),
-        per_thicket: u32,
-        bounds: (i32, i32, i32, i32),
-        corridor: Option<(i32, u32)>,
-        scratch: &mut ThicketScratch,
-    ) -> Option<Vec<(i32, i32)>> {
-        use std::cmp::Reverse;
-        let n = self.map_tiles as i32;
-        let (x0, y0, x1, y1) = bounds;
-        let bw = x1 - x0 + 1;
-        let bh = y1 - y0 + 1;
-        let stamp = scratch.prepare((bw * bh) as usize);
-
-        let local = |x: i32, y: i32| ((y - y0) * bw + (x - x0)) as usize;
-        let (sx, sy) = start;
-        let (gx, gy) = goal;
-        let s_loc = local(sx, sy);
-        let g_loc = local(gx, gy);
-        let guess = |x: i32, y: i32| -> u32 {
-            let (dx, dy) = ((x - gx).unsigned_abs(), (y - gy).unsigned_abs());
-            10 * dx.max(dy) + 4 * dx.min(dy)
-        };
-
-        scratch.seen[s_loc] = stamp;
-        scratch.best[s_loc] = 0;
-        scratch.came[s_loc] = s_loc as u32;
-        scratch.todo.push(Reverse((guess(sx, sy), s_loc)));
-
-        let mut found = false;
-        while let Some(Reverse((f, loc))) = scratch.todo.pop() {
-            if loc == g_loc {
-                found = true;
-                break;
-            }
-            let d = scratch.best[loc];
-            let x = x0 + (loc as i32 % bw);
-            let y = y0 + (loc as i32 / bw);
+            let d = scratch.best[idx];
+            let x = idx as i32 % n;
+            let y = idx as i32 / n;
             if f > d + guess(x, y) {
                 continue;
             }
             let mut card_ok = [false; 4];
             for (ci, &(dx, dy)) in STEPS[..4].iter().enumerate() {
                 let (nx, ny) = (x + dx, y + dy);
-                if nx < x0 || ny < y0 || nx > x1 || ny > y1 {
+                if nx < 0 || ny < 0 || nx >= n || ny >= n {
                     continue;
                 }
-                if let Some((cn, cgen)) = corridor
-                    && scratch.corridor[((ny / 4) * cn + (nx / 4)) as usize] != cgen
-                {
-                    continue;
-                }
-                let u_tile = (ny * n + nx) as usize;
-                let c = self.thicket_step(u_tile, per_thicket);
+                let u = (ny * n + nx) as usize;
+                let c = self.thicket_step_xy(nx, ny, u, per_thicket);
                 if c == NO_WAY {
                     continue;
                 }
                 card_ok[ci] = true;
-                let u_loc = local(nx, ny);
                 let nd = d + c;
-                if scratch.seen[u_loc] != stamp || nd < scratch.best[u_loc] {
-                    scratch.seen[u_loc] = stamp;
-                    scratch.best[u_loc] = nd;
-                    scratch.came[u_loc] = loc as u32;
-                    scratch.todo.push(Reverse((nd + guess(nx, ny), u_loc)));
+                if scratch.seen[u] != stamp || nd < scratch.best[u] {
+                    scratch.seen[u] = stamp;
+                    scratch.best[u] = nd;
+                    scratch.came[u] = idx as u32;
+                    scratch.todo.push(Reverse((nd + guess(nx, ny), u)));
                 }
             }
             const DIAG_CARD: [(usize, usize); 4] = [(0, 2), (0, 3), (1, 2), (1, 3)];
@@ -1244,43 +964,34 @@ impl Terrain {
                     continue;
                 }
                 let (nx, ny) = (x + dx, y + dy);
-                if let Some((cn, cgen)) = corridor
-                    && scratch.corridor[((ny / 4) * cn + (nx / 4)) as usize] != cgen
-                {
-                    continue;
-                }
-                let u_tile = (ny * n + nx) as usize;
-                let c = self.thicket_step(u_tile, per_thicket);
+                let u = (ny * n + nx) as usize;
+                let c = self.thicket_step_xy(nx, ny, u, per_thicket);
                 if c == NO_WAY {
                     continue;
                 }
                 let c = c * 14 / 10;
-                let u_loc = local(nx, ny);
                 let nd = d + c;
-                if scratch.seen[u_loc] != stamp || nd < scratch.best[u_loc] {
-                    scratch.seen[u_loc] = stamp;
-                    scratch.best[u_loc] = nd;
-                    scratch.came[u_loc] = loc as u32;
-                    scratch.todo.push(Reverse((nd + guess(nx, ny), u_loc)));
+                if scratch.seen[u] != stamp || nd < scratch.best[u] {
+                    scratch.seen[u] = stamp;
+                    scratch.best[u] = nd;
+                    scratch.came[u] = idx as u32;
+                    scratch.todo.push(Reverse((nd + guess(nx, ny), u)));
                 }
             }
         }
         if !found {
-            return None;
+            return Vec::new();
         }
         let mut way = Vec::new();
-        let mut loc = g_loc;
-        while loc != s_loc {
-            let x = x0 + (loc as i32 % bw);
-            let y = y0 + (loc as i32 / bw);
-            let t = (y * n + x) as usize;
-            if self.growth[t] == Growth::Thicket as u8 {
-                way.push((x, y));
+        let mut idx = g_idx;
+        while idx != s_idx {
+            if self.growth[idx] == Growth::Thicket as u8 {
+                way.push((idx as i32 % n, idx as i32 / n));
             }
-            loc = scratch.came[loc] as usize;
+            idx = scratch.came[idx] as usize;
         }
         way.reverse();
-        Some(way)
+        way
     }
 
     /// The cheapest way from `from` to `to` where ground within so many
@@ -1596,10 +1307,8 @@ mod tests {
                 .is_empty()
         );
 
-        // Force generation wraparound on all stamp counters.
+        // Force generation wraparound.
         scratch.stamp = u32::MAX;
-        scratch.corridor_stamp = u32::MAX;
-        scratch.coarse_cost_stamp = u32::MAX;
         assert_eq!(
             solid.thicket_on_way_with(from, to, 12, &mut scratch),
             through
@@ -1611,67 +1320,33 @@ mod tests {
                 .is_empty()
         );
 
-        // Large-map equivalence (exercises the 4x4 coarse pre-pass and corridor):
-        // compare coarse-to-fine against unbounded full-map A*.
+        // Large-map equivalence: compare scratch-reusing thicket_on_way_with
+        // against fresh thicket_on_way, including across generation wraparound.
         let (lfrom, lto) = (Vec2::new(10.5, 48.5), Vec2::new(86.5, 48.5));
         let large_solid = hedge_sized(96, 46..49, 0..0);
         let large_gap = hedge_sized(96, 46..49, 32..36);
-        let mut ref_scratch = ThicketScratch::default();
-        let ref_solid = large_solid
-            .thicket_astar_box(
-                (10, 48),
-                (86, 48),
-                12,
-                (0, 0, 95, 95),
-                None,
-                &mut ref_scratch,
-            )
-            .unwrap_or_default();
-        let ref_gap = large_gap
-            .thicket_astar_box(
-                (10, 48),
-                (86, 48),
-                12,
-                (0, 0, 95, 95),
-                None,
-                &mut ref_scratch,
-            )
-            .unwrap_or_default();
-        let ref_gap_cheap = large_gap
-            .thicket_astar_box(
-                (10, 48),
-                (86, 48),
-                2,
-                (0, 0, 95, 95),
-                None,
-                &mut ref_scratch,
-            )
-            .unwrap_or_default();
+        let ref_solid = large_solid.thicket_on_way(lfrom, lto, 12);
+        let ref_gap = large_gap.thicket_on_way(lfrom, lto, 12);
+        let ref_gap_cheap = large_gap.thicket_on_way(lfrom, lto, 2);
+        assert_eq!(ref_solid.len(), 3);
+        assert!(ref_gap.is_empty());
+        assert_eq!(ref_gap_cheap.len(), 3);
         assert_eq!(
-            large_solid
-                .thicket_on_way_with(lfrom, lto, 12, &mut scratch)
-                .len(),
-            ref_solid.len()
+            large_solid.thicket_on_way_with(lfrom, lto, 12, &mut scratch),
+            ref_solid
         );
         assert_eq!(
             large_gap.thicket_on_way_with(lfrom, lto, 12, &mut scratch),
             ref_gap
         );
         assert_eq!(
-            large_gap
-                .thicket_on_way_with(lfrom, lto, 2, &mut scratch)
-                .len(),
-            ref_gap_cheap.len()
+            large_gap.thicket_on_way_with(lfrom, lto, 2, &mut scratch),
+            ref_gap_cheap
         );
-        // Wraparound on the large-map coarse pass too.
         scratch.stamp = u32::MAX;
-        scratch.corridor_stamp = u32::MAX;
-        scratch.coarse_cost_stamp = u32::MAX;
         assert_eq!(
-            large_solid
-                .thicket_on_way_with(lfrom, lto, 12, &mut scratch)
-                .len(),
-            ref_solid.len()
+            large_solid.thicket_on_way_with(lfrom, lto, 12, &mut scratch),
+            ref_solid
         );
         assert_eq!(
             large_gap.thicket_on_way_with(lfrom, lto, 12, &mut scratch),
