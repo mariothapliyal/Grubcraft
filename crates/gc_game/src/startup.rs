@@ -148,7 +148,7 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
                     .ok(),
             );
-            if !renderer.set_ui_portraits(gc_art::portraits()) {
+            if !renderer.set_ui_portraits(crate::data::portraits()) {
                 logln!("grubcraft: portraits off: the embedded atlas can't be read");
             }
             renderer.set_detail(
