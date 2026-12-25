@@ -61,7 +61,7 @@ fn stores_line(percent: u32) -> String {
     format!("Defenders' stores: {percent}%")
 }
 
-/// A beacon's line in the panel: "Beacon: unlit", "Beacon lit: relief in
+/// A beacon's line in the panel: "Relief: beacon unlit", "Beacon lit: relief in
 /// 3:12" (`left` ticks to go), "Relief has come", or "No relief came"
 /// (`came`: how many of its regiments came, once its time came).
 pub fn beacon_line(lit: bool, came: Option<u8>, left: u32) -> String {
@@ -72,7 +72,7 @@ pub fn beacon_line(lit: bool, came: Option<u8>, left: u32) -> String {
     } else if lit {
         format!("Beacon lit: relief in {}", crate::company_ui::clock(left))
     } else {
-        "Beacon: unlit".to_string()
+        "Relief: beacon unlit".to_string()
     }
 }
 
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn the_beat_lines_say_where_each_stands() {
-        assert_eq!(beacon_line(false, None, 0), "Beacon: unlit");
+        assert_eq!(beacon_line(false, None, 0), "Relief: beacon unlit");
         assert_eq!(beacon_line(true, Some(0), 0), "No relief came");
         assert_eq!(relief_news(false, 0), "The relief never came");
         assert_eq!(

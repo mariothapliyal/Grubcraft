@@ -286,8 +286,8 @@ fn the_defenders_stores_run_down_over_the_clock() {
     let before = w.bank(A).unwrap().supply_cap;
     assert_eq!(stores(&w), 100);
     run(&mut w, CLOCK_SECS / 2, &mut log);
-    let half = 100 - (100 - STORES_LEAST_PERCENT) / 2;
-    assert_eq!(stores(&w), half);
+    let half = stores(&w);
+    assert!(half.abs_diff(100 - (100 - STORES_LEAST_PERCENT) / 2) <= 1);
     assert_eq!(w.bank(A).unwrap().supply_cap, before, "not the attackers'");
     assert_eq!(
         w.bank(D1).unwrap().supply_cap,

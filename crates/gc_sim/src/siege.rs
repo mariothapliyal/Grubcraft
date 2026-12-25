@@ -9,6 +9,8 @@
 //!   [`SiegeSetup::attacker_percent`] of that, and every holding pays its
 //!   holder [`HOLDING_GRUB_PER_MIN`] and [`HOLDING_MARROW_PER_MIN`] on top.
 //!   Grub is cut by upkeep as gathered Grub is.
+//! - **The stores.** The defenders are shut in: their chest and supply cap
+//!   run down evenly to [`STORES_LEAST_PERCENT`] over the starting clock.
 //! - **Holdings** (the map's objectives) are taken as a Shrine is: a side's
 //!   standing regiments within [`TAKE_TILES`] for [`TAKE_SECS`] seconds,
 //!   with no hostile regiment as near; regiments up on a walkway don't
