@@ -81,19 +81,24 @@ pub const CARAVAN: &str = "Grubfolk Caravan";
 
 /// The model a unit called `name` is drawn with, by `find`: the creep's own
 /// if the pack has it, else [`model_name`]'s.
-pub fn model_for<M>(name: &str, find: impl Fn(&str) -> Option<M>) -> Option<M> {
+fn model_for<M>(name: &str, find: impl Fn(&str) -> Option<M>) -> Option<M> {
     let own = OWN.iter().find(|(unit, _)| *unit == name);
     find(own.map_or(name, |&(_, own)| own)).or_else(|| find(model_name(name)))
 }
 
 /// The model name a unit called `name` is drawn with in a pack that has none
 /// of the creeps' own (and in its portrait): its own, or for a creep the
-/// faction model it borrows. [`model_for`] is what the field shows.
+/// faction model it borrows. [`model_of`] is what the field shows.
 pub fn model_name(name: &str) -> &str {
     BORROWED
         .iter()
         .find(|(unit, _)| *unit == name)
         .map_or(name, |&(_, borrowed)| borrowed)
+}
+
+/// The model of `models` a unit called `name` is drawn with ([`model_for`]).
+pub fn model_of(models: &gc_assets::model::Models<'_>, name: &str) -> Option<usize> {
+    model_for(name, |n| models.by_name(n))
 }
 
 /// Maps this many tiles a side or more (Large) have the Old Mouth.

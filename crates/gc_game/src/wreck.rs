@@ -20,6 +20,11 @@ const LETS_GO: f32 = 0.7;
 /// Pieces a building breaks into at most.
 const MOST_PIECES: usize = 40;
 
+/// What a hall leaves standing of a shell all in one piece, in tiles.
+const SHELL_LEFT: f32 = 1.2;
+/// The same of a tower's shaft: men walk over where it stood.
+const SHAFT_LEFT: f32 = 0.45;
+
 /// One piece, in its building's own space (tiles, +z its front).
 #[derive(Clone, Copy, Debug)]
 struct Part {
@@ -133,11 +138,22 @@ impl Wreck {
             // The footing it stood on stays where it is.
             let footing = p.centre.y - p.half.y < 0.15 && p.half.x * p.half.z > 0.45 * broadest;
             if footing {
+                // A hall's whole shell (a Hive's, all one piece) slumps to a
+                // low ruin, and a tower's shaft to a stub, further askew.
+                let (left, askew) = if p.half.x.min(p.half.z) > 1.1 {
+                    (SHELL_LEFT, 0.02)
+                } else {
+                    (SHAFT_LEFT, 0.05)
+                };
+                let slumps = (p.centre.y + p.half.y - left).max(0.0);
+                let t = (age - LETS_GO * r(5)).max(0.0);
+                let down = (0.25 * GRAVITY * t * t).min(slumps);
+                let lean = down * askew * (1.0 + r(3));
                 return Lying {
                     model: p.model,
                     pos: centre,
-                    lift: -(2.2 * p.half.y + 0.2) * sunk,
-                    tip: [0, 0],
+                    lift: -down - (2.2 * p.half.y + 0.2) * sunk,
+                    tip: [(lean * 255.0) as u8, (r(1) * 255.0) as u8],
                 };
             }
             // A panel or post standing on edge goes over flat, toward its
@@ -208,6 +224,23 @@ mod tests {
     }
 
     #[test]
+    fn a_towers_shaft_comes_down_with_its_top() {
+        let table = Table::new(&crate::data::load());
+        let all = Wrecks::new(&table, &crate::models::load().unwrap());
+        for name in ["Watchtower", "Horoku Tower"] {
+            let Some(wreck) = all.of(table.named(name)).filter(|w| w.breaks()) else {
+                continue;
+            };
+            let skip = usize::from(wreck.stump.is_some());
+            let down = wreck.lying(Vec2::ZERO, Vec2::Y, None, 9.0, 0.0, false, 7);
+            for (p, l) in wreck.parts.iter().zip(down.skip(skip)) {
+                let top = if l.tip[0] < 64 { p.half.y } else { 0.0 };
+                assert!(height(p, &l) + top < 1.6, "{name}: {p:?} {l:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_building_starts_whole_and_ends_as_a_low_heap_about_its_place() {
         let table = Table::new(&crate::data::load());
         let all = Wrecks::new(&table, &crate::models::load().unwrap());
@@ -230,7 +263,8 @@ mod tests {
         for (p, l) in wreck.parts.iter().zip(&down) {
             let y = height(p, l);
             assert!(
-                y > -0.1 && y < (0.6 * high).max(p.half.y + 0.5),
+                y + p.half.y > 0.5 * SHELL_LEFT.min(p.half.y)
+                    && y < (0.6 * high).max(p.half.y + 0.5),
                 "{y} of {high}"
             );
         }

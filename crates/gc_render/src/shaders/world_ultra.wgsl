@@ -678,36 +678,6 @@ fn ur_kit_hue(i: i32) -> vec3<f32> {
     return m / luma(m);
 }
 
-// The habitat whose ground lies at `at` (tiles, already wobbled) and how much
-// of it: the one that covers most of the four tiles around the point, fading
-// out where habitats cover less than half of them. A plain nearest lookup drew the tiles'
-// own corners: a saw's teeth where bone dust met grass.
-fn ug_habitat(at: vec2<f32>) -> vec2<f32> {
-    let p = at - 0.5;
-    let c = vec2<i32>(floor(p));
-    let f = fract(p);
-    let kind = vec4<u32>(
-        look_byte(c),
-        look_byte(c + vec2<i32>(1, 0)),
-        look_byte(c + vec2<i32>(0, 1)),
-        look_byte(c + vec2<i32>(1, 1)),
-    ) & vec4<u32>(15u);
-    if all(kind == kind.xxxx) {
-        return vec2<f32>(f32(kind.x), 1.0);
-    }
-    let w = vec4<f32>((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
-    var best = vec2<f32>(0.0);
-    for (var i = 0; i < 4; i++) {
-        let k = kind[i];
-        let share = dot(w, select(vec4<f32>(0.0), vec4<f32>(1.0), kind == vec4<u32>(k)));
-        if k > 0u && share > best.y {
-            best = vec2<f32>(f32(k), share);
-        }
-    }
-    let all_of_them = dot(w, select(vec4<f32>(0.0), vec4<f32>(1.0), kind > vec4<u32>(0u)));
-    return vec2<f32>(best.x, smoothstep(0.3, 0.7, all_of_them));
-}
-
 // How far behind the top kit (in share) the second may be and not be read (it
 // fades out over the last 0.2 of that), and the weight of the kits' relief in
 // the blend (the ground's formula).
@@ -721,6 +691,24 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
     r.n = normalize(mix(a.n, b.n, t));
     r.h = mix(a.h, b.h, t);
     return r;
+}
+
+// The habitat pattern at `at` (tiles) and how much of it there is (0 to 1),
+// from the four tiles about it: it gives way to its neighbours over a tile,
+// not along the tile's edge.
+fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
+    let corner = floor(at - 0.5);
+    let f = at - 0.5 - corner;
+    let four = vec4<u32>(textureGather(3, ground_look, soft_sampler, (corner + 1.0) / tiles) * 255.0 + 0.5) & vec4<u32>(15u);
+    let share = vec4<f32>((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
+    var best = vec2<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let own = dot(share, select(vec4<f32>(0.0), vec4<f32>(1.0), four == vec4<u32>(four[i])));
+        if four[i] > 0u && own > best.y {
+            best = vec2<f32>(f32(four[i]), own);
+        }
+    }
+    return vec2<f32>(best.x, smoothstep(0.15, 0.7, best.y));
 }
 
 // ==== declare
@@ -741,11 +729,17 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
         var pat = 0u;
         var hg = Habitat(vec3<f32>(0.0), 0.0, 0.0);
         if has_look {
-            let lies = ug_habitat(look_at);
-            pat = u32(lies.x);
+            pat = look & 15u;
+            var cover = 1.0;
+            if REAL {
+                let near = ug_pattern(look_at, look_tiles);
+                pat = u32(near.x);
+                cover = near.y;
+            }
             if pat > 0u {
                 hg = habitat_ground(pat, xz, pixel);
-                hg.k *= lies.y;
+                hg.k = hg.k * cover;
+                hg.wet = hg.wet * cover;
             }
         }
         // Layer 5 is mud (brown) or, under the damp habitat, the damp's green.
@@ -764,7 +758,7 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
             case GROUND_GRAVEL: { pri[6] = clamp(hg.k * 1.2, 0.0, 1.0); }
             case GROUND_MOSS: { pri[8] = clamp(hg.k * 1.8, 0.0, 1.0); }
             case GROUND_BOG: { pri[8] = hg.k * 0.5; }
-            case GROUND_RIPPLE: { pri[9] = hg.k * 0.7; }
+            case GROUND_RIPPLE: { pri[9] = hg.k * select(0.7, 1.25, REAL); }
             case GROUND_HEATHER, GROUND_STRAW, GROUND_FLOWERS: { pri[2] = hg.k * 0.6; }
             default: {}
         }
@@ -929,6 +923,15 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
                     wet = hg.wet;
                 }
                 case GROUND_DAMP: { wet = hg.wet; }
+                case GROUND_RIPPLE, GROUND_CRUST, GROUND_BONE, GROUND_STRAW: {
+                    if !REAL {
+                        albedo = mix(albedo, hg.albedo, hg.k);
+                    } else if pat != GROUND_RIPPLE {
+                        // Paint, on the surface under it. (Sand is its layer.)
+                        albedo = mix(albedo, real_earth(hg.albedo) * (0.55 + 0.9 * ug_h), hg.k * 0.8);
+                    }
+                    wet = hg.wet;
+                }
                 default: {
                     albedo = mix(albedo, hg.albedo, hg.k);
                     wet = hg.wet;

@@ -104,7 +104,7 @@ fn widest_body(data: &gc_data::GameData, models: &Models<'_>) -> (f32, String) {
         .filter(|u| u.flags & UNIT_FLYING == 0 && u.class() != Class::Air)
         .map(|u| {
             // The model the game draws for it (a creep may borrow one).
-            let across = crate::creeps::model_for(u.name(), |n| models.by_name(n)).map_or_else(
+            let across = crate::creeps::model_of(models, u.name()).map_or_else(
                 || crate::fx_to_f32(u.stats.file_spacing()),
                 |m| {
                     (models.close_vertices(m))
