@@ -283,6 +283,9 @@ pub struct Atmosphere {
     /// Whether this match's season has been drawn yet: its first frame
     /// starts with the season's frost and ice, not easing in from bare.
     seasons_seen: bool,
+    /// Whether the match has seen its first spring out, after which winters
+    /// leave their snow.
+    past_spring: bool,
     storm: Storm,
     /// The sky the match has now, which the weather and the light follow
     /// until F12 (weather) or F9 (look) takes them over, or `--weather` or
@@ -459,6 +462,7 @@ impl Atmosphere {
             ice: 0.0,
             season_flag: None,
             seasons_seen: false,
+            past_spring: false,
             storm: Storm::new(),
             sky: None,
             weather_preview: false,
@@ -639,6 +643,7 @@ impl Atmosphere {
         self.leaving = (Weather::Clear, 0.0);
         self.ice = 0.0;
         self.seasons_seen = false;
+        self.past_spring = false;
         self.storm = Storm::new();
     }
 
@@ -717,7 +722,13 @@ impl Atmosphere {
         // Snow settles while it falls and stays while it eases, melts slowly
         // once it has stopped and quickly under rain. Winter's frost is a
         // thin snow that lies whatever the weather: the least it melts to.
-        let frost = year.map_or(0.0, |y| y.winter * WINTER_SNOW);
+        // The year opens on the edge of a winter this match never had: its
+        // first spring is green, not half thawed.
+        self.past_spring |= self.season_flag.is_some()
+            || (self.sky.and_then(|sky| sky.year)).is_some_and(|at| at >= 1.0);
+        let frost = year
+            .filter(|_| self.past_spring)
+            .map_or(0.0, |y| y.winter * WINTER_SNOW);
         if !self.seasons_seen && year.is_some() {
             // A match joined or opened in winter starts frozen and frosted.
             self.seasons_seen = true;

@@ -15,6 +15,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from faction_common import lin_to_srgb, resize_wrap, smoothstep, srgb_to_lin  # noqa: E402
+
 N = 2048
 OUT = 1024
 LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
@@ -30,15 +33,6 @@ MAP_NAMES = ("Color", "NormalGL", "Roughness", "AmbientOcclusion", "Displacement
 
 # ---------- colour and file helpers ----------
 
-def srgb_to_lin(c):
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).astype(np.float32)
-
-
-def lin_to_srgb(lin):
-    lin = np.clip(lin, 0.0, 1.0)
-    return np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(lin, 1 / 2.4) - 0.055).astype(np.float32)
-
-
 def hexcol(h):
     """'#rrggbb' sRGB -> linear RGB triple."""
     return srgb_to_lin(np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], np.float32) / 255.0)
@@ -48,60 +42,26 @@ def luma(rgb):
     return (rgb @ LUMA).astype(np.float32)
 
 
-def resize_wrap(a, out):
-    """Resize a periodic (tileable) H x W or H x W x C float array to out x out with Lanczos.
-    The input is wrapped by a margin before filtering and the margin is cropped after, so the
-    filter sees the neighbouring tile at every edge and the result still tiles without a seam."""
-    h = a.shape[0]
-    scale = out / h
-    p = 32                                               # margin in input pixels (even, so it scales exactly)
-    if a.ndim == 2:
-        a = a[..., None]
-        squeeze = True
-    else:
-        squeeze = False
-    ap = np.pad(a, ((p, p), (p, p), (0, 0)), mode="wrap")
-    t = int(round((h + 2 * p) * scale))
-    q = int(round(p * scale))
-    chans = []
-    for c in range(ap.shape[2]):
-        im = Image.fromarray(ap[..., c].astype(np.float32)).resize((t, t), Image.LANCZOS)
-        chans.append(np.asarray(im, np.float32)[q:q + out, q:q + out])
-    res = np.stack(chans, -1)
-    return res[..., 0] if squeeze else res
-
-
 def read_rgb(path):
     """JPG -> float HxWx3 in 0..1 (values as stored, not linearised), N x N."""
     arr = np.asarray(Image.open(path).convert("RGB"), np.float32) / 255.0
-    return arr if arr.shape[0] == N else resize_wrap(arr, N)
+    return arr if arr.shape[0] == N else resize_wrap(arr, N, 32)
 
 
 def read_gray(path):
     arr = np.asarray(Image.open(path).convert("L"), np.float32) / 255.0
-    return arr if arr.shape[0] == N else resize_wrap(arr, N)
+    return arr if arr.shape[0] == N else resize_wrap(arr, N, 32)
 
 
 def to8(x):
     return np.clip(x * 255.0 + 0.5, 0, 255).astype(np.uint8)
 
 
-def down(a):
-    """N x N (or N x N x C) float -> OUT x OUT, tile-safe Lanczos."""
-    return resize_wrap(a.astype(np.float32), OUT)
-
-
 # ---------- periodic noise and filters ----------
 
-_FREQ = {}
-
-
-def freq(n=N):
-    if n not in _FREQ:
-        f = np.fft.fftfreq(n).astype(np.float32)
-        fy, fx = np.meshgrid(f, f, indexing="ij")
-        _FREQ[n] = np.sqrt(fx * fx + fy * fy)
-    return _FREQ[n]
+_f = np.fft.fftfreq(N).astype(np.float32)
+_fy, _fx = np.meshgrid(_f, _f, indexing="ij")
+FREQ = np.sqrt(_fx * _fx + _fy * _fy)
 
 
 def zscore(a):
@@ -110,7 +70,7 @@ def zscore(a):
 
 def pnoise(rng, beta=2.0):
     """Periodic noise, power spectrum ~ f^-beta, zero mean and unit std. Larger beta = smoother."""
-    f = np.maximum(freq(), 1.0 / N)
+    f = np.maximum(FREQ, 1.0 / N)
     spec = np.fft.fft2(rng.standard_normal((N, N)).astype(np.float32))
     spec *= f ** (-beta / 2.0)
     spec[0, 0] = 0
@@ -119,13 +79,8 @@ def pnoise(rng, beta=2.0):
 
 def gblur(a, sigma):
     """Periodic Gaussian blur, sigma in pixels."""
-    g = np.exp(-2.0 * (np.pi * sigma * freq(a.shape[0])) ** 2).astype(np.float32)
+    g = np.exp(-2.0 * (np.pi * sigma * FREQ) ** 2).astype(np.float32)
     return np.fft.ifft2(np.fft.fft2(a) * g).real.astype(np.float32)
-
-
-def sstep(e0, e1, x):
-    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
-    return (t * t * (3.0 - 2.0 * t)).astype(np.float32)
 
 
 def normal_from_height(h, strength):
@@ -212,15 +167,15 @@ def make_frost(rng, src):
     gx = 0.5 * (np.roll(m, -1, 1) - np.roll(m, 1, 1))
     gy = 0.5 * (np.roll(m, -1, 0) - np.roll(m, 1, 0))
     gm = np.sqrt(gx * gx + gy * gy)
-    rim = sstep(0.004, 0.02, gblur(gm, 3.0))             # curled, brighter plate rims
-    gap = 1.0 - sstep(0.08, 0.20, m)                      # darker soil in the cracks
-    salt = sstep(0.30, 0.65, m) * (1 - 0.7 * gap)         # salt crust on the plates
+    rim = smoothstep(0.004, 0.02, gblur(gm, 3.0))             # curled, brighter plate rims
+    gap = 1.0 - smoothstep(0.08, 0.20, m)                      # darker soil in the cracks
+    salt = smoothstep(0.30, 0.65, m) * (1 - 0.7 * gap)         # salt crust on the plates
 
     soil = hexcol("#1f2430")                              # blue-grey soil in the gaps
     crust = hexcol("#d4d2e4")                             # grey-lavender crust, low saturation
     albedo = soil + (crust - soil) * salt[..., None]
     albedo += (0.35 * rim * salt)[..., None] * np.array([1.0, 1.0, 1.05], np.float32)
-    sparkle = sstep(1.6, 2.6, pnoise(rng, 0.7))           # crystal grain glints
+    sparkle = smoothstep(1.6, 2.6, pnoise(rng, 0.7))           # crystal grain glints
     albedo *= (1 + 0.05 * pnoise(rng, 1.0) + 0.10 * sparkle)[..., None]
 
     # feathery hoarfrost needles along the rims, drawn as short curved strokes
@@ -274,17 +229,17 @@ def make_plates(rng, src):
     G = 5
     F1, F2, cid = voronoi(rng, G, X0 + wx, Y0 + wy)
     de = 0.5 * (F2 - F1)
-    crack = 1.0 - sstep(1.2, 2.8, de)
-    bev = sstep(2.5, 12.0, de)
+    crack = 1.0 - smoothstep(1.2, 2.8, de)
+    bev = smoothstep(2.5, 12.0, de)
 
     # secondary hairline cracks that stop inside the plates
     Fh1, Fh2, _ = voronoi(rng, 9, X0 + wx * 0.5, Y0 + wy * 0.5)
-    hair = (1.0 - sstep(0.8, 1.8, 0.5 * (Fh2 - Fh1))) * sstep(-0.4, 0.4, pnoise(rng, 2.4))
+    hair = (1.0 - smoothstep(0.8, 1.8, 0.5 * (Fh2 - Fh1))) * smoothstep(-0.4, 0.4, pnoise(rng, 2.4))
 
     # a few plates broken into shards by a further straight-ish split
     broken = (rng.random(G * G) < 0.15)
     F31, F32, _ = voronoi(rng, 3, X0, Y0)
-    split = (1.0 - sstep(1.2, 3.0, 0.5 * (F32 - F31))) * broken[cid]
+    split = (1.0 - smoothstep(1.2, 3.0, 0.5 * (F32 - F31))) * broken[cid]
 
     tone = rng.uniform(0, 1, G * G).astype(np.float32)[cid]
     A = hexcol("#4c5160")                                 # grey slate
@@ -296,7 +251,7 @@ def make_plates(rng, src):
     fracture = np.maximum(np.maximum(crack, 0.8 * hair), 0.8 * split)
     albedo = albedo * (1 - fracture)[..., None] + dark * fracture[..., None]
 
-    floor = 0.05 + 0.03 * sstep(-1, 1, pnoise(rng, 2.0))
+    floor = 0.05 + 0.03 * smoothstep(-1, 1, pnoise(rng, 2.0))
     plate_h = 0.60 + 0.12 * rng.uniform(0, 1, G * G).astype(np.float32)[cid]
     bev_all = bev * (1 - 0.8 * np.maximum(0.8 * hair, 0.8 * split))
     h = floor + (plate_h - floor) * bev_all
@@ -304,7 +259,7 @@ def make_plates(rng, src):
     h = np.clip(h, 0.0, 1.0).astype(np.float32)
     normal = normal_from_height(h, 8.0)
 
-    rough_plate = 0.17 + 0.10 * sstep(-1.5, 1.5, cloud) + 0.02 * tone
+    rough_plate = 0.17 + 0.10 * smoothstep(-1.5, 1.5, cloud) + 0.02 * tone
     rough = rough_plate * (1 - fracture) + 0.80 * fracture
     cav = h - gblur(h, 6)
     ao = (1.0 - 0.55 * fracture) * np.clip(1.0 + 3.0 * cav, 0.5, 1.0)
@@ -317,7 +272,7 @@ def make_shards(rng, src=None):
     rock = hexcol("#262b35")                              # dark blue-grey rock between clusters
     grain = pnoise(rng, 1.3)
     albedo = rock * (1 + 0.08 * grain)[..., None]
-    H = (0.06 + 0.025 * sstep(-1, 1, grain)).astype(np.float32)
+    H = (0.06 + 0.025 * smoothstep(-1, 1, grain)).astype(np.float32)
     R = np.clip(0.42 + 0.08 * grain, 0.30, 0.55).astype(np.float32)
     C = albedo.astype(np.float32).copy()
 
@@ -419,12 +374,12 @@ def save_set(name, maps, outroot, previewdir, src_texts):
     alb = maps["albedo"]
     alb = alb * (target / float(luma(alb).mean()))
     alb = np.clip(alb, 0.0, 1.0)
-    alb_s = down(alb)
-    nrm = down(maps["normal"])
+    alb_s = resize_wrap(alb, OUT, 32)
+    nrm = resize_wrap(maps["normal"], OUT, 32)
     nrm = nrm / np.linalg.norm(nrm, axis=-1, keepdims=True)
-    rough_s = np.clip(down(maps["rough"]), 0, 1)
-    ao_s = np.clip(down(maps["ao"]), 0, 1)
-    disp_s = np.clip(down(maps["disp"]), 0, 1)
+    rough_s = np.clip(resize_wrap(maps["rough"], OUT, 32), 0, 1)
+    ao_s = np.clip(resize_wrap(maps["ao"], OUT, 32), 0, 1)
+    disp_s = np.clip(resize_wrap(maps["disp"], OUT, 32), 0, 1)
 
     Image.fromarray(to8(lin_to_srgb(alb_s))).save(d / f"{name}_Color.jpg", quality=95)
     Image.fromarray(to8(0.5 + 0.5 * nrm)).save(d / f"{name}_NormalGL.jpg", quality=95)
@@ -439,7 +394,7 @@ def save_set(name, maps, outroot, previewdir, src_texts):
           f"rough {rough_s.min():.2f}-{rough_s.max():.2f}, disp {disp_s.min():.2f}-{disp_s.max():.2f}")
 
 
-def source_note(name, sources):
+def source_note(name, srcroot):
     lines = [f"{name}: made by our own script (tools/ground_textures/faction_choir.py, seed {SEED[name]}), "
              "numpy and pillow only, seeded and periodic. Height, cracks, Voronoi plates, needles and "
              "shards, normals and AO are the script's own work."]
@@ -448,19 +403,10 @@ def source_note(name, sources):
         lines.append("CC0 sets used as the starting point (recoloured and reworked by the script):")
         for sid in ids:
             lines.append("")
-            lines.append(sources[sid].read_text().rstrip())
+            lines.append((srcroot / f"polyhaven_{sid}" / "SOURCE.txt").read_text().rstrip())
     else:
         lines.append("No scanned set used.")
     return "\n".join(lines) + "\n"
-
-
-def load_sources(sources_dir):
-    found = {}
-    for sid in {s for ids in SOURCE_IDS.values() for s in ids}:
-        d = Path(sources_dir) / f"polyhaven_{sid}"
-        found[sid] = d / "SOURCE.txt"
-        found[sid + "_dir"] = d
-    return found
 
 
 def main():
@@ -470,16 +416,15 @@ def main():
     srcroot = Path(sys.argv[2])
     previewdir = Path(sys.argv[3])
     names = sys.argv[4:] or list(BUILDERS)
-    sourcefiles = load_sources(srcroot)
     for name in names:
         print(name)
         rng = np.random.default_rng(SEED[name])
         src = {}
         for sid in SOURCE_IDS[name]:
-            d = sourcefiles[sid + "_dir"]
+            d = srcroot / f"polyhaven_{sid}"
             src[sid] = {m: next(d.glob(f"*_{m}.jpg")) for m in MAP_NAMES}
         maps = BUILDERS[name](rng, src) if src else BUILDERS[name](rng)
-        texts = source_note(name, sourcefiles)
+        texts = source_note(name, srcroot)
         save_set(name, maps, outroot, previewdir, texts)
 
 

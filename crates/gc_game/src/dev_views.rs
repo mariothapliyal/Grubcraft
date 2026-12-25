@@ -196,6 +196,7 @@ impl Running {
     /// off once they stand.
     fn stage_scene(&mut self) {
         let frame = self.stats.frames;
+        self.raze_scene(frame);
         if frame != 0 && frame != 20 {
             return;
         }
@@ -296,6 +297,30 @@ impl Running {
             .map(|(name, at)| (name, from_fx_vec(at)))
             .chain(lands_of(&self.heightmap))
             .collect()
+    }
+
+    /// `GC_RAZE=FRAME[,NAME]`: bring every building down at that frame (or
+    /// every one called that), to look at them falling.
+    fn raze_scene(&mut self, frame: u64) {
+        let Ok(text) = std::env::var("GC_RAZE") else {
+            return;
+        };
+        let (at, name) = text.split_once(',').unwrap_or((&text, ""));
+        if at.parse() != Ok(frame) {
+            return;
+        }
+        let doomed: Vec<_> = (self.world.structures().into_iter())
+            .flat_map(gc_sim::Structures::iter)
+            .filter(|s| name.is_empty() || self.buildings.name(s.building) == name)
+            .map(|s| (s.handle, s.owner))
+            .collect();
+        for (structure, player) in doomed {
+            self.siege.fallen(structure);
+            self.human_orders.push(gc_sim::PlayerCommand {
+                player,
+                command: gc_sim::Command::RemoveStructure { structure },
+            });
+        }
     }
 
     /// Put the camera at this frame's view.

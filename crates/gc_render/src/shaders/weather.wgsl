@@ -177,7 +177,7 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
         // Sheets of rain, long across the wind and quick along it.
         let across = vec2<f32>(dot(lifted, WIND_DIR), dot(lifted, vec2<f32>(-WIND_DIR.y, WIND_DIR.x)));
         let sheet = wx(vec2<f32>(across.x / 46.0 - g.misc.y * 0.11, across.y / 130.0)).r;
-        through *= 1.0 - raining * 0.30 * smoothstep(0.46, 0.72, sheet) * (1.0 - exp(-dist * 0.03));
+        through *= 1.0 - raining * 0.17 * smoothstep(0.42, 0.80, sheet) * (1.0 - exp(-dist * 0.03));
     }
     return 1.0 - through;
 }
@@ -277,7 +277,15 @@ fn snow_blanket(xz: vec2<f32>, lying: f32) -> f32 {
         return 0.0;
     }
     let n = wx(xz / 41.0).b * 0.6 + wx(xz / 9.3 + 0.21).b * 0.4;
-    let edge = mix(0.86, 0.02, sqrt(lying * wx_kept_edge(xz, lying)));
+    let kept = lying * wx_kept_edge(xz, lying);
+    let edge = mix(0.86, 0.02, sqrt(kept));
+    if REAL {
+        // A little snow is a thin crust the grass stands through, ragged and
+        // fading out at its rim; only a lot of it is white to a clean edge.
+        let much = smoothstep(0.12, 0.7, kept);
+        let ragged = n + (wx(xz / 2.7 + 0.37).b - 0.5) * 0.22 * (1.0 - much);
+        return smoothstep(edge, edge + mix(0.34, 0.13, much), ragged) * mix(0.55, 1.0, much);
+    }
     return smoothstep(edge, edge + 0.13, n);
 }
 
@@ -299,14 +307,17 @@ fn wx_snow(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     if white <= 0.0 {
         return r;
     }
-    white *= smoothstep(0.0, 0.05, snow_lying(look_byte(vec2<i32>(xz))));
+    let lying = snow_lying(look_byte(vec2<i32>(xz)));
+    white *= smoothstep(0.0, 0.05, lying);
     if white <= 0.0 {
         return r;
     }
     let e = max(0.35, pixel * 1.5);
     let h = wx_drift(xz);
+    // The wind cuts drifts in deep snow; a thin or melting patch lies flat.
+    let deep = select(1.0, mix(0.15, 0.7, smoothstep(0.35, 0.9, lying)), REAL);
     let slope = vec2<f32>(wx_drift(xz + vec2<f32>(e, 0.0)) - h, wx_drift(xz + vec2<f32>(0.0, e)) - h) / e;
-    r.n = normalize(m.n - vec3<f32>(slope.x, 0.0, slope.y) * (1.25 * white));
+    r.n = normalize(m.n - vec3<f32>(slope.x, 0.0, slope.y) * (1.25 * white * deep));
     // Fresh on the crests, old and blue in the hollows.
     let fresh = smoothstep(0.55, 1.1, h);
     var c = mix(vec3<f32>(0.60, 0.68, 0.81), vec3<f32>(0.86, 0.88, 0.92), fresh);

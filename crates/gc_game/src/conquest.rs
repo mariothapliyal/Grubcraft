@@ -377,6 +377,10 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
         map_seed,
         ..LobbySettings::default()
     };
+    // `GC_FOES=same`, a dev knob: everyone plays your faction.
+    let alike = std::env::var("GC_FOES").is_ok_and(|v| v == "same");
+    // `GC_LEVEL=0..3`, another: the computer players' level.
+    let level = std::env::var("GC_LEVEL").ok().and_then(|v| v.parse().ok());
     // A made map's size caps its players, as in the lobby.
     let players = lobby.max_players().max(2);
     let slots = (0..players)
@@ -387,12 +391,17 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
             } else {
                 SlotKind::Ai
             };
+            slot.ai_level = level.unwrap_or(slot.ai_level);
             slot.name = if i == 0 {
                 settings.player_name.clone()
             } else {
                 format!("AI {}", i + 1)
             };
-            slot.faction = Faction::ALL[(settings.faction.index() + i) % Faction::ALL.len()];
+            slot.faction = if alike {
+                settings.faction
+            } else {
+                Faction::ALL[(settings.faction.index() + i) % Faction::ALL.len()]
+            };
             slot.color = (settings.player_color + i as u8) % COLORS;
             slot.team = i as u8;
             slot

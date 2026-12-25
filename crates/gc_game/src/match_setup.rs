@@ -1051,7 +1051,11 @@ impl Running {
             }
         });
         self.tell_minds();
-        self.start_zoom(80.0);
+        self.start_zoom(if gc_render::Renderer::realistic() {
+            58.0
+        } else {
+            80.0
+        });
         self.cut_to(self.own_place(me));
         self.lay_out(c.desk);
     }
@@ -1125,7 +1129,11 @@ impl Running {
         let focus = start.unwrap_or_else(|| self.own_place(me));
         self.camera.focus = focus;
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
-        self.start_zoom(80.0);
+        self.start_zoom(if gc_render::Renderer::realistic() {
+            58.0
+        } else {
+            80.0
+        });
     }
 
     /// Seat the sides of a restaged battle as they were named in its
