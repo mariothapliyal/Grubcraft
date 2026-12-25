@@ -793,7 +793,7 @@ mod tests {
             ui.begin_frame(UiInput::default(), screen);
             v.frame(&mut ui, false);
             ui.end_frame();
-            for q in &ui.draw.quads {
+            for q in ui.draw.quads.iter().filter(|q| !q.is_soft()) {
                 let right = i32::from(q.pos[0]) + i32::from(q.size[0]);
                 let bottom = i32::from(q.pos[1]) + i32::from(q.size[1]);
                 assert!(right <= screen.0 && bottom <= screen.1, "{screen:?} {q:?}");

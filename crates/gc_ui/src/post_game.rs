@@ -643,7 +643,7 @@ mod tests {
     /// The glyphs drawn, bold and shadowed text counted once.
     fn glyphs(ui: &Ui) -> Vec<Quad> {
         let mut out: Vec<Quad> = Vec::new();
-        for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
+        for q in ui.draw.quads.iter().filter(|q| q.ch().is_some()) {
             let again = out.iter().any(|o| {
                 o.ch() == q.ch()
                     && o.size[1] == q.size[1]
@@ -822,7 +822,7 @@ mod tests {
                 frame(&mut s, &mut ui, screen, UiInput::default());
                 let l = layout(screen, 5);
                 let banner_w = text_width("Victory", 2) + 40;
-                let banner = Rect::new(l.panel.x + 24 - 3, 0, banner_w + 6, l.panel.y + 60);
+                let banner = Rect::new(l.panel.x + 8, 0, banner_w, l.panel.y + 60);
                 let g: Vec<Rect> = glyphs(&ui)
                     .iter()
                     .map(quad_rect)

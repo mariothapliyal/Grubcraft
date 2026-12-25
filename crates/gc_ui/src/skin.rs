@@ -4,7 +4,7 @@
 //! The other half of the codes is `crates/gc_render/src/ui_text/skin.rs`.
 //! Docs: docs/08-ui-ux.md#visual-style.
 
-use crate::draw::{Color, DrawList, Rect};
+use crate::draw::{Color, DrawList, Quad, Rect, SOLID};
 
 /// A look quad's code is `parameter << 21 | FIRST + kind`, in the numbers
 /// no character has.
@@ -76,6 +76,27 @@ pub enum Fade {
 
 /// White: a part as it was baked.
 pub const PLAIN: Color = [255; 4];
+
+impl Quad {
+    /// What a look quad draws, one of the kinds above.
+    fn kind(&self) -> Option<u32> {
+        (self.glyph & 0x001f_ffff)
+            .checked_sub(FIRST)
+            .filter(|&k| k <= SWEEP)
+    }
+
+    /// Whether this is a shadow, a glow or a wash of light: it has no edge
+    /// and may reach outside what it belongs to.
+    pub fn is_soft(&self) -> bool {
+        matches!(self.kind(), Some(SHADE | FADE | INNER))
+    }
+
+    /// Whether this is a filled shape that hides what is under it.
+    pub fn is_filled(&self) -> bool {
+        let shape = self.glyph == SOLID || matches!(self.kind(), Some(FILL | STUFF));
+        shape && self.color[3] > 200
+    }
+}
 
 impl DrawList {
     fn look(&mut self, r: Rect, kind: u32, param: u32, color: Color) {

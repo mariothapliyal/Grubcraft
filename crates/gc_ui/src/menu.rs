@@ -2523,10 +2523,15 @@ mod tests {
                 k += 1;
             }
             let (a, b) = (q[i], q[j - 1]);
-            found.push((
+            let at = (
                 (i32::from(a.pos[0]) + i32::from(b.pos[0]) + i32::from(b.size[0])) / 2,
                 i32::from(a.pos[1]) + i32::from(a.size[1]) / 2,
-            ));
+            );
+            // A title or a button's word is drawn again over its shadow.
+            let near = |&(x, y): &(i32, i32)| (x - at.0).abs() <= 1 && (y - at.1).abs() <= 2;
+            if !found.last().is_some_and(near) {
+                found.push(at);
+            }
         }
         found
     }
@@ -2601,7 +2606,7 @@ mod tests {
     #[test]
     fn every_screen_has_a_title_banner_and_a_hint() {
         let mut h = Harness::new();
-        assert!(h.has("GRUBCRAFT") && h.has("Command regiments"));
+        assert!(h.has("Command regiments"));
         h.click("Play with friends");
         assert!(h.has("Host a game, or join one"));
         h.click("Back");
@@ -2671,14 +2676,19 @@ mod tests {
                 .filter(|q| q.glyph == crate::draw::SOLID)
                 .map(|q| q.color)
                 .collect();
-        assert!(solid.contains(&theme::LINEN) && solid.contains(&theme::MADDER));
-        assert!(!solid.contains(&theme::PANEL));
+        assert!(!solid.contains(&theme::SCRIM), "the land shows behind it");
     }
 
     #[test]
     fn main_menu_has_the_expected_buttons() {
         let h = Harness::new();
-        for t in ["GRUBCRAFT", "Play", "Sandbox", "Settings", "Exit"] {
+        for t in [
+            "Play with friends",
+            "Skirmish",
+            "Sandbox",
+            "Settings",
+            "Exit",
+        ] {
             assert!(h.has(t) || h.has("Quit"), "{t}");
         }
         assert!(!h.has("Resume"));
@@ -4302,7 +4312,7 @@ mod tests {
                 } else if wanted.is_some() {
                     assert!(picture_quads(&h.ui.draw) > 0, "{size:?}");
                 }
-                for q in &h.ui.draw.quads {
+                for q in h.ui.draw.quads.iter().filter(|q| !q.is_soft()) {
                     let right = i32::from(q.pos[0]) + i32::from(q.size[0]);
                     let bottom = i32::from(q.pos[1]) + i32::from(q.size[1]);
                     assert!(right <= size.0 && bottom <= size.1, "{size:?}: {q:?}");
@@ -4376,7 +4386,7 @@ mod tests {
                 h.ui.begin_frame(UiInput::default(), size);
                 h.menu.frame(&mut h.ui);
                 h.ui.end_frame();
-                for q in &h.ui.draw.quads {
+                for q in h.ui.draw.quads.iter().filter(|q| !q.is_soft()) {
                     let right = i32::from(q.pos[0]) + i32::from(q.size[0]);
                     let bottom = i32::from(q.pos[1]) + i32::from(q.size[1]);
                     assert!(
@@ -4463,7 +4473,7 @@ mod tests {
                 h.ui.end_frame();
                 crate::text_check::text_keeps_to_its_place(what, &h.ui.draw, screen);
                 crate::text_check::no_text_is_half_covered(what, &h.ui.draw, screen);
-                let foot = (h.ui.draw.quads.iter())
+                let foot = (h.ui.draw.quads.iter().filter(|q| !q.is_soft()))
                     .map(|q| i32::from(q.pos[1]) + i32::from(q.size[1]))
                     .max();
                 assert!(foot <= Some(screen.1), "{what} at {screen:?}: {foot:?}");

@@ -404,8 +404,8 @@ mod tests {
     #[test]
     fn the_strength_bar_reads_on_the_plates_ink() {
         use crate::color_check::contrast;
-        assert!(contrast(STRONG, theme::INK) > 6.0);
-        assert!(contrast(WEAK, theme::INK) > 4.5);
+        assert!(contrast(STRONG, theme::EDGE) > 6.0);
+        assert!(contrast(WEAK, theme::EDGE) > 4.5);
         assert!(contrast(STRONG, GONE) > 3.0);
         assert!(contrast(WEAK, GONE) > 2.0);
         assert!(contrast(theme::LINEN, GONE) > 4.5);

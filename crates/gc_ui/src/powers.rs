@@ -197,16 +197,14 @@ mod tests {
         let ready = frame(&[button(SlotState::Ready)], HudInput::default()).2;
         let armed = frame(&[button(SlotState::Armed)], HudInput::default()).2;
         let blocked = frame(&[button(SlotState::Blocked)], HudInput::default()).2;
-        // Back, four border sides, and a quad a letter of "F2", "Overclock"
+        // The button, and a quad a letter of "F2", "Overclock"
         // and "20 Resonance".
         let letters = "F2Overclock20Resonance".len();
         assert!(ready.quads.len() > letters, "{}", ready.quads.len());
         let has = |d: &DrawList, c| d.quads.iter().any(|q| q.color == c);
-        assert!(has(&armed, theme::WELD) && !has(&ready, theme::WELD));
-        let (cloth, edge, _) = slot_colors(SlotState::Blocked, false);
-        for dim in [cloth, edge] {
-            assert!(has(&blocked, dim) && !has(&ready, dim));
-        }
+        assert!(has(&armed, theme::LINEN) && !has(&ready, theme::LINEN));
+        let (dim, ..) = slot_colors(SlotState::Blocked, false);
+        assert!(has(&blocked, dim) && !has(&ready, dim));
         assert!(has(&ready, theme::INK) && !has(&blocked, theme::INK));
     }
 

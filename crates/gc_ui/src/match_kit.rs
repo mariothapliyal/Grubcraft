@@ -1286,13 +1286,13 @@ mod tests {
             r.draw
                 .quads
                 .iter()
-                .any(|q| q.glyph == SOLID && q.color == lit)
+                .any(|q| q.ch().is_none() && q.color == lit)
         );
         assert!(
             !r.draw
                 .quads
                 .iter()
-                .any(|q| q.glyph == SOLID && q.color == PingKind::Danger.color())
+                .any(|q| q.ch().is_none() && q.color == PingKind::Danger.color())
         );
     }
 

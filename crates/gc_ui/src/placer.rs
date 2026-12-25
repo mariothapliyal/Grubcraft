@@ -338,7 +338,7 @@ fn strip(
         } else {
             let fill = match (down, hot, chosen) {
                 (true, _, _) => theme::CLOTH_DOWN,
-                (_, _, true) => [128, 84, 34, 255],
+                (_, _, true) => theme::CHOSEN,
                 (_, true, _) => theme::CLOTH_HOT,
                 _ => theme::CLOTH,
             };
@@ -548,7 +548,7 @@ pub(crate) fn draw(
         let chosen = i == p.current;
         let fill = match (down, hot, chosen) {
             (true, _, _) => theme::CLOTH_DOWN,
-            (_, _, true) => [128, 84, 34, 255],
+            (_, _, true) => theme::CHOSEN,
             (_, true, _) => theme::CLOTH_HOT,
             _ => theme::CLOTH,
         };
@@ -765,12 +765,12 @@ mod tests {
         assert_eq!(events, vec![HudEvent::TogglePlacer]);
     }
 
-    /// Whether a weld-coloured quad fills most of row `i`.
+    /// Whether a gold quad fills most of row `i`.
     fn lit(d: &DrawList, panel: Rect, t: Tier, i: usize) -> bool {
         let r = row_rect(panel, t, &PlacePicker::default(), i);
         d.quads.iter().any(|q| {
             let (x, y) = (i32::from(q.pos[0]), i32::from(q.pos[1]));
-            q.color == theme::WELD
+            q.color == theme::CHOSEN
                 && x >= r.x
                 && y >= r.y
                 && x < r.right()
@@ -843,7 +843,7 @@ mod tests {
             last = t;
             // Nothing is drawn outside the panel (a lit side's halo aside).
             let d = frame(field, &p, HudInput::default()).2;
-            for q in &d.quads {
+            for q in d.quads.iter().filter(|q| !q.is_soft()) {
                 let (x, y) = (i32::from(q.pos[0]), i32::from(q.pos[1]));
                 let (qr, qb) = (x + i32::from(q.size[0]), y + i32::from(q.size[1]));
                 assert!(

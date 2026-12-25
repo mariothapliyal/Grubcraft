@@ -985,7 +985,7 @@ pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) 
         SlotState::Off | SlotState::Blocked => (theme::CLOTH_OFF, dim_ink(), muted_ink()),
         SlotState::Ready if hot => (theme::CLOTH_HOT, theme::WELD, theme::LINEN),
         SlotState::Ready => (theme::CLOTH, theme::EDGE, theme::INK),
-        SlotState::Armed => ([128, 84, 34, 255], theme::WELD_HI, theme::LINEN),
+        SlotState::Armed => (theme::CHOSEN, theme::WELD_HI, theme::LINEN),
     }
 }
 
@@ -3099,7 +3099,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
 /// right of `field`, `top` pixels down. Returns its rectangle.
 fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) -> Option<Rect> {
     const PAD: i32 = 18;
-    const ROW: i32 = 18;
+    const ROW: i32 = 17;
     const GAP: i32 = 22;
     let groups = help_groups(scroll.sandbox_tools);
     let widths: Vec<(i32, i32)> = groups
@@ -4225,7 +4225,8 @@ mod tests {
                     assert!(!hud.wants(screen, middle), "nothing selected, no tray");
                     assert!(d.quads.iter().all(|q| {
                         let x = i32::from(q.pos[0]);
-                        i32::from(q.pos[1]) < layout.bar.y - 40
+                        q.is_soft()
+                            || i32::from(q.pos[1]) < layout.bar.y - 40
                             || x < layout.map_island.right() + 8
                             || x >= layout.grid_island.x - 8
                     }));
@@ -4789,14 +4790,14 @@ mod tests {
         }
         assert_ne!(blocked, short);
         assert_ne!(blocked, locked);
-        // Only the Grub is short, so the Marrow keeps its ink.
+        // Only the Grub is short, so the Marrow keeps its colour.
         let inks = price_parts("150/20", [true, false], theme::INK);
         assert_eq!(
             inks,
             [
-                ("150", theme::MADDER),
+                ("150", theme::BAD_INK),
                 ("/", theme::INK),
-                ("20", theme::INK)
+                ("20", theme::MARROW)
             ]
         );
         // A bare slot draws its faint edge and nothing else.
@@ -4914,7 +4915,7 @@ mod tests {
             0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2]) + 0.05
         };
         let (back, _, text) = slot_colors(SlotState::Blocked, false);
-        let contrast = light(back) / light(text);
+        let contrast = light(text) / light(back);
         assert!(contrast > 4.4, "{contrast}");
         assert_ne!(back, slot_colors(SlotState::Ready, false).0);
     }
@@ -4929,6 +4930,8 @@ mod tests {
 
     fn top_bar() -> TopBar {
         TopBar {
+            grub_rate: 0,
+            marrow_rate: 0,
             grub: 1240,
             marrow: 185,
             supply_used: 64,
@@ -5000,17 +5003,17 @@ mod tests {
         let mut hud = Hud::default();
         let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], with_top(top)).1;
         let roomy = bar(top_bar());
-        assert_eq!(in_top_bar(&roomy, theme::MADDER), 0);
+        assert_eq!(in_top_bar(&roomy, theme::BAD_INK), 0);
         let full = bar(TopBar {
             supply_used: 90,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::MADDER), bold("90/90"));
+        assert_eq!(in_top_bar(&full, theme::BAD_INK), bold("90/90"));
         let taxed = bar(TopBar {
             upkeep_percent: 80,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&taxed, theme::MADDER), bold("80%"));
+        assert_eq!(in_top_bar(&taxed, theme::BAD_INK), bold("80%"));
     }
 
     #[test]
@@ -5033,8 +5036,8 @@ mod tests {
             larva_room: 3,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&empty, theme::MADDER), bold("0/3"));
-        assert_eq!(in_top_bar(&plain, theme::MADDER), 0);
+        assert_eq!(in_top_bar(&empty, theme::BAD_INK), bold("0/3"));
+        assert_eq!(in_top_bar(&plain, theme::BAD_INK), 0);
     }
 
     #[test]
@@ -5066,8 +5069,8 @@ mod tests {
             chords: 1,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::WODE), bold("100/100"));
-        assert_eq!(in_top_bar(&plain, theme::WODE), 0);
+        assert_eq!(in_top_bar(&full, theme::GOOD_INK), bold("100/100"));
+        assert_eq!(in_top_bar(&plain, theme::GOOD_INK), 0);
     }
 
     #[test]
@@ -5096,8 +5099,8 @@ mod tests {
             honor: Some(100),
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::WODE), bold("100/100"));
-        assert_eq!(in_top_bar(&clans, theme::WODE), 0);
+        assert_eq!(in_top_bar(&full, theme::GOOD_INK), bold("100/100"));
+        assert_eq!(in_top_bar(&clans, theme::GOOD_INK), 0);
     }
 
     #[test]
@@ -5126,8 +5129,8 @@ mod tests {
             tithe: Some(250),
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::WODE), bold("250/250"));
-        assert_eq!(in_top_bar(&concord, theme::WODE), 0);
+        assert_eq!(in_top_bar(&full, theme::GOOD_INK), bold("250/250"));
+        assert_eq!(in_top_bar(&concord, theme::GOOD_INK), 0);
     }
 
     /// A frame with the mouse at `mouse` and the clock at `now_ms`.
@@ -5882,7 +5885,7 @@ mod tests {
         };
         let (ev, _) = run_with(&mut Hud::default(), click, &cards[..1], extras(one));
         assert!(ev.is_empty());
-        // The chosen chip is weld yellow.
+        // The chosen chip is gold.
         let (_, d) = run_with(
             &mut Hud::default(),
             HudInput::default(),
@@ -5890,9 +5893,10 @@ mod tests {
             extras(army(&shapes)),
         );
         let lit = rects[1];
-        assert!(d.quads.iter().any(|q| q.glyph == SOLID
-            && q.color == theme::WELD
-            && lit.contains(i32::from(q.pos[0]), i32::from(q.pos[1]))));
+        assert!(
+            d.quads.iter().any(|q| q.color == theme::WELD
+                && lit.contains(i32::from(q.pos[0]), i32::from(q.pos[1])))
+        );
     }
 
     #[test]
