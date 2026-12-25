@@ -32,7 +32,6 @@ mod big_army;
 mod bridge;
 mod bridge_flood;
 mod bridge_flood_armies;
-mod bridge_march;
 mod brigade;
 pub(crate) mod camps;
 mod charges;
@@ -80,6 +79,7 @@ mod siege_survey;
 mod siege_tower;
 mod siege_weapons;
 mod signatures;
+mod taking_turns;
 mod titan;
 mod town;
 mod wall_line;
@@ -121,7 +121,7 @@ const SCENARIOS: &[Scenario] = &[
     big_army::GATE,
     big_army::BRIDGE,
     mountain::SCENARIO,
-    bridge_march::SCENARIO,
+    taking_turns::SCENARIO,
     bridge_flood::SCENARIO,
     bridge_flood_armies::SCENARIO,
     dam_walkway::SCENARIO,
@@ -192,7 +192,6 @@ impl Report {
     /// Tick `world` with `commands`, timing it.
     pub fn tick(&mut self, world: &mut World, commands: &[PlayerCommand]) -> TickStats {
         let stats = self.tick_with(|| world.tick(commands));
-        trace(world); // TEMP
         stats
     }
 
@@ -273,10 +272,6 @@ fn run(scenario: &Scenario, real: &Real, out: &mut String) -> bool {
 #[test]
 #[ignore = "slow in debug builds: CI runs it with --release"]
 fn stress_suite() {
-    gc_sim::NOPASS.store(
-        std::env::var_os("GC_NOPASS").is_some(),
-        std::sync::atomic::Ordering::Relaxed,
-    ); // TEMP
     let only = std::env::var("STRESS").ok().filter(|s| !s.is_empty());
     let chosen: Vec<&Scenario> = SCENARIOS
         .iter()
@@ -316,45 +311,4 @@ fn clock(t: Option<u32>) -> String {
         let s = t / gc_sim::TICKS_PER_SECOND;
         format!("{}:{:02}", s / 60, s % 60)
     })
-}
-
-/// TEMP
-fn trace(world: &World) {
-    use std::fmt::Write as _;
-    use std::io::Write as _;
-    let Ok(path) = std::env::var("TRACE") else {
-        return;
-    };
-    let t = world.tick_count();
-    if t % 10 != 0 {
-        return;
-    }
-    let mut out = format!("t {t}\n");
-    for v in world.regiments.iter() {
-        let _ = write!(
-            out,
-            "r {} {} {:.2} {:.2} {:.0} {} {} {} {} {}",
-            v.handle.index,
-            v.owner,
-            v.position.x.raw() as f32 / 65536.0,
-            v.position.y.raw() as f32 / 65536.0,
-            f32::from(v.facing.0) * 360.0 / 65536.0,
-            v.files,
-            v.models,
-            v.disorder,
-            u8::from(v.engaged),
-            u8::from(v.moving)
-        );
-        for p in world.men_at(v.handle) {
-            let (x, y) = (p.x.raw() as f32 / 65536.0, p.y.raw() as f32 / 65536.0);
-            let _ = write!(out, " {x:.2},{y:.2}");
-        }
-        out.push('\n');
-    }
-    let mut f = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path)
-        .unwrap();
-    f.write_all(out.as_bytes()).unwrap();
 }

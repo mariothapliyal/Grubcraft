@@ -5291,4 +5291,3 @@ fn stand_back(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, combat: &Com
         regs.set_seeks_place(i, true);
     }
 }
-pub static NOPASS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); // TEMP

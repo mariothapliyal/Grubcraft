@@ -286,9 +286,6 @@ impl Nav {
 
     /// Work out the passages afresh from what stands now.
     fn find_passages(&mut self) {
-        if crate::NOPASS.load(core::sync::atomic::Ordering::Relaxed) {
-            return;
-        } // TEMP
         let Some(g) = self.base() else { return };
         let side = |p: FxVec2| {
             if !g.on_map(p) {
