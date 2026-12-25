@@ -43,7 +43,7 @@ use super::Sense;
 use super::beat::Beat;
 use super::kit::{EconomyStyle, KitBuilding, KitUnit};
 use super::strategy::{Early, Fortify};
-use super::{marshal, menders, placing, sovereign, spymaster};
+use super::{marshal, menders, pace, placing, sovereign, spymaster};
 use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
 use crate::perception::{Class, Seen, to_fx, to_fx_vec, v2};
@@ -64,6 +64,10 @@ const SERVE: f32 = 22.0;
 /// A seep this near a creep camp not yet cleared (tiles) is not built by:
 /// the camp guards its ground and a little more.
 const GUARDED: f32 = gc_sim::camps::GUARD_TILES as f32 + 4.0;
+/// How far from a hall of its own it expands at most, and how near the way
+/// there may pass a camp not yet cleared, tiles.
+const EXPAND_REACH: f32 = 130.0;
+const CAMP_WAKES: f32 = gc_sim::camps::GUARD_TILES as f32;
 /// Ticks a lay may take to show on the field before it is tried again.
 const LAY_TICKS: u32 = 3 * TICKS_PER_SECOND;
 /// Ticks a worker sent somewhere is left alone before it counts as idle.
@@ -78,6 +82,12 @@ const MAX_WORKERS: usize = 48;
 const SPARE_WORKERS: usize = 2;
 /// Army make-up it aims for, by class: line, shock, ranged.
 const MIX: [f32; 3] = [0.5, 0.2, 0.3];
+/// With this many regiments or more it trains no more of a class this far
+/// past its share, nor (but for the line) of a unit that is this much of
+/// its army already.
+const MIXED_FROM: usize = 8;
+const OVER_SHARE: f32 = 0.1;
+const MOST_OF_A_KIND: f32 = 0.25;
 /// How far a level that counters shifts its make-up towards the answer to
 /// the enemy army it has seen: its share of each class moves this much of
 /// the class it beats into it.
@@ -102,6 +112,9 @@ const ARMY_PER_MINUTE: f32 = 4.0;
 const ARMY_FLOOR: f32 = 40.0;
 /// Odds against an enemy army it knows of that make it arm.
 const OUTMATCHED: f32 = -0.1;
+/// The supply of a small regiment: with leave for less, a level that paces
+/// itself has nothing to arm with.
+const LEVY_LEAST: u8 = 3;
 /// Supply short of the limit at which it stops arming: it is as armed as
 /// it can be.
 const ARMED_SLACK: u32 = 8;
@@ -207,9 +220,8 @@ pub struct Steward {
     /// Mending orders given in a Siege that haven't landed yet, and when
     /// (see `siegework`).
     mends: Vec<(StructureHandle, u32)>,
-    /// When it last ordered a regiment at each production building, for a
-    /// level that spaces its training out ([`Strategy::train_gap`]).
-    trained: Vec<(StructureHandle, u32)>,
+    /// The leave to train its level's pace has given it (see [`super::pace`]).
+    leave: pace::Leave,
     /// Nodes it found no spot to tune from.
     untunable: Vec<u16>,
     /// Where one more building that links sings best with the rest, when
@@ -303,6 +315,12 @@ impl Mine {
     }
 }
 
+/// How far `p` is from the straight way from `a` to `b`.
+fn off_line(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let along = ((p - a).dot(b - a) / (b - a).length_squared().max(1.0)).clamp(0.0, 1.0);
+    p.distance(a + (b - a) * along)
+}
+
 /// How far `p` is from the edge of the footprint at `tile`, `size` across
 /// and deep, in tiles (0 inside it).
 fn gap(tile: (i32, i32), size: (u8, u8), p: Vec2) -> f32 {
@@ -381,6 +399,9 @@ impl Steward {
         // What it saved for at its last think (a building, the next tier):
         // the army it trains first while arming, before the build and the
         // tier up that set it again, keeps it back too.
+        if let Some(levy) = &s.plan.pace.levy {
+            self.leave.grow(levy, s.now);
+        }
         let saved = std::mem::take(&mut self.ledger.saving);
         self.ledger.tier = look.tier;
 
@@ -441,8 +462,10 @@ impl Steward {
         let soldiers_first = self.arming && !(due && s.now < since + OPENING_HOLD);
         if soldiers_first {
             // A hero or hero building it saves for this think goes first.
+            // (Dangerously short of one, it holds nothing back.)
             let for_hero = self.ledger.saving;
-            if for_hero == (0, 0) {
+            let army = s.kit.supply_of(look.army.iter().copied());
+            if for_hero == (0, 0) && army >= s.plan.pace.least_army(s.now) {
                 self.ledger.saving = saved;
             }
             self.train_army(s, clicks, &look, rally);
@@ -1316,7 +1339,7 @@ impl Steward {
         // In a Siege, production enough to spend the war chest on.
         let siege = siegework::side(s).is_some();
         let want_more = if siege {
-            production < siegework::PRODUCERS
+            production < siegework::producers(bank.grub)
         } else {
             opening_more || grown
         };
@@ -1553,10 +1576,14 @@ impl Steward {
         let can =
             |b: &KitBuilding| b.stats.tier <= look.tier.max(1) && b.stats.upgrades_from.is_none();
         let have = |id: BuildingId| look.mine.iter().any(|m| m.view.building == id);
+        // (A workshop that trains only breakers comes once the army is big
+        // enough to want one: see `train_army`.)
+        let wants_breakers = look.army.len() >= 2 * PER_BREAKER;
         let fighters = |b: &KitBuilding| {
             s.kit
                 .trained_at(s.world, b.id)
                 .filter(|u| u.fighter && u.unit.tier <= look.tier.max(1))
+                .filter(|u| wants_breakers || !is_breaker(u))
                 .count()
         };
         let options = s
@@ -1648,6 +1675,11 @@ impl Steward {
             .map(|r| r.pos)
             .collect();
         let guarded = guarded_posts(s);
+        let hubs: Vec<Vec2> = (look.mine.iter())
+            .filter(|m| m.hub(s.kit.economy))
+            .map(Mine::at)
+            .chain([home])
+            .collect();
         let bloodseeps: Vec<Vec2> = (s.world.titan().seeps())
             .filter(|v| v.open)
             .map(|v| v2(v.at))
@@ -1662,6 +1694,15 @@ impl Steward {
             .filter(|&p| foes.iter().all(|f| f.distance(p) > 20.0))
             // Nothing is built by a camp not yet cleared.
             .filter(|&p| guarded.iter().all(|g| g.distance(p) > GUARDED))
+            // Nor far off, or past a camp: its workers walk there, and the
+            // creeps they woke on the way followed them home and killed
+            // every worker of the base.
+            .filter(|&p| {
+                hubs.iter().any(|&h| {
+                    h.distance(p) <= EXPAND_REACH
+                        && guarded.iter().all(|&g| off_line(g, h, p) > CAMP_WAKES)
+                })
+            })
             .collect();
         free.iter()
             .map(|&p| {
@@ -1787,12 +1828,8 @@ impl Steward {
         let Some(mut bank) = s.world.bank(s.party) else {
             return;
         };
-        // What it has and has queued, by class, and its siege.
-        let mut by_class = [0usize; 3];
-        let mut breakers = 0;
-        // A Siege's attacker brings a siege train of the kit's pieces, by
-        // kind: rams, towers, wall-breakers (docs/48, "The siege kit").
-        let mut pieces = [0usize; 3];
+        // What it has and has queued.
+        let mut tally = Tally::default();
         let besieger = siegework::side(s) == Some(true);
         // Its side's train: with no walls or towers left by any ground still
         // to take it trains no more pieces, and its supply goes on
@@ -1807,24 +1844,8 @@ impl Steward {
         } else {
             (MAX_BREAKERS, PER_BREAKER)
         };
-        let count = |u: UnitId,
-                     by_class: &mut [usize; 3],
-                     breakers: &mut usize,
-                     pieces: &mut [usize; 3]| {
-            let Some(k) = s.kit.unit(u).filter(|k| k.fighter) else {
-                return;
-            };
-            if let Some(e) = k.unit.engine {
-                pieces[e.index()] += 1;
-            }
-            if is_breaker(k) {
-                *breakers += 1;
-            } else if let Some(info) = s.view.units.get(usize::from(u)) {
-                by_class[class_slot(info.class)] += 1;
-            }
-        };
         for r in &look.army {
-            count(r.unit, &mut by_class, &mut breakers, &mut pieces);
+            tally.count(s, r.unit);
         }
         // A besieger's allies' pieces are its side's train too: two
         // attackers each with a full train spent a fifth of the side's
@@ -1834,20 +1855,20 @@ impl Steward {
                 .filter(|r| r.owner != s.party && spymaster::friendly(s, Some(r.owner)))
             {
                 if let Some(e) = spymaster::unit_of(s, r).and_then(|u| u.engine) {
-                    pieces[e.index()] += 1;
+                    tally.pieces[e.index()] += 1;
                 }
             }
         }
         for m in &look.mine {
             for &u in p.queue_of(m.view.handle) {
-                count(u, &mut by_class, &mut breakers, &mut pieces);
+                tally.count(s, u);
             }
         }
         // And what it ordered that has yet to reach a queue (a piece
         // counted twice for a moment only holds the next one back).
         for &(_, u, _) in &self.busy {
             if let Some(u) = u.filter(|_| besieger) {
-                count(u, &mut by_class, &mut breakers, &mut pieces);
+                tally.count(s, u);
             }
         }
         // The menders it has, has queued and has ordered.
@@ -1864,7 +1885,22 @@ impl Steward {
         bank.supply_used += self.supply_waiting(s, look) + self.company_supply(s);
         let (save_grub, save_marrow) = self.ledger.saving;
         let save_grub = save_grub + self.rafts_due();
-        let mix = self.mix(s);
+        // Its make-up, of the classes its buildings train.
+        let mut mix = self.mix(s);
+        for (k, share) in mix.iter_mut().enumerate() {
+            let trained = (s.kit.units.iter())
+                .filter(|u| u.fighter && u.unit.tier <= look.tier && !is_breaker(u))
+                .filter(|u| class_of(s, u.id) == Some(k))
+                .any(|u| {
+                    (look.mine.iter())
+                        .any(|m| m.finished() && s.world.trains(s.party, m.view.building, u.id))
+                });
+            if !trained {
+                *share = 0.0;
+            }
+        }
+        let all: f32 = mix.iter().sum();
+        let mix = mix.map(|w| w / all.max(0.01));
         // A besieger trains at the buildings nearest its front first (its
         // forward camp's), so what it trains has least far to walk.
         let mut mine: Vec<&Mine> = look.mine.iter().filter(|m| m.finished()).collect();
@@ -1872,7 +1908,7 @@ impl Steward {
             mine.sort_by(|a, b| a.at().distance(front).total_cmp(&b.at().distance(front)));
         }
         for m in mine {
-            if self.queued(p, m.view.handle) >= QUEUE || self.spacing(s, m.view.handle) {
+            if self.queued(p, m.view.handle) >= QUEUE {
                 continue;
             }
             // What the building trains: in a Siege an attacker's main
@@ -1882,7 +1918,7 @@ impl Steward {
                 .filter(|u| u.fighter && u.unit.tier <= look.tier)
                 .collect();
             // A mender for every few fighters comes before the next of those.
-            let fighters = by_class.iter().sum::<usize>();
+            let fighters = tally.by_class.iter().sum::<usize>();
             let mender = if s.plan.weighs_odds && tending < menders::wanted(fighters) {
                 (s.kit.units.iter())
                     .filter(|u| s.world.trains(s.party, m.view.building, u.id))
@@ -1893,13 +1929,14 @@ impl Steward {
             if options.is_empty() && mender.is_none() {
                 continue;
             }
-            let fighters: usize = by_class.iter().sum::<usize>() + breakers;
+            let regular = fighters;
+            let fighters = fighters + tally.breakers;
             // A besieger's train is counted by its pieces: artillery it
             // fields besides (the Clans' cannon) breaks no gate.
             let have = if besieger {
-                pieces.iter().sum()
+                tally.pieces.iter().sum()
             } else {
-                breakers
+                tally.breakers
             };
             let want_breaker = have < most && fighters >= per * (have + 1);
             let total = fighters.max(1) as f32;
@@ -1907,7 +1944,7 @@ impl Steward {
                 // A besieger's pieces: the kind furthest short of its
                 // share of the train first, none past that share.
                 if let Some(e) = u.unit.engine.filter(|_| besieger) {
-                    let (have, want) = (pieces[e.index()], SIEGE_TRAIN[e.index()]);
+                    let (have, want) = (tally.pieces[e.index()], SIEGE_TRAIN[e.index()]);
                     return if want_breaker && have < want {
                         1.0 + (want - have) as f32 / 10.0
                     } else {
@@ -1921,14 +1958,24 @@ impl Steward {
                     return -1.0;
                 };
                 let k = class_slot(info.class);
-                mix[k] - by_class[k] as f32 / total
+                mix[k] - tally.by_class[k] as f32 / total
             };
             // The class it is shortest of first, the higher tier first
             // within a class; the first it can pay for (so Grub piling up
             // while Marrow runs short still buys regiments). A besieger
             // trains no piece past its share of the siege train.
+            // Nor does anyone a breaker past the few an army needs, or
+            // more of one class or kind than an army wants: a building
+            // that trains only one thing filled armies with rams, rocket
+            // carts or moths, whatever they were short of.
             let mut options = options;
-            options.retain(|u| !besieger || u.unit.engine.is_none() || deficit(u) > 0.0);
+            options.retain(|u| {
+                if is_breaker(u) || besieger && u.unit.engine.is_some() {
+                    deficit(u) > 0.0
+                } else {
+                    regular < MIXED_FROM || deficit(u) > -OVER_SHARE && !tally.too_many(s, u.id)
+                }
+            });
             options.sort_by(|a, b| {
                 deficit(b)
                     .total_cmp(&deficit(a))
@@ -1960,7 +2007,7 @@ impl Steward {
             // fighters): with its supply full of fighters it could never
             // replace a lost ram, and its walls would never come down.
             let room = if besieger && want_breaker && unit.unit.engine.is_none() {
-                train_room(s, look.tier, &pieces)
+                train_room(s, look.tier, &tally.pieces)
             } else {
                 0
             };
@@ -1968,6 +2015,10 @@ impl Steward {
                 if room > 0 {
                     continue;
                 }
+                return;
+            }
+            // As big an army as its level fields for now.
+            if !self.may_levy(s, unit.unit.supply) {
                 return;
             }
             if s.world.can_train(s.party, m.view.handle, unit.id).is_err() {
@@ -1982,33 +2033,31 @@ impl Steward {
             ) {
                 return;
             }
+            self.leave.spend(unit.unit.supply.into());
             bank.grub -= g;
             bank.marrow -= mr;
             bank.supply_used += u32::from(unit.unit.supply);
             if mender.is_some_and(|u| u.id == unit.id) {
                 tending += 1;
             }
-            count(unit.id, &mut by_class, &mut breakers, &mut pieces);
+            tally.count(s, unit.id);
             self.busy.push((m.view.handle, Some(unit.id), s.now));
-            if s.plan.train_gap > 0 {
-                self.trained.retain(|&(h, _)| h != m.view.handle);
-                self.trained.push((m.view.handle, s.now));
-            }
         }
     }
 
-    /// Whether building `h` ordered a regiment too lately for its level
-    /// to order another ([`Strategy::train_gap`]).
-    fn spacing(&self, s: &Sense, h: StructureHandle) -> bool {
-        let gap = s.plan.train_gap;
-        gap > 0 && (self.trained.iter()).any(|&(b, at)| b == h && s.now < at.saturating_add(gap))
+    /// Whether its level's pace lets it train a regiment of `supply` now
+    /// (see [`super::pace`]).
+    fn may_levy(&self, s: &Sense, supply: u8) -> bool {
+        s.plan.pace.levy.is_none() || self.leave.allows(supply.into())
     }
 
     /// Whether it must build up its army before anything else: for a level
     /// that weighs the odds, while its army is smaller than what an enemy
     /// could have by now, or would lose to an enemy army it knows of.
     fn must_arm(&self, s: &Sense, look: &Look) -> bool {
-        if !s.plan.weighs_odds {
+        // (Nor is a level that has trained all its pace allows short of an
+        // army: it grows meanwhile.)
+        if !s.plan.weighs_odds || !self.may_levy(s, LEVY_LEAST) {
             return false;
         }
         // Before a timing push it arms for it.
@@ -2134,6 +2183,53 @@ fn train_room(s: &Sense, tier: u8, pieces: &[usize; 3]) -> u32 {
             want.saturating_sub(have) as u32 * supply
         })
         .sum()
+}
+
+/// The army it has and has queued, in regiments.
+#[derive(Default)]
+struct Tally {
+    /// Its fighters by class: line, shock, ranged.
+    by_class: [usize; 3],
+    /// Its siege engines and artillery.
+    breakers: usize,
+    /// A Siege's attacker brings a siege train of the kit's pieces, by
+    /// kind: rams, towers, wall-breakers (docs/48, "The siege kit").
+    pieces: [usize; 3],
+    /// How many of each unit.
+    kinds: Vec<(UnitId, usize)>,
+}
+
+impl Tally {
+    fn count(&mut self, s: &Sense, u: UnitId) {
+        let Some(k) = s.kit.unit(u).filter(|k| k.fighter) else {
+            return;
+        };
+        if let Some(e) = k.unit.engine {
+            self.pieces[e.index()] += 1;
+        }
+        if is_breaker(k) {
+            self.breakers += 1;
+        } else if let Some(class) = class_of(s, u) {
+            self.by_class[class] += 1;
+        }
+        match self.kinds.iter_mut().find(|(kind, _)| *kind == u) {
+            Some((_, n)) => *n += 1,
+            None => self.kinds.push((u, 1)),
+        }
+    }
+
+    /// Whether unit `u` is as much of the army as one kind should be (the
+    /// line may be all of a kind).
+    fn too_many(&self, s: &Sense, u: UnitId) -> bool {
+        let have = (self.kinds.iter()).find(|k| k.0 == u).map_or(0, |k| k.1);
+        class_of(s, u) != Some(class_slot(Class::Line))
+            && have as f32 >= MOST_OF_A_KIND * self.by_class.iter().sum::<usize>() as f32
+    }
+}
+
+/// The class slot of unit `u` (see [`class_slot`]).
+fn class_of(s: &Sense, u: UnitId) -> Option<usize> {
+    (s.view.units.get(usize::from(u))).map(|info| class_slot(info.class))
 }
 
 /// A siege engine or artillery: what knocks buildings down.

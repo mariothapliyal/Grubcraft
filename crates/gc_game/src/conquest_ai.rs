@@ -1319,7 +1319,8 @@ pub(crate) mod tests {
     }
 
     /// Take `habit` out of how a commander plays.
-    fn drop_habit(plan: &mut Strategy, habit: &str) {
+    pub(crate) fn drop_habit(plan: &mut Strategy, habit: &str) {
+        let veteran = Strategy::of(Difficulty::Veteran);
         match habit {
             "draws_off" => plan.draws_off = false,
             "powers" => plan.powers = Powers::Never,
@@ -1329,6 +1330,16 @@ pub(crate) mod tests {
             "watch" => plan.keeps_watch = false,
             "guards" => plan.guards = false,
             "studies" => plan.studies = false,
+            "raids" => plan.raids = false,
+            "creeps" => plan.creeps = false,
+            "adapts" => plan.adapts = false,
+            "pushes" => plan.pushes = false,
+            // These as a Veteran has them.
+            "works" => plan.fortifies = veteran.fortifies,
+            "scouting" => plan.scouting = veteran.scouting,
+            "workers" => plan.workers_percent = veteran.workers_percent,
+            "producers" => plan.producers_per_tier = veteran.producers_per_tier,
+            "expanding" => plan.expand_percent = veteran.expand_percent,
             other => panic!("no habit called {other}"),
         }
     }
@@ -1514,7 +1525,10 @@ pub(crate) mod tests {
     }
 
     /// `work` on each of `jobs`, spread over every core, in their order.
-    fn over_every_core<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> Vec<R> {
+    pub(crate) fn over_every_core<J: Sync, R: Send>(
+        jobs: &[J],
+        work: impl Fn(&J) -> R + Sync,
+    ) -> Vec<R> {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let results = std::sync::Mutex::new(Vec::new());
         let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);

@@ -236,6 +236,8 @@ mod headless;
 mod input;
 mod land;
 mod ledger;
+#[cfg(test)]
+mod level_survey;
 mod lights;
 mod load_tips;
 mod making;
