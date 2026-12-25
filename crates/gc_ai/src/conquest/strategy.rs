@@ -10,6 +10,12 @@ use crate::perception::TICKS;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strategy {
+    /// Marrow in store at which it stops gathering more: Marrow it has no
+    /// use for yet is Grub, and soldiers, it could have had.
+    pub marrow_enough: u32,
+    /// Weighs an attack against the army an enemy likely has, not only the
+    /// part of it that it has seen.
+    pub reckons: bool,
     /// Share of the workers its nodes take that it keeps, percent: a
     /// Recruit leaves seeps part worked. (The Choir's workers only build,
     /// so it keeps its few whatever the level.)
@@ -231,6 +237,8 @@ impl Strategy {
     pub fn of(level: Difficulty) -> Strategy {
         match level {
             Difficulty::Recruit => Strategy {
+                marrow_enough: 600,
+                reckons: false,
                 workers_percent: 60,
                 producers_per_tier: 1,
                 pace: Pace::of(level),
@@ -255,6 +263,8 @@ impl Strategy {
                 early: Early::USUAL,
             },
             Difficulty::Veteran => Strategy {
+                marrow_enough: 600,
+                reckons: false,
                 workers_percent: 70,
                 producers_per_tier: 2,
                 pace: Pace::of(level),
@@ -279,7 +289,9 @@ impl Strategy {
                 early: Early::USUAL,
             },
             Difficulty::General => Strategy {
-                workers_percent: 85,
+                marrow_enough: 600,
+                reckons: false,
+                workers_percent: 77,
                 producers_per_tier: 2,
                 pace: Pace::of(level),
                 weighs_odds: true,
@@ -303,7 +315,9 @@ impl Strategy {
                 early: Early::USUAL,
             },
             Difficulty::Warlord => Strategy {
-                workers_percent: 100,
+                marrow_enough: 300,
+                reckons: true,
+                workers_percent: 85,
                 producers_per_tier: 3,
                 pace: Pace::of(level),
                 weighs_odds: true,

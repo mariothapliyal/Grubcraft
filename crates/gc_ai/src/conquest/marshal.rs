@@ -111,8 +111,12 @@ const SENT_FEWEST: usize = 3;
 /// moment every few minutes, and armies that turned back each time never
 /// broke a base.
 const HEART_ALARM: u32 = 60 * TICKS_PER_SECOND;
-/// Supply short of its current cap that counts as capped.
+/// Supply short of its ceiling that counts as capped.
 const CAP_SLACK: u32 = 8;
+/// Seconds without a threat at home before an attack sets out again:
+/// enemies going to and fro at the edge of its ground turned a whole army
+/// round every few seconds.
+const CALM: u32 = 12;
 /// Enemies within this many tiles of its buildings are a threat to home.
 const THREAT: f32 = 30.0;
 /// Enemies at an outlying building call the whole army home once they are
@@ -427,6 +431,8 @@ pub struct Marshal {
     mending: Vec<RegimentHandle>,
     /// After falling back, it gathers until this tick before setting out.
     regroup_until: u32,
+    /// When home was last under threat, and [`CALM`] on.
+    calm_from: u32,
     /// When it may next attack at its level's pace (see [`super::pace`]):
     /// set at its first look, and as each attack is beaten.
     attack_from: Option<u32>,
@@ -534,6 +540,7 @@ impl Marshal {
             wallwatch: Wallwatch::default(),
             mending: Vec::new(),
             regroup_until: 0,
+            calm_from: 0,
             attack_from: None,
             sheltering: false,
             contesting_since: None,
@@ -1142,6 +1149,7 @@ impl Marshal {
                 }
             }
             self.goal = Goal::Defend(threat);
+            self.calm_from = s.now + CALM * TICKS_PER_SECOND;
             self.out = army.iter().map(|r| r.handle).collect();
         } else if matches!(self.goal, Goal::Defend(_)) {
             self.goal = Goal::Gather;
@@ -1186,7 +1194,7 @@ impl Marshal {
                             }
                             && dares_retake(s, &free, at)
                 });
-                let ready = ready && regrouped && due;
+                let ready = ready && regrouped && due && s.now >= self.calm_from;
                 // A besieger with ground to take goes for nothing else, and
                 // sets out for it with its allies, each army gathered (see
                 // `together`), or once it has waited long enough: an attack
@@ -1846,7 +1854,7 @@ impl Marshal {
         let weighed: Vec<(u8, Vec2, f32)> = nearest
             .into_iter()
             .map(|(o, at)| {
-                let theirs = spymaster::army_of(s, o);
+                let theirs = spymaster::likely_army(s, o);
                 let margin = spymaster::odds_at(s, army.iter().copied(), theirs, at, &seen);
                 (o, at, margin)
             })
@@ -3046,12 +3054,14 @@ fn usual_wave(s: &Sense, persona: &Personality) -> f32 {
     ((FIRST_WAVE + PER_MINUTE * minutes) * boldness * s.plan.pace.wave).min(BIGGEST_WAVE)
 }
 
-/// Whether its supply is used up to within a regiment or so of its cap:
-/// waiting for a bigger army gains nothing.
+/// Whether its supply is used up to within a regiment or so of the most it
+/// can ever have: waiting for a bigger army gains nothing. (Short of
+/// housing is not that: every level marched on hopeless odds, with
+/// whatever it had, each time it came near the supply its houses held.)
 fn capped(s: &Sense) -> bool {
     s.world
         .bank(s.party)
-        .is_some_and(|b| b.supply_used + CAP_SLACK >= b.supply_cap.clamp(1, supply_ceiling(s, b)))
+        .is_some_and(|b| b.supply_used + CAP_SLACK >= supply_ceiling(s, b).max(1))
 }
 
 /// Whether its supply (workers too) is four fifths of the limit or more:

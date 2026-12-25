@@ -108,8 +108,6 @@ const MAX_BREAKERS: usize = 3;
 /// only to several shooting at once.
 const SIEGE_TRAIN: [usize; 3] = [2, 1, 4];
 const PER_PIECE: usize = 3;
-/// Marrow in store it stops sending more workers to the veins at.
-const MARROW_ENOUGH: u32 = 600;
 /// A node with less than this left counts as running out.
 const LOW: u32 = 1_500;
 /// The army a level that weighs the odds keeps up before it spends on
@@ -575,7 +573,7 @@ impl Steward {
     fn wants_marrow(&self, s: &Sense, look: &Look) -> bool {
         let banked = s.world.bank(s.party).map_or(0, |b| b.marrow);
         if s.kit.economy == EconomyStyle::Caravans {
-            return banked < 3 * MARROW_ENOUGH;
+            return banked < 3 * s.plan.marrow_enough;
         }
         let started = look.tier >= 2
             || working(s, look) >= 10
@@ -583,7 +581,7 @@ impl Steward {
                 .mine
                 .iter()
                 .any(|m| m.finished() && trains_fighters(s, m.view.building));
-        started && banked < MARROW_ENOUGH
+        started && banked < s.plan.marrow_enough
     }
 
     /// Idle workers go to the served node that most needs them, the nearest
@@ -889,7 +887,7 @@ impl Steward {
     /// the Grub to go with it.
     fn rebalance(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look) {
         let banked = s.world.bank(s.party).map_or(0, |b| b.marrow);
-        if banked < 2 * MARROW_ENOUGH
+        if banked < 2 * s.plan.marrow_enough
             || s.now < self.next_rebalance
             || !clicks.free()
             || matches!(s.kit.economy, EconomyStyle::Tuned | EconomyStyle::Caravans)
