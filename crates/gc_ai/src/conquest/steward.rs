@@ -47,7 +47,7 @@ use super::strategy::{Early, Fortify};
 use super::{marshal, menders, pace, placing, sovereign, spymaster};
 use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
-use crate::perception::{Class, Seen, to_fx, to_fx_vec, v2};
+use crate::perception::{Class, Seen, segment_distance, to_fx, to_fx_vec, v2};
 
 /// Ticks between looks.
 const THINK_TICKS: u32 = TICKS_PER_SECOND / 2;
@@ -272,6 +272,9 @@ pub struct Steward {
     /// When a besieger may next look for a spot at its forward camp (see
     /// `siegework`).
     next_forward: u32,
+    /// When it may next look for a spot for a tower by its hall, after one
+    /// found none.
+    next_tower: u32,
     /// Since when workers have been waiting to set out for a ramp together
     /// (see `siegework`).
     party_since: Option<u32>,
@@ -318,12 +321,6 @@ impl Mine {
             t == r && gap(self.view.tile, (self.view.width, self.view.depth), p) <= f32::from(tiles)
         })
     }
-}
-
-/// How far `p` is from the straight way from `a` to `b`.
-fn off_line(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let along = ((p - a).dot(b - a) / (b - a).length_squared().max(1.0)).clamp(0.0, 1.0);
-    p.distance(a + (b - a) * along)
 }
 
 /// How far `p` is from the edge of the footprint at `tile`, `size` across
@@ -401,12 +398,14 @@ impl Steward {
         self.busy.retain(|&(_, _, t)| s.now <= t + reaction);
         self.mends
             .retain(|&(_, t)| s.now < t + reaction + SENT_TICKS);
+        if let Some(levy) = s.plan.pace.levy {
+            let siege = s.world.siege_view().is_some();
+            let levy = if siege { levy.in_siege() } else { levy };
+            self.leave.grow(&levy, s.now);
+        }
         // What it saved for at its last think (a building, the next tier):
         // the army it trains first while arming, before the build and the
         // tier up that set it again, keeps it back too.
-        if let Some(levy) = &s.plan.pace.levy {
-            self.leave.grow(levy, s.now);
-        }
         let saved = std::mem::take(&mut self.ledger.saving);
         self.ledger.tier = look.tier;
 
@@ -1284,6 +1283,9 @@ impl Steward {
         };
         // The towers by the hall: its opening's, and its level's.
         let tower = || {
+            if s.now < self.next_tower {
+                return None;
+            }
             let towers = look
                 .mine
                 .iter()
@@ -1402,16 +1404,21 @@ impl Steward {
         // A forward camp's building that can't go up is left a while, so
         // the rest of the build isn't held up behind it.
         let forward = forward.filter(|&(fb, fnear, _)| (fb.id, fnear) == (b.id, near));
-        let give_up_forward = |st: &mut Steward| {
+        // Nor behind a tower.
+        let give_up = |st: &mut Steward| {
             if forward.is_some() {
                 st.next_forward = s.now + 10 * LAY_TICKS;
+            } else if b.stats.role == Role::Defence {
+                st.next_tower = s.now + 10 * LAY_TICKS;
             }
         };
         if s.world.may_lay(s.party, b.id).is_err() {
             // (Housing it lays while it saves for a company: for both.)
             let hire = self.hire_price(s).unwrap_or_default();
             self.ledger.saving = (hire.0.max(cost.0.into()), hire.1.max(cost.1.into()));
-            give_up_forward(self);
+            if forward.is_some() {
+                give_up(self);
+            }
             return;
         }
         let tile = timed(Planner::Placing, || {
@@ -1427,7 +1434,7 @@ impl Steward {
         let Some((tile, foot_mid)) = tile.zip(mid) else {
             // Nowhere fits: look again in a while, not every think.
             self.next_lay = s.now + LAY_TICKS;
-            give_up_forward(self);
+            give_up(self);
             return;
         };
         // A tuner too far from the node it was put up for would tune
@@ -1444,11 +1451,12 @@ impl Steward {
         if forward.is_some_and(|(_, _, (camp, reach))| {
             foot_mid.distance(camp) > reach || siegework::under_towers(s, foot_mid)
         }) {
-            give_up_forward(self);
+            give_up(self);
             return;
         }
         if self.raided(s, foot_mid) {
             self.next_lay = s.now + LAY_TICKS;
+            give_up(self);
             return;
         }
         let Some(w) = self.builder(s, look, foot_mid) else {
@@ -1654,8 +1662,7 @@ impl Steward {
         let keeps = (u16::from(GRUB_SLOTS) - 1) * u16::from(s.plan.workers_percent) / 100;
         let full = s.kit.economy == EconomyStyle::Tuned
             || grub.iter().all(|n| look.at_node[usize::from(n.0)] >= keeps);
-        let left: u32 = grub.iter().map(|n| n.3).sum();
-        let running_out = left < LOW * grub.len().max(1) as u32 || grub.len() < 2;
+        let running_out = running_out(look);
         let time = s.now >= s.expand_after;
         // An opening that expands early does, seeps full or not, once: while
         // every hub it has is at home.
@@ -1709,16 +1716,24 @@ impl Steward {
             .filter(|&p| foes.iter().all(|f| f.distance(p) > 20.0))
             // Nothing is built by a camp not yet cleared.
             .filter(|&p| guarded.iter().all(|g| g.distance(p) > GUARDED))
-            // Nor far off, or past a camp: its workers walk there, and the
-            // creeps they woke on the way followed them home and killed
-            // every worker of the base.
-            .filter(|&p| {
-                hubs.iter().any(|&h| {
-                    h.distance(p) <= EXPAND_REACH
-                        && guarded.iter().all(|&g| off_line(g, h, p) > CAMP_WAKES)
-                })
-            })
             .collect();
+        // Nor far off, or past a camp: its workers walk there, and the
+        // creeps they woke on the way followed them home and killed every
+        // worker of the base. With its own seeps running out it has to.
+        let safe = |p: Vec2| {
+            hubs.iter().any(|&h| {
+                h.distance(p) <= EXPAND_REACH
+                    && guarded
+                        .iter()
+                        .all(|&g| segment_distance(g, h, p) > CAMP_WAKES)
+            })
+        };
+        let near: Vec<Vec2> = free.iter().copied().filter(|&p| safe(p)).collect();
+        let free = if near.is_empty() && running_out(look) {
+            free
+        } else {
+            near
+        };
         free.iter()
             .map(|&p| {
                 let cluster: Vec<Vec2> = free
@@ -1906,16 +1921,13 @@ impl Steward {
         // it holds back for could be a long time coming).
         let choosy =
             bank.supply_used as f32 >= CHOOSY_FROM * marshal::supply_ceiling(s, bank) as f32;
-        for (k, share) in mix.iter_mut().enumerate() {
-            let trained = (s.kit.units.iter())
-                .filter(|u| u.fighter && u.unit.tier <= look.tier && !is_breaker(u))
-                .filter(|u| class_of(s, u.id) == Some(k))
-                .any(|u| {
-                    (look.mine.iter())
-                        .any(|m| m.finished() && s.world.trains(s.party, m.view.building, u.id))
-                });
-            if choosy && !trained {
-                *share = 0.0;
+        let mut types = [1; 3];
+        if choosy {
+            for (k, share) in mix.iter_mut().enumerate() {
+                types[k] = types_trained(s, look, k);
+                if types[k] == 0 {
+                    *share = 0.0;
+                }
             }
         }
         let all: f32 = mix.iter().sum();
@@ -1972,10 +1984,9 @@ impl Steward {
                 if is_breaker(u) {
                     return if want_breaker && !besieger { 1.0 } else { -1.0 };
                 }
-                let Some(info) = s.view.units.get(usize::from(u.id)) else {
+                let Some(k) = class_of(s, u.id) else {
                     return -1.0;
                 };
-                let k = class_slot(info.class);
                 mix[k] - tally.by_class[k] as f32 / total
             };
             // The class it is shortest of first, the higher tier first
@@ -1991,7 +2002,10 @@ impl Steward {
                 if is_breaker(u) || besieger && u.unit.engine.is_some() {
                     deficit(u) > 0.0
                 } else {
-                    !choosy || deficit(u) > -OVER_SHARE && !tally.too_many(s, u.id)
+                    !choosy
+                        || deficit(u) > -OVER_SHARE
+                            && class_of(s, u.id)
+                                .is_some_and(|k| !tally.too_many(s, u.id, mix[k] / types[k] as f32))
                 }
             });
             options.sort_by(|a, b| {
@@ -2239,18 +2253,35 @@ impl Tally {
         }
     }
 
-    /// Whether unit `u` is as much of the army as one kind should be (the
-    /// line may be all of a kind).
-    fn too_many(&self, s: &Sense, u: UnitId) -> bool {
+    /// Whether unit `u` is as much of the army as one kind should be:
+    /// [`MOST_OF_A_KIND`], or a bit over the `share` its class leaves each
+    /// of its kinds where that is more, else an army with one kind of
+    /// archer to train stops short. (The line may be all of a kind.)
+    fn too_many(&self, s: &Sense, u: UnitId, share: f32) -> bool {
         let have = (self.kinds.iter()).find(|k| k.0 == u).map_or(0, |k| k.1);
         class_of(s, u) != Some(class_slot(Class::Line))
-            && have as f32 >= MOST_OF_A_KIND * self.by_class.iter().sum::<usize>() as f32
+            && have as f32
+                >= MOST_OF_A_KIND.max(share + OVER_SHARE)
+                    * self.by_class.iter().sum::<usize>() as f32
     }
 }
 
 /// The class slot of unit `u` (see [`class_slot`]).
 fn class_of(s: &Sense, u: UnitId) -> Option<usize> {
     (s.view.units.get(usize::from(u))).map(|info| class_slot(info.class))
+}
+
+/// How many kinds of fighter of class slot `k`, breakers aside, its
+/// buildings train.
+fn types_trained(s: &Sense, look: &Look, k: usize) -> usize {
+    (s.kit.units.iter())
+        .filter(|u| u.fighter && u.unit.tier <= look.tier && !is_breaker(u))
+        .filter(|u| class_of(s, u.id) == Some(k))
+        .filter(|u| {
+            (look.mine.iter())
+                .any(|m| m.finished() && s.world.trains(s.party, m.view.building, u.id))
+        })
+        .count()
 }
 
 /// A siege engine or artillery: what knocks buildings down.
@@ -2283,8 +2314,16 @@ fn free_bloodseep(s: &Sense, look: &Look) -> bool {
         .any(|p| spymaster::fighters_near(s, &[p], 20.0).next().is_none())
 }
 
+/// Whether the Grub seeps it works are running out.
+fn running_out(look: &Look) -> bool {
+    let grub = (look.served.iter()).filter(|n| n.1 == Resource::Grub);
+    let (n, left) = grub.fold((0, 0), |(n, left), g| (n + 1, left + g.3));
+    left < LOW * n || n < 2
+}
+
 /// Whether its army is smaller than its level ever means to have (see
 /// [`super::pace::Pace::least_army`]).
 fn in_danger(s: &Sense, look: &Look) -> bool {
-    s.kit.supply_of(look.army.iter().copied()) < s.plan.pace.least_army(s.now)
+    let least = s.plan.pace.least_army(s.now);
+    least > 0.0 && s.kit.supply_of(look.army.iter().copied()) < least
 }

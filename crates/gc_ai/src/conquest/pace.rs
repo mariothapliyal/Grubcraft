@@ -21,6 +21,9 @@ const PRESSURE_MINUTES: f32 = 1.0;
 /// an army that was wiped out comes back at the level's pace too, not all
 /// at once from a full bank.
 const MOST_LEAVE: f32 = 10.0;
+/// How much faster it raises fighters in a Siege, where the war chest pays
+/// from the first moment and losses come early.
+const SIEGE_LEVY: f32 = 2.0;
 
 /// The most [`Pace::least_army`] asks for: enough to hold the first
 /// attacks. Asked for more, a Warlord bought nothing but its cheapest
@@ -63,6 +66,15 @@ pub struct Levy {
 }
 
 impl Levy {
+    /// The same level's in a Siege (see [`SIEGE_LEVY`]).
+    pub fn in_siege(self) -> Levy {
+        Levy {
+            from: 0.0,
+            rate: self.rate * SIEGE_LEVY,
+            growth: self.growth * SIEGE_LEVY,
+        }
+    }
+
     /// The supply it may train in the ticks from `since` to `now`.
     fn between(&self, since: u32, now: u32) -> f32 {
         let sum = |t: u32| {
@@ -134,8 +146,7 @@ impl Pace {
         if self.levy.is_some() {
             return 0.0;
         }
-        let veteran = Pace::of(Difficulty::Veteran).levy;
-        veteran.map_or(0.0, |l| (self.least * l.between(0, now)).min(LEAST_MOST))
+        (self.least * veteran_raised(now)).min(LEAST_MOST)
     }
 
     /// The ticks it rests between attacks.
@@ -147,8 +158,13 @@ impl Pace {
 /// The supply in fighters a steady player opposite likely has at tick
 /// `now`, having lost some on the way: most of what a Veteran has raised.
 pub fn steady_army(now: u32) -> f32 {
-    let veteran = Pace::of(Difficulty::Veteran).levy;
-    veteran.map_or(0.0, |l| (STEADY_SHARE * l.between(0, now)).min(STEADY_MOST))
+    (STEADY_SHARE * veteran_raised(now)).min(STEADY_MOST)
+}
+
+/// The supply in fighters a Veteran has leave to raise by tick `now`.
+fn veteran_raised(now: u32) -> f32 {
+    let levy = Pace::of(Difficulty::Veteran).levy;
+    levy.map_or(0.0, |l| l.between(0, now))
 }
 
 /// The leave to train it has built up under its [`Levy`].

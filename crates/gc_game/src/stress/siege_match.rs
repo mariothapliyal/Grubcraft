@@ -384,12 +384,12 @@ mod diary {
     /// writes its diary (every 30 s both sides' stores, supply, losses and
     /// army, with what each mind notes) to `OUT`: every pair of factions on
     /// each of `MAPS` with each of `SEEDS`, or the `ONLY` ones by number,
-    /// `JOBS` at a time.
+    /// one a core. `ATTACKER` and `DEFENDER` set their levels by index
+    /// (2, a General, by default).
     /// `cargo test --release -p gc_game siege_diary -- --ignored --nocapture`
     #[test]
     #[ignore = "a measuring run, not a check: run it by hand with --release"]
     fn siege_diary() {
-        let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
         let real = Real::load();
         let all = [EmberClans, CarrionConcord, Brood, Choir];
         let maps: Vec<usize> = var("MAPS", "0")
@@ -418,28 +418,21 @@ mod diary {
             jobs = k.iter().map(|&k| jobs[k]).collect();
         }
         std::fs::create_dir_all(var("OUT", "diary")).unwrap();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        std::thread::scope(|t| {
-            for _ in 0..var("JOBS", "4").parse().unwrap() {
-                t.spawn(|| {
-                    loop {
-                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(m, sd, a, d)) = jobs.get(k) else {
-                            break;
-                        };
-                        let (line, text) = diary(&real, m, sd, a, d, every);
-                        println!("{line}");
-                        let f = format!(
-                            "{}/m{m}-s{sd}-{}-{}.txt",
-                            var("OUT", "diary"),
-                            a.name(),
-                            d.name()
-                        );
-                        std::fs::write(f.replace(' ', ""), text).unwrap();
-                    }
-                });
-            }
+        crate::conquest_ai::tests::over_every_core(&jobs, |&(m, sd, a, d)| {
+            let (line, text) = diary(&real, m, sd, a, d, every);
+            println!("{line}");
+            let f = format!(
+                "{}/m{m}-s{sd}-{}-{}.txt",
+                var("OUT", "diary"),
+                a.name(),
+                d.name()
+            );
+            std::fs::write(f.replace(' ', ""), text).unwrap();
         });
+    }
+
+    fn var(name: &str, or: &str) -> String {
+        std::env::var(name).unwrap_or_else(|_| or.to_string())
     }
 
     fn diary(
@@ -453,13 +446,12 @@ mod diary {
         let (game, mut world, _) =
             siege_plan::headless_sized(real, m, &[a, d], 1, seed, SiegeFortress::Castle);
         let mut minds = game.minds();
-        for i in 0..2 {
-            minds.add(game.mind(i, Difficulty::General, 0, None));
+        for (i, side) in ["ATTACKER", "DEFENDER"].into_iter().enumerate() {
+            let level = Difficulty::from_index(var(side, "2").parse().unwrap());
+            minds.add(game.mind(i, level, 0, None));
         }
         let mut out = String::new();
-        let v2 = |p: gc_fixed::FxVec2| {
-            glam::Vec2::new(p.x.raw() as f32 / 65536.0, p.y.raw() as f32 / 65536.0)
-        };
+        let v2 = crate::convert::from_fx_vec;
         for h in world.holdings() {
             let _ = writeln!(
                 out,
@@ -473,11 +465,10 @@ mod diary {
             );
         }
         let mut cmds = Vec::new();
-        let mut seen = [0usize; 2];
+        let mut seen = [0u32; 2];
         let (mut first, mut keep_best, mut keep) = ([0u32; 4], 0u32, 0u32);
         let mut fell = [0u32; 2];
-        let mut last: std::collections::HashMap<RegimentHandle, (u8, u32, u16)> =
-            Default::default();
+        let mut last: std::collections::HashMap<RegimentHandle, (u8, u32)> = Default::default();
         let mut peak = [0u32; 2];
         loop {
             let end = world.siege_view().and_then(|s| s.clock_end).unwrap_or(0);
@@ -523,18 +514,18 @@ mod diary {
                 }
             }
             if now.is_multiple_of(SECOND) {
-                let mut nowr: std::collections::HashMap<RegimentHandle, (u8, u32, u16)> =
+                let mut nowr: std::collections::HashMap<RegimentHandle, (u8, u32)> =
                     Default::default();
                 for r in world.regiments.iter() {
                     if r.owner < 2 {
                         let n = u32::from(r.models);
-                        if let Some(&(_, was, _)) = last.get(&r.handle) {
+                        if let Some(&(_, was)) = last.get(&r.handle) {
                             fell[usize::from(r.owner)] += was.saturating_sub(n);
                         }
-                        nowr.insert(r.handle, (r.owner, n, r.unit));
+                        nowr.insert(r.handle, (r.owner, n));
                     }
                 }
-                for (h, &(o, was, _)) in &last {
+                for (h, &(o, was)) in &last {
                     if !nowr.contains_key(h) {
                         fell[usize::from(o)] += was;
                     }
@@ -554,19 +545,11 @@ mod diary {
             }
             for p in 0..2u8 {
                 if let Some(mind) = minds.get(p) {
-                    let fresh: Vec<_> = mind
-                        .journal()
-                        .entries()
-                        .map(|e| (e.tick, e.text.clone()))
-                        .collect();
-                    for (t, x) in fresh
-                        .iter()
-                        .filter(|(t, _)| *t >= seen[usize::from(p)] as u32)
-                    {
-                        let _ = writeln!(out, "{:5}    p{p}: {x}", t / SECOND);
-                    }
-                    if let Some((t, _)) = fresh.last() {
-                        seen[usize::from(p)] = seen[usize::from(p)].max(*t as usize + 1);
+                    let from = &mut seen[usize::from(p)];
+                    let since = *from;
+                    for e in mind.journal().entries().filter(|e| e.tick >= since) {
+                        let _ = writeln!(out, "{:5}    p{p}: {}", e.tick / SECOND, e.text);
+                        *from = e.tick + 1;
                     }
                 }
             }

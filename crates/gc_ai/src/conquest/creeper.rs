@@ -11,8 +11,7 @@
 //! home, a timing push). Like the raiders it is not part of the army while
 //! it is out.
 //!
-//! A level that raids ([`super::strategy::Strategy::raids`]
-//! and `raids`), with no camp worth it, may send the party to sack a
+//! A level that raids ([`super::strategy::Strategy::raids`]), with no camp worth it, may send the party to sack a
 //! hamlet instead (docs/47, stage 2, "Computer players"): one it has met,
 //! standing, not Friendly to it and not the market it trades at, whose
 //! garrison the party beats cheaply, with no rival army seen within
