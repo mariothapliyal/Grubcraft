@@ -98,8 +98,8 @@ fn ud_rnm(base: vec3<f32>, detail: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     // Derivatives of the atlas coordinate, in uniform flow.
-    let uv_dx = dpdx(in.uv) * FINER;
-    let uv_dy = dpdy(in.uv) * FINER;
+    let uv_dx = dpdx(in.uv) * g.shadow.w;
+    let uv_dy = dpdy(in.uv) * g.shadow.w;
     let maps = material_maps(in.maps, in.uv, uv_dx, uv_dy);
     let a = maps.a;
     let b = maps.b;

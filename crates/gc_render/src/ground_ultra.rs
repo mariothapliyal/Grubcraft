@@ -10,7 +10,7 @@
 
 use gc_assets::ground::{EXTRA_LAYERS, Ground, GroundArray, GroundMaterial, LAYERS, MIPS, SIDE};
 
-use crate::detail::upload_bc7_layers_from;
+use crate::detail::upload_bc7_halved;
 use crate::upload::Uploader;
 use crate::{CHUNK_INSTANCE_BYTES, Hdr, Target, make_pipeline, rock};
 
@@ -211,13 +211,14 @@ pub(crate) struct Layouts<'a> {
 impl UltraGround {
     /// Upload `ground` and build the pipelines, when the GPU takes BC7 and
     /// enough array layers; otherwise none (Ultra then draws the Standard
-    /// ground).
+    /// ground). The textures' sides are `halved` times.
     pub fn new(
         up: &mut Uploader<'_>,
         ground: &Ground<'_>,
         extra: &Ground<'_>,
         layouts: &Layouts<'_>,
         hdr: Hdr,
+        halved: u8,
     ) -> Result<UltraGround, String> {
         let device = up.device;
         if !device
@@ -236,22 +237,30 @@ impl UltraGround {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
-                    width: SIDE,
-                    height: SIDE,
+                    width: SIDE >> halved,
+                    height: SIDE >> halved,
                     depth_or_array_layers: layers as u32,
                 },
-                mip_level_count: MIPS,
+                mip_level_count: MIPS - u32::from(halved),
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            upload_bc7_layers_from(up, &texture, ground.array(which), SIDE, MIPS, 0);
-            upload_bc7_layers_from(up, &texture, extra.array(which), SIDE, MIPS, LAYERS as u32);
+            upload_bc7_halved(up, &texture, ground.array(which), SIDE, MIPS, halved, 0);
+            upload_bc7_halved(
+                up,
+                &texture,
+                extra.array(which),
+                SIDE,
+                MIPS,
+                halved,
+                LAYERS as u32,
+            );
             if let Some(f) = &factions {
                 let first = crate::faction_ground::FIRST as u32;
-                upload_bc7_layers_from(up, &texture, f.array(which), SIDE, MIPS, first);
+                upload_bc7_halved(up, &texture, f.array(which), SIDE, MIPS, halved, first);
             }
             texture.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -339,7 +348,8 @@ impl UltraGround {
         // Per layer with every mip: 4/3 of a byte a texel (BC7 is one), two arrays.
         let bytes = (size_of_val(ground.textures)
             + size_of_val(extra.textures)
-            + factions.map_or(0, |f| size_of_val(f.textures))) as u64;
+            + factions.map_or(0, |f| size_of_val(f.textures))) as u64
+            >> (2 * halved);
         Ok(UltraGround {
             color,
             normal,

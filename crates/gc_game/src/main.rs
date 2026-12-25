@@ -1877,8 +1877,10 @@ impl Running {
         // A selected tower's chosen target stays marked while it holds.
         let tower_target = self.picked_structure().and_then(|h| self.tower_focus(h));
         let cull = self.renderer.cull(view_proj, &self.sure_islands());
+        let (.., spend) = resolution::drawn(self.preset(), self.governor.level());
         if let Some(art) = &mut self.art {
-            art.begin(eye, forward, pixel_scale, cull);
+            let counts_as = pixel_scale * f32::from(spend.figures) / 100.0;
+            art.begin(eye, forward, counts_as, cull);
             self.renderer
                 .set_contact_reach(art::contact_reach(art.man_height, pixel_scale));
         }
@@ -2778,11 +2780,12 @@ impl Running {
         });
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).
-        let (tier, shed) = resolution::drawn(self.preset(), self.governor.level());
+        let (tier, shed, spend) = resolution::drawn(self.preset(), self.governor.level());
         self.renderer.set_quality(&gc_render::Quality {
             tier,
             clarity: self.menu.settings().clarity,
             shed,
+            spend,
         });
         // Battery keeps fewer posed meshes of what stands still.
         let kept = if self.preset() == gc_ui::settings::GraphicsPreset::Battery {
@@ -3306,7 +3309,7 @@ impl Running {
             glows.clear();
         }
         // Bursts of light (Ultra) the viewer sees, with the same sight filter.
-        let (tier_now, shed_now) = resolution::drawn(self.preset(), self.governor.level());
+        let (tier_now, shed_now, _) = resolution::drawn(self.preset(), self.governor.level());
         let mut flashes = self.effects.take_flashes();
         let mut heats = self.effects.take_heats();
         let sees =

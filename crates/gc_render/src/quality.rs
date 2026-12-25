@@ -23,6 +23,38 @@ impl Tier {
     }
 }
 
+/// How much of the realistic look a Graphics preset pays for. Every preset
+/// draws the same look; a lighter one draws it smaller, thinner and with
+/// coarser maps. Shares are percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spend {
+    /// The drawn world's size against the screen's, each way; the frames
+    /// gathered over time make up the rest (temporal.rs).
+    pub size: u8,
+    /// The blades of grass near the camera.
+    pub blades: u8,
+    /// Grass plants and pebbles, and how far they and the bushes reach.
+    pub plants: u8,
+    /// How tall a figure or building counts as when its level of detail is
+    /// chosen.
+    pub figures: u8,
+    /// How many times the models' and the ground's maps are halved. Read only
+    /// when they are uploaded.
+    pub halved: u8,
+}
+
+impl Default for Spend {
+    fn default() -> Self {
+        Spend {
+            size: 67,
+            blades: 100,
+            plants: 100,
+            figures: 100,
+            halved: 0,
+        }
+    }
+}
+
 /// What to draw, set by the game from the Graphics preset and Clarity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Quality {
@@ -38,6 +70,7 @@ pub struct Quality {
     /// keeps the ground's marks off ([`Quality::trample_gate`]). The order is
     /// `SHED_ORDER`.
     pub shed: u8,
+    pub spend: Spend,
 }
 
 /// What the weather puts in the air, each 0 to 1: the game sets it from its
@@ -194,13 +227,13 @@ impl Quality {
         }
     }
 
-    /// How many extras are shed, as the shaders read it (0 below Ultra,
+    /// How many extras are shed, as the shaders read it (0 on Standard,
     /// where nothing is shed). It counts from the bark's reach: the shadows'
     /// three steps ahead of it are read from the Ultra shadows' own uniform
     /// (`NearShadow`), so the Standard and High texts, whose thresholds are
     /// these, are what they were.
     pub(crate) fn shed_lane(self) -> f32 {
-        if self.tier == Tier::Ultra {
+        if self.tier != Tier::Standard {
             f32::from(self.shed.min(SHED_STEPS).saturating_sub(SHED_LEAD))
         } else {
             0.0

@@ -113,7 +113,7 @@ pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
 pub use quality::{
     Air, Quality, SHED_FLUTTER_AT, SHED_LIGHTS_AT, SHED_MARKS_AT, SHED_NEAR_AT, SHED_ORDER,
-    SHED_PCSS_AT, SHED_SHAFTS_AT, SHED_STEPS, Tier,
+    SHED_PCSS_AT, SHED_SHAFTS_AT, SHED_STEPS, Spend, Tier,
 };
 pub use timing::GpuTimes;
 pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
@@ -1993,10 +1993,14 @@ impl Renderer {
     /// (a hitch of a fraction of a second, so the game sets the tier before
     /// the map loads) and dropped again when it falls.
     pub fn set_quality(&mut self, quality: &Quality) {
+        let size = self.world_size();
         self.quality = *quality;
+        if self.world_size() != size {
+            self.remake_world_targets();
+        }
         self.particles
             .prepare(&self.device, &self.queue, quality.tier);
-        if (quality.tier == Tier::Ultra) != self.ultra.is_some() {
+        if self.wants_ultra_ground() != self.ultra.is_some() {
             self.refresh_ultra();
         }
         self.refresh_near();
@@ -2197,7 +2201,7 @@ impl Renderer {
             self.static_gpu_bytes -= u.bytes;
             self.rebind_world();
         }
-        if self.quality.tier == Tier::Ultra {
+        if self.wants_ultra_ground() {
             self.refresh_ultra();
         }
         self.refresh_near();
@@ -2206,7 +2210,10 @@ impl Renderer {
     /// Make or drop Ultra's near shadow map (the far map's size, 8 MB) to
     /// match the Ultra ground, whose shader text reads it, and bind it.
     fn refresh_near(&mut self) {
-        let want = self.ultra.is_some() && self.options.shadows && self.options.ultra_shadows;
+        let want = self.ultra.is_some()
+            && self.quality.tier == Tier::Ultra
+            && self.options.shadows
+            && self.options.ultra_shadows;
         if want == self.near_shadow.is_some() {
             return;
         }
@@ -2240,10 +2247,16 @@ impl Renderer {
         self.rebind_world();
     }
 
+    /// Whether the ground is the Ultra roster: on Ultra, and at every tier of
+    /// the realistic look, which has no other.
+    fn wants_ultra_ground(&self) -> bool {
+        self.quality.tier == Tier::Ultra || real::on()
+    }
+
     /// Make or drop the Ultra ground to match the tier, and bind the arrays
     /// that are in use to the map's world bind groups.
     fn refresh_ultra(&mut self) {
-        let want = self.quality.tier == Tier::Ultra && self.ground_pack.is_some();
+        let want = self.wants_ultra_ground() && self.ground_pack.is_some();
         if !want {
             if let Some(u) = self.ultra.take() {
                 self.static_gpu_bytes -= u.bytes;
@@ -2267,7 +2280,14 @@ impl Renderer {
             kept: keep_layouts.as_ref().map(|l| &l.1),
         };
         let mut up = upload::Uploader::new(&self.device, &self.queue);
-        match ground_ultra::UltraGround::new(&mut up, &pack, &extra, &layouts, self.hdr_target) {
+        match ground_ultra::UltraGround::new(
+            &mut up,
+            &pack,
+            &extra,
+            &layouts,
+            self.hdr_target,
+            self.quality.spend.halved,
+        ) {
             Ok(u) => {
                 drop(up);
                 self.static_gpu_bytes += u.bytes;
@@ -2549,6 +2569,7 @@ impl Renderer {
             &self.soldiers,
             models,
             detail,
+            self.quality.spend.halved,
         )?);
         // The kept shadow map may hold shadows of the old ones.
         self.land_changes += 1;
@@ -2600,6 +2621,7 @@ impl Renderer {
             self.hdr_target,
             models,
             sways,
+            self.quality.spend.halved,
         )?;
         self.scenery.set_plants(plants);
         Ok(())
@@ -2710,7 +2732,8 @@ impl Renderer {
     pub fn world_size(&self) -> (u32, u32) {
         let mut scale = self.world_scale * self.world_share;
         if self.temporal.is_some() {
-            scale = (scale * temporal::SHARE).max(MIN_WORLD_SCALE.min(scale));
+            scale = (scale * f32::from(self.quality.spend.size) / 100.0)
+                .max(temporal::LEAST_SHARE.min(scale));
         }
         scaled(self.config.width, self.config.height, scale)
     }
@@ -3589,7 +3612,13 @@ impl Renderer {
                 texel * 1.5,
                 if shadows { 1.0 } else { 0.0 },
                 shadows::SHADOW_FADE,
-                0.0,
+                // Textures are read as finely as the gathered picture shows
+                // them, not as the smaller one drawn would.
+                if self.temporal.is_some() {
+                    self.world_size().1 as f32 / self.config.height.max(1) as f32
+                } else {
+                    1.0
+                },
             ],
             inv_view_proj: drawn_view.inverse().to_cols_array_2d(),
             sun_color: rgba(look.sun_color, look.foliage_glow),
@@ -3832,6 +3861,7 @@ impl Renderer {
                 frame.camera_pos,
                 n as f32 * size,
                 (0.0, terrain.max_height),
+                self.quality.spend.blades,
             );
         }
         if let Some(w) = &mut self.water {

@@ -677,6 +677,7 @@ pub struct Scenery {
     /// and the chunks holding any ([`Scenery::fell`]).
     felled: Vec<u64>,
     felled_chunks: Vec<bool>,
+    spend: gc_render::Spend,
     rects: Vec<Rect>,
     spare: Vec<Rect>,
     /// The extra models, set each frame ([`Scenery::set_extras`]), and
@@ -716,6 +717,7 @@ impl Scenery {
             occupied_chunks: vec![false; (side * side) as usize],
             felled: vec![0; (n as usize * n as usize).div_ceil(64)],
             felled_chunks: vec![false; (side * side) as usize],
+            spend: gc_render::Spend::default(),
             rects: Vec::new(),
             spare: Vec::new(),
             extras: Vec::new(),
@@ -1012,6 +1014,11 @@ impl Scenery {
         self.models.id(model).is_some() && !self.instances.is_empty()
     }
 
+    /// How much of it to draw from now on, and how finely.
+    pub fn set_spend(&mut self, spend: gc_render::Spend) {
+        self.spend = spend;
+    }
+
     /// The scenery near the camera's ground point `focus`, the camera
     /// `distance` back, sorted into batches by model and level of detail:
     /// trees, rocks and bushes, and grass and pebbles unless `grass` is
@@ -1029,6 +1036,9 @@ impl Scenery {
         }
         let reach =
             std::array::from_fn::<f32, 3, _>(|c| REACH_NEAR[c] + distance * REACH_PER_ZOOM[c]);
+        let grown = u32::from(self.spend.plants);
+        // How far off a thing counts as when its level is chosen.
+        let farther = 100.0 / f32::from(self.spend.figures.max(1));
         let widest = reach[0].max(reach[1]);
         self.near.clear();
         for (k, c) in self.chunks.iter().enumerate() {
@@ -1047,7 +1057,7 @@ impl Scenery {
             let eye = d.hypot(distance);
             let lods = std::array::from_fn(|class| {
                 let on = d <= reach[class] && (class < 2 || (grass && screen));
-                on.then(|| lod_for(class, eye))
+                on.then(|| lod_for(class, eye * farther))
             });
             self.near.push(Near {
                 d,
@@ -1086,6 +1096,10 @@ impl Scenery {
                 let Some(lod) = *lod else { continue };
                 for p in &chunk.classes[class] {
                     if !n.screen && !models.info[usize::from(p.model)].shadow {
+                        continue;
+                    }
+                    // Grass and pebbles thin out, always the same ones.
+                    if class == 2 && lot(p) >= grown {
                         continue;
                     }
                     if blocked {
@@ -1153,7 +1167,7 @@ impl Scenery {
             }
             let bin = Bin {
                 model: id,
-                lod: lod_for(usize::from(info.class), d.hypot(distance)),
+                lod: lod_for(usize::from(info.class), d.hypot(distance) * farther),
                 on_screen,
                 extra: true,
             }
@@ -1269,6 +1283,12 @@ impl Bin {
 /// The level of detail for a class of model `eye` tiles from the camera.
 pub fn lod_for(class: usize, eye: f32) -> u8 {
     LOD_AT[class].iter().filter(|&&at| eye > at).count() as u8
+}
+
+/// A number from 0 to 99 of `p`'s own, from where it stands.
+fn lot(p: &Placed) -> u32 {
+    let at = u32::from(p.x) << 16 | u32::from(p.y);
+    (at.wrapping_mul(0x9E37_79B1) >> 16) * 100 >> 16
 }
 
 /// Tiles near a site, where open ground keeps its bushes, rocks and lone

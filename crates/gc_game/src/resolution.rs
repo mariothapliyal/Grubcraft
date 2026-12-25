@@ -18,6 +18,9 @@
 //! one rule of hysteresis, so the two never act on a frame at once (the
 //! game runs the one the preset asks for).
 
+use std::sync::OnceLock;
+
+use gc_render::{Spend, Tier};
 use gc_ui::settings::GraphicsPreset;
 
 /// Frames measured before each decision (about half a second at 60 fps).
@@ -352,20 +355,89 @@ impl Governor {
     }
 }
 
+/// What each preset spends on the realistic look, lightest first.
+const BATTERY: Spend = Spend {
+    size: 50,
+    blades: 0,
+    plants: 40,
+    figures: 50,
+    halved: 2,
+};
+const BALANCED: Spend = Spend {
+    size: 50,
+    blades: 25,
+    plants: 60,
+    figures: 60,
+    halved: 1,
+};
+const HIGH: Spend = Spend {
+    size: 59,
+    blades: 60,
+    plants: 80,
+    figures: 80,
+    halved: 0,
+};
+
 /// The tier and extras to draw at: what `preset` asks for, less what the
 /// governor has shed at `level`. Ultra held at High's looks keeps every extra
 /// shed (`SHED_STEPS`, which the renderer reads below Ultra only for the ones
 /// High also has, the ground's marks), so a look shed four steps earlier does
 /// not come back at the most overloaded step.
-pub fn drawn(preset: GraphicsPreset, level: u8) -> (gc_render::Tier, u8) {
-    use gc_render::Tier;
+pub fn drawn(preset: GraphicsPreset, level: u8) -> (Tier, u8, Spend) {
+    let (tier, shed, spend) = if gc_render::Renderer::realistic() {
+        realistic(preset, level)
+    } else {
+        let (tier, shed) = painted(preset, level);
+        (tier, shed, Spend::default())
+    };
+    trial().unwrap_or((tier, shed, spend))
+}
+
+/// `GC_SPEND=SHED,SIZE,BLADES,PLANTS,FIGURES,HALVED` (a dev knob) tries
+/// another spend; a shed of 20 or more is that less 20, with Ultra's tier.
+fn trial() -> Option<(Tier, u8, Spend)> {
+    static TRIAL: OnceLock<Option<(Tier, u8, Spend)>> = OnceLock::new();
+    *TRIAL.get_or_init(|| {
+        let set = std::env::var("GC_SPEND").ok()?;
+        let n: Vec<u8> = set.split(',').map_while(|v| v.parse().ok()).collect();
+        let [shed, size, blades, plants, figures, halved] = n[..] else {
+            return None;
+        };
+        let tier = if shed >= 20 { Tier::Ultra } else { Tier::High };
+        let spend = Spend {
+            size,
+            blades,
+            plants,
+            figures,
+            halved,
+        };
+        Some((tier, shed % 20, spend))
+    })
+}
+
+/// The realistic look is one look at every preset: none falls to Standard's
+/// text, which has only the painted one.
+fn realistic(preset: GraphicsPreset, level: u8) -> (Tier, u8, Spend) {
+    match (preset, level) {
+        (GraphicsPreset::Ultra, l) if l <= gc_render::SHED_STEPS => {
+            (Tier::Ultra, l, Spend::default())
+        }
+        (GraphicsPreset::Ultra, _) => (Tier::High, gc_render::SHED_STEPS, HIGH),
+        (GraphicsPreset::High, 0) => (Tier::High, 0, HIGH),
+        (GraphicsPreset::High, _) | (GraphicsPreset::Balanced, _) => {
+            (Tier::High, gc_render::SHED_FLUTTER_AT, BALANCED)
+        }
+        (GraphicsPreset::Battery, _) => (Tier::High, gc_render::SHED_STEPS, BATTERY),
+    }
+}
+
+fn painted(preset: GraphicsPreset, level: u8) -> (Tier, u8) {
     match (preset, level) {
         (GraphicsPreset::Ultra, l) if l > gc_render::SHED_STEPS => {
             (Tier::High, gc_render::SHED_STEPS)
         }
         (GraphicsPreset::Ultra, l) => (Tier::Ultra, l),
         (GraphicsPreset::High, 0) => (Tier::High, 0),
-        (GraphicsPreset::High, _) => (Tier::Standard, 0),
         _ => (Tier::Standard, 0),
     }
 }
@@ -450,20 +522,21 @@ mod capability_tests {
     #[test]
     fn what_is_drawn_follows_the_ladder() {
         use gc_render::Tier;
-        assert_eq!(drawn(GraphicsPreset::Ultra, 0), (Tier::Ultra, 0));
-        assert_eq!(drawn(GraphicsPreset::Ultra, 3), (Tier::Ultra, 3));
+        assert_eq!(painted(GraphicsPreset::Ultra, 0), (Tier::Ultra, 0));
+        assert_eq!(painted(GraphicsPreset::Ultra, 3), (Tier::Ultra, 3));
         assert_eq!(
-            drawn(GraphicsPreset::Ultra, gc_render::SHED_STEPS + 1),
+            painted(GraphicsPreset::Ultra, gc_render::SHED_STEPS + 1),
             (Tier::High, gc_render::SHED_STEPS)
         );
         // Ground marks are shed at their step and stay off down the ladder,
         // High's looks included, and a High preset keeps them.
         for level in 0..=gc_render::SHED_STEPS + 1 {
-            let (tier, shed) = drawn(GraphicsPreset::Ultra, level);
+            let (tier, shed) = painted(GraphicsPreset::Ultra, level);
             let marks = gc_render::Quality {
                 tier,
                 clarity: false,
                 shed,
+                ..Default::default()
             }
             .trample_gate();
             assert_eq!(
@@ -472,7 +545,7 @@ mod capability_tests {
                 "level {level}"
             );
         }
-        let (tier, shed) = drawn(GraphicsPreset::High, 0);
+        let (tier, shed) = painted(GraphicsPreset::High, 0);
         assert!(
             gc_render::Quality {
                 tier,
@@ -482,9 +555,9 @@ mod capability_tests {
             .trample_gate()
                 > 0.0
         );
-        assert_eq!(drawn(GraphicsPreset::High, 0), (Tier::High, 0));
-        assert_eq!(drawn(GraphicsPreset::High, 1), (Tier::Standard, 0));
-        assert_eq!(drawn(GraphicsPreset::Balanced, 4), (Tier::Standard, 0));
+        assert_eq!(painted(GraphicsPreset::High, 0), (Tier::High, 0));
+        assert_eq!(painted(GraphicsPreset::High, 1), (Tier::Standard, 0));
+        assert_eq!(painted(GraphicsPreset::Balanced, 4), (Tier::Standard, 0));
     }
 
     #[test]
@@ -494,11 +567,12 @@ mod capability_tests {
         // count: step n is off from a shed of n.
         let on = |shed: u8, at: u8| shed < at;
         for level in 0..=gc_render::SHED_STEPS + 1 {
-            let (tier, shed) = drawn(GraphicsPreset::Ultra, level);
+            let (tier, shed) = painted(GraphicsPreset::Ultra, level);
             let q = Quality {
                 tier,
                 clarity: false,
                 shed,
+                ..Default::default()
             };
             // Held at High's looks, every step is shed (and the tier is not
             // Ultra, so the shadows are not drawn at all).
@@ -508,7 +582,7 @@ mod capability_tests {
             assert_eq!(on(q.shed, SHED_PCSS_AT), level < SHED_PCSS_AT);
         }
         // The governor's first three steps take these, one a step.
-        assert_eq!(drawn(GraphicsPreset::Ultra, 1), (Tier::Ultra, 1));
+        assert_eq!(painted(GraphicsPreset::Ultra, 1), (Tier::Ultra, 1));
         assert!(held_line(GraphicsPreset::Ultra, Held::Extras(1), false).contains("sun shafts"));
     }
 

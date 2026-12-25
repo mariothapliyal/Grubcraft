@@ -23,7 +23,7 @@ use crate::art::Art;
 use crate::camera::RtsCamera;
 use crate::convert::mb;
 use crate::map_keys::{
-    baked_ground, battle_map, battle_map_hash, blocked_marks, make_drill, make_map, tier_of,
+    baked_ground, battle_map, battle_map_hash, blocked_marks, make_drill, make_map,
 };
 use crate::map_picture;
 use crate::match_setup::{MatchKind, Play, UnitTable, WatchFrom};
@@ -113,7 +113,7 @@ impl App {
             .as_deref()
             .map_or_else(Settings::default, Settings::load);
         let render_options = gc_render::RendererOptions {
-            first_tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
+            first_tier: crate::resolution::drawn(opts.quality.unwrap_or(settings.graphics), 0).0,
             ..opts.render
         };
         let mut renderer = tagged_alloc::scope(Tag::Render, || {
@@ -153,10 +153,13 @@ impl App {
             if let Err(e) = models::set_effect_sheets(&mut renderer) {
                 logln!("grubcraft: effect sheets off: {e}");
             }
+            let preset = opts.quality.unwrap_or(settings.graphics);
+            let (tier, shed, spend) = crate::resolution::drawn(preset, 0);
             renderer.set_quality(&gc_render::Quality {
-                tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
+                tier,
                 clarity: settings.clarity,
-                shed: 0,
+                shed,
+                spend,
             });
         }
         // The game opens on the map a two-player battle from a new lobby

@@ -2161,6 +2161,7 @@ pub(crate) fn upload(
     soldiers: &SoldiersGpu,
     m: &Models<'_>,
     detail: Option<&gc_assets::detail::Detail<'_>>,
+    halved: u8,
 ) -> Result<ModelGpu, String> {
     let mut up = Uploader::new(device, queue);
     let empty = |label, size: usize, usage| {
@@ -2250,7 +2251,7 @@ pub(crate) fn upload(
         && bank_layers(m)
             .iter()
             .all(|&n| n <= device.limits().max_texture_array_layers);
-    let materials = Materials::upload(&mut up, m, textures);
+    let materials = Materials::upload(&mut up, m, textures, halved);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("soldier materials"),
         mag_filter: wgpu::FilterMode::Linear,
@@ -2325,7 +2326,11 @@ pub(crate) fn upload(
             + jobs.size()
             + anim.size()
             + (texels.len() * 8) as u64
-            + if textures { map_bytes(m) } else { 4 },
+            + if textures {
+                map_bytes(m) >> (2 * halved)
+            } else {
+                4
+            },
         vertices,
         indices,
         origins,
@@ -2494,6 +2499,8 @@ pub(crate) struct Materials {
     /// Each material's record, and its first layer in its array. Empty when
     /// the models draw without maps.
     places: Vec<(MaterialRecord, u32)>,
+    /// How many times the maps' sides are halved.
+    halved: u8,
 }
 
 /// The array a material of `side` texels a side goes in.
@@ -2561,13 +2568,19 @@ impl Materials {
     /// Upload every layer with its mips (BC7), or only make room for them
     /// when `m` was joined without its maps ([`Materials::put`]). An array
     /// nothing goes in, and every array without `textures`, is a single
-    /// blank texel, since the binding must exist.
-    pub(crate) fn upload(up: &mut Uploader<'_>, m: &Models<'_>, textures: bool) -> Materials {
+    /// blank texel, since the binding must exist. Every map is left without its
+    /// `halved` largest mips.
+    pub(crate) fn upload(
+        up: &mut Uploader<'_>,
+        m: &Models<'_>,
+        textures: bool,
+        halved: u8,
+    ) -> Materials {
         let layers = if textures { bank_layers(m) } else { [0; 3] };
         let arrays: [wgpu::Texture; BANK_SIDES.len()] = std::array::from_fn(|k| {
             let (format, side) = match layers[k] {
                 0 => (wgpu::TextureFormat::Rgba8Unorm, 1),
-                _ => (wgpu::TextureFormat::Bc7RgbaUnorm, BANK_SIDES[k]),
+                _ => (wgpu::TextureFormat::Bc7RgbaUnorm, BANK_SIDES[k] >> halved),
             };
             up.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("model materials"),
@@ -2620,6 +2633,7 @@ impl Materials {
             table: buffer,
             arrays,
             places,
+            halved,
         };
         if !m.textures.is_empty() {
             let put = materials.put(up, 0, m);
@@ -2652,8 +2666,9 @@ impl Materials {
         }
         for (r, &(_, at)) in own.zip(places) {
             let k = bank_of(r.side);
-            // A map bigger than its array leaves its largest mips behind.
-            let side = r.side.min(BANK_SIDES[k]);
+            // A map bigger than its array leaves its largest mips behind, as do
+            // all of them where the maps are halved.
+            let side = r.side.min(BANK_SIDES[k]) >> self.halved;
             let skip = blocks_per_layer(r.side) - blocks_per_layer(side);
             for layer in 0..r.layers() {
                 let blocks = &m.textures[r.layer(layer)][skip..];

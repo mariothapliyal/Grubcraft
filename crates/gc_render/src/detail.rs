@@ -136,6 +136,20 @@ pub(crate) fn upload_bc7_layers_from(
     mips: u32,
     first: u32,
 ) {
+    upload_bc7_halved(up, texture, blocks, side, mips, 0, first);
+}
+
+/// [`upload_bc7_layers_from`] without the `halved` largest of the `mips`:
+/// `texture` is that much smaller.
+pub(crate) fn upload_bc7_halved(
+    up: &mut Uploader<'_>,
+    texture: &wgpu::Texture,
+    blocks: &[Block],
+    side: u32,
+    mips: u32,
+    halved: u8,
+    first: u32,
+) {
     let per_layer: usize = (0..mips)
         .map(|mip| ((side >> mip) / BLOCK_SIDE).pow(2) as usize)
         .sum();
@@ -146,10 +160,14 @@ pub(crate) fn upload_bc7_layers_from(
             let side = side >> mip;
             let across = side / BLOCK_SIDE;
             let count = (across * across) as usize;
+            let Some(level) = mip.checked_sub(u32::from(halved)) else {
+                offset += count;
+                continue;
+            };
             up.texture(
                 wgpu::TexelCopyTextureInfo {
                     texture,
-                    mip_level: mip,
+                    mip_level: level,
                     origin: wgpu::Origin3d {
                         x: 0,
                         y: 0,

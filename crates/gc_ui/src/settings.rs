@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 use crate::lobby::Faction;
 use crate::remember::{HostMemory, SkirmishMemory};
 
+/// Whether the game draws the realistic look, as the renderer reads it
+/// (`gc_render`'s `real::on`); it goes when the painted look does.
+fn realistic_look() -> bool {
+    std::env::var("GC_REAL").is_ok_and(|v| v == "1")
+}
+
 /// How the game spends the GPU (the game's `resolution` module does the
 /// resolution part, and the renderer's `Quality` the looks that cost more).
 ///
@@ -90,6 +96,9 @@ impl GraphicsPreset {
     /// One line for the Settings screen: what the preset costs and what it is
     /// for (at most about 100 characters, the screen's width).
     pub fn describe(self) -> &'static str {
+        if realistic_look() {
+            return self.describe_realistic();
+        }
         match self {
             GraphicsPreset::Battery => {
                 "Battery: half the GPU left idle; the world may draw as low as half size, a third of the effects."
@@ -102,6 +111,25 @@ impl GraphicsPreset {
             }
             GraphicsPreset::Ultra => {
                 "Ultra: High plus relief, bark, rain rings, lens ghosts. For a recent GPU; it eases off if frames lag."
+            }
+        }
+    }
+
+    /// The same for the realistic look, which every preset draws. How fine the
+    /// textures are follows the preset the game was started at.
+    fn describe_realistic(self) -> &'static str {
+        match self {
+            GraphicsPreset::Battery => {
+                "Battery: no grass blades, few plants, plain shadows, softer picture. Finer textures need a restart."
+            }
+            GraphicsPreset::Balanced => {
+                "Balanced: a little grass, fewer plants, plain shadows. Texture detail changes after a restart."
+            }
+            GraphicsPreset::High => {
+                "High: most of the grass and all the plants, full textures. Texture detail changes after a restart."
+            }
+            GraphicsPreset::Ultra => {
+                "Ultra: everything, with soft shadows and sunbeams. For a recent GPU; it eases off if frames lag."
             }
         }
     }
@@ -490,9 +518,10 @@ mod tests {
     #[test]
     fn every_preset_has_a_note_that_fits_the_settings_screen() {
         for g in GraphicsPreset::ALL {
-            let note = g.describe();
-            assert!(note.starts_with(g.name()), "{note}");
-            assert!(note.chars().count() <= 104, "{note}");
+            for note in [g.describe(), g.describe_realistic()] {
+                assert!(note.starts_with(g.name()), "{note}");
+                assert!(note.chars().count() <= 104, "{note}");
+            }
         }
     }
 

@@ -77,7 +77,7 @@ impl Grass {
 
     /// Pick this frame's patches: those within reach of `eye` that
     /// `view_proj` sees, on a map `tiles` a side with ground between the
-    /// heights `low` and `high`.
+    /// heights `low` and `high`, with `kept` percent of their blades.
     pub fn look(
         &mut self,
         queue: &wgpu::Queue,
@@ -85,8 +85,12 @@ impl Grass {
         eye: Vec3,
         tiles: f32,
         (low, high): (f32, f32),
+        kept: u8,
     ) {
         self.counts.clear();
+        if kept == 0 {
+            return;
+        }
         // How far off the ground can be and still be within reach.
         let over = (eye.y - high).max(0.0);
         if over >= REACH {
@@ -117,7 +121,7 @@ impl Grass {
             .iter()
             .map(|&(near, [x, z])| {
                 let verts = if near < PLAIN { 9 } else { 3 };
-                let blades = (BLADES as f32 * share(near)).ceil() as u32;
+                let blades = (BLADES as f32 * share(near) * f32::from(kept) / 100.0).ceil() as u32;
                 self.counts.push(blades.min(BLADES) * verts);
                 [x, z, verts as f32, PATCH]
             })
