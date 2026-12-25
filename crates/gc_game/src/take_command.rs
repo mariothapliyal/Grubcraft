@@ -1508,7 +1508,7 @@ impl Running {
     }
 
     /// The screen's edge: a darkening while the hero is held or has fallen,
-    /// and a grey wash at low health. Drawn first, under the rest.
+    /// and red at low health. Drawn first, under the rest.
     fn draw_edges(&mut self, screen: (i32, i32)) {
         let mut layers = [(0.0f32, 0.0f32, [0u8; 3]); 3];
         let mut n = 0;
@@ -1520,17 +1520,19 @@ impl Running {
         } else if let Some(h) = self.embodied() {
             if let Some((hp, max)) = self.world.health_of(h) {
                 let wash = person_feel::low_hp_strength(hp, max);
-                layers[n] = (wash, 140.0, [150, 150, 150]);
+                layers[n] = (wash, 190.0, [96, 8, 6]);
                 n += 1;
             }
             layers[n] = (self.fx.lock.vignette(), 180.0, [12, 10, 34]);
             n += 1;
         }
         for &(strength, most, [r, g, b]) in &layers[..n] {
-            let draw = &mut self.hud.draw;
-            person_feel::for_each_band(screen, strength, most, |rect, alpha| {
-                draw.rect(rect, [r, g, b, alpha]);
-            });
+            let alpha = (most * strength.clamp(0.0, 1.0)).round() as u8;
+            if alpha > 0 {
+                let whole = Rect::new(0, 0, screen.0, screen.1);
+                let depth = person_feel::edge_depth(screen);
+                self.hud.draw.inner(whole, depth, [r, g, b, alpha]);
+            }
         }
     }
 
@@ -1725,9 +1727,6 @@ mod tests {
                 // Never under the hero panel in the bottom-left corner.
                 let panel = Rect::new(0, screen.1 - 126, person_hud::PANEL_W + 8, 126);
                 assert!(r.intersect(panel).is_none(), "marker {i} on the panel");
-            }
-            for (r, _) in person_feel::edge_bands(screen, 1.0, 200.0) {
-                inside(r, "edge band");
             }
         }
     }
