@@ -285,7 +285,7 @@ const PINNED: (u32, &[(&str, u64)]) = (
         ("conquest-research-1v1", 0x78efd6a8b21d540d),
         ("conquest-ribcage-1v1", 0x27b8f9839c476597),
         ("conquest-river-1v1", 0xd42175629479911f),
-        ("conquest-siege-1v1", 0x587e8d395fbd3b15),
+        ("conquest-siege-1v1", 0x0fb4c735742ab547),
         ("conquest-titan-1v1", 0x7607fbc78cc05f62),
         ("conquest-walls-1v1", 0x2df70ec37e66ce8f),
         ("field-1v1", 0xf21e929eea414a49),
