@@ -54,7 +54,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          sha256sum Grubcraft-*.zip | tee SHA256SUMS
+          sha256sum Grubcraft-macOS.zip Grubcraft-Windows.zip | tee SHA256SUMS
           gh release create "$TAG" \
             Grubcraft-macOS.zip Grubcraft-Windows.zip SHA256SUMS \
             --title "Grubcraft $TAG" \

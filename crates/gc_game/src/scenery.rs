@@ -12,6 +12,7 @@
 //! by distance, and their instances sorted into one batch per model and
 //! level for the renderer ([`Scenery::frame`]).
 
+use gc_art::files::{Apart, Fault};
 use gc_assets::Pack;
 use gc_assets::model::{ModelTables, Models};
 use gc_assets::scenery::{Family, LODS};
@@ -26,11 +27,13 @@ use glam::{Vec2, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Load the embedded scenery pack (baked by `tools/gc_scenebake`) onto the
-/// GPU and index its models by name. An error means the committed pack is
-/// broken: the game runs without scenery.
+/// GPU and index its models by name, with the plants beside the game and the
+/// `village` in place of those of the same names. An error means the
+/// committed pack is broken: the game runs without scenery.
 pub fn load(
     renderer: &mut gc_render::Renderer,
-    art: Option<&Models<'_>>,
+    village: Option<&ModelTables>,
+    faults: &mut Vec<Fault>,
 ) -> Result<SceneryModels, String> {
     let pack = Pack::parse(gc_art::scenery()).map_err(|e| format!("embedded scenery pack: {e}"))?;
     let scenery = gc_assets::scenery::Scenery::from_pack(&pack)
@@ -41,47 +44,59 @@ pub fn load(
     let wanted = !std::env::var("GC_PLANTS").is_ok_and(|v| v == "0");
     if gc_render::Renderer::realistic()
         && wanted
-        && !gc_art::plants().is_empty()
-        && let Err(e) = load_plants(renderer, art, &scenery, &mut models)
+        && let Err(e) = load_plants(renderer, village, &scenery, &mut models, faults)
     {
         logln!("grubcraft: the old trees and rocks stay: {e}");
     }
     Ok(models)
 }
 
-/// Draw the revamp's plants and rocks, and the village's houses among `art`,
-/// in place of the scenery pack's of their names. Nothing changes on an error.
+/// Draw the revamp's plants and rocks from their art file, with the
+/// `village`'s houses, which came among the models that are not scenery, in
+/// place of the scenery pack's of their names. Nothing changes on an error;
+/// a file that can't be read is one more of `faults`.
 fn load_plants(
     renderer: &mut gc_render::Renderer,
-    art: Option<&Models<'_>>,
+    village: Option<&ModelTables>,
     scenery: &gc_assets::scenery::Scenery<'_>,
     models: &mut SceneryModels,
+    faults: &mut Vec<Fault>,
 ) -> Result<(), String> {
-    let pack = Pack::parse(gc_art::plants()).map_err(|e| format!("plant pack: {e}"))?;
+    let plants = match gc_art::files::apart(Apart::Plants) {
+        Ok(Some(plants)) => plants,
+        Ok(None) => return Ok(()),
+        Err(fault) => {
+            let said = fault.to_string();
+            faults.push(fault);
+            return Err(said);
+        }
+    };
+    let pack = Pack::parse(plants.bytes()).map_err(|e| format!("plant pack: {e}"))?;
     let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
-    // With the village's houses, which came among the models that are not
-    // scenery. The banners stay there: their cloth is the team's
-    // (`props::Props::banner`).
+    let mut all = ModelTables::default();
+    all.append(&plants).map_err(|e| format!("plants: {e}"))?;
+    if let Some(village) = village {
+        let village = village.as_models().map_err(|e| format!("village: {e}"))?;
+        all.append(&village).map_err(|e| format!("village: {e}"))?;
+    }
+    let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
     let old = |name: &str| {
         let name = slug(name);
         scenery.models.iter().find(|m| m.name() == name)
     };
-    let mut all = ModelTables::default();
-    all.append(&plants).map_err(|e| format!("plants: {e}"))?;
-    if let Some(m) = art {
-        for r in (m.models.iter())
-            .filter(|r| old(r.name()).is_some() && !slug(r.name()).starts_with("banner-"))
-        {
-            (all.append_still(m, r)).map_err(|e| format!("{}: {e}", r.name()))?;
-        }
-    }
-    let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
     let sways: Vec<f32> = (all.models.iter())
         .map(|p| old(p.name()).map_or(0.0, |m| m.sway))
         .collect();
     renderer.set_plants(&all, &sways)?;
     models.add_plants(&all);
     Ok(())
+}
+
+/// Whether the delivered model `name` is one of the scenery's. The banners
+/// are not: their cloth is the team's (`props::Props::banner`).
+pub fn draws(name: &str) -> bool {
+    let name = slug(name);
+    !name.starts_with("banner-") && Model::SPECS.iter().any(|s| s.name == name)
 }
 
 /// A delivered model's name ("Oak A") as the catalogue has it ("oak-a").

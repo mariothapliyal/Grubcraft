@@ -24,6 +24,11 @@
 //!   `<name>.old`; if any step fails, every file is put back as it was.
 //!   The `.old` files are listed in `.update-old.txt`, and only those are
 //!   removed later.
+//!
+//! The art files beside the game ([`Install::art_dir`]) are named after what
+//! is in them, so one that both versions have is never downloaded again: on
+//! the Mac it is linked into the new bundle, on Windows it stays where it is
+//! ([`Install::apply_with_art`]).
 
 use std::fs;
 use std::io::{self, Read};
@@ -201,6 +206,54 @@ pub fn verify(zip: &Path, size: u64, sha256: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A file to download, and how to know it is whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub name: String,
+    pub size: u64,
+    /// Lower-case hex.
+    pub sha256: String,
+}
+
+impl Piece {
+    fn is_whole_in(&self, dir: &Path) -> bool {
+        verify(&dir.join(&self.name), self.size, &self.sha256).is_ok()
+    }
+}
+
+/// Which of `pieces` are missing from `dir`, or not what they should be.
+pub fn lacking(pieces: &[Piece], dir: &Path) -> Vec<Piece> {
+    use std::sync::atomic::AtomicUsize;
+    let whole: Vec<AtomicBool> = pieces.iter().map(|_| AtomicBool::new(false)).collect();
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|s| {
+        for _ in 0..threads.min(pieces.len()) {
+            s.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(piece) = pieces.get(k) else { break };
+                    whole[k].store(piece.is_whole_in(dir), Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    (pieces.iter().zip(whole))
+        .filter(|(_, whole)| !whole.load(Ordering::Relaxed))
+        .map(|(piece, _)| piece.clone())
+        .collect()
+}
+
+/// Move a file, to another disk if need be.
+fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    fs::copy(from, to)?;
+    let _ = fs::remove_file(from);
+    Ok(())
+}
+
 /// Unpack `zip` into the folder `into` (made if missing).
 fn unpack(zip: &Path, into: &Path) -> Result<(), String> {
     fs::create_dir_all(into).map_err(|e| format!("could not make {}: {e}", into.display()))?;
@@ -321,32 +374,120 @@ impl Install {
         })
     }
 
+    /// The folder of art files (as `gc_art::files::folder_of` has it).
+    pub fn art_dir(&self) -> PathBuf {
+        self.root.join(self.art_path())
+    }
+
+    /// The same, from the bundle or the folder.
+    fn art_path(&self) -> &'static Path {
+        Path::new(match self.layout {
+            Layout::Bundle => "Contents/Resources/art",
+            Layout::Folder => "art",
+        })
+    }
+
     /// Unpack `zip` beside the install and swap it in. On failure the
     /// install is left as it was.
     pub fn apply(&self, zip: &Path) -> Result<(), String> {
+        self.apply_with(zip, |_| Ok(()))
+    }
+
+    /// The same for a `zip` without its art files, which are `art`: those
+    /// the install was [`lacking`] are in the folder `fetched`, which is
+    /// left as it is, and the rest are the install's own.
+    pub fn apply_with_art(
+        &self,
+        zip: &Path,
+        art: &[Piece],
+        lacking: &[Piece],
+        fetched: &Path,
+    ) -> Result<(), String> {
+        self.apply_with(zip, |new| self.stage_art(new, art, lacking, fetched))
+    }
+
+    fn apply_with(
+        &self,
+        zip: &Path,
+        finish: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
         let stage = self.stage();
         let _ = fs::remove_dir_all(&stage);
-        let result = unpack(zip, &stage).and_then(|()| self.swap_in(&stage));
+        let result = unpack(zip, &stage)
+            .and_then(|()| finish(&stage.join(self.name_in_zip())))
+            .and_then(|()| self.swap_in(&stage));
         let _ = fs::remove_dir_all(&stage);
         result
+    }
+
+    /// What the zip calls the bundle or the folder.
+    fn name_in_zip(&self) -> &'static str {
+        match self.layout {
+            Layout::Bundle => "Grubcraft.app",
+            Layout::Folder => "Grubcraft",
+        }
+    }
+
+    /// Put the files `art` in the unpacked install `new`.
+    fn stage_art(
+        &self,
+        new: &Path,
+        art: &[Piece],
+        lacking: &[Piece],
+        fetched: &Path,
+    ) -> Result<(), String> {
+        let (to, own) = (new.join(self.art_path()), self.art_dir());
+        let put = |piece: &Piece| {
+            // Only what was asked for: anything else there is a leftover.
+            let from = if lacking.contains(piece) {
+                fetched
+            } else {
+                &own
+            };
+            let (from, to) = (from.join(&piece.name), to.join(&piece.name));
+            // Linked, the file is in both and takes no more room, and what
+            // was fetched is still there if the swap fails.
+            fs::hard_link(&from, &to).or_else(|_| fs::copy(&from, &to).map(drop))
+        };
+        fs::create_dir_all(&to)
+            .and_then(|()| art.iter().try_for_each(put))
+            .map_err(|e| format!("could not put the art files together: {e}"))
+    }
+
+    /// Put the art files in the folder `fetched` in the place of the
+    /// install's own, which are missing or damaged.
+    pub fn replace_art(&self, art: &[Piece], fetched: &Path) -> Result<(), String> {
+        let dir = self.art_dir();
+        let put = |piece: &Piece| {
+            let to = dir.join(&piece.name);
+            if to.exists() {
+                fs::remove_file(&to)?;
+            }
+            move_file(&fetched.join(&piece.name), &to)
+        };
+        fs::create_dir_all(&dir)
+            .and_then(|()| art.iter().try_for_each(put))
+            .map_err(|e| denied(&e, &self.root))
     }
 
     /// Swap in the unpacked zip at `stage`.
     fn swap_in(&self, stage: &Path) -> Result<(), String> {
         match self.layout {
             Layout::Bundle => {
-                let new = stage.join("Grubcraft.app");
+                let new = stage.join(self.name_in_zip());
                 if !new.join("Contents/MacOS").join(MAC_EXE).is_file() {
                     return Err("the update holds no Grubcraft.app".into());
                 }
                 swap_bundle(&new, &self.root, &self.home().join(MAC_OLD))
             }
             Layout::Folder => {
-                let new = stage.join("Grubcraft");
+                let new = stage.join(self.name_in_zip());
                 if !new.join(WINDOWS_EXE).is_file() {
                     return Err(format!("the update holds no {WINDOWS_EXE}"));
                 }
-                let old = swap_files(&new, &self.root).map_err(|e| denied(&e, &self.root))?;
+                let old = dropped_art(&new.join(self.art_path()), &self.art_dir())
+                    .and_then(|dropped| swap_files(&new, &self.root, &dropped))
+                    .map_err(|e| denied(&e, &self.root))?;
                 let list: String = old.iter().map(|p| format!("{}\n", p.display())).collect();
                 // Losing the list only leaves the old files behind.
                 let _ =
@@ -385,6 +526,12 @@ impl Install {
                 stage_gone && !old.exists()
             }
             Layout::Folder => {
+                // A swap cut short leaves no list, and art files are big.
+                for name in files_under(&self.art_dir()).unwrap_or_default() {
+                    if name.to_string_lossy().ends_with(".pak.zst.old") {
+                        let _ = fs::remove_file(self.art_dir().join(name));
+                    }
+                }
                 let list_path = self.root.join(FOLDER_OLD_LIST);
                 let Ok(list) = fs::read_to_string(&list_path) else {
                     return stage_gone;
@@ -482,13 +629,35 @@ fn old_name(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The art files in the folder `own` that the version whose art is in `new`
+/// does not have.
+fn dropped_art(new: &Path, own: &Path) -> io::Result<Vec<PathBuf>> {
+    if !own.is_dir() {
+        return Ok(Vec::new());
+    }
+    let ours = |name: &Path| name.to_string_lossy().ends_with(".pak.zst");
+    let names = files_under(own)?.into_iter();
+    Ok(names
+        .filter(|name| ours(name) && !new.join(name).exists())
+        .map(|name| own.join(name))
+        .collect())
+}
+
 /// Move every file of the folder `new` into `root`, renaming each file it
-/// replaces to `<name>.old`. All or nothing: on an error every file is put
-/// back. Returns the `.old` files.
-fn swap_files(new: &Path, root: &Path) -> io::Result<Vec<PathBuf>> {
+/// replaces to `<name>.old`, and each of `dropped` too. All or nothing: on
+/// an error every file is put back. Returns the `.old` files.
+fn swap_files(new: &Path, root: &Path, dropped: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     // What was done: each file moved in, and where the one it replaced went.
     let mut done: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     let result = (|| {
+        for file in dropped {
+            let to = old_name(file);
+            if to.exists() {
+                fs::remove_file(&to)?;
+            }
+            fs::rename(file, &to)?;
+            done.push((file.clone(), Some(to)));
+        }
         for rel in files_under(new)? {
             let dest = root.join(&rel);
             let mut old = None;
@@ -614,7 +783,7 @@ mod tests {
         // where its folder would.
         put(&new.join("zz/file"), "new");
         put(&root.join("zz"), "in the way");
-        assert!(swap_files(&new, &root).is_err());
+        assert!(swap_files(&new, &root, &[]).is_err());
         assert_eq!(read(&root.join("a.dll")), "old a");
         assert_eq!(read(&root.join("grubcraft.exe")), "old exe");
         assert!(!root.join("a.dll.old").exists());
@@ -648,6 +817,95 @@ mod tests {
         put(&stage.join("Other.app/Contents/MacOS/grubcraft"), "x");
         assert!(install.swap_in(&stage).is_err());
         assert_eq!(read(&root.join("Contents/MacOS/grubcraft")), "new");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn piece(name: &str, text: &str) -> Piece {
+        let dir = temp(&format!("piece-{name}"));
+        put(&dir.join("x"), text);
+        let sha256 = sha256_file(&dir.join("x")).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        Piece {
+            name: name.into(),
+            size: text.len() as u64,
+            sha256,
+        }
+    }
+
+    /// A version with one art file kept, one dropped and one new, over an
+    /// install, whichever way it is laid out.
+    #[test]
+    fn an_update_fetches_only_the_art_an_install_lacks() {
+        for layout in [Layout::Bundle, Layout::Folder] {
+            let dir = temp(&format!("art-{layout:?}"));
+            let (name, exe) = match layout {
+                Layout::Bundle => ("Grubcraft.app", "Contents/MacOS/grubcraft"),
+                Layout::Folder => ("Grubcraft", "grubcraft.exe"),
+            };
+            let install = Install {
+                root: dir.join(name),
+                layout,
+            };
+            let own = install.art_dir();
+            put(&install.root.join(exe), "old");
+            put(&own.join("kept-1.pak.zst"), "kept");
+            put(&own.join("hurt-1.pak.zst"), "hrut");
+            put(&own.join("gone-1.pak.zst"), "gone");
+            let art = [
+                piece("kept-1.pak.zst", "kept"),
+                piece("hurt-1.pak.zst", "hurt"),
+                piece("new-1.pak.zst", "new"),
+            ];
+            let need = lacking(&art, &own);
+            assert_eq!(need, art[1..]);
+
+            let fetched = dir.join("fetched");
+            put(&fetched.join("hurt-1.pak.zst"), "hurt");
+            put(&fetched.join("new-1.pak.zst"), "new");
+            let stage = install.stage();
+            let new = stage.join(name);
+            put(&new.join(exe), "new exe");
+            // Left by a download cut short, and not one of those asked for.
+            put(&fetched.join("kept-1.pak.zst"), "ke");
+            install.stage_art(&new, &art, &need, &fetched).unwrap();
+            assert_eq!(lacking(&need, &fetched), [], "kept for another try");
+            install.swap_in(&stage).unwrap();
+            assert_eq!(read(&install.root.join(exe)), "new exe");
+            assert_eq!(lacking(&art, &own), []);
+            assert!(!own.join("gone-1.pak.zst").exists());
+            assert!(install.clean_up());
+            let left = files_under(&own).unwrap();
+            assert_eq!(left.len(), 3, "{left:?}");
+
+            // A file neither side has fails before anything moves.
+            put(&new.join(exe), "newer");
+            let more = [piece("lost-1.pak.zst", "lost")];
+            assert!(install.stage_art(&new, &more, &more, &fetched).is_err());
+
+            // One damaged later is put back.
+            put(&own.join("kept-1.pak.zst"), "kpet");
+            fs::remove_file(own.join("new-1.pak.zst")).unwrap();
+            let need = lacking(&art, &own);
+            assert_eq!(need.len(), 2);
+            put(&fetched.join("kept-1.pak.zst"), "kept");
+            put(&fetched.join("new-1.pak.zst"), "new");
+            install.replace_art(&need, &fetched).unwrap();
+            assert_eq!(lacking(&art, &own), []);
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_failed_swap_brings_dropped_art_back() {
+        let dir = temp("dropped");
+        let (root, new) = (dir.join("Grubcraft"), dir.join("new"));
+        put(&root.join("art/gone-1.pak.zst"), "gone");
+        put(&new.join("zz/file"), "new");
+        put(&root.join("zz"), "in the way");
+        let dropped = dropped_art(&new.join("art"), &root.join("art")).unwrap();
+        assert_eq!(dropped, [root.join("art/gone-1.pak.zst")]);
+        assert!(swap_files(&new, &root, &dropped).is_err());
+        assert_eq!(read(&dropped[0]), "gone");
         let _ = fs::remove_dir_all(&dir);
     }
 

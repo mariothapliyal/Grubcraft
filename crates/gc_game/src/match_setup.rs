@@ -749,6 +749,7 @@ impl Running {
             sounds: _,
             replay_list: _,
             map_previews: _,
+            viewer_entries: _,
             // Laid out anew each frame.
             wakes: _,
         } = self;

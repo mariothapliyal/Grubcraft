@@ -44,7 +44,8 @@ fn strip_link(s: &str) -> String {
 
 /// The overlay font is ASCII only.
 fn ascii(s: &str) -> String {
-    s.chars()
+    s.replace('\u{a9}', "(c)")
+        .chars()
         .map(|c| match c {
             '\u{2013}' | '\u{2014}' => '-',
             '\u{2018}' | '\u{2019}' => '\'',
@@ -65,6 +66,7 @@ mod tests {
             "spookymodem",
             "Quaternius",
             "CDmir",
+            "BodyParts3D, (c) The Database Center for Life Science (CC-BY 4.0)",
             "Delapouite",
         ] {
             assert!(

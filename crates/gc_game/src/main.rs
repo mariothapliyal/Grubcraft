@@ -1090,6 +1090,7 @@ struct Running {
     ditches: ditch_kit::Ditches,
     /// Soldier models; None if the embedded pack failed to load (boxes then).
     art: Option<Art>,
+    viewer_entries: Option<viewer::Entries>,
     /// Soldiers have given way to one banner block per regiment (zoomed out).
     commander: bool,
     /// When each regiment last loosed a volley, by pool index.
@@ -3888,6 +3889,9 @@ impl Running {
 
 fn main() {
     gc_platform::diag::attach_terminal();
+    // The new look comes with its art: a build that lists none has only the
+    // older models, which the painted look was made for.
+    gc_render::set_realistic(!gc_art::files::list().is_empty());
     let opts = parse_args();
     if let Some(dir) = gc_ui::settings::app_dir() {
         gc_platform::diag::init(&dir);

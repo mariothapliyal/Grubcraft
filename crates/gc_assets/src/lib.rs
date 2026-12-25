@@ -24,6 +24,7 @@ pub mod ground;
 pub mod manifest;
 pub mod material;
 pub mod model;
+pub mod portraits;
 pub mod scenery;
 pub mod shipped;
 mod table;

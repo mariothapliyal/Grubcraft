@@ -245,12 +245,12 @@ mod tests {
     use crate::field::Arrows;
 
     /// The models with the realistic look's props among them, or `None` in a
-    /// checkout without the new art files (`GRUBCRAFT_ART`): there these tests
+    /// checkout without the art files, whose list is empty: there these tests
     /// have nothing to look at.
     fn models() -> Option<Models<'static>> {
         let models = crate::models::load().unwrap();
         let there = models.by_name(names().next().unwrap()).is_some();
-        there.then_some(models)
+        (there || !gc_art::files::list().is_empty()).then_some(models)
     }
 
     /// The art of the pack with the realistic look's props.

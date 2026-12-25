@@ -137,6 +137,9 @@ pub enum MenuAction {
 pub enum UpdateNote {
     /// A newer build can be installed; the line says which.
     Available(String),
+    /// Files of the game are missing or damaged, as the line says, and can
+    /// be fetched again.
+    Broken(String),
     /// Downloading or installing: the line says how far along.
     Busy(String),
     /// Installed, as the line says; a restart starts it.
@@ -340,6 +343,8 @@ pub struct Menu<N: Network = LocalNetwork> {
     update: Option<UpdateNote>,
     /// The matches that can be gone on with.
     saves: saves::Shelf,
+    /// Why no match can start ([`Menu::set_no_matches`]).
+    no_matches: Option<&'static str>,
 }
 
 /// Vertical flow of equally wide rows.
@@ -392,6 +397,11 @@ fn update_strip(
             text.as_str(),
             theme::INK,
             Some(("Update", MenuAction::Update)),
+        ),
+        UpdateNote::Broken(text) => (
+            text.as_str(),
+            theme::BAD_INK,
+            Some(("Fetch them", MenuAction::Update)),
         ),
         UpdateNote::Busy(text) => (text.as_str(), theme::INK_MUTED, None),
         UpdateNote::Ready(text) => (
@@ -481,6 +491,7 @@ impl<N: Network> Menu<N> {
             graphics: GraphicsStatus::default(),
             update: None,
             saves: saves::Shelf::default(),
+            no_matches: None,
         };
         if welcome {
             menu.save_settings();
@@ -616,6 +627,12 @@ impl<N: Network> Menu<N> {
     /// frame the menu is open.
     pub fn set_update(&mut self, note: Option<UpdateNote>) {
         self.update = note;
+    }
+
+    /// Why no match can start (the game's art is missing), or `None`. The
+    /// main menu says it and greys every way into a match.
+    pub fn set_no_matches(&mut self, why: Option<&'static str>) {
+        self.no_matches = why;
     }
 
     /// Whether a match is running behind the menu, which adds Resume.
@@ -782,7 +799,9 @@ impl<N: Network> Menu<N> {
             escape = false;
         }
         match self.screen {
-            Screen::Main if self.welcome && !self.in_match => self.welcome_card(ui, escape),
+            Screen::Main if self.welcome && !self.in_match && self.no_matches.is_none() => {
+                self.welcome_card(ui, escape)
+            }
             Screen::Main => self.main_screen(ui, escape),
             Screen::Skirmish => self.skirmish_screen(ui, escape),
             Screen::Play => self.play_screen(ui, escape),
@@ -834,8 +853,13 @@ impl<N: Network> Menu<N> {
                 LEFT + 2,
                 mark.bottom() + 6,
                 1,
-                theme::INK_MUTED,
-                "Command regiments across the body of a fallen Titan",
+                if self.no_matches.is_some() {
+                    theme::BAD_INK
+                } else {
+                    theme::INK_MUTED
+                },
+                self.no_matches
+                    .unwrap_or("Command regiments across the body of a fallen Titan"),
             );
             let line = Rect::new(LEFT, mark.bottom() + 32, 360, 1);
             ui.draw.fade(line, Fade::Right, theme::BRONZE);
@@ -847,6 +871,7 @@ impl<N: Network> Menu<N> {
             gap,
         };
         let mut action = MenuAction::None;
+        let playable = self.no_matches.is_none();
         if self.in_match && ui.menu_item(stack.next(button_h), "Resume", ButtonStyle::Primary, true)
         {
             action = MenuAction::Resume;
@@ -862,7 +887,7 @@ impl<N: Network> Menu<N> {
             let label = fit(&format!("Continue ({})", saved.label), 2, r.w - 16);
             // One played with friends asks first whether they are coming.
             let (path, alone) = (saved.path.clone(), saved.friends.is_empty());
-            if ui.menu_item(r, &label, style, true) {
+            if ui.menu_item(r, &label, style, playable) {
                 if alone {
                     let online = false;
                     action = MenuAction::Continue { path, online };
@@ -874,7 +899,7 @@ impl<N: Network> Menu<N> {
         }
         if self.saves.more() {
             let r = stack.next(button_h);
-            if ui.menu_item(r, "Saved matches", ButtonStyle::Normal, true) {
+            if ui.menu_item(r, "Saved matches", ButtonStyle::Normal, playable) {
                 self.saves.page = 0;
                 self.go(ui, Screen::Saves);
             }
@@ -884,14 +909,14 @@ impl<N: Network> Menu<N> {
         } else {
             ButtonStyle::Primary
         };
-        if ui.menu_item(stack.next(button_h), "Skirmish", primary, true) {
+        if ui.menu_item(stack.next(button_h), "Skirmish", primary, playable) {
             self.go(ui, Screen::Skirmish);
         }
         if ui.menu_item(
             stack.next(button_h),
             "Play with friends",
             ButtonStyle::Normal,
-            true,
+            playable,
         ) {
             self.go(ui, Screen::Play);
         }
@@ -900,17 +925,22 @@ impl<N: Network> Menu<N> {
         } else {
             "Sandbox"
         };
-        if ui.menu_item(stack.next(button_h), sandbox, ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), sandbox, ButtonStyle::Normal, playable) {
             action = MenuAction::StartSandbox;
         }
         if surrender {
             action = self.surrender_item(ui, stack.next(button_h), action);
         }
-        if ui.menu_item(stack.next(button_h), "Replays", ButtonStyle::Normal, true) {
+        if ui.menu_item(
+            stack.next(button_h),
+            "Replays",
+            ButtonStyle::Normal,
+            playable,
+        ) {
             self.go(ui, Screen::Replays);
             action = MenuAction::ListReplays;
         }
-        if ui.menu_item(stack.next(button_h), "Learn", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Learn", ButtonStyle::Normal, playable) {
             self.go(ui, Screen::Learn);
         }
         if ui.menu_item(stack.next(button_h), "Guide", ButtonStyle::Normal, true) {
@@ -920,7 +950,7 @@ impl<N: Network> Menu<N> {
             stack.next(button_h),
             "Unit viewer",
             ButtonStyle::Normal,
-            true,
+            playable,
         ) {
             action = MenuAction::OpenViewer;
         }
@@ -935,22 +965,26 @@ impl<N: Network> Menu<N> {
         if ui.menu_item(stack.next(button_h), quit, ButtonStyle::Normal, true) {
             action = MenuAction::Quit;
         }
+        // (A match that can't be gone on with is no reason to wait.)
+        let goes_on = self.saves.next().is_some() && self.no_matches.is_none();
         if show_update
             && let Some(note) = &self.update
-            && let Some(asked) = update_strip(ui, panel, note, self.saves.next().is_some())
+            && let Some(asked) = update_strip(ui, panel, note, goes_on)
         {
             action = asked;
         }
         let version = format!("Grubcraft {}", self.version);
         let hint = "Esc closes menus";
         // The update line reaches down over them in a short window.
-        if !show_update || panel.bottom() + 12 + UPDATE_STRIP_H <= h - 24 {
+        let clear = !show_update || panel.bottom() + 12 + UPDATE_STRIP_H <= h - 24;
+        if clear {
             ui.label(12, h - 24, 1, theme::MUTED, &version);
             ui.label_right(w - 12, h - 24, 1, theme::MUTED, hint);
         }
         // Why a button did nothing (the unit viewer without its models),
         // on the bottom line between the version and the hint.
-        if let Some((text, _)) = &self.message {
+        let said = self.message.as_ref().map(|(text, _)| &**text);
+        if let Some(text) = said.or(self.no_matches.filter(|_| !tall && clear)) {
             let side = 12 + text_width(&version, 1).max(text_width(hint, 1)) + 16;
             let room = (w - 2 * side).max(64);
             let line = Rect::new(0, h - 24, w, 16);
@@ -3077,6 +3111,34 @@ mod tests {
     }
 
     #[test]
+    fn no_match_starts_while_the_art_is_missing() {
+        let mut h = Harness::new();
+        h.menu.set_saves([saved(1, &[])].iter(), Some(0));
+        h.menu.set_no_matches(Some("Matches are off: no art."));
+        h.frame(UiInput::default());
+        assert!(h.has("Matches are off"));
+        for way in [
+            "Continue (Conquest, 23:40)",
+            "Skirmish",
+            "Play with friends",
+            "Sandbox",
+            "Replays",
+            "Learn",
+            "Unit viewer",
+        ] {
+            assert!(
+                matches!(action_of_click(&mut h, way), MenuAction::None),
+                "{way}"
+            );
+            assert_eq!(h.menu.screen, Screen::Main, "{way}");
+        }
+        h.menu.set_no_matches(None);
+        h.frame(UiInput::default());
+        h.click("Skirmish");
+        assert_eq!(h.menu.screen, Screen::Skirmish);
+    }
+
+    #[test]
     fn the_main_menu_offers_updates_between_matches() {
         let mut h = Harness::new();
         assert!(!h.has("Update"), "no news, no line");
@@ -3093,6 +3155,13 @@ mod tests {
             .set_update(Some(UpdateNote::Busy("Downloading the update: 40%".into())));
         h.frame(UiInput::default());
         assert!(h.has("40%") && !h.has("Try again") && !h.has("Restart now"));
+        h.menu
+            .set_update(Some(UpdateNote::Broken("Art files are missing".into())));
+        h.frame(UiInput::default());
+        assert!(matches!(
+            action_of_click(&mut h, "Fetch them"),
+            MenuAction::Update
+        ));
         h.menu
             .set_update(Some(UpdateNote::Failed("Update failed: offline".into())));
         h.frame(UiInput::default());

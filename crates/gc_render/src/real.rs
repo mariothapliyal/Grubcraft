@@ -3,7 +3,8 @@
 //! ground, scenery and lands as the painted look, so what the ground tells a
 //! player stays; only how it looks moves. High and Ultra only.
 //!
-//! `GC_REAL=1` turns it on while it is being made. `GC_SHADERS=DIR` (a dev
+//! The game turns it on ([`set_realistic`]) when it was built with the art the
+//! look is made for; `GC_REAL=1` or `0` has the last word. `GC_SHADERS=DIR` (a dev
 //! knob) reads the shader files from DIR in place of the built-in ones, so a
 //! look can be tuned without a rebuild.
 
@@ -11,8 +12,20 @@ use std::sync::OnceLock;
 
 use crate::Look;
 
+static ON: OnceLock<bool> = OnceLock::new();
+
+/// Draw the realistic look, or the painted one, unless `GC_REAL` says
+/// otherwise. Before anything is drawn or asked: only the first call counts,
+/// and without one it is the painted look.
+pub fn set_realistic(on: bool) {
+    let _ = ON.set(match std::env::var("GC_REAL").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => on,
+    });
+}
+
 pub(crate) fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("GC_REAL").is_ok_and(|v| v == "1"))
 }
 

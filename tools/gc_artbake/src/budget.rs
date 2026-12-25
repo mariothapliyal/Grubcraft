@@ -102,6 +102,24 @@ fn maps(path: &Path) -> Result<usize, String> {
 mod tests {
     use super::*;
 
+    /// Goes when the renderer reads `Models::material` and
+    /// `ModelRecord::first_material` (docs/52-model-deliveries.md): until
+    /// then it would paint such models with other models' maps, in silence.
+    #[test]
+    fn the_games_packs_hold_only_what_the_renderer_draws() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let mut all = 0;
+        for pack in crate::portraits::packs(&assets).unwrap() {
+            let bytes = crate::manifest::read(&pack).unwrap();
+            let plain = crate::portraits::with_models(&bytes, |m| {
+                all += m.materials();
+                Ok((0..m.materials()).all(|n| m.material(n).is_plain()))
+            });
+            assert!(plain.unwrap(), "{}", pack.display());
+        }
+        assert!(all <= usize::from(u8::MAX), "{all} materials");
+    }
+
     #[test]
     fn the_games_maps_are_within_their_budget() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");

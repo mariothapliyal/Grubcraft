@@ -26,8 +26,8 @@ use crate::match_setup::MatchKind;
 use crate::sandbox_tools::sandbox_tool;
 use crate::startup::{App, GPU_TIMES_FROM};
 use crate::{
-    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, models,
-    replays, selection, sounds, viewer,
+    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, replays,
+    selection, sounds, viewer,
 };
 
 /// What P leaves `paused` as offline. A replay played to its end stays
@@ -1203,21 +1203,15 @@ impl Running {
     /// Open the unit viewer over the menu, on the unit called `unit` (or the
     /// first one with a model, for "start").
     pub(crate) fn open_viewer(&mut self, unit: &str) {
-        let models = match models::load() {
-            Ok(m) if self.art.is_some() => m,
-            result => {
-                if let Err(e) = result {
-                    logln!("grubcraft: unit viewer: {e}");
-                }
-                self.menu
-                    .tell("The unit viewer needs the 3D models, which did not load.".into());
-                return;
-            }
+        let Some(entries) = self.viewer_entries.clone() else {
+            self.menu
+                .tell("The unit viewer needs the 3D models, which did not load.".into());
+            return;
         };
         self.leave_ride();
         let heightmap = &self.heightmap;
         let mut viewer = viewer::Viewer::new(
-            &models,
+            entries,
             heightmap.tiles as f32,
             |p| heightmap.height_at(p.x, p.y),
             &self.camera,
