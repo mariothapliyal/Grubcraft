@@ -41,13 +41,16 @@ pub fn load(
     if gc_render::Renderer::realistic() && wanted && !gc_art::plants().is_empty() {
         let pack = Pack::parse(gc_art::plants()).map_err(|e| format!("plant pack: {e}"))?;
         let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
-        // With the village's houses and the banners, which came among the
-        // models that are not scenery.
+        // With the village's houses, which came among the models that are not
+        // scenery. The banners stay there: their cloth is the team's
+        // (`props::Props::banner`).
         let old = |name: &str| scenery.models.iter().find(|m| m.name() == slug(name));
         let mut all = ModelTables::default();
         all.append(&plants).map_err(|e| format!("plants: {e}"))?;
         if let Some(m) = art {
-            for r in m.models.iter().filter(|r| old(r.name()).is_some()) {
+            for r in (m.models.iter())
+                .filter(|r| old(r.name()).is_some() && !slug(r.name()).starts_with("banner-"))
+            {
                 (all.append_still(m, r)).map_err(|e| format!("{}: {e}", r.name()))?;
             }
         }

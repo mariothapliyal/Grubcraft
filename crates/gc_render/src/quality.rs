@@ -38,8 +38,8 @@ pub struct Spend {
     /// How tall a figure or building counts as when its level of detail is
     /// chosen.
     pub figures: u8,
-    /// How many times the sides of the sun's shadow map are halved. Leafy
-    /// plants cast the shadow of their coarsest level in a halved one.
+    /// How many times the sides of the sun's shadow map are halved. Every
+    /// leafy plant casts the shadow of its coarsest level in a halved one.
     pub shadow_halved: u8,
 }
 

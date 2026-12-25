@@ -168,6 +168,8 @@ pub enum Role {
     Trap,
     Dam,
     Ramp,
+    Bank,
+    Channel,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]

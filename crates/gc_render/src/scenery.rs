@@ -348,8 +348,8 @@ impl SceneryGpu {
 
     /// Take the frame's instances and batches; the next render draws them.
     /// Without models uploaded, nothing is drawn (and nothing counted).
-    /// `plain_shadows` has every leafy plant cast its coarsest level's
-    /// shadow, for the lighter presets.
+    /// `plain_shadows` has the leafy plants in view cast their coarsest
+    /// level's shadow too, for the lighter presets.
     pub fn set_frame(
         &mut self,
         queue: &wgpu::Queue,
@@ -391,7 +391,7 @@ impl SceneryGpu {
                 shadow: b.shadow,
                 on_screen: b.on_screen,
                 still: b.shadow && !b.moves && !sways,
-                plain_shadow: plain_shadows && leafy,
+                plain_shadow: leafy && (plain_shadows || !b.on_screen),
                 first: b.first,
                 end,
             });
@@ -485,10 +485,12 @@ impl Draw {
     /// went dark). Off screen and at least that far, the coarsest: only
     /// its shadow shows, and far off, where it is small. Nearer casters
     /// keep their level off screen, so the big shadows near the camera do
-    /// not change as their casters come into view. The lighter presets take a
-    /// leafy plant's coarsest level, pictures of itself: a wood is most of
-    /// the sun's work, but its trees shade themselves less and look flatter,
-    /// so High and Ultra keep the finer casters.
+    /// not change as their casters come into view. A leafy plant's coarsest
+    /// level is pictures of itself, whose shadow on the ground looks like the
+    /// model's, so one off screen casts that at any distance. On screen it
+    /// would leave the crowns pale and flat: their depth is the shade the
+    /// leaves cast on each other. The lighter presets take that for the
+    /// price, a wood being most of the sun's work.
     fn shadow_lod(&self) -> usize {
         if self.plain_shadow || (!self.on_screen && self.lod >= SHADOW_LOD) {
             LODS - 1
@@ -516,6 +518,7 @@ mod tests {
         };
         for lod in 0..LODS {
             assert_eq!(draw(true, true, lod).shadow_lod(), LODS - 1);
+            assert_eq!(draw(true, false, lod).shadow_lod(), LODS - 1);
             assert_eq!(draw(false, true, lod).shadow_lod(), lod.max(SHADOW_LOD));
         }
         assert_eq!(draw(false, false, 0).shadow_lod(), SHADOW_LOD);

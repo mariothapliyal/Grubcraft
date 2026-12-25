@@ -128,6 +128,9 @@ impl Captain {
                     s -= THEIR_TOWER + t.covers(p) / TOWER_DEEP;
                 }
             }
+            if ctx.low_ground.is_some_and(|low| low(p)) {
+                s -= UNDER_A_DAM;
+            }
             let moved = p - anchor;
             s -= moved.length() / MOVE_TILES;
             // Ground we reach well before them is ours to take: going
@@ -196,6 +199,8 @@ impl Captain {
                 "facing the ford".to_string()
             } else if river.is_some() {
                 "standing back from the water".to_string()
+            } else if ctx.low_ground.is_some_and(|low| low(anchor) && !low(to)) {
+                "off the floodplain below their dam".to_string()
             } else if rise >= 0.5 {
                 "the high ground".to_string()
             } else {

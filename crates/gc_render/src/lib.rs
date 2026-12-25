@@ -840,6 +840,7 @@ pub struct Renderer {
     /// The ground cut away under dug channels (ground_cut.rs).
     cuts: ground_cut::Cuts,
     water_ground: Option<water::WaterGround>,
+    water_said: water::WaterSaid,
     other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
@@ -1855,6 +1856,7 @@ impl Renderer {
             water: None,
             cuts: ground_cut::Cuts::default(),
             water_ground: None,
+            water_said: Default::default(),
             other_failed: false,
             detail_pack: None,
             soldier_ultra_failed: false,
@@ -1987,9 +1989,7 @@ impl Renderer {
         self.refresh_sun_maps();
         self.particles
             .prepare(&self.device, &self.queue, quality.tier);
-        if self.wants_ultra_ground() != self.ultra.is_some() {
-            self.refresh_ultra();
-        }
+        self.refresh_ultra();
         self.refresh_near();
         self.refresh_trample();
         self.refresh_other();
@@ -2021,6 +2021,7 @@ impl Renderer {
             Ok(mut w) => {
                 if let Some(ground) = &self.water_ground {
                     w.set_map(&self.device, &self.queue, ground);
+                    w.catch_up(&self.queue, &self.water_said);
                 }
                 self.water = Some(w);
             }
@@ -2031,6 +2032,7 @@ impl Renderer {
     /// How far each river tile's water runs below its level, a byte a tile as
     /// [`Renderer::set_river_water`]'s are; `None` for none.
     pub fn set_river_low(&mut self, values: Option<&[u8]>) {
+        self.water_said.low = values.map(<[u8]>::to_vec);
         if let Some(w) = &mut self.water {
             w.set_low(&self.queue, values);
         }
@@ -2038,16 +2040,27 @@ impl Renderer {
 
     /// The ice on each tile's water and the holes in it; `None` for none.
     pub fn set_water_tiles(&mut self, tiles: Option<&[WaterTile]>) {
+        self.water_said.tiles = tiles.map(<[WaterTile]>::to_vec);
         if let Some(w) = &mut self.water {
             w.set_tiles(&self.queue, tiles);
         }
     }
 
-    /// The dug channels that hold water now.
+    /// The dug channels that hold water now. Cheap when nothing changed.
     pub fn set_channels(&mut self, channels: &[ChannelWater]) {
+        if self.water_said.channels == channels {
+            return;
+        }
+        self.water_said.channels = channels.to_vec();
         if let Some(w) = &mut self.water {
             w.set_channels(&self.queue, channels);
         }
+    }
+
+    /// Whether the water of [`Renderer::set_channels`] is drawn, on this
+    /// tier.
+    pub fn draws_channels(&self) -> bool {
+        self.water.is_some() && self.quality.tier != Tier::Standard
     }
 
     /// The ditches the ground is cut away for, all of them each time: the
@@ -2248,8 +2261,9 @@ impl Renderer {
         self.quality.tier == Tier::Ultra || real::on()
     }
 
-    /// Make or drop the Ultra ground to match the tier, and bind the arrays
-    /// that are in use to the map's world bind groups.
+    /// Make or drop the Ultra ground to match the tier, with that tier's
+    /// pipelines, and bind the arrays that are in use to the map's world bind
+    /// groups.
     fn refresh_ultra(&mut self) {
         let want = self.wants_ultra_ground() && self.ground_pack.is_some();
         if !want {
@@ -2259,7 +2273,9 @@ impl Renderer {
             }
             return;
         }
-        if self.ultra.is_some() || self.ultra_failed {
+        let tier = self.quality.tier;
+        let made = (self.ultra.as_ref()).is_some_and(|u| u.draws_at() == tier);
+        if made || self.ultra_failed {
             return;
         }
         let Some((pack, extra)) = self.ground_pack else {
@@ -2274,6 +2290,16 @@ impl Renderer {
             keep: keep_layouts.as_ref().map(|l| &l.0),
             kept: keep_layouts.as_ref().map(|l| &l.1),
         };
+        if let Some(u) = &mut self.ultra {
+            if let Err(e) = u.draw_at(&self.device, &layouts, self.hdr_target, tier) {
+                logln!("grubcraft: Ultra ground off: {e}");
+                self.static_gpu_bytes -= u.bytes;
+                self.ultra = None;
+                self.ultra_failed = true;
+                self.rebind_world();
+            }
+            return;
+        }
         let mut up = upload::Uploader::new(&self.device, &self.queue);
         match ground_ultra::UltraGround::new(
             &mut up,
@@ -2281,6 +2307,7 @@ impl Renderer {
             &extra,
             &layouts,
             self.hdr_target,
+            tier,
             self.options.halve_maps,
         ) {
             Ok(u) => {
@@ -2767,6 +2794,7 @@ impl Renderer {
     pub fn set_terrain(&mut self, mut t: BakedTerrain) {
         let tiles = t.tiles;
         self.water_ground = t.water.take();
+        self.water_said = Default::default();
         self.cuts = ground_cut::Cuts::default();
         if let (Some(w), Some(ground)) = (&mut self.water, &self.water_ground) {
             w.set_map(&self.device, &self.queue, ground);
@@ -3378,6 +3406,7 @@ impl Renderer {
         let Some(terrain) = &mut self.terrain else {
             return;
         };
+        self.water_said.rise = values.map(<[u8]>::to_vec);
         if let Some(w) = &mut self.water
             && (values.is_some() || terrain.rivered)
         {
@@ -3858,7 +3887,7 @@ impl Renderer {
                 }
             }
         }
-        if let Some(grass) = self.ultra.as_mut().and_then(|u| u.grass.as_mut()) {
+        if let Some(grass) = self.ultra.as_mut().and_then(|u| u.now.grass.as_mut()) {
             grass.look(
                 &self.queue,
                 frame.view_proj,
@@ -4038,7 +4067,7 @@ impl Renderer {
                     ground_use,
                     self.ultra
                         .as_ref()
-                        .and_then(|u| u.kept.as_ref())
+                        .and_then(|u| u.now.kept.as_ref())
                         .or_else(|| other.and_then(|o| o.kept.as_ref())),
                 )
             }) {
@@ -4049,7 +4078,7 @@ impl Renderer {
                     .ultra
                     .as_ref()
                     .map_or(other.map_or(&self.terrain_pipeline, |o| &o.terrain), |u| {
-                        &u.terrain
+                        &u.now.terrain
                     });
                 (plain, &self.visible_chunks, 0)
             };
@@ -4241,7 +4270,7 @@ impl Renderer {
                     Part::World,
                     self.ultra
                         .as_ref()
-                        .map(|u| &u.scenery)
+                        .map(|u| &u.now.scenery)
                         .or_else(|| other.map(|o| &o.scenery)),
                 )
             } else {
@@ -4258,7 +4287,7 @@ impl Renderer {
             triangles = tris + scenery_tris;
             split(&mut pass, "world/soldiers");
             if self.options.draw_terrain
-                && let Some(grass) = self.ultra.as_ref().and_then(|u| u.grass.as_ref())
+                && let Some(grass) = self.ultra.as_ref().and_then(|u| u.now.grass.as_ref())
             {
                 let (calls, tris) = grass.draw(&mut pass);
                 draw_calls += calls;
@@ -4270,7 +4299,7 @@ impl Renderer {
             // Patches in place of shadow at the feet; among grass, which has
             // the real one, they only blot it.
             if self.quality.spend.blades == 0
-                || self.ultra.as_ref().is_none_or(|u| u.grass.is_none())
+                || self.ultra.as_ref().is_none_or(|u| u.now.grass.is_none())
             {
                 draw_calls += self.soldiers.draw_contacts(&mut pass);
             }
@@ -5630,6 +5659,7 @@ mod tests {
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         sources.push(plants::shader_source());
+        sources.push(water::source().expect("the Ultra text"));
         // The realistic look's weather, on High and on Ultra, and its sky.
         let weather = weather::apply(&rock::world_body(true)).expect("the weather goes in");
         let ultra = shadow_ultra::apply(&weather).expect("the Ultra shadows still splice in");

@@ -139,7 +139,7 @@ With `GC_REAL=1` the ground no longer paints the water into itself. The ground i
 
 ### What the rules can tell it
 
-`Renderer::set_river_low` (how far below its level a tile runs, as below a dam), `set_water_tiles` (ice and the holes in it) and `set_channels` (a dug moat or channel and how full it is). Nothing in the game calls them yet: the rules come with the water rules pull request.
+`Renderer::set_river_low` (how far below its level a tile runs, as below a dam), `set_water_tiles` (ice and the holes in it) and `set_channels` (a dug moat or channel and how full it is). The game calls `set_channels` (below); low rivers and thick ice wait for the graphics side of the water rules.
 
 ### Ditches: the ground cut under moats (`ground_cut.rs`)
 
@@ -147,7 +147,20 @@ With `GC_REAL=1` the ground no longer paints the water into itself. The ground i
 
 The ground's vertices are half a tile apart, so a chunk with a ditch in it is drawn, while at the finest level, from indices of its own: sixteen pieces to each quad the ditch touches, the quads round those fanned to meet them. An index carries its vertex's drop in its upper bits, so there is no new texture, no new binding and no `discard` (which would cost every pixel of ground on Apple's GPU). It is drawn the same way into the shadow maps. Bare soil is painted inside, so a ditch without its model still reads as one, though its slanted sides show steps. No grass blades grow in it (the lowest bit of the ecology map's canopy byte). Past 128 tiles from the eye the ground is not cut.
 
-What a moat does not change: soldiers still stand at the ground's height, plants are hidden only where the game counts a building's footprint, and a channel should end at the river's bank, not in it.
+What a moat does not change: plants are hidden only where the game counts a building's footprint, and a channel should end at the river's bank, not in it.
+
+### Moats and earth banks in a match (`gc_game/src/ditch_kit.rs`)
+
+The game digs what the rules say: each finished channel tile gives its piece of its line to `set_ground_cuts` and, when full, to `set_channels`, worked out again only when a line, a finished tile, its water or a causeway changes. The models come from each faction's pack by name ("Moat", "Moat Side", "Moat Middle End", ...; the layout all four share is the bank and channel layout of the revamp's plans).
+
+- **Two or three lines side by side** leave off the walls between them. Lines count as side by side when they run the same way about a tile apart. The ends of two such lines stop beside each other instead of joining across (`wall_lines.rs`).
+- **At the river** the end piece is left off, so the water runs in.
+- **Under a gate's causeway** nothing is cut: the causeway's own piece lies on the ground, and the ditch ends square against it.
+- **On a slope** a piece tips with the ground, so a run has no steps in it.
+- **On an earth bank** men are drawn up its slope and over its crest, and in a dry moat down on its bed. A frozen one keeps its water under ice, and they walk on that.
+- Where the water is the old kind (High and Ultra without `GC_REAL`, and the lower tiers) a full moat shows the piece with water modelled in it.
+
+`MOAT_SCENE=out.gcr cargo test --release -p gc_game moat_scene -- --ignored` records a match to look at: workers dig a two-wide moat with a bend from the river, with a palisade, a gate and an earth bank, and six regiments march out over the causeway and back. Seen there: the moat fills from the river as it is dug, and the regiments cross with none stuck.
 
 ### What it costs
 

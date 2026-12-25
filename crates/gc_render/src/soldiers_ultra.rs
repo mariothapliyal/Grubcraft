@@ -78,12 +78,13 @@ pub(crate) fn shader_source(params: &[ClassParams]) -> Result<String, String> {
     if params.len() != CLASSES {
         return Err(format!("{} class parameters, not {CLASSES}", params.len()));
     }
-    Ok(format!(
+    let text = format!(
         "{}\n{}{}",
         rock::world_source_ultra()?,
         class_table(params),
         ultra()
-    ))
+    );
+    Ok(rock::at_tier(&text, crate::Tier::Ultra))
 }
 
 /// The Ultra detail's textures, the group layout and the textured pipeline.

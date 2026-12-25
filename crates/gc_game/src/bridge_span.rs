@@ -192,6 +192,37 @@ impl Decks {
         }));
     }
 
+    /// The pieces that were in these decks and are not in `now`, nor have
+    /// another standing in their place (whole planks for worn ones): what
+    /// came down with a tile. Each keeps its height on the map.
+    pub fn lost(&self, now: &Decks) -> Vec<Piece> {
+        let key = |p: &Piece| (p.model, p.at.x.to_bits(), p.at.y.to_bits());
+        let mut left: HashMap<_, Vec<Piece>> = HashMap::new();
+        for p in now.pieces.values().flatten() {
+            left.entry(key(p)).or_default().push(*p);
+        }
+        // (By tile, so the same bridge always comes down the same way.)
+        let mut tiles: Vec<_> = self.pieces.iter().collect();
+        tiles.sort_unstable_by_key(|(tile, _)| **tile);
+        let mut gone: Vec<Piece> = tiles.into_iter().flat_map(|(_, p)| p).copied().collect();
+        gone.retain(|p| left.get_mut(&key(p)).and_then(Vec::pop).is_none());
+        if gone.is_empty() {
+            return gone;
+        }
+        let mut new: Vec<Piece> = left.into_values().flatten().collect();
+        gone.retain(|p| {
+            let instead = |n: &Piece| n.at.distance_squared(p.at) < 0.01;
+            match new.iter().position(instead) {
+                Some(k) => {
+                    new.swap_remove(k);
+                    false
+                }
+                None => true,
+            }
+        });
+        gone
+    }
+
     /// Lay the flat marks from `first` on (one regiment's plate and
     /// outlines) on the decks they cross, not on the water under those:
     /// each cut into pieces about a tile across and lifted onto the deck.
@@ -836,6 +867,41 @@ mod tests {
             let shown: Vec<_> = stood_for(&places, &band).concat();
             assert!(band.iter().all(|t| shown.contains(t)), "{points:?}");
         }
+    }
+
+    #[test]
+    fn a_tile_that_falls_loses_what_it_held_and_no_more() {
+        use bridge_kit::tests::{ARCH, kit};
+        let tiles = drawn(0, &[(5, 21), (29, 21)], 4);
+        let laid = |tiles: &[DeckTile]| {
+            over(1.4, 1.4, |land| {
+                Decks::new(tiles, land, |_| Some((kit(), 3)))
+            })
+        };
+        let whole = laid(&tiles);
+        assert_eq!(whole.lost(&laid(&tiles)), []);
+        // Worn planks take the place of whole ones: none has fallen.
+        let mut worn = tiles.clone();
+        worn[30].state.wear = Wear::Burnt;
+        assert_eq!(whole.lost(&laid(&worn)), []);
+        // One at the edge goes with its planks, its rail and the arch.
+        let edge = (tiles.iter().map(|t| t.tile))
+            .filter(|t| t.0 == whole.places[whole.places.len() / 2].tile.0)
+            .min_by_key(|t| t.1)
+            .unwrap();
+        let rest: Vec<_> = tiles.iter().filter(|t| t.tile != edge).copied().collect();
+        let lost = whole.lost(&laid(&rest));
+        let of = |models: std::ops::Range<usize>| {
+            lost.iter().filter(|p| models.contains(&p.model)).count()
+        };
+        assert_eq!(
+            [of(0..5), of(7..9), of(ARCH..ARCH + 1)],
+            [1, 1, 1],
+            "{lost:?}"
+        );
+        // And all of it when it all falls.
+        let all: usize = whole.pieces.values().map(Vec::len).sum();
+        assert_eq!(whole.lost(&laid(&[])).len(), all);
     }
 
     #[test]
