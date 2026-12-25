@@ -6,7 +6,7 @@
 
 use gc_fixed::FxVec2;
 use gc_sim::scenario::NORTH;
-use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND, World};
+use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 
 use super::arena::{
     Arena, Real, SOUTH, centre, hp, move_to, order, put_up, soldiers, spawn, structure_at,

@@ -5,10 +5,9 @@
 //! then two attacker foot regiments are sent up it onto the walkway,
 //! through the defenders holding it.
 
-use gc_fixed::FxVec2;
 use gc_sim::scenario::NORTH;
 use gc_sim::siege::WorkSetup;
-use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, World};
+use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND};
 
 use super::arena::{
     Real, SOUTH, centre, hp, order, soldiers, spawn, structure_at, until_ticks, walled_siege,
@@ -22,7 +21,6 @@ pub(super) const SCENARIO: Scenario = Scenario {
     run,
 };
 
-const TILES: u32 = 96;
 const SECOND: u32 = TICKS_PER_SECOND;
 const ATTACKER: PlayerId = 0;
 const DEFENDER: PlayerId = 1;
