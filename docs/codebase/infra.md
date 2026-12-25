@@ -177,7 +177,7 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 
 - `lib.rs`: `Pack::parse` checks a header and a sorted table of contents. Assets are found by a hash of their path.
 - `table.rs`: `read_table` casts bytes to a slice of plain records with a schema number. Nothing is copied.
-- `model.rs`, `anim.rs`, `scenery.rs`, `detail.rs`, `ground.rs`: typed views over packs. `manifest.rs` reads the art lists.
+- `model.rs`, `material.rs` (map sizes, seasons, glass: [52](../52-model-deliveries.md)), `anim.rs`, `scenery.rs`, `detail.rs`, `ground.rs`: typed views over packs. `manifest.rs` reads the art lists.
 - Everything borrows for a lifetime `'a`. Only the loaders in `gc_game` (`models.rs`, `scenery.rs`, `data.rs`,
   `sounds.rs`) and a few PNGs in `gc_render` say `'static`.
 - `gc_art` embeds the art. Its functions (`models()`, `scenery()`, `sounds()` ...) give each file's bytes, aligned
