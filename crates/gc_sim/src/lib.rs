@@ -2861,8 +2861,8 @@ impl World {
                 self.tick,
             );
         }
-        // Once the Titan has begun to wake, everyone sees who stands at the
-        // Heart while it beats.
+        // Once the Titan has begun to wake, everyone sees the ground its
+        // beat heals.
         let bared = (self.heart())
             .filter(|h| h.woken() && self.titan.beating(self.tick))
             .map(|h| h.at);
@@ -2873,10 +2873,13 @@ impl World {
         {
             let rumours = (self.hamlets.services.rumours.iter()).map(|r| (r.owner, r.at));
             let watches = self.sites.watches().chain(self.shrines.watches());
-            let beat =
-                (bared.into_iter()).flat_map(|at| verdict::parties(u8::MAX).map(move |p| (p, at)));
+            let far = hamlets::rumour_sight();
+            let watched = rumours.chain(watches).map(|(p, at)| (p, at, far));
+            let reach = Fx::from_int(titan::HEARTBEAT_TILES);
+            let beat = (bared.into_iter())
+                .flat_map(|at| verdict::parties(u8::MAX).map(move |p| (p, at, reach)));
             // First, as only so many fit.
-            self.vision.hear(beat.chain(rumours).chain(watches));
+            self.vision.hear(beat.chain(watched));
         }
         self.vision.update(
             &mut self.regiments,

@@ -271,6 +271,7 @@ fn the_titan_wakes_and_a_shorter_hold_wins() {
 fn a_woken_titans_beat_shows_everyone_who_stands_at_the_heart() {
     let mut w = world_for(true, None, GutFogLevel::Off, Victories::BOTH);
     let mine = spawn(&mut w, 0, SOLDIERS, HEART.0 + 2, HEART.1);
+    let waiting = spawn(&mut w, 0, SOLDIERS, HEART.0 + HEARTBEAT_TILES + 5, HEART.1);
     spawn(&mut w, 1, SOLDIERS, 20, 100);
     let mut log = Vec::new();
     // It beats at 120 s too, but sleeps still.
@@ -280,6 +281,7 @@ fn a_woken_titans_beat_shows_everyone_who_stands_at_the_heart() {
     assert!(!w.sees(1, mine));
     run(&mut w, 10, &mut log);
     assert!(w.sees(1, mine), "the beat at 180 s shows it");
+    assert!(!w.sees(1, waiting), "but not who waits further off");
     run(&mut w, 40, &mut log);
     assert!(!w.sees(1, mine), "and it is hidden again after");
 }
