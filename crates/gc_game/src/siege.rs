@@ -65,6 +65,8 @@ const SINK_FROM: f32 = TOPPLE_SHARE * 0.9;
 const RUBBLE_SECONDS: f32 = 90.0;
 const SMOULDER_SECONDS: f32 = 25.0;
 const RUBBLE_SINK: f32 = 6.0;
+/// Chip models drawn for each box of rubble, where the pack has them.
+const RUBBLE_CHIPS: usize = 2;
 /// A regiment that loosed at a building this recently is still shooting.
 const SHOOTING_SECONDS: f32 = 1.2;
 /// Dust thrown up by a building going down, in puffs a second.
@@ -1533,7 +1535,28 @@ impl Siege {
             // (What it broke into lies there instead.)
             let own = (art.as_ref()).and_then(|a| a.wrecks.of(f.look.building));
             if own.is_none() && !over_water(f.look.role) {
-                self.rubble(f, out);
+                self.rubble(f, |at, k, b| {
+                    let model = (art.as_deref())
+                        .and_then(|a| a.props.chips[f.look.stuff.style as usize][k % 3]);
+                    let Some((art, model)) = art.as_deref_mut().zip(model) else {
+                        out.push(b);
+                        return;
+                    };
+                    // Chips of its stuff: small, so more of them for a box.
+                    for n in 0..RUBBLE_CHIPS {
+                        let r = |axis| hash(f.seed, (k * RUBBLE_CHIPS + n) as u32, axis);
+                        let at = at + Vec2::new(r(4), r(5)) * b.size[0] * 0.7;
+                        let size = b.size[0] * (0.45 + 0.2 * r(6));
+                        let prop = Prop {
+                            facing: Vec2::from_angle(r(7) * PI),
+                            // The model's origin is its middle.
+                            lift: b.lift + b.size[1] * 0.5,
+                            scale: size / props::CHIP_LENGTH,
+                            ..Prop::at(at)
+                        };
+                        props::put(art, model, prop, ground(at));
+                    }
+                });
             }
         }
         out.truncate(limit);
@@ -1541,7 +1564,8 @@ impl Siege {
 
     /// A fallen building's rubble, once its model is half sunk: a heap,
     /// smouldering at first, that sinks away in the end.
-    fn rubble(&self, f: &Fall, out: &mut Vec<BoxInstance>) {
+    /// `piece` takes each box of it, with its place and number.
+    fn rubble(&self, f: &Fall, mut piece: impl FnMut(Vec2, usize, BoxInstance)) {
         let age = self.time - f.born - COLLAPSE_SECONDS * 0.5;
         if age < 0.0 {
             return;
@@ -1560,13 +1584,14 @@ impl Siege {
                     .min(1.0);
             let w = 0.35 + r(2) * 0.7;
             let h = (0.2 + middle * (look.top * 0.18).min(1.2)) * (1.0 - sink);
-            out.push(BoxInstance {
+            let box_ = BoxInstance {
                 pos: at.to_array(),
                 facing: Vec2::from_angle(r(3) * TAU).to_array(),
                 size: [w, h.max(0.02), w * 0.8],
                 color: look.stuff.colours[k % 3],
                 lift: -0.05 - 0.3 * sink,
-            });
+            };
+            piece(at, k, box_);
         }
     }
 
