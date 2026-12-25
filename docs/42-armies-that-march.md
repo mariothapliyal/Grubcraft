@@ -1219,12 +1219,14 @@ Before and after, `STRESS=taking-turns` and the scenarios named:
 
 | Crossing | Time | Men inside another regiment |
 |---|---|---|
-| 4-wide bridge, one way | 26.5 s (was over 33 s) | 0% (was 7%) |
-| 3-wide bridge, one way | 26.0 s (was 32.5 s) | 0% (was 14%) |
+| 4-wide bridge, one way | 24.8 s (was over 33 s) | 0% (was 7%) |
+| 3-wide bridge, one way | 24.6 s (was 32.5 s) | 0% (was 14%) |
 | 4-wide bridge, both ways | 26.9 s (was 38.0 s) | 0% (was 33%) |
-| 3-wide bridge, both ways | 28.1 s (was 35.5 s) | 1% (was 30%) |
+| 3-wide bridge, both ways | 27.1 s (was 35.5 s) | 1% (was 30%) |
+| Bent 4-wide bridge, one way | 26.8 s | 0% |
+| Bent 4-wide bridge, both ways | 29.0 s | 0% |
 | Gate, both ways | 28.8 s (was 31.9 s) | 3% (was 17%) |
-| 4-wide bridge, a fight | | 1% (was 13%) |
+| 4-wide bridge, a fight | | 3% (was 13%) |
 | 3-wide bridge, a fight | | 1% (was 18%) |
 | `gate` (200 soldiers) | 23.4 s (was 20.6 s) | |
 | `dam-walkway`, both ways | 36.3 s (was 35.2 s) | |

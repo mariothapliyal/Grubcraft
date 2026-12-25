@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use gc_fixed::{Angle, Fx, FxVec2};
+use gc_fixed::{Angle, FxVec2};
 use gc_sim::formation::{GroupMember, GroupOrder, group_move};
 use gc_sim::{PlayerCommand, RegimentHandle, TICKS_PER_SECOND, World};
 
@@ -37,6 +37,8 @@ const FIGHT: u32 = 60;
 /// of a rank brushes it as he turns in or out, more at a gate, which is one
 /// tile long and three wide.
 const OFF_BRIDGE: f32 = 2.0;
+/// (A bent deck's tiles go in steps, which the deck as drawn does not.)
+const OFF_BENT: f32 = 7.0;
 const OFF_GATE: f32 = 20.0;
 /// Two men of different regiments nearer than this, in tiles, stand in the
 /// same place.
@@ -251,7 +253,11 @@ fn play(real: &Real, report: &mut Report, case: &Case) {
         format!("{name}: men off its edge, percent"),
         format!("{off:.1}"),
     );
-    let most = if along_x { OFF_BRIDGE } else { OFF_GATE };
+    let most = match case.bridge {
+        None => OFF_GATE,
+        Some(_) if case.bend > 0 => OFF_BENT,
+        Some(_) => OFF_BRIDGE,
+    };
     report.check(
         format!("{name}: under {most} percent of men off its edge"),
         off < most,
@@ -291,8 +297,17 @@ impl Seen {
         let within = |v: f32, r: &Range<i32>| v > r.start as f32 && v < r.end as f32;
         let mut men = Vec::new();
         for v in of(world, all).filter(|v| !v.morale.broken()) {
+            // Where they are drawn: a column bends with its bridge.
+            let line: Vec<_> = (world.winding(v.handle).iter())
+                .map(|&p| crate::from_fx_vec(p))
+                .collect();
+            let (at, facing) = (
+                crate::from_fx_vec(v.position),
+                crate::from_fx_vec(v.facing.to_vec()),
+            );
             for p in world.men_at(v.handle) {
-                let (x, y) = (crate::fx_to_f32(p.x), crate::fx_to_f32(p.y));
+                let p = crate::from_fx_vec(p);
+                let (x, y) = crate::puppets::drawn_on_bend(&line, at, facing, p).into();
                 let (over, on) = if along_x {
                     (within(x, xs), within(y - case.bow(x as i32) as f32, ys))
                 } else {

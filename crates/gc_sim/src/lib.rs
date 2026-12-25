@@ -4922,8 +4922,8 @@ impl World {
         (0..n).map(move |k| i.map_or(FxVec2::ZERO, |i| self.regiments.off_slot(i, k as u16)))
     }
 
-    /// The middle line of the bridge regiment `h` is on, mouth to mouth,
-    /// if it bends; empty otherwise.
+    /// The middle line of the bridge regiment `h` is on or within a few
+    /// tiles of either end of, mouth to mouth, if it bends; empty otherwise.
     pub fn winding(&self, h: RegimentHandle) -> &[FxVec2] {
         self.regiments.resolve(h).map_or(&[], |i| {
             passages::winding(self.nav.passages(), self.regiments.position[i])

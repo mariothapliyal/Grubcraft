@@ -3127,6 +3127,21 @@ fn slot_offset(k: u16, files: u16, models: u16, file_spacing: f32, rank_spacing:
     )
 }
 
+/// How far past the end of a winding bridge a block still bends with it in
+/// full, in tiles; it is square twice as far out.
+const BEND_REACH: f32 = 3.0;
+
+/// Where a man of a block standing square at `square` is drawn while his
+/// regiment is on the bridge whose middle is `line` (empty: it doesn't
+/// bend), for the stress suite.
+#[cfg(test)]
+pub(crate) fn drawn_on_bend(line: &[Vec2], centre: Vec2, facing: Vec2, square: Vec2) -> Vec2 {
+    let from = square - centre;
+    let right = Vec2::new(-facing.y, facing.x);
+    let local = Vec2::new(from.dot(right), -from.dot(facing));
+    Bend::of(line, centre, facing).map_or(square, |b| b.put(square, local))
+}
+
 /// How a block's ranks follow a winding bridge, so a deep column goes round
 /// the bend with it rather than sticking out over the water.
 struct Bend<'a> {
@@ -3144,11 +3159,18 @@ impl<'a> Bend<'a> {
     fn of(line: &'a [Vec2], centre: Vec2, facing: Vec2) -> Option<Bend<'a>> {
         let mut best = (f32::INFINITY, 0.0, 0.0, Vec2::ZERO);
         let mut walked = 0.0;
-        for leg in line.windows(2) {
+        for (k, leg) in line.windows(2).enumerate() {
             let along = leg[1] - leg[0];
             let long = along.length().max(1e-3);
             let dir = along / long;
-            let t = (centre - leg[0]).dot(dir).clamp(0.0, long);
+            // (Straight on past its ends.)
+            let from = if k == 0 { f32::NEG_INFINITY } else { 0.0 };
+            let to = if k + 2 == line.len() {
+                f32::INFINITY
+            } else {
+                long
+            };
+            let t = (centre - leg[0]).dot(dir).clamp(from, to);
             let off = centre - (leg[0] + dir * t);
             if off.length_squared() < best.0 {
                 let right = off.dot(Vec2::new(-dir.y, dir.x));
@@ -3159,7 +3181,10 @@ impl<'a> Bend<'a> {
         let (_, at, right, dir) = best;
         let along = facing.dot(dir);
         let way = along.signum();
-        let share = ((along.abs() - 0.7) / 0.2).clamp(0.0, 1.0);
+        // Out beyond its ends the block squares up again.
+        let past = (-at).max(at - walked).max(0.0);
+        let share =
+            ((along.abs() - 0.7) / 0.2).clamp(0.0, 1.0) * (2.0 - past / BEND_REACH).clamp(0.0, 1.0);
         (share > 0.0).then_some(Bend {
             line,
             at,

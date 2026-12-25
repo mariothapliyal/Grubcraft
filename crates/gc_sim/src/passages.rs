@@ -40,7 +40,8 @@ const ZONE: Fx = Fx::from_int(12);
 const QUEUE: Fx = Fx::from_int(28);
 /// How near it one coming the other way makes both keep to their side.
 const MEET: Fx = Fx::from_int(8);
-/// Those nearer the mouth than this go in whoever stands beside them.
+/// Those nearer the mouth than this go in whoever stands beside them, and
+/// bend with a bridge that winds.
 const STAND: Fx = Fx::from_int(6);
 /// Clear ground between one regiment and the next in the file, in tiles.
 const GAP: Fx = Fx::from_ratio(1, 4);
@@ -203,20 +204,67 @@ impl Passage {
 
     /// Whether the leg from `a` to `b` goes in (`true`) or out at `end`.
     fn passes(&self, end: usize, a: FxVec2, b: FxVec2) -> Option<bool> {
-        let (mouth, inward) = self.mouth(end);
-        let (sa, sb) = ((a - mouth).dot(inward), (b - mouth).dot(inward));
+        self.crosses(self.mouth(end), a, b)
+    }
+
+    /// Whether the leg from `a` to `b` crosses the line across `at` = (a
+    /// point of the middle line, the way there): onward (`true`) or back.
+    fn crosses(&self, at: (FxVec2, FxVec2), a: FxVec2, b: FxVec2) -> Option<bool> {
+        let (point, onward) = at;
+        let (sa, sb) = ((a - point).dot(onward), (b - point).dot(onward));
         if (sa < Fx::ZERO) == (sb < Fx::ZERO) {
             return None;
         }
-        let right = right_of(inward);
-        let (la, lb) = ((a - mouth).dot(right), (b - mouth).dot(right));
-        let at = la + (lb - la) * (sa.abs() / (sa.abs() + sb.abs()));
-        (at.abs() <= self.half + SLACK).then_some(sa < Fx::ZERO)
+        let right = right_of(onward);
+        let (la, lb) = ((a - point).dot(right), (b - point).dot(right));
+        let off = la + (lb - la) * (sa.abs() / (sa.abs() + sb.abs()));
+        (off.abs() <= self.half + SLACK).then_some(sa < Fx::ZERO)
+    }
+
+    /// Whether the leg from `a` to `b` crosses its middle, where there is
+    /// no way round: towards its second mouth (`true`) or its first.
+    fn halfway(&self, a: FxVec2, b: FxVec2) -> Option<bool> {
+        let k = self.line.len() / 2;
+        let run = (self.line[k] - self.line[k - 1]).normalized();
+        self.crosses((self.line[k], run), a, b)
     }
 
     /// Whether a straight walk from `a` to `b` goes in or out of it.
     fn on_way(&self, a: FxVec2, b: FxVec2) -> bool {
-        (0..2).any(|end| self.passes(end, a, b).is_some())
+        self.halfway(a, b).is_some() || (0..2).any(|end| self.passes(end, a, b).is_some())
+    }
+
+    /// Where the way `way` from `from` goes in and where it comes out: the
+    /// leg and the end.
+    fn ends_of(&self, from: FxVec2, way: &[FxVec2]) -> (Option<Leg>, Option<Leg>) {
+        let start = |k: usize| if k == 0 { from } else { way[k - 1] };
+        let inside = |p: FxVec2| self.inside(p).is_some();
+        // Over its middle: from the last point before that isn't on it to
+        // the first after, whatever side of the deck it goes on and off by
+        // where that reaches up the bank.
+        let over = (0..way.len()).find_map(|k| Some((k, self.halfway(start(k), way[k])?)));
+        if let Some((k, onward)) = over {
+            let into = (0..=k).rev().find(|&k| !inside(start(k)));
+            let out = (k..way.len()).find(|&k| !inside(way[k]));
+            let (e, x) = if onward { (0, 1) } else { (1, 0) };
+            return (into.map(|k| (k, e)), out.map(|k| (k, x)));
+        }
+        // From well inside, it comes out at the end it is nearer.
+        if let Some(at) = self.inside(from) {
+            let left = self.length() - at;
+            if at.min(left) > Fx::from_int(APPROACH) {
+                let out = (0..way.len()).find(|&k| !inside(way[k]));
+                return (None, out.map(|k| (k, usize::from(left < at))));
+            }
+        }
+        let first = (0..way.len()).find_map(|k| {
+            (0..2).find_map(|end| Some((k, end, self.passes(end, start(k), way[k])?)))
+        });
+        match first {
+            Some((k, e, true)) => (Some((k, e)), None),
+            Some((l, x, false)) => (None, Some((l, x))),
+            None => (None, None),
+        }
     }
 
     /// Which of the points a way through it is laid on `p` is, if any.
@@ -233,6 +281,9 @@ impl Passage {
     }
 }
 
+/// A leg of a way and the end of a passage it goes in or out at.
+type Leg = (usize, usize);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Point {
     Before(usize),
@@ -246,10 +297,12 @@ pub(crate) fn on_way(passages: &[Passage], a: FxVec2, b: FxVec2) -> bool {
     passages.iter().any(|p| p.on_way(a, b))
 }
 
-/// The middle line of the passage `p` is in, if it bends; empty otherwise.
+/// The middle line of the passage `p` is in, or up to [`STAND`] straight
+/// out from, if it bends; empty otherwise.
 pub(crate) fn winding(passages: &[Passage], p: FxVec2) -> &[FxVec2] {
+    let by = |q: &Passage| q.just_out(p).is_some_and(|(_, past)| past < STAND);
     (passages.iter())
-        .find(|q| q.turns.len() > 2 && q.inside(p).is_some())
+        .find(|q| q.turns.len() > 2 && (q.inside(p).is_some() || by(q)))
         .map_or(&[], |q| &q.line)
 }
 
@@ -274,33 +327,10 @@ pub(crate) fn guide(
     way[..len].copy_from_slice(&out[..len]);
     let mut changed = false;
     for p in passages {
-        // Where it first goes in or out, and next out: the leg and the end.
-        let mut first = None;
-        let mut second = None;
-        let mut a = from;
-        'legs: for k in 0..len {
-            let mut here = [None; 2];
-            for (end, h) in here.iter_mut().enumerate() {
-                *h = p.passes(end, a, way[k]).map(|goes_in| (k, end, goes_in));
-            }
-            // In before out, where one leg does both.
-            here.sort_unstable_by_key(|h| h.is_none_or(|(_, _, goes_in)| !goes_in));
-            for h in here.into_iter().flatten() {
-                if first.is_none() {
-                    first = Some(h);
-                } else if !h.2 {
-                    second = Some(h);
-                    break 'legs;
-                }
-            }
-            a = way[k];
+        let (enter, leave) = p.ends_of(from, &way[..len]);
+        if enter.is_none() && leave.is_none() {
+            continue;
         }
-        let (enter, leave) = match (first, second) {
-            (Some((k, e, true)), Some((l, x, _))) if e != x => (Some((k, e)), Some((l, x))),
-            (Some((k, e, true)), None) => (Some((k, e)), None),
-            (Some((l, x, false)), _) => (None, Some((l, x))),
-            _ => continue,
-        };
         let mut next = [FxVec2::ZERO; WAY];
         let mut m = 0;
         let mut push = |q: FxVec2| {
@@ -851,5 +881,82 @@ fn pass_of(
             }
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(x: i32, y: i32) -> FxVec2 {
+        FxVec2::new(Fx::from_int(x), Fx::from_int(y))
+    }
+
+    /// A deck 4 wide across a river in columns 10 to 21, which bows out 3
+    /// tiles to the south; from bank to bank.
+    fn bent() -> Vec<Passage> {
+        let bow = |x: i32| (12 * (x - 7) * (24 - x) + 144) / 289;
+        let decks: Vec<(i32, i32)> = (7..=24)
+            .flat_map(|x| (0..4).map(move |y| (x, 20 + bow(x) + y)))
+            .collect();
+        let built = Built {
+            decks: decks.clone(),
+            gates: Vec::new(),
+        };
+        let side = |p: FxVec2| {
+            let tile = (p.x.floor_int(), p.y.floor_int());
+            if decks.contains(&tile) {
+                Side::Deck
+            } else if (10..22).contains(&tile.0) {
+                Side::Shut
+            } else {
+                Side::Open
+            }
+        };
+        find(&built, side, |_, _| true)
+    }
+
+    fn laid(passages: &[Passage], from: FxVec2, way: &[FxVec2]) -> Vec<FxVec2> {
+        let mut out = [FxVec2::ZERO; 24];
+        out[..way.len()].copy_from_slice(way);
+        let (n, cut) = guide(passages, from, &mut out, way.len(), |_, _| true);
+        assert!(!cut);
+        out[..n].to_vec()
+    }
+
+    #[test]
+    fn a_way_over_a_bent_bridge_goes_in_and_out_at_its_mouths() {
+        let passages = bent();
+        let [p] = &passages[..] else {
+            panic!("one bridge, {} passages", passages.len())
+        };
+        assert!(p.turns.len() > 2, "it bends");
+        let mouths = [p.turns[0], p.turns[p.turns.len() - 1]];
+        // Onto the deck and off it over its south side on the bank, as the
+        // shortest way goes, and by a straight walk.
+        let ways: [&[FxVec2]; 2] = [&[at(10, 23), at(22, 24), at(40, 40)], &[at(40, 23)]];
+        for way in ways {
+            let out = laid(&passages, at(0, 30), way);
+            assert!(out.contains(&mouths[0]), "{out:?}");
+            assert!(out.contains(&mouths[1]), "{out:?}");
+            assert_eq!(out.last(), way.last());
+        }
+        // From the middle of it, out at the end it is going to.
+        let out = laid(&passages, at(16, 25), &[at(30, 23)]);
+        assert!(out.contains(&mouths[1]) && !out.contains(&mouths[0]));
+    }
+
+    #[test]
+    fn a_way_along_the_bank_is_left_alone() {
+        let passages = bent();
+        let way = [at(4, 40)];
+        assert_eq!(laid(&passages, at(4, 5), &way), way);
+    }
+
+    #[test]
+    fn ranks_close_up_and_open_again() {
+        let full = Fx::from_int(1);
+        assert_eq!(close_up(full, 0), full);
+        assert_eq!(close_up(full, CLOSED), Fx::from_ratio(3, 5));
     }
 }
