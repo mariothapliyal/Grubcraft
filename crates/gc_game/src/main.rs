@@ -1626,6 +1626,15 @@ impl Running {
             .unwrap_or(self.menu.settings().graphics)
     }
 
+    /// What to draw of it now: the preset's share less what the governor has
+    /// shed, and Clarity.
+    fn quality(&self) -> gc_render::Quality {
+        gc_render::Quality {
+            clarity: self.menu.settings().clarity,
+            ..resolution::drawn(self.preset(), self.governor.level())
+        }
+    }
+
     /// Every half second, set the world's resolution (Balanced and Battery)
     /// or what is shed (High and Ultra) from the GPU's time for the frames
     /// since (see `resolution`), unless `--world-scale` or `--gpu-times`
@@ -1686,6 +1695,7 @@ impl Running {
         self.graphics_told = Some(key);
         self.menu
             .set_graphics_status(gc_ui::settings::GraphicsStatus {
+                realistic: gc_render::Renderer::realistic(),
                 ultra_offered: key.2,
                 held: self
                     .governor
@@ -1899,10 +1909,11 @@ impl Running {
         // A selected tower's chosen target stays marked while it holds.
         let tower_target = self.picked_structure().and_then(|h| self.tower_focus(h));
         let cull = self.renderer.cull(view_proj, &self.sure_islands());
+        let counts_as = pixel_scale * self.quality().spend.detail();
         if let Some(art) = &mut self.art {
-            art.begin(eye, forward, pixel_scale, cull);
+            art.begin(eye, forward, counts_as, cull);
             self.renderer
-                .set_contact_reach(art::contact_reach(art.man_height, pixel_scale));
+                .set_contact_reach(art::contact_reach(art.man_height, counts_as));
         }
         if !viewing {
             self.push_building_models();
@@ -2829,6 +2840,9 @@ impl Running {
             live && !viewing && !self.commander,
             &cull,
         );
+        if live && !viewing && !self.commander {
+            self.tend_spills(dt.as_secs_f32() * fx_speed, &cull);
+        }
         // Blows behind the menu, in Commander View (where the soldiers are
         // blocks) and under the unit viewer show nothing, and don't pile up.
         if viewing || self.commander || !live {
@@ -2872,6 +2886,23 @@ impl Running {
             .set_filmic(self.atmosphere.extra(atmosphere::Extra::Filmic) > 0.5);
         let wind = self.atmosphere.wind();
         self.renderer.set_wind([wind.x, wind.y]);
+        // (Not from the saddle, where a bank round the eye would fill the
+        // screen, nor over the unit viewer.)
+        let fogless = self.ride.is_some() || self.viewer.is_some();
+        // The simulation moves a bank once a second: the way it has gone
+        // since is its next step's share.
+        let second = gc_sim::TICKS_PER_SECOND;
+        let share =
+            ((self.world.tick_count() % second) as f32 + self.alpha).max(0.0) / second as f32;
+        let banks = self.world.gut_fog().banks().iter().filter(|_| !fogless);
+        let banks = banks.map(|b| {
+            let step = crate::fx_to_f32(gc_sim::gut_fog::DRIFT_PACE) * share;
+            let at = from_fx_vec(b.at);
+            let at = at + (from_fx_vec(b.to) - at).clamp_length_max(step);
+            let reach = gc_sim::gut_fog::BANK_TILES as f32;
+            [at.x, at.y, reach, self.heightmap.surface_at(at.x, at.y)]
+        });
+        self.renderer.set_gut_fog(banks);
         // What the weather puts in the air, for the High and Ultra looks
         // (mist banks on the water, the rain and snow veils).
         let (rain, snow) = self.atmosphere.precipitation();
@@ -2888,12 +2919,8 @@ impl Running {
         });
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).
-        let (tier, shed) = resolution::drawn(self.preset(), self.governor.level());
-        self.renderer.set_quality(&gc_render::Quality {
-            tier,
-            clarity: self.menu.settings().clarity,
-            shed,
-        });
+        let quality = self.quality();
+        self.renderer.set_quality(&quality);
         // Battery keeps fewer posed meshes of what stands still.
         let kept = if self.preset() == gc_ui::settings::GraphicsPreset::Battery {
             gc_render::STILL_CACHE_BYTES_BATTERY
@@ -2902,8 +2929,8 @@ impl Running {
         };
         self.renderer.set_still_cache(kept);
         // The recipes make High's fire and Ultra's flashes by the same tier.
-        self.effects.set_tier(tier);
-        self.siege.set_marks_tier(tier);
+        self.effects.set_tier(quality.tier);
+        self.siege.set_marks_tier(quality.tier);
         let sheets = self.renderer.effect_sheets();
         self.effects.set_sheets(sheets);
         self.siege.set_sheets(sheets);
@@ -3266,7 +3293,7 @@ impl Running {
                     // The realistic look's own mist (weather.wgsl) lies on the
                     // water already, without puffs that the banks cut.
                     (
-                        if gc_render::Renderer::realistic() {
+                        if gc_render::draws_ground_fog(quality.tier) {
                             0.0
                         } else {
                             self.atmosphere.mist()
@@ -3286,8 +3313,9 @@ impl Running {
                 );
                 // Gut Fog: a bank is a patch of the same mist, on any ground,
                 // pale and sickly, that follows the bank as it drifts.
+                // (The realistic look draws the banks as fog: `set_gut_fog`.)
                 let banks = self.world.gut_fog().banks();
-                if !banks.is_empty() {
+                if !banks.is_empty() && !gc_render::draws_ground_fog(quality.tier) {
                     let reach = gc_sim::gut_fog::BANK_TILES as f32;
                     let in_bank = |p: Vec2| {
                         (banks.iter())
@@ -3422,7 +3450,7 @@ impl Running {
             glows.clear();
         }
         // Bursts of light (Ultra) the viewer sees, with the same sight filter.
-        let (tier_now, shed_now) = resolution::drawn(self.preset(), self.governor.level());
+        let now_drawn = self.quality();
         let mut flashes = self.effects.take_flashes();
         let mut heats = self.effects.take_heats();
         let sees =
@@ -3435,7 +3463,7 @@ impl Running {
             // reduced shake, and the big ones are rationed (`Lights::flash`).
             let settings = self.menu.settings();
             if lights::flashes_lit(
-                tier_now == gc_render::Tier::Ultra,
+                now_drawn.tier == gc_render::Tier::Ultra,
                 settings.clarity,
                 settings.reduced_shake,
             ) {
@@ -3455,7 +3483,7 @@ impl Running {
         effects::in_sight_stamps(
             &mut stamps,
             showing,
-            shed_now >= gc_render::SHED_MARKS_AT,
+            now_drawn.shed >= gc_render::SHED_MARKS_AT,
             |tile| reveal || fog.sees_tile(tile),
         );
         self.renderer
@@ -3467,7 +3495,7 @@ impl Running {
             view_focus,
             view_distance,
             ambient::touches::dusk_of(look.sun_dir().y),
-            lights::light_cap(tier_now == gc_render::Tier::Ultra, shed_now),
+            lights::light_cap(now_drawn.tier == gc_render::Tier::Ultra, now_drawn.shed),
         );
         self.renderer.set_lights(&lights);
         // The air over fires and blasts, bent in the composite (High and

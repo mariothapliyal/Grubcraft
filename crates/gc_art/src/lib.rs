@@ -177,6 +177,15 @@ embed!(
     /// The atlas of unit and building portraits (`gc_artbake --portraits`).
     portraits, "grubcraft_portraits", concat!(env!("ASSETS"), "/portraits.png")
 );
+embed!(
+    /// The same atlas drawn from the revamp's models, in the same order, or
+    /// nothing where it is not to hand.
+    new_portraits, "grubcraft_new_portraits", env!("NEW_PORTRAITS")
+);
+embed!(
+    /// The name each cell of [`new_portraits`] shows, a line a cell.
+    new_portraits_list, "grubcraft_new_portraits_list", env!("NEW_PORTRAITS_LIST")
+);
 
 #[cfg(test)]
 mod tests {

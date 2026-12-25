@@ -2405,7 +2405,7 @@ pub fn push_nodes(world: &World, out: &mut Vec<BoxInstance>) {
 
 /// A gathering spot's size as a share of full: 1 while full, down to
 /// `NODE_LEAST` percent as it runs down.
-fn node_fill(n: &gc_sim::NodeView) -> f32 {
+pub fn node_fill(n: &gc_sim::NodeView) -> f32 {
     let left = n.left as f32 / n.full.max(1) as f32;
     (NODE_LEAST + (100.0 - NODE_LEAST) * left) / 100.0
 }

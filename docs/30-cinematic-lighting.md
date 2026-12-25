@@ -72,7 +72,7 @@ One particle system for every effect, in `gc_render` (`particles.rs`, `effects.r
 
 ## Battle effects from picture sheets (graphics revamp)
 
-In the realistic look (`GC_REAL`, High and Ultra) the big effects are animated pictures instead of handfuls of puffs. Render only, like the rest.
+In the realistic look (`GC_REAL`) the big effects are animated pictures instead of handfuls of puffs. Render only, like the rest.
 
 **What.** Fifteen sheets of 64 frames each (`gc_assets::effects::SHEETS`): two fires, embers, a smoke column and a puff, three dusts, two bursts, water splash and spray, acid, blood and breaking glass. `gc_artbake --effects` packs them from the source pictures as BC7 (43 MB on the GPU, from the first time High or Ultra is drawn) into `assets/revamp/effects/effects.pak`, which the build embeds when it is there. Without it, or on Standard, the small particles stay.
 

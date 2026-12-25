@@ -144,8 +144,8 @@ struct Draw {
     on_screen: bool,
     /// A caster with nothing in the wind, which goes in the kept map.
     still: bool,
-    /// A plant with leaves cut out of its texture.
-    leafy: bool,
+    /// A leafy plant whose shadow is drawn from its coarsest level.
+    plain_shadow: bool,
     first: u32,
     end: u32,
 }
@@ -348,11 +348,14 @@ impl SceneryGpu {
 
     /// Take the frame's instances and batches; the next render draws them.
     /// Without models uploaded, nothing is drawn (and nothing counted).
+    /// `plain_shadows` has the leafy plants in view cast their coarsest
+    /// level's shadow too, for the lighter presets.
     pub fn set_frame(
         &mut self,
         queue: &wgpu::Queue,
         instances: &[SceneryInstance],
         batches: &[SceneryBatch],
+        plain_shadows: bool,
     ) {
         self.draws.clear();
         self.dropped = 0;
@@ -388,7 +391,7 @@ impl SceneryGpu {
                 shadow: b.shadow,
                 on_screen: b.on_screen,
                 still: b.shadow && !b.moves && !sways,
-                leafy,
+                plain_shadow: leafy && (plain_shadows || !b.on_screen),
                 first: b.first,
                 end,
             });
@@ -486,9 +489,10 @@ impl Draw {
     /// level is pictures of itself, whose shadow on the ground looks like the
     /// model's, so one off screen casts that at any distance. On screen it
     /// would leave the crowns pale and flat: their depth is the shade the
-    /// leaves cast on each other.
+    /// leaves cast on each other. The lighter presets take that for the
+    /// price, a wood being most of the sun's work.
     fn shadow_lod(&self) -> usize {
-        if !self.on_screen && (self.leafy || self.lod >= SHADOW_LOD) {
+        if self.plain_shadow || (!self.on_screen && self.lod >= SHADOW_LOD) {
             LODS - 1
         } else {
             self.lod.max(SHADOW_LOD)
@@ -501,22 +505,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn leafy_plants_off_screen_cast_their_coarsest_shadow() {
-        let draw = |leafy, on_screen, lod| Draw {
+    fn a_plain_shadow_is_cast_by_the_coarsest_level() {
+        let draw = |plain_shadow, on_screen, lod| Draw {
             model: 0,
             lod,
             shadow: true,
             on_screen,
             still: false,
-            leafy,
+            plain_shadow,
             first: 0,
             end: 1,
         };
         for lod in 0..LODS {
+            assert_eq!(draw(true, true, lod).shadow_lod(), LODS - 1);
             assert_eq!(draw(true, false, lod).shadow_lod(), LODS - 1);
-            for leafy in [false, true] {
-                assert_eq!(draw(leafy, true, lod).shadow_lod(), lod.max(SHADOW_LOD));
-            }
+            assert_eq!(draw(false, true, lod).shadow_lod(), lod.max(SHADOW_LOD));
         }
         assert_eq!(draw(false, false, 0).shadow_lod(), SHADOW_LOD);
     }

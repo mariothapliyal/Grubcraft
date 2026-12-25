@@ -75,8 +75,10 @@ fn ug_far(ux: vec2<f32>, uy: vec2<f32>, win: vec2<f32>) -> f32 {
 // footprint `ug_far` measures would pick a level too fine along the view and
 // shimmer).
 fn ug_lod_iso(ux: vec2<f32>, uy: vec2<f32>) -> f32 {
-    let a = length(ux) * UG_SIDE;
-    let b = length(uy) * UG_SIDE;
+    // The side as uploaded: the lighter presets halve it.
+    let side = f32(textureDimensions(ground_color).x);
+    let a = length(ux) * side;
+    let b = length(uy) * side;
     return log2(max(sqrt(a * b), 1.0));
 }
 

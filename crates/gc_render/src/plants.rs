@@ -66,7 +66,8 @@ fn prepared(mut v: ModelVertex, shaded: bool, sway: f32) -> ModelVertex {
 }
 
 impl Plants {
-    /// Upload `m`, whose `n`th model's top moves `sways[n]` tiles in a gust.
+    /// Upload `m`, whose `n`th model's top moves `sways[n]` tiles in a gust,
+    /// its maps' sides `halved` times.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -74,6 +75,7 @@ impl Plants {
         hdr: crate::Hdr,
         m: &Models<'_>,
         sways: &[f32],
+        halved: u8,
     ) -> Result<Plants, String> {
         if !device
             .features()
@@ -82,7 +84,7 @@ impl Plants {
             return Err("this GPU has no BC7 textures".into());
         }
         let mut up = crate::upload::Uploader::new(device, queue);
-        let materials = Materials::upload(&mut up, m, true);
+        let materials = Materials::upload(&mut up, m, true, halved);
         let mut vertices = m.vertices.to_vec();
         let mut models = Vec::with_capacity(m.models.len());
         for (r, &sway) in m.models.iter().zip(sways) {
@@ -152,7 +154,9 @@ impl Plants {
             leaves_shadow: make("plants, leaves' shadow", Some(cut), Target::Shadow),
             solid_shadow: make("plants, solid shadow", None, Target::Shadow),
             group,
-            bytes: vertices.size() + indices.size() + size_of_val(m.textures) as u64,
+            bytes: vertices.size()
+                + indices.size()
+                + (size_of_val(m.textures) as u64 >> (2 * halved)),
             vertices,
             indices,
             models,

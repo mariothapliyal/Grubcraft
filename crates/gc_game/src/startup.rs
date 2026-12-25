@@ -23,7 +23,7 @@ use crate::art::Art;
 use crate::camera::RtsCamera;
 use crate::convert::mb;
 use crate::map_keys::{
-    baked_ground, battle_map, battle_map_hash, blocked_marks, make_drill, make_map, tier_of,
+    baked_ground, battle_map, battle_map_hash, blocked_marks, make_drill, make_map,
 };
 use crate::map_picture;
 use crate::match_setup::{MatchKind, Play, UnitTable, WatchFrom};
@@ -112,8 +112,14 @@ impl App {
         let settings = gc_ui::settings::settings_path()
             .as_deref()
             .map_or_else(Settings::default, Settings::load);
+        let preset = opts.quality.unwrap_or(settings.graphics);
+        let quality = gc_render::Quality {
+            clarity: settings.clarity,
+            ..crate::resolution::drawn(preset, 0)
+        };
         let render_options = gc_render::RendererOptions {
-            first_tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
+            first_tier: quality.tier,
+            halve_maps: crate::resolution::halve_maps(preset),
             ..opts.render
         };
         let mut renderer = tagged_alloc::scope(Tag::Render, || {
@@ -142,7 +148,7 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
                     .ok(),
             );
-            if !renderer.set_ui_portraits(gc_art::portraits()) {
+            if !renderer.set_ui_portraits(crate::data::portraits()) {
                 logln!("grubcraft: portraits off: the embedded atlas can't be read");
             }
             renderer.set_detail(
@@ -153,11 +159,7 @@ impl App {
             if let Err(e) = models::set_effect_sheets(&mut renderer) {
                 logln!("grubcraft: effect sheets off: {e}");
             }
-            renderer.set_quality(&gc_render::Quality {
-                tier: tier_of(opts.quality.unwrap_or(settings.graphics)),
-                clarity: settings.clarity,
-                shed: 0,
-            });
+            renderer.set_quality(&quality);
         }
         // The game opens on the map a two-player battle from a new lobby
         // would be on, or on one opened with `--map`.

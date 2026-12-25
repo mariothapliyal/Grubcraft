@@ -486,14 +486,22 @@ impl Look {
     }
 }
 
+/// The brightest a land's step makes a colour of the air: near 1 the film
+/// curve's inverse runs away, and one channel past the others is a halo.
+const AIR_MOST: f32 = 0.9;
+
 impl Look {
     /// This look in a land's air: its colours shifted and its numbers
     /// scaled by `air`, whatever the light (golden hour, noon, dusk) the
     /// look began as.
     pub fn in_air(&self, air: &LandAir) -> Look {
+        // (The painted look's bloom and curve hid the halo, so it keeps its
+        // colours to the last digit.)
+        let most = if crate::real::on() { AIR_MOST } else { 1.0 };
         let shift = |c: [f32; 3], d: [f32; 3]| {
-            (Vec3::from(c) + Vec3::from(d))
-                .clamp(Vec3::ZERO, Vec3::ONE)
+            let c = Vec3::from(c);
+            (c + Vec3::from(d))
+                .clamp(Vec3::ZERO, c.max(Vec3::splat(most)))
                 .into()
         };
         let scale = |c: [f32; 3], m: [f32; 3]| (Vec3::from(c) * Vec3::from(m)).into();
