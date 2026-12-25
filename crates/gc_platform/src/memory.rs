@@ -15,22 +15,6 @@ pub fn process_memory() -> ProcessMemory {
     imp::process_memory()
 }
 
-/// Hand memory the program has freed back to the system, after a load that
-/// used far more than play does. A Mac's allocator keeps big freed blocks for
-/// the next that asks, 1.7 GB of them after the models, and they count as the
-/// game's. The other systems take such blocks back as they are freed.
-pub fn give_back_freed() {
-    #[cfg(target_os = "macos")]
-    {
-        // From <malloc/malloc.h>: every zone (null), as much as there is (0).
-        unsafe extern "C" {
-            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
-        }
-        // Safety: it only lets go of blocks already freed, from any thread.
-        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
-    }
-}
-
 #[cfg(target_os = "macos")]
 mod imp {
     use super::ProcessMemory;

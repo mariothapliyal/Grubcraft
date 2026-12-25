@@ -232,7 +232,6 @@ impl App {
         let art = models.map(|models| Art::new(&models, &building_table, opts.lod));
         let village = loaded.map(|all| all.village);
         art_faults.append(&mut apart_faults);
-        gc_platform::memory::give_back_freed();
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full
