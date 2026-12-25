@@ -79,10 +79,6 @@ const STORM_PATIENCE: f32 = 3.0;
 /// How far from the ground it holds a Siege's defender fights, tiles: short
 /// of the attackers' own base, which it would otherwise shut them up in.
 const LEASH: f32 = 28.0;
-/// A besieger with less than this share of the supply of the enemies this
-/// near its front, in tiles, gathers at home instead.
-const SHELTER_SHARE: f32 = 0.5;
-const SHELTER_REACH: f32 = 50.0;
 /// What each minute an attack is overdue takes off the odds it needs.
 const ODDS_PER_MINUTE: f32 = 0.15;
 /// What each of those minutes takes off the wave it waits for, and the
@@ -436,8 +432,6 @@ pub struct Marshal {
     /// When it may next attack at its level's pace (see [`super::pace`]):
     /// set at its first look, and as each attack is beaten.
     attack_from: Option<u32>,
-    /// A beaten besieger gathers at home (see [`sheltering`]).
-    sheltering: bool,
     /// Since when it has gone for the Heart without holding it.
     contesting_since: Option<u32>,
     /// Times it has been beaten back from the Heart since it last raided.
@@ -542,7 +536,6 @@ impl Marshal {
             regroup_until: 0,
             calm_from: 0,
             attack_from: None,
-            sheltering: false,
             contesting_since: None,
             heart_beaten: 0,
             raid_until: 0,
@@ -630,9 +623,7 @@ impl Marshal {
         if thinks {
             // In a Siege the army gathers at the front (see `siege_rally`).
             if let Some(home) = home.filter(|_| s.world.siege_view().is_some()) {
-                let front = siege_rally(s).unwrap_or_else(|| rally_point(s, home));
-                self.sheltering = sheltering(s, &fighters, front);
-                self.rally = Some(if self.sheltering { home } else { front });
+                self.rally = Some(siege_rally(s).unwrap_or_else(|| rally_point(s, home)));
             }
             // (A Siege's army gathers at the front whatever the river does.)
             if let Some(home) = home.filter(|_| s.world.siege_view().is_none())
@@ -1062,8 +1053,7 @@ impl Marshal {
             want * (1.0 - WAVE_PER_MINUTE * waited).max(LEAST_WAVE)
         };
         let ready =
-            (have >= want || (capped(s) && have >= FIRST_WAVE)) && !holding && !self.sheltering
-                || pushing && enough;
+            (have >= want || (capped(s) && have >= FIRST_WAVE)) && !holding || pushing && enough;
         self.belief = spymaster::beliefs(s);
         // Those on its walls stay there when the rest go to retake ground.
         let free: Vec<&Seen> = (army.iter().copied())
@@ -1129,8 +1119,7 @@ impl Marshal {
         self.all_hands = (threat.as_ref()).is_some_and(|t| t.supply >= ALL_HANDS * have);
         let threat = threat
             .filter(|t| t.serious && self.raid.is_none())
-            // (Nor does a besieger waiting at home for a new army.)
-            .filter(|t| t.at_home || !beaten && !self.sheltering)
+            .filter(|t| t.at_home || !beaten)
             .map(|t| (t.at, t.at_home));
         // The Heart as this look weighs it (a raid leaves it be, see
         // `HeartNow::see`), worked out when first asked for.
@@ -3438,16 +3427,6 @@ fn siege_rally(s: &Sense) -> Option<Vec2> {
         inner.filter(|h| h.act == line).min_by(nearest(toward))?.at
     };
     Some(s.terrain.clamp(v2(at), 4.0))
-}
-
-/// Whether a besieger is so much weaker than the enemies it sees about its
-/// `front` that it gathers a new army at home first: sent up one at a time
-/// as they were trained, its regiments died one at a time all match.
-fn sheltering(s: &Sense, fighters: &[&Seen], front: Vec2) -> bool {
-    let near = (s.view.regiments.iter())
-        .filter(|r| is_foe(s, r) && !r.broken() && r.pos.distance(front) <= SHELTER_REACH);
-    s.besieging()
-        && s.kit.supply_of(fighters.iter().copied()) < SHELTER_SHARE * s.kit.supply_of(near)
 }
 
 /// Who holds the Heart: `Some(true)` an enemy, `Some(false)` its own side
