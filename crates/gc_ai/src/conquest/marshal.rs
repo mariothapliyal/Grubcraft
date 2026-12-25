@@ -1054,10 +1054,9 @@ impl Marshal {
             // One long overdue goes with less.
             want * (1.0 - WAVE_PER_MINUTE * waited).max(LEAST_WAVE)
         };
-        let ready = (have >= want || (capped(s) && have >= FIRST_WAVE))
-            && !holding
-            && !self.sheltering
-            || pushing && enough;
+        let ready =
+            (have >= want || (capped(s) && have >= FIRST_WAVE)) && !holding && !self.sheltering
+                || pushing && enough;
         self.belief = spymaster::beliefs(s);
         // Those on its walls stay there when the rest go to retake ground.
         let free: Vec<&Seen> = (army.iter().copied())

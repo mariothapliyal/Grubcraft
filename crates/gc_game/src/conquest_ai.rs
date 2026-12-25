@@ -1340,6 +1340,14 @@ pub(crate) mod tests {
             "workers" => plan.workers_percent = veteran.workers_percent,
             "producers" => plan.producers_per_tier = veteran.producers_per_tier,
             "expanding" => plan.expand_percent = veteran.expand_percent,
+            // These as a General has them.
+            "pace" => plan.pace = Strategy::of(Difficulty::General).pace,
+            "warlord" => {
+                *plan = Strategy {
+                    early: plan.early,
+                    ..Strategy::of(Difficulty::General)
+                }
+            }
             other => panic!("no habit called {other}"),
         }
     }
@@ -1995,7 +2003,7 @@ pub(crate) mod tests {
     /// the approach; a Veteran walls too, but lays no traps.
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
-    fn ai_generals_wall_and_trap_veterans_only_wall() {
+    fn ai_only_generals_lay_traps_veterans_wall_too() {
         // Traps come last, once Grub piles up: a quick win may come first,
         // so a trap in any General's game counts.
         let general = |f: Faction, seed: u64| {

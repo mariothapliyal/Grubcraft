@@ -76,6 +76,12 @@ const SENT_TICKS: u32 = 2 * TICKS_PER_SECOND;
 const OPENING_HOLD: u32 = 120 * TICKS_PER_SECOND;
 /// Regiments queued per production building.
 const QUEUE: usize = 2;
+/// The most workers it trains while its army is dangerously small (see
+/// [`in_danger`]). A worker costs half what a regiment does, so without
+/// this every bit of Grub went on the next worker before it came to the
+/// price of a regiment, and a Warlord met its first attack with 28 workers
+/// and three regiments.
+const WORKERS_IN_DANGER: usize = 12;
 /// Most workers it keeps.
 const MAX_WORKERS: usize = 48;
 /// Workers it keeps beyond those its nodes take: builders.
@@ -464,8 +470,7 @@ impl Steward {
             // A hero or hero building it saves for this think goes first.
             // (Dangerously short of one, it holds nothing back.)
             let for_hero = self.ledger.saving;
-            let army = s.kit.supply_of(look.army.iter().copied());
-            if for_hero == (0, 0) && army >= s.plan.pace.least_army(s.now) {
+            if for_hero == (0, 0) && !in_danger(s, &look) {
                 self.ledger.saving = saved;
             }
             self.train_army(s, clicks, &look, rally);
@@ -807,6 +812,11 @@ impl Steward {
         let want = (PER_ROUTE * routes * usize::from(s.plan.workers_percent))
             .div_ceil(100)
             .max(2);
+        let want = if in_danger(s, look) {
+            want.min(PER_ROUTE)
+        } else {
+            want
+        };
         let queued = |this: &Steward, p: &gc_sim::production::Production| {
             look.mine
                 .iter()
@@ -1133,6 +1143,11 @@ impl Steward {
                     None => want,
                 }
             }
+        };
+        let want = if in_danger(s, look) {
+            want.min(WORKERS_IN_DANGER)
+        } else {
+            want
         };
         self.ledger.workers = look.workers.len() as u16;
         self.ledger.want_workers = want as u16;
@@ -2263,4 +2278,10 @@ fn free_bloodseep(s: &Sense, look: &Look) -> bool {
         .map(|v| v2(v.at))
         .filter(|&p| look.mine.iter().all(|m| m.at().distance(p) > SERVE))
         .any(|p| spymaster::fighters_near(s, &[p], 20.0).next().is_none())
+}
+
+/// Whether its army is smaller than its level ever means to have (see
+/// [`super::pace::Pace::least_army`]).
+fn in_danger(s: &Sense, look: &Look) -> bool {
+    s.kit.supply_of(look.army.iter().copied()) < s.plan.pace.least_army(s.now)
 }

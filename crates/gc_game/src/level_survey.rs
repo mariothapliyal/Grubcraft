@@ -99,7 +99,10 @@ pub(crate) fn meet(
     // It takes either start in turn.
     let me = usize::from(seed % 2 == 1);
     let them = 1 - me;
-    let mut factions = [Faction::EmberClans; 2];
+    // `SURVEY_MIRROR=1`: the same faction opposite, so that only the levels
+    // differ.
+    let mirror = std::env::var_os("SURVEY_MIRROR").is_some();
+    let mut factions = [if mirror { faction } else { Faction::EmberClans }; 2];
     factions[me] = faction;
     let (game, plan) = Headless::new(real, map, &factions, seed).planned(false);
     let mut world = game.world(&plan);
@@ -116,7 +119,9 @@ pub(crate) fn meet(
     minds.add(mind);
     if foe == Foe::Veteran {
         let steady = gc_ai::conquest::opening::find("Steady");
-        minds.add(game.mind(them, Difficulty::Veteran, 0, steady));
+        let yardstick = env_number("SURVEY_YARDSTICK", Difficulty::Veteran.index() as u64);
+        let yardstick = Difficulty::from_index(yardstick as usize);
+        minds.add(game.mind(them, yardstick, 0, steady));
     }
     game.open(&mut world, World::tick);
     let start = game.map.starts()[them];
@@ -382,8 +387,10 @@ fn line(name: &str, mets: &[&Met]) {
 /// Every level, faction and personality, over `SURVEY_SEEDS` seeds from
 /// `SURVEY_FROM` on Ribcage Pass and a grown Medium land, against a player
 /// who does nothing and against a Veteran. `SURVEY_FOE=Idle` plays one
-/// foe, `SURVEY_LEVELS=02` some levels, `SURVEY_OPENING=Steady` one opening, and `SURVEY_FULL=1` prints each
-/// match and personality.
+/// foe, `SURVEY_LEVELS=02` some levels, `SURVEY_OPENING=Steady` one opening,
+/// and `SURVEY_FULL=1` prints each match and personality. The Veteran is an
+/// Ember Clans one: `SURVEY_MIRROR=1` gives it the other side's faction, and
+/// `SURVEY_YARDSTICK=2` makes it a General.
 #[test]
 #[ignore = "a measuring run, not a check: run it by hand with --release"]
 fn level_survey() {
@@ -395,6 +402,11 @@ fn level_survey() {
     let picked = std::env::var("SURVEY_LEVELS").unwrap_or_default();
     let full = std::env::var_os("SURVEY_FULL").is_some();
     let medium = gc_ui::lobby::MapSize::Medium.conquest_tiles();
+    // `SURVEY_MAP=0` plays the small map alone, 1 the grown one.
+    let mut maps = vec![(0, 0), (6, medium)];
+    if let Ok(k) = std::env::var("SURVEY_MAP") {
+        maps = vec![maps[k.parse::<usize>().expect("a number")]];
+    }
     for foe in [Foe::Idle, Foe::Veteran] {
         if !only.is_empty() && only != format!("{foe:?}") {
             continue;
@@ -407,7 +419,7 @@ fn level_survey() {
             for f in Faction::ALL {
                 for temper in 0..2 {
                     for seed in from..from + seeds {
-                        for map in [(0, 0), (6, medium)] {
+                        for map in maps.clone() {
                             jobs.push((level, f, temper, seed, map));
                         }
                     }
