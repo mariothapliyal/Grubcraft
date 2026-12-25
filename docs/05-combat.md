@@ -319,12 +319,12 @@ Before the lines meet, each side may send out its best fighter to duel the other
 | Spears | Weapons with reach, no armour (Yari Ashigaru, Bone Pikes, Mantid Reapers) | Horse, monsters | Swords |
 | Swords ("Heavy foot" in the game) | Armoured foot (Katana Samurai, Chitin Guard, Gravewardens) | Spears, swarms | Shooters, monsters |
 | Swarms ("Light foot" in the game) | Unarmoured foot with short weapons (Skitterlings, Shardlings, Burrowers) | Shooters | Swords, monsters |
-| Shooters | Unarmoured troops who shoot (Yumi Ashigaru, Prism Lancers, Crossbow Auditors, Spitters) | Swords, monsters | Swarms, horse |
+| Shooters | Unarmoured troops who shoot (Yumi Ashigaru, Prism Lancers, Crossbow Auditors, Spitters), and the flyers | Swords, monsters | Swarms, horse |
 | Horse | Armoured troops at 5 tiles a second or more | Shooters | Spears |
 | Monsters | The Monster class | Swords, swarms | Spears, shooters |
 | Artillery | Range of 38 tiles or more | Nothing: its work is buildings and walls | Nothing |
 
-Heroes and workers (one model, no monster or artillery) count as no kind. The Guide's unit cards say "Strong against" and "Weak against", and its Mechanics tab has "Who beats whom". The computer players' battle estimator does not count the bonus yet. The balance rules this belongs to are in [17 · Unit Rosters](17-unit-rosters.md#balance-rules).
+Heroes and workers (one model, no monster or artillery) count as no kind. The world's own troops have a kind too: Marrow Golems, Titan-spawn Tamers and the Old Mouth are monsters, Ronin Blades heavy foot, hamlet guards spears, Gutworms light foot, and Bile Toads, Rib Harpies, Slingers and Ronin Bows shooters. The Guide's unit cards say "Strong against" and "Weak against", and its Mechanics tab has "Who beats whom". The computer players' battle estimator does not count the bonus yet. The balance rules this belongs to are in [17 · Unit Rosters](17-unit-rosters.md#balance-rules).
 
 ## Structures in combat
 

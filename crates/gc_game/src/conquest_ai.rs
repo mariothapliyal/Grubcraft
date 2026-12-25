@@ -1514,7 +1514,10 @@ pub(crate) mod tests {
     }
 
     /// `work` on each of `jobs`, spread over every core, in their order.
-    fn over_every_core<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> Vec<R> {
+    pub(crate) fn over_every_core<J: Sync, R: Send>(
+        jobs: &[J],
+        work: impl Fn(&J) -> R + Sync,
+    ) -> Vec<R> {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let results = std::sync::Mutex::new(Vec::new());
         let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);

@@ -619,7 +619,7 @@ impl UnitStats {
     /// flankers), with a real charge (a bonus of 40 or more), no bows,
     /// and at least [`WEDGE_RANKS`] riders.
     pub fn can_wedge(&self) -> bool {
-        self.speed >= Fx::from_int(5)
+        self.speed >= tricks::HORSE_SPEED
             && self.charge_bonus >= 40
             && self.range.raw() == 0
             && self.models >= WEDGE_RANKS

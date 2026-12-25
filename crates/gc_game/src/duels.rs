@@ -1,6 +1,7 @@
 //! What each regiment is worth for its price (docs/17-unit-rosters.md,
 //! "The balance rules"): every fighting regiment of every faction against
-//! every other at equal cost on open ground, no walls or powers (heroes and siege engines only when `DUEL_ONLY` names them).
+//! every other at equal cost on open ground, no walls or powers (heroes and
+//! siege engines only when `DUEL_ONLY` names them).
 //!
 //! ```text
 //! cargo test --release -p gc_game duel_table -- --ignored --nocapture
@@ -14,14 +15,14 @@
 //! (`target/balance/duels.csv`): each pair's share of its spending left.
 
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gc_data::conquest::Class;
 use gc_sim::scenario::NORTH;
 use gc_sim::{Command, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, World};
 
+use crate::conquest_ai::tests::{env_number, over_every_core};
 use crate::headless::Real;
-use crate::stress::arena::{Arena, SOUTH, centre, hp, order, spawn};
+use crate::stress::arena::{Arena, SOUTH, centre, order, spawn};
 
 const TILES: u32 = 128;
 /// The longest a fight goes on.
@@ -38,10 +39,11 @@ struct Fighter {
     kind: gc_sim::tricks::Kind,
 }
 
-fn number(name: &str, usual: u32) -> u32 {
-    (std::env::var(name).ok())
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(usual)
+impl Fighter {
+    /// Rides in to strike, rather than shooting from the saddle.
+    fn charges(&self) -> bool {
+        self.class == Class::Cavalry && !self.shoots
+    }
 }
 
 /// The real data with `DUEL_SET`'s changes.
@@ -86,30 +88,30 @@ fn load() -> (Real, Vec<(u32, u32)>) {
 
 fn fighters(real: &Real, costs: &[(u32, u32)]) -> Vec<Fighter> {
     let only = std::env::var("DUEL_ONLY").unwrap_or_default();
+    let only: Vec<&str> = (only.split(',').map(str::trim))
+        .filter(|n| !n.is_empty())
+        .collect();
     let units = real.data.conquest_units;
     (0..units.len())
         .filter(|&i| {
             let u = &units[i];
             u.tier > 0
-                && (!u.hero() || only.contains(u.name()))
                 && !(u.siege_kit() && u.trained_at == gc_data::conquest::NONE)
                 && !crate::roster::left_out(u)
-                && (only.contains(u.name()) || !matches!(u.class(), Class::Siege | Class::Support))
-                && (only.is_empty() || only.split(',').any(|n| n.trim() == u.name()))
+                && if only.is_empty() {
+                    !u.hero() && !matches!(u.class(), Class::Siege | Class::Support)
+                } else {
+                    only.contains(&u.name())
+                }
         })
-        .map(|i| {
-            let grown = std::iter::successors(Some(i), |&at| {
-                Some(usize::from(units[at].evolves_from)).filter(|&from| from < units.len())
-            });
-            Fighter {
-                unit: i as u16,
-                name: units[i].name().into(),
-                class: units[i].class(),
-                cost: grown.map(|at| costs[at].0 + 2 * costs[at].1).sum(),
-                shoots: real.units[i].range > gc_fixed::Fx::ZERO,
-                reach: real.units[i].reach,
-                kind: real.units[i].kind(),
-            }
+        .map(|i| Fighter {
+            unit: i as u16,
+            name: units[i].name().into(),
+            class: units[i].class(),
+            cost: crate::roster::full_cost(units, i, |at| costs[at]),
+            shoots: real.units[i].range > gc_fixed::Fx::ZERO,
+            reach: real.units[i].reach,
+            kind: real.units[i].kind(),
         })
         .collect()
 }
@@ -132,9 +134,18 @@ fn counts(a: u32, b: u32, spend: u32) -> (usize, usize) {
     (best.1, best.2)
 }
 
+/// What every fight of the table shares.
+struct Rules {
+    spend: u32,
+    /// How many Yari Ashigaru stand before each side, and what one costs.
+    screen: i32,
+    yari_cost: u32,
+}
+
 /// The share of its spending each side still has standing at the end.
-fn fight(real: &Real, a: &Fighter, b: &Fighter, spend: u32, seed: u64) -> (f64, f64) {
-    let n = counts(a.cost, b.cost, spend);
+fn fight(real: &Real, a: &Fighter, b: &Fighter, rules: &Rules, seed: u64) -> (f64, f64) {
+    let screen = rules.screen;
+    let n = counts(a.cost, b.cost, rules.spend);
     let arena = Arena::new(TILES);
     let mut world = arena.world(real, 1000 + seed, 0);
     let mut sides: Vec<Vec<RegimentHandle>> = Vec::new();
@@ -145,7 +156,7 @@ fn fight(real: &Real, a: &Fighter, b: &Fighter, spend: u32, seed: u64) -> (f64, 
             .map(|i| {
                 let (col, row) = ((i % per) as i32, (i / per) as i32);
                 let mut x = 64 + (2 * col + 1 - per as i32) * 4;
-                if number("DUEL_SCREEN", 0) > 0 && f.class == Class::Cavalry {
+                if screen > 0 && f.class == Class::Cavalry {
                     // Horse rides on the wings.
                     x += if 2 * col < per as i32 { -20 } else { 20 };
                 }
@@ -164,7 +175,6 @@ fn fight(real: &Real, a: &Fighter, b: &Fighter, spend: u32, seed: u64) -> (f64, 
     // A line of Yari Ashigaru before each side, for those who fight from
     // behind one.
     let yari = real.unit("Yari Ashigaru");
-    let screen = number("DUEL_SCREEN", 0) as i32;
     if screen > 0 {
         for (p, y, face) in [(0u8, 54, SOUTH), (1, 74, NORTH)] {
             let at: Vec<_> = (0..screen)
@@ -174,16 +184,13 @@ fn fight(real: &Real, a: &Fighter, b: &Fighter, spend: u32, seed: u64) -> (f64, 
             screens[usize::from(p)] = line;
         }
     }
-    let braces = [
-        a.reach && b.class == Class::Cavalry && !b.shoots,
-        b.reach && a.class == Class::Cavalry && !a.shoots,
-    ];
+    let braces = [a.reach && b.charges(), b.reach && a.charges()];
     // Each regiment still in heart counts for its price, by the hit points
     // it has left.
     let price = |unit: u16| match unit {
         u if u == a.unit => a.cost,
         u if u == b.unit => b.cost,
-        u if u == yari => 120,
+        u if u == yari => rules.yari_cost,
         // Hatched and raised on the way: nobody paid for them.
         _ => 0,
     };
@@ -191,14 +198,13 @@ fn fight(real: &Real, a: &Fighter, b: &Fighter, spend: u32, seed: u64) -> (f64, 
         let on: f64 = (world.regiments.iter())
             .filter(|r| r.owner == p && !r.morale.broken())
             .map(|r| {
-                let s = &real.units[usize::from(r.unit)];
-                let full = f64::from(s.models) * f64::from(s.hp_per_model);
-                f64::from(hp(world, r.handle)) / full * f64::from(price(r.unit))
+                let (now, full) = world.health_of(r.handle).unwrap_or((0, 1));
+                f64::from(now) / f64::from(full) * f64::from(price(r.unit))
             })
             .sum();
         let k = usize::from(p);
         let spent =
-            price([a.unit, b.unit][k]) * sides[k].len() as u32 + 120 * screens[k].len() as u32;
+            [a.cost, b.cost][k] * sides[k].len() as u32 + rules.yari_cost * screens[k].len() as u32;
         on / f64::from(spent)
     };
     for t in 0..SECONDS * TICKS_PER_SECOND {
@@ -206,8 +212,11 @@ fn fight(real: &Real, a: &Fighter, b: &Fighter, spend: u32, seed: u64) -> (f64, 
         if t % (3 * TICKS_PER_SECOND) == 0 {
             for p in 0..2u8 {
                 let k = usize::from(p);
-                let horse = [a, b][k].class == Class::Cavalry && ![a, b][k].shoots;
-                let past = if horse { &screens[1 - k][..] } else { &[] };
+                let past = if [a, b][k].charges() {
+                    &screens[1 - k][..]
+                } else {
+                    &[]
+                };
                 orders.extend(sent(&world, p, &sides[k], braces[k], past));
                 orders.extend(sent(&world, p, &screens[k], false, &[]));
             }
@@ -271,45 +280,35 @@ fn sent(
 fn duel_table() {
     let (real, costs) = load();
     let all = fighters(&real, &costs);
-    let spend = number("DUEL_SPEND", 1_000);
-    let seeds = number("DUEL_SEEDS", 2);
+    let yari = costs[usize::from(real.unit("Yari Ashigaru"))];
+    let rules = Rules {
+        spend: env_number("DUEL_SPEND", 1_000) as u32,
+        screen: env_number("DUEL_SCREEN", 0) as i32,
+        yari_cost: yari.0 + 2 * yari.1,
+    };
+    let seeds = env_number("DUEL_SEEDS", 2);
     let pairs: Vec<(usize, usize)> = (0..all.len())
         .flat_map(|i| (i + 1..all.len()).map(move |j| (i, j)))
         .collect();
-    let next = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(4, usize::from);
-    let mut done: Vec<(usize, f64, f64)> = std::thread::scope(|s| {
-        let run = || {
-            let real = load().0;
-            let mut out = Vec::new();
-            loop {
-                let k = next.fetch_add(1, Ordering::Relaxed);
-                let Some(&(i, j)) = pairs.get(k) else {
-                    return out;
-                };
-                let (mut x, mut y) = (0.0, 0.0);
-                for seed in 0..seeds {
-                    // Ends swapped every other fight.
-                    let (l, r) = if seed % 2 == 0 {
-                        fight(&real, &all[i], &all[j], spend, seed.into())
-                    } else {
-                        let (r, l) = fight(&real, &all[j], &all[i], spend, seed.into());
-                        (l, r)
-                    };
-                    x += l / f64::from(seeds);
-                    y += r / f64::from(seeds);
-                }
-                out.push((k, x, y));
-            }
-        };
-        let held: Vec<_> = (0..threads).map(|_| s.spawn(run)).collect();
-        held.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    let left = over_every_core(&pairs, |&(i, j)| {
+        let (mut x, mut y) = (0.0, 0.0);
+        for seed in 0..seeds {
+            // Ends swapped every other fight.
+            let (l, r) = if seed % 2 == 0 {
+                fight(&real, &all[i], &all[j], &rules, seed)
+            } else {
+                let (r, l) = fight(&real, &all[j], &all[i], &rules, seed);
+                (l, r)
+            };
+            x += l / seeds as f64;
+            y += r / seeds as f64;
+        }
+        (x, y)
     });
-    done.sort_by_key(|d| d.0);
-    let mut out = String::from("name,class,cost,foe,foe_class,foe_cost,n,foe_n,left,foe_left\n");
-    for (k, x, y) in done {
-        let (a, b) = (&all[pairs[k].0], &all[pairs[k].1]);
-        let n = counts(a.cost, b.cost, spend);
+    let mut out = String::from("name,kind,cost,foe,foe_kind,foe_cost,n,foe_n,left,foe_left\n");
+    for (&(i, j), (x, y)) in pairs.iter().zip(left) {
+        let (a, b) = (&all[i], &all[j]);
+        let n = counts(a.cost, b.cost, rules.spend);
         let _ = writeln!(
             out,
             "{},{:?},{},{},{:?},{},{},{},{x:.3},{y:.3}",

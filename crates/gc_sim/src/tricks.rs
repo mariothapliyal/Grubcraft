@@ -343,8 +343,8 @@ impl UnitStats {
     }
 }
 
-/// Armoured troops at least this fast ride.
-const HORSE_SPEED: Fx = Fx::from_int(5);
+/// Whoever is at least this fast rides.
+pub(crate) const HORSE_SPEED: Fx = Fx::from_int(5);
 /// What reaches this far is artillery.
 const ENGINE_RANGE: Fx = Fx::from_int(38);
 

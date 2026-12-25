@@ -98,12 +98,29 @@ pub fn hero_type(unit: &ConquestUnitRecord) -> gc_ai::army::HeroType {
     }
 }
 
-/// What `unit` costs in a Field Battle army, from its roster cost: three
+/// What `units[at]` costs in Grub, a Marrow counted as two, with every
+/// regiment it evolved from counted in; `cost` gives a row's own Grub and
+/// Marrow.
+pub fn full_cost(
+    units: &[ConquestUnitRecord],
+    at: usize,
+    cost: impl Fn(usize) -> (u32, u32),
+) -> u32 {
+    core::iter::successors(Some(at), |&at| {
+        Some(usize::from(units[at].evolves_from)).filter(|&from| from < units.len())
+    })
+    .map(cost)
+    .map(|(grub, marrow)| grub + 2 * marrow)
+    .sum()
+}
+
+/// What `units[at]` costs in a Field Battle army, from its roster cost: three
 /// points a Grub and six a Marrow, the same for every faction and with what
 /// it evolved from counted in, to the nearest 10 (a Yari Ashigaru regiment is
-/// 360; docs/17-unit-rosters.md#field-battle-prices). 0 for a troop a Field Battle army can't take: the ones the sandbox
-/// leaves out, and summoned troops (a power calls them, nobody buys them).
-pub fn field_points(units: &[ConquestUnitRecord], unit: &ConquestUnitRecord) -> u32 {
+/// 360; docs/17-unit-rosters.md#field-battle-prices). 0 for a troop a Field
+/// Battle army can't take: the ones the sandbox leaves out, and summoned troops (a power calls them, nobody buys them).
+pub fn field_points(units: &[ConquestUnitRecord], at: usize) -> u32 {
+    let unit = &units[at];
     // Nothing to ram, climb or break stands on a Field Battle's ground.
     if left_out(unit) || unit.tier == 0 || unit.piece() != 0 {
         return 0;
@@ -111,11 +128,9 @@ pub fn field_points(units: &[ConquestUnitRecord], unit: &ConquestUnitRecord) -> 
     if unit.hero() {
         return field_hero_points(unit);
     }
-    // An evolved regiment also cost the one it grew from.
-    let chain = core::iter::successors(Some(unit), |u| units.get(usize::from(u.evolves_from)));
-    let raw = 3 * chain
-        .map(|u| u32::from(u.cost_grub) + 2 * u32::from(u.cost_marrow))
-        .sum::<u32>();
+    let raw = 3 * full_cost(units, at, |i| {
+        (units[i].cost_grub.into(), units[i].cost_marrow.into())
+    });
     (raw + 5) / 10 * 10
 }
 
@@ -132,10 +147,8 @@ pub fn field_tables(data: &gc_data::GameData) -> gc_match::Tables {
         factions: (data.conquest_units.iter())
             .map(|u| u.stats.faction())
             .collect(),
-        points: data
-            .conquest_units
-            .iter()
-            .map(|u| field_points(data.conquest_units, u))
+        points: (0..data.conquest_units.len())
+            .map(|i| field_points(data.conquest_units, i))
             .collect(),
         heroes: data.conquest_units.iter().map(hero_type).collect(),
         roster: crate::conquest::units_of(data),
@@ -195,12 +208,10 @@ mod tests {
     fn field_battle_points_come_from_roster_costs() {
         let data = crate::data::load();
         let price = |name: &str| {
-            let u = data
-                .conquest_units
-                .iter()
-                .find(|u| u.name() == name)
+            let at = (data.conquest_units.iter())
+                .position(|u| u.name() == name)
                 .unwrap();
-            field_points(data.conquest_units, u)
+            field_points(data.conquest_units, at)
         };
         assert_eq!(price("Yari Ashigaru"), 360);
         assert_eq!(price("Katana Samurai"), 900);
@@ -214,10 +225,8 @@ mod tests {
             "summoned troops can't be bought"
         );
         for f in Faction::ALL {
-            let n = data
-                .conquest_units
-                .iter()
-                .filter(|u| u.faction() == f && field_points(data.conquest_units, u) > 0)
+            let n = (data.conquest_units.iter().enumerate())
+                .filter(|(at, u)| u.faction() == f && field_points(data.conquest_units, *at) > 0)
                 .count();
             assert!(n >= 6, "{f:?} fields {n} types");
         }
@@ -476,6 +485,54 @@ mod tests {
         assert!(
             soldiers(&world) < before,
             "the four factions met and fought"
+        );
+    }
+
+    /// Who beats whom goes by a kind the battle reads from a troop's numbers
+    /// (`UnitStats::kind`); it must say the same as the class the roster
+    /// gives it, whatever is retuned. Whoever fights alone counts as none.
+    #[test]
+    fn every_troops_kind_is_its_class() {
+        use gc_data::conquest::Class;
+        use gc_sim::tricks::Kind;
+        for u in crate::data::load().conquest_units {
+            let stats = gc_match::stats_of(&u.stats);
+            let class = match u.class() {
+                Class::Monster => Kind::Monster,
+                Class::Artillery => Kind::Engine,
+                _ if u.name() == "Mausoleum Engine" => Kind::Engine,
+                _ if stats.models == 1 => Kind::Other,
+                Class::Spear => Kind::Spears,
+                Class::Light => Kind::Swarm,
+                Class::Heavy => Kind::Swords,
+                Class::Ranged | Class::Air => Kind::Shooters,
+                Class::Cavalry => Kind::Horse,
+                c => panic!("{} is a {c:?} of many", u.name()),
+            };
+            assert_eq!(stats.kind(), class, "{}", u.name());
+        }
+        // The world's own units have no class: `counts_as` says it.
+        let kinds: Vec<(&str, Kind)> = (crate::data::load().creeps.iter())
+            .map(|u| (u.name(), gc_match::stats_of(u).kind()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("Gutworms", Kind::Swarm),
+                ("Bile Toads", Kind::Shooters),
+                ("Marrow Golems", Kind::Monster),
+                ("Rib Harpies", Kind::Shooters),
+                ("The Old Mouth", Kind::Monster),
+                ("Village Guard", Kind::Spears),
+                ("Town Watch", Kind::Spears),
+                ("Bazaar Guard", Kind::Spears),
+                ("Grubfolk Slingers", Kind::Shooters),
+                ("Grubfolk Reeve", Kind::Other),
+                ("Titan-spawn Tamers", Kind::Monster),
+                ("Ronin Blades", Kind::Swords),
+                ("Ronin Bows", Kind::Shooters),
+                ("Grubfolk Caravan", Kind::Other),
+            ]
         );
     }
 }

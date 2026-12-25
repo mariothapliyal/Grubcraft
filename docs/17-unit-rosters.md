@@ -472,6 +472,8 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
 
 ## Balance notes
 
+**Dated:** prices, supply and some hit points and attacks have changed since, by the [balance rules](#balance-rules) of 2026-12-25; the tables above are what holds. The figures below are from the first pass and are kept for the reasoning.
+
 A few figures to sanity-check the first pass (front rank fighting a defence-40 enemy head on, in Line, no charge, steady morale; spears and pikes count half their second rank):
 
 | Unit | Total HP | Melee damage a second | Grub-equivalent cost* | HP per 100 Grub |

@@ -705,8 +705,6 @@ fn unit_flag_text(f: Flag) -> Option<&'static str> {
     })
 }
 
-/// How a regiment fights, from the numbers the battle does use: reach,
-/// charge, range and what it does to buildings.
 /// What a kind of regiment is called on a card.
 pub(crate) fn fight_kind_name(kind: FightKind) -> &'static str {
     match kind {
@@ -731,6 +729,8 @@ pub(crate) fn kinds_where(is: impl Fn(FightKind) -> bool) -> String {
     )
 }
 
+/// How a regiment fights, from the numbers the battle does use: reach,
+/// charge, range and what it does to buildings.
 fn how_it_fights(u: &RUnit) -> String {
     let s = &u.stats;
     if u.class == Class::Worker || u.trade.is_some() {

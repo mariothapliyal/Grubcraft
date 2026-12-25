@@ -48,8 +48,8 @@ struct Script {
     ids: Ids,
     starts: Vec<(i32, i32)>,
     middle: (i32, i32),
-    /// Where the script is: 0 hunting the first Skitterlings, 1 waiting
-    /// to raise the second, 2 hunting them, 3 waiting to raise the third,
+    /// Where the script is: 0 hunting the first Skitterlings (raised
+    /// again if they are cut down), 1 waiting to raise the second, 2 hunting them, 3 waiting to raise the third,
     /// 4 hunting them, 5 done.
     phase: u8,
     /// When the next Skitterlings are raised.
@@ -172,7 +172,7 @@ impl Script {
         };
         let lost = (world.regiments.iter())
             .all(|r| r.owner != 1 || r.unit != ids.prey || !near(r.position));
-        if hunting && !held && lost && t > self.raise_at.max(RAISE_AT) + 1 {
+        if hunting && !held && lost && t > self.raise_at + 1 {
             (self.phase, self.raise_at) = (self.phase.saturating_sub(1), t + NEXT_PREY);
         }
         match self.phase {
@@ -246,7 +246,7 @@ pub fn record() -> Replay {
         starts,
         middle,
         phase: 0,
-        raise_at: 0,
+        raise_at: RAISE_AT,
         hunters_from: (0, 0),
     };
     let mut out = Vec::new();
