@@ -33,7 +33,7 @@ use crate::events::Event;
 use crate::generals::near;
 use crate::hamlets::{
     Hire, MAX_CONTRACTS, MAX_HAMLETS, RUMOUR_SECS, Refused, Rumour, SACK_TILES, band_of,
-    held_against, nearest_fighting,
+    held_against,
 };
 use crate::relations::{Deed, Stance};
 use crate::{MAX_PARTIES, PlayerId, StateHasher, TICKS_PER_SECOND, World};
@@ -230,9 +230,7 @@ impl World {
         if self.siege.is_some() || second < FIRST_SECS {
             return;
         }
-        let players = (0..MAX_PARTIES as PlayerId)
-            .filter(|&p| self.stances.players_mask() >> p & 1 == 1 && !self.stances.is_world(p))
-            .fold(0u8, |m, p| m | 1 << p);
+        let players = self.stances.real_players();
         self.count_tolls(players);
         for p in (0..MAX_PARTIES as PlayerId).filter(|p| players >> p & 1 == 1) {
             let pleas = &mut self.hamlets.pleas;
@@ -248,26 +246,23 @@ impl World {
         }
     }
 
-    /// Whether a regiment `keep` takes, that can fight and isn't broken,
-    /// stands within `tiles` of `at`.
-    fn army_by(&self, at: FxVec2, tiles: i32, keep: impl Fn(PlayerId) -> bool) -> bool {
+    /// Whose regiments, that can fight and aren't broken, stand within
+    /// `tiles` of `at`, as a bitmask.
+    fn armies_by(&self, at: FxVec2, tiles: i32) -> u8 {
         let regs = &self.regiments;
-        nearest_fighting(regs, at, tiles, |r| {
-            keep(regs.owner[r]) && !self.combat.civil_unit(regs.unit[r])
-        })
-        .is_some()
+        (0..regs.alive.len())
+            .filter(|&r| regs.fit(r) && near(regs.position[r], at, tiles))
+            .filter(|&r| !self.combat.civil_unit(regs.unit[r]))
+            .fold(0, |m, r| m | 1 << regs.owner[r])
     }
 
     fn count_tolls(&mut self, players: u8) {
         for k in 0..self.hamlets.list.len().min(MAX_HAMLETS) {
-            let at = self.hamlets.list[k].setup.at;
-            for q in (0..MAX_PARTIES as PlayerId).filter(|q| players >> q & 1 == 1) {
-                let there = self.army_by(at, TOLL_TILES, |o| o == q);
-                let stood = &mut self.hamlets.pleas.stood_by[k][usize::from(q)];
-                *stood = if there {
-                    (*stood + 1).min(TOLL_SECS as u8)
-                } else {
-                    0
+            let there = players & self.armies_by(self.hamlets.list[k].setup.at, TOLL_TILES);
+            for (q, stood) in self.hamlets.pleas.stood_by[k].iter_mut().enumerate() {
+                *stood = match there >> q & 1 {
+                    1 => (*stood + 1).min(TOLL_SECS as u8),
+                    _ => 0,
                 };
             }
         }
@@ -333,15 +328,15 @@ impl World {
                             && !c.setup.boss
                             && c.setup.creeps.iter().flatten().count() <= most
                             && near(c.setup.at, middle, CAMP_TILES)
-                            && self.nav.joined(p, middle, c.setup.at)
                             && self.nearer_home(p, c.setup.at)
+                            && self.nav.joined(p, middle, c.setup.at)
                     })
                     .min_by_key(|(n, c)| ((c.setup.at - middle).length_sq_raw(), *n))
                     .map(|(n, c)| (n as u8, c.setup.at))
             }
             PleaKind::Guard => {
                 let foes = self.stances.band_foes(band_of(k));
-                let afraid = self.army_by(middle, FEAR_TILES, |o| foes >> o & 1 == 1)
+                let afraid = self.armies_by(middle, FEAR_TILES) & foes != 0
                     || (self.camps.list.iter())
                         .any(|c| c.mood == Mood::Awake && near(c.setup.at, middle, FEAR_TILES));
                 afraid.then_some((0, middle))
@@ -388,6 +383,10 @@ impl World {
             return self.end_plea(p, PleaEnd::Lapsed);
         }
         let ours = |q: PlayerId| self.stances.allied(p, q);
+        let we_stand = |tiles| {
+            let there = self.armies_by(plea.at, tiles);
+            (0..MAX_PARTIES as PlayerId).any(|q| there >> q & 1 == 1 && ours(q))
+        };
         let done = match plea.kind {
             // Fetched when its time is up.
             PleaKind::SeedGrain if plea.grain => self.tick >= plea.until,
@@ -404,7 +403,7 @@ impl World {
                 false
             }
             PleaKind::Guard => {
-                if self.army_by(plea.at, SACK_TILES, ours) {
+                if we_stand(SACK_TILES) {
                     plea.stood += 1;
                 }
                 u32::from(plea.stood) >= GUARD_SECS
@@ -412,8 +411,7 @@ impl World {
             // Answered by the gift itself (see [`World::gift_eases`]).
             PleaKind::LeanWinter => false,
             PleaKind::Toll => {
-                self.hamlets.pleas.stood_by[k][usize::from(plea.about)] == 0
-                    && self.army_by(plea.at, TOLL_TILES, ours)
+                self.hamlets.pleas.stood_by[k][usize::from(plea.about)] == 0 && we_stand(TOLL_TILES)
             }
         };
         self.hamlets.pleas.open[of] = Some(plea);
@@ -474,10 +472,9 @@ impl World {
     fn militia_comes(&mut self, p: PlayerId, k: usize) -> bool {
         let kind = Hire::Militia;
         let at = self.hamlets.list[k].setup.at;
-        let room = (self.conquest.as_ref()).is_some_and(|c| {
-            let used = c.supply_used(&self.regiments, p);
-            used + u32::from(kind.rule().supply) <= c.structures.supply_cap(p)
-        });
+        let supply = u32::from(kind.rule().supply);
+        let room =
+            (self.conquest.as_ref()).is_some_and(|c| c.has_supply(&self.regiments, p, supply));
         if !room
             || self.hamlets.services.contracts.len() >= MAX_CONTRACTS
             || held_against(&self.regiments, &self.stances, at, p)

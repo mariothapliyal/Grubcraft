@@ -134,17 +134,8 @@ impl Running {
             .collect()
     }
 
-    /// Open the Rob button for the caravan at site `k`, if one waits there.
-    pub fn open_rob(&mut self, k: usize) {
-        self.offer(Loot::Caravan(k));
-    }
-
-    /// Open the Keep button for the grain a hamlet asked the viewer for.
-    pub fn open_grain(&mut self) {
-        self.offer(Loot::Grain);
-    }
-
-    fn offer(&mut self, loot: Loot) {
+    /// Open the Rob or Keep button for `loot`, if it waits there.
+    pub fn offer(&mut self, loot: Loot) {
         if self.loot_waits(loot) {
             self.rob = Some(RobOpen {
                 loot,
@@ -172,46 +163,36 @@ impl Running {
         }
     }
 
-    /// The Rob button: its tooltip says the loot, the warning and, when the
-    /// simulation would refuse, why.
+    /// The Rob or Keep button: its tooltip says the loot, the warning and,
+    /// when the simulation would refuse, why.
     pub fn rob_answer(&self) -> Option<Answer> {
-        let site = match self.rob.as_ref()?.loot {
-            Loot::Caravan(k) => k,
-            Loot::Grain => return Some(self.keep_answer()),
+        let side = self.sandbox.side;
+        let (label, icon, answer, tip) = match self.rob.as_ref()?.loot {
+            Loot::Caravan(k) => {
+                let answer = self.world.rob_check(side, k);
+                ("Rob", Icon::Sword, answer, site_marks::rob_tip(answer))
+            }
+            Loot::Grain => {
+                let answer = self.world.grain_check(side);
+                let tip = crate::plea_ui::keep_tip(answer);
+                ("Keep", Icon::Grub, answer.map(|grub| (grub, 0)), tip)
+            }
         };
-        let answer = self.world.rob_check(self.sandbox.side, site);
+        let (detail, state) = match answer {
+            Ok((grub, marrow)) => (
+                crate::hamlet_marks::cost_short(grub, marrow),
+                SlotState::Ready,
+            ),
+            Err(_) => (String::new(), SlotState::Blocked),
+        };
         Some(Answer {
-            label: "Rob",
-            detail: match answer {
-                Ok((grub, marrow)) => crate::hamlet_marks::cost_short(grub, marrow),
-                Err(_) => String::new(),
-            },
-            tip: site_marks::rob_tip(answer),
-            state: if answer.is_ok() {
-                SlotState::Ready
-            } else {
-                SlotState::Blocked
-            },
-            icon: Icon::Sword,
+            label,
+            detail,
+            tip,
+            state,
+            icon,
             picture: None,
         })
-    }
-
-    /// The Keep button for a hamlet's grain, with its answer.
-    fn keep_answer(&self) -> Answer {
-        let answer = self.world.grain_check(self.sandbox.side);
-        Answer {
-            label: "Keep",
-            detail: answer.map_or(String::new(), |g| crate::hamlet_marks::cost_short(g, 0)),
-            tip: crate::plea_ui::keep_tip(answer),
-            state: if answer.is_ok() {
-                SlotState::Ready
-            } else {
-                SlotState::Blocked
-            },
-            icon: Icon::Grub,
-            picture: None,
-        }
     }
 
     /// Put the Rob button on the grid's first slot.

@@ -60,9 +60,14 @@ fn run(real: &Real, report: &mut Report) {
 }
 
 pub(crate) fn game(real: &Real) -> Headless<'_> {
-    let tiles = MapSize::Medium.conquest_tiles();
-    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED);
-    Headless::new(real, map, &[Faction::EmberClans, Faction::Brood], SEED)
+    let sides = [Faction::EmberClans, Faction::Brood];
+    game_on(real, MapSize::Medium, &sides, SEED)
+}
+
+fn game_on<'a>(real: &'a Real, size: MapSize, sides: &[Faction], seed: u64) -> Headless<'a> {
+    let tiles = size.conquest_tiles();
+    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, seed);
+    Headless::new(real, map, sides, seed)
 }
 
 fn fresh(game: &Headless) -> World {
@@ -174,8 +179,6 @@ fn grain(real: &Real, report: &mut Report, keep: bool) {
 
 /// Six players by every hamlet of a Large map, twice.
 fn crowd(real: &Real, report: &mut Report) {
-    let tiles = MapSize::Large.conquest_tiles();
-    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED);
     let sides = [
         Faction::EmberClans,
         Faction::Brood,
@@ -184,7 +187,7 @@ fn crowd(real: &Real, report: &mut Report) {
         Faction::EmberClans,
         Faction::Brood,
     ];
-    let game = Headless::new(real, map, &sides, SEED);
+    let game = game_on(real, MapSize::Large, &sides, SEED);
     let mut ends = Vec::new();
     let mut asked = [0; 6];
     for _ in 0..2 {
@@ -226,20 +229,10 @@ fn computer_players(
         tick(world, &cmds);
         for e in world.events() {
             match *e {
-                Event::PleaMade { player, plea } => {
-                    println!(
-                        "{} {player} asked {:?}",
-                        world.tick_count() / SECOND,
-                        plea.kind
-                    );
+                Event::PleaMade { player, .. } => {
                     counts[usize::from(player)].0 += 1;
                 }
-                Event::PleaEnded { player, plea, end } => {
-                    println!(
-                        "{} {player} {:?} {end:?}",
-                        world.tick_count() / SECOND,
-                        plea.kind
-                    );
+                Event::PleaEnded { player, end, .. } => {
                     counts[usize::from(player)].1 += u32::from(end == PleaEnd::Answered);
                 }
                 _ => {}
@@ -259,13 +252,11 @@ fn ten_matches_answered() {
     let real = Real::load();
     let mut answered = 0;
     for n in 0..10u64 {
-        let tiles = MapSize::Medium.conquest_tiles();
-        let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED + n % 3);
         let sides = [
             [Faction::EmberClans, Faction::Brood],
             [Faction::CarrionConcord, Faction::Choir],
         ][n as usize % 2];
-        let game = Headless::new(&real, map, &sides, SEED + n);
+        let game = game_on(&real, MapSize::Medium, &sides, SEED + n % 3);
         let mut world = fresh(&game);
         let counts = computer_players(&game, &mut world, 16 * 60, |w, c| {
             w.tick(c);

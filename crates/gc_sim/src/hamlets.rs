@@ -456,10 +456,7 @@ impl Hamlets {
         now: u32,
         moves: &mut Vec<Move>,
     ) {
-        // The players (never the world's parties), who can meet a hamlet.
-        let players = (0..8)
-            .filter(|&o| stances.players_mask() >> o & 1 == 1 && !stances.is_world(o))
-            .fold(0u8, |m, o| m | 1 << o);
+        let players = stances.real_players();
         let second = now.is_multiple_of(TICKS_PER_SECOND);
         let drift = now.is_multiple_of(DRIFT_SECS * TICKS_PER_SECOND);
         for (k, h) in self.list.iter_mut().enumerate() {

@@ -24,6 +24,7 @@ use crate::convert::{digit, mb, wheel_lines, wheel_rows};
 use crate::map_keys::print_memory;
 use crate::match_setup::MatchKind;
 use crate::sandbox_tools::sandbox_tool;
+use crate::site_ui::Loot;
 use crate::startup::{App, GPU_TIMES_FROM};
 use crate::{
     DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, models,
@@ -869,30 +870,26 @@ impl Running {
                     let reach = if building.is_some() { 1.5 } else { 6.0 };
                     // A click on a lost caravan's own block offers to rob
                     // it, though the regiment come to rob it stands close.
-                    let caravan = self.caravan_at_cursor();
                     // So does one on the grain a hamlet asked for.
-                    let grain = self.grain_under_cursor();
+                    let loot = if self.grain_under_cursor() {
+                        Some(Loot::Grain)
+                    } else {
+                        self.caravan_at_cursor().map(Loot::Caravan)
+                    };
                     // A click on a company's block that is not yours opens
                     // its card.
-                    let company = caravan
-                        .is_none()
-                        .then(|| self.company_at_cursor())
+                    let company = loot.is_none().then(|| self.company_at_cursor()).flatten();
+                    let own = (loot.is_none() && company.is_none())
+                        .then(|| self.own_regiment_at_cursor(reach))
                         .flatten();
-                    let own = match caravan.or(company) {
-                        Some(_) => None,
-                        None if grain => None,
-                        None => self.own_regiment_at_cursor(reach),
-                    };
                     match own {
                         Some(h) => self.click_troop(h),
                         None => {
                             if building.is_none() {
                                 self.hands.clicks.forget();
                             }
-                            if grain {
-                                self.open_grain();
-                            } else if let Some(k) = caravan {
-                                self.open_rob(k);
+                            if let Some(loot) = loot {
+                                self.offer(loot);
                             } else if let Some(k) = company {
                                 self.open_company(k);
                             } else if let Some(b) = building {
@@ -903,7 +900,7 @@ impl Running {
                                 self.open_parley(k);
                             } else if let Some(k) = self.site_under_cursor() {
                                 // A lost caravan offers to be robbed.
-                                self.open_rob(k);
+                                self.offer(Loot::Caravan(k));
                             }
                         }
                     }

@@ -145,7 +145,10 @@ impl Running {
     }
 
     /// The name and kind of hamlet `k`.
-    fn hamlet_called(&self, k: usize) -> Option<(&'static str, gc_sim::hamlets::HamletKind)> {
+    pub(crate) fn hamlet_called(
+        &self,
+        k: usize,
+    ) -> Option<(&'static str, gc_sim::hamlets::HamletKind)> {
         let kind = self.world.hamlets().nth(k)?.kind;
         Some((hamlet_marks::hamlet_name(k, kind), kind))
     }

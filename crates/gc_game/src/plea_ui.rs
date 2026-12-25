@@ -10,13 +10,13 @@ use gc_sim::hamlets::{RUMOUR_SECS, Refused};
 use gc_sim::pleas::{
     FAVOUR_SECS, FREE_SECS, GRAIN_GRUB, GUARD_SECS, Plea, PleaEnd, PleaKind, THANKS_GRUB,
 };
-use gc_sim::{PlayerId, TICKS_PER_SECOND};
 use gc_ui::alerts::AlertKind;
 use gc_ui::news::News;
 use glam::Vec2;
 
 use crate::camp_marks::push_dashed_ring;
-use crate::hamlet_marks::{hamlet_name, refusal_words};
+use crate::company_ui::clock;
+use crate::hamlet_marks::refusal_words;
 use crate::{Running, from_fx_vec};
 
 /// The colour of a plea's mark.
@@ -54,12 +54,6 @@ pub fn thanks_words(kind: PleaKind) -> String {
     }
 }
 
-/// `ticks` left as minutes and seconds.
-fn clock(ticks: u32) -> String {
-    let s = ticks.div_ceil(TICKS_PER_SECOND);
-    format!("{}:{:02}", s / 60, s % 60)
-}
-
 /// The news line for how a plea ended.
 fn end_line(name: &str, kind: PleaKind, end: PleaEnd) -> String {
     match end {
@@ -88,8 +82,7 @@ impl Running {
     }
 
     fn plea_name(&self, plea: &Plea) -> Option<&'static str> {
-        let k = usize::from(plea.hamlet);
-        Some(hamlet_name(k, self.world.hamlets().nth(k)?.kind))
+        (self.hamlet_called(usize::from(plea.hamlet))).map(|(name, _)| name)
     }
 
     /// What `plea` asks, with the rival named.
@@ -131,8 +124,7 @@ impl Running {
             .is_some_and(|(plea, _)| plea.grain)
     }
 
-    /// The tooltip for the mouse on the mark of a plea at `p`. At the
-    /// hamlet itself its own tooltip has the plea.
+    /// The tooltip for the mouse on the mark of a plea at `p`.
     pub fn plea_tip(&self, p: Vec2) -> Option<(String, Vec<String>)> {
         let (plea, name) = self.on_plea(p)?;
         if plea.grain {
@@ -163,41 +155,39 @@ impl Running {
         Some((from_fx_vec(plea.at), COLOR))
     }
 
-    /// The news of the last tick's pleas, the viewer's own only.
+    /// The news of the last tick's pleas, the viewer's own only: what is
+    /// asked with an edge alert at the place, how it ended at the hamlet.
     pub fn plea_news(&mut self) -> Vec<News> {
-        let side: PlayerId = self.sandbox.side;
+        let side = self.sandbox.side;
         let mut lines = Vec::new();
         for &e in self.world.events() {
-            let (plea, line) = match e {
-                Event::PleaMade { player, plea } if player == side => {
-                    (plea, self.plea_words(&plea))
+            let (plea, end) = match e {
+                Event::PleaMade { player, plea } | Event::GrainFound { player, plea }
+                    if player == side =>
+                {
+                    (plea, None)
                 }
-                Event::GrainFound { player, plea } if player == side => (
-                    plea,
-                    "Our grain! We'll come for it. Leave it lying.".to_string(),
-                ),
-                Event::PleaEnded { player, plea, end } if player == side => {
-                    let Some(name) = self.plea_name(&plea) else {
-                        continue;
-                    };
-                    let line = end_line(name, plea.kind, end);
-                    let k = usize::from(plea.hamlet);
-                    let home = self.world.hamlets().nth(k).map(|h| from_fx_vec(h.at));
-                    let news = News::new(AlertKind::Site, line);
-                    lines.push(match home {
-                        Some(at) => news.at(at),
-                        None => news,
-                    });
-                    continue;
-                }
+                Event::PleaEnded { player, plea, end } if player == side => (plea, Some(end)),
                 _ => continue,
             };
-            let Some(name) = self.plea_name(&plea) else {
+            let k = usize::from(plea.hamlet);
+            let (Some(name), Some(home)) = (self.plea_name(&plea), self.world.hamlets().nth(k))
+            else {
                 continue;
             };
-            let at = from_fx_vec(plea.at);
-            (self.hud).note(AlertKind::Site, at, self.world.tick_count());
-            lines.push(News::new(AlertKind::Site, format!("{name}: {line}")).at(at));
+            let (line, at) = match end {
+                Some(end) => (end_line(name, plea.kind, end), home.at),
+                None if plea.grain => (
+                    format!("{name}: Our grain! We'll come for it. Leave it lying."),
+                    plea.at,
+                ),
+                None => (format!("{name}: {}", self.plea_words(&plea)), plea.at),
+            };
+            let at = from_fx_vec(at);
+            if end.is_none() {
+                (self.hud).note(AlertKind::Site, at, self.world.tick_count());
+            }
+            lines.push(News::new(AlertKind::Site, line).at(at));
         }
         lines
     }
@@ -223,7 +213,6 @@ mod tests {
             ask_words(PleaKind::Toll, "Blue"),
             "Blue's men live off us. Come and drive them away."
         );
-        assert_eq!(clock(61 * TICKS_PER_SECOND), "1:01");
         assert_eq!(
             end_line("Ashby", PleaKind::SeedGrain, PleaEnd::Kept),
             "You kept Ashby's grain (+100 Grub). They won't forget"

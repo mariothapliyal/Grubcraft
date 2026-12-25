@@ -412,8 +412,7 @@ impl crate::World {
         }
         let r = kind.rule();
         let c = self.conquest.as_ref().ok_or(Refused::NoHamlet)?;
-        let used = c.supply_used(&self.regiments, player);
-        if used + u32::from(r.supply) > c.structures.supply_cap(player) {
+        if !c.has_supply(&self.regiments, player, u32::from(r.supply)) {
             return Err(Refused::NoSupply);
         }
         let upkeep = priced(stance, r.upkeep);
