@@ -62,6 +62,12 @@ pub(crate) fn apply(body: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// Whether the world's shader draws the fog that lies on the ground (the
+/// mist on the water and the Gut Fog) at `tier`, so no puffs need to.
+pub fn draws_ground_fog(tier: crate::Tier) -> bool {
+    crate::real::on() && tier != crate::Tier::Standard
+}
+
 pub(crate) fn sky_source() -> String {
     crate::real::text("weather_sky.wgsl", include_str!("shaders/weather_sky.wgsl"))
 }

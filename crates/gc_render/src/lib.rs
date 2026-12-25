@@ -120,6 +120,7 @@ pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
 pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE};
 pub use water::{ChannelWater, WaterTile};
 pub use water_data::flow_vector;
+pub use weather::draws_ground_fog;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
 pub use budget::Figure;
