@@ -2941,6 +2941,7 @@ mod tests {
             }],
             dams: Vec::new(),
             ramps: Vec::new(),
+            hosts: vec![HostSetup { owner: 1, unit: 3 }],
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));

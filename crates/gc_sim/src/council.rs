@@ -84,7 +84,7 @@ pub const MASONS_SECS: u32 = 20;
 pub const MASONS_TILES: i32 = 12;
 pub const MASONS_PERCENT: u32 = 2;
 /// A move aimed at a point needs its caller's side this near it, tiles.
-pub const AIM_TILES: i32 = 40;
+pub const AIM_TILES: i32 = 24;
 /// The most regiments all the players' hosts together may list.
 pub const MAX_HOST: usize = 48;
 /// The most moves under way at once: every player's every lasting move.

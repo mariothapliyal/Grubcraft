@@ -22,8 +22,9 @@
 //!   [`KEEP_HOLD_SECS`] win ([`Win::Keep`]). A hostile regiment there pauses
 //!   the hold rather than starting it again; the defenders retaking it
 //!   does start it again.
-//! - **Acts fall.** Once the attackers hold all the ground of an act (and
-//!   of those before it), it is theirs for good ([`Holding::locked`]): the
+//! - **Acts fall.** Once the attackers hold ground of an act and the
+//!   defenders none of it (nor of those before it), it is the attackers'
+//!   for good ([`Holding::locked`]), with what nobody held of it: the
 //!   defenders can't retake it. Their broken regiments rally and none of
 //!   theirs can rout for [`FALL_BACK_SECS`], to fall back in good order. The
 //!   act of the last objective never falls: the hold there decides it.
@@ -832,7 +833,8 @@ impl crate::World {
         keep
     }
 
-    /// The next act falls once the attackers hold all its ground: for good.
+    /// The next act falls once the attackers hold ground of it and the
+    /// defenders none: for good.
     fn acts_fall(&mut self) {
         let Some(siege) = &mut self.siege else { return };
         let act = siege.acts_fallen + 1;
@@ -841,25 +843,47 @@ impl crate::World {
         if last_act.min().is_none_or(|last| act >= last) {
             return;
         }
+        let of_it = || {
+            (siege.holdings.iter())
+                .filter(ground)
+                .filter(|h| h.act == act)
+        };
         // (An act with no ground of its own falls with the one before.)
-        let mut of_it = (siege.holdings.iter())
-            .filter(ground)
-            .filter(|h| h.act == act);
-        if !of_it.all(|h| h.taking.is_none() && h.holder.is_some_and(|p| siege.attacks(p))) {
+        if of_it().next().is_none() {
+            siege.acts_fallen = act;
             return;
         }
+        let defended = |h: &Holding| {
+            let taking = h.taking.map(|(p, _)| p);
+            (h.holder.into_iter().chain(taking)).any(|p| siege.defends(p))
+        };
+        if of_it().any(defended) {
+            return;
+        }
+        // Whoever took ground of it last also gets what nobody held.
+        let Some(by) = of_it()
+            .filter(|h| h.holder.is_some())
+            .max_by_key(|h| h.since)
+            .and_then(|h| h.holder)
+        else {
+            return;
+        };
         siege.acts_fallen = act;
-        let any = siege.holdings.iter().filter(ground).any(|h| h.act == act);
-        if !any {
-            return;
-        }
-        for h in siege
-            .holdings
-            .iter_mut()
-            .filter(|h| h.act == act && h.kind.is_ground())
-        {
+        let mut adds = 0;
+        for h in (siege.holdings.iter_mut()).filter(|h| h.act == act && h.kind.is_ground()) {
             h.locked = true;
             h.taking = None;
+            if h.holder.is_none() {
+                h.holder = Some(by);
+                h.since = self.tick;
+            }
+            if !h.taken_once {
+                h.taken_once = true;
+                adds += u32::from(h.adds_time);
+            }
+        }
+        if siege.clock_end > 0 {
+            siege.clock_end += adds * ADD_SECS * TICKS_PER_SECOND;
         }
         let lasts = (FALL_BACK_SECS * TICKS_PER_SECOND) as u16;
         let regs = &mut self.regiments;

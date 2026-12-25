@@ -381,8 +381,8 @@ pub enum Event {
     MineFoiled { at: FxVec2 },
     /// `by`'s mine under `at` sprang: `fell` pieces of wall came down.
     MineSprung { by: PlayerId, at: FxVec2, fell: u8 },
-    /// The attackers hold all the ground of Siege act `act`: it is theirs
-    /// for good.
+    /// The defenders have lost all their ground of Siege act `act`: it is
+    /// the attackers' for good, with what nobody held of it.
     ActFallen { act: u8 },
     /// The Siege's clock ran out with the attackers in the last objective:
     /// the match goes on while they are.

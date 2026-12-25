@@ -3321,7 +3321,7 @@ fn siege_ground<'a>(s: &Sense<'a>) -> Option<&'a gc_sim::siege::Holding> {
         // players"), and the army keeps to the works behind.
         let first = holdings.iter().map(|h| h.act).min().unwrap_or(0);
         (holdings.iter())
-            .filter(|h| h.holder.is_some() && !friendly(s, h.holder))
+            .filter(|h| h.holder.is_some() && !h.locked && !friendly(s, h.holder))
             .filter(|h| h.act > first || h.last)
             .max_by_key(|h| (h.last, h.act))
     }

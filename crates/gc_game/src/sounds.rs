@@ -1805,6 +1805,37 @@ impl Sounds {
         self.play_at(sound, noise.at, gain, reach, priority);
     }
 
+    /// A bombardment's stone lands at `at`.
+    pub fn stone_down(&self, at: Vec2) {
+        let speed = 0.8 + 0.25 * hash01(at);
+        self.play_at_speed(SoundId::SiegeImpact, at, 1.0, 2.0, PRI_MORALE, speed);
+    }
+
+    /// A few of an arrow storm's arrows land at `at`.
+    pub fn arrows_down(&self, at: Vec2) {
+        let speed = 0.9 + 0.2 * hash01(at);
+        self.play_at_speed(SoundId::ArrowImpact, at, 0.6, 1.4, PRI_ARROWS, speed);
+    }
+
+    /// A mine brings a wall down at `at`.
+    pub fn mine_sprung(&self, at: Vec2) {
+        self.play_at_speed(SoundId::SiegeImpact, at, 1.0, 3.0, PRI_MORALE, 0.6);
+        self.play_at(SoundId::Collapse, at, 1.0, 3.0, PRI_MORALE);
+    }
+
+    /// A move of the war council is called at `at`.
+    pub fn council_called(&self, what: gc_sim::council::Move, at: Vec2) {
+        use gc_sim::council::Move;
+        let (sound, speed) = match what {
+            Move::Bombardment => (SoundId::SiegeLaunch, 0.8),
+            Move::ArrowStorm => (SoundId::ArrowRelease, 0.8),
+            Move::Mine | Move::Masons => (SoundId::WallHit, 0.7),
+            Move::GreatAssault => (SoundId::Charge, 0.85),
+            Move::FreshHost | Move::Townsfolk | Move::StandFast => (SoundId::Rally, 0.85),
+        };
+        self.play_at_speed(sound, at, 1.0, 3.0, PRI_MORALE, speed);
+    }
+
     /// A blow landing on a soldier at `at` (a point on the ground the
     /// camera sees): a ring of steel when it was turned aside, a knock on a
     /// shield, else the sound of what it went into (`style`: flesh, ichor,

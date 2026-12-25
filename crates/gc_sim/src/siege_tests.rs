@@ -897,7 +897,7 @@ fn a_bombardment_gives_warning_then_breaks_men_and_walls_but_no_hall() {
     assert!(w.council_under_way().is_empty());
 
     let hall = structure_at(&w, (110, 100)).hp;
-    spawn(&mut w, A, SOLDIERS, 90, 80);
+    spawn(&mut w, A, SOLDIERS, 100, 118);
     run(&mut w, Move::Bombardment.cooldown_secs(), &mut log);
     assert!(call(&mut w, A, Move::Bombardment, (111, 101)));
     run(&mut w, 20, &mut log);
@@ -979,4 +979,31 @@ fn arrows_masons_and_resolve_do_their_work() {
         let i = w.regiments.resolve(r).unwrap();
         assert!(w.regiments.steadfast_left[i] > 0);
     }
+}
+
+#[test]
+fn ground_nobody_holds_goes_with_the_act_and_adds_its_time() {
+    let open = HoldingSetup {
+        at: at((20, 100)),
+        act: 1,
+        last: false,
+        adds_time: true,
+        holder: None,
+        kind: HoldingKind::Ground,
+    };
+    let mut w = world_with(
+        crate::Ground::FLAT,
+        &Beats {
+            holdings: &[open],
+            ..Beats::default()
+        },
+    );
+    let mut log = Vec::new();
+    let end = w.siege_view().unwrap().clock_end.unwrap();
+    spawn(&mut w, A, SOLDIERS, FIELD.0 + 2, FIELD.1);
+    run(&mut w, u32::from(TAKE_SECS) + 1, &mut log);
+    let ground = w.holdings()[2];
+    assert_eq!((ground.holder, ground.locked), (Some(A), true));
+    let added = w.siege_view().unwrap().clock_end.unwrap() - end;
+    assert_eq!(added, 2 * ADD_SECS * TICKS_PER_SECOND);
 }
