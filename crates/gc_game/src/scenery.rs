@@ -19,7 +19,7 @@ use gc_map::def::Land;
 use gc_map::grown::Habitat;
 use gc_map::{Kind as Site, Map};
 use gc_render::{
-    Cull, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
+    Cull, Image, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
 };
 use gc_sim::Cover;
 use glam::{Vec2, Vec3};
@@ -689,6 +689,8 @@ struct Near {
     /// Tiles from the focus to its nearest edge, about.
     d: f32,
     chunk: u32,
+    /// Itself, or its image past the map's edge (east, south).
+    image: [Image; 2],
     /// Per class: the level of detail, or `None` if the class is out of
     /// reach.
     lods: [Option<u8>; 3],
@@ -1129,28 +1131,43 @@ impl Scenery {
             if c.classes.iter().all(|s| s.is_empty()) {
                 continue;
             }
-            let d = (Vec2::new(c.centre.x, c.centre.z).distance(focus) - CHUNK_RADIUS).max(0.0);
-            if d > widest {
-                continue;
+            // The chunk, and its images in the land past the map's edge.
+            let tiles = self.tiles as f32;
+            let corner = [k as u32 % self.side, k as u32 / self.side].map(|c| (c * CHUNK) as f32);
+            for (image, _) in gc_render::images(corner, CHUNK as f32, tiles) {
+                let centre = Vec3::new(
+                    image[0].place(c.centre.x, tiles),
+                    c.centre.y,
+                    image[1].place(c.centre.z, tiles),
+                );
+                let d = (Vec2::new(centre.x, centre.z).distance(focus) - CHUNK_RADIUS).max(0.0);
+                if d > widest {
+                    continue;
+                }
+                // Off screen, only the sun sees it: shadow casters alone.
+                let screen = cull.on_screen(centre, c.radius);
+                if !screen && !cull.sees(centre, c.radius) {
+                    continue;
+                }
+                let eye = d.hypot(distance);
+                let lods = std::array::from_fn(|class| {
+                    let on = d <= reach[class] && (class < 2 || (grass && screen));
+                    on.then(|| lod_for(class, eye * farther))
+                });
+                self.near.push(Near {
+                    d,
+                    chunk: k as u32,
+                    image,
+                    lods,
+                    screen,
+                });
             }
-            // Off screen, only the sun sees it: shadow casters alone.
-            let screen = cull.on_screen(c.centre, c.radius);
-            if !screen && !cull.sees(c.centre, c.radius) {
-                continue;
-            }
-            let eye = d.hypot(distance);
-            let lods = std::array::from_fn(|class| {
-                let on = d <= reach[class] && (class < 2 || (grass && screen));
-                on.then(|| lod_for(class, eye * farther))
-            });
-            self.near.push(Near {
-                d,
-                chunk: k as u32,
-                lods,
-                screen,
-            });
         }
-        self.near.sort_unstable_by(|a, b| a.d.total_cmp(&b.d));
+        // The images last: if there is too much for the buffer, the map's
+        // own stands.
+        let past = |n: &Near| n.image != [Image::Own; 2];
+        self.near
+            .sort_unstable_by(|a, b| past(a).cmp(&past(b)).then(a.d.total_cmp(&b.d)));
 
         let Scenery {
             models,
@@ -1304,16 +1321,21 @@ impl Scenery {
                     | u32::from(n.fall) << 16,
             };
         }
+        let size = *tiles as f32;
         for n in &near[..taken] {
             visit(n, &mut |p, bin, origin| {
                 let slot = cursor[bin] as usize;
                 cursor[bin] += 1;
+                let pos = [
+                    origin[0] + f32::from(p.x) / STEPS,
+                    origin[1] + f32::from(p.y) / STEPS,
+                ];
+                // An image faces another way, so the two are not seen to be
+                // one and the same.
+                let turn = if n.image == [Image::Own; 2] { 0 } else { 97 };
                 instances[slot] = SceneryInstance {
-                    pos: [
-                        origin[0] + f32::from(p.x) / STEPS,
-                        origin[1] + f32::from(p.y) / STEPS,
-                    ],
-                    facing: facings[usize::from(p.angle)],
+                    pos: std::array::from_fn(|i| n.image[i].place(pos[i], size)),
+                    facing: facings[usize::from(p.angle.wrapping_add(turn))],
                     scale: f32::from(p.scale) / 100.0,
                     tint: p.tint,
                     kind: models.info[Bin::of(bin).model].detail,
@@ -2204,8 +2226,11 @@ mod tests {
         assert!(n > 100 && nb > 1);
         let (i, b) = (i.to_vec(), b.to_vec());
         check_batches(&s, &i, &b);
-        // The instances are on the map and scaled about 1.
-        assert!(i.iter().all(|x| (0.0..64.0).contains(&x.pos[0])));
+        // The instances are on the map or in the mirror past its edge, and
+        // scaled about 1.
+        assert!(i.iter().all(|x| (-64.0..=128.0).contains(&x.pos[0])));
+        assert!(i.iter().any(|x| (0.0..64.0).contains(&x.pos[0])));
+        assert!(i.iter().any(|x| x.pos[0] < 0.0));
         assert!(i.iter().all(|x| (0.6..1.5).contains(&x.scale)));
         // A trees-only (Commander View) frame is a part of it.
         let (i2, b2) = s.frame(focus, 10.0, false, &Cull::EVERYTHING);
@@ -2336,8 +2361,11 @@ mod tests {
         w.cover = vec![2; w.cover.len()];
         let mut s = w.build(7, &models());
         let focus = Vec2::new(20.0, 20.0);
+        // There, or in the mirror past the map's edge (0 and 64).
         let inside = |i: &SceneryInstance| {
-            (14.0..20.0).contains(&i.pos[0]) && (14.0..20.0).contains(&i.pos[1])
+            i.pos
+                .iter()
+                .all(|v| (14.0..20.0).contains(&v.abs().min(128.0 - v)))
         };
         let before = s.frame(focus, 10.0, true, &Cull::EVERYTHING).0.to_vec();
         assert!(before.iter().any(inside));

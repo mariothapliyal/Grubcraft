@@ -313,7 +313,7 @@ fn wx_snow(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     if white <= 0.0 {
         return r;
     }
-    let lying = snow_lying(look_byte(vec2<i32>(xz)));
+    let lying = snow_lying(look_on(xz));
     white *= smoothstep(0.0, 0.05, lying);
     if white <= 0.0 {
         return r;

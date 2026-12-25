@@ -11,6 +11,7 @@ pub mod felling;
 pub mod hamlets;
 pub mod insects;
 pub mod piles;
+pub mod sizes;
 pub mod touches;
 pub mod town;
 pub mod villagers;

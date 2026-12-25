@@ -27,6 +27,11 @@ const SIDE_STEP: f32 = 16.0;
 /// padded so that what the camera sees stays inside it.
 pub const SHADOW_FADE: f32 = 0.95;
 
+/// The land drawn past the map's edge casts and takes shadows too, this far
+/// out for certain (the haze has the rest): the deeper the map reaches, the
+/// coarser its 16 bits and the bigger its bias.
+const BEYOND: f32 = 96.0;
+
 /// The sun's view and projection, and the size of one shadow texel in
 /// tiles, covering what `view_proj` shows of a map `map_size` tiles across
 /// whose ground lies between 0 and `max_height`, out to `range` tiles from
@@ -81,17 +86,7 @@ pub fn sun_view_proj(
     let left = snap((lo.x + hi.x - side) * 0.5);
     let bottom = snap((lo.y + hi.y - side) * 0.5);
     // Depth covers the whole map, so hills outside the view still cast.
-    let (mut near, mut far) = (f32::MAX, f32::MIN);
-    for i in 0..8 {
-        let corner = Vec3::new(
-            if i & 1 == 0 { 0.0 } else { map_size },
-            if i & 2 == 0 { 0.0 } else { max_height },
-            if i & 4 == 0 { 0.0 } else { map_size },
-        );
-        let d = -view.transform_point3(corner).z;
-        near = near.min(d);
-        far = far.max(d);
-    }
+    let (near, far) = depth_span(&view, map_size, max_height);
     let proj = orthographic(
         left,
         left + side,
@@ -192,11 +187,12 @@ pub fn depth_range(sun: Vec3, map_size: f32, max_height: f32) -> f32 {
 
 fn depth_span(view: &Mat4, map_size: f32, max_height: f32) -> (f32, f32) {
     let (mut near, mut far) = (f32::MAX, f32::MIN);
+    let (low, high) = (-BEYOND, map_size + BEYOND);
     for i in 0..8 {
         let corner = Vec3::new(
-            if i & 1 == 0 { 0.0 } else { map_size },
+            if i & 1 == 0 { low } else { high },
             if i & 2 == 0 { 0.0 } else { max_height },
-            if i & 4 == 0 { 0.0 } else { map_size },
+            if i & 4 == 0 { low } else { high },
         );
         let d = -view.transform_point3(corner).z;
         near = near.min(d);

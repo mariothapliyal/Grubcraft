@@ -13,6 +13,7 @@
 use gc_platform::logln;
 
 mod baked;
+mod beyond;
 mod bridge_bend;
 mod budget;
 mod contact;
@@ -102,6 +103,7 @@ const CHUNK_INSTANCE_BYTES: u64 = 12;
 /// Fixed capacity of the box instance buffer (soldiers and markers); never reallocated.
 pub const MAX_BOX_INSTANCES: usize = 65_536;
 pub use baked::BakedTerrain;
+pub use beyond::{Image, images};
 pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
@@ -111,6 +113,7 @@ pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
 pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
+pub use particles::spells::{Band, Mark, Ribbon, Rim, Sigil};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
 pub use quality::{
@@ -705,6 +708,8 @@ struct TerrainGpu {
     ecology_map: wgpu::Texture,
     ecology: Vec<[u8; 4]>,
     heights_side: u32,
+    /// The lowest and highest ground about each height sample ([`reaches`]).
+    reaches: Vec<[u16; 2]>,
     /// The lowest ground of each chunk, in tiles ([`chunk_floors`]).
     chunk_floors: Vec<f32>,
     tiles: u32,
@@ -747,13 +752,28 @@ struct TerrainGpu {
 impl TerrainGpu {
     /// The ground's height at `xz` tiles, from the nearest height sample.
     fn ground_height(&self, xz: glam::Vec2) -> f32 {
-        if self.heights.is_empty() || self.heights_side == 0 {
-            return 0.0;
-        }
-        let side = i64::from(self.heights_side);
-        let at = |v: f32| ((v * self.samples_per_tile as f32).round() as i64).clamp(0, side - 1);
-        let h = self.heights[(at(xz.y) * side + at(xz.x)) as usize];
+        let h = self.heights.get(self.sample(xz)).copied().unwrap_or(0);
         f32::from(h) * (self.max_height / 65535.0)
+    }
+
+    /// Between which heights the drawn ground at `xz` tiles is: its relief
+    /// raises it, and reads the map up to half a tile to the side.
+    fn ground_range(&self, xz: glam::Vec2) -> [f32; 2] {
+        let reach = self.reaches.get(self.sample(xz)).copied();
+        let [low, high] = reach.unwrap_or([0, u16::MAX]);
+        let tiles = |h: u16| f32::from(h) * (self.max_height / 65535.0);
+        [tiles(low), tiles(high) + RELIEF_MAX]
+    }
+
+    /// The nearest height sample to `xz` tiles.
+    fn sample(&self, xz: glam::Vec2) -> usize {
+        let side = i64::from(self.heights_side.max(1));
+        let at = |v: f32| {
+            // (Past the map's edge the land is the map's, in a mirror.)
+            let v = beyond::fold(v, self.tiles as f32) * self.samples_per_tile as f32;
+            (v.round() as i64).clamp(0, side - 1)
+        };
+        (at(xz.y) * side + at(xz.x)) as usize
     }
 }
 
@@ -1742,6 +1762,9 @@ impl Renderer {
             label: Some("fog of war and ground tint"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            // The land past the map's edge mirrors it (beyond.rs).
+            address_mode_u: wgpu::AddressMode::MirrorRepeat,
+            address_mode_v: wgpu::AddressMode::MirrorRepeat,
             ..Default::default()
         });
         let rock = rock::load(&device, &queue);
@@ -2998,7 +3021,9 @@ impl Renderer {
         let bind_group = self.world_bind_group(&views, &self.globals, &self.shadow_map, near_map);
 
         let chunks_per_side = tiles.div_ceil(CHUNK_TILES);
-        let chunk_count = chunks_per_side * chunks_per_side;
+        // With the land past the edge.
+        let chunks_across = chunks_per_side + 2 * beyond::chunks(chunks_per_side);
+        let chunk_count = chunks_across * chunks_across;
         self.static_gpu_bytes -= self.chunk_instances.size();
         // The camera's visible chunks, then the sun's, then the near map's.
         self.chunk_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -3021,6 +3046,11 @@ impl Renderer {
             bind_group,
             shadow_bind_group,
             near_bind_group,
+            reaches: reaches(
+                t.heights.as_ref(),
+                t.size as usize,
+                t.samples_per_tile as usize,
+            ),
             heights: t.heights,
             ecology_map,
             ecology: t.ecology,
@@ -3852,12 +3882,30 @@ impl Renderer {
         let planes = frustum_planes(frame.view_proj);
         let sun_planes = frustum_planes(sun_view_proj);
         let near_planes = near_fit.map(|n| frustum_planes(n.0));
-        let n = terrain.chunks_per_side;
+        if shadows && !bare && self.options.draw_blocks {
+            let near = near_planes.map(unit_planes);
+            let eye = frame.camera_pos;
+            self.scenery.cast(
+                &self.queue,
+                &unit_planes(sun_planes),
+                near.as_ref(),
+                |at| terrain.ground_range(at.into()),
+                terrain.max_height + RELIEF_MAX,
+                (self.air.ride).then(|| glam::Vec2::new(eye.x, eye.z)),
+            );
+        }
+        // The map's chunks, and those of the land past its edge round them.
+        let margin = beyond::chunks(terrain.chunks_per_side);
+        let n = terrain.chunks_per_side + 2 * margin;
         let size = CHUNK_TILES as f32;
+        let place = |c: u32| c as i32 - margin as i32;
         for cz in 0..n {
             for cx in 0..n {
-                self.chunk_levels[(cz * n + cx) as usize] =
-                    chunk_level(frame.camera_pos, [cx, cz], terrain.max_height + RELIEF_MAX) as u8;
+                self.chunk_levels[(cz * n + cx) as usize] = chunk_level(
+                    frame.camera_pos,
+                    [cx, cz].map(place),
+                    terrain.max_height + RELIEF_MAX,
+                ) as u8;
             }
         }
         // The camera's chunks fill the instance buffer's first half, the
@@ -3867,7 +3915,7 @@ impl Renderer {
         self.near_chunks.clear();
         for cz in 0..n {
             for cx in 0..n {
-                let min = Vec3::new(cx as f32 * size, 0.0, cz as f32 * size);
+                let min = Vec3::new(place(cx) as f32 * size, 0.0, place(cz) as f32 * size);
                 let max = Vec3::new(min.x + size, terrain.max_height + RELIEF_MAX, min.z + size);
                 let camera_sees = aabb_visible(&planes, min, max);
                 let sun_sees = shadows && aabb_visible(&sun_planes, min, max);
@@ -3876,9 +3924,13 @@ impl Renderer {
                     .is_some_and(|planes| aabb_visible(planes, min, max));
                 if camera_sees || sun_sees || near_sees {
                     let level = self.chunk_levels[(cz * n + cx) as usize] as usize;
-                    let instance = chunk_instance(&self.chunk_levels, n, [cx, cz]);
+                    let [_, _, word] = chunk_instance(&self.chunk_levels, n, [cx, cz]);
+                    // (One west or north of the map wraps round; the shader
+                    // reads the number as signed.)
+                    let chunk = [cx, cz].map(|c| place(c) as u32);
+                    let instance = [chunk[0], chunk[1], word];
                     // Up close, ground with a ditch in it has a mesh of its own.
-                    let (level, instance) = if level == 0 && self.cuts.has([cx, cz]) {
+                    let (level, instance) = if level == 0 && self.cuts.has(chunk) {
                         let [x, z, word] = instance;
                         (TERRAIN_LEVELS, [x, z, word | ground_cut::FINE << 10])
                     } else {
@@ -3920,7 +3972,7 @@ impl Renderer {
                 &self.queue,
                 frame.view_proj,
                 frame.camera_pos,
-                n as f32 * size,
+                terrain.tiles as f32,
                 (0.0, terrain.max_height),
                 self.quality.spend.blades,
             );
@@ -4230,7 +4282,7 @@ impl Renderer {
             pass.set_bind_group(0, &terrain.near_bind_group, &[]);
             draw_calls += draw_terrain(&mut pass, TerrainPass::Near);
             if self.options.draw_blocks {
-                draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
+                draw_calls += self.scenery.draw(&mut pass, Part::NearShadow, None).0;
             }
             draw_calls += self.soldiers.draw(&mut pass, true, None, Which::All).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
@@ -4970,7 +5022,7 @@ fn level_indices(level: usize) -> std::ops::Range<u32> {
 /// The level of detail for a chunk with these coordinates, seen from `eye`:
 /// by the distance to the nearest point of the chunk's box, so a big chunk
 /// is as fine as its nearest corner needs.
-fn chunk_level(eye: Vec3, chunk: [u32; 2], max_height: f32) -> usize {
+fn chunk_level(eye: Vec3, chunk: [i32; 2], max_height: f32) -> usize {
     let size = CHUNK_TILES as f32;
     let min = Vec3::new(chunk[0] as f32 * size, 0.0, chunk[1] as f32 * size);
     let max = Vec3::new(min.x + size, max_height, min.z + size);
@@ -5155,6 +5207,29 @@ const FLOOR_MARGIN: f32 = 1.0;
 /// Texels of the sun's map a shadow's soft edge can reach past its caster.
 const SOFT_TEXELS: f32 = 8.0;
 
+/// The lowest and highest of the `side` by `side` `heights` that the drawn
+/// ground nearest each may be read from: half a tile round, and the sample
+/// past that.
+fn reaches(heights: &[u16], side: usize, per_tile: usize) -> Vec<[u16; 2]> {
+    let radius = per_tile.div_ceil(2) + 1;
+    let about = |i: usize| i.saturating_sub(radius)..(i + radius + 1).min(side);
+    let span = |all: &mut dyn Iterator<Item = [u16; 2]>| {
+        all.fold([u16::MAX, 0], |[l, h], [low, high]| {
+            [l.min(low), h.max(high)]
+        })
+    };
+    // Along the rows, then across them.
+    let rows: Vec<[u16; 2]> = (0..heights.len())
+        .map(|i| {
+            let (row, x) = (i / side * side, i % side);
+            span(&mut heights[row..][about(x)].iter().map(|&h| [h, h]))
+        })
+        .collect();
+    (0..heights.len())
+        .map(|i| span(&mut about(i / side).map(|z| rows[z * side + i % side])))
+        .collect()
+}
+
 /// The lowest ground of each chunk of `t`, row by row, `chunks` a side.
 fn chunk_floors(t: &Terrain<'_>, chunks: u32) -> Vec<f32> {
     let span = (CHUNK_TILES * t.samples_per_tile) as usize;
@@ -5250,6 +5325,27 @@ fn trample_blank_view(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Textu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each sample's reach is the lowest and highest of the samples round it
+    /// that the drawn ground there may be read from, at the map's edges too.
+    #[test]
+    fn a_samples_reach_holds_all_the_ground_near_it() {
+        let side = 9;
+        let heights: Vec<u16> = (0..side * side)
+            .map(|i| ((i * 7919 + (i / side) * 104_729) % 65_536) as u16)
+            .collect();
+        for (per_tile, radius) in [(1, 2), (2, 2), (4, 3)] {
+            let reach = reaches(&heights, side, per_tile);
+            for (i, &got) in reach.iter().enumerate() {
+                let near = (heights.iter().enumerate())
+                    .filter(|(k, _)| (k / side).abs_diff(i / side) <= radius)
+                    .filter(|(k, _)| (k % side).abs_diff(i % side) <= radius)
+                    .map(|(_, &h)| h);
+                let want = [near.clone().min().unwrap(), near.max().unwrap()];
+                assert_eq!(got, want, "sample {i}, {per_tile} a tile");
+            }
+        }
+    }
 
     /// The slope map, filtered, gives the smooth ground's normal as the
     /// terrain shader used to work it out: from the bilinear height a sample
@@ -5687,6 +5783,8 @@ mod tests {
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         sources.push(plants::shader_source());
+        sources.push(particles::battle_fx::source());
+        sources.push(particles::spells::source());
         sources.push(water::source().expect("the Ultra text"));
         // The realistic look's weather, on High and on Ultra, and its sky.
         let weather = weather::apply(&rock::world_body(true)).expect("the weather goes in");

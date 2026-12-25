@@ -7,6 +7,7 @@ use gc_data::Faction;
 use glam::{Vec2, Vec3};
 
 use crate::art::{Art, Size};
+use crate::missiles::Missile;
 use crate::models::Action;
 use crate::scenery::{Extra, Model, facing_of};
 
@@ -45,8 +46,8 @@ const MORALE: [(Model, &str); 3] = [
     (Model::BannerShattered, "Banner Shattered"),
 ];
 const ARROW: &str = "Shots";
-const BOLT: &str = "Shots Ballista Bolt";
-const FIRE_POT: &str = "Shots Fire Pot";
+const COCOON: &str = "Cocoon";
+const HUSK: &str = "Cocoon Hatched";
 const RAFT: &str = "Raft";
 /// By `siege::Style`: timber, stone, bone, crystal and shell.
 const CHIPS: [[&str; 3]; 5] = [
@@ -61,7 +62,8 @@ const CHIPS: [[&str; 3]; 5] = [
 #[cfg(test)]
 pub fn names() -> impl Iterator<Item = &'static str> {
     (GRAVES.into_iter())
-        .chain([ITEM, ARROW, BOLT, FIRE_POT, RAFT])
+        .chain([ITEM, ARROW, RAFT])
+        .chain(Missile::ALL.map(Missile::model))
         .chain(LADDERS)
         .chain(STANDARDS)
         .chain(FALLEN)
@@ -81,8 +83,12 @@ pub struct Props {
     /// As [`MORALE`] has them.
     morale: [Option<usize>; 3],
     pub arrow: Option<usize>,
-    pub bolt: Option<usize>,
-    pub fire_pot: Option<usize>,
+    /// By [`Missile`].
+    pub missiles: [Option<usize>; Missile::ALL.len()],
+    /// A soldier of the Brood in his cocoon.
+    pub cocoon: Option<usize>,
+    /// What he leaves when he hatches.
+    pub husk: Option<usize>,
     pub raft: Option<usize>,
     pub chips: [[Option<usize>; 3]; 5],
 }
@@ -103,8 +109,9 @@ impl Props {
             fallen: FALLEN.map(&find),
             morale: MORALE.map(|(_, name)| find(name)),
             arrow: find(ARROW),
-            bolt: find(BOLT),
-            fire_pot: find(FIRE_POT),
+            missiles: Missile::ALL.map(|m| find(m.model())),
+            cocoon: find(COCOON),
+            husk: find(HUSK),
             raft: find(RAFT),
             chips: CHIPS.map(|of| of.map(&find)),
         }
@@ -112,8 +119,9 @@ impl Props {
 
     /// Whether `model`'s origin is its middle, not its foot.
     fn is_centred(&self, model: usize) -> bool {
-        [self.arrow, self.bolt, self.fire_pot, self.raft]
+        [self.arrow, self.raft]
             .into_iter()
+            .chain(self.missiles)
             .chain(self.chips.into_iter().flatten())
             .any(|m| m == Some(model))
     }
@@ -297,7 +305,7 @@ mod tests {
             })
         };
         // Shots lie along the facing, centred on their origin.
-        for m in [art.props.arrow, art.props.bolt] {
+        for m in [art.props.arrow, art.props.missiles[Missile::Bolt as usize]] {
             let (lo, hi) = bounds(m.unwrap());
             let size = hi - lo;
             assert!(size.z > 4.0 * size.x && size.z > 4.0 * size.y, "{size}");

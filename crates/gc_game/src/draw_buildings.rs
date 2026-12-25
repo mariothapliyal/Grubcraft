@@ -182,11 +182,23 @@ impl Running {
         // What a tile seen to fall took with it comes down.
         let old = std::mem::replace(&mut self.decks, decks);
         let Some(art) = &self.art else { return };
+        if !self.siege.span_falling() {
+            return;
+        }
+        // (Ice holds what falls on it.)
+        let ice = self.world.terrain().frozen();
+        let now = self.siege.time();
         for piece in old.lost(&self.decks) {
             if let Some((born, colour)) = self.siege.span_fell(piece.at) {
                 let tall = art.sizes[piece.model].height;
                 let (bed, water) = ((land.bed)(piece.at), (land.water)(piece.at));
-                (self.siege.spans).drop(piece, tall, colour, born, bed, water);
+                let (bed, water) = if ice {
+                    (bed.max(water), f32::MIN)
+                } else {
+                    (bed, water)
+                };
+                // (The nearest may have come down a little before this did.)
+                (self.siege.spans).drop(piece, tall, colour, born.max(now), bed, water);
             }
         }
     }
@@ -351,48 +363,60 @@ impl Running {
         {
             buildings::push_nodes(&self.world, &mut self.instances);
         }
+        // (The realistic look draws the Choir's lines and fields, the flow
+        // along the Brood's veins and what a power hastes its own way:
+        // `draw_spells.rs`.)
+        let old_look = !self.spells.on();
         buildings::push_veins(
             &self.world,
             self.sandbox.side,
             self.reveal_all,
+            old_look,
             |p| color_of(parties, p),
             &mut self.instances,
         );
-        buildings::push_tuning(
-            &self.world,
-            self.sandbox.side,
-            self.reveal_all,
-            &mut self.instances,
-        );
-        buildings::push_chords(
-            &self.world,
-            self.sandbox.side,
-            self.reveal_all,
-            &mut self.instances,
-        );
-        // The fields of power stand out while a building that needs one is
-        // being placed.
-        let lit = self.laying().is_some_and(|id| {
-            (self.buildings.stats.get(usize::from(id)))
-                .is_some_and(|s| s.flags & gc_sim::structures::NEEDS_POWER != 0)
-        });
-        buildings::push_fields(
-            &self.world,
-            self.sandbox.side,
-            self.reveal_all,
-            lit,
-            &mut self.instances,
-        );
-        buildings::push_haste(
-            &self.world,
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
-            haste_glow,
-            &mut self.instances,
-        );
+        if old_look {
+            buildings::push_tuning(
+                &self.world,
+                self.sandbox.side,
+                self.reveal_all,
+                &mut self.instances,
+            );
+            buildings::push_chords(
+                &self.world,
+                self.sandbox.side,
+                self.reveal_all,
+                &mut self.instances,
+            );
+        }
+        if old_look {
+            buildings::push_fields(
+                &self.world,
+                self.sandbox.side,
+                self.reveal_all,
+                self.laying_needs_power(),
+                &mut self.instances,
+            );
+            buildings::push_haste(
+                &self.world,
+                buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+                haste_glow,
+                &mut self.instances,
+            );
+        }
         if art.as_ref().is_none_or(|art| art.heart.is_none()) {
             buildings::push_heart(&self.world, parties, &mut self.instances);
         }
         self.push_reliquary_reach();
+    }
+
+    /// Whether a building that needs power is being placed: the fields of
+    /// power stand out then.
+    pub(crate) fn laying_needs_power(&self) -> bool {
+        self.laying().is_some_and(|id| {
+            (self.buildings.stats.get(usize::from(id)))
+                .is_some_and(|s| s.flags & gc_sim::structures::NEEDS_POWER != 0)
+        })
     }
 
     /// Note how every building the viewer is shown is drawn, for the blows

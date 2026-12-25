@@ -79,7 +79,8 @@ impl Falling {
             over: if tall > TALL {
                 1.15 + 0.3 * r(2)
             } else {
-                0.12 + 0.5 * r(2)
+                // (A long one's end would stand far out of the water.)
+                (0.12 + 0.5 * r(2)) / piece.bend.map_or(1.0, |b| b.long.max(1.0))
             },
             way: (r(3) * 256.0) as u8,
             splashed: false,
@@ -92,6 +93,7 @@ impl Falling {
         self.0.retain_mut(|d| {
             if let Some(water) = d.water
                 && !d.splashed
+                && now > d.from
                 && d.height(now) < water
             {
                 d.splashed = true;

@@ -121,7 +121,9 @@ fn mesh(cuts: &[GroundCut], chunk: [u32; 2], chunks_per_side: u32) -> Vec<u32> {
             for x in span(0) {
                 let at = |v: i64| v as f32 / PER_TILE as f32;
                 let drop = drop_at(cut.distance(at(x), at(z)));
-                if drop == 0 {
+                // (On the map's edge the ground stays, to meet the land drawn
+                // past it, which has no cuts.)
+                if drop == 0 || [x, z].iter().any(|v| [0, last].contains(v)) {
                     continue;
                 }
                 let (x, z) = ((x - start[0]) as u32, (z - start[1]) as u32);

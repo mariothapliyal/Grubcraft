@@ -6,17 +6,22 @@
 //! Clans and the Concord. A few times a second this turns that into a grid
 //! for the renderer, four bytes a tile: how much of the tile the land
 //! covers, whose land it is, and how far it is from the nearest source. The
-//! shader draws the ground; this decides only where. The cover grows
+//! shader draws the ground; this decides only where. The land is not a ring
+//! round each building: it spreads from tile to tile over uneven ground
+//! ([`Land::spread`]), so it runs out in tongues and falls short in bays,
+//! and stops at water and cliffs. The cover grows
 //! outwards over a few seconds when a building appears and fades when one is
 //! lost, so the land creeps rather than appears. Presentation only: it reads
 //! the world and writes nothing to it.
 
+use std::collections::BinaryHeap;
 use std::time::{Duration, Instant};
 
 use gc_data::Faction;
 use gc_render::{LAND_BROOD, LAND_CHOIR, LAND_CLANS, LAND_CONCORD, Renderer};
 use gc_sim::structures::Role;
-use gc_sim::{StructureView, World};
+use gc_sim::terrain::HEIGHT_UNITS;
+use gc_sim::{StructureView, Terrain, World};
 use glam::Vec2;
 
 use crate::buildings::{Table, centre_of};
@@ -29,12 +34,32 @@ const FADE: f32 = 0.6;
 /// How far the Clans' and the Concord's land reaches from the edge of a
 /// main building, an outpost and any other building, in tiles. Walls and
 /// towers spread none.
-const MAIN_REACH: f32 = 10.0;
-const OUTPOST_REACH: f32 = 6.0;
-const OTHER_REACH: f32 = 2.5;
+const MAIN_REACH: f32 = 14.0;
+const OUTPOST_REACH: f32 = 8.0;
+const OTHER_REACH: f32 = 4.5;
 /// Half the width of the corridor of land between a building and the one it
 /// links through, in tiles.
 const CORRIDOR: f32 = 2.6;
+/// The Clans' and the Concord's buildings are joined to the nearest main
+/// building or outpost of their side, if one is this near (tiles, centre to
+/// centre).
+const LINK: f32 = 26.0;
+/// How far a corridor wanders off the straight line, in tiles.
+const WANDER: f32 = 2.2;
+/// The land thins to nothing over the last of its reach, this many tiles: the
+/// Clans' and the Concord's, and the Brood's and the Choir's.
+const SETTLED_FRAY: f32 = 4.0;
+const RULED_FRAY: f32 = 2.5;
+/// What a tile of ground costs the spreading land, in tiles of its reach, on
+/// the easiest and the hardest ground. The Brood's and the Choir's land says
+/// where they can build, so it never runs past its reach.
+const SETTLED_GOING: (f32, f32) = (0.5, 2.6);
+const RULED_GOING: (f32, f32) = (1.0, 1.25);
+/// The spread is counted in this many parts of a tile.
+const PARTS: f32 = 256.0;
+/// Ground steeper than this between two tiles, in tiles of height, is a
+/// cliff (too steep to walk).
+const CLIFF: f32 = 0.6;
 /// Distances are stored in quarter tiles, up to this many tiles (the shader
 /// scales them back).
 const FAR: f32 = 63.75;
@@ -58,8 +83,7 @@ pub struct LandView {
     land: Land,
     /// When the grid was last drawn.
     last: Option<Instant>,
-    /// What it was drawn from, and whether the cover had stopped moving.
-    drawn: Vec<Source>,
+    /// Whether the cover had stopped moving.
     settled: bool,
     /// Whether the renderer holds anything but bare ground.
     shown: bool,
@@ -69,8 +93,9 @@ pub struct LandView {
 #[derive(Default)]
 struct Land {
     tiles: usize,
-    /// Where the land is heading and how far from the nearest source (both
-    /// worked out afresh each step).
+    /// What it spreads from. The next two are worked out when this changes.
+    sources: Vec<Source>,
+    /// Where the land is heading and how far from the nearest source.
     target: Vec<f32>,
     dist: Vec<f32>,
     /// How much is covered now.
@@ -115,7 +140,7 @@ impl LandView {
         }
         self.last = Some(now);
         let sources = sources(world, shown, table);
-        let same = sources == self.drawn;
+        let same = sources == self.land.sources;
         if (sources.is_empty() && !self.shown) || (self.settled && same) {
             return;
         }
@@ -124,7 +149,9 @@ impl LandView {
         let dt = elapsed
             .filter(|_| self.shown)
             .map_or(f32::INFINITY, |e| e.as_secs_f32());
-        let step = self.land.step(tiles as usize, &sources, dt);
+        let step = (self.land).step(tiles as usize, &sources, dt, &|x, y| {
+            barred(world.terrain(), x, y)
+        });
         // The distances in the grid change with the sources even when no
         // cover moves.
         if step.moved || !same {
@@ -132,7 +159,6 @@ impl LandView {
         }
         self.settled = !step.moved;
         self.shown = step.any;
-        self.drawn = sources;
     }
 }
 
@@ -176,9 +202,77 @@ pub(crate) fn sources(
                 _ => return None,
             };
             let reach = settled_reach(table.stats.get(usize::from(s.building))?.role)?;
-            Some(source(kind, &s, reach, None))
+            Some((s.owner, source(kind, &s, reach, None)))
         });
+    // The middles of the main buildings and outposts, which the rest of a
+    // settled base is joined to.
+    let hubs: Vec<_> = (structures.iter())
+        .filter(|s| s.finished() && shown(s))
+        .filter(|s| {
+            let role = table.stats.get(usize::from(s.building)).map(|b| b.role);
+            matches!(role, Some(Role::Main | Role::Outpost))
+        })
+        .map(|s| (s.owner, centre_of(s.tile, s.width, s.depth)))
+        .collect();
+    let settled = settled.map(|(owner, mut s)| {
+        let hub = (hubs.iter())
+            .filter(|(o, at)| *o == owner && *at != s.centre)
+            .map(|&(_, at)| at)
+            .min_by(|a, b| {
+                let gap = |p: &Vec2| p.distance_squared(s.centre);
+                gap(a).total_cmp(&gap(b))
+            });
+        s.linked = hub.filter(|at| at.distance(s.centre) < LINK);
+        s
+    });
     veins.chain(fields).chain(settled).collect()
+}
+
+/// Whether the tile `(x, y)` is water or a cliff, which land cannot lie on.
+fn barred(terrain: &Terrain, x: usize, y: usize) -> bool {
+    let at = |dx: f32, dy: f32| crate::fx_vec(Vec2::new(x as f32 + 0.5 + dx, y as f32 + 0.5 + dy));
+    let here = terrain.height(at(0.0, 0.0));
+    terrain.wet(at(0.0, 0.0))
+        || [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+            .iter()
+            .any(|&(dx, dy)| {
+                let rise = (terrain.height(at(dx, dy)) - here).abs();
+                rise as f32 > CLIFF * HEIGHT_UNITS as f32
+            })
+}
+
+/// Smooth noise at `p`, 0 to 1.
+fn noise(p: Vec2) -> f32 {
+    let cell = p.floor();
+    let f = p - cell;
+    let f = f * f * (Vec2::splat(3.0) - 2.0 * f);
+    let at = |dx: f32, dy: f32| {
+        let c = cell + Vec2::new(dx, dy);
+        let seed = (c.x as i32 as u32).wrapping_mul(0x9E37_79B1);
+        crate::spread_hash(seed, c.y as i32 as u32 as usize, 0) * 0.5 + 0.5
+    };
+    let row = |dy: f32| at(0.0, dy) + (at(1.0, dy) - at(0.0, dy)) * f.x;
+    row(0.0) + (row(1.0) - row(0.0)) * f.y
+}
+
+/// What the tile round `p` costs land of `kind` to cross, in tiles of its
+/// reach: the same every match, in patches of several tiles.
+fn going(kind: u8, p: Vec2) -> f32 {
+    // Turned off the tiles' axes, so nothing lines up with them.
+    let q = Vec2::new(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+    let hard = noise(q / 5.5) * 0.6 + noise(q / 2.1 + 40.0) * 0.4;
+    let (easy, tough) = if ruled(kind) {
+        RULED_GOING
+    } else {
+        SETTLED_GOING
+    };
+    easy + (tough - easy) * smooth(0.25, 0.75, hard)
+}
+
+/// Whether where land of `kind` lies is the simulation's rule, not only a
+/// look.
+fn ruled(kind: u8) -> bool {
+    matches!(kind, LAND_BROOD | LAND_CHOIR)
 }
 
 /// How far the Clans' and the Concord's land reaches from a building of
@@ -205,8 +299,16 @@ fn settled_reach(role: Role) -> Option<f32> {
 
 impl Land {
     /// Move the cover towards what `sources` ask for on a map `tiles` across,
-    /// after `dt` seconds, and fill `grid`.
-    fn step(&mut self, tiles: usize, sources: &[Source], dt: f32) -> Step {
+    /// after `dt` seconds, and fill `grid`. `barred`: the tiles land cannot
+    /// lie on.
+    fn step(
+        &mut self,
+        tiles: usize,
+        sources: &[Source],
+        dt: f32,
+        barred: &dyn Fn(usize, usize) -> bool,
+    ) -> Step {
+        let resized = self.tiles != tiles;
         if self.tiles != tiles {
             self.tiles = tiles;
             for v in [&mut self.target, &mut self.dist, &mut self.cover] {
@@ -218,10 +320,9 @@ impl Land {
             self.grid.clear();
             self.grid.resize(tiles * tiles * 4, 0);
         }
-        self.target.fill(0.0);
-        self.dist.fill(FAR);
-        for s in sources {
-            self.reach_from(s);
+        if resized || self.sources != sources {
+            self.sources = sources.to_vec();
+            self.spread(barred);
         }
         let mut step = Step {
             any: false,
@@ -250,59 +351,119 @@ impl Land {
         step
     }
 
-    /// Ask for land round one source: full cover up to about two thirds of its
-    /// reach from the edge, thinning to none at the reach, and a corridor to
-    /// the building it links through.
-    fn reach_from(&mut self, s: &Source) {
-        let pad = Vec2::splat(s.reach + 1.0);
-        self.paint(
-            s.kind,
-            s.centre - s.half - pad,
-            s.centre + s.half + pad,
-            |p| {
-                let outside = ((p - s.centre).abs() - s.half).max(Vec2::ZERO).length();
-                (1.0 - smooth(0.7 * s.reach, s.reach, outside), outside)
-            },
-        );
-        if let Some(from) = s.linked {
-            let pad = Vec2::splat(CORRIDOR);
-            self.paint(
-                s.kind,
-                s.centre.min(from) - pad,
-                s.centre.max(from) + pad,
-                |p| {
-                    let gap = segment_gap(p, s.centre, from);
-                    // Counted from the building's edge, as its own reach is.
-                    let dist = (p.distance(s.centre) - s.half.max_element()).max(0.0);
-                    (1.0 - smooth(CORRIDOR * 0.45, CORRIDOR, gap), dist)
-                },
-            );
-        }
-    }
-
-    /// Ask for the cover and distance `at` gives for the tile centres within
-    /// the box `lo` to `hi`, for land of `kind`: where its own overlap it
-    /// keeps the most cover and least distance, and where another's does,
-    /// whichever has the most cover wins the tile.
-    fn paint(&mut self, kind: u8, lo: Vec2, hi: Vec2, at: impl Fn(Vec2) -> (f32, f32)) {
+    /// Work out where the land is heading: from each source it runs from tile
+    /// to tile, spending its reach on the ground it crosses (`going`), and
+    /// from a corridor to the building it links through. Where lands meet,
+    /// the one with the most reach left has the tile.
+    fn spread(&mut self, barred: &dyn Fn(usize, usize) -> bool) {
         let tiles = self.tiles;
-        let (lo, hi) = (lo.max(Vec2::ZERO), hi.min(Vec2::splat(tiles as f32)));
-        for y in lo.y as usize..(hi.y.ceil() as usize).min(tiles) {
-            for x in lo.x as usize..(hi.x.ceil() as usize).min(tiles) {
-                let (cover, dist) = at(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+        self.target.fill(0.0);
+        self.dist.fill(FAR);
+        // Tiles to take, the one with the most reach left first: what is
+        // left, the tile, and the source.
+        let mut next = BinaryHeap::new();
+        for (n, s) in self.sources.iter().enumerate() {
+            for (x, y) in tiles_in(s.centre - s.half, s.centre + s.half, tiles) {
+                next.push(((s.reach * PARTS) as u32, y * tiles + x, n));
+            }
+            for p in s.linked.iter().flat_map(|&to| corridor(s.centre, to)) {
+                if p.min_element() >= 0.0 && p.max_element() < tiles as f32 {
+                    let i = p.y as usize * tiles + p.x as usize;
+                    next.push(((CORRIDOR * PARTS) as u32, i, n));
+                }
+            }
+        }
+        // The most any way to a tile has left so far, so worse ones are not
+        // queued.
+        let mut most = vec![0u32; tiles * tiles];
+        let mut taken = vec![false; tiles * tiles];
+        while let Some((left, i, n)) = next.pop() {
+            if std::mem::replace(&mut taken[i], true) {
+                continue;
+            }
+            let (x, y) = (i % tiles, i / tiles);
+            let kind = self.sources[n].kind;
+            if barred(x, y) {
+                // A river holds the Clans and the Concord back. The others'
+                // veins and fields reach over it, as the rules have it.
+                if !ruled(kind) {
+                    continue;
+                }
+            } else {
+                let fray = if ruled(kind) {
+                    RULED_FRAY
+                } else {
+                    SETTLED_FRAY
+                };
+                self.owner[i] = kind;
+                self.target[i] = smooth(0.0, fray, left as f32 / PARTS);
+            }
+            let cost = going(kind, Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) * PARTS;
+            for (dx, dy) in [
+                (-1, 0),
+                (1, 0),
+                (0, -1),
+                (0, 1),
+                (-1, -1),
+                (1, -1),
+                (-1, 1),
+                (1, 1),
+            ] {
+                let (Some(x), Some(y)) = (x.checked_add_signed(dx), y.checked_add_signed(dy))
+                else {
+                    continue;
+                };
+                let far = if dx != 0 && dy != 0 {
+                    std::f32::consts::SQRT_2
+                } else {
+                    1.0
+                };
+                let left = left.saturating_sub((cost * far) as u32);
+                if x < tiles && y < tiles && left > most[y * tiles + x] {
+                    most[y * tiles + x] = left;
+                    next.push((left, y * tiles + x, n));
+                }
+            }
+        }
+        for s in &self.sources {
+            // As far as the land can have run, and the corridor with it.
+            let pad = Vec2::splat(s.reach / SETTLED_GOING.0 + WANDER + CORRIDOR);
+            let to = s.linked.unwrap_or(s.centre);
+            let (lo, hi) = (
+                (s.centre - s.half).min(to) - pad,
+                (s.centre + s.half).max(to) + pad,
+            );
+            for (x, y) in tiles_in(lo, hi, tiles) {
                 let i = y * tiles + x;
-                if cover > 0.0 && self.owner[i] == kind {
-                    self.target[i] = self.target[i].max(cover);
-                    self.dist[i] = self.dist[i].min(dist);
-                } else if cover > self.target[i] {
-                    // Another land has more of the tile.
-                    self.owner[i] = kind;
-                    self.target[i] = cover;
-                    self.dist[i] = dist;
+                if self.target[i] > 0.0 && self.owner[i] == s.kind {
+                    let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let outside = ((p - s.centre).abs() - s.half).max(Vec2::ZERO).length();
+                    self.dist[i] = self.dist[i].min(outside);
                 }
             }
         }
     }
+}
+
+/// The tiles from `lo` to `hi` on a map `tiles` across.
+fn tiles_in(lo: Vec2, hi: Vec2, tiles: usize) -> impl Iterator<Item = (usize, usize)> {
+    let (lo, hi) = (lo.max(Vec2::ZERO), hi.min(Vec2::splat(tiles as f32)));
+    let (x0, x1) = (lo.x as usize, hi.x.ceil().max(0.0) as usize);
+    (lo.y as usize..hi.y.ceil().max(0.0) as usize).flat_map(move |y| (x0..x1).map(move |x| (x, y)))
+}
+
+/// The middle of the corridor from `a` to `b`, a point every half tile: it
+/// wanders as a path does, and meets both ends.
+fn corridor(a: Vec2, b: Vec2) -> impl Iterator<Item = Vec2> {
+    let along = b - a;
+    let steps = (along.length() * 2.0).ceil().max(1.0);
+    let side = along.normalize_or_zero().perp();
+    (0..=steps as usize).map(move |k| {
+        let t = k as f32 / steps;
+        let p = a + along * t;
+        let ends = (t * (1.0 - t) * 4.0).min(1.0);
+        p + side * ((noise(p / 5.0 + 90.0) - 0.5) * 2.0 * WANDER * ends)
+    })
 }
 
 /// 0 below `a`, 1 above `b`, smooth between.
@@ -311,16 +472,11 @@ pub(crate) fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// How far `p` is from the segment `a` to `b`.
-fn segment_gap(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let ab = b - a;
-    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
-    p.distance(a + ab * t)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const OPEN: fn(usize, usize) -> bool = |_, _| false;
 
     fn hive() -> Source {
         Source {
@@ -341,7 +497,7 @@ mod tests {
     fn land_spreads_from_a_source_and_stops_at_its_reach() {
         let mut land = Land::default();
         // The first look shows the land as it stands.
-        assert!(land.step(64, &[hive()], f32::INFINITY).any);
+        assert!(land.step(64, &[hive()], f32::INFINITY, &OPEN).any);
         let centre = texel(&land, 32, 32);
         assert_eq!((centre[0], centre[1]), (255, LAND_BROOD));
         // 2.5 to the edge, 15 of reach: 20 tiles from the centre is bare.
@@ -355,22 +511,22 @@ mod tests {
     #[test]
     fn the_cover_creeps_out_over_seconds_and_withdraws_when_the_source_goes() {
         let mut land = Land::default();
-        land.step(64, &[hive()], 0.0);
+        land.step(64, &[hive()], 0.0, &OPEN);
         assert!(land.cover.iter().all(|&c| c == 0.0));
-        land.step(64, &[hive()], 1.0);
+        land.step(64, &[hive()], 1.0, &OPEN);
         let after_a_second = land.cover[32 * 64 + 32];
         assert!((after_a_second - GROW).abs() < 1e-4, "{after_a_second}");
         for _ in 0..8 {
-            land.step(64, &[hive()], 1.0);
+            land.step(64, &[hive()], 1.0, &OPEN);
         }
         assert_eq!(land.cover[32 * 64 + 32], 1.0);
         // The source is lost: it fades, not vanishes, and then goes.
-        assert!(land.step(64, &[], 1.0).any);
+        assert!(land.step(64, &[], 1.0, &OPEN).any);
         assert!(land.cover[32 * 64 + 32] < 1.0);
         for _ in 0..3 {
-            land.step(64, &[], 1.0);
+            land.step(64, &[], 1.0, &OPEN);
         }
-        assert!(!land.step(64, &[], 1.0).any);
+        assert!(!land.step(64, &[], 1.0, &OPEN).any);
         // Bare, and far from any source.
         assert_eq!(texel(&land, 32, 32), [0, 0, 255, 0]);
     }
@@ -385,7 +541,7 @@ mod tests {
             reach: 3.0,
             linked: Some(Vec2::new(32.0, 32.0)),
         };
-        land.step(64, &[hive(), pustule], f32::INFINITY);
+        land.step(64, &[hive(), pustule], f32::INFINITY, &OPEN);
         // Midway the two reaches do not meet (15 from the hive's edge and 3
         // from the pustule's leave a gap), but the corridor does.
         assert!(texel(&land, 44, 32)[0] > 200);
@@ -396,7 +552,7 @@ mod tests {
     #[test]
     fn a_settled_land_reports_no_movement() {
         let mut land = Land::default();
-        let first = land.step(64, &[hive()], f32::INFINITY);
+        let first = land.step(64, &[hive()], f32::INFINITY, &OPEN);
         assert_eq!(
             first,
             Step {
@@ -405,7 +561,7 @@ mod tests {
             }
         );
         // Nothing asked for has changed, so nothing moves.
-        let again = land.step(64, &[hive()], 0.25);
+        let again = land.step(64, &[hive()], 0.25, &OPEN);
         assert_eq!(
             again,
             Step {
@@ -414,7 +570,7 @@ mod tests {
             }
         );
         // A lost source moves it again.
-        assert!(land.step(64, &[], 0.25).moved);
+        assert!(land.step(64, &[], 0.25, &OPEN).moved);
     }
 
     #[test]
@@ -426,7 +582,7 @@ mod tests {
         };
         for sources in [[hive(), clans], [clans, hive()]] {
             let mut land = Land::default();
-            land.step(64, &sources, f32::INFINITY);
+            land.step(64, &sources, f32::INFINITY, &OPEN);
             // Each keeps the tiles by its own building, and where one's
             // cover has thinned the other's takes over, in either order.
             assert_eq!(texel(&land, 32, 32)[1], LAND_BROOD);
@@ -434,5 +590,54 @@ mod tests {
             assert_eq!(texel(&land, 52, 32)[1], LAND_CLANS);
             assert_eq!(texel(&land, 46, 32)[1], LAND_CLANS);
         }
+    }
+
+    fn hall() -> Source {
+        Source {
+            kind: LAND_CLANS,
+            reach: MAIN_REACH,
+            ..hive()
+        }
+    }
+
+    #[test]
+    fn a_hall_s_land_is_no_circle_and_stops_at_a_river() {
+        let mut land = Land::default();
+        land.step(64, &[hall()], f32::INFINITY, &OPEN);
+        // How far it runs each way, from the middle.
+        let runs: Vec<usize> = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+            .into_iter()
+            .map(|(dx, dy): (i32, i32)| {
+                (0..31)
+                    .take_while(|k| {
+                        texel(&land, (32 + dx * k) as usize, (32 + dy * k) as usize)[0] > 60
+                    })
+                    .count()
+            })
+            .collect();
+        let (least, most) = (runs.iter().min().unwrap(), runs.iter().max().unwrap());
+        assert!(most - least >= 2, "{runs:?}");
+        // A river east of it: nothing on it, and nothing past it.
+        let mut land = Land::default();
+        land.step(64, &[hall()], f32::INFINITY, &|x, _| x == 38);
+        assert!(texel(&land, 37, 32)[0] > 200);
+        for x in 38..64 {
+            assert!((0..64).all(|y| texel(&land, x, y)[0] == 0), "{x}");
+        }
+    }
+
+    #[test]
+    fn the_brood_s_land_never_runs_past_its_reach() {
+        let mut land = Land::default();
+        land.step(64, &[hive()], f32::INFINITY, &|x, _| x == 40);
+        for (x, y) in tiles_in(Vec2::ZERO, Vec2::splat(64.0), 64) {
+            let outside = (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - 32.0).abs() - 2.5;
+            if outside.max(Vec2::ZERO).length() > 15.5 {
+                assert_eq!(texel(&land, x, y)[0], 0, "{x} {y}");
+            }
+        }
+        // Over the river, not on it.
+        assert_eq!(texel(&land, 40, 32)[0], 0);
+        assert!(texel(&land, 42, 32)[0] > 0);
     }
 }

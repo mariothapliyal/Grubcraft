@@ -534,7 +534,7 @@ pub fn plan_with(
             .objects_of(Kind::Heart)
             .next()
             .map(|o| tile_centre(o.at)),
-        powers: data.powers.iter().map(power_of).collect(),
+        powers: (data.powers.iter()).map(power_of).collect(),
         meters,
         research: data.research.iter().map(study_of).collect(),
         camps,
@@ -1586,7 +1586,7 @@ mod tests {
         let team = |p: PlayerId| if p == 0 { [200, 50, 50] } else { [50, 50, 200] };
         let draw = |world: &World| {
             let mut out = Vec::new();
-            buildings::push_veins(world, 0, false, team, &mut out);
+            buildings::push_veins(world, 0, false, true, team, &mut out);
             out
         };
         // Boxes lying within `r` tiles of `at`.

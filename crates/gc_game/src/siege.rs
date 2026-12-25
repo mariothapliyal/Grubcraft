@@ -23,6 +23,7 @@ use glam::{Vec2, Vec3};
 
 use crate::art::Art;
 use crate::field::{ARROW_COLOR, ARROW_SIZE, ARROWS_PER_VOLLEY};
+use crate::missiles::Missile;
 use crate::props::{self, Prop};
 use crate::skin::Skins;
 
@@ -155,6 +156,14 @@ struct Force {
 }
 
 impl Kind {
+    /// How many of `missile` one blow draws in the air.
+    fn throws(self, missile: Missile) -> usize {
+        match (self, missile) {
+            (Kind::Fire | Kind::Boulder, Missile::Rocket) => 3,
+            _ => self.count(),
+        }
+    }
+
     /// The blow of a unit that shoots (`ranged`) or not, of breaker class
     /// `breaker`.
     pub fn of(ranged: bool, breaker: Breaker) -> Kind {
@@ -347,6 +356,8 @@ pub struct Attacker {
     /// The height of the ground it stands on.
     pub ground: f32,
     pub kind: Kind,
+    /// What it throws, as it is drawn.
+    pub missile: Missile,
     /// Width of its front, in tiles.
     pub frontage: f32,
     /// The viewer can see it: its shots are drawn.
@@ -437,6 +448,7 @@ type Ends = [(Vec2, f32); ARROWS_PER_VOLLEY];
 struct Shot {
     structure: StructureHandle,
     kind: Kind,
+    missile: Missile,
     from: Vec2,
     from_y: f32,
     /// Where each arrow of it lands, or its one stone or pot, and how high.
@@ -569,6 +581,10 @@ pub struct Siege {
     /// building last frame.
     touches: Vec<Option<Touches>>,
     noises: Vec<Noise>,
+    /// Buildings that gave way, for the marks they leave (`spells.rs`).
+    downs: Vec<Look>,
+    /// Living buildings that are done growing, likewise.
+    grown: Vec<Look>,
     /// When each wall last showed its twist, so a crowd at one wall does
     /// not show it every tick.
     twisted: Vec<(StructureHandle, f32)>,
@@ -594,6 +610,8 @@ impl Siege {
             struck: vec![None; regiments],
             lean: vec![0.0; regiments],
             touches: vec![None; regiments],
+            downs: Vec::new(),
+            grown: Vec::new(),
             noises: Vec::new(),
             twisted: Vec::new(),
             fx: Effects::new(0x51e6_e000),
@@ -651,22 +669,24 @@ impl Siege {
 
     /// Where the shots of a blow of `kind` from `from` land on `look`: the
     /// walls (or roof) in their way.
-    fn ends(&self, look: &Look, kind: Kind, from: Vec2, seed: u32) -> Ends {
+    fn ends(&self, look: &Look, shot: (Kind, Missile), from: Vec2, seed: u32) -> Ends {
         let wall = look.nearest(from);
         let toward = (wall - from).normalize_or(Vec2::X);
         let to_y = look.base + (look.top * 0.45).clamp(0.6, 2.5);
         std::array::from_fn(|k| {
-            let (spread, rise) = if kind == Kind::Arrows {
-                let across = Vec2::new(-toward.y, toward.x);
-                (
-                    across * hash(seed, k as u32, 0) * 1.2,
-                    hash(seed, k as u32, 1) * 0.45,
-                )
-            } else {
-                (Vec2::ZERO, 0.0)
+            // (A salvo of rockets is spread along the wall, as arrows are.)
+            let (wide, tall) = match shot {
+                (Kind::Arrows, _) => (1.2, 0.45),
+                (_, Missile::Rocket) => (1.4, 0.6),
+                _ => (0.0, 0.0),
             };
+            let spread = toward.perp() * hash(seed, k as u32, 0) * wide;
+            let rise = hash(seed, k as u32, 1) * tall;
             let end = look.nearest(wall + spread);
             let y = to_y + rise;
+            if k >= shot.0.throws(shot.1) {
+                return (end, y);
+            }
             // On past the edge of its yard, coming down a little, to what
             // stands in it: straight on, or else toward the middle.
             [end + toward * look.size().max_element(), look.centre()]
@@ -732,8 +752,16 @@ impl Siege {
         if self.looks.len() <= i {
             self.looks.resize(i + 1, None);
         }
+        let before = self.look(look.handle).copied();
+        if look.stuff.style == Style::Shell
+            && look.finished
+            && self.fx.sheets()
+            && before.is_some_and(|old| !old.finished)
+        {
+            push_latest(&mut self.grown, look);
+        }
         // The arrows in it do not hang where a broken wall was.
-        if self.looks[i].is_some_and(|old| old.handle == look.handle && old.model != look.model) {
+        if before.is_some_and(|old| old.model != look.model) {
             self.stuck.retain(|a| a.structure != look.handle);
         }
         self.looks[i] = Some(look);
@@ -765,24 +793,28 @@ impl Siege {
         let wall = look.nearest(a.at);
         let toward = (wall - a.at).normalize_or(Vec2::X);
         if a.kind.shot() {
+            // (The old look's are all one box.)
+            let missile = if self.fx.sheets() {
+                a.missile
+            } else {
+                Missile::Arrow
+            };
+            self.seed = self.seed.wrapping_add(0x9E37_79B9);
+            let ends = self.ends(&look, (a.kind, missile), a.at, self.seed);
             if !a.seen {
                 // Unseen archers: their shots land unannounced.
-                self.seed = self.seed.wrapping_add(0x9E37_79B9);
-                let ends = self.ends(&look, a.kind, a.at, self.seed);
-                for (at, y) in ends.into_iter().take(a.kind.count()) {
-                    self.land(&look, a.kind, at, y - look.base, toward);
-                }
+                self.land_shots(&look, (a.kind, missile), |k| (ends[k], toward));
                 self.noise(a.kind.sound(), wall);
                 return;
             }
             let (speed, _) = a.kind.flight();
-            self.seed = self.seed.wrapping_add(0x9E37_79B9);
             let shot = Shot {
                 structure,
                 kind: a.kind,
+                missile,
                 from: a.at,
                 from_y: a.ground + RELEASE_HEIGHT,
-                ends: self.ends(&look, a.kind, a.at, self.seed),
+                ends,
                 born: self.time,
                 flight: (a.at.distance(wall) / speed).clamp(0.25, 2.5),
             };
@@ -790,6 +822,10 @@ impl Siege {
             push_capped(&mut self.shots, MAX_SHOTS, k, shot);
             if a.kind != Kind::Arrows {
                 self.noise(Sound::Launch, a.at);
+                if self.fx.sheets() {
+                    let from = up(a.at, a.ground + RELEASE_HEIGHT);
+                    a.missile.launch(&mut self.fx, from, toward);
+                }
             }
             return;
         }
@@ -811,6 +847,27 @@ impl Siege {
         };
         self.land(&look, a.kind, point, height, toward);
         self.noise(a.kind.sound(), point);
+    }
+
+    /// The shots of one blow come down on `look`, each where `at` says, coming
+    /// that way.
+    fn land_shots(
+        &mut self,
+        look: &Look,
+        (kind, missile): (Kind, Missile),
+        at: impl Fn(usize) -> ((Vec2, f32), Vec2),
+    ) {
+        let n = kind.throws(missile);
+        for k in 0..n {
+            let ((pos, y), way) = at(k);
+            let height = (y - look.base).max(0.3);
+            self.land(look, kind, pos, height, way);
+            if self.fx.sheets() && kind != Kind::Arrows {
+                let size = 1.0 / (n as f32).sqrt();
+                let p = up(pos - way * 0.3, look.base + height);
+                missile.burst(&mut self.fx, p, true, size);
+            }
+        }
     }
 
     /// Wall `structure`'s twist answered (an `Event::Twist`): `front` is
@@ -950,7 +1007,7 @@ impl Siege {
         let (radius, puffs) = if force.big { (0.8, 1.5) } else { (0.35, 1.0) };
         self.fx
             .dust_cloud(p, radius, force.puffs as f32 * puffs, rgb(look.stuff.dust));
-        if kind == Kind::Fire {
+        if kind == Kind::Fire && !self.fx.sheets() {
             // The shot bursts in flame.
             self.fx.fire_hit(p);
         }
@@ -1069,6 +1126,9 @@ impl Siege {
     /// A building starts down: a burst of chunks and dust from every side,
     /// by what it is made of, and the crash.
     fn collapse(&mut self, look: Look) {
+        if self.fx.sheets() {
+            push_latest(&mut self.downs, look);
+        }
         let centre = look.centre();
         let area = look.area();
         // A bridge breaks into its own pieces, over water that takes no marks.
@@ -1330,7 +1390,7 @@ impl Siege {
             let s = self.shots[k];
             let t = (now - s.born) / s.flight;
             if t < 1.0 {
-                if s.kind == Kind::Fire {
+                if s.kind == Kind::Fire && !self.fx.sheets() {
                     let (pos, y) = s.at(0, t);
                     self.fx.trail(up(pos, y), self.dt);
                 }
@@ -1343,11 +1403,7 @@ impl Siege {
             let Some(look) = self.look(s.structure).copied().or(fell.map(|f| f.look)) else {
                 continue;
             };
-            for a in 0..s.kind.count() {
-                let (pos, y) = s.at(a, 1.0);
-                let height = (y - look.base).max(0.3);
-                self.land(&look, s.kind, pos, height, s.way(a));
-            }
+            self.land_shots(&look, (s.kind, s.missile), |a| (s.at(a, 1.0), s.way(a)));
             self.noise(s.kind.sound(), s.ends[0].0);
         }
         // Collapsing buildings throw up dust as they go down.
@@ -1510,6 +1566,13 @@ impl Siege {
         (1.0 - left / RUBBLE_SINK).clamp(0.0, 1.0)
     }
 
+    /// Whether any of a bridge came down just now.
+    pub fn span_falling(&self) -> bool {
+        self.falls
+            .iter()
+            .any(|f| over_water(f.look.role) && self.time - f.born < SPAN_FELL)
+    }
+
     /// When the bridge tile that came down nearest `p` just now lets go, and
     /// its side's colour, if one did.
     pub fn span_fell(&self, p: Vec2) -> Option<(f32, [u8; 3])> {
@@ -1547,12 +1610,23 @@ impl Siege {
         })
     }
 
+    /// The buildings that gave way since this was last called.
+    pub fn take_downs(&mut self) -> Vec<Look> {
+        std::mem::take(&mut self.downs)
+    }
+
+    /// The Brood's buildings that grew up since this was last called.
+    pub fn take_grown(&mut self) -> Vec<Look> {
+        std::mem::take(&mut self.grown)
+    }
+
     /// Draw the chunks, shots, stuck arrows and rubble, as boxes; `ground`
     /// is the height of the ground at a point. Adds nothing past `limit`
     /// boxes in `out`.
     pub fn push(
-        &self,
+        &mut self,
         ground: impl Fn(Vec2) -> f32,
+        wakes: &mut Vec<gc_render::Ribbon>,
         limit: usize,
         mut art: Option<&mut Art>,
         out: &mut Vec<BoxInstance>,
@@ -1561,6 +1635,21 @@ impl Siege {
         let now = self.time;
         for s in &self.shots {
             let t = ((now - s.born) / s.flight).clamp(0.0, 1.0);
+            let own = (art.as_deref_mut())
+                .filter(|_| self.fx.sheets())
+                .and_then(|art| Some((art.props.missiles[s.missile as usize]?, art)));
+            if let Some((model, art)) = own {
+                for k in 0..s.kind.throws(s.missile) {
+                    let place = |t: f32| {
+                        let (at, y) = s.at(k, t.clamp(0.0, 1.0));
+                        up(at, y)
+                    };
+                    (s.missile).draw(art, model, place, t, &ground, s.way(k), now * 9.0);
+                    let back = |ago: f32| place(t - ago / s.flight);
+                    wakes.extend(s.missile.fly(&mut self.fx, back, now, self.dt));
+                }
+                continue;
+            }
             let (size, color, facing) = match s.kind {
                 Kind::Arrows => (ARROW_SIZE, ARROW_COLOR, s.way(0)),
                 Kind::Fire => ([0.3, 0.3, 0.45], [255, 140, 40, 255], s.way(0)),
@@ -1572,10 +1661,11 @@ impl Siege {
             };
             for k in 0..s.kind.count() {
                 let (pos, y) = s.at(k, t);
+                let floor = ground(pos);
                 if let Some(art) = art.as_deref_mut()
                     && let Some(model) = match s.kind {
                         Kind::Arrows => art.props.arrow,
-                        Kind::Fire => art.props.fire_pot,
+                        Kind::Fire => art.props.missiles[Missile::FirePot as usize],
                         _ => None,
                     }
                 {
@@ -1586,10 +1676,10 @@ impl Siege {
                         } else {
                             0.0
                         },
-                        lift: y - ground(pos),
+                        lift: y - floor,
                         ..Prop::at(pos)
                     };
-                    if props::put(art, model, prop, ground(pos)) {
+                    if props::put(art, model, prop, floor) {
                         continue;
                     }
                 }
@@ -1598,7 +1688,7 @@ impl Siege {
                     facing: facing.to_array(),
                     size,
                     color,
-                    lift: y - ground(pos),
+                    lift: y - floor,
                 });
             }
         }
@@ -1764,6 +1854,14 @@ impl Siege {
     }
 }
 
+/// Add `look`, and let the oldest of more than [`MAX_FALLS`] go.
+fn push_latest(to: &mut Vec<Look>, look: Look) {
+    to.push(look);
+    if to.len() > MAX_FALLS {
+        to.remove(0);
+    }
+}
+
 /// Add `item` to `pool`, or once it holds `cap`, put it in place of item
 /// `k` (one chosen at random).
 fn push_capped<T>(pool: &mut Vec<T>, cap: usize, k: usize, item: T) {
@@ -1825,6 +1923,7 @@ mod tests {
             at,
             ground: 0.0,
             kind: Kind::Blade,
+            missile: Missile::Arrow,
             frontage: 4.0,
             seen: true,
         }
@@ -1989,7 +2088,7 @@ mod tests {
         assert_eq!(s.shots.len(), 1);
         assert!(s.chips.is_empty(), "not there yet");
         let mut out = Vec::new();
-        s.push(flat, 1000, None, &mut out);
+        s.push(flat, &mut Vec::new(), 1000, None, &mut out);
         assert_eq!(out.len(), ARROWS_PER_VOLLEY);
         for _ in 0..30 {
             s.advance(0.05, flat);
@@ -2119,7 +2218,7 @@ mod tests {
         s.advance(COLLAPSE_SECONDS, flat);
         assert_eq!(s.sinking().count(), 0);
         let mut out = Vec::new();
-        s.push(flat, 10_000, None, &mut out);
+        s.push(flat, &mut Vec::new(), 10_000, None, &mut out);
         assert!(out.len() >= 8, "rubble");
         // A blow told after it fell finds nothing to hit.
         s.struck(h, blade(Vec2::new(12.0, 16.0)));

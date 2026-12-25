@@ -84,6 +84,30 @@ In the realistic look (`GC_REAL`) the big effects are animated pictures instead 
 
 **Cost (2026-12-25 NZDT, on lavapipe in the cloud container, a software GPU; not an M4 figure).** Every building of a fortress burning (`GC_FX_HURT=0.15` on the Siege golden at 6:30, `GC_VIEWS=78,80,20,42,34`), High, with the frames gathered over time, GPU time a frame, two runs each: 2,018 and 2,302 ms with the sheets, 2,041 and 2,155 ms with the small particles (`GC_FX_SHEETS=0`). The runs differ from each other by more than the two do. Before the gathering, which draws under half as many pixels, the sheets cost about a fifth more than the small particles did.
 
+## Spells, powers, missiles and falling buildings (graphics revamp)
+
+*Built 2026-12-25. Realistic look only (`GC_REAL`), render only: the simulation only tells what happened, so golden replays are unchanged. The old look keeps its dust bursts, box outlines and box ribbons.*
+
+**What was there.** All 24 hero abilities shared one burst of dust with a small lavender flash. Faction powers had no burst, only a coloured box outline round the regiment; chords, links and tuning beams were flat boxes; a phase shift and a hatching showed nothing. Every war machine's shot was an arrow or a plain box, and every building fell in the same dust.
+
+**What each side looks like, so a player can tell what hit them.** The Ember Clans are brushwork in fire: gold rays, seals and sword strokes. The Brood is veins, slime and spores in green and violet. The Choir is glass: thin rings of split light and standing notes. The Concord is cold green souls, iron chains and coins. An area ability draws a ring at its true reach for as long as it works, and a regiment under a power keeps a rim of that power's kind round its feet.
+
+**How.** Two things are drawn new each frame, with no picture files (`gc_render/src/particles/spells.rs`, `shaders/spells.wgsl`): a **sigil**, a round or block-shaped figure laid over the ground and what stands on it (waves, seals, suns, cracks, veins, harmonics, rims), and a **ribbon**, a band in the air that turns to face the eye (sword strokes, beams, threads, shafts of light, chains, smoke). Each comes with a few particles (`effects/magic.rs`). `gc_game/src/spells.rs` holds one short score per ability and power, played by the seconds since it began; `draw_spells.rs` feeds it. A wave's crest is at most a third of a tile wide, so it passes over men without hiding them.
+
+**Missiles** (`gc_game/src/missiles.rs`). A war machine throws its own: rockets and fire pots with a tail of flame, stones, bones with ghost light, balls of acid, glass. Brood shooters spit and Choir shooters throw splinters. Each has a wake, a launch and a burst of its own, on a wall or among men; only real arrows stay standing where they fell.
+
+**Falling buildings.** Over the pieces a building breaks into (`wreck.rs`): an Ember hall goes up in sparks and fire as its roof comes in, a wall rolls out a ring of dust, a Choir building rings once and is glass, the Concord's let go the souls built into them, and the Brood's burst.
+
+**What carries the harvest.** The Brood's flow from a node home is a gut on the ground that swallows lumps toward the hive, grey and still where it is cut off (`Mark::Gut`; `buildings::vein_flows` says where they run); the Choir's tuning beams are threads of light. Without the realistic look both stay flat ribbons.
+
+**The Choir's fields of power** are edged with a plucked string that trembles between beads of glass (`Mark::Field`): quiet as a rule, broad and bright with a glow on the powered side while a building that needs power is being placed. Fields that overlap get one outline round them all (`power_edge.rs`). Only the edge is laid out (`FIELD_STEPS` pieces of it), not the whole field, so many of them cost little.
+
+**Where shots land** on a building is found on its own model (`skin.rs`), eight triangles to a box, so that twenty regiments shooting at one hall cost well under a millisecond a volley (up to 14 when every triangle was tried, on the cloud machine).
+
+**Hatching.** A cocooned regiment sits in real sacs with a rim of slime; when it hatches the sacs burst and the split husks lie there for a while (`Husks` in `cocoon.rs`; they are cleared when a match is set up or wound back).
+
+**Looking at them.** `GC_STAGE` stands up a scene and has heroes cast, powers used (free in a staged match), regiments storm a building or evolve; `GC_RAZE` brings buildings down; `GC_FILM` steps the clock evenly for a software GPU. All are described at the top of `gc_game/src/dev_views.rs`.
+
 ## Built: a look per land
 
 *Built 2026-10-24, the pull request after stage 2. Render and lobby only: the simulation never reads any of it, so golden replays are unchanged.*

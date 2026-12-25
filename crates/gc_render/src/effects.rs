@@ -14,6 +14,7 @@
 use glam::{Vec2, Vec3};
 
 mod ambient;
+mod magic;
 mod sheets;
 
 use crate::Tier;

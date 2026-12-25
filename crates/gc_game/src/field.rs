@@ -18,6 +18,7 @@ use glam::{Vec2, Vec3};
 
 use crate::art::Art;
 use crate::fog::SeenBy;
+use crate::missiles::Missile;
 use crate::props::{self, Prop};
 
 /// Arrows drawn per volley, and how far apart they fly, in tiles.
@@ -174,6 +175,7 @@ struct Loosed {
     launch_tick: u32,
     from: FxVec2,
     shots: u16,
+    missile: Missile,
 }
 
 /// The arrows stuck in the field, a ring buffer: the oldest are replaced
@@ -197,14 +199,21 @@ impl Arrows {
     }
 
     /// Note that volley `id` was loosed from `from`, `shots` strong.
-    pub fn loosed(&mut self, id: VolleyId, from: FxVec2, shots: u16) {
+    pub fn loosed(&mut self, id: VolleyId, from: FxVec2, shots: u16, missile: Missile) {
         if let Some(slot) = self.loosed.get_mut(id.slot as usize) {
             *slot = Some(Loosed {
                 launch_tick: id.launch_tick,
                 from,
                 shots,
+                missile,
             });
         }
+    }
+
+    /// What volley `id` is, and how strong, if it was seen loosed.
+    pub fn told(&self, id: VolleyId) -> Option<(Missile, u16)> {
+        let l = self.loosed.get(id.slot as usize).copied().flatten()?;
+        (l.launch_tick == id.launch_tick).then_some((l.missile, l.shots))
     }
 
     /// Volley `id` came down at `at`: stick the arrows drawn for it that
@@ -228,7 +237,7 @@ impl Arrows {
             .filter(|l| l.launch_tick == id.launch_tick)?;
         let flight = Flight::new(l.launch_tick, l.from, at, in_wood);
         // A bolt or a blast sticks nothing in the ground.
-        let sticking = if kind == TowerShot::Arrows {
+        let sticking = if kind == TowerShot::Arrows && l.missile.sticks() {
             ARROWS_PER_VOLLEY
         } else {
             0
@@ -413,7 +422,7 @@ mod tests {
             a.landed(id, fx(30, 10), TowerShot::Arrows, |_| false, |_| Some(0.0))
                 .is_none()
         );
-        a.loosed(id, fx(10, 10), 24);
+        a.loosed(id, fx(10, 10), 24, Missile::Arrow);
         // Another volley now flies in the slot: the first one's arrows are
         // not this one's.
         let later = VolleyId {
@@ -442,7 +451,7 @@ mod tests {
         );
         assert!(a.stuck.iter().all(|s| s.ground == 2.0 && s.base == 0.0));
         // Into the water they vanish, and a thin volley sends fewer.
-        a.loosed(id, fx(10, 10), 2);
+        a.loosed(id, fx(10, 10), 2, Missile::Arrow);
         a.landed(id, fx(30, 10), TowerShot::Arrows, |_| false, |_| None);
         assert_eq!(a.len(), ARROWS_PER_VOLLEY);
         a.landed(id, fx(30, 10), TowerShot::Arrows, |_| false, |_| Some(0.0));

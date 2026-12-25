@@ -216,6 +216,7 @@ mod ditch_kit;
 mod draw_buildings;
 mod draw_field;
 mod draw_life;
+mod draw_spells;
 mod effects;
 #[cfg(test)]
 mod faction_golden;
@@ -248,6 +249,7 @@ mod map_keys;
 mod marks;
 mod match_setup;
 mod match_thread;
+mod missiles;
 mod news;
 mod objectives;
 mod options;
@@ -263,6 +265,7 @@ mod person_ranged;
 mod picking;
 mod plates;
 mod post_game;
+mod power_edge;
 #[cfg(test)]
 mod presentation_bench;
 mod ramp_kit;
@@ -353,6 +356,7 @@ mod site_ui;
 mod skin;
 mod sky_news;
 mod sounds;
+mod spells;
 #[cfg(test)]
 mod still_pictures;
 mod talk;
@@ -983,6 +987,12 @@ struct Running {
     /// Particles collected this frame (dust, sparks, smoke), handed to the
     /// renderer just before it draws.
     effects: effects::Field,
+    /// The shapes of the abilities and powers at work.
+    spells: spells::Spells,
+    /// The split sacs of the Brood's hatchings.
+    husks: cocoon::Husks,
+    /// What this frame's shots draw behind them in the air.
+    wakes: Vec<gc_render::Ribbon>,
     /// The lamps and fires that light the ground at night.
     lights: lights::Lights,
     /// The shimmer over fires and the rings from blasts (High and Ultra).
@@ -1422,6 +1432,7 @@ fn attacker_of(
         at,
         ground: ground(at),
         kind: siege::Kind::of(stats.range.raw() > 0, breaker.unwrap_or_default()),
+        missile: units.missile(usize::from(r.unit)),
         frontage: fx_to_f32(frontage),
         seen,
     })
@@ -2216,12 +2227,30 @@ impl Running {
                 (buildings::Aura::Acid, u16::from(r.acid)),
                 (buildings::Aura::Spores, u16::from(r.spored)),
             ];
+            // (The realistic look draws them its own way: `spells.rs`.)
             // A worker is no block to frame: a town of them hurried would be a
             // heap of squares. What harms one still shows.
             let worker = self.world.is_worker(r.handle);
-            for (aura, left) in auras {
+            let auras = auras.map(|(aura, left)| {
                 let harms = matches!(aura, buildings::Aura::Acid | buildings::Aura::Spores);
-                if left == 0 || (worker && !harms) {
+                (aura, if worker && !harms { 0 } else { left })
+            });
+            let old_look = !self.spells.on();
+            self.spells.block(
+                r.handle,
+                spells::Body {
+                    at: glam::Vec3::new(pos.x, self.heightmap.height_at(pos.x, pos.y) + up, pos.y),
+                    facing,
+                    half: Vec2::new(width, depth) * 0.5,
+                    // (A hired or a borrowed one keeps its own people's light.)
+                    faction: (self.units.factions.get(usize::from(r.unit)).copied())
+                        .unwrap_or_else(|| self.faction_of(r.owner)),
+                    auras: auras.map(|(_, left)| left),
+                    cocoon: self.world.cocoon_of(r.handle).is_some(),
+                },
+            );
+            for (aura, left) in auras {
+                if left == 0 || !old_look {
                     continue;
                 }
                 buildings::push_regiment_aura(
@@ -2377,6 +2406,9 @@ impl Running {
             }
             // A cocooned regiment is drawn as sacs, not its model.
             let cocooned = self.world.regiments.cocoon_of(r.handle).is_some();
+            if !cocooned {
+                self.husks.hatched(r.handle, self.puppets.time());
+            }
             if embodied == Some(r.handle) && (own.is_none() || cocooned) {
                 // An eye with no body to draw, or shut in a sac, but its puppets must keep
                 // updating or the foe in front of it loses its partner.
@@ -2698,6 +2730,10 @@ impl Running {
             let color = [cr, cg, cb, if selected { 70 } else { 0 }];
             let instances = &mut self.instances;
             let time = self.puppets.time();
+            let mut cocoon = (self.art.as_mut())
+                .filter(|_| cocooned)
+                .and_then(|art| Some((art.props.cocoon?, art, self.husks.sacs(r.handle))));
+            let heightmap = &self.heightmap;
             let sac_size = ((file_spacing * 0.7).clamp(0.3, 0.6), SOLDIER_HEIGHT * 0.75);
             self.puppets.update_on(
                 &block,
@@ -2706,6 +2742,21 @@ impl Running {
                 firm(r.owner, block.centre, extent),
                 deck,
                 |s, _| {
+                    if let Some((model, art, sacs)) = &mut cocoon {
+                        let ground = heightmap.drawn_height(s.pos.x, s.pos.y);
+                        let prop = props::Prop {
+                            facing: s.facing,
+                            lift: s.lift,
+                            scale: cocoon::swell(s.phase, time) * sac_size.0 / 0.6,
+                            color: [cr, cg, cb],
+                            highlight: color[3],
+                            ..props::Prop::at(s.pos)
+                        };
+                        if props::put(art, *model, prop, ground) {
+                            sacs.push(prop);
+                            return;
+                        }
+                    }
                     if cocooned {
                         instances.extend(cocoon::sac(
                             (s.pos, s.facing),
@@ -2730,9 +2781,11 @@ impl Running {
         }
         self.keep_arrows_in_the_fallen();
         self.look_over_the_field();
-        if !self.commander && !viewing {
+        let up_close = !self.commander && !viewing;
+        if up_close {
             self.push_corpses(&cull);
         }
+        self.push_husks(up_close);
         if let (Some(stage), Some(art)) = (&self.viewer, &mut self.art) {
             stage.push(art, &mut self.instances, color_of(&self.parties, HUMAN));
         }
@@ -2747,7 +2800,7 @@ impl Running {
             );
         }
         if !viewing {
-            self.push_arrows(now);
+            self.push_arrows(now, fx_dt);
             self.push_siege(&cull);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
                 let standing = standing!(self);
@@ -2981,6 +3034,7 @@ impl Running {
         let sheets = self.renderer.effect_sheets();
         self.effects.set_sheets(sheets);
         self.siege.set_sheets(sheets);
+        self.spells.set_on(sheets && self.renderer.spells_ready());
         if let Some(art) = &self.art {
             self.siege.set_skins(art.skins.clone());
         }
@@ -3471,6 +3525,8 @@ impl Running {
                 );
             }
         }
+        self.draw_spells(dt.as_secs_f32() * fx_speed, viewing, &cull);
+        let heightmap = &self.heightmap;
         let particles = self.effects.frame(
             dt.as_secs_f32() * fx_speed,
             density,
@@ -3560,7 +3616,7 @@ impl Running {
             camera_pos: eye,
             time_seconds: match self.still_at {
                 Some(_) => self.stats.frames as f32 / 30.0,
-                None => (self.last_frame.saturating_duration_since(self.started)).as_secs_f32(),
+                None => self.atmosphere_seconds(),
             },
         };
         let outcome = {

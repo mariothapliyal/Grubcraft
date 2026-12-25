@@ -76,8 +76,9 @@ impl Grass {
     }
 
     /// Pick this frame's patches: those within reach of `eye` that
-    /// `view_proj` sees, on a map `tiles` a side with ground between the
-    /// heights `low` and `high`, with `kept` percent of their blades.
+    /// `view_proj` sees, on a map `tiles` a side and the land past its edge,
+    /// with ground between the heights `low` and `high`, with `kept` percent
+    /// of their blades.
     pub fn look(
         &mut self,
         queue: &wgpu::Queue,
@@ -99,8 +100,9 @@ impl Grass {
         let flat = (REACH * REACH - over * over).sqrt();
         let planes = crate::frustum_planes(view_proj);
         let cells = |c: f32| {
-            let from = ((c - flat) / PATCH).floor().max(0.0) as u32;
-            let to = ((c + flat).min(tiles) / PATCH).ceil().max(0.0) as u32;
+            let beyond = crate::beyond::reach(tiles as u32) as f32;
+            let from = ((c - flat).max(-beyond) / PATCH).floor() as i32;
+            let to = ((c + flat).min(tiles + beyond) / PATCH).ceil() as i32;
             from..to
         };
         let mut found: Vec<(f32, [f32; 2])> = Vec::new();
