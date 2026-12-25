@@ -166,11 +166,31 @@ pub(crate) fn battle(seed: u64, mut report: Option<&mut Report>) -> (Option<u32>
     let map = gc_ui::menu::preview_key(&setup.settings, 2);
     let map = crate::MapKey::from(map).make();
     let mut m = gc_match::play::Match::new(&setup, seed, &map, &tables, false, None);
+    let trace = std::env::var_os("AI_TRACE").is_some();
     let mut decided = None;
     while decided.is_none() && m.world.tick_count() < BATTLE_MINUTES * 60 * TICKS_PER_SECOND {
         let began = std::time::Instant::now();
         if m.step(&[]).decided {
             decided = Some(m.world.tick_count());
+        }
+        if trace && m.world.tick_count().is_multiple_of(20 * TICKS_PER_SECOND) {
+            println!("{}", seconds(Some(m.world.tick_count())));
+            for p in 0..2 {
+                if let Some(mind) = m.minds.get(p) {
+                    println!("  {}", mind.summary());
+                }
+            }
+            for r in m.world.regiments.iter() {
+                println!(
+                    "    {} {} of {} at {:?} high {}, seen {}",
+                    r.owner,
+                    m.world.units()[usize::from(r.unit)].tricks,
+                    r.models,
+                    gc_ai::perception::v2(r.position),
+                    m.world.terrain().height(r.position),
+                    m.world.sees(1 - r.owner, r.handle),
+                );
+            }
         }
         if let Some(r) = report.as_deref_mut() {
             r.times.push(began.elapsed().as_secs_f64() * 1000.0);
@@ -181,12 +201,15 @@ pub(crate) fn battle(seed: u64, mut report: Option<&mut Report>) -> (Option<u32>
 
 /// Every battle of a run of seeds is decided: hills leave no two armies
 /// waiting for each other. `cargo test --release -p gc_game hill_battles --
-/// --ignored --nocapture`; `HILL_BATTLES=n` plays n of them.
+/// --ignored --nocapture`; `HILL_BATTLES=n` plays n of them from the
+/// `HILL_BATTLES_FROM`th, and `AI_TRACE=1` prints the field every 20 seconds.
 #[test]
 #[ignore = "a minute of battles"]
 fn hill_battles_are_all_decided() {
-    let n: u64 = std::env::var("HILL_BATTLES").map_or(18, |v| v.parse().expect("a number"));
-    let next = std::sync::atomic::AtomicU64::new(0);
+    let number = |name, or| std::env::var(name).map_or(or, |v| v.parse().expect("a number"));
+    let from = number("HILL_BATTLES_FROM", 0);
+    let n = from + number("HILL_BATTLES", 18);
+    let next = std::sync::atomic::AtomicU64::new(from);
     let undecided = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get()) {
