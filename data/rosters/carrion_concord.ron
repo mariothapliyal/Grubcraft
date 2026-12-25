@@ -515,7 +515,7 @@
             supply: 2,
             train_time: 20.0,
             from: Building("Counting House"),
-            trade: Some((base: 37, per_tile_tenths: 11)),
+            trade: Some((base: 50, per_tile_tenths: 6)),
             abilities: [
                 (
                     name: "Trade Run",

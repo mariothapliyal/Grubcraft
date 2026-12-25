@@ -797,7 +797,7 @@
                 name: "Ember Rocket Cart",
                 faction: EmberClans,
                 models: 4,
-                hp_per_model: 40,
+                hp_per_model: 75,
                 files: 4,
                 speed: 2.0,
                 turn_rate: 40.0,

@@ -117,7 +117,7 @@ pub fn hero_type(unit: &ConquestUnitRecord) -> gc_ai::army::HeroType {
 /// [`field_price_percent`], to the nearest 10 (a Yari Ashigaru regiment is
 /// 360). 0 for a troop a Field Battle army can't take: the ones the sandbox
 /// leaves out, and summoned troops (a power calls them, nobody buys them).
-pub fn field_points(unit: &ConquestUnitRecord) -> u32 {
+pub fn field_points(units: &[ConquestUnitRecord], unit: &ConquestUnitRecord) -> u32 {
     // Nothing to ram, climb or break stands on a Field Battle's ground.
     if left_out(unit) || unit.tier == 0 || unit.piece() != 0 {
         return 0;
@@ -125,7 +125,11 @@ pub fn field_points(unit: &ConquestUnitRecord) -> u32 {
     if unit.hero() {
         return field_hero_points(unit);
     }
-    let raw = 3 * (u32::from(unit.cost_grub) + 2 * u32::from(unit.cost_marrow));
+    // An evolved regiment also cost the one it grew from.
+    let chain = core::iter::successors(Some(unit), |u| units.get(usize::from(u.evolves_from)));
+    let raw = 3 * chain
+        .map(|u| u32::from(u.cost_grub) + 2 * u32::from(u.cost_marrow))
+        .sum::<u32>();
     let raw = raw * field_price_percent(unit.faction()) / 100;
     (raw + 5) / 10 * 10
 }
@@ -143,7 +147,7 @@ pub fn field_tables(data: &gc_data::GameData) -> gc_match::Tables {
         factions: (data.conquest_units.iter())
             .map(|u| u.stats.faction())
             .collect(),
-        points: data.conquest_units.iter().map(field_points).collect(),
+        points: data.conquest_units.iter().map(|u| field_points(data.conquest_units, u)).collect(),
         heroes: data.conquest_units.iter().map(hero_type).collect(),
         roster: crate::conquest::units_of(data),
     }
@@ -207,7 +211,7 @@ mod tests {
                 .iter()
                 .find(|u| u.name() == name)
                 .unwrap();
-            field_points(u)
+            field_points(data.conquest_units, u)
         };
         assert_eq!(price("Yari Ashigaru"), 360);
         assert_eq!(price("Katana Samurai"), 720);
@@ -221,7 +225,7 @@ mod tests {
             let n = data
                 .conquest_units
                 .iter()
-                .filter(|u| u.faction() == f && field_points(u) > 0)
+                .filter(|u| u.faction() == f && field_points(data.conquest_units, u) > 0)
                 .count();
             assert!(n >= 6, "{f:?} fields {n} types");
         }

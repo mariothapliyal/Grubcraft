@@ -355,9 +355,9 @@ impl Kind {
             (self, other),
             (Spears, Horse | Monster)
                 | (Swords, Spears | Swarm)
-                | (Swarm, Shooters | Engine)
+                | (Swarm, Shooters)
                 | (Shooters, Swords | Monster)
-                | (Horse, Shooters | Engine)
+                | (Horse, Shooters)
                 | (Monster, Swords | Swarm)
         )
     }
@@ -368,6 +368,13 @@ pub static COUNTER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU6
 fn counter_percent(a: &UnitStats, d: &UnitStats) -> u64 {
     if a.kind().beats(d.kind()) {
         COUNTER.load(core::sync::atomic::Ordering::Relaxed)
+    } else if d.kind() == Kind::Engine {
+        // TRIAL stand-in for the fortifications thread's siege rules.
+        match a.kind() {
+            Kind::Shooters => 20,
+            Kind::Spears | Kind::Swarm | Kind::Swords => 50,
+            _ => 100,
+        }
     } else {
         100
     }

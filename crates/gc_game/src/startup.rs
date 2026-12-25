@@ -206,7 +206,7 @@ impl App {
             .collect();
         // A Field Battle army buys roster troops at points from their cost.
         other_units.points = (game_data.conquest_units.iter())
-            .map(roster::field_points)
+            .map(|u| roster::field_points(game_data.conquest_units, u))
             .chain(std::iter::repeat_n(0, creep_count))
             .collect();
         other_units.heroes = (game_data.conquest_units.iter())
