@@ -107,11 +107,12 @@ mod tests {
             assert!(letters < gc_render::MAX_OVERLAY_CHARS, "{letters}");
             assert!(page.lines().all(|l| l.len() <= super::ACROSS), "{page}");
         }
-        let all: String = pages.concat().split_whitespace().collect();
-        for line in super::lines() {
-            let line: String = line.split_whitespace().collect();
-            assert!(all.contains(&line) || line.len() > super::ACROSS, "{line}");
-        }
+        // All of every line is on them, whatever page and row it breaks at.
+        let whole = |s: &str| s.split_whitespace().collect::<String>();
+        let shown: String = (pages.iter())
+            .map(|p| whole(p.split_once("\n\n").expect("a head").1))
+            .collect();
+        assert_eq!(shown, whole(&super::lines().join("\n")));
     }
 
     #[test]
