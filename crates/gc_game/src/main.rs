@@ -2186,7 +2186,9 @@ impl Running {
                     at: glam::Vec3::new(pos.x, self.heightmap.height_at(pos.x, pos.y) + up, pos.y),
                     facing,
                     half: Vec2::new(width, depth) * 0.5,
-                    faction: self.faction_of(r.owner),
+                    // (A hired or a borrowed one keeps its own people's light.)
+                    faction: (self.units.factions.get(usize::from(r.unit)).copied())
+                        .unwrap_or_else(|| self.faction_of(r.owner)),
                     auras: auras.map(|(_, left)| left),
                     cocoon: self.world.cocoon_of(r.handle).is_some(),
                 },

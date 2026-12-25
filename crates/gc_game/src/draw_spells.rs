@@ -204,7 +204,7 @@ impl Running {
                     let more = f32::from(l.harmony) / 100.0;
                     line(from, to, 0.34, (0.75 + more * 0.25).min(1.0), VIOLET)
                 } else {
-                    line(from, to, 0.16, 0.28, ICE)
+                    line(from, to, 0.2, 0.5, ICE)
                 }
             });
         let tuned = (self.world.structures().zip(self.world.economy()))

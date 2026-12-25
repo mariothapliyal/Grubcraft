@@ -305,17 +305,18 @@ impl Missile {
             }
             Missile::Bone => {
                 mark(fx, StampKind::Churn, 1.2, 1.0);
-                fx.flash(up, GHOST, 7.0 * size, 2.2, 0.5, 3.0);
-                fx.debris(up, BONE, 26.0 * size, 1.4);
-                fx.miasma(at, 0.9 * size, [92, 124, 100], 4.0, 1.3);
-                fx.spirits(at, 0.9 * size, GHOST, 20.0 * size, (0.14, 2.6));
+                fx.flash(up, GHOST, 10.0 * size, 3.2, 0.6, 3.0);
+                fx.debris(up, BONE, 34.0 * size, 1.9);
+                fx.miasma(at, 1.4 * size, [92, 124, 100], 6.0, 1.8);
+                fx.spirits(at, 1.4 * size, GHOST, 30.0 * size, (0.18, 2.8));
             }
             Missile::Acid => {
                 mark(fx, StampKind::Scorch, 1.3, 0.7);
-                fx.flash(up, ACID, 6.0 * size, 1.9, 0.5, 0.0);
-                fx.slime(at, ACID, 2.8 * size);
-                fx.spray(up, Vec3::Y, gc_render::ICHOR, 30.0 * size);
-                fx.miasma(at, 1.0 * size, [118, 138, 62], 4.0, 1.3);
+                fx.flash(up, ACID, 9.0 * size, 3.0, 0.6, 0.0);
+                fx.starburst(up, ACID, 18.0 * size, 5.0);
+                fx.slime(at, ACID, 3.8 * size);
+                fx.spray(up, Vec3::Y, gc_render::ICHOR, 44.0 * size);
+                fx.miasma(at, 1.5 * size, [118, 138, 62], 6.0, 1.8);
             }
             Missile::Glass => {
                 mark(fx, StampKind::Scorch, 0.9, 0.5);
@@ -352,8 +353,13 @@ mod tests {
             let wake = m.fly(&mut fx, place, 1.0, 0.016);
             assert_eq!(wake.is_none(), m.is_light(), "{m:?}");
             if let Some(w) = wake {
-                assert_eq!(w.to, place(0.0));
-                assert!(w.from.x < w.to.x && w.bend.length() < 1e-3);
+                // (A pillar tapers from the head; the rest run up to it.)
+                let (head, tail) = match w.band {
+                    Band::Pillar => (w.from, w.to),
+                    _ => (w.to, w.from),
+                };
+                assert_eq!(head, place(0.0));
+                assert!(tail.x < head.x && w.bend.length() < 1e-3);
             }
         }
     }

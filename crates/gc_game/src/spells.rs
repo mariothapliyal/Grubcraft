@@ -1286,6 +1286,8 @@ impl Live {
                     b.fx.miasma(at, radius * 0.7, [52, 66, 60], 10.0, 2.6);
                 }
                 if slot != 0 {
+                    // It splits bright, then dims so the fight on it shows.
+                    let split = k * (1.0 - 0.6 * smooth(0.9, 2.2, t));
                     b.mark(
                         Mark::Cracks,
                         at,
@@ -1293,7 +1295,7 @@ impl Live {
                         c,
                         0.4,
                         rush(t / 0.7) * 1.15,
-                        k,
+                        split,
                         self.seed,
                     );
                     for n in 0..6 {
@@ -1629,7 +1631,10 @@ impl Live {
         match style {
             Style::Timber => {
                 // The fire goes up as the roof comes in.
-                mark(b, Mark::Cracks, 2.2, (VERMILION, GOLD), 0.7, k);
+                // (Only embers glow in the split ground, and not for long: a
+                // web of light would read as a spell.)
+                mark(b, Mark::Cracks, 2.2, (EARTH, EARTH), 0.7, k);
+                mark(b, Mark::Cracks, 1.4, (VERMILION, GOLD), 0.7, 0.35 * k * k);
                 if begins {
                     b.fx.flash(up, GOLD, reach * 3.0 + 6.0, 2.8, 0.7, 5.0);
                     b.fx.starburst(up, GOLD, 26.0 + reach * 10.0, 8.0);
