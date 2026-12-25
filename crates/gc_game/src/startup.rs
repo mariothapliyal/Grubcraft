@@ -219,8 +219,8 @@ impl App {
             .map(roster::hero_type)
             .chain(std::iter::repeat_n(gc_ai::army::HeroType::No, creep_count))
             .collect();
-        let art = (models.as_ref())
-            .map(|models| Art::new(models, &buildings::Table::new(&game_data), opts.lod));
+        let building_table = buildings::Table::new(&game_data);
+        let art = (models.as_ref()).map(|models| Art::new(models, &building_table, opts.lod));
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full
@@ -255,7 +255,6 @@ impl App {
         tagged_alloc::scope(Tag::Render, || {
             renderer.set_terrain(baked_ground(&heightmap, &scenery.canopy()));
         });
-        let building_table = buildings::Table::new(&game_data);
         let (world, prev_positions, pending) = tagged_alloc::scope(Tag::Sim, || {
             let mut world = World::new(&MatchSetup {
                 seed: opts.seed,

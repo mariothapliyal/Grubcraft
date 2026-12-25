@@ -83,9 +83,7 @@ impl Wrecks {
 }
 
 fn part(models: &Models<'_>, model: usize) -> Part {
-    let m = &models.models[model];
-    let first = m.first_vertex as usize;
-    let (lo, hi) = (models.vertices[first..first + m.vertex_count as usize].iter())
+    let (lo, hi) = (models.close_vertices(model))
         .map(|v| Vec3::from(v.pos.map(f32::from)) / gc_assets::model::POSITION_SCALE)
         .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
     Part {
