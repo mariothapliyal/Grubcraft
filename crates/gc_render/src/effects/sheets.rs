@@ -400,8 +400,8 @@ impl Effects {
             }
             // Now and then a crown stands up round the leg, most for a horse
             // or a charge.
-            if self.chance(speed * 0.35) {
-                self.splash(pos, 0.7 + 0.15 * speed.min(4.0));
+            if self.chance((speed - 1.0) * 0.15) {
+                self.splash(pos, 0.3 + 0.2 * speed.min(4.0));
             }
         }
     }

@@ -437,7 +437,7 @@ impl App {
             gate_scene: None,
             wall_scene: None,
             bridge_scene: None,
-            decks: bridge_deck::Decks::default(),
+            decks: bridge_span::Decks::default(),
             dam_layout: dam_kit::DamLayout::default(),
             ramp_rows: ramp_kit::RampRows::default(),
             decks_key: (0, 0),

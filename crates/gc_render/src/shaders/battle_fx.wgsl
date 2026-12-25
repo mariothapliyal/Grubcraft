@@ -194,7 +194,7 @@ fn fs_battle_fx(in: FxOut) -> @location(0) vec4<f32> {
     let side = min(cell.x, 1.0 - cell.x);
     let column = kind == FX_SMOKE && (in.sheet.z & FX_LOOPS) != 0u;
     let edge_fade = smoothstep(0.0, 0.12, side) * smoothstep(0.0, select(0.12, 0.42, column), cell.y)
-        * smoothstep(0.0, 0.03, 1.0 - cell.y);
+        * smoothstep(0.0, select(0.03, 0.2, kind == FX_LIQUID), 1.0 - cell.y);
     a *= edge_fade;
     if kind == FX_FIRE {
         // Soot, dark and in front of what is behind; the flame shines

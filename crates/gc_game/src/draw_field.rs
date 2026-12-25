@@ -155,7 +155,7 @@ impl Running {
             let ground = self.heightmap.drawn_height(at.x, at.y);
             let stand = self.art.as_mut().and_then(|art| {
                 let model = art.props.standards[faction.index()]?;
-                Some((art, model, ground))
+                Some((art, model, ground, 0.0))
             });
             // The bars stand out from a model's cloth, which folds.
             let modelled = stand.is_some();
@@ -313,7 +313,10 @@ impl Running {
                 continue;
             }
             let [r, g, b] = color_of(&self.parties, c.owner);
-            let ground = self.heightmap.height_at(c.pos.x, c.pos.y);
+            // Those who fell on a bridge lie on its deck while that stands.
+            let hm = &self.heightmap;
+            let raised = self.decks.raise(c.pos, hm.drawn_height(c.pos.x, c.pos.y));
+            let ground = hm.height_at(c.pos.x, c.pos.y) + raised;
             let model = self.units.models.get(c.unit as usize).copied().flatten();
             // Whether the model path has already found him on screen.
             let mut seen = false;
@@ -343,6 +346,10 @@ impl Running {
                             look.tone,
                             if c.yielded { 0.0 } else { aftermath::DEAD_DIRT },
                         );
+                        // A wrecked engine keeps its timber, as it had whole.
+                        let engine = (self.units.breakers.get(usize::from(c.unit)))
+                            .is_some_and(|b| *b != gc_sim::structures::Breaker::Regiment);
+                        let tone = models::tone_of(tone, engine);
                         // At rest in his last pose, he is drawn from a
                         // kept mesh until he sinks.
                         let settled = c.sink == 0.0
@@ -357,7 +364,7 @@ impl Running {
                             frames: pose.rows,
                             flags: models::pose_flags(pose, 0, flat),
                             color: [wr, wg, wb, tone],
-                            lift: c.lift - 0.5 * c.sink,
+                            lift: c.lift + raised - 0.5 * c.sink,
                             scale: look.scale,
                             feet: models::dying_feet(age),
                             layers: if spot.blends() {
@@ -390,7 +397,7 @@ impl Running {
                 facing: c.facing.to_array(),
                 size: [0.4, 0.14, SOLDIER_HEIGHT * 0.8],
                 color: [r / 2, g / 2, b / 2, 0],
-                lift: c.lift - 0.16 * c.sink,
+                lift: c.lift + raised - 0.16 * c.sink,
             });
         }
     }
@@ -400,6 +407,7 @@ impl Running {
         for l in self.puppets.drain_lodged() {
             // On the ground the body is drawn on (`push_corpses`).
             let ground = self.heightmap.height_at(l.pos.x, l.pos.y);
+            let ground = ground + self.decks.raise(l.pos, ground);
             self.arrows.stick(l.pos, l.dir, ground, field::IN_BODY);
         }
     }
@@ -409,13 +417,14 @@ impl Running {
     /// see, at most [`BLOWS_SHOWN`] a frame.
     pub(crate) fn show_blows(&mut self, cull: &gc_render::Cull) {
         self.effects.set_full_blood(self.menu.settings().full_blood);
-        let hm = &self.heightmap;
+        let (hm, decks) = (&self.heightmap, &self.decks);
         // A rejoining player catching up sees the blows but doesn't hear them.
         let heard = !(self.online.is_some() && self.menu.net().catching_up());
         let mut sounded = 0;
         let (reveal, fog) = (self.reveal_all, &self.fog);
         let on_screen = self.puppets.drain_impacts().filter_map(|i| {
-            let at = glam::Vec3::new(i.pos.x, hm.height_at(i.pos.x, i.pos.y), i.pos.y);
+            let ground = hm.height_at(i.pos.x, i.pos.y);
+            let at = glam::Vec3::new(i.pos.x, ground + decks.raise(i.pos, ground), i.pos.y);
             // A fight in the fog is neither seen nor heard.
             (cull.in_view(at, 1.0) && (reveal || fog.sees_at(i.pos))).then_some((i, at))
         });

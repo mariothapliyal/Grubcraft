@@ -490,6 +490,12 @@ fn topples(role: Role) -> bool {
     matches!(role, Role::Wall | Role::Defence)
 }
 
+/// Whether a building of this kind stands over water, which takes what
+/// falls of it and puts out its fire.
+fn over_water(role: Role) -> bool {
+    matches!(role, Role::Bridge)
+}
+
 /// A building brought down: sinking, then rubble.
 #[derive(Clone, Copy, Debug)]
 struct Fall {
@@ -515,6 +521,8 @@ pub struct Wreckage<'a> {
     pub way: Option<Vec2>,
     /// How far what is left has sunk into the ground, 0 to 1.
     pub sunk: f32,
+    /// How far it has dropped, in tiles: a bridge goes into the river.
+    pub dropped: f32,
     /// Whether it is a wall whose neighbour in the line is down too.
     pub in_a_row: bool,
     pub seed: u32,
@@ -1042,7 +1050,11 @@ impl Siege {
         self.fx.dust_burst(
             foot,
             reach * 0.8,
-            10.0 + area.min(20.0),
+            if over_water(look.role) {
+                1.0
+            } else {
+                10.0 + area.min(20.0)
+            },
             rgb(look.stuff.dust),
         );
         match look.stuff.style {
@@ -1094,11 +1106,20 @@ impl Siege {
     fn falling(&mut self, look: &Look) {
         let ground = look.base;
         let dt = self.dt;
-        for _ in 0..self.spawns(COLLAPSE_DUST_RATE, dt) {
+        let rate = if over_water(look.role) { 0.04 } else { 1.0 };
+        for _ in 0..self.spawns(COLLAPSE_DUST_RATE * rate, dt) {
             let (rise, swell) = (self.roll().abs(), self.roll().abs());
             let at = self.over(look, ground + rise * look.top * 0.4);
             self.fx
                 .dust_cloud(at, 0.9 + swell * 0.5, 1.0, rgb(look.stuff.dust));
+        }
+        if over_water(look.role) {
+            // It throws the river up as it goes in.
+            for _ in 0..self.spawns(1.6, dt) {
+                let at = self.over(look, ground - 0.35);
+                self.fx.splash(at, 1.5);
+            }
+            return;
         }
         let top = ground + look.top * 0.5;
         if self.fx.sheets() && look.stuff.style == Style::Timber {
@@ -1205,7 +1226,7 @@ impl Siege {
         }
         for f in &self.falls {
             let age = self.time - f.born - COLLAPSE_SECONDS * 0.5;
-            if !(0.0..SMOULDER_SECONDS).contains(&age) {
+            if !(0.0..SMOULDER_SECONDS).contains(&age) || over_water(f.look.role) {
                 continue;
             }
             let at = up(f.look.centre(), f.look.base + 0.4);
@@ -1459,6 +1480,11 @@ impl Siege {
                 age,
                 way: f.topple,
                 sunk: self.sunk(f),
+                dropped: if over_water(f.look.role) {
+                    3.5 * age.max(0.0).powi(2)
+                } else {
+                    0.0
+                },
                 seed: f.seed,
             }
         })
@@ -1567,7 +1593,7 @@ impl Siege {
         for f in &self.falls {
             // (What it broke into lies there instead.)
             let own = (art.as_ref()).and_then(|a| a.wrecks.of(f.look.building));
-            if own.is_none() {
+            if own.is_none() && !over_water(f.look.role) {
                 self.rubble(f, out);
             }
         }
