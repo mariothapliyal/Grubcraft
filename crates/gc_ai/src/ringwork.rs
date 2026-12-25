@@ -911,7 +911,8 @@ pub fn way_out(site: &Site, layout: &Layout, toward: (i32, i32)) -> Option<Door>
     }
     while let Some(i) = todo.pop_front() {
         for b in site.beside(i) {
-            if dist[b] == u32::MAX && site.walked(b) {
+            // Round what must stay outside: no gate fits in front of it.
+            if dist[b] == u32::MAX && site.walked(b) && !site.out[b] {
                 dist[b] = dist[i] + 1;
                 came[b] = i;
                 todo.push_back(b);
