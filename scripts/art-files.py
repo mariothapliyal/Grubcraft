@@ -101,26 +101,45 @@ def publish(folder, public):
             "Say --public if the game's owner has agreed to that."
         )
 
-    def gh(*args, check=True):
-        run = subprocess.run(["gh", *args, "--repo", REPO], capture_output=True, text=True)
-        if check and run.returncode:
-            sys.exit(run.stderr)
-        return run
+    # The REST interface, not `gh release`: some machines may use only that.
+    def gh(*args):
+        run = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
+        return run.returncode, run.stdout, run.stderr
 
-    names = ("release", "view", RELEASE, "--json", "assets", "--jq", r'.assets[] | "\(.name) \(.size) \(.state)"')
-    there = gh(*names, check=False)
-    if there.returncode:
+    def must(*args):
+        failed, out, err = gh(*args)
+        if failed:
+            sys.exit(err or out)
+        return out
+
+    release = f"repos/{REPO}/releases"
+    failed, id, _ = gh(f"{release}/tags/{RELEASE}", "--jq", ".id")
+    if failed:
         notes = "The game's art files, fetched by its builds and its updater. Not a version of the game."
-        gh("release", "create", RELEASE, "--prerelease", "--title", "Art files", "--notes", notes)
-        there = gh(*names)
-    there = dict(line.split(" ", 1) for line in there.stdout.splitlines())
+        texts = {"tag_name": RELEASE, "target_commitish": "main", "name": "Art files", "body": notes}
+        fields = [a for k, v in texts.items() for a in ("-f", f"{k}={v}")]
+        id = must(release, *fields, "-F", "prerelease=true", "--jq", ".id")
+    id = id.strip()
+    there, page = {}, 1
+    while True:
+        out = must(
+            f"{release}/{id}/assets?per_page=100&page={page}", "--jq", r'.[] | "\(.name) \(.size) \(.state)"'
+        )
+        there |= dict(line.split(" ", 1) for line in out.splitlines())
+        if len(out.splitlines()) < 100:
+            break
+        page += 1
     # An upload cut short leaves a file of the right name.
     for name, (size, _) in files.items():
         if there.get(name, f"{size} uploaded") != f"{size} uploaded":
             sys.exit(f"{name} on the release is {there[name]}, not {size} bytes: delete it there, then try again")
     missing = [n for n in files if n not in there]
     for name in missing:
-        gh("release", "upload", RELEASE, str(folder / name))
+        must(
+            *("--method", "POST", "-H", "Content-Type: application/octet-stream"),
+            *("--input", str(folder / name), "--jq", ".state"),
+            f"https://uploads.github.com/{release}/{id}/assets?name={name}",
+        )
         print(f"put up {name}")
     print(f"{len(files) - len(missing)} files were there already. Commit art.list as {LIST}")
 
