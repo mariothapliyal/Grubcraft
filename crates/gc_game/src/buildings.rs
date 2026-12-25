@@ -3955,8 +3955,12 @@ mod tests {
                 .map(|k| models.by_name(&stage_name(&table.names[i], k)))
                 .collect();
             // Bridges are built from the timber kit, and some walls from
-            // wall kits.
-            if stats.is_bridge() || stats.role == Role::Ramp || looks.wall_kits[i].is_some() {
+            // wall kits, moats and banks from ditch kits.
+            if stats.is_bridge()
+                || stats.role == Role::Ramp
+                || looks.wall_kits[i].is_some()
+                || looks.ditch_kits[i].is_some()
+            {
                 continue;
             }
             if own.iter().any(Option::is_some) {
@@ -4227,8 +4231,11 @@ mod tests {
                 ("Great Horoku Tower", "Great H Battlements Lost"),
                 ("Great Ballista Yagura", "Great B Battlements Lost"),
             ] {
-                s.building = id(&table, name);
-                assert_eq!(model(&s), Some(look));
+                // (A build may have only some factions' art.)
+                if models.by_name(look).is_some() {
+                    s.building = id(&table, name);
+                    assert_eq!(model(&s), Some(look));
+                }
             }
         }
         (s.building, s.hp) = (hall, 100);
