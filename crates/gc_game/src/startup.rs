@@ -185,6 +185,7 @@ impl App {
         let mut art_faults = Vec::new();
         let loaded = models::load_all()
             .and_then(|mut all| {
+                self.memory_timeline.mark("models read");
                 art_faults.append(&mut all.faults);
                 art_faults.extend(all.show(&mut renderer, detail.as_ref())?);
                 Ok(all)
