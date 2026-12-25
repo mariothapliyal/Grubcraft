@@ -33,7 +33,7 @@ use crate::hash::StateHasher;
 use crate::regiments::Regiments;
 use crate::stances::Stances;
 use crate::vision::Vision;
-use crate::{MAX_PARTIES, PlayerId, TICKS_PER_SECOND};
+use crate::{MAX_MODELS, MAX_PARTIES, PlayerId, TICKS_PER_SECOND};
 
 /// How long a side must hold the field to win.
 pub const HOLD_TICKS: u32 = 10 * TICKS_PER_SECOND;
@@ -554,12 +554,27 @@ impl Judge {
     }
 }
 
+/// Enemies out of sight are survivors, not an army, when the party holding
+/// the field has more than this many times their hit points.
+const SURVIVORS: u64 = 3;
+
+/// The hit points of the regiments still fighting of the parties in `mask`.
+fn strength(regs: &Regiments, mask: u8) -> u64 {
+    (0..regs.alive.len())
+        .filter(|&i| fighting(regs, i) && mask & (1 << regs.owner[i]) != 0)
+        .flat_map(|i| &regs.hp[i * MAX_MODELS as usize..][..usize::from(regs.models[i])])
+        .map(|&hp| u64::from(hp))
+        .sum()
+}
+
 /// The party holding the field, if one is: it has regiments still fighting
 /// (not broken, not wiped out) and sees none of its enemies' fighting
 /// regiments. It must also have one not hidden from its enemies, so
 /// survivors rallying in a wood don't drag a battle on; two armies out of
 /// each other's sight are still facing each other, and so are two armies
-/// hidden from each other only by the dark. With no enemy left
+/// hidden from each other only by the dark. An army standing in a wood is
+/// no band of survivors either: enemies with a third of its strength
+/// ([`SURVIVORS`]) or more are still in the battle, seen or not. With no enemy left
 /// standing at all, hiding doesn't matter. Among allies that qualify, the
 /// lowest-numbered party is named.
 pub(crate) fn holding_the_field(
@@ -586,6 +601,7 @@ pub(crate) fn holding_the_field(
             return true;
         }
         shown & (1 << p) != 0
+            && strength(regs, foes) * SURVIVORS < strength(regs, 1 << p)
             && !(0..regs.alive.len()).any(|i| {
                 fighting(regs, i)
                     && foes & (1 << regs.owner[i]) != 0

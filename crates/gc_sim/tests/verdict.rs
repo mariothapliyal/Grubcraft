@@ -61,7 +61,11 @@ fn a_winner_hidden_in_a_wood_holds_the_field_once_nobody_stands_against_it() {
         .collect();
     let mut world = world(&cover);
     world.tick(&[spawn(0, 12), spawn(1, 52)]);
-    // The enemy in the open sees nothing of the hidden army: it holds.
+    // The enemy in the open sees nothing of the hidden army, but an army as
+    // strong as its own is still out there: nobody holds.
+    assert_eq!(world.holding_the_field(), None);
+    // Four times its strength: what hides from it now are survivors.
+    world.tick(&[40, 44, 48].map(|x| spawn(1, x)));
     assert_eq!(world.holding_the_field(), Some(1));
     world.tick(&remove_all(&world, 1));
     // Nobody left against it: hiding doesn't matter.

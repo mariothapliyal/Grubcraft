@@ -146,7 +146,8 @@ pub const TUNING_SECONDS: u32 = 4;
 /// most of them. Bolts, blasts, rockets, monsters, heroes and fire do all
 /// they do to anyone.
 pub const ENGINE_ARROW_PERCENT: u64 = 20;
-/// What the blades of men and horses do to a siege weapon, in percent.
+/// What the blades of men and horses do to a siege weapon, in percent (see
+/// [`timber_percent`]).
 pub const ENGINE_BLADE_PERCENT: u64 = 50;
 pub const SALVO_BURST: Fx = Fx::from_int(3);
 /// What a burst does to the regiments beside its target, in percent of
@@ -222,6 +223,18 @@ pub(crate) fn blow_percent(a: &UnitStats, d: &UnitStats, broken: bool) -> u64 {
         percent = percent * SCYTHING_PERCENT / 100;
     }
     percent
+}
+
+/// What the blades of `a` (no hero) do to `d`, in percent: men and horses
+/// hack slowly at a siege weapon's timber, but charging horse rides down
+/// the crew of one that shoots.
+pub(crate) fn timber_percent(a: &UnitStats, d: &UnitStats) -> u64 {
+    let ridden_down = d.range > Fx::ZERO && a.can_wedge();
+    if d.has(ENGINE) && !a.has(MONSTER | ENGINE) && !ridden_down {
+        ENGINE_BLADE_PERCENT
+    } else {
+        100
+    }
 }
 
 /// What a volley by `a` does to `d`, in percent, for the tricks of `a`.

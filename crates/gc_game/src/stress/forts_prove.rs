@@ -518,3 +518,24 @@ fn prove_engines() {
         }
     }
 }
+
+#[test]
+#[ignore]
+fn prove_choir_wall() {
+    let real = Real::load();
+    for wall in ["Light Curtain", "Glass Wall"] {
+        let mut w = world(&real, 4);
+        for x in (2..T as i32 - 6).step_by(9) { feed(&real, &mut w, 0, wall, (x, 52)); }
+        let ws: Vec<_> = (0..T as i32).map(|x| (real.building(wall), (x, 50), 0)).collect();
+        let hs = put_up(&mut w, 0, &ws);
+        let r = spawn(&mut w, 1, &[(real.unit("Katana Samurai"), centre(47, 38))], SOUTH);
+        w.tick(&[move_to(1, r[0], centre(47, 66))]);
+        let dead: Vec<_> = (0..T as i32).filter(|&x| w.nav().walkable(1, centre(x, 50))).collect();
+        println!("{wall} open to the foe at x {dead:?} n {}", hs.len());
+        for t in 0..40 {
+            for _ in 0..SECOND { w.tick(&[]); }
+            if t % 3 == 0 { let v = of(&w, &r).next().unwrap(); println!("  {t}s at {:?}", (v.position.x.floor_int(), v.position.y.floor_int())); }
+        }
+        println!("walkable foe {} own {}", w.nav().walkable(1, centre(47, 50)), w.nav().walkable(0, centre(47, 50)));
+    }
+}

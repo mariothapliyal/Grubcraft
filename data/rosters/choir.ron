@@ -893,7 +893,7 @@
                 (
                     name: "Siege Engine",
                     kind: Passive,
-                    effect: "In a Siege its blows only harm structures (x3.0 against Fortified), and spread a third to the wall tiles beside the one it strikes.",
+                    effect: "Its blows only harm structures (x3.0 against Fortified), and in a Siege spread a third to the wall tiles beside the one it strikes.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),

@@ -335,7 +335,8 @@ const WALLS_OUT: Fx = Fx::from_int(MAX_FOOTPRINT as i32);
 
 /// Regiment slot `j` is dragged [`DRAG_TILES`] toward `to` (a tower's
 /// centre, its walls `radius` out), stopping short of them, where its
-/// block fits, and goes on with its orders from there; not while it is locked in a fight or on a wall.
+/// block fits, and goes on with its orders from there; not while it is
+/// locked in a fight or on a wall.
 fn drag(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, to: FxVec2, radius: Fx) {
     if regs.engaged[j].is_some() || regs.on_wall[j] || regs.models[j] == 0 {
         return;
@@ -355,7 +356,6 @@ fn drag(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, to: FxVe
         return;
     }
     regs.position[j] = at;
-    regs.pace[j] = Fx::ZERO;
 }
 
 /// Whether regiment slot `j` is an enemy of `owner`'s that their side can

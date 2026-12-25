@@ -31,6 +31,8 @@ pub const STAKE_PACE_PERCENT: i32 = 50;
 /// What a heavy regiment's front-rank soldiers each lose running onto
 /// stakes at a charge.
 pub const STAKE_HP: u32 = 12;
+/// How long it stands there before it picks its way on: 4 seconds.
+pub const STAKE_HELD_TICKS: u16 = 4 * TICKS_PER_SECOND as u16;
 /// What a stake tile loses to each regiment it stops.
 pub const STAKE_WEAR: u32 = 40;
 /// How long a regiment stands to plant its stakes.
@@ -176,7 +178,7 @@ pub(crate) fn stakes_bite(
         // from a stand, picking its way through with no charge left.
         regs.run_up[i] = 0;
         regs.charge[i] = 0;
-        regs.pace[i] = Fx::ZERO;
+        regs.trapped_left[i] = regs.trapped_left[i].max(STAKE_HELD_TICKS);
         regs.onto_points(i, STAKE_HP);
         structures.wear_down(s, STAKE_WEAR * HP_SCALE, nav, regs);
     }

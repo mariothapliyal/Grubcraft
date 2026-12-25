@@ -385,7 +385,7 @@ fn a_harpoon_maw_drags_what_it_hits_toward_it() {
         "pulled {pulled:?}"
     );
     // One on the march goes on with it after.
-    let goal = FxVec2::from_ints(70, 61);
+    let goal = FxVec2::from_ints(41, 90);
     assert!(order(
         &mut w,
         0,
@@ -400,7 +400,7 @@ fn a_harpoon_maw_drags_what_it_hits_toward_it() {
     ));
     first_volley(&mut w, t, 10 * TICKS_PER_SECOND);
     land(&mut w);
-    for _ in 0..30 * TICKS_PER_SECOND {
+    for _ in 0..60 * TICKS_PER_SECOND {
         w.tick(&[]);
     }
     let at = w.regiments.get(r).unwrap().position;

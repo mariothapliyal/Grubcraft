@@ -3192,12 +3192,8 @@ impl Combat {
             }
             // Undead driven on by their general (see `generals`; `led` is
             // from the tick before, as generals update after combat).
-            // Men and horses hack slowly at a siege weapon's timber.
-            if defender.has(tricks::ENGINE)
-                && !attacker.has(tricks::MONSTER | tricks::ENGINE)
-                && regs.hero_level[i] == 0
-            {
-                landed = landed * tricks::ENGINE_BLADE_PERCENT / 100;
+            if regs.hero_level[i] == 0 {
+                landed = landed * tricks::timber_percent(attacker, defender) / 100;
             }
             if regs.led[i] && attacker.morale == 0 {
                 landed = landed * crate::generals::DRIVEN_PERCENT / 100;
@@ -3224,10 +3220,12 @@ impl Combat {
             regs.pressing[i] = regs.pressing[i].saturating_add(shove);
             regs.pressed[j] = regs.pressed[j].saturating_add(shove);
             // A veteran's blows cut deeper (see [`veterancy`]); they push
-            // no harder. A siege engine's wound no one (see `siege_kit`).
+            // no harder. A ram's or siege tower's wound no one, nor in a
+            // Siege a wall-breaker's (see `siege_kit`).
             let mut landed = landed * veterancy::damage_percent(regs, i) / 100;
             landed = landed * regs.lore_of(j).taken() / 100;
-            if self.engine(regs, i).is_some() {
+            let for_walls = attacker.has(tricks::ENGINE) && attacker.range == Fx::ZERO;
+            if for_walls || self.engine(regs, i).is_some() {
                 landed = 0;
             }
             // A hero stands out in the press: more blows find it than its

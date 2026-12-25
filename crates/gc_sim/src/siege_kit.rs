@@ -3,9 +3,9 @@
 //! rule here is a Siege's alone, so Conquest and Field Battles play exactly
 //! as they did.
 //!
-//! - **Engines hit only buildings.** A ram, siege tower or wall-breaker
-//!   ([`ConquestUnit::engine`]) neither shoots at regiments nor wounds one
-//!   in melee (the Corpse Flinger's shots are the one exception: they hurt
+//! - **Engines hit only buildings.** A ram or siege tower wounds no
+//!   regiment in any mode; nor in a Siege does a wall-breaker, which shoots
+//!   at none either ([`ConquestUnit::engine`]; the Corpse Flinger's shots are the one exception: they hurt
 //!   the defenders on the wall tile they hit).
 //! - **Timber and hide.** Arrows barely scratch a siege weapon and its crew
 //!   never runs, in every mode ([`crate::tricks::ENGINE`]).

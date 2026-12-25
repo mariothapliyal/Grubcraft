@@ -644,7 +644,7 @@
                 (
                     name: "Siege Engine",
                     kind: Passive,
-                    effect: "x3.0 damage to Fortified buildings, x2.0 to others. In a Siege its blows only harm structures.",
+                    effect: "Its blows only harm structures: x3.0 damage to Fortified ones, x2.0 to others.",
                     primitives: [ModifyStat],
                     built: Some(Rule),
                 ),

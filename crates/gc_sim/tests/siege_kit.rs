@@ -42,6 +42,7 @@ fn engine_stats(hp: u16, damage: u16, speed: Fx) -> UnitStats {
         files: 1,
         hp_per_model: hp,
         melee_damage: damage,
+        tricks: tricks::ENGINE,
         file_spacing: Fx::from_int(2),
         rank_spacing: Fx::from_int(3),
         ..DRILL_UNITS[0]
