@@ -13,6 +13,7 @@
 use gc_platform::logln;
 
 mod baked;
+mod beyond;
 mod bridge_bend;
 mod budget;
 mod contact;
@@ -102,6 +103,7 @@ const CHUNK_INSTANCE_BYTES: u64 = 12;
 /// Fixed capacity of the box instance buffer (soldiers and markers); never reallocated.
 pub const MAX_BOX_INSTANCES: usize = 65_536;
 pub use baked::BakedTerrain;
+pub use beyond::{Image, images};
 pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
@@ -1757,6 +1759,9 @@ impl Renderer {
             label: Some("fog of war and ground tint"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            // The land past the map's edge mirrors it (beyond.rs).
+            address_mode_u: wgpu::AddressMode::MirrorRepeat,
+            address_mode_v: wgpu::AddressMode::MirrorRepeat,
             ..Default::default()
         });
         let rock = rock::load(&device, &queue);
@@ -2960,7 +2965,9 @@ impl Renderer {
         let bind_group = self.world_bind_group(&views, &self.globals, &self.shadow_map, near_map);
 
         let chunks_per_side = tiles.div_ceil(CHUNK_TILES);
-        let chunk_count = chunks_per_side * chunks_per_side;
+        // With the land past the edge.
+        let chunks_across = chunks_per_side + 2 * beyond::chunks(chunks_per_side);
+        let chunk_count = chunks_across * chunks_across;
         self.static_gpu_bytes -= self.chunk_instances.size();
         // The camera's visible chunks, then the sun's, then the near map's.
         self.chunk_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -3805,12 +3812,18 @@ impl Renderer {
         let planes = frustum_planes(frame.view_proj);
         let sun_planes = frustum_planes(sun_view_proj);
         let near_planes = near_fit.map(|n| frustum_planes(n.0));
-        let n = terrain.chunks_per_side;
+        // The map's chunks, and those of the land past its edge round them.
+        let margin = beyond::chunks(terrain.chunks_per_side);
+        let n = terrain.chunks_per_side + 2 * margin;
         let size = CHUNK_TILES as f32;
+        let place = |c: u32| c as i32 - margin as i32;
         for cz in 0..n {
             for cx in 0..n {
-                self.chunk_levels[(cz * n + cx) as usize] =
-                    chunk_level(frame.camera_pos, [cx, cz], terrain.max_height + RELIEF_MAX) as u8;
+                self.chunk_levels[(cz * n + cx) as usize] = chunk_level(
+                    frame.camera_pos,
+                    [cx, cz].map(place),
+                    terrain.max_height + RELIEF_MAX,
+                ) as u8;
             }
         }
         // The camera's chunks fill the instance buffer's first half, the
@@ -3820,7 +3833,7 @@ impl Renderer {
         self.near_chunks.clear();
         for cz in 0..n {
             for cx in 0..n {
-                let min = Vec3::new(cx as f32 * size, 0.0, cz as f32 * size);
+                let min = Vec3::new(place(cx) as f32 * size, 0.0, place(cz) as f32 * size);
                 let max = Vec3::new(min.x + size, terrain.max_height + RELIEF_MAX, min.z + size);
                 let camera_sees = aabb_visible(&planes, min, max);
                 let sun_sees = shadows && aabb_visible(&sun_planes, min, max);
@@ -3829,9 +3842,13 @@ impl Renderer {
                     .is_some_and(|planes| aabb_visible(planes, min, max));
                 if camera_sees || sun_sees || near_sees {
                     let level = self.chunk_levels[(cz * n + cx) as usize] as usize;
-                    let instance = chunk_instance(&self.chunk_levels, n, [cx, cz]);
+                    let [_, _, word] = chunk_instance(&self.chunk_levels, n, [cx, cz]);
+                    // (One west or north of the map wraps round; the shader
+                    // reads the number as signed.)
+                    let chunk = [cx, cz].map(|c| place(c) as u32);
+                    let instance = [chunk[0], chunk[1], word];
                     // Up close, ground with a ditch in it has a mesh of its own.
-                    let (level, instance) = if level == 0 && self.cuts.has([cx, cz]) {
+                    let (level, instance) = if level == 0 && self.cuts.has(chunk) {
                         let [x, z, word] = instance;
                         (TERRAIN_LEVELS, [x, z, word | ground_cut::FINE << 10])
                     } else {
@@ -3873,7 +3890,7 @@ impl Renderer {
                 &self.queue,
                 frame.view_proj,
                 frame.camera_pos,
-                n as f32 * size,
+                terrain.tiles as f32,
                 (0.0, terrain.max_height),
             );
         }
@@ -4920,7 +4937,7 @@ fn level_indices(level: usize) -> std::ops::Range<u32> {
 /// The level of detail for a chunk with these coordinates, seen from `eye`:
 /// by the distance to the nearest point of the chunk's box, so a big chunk
 /// is as fine as its nearest corner needs.
-fn chunk_level(eye: Vec3, chunk: [u32; 2], max_height: f32) -> usize {
+fn chunk_level(eye: Vec3, chunk: [i32; 2], max_height: f32) -> usize {
     let size = CHUNK_TILES as f32;
     let min = Vec3::new(chunk[0] as f32 * size, 0.0, chunk[1] as f32 * size);
     let max = Vec3::new(min.x + size, max_height, min.z + size);

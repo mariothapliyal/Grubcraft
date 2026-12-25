@@ -219,6 +219,50 @@ fn ghost_shade(clip: vec4<f32>, n: vec3<f32>, world: vec3<f32>, tint: vec3<f32>)
 @group(0) @binding(24) var trample_map: texture_2d<f32>;
 
 //#endif
+// The land past the map's edge is the map's own seen in a mirror (beyond.rs):
+// what is looked up out there is read where the mirror shows it. The filtered
+// maps do it by themselves (`soft_sampler` mirrors); `fold` does it for a
+// place read texel by texel, and `fold_tile` for a tile.
+fn map_tiles() -> f32 {
+    return f32(textureDimensions(heightmap).x - 1u) / g.map.x;
+}
+
+fn fold(xz: vec2<f32>) -> vec2<f32> {
+    let tiles = map_tiles();
+    let q = abs(xz);
+    return select(q, 2.0 * tiles - q, q > vec2<f32>(tiles));
+}
+
+fn fold_tile(p: vec2<i32>, size: vec2<i32>) -> vec2<i32> {
+    let q = select(p, -1 - p, p < vec2<i32>(0));
+    return clamp(select(q, 2 * size - 1 - q, q >= size), vec2<i32>(0), size - 1);
+}
+
+// Which way, east and south, `xz` is off the map.
+fn off_map(xz: vec2<f32>) -> vec2<bool> {
+    return (xz < vec2<f32>(0.0)) | (xz > vec2<f32>(map_tiles()));
+}
+
+// Tiles past the map's edge at `xz`, 0 on the map.
+fn beyond(xz: vec2<f32>) -> f32 {
+    let out = max(max(-xz, xz - map_tiles()), vec2<f32>(0.0));
+    return max(out.x, out.y);
+}
+
+// The faction land map at `xz`. A land by the edge does not go on past it.
+fn land_at(xz: vec2<f32>) -> vec4<f32> {
+    let land = textureSampleLevel(land_map, soft_sampler, xz / f32(textureDimensions(land_map).x), 0.0);
+    return land * vec4<f32>(1.0 - smoothstep(0.0, 3.0, beyond(xz)), 1.0, 1.0, 1.0);
+}
+
+// How much of the land past the map's edge the air has taken at `xz`: all of
+// it by the time the land ends, so there is no end to see.
+fn far_land(xz: vec2<f32>) -> f32 {
+    // (A small map is seen in the mirror once: `reach` in beyond.rs.)
+    let reach = min(LAND_BEYOND, map_tiles());
+    return smoothstep(0.05 * reach, 0.94 * reach, beyond(xz));
+}
+
 fn river_texel(p: vec2<i32>) -> vec2<f32> {
     let size = vec2<i32>(textureDimensions(river_map));
     return textureLoad(river_map, clamp(p, vec2<i32>(0, 0), size - vec2<i32>(1, 1)), 0).rg;
@@ -226,7 +270,7 @@ fn river_texel(p: vec2<i32>) -> vec2<f32> {
 
 // The river map at `xz`, eased between tile centres.
 fn river_at(xz: vec2<f32>) -> vec2<f32> {
-    let s = xz - vec2<f32>(0.5);
+    let s = fold(xz) - vec2<f32>(0.5);
     let i = vec2<i32>(floor(s));
     let f = fract(s);
     return mix(
@@ -240,7 +284,9 @@ fn river_at(xz: vec2<f32>) -> vec2<f32> {
 // (water_data.rs).
 fn water_data_at(xz: vec2<f32>) -> vec4<f32> {
     let size = vec2<f32>(textureDimensions(water_data));
-    return textureSampleLevel(water_data, soft_sampler, xz / size, 0.0);
+    let d = textureSampleLevel(water_data, soft_sampler, xz / size, 0.0);
+    // The current runs on across the map's edge, and in the mirror's banks.
+    return vec4<f32>(d.r, select(d.gb, 1.0 - d.gb, off_map(xz).yx), d.a);
 }
 
 // The tile fall that fills the red byte, tiles, and the current that fills
@@ -294,13 +340,19 @@ fn off_shore(xz: vec2<f32>, h0: f32) -> f32 {
 
 fn sample_height(p: vec2<i32>) -> f32 {
     let size = vec2<i32>(textureDimensions(heightmap));
-    let c = clamp(p, vec2<i32>(0, 0), size - vec2<i32>(1, 1));
-    return f32(textureLoad(heightmap, c, 0).r) * (g.map.y / 65535.0);
+    return f32(textureLoad(heightmap, clamp(p, vec2<i32>(0, 0), size - vec2<i32>(1, 1)), 0).r) * (g.map.y / 65535.0);
+}
+
+// The slope map at `xz` (its own numbers), mirrored past the map's edge.
+fn slope_at(xz: vec2<f32>) -> vec2<f32> {
+    let size = vec2<f32>(textureDimensions(ground_slope));
+    let d = textureSampleLevel(ground_slope, soft_sampler, (fold(xz) * g.map.x + 0.5) / size, 0.0).xy;
+    return select(d, -d, off_map(xz));
 }
 
 // Bilinear terrain height at a position in tiles (x east, z south).
 fn height_at(xz: vec2<f32>) -> f32 {
-    let s = xz * g.map.x;
+    let s = fold(xz) * g.map.x;
     let i = vec2<i32>(floor(s));
     let f = fract(s);
     let h00 = sample_height(i);
@@ -335,6 +387,23 @@ fn seen_at(xz: vec2<f32>) -> f32 {
 }
 
 fn veil(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
+    // (Not over the air where the land ends, or its end would show.)
+    return mix(out_of_play(shrouded(c, xz), xz), c, far_land(xz));
+}
+
+// Past the map's edge, where nobody can go, the ground is a shade darker and
+// greyer from above, so the edge of play shows; from a man's height it is
+// only more land.
+fn out_of_play(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
+    let out = beyond(xz);
+    if out <= 0.0 {
+        return c;
+    }
+    let k = smoothstep(0.0, 1.2, out) * smoothstep(8.0, 40.0, g.camera_pos.y);
+    return mix(c, mix(c, vec3<f32>(luma(c)), 0.3) * 0.8, k);
+}
+
+fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
 //#if high
     if g.quality.x < 0.5 || g.quality.y > 0.5 {
         let seen = seen_at(xz);
@@ -533,6 +602,17 @@ fn gut_fog(c: vec3<f32>, world: vec3<f32>, dist: f32) -> vec3<f32> {
 }
 
 //#endif
+// The air's colour toward `d` where `far` of the land is lost in it: the
+// sky's own at the horizon, or the land would end in a band of another colour
+// (`fs_sky` turns to the air's colour the same way farther down).
+fn far_air(air: vec3<f32>, d: vec3<f32>, far: f32) -> vec3<f32> {
+    let k = far * smoothstep(-0.25, -0.02, d.y);
+    if k <= 0.0 {
+        return air;
+    }
+    return mix(air, sky_color(normalize(vec3<f32>(d.x, max(d.y, 0.0), d.z)), false), k);
+}
+
 // Fade lit colour into the air, which is warmer toward the sun. Its colours
 // are in the HDR scale.
 fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
@@ -547,7 +627,9 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     if g.quality.x > 0.5 {
         amount = 1.0 - (1.0 - amount) * (1.0 - fog_bank(world, dist));
     }
-    let out = mix(gut_fog(c, world, dist), mix(g.fog.rgb, g.haze.rgb, toward), amount);
+    let far = far_land(world.xz);
+    amount = max(amount, far);
+    let out = mix(gut_fog(c, world, dist), far_air(mix(g.fog.rgb, g.haze.rgb, toward), to / max(dist, 1e-3), far), amount);
     // No world colour past the ceiling before the samples are averaged: one
     // blazing sample would drag its whole pixel to white (docs/30:55). A
     // Globals value, so a display with more headroom can raise it.
@@ -556,7 +638,8 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     }
     return out;
 //#else
-    return mix(c, mix(g.fog.rgb, g.haze.rgb, toward), air_amount(world, dist));
+    let far = far_land(world.xz);
+    return mix(c, far_air(mix(g.fog.rgb, g.haze.rgb, toward), to / max(dist, 1e-3), far), max(air_amount(world, dist), far));
 //#endif
 }
 
@@ -773,8 +856,10 @@ fn look_byte(tile: vec2<i32>) -> u32 {
     if side <= 1 {
         return 0u;
     }
-    let t = clamp(tile, vec2<i32>(0), vec2<i32>(side - 1));
-    return u32(textureLoad(ground_look, t, 0).a * 255.0 + 0.5);
+    return u32(textureLoad(ground_look, fold_tile(tile, vec2<i32>(side)), 0).a * 255.0 + 0.5);
+}
+fn look_on(xz: vec2<f32>) -> u32 {
+    return look_byte(vec2<i32>(floor(xz)));
 }
 // How much snow lies where a look byte is (0 bare to 1 a blanket): the
 // weather's, and on the Highland's high ground what it keeps whatever the
@@ -787,7 +872,7 @@ fn snow_lying(byte: u32) -> f32 {
 // How much snow settles on a surface facing `n` at `at` (tiles): only on
 // what faces up, and thinner the steeper it is.
 fn dusting(n: vec3<f32>, at: vec2<f32>) -> f32 {
-    return snow_lying(look_byte(vec2<i32>(at))) * smoothstep(0.45, 0.9, n.y);
+    return snow_lying(look_on(at)) * smoothstep(0.45, 0.9, n.y);
 }
 
 // ------------------------------------------------------- contact occlusion
@@ -1144,7 +1229,7 @@ fn vs_terrain(
         p.x = snap_to_level(p.x, south + fine);
     }
     let chunk_tiles = g.map.z;
-    let xz = vec2<f32>(chunk) * chunk_tiles + vec2<f32>(p) * (chunk_tiles / f32(full));
+    let xz = vec2<f32>(bitcast<vec2<i32>>(chunk)) * chunk_tiles + vec2<f32>(p) * (chunk_tiles / f32(full));
     let cut = f32(vi >> CUT_SHIFT) * CUT_STEP;
     let world = vec3<f32>(xz.x, surface_height(xz) - cut, xz.y);
     var out: TerrainOut;
@@ -1746,8 +1831,7 @@ fn is_deep(xz: vec2<f32>, h0: f32) -> bool {
 fn deep_bed(world: vec3<f32>, h0: f32) -> GroundMat {
     let xz = world.xz;
     let e = 1.0 / g.map.x;
-    let size = vec2<f32>(textureDimensions(ground_slope));
-    let d = textureSampleLevel(ground_slope, soft_sampler, (xz * g.map.x + 0.5) / size, 0.0).xy;
+    let d = slope_at(xz);
     let n = normalize(vec3<f32>(d.x, 2.0 * e, d.y));
     let slope = 1.0 - n.y;
     let soil = srgb_to_linear(vec3<f32>(0.42, 0.31, 0.2));
@@ -1762,11 +1846,9 @@ fn deep_bed(world: vec3<f32>, h0: f32) -> GroundMat {
     // is often one, and its dark patches show through the standard water's
     // 8%), as `ground_material` finds it, its detail left out.
     if g.quality.x < 0.5 && textureDimensions(ground_look).x > 1u {
-        let look_tiles = f32(textureDimensions(ground_look).x);
         let look_wobble = (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
             + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
-        let look_at = clamp(xz + look_wobble, vec2<f32>(0.5), vec2<f32>(look_tiles - 0.5));
-        let pattern = look_byte(vec2<i32>(look_at)) & 15u;
+        let pattern = look_on(xz + look_wobble) & 15u;
         if pattern > 0u {
             let hg = habitat_ground(pattern, xz, 1.0);
             albedo = mix(albedo, hg.albedo, hg.k * (1.0 - rock));
@@ -2022,8 +2104,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         // Smooth ground: the height a sample to either side, differenced,
         // from the slope map (the same as four bilinear heights).
         let e = 1.0 / g.map.x;
-        let size = vec2<f32>(textureDimensions(ground_slope));
-        let d = textureSampleLevel(ground_slope, soft_sampler, (xz * g.map.x + 0.5) / size, 0.0).xy;
+        let d = slope_at(xz);
         n = normalize(vec3<f32>(d.x, 2.0 * e, d.y));
     }
     let h = h0 / g.map.y;
@@ -2054,9 +2135,8 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     if has_look {
         let look_wobble = (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
             + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
-        // Kept to the map: the sampler repeats.
-        look_at = clamp(xz + look_wobble, vec2<f32>(0.5), vec2<f32>(look_tiles - 0.5));
-        look = look_byte(vec2<i32>(look_at));
+        look_at = xz + look_wobble;
+        look = look_on(look_at);
         let look_mult = textureSampleLevel(ground_look, soft_sampler, look_at / look_tiles, 0.0).rgb;
         grass = grass * look_mult * (255.0 / 128.0);
     }
@@ -2208,7 +2288,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     var land_k = 0.0;
     var land_moves = false;
     var puddled = false;
-    let land = textureSampleLevel(land_map, soft_sampler, xz / f32(textureDimensions(land_map).x), 0.0);
+    let land = land_at(xz);
     // The noise moves the edge by at most a quarter, so under 0.05 of cover
     // is bare for certain.
     if land.r > 0.05 && rock < 1.0 {
@@ -2365,8 +2445,7 @@ fn surface_point(world: vec3<f32>, surface: f32) -> vec3<f32> {
 // The ground's own steepness at `xz`, tiles of height a tile, from the
 // slope map (the cliffs' relief is not in it).
 fn bank_slope(xz: vec2<f32>) -> f32 {
-    let size = vec2<f32>(textureDimensions(ground_slope));
-    let d = textureSampleLevel(ground_slope, soft_sampler, (xz * g.map.x + 0.5) / size, 0.0).xy;
+    let d = slope_at(xz);
     return length(d) * g.map.x * 0.5;
 }
 
@@ -3017,7 +3096,7 @@ fn marked_ground(
     // soil lying in grit; wetter while fresh.
     let soil = srgb_to_linear(TROD_SOIL) * grit;
     // Where snow lies, the tracks show the soil under it.
-    let snowy = smoothstep(0.35, 0.62, albedo.b) * smoothstep(0.0, 0.05, snow_lying(look_byte(vec2<i32>(xz))));
+    let snowy = smoothstep(0.35, 0.62, albedo.b) * smoothstep(0.0, 0.05, snow_lying(look_on(xz)));
     let reveal = smoothstep(0.03, 0.3, mk.x) * flat_ground;
     albedo = mix(albedo, soil * 0.8, reveal * snowy * 0.92);
     albedo = mix(albedo, soil, comp * 0.8 * (1.0 - snowy));

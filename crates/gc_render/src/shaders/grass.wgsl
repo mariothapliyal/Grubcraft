@@ -59,9 +59,9 @@ fn blade_growth(xz: vec2<f32>, h0: f32, eco: vec4<f32>) -> f32 {
     let tiles = f32(textureDimensions(scar_map).x);
     let scar = textureSampleLevel(scar_map, soft_sampler, xz / tiles, 0.0);
     k *= 1.0 - smoothstep(0.1, 0.5, max(max(scar.r, scar.g), max(scar.b, scar.a)));
-    let land = textureSampleLevel(land_map, soft_sampler, xz / f32(textureDimensions(land_map).x), 0.0);
+    let land = land_at(xz);
     k *= 1.0 - smoothstep(0.05, 0.4, land.r);
-    switch look_byte(vec2<i32>(xz)) & 15u {
+    switch look_on(xz) & 15u {
         case GROUND_LITTER, GROUND_MUD, GROUND_GRAVEL, GROUND_BOG, GROUND_RIPPLE: { k *= 0.15; }
         case GROUND_MOSS: { k *= 0.4; }
         default: {}
@@ -69,7 +69,7 @@ fn blade_growth(xz: vec2<f32>, h0: f32, eco: vec4<f32>) -> f32 {
     let marks = textureSampleLevel(trample_map, rock_sampler, xz / MARKS_WINDOW, 0.0) * marks_fade(xz);
     k *= 1.0 - 0.85 * smoothstep(0.05, 0.6, max(marks.x, marks.z));
     // None in a ditch (DITCH in ecology.rs).
-    if (u32(textureLoad(ecology, vec2<i32>(xz), 0).b * 255.0 + 0.5) & 1u) == 1u {
+    if (u32(textureLoad(ecology, fold_tile(vec2<i32>(floor(xz)), vec2<i32>(textureDimensions(ecology))), 0).b * 255.0 + 0.5) & 1u) == 1u {
         return 0.0;
     }
     return k * (1.0 - 0.75 * eco.z);
@@ -83,11 +83,11 @@ fn vs_blade(@builtin(vertex_index) vi: u32, @location(0) patch_at: vec4<f32>) ->
     let verts = u32(patch_at.z);
     let id = vi / verts;
     let corner = vi % verts;
-    let r = blade_random(vec3<u32>(vec2<u32>(patch_at.xy), id));
+    let r = blade_random(vec3<u32>(bitcast<vec2<u32>>(vec2<i32>(patch_at.xy)), id));
     var xz = patch_at.xy + r.xy * patch_at.w;
     // Two in three blades grow in tufts, which stand anywhere in the patch
     // (on a grid, however strayed, they would show rows), tight or loose.
-    let tuft = blade_random(vec3<u32>(vec2<u32>(patch_at.xy), 77777u + id % TUFTS));
+    let tuft = blade_random(vec3<u32>(bitcast<vec2<u32>>(vec2<i32>(patch_at.xy)), 77777u + id % TUFTS));
     if r.w < 0.66 {
         let spread = (r.xy - 0.5) * (r.xy - 0.5) * sign(r.xy - 0.5) * 4.0;
         xz = patch_at.xy + tuft.xy * patch_at.w + spread * mix(0.12, 0.5, tuft.z);
@@ -139,8 +139,7 @@ fn vs_blade(@builtin(vertex_index) vi: u32, @location(0) patch_at: vec4<f32>) ->
     let droop = dot(lean, lean) * 0.32 * along * along;
     let world = vec3<f32>(at.x, h0 - 0.02 + tall * along * (1.0 - droop), at.y);
 
-    let size = vec2<f32>(textureDimensions(ground_slope));
-    let d = textureSampleLevel(ground_slope, soft_sampler, (xz * g.map.x + 0.5) / size, 0.0).xy;
+    let d = slope_at(xz);
     let ground_n = normalize(vec3<f32>(d.x, 2.0 / g.map.x, d.y));
     // Rounded across the blade, and mostly the ground's: a meadow is lit as
     // one body and not as a heap of cards.
@@ -154,7 +153,7 @@ fn vs_blade(@builtin(vertex_index) vi: u32, @location(0) patch_at: vec4<f32>) ->
     c *= mix(0.82, 1.22, r.y) * mix(vec3<f32>(1.0), vec3<f32>(1.16, 1.06, 0.82), along);
     let shade = mix(1.0, mix(0.5, 1.6, along), 0.45 + 0.55 * near);
     out.albedo = c * shade;
-    out.albedo = mix(out.albedo, SNOW_ALBEDO, snow_blanket(xz, snow_lying(look_byte(vec2<i32>(xz)))) * SNOW_ON_SCENERY * along);
+    out.albedo = mix(out.albedo, SNOW_ALBEDO, snow_blanket(xz, snow_lying(look_on(xz))) * SNOW_ON_SCENERY * along);
     out.up = tall * along;
     out.world = world;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
