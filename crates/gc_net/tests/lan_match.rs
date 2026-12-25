@@ -196,6 +196,24 @@ impl Match {
         }));
     }
 
+    /// Machine `i` plays a turn and gives its orders for the next.
+    fn play(&mut self, i: usize, orders: &[PlayerCommand]) {
+        self.recorders[i].tick(&mut self.worlds[i], orders);
+        // The recorder hashes as often as the host compares.
+        if let Some(hash) = self.recorders[i].hash_now() {
+            self.lans[i].record_hash(self.worlds[i].tick_count(), hash);
+        }
+        if i == 0 {
+            for (p, peak) in self.peak.iter_mut().enumerate() {
+                let n = (self.worlds[0].regiments.iter())
+                    .filter(|r| usize::from(r.owner) == p)
+                    .count();
+                *peak = (*peak).max(n);
+            }
+        }
+        self.order(i);
+    }
+
     /// Run every machine except `away` (cut off from the network and not
     /// playing) for `time` at most, or until every running world reaches
     /// `until` ticks.
@@ -213,23 +231,7 @@ impl Match {
                 while self.worlds[i].tick_count() < until
                     && let Some(turn) = self.lans[i].next_turn(now).map(|t| t.orders)
                 {
-                    self.recorders[i].tick(&mut self.worlds[i], &turn);
-                    let tick = self.worlds[i].tick_count();
-                    // The recorder hashes as often as the host compares.
-                    if let Some(hash) = self.recorders[i].hash_now() {
-                        self.lans[i].record_hash(tick, hash);
-                    }
-                    if i == 0 {
-                        for (p, peak) in self.peak.iter_mut().enumerate() {
-                            let n = self.worlds[0]
-                                .regiments
-                                .iter()
-                                .filter(|r| usize::from(r.owner) == p)
-                                .count();
-                            *peak = (*peak).max(n);
-                        }
-                    }
-                    self.order(i);
+                    self.play(i, &turn);
                 }
             }
         }
@@ -263,11 +265,7 @@ impl Match {
                     longest = longest.max(now - *last);
                     *last = now;
                 }
-                self.recorders[i].tick(&mut self.worlds[i], &turn.orders);
-                if let Some(hash) = self.recorders[i].hash_now() {
-                    self.lans[i].record_hash(self.worlds[i].tick_count(), hash);
-                }
-                self.order(i);
+                self.play(i, &turn.orders);
             }
         }
         for at in &last[1..] {
