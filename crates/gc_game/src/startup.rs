@@ -551,6 +551,7 @@ impl App {
             hidden_check: None,
             resume_at: None,
             frame_due: None,
+            played_at: Instant::now(),
             refresh: None,
             fullscreen: false,
             seed: opts.seed,
