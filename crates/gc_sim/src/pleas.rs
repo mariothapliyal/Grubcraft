@@ -62,6 +62,9 @@ pub const GUARD_SECS: u32 = 60;
 pub const FEAR_TILES: i32 = 40;
 /// How long a hamlet trades at Friendly prices for its guard.
 pub const FAVOUR_SECS: u32 = 180;
+/// The most hamlets that can owe a player at once: guards end at least
+/// [`GAP_SECS`] and [`GUARD_SECS`] apart.
+const FAVOURS: usize = FAVOUR_SECS.div_ceil(GAP_SECS + GUARD_SECS) as usize;
 /// Marrow this much dearer than usual, in percent, is a lean winter.
 pub const LEAN_PERCENT: i32 = 125;
 /// A rival takes toll standing this near a hamlet for this long.
@@ -147,8 +150,8 @@ pub(crate) struct Pleas {
     next: [u32; MAX_PARTIES],
     /// How many each has been asked: whose turn it is among the hamlets.
     asked: [u8; MAX_PARTIES],
-    /// The hamlet each trades at for Friendly prices, and until which tick.
-    favour: [Option<(u8, u32)>; MAX_PARTIES],
+    /// The hamlets each trades at for Friendly prices, and until which tick.
+    favour: [[Option<(u8, u32)>; FAVOURS]; MAX_PARTIES],
     /// For each hamlet, how many seconds each player's army has stood by
     /// it without a break, up to [`TOLL_SECS`].
     stood_by: [[u8; MAX_PARTIES]; MAX_HAMLETS],
@@ -160,7 +163,7 @@ impl Default for Pleas {
             open: [None; MAX_PARTIES],
             next: [0; MAX_PARTIES],
             asked: [0; MAX_PARTIES],
-            favour: [None; MAX_PARTIES],
+            favour: [[None; FAVOURS]; MAX_PARTIES],
             stood_by: [[0; MAX_PARTIES]; MAX_HAMLETS],
         }
     }
@@ -188,9 +191,11 @@ impl Pleas {
                 }
                 None => h.u8(u8::MAX),
             }
-            let (k, until) = self.favour[p].unwrap_or((u8::MAX, 0));
-            h.u8(k);
-            h.u32(until);
+            for f in self.favour[p] {
+                let (k, until) = f.unwrap_or((u8::MAX, 0));
+                h.u8(k);
+                h.u32(until);
+            }
         }
         for row in &self.stood_by {
             for &s in row {
@@ -204,10 +209,25 @@ impl Pleas {
     }
     /// Whether hamlet `k` trades with `p` at its Friendly prices.
     pub(crate) fn favours(&self, k: usize, p: PlayerId) -> bool {
-        (self.favour.get(usize::from(p)))
-            .copied()
-            .flatten()
-            .is_some_and(|(at, _)| usize::from(at) == k)
+        self.favour_until(k, p).is_some()
+    }
+
+    fn favour_until(&self, k: usize, p: PlayerId) -> Option<u32> {
+        let theirs = self.favour.get(usize::from(p))?;
+        (theirs.iter().flatten())
+            .find(|&&(at, _)| usize::from(at) == k)
+            .map(|&(_, until)| until)
+    }
+
+    /// Hamlet `k` owes `p` its Friendly prices until `until`.
+    pub(crate) fn owe(&mut self, k: u8, p: PlayerId, until: u32) {
+        let theirs = &mut self.favour[usize::from(p)];
+        // In place of its last one, or a free one, or the first to end.
+        let slot = (theirs.iter_mut())
+            .min_by_key(|f| f.map_or(1, |(at, until)| if at == k { 0 } else { until.max(2) }));
+        if let Some(slot) = slot {
+            *slot = Some((k, until));
+        }
     }
 }
 
@@ -217,11 +237,10 @@ impl World {
         self.hamlets.pleas.of(player)
     }
 
-    /// The hamlet that trades with `player` at Friendly prices for the guard
-    /// they stood, and until which tick.
-    pub fn favour(&self, player: PlayerId) -> Option<(usize, u32)> {
-        let f = self.hamlets.pleas.favour.get(usize::from(player))?;
-        f.map(|(k, until)| (usize::from(k), until))
+    /// Until which tick hamlet `k` trades with `player` at Friendly prices
+    /// for the guard they stood, if it does.
+    pub fn favour(&self, k: usize, player: PlayerId) -> Option<u32> {
+        self.hamlets.pleas.favour_until(k, player)
     }
 
     /// A second goes by for the pleas (after the hamlets' stances settled).
@@ -236,8 +255,8 @@ impl World {
         for p in (0..MAX_PARTIES as PlayerId).filter(|p| players >> p & 1 == 1) {
             let pleas = &mut self.hamlets.pleas;
             let of = usize::from(p);
-            if pleas.favour[of].is_some_and(|(_, until)| self.tick >= until) {
-                pleas.favour[of] = None;
+            for f in &mut pleas.favour[of] {
+                f.take_if(|&mut (_, until)| self.tick >= until);
             }
             if pleas.open[of].is_some() {
                 self.follow_plea(p);
@@ -459,7 +478,7 @@ impl World {
             }
             PleaKind::Guard => {
                 let until = self.tick + FAVOUR_SECS * TICKS_PER_SECOND;
-                self.hamlets.pleas.favour[usize::from(p)] = Some((plea.hamlet, until));
+                self.hamlets.pleas.owe(plea.hamlet, p, until);
             }
             // The gift counted twice already.
             PleaKind::LeanWinter => {}
