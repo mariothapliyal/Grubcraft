@@ -70,7 +70,8 @@
 //! line to it; cover still hides it within that, and buildings spot into cover as regiments do.
 //! Coming into sight over open ground is no surprise: only cover, the
 //! dark and dead ground within sight spring ambushes. A
-//! building is known to a party once seen, and stays known.
+//! building is known to a party once seen, and stays known, even once it is
+//! gone, till the party sees the spot again (see [`crate::remembered`]).
 //!
 //! Sightings are kept for [`MAX_PARTIES`](crate::MAX_PARTIES) parties,
 //! the combat grid's owner slots; the sim refuses regiments for parties
@@ -88,7 +89,7 @@ use crate::morale;
 use crate::regiments::{RegimentHandle, Regiments};
 use crate::room::Room;
 use crate::sky::Air;
-use crate::structures::Structures;
+use crate::structures::{StructureView, Structures};
 use crate::terrain::{Cover, Terrain};
 use crate::{PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats, tricks};
 
@@ -1419,23 +1420,103 @@ impl Vision {
                 continue;
             }
             let block = post.block;
-            // Fog round the building, or round the one looking, halves how
-            // far it is seen from.
-            let fogged = !self.banks.is_empty() && self.in_bank(block.centre);
-            let usual = self.air.sight(SIGHT);
-            let usual = if fogged { usual / 2 } else { usual };
             let eyes = lines::tower_eyes(structures.stats_of(slot).role);
-            let furthest = if self.play & tricks::HIGH_WATCH != 0 {
-                tricks::from_on_high(usual)
-            } else {
-                usual
-            };
-            let mut seen = self.allies[o] | structures.seen(slot);
+            let known = self.allies[o] | structures.seen(slot);
+            let foes = [Whose::Enemies(o as PlayerId)];
+            let seen = self.who_sees(
+                &at, regs, combat, units, terrain, &block, o, eyes, known, &foes,
+            );
+            structures.mark_seen(slot, seen);
+        }
+        if structures.remembered.is_empty() {
+            return;
+        }
+        // Those gone: who sees the spot sees it empty. One that has only
+        // just gone is looked for at once, so whoever watched it go knows.
+        let mut remembered = core::mem::take(&mut structures.remembered);
+        remembered.look(|v, fresh| {
+            if usize::from(v.owner) >= PARTIES || !(fresh || looks_now(v.handle.index, tick)) {
+                return 0;
+            }
+            let block = crate::structures::foot_block(v.footprint());
+            let role = structures.buildings()[usize::from(v.building)].role;
+            // (Only those who don't know yet are asked.)
+            let known = self.allies[usize::from(v.owner)] | !v.seen;
+            let eyes = lines::tower_eyes(role);
+            // Someone since at peace with its owner has eyes too.
+            let all = [Whose::Enemies(v.owner), Whose::Friends(v.owner)];
+            let o = usize::from(v.owner);
+            self.who_sees(
+                &at, regs, combat, units, terrain, &block, o, eyes, known, &all,
+            )
+        });
+        structures.remembered = remembered;
+    }
+
+    /// Whether `party`'s side sees building `v` now (see
+    /// [`crate::World::sees_building`]).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sees_building(
+        &self,
+        regs: &Regiments,
+        combat: &Combat,
+        units: &[UnitStats],
+        stances: &Stances,
+        terrain: &Terrain,
+        structures: &Structures,
+        party: PlayerId,
+        v: &StructureView,
+    ) -> bool {
+        let (o, p) = (usize::from(v.owner), usize::from(party));
+        if o >= PARTIES || p >= PARTIES || self.allies[p] & (1 << o) != 0 {
+            return true;
+        }
+        let at = placement!(regs, stances);
+        let block = crate::structures::foot_block(v.footprint());
+        let eyes = lines::tower_eyes(structures.buildings()[usize::from(v.building)].role);
+        // (Only this side is asked.)
+        let others = !self.allies[p];
+        let all = [Whose::Enemies(v.owner), Whose::Friends(v.owner)];
+        let seen = self.who_sees(
+            &at, regs, combat, units, terrain, &block, o, eyes, others, &all,
+        );
+        seen & (1 << p) != 0
+    }
+
+    /// The parties in `known`, and those that see `block`, a building's of
+    /// `owner`'s (`eyes` high): from a regiment of `whose` within [`SIGHT`]
+    /// of it or a building within its sight.
+    #[allow(clippy::too_many_arguments)]
+    fn who_sees(
+        &self,
+        at: &crate::combat::Placement,
+        regs: &Regiments,
+        combat: &Combat,
+        units: &[UnitStats],
+        terrain: &Terrain,
+        block: &Block,
+        owner: usize,
+        eyes: i32,
+        known: u8,
+        whose: &[Whose],
+    ) -> u8 {
+        // Fog round the building, or round the one looking, halves how
+        // far it is seen from.
+        let fogged = !self.banks.is_empty() && self.in_bank(block.centre);
+        let usual = self.air.sight(SIGHT);
+        let usual = if fogged { usual / 2 } else { usual };
+        let furthest = if self.play & tricks::HIGH_WATCH != 0 {
+            tricks::from_on_high(usual)
+        } else {
+            usual
+        };
+        let mut seen = known;
+        for &whose in whose {
             combat.each_near(
-                &at,
+                at,
                 block.centre,
                 furthest + block.radius() + combat.max_radius(),
-                Whose::Enemies(post.owner),
+                whose,
                 |j| {
                     let party = regs.owner[j] as usize;
                     let stats = &units[usize::from(regs.unit[j])];
@@ -1453,17 +1534,17 @@ impl Vision {
                         return;
                     }
                     let them = Block::of(regs, units, j);
-                    if block.touches(&them, sight) && finds(terrain, (&block, eyes), (&them, stats))
+                    if block.touches(&them, sight) && finds(terrain, (block, eyes), (&them, stats))
                     {
                         seen |= self.allies[party];
                     }
                 },
             );
-            // Each building looks as far as its own sight.
-            let over = Some((terrain, eyes));
-            (seen, _) = self.posts_near(&block, post.owner, Fx::MAX, false, over, seen);
-            structures.mark_seen(slot, seen);
         }
+        // Each building looks as far as its own sight.
+        let over = Some((terrain, eyes));
+        self.posts_near(block, owner as PlayerId, Fx::MAX, false, over, seen)
+            .0
     }
 
     pub(crate) fn hash_into(&self, regs: &Regiments, h: &mut StateHasher) {

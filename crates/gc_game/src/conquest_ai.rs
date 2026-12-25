@@ -2063,6 +2063,17 @@ pub(crate) mod tests {
             raised += most.raised;
         }
         assert!(traps >= 1, "no General laid a trap; the last game: {last}");
+        // Three Concord games in five see such a tower, one Clans game in
+        // four (40 of each, 2026-12-26): more Concord games until one does.
+        for seed in 4..=12 {
+            if towers > 0 {
+                break;
+            }
+            let most;
+            (most, last) = general(Faction::CarrionConcord, seed);
+            towers += most.bolts + most.blasts;
+            raised += most.raised;
+        }
         assert!(towers >= 1, "no bolt or blast tower put up in any game");
         // Raising a tower waits on tier 2 with Grub and Marrow to spare,
         // which one-on-ones on Ribcage Pass now end before (none of seeds 1

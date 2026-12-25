@@ -14,7 +14,7 @@ use gc_sim::structures::{
 use gc_sim::walls::Line;
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Flow, Ground, Mass,
-    MatchSetup, PlayerCommand, RegimentHandle, Sky, TICKS_PER_SECOND, UnitStats, World,
+    MatchSetup, PlayerCommand, RegimentHandle, Sky, TICKS_PER_SECOND, UnitStats, Victories, World,
 };
 use glam::Vec2;
 
@@ -107,6 +107,8 @@ pub struct Land {
     pub winter: bool,
     /// Whether it rains all the time.
     pub rain: bool,
+    /// Whether it is played in fog of war (for Annihilation).
+    pub fog: bool,
 }
 
 impl Land {
@@ -197,6 +199,10 @@ impl Bed {
             units: &units.map(|u| u.1),
             structures: 512,
             start,
+            victories: Victories {
+                annihilation: land.fog,
+                heart: false,
+            },
             ..ConquestSetup::default()
         }));
         let terrain = Terrain::new(&nav, MAP as u32).with_heights(

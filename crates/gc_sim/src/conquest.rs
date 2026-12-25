@@ -637,6 +637,9 @@ impl Conquest {
         let foot = b.footprint(tile, turn);
         let replaced = self.replaces(player, b, foot);
         self.check(&replaced, building, tile, turn, nav, regs, terrain)?;
+        if self.structures.missed_on(player, foot) {
+            return Err(Refusal::Built);
+        }
         if !replaced.is_empty() && overgrown(terrain, foot) {
             // The wall would stand open while the rest was cleared: clear
             // it first.
@@ -1202,6 +1205,7 @@ impl Conquest {
             .filter(|s| out & (1 << s.owner) != 0)
             .map(|s| s.handle)
             .collect();
+        self.structures.out_of_mind(out);
         self.structures.despawn_all(&gone, nav, regs);
         self.blueprints.drop_sides(out);
     }

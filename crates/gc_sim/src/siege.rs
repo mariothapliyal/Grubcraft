@@ -77,7 +77,7 @@ pub const PAY_SECS: u32 = 5;
 /// The defenders are shut in: their stores run down evenly from full to
 /// this many percent over the clock the match started with, and stay there.
 /// Their chest and their supply cap are this share of what they were.
-pub const STORES_LEAST_PERCENT: u32 = 50;
+pub const STORES_LEAST_PERCENT: u32 = 65;
 /// What each holding pays its holder a minute, on top.
 pub const HOLDING_GRUB_PER_MIN: u32 = 200;
 pub const HOLDING_MARROW_PER_MIN: u32 = 50;

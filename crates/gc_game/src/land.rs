@@ -18,7 +18,7 @@
 //! only: it reads the world and writes nothing to it.
 
 use std::cell::Cell;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -26,10 +26,11 @@ use gc_data::Faction;
 use gc_render::{LAND_BROOD, LAND_CHOIR, LAND_CLANS, LAND_CONCORD, Renderer};
 use gc_sim::structures::Role;
 use gc_sim::terrain::HEIGHT_UNITS;
-use gc_sim::{PlayerId, StructureView, Terrain, World};
+use gc_sim::{PlayerId, StructureHandle, StructureView, Terrain, World};
 use glam::Vec2;
 
 use crate::buildings::{Table, centre_of};
+use crate::known::Known;
 
 /// The grid is redrawn this often.
 const EVERY: Duration = Duration::from_millis(250);
@@ -150,6 +151,8 @@ fn yard_of(role: Role) -> u8 {
 /// One building the land spreads from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Source {
+    /// The building.
+    pub of: StructureHandle,
     /// Whose land it is (`LAND_BROOD`...).
     pub kind: u8,
     pub centre: Vec2,
@@ -214,6 +217,8 @@ pub struct LandView {
     /// the game: some milliseconds, too long for a frame. Taken at the next
     /// redraw, so runs repeat exactly.
     coming: Option<JoinHandle<(Spread, News)>>,
+    /// What each building spread when it was last in sight, if anything.
+    seen: HashMap<StructureHandle, Option<Source>>,
 }
 
 /// The land per tile, in the order of the map. What moves is moved only where
@@ -317,16 +322,17 @@ impl LandView {
         };
     }
 
-    /// Draw the factions' lands for the buildings `shown` allows (see
-    /// `shown_to`) `view`, the viewing side, and whether all is revealed.
-    /// Call it every frame; it only redraws a few times a second, and does
-    /// nothing where there is no land or it has settled.
+    /// Draw the factions' lands for the buildings the viewer knows of, as
+    /// they lay when each was last in sight. `view` is the viewing side, and
+    /// whether all is revealed. Call it every frame; it only redraws a few
+    /// times a second, and does nothing where there is no land or it has
+    /// settled.
     pub fn update(
         &mut self,
         now: Instant,
         renderer: &mut Renderer,
         world: &World,
-        (view, shown): ((PlayerId, bool), impl Fn(&StructureView) -> bool + Copy),
+        (view, known): ((PlayerId, bool), &Known),
         tiles: u32,
         table: &Table,
     ) {
@@ -343,7 +349,7 @@ impl LandView {
         let tick = world.tick_count();
         let jumped = self.view != view || !(self.tick..self.tick + JUMP).contains(&tick);
         (self.view, self.tick) = (view, tick);
-        let sources = sources(world, shown, table);
+        let sources = self.remembered(world, known, table);
         let same = sources == self.land.sources;
         let stood = std::mem::replace(&mut self.standing, standing(world, table));
         let elapsed = self.stepped.map(|t| now.duration_since(t));
@@ -391,6 +397,32 @@ impl LandView {
         self.settled = self.land.moving.is_empty() && self.coming.is_none();
         self.shown = step.any;
     }
+
+    /// What the buildings of `known` spread: those in sight as things are
+    /// now, the rest as they were.
+    pub(crate) fn remembered(
+        &mut self,
+        world: &World,
+        known: &Known,
+        table: &Table,
+    ) -> Vec<Source> {
+        let now: HashMap<StructureHandle, Source> =
+            sources(world, |s| known.get(s.handle).is_some(), table)
+                .into_iter()
+                .map(|s| (s.of, s))
+                .collect();
+        self.seen.retain(|&h, _| known.get(h).is_some());
+        (known.iter())
+            .filter_map(|s| {
+                let now = now.get(&s.handle).copied();
+                let seen = self.seen.entry(s.handle).or_insert(now);
+                if known.is_live(s.handle) {
+                    *seen = now;
+                }
+                *seen
+            })
+            .collect()
+    }
 }
 
 /// The middles of every finished building that may spread land, shown or not.
@@ -417,6 +449,7 @@ pub(crate) fn sources(
         return Vec::new();
     };
     let source = |kind, s: &StructureView, reach: f32, linked| Source {
+        of: s.handle,
         kind,
         centre: centre_of(s.tile, s.width, s.depth),
         half: Vec2::new(f32::from(s.width), f32::from(s.depth)) / 2.0,
@@ -996,6 +1029,10 @@ mod tests {
 
     fn hive() -> Source {
         Source {
+            of: StructureHandle {
+                index: 0,
+                generation: 0,
+            },
             kind: LAND_BROOD,
             centre: Vec2::new(32.0, 32.0),
             half: Vec2::splat(2.5),
@@ -1133,6 +1170,7 @@ mod tests {
     fn a_linked_building_is_joined_to_its_parent_by_a_corridor() {
         let mut land = Land::default();
         let pustule = Source {
+            of: hive().of,
             kind: LAND_BROOD,
             centre: Vec2::new(52.0, 32.0),
             half: Vec2::splat(1.0),

@@ -121,13 +121,12 @@ impl Running {
     ) -> Option<StructureHandle> {
         let ray = self.cursor_ray()?;
         let hm = &self.heightmap;
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
         buildings::pick(
-            &self.world,
+            self.known.iter(),
             &self.buildings,
             |x, z| hm.surface_at(x, z),
             ray,
-            |s| shown(s) && accept(s),
+            accept,
             &self.decks,
         )
     }
@@ -299,7 +298,7 @@ impl Running {
             return Vec::new();
         };
         let looks = self.art.as_ref().map(|a| &a.looks);
-        let mut sides = buildings::WallSides::new(&self.world, &self.buildings);
+        let mut sides = buildings::WallSides::new(&self.world, &self.buildings, self.known.gone());
         (self.world.wall_tiles(h).iter())
             .filter_map(|&t| structures.get(t))
             .map(|s| {

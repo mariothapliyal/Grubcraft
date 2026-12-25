@@ -1326,6 +1326,11 @@ impl Running {
         let Some(wall) = self.enemy_wall_under_cursor() else {
             return false;
         };
+        // One that is gone without the viewer knowing has no pieces to share
+        // out: they all go for it, as at a wall they can't climb.
+        if self.unaware_of(wall) {
+            return false;
+        }
         let (up, rest): (Vec<_>, Vec<_>) = (self.selected.regiments().iter())
             .partition(|&&h| self.world.climb_check(h, wall).is_ok());
         if up.is_empty() {

@@ -1075,7 +1075,7 @@ mod tests {
         }
         assert!(up(&world), "it never got onto the Stone Wall");
         let structures = world.structures().unwrap();
-        let mut sides = WallSides::new(&world, &table);
+        let mut sides = WallSides::new(&world, &table, std::iter::empty());
         let hall_y = hall_tile.1 as f32;
 
         for &t in world.wall_tiles(regiment) {
@@ -1704,6 +1704,107 @@ mod tests {
         assert!(all.len() > plain.len() || seen(1));
     }
 
+    /// An enemy's building stays as the viewer last saw it, and so does the
+    /// land round it: while it goes on being built up, and once it has
+    /// fallen, till the viewer sees the spot again.
+    #[test]
+    fn a_building_out_of_sight_stays_as_last_seen_even_once_it_falls() {
+        use gc_sim::{Command, gates::GateMode};
+        let data = data();
+        let map = make_map(0, 0, 0);
+        let factions = [Faction::EmberClans, Faction::EmberClans];
+        let fog = Victories {
+            annihilation: true,
+            heart: false,
+        };
+        let (mut world, _, table) = world_for(&map, &factions, Tempo::Standard, fog);
+        world.tick(&opening(&data, &table, &map, &world, &factions));
+        let is_main = |s: &gc_sim::StructureView| {
+            s.owner == 1
+                && table.stats[usize::from(s.building)].role == gc_sim::structures::Role::Main
+        };
+        let hall = world.structures().unwrap().iter().find(is_main).unwrap();
+        let order = |world: &mut World, player, command| {
+            let done = world.tick(&[PlayerCommand { player, command }]);
+            assert_eq!(done.commands_applied, 1, "{command:?}");
+        };
+        let run = |world: &mut World, ticks| (0..ticks).for_each(|_| _ = world.tick(&[]));
+        let gate = (0..table.len() as gc_sim::BuildingId).find(|&b| table.is_gate(b));
+        let tile = (hall.tile.0 as i16 - 8, hall.tile.1 as i16);
+        let put = Command::SpawnStructure {
+            building: gate.unwrap(),
+            tile,
+            turn: 0,
+        };
+        order(&mut world, 1, put);
+        let gate = (world.structures().unwrap().iter())
+            .find(|s| s.gate.is_some())
+            .unwrap()
+            .handle;
+        let known = std::cell::RefCell::new(crate::known::Known::default());
+        let mut land = crate::land::LandView::default();
+        let mut look = |world: &World| {
+            let mut known = known.borrow_mut();
+            known.look(world, &table, 0, false);
+            let spread = land.remembered(world, &known, &table);
+            assert_eq!(
+                known.covers(buildings::centre_of(hall.tile, 1, 1)),
+                known.get(hall.handle).is_some()
+            );
+            assert_eq!(
+                spread.iter().any(|s| s.of == hall.handle),
+                known.get(hall.handle).is_some(),
+                "the land goes with the building"
+            );
+            known.get(hall.handle)
+        };
+        assert_eq!(look(&world), None, "not seen yet");
+        let at = gc_fixed::FxVec2::from_ints(hall.tile.0 - 6, hall.tile.1 - 6);
+        let come = Command::SpawnRegiment {
+            unit: 0,
+            position: at,
+            facing: gc_fixed::Angle::ZERO,
+        };
+        order(&mut world, 0, come);
+        run(&mut world, 8);
+        look(&world).unwrap();
+        let scout = (world.regiments.iter())
+            .filter(|r| r.owner == 0)
+            .max_by_key(|r| r.handle.index)
+            .unwrap()
+            .handle;
+        order(&mut world, 0, Command::RemoveRegiment { regiment: scout });
+        // Its gate is thrown open out of sight.
+        let handle = hall.handle;
+        let mode = GateMode::Open;
+        order(
+            &mut world,
+            1,
+            Command::SetGate {
+                structure: gate,
+                mode,
+            },
+        );
+        run(&mut world, 40);
+        let set = |s: gc_sim::StructureView| s.gate.unwrap();
+        let now = world.structures().unwrap().get(gate).unwrap();
+        assert_eq!(set(now), mode);
+        look(&world).unwrap();
+        assert_ne!(set(known.borrow().get(gate).unwrap()), mode, "as last seen");
+        // It falls out of sight.
+        order(
+            &mut world,
+            1,
+            Command::RemoveStructure { structure: handle },
+        );
+        run(&mut world, 40);
+        assert_eq!(look(&world).unwrap().hp, hall.hp);
+        // Someone comes and sees.
+        order(&mut world, 0, come);
+        run(&mut world, 8);
+        assert_eq!(look(&world), None);
+    }
+
     /// Every faction's opening spreads land of its own kind: the Brood from
     /// its veins, the Choir from its fields of power, the Clans and the
     /// Concord from their finished buildings.
@@ -2196,7 +2297,8 @@ mod tests {
         let power = overclock.expect("the Choir's Overclock") as u8;
         let ring = |world: &World, shown: bool| {
             let mut out = Vec::new();
-            buildings::push_haste(world, |_| shown, 200, &mut out);
+            let all = world.structures().unwrap().iter().filter(|_| shown);
+            buildings::push_haste(world, all, 200, &mut out);
             out
         };
         assert!(ring(&world, true).is_empty(), "nothing hasted yet");

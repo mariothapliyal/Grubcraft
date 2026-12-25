@@ -81,6 +81,7 @@ pub mod ramps;
 mod regiments;
 pub mod reinforce;
 pub mod relations;
+mod remembered;
 pub mod research;
 pub mod rivers;
 mod room;
@@ -2141,8 +2142,12 @@ impl World {
     pub fn climb_check(&self, r: RegimentHandle, h: StructureHandle) -> Result<(), Refusal> {
         let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
         let i = self.regiments.resolve(r).ok_or(Refusal::Unknown)?;
-        if !self.may_assault(self.regiments.owner[i], h) {
+        let owner = self.regiments.owner[i];
+        if !self.may_assault(owner, h) {
             return Err(Refusal::Unknown);
+        }
+        if c.structures.get(h).is_none() {
+            return c.climb_remembered(i, &self.regiments, h);
         }
         c.climb_check(i, &self.regiments, h).map(|_| ())
     }
@@ -2168,14 +2173,12 @@ impl World {
     }
 
     /// Whether `player`'s regiments may assault building `h`: an enemy's,
-    /// and in fog of war only one their side has seen.
+    /// and in fog of war only one their side has seen. It may be gone without
+    /// their side knowing: they are sent there and find out.
     fn may_assault(&self, player: PlayerId, h: StructureHandle) -> bool {
-        let Some(s) = self.conquest.as_ref().map(|c| &c.structures) else {
-            return false;
-        };
-        s.owner(h)
-            .is_some_and(|enemy| self.stances.hostile(player, enemy))
-            && s.get(h).is_some_and(|v| v.seen_by(player))
+        (self.structures())
+            .and_then(|s| s.recall(player, h))
+            .is_some_and(|v| self.stances.hostile(player, v.owner))
     }
 
     /// Whether regiment `h` stands on a wall (see [`manning`]).
@@ -3218,9 +3221,10 @@ impl World {
                 structure,
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
-                    self.stances.can_command(pc.player, self.regiments.owner[r])
+                    let owner = self.regiments.owner[r];
+                    self.stances.can_command(pc.player, owner)
                         && !self.leaving_company(regiment)
-                        && self.may_assault(self.regiments.owner[r], structure)
+                        && self.may_assault(owner, structure)
                         && !self.regiments.morale_state[r].broken()
                 });
                 let (Some(r), Some(conquest)) = (r, &mut self.conquest) else {
@@ -3399,13 +3403,24 @@ impl World {
                 structure,
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
-                    self.stances.can_command(pc.player, self.regiments.owner[r])
+                    let owner = self.regiments.owner[r];
+                    self.stances.can_command(pc.player, owner)
                         && !self.leaving_company(regiment)
-                        && self.may_assault(self.regiments.owner[r], structure)
+                        && self.may_assault(owner, structure)
                 });
                 let (Some(r), Some(conquest)) = (r, &mut self.conquest) else {
                     return false;
                 };
+                if conquest.structures.get(structure).is_none() {
+                    // A wall that is gone, though its side doesn't know: it
+                    // goes there and finds out.
+                    if (conquest.climb_remembered(r, &self.regiments, structure)).is_err() {
+                        return false;
+                    }
+                    conquest.stop_work(r);
+                    (conquest.structures).besiege(&mut self.regiments, r, structure);
+                    return true;
+                }
                 conquest.climb_wall(r, structure, &mut self.regiments, &self.units, &self.nav)
             }
             Command::PlantStakes { regiment, building } => {
@@ -5098,6 +5113,25 @@ impl World {
             let owner = self.regiments.owner[i];
             !(self.deploying() && self.stances.hostile(party, owner))
                 && self.vision.sees(party, i, owner)
+        })
+    }
+
+    /// Whether `party`'s side sees building `v`, or the spot where it stood,
+    /// at this moment, as fog of war has it: its own and its allies' always.
+    /// (That it has seen it once is [`structures::StructureView::seen_by`].)
+    pub fn sees_building(&self, party: PlayerId, v: &structures::StructureView) -> bool {
+        self.structures().is_none_or(|s| {
+            !s.in_fog()
+                || self.vision.sees_building(
+                    &self.regiments,
+                    &self.combat,
+                    &self.units,
+                    &self.stances,
+                    &self.terrain,
+                    s,
+                    party,
+                    v,
+                )
         })
     }
 

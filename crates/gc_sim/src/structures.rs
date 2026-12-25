@@ -774,8 +774,13 @@ impl StructureView {
 
     /// Centre of the footprint.
     pub fn centre(&self) -> FxVec2 {
+        footprint_centre(self.footprint())
+    }
+
+    /// The tiles it covers, `[x, y, width, depth]`.
+    pub fn footprint(&self) -> [i32; 4] {
         let (x, y) = self.tile;
-        footprint_centre([x, y, i32::from(self.width), i32::from(self.depth)])
+        [x, y, i32::from(self.width), i32::from(self.depth)]
     }
 }
 
@@ -784,6 +789,15 @@ pub(crate) fn footprint_centre([x, y, w, d]: [i32; 4]) -> FxVec2 {
     FxVec2::new(
         Fx::from_int(x) + Fx::from_ratio(w, 2),
         Fx::from_int(y) + Fx::from_ratio(d, 2),
+    )
+}
+
+/// The footprint `[x, y, width, depth]` (tiles) as a block, for sight.
+pub(crate) fn foot_block(foot: [i32; 4]) -> Block {
+    Block::square(
+        footprint_centre(foot),
+        Fx::from_ratio(foot[2], 2),
+        Fx::from_ratio(foot[3], 2),
     )
 }
 
@@ -997,6 +1011,9 @@ pub struct Structures {
     /// off for it, and how many times in a row that brought it no nearer.
     siege_gap: Vec<Fx>,
     siege_stalls: Vec<u8>,
+    /// By regiment slot: whether it is on its way to a building that is gone
+    /// (see [`Structures::go_and_see`]), to halt once its side finds out.
+    seeking: Vec<bool>,
     /// By regiment slot: soldiers a Corpse Flinger's shots have killed on
     /// the walls toward its next raising (see [`crate::siege_kit`]).
     pub(crate) flung: Vec<u8>,
@@ -1052,6 +1069,8 @@ pub struct Structures {
     seen: Vec<u8>,
     /// Fog of war: buildings are known only once seen.
     fog: bool,
+    /// Buildings gone that some party doesn't know are.
+    pub(crate) remembered: crate::remembered::Remembered,
     /// Towers, by slot (see [`crate::towers`]): ticks until the next
     /// volley, the regiment its owner told it to shoot, hit points toward
     /// a Tollgate's next Grub or soldiers toward a Corpse Catapult's next
@@ -1175,6 +1194,7 @@ impl Structures {
             siege_clock: vec![0; regiments],
             siege_gap: vec![Fx::ZERO; regiments],
             siege_stalls: vec![0; regiments],
+            seeking: vec![false; regiments],
             flung: vec![0; regiments],
             fallen: Vec::with_capacity(n),
             rubble: Vec::with_capacity(8),
@@ -1196,6 +1216,7 @@ impl Structures {
             mending: Vec::with_capacity(n),
             seen: vec![0; n],
             fog: false,
+            remembered: crate::remembered::Remembered::default(),
             reload: vec![0; n],
             focus: vec![None; n],
             tally: vec![0; n],
@@ -1326,7 +1347,7 @@ impl Structures {
         self.resolve(h).map(|i| self.view(i))
     }
 
-    fn view(&self, i: usize) -> StructureView {
+    pub(crate) fn view(&self, i: usize) -> StructureView {
         let b = &self.buildings[self.building[i] as usize];
         let (width, depth) = b.size(self.turn[i]);
         StructureView {
@@ -1520,12 +1541,7 @@ impl Structures {
 
     /// Building slot `i`'s footprint as a block, for sight.
     pub(crate) fn block(&self, i: usize) -> Block {
-        let [x, y, w, d] = self.footprint(i);
-        Block::square(
-            footprint_centre([x, y, w, d]),
-            Fx::from_ratio(w, 2),
-            Fx::from_ratio(d, 2),
-        )
+        foot_block(self.footprint(i))
     }
 
     /// How far building slot `i` sees (see [`Role::sight`]).
@@ -1544,6 +1560,11 @@ impl Structures {
     /// Play in fog of war from now on.
     pub(crate) fn fog(&mut self) {
         self.fog = true;
+        self.remembered.reserve();
+    }
+
+    pub(crate) fn in_fog(&self) -> bool {
+        self.fog
     }
 
     /// The parties that have seen building slot `i`: all of them outside
@@ -1555,6 +1576,15 @@ impl Structures {
     /// Parties in `mask` have now seen building slot `i`.
     pub(crate) fn mark_seen(&mut self, i: usize, mask: u8) {
         self.seen[i] |= mask;
+    }
+
+    /// Nobody has seen the buildings of the parties in `out`.
+    pub(crate) fn unsee(&mut self, out: u8) {
+        for (seen, &owner) in self.seen.iter_mut().zip(&self.owner) {
+            if out & (1 << owner) != 0 {
+                *seen = 0;
+            }
+        }
     }
 
     /// Centre of building slot `i`'s footprint.
@@ -2081,6 +2111,7 @@ impl Structures {
 
     /// Mark slot `i` free, its ground already given back.
     fn free_slot(&mut self, i: usize) {
+        self.keep_in_mind(i);
         self.traps -= u32::from(self.stats_of(i).role == Role::Trap);
         if self.stats_of(i).walked_through() {
             self.walked_tiles.retain(|&(_, s)| s as usize != i);
@@ -2120,6 +2151,7 @@ impl Structures {
         self.siege_clock[r] = 0;
         self.siege_gap[r] = Fx::MAX;
         self.siege_stalls[r] = 0;
+        self.seeking[r] = false;
     }
 
     /// Regiment slot `r` was given another order: it leaves off attacking.
@@ -2133,11 +2165,46 @@ impl Structures {
     }
 
     /// The building regiment slot `r` was sent to, if any (and if both
-    /// still stand).
+    /// still stand, or its side doesn't know the building is gone).
     pub(crate) fn siege_of(&self, regs: &Regiments, r: usize) -> Option<StructureHandle> {
         self.siege[r].filter(|&s| {
-            regs.alive[r] && regs.generation[r] == self.siege_gen[r] && self.resolve(s).is_some()
+            regs.alive[r]
+                && regs.generation[r] == self.siege_gen[r]
+                && (self.resolve(s).is_some() || self.remembers(regs.owner[r], s))
         })
+    }
+
+    /// Regiment slot `r` is on its way to building `target`, which is gone
+    /// without its side knowing: it goes right up to where it stood, as to
+    /// one that stands. It stops when its side sees the spot (see
+    /// [`crate::remembered`]), and there at the latest.
+    fn go_and_see(
+        &mut self,
+        regs: &mut Regiments,
+        units: &[UnitStats],
+        r: usize,
+        target: StructureHandle,
+    ) {
+        // Whoever watched it go learns so at the end of this tick.
+        if self.remembered.just_gone(target) {
+            return;
+        }
+        let owner = regs.owner[r];
+        let Some(v) = self.recall(owner, target) else {
+            self.siege[r] = None;
+            return;
+        };
+        self.seeking[r] = true;
+        let way = Approach::of(regs, &units[usize::from(regs.unit[r])], r, v.footprint());
+        if way.gap > way.reach() {
+            if regs.target[r].is_none() {
+                self.close_in(regs, r, &way);
+            }
+            return;
+        }
+        way.arrive(regs, r);
+        self.found_gone(owner, target);
+        self.siege[r] = None;
     }
 
     /// One tick of regiments attacking buildings: close in, then hit.
@@ -2169,6 +2236,11 @@ impl Structures {
         for r in 0..self.siege.len() {
             let Some(target) = self.siege_of(regs, r) else {
                 // No order, or the building or the regiment is gone.
+                let same = regs.alive[r] && regs.generation[r] == self.siege_gen[r];
+                if self.siege[r].is_some() && self.seeking[r] && same {
+                    // Its side has just seen that there is nothing there.
+                    regs.halt(r);
+                }
                 self.siege[r] = None;
                 continue;
             };
@@ -2187,6 +2259,10 @@ impl Structures {
             }
             // Standing (in reach or not) until its next blow or try.
             if self.siege_clock[r] > 0 && regs.target[r].is_none() {
+                continue;
+            }
+            if self.resolve(target).is_none() {
+                self.go_and_see(regs, units, r, target);
                 continue;
             }
             let s = target.index as usize;
@@ -2303,10 +2379,10 @@ impl Structures {
                 } else {
                     SPREAD_PERCENT
                 };
-                self.spread_blow(s, dealt * percent / 100, nav, regs);
+                self.spread_blow(s, dealt * percent / 100, nav, regs, r);
             }
             if self.hp[s] == 0 {
-                self.bring_down(s, nav, regs);
+                self.bring_down(s, nav, regs, r);
                 self.siege[r] = None;
             }
         }
@@ -2406,10 +2482,12 @@ impl Structures {
         self.siege_clock[r] = RETRY_TICKS;
     }
 
-    /// Building slot `s` falls to blows: down it comes, leaving rubble (in a
+    /// Building slot `s` falls to regiment slot `by`'s blows, whose side
+    /// knows it, seen or not: down it comes, leaving rubble (in a
     /// Siege a wall's or gate's spreads round the breach, see
     /// [`crate::siege_kit`]).
-    fn bring_down(&mut self, s: usize, nav: &mut Nav, regs: &Regiments) {
+    fn bring_down(&mut self, s: usize, nav: &mut Nav, regs: &Regiments, by: usize) {
+        let h = self.handle(s);
         self.fell(s);
         let [x, y, w, d] = self.footprint(s);
         let breach = self.in_siege() && self.wall_piece(s);
@@ -2419,12 +2497,14 @@ impl Structures {
             self.rubble.push([x - n, y - n, w + 2 * n, d + 2 * n]);
         }
         self.remove(s, nav, regs);
+        self.found_gone(regs.owner[by], h);
     }
 
     /// `damage` (scaled) spreads from wall slot `s`, struck by an engine,
     /// to each wall tile of its side touching it, at most two, nearest
-    /// first (see [`crate::siege_kit`]); one it leaves at none falls.
-    fn spread_blow(&mut self, s: usize, damage: u64, nav: &mut Nav, regs: &Regiments) {
+    /// first (see [`crate::siege_kit`]); one it leaves at none falls. Regiment
+    /// slot `r` struck.
+    fn spread_blow(&mut self, s: usize, damage: u64, nav: &mut Nav, regs: &Regiments, r: usize) {
         if damage == 0 || self.stats_of(s).role != Role::Wall {
             return;
         }
@@ -2443,7 +2523,7 @@ impl Structures {
         for (_, j) in near.into_iter().take(SPREAD_TILES) {
             self.hp[j] = self.hp[j].saturating_sub(u32::try_from(damage).unwrap_or(u32::MAX));
             if self.hp[j] == 0 {
-                self.bring_down(j, nav, regs);
+                self.bring_down(j, nav, regs, r);
             }
         }
     }
@@ -2582,6 +2662,7 @@ impl Structures {
             h.u16(s);
         }
         self.hash_pools(h);
+        self.remembered.hash_into(h);
         for r in 0..self.siege.len() {
             match self.siege_of(regs, r) {
                 Some(s) => {
@@ -2591,6 +2672,10 @@ impl Structures {
                     h.u16(self.siege_clock[r]);
                     h.i32(self.siege_gap[r].raw());
                     h.u8(self.siege_stalls[r]);
+                    // (Only ever set in fog of war.)
+                    if self.seeking[r] {
+                        h.u8(1);
+                    }
                 }
                 None => h.u8(0),
             }

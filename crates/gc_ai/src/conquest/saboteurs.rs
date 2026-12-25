@@ -76,7 +76,8 @@ impl Saboteurs {
             return None;
         }
         if let Some(t) = self.trip {
-            let standing = (s.world.structures()).is_some_and(|st| st.get(t.target).is_some());
+            let standing =
+                (s.world.structures()).is_some_and(|st| st.recall(s.party, t.target).is_some());
             let party: Vec<&Seen> = (self.regiments.iter())
                 .filter_map(|&h| s.view.get(h))
                 .collect();
