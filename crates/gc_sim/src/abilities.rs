@@ -763,28 +763,27 @@ impl World {
         let Some(i) = self.regiments.resolve(r) else {
             return call_off(self);
         };
+        // Called off on the way there, if it had set out.
+        let give_up = |w: &mut World| {
+            if p.toward.is_some() {
+                w.end_walk(i);
+            }
+            call_off(w);
+        };
         // Whoever commands the hero's side now (an ally it was handed to).
         let by = self.stances.commander(h.owner);
         if let Err(why) = self.cast_check(by, r, p.slot, p.target) {
             // It can no longer go off (the target hid, the hero was
             // stunned): told, as a refusal at the cast is.
             self.events.cast_refused(r, p.slot, why);
-            if p.toward.is_some() {
-                self.end_walk(i);
-            }
-            return call_off(self);
+            return give_up(self);
         }
         let to = match p.target {
             CastTarget::Hero => self.regiments.position[i],
             CastTarget::Point(at) => at,
             CastTarget::Regiment(t) => match self.regiments.resolve(t) {
                 Some(j) => self.regiments.position[j],
-                None => {
-                    if p.toward.is_some() {
-                        self.end_walk(i);
-                    }
-                    return call_off(self);
-                }
+                None => return give_up(self),
             },
         };
         let reach = Fx::from_int(i32::from(a.range));
@@ -825,9 +824,8 @@ impl World {
                 return;
             }
             // It got as near as it can, and that is not near enough.
-            self.end_walk(i);
             self.events.cast_refused(r, p.slot, Refusal::Rough);
-            return call_off(self);
+            return give_up(self);
         }
         let step = crate::orders::Step::Move {
             target: to,
