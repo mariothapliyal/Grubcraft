@@ -310,9 +310,10 @@ impl Running {
     pub(crate) fn push_buildings(&mut self) {
         let haste_glow = self.haste_glow();
         let look = self.active_camera().forward();
-        // (No bars on a Siege's opening: it is a film, not the field.)
-        let across =
-            (self.opening.is_none()).then(|| Vec2::new(look.x, look.z).normalize_or(Vec2::NEG_Y));
+        // (No bars on a Siege's opening or in the war scroll's paintings:
+        // they are films, not the field.)
+        let field = self.opening.is_none() && !self.on_stage() && !crate::dev_views::bare();
+        let across = field.then(|| Vec2::new(look.x, look.z).normalize_or(Vec2::NEG_Y));
         let (hm, parties, art) = (&self.heightmap, &self.parties, &self.art);
         let siege = &self.siege;
         let ground = |x, z| hm.surface_at(x, z);
