@@ -3,8 +3,8 @@
 //! A Mac's allocator keeps big blocks that were freed for the next that asks,
 //! and they count as the game's: 1.6 GB of them after the models were loaded
 //! (macOS 27.3, where `malloc_zone_pressure_relief` lets none go). Pages of
-//! their own go back as the block is freed. The other systems' allocators do
-//! this by themselves.
+//! their own go back as the block is freed. The other systems' allocators mostly
+//! do this by themselves.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 
