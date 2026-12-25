@@ -9,6 +9,7 @@ use glam::{Vec2, Vec3};
 use crate::convert::{banner_model, drawn_pose, from_fx_vec};
 use crate::models::Action;
 use crate::props::{self, Prop};
+use crate::river_watch::ice_over;
 use crate::{
     CROW_SCALE, RUIN_CHECK, Running, ambient, buildings, color_of, ground_of, lying_bodies, models,
     river_debris, scenery,
@@ -55,9 +56,10 @@ impl Running {
             .filter_map(|r| {
                 let model = banner_model(r.morale)?;
                 let (pos, facing) = drawn_pose(prev, alpha, &r);
-                // On a bridge, planted in its deck.
+                // On a bridge, planted in its deck; on a frozen river, in
+                // the ice.
                 let ground = ground_of(map, pos);
-                let foot = ground + decks.raise(pos, ground);
+                let foot = ground + decks.raise(pos, ground) + ice_over(world, map, pos);
                 let turn = scenery::turn_of(facing);
                 let team = color_of(parties, r.owner);
                 let tint = match r.morale {

@@ -1951,14 +1951,17 @@ impl Running {
         // Soldiers on a finished bridge stand on its deck, as high as it is
         // drawn there. Most maps have none, and then this is one test of
         // an empty list.
-        let terrain = self.world.terrain();
+        let world = &self.world;
+        let terrain = world.terrain();
         let (decks, hm) = (&self.decks, &self.heightmap);
         let (dams, ditches) = (&self.dam_layout, &self.ditches);
         let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
+        let on_ice = |p: Vec2| river_watch::ice_over(world, hm, p);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
-                // On an earth bank, or down in a ditch: both slope.
-                let lift = ditches.stand(p);
+                // On an earth bank, down in a ditch, or on a frozen river:
+                // all meet the ground beside them.
+                let lift = ditches.stand(p) + on_ice(p);
                 return puppets::Footing {
                     lift,
                     joined: lift != 0.0,
@@ -2183,7 +2186,7 @@ impl Running {
             let raised = if r.on_wall {
                 0.0
             } else {
-                decks.raise(pos, hm.drawn_height(pos.x, pos.y))
+                decks.raise(pos, hm.drawn_height(pos.x, pos.y)) + on_ice(pos)
             };
             if !r.on_wall {
                 decks.carry(
@@ -2192,6 +2195,9 @@ impl Running {
                     &|p| hm.drawn_height(p.x, p.y),
                     &wet,
                 );
+                if terrain.frozen() {
+                    bridge_span::raise_marks(&mut self.instances, marks, &on_ice);
+                }
             }
             // Your regiments that no enemy can see carry a moss-green flag
             // above the treetops.
@@ -2480,7 +2486,10 @@ impl Running {
                             if dry {
                                 f32::MIN
                             } else {
+                                let at = fx_vec(Vec2::new(p.x, p.z));
                                 heightmap.water_at(p.x, p.z)
+                                    + walked.river_level(at) as f32
+                                        / gc_sim::terrain::HEIGHT_UNITS as f32
                             }
                         });
                         if torchlit && torch_bearer(s.phase) {
@@ -2735,6 +2744,7 @@ impl Running {
             &mut self.renderer,
             &self.world,
             self.heightmap.tiles,
+            |tile| self.reveal_all || self.fog.sees_tile(tile),
         );
         self.land.update(
             self.last_frame,

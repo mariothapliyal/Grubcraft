@@ -80,6 +80,11 @@ impl Ice {
         (self.holes).binary_search_by(|h| h.0.cmp(&(y, x))).ok()
     }
 
+    /// Whether a hole is broken in it at tile `(x, y)` now.
+    pub fn broken(&self, x: i32, y: i32) -> bool {
+        self.hole(x, y).is_some()
+    }
+
     /// The holes broken in it now, as `(x, y)`.
     pub fn holes(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         self.holes.iter().map(|h| (h.0.1, h.0.0))

@@ -31,10 +31,10 @@ const WRECK_TIMBER: [u8; 3] = [112, 106, 100];
 /// eased between tile centres as it is drawn ([`gc_map::Map::water_at`]),
 /// so a piece riding over a fall slides down it with the water instead of
 /// dropping a step at the tile edge; raised by a flood or dropped by low
-/// water as the map's line is, and by the rivers' rise.
+/// water as the map's line is, and by the river's own rise or fall.
 pub fn surface(map: &gc_map::Map, t: &gc_sim::terrain::Terrain, at: gc_fixed::FxVec2) -> f32 {
     let (x, y) = (at.x.floor_int(), at.y.floor_int());
-    let lift = t.water_line_at(at) - i32::from(t.tile_level(x, y)) + i32::from(t.river_rise(at));
+    let lift = t.water_line_at(at) - i32::from(t.tile_level(x, y)) + t.river_level(at);
     let p = crate::from_fx_vec(at);
     map.water_at(p.x, p.y) + lift as f32 / HEIGHT_UNITS as f32
 }

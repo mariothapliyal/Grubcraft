@@ -11,6 +11,7 @@ use super::*;
 use crate::art::Spot;
 use crate::convert::{drawn_position, from_fx_vec, push_dots, spread_hash};
 use crate::props::{self, Prop};
+use crate::river_watch::ice_over;
 
 impl Running {
     /// Update what the viewer remembers of the camps: a camp whose post is in
@@ -316,7 +317,8 @@ impl Running {
             // and those on a bank or in a ditch, there.
             let hm = &self.heightmap;
             let raised = self.decks.raise(c.pos, hm.drawn_height(c.pos.x, c.pos.y))
-                + self.ditches.stand(c.pos);
+                + self.ditches.stand(c.pos)
+                + ice_over(&self.world, hm, c.pos);
             let ground = hm.height_at(c.pos.x, c.pos.y) + raised;
             let model = self.units.models.get(c.unit as usize).copied().flatten();
             // Whether the model path has already found him on screen.
@@ -408,7 +410,10 @@ impl Running {
         for l in self.puppets.drain_lodged() {
             // On the ground the body is drawn on (`push_corpses`).
             let ground = self.heightmap.height_at(l.pos.x, l.pos.y);
-            let ground = ground + self.decks.raise(l.pos, ground) + self.ditches.stand(l.pos);
+            let ground = ground
+                + self.decks.raise(l.pos, ground)
+                + self.ditches.stand(l.pos)
+                + ice_over(&self.world, &self.heightmap, l.pos);
             self.arrows.stick(l.pos, l.dir, ground, field::IN_BODY);
         }
     }
@@ -423,9 +428,10 @@ impl Running {
         let heard = !(self.online.is_some() && self.menu.net().catching_up());
         let mut sounded = 0;
         let (reveal, fog) = (self.reveal_all, &self.fog);
+        let world = &self.world;
         let on_screen = self.puppets.drain_impacts().filter_map(|i| {
             let ground = hm.height_at(i.pos.x, i.pos.y);
-            let up = decks.raise(i.pos, ground) + ditches.stand(i.pos);
+            let up = decks.raise(i.pos, ground) + ditches.stand(i.pos) + ice_over(world, hm, i.pos);
             let at = glam::Vec3::new(i.pos.x, ground + up, i.pos.y);
             // A fight in the fog is neither seen nor heard.
             (cull.in_view(at, 1.0) && (reveal || fog.sees_at(i.pos))).then_some((i, at))

@@ -329,6 +329,22 @@ fn cut_up(mark: &BoxInstance) -> impl Iterator<Item = BoxInstance> + use<> {
     })
 }
 
+/// Raise the flat marks from `first` on by `up` at each place they cross,
+/// cut into pieces about a tile across.
+pub fn raise_marks(marks: &mut Vec<BoxInstance>, first: usize, up: &dyn Fn(Vec2) -> f32) {
+    let whole = marks.split_off(first);
+    for mark in whole {
+        if cut_up(&mark).all(|m| up(Vec2::from(m.pos)) == 0.0) {
+            marks.push(mark);
+            continue;
+        }
+        marks.extend(cut_up(&mark).map(|m| BoxInstance {
+            lift: m.lift + up(Vec2::from(m.pos)),
+            ..m
+        }));
+    }
+}
+
 /// The tiles of one bridge and the line it was drawn along.
 struct Group {
     tiles: Vec<DeckTile>,

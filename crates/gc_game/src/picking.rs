@@ -5,6 +5,7 @@ use glam::{Vec2, Vec3};
 
 use crate::camera::{ActiveCamera, RtsCamera};
 use crate::convert::{banner_model, drawn_pose, drawn_position, fx_to_f32};
+use crate::river_watch::ice_over;
 use crate::{
     ATTACK_PICK_TILES, BANNER_LIFT, BANNER_SIZE, COMMANDER_IN, COMMANDER_POLE, MIN_BOX_PIXELS,
     RIDE_PICK_HEIGHT, RIDE_PICK_MARGIN, Running, buildings, camera, puppets,
@@ -316,9 +317,9 @@ impl Running {
     /// standard a shaken one has planted.
     pub(crate) fn banner_top(&self, r: &gc_sim::RegimentView) -> Vec3 {
         let p = drawn_position(&self.prev_positions, self.alpha, r);
-        // Over a bridge, clear of its deck too.
+        // Over a bridge or a frozen river, clear of its deck or ice too.
         let ground = self.heightmap.height_at(p.x, p.y);
-        let deck = self.decks.raise(p, ground);
+        let deck = self.decks.raise(p, ground) + ice_over(&self.world, &self.heightmap, p);
         let lift = if self.commander {
             COMMANDER_POLE[1] * self.banner_zoom() + 1.0
         } else {
