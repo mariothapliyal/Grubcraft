@@ -2,9 +2,9 @@
 //!
 //! A finished building with an attack ([`crate::structures::TowerAttack`])
 //! looses a volley of its `shots` each reload at an enemy regiment its side
-//! can see within its range of its walls (further downhill, as for regiments), through
-//! the same volleys as regiments' arrows ([`Combat::loose`]). Its shots are
-//! aimed one by one, so every one lands: how close the target stands makes
+//! can see within its range of its walls (further downhill, as for
+//! regiments), through the same volleys as regiments' arrows
+//! ([`Combat::loose`]). Its shots are aimed one by one, so every one lands: how close the target stands makes
 //! no odds, though a shield wall's front and trees still catch them. A
 //! Choir tower needs power to shoot, and a hasted one reloads faster.
 //!
@@ -68,8 +68,7 @@ use crate::powers::raise_beside;
 use crate::regiments::{RegimentHandle, Regiments, hash_handle};
 use crate::stances::Stances;
 use crate::structures::{
-    MAX_FOOTPRINT, Quirk, SILENCES, StructureHandle, Structures, TOLL, TowerAttack, TowerShot,
-    nearest_point,
+    Quirk, SILENCES, StructureHandle, Structures, TOLL, TowerAttack, TowerShot, nearest_point,
 };
 use crate::terrain::Terrain;
 use crate::veins::within;
@@ -329,10 +328,6 @@ impl Conquest {
     }
 }
 
-/// The furthest a tower's walls stand out from its middle, in tiles (its
-/// footprint's corner).
-const WALLS_OUT: Fx = Fx::from_int(MAX_FOOTPRINT as i32);
-
 /// Regiment slot `j` is dragged [`DRAG_TILES`] toward `to` (a tower's
 /// centre, its walls `radius` out), stopping short of them, where its
 /// block fits, and goes on with its orders from there; not while it is
@@ -372,6 +367,20 @@ fn foe_in_sight(
 }
 
 impl Structures {
+    /// How far from its middle tower slot `i` looks for regiments: no nearer
+    /// than any it reaches ([`Structures::tower_reaches`]).
+    fn search_reach(
+        &self,
+        i: usize,
+        attack: &TowerAttack,
+        combat: &Combat,
+        terrain: &Terrain,
+        vision: &Vision,
+    ) -> Fx {
+        let walls_out = self.block(i).radius();
+        terrain.reach(vision.reach_any(attack.range)) + walls_out + combat.max_step()
+    }
+
     /// The regiment tower slot `i` shoots now, if any (see the module's
     /// order).
     #[allow(clippy::too_many_arguments)]
@@ -402,7 +411,7 @@ impl Structures {
         if let Some(j) = focus.filter(|&j| shootable(j)) {
             return Some(j);
         }
-        let reach = terrain.reach(vision.reach_any(attack.range)) + WALLS_OUT + combat.max_step();
+        let reach = self.search_reach(i, &attack, combat, terrain, vision);
         // Nearest first, but a blast goes for the fullest block first.
         let mut best: Option<(Priority, u16, u64, usize)> = None;
         combat.near_enemies(at, reach, owner, |j| {
@@ -482,7 +491,7 @@ impl Structures {
             return;
         }
         let dir = way.normalized();
-        let reach = terrain.reach(vision.reach_any(attack.range)) + WALLS_OUT + combat.max_step();
+        let reach = self.search_reach(i, attack, combat, terrain, vision);
         let mut behind: [(Fx, usize); MAX_PIERCED] = [(Fx::ZERO, usize::MAX); MAX_PIERCED];
         let mut n = 0;
         let place = placement!(regs, stances);
