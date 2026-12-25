@@ -381,8 +381,8 @@ fn themselves(p: &Person, f: &Facts) -> String {
     let name = p.name();
     let place = &f.place;
     let work = match p.job {
-        Job::Reeve => format!(
-            "{name}, reeve of {place}. I keep the ledger, and everyone in it. You're in it too."
+        Job::Steward => format!(
+            "{name}, steward of {place}. I keep the ledger, and everyone in it. You're in it too."
         ),
         Job::Trader => format!("{name}. I keep a stall. If it's worth having, I've sold it twice."),
         Job::Smith => format!("{name}, smith. Hinges, hoes and spearheads. Mostly spearheads now."),
@@ -391,7 +391,7 @@ fn themselves(p: &Person, f: &Facts) -> String {
         }
         Job::Porter => format!("{name}. If it's heavy and it's going somewhere, I'm under it."),
         Job::Granny => {
-            format!("{name}. I've buried two reeves and outlived four wars. Sit up straight.")
+            format!("{name}. I've buried two stewards and outlived four wars. Sit up straight.")
         }
         Job::Child => return format!("I'm {}! I'm going to be a hero, or a goat.", p.given),
         Job::Dog => return String::new(),
@@ -425,7 +425,7 @@ fn of_you(f: &Facts) -> String {
 /// True things worth knowing, by who would know them.
 fn advice(job: Job, pick: u32) -> &'static str {
     match job {
-        Job::Reeve => one(
+        Job::Steward => one(
             &[
                 "Trade with us often and we'll charge you less. That's all friendship is.",
                 "Touch one hamlet and every hamlet hears of it. Remember that.",
@@ -565,7 +565,7 @@ pub fn bark(job: Job, cue: Cue, hour: Hour, weather: WeatherKind, pick: u32) -> 
                 Job::Porter => one(&["Coming through!", "What's in this, rocks?"], pick),
                 Job::Granny => one(&["Wipe your feet.", "In my day we had two wells."], pick),
                 Job::Child => one(&["You can't catch me!", "I'm the Titan! Raaar!"], pick),
-                Job::Reeve => one(
+                Job::Steward => one(
                     &["That's three sacks short.", "Who left the gate open?"],
                     pick,
                 ),

@@ -343,8 +343,8 @@ impl Villager {
             (Job::Farmer, Spot::Haystack) | (Job::Porter, Spot::Stall) => 5.0,
             (Job::Trader, Spot::Stall) => 8.0,
             (Job::Smith | Job::Granny, Spot::Door) if own => 8.0,
-            (Job::Porter | Job::Reeve, Spot::Door) => 1.5,
-            (Job::Reeve, Spot::Stall) => 2.0,
+            (Job::Porter | Job::Steward, Spot::Door) => 1.5,
+            (Job::Steward, Spot::Stall) => 2.0,
             (_, Spot::Well) => 2.0,
             (_, Spot::Door) if own => 2.0,
             _ => 0.7,
@@ -367,7 +367,7 @@ impl Villager {
         let wet = if a.wet() { 0.4 } else { 0.0 };
         match self.job {
             Job::Farmer | Job::Trader => 0.5 + wet,
-            Job::Child | Job::Smith | Job::Granny | Job::Reeve => 0.25 + wet,
+            Job::Child | Job::Smith | Job::Granny | Job::Steward => 0.25 + wet,
             Job::Porter => 0.35 + wet,
             Job::Dog => 0.0,
         }
@@ -878,7 +878,7 @@ impl Group {
         if one {
             out.sort_by_key(|&k| match self.people[k].job {
                 Job::Trader => 0,
-                Job::Reeve => 1,
+                Job::Steward => 1,
                 _ => 2,
             });
             out.truncate(1);

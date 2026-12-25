@@ -251,12 +251,12 @@ Until now a hamlet's villagers were a handful of nameless figures. Two faults al
 
 ### What a player sees
 
-- **Everybody is somebody.** A Village has 7 people, a Town 11 and the Bazaar 14, each with a name, a trade (reeve, trader, smith, farmer, porter, elder, child, and a dog), a temper and a home they share with kin. They come from the hamlet's site, so every player meets the same people in the same match, and again the next time that map is played.
+- **Everybody is somebody.** A Village has 7 people, a Town 11 and the Bazaar 14, each with a name, a trade (steward, trader, smith, farmer, porter, elder, child, and a dog), a temper and a home they share with kin. They come from the hamlet's site, so every player meets the same people in the same match, and again the next time that map is played.
 - **A day.** They come out at dawn in their own time, work (the farmer at the haystacks, the trader behind a stall, the smith at their own door), stop to talk to each other in twos, gather at the well at dusk and go home at night. One porter walks the watch, and the dog stays out. Children and elders keep in out of rain and snow.
 - **They know your soldiers.** How they take a regiment follows how their hamlet counts its owner. *Friendly:* they wave, and the children run up. *Neutral:* they look it over and go back to work. *Wary:* they stare, and the children and elders are sent in. *Hostile* within 20 tiles: everybody runs home and bars the door, as they do from a fight within 40. An army that stays is soon old news. Their own garrison worries nobody.
 - **They remember.** They cheer a gift, a trade and a creep camp you clear near them. When the hamlet is burnt they come out, once it is quiet, to pick through it and hammer it back together, and cheer when it stands again. A razed Bazaar stays empty.
 - **They speak.** A few words show over one head at a time in each hamlet. The words follow what is happening: your banners, the weather, the hour, a fire.
-- **You can talk to them.** Click a villager, or press **Talk** in the parley panel for the reeve. See [Talking to villagers](08-ui-ux.md#talking-to-villagers).
+- **You can talk to them.** Click a villager, or press **Talk** in the parley panel for the steward. See [Talking to villagers](08-ui-ux.md#talking-to-villagers).
 
 ### How it works
 

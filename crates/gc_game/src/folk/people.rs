@@ -12,7 +12,8 @@ pub use crate::ambient::hamlets::Size;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Job {
     /// Speaks for the hamlet.
-    Reeve,
+    /// Not a "Reeve": that is the champion a Town hires out.
+    Steward,
     /// Keeps a stall.
     Trader,
     Smith,
@@ -26,7 +27,7 @@ pub enum Job {
 
 impl Job {
     pub const ALL: [Job; 8] = [
-        Job::Reeve,
+        Job::Steward,
         Job::Trader,
         Job::Smith,
         Job::Farmer,
@@ -39,7 +40,7 @@ impl Job {
     /// The model's name in the pack.
     pub fn model(self) -> &'static str {
         match self {
-            Job::Reeve => "FolkReeve",
+            Job::Steward => "FolkReeve",
             Job::Trader => "FolkTrader",
             Job::Smith => "FolkSmith",
             Job::Farmer => "FolkFarmer",
@@ -53,7 +54,7 @@ impl Job {
     /// Whom to draw where the pack lacks the job's own model.
     pub fn stand_in(self) -> Job {
         match self {
-            Job::Reeve | Job::Smith | Job::Granny => Job::Farmer,
+            Job::Steward | Job::Smith | Job::Granny => Job::Farmer,
             Job::Trader => Job::Porter,
             other => other,
         }
@@ -67,7 +68,7 @@ impl Job {
     /// The job as it follows a name: "Odda Mudge, smith".
     pub fn word(self) -> &'static str {
         match self {
-            Job::Reeve => "reeve",
+            Job::Steward => "steward",
             Job::Trader => "trader",
             Job::Smith => "smith",
             Job::Farmer => "farmer",
@@ -178,16 +179,16 @@ const DOGS: [&str; 8] = [
     "Gravy", "Bristle", "Scrap", "Turnip", "Bones", "Button", "Sooty", "Crumb",
 ];
 
-/// The jobs in a hamlet of `size`: the reeve always first.
+/// The jobs in a hamlet of `size`: the steward always first.
 pub fn jobs(size: Size) -> &'static [Job] {
     use Job::*;
     match size {
-        Size::Village => &[Reeve, Farmer, Farmer, Granny, Porter, Child, Dog],
+        Size::Village => &[Steward, Farmer, Farmer, Granny, Porter, Child, Dog],
         Size::Town => &[
-            Reeve, Trader, Smith, Farmer, Farmer, Porter, Porter, Granny, Child, Child, Dog,
+            Steward, Trader, Smith, Farmer, Farmer, Porter, Porter, Granny, Child, Child, Dog,
         ],
         Size::Bazaar => &[
-            Reeve, Trader, Trader, Trader, Smith, Farmer, Porter, Porter, Porter, Granny, Child,
+            Steward, Trader, Trader, Trader, Smith, Farmer, Porter, Porter, Porter, Granny, Child,
             Child, Child, Dog,
         ],
     }
@@ -244,7 +245,7 @@ mod tests {
                 let site = (x * 13 + 5, 300 - x * 7);
                 let all = roster(site, size);
                 assert_eq!(all, roster(site, size));
-                assert_eq!(all[0].job, Job::Reeve);
+                assert_eq!(all[0].job, Job::Steward);
                 assert_eq!(all.len(), jobs(size).len());
                 let mut names: Vec<&str> = all.iter().map(|p| p.given).collect();
                 names.sort_unstable();
