@@ -410,13 +410,29 @@ fn out_of_play(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     return mix(c, mix(c, vec3<f32>(luma(c)), 0.3) * 0.8, k);
 }
 
+// The realistic look's shade is deep, and at dusk or by night a shroud over
+// it would be black: ground out of sight keeps a thin cool mist that lifts
+// only what is darker than it, the same at every hour. Ground never seen
+// keeps less than half of it, so the two still tell apart.
+fn out_of_sight_mist(c: vec3<f32>, seen: f32) -> vec3<f32> {
+    if !REAL {
+        return c;
+    }
+    let known = mix(0.45, 1.0, smoothstep(0.15, 0.5, seen)) * (1.0 - smoothstep(0.6, 1.0, seen));
+    let light = 0.055 * known;
+    // Half the ground's own colour, or a wide field of it looks like water.
+    let own = clamp(c / (luma(c) + 1e-4), vec3<f32>(0.6), vec3<f32>(1.5));
+    let tint = mix(vec3<f32>(0.9, 1.0, 1.1), own, 0.5);
+    return c + tint * light * light / (light + luma(c) + 1e-4);
+}
+
 fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
 //#if high
     if g.quality.x < 0.5 || g.quality.y > 0.5 {
         let seen = seen_at(xz);
         let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
         let grey = vec3<f32>(luma(c));
-        return mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen);
+        return out_of_sight_mist(mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen), seen);
     }
     if REAL {
         // Far off, toward the horizon, the air hides more than the shroud:
@@ -450,12 +466,12 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let warm = g.sun_color.rgb / max(luma(g.sun_color.rgb), 0.05);
     let tinted = mix(c, c * clamp(warm, vec3<f32>(0.6), vec3<f32>(1.5)), rim * 0.55);
     let grey = vec3<f32>(luma(tinted));
-    return mix(tinted, grey, out * 0.5) * (1.0 - dark);
+    return out_of_sight_mist(mix(tinted, grey, out * 0.5) * (1.0 - dark), seen);
 //#else
     let seen = seen_at(xz);
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let grey = vec3<f32>(luma(c));
-    return mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen);
+    return out_of_sight_mist(mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen), seen);
 //#endif
 }
 
