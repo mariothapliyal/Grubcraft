@@ -301,7 +301,10 @@ impl RiverPicture {
     ) -> Changed {
         let rivers = world.flood().rivers();
         let n = side as i32;
+        // (A match joined or opened in a hard winter starts frozen.)
+        let mut ice_step = ICE_STEP;
         if self.made_for != Some((side, rivers.stretches())) {
+            ice_step = u8::MAX;
             self.made_for = Some((side, rivers.stretches()));
             self.tiles = (0..n * n)
                 .map(|i| (i % n, i / n))
@@ -319,7 +322,7 @@ impl RiverPicture {
             ice: false,
         };
         std::mem::swap(&mut self.next, &mut self.levels);
-        changed.ice = self.look_at_ice(world.flood(), n, seen);
+        changed.ice = self.look_at_ice(world.flood(), n, ice_step, seen);
         changed
     }
 
@@ -347,12 +350,13 @@ impl RiverPicture {
         }
     }
 
-    /// Let the ice drawn grow or melt towards what bears troops now, and
-    /// its holes open and freeze over; whether any did.
+    /// Let the ice drawn grow or melt by `step` towards what bears troops
+    /// now, and its holes open and freeze over; whether any did.
     fn look_at_ice(
         &mut self,
         flood: &gc_sim::flood::Flood,
         n: i32,
+        step: u8,
         seen: impl Fn((i32, i32)) -> bool,
     ) -> bool {
         let ice = flood.ice();
@@ -362,14 +366,14 @@ impl RiverPicture {
             let tile = &mut self.ice[(y * n + x) as usize];
             let was = *tile;
             tile.ice = if ice.thick() {
-                was.ice.saturating_add(ICE_STEP)
+                was.ice.saturating_add(step)
             } else {
-                was.ice.saturating_sub(ICE_STEP)
+                was.ice.saturating_sub(step)
             };
             tile.hole = if ice.broken(x, y) && (was.hole > 0 || seen((x, y))) {
                 255
             } else {
-                was.hole.saturating_sub(ICE_STEP)
+                was.hole.saturating_sub(step)
             };
             changed |= *tile != was;
         }
@@ -625,6 +629,9 @@ mod tests {
             looks += 1;
         }
         assert_eq!(looks, 32, "grown by degrees");
+        let mut joined = RiverPicture::default();
+        joined.look(&w, 128, |_| true);
+        assert!(joined.ice == picture.ice, "frozen at once for who joins");
         let at = |p: &RiverPicture, x: usize, y: usize| p.ice[y * 128 + x];
         assert_eq!(at(&picture, 50, 64), WaterTile { ice: 255, hole: 0 });
         assert_eq!(at(&picture, 101, 64).ice, 255, "the ford");

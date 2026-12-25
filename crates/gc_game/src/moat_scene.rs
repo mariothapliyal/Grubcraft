@@ -178,7 +178,11 @@ fn moat_scene() {
             }
         }
         if winter && t == HEAVY_AT * TICKS_PER_SECOND {
-            out.push(set_down(heavy, HEAVY));
+            let ice = world.flood().ice().tiles();
+            let off = |t: &(i32, i32)| (t.0 - HEAVY.0).pow(2) + (t.1 - HEAVY.1).pow(2);
+            let at = ice.min_by_key(off).expect("a deep river");
+            println!("onto the ice at {at:?}");
+            out.push(set_down(heavy, at));
         }
         let stats = rec.tick(&mut world, &out);
         if stats.commands_rejected > 0 {
