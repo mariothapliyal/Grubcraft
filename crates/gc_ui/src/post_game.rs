@@ -291,7 +291,12 @@ impl PostGameScreen {
         };
         // Room for the title: the panel less the length text on the right.
         let room = (p.w - 48 - 160 - 40).max(64);
-        let scale = if l.tabs[0].y - p.y >= TALL_HEAD { 3 } else { 2 };
+        let great = l.tabs[0].y - p.y >= TALL_HEAD;
+        let scale = if great && text_width(&self.data.headline, 3) <= room {
+            3
+        } else {
+            2
+        };
         let title = fit(&self.data.headline, scale, room);
         ui.banner_in(p.x + 8, p.y + 6, scale, &title, ink);
         let length = format!("Match length {}", clock(self.data.length_secs));
@@ -864,6 +869,18 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_long_headline_is_smaller_rather_than_cut() {
+        for headline in ["Victory", "Victory - The attackers held the keep"] {
+            let mut d = data();
+            d.headline = headline.into();
+            let mut s = PostGameScreen::new(d);
+            let mut ui = Ui::new();
+            frame(&mut s, &mut ui, (1024, 768), UiInput::default());
+            assert!(text_of(&ui).contains(headline), "{headline}");
         }
     }
 
