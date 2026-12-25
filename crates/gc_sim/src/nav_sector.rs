@@ -21,10 +21,9 @@ use super::{NONE, SECTOR, WALL_COST};
 const FRAMED: usize = SECTOR as usize + 2;
 /// The most one step can cost: a diagonal between two of the dearest cells.
 const MAX_STEP: usize = 7 * 2 * (u8::MAX as usize + WALL_COST as usize);
-/// Buckets in the ring: a power of two above [`MAX_STEP`], so the costs
+/// Buckets in the ring: the power of two above [`MAX_STEP`], so the costs
 /// waiting at any time never share a bucket.
-const BUCKETS: usize = 8192;
-const _: () = assert!(BUCKETS > MAX_STEP && BUCKETS.is_power_of_two());
+const BUCKETS: usize = (MAX_STEP + 1).next_power_of_two();
 /// Cells that can ever wait in one search: each cell is crossed once and
 /// offers itself to its eight neighbours.
 const WAITING: usize = (SECTOR * SECTOR) as usize * 8 + 1;
