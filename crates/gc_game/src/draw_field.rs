@@ -376,6 +376,7 @@ impl Running {
                             },
                             ..Default::default()
                         };
+                        let model = art.dressed(model, c.look);
                         if settled {
                             art.buckets.push_settled(model, spot, body);
                         } else {

@@ -99,7 +99,7 @@ impl UnitTable {
             points: units.iter().map(|u| u32::from(u.points)).collect(),
             models: models.map_or_else(Vec::new, |m| {
                 (units.iter())
-                    .map(|u| m.by_name(creeps::model_name(u.name())))
+                    .map(|u| creeps::model_of(m, u.name()))
                     .collect()
             }),
             roles: Vec::new(),
