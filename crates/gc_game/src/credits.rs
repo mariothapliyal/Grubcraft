@@ -19,11 +19,12 @@ pub fn lines() -> Vec<String> {
         if cells.len() < 3 || cells[0].starts_with("---") || matches!(cells[0], "Asset" | "Model") {
             continue;
         }
-        // A licence column holds "CC..." or "SIL OFL" (possibly as a Markdown link).
+        // A licence column holds "CC...", "OGA-BY", "MIT" or "SIL OFL"
+        // (possibly as a Markdown link).
         let licence = cells
             .iter()
             .skip(2)
-            .find(|c| c.contains("CC") || c.contains("OFL"))
+            .find(|c| ["CC", "OGA-BY", "MIT", "OFL"].iter().any(|l| c.contains(l)))
             .map(|c| strip_link(c));
         let mut text = format!("{}, by {}", strip_link(cells[0]), strip_link(cells[1]));
         if let Some(l) = licence {
@@ -66,6 +67,9 @@ mod tests {
             "Quaternius",
             "CDmir",
             "Delapouite",
+            "InspectorJ",
+            "Michel Baradari",
+            "will_leamon",
         ] {
             assert!(
                 lines.iter().any(|l| l.contains(author)),

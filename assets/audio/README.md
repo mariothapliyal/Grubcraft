@@ -1,8 +1,41 @@
 # Audio assets
 
-`sounds.gcsnd` is the game's whole sound bank: 100 sounds (synthesised effects, battle cries and unit voice lines layered from recordings, blows, weather, habitat, fire and battle-layer beds, and 9 music loops; the list is `SoundId` in `crates/gc_audio/src/bank.rs`), compressed as IMA ADPCM (about 3.3 MB). The game embeds it with `include_bytes!` (`crates/gc_game/src/sounds.rs`).
+Two banks make up the game's sound, both compressed as IMA ADPCM and embedded in the game (`crates/gc_art`):
 
-## Where the sounds come from
+- `recorded.gcsnd` (about 50 MB): real recordings and music played on sampled instruments, in several takes of each sound, and in stereo where it matters. What the player hears is nearly all from here.
+- `sounds.gcsnd` (about 3.3 MB): the older bank, synthesised or layered by `tools/gc_sfx`. A sound in both is played from the recordings (`Bank::over`); the unit voice lines, the Shard Choir's cries, the rout and rally cries and whatever has no recording come from here.
+
+The list of sounds is `SoundId` in `crates/gc_audio/src/bank.rs`.
+
+## The recordings
+
+Every source, its author, licence and page is in [SOURCES.md](SOURCES.md); the ones that need a credit are on the credits screen through `CREDITS.md`. Most are Freesound clips from the FSD50K set and packs from OpenGameArt.org.
+
+They are cut, levelled and layered outside git, because the sources are gigabytes. In the project's shared folder, `assets-src/sound-upgrade/`:
+
+| File | What it does |
+|---|---|
+| `clips.py`, `clips_table.py` | One short recipe for each sound: which recordings, how they are cut and layered. Writes `Name-1.wav`, `Name-2.wav`... |
+| `music.py`, `drums.py` | The nine pieces of music as notes, played on the MuseScore General soundfont |
+| `credits.py` | The tables in `CREDITS.md` and `SOURCES.md` |
+
+To pack a folder of finished 16-bit WAV files into the bank:
+
+```text
+cargo run --release -p gc_sfx -- --recorded DIR   # writes recorded.gcsnd and its manifest
+```
+
+- A file is named after its `SoundId`; `Clash-1.wav`, `Clash-2.wav` are takes, and the mixer never plays the same take twice running. A sound with several takes is also sped up or slowed by up to 5% and made up to 1.5 dB louder or softer each time.
+- Beds and music loop; the recipes lay a bed on a ring of 24 seconds, so there is no seam. A theme's calm and battle layers must be the same length.
+- `gc_sfx -- --check` (CI) only checks that the bank is the one its manifest was written with, since the sources aren't in git.
+
+## Room and distance
+
+The mixer (`crates/gc_audio/src/mixer.rs`) gives a placed sound to both ears: the far ear hears it later, softer and duller. Everything also goes to a reverb (`reverb.rs`), more the further off it is. `Command::Room` sets how the place answers: its size, how bright it is, how much of it is heard, and an echo from far hills. The game sets it from the land and the buildings round the camera (`crates/gc_game/src/sounds/place.rs`). The mix ends in a compressor and a limiter, so a great battle is loud without breaking up.
+
+To hear a real match without a sound card, run the game with `GC_SOUND_LOG=PATH`: it writes the mixer's commands, with their times, to PATH. Then `cargo run --release -p gc_audio --example render_log -- assets/audio/recorded.gcsnd,assets/audio/sounds.gcsnd PATH out.wav` mixes them.
+
+## Where the synthesised sounds come from
 
 The music, the battle sounds and the UI clicks are **synthesised by `tools/gc_sfx`** (`tools/gc_sfx/src/synth.rs`): original work, released with the rest of the game, with no licence to track.
 
@@ -18,6 +51,8 @@ cargo run -p gc_sfx -- --wav out/   # also writes each sound as a WAV file to li
 Commit the rewritten `sounds.gcsnd` and its `sounds.manifest` (baker version, bank hash and size) with the change. The tool reads the recordings from `assets-src/voices/` wherever it is run from. CI runs `cargo run -p gc_sfx -- --check`, which re-synthesises the bank and fails if it differs from the committed bank or manifest, so a recipe edit without a rewrite is caught. If a change to the `gc_sfx` tool itself (not a recipe) changes the bytes, bump `BAKER_VERSION` in `tools/gc_sfx/src/main.rs`.
 
 ## Catalogue
+
+Lengths and descriptions are of the synthesised bank; a recorded take may be longer.
 
 | Sound | Length | When it plays |
 |---|---|---|
@@ -126,11 +161,3 @@ All downloaded from OpenGameArt.org on 2026-10-16. The files are in `assets-src/
 | `bell-dings-pwl/` | Bell dings/chimes | PWL | CC0 (public domain) | Shard Choir: bells under the chord |
 
 How a cry is made (`tools/gc_sfx/src/voices.rs` and `cries.rs`): each take is cut, pitched (the speed changes with it, like a tape) and sometimes bent over its length, then several copies of each shout are layered with small differences in start (up to 0.25-0.7 s), pitch (up to 1.5-2 semitones) and loudness, so a regiment sounds like many soldiers and not one. The layer is filtered, thickened with quick echoes and squashed gently. The Brood's takes are pitched up and chopped at 19-28 Hz like mandibles over a hiss; the Shard Choir's chant is pitched up to A4 and above in an open or major chord with a few voices a hair apart, over real bell recordings and a synthesised glass ring; the Carrion Concord's are pitched down, band-limited and laid over bone knocks (synthesised).
-
-## CC0 recordings on hand
-
-The Kenney sound packs (Impact Sounds 130, RPG Audio 50, Interface Sounds 100, all CC0, `.ogg`) are downloaded into `assets-src/kenney/` for a later swap. **None are in the bank yet:** the synthesised clips stay until someone can listen to the candidates, because swapping blind could make things worse. Licence evidence is in `assets-src/MANIFEST.md`.
-
-## Swapping in recorded sounds later
-
-The bank only holds mono 16-bit clips with a sample rate and a loop flag. `gc_sfx` reads 16-bit PCM WAV (convert `.ogg`, `.flac` and `.mp3` once with `ffmpeg -i X -ac 1 -ar 44100 -c:a pcm_s16le X.wav` and commit the WAV beside the original; `voices.rs` has the reader, the pitching and layering). To use a recording (a CC0 pack, a friend's voice), decode it to samples in `gc_sfx`, put it in place of the synthesised clip, and record its source and licence in a table here. Music loops must stay the same length as each other so the layers remain in step.

@@ -811,9 +811,14 @@ fn open_audio() -> Result<Audio, gc_audio::AudioError> {
     if let Ok(path) = std::env::var("GC_SOUND_LOG") {
         return Audio::log(&path).map_err(|e| gc_audio::AudioError::Device(e.to_string()));
     }
-    Bank::parse(gc_art::sounds())
-        .map_err(gc_audio::AudioError::from)
-        .and_then(Audio::start)
+    Audio::start(sound_bank()?)
+}
+
+/// Every sound of the game: the real recordings, and under them the
+/// synthesised sounds nothing was recorded for.
+fn sound_bank() -> Result<Bank<'static>, gc_audio::BankError> {
+    let made = Bank::parse(gc_art::sounds())?;
+    Ok(Bank::parse(gc_art::recorded_sounds())?.over(made))
 }
 
 impl Sounds {
@@ -2365,13 +2370,13 @@ mod tests {
 
     #[test]
     fn embedded_sound_bank_is_complete() {
-        let bank = Bank::parse(gc_art::sounds()).expect("embedded sound bank parses");
+        let bank = sound_bank().expect("the embedded sound banks parse");
         bank.require_all().expect("every sound is present");
     }
 
     #[test]
     fn every_voice_line_fits_its_slot_and_every_theme_is_in_step() {
-        let bank = Bank::parse(gc_art::sounds()).expect("embedded sound bank parses");
+        let bank = sound_bank().expect("the embedded sound banks parse");
         let seconds = |id: SoundId| {
             let clip = bank.clip(id).expect("in the bank");
             clip.samples as f32 / clip.rate as f32
