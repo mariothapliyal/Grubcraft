@@ -6,10 +6,71 @@
 //! Only a picture: the simulation knows the cocoon (`World::cocoon_of`),
 //! and nothing here can change a match or a replay.
 
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use gc_render::BoxInstance;
+use gc_sim::RegimentHandle;
 use glam::Vec2;
+
+use crate::props::Prop;
+
+/// How long a split sac lies where its soldier climbed out, in seconds, and
+/// how much of that it takes to sink away.
+const HUSK_LIES: f32 = 7.0;
+const HUSK_SINKS: f32 = 1.5;
+/// How deep it sinks, in tiles, and how many lie at once.
+const HUSK_DEEP: f32 = 0.7;
+const MAX_HUSKS: usize = 512;
+
+/// The sacs a hatching leaves behind, split and empty. Only what was drawn
+/// is remembered, so nothing shows of a hatching nobody saw.
+#[derive(Default)]
+pub struct Husks {
+    /// The sacs drawn last of each regiment in its cocoon, and whether any
+    /// was this frame.
+    sacs: HashMap<RegimentHandle, (bool, Vec<Prop>)>,
+    lying: Vec<(f32, Prop)>,
+}
+
+impl Husks {
+    /// Where to note regiment `h`'s sacs as they are drawn this frame.
+    pub fn sacs(&mut self, h: RegimentHandle) -> &mut Vec<Prop> {
+        let (drawn, sacs) = self.sacs.entry(h).or_default();
+        *drawn = true;
+        sacs.clear();
+        sacs
+    }
+
+    /// Regiment `h` is drawn as soldiers: if it was sacs, they lie split
+    /// from `now` on.
+    pub fn hatched(&mut self, h: RegimentHandle, now: f32) {
+        if let Some((_, sacs)) = self.sacs.remove(&h) {
+            let room = MAX_HUSKS.saturating_sub(self.lying.len());
+            let husks = sacs.into_iter().take(room);
+            self.lying.extend(husks.map(|p| (now, p)));
+        }
+    }
+
+    /// The husks lying at `now`, once every regiment of the frame is drawn.
+    pub fn lying(&mut self, now: f32) -> impl Iterator<Item = Prop> + '_ {
+        (self.sacs).retain(|_, (drawn, _)| std::mem::take(drawn));
+        (self.lying).retain(|&(born, _)| (0.0..HUSK_LIES).contains(&(now - born)));
+        self.lying.iter().map(move |&(born, p)| {
+            let sunk = ((now - born - HUSK_LIES + HUSK_SINKS) / HUSK_SINKS).max(0.0);
+            Prop {
+                lift: p.lift - HUSK_DEEP * sunk * sunk,
+                highlight: 0,
+                ..p
+            }
+        })
+    }
+
+    pub fn clear(&mut self) {
+        self.sacs.clear();
+        self.lying.clear();
+    }
+}
 
 /// The sac's silk, with a little of the team's colour worked in.
 const SILK: [u8; 3] = [228, 232, 205];
@@ -110,6 +171,28 @@ mod tests {
         assert!(hi > lo, "it breathes");
         assert!(lo >= 0.5 * (1.0 - PULSE_DEPTH) - 1e-4 && hi <= 0.5 * (1.0 + PULSE_DEPTH) + 1e-4);
         assert_ne!(at(0.0, 0.3)[0].size, at(0.5, 0.3)[0].size, "not in step");
+    }
+
+    #[test]
+    fn a_hatching_leaves_its_sacs_split_for_a_while() {
+        let h = RegimentHandle {
+            index: 3,
+            generation: 1,
+        };
+        let mut husks = Husks::default();
+        husks.sacs(h).push(Prop::at(Vec2::new(4.0, 5.0)));
+        assert_eq!(husks.lying(1.0).count(), 0, "not hatched yet");
+        husks.hatched(h, 1.1);
+        assert_eq!(husks.lying(1.1).count(), 1);
+        let last = husks.lying(1.0 + HUSK_LIES).next().expect("still there");
+        assert!(last.lift < -0.4, "it sinks away");
+        assert_eq!(husks.lying(1.2 + HUSK_LIES).count(), 0);
+        // One that was not drawn the frame before leaves nothing.
+        husks.sacs(h).push(Prop::at(Vec2::ZERO));
+        assert_eq!(husks.lying(20.0).count(), 0);
+        assert_eq!(husks.lying(20.1).count(), 0);
+        husks.hatched(h, 20.2);
+        assert_eq!(husks.lying(20.2).count(), 0);
     }
 
     #[test]

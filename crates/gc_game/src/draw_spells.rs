@@ -166,6 +166,19 @@ impl Running {
         self.renderer.set_spells(sigils, ribbons);
     }
 
+    /// The split sacs that lie where a regiment of the Brood hatched.
+    pub(crate) fn push_husks(&mut self) {
+        let husks = self.husks.lying(self.puppets.time());
+        let Some((model, art)) = (self.art.as_mut()).and_then(|art| Some((art.props.husk?, art)))
+        else {
+            return;
+        };
+        for prop in husks {
+            let ground = self.heightmap.drawn_height(prop.pos.x, prop.pos.y);
+            crate::props::put(art, model, prop, ground);
+        }
+    }
+
     /// The clock everything in the air moves by.
     pub(crate) fn atmosphere_seconds(&self) -> f32 {
         self.last_frame

@@ -736,7 +736,7 @@ impl Live {
                 if b.at(t, 0.0) {
                     b.fx.flash(at + chest, GOLD, 18.0, 3.0, 0.8, 8.0);
                     b.fx.starburst(at + chest, GOLD, 70.0, 10.0);
-                    b.fx.dust_burst(at, 2.5, 12.0, EARTH);
+                    b.fx.dust_cloud(at, 1.6, 4.0, EARTH);
                 }
                 b.wave(at, 20.0, ember, t, 0.0, 1.1);
                 let sun = swell(t, 0.3, end, 2.0) * (0.5 + 0.5 * (1.0 - smooth(2.0, 5.0, t)));

@@ -424,6 +424,7 @@ impl App {
             said_left_out: false,
             effects: effects::Field::new(opts.fx),
             spells: crate::spells::Spells::default(),
+            husks: crate::cocoon::Husks::default(),
             wakes: Vec::new(),
             lights: lights::Lights::default(),
             haze: haze::Haze::default(),

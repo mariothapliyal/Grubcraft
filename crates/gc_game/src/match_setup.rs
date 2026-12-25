@@ -507,6 +507,7 @@ impl Running {
             said_left_out,
             effects,
             spells,
+            husks,
             lights,
             haze,
             ambient,
@@ -695,6 +696,7 @@ impl Running {
         *said_left_out = false;
         effects.clear();
         spells.clear();
+        husks.clear();
         lights.clear();
         haze.clear();
         ambient.felling.reset();

@@ -942,6 +942,8 @@ struct Running {
     effects: effects::Field,
     /// The shapes of the abilities and powers at work.
     spells: spells::Spells,
+    /// The split sacs of the Brood's hatchings.
+    husks: cocoon::Husks,
     /// What this frame's shots draw behind them in the air.
     wakes: Vec<gc_render::Ribbon>,
     /// The lamps and fires that light the ground at night.
@@ -2352,6 +2354,9 @@ impl Running {
             }
             // A cocooned regiment is drawn as sacs, not its model.
             let cocooned = self.world.regiments.cocoon_of(r.handle).is_some();
+            if !cocooned {
+                self.husks.hatched(r.handle, self.puppets.time());
+            }
             if embodied == Some(r.handle) {
                 // The eye's own body is not drawn, but its puppets must keep
                 // updating or the foe in front of it loses its partner.
@@ -2652,7 +2657,7 @@ impl Running {
             let time = self.puppets.time();
             let mut cocoon = (self.art.as_mut())
                 .filter(|_| cocooned)
-                .and_then(|art| Some((art.props.cocoon?, art)));
+                .and_then(|art| Some((art.props.cocoon?, art, self.husks.sacs(r.handle))));
             let heightmap = &self.heightmap;
             let sac_size = ((file_spacing * 0.7).clamp(0.3, 0.6), SOLDIER_HEIGHT * 0.75);
             self.puppets.update_on(
@@ -2662,7 +2667,7 @@ impl Running {
                 firm(r.owner, block.centre, extent),
                 deck,
                 |s, _| {
-                    if let Some((model, art)) = &mut cocoon {
+                    if let Some((model, art, sacs)) = &mut cocoon {
                         let ground = heightmap.drawn_height(s.pos.x, s.pos.y);
                         let prop = props::Prop {
                             facing: s.facing,
@@ -2673,6 +2678,7 @@ impl Running {
                             ..props::Prop::at(s.pos)
                         };
                         if props::put(art, *model, prop, ground) {
+                            sacs.push(prop);
                             return;
                         }
                     }
@@ -2703,6 +2709,7 @@ impl Running {
         if !self.commander && !viewing {
             self.push_corpses(&cull);
         }
+        self.push_husks();
         if let (Some(stage), Some(art)) = (&self.viewer, &mut self.art) {
             stage.push(art, &mut self.instances, color_of(&self.parties, HUMAN));
         }

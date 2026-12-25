@@ -47,6 +47,7 @@ const MORALE: [(Model, &str); 3] = [
 ];
 const ARROW: &str = "Shots";
 const COCOON: &str = "Cocoon";
+const HUSK: &str = "Cocoon Hatched";
 const RAFT: &str = "Raft";
 /// By `siege::Style`: timber, stone, bone, crystal and shell.
 const CHIPS: [[&str; 3]; 5] = [
@@ -86,6 +87,8 @@ pub struct Props {
     pub missiles: [Option<usize>; Missile::ALL.len()],
     /// A soldier of the Brood in his cocoon.
     pub cocoon: Option<usize>,
+    /// What he leaves when he hatches.
+    pub husk: Option<usize>,
     pub raft: Option<usize>,
     pub chips: [[Option<usize>; 3]; 5],
 }
@@ -108,6 +111,7 @@ impl Props {
             arrow: find(ARROW),
             missiles: Missile::ALL.map(|m| find(m.model())),
             cocoon: find(COCOON),
+            husk: find(HUSK),
             raft: find(RAFT),
             chips: CHIPS.map(|of| of.map(&find)),
         }
