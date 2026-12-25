@@ -196,6 +196,7 @@ fn running(fx: &mut Effects, at: impl Fn(usize) -> Vec3, dt: f32) {
     fx.flames(at(16), 0.9, dt);
     fx.smoke(at(16), 0.9, 0.9, dt);
     fx.embers(at(16), 0.6, 10.0 * dt);
+    fx.acid_pool(at(18), 1.0, 1.0, dt);
 }
 
 /// The effects that go off once, at stations 0 and 1 and 4 to 9.
@@ -215,4 +216,8 @@ fn one_shots(fx: &mut Effects, at: impl Fn(usize, f32) -> Vec3) {
     fx.hit(at(8, chest), dir, HitStyle::Ember, true, 1.0);
     fx.debris(at(9, 0.2), [110, 104, 96], 14.0, 1.0);
     fx.blast(at(14, 0.0), 2.0);
+    fx.fire_hit(at(17, 0.6));
+    fx.shards(at(19, 0.5), Vec3::Y, 24.0);
+    fx.splash(at(20, 0.0), 1.2);
+    fx.wade(at(21, 0.0), Vec2::X, 2.5);
 }

@@ -10,16 +10,20 @@ use gc_render::BoxInstance;
 use gc_sim::council::{self, Move, STONES, UnderWay, stone_at, stone_lands};
 use gc_sim::events::Event;
 use gc_sim::{Command, PlayerId, Refusal, TICKS_PER_SECOND};
-use gc_ui::council::CouncilButton;
+use gc_ui::council::{CouncilButton, Form};
 use gc_ui::hud::{HudInput, SlotState};
 use gc_ui::icons::Icon;
 use gc_ui::news::News;
+use gc_ui::ui::theme;
 use glam::{Vec2, Vec3};
 
 use crate::camp_marks::push_dashed_ring;
 use crate::faction_powers::cooling_secs;
 use crate::hud::Armed;
+use crate::missiles::Missile;
+use crate::props::{self, Prop};
 use crate::siege_names::mid;
+use crate::siege_ui::Beat;
 use crate::{Running, buildings, color_of, field, from_fx_vec, fx_vec, spread_hash};
 
 /// How long a stone or an arrow is seen in the air before it lands, ticks,
@@ -35,6 +39,9 @@ const STONE_BLOCKS: [([f32; 3], [u8; 4], f32, f32); 3] = [
     ([0.5, 0.46, 0.44], [78, 72, 66, 0], 0.8, 0.06),
     ([0.36, 0.6, 0.38], [104, 97, 88, 0], 1.7, 0.0),
 ];
+/// How much larger than its model a stone is drawn: about as large as those
+/// blocks.
+const STONE_MODEL_SCALE: f32 = 1.6;
 const ARROW_FLIGHT: f32 = 1.3 * TICKS_PER_SECOND as f32;
 const ARROW_FROM: f32 = 26.0;
 const ARROW_ARC: f32 = 8.0;
@@ -137,13 +144,13 @@ pub fn tip(what: Move) -> String {
     }
 }
 
-/// A button's second line: the price, or what holds the move back.
-pub fn detail(what: Move, held: Result<(), Refusal>, cooling: u32, armed: bool) -> String {
-    let (grub, marrow) = what.cost();
+/// What holds a move back, or what to do while it is aimed; empty when only
+/// its price stands on its button.
+pub fn detail(held: Result<(), Refusal>, cooling: u32, armed: bool) -> String {
     match held {
         _ if armed => "Pick a place".into(),
         Err(Refusal::Cooling) => format!("Ready in {} s", cooling_secs(cooling)),
-        Ok(()) | Err(Refusal::Price) => format!("{grub} Grub {marrow} Marrow"),
+        Ok(()) | Err(Refusal::Price) => String::new(),
         Err(_) => "Not now".into(),
     }
 }
@@ -201,18 +208,20 @@ pub(crate) fn fallen_line(names: &[&str]) -> String {
     }
 }
 
-/// A move under way, for the Siege panel, `left` ticks from its end; none
-/// for one there is nothing to wait for.
-pub fn under_way_line(u: &UnderWay, now: u32) -> String {
+/// A move under way, for the Siege panel: how long it has to go, and for a
+/// mine how far the defenders have dug it out.
+pub fn under_way_beat(u: &UnderWay, now: u32) -> Beat {
     let left = cooling_secs(u.until().saturating_sub(now));
-    if u.what == Move::Mine && u.dug > 0 {
-        return format!(
-            "Mine: {left} s, dug out {}/{}",
-            u.dug,
-            council::COUNTERMINE_SECS
-        );
-    }
-    format!("{}: {left} s", name(u.what))
+    let value = if u.what == Move::Mine && u.dug > 0 {
+        format!("{left} s, dug out {}/{}", u.dug, council::COUNTERMINE_SECS)
+    } else {
+        format!("{left} s")
+    };
+    let label = match u.what {
+        Move::Mine => "Mine",
+        what => name(what),
+    };
+    Beat::new(picture(u.what), label, value, theme::WAVER_INK)
 }
 
 /// The seconds of the storm `u` with arrows landing within `ticks`.
@@ -252,8 +261,9 @@ impl Running {
     }
 
     /// Draw the council's buttons down from `at` (x, y and width), and carry out a click.
-    pub(crate) fn run_council(&mut self, at: (i32, i32, i32), input: HudInput) {
+    pub(crate) fn run_council(&mut self, at: (i32, i32, i32), form: Form, input: HudInput) {
         let side = self.sandbox.side;
+        let (grub, marrow) = (self.world.economy()).map_or((0, 0), |e| e.store(side));
         let now: Vec<(Move, String, String, SlotState, f32)> = (0..self.council_buttons())
             .filter_map(|k| self.council_move(k))
             .map(|m| {
@@ -268,7 +278,7 @@ impl Running {
                 let whole = (m.cooldown_secs() * TICKS_PER_SECOND) as f32;
                 (
                     m,
-                    detail(m, held, cooling, armed),
+                    detail(held, cooling, armed),
                     tip(m),
                     state,
                     cooling as f32 / whole,
@@ -276,16 +286,21 @@ impl Running {
             })
             .collect();
         let buttons: Vec<CouncilButton> = (now.iter())
-            .map(|(m, detail, tip, state, resting)| CouncilButton {
-                name: name(*m),
-                detail,
-                tip,
-                icon: picture(*m),
-                state: *state,
-                resting: *resting,
+            .map(|(m, detail, tip, state, resting)| {
+                let price: [u32; 2] = m.cost().into();
+                CouncilButton {
+                    name: name(*m),
+                    price,
+                    short: [grub < price[0], marrow < price[1]],
+                    detail,
+                    tip,
+                    icon: picture(*m),
+                    state: *state,
+                    resting: *resting,
+                }
             })
             .collect();
-        let clicked = (self.hud.council).frame(&mut self.hud.draw, at, input, &buttons);
+        let clicked = (self.hud.council).frame(&mut self.hud.draw, at, form, input, &buttons);
         if let Some(slot) = clicked {
             self.council_press(slot);
         }
@@ -437,18 +452,32 @@ impl Running {
                         let to = from_fx_vec(stone_at(u.at, u.since, k));
                         let pos = to + back * STONE_FROM * left;
                         let lift = STONE_ARC * (std::f32::consts::PI * left).sin();
-                        for (size, color, turn, up) in STONE_BLOCKS {
+                        let floor = self.heightmap.drawn_height(pos.x, pos.y);
+                        let high = Vec3::new(pos.x, floor + lift + 0.3, pos.y);
+                        self.effects.fire_trail(high, 0.45, dt);
+                        let turn = now * 0.3 + k as f32;
+                        if let Some(art) = self.art.as_mut()
+                            && let Some(model) = art.props.missiles[Missile::Stone as usize]
+                        {
+                            let prop = Prop {
+                                facing: Vec2::from_angle(turn),
+                                lift: lift + 0.3,
+                                scale: STONE_MODEL_SCALE,
+                                ..Prop::at(pos)
+                            };
+                            if props::put(art, model, prop, floor) {
+                                continue;
+                            }
+                        }
+                        for (size, color, round, up) in STONE_BLOCKS {
                             self.instances.push(BoxInstance {
                                 pos: pos.to_array(),
-                                facing: Vec2::from_angle(now * 0.3 + k as f32 + turn).to_array(),
+                                facing: Vec2::from_angle(turn + round).to_array(),
                                 size,
                                 color,
                                 lift: lift + up,
                             });
                         }
-                        let high = self.heightmap.height_at(pos.x, pos.y) + lift + 0.3;
-                        self.effects
-                            .fire_trail(Vec3::new(pos.x, high, pos.y), 0.45, dt);
                     }
                 }
                 Move::ArrowStorm => {
@@ -464,12 +493,31 @@ impl Running {
                             if !(0.0..1.0).contains(&left) {
                                 continue;
                             }
+                            let pos = to + back * ARROW_FROM * left;
+                            let along = std::f32::consts::PI * left;
+                            let lift = ARROW_ARC * along.sin();
+                            if let Some(art) = self.art.as_mut()
+                                && let Some(model) = art.props.arrow
+                            {
+                                let climb =
+                                    -ARROW_ARC * std::f32::consts::PI / ARROW_FROM * along.cos();
+                                let prop = Prop {
+                                    facing: -back,
+                                    pitch: climb.atan(),
+                                    lift,
+                                    ..Prop::at(pos)
+                                };
+                                let floor = self.heightmap.drawn_height(pos.x, pos.y);
+                                if props::put(art, model, prop, floor) {
+                                    continue;
+                                }
+                            }
                             self.instances.push(BoxInstance {
-                                pos: (to + back * ARROW_FROM * left).to_array(),
+                                pos: pos.to_array(),
                                 facing: (-back).to_array(),
                                 size: field::ARROW_SIZE,
                                 color: field::ARROW_COLOR,
-                                lift: ARROW_ARC * (std::f32::consts::PI * left).sin(),
+                                lift,
                             });
                         }
                     }
@@ -636,10 +684,10 @@ mod tests {
 
     #[test]
     fn a_button_says_the_price_or_what_holds_it_back() {
-        let m = Move::Bombardment;
-        assert_eq!(detail(m, Ok(()), 0, false), "3500 Grub 400 Marrow");
-        assert_eq!(detail(m, Err(Refusal::Cooling), 21, false), "Ready in 2 s");
-        assert_eq!(detail(m, Ok(()), 0, true), "Pick a place");
+        assert_eq!(detail(Ok(()), 0, false), "");
+        assert_eq!(detail(Err(Refusal::Price), 0, false), "");
+        assert_eq!(detail(Err(Refusal::Cooling), 21, false), "Ready in 2 s");
+        assert_eq!(detail(Ok(()), 0, true), "Pick a place");
     }
 
     #[test]

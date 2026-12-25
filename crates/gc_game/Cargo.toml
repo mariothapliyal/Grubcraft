@@ -35,6 +35,7 @@ gc_net.workspace = true
 gc_platform.workspace = true
 gc_render.workspace = true
 gc_replay.workspace = true
+gc_scroll.workspace = true
 gc_sim.workspace = true
 gc_ui.workspace = true
 glam.workspace = true

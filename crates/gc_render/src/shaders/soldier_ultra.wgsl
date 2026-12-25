@@ -97,9 +97,13 @@ fn ud_rnm(base: vec3<f32>, detail: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
-    let a = textureSample(materials_srgb, material_sampler, in.uv, in.layer);
-    let b = textureSample(materials_linear, material_sampler, in.uv, in.layer + 1);
-    let e = textureSample(materials_srgb, material_sampler, in.uv, in.layer + 2);
+    // Derivatives of the atlas coordinate, in uniform flow.
+    let uv_dx = dpdx(in.uv) * finer();
+    let uv_dy = dpdy(in.uv) * finer();
+    let maps = material_maps(in.maps, in.uv, uv_dx, uv_dy);
+    let a = maps.a;
+    let b = maps.b;
+    let e = maps.e;
     let grey = dot(a.rgb, vec3<f32>(0.3, 0.59, 0.11));
     let beacon = max(in.tone - BEACON_TONE, 0.0);
     let tone = select(in.tone, 0.0, in.tone >= BEACON_TONE);
@@ -108,6 +112,12 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         in.team_color * min(grey * 1.25, 1.2) * tone_mul(tone / 3.0),
         a.a,
     );
+    var shine = e.rgb;
+    if REAL {
+        let worn = side_worn(albedo, shine, in.maps, in.team_color, tone, e.a, a.a);
+        albedo = worn.albedo;
+        shine = worn.shine;
+    }
     var nxy = b.xy * 2.0 - 1.0;
     var rough = b.w;
     var ao = b.z;
@@ -115,9 +125,7 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     let t = normalize(in.tangent.xyz - n0 * dot(n0, in.tangent.xyz) + vec3<f32>(1e-5, 0.0, 0.0));
     let bt = cross(n0, t) * select(-1.0, 1.0, in.tangent.w >= 0.0);
 
-    // Derivatives of the atlas coordinate and the place, in uniform flow.
-    let uv_dx = dpdx(in.uv);
-    let uv_dy = dpdy(in.uv);
+    // Derivatives of the place, in uniform flow.
     let wp_dx = dpdx(in.world);
     let wp_dy = dpdy(in.world);
 
@@ -138,7 +146,7 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         class_a = 0u;
         class_b = 0u;
         share_b = 0.0;
-        let material = u32(in.layer / 3);
+        let material = in.maps >> 16u;
         if fade > 0.0 && material < textureNumLayers(unit_classes) {
             let side = vec2<i32>(textureDimensions(unit_classes));
             let at = clamp(vec2<i32>(floor(in.uv * vec2<f32>(side))), vec2<i32>(0), side - vec2<i32>(1));
@@ -254,13 +262,13 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     albedo = hem.rgb;
     rough = hem.a;
     let dry = albedo;
-    let soaked = drench(n) * (1.0 - e.a);
-    albedo = albedo * (1.0 - WET_DARK * soaked * (1.0 - 0.5 * a.a));
-    rough = mix(rough, min(rough, 0.3), soaked * 0.7);
+    let soaked = soak_model(albedo, rough, drench(n) * (1.0 - e.a), a.a);
+    albedo = soaked.rgb;
+    rough = soaked.a;
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
-    let emitted = e.rgb + beacon_light(in.team_color, beacon) * a.a;
+    let emitted = shine + beacon_light(in.team_color, beacon) * a.a;
     let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted, kernel) + albedo * rim(n, in.world);
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }

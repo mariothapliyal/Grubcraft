@@ -51,8 +51,12 @@ impl Kind {
         }
     }
 
-    /// How much bigger than the model one is drawn, so that it reads.
+    /// How much bigger than the model one is drawn, so that it reads: less
+    /// so beside the realistic look's men.
     fn size(self) -> f32 {
+        if gc_render::Renderer::realistic() {
+            return 0.6;
+        }
         match self {
             Kind::Butterfly | Kind::Moth => 1.6,
             Kind::Dragonfly => 1.8,

@@ -1,0 +1,307 @@
+(
+    models: [
+        (
+            name: "Conductor",
+            // Choir roster art (tall crystal priest with a tuning-fork staff, a robe of hanging shards and a ring of circling crystals).
+            source: "shared:revamp/choir/conductor/conductor_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/conductor/conductor.glb"),
+            height: 1.342,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/choir/conductor/albedo.png", team: Some("shared:revamp/choir/conductor/team.png"), normal: Some("shared:revamp/choir/conductor/normal.png"), orm: Some("shared:revamp/choir/conductor/orm.png"), emissive: Some("shared:revamp/choir/conductor/emissive.png"), glass: Some("shared:revamp/choir/conductor/glass.png"))),
+        ),
+        (
+            name: "Glass Striders",
+            // Choir roster art (a crystal lancer on Quaternius's Horse rebuilt as faceted glass (one crystal per bone), one 60-bone rig).
+            source: "shared:revamp/choir/glass-striders/glass-striders_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/glass-striders/glass-striders.glb"),
+            height: 1.824,
+            clips: {
+                "Idle": "Ride_Idle", "Walk": "Ride_Walk", "Run": "Ride_Run", "Attack": "Ride_Slash", "Attack2": "Ride_Rear", "Hit": "Ride_Hit", "Die": "Ride_Death", "Cheer": "Ride_Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.57},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/glass-striders-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            move_sets: ["Rider lance", "Glass rider kills", "Glass rider deaths"],
+            textures: Some((albedo: "shared:revamp/choir/glass-striders/albedo.png", team: Some("shared:revamp/choir/glass-striders/team.png"), normal: Some("shared:revamp/choir/glass-striders/normal.png"), orm: Some("shared:revamp/choir/glass-striders/orm.png"), emissive: Some("shared:revamp/choir/glass-striders/emissive.png"), glass: Some("shared:revamp/choir/glass-striders/glass.png"))),
+        ),
+        (
+            name: "Harmonic Walkers",
+            // Choir roster art (massive crystal knights with a great tuning fork as a blade, drawn 1.3x the height rule).
+            source: "shared:revamp/choir/harmonic-walkers/harmonic-walkers_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/harmonic-walkers/harmonic-walkers.glb"),
+            height: 1.714,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Kick_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.5},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/harmonic-walkers-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/choir/harmonic-walkers/albedo.png", team: Some("shared:revamp/choir/harmonic-walkers/team.png"), normal: Some("shared:revamp/choir/harmonic-walkers/normal.png"), orm: Some("shared:revamp/choir/harmonic-walkers/orm.png"), emissive: Some("shared:revamp/choir/harmonic-walkers/emissive.png"), glass: Some("shared:revamp/choir/harmonic-walkers/glass.png"))),
+            move_sets: ["Walker fork"],
+        ),
+        (
+            name: "Monolith",
+            // Choir roster art (a floating 4.6 m cathedral spire on its own rig; rests on the ground, every clip lifts it).
+            source: "shared:revamp/choir/monolith/monolith_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/monolith/monolith.glb"),
+            height: 2.842,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Slam", "Attack2": "Beam", "Shoot": "Beam", "Hit": "Hit", "Die": "Death", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.77},
+            textures: Some((albedo: "shared:revamp/choir/monolith/albedo.png", team: Some("shared:revamp/choir/monolith/team.png"), normal: Some("shared:revamp/choir/monolith/normal.png"), orm: Some("shared:revamp/choir/monolith/orm.png"), emissive: Some("shared:revamp/choir/monolith/emissive.png"), glass: Some("shared:revamp/choir/monolith/glass.png"))),
+        ),
+        (
+            name: "Prism Lancers",
+            // Choir roster art (violet prism head and a beam lance with a fork-held emitter).
+            source: "shared:revamp/choir/prism-lancers/prism-lancers_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/prism-lancers/prism-lancers.glb"),
+            height: 1.282,
+            clips: {
+                "Idle": "Idle_Gun", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave", "Shoot": "Gun_Shoot",
+            },
+            textures: Some((albedo: "shared:revamp/choir/prism-lancers/albedo.png", team: Some("shared:revamp/choir/prism-lancers/team.png"), normal: Some("shared:revamp/choir/prism-lancers/normal.png"), orm: Some("shared:revamp/choir/prism-lancers/orm.png"), emissive: Some("shared:revamp/choir/prism-lancers/emissive.png"), glass: Some("shared:revamp/choir/prism-lancers/glass.png"))),
+        ),
+        (
+            name: "Shardlings",
+            // Choir roster art (line infantry: a crystal blade grown from the right forearm, a faceted buckler).
+            source: "shared:revamp/choir/shardlings/shardlings_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
+            // Its own kill of an Ember man (docs/33, stage 5), made in Blender on this rig.
+            moves_from: Some("shared:grubcraft/fight-library/foes/shardlings-kills.glb"),
+            moves: [
+                (anim: "K_Blade_Thrust_Kill", act: "Kill", contact: Some(0.333), pair: Some("Blade_Thrust"), reach: Some(1.716)),
+            ],
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/shardlings/shardlings.glb"),
+            height: 1.342,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/choir/shardlings/albedo.png", team: Some("shared:revamp/choir/shardlings/team.png"), normal: Some("shared:revamp/choir/shardlings/normal.png"), orm: Some("shared:revamp/choir/shardlings/orm.png"), emissive: Some("shared:revamp/choir/shardlings/emissive.png"), glass: Some("shared:revamp/choir/shardlings/glass.png"))),
+        ),
+        (
+            name: "Skyglass",
+            // Choir roster art (a flying shard of glass on its own rig; rests on the ground, every clip lifts it 2.4 m; drawn 1.4x the height rule).
+            source: "shared:revamp/choir/skyglass/skyglass_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/skyglass/skyglass.glb"),
+            height: 0.496,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Shoot", "Shoot": "Shoot", "Hit": "Hit", "Die": "Death", "Cheer": "Cheer",
+            },
+            textures: Some((albedo: "shared:revamp/choir/skyglass/albedo.png", team: Some("shared:revamp/choir/skyglass/team.png"), normal: Some("shared:revamp/choir/skyglass/normal.png"), orm: Some("shared:revamp/choir/skyglass/orm.png"), emissive: Some("shared:revamp/choir/skyglass/emissive.png"), glass: Some("shared:revamp/choir/skyglass/glass.png"))),
+        ),
+        (
+            name: "The Hollow Bell",
+            // Choir roster art (hero: a great hollow glass bell for a lower body, floating on motes, with a clapper mace).
+            source: "shared:revamp/choir/the-hollow-bell/the-hollow-bell_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Hollow Bell kill"],
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/the-hollow-bell/the-hollow-bell.glb"),
+            height: 1.318,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/choir/the-hollow-bell/albedo.png", team: Some("shared:revamp/choir/the-hollow-bell/team.png"), normal: Some("shared:revamp/choir/the-hollow-bell/normal.png"), orm: Some("shared:revamp/choir/the-hollow-bell/orm.png"), emissive: Some("shared:revamp/choir/the-hollow-bell/emissive.png"), glass: Some("shared:revamp/choir/the-hollow-bell/glass.png"))),
+        ),
+        (
+            name: "The Maestro",
+            // Choir roster art (hero: violet tailcoat of shards, a turning crown of tuning forks, a crystal baton).
+            source: "shared:revamp/choir/the-maestro/the-maestro_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Maestro kill"],
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/the-maestro/the-maestro.glb"),
+            height: 1.303,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/choir/the-maestro/albedo.png", team: Some("shared:revamp/choir/the-maestro/team.png"), normal: Some("shared:revamp/choir/the-maestro/normal.png"), orm: Some("shared:revamp/choir/the-maestro/orm.png"), emissive: Some("shared:revamp/choir/the-maestro/emissive.png"), glass: Some("shared:revamp/choir/the-maestro/glass.png"))),
+        ),
+        (
+            name: "The Refractor",
+            // Choir roster art (hero: prism head, three floating lens discs and a heavy prism lance).
+            source: "shared:revamp/choir/the-refractor/the-refractor_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Refractor kill"],
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/the-refractor/the-refractor.glb"),
+            height: 1.294,
+            clips: {
+                "Idle": "Idle_Gun", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave", "Shoot": "Gun_Shoot",
+            },
+            textures: Some((albedo: "shared:revamp/choir/the-refractor/albedo.png", team: Some("shared:revamp/choir/the-refractor/team.png"), normal: Some("shared:revamp/choir/the-refractor/normal.png"), orm: Some("shared:revamp/choir/the-refractor/orm.png"), emissive: Some("shared:revamp/choir/the-refractor/emissive.png"), glass: Some("shared:revamp/choir/the-refractor/glass.png"))),
+        ),
+        (
+            name: "Tuner",
+            // Choir roster art (worker: a slight crystal builder with a tuning hammer and a floating resonator crystal).
+            source: "shared:revamp/choir/tuner/tuner_lod0.glb",
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
+            made_lods: true, sized_like: Some("shared:grubcraft/choir/tuner/tuner.glb"),
+            height: 1.27,
+            clips: {
+                "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
+            },
+            textures: Some((albedo: "shared:revamp/choir/tuner/albedo.png", team: Some("shared:revamp/choir/tuner/team.png"), normal: Some("shared:revamp/choir/tuner/normal.png"), orm: Some("shared:revamp/choir/tuner/orm.png"), emissive: Some("shared:revamp/choir/tuner/emissive.png"), glass: Some("shared:revamp/choir/tuner/glass.png"))),
+        ),
+    ],
+    move_sets: {
+        "Glass rider deaths": (
+            from: "shared:grubcraft/fight-library/foes/glass-striders-deaths-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Killed", act: "Killed", contact: Some(0.533), pair: Some("Unhorse_Thrust")),
+                (anim: "K_Unhorse_Cut_Killed", act: "Killed", contact: Some(0.667), pair: Some("Unhorse_Cut")),
+                (anim: "K_Joust_Killed", act: "Killed", contact: Some(0.667), pair: Some("Joust")),
+            ],
+        ),
+        "Glass rider kills": (
+            from: "shared:grubcraft/fight-library/foes/glass-striders-kills-2.glb",
+            moves: [
+                (anim: "K_Rider_Trample_Kill", act: "Kill", contact: Some(0.667), pair: Some("Rider_Trample"), reach: Some(2.2)),
+                (anim: "K_Rider_Gaff_Kill", act: "Kill", contact: Some(0.533), pair: Some("Rider_Gaff"), reach: Some(2.5)),
+                (anim: "K_Joust_Kill", act: "Kill", contact: Some(0.667), pair: Some("Joust"), reach: Some(2.9)),
+            ],
+        ),
+        "Hollow Bell kill": (
+            from: "shared:grubcraft/fight-library/foes/the-hollow-bell-kills.glb",
+            moves: [
+                (anim: "K_Bell_Toll_Kill", act: "Kill", contact: Some(0.733), pair: Some("Bell_Toll"), reach: Some(1.7)),
+            ],
+        ),
+        "Kanabo victims": (
+            from: "shared:grubcraft/fight-library/ember-men/oni-kanabo-1.glb",
+            moves: [
+                (anim: "K_Kanabo_Smash_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Smash")),
+                (anim: "K_Kanabo_Sweep_Killed", act: "Killed", contact: Some(0.467), pair: Some("Kanabo_Sweep")),
+            ],
+        ),
+        "Katana victims 3": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-katana-3.glb",
+            moves: [
+                (anim: "K_Katana_Kesa_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Kesa")),
+                (anim: "K_Katana_Rising_Killed", act: "Killed", contact: Some(0.433), pair: Some("Katana_Rising")),
+                (anim: "K_Katana_Parry_Cut_Killed", act: "Killed", contact: Some(0.5), pair: Some("Katana_Parry_Cut")),
+            ],
+        ),
+        "Kill victims": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-moves-2.glb",
+            moves: [
+                (anim: "K_Katana_Thrust_Killed", act: "Killed", contact: Some(0.467), pair: Some("Katana_Thrust")),
+                (anim: "K_Katana_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Katana_Cut")),
+                (anim: "K_Spear_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Spear_Thrust")),
+            ],
+        ),
+        "Kill victims 2": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-2.glb",
+            moves: [
+                (anim: "K_Pike_Thrust_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Thrust")),
+                (anim: "K_Militia_Spear_Killed", act: "Killed", contact: Some(0.367), pair: Some("Militia_Spear")),
+                (anim: "K_Mace_Smash_Killed", act: "Killed", contact: Some(0.4), pair: Some("Mace_Smash")),
+                (anim: "K_Blade_Thrust_Killed", act: "Killed", contact: Some(0.333), pair: Some("Blade_Thrust")),
+            ],
+        ),
+        "Kill victims 3": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-3.glb",
+            moves: [
+                (anim: "K_Brood_Pin_Killed", act: "Killed", contact: Some(0.433), pair: Some("Brood_Pin")),
+                (anim: "K_Brood_Bite_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Bite")),
+                (anim: "K_Brood_Reap_Killed", act: "Killed", contact: Some(0.4), pair: Some("Brood_Reap")),
+                (anim: "K_Rider_Cut_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Cut")),
+                (anim: "K_Rider_Lance_Killed", act: "Killed", contact: Some(0.4), pair: Some("Rider_Lance")),
+            ],
+        ),
+        "Kill victims 4": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-4.glb",
+            moves: [
+                (anim: "K_Walker_Fork_Killed", act: "Killed", contact: Some(0.467), pair: Some("Walker_Fork")),
+                (anim: "K_Debt_Collect_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Collect")),
+            ],
+        ),
+        "Kill victims 5": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-5.glb",
+            moves: [
+                (anim: "K_Maw_Toss_Killed", act: "Killed", contact: Some(0.5), pair: Some("Maw_Toss")),
+                (anim: "K_Bulk_Crush_Killed", act: "Killed", contact: Some(0.5), pair: Some("Bulk_Crush")),
+            ],
+        ),
+        "Kill victims 6": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-6.glb",
+            moves: [
+                (anim: "K_Bell_Toll_Killed", act: "Killed", contact: Some(0.733), pair: Some("Bell_Toll")),
+                (anim: "K_Debt_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Gaff")),
+                (anim: "K_Devourer_Shake_Killed", act: "Killed", contact: Some(0.433), pair: Some("Devourer_Shake")),
+                (anim: "K_Maestro_Finale_Killed", act: "Killed", contact: Some(0.433), pair: Some("Maestro_Finale")),
+                (anim: "K_Magnate_Cane_Killed", act: "Killed", contact: Some(0.433), pair: Some("Magnate_Cane")),
+                (anim: "K_Onmyoji_Lift_Killed", act: "Killed", contact: Some(1.067), pair: Some("Onmyoji_Lift")),
+                (anim: "K_Queen_Embrace_Killed", act: "Killed", contact: Some(0.467), pair: Some("Queen_Embrace")),
+                (anim: "K_Refractor_Sweep_Killed", act: "Killed", contact: Some(0.5), pair: Some("Refractor_Sweep")),
+                (anim: "K_Rider_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Rider_Gaff")),
+                (anim: "K_Rider_Side_Cut_Killed", act: "Killed", contact: Some(0.6), pair: Some("Rider_Side_Cut")),
+                (anim: "K_Rider_Trample_Killed", act: "Killed", contact: Some(0.667), pair: Some("Rider_Trample")),
+                (anim: "K_Undertaker_Dig_Killed", act: "Killed", contact: Some(0.467), pair: Some("Undertaker_Dig")),
+                (anim: "K_Usurer_Lunge_Killed", act: "Killed", contact: Some(0.467), pair: Some("Usurer_Lunge")),
+                (anim: "K_Whisper_Mind_Killed", act: "Killed", contact: Some(0.533), pair: Some("Whisper_Mind")),
+                (anim: "K_Yabusame_Shot_Killed", act: "Killed", contact: Some(0.9), pair: Some("Yabusame_Shot")),
+            ],
+        ),
+        "Library deaths": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-reactions-1.glb",
+            moves: [
+                (anim: "F_Death_Back", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Knees", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+                (anim: "F_Death_Crumple", act: "Death", weapons: ["Any", "TwoHanded", "Spear", "SwordShield", "Polearm"]),
+            ],
+        ),
+        "Library hits": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-moves-2.glb",
+            moves: [
+                (anim: "F_Hit_Chest", act: "Hit"),
+                (anim: "F_Hit_Head", act: "Hit"),
+            ],
+        ),
+        "Maestro kill": (
+            from: "shared:grubcraft/fight-library/foes/the-maestro-kills.glb",
+            moves: [
+                (anim: "K_Maestro_Finale_Kill", act: "Kill", contact: Some(0.433), pair: Some("Maestro_Finale"), reach: Some(1.5)),
+            ],
+        ),
+        "Pike victims 1": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-pike-1.glb",
+            moves: [
+                (anim: "K_Pike_Lift_Killed", act: "Killed", contact: Some(0.433), pair: Some("Pike_Lift")),
+            ],
+        ),
+        "Refractor kill": (
+            from: "shared:grubcraft/fight-library/foes/the-refractor-kills.glb",
+            moves: [
+                (anim: "K_Refractor_Sweep_Kill", act: "Kill", contact: Some(0.5), pair: Some("Refractor_Sweep"), reach: Some(1.95)),
+            ],
+        ),
+        "Rider lance": (
+            from: "shared:grubcraft/fight-library/foes/glass-striders-kills.glb",
+            moves: [
+                (anim: "K_Rider_Lance_Kill", act: "Kill", contact: Some(0.4), pair: Some("Rider_Lance"), reach: Some(2.297)),
+            ],
+        ),
+        "Shield victims 1": (
+            from: "shared:grubcraft/fight-library/ember-men/men-shield-1.glb",
+            moves: [
+                (anim: "K_Shield1_Bash_Killed", act: "Killed", contact: Some(0.433), pair: Some("Shield1_Bash")),
+                (anim: "K_Shield1_Thrust_Killed", act: "Killed", contact: Some(0.367), pair: Some("Shield1_Thrust")),
+            ],
+        ),
+        "Spear victims 3": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-spear-3.glb",
+            moves: [
+                (anim: "K_Spear_High_Killed", act: "Killed", contact: Some(0.4), pair: Some("Spear_High")),
+                (anim: "K_Spear_Beat_Killed", act: "Killed", contact: Some(0.467), pair: Some("Spear_Beat")),
+            ],
+        ),
+        "Walker fork": (
+            from: "shared:grubcraft/fight-library/foes/harmonic-walkers-kills.glb",
+            moves: [
+                (anim: "K_Walker_Fork_Kill", act: "Kill", contact: Some(0.467), pair: Some("Walker_Fork"), reach: Some(1.662), victim_size: Some(0.769)),
+            ],
+        ),
+    },
+)

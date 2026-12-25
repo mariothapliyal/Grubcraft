@@ -204,6 +204,7 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 2a. Split `main.rs` | merged 2026-12-23: 13,292 lines to 3,400 and nineteen files, each a pure move | #510 |
 | 2b. Twin worlds | merged 2026-12-23: the match plays on a thread of its own, a replay jump plays on a thread, and every golden plays through a twin in CI | #511 |
 | 2c. Save and continue | merged 2026-12-23: offline, Continue goes on from the newest unfinished match (the online lobby for it is left) | #511 |
+| 2c, the rest. Going on with friends, and several saved matches (INFRA-2, -9) | built 2026-12-26: anyone who was in a match can host it again from their own recording, a Saved matches screen, and a place that survives a new address | draft |
 | 2d. Loading that moves | merged 2026-12-23: every match is made behind a loading screen with a tip and Cancel where it can be called off | #511 |
 | 3a. Real type (UI-1, first two of three stages) | merged 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | #510 |
 | 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | merged 2026-12-23 | #510 |
@@ -232,4 +233,11 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 6d. Raise the standard (DESIGN-20) | built 2026-12-24: a veteran regiment wiped out leaves a standard that is brought home for its rank or hung as a trophy; computer players fetch them ([52](52-standards.md)) | #524 |
 | 7. Route links cost a seventh of what they did | built 2026-12-24: a six-player match runs on 32% fewer instructions, with the same outcome ([perf log](perf-log.md)) | #524 |
 | Balance: the Choir starts with two Resonators, the Clans' Hands gather a little slower | built 2026-12-24, Mario's choice: three lopsided pairings down to one ([04](04-economy.md)) | #524 |
+| Omens (DESIGN-18, [55](55-omens.md)) | built 2026-12-26: a lobby setting, None by default, that makes one thing different for a whole Conquest match; eight of them, or one by lot | |
+| The Titan wakes (DESIGN-15, [06](06-game-modes.md)) | built 2026-12-26 as its own commits: from minute 30 a hold of 2 minutes wins, from minute 36 of 1; each Heartbeat then shows the ground it heals. Over 96 matches of four Generals each, played with and without it, 2 were still open at 45 minutes instead of 12, and 15 instead of 24 went past minute 36. A computer army with one enemy left answers sooner at the Heart; making all of them do so, or give up raids once it wakes, did no better | |
+| Nonsense orders (INFRA-13) | built 2026-12-26: `gc_net/tests/nonsense.rs` plays every recorded battle with random and spoilt orders mixed in. It found one fault (a hand-over to a player who isn't there), fixed | |
+| Maps grow faster (INFRA-6, steps 1 and 2) | built 2026-12-26: the walks run on a ring of buckets, one thread a start; the land is the same tile for tile. The largest measured maps (768 tiles) take 3.8 to 4.2 s instead of 4.8 to 5.8 on four cores, and other large maps about 5% less, so the shaping steps are what is left | |
+| Net turns without frames (INFRA-4) | built 2026-12-26: a network match goes on by itself when no frame is drawn for two ticks (a minimised window). The host's turns come due on the clock and a thread of the network's own sends them, so a host that hitches for 0.9 s stops nobody ([11](11-networking.md)). Not done: telling macOS not to let a hidden game nap | |
+| Shorter CI (INFRA-8, steps 2 and part of 1) | built 2026-12-26: Linux and Windows run the debug tests and the release checks as two jobs side by side (30 and 28 minutes before, about 17 and 23 expected); the `dev` feature runs only its own tests | |
+| Pleas ([56](56-pleas.md)) | built 2026-12-26: hamlets ask players for four kinds of help, and thank them or remember it | |
 | The rest of waves 3 to 7 | planned | |

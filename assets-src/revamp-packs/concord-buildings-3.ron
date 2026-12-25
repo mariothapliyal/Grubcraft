@@ -1,0 +1,512 @@
+(
+    models: [
+        (
+            name: "Exchange #3",
+            source: "shared:revamp/concord/exchange/exchange_stage3_lod0.glb",
+            made_lods: true,
+            height: 7.45,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            name: "Exchange",
+            source: "shared:revamp/concord/exchange/exchange_lod0.glb",
+            made_lods: true,
+            height: 7.45,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: damaged albedo
+            name: "Exchange Damaged",
+            source: "shared:revamp/concord/exchange/exchange_damaged_lod0.glb",
+            made_lods: true,
+            height: 8.248,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece10 albedo
+            name: "Exchange Piece 10",
+            source: "shared:revamp/concord/exchange/exchange_piece10_lod0.glb",
+            made_lods: true,
+            height: 2.489,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece11 albedo
+            name: "Exchange Piece 11",
+            source: "shared:revamp/concord/exchange/exchange_piece11_lod0.glb",
+            made_lods: true,
+            height: 2.787,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece12 albedo
+            name: "Exchange Piece 12",
+            source: "shared:revamp/concord/exchange/exchange_piece12_lod0.glb",
+            made_lods: true,
+            height: 2.634,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece13 albedo
+            name: "Exchange Piece 13",
+            source: "shared:revamp/concord/exchange/exchange_piece13_lod0.glb",
+            made_lods: true,
+            height: 3.564,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece14 albedo
+            name: "Exchange Piece 14",
+            source: "shared:revamp/concord/exchange/exchange_piece14_lod0.glb",
+            made_lods: true,
+            height: 2.495,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece15 albedo
+            name: "Exchange Piece 15",
+            source: "shared:revamp/concord/exchange/exchange_piece15_lod0.glb",
+            made_lods: true,
+            height: 2.655,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece16 albedo
+            name: "Exchange Piece 16",
+            source: "shared:revamp/concord/exchange/exchange_piece16_lod0.glb",
+            made_lods: true,
+            height: 2.673,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece17 albedo
+            name: "Exchange Piece 17",
+            source: "shared:revamp/concord/exchange/exchange_piece17_lod0.glb",
+            made_lods: true,
+            height: 2.673,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece18 albedo
+            name: "Exchange Piece 18",
+            source: "shared:revamp/concord/exchange/exchange_piece18_lod0.glb",
+            made_lods: true,
+            height: 3.290,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece19 albedo
+            name: "Exchange Piece 19",
+            source: "shared:revamp/concord/exchange/exchange_piece19_lod0.glb",
+            made_lods: true,
+            height: 3.220,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece1 albedo
+            name: "Exchange Piece 1",
+            source: "shared:revamp/concord/exchange/exchange_piece1_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece20 albedo
+            name: "Exchange Piece 20",
+            source: "shared:revamp/concord/exchange/exchange_piece20_lod0.glb",
+            made_lods: true,
+            height: 3.290,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece21 albedo
+            name: "Exchange Piece 21",
+            source: "shared:revamp/concord/exchange/exchange_piece21_lod0.glb",
+            made_lods: true,
+            height: 3.440,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece22 albedo
+            name: "Exchange Piece 22",
+            source: "shared:revamp/concord/exchange/exchange_piece22_lod0.glb",
+            made_lods: true,
+            height: 0.520,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece2 albedo
+            name: "Exchange Piece 2",
+            source: "shared:revamp/concord/exchange/exchange_piece2_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece3 albedo
+            name: "Exchange Piece 3",
+            source: "shared:revamp/concord/exchange/exchange_piece3_lod0.glb",
+            made_lods: true,
+            height: 2.018,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece4 albedo
+            name: "Exchange Piece 4",
+            source: "shared:revamp/concord/exchange/exchange_piece4_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece5 albedo
+            name: "Exchange Piece 5",
+            source: "shared:revamp/concord/exchange/exchange_piece5_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece6 albedo
+            name: "Exchange Piece 6",
+            source: "shared:revamp/concord/exchange/exchange_piece6_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece7 albedo
+            name: "Exchange Piece 7",
+            source: "shared:revamp/concord/exchange/exchange_piece7_lod0.glb",
+            made_lods: true,
+            height: 2.787,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece8 albedo
+            name: "Exchange Piece 8",
+            source: "shared:revamp/concord/exchange/exchange_piece8_lod0.glb",
+            made_lods: true,
+            height: 2.654,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            // concord/exchange: piece9 albedo
+            name: "Exchange Piece 9",
+            source: "shared:revamp/concord/exchange/exchange_piece9_lod0.glb",
+            made_lods: true,
+            height: 2.382,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/exchange/albedo.png", team: Some("shared:revamp/concord/exchange/team.png"), normal: Some("shared:revamp/concord/exchange/normal.png"), orm: Some("shared:revamp/concord/exchange/orm.png"), emissive: Some("shared:revamp/concord/exchange/emissive.png"))),
+        ),
+        (
+            name: "Grand Bourse #3",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_stage3_lod0.glb",
+            made_lods: true,
+            height: 7.4,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            name: "Grand Bourse",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_lod0.glb",
+            made_lods: true,
+            height: 7.4,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: damaged albedo
+            name: "Grand Bourse Damaged",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_damaged_lod0.glb",
+            made_lods: true,
+            height: 8.008,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece10 albedo
+            name: "Grand Bourse Piece 10",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece10_lod0.glb",
+            made_lods: true,
+            height: 1.917,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece11 albedo
+            name: "Grand Bourse Piece 11",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece11_lod0.glb",
+            made_lods: true,
+            height: 2.787,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece12 albedo
+            name: "Grand Bourse Piece 12",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece12_lod0.glb",
+            made_lods: true,
+            height: 2.654,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece13 albedo
+            name: "Grand Bourse Piece 13",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece13_lod0.glb",
+            made_lods: true,
+            height: 2.673,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece14 albedo
+            name: "Grand Bourse Piece 14",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece14_lod0.glb",
+            made_lods: true,
+            height: 2.673,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece15 albedo
+            name: "Grand Bourse Piece 15",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece15_lod0.glb",
+            made_lods: true,
+            height: 3.296,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece16 albedo
+            name: "Grand Bourse Piece 16",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece16_lod0.glb",
+            made_lods: true,
+            height: 2.560,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece17 albedo
+            name: "Grand Bourse Piece 17",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece17_lod0.glb",
+            made_lods: true,
+            height: 3.290,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece18 albedo
+            name: "Grand Bourse Piece 18",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece18_lod0.glb",
+            made_lods: true,
+            height: 3.220,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece19 albedo
+            name: "Grand Bourse Piece 19",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece19_lod0.glb",
+            made_lods: true,
+            height: 3.290,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece1 albedo
+            name: "Grand Bourse Piece 1",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece1_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece20 albedo
+            name: "Grand Bourse Piece 20",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece20_lod0.glb",
+            made_lods: true,
+            height: 1.315,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece21 albedo
+            name: "Grand Bourse Piece 21",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece21_lod0.glb",
+            made_lods: true,
+            height: 2.230,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece22 albedo
+            name: "Grand Bourse Piece 22",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece22_lod0.glb",
+            made_lods: true,
+            height: 2.284,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece23 albedo
+            name: "Grand Bourse Piece 23",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece23_lod0.glb",
+            made_lods: true,
+            height: 0.520,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece2 albedo
+            name: "Grand Bourse Piece 2",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece2_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece3 albedo
+            name: "Grand Bourse Piece 3",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece3_lod0.glb",
+            made_lods: true,
+            height: 2.018,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece4 albedo
+            name: "Grand Bourse Piece 4",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece4_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece5 albedo
+            name: "Grand Bourse Piece 5",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece5_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece6 albedo
+            name: "Grand Bourse Piece 6",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece6_lod0.glb",
+            made_lods: true,
+            height: 1.704,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece7 albedo
+            name: "Grand Bourse Piece 7",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece7_lod0.glb",
+            made_lods: true,
+            height: 2.787,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece8 albedo
+            name: "Grand Bourse Piece 8",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece8_lod0.glb",
+            made_lods: true,
+            height: 2.654,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+        (
+            // concord/grand-bourse: piece9 albedo
+            name: "Grand Bourse Piece 9",
+            source: "shared:revamp/concord/grand-bourse/grand-bourse_piece9_lod0.glb",
+            made_lods: true,
+            height: 2.489,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/grand-bourse/albedo.png", team: Some("shared:revamp/concord/grand-bourse/team.png"), normal: Some("shared:revamp/concord/grand-bourse/normal.png"), orm: Some("shared:revamp/concord/grand-bourse/orm.png"), emissive: Some("shared:revamp/concord/grand-bourse/emissive.png"))),
+        ),
+    ],
+    move_sets: {
+    },
+)

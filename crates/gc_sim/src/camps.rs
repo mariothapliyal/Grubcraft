@@ -189,7 +189,7 @@ impl Camps {
 
 impl Camp {
     /// See [`CampView::takeable`].
-    fn takeable(&self) -> bool {
+    pub(crate) fn takeable(&self) -> bool {
         matches!(self.mood, Mood::Asleep | Mood::Home) && self.master.is_none()
     }
 

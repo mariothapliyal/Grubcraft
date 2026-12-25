@@ -111,6 +111,7 @@ impl Soak {
         let land = crate::conquest::LandOptions {
             titan: true,
             gut_fog: gc_sim::gut_fog::GutFogLevel::Heavy,
+            omen: None,
         };
         let plan = game.plan_with(Tempo::Swift, victories, land);
         let mut world = tagged_alloc::scope(Tag::Sim, || game.world(&plan));

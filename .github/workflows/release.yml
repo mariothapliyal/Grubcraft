@@ -3,6 +3,7 @@ name: Release
 # Push a tag like v0.2.0 to publish a GitHub Release for it. The tag must
 # match `version` in the root Cargo.toml. The whole of CI runs on the tagged
 # commit first, and the release holds the very zips that CI built and tested.
+# What's new comes from docs/releases/TAG.md.
 # Run it by hand from the Actions tab (no tag) to rehearse: everything runs
 # except publishing.
 on:
@@ -29,6 +30,10 @@ jobs:
             echo "::error::Tag $TAG does not match version $version in Cargo.toml. Change the version, commit, and tag again."
             exit 1
           fi
+          if [ ! -f "docs/releases/$TAG.md" ]; then
+            echo "::error::Write what is new in docs/releases/$TAG.md, commit, and tag again."
+            exit 1
+          fi
 
   ci:
     name: CI
@@ -42,6 +47,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -54,8 +60,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          sha256sum Grubcraft-*.zip | tee SHA256SUMS
+          sha256sum Grubcraft-macOS.zip Grubcraft-Windows.zip | tee SHA256SUMS
           gh release create "$TAG" \
             Grubcraft-macOS.zip Grubcraft-Windows.zip SHA256SUMS \
             --title "Grubcraft $TAG" \
-            --generate-notes
+            --notes-file "../docs/releases/$TAG.md"

@@ -68,7 +68,7 @@ impl Drawn {
                 r.owner,
                 FRAME,
                 ground,
-                |_| 0.0,
+                crate::puppets::Stand::ground,
                 |s, _| {
                     if !broken {
                         men.push((r.handle, s.pos));

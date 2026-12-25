@@ -83,6 +83,7 @@ pub fn sky_of(settings: &LobbySettings, seed: u64, map: &gc_map::Map) -> SkyReco
         runs: true,
         spells,
         year_ticks,
+        year_from: 0,
     };
     if settings.mode == GameMode::Siege
         && let Some(siege) = &map.siege
@@ -108,7 +109,7 @@ pub fn story_hours(sky: &mut SkyRecord, siege: &gc_map::def::SiegeDef) {
 }
 
 /// Changing weather is drawn for matches up to this long.
-const SKY_TICKS: u32 = 4 * 60 * 60 * TICKS_PER_SECOND;
+pub const SKY_TICKS: u32 = 4 * 60 * 60 * TICKS_PER_SECOND;
 
 /// The champions' result stays on screen this long after the duel ends.
 const NEWS_TICKS: u32 = 8 * TICKS_PER_SECOND;
@@ -729,6 +730,7 @@ pub fn quick_battle(level: u8, settings: &Settings, map_seed: u64, players: usiz
         players: slots,
         local_player: 0,
         seed: None,
+        id: 0,
     }
 }
 
@@ -880,6 +882,7 @@ pub(crate) mod tests {
             players,
             local_player: 0,
             seed: None,
+            id: 0,
         }
     }
 

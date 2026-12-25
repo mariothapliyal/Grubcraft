@@ -74,10 +74,10 @@
 | **Skirmish** | An order (`Z`) for bowmen: the block steps back from melee that comes close, and shoots where it stands. See [05](05-combat.md) |
 | **Spotting** | Seeing a hidden regiment by coming close: within 4 tiles of a still regiment in a wood (10 if it moves), 3 in tall grass; what one regiment spots, its whole side sees |
 | **Stance** | What a party's units do about another party: Hostile, Wary, Neutral, Friendly, Allied (or Serving, for hired mercenaries) |
-| **Take command** | First person: select a hero, press `F6` and play it from its own eye (WASD, mouse, blows). Turn it on in Settings first. See [46](46-first-person-hero.md) |
+| **Take command** | First person: select a hero, press `F6` and play it from its own eye or, with `V`, from behind it (WASD, mouse, blows). See [46](46-first-person-hero.md) |
 | **Tempo** | Lobby setting that scales gather and build speed |
 | **Titan** | The dead god whose body is the map |
-| **Titan's Heart** | Central objective; hold it for 3 minutes to win |
+| **Titan's Heart** | Central objective; hold it for 3 minutes to win (2 from minute 30, 1 from minute 36, with Titan Events on) |
 | **Tithe** | The Concord's meter: each death within 12 tiles of a Reliquary pays 1, up to 250, spent on contracts. See [03](03-factions.md) |
 | **Turn** | One 50 ms lockstep step; equal to one simulation tick |
 | **Ultra** | The top graphics preset, with the richest water and look. Settings offers it on a capable GPU. See [12](12-performance.md) |

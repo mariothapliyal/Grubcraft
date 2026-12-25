@@ -98,6 +98,9 @@ pub struct Sky<'a> {
     /// Ticks in a year of four [`Season`]s, the match starting with the
     /// spring; 0 for a match with no seasons.
     pub year_ticks: u32,
+    /// How far into the year the match starts, in ticks: 0 but for an Omen
+    /// that begins in another season.
+    pub year_from: u32,
 }
 
 impl Sky<'static> {
@@ -109,6 +112,7 @@ impl Sky<'static> {
         runs: false,
         spells: &[],
         year_ticks: 0,
+        year_from: 0,
     };
 }
 
@@ -494,6 +498,7 @@ pub(crate) struct SkyState {
     runs: bool,
     spells: Vec<Spell>,
     year_ticks: u32,
+    year_from: u32,
     /// The next spell to begin.
     next: usize,
     now: Weather,
@@ -517,6 +522,7 @@ impl SkyState {
             runs: sky.runs,
             spells,
             year_ticks: sky.year_ticks,
+            year_from: sky.year_from,
             next: first,
             now,
             air: Air::CLEAR,
@@ -534,7 +540,7 @@ impl SkyState {
 
     /// Where the year stands at `tick` (`None` with no seasons).
     pub(crate) fn season(&self, tick: u32) -> Option<SeasonAt> {
-        season_at(self.year_ticks, tick)
+        season_at(self.year_ticks, tick.saturating_add(self.year_from))
     }
 
     pub(crate) fn weather(&self) -> Weather {

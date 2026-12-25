@@ -28,6 +28,16 @@ pub struct Wav {
 
 /// Decode a 16-bit PCM WAV (mono, or stereo mixed down to mono).
 pub fn parse_wav(bytes: &[u8]) -> Result<Wav, String> {
+    let (rate, channels, samples) = read_wav(bytes)?;
+    let s = (samples.chunks_exact(channels))
+        .map(|f| f.iter().map(|&s| f32::from(s)).sum::<f32>() / channels as f32 / 32768.0)
+        .collect();
+    Ok(Wav { rate, s })
+}
+
+/// A 16-bit PCM WAV's rate, its channels (1 or 2) and its samples, the
+/// channels taking turns.
+pub fn read_wav(bytes: &[u8]) -> Result<(u32, usize, Vec<i16>), String> {
     let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
     let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
@@ -58,16 +68,10 @@ pub fn parse_wav(bytes: &[u8]) -> Result<Wav, String> {
                 }
                 let channels = usize::from(channels);
                 let s = bytes[body..end]
-                    .chunks_exact(2 * channels)
-                    .map(|f| {
-                        let sum: f32 = f
-                            .chunks_exact(2)
-                            .map(|c| f32::from(i16::from_le_bytes([c[0], c[1]])))
-                            .sum();
-                        sum / channels as f32 / 32768.0
-                    })
+                    .chunks_exact(2)
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
                     .collect();
-                return Ok(Wav { rate, s });
+                return Ok((rate, channels, s));
             }
             _ => {}
         }

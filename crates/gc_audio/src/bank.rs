@@ -3,7 +3,11 @@
 //! Layout (little-endian): magic `GCSN`, version `u32`, clip count `u32`;
 //! then one 20-byte entry per clip (`id u8`, `flags u8`, 2 bytes padding,
 //! `rate u32`, `samples u32`, `offset u32`, `len u32`); then the ADPCM data.
-//! `gc_sfx` writes it; the game embeds it (`gc_art`).
+//! Flags: 1 a loop, 2 stereo (the left side's data, then the right's). A
+//! sound may have several clips, its takes, one after another.
+//! `gc_sfx` writes it; the game embeds it (`gc_art`), in two banks: the
+//! recordings, and the synthesised sounds they are laid over
+//! ([`Bank::over`]).
 
 use std::fmt;
 
@@ -242,6 +246,88 @@ pub enum SoundId {
     MusicSiege3Calm = 110,
     /// Music, the Siege's act 3 theme, battle layer.
     MusicSiege3Battle = 111,
+    /// An Ember Clans soldier is cut down.
+    EmberDeath = 112,
+    /// A Brood creature dies.
+    BroodDeath = 113,
+    /// A Shard Choir singer shatters.
+    ChoirDeath = 114,
+    /// One of the Carrion Concord's dead comes apart.
+    CarrionDeath = 115,
+    /// An Ember Clans soldier putting his back into a blow.
+    EmberStrain = 116,
+    /// A Brood creature lunging.
+    BroodStrain = 117,
+    /// A Shard Choir singer striking: a breath of glass.
+    ChoirStrain = 118,
+    /// One of the Concord's dead swinging: a dry groan.
+    CarrionStrain = 119,
+    /// A blade or a haft cutting the air.
+    Swing = 120,
+    /// A body in armour hitting the ground.
+    BodyFall = 121,
+    /// One footfall on earth and grass.
+    Step = 122,
+    /// Armour and straps shifting on a moving man.
+    Rattle = 123,
+    /// A horse: a whinny or a snort.
+    Neigh = 124,
+    /// A songbird, by day, in trees and meadows.
+    BirdCall = 125,
+    /// A crow: over the bone waste, and over the dead.
+    Crow = 126,
+    /// An owl, at night, in woods.
+    Owl = 127,
+    /// Wolves, far off at night.
+    Wolf = 128,
+    /// A hawk over high ground.
+    Hawk = 129,
+    /// Hens and a cock in a hamlet.
+    Hen = 130,
+    /// Oxen, goats and sheep in a hamlet.
+    Cattle = 131,
+    /// A smith's hammer on an anvil.
+    Anvil = 132,
+    /// An axe biting into a tree.
+    Chop = 133,
+    /// Something heavy going into water.
+    Splash = 134,
+    /// Black powder going off.
+    Blast = 135,
+    /// An Ember Clans hero's ability: flame and drum.
+    EmberCast = 136,
+    /// A Brood hero's ability: a wet roar.
+    BroodCast = 137,
+    /// A Shard Choir hero's ability: glass swelling to a chord.
+    ChoirCast = 138,
+    /// A Carrion Concord hero's ability: a bell and a breath.
+    CarrionCast = 139,
+    /// A great bell, once.
+    Toll = 140,
+    /// Heavy timber and rope under load.
+    Creak = 141,
+    /// One blow on a great drum.
+    WarDrum = 142,
+    /// Timber breaking: a tree or a palisade coming down.
+    Timber = 143,
+    /// Bed (loops): crickets and still air at night.
+    BedNight = 144,
+    /// Bed (loops): a wood full of birds by day.
+    BedBirds = 145,
+    /// Bed (loops): a hamlet's voices and work.
+    BedVillage = 146,
+    /// Bed (loops): a hard wind howling.
+    BedGale = 147,
+    /// Bed (loops): a big river, or a flood.
+    BedTorrent = 148,
+    /// Bed (loops): an Ember Clans base: fires, hammers, a distant drum.
+    BedHomeEmber = 149,
+    /// Bed (loops): a Brood hive: wet, breathing, crawling.
+    BedHomeBrood = 150,
+    /// Bed (loops): a Shard Choir base: humming glass.
+    BedHomeChoir = 151,
+    /// Bed (loops): a Carrion Concord base: hollow air and a low toll.
+    BedHomeConcord = 152,
 }
 
 impl SoundId {
@@ -274,8 +360,9 @@ impl SoundId {
         ],
     ];
 
-    pub const COUNT: usize = 112;
+    pub const COUNT: usize = 153;
 
+    /// Every sound, in the order of their numbers.
     pub const ALL: [SoundId; SoundId::COUNT] = [
         SoundId::ArrowRelease,
         SoundId::ArrowImpact,
@@ -389,10 +476,51 @@ impl SoundId {
         SoundId::MusicSiege2Battle,
         SoundId::MusicSiege3Calm,
         SoundId::MusicSiege3Battle,
+        SoundId::EmberDeath,
+        SoundId::BroodDeath,
+        SoundId::ChoirDeath,
+        SoundId::CarrionDeath,
+        SoundId::EmberStrain,
+        SoundId::BroodStrain,
+        SoundId::ChoirStrain,
+        SoundId::CarrionStrain,
+        SoundId::Swing,
+        SoundId::BodyFall,
+        SoundId::Step,
+        SoundId::Rattle,
+        SoundId::Neigh,
+        SoundId::BirdCall,
+        SoundId::Crow,
+        SoundId::Owl,
+        SoundId::Wolf,
+        SoundId::Hawk,
+        SoundId::Hen,
+        SoundId::Cattle,
+        SoundId::Anvil,
+        SoundId::Chop,
+        SoundId::Splash,
+        SoundId::Blast,
+        SoundId::EmberCast,
+        SoundId::BroodCast,
+        SoundId::ChoirCast,
+        SoundId::CarrionCast,
+        SoundId::Toll,
+        SoundId::Creak,
+        SoundId::WarDrum,
+        SoundId::Timber,
+        SoundId::BedNight,
+        SoundId::BedBirds,
+        SoundId::BedVillage,
+        SoundId::BedGale,
+        SoundId::BedTorrent,
+        SoundId::BedHomeEmber,
+        SoundId::BedHomeBrood,
+        SoundId::BedHomeChoir,
+        SoundId::BedHomeConcord,
     ];
 
     /// The ambient beds, in the order [`Bed`](crate::queue::Command::Bed) numbers them.
-    pub const BEDS: [SoundId; 23] = [
+    pub const BEDS: [SoundId; 32] = [
         SoundId::BedWind,
         SoundId::BedWater,
         SoundId::BedWoods,
@@ -416,6 +544,15 @@ impl SoundId {
         SoundId::BedHoofGallop,
         SoundId::BedCrowd,
         SoundId::BedRumble,
+        SoundId::BedNight,
+        SoundId::BedBirds,
+        SoundId::BedVillage,
+        SoundId::BedGale,
+        SoundId::BedTorrent,
+        SoundId::BedHomeEmber,
+        SoundId::BedHomeBrood,
+        SoundId::BedHomeChoir,
+        SoundId::BedHomeConcord,
     ];
 
     /// The unit voices, by faction (as [`SoundId::cry`]) and then by
@@ -496,7 +633,8 @@ impl SoundId {
     }
 
     pub fn from_u8(v: u8) -> Option<SoundId> {
-        SoundId::ALL.get(v as usize).copied()
+        let at = SoundId::ALL.binary_search_by_key(&v, |&id| id as u8);
+        at.ok().map(|i| SoundId::ALL[i])
     }
 
     pub fn is_music(self) -> bool {
@@ -552,6 +690,46 @@ impl SoundId {
         }
     }
 
+    /// The cry of a soldier of `faction` (as [`SoundId::cry`]) cut down.
+    pub fn death(faction: u8) -> SoundId {
+        [
+            SoundId::EmberDeath,
+            SoundId::BroodDeath,
+            SoundId::ChoirDeath,
+            SoundId::CarrionDeath,
+        ][usize::from(faction % 4)]
+    }
+
+    /// The grunt of a soldier of `faction` as he strikes.
+    pub fn strain(faction: u8) -> SoundId {
+        [
+            SoundId::EmberStrain,
+            SoundId::BroodStrain,
+            SoundId::ChoirStrain,
+            SoundId::CarrionStrain,
+        ][usize::from(faction % 4)]
+    }
+
+    /// The ability of a hero of `faction`.
+    pub fn cast(faction: u8) -> SoundId {
+        [
+            SoundId::EmberCast,
+            SoundId::BroodCast,
+            SoundId::ChoirCast,
+            SoundId::CarrionCast,
+        ][usize::from(faction % 4)]
+    }
+
+    /// The bed of a base of `faction`.
+    pub fn home(faction: u8) -> SoundId {
+        [
+            SoundId::BedHomeEmber,
+            SoundId::BedHomeBrood,
+            SoundId::BedHomeChoir,
+            SoundId::BedHomeConcord,
+        ][usize::from(faction % 4)]
+    }
+
     /// The battle cry of a faction (0 Ember Clans, 1 Brood, 2 Shard Choir,
     /// 3 Carrion Concord, the order of the game's factions; a larger number
     /// wraps) for an event.
@@ -574,6 +752,7 @@ pub enum Bus {
 }
 
 impl Bus {
+    /// Every sound, in the order of their numbers.
     pub const ALL: [Bus; 3] = [Bus::Effects, Bus::Voices, Bus::Interface];
 
     pub fn from_u8(v: u8) -> Option<Bus> {
@@ -622,6 +801,19 @@ pub struct Clip<'a> {
     pub samples: u32,
     pub looped: bool,
     pub data: &'a [u8],
+    /// The right side of a stereo clip (`data` is then the left).
+    pub right: Option<&'a [u8]>,
+}
+
+impl<'a> Clip<'a> {
+    /// The right side as a clip of its own, if this one is stereo.
+    pub fn right(&self) -> Option<Clip<'a>> {
+        self.right.map(|data| Clip {
+            data,
+            right: None,
+            ..*self
+        })
+    }
 }
 
 /// A clip to be written into a bank.
@@ -630,6 +822,8 @@ pub struct ClipSource<'a> {
     pub rate: u32,
     pub looped: bool,
     pub pcm: &'a [i16],
+    /// The right side of a stereo sound, as long as `pcm`.
+    pub right: Option<&'a [i16]>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -656,12 +850,18 @@ impl fmt::Display for BankError {
 impl std::error::Error for BankError {}
 
 const MAGIC: &[u8; 4] = b"GCSN";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+const LOOPED: u8 = 1;
+const STEREO: u8 = 2;
 const HEADER: usize = 12;
 const ENTRY: usize = 20;
 
 pub struct Bank<'a> {
-    clips: [Option<Clip<'a>>; SoundId::COUNT],
+    /// Every sound's takes, together.
+    clips: Vec<Clip<'a>>,
+    /// Where each sound's takes begin in `clips`, by its number, and how
+    /// many there are.
+    takes: [(u16, u16); 256],
 }
 
 impl<'a> Bank<'a> {
@@ -678,39 +878,75 @@ impl<'a> Bank<'a> {
             return Err(BankError::BadVersion(version));
         }
         let count = u32_at(8) as usize;
-        if count > SoundId::COUNT {
+        if count > usize::from(u16::MAX) {
             return Err(BankError::BadEntry(count));
         }
         let table_end = HEADER + count * ENTRY;
         if blob.len() < table_end {
             return Err(BankError::Truncated);
         }
-        let mut clips = [None; SoundId::COUNT];
+        let mut clips = Vec::with_capacity(count);
+        let mut takes = [(0u16, 0u16); 256];
+        let mut last = None;
         for i in 0..count {
             let at = HEADER + i * ENTRY;
             let id = SoundId::from_u8(blob[at]).ok_or(BankError::BadEntry(i))?;
-            let looped = blob[at + 1] & 1 != 0;
+            let flags = blob[at + 1];
+            let stereo = flags & STEREO != 0;
             let (rate, samples) = (u32_at(at + 4), u32_at(at + 8));
             let (offset, len) = (u32_at(at + 12) as usize, u32_at(at + 16) as usize);
             let end = offset.checked_add(len).ok_or(BankError::BadEntry(i))?;
             if end > blob.len() || offset < table_end {
                 return Err(BankError::Truncated);
             }
-            if rate == 0 || len != (samples as usize).div_ceil(2) || clips[id as usize].is_some() {
+            let side = (samples as usize).div_ceil(2);
+            let (first, have) = &mut takes[id as usize];
+            if rate == 0
+                || len != side * (1 + usize::from(stereo))
+                || (*have > 0 && last != Some(id))
+            {
                 return Err(BankError::BadEntry(i));
             }
-            clips[id as usize] = Some(Clip {
+            if *have == 0 {
+                *first = i as u16;
+            }
+            *have += 1;
+            last = Some(id);
+            let data = &blob[offset..end];
+            clips.push(Clip {
                 rate,
                 samples,
-                looped,
-                data: &blob[offset..end],
+                looped: flags & LOOPED != 0,
+                data: &data[..side],
+                right: stereo.then(|| &data[side..]),
             });
         }
-        Ok(Bank { clips })
+        Ok(Bank { clips, takes })
     }
 
+    /// This bank laid over `under`: its takes of a sound stand in for all of
+    /// `under`'s.
+    pub fn over(self, under: Bank<'a>) -> Bank<'a> {
+        let mut clips = Vec::new();
+        let mut takes = [(0u16, 0u16); 256];
+        for (k, to) in takes.iter_mut().enumerate() {
+            let from = if self.takes[k].1 > 0 { &self } else { &under };
+            let (first, count) = from.takes[k];
+            *to = (clips.len() as u16, count);
+            clips.extend_from_slice(&from.clips[usize::from(first)..][..usize::from(count)]);
+        }
+        Bank { clips, takes }
+    }
+
+    /// Every take of `id`; empty if the bank lacks it.
+    pub fn takes(&self, id: SoundId) -> &[Clip<'a>] {
+        let (first, count) = self.takes[id as usize];
+        &self.clips[usize::from(first)..][..usize::from(count)]
+    }
+
+    /// The first take of `id`.
     pub fn clip(&self, id: SoundId) -> Option<&Clip<'a>> {
-        self.clips[id as usize].as_ref()
+        self.takes(id).first()
     }
 
     /// Fails unless every sound in [`SoundId::ALL`] is present.
@@ -723,15 +959,24 @@ impl<'a> Bank<'a> {
 
     /// Total compressed size of all clips, for the dev overlay.
     pub fn data_bytes(&self) -> usize {
-        self.clips.iter().flatten().map(|c| c.data.len()).sum()
+        let bytes = |c: &Clip| c.data.len() + c.right.map_or(0, <[u8]>::len);
+        self.clips.iter().map(bytes).sum()
     }
 }
 
-/// Compress clips and lay them out as a bank blob.
+/// Compress clips and lay them out as a bank blob. A sound's takes must be
+/// next to each other.
 pub fn write_bank(sources: &[ClipSource]) -> Vec<u8> {
     let packed: Vec<Vec<u8>> = sources
         .iter()
-        .map(|s| crate::adpcm::encode(s.pcm))
+        .map(|s| {
+            let mut data = crate::adpcm::encode(s.pcm);
+            if let Some(right) = s.right {
+                assert_eq!(right.len(), s.pcm.len(), "{:?}: uneven sides", s.id);
+                data.extend(crate::adpcm::encode(right));
+            }
+            data
+        })
         .collect();
     let mut blob = Vec::new();
     blob.extend_from_slice(MAGIC);
@@ -740,7 +985,7 @@ pub fn write_bank(sources: &[ClipSource]) -> Vec<u8> {
     let mut offset = HEADER + sources.len() * ENTRY;
     for (s, data) in sources.iter().zip(&packed) {
         blob.push(s.id as u8);
-        blob.push(u8::from(s.looped));
+        blob.push(u8::from(s.looped) * LOOPED + u8::from(s.right.is_some()) * STEREO);
         blob.extend_from_slice(&[0, 0]);
         blob.extend_from_slice(&s.rate.to_le_bytes());
         blob.extend_from_slice(&(s.pcm.len() as u32).to_le_bytes());
@@ -767,12 +1012,14 @@ mod tests {
                 rate: 22050,
                 looped: false,
                 pcm: &pcm,
+                right: None,
             },
             ClipSource {
                 id: SoundId::MusicCalm,
                 rate: 16000,
                 looped: true,
                 pcm: &pcm[..400],
+                right: None,
             },
         ]);
         let bank = Bank::parse(&blob).unwrap();
@@ -791,6 +1038,41 @@ mod tests {
     }
 
     #[test]
+    fn takes_and_stereo_and_one_bank_over_another() {
+        let pcm: Vec<i16> = (0..101).map(|i| (i * 20) as i16).collect();
+        let take = |id, n: usize, stereo: bool| ClipSource {
+            id,
+            rate: 8000,
+            looped: false,
+            pcm: &pcm[..n],
+            right: stereo.then_some(&pcm[..n]),
+        };
+        let under = write_bank(&[
+            take(SoundId::Clash, 50, false),
+            take(SoundId::Rally, 60, false),
+        ]);
+        let over = write_bank(&[
+            take(SoundId::Clash, 101, true),
+            take(SoundId::Clash, 90, false),
+        ]);
+        let bank = (Bank::parse(&over).unwrap()).over(Bank::parse(&under).unwrap());
+        let lengths = |id| bank.takes(id).iter().map(|c| c.samples).collect::<Vec<_>>();
+        assert_eq!(lengths(SoundId::Clash), [101, 90]);
+        assert_eq!(lengths(SoundId::Rally), [60]);
+        assert!(lengths(SoundId::Charge).is_empty());
+        let clash = bank.takes(SoundId::Clash);
+        assert_eq!(clash[0].right().unwrap().data, clash[0].data);
+        assert!(clash[1].right().is_none());
+        // A sound's takes must be together.
+        let apart = write_bank(&[
+            take(SoundId::Clash, 5, false),
+            take(SoundId::Rally, 5, false),
+            take(SoundId::Clash, 5, false),
+        ]);
+        assert_eq!(Bank::parse(&apart).err(), Some(BankError::BadEntry(2)));
+    }
+
+    #[test]
     fn rejects_garbage() {
         assert_eq!(Bank::parse(b"nope").err(), Some(BankError::Truncated));
         assert_eq!(Bank::parse(&[0u8; 32]).err(), Some(BankError::BadMagic));
@@ -799,6 +1081,7 @@ mod tests {
             rate: 8000,
             looped: false,
             pcm: &[1, 2, 3],
+            right: None,
         }]);
         blob.truncate(blob.len() - 1);
         assert!(Bank::parse(&blob).is_err());
@@ -809,7 +1092,7 @@ mod tests {
         for id in SoundId::ALL {
             assert_eq!(SoundId::from_u8(id as u8), Some(id));
         }
-        assert_eq!(SoundId::from_u8(SoundId::COUNT as u8), None);
+        assert_eq!(SoundId::from_u8(u8::MAX), None);
     }
 
     #[test]
@@ -862,7 +1145,7 @@ mod tests {
             SoundId::theme(SoundId::siege_theme(3)).1,
             Some(SoundId::MusicSiege3Battle)
         );
-        assert_eq!(SoundId::BEDS.len(), 23);
+        assert_eq!(SoundId::BEDS.len(), 32);
         for bed in SoundId::BEDS {
             assert!(bed.is_bed() && !bed.is_music());
         }

@@ -13,13 +13,19 @@ use gc_ui::news::News;
 
 use crate::convert::{angle_vec, from_fx_vec};
 use crate::{
-    CATCH_UP_BUDGET, DEPLOY_REPLAY_SPEED, MAX_TICKS_PER_FRAME, PLAY_FROM_TICKS_PER_FRAME, Running,
-    TICK, color_of, conquest_ai, profile, replays, sounds,
+    CATCH_UP_BUDGET, DEPLOY_REPLAY_SPEED, MAX_TICKS_PER_FRAME, PLAY_FROM_TICKS_PER_FRAME,
+    REJOIN_BUDGET, Running, TICK, color_of, conquest_ai, profile, replays, sounds,
 };
 
 /// Turns of a network match taken from the host's clock before the one
 /// being played is done.
 const TURNS_AHEAD: usize = 3;
+
+/// A network match goes on by itself once no frame has moved it for this
+/// long. A minimised window may be asked for no frame at all; the network
+/// goes on without one ([`gc_net::Shared`]), but the match here would fall
+/// ever further behind.
+const UNSEEN_TURNS: Duration = TICK.saturating_mul(2);
 
 impl Running {
     /// The ticks this frame plays, from wherever the match gets them: the
@@ -28,7 +34,7 @@ impl Running {
     pub(crate) fn play_match(&mut self, now: Instant, game_dt: Duration) -> u32 {
         if self.loading.is_some() {
             // The others hear from this machine while it makes its match.
-            self.menu.net().pump(now);
+            self.menu.net().pump();
             return 0;
         }
         if self.winding() {
@@ -37,7 +43,8 @@ impl Running {
         }
         let catching_up = self.catching_up();
         let most = self.fast_forward();
-        self.seat_match(catching_up || most.is_some());
+        let hurried = catching_up || most.is_some();
+        self.seat_match(hurried);
         let ticks = if self.online.is_some() {
             self.online_turns(now)
         } else {
@@ -45,6 +52,9 @@ impl Running {
         };
         self.hear_allies();
         if ticks > 0 {
+            if hurried {
+                self.puppets.hurried();
+            }
             if self.watching.is_none() && !self.columns.is_empty() {
                 self.watch_columns();
             }
@@ -64,6 +74,17 @@ impl Running {
         };
         self.alpha = (into_tick.as_secs_f32() / TICK.as_secs_f32()).min(1.0);
         ticks
+    }
+
+    /// Keep a network match going while no frame is drawn. When to look
+    /// again, if there is one.
+    pub(crate) fn play_unseen(&mut self, now: Instant) -> Option<Instant> {
+        self.online.as_ref()?;
+        if now >= self.played_at + UNSEEN_TURNS {
+            self.play_match(now, Duration::ZERO);
+            self.played_at = Instant::now();
+        }
+        Some(self.played_at + UNSEEN_TURNS)
     }
 
     /// Whether this machine is playing old turns of a network match to
@@ -272,6 +293,33 @@ impl Running {
                             },
                         })
                     },
+                    |sites| {
+                        let shown = crate::buildings::shown_to(&self.buildings, viewer, reveal);
+                        sites.extend(
+                            (world.structures().into_iter())
+                                .flat_map(gc_sim::Structures::iter)
+                                .filter(|s| shown(s))
+                                .filter_map(|s| {
+                                    let look = self.siege.look(s.handle)?;
+                                    let c = look.centre();
+                                    let tile = (c.x.floor() as i32, c.y.floor() as i32);
+                                    let visible = reveal || fog.sees_tile(tile);
+                                    Some(sounds::Site {
+                                        at: c,
+                                        faction: (self.buildings.faction(s.building))
+                                            .map_or(0, |f| f.index() as u8),
+                                        busy: visible
+                                            && look.finished
+                                            && crate::ambient::bases::lived_in(look.role),
+                                        gate: visible
+                                            && look.finished
+                                            && look.part == crate::ambient::town::Part::Gate,
+                                        works: look.part == crate::ambient::town::Part::Forge
+                                            || look.role == gc_sim::structures::Role::Production,
+                                    })
+                                }),
+                        );
+                    },
                 );
             });
         }
@@ -394,7 +442,7 @@ impl Running {
         if (self.online.as_mut()).is_some_and(crate::online::Online::settled) {
             lan.loaded(Ok(()));
         }
-        lan.pump(now);
+        lan.pump();
         let events = lan.match_events();
         let in_match = lan.in_match();
         let now_ms = self.now_ms();
@@ -506,9 +554,13 @@ impl Running {
         // A player who rejoined replays the match so far as fast as a
         // frame's budget allows.
         let started = Instant::now();
+        let budget = if self.menu.net().rejoin_progress().is_some() {
+            REJOIN_BUDGET
+        } else {
+            CATCH_UP_BUDGET
+        };
         let mut turns = 0;
-        while (turns < MAX_TICKS_PER_FRAME
-            || (self.catching_up() && started.elapsed() < CATCH_UP_BUDGET))
+        while (turns < MAX_TICKS_PER_FRAME || (self.catching_up() && started.elapsed() < budget))
             && self.online_turn(now)
         {
             turns += 1;
@@ -518,11 +570,11 @@ impl Running {
 
     /// Play the next turn of a network match, if it is due and ready.
     fn online_turn(&mut self, now: Instant) -> bool {
-        // They are taken as they come due even while one is being played:
-        // the host's machine closes everyone's turns as it takes its own.
+        // They are taken as they come due even while one is being played,
+        // so that the next can be started the moment it is done.
         while let Some(o) = &mut self.online
             && o.turns.len() < TURNS_AHEAD
-            && let Some(turn) = self.menu.net().next_turn(now)
+            && let Some(turn) = self.menu.net().next_turn()
         {
             o.turns.push_back(turn);
         }

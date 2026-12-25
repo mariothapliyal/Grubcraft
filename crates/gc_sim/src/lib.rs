@@ -69,8 +69,10 @@ pub mod manning;
 pub mod moats;
 pub mod morale;
 pub mod nav;
+pub mod omens;
 pub mod orders;
 mod passages;
+pub mod pleas;
 pub mod power;
 pub mod powers;
 #[cfg(test)]
@@ -147,8 +149,8 @@ pub use structures::{
 };
 pub use terrain::{Cover, Flow, Footing, Ground, Growth, Terrain};
 pub use verdict::{
-    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HOLD_TICKS, HeartPace,
-    HeartView, Verdict, Victories, Win,
+    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HEART_WAKES, HOLD_TICKS,
+    HeartPace, HeartView, Verdict, Victories, Win,
 };
 pub use vision::Ambush;
 pub use walls::WallRaise;
@@ -192,7 +194,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 135;
+pub const SIM_VERSION: u32 = 136;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1092,6 +1094,9 @@ pub enum Command {
     /// with one of their regiments within [`hamlets::TRADE_TILES`] of it
     /// (see [`sites`]).
     Rob { site: u8 },
+    /// Conquest: the issuer keeps the grain a hamlet asked them for, lying
+    /// at the camp they cleared (see [`pleas`]).
+    KeepGrain,
     /// Conquest: the issuer hires mercenary company `company`, with one of
     /// their regiments near it (see [`companies`]).
     HireCompany { company: u8 },
@@ -1350,6 +1355,7 @@ impl Command {
             | Command::Rumour { .. }
             | Command::BuyItem { .. }
             | Command::Rob { .. }
+            | Command::KeepGrain
             | Command::HireCompany { .. }
             | Command::DismissCompany { .. }
             | Command::Outbid { .. }
@@ -1653,15 +1659,21 @@ impl World {
                 }
             }
         }
-        self.lay_out_hamlets(setup.hamlets, setup.hires);
+        self.lay_out_hamlets(setup.hamlets, setup.hires, setup.omen.hamlet_liking);
         self.lay_out_sites(setup.sites, setup.camps);
-        self.lay_out_companies(setup.companies);
+        self.lay_out_companies(setup.companies, setup.omen.company_percent);
         self.shrines = shrines::Shrines::lay_out(setup.shrines);
         self.gut_fog.start(&setup.gut_fog);
         self.vision.reserve_banks(self.gut_fog.banks.len());
         if let Some(t) = &setup.titan {
             let first = setup.nodes.len();
-            (self.titan).start(t, first, setup.heart, setup.build_percent);
+            (self.titan).start(
+                t,
+                first,
+                setup.heart,
+                setup.build_percent,
+                setup.omen.tremor_minutes,
+            );
         }
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
@@ -1672,8 +1684,13 @@ impl World {
         let mut v = setup.victories;
         v.heart &= setup.heart.is_some();
         if v.any() {
-            self.judge
-                .conquest(verdict::Throne::new(v, setup.heart, setup.build_percent));
+            // The Titan wakes only where its other events happen too.
+            self.judge.conquest(verdict::Throne::new(
+                v,
+                setup.heart,
+                setup.build_percent,
+                self.titan.on(),
+            ));
             // ...and in fog of war.
             if let Some(c) = &mut self.conquest {
                 c.structures.fog();
@@ -2104,6 +2121,20 @@ impl World {
     /// for the whole match, so the land remembers every line drawn on it.
     pub fn drawing(&self, id: u32) -> Option<drawn::Drawing> {
         (self.conquest.as_ref()).and_then(|c| c.structures.drawings.get(id).copied())
+    }
+
+    /// Set down `line` of `owner`'s drawn building `building`, whole, now and
+    /// free, wherever the ground lets it. Whether any went up. For scenes and
+    /// tests to stage: no command does it, so never in a match others play.
+    pub fn stage_line(
+        &mut self,
+        owner: PlayerId,
+        building: BuildingId,
+        line: &walls::Line,
+    ) -> bool {
+        let ground = (&mut self.nav, &self.regiments, &self.terrain);
+        (self.conquest.as_mut())
+            .is_some_and(|c| c.lay_finished_line(owner, building, line, 100, ground))
     }
 
     /// Whether regiment `r` may man wall tile `h` (see
@@ -2852,10 +2883,24 @@ impl World {
                 self.tick,
             );
         }
-        if !self.hamlets.is_empty() || !self.sites.is_empty() || !self.shrines.list.is_empty() {
+        // Once the Titan has begun to wake, everyone sees the ground its
+        // beat heals.
+        let bared = (self.heart())
+            .filter(|h| h.woken() && self.titan.beating(self.tick))
+            .map(|h| h.at);
+        if !self.hamlets.is_empty()
+            || !self.sites.is_empty()
+            || !self.shrines.list.is_empty()
+            || self.titan.on()
+        {
             let rumours = (self.hamlets.services.rumours.iter()).map(|r| (r.owner, r.at));
             let watches = self.sites.watches().chain(self.shrines.watches());
-            self.vision.hear(rumours.chain(watches));
+            let far = hamlets::rumour_sight();
+            let watched = rumours.chain(watches).map(|(p, at)| (p, at, far));
+            let reach = Fx::from_int(titan::HEARTBEAT_TILES);
+            let beat = (bared.into_iter())
+                .flat_map(|at| verdict::parties(u8::MAX).map(move |p| (p, at, reach)));
+            self.vision.hear(beat.chain(watched));
         }
         self.vision.update(
             &mut self.regiments,
@@ -3532,6 +3577,7 @@ impl World {
             Command::Rumour { hamlet, at } => self.rumour(pc.player, hamlet, at),
             Command::BuyItem { hero, hamlet, slot } => self.buy_item(pc.player, hero, hamlet, slot),
             Command::Rob { site } => self.rob(pc.player, site),
+            Command::KeepGrain => self.keep_grain(pc.player),
             Command::HireCompany { company } => self.hire_company(pc.player, company),
             Command::DismissCompany { company } => self.dismiss_company(pc.player, company),
             Command::Outbid { company } => self.outbid(pc.player, company),

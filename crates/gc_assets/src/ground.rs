@@ -45,6 +45,10 @@ pub const ROCK: usize = LAYERS - 1;
 pub const EXTRA_LAYERS: usize = 7;
 /// Rock kits at the head of the scenery pack.
 pub const EXTRA_ROCKS: usize = 4;
+/// Materials in the faction ground pack (`faction-ground.pak`): three for each
+/// faction, in the order Clans, Brood, Concord, Choir, which the renderer
+/// appends after the scenery pack's (layers 20 to 31).
+pub const FACTION_LAYERS: usize = 12;
 pub const NAME_BYTES: usize = 16;
 
 /// The two texture arrays a pack holds, each with a layer per material.
@@ -137,6 +141,11 @@ impl<'a> Ground<'a> {
     /// The scenery pack: [`EXTRA_LAYERS`] materials.
     pub fn extra_from_pack(pack: &Pack<'a>) -> Result<Ground<'a>, GroundError> {
         Self::from_pack_of(pack, EXTRA_LAYERS)
+    }
+
+    /// The faction ground pack: [`FACTION_LAYERS`] materials.
+    pub fn factions_from_pack(pack: &Pack<'a>) -> Result<Ground<'a>, GroundError> {
+        Self::from_pack_of(pack, FACTION_LAYERS)
     }
 
     /// A pack of exactly `layers` materials.

@@ -222,7 +222,7 @@ impl Running {
         }
         // The frontier sites found, and the Titan's seeps.
         let sites = self.site_dots().into_iter().chain(self.titan_dots());
-        let sites = sites.chain(self.standard_dots());
+        let sites = sites.chain(self.standard_dots()).chain(self.plea_dot());
         marks.extend(sites.map(|(at, colour)| Mark::Site { at, colour }));
         marks.extend(
             self.shrine_dots()

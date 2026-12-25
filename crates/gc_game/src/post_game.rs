@@ -2,9 +2,10 @@
 //! turning the match's chronicle into what `gc_ui::post_game` shows, when
 //! the screen opens and closes, and what Watch does.
 //!
-//! It opens by itself two seconds after a match is decided (and when a
-//! replay reaches its end), once per match, and J opens it again at any
-//! time. Back to the field closes it and leaves the match as it was; Main
+//! The war scroll (`war_scroll.rs`) opens by itself two seconds after a
+//! match is decided (and when a replay reaches its end), once per match, and
+//! this screen from it; J opens it again at any time. A Siege with its
+//! second round to come opens this screen at once. Back to the field closes it and leaves the match as it was; Main
 //! menu closes it and opens the Esc menu; Watch opens a replay of the match
 //! at that battle; Restage (a Conquest match's battles) fights it again on
 //! its own.
@@ -215,6 +216,7 @@ pub fn build(
     let targets = shown.iter().map(|&b| b.clone()).collect();
     let data = PostGame {
         headline,
+        won: None,
         length_secs: length_ticks / TICKS_PER_SECOND,
         players,
         sample_secs: samples.iter().map(|s| s.tick / TICKS_PER_SECOND).collect(),
@@ -230,6 +232,7 @@ pub fn build(
         funny: funny_line(chronicle.most_routed(), &all, parties, units),
         rounds: None,
         tale: None,
+        scroll: false,
     };
     (data, targets)
 }
@@ -239,15 +242,21 @@ impl Running {
     /// put away.
     pub(crate) fn new_chronicle(&mut self) {
         self.chronicle = Chronicle::new(self.parties.len());
+        self.close_war_scroll();
         self.post_game = None;
         self.post_game_targets.clear();
         self.post_game_due = None;
         self.post_game_auto = false;
     }
 
+    /// Whether the match report or the war scroll covers the field.
+    pub(crate) fn report_up(&self) -> bool {
+        self.post_game.is_some() || self.reading_scroll()
+    }
+
     /// Queue the screen to open by itself, once per match.
     pub(crate) fn post_game_soon(&mut self) {
-        if !self.post_game_auto && self.post_game_due.is_none() && self.post_game.is_none() {
+        if !self.post_game_auto && self.post_game_due.is_none() && !self.report_up() {
             self.post_game_due = Some(Instant::now() + OPEN_AFTER);
         }
     }
@@ -266,7 +275,13 @@ impl Running {
         }
         self.post_game_due = None;
         self.post_game_auto = true;
-        self.open_post_game();
+        // Its tale first, unless there is a second round to go on to.
+        let more = (self.rounds_card()).is_some_and(|r| r.next.is_some());
+        if self.can_unroll() && !more {
+            self.open_war_scroll();
+        } else {
+            self.open_post_game();
+        }
     }
 
     /// J: open the screen (or put it away, when it is open).
@@ -308,6 +323,8 @@ impl Running {
         let mut data = data;
         data.rounds = self.rounds_card();
         data.tale = self.siege_tale();
+        data.scroll = self.can_unroll();
+        data.won = (verdict.filter(|v| v.by != Win::Draw)).and(battle.won);
         self.post_game = Some(PostGameScreen::new(data));
         self.post_game_targets = targets;
         self.post_game_due = None;
@@ -455,6 +472,10 @@ impl Running {
             PostGameEvent::None => {}
             PostGameEvent::Back => self.close_post_game(),
             PostGameEvent::NextRound => self.next_siege_round(),
+            PostGameEvent::Scroll => {
+                self.close_post_game();
+                self.open_war_scroll();
+            }
             PostGameEvent::MainMenu => {
                 self.close_post_game();
                 self.open_menu();
@@ -715,6 +736,8 @@ mod tests {
                     generation: 0,
                 })
                 .collect(),
+            fury: gc_match::chronicle::Fury::default(),
+            spell: gc_match::chronicle::Fury::default(),
         }
     }
 

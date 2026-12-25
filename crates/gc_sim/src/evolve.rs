@@ -155,6 +155,11 @@ impl Conquest {
         used.get(usize::from(owner)).copied().unwrap_or(0)
     }
 
+    /// Whether `owner` has `need` supply free.
+    pub(crate) fn has_supply(&self, regs: &Regiments, owner: PlayerId, need: u32) -> bool {
+        self.supply_used(regs, owner) + need <= self.structures.supply_cap(owner)
+    }
+
     /// The unit type a regiment of `unit` reinforces as, and the Grub and
     /// Marrow its full strength is worth: an evolution's are the form it
     /// grew from's trained-at and both forms' costs together.

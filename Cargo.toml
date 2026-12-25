@@ -14,6 +14,7 @@ members = [
     "crates/gc_net",
     "crates/gc_replay",
     "crates/gc_platform",
+    "crates/gc_scroll",
     "crates/gc_render",
     "crates/gc_ui",
     "crates/gc_game",
@@ -26,7 +27,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "LicenseRef-Private"
 publish = false
@@ -46,6 +47,7 @@ gc_net = { path = "crates/gc_net" }
 gc_replay = { path = "crates/gc_replay" }
 gc_platform = { path = "crates/gc_platform" }
 gc_render = { path = "crates/gc_render" }
+gc_scroll = { path = "crates/gc_scroll" }
 gc_type = { path = "crates/gc_type" }
 gc_ui = { path = "crates/gc_ui" }
 gc_bake = { path = "tools/gc_bake" }
@@ -60,6 +62,7 @@ glam = "0.34"
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 pollster = "1.0"
 ron = "0.10"
+zstd = { version = "0.13", default-features = false }
 sha2 = { version = "0.10", default-features = false }
 serde = { version = "1", features = ["derive"] }
 skrifa = { version = "0.50", default-features = false, features = ["std"] }

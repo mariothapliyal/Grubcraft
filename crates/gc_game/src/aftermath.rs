@@ -14,6 +14,7 @@
 
 use std::f32::consts::TAU;
 
+use gc_data::Faction;
 use gc_render::BoxInstance;
 use gc_sim::{PlayerId, RegimentHandle};
 use glam::{Vec2, Vec3};
@@ -126,9 +127,38 @@ struct Standard {
     facing: Vec2,
     /// Its team colour.
     tint: [u8; 3],
+    /// Whose it was, for its model.
+    faction: Faction,
     /// Seconds since it fell.
     age: f32,
     seen: SeenBy,
+}
+
+/// A planted standard as it shows now.
+#[derive(Clone, Copy, Debug)]
+pub struct Planted {
+    pub at: Vec2,
+    pub facing: Vec2,
+    pub tint: [u8; 3],
+    pub faction: Faction,
+    /// 1, falling to 0 as it goes.
+    pub size: f32,
+}
+
+impl Planted {
+    /// It as scenery's torn banner, on `ground` high.
+    pub fn extra(self, ground: f32) -> Extra {
+        Extra {
+            model: Model::BannerShattered,
+            at: Vec3::new(self.at.x, ground, self.at.y),
+            turn: scenery::turn_of(self.facing),
+            scale: self.size,
+            tint: self.tint.map(|c| c / 3),
+            phase: scenery::turn_of(self.facing),
+            lean: 0,
+            fall: 0,
+        }
+    }
 }
 
 /// A standard taken from a wiped-out regiment, carried in the rear by the
@@ -291,6 +321,7 @@ impl Aftermath {
                     at,
                     facing,
                     tint,
+                    faction: Faction::EmberClans,
                     age: 0.0,
                     seen: SeenBy::default(),
                 },
@@ -462,24 +493,36 @@ impl Aftermath {
         }
     }
 
+    /// The standard just planted at `at` was `faction`'s.
+    pub fn raised_by(&mut self, at: Vec2, faction: Faction) {
+        for s in &mut self.standards {
+            if s.at == at && s.age == 0.0 {
+                s.faction = faction;
+            }
+        }
+    }
+
     /// The torn standards planted where regiments fell that side `viewer`
     /// has seen (`None`: every one).
+    pub fn planted(&self, viewer: Option<PlayerId>) -> impl Iterator<Item = Planted> + '_ {
+        let known = move |s: &&Standard| viewer.is_none_or(|side| s.seen.by(side));
+        self.standards.iter().filter(known).map(|s| Planted {
+            at: s.at,
+            facing: s.facing,
+            tint: s.tint,
+            faction: s.faction,
+            size: ((STANDARD_SECONDS - s.age) / STANDARD_FADE).clamp(0.0, 1.0),
+        })
+    }
+
+    /// [`Aftermath::planted`] as scenery, on the `ground`.
+    #[cfg(test)]
     pub fn standards<'a>(
         &'a self,
         viewer: Option<PlayerId>,
         ground: impl Fn(Vec2) -> f32 + 'a,
     ) -> impl Iterator<Item = Extra> + 'a {
-        let known = move |s: &&Standard| viewer.is_none_or(|side| s.seen.by(side));
-        self.standards.iter().filter(known).map(move |s| Extra {
-            model: Model::BannerShattered,
-            at: Vec3::new(s.at.x, ground(s.at), s.at.y),
-            turn: scenery::turn_of(s.facing),
-            scale: ((STANDARD_SECONDS - s.age) / STANDARD_FADE).clamp(0.0, 1.0),
-            tint: s.tint.map(|c| c / 3),
-            phase: scenery::turn_of(s.facing),
-            lean: 0,
-            fall: 0,
-        })
+        self.planted(viewer).map(move |p| p.extra(ground(p.at)))
     }
 
     /// Whether the standard a flock was drawn to (the first to fall at its

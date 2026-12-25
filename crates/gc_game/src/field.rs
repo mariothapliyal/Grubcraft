@@ -16,7 +16,10 @@ use gc_sim::events::VolleyId;
 use gc_sim::structures::TowerShot;
 use glam::{Vec2, Vec3};
 
+use crate::art::Art;
 use crate::fog::SeenBy;
+use crate::missiles::Missile;
+use crate::props::{self, Prop};
 
 /// Arrows drawn per volley, and how far apart they fly, in tiles.
 pub const ARROWS_PER_VOLLEY: usize = 6;
@@ -56,6 +59,15 @@ const SHAFT_COLOR: [u8; 4] = [92, 66, 42, 0];
 const FLETCHING_COLOR: [u8; 4] = [228, 216, 178, 0];
 /// An arrow in a body starts this high (tiles) instead of at the ground.
 pub const IN_BODY: f32 = 0.2;
+
+/// Arrow models drawn at once, stuck and in the air each; past it, boxes,
+/// so arrows never crowd the soldiers out of their buffer.
+pub const MAX_ARROW_MODELS: usize = 4096;
+/// An arrow model stuck in the ground: how steeply its head is down
+/// (radians), its size against the model's, and the model's length.
+const STUCK_PITCH: f32 = 1.3;
+const STUCK_SCALE: f32 = 0.6;
+const ARROW_MODEL_LENGTH: f32 = 0.7;
 
 /// How one volley's arrows fly. In the air and where they come down are
 /// drawn from this alike, so an arrow lands where it was seen to land.
@@ -163,6 +175,7 @@ struct Loosed {
     launch_tick: u32,
     from: FxVec2,
     shots: u16,
+    missile: Missile,
 }
 
 /// The arrows stuck in the field, a ring buffer: the oldest are replaced
@@ -186,14 +199,21 @@ impl Arrows {
     }
 
     /// Note that volley `id` was loosed from `from`, `shots` strong.
-    pub fn loosed(&mut self, id: VolleyId, from: FxVec2, shots: u16) {
+    pub fn loosed(&mut self, id: VolleyId, from: FxVec2, shots: u16, missile: Missile) {
         if let Some(slot) = self.loosed.get_mut(id.slot as usize) {
             *slot = Some(Loosed {
                 launch_tick: id.launch_tick,
                 from,
                 shots,
+                missile,
             });
         }
+    }
+
+    /// What volley `id` is, and how strong, if it was seen loosed.
+    pub fn told(&self, id: VolleyId) -> Option<(Missile, u16)> {
+        let l = self.loosed.get(id.slot as usize).copied().flatten()?;
+        (l.launch_tick == id.launch_tick).then_some((l.missile, l.shots))
     }
 
     /// Volley `id` came down at `at`: stick the arrows drawn for it that
@@ -217,7 +237,7 @@ impl Arrows {
             .filter(|l| l.launch_tick == id.launch_tick)?;
         let flight = Flight::new(l.launch_tick, l.from, at, in_wood);
         // A bolt or a blast sticks nothing in the ground.
-        let sticking = if kind == TowerShot::Arrows {
+        let sticking = if kind == TowerShot::Arrows && l.missile.sticks() {
             ARROWS_PER_VOLLEY
         } else {
             0
@@ -269,12 +289,18 @@ impl Arrows {
         cull: &Cull,
         viewer: Option<PlayerId>,
         limit: usize,
+        mut art: Option<&mut Art>,
         out: &mut Vec<BoxInstance>,
     ) {
+        let mut models = 0;
         // Once the ring has wrapped, those before `next` are the newest.
         let (wrapped, rest) = self.stuck.split_at(self.next);
         for a in wrapped.iter().rev().chain(rest.iter().rev()) {
-            if out.len() + 2 > limit {
+            let model = (art.as_deref())
+                .filter(|art| models < MAX_ARROW_MODELS && art.props.arrow.is_some())
+                .filter(|art| props::room(art))
+                .and_then(|art| art.props.arrow);
+            if model.is_none() && out.len() + 2 > limit {
                 return;
             }
             let at = Vec3::new(a.pos.x, a.ground + a.base + SHAFT[1] * 0.5, a.pos.y);
@@ -284,6 +310,24 @@ impl Arrows {
             // No two alike: a little taller or shorter, steeper or slanted.
             let h = hash(a.pos);
             let size = 0.85 + 0.3 * unit(h);
+            if let (Some(model), Some(art)) = (model, art.as_deref_mut()) {
+                // Head down, its tail back toward the archers and as high as
+                // the fletching box stood.
+                let pitch = STUCK_PITCH + 0.2 * (unit(h >> 16) - 0.5);
+                let scale = STUCK_SCALE * size;
+                let half = ARROW_MODEL_LENGTH * scale * 0.5;
+                let prop = Prop {
+                    facing: a.dir,
+                    lift: a.base - BURIED + half * pitch.sin(),
+                    scale,
+                    pitch: -pitch,
+                    still: true,
+                    ..Prop::at(a.pos - a.dir * (half * pitch.cos()))
+                };
+                models += 1;
+                props::put(art, model, prop, a.ground);
+                continue;
+            }
             let side = Vec2::new(-a.dir.y, a.dir.x);
             let lean = -a.dir * (LEAN * (0.7 + 0.6 * unit(h >> 8)))
                 + side * (LEAN * 0.5 * (unit(h >> 16) - 0.5));
@@ -378,7 +422,7 @@ mod tests {
             a.landed(id, fx(30, 10), TowerShot::Arrows, |_| false, |_| Some(0.0))
                 .is_none()
         );
-        a.loosed(id, fx(10, 10), 24);
+        a.loosed(id, fx(10, 10), 24, Missile::Arrow);
         // Another volley now flies in the slot: the first one's arrows are
         // not this one's.
         let later = VolleyId {
@@ -407,7 +451,7 @@ mod tests {
         );
         assert!(a.stuck.iter().all(|s| s.ground == 2.0 && s.base == 0.0));
         // Into the water they vanish, and a thin volley sends fewer.
-        a.loosed(id, fx(10, 10), 2);
+        a.loosed(id, fx(10, 10), 2, Missile::Arrow);
         a.landed(id, fx(30, 10), TowerShot::Arrows, |_| false, |_| None);
         assert_eq!(a.len(), ARROWS_PER_VOLLEY);
         a.landed(id, fx(30, 10), TowerShot::Arrows, |_| false, |_| Some(0.0));
@@ -426,7 +470,7 @@ mod tests {
         assert_eq!(xs, [2.0, 3.0, 4.0]);
         // Short of room, the newest are drawn and the oldest left out.
         let mut out = Vec::new();
-        a.push(&Cull::EVERYTHING, None, 4, &mut out);
+        a.push(&Cull::EVERYTHING, None, 4, None, &mut out);
         let drawn: Vec<f32> = out.iter().step_by(2).map(|b| b.pos[0]).collect();
         assert_eq!(drawn, [4.0, 3.0]);
     }
@@ -439,7 +483,7 @@ mod tests {
         }
         a.stick(Vec2::new(9.0, 9.0), Vec2::NEG_Y, 1.0, IN_BODY);
         let mut out = Vec::new();
-        a.push(&Cull::EVERYTHING, None, usize::MAX, &mut out);
+        a.push(&Cull::EVERYTHING, None, usize::MAX, None, &mut out);
         assert_eq!(out.len(), 12);
         // Partly buried: the shaft starts below the ground, the fletching
         // above the shaft's top and leaning back toward the archers (the
@@ -451,7 +495,7 @@ mod tests {
         assert!(out[0].lift > out[2].lift + 0.1);
         // Short of room, it stops early and never splits an arrow.
         out.clear();
-        a.push(&Cull::EVERYTHING, None, 5, &mut out);
+        a.push(&Cull::EVERYTHING, None, 5, None, &mut out);
         assert_eq!(out.len(), 4);
     }
 
@@ -462,7 +506,7 @@ mod tests {
         a.stick(Vec2::new(9.0, 2.0), Vec2::X, 0.0, 0.0);
         let drawn = |a: &Arrows, viewer| {
             let mut out = Vec::new();
-            a.push(&Cull::EVERYTHING, viewer, usize::MAX, &mut out);
+            a.push(&Cull::EVERYTHING, viewer, usize::MAX, None, &mut out);
             out.len() / 2
         };
         assert_eq!(drawn(&a, Some(1)), 0);

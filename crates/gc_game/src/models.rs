@@ -1,23 +1,174 @@
-//! Soldier and building models, baked from glTF by `tools/gc_artbake` into
-//! `assets/models.pak` and `assets/buildings/*.pak`, joined into one pack by
-//! the build script and embedded in the executable, and the choice of
-//! which animation frame each soldier shows.
+//! Soldier and building models, baked from glTF by `tools/gc_artbake`: those
+//! in the art files beside the game ([`gc_art::files`]), joined at the start.
+//! Until art is released the older ones of `assets/models.pak` and
+//! `assets/buildings/*.pak` are built into the executable too, and stand in
+//! for any that are missing.
+//! And the choice of which animation frame each soldier shows.
 
+use gc_art::files::{Apart, Fault};
 use gc_assets::Pack;
 use gc_assets::anim::{Act, JointPose, JointRecord, Mask, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
 use gc_assets::ground::Ground;
-use gc_assets::model::{ModelVertex, Models, POSITION_SCALE};
+use gc_assets::model::{ModelTables, ModelVertex, Models, POSITION_SCALE};
+use gc_platform::logln;
+use gc_render::{LAYER_ADDITIVE, PoseLayer, Renderer};
 use glam::{Mat4, Quat, Vec3};
 
 use crate::moves::{MoveClip, Moves, Want};
 use crate::puppets::{KillTiming, Kills, Move};
+use crate::scenery;
 
-/// The embedded models. The pack is checked when the game starts; a failure
-/// means the committed pack is broken, so the game runs with boxes instead.
+/// The embedded models, if this build has any. The pack is checked when the
+/// game starts; a failure means the committed pack is broken, so the game runs
+/// with boxes instead.
+fn embedded() -> Result<Option<Models<'static>>, String> {
+    let Some(bytes) = gc_art::models() else {
+        return Ok(None);
+    };
+    let pack = Pack::parse(bytes).map_err(|e| format!("embedded model pack: {e}"))?;
+    let models = Models::from_pack(&pack).map_err(|e| format!("embedded model pack: {e}"))?;
+    Ok(Some(models))
+}
+
+/// Every model the game draws. It is big, so the game lets go of it once the
+/// GPU has the models and `Art` has read what it needs.
+pub struct Loaded {
+    embedded: Option<Models<'static>>,
+    /// Those and the ones beside the game, if there are any, without their
+    /// maps: they are bigger than all the rest and only the GPU needs them.
+    joined: Option<ModelTables>,
+    /// The first material of each art file in `joined`.
+    first_material: Vec<(String, usize)>,
+    /// The models of the art files that are drawn as scenery (the village's
+    /// houses), with their maps.
+    pub village: ModelTables,
+    /// The art files that are missing or damaged. Their models are drawn as
+    /// the embedded ones they replace, if there are any: without those,
+    /// soldiers and buildings would be missing from a match.
+    pub faults: Vec<Fault>,
+}
+
+impl Loaded {
+    /// The models, or none at all without a single usable art file.
+    pub fn models(&self) -> Option<Models<'_>> {
+        (self.joined.as_ref())
+            .and_then(|t| t.as_models().ok())
+            .or(self.embedded)
+    }
+
+    /// Whether there are art files with models, and they go together.
+    pub fn joined(&self) -> bool {
+        self.joined.is_some()
+    }
+
+    /// Give the models to `renderer`, which keeps its own. The maps of the
+    /// art files go one file at a time; those that fail now are returned.
+    pub fn show(
+        &self,
+        renderer: &mut Renderer,
+        detail: Option<&Detail<'_>>,
+    ) -> Result<Vec<Fault>, String> {
+        let Some(models) = self.models() else {
+            return Ok(Vec::new());
+        };
+        renderer.set_models(&models, detail)?;
+        if self.joined.is_none() {
+            return Ok(Vec::new());
+        }
+        if let Some(embedded) = &self.embedded {
+            renderer.set_maps(0, embedded)?;
+        }
+        // Those that failed the first time are not among `first_material`.
+        let mut faults = gc_art::files::each(|name, bytes| {
+            let Some((_, first)) = self.first_material.iter().find(|(n, _)| n == name) else {
+                return Ok(());
+            };
+            with_models(bytes, |m| renderer.set_maps(*first, m))
+        });
+        // (One that failed the first time is known already.)
+        faults.retain(|f| self.first_material.iter().any(|(name, _)| *name == f.name));
+        for fault in &faults {
+            logln!("grubcraft: art file off: its maps: {fault}");
+        }
+        Ok(faults)
+    }
+}
+
+/// Read `bytes`, a model pack, and hand its models to `then`.
+fn with_models(
+    bytes: &[u8],
+    then: impl FnOnce(&Models<'_>) -> Result<(), String>,
+) -> Result<(), String> {
+    let pack = Pack::parse(bytes).map_err(|e| e.to_string())?;
+    then(&Models::from_pack(&pack).map_err(|e| e.to_string())?)
+}
+
+/// Load the embedded models and the art files beside the game. A new model
+/// takes the place of the embedded one of its name.
+pub fn load_all() -> Result<Loaded, String> {
+    let embedded = embedded()?;
+    let mut tables = ModelTables {
+        without_maps: true,
+        ..Default::default()
+    };
+    let mut first_material = Vec::new();
+    let mut village = ModelTables::default();
+    // Whole packs that do not go together are a mistake in the build, and
+    // leave the tables half joined.
+    let mut unlike = None;
+    let mut join = |name: &str, m: &Models<'_>| {
+        if unlike.is_none()
+            && let Err(e) = tables.append_over(m)
+        {
+            unlike = Some(format!("{name}: {e}"));
+        }
+        tables.materials()
+    };
+    let faults = gc_art::files::each(|name, bytes| {
+        with_models(bytes, |m| {
+            if first_material.is_empty()
+                && let Some(embedded) = &embedded
+            {
+                join("the embedded models", embedded);
+            }
+            let after = join(name, m);
+            first_material.push((name.to_string(), after.saturating_sub(m.materials())));
+            (m.models.iter())
+                .filter(|r| scenery::draws(r.name()))
+                .try_for_each(|r| village.append_still(m, r))
+                .map_err(|e| e.to_string())
+        })
+    });
+    let unlike = unlike.or_else(|| tables.as_models().err().map(|e| e.to_string()));
+    for fault in &faults {
+        logln!("grubcraft: art file off: {fault}");
+    }
+    if let Some(e) = &unlike {
+        logln!("grubcraft: art files off: they do not go together: {e}");
+    }
+    let joined = (unlike.is_none() && !first_material.is_empty()).then_some(tables);
+    Ok(Loaded {
+        embedded,
+        joined,
+        first_material,
+        village,
+        faults,
+    })
+}
+
+/// [`load_all`] for the tests, which all look at the one copy. The art
+/// files' maps are not in it: a test that draws them calls [`Loaded::show`]
+/// of [`all`].
+#[cfg(test)]
 pub fn load() -> Result<Models<'static>, String> {
-    let pack = Pack::parse(gc_art::models()).map_err(|e| format!("embedded model pack: {e}"))?;
-    Models::from_pack(&pack).map_err(|e| format!("embedded model pack: {e}"))
+    all()?.models().ok_or_else(|| "no models".into())
+}
+
+#[cfg(test)]
+pub fn all() -> Result<&'static Loaded, String> {
+    static ALL: std::sync::OnceLock<Result<Loaded, String>> = std::sync::OnceLock::new();
+    ALL.get_or_init(load_all).as_ref().map_err(Clone::clone)
 }
 
 /// The embedded surface detail textures (`assets/detail.pak`), layered over
@@ -35,7 +186,14 @@ pub fn load_detail() -> Result<Detail<'static>, String> {
 pub fn load_detail_ultra() -> Result<Detail<'static>, String> {
     let pack = Pack::parse(gc_art::detail_ultra())
         .map_err(|e| format!("embedded detail-ultra pack: {e}"))?;
-    Detail::from_pack(&pack).map_err(|e| format!("embedded detail-ultra pack: {e}"))
+    let mut detail =
+        Detail::from_pack(&pack).map_err(|e| format!("embedded detail-ultra pack: {e}"))?;
+    // The class maps are numbered by the embedded soldiers' materials.
+    if gc_art::models().is_none() {
+        detail.unit_side = 0;
+        detail.unit_classes = &[];
+    }
+    Ok(detail)
 }
 
 /// The embedded Ultra ground textures (`assets/terrain-ultra.pak`) and the
@@ -52,6 +210,48 @@ pub fn load_ground() -> Result<(Ground<'static>, Ground<'static>), String> {
     let extra =
         Ground::extra_from_pack(&pack).map_err(|e| format!("embedded scenery-ultra pack: {e}"))?;
     Ok((ground, extra))
+}
+
+/// The pack `which` beside the game, kept for good, if it is there and the
+/// realistic look, the only one to draw it, is on. What is wrong with it goes
+/// in `faults`.
+fn apart(which: Apart, faults: &mut Vec<Fault>) -> Option<&'static [u8]> {
+    if !gc_render::Renderer::realistic() {
+        return None;
+    }
+    let pack = gc_art::files::apart(which).unwrap_or_else(|fault| {
+        logln!("grubcraft: art file off: {fault}");
+        faults.push(fault);
+        None
+    });
+    pack.map(gc_art::files::Aligned::keep)
+}
+
+/// The ground of each faction's land, which the realistic look draws on
+/// Ultra; `None` where its art file is not there.
+pub fn load_faction_ground(faults: &mut Vec<Fault>) -> Result<Option<Ground<'static>>, String> {
+    let Some(bytes) = apart(Apart::FactionGround, faults) else {
+        return Ok(None);
+    };
+    let pack = Pack::parse(bytes).map_err(|e| format!("faction ground pack: {e}"))?;
+    Ground::factions_from_pack(&pack)
+        .map(Some)
+        .map_err(|e| format!("faction ground pack: {e}"))
+}
+
+/// Give the renderer the battle effects' picture sheets, if their art file is
+/// there. It draws with them in the realistic look.
+pub fn set_effect_sheets(
+    renderer: &mut gc_render::Renderer,
+    faults: &mut Vec<Fault>,
+) -> Result<(), String> {
+    let Some(bytes) = apart(Apart::Effects, faults) else {
+        return Ok(());
+    };
+    let pack = Pack::parse(bytes).map_err(|e| format!("effect sheets: {e}"))?;
+    let sheets =
+        gc_assets::effects::Effects::from_pack(&pack).map_err(|e| format!("effect sheets: {e}"))?;
+    renderer.set_effect_sheets(sheets)
 }
 
 /// What a soldier is doing, which picks the clip he plays.
@@ -209,8 +409,9 @@ fn release_of(name: &str) -> f32 {
         // A gun or a lance of light kicks at once.
         "Crossbow Auditors" | "Prism Lancers" | "The Refractor" => 0.15,
         "Ishibiya" => 0.83,
-        "Shellbacks" | "Monolith" => 0.6,
-        "Lantern Wraiths" | "Broodmother Bulk" | "Fire Spirit" | "Spitters" | "Skyglass" => 0.55,
+        "Shellbacks" | "Marrow Golem" | "Monolith" => 0.6,
+        "Lantern Wraiths" | "Broodmother Bulk" | "Fire Spirit" | "Spitters" | "Bile Toad"
+        | "Skyglass" => 0.55,
         "War Kite" | "Mausoleum Engine" => 0.45,
         _ => 0.5,
     }
@@ -235,13 +436,14 @@ fn nth(all: &[MoveClip], k: u32) -> Option<MoveClip> {
 /// Where a soldier of look `look` starts in a list of moves, salted per
 /// list, so that the man whose first blow is a thrust does not also always
 /// stagger and fall the same way.
-fn by_look(look: u32, salt: u32) -> u32 {
+pub(crate) fn by_look(look: u32, salt: u32) -> u32 {
     (crate::puppets::mix(look, 0, 0, salt) * 256.0) as u32
 }
 
 const SWING_SALT: u32 = 41;
 const STAGGER_SALT: u32 = 42;
 const DEATH_SALT: u32 = 43;
+pub(crate) const DRESS_SALT: u32 = 44;
 
 /// A matched kill: the killer's and the victim's halves of one move, made
 /// together, as long as each other and played as made (not retimed like an
@@ -430,8 +632,7 @@ fn place_joint(
 
 /// Where `model`'s chest joint is in frame `row` of its skeleton's block,
 /// from the soldier's position, in tiles: `x` to his left, `y` ahead along
-/// his facing (model space's x and z). The joint's pose composed up to the
-/// root, then turned, sized and placed into the model by its fit.
+/// his facing (model space's x and z).
 /// `shift` is how far forward the model is drawn ([`Models::feet_shift`]).
 fn chest_at(
     anim: &gc_assets::anim::Anim<'_>,
@@ -439,10 +640,18 @@ fn chest_at(
     row: u32,
     shift: f32,
 ) -> Option<glam::Vec2> {
+    let at = joint_at(anim, model, Role::Chest, row)?;
+    Some(glam::Vec2::new(at.x, at.z + shift))
+}
+
+/// Where `model`'s joint of `role` is in frame `row` of its skeleton's
+/// block, in model space, in tiles: the joint's pose composed up to the
+/// root, then turned, sized and placed into the model by its fit.
+fn joint_at(anim: &gc_assets::anim::Anim<'_>, model: usize, role: Role, row: u32) -> Option<Vec3> {
     let fit = anim.fit(model)?;
     let sk = anim.skeletons.get(fit.skeleton as usize)?;
     let joints = anim.joints_of(fit.skeleton as usize);
-    let mut j = joints.iter().position(|j| j.role == Role::Chest as u8)?;
+    let mut j = joints.iter().position(|j| j.role == role as u8)?;
     let base = (sk.first_pose + row * sk.joints) as usize;
     let mut at = Vec3::ZERO;
     loop {
@@ -454,7 +663,7 @@ fn chest_at(
     }
     let f = anim.fixes.get(fit.first_fix as usize)?;
     let row = |r: usize| f[r] * at.x + f[r + 1] * at.y + f[r + 2] * at.z + f[r + 3];
-    Some(glam::Vec2::new(row(0), row(8) + shift))
+    Some(Vec3::new(row(0), row(4), row(8)))
 }
 
 /// How far a victim's size may be from the one the kill was made for (as a
@@ -493,6 +702,15 @@ pub struct Finisher {
     pub aside: f32,
 }
 
+/// How far a hero's hips go from where they are as he stands idle, and his
+/// head from where it is over them, for each frame of a move, in model
+/// space, in tiles: a move laid on his upper body alone leaves the hips to
+/// the one under it.
+struct HeadTrack {
+    first_row: u32,
+    from_idle: Vec<[Vec3; 2]>,
+}
+
 /// Per model, the move for each action, picked once by the move picker
 /// (`moves.rs`).
 pub struct Clips {
@@ -505,6 +723,9 @@ pub struct Clips {
     /// Every model's kills, by [`KillFor::id`]: the index the puppets name
     /// one by ([`Move::Kill`], [`crate::puppets::Corpse::kill`]).
     pairs: Vec<KillPair>,
+    /// Per model, where his head goes in each blow he may strike: the
+    /// heroes' only, for the view from their eyes ([`Clips::head_from_idle`]).
+    heads: Vec<Vec<HeadTrack>>,
 }
 
 impl Clips {
@@ -514,7 +735,7 @@ impl Clips {
         let shifts: Vec<f32> = (0..models.models.len())
             .map(|m| models.feet_shift(m))
             .collect();
-        let by_model = (0..models.models.len())
+        let by_model: Vec<ModelClips> = (0..models.models.len())
             .map(|m| {
                 // A model that names what it holds plays the moves made for it.
                 let weapon = models.anim.weapon_of(m);
@@ -612,12 +833,76 @@ impl Clips {
             }
             kills.push(own);
         }
+        let heads = (0..models.models.len())
+            .map(|m| {
+                if !crate::person_body::is_hero(models.models[m].name()) {
+                    return Vec::new();
+                }
+                let own = &by_model[m];
+                let idle = own.actions[Action::Idle as usize];
+                let parts = |row| {
+                    let hips = joint_at(anim, m, Role::Hips, row).unwrap_or_default();
+                    Some([hips, joint_at(anim, m, Role::Head, row)? - hips])
+                };
+                let Some(still) = idle.and_then(|c| parts(c.first_row)) else {
+                    return Vec::new();
+                };
+                let mut moves: Vec<MoveClip> = (own.swings.iter().copied())
+                    .chain(own.finishes.iter().copied())
+                    .chain(kills[m].iter().map(|k| pairs[usize::from(k.id)].kill))
+                    .filter(|c| !c.additive)
+                    .collect();
+                moves.sort_by_key(|c| c.first_row);
+                moves.dedup_by_key(|c| c.first_row);
+                (moves.iter())
+                    .map(|c| HeadTrack {
+                        first_row: c.first_row,
+                        from_idle: (c.first_row..c.first_row + c.frames)
+                            .map(|row| {
+                                parts(row)
+                                    .map_or([Vec3::ZERO; 2], |p| [p[0] - still[0], p[1] - still[1]])
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            })
+            .collect();
         Clips {
             by_model,
             body,
             kills,
             pairs,
+            heads,
         }
+    }
+
+    /// How far the head of a hero of `model` is from where it is as he
+    /// stands idle, in model space (`x` to his left, `y` up, `z` ahead), in
+    /// tiles, when he shows `pose` with `layers` on it. Zero in a move that
+    /// is not a blow, and for anyone else.
+    pub fn head_from_idle(&self, model: usize, pose: Pose, layers: &[PoseLayer]) -> Vec3 {
+        let tracks = self.heads.get(model).map_or(&[][..], Vec::as_slice);
+        let at = |row: u16| {
+            let row = u32::from(row);
+            (tracks.iter())
+                .find_map(|t| t.from_idle.get(row.checked_sub(t.first_row)? as usize))
+                .copied()
+                .unwrap_or_default()
+        };
+        let part = |b: u8| f32::from(b) / 255.0;
+        let mix = |a: [Vec3; 2], b: [Vec3; 2], by: f32| [a[0].lerp(b[0], by), a[1].lerp(b[1], by)];
+        let shown = |rows: [u16; 2], blend: f32| mix(at(rows[0]), at(rows[1]), blend);
+        let [hips, above] = (layers.iter())
+            .filter(|l| l.flags & LAYER_ADDITIVE == 0 && l.mask != Mask::Legs as u8)
+            .fold(shown(pose.rows, pose.blend), |under, l| {
+                let over = mix(under, shown(l.frames, part(l.blend)), part(l.weight));
+                if l.mask == Mask::All as u8 {
+                    over
+                } else {
+                    [under[0], over[1]]
+                }
+            });
+        hips + above
     }
 
     /// The kills a man of `killer_model` may play on one of `victim_model`
@@ -765,6 +1050,18 @@ impl Clips {
     /// The move `model` plays for `action`.
     pub fn clip(&self, model: usize, action: Action) -> Option<MoveClip> {
         self.by_model.get(model)?.actions[action as usize]
+    }
+
+    /// Whether `model` has a move of its own for `action`, not one it falls
+    /// back on.
+    pub fn has(&self, model: usize, action: Action) -> bool {
+        let own = |a: Action| self.clip(model, a).filter(|c| c.act == want(a).act);
+        match action {
+            Action::Attack2 => {
+                own(action).is_some_and(|c| own(Action::Attack).is_none_or(|a| a != c))
+            }
+            _ => own(action).is_some(),
+        }
     }
 
     /// The pose for `action` `seconds` into its move, looping.
@@ -917,6 +1214,18 @@ pub struct Look {
     pub scale: f32,
 }
 
+/// The tone byte a unit's body is drawn with: a siege engine, whole or
+/// wrecked, has one of its own, which no man is given. Nor is he given the
+/// neutral one: the realistic look takes that for a building, without his
+/// side's colours.
+pub fn tone_of(tone: u8, engine: bool) -> u8 {
+    match tone {
+        _ if engine => gc_render::TONE_ENGINE,
+        gc_render::TONE_ENGINE | gc_render::TONE_NEUTRAL => gc_render::TONE_NEUTRAL + 1,
+        tone => tone,
+    }
+}
+
 /// The look of a soldier whose stable look value is `seed`
 /// (`puppets::Soldier::look`).
 pub fn look(seed: u8) -> Look {
@@ -933,10 +1242,63 @@ fn peak(f: f32) -> f32 {
     1.0 - (2.0 * f - 1.0).abs()
 }
 
+/// Whether model `name` is kept for making others from and never drawn
+/// alone, so it may lack clips: a horse's coats, and a siege tower whole
+/// and damaged on its rig.
+#[cfg(test)]
+pub(crate) fn never_drawn_alone(name: &str) -> bool {
+    let kept = ["Seiro", "Phase Arch", "Bone Belfry", "Climbing Hulk"]
+        .iter()
+        .filter_map(|tower| name.strip_prefix(tower))
+        .any(|look| [" Whole", " Damaged"].contains(&look));
+    name.starts_with("Horse ") || kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gc_assets::model::ClipKind;
+    use std::path::{Path, PathBuf};
+
+    fn assets() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
+    }
+
+    /// The models of a pack in `assets`.
+    fn with_older(path: &Path, then: impl FnOnce(&Models<'_>)) {
+        let file = std::fs::read(path).expect("the pack");
+        let store = gc_assets::aligned_copy(&file);
+        let view = &bytemuck::cast_slice::<u128, u8>(&store)[..file.len()];
+        with_models(view, |m| {
+            then(m);
+            Ok(())
+        })
+        .expect("the pack loads");
+    }
+
+    /// The program goes without the older models once `assets/art.list` names
+    /// art files, so those must have every one of them. (Until then the older
+    /// ones are loaded, and there is nothing to compare.)
+    #[test]
+    fn every_older_model_is_among_those_the_game_loads() {
+        if gc_art::models().is_some() {
+            return;
+        }
+        let models = load().expect("the art files");
+        let mut packs = vec![assets().join("models.pak")];
+        let buildings = std::fs::read_dir(assets().join("buildings")).expect("the folder");
+        packs.extend(buildings.map(|e| e.expect("a file").path()));
+        packs.retain(|p| p.extension().is_some_and(|x| x == "pak"));
+        assert!(packs.len() > 1);
+        for path in packs {
+            with_older(&path, |older| {
+                for m in older.models {
+                    let name = m.name();
+                    assert!(models.by_name(name).is_some(), "{name}: no newer model");
+                }
+            });
+        }
+    }
 
     /// The Ultra class maps are numbered by the soldier pack's materials (the
     /// shader reads map `n` for material `n`); a textured model added to or
@@ -944,19 +1306,13 @@ mod tests {
     /// later soldier onto another material's classes.
     #[test]
     fn the_unit_class_maps_are_one_a_soldier_material() {
-        let file = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../assets/models.pak"
-        ))
-        .expect("models.pak");
-        let store = gc_assets::aligned_copy(&file);
-        let view = &bytemuck::cast_slice::<u128, u8>(&store)[..file.len()];
-        let pack = Pack::parse(view).expect("models.pak parses");
-        let soldiers = Models::from_pack(&pack).expect("models.pak loads");
-        let detail = load_detail_ultra().expect("detail-ultra.pak loads");
+        let mut materials = 0;
+        with_older(&assets().join("models.pak"), |m| materials = m.materials());
+        let detail = Pack::parse(gc_art::detail_ultra()).expect("detail-ultra.pak parses");
+        let detail = Detail::from_pack(&detail).expect("detail-ultra.pak loads");
         assert_eq!(
             detail.unit_maps(),
-            soldiers.materials(),
+            materials,
             "detail-ultra.pak's unit class maps and models.pak's materials differ: \
              re-run tools/ground_textures/unit_classes.py and re-bake --detail-ultra"
         );
@@ -1373,9 +1729,12 @@ mod tests {
     fn every_model_can_stand_walk_and_fight() {
         let models = load().unwrap();
         let clips = Clips::new(&models);
-        for m in 0..models.models.len() {
+        for (m, r) in models.models.iter().enumerate() {
+            if never_drawn_alone(r.name()) {
+                continue;
+            }
             for a in ACTIONS {
-                assert!(clips.pose(m, a, 1.3).is_some(), "model {m} {a:?}");
+                assert!(clips.pose(m, a, 1.3).is_some(), "{} {a:?}", r.name());
             }
         }
     }
@@ -1545,6 +1904,71 @@ mod tests {
     }
 
     #[test]
+    fn riders_and_heroes_kill_men_and_riders_die_in_the_saddle() {
+        let models = load().unwrap();
+        let clips = Clips::new(&models);
+        let by = |name: &str| models.by_name(name).unwrap();
+        let kills = |killer: &str, victim: &str, n: usize| {
+            let (k, v) = (by(killer), by(victim));
+            let own = clips.best_kills(k, v).count();
+            assert!(own >= n, "{killer} on {victim}: {own}");
+            for seed in 0..own as u32 {
+                let p = clips.kill_pair(k, v, seed).unwrap();
+                assert_eq!((p.kill.act, p.killed.act), (Act::Kill, Act::Killed));
+                assert_eq!(p.kill.frames, p.killed.frames);
+                assert!((0.1..0.5).contains(&p.contact), "{killer}: {}", p.contact);
+            }
+        };
+        let riders = [
+            "Mounted Samurai",
+            "The Daimyo",
+            "Yabusame Riders",
+            "Glass Striders",
+            "Debt Collectors",
+        ];
+        // A rider has two or more ways to kill a man on foot and one to
+        // knock another rider down, and falls to swords and spears.
+        for rider in riders {
+            for man in [
+                "Katana Samurai",
+                "Yumi Ashigaru",
+                "Tuner",
+                "Grubfolk Militia",
+            ] {
+                kills(rider, man, 2);
+            }
+            for other in riders {
+                kills(rider, other, 1);
+            }
+            for man in [
+                "Katana Samurai",
+                "Yari Ashigaru",
+                "The Ronin",
+                "Bone Pikes",
+                "Grubfolk Militia",
+            ] {
+                kills(man, rider, 1);
+            }
+        }
+        // Every hero has a kill of his own.
+        for hero in crate::data::load()
+            .conquest_units
+            .iter()
+            .filter(|u| u.hero())
+        {
+            for man in [
+                "Katana Samurai",
+                "Tuner",
+                "Bone Pikes",
+                "Grubfolk Militia",
+                "The Usurer",
+            ] {
+                kills(hero.name(), man, 1);
+            }
+        }
+    }
+
+    #[test]
     fn a_soldier_varies_his_blows_and_his_regiment_its_staggers() {
         let models = load().unwrap();
         let clips = Clips::new(&models);
@@ -1695,6 +2119,69 @@ mod tests {
         .unwrap()
         .y - clips.body[m].unwrap().feet;
         assert!(up.abs() < 0.2, "{up}");
+    }
+
+    #[test]
+    fn a_heros_head_is_followed_through_his_blows() {
+        let models = load().unwrap();
+        let clips = Clips::new(&models);
+        let mut heroes = 0;
+        for m in 0..models.models.len() {
+            let name = models.models[m].name();
+            if !crate::person_body::is_hero(name) {
+                assert!(clips.heads[m].is_empty(), "{name}");
+                continue;
+            }
+            heroes += 1;
+            let idle = clips.pose(m, Action::Idle, 0.0).unwrap();
+            assert_eq!(clips.head_from_idle(m, idle, &[]), Vec3::ZERO, "{name}");
+            assert!(!clips.heads[m].is_empty(), "{name}");
+            for k in &clips.kills[m] {
+                let first = clips.pairs[usize::from(k.id)].kill.first_row;
+                assert!(clips.heads[m].iter().any(|t| t.first_row == first));
+            }
+        }
+        assert_eq!(heroes, 12);
+        // The Undertaker leans well over the man he buries: the pose laid
+        // over another by half takes his head half as far.
+        let by = |name| models.by_name(name).unwrap();
+        let (m, v) = (by("The Undertaker"), by("Katana Samurai"));
+        let k = clips.kill_pair(m, v, 0).unwrap();
+        let row = (k.kill.first_row..k.kill.first_row + k.kill.frames)
+            .map(|r| r as u16)
+            .max_by(|&a, &b| {
+                let ahead = |r| {
+                    let rows = [r, r];
+                    clips.head_from_idle(m, Pose { rows, blend: 0.0 }, &[]).z
+                };
+                ahead(a).total_cmp(&ahead(b))
+            })
+            .unwrap();
+        let bent = Pose {
+            rows: [row, row],
+            blend: 0.0,
+        };
+        let gone = clips.head_from_idle(m, bent, &[]);
+        assert!(gone.z > 0.15, "{gone}");
+        let half = PoseLayer {
+            frames: [row, row],
+            weight: 128,
+            ..Default::default()
+        };
+        let idle = clips.pose(m, Action::Idle, 0.0).unwrap();
+        let part = clips.head_from_idle(m, idle, &[half]);
+        assert!((part - gone * 0.5).length() < 0.01, "{part} {gone}");
+        // Laid on his upper body alone, it leaves his hips where they were.
+        let upper = PoseLayer {
+            weight: 255,
+            mask: Mask::Upper as u8,
+            ..half
+        };
+        let hips = |row| joint_at(&models.anim, m, Role::Hips, u32::from(row)).unwrap();
+        let above = clips.head_from_idle(m, idle, &[upper]);
+        let moved = hips(row) - hips(idle.rows[0]);
+        assert!(moved.length() > 0.02, "{moved}");
+        assert!((above - (gone - moved)).length() < 0.01, "{above} {gone}");
     }
 
     #[test]

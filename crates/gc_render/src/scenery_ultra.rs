@@ -29,7 +29,12 @@ fn ultra() -> &'static str {
 /// scenery.wgsl (`variant.rs`), with LF line ends.
 fn standard() -> &'static str {
     static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LF.get_or_init(|| crate::variant::select(include_str!("shaders/scenery.wgsl"), true))
+    LF.get_or_init(|| {
+        crate::variant::select(
+            &crate::real::text("scenery.wgsl", include_str!("shaders/scenery.wgsl")),
+            true,
+        )
+    })
 }
 
 /// A piece of `fs_scenery` the Ultra shader replaces: from the line that
@@ -99,11 +104,14 @@ fn splice(scenery: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// The scenery shader for Ultra: the Standard world shader, the pack's
+/// The scenery shader with the Ultra kits, as `tier` draws it: the Standard world shader, the pack's
 /// material table and the Ultra bark functions in front of the scenery
 /// entry points with the Ultra pieces in them.
-pub(crate) fn shader_source(materials: &[GroundMaterial]) -> Result<String, String> {
-    Ok(format!(
+pub(crate) fn shader_source(
+    materials: &[GroundMaterial],
+    tier: crate::Tier,
+) -> Result<String, String> {
+    let text = format!(
         "{}\nconst SWAY_MAX: f32 = {:?};\nconst POSITION_SCALE: f32 = {:?};\n{}{}{}{}",
         crate::rock::world_source_ultra()?,
         SWAY_MAX,
@@ -112,7 +120,8 @@ pub(crate) fn shader_source(materials: &[GroundMaterial]) -> Result<String, Stri
         crate::ground_ultra::functions(),
         section("functions"),
         splice(standard())?,
-    ))
+    );
+    Ok(crate::rock::at_tier(&text, tier))
 }
 
 #[cfg(test)]
@@ -179,7 +188,7 @@ mod tests {
 
     #[test]
     fn the_ultra_scenery_validates_and_has_every_entry_point() {
-        let source = shader_source(&materials()).expect("builds");
+        let source = shader_source(&materials(), crate::Tier::Ultra).expect("builds");
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         naga::valid::Validator::new(

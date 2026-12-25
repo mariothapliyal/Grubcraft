@@ -13,11 +13,12 @@ use crate::guide_data::{fact, fight_kind_name, kinds_where, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, lines, morale,
-    prisoners, relations, shrines, siege, siege_kit, sites, standards, terrain, titan,
+    pleas, prisoners, relations, shrines, siege, siege_kit, sites, standards, terrain, titan,
     tricks::{self, Kind},
     vision,
 };
 use gc_ui::guide::GuideEntry;
+use gc_ui::omens::Omen;
 
 /// The longest label a "Numbers" row can show (the card's label column).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -102,10 +103,12 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         companies_entry(),
         raiding_entry(),
         reputation_entry(),
+        pleas_entry(),
         sites_entry(),
         titan_events_entry(),
         shrines_entry(),
         gut_fog_entry(),
+        omens_entry(),
         rivers_entry(),
         siege_entry(),
         council_entry(),
@@ -892,16 +895,24 @@ fn hamlets_entry() -> GuideEntry {
             tiles(hamlets::CLEAR_TILES)
         ),
     );
+    fact(
+        &mut f,
+        "Talk",
+        format!(
+            "Click a villager with a regiment within {} for news, advice and what they need",
+            tiles(hamlets::MEET_TILES)
+        ),
+    );
     entry(
         "Hamlets",
         "World, Conquest",
         "M4",
-        "Grubfolk hamlets are places, not scenery: a garrison, a store and a mind about you. \
-         Villages are small, Towns bigger, and the Bazaar the richest. They trade, hire out troops, \
-         sell rumours and items, and remember how you treat them. They only fight those they have \
-         turned Hostile to. Select a hamlet to open its parley panel.",
+        "Grubfolk hamlets are places, not scenery: a garrison, a store and a mind about you. They \
+         trade, hire out troops, sell rumours and items, and fight only those they are Hostile to. \
+         Their people wave at friends, look strangers over and run from enemies. Ask one about \
+         trouble, and they mark on the map what you could do for them.",
         f,
-        "The market, Mercenaries, Reputation, Raiding and ruin",
+        "The market, Mercenaries, Reputation, What hamlets ask, Raiding and ruin",
     )
 }
 
@@ -1162,6 +1173,7 @@ fn reputation_entry() -> GuideEntry {
     fact(&mut f, "Traded", deed(Deed::Traded));
     fact(&mut f, "Cleared creeps", deed(Deed::Creeps));
     fact(&mut f, "Rescued", deed(Deed::Rescued));
+    fact(&mut f, "Plea answered", deed(Deed::Answered));
     fact(&mut f, "Attacked", deed(Deed::Attacked));
     fact(&mut f, "Robbed", deed(Deed::Robbed));
     fact(&mut f, "Raided", deed(Deed::Raided));
@@ -1191,6 +1203,68 @@ fn reputation_entry() -> GuideEntry {
          fights you. Word travels, so a raid in one place is felt in others.",
         f,
         "Hamlets, Raiding and ruin, Mercenary companies",
+    )
+}
+
+fn pleas_entry() -> GuideEntry {
+    use pleas::PleaKind;
+    let mut f = Rows::new();
+    let when = |k: PleaKind| {
+        format!(
+            "From {}, {} to do it",
+            secs(k.from_secs()),
+            secs(k.lasts_secs())
+        )
+    };
+    fact(
+        &mut f,
+        "Seed grain",
+        format!(
+            "{}: clear the camp they name. Leave the grain and Militia come, their first {} paid; \
+             keep it for {} Grub and they count it a robbery",
+            when(PleaKind::SeedGrain),
+            secs(pleas::FREE_SECS),
+            pleas::GRAIN_GRUB
+        ),
+    );
+    fact(
+        &mut f,
+        "Guard",
+        format!(
+            "{}: stand on the green for {} in all. Friendly prices for {}",
+            when(PleaKind::Guard),
+            secs(pleas::GUARD_SECS),
+            secs(pleas::FAVOUR_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Lean winter",
+        format!("{}: a gift counts twice", when(PleaKind::LeanWinter)),
+    );
+    fact(
+        &mut f,
+        "Toll",
+        format!(
+            "{}: be there with no fighter of that rival within {}. They show you the rival's base",
+            when(PleaKind::Toll),
+            tiles(pleas::TOLL_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Last asked",
+        format!("Before {}, one plea at a time", secs(pleas::LAST_SECS)),
+    );
+    entry(
+        "What hamlets ask",
+        "World, Conquest",
+        "M4",
+        "A hamlet that has met you and is not Wary of you may ask for help: to clear a camp that \
+         took its grain, guard its green, feed it, or drive off a rival. Two yellow rings mark the \
+         place. Help and it thanks you and likes you more; ignore it and nothing is lost.",
+        f,
+        "Hamlets, Reputation, Creep camps",
     )
 }
 
@@ -1298,6 +1372,21 @@ fn titan_events_entry() -> GuideEntry {
             morale_points(titan::HEARTBEAT_MORALE)
         ),
     );
+    let [(first, two), (last, one)] = gc_sim::HEART_WAKES;
+    let mins = |t: u32| t / gc_sim::TICKS_PER_SECOND / 60;
+    fact(
+        &mut f,
+        "Waking",
+        format!(
+            "From minute {} holding the Heart for {} wins, from minute {} for {}; whoever is \
+             holding it then has no longer left than before. From then on everyone sees who \
+             stands at the Heart while it beats",
+            mins(first),
+            minutes(mins(two)),
+            mins(last),
+            minutes(mins(one))
+        ),
+    );
     fact(&mut f, "Tempo", "Faster tempos bring every time forward");
     entry(
         "Titan Events",
@@ -1306,8 +1395,8 @@ fn titan_events_entry() -> GuideEntry {
         &format!(
             "The Titan stirs. Tremors open Bloodseeps, rich seeps far from every start, so they \
              are always contested. A Marrow Bloom refills a creep-guarded vein. Every {} the \
-             Titan's Heart beats and heals everyone near it, creeps too. A lobby switch turns all \
-             of it off.",
+             Titan's Heart beats and heals everyone near it, creeps too. Late on the Titan \
+             wakes, and a shorter hold on its Heart wins. A lobby switch turns it all off.",
             minutes(titan::HEARTBEAT_MINUTES)
         ),
         f,
@@ -1387,6 +1476,24 @@ fn gut_fog_entry() -> GuideEntry {
          valleys.",
         f,
         "Fog of war, Titan Events",
+    )
+}
+
+fn omens_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    for omen in Omen::ALL {
+        fact(&mut f, omen.name(), omen.tells());
+    }
+    entry(
+        "Omens",
+        "World, lobby setting",
+        "M4",
+        "A lobby setting for Conquest, None unless the host changes it. An Omen makes one thing \
+         different for the whole match, the same for everyone. The host picks one, or By lot, \
+         which draws one that suits the map. The loading screen says which it is and what it \
+         does, and so does the news as the match begins.",
+        f,
+        "Titan Events, Gut Fog",
     )
 }
 
@@ -1738,8 +1845,13 @@ fn post_game_entry() -> GuideEntry {
     let mut f = Rows::new();
     fact(
         &mut f,
-        "Opens",
-        "Two seconds after the match is decided, at the end of a replay, or any time with {Report}",
+        "War scroll",
+        "Unrolls two seconds after the match is decided, and at the end of a replay",
+    );
+    fact(
+        &mut f,
+        "Report",
+        "From the scroll's Match report button, or any time with {Report}",
     );
     fact(
         &mut f,
@@ -1772,9 +1884,10 @@ fn post_game_entry() -> GuideEntry {
         "Post-game report",
         "Screen",
         "M4",
-        "When a match ends you get a report: who won, graphs of income, army value and supply, the \
-         biggest battles, the deadliest regiment and one odd stat. Watch jumps to a battle in the \
-         replay. Back to the field returns to the map, and J opens or closes the report any time.",
+        "When a match ends a war scroll unrolls and tells its story, its battles painted from the \
+         match itself. Save picture keeps it as a picture on this computer. Match report shows who \
+         won, graphs of income, army value and supply, the biggest battles and the deadliest \
+         regiment. Watch jumps to a battle in the replay. J opens or closes the report any time.",
         f,
         "Restage",
     )
@@ -1882,7 +1995,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 29] = [
+    const WANTED: [&str; 31] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
@@ -1901,10 +2014,12 @@ mod tests {
         "Mercenary companies",
         "Raiding and ruin",
         "Reputation",
+        "What hamlets ask",
         "Frontier sites",
         "Titan Events",
         "Shrines",
         "Gut Fog",
+        "Omens",
         "Rivers, floods and dams",
         "Siege",
         "War council",

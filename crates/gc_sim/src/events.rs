@@ -322,6 +322,23 @@ pub enum Event {
         owner: PlayerId,
         regiment: RegimentHandle,
     },
+    /// A hamlet asked `player` for something (see [`crate::pleas`]).
+    PleaMade {
+        player: PlayerId,
+        plea: crate::pleas::Plea,
+    },
+    /// The camp that had the grain a hamlet asked `player` for is cleared,
+    /// and the grain lies there.
+    GrainFound {
+        player: PlayerId,
+        plea: crate::pleas::Plea,
+    },
+    /// The plea `player` had open is over.
+    PleaEnded {
+        player: PlayerId,
+        plea: crate::pleas::Plea,
+        end: crate::pleas::PleaEnd,
+    },
     /// `player` found frontier site `site` (in [`crate::World::sites`]).
     FirstSight {
         player: PlayerId,

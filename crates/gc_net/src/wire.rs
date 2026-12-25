@@ -790,6 +790,7 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(67);
             w.u8(site);
         }
+        Command::KeepGrain => w.u8(77),
         Command::HireCompany { company } => {
             w.u8(68);
             w.u8(company);
@@ -1169,6 +1170,7 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
             slot: r.u8()?,
         },
         67 => Command::Rob { site: r.u8()? },
+        77 => Command::KeepGrain,
         68 => Command::HireCompany { company: r.u8()? },
         69 => Command::DismissCompany { company: r.u8()? },
         70 => Command::Outbid { company: r.u8()? },
@@ -1408,6 +1410,7 @@ mod tests {
                 slot: 0,
             },
             Command::Rob { site: 7 },
+            Command::KeepGrain,
             Command::HireCompany { company: 2 },
             Command::DismissCompany { company: 0 },
             Command::Outbid { company: 1 },
@@ -1881,6 +1884,7 @@ mod tests {
             Command::Rumour { .. } => "Rumour",
             Command::BuyItem { .. } => "BuyItem",
             Command::Rob { .. } => "Rob",
+            Command::KeepGrain => "KeepGrain",
             Command::HireCompany { .. } => "HireCompany",
             Command::DismissCompany { .. } => "DismissCompany",
             Command::Outbid { .. } => "Outbid",
@@ -1905,7 +1909,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 72] = [
+    const KINDS: [&str; 73] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1957,6 +1961,7 @@ mod tests {
         "Rumour",
         "BuyItem",
         "Rob",
+        "KeepGrain",
         "HireCompany",
         "DismissCompany",
         "Outbid",

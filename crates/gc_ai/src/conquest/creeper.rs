@@ -3,7 +3,8 @@
 //! that creeps ([`super::strategy::Strategy::creeps`]), once its army has
 //! a few regiments waiting at the rally point with nothing to do, sends
 //! them (and its heroes among them) at the nearest camp they would beat
-//! cheaply by the battle estimator, a camp's creeps it hasn't seen
+//! cheaply by the battle estimator (the one a hamlet asks it to clear first:
+//! `gc_sim::pleas`; it leaves the hamlet its grain), a camp's creeps it hasn't seen
 //! reckoned at full strength. They attack-move onto the camp's post, and
 //! once it is cleared its heroes walk over the prize it dropped. The party
 //! goes back to the army when the camp is cleared and looted, when it has
@@ -19,6 +20,7 @@
 //! green until the hamlet is sacked.
 
 use gc_sim::camps::{CampView, Mood};
+use gc_sim::pleas::PleaKind;
 use gc_sim::{RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 
@@ -362,7 +364,7 @@ impl Creeper {
     }
 }
 
-/// The camp nearest `from`, within [`REACH`], that `party` would clear
+/// The camp a hamlet asks for, else the one nearest `from`, within [`REACH`], that `party` would clear
 /// cheaply: its number and post.
 fn choose(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> {
     let ours = Force::of(s.view, party.iter().copied());
@@ -371,8 +373,14 @@ fn choose(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> {
         .map(|(k, c)| (k, c, v2(c.at)))
         .filter(|&(_, _, at)| at.distance(from) <= REACH)
         .collect();
-    near.sort_by(|a, b| a.2.distance(from).total_cmp(&b.2.distance(from)));
-    // The nearest first: the battle estimate is the dear part.
+    let asked = (s.world.plea(s.party))
+        .filter(|p| p.kind == PleaKind::SeedGrain)
+        .map(|p| usize::from(p.about));
+    near.sort_by(|a, b| {
+        ((Some(a.0) != asked).cmp(&(Some(b.0) != asked)))
+            .then(a.2.distance(from).total_cmp(&b.2.distance(from)))
+    });
+    // The best first: the battle estimate is the dear part.
     near.into_iter()
         .find(|(_, c, at)| {
             let creeps = camp_creeps(s, c, *at, party[0]);
@@ -419,7 +427,11 @@ fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> 
         return None;
     }
     let ours = Force::of(s.view, party.iter().copied());
-    let spared = market(s);
+    // Its market, a hamlet asking for its help and one that owes it for a
+    // guard.
+    let asks = s.world.plea(s.party).map(|p| usize::from(p.hamlet));
+    let market = market(s);
+    let spared = |k| Some(k) == market || Some(k) == asks || s.world.favour(k, s.party).is_some();
     // A rival army (seen now or last seen) near enough to punish a raid.
     let rival_near = |at: Vec2| {
         (s.view.regiments.iter().chain(s.view.last_seen())).any(|r| {
@@ -448,7 +460,7 @@ fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> 
                 // Only a Hostile hamlet can be sacked; attacking its guard
                 // makes it so, and with no guard there is nothing to attack.
                 && (stance == Stance::Hostile || guard_of(k, at).is_some())
-                && Some(k) != spared
+                && !spared(k)
                 && at.distance(from) <= REACH
                 && !rival_near(at)
                 && beaten(k, at)

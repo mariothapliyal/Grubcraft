@@ -45,6 +45,8 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `post.rs`, `grade_lut.rs` | Glow chain, composite, the 32-cubed grade table |
 | `particles.rs`, `particle_atlas.rs` | A 32,768 slot ring drawn with closed-form motion, and its painted atlas |
 | `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
+| `particles/battle_fx.rs`, `effects/sheets.rs` | The realistic look's fire, smoke, dust, bursts, liquids and glass from animated picture sheets, and the recipes that make them (docs/30, "Battle effects from picture sheets") |
+| `particles/spells.rs`, `shaders/spells.wgsl`, `effects/magic.rs` | The realistic look's spells: figures laid over the ground (`Sigil`) and bands in the air (`Ribbon`), and the particles that go with them. The game's side is `gc_game/src/spells.rs` (one score per ability and power), `draw_spells.rs` and `missiles.rs` (docs/30, "Spells, powers, missiles") |
 | `budget.rs` | Who is coarsened and left out when the soldiers pass the skinning budget |
 | `still.rs` | The kept meshes of what stands still on the GPU: their buffers and what makes them |
 | `still_plan.rs` | The same without a GPU: which meshes are kept, the order figures are drawn from them, when they go in the kept shadow map |
@@ -67,6 +69,10 @@ and `ui` stand alone.
 its shader text must not change by accident: `the_standard_text_has_none_of_the_high_looks`
 guards it. High and Standard are two texts of one file; both sets of pipelines can exist at once,
 one of them in `OtherLooks`. Ultra splices more text in and adds packs loaded from disk.
+
+In the realistic look (`GC_REAL=1`) Standard is not used: Battery, Balanced and High draw at
+`Tier::High` with the Ultra ground, and `Quality::spend` (a `Spend`) says how much of the look each
+pays for. The table is in docs/12, "The realistic look at each setting".
 
 The governor (`quality.rs`) sheds Ultra and High looks one step at a time when the GPU is late:
 shafts first, then the near shadow map, then soft shadow edges, then smaller things. Balanced can
@@ -124,8 +130,12 @@ of them.
   position, then packed normal and tangent.
 - `vs_soldier_textured` and `vs_soldier_depth` find a vertex through `skin_origin[instance] +
   vertex_index`. There is no skinning in any vertex shader.
-- `level_vertices` gives every level its own compact vertex list, holding the vertices of its mesh
-  and of its shadow mesh (never finer than level 2).
+- `level_vertices` lays each model's vertices out so that those of a level's mesh and of its shadow
+  mesh (never finer than level 2), and no others, lie together: a level poses only its own. Levels
+  share vertices (`share`); one is copied out only where it would not lie together, 2% of them.
+- The skinning pass binds the vertices in two parts, or in six on a GPU that binds under 1 GB at
+  once and has the storage buffers to spare (`vertex_bindings`): lavapipe binds 128 MB, and four
+  factions have about 600 MB.
 
 ## What stands still
 
@@ -203,6 +213,7 @@ until the camera moves.
 | What ground looks like | `ground_material` in `world.wgsl`; `world_ultra.wgsl` for Ultra. Update `GroundKey` if it reads something new |
 | Water | `water_standard` (Standard), `water_rebuilt` (High and up), `water_data.rs` for baked maps |
 | A new effect | a recipe in `effects.rs`, a cell in `particle_atlas.rs`, a call from `gc_game` |
+| A big effect's sheet version | `effects/sheets.rs`; a new sheet goes in `gc_assets::effects::SHEETS` and `Shape`, in the same order |
 | A new lasting mark | a stamp kind in `trample.rs` and its look in `world.wgsl` |
 | When a level of detail switches | `LOD_PIXELS` in `gc_game/src/art.rs`; scenery's `lod_for` in `gc_game/src/scenery.rs` |
 | What is drawn at all | `Cull` in `lib.rs`; callers use `shown`, `sees`, `on_screen` or `in_view` |
@@ -268,6 +279,8 @@ until the camera moves.
   `--ultra-relief off`, `--ultra-shadows on|off`.
 - `GC_STILL_AT`, `GC_PLAY_FROM`, `GC_HOLD_CAMERA` fix the camera and the moment for comparisons.
   `GC_SHADOW_NEAR_MARK` tints Ultra's near square.
+- `GC_FX_STATS=1` prints how much of the screen the battle effects cover, `GC_FX_SHEETS=0` goes back
+  to the small particles, and `GC_FX_HURT=0.2` draws every building as badly hurt, all to compare and tune.
 - F9 steps through the looks, F10 opens the look panel, F11 (or backquote) shows the dev overlay,
   which prints soldiers posed,
   triangles, draw calls and "NOT DRAWN: over capacity".

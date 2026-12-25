@@ -268,6 +268,7 @@ fn fog(report: &mut Report, game: &Headless) {
     let land = LandOptions {
         titan: false,
         gut_fog: GutFogLevel::Heavy,
+        omen: None,
     };
     let mut world = fresh(game, land);
     let start: Vec<FxVec2> = world.gut_fog().banks().iter().map(|b| b.at).collect();

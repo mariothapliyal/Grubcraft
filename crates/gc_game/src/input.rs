@@ -24,10 +24,11 @@ use crate::convert::{digit, mb, wheel_lines, wheel_rows};
 use crate::map_keys::print_memory;
 use crate::match_setup::MatchKind;
 use crate::sandbox_tools::sandbox_tool;
+use crate::site_ui::Loot;
 use crate::startup::{App, GPU_TIMES_FROM};
 use crate::{
-    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, models,
-    replays, selection, sounds, viewer,
+    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, replays,
+    selection, sounds, viewer,
 };
 
 /// What P leaves `paused` as offline. A replay played to its end stays
@@ -92,6 +93,10 @@ impl ApplicationHandler for App {
             return;
         }
         if r.opening_event(&event) {
+            return;
+        }
+        if r.reading_scroll() && !r.menu_open && r.war_scroll_event(&event) {
+            r.person_release_eaten(&event);
             return;
         }
         if r.menu_open {
@@ -502,7 +507,7 @@ impl ApplicationHandler for App {
                             r.sandbox.dirty = true;
                         }
                         _ if raw == KeyCode::KeyC && down && !event.repeat && r.sandbox_tools() => {
-                            r.sandbox.page.toggle(SandboxPage::Credits);
+                            r.sandbox.page.turn_credits();
                             r.sandbox.dirty = true;
                         }
                         KeyCode::KeyH
@@ -595,6 +600,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 r.frame();
+                // From the end of the frame, so that a slow frame is not
+                // taken for a window nobody draws.
+                r.played_at = Instant::now();
                 if r.quit {
                     event_loop.exit();
                 }
@@ -660,6 +668,7 @@ impl ApplicationHandler for App {
             if r.quit {
                 event_loop.exit();
             }
+            let unseen = r.play_unseen(Instant::now());
             // The next frame waits for the later of the pause after a
             // skipped frame and Settings' frame cap (no frames nobody asked
             // for).
@@ -667,7 +676,10 @@ impl ApplicationHandler for App {
                 .max()
                 .filter(|&at| Instant::now() < at);
             match wait {
-                Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+                Some(at) => {
+                    let at = unseen.map_or(at, |u| at.min(u));
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(at));
+                }
                 None => {
                     r.resume_at = None;
                     event_loop.set_control_flow(ControlFlow::Poll);
@@ -835,6 +847,7 @@ impl Running {
             }
             (MouseButton::Left, ElementState::Released) => {
                 let before = self.selected.structures().to_vec();
+                let grain = self.grain_clicked();
                 if self.input.shift {
                     self.selected.drop_structure();
                 } else {
@@ -869,36 +882,51 @@ impl Running {
                     let reach = if building.is_some() { 1.5 } else { 6.0 };
                     // A click on a lost caravan's own block offers to rob
                     // it, though the regiment come to rob it stands close.
-                    let caravan = self.caravan_at_cursor();
+                    // So does one on the grain a hamlet asked for (see
+                    // `grain_clicked`).
+                    let loot = if grain {
+                        Some(Loot::Grain)
+                    } else {
+                        self.caravan_at_cursor().map(Loot::Caravan)
+                    };
                     // A click on a company's block that is not yours opens
                     // its card.
-                    let company = caravan
-                        .is_none()
-                        .then(|| self.company_at_cursor())
+                    let company = loot.is_none().then(|| self.company_at_cursor()).flatten();
+                    // So is a villager, unless it stands in among your
+                    // soldiers.
+                    let side_at = |h| self.world.regiments.get(h).map(|r| r.owner);
+                    let free = loot.is_none() && company.is_none();
+                    let villager = (building.is_none() && free)
+                        .then(|| self.ground_under_cursor())
+                        .flatten()
+                        .and_then(|p| self.villager_at(p))
+                        .filter(|_| {
+                            self.regiment_containing_cursor().and_then(side_at) != Some(side)
+                        });
+                    let own = (free && villager.is_none())
+                        .then(|| self.own_regiment_at_cursor(reach))
                         .flatten();
-                    let own = match caravan.or(company) {
-                        Some(_) => None,
-                        None => self.own_regiment_at_cursor(reach),
-                    };
                     match own {
                         Some(h) => self.click_troop(h),
                         None => {
                             if building.is_none() {
                                 self.hands.clicks.forget();
                             }
-                            if let Some(k) = caravan {
-                                self.open_rob(k);
+                            if let Some(loot) = loot {
+                                self.offer(loot);
                             } else if let Some(k) = company {
                                 self.open_company(k);
                             } else if let Some(b) = building {
                                 self.click_building(b, before);
+                            } else if let Some((k, v)) = villager {
+                                self.talk_to(k, v.who);
                             } else if let Some(k) = self.hamlet_under_cursor() {
                                 // Nothing of yours there: the hamlet's
                                 // garrison or green opens its parley panel.
                                 self.open_parley(k);
                             } else if let Some(k) = self.site_under_cursor() {
                                 // A lost caravan offers to be robbed.
-                                self.open_rob(k);
+                                self.offer(Loot::Caravan(k));
                             }
                         }
                     }
@@ -992,6 +1020,7 @@ impl Running {
         self.menu_open = true;
         // The menu takes the screen; the report can be opened again after.
         self.post_game = None;
+        self.close_war_scroll();
         if !self.in_person() {
             self.leave_ride();
         }
@@ -1113,7 +1142,7 @@ impl Running {
                 }
             }
             MenuAction::Resume => self.close_menu(),
-            MenuAction::Continue => self.continue_match(),
+            MenuAction::Continue { path, online } => self.continue_match(path, online),
             MenuAction::Surrender => self.surrender_now(),
             MenuAction::Quit => self.quit = true,
             MenuAction::Update => self.updater.install(),
@@ -1185,21 +1214,15 @@ impl Running {
     /// Open the unit viewer over the menu, on the unit called `unit` (or the
     /// first one with a model, for "start").
     pub(crate) fn open_viewer(&mut self, unit: &str) {
-        let models = match models::load() {
-            Ok(m) if self.art.is_some() => m,
-            result => {
-                if let Err(e) = result {
-                    logln!("grubcraft: unit viewer: {e}");
-                }
-                self.menu
-                    .tell("The unit viewer needs the 3D models, which did not load.".into());
-                return;
-            }
+        let Some(entries) = self.viewer_entries.clone() else {
+            self.menu
+                .tell("The unit viewer needs the 3D models, which did not load.".into());
+            return;
         };
         self.leave_ride();
         let heightmap = &self.heightmap;
         let mut viewer = viewer::Viewer::new(
-            &models,
+            entries,
             heightmap.tiles as f32,
             |p| heightmap.height_at(p.x, p.y),
             &self.camera,
