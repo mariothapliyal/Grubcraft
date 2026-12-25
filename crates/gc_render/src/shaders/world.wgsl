@@ -932,8 +932,22 @@ fn shade_ggx(
     emit: vec3<f32>,
     kernel: f32,
 ) -> vec3<f32> {
+    return shade_ggx_sun(albedo, n, world, rough, metal, ao, emit, kernel, sun_ndl(n, world));
+}
+
+// `shade_ggx` with the sun's share (the cosine term, shadowed) given.
+fn shade_ggx_sun(
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    world: vec3<f32>,
+    rough: f32,
+    metal: f32,
+    ao: f32,
+    emit: vec3<f32>,
+    kernel: f32,
+    ndl: f32,
+) -> vec3<f32> {
     let sun = g.sun_dir.xyz;
-    let ndl = sun_ndl(n, world);
     let v = normalize(g.camera_pos.xyz - world);
     let h = normalize(sun + v);
     let ndv = max(dot(n, v), 1e-3);
@@ -3139,15 +3153,22 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
         // The lighting model follows the roughness alone (a glow of any size
         // must not switch plain ground to the highlight's), the glow added
         // to either.
+//#if high
+        // (The sun is looked up once, before the two part: a copy of the
+        // shadow's code in each made the whole ground slower.)
+        let direct = sun_ndl(n, world);
+        if rough > 1.5 {
+            c = shade_ao_sun(albedo, n, world, ground_contact(world), emit, direct);
+        } else {
+            c = shade_ggx_sun(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit, 0.0, direct);
+        }
+//#else
         if rough > 1.5 {
             c = shade_ao(albedo, n, world, ground_contact(world), emit);
         } else {
-//#if high
-            c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit, 0.0);
-//#else
             c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit);
-//#endif
         }
+//#endif
         c = c * ground_shade(world);
     }
 

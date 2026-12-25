@@ -182,7 +182,9 @@ pub(crate) fn world_source(materials: &[GroundMaterial]) -> Result<String, Strin
             String::new()
         },
     );
-    crate::faction_ground::hook(whole, materials)
+    Ok(rock::at_ultra(&crate::faction_ground::hook(
+        whole, materials,
+    )?))
 }
 
 /// The arrays, sampler and pipelines of the Ultra ground.

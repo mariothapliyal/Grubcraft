@@ -108,7 +108,7 @@ fn splice(scenery: &str) -> Result<String, String> {
 /// material table and the Ultra bark functions in front of the scenery
 /// entry points with the Ultra pieces in them.
 pub(crate) fn shader_source(materials: &[GroundMaterial]) -> Result<String, String> {
-    Ok(format!(
+    Ok(crate::rock::at_ultra(&format!(
         "{}\nconst SWAY_MAX: f32 = {:?};\nconst POSITION_SCALE: f32 = {:?};\n{}{}{}{}",
         crate::rock::world_source_ultra()?,
         SWAY_MAX,
@@ -117,7 +117,7 @@ pub(crate) fn shader_source(materials: &[GroundMaterial]) -> Result<String, Stri
         crate::ground_ultra::functions(),
         section("functions"),
         splice(standard())?,
-    ))
+    )))
 }
 
 #[cfg(test)]
