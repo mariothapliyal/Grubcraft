@@ -2453,7 +2453,15 @@ impl Running {
                             return;
                         };
                         let toward = if s.backing { -s.facing } else { s.facing };
-                        effects.footstep(fx_dt, at, toward, s.speed, |p| {
+                        // Beside a deck tile he is at the bridge's rail, over
+                        // the water: he stirs neither it nor its bed.
+                        let decked = |o: Vec2| walked.on_deck(fx_vec(s.pos + o * 0.7));
+                        let at_rail = !decked(Vec2::ZERO)
+                            && [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+                                .into_iter()
+                                .any(decked);
+                        let speed = if at_rail { 0.0 } else { s.speed };
+                        effects.footstep(fx_dt, at, toward, speed, |p| {
                             let dry =
                                 walked.frozen() || walked.on_deck(fx_vec(Vec2::new(p.x, p.z)));
                             if dry {
