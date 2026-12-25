@@ -166,9 +166,11 @@ impl Running {
         self.renderer.set_spells(sigils, ribbons);
     }
 
-    /// The split sacs that lie where a regiment of the Brood hatched.
-    pub(crate) fn push_husks(&mut self) {
-        let husks = self.husks.lying(self.puppets.time());
+    /// The split sacs that lie where a regiment of the Brood hatched, if the
+    /// field is `seen` up close.
+    pub(crate) fn push_husks(&mut self, seen: bool) {
+        // (Asked for either way: it is also how they are forgotten.)
+        let husks = self.husks.lying(self.puppets.time()).filter(|_| seen);
         let Some((model, art)) = (self.art.as_mut()).and_then(|art| Some((art.props.husk?, art)))
         else {
             return;

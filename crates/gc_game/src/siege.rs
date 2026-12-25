@@ -680,11 +680,13 @@ impl Siege {
                 (_, Missile::Rocket) => (1.4, 0.6),
                 _ => (0.0, 0.0),
             };
-            let across = Vec2::new(-toward.y, toward.x);
-            let spread = across * hash(seed, k as u32, 0) * wide;
+            let spread = toward.perp() * hash(seed, k as u32, 0) * wide;
             let rise = hash(seed, k as u32, 1) * tall;
             let end = look.nearest(wall + spread);
             let y = to_y + rise;
+            if k >= shot.0.throws(shot.1) {
+                return (end, y);
+            }
             // On past the edge of its yard, coming down a little, to what
             // stands in it: straight on, or else toward the middle.
             [end + toward * look.size().max_element(), look.centre()]
@@ -750,7 +752,7 @@ impl Siege {
         if self.looks.len() <= i {
             self.looks.resize(i + 1, None);
         }
-        let before = self.looks[i].filter(|old| old.handle == look.handle);
+        let before = self.look(look.handle).copied();
         if look.stuff.style == Style::Shell
             && look.finished
             && self.fx.sheets()
@@ -786,34 +788,28 @@ impl Siege {
         let wall = look.nearest(a.at);
         let toward = (wall - a.at).normalize_or(Vec2::X);
         if a.kind.shot() {
-            if !a.seen {
-                // Unseen archers: their shots land unannounced.
-                self.seed = self.seed.wrapping_add(0x9E37_79B9);
-                let ends = self.ends(&look, (a.kind, a.missile), a.at, self.seed);
-                for (at, y) in ends.into_iter().take(a.kind.count()) {
-                    self.land(&look, a.kind, at, y - look.base, toward);
-                    if self.fx.sheets() && a.kind != Kind::Arrows {
-                        a.missile.burst(&mut self.fx, up(at, y), true, 1.0);
-                    }
-                }
-                self.noise(a.kind.sound(), wall);
-                return;
-            }
-            let (speed, _) = a.kind.flight();
-            self.seed = self.seed.wrapping_add(0x9E37_79B9);
             // (The old look's are all one box.)
             let missile = if self.fx.sheets() {
                 a.missile
             } else {
                 Missile::Arrow
             };
+            self.seed = self.seed.wrapping_add(0x9E37_79B9);
+            let ends = self.ends(&look, (a.kind, missile), a.at, self.seed);
+            if !a.seen {
+                // Unseen archers: their shots land unannounced.
+                self.land_shots(&look, (a.kind, missile), |k| (ends[k], toward));
+                self.noise(a.kind.sound(), wall);
+                return;
+            }
+            let (speed, _) = a.kind.flight();
             let shot = Shot {
                 structure,
                 kind: a.kind,
                 missile,
                 from: a.at,
                 from_y: a.ground + RELEASE_HEIGHT,
-                ends: self.ends(&look, (a.kind, missile), a.at, self.seed),
+                ends,
                 born: self.time,
                 flight: (a.at.distance(wall) / speed).clamp(0.25, 2.5),
             };
@@ -846,6 +842,27 @@ impl Siege {
         };
         self.land(&look, a.kind, point, height, toward);
         self.noise(a.kind.sound(), point);
+    }
+
+    /// The shots of one blow come down on `look`, each where `at` says, coming
+    /// that way.
+    fn land_shots(
+        &mut self,
+        look: &Look,
+        (kind, missile): (Kind, Missile),
+        at: impl Fn(usize) -> ((Vec2, f32), Vec2),
+    ) {
+        let n = kind.throws(missile);
+        for k in 0..n {
+            let ((pos, y), way) = at(k);
+            let height = (y - look.base).max(0.3);
+            self.land(look, kind, pos, height, way);
+            if self.fx.sheets() && kind != Kind::Arrows {
+                let size = 1.0 / (n as f32).sqrt();
+                let p = up(pos - way * 0.3, look.base + height);
+                missile.burst(&mut self.fx, p, true, size);
+            }
+        }
     }
 
     /// Wall `structure`'s twist answered (an `Event::Twist`): `front` is
@@ -1381,18 +1398,7 @@ impl Siege {
             let Some(look) = self.look(s.structure).copied().or(fell.map(|f| f.look)) else {
                 continue;
             };
-            let n = s.kind.throws(s.missile);
-            for a in 0..n {
-                let (pos, y) = s.at(a, 1.0);
-                let height = (y - look.base).max(0.3);
-                let way = s.way(a);
-                self.land(&look, s.kind, pos, height, way);
-                if self.fx.sheets() && s.kind != Kind::Arrows {
-                    let size = 1.0 / (n as f32).sqrt();
-                    let p = up(pos - way * 0.3, look.base + height);
-                    s.missile.burst(&mut self.fx, p, true, size);
-                }
-            }
+            self.land_shots(&look, (s.kind, s.missile), |a| (s.at(a, 1.0), s.way(a)));
             self.noise(s.kind.sound(), s.ends[0].0);
         }
         // Collapsing buildings throw up dust as they go down.
@@ -1643,6 +1649,7 @@ impl Siege {
             };
             for k in 0..s.kind.count() {
                 let (pos, y) = s.at(k, t);
+                let floor = ground(pos);
                 if let Some(art) = art.as_deref_mut()
                     && let Some(model) = match s.kind {
                         Kind::Arrows => art.props.arrow,
@@ -1657,10 +1664,10 @@ impl Siege {
                         } else {
                             0.0
                         },
-                        lift: y - ground(pos),
+                        lift: y - floor,
                         ..Prop::at(pos)
                     };
-                    if props::put(art, model, prop, ground(pos)) {
+                    if props::put(art, model, prop, floor) {
                         continue;
                     }
                 }
@@ -1669,7 +1676,7 @@ impl Siege {
                     facing: facing.to_array(),
                     size,
                     color,
-                    lift: y - ground(pos),
+                    lift: y - floor,
                 });
             }
         }

@@ -19,7 +19,8 @@
 //! `2,Overclock,X,Z,power,FRAME[,X,Z]` uses a faction power (free in a staged
 //! match) on what of that player's stands there, a shift going to the building
 //! at the second place, and `1,Skitterlings,X,Z,evolve,FRAME,Spitters` has the
-//! regiment there evolve.
+//! regiment there evolve; `1,Gnawers,X,Z,build,FRAME,Pustule,X,Z` has it lay
+//! that building at the second place.
 
 use std::sync::OnceLock;
 
@@ -120,26 +121,20 @@ enum Act {
     Power,
     /// Its regiment evolves into this unit.
     Evolve(String),
+    /// Its workers lay this building at `to`.
+    Build(String),
 }
 
-/// What a player starts with: enough for anything in a `GC_STAGE` scene.
-pub(crate) fn staged_store(store: (u32, u32)) -> (u32, u32) {
-    match std::env::var_os("GC_STAGE") {
-        Some(_) => (5000, 5000),
-        None => store,
-    }
-}
-
-/// `p` as a staged scene has it: free, so it can be looked at. (Never for an
+/// `plan` as a staged scene (`GC_STAGE`) has it: free powers, and enough in
+/// store for anything in it, so all of it can be looked at. (Never for an
 /// online match, whose players must all have the same rules.)
-pub(crate) fn staged_power(p: gc_sim::PowerStats) -> gc_sim::PowerStats {
-    match std::env::var_os("GC_STAGE") {
-        Some(_) => gc_sim::PowerStats {
-            tier: 1,
-            cost: 0,
-            ..p
-        },
-        None => p,
+pub(crate) fn stage_plan(plan: &mut gc_replay::ConquestRecord) {
+    if std::env::var_os("GC_STAGE").is_none() {
+        return;
+    }
+    plan.start.fill((5000, 5000));
+    for p in &mut plan.powers {
+        (p.tier, p.cost) = (1, 0);
     }
 }
 
@@ -152,14 +147,16 @@ fn staged() -> Vec<Staged> {
         let act = match f.get(4) {
             Some(&"power") => Some(Act::Power),
             Some(&"evolve") => f.get(6).map(|&into| Act::Evolve(into.to_owned())),
+            Some(&"build") => f.get(6).map(|&what| Act::Build(what.to_owned())),
             _ => None,
         };
         // (The place a cast is aimed at comes after its slot, and an act's
-        // after its frame.)
-        let to = if cast.is_some() || act.is_some() {
-            6
-        } else {
-            5
+        // after its frame, or the building's name.)
+        let to = match act {
+            Some(Act::Build(_)) => 7,
+            Some(_) => 6,
+            None if cast.is_some() => 6,
+            None => 5,
         };
         Some(Staged {
             act: act.zip(Some(n(5).map_or(60, |f| f as u64))),
@@ -313,7 +310,8 @@ impl Running {
         }
     }
 
-    /// Use a power on what stands at the part's place, or evolve it.
+    /// Use a power on what stands at the part's place, evolve it, or have it
+    /// build.
     fn stage_act(&mut self, part: &Staged, act: &Act) {
         use gc_sim::{Command, PowerEffect, PowerTarget};
         let place = |[x, z]: [i32; 2]| glam::Vec2::new(x as f32, z as f32);
@@ -379,6 +377,21 @@ impl Running {
                     Command::Evolve {
                         regiment: r.0,
                         into,
+                    }
+                }),
+            Act::Build(what) => (0..self.buildings.len() as gc_sim::BuildingId)
+                .find(|&id| self.buildings.name(id) == what)
+                .zip(regiment)
+                .zip(part.to)
+                .map(|((building, r), [x, z])| {
+                    if let Err(why) = self.world.can_lay(part.player, building, (x, z), 0) {
+                        eprintln!("GC_STAGE: {what} can't go there: {why:?}");
+                    }
+                    Command::Build {
+                        regiment: r.0,
+                        building,
+                        tile: (x as i16, z as i16),
+                        turn: 0,
                     }
                 }),
         };

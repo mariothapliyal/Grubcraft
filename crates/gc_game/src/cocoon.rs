@@ -45,6 +45,9 @@ impl Husks {
     /// Regiment `h` is drawn as soldiers: if it was sacs, they lie split
     /// from `now` on.
     pub fn hatched(&mut self, h: RegimentHandle, now: f32) {
+        if self.sacs.is_empty() {
+            return;
+        }
         if let Some((_, sacs)) = self.sacs.remove(&h) {
             let room = MAX_HUSKS.saturating_sub(self.lying.len());
             let husks = sacs.into_iter().take(room);

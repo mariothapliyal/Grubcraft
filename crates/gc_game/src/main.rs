@@ -2720,10 +2720,11 @@ impl Running {
         }
         self.keep_arrows_in_the_fallen();
         self.look_over_the_field();
-        if !self.commander && !viewing {
+        let up_close = !self.commander && !viewing;
+        if up_close {
             self.push_corpses(&cull);
         }
-        self.push_husks();
+        self.push_husks(up_close);
         if let (Some(stage), Some(art)) = (&self.viewer, &mut self.art) {
             stage.push(art, &mut self.instances, color_of(&self.parties, HUMAN));
         }
