@@ -708,6 +708,11 @@ const BANNER_SIZE: [f32; 3] = [0.12, 0.8, 0.7];
 /// The flag over a regiment of yours that no enemy can see
 /// (docs/20-ambushes.md): moss green, above the treetops.
 const HIDDEN_FLAG: [f32; 3] = [0.9, 0.5, 0.12];
+/// The moss of a standard's cloth, duller than the plain flag's: the cloth
+/// is far bigger. In grass, with no treetops to clear, it stands this much as
+/// high.
+const HIDDEN_CLOTH: [u8; 3] = [82, 120, 58];
+const HIDDEN_IN_GRASS: f32 = 0.6;
 /// A regiment's burning torches (picture only): one warm light over the
 /// block, `TORCH_LIGHT_HEIGHT` tiles up, reaching `TORCH_LIGHT_RADIUS` (what
 /// the simulation's torchlight reveals is 10 tiles from the block's edge; the
@@ -2204,7 +2209,6 @@ impl Running {
             {
                 let [wide, high, thick] = HIDDEN_FLAG.map(|v| v * zoom);
                 let lift = HIDDEN_LIFT * zoom;
-                let [red, green, blue, _] = HIDDEN_COLOR;
                 let faction = self.units.factions.get(usize::from(r.unit));
                 let ground = self.heightmap.drawn_height(pos.x, pos.y);
                 // The faction's own standard in moss, where it has a model.
@@ -2215,10 +2219,15 @@ impl Running {
                     let Some(model) = art.props.standards[f.index()] else {
                         return false;
                     };
+                    let wooded = matches!(
+                        (self.world.terrain()).growth(pos.x as i32, pos.y as i32),
+                        Growth::Woods | Growth::Thicket
+                    );
+                    let short = if wooded { 1.0 } else { HIDDEN_IN_GRASS };
                     let prop = props::Prop {
                         facing,
-                        scale: (lift + high) / props::STANDARD_POLE,
-                        color: [red, green, blue],
+                        scale: short * (lift + high) / props::STANDARD_POLE,
+                        color: HIDDEN_CLOTH,
                         lift: raised,
                         ..props::Prop::at(pos)
                     };
@@ -2344,6 +2353,7 @@ impl Running {
             if let (Some(model), Some(art)) = (model, self.art.as_mut()) {
                 let (view, body) = (art.view, art.sizes[model]);
                 let buckets = &mut art.buckets;
+                let dress = &art.dress;
                 let heightmap = &self.heightmap;
                 let clips = &art.clips;
                 let time = self.puppets.time();
@@ -2596,7 +2606,7 @@ impl Running {
                             ([wr, wg, wb, tone], look.scale)
                         };
                         buckets.push(
-                            model,
+                            art::dressed(dress, model, s.look),
                             spot,
                             SoldierInstance {
                                 pos: s.pos.to_array(),

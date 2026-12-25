@@ -132,6 +132,8 @@ pub struct Art {
     pub props: crate::props::Props,
     /// How big each model is.
     pub sizes: Vec<Size>,
+    /// By model, those its men are drawn as ([`Art::dressed`]).
+    pub(crate) dress: Vec<Vec<usize>>,
     /// How tall the middle soldier model is, which the contact shadows fade
     /// by ([`contact_reach`]).
     pub man_height: f32,
@@ -173,6 +175,26 @@ pub struct Art {
     pub batches: Vec<SoldierBatch>,
 }
 
+/// `model` and the models of its other dresses: named after it with a letter
+/// ("Katana Samurai b"), and on its skeleton, so that they take its poses.
+fn dress(models: &Models<'_>, model: usize) -> Vec<usize> {
+    let name = models.models[model].name();
+    let skeleton = |m| models.anim.fit(m).map(|f| f.skeleton);
+    let own = skeleton(model);
+    let others = ["b", "c"]
+        .into_iter()
+        .filter(|_| own.is_some())
+        .filter_map(|letter| models.by_name(&format!("{name} {letter}")))
+        .filter(|&m| skeleton(m) == own);
+    std::iter::once(model).chain(others).collect()
+}
+
+/// [`Art::dressed`], for when the rest of the art is borrowed.
+pub fn dressed(dress: &[Vec<usize>], model: usize, look: u8) -> usize {
+    let of = &dress[model];
+    of[models::by_look(u32::from(look), models::DRESS_SALT) as usize % of.len()]
+}
+
 impl Art {
     /// The art of the model pack `models`, dressing the buildings of
     /// `buildings`, with every soldier at level `force` if given.
@@ -187,6 +209,7 @@ impl Art {
             man_height: man_height(models).unwrap_or(1.0),
             clips,
             sizes: (0..count).map(|m| Size::of(models, &looks, m)).collect(),
+            dress: (0..count).map(|m| dress(models, m)).collect(),
             looks,
             wrecks: crate::wreck::Wrecks::new(buildings, models),
             fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
@@ -242,6 +265,12 @@ impl Art {
     /// How tall each model is.
     pub fn heights(&self) -> Vec<f32> {
         self.sizes.iter().map(|s| s.height).collect()
+    }
+
+    /// The model a man of `model` with `look` is drawn as: one of its few
+    /// dresses, alive and dead. He moves as `model` whichever he wears.
+    pub fn dressed(&self, model: usize, look: u8) -> usize {
+        dressed(&self.dress, model, look)
     }
 
     /// Where `model` standing at `pos`, `scale` times its size, is drawn, or
@@ -472,6 +501,29 @@ impl LodView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_regiment_wears_all_its_dresses_and_moves_as_one() {
+        let models = models::load().unwrap();
+        let dresses: Vec<_> = (0..models.models.len())
+            .map(|m| dress(&models, m))
+            .collect();
+        for (m, of) in dresses.iter().enumerate() {
+            assert_eq!(of[0], m);
+            for &d in of {
+                // A pose is a row of the skeleton's own block.
+                let skeleton = |m| models.anim.fit(m).map(|f| f.skeleton);
+                assert_eq!(skeleton(d), skeleton(m));
+                let worn = (0..=u8::MAX).filter(|&l| dressed(&dresses, m, l) == d);
+                assert!(worn.count() > 256 / of.len() / 2);
+            }
+        }
+        if let Some(b) = models.by_name("Katana Samurai b") {
+            let own = models.by_name("Katana Samurai").unwrap();
+            assert!(dresses[own].contains(&b));
+            assert_eq!(dresses[b], [b]);
+        }
+    }
+
     use super::*;
 
     /// A scale of 1 makes `height / distance` the pixel count directly.
