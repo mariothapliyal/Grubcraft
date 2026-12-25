@@ -255,6 +255,11 @@ impl Feed {
         self.over.iter().any(|r| r.contains(mouse.0, mouse.1))
     }
 
+    /// Where they stand, as last drawn.
+    pub fn over(&self) -> &[Rect] {
+        &self.over
+    }
+
     /// How many pixels of the field's top the banners take, 0 for none.
     pub fn banner_foot(&self) -> i32 {
         self.banner_foot

@@ -496,7 +496,7 @@ pub fn upload_ui(
     scale: f32,
 ) {
     buf.clear();
-    if crate::dev_views::on() {
+    if crate::dev_views::bare() {
         renderer.set_ui(buf, scale);
         return;
     }
@@ -1793,6 +1793,7 @@ impl Running {
             alerts: AlertData {
                 alerts: &hud.alerts,
                 idle_workers: hud.readout.and_then(|r| r.idle_workers),
+                news: hud.news.over(),
             },
             kit: KitData {
                 map_tiles: map,

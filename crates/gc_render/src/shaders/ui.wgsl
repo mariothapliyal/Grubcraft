@@ -95,6 +95,7 @@ const STUFF: u32 = 10u;
 const FRAME: u32 = 11u;
 const SPRITE: u32 = 12u;
 const ICON: u32 = 13u;
+const ARC: u32 = 14u;
 
 // How far outside a box of half size `half` with corners rounded by `r`.
 fn rounded(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
@@ -121,6 +122,12 @@ fn slice(at: f32, size: f32, len: f32, corner: f32) -> f32 {
     }
     return corner + back_and_forth((at - c) * SKIN_SCALE, max(len - 2.0 * corner, 1.0));
 }
+
+// Half how much of the circle an arc takes (radians), half how thick it is at
+// its middle, and how far its glow goes, in UI pixels.
+const ARC_REACH: f32 = 0.5;
+const ARC_THICK: f32 = 7.0;
+const ARC_GLOW: f32 = 14.0;
 
 // The skin is drawn at three texels to a UI pixel.
 const SKIN_SCALE: f32 = 3.0;
@@ -191,6 +198,23 @@ fn look(in: QuadOut) -> vec4<f32> {
         let r = min(f32(param >> 1u), min(half.x, half.y));
         let d = rounded(p, half, r);
         return vec4<f32>(color.rgb * light, color.a * saturate(0.5 - d / soft));
+    }
+    if in.glyph == ARC {
+        // A crescent on the circle inside the quad, its middle `param` 1024ths
+        // of a turn clockwise from the top, its ends drawn out to points, with
+        // a glow about it and a dark rim that shows it on any ground.
+        let r = length(p);
+        let turn = f32(param) * 6.2831853 / 1024.0;
+        let mid = vec2<f32>(sin(turn), -cos(turn));
+        let off = acos(clamp(dot(p, mid) / max(r, 0.01), -1.0, 1.0)) / ARC_REACH;
+        let taper = saturate(1.0 - off * off);
+        let ring = min(half.x, half.y) - ARC_GLOW - ARC_THICK;
+        let d = abs(r - ring) - ARC_THICK * taper;
+        let glow = saturate(1.0 - d / ARC_GLOW) * taper;
+        let cover = saturate(0.5 - d / soft) * step(0.001, taper);
+        let rim = saturate(0.5 - (d + 1.5) / soft);
+        let a = max(cover, glow * glow * 0.45);
+        return vec4<f32>(color.rgb * mix(0.3, 1.0, rim), color.a * a);
     }
     if in.glyph == ICON {
         let side = vec2<f32>(in.more.xy);

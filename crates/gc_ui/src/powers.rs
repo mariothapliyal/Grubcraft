@@ -45,6 +45,11 @@ pub(crate) fn row_right(field: Rect, n: usize) -> i32 {
     INDENT + n as i32 * (button_width(field) + GAP)
 }
 
+/// The buttons alone, without the indent before them.
+pub(crate) fn buttons_rect(field: Rect, n: usize) -> Option<Rect> {
+    row_rect(field, n).map(|r| Rect::new(r.x + INDENT, r.y, r.w - INDENT, r.h))
+}
+
 /// The ground a row of `n` buttons takes, if there are any.
 pub fn row_rect(field: Rect, n: usize) -> Option<Rect> {
     (n > 0).then(|| Rect::new(field.x, field.y, row_right(field, n), ROW_BOTTOM))

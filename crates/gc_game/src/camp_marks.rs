@@ -191,7 +191,7 @@ pub fn push_dashed_ring(
     // Fine painted strokes in the realistic look, where a block would stand
     // out as one, and none in a picture without the interface.
     let real = gc_render::Renderer::realistic();
-    if real && crate::dev_views::on() {
+    if real && crate::dev_views::bare() {
         return;
     }
     let (size, glow) = if real {

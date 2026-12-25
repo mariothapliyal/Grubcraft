@@ -1266,6 +1266,7 @@ impl Running {
         let (cx, cy) = (screen.0 / 2, screen.1 / 2);
         let falling = self.fx.fall.is_some();
         self.draw_edges(screen);
+        self.draw_markers(screen);
         let cross = |draw: &mut gc_ui::DrawList, r: Rect| {
             draw.rect(Rect::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), theme::EDGE);
             draw.rect(r, theme::LINEN);
@@ -1309,7 +1310,6 @@ impl Running {
                 self.hud.draw.text(r.x + 4, r.y + 2, 1, ink, &text);
             }
         }
-        self.draw_markers(screen);
         let panel = match (self.embodied(), self.fx.fallen) {
             (Some(h), _) => crate::hud::hero_panel(&self.world, h, &self.units.names, |p| {
                 crate::color_of(&self.parties, p)
@@ -1508,50 +1508,30 @@ impl Running {
     }
 
     /// The screen's edge: a darkening while the hero is held or has fallen,
-    /// and a grey wash at low health. Drawn first, under the rest.
+    /// and red at low health. Drawn first, under the rest.
     fn draw_edges(&mut self, screen: (i32, i32)) {
-        let mut layers = [(0.0f32, 0.0f32, [0u8; 3]); 3];
-        let mut n = 0;
         if let Some(fall) = &self.fx.fall {
-            // Darker and redder as the body goes down.
+            // Darker and redder as the body goes down, from no less than the
+            // red of a hero about to fall.
             let k = (fall.seconds() / person_feel::FALL_SECS).clamp(0.0, 1.0);
-            layers[n] = (0.4 + 0.5 * k, 220.0, [70, 6, 6]);
-            n += 1;
+            edge(&mut self.hud.draw, screen, 190.0 + 30.0 * k, [96, 8, 6]);
         } else if let Some(h) = self.embodied() {
-            if let Some((hp, max)) = self.world.health_of(h) {
-                let wash = person_feel::low_hp_strength(hp, max);
-                layers[n] = (wash, 140.0, [150, 150, 150]);
-                n += 1;
-            }
-            layers[n] = (self.fx.lock.vignette(), 180.0, [12, 10, 34]);
-            n += 1;
-        }
-        for &(strength, most, [r, g, b]) in &layers[..n] {
+            let (hp, max) = self.world.health_of(h).unwrap_or_default();
+            let wash = person_feel::low_hp_strength(hp, max);
+            let held = self.fx.lock.vignette();
             let draw = &mut self.hud.draw;
-            person_feel::for_each_band(screen, strength, most, |rect, alpha| {
-                draw.rect(rect, [r, g, b, alpha]);
-            });
+            edge(draw, screen, 190.0 * wash, [96, 8, 6]);
+            edge(draw, screen, 180.0 * held, [12, 10, 34]);
         }
     }
 
-    /// Where blows came from: a red box on the screen's ellipse in that
-    /// direction, with a short pointer toward the middle, fading.
+    /// Where blows came from: a glowing red crescent round the crosshair on
+    /// that side, fading.
     fn draw_markers(&mut self, screen: (i32, i32)) {
-        let [r, g, b, _] = theme::MADDER;
+        let ring = person_feel::marker_ring(screen);
         for (rel, strength) in self.fx.markers.iter() {
             let alpha = (255.0 * strength).round() as u8;
-            let box_ = person_feel::marker_rect(screen, rel);
-            self.hud.draw.rect(box_, [20, 12, 6, alpha]);
-            self.hud.draw.rect(box_.inset(2), [r, g, b, alpha]);
-            // A pointer from the box toward the crosshair.
-            let (dx, dy) = (-rel.sin() * 16.0, rel.cos() * 16.0);
-            let tip = Rect::new(
-                box_.x + box_.w / 2 - 3 + dx.round() as i32,
-                box_.y + box_.h / 2 - 3 + dy.round() as i32,
-                6,
-                6,
-            );
-            self.hud.draw.rect(tip, [r, g, b, alpha]);
+            self.hud.draw.arc(ring, rel, [214, 44, 30, alpha]);
         }
     }
 
@@ -1665,6 +1645,15 @@ fn show_wheel_knob() -> bool {
     *ON.get_or_init(|| std::env::var_os("GC_SHOW_WHEEL").is_some_and(|v| v != "0"))
 }
 
+/// A soft edge of `color` round the whole `screen`, `alpha` (to 255) at the rim.
+fn edge(draw: &mut gc_ui::draw::DrawList, screen: (i32, i32), alpha: f32, [r, g, b]: [u8; 3]) {
+    let alpha = alpha.clamp(0.0, 255.0).round() as u8;
+    if alpha > 0 {
+        let whole = Rect::new(0, 0, screen.0, screen.1);
+        draw.inner(whole, person_feel::edge_depth(screen), [r, g, b, alpha]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1718,17 +1707,10 @@ mod tests {
                 }
                 inside(person_hud::status_rect(screen, &text), line);
             }
-            for i in 0..16 {
-                let rel = i as f32 / 16.0 * std::f32::consts::TAU;
-                let r = person_feel::marker_rect(screen, rel);
-                inside(r, "marker");
-                // Never under the hero panel in the bottom-left corner.
-                let panel = Rect::new(0, screen.1 - 126, person_hud::PANEL_W + 8, 126);
-                assert!(r.intersect(panel).is_none(), "marker {i} on the panel");
-            }
-            for (r, _) in person_feel::edge_bands(screen, 1.0, 200.0) {
-                inside(r, "edge band");
-            }
+            let ring = person_feel::marker_ring(screen);
+            inside(ring, "markers");
+            let panel = Rect::new(0, screen.1 - 126, person_hud::PANEL_W + 8, 126);
+            assert!(ring.intersect(panel).is_none(), "markers on the panel");
         }
     }
 
