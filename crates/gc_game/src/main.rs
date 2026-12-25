@@ -2136,8 +2136,12 @@ impl Running {
                 (buildings::Aura::Acid, u16::from(r.acid)),
                 (buildings::Aura::Spores, u16::from(r.spored)),
             ];
+            // A worker is no block to frame: a town of them hurried would be a
+            // heap of squares. What harms one still shows.
+            let worker = self.world.is_worker(r.handle);
             for (aura, left) in auras {
-                if left == 0 {
+                let harms = matches!(aura, buildings::Aura::Acid | buildings::Aura::Spores);
+                if left == 0 || (worker && !harms) {
                     continue;
                 }
                 buildings::push_regiment_aura(
