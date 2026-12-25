@@ -647,7 +647,9 @@ struct Seen {
     /// Tick before which no more of its men are heard dying.
     death_quiet: u32,
     /// Where the player last saw it and what it sounds like.
-    last: Option<(Vec2, Option<Voice>)>,
+    last: Option<(Vec2, Voice)>,
+    /// What it was at the end of the last tick.
+    unit: Option<UnitId>,
 }
 
 impl Seen {
@@ -843,7 +845,17 @@ fn open_audio() -> Result<Audio, gc_audio::AudioError> {
     if let Ok(path) = std::env::var("GC_SOUND_LOG") {
         return Audio::log(&path).map_err(|e| gc_audio::AudioError::Device(e.to_string()));
     }
-    Audio::start(sound_bank()?)
+    let audio = Audio::start(sound_bank()?)?;
+    std::thread::spawn(|| warm(gc_art::recorded_sounds()));
+    Ok(audio)
+}
+
+/// Read a byte of every page of `bytes`, so that the mixer, which has no time
+/// to wait for a disk, finds them in memory.
+fn warm(bytes: &[u8]) {
+    for b in bytes.iter().step_by(4096) {
+        std::hint::black_box(*b);
+    }
 }
 
 /// Every sound of the game: the real recordings, and under them the
@@ -1109,8 +1121,14 @@ impl Sounds {
         for r in world.regiments.iter() {
             let i = r.handle.index as usize;
             let at = from_fx_vec(r.position);
-            self.hushed = !heard || !shown(r.handle);
-            let quiet_until = self.seen_mut(r.handle).quiet_until;
+            let in_sight = shown(r.handle);
+            self.hushed = !heard || !in_sight;
+            let v = voice(r.unit);
+            let seen = self.seen_mut(r.handle);
+            let quiet_until = seen.quiet_until;
+            // For when it is gone: only what the player saw is remembered.
+            seen.unit = Some(r.unit);
+            seen.last = v.filter(|_| in_sight).map(|v| (at, v));
             // Even a regiment losing nobody is heard now and then.
             if r.engaged
                 && tick >= quiet_until
@@ -1118,8 +1136,6 @@ impl Sounds {
             {
                 self.play_at(SoundId::Clash, at, 0.4, 1.0, PRI_BLOWS);
             }
-            let v = voice(r.unit);
-            men::note(self.seen_mut(r.handle), at, v, shown(r.handle));
             // What the player can't see makes no part of any bed.
             if self.hushed {
                 continue;
@@ -1275,6 +1291,7 @@ impl Sounds {
                 bark_quiet: [0; 2],
                 death_quiet: 0,
                 last: None,
+                unit: None,
             });
         }
         slot.as_mut().expect("just filled")
@@ -1422,12 +1439,6 @@ impl Sounds {
                         self.hushed = false;
                         self.play_at(SoundId::Kindle, at, 0.7, 1.0, PRI_MORALE);
                     }
-                }
-                // The rivers rising is heard everywhere; their going down
-                // is a softer, slower sound.
-                Event::Flooded { closed } if heard => {
-                    let (gain, speed) = if closed { (0.8, 1.0) } else { (0.4, 0.8) };
-                    self.emit(SoundId::FloodRush, gain, 0.0, PRI_MORALE, 0.2, speed, 0.0);
                 }
                 _ => {}
             }
@@ -2133,6 +2144,7 @@ mod tests {
                 bark_quiet: [0; 2],
                 death_quiet: 0,
                 last: None,
+                unit: None,
             });
             4
         ];
@@ -2177,6 +2189,7 @@ mod tests {
             bark_quiet: [0; 2],
             death_quiet: 0,
             last: None,
+            unit: None,
         };
         assert!(seen.may_cry(Cry::Charge, 50));
         seen.cried(Cry::Charge, 50);
@@ -2617,6 +2630,7 @@ mod tests {
             bark_quiet: [0; 2],
             death_quiet: 0,
             last: None,
+            unit: None,
         };
         assert_eq!(seen.bark_quiet, [0, 0], "a fresh regiment may bark at once");
         let mut seen = seen;

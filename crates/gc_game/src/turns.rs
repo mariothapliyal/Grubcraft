@@ -290,7 +290,9 @@ impl Running {
                                         busy: visible
                                             && look.finished
                                             && crate::ambient::bases::lived_in(look.role),
-                                        gate: look.part == crate::ambient::town::Part::Gate,
+                                        gate: visible
+                                            && look.finished
+                                            && look.part == crate::ambient::town::Part::Gate,
                                         works: look.part == crate::ambient::town::Part::Forge
                                             || look.role == gc_sim::structures::Role::Production,
                                     })

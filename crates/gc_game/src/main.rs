@@ -1513,13 +1513,24 @@ struct Sandbox {
 enum SandboxPage {
     Panel,
     Tuning,
-    Credits,
+    /// The credits, on this page of them.
+    Credits(usize),
 }
 
 impl SandboxPage {
     /// Go to page `to`, or back to the panel's own text if it is on already.
     fn toggle(&mut self, to: SandboxPage) {
         *self = if *self == to { SandboxPage::Panel } else { to };
+    }
+
+    /// Open the credits, turn to their next page, or close them after the
+    /// last.
+    fn turn_credits(&mut self) {
+        *self = match *self {
+            SandboxPage::Credits(k) if k + 1 >= credits::pages().len() => SandboxPage::Panel,
+            SandboxPage::Credits(k) => SandboxPage::Credits(k + 1),
+            _ => SandboxPage::Credits(0),
+        };
     }
 }
 

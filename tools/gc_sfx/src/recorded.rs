@@ -9,6 +9,7 @@
 //! came from), and CI can only check that the bank is the one its manifest
 //! was written with, and that every sound it holds is known.
 
+use crate::voices::read_wav;
 use gc_assets::manifest::{Manifest, hash_hex};
 use gc_audio::{Bank, ClipSource, SoundId, write_bank};
 use std::path::{Path, PathBuf};
@@ -25,45 +26,6 @@ struct Take {
     rate: u32,
     left: Vec<i16>,
     right: Option<Vec<i16>>,
-}
-
-/// A 16-bit PCM WAV: its rate and its one or two channels.
-fn read_wav(path: &Path) -> Result<(u32, Vec<i16>, Option<Vec<i16>>), String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
-    let u32_at = |at: usize| u32::from(u16_at(at)) | u32::from(u16_at(at + 2)) << 16;
-    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err("not a WAV file".into());
-    }
-    let (mut at, mut format) = (12, None);
-    while at + 8 <= bytes.len() {
-        let len = u32_at(at + 4) as usize;
-        let body = at + 8;
-        let end = (body + len).min(bytes.len());
-        match &bytes[at..at + 4] {
-            b"fmt " if end - body >= 16 => {
-                if u16_at(body + 14) != 16 {
-                    return Err("not 16-bit".into());
-                }
-                format = Some((u16_at(body + 2), u32_at(body + 4)));
-            }
-            b"data" => {
-                let (channels, rate) = format.ok_or("no format before the data")?;
-                let samples: Vec<i16> = (bytes[body..end].chunks_exact(2))
-                    .map(|b| i16::from_le_bytes([b[0], b[1]]))
-                    .collect();
-                let side = |k: usize| samples.iter().skip(k).step_by(2).copied().collect();
-                return match channels {
-                    1 => Ok((rate, samples, None)),
-                    2 => Ok((rate, side(0), Some(side(1)))),
-                    n => Err(format!("{n} channels")),
-                };
-            }
-            _ => {}
-        }
-        at = body + len + len % 2;
-    }
-    Err("no data".into())
 }
 
 /// `Clash-2` as the sound and the take's number.
@@ -88,13 +50,15 @@ pub fn pack(dir: &Path) -> Result<(), String> {
         }
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let (id, number) = named(&stem).ok_or_else(|| format!("{stem}: no such sound"))?;
-        let (rate, left, right) = read_wav(&path).map_err(|e| format!("{stem}: {e}"))?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("{stem}: {e}"))?;
+        let (rate, channels, samples) = read_wav(&bytes).map_err(|e| format!("{stem}: {e}"))?;
+        let side = |k: usize| samples.iter().skip(k).step_by(channels).copied().collect();
         takes.push(Take {
             id,
             number,
             rate,
-            left,
-            right,
+            left: side(0),
+            right: (channels == 2).then(|| side(1)),
         });
     }
     takes.sort_by_key(|t| (t.id as u8, t.number));

@@ -201,14 +201,14 @@ pub struct Felling {
 /// The most of those kept.
 const MOST_HEARD: usize = 8;
 
-impl Felling {
-    /// Note a tree felled at `at`, or (`down`) landing there.
-    fn sound(&mut self, at: Vec2, down: bool) {
-        if self.heard.len() < MOST_HEARD {
-            self.heard.push((at, down));
-        }
+/// Note a tree felled at `at`, or (`down`) landing there.
+fn note(heard: &mut Vec<(Vec2, bool)>, at: Vec2, down: bool) {
+    if heard.len() < MOST_HEARD {
+        heard.push((at, down));
     }
+}
 
+impl Felling {
     /// The trees felled and landing since last asked.
     pub fn drain_heard(&mut self) -> impl Iterator<Item = (Vec2, bool)> + '_ {
         self.heard.drain(..)
@@ -260,7 +260,7 @@ impl Felling {
                 None => s.turn,
             };
             if style == Style::Fell && s.tree {
-                self.sound(s.at, false);
+                note(&mut self.heard, s.at, false);
             }
             if self.down.len() >= MOST_DOWN {
                 self.down.pop_front();
@@ -327,9 +327,7 @@ impl Felling {
                 (Style::Fell, true) => {
                     let at = at + facing_of(d.way) * (tall * CROWN_REACH);
                     fx.tree_down(Vec3::new(at.x, ground(at), at.y), tall);
-                    if self.heard.len() < MOST_HEARD {
-                        self.heard.push((at, true));
-                    }
+                    note(&mut self.heard, at, true);
                 }
                 (Style::Fell, false) => fx.bush_up(foot),
                 (Style::Burn, _) => fx.ash_down(foot, tall),

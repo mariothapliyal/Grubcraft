@@ -133,16 +133,6 @@ impl Place {
     }
 }
 
-fn towards(from: Room, to: Room, by: f32) -> Room {
-    let go = |a: f32, b: f32| a + (b - a) * by.clamp(0.0, 1.0);
-    room(
-        go(from.size, to.size),
-        go(from.bright, to.bright),
-        go(from.wet, to.wet),
-        go(from.echo, to.echo),
-    )
-}
-
 /// The share of the ground in earshot that is the land in `slot`.
 fn share(land: &LandMix, slot: usize) -> f32 {
     land.lands[slot].level / HABITAT_FILL
@@ -152,13 +142,13 @@ fn share(land: &LandMix, slot: usize) -> f32 {
 /// `walls` buildings close by, and the zoom's `hush`.
 fn room_of(land: &LandMix, valley: bool, walls: usize, hush: f32) -> Room {
     let mut r = Room::FIELD;
-    r = towards(r, UPLAND, share(land, HIGHLAND));
+    r = r.towards(UPLAND, share(land, HIGHLAND));
     if valley {
-        r = towards(r, VALLEY, share(land, MEADOW));
+        r = r.towards(VALLEY, share(land, MEADOW));
     }
-    r = towards(r, HOLLOW, share(land, WASTE));
-    r = towards(r, MARSH, share(land, FEN));
-    r = towards(r, WOODED, land.woods.level);
+    r = r.towards(HOLLOW, share(land, WASTE));
+    r = r.towards(MARSH, share(land, FEN));
+    r = r.towards(WOODED, land.woods.level);
     let street = (walls as f32 / WALLS_FULL).min(1.0);
     r.size += (WALLS_SIZE - r.size) * street;
     r.bright = (r.bright + WALLS_BRIGHT * street).min(1.0);

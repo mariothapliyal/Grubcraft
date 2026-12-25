@@ -1,9 +1,10 @@
 //! The men themselves: their cries as they die and strain, bodies falling,
 //! horses, and the footfalls and swings of the hero in first person.
 
-use super::{PRI_ARROWS, PRI_BLOWS, PRI_CRY, Seen, Sounds, Voice, hash01};
+use super::{PRI_ARROWS, PRI_BLOWS, PRI_CRY, Sounds, Voice, hash01};
 use crate::from_fx_vec;
 use gc_audio::SoundId;
+use gc_sim::events::Event;
 use gc_sim::{RegimentHandle, TICKS_PER_SECOND, World};
 use glam::Vec2;
 
@@ -93,7 +94,7 @@ impl Men {
 
 /// A number from 0 to 1 that differs by the tick and by `salt`.
 pub(super) fn chance(tick: u32, salt: u32) -> f32 {
-    hash01(Vec2::new((tick % 8192) as f32 * 0.731, salt as f32 * 1.37))
+    crate::puppets::mix(tick, salt, 0, 0)
 }
 
 /// From `range.0` to `range.1` by `r` (0 to 1).
@@ -121,20 +122,23 @@ impl Sounds {
     ) {
         let tick = world.tick_count();
         let live = world.regiments.get(regiment);
-        let (at, v) = match live {
-            Some(r) if shown(regiment) => (from_fx_vec(r.position), voice(r.unit)),
-            Some(_) => return,
-            None => {
-                let last = self.seen[regiment.index as usize]
-                    .filter(|s| s.handle == regiment)
-                    .and_then(|s| s.last);
-                let Some((at, v)) = last else {
-                    return;
-                };
-                (at, v)
-            }
+        // A cocoon opened into a form of fewer soldiers, or a hireling gone
+        // home: nobody died.
+        let seen = self.seen[regiment.index as usize].filter(|s| s.handle == regiment);
+        let changed = |r: &gc_sim::RegimentView| {
+            seen.is_some_and(|s| s.unit.is_some_and(|unit| unit != r.unit))
         };
-        let Some(v) = v else {
+        let gone_home =
+            |e: &Event| matches!(*e, Event::MercenaryLeft { regiment: r, .. } if r == regiment);
+        if live.as_ref().is_some_and(changed) || world.events().iter().any(gone_home) {
+            return;
+        }
+        let known = match live {
+            Some(r) if shown(regiment) => voice(r.unit).map(|v| (from_fx_vec(r.position), v)),
+            Some(_) => None,
+            None => seen.and_then(|s| s.last),
+        };
+        let Some((at, v)) = known else {
             return;
         };
         if !heard || lost == 0 {
@@ -222,12 +226,6 @@ impl Sounds {
             self.emit(id, 0.45, 0.0, PRI_BLOWS, 0.0, 1.0, 0.0);
         }
     }
-}
-
-/// Where a regiment was last seen and what it sounds like, for when it is
-/// gone: only one the player can see is remembered.
-pub(super) fn note(seen: &mut Seen, at: Vec2, voice: Option<Voice>, shown: bool) {
-    seen.last = shown.then_some((at, voice));
 }
 
 #[cfg(test)]

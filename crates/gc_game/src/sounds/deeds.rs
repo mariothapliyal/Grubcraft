@@ -2,6 +2,7 @@
 //! ice breaking loose, trees coming down and prizes won.
 
 use super::{PRI_ARROWS, PRI_BLOWS, PRI_CRY, PRI_MORALE, Sounds, Voice};
+use crate::buildings::centre_of;
 use crate::from_fx_vec;
 use gc_audio::SoundId;
 use gc_sim::events::Event;
@@ -28,11 +29,6 @@ fn prize(e: &Event, viewer: PlayerId, sees: &impl Fn(Vec2) -> bool) -> bool {
     }
 }
 
-/// The middle of tile `at`.
-fn middle(at: (i32, i32)) -> Vec2 {
-    Vec2::new(at.0 as f32 + 0.5, at.1 as f32 + 0.5)
-}
-
 impl Sounds {
     /// The deeds of the tick just played.
     pub(super) fn deeds(
@@ -49,10 +45,13 @@ impl Sounds {
         }
         self.hushed = false;
         let mut won = false;
-        // The rivers shutting a ford is already heard (see `Flooded`).
-        let flooded = (world.events().iter()).any(|e| matches!(e, Event::Flooded { .. }));
-        let everywhere = |s: &Sounds, gain, speed| {
-            s.emit(SoundId::FloodRush, gain, 0.0, PRI_MORALE, 0.2, speed, 0.0);
+        // Water breaking loose is heard everywhere, and once: only the
+        // loudest of the tick (its gain and speed).
+        let mut flood = (0.0f32, 1.0f32);
+        let mut rush = |gain, speed| {
+            if gain > flood.0 {
+                flood = (gain, speed);
+            }
         };
         for e in world.events() {
             won |= commands && prize(e, viewer, sees);
@@ -66,22 +65,29 @@ impl Sounds {
                         self.play_at(id, from_fx_vec(at), 1.0, CAST_REACH, PRI_CRY);
                     }
                 }
-                Event::IceBroke { at } if sees(middle(at)) => {
-                    self.play_at(SoundId::Splash, middle(at), 1.0, 1.4, PRI_MORALE);
+                Event::IceBroke { at } if sees(centre_of(at, 1, 1)) => {
+                    self.play_at(SoundId::Splash, centre_of(at, 1, 1), 1.0, 1.4, PRI_MORALE);
                 }
                 // Told to everyone.
                 Event::DamBurst { at, .. } => {
-                    self.play_at(SoundId::Collapse, middle(at), 1.0, 2.5, PRI_MORALE);
-                    everywhere(self, 0.6, 0.9);
+                    self.play_at(SoundId::Collapse, centre_of(at, 1, 1), 1.0, 2.5, PRI_MORALE);
+                    rush(0.6, 0.9);
                 }
-                Event::GreatFlood { .. } => everywhere(self, 0.8, 0.75),
-                Event::FlashFlood { stage } if !flooded => match stage {
-                    Stage::Coming => everywhere(self, 0.35, 0.8),
-                    Stage::Here => everywhere(self, 0.7, 1.0),
+                // The rivers going down is a softer, slower sound.
+                Event::Flooded { closed: true } => rush(0.8, 1.0),
+                Event::Flooded { closed: false } => rush(0.4, 0.8),
+                Event::GreatFlood { .. } => rush(0.85, 0.75),
+                Event::FlashFlood { stage } => match stage {
+                    Stage::Coming => rush(0.35, 0.8),
+                    Stage::Here => rush(0.7, 1.0),
                     Stage::Gone => {}
                 },
                 _ => {}
             }
+        }
+        if flood.0 > 0.0 {
+            let (gain, speed) = flood;
+            self.emit(SoundId::FloodRush, gain, 0.0, PRI_MORALE, 0.2, speed, 0.0);
         }
         if won {
             let id = SoundId::WarDrum;

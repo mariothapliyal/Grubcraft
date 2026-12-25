@@ -2082,13 +2082,15 @@ pub(crate) fn bank() -> &'static [Rendered] {
 mod tests {
     use super::*;
 
+    /// In the order of their ids, and every sound from before the recordings
+    /// ([`SoundId::EmberDeath`] is the first of the sounds that are only
+    /// recorded; the game's own test checks that it has all of both).
     #[test]
-    fn every_sound_is_present_in_order() {
-        let clips = bank();
-        assert_eq!(clips.len(), SoundId::COUNT);
-        for (clip, id) in clips.iter().zip(SoundId::ALL) {
-            assert_eq!(clip.id, id);
-        }
+    fn every_synthesised_sound_is_present_in_order() {
+        let made: Vec<SoundId> = bank().iter().map(|c| c.id).collect();
+        let first = SoundId::EmberDeath as u8;
+        let wanted = SoundId::ALL.into_iter().filter(|&id| (id as u8) < first);
+        assert_eq!(made, wanted.collect::<Vec<_>>());
     }
 
     #[test]

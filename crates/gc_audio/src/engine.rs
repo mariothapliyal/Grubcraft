@@ -49,16 +49,18 @@ fn device_err(e: impl fmt::Display) -> AudioError {
 
 /// A running audio output. Dropping it stops the sound.
 pub struct Audio {
-    commands: Producer,
+    output: Output,
     meter: Arc<Meter>,
     /// Set by the stream's error callback (headphones unplugged, device
     /// removed): the stream is dead and the game should call `start` again.
     lost: Arc<AtomicBool>,
     device: String,
     rate: u32,
-    /// None for a log ([`Audio::log`]).
-    _stream: Option<Stream>,
-    log: Option<Log>,
+}
+
+enum Output {
+    Card { commands: Producer, _stream: Stream },
+    Log(Log),
 }
 
 /// Where the commands go instead of a sound card (see [`Audio::log`]).
@@ -74,26 +76,22 @@ impl Audio {
     /// `examples/render_log.rs` to mix later. For films, which are drawn
     /// slower than they play, and for machines with no sound output.
     pub fn log(path: &str) -> std::io::Result<Audio> {
-        // Nothing reads the queue: it fills, and the rest is dropped.
-        let (producer, _) = channel(2);
         Ok(Audio {
-            commands: producer,
+            output: Output::Log(Log {
+                file: RefCell::new(BufWriter::new(File::create(path)?)),
+                now: Cell::new(0.0),
+            }),
             meter: Arc::new(Meter::default()),
             lost: Arc::new(AtomicBool::new(false)),
             device: format!("log {path}"),
             rate: 48_000,
-            _stream: None,
-            log: Some(Log {
-                file: RefCell::new(BufWriter::new(File::create(path)?)),
-                now: Cell::new(0.0),
-            }),
         })
     }
 
     /// The time the next commands are logged at, in seconds. Does nothing
     /// for a sound card.
     pub fn set_log_time(&self, seconds: f64) {
-        if let Some(log) = &self.log {
+        if let Output::Log(log) = &self.output {
             log.now.set(seconds);
             // A film is ended by killing the game.
             let _ = log.file.borrow_mut().flush();
@@ -101,16 +99,15 @@ impl Audio {
     }
 
     fn send(&self, command: Command) {
-        if let Some(log) = &self.log {
-            let _ = writeln!(
-                log.file.borrow_mut(),
-                "{:.4} {}",
-                log.now.get(),
-                command.pack()
-            );
-            return;
+        match &self.output {
+            Output::Card { commands, .. } => {
+                commands.push(command);
+            }
+            Output::Log(log) => {
+                let (now, word) = (log.now.get(), command.pack());
+                let _ = writeln!(log.file.borrow_mut(), "{now:.4} {word}");
+            }
         }
-        self.commands.push(command);
     }
 
     /// Open the default output device and start mixing. The bank must hold
@@ -166,13 +163,14 @@ impl Audio {
         stream.play().map_err(device_err)?;
 
         Ok(Audio {
-            commands: producer,
+            output: Output::Card {
+                commands: producer,
+                _stream: stream,
+            },
             meter,
             lost,
             device: device.name().unwrap_or_else(|_| "unknown".into()),
             rate,
-            _stream: Some(stream),
-            log: None,
         })
     }
 

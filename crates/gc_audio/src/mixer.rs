@@ -324,7 +324,7 @@ fn pan_gains(pan: f32) -> (f32, f32) {
 }
 
 /// One-pole low-pass coefficient for `cutoff` Hz at output rate `rate`.
-fn low_pass(cutoff: f32, rate: u32) -> f32 {
+pub(crate) fn low_pass(cutoff: f32, rate: u32) -> f32 {
     1.0 - (-TAU * cutoff / rate as f32).exp()
 }
 
@@ -848,7 +848,7 @@ impl Mixer {
             let alpha = dull_alpha(bed.dull, self.rate);
             let (left, right) = pan_gains(bed.pan);
             let echo = if echoes(bed.sound) { BED_SEND } else { 0.0 };
-            sent |= echo > 0.0;
+            sent |= echo * buses[Bus::Effects as usize] > 0.0;
             // The level ramps across the block, so a change never clicks.
             let slope = (bed.level - from) / frames as f32;
             for (i, (frame, send)) in out.chunks_exact_mut(2).zip(&mut self.send).enumerate() {
@@ -919,7 +919,6 @@ impl Mixer {
         let pace = |seconds: f32| 1.0 - (-1.0 / (seconds * self.rate as f32)).exp();
         let (attack, release) = (pace(SQUEEZE_ATTACK), pace(SQUEEZE_RELEASE));
         let (limit_attack, limit_release) = (pace(LIMIT_ATTACK), pace(LIMIT_RELEASE));
-        let peak_release = pace(LIMIT_RELEASE);
         let hold = ((LOOK_AHEAD * self.rate as f32) as usize).clamp(1, MOST_AHEAD);
         for frame in out.chunks_exact_mut(2) {
             let now = frame[0].abs().max(frame[1].abs());
@@ -928,7 +927,7 @@ impl Mixer {
             let over = self.loud / SQUEEZE_FROM;
             let gain = if over > 1.0 { over.powf(-SQUEEZE) } else { 1.0 };
             let now = now * gain * SQUEEZE_MAKEUP;
-            self.peak = now.max(self.peak - peak_release * self.peak + FILTER_FLOOR);
+            self.peak = now.max(self.peak - limit_release * self.peak + FILTER_FLOOR);
             let target = (LIMIT / self.peak).min(1.0);
             let by = if target < self.limit {
                 limit_attack

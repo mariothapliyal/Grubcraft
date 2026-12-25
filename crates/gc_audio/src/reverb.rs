@@ -3,7 +3,7 @@
 //! hills. It takes a mono send and gives a stereo return. All its memory is
 //! sized when it is made.
 
-use std::f32::consts::TAU;
+use crate::mixer::low_pass;
 
 /// The lines' lengths, in seconds: no two share a rhythm, or it rings.
 const LINES: [f32; 8] = [
@@ -22,6 +22,8 @@ const EARLY: [(f32, f32, f32); 6] = [
 const ECHO: f32 = 0.42;
 /// How much of one echo comes back in the next.
 const ECHO_AGAIN: f32 = 0.38;
+/// Seconds until the echoes have fallen by 60 dB.
+const ECHO_TAIL: f32 = 3.0;
 /// The shortest and the longest time the tail takes to fall by 60 dB.
 const DECAY: (f32, f32) = (0.5, 4.5);
 /// The highs' cutoff (Hz) in the lines, for the dullest place and the
@@ -55,12 +57,15 @@ impl Room {
         echo: 0.12,
     };
 
-    fn towards(&mut self, to: Room, by: f32) {
-        let go = |from: &mut f32, to: f32| *from += (to - *from) * by;
-        go(&mut self.size, to.size);
-        go(&mut self.bright, to.bright);
-        go(&mut self.wet, to.wet);
-        go(&mut self.echo, to.echo);
+    /// `by` (0 to 1) of the way from this place to `to`.
+    pub fn towards(self, to: Room, by: f32) -> Room {
+        let go = |a: f32, b: f32| a + (b - a) * by.clamp(0.0, 1.0);
+        Room {
+            size: go(self.size, to.size),
+            bright: go(self.bright, to.bright),
+            wet: go(self.wet, to.wet),
+            echo: go(self.echo, to.echo),
+        }
     }
 }
 
@@ -96,11 +101,11 @@ impl Line {
 }
 
 pub(crate) struct Reverb {
-    rate: f32,
+    rate: u32,
     lines: [Line; 8],
     echo: Line,
     /// The send of the last moments, for the early reflections, and where
-    /// each is read from behind the newest.
+    /// each is read from behind the newest. Its length is a power of two.
     early: Vec<f32>,
     early_at: usize,
     taps: [usize; EARLY.len()],
@@ -118,10 +123,10 @@ impl Reverb {
     pub(crate) fn new(rate: u32) -> Reverb {
         let frames = |s: f32| (s * rate as f32) as usize;
         let mut reverb = Reverb {
-            rate: rate as f32,
+            rate,
             lines: LINES.map(|s| Line::new(s, rate)),
             echo: Line::new(ECHO, rate),
-            early: vec![0.0; frames(0.07).max(1)],
+            early: vec![0.0; frames(0.07).next_power_of_two()],
             early_at: 0,
             taps: EARLY.map(|(s, _, _)| frames(s).max(1)),
             room: Room::FIELD,
@@ -129,7 +134,7 @@ impl Reverb {
             damp: 0.0,
             bass: 0.0,
             ringing: 0,
-            tail: (DECAY.1 * 1.3 * rate as f32) as u32,
+            tail: 0,
         };
         reverb.tune();
         reverb
@@ -153,7 +158,13 @@ impl Reverb {
             line.gain = 10f32.powf(-3.0 * line.seconds / decay);
         }
         let cutoff = DAMP.0 * (DAMP.1 / DAMP.0).powf(self.room.bright);
-        self.damp = 1.0 - (-TAU * cutoff / self.rate).exp();
+        self.damp = low_pass(cutoff, self.rate);
+        let tail = if self.room.echo > 0.0 {
+            (decay * 1.3).max(ECHO_TAIL)
+        } else {
+            decay * 1.3
+        };
+        self.tail = (tail * self.rate as f32) as u32;
     }
 
     pub(crate) fn clear(&mut self) {
@@ -170,8 +181,8 @@ impl Reverb {
     /// interleaved stereo `out`. Costs nothing once the tail has died.
     pub(crate) fn run(&mut self, send: &[f32], sent: bool, out: &mut [f32]) {
         if self.room != self.target {
-            let by = (send.len() as f32 / self.rate * MOVE_RATE).min(1.0);
-            self.room.towards(self.target, by);
+            let by = send.len() as f32 / self.rate as f32 * MOVE_RATE;
+            self.room = self.room.towards(self.target, by);
             self.tune();
         }
         if sent {
@@ -180,9 +191,10 @@ impl Reverb {
             return;
         }
         let Room { wet, echo, .. } = self.room;
-        let low_cut = TAU * 140.0 / self.rate;
-        let echo_damp = TAU * 1_800.0 / self.rate;
+        let low_cut = low_pass(140.0, self.rate);
+        let echo_damp = low_pass(1_800.0, self.rate);
         let size = self.early.len();
+        let last = size - 1;
         for (frame, &x) in out.chunks_exact_mut(2).zip(send) {
             self.bass += low_cut * (x - self.bass);
             let x = x - self.bass;
@@ -190,16 +202,16 @@ impl Reverb {
             let (mut left, mut right) = (0.0, 0.0);
             self.early[self.early_at] = x;
             for (&tap, &(_, gain, side)) in self.taps.iter().zip(&EARLY) {
-                let y = self.early[(self.early_at + size - tap) % size] * gain;
+                let y = self.early[(self.early_at + size - tap) & last] * gain;
                 left += y * (1.0 - side) * 0.5;
                 right += y * (1.0 + side) * 0.5;
             }
-            self.early_at = (self.early_at + 1) % size;
+            self.early_at = (self.early_at + 1) & last;
 
             // The hills answer, duller each time.
             let e = &mut self.echo;
             let back = e.buf[e.at];
-            e.low += echo_damp.min(1.0) * (back - e.low);
+            e.low += echo_damp * (back - e.low);
             let back = e.low;
             e.swap(x + back * ECHO_AGAIN);
             let x = x + back * echo;
