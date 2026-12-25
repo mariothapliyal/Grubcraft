@@ -345,6 +345,10 @@ impl Running {
                             look.tone,
                             if c.yielded { 0.0 } else { aftermath::DEAD_DIRT },
                         );
+                        // A wrecked engine keeps its timber, as it had whole.
+                        let engine = (self.units.breakers.get(usize::from(c.unit)))
+                            .is_some_and(|b| *b != gc_sim::structures::Breaker::Regiment);
+                        let tone = models::tone_of(tone, engine);
                         // At rest in his last pose, he is drawn from a
                         // kept mesh until he sinks.
                         let settled = c.sink == 0.0

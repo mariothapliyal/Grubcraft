@@ -2479,11 +2479,7 @@ impl Running {
                         }
                         let look = models::look(s.look);
                         let ([wr, wg, wb], tone) = aftermath::worn([cr, cg, cb], look.tone, dirt);
-                        let tone = match tone {
-                            _ if engine => gc_render::TONE_ENGINE,
-                            gc_render::TONE_ENGINE => gc_render::TONE_NEUTRAL + 1,
-                            tone => tone,
-                        };
+                        let tone = models::tone_of(tone, engine);
                         // The rate keeps loops out of step; blows are timed by
                         // their own progress, so it leaves fights alone.
                         let seconds = time * look.rate + s.phase * 4.0;
