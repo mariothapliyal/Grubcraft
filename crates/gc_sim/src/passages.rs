@@ -41,6 +41,9 @@ const MEET: Fx = Fx::from_int(8);
 const GAP: Fx = Fx::from_ratio(3, 5);
 /// How far before the mouth the front rank is when the block has narrowed.
 const NARROW: Fx = Fx::from_int(3);
+/// How squarely one out of it faces away from it to be coming from it (as
+/// a cosine).
+const OUTWARD: Fx = Fx::from_ratio(4, 5);
 /// Room kept between the outermost soldiers' middles and the edge of the
 /// deck, and of a half of it.
 const EDGE: Fx = Fx::from_ratio(1, 2);
@@ -166,6 +169,20 @@ impl Passage {
         }
         let (at, right, _) = self.place(p);
         (at > Fx::ZERO && at < self.length() && right.abs() < self.half + SLACK).then_some(at)
+    }
+
+    /// If `p` is straight out from a mouth: from which, and how far.
+    fn just_out(&self, p: FxVec2) -> Option<(usize, Fx)> {
+        (0..2).find_map(|end| {
+            let (mouth, inward) = self.mouth(end);
+            let d = p - mouth;
+            if d.x.abs() > ZONE || d.y.abs() > ZONE {
+                return None;
+            }
+            let past = -d.dot(inward);
+            (past >= Fx::ZERO && d.dot(right_of(inward)).abs() < self.half + SLACK)
+                .then_some((end, past))
+        })
     }
 
     /// Whether the leg from `a` to `b` goes in (`true`) or out at `end`.
@@ -540,20 +557,15 @@ impl Pass {
         }
     }
 
-    /// How much further than the end of the way out it goes on, until its
-    /// last rank is out too.
-    pub(crate) fn straight_out(&self) -> FxVec2 {
-        let more = self.deep - Fx::from_int(APPROACH);
-        if self.left <= Fx::ZERO && more > Fx::ZERO {
-            self.run * more
-        } else {
-            FxVec2::ZERO
-        }
+    /// Where it goes on to, from where it is, until its last rank is out
+    /// too.
+    pub(crate) fn straight_out(&self) -> Option<FxVec2> {
+        (self.left <= Fx::ZERO && self.left > -self.deep).then(|| self.run * Fx::from_int(2))
     }
 
-    /// Whether it is on the bank it sets out from.
+    /// Whether it is on the bank it sets out from, clear of the mouth.
     pub(crate) fn waits_outside(&self) -> bool {
-        self.to_mouth > Fx::ZERO
+        self.to_mouth > self.deep + Fx::ONE
     }
 
     /// How far to its right it has to step to leave the way free for those
@@ -724,13 +736,21 @@ fn pass_of(
             room: Fx::MAX,
         }
     };
+    let target = regs.target[i]?;
     let way = nav.waypoints(i);
-    let Some((&next, rest)) = way.split_first() else {
-        return None;
+    let first = way.first().and_then(|&next| {
+        (passages.iter().enumerate()).find_map(|(k, p)| Some((next, k, p.point(next)?)))
+    });
+    let Some((next, which, first)) = first else {
+        // Its way through is behind it, but its last ranks may not be.
+        let (which, exit, past) = (passages.iter().enumerate())
+            .find_map(|(k, p)| p.just_out(here).map(|(exit, past)| (k, exit, past)))?;
+        let pass = pass(which, exit, -past);
+        let on = |v: FxVec2| v.normalized().dot(pass.run) > OUTWARD;
+        let far = (target - here).dot(pass.run) > Fx::ZERO || (target - here).length() > pass.deep;
+        return (past < pass.deep && far && on(regs.facing[i].to_vec())).then_some(pass);
     };
-    regs.target[i]?;
-    let (which, first) =
-        (passages.iter().enumerate()).find_map(|(k, p)| Some((k, p.point(next)?)))?;
+    let rest = &way[1..];
     let p = &passages[which];
     let mut walked = (next - here).length();
     let mut last = (next, first);

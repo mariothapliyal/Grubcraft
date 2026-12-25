@@ -2436,11 +2436,7 @@ impl Regiments {
                     && !last
                 {
                     near = near.max(p.wheel());
-                    let out = point + p.straight_out();
                     let side = right_of(p.run) * p.lane;
-                    if !nav.blocks(self.tread(i), self.position[i], out + side) {
-                        point = out;
-                    }
                     point += side;
                 }
                 let near = u64::from(near.raw().unsigned_abs()) + 1;
@@ -2459,6 +2455,13 @@ impl Regiments {
                     {
                         point += right_of(p.run) * p.lane;
                     }
+                }
+                // Straight on until its last rank is out too, so it doesn't
+                // swing its tail over the edge or through who comes next.
+                if let Some(ahead) = turns.and_then(Pass::straight_out)
+                    && !nav.blocks(self.tread(i), self.position[i], self.position[i] + ahead)
+                {
+                    (point, last) = (self.position[i] + ahead, false);
                 }
                 let delta = point - self.position[i];
                 let dist = delta.length();
