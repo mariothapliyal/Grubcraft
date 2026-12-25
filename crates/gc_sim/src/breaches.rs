@@ -107,11 +107,13 @@ impl Structures {
             return;
         }
         self.gapped[i] = on;
-        for load in [Load::Heavy, Load::Engine] {
-            if regs.weighs(load) {
-                nav.set_barred_all(load, &[self.footprint(i)], on, regs);
+        nav.freeing(false, |nav| {
+            for load in [Load::Heavy, Load::Engine] {
+                if regs.weighs(load) {
+                    nav.set_barred_all(load, &[self.footprint(i)], on, regs);
+                }
             }
-        }
+        });
     }
 
     /// Once a second: the walls whose builders an enemy is close by.

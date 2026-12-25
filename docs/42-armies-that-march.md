@@ -1181,7 +1181,8 @@ number changed.
    the last rank is off it.
 2. **The width.** A regiment goes as many files wide as the deck holds
    (four on a 3-wide bridge), with its ranks closed up by 40% while it is
-   on it. They open again when it is off, or when it fights.
+   on it. They open again when it is off. In a fight on the deck they
+   stay closed up: opened out, they would stand among the men behind.
 3. **The turn.** Regiments going the same way go one behind another, the
    one with least of the way left first. The rest keep their ranks and
    wait on the bank, out of the way of those coming out. One is waited
@@ -1193,7 +1194,8 @@ number changed.
 4. **Two ways at once.** When friends come the other way, each side keeps
    to its right-hand half where the passage is 3 tiles wide or more.
 5. **Fighting.** Regiments behind a fight on the deck stand behind it
-   instead of walking into it.
+   instead of walking into it. So they do behind one that has beaten its
+   foe and stands there with another in sight within 10 tiles.
 6. **Brigades.** Members leave their place in the brigade 16 tiles before
    a mouth, so the brigade doesn't pull its wings over the water.
 7. **Drawing** (`gc_game::puppets`). The block on screen is bent along
@@ -1213,9 +1215,39 @@ number changed.
   width; nobody shares the deck with them.
 - **Gates and dam walkways:** the same rules.
 - **A bridge that falls** under a column: the men on it wash up as
-  before, and those waiting go round by another bridge.
+  before, and those waiting go round by another bridge, or wait for a
+  way if there is none.
 - **Computer players** move by the same orders, so they queue and share
   the deck without rules of their own.
+
+### When every way is shut
+
+A flood that shuts every ford, or a bridge that falls, used to end a
+regiment's order: it went as near as it could, stopped, and stood there
+for good. Now it keeps the order (`gc_sim::orders::Wait`).
+
+- It goes as near as it can and waits there.
+- When the water falls or freezes, or a bridge goes up, and that opens a
+  way, it sets out again on the same order: same place, same facing, same
+  attack-move.
+- Any new order ends the wait: a move, an attack, Halt or Brace. So does
+  running away.
+- One the water sweeps off a ford, or drops off a fallen bridge, comes
+  ashore and then carries on in the same way.
+- A friend that pushes past a waiting regiment moves it aside and it
+  walks back to its place, still waiting.
+- Orders queued behind the crossing wait too, and end with the wait. A
+  regiment a wall or a cliff stops goes on to its next order, as before.
+- Only water does this, a full moat's included (it then takes any way
+  that opens, by a gate too). A regiment told to go to
+  a place behind a gate or a wall doesn't walk in when that opens,
+  perhaps minutes after it was told to.
+- Waiting costs no search for a way. The regiments that wait are looked
+  at only in a tick in which ground came open, and then by whether the
+  two banks are joined, which the game knows already.
+
+`STRESS=carry-on` plays it with 12 regiments: at a flooded ford all are
+over 31 s after it opens, by a bridge put up later 25 s after.
 
 ### What it measured
 
@@ -1230,8 +1262,8 @@ Before and after, `STRESS=taking-turns` and the scenarios named:
 | Bent 4-wide bridge, one way | 27.8 s | 0% |
 | Bent 4-wide bridge, both ways | 29.9 s | 0% |
 | Gate, both ways | 26.5 s (was 31.9 s) | 0% (was 17%) |
-| 4-wide bridge, a fight | | 2% (was 13%) |
-| 3-wide bridge, a fight | | 1% (was 18%) |
+| 4-wide bridge, a fight | | 0% (was 13%) |
+| 3-wide bridge, a fight | | 0% (was 18%) |
 | `gate` (200 soldiers) | 21.4 s (was 20.6 s) | |
 | `dam-walkway`, both ways | 32.9 s (was 35.2 s) | |
 | `bridge-flood-armies` | 32.7 s (was 34.3 s) | |

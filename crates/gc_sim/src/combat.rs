@@ -2540,7 +2540,10 @@ impl Combat {
                     files: 0,
                     pace: Fx::ZERO,
                 };
+                // (Still waiting for a way on, if it was.)
+                let waits = regs.plan(i).waits;
                 if regs.order(regs.handle(i), back) {
+                    regs.set_wait(i, waits);
                     regs.spot[i] = home;
                     regs.set_seeks_place(i, true);
                 }

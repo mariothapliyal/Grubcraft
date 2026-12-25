@@ -31,6 +31,7 @@ use crate::nav::Nav;
 use crate::ramps::centre;
 use crate::regiments::Regiments;
 use crate::stances::Stances;
+use crate::vision::Vision;
 
 /// How far before its mouth a way into a passage turns to go in square on,
 /// in tiles, where there is open ground that far.
@@ -62,6 +63,10 @@ const LANE_EDGE: Fx = Fx::from_ratio(3, 10);
 const TWO_WAY: Fx = Fx::from_ratio(3, 2);
 /// The widest opening in a wall regiments take turns through, in tiles.
 const WIDEST: i32 = 6;
+/// With an enemy this near, in tiles, one standing idle in a passage holds
+/// its ground: friends don't walk through it to get at him. (Not so far as
+/// an archer over the river holds up a column.)
+const HOLD_FOE: Fx = Fx::from_int(10);
 /// How many ticks a regiment takes to close its ranks up, and the share of
 /// the room between them, in percent, that goes when it has.
 pub(crate) const CLOSED: u8 = 8;
@@ -783,6 +788,11 @@ impl Filing {
         self.of.get(i)?.as_ref()
     }
 
+    /// Whether regiment `i` fights in a passage, or holds its ground there.
+    pub(crate) fn holds(&self, i: usize) -> bool {
+        self.fighting.iter().any(|f| f.3 as usize == i)
+    }
+
     /// Which passage regiment `i` of the list is at.
     fn pass_at(&self, i: u32) -> u16 {
         self.of[i as usize].as_ref().map_or(u16::MAX, |p| p.which)
@@ -794,6 +804,7 @@ impl Filing {
         regs: &Regiments,
         units: &[UnitStats],
         stances: &Stances,
+        vision: &Vision,
         nav: &Nav,
     ) {
         for &i in &self.list {
@@ -811,15 +822,12 @@ impl Filing {
                 continue;
             }
             // A lone man (a worker, a hero) slips by, and holds nobody up.
-            if !regs.is_block(i)
-                && units[usize::from(regs.unit[i])]
-                    .spacing(regs.formation[i])
-                    .0
-                    <= Fx::ONE
-            {
+            if lone_man(regs, units, i) {
                 continue;
             }
-            if regs.engaged[i].is_some() {
+            // One left standing there with a foe near holds its ground: its
+            // friends stand behind it, and don't walk through it.
+            if regs.engaged[i].is_some() || holds_deck(regs, units, stances, vision, passages, i) {
                 let here = regs.position[i];
                 self.fighting
                     .extend(passages.iter().enumerate().filter_map(|(k, p)| {
@@ -827,7 +835,7 @@ impl Filing {
                         Some((
                             k as u16,
                             at,
-                            half_depth(regs, units, i, regs.files[i]),
+                            close_up(half_depth(regs, units, i, regs.files[i]), regs.closed[i]),
                             i as u32,
                         ))
                     }));
@@ -894,6 +902,36 @@ impl Filing {
             self.of[i] = Some(me);
         }
     }
+}
+
+/// Whether regiment `i` is one man, or no bigger than one.
+fn lone_man(regs: &Regiments, units: &[UnitStats], i: usize) -> bool {
+    let stats = &units[usize::from(regs.unit[i])];
+    !regs.is_block(i) && stats.spacing(regs.formation[i]).0 <= Fx::ONE
+}
+
+/// Whether regiment `i` stands idle in a passage with a foe near that its
+/// side sees.
+fn holds_deck(
+    regs: &Regiments,
+    units: &[UnitStats],
+    stances: &Stances,
+    vision: &Vision,
+    passages: &[Passage],
+    i: usize,
+) -> bool {
+    let here = regs.position[i];
+    let near = HOLD_FOE.raw() as u64;
+    regs.idle(i)
+        && passages.iter().any(|p| p.inside(here).is_some())
+        && (0..regs.alive.len()).any(|j| {
+            regs.alive[j]
+                && !regs.morale_state[j].broken()
+                && regs.fights(stances, i, j)
+                && (regs.position[j] - here).length_sq_raw() < near * near
+                && !lone_man(regs, units, j)
+                && vision.sees(regs.owner[i], j, regs.owner[j])
+        })
 }
 
 /// How many files of regiment `i` have their outermost men within `out` of

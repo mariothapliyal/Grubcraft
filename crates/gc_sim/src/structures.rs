@@ -2027,6 +2027,7 @@ impl Structures {
             .filter(|&&i| self.walls_ground(i))
             .map(|&i| self.footprint(i))
             .collect();
+        let water = slots.iter().any(|&i| self.full(i));
         // One by one, so a builder handed on to another of them is handed
         // on again.
         for &i in slots {
@@ -2036,7 +2037,7 @@ impl Structures {
             self.ground_down(i);
             self.free_slot(i);
         }
-        nav.set_built_all(&feet, false, regs);
+        nav.freeing(water, |nav| nav.set_built_all(&feet, false, regs));
     }
 
     /// Free building slot `i` (standing, or just brought to nothing).
@@ -2044,7 +2045,8 @@ impl Structures {
         self.hand_on_wall(i, regs);
         self.shut_door(i, nav, regs);
         if self.walls_ground(i) {
-            nav.set_built(self.footprint(i), false, regs);
+            let foot = self.footprint(i);
+            nav.freeing(self.full(i), |nav| nav.set_built(foot, false, regs));
         }
         self.ground_down(i);
         self.free_slot(i);

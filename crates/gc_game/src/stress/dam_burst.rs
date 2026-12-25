@@ -183,8 +183,9 @@ fn run(real: &Real, report: &mut Report) {
             match of(&world, &[r]).next() {
                 // Standing still short of the river, not over it at the far
                 // bank among the others. (Once the flood has the bridge
-                // below too, there may be no way over for a while: one that
-                // has gone as near as it can stands there until told again.)
+                // below too there is no way over here, its fords' banks being
+                // sheer: those still short of it wait as near as they can
+                // get.)
                 Some(v)
                     if !v.moving
                         && bridge_gone.is_none()

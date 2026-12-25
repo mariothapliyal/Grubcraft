@@ -118,6 +118,8 @@ pub mod veins;
 pub mod verdict;
 pub mod veterancy;
 pub mod vision;
+#[cfg(test)]
+mod wait_tests;
 pub mod walls;
 
 pub use champions::Challenge;
@@ -2570,8 +2572,13 @@ impl World {
         );
         self.nav.plan(&mut self.regiments, &self.units, self.tick);
         self.combat.mark_holders(&self.regiments, &self.nav);
-        self.filing
-            .tell_off(&self.regiments, &self.units, &self.stances, &self.nav);
+        self.filing.tell_off(
+            &self.regiments,
+            &self.units,
+            &self.stances,
+            &self.vision,
+            &self.nav,
+        );
         self.regiments.step_movement(
             &mut self.nav,
             &self.terrain,
@@ -2681,6 +2688,7 @@ impl World {
                 &mut conquest.structures.decks,
                 &mut self.nav,
                 &mut self.terrain,
+                &mut self.brigades,
                 &mut self.regiments,
                 &self.units,
             );
@@ -2689,6 +2697,7 @@ impl World {
                 &mut ramped,
                 &conquest.structures,
                 &mut self.nav,
+                &mut self.brigades,
                 &mut self.regiments,
                 &self.units,
             );
@@ -3035,7 +3044,7 @@ impl World {
                 }
                 // Behind anything it is still to do, its work included.
                 let mut plan = self.regiments.plan(i);
-                if self.free(i) && plan.queue.is_empty() {
+                if self.free(i) && plan.queue.is_empty() && !self.held_by_water(i) {
                     self.start_step(i, step)
                 } else {
                     plan.queue.push(step) && self.regiments.set_plan(i, plan)
@@ -4063,6 +4072,28 @@ impl World {
                 .is_none_or(|c| !c.has_job(&self.regiments, i))
     }
 
+    /// Whether slot `i` waits at the water's edge to finish its march: its
+    /// queued orders wait too. (One a wall or a cliff stopped goes on to
+    /// the next.) It is the water that stops it if any lies shut between.
+    fn held_by_water(&self, i: usize) -> bool {
+        let Some(orders::Wait { march, open }) = self.regiments.plan(i).waits else {
+            return false;
+        };
+        let orders::Step::Move { target, .. } = march else {
+            return false;
+        };
+        let (tread, here) = (self.regiments.tread(i), self.regiments.position[i]);
+        let way = target - here;
+        let steps = way.x.abs().max(way.y.abs()).ceil_int().max(1);
+        open || (0..=steps)
+            .map(|k| here + way * Fx::from_ratio(k, steps))
+            .filter(|&p| self.nav.blocked(tread, p))
+            .any(|p| {
+                let (x, y) = (p.x.floor_int(), p.y.floor_int());
+                self.terrain.tile_under_water(x, y) || self.nav.flooded(p) || self.moat_at(p)
+            })
+    }
+
     /// Send regiment `h` on the march `step` (a [`orders::Step::Move`]);
     /// the caller has checked who may order it.
     fn march(&mut self, h: RegimentHandle, step: orders::Step) -> bool {
@@ -4145,6 +4176,7 @@ impl World {
     /// attack-move that sees an enemy near turns on it, setting its march
     /// aside; one with nothing left to do takes up its next queued step.
     fn advance_orders(&mut self) {
+        self.ways_open();
         for i in 0..self.regiments.alive.len() {
             let regs = &self.regiments;
             if !regs.alive[i]
@@ -4157,6 +4189,18 @@ impl World {
                 continue;
             }
             let plan = regs.plan(i);
+            // Waiting for a way there: off again, if it isn't after an
+            // enemy or still walking out of the water.
+            if let Some(orders::Wait { march, open: true }) = plan.waits
+                && regs.attack_target[i].is_none()
+                && (regs.target[i].is_none() || regs.seeks_place(i))
+                && !self.brigades.steers(regs, i)
+            {
+                self.regiments.set_wait(i, None);
+                self.nav.lost(i);
+                self.start_step(i, march);
+                continue;
+            }
             // One a brigade steers has not arrived when it gets to the
             // point it was given to walk at: its brigade sends it on
             // (see `Brigades::step`).
@@ -4200,7 +4244,7 @@ impl World {
                     self.regiments.set_plan(i, plan);
                 }
             }
-            while !led && self.free(i) {
+            while !led && self.free(i) && !self.held_by_water(i) {
                 let mut plan = self.regiments.plan(i);
                 let Some(step) = plan.queue.pop() else {
                     break;
@@ -4209,6 +4253,43 @@ impl World {
                 if self.start_step(i, step) {
                     break;
                 }
+            }
+        }
+    }
+
+    /// Regiments that every way was shut to (see [`orders::Wait`]) set out
+    /// again where water that fell, froze or was bridged has opened one.
+    /// Only then is it looked at, by whether the two ends are joined: a
+    /// waiting regiment costs no search. One a gate or a wall kept out does
+    /// not walk in when that opens, long after it was told to; one held by
+    /// water takes any way that opens.
+    fn ways_open(&mut self) {
+        let freed = self.nav.take_freed();
+        if freed == nav::Freed::default() {
+            return;
+        }
+        for i in 0..self.regiments.alive.len() {
+            let regs = &self.regiments;
+            if !regs.alive[i] {
+                continue;
+            }
+            let (tread, here) = (regs.tread(i), regs.position[i]);
+            if let Some(wait) = regs.plan(i).waits
+                && let orders::Step::Move { target, .. } = wait.march
+                && !wait.open
+                && self.nav.way_to(tread, here, target)
+            {
+                let open = freed.water || self.held_by_water(i);
+                let wait = orders::Wait { open: true, ..wait };
+                self.regiments.set_wait(i, open.then_some(wait));
+            } else if let Some(target) = regs.target[i]
+                && freed.water
+                && regs.attack_target[i].is_some()
+                && self.nav.ends_short(i)
+                && self.nav.way_to(tread, here, target)
+            {
+                // Sent at an enemy, it stood as near as it could get.
+                self.nav.lost(i);
             }
         }
     }
@@ -4717,9 +4798,16 @@ impl World {
             let (cx, cy) = self.flood.rivers.carried(&self.terrain, x, y);
             let to = FxVec2::new(Fx::from_int(cx) + Fx::HALF, Fx::from_int(cy) + Fx::HALF);
             // Washed up there, or failing any bank near it, back by the ford.
-            let bank = bridges::wash_up(&self.nav, &mut self.regiments, &self.units, i, to);
-            if !self.nav.walkable(tread, bank) {
-                bridges::wash_up(&self.nav, &mut self.regiments, &self.units, i, p);
+            let World {
+                nav,
+                brigades,
+                regiments: regs,
+                units,
+                ..
+            } = self;
+            let bank = bridges::wash_up(nav, brigades, regs, units, i, to);
+            if !nav.walkable(tread, bank) {
+                bridges::wash_up(nav, brigades, regs, units, i, p);
             }
         }
         // One event for them all, so the event list's room holds.
@@ -4745,9 +4833,13 @@ impl World {
                 files: 0,
                 pace: Fx::ZERO,
             };
+            // It takes its march up again from the bank.
+            self.brigades.let_go(&mut self.regiments, i);
+            let wait = self.regiments.wait_ashore(i);
             if self.regiments.order(h, order) {
                 // Its march is now to the bank, and hunts nobody.
                 self.regiments.on_hunt(i, None);
+                self.regiments.set_wait(i, wait);
                 self.leave_off(h);
             }
         }
@@ -4818,7 +4910,15 @@ impl World {
         if !broken.is_empty() {
             // Those on it go in, and struggle out.
             let on = |x: i32, y: i32| broken.binary_search(&(y, x)).is_ok();
-            bridges::drop_where(on, &self.nav, &mut self.regiments, &self.units, |p| p);
+            let brigades = &mut self.brigades;
+            bridges::drop_where(
+                on,
+                &self.nav,
+                brigades,
+                &mut self.regiments,
+                &self.units,
+                |p| p,
+            );
         }
     }
 

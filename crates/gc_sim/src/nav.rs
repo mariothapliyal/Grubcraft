@@ -47,6 +47,7 @@ use core::cmp::Reverse;
 
 use gc_fixed::{Angle, Fx, FxVec2};
 
+use crate::orders::Wait;
 use crate::passages::{self, Passage};
 use crate::regiments::Regiments;
 use crate::room::Room;
@@ -1144,6 +1145,17 @@ pub struct Nav {
     /// Work done this tick before the routes are planned (see
     /// [`Nav::track`]), taken out of their budget.
     owed: u32,
+    /// Ground freed since [`Nav::take_freed`] was last asked.
+    freed: Freed,
+}
+
+/// Whether ways may have opened that were shut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Freed {
+    /// Over water: it fell, froze or was bridged.
+    pub(crate) water: bool,
+    /// Through what was built: a gate opened, a wall or building fell.
+    pub(crate) built: bool,
 }
 
 /// Regiments waiting for a search, oldest first: a ring buffer with room
@@ -1281,6 +1293,7 @@ impl Nav {
             queue: Queue::new(regiments),
             later: Queue::new(regiments),
             owed: 0,
+            freed: Freed::default(),
         }
     }
 
@@ -1771,6 +1784,7 @@ impl Nav {
                 continue;
             }
             served += 1;
+            self.wait_or_not(i, t, regs);
             let way = &mut self.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS];
             let berth = regs.berth(units, i);
             let grid = grid_for(&self.grids, &self.view, regs.tread(i)).expect("a map");
@@ -1796,6 +1810,72 @@ impl Nav {
                 }
             }
         }
+    }
+
+    /// Slot `i` is about to look for its way to `t`: if every way there is
+    /// shut, it keeps the march to take up again (see `World::ways_open`),
+    /// going meanwhile as near as it can.
+    fn wait_or_not(&self, i: usize, t: FxVec2, regs: &mut Regiments) {
+        // (One that waits already may only be walking back to its place.)
+        let Some(march) = regs.march(i).filter(|_| regs.plan(i).waits.is_none()) else {
+            return;
+        };
+        let grid = grid_for(&self.grids, &self.view, regs.tread(i)).expect("a map");
+        let goal = grid.cell_at(t);
+        // (Sent onto a wall or into a river, it is there once beside it.)
+        let ground = grid.open_cell(goal) || grid.is_flooded(goal as usize);
+        if ground && !self.way_to(regs.tread(i), regs.position[i], t) {
+            regs.set_wait(i, Some(Wait { march, open: false }));
+        }
+    }
+
+    /// Whether `party`'s regiments can walk from `from` to `to` itself (or
+    /// to it from the open ground nearest `from`), at no cost of a search.
+    pub(crate) fn way_to(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
+        let Some(grid) = self.grid_of(party) else {
+            return true;
+        };
+        let goal = grid.cell_at(to);
+        if !grid.open_cell(goal) {
+            return false;
+        }
+        let start = grid.cell_at(from);
+        let start = if grid.open_cell(start) {
+            Some(start)
+        } else {
+            grid.nearest_open(start, None, SNAP_GOAL, &mut 0)
+        };
+        start.is_some_and(|c| grid.area.get(c as usize) == grid.area.get(goal as usize))
+    }
+
+    /// Whether slot `i`'s way ends as near as it could get to its goal.
+    pub(crate) fn ends_short(&self, i: usize) -> bool {
+        self.route[i] == Route::Waypoints
+            && !self.partial[i]
+            && self.way[i * MAX_WAYPOINTS + usize::from(self.way_len[i]) - 1] != self.goal[i]
+    }
+
+    /// The search work done this tick.
+    #[cfg(test)]
+    pub(crate) fn worked(&self) -> u32 {
+        self.search.work
+    }
+
+    /// Make changes with `f`, whatever ground they free counted as freed
+    /// by `water`, or else by what was built.
+    pub(crate) fn freeing(&mut self, water: bool, f: impl FnOnce(&mut Nav)) {
+        let was = self.take_freed();
+        f(self);
+        let any = self.freed != Freed::default();
+        self.freed = Freed {
+            water: was.water || any && water,
+            built: was.built || any && !water,
+        };
+    }
+
+    /// What was freed since this was last asked.
+    pub(crate) fn take_freed(&mut self) -> Freed {
+        core::mem::take(&mut self.freed)
     }
 
     /// Whether slot `i`'s regiment can walk straight at `t`, keeping its
@@ -2071,6 +2151,11 @@ impl Nav {
             .is_some_and(|g| g.cost[g.cell_at(p) as usize] == BLOCKED)
     }
 
+    /// Whether a flood has shut the ground at `p` (never with no map).
+    pub(crate) fn flooded(&self, p: FxVec2) -> bool {
+        (self.grids.first()).is_some_and(|g| g.is_flooded(g.cell_at(p) as usize))
+    }
+
     /// Regiment slot `i` was stopped by blocked ground: find a new route.
     pub(crate) fn lost(&mut self, i: usize) {
         self.stop(i);
@@ -2127,6 +2212,9 @@ impl Nav {
                 h.i32(p.x.raw());
                 h.i32(p.y.raw());
             }
+        }
+        if self.freed != Freed::default() {
+            h.u8(u8::from(self.freed.water) | u8::from(self.freed.built) << 1);
         }
         for queue in [&self.queue, &self.later] {
             h.u32(queue.len as u32);

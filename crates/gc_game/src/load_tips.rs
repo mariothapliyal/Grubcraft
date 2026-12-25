@@ -18,7 +18,7 @@ const ANY: [&str; 12] = [
     "Hover any regiment to see what it is doing, how its nerve holds, and why.",
 ];
 
-const CONQUEST: [&str; 10] = [
+const CONQUEST: [&str; 11] = [
     "Upkeep takes a quarter of your Grub once your army is past 60 supply, and nearly half past 100.",
     "Repairs are free: a worker on a damaged wall costs you nothing but his time.",
     "A regiment short of men refills beside your hall once it has stood out of the fight for three seconds.",
@@ -29,6 +29,7 @@ const CONQUEST: [&str; 10] = [
     "Heroes grow from every enemy that dies near them, and a fallen hero comes back at the level he had.",
     "A veteran regiment wiped out leaves its standard. Bring it home and the next of its kind starts as a veteran.",
     "Long heavy rain shuts the fords. Troops caught in one are lost to the river.",
+    "Troops sent over a flooded river wait by the bank, and cross when a ford opens or a bridge goes up.",
 ];
 
 const SIEGE: [&str; 8] = [

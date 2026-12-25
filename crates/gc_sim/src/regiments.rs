@@ -9,7 +9,7 @@ use crate::combat::{Combat, OPEN_GROUND, PATIENCE};
 use crate::formation::{self, MAX_MODELS};
 use crate::morale::{self, MoraleState};
 use crate::nav::{self, Nav};
-use crate::orders::{NO_PLAN, Plan, PlanIndex, Plans, Queue, Step};
+use crate::orders::{NO_PLAN, Plan, PlanIndex, Plans, Queue, Step, Wait};
 use crate::passages::{CLOSED, Filing, Pass};
 use crate::reinforce::Refill;
 use crate::state::{State, packed_state};
@@ -1206,6 +1206,7 @@ impl Regiments {
             && self.target[i].is_none_or(near)
             && self.attack_target[i].is_none()
             && near(order.target);
+        self.set_wait(i, None);
         self.target[i] = Some(order.target);
         self.target_facing[i] = order.facing.or(short.then_some(self.facing[i]));
         self.drill[i] = short;
@@ -1271,6 +1272,61 @@ impl Regiments {
             ..self.plan(i)
         };
         self.set_plan(i, plan);
+    }
+
+    /// Slot `i` waits for a way to where `wait` was taking it, or for
+    /// nothing. (With no plan free to keep it in, it gives up the march.)
+    pub(crate) fn set_wait(&mut self, i: usize, wait: Option<Wait>) {
+        let plan = self.plan(i);
+        if plan.waits != wait {
+            self.set_plan(
+                i,
+                Plan {
+                    waits: wait,
+                    ..plan
+                },
+            );
+        }
+    }
+
+    /// Slot `i` waits no more, and drops the orders queued behind its wait:
+    /// it stands where it is.
+    pub(crate) fn give_up_wait(&mut self, i: usize) {
+        if self.plan(i).waits.is_some() {
+            self.set_plan(i, Plan::NONE);
+        }
+    }
+
+    /// What slot `i`, in the water, is to do once it is ashore: take up the
+    /// march it is on again.
+    pub(crate) fn wait_ashore(&self, i: usize) -> Option<Wait> {
+        // (One waiting already may only be on its way back to its place.)
+        let waits = self.plan(i).waits.map(|w| w.march);
+        let march = waits.or_else(|| self.march(i))?;
+        Some(Wait { march, open: true })
+    }
+
+    /// The march slot `i` is on, to take up again: none for one on no
+    /// order of its player's, or after an enemy.
+    pub(crate) fn march(&self, i: usize) -> Option<Step> {
+        let target = self.target[i].filter(|_| self.seeks_place(i))?;
+        if self.attack_target[i].is_some() {
+            return None;
+        }
+        let plan = self.plan(i);
+        let (pace, hunt, brigade) = match plan.hunt {
+            Some(Step::Move { pace, brigade, .. }) if !plan.diverted => (pace, true, brigade),
+            _ if self.pace[i] < self.speed[i] => (self.pace[i] * TICKS_PER_SECOND as i32, false, 0),
+            _ => (Fx::ZERO, false, 0),
+        };
+        Some(Step::Move {
+            target,
+            facing: self.target_facing[i],
+            files: 0,
+            pace,
+            hunt,
+            brigade,
+        })
     }
 
     /// Slot `i`'s queued orders and attack-move.
@@ -1619,6 +1675,7 @@ impl Regiments {
 
     /// Slot `i` drops its orders: no move, no facing to turn to, no enemy.
     pub(crate) fn halt(&mut self, i: usize) {
+        self.set_wait(i, None);
         self.target[i] = None;
         self.set_seeks_place(i, false);
         self.target_facing[i] = None;
@@ -1710,6 +1767,7 @@ impl Regiments {
             // resets them when that fight is over).
             self.end_round(i);
         }
+        self.set_wait(i, None);
         self.take_on(i, target);
         self.target_facing[i] = None;
         self.drill[i] = false;
@@ -1837,6 +1895,7 @@ impl Regiments {
             return false;
         }
         self.braced[i] = true;
+        self.give_up_wait(i);
         self.target[i] = None;
         self.target_facing[i] = None;
         self.drill[i] = false;
@@ -2394,11 +2453,14 @@ impl Regiments {
     ) {
         for i in 0..self.alive.len() {
             let pass = filing.of(i);
-            // Its ranks close up to go through, and open out again after or
-            // to fight.
+            // Its ranks close up to go through, and open out again after. If
+            // it has to fight there they stay as they are: opened out, they
+            // would stand among the men close behind.
             let close = pass.is_some_and(Pass::narrow) && self.engaged[i].is_none();
             self.closed[i] = if close {
                 (self.closed[i] + 1).min(CLOSED)
+            } else if filing.holds(i) {
+                self.closed[i]
             } else {
                 self.closed[i].saturating_sub(1)
             };
