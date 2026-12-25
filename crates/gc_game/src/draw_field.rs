@@ -458,7 +458,10 @@ impl Running {
                     (&self.sounds, self.units.stats.get(usize::from(i.striker)))
             {
                 sounded += 1;
-                sounds.blow(i.pos, i.hit, style, armoured, sounds::Weapon::of(striker));
+                let by = (self.units.factions.get(usize::from(i.striker)))
+                    .map_or(0, |f| f.index() as u8);
+                let weapon = sounds::Weapon::of(striker);
+                sounds.blow(i.pos, i.hit, style, armoured, weapon, by);
             }
         }
     }

@@ -193,9 +193,27 @@ pub struct Felling {
     clock: f32,
     cutters: Vec<Cutter>,
     down: VecDeque<Down>,
+    /// Trees felled or landing since the sounds last asked: where, and
+    /// whether it is the crash.
+    heard: Vec<(Vec2, bool)>,
 }
 
+/// The most of those kept.
+const MOST_HEARD: usize = 8;
+
 impl Felling {
+    /// Note a tree felled at `at`, or (`down`) landing there.
+    fn sound(&mut self, at: Vec2, down: bool) {
+        if self.heard.len() < MOST_HEARD {
+            self.heard.push((at, down));
+        }
+    }
+
+    /// The trees felled and landing since last asked.
+    pub fn drain_heard(&mut self) -> impl Iterator<Item = (Vec2, bool)> + '_ {
+        self.heard.drain(..)
+    }
+
     /// A regiment of workers at `from` is clearing `tile` their way this
     /// frame.
     pub fn cutting(&mut self, tile: (i32, i32), from: Vec2, style: Style) {
@@ -241,6 +259,9 @@ impl Felling {
                 }
                 None => s.turn,
             };
+            if style == Style::Fell && s.tree {
+                self.sound(s.at, false);
+            }
             if self.down.len() >= MOST_DOWN {
                 self.down.pop_front();
             }
@@ -306,6 +327,9 @@ impl Felling {
                 (Style::Fell, true) => {
                     let at = at + facing_of(d.way) * (tall * CROWN_REACH);
                     fx.tree_down(Vec3::new(at.x, ground(at), at.y), tall);
+                    if self.heard.len() < MOST_HEARD {
+                        self.heard.push((at, true));
+                    }
                 }
                 (Style::Fell, false) => fx.bush_up(foot),
                 (Style::Burn, _) => fx.ash_down(foot, tall),

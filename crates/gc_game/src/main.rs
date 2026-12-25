@@ -3015,6 +3015,11 @@ impl Running {
             |p| heightmap.height_at(p.x, p.y),
             |tile| scenery.occupied_at(tile),
         );
+        for (at, down) in self.ambient.felling.drain_heard() {
+            if let Some(sounds) = &mut self.sounds {
+                sounds.felled(at, down);
+            }
+        }
         let (view_focus, view_distance) = self.view_focus();
         self.atmosphere.follow(atmosphere::SkyView::of(&self.world));
         let mut look = self.atmosphere.look(
