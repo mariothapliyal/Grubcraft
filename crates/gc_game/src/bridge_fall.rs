@@ -17,8 +17,11 @@ const LETS_GO: f32 = 0.7;
 /// How fast one sinks under water, in tiles a second.
 const SINKS: f32 = 0.8;
 /// How long one lies where it came to rest, and then takes to go, in seconds.
-const LIES: f32 = 25.0;
+const LIES: f32 = 9.0;
 const GOES: f32 = 4.0;
+/// How far into the river's bed a piece settles, in tiles: a shallow river
+/// would else show a raft of planks that looks like a way across.
+const SETTLES: f32 = 0.4;
 /// Pieces drawn coming down at most: the oldest go first.
 pub const MOST: usize = 600;
 /// A piece at least this tall for its breadth goes right over.
@@ -31,7 +34,7 @@ pub struct Down {
     colour: [u8; 3],
     /// When it lets go, in the siege's time.
     from: f32,
-    /// The ground under it, and the water's surface where there is water.
+    /// What it comes to rest on, and the water's surface where there is water.
     bed: f32,
     water: Option<f32>,
     /// How far it tips over by the end, in radians, and which way: the third
@@ -61,6 +64,7 @@ impl Falling {
             self.0.remove(0);
         }
         let seed = piece.at.x.to_bits() ^ piece.at.y.to_bits().rotate_left(13);
+        let wet = water > bed + 0.1;
         let r = |salt| mix(seed, piece.model as u32, 0, salt);
         self.0.push(Down {
             piece: Piece {
@@ -70,8 +74,8 @@ impl Falling {
             },
             colour,
             from: now + LETS_GO * r(1),
-            bed,
-            water: (water > bed + 0.1).then_some(water),
+            bed: if wet { bed - SETTLES } else { bed },
+            water: wet.then_some(water),
             over: if tall > TALL {
                 1.15 + 0.3 * r(2)
             } else {
@@ -180,7 +184,7 @@ mod tests {
             last = y;
         }
         assert_eq!(splashes, 1);
-        assert!((last - 0.2).abs() < 1e-3, "on the bed: {last}");
+        assert!((last - 0.2 + SETTLES).abs() < 1e-3, "on the bed: {last}");
         falling.advance(60.0, |_| panic!("again"));
         assert_eq!(falling.0.len(), 0);
     }
