@@ -45,8 +45,8 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
 1. `Running::frame` (gc_game) calls `online_turns`, which calls `Lan::pump`: read every waiting packet,
    check silence, send what is due.
 2. `Lan::submit` queues this machine's orders: into the host's `inbox`, or into the joiner's `outbox`.
-3. `Lan::next_turn` hands out a turn when it is due. On the host, `host_turn` paces from `go_at` on the
-   wall clock and `close_turn` freezes each turn's orders into `history` and sends a `Msg::Bundle` to
+3. `Lan::next_turn` hands out a turn once it has come due. On the host, `run_clock` (called by every pump)
+   paces from `go_at` on the wall clock and `close_turn` freezes each turn's orders into `history` and sends a `Msg::Bundle` to
    every link. On a joiner, `client_turn` plays from its buffer and keeps one spare turn.
 4. The game plays that turn's commands (`online_turn` in gc_game `turns.rs`): on the match's own thread when it
    has one, which plays the tick and takes it to the front a little later, otherwise in the frame with `step`.
@@ -54,7 +54,9 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
    `Msg::Desync` when a player's world differs.
 5. The host's computer players think on the match's thread, and their orders go through `submit` like a person's.
 
-Nothing in this chain runs on its own thread or timer: if no frame is drawn, no turn closes.
+The game holds its `Lan` by `gc_net::Shared`, whose thread also calls `Lan::pump` every 4 ms during a match,
+so turns close and packets are answered when no frame is drawn. Up to `MAX_HOST_LAG` (20) turns come due
+ahead of the host's own game, or `SLOW_HOST_LAG` (2) once it has been behind for `HITCH_LONGEST` (2 s).
 
 ### Dropping, covering and rejoining
 - A silent joiner is `lost`; with **Wait** the host holds the match up to 90 s, then `peer_gone`.

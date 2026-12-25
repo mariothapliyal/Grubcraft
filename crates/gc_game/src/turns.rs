@@ -22,8 +22,9 @@ use crate::{
 const TURNS_AHEAD: usize = 3;
 
 /// A network match goes on by itself once no frame has moved it for this
-/// long. A minimised window may be asked for no frame at all, and the
-/// others would wait for its orders.
+/// long. A minimised window may be asked for no frame at all; the network
+/// goes on without one ([`gc_net::Shared`]), but the match here would fall
+/// ever further behind.
 const UNSEEN_TURNS: Duration = TICK.saturating_mul(2);
 
 impl Running {
@@ -534,8 +535,8 @@ impl Running {
 
     /// Play the next turn of a network match, if it is due and ready.
     fn online_turn(&mut self, now: Instant) -> bool {
-        // They are taken as they come due even while one is being played:
-        // the host's machine closes everyone's turns as it takes its own.
+        // They are taken as they come due even while one is being played,
+        // so that the next can be started the moment it is done.
         while let Some(o) = &mut self.online
             && o.turns.len() < TURNS_AHEAD
             && let Some(turn) = self.menu.net().next_turn(now)

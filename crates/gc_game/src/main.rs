@@ -378,7 +378,6 @@ use std::time::{Duration, Instant};
 use gc_ai::Minds;
 use gc_audio::VoiceLine;
 use gc_match::battle::{Battle, Party};
-use gc_net::Lan;
 use gc_platform::logln;
 use gc_platform::tagged_alloc::{self, Tag, TaggedAlloc};
 use gc_render::{BoxInstance, FrameParams, Renderer, SoldierInstance, UiQuad};
@@ -1200,7 +1199,7 @@ struct Running {
     capacities: Capacities,
     /// Menus: the screens, the immediate-mode UI they draw with, and the
     /// mouse and keys collected since the last frame.
-    menu: Menu<Lan>,
+    menu: Menu<gc_net::Shared>,
     /// Looks for a newer build and installs it (the main menu's Update).
     updater: updater::Updater,
     ui: Ui,
