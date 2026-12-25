@@ -5685,10 +5685,11 @@ mod tests {
     #[test]
     fn globals_layout_is_stable() {
         // 3 matrices, 14 vectors, 48 for the lights, 4 appended, then Ultra's
-        // sixteen more lights, the ground marks' vector and the lights' grid.
+        // sixteen more lights, the ground marks' vector, the lights' grid
+        // and the Gut Fog's banks.
         assert_eq!(
             size_of::<Globals>(),
-            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 2 + 128) * 16
+            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 2 + 128 + 4) * 16
         );
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(std::mem::offset_of!(Globals, quality), 1184);

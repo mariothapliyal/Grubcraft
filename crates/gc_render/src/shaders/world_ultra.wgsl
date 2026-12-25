@@ -673,6 +673,36 @@ fn ur_kit_hue(i: i32) -> vec3<f32> {
     return m / luma(m);
 }
 
+// The habitat whose ground lies at `at` (tiles, already wobbled) and how much
+// of it: the one that covers most of the four tiles around the point, fading
+// out where habitats cover less than half of them. A plain nearest lookup drew the tiles'
+// own corners: a saw's teeth where bone dust met grass.
+fn ug_habitat(at: vec2<f32>) -> vec2<f32> {
+    let p = at - 0.5;
+    let c = vec2<i32>(floor(p));
+    let f = fract(p);
+    let kind = vec4<u32>(
+        look_byte(c),
+        look_byte(c + vec2<i32>(1, 0)),
+        look_byte(c + vec2<i32>(0, 1)),
+        look_byte(c + vec2<i32>(1, 1)),
+    ) & vec4<u32>(15u);
+    if all(kind == kind.xxxx) {
+        return vec2<f32>(f32(kind.x), 1.0);
+    }
+    let w = vec4<f32>((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    var best = vec2<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let k = kind[i];
+        let share = dot(w, select(vec4<f32>(0.0), vec4<f32>(1.0), kind == vec4<u32>(k)));
+        if k > 0u && share > best.y {
+            best = vec2<f32>(f32(k), share);
+        }
+    }
+    let all_of_them = dot(w, select(vec4<f32>(0.0), vec4<f32>(1.0), kind > vec4<u32>(0u)));
+    return vec2<f32>(best.x, smoothstep(0.3, 0.7, all_of_them));
+}
+
 // How far behind the top kit (in share) the second may be and not be read (it
 // fades out over the last 0.2 of that), and the weight of the kits' relief in
 // the blend (the ground's formula).
@@ -706,9 +736,11 @@ fn ur_rock_mix(a: RockU, b: RockU, t: f32) -> RockU {
         var pat = 0u;
         var hg = Habitat(vec3<f32>(0.0), 0.0, 0.0);
         if has_look {
-            pat = look & 15u;
+            let lies = ug_habitat(look_at);
+            pat = u32(lies.x);
             if pat > 0u {
                 hg = habitat_ground(pat, xz, pixel);
+                hg.k *= lies.y;
             }
         }
         // Layer 5 is mud (brown) or, under the damp habitat, the damp's green.
