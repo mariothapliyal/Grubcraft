@@ -193,7 +193,7 @@ fn hill_battles_are_all_decided() {
     let next = std::sync::atomic::AtomicU64::new(from);
     let undecided = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
-        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get()) {
+        for _ in 0..std::thread::available_parallelism().map_or(2, std::num::NonZero::get) {
             s.spawn(|| {
                 loop {
                     let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
