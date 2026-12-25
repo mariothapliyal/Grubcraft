@@ -271,7 +271,7 @@ Its own side walks over a trap freely. Nothing can be built on a trap, so a buil
 - When walls and cliffs fully close round a player's main building, the base becomes a **Walled Town**. Buildings inside take a quarter less damage from ordinary regiments, and the owner's regiments inside stand firmer and reinforce faster, one soldier every 2 s instead of 3.
 - The game checks enclosure only when a wall goes up or comes down, by flooding out from the main building across the walking grid with shut gates counted as wall.
 - Towns look lived in, all as drawing only: paths worn by workers' real traffic, lanterns, chimney smoke, carts by the stores.
-- The computer players learn all of this. They wall their bases with the ring tool, put towers on chokepoints, man walls when attacked, plant stakes against cavalry, and bring rams and ladders against gates and the weakest stretch ([18 · AI](18-ai.md)).
+- The computer players learn all of this. They wall their bases with the ring tool, put towers on chokepoints, man walls when attacked, plant stakes against cavalry, and bring rams and ladders against gates and the weakest stretch ([18 · AI](18-ai.md)). A ring always has a gate leading out: the way out is looked for from the ground the ring leaves inside, the gate is remembered until it stands, and the ring keeps clear of barricades (the Choir build no gates: their own walls let them through).
 
 ## Build plan
 
