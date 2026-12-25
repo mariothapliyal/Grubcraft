@@ -234,7 +234,7 @@ mod tests {
         let real = crate::headless::Real::load();
         let heroes: Vec<&str> = (real.data.conquest_units.iter())
             .filter(|u| crate::roster::hero_type(u) != gc_ai::army::HeroType::No)
-            .map(|u| u.name())
+            .map(gc_data::ConquestUnitRecord::name)
             .collect();
         assert_eq!(heroes.len(), HEADS.len(), "{heroes:?}");
         for name in heroes {
