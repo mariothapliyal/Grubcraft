@@ -82,10 +82,10 @@ const MAX_WORKERS: usize = 48;
 const SPARE_WORKERS: usize = 2;
 /// Army make-up it aims for, by class: line, shock, ranged.
 const MIX: [f32; 3] = [0.5, 0.2, 0.3];
-/// With this many regiments or more it trains no more of a class this far
-/// past its share, nor (but for the line) of a unit that is this much of
-/// its army already.
-const MIXED_FROM: usize = 8;
+/// With this much of its supply limit used it trains no more of a class
+/// this far past its share, nor (but for the line) of a unit that is this
+/// much of its army already.
+const CHOOSY_FROM: f32 = 0.6;
 const OVER_SHARE: f32 = 0.1;
 const MOST_OF_A_KIND: f32 = 0.25;
 /// How far a level that counters shifts its make-up towards the answer to
@@ -1267,14 +1267,14 @@ impl Steward {
                 .flatten()
                 .zip(self.corner)
         };
-        // The opening's towers by the hall.
+        // The towers by the hall: its opening's, and its level's.
         let tower = || {
             let towers = look
                 .mine
                 .iter()
                 .filter(|m| m.stats.role == Role::Defence)
                 .count();
-            if towers >= usize::from(s.plan.early.towers) {
+            if towers >= usize::from(s.plan.early.towers.max(s.plan.fortifies.towers(s.now))) {
                 return None;
             }
             // Against riders or monsters, a bolt tower if it can.
@@ -1887,6 +1887,10 @@ impl Steward {
         let save_grub = save_grub + self.rafts_due();
         // Its make-up, of the classes its buildings train.
         let mut mix = self.mix(s);
+        // With supply to spare a regiment of any kind beats none (and what
+        // it holds back for could be a long time coming).
+        let choosy =
+            bank.supply_used as f32 >= CHOOSY_FROM * marshal::supply_ceiling(s, bank) as f32;
         for (k, share) in mix.iter_mut().enumerate() {
             let trained = (s.kit.units.iter())
                 .filter(|u| u.fighter && u.unit.tier <= look.tier && !is_breaker(u))
@@ -1895,7 +1899,7 @@ impl Steward {
                     (look.mine.iter())
                         .any(|m| m.finished() && s.world.trains(s.party, m.view.building, u.id))
                 });
-            if !trained {
+            if choosy && !trained {
                 *share = 0.0;
             }
         }
@@ -1929,7 +1933,6 @@ impl Steward {
             if options.is_empty() && mender.is_none() {
                 continue;
             }
-            let regular = fighters;
             let fighters = fighters + tally.breakers;
             // A besieger's train is counted by its pieces: artillery it
             // fields besides (the Clans' cannon) breaks no gate.
@@ -1973,7 +1976,7 @@ impl Steward {
                 if is_breaker(u) || besieger && u.unit.engine.is_some() {
                     deficit(u) > 0.0
                 } else {
-                    regular < MIXED_FROM || deficit(u) > -OVER_SHARE && !tally.too_many(s, u.id)
+                    !choosy || deficit(u) > -OVER_SHARE && !tally.too_many(s, u.id)
                 }
             });
             options.sort_by(|a, b| {

@@ -91,9 +91,30 @@ pub enum Fortify {
     /// Field works only: a barricade at its rally point, and stakes there
     /// against riders and monsters.
     Field,
-    /// Field works, a front wall with a gate (raised once it is rich),
-    /// traps on the approach, and a bridge when water cuts it off.
+    /// Field works, a tower by its hall, and a wall with a gate (raised by
+    /// the gate once it is rich).
+    Town,
+    /// All that, a second tower, moats, traps
+    /// on the approach, dams, and a bridge when water cuts it off.
     Full,
+}
+
+impl Fortify {
+    /// Whether it walls its town.
+    pub fn walls(self) -> bool {
+        matches!(self, Fortify::Town | Fortify::Full)
+    }
+
+    /// The towers it keeps by its hall at tick `now`, whatever its opening:
+    /// a player who comes to raid it finds some defence.
+    pub fn towers(self, now: u32) -> u8 {
+        let due = |minute: u32| u8::from(now >= minute * 60 * gc_sim::TICKS_PER_SECOND);
+        match self {
+            Fortify::None | Fortify::Field => 0,
+            Fortify::Town => due(6),
+            Fortify::Full => due(5) + due(9),
+        }
+    }
 }
 
 /// Which of the powers its faction's meter pays for a level uses (the
@@ -254,7 +275,7 @@ impl Strategy {
                 pushes: false,
                 raids: false,
                 creeps: true,
-                fortifies: Fortify::Field,
+                fortifies: Fortify::Town,
                 early: Early::USUAL,
             },
             Difficulty::General => Strategy {

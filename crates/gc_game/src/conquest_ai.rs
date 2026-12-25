@@ -1992,11 +1992,10 @@ pub(crate) mod tests {
     /// Generals fortify (docs/26-fortifications.md, stage 8): in a
     /// one-on-one on Ribcage Pass some side draws a front wall with a gate
     /// and a barricade at its rally point, and some General lays traps on
-    /// the approach; a Veteran puts up field works at most, and no walls
-    /// or traps.
+    /// the approach; a Veteran walls too, but lays no traps.
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
-    fn ai_only_generals_wall_and_trap_veterans_only_field_works() {
+    fn ai_generals_wall_and_trap_veterans_only_wall() {
         // Traps come last, once Grub piles up: a quick win may come first,
         // so a trap in any General's game counts.
         let general = |f: Faction, seed: u64| {
@@ -2098,14 +2097,17 @@ pub(crate) mod tests {
             40,
         );
         for side in &played.sides {
-            let w = side.works;
-            assert_eq!(
-                (w.walls, w.gates, w.traps),
-                (0, 0, 0),
-                "{}",
-                played.report()
-            );
+            assert_eq!(side.works.traps, 0, "{}", played.report());
         }
+        // A Veteran, the level a lobby gives, walls its town and puts a
+        // tower by its hall: it built neither until 2026-12-25, so most
+        // players never met a wall.
+        let some = |f: fn(&Works) -> u32| played.sides.iter().any(|s| f(&s.works) > 0);
+        assert!(
+            some(|w| w.walls) && some(|w| w.gates),
+            "no Veteran walled: {}",
+            played.report()
+        );
     }
 
     /// The Brood and the Concord play their faction rules (docs/03): a

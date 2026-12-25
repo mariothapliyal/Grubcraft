@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use gc_ai::Difficulty;
 use gc_data::Faction;
+use gc_data::conquest::Role;
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::{PlayerId, TICKS_PER_SECOND, World};
 
@@ -55,6 +56,8 @@ pub(crate) struct Met {
     pub end: Option<(u32, bool)>,
     /// How many times the other side's army its own is at the end.
     pub lead: f32,
+    /// When its first field work, wall and tower went up, in seconds.
+    pub works: [Option<u32>; 3],
     /// Its workers, tier, unspent Grub and supply of fighters lost so far
     /// at each of [`MARKS`].
     pub state: Vec<[u32; 4]>,
@@ -102,7 +105,9 @@ pub(crate) fn meet(
     let mut world = game.world(&plan);
     let mut minds = game.minds();
     let without = std::env::var("SURVEY_WITHOUT").unwrap_or_default();
-    let mut mind = game.mind(me, level, temper, None);
+    let opening = std::env::var("SURVEY_OPENING").ok();
+    let opening = opening.and_then(|o| gc_ai::conquest::opening::find(&o));
+    let mut mind = game.mind(me, level, temper, opening);
     if let Some(realm) = mind.realm_mut() {
         for habit in without.split(',').filter(|h| !h.is_empty()) {
             realm.change_plan(|p| drop_habit(p, habit));
@@ -176,6 +181,17 @@ pub(crate) fn meet(
                 );
             }
             alive = now;
+        }
+        for b in (world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
+            let kind = match real.data.buildings[usize::from(b.building)].role() {
+                Role::Barricade | Role::Stakes => 0,
+                Role::Wall => 1,
+                Role::Defence => 2,
+                _ => continue,
+            };
+            if b.owner == me {
+                met.works[kind].get_or_insert(t / TICKS_PER_SECOND);
+            }
         }
         if diary && t.is_multiple_of(MINUTE) {
             for p in 0..2u8 {
@@ -314,6 +330,21 @@ fn line(name: &str, mets: &[&Met]) {
         })
         .collect();
     println!("{:<34} state {}", "", state.join("  "));
+    let works = ["field works", "walls", "towers"]
+        .iter()
+        .enumerate()
+        .map(|(k, name)| {
+            let v: Vec<f32> = (mets.iter().filter_map(|m| m.works[k]))
+                .map(|t| t as f32)
+                .collect();
+            format!(
+                "{name} in {} of {} from {}",
+                v.len(),
+                mets.len(),
+                spread(v, clock)
+            )
+        });
+    println!("{:<34} {}", "", works.collect::<Vec<_>>().join(", "));
     let first = |f: fn(&(u32, u32)) -> u32| {
         (mets.iter().filter_map(|m| m.attacks.first()))
             .map(|a| f(a) as f32)
@@ -351,7 +382,7 @@ fn line(name: &str, mets: &[&Met]) {
 /// Every level, faction and personality, over `SURVEY_SEEDS` seeds from
 /// `SURVEY_FROM` on Ribcage Pass and a grown Medium land, against a player
 /// who does nothing and against a Veteran. `SURVEY_FOE=Idle` plays one
-/// foe, `SURVEY_LEVELS=02` some levels, and `SURVEY_FULL=1` prints each
+/// foe, `SURVEY_LEVELS=02` some levels, `SURVEY_OPENING=Steady` one opening, and `SURVEY_FULL=1` prints each
 /// match and personality.
 #[test]
 #[ignore = "a measuring run, not a check: run it by hand with --release"]
