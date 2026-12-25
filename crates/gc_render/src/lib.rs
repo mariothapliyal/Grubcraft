@@ -3413,9 +3413,10 @@ impl Renderer {
     /// Draw the factions' lands over the ground: four bytes per map tile (red,
     /// green, blue, alpha), row by row from the north-west corner. Red is
     /// how much of the tile the land covers (0 bare, 255 fully), green is
-    /// whose it is (one of the `LAND_*` kinds), blue is its distance from
-    /// the nearest source in quarter tiles (the pulses run along it), alpha
-    /// is spare. Edges are blurred over about a tile. `None` is bare ground
+    /// whose it is (one of the `LAND_*` kinds, in the low three bits) and what
+    /// yard lies there (the next three), blue is its distance from the nearest
+    /// source in quarter tiles (the pulses run along it), alpha is how much of
+    /// the yard it is. Edges are blurred over about a tile. `None` is bare ground
     /// again, as after `set_terrain`; it costs nothing when the ground is
     /// already bare. Does nothing before `set_terrain`, or when `values` is
     /// not `tiles × tiles × 4` long.
@@ -4098,6 +4099,7 @@ impl Renderer {
                         kept_ground::weather_step(globals.haze[3], 256.0),
                         kept_ground::weather_step(globals.misc[3], 256.0),
                         kept_ground::weather_step(globals.light_meta[1], 1024.0),
+                        kept_ground::weather_step(globals.air[3], 64.0),
                     ],
                 };
                 let drawn = !bare && self.options.draw_terrain && !self.visible_chunks.is_empty();

@@ -586,6 +586,9 @@ impl Running {
             .map(|s| (s.handle, s.owner))
             .collect();
         for (structure, player) in doomed {
+            if let Some(l) = self.siege.look(structure) {
+                self.scars.scorch(l.min, l.max, 1.0);
+            }
             self.siege.fallen(structure);
             self.human_orders.push(gc_sim::PlayerCommand {
                 player,

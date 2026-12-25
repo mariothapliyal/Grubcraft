@@ -16,6 +16,7 @@ use crate::clearing::cleared;
 use crate::convert::from_fx_vec;
 use crate::fog::FogView;
 use crate::hamlet_marks::HamletMemory;
+use crate::scars::Wear;
 use crate::{Duration, Running, field};
 
 /// What was seen of a match up to one of its ticks.
@@ -30,6 +31,11 @@ pub(crate) struct Past {
     hamlets: HamletMemory,
     /// The ground cleared of trees and scrub ([`Event::Cleared`]).
     cleared: Vec<Event>,
+    /// The ground worn by those `side` saw, or by all with `reveal_all`.
+    wear: Wear,
+    /// How many ticks it has taken in.
+    ticks: u32,
+    pub(crate) reveal_all: bool,
     /// The mercenaries `side` hired on the way and what they are, for the
     /// news when they leave.
     hired: Vec<(RegimentHandle, UnitId)>,
@@ -42,6 +48,7 @@ impl Past {
         Past {
             side,
             tiles,
+            wear: Wear::new(tiles as usize),
             chronicle: Chronicle::new(players),
             ..Past::default()
         }
@@ -49,6 +56,7 @@ impl Past {
 
     /// Take in the tick `world` has just played.
     pub(crate) fn note(&mut self, world: &World) {
+        self.ticks += 1;
         self.chronicle.observe(world);
         for &e in world.events() {
             match e {
@@ -63,6 +71,8 @@ impl Past {
                 _ => {}
             }
         }
+        let (side, all) = (self.side, self.reveal_all);
+        self.wear.note(world, |h| all || world.sees(side, h));
         // A second is as far as anyone sees something and forgets it again.
         if world.tick_count().is_multiple_of(TICKS_PER_SECOND) && world.fog() {
             self.look(world);
@@ -110,6 +120,8 @@ impl Running {
             fog: self.fog.clone(),
             camps: self.camp_memory.clone(),
             hamlets: self.hamlet_memory.clone(),
+            wear: self.scars.wear(),
+            reveal_all: self.reveal_all,
             ..Past::new(self.parties.len(), self.heightmap.tiles, self.sandbox.side)
         };
         let from = Some(self.world.clone());
@@ -176,6 +188,8 @@ impl Running {
             self.scenery.fell(std::iter::once(tile));
         }
         self.scars.felled(&past.cleared, self.heightmap.tiles);
+        let secs = past.ticks as f32 / TICKS_PER_SECOND as f32;
+        (self.scars).take_wear(past.wear, self.heightmap.tiles, secs);
         // The titles and thrones won on the way there are no news.
         self.titles.clear();
         self.cinema.reset();

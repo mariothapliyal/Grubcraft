@@ -616,6 +616,7 @@ impl Running {
             attack_warn,
             parley,
             parley_cache,
+            folk,
             rob,
             company,
             hired_names,
@@ -632,6 +633,7 @@ impl Running {
             river_watch,
             river_picture,
             land,
+            yards,
             scars,
             tracks,
             last_seen,
@@ -819,6 +821,7 @@ impl Running {
         *attack_warn = None;
         *parley = None;
         *parley_cache = None;
+        *folk = Default::default();
         *rob = None;
         *company = None;
         hired_names.clear();
@@ -835,6 +838,7 @@ impl Running {
         river_watch.reset();
         river_picture.reset();
         land.reset();
+        *yards = Default::default();
         scars.reset();
         tracks.reset();
         last_seen.reset();

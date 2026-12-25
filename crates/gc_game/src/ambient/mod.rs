@@ -17,8 +17,17 @@ pub mod town;
 pub mod villagers;
 pub mod walkers;
 pub mod wildlife;
+pub mod yards;
 
 use glam::Vec2;
+
+/// What the viewer sees of the field's soldiers: where every regiment is, and
+/// where the ones in melee are.
+#[derive(Clone, Copy)]
+pub struct Eyes<'a> {
+    pub armies: &'a [Vec2],
+    pub fights: &'a [Vec2],
+}
 
 /// The number a building's handle makes: what ambient things key on.
 pub fn id_of(handle: gc_sim::StructureHandle) -> u64 {

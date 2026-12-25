@@ -25,6 +25,7 @@ pub const CHIP_LENGTH: f32 = 0.27;
 
 const GRAVES: [&str; 3] = ["Grave Small", "Grave", "Grave Large"];
 const ITEM: &str = "Item";
+const TORCH: &str = "Torch Standing";
 /// By faction, as [`Faction::ALL`] has them.
 const LADDERS: [&str; 4] = ["Ladder", "Ladder Chitin", "Ladder Glass", "Ladder Bone"];
 const STANDARDS: [&str; 4] = [
@@ -62,7 +63,7 @@ const CHIPS: [[&str; 3]; 5] = [
 #[cfg(test)]
 pub fn names() -> impl Iterator<Item = &'static str> {
     (GRAVES.into_iter())
-        .chain([ITEM, ARROW, RAFT])
+        .chain([ITEM, TORCH, ARROW, RAFT])
         .chain(Missile::ALL.map(Missile::model))
         .chain(LADDERS)
         .chain(STANDARDS)
@@ -77,6 +78,7 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 pub struct Props {
     graves: [Option<usize>; 3],
     pub item: Option<usize>,
+    pub torch: Option<usize>,
     pub ladders: [Option<usize>; 4],
     pub standards: [Option<usize>; 4],
     pub fallen: [Option<usize>; 4],
@@ -104,6 +106,7 @@ impl Props {
         Props {
             graves: GRAVES.map(&find),
             item: find(ITEM),
+            torch: find(TORCH),
             ladders: LADDERS.map(|n| find(n).or(plain)),
             standards: STANDARDS.map(&find),
             fallen: FALLEN.map(&find),

@@ -755,6 +755,7 @@ impl Running {
         const TITAN: u64 = 1 << 59;
         const LAST_SEEN: u64 = 1 << 57;
         const STANDARD: u64 = 1 << 58;
+        const VILLAGER: u64 = 1 << 56;
         if !self.can_hover_world() {
             return None;
         }
@@ -790,6 +791,9 @@ impl Running {
         }
         if let Some((k, title, lines)) = self.holding_tip(p) {
             return Some((HOLDING | k as u64, title, lines));
+        }
+        if let Some((id, name, lines)) = self.villager_tip(p) {
+            return Some((VILLAGER | id, name, lines));
         }
         if let Some(k) = crate::hamlet_marks::hamlet_at(self.hamlet_memory.marks(), p) {
             let (title, lines) = self.hamlet_tip(k)?;
@@ -886,7 +890,9 @@ impl Running {
         // looser pickers.
         let under = self.regiment_containing_cursor();
         let enemy_of = |h: gc_sim::RegimentHandle| {
-            (self.world.regiments.get(h)).is_some_and(|r| self.world.hostile(side, r.owner))
+            // A hamlet's guards are no enemy while it is not Hostile.
+            (self.world.regiments.get(h))
+                .is_some_and(|r| self.world.stances().fights(side, 0, r.owner, r.band))
         };
         if let Some(h) = under {
             return Some((h, enemy_of(h)));
@@ -1237,6 +1243,7 @@ impl Running {
                 }
             }
         }
+        let bubbles = self.bubbles(view_proj, self.view_focus().0, screen);
         let ability_tips = self.hero_selected().map(|h| self.ability_tips(h));
         let rob = self.rob_answer();
         let company = self.company_card();
@@ -1725,6 +1732,7 @@ impl Running {
         if hud.hud.parley.as_ref() != panel {
             hud.hud.parley = panel.cloned();
         }
+        hud.hud.bubbles = bubbles;
         hud.events.clear();
         // Attacks going on, as rings on the map.
         let beat = (now_ms % RING_BEAT_MS) as f32 / RING_BEAT_MS as f32;
