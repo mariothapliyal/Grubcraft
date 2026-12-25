@@ -2165,6 +2165,12 @@ impl World {
             .map_or(&[], |c| c.manning.tiles_of(h))
     }
 
+    /// The pieces of raised wall joined to wall piece `h` that can be
+    /// walked along from it, itself first and the nearest along it next.
+    pub fn walkway_from(&self, h: StructureHandle) -> Vec<StructureHandle> {
+        (self.conquest.as_ref()).map_or(Vec::new(), |c| c.walkway_from(h))
+    }
+
     /// What raising `player`'s wall tile `h` a level would do: the next
     /// level, how many tiles it raises and what that costs, or why it
     /// can't (see [`Command::RaiseWall`]). A side that can't pay gets
@@ -3062,6 +3068,9 @@ impl World {
                 let done = self.commands(pc.player, regiment) && self.regiments.hold(regiment, on);
                 if done && on {
                     self.regiments.fresh(regiment, None);
+                    if let Some(c) = &mut self.conquest {
+                        c.halt_along(regiment);
+                    }
                 }
                 done
             }

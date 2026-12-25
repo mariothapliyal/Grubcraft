@@ -1078,3 +1078,31 @@ fn foot_on_a_wall_go_along_it_to_where_it_is_climbed_unless_told_to_hold() {
     assert!(goes(false), "it went to meet them");
     assert!(!goes(true), "told to hold, it kept its place");
 }
+
+#[test]
+fn hold_stops_a_regiment_going_along_a_wall_and_lasts_till_its_next_order() {
+    let mut w = world();
+    let ours = spawn(&mut w, 0, FOOT, 14, 36);
+    assert!(man(&mut w, 0, ours, (WALL_X, 38)));
+    climb(&mut w, ours);
+    let start = w.wall_tiles(ours).to_vec();
+    // Sent to the far end, it is told to hold on the way.
+    assert!(man(&mut w, 0, ours, (WALL_X, 10)));
+    for _ in 0..2 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    let on = Command::Hold {
+        regiment: ours,
+        on: true,
+    };
+    assert!(order(&mut w, 0, on));
+    let there = w.wall_tiles(ours).to_vec();
+    assert_ne!(there, start, "it was on its way");
+    for _ in 0..5 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    assert_eq!(w.wall_tiles(ours), there, "it holds where it was told to");
+    assert!(view(&w, ours).is_some_and(|v| v.hold));
+    assert!(man(&mut w, 0, ours, (WALL_X, 10)));
+    assert!(!view(&w, ours).is_some_and(|v| v.hold), "an order lifts it");
+}

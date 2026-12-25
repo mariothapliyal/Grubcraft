@@ -126,6 +126,13 @@ impl Conquest {
         on
     }
 
+    /// Regiment `h`, told to Hold, goes no further along its wall.
+    pub(crate) fn halt_along(&mut self, h: RegimentHandle) {
+        if let Some(k) = self.manning.find(h.index as usize) {
+            self.manning.holds[k].goal = None;
+        }
+    }
+
     /// Regiment slot `r`, if it holds the walkway wall tile `h` is on, sets
     /// off along it. Whether it did.
     pub(super) fn go_along(&mut self, r: usize, h: StructureHandle, regs: &mut Regiments) -> bool {
@@ -139,6 +146,8 @@ impl Conquest {
         regs.target[r] = None;
         regs.attack_target[r] = None;
         self.manning.holds[k].goal = Some(h);
+        // (An order, as any other, lifts Hold.)
+        regs.hold[r] = false;
         true
     }
 
@@ -273,7 +282,7 @@ impl Conquest {
         if hold.goal.is_none() && (hold.shoots || regs.hold[r]) {
             return None;
         }
-        let foes = self.held_against(k, regs, stances);
+        let mut foes = self.held_against(k, regs, stances);
         let s = &self.structures;
         let to = match hold.goal {
             Some(g) => s.resolve(g).filter(|&i| s.walkway(i)),
@@ -283,7 +292,7 @@ impl Conquest {
                     held.iter()
                         .any(|t| foot_reaches(s.footprint(t.index as usize), s.footprint(f), 0))
                 });
-                beside.or_else(|| self.threatened(k, r, from, &foes, regs, stances))
+                beside.or_else(|| self.threatened(k, r, from, &mut foes, regs, stances))
             }
             None => {
                 // A gate it holds the wall at already keeps it there.
@@ -344,37 +353,44 @@ impl Conquest {
         k: usize,
         r: usize,
         from: usize,
-        foes: &[StructureHandle],
+        foes: &mut Vec<StructureHandle>,
         regs: &Regiments,
         stances: &Stances,
     ) -> Option<usize> {
         let me = regs.owner[r];
-        let climbed = |h: &Hold| {
-            let up = h.ladder && matches!(h.phase, Phase::Climbing(_));
-            let foe = || regs.resolve(h.regiment);
-            (up && foe().is_some_and(|j| regs.fights_party(stances, me, j))).then_some(h.tile)
-        };
         let holds = &self.manning.holds;
-        let hold = holds[k];
-        let own = &hold.tiles[..usize::from(hold.held)];
-        let mut coming = holds.iter().filter_map(climbed).peekable();
-        if foes.is_empty() && coming.peek().is_none() || coming.any(|t| own.contains(&t)) {
+        let climbed = holds.iter().filter_map(|h| {
+            let j = regs.resolve(h.regiment)?;
+            // On its ladders, or up them and fighting for a piece.
+            let at = match h.phase {
+                Phase::Climbing(_) if h.ladder => h.tile,
+                Phase::Holding if regs.climber[j] => h.tiles[0],
+                _ => return None,
+            };
+            regs.fights_party(stances, me, j).then_some(at)
+        });
+        let own = &holds[k].tiles[..usize::from(holds[k].held)];
+        let taken = foes.len();
+        foes.extend(climbed);
+        if foes[taken..].iter().any(|t| own.contains(t)) {
+            return None;
+        }
+        // Those its side's foot keep already need nobody else.
+        foes.retain(|t| {
+            !holds.iter().any(|h| {
+                !h.shoots
+                    && h.tiles[..usize::from(h.held)].contains(t)
+                    && !regs.fights_party(stances, me, h.regiment.index as usize)
+            })
+        });
+        if foes.is_empty() {
             return None;
         }
         let stretch = self.walkway_stretch(from);
-        let (s, holds) = (&self.structures, &self.manning.holds);
-        let needed = |&&i: &&usize| {
-            let t = s.handle(i);
-            let kept = |h: &Hold| {
-                !h.shoots
-                    && h.tiles[..usize::from(h.held)].contains(&t)
-                    && !regs.fights_party(stances, me, h.regiment.index as usize)
-            };
-            (foes.contains(&t) || holds.iter().filter_map(climbed).any(|c| c == t))
-                && !holds.iter().any(kept)
-        };
-        let looked = &stretch[..stretch.len().min(LOOK_PIECES)];
-        let to = looked.iter().find(needed).copied();
+        let s = &self.structures;
+        let to = (stretch.iter().take(LOOK_PIECES))
+            .find(|&&i| foes.contains(&s.handle(i)))
+            .copied();
         self.give_back(stretch);
         to
     }

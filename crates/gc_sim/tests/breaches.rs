@@ -364,11 +364,17 @@ fn those_on_a_wall_draw_in_from_a_gap_and_a_bare_one_covers_them_less() {
     let ours = spawn(&mut w, 0, FOOT, 14, 24);
     assert!(man(&mut w, 0, ours, (WALL_X, 24)));
     climb(&mut w, ours);
+    let hold = Command::Hold {
+        regiment: ours,
+        on: true,
+    };
+    assert!(order(&mut w, 0, hold));
     let held = w.wall_tiles(ours).len();
     wear_to(&mut w, (WALL_X, 24), Wear::Gap);
     run(&mut w, 1);
     let v = view(&w, ours).unwrap();
     assert!(v.on_wall, "it stays up on the longer side");
+    assert!(v.hold, "and goes on holding");
     let now = w.wall_tiles(ours);
     assert!(!now.contains(&tile(&w, (WALL_X, 24))));
     assert!(

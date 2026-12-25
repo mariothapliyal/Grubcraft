@@ -3451,7 +3451,8 @@ impl Combat {
             let place = placement!(regs, stances);
             // (Volleys are a party's: garrisons, the only bands, carry no bows.)
             self.each_near(&place, block.centre, reach, Whose::Foes(owner, 0), |k| {
-                if k == j || regs.models[k] == 0 {
+                // (One at a wall's foot doesn't splash those up on it.)
+                if k == j || regs.models[k] == 0 || regs.on_wall[k] != regs.on_wall[j] {
                     return;
                 }
                 let theirs = Block::of(regs, units, k);

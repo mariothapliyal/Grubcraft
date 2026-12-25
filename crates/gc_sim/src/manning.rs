@@ -242,11 +242,20 @@ impl Manning {
         let up = self.holds.iter().filter(|o| o.phase == Phase::Holding);
         up.filter_map(|o| {
             let r = regs.resolve(o.regiment)?;
-            let pieces = o.tiles[..usize::from(o.held)].iter().enumerate();
-            let models = regs.models[r];
+            let pieces = o.tiles[..usize::from(o.held)].iter().zip(&o.at);
+            let models = usize::from(regs.models[r]);
+            let room = |a: &[i16; 4]| piece_room(a.map(i32::from));
+            let total: usize = (o.at[..usize::from(o.held)].iter()).map(room).sum();
+            // (As `on_piece` counts them.)
+            let mut before = 0;
             Some((
                 r,
-                pieces.map(move |(f, &t)| (t, on_piece(o, f, models) as u16)),
+                pieces.map(move |(&t, at)| {
+                    let up_to = before + room(at);
+                    let men = models * up_to / total - models * before / total;
+                    before = up_to;
+                    (t, men as u16)
+                }),
             ))
         })
     }
@@ -405,6 +414,8 @@ impl Conquest {
             None => return,
         };
         self.structures.send(regs, r, to, work);
+        // (An order, as any other, lifts Hold.)
+        regs.hold[r] = false;
         self.manning.holds.push(Hold {
             regiment: regs.handle(r),
             phase: Phase::Going,
@@ -623,6 +634,19 @@ impl Conquest {
         let walk = |j: usize| s.walkable_by(j, owner) && !but.contains(&s.handle(j));
         s.stretch(i, walk, STAIR_TILES, &mut m.stretch, &mut m.others);
         core::mem::take(&mut m.stretch)
+    }
+
+    /// [`Conquest::walkway_stretch`] from piece `h`, for asking from outside
+    /// a tick.
+    pub(crate) fn walkway_from(&self, h: StructureHandle) -> Vec<StructureHandle> {
+        let s = &self.structures;
+        let Some(i) = s.resolve(h) else {
+            return Vec::new();
+        };
+        let (owner, mut out) = (s.owner_of(i), Vec::new());
+        let walk = |j: usize| s.walkable_by(j, owner);
+        s.stretch(i, walk, STAIR_TILES, &mut out, &mut Vec::new());
+        out.into_iter().map(|j| s.handle(j)).collect()
     }
 
     fn give_back(&mut self, stretch: Vec<usize>) {
@@ -1020,7 +1044,7 @@ impl Conquest {
     }
 
     /// Hold `k`'s regiment, slot `r`, stands on the pieces it holds, in one
-    /// rank facing out.
+    /// rank facing out. Told to Hold, it goes on holding there.
     fn stand(&mut self, k: usize, r: usize, regs: &mut Regiments) {
         let Hold {
             tiles,
@@ -1069,7 +1093,6 @@ impl Conquest {
         }
         regs.formation[r] = Formation::Line;
         regs.braced[r] = false;
-        regs.hold[r] = false;
         regs.end_run(r);
         regs.leave_fight(r);
         // On a wide wall the front rank stands at the parapet, and shooters
