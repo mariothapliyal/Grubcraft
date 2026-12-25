@@ -44,7 +44,8 @@ pub struct Loaded {
     /// houses), with their maps.
     pub village: ModelTables,
     /// The art files that are missing or damaged. Their models are drawn as
-    /// the embedded ones they replace, if there are any ([`Loaded::whole`]).
+    /// the embedded ones they replace, if there are any: without those,
+    /// soldiers and buildings would be missing from a match.
     pub faults: Vec<Fault>,
 }
 
@@ -56,36 +57,41 @@ impl Loaded {
             .or(self.embedded)
     }
 
-    /// Whether every model is here, its newest or the embedded one: without
-    /// one, soldiers and buildings would be missing from a match.
-    pub fn whole(&self) -> bool {
-        self.embedded.is_some() || (self.joined.is_some() && self.faults.is_empty())
+    /// Whether there are art files with models, and they go together.
+    pub fn joined(&self) -> bool {
+        self.joined.is_some()
     }
 
     /// Give the models to `renderer`, which keeps its own. The maps of the
-    /// art files go one file at a time.
-    pub fn show(&self, renderer: &mut Renderer, detail: Option<&Detail<'_>>) -> Result<(), String> {
+    /// art files go one file at a time; those that fail now are returned.
+    pub fn show(
+        &self,
+        renderer: &mut Renderer,
+        detail: Option<&Detail<'_>>,
+    ) -> Result<Vec<Fault>, String> {
         let Some(models) = self.models() else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         renderer.set_models(&models, detail)?;
         if self.joined.is_none() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         if let Some(embedded) = &self.embedded {
             renderer.set_maps(0, embedded)?;
         }
         // Those that failed the first time are not among `first_material`.
-        let faults = gc_art::files::each(|name, bytes| {
+        let mut faults = gc_art::files::each(|name, bytes| {
             let Some((_, first)) = self.first_material.iter().find(|(n, _)| n == name) else {
                 return Ok(());
             };
             with_models(bytes, |m| renderer.set_maps(*first, m))
         });
-        for fault in faults {
+        // (One that failed the first time is known already.)
+        faults.retain(|f| self.first_material.iter().any(|(name, _)| *name == f.name));
+        for fault in &faults {
             logln!("grubcraft: art file off: its maps: {fault}");
         }
-        Ok(())
+        Ok(faults)
     }
 }
 
@@ -1175,9 +1181,12 @@ mod tests {
 
     /// The program goes without the older models once `assets/art.list` names
     /// art files, so those must have every one of them. (Until then the older
-    /// ones are among what is loaded.)
+    /// ones are loaded, and there is nothing to compare.)
     #[test]
     fn every_older_model_is_among_those_the_game_loads() {
+        if gc_art::models().is_some() {
+            return;
+        }
         let models = load().expect("the art files");
         let mut packs = vec![assets().join("models.pak")];
         let buildings = std::fs::read_dir(assets().join("buildings")).expect("the folder");

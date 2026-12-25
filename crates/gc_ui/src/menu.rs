@@ -917,23 +917,26 @@ impl<N: Network> Menu<N> {
         if ui.button(stack.next(button_h), quit, ButtonStyle::Normal, true) {
             action = MenuAction::Quit;
         }
+        // (A match that can't be gone on with is no reason to wait.)
+        let goes_on = self.unfinished.is_some() && self.no_matches.is_none();
         if show_update
             && let Some(note) = &self.update
-            && let Some(asked) = update_strip(ui, panel, note, self.unfinished.is_some())
+            && let Some(asked) = update_strip(ui, panel, note, goes_on)
         {
             action = asked;
         }
         let version = format!("Grubcraft {}", self.version);
         let hint = "Esc closes menus";
         // The update line reaches down over them in a short window.
-        if !show_update || panel.bottom() + 12 + UPDATE_STRIP_H <= h - 24 {
+        let clear = !show_update || panel.bottom() + 12 + UPDATE_STRIP_H <= h - 24;
+        if clear {
             ui.label(12, h - 24, 1, theme::MUTED, &version);
             ui.label_right(w - 12, h - 24, 1, theme::MUTED, hint);
         }
         // Why a button did nothing (the unit viewer without its models),
         // on the bottom line between the version and the hint.
         let said = self.message.as_ref().map(|(text, _)| &**text);
-        if let Some(text) = said.or(self.no_matches.filter(|_| !tall)) {
+        if let Some(text) = said.or(self.no_matches.filter(|_| !tall && clear)) {
             let side = 12 + text_width(&version, 1).max(text_width(hint, 1)) + 16;
             let room = (w - 2 * side).max(64);
             let line = Rect::new(0, h - 24, w, 16);

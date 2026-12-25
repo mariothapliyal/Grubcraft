@@ -354,8 +354,10 @@ impl Updater {
     /// An updater, `wanted` by the settings (`check_for_updates`), and what
     /// was wrong with the art files at the start.
     pub fn new(wanted: bool, faults: &[Fault]) -> Updater {
-        // Only an install has files of its own to put back.
-        let fixable = !gc_art::files::list().is_empty() && zip_names().is_some();
+        // Only an install has files of its own to put back; a checkout
+        // fetches them with scripts/art-files.py.
+        let fixable =
+            gc_art::files::BUNDLED && !gc_art::files::list().is_empty() && zip_names().is_some();
         let broken = (fixable && !faults.is_empty()).then(|| named(faults));
         Updater {
             on: wanted && can_update(),

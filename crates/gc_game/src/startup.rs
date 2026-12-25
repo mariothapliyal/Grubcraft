@@ -182,18 +182,20 @@ impl App {
             .map_err(|e| logln!("grubcraft: surface detail off: {e}"))
             .ok();
         // Kept only until `Art` has read what it needs of them.
-        let loaded = match models::load_all()
-            .and_then(|all| all.show(&mut renderer, detail.as_ref()).map(|()| all))
-        {
-            Ok(all) => Some(all),
-            Err(e) => {
-                logln!("grubcraft: soldier models off: {e}");
-                None
-            }
-        };
+        let mut art_faults = Vec::new();
+        let loaded = models::load_all()
+            .and_then(|mut all| {
+                art_faults.append(&mut all.faults);
+                art_faults.extend(all.show(&mut renderer, detail.as_ref())?);
+                Ok(all)
+            })
+            .inspect_err(|e| logln!("grubcraft: soldier models off: {e}"))
+            .ok();
         // Without the older models built in, a match with art files missing
         // would have soldiers nobody sees: the menu says so, and starts none.
-        let playable = (loaded.as_ref()).map_or(gc_art::models().is_some(), models::Loaded::whole);
+        let whole = art_faults.is_empty() && loaded.as_ref().is_some_and(models::Loaded::joined);
+        let playable = gc_art::models().is_some() || whole;
+        let files_off = !art_faults.is_empty();
         let models = loaded.as_ref().and_then(models::Loaded::models);
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
         let mut other_units = UnitTable::of(conquest::unit_records(&game_data), models.as_ref());
@@ -228,8 +230,7 @@ impl App {
         let viewer_entries = models.as_ref().map(viewer::Entries::new);
         let art =
             models.map(|models| Art::new(&models, &buildings::Table::new(&game_data), opts.lod));
-        let (village, mut art_faults) = loaded.map(|all| (all.village, all.faults)).unzip();
-        let art_faults = art_faults.get_or_insert_default();
+        let village = loaded.map(|all| all.village);
         art_faults.append(&mut apart_faults);
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
@@ -250,7 +251,7 @@ impl App {
         let capacities = Capacities::default();
         let nav = tagged_alloc::scope(Tag::Map, || heightmap.sim_nav_costs());
         let blocked_marks = blocked_marks(&nav, heightmap.tiles);
-        let scenery_models = scenery::load(&mut renderer, village.as_ref(), art_faults)
+        let scenery_models = scenery::load(&mut renderer, village.as_ref(), &mut art_faults)
             .unwrap_or_else(|e| {
                 logln!("grubcraft: scenery off: {e}");
                 scenery::SceneryModels::default()
@@ -363,7 +364,7 @@ impl App {
             data_hash: game_data.short_hash(),
             map_hash: battle_map_hash,
         });
-        let updater = updater::Updater::new(settings.check_for_updates, art_faults);
+        let updater = updater::Updater::new(settings.check_for_updates, &art_faults);
         let mut menu = Menu::new(lan, settings, settings_path, &online::version());
         menu.set_roster(roster);
         // (Only a seed asked for: the lobby otherwise keeps the last one.)
@@ -371,8 +372,10 @@ impl App {
             menu.set_host_map_seed(opts.seed);
         }
         if !playable {
-            logln!("grubcraft: models off: no match starts without the art files");
-            menu.set_no_matches(Some(if updater.can_repair() {
+            logln!("grubcraft: models off: no match starts without the art");
+            menu.set_no_matches(Some(if !files_off {
+                "Matches are off: the art could not be loaded. The log says why."
+            } else if updater.can_repair() {
                 "Matches are off until the missing art files are back."
             } else {
                 "No art, no matches: run scripts/art-files.py fetch."

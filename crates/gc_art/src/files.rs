@@ -58,7 +58,7 @@ const ENV: &str = "GRUBCRAFT_ART";
 
 /// Whether this is a build for players (the bundle scripts say so), which
 /// has no checkout to fall back on: a bundle without its art must show it.
-const BUNDLED: bool = !env!("BUNDLED").is_empty();
+pub const BUNDLED: bool = !env!("BUNDLED").is_empty();
 
 /// The files this program was built with.
 ///
