@@ -21,6 +21,7 @@ pub mod marshal;
 mod menders;
 mod moats;
 pub mod opening;
+pub mod pace;
 mod pilgrim;
 pub mod placing;
 pub mod raider;

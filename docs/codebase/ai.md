@@ -74,6 +74,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 
 **Conquest strategy**
 - `conquest/strategy.rs`: `Strategy` per level (economy, scouting, raids, pushes, forts) and the answers to scouted builds.
+- `conquest/pace.rs`: `Pace` per level, what the player opposite meets: how fast it raises an army, when it first attacks, how big and how often. The same whatever the faction.
 - `conquest/sovereign.rs`: which enemy first, and timing pushes. `conquest/spymaster.rs`: belief about enemy armies, odds against a base, enemy build reads.
 - `conquest/opening.rs`: opening build orders, from `data/ai/openings.ron`. `conquest/kit.rs`: the faction's menu.
 
@@ -144,7 +145,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - `gc_ai/tests/versus.rs`: levels against each other and against `ChargeBot` on a flat field, equal armies. Also: the same battle twice is identical, and no mind ever steers a hero by hand. Hand-run sweeps and knob studies are here too.
 - `gc_ai/tests/estimator.rs`: the estimator against real battles. `ambush.rs`, `ridge.rs`, `fire.rs`, `weather.rs`, `waterways.rs`, `cleared_ground.rs`: one subject each.
 - `gc_ai/tests/placing.rs`: every spot picked is legal and never walls workers in.
-- `gc_game/src/conquest_ai.rs`: whole Conquest matches. CI runs the tests named `ai_only...` in release (the filter is the name, so the name matters). Hand-run measuring tools: `conquest_ai_watch` (trace one match), `conquest_arena` (level against level), `tier_survey` (tier and finish times), `match_speed` (cost a tick).
+- `gc_game/src/conquest_ai.rs`: whole Conquest matches. CI runs the tests named `ai_only...` in release (the filter is the name, so the name matters). Hand-run measuring tools: `conquest_ai_watch` (trace one match), `conquest_arena` (level against level), `tier_survey` (tier and finish times), `level_survey` (what a level does to the player opposite: army, first attack, works; `SURVEY_MIRROR=1 SURVEY_YARDSTICK=2 SURVEY_LEVELS=3` plays Warlords against Generals of the same faction), `match_speed` (cost a tick).
 - `gc_game/src/balance_gate.rs`: the balance tournament between factions, in the batch run and on PRs that touch balance paths. `field_balance.rs`: the Field Battle table on full rosters, by hand.
 - Unit tests sit beside the code in `strategy`, `ringwork`, `terrain`, `ground`, `orders`, `estimator`, `placing`, `scout`, `raider`, `fordwatch`, `hazards`, `river`, `engineer`, `meters`, `casting`, `withdraw`, `powers`, `chords` and `watch`. The Marshal has five small ones; the Sovereign and the Spymaster have none.
 - Not guarded on a PR: time a tick (the batch holds the worst to a ceiling). Not guarded at all: Conquest strength between levels, troops in burning woods in Conquest. The `ai-home` stress scenario stages the powers, towers, gate and workers; `ai_only_a_beaten_army_gets_home` counts who gets home.

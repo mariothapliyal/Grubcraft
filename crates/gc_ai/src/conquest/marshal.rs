@@ -72,8 +72,19 @@ const RAID_TICKS: u32 = 8 * 60 * TICKS_PER_SECOND;
 /// before it attacks, and how much more a fully cautious one wants.
 const ODDS_NEEDED: f32 = 0.05;
 const ODDS_CAUTION: f32 = 0.3;
-/// Odds so good it attacks before its wave is full.
-const ODDS_STRIKE: f32 = 0.5;
+/// The share of its supply cap a besieger storms held ground with, and the
+/// most minutes it gathers for that.
+const STORM_SHARE: f32 = 0.6;
+const STORM_PATIENCE: f32 = 3.0;
+/// How far from the ground it holds a Siege's defender fights, tiles: short
+/// of the attackers' own base, which it would otherwise shut them up in.
+const LEASH: f32 = 28.0;
+/// What each minute an attack is overdue takes off the odds it needs.
+const ODDS_PER_MINUTE: f32 = 0.15;
+/// What each of those minutes takes off the wave it waits for, and the
+/// least share of it that does.
+const WAVE_PER_MINUTE: f32 = 0.08;
+const LEAST_WAVE: f32 = 0.6;
 /// Tiles of distance that cost as much as 1 of odds, when choosing whom to
 /// attack.
 const ODDS_PER_DISTANCE: f32 = 400.0;
@@ -96,8 +107,12 @@ const SENT_FEWEST: usize = 3;
 /// moment every few minutes, and armies that turned back each time never
 /// broke a base.
 const HEART_ALARM: u32 = 60 * TICKS_PER_SECOND;
-/// Supply short of its current cap that counts as capped.
+/// Supply short of its ceiling that counts as capped.
 const CAP_SLACK: u32 = 8;
+/// Seconds without a threat at home before an attack sets out again:
+/// enemies going to and fro at the edge of its ground turned a whole army
+/// round every few seconds.
+const CALM: u32 = 12;
 /// Enemies within this many tiles of its buildings are a threat to home.
 const THREAT: f32 = 30.0;
 /// Enemies at an outlying building call the whole army home once they are
@@ -412,6 +427,11 @@ pub struct Marshal {
     mending: Vec<RegimentHandle>,
     /// After falling back, it gathers until this tick before setting out.
     regroup_until: u32,
+    /// When home was last under threat, and [`CALM`] on.
+    calm_from: u32,
+    /// When it may next attack at its level's pace (see [`super::pace`]):
+    /// set at its first look, and as each attack is beaten.
+    attack_from: Option<u32>,
     /// Since when it has gone for the Heart without holding it.
     contesting_since: Option<u32>,
     /// Times it has been beaten back from the Heart since it last raided.
@@ -514,6 +534,8 @@ impl Marshal {
             wallwatch: Wallwatch::default(),
             mending: Vec::new(),
             regroup_until: 0,
+            calm_from: 0,
+            attack_from: None,
             contesting_since: None,
             heart_beaten: 0,
             raid_until: 0,
@@ -832,7 +854,21 @@ impl Marshal {
         let party = s.party;
         // For a last stand it leaves any fight away from the objective.
         let stand = last_stand(s);
-        let there = |p: Vec2| stand.is_none_or(|at| p.distance(at) <= BATTLE_REACH);
+        // A Siege's defender fights at its works and no further: chasing a
+        // beaten attacker to its camp, it gave its walls up and won by
+        // keeping the attackers in their own base. (The ground it is out to
+        // retake counts as its own; a last stand has its own limit.)
+        let line: Option<Vec<Vec2>> = (s.defending() && stand.is_none()).then(|| {
+            let retaking = match self.goal {
+                Goal::Heart(at) => Some(at),
+                _ => None,
+            };
+            (held_ground(s).map(|h| v2(h.at)).chain(retaking)).collect()
+        });
+        let there = |p: Vec2| {
+            stand.is_none_or(|at| p.distance(at) <= BATTLE_REACH)
+                && (line.as_ref()).is_none_or(|l| l.iter().any(|at| p.distance(*at) <= LEASH))
+        };
         if self.battle.as_ref().is_some_and(|b| !there(b.at)) {
             self.battle = None;
         }
@@ -999,15 +1035,40 @@ impl Marshal {
         let enough = have >= FIRST_WAVE;
         // Before a timing push it holds the army back while it arms; at
         // the push it goes with everything it has.
+        let first = |pressing| {
+            // A Siege is on from its first moment. (A mind that takes over
+            // in mid-match has nothing overdue.)
+            if s.world.siege_view().is_some() {
+                s.now
+            } else {
+                (s.plan.pace.first_attack(c.persona, pressing)).max(s.now)
+            }
+        };
+        let pressing = s.plan.early.first_wave.is_some();
+        let mut attack_from = self.attack_from.unwrap_or_else(|| first(pressing));
+        if pressing && !self.attacked && self.attack_from.is_some() {
+            // Its scouts have found something to punish since.
+            attack_from = attack_from.min(first(true));
+        }
+        if self.goal.is_out() {
+            // The next one is due from when this one ends.
+            attack_from = attack_from.max(s.now);
+        }
+        self.attack_from = Some(attack_from);
+        // How long an attack has been due, minutes.
+        let waited = s.now.saturating_sub(attack_from) as f32 / (60 * TICKS_PER_SECOND) as f32;
         let phase = s.push_phase();
         let (holding, pushing) = (phase == PushPhase::Arming, phase == PushPhase::Due);
-        // A besieger fights for one holding after another from its forward
-        // camp, so it goes with a first wave's worth and is fed as it
-        // trains, rather than waiting for a wave that grows with the game.
+        // A besieger takes open ground with a first wave's worth. Ground the
+        // enemy holds it storms with most of the army its supply allows,
+        // gathered first, or with what it has once it has waited long: fed
+        // in a few regiments at a time, it lost the army several times over
+        // and never took a wall.
         let want = if s.besieging() {
-            want.min(FIRST_WAVE)
+            besieging_wave(s, waited)
         } else {
-            want
+            // One long overdue goes with less.
+            want * (1.0 - WAVE_PER_MINUTE * waited).max(LEAST_WAVE)
         };
         let ready =
             (have >= want || (capped(s) && have >= FIRST_WAVE)) && !holding || pushing && enough;
@@ -1075,7 +1136,8 @@ impl Marshal {
         let beaten = matches!(self.goal, Goal::Withdraw(_));
         self.all_hands = (threat.as_ref()).is_some_and(|t| t.supply >= ALL_HANDS * have);
         let threat = threat
-            .filter(|t| t.serious && self.raid.is_none() && (t.at_home || !beaten))
+            .filter(|t| t.serious && self.raid.is_none())
+            .filter(|t| t.at_home || !beaten)
             .map(|t| (t.at, t.at_home));
         // The Heart as this look weighs it (a raid leaves it be, see
         // `HeartNow::see`), worked out when first asked for.
@@ -1094,6 +1156,7 @@ impl Marshal {
                 }
             }
             self.goal = Goal::Defend(threat);
+            self.calm_from = s.now + CALM * TICKS_PER_SECOND;
             self.out = army.iter().map(|r| r.handle).collect();
         } else if matches!(self.goal, Goal::Defend(_)) {
             self.goal = Goal::Gather;
@@ -1125,17 +1188,20 @@ impl Marshal {
                 // while it breaks a base: four armies piling onto the Heart
                 // and none holding it never ends.
                 let regrouped = s.now >= self.regroup_until;
+                // Its own attacks come at its level's pace; it answers an
+                // enemy's hold on the Heart whenever it can.
+                let due = pushing || s.now >= attack_from || s.world.siege_view().is_some();
                 let heart = heart_now().to_take.filter(|&at| {
                     last_stand && !army.is_empty()
                         || regrouped
                             && if heart_now().enemy_holds {
                                 ready || enough
                             } else {
-                                ready && !brawl_at_heart(s)
+                                ready && due && !brawl_at_heart(s)
                             }
                             && dares_retake(s, &free, at)
                 });
-                let ready = ready && regrouped;
+                let ready = ready && regrouped && due && s.now >= self.calm_from;
                 // A besieger with ground to take goes for nothing else, and
                 // sets out for it with its allies, each army gathered (see
                 // `together`), or once it has waited long enough: an attack
@@ -1172,8 +1238,8 @@ impl Marshal {
                     )),
                     // A defender keeps to its works: it has no camp to
                     // raid that ends a Siege (see `siege_rally`).
-                    (None, None) if regrouped && !s.defending() && !ground_only => self
-                        .attack_plan(s, c.persona, army, ready, enough)
+                    (None, None) if ready && !s.defending() && !ground_only => self
+                        .attack_plan(s, c.persona, army, waited)
                         .map(|(t, note)| (Goal::Attack(t), note)),
                     (None, None) => None,
                 };
@@ -1544,6 +1610,7 @@ impl Marshal {
             self.heart_beaten = self.heart_beaten.saturating_add(1);
         }
         self.regroup_until = s.now + REGROUP_TICKS;
+        self.attack_from = Some(s.now + s.plan.pace.rest());
         if draws_off(s) {
             self.goal = Goal::Withdraw(rally);
             self.withdrawal.start(s.now);
@@ -1710,26 +1777,24 @@ impl Marshal {
             .min_by(|a, b| a.distance(from).total_cmp(&b.distance(from)))
     }
 
-    /// Where to attack now, if anywhere, and the journal line saying why.
+    /// Where to attack with a wave that is ready, if anywhere, `waited`
+    /// minutes after it was due, and the journal line saying why.
     /// A level that weighs the odds goes for the enemy it has the best odds
     /// against, and sets out only when the odds are good enough for its
-    /// caution (or its supply is full, and waiting gains nothing); with
-    /// odds that good it goes before its wave is full. The others go when
-    /// the wave is `ready`, at the nearest enemy building.
+    /// caution (or its supply is full, and waiting gains nothing). It
+    /// never goes before its wave is full, however good they look: it knows
+    /// only the enemies it has seen, and went at a whole army with four
+    /// regiments. The others go at the nearest enemy building.
     fn attack_plan(
         &mut self,
         s: &Sense,
         persona: &Personality,
         army: &[&Seen],
-        ready: bool,
-        enough: bool,
+        waited: f32,
     ) -> Option<(Vec2, String)> {
         let from = centroid(army);
         let full = capped(s);
-        if !ready && !enough {
-            return None;
-        }
-        if ready && let Some(at) = dam_to_break(s, from) {
+        if let Some(at) = dam_to_break(s, from) {
             let note = "Breaking their dam: its flood runs onto their town".to_string();
             return Some((at, note));
         }
@@ -1752,19 +1817,20 @@ impl Marshal {
         let Some((t, margin)) = odds else {
             // It doesn't weigh odds, or knows nothing of theirs to weigh:
             // the nearest building it knows of, or look for them.
-            return ready
-                .then(|| self.target(s, from))
-                .flatten()
+            return (self.target(s, from))
                 .filter(clear)
                 .map(|t| (t, format!("{what} with {} regiments", army.len())));
         };
         if !clear(&t) {
             return None;
         }
-        let needed = ODDS_NEEDED + ODDS_CAUTION * persona.caution();
+        // The longer an attack is due, the worse the odds it takes, down to
+        // the worst its level does: an army that waits at home for ever is
+        // no opponent at any level.
+        let needed = (ODDS_NEEDED + ODDS_CAUTION * persona.caution() - ODDS_PER_MINUTE * waited)
+            .max(s.plan.pace.worst_odds);
         // A push goes unless the odds are hopeless.
-        let go = ready && (margin >= needed || full || pushing && margin >= PUSH_ODDS)
-            || enough && margin >= ODDS_STRIKE;
+        let go = margin >= needed || full || pushing && margin >= PUSH_ODDS;
         go.then(|| {
             (
                 t,
@@ -1775,7 +1841,7 @@ impl Marshal {
 
     /// The enemy building to attack with the best odds: for each enemy it
     /// knows a building of, the nearest such building, scored by how a
-    /// fight against the army defending it would go, less a little for
+    /// fight against that enemy's whole army would go, less a little for
     /// distance.
     fn best_odds(&mut self, s: &Sense, army: &[&Seen], from: Vec2) -> Option<(Vec2, f32)> {
         let mut nearest: Vec<(u8, Vec2)> = Vec::new();
@@ -1795,7 +1861,7 @@ impl Marshal {
         let weighed: Vec<(u8, Vec2, f32)> = nearest
             .into_iter()
             .map(|(o, at)| {
-                let theirs = spymaster::defenders(s, o, at);
+                let theirs = spymaster::likely_army(s, o);
                 let margin = spymaster::odds_at(s, army.iter().copied(), theirs, at, &seen);
                 (o, at, margin)
             })
@@ -2265,8 +2331,7 @@ impl Marshal {
         // or at a building or ramp it is putting up, kills what comes up
         // behind the army (workers above all): its breakers see to those
         // first, while the army is about.
-        let kept: Vec<Vec2> = (s.world.holdings().iter())
-            .filter(|h| h.kind.is_ground() && friendly(s, h.holder))
+        let kept: Vec<Vec2> = held_ground(s)
             .map(|h| v2(h.at))
             .chain(going_up(s))
             .collect();
@@ -2965,20 +3030,38 @@ fn draws_off(s: &Sense) -> bool {
     s.plan.draws_off && !s.besieging()
 }
 
+/// The supply a besieger storms its next ground with, `waited` minutes
+/// after it might have gone (see [`Marshal::decide`]): its level's share
+/// of [`STORM_SHARE`].
+fn besieging_wave(s: &Sense, waited: f32) -> f32 {
+    let gathers = waited < STORM_PATIENCE && siege_ground(s).is_some_and(|h| h.holder.is_some());
+    let Some(bank) = s.world.bank(s.party).filter(|_| gathers) else {
+        return FIRST_WAVE;
+    };
+    (STORM_SHARE * s.plan.pace.wave * bank.supply_cap as f32).max(FIRST_WAVE)
+}
+
+/// The ground its side holds in a Siege.
+fn held_ground<'a>(s: &'a Sense) -> impl Iterator<Item = &'a gc_sim::siege::Holding> + Clone {
+    (s.world.holdings().iter()).filter(|h| h.kind.is_ground() && friendly(s, h.holder))
+}
+
 /// The supply in fighters it waits for before setting out: a wave that
 /// grows with the game and shrinks with aggression.
 fn usual_wave(s: &Sense, persona: &Personality) -> f32 {
     let minutes = s.now as f32 / (60.0 * TICKS_PER_SECOND as f32);
-    let boldness = 1.3 - 0.6 * persona.aggression();
-    ((FIRST_WAVE + PER_MINUTE * minutes) * boldness).min(BIGGEST_WAVE)
+    let boldness = 1.1 - 0.2 * persona.aggression();
+    ((FIRST_WAVE + PER_MINUTE * minutes) * boldness * s.plan.pace.wave).min(BIGGEST_WAVE)
 }
 
-/// Whether its supply is used up to within a regiment or so of its cap:
-/// waiting for a bigger army gains nothing.
+/// Whether its supply is used up to within a regiment or so of the most it
+/// can ever have: waiting for a bigger army gains nothing. (Short of
+/// housing is not that: every level marched on hopeless odds, with
+/// whatever it had, each time it came near the supply its houses held.)
 fn capped(s: &Sense) -> bool {
     s.world
         .bank(s.party)
-        .is_some_and(|b| b.supply_used + CAP_SLACK >= b.supply_cap.clamp(1, supply_ceiling(s, b)))
+        .is_some_and(|b| b.supply_used + CAP_SLACK >= supply_ceiling(s, b).max(1))
 }
 
 /// Whether its supply (workers too) is four fifths of the limit or more:
@@ -3333,7 +3416,7 @@ fn dares_retake(s: &Sense, army: &[&Seen], at: Vec2) -> bool {
 fn siege_rally(s: &Sense) -> Option<Vec2> {
     let siege = s.world.siege_view()?;
     let holdings = s.world.holdings();
-    let held = || (holdings.iter()).filter(|h| friendly(s, h.holder) && h.kind.is_ground());
+    let held = || held_ground(s);
     let nearest = |to: Vec2| {
         move |a: &&gc_sim::siege::Holding, b: &&gc_sim::siege::Holding| {
             v2(a.at).distance(to).total_cmp(&v2(b.at).distance(to))
