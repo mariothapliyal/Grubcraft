@@ -8,8 +8,8 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bytemuck.workspace = true
 gc_assets.workspace = true
+memmap2.workspace = true
 zstd.workspace = true
 
 [build-dependencies]

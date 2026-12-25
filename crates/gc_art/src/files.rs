@@ -8,11 +8,14 @@
 //! next start, with nothing to compress and nothing to build.
 
 use std::fmt;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gc_assets::shipped::{self, ArtFile, FRAME};
+use memmap2::MmapMut;
 
 /// The folder of art files beside the game, or inside its Mac bundle.
 pub const FOLDER: &str = "art";
@@ -111,29 +114,34 @@ impl fmt::Display for Fault {
 }
 
 /// A pack in memory, aligned to be read in place.
+///
+/// Its pages are asked of the system itself and go back to it when this is
+/// dropped. Taken from the heap, the packs of a start left about 1 GB with
+/// the game on a Mac, whose allocator keeps big freed blocks for the next.
 pub struct Aligned {
-    words: Vec<u128>,
+    pages: MmapMut,
     len: usize,
 }
 
 impl Aligned {
-    fn new(len: usize) -> Aligned {
-        Aligned {
-            words: vec![0; len.div_ceil(16)],
-            len,
-        }
+    fn new(len: usize) -> io::Result<Aligned> {
+        // (There is no map of nothing.)
+        let pages = MmapMut::map_anon(len.max(1))?;
+        Ok(Aligned { pages, len })
     }
 
-    /// A copy of a file, or what is wrong with it.
-    fn read(path: &Path) -> Result<Aligned, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        Ok(Aligned::copy(&bytes))
+    /// A copy of a file.
+    fn read(path: &Path) -> io::Result<Aligned> {
+        let mut file = File::open(path)?;
+        let mut copy = Aligned::new(file.metadata()?.len() as usize)?;
+        file.read_exact(copy.bytes_mut())?;
+        Ok(copy)
     }
 
-    fn copy(bytes: &[u8]) -> Aligned {
-        let mut pack = Aligned::new(bytes.len());
+    fn copy(bytes: &[u8]) -> io::Result<Aligned> {
+        let mut pack = Aligned::new(bytes.len())?;
         pack.bytes_mut().copy_from_slice(bytes);
-        pack
+        Ok(pack)
     }
 
     /// Its bytes for good, for what is read as long as the game runs.
@@ -142,11 +150,11 @@ impl Aligned {
     }
 
     pub fn bytes(&self) -> &[u8] {
-        &bytemuck::cast_slice(&self.words)[..self.len]
+        &self.pages[..self.len]
     }
 
     fn bytes_mut(&mut self) -> &mut [u8] {
-        &mut bytemuck::cast_slice_mut(&mut self.words)[..self.len]
+        &mut self.pages[..self.len]
     }
 }
 
@@ -170,7 +178,8 @@ pub fn apart(which: Apart) -> Result<Option<Aligned>, Fault> {
             Apart::Portraits => loose_portraits(&dir),
             _ => {
                 let path = Some(dir.join(format!("{name}.pak"))).filter(|p| p.exists());
-                path.map(|p| Aligned::read(&p)).transpose()
+                path.map(|p| Aligned::read(&p).map_err(|e| e.to_string()))
+                    .transpose()
             }
         })
     };
@@ -189,7 +198,7 @@ fn loose_portraits(dir: &Path) -> Result<Option<Aligned>, String> {
     let png = std::fs::read(png).map_err(|e| e.to_string())?;
     let names = std::fs::read_to_string(names).map_err(|e| format!("its names: {e}"))?;
     let pack = gc_assets::portraits::pack(&png, &names);
-    Ok(Some(Aligned::copy(&pack)))
+    Aligned::copy(&pack).map(Some).map_err(|e| e.to_string())
 }
 
 /// Give `then` every pack of soldiers and buildings beside the game in turn,
@@ -229,7 +238,8 @@ fn each_loose(dir: &Path, mut then: impl FnMut(&str, &[u8]) -> Result<(), String
     (paths.iter())
         .filter_map(|path| {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            let done = Aligned::read(path).and_then(|pack| then(&name, pack.bytes()));
+            let pack = Aligned::read(path).map_err(|e| e.to_string());
+            let done = pack.and_then(|pack| then(&name, pack.bytes()));
             done.err().map(|why| Fault {
                 name: name.into(),
                 why,
@@ -241,17 +251,18 @@ fn each_loose(dir: &Path, mut then: impl FnMut(&str, &[u8]) -> Result<(), String
 /// Read `file` from `folder` and unpack it, a frame to a thread. Damage
 /// shows in a frame's checksum; the hash of the whole is for downloads.
 fn unpack(folder: &Path, file: &ArtFile) -> Result<Aligned, String> {
-    let bytes = std::fs::read(folder.join(file.file_name())).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => "missing".to_string(),
+    let packed = Aligned::read(&folder.join(file.file_name())).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => "missing".to_string(),
         _ => e.to_string(),
     })?;
+    let bytes = packed.bytes();
     let damaged = || "damaged".to_string();
     // The size is the list's, so it is no more than was built into the game.
     if bytes.len() as u64 != file.packed {
         return Err(damaged());
     }
-    let mut pack = Aligned::new(file.unpacked as usize);
-    let mut rest = &bytes[..];
+    let mut pack = Aligned::new(file.unpacked as usize).map_err(|e| e.to_string())?;
+    let mut rest = bytes;
     let mut frames = Vec::new();
     for to in pack.bytes_mut().chunks_mut(FRAME) {
         let len = zstd::zstd_safe::find_frame_compressed_size(rest).map_err(|_| damaged())?;

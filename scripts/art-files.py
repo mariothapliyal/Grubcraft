@@ -69,7 +69,13 @@ def get(name, size, sha256, out):
         except OSError as e:
             if wait is None:
                 part.unlink(missing_ok=True)
-                raise SystemExit(f"{name}: {e}") from e
+                tip = ""
+                if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                    tip = (
+                        "\nThis Python has no certificates of its own. Say where they"
+                        " are, on a Mac: SSL_CERT_FILE=/etc/ssl/cert.pem"
+                    )
+                raise SystemExit(f"{name}: {e}{tip}") from e
             time.sleep(wait)
 
 
