@@ -81,9 +81,15 @@ const STORM_PATIENCE: f32 = 3.0;
 const LEASH: f32 = 28.0;
 /// What each minute an attack is overdue takes off the odds it needs.
 const ODDS_PER_MINUTE: f32 = 0.15;
-/// What each of those minutes takes off the wave it waits for, and the
-/// least share of it that does.
+/// No creeping party sets out this long before an attack is due, nor for
+/// this long after, while the army gathers for it.
+const CREEP_BEFORE: u32 = 60 * TICKS_PER_SECOND;
+const CREEP_AFTER: u32 = 120 * TICKS_PER_SECOND;
+/// What each minute an attack is overdue takes off the wave it waits for,
+/// and the least share of it that does. Its first comes when its level
+/// says it does, so it waits less (but for an opening's own small one).
 const WAVE_PER_MINUTE: f32 = 0.08;
+const FIRST_PER_MINUTE: f32 = 0.25;
 const LEAST_WAVE: f32 = 0.6;
 /// Tiles of distance that cost as much as 1 of odds, when choosing whom to
 /// attack.
@@ -658,7 +664,12 @@ impl Marshal {
                 .into_iter()
                 .filter(|r| !self.raider.regiments().contains(&r.handle))
                 .collect();
-            for note in self.creeper.update(s, &waiting, self.rally, recall) {
+            // Nor does a party set out for a camp as an attack falls due: the
+            // army waited two minutes for it to come back.
+            let due = (self.attack_from.filter(|_| self.goal == Goal::Gather))
+                .is_some_and(|t| s.now + CREEP_BEFORE >= t && s.now < t + CREEP_AFTER);
+            let creepers: &[&Seen] = if due { &[] } else { &waiting };
+            for note in self.creeper.update(s, creepers, self.rally, recall) {
                 c.journal.note(s.now, note);
             }
             let waiting: Vec<&Seen> = waiting
@@ -1068,7 +1079,12 @@ impl Marshal {
             besieging_wave(s, waited)
         } else {
             // One long overdue goes with less.
-            want * (1.0 - WAVE_PER_MINUTE * waited).max(LEAST_WAVE)
+            let less = if self.attacked || pressing {
+                WAVE_PER_MINUTE
+            } else {
+                FIRST_PER_MINUTE
+            };
+            want * (1.0 - less * waited).max(LEAST_WAVE)
         };
         let ready =
             (have >= want || (capped(s) && have >= FIRST_WAVE)) && !holding || pushing && enough;

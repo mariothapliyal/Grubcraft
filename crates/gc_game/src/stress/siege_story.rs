@@ -34,7 +34,7 @@ fn run(real: &Real, report: &mut Report) {
             3,
         ),
     ];
-    let (mut blows, mut camps) = (0, 0);
+    let (mut blows, mut camps, mut manned) = (0, 0, 0);
     for (k, (factions, attackers)) in games.into_iter().enumerate() {
         let name = SIEGE_STORY_MAPS[k].trim_start_matches("The ");
         let split = format!("{attackers}v{}", factions.len() - attackers);
@@ -52,14 +52,17 @@ fn run(real: &Real, report: &mut Report) {
         // is the field battle's (the computer generals, docs/48 stage 5),
         // and the Crown Mesa's works stand on a mesa only ramps reach
         // (stage 3b): each map brings its siege train, and the trains work
-        // the walls on the maps together.
+        // the walls on the maps together. So do the defenders man them: one
+        // that meets the attackers in the field may never get up in time.
         let must = Must {
             works: false,
+            manned: false,
             ..Must::ALL
         };
         report_played(report, &label, &played, must);
         blows += played.engine_blows;
         camps += played.forward_halls;
+        manned += u32::from(!played.up[1].is_empty());
         report.metric(format!("{label}: forward camps"), played.forward_halls);
         let verdict = played.verdict.map(|v| format!("{:?}", v.by));
         report.metric(
@@ -68,6 +71,10 @@ fn run(real: &Real, report: &mut Report) {
         );
     }
     report.check("the story maps' siege trains work the walls", blows > 0);
+    report.check(
+        "defenders man their walls on at least four of the five",
+        manned >= 4,
+    );
     // Far from home, attackers put up a hall by the front (stage 5b).
     report.check("the attackers put up forward camps", camps > 0);
 }
