@@ -484,16 +484,19 @@ impl Steward {
                 }
             }
         }
-        // Its gate is laid once it shows, or its ground is being cleared
-        // for it: a ring drawn without one would shut its army in.
+        // Its gate is laid once it shows: a ring drawn without one would
+        // shut its army in. While its ground is being cleared for it the
+        // lines go up, but it isn't forgotten: that may be called off.
         let works = self.engineer.works.as_mut()?;
-        if let (Some((tile, _)), Some(gate)) = (works.gate, s.kit.gate())
-            && ((look.mine.iter()).any(|m| m.view.building == gate.id && m.view.tile == tile)
-                || (s.world.pledged()).any(|(p, b, at, _)| (p, b, at) == (s.party, gate.id, tile)))
-        {
-            works.gate = None;
+        let mut pledged = false;
+        if let (Some((tile, _)), Some(gate)) = (works.gate, s.kit.gate()) {
+            if (look.mine.iter()).any(|m| m.view.building == gate.id && m.view.tile == tile) {
+                works.gate = None;
+            }
+            pledged =
+                (s.world.pledged()).any(|(p, b, at, _)| (p, b, at) == (s.party, gate.id, tile));
         }
-        let (gate_at, sent) = (works.gate, works.gate_sent);
+        let (gate_at, sent) = (works.gate.filter(|_| !pledged), works.gate_sent);
         if let Some((tile, turn)) = gate_at {
             if sent.is_some_and(|t| s.now < t + s.reaction + LAY_TICKS) {
                 return None;
