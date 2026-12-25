@@ -46,6 +46,16 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
             r.albedo = c * mix(1.0, 0.65 + 0.7 * nz(xz * 7.0), fine);
             r.k = moor * mix(0.45, 0.92, cushion);
         }
+        case GROUND_GRAVEL: {
+            // Broken stone lying in spreads and runs, the ground showing
+            // between them: never one pale sheet that ends at a line.
+            let lie = smoothstep(0.34, 0.62, vnoise(xz * 0.43 + 17.0) * 0.55 + vnoise(xz * 1.7 + 5.0) * 0.45);
+            let tone = vnoise(xz * 0.19 + 23.0);
+            var c = mix(vec3<f32>(0.094, 0.084, 0.070), vec3<f32>(0.186, 0.172, 0.150), tone);
+            c = c * (0.62 + 0.76 * nz(xz * 3.1)) * mix(1.0, 0.6, step(0.68, nz(xz * 7.0)) * fine);
+            r.albedo = c;
+            r.k = lie * 0.85;
+        }
         case GROUND_CRUST: {
             // Dried mud in plates, their edges lifted pale and the gaps
             // between dark, and dust lying over some of it.
