@@ -79,10 +79,6 @@ const STORM_PATIENCE: f32 = 3.0;
 /// How far from the ground it holds a Siege's defender fights, tiles: short
 /// of the attackers' own base, which it would otherwise shut them up in.
 const LEASH: f32 = 28.0;
-/// A besieger with less than this share of the supply of the enemies this
-/// near its front, in tiles, gathers at home instead.
-const SHELTER_SHARE: f32 = 0.5;
-const SHELTER_REACH: f32 = 50.0;
 /// What each minute an attack is overdue takes off the odds it needs.
 const ODDS_PER_MINUTE: f32 = 0.15;
 /// What each of those minutes takes off the wave it waits for, and the
@@ -111,8 +107,12 @@ const SENT_FEWEST: usize = 3;
 /// moment every few minutes, and armies that turned back each time never
 /// broke a base.
 const HEART_ALARM: u32 = 60 * TICKS_PER_SECOND;
-/// Supply short of its current cap that counts as capped.
+/// Supply short of its ceiling that counts as capped.
 const CAP_SLACK: u32 = 8;
+/// Seconds without a threat at home before an attack sets out again:
+/// enemies going to and fro at the edge of its ground turned a whole army
+/// round every few seconds.
+const CALM: u32 = 12;
 /// Enemies within this many tiles of its buildings are a threat to home.
 const THREAT: f32 = 30.0;
 /// Enemies at an outlying building call the whole army home once they are
@@ -427,11 +427,11 @@ pub struct Marshal {
     mending: Vec<RegimentHandle>,
     /// After falling back, it gathers until this tick before setting out.
     regroup_until: u32,
+    /// When home was last under threat, and [`CALM`] on.
+    calm_from: u32,
     /// When it may next attack at its level's pace (see [`super::pace`]):
     /// set at its first look, and as each attack is beaten.
     attack_from: Option<u32>,
-    /// A beaten besieger gathers at home (see [`sheltering`]).
-    sheltering: bool,
     /// Since when it has gone for the Heart without holding it.
     contesting_since: Option<u32>,
     /// Times it has been beaten back from the Heart since it last raided.
@@ -534,8 +534,8 @@ impl Marshal {
             wallwatch: Wallwatch::default(),
             mending: Vec::new(),
             regroup_until: 0,
+            calm_from: 0,
             attack_from: None,
-            sheltering: false,
             contesting_since: None,
             heart_beaten: 0,
             raid_until: 0,
@@ -623,9 +623,7 @@ impl Marshal {
         if thinks {
             // In a Siege the army gathers at the front (see `siege_rally`).
             if let Some(home) = home.filter(|_| s.world.siege_view().is_some()) {
-                let front = siege_rally(s).unwrap_or_else(|| rally_point(s, home));
-                self.sheltering = sheltering(s, &fighters, front);
-                self.rally = Some(if self.sheltering { home } else { front });
+                self.rally = Some(siege_rally(s).unwrap_or_else(|| rally_point(s, home)));
             }
             // (A Siege's army gathers at the front whatever the river does.)
             if let Some(home) = home.filter(|_| s.world.siege_view().is_none())
@@ -1055,8 +1053,7 @@ impl Marshal {
             want * (1.0 - WAVE_PER_MINUTE * waited).max(LEAST_WAVE)
         };
         let ready =
-            (have >= want || (capped(s) && have >= FIRST_WAVE)) && !holding && !self.sheltering
-                || pushing && enough;
+            (have >= want || (capped(s) && have >= FIRST_WAVE)) && !holding || pushing && enough;
         self.belief = spymaster::beliefs(s);
         // Those on its walls stay there when the rest go to retake ground.
         let free: Vec<&Seen> = (army.iter().copied())
@@ -1122,8 +1119,7 @@ impl Marshal {
         self.all_hands = (threat.as_ref()).is_some_and(|t| t.supply >= ALL_HANDS * have);
         let threat = threat
             .filter(|t| t.serious && self.raid.is_none())
-            // (Nor does a besieger waiting at home for a new army.)
-            .filter(|t| t.at_home || !beaten && !self.sheltering)
+            .filter(|t| t.at_home || !beaten)
             .map(|t| (t.at, t.at_home));
         // The Heart as this look weighs it (a raid leaves it be, see
         // `HeartNow::see`), worked out when first asked for.
@@ -1142,6 +1138,7 @@ impl Marshal {
                 }
             }
             self.goal = Goal::Defend(threat);
+            self.calm_from = s.now + CALM * TICKS_PER_SECOND;
             self.out = army.iter().map(|r| r.handle).collect();
         } else if matches!(self.goal, Goal::Defend(_)) {
             self.goal = Goal::Gather;
@@ -1186,7 +1183,7 @@ impl Marshal {
                             }
                             && dares_retake(s, &free, at)
                 });
-                let ready = ready && regrouped && due;
+                let ready = ready && regrouped && due && s.now >= self.calm_from;
                 // A besieger with ground to take goes for nothing else, and
                 // sets out for it with its allies, each army gathered (see
                 // `together`), or once it has waited long enough: an attack
@@ -1846,7 +1843,7 @@ impl Marshal {
         let weighed: Vec<(u8, Vec2, f32)> = nearest
             .into_iter()
             .map(|(o, at)| {
-                let theirs = spymaster::army_of(s, o);
+                let theirs = spymaster::likely_army(s, o);
                 let margin = spymaster::odds_at(s, army.iter().copied(), theirs, at, &seen);
                 (o, at, margin)
             })
@@ -3046,12 +3043,14 @@ fn usual_wave(s: &Sense, persona: &Personality) -> f32 {
     ((FIRST_WAVE + PER_MINUTE * minutes) * boldness * s.plan.pace.wave).min(BIGGEST_WAVE)
 }
 
-/// Whether its supply is used up to within a regiment or so of its cap:
-/// waiting for a bigger army gains nothing.
+/// Whether its supply is used up to within a regiment or so of the most it
+/// can ever have: waiting for a bigger army gains nothing. (Short of
+/// housing is not that: every level marched on hopeless odds, with
+/// whatever it had, each time it came near the supply its houses held.)
 fn capped(s: &Sense) -> bool {
     s.world
         .bank(s.party)
-        .is_some_and(|b| b.supply_used + CAP_SLACK >= b.supply_cap.clamp(1, supply_ceiling(s, b)))
+        .is_some_and(|b| b.supply_used + CAP_SLACK >= supply_ceiling(s, b).max(1))
 }
 
 /// Whether its supply (workers too) is four fifths of the limit or more:
@@ -3428,16 +3427,6 @@ fn siege_rally(s: &Sense) -> Option<Vec2> {
         inner.filter(|h| h.act == line).min_by(nearest(toward))?.at
     };
     Some(s.terrain.clamp(v2(at), 4.0))
-}
-
-/// Whether a besieger is so much weaker than the enemies it sees about its
-/// `front` that it gathers a new army at home first: sent up one at a time
-/// as they were trained, its regiments died one at a time all match.
-fn sheltering(s: &Sense, fighters: &[&Seen], front: Vec2) -> bool {
-    let near = (s.view.regiments.iter())
-        .filter(|r| is_foe(s, r) && !r.broken() && r.pos.distance(front) <= SHELTER_REACH);
-    s.besieging()
-        && s.kit.supply_of(fighters.iter().copied()) < SHELTER_SHARE * s.kit.supply_of(near)
 }
 
 /// Who holds the Heart: `Some(true)` an enemy, `Some(false)` its own side

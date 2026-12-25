@@ -22,15 +22,24 @@ const PRESSURE_MINUTES: f32 = 1.0;
 /// at once from a full bank.
 const MOST_LEAVE: f32 = 10.0;
 
-/// See [`Pace::least_army`].
-const LEAST_SHARE: f32 = 0.67;
-const LEAST_MOST: f32 = 40.0;
+/// The most [`Pace::least_army`] asks for: enough to hold the first
+/// attacks. Asked for more, a Warlord bought nothing but its cheapest
+/// spearmen for a quarter of an hour, with 800 Marrow in store and its
+/// hall never raised a tier.
+const LEAST_MOST: f32 = 20.0;
+
+/// See [`steady_army`].
+const STEADY_SHARE: f32 = 0.75;
+const STEADY_MOST: f32 = 60.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pace {
     /// The supply in fighters it lets itself train a minute; `None` trains
     /// all it can pay for.
     pub levy: Option<Levy>,
+    /// The army it means never to be without, as a share of what a Veteran
+    /// has raised by then (see [`Pace::least_army`]).
+    pub least: f32,
     /// The minute its first attack sets out, for the middling personality.
     pub first_attack: f32,
     /// The least time from the end of one attack to the start of the next,
@@ -73,6 +82,7 @@ impl Pace {
                     rate: 2.5,
                     growth: 0.1,
                 }),
+                least: 0.0,
                 first_attack: 10.0,
                 rest: 3.0,
                 wave: 0.45,
@@ -84,6 +94,7 @@ impl Pace {
                     rate: 4.5,
                     growth: 0.3,
                 }),
+                least: 0.0,
                 first_attack: 8.0,
                 rest: 2.0,
                 wave: 0.75,
@@ -91,6 +102,7 @@ impl Pace {
             },
             Difficulty::General => Pace {
                 levy: None,
+                least: 0.67,
                 first_attack: 7.0,
                 rest: 1.0,
                 wave: 1.0,
@@ -98,6 +110,7 @@ impl Pace {
             },
             Difficulty::Warlord => Pace {
                 levy: None,
+                least: 1.0,
                 first_attack: 6.0,
                 rest: 0.5,
                 wave: 1.0,
@@ -113,22 +126,29 @@ impl Pace {
         ((self.first_attack + bold - early) * MINUTE) as u32
     }
 
-    /// The army it means never to be without at tick `now`, in supply: two
-    /// thirds of what a Veteran has raised by then, for the levels above
-    /// it. Below that soldiers come before anything it saves for. (A level
-    /// with a [`Levy`] keeps to that.)
+    /// The army it means never to be without at tick `now`, in supply: a
+    /// Warlord's never falls behind a Veteran's. Below that soldiers come
+    /// before more workers and before anything it saves for. (A level with a
+    /// [`Levy`] keeps to that.)
     pub fn least_army(&self, now: u32) -> f32 {
         if self.levy.is_some() {
             return 0.0;
         }
         let veteran = Pace::of(Difficulty::Veteran).levy;
-        veteran.map_or(0.0, |l| (LEAST_SHARE * l.between(0, now)).min(LEAST_MOST))
+        veteran.map_or(0.0, |l| (self.least * l.between(0, now)).min(LEAST_MOST))
     }
 
     /// The ticks it rests between attacks.
     pub fn rest(&self) -> u32 {
         (self.rest * MINUTE) as u32
     }
+}
+
+/// The supply in fighters a steady player opposite likely has at tick
+/// `now`, having lost some on the way: most of what a Veteran has raised.
+pub fn steady_army(now: u32) -> f32 {
+    let veteran = Pace::of(Difficulty::Veteran).levy;
+    veteran.map_or(0.0, |l| (STEADY_SHARE * l.between(0, now)).min(STEADY_MOST))
 }
 
 /// The leave to train it has built up under its [`Levy`].

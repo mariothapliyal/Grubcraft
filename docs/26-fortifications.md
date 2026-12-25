@@ -142,7 +142,6 @@ In a Siege, from Veteran up:
 
 - **The defender mans early.** Its walls stand far from its hall, so it sends men up as soon as attackers come within 30 tiles of a walkway, wherever in the fortress that is, and not only when its town is attacked.
 - **The attacker storms together.** It waits out of the towers' reach until half its army is up, then goes in, and those still on the way come on as one body. It waits 5 minutes at most.
-- **A beaten attacker gathers first.** With less than half the supply of the enemies within 50 tiles of its front, it gathers at home and not at the front, and marches again once it has more: it used to feed regiments in one at a time.
 - **The defender stays by its ground.** It goes for an attacker only within 28 tiles of what it holds (45 before), so it isn't drawn out from its walls.
 - **A siege tower with no room to dock tries another stretch**, 3 tiles or more along, and leaves that one be for 2 minutes.
 

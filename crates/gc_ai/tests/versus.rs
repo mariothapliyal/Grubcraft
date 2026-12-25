@@ -322,22 +322,25 @@ fn the_veteran_beats_charge_straight_in_more_often_than_not() {
 /// hanging on a few. With frontage on top (2026-10-31) it won 93 of 150.
 /// On 2026-11-29 it won 341 of 600 other seeds (151 to 750) on main and 346
 /// with men's bodies (option C stage 1), about 57% either way, so these 150
-/// won 88 by chance and the bar sits a little under that rate.
+/// won 88 by chance and the bar sat a little under that rate. Since the
+/// Veteran's hands slowed (2026-12-25) it wins 191 of 300 (64%).
 #[test]
 fn the_general_beats_the_veteran_more_often_than_not() {
     let general = Side::Mind(Difficulty::General);
     let wins = contest_parallel(general, Side::Mind(Difficulty::Veteran), 1..=150);
-    assert!(wins >= 80, "won {wins} of 150");
+    assert!(wins >= 86, "won {wins} of 150");
 }
 
 /// On 2026-11-29 it won 242 of 300 other seeds (31 to 330) on main and 240
 /// with men's bodies (option C stage 2), about 80%: 30 battles put the
-/// bar on a few seeds (these gave 20), so 90 are played.
+/// bar on a few seeds (these gave 20), so 90 are played. The Veteran's
+/// hands slowed on 2026-12-25 to stand midway between its neighbours: 209
+/// of 300 (70%), and the bar sits a little under that.
 #[test]
-fn the_veteran_beats_the_recruit_seven_times_in_ten() {
+fn the_veteran_beats_the_recruit_most_of_the_time() {
     let veteran = Side::Mind(Difficulty::Veteran);
     let wins = contest_parallel(veteran, Side::Mind(Difficulty::Recruit), 1..=90);
-    assert!(wins >= 63, "won {wins} of 90");
+    assert!(wins >= 56, "won {wins} of 90");
 }
 
 #[test]
@@ -535,7 +538,7 @@ fn knob_study() {
     };
     let against = against();
     let only = std::env::var("AI_TUNE").ok();
-    let tunes: [Tune; 12] = [
+    let tunes: [Tune; 21] = [
         ("as is", |_| {}),
         ("reaction 0.8 s", |k| k.reaction_ticks = 16),
         ("45 orders a minute", |k| k.orders_per_minute = 45),
@@ -547,6 +550,28 @@ fn knob_study() {
         ("engages at 10", |k| k.engage_tiles = 10.0),
         ("slips 10%", |k| k.slip_percent = 10),
         ("hunt leash 55", |k| k.hunt_leash = 55.0),
+        ("reaction 1.2 s", |k| k.reaction_ticks = 24),
+        ("slips 20%", |k| k.slip_percent = 20),
+        ("slips 20% every 15 s", |k| {
+            k.slip_percent = 20;
+            k.slip_gap_ticks = 300;
+        }),
+        ("no reserve", |k| k.reserve = false),
+        ("quicker hands", |k| {
+            k.reaction_ticks = 16;
+            k.orders_per_minute = 45;
+            k.think_ticks = 7;
+        }),
+        ("slips 25% every 15 s", |k| {
+            k.slip_percent = 25;
+            k.slip_gap_ticks = 300;
+        }),
+        ("no stances", |k| k.stances = false),
+        ("does not read the ground", |k| {
+            k.read_ground = false;
+            k.ground = false;
+        }),
+        ("engages at 14", |k| k.engage_tiles = 14.0),
         ("no focus or saving", |k| {
             k.focus_fire = false;
             k.save_wavering = false;

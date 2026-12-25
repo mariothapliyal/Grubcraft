@@ -1337,10 +1337,13 @@ pub(crate) mod tests {
             // These as a Veteran has them.
             "works" => plan.fortifies = veteran.fortifies,
             "scouting" => plan.scouting = veteran.scouting,
-            "workers" => plan.workers_percent = veteran.workers_percent,
+            "workers" => plan.workers_percent = 85,
             "producers" => plan.producers_per_tier = veteran.producers_per_tier,
             "expanding" => plan.expand_percent = veteran.expand_percent,
             // These as a General has them.
+            "least" => plan.pace.least = Strategy::of(Difficulty::General).pace.least,
+            "reckoning" => plan.reckons = false,
+            "marrow" => plan.marrow_enough = veteran.marrow_enough,
             "pace" => plan.pace = Strategy::of(Difficulty::General).pace,
             "warlord" => {
                 *plan = Strategy {

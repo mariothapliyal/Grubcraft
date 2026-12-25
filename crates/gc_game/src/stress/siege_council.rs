@@ -191,10 +191,12 @@ fn stones(report: &mut Report, world: &mut World, yari: u16) {
     report.check("staying in it costs dearly", stayed >= 25);
 
     let wall = |w: &World| -> u32 {
-        (w.structures().into_iter().flat_map(gc_sim::Structures::iter))
-            .filter(|v| v.owner == DEFENDER && i32::from(v.tile.1 as i16) == WALL_ROW)
-            .map(|v| v.hp)
-            .sum()
+        (w.structures()
+            .into_iter()
+            .flat_map(gc_sim::Structures::iter))
+        .filter(|v| v.owner == DEFENDER && i32::from(v.tile.1 as i16) == WALL_ROW)
+        .map(|v| v.hp)
+        .sum()
     };
     let broken = wall(world);
     let r = report.tick(world, &[call(DEFENDER, Move::Masons, (x, WALL_ROW))]);

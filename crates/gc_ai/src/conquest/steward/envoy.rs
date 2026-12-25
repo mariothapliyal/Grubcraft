@@ -30,7 +30,7 @@ use gc_sim::relations::Stance;
 use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 
-use super::{Clicks, Look, MARROW_ENOUGH, Steward};
+use super::{Clicks, Look, Steward};
 use crate::conquest::kit::EconomyStyle;
 use crate::conquest::{Sense, creeper, spymaster};
 use crate::perception::{to_fx_vec, v2};
@@ -43,7 +43,7 @@ const LOTS: u32 = 3;
 const GRUB_SPARE: u32 = 400;
 /// Selling Marrow: with more than this banked and less Grub than
 /// [`GRUB_SHORT`].
-const MARROW_PILED: u32 = 3 * MARROW_ENOUGH;
+const MARROW_PILED: u32 = 1_800;
 const GRUB_SHORT: u32 = 150;
 /// A gift: with this much Grub banked, at most every this long.
 const GIFT_GRUB: u32 = 600;

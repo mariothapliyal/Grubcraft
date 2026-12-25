@@ -220,6 +220,30 @@ pub fn army_of<'a>(s: &'a Sense, owner: u8) -> impl Iterator<Item = &'a Seen> + 
     known(s).filter(move |r| r.owner == owner)
 }
 
+/// The army it weighs an attack on `owner` against: the regiments it knows
+/// of, and for a level that reckons on what it hasn't seen
+/// ([`super::strategy::Strategy::reckons`]) as many more like them as a
+/// steady player would have by now. Weighed against the two regiments it
+/// had met, an attack on six looked a sure thing.
+pub fn likely_army<'a>(s: &'a Sense, owner: u8) -> Vec<&'a Seen> {
+    let known: Vec<&Seen> = army_of(s, owner).collect();
+    let supply = s.kit.supply_of(known.iter().copied());
+    if !s.plan.reckons || supply <= 0.0 {
+        return known;
+    }
+    let likely = super::pace::steady_army(s.now);
+    let mut army = known.clone();
+    let mut reckoned = supply;
+    for r in known.iter().cycle() {
+        reckoned += s.kit.supply_of([*r]);
+        if reckoned > likely {
+            break;
+        }
+        army.push(r);
+    }
+    army
+}
+
 /// Whether it has seen enemy riders or monsters (heavy regiments, which
 /// stakes stop and bolt towers answer).
 pub fn heavy_foes(s: &Sense) -> bool {
