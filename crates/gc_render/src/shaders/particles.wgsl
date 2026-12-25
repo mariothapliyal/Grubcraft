@@ -276,6 +276,12 @@ fn vs_particle(p: FxIn) -> FxOut {
 }
 
 //#if high
+// The alpha of light that covers nothing: the more it adds, the further under
+// nothing, by too little to see (`MARKS` in particles.rs).
+fn fx_mark(light: vec3<f32>) -> f32 {
+    return min(max(light.r, max(light.g, light.b)), 1.0) / -64.0;
+}
+
 // Fire as light: how hot it is (0 to 1) as a blackbody's colour in the HDR
 // scale, where sunlit white paint is about 1.7 and the glow starts at 1.15:
 // dull red, orange, yellow, and a pale yellow-white at the heart.
@@ -347,7 +353,8 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
     }
     if in.cell.z > 0.5 {
         // Light added to the frame, dimmed by the air.
-        return vec4<f32>(in.color.rgb * (a * FX_GAIN * in.air.w), 0.0);
+        let light = in.color.rgb * (a * FX_GAIN * in.air.w);
+        return vec4<f32>(light, fx_mark(light));
     }
     // Smoke: a dome lit from the sun's side, its surface roughened by the
     // noise, and darker where the light has to cross more smoke.
