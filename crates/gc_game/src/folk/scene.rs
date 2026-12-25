@@ -95,18 +95,18 @@ pub fn stance(
 }
 
 /// Who the viewer is talking to, for the villagers: they turn to the
-/// nearest of `strangers`, or out from the middle of the hamlet.
+/// nearest of your regiments, `yours`, or out from the middle of the hamlet.
 pub fn held(
     parley: Option<&Parley>,
     homes: &[Option<Home>],
     hamlets: &Hamlets,
-    strangers: &[Vec2],
+    yours: &[Vec2],
 ) -> Option<Held> {
     let p = parley?;
     let c = p.chat.as_ref()?;
     let site = (homes.iter()).position(|h| h.is_some_and(|h| h.hamlet == p.hamlet))?;
     let centre = hamlets.centre(site);
-    let toward = (strangers.iter().copied())
+    let toward = (yours.iter().copied())
         .min_by(|a, b| {
             a.distance_squared(centre)
                 .total_cmp(&b.distance_squared(centre))

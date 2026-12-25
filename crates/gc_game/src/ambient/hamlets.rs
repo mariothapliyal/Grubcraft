@@ -449,9 +449,10 @@ pub struct Hamlets {
     ruined: Vec<Option<f32>>,
     /// Every site's models as laid out, to put a rebuilt hamlet back.
     fresh: Vec<Vec<Extra>>,
-    /// Whether the simulation (a sack) burnt each site, rather than the
-    /// fallen lying among its houses: only those are rebuilt.
-    by_sim: Vec<bool>,
+    /// Whether the simulation keeps a hamlet at each site: those burn when
+    /// it says so and are rebuilt, the others when enough of the fallen lie
+    /// among their houses, for good.
+    simulated: Vec<bool>,
 }
 
 /// How far from its middle a hamlet's models reach, in tiles.
@@ -485,7 +486,7 @@ impl Hamlets {
             .collect();
         Hamlets {
             ruined: vec![None; sizes.len()],
-            by_sim: vec![false; sizes.len()],
+            simulated: vec![false; sizes.len()],
             fresh: sites.iter().map(|(_, extras)| extras.clone()).collect(),
             reaches,
             sites,
@@ -500,9 +501,11 @@ impl Hamlets {
         }
     }
 
-    /// The hamlets with houses that are still standing.
+    /// The hamlets still standing that the fallen may ruin: not those the
+    /// simulation keeps, which burn only when they are sacked.
     fn standing(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.sites.len()).filter(|&i| self.ruined[i].is_none() && self.reaches[i] > 0.0)
+        (0..self.sites.len())
+            .filter(|&i| self.ruined[i].is_none() && self.reaches[i] > 0.0 && !self.simulated[i])
     }
 
     /// Whether any hamlet is left to ruin.
@@ -559,21 +562,20 @@ impl Hamlets {
 
     /// Make site `i` look as the simulation says its hamlet is: burnt out
     /// while `burnt` (sacked, or a razed Bazaar), put back as laid out once
-    /// it is rebuilt. A site ruined by the fallen lying among its houses
-    /// stays ruined. Whether the site was burnt just now.
+    /// it is rebuilt. From then on only the simulation ruins it. Whether the
+    /// site was burnt just now.
     pub fn follow_sim(&mut self, i: usize, burnt: bool) -> bool {
+        self.simulated[i] = true;
         if burnt {
             if self.ruined[i].is_some() {
                 return false;
             }
             self.ruin(i);
-            self.by_sim[i] = true;
             true
         } else {
-            if self.by_sim[i] {
+            if self.ruined[i].is_some() {
                 self.sites[i].1.clone_from(&self.fresh[i]);
                 self.ruined[i] = None;
-                self.by_sim[i] = false;
             }
             false
         }
@@ -588,6 +590,13 @@ impl Hamlets {
     /// Whether site `i` has been ruined.
     pub fn ruined(&self, i: usize) -> bool {
         self.ruined[i].is_some()
+    }
+
+    /// Whether site `i` is a ruin its people are putting back up, as the
+    /// simulation has them do; nobody mends one the fallen of a battle
+    /// ruined.
+    pub fn mending(&self, i: usize) -> bool {
+        self.ruined(i) && self.simulated[i]
     }
 
     /// The burnt houses of site `i` that are still smouldering, not built
@@ -873,12 +882,12 @@ pub(super) mod tests {
                 .zip(&fresh)
                 .all(|(a, b)| a.tint == b.tint && a.lean == b.lean)
         );
-        // Ruined by the fallen first: a rebuilt hamlet stays ruined.
-        let dead = vec![at(1) + Vec2::new(2.0, 0.0); RUIN_DEAD];
-        assert_eq!(h.ruin_where(&dead), vec![1]);
-        assert!(!h.follow_sim(1, true));
-        h.follow_sim(1, false);
-        assert!(h.ruined(1));
+        // The dead of a battle on its green don't ruin a hamlet the
+        // simulation says stands; they do one it knows nothing of.
+        let dead = |k: usize| vec![at(k) + Vec2::new(2.0, 0.0); RUIN_DEAD];
+        assert!(h.ruin_where(&dead(0)).is_empty() && !h.ruined(0));
+        assert_eq!(h.ruin_where(&dead(1)), vec![1]);
+        assert!(h.ruined(1) && !h.mending(1));
     }
 
     #[test]

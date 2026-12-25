@@ -708,7 +708,7 @@ impl Group {
                 let home = doors[p.home % doors.len()];
                 let watchman = watchman == Some(k);
                 let asleep =
-                    hour == Hour::Night && !watchman && p.job != Job::Dog && !hamlets.ruined(i);
+                    hour == Hour::Night && !watchman && p.job != Job::Dog && !hamlets.mending(i);
                 let inside = alarm || asleep;
                 let at = if inside {
                     home
@@ -753,7 +753,7 @@ impl Group {
             nodes,
             people,
             alarm: 0.0,
-            ruin: hamlets.ruined(i),
+            ruin: hamlets.mending(i),
             said: None,
             quiet: 0.0,
             idle: 3.0,
@@ -950,7 +950,9 @@ impl Villagers {
             (passing.iter()).any(|&(at, s)| s == stance && at.distance(hamlets.centre(i)) < DREAD)
         };
         let alarmed = |i: usize, passing: &[(Vec2, Stance)]| {
-            close(i, passing, Stance::Hostile)
+            // Nobody comes out again where a battle ruined the houses.
+            (hamlets.ruined(i) && !hamlets.mending(i))
+                || close(i, passing, Stance::Hostile)
                 || (day.fights.iter()).any(|f| f.distance(hamlets.centre(i)) < ALARM)
         };
         for i in 0..hamlets.len() {
@@ -980,7 +982,7 @@ impl Villagers {
             } else {
                 (g.alarm - dt).max(0.0)
             };
-            let ruin = hamlets.ruined(i);
+            let ruin = hamlets.mending(i);
             if g.ruin && !ruin {
                 g.moment(Cue::Rebuilt);
             }

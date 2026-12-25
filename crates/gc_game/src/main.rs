@@ -3250,7 +3250,7 @@ impl Running {
                 // The Grubfolk's own guards worry neither villagers nor
                 // carters: `armies` and `strangers` are everybody else.
                 let (mut threats, mut fights) = (Vec::new(), Vec::new());
-                let (mut armies, mut strangers) = (Vec::new(), Vec::new());
+                let (mut armies, mut strangers, mut yours) = (Vec::new(), Vec::new(), Vec::new());
                 for r in world.regiments.iter() {
                     if !(reveal || world.sees(viewer, r.handle)) {
                         continue;
@@ -3264,6 +3264,9 @@ impl Running {
                         let owner = r.owner;
                         armies.push(ambient::villagers::Army { at, owner });
                         strangers.push(at);
+                    }
+                    if r.owner == viewer {
+                        yours.push(at);
                     }
                 }
                 let shown = buildings::shown_to(&self.buildings, viewer, reveal);
@@ -3314,12 +3317,8 @@ impl Running {
                 };
                 let homes = folk::scene::homes(&self.ambient.hamlets, self.hamlet_memory.marks());
                 let light = world.daylight();
-                self.ambient.villagers.held = folk::scene::held(
-                    self.parley.as_ref(),
-                    &homes,
-                    &self.ambient.hamlets,
-                    &strangers,
-                );
+                self.ambient.villagers.held =
+                    folk::scene::held(self.parley.as_ref(), &homes, &self.ambient.hamlets, &yours);
                 self.ambient.villagers.advance(
                     step,
                     view_focus,
