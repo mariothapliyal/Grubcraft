@@ -1702,8 +1702,8 @@ impl Steward {
         let economy = s.world.economy()?;
         let structures = s.world.structures()?;
         let theirs: Vec<Vec2> = structures
-            .iter()
-            .filter(|v| v.owner != s.party && v.seen_by(s.party))
+            .known(s.party)
+            .filter(|v| v.owner != s.party)
             .map(|v| v2(v.centre()))
             .collect();
         let foes: Vec<Vec2> = s

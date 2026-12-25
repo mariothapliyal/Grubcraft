@@ -240,6 +240,99 @@ fn an_enemy_building_is_known_once_seen() {
     assert!(order(&mut w, 0, attack));
 }
 
+/// A hall of party 1's at (100, 100) that party 0's scout has seen, and the
+/// scout, gone home since.
+fn seen_and_left(w: &mut World) -> (RegimentHandle, StructureHandle) {
+    let scout = spawn(w, 0, 20, 20);
+    // (So that party 1 has something left.)
+    spawn(w, 1, 120, 20);
+    let hall = put_up(w, 1, HALL, 100, 100);
+    march(w, 0, scout, 80, 100);
+    until(w, 60 * TICKS_PER_SECOND, |w| seen_by(w, hall, 0));
+    march(w, 0, scout, 10, 10);
+    run(w, 40 * TICKS_PER_SECOND);
+    (scout, hall)
+}
+
+fn knows(w: &World, party: u8, h: StructureHandle) -> bool {
+    let s = w.structures().unwrap();
+    let recalled = s.recall(party, h).is_some();
+    assert_eq!(recalled, s.known(party).any(|v| v.handle == h));
+    recalled
+}
+
+fn raze(w: &mut World, structure: StructureHandle) {
+    assert!(order(w, 1, Command::RemoveStructure { structure }));
+    assert!(w.structures().unwrap().get(structure).is_none());
+}
+
+#[test]
+fn a_building_gone_out_of_sight_is_remembered_till_the_spot_is_seen() {
+    let mut w = fogged();
+    let (scout, hall) = seen_and_left(&mut w);
+    let never = put_up(&mut w, 1, HOUSE, 60, 120);
+    let as_seen = w.structures().unwrap().get(hall).unwrap();
+    raze(&mut w, hall);
+    raze(&mut w, never);
+    assert!(knows(&w, 0, hall), "nobody told party 0");
+    assert!(!knows(&w, 1, hall), "its owner knows");
+    assert!(!knows(&w, 0, never), "it never saw this one");
+    assert_eq!(
+        w.structures().unwrap().recall(0, hall).unwrap().tile,
+        as_seen.tile
+    );
+    run(&mut w, 60 * TICKS_PER_SECOND);
+    assert!(knows(&w, 0, hall), "and it goes on not knowing");
+    march(&mut w, 0, scout, 80, 100);
+    until(&mut w, 60 * TICKS_PER_SECOND, |w| !knows(w, 0, hall));
+    let at = w.regiments.get(scout).unwrap().position;
+    assert!(at.x > Fx::from_int(60), "it had to come and see: {at:?}");
+}
+
+#[test]
+fn a_building_seen_to_go_is_not_remembered() {
+    let mut w = fogged();
+    let hall = put_up(&mut w, 1, HALL, 100, 100);
+    spawn(&mut w, 0, 90, 100);
+    until(&mut w, SIGHT_EVERY + 1, |w| seen_by(w, hall, 0));
+    raze(&mut w, hall);
+    assert!(!knows(&w, 0, hall));
+}
+
+/// An order against a building that is gone gives nothing away: it is taken
+/// as for a standing one, and one under way when the building falls goes on.
+#[test]
+fn an_attack_on_a_building_that_is_gone_marches_there_to_see() {
+    for fell_first in [true, false] {
+        let mut w = fogged();
+        let (scout, hall) = seen_and_left(&mut w);
+        let attack = Command::AttackStructure {
+            regiment: scout,
+            structure: hall,
+        };
+        let climb = w.climb_check(scout, hall);
+        if fell_first {
+            raze(&mut w, hall);
+        }
+        assert_eq!(w.climb_check(scout, hall), climb, "asking doesn't tell");
+        assert!(order(&mut w, 0, attack));
+        run(&mut w, 2 * TICKS_PER_SECOND);
+        if !fell_first {
+            raze(&mut w, hall);
+        }
+        run(&mut w, 2 * TICKS_PER_SECOND);
+        assert_eq!(w.siege_target(scout), Some(hall), "{fell_first}");
+        until(&mut w, 60 * TICKS_PER_SECOND, |w| {
+            w.siege_target(scout).is_none()
+        });
+        assert!(!knows(&w, 0, hall), "it stopped once it saw ({fell_first})");
+        let at = w.regiments.get(scout).unwrap().position;
+        assert!(at.x > Fx::from_int(60), "{at:?}");
+        // Now it is known to be gone, there is nothing to attack.
+        assert!(!order(&mut w, 0, attack));
+    }
+}
+
 #[test]
 fn coming_into_sight_is_no_ambush() {
     let mut w = fogged();

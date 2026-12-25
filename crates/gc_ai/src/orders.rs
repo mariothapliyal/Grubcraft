@@ -55,9 +55,7 @@ impl Act {
         match *self {
             Act::Move { to, .. } => Some(to),
             Act::Attack(h) => view.get(h).map(|r| r.pos),
-            Act::Siege(h) | Act::Climb(h) | Act::Man(h) => {
-                (world.structures()?.get(h)).map(|b| v2(b.centre()))
-            }
+            Act::Siege(h) | Act::Climb(h) | Act::Man(h) => world.structures()?.place_of(h).map(v2),
             Act::FallBack => None,
         }
     }

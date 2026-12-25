@@ -81,6 +81,7 @@ pub mod ramps;
 mod regiments;
 pub mod reinforce;
 pub mod relations;
+mod remembered;
 pub mod research;
 pub mod rivers;
 mod room;
@@ -2127,7 +2128,11 @@ impl World {
     pub fn climb_check(&self, r: RegimentHandle, h: StructureHandle) -> Result<(), Refusal> {
         let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
         let i = self.regiments.resolve(r).ok_or(Refusal::Unknown)?;
-        if !self.may_assault(self.regiments.owner[i], h) {
+        let owner = self.regiments.owner[i];
+        if self.remembers_foe(owner, h) {
+            return c.climb_remembered(i, &self.regiments, h);
+        }
+        if !self.may_assault(owner, h) {
             return Err(Refusal::Unknown);
         }
         c.climb_check(i, &self.regiments, h).map(|_| ())
@@ -2162,6 +2167,16 @@ impl World {
         s.owner(h)
             .is_some_and(|enemy| self.stances.hostile(player, enemy))
             && s.get(h).is_some_and(|v| v.seen_by(player))
+    }
+
+    /// Whether `player` remembers `h` as an enemy's building, though it is
+    /// gone: its regiments may be sent there to find out (see
+    /// [`structures::Structures::known`]).
+    fn remembers_foe(&self, player: PlayerId, h: StructureHandle) -> bool {
+        (self.structures())
+            .filter(|s| s.remembers(player, h))
+            .and_then(|s| s.recall(player, h))
+            .is_some_and(|v| self.stances.hostile(player, v.owner))
     }
 
     /// Whether regiment `h` stands on a wall (see [`manning`]).
@@ -3204,9 +3219,11 @@ impl World {
                 structure,
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
-                    self.stances.can_command(pc.player, self.regiments.owner[r])
+                    let owner = self.regiments.owner[r];
+                    self.stances.can_command(pc.player, owner)
                         && !self.leaving_company(regiment)
-                        && self.may_assault(self.regiments.owner[r], structure)
+                        && (self.may_assault(owner, structure)
+                            || self.remembers_foe(owner, structure))
                         && !self.regiments.morale_state[r].broken()
                 });
                 let (Some(r), Some(conquest)) = (r, &mut self.conquest) else {
@@ -3385,13 +3402,23 @@ impl World {
                 structure,
             } => {
                 let r = self.regiments.resolve(regiment).filter(|&r| {
-                    self.stances.can_command(pc.player, self.regiments.owner[r])
+                    let owner = self.regiments.owner[r];
+                    self.stances.can_command(pc.player, owner)
                         && !self.leaving_company(regiment)
-                        && self.may_assault(self.regiments.owner[r], structure)
+                        && (self.may_assault(owner, structure)
+                            || self.remembers_foe(owner, structure)
+                                && !self.regiments.morale_state[r].broken())
                 });
                 let (Some(r), Some(conquest)) = (r, &mut self.conquest) else {
                     return false;
                 };
+                if conquest.structures.get(structure).is_none() {
+                    // A wall that is gone, though its side doesn't know: it
+                    // goes there and finds out.
+                    conquest.stop_work(r);
+                    (conquest.structures).besiege(&mut self.regiments, r, structure);
+                    return true;
+                }
                 conquest.climb_wall(r, structure, &mut self.regiments, &self.units, &self.nav)
             }
             Command::PlantStakes { regiment, building } => {

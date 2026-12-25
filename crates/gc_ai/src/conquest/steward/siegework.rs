@@ -106,7 +106,7 @@ pub(super) fn workers(attacker: bool) -> usize {
 /// fortress it marches on, seen or not.
 pub(super) fn under_towers(s: &Sense, p: Vec2) -> bool {
     s.world.structures().is_some_and(|st| {
-        st.iter().any(|v| {
+        (st.iter().chain(st.missed(s.party))).any(|v| {
             s.view.rival(s.party, v.owner)
                 && (st.buildings().get(usize::from(v.building)))
                     .and_then(|b| b.attack)
@@ -130,7 +130,7 @@ pub(in crate::conquest) fn clear_of_works(s: &Sense, p: Vec2) -> bool {
 /// Where each piece of the enemy's walls and gates stands.
 fn enemy_walls<'a>(s: &'a Sense) -> impl Iterator<Item = Vec2> + 'a {
     s.world.structures().into_iter().flat_map(move |st| {
-        (st.iter())
+        (st.iter().chain(st.missed(s.party)))
             .filter(|v| s.view.rival(s.party, v.owner))
             .filter(|v| {
                 (st.buildings().get(usize::from(v.building)))

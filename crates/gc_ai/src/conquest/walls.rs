@@ -70,7 +70,7 @@ pub fn pieces(s: &Sense, keep: impl Fn(&StructureView) -> bool) -> Vec<Piece> {
     };
     let table = st.buildings();
     // (By its type first: most buildings are no wall.)
-    st.iter()
+    (st.iter().chain(st.missed(s.party)))
         .filter_map(|v| {
             Some((
                 table.get(usize::from(v.building)).filter(|b| is_wall(b))?,
@@ -164,9 +164,9 @@ pub fn reaches(s: &Sense, r: &Seen, foot: [i32; 4]) -> bool {
     .any(|p| nav.walkable(who, p) && nav.joined(who, from, p))
 }
 
-/// The footprint of structure `h`, if it stands.
+/// The footprint of structure `h`, if it stands for all its side knows.
 pub fn foot(s: &Sense, h: StructureHandle) -> Option<[i32; 4]> {
-    Some(foot_of(&s.world.structures()?.get(h)?))
+    Some(foot_of(&s.world.structures()?.recall(s.party, h)?))
 }
 
 /// Whether regiment `h` stands on an enemy's wall.

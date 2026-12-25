@@ -1203,6 +1203,7 @@ impl Conquest {
             .map(|s| s.handle)
             .collect();
         self.structures.despawn_all(&gone, nav, regs);
+        self.structures.remembered.forget_sides(out);
         self.blueprints.drop_sides(out);
     }
 

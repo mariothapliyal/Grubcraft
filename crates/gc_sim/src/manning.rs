@@ -452,6 +452,37 @@ impl Conquest {
         self.walkway_check(i, r, regs)
     }
 
+    /// [`Conquest::climb_check`] of wall tile `h`, which is gone without
+    /// regiment slot `r`'s side knowing: answered as the side last knew it,
+    /// so that asking doesn't tell. Sent up it, the regiment marches there.
+    pub(crate) fn climb_remembered(
+        &self,
+        r: usize,
+        regs: &Regiments,
+        h: StructureHandle,
+    ) -> Result<(), Refusal> {
+        use crate::structures::{GATE, Role};
+        let s = &self.structures;
+        let v = (s.recall(regs.owner[r], h)).ok_or(Refusal::Unknown)?;
+        let stats = &s.buildings()[usize::from(v.building)];
+        let unit = self.unit(regs.unit[r]);
+        let tower = unit.engine == Some(crate::siege_kit::Engine::Tower);
+        if tower && !s.in_siege() {
+            return Err(Refusal::NoBuildings);
+        }
+        let wall = stats.role == Role::Wall || stats.flags & GATE != 0;
+        if !(tower || unit.mans_walls) || !wall {
+            return Err(Refusal::Unknown);
+        }
+        if stats.upgrades_from.is_none() {
+            return Err(Refusal::NoWalkway);
+        }
+        if !v.finished() || regs.morale_state[r].broken() || regs.engaged[r].is_some() {
+            return Err(Refusal::Busy);
+        }
+        Ok(())
+    }
+
     /// Regiment slot `r` goes to climb enemy wall tile `h` on ladders (see
     /// [`Conquest::climb_check`]), off whatever wall it was on.
     pub(crate) fn climb_wall(
