@@ -1926,9 +1926,14 @@ impl Steward {
             // The class it is shortest of first, the higher tier first
             // within a class; the first it can pay for (so Grub piling up
             // while Marrow runs short still buys regiments). A besieger
-            // trains no piece past its share of the siege train.
+            // trains no piece past its share of the siege train, and nobody
+            // more rams than it wants: they hurt no regiment, so they are
+            // not something to buy because the fighters can't be paid for.
             let mut options = options;
-            options.retain(|u| !besieger || u.unit.engine.is_none() || deficit(u) > 0.0);
+            options.retain(|u| {
+                let piece = besieger && u.unit.engine.is_some();
+                !(piece || only_breaks(s, u)) || deficit(u) > 0.0
+            });
             options.sort_by(|a, b| {
                 deficit(b)
                     .total_cmp(&deficit(a))
@@ -2142,6 +2147,13 @@ fn is_breaker(u: &KitUnit) -> bool {
         u.unit.breaker,
         gc_sim::structures::Breaker::Siege | gc_sim::structures::Breaker::Artillery
     )
+}
+
+/// One that hurts only buildings and other siege weapons, never a regiment:
+/// a ram or a siege tower.
+fn only_breaks(s: &Sense, u: &KitUnit) -> bool {
+    (s.world.units().get(usize::from(u.id)))
+        .is_some_and(|t| t.has(gc_sim::tricks::ENGINE) && t.range == gc_fixed::Fx::ZERO)
 }
 
 pub(super) fn class_slot(c: Class) -> usize {
