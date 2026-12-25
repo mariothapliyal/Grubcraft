@@ -1285,11 +1285,9 @@ impl Siege {
             let s = self.shots[k];
             let t = (now - s.born) / s.flight;
             if t < 1.0 {
-                if s.kind == Kind::Fire {
-                    if !self.fx.sheets() {
-                        let (pos, y) = s.at(0, t);
-                        self.fx.trail(up(pos, y), self.dt);
-                    }
+                if s.kind == Kind::Fire && !self.fx.sheets() {
+                    let (pos, y) = s.at(0, t);
+                    self.fx.trail(up(pos, y), self.dt);
                 }
                 k += 1;
                 continue;
@@ -1762,6 +1760,7 @@ mod tests {
             at,
             ground: 0.0,
             kind: Kind::Blade,
+            missile: Missile::Arrow,
             frontage: 4.0,
             seen: true,
         }
@@ -1926,7 +1925,7 @@ mod tests {
         assert_eq!(s.shots.len(), 1);
         assert!(s.chips.is_empty(), "not there yet");
         let mut out = Vec::new();
-        s.push(flat, 1000, None, &mut out);
+        s.push(flat, &mut Vec::new(), 1000, None, &mut out);
         assert_eq!(out.len(), ARROWS_PER_VOLLEY);
         for _ in 0..30 {
             s.advance(0.05, flat);

@@ -275,6 +275,7 @@ impl Brush<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // one line of a drawing list
     fn streak(
         &mut self,
         from: Vec3,
@@ -1313,10 +1314,22 @@ impl Live {
                 let c = (DEBT, COIN_HEART);
                 let k = swell(t, 0.15, end, 0.5);
                 let grow = rush(t / 0.35);
+                // Hand to hand the streams are thinner, or they'd hide him.
+                let far = (from.distance(to) / 6.0).clamp(0.3, 1.0);
                 for n in 0..3 {
                     let a = n as f32 * 2.1 + t * 1.7;
                     let bend = Vec3::new(a.sin() * 0.7, 1.0 + 0.4 * a.cos(), a.cos() * 0.7);
-                    b.band(Band::Wisp, from, to, bend, 0.5, c, t, grow, k);
+                    b.band(
+                        Band::Wisp,
+                        from,
+                        to,
+                        bend * far,
+                        0.5 * far,
+                        c,
+                        t,
+                        grow,
+                        k * far,
+                    );
                 }
                 b.band(Band::Thread, from, to, Vec3::Y, 0.24, c, t, grow, k);
                 if let Some(body) = body {
