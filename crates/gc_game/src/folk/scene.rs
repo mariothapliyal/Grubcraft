@@ -343,11 +343,11 @@ impl Running {
         all
     }
 
-    /// The Talk button of the market page, which starts with the reeve.
+    /// The Talk button of the market page, which starts with the steward.
     pub fn talk_button() -> Answer {
         Answer {
             label: "Talk",
-            tip: "Talk to the reeve: news, trouble, and what they make of you. \
+            tip: "Talk to the steward: news, trouble, and what they make of you. \
                   Click any villager to talk to them."
                 .to_string(),
             state: SlotState::Ready,
