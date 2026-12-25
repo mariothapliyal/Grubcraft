@@ -336,7 +336,7 @@ impl Map {
             crate::waters::shore(&mut map, def.symmetry);
         }
         map.objects = place_objects(def, tiles);
-        open_glades(&mut map);
+        open_glades(&mut map, def.symmetry);
         map.settle_growth();
         map.name.clone_from(&def.name);
         map.size = Some(def.size);
@@ -422,30 +422,40 @@ fn roll(field: &mut [i32], noise: Noise, symmetry: Symmetry, side: i64) {
 
 /// Open the woods and thicket round the sites that stand in a glade (see
 /// [`Kind::glade`]), and the scrub there. Tall grass stays.
-fn open_glades(map: &mut Map) {
+fn open_glades(map: &mut Map, symmetry: Symmetry) {
     let n = map.tiles as i32;
-    for o in &map.objects {
-        let Some(r) = o.kind.glade() else { continue };
+    let sites: Vec<(Pos, i32)> = (map.objects.iter())
+        .filter_map(|o| Some((o.at, o.kind.glade()?)))
+        .collect();
+    for (at, r) in sites {
         for (dx, dy) in (-r..=r).flat_map(|dy| (-r..=r).map(move |dx| (dx, dy))) {
-            let (x, y) = (o.at.0 + dx, o.at.1 + dy);
+            let (x, y) = (at.0 + dx, at.1 + dy);
             if dx * dx + dy * dy > r * r || !(0..n).contains(&x) || !(0..n).contains(&y) {
                 continue;
             }
-            let i = (y * n + x) as usize;
-            let wood = map.cover[i] == gc_sim::Cover::Wood as u8;
-            if wood {
-                map.cover[i] = gc_sim::Cover::Open as u8;
+            // (Each tile's turned copies too: the Heart's own tile, by the
+            // middle, isn't its own copy.)
+            for (x, y) in tile_copies((x, y), symmetry, n) {
+                clear_growth(map, (y * n + x) as usize);
             }
-            if let Some(t) = map.thicket.get_mut(i) {
-                *t = false;
-            }
-            // What grew there on a grown map goes with it, scrub too.
-            if let Some(h) = map.habitat.get_mut(i) {
-                let was = Habitat::from_u8(*h);
-                if wood || was == Habitat::ScrubEdge {
-                    *h = was.cleared() as u8;
-                }
-            }
+        }
+    }
+}
+
+/// Take the wood, thicket or scrub off tile `i`.
+fn clear_growth(map: &mut Map, i: usize) {
+    let wood = map.cover[i] == gc_sim::Cover::Wood as u8;
+    if wood {
+        map.cover[i] = gc_sim::Cover::Open as u8;
+    }
+    if let Some(t) = map.thicket.get_mut(i) {
+        *t = false;
+    }
+    // What grew there on a grown map goes with it, scrub too.
+    if let Some(h) = map.habitat.get_mut(i) {
+        let was = Habitat::from_u8(*h);
+        if wood || was == Habitat::ScrubEdge {
+            *h = was.cleared() as u8;
         }
     }
 }
@@ -571,7 +581,7 @@ mod tests {
               water: 0, terrain: [],
               cover: [(shape: Rect(min: (0, 0), max: (128, 128)), kind: Thicket)],
               objects: [(kind: Start, at: (20, 20), owner: Some(0)), (kind: Shrine, at: (60, 30)),
-                        (kind: CreepCamp, at: (2, 90)), (kind: FrontierSlot, at: (90, 20))])",
+                        (kind: CreepCamp, at: (2, 90)), (kind: FrontierSlot, at: (90, 20)), (kind: Heart, at: (64, 64), once: true)])",
         )
         .unwrap();
         let mut maps = vec![("hand".to_string(), Map::from_def(&hand))];
@@ -608,6 +618,8 @@ mod tests {
         // The woods stand as they were a step outside it.
         let hand = &maps[0].1;
         assert!(hand.is_thicket(30 * 128 + 65));
+        // And lie the same turned round, about the middle too.
+        assert!(hand.growth.iter().eq(hand.growth.iter().rev()));
     }
 
     #[test]

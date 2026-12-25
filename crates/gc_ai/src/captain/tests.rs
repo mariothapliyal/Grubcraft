@@ -388,9 +388,25 @@ fn a_bridgehead_nobody_comes_to_is_given_up_in_the_end() {
             c.hold_bridgehead(&mut mind.ctx(&view), &ours, &fighting);
         }
         assert!((60..=110).contains(&held), "held it for {held} s");
-        // It goes to them itself; one sent to attack goes straight on.
-        assert_eq!(c.fetching, !pressing);
-        assert!(c.crossing);
+        // It goes on over the water, and looks for no other ford yet.
+        assert!(c.crossing && !c.fetching);
+        assert!(c.no_ford_until > view.tick);
+    }
+    // Slow troops still on their way there are not waiting.
+    let mut c = Captain::new();
+    c.started = true;
+    c.crossing = true;
+    let b = Vec2::new(250.0, 100.0);
+    c.bridgehead = Some((b, b + Vec2::Y * 5.0));
+    let steps = 130;
+    for s in 1..=steps {
+        view.tick += TICKS_PER_SECOND;
+        for r in view.regiments.iter_mut().filter(|r| r.owner == 0) {
+            r.pos = Vec2::new(250.0 - (steps - s) as f32, 160.0);
+        }
+        let (ours, fighting) = sides(&view);
+        c.hold_bridgehead(&mut mind.ctx(&view), &ours, &fighting);
+        assert!(c.bridgehead.is_some(), "given up on the way, after {s} s");
     }
 }
 
