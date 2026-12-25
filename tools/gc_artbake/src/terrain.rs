@@ -53,12 +53,12 @@ pub struct Set {
     /// What the manifest calls the baker (and its flag).
     label: &'static str,
     /// The flag that bakes it.
-    flag: &'static str,
+    pub flag: &'static str,
     pub default_out: &'static str,
 }
 
 /// `assets/terrain-ultra.pak`: the thirteen ground kits.
-pub const GROUND: Set = Set {
+const GROUND: Set = Set {
     config: "terrain-ultra/materials.json",
     shared_dir: "terrain-ultra",
     layers: LAYERS,
@@ -68,7 +68,7 @@ pub const GROUND: Set = Set {
 };
 
 /// `assets/scenery-ultra.pak`: four rock kits and three bark kits.
-pub const SCENERY: Set = Set {
+const SCENERY: Set = Set {
     config: "scenery-ultra/materials.json",
     shared_dir: "scenery-ultra",
     layers: EXTRA_LAYERS,
@@ -77,9 +77,9 @@ pub const SCENERY: Set = Set {
     default_out: "assets/scenery-ultra.pak",
 };
 
-/// `assets/revamp/faction-ground/faction-ground.pak`: three kits for each faction's land. Like
-/// the revamp's model packs it is not in the repository.
-pub const FACTIONS: Set = Set {
+/// `assets/revamp/faction-ground/faction-ground.pak`: three kits for each
+/// faction's land. Like the revamp's model packs it is not in the repository.
+const FACTIONS: Set = Set {
     config: "faction-ground/materials.json",
     shared_dir: "revamp/ground",
     layers: FACTION_LAYERS,
@@ -87,6 +87,8 @@ pub const FACTIONS: Set = Set {
     flag: "--faction-ground",
     default_out: "assets/revamp/faction-ground/faction-ground.pak",
 };
+
+pub const SETS: [&Set; 3] = [&GROUND, &SCENERY, &FACTIONS];
 
 #[derive(Deserialize)]
 struct Layers {

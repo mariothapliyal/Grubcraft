@@ -130,7 +130,7 @@ pub use scenery::{MAX_SCENERY_INSTANCES, SceneryBatch, SceneryInstance, surface_
 pub use soldiers::{
     BEACON_HIGHLIGHT, Budgeted, FEET_AS_POSED, GHOST_HIGHLIGHT, LAYER_ADDITIVE, MAX_JOBS,
     MAX_SOLDIER_INSTANCES, POSE_LAYERS, PoseLayer, SHADOW_MIN_LOD, SoldierBatch, SoldierInstance,
-    TONE_NEUTRAL, measure_budget, pitch_bytes,
+    TONE_ENGINE, TONE_NEUTRAL, measure_budget, pitch_bytes,
 };
 pub use still::{STILL_CACHE_BYTES, STILL_CACHE_BYTES_BATTERY};
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;

@@ -595,6 +595,11 @@ pub const STAGES: usize = 4;
 const STAGE_FROM: [u8; STAGES - 1] = [25, 60, 100];
 /// The finished building.
 const FINISHED: usize = STAGES - 1;
+/// The looks a finished building wears as it is hurt, and the share of its
+/// hit points each shows below. Its breach look is what a fall leaves, so a
+/// standing one never wears it.
+const HURT_LOOKS: [&str; 2] = ["Damaged", "Battlements Lost"];
+const HURT_BELOW: [f32; 2] = [0.6, 0.3];
 /// The stage a tier upgrade shows in its second half: the upgrade nearly
 /// done, scaffolding still up.
 const UPGRADE_STAGE: usize = 2;
@@ -639,6 +644,9 @@ pub fn stage_name(name: &str, stage: usize) -> String {
 pub struct Looks {
     /// By building type, the model of each stage, if it has one.
     stages: Vec<[Option<usize>; STAGES]>,
+    /// By building type, the looks its finished model wears as it is hurt,
+    /// worst last: holed and smashed, and a tower's or gate's top gone.
+    hurt: Vec<[Option<usize>; HURT_BELOW.len()]>,
     /// By building type, its faction's worker model.
     crews: Vec<Option<usize>>,
     /// By building type, the model of a gate's door leaf (`<Name> Leaf`),
@@ -766,6 +774,19 @@ impl Looks {
             // A wall built from a kit (`wall_kits`) leaves its one-piece
             // models unused, unless its kit is missing.
             stages: stages_of(table, models, &wall_kits),
+            hurt: (table.names.iter())
+                .map(|name| {
+                    HURT_LOOKS.map(|look| {
+                        // Two names cut to the same few letters (the Castle
+                        // Keep's and the Castle Wall's) can't tell whose
+                        // look it is: neither wears it.
+                        let cut = |n: &String| crate::wall_kit::look_name(n, look);
+                        let own = cut(name);
+                        let sharers = table.names.iter().filter(|&n| cut(n) == own).count();
+                        models.by_name(&own).filter(|_| sharers == 1)
+                    })
+                })
+                .collect(),
             crews: (table.factions.iter())
                 .map(|&f| models.by_name(worker_of(f)))
                 .collect(),
@@ -874,8 +895,18 @@ impl Looks {
             Some((to, percent)) if percent >= 50 => self
                 .stage(to, UPGRADE_STAGE)
                 .or_else(|| self.stage(s.building, FINISHED)),
-            _ => self.stage(s.building, FINISHED),
+            _ => self.worn(s).or_else(|| self.stage(s.building, FINISHED)),
         }
+    }
+
+    /// The hurt look `s` wears, if it is hurt enough for one: the worst it
+    /// has.
+    fn worn(&self, s: &StructureView) -> Option<usize> {
+        let hp = crate::siege::health(s.hp, s.max_hp);
+        let looks = self.hurt.get(usize::from(s.building))?;
+        (looks.iter().zip(HURT_BELOW).rev())
+            .filter(|&(_, below)| hp < below)
+            .find_map(|(&look, _)| look)
     }
 
     /// The way `s`'s model faces: its door on the model's +z, south unturned.
@@ -4039,7 +4070,7 @@ mod tests {
             width: 5,
             depth: 5,
             turn: 0,
-            hp: 10,
+            hp: 100,
             max_hp: 100,
             built_percent: 30,
             upgrading: None,
@@ -4055,6 +4086,17 @@ mod tests {
         assert_eq!(looks.crew_of(&s), None);
         s.built_percent = 100;
         assert_eq!(model(&s), Some("Clan Hall"));
+        // Hurt, it is holed; a tower loses its top as well.
+        s.hp = 59;
+        assert_eq!(model(&s), Some("Clan Hall Damaged"));
+        s.building = id(&table, "Watchtower");
+        assert_eq!(model(&s), Some("Watchtower Damaged"));
+        s.hp = 29;
+        assert_eq!(model(&s), Some("Watchto Battlements Lost"));
+        // Not the Castle Wall's, whose name is cut to the same letters.
+        s.building = keep;
+        assert_eq!(model(&s), Some("Castle Keep Damaged"));
+        (s.building, s.hp) = (hall, 100);
         // An upgrade shows the old hall, then the upgrade going up (or the
         // old hall while the upgrade has no model), with a crew at work.
         s.upgrading = Some((keep, 20));

@@ -36,6 +36,9 @@ pub struct GradeKey {
     pub contrast: f32,
     pub shadow_tint: [f32; 3],
     pub light_tint: [f32; 3],
+    /// How far moonlight takes the green out of grass and leaves (the
+    /// realistic look's night), 0 to 1.
+    pub moon: f32,
 }
 
 /// The key's numbers are rounded to this many steps to one: a look that
@@ -51,6 +54,11 @@ impl GradeKey {
             contrast: q(look.contrast),
             shadow_tint: look.shadow_tint.map(q),
             light_tint: look.light_tint.map(q),
+            moon: if crate::real::on() {
+                q(look.night)
+            } else {
+                0.0
+            },
         }
     }
 
@@ -61,6 +69,7 @@ impl GradeKey {
             contrast: 1.0,
             shadow_tint: [1.0; 3],
             light_tint: [1.0; 3],
+            moon: 0.0,
         }
     }
 }
@@ -74,9 +83,22 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// What the eye makes of a colour by moonlight: greens go dark and blue-grey,
+/// while the sides' reds, blues and purples and all that lamps warm (red at
+/// least as strong as green) stay as they are.
+fn moonlit(t: [f32; 3], moon: f32) -> [f32; 3] {
+    let green = smoothstep(0.92, 1.12, t[1] / t[0].max(1e-4));
+    let leafy = smoothstep(0.95, 1.35, t[1] / t[2].max(1e-4));
+    let k = 0.85 * moon * green * leafy;
+    let grey = luma(t);
+    let blue = [0.50, 0.72, 0.98];
+    std::array::from_fn(|i| t[i] + (grey * blue[i] - t[i]) * k)
+}
+
 /// What the table holds for a colour `t` (linear, 0 to 1): split toning in
 /// linear light, then the display encoding and the contrast.
 pub fn grade_linear(key: &GradeKey, t: [f32; 3]) -> [f32; 3] {
+    let t = moonlit(t, key.moon);
     let k = smoothstep(0.05, 0.7, luma(t));
     std::array::from_fn(|i| {
         let tinted = t[i] * (key.shadow_tint[i] + (key.light_tint[i] - key.shadow_tint[i]) * k);

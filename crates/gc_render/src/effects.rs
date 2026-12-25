@@ -609,28 +609,11 @@ impl Effects {
         if strength <= 0.0 {
             return;
         }
-        let area = half * half * 4.0;
         if self.sheets {
-            self.sheet_acid(pos, half, strength, dt);
+            return self.sheet_acid(pos, half, strength, dt);
         }
-        // Wide flat blobs that overlap into a patch, each living about as
-        // long as the gap between frames needs to keep it unbroken.
-        for _ in 0..self.count(area * 5.0 * dt) {
-            let at = Vec2::new(self.rng.between(-half, half), self.rng.between(-half, half));
-            let alpha = (150.0 * strength) as u8;
-            let shape = self.puff();
-            self.out.push(Particle {
-                pos: pos + Vec3::new(at.x, 0.04, at.y),
-                life: 0.7,
-                size: [self.rng.between(0.7, 1.0), self.rng.between(0.6, 0.9)],
-                color: [120, 190, 30, alpha],
-                color_end: [90, 150, 20, 0],
-                shape,
-                flags: flags::GROUND | flags::SOFT,
-                seed: self.rng.byte(),
-                ..Particle::default()
-            });
-        }
+        let area = half * half * 4.0;
+        self.acid_stain(pos, half, [120, 190, 30], (150.0 * strength) as u8, dt);
         for _ in 0..self.count(area * 1.5 * dt) {
             let at = Vec2::new(self.rng.between(-half, half), self.rng.between(-half, half));
             self.out.push(Particle {
@@ -644,6 +627,26 @@ impl Effects {
             });
         }
         self.motes(pos, half, [170, 240, 60], area * 0.4 * strength * dt);
+    }
+
+    /// Wide flat blobs that overlap into a patch, each living about as long
+    /// as the gap between frames needs to keep it unbroken.
+    fn acid_stain(&mut self, pos: Vec3, half: f32, [r, g, b]: [u8; 3], alpha: u8, dt: f32) {
+        for _ in 0..self.count(half * half * 20.0 * dt) {
+            let at = Vec2::new(self.rng.between(-half, half), self.rng.between(-half, half));
+            let shape = self.puff();
+            self.out.push(Particle {
+                pos: pos + Vec3::new(at.x, 0.04, at.y),
+                life: 0.7,
+                size: [self.rng.between(0.7, 1.0), self.rng.between(0.6, 0.9)],
+                color: [r, g, b, alpha],
+                color_end: [r / 4 * 3, g / 4 * 3, b / 4 * 3, 0],
+                shape,
+                flags: flags::GROUND | flags::SOFT,
+                seed: self.rng.byte(),
+                ..Particle::default()
+            });
+        }
     }
 
     /// A blast tower's round coming down at `pos`: a burst of fire, a

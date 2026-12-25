@@ -126,6 +126,8 @@ pub struct Art {
     pub clips: models::Clips,
     /// Which models dress the buildings, stage by stage.
     pub looks: buildings::Looks,
+    /// What each building comes down as.
+    pub wrecks: crate::wreck::Wrecks,
     /// The small things drawn as models in place of boxes.
     pub props: crate::props::Props,
     /// How big each model is.
@@ -186,6 +188,7 @@ impl Art {
             clips,
             sizes: (0..count).map(|m| Size::of(models, &looks, m)).collect(),
             looks,
+            wrecks: crate::wreck::Wrecks::new(buildings, models),
             fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
             dove: models.by_name("Dove"),
             crow: models.by_name("Crow"),

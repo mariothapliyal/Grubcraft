@@ -19,7 +19,7 @@ const BURST_LIGHT: f32 = 0.7;
 const FIRE_LIGHT: f32 = 0.78;
 /// Wet drops, foam-white.
 const WATER: [u8; 3] = [205, 220, 226];
-const ACID: [u8; 3] = [140, 215, 30];
+const ACID: [u8; 3] = [118, 178, 34];
 
 /// A great cloud of dust is darker than the loose grains the colour is for.
 fn dusty(tint: [u8; 3]) -> [u8; 3] {
@@ -199,7 +199,9 @@ impl Effects {
         let white = [255; 3];
         if size >= 0.55 {
             self.keep(sheet(Shape::FireBuilding, pos, size * 2.1, white, 255, 1.0));
-            if size >= 0.8 {
+            // Its own sparks only over the greatest: they are as big a picture
+            // again, for little.
+            if size >= 1.0 {
                 self.keep(sheet(Shape::EmberSheet, pos, size * 1.9, white, 255, 1.0));
             }
         } else {
@@ -227,12 +229,15 @@ impl Effects {
         self.sheet_smoke(pos + Vec3::Y * half * 0.4, half * 0.4 * k, 0.55, dt);
     }
 
+    /// A pool of acid: a wet stain that spits, not a lamp.
     pub(super) fn sheet_acid(&mut self, pos: Vec3, half: f32, strength: f32, dt: f32) {
+        self.acid_stain(pos, half, [74, 104, 22], (215.0 * strength) as u8, dt);
+        self.motes(pos, half, [170, 240, 60], half * half * 0.2 * strength * dt);
         for _ in 0..self.count(half * half * 4.0 * 0.7 * strength * dt) {
             let at = self.rng.disc() * half * 0.8;
             let size = self.rng.between(0.35, 0.7);
             self.sheet(Particle {
-                light: 0.5,
+                light: 0.18,
                 ..sheet(
                     Shape::SplashAcid,
                     pos + Vec3::new(at.x, 0.0, at.y),
@@ -290,13 +295,13 @@ impl Effects {
 
     /// The jet of a wound at `pos`, thrown along `dir`.
     pub(super) fn sheet_blood(&mut self, pos: Vec3, dir: Vec3, tint: [u8; 3], amount: f32) {
-        let half = (0.16 * amount.sqrt()).clamp(0.28, 0.75);
+        let half = (0.23 * amount.sqrt()).clamp(0.45, 1.1);
         self.sheet(Particle {
             vel: dir.normalize_or(Vec3::X) * 0.5,
             gravity: 1.2,
             flags: flags::STRETCH,
             light: 0.0,
-            ..sheet(Shape::BloodHit, pos, half, tint, 255, 0.5)
+            ..sheet(Shape::BloodHit, pos, half, tint, 255, 0.7)
         });
     }
 
@@ -306,7 +311,8 @@ impl Effects {
         self.sheet(Particle {
             vel: dir.normalize_or_zero() * 0.6,
             drag: 1.0,
-            ..sheet(Shape::GlassBreak, pos, half, [150, 205, 235], 255, 0.8)
+            light: 0.3,
+            ..sheet(Shape::GlassBreak, pos, half, [132, 180, 208], 215, 0.8)
         });
     }
 
@@ -326,19 +332,18 @@ impl Effects {
     /// The water a wading soldier's leg throws ahead of it.
     pub fn wade(&mut self, pos: Vec3, dir: Vec2, speed: f32) {
         if self.sheets {
-            for _ in 0..self.count(0.5) {
-                let half = 0.3 + 0.1 * speed.min(3.0);
+            for _ in 0..self.count(1.0) {
+                let half = self.rng.between(0.3, 0.42) + 0.1 * speed.min(3.0);
                 self.sheet(Particle {
                     vel: Vec3::new(dir.x, 0.0, dir.y) * (speed * 0.4),
                     light: 0.0,
                     ..sheet(Shape::SprayWater, pos, half, WATER, 200, 0.9)
                 });
             }
-            // A horse or a charge sends up a crown as well.
-            if speed > 2.2 {
-                for _ in 0..self.count(0.2) {
-                    self.splash(pos, 0.9 + 0.1 * speed.min(4.0));
-                }
+            // Now and then a crown stands up round the leg, most for a horse
+            // or a charge.
+            if self.chance(speed * 0.35) {
+                self.splash(pos, 0.7 + 0.15 * speed.min(4.0));
             }
         }
     }

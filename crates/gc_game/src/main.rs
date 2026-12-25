@@ -357,6 +357,7 @@ mod viewer;
 mod wall_kit;
 mod wall_lines;
 mod wall_tool;
+mod wreck;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -2147,8 +2148,12 @@ impl Running {
                 (buildings::Aura::Acid, u16::from(r.acid)),
                 (buildings::Aura::Spores, u16::from(r.spored)),
             ];
+            // A worker is no block to frame: a town of them hurried would be a
+            // heap of squares. What harms one still shows.
+            let worker = self.world.is_worker(r.handle);
             for (aura, left) in auras {
-                if left == 0 {
+                let harms = matches!(aura, buildings::Aura::Acid | buildings::Aura::Spores);
+                if left == 0 || (worker && !harms) {
                     continue;
                 }
                 buildings::push_regiment_aura(
@@ -2357,6 +2362,8 @@ impl Running {
                     }
                 }
                 let dirt = self.aftermath.dirt(r.handle);
+                let engine = (self.units.breakers.get(usize::from(r.unit)))
+                    .is_some_and(|b| *b != gc_sim::structures::Breaker::Regiment);
                 // Soldiers at a building they attack face it: blades close
                 // up to the wall and swing at it, archers shoot.
                 let siege = &mut self.siege;
@@ -2464,6 +2471,11 @@ impl Running {
                         }
                         let look = models::look(s.look);
                         let ([wr, wg, wb], tone) = aftermath::worn([cr, cg, cb], look.tone, dirt);
+                        let tone = match tone {
+                            _ if engine => gc_render::TONE_ENGINE,
+                            gc_render::TONE_ENGINE => gc_render::TONE_NEUTRAL + 1,
+                            tone => tone,
+                        };
                         // The rate keeps loops out of step; blows are timed by
                         // their own progress, so it leaves fights alone.
                         let seconds = time * look.rate + s.phase * 4.0;
@@ -2975,8 +2987,11 @@ impl Running {
                     // Forge sparks, and lanterns on the gates and towers of the
                     // viewer's own walled town (an enemy's ring is not for
                     // them to see closed).
-                    let walled = (reveal || look.owner == self.sandbox.side)
-                        && self.world.walled_town(look.owner);
+                    // The realistic look lights every gate and tower, which
+                    // tells nothing.
+                    let walled = gc_render::Renderer::realistic()
+                        || (reveal || look.owner == self.sandbox.side)
+                            && self.world.walled_town(look.owner);
                     ambient::town::emit(
                         look,
                         walled,

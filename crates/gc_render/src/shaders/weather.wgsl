@@ -177,7 +177,7 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
         // Sheets of rain, long across the wind and quick along it.
         let across = vec2<f32>(dot(lifted, WIND_DIR), dot(lifted, vec2<f32>(-WIND_DIR.y, WIND_DIR.x)));
         let sheet = wx(vec2<f32>(across.x / 46.0 - g.misc.y * 0.11, across.y / 130.0)).r;
-        through *= 1.0 - raining * 0.30 * smoothstep(0.46, 0.72, sheet) * (1.0 - exp(-dist * 0.03));
+        through *= 1.0 - raining * 0.17 * smoothstep(0.42, 0.80, sheet) * (1.0 - exp(-dist * 0.03));
     }
     return 1.0 - through;
 }
@@ -192,6 +192,13 @@ fn snow_blanket(xz: vec2<f32>, lying: f32) -> f32 {
     }
     let n = wx(xz / 41.0).b * 0.6 + wx(xz / 9.3 + 0.21).b * 0.4;
     let edge = mix(0.86, 0.02, sqrt(lying));
+    if REAL {
+        // A little snow is a thin crust the grass stands through, ragged and
+        // fading out at its rim; only a lot of it is white to a clean edge.
+        let much = smoothstep(0.12, 0.7, lying);
+        let ragged = n + (wx(xz / 2.7 + 0.37).b - 0.5) * 0.22 * (1.0 - much);
+        return smoothstep(edge, edge + mix(0.34, 0.13, much), ragged) * mix(0.55, 1.0, much);
+    }
     return smoothstep(edge, edge + 0.13, n);
 }
 
