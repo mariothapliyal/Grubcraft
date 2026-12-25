@@ -70,9 +70,11 @@ impl Difficulty {
                 river: RiverUse::Reads,
             },
             Difficulty::Veteran => Knobs {
-                reaction_ticks: 22,
-                orders_per_minute: 30,
-                think_ticks: 8,
+                // Slower than this, it loses its edge over an army that
+                // only charges straight in (docs/18).
+                reaction_ticks: 20,
+                orders_per_minute: 36,
+                think_ticks: 7,
                 doctrines: &Doctrine::ALL,
                 reserve: true,
                 morale_targeting: false,
@@ -105,7 +107,7 @@ impl Difficulty {
                 // Morale targeting aimed at enemies wavering early, which no
                 // longer happens since regiments hold until bloodied; without
                 // it, looking twice as often and closing from 15 tiles, the
-                // General beats the Veteran 64% of the time, docs/18.
+                // General beats the Veteran 65% of the time, docs/18.
                 morale_targeting: false,
                 // Regiments hold until bloodied (docs/05, "Morale"): a
                 // flank charge breaks nobody by shock alone, so cavalry kept
