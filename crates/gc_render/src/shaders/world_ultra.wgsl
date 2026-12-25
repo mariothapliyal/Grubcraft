@@ -424,7 +424,12 @@ struct RockU {
 // (the plane whose relief stands higher takes the pixel, so a diagonal face
 // does not smear one plane into another). The albedo is the kit's own colour.
 fn rock_surface_ultra(layer: i32, p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> RockU {
-    var w = pow(abs(ng), vec3<f32>(4.0));
+    // The planes go by the way the face drawn here lies. The normal is the
+    // whole slope's, smoother than its broken face: by that alone a sheer
+    // facet of a gentle slope took the ground's plane, drawn out into streaks.
+    let face = cross(dpx, dpy);
+    let lies = mix(ng, face / max(length(face), 1e-12) * sign(dot(face, ng) + 1e-12), 0.85);
+    var w = pow(abs(lies), vec3<f32>(4.0));
     w = w / (w.x + w.y + w.z);
     let m = ug_blend(vec2<f32>(p.x + p.y * 0.8, p.z + p.y * 1.3));
     var c0 = vec4<f32>(0.0);
