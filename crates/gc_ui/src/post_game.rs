@@ -16,6 +16,7 @@
 pub use crate::conquest::clock;
 use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
 use crate::hud::rgb;
+use crate::skin::Fade;
 use crate::ui::{ButtonStyle, Press, Ui, theme};
 
 /// Battles listed at most.
@@ -76,6 +77,9 @@ impl BattleRow {
 pub struct PostGame {
     /// "Victory", "Defeat" or "<Side> wins".
     pub headline: String,
+    /// Whether the player won, once their match is won or lost: the head of
+    /// the screen is lit gold or red for it.
+    pub won: Option<bool>,
     /// Match length in seconds.
     pub length_secs: u32,
     /// The players, in the order of each graph's lines.
@@ -157,6 +161,9 @@ pub struct Layout {
     pub next: Rect,
 }
 
+/// The head of the panel where the window has the height for a great title.
+const TALL_HEAD: i32 = 68;
+
 /// The layout for `rows` battle rows (as many as fit are kept).
 pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
     let w = (screen.0 - 32).clamp(320, 1100);
@@ -172,7 +179,7 @@ pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
     let next = Rect::new(back.x - 12 - 220, buttons_y, 220, BUTTON_H);
     let stats = Rect::new(x0, buttons_y - 10 - STATS_H, inner_w, STATS_H);
 
-    let top = panel.y + 52;
+    let top = panel.y + if h >= 640 { TALL_HEAD } else { 52 };
     let bottom = stats.y - 10;
     let col_h = (bottom - top).max(0);
     let left_w = (inner_w - GAP) * 45 / 100;
@@ -268,21 +275,36 @@ impl PostGameScreen {
         ui.draw
             .rect(Rect::new(0, 0, ui.screen.0, ui.screen.1), theme::SCRIM);
         ui.panel(l.panel);
+        let p = l.panel;
+        let ink = match self.data.won {
+            Some(won) => {
+                let light = if won {
+                    [128, 78, 18, 120]
+                } else {
+                    [120, 20, 10, 170]
+                };
+                let head = Rect::new(p.x + 4, p.y + 4, p.w - 8, l.tabs[0].y - p.y + 40);
+                ui.draw.fade(head, Fade::Down, light);
+                if won { theme::GOLD } else { theme::LINEN }
+            }
+            None => theme::GOLD,
+        };
         // Room for the title: the panel less the length text on the right.
-        let room = (l.panel.w - 48 - 160 - 40).max(64);
-        ui.banner(
-            l.panel.x + 8,
-            l.panel.y + 6,
-            2,
-            &fit(&self.data.headline, 2, room),
-        );
+        let room = (p.w - 48 - 160 - 40).max(64);
+        let scale = if l.tabs[0].y - p.y >= TALL_HEAD { 3 } else { 2 };
+        let title = fit(&self.data.headline, scale, room);
+        ui.banner_in(p.x + 8, p.y + 6, scale, &title, ink);
         let length = format!("Match length {}", clock(self.data.length_secs));
         let room = (l.panel.w - 48) / 3;
         ui.label_right(
             l.panel.right() - 24,
             l.panel.y + 14,
             1,
-            theme::INK_MUTED,
+            if self.data.won.is_some() {
+                theme::INK
+            } else {
+                theme::INK_MUTED
+            },
             &fit(&length, 1, room),
         );
 
@@ -586,6 +608,7 @@ mod tests {
         };
         PostGame {
             headline: "Victory".into(),
+            won: Some(true),
             length_secs: 905,
             players,
             sample_secs,
@@ -824,8 +847,8 @@ mod tests {
                 s.select_tab(tab);
                 frame(&mut s, &mut ui, screen, UiInput::default());
                 let l = layout(screen, 5);
-                let banner_w = text_width("Victory", 2) + 40;
-                let banner = Rect::new(l.panel.x + 8, 0, banner_w, l.panel.y + 60);
+                let banner_w = text_width("Victory", 3) + 40;
+                let banner = Rect::new(l.panel.x + 8, 0, banner_w, l.tabs[0].y - 2);
                 let g: Vec<Rect> = glyphs(&ui)
                     .iter()
                     .map(quad_rect)
