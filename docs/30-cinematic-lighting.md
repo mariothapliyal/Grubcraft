@@ -98,6 +98,8 @@ In the realistic look (`GC_REAL`, High and Ultra) the big effects are animated p
 
 **Falling buildings.** Over the pieces a building breaks into (`wreck.rs`): an Ember hall goes up in sparks and fire as its roof comes in, a wall rolls out a ring of dust, a Choir building rings once and is glass, the Concord's let go the souls built into them, and the Brood's burst.
 
+**Hatching.** A cocooned regiment sits in real sacs with a rim of slime; when it hatches the sacs burst and the split husks lie there for a while (`Husks` in `cocoon.rs`; they are cleared when a match is set up or wound back).
+
 **Looking at them.** `GC_STAGE` stands up a scene and has heroes cast, powers used (free in a staged match), regiments storm a building or evolve; `GC_RAZE` brings buildings down; `GC_FILM` steps the clock evenly for a software GPU. All are described at the top of `gc_game/src/dev_views.rs`.
 
 ## Built: a look per land
