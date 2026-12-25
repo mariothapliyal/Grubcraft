@@ -11,7 +11,8 @@ told of. Looks that today's game has no model for (damaged, collapse pieces,
 scenery) get names of their own. The packs are cut by faction and kind (units,
 buildings, walls and works), each under GitHub's 100 MB, with every look of a
 model beside the maps it shares and the Ember men, who share a skeleton and its
-fight library, in one. `--only` writes NAME.ron with those deliveries alone.
+fight library, in one. `--only` writes NAME.ron with those deliveries alone. Without it, OUT must
+hold no other .ron files: an earlier run may have cut the packs otherwise.
 
 Then bake each: gc_artbake --config OUT/x.ron --shared SHARED --out OUT/x.pak
 """
@@ -402,7 +403,7 @@ def main():
     if only:
         write(out / f"{sys.argv[4]}.ron", [e for f in only for e in units.get(f, []) + folders.get(f, [])], sets)
         return
-    write(out / "kept.ron", kept, sets)
+    configs = {"kept": kept}
     men = {f for f, es in units.items() if any(named(e).rstrip(" bc") in EMBER_MEN or named(e) == "Ronin Blades" for e in es)}
     parts = {}
     for folder in sorted({*folders, *units}, key=lambda f: (f not in men, f)):
@@ -421,7 +422,15 @@ def main():
         part[0] += units.get(folder, []) + folders.get(folder, [])
     for name, mine in parts.items():
         for n, (entries, _, _) in enumerate(mine, 1):
-            write(out / (f"{name}-{n}.ron" if len(mine) > 1 else f"{name}.ron"), entries, sets)
+            configs[f"{name}-{n}" if len(mine) > 1 else name] = entries
+    # One left from an earlier cut of the packs would be baked with these, its
+    # models twice in the game.
+    stale = sorted({p.name for p in out.glob("*.ron")} - {f"{name}.ron" for name in configs})
+    if stale:
+        sys.exit(f"{out} holds configs that are not of today's packs, so nothing is written; "
+                 f"move them (and their .pak files) away: {', '.join(stale)}")
+    for name, entries in configs.items():
+        write(out / f"{name}.ron", entries, sets)
     print("no delivery yet, left as they are:", ", ".join(map(named, kept)))
 
 

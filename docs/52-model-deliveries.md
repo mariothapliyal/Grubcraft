@@ -67,7 +67,7 @@ Models whose `textures` are word for word the same share one material, whatever 
 
 ## Memory
 
-The game holds the maps of every pack at once. The whole game is to run in 6 GB, and `gc_artbake` refuses, before it starts, to bake a pack that would bring the maps of all packs together over 1.5 GB (`budget.rs`; a test holds the committed packs to it).
+The game holds the maps of every pack at once. The whole game is to run in 6 GB, and `gc_artbake` refuses, before it starts, to bake a pack that would bring the maps of all packs over what they take today and a little room: 210 MB for the packs in git, 1,700 MB for the revamp's in `assets/revamp`, which take 1,628 MB (`budget.rs`; a test holds the packs that are there to it). A new model that does not fit needs smaller maps, or the limit raised on purpose.
 
 | Side | One material of 3 layers | 235 of them |
 | --- | --- | --- |

@@ -36,6 +36,7 @@ CLOSER = {'Mounted Samurai': (.72, 0, .22), 'Yabusame Riders': (.74, 0, .16), 'W
 TURNED = {'The Daimyo': 22}
 FLIES = {'War Kite', 'Skyglass', 'Drone-Moths', 'Fire Spirit', 'Lantern Wraiths'}
 ALIAS = {'Castle Wall': 'castle_wall', 'Yagura Gatehouse': 'yagura_gatehouse', 'Mounted Samurai': 'mounted-samurai', 'Yabusame Riders': 'yabusame', 'Ember Rocket Cart': 'rocket-cart', 'Chitin Guard': 'chitinguard', 'Mantid Reapers': 'mantid', 'Drone-Moths': 'moths', 'Broodmother Bulk': 'bulk', 'Colossus Maw': 'maw', 'Stone Wall': 'stone_wall', 'Stake Line': 'stakes', 'Cart Barricade': 'barricade', 'Stone Weir': 'weir', 'Bone Stakes': 'stakes', 'Coffin Barricade': 'barricade', 'Ossuary Dam': 'weir', 'Bone Ramp': 'earth-ramp', 'The Queen-in-Waiting': 'queen'}
+DUG = r'Moat$|Ditch$|Channel$'; LINE = DUG + r'|Bank$|Levee$'
 SPAN = dict(ember='bridge', brood='chitin-span', choir='glass-span', concord='bridge')
 def slug(s): return re.sub(r'[^a-z0-9]+', '-', s.lower().replace("'", '')).strip('-')
 def file(f, folder, look=''):
@@ -83,6 +84,10 @@ def parts(n):
     if file(f, k, 'run_b') or n in ('Stake Line', 'Cart Barricade', 'Bone Stakes', 'Coffin Barricade'):
         put(k, '', -.5, t=-90); put(k, 'run_b', .5, t=-90) or put(k, 'b', .5, t=-90) or put(k, '', .5, t=-90)
         put(k, 'post', 0, t=-90); put(k, 'end_post', -1, t=-90); put(k, 'end_post', 1, t=-90); return out
+    if re.search(LINE, n):                   # a length of it with both its ends; a ditch full, as it is once it meets a river
+        full = '_full' if re.search(DUG, n) else ''
+        for x, look, t in ((-1, 'end', -90), (0, '', -90), (1, 'end', 90)): put(k, (look + full.replace('_', '-') if look else full[1:]), x, t=t)
+        return out
     if n in ('Stone Weir', 'Chitin Dam', 'Glass Sluice', 'Ossuary Dam'):
         for x in (-1, 0, 1): put(k, '', x, t=-90)
         return out
@@ -195,11 +200,12 @@ def render(n, ps, png, samples):
     look = Vector((0, math.cos(pitch), -math.sin(pitch))); up = Vector((0, math.sin(pitch), math.cos(pitch))); dg = bpy.context.evaluated_depsgraph_get(); P = []
     for o in body:
         e = o.evaluated_get(dg); me = e.to_mesh(); v = np.empty(len(me.vertices) * 3, 'f'); me.vertices.foreach_get('co', v); M = np.array(e.matrix_world); P.append(v.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]); e.to_mesh_clear()
-    P = np.concatenate(P); wet = bool(re.search(r'Bridge$|Span$|Causeway$|Weir$|Dam$|Sluice$', n)); ground = not bust and not wet and borrowed_model not in FLIES and not ramp
-    if ground and build:                     # foundations are under the ground in the game
-        P = P[P[:, 2] > -.02]
+    P = np.concatenate(P); wet = bool(re.search(DUG + r'|Bridge$|Span$|Causeway$|Weir$|Dam$|Sluice$', n)); ground = not bust and not wet and borrowed_model not in FLIES and not ramp
+    dug = bool(re.search(DUG, n)); low = -.36 if dug else -.02
+    if ground and build or dug:              # foundations are under the ground in the game, and most of a ditch
+        P = P[P[:, 2] > low]
         for m in mats.values():
-            nt = m.node_tree; L = nt.links.new; N = nt.nodes.new; ge = N('ShaderNodeNewGeometry'); s = N('ShaderNodeSeparateXYZ'); L(ge.outputs['Position'], s.inputs[0]); k = N('ShaderNodeMath'); k.operation = 'LESS_THAN'; k.inputs[1].default_value = -.02; L(s.outputs[2], k.inputs[0]); x = N('ShaderNodeMixShader'); L(k.outputs[0], x.inputs[0]); L(nt.nodes['Principled BSDF'].outputs[0], x.inputs[1]); L(N('ShaderNodeBsdfTransparent').outputs[0], x.inputs[2]); L(x.outputs[0], nt.nodes['Material Output'].inputs[0])
+            nt = m.node_tree; L = nt.links.new; N = nt.nodes.new; ge = N('ShaderNodeNewGeometry'); s = N('ShaderNodeSeparateXYZ'); L(ge.outputs['Position'], s.inputs[0]); k = N('ShaderNodeMath'); k.operation = 'LESS_THAN'; k.inputs[1].default_value = low; L(s.outputs[2], k.inputs[0]); x = N('ShaderNodeMixShader'); L(k.outputs[0], x.inputs[0]); L(nt.nodes['Principled BSDF'].outputs[0], x.inputs[1]); L(N('ShaderNodeBsdfTransparent').outputs[0], x.inputs[2]); L(x.outputs[0], nt.nodes['Material Output'].inputs[0])
     X = P[:, 0]; Y = P @ np.array(up); lo = np.array([X.min(), Y.min()]); hi = np.array([X.max(), Y.max()]); mid = (lo + hi) / 2; half = (hi - lo).max() / 2
     if bust:
         J = {b.name: heads.matrix_world @ b.head for b in heads.pose.bones} if heads else {}

@@ -1673,6 +1673,9 @@ impl Running {
             // looks instead, once a window of frames has been timed.
             let scale = auto_resolution.update(0.0, 0.0, None);
             self.renderer.set_world_scale(scale);
+            if govern && preset == gc_ui::settings::GraphicsPreset::Ultra {
+                self.renderer.make_ready_for(gc_render::Tier::High);
+            }
             if govern
                 && self.renderer.gpu_frames() >= resolution::WINDOW_FRAMES
                 && let Some(times) = self.renderer.gpu_times()

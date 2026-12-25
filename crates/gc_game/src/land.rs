@@ -51,12 +51,14 @@ const WANDER: f32 = 2.2;
 /// The land thins to nothing over the last of its reach, this many tiles: the
 /// Clans' and the Concord's, and the Brood's and the Choir's.
 const SETTLED_FRAY: f32 = 4.0;
-const RULED_FRAY: f32 = 2.5;
+const RULED_FRAY: f32 = 1.5;
 /// What a tile of ground costs the spreading land, in tiles of its reach, on
-/// the easiest and the hardest ground. The Brood's and the Choir's land says
-/// where they can build, so it never runs past its reach.
+/// the easiest and the hardest ground.
 const SETTLED_GOING: (f32, f32) = (0.5, 2.6);
-const RULED_GOING: (f32, f32) = (1.0, 1.25);
+/// The Brood's and the Choir's land says where they can build, so it lies as
+/// the simulation measures that: straight from the building's edge, over any
+/// ground. So it is no clean ring, up to this many tiles of it are missing.
+const RULED_RAGGED: f32 = 2.0;
 /// The spread is counted in this many parts of a tile.
 const PARTS: f32 = 256.0;
 /// Ground steeper than this between two tiles, in tiles of height, is a
@@ -78,6 +80,15 @@ pub struct Source {
     pub reach: f32,
     /// The centre of the building it links through, when that is shown too.
     pub linked: Option<Vec2>,
+}
+
+impl Source {
+    /// How far `p` is from the building's edge, in tiles; 0 inside.
+    fn outside(&self, p: Vec2) -> f32 {
+        ((p - self.centre).abs() - self.half)
+            .max(Vec2::ZERO)
+            .length()
+    }
 }
 
 #[derive(Default)]
@@ -296,18 +307,30 @@ fn noise(p: Vec2) -> f32 {
     row(0.0) + (row(1.0) - row(0.0)) * f.y
 }
 
-/// What the tile round `p` costs land of `kind` to cross, in tiles of its
-/// reach: the same every match, in patches of several tiles.
-fn going(kind: u8, p: Vec2) -> f32 {
+/// How hard the ground round `p` is for land to lie on, 0 to 1: the same
+/// every match, in patches of several tiles.
+fn hardness(p: Vec2) -> f32 {
     // Turned off the tiles' axes, so nothing lines up with them.
     let q = Vec2::new(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
     let hard = noise(q / 5.5) * 0.6 + noise(q / 2.1 + 40.0) * 0.4;
-    let (easy, tough) = if ruled(kind) {
-        RULED_GOING
-    } else {
-        SETTLED_GOING
-    };
-    easy + (tough - easy) * smooth(0.25, 0.75, hard)
+    smooth(0.25, 0.75, hard)
+}
+
+/// How much of `RULED_RAGGED` is missing at `p`, 0 to 1: small bays, a tile
+/// or three wide.
+fn bays(p: Vec2) -> f32 {
+    let q = Vec2::new(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+    smooth(0.2, 0.8, noise(q / 3.1 + 17.0) * 0.6 + noise(q / 1.3) * 0.4)
+}
+
+/// What the tile round `p` costs land of `kind` to cross, in tiles of its
+/// reach.
+fn going(kind: u8, p: Vec2) -> f32 {
+    if ruled(kind) {
+        return 1.0;
+    }
+    let (easy, tough) = SETTLED_GOING;
+    easy + (tough - easy) * hardness(p)
 }
 
 /// Whether where land of `kind` lies is the simulation's rule, not only a
@@ -397,8 +420,9 @@ impl Land {
 }
 
 /// Work out where the land is heading: from each source it runs from tile to
-/// tile, spending its reach on the ground it crosses (`going`), and from a
-/// corridor to the building it links through. Where lands meet, the one with
+/// tile, spending its reach on the ground it crosses (`going`; the Brood's and
+/// the Choir's lies on all their reach at once), and from a corridor to the
+/// building it links through. Where lands meet, the one with
 /// the most reach left has the tile. `barred`: the tiles land cannot lie on.
 fn spread(tiles: usize, sources: &[Source], barred: &dyn Fn(usize, usize) -> bool) -> Spread {
     let mut to = Spread {
@@ -431,8 +455,18 @@ fn spread(tiles: usize, sources: &[Source], barred: &dyn Fn(usize, usize) -> boo
         }
     };
     for (n, s) in sources.iter().enumerate() {
-        for (x, y) in tiles_in(s.centre - s.half, s.centre + s.half, tiles) {
-            queue(&mut next, (s.reach * PARTS) as u32, y * tiles + x, n);
+        let own = if ruled(s.kind) { s.reach + 0.5 } else { 0.0 };
+        let pad = s.half + own;
+        for (x, y) in tiles_in(s.centre - pad, s.centre + pad, tiles) {
+            let mut left = s.reach;
+            if ruled(s.kind) {
+                // (A tile is reached by its near side, half a tile before its
+                // middle.)
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                left = own - s.outside(p);
+                left = left.min(s.reach) - RULED_RAGGED * bays(p);
+            }
+            queue(&mut next, (left.max(0.0) * PARTS) as u32, y * tiles + x, n);
         }
         for p in s.linked.iter().flat_map(|&to| corridor(s.centre, to)) {
             if p.min_element() >= 0.0 && p.max_element() < tiles as f32 {
@@ -494,8 +528,7 @@ fn spread(tiles: usize, sources: &[Source], barred: &dyn Fn(usize, usize) -> boo
             let i = y * tiles + x;
             if to.target[i] > 0.0 && to.owner[i] == s.kind {
                 let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let outside = ((p - s.centre).abs() - s.half).max(Vec2::ZERO).length();
-                to.dist[i] = to.dist[i].min(outside);
+                to.dist[i] = to.dist[i].min(s.outside(p));
             }
         }
     }
@@ -574,7 +607,7 @@ mod tests {
         // 2.5 to the edge, 15 of reach: 20 tiles from the centre is bare.
         assert_eq!(texel(&land, 52, 32)[0], 0);
         // Between, it thins and the distance grows.
-        let (near, far) = (texel(&land, 40, 32), texel(&land, 46, 32));
+        let (near, far) = (texel(&land, 40, 32), texel(&land, 49, 32));
         assert!(near[0] > far[0], "{near:?} {far:?}");
         assert!(near[2] < far[2], "{near:?} {far:?}");
     }
@@ -701,12 +734,21 @@ mod tests {
     fn the_brood_s_land_never_runs_past_its_reach() {
         let mut land = Land::default();
         step(&mut land, 64, &[hive()], f32::INFINITY, &|x, _| x == 40);
+        // The whole of where they can build shows but for its last two tiles,
+        // and those are ragged.
+        let (mut shown, mut bare) = (0, 0);
         for (x, y) in tiles_in(Vec2::ZERO, Vec2::splat(64.0), 64) {
-            let outside = (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - 32.0).abs() - 2.5;
-            if outside.max(Vec2::ZERO).length() > 15.5 {
-                assert_eq!(texel(&land, x, y)[0], 0, "{x} {y}");
+            let outside = hive().outside(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+            let cover = texel(&land, x, y)[0];
+            if outside > 15.5 {
+                assert_eq!(cover, 0, "{x} {y}");
+            } else if outside < 13.0 && x != 40 {
+                assert!(cover > 200, "{x} {y}: {cover}");
+            } else if x != 40 && outside > 14.0 {
+                *(if cover > 80 { &mut shown } else { &mut bare }) += 1;
             }
         }
+        assert!(shown > 20 && bare > 20, "{shown} shown, {bare} bare");
         // Over the river, not on it.
         assert_eq!(texel(&land, 40, 32)[0], 0);
         assert!(texel(&land, 42, 32)[0] > 0);

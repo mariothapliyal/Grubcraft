@@ -110,7 +110,7 @@ On a MacBook with an M4 (2560x1520, `classic-wild`, governor and vsync off, whol
 
 A bank of Gut Fog that fills the view adds about 1.3 ms on Balanced and 2.1 ms on Ultra there (`land-mixed`; the fog of war was lifted only in the view with the bank, so part of that is not the fog's). The edge of a wood with tall crops and four regiments by a river is the dearest view timed: 28 to 30 ms on Ultra and 17 ms on Balanced (one run each), about the same with the river open or frozen. A dam with a low river below it is 19 to 20 ms on Ultra.
 
-The ground's and the scenery's shaders have the tier written in (`rock::at_tier`), so the tiers do not share pipelines: another tier's are made the first time it is drawn, a hitch, and the last one's are kept, so the governor's steps between Ultra and High pay it once.
+The ground's and the scenery's shaders have the tier written in (`rock::at_tier`), so the tiers do not share pipelines: another tier's are made the first time it is drawn, a hitch, and the last one's are kept. On Ultra with the governor on, High's are made at the start of play on a thread of their own (`Renderer::make_ready_for`), so its first step down is no hitch either.
 
 What each dial saves, from Ultra on the Ember base, one at a time to Battery's value: the drawn size 22%, the extras 16%, the figures' detail 11%, the plants 7% and the blades 3% (both inside the noise there); texture size saves memory, not time. Tried and not kept, because they saved nothing past the noise: one shadow tap in place of eight, no cloud shadows, one ground layer in place of three (5%).
 

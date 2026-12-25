@@ -338,7 +338,8 @@ fn the_world_beside_opaque_interface_looks_the_same() {
             for (i, (p, q)) in whole.chunks_exact(4).zip(cut.chunks_exact(4)).enumerate() {
                 let (x, y) = ((i as u32 % WIDTH) as f32, (i as u32 / WIDTH) as f32);
                 let inside = (rects.iter()).any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3]);
-                let apart = p.iter().zip(q).any(|(&a, &b)| a.abs_diff(b) > 2);
+                // (A trace of the glow of a fire under the interface goes.)
+                let apart = p.iter().zip(q).any(|(&a, &b)| a.abs_diff(b) > 3);
                 match inside {
                     true => hidden += usize::from(apart),
                     false => beside += usize::from(apart),
