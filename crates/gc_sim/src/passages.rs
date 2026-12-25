@@ -699,6 +699,8 @@ pub(crate) struct Pass {
     deep: Fx,
     /// The mouth it goes in at and the point before that.
     way_in: [FxVec2; 2],
+    /// The point past the mouth it goes out at.
+    way_out: FxVec2,
     /// How far it is from where it should be across the way: to its right
     /// when positive.
     pub(crate) aside: Fx,
@@ -787,9 +789,10 @@ impl Pass {
     }
 
     /// `point` of its way, on its own side when friends come the other way
-    /// (until it is out: what is next on its way may be a corner).
+    /// (once it is out, only as far as `way_out`: what is next on its way
+    /// may be a corner).
     pub(crate) fn in_lane(&self, point: FxVec2) -> FxVec2 {
-        if self.left > Fx::ZERO {
+        if self.left > Fx::ZERO || point == self.way_out {
             point + right_of(self.run) * self.lane
         } else {
             point
@@ -904,7 +907,9 @@ impl Filing {
             for &(which, at, deep, j) in &self.fighting {
                 let p = &passages[usize::from(which)];
                 let left = if me.exit == 1 { p.length() - at } else { at };
-                if which == me.which && me.near() && left < me.left && friend(j as usize) {
+                // (One off the end `me` goes out at, facing in, lets it out.)
+                let before = left > Fx::ZERO && left < me.left;
+                if which == me.which && me.near() && before && friend(j as usize) {
                     me.room = me.room.min(me.left - left - me.deep - deep - GAP);
                 }
             }
@@ -1012,6 +1017,7 @@ fn pass_of(
             left,
             to_mouth: left - p.length(),
             way_in: [p.mouths[1 - exit].0, p.before[1 - exit]],
+            way_out: p.before[exit],
             deep: close_up(half_depth(regs, units, i, files.min(regs.files[i])), CLOSED),
             aside: -right,
             lane: Fx::ZERO,

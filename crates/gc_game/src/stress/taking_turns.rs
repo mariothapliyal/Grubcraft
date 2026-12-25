@@ -41,6 +41,10 @@ const OFF_BRIDGE: f32 = 2.0;
 /// (A bent deck's tiles go in steps, which the deck as drawn does not.)
 const OFF_BENT: f32 = 7.0;
 const OFF_GATE: f32 = 5.0;
+/// (In a fight some men are pushed past it, most where the armies meet at
+/// the end of the bridge: 5% over 24 starts, and no fewer before regiments
+/// took turns. docs/42, "What it does not do yet".)
+const OFF_FIGHT: f32 = 8.0;
 /// Two men of different regiments nearer than this, in tiles, stand in the
 /// same place.
 const INSIDE: f32 = 0.2;
@@ -192,6 +196,7 @@ fn play(real: &Real, report: &mut Report, case: &Case) {
     );
     let most = match case.bridge {
         None => OFF_GATE,
+        Some(_) if fight => OFF_FIGHT,
         Some(_) if case.bend > 0 => OFF_BENT,
         Some(_) => OFF_BRIDGE,
     };

@@ -1198,7 +1198,8 @@ number changed.
 5. **Fighting.** Regiments behind a fight on the deck stand behind it
    instead of walking into it. So they do behind one that has beaten its
    foe and stands there with another in sight within 10 tiles, and behind
-   one just off the end of the deck that faces in, its front ranks on it.
+   one just off the end of the deck that faces in, its front ranks on it
+   (which lets out those coming off at that end).
 6. **Brigades.** Members leave their place in the brigade 16 tiles before
    a mouth, so the brigade doesn't pull its wings over the water.
 7. **Drawing** (`gc_game::puppets`). The block on screen is bent along
@@ -1260,23 +1261,23 @@ Before and after, `STRESS=taking-turns` and the scenarios named:
 |---|---|---|
 | 4-wide bridge, one way | 23.2 s (was over 33 s) | 0% (was 7%) |
 | 3-wide bridge, one way | 24.6 s (was 32.5 s) | 0% (was 14%) |
-| 4-wide bridge, both ways | 27.5 s (was 38.0 s) | 0% (was 33%) |
-| 3-wide bridge, both ways | 27.1 s (was 35.5 s) | 0.6% (was 30%) |
+| 4-wide bridge, both ways | 26.7 s (was 38.0 s) | 0% (was 33%) |
+| 3-wide bridge, both ways | 26.9 s (was 35.5 s) | 0.6% (was 30%) |
 | Bent 4-wide bridge, one way | 27.8 s | 0% |
-| Bent 4-wide bridge, both ways | 29.8 s | 0.1% |
-| Gate, both ways | 26.6 s (was 31.9 s) | 0% (was 17%) |
-| 4-wide bridge, 4 fights | | 0.9% (one fight was 13%) |
+| Bent 4-wide bridge, both ways | 29.9 s | 0.1% |
+| Gate, both ways | 26.2 s (was 31.9 s) | 0% (was 17%) |
+| 4-wide bridge, 4 fights | | 0.7% (one fight was 13%) |
 | 3-wide bridge, 4 fights | | 0.2% (one fight was 18%) |
 | `gate` (200 soldiers) | 21.2 s (was 20.6 s) | |
-| `dam-walkway`, both ways | 34.5 s (was 35.2 s) | |
-| `bridge-flood-armies` | 33.7 s (was 34.3 s) | |
+| `dam-walkway`, both ways | 34.0 s (was 35.2 s) | |
+| `bridge-flood-armies` | 32.8 s (was 34.3 s) | |
 | `army-bridge` (16 regiments, 2 wide) | 32.0 s (was 31.5 s) | |
 | `army-gate` (48 regiments, one gate) | 68.9 s (was 49.1 s) | |
 
 A fight goes very differently with where the armies meet, so the
 scenario plays each from four starts and judges them together. Played
-from 24 starts, the men inside another regiment average 0.5% on a 4-wide
-bridge and 0.9% on a 3-wide one; the worst single fight had 7.9%. What is
+from 24 starts, the men inside another regiment average 0.9% on a 4-wide
+bridge and 0.8% on a 3-wide one; the worst single fight had 4.8%. What is
 left is mostly one to four men, where the front rank of one regiment
 touches the rear rank of the one before it.
 
@@ -1291,9 +1292,10 @@ touches the rear rank of the one before it.
   another 15 s to reach its place. More gates are the answer in play.
 - Openings more than 6 tiles wide (a wall its own side walks through)
   have no turns either: there is room.
-- Where a fight settles at the very end of a bridge, some men at the ends
-  of the ranks stand beside the deck, over the water: a regiment that is
-  fighting doesn't narrow. In most fights it is few or none, in the worst
-  of 24 it was over 40% of those at the river. It was so before too.
+- In a fight on a bridge some men stand past the deck's edge, over the
+  water: 5% over 24 fights, most where the armies meet at the very end of
+  the bridge (up to a third of those at the river). It was so before too.
+  Letting a regiment narrow while it fights was tried: it got no better
+  (6 to 7%), so its frontage is not the cause. Still to be found.
 - Fords and narrow streets are not passages: there regiments still trail
   and push as before.

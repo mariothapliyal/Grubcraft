@@ -2845,9 +2845,9 @@ impl Regiments {
                 }
                 let stepped = (self.position[i] - was).dot(dir).max(Fx::ZERO);
                 self.set_keep(i, KEEP_STEPPED, stepped > Fx::ZERO);
-                // (Hurrying over the open ground at either end is no charge.)
+                // (Hurrying out of the way of those behind is no charge.)
                 let run = match turns {
-                    Some(p) if p.hurries() && !p.narrow() => stepped.min(full),
+                    Some(p) if p.hurries() => stepped.min(full),
                     _ => stepped,
                 };
                 self.momentum[i] = ease_momentum(coasting, hundredths_per_second(run));
