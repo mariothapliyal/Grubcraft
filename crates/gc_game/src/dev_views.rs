@@ -122,6 +122,14 @@ enum Act {
     Evolve(String),
 }
 
+/// What a player starts with: enough for anything in a `GC_STAGE` scene.
+pub(crate) fn staged_store(store: (u32, u32)) -> (u32, u32) {
+    match std::env::var_os("GC_STAGE") {
+        Some(_) => (5000, 5000),
+        None => store,
+    }
+}
+
 /// `p` as a staged scene has it: free, so it can be looked at. (Never for an
 /// online match, whose players must all have the same rules.)
 pub(crate) fn staged_power(p: gc_sim::PowerStats) -> gc_sim::PowerStats {
@@ -363,9 +371,15 @@ impl Running {
             Act::Evolve(into) => (self.units.names.iter())
                 .position(|n| n == into)
                 .zip(regiment)
-                .map(|(into, r)| Command::Evolve {
-                    regiment: r.0,
-                    into: into as gc_sim::UnitId,
+                .map(|(into, r)| {
+                    let into = into as gc_sim::UnitId;
+                    if let Err(why) = self.world.can_evolve(part.player, r.0, into) {
+                        eprintln!("GC_STAGE: {} can't evolve: {why:?}", part.name);
+                    }
+                    Command::Evolve {
+                        regiment: r.0,
+                        into,
+                    }
                 }),
         };
         match command {

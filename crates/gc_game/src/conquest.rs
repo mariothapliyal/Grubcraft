@@ -499,7 +499,7 @@ pub fn plan_with(
     let mut start = [(0, 0); MAX_PARTIES];
     let mut meters = [Meter::NotBuilt; MAX_PARTIES];
     for ((s, m), &f) in start.iter_mut().zip(&mut meters).zip(factions) {
-        *s = start_stores(f);
+        *s = crate::dev_views::staged_store(start_stores(f));
         *m = faction_meter(data, f);
     }
     let mut camps = crate::creeps::camps_of(data, map);

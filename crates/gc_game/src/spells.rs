@@ -1181,7 +1181,7 @@ impl Live {
                 }
                 if b.at(t, 0.0) {
                     b.fx.flash(at + chest, GLASS, 8.0, 2.4, 0.5, 4.0);
-                    b.fx.dust_burst(at, 2.0, 8.0, EARTH);
+                    b.fx.dust_cloud(at, 1.4, 3.0, [198, 194, 210]);
                 }
                 b.pillar(at, 9.0, 1.4, c, t, 1.0 - smooth(0.3, 1.3, t));
                 let hum = self.from + Vec3::Y * 1.4;
@@ -1208,7 +1208,7 @@ impl Live {
                     b.wave(at, 14.0, c, t, starts, 0.8);
                     if b.at(t, starts) {
                         b.fx.flash(at + chest, GLASS, 14.0, 2.4, 0.5, 9.0);
-                        b.fx.dust_burst(at, 3.0, 12.0, EARTH);
+                        b.fx.dust_cloud(at, 1.8, 4.0, [198, 194, 210]);
                     }
                 }
                 let k = swell(t, 0.2, 2.6, 1.0);
