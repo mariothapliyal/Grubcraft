@@ -506,7 +506,7 @@ impl ApplicationHandler for App {
                             r.sandbox.dirty = true;
                         }
                         _ if raw == KeyCode::KeyC && down && !event.repeat && r.sandbox_tools() => {
-                            r.sandbox.page.toggle(SandboxPage::Credits);
+                            r.sandbox.page.turn_credits();
                             r.sandbox.dirty = true;
                         }
                         KeyCode::KeyH
