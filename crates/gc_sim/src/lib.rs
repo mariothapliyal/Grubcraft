@@ -62,6 +62,7 @@ pub mod honor;
 pub mod ice;
 pub mod items;
 pub mod larvae;
+pub mod lines;
 pub mod manning;
 pub mod moats;
 pub mod morale;
@@ -512,7 +513,7 @@ pub struct UnitStats {
     pub discipline: bool,
     /// What it does that these numbers don't say, and what it is to others
     /// that do: the bits of [`tricks`].
-    pub tricks: u32,
+    pub tricks: u64,
 }
 
 impl UnitStats {
@@ -563,9 +564,7 @@ impl UnitStats {
             h.u8(self.mass as u8);
             h.u8(self.weapons());
         }
-        if self.tricks != 0 {
-            h.u32(self.tricks);
-        }
+        tricks::hash_into(self.tricks, h);
     }
 
     /// The weapon flags as `WEAPON_*` bits.
@@ -4860,28 +4859,31 @@ impl World {
         self.vision.fogged()
     }
 
-    /// Where `party`'s side can see in fog of war, as circles (centre and
-    /// radius, in tiles) into `out`, which is cleared first: a circle round
-    /// each of the side's regiments and buildings, reaching as far as it
-    /// sees straight out from its longer sides. For the game's drawing of
-    /// the fog; the simulation's own sight is edge to edge, so it reaches a
-    /// little further at the corners and less off the short sides.
-    pub fn sight(&self, party: PlayerId, out: &mut Vec<(FxVec2, Fx)>) {
+    /// Where `party`'s side looks round from in fog of war, into `out`,
+    /// which is cleared first: one [`lines::Look`] for each of the side's
+    /// regiments and buildings, reaching as far as it sees straight out
+    /// from its longer sides, and for each rumour. The simulation's own
+    /// sight is edge to edge, so it reaches a little further at the corners
+    /// and less off the short sides.
+    pub fn looks(&self, party: PlayerId, out: &mut Vec<lines::Look>) {
         out.clear();
         let friend = |owner| !self.stances.hostile(party, owner);
-        // Round a block: as far as its sight reaches straight out from its
-        // longer sides.
-        let round =
-            |b: combat::Block, sight: Fx| (b.centre, sight + b.half_width.max(b.half_depth));
+        let round = |b: combat::Block, sight: Fx, eyes| lines::Look {
+            at: b.centre,
+            reach: sight + b.half_width.max(b.half_depth),
+            eyes,
+        };
         let regs = &self.regiments;
         for i in (0..regs.alive.len()).filter(|&i| regs.alive[i] && friend(regs.owner[i])) {
+            let unit = &self.units[usize::from(regs.unit[i])];
             out.push(round(
                 combat::Block::of(regs, &self.units, i),
-                self.vision.sight(&self.units[usize::from(regs.unit[i])]),
+                self.vision.sight(unit),
+                Some(lines::eyes_of(unit)),
             ));
         }
         let posts = self.vision.posts().filter(|&(owner, ..)| friend(owner));
-        out.extend(posts.map(|(_, block, sight)| round(block, sight)));
+        out.extend(posts.map(|(_, block, sight, eyes)| round(block, sight, eyes)));
     }
 
     /// Whether `party` may go after regiment `h`: it sees it, or only the
@@ -4972,12 +4974,14 @@ impl World {
         verdict::holding_the_field(&self.regiments, &self.stances, &self.vision)
     }
 
-    /// Whether cover hides regiment `h` from every enemy of its owner (see
-    /// [`vision`]; being out of sight in fog of war is not hiding).
+    /// Whether cover or the lie of the land hides regiment `h` from every
+    /// enemy of its owner (see [`vision`]; being out of reach in fog of war
+    /// is not hiding).
     pub fn hidden(&self, h: RegimentHandle) -> bool {
-        self.regiments
-            .resolve(h)
-            .is_some_and(|i| self.vision.hidden(i, self.regiments.owner[i]))
+        self.regiments.resolve(h).is_some_and(|i| {
+            let owner = self.regiments.owner[i];
+            self.vision.hidden(i, owner) || self.vision.in_dead_ground(i, owner)
+        })
     }
 
     /// Whether regiment `h` is caught off guard by an ambush: its blows deal

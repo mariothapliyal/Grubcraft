@@ -482,7 +482,7 @@ fn the_stitched_take_up_the_dead_they_stand_on() {
 }
 
 /// Unit type `unit` has these tricks from now.
-fn trick(w: &mut World, unit: u16, tricks: u32) {
+fn trick(w: &mut World, unit: u16, tricks: u64) {
     w.units[usize::from(unit)].tricks = tricks;
 }
 

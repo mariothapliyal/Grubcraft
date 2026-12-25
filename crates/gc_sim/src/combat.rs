@@ -727,7 +727,7 @@ struct Volleys {
     kind: Vec<TowerShot>,
     /// What the regiment that loosed it does besides ([`UnitStats::tricks`]):
     /// a salvo bursts and acid sticks though its shooters fell meanwhile.
-    tricks: Vec<u32>,
+    tricks: Vec<u64>,
     free: Vec<u32>,
 }
 
@@ -759,7 +759,7 @@ struct Fall {
     tower: bool,
     kind: TowerShot,
     /// See [`Shot::tricks`].
-    tricks: u32,
+    tricks: u64,
 }
 
 /// Parts of a hit point a shot's damage is counted in.
@@ -783,7 +783,7 @@ pub(crate) struct Shot {
     /// What it is (arrows for any regiment's).
     pub kind: TowerShot,
     /// The shooter's [`UnitStats::tricks`] (none for a tower).
-    pub tricks: u32,
+    pub tricks: u64,
 }
 
 /// One volley in flight, for presentation.
@@ -3995,9 +3995,7 @@ impl Combat {
             h.u16(v.shots[i]);
             h.u32(v.damage[i]);
             h.u8(v.accuracy[i]);
-            if v.tricks[i] != 0 {
-                h.u32(v.tricks[i]);
-            }
+            tricks::hash_into(v.tricks[i], h);
             if let Shooter::Tower(t) = v.shooter[i] {
                 h.u32(t.index);
                 h.u16(t.generation);

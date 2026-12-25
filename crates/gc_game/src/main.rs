@@ -818,6 +818,9 @@ const _: () = {
         s::STITCHED,
         s::DEVOUR,
         s::KIAI,
+        s::SCOUT,
+        s::STEALTHY,
+        s::ANTENNAE,
     ];
     let mut k = 0;
     while k < bits.len() {
@@ -827,6 +830,7 @@ const _: () = {
     assert!(bits.len() == d::BY_NAME.len() && d::ALL == s::ALL);
     assert!(d::ARMOURED == s::ARMOURED && d::MONSTER == s::MONSTER);
     assert!(d::AIR == s::AIR && d::CRYSTAL == s::CRYSTAL && d::ENGINE == s::ENGINE);
+    assert!(d::TALL == s::TALL);
 };
 
 /// A road preview: (points, shift, alt, waypoints, the last leg's moves).

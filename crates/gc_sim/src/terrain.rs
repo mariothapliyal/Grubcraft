@@ -394,7 +394,7 @@ pub(crate) fn index_in(side: i32, x: i32, y: i32) -> Option<usize> {
 }
 
 impl Terrain {
-    pub(crate) fn new(ground: &Ground, map_tiles: u32) -> Terrain {
+    pub fn new(ground: &Ground, map_tiles: u32) -> Terrain {
         let n = map_tiles as usize;
         let (cover_tiles, cover) = if n > 0 && ground.cover.len() == n * n {
             (map_tiles as i32, ground.cover.to_vec())
@@ -709,7 +709,12 @@ impl Terrain {
 
     /// What covers the tile `p` is on (open off the map or with no cover).
     pub fn cover(&self, p: FxVec2) -> Cover {
-        self.tile_of(p.x.floor_int(), p.y.floor_int())
+        self.cover_at(p.x.floor_int(), p.y.floor_int())
+    }
+
+    /// What covers tile `(x, y)` (open off the map or with no cover).
+    pub(crate) fn cover_at(&self, x: i32, y: i32) -> Cover {
+        self.tile_of(x, y)
             .map_or(Cover::Open, |i| Cover::from_u8(self.cover[i]))
     }
 
@@ -721,11 +726,15 @@ impl Terrain {
     /// Ground height at `p`, in [`HEIGHT_UNITS`] per tile: the height of the
     /// tile `p` is on (0 on flat ground).
     pub fn height(&self, p: FxVec2) -> i32 {
+        self.tile_height(p.x.floor_int(), p.y.floor_int())
+    }
+
+    /// Ground height of tile `(x, y)`, or of the nearest on the map.
+    pub(crate) fn tile_height(&self, x: i32, y: i32) -> i32 {
         if self.tiles == 0 {
             return 0;
         }
-        let x = p.x.floor_int().clamp(0, self.tiles - 1);
-        let y = p.y.floor_int().clamp(0, self.tiles - 1);
+        let (x, y) = (x.clamp(0, self.tiles - 1), y.clamp(0, self.tiles - 1));
         i32::from(self.height[(y * self.tiles + x) as usize])
     }
 

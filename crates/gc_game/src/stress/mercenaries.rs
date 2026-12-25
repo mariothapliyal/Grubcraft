@@ -158,11 +158,11 @@ fn run(real: &Real, report: &mut Report) {
             "a rumour shows an enemy regiment hidden in the fog",
             !world.fog() || (hidden_before && seen),
         );
-        let mut circles = Vec::new();
-        world.sight(0, &mut circles);
+        let mut looks = Vec::new();
+        world.looks(0, &mut looks);
         report.check(
             "the rumour's circle is in the side's sight",
-            !world.fog() || circles.iter().any(|&(c, _)| (c - far).length_sq_raw() == 0),
+            !world.fog() || looks.iter().any(|l| (l.at - far).length_sq_raw() == 0),
         );
         report.check(
             "a second rumour waits its turn",

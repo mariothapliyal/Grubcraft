@@ -2,7 +2,7 @@
 //! docs/50-next-level.md, wave 6b): the abilities the rosters give
 //! regiments that work by themselves, with no order from the player.
 //!
-//! [`UnitStats::tricks`] is a set of `u32` bits, as the baked unit tables
+//! [`UnitStats::tricks`] is a set of `u64` bits, as the baked unit tables
 //! hold it: the tricks a unit has, and above [`TARGETS`] what it is to
 //! those of others (armoured, a monster, in the air, crystal). The rules
 //! run where the thing they change is worked out:
@@ -16,7 +16,8 @@
 //!   does at once, and [`SWARM`] feels casualties less and a fallen hero
 //!   more;
 //! - buildings ([`crate::structures`]): [`SONIC_BEAM`] and [`REPOSSESS`];
-//! - sight ([`crate::vision`]): [`HIGH_WATCH`];
+//! - sight ([`crate::vision`]): [`HIGH_WATCH`], [`SCOUT`], [`ANTENNAE`],
+//!   [`STEALTHY`] and [`TALL`];
 //! - once a second here: [`MENDING`] and [`TUNING`] heal, [`STITCHED`] and
 //!   [`DEVOUR`] eat, and [`KIAI`] is shouted; and at each death,
 //!   [`SHATTER`] bursts.
@@ -32,70 +33,92 @@ use crate::heroes::full_hp;
 use crate::regiments::Regiments;
 use crate::research::{Effect, Lore};
 use crate::vision::Vision;
-use crate::{Stances, TICKS_PER_SECOND, UnitStats, World, morale};
+use crate::{Stances, StateHasher, TICKS_PER_SECOND, UnitStats, World, morale};
 
 /// Enemies within [`TERROR_TILES`] lose [`TERROR_DRAIN`] a second, and a
 /// regiment it charges [`TERROR_SHOCK`] at once.
-pub const TERROR: u32 = 1 << 0;
+pub const TERROR: u64 = 1 << 0;
 /// Enemies within [`DREAD_TILES`] lose [`DREAD_DRAIN`] a second.
-pub const DREAD_LIGHT: u32 = 1 << 1;
+pub const DREAD_LIGHT: u64 = 1 << 1;
 /// Its blows on a broken regiment do [`RIDE_DOWN_PERCENT`].
-pub const RIDE_DOWN: u32 = 1 << 2;
+pub const RIDE_DOWN: u64 = 1 << 2;
 /// Blows and shots on its flank and rear do 120% and 140%.
-pub const UNFEELING: u32 = 1 << 3;
+pub const UNFEELING: u64 = 1 << 3;
 /// Its volleys do [`AUDIT_PERCENT`] to [`ARMOURED`] targets.
-pub const AUDIT: u32 = 1 << 4;
+pub const AUDIT: u64 = 1 << 4;
 /// Its blows do [`SCYTHING_PERCENT`] to a [`MONSTER`].
-pub const SCYTHING: u32 = 1 << 5;
+pub const SCYTHING: u64 = 1 << 5;
 /// Its volleys do [`GLINT_PERCENT`] to targets in the [`AIR`].
-pub const GLINT: u32 = 1 << 6;
+pub const GLINT: u64 = 1 << 6;
 /// It hits buildings for [`SONIC_PERCENT`].
-pub const SONIC_BEAM: u32 = 1 << 7;
+pub const SONIC_BEAM: u64 = 1 << 7;
 /// A regiment its volleys hurt defends worse (see [`hit_by`]).
-pub const ACID: u32 = 1 << 8;
+pub const ACID: u64 = 1 << 8;
 /// A regiment its volleys hurt shoots worse (see [`hit_by`]).
-pub const SPORES: u32 = 1 << 9;
+pub const SPORES: u64 = 1 << 9;
 /// A regiment its volleys hurt loses [`SCREAMING_SHOCK`].
-pub const SCREAMING: u32 = 1 << 10;
+pub const SCREAMING: u64 = 1 << 10;
 /// Each of its dead bursts for [`SHATTER_HP`] on the enemies beside it.
-pub const SHATTER: u32 = 1 << 11;
+pub const SHATTER: u64 = 1 << 11;
 /// It takes back [`REPOSSESS_PERCENT`] of the Grub price of what it tears
 /// down, blow by blow.
-pub const REPOSSESS: u32 = 1 << 12;
+pub const REPOSSESS: u64 = 1 << 12;
 /// It feels [`SWARM_CASUALTY_PERCENT`] of its casualties, and
 /// [`SWARM_HERO_PERCENT`] of its side's hero falling.
-pub const SWARM: u32 = 1 << 13;
+pub const SWARM: u64 = 1 << 13;
 /// In fog of war it sees [`HIGH_SIGHT`] tiles.
-pub const HIGH_WATCH: u32 = 1 << 14;
+pub const HIGH_WATCH: u64 = 1 << 14;
 /// Friends within [`MENDING_TILES`] who aren't fighting heal.
-pub const MENDING: u32 = 1 << 15;
+pub const MENDING: u64 = 1 << 15;
 /// Friends of [`CRYSTAL`] within [`TUNING_TILES`] heal.
-pub const TUNING: u32 = 1 << 16;
+pub const TUNING: u64 = 1 << 16;
 /// Its volleys burst over [`SALVO_BURST`], friends and all, and can't be
 /// aimed within [`SALVO_NEAREST`].
-pub const SALVO: u32 = 1 << 17;
+pub const SALVO: u64 = 1 << 17;
 /// It heals [`STITCHED_HP`] for each corpse it stands on.
-pub const STITCHED: u32 = 1 << 18;
+pub const STITCHED: u64 = 1 << 18;
 /// Every [`DEVOUR_TICKS`] it swallows [`DEVOURED`] of the regiment it
 /// fights.
-pub const DEVOUR: u32 = 1 << 19;
+pub const DEVOUR: u64 = 1 << 19;
 /// Once it fights, and every [`KIAI_TICKS`] after, it shouts.
-pub const KIAI: u32 = 1 << 20;
+pub const KIAI: u64 = 1 << 20;
 
 /// The bits from here up say what a unit is, not what it does.
 pub const TARGETS: u32 = 24;
 /// Heavy foot or cavalry.
-pub const ARMOURED: u32 = 1 << TARGETS;
-pub const MONSTER: u32 = 1 << (TARGETS + 1);
-pub const AIR: u32 = 1 << (TARGETS + 2);
+pub const ARMOURED: u64 = 1 << TARGETS;
+pub const MONSTER: u64 = 1 << (TARGETS + 1);
+pub const AIR: u64 = 1 << (TARGETS + 2);
 /// One of the Choir's crystal regiments.
-pub const CRYSTAL: u32 = 1 << (TARGETS + 3);
+pub const CRYSTAL: u64 = 1 << (TARGETS + 3);
 /// A siege weapon or artillery piece: arrows do [`ENGINE_ARROW_PERCENT`]
 /// to it and blades [`ENGINE_BLADE_PERCENT`], and its crew never runs (see [`crate::morale`]).
-pub const ENGINE: u32 = 1 << (TARGETS + 4);
+pub const ENGINE: u64 = 1 << (TARGETS + 4);
+
+/// It spots a regiment hidden in cover or the dark from
+/// [`SCOUT_PERCENT`] of the usual distance.
+pub const SCOUT: u64 = 1 << 32;
+/// Hidden, it is spotted only from [`STEALTHY_PERCENT`] of the usual
+/// distance, and tall grass hides it on the march too.
+pub const STEALTHY: u64 = 1 << 33;
+/// It finds whoever hides within [`ANTENNAE_TILES`], however well.
+pub const ANTENNAE: u64 = 1 << 34;
+/// Riders, monsters and siege weapons: grass doesn't hide them, a wood
+/// hides them only from beyond [`TALL_PERCENT`] of the usual distance, and
+/// they see, and are seen, over lower rises (see [`crate::lines`]).
+pub const TALL: u64 = 1 << 35;
 
 /// Every bit that means something.
-pub const ALL: u32 = ((KIAI << 1) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL | ENGINE;
+pub const ALL: u64 = ((KIAI << 1) - 1)
+    | ARMOURED
+    | MONSTER
+    | AIR
+    | CRYSTAL
+    | ENGINE
+    | SCOUT
+    | STEALTHY
+    | ANTENNAE
+    | TALL;
 
 /// How near [`TERROR`] is felt, edge to edge, in tiles.
 pub const TERROR_TILES: i32 = 10;
@@ -137,6 +160,10 @@ pub const SWARM_HERO_PERCENT: i16 = 150;
 /// How far [`HIGH_WATCH`] sees in fog of war, in tiles (others:
 /// [`crate::vision::SIGHT`]).
 pub const HIGH_SIGHT: Fx = Fx::from_int(44);
+pub const SCOUT_PERCENT: i32 = 200;
+pub const STEALTHY_PERCENT: i32 = 50;
+pub const TALL_PERCENT: i32 = 150;
+pub const ANTENNAE_TILES: Fx = Fx::from_int(10);
 pub const MENDING_TILES: i32 = 6;
 /// Seconds between the hit points [`MENDING`] gives each wounded man.
 pub const MENDING_SECONDS: u32 = 5;
@@ -181,9 +208,20 @@ pub enum Trick {
     Devour,
 }
 
+/// Hash a set of tricks: nothing for none, and the upper half only when it
+/// is in use, so what was recorded before it was hashes as it did.
+pub(crate) fn hash_into(tricks: u64, h: &mut StateHasher) {
+    if tricks != 0 {
+        h.u32(tricks as u32);
+        if tricks >> 32 != 0 {
+            h.u32((tricks >> 32) as u32);
+        }
+    }
+}
+
 impl UnitStats {
     /// Whether it has any of these `tricks`, or is any of these targets.
-    pub fn has(&self, tricks: u32) -> bool {
+    pub fn has(&self, tricks: u64) -> bool {
         self.tricks & tricks != 0
     }
 
@@ -263,7 +301,7 @@ pub(crate) fn side_percent(d: &UnitStats, lore: Lore, side: Side) -> u64 {
 
 /// Regiment `j` was hurt by a volley of a unit with `tricks`: what else
 /// the volley leaves on it.
-pub(crate) fn hit_by(regs: &mut Regiments, j: usize, tricks: u32) {
+pub(crate) fn hit_by(regs: &mut Regiments, j: usize, tricks: u64) {
     if tricks & ACID != 0 {
         regs.acid[j] = if regs.acid_left[j] > 0 {
             (regs.acid[j] + 1).min(ACID_COATS)
@@ -312,7 +350,7 @@ impl Regiments {
 }
 
 /// Every trick and target among the regiments on the field.
-pub(crate) fn in_play(regs: &Regiments, units: &[UnitStats]) -> u32 {
+pub(crate) fn in_play(regs: &Regiments, units: &[UnitStats]) -> u64 {
     (0..regs.alive.len())
         .filter(|&i| regs.alive[i])
         .fold(0, |bits, i| bits | units[usize::from(regs.unit[i])].tricks)
@@ -327,7 +365,7 @@ fn near(
     units: &[UnitStats],
     stances: &Stances,
     i: usize,
-    (trick, tiles, whose): (u32, i32, Whose),
+    (trick, tiles, whose): (u64, i32, Whose),
     counts: impl Fn(usize) -> bool,
 ) -> bool {
     let at = placement!(regs, stances);
@@ -357,7 +395,7 @@ pub(crate) fn fear(
     stances: &Stances,
     vision: &Vision,
     i: usize,
-    play: u32,
+    play: u64,
 ) -> i32 {
     if play & (TERROR | DREAD_LIGHT) == 0
         || units[usize::from(regs.unit[i])].has(TERROR | DREAD_LIGHT)
@@ -510,7 +548,7 @@ impl World {
 
     /// Regiment `i`'s second: the hit points menders near it give it, and
     /// what it stitches onto itself.
-    fn heal(&mut self, i: usize, stats: &UnitStats, play: u32) {
+    fn heal(&mut self, i: usize, stats: &UnitStats, play: u64) {
         let regs = &mut self.regiments;
         let full = full_hp(regs, stats, i);
         let second = (self.tick + i as u32) / TICKS_PER_SECOND;

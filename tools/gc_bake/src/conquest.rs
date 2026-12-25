@@ -603,7 +603,7 @@ impl UnitContext<'_> {
         if u.abilities.iter().any(|a| a.name == DISCIPLINE_ABILITY) {
             stats.weapons |= WEAPON_DISCIPLINE;
         }
-        stats.tricks = tricks_of(u);
+        stats = stats.with_tricks(tricks_of(u));
         Ok(ConquestUnitRecord {
             stats,
             cost_grub: u.cost.grub,
@@ -648,13 +648,14 @@ impl UnitContext<'_> {
 
 /// A unit's `gc_data::tricks` bits: the abilities it has that the game has
 /// built to work by themselves, and what it is to those of others.
-fn tricks_of(u: &rosters::Unit) -> u32 {
+fn tricks_of(u: &rosters::Unit) -> u64 {
     let has = |f: rosters::Flag| u.flags.contains(&f);
-    let bit = |on: bool, b: u32| if on { b } else { 0 };
+    let bit = |on: bool, b: u64| if on { b } else { 0 };
     let class = match unit_class(u.class) {
-        cq::Class::Heavy | cq::Class::Cavalry => tricks::ARMOURED,
-        cq::Class::Monster => tricks::MONSTER,
-        cq::Class::Siege | cq::Class::Artillery => tricks::ENGINE,
+        cq::Class::Heavy => tricks::ARMOURED,
+        cq::Class::Cavalry => tricks::ARMOURED | tricks::TALL,
+        cq::Class::Monster => tricks::MONSTER | tricks::TALL,
+        cq::Class::Siege | cq::Class::Artillery => tricks::ENGINE | tricks::TALL,
         _ => 0,
     };
     (u.abilities.iter())

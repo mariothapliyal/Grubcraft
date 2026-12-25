@@ -378,7 +378,7 @@ fn engines_wound_no_regiment() {
 fn arrows_barely_scratch_a_siege_weapon_and_its_crew_never_runs() {
     // The same archers shoot the same ram for a minute, as a siege weapon
     // and as plain timber, in a Siege and in plain Conquest.
-    let lost = |tricks: u32, siege: bool| {
+    let lost = |tricks: u64, siege: bool| {
         let mut w = world(Make { siege, moat: false });
         let mut stats = w.units()[usize::from(RAM)];
         stats.tricks = tricks;

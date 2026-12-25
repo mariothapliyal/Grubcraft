@@ -295,7 +295,7 @@ fn computer_players(real: &Real, report: &mut Report, faction: Faction) {
     let heals = |unit: u16| {
         // (The world's own creeps come after the rosters' units.)
         (real.data.conquest_units.get(usize::from(unit)))
-            .is_some_and(|u| u.stats.tricks & (MENDING | TUNING) != 0)
+            .is_some_and(|u| u.stats.tricks() & (MENDING | TUNING) != 0)
     };
     let reach = Fx::from_int(WITH_THEM * WITH_THEM);
     let mut seen = [Seen::default(), Seen::default()];

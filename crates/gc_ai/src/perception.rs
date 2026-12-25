@@ -312,7 +312,7 @@ pub struct Perception {
     /// The creep camps as the side last saw them ([`Perception::camps`]).
     camps: Vec<CampView>,
     /// Where the side sees, a scratch list for the camps.
-    sight: Vec<(gc_fixed::FxVec2, gc_fixed::Fx)>,
+    looks: Vec<gc_sim::lines::Look>,
 }
 
 /// How often a mind hears again where an enemy hidden in the dark is.
@@ -452,15 +452,11 @@ impl Perception {
     fn see_camps(&mut self, world: &World, party: Option<PlayerId>) {
         let watched = party.filter(|_| world.fog());
         if let Some(p) = watched {
-            world.sight(p, &mut self.sight);
+            world.looks(p, &mut self.looks);
         }
-        let sight = &self.sight;
-        let in_sight = |at: gc_fixed::FxVec2| {
-            watched.is_none()
-                || sight
-                    .iter()
-                    .any(|&(c, r)| (at - c).length_sq_raw() <= (r.raw() as u64).pow(2))
-        };
+        let (looks, ground) = (&self.looks, world.terrain());
+        let in_sight =
+            |at: gc_fixed::FxVec2| watched.is_none() || looks.iter().any(|l| l.sees(ground, at));
         for (k, live) in world.camps().enumerate() {
             let seen = if in_sight(live.at) {
                 live

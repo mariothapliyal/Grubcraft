@@ -100,7 +100,7 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
     // A Field Battle's regiment does what its Conquest namesake does.
     for u in &mut units {
         if let Some(c) = tables.units.iter().find(|c| c.name() == u.name()) {
-            u.tricks = c.stats.tricks;
+            *u = u.with_tricks(c.stats.tricks());
         }
     }
     let creeps = bake_units(&data_dir.join("creeps.ron"))?;
@@ -233,7 +233,7 @@ fn unit_record(file: &Path, def: &Stats, points: u16) -> Result<UnitRecord, Bake
             | (u8::from(def.discipline) * WEAPON_DISCIPLINE),
         points,
         reserved: 0,
-        tricks: 0,
+        tricks: [0; 2],
     };
     gc_data::validate_stats(&record).map_err(|why| bad(why.into()))?;
     Ok(record)
@@ -395,7 +395,7 @@ mod tests {
         let all = data
             .conquest_units
             .iter()
-            .fold(0, |b, u| b | u.stats.tricks);
+            .fold(0, |b, u| b | u.stats.tricks());
         for (name, bit) in gc_data::tricks::BY_NAME {
             assert!(all & bit != 0, "nobody has {name}");
         }
@@ -404,7 +404,7 @@ mod tests {
         for u in data.units {
             let twin = data.conquest_units.iter().find(|c| c.name() == u.name());
             if let Some(twin) = twin {
-                assert_eq!(u.tricks, twin.stats.tricks, "{}", u.name());
+                assert_eq!(u.tricks(), twin.stats.tricks(), "{}", u.name());
             }
         }
     }

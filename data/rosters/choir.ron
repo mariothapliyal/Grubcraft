@@ -605,6 +605,13 @@
                     effect: "Blinks straight into contact with an enemy regiment, counting as a full-speed charge.",
                     primitives: [Teleport],
                 ),
+                (
+                    name: "Scout",
+                    kind: Passive,
+                    effect: "Spots regiments hidden in woods, tall grass or the dark from twice as far as others do.",
+                    primitives: [Reveal],
+                    built: Some(Rule),
+                ),
             ],
             stats: (
                 name: "Glass Striders",

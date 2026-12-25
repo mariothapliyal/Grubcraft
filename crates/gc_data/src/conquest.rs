@@ -22,7 +22,7 @@ pub const RESEARCH_PATH: &str = "data/research";
 pub const BUILDING_SCHEMA: u32 = 18;
 /// Bump whenever [`ConquestUnitRecord`]'s layout or meaning changes (or
 /// [`crate::UNIT_SCHEMA`], whose record it holds).
-pub const CONQUEST_UNIT_SCHEMA: u32 = 10;
+pub const CONQUEST_UNIT_SCHEMA: u32 = 11;
 /// Bump whenever [`PowerRecord`]'s layout or meaning changes.
 pub const POWER_SCHEMA: u32 = 4;
 /// Bump whenever [`ResearchRecord`]'s layout or meaning changes.

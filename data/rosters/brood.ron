@@ -494,6 +494,13 @@
                     primitives: [Transform],
                     built: Some(Rule),
                 ),
+                (
+                    name: "Stealthy",
+                    kind: Passive,
+                    effect: "Hidden, it is spotted only from half the usual distance, and tall grass hides it on the march too.",
+                    primitives: [ModifyStat],
+                    built: Some(Rule),
+                ),
             ],
             stats: (
                 name: "Skitterlings",
@@ -652,6 +659,13 @@
                     effect: "For 3 s after surfacing, its blows count as rear hits.",
                     primitives: [ModifyStat],
                 ),
+                (
+                    name: "Stealthy",
+                    kind: Passive,
+                    effect: "Hidden, it is spotted only from half the usual distance, and tall grass hides it on the march too.",
+                    primitives: [ModifyStat],
+                    built: Some(Rule),
+                ),
             ],
             stats: (
                 name: "Burrowers",
@@ -766,8 +780,9 @@
                     name: "Antennae",
                     kind: Aura,
                     radius: 10.0,
-                    effect: "Detects burrowed and hidden units.",
+                    effect: "Finds every regiment hiding within 10 tiles, however well it hides.",
                     primitives: [Reveal],
+                    built: Some(Rule),
                 ),
             ],
             stats: (

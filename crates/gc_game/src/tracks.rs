@@ -435,28 +435,32 @@ impl Tracks {
 pub struct Eyes<'a> {
     all: bool,
     fog: &'a FogView,
-    /// The viewer's sight circles (tiles), in a match without fog.
-    circles: Vec<(Vec2, f32)>,
+    /// Where the viewer's side looks from, in a match without fog.
+    looks: Vec<gc_sim::lines::Look>,
+    ground: &'a gc_sim::terrain::Terrain,
 }
 
 impl<'a> Eyes<'a> {
-    pub fn new(world: &World, fog: &'a FogView, side: PlayerId, all: bool) -> Eyes<'a> {
-        let mut sight = Vec::new();
+    pub fn new(world: &'a World, fog: &'a FogView, side: PlayerId, all: bool) -> Eyes<'a> {
+        let mut looks = Vec::new();
         if !all && fog.side().is_none() {
-            world.sight(side, &mut sight);
+            world.looks(side, &mut looks);
         }
-        let circles = (sight.into_iter())
-            .map(|(at, r)| (from_fx_vec(at), crate::fx_to_f32(r)))
-            .collect();
-        Eyes { all, fog, circles }
+        Eyes {
+            all,
+            fog,
+            looks,
+            ground: world.terrain(),
+        }
     }
 
     pub fn see(&self, tile: (i32, i32)) -> bool {
         if self.all || self.fog.side().is_some() {
             return self.all || self.fog.sees_tile(tile);
         }
-        let mid = Vec2::new(tile.0 as f32 + 0.5, tile.1 as f32 + 0.5);
-        (self.circles.iter()).any(|&(at, r)| at.distance_squared(mid) <= r * r)
+        let mid = |t: i32| gc_fixed::Fx::from_int(t) + gc_fixed::Fx::HALF;
+        let at = gc_fixed::FxVec2::new(mid(tile.0), mid(tile.1));
+        self.looks.iter().any(|l| l.sees(self.ground, at))
     }
 }
 
