@@ -362,7 +362,6 @@ mod diary {
     #[test]
     #[ignore = "a measuring run, not a check: run it by hand with --release"]
     fn siege_diary() {
-        let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
         let real = Real::load();
         let all = [EmberClans, CarrionConcord, Brood, Choir];
         let maps: Vec<usize> = var("MAPS", "0")
@@ -402,6 +401,10 @@ mod diary {
             );
             std::fs::write(f.replace(' ', ""), text).unwrap();
         });
+    }
+
+    fn var(name: &str, or: &str) -> String {
+        std::env::var(name).unwrap_or_else(|_| or.to_string())
     }
 
     fn diary(
