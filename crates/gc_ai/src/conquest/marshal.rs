@@ -486,7 +486,7 @@ pub struct Marshal {
     sally_rest: u32,
     /// Buildings it could not get at, and until when it leaves them be.
     given_up: Vec<(Vec2, u32)>,
-    orders: Orders,
+    pub(crate) orders: Orders,
     wants: Vec<Want>,
     battle_wants: Vec<Want>,
     /// The fast regiment it lends to look at the map: not part of the army.
