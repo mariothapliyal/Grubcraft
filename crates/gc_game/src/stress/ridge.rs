@@ -10,7 +10,7 @@
 use gc_ai::Difficulty;
 use gc_sim::events::Event;
 use gc_sim::{Command, PlayerCommand, TICKS_PER_SECOND};
-use gc_ui::lobby::{Faction as F, LobbySettings, MatchStart, Slot, SlotKind};
+use gc_ui::lobby::Faction as F;
 
 use super::arena::{Arena, EAST, Real, SOUTH, centre, move_to, of, order, soldiers, spawn};
 use super::{Report, Scenario, seconds};
@@ -141,26 +141,7 @@ fn column(real: &Real, report: &mut Report, kite: bool) {
 pub(crate) fn battle(seed: u64, mut report: Option<&mut Report>) -> (Option<u32>, u32) {
     let factions = [F::EmberClans, F::Brood, F::Choir, F::CarrionConcord];
     let pick = |k: u64| factions[(seed.wrapping_mul(0x9e37_79b9) >> (8 + 2 * k)) as usize % 4];
-    let players = (0..2)
-        .map(|k| {
-            let mut s = Slot::open(k);
-            s.team = k as u8;
-            s.faction = pick(k as u64);
-            s.kind = SlotKind::Ai;
-            s.name = format!("AI {}", k + 1);
-            s.ai_level = Difficulty::General.index() as u8;
-            s
-        })
-        .collect();
-    let setup = MatchStart {
-        settings: LobbySettings {
-            map_seed: seed,
-            ..LobbySettings::default()
-        },
-        players,
-        local_player: 0,
-        seed: None,
-    };
+    let setup = crate::field_balance::setup(pick(0), pick(1), seed, Difficulty::General);
     let data = crate::data::load();
     let tables = crate::roster::field_tables(&data);
     let map = gc_ui::menu::preview_key(&setup.settings, 2);

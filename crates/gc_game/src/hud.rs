@@ -3496,12 +3496,7 @@ mod tests {
                 continue;
             }
             // Every troop whose ability works by itself has it named.
-            // The bits from `ARMOURED` up say what it is, not what it does.
-            let works = stats.tricks
-                & (gc_sim::tricks::ARMOURED - 1
-                    | gc_sim::tricks::SCOUT
-                    | gc_sim::tricks::STEALTHY
-                    | gc_sim::tricks::ANTENNAE);
+            let works = stats.tricks & gc_sim::tricks::ABILITIES;
             assert!(
                 works == 0 || !abilities_of(u.name()).is_empty(),
                 "{}",

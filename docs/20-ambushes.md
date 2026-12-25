@@ -96,9 +96,11 @@ Any regiment can spot, including routers: running for your life doesn't make you
 - **Melee, a volley (5 seconds) and burning woods** give a regiment away over any hill, as they do from cover.
 - **Rumours and held Shrines** see their whole circle, hills or not.
 - **Out of dead ground, an ambush.** A regiment that comes over the crest and hits within 4 seconds of being first seen springs an ambush, with the same morale shock and off-guard time as from a wood. Not if the two sides come into each other's view at the same moment with nobody already watching: that is a meeting, not an ambush.
-- **Archers in dead ground do shoot** at what a friend on the crest sees; the volley then gives them away for 5 seconds.
+- **Archers in dead ground do shoot** at what a friend on the crest sees; the volley then gives them away for 5 seconds. Only a volley they were ordered to loose shakes its target as an ambush does.
+- **At night** a regiment with its torches lit can't be ambushed over a crest either.
+- **Buildings look too**, with or without fog of war: a tower on the crest shows what is beyond it.
 - **An army behind a hill is still on the field.** Only cover takes a regiment out of the reckoning of who holds it, so a Field Battle never ends because one side stood behind a ridge.
-- **Your own regiment** in dead ground (or cover) that no enemy sees carries the moss-green flag.
+- **Your own regiment** in dead ground (or cover) that no enemy sees carries the moss-green flag. In fog of war only cover shows the flag: over dead ground it would tell you that an enemy you can't see is near.
 
 A map with neither woods nor tall grass nor fog of war (test fields) has no sight rules at all, as before; every map a match is played on has them.
 

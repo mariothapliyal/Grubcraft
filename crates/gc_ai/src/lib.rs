@@ -158,8 +158,10 @@ impl Mind {
         config: MindConfig,
         knobs: Knobs,
         persona: &'static Personality,
-        captain: Captain,
+        mut captain: Captain,
     ) -> Mind {
+        // A mind leads a whole side.
+        captain.roams = true;
         let mut journal = Journal::new();
         journal.note(
             0,
@@ -369,7 +371,6 @@ impl Mind {
                 crests,
                 low_ground: None,
             };
-            self.captain.roams = true;
             self.captain.think(&mut ctx, &mut self.wants);
             self.smoke_out(view, world);
             let eyes: Vec<_> = (view.regiments.iter())

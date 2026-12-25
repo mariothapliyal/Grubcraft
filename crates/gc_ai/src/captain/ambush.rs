@@ -14,7 +14,7 @@
 //! enemies close, and from then on it is a hammer. If the battle moves away
 //! from it, it gives up and rejoins as a hammer.
 
-use gc_sim::Cover;
+use gc_sim::{Cover, lines};
 use glam::Vec2;
 
 use super::{Captain, Ctx, Doctrine, Role, gap_between, line_centre};
@@ -141,7 +141,8 @@ impl Captain {
         fighting: &[&Seen],
         (line, shock): (usize, usize),
     ) -> Option<f32> {
-        if !ctx.terrain.has_cover() && !ctx.terrain.hilly() {
+        // Without a tree on the map the simulation hides nobody.
+        if !ctx.terrain.has_cover() {
             return None;
         }
         // Once laid, the plan stands while any of its regiments is still in
@@ -154,9 +155,17 @@ impl Captain {
         }
         let view = ctx.view;
         let class = ambusher_class(line, shock)?;
+        // Where one finds nowhere to hide, its like won't either.
+        let mut tried = Vec::new();
         let (_, hide) = ours
             .iter()
             .filter(|r| view.unit(r).class == class)
+            .filter(|r| {
+                !tried.contains(&r.unit) && {
+                    tried.push(r.unit);
+                    true
+                }
+            })
             .find_map(|r| self.hiding_place(ctx, r, fighting, &[]))?;
         let p = ctx.persona;
         let margin = self.estimate.map_or(0.0, |e| e.margin);
@@ -189,7 +198,10 @@ impl Captain {
             .iter()
             .filter(|r| view.hostile(ctx.party, r.owner) && !r.broken())
             .collect();
-        let apart = !self.ambush.joined && self.front_gap(&fighting) >= APART;
+        // Nor on the march to look for them: it would be left behind.
+        let apart = !self.ambush.joined
+            && self.seeking.goal.is_none()
+            && self.front_gap(&fighting) >= APART;
         let mut laid = 0;
         for k in 0..self.members.len() {
             let m = self.members[k];
@@ -272,6 +284,10 @@ impl Captain {
             let end = [left_end, right_end, 0.0][k % 3];
             *at = self.enemy_at.lerp(self.anchor, near) + right * end;
         }
+        let high = lines::eyes_of(&view.unit(r).stats);
+        let theirs = (fighting.iter())
+            .map(|f| lines::eyes_of(&view.unit(f).stats))
+            .fold(lines::EYES, i32::max);
         for ahead in steps(-6.0, (gap * 0.5).min(SEARCH_AHEAD)) {
             for across in steps(-reach, reach) {
                 // Off an end of the line, not in front of its middle.
@@ -301,14 +317,18 @@ impl Captain {
                     - (across.abs() - half_line - BEST_OUT).abs() / 30.0
                     - (ahead - BEST_AHEAD).abs() / 40.0;
                 let beats = |hide: Hide| best.is_none_or(|(s, _, _)| hide.worth() + place > s);
+                if !beats(Hide::Wood) {
+                    continue;
+                }
                 // Cover first: a hill hides only from one side of it. The
                 // look over the hills is the dear one, so it comes last.
                 let cover = block_cover(ctx, c, facing, r);
                 let hill = || {
                     beats(Hide::Hill) && {
                         let block = points(c, facing, r);
-                        (coming.iter())
-                            .all(|&eyes| block.iter().all(|&p| terrain.hill_between(p, eyes)))
+                        block.iter().all(|&p| {
+                            (coming.iter()).all(|&at| terrain.hill_between((p, high), (at, theirs)))
+                        })
                     }
                 };
                 let hide = match cover {

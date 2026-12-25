@@ -128,7 +128,8 @@ fn an_army_behind_a_ridge_is_hidden_until_someone_looks_over_it() {
         let theirs = spawn(&mut w, 1, SPEARS, 60, 48);
         run(&mut w, SETTLE);
         assert!(!w.sees(0, theirs) && !w.sees(1, ours), "fog {fog}");
-        assert!(w.hidden(ours) && w.hidden(theirs), "fog {fog}");
+        // In fog of war it isn't told: it would give away who is near.
+        assert!(w.hidden(ours) != fog && w.hidden(theirs) != fog, "fog {fog}");
         assert!(!attack(&mut w, 0, ours, theirs), "nobody to name");
         // A friend on the crest sees down both sides, and is seen.
         let lookout = spawn(&mut w, 0, SPEARS, 48, 20);
@@ -330,4 +331,61 @@ fn sight_in_the_fog_still_ends_where_it_did() {
     spawn(&mut w, 0, SPEARS, 40, 10 + SIGHT.floor_int());
     run(&mut w, SETTLE);
     assert!(w.sees(0, near) && !w.sees(0, far));
+}
+
+/// What it costs when 300 regiments a side stand across a ridge, no two of
+/// them in sight of each other: every line between them is looked along.
+/// `cargo test -p gc_sim --release --test dead_ground -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn two_great_armies_across_a_ridge() {
+    const SIDE: u32 = 512;
+    let n = SIDE * SIDE;
+    let heights: Vec<u16> = (0..n)
+        .map(|i| {
+            if (250..260).contains(&(i % SIDE)) {
+                1024
+            } else {
+                256
+            }
+        })
+        .collect();
+    let cover: Vec<u8> = (0..n).map(|i| u8::from(i == 0)).collect();
+    let nav = vec![1u8; (SIDE * gc_sim::nav::CELLS_PER_TILE as u32).pow(2) as usize];
+    let mut w = World::new(&MatchSetup {
+        seed: 7,
+        capacities: Capacities { regiments: 600 },
+        units: &DRILL_UNITS,
+        map_tiles: SIDE,
+        nav: &nav,
+        teams: &[],
+        ground: Ground {
+            heights: &heights,
+            cover: &cover,
+            ..Ground::FLAT
+        },
+        champions: false,
+        sky: gc_sim::Sky::STILL,
+        generals: false,
+    });
+    for k in 0..300 {
+        for (player, x) in [(0u8, 20 + k % 10 * 16), (1, 500 - k % 10 * 16)] {
+            spawn(&mut w, player, SPEARS, x, 20 + k / 10 * 15);
+        }
+    }
+    let mut ms: Vec<f64> = (0..200)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            w.tick(&[]);
+            t.elapsed().as_secs_f64() * 1e3
+        })
+        .collect();
+    println!("first ticks {:.2?}", &ms[..3]);
+    ms.drain(..20);
+    ms.sort_by(f64::total_cmp);
+    let hidden = (w.regiments.iter()).filter(|r| w.hidden(r.handle)).count();
+    println!(
+        "{hidden} hidden, p50 {:.2} ms, worst {:.2} ms",
+        ms[90], ms[179]
+    );
 }

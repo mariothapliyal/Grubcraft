@@ -3,8 +3,8 @@
 //! regiments that work by themselves, with no order from the player.
 //!
 //! [`UnitStats::tricks`] is a set of `u64` bits, as the baked unit tables
-//! hold it: the tricks a unit has, and above [`TARGETS`] what it is to
-//! those of others (armoured, a monster, in the air, crystal). The rules
+//! hold it: the tricks a unit has ([`ABILITIES`]), and what it is to those
+//! of others (armoured, a monster, in the air, crystal, tall). The rules
 //! run where the thing they change is worked out:
 //! - blows and volleys ([`crate::combat`]): [`RIDE_DOWN`], [`SCYTHING`],
 //!   [`AUDIT`] and [`GLINT`] hit some targets harder, [`UNFEELING`] feels
@@ -83,7 +83,7 @@ pub const DEVOUR: u64 = 1 << 19;
 /// Once it fights, and every [`KIAI_TICKS`] after, it shouts.
 pub const KIAI: u64 = 1 << 20;
 
-/// The bits from here up say what a unit is, not what it does.
+/// The bits from here to [`ENGINE`] say what a unit is, not what it does.
 pub const TARGETS: u32 = 24;
 /// Heavy foot or cavalry.
 pub const ARMOURED: u64 = 1 << TARGETS;
@@ -108,17 +108,11 @@ pub const ANTENNAE: u64 = 1 << 34;
 /// they see, and are seen, over lower rises (see [`crate::lines`]).
 pub const TALL: u64 = 1 << 35;
 
+/// What a unit does; the other bits say what it is.
+pub const ABILITIES: u64 = ((KIAI << 1) - 1) | SCOUT | STEALTHY | ANTENNAE;
+
 /// Every bit that means something.
-pub const ALL: u64 = ((KIAI << 1) - 1)
-    | ARMOURED
-    | MONSTER
-    | AIR
-    | CRYSTAL
-    | ENGINE
-    | SCOUT
-    | STEALTHY
-    | ANTENNAE
-    | TALL;
+pub const ALL: u64 = ABILITIES | ARMOURED | MONSTER | AIR | CRYSTAL | ENGINE | TALL;
 
 /// Set on a hero's shots alone, never on a unit: arrows of its own kind.
 const HERO_SHOT: u64 = 1 << 63;

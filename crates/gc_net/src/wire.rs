@@ -253,7 +253,7 @@ fn write_stats(w: &mut Writer, s: &UnitStats) {
     w.u8(s.morale);
     w.u8(s.mass as u8);
     w.u8(s.weapons());
-    w.var(u64::from(s.tricks));
+    w.var(s.tricks);
 }
 
 fn read_stats(r: &mut Reader) -> Option<UnitStats> {

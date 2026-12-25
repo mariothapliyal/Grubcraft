@@ -319,8 +319,8 @@ const SHY_GAP: f32 = 20.0;
 /// stand. It forms again if they gather past the second share.
 const FINISH_SHARE: f32 = 0.35;
 const REFORM_SHARE: f32 = 0.5;
-/// This long after first meeting an army it marched to find, it doesn't take
-/// the few it sees for all that is left, unless it has seen twice as many.
+/// This long after a Field Battle's armies first meet, it doesn't take the
+/// few it sees for all that is left, unless it has seen twice as many.
 const VANGUARD_SECONDS: f32 = 30.0;
 /// Finishing off: an enemy regiment already set upon counts this many
 /// tiles further away, so the hunters spread out.

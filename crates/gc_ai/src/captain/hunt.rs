@@ -11,7 +11,7 @@ pub(super) struct Seeking {
     /// the map is across from it.
     home: Option<Vec2>,
     /// Where it is going, and the tick it gives that up.
-    goal: Option<(Vec2, u32)>,
+    pub(super) goal: Option<(Vec2, u32)>,
     /// Places it has been to and found empty, since it last saw anyone.
     empty: Vec<Vec2>,
 }
@@ -136,8 +136,10 @@ impl Captain {
     fn seek_army(&mut self, ctx: &mut Ctx, ours: &[&Seen], our_c: Vec2) -> f32 {
         let (view, now) = (ctx.view, ctx.view.tick);
         let tiles = ctx.terrain.map_tiles() as f32;
-        // Routers in sight are chased, and the line stands till they rally.
-        let routers = (view.regiments.iter()).any(|r| view.hostile(ctx.party, r.owner));
+        // Routers in sight are chased, and the line stands till they rally;
+        // once on the march it keeps together and goes on.
+        let routers = self.seeking.goal.is_none()
+            && (view.regiments.iter()).any(|r| view.hostile(ctx.party, r.owner));
         if !self.roams || !view.enemy_stands || routers || tiles <= 0.0 {
             self.seeking.since = None;
             return 0.0;
@@ -155,9 +157,7 @@ impl Captain {
         if self.seeking.goal.is_none() && ((now - since) as f32) < patience * TICKS {
             return 0.0;
         }
-        let pace = (ours.iter())
-            .map(|r| view.unit(r).speed)
-            .fold(f32::MAX, f32::min);
+        let pace = (ours.iter()).map(|r| view.pace(r)).fold(f32::MAX, f32::min);
         if let Some((at, until)) = self.seeking.goal {
             let there = place_at(ctx, at, self.forward, Vec2::ZERO);
             if line.distance(there) > LOOKED_AT && now < until {
@@ -171,7 +171,14 @@ impl Captain {
             .last_seen()
             .filter(|f| !f.broken() && fresh(f.pos))
             .collect();
-        let known = (!unseen.is_empty()).then(|| nearest_army(ctx.party, our_c, &unseen));
+        let known = (!unseen.is_empty())
+            .then(|| nearest_army(ctx.party, our_c, &unseen))
+            .filter(|&at| fresh(at))
+            // Their middle holds nobody: they stood apart.
+            .or_else(|| {
+                (unseen.iter().map(|f| f.pos))
+                    .min_by(|a, b| a.distance(our_c).total_cmp(&b.distance(our_c)))
+            });
         let share = |x: f32, y: f32| Vec2::new(x, y) * tiles;
         let places = [
             Vec2::splat(tiles) - home,
@@ -181,9 +188,7 @@ impl Captain {
             share(0.75, 0.75),
             share(0.25, 0.75),
         ];
-        let goal = known
-            .filter(|&at| fresh(at))
-            .or_else(|| places.into_iter().find(|&at| fresh(at)));
+        let goal = known.or_else(|| places.into_iter().find(|&at| fresh(at)));
         let Some(goal) = goal else {
             // All looked at, and nobody met: round again.
             self.seeking.empty.clear();
@@ -219,6 +224,8 @@ impl Captain {
             ..Seeking::default()
         };
         if marching {
+            // Met anew: those it sees now are the first of them again.
+            (self.met_at, self.most_seen) = (None, 0.0);
             let line = line_centre(&self.members, ours, centroid(ours));
             self.anchor = ctx.terrain.clamp(line, 4.0);
             self.posture = Posture::Hold;

@@ -276,8 +276,6 @@ pub(crate) struct Vision {
     /// from. In fog of war, only those with somebody near enough to see it
     /// otherwise.
     behind: Vec<u8>,
-    /// The land has heights or cover for anyone to stand behind.
-    broken: bool,
     /// Without fog of war, this tick: the slots of the regiments that could
     /// see one looked at.
     watchers: Vec<u16>,
@@ -330,7 +328,13 @@ fn finds(ground: &Terrain, me: (&Block, i32), (them, stats): (&Block, &UnitStats
     } else {
         EARSHOT
     };
-    me.0.touches(them, heard) || clear(ground, me, (them, lines::eyes_of(stats)))
+    notices(ground, me, (them, lines::eyes_of(stats)), heard)
+}
+
+/// Whether what stands as `them` finds `me`, each with its eyes so high
+/// above the ground: within `heard`, or by a clear line.
+fn notices(ground: &Terrain, me: (&Block, i32), them: (&Block, i32), heard: Fx) -> bool {
+    me.0.touches(them.0, heard) || clear(ground, me, them)
 }
 
 /// The side of a cell posts are sorted into, in tiles.
@@ -393,7 +397,6 @@ impl Vision {
             in_cover: Vec::new(),
             hid_in: Vec::new(),
             behind: Vec::new(),
-            broken: active || !terrain.is_flat(),
             watchers: Vec::new(),
             seen_by: Vec::new(),
             in_fire: Vec::new(),
@@ -528,9 +531,11 @@ impl Vision {
     }
 
     /// Whether the regiment in slot `i` stands in dead ground no enemy sees
-    /// into (one out of every enemy's reach in fog of war is not hidden).
+    /// into. Never in fog of war: there it would tell its owner that an
+    /// enemy it can't see is near.
     pub(crate) fn in_dead_ground(&self, i: usize, owner: PlayerId) -> bool {
         self.active
+            && !self.fog
             && self.behind[i] != 0
             && (0..PARTIES as PlayerId).all(|p| self.friends(p, owner) || !self.sees(p, i, owner))
     }
@@ -701,7 +706,10 @@ impl Vision {
                 continue;
             };
             self.revealed[i] = VOLLEY_REVEAL_TICKS;
+            // Out of dead ground only as ordered: archers there shoot by
+            // themselves at whatever a friend sees.
             if let Some(j) = regs.resolve(target)
+                && (self.hid_in[i] != HidIn::DeadGround || regs.attack_target[i].is_some())
                 && self.springs(regs, i, j)
             {
                 self.spring(regs, combat, stances, i, j, true);
@@ -722,7 +730,7 @@ impl Vision {
         }
 
         // Who sees whom now.
-        if self.broken && !self.fog {
+        if !self.fog {
             self.watchers.clear();
             (self.watchers).extend((0..regs.alive.len() as u16).filter(|&i| {
                 regs.alive[usize::from(i)] && usize::from(regs.owner[usize::from(i)]) < PARTIES
@@ -763,11 +771,10 @@ impl Vision {
             } else if fog_now {
                 self.behind[i] = spotted.behind;
             } else if !self.fog
-                && self.broken
                 && (owner as usize) < PARTIES
                 && (self.unlooked[i] || (i as u32).wrapping_add(tick).is_multiple_of(LINES_EVERY))
             {
-                self.behind[i] = self.overlooked(regs, units, terrain, i);
+                self.behind[i] = self.overlooked(regs, units, terrain, structures.as_deref(), i);
                 self.unlooked[i] = false;
             }
             let behind = self.behind[i] & !friends;
@@ -946,8 +953,8 @@ impl Vision {
 
     /// Whether regiment `i` springs an ambush on regiment `j` as it shoots
     /// or closes with it: `j`'s side first saw it only just now. Out of the
-    /// dark (hidden by it alone), not on a regiment with torches lit, which
-    /// sees what comes at it; and out of the dark or dead ground, not when
+    /// dark (hidden by it alone) or dead ground at night, not on a regiment
+    /// with torches lit, which sees what comes at it; and out of the dark or dead ground, not when
     /// `i`'s side has only just seen `j` too, as both stumble on each
     /// other.
     fn springs(&self, regs: &Regiments, i: usize, j: usize) -> bool {
@@ -960,7 +967,7 @@ impl Vision {
             // By day (dawn included) the dark is gone, and torches don't
             // burn.
             HidIn::Dark => !self.air.dark || !regs.torches[j] && watched(),
-            HidIn::DeadGround => watched(),
+            HidIn::DeadGround => !(self.air.dark && regs.torches[j]) && watched(),
         }
     }
 
@@ -1052,13 +1059,19 @@ impl Vision {
         } else {
             None
         };
-        let cover = cover.map(|d| {
+        let stealthily = |d: Fx| {
             if stealthy {
                 d * tricks::STEALTHY_PERCENT / 100
-            } else if tall {
-                d * tricks::TALL_PERCENT / 100
             } else {
                 d
+            }
+        };
+        // Standing tall gives nobody away in the dark.
+        let cover = cover.map(|d| {
+            if tall && !stealthy {
+                d * tricks::TALL_PERCENT / 100
+            } else {
+                stealthily(d)
             }
         });
         let night = (self.air.dark && !self.lit[i]).then_some(if moving {
@@ -1066,14 +1079,7 @@ impl Vision {
         } else {
             DARK_STILL
         });
-        let night = night.map(|d| {
-            if stealthy {
-                d * tricks::STEALTHY_PERCENT / 100
-            } else {
-                d
-            }
-        });
-        (cover, night)
+        (cover, night.map(stealthily))
     }
 
     /// Whether regiment `i` gives itself away wherever it stands: it
@@ -1083,13 +1089,14 @@ impl Vision {
     }
 
     /// Without fog of war: the enemy parties that the ground hides
-    /// regiment `i` from (each with regiments, none of which has a clear line to
-    /// it).
+    /// regiment `i` from (each with regiments or buildings, none of which has a
+    /// clear line to it).
     fn overlooked(
         &mut self,
         regs: &Regiments,
         units: &[UnitStats],
         terrain: &Terrain,
+        structures: Option<&Structures>,
         i: usize,
     ) -> u8 {
         let friends = self.allies[usize::from(regs.owner[i])];
@@ -1110,6 +1117,21 @@ impl Vision {
             if finds(terrain, (&me, eyes), (&them, stats)) {
                 clear |= self.allies[usize::from(regs.owner[j])];
                 self.seen_by[i] = w as u16;
+            }
+        }
+        for (s, slot) in structures
+            .iter()
+            .flat_map(|s| s.standing().map(move |k| (s, k)))
+        {
+            let owner = usize::from(s.owner_of(slot));
+            let stats = s.stats_of(slot);
+            if owner >= PARTIES || (friends | clear) & (1 << owner) != 0 || stats.hidden() {
+                continue;
+            }
+            foes |= self.allies[owner];
+            let post = (&s.block(slot), lines::tower_eyes(stats.role));
+            if notices(terrain, (&me, eyes), post, EARSHOT) {
+                clear |= self.allies[owner];
             }
         }
         // A party with nobody on the field sees no more than those the
@@ -1198,7 +1220,7 @@ impl Vision {
         let (mut seen_near, mut seen_far, mut behind) = (0u8, 0u8, 0u8);
         let eyes = lines::eyes_of(&units[usize::from(regs.unit[i])]);
         // What gives itself away is seen over any hill.
-        let level = !self.broken || self.exposed(regs, i);
+        let level = self.exposed(regs, i);
         // Fog between them halves how far either sees.
         let fogged = self.in_fog[i];
         let in_fog = |j: usize| fogged || self.in_fog[j];
@@ -1252,13 +1274,12 @@ impl Vision {
         );
         let lit = self.lit(i);
         if let Some(d) = half(near, fogged) {
-            let (seen, _) = self.posts_near(&me, regs.owner[i], d, lit, None);
-            seen_near |= seen;
+            (seen_near, _) = self.posts_near(&me, regs.owner[i], d, lit, None, seen_near);
         }
         if let Some(d) = half(far, fogged) {
             let over = (!level).then_some((terrain, eyes));
-            let (seen, hid) = self.posts_near(&me, regs.owner[i], d, lit, over);
-            seen_far |= seen;
+            let hid;
+            (seen_far, hid) = self.posts_near(&me, regs.owner[i], d, lit, over, seen_far);
             behind |= hid;
         }
         Spotted {
@@ -1302,7 +1323,9 @@ impl Vision {
     /// `me` (and within its own sight, as far as it sees a `lit` one), edge
     /// to edge; and those with one that would be but for the ground `over`
     /// which it looks at `me`, seen that high above it (none: any line is
-    /// clear).
+    /// clear). `seen` holds those known to see it already, whose buildings
+    /// aren't asked.
+    #[allow(clippy::too_many_arguments)]
     fn posts_near(
         &self,
         me: &Block,
@@ -1310,11 +1333,12 @@ impl Vision {
         distance: Fx,
         lit: bool,
         over: Option<(&Terrain, i32)>,
+        mut seen: u8,
     ) -> (u8, u8) {
         if self.by_cell.is_empty() {
-            return (0, 0);
+            return (seen, 0);
         }
-        let (mut seen, mut behind) = (0u8, 0u8);
+        let mut behind = 0u8;
         // Only cells a post seeing `me` could stand in.
         let furthest = if lit {
             self.post_lit_sight
@@ -1344,8 +1368,7 @@ impl Vision {
                 {
                     let clear = match (over, post.eyes) {
                         (Some((terrain, high)), Some(eyes)) => {
-                            me.touches(&post.block, EARSHOT)
-                                || clear(terrain, (me, high), (&post.block, eyes))
+                            notices(terrain, (me, high), (&post.block, eyes), EARSHOT)
                         }
                         _ => true,
                     };
@@ -1363,6 +1386,7 @@ impl Vision {
     /// Mark who has now seen each building: its side, and any party with a
     /// regiment within [`SIGHT`] of it or a building within its sight. Each
     /// building looks once in [`SIGHT_EVERY`] ticks.
+    #[allow(clippy::too_many_arguments)]
     fn look_at_buildings(
         &self,
         regs: &Regiments,
@@ -1429,16 +1453,15 @@ impl Vision {
                         return;
                     }
                     let them = Block::of(regs, units, j);
-                    if block.touches(&them, sight)
-                        && (!self.broken || finds(terrain, (&block, eyes), (&them, stats)))
+                    if block.touches(&them, sight) && finds(terrain, (&block, eyes), (&them, stats))
                     {
                         seen |= self.allies[party];
                     }
                 },
             );
             // Each building looks as far as its own sight.
-            let over = self.broken.then_some((terrain, eyes));
-            seen |= self.posts_near(&block, post.owner, Fx::MAX, false, over).0;
+            let over = Some((terrain, eyes));
+            (seen, _) = self.posts_near(&block, post.owner, Fx::MAX, false, over, seen);
             structures.mark_seen(slot, seen);
         }
     }

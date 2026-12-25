@@ -10,8 +10,8 @@ use gc_ui::lobby::{Faction as F, LobbySettings, MatchStart, Slot, SlotKind};
 
 use crate::roster;
 
-/// Two Veteran AIs, `a` in slot 0 on `map_seed`'s map.
-fn setup(a: F, b: F, map_seed: u64) -> MatchStart {
+/// Two AIs of `level`, `a` in slot 0 on `map_seed`'s map.
+pub(crate) fn setup(a: F, b: F, map_seed: u64, level: Difficulty) -> MatchStart {
     let players = [a, b]
         .into_iter()
         .enumerate()
@@ -21,7 +21,7 @@ fn setup(a: F, b: F, map_seed: u64) -> MatchStart {
             s.faction = faction;
             s.kind = SlotKind::Ai;
             s.name = format!("AI {}", k + 1);
-            s.ai_level = Difficulty::Veteran.index() as u8;
+            s.ai_level = level.index() as u8;
             s
         })
         .collect();
@@ -104,9 +104,9 @@ pub(crate) fn play_pairs(pairs: &[(F, F)], from: u64, n: u64, army: bool) -> Vec
                         // `a` takes slot 0 (whose result `won` is) on even seeds.
                         let a_first = seed % 2 == 0;
                         let setup = if a_first {
-                            setup(a, b, seed)
+                            setup(a, b, seed, Difficulty::Veteran)
                         } else {
-                            setup(b, a, seed)
+                            setup(b, a, seed, Difficulty::Veteran)
                         };
                         let map = gc_ui::menu::preview_key(&setup.settings, 2);
                         let map = crate::MapKey::from(map).make();

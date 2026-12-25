@@ -454,12 +454,21 @@ impl<'a> Eyes<'a> {
         }
     }
 
+    /// Whether the viewer looks over `tile` however far off it is, as a
+    /// match without fog lets it; in fog, whether it sees it.
+    pub fn overlook(&self, tile: (i32, i32)) -> bool {
+        if self.all || self.fog.side().is_some() {
+            return self.see(tile);
+        }
+        let at = tile_centre(tile);
+        self.looks.iter().any(|l| l.clear(self.ground, at))
+    }
+
     pub fn see(&self, tile: (i32, i32)) -> bool {
         if self.all || self.fog.side().is_some() {
             return self.all || self.fog.sees_tile(tile);
         }
-        let mid = |t: i32| gc_fixed::Fx::from_int(t) + gc_fixed::Fx::HALF;
-        let at = gc_fixed::FxVec2::new(mid(tile.0), mid(tile.1));
+        let at = tile_centre(tile);
         self.looks.iter().any(|l| l.sees(self.ground, at))
     }
 }

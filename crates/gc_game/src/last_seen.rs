@@ -13,8 +13,7 @@
 use gc_render::BoxInstance;
 use gc_sim::{PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitId, World};
 use gc_ui::hud::CardState;
-use gc_ui::plates::Plate;
-use gc_ui::settings::PlateShow;
+use gc_ui::plates::{Plate, wanted};
 use glam::{Vec2, Vec3};
 
 use crate::Running;
@@ -102,10 +101,13 @@ impl LastSeen {
         let eyes = std::cell::OnceCell::new();
         let clear = |at: Vec2| {
             let tile = (at.x.floor() as i32, at.y.floor() as i32);
-            let open = world.terrain().cover(crate::conquest::tile_centre(tile))
-                == gc_sim::terrain::Cover::Open;
+            // In the dark or a bank of fog one may stand there unseen.
+            let spot = crate::conquest::tile_centre(tile);
+            let open = !world.air().dark
+                && !world.gut_fog().covers(spot)
+                && world.terrain().cover(spot) == gc_sim::terrain::Cover::Open;
             let eyes = eyes.get_or_init(|| Eyes::new(world, fog, side, false));
-            (eyes.see(tile), open)
+            (eyes.overlook(tile), open)
         };
         let stood_on = |at: Vec2| {
             (world.regiments.iter())
@@ -169,9 +171,13 @@ fn tip(name: &str, whose: &str, models: u16, seconds: u32) -> (String, Vec<Strin
 }
 
 impl Running {
-    /// The marks to show: none while the whole map is shown, or in a replay.
+    /// The marks to show: none while the whole map is shown, in a replay, or
+    /// while they are still those of the side played before.
     fn last_seen_marks(&self) -> &[Sighting] {
-        if self.reveal_all || self.watching.is_some() {
+        if self.reveal_all
+            || self.watching.is_some()
+            || self.last_seen.side != Some(self.sandbox.side)
+        {
             return &[];
         }
         self.last_seen.marks()
@@ -201,7 +207,13 @@ impl Running {
     ) {
         if self.ride.is_some()
             || self.commander
-            || self.menu.settings().unit_plates == PlateShow::OnAlt && !self.input.alt
+            || !wanted(
+                self.menu.settings().unit_plates,
+                self.input.alt,
+                false,
+                true,
+                false,
+            )
         {
             return;
         }

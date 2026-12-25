@@ -41,8 +41,9 @@ pub const TREES: i32 = HEIGHT_UNITS as i32 * 3;
 pub const WOOD_DEPTH: i32 = 6;
 /// How deep in a wood someone still looks out of it, in tiles.
 pub const WOOD_EDGE: i32 = 10;
-/// The most places along a line looked at: a longer line is looked at in
-/// longer steps.
+/// A line longer than this many tiles is first looked along in this many
+/// steps, as a hill in its way mostly shows at once, before it is walked
+/// tile by tile.
 const LOOKS: i32 = 64;
 /// The fraction bits of an [`Fx`].
 const SHIFT: u32 = Fx::ONE.raw().trailing_zeros();
@@ -86,9 +87,13 @@ impl Look {
     pub fn sees(&self, ground: &Terrain, p: FxVec2) -> bool {
         let reach = self.reach.raw().unsigned_abs();
         (p - self.at).length_sq_raw() <= u64::from(reach) * u64::from(reach)
-            && self
-                .eyes
-                .is_none_or(|eyes| ground.clear_line((self.at, eyes), (p, EYES)))
+            && self.clear(ground, p)
+    }
+
+    /// [`Look::sees`] however far off: a match without fog knows no reach.
+    pub fn clear(&self, ground: &Terrain, p: FxVec2) -> bool {
+        self.eyes
+            .is_none_or(|eyes| ground.clear_line((self.at, eyes), (p, EYES)))
     }
 }
 
@@ -96,7 +101,7 @@ impl Terrain {
     /// The ground's height at tile (`x`, `y`), the water's where it is
     /// under it: what a line of sight must clear.
     fn rise_at(&self, x: i32, y: i32) -> i32 {
-        self.tile_height(x, y).max(self.water_line())
+        self.tile_height(x, y).max(self.water_line_on(x, y))
     }
 
     /// Whether someone with eyes `a.1` above the ground at `a.0` and
@@ -117,47 +122,56 @@ impl Terrain {
         };
         let d = q - p;
         let tiles = (isqrt_u64(d.length_sq_raw()) >> SHIFT) as i32;
-        let n = tiles.min(LOOKS);
-        if n < 2 {
+        if tiles < 2 {
             return true;
         }
         let zp = self.rise_at(p.x.floor_int(), p.y.floor_int()) + up;
         let zq = self.rise_at(q.x.floor_int(), q.y.floor_int()) + uq;
-        let along = |from: Fx, way: Fx, k: i32| {
+        let along = |from: Fx, way: Fx, k: i32, n: i32| {
             let step = i64::from(way.raw()) * i64::from(k) / i64::from(n);
             ((i64::from(from.raw()) + step) >> SHIFT) as i32
         };
+        // Heights fit 17 bits, and no map is 2^13 tiles across: nothing
+        // below overflows.
+        if tiles > LOOKS
+            && (1..LOOKS).any(|k| {
+                let (x, y) = (along(p.x, d.x, k, LOOKS), along(p.y, d.y, k, LOOKS));
+                self.rise_at(x, y) * LOOKS > zp * (LOOKS - k) + zq * k
+            })
+        {
+            return false;
+        }
+        let n = tiles;
         // Trees passed, and how many of the last looks in a row were trees.
         let (mut trees, mut run) = (0, 0);
-        let (depth, edge) = (WOOD_DEPTH * n, WOOD_EDGE * n);
         let mut leaving = self.cover_at(p.x.floor_int(), p.y.floor_int()) == Cover::Wood;
         let entering = self.cover_at(q.x.floor_int(), q.y.floor_int()) == Cover::Wood;
         for k in 1..n {
-            let (x, y) = (along(p.x, d.x, k), along(p.y, d.y, k));
-            // `n` is at most 64 and heights fit 17 bits: no overflow.
+            let (x, y) = (along(p.x, d.x, k, n), along(p.y, d.y, k, n));
             let line = zp * (n - k) + zq * k;
             let ground = self.rise_at(x, y);
             if ground * n > line {
                 return false;
             }
             if (ground + TREES) * n > line && self.cover_at(x, y) == Cover::Wood {
-                if leaving && k * tiles <= edge {
+                if leaving && k <= WOOD_EDGE {
                     continue;
                 }
                 leaving = false;
                 trees += 1;
                 run += 1;
                 // Even were the last of them those `q` stands among.
-                if trees * tiles >= depth + if entering { edge } else { 0 } {
+                if trees >= WOOD_DEPTH + if entering { WOOD_EDGE } else { 0 } {
                     return false;
                 }
             } else {
                 (leaving, run) = (false, 0);
             }
         }
-        let among = if entering { (run * tiles).min(edge) } else { 0 };
-        trees * tiles - among < depth
+        let among = if entering { run.min(WOOD_EDGE) } else { 0 };
+        trees - among < WOOD_DEPTH
     }
+
     /// Call `lit` with each tile of a map `side` tiles across where a man
     /// would be seen from `look`, some of them more than once: the ground
     /// as [`Look::sees`] has it, worked out for all of it together.
@@ -199,8 +213,8 @@ impl Terrain {
         // Along it, the steepest ground so far says how high the next must
         // be to show; `ray` keeps the treetops passed, as rise over steps.
         for turn in 0..8 * r {
-            let (edge, along) = (turn / (2 * r), turn % (2 * r) - r);
-            let (dx, dy) = match edge {
+            let (quarter, along) = (turn / (2 * r), turn % (2 * r) - r);
+            let (dx, dy) = match quarter {
                 0 => (along, -r),
                 1 => (r, along),
                 2 => (-along, r),
@@ -302,6 +316,34 @@ mod tests {
         let low = land(300, |_, _| false);
         assert!(!low.clear_line((at(20, 20), EYES), (at(40, 20), EYES)));
         assert!(low.clear_line((at(20, 20), TALL_EYES), (at(40, 20), TALL_EYES)));
+    }
+
+    #[test]
+    fn a_narrow_ridge_hides_what_is_far_beyond_it() {
+        let side = 640i32;
+        let heights: Vec<u16> = (0..side * side)
+            .map(|i| {
+                if (300..303).contains(&(i % side)) {
+                    768
+                } else {
+                    256
+                }
+            })
+            .collect();
+        let g = Terrain::new(
+            &Ground {
+                heights: &heights,
+                ..Ground::FLAT
+            },
+            side as u32,
+        );
+        for (from, to) in (0..200).zip((400..600).rev()) {
+            assert!(
+                !g.clear_line((at(from, 20), EYES), (at(to, from + 30), EYES)),
+                "{from} to {to}"
+            );
+        }
+        assert!(g.clear_line((at(5, 20), EYES), (at(290, 500), EYES)));
     }
 
     #[test]

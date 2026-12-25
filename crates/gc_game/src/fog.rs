@@ -81,6 +81,8 @@ struct Canvas {
     ground: u64,
     /// Room for `Terrain::survey`.
     ray: Vec<(i32, i32)>,
+    /// Room for one look's tiles, all false between looks.
+    fresh: Vec<bool>,
 }
 
 /// Where a look is from, to the quarter tile, its reach in quarter tiles
@@ -210,11 +212,17 @@ impl Canvas {
                     eyes: look.eyes,
                 };
                 let mut lit = Vec::new();
+                let grid = &mut self.fresh;
+                grid.resize(tiles * tiles, false);
                 ground.survey(&from, tiles as i32, ray, |x, y| {
-                    lit.push((y as usize * tiles + x as usize) as u32);
+                    let t = y as usize * tiles + x as usize;
+                    if !std::mem::replace(&mut grid[t], true) {
+                        lit.push(t as u32);
+                    }
                 });
-                lit.sort_unstable();
-                lit.dedup();
+                for &t in &lit {
+                    grid[t as usize] = false;
+                }
                 Shown {
                     tiles: lit,
                     used: true,

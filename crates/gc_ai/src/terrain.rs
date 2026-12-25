@@ -664,15 +664,17 @@ impl Terrain {
         self.hilly
     }
 
-    /// Whether a hill stands between men at `a` and `b`, so that neither
-    /// sees the other: the simulation's rule (`gc_sim::lines`), by the
+    /// Whether a hill stands between those at `a` and `b`, each with its
+    /// eyes so high above the ground (height units), so that neither sees
+    /// the other: the simulation's rule (`gc_sim::lines`), by the
     /// minds' heights and without its trees.
-    pub fn hill_between(&self, a: Vec2, b: Vec2) -> bool {
+    pub fn hill_between(&self, (a, ea): (Vec2, i32), (b, eb): (Vec2, i32)) -> bool {
         if self.height.is_empty() {
             return false;
         }
-        let rise = |p: Vec2| self.height(p).max(self.water_level);
-        let (za, zb) = (rise(a) + EYES, rise(b) + EYES);
+        let rise = |p: Vec2| self.height(p).max(self.water_level_at(p));
+        let eyes = |e: i32| e as f32 / gc_sim::terrain::HEIGHT_UNITS as f32;
+        let (za, zb) = (rise(a) + eyes(ea), rise(b) + eyes(eb));
         let n = a.distance(b).min(64.0) as i32;
         (1..n).any(|k| {
             let t = k as f32 / n as f32;

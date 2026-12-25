@@ -1117,8 +1117,12 @@ impl Terrain {
     /// level, raised by a flood or dropped by low water as the map's line
     /// is.
     pub fn water_line_at(&self, p: FxVec2) -> i32 {
-        i32::from(self.tile_level(p.x.floor_int(), p.y.floor_int())) + i32::from(self.rise)
-            - i32::from(self.low)
+        self.water_line_on(p.x.floor_int(), p.y.floor_int())
+    }
+
+    /// [`Terrain::water_line_at`] tile (`x`, `y`).
+    pub fn water_line_on(&self, x: i32, y: i32) -> i32 {
+        i32::from(self.tile_level(x, y)) + i32::from(self.rise) - i32::from(self.low)
     }
 
     /// Whether any tile has water at its own level rather than the map's

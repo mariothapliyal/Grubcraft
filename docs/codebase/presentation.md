@@ -117,7 +117,7 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 - `aftermath.rs`: torn standards, trophies carried by the victor, crows, grime.
 - `last_seen.rs`: the marks where enemies went out of sight: rings, faded plates, minimap rings.
 - `fog.rs`: turns `World::looks` into the ground's veil, hills and woods in the way. `FogView::sees_tile` is the test for
-  "may the viewer see this now". It loops over every sight circle, so call it on short lists.
+  "may the viewer see this now". It reads the painted tiles, so it is cheap.
 
 ### Ambient life (`ambient/`)
 Doc 34 is the design. Each module keeps its own state, has an `advance`, a `hush` (forget, when nobody
