@@ -82,6 +82,7 @@ fn siege(real: &Real) -> World {
         ways: &[],
         dams: &[],
         ramps: &[],
+        hosts: &[],
     });
     assert!(laid, "the Siege is laid");
     world.tick(&[]);

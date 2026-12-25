@@ -167,6 +167,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Spillway { .. } => "Spillway",
         Command::LeaveWall { .. } => "LeaveWall",
         Command::LightBeacon { .. } => "LightBeacon",
+        Command::Council { .. } => "Council",
         Command::BuildWall { .. } => "BuildWall",
         Command::DrawLine { .. } => "DrawLine",
         Command::PlanLine { .. } => "PlanLine",
@@ -184,7 +185,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Strike { .. } => "Strike",
         Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 68] = [
+    const KINDS: [&str; 69] = [
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -221,6 +222,7 @@ fn the_goldens_cover_every_kind_of_command() {
         "Spillway",
         "LeaveWall",
         "LightBeacon",
+        "Council",
         "BuildWall",
         "DrawLine",
         "PlanLine",

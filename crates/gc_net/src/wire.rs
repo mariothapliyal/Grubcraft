@@ -802,6 +802,11 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(73);
             w.u8(beacon);
         }
+        Command::Council { what, at } => {
+            w.u8(76);
+            w.u8(what);
+            w.vec(at);
+        }
         Command::Outbid { company } => {
             w.u8(70);
             w.u8(company);
@@ -1168,6 +1173,10 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
         69 => Command::DismissCompany { company: r.u8()? },
         70 => Command::Outbid { company: r.u8()? },
         73 => Command::LightBeacon { beacon: r.u8()? },
+        76 => Command::Council {
+            what: r.u8()?,
+            at: r.vec()?,
+        },
         74 => Command::Research {
             structure: r.structure()?,
             item: r.u8()?,
@@ -1403,6 +1412,10 @@ mod tests {
             Command::DismissCompany { company: 0 },
             Command::Outbid { company: 1 },
             Command::LightBeacon { beacon: 2 },
+            Command::Council {
+                what: 1,
+                at: FxVec2::from_ints(12, 40),
+            },
             Command::Research {
                 structure: StructureHandle {
                     index: 6,
@@ -1872,6 +1885,7 @@ mod tests {
             Command::DismissCompany { .. } => "DismissCompany",
             Command::Outbid { .. } => "Outbid",
             Command::LightBeacon { .. } => "LightBeacon",
+            Command::Council { .. } => "Council",
             Command::Research { .. } => "Research",
             Command::SpawnCopy { .. } => "SpawnCopy",
             Command::FocusTower { .. } => "FocusTower",
@@ -1891,7 +1905,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 71] = [
+    const KINDS: [&str; 72] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1947,6 +1961,7 @@ mod tests {
         "DismissCompany",
         "Outbid",
         "LightBeacon",
+        "Council",
         "Research",
         "SpawnCopy",
         "FocusTower",
