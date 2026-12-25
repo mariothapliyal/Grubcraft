@@ -150,6 +150,15 @@ small and close to the walls. They are settled twice a second, near the camera,
 and only in the realistic look. The land clears wild plants, so what is planted
 here leans by a hair, and `plant_growth` in `plants.wgsl` leaves it standing.
 
+Hurdles stand on the ways between the Clans' fields, never in the crops, over a
+seep or across one another (`Placed::off_the_crops` and `crosses`). To know where
+the fields lie, `fields.rs` holds the same sums as `fg_field` in
+`faction_ground.wgsl`; a test compares their numbers, so change both together. A
+hurdle is wickerwork (`surface_kind::WICKERWORK`): its shadow is cast by a model
+with the gaps in it, and some sun comes through to its shaded side. Headstones and
+crystals are models that lie on their long side (+x), stood on end; a stone's foot
+goes into the ground, where a felled tree rests on it.
+
 ## Tuning
 
 The numbers are constants at the top of `land.rs` (how fast it creeps and draws back,

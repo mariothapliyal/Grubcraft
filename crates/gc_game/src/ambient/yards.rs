@@ -14,6 +14,7 @@ use gc_sim::structures::Role;
 use glam::{Vec2, Vec3};
 
 use super::bases::hash;
+use crate::fields::Field;
 use crate::props::Prop;
 use crate::scenery::{Extra, Model, turn_of};
 use crate::siege::Look;
@@ -30,8 +31,10 @@ const EDGE_SHARE: f32 = 0.07;
 /// The edge is where this much of a tile is covered.
 const EDGE: (f32, f32) = (0.35, 0.9);
 
-/// How far a slab is tipped to stand on end, nearly upright, as `Extra::lean`.
+/// How far a slab is tipped to stand on end, nearly upright, as `Extra::lean`,
+/// and the way, as `Extra::fall`: over its side, which is its long way.
 const UPRIGHT: u8 = 236;
+const OVER_ITS_SIDE: u8 = 64;
 
 /// And everything else, by a hair: `plant_growth` in plants.wgsl clears the
 /// wild plants off the land, and tells by this what is planted there.
@@ -64,47 +67,96 @@ pub struct Placed {
     pub scale: f32,
 }
 
+/// Half a hurdle's length at scale 1, in tiles.
+const HURDLE: f32 = 1.06;
+
 impl Placed {
+    /// It where it stands clear of the fields' crops: as it is, or out on the
+    /// grass way beside the field it would be in, a hurdle along the way.
+    /// Nothing if there is no room there. `field` gives the field with a crop
+    /// at a place.
+    pub fn off_the_crops(mut self, field: impl Fn(Vec2) -> Option<Field>) -> Option<Placed> {
+        if let Some(f) = field(self.at) {
+            self.at += f.out * f.inside;
+            self.facing = f.out;
+        }
+        self.ends()
+            .iter()
+            .all(|&p| field(p).is_none())
+            .then_some(self)
+    }
+
+    /// Whether it and `other` would stand in each other.
+    pub fn crosses(&self, other: &Placed) -> bool {
+        let near = |a: &Placed, b: &Placed| {
+            let [from, _, to] = a.ends();
+            let along = to - from;
+            let t = (b.at - from).dot(along) / along.length_squared().max(1e-6);
+            b.at.distance(from + along * t.clamp(0.0, 1.0)) < 0.5
+        };
+        // (Two hurdles by both their ends as well.)
+        let hurdle = |p: &Placed| matches!(p.thing, Thing::Scenery(Model::WattleFence));
+        match (hurdle(self), hurdle(other)) {
+            (false, false) => false,
+            (true, false) => near(self, other),
+            (false, true) => near(other, self),
+            (true, true) => self.at.distance(other.at) < HURDLE * (self.scale + other.scale),
+        }
+    }
+
+    /// Its middle, between its two ends: the same place but for a hurdle.
+    fn ends(&self) -> [Vec2; 3] {
+        let half = match self.thing {
+            Thing::Scenery(Model::WattleFence) => self.facing.perp() * HURDLE * self.scale,
+            _ => Vec2::ZERO,
+        };
+        [self.at - half, self.at, self.at + half]
+    }
+
     /// It as scenery on ground `y` high, if it is any.
     pub fn extra(&self, y: f32) -> Option<Extra> {
-        let (model, lean) = match self.thing {
-            Thing::Scenery(Model::WattleFence) => (Model::WattleFence, SAGGING),
-            Thing::Scenery(model) => (model, PLANTED),
-            Thing::Headstone => (Model::Slab, UPRIGHT),
+        let (model, lean, fall, facing) = match self.thing {
+            Thing::Scenery(Model::WattleFence) => (Model::WattleFence, SAGGING, 0, self.facing),
+            Thing::Scenery(model) => (model, PLANTED, 0, self.facing),
+            // (Tipped over its side, its flat face looks the way its side did.)
+            Thing::Headstone => (Model::Slab, UPRIGHT, OVER_ITS_SIDE, self.facing.perp()),
             _ => return None,
         };
-        let turn = turn_of(self.facing);
+        let turn = turn_of(facing);
         Some(Extra {
             model,
             at: Vec3::new(self.at.x, y, self.at.y),
             turn,
             scale: self.scale,
-            // Hurdles are seen from above, their lit side turned away.
+            // Darker wicker than the trodden earth it stands on.
             tint: if model == Model::WattleFence {
-                [255; 3]
+                [150; 3]
             } else {
                 [128; 3]
             },
             phase: turn,
             lean,
-            fall: 0,
+            fall,
         })
     }
 
     /// It as one of the realistic look's props.
     pub fn prop(&self) -> Prop {
-        // A crystal chip lies along its facing, centred: on end it stands
-        // half its length up, a little sunk and a little askew.
-        let shard = matches!(self.thing, Thing::Shard(_));
-        let lift = if shard {
-            crate::props::CHIP_LENGTH * self.scale * 0.36
-        } else {
-            0.0
+        // A crystal chip lies across its facing, centred: on end it stands
+        // half its length up, a little sunk and a little askew, the end that
+        // comes to a point (the second chip's other one) on top.
+        let (pitch, lift) = match self.thing {
+            Thing::Shard(k) => (
+                if k == 1 { -1.25 } else { 1.25 },
+                crate::props::CHIP_LENGTH * self.scale * 0.28,
+            ),
+            _ => (0.0, 0.0),
         };
         Prop {
             facing: self.facing,
             scale: self.scale,
-            pitch: if shard { 1.25 } else { 0.0 },
+            pitch,
+            sideways: true,
             lift,
             still: true,
             ..Prop::at(self.at)
@@ -398,6 +450,34 @@ mod tests {
             .len(),
             0
         );
+    }
+
+    #[test]
+    fn hurdles_stand_between_the_fields_and_not_across_one_another() {
+        let crop = |p: Vec2| Some(crate::fields::at(p)).filter(|f| f.inside > 0.3);
+        let hurdle = |at| Placed {
+            thing: Thing::Scenery(Model::WattleFence),
+            at,
+            facing: Vec2::Y,
+            scale: 0.8,
+        };
+        let all: Vec<Placed> = (0..400)
+            .map(|k| hurdle(Vec2::new((k % 20) as f32 * 1.7, (k / 20) as f32 * 1.7)))
+            .collect();
+        let moved: Vec<Placed> = (all.iter()).filter_map(|p| p.off_the_crops(crop)).collect();
+        assert!(moved.len() > 200, "{}", moved.len());
+        for p in &moved {
+            assert!(p.ends().iter().all(|&e| crop(e).is_none()), "{p:?}");
+        }
+        assert_eq!(all[0].off_the_crops(|_| None).unwrap().at, all[0].at);
+        let (a, across) = (
+            hurdle(Vec2::ZERO),
+            Placed {
+                facing: Vec2::X,
+                ..hurdle(Vec2::new(0.3, 0.3))
+            },
+        );
+        assert!(a.crosses(&across) && !a.crosses(&hurdle(Vec2::X * 4.0)));
     }
 
     #[test]

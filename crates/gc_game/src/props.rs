@@ -160,6 +160,9 @@ pub struct Prop {
     pub scale: f32,
     /// Radians nose up.
     pub pitch: f32,
+    /// The pitch raises its side (+x) and not its nose, for a model that lies
+    /// across its facing.
+    pub sideways: bool,
     /// Team colour, for the models with team parts.
     pub color: [u8; 3],
     pub highlight: u8,
@@ -175,6 +178,7 @@ impl Prop {
             lift: 0.0,
             scale: 1.0,
             pitch: 0.0,
+            sideways: false,
             color: [255; 3],
             highlight: 0,
             still: false,
@@ -214,6 +218,10 @@ pub fn put(art: &mut Art, model: usize, prop: Prop, ground: f32) -> bool {
     let mut flags = crate::models::pose_flags(pose, prop.highlight, false);
     if prop.pitch != 0.0 {
         [flags[2], flags[3]] = gc_render::pitch_bytes(prop.pitch);
+        if prop.sideways {
+            // A quarter turn round.
+            flags[3] += 64;
+        }
     }
     let [r, g, b] = prop.color;
     let figure = gc_render::SoldierInstance {
@@ -293,6 +301,52 @@ mod tests {
             art.finish();
             let nose = front(art.soldiers[0].flags);
             assert!(nose.distance(Vec2::from_angle(pitch)) < 0.02, "{nose}");
+        }
+    }
+
+    #[test]
+    fn a_crystal_stands_on_end_with_its_point_up() {
+        use crate::ambient::yards::{Placed, Thing};
+        let Some((models, mut art)) = realistic() else {
+            return;
+        };
+        for k in 0..3 {
+            let model = art.props.chips[crate::siege::Style::Crystal as usize][k].unwrap();
+            let points: Vec<Vec3> = (models.close_vertices(model))
+                .map(|v| Vec3::from(v.pos.map(f32::from)) / POSITION_SCALE)
+                .collect();
+            let crystal = Placed {
+                thing: Thing::Shard(k as u8),
+                at: Vec2::ZERO,
+                facing: Vec2::Y,
+                scale: 5.0,
+            };
+            let cull = gc_render::Cull::EVERYTHING;
+            art.begin(Vec3::new(0.0, 20.0, 0.0), Vec3::NEG_Y, 1000.0, cull);
+            assert!(put(&mut art, model, crystal.prop(), 0.0));
+            art.finish();
+            let [_, _, tip, way] = art.soldiers[0].flags;
+            let tip = f32::from(tip) / 255.0 * std::f32::consts::FRAC_PI_2;
+            let way = f32::from(way) / 256.0 * std::f32::consts::TAU;
+            let height =
+                |p: &Vec3| p.y * tip.cos() - (p.x * way.sin() + p.z * way.cos()) * tip.sin();
+            let heights = || points.iter().map(height);
+            let (low, high) = (
+                heights().fold(f32::MAX, f32::min),
+                heights().fold(f32::MIN, f32::max),
+            );
+            assert!(high - low > 0.17, "{k}: {low} to {high}");
+            // The ground hides its foot, and little more.
+            let foot = low + crystal.prop().lift / crystal.scale;
+            assert!((-0.08..0.0).contains(&foot), "{k}: {foot}");
+            // Narrower at the top than in the middle.
+            let wide = |from: f32, to: f32| {
+                let z = |p: &&Vec3| (from..=to).contains(&((height(p) - low) / (high - low)));
+                let (lo, hi) = (points.iter().filter(z))
+                    .fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.z), h.max(p.z)));
+                hi - lo
+            };
+            assert!(wide(0.95, 1.0) < 0.6 * wide(0.2, 0.8), "{k}");
         }
     }
 

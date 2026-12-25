@@ -35,6 +35,11 @@ pub mod surface_kind {
     pub const STONE: u32 = 4;
     /// Rocks with moss on their tops.
     pub const MOSSY_STONE: u32 = 5;
+    /// Added to one of the others: light comes through it (in the realistic
+    /// look).
+    pub const WICKER: u32 = 1 << 31;
+    /// Fences woven of rods.
+    pub const WICKERWORK: u32 = BROADLEAF | WICKER;
 }
 
 /// One piece of scenery to draw. 28 bytes.
@@ -54,7 +59,7 @@ pub struct SceneryInstance {
     /// Which surface detail to paint: one of [`surface_kind`] in the low
     /// byte, and in the next how far the model is tipped over about its
     /// base toward the way it faces (0 upright, 255 lying down), for a
-    /// tree coming down.
+    /// tree coming down. And [`surface_kind::WICKER`].
     pub kind: u32,
 }
 
@@ -73,6 +78,10 @@ pub struct SceneryBatch {
     pub lod: u8,
     /// Whether the run casts shadows (trees and big rocks; not grass).
     pub shadow: bool,
+    /// Whether light falls through its finer levels but not its rougher ones
+    /// (a wattle fence, a solid panel from afar): it casts no rougher than
+    /// the second.
+    pub open: bool,
     /// Whether the camera may see the run. Casters that only the sun sees
     /// are drawn into the shadow map alone.
     pub on_screen: bool,
@@ -257,6 +266,8 @@ struct Draw {
     still: bool,
     /// A leafy plant whose shadow is drawn from its coarsest level.
     plain_shadow: bool,
+    /// `SceneryBatch::open`.
+    open: bool,
     first: u32,
     end: u32,
 }
@@ -539,6 +550,7 @@ impl SceneryGpu {
                 on_screen: b.on_screen,
                 still: b.shadow && !b.moves && !sways,
                 plain_shadow: leafy && (plain_shadows || !b.on_screen),
+                open: b.open,
                 first: b.first,
                 end,
             };
@@ -732,7 +744,9 @@ impl Draw {
     /// leaves cast on each other. The lighter presets take that for the
     /// price, a wood being most of the sun's work.
     fn shadow_lod(&self) -> usize {
-        if self.plain_shadow || (!self.on_screen && self.lod >= SHADOW_LOD) {
+        if self.open {
+            1
+        } else if self.plain_shadow || (!self.on_screen && self.lod >= SHADOW_LOD) {
             LODS - 1
         } else {
             self.lod.max(SHADOW_LOD)
@@ -807,6 +821,7 @@ mod tests {
             on_screen,
             still: false,
             plain_shadow,
+            open: false,
             first: 0,
             end: 1,
         };
@@ -816,6 +831,11 @@ mod tests {
             assert_eq!(draw(false, true, lod).shadow_lod(), lod.max(SHADOW_LOD));
         }
         assert_eq!(draw(false, false, 0).shadow_lod(), SHADOW_LOD);
+        let open = Draw {
+            open: true,
+            ..draw(false, true, 3)
+        };
+        assert_eq!(open.shadow_lod(), 1);
     }
 
     #[test]

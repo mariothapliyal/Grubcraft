@@ -224,6 +224,7 @@ mod faction_powers;
 mod field;
 #[cfg(test)]
 mod field_balance;
+mod fields;
 mod fog;
 mod folk;
 mod footprints;
