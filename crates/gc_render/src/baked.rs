@@ -82,7 +82,7 @@ impl BakedTerrain {
                 tint: square(t.tint, t.tint_side, [0; 4]),
                 cliff: cliff_mask(t, tiles),
                 occlusion: Square { side, texels },
-                river: river_texels(water_base.len(), |i| water_base[i], |_| 0.0),
+                river: river_texels(water_base.len(), &water_base, &water::WaterSaid::default()),
                 water: real::on().then(|| water::WaterGround::new(t, tiles, &water_base)),
                 water_base,
                 water_data,

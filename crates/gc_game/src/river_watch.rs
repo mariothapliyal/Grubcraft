@@ -245,8 +245,6 @@ pub struct RiverPicture {
     ice: Vec<WaterTile>,
     /// Whether any of the water drawn stands over the line, or under it.
     moved: [bool; 2],
-    /// Whether the renderer draws a low river low (the old water does not).
-    low_drawn: bool,
     /// When it was last brought up to date.
     last: Option<Instant>,
 }
@@ -289,8 +287,6 @@ impl RiverPicture {
         if changed.low {
             renderer.set_river_low(self.moved[1].then_some(low.as_slice()));
         }
-        // (One water draws both; the old one stays at its line.)
-        self.low_drawn = renderer.draws_channels();
         if changed.ice {
             let ice = Some(self.ice.as_slice());
             renderer.set_water_tiles(ice.filter(|v| v.iter().any(|t| t.ice > 0)));
@@ -330,41 +326,31 @@ impl RiverPicture {
         }
     }
 
-    /// It as a renderer that draws all of it is given it.
+    /// It as the renderer is given it.
     #[cfg(test)]
     pub(crate) fn of(world: &gc_sim::World, side: u32) -> RiverPicture {
-        let mut picture = RiverPicture {
-            low_drawn: true,
-            ..RiverPicture::default()
-        };
+        let mut picture = RiverPicture::default();
         picture.look(world, side, |_| true);
         picture
     }
 
-    /// Whether a river is drawn below its line anywhere.
-    pub fn runs_low(&self) -> bool {
-        self.low_drawn && self.moved[1]
-    }
-
-    /// How far the river at `p` is drawn over its line and under it, tiles,
-    /// eased between tile centres as the renderer does.
-    pub fn drawn_at(&self, p: glam::Vec2) -> [f32; 2] {
-        let on = [self.moved[0], self.runs_low()];
+    /// How far the river at `p` is drawn over its line (or under it, less
+    /// than 0), tiles, eased between tile centres as the renderer does.
+    pub fn drawn_at(&self, p: glam::Vec2) -> f32 {
         let n = self.made_for.map_or(0, |(side, _)| side as i32);
-        if n == 0 || on == [false; 2] {
-            return [0.0; 2];
+        if n == 0 || self.moved == [false; 2] {
+            return 0.0;
         }
         let from = p - 0.5;
         let (tile, f) = (from.floor().as_ivec2(), from - from.floor());
-        let ease = |v: &[u8]| {
-            let at = |x: i32, y: i32| {
-                let (x, y) = ((tile.x + x).clamp(0, n - 1), (tile.y + y).clamp(0, n - 1));
-                f32::from(v[(y * n + x) as usize]) / 128.0
-            };
-            let row = |y| at(0, y) + (at(1, y) - at(0, y)) * f.x;
-            row(0) + (row(1) - row(0)) * f.y
+        let [up, low] = &self.levels;
+        let at = |x: i32, y: i32| {
+            let (x, y) = ((tile.x + x).clamp(0, n - 1), (tile.y + y).clamp(0, n - 1));
+            let i = (y * n + x) as usize;
+            (f32::from(up[i]) - f32::from(low[i])) / 128.0
         };
-        [0, 1].map(|k| if on[k] { ease(&self.levels[k]) } else { 0.0 })
+        let row = |y| at(0, y) + (at(1, y) - at(0, y)) * f.x;
+        row(0) + (row(1) - row(0)) * f.y
     }
 
     /// How the water stands now, into `next`: on the river's tiles, and as

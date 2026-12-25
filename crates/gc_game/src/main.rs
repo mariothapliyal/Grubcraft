@@ -2208,7 +2208,7 @@ impl Running {
             let raised = if r.on_wall { 0.0 } else { standing.lift(pos) };
             if !r.on_wall {
                 let up = |p| standing.flat_lift(p);
-                let everywhere = standing.afloat_anywhere();
+                let everywhere = terrain.frozen();
                 decks.carry(&mut self.instances, marks, &up, &wet, everywhere);
             }
             // Your regiments that no enemy can see carry a moss-green flag

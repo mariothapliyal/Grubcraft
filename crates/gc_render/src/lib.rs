@@ -841,6 +841,9 @@ pub struct Renderer {
     cuts: ground_cut::Cuts,
     water_ground: Option<water::WaterGround>,
     water_said: water::WaterSaid,
+    /// Whether the river map waits for the next frame to be sent what the
+    /// line above has.
+    rivers_stale: bool,
     other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
@@ -1857,6 +1860,7 @@ impl Renderer {
             cuts: ground_cut::Cuts::default(),
             water_ground: None,
             water_said: Default::default(),
+            rivers_stale: false,
             other_failed: false,
             detail_pack: None,
             soldier_ultra_failed: false,
@@ -2037,6 +2041,9 @@ impl Renderer {
     /// [`Renderer::set_river_water`]'s are; `None` for none.
     pub fn set_river_low(&mut self, values: Option<&[u8]>) {
         self.water_said.low = values.map(<[u8]>::to_vec);
+        self.rivers_stale = true;
+        // (As when they rise.)
+        self.land_changes += 1;
         if let Some(w) = &mut self.water {
             w.set_low(values);
         }
@@ -2045,6 +2052,7 @@ impl Renderer {
     /// The ice on each tile's water and the holes in it; `None` for none.
     pub fn set_water_tiles(&mut self, tiles: Option<&[WaterTile]>) {
         self.water_said.tiles = tiles.map(<[WaterTile]>::to_vec);
+        self.rivers_stale = true;
         if let Some(w) = &mut self.water {
             w.set_tiles(tiles);
         }
@@ -2799,6 +2807,7 @@ impl Renderer {
         let tiles = t.tiles;
         self.water_ground = t.water.take();
         self.water_said = Default::default();
+        self.rivers_stale = false;
         self.cuts = ground_cut::Cuts::default();
         if let (Some(w), Some(ground)) = (&mut self.water, &self.water_ground) {
             w.set_map(&self.device, &self.queue, ground);
@@ -2906,9 +2915,9 @@ impl Renderer {
         let scar_view = scar_map.create_view(&wgpu::TextureViewDescriptor::default());
         // Each tile's water at its own level, the rivers not raised until
         // `set_river_water`.
-        let river_map = self.tile_map("river water", wgpu::TextureFormat::Rg16Float, tiles);
+        let river_map = self.tile_map("river water", wgpu::TextureFormat::Rgba16Float, tiles);
         if !t.river.is_empty() {
-            Self::write_tile_map(&self.queue, &river_map, tiles, 4, &t.river);
+            Self::write_tile_map(&self.queue, &river_map, tiles, RIVER_BYTES, &t.river);
         }
         let river_view = river_map.create_view(&wgpu::TextureViewDescriptor::default());
         let water_data = self.tile_map("water data", wgpu::TextureFormat::Rgba8Unorm, tiles);
@@ -3416,18 +3425,28 @@ impl Renderer {
         {
             w.set_rise(values);
         }
-        let tiles = terrain.tiles;
-        let n = (tiles * tiles) as usize;
-        let base = |i: usize| terrain.water_base.get(i).copied().unwrap_or(0.0);
-        let texels = match values {
-            Some(v) if v.len() == n => river_texels(n, base, |i| f32::from(v[i]) / 128.0),
-            None if terrain.rivered => river_texels(n, base, |_| 0.0),
-            _ => return,
-        };
-        Self::write_tile_map(&self.queue, &terrain.river_map, tiles, 4, &texels);
+        if values.is_none() && !terrain.rivered {
+            return;
+        }
         terrain.rivered = values.is_some();
+        self.rivers_stale = true;
         // Scenery in a river stands on its water.
         self.land_changes += 1;
+    }
+
+    /// Send the river map what the rivers' water was last said to be.
+    fn send_rivers(&mut self) {
+        let Some(terrain) = &self.terrain else { return };
+        if !std::mem::take(&mut self.rivers_stale) {
+            return;
+        }
+        let tiles = terrain.tiles;
+        let texels = river_texels(
+            (tiles * tiles) as usize,
+            &terrain.water_base,
+            &self.water_said,
+        );
+        Self::write_tile_map(&self.queue, &terrain.river_map, tiles, RIVER_BYTES, &texels);
     }
 
     /// A frame left undrawn still hands the GPU the uploads queued since the
@@ -3533,6 +3552,9 @@ impl Renderer {
         self.particles
             .look(&self.queue, frame.view_proj, frame.camera_pos);
 
+        if !self.hidden {
+            self.send_rivers();
+        }
         let Some(terrain) = self.terrain.as_ref().filter(|_| !self.hidden) else {
             return self.skip();
         };
@@ -4491,16 +4513,27 @@ fn water_base(levels: &[f32], line: f32, tiles: u32) -> Vec<f32> {
     base
 }
 
-/// The river map's `n` texels for an `Rg16Float` texture, little-endian
-/// half floats: red each tile's own level over the line (`base`) with the
-/// rivers' `rise` there, green the level alone (for the falls' white water,
-/// so a swollen river's sloping rise doesn't froth).
-fn river_texels(n: usize, base: impl Fn(usize) -> f32, rise: impl Fn(usize) -> f32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(n * 4);
+/// Bytes a texel of the river map.
+const RIVER_BYTES: u32 = 8;
+
+/// The river map's `n` texels for an `Rgba16Float` texture, little-endian
+/// half floats: red each tile's own level over the line (`base`) with how
+/// far the river there is up or down (`said`), green the level alone (for
+/// the falls' white water, so a swollen river's sloping rise doesn't froth),
+/// blue the thick ice on it and alpha the hole broken in that, 0 to 1.
+fn river_texels(n: usize, base: &[f32], said: &water::WaterSaid) -> Vec<u8> {
+    fn at<T: Copy + Default>(v: Option<&Vec<T>>, n: usize, i: usize) -> T {
+        v.filter(|v| v.len() == n).map_or(T::default(), |v| v[i])
+    }
+    let mut out = Vec::with_capacity(n * RIVER_BYTES as usize);
     for i in 0..n {
-        let b = base(i);
-        out.extend_from_slice(&half(b + rise(i)).to_le_bytes());
-        out.extend_from_slice(&half(b).to_le_bytes());
+        let b = base.get(i).copied().unwrap_or(0.0);
+        let up = f32::from(at(said.rise.as_ref(), n, i)) - f32::from(at(said.low.as_ref(), n, i));
+        let WaterTile { ice, hole } = at(said.tiles.as_ref(), n, i);
+        let share = |byte: u8| f32::from(byte) / 255.0;
+        for v in [b + up / 128.0, b, share(ice), share(hole)] {
+            out.extend_from_slice(&half(v).to_le_bytes());
+        }
     }
     out
 }

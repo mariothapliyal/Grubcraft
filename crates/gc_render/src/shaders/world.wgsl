@@ -223,13 +223,19 @@ fn finer() -> f32 {
 @group(0) @binding(24) var trample_map: texture_2d<f32>;
 
 //#endif
-fn river_texel(p: vec2<i32>) -> vec2<f32> {
+fn river_texel(p: vec2<i32>) -> vec4<f32> {
     let size = vec2<i32>(textureDimensions(river_map));
-    return textureLoad(river_map, clamp(p, vec2<i32>(0, 0), size - vec2<i32>(1, 1)), 0).rg;
+    return textureLoad(river_map, clamp(p, vec2<i32>(0, 0), size - vec2<i32>(1, 1)), 0);
 }
 
-// The river map at `xz`, eased between tile centres.
+// The river map at `xz`, eased between tile centres: the water's level and its
+// own level alone.
 fn river_at(xz: vec2<f32>) -> vec2<f32> {
+    return river_state(xz).rg;
+}
+
+// All of it: the thick ice on it and the holes in that too.
+fn river_state(xz: vec2<f32>) -> vec4<f32> {
     let s = xz - vec2<f32>(0.5);
     let i = vec2<i32>(floor(s));
     let f = fract(s);
@@ -2598,16 +2604,37 @@ fn water_lights(wp: vec3<f32>, wn: vec3<f32>, r: vec3<f32>) -> WaterLights {
     return out;
 }
 
+// How much of the water at `xz`, `depth` deep, is under ice, 0 to 1. A cold
+// winter's freezes the shallows and the fords; a hard one's (`state.b`, the
+// rules') bears an army on the deep river too, till something heavy goes
+// through (`state.a`): a ragged hole down to the dark water. As water.wgsl
+// has it, with less noise.
+fn frozen_share(xz: vec2<f32>, depth: f32, state: vec4<f32>) -> f32 {
+    let shallow = g.sky_top.w * (1.0 - smoothstep(0.3, 0.42, depth));
+    if state.b <= 0.0 {
+        return shallow;
+    }
+    let thick = smoothstep(0.35, 0.65, state.b + (vnoise(xz * 1.9) - 0.5) * 0.3);
+    return max(shallow, thick) * (1.0 - broken_ice(xz, state.a));
+}
+
+fn broken_ice(xz: vec2<f32>, hole: f32) -> f32 {
+    if hole <= 0.0 {
+        return 0.0;
+    }
+    let ragged = (vnoise(xz * 1.3 + 5.0) - 0.5) * 0.5 + (vnoise(xz * 4.1 + 29.0) - 0.5) * 0.3;
+    return smoothstep(0.38, 0.44, hole + ragged);
+}
+
 // The water's colour at a pixel whose ground point is `world`, for High and
 // Ultra: `c_bed` is the lit ground there, `surface` the water's surface,
-// `depth` its depth over the ground, `rv` the river map's texel (its level
-// and the level alone) and `pixel` the tiles a pixel covers.
+// `depth` its depth over the ground, `rv` the river map's texel (`river_state`) and `pixel` the tiles a pixel covers.
 fn water_rebuilt(
     c_bed_lit: vec3<f32>,
     world: vec3<f32>,
     surface: f32,
     depth: f32,
-    rv: vec2<f32>,
+    rv: vec4<f32>,
     pixel: f32,
 ) -> vec3<f32> {
     let ultra = g.quality.x > 1.5 && g.quality.y < 0.5;
@@ -2732,9 +2759,9 @@ fn water_rebuilt(
         wc = mix(wc, finish(lit_foam, wp), froth * (1.0 - 0.35 * flood));
     }
 
-    // Frozen water: a pale sheet of ice, as in the standard look (only the
-    // shallows freeze), over the bed and the ripples.
-    let frozen = g.sky_top.w * (1.0 - smoothstep(0.3, 0.42, depth));
+    // Frozen water: a pale sheet of ice, as in the standard look, over the bed
+    // and the ripples.
+    let frozen = frozen_share(xz, depth, rv);
     if frozen > 0.0 {
         let cloudy = 0.8 + 0.35 * vnoise(wp.xz * 0.45 + vec2<f32>(3.0, 29.0));
         let crack = 1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.7) - 0.5));
@@ -2749,7 +2776,7 @@ fn water_rebuilt(
 
 // The water as the standard looks draw it (Battery and Balanced), as it was
 // before the tiers: one teal over the ground, half covering at the shore.
-fn water_standard(c_bed: vec3<f32>, world: vec3<f32>, surface: f32, depth: f32) -> vec3<f32> {
+fn water_standard(c_bed: vec3<f32>, world: vec3<f32>, surface: f32, depth: f32, rv: vec4<f32>) -> vec3<f32> {
     let xz = world.xz;
     let water = srgb_to_linear(vec3<f32>(0.16, 0.36, 0.4));
     let wp = vec3<f32>(world.x, surface, world.z);
@@ -2785,10 +2812,10 @@ fn water_standard(c_bed: vec3<f32>, world: vec3<f32>, surface: f32, depth: f32) 
     }
     // Frozen water: a pale sheet of ice, cracked and cloudy, with snow
     // lying on it as on the bank. It hides the bed and the ripples, and
-    // is lit flat under the water's own shadow. Only the shallows and
-    // fords freeze (as in the simulation, where only they can be
-    // crossed); deep water stays open, with an icy rim.
-    let frozen = g.sky_top.w * (1.0 - smoothstep(0.3, 0.42, depth));
+    // is lit flat under the water's own shadow. It lies where the
+    // simulation lets an army cross: the shallows and fords, and in a hard
+    // winter the deep river, but for the holes broken in it.
+    let frozen = frozen_share(xz, depth, rv);
     if frozen > 0.0 {
         let cloudy = 0.8 + 0.35 * vnoise(wp.xz * 0.45 + vec2<f32>(3.0, 29.0));
         let crack = 1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.7) - 0.5));
@@ -3060,7 +3087,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     // The water's surface here: the water line, raised to the tile's own
     // level and where a river is up (eased between tile centres, so it
     // steps down where a highland river falls).
-    let rv = river_at(xz);
+    let rv = river_state(xz);
     let surface = g.misc.x + rv.x;
     let depth = surface - ground;
     let tier = g.quality.x;
@@ -3183,7 +3210,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     // water.rs draws it).
     if depth > 0.0 && !(WATER_SURFACE && tier > 0.5) {
         if tier < 0.5 {
-            c = water_standard(c, world, surface, depth);
+            c = water_standard(c, world, surface, depth, rv);
         } else {
             c = water_rebuilt(c, world, surface, depth, rv, pixel);
         }
