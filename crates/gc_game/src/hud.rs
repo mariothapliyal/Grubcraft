@@ -3454,14 +3454,15 @@ pub(crate) fn project_ahead(
 }
 
 /// Where the ground point `p` appears on a screen of `screen` UI pixels, which
-/// may be far outside it. A point behind the camera lands on the opposite
-/// side of where it projects, so the arrow still points the right way.
+/// may be far outside it. A point behind the camera lands far off on the side
+/// it is on, which dividing by its negative depth would turn about, so an
+/// arrow to it points the right way.
 pub(crate) fn project(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> [f32; 2] {
     let clip = view_proj * p.extend(1.0);
     let ndc = if clip.w > 1e-4 {
         Vec2::new(clip.x, clip.y) / clip.w
     } else {
-        -Vec2::new(clip.x, clip.y).normalize_or(Vec2::Y) * 1000.0
+        Vec2::new(clip.x, clip.y).normalize_or(Vec2::NEG_Y) * 1000.0
     };
     to_screen(ndc, screen)
 }
@@ -3650,6 +3651,7 @@ mod tests {
         // Far behind the camera still lands on a definite side, not NaN.
         let behind = at(100.0, 100.0 + 5000.0);
         assert!(behind.iter().all(|v| v.is_finite()));
+        assert!(behind[1] > screen.1 as f32, "{behind:?} is not below");
     }
 
     #[test]
