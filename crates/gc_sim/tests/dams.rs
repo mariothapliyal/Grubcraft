@@ -1485,7 +1485,8 @@ fn a_bridge_keeps_off_a_channel() {
 fn workers_dig_every_tile_of_a_moat() {
     let east = |x: i32, y: i32| ((x, y), (x + 24, y));
     let r = RIVER.end;
-    let plans: [(&str, &[((i32, i32), (i32, i32))]); 7] = [
+    type Line = ((i32, i32), (i32, i32));
+    let plans: [(&str, &[Line]); 8] = [
         ("one row", &[((20, r), (20, r + 14))]),
         (
             "two rows",
@@ -1521,6 +1522,15 @@ fn workers_dig_every_tile_of_a_moat() {
             ],
         ),
         (
+            "two rows with a bend",
+            &[
+                ((25, r), (25, r + 18)),
+                ((26, r), (26, r + 19)),
+                ((24, r + 19), (14, r + 23)),
+                ((25, r + 20), (15, r + 24)),
+            ],
+        ),
+        (
             "three rows round a camp, the outer last",
             &[
                 ((21, r), (21, r + 12)),
@@ -1537,7 +1547,7 @@ fn workers_dig_every_tile_of_a_moat() {
         ),
     ];
     for (name, lines) in plans {
-        for hands in [1, 4] {
+        for hands in [1, 4, 8] {
             let mut w = land(Land {
                 map: 96,
                 plain: true,
@@ -1545,7 +1555,9 @@ fn workers_dig_every_tile_of_a_moat() {
                 ..base()
             });
             hall(&mut w);
-            let men: Vec<_> = (0..hands).map(|k| worker(&mut w, 26 + k, r + 6)).collect();
+            let men: Vec<_> = (0..hands)
+                .map(|k| worker(&mut w, 28 + k % 2, r + 4 + k / 2))
+                .collect();
             let c = |v: i32| (2 * v + 1) as i16;
             let mut asked = 0;
             for (k, &(from, to)) in lines.iter().enumerate() {
