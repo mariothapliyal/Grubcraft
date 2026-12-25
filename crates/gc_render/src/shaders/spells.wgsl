@@ -378,7 +378,8 @@ fn sp_sigil(in: SigilOut, px: f32) -> Paint {
         let d = in.q.x - (vnoise(vec2<f32>(at * 0.34, seed)) - 0.5) * 1.1 * loose
             - (vnoise(vec2<f32>(at * 1.1, seed + 9.0)) - 0.5) * 0.25 * loose;
         // Mouthfuls, all going one way.
-        let gulp = sp_bump(fract(at * 0.24 - age * 0.5 + seed * 0.13), 0.5, 0.13) * step(0.01, max(hot.r, hot.g));
+        let alive = step(0.01, max(hot.r, hot.g));
+        let gulp = sp_bump(fract(at * 0.24 - age * 0.5 + seed * 0.13), 0.5, 0.13) * alive;
         let w = 0.13 + 0.24 * gulp + 0.05 * vnoise(vec2<f32>(at * 2.3, seed + 4.0));
         let k = d / w;
         let body = smoothstep(w + px, w - px, abs(d)) * ends;
@@ -387,8 +388,9 @@ fn sp_sigil(in: SigilOut, px: f32) -> Paint {
         let root = sp_line(abs(vnoise(in.q * vec2<f32>(1.1, 1.9) + seed) - 0.5), 0.035, 0.02 + px)
             * smoothstep(0.95, 0.25, abs(d)) * ends;
         let shade = smoothstep(w * 2.6, w * 0.8, abs(d)) * 0.55 * ends;
-        // Raw meat, with only a breath of its side's colour.
-        let meat = mix(vec3<f32>(0.20, 0.012, 0.03), c * 0.5, 0.3);
+        // Raw meat, with only a breath of its side's colour; dry, the grey
+        // it is given.
+        let meat = mix(c, mix(vec3<f32>(0.20, 0.012, 0.03), c * 0.5, 0.3), alive);
         let flesh = meat * in.lit * (0.05 + 0.42 * round_ * round_ * (0.7 + 0.6 * vnoise(in.q * 6.0)));
         let wet = sp_bump(k, -0.35, 0.16) * body;
         var ink = vec4<f32>(vec3<f32>(0.03, 0.012, 0.02) * in.lit, 1.0) * max(shade, root * 0.75);

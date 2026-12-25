@@ -240,8 +240,8 @@ impl Running {
     }
 
     /// The guts that carry the Brood's Grub home, the veins that feed each of
-    /// its buildings as it grows, and the
-    /// light running round each that a power hastes, of those shown.
+    /// its buildings as it grows, and the light running round each building
+    /// that a power hastes, of those shown.
     fn building_marks(&self, now: f32) -> Vec<Sigil> {
         let Some(structures) = self.world.structures() else {
             return Vec::new();
@@ -253,7 +253,8 @@ impl Running {
                     let way = flow.to? - flow.from;
                     Some(Sigil {
                         at: flow.from + way * 0.5,
-                        half: Vec2::new(1.0, way.length() * 0.5),
+                        // (Room for its winding and its roots.)
+                        half: Vec2::new(1.4, way.length() * 0.5),
                         dir: way.try_normalize()?,
                         mark: Mark::Gut,
                         rim: Rim::Seethe,
