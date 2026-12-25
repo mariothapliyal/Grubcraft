@@ -128,6 +128,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 **Match setup**
 - `conquest.rs`: lobby Conquest maps, camps, sites and hamlets for a match, and tests of them.
 - `siege_plan.rs`: who attacks and defends in a lobby Siege and what each starts with.
+- `council_ui.rs`: the war council's buttons, aiming, rings, stones and arrows in flight, and news.
 - `fortress.rs`: lays out the fortress for a Siege.
 - `titan_plan.rs`, `creeps.rs`: what a map gives the Titan Events and the creep camps.
 - `roster.rs`, `data.rs`: the factions' troops, and the baked data pack.

@@ -33,9 +33,12 @@ Design: docs/05 (combat), docs/10 (architecture), docs/28 (every soldier fights)
 | `stances.rs` | Who is hostile, allied or handed over. Titan-spawn and grubfolk are parties 6 and 7 |
 | `heroes.rs` | `Heroes`: the roster of up to three heroes a player, levels, experience, falling and returning, ability zones |
 | `abilities.rs` | `Kit`: two abilities for each of twelve heroes, with helpers (`round`, `on_line`, `blink`, `shake`, `hurt`) |
+| `tricks.rs` | What a troop does by itself (`UnitStats::tricks` bits: terror, acid, salvos, healing). Its rules are called from combat, morale, vision and structures; `World::tricks` does the rest, and `World::tricks_late` what puts new regiments down, once the tick's dead are counted |
+| `standards.rs` | Fallen standards ([52](../52-standards.md)): planted by `World::plant_fallen` right after the tick's dead are counted, before anything new can take their slots; carried, brought home or rotten in `World::tend_standards`, once a second. The trophies are two bits of the side's `Lore` |
 | `items.rs` | Hero items and their bonuses |
 | `prisoners.rs` | Surrender, held lots, ransom, recruiting, execution |
 | `vision.rs` | Fog, hiding, ambushes. Off on maps with neither cover nor fog |
+| `lines.rs` | Whether a hill or a deep wood stands between two places (line of sight), for `vision.rs` |
 | `orders.rs` | `Step`, `Queue`, `Plan` and the `Plans` pool behind Shift orders and attack-move |
 | `events.rs` | What happened this tick, for sound, alerts, the chronicle and the summary |
 | `deploy.rs` | The deployment phase of a Field Battle |
@@ -74,7 +77,7 @@ R is the pool capacity (1,536), not the number alive. "Staggered" means each reg
 9. `bodies::step`: men ease, scatter and push apart. Cost follows the men awake, not all men.
 10. Fire, floods, fords.
 11. `Combat::after_move`: each regiment in melee strikes once a second (staggered), then heroes' aimed blows, then volleys loosed, then volleys landing, then the dead are cleared away.
-12. `abilities`: zones pulse, casts resolve. Then the whole Conquest half, then `abilities_late` (summons and raised dead, last, so they never take the slot of a regiment whose dead are not counted yet).
+12. `abilities`: zones pulse, casts resolve. Then the towers and the Conquest half, `tricks` once they too have killed, the dead counted, then `abilities_late` (summons and raised dead, last, so they never take the slot of a regiment whose dead are not counted yet).
 13. Powers and orders wear off; `generals`, `heroes`, then `morale::update` (once a second, staggered, half a second away from blows).
 14. Prisoners, honor, champions, vision (each regiment looks every 4th tick), events closed, tick count up, the judge, surrender.
 
@@ -106,7 +109,7 @@ What it costs, on the cloud container of 2026-12-21: the recorded 6,000-soldier 
 - **A morale source:** `morale::update`, with a `WHY_*` bit so the screen can say why.
 - **An aura round a unit:** follow `generals::each_led`, which runs on the once-a-second turn.
 - **A hero ability:** a row in `Kit` and an arm in the cast code of `abilities.rs`; the text lives in `data/rosters/*.ron`, and a test checks that both agree.
-- **A unit ability:** a roster entry is text only. Nothing carries a troop's abilities into the simulation today; you need a field on `UnitStats` (and so a new replay format) and the rule itself.
+- **A unit ability:** a roster entry is text only until it has a rule. One that works by itself is a bit in `gc_data::tricks::BY_NAME` and the same bit in `gc_sim::tricks` (the game checks at compile time that they agree), the rule itself, and `built: Some(Rule)` in the roster, which is what bakes the bit in.
 - **A new public view:** return plain values or handles, never a mutable borrow. Put anything the AI may read through `sees` first, or it cheats.
 - **A new optional system on `World`:** add it to `World::new`, `hash_system`, and, if a rehearsal needs it, `scratch` or `spawn_standing` in `fork.rs`.
 
@@ -121,7 +124,7 @@ What it costs, on the cloud container of 2026-12-21: the recorded 6,000-soldier 
 - **Heroes on foot are regiments of one man** with their own rules in several places: `hero_level` in the melee chain, `HERO_EXPOSED_PERCENT`, steering, and breaking out.
 - **Changing the order of draws re-blesses everything.** If you only make code faster, check that the golden hashes do not move at all.
 - **Vision is off on open maps.** A test without cover and without fog sees everything, so an ambush rule needs a map with cover to be tested.
-- **The roster promises more than the rules do.** Many unit abilities, all class counters and flying exist only as data and Guide text. Search `gc_sim` before relying on one.
+- **The roster promises more than the rules do.** Some unit abilities, all class counters and flying exist only as data and Guide text. Search `gc_sim` before relying on one.
 - **Doc comments drift onto the wrong item** when a function is inserted between a comment and its function. A few are wrong today.
 
 ## Snapshots, replays and forks today
@@ -141,7 +144,7 @@ In `crates/gc_sim/tests` unless said otherwise:
 - **Endings and reports:** `verdict`, `victory`, `events`, `feedback`.
 - **Sight and ground:** `fog`, `torches`, `sky`, `terrain`.
 - **In `src`:** `ability_tests`, `hero_tests`, `field_hero_tests`, `prisoner_tests`, `steer_tests`; `every_field_reaches_the_state_hash` in `regiments.rs`; `a_copy_mid_melee_keeps_every_regiments_state` in `fork.rs`.
-- **Whole matches:** `gc_replay/tests/goldens.rs` plays the 31 golden replays and compares the pinned hashes. This is the net that catches an accidental rules change.
+- **Whole matches:** `gc_replay/tests/goldens.rs` plays the 32 golden replays and compares the pinned hashes. This is the net that catches an accidental rules change.
 - **Speed:** `tools/gc_bench` gates tick time, heap, allocations and instruction counts against `baseline.json`. The instruction count is the number to trust on shared machines.
 
 To chase a desync or a moved golden, compare `World::system_hashes` tick by tick. It names the first system that differs. The name `regiments` covers twelve subsystems at the moment, so look inside it by hand.

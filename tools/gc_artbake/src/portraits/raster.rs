@@ -26,8 +26,9 @@ pub struct Maps {
     pub albedo: Vec<[u8; 4]>,
     /// Normal x and y, occlusion, roughness (linear).
     pub shade: Vec<[u8; 4]>,
-    /// sRGB emitted light, metalness in alpha.
+    /// sRGB emitted light, metalness in alpha, `emit_side` texels a side.
     pub emit: Vec<[u8; 4]>,
+    pub emit_side: usize,
 }
 
 /// What a triangle is painted with.
@@ -153,7 +154,7 @@ impl Canvas {
                         let uv = c[0].uv * w0 + c[1].uv * w1 + c[2].uv * w2;
                         let a = sample(&maps.albedo, maps.side, uv);
                         let b = sample(&maps.shade, maps.side, uv);
-                        let e = sample(&maps.emit, maps.side, uv);
+                        let e = sample(&maps.emit, maps.emit_side, uv);
                         let paint = linear_rgb([a[0], a[1], a[2]]);
                         let grey = luma(paint);
                         let albedo =

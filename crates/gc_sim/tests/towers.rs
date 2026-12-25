@@ -306,3 +306,20 @@ fn a_bell_tower_tolls_when_an_enemy_comes_near_and_silences_powers_there() {
     let left = w.structures().unwrap().silence_left(bell);
     assert_eq!(left, 0);
 }
+
+#[test]
+fn a_tower_reaches_from_its_walls_as_far_as_archers_reach_to_them() {
+    // Archers with a tower's own range at its walls stand 31 tiles from its
+    // middle. A tile further off they are out of its reach.
+    for (off, shot_at) in [(30, true), (32, false)] {
+        let mut w = conquest();
+        put_up(&mut w, 1, TOWER, 40, 40);
+        let r = spawn(&mut w, 0, SPEARS, 41, 42 + off);
+        let full = w.regiments.get(r).unwrap().models;
+        for _ in 0..30 * TICKS_PER_SECOND {
+            w.tick(&[]);
+        }
+        let hurt = w.regiments.get(r).is_none_or(|v| v.models < full);
+        assert_eq!(hurt, shot_at, "{off} tiles off its walls");
+    }
+}

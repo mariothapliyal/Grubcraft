@@ -23,7 +23,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::match_setup::WatchFrom;
-use crate::{MatchKind, Restaging, Running, color_of, hud, replays};
+use crate::{MatchKind, Restaging, Running, color_of, hud};
 
 /// How long after a match is decided the screen opens by itself.
 pub const OPEN_AFTER: Duration = Duration::from_secs(2);
@@ -229,6 +229,7 @@ pub fn build(
             .map(|d| deadliest_line(d, parties, units)),
         funny: funny_line(chronicle.most_routed(), &all, parties, units),
         rounds: None,
+        tale: None,
     };
     (data, targets)
 }
@@ -306,6 +307,7 @@ impl Running {
         );
         let mut data = data;
         data.rounds = self.rounds_card();
+        data.tale = self.siege_tale();
         self.post_game = Some(PostGameScreen::new(data));
         self.post_game_targets = targets;
         self.post_game_due = None;
@@ -509,7 +511,11 @@ impl Running {
                 match key.physical_key {
                     PhysicalKey::Code(KeyCode::ArrowLeft) => self.ui_input.left = true,
                     PhysicalKey::Code(KeyCode::ArrowRight) => self.ui_input.right = true,
-                    PhysicalKey::Code(KeyCode::Escape | KeyCode::KeyJ) if !key.repeat => {
+                    PhysicalKey::Code(code)
+                        if !key.repeat
+                            && (code == KeyCode::Escape
+                                || self.bound_code(code) == KeyCode::KeyJ) =>
+                    {
                         self.ui_input.escape = true;
                     }
                     _ => {}
@@ -558,8 +564,7 @@ impl Running {
             self.refuse("This match was not recorded, so it cannot be watched.".into());
             return None;
         };
-        if let Some(why) = replays::unplayable(&replay.info(), &self.unit_types(), self.capacities)
-        {
+        if let Some(why) = self.cannot_show(&replay) {
             self.refuse(why);
             return None;
         }

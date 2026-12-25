@@ -9,7 +9,7 @@
 //! - **Grave-hands** ([`Trap::Hands`], Concord): the regiment is held where
 //!   it stands for [`HANDS_TICKS`]; it can still fight and turn.
 //! - **Shard mine** ([`Trap::Mine`], Choir): the regiment is stunned for
-//!   [`MINE_TICKS`]: halted, in disorder and held.
+//!   [`MINE_TICKS`]: in disorder and held, and then goes on its way.
 //! - **Burrow nest** ([`Trap::Nest`], Brood): a regiment of the nest's unit
 //!   (Skitterlings) bursts out beside it, the owner's for [`NEST_TICKS`].
 //!
@@ -103,7 +103,7 @@ pub(crate) fn spring(
             Trap::Pit => regs.onto_points(j, PIT_HP),
             Trap::Hands => regs.trapped_left[j] = regs.trapped_left[j].max(HANDS_TICKS),
             Trap::Mine => {
-                regs.halt(j);
+                // Its orders keep: it goes on its way when it comes to.
                 regs.disorder(j);
                 regs.trapped_left[j] = regs.trapped_left[j].max(MINE_TICKS);
             }

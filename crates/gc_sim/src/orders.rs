@@ -220,6 +220,36 @@ pub struct Plan {
     pub hunt: Option<Step>,
     /// Turned aside from `hunt` to fight an enemy it met.
     pub diverted: bool,
+    /// The march it could not finish, every way there being shut.
+    pub waits: Option<Wait>,
+}
+
+/// A march with no way there: the regiment has gone as near as it can, and
+/// sets out again once the water lets it over (see `World::ways_open`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wait {
+    pub march: Step,
+    /// There may be a way again: it sets out as soon as it is free to.
+    pub open: bool,
+}
+
+impl State for Wait {
+    fn write(&self, out: &mut alloc::vec::Vec<u8>) {
+        self.march.write(out);
+        self.open.write(out);
+    }
+
+    fn read(input: &mut &[u8]) -> Option<Self> {
+        Some(Wait {
+            march: Step::read(input)?,
+            open: bool::read(input)?,
+        })
+    }
+
+    fn hash(&self, h: &mut StateHasher) {
+        self.march.hash(h);
+        self.open.hash(h);
+    }
 }
 
 impl Plan {
@@ -227,10 +257,11 @@ impl Plan {
         queue: Queue::EMPTY,
         hunt: None,
         diverted: false,
+        waits: None,
     };
 
     fn is_none(&self) -> bool {
-        self.queue.is_empty() && self.hunt.is_none()
+        self.queue.is_empty() && self.hunt.is_none() && self.waits.is_none()
     }
 }
 
@@ -239,6 +270,7 @@ impl State for Plan {
         self.queue.write(out);
         self.hunt.write(out);
         self.diverted.write(out);
+        self.waits.write(out);
     }
 
     fn read(input: &mut &[u8]) -> Option<Self> {
@@ -246,6 +278,7 @@ impl State for Plan {
             queue: Queue::read(input)?,
             hunt: Option::<Step>::read(input)?,
             diverted: bool::read(input)?,
+            waits: Option::<Wait>::read(input)?,
         })
     }
 
@@ -253,6 +286,10 @@ impl State for Plan {
         self.queue.hash(h);
         self.hunt.hash(h);
         self.diverted.hash(h);
+        // (Nothing for most, who never wait.)
+        if let Some(wait) = &self.waits {
+            wait.hash(h);
+        }
     }
 }
 

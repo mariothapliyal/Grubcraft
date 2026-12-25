@@ -327,11 +327,12 @@ impl crate::World {
         let out = Fx::from_int(SEEP_TILES + 2);
         for i in 0..self.regiments.alive.len() {
             let regs = &self.regiments;
-            // Only those standing idle: one on the march goes on its way.
+            // Only those standing idle: one on the march goes on its way, and
+            // so does one that waits for the water to let it on.
             if !regs.fit(i) || !near(regs.position[i], at, SEEP_TILES) {
                 continue;
             }
-            if regs.engaged[i].is_some() || !self.free(i) {
+            if regs.engaged[i].is_some() || !self.free(i) || self.held_by_water(i) {
                 continue;
             }
             let away = regs.position[i] - at;

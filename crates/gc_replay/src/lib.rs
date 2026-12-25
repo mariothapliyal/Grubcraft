@@ -36,10 +36,12 @@ use std::path::Path;
 use gc_fixed::FxVec2;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
 use gc_sim::companies::{CompanyKind, CompanySetup, MAX_COMPANIES, MAX_ROSTER};
+use gc_sim::council::{HostSetup, MAX_HOST};
 use gc_sim::gut_fog::{GutFogLevel, GutFogSetup, MAX_LOW};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::ramps::{MAX_RAMPS, RampSetup};
+use gc_sim::research::MAX_RESEARCH;
 use gc_sim::shrines::MAX_SHRINES;
 use gc_sim::siege::{
     BeaconSetup, DamSetup, HoldingKind, HoldingSetup, LineSetup, MAX_BEACONS, MAX_DAMS,
@@ -50,8 +52,8 @@ use gc_sim::sites::{MAX_SITES, SiteKind, SiteSetup};
 use gc_sim::titan::{MAX_BLOODSEEPS, MAX_BLOOMS, TitanSetup};
 use gc_sim::{
     BuildingStats, Capacities, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES, MatchSetup, Meter,
-    NodeSetup, PlayerCommand, PowerStats, Sky, Spell, TICKS_PER_SECOND, TickStats, UnitStats,
-    Verdict, Victories, Weather, WeatherKind, Win, World,
+    NodeSetup, PlayerCommand, PowerStats, ResearchStats, Sky, Spell, TICKS_PER_SECOND, TickStats,
+    UnitStats, Verdict, Victories, Weather, WeatherKind, Win, World,
 };
 
 use codec::{Reader, Writer};
@@ -71,6 +73,18 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 83: 81 and 82 together (the first file format with both);
+/// - 82: a unit's tricks may pass 32 bits (nothing to read in older files;
+///   82 itself has no war council hosts);
+/// - 81: the Siege war council's order (command tag 78) and the hosts it
+///   brings (read as none; `gc_sim::council`);
+/// - 80: the order to leave a wall (command tag 77; nothing to read in
+///   older files);
+/// - 79: earth banks and channels, two new roles in the building table
+///   (nothing to read in older files);
+/// - 78: what a match can research (read as none; `gc_sim::research`) and
+///   the order to;
+/// - 77: a unit's tricks, in its stats (read as none; `gc_sim::tricks`);
 /// - 76: what the game goes on with a match from (read as none);
 /// - 75: a Siege's ramp sites (read as none; docs/48 stage 3b);
 /// - 74: a unit's siege kit piece and twist (read as none; docs/48 stage
@@ -160,7 +174,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 76;
+pub const FORMAT: u16 = 83;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -281,6 +295,8 @@ pub struct ConquestRecord {
     pub heart: Option<FxVec2>,
     pub powers: Vec<PowerStats>,
     pub meters: [Meter; MAX_PARTIES],
+    /// What can be studied (format 78 on; read as nothing).
+    pub research: Vec<ResearchStats>,
     /// The map's creep camps (format 64 on).
     pub camps: Vec<CampSetup>,
     /// The map's hamlets (format 65 on).
@@ -322,6 +338,8 @@ pub struct SiegeRecord {
     pub dams: Vec<DamSetup>,
     /// The ramp sites (format 75 on).
     pub ramps: Vec<RampSetup>,
+    /// The war council's hosts (format 81 on).
+    pub hosts: Vec<HostSetup>,
 }
 
 impl SiegeRecord {
@@ -338,6 +356,7 @@ impl SiegeRecord {
             ways: &self.ways,
             dams: &self.dams,
             ramps: &self.ramps,
+            hosts: &self.hosts,
         }
     }
 
@@ -425,6 +444,11 @@ impl SiegeRecord {
             tile(w, k.foot);
             tile(w, k.top);
         }
+        w.var(self.hosts.len() as u64);
+        for k in &self.hosts {
+            w.u8(k.owner);
+            w.var(u64::from(k.unit));
+        }
     }
 
     fn read(r: &mut Reader, format: u16) -> Option<SiegeRecord> {
@@ -489,6 +513,7 @@ impl SiegeRecord {
             ways: Vec::new(),
             dams: Vec::new(),
             ramps: Vec::new(),
+            hosts: Vec::new(),
         };
         if format >= 73 {
             record.read_beats(r)?;
@@ -506,6 +531,18 @@ impl SiegeRecord {
                     Some(RampSetup {
                         foot: tile(r)?,
                         top: tile(r)?,
+                    })
+                })
+                .collect::<Option<_>>()?;
+        }
+        // (82 was the fog branch's, before the two met.)
+        if format == 81 || format >= 83 {
+            let n: usize = r.var_as().filter(|&n| n <= MAX_HOST)?;
+            record.hosts = (0..n)
+                .map(|_| {
+                    Some(HostSetup {
+                        owner: r.u8()?,
+                        unit: r.var_as()?,
                     })
                 })
                 .collect::<Option<_>>()?;
@@ -609,6 +646,7 @@ impl ConquestRecord {
             // more.
             powers: setup.powers.iter().take(MAX_POWERS).copied().collect(),
             meters: setup.meters,
+            research: (setup.research.iter().take(MAX_RESEARCH).copied()).collect(),
             camps: setup.camps.iter().take(MAX_CAMPS).copied().collect(),
             hamlets: setup.hamlets.iter().take(MAX_HAMLETS).copied().collect(),
             hires: setup.hires,
@@ -644,6 +682,7 @@ impl ConquestRecord {
             heart: self.heart,
             powers: &self.powers,
             meters: self.meters,
+            research: &self.research,
             camps: &self.camps,
             hamlets: &self.hamlets,
             hires: self.hires,
@@ -697,6 +736,10 @@ impl ConquestRecord {
         }
         for &m in &self.meters {
             w.meter(m);
+        }
+        w.var(self.research.len() as u64);
+        for r in &self.research {
+            w.study(r);
         }
         w.var(self.camps.len() as u64);
         for c in &self.camps {
@@ -821,9 +864,19 @@ impl ConquestRecord {
                 *m = r.meter()?;
             }
         }
+        let research = if format >= 78 {
+            let n: usize = r.var_as().filter(|&n| n <= MAX_RESEARCH)?;
+            let mut research = Vec::with_capacity(r.room_for(n));
+            for _ in 0..n {
+                research.push(r.study()?.sanitized());
+            }
+            research
+        } else {
+            Vec::new()
+        };
         let camps = if format >= 64 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_CAMPS)?;
-            let mut camps = Vec::with_capacity(n.min(r.remaining()));
+            let mut camps = Vec::with_capacity(r.room_for(n));
             for _ in 0..n {
                 let at = r.vec()?;
                 let mut creeps = [None; MAX_CAMP_REGIMENTS];
@@ -847,7 +900,7 @@ impl ConquestRecord {
         };
         let hamlets = if format >= 65 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_HAMLETS)?;
-            let mut hamlets = Vec::with_capacity(n.min(r.remaining()));
+            let mut hamlets = Vec::with_capacity(r.room_for(n));
             for _ in 0..n {
                 let at = r.vec()?;
                 let kind = HamletKind::from_u8(r.u8()?)?;
@@ -945,6 +998,7 @@ impl ConquestRecord {
             heart,
             powers,
             meters,
+            research,
             camps,
             hamlets,
             hires,
@@ -1542,16 +1596,7 @@ impl Replay {
         info.bytes(&self.teams);
         info.var(u64::from(self.ticks));
         info.bool(self.conquest.is_some());
-        let mut w = Writer::default();
-        self.write_units(&mut w);
-        self.write_map(&mut w);
-        self.write_layers(&mut w);
-        self.write_generals(&mut w);
-        self.write_sky(&mut w);
-        self.write_conquest(&mut w);
-        self.write_roster(&mut w);
-        self.write_tail(&mut w);
-        let packed = lz4_flex::compress_prepend_size(&w.buf);
+        let packed = lz4_flex::compress_prepend_size(&self.body(Writer::default()));
         let mut out = Vec::with_capacity(10 + info.buf.len() + packed.len());
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&FORMAT.to_le_bytes());
@@ -1561,11 +1606,24 @@ impl Replay {
         out
     }
 
+    /// Everything after the info block, before it is compressed.
+    fn body(&self, mut w: Writer) -> Vec<u8> {
+        self.write_units(&mut w);
+        self.write_map(&mut w);
+        self.write_layers(&mut w);
+        self.write_generals(&mut w);
+        self.write_sky(&mut w);
+        self.write_conquest(&mut w);
+        self.write_roster(&mut w);
+        self.write_tail(&mut w);
+        w.buf
+    }
+
     /// The body as formats 2 to 9 stored it, as the one compressed block:
     /// for the tests of the older formats.
     #[cfg(test)]
     fn legacy_body(&self) -> Vec<u8> {
-        let mut w = Writer::default();
+        let mut w = Writer::before_tricks();
         self.write_head(&mut w);
         self.write_units(&mut w);
         w.bytes(&self.teams);
@@ -1587,7 +1645,8 @@ impl Replay {
         let info = info.map(|b| Replay::parse_info(b, format)).transpose()?;
         let body = lz4_flex::decompress_size_prepended(packed)
             .map_err(|_| Error::Corrupt("compressed body"))?;
-        Replay::read_body(&mut Reader::new(&body), format, info).ok_or(Error::Corrupt("body"))
+        Replay::read_body(&mut Reader::of_format(&body, format), format, info)
+            .ok_or(Error::Corrupt("body"))
     }
 
     /// Only what the replay list shows, without reading the rest: from
@@ -1677,14 +1736,14 @@ impl Replay {
     /// `info` is the info block, for format 10 and later; older formats
     /// have it at the start of the body.
     fn read_body(r: &mut Reader, format: u16, info: Option<Info>) -> Option<Replay> {
-        // Counts are checked against the bytes left before allocating.
+        // Counts are checked before allocating (see `Reader::room_for`).
         let mut info = match info {
             Some(info) => info,
             None => Replay::read_head(r, format)?,
         };
         let map_tiles = info.map_tiles;
         let n: usize = r.var_as()?;
-        let mut units = Vec::with_capacity(n.min(r.remaining()));
+        let mut units = Vec::with_capacity(r.room_for(n));
         for _ in 0..n {
             units.push(r.stats()?);
         }
@@ -1762,7 +1821,7 @@ impl Replay {
             info.ticks = r.var_as()?;
         }
         let n: usize = r.var_as()?;
-        let mut turns = Vec::with_capacity(n.min(r.remaining()));
+        let mut turns = Vec::with_capacity(r.room_for(n));
         let mut tick = 0u32;
         for i in 0..n {
             let delta: u32 = r.var_as()?;
@@ -1771,14 +1830,14 @@ impl Replay {
             }
             tick = tick.checked_add(delta)?;
             let count: usize = r.var_as()?;
-            let mut commands = Vec::with_capacity(count.min(r.remaining()));
+            let mut commands = Vec::with_capacity(r.room_for(count));
             for _ in 0..count {
                 commands.push(r.command()?);
             }
             turns.push((tick, commands));
         }
         let n: usize = r.var_as()?;
-        let mut checkpoints = Vec::with_capacity(n.min(r.remaining()));
+        let mut checkpoints = Vec::with_capacity(r.room_for(n));
         let mut tick = 0u32;
         for _ in 0..n {
             tick = tick.checked_add(r.var_as()?)?;
@@ -1880,7 +1939,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
     let build = text(r)?;
     let data_hash = r.u64()?;
     let n: usize = r.var_as()?;
-    let mut players = Vec::with_capacity(n.min(r.remaining()));
+    let mut players = Vec::with_capacity(r.room_for(n));
     for _ in 0..n {
         let name = text(r)?;
         let color = r.bytes()?.try_into().ok()?;
@@ -1920,7 +1979,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
     let mut unit_names = Vec::new();
     if format >= 15 {
         let n: usize = r.var_as()?;
-        unit_names.reserve(n.min(r.remaining()));
+        unit_names.reserve(r.room_for(n));
         for _ in 0..n {
             unit_names.push(text(r)?);
         }
@@ -2247,6 +2306,7 @@ mod tests {
                             mass: Mass::Heavy,
                             reach: true,
                             shield: true,
+                            tricks: gc_sim::tricks::ACID | gc_sim::tricks::CRYSTAL,
                             ..DRILL_UNITS[1]
                         },
                     },
@@ -2557,6 +2617,16 @@ mod tests {
             heart: Some(FxVec2::from_ints(32, 32)),
             powers: &powers,
             meters,
+            research: &[ResearchStats {
+                building: 0,
+                line: 2,
+                level: 1,
+                tier: 1,
+                cost_grub: 100,
+                cost_marrow: 25,
+                ticks: 900,
+                effect: gc_sim::research::Effect::Nerve,
+            }],
             camps: &camps,
             hamlets: &hamlets,
             hires: [Some(1), None, Some(0), None],
@@ -2875,6 +2945,7 @@ mod tests {
             }],
             dams: Vec::new(),
             ramps: Vec::new(),
+            hosts: vec![HostSetup { owner: 1, unit: 3 }],
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));
@@ -2992,7 +3063,7 @@ mod tests {
 
     #[test]
     fn a_format_5_replay_has_an_empty_header() {
-        let mut replay = record();
+        let mut replay = old_record();
         // Format 5 is format 6 without the header.
         let mut w = Writer::default();
         w.bytes(replay.note.as_bytes());
@@ -3075,7 +3146,7 @@ mod tests {
 
     #[test]
     fn an_older_file_reads_its_header_whole() {
-        let mut replay = record();
+        let mut replay = old_record();
         let old = older(&mut replay, 8, 0);
         let path = temp("header-old", &old);
         assert_eq!(Replay::read_header(&path).unwrap(), replay.info());
@@ -3191,23 +3262,35 @@ mod tests {
         assert_eq!(replay.setup().sky, replay.sky.sky());
     }
 
-    /// `replay`'s encoded `body` without its hero table (none), as files
-    /// before format 62 have it.
-    fn without_roster(replay: &Replay, body: &[u8]) -> Vec<u8> {
+    /// A recording that fits the formats before 77: no tricks anywhere.
+    fn old_record() -> Replay {
+        let mut replay = record();
+        for (_, commands) in &mut replay.turns {
+            for c in commands {
+                if let Command::TuneUnit { stats, .. } = &mut c.command {
+                    stats.tricks = 0;
+                }
+            }
+        }
+        replay
+    }
+
+    /// `replay`'s body as files before format 62 have it: without its hero
+    /// table (none) or any tricks.
+    fn body_61(replay: &Replay) -> Vec<u8> {
         assert!(replay.roster.is_empty());
-        let mut tail = Writer::default();
+        let mut tail = Writer::before_tricks();
         replay.write_tail(&mut tail);
+        let mut body = replay.body(Writer::before_tricks());
         let at = body.len() - tail.buf.len() - 1;
-        assert_eq!(body[at], 0, "an empty hero table");
-        [&body[..at], &body[at + 1..]].concat()
+        assert_eq!(body.remove(at), 0, "an empty hero table");
+        body
     }
 
     #[test]
     fn a_format_14_replay_has_no_unit_names() {
-        let mut replay = record();
+        let mut replay = old_record();
         replay.header.unit_names.clear();
-        let new = replay.encode();
-        let len = u32::from_le_bytes(new[6..10].try_into().unwrap()) as usize;
         let info = info_14(&replay);
         let mut old = MAGIC.to_vec();
         old.extend_from_slice(&14u16.to_le_bytes());
@@ -3215,9 +3298,8 @@ mod tests {
         old.extend_from_slice(&info);
         // The body as it was then: no growth, footing, flow or levels
         // layer, generals flag or sky after the map.
-        let body = lz4_flex::decompress_size_prepended(&new[10 + len..]).unwrap();
-        let body = without_roster(&replay, &body);
-        let mut map = Writer::default();
+        let body = body_61(&replay);
+        let mut map = Writer::before_tricks();
         replay.write_units(&mut map);
         replay.write_map(&mut map);
         let mut layers = Writer::default();
@@ -3247,7 +3329,7 @@ mod tests {
         assert!(replay.conquest.is_none());
         let info = info_14(replay);
         assert_eq!(info.last(), Some(&0));
-        let mut body = Writer::default();
+        let mut body = Writer::before_tricks();
         replay.write_units(&mut body);
         replay.write_map(&mut body);
         replay.write_tail(&mut body);
@@ -3261,7 +3343,7 @@ mod tests {
 
     #[test]
     fn a_format_11_replay_is_a_field_battle() {
-        let mut replay = record();
+        let mut replay = old_record();
         replay.header.unit_names.clear();
         let old = format_11(&replay);
         assert_eq!(Replay::decode(&old).unwrap(), replay);
@@ -3272,7 +3354,7 @@ mod tests {
 
     #[test]
     fn a_format_10_replay_has_no_map_choice() {
-        let mut replay = record();
+        let mut replay = old_record();
         replay.header = Header::default();
         let new = format_11(&replay);
         // Format 10 is format 11 without the map choice: the last byte of
@@ -3395,7 +3477,7 @@ mod tests {
 
     #[test]
     fn a_format_57_replay_has_no_map_maker() {
-        let replay = record();
+        let replay = old_record();
         assert_eq!(replay.header.map_maker, None);
         let new = replay.encode();
         let len = u32::from_le_bytes(new[6..10].try_into().unwrap()) as usize;
@@ -3419,8 +3501,7 @@ mod tests {
         old.extend_from_slice(&57u16.to_le_bytes());
         old.extend_from_slice(&(info.len() as u32).to_le_bytes());
         old.extend_from_slice(&info);
-        let body = lz4_flex::decompress_size_prepended(&new[10 + len..]).unwrap();
-        let body = without_roster(&replay, &body);
+        let body = body_61(&replay);
         old.extend_from_slice(&lz4_flex::compress_prepend_size(&body));
         assert_eq!(Replay::decode(&old).unwrap(), replay);
         let path = temp("header-57", &old);
@@ -3430,7 +3511,7 @@ mod tests {
 
     #[test]
     fn a_format_8_replay_has_no_system_trail() {
-        let mut replay = record();
+        let mut replay = old_record();
         let old = older(&mut replay, 8, 0);
         assert_eq!(Replay::decode(&old).unwrap(), replay);
     }
@@ -3489,7 +3570,7 @@ mod tests {
 
     #[test]
     fn a_format_7_replay_has_no_result() {
-        let mut replay = record();
+        let mut replay = old_record();
         // Format 7 is format 8 without the battle result.
         let old = older(&mut replay, 7, 1);
         assert_eq!(Replay::decode(&old).unwrap(), replay);
@@ -3497,7 +3578,7 @@ mod tests {
 
     #[test]
     fn a_format_6_replay_has_no_sim_version() {
-        let mut replay = record();
+        let mut replay = old_record();
         // Format 6 is format 7 without the sim version.
         let old = older(&mut replay, 6, 2);
         assert_eq!(Replay::decode(&old).unwrap(), replay);

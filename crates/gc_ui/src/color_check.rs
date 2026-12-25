@@ -58,7 +58,7 @@ fn closest(m: &[[f64; 3]; 3]) -> f64 {
     least
 }
 
-fn contrast(a: Color, b: Color) -> f64 {
+pub(crate) fn contrast(a: Color, b: Color) -> f64 {
     let light = |c: Color| 0.212_6 * linear(c[0]) + 0.715_2 * linear(c[1]) + 0.072_2 * linear(c[2]);
     let (a, b) = (light(a), light(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)

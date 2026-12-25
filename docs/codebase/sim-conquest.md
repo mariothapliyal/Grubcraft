@@ -45,7 +45,7 @@ else hangs off those three functions.
 6. **`Conquest::update`**: `structures.update` (sieges, builders, upgrades, growing) → `link_veins` →
    `regrow` → `wither` → `link_power` → `work_gates` → `man_walls` → `fling_corpses` →
    `mend_by_the_dead` → `charge_resonance` → `grow_larvae` → `economy.update` → `production.update` →
-   `wear_haste`.
+   `research.update` → `wear_haste`.
 7. Every 2 s `survey_towns`; cocoons open; each second mending in towns, reinforcement, crumbling, drowning.
 8. Falling buildings: rubble, battering, sunk bridges, `settle_decks`, `settle_ramps`, stakes, planting,
    traps, cleared land, plans.
@@ -68,6 +68,8 @@ sees last tick's.
 - `production.rs`: queues, rally, train times by tempo; `evolve.rs`: Brood cocoons; `reinforce.rs`: refilling.
 - `larvae.rs`, `veins.rs`: the Brood. `power.rs`, `chords.rs`: the Choir (fields of power, tuners, chords,
   Resonance). `tithe.rs`: graves, Tithe, Reliquaries, crumbling, Raise. `honor.rs`: the Clans.
+- `research.rs`: the table of studies, what each party knows and has under way, and the `Lore` packed from it that
+  every regiment carries (`Regiments::lore`, set from its owner's each tick; combat, morale, walls and pace read it).
 - `powers.rs`: meter powers. `PowerEffect` is the enum, `Powers::use_power` does it. `World::use_power`
   finishes the parts that need the whole world (vision for a summons, Foreclose).
 
@@ -75,14 +77,18 @@ sees last tick's.
 - `walls.rs`: drawn wall lines, `line_tiles`, `wither` (cut-off living walls). `drawn.rs`: their geometry.
 - `gates.rs`: `GateMode`, `Door { own, others }`, `work_gates`. `towers.rs`: targets, focus, shots, quirks.
 - `manning.rs`: `Hold` with `Phase::{Going, Climbing, Holding}`, ladders, docks of siege towers,
-  `come_down`, `fall`. A regiment up there has `Regiments::on_wall` set.
+  `come_down`, `fall`. A regiment up there has `Regiments::on_wall` set. `manning/along.rs`: fighting
+  along a walkway and winching a gate from inside. `manning/withdraw.rs`: `Command::LeaveWall`, a whole
+  wall falling back with its gate shut behind the last man.
+- `breaches.rs`: `Wear`, the steps a wall tile weakens in, and the gap foot squeeze through.
 - `towns.rs`: does a ring of walls and cliffs close round the main building. `twists.rs`: wall quirks.
 - `traps.rs`, `fieldworks.rs`: hidden traps, stakes, barricades. `blueprints.rs`: planned walls.
 - `bridges.rs`, `ramps.rs`: tiles that open ground. `clearing.rs`: felling and grubbing out.
 
 ### Water, sky and fire
 - `flood.rs` (fords), `rivers.rs` (stretches of 16 tiles, stores, swell, fronts, flood bands),
-  `rivers/dams.rs`, `rivers/debris.rs`, `rivers/debris/piers.rs`, `sky.rs` (weather, day, seasons), `fire.rs`.
+  `rivers/dams.rs`, `rivers/low.rs` (beds bared below a dam), `rivers/dikes.rs` (walls and banks that hold a flood),
+  `moats.rs` (channels), `ice.rs` (deep rivers frozen), `rivers/debris.rs`, `rivers/debris/piers.rs`, `sky.rs` (weather, day, seasons), `fire.rs`.
 - Rivers are weighed once a second, or every tick while a front moves. `threatened` is stamped by change.
 
 ### The living world
@@ -94,6 +100,7 @@ sees last tick's.
 
 ### Siege
 - `siege.rs` (`Siege`, holdings, beats, war chest, `siege_allows`), `siege_kit.rs` (engines),
+  `council.rs` (the war council's great moves, `Command::Council`),
   `siege_beats.rs` (beacons, hidden ways, dam holdings). Most kit rules apply only in a Siege: the engines
   are given to combat by `World::siege`, so a Clans Battering Ram in plain Conquest is an ordinary Siege-class unit.
 
@@ -207,6 +214,6 @@ list. Where a doc and the code disagree the code is the authority. Known drift i
 
 - Built: four faction economies, tiers 1 to 3, walls to level 3, manning, towns, traps, blueprints, bridges,
   dams, Brood evolutions, 10 meter powers, 24 hero abilities, items, camps, hamlets, companies, sites,
-  Shrines, Titan Events, Gut Fog, prisoners, Siege.
-- Text only: about 43 of the 69 regiment abilities in the rosters, flying, class counters, research, Silence
+  Shrines, Titan Events, Gut Fog, prisoners, Siege, research.
+- Text only: about 43 of the 69 regiment abilities in the rosters, flying, class counters, Silence
   the Chord, Tuners' repair, Hostile Takeover, trading between allies.

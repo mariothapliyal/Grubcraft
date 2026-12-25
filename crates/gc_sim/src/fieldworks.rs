@@ -31,6 +31,8 @@ pub const STAKE_PACE_PERCENT: i32 = 50;
 /// What a heavy regiment's front-rank soldiers each lose running onto
 /// stakes at a charge.
 pub const STAKE_HP: u32 = 12;
+/// How long it stands there before it picks its way on: 4 seconds.
+pub const STAKE_HELD_TICKS: u16 = 4 * TICKS_PER_SECOND as u16;
 /// What a stake tile loses to each regiment it stops.
 pub const STAKE_WEAR: u32 = 40;
 /// How long a regiment stands to plant its stakes.
@@ -64,12 +66,15 @@ pub(crate) struct Planting {
 
 impl Structures {
     /// Whether building slot `i` stands on the walkable grid as built: all
-    /// but stakes, which are walked through, a finished bridge, which is
+    /// but stakes and banks, which are walked through, a channel not full of
+    /// water (see [`crate::moats`]), a finished bridge, which is
     /// walked over (see [`crate::bridges`]), and a ramp tile, whose ground
     /// its site keeps shut until it is finished (see [`crate::ramps`]).
     pub(crate) fn walls_ground(&self, i: usize) -> bool {
         let stats = self.stats_of(i);
-        if stats.walked_through() || stats.is_ramp() {
+        if stats.is_channel() {
+            self.full(i)
+        } else if stats.walked_through() || stats.is_ramp() {
             false
         } else if stats.builds_out() {
             !self.finished(i)
@@ -163,16 +168,17 @@ pub(crate) fn stakes_bite(
             continue;
         }
         let tile = (p.x.floor_int(), p.y.floor_int());
-        let Some(s) = structures.stakes_at(tile) else {
+        let Some(s) = structures.walked_at(tile, Role::Stakes) else {
             continue;
         };
         if structures.owner_of(s) == regs.owner[i] {
             continue;
         }
-        // Stopped dead, as on braced points.
+        // Stopped dead, as on braced points. Its orders keep: it goes on
+        // from a stand, picking its way through with no charge left.
         regs.run_up[i] = 0;
         regs.charge[i] = 0;
-        regs.halt(i);
+        regs.trapped_left[i] = regs.trapped_left[i].max(STAKE_HELD_TICKS);
         regs.onto_points(i, STAKE_HP);
         structures.wear_down(s, STAKE_WEAR * HP_SCALE, nav, regs);
     }
@@ -189,12 +195,18 @@ impl Structures {
             .any(|&((_, ty), _)| ty >= y && ty < y + d)
     }
 
-    /// The finished stake tile standing at `tile`, if any.
-    fn stakes_at(&self, tile: (i32, i32)) -> Option<usize> {
+    /// The finished tile of a `role` that is walked through standing at
+    /// `tile`, if any.
+    pub(crate) fn walked_at(&self, tile: (i32, i32), role: Role) -> Option<usize> {
+        self.walked_slot(tile)
+            .filter(|&s| self.finished(s) && self.stats_of(s).role == role)
+    }
+
+    /// The tile that is walked through, finished or not, standing at `tile`.
+    pub(crate) fn walked_slot(&self, tile: (i32, i32)) -> Option<usize> {
         let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
         let &(t, s) = self.walked_tiles.get(at)?;
-        let s = s as usize;
-        (t == tile && self.finished(s) && self.stats_of(s).role == Role::Stakes).then_some(s)
+        (t == tile).then_some(s as usize)
     }
 }
 

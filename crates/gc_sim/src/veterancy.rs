@@ -49,12 +49,14 @@ pub fn rank_damage_percent(rank: u8) -> u64 {
 /// Percent of its usual melee damage regiment `i` deals for its rank, or
 /// for its level if it is a hero (see [`crate::heroes`]).
 pub(crate) fn damage_percent(regs: &Regiments, i: usize) -> u64 {
-    rank_damage_percent(rank_of(regs, i)) + u64::from(regs.melee_bonus[i])
+    let own = rank_damage_percent(rank_of(regs, i)) + u64::from(regs.melee_bonus[i]);
+    own * regs.lore_of(i).weapons() / 100
 }
 
 /// [`damage_percent`] for its volleys.
 pub(crate) fn missile_percent(regs: &Regiments, i: usize) -> u64 {
-    rank_damage_percent(rank_of(regs, i)) + u64::from(regs.missile_bonus[i])
+    let own = rank_damage_percent(rank_of(regs, i)) + u64::from(regs.missile_bonus[i]);
+    own * regs.lore_of(i).weapons() / 100
 }
 
 /// Regiment `killer` killed `men` soldiers of unit `victim`, with a volley

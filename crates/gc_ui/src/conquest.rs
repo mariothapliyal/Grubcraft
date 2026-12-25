@@ -20,8 +20,9 @@ use crate::match_kit::KitTip;
 use crate::portraits;
 use crate::ui::{Press, theme};
 
-/// Room between the items of the top bar.
+/// Room between the items of the top bar, and where they are many.
 const TOP_GAP: i32 = 24;
+const TOP_GAP_TIGHT: i32 = 14;
 /// A Grub gathering spot on the minimap: a warm gold.
 pub const GRUB_NODE: [u8; 3] = [230, 190, 60];
 /// A Marrow gathering spot on the minimap: bone white.
@@ -103,6 +104,11 @@ pub struct StructurePanel<'a> {
     pub building: Option<u8>,
     /// Its tier upgrade: what it becomes and percent done.
     pub upgrading: Option<(&'a str, u8)>,
+    /// What a building of yours studies, and percent done.
+    pub studying: Option<(&'a str, u8)>,
+    /// What it makes ("Grubling, Spearman"); empty for one that trains
+    /// nothing, which has no queue slots.
+    pub makes: &'a str,
     /// Its training queue, front first (at most 5 are shown).
     pub queue: &'a [QueueItem<'a>],
     /// Larvae ready here and the most it holds (None for a building with none).
@@ -121,6 +127,9 @@ pub struct StructurePanel<'a> {
     /// A gate of yours: a line on how it is set, and one on whether it is
     /// open right now (None for any other building).
     pub gate: Option<(&'a str, &'a str)>,
+    /// A worn wall tile: how far gone it is, and what that means (None for
+    /// a sound one, or any other building). Drawn beside the card.
+    pub wear: Option<(&'a str, &'a str)>,
     /// A dam of yours: its reservoir (None for any other building).
     pub dam: Option<DamPanel<'a>>,
     /// Whether it has tips, and whether they are showing: draws the info
@@ -159,6 +168,8 @@ pub struct TipsCard<'a> {
 
 /// Width of the tips card.
 const TIPS_W: i32 = 400;
+/// Room beside a worn wall's card for what it says.
+const WEAR_W: i32 = 280;
 /// Room the info button takes at the right of the building's card.
 const INFO_W: i32 = 26;
 
@@ -237,7 +248,7 @@ fn top_item(
     }
     draw.text(x, y, 1, muted_ink(), label);
     draw.text_bold(vx, y, 1, color, value);
-    Some(end + TOP_GAP)
+    Some(end)
 }
 
 /// An icon with its number: Grub, Marrow or Supply.
@@ -262,16 +273,38 @@ fn icon_item(
     );
     let y = area.y + (area.h - 16) / 2;
     draw.text_bold(x + 28, y, 1, color, value);
-    Some(end + TOP_GAP)
+    Some(end)
 }
 
-/// One item of the top bar, drawn at an x; where the next goes, if it fit.
+/// One item of the top bar, drawn at an x; where it ends, if it fit.
 type TopItem = Box<dyn Fn(&mut DrawList, i32) -> Option<i32>>;
 
 /// Draw the economy along the top bar's `area`: Grub, Marrow and Supply as
 /// pictures with numbers, then the faction meters. Items that do not fit
 /// before the status chips are left out.
 pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) {
+    let roomy = resources_end(&mut DrawList::default(), far(area), t, TOP_GAP);
+    let gap = if roomy <= area.right() {
+        TOP_GAP
+    } else {
+        TOP_GAP_TIGHT
+    };
+    resources_end(draw, area, t, gap);
+}
+
+/// `area` with room for anything, to measure with.
+fn far(area: Rect) -> Rect {
+    Rect::new(area.x, area.y, 1 << 14, area.h)
+}
+
+/// How wide the whole economy is at its closest.
+pub(crate) fn resources_width(t: &TopBar) -> i32 {
+    let area = far(Rect::new(0, 0, 0, 28));
+    resources_end(&mut DrawList::default(), area, t, TOP_GAP_TIGHT)
+}
+
+/// Draw the items that fit with `gap` between them; where the last ends.
+fn resources_end(draw: &mut DrawList, area: Rect, t: &TopBar, gap: i32) -> i32 {
     let y = area.y + (area.h - 16) / 2;
     let limit = area.right();
     let ink = theme::INK;
@@ -340,8 +373,10 @@ pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) {
         }));
     }
     if t.walled {
+        // Where room is short the word says it alone.
+        let label = if gap == TOP_GAP { "Town" } else { "" };
         items.push(Box::new(move |d, x| {
-            top_item(d, x, y, limit, "Town", "Walled", theme::WODE)
+            top_item(d, x, y, limit, label, "Walled", theme::WODE)
         }));
     }
     if t.upkeep_percent < 100 {
@@ -350,12 +385,14 @@ pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) {
             top_item(d, x, y, limit, "Upkeep", &value, theme::MADDER)
         }));
     }
+    let mut end = area.x;
     for item in items {
         match item(draw, x) {
-            Some(next) => x = next,
+            Some(e) => (end, x) = (e, e + gap),
             None => break,
         }
     }
+    end
 }
 
 /// A gathering spot's colour, on the minimap and the field alike: gold
@@ -372,6 +409,22 @@ pub fn node_color(marrow: bool, dry: bool) -> [u8; 3] {
 /// The tooltip id of the first queue slot.
 const TIP_QUEUE: u32 = 160;
 
+/// Whether a building's panel has queue slots.
+fn has_queue(s: &StructurePanel) -> bool {
+    !s.makes.is_empty() || !s.queue.is_empty()
+}
+
+/// How wide a building's panel is in the tray.
+pub(crate) fn structure_width(s: &StructurePanel) -> i32 {
+    let slots = QUEUE_SLOTS as i32 * (QUEUE_SLOT_MAX_W + CARD_GAP);
+    let beside = match s.wear {
+        _ if has_queue(s) => slots,
+        Some(_) => WEAR_W,
+        None => 0,
+    };
+    STRUCT_CARD_W + beside
+}
+
 /// A selected building in the tray row `row`: its card, then the queue slots.
 /// Hands back the tooltip of the filled slot under the mouse.
 pub(crate) fn draw_structure(
@@ -382,7 +435,9 @@ pub(crate) fn draw_structure(
     s: &StructurePanel,
     events: &mut Vec<HudEvent>,
 ) -> Option<KitTip> {
-    let card = Rect::new(row.x, row.y, STRUCT_CARD_W.min(row.w / 2), row.h.min(126));
+    let queues = has_queue(s);
+    let card_w = if queues { row.w / 2 } else { row.w };
+    let card = Rect::new(row.x, row.y, STRUCT_CARD_W.min(card_w), row.h.min(126));
     draw_structure_card(draw, card, s);
     if let Some(open) = s.tips_open {
         let r = Rect::new(
@@ -407,12 +462,34 @@ pub(crate) fn draw_structure(
     }
 
     let left = card.right() + CARD_GAP;
+    // Walls have no queue, so what a worn one says has the room.
+    if let Some((head, text)) = s.wear.filter(|_| !queues) {
+        draw.text_bold(left, row.y + 4, 1, theme::MADDER, head);
+        let lines = wrap(text, 1, (row.right() - left).max(0));
+        for (i, line) in lines.iter().enumerate() {
+            let y = row.y + 4 + LINE_H * (i as i32 + 1);
+            if y + LINE_H > row.bottom() {
+                break;
+            }
+            draw.text(left, y, 1, muted_ink(), line);
+        }
+    }
     let gaps = (QUEUE_SLOTS as i32 - 1) * CARD_GAP;
     let slot_w = ((row.right() - left - gaps) / QUEUE_SLOTS as i32).min(QUEUE_SLOT_MAX_W);
-    if slot_w < 24 {
+    if slot_w < 24 || !queues {
         return None;
     }
     let slot_h = slot_w.min(row.h);
+    if !s.makes.is_empty() {
+        let y = row.y + slot_h + 8;
+        for (i, line) in wrap(&format!("Makes: {}", s.makes), 1, row.right() - left)
+            .iter()
+            .take(((row.bottom() - y) / LINE_H).max(0) as usize)
+            .enumerate()
+        {
+            draw.text(left, y + LINE_H * i as i32, 1, muted_ink(), line);
+        }
+    }
     let mut tip = None;
     for i in 0..QUEUE_SLOTS {
         let rect = Rect::new(left + i as i32 * (slot_w + CARD_GAP), row.y, slot_w, slot_h);
@@ -420,6 +497,8 @@ pub(crate) fn draw_structure(
             draw.boxed(rect, theme::LINEN, 2);
             continue;
         };
+        // Only the last of the queue can be taken off, whichever is clicked.
+        let last = i + 1 == s.queue.len();
         let hot = rect.contains(input.mouse.0, input.mouse.1);
         let (clicked, _) = press.widget(
             WIDGET_QUEUE + i as u32,
@@ -448,6 +527,14 @@ pub(crate) fn draw_structure(
                 f32::from(item.progress.min(100)) / 100.0,
                 theme::WELD,
             );
+        }
+        if last {
+            let x = Rect::new(rect.right() - 13, rect.y + 1, 12, 12);
+            draw.rect(x, theme::MADDER);
+            for n in 0..8 {
+                draw.rect(Rect::new(x.x + 2 + n, x.y + 2 + n, 1, 2), theme::LINEN);
+                draw.rect(Rect::new(x.x + 9 - n, x.y + 2 + n, 1, 2), theme::LINEN);
+            }
         }
         if hot {
             draw.border(rect, 2, theme::WELD);
@@ -517,6 +604,9 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
         };
         (t.line(), color)
     });
+    let studying = s
+        .studying
+        .map(|(what, done)| (format!("Studying {what} {}%", done.min(100)), theme::WOAD));
     let shooting = s
         .shooting
         .filter(|_| s.building.is_none())
@@ -545,6 +635,7 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
         y += 12;
     }
     for (text, color) in (state.into_iter())
+        .chain(studying)
         .chain(tuning)
         .chain(shooting)
         .chain(gate)

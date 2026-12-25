@@ -218,7 +218,7 @@ fn a_spike_pit_hurts_the_first_enemy_onto_it_and_is_gone() {
 
 #[test]
 fn grave_hands_hold_a_regiment_and_a_shard_mine_stuns_one() {
-    for (trap, ticks, halts) in [(HANDS, HANDS_TICKS, false), (MINE, MINE_TICKS, true)] {
+    for (trap, ticks) in [(HANDS, HANDS_TICKS), (MINE, MINE_TICKS)] {
         let mut w = world();
         lay(&mut w, trap);
         let foe = spawn(&mut w, 1, SWORDS, i32::from(AT.0), i32::from(AT.1) - 8);
@@ -232,8 +232,7 @@ fn grave_hands_hold_a_regiment_and_a_shard_mine_stuns_one() {
             w.tick(&[]);
         }
         let r = w.regiments.iter().find(|v| v.handle == foe).unwrap();
-        // The hands let it go on its way; the mine left it standing.
-        assert_eq!(r.position != held, !halts, "trap {trap}");
+        assert_ne!(r.position, held, "trap {trap}: it goes on its way after");
     }
 }
 

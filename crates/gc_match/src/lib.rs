@@ -59,6 +59,7 @@ pub fn stats_of(u: &UnitRecord) -> UnitStats {
         swing_room: u.swing_room(),
         shield: u.shield(),
         discipline: u.discipline(),
+        tricks: u.tricks(),
     }
 }
 

@@ -27,7 +27,7 @@
 //! enemy's are the Marshal's.
 
 use gc_sim::drawn::{DrawnPath, STANDARD};
-use gc_sim::structures::{GATE, GROWN, NEEDS_POWER, Refusal, Role, StructureHandle};
+use gc_sim::structures::{GATE, GROWN, LINE, NEEDS_POWER, Refusal, Role, StructureHandle};
 use gc_sim::walls::WallTile;
 use gc_sim::{BuildingId, Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
@@ -46,6 +46,8 @@ const THINK_TICKS: u32 = 2 * TICKS_PER_SECOND;
 /// the boldest, 6 for the most cautious.
 const WALL_AFTER_BOLD: u32 = 10 * 60 * TICKS_PER_SECOND;
 const WALL_AFTER_CAUTIOUS: u32 = 6 * 60 * TICKS_PER_SECOND;
+/// How long after that it walls its town though it is short of an army.
+const WALL_ANYWAY: u32 = 2 * 60 * TICKS_PER_SECOND;
 /// How far round the ring from its gate the front wall goes either way,
 /// tiles: what it draws before tier 2.
 const FRONT: u32 = 9;
@@ -69,7 +71,7 @@ const TOWN: i32 = 20;
 pub(super) const RESERVE: u32 = 120;
 const SAVING_KEPT: u32 = 150;
 /// Grub in hand beyond its saving from which it raises the wall.
-const RICH: u32 = 500;
+pub(super) const RICH: u32 = 500;
 /// How long to wait before laying the ring out again: where none could be
 /// laid (a Choir's power fields grow), or what was laid is all drawn and
 /// the town still isn't walled (its base has grown, a piece couldn't go
@@ -254,6 +256,11 @@ impl Engineer {
         }
     }
 
+    /// Its gate, laid or still to lay.
+    pub(super) fn door(&self) -> Option<Door> {
+        self.works.as_ref()?.door
+    }
+
     /// No ring could be laid out: it looks again in a while, and towers may
     /// go up meanwhile once it is late enough.
     fn no_line_fits(&mut self, now: u32) {
@@ -350,17 +357,24 @@ impl Steward {
             _ => spare,
         };
         let full = s.plan.fortifies == Fortify::Full;
-        let late = s.now >= wall_after(s.caution);
+        let walls = s.plan.fortifies.walls();
+        let due = wall_after(s.caution);
+        let late = s.now >= due;
+        // Short of an army, soldiers come before walls and traps; but one
+        // that stays the weaker needs its walls the most.
+        let hold = self.arming && s.now < due + WALL_ANYWAY;
         // Most pressing first: a breach in its ring, a way to the enemy,
         // then field works, then the wall and its ring, then traps.
         let walled = s.world.walled_town(s.party);
         self.engineer.closed |= walled;
         let breached = self.engineer.closed && !walled;
-        // A bridge enemy debris threatens is braced first of all.
+        // A bridge enemy debris threatens is braced first of all, then the
+        // way in behind a hole in its wall is barred.
         let order = self
             .brace_bridge(s, look)
+            .or_else(|| self.plug_hole(s, look, home, saved))
             .or_else(|| {
-                (full && breached)
+                (walls && breached)
                     .then(|| self.wall(s, look, home, spare))
                     .flatten()
             })
@@ -368,8 +382,14 @@ impl Steward {
                 full.then(|| self.bridge(s, look, home, for_bridge))
                     .flatten()
             })
+            .or_else(|| self.mend_dam(s, look, (saved, bank.marrow)))
             .or_else(|| {
                 full.then(|| self.dam(s, look, home, (for_dam, bank.marrow)))
+                    .flatten()
+            })
+            .or_else(|| {
+                (!self.arming)
+                    .then(|| self.bank(s, look, home, spare))
                     .flatten()
             })
             .or_else(|| self.clear_way(s, look, home))
@@ -384,14 +404,16 @@ impl Steward {
                 .flatten()
                 .or_else(|| self.stakes(s, look, rally))
             })
-            // Short of an army, soldiers come before walls and traps.
             .or_else(|| {
-                if self.arming || !full {
-                    return None;
-                }
-                (look.tier >= 2 || late)
+                (walls && !hold && (look.tier >= 2 || late))
                     .then(|| self.wall(s, look, home, spare))
                     .flatten()
+            })
+            .or_else(|| {
+                if hold || !full {
+                    return None;
+                }
+                (self.moat(s, look, (spare, bank.marrow)))
                     .or_else(|| self.traps(s, look, home, toward, spare))
                     .or_else(|| self.raise_bridge(s, look, spare))
             });
@@ -427,7 +449,7 @@ impl Steward {
     /// 2; a line only part of which fits is drawn tile by tile), then
     /// raising the stretches by the gate once rich. The order and the
     /// worker it sends, if any.
-    fn wall(&mut self, s: &Sense, look: &Look, home: Vec2, spare: u32) -> Option<Order> {
+    pub(super) fn wall(&mut self, s: &Sense, look: &Look, home: Vec2, spare: u32) -> Option<Order> {
         let wall = s.kit.wall()?;
         let walled = s.world.walled_town(s.party);
         let again = match &self.engineer.works {
@@ -470,16 +492,19 @@ impl Steward {
                 }
             }
         }
-        // Its gate is laid once it shows, or its ground is being cleared
-        // for it: a ring drawn without one would shut its army in.
+        // Its gate is laid once it shows: a ring drawn without one would
+        // shut its army in. While its ground is being cleared for it the
+        // lines go up, but it isn't forgotten: that may be called off.
         let works = self.engineer.works.as_mut()?;
-        if let (Some((tile, _)), Some(gate)) = (works.gate, s.kit.gate())
-            && ((look.mine.iter()).any(|m| m.view.building == gate.id && m.view.tile == tile)
-                || (s.world.pledged()).any(|(p, b, at, _)| (p, b, at) == (s.party, gate.id, tile)))
-        {
-            works.gate = None;
+        let mut pledged = false;
+        if let (Some((tile, _)), Some(gate)) = (works.gate, s.kit.gate()) {
+            if (look.mine.iter()).any(|m| m.view.building == gate.id && m.view.tile == tile) {
+                works.gate = None;
+            }
+            pledged =
+                (s.world.pledged()).any(|(p, b, at, _)| (p, b, at) == (s.party, gate.id, tile));
         }
-        let (gate_at, sent) = (works.gate, works.gate_sent);
+        let (gate_at, sent) = (works.gate.filter(|_| !pledged), works.gate_sent);
         if let Some((tile, turn)) = gate_at {
             if sent.is_some_and(|t| s.now < t + s.reaction + LAY_TICKS) {
                 return None;
@@ -529,6 +554,9 @@ impl Steward {
             if !self.engineer.works.as_ref()?.due(&p, look.tier) {
                 k += 1;
                 continue;
+            }
+            if !grown && hands_full(s, look) {
+                return None;
             }
             let line = p.line;
             let tiles = (s.world.line_fits(s.party, wall.id, &line)).unwrap_or_default();
@@ -580,7 +608,11 @@ impl Steward {
         if let Some(order) = self.clear_ring(s, look) {
             return Some(order);
         }
-        // All drawn: raise the stretches by the gate once rich, each once.
+        // All drawn: what a flood would come through is raised first.
+        if let Some(order) = self.raise_dike(s, look, home, spare) {
+            return Some(order);
+        }
+        // Then the stretches by the gate once rich, each once.
         let raise = &self.engineer.works.as_ref()?.raise;
         if self.engineer.raised >= raise.len() || spare < RICH {
             return None;
@@ -596,6 +628,9 @@ impl Steward {
             .kit
             .building(raise.to)
             .is_some_and(|b| b.stats.flags & GROWN != 0);
+        if !grown && hands_full(s, look) {
+            return None;
+        }
         let worker = self.hands(s, look, grown, tile)?;
         self.engineer.raised += 1;
         let order = Command::RaiseWall {
@@ -1000,13 +1035,13 @@ fn wall_after(caution: f32) -> u32 {
 
 /// Whether a line across `toward` runs upright (north to south): when
 /// the way is more east-west than north-south.
-fn upright(toward: Vec2) -> bool {
+pub(super) fn upright(toward: Vec2) -> bool {
     toward.x.abs() >= toward.y.abs()
 }
 
 /// The tiles from and to of a straight line `half` tiles each side of
 /// `mid`, upright or level.
-fn across(mid: Vec2, upright: bool, half: i32) -> Line {
+pub(super) fn across(mid: Vec2, upright: bool, half: i32) -> Line {
     let (x, y) = (mid.x.floor() as i32, mid.y.floor() as i32);
     if upright {
         ((x, y - half), (x, y + half))
@@ -1057,14 +1092,20 @@ fn ring_site(s: &Sense, look: &Look, home: Vec2) -> Option<Site> {
     };
     // Its walls and gates, standing or going up; its buildings far from
     // home close a ring as walls do, and are left outside it.
-    let mut inside = Vec::new();
+    let (mut inside, mut outside) = (Vec::new(), Vec::new());
     for m in &look.mine {
         let near = (m.at() - home).abs().max_element() <= TOWN as f32;
         match m.stats.role {
             Role::Wall => foot(m).for_each(|t| set(&mut site, t, Ground::Walled)),
-            Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade | Role::Trap => {
-            }
+            Role::Bridge
+            | Role::Dam
+            | Role::Ramp
+            | Role::Stakes
+            | Role::Trap
+            | Role::Bank
+            | Role::Channel => {}
             _ if near => inside.push(m),
+            Role::Barricade => outside.push(m.view.tile),
             _ => foot(m).for_each(|t| set(&mut site, t, Ground::Walled)),
         }
     }
@@ -1107,6 +1148,17 @@ fn ring_site(s: &Sense, look: &Look, home: Vec2) -> Option<Site> {
         if node.distance(home) <= NODES_IN {
             keep(&mut site, tile_of(node), NODE_ROOM);
             lane(&mut site, node);
+        }
+    }
+    // Nobody walks through a barricade: a ring close round one could shut
+    // off the gate behind it. Those near home are kept, with room to walk
+    // round them; the ring stays inside the others, where it fits.
+    for (x, y) in outside {
+        let kept = |t| site.index(t).is_some_and(|i| site.keep[i]);
+        if !(-2..=2).any(|dy| (-2..=2).any(|dx| kept((x + dx, y + dy))))
+            && let Some(i) = site.index((x, y))
+        {
+            site.out[i] = true;
         }
     }
     site.keep_joined(at);
@@ -1436,6 +1488,17 @@ pub(super) fn banks(s: &Sense, wet: Vec2, dir: Vec2) -> Option<Line> {
         .map(|d| wet + dir * d as f32)
         .find(|&p| deep(p))?;
     Some((tile(back), tile(on)))
+}
+
+/// Whether as many workers build its town's walls as may at a time: the
+/// Concord has only three or four, who dig its Marrow too, and the walls
+/// kept them all from it for ten minutes.
+fn hands_full(s: &Sense, look: &Look) -> bool {
+    let wall = |h| (look.mine.iter()).any(|m| m.view.handle == h && m.stats.flags & LINE != 0);
+    let building = (look.workers.iter())
+        .filter(|w| s.world.building_target(w.handle).is_some_and(wall))
+        .count();
+    building >= (look.workers.len() / 4).max(1)
 }
 
 #[cfg(test)]

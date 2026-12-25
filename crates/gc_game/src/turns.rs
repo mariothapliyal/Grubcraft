@@ -284,6 +284,17 @@ impl Running {
         }
         self.leave_marks();
         self.fell_scenery();
+        let units = &self.units;
+        self.tracks.tick(
+            &self.world,
+            self.heightmap.tiles,
+            (&units.stats, &units.roles, &units.breakers),
+            // A replay keeps everyone's.
+            |p| self.watching.is_some() || !self.world.stances().allied(self.sandbox.side, p),
+        );
+        if self.watching.is_none() {
+            (self.last_seen).tick(&self.world, &self.fog, self.sandbox.side);
+        }
         self.check_replay_divergence();
         if self.online.is_some() {
             let tick = self.world.tick_count();
@@ -328,7 +339,7 @@ impl Running {
     /// last tick (the latest, if several), with a drum roll and a horn.
     fn alert_ambushes(&mut self) {
         let side = self.sandbox.side;
-        let name = |u: gc_sim::UnitId| self.units.names[u as usize].as_str();
+        let name = |u| self.units.name(u);
         let whose = |p: PlayerId| party_name(&self.parties, p) + "'s";
         let news = self.world.events().iter().rev().find_map(|e| {
             let Event::Ambush(a) = e else { return None };

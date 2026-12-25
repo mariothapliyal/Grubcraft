@@ -9,6 +9,7 @@
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::abilities::CastTarget;
 use gc_sim::orders::Step;
+use gc_sim::research::Lore;
 use gc_sim::steering::{Gait, Power};
 use gc_sim::{
     Command, Formation, Mass, PlayerCommand, PowerTarget, RegimentHandle, StructureHandle,
@@ -252,10 +253,11 @@ fn write_stats(w: &mut Writer, s: &UnitStats) {
     w.u8(s.morale);
     w.u8(s.mass as u8);
     w.u8(s.weapons());
+    w.var(s.tricks);
 }
 
 fn read_stats(r: &mut Reader) -> Option<UnitStats> {
-    UnitStats {
+    let stats = UnitStats {
         speed: r.fx()?,
         turn_rate: r.var_as()?,
         models: r.var_as()?,
@@ -277,8 +279,13 @@ fn read_stats(r: &mut Reader) -> Option<UnitStats> {
         swing_room: false,
         shield: false,
         discipline: false,
+        tricks: 0,
     }
-    .with_weapons(r.u8()?)
+    .with_weapons(r.u8()?)?;
+    Some(UnitStats {
+        tricks: r.var_as()?,
+        ..stats
+    })
 }
 
 pub fn write_command(w: &mut Writer, c: &Command) {
@@ -528,6 +535,11 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(17);
             w.structure(structure);
         }
+        Command::Research { structure, item } => {
+            w.u8(74);
+            w.structure(structure);
+            w.u8(item);
+        }
         Command::Rally { structure, at } => {
             w.u8(18);
             w.structure(structure);
@@ -665,6 +677,10 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.structure(structure);
             w.bool(open);
         }
+        Command::LeaveWall { structure } => {
+            w.u8(75);
+            w.structure(structure);
+        }
         Command::SetGate { structure, mode } => {
             w.u8(26);
             w.structure(structure);
@@ -786,6 +802,11 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.u8(73);
             w.u8(beacon);
         }
+        Command::Council { what, at } => {
+            w.u8(76);
+            w.u8(what);
+            w.vec(at);
+        }
         Command::Outbid { company } => {
             w.u8(70);
             w.u8(company);
@@ -797,6 +818,7 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             files,
             models,
             rank,
+            lore,
             level,
             items,
         } => {
@@ -807,6 +829,7 @@ pub fn write_command(w: &mut Writer, c: &Command) {
             w.var(u64::from(files));
             w.var(u64::from(models));
             w.u8(rank);
+            w.var(u64::from(lore.0));
             w.u8(level);
             for item in items {
                 w.u8(item.unwrap_or(u8::MAX));
@@ -1065,6 +1088,9 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
             structure: r.structure()?,
             open: r.bool()?,
         },
+        75 => Command::LeaveWall {
+            structure: r.structure()?,
+        },
         26 => Command::SetGate {
             structure: r.structure()?,
             mode: gc_sim::gates::GateMode::from_u8(r.u8()?)?,
@@ -1147,6 +1173,14 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
         69 => Command::DismissCompany { company: r.u8()? },
         70 => Command::Outbid { company: r.u8()? },
         73 => Command::LightBeacon { beacon: r.u8()? },
+        76 => Command::Council {
+            what: r.u8()?,
+            at: r.vec()?,
+        },
+        74 => Command::Research {
+            structure: r.structure()?,
+            item: r.u8()?,
+        },
         71 => Command::SpawnCopy {
             unit: r.var_as()?,
             position: r.vec()?,
@@ -1154,6 +1188,7 @@ pub fn read_command(r: &mut Reader) -> Option<Command> {
             files: r.var_as()?,
             models: r.var_as()?,
             rank: r.u8()?,
+            lore: Lore(r.var_as()?),
             level: r.u8()?,
             items: {
                 let mut items = [None; gc_sim::items::SLOTS];
@@ -1323,6 +1358,7 @@ mod tests {
                     mass: Mass::Heavy,
                     reach: true,
                     shield: true,
+                    tricks: gc_sim::tricks::ALL,
                     ..stats
                 },
             },
@@ -1376,6 +1412,17 @@ mod tests {
             Command::DismissCompany { company: 0 },
             Command::Outbid { company: 1 },
             Command::LightBeacon { beacon: 2 },
+            Command::Council {
+                what: 1,
+                at: FxVec2::from_ints(12, 40),
+            },
+            Command::Research {
+                structure: StructureHandle {
+                    index: 6,
+                    generation: 2,
+                },
+                item: 13,
+            },
             Command::SpawnCopy {
                 unit: 11,
                 position: FxVec2::from_ints(30, 41),
@@ -1383,6 +1430,7 @@ mod tests {
                 files: 8,
                 models: 23,
                 rank: 2,
+                lore: Lore(0b1_0110),
                 level: 0,
                 items: [None; gc_sim::items::SLOTS],
             },
@@ -1393,6 +1441,7 @@ mod tests {
                 files: 1,
                 models: 1,
                 rank: 0,
+                lore: Lore(0),
                 level: 6,
                 items: [Some(3), None, Some(0)],
             },
@@ -1507,6 +1556,12 @@ mod tests {
             },
             Command::Run { regiment: h(7, 1) },
             Command::HandOver { to: 2 },
+            Command::LeaveWall {
+                structure: StructureHandle {
+                    index: 7,
+                    generation: 1,
+                },
+            },
             Command::Spillway {
                 structure: StructureHandle {
                     index: 8,
@@ -1830,10 +1885,13 @@ mod tests {
             Command::DismissCompany { .. } => "DismissCompany",
             Command::Outbid { .. } => "Outbid",
             Command::LightBeacon { .. } => "LightBeacon",
+            Command::Council { .. } => "Council",
+            Command::Research { .. } => "Research",
             Command::SpawnCopy { .. } => "SpawnCopy",
             Command::FocusTower { .. } => "FocusTower",
             Command::SetGate { .. } => "SetGate",
             Command::Spillway { .. } => "Spillway",
+            Command::LeaveWall { .. } => "LeaveWall",
             Command::BuildWall { .. } => "BuildWall",
             Command::DrawLine { .. } => "DrawLine",
             Command::PlanLine { .. } => "PlanLine",
@@ -1847,7 +1905,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 69] = [
+    const KINDS: [&str; 72] = [
         "SpawnRegiment",
         "SpawnHero",
         "MoveTo",
@@ -1903,10 +1961,13 @@ mod tests {
         "DismissCompany",
         "Outbid",
         "LightBeacon",
+        "Council",
+        "Research",
         "SpawnCopy",
         "FocusTower",
         "SetGate",
         "Spillway",
+        "LeaveWall",
         "BuildWall",
         "DrawLine",
         "PlanLine",

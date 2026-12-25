@@ -127,6 +127,8 @@ pub struct Objective {
     pub bar: Option<u16>,
     /// Seconds left on its countdown.
     pub left_secs: Option<u32>,
+    /// The countdown stands still, or runs back: drawn in another colour.
+    pub waits: bool,
     /// Lower is more urgent.
     pub urgency: u8,
     /// The viewer is out of the match: offer the report, or to watch on.
@@ -345,6 +347,8 @@ impl Feed {
             .collect();
         let (x, mut y) = banner_place(field, w, &blocks);
         let top = y;
+        // Across: the replay's line may be wider than a banner.
+        let (mut from, mut to) = (x, x + w);
         if let Some(line) = view.replay {
             let middle = x + w / 2;
             let beside = (blocks.iter())
@@ -363,6 +367,7 @@ impl Feed {
                 draw.text_centered(row, 1, theme::INK, line);
             }
             self.over.push(r);
+            (from, to) = (from.min(r.x), to.max(r.right()));
             y = r.bottom() + GAP;
         }
         let mut watch_on = false;
@@ -393,11 +398,12 @@ impl Feed {
                 draw.text_bold(right, r.y + PAD, 1, theme::MADDER, t);
             }
             let mut under = r.y + PAD + text_h;
+            let bar = if o.waits { theme::WELD } else { theme::MADDER };
             if let Some(full) = o.bar {
                 let track = Rect::new(r.x + PAD + 4, under + 3, r.w - 2 * PAD - 8, 6);
                 draw.rect(track, theme::LINEN_DK);
                 let filled = track.w * i32::from(full.min(1000)) / 1000;
-                draw.rect(Rect::new(track.x, track.y, filled, track.h), theme::MADDER);
+                draw.rect(Rect::new(track.x, track.y, filled, track.h), bar);
                 draw.border(track, 1, theme::INK);
                 under += 10;
             }
@@ -422,7 +428,7 @@ impl Feed {
             y = r.bottom() + GAP;
         }
         self.watching_on |= watch_on;
-        Some(Rect::new(x, top, w, y - top))
+        Some(Rect::new(from, top, to - from, y - top))
     }
 
     fn button(
@@ -949,7 +955,7 @@ mod tests {
             bar: Some(500),
             left_secs: Some(left),
             urgency: 1,
-            out: false,
+            ..Objective::default()
         }
     }
 
@@ -966,8 +972,12 @@ mod tests {
                 ..view(screen)
             };
             let mut feed = Feed::default();
+            feed.push(news("Millbrook is a Village"), 0, 5);
             let (draw, _) = frame(&mut feed, view, HudInput::default());
             let strip = feed.over[0];
+            for r in &feed.over[1..] {
+                assert!(r.intersect(strip).is_none(), "{r:?} over the line");
+            }
             assert!(
                 strip.x >= 0 && strip.intersect(panel).is_none(),
                 "{strip:?}"

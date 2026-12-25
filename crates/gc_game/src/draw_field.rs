@@ -428,19 +428,17 @@ impl Running {
     /// The sieges on screen (see [`siege`]): shots at buildings, chunks,
     /// stuck arrows and rubble as boxes, and dust, smoke, fire and sparks as
     /// particles. Their sounds play here too.
-    pub(crate) fn push_siege(&mut self, cull: &gc_render::Cull) {
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
-        let standing = self
-            .world
-            .structures()
-            .into_iter()
-            .flat_map(|all| all.iter().filter(move |v| shown(v)).map(|v| v.handle));
+    pub(crate) fn push_siege(&mut self, cull: &gc_render::Cull, dt: f32) {
+        let standing = self.known.iter().map(|v| v.handle);
         let hm = &self.heightmap;
         self.siege.push(
             |p| hm.drawn_height(p.x, p.y),
             gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
             &mut self.instances,
         );
+        for (p, y) in self.siege.burning() {
+            self.effects.fire_trail(Vec3::new(p.x, y, p.y), 0.3, dt);
+        }
         self.siege.emit_damage(standing, |at, radius| {
             cull.in_view(at, radius) || cull.sees(at, radius)
         });

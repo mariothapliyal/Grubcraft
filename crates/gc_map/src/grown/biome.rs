@@ -13,7 +13,7 @@
 //! water line (the prototype's water line was 2.0 tiles, ours is
 //! [`WATER_LINE`]), so a height `x` there is `WATER_LINE + (x - 2.0)` here.
 
-use super::field::{Grid, ONE, Seeds, distance, div, fbm, hypot, mul, nearest, warp};
+use super::field::{Grid, ONE, Seeds, distance, div, fbm, hypot, mul, nearest, smoothstep, warp};
 use super::water::Water;
 use super::{CLIFF, Dials, Habitat, WATER_LINE};
 use crate::def::Land;
@@ -256,7 +256,7 @@ fn biomes(h: &Grid, dist_w: &Grid, seeds: &mut Seeds, dials: &Dials, sym: Sym) -
     let side = tiles(n as i32);
     let near = decay_table(65_173, 4 * 150 + 1); // exp(-d / 45)
     let moist_noise = sym(upsample(
-        &fbm(n.div_ceil(4), seeds.next(), side / 12, 4),
+        &fbm(n.div_ceil(4), seeds.next(), side / 20, 4),
         n,
         4,
     ));
@@ -266,18 +266,22 @@ fn biomes(h: &Grid, dist_w: &Grid, seeds: &mut Seeds, dials: &Dials, sym: Sym) -
     (0..n * n)
         .map(|i| {
             let up = (h.v[i] - WATER_LINE - tiles(2)).clamp(0, tiles(10));
-            let moist = mul(pct(60), decay_at(&near, dist_w.v[i])) + mul(pct(55), moist_noise.v[i])
-                - mul(pct(6), up);
+            // The woods grow where the rain and the soil suit them: the water
+            // draws them, but a river is not a hedge of trees. Only fen
+            // keeps to it.
+            let wet = decay_at(&near, dist_w.v[i]);
+            let rest = mul(pct(25), shift.v[i] - ONE / 2) - mul(pct(6), up);
+            let fen = mul(pct(60), wet) + mul(pct(55), moist_noise.v[i]) + rest;
             let hh = h.v[i] - WATER_LINE + mul(pct(160), jitter.v[i] - ONE / 2);
-            let m = moist + mul(pct(25), shift.v[i] - ONE / 2);
+            let m = mul(pct(20), wet) + mul(pct(90), moist_noise.v[i]) + rest;
             let mut b = MEADOW;
             if m > forest_line {
                 b = FOREST;
             }
-            if m > dials.fen_moist && hh < dials.fen_height {
+            if fen > dials.fen_moist && hh < dials.fen_height {
                 b = FEN;
             }
-            if m < pct(28) {
+            if m < pct(22) {
                 b = WASTE;
             }
             if hh > tiles(4) + pct(20) {
@@ -612,14 +616,11 @@ pub(super) fn dress(
     let f = fields(h, &wet_tile, &water.acc, seeds, sym);
     let biome = biomes(h, &f.dist_w, seeds, dials, sym);
     let mut hab = habitats(h, &biome, &f, seeds, sym);
-    // Clearings round the starts are plain open meadow.
+    // The open ground round the starts is the country it lies in, less the
+    // woods, scrub and bog: no ring of other grass shows where it ends.
     for i in 0..nn {
         if keep[i] {
-            hab[i] = if f.patch.v[i] > pct(55) {
-                Habitat::FlowerMeadow
-            } else {
-                Habitat::Grassland
-            };
+            hab[i] = hab[i].cleared();
         }
     }
 
@@ -634,10 +635,13 @@ pub(super) fn dress(
         2,
     ));
     let scale = ONE + mul(dials.forest - ONE / 2, tiles(3));
+    let off_keep = far_from(keep, n, 26);
     let share = Grid::from_fn(n, |x, y| {
         let i = y * n + x;
         let s = CANOPY[hab[i] as usize].0 * ONE / 1000;
-        mul(s, scale).min(pct(97))
+        // (Woods thin out toward the starts' open ground.)
+        let thin = smoothstep(0, tiles(4) + mul(tiles(20), f.patch.v[i]), off_keep.v[i]);
+        mul(mul(s, scale).min(pct(97)), thin)
     })
     // Soften the share across habitat borders so woods thin out, not stop.
     .blur(3, 3);
@@ -648,7 +652,6 @@ pub(super) fn dress(
         .collect();
     // Thicket: only deep in old growth, in small knots.
     let core = far_from(&not(&woods), n, 12);
-    let near_keep = far_from(keep, n, THICKET_KEEP_OFF + 2);
     let mut thicket: Vec<bool> = (0..nn)
         .map(|i| {
             woods[i]
@@ -656,7 +659,7 @@ pub(super) fn dress(
                 && core.v[i] > tiles(6)
                 && field.v[i] < share.v[i] - pct(35)
                 && knots.v[i] > pct(66)
-                && near_keep.v[i] >= tiles(THICKET_KEEP_OFF)
+                && off_keep.v[i] >= tiles(THICKET_KEEP_OFF)
         })
         .collect();
     drop_long_thicket(&mut thicket, n);
@@ -805,7 +808,7 @@ mod tests {
                     assert_eq!(d.cover[i], Cover::Open as u8);
                     assert!(!d.thicket[i]);
                     let hb = Habitat::from_u8(d.habitat[i]);
-                    assert!(matches!(hb, Habitat::Grassland | Habitat::FlowerMeadow));
+                    assert_eq!(hb, hb.cleared());
                 }
                 if d.thicket[i] {
                     assert_eq!(d.cover[i], Cover::Wood as u8);
@@ -859,9 +862,23 @@ mod tests {
             println!("{hb:?}: {:.2}%", 100.0 * seen[k] as f64 / total as f64);
         }
         // Trails are worn in once the sites are placed, and the made-up
-        // drainage here has no lakes for reeds or beaches.
+        // drainage here has no lakes for reeds or beaches and no bends for
+        // gravel bars: real land has those, a fen most of all.
+        for seed in 1..=6 {
+            let what = Grown {
+                seed,
+                wildness: Wildness::Mixed,
+                fairness: super::super::Fairness::Mirrored,
+                heart: false,
+                ring: 0,
+                preset: [Preset::Standard, Preset::Marrowfen][seed as usize % 2],
+            };
+            for &hb in &grow(256, what).habitat {
+                seen[usize::from(hb)] += 1;
+            }
+        }
         for (k, hb) in Habitat::ALL.iter().enumerate() {
-            if !matches!(hb, Habitat::Trail | Habitat::ReedBed | Habitat::Beach) {
+            if *hb != Habitat::Trail {
                 assert!(seen[k] > 0, "{hb:?} never appears");
             }
         }

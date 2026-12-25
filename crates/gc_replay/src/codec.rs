@@ -9,22 +9,36 @@
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::abilities::CastTarget;
 use gc_sim::orders::Step;
+use gc_sim::research::{Effect, Lore};
 use gc_sim::steering::{Gait, Power};
 use gc_sim::structures::{
     Armour, Breaker, Quirk, Role, TowerAttack, TowerShot, Trap, VEINS, WallTwist,
 };
 use gc_sim::{
     BuildingStats, Command, ConquestUnit, Formation, Mass, Meter, NodeSetup, PlayerCommand,
-    PowerEffect, PowerStats, PowerTarget, RegimentHandle, Resource, StructureHandle, TradePost,
-    UnitStats,
+    PowerEffect, PowerStats, PowerTarget, RegimentHandle, ResearchStats, Resource, StructureHandle,
+    TradePost, UnitStats,
 };
 
 #[derive(Default)]
 pub struct Writer {
     pub buf: Vec<u8>,
+    /// Write unit stats as formats before 77 did, without their tricks:
+    /// for the tests of the older formats.
+    #[cfg(test)]
+    pub no_tricks: bool,
 }
 
 impl Writer {
+    /// A writer of what formats before 77 held.
+    #[cfg(test)]
+    pub fn before_tricks() -> Writer {
+        Writer {
+            no_tricks: true,
+            ..Writer::default()
+        }
+    }
+
     pub fn u8(&mut self, v: u8) {
         self.buf.push(v);
     }
@@ -110,6 +124,11 @@ impl Writer {
         self.u8(s.morale);
         self.u8(s.mass as u8);
         self.u8(s.weapons());
+        #[cfg(test)]
+        if self.no_tricks {
+            return;
+        }
+        self.var(s.tricks);
     }
 
     pub fn building(&mut self, b: &BuildingStats) {
@@ -157,6 +176,17 @@ impl Writer {
                 self.var(u64::from(unit));
             }
         }
+    }
+
+    pub fn study(&mut self, r: &ResearchStats) {
+        self.var(u64::from(r.building));
+        self.u8(r.line);
+        self.u8(r.level);
+        self.u8(r.tier);
+        self.var(u64::from(r.cost_grub));
+        self.var(u64::from(r.cost_marrow));
+        self.var(u64::from(r.ticks));
+        self.u8(r.effect as u8);
     }
 
     pub fn power(&mut self, p: &PowerStats) {
@@ -549,6 +579,11 @@ impl Writer {
                 self.u8(17);
                 self.structure(structure);
             }
+            Command::Research { structure, item } => {
+                self.u8(76);
+                self.structure(structure);
+                self.u8(item);
+            }
             Command::Rally { structure, at } => {
                 self.u8(18);
                 self.structure(structure);
@@ -693,6 +728,11 @@ impl Writer {
                 self.structure(structure);
                 self.bool(open);
             }
+            // Format 80.
+            Command::LeaveWall { structure } => {
+                self.u8(77);
+                self.structure(structure);
+            }
             Command::SetGate { structure, mode } => {
                 self.u8(28);
                 self.structure(structure);
@@ -815,6 +855,12 @@ impl Writer {
                 self.u8(75);
                 self.u8(beacon);
             }
+            // Format 81.
+            Command::Council { what, at } => {
+                self.u8(78);
+                self.u8(what);
+                self.vec(at);
+            }
             // Format 70.
             Command::SpawnCopy {
                 unit,
@@ -823,6 +869,7 @@ impl Writer {
                 files,
                 models,
                 rank,
+                lore,
                 level,
                 items,
             } => {
@@ -833,6 +880,8 @@ impl Writer {
                 self.var(u64::from(files));
                 self.var(u64::from(models));
                 self.u8(rank);
+                // Format 78.
+                self.var(u64::from(lore.0));
                 self.u8(level);
                 for item in items {
                     self.u8(item.unwrap_or(u8::MAX));
@@ -868,15 +917,30 @@ impl Writer {
 
 pub struct Reader<'a> {
     buf: &'a [u8],
+    /// The file format it reads.
+    format: u16,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(buf: &'a [u8]) -> Reader<'a> {
-        Reader { buf }
+        Reader::of_format(buf, crate::FORMAT)
+    }
+
+    /// A reader of what file format `format` wrote.
+    pub fn of_format(buf: &'a [u8], format: u16) -> Reader<'a> {
+        Reader { buf, format }
     }
 
     pub fn remaining(&self) -> usize {
         self.buf.len()
+    }
+
+    /// Room to set aside for `n` things about to be read. What is read can
+    /// take many times the bytes a file holds it in, so a file's own count
+    /// is trusted only this far; a longer list grows as it is read.
+    pub fn room_for(&self, n: usize) -> usize {
+        const MOST: usize = 4096;
+        n.min(self.remaining()).min(MOST)
     }
 
     pub fn take(&mut self, n: usize) -> Option<&'a [u8]> {
@@ -982,7 +1046,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn stats(&mut self) -> Option<UnitStats> {
-        UnitStats {
+        let stats = UnitStats {
             speed: self.fx()?,
             turn_rate: self.var_as()?,
             models: self.var_as()?,
@@ -1004,8 +1068,13 @@ impl<'a> Reader<'a> {
             swing_room: false,
             shield: false,
             discipline: false,
+            tricks: 0,
         }
-        .with_weapons(self.u8()?)
+        .with_weapons(self.u8()?)?;
+        Some(UnitStats {
+            tricks: if self.format >= 77 { self.var_as()? } else { 0 },
+            ..stats
+        })
     }
 
     /// 0 for none, else the id plus one.
@@ -1090,6 +1159,20 @@ impl<'a> Reader<'a> {
             b.field = if b.role == Role::Main { 15 } else { 8 };
         }
         Some(b)
+    }
+
+    /// A study (format 78 on).
+    pub fn study(&mut self) -> Option<ResearchStats> {
+        Some(ResearchStats {
+            building: self.var_as()?,
+            line: self.u8()?,
+            level: self.u8()?,
+            tier: self.u8()?,
+            cost_grub: self.var_as()?,
+            cost_marrow: self.var_as()?,
+            ticks: self.var_as()?,
+            effect: Effect::from_u8(self.u8()?)?,
+        })
     }
 
     /// A faction power as file format `format` (21 on) wrote it: before 22,
@@ -1473,6 +1556,9 @@ impl<'a> Reader<'a> {
                 structure: self.structure()?,
                 open: self.bool()?,
             },
+            77 => Command::LeaveWall {
+                structure: self.structure()?,
+            },
             28 => Command::SetGate {
                 structure: self.structure()?,
                 mode: gc_sim::gates::GateMode::from_u8(self.u8()?)?,
@@ -1556,6 +1642,14 @@ impl<'a> Reader<'a> {
                 company: self.u8()?,
             },
             75 => Command::LightBeacon { beacon: self.u8()? },
+            78 => Command::Council {
+                what: self.u8()?,
+                at: self.vec()?,
+            },
+            76 => Command::Research {
+                structure: self.structure()?,
+                item: self.u8()?,
+            },
             73 => Command::SpawnCopy {
                 unit: self.var_as()?,
                 position: self.vec()?,
@@ -1563,6 +1657,7 @@ impl<'a> Reader<'a> {
                 files: self.var_as()?,
                 models: self.var_as()?,
                 rank: self.u8()?,
+                lore: Lore(if self.format >= 78 { self.var_as()? } else { 0 }),
                 level: self.u8()?,
                 items: {
                     let mut items = [None; gc_sim::items::SLOTS];
@@ -1772,6 +1867,17 @@ mod tests {
             Command::DismissCompany { company: 1 },
             Command::Outbid { company: 2 },
             Command::LightBeacon { beacon: 1 },
+            Command::Council {
+                what: 3,
+                at: FxVec2::from_ints(70, -2),
+            },
+            Command::Research {
+                structure: StructureHandle {
+                    index: 3,
+                    generation: 1,
+                },
+                item: 47,
+            },
             Command::SpawnCopy {
                 unit: 11,
                 position: FxVec2::from_ints(30, 41),
@@ -1779,6 +1885,7 @@ mod tests {
                 files: 8,
                 models: 23,
                 rank: 2,
+                lore: Lore(0b1_0110),
                 level: 0,
                 items: [None; gc_sim::items::SLOTS],
             },
@@ -1789,6 +1896,7 @@ mod tests {
                 files: 1,
                 models: 1,
                 rank: 0,
+                lore: Lore(0),
                 level: 6,
                 items: [Some(3), None, Some(0)],
             },
@@ -1905,6 +2013,12 @@ mod tests {
                     generation: 2,
                 },
                 mode: gc_sim::gates::GateMode::Open,
+            },
+            Command::LeaveWall {
+                structure: StructureHandle {
+                    index: 5,
+                    generation: 1,
+                },
             },
             Command::Spillway {
                 structure: StructureHandle {

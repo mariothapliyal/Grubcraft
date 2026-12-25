@@ -5,8 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use gc_data::conquest::{self as cq, BuildingRecord, ConquestUnitRecord, PowerRecord};
-use gc_data::{Faction, UnitRecord, WEAPON_DISCIPLINE};
+use gc_data::conquest::{
+    self as cq, BuildingRecord, ConquestUnitRecord, PowerRecord, ResearchRecord,
+};
+use gc_data::{Faction, UnitRecord, WEAPON_DISCIPLINE, tricks};
 
 use crate::rosters::{self, FactionDef, Roster};
 use crate::{BakeError, invalid, name_bytes, to_fx, to_ticks, unit_record};
@@ -32,6 +34,7 @@ pub(crate) struct Tables {
     pub buildings: Vec<BuildingRecord>,
     pub units: Vec<ConquestUnitRecord>,
     pub powers: Vec<PowerRecord>,
+    pub research: Vec<ResearchRecord>,
 }
 
 /// The building, Conquest unit and faction power tables for the four
@@ -215,11 +218,67 @@ pub(crate) fn bake_rosters(data_dir: &Path, units: &[UnitRecord]) -> Result<Tabl
             invalid(file, b.name(), why)
         })?;
     }
+    let mut research = Vec::new();
+    for (i, (file, r)) in loaded.iter().enumerate() {
+        for l in &r.research {
+            study_records(
+                file,
+                Faction::from(r.faction),
+                l,
+                &building_at[i],
+                &mut research,
+            )?;
+        }
+    }
+    for (i, r) in research.iter().enumerate() {
+        cq::validate_research(&research, i, &building_records).map_err(|why| {
+            let file = &loaded[usize::from(r.faction)].0;
+            invalid(file, r.name(), why)
+        })?;
+    }
     Ok(Tables {
         buildings: building_records,
         units: unit_records,
         powers: power_records,
+        research,
     })
+}
+
+/// A line of research, a record for each of its levels.
+fn study_records(
+    file: &Path,
+    faction: Faction,
+    l: &rosters::Line,
+    building_at: &Index,
+    out: &mut Vec<ResearchRecord>,
+) -> Result<(), BakeError> {
+    let bad = |why: &str| invalid(file, &l.name, why.to_string());
+    let building = *(building_at.get(l.at.as_str()))
+        .ok_or_else(|| bad(&format!("no building {} studies it", l.at)))?;
+    let effect = l.effect as u8;
+    for (k, level) in l.levels.iter().enumerate() {
+        let number = k as u8 + 1;
+        let name = if l.levels.len() > 1 {
+            format!("{} {number}", l.name)
+        } else {
+            l.name.clone()
+        };
+        out.push(ResearchRecord {
+            name: name_bytes(&name).map_err(|why| bad(&why))?,
+            building,
+            cost_grub: level.cost.grub,
+            cost_marrow: level.cost.marrow,
+            ticks: to_ticks(level.time).map_err(bad)?,
+            faction: faction as u8,
+            tier: level.tier,
+            // The ones without levels share a line: a side has one.
+            line: effect.min(cq::EFFECT_NERVE + 1),
+            level: number,
+            effect,
+            pad: 0,
+        });
+    }
+    Ok(())
 }
 
 /// A faction meter's ability. One that says nothing is `built` is not
@@ -544,6 +603,7 @@ impl UnitContext<'_> {
         if u.abilities.iter().any(|a| a.name == DISCIPLINE_ABILITY) {
             stats.weapons |= WEAPON_DISCIPLINE;
         }
+        stats = stats.with_tricks(tricks_of(u));
         Ok(ConquestUnitRecord {
             stats,
             cost_grub: u.cost.grub,
@@ -586,6 +646,26 @@ impl UnitContext<'_> {
     }
 }
 
+/// A unit's `gc_data::tricks` bits: the abilities it has that the game has
+/// built to work by themselves, and what it is to those of others.
+fn tricks_of(u: &rosters::Unit) -> u64 {
+    let has = |f: rosters::Flag| u.flags.contains(&f);
+    let bit = |on: bool, b: u64| if on { b } else { 0 };
+    let class = match unit_class(u.class) {
+        cq::Class::Heavy => tricks::ARMOURED,
+        cq::Class::Cavalry => tricks::ARMOURED | tricks::TALL,
+        cq::Class::Monster => tricks::MONSTER | tricks::TALL,
+        cq::Class::Siege | cq::Class::Artillery => tricks::ENGINE | tricks::TALL,
+        _ => 0,
+    };
+    (u.abilities.iter())
+        .filter(|a| a.built.is_some())
+        .filter_map(|a| tricks::bit(&a.name))
+        .fold(class, |bits, b| bits | b)
+        | bit(has(rosters::Flag::Flying), tricks::AIR)
+        | bit(has(rosters::Flag::Crystal), tricks::CRYSTAL)
+}
+
 fn building_role(r: rosters::Role) -> cq::Role {
     match r {
         rosters::Role::Main => cq::Role::Main,
@@ -603,6 +683,8 @@ fn building_role(r: rosters::Role) -> cq::Role {
         rosters::Role::Trap => cq::Role::Trap,
         rosters::Role::Dam => cq::Role::Dam,
         rosters::Role::Ramp => cq::Role::Ramp,
+        rosters::Role::Bank => cq::Role::Bank,
+        rosters::Role::Channel => cq::Role::Channel,
     }
 }
 

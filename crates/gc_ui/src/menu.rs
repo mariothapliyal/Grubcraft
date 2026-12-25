@@ -22,6 +22,7 @@ mod settings_pages;
 mod skirmish;
 mod welcome;
 
+use settings_pages::KeysPage;
 pub use settings_pages::{FILE_ONLY, Page, ROWS, Row};
 
 /// One team for each lobby slot.
@@ -313,6 +314,10 @@ pub struct Menu<N: Network = LocalNetwork> {
     welcome: bool,
     /// The Settings screen's open page.
     page: Page,
+    /// The Controls page's list and what it is in the middle of.
+    keys_page: KeysPage,
+    /// Letters learnt since the settings were last saved.
+    unsaved_letters: bool,
     /// The faction whose primer the Primer screen shows.
     primer_faction: Faction,
     /// What the game says of the graphics it draws (the Settings screen).
@@ -453,6 +458,8 @@ impl<N: Network> Menu<N> {
             thumbnails: skirmish::Thumbnails::default(),
             welcome,
             page: Page::default(),
+            keys_page: KeysPage::default(),
+            unsaved_letters: false,
             primer_faction: Faction::EmberClans,
             graphics: GraphicsStatus::default(),
             update: None,
@@ -692,6 +699,24 @@ impl<N: Network> Menu<N> {
         ui.draw.border(r, 2, theme::INK);
     }
 
+    /// Whether the Controls page is waiting for a key.
+    pub fn capturing_key(&self) -> bool {
+        self.screen == Screen::Settings && self.keys_page.capture.is_some()
+    }
+
+    /// Note that the keyboard prints `ch` on `key`. It is kept from the next
+    /// save on: a battle is no time to write a file.
+    pub fn learn_key(&mut self, key: &str, ch: &str) {
+        self.unsaved_letters |= self.settings.keys.learn(key, ch);
+    }
+
+    /// The game is closing: keep what [`Menu::learn_key`] noted.
+    pub fn keep_letters(&mut self) {
+        if self.unsaved_letters {
+            self.save_settings();
+        }
+    }
+
     /// Switch fullscreen from its keys, and save it at once.
     pub fn set_fullscreen(&mut self, on: bool) {
         self.settings.fullscreen = on;
@@ -700,6 +725,7 @@ impl<N: Network> Menu<N> {
 
     fn save_settings(&mut self) {
         self.settings.sanitize();
+        self.unsaved_letters = false;
         if let Some(path) = &self.settings_path
             && let Err(e) = self.settings.save(path)
         {
@@ -3569,6 +3595,42 @@ mod tests {
         h.frame(UiInput::default());
         let name = h.menu.settings().player_name.clone();
         assert!(name.ends_with('x'), "{name}");
+    }
+
+    #[test]
+    fn the_controls_page_takes_a_key_warns_of_a_clash_and_swaps() {
+        use crate::keys::{self, Action};
+        let mut h = Harness::new();
+        h.click("Settings");
+        h.click("Controls");
+        // Esc leaves the key as it was, and the page open.
+        h.click("Move");
+        assert!(h.menu.capturing_key());
+        h.key(|i| i.escape = true);
+        assert!(!h.menu.capturing_key());
+        assert_eq!(h.menu.screen(), Screen::Settings);
+        // A free key is taken at once.
+        h.click("Move");
+        h.key(|i| i.key = Some(Some("KeyG")));
+        assert_eq!(h.menu.settings().keys.key(Action::Slot1), "KeyG");
+        // A used one names the other action and waits for Swap.
+        h.click("Move");
+        h.key(|i| i.key = Some(Some("KeyW")));
+        assert!(h.has("W is already Attack."));
+        assert_eq!(h.menu.settings().keys.key(Action::Slot1), "KeyG");
+        h.click_last("Swap");
+        let keys_now = &h.menu.settings().keys;
+        assert_eq!(keys_now.key(Action::Slot1), "KeyW");
+        assert_eq!(keys_now.key(Action::Slot2), "KeyG");
+        // A key nothing can go on says so; one the game used says what for.
+        h.click("Move");
+        h.key(|i| i.key = Some(None));
+        assert!(h.menu.capturing_key() && h.has("Nothing can be put on that key."));
+        h.key(|i| i.key = Some(Some("F6")));
+        assert!(h.has("F6 was the key for Hero view"));
+        h.click("Reset keys to defaults");
+        assert!(h.menu.settings().keys.is_default());
+        keys::show(&Default::default());
     }
 
     #[test]

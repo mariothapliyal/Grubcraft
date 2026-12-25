@@ -14,8 +14,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use gc_assets::anim::{
-    Act, AnimTables, FIX_FLOATS, FitRecord, JointRecord, LOOPS, Mask, MoveRecord, NO_KIND,
-    PairRecord, ROOT, Role, Side, SkeletonRecord, Weapon,
+    Act, AnimTables, FIX_FLOATS, FitRecord, HalfRecord, JointRecord, LOOPS, Mask, MoveRecord,
+    NO_KIND, PairRecord, ROOT, Role, Side, SkeletonRecord, Weapon,
 };
 use gc_assets::model::{ClipKind, ClipRecord, MAX_ROWS, NAME_BYTES, f16_bits};
 use glam::{Mat4, Quat, Vec3};
@@ -559,8 +559,16 @@ impl AnimBuilder {
             let (kills, killed): (Vec<&Half>, Vec<&Half>) =
                 halves.iter().partition(|h| h.reach.is_some());
             if kills.is_empty() || killed.is_empty() {
-                return Err(format!("pair {name:?} lacks a half"));
+                let side = if kills.is_empty() { "killer" } else { "victim" };
+                println!("pair {name:?} has no {side} in this pack: another pack must bring one");
             }
+            t.halves.extend(halves.iter().map(|h| HalfRecord {
+                pair: HalfRecord::pair_id(name),
+                index: h.index,
+                reach: h.reach.unwrap_or_default(),
+                contact: h.contact,
+                victim_size: h.victim_size,
+            }));
             for k in &kills {
                 for v in &killed {
                     if t.moves[k.index as usize].frames != t.moves[v.index as usize].frames {

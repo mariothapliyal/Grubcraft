@@ -103,8 +103,7 @@ impl<T: Copy + PartialEq> Cells<T> {
     }
 
     /// Share with `other` (the same number of cells) every run written on
-    /// either since they were last shared that came out the same on both,
-    /// and start counting writes afresh.
+    /// either since they last settled that came out the same on both.
     pub(super) fn share_from(&mut self, other: &Cells<T>) {
         if self.len == other.len {
             for k in either_written(&self.written, &other.written) {
@@ -113,7 +112,6 @@ impl<T: Copy + PartialEq> Cells<T> {
                 }
             }
         }
-        self.settle();
     }
 
     /// Whether [`Cells::share_from`] would share a run it doesn't yet.
@@ -153,22 +151,6 @@ impl<T: Copy + PartialEq> Cells<T> {
         true
     }
 
-    /// Whether every cell in `start..start + len` equals `value`.
-    pub(super) fn slice_all_eq(&self, start: usize, len: usize, value: T) -> bool {
-        let mut i = start;
-        let end = start + len;
-        while i < end {
-            let k = i >> SHIFT;
-            let off = i & MASK;
-            let n = (end - i).min(RUN - off);
-            if self.runs[k][off..off + n].iter().any(|&v| v != value) {
-                return false;
-            }
-            i += n;
-        }
-        true
-    }
-
     /// Copy `len` cells starting at `start` from `other`, skipping shared
     /// runs and leaving runs untouched when already equal.
     pub(super) fn copy_slice_from(&mut self, other: &Cells<T>, start: usize, len: usize) {
@@ -195,6 +177,31 @@ impl<T: Copy + PartialEq> Cells<T> {
         (self.runs.iter().zip(&other.runs))
             .filter(|(a, b)| !Arc::ptr_eq(a, b))
             .count()
+    }
+}
+
+impl Cells<bool> {
+    /// Call `f` with the index of every `true` cell, skipping repeated
+    /// shared all-false runs in O(1).
+    pub(super) fn for_each_true(&self, mut f: impl FnMut(usize)) {
+        let mut all_false: Option<&Arc<[bool; RUN]>> = None;
+        for (k, run) in self.runs.iter().enumerate() {
+            if all_false.is_some_and(|z| Arc::ptr_eq(run, z)) {
+                continue;
+            }
+            let base = k << SHIFT;
+            let n = (self.len - base).min(RUN);
+            let mut any = false;
+            for (off, &v) in run[..n].iter().enumerate() {
+                if v {
+                    any = true;
+                    f(base + off);
+                }
+            }
+            if !any && all_false.is_none() && n == RUN {
+                all_false = Some(run);
+            }
+        }
     }
 }
 

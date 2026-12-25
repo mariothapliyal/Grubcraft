@@ -44,7 +44,8 @@ use crate::towers::{
 };
 use crate::vision::{OFF_GUARD_DAMAGE_PERCENT, Vision};
 use crate::{
-    Formation, PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats, formation, veterancy,
+    Formation, PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats, formation, tricks,
+    veterancy,
 };
 
 /// Percent of its full weight a melee blow lands with: the one knob for how
@@ -454,6 +455,23 @@ impl Block {
         }
     }
 
+    /// Regiment `i`'s block if its centre were at `centre` and it faced
+    /// `facing`.
+    pub(crate) fn facing(
+        regs: &Regiments,
+        units: &[UnitStats],
+        i: usize,
+        centre: FxVec2,
+        facing: Angle,
+    ) -> Block {
+        let forward = facing.to_vec();
+        Block {
+            forward,
+            right: FxVec2::new(-forward.y, forward.x),
+            ..Block::at(regs, units, i, centre)
+        }
+    }
+
     /// Regiment `i`'s block at `centre` at the frontage it was given,
     /// though it marches narrower now (see [`Regiments::narrowed`]).
     pub(crate) fn drawn_up(
@@ -477,7 +495,7 @@ impl Block {
         self.half_width + self.half_depth
     }
 
-    fn extent_along(&self, axis: FxVec2) -> Fx {
+    pub(crate) fn extent_along(&self, axis: FxVec2) -> Fx {
         self.half_width * self.right.dot(axis).abs()
             + self.half_depth * self.forward.dot(axis).abs()
     }
@@ -625,6 +643,9 @@ pub struct Combat {
     /// Volleys loosed this tick: (volley, shooter, target), for vision
     /// and the tick's events.
     loosed: Vec<(VolleyId, Shooter, RegimentHandle)>,
+    /// Sacs that came down this tick (see [`tricks::LARVA_SAC`]): whose and
+    /// where. Hatched the same tick.
+    pub(crate) sacs: Vec<(PlayerId, FxVec2)>,
     /// Tower volleys that came down this tick, one for each regiment they
     /// fell on (see [`crate::towers`]). No room is kept for them until a
     /// match has buildings ([`Combat::reserve_towers`]).
@@ -710,8 +731,8 @@ struct Volleys {
     alive: Vec<bool>,
     owner: Vec<PlayerId>,
     target: Vec<RegimentHandle>,
-    /// Who loosed it. Which regiment is only told to viewers (it changes
-    /// nothing in play, so it isn't hashed); a tower's volley is aimed
+    /// Who loosed it. Which regiment only earns it its kills and is told to
+    /// viewers, so it isn't hashed; a tower's volley is aimed
     /// shot by shot and earns a Tollgate its toll, so towers are hashed.
     shooter: Vec<Shooter>,
     from: Vec<FxVec2>,
@@ -719,10 +740,14 @@ struct Volleys {
     launch: Vec<u32>,
     impact: Vec<u32>,
     shots: Vec<u16>,
-    damage: Vec<u16>,
+    /// In 1/256 hit points, as [`Shot::damage`].
+    damage: Vec<u32>,
     accuracy: Vec<u8>,
     /// What a tower loosed (arrows for every regiment's volley).
     kind: Vec<TowerShot>,
+    /// What the regiment that loosed it does besides ([`UnitStats::tricks`]):
+    /// a salvo bursts and acid sticks though its shooters fell meanwhile.
+    tricks: Vec<u64>,
     free: Vec<u32>,
 }
 
@@ -744,15 +769,24 @@ pub(crate) struct TowerHit {
 
 /// What a volley that comes down is, for the damage it does.
 struct Fall {
+    owner: PlayerId,
     from: FxVec2,
     aim: FxVec2,
     shots: u16,
-    damage: u16,
+    damage: u32,
     accuracy: u8,
     /// A tower's shots are aimed one by one.
     tower: bool,
     kind: TowerShot,
+    /// See [`Shot::tricks`].
+    tricks: u64,
 }
+
+/// Parts of a hit point a shot's damage is counted in.
+pub(crate) const SHOT_SCALE: u32 = 256;
+/// The most one shot does, so that no table of units overflows what a
+/// volley adds up to (see [`falls_on`]).
+const SHOT_MOST: u64 = u16::MAX as u64 * SHOT_SCALE as u64;
 
 /// A volley about to be loosed (see [`Combat::loose`]).
 #[derive(Clone, Copy, Debug)]
@@ -761,12 +795,15 @@ pub(crate) struct Shot {
     pub owner: PlayerId,
     pub from: FxVec2,
     pub shots: u16,
-    /// Hit points each shot that lands takes.
-    pub damage: u16,
+    /// What each shot that lands takes, in 1/[`SHOT_SCALE`] hit points: a
+    /// light arrow gains from a veteran's rank as a heavy ball does.
+    pub damage: u32,
     /// Percent of shots that land.
     pub accuracy: u8,
     /// What it is (arrows for any regiment's).
     pub kind: TowerShot,
+    /// The shooter's [`UnitStats::tricks`] (none for a tower).
+    pub tricks: u64,
 }
 
 /// One volley in flight, for presentation.
@@ -876,9 +913,11 @@ impl Combat {
                 damage: vec![0; MAX_VOLLEYS],
                 accuracy: vec![0; MAX_VOLLEYS],
                 kind: vec![TowerShot::Arrows; MAX_VOLLEYS],
+                tricks: vec![0; MAX_VOLLEYS],
                 free: (0..MAX_VOLLEYS as u32).rev().collect(),
             },
             loosed: Vec::with_capacity(MAX_VOLLEYS),
+            sacs: Vec::with_capacity(tricks::SACS_MOST),
             tower_hits: Room::NONE,
             landed: Vec::with_capacity(MAX_VOLLEYS),
             blows: Room::of(regiment_capacity * MAX_BLOWS_PER_REGIMENT),
@@ -977,6 +1016,7 @@ impl Combat {
         vs.damage[v] = shot.damage;
         vs.accuracy[v] = shot.accuracy;
         vs.kind[v] = shot.kind;
+        vs.tricks[v] = shot.tricks;
         true
     }
 
@@ -1233,8 +1273,7 @@ impl Combat {
     }
 
     /// Tell which units are siege engines, by unit (a Siege's, see
-    /// [`crate::siege_kit`]): they shoot and strike only buildings, and a
-    /// roof covers rams and siege towers.
+    /// [`crate::siege_kit`]): they shoot and strike only buildings.
     pub(crate) fn set_engines(
         &mut self,
         engines: impl Iterator<Item = Option<crate::siege_kit::Engine>>,
@@ -1450,7 +1489,7 @@ impl Combat {
                 || !(regs.engaged[i].is_some()
                     || regs.held[i] > 0
                     || (regs.target[i].is_none() && regs.attack_target[i].is_none())
-                    || !nav.open_around(regs.owner[i], regs.position[i], OPEN_GROUND))
+                    || !nav.open_around(regs.tread(i), regs.position[i], OPEN_GROUND))
             {
                 continue;
             }
@@ -1737,7 +1776,7 @@ impl Combat {
         let here = regs.position[i];
         [apart, -apart]
             .iter()
-            .any(|&d| nav.clear_line(regs.owner[i], here, them.centre + right * d))
+            .any(|&d| nav.clear_line(regs.tread(i), here, them.centre + right * d))
     }
 
     /// Contacts, charges and chasing, before anyone moves this tick.
@@ -1903,7 +1942,8 @@ impl Combat {
                         // points.)
                         let (mine, theirs) = (
                             terrain.charge_bonus(
-                                units[regs.unit[i] as usize].charge_bonus,
+                                regs.lore_of(i)
+                                    .charge(units[regs.unit[i] as usize].charge_bonus),
                                 regs.position[i],
                                 regs.position[j],
                             ),
@@ -1916,10 +1956,19 @@ impl Combat {
                         regs.momentum[i] = 0;
                     } else if charging {
                         regs.charge[i] = CHARGE_TICKS;
+                        if units[regs.unit[i] as usize].has(tricks::TERROR) {
+                            crate::morale::shake(
+                                regs,
+                                j,
+                                tricks::TERROR_SHOCK,
+                                crate::morale::WHY_TERROR,
+                            );
+                        }
                         // A wedge drives its point home harder, and speed
                         // harder still.
                         let bonus = terrain.charge_bonus(
-                            units[regs.unit[i] as usize].charge_bonus,
+                            regs.lore_of(i)
+                                .charge(units[regs.unit[i] as usize].charge_bonus),
                             regs.position[i],
                             regs.position[j],
                         );
@@ -2125,11 +2174,11 @@ impl Combat {
             }));
             // Where the whole block fits, if it fits where it stands.
             let berth = regs.berth(units, i);
-            let roomy = nav.fits(owner, me, berth);
+            let roomy = nav.fits(regs.tread(i), me, berth);
             let Some(to) = ways.map(|a| me + a.to_vec() * SKIRMISH_STEP).find(|&to| {
-                nav.standable(owner, to)
-                    && (!roomy || nav.fits(owner, to, berth))
-                    && nav.clear_line(owner, me, to)
+                nav.standable(regs.tread(i), to)
+                    && (!roomy || nav.fits(regs.tread(i), to, berth))
+                    && nav.clear_line(regs.tread(i), me, to)
             }) else {
                 continue;
             };
@@ -2379,9 +2428,9 @@ impl Combat {
                 // The place it has is taken.
                 if at != target
                     && far < best.0
-                    && nav.fits(owner, at, berth)
-                    && !nav.steep(owner, at)
-                    && nav.clear_line(owner, spot, at)
+                    && nav.fits(regs.tread(i), at, berth)
+                    && !nav.steep(regs.tread(i), at)
+                    && nav.clear_line(regs.tread(i), spot, at)
                     && !taken(at, true)
                 {
                     best = (far, at);
@@ -2491,7 +2540,10 @@ impl Combat {
                     files: 0,
                     pace: Fx::ZERO,
                 };
+                // (Still waiting for a way on, if it was.)
+                let waits = regs.plan(i).waits;
                 if regs.order(regs.handle(i), back) {
+                    regs.set_wait(i, waits);
                     regs.spot[i] = home;
                     regs.set_seeks_place(i, true);
                 }
@@ -2564,7 +2616,7 @@ impl Combat {
             return false;
         };
         let to = from + step;
-        if may_step(nav, owner, from, to, regs.berth(units, i)) {
+        if may_step(nav, regs.tread(i), from, to, regs.berth(units, i)) {
             if stepping_out && regs.home[i].is_none() {
                 regs.home[i] = Some(from);
                 regs.way_wait[i] = 0;
@@ -2786,9 +2838,9 @@ impl Combat {
         } else {
             push
         };
-        let (owner, from) = (regs.owner[i], regs.position[i]);
+        let from = regs.position[i];
         let to = from + step;
-        if may_step(nav, owner, from, to, regs.berth(units, i)) {
+        if may_step(nav, regs.tread(i), from, to, regs.berth(units, i)) {
             if shoved && regs.home[i].is_none() {
                 regs.home[i] = Some(from);
                 regs.way_wait[i] = 0;
@@ -2854,7 +2906,7 @@ impl Combat {
             let pace = Fx::from_raw((GIVE_GROUND.raw() * i32::from(giving) / 100).max(1));
             let mass = units[regs.unit[i] as usize].mass;
             let give = away * self.air.march(terrain.going(pace, me.centre, away, mass));
-            if nav.blocks(regs.owner[j], foe, foe + give) {
+            if nav.blocks(regs.tread(j), foe, foe + give) {
                 // Its foe can't follow, so nobody is pushing.
                 continue;
             }
@@ -2863,7 +2915,7 @@ impl Combat {
             let wing = across * me.extent_along(across);
             if [rear, rear + wing, rear - wing]
                 .iter()
-                .any(|&p| ground_ends(terrain, nav, regs.owner[i], map_tiles, me.centre, p))
+                .any(|&p| ground_ends(terrain, nav, regs.tread(i), map_tiles, me.centre, p))
                 || self.backs_into(regs, stances, i, me.centre + give)
             {
                 regs.disorder(i);
@@ -2936,7 +2988,7 @@ impl Combat {
                 };
                 let can_step = |&k: &usize| {
                     let at = self.blocks[k].centre;
-                    !nav.blocks(regs.owner[k], at, at + step)
+                    !nav.blocks(regs.tread(k), at, at + step)
                 };
                 return (chain[..=hop].windows(2).all(draws_away)
                     && chain[..hop].iter().all(can_step))
@@ -2981,7 +3033,7 @@ impl Combat {
                 .air
                 .march(terrain.going(CLOSE_UP, me.centre, toward, mass));
         let next = me.centre + step;
-        (!nav.blocks(regs.owner[i], me.centre, next) && !self.backs_into(regs, stances, i, next))
+        (!nav.blocks(regs.tread(i), me.centre, next) && !self.backs_into(regs, stances, i, next))
             .then_some(step)
     }
 
@@ -3122,7 +3174,8 @@ impl Combat {
             // Not marching: a disciplined regiment holds its ground (see
             // `UnitStats::melee_defence_in`).
             let defence =
-                defender.melee_defence_in(regs.formation[j], side == Side::Front, regs.still(j));
+                defender.melee_defence_in(regs.formation[j], side == Side::Front, regs.still(j))
+                    + regs.defence_shift(j, defender);
             // A hero's ability may inspire it (see `abilities`).
             let attack = i32::from(attacker.melee_attack) + regs.attack_bonus(i);
             let hit = hit_percent(attack, defence) as u32;
@@ -3145,7 +3198,7 @@ impl Combat {
             // What one soldier's blow that lands does, in 1/256 hit points.
             // In u128: the extra factors would overflow u64 for big blows.
             let mut landed = (u128::from(attacker.melee_damage)
-                * u128::from(side.damage_percent())
+                * u128::from(tricks::side_percent(defender, regs.lore_of(j), side))
                 * charge
                 * heart
                 * room
@@ -3173,6 +3226,9 @@ impl Combat {
             } else if regs.climber[j] && !regs.towered[j] && attacker.reach {
                 landed = landed * crate::manning::REACH_VS_LADDER_PERCENT / 100;
             }
+            // What its blows are made for (see `tricks`).
+            let (hero, broken) = (regs.hero_level[i] > 0, regs.morale_state[j].broken());
+            landed = landed * tricks::blow_percent(attacker, hero, defender, broken) / 100;
             landed = landed * BATTLE_PACE_PERCENT / 100;
             // Even a blow that can't wound shoves, by the weight of all the
             // blows the regiment strikes.
@@ -3184,9 +3240,13 @@ impl Combat {
             regs.pressing[i] = regs.pressing[i].saturating_add(shove);
             regs.pressed[j] = regs.pressed[j].saturating_add(shove);
             // A veteran's blows cut deeper (see [`veterancy`]); they push
-            // no harder. A siege engine's wound no one (see `siege_kit`).
+            // no harder. A ram's or siege tower's wound no one, nor in a
+            // Siege a wall-breaker's (see `siege_kit`), but another siege
+            // weapon: two that meet would stand locked for good.
             let mut landed = landed * veterancy::damage_percent(regs, i) / 100;
-            if self.engine(regs, i).is_some() {
+            landed = landed * regs.lore_of(j).taken() / 100;
+            let for_walls = attacker.has(tricks::ENGINE) && attacker.range == Fx::ZERO;
+            if !defender.has(tricks::ENGINE) && (for_walls || self.engine(regs, i).is_some()) {
                 landed = 0;
             }
             // A hero stands out in the press: more blows find it than its
@@ -3265,6 +3325,9 @@ impl Combat {
             // Up on a wall it shoots further, and along the wall's whole
             // length without turning (not from the head of a ladder).
             let mut range = stats.range;
+            if stats.has(tricks::ROOT) && regs.dug_in(i) {
+                range += tricks::ROOT_RANGE;
+            }
             if regs.on_wall[i] && !regs.climber[i] {
                 range = range * crate::manning::WALL_RANGE_PERCENT / 100;
             }
@@ -3272,7 +3335,7 @@ impl Combat {
             if self.engine(regs, i).is_some() {
                 continue;
             }
-            let Some(j) = self.pick_target(regs, stances, terrain, vision, i, range) else {
+            let Some(j) = self.pick_target(regs, units, stances, terrain, vision, i, range) else {
                 continue;
             };
             let to = regs.position[j] - regs.position[i];
@@ -3286,19 +3349,24 @@ impl Combat {
                 owner: regs.owner[i],
                 from: regs.position[i],
                 shots: regs.models[i],
-                damage: (u64::from(stats.missile_damage) * veterancy::missile_percent(regs, i)
-                    / 100)
-                    .min(u64::from(u16::MAX)) as u16,
+                damage: shot_damage(regs, stats, i),
                 accuracy: steadied(
-                    (u64::from(stats.accuracy) * heart_percent(regs.morale_state[i]) / 100) as u8,
+                    (u64::from(stats.accuracy)
+                        * heart_percent(regs.morale_state[i])
+                        * regs.spores_percent(i)
+                        / (100 * 100)) as u8,
                     steering.crouching(regs, i, tick),
                 ),
                 kind: TowerShot::Arrows,
+                tricks: tricks::of_shot(stats, regs.hero_level[i] > 0),
             };
-            // A Split Beam's charged volley (see `abilities`).
-            let beam = regs.beam_percent(i);
+            // A Split Beam's charged volley (see `abilities`), and what its
+            // shot is made for (see `tricks`).
+            let beam = regs.beam_percent(i)
+                * tricks::volley_percent(stats, &units[regs.unit[j] as usize])
+                / 100;
             let shot = Shot {
-                damage: (u64::from(shot.damage) * beam / 100).min(u64::from(u16::MAX)) as u16,
+                damage: (u64::from(shot.damage) * beam / 100).min(SHOT_MOST) as u32,
                 ..shot
             };
             if !self.loose(regs, j, shot, tick) {
@@ -3309,6 +3377,7 @@ impl Combat {
         }
 
         // Volleys landing this tick.
+        self.sacs.clear();
         for v in 0..MAX_VOLLEYS {
             let vs = &mut self.volleys;
             if !vs.alive[v] || vs.impact[v] > tick {
@@ -3326,6 +3395,10 @@ impl Combat {
                 lost,
                 kind: vs.kind[v],
             };
+            // A sac hatches wherever it comes down, on someone or not.
+            if vs.tricks[v] & tricks::LARVA_SAC != 0 && self.sacs.len() < tricks::SACS_MOST {
+                self.sacs.push((vs.owner[v], vs.aim[v]));
+            }
             let Some(j) = regs.resolve(vs.target[v]) else {
                 if self.tell {
                     self.landed.push(landed(0));
@@ -3343,6 +3416,7 @@ impl Combat {
             let tower = vs.shooter[v].tower();
             let (owner, at) = (vs.owner[v], vs.aim[v]);
             let fall = Fall {
+                owner,
                 from: vs.from[v],
                 aim: at,
                 shots: vs.shots[v],
@@ -3350,6 +3424,7 @@ impl Combat {
                 accuracy: vs.accuracy[v],
                 tower: tower.is_some(),
                 kind: vs.kind[v],
+                tricks: vs.tricks[v],
             };
             // It falls on the men under it: those who walked out from
             // under it, or ran apart, are missed.
@@ -3361,9 +3436,7 @@ impl Combat {
                 continue;
             }
             let (mut expected, side) = falls_on(regs, units, terrain, j, &block, &fall);
-            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1))
-                * roof_percent(&self.engines, regs, j)
-                / 100;
+            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1));
             // A raised guard turns some of what comes at its front.
             if steering.blocks(regs, j, tick, fall.from) {
                 let kept = expected * steering::GUARD_MISSILE_PERCENT / 100;
@@ -3379,6 +3452,13 @@ impl Combat {
             }
             if self.tell {
                 self.landed.push(landed(lost));
+            }
+            // What it leaves behind, and who else it bursts on.
+            if hp > 0 {
+                tricks::hit_by(regs, j, fall.tricks);
+            }
+            if let Some(reach) = tricks::burst_reach(fall.tricks) {
+                self.burst(regs, units, stances, terrain, nav, j, (&fall, reach), rng);
             }
             let Some(t) = tower else {
                 continue;
@@ -3403,7 +3483,8 @@ impl Combat {
             let place = placement!(regs, stances);
             // (Volleys are a party's: garrisons, the only bands, carry no bows.)
             self.each_near(&place, block.centre, reach, Whose::Foes(owner, 0), |k| {
-                if k == j || regs.models[k] == 0 {
+                // (One at a wall's foot doesn't splash those up on it.)
+                if k == j || regs.models[k] == 0 || regs.on_wall[k] != regs.on_wall[j] {
                     return;
                 }
                 let theirs = Block::of(regs, units, k);
@@ -3428,7 +3509,7 @@ impl Combat {
                     units,
                     nav,
                     k,
-                    expected * SPLASH_PERCENT / 100 * roof_percent(&self.engines, regs, k) / 100,
+                    expected * SPLASH_PERCENT / 100,
                     side,
                     rng,
                 );
@@ -3443,6 +3524,50 @@ impl Combat {
                     index: i as u32,
                     generation: regs.generation[i],
                 });
+            }
+        }
+    }
+
+    /// A salvo that came down on regiment `j` bursts over everyone within
+    /// `burst` of where it was aimed, friend or foe, for
+    /// [`tricks::SALVO_PERCENT`] of what it would do aimed at them.
+    #[allow(clippy::too_many_arguments)]
+    fn burst(
+        &self,
+        regs: &mut Regiments,
+        units: &[UnitStats],
+        stances: &Stances,
+        terrain: &Terrain,
+        nav: &Nav,
+        j: usize,
+        (fall, burst): (&Fall, Fx),
+        rng: &mut Pcg32,
+    ) {
+        let spot = Block::square(fall.aim, Fx::ONE / 2, Fx::ONE / 2);
+        let mut beside = [0usize; tricks::BURST_MOST];
+        let mut n = 0;
+        let owner = fall.owner;
+        for whose in [Whose::Foes(owner, 0), Whose::Friends(owner)] {
+            let place = placement!(regs, stances);
+            let reach = burst + spot.radius() + self.max_radius;
+            self.each_near(&place, fall.aim, reach, whose, |k| {
+                if n < tricks::BURST_MOST
+                    && k != j
+                    && regs.models[k] > 0
+                    && Block::of(regs, units, k).touches(&spot, burst)
+                {
+                    beside[n] = k;
+                    n += 1;
+                }
+            });
+        }
+        for &k in &beside[..n] {
+            let block = Block::of(regs, units, k);
+            let (expected, side) = falls_on(regs, units, terrain, k, &block, fall);
+            let expected = expected * tricks::SALVO_PERCENT / 100;
+            let (_, hp) = deal(regs, units, nav, k, expected, side, rng);
+            if hp > 0 {
+                tricks::hit_by(regs, k, fall.tricks);
             }
         }
     }
@@ -3622,7 +3747,8 @@ impl Combat {
         let (me, them) = (Block::of(regs, units, i), Block::of(regs, units, j));
         let side = them.side_facing(me.centre);
         let defence =
-            defender.melee_defence_in(regs.formation[j], side == Side::Front, regs.still(j));
+            defender.melee_defence_in(regs.formation[j], side == Side::Front, regs.still(j))
+                + regs.defence_shift(j, defender);
         let attack = i32::from(attacker.melee_attack) + regs.attack_bonus(i);
         let hit = hit_percent(attack, defence) as u32;
         let charge = 100
@@ -3642,7 +3768,7 @@ impl Combat {
             100 + disorder_percent(regs.disorder[j]),
         );
         let mut landed = (u128::from(attacker.melee_damage)
-            * u128::from(side.damage_percent())
+            * u128::from(tricks::side_percent(defender, regs.lore_of(j), side))
             * charge
             * heart
             * room
@@ -3662,6 +3788,7 @@ impl Combat {
         }
         landed = landed * BATTLE_PACE_PERCENT / 100;
         landed = landed * veterancy::damage_percent(regs, i) / 100;
+        landed = landed * regs.lore_of(j).taken() / 100;
         if regs.hero_level[j] > 0 {
             landed = landed * crate::heroes::HERO_EXPOSED_PERCENT / 100;
         }
@@ -3715,7 +3842,7 @@ impl Combat {
 
     /// The damage a shot of the newest volley in the air carries, for tests.
     #[cfg(test)]
-    pub(crate) fn newest_volley_damage(&self) -> Option<u16> {
+    pub(crate) fn newest_volley_damage(&self) -> Option<u32> {
         let v = &self.volleys;
         (0..v.alive.len())
             .filter(|&k| v.alive[k])
@@ -3733,6 +3860,7 @@ impl Combat {
         } else {
             stats.reload_ticks
         };
+        let reload = regs.lore_of(i).reload(reload);
         regs.inspired_reload(i, reload).max(1)
     }
 
@@ -3786,7 +3914,10 @@ impl Combat {
             self.whiff(regs, i, p.aim);
             return false;
         };
-        let base = (u64::from(stats.accuracy) * heart_percent(regs.morale_state[i]) / 100) as u8;
+        let base = (u64::from(stats.accuracy)
+            * heart_percent(regs.morale_state[i])
+            * regs.spores_percent(i)
+            / (100 * 100)) as u8;
         let accuracy = if p.power == Power::Heavy {
             steadied(base, true)
         } else {
@@ -3794,17 +3925,16 @@ impl Combat {
         };
         // A Split Beam's charged volley (see `abilities`), as the automatic
         // one's.
-        let damage = u64::from(stats.missile_damage) * veterancy::missile_percent(regs, i) / 100
-            * regs.beam_percent(i)
-            / 100;
+        let damage = u64::from(shot_damage(regs, stats, i)) * regs.beam_percent(i) / 100;
         let shot = Shot {
             shooter: Shooter::Regiment(regs.handle(i)),
             owner,
             from: me,
             shots: regs.models[i],
-            damage: damage.min(u64::from(u16::MAX)) as u16,
+            damage: damage.min(SHOT_MOST) as u32,
             accuracy,
             kind: TowerShot::Arrows,
+            tricks: tricks::of_shot(stats, regs.hero_level[i] > 0),
         };
         if !self.loose(regs, j, shot, tick) {
             return false;
@@ -3819,9 +3949,11 @@ impl Combat {
     /// Only enemies its side can see;
     /// and while hidden from an enemy, it holds its fire at that enemy
     /// unless ordered to shoot it (docs/20-ambushes.md).
+    #[allow(clippy::too_many_arguments)]
     fn pick_target(
         &self,
         regs: &Regiments,
+        units: &[UnitStats],
         stances: &Stances,
         terrain: &Terrain,
         vision: &Vision,
@@ -3832,13 +3964,20 @@ impl Combat {
         let owner = regs.owner[i];
         // Further at a target in torchlight (see [`Vision::reach_at`]).
         let range_at = |j: usize| vision.reach_at(range, j);
+        // Rockets can't be laid on what is close (see `tricks`).
+        let salvo = units[regs.unit[i] as usize].has(tricks::SALVO);
+        let too_close =
+            |j: usize| salvo && Block::of(regs, units, j).distance_to(me) < tricks::SALVO_NEAREST;
         if let Some(j) = regs.attack_target[i].and_then(|t| regs.resolve(t))
+            && !too_close(j)
             && (regs.position[j] - me).length() <= terrain.range(range_at(j), me, regs.position[j])
             && vision.sees(owner, j, regs.owner[j])
         {
             return Some(j);
         }
-        let mut best: Option<(u64, usize)> = None;
+        // The nearest; but for rockets, which burst on friends too, first the
+        // nearest nobody is locked with.
+        let mut best: Option<(bool, u64, usize)> = None;
         // Look as far as high ground could carry, then check each.
         let reach = terrain.reach(vision.reach_any(range));
         self.near_enemies(me, reach, owner, |j| {
@@ -3855,17 +3994,17 @@ impl Combat {
                 || (stances.is_world(regs.owner[j])
                     && regs.engaged[j].is_none()
                     && regs.attack_target[j].is_none())
+                || too_close(j)
             {
                 return;
             }
             let d = (regs.position[j] - me).length_sq_raw();
-            if terrain.in_range(range_at(j), me, regs.position[j])
-                && best.is_none_or(|(bd, bj)| (d, j) < (bd, bj))
-            {
-                best = Some((d, j));
+            let key = (salvo && regs.engaged[j].is_some(), d, j);
+            if terrain.in_range(range_at(j), me, regs.position[j]) && best.is_none_or(|b| key < b) {
+                best = Some(key);
             }
         });
-        best.map(|(_, j)| j)
+        best.map(|(.., j)| j)
     }
 
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
@@ -3884,8 +4023,9 @@ impl Combat {
             h.u32(v.launch[i]);
             h.u32(v.impact[i]);
             h.u16(v.shots[i]);
-            h.u16(v.damage[i]);
+            h.u32(v.damage[i]);
             h.u8(v.accuracy[i]);
+            tricks::hash_into(v.tricks[i], h);
             if let Shooter::Tower(t) = v.shooter[i] {
                 h.u32(t.index);
                 h.u16(t.generation);
@@ -3931,6 +4071,13 @@ pub fn heart_percent(state: MoraleState) -> u64 {
     }
 }
 
+/// What each shot of regiment `i`'s next volley does (see
+/// [`Shot::damage`]), for its rank and its side's weapons.
+fn shot_damage(regs: &Regiments, stats: &UnitStats, i: usize) -> u32 {
+    let damage = u64::from(stats.missile_damage) * u64::from(SHOT_SCALE);
+    (damage * veterancy::missile_percent(regs, i) / 100).min(SHOT_MOST) as u32
+}
+
 /// The damage `fall` does to regiment `j` (its block `block`), in 1/256
 /// hit points before the roll, and the side it comes from. A regiment's
 /// volley falls on the block, so a packed one takes more; a tower's
@@ -3963,27 +4110,32 @@ fn falls_on(
     };
     // Judged where the shots were aimed, as the shots on screen are.
     let trees = terrain.through_trees(fall.from, fall.aim);
-    let stats = &units[regs.unit[j] as usize];
+    let (stats, lore) = (&units[regs.unit[j] as usize], regs.lore_of(j));
     let big = big_to_bolt(stats);
     let bolt_percent = if fall.kind == TowerShot::Bolt && big {
         BOLT_BIG_PERCENT
     } else {
         100
     };
+    let timber = match fall.kind {
+        TowerShot::Arrows => tricks::arrow_percent(fall.tricks, stats),
+        _ => 100,
+    };
     let expected = u64::from(fall.shots)
         * u64::from(fall.accuracy)
         * density
         * u64::from(fall.damage)
-        * side.damage_percent()
-        * 256
-        / (100 * 100 * 100)
+        * tricks::side_percent(stats, lore, side)
+        * lore.taken()
+        / (100 * 100 * 100 * 100)
         * shields
         * trees
         / (100 * 100)
         * VOLLEY_PACE_PERCENT
         / 100
         * bolt_percent
-        / 100;
+        * timber
+        / (100 * 100);
     // A bolt runs down one file and stops.
     let expected = if fall.kind == TowerShot::Bolt {
         let file = u64::from(formation::ranks(regs.files[j], regs.models[j]))
@@ -3998,22 +4150,13 @@ fn falls_on(
     // A wall's parapet covers those on it, not those still on their
     // ladders; nor are those behind a barricade of their own side's.
     let expected = if regs.on_wall[j] && !regs.climber[j] {
-        expected * crate::manning::WALL_COVER_PERCENT / 100
+        expected * u64::from(regs.wall_cover[j]) / 100
     } else if terrain.sheltered(regs.owner[j], regs.position[j]) {
         expected * crate::fieldworks::COVER_ARROW_PERCENT / 100
     } else {
         expected
     };
     (expected, side)
-}
-
-/// What volleys do to regiment `j`, in percent, by the units' `engines`: a
-/// roofed siege engine's roof turns half (see [`crate::siege_kit`]).
-fn roof_percent(engines: &[Option<crate::siege_kit::Engine>], regs: &Regiments, j: usize) -> u64 {
-    match engines.get(usize::from(regs.unit[j])).copied().flatten() {
-        Some(e) if e.roofed() => crate::siege_kit::ROOF_PERCENT,
-        _ => 100,
-    }
 }
 
 /// Apply `expected` damage (in 1/256 hit points) to regiment `j`, rolled
@@ -4222,7 +4365,7 @@ fn strikers(
                 continue;
             }
             let corner = them.nearest(p);
-            if nav.blocks(regs.owner[i], p, corner) {
+            if nav.blocks(regs.tread(i), p, corner) {
                 continue;
             }
             round_used += 1;
@@ -4232,7 +4375,7 @@ fn strikers(
         }
         if along.abs() > extent {
             let end = them.centre + axis * if along > Fx::ZERO { extent } else { -extent };
-            if nav.blocks(regs.owner[i], p, end) {
+            if nav.blocks(regs.tread(i), p, end) {
                 continue;
             }
         }
@@ -4373,7 +4516,6 @@ fn open_side(
         // Its own side is free: straight in.
         return None;
     }
-    let owner = regs.owner[i];
     (0..4u8)
         // Next to it: not the same side, nor the one across. Only off a
         // side shared with friends, and only to one that stays emptier
@@ -4392,9 +4534,9 @@ fn open_side(
                 corner: true,
             };
             let (corner, spot) = round.spots(them, me);
-            let open = !nav.blocks(owner, me.centre, corner)
-                && !nav.blocks(owner, corner, spot)
-                && room_for(nav, owner, me, &[corner, spot]);
+            let open = !nav.blocks(regs.tread(i), me.centre, corner)
+                && !nav.blocks(regs.tread(i), corner, spot)
+                && room_for(nav, regs.tread(i), me, &[corner, spot]);
             open.then(|| (on[s as usize], (spot - me.centre).length_sq_raw(), round))
         })
         .min_by_key(|&(n, d, _)| (n, d))
@@ -4410,8 +4552,8 @@ fn open_side(
             let (_, spot) = square.spots(them, me);
             (!approaching
                 && on[mine as usize] == 1
-                && !nav.blocks(owner, me.centre, spot)
-                && room_for(nav, owner, me, &[spot]))
+                && !nav.blocks(regs.tread(i), me.centre, spot)
+                && room_for(nav, regs.tread(i), me, &[spot]))
             .then_some(square)
         })
 }
@@ -4477,7 +4619,7 @@ impl Edge {
 
 /// Where soldier `k` of regiment `i` stands.
 pub(crate) fn slot_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
-    let (fs, rs) = units[regs.unit[i] as usize].spacing(regs.formation[i]);
+    let (fs, rs) = regs.spacing_now(units, i);
     let local = formation::slot_offset(k, regs.files[i], regs.models[i], fs, rs);
     formation::local_to_world(regs.position[i], regs.facing[i], local)
 }
@@ -4657,7 +4799,7 @@ fn step_up(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, ranks
         let (_, spacing) = units[regs.unit[j] as usize].spacing(regs.formation[j]);
         let step = Fx::from_raw(spacing.raw() * i32::from(ranks_before - ranks_after) / 2);
         let to = regs.position[j] + regs.facing[j].to_vec() * step;
-        if !nav.blocks(regs.owner[j], regs.position[j], to) {
+        if !nav.blocks(regs.tread(j), regs.position[j], to) {
             regs.position[j] = to;
         }
     }
@@ -4925,7 +5067,7 @@ mod tests {
     /// stand when the arrows land, and at a block standing still, at it.
     #[test]
     fn a_volley_is_aimed_ahead_of_a_marching_block() {
-        use super::{MISSILE_SPEED, Shooter, Shot, TowerShot};
+        use super::{MISSILE_SPEED, SHOT_SCALE, Shooter, Shot, TowerShot};
         let mut w = world();
         let h = spawn(&mut w, 0, FOOT, 60, 60);
         let i = w.regiments.resolve(h).unwrap();
@@ -4934,9 +5076,10 @@ mod tests {
             owner: 1,
             from: FxVec2::from_ints(60, 40),
             shots: 10,
-            damage: 10,
+            damage: 10 * SHOT_SCALE,
             accuracy: 50,
             kind: TowerShot::Arrows,
+            tricks: 0,
         };
         let aim = |w: &mut World| {
             assert!(w.combat.loose(&w.regiments, i, shot, 0));
@@ -4951,5 +5094,37 @@ mod tests {
         let lead = step * gc_fixed::Fx::from_int(ticks);
         let got = aim(&mut w);
         assert_eq!(got, w.regiments.position[i] + lead);
+    }
+
+    /// The heaviest shots a table of units can ask for, loosed by a hero
+    /// far past any level, still add up on a packed block caught behind.
+    #[test]
+    fn the_heaviest_volley_does_not_overflow() {
+        use super::{Block, Fall, SHOT_MOST, TowerShot, falls_on, shot_damage};
+        let mut w = world();
+        let h = spawn(&mut w, 0, FOOT, 60, 60);
+        let i = w.regiments.resolve(h).unwrap();
+        w.regiments.missile_bonus[i] = u16::MAX;
+        let heavy = crate::UnitStats {
+            missile_damage: u16::MAX,
+            ..w.units[usize::from(FOOT)]
+        };
+        let damage = shot_damage(&w.regiments, &heavy, i);
+        assert_eq!(u64::from(damage), SHOT_MOST);
+        let block = Block::of(&w.regiments, &w.units, i);
+        let fall = Fall {
+            owner: 1,
+            from: block.centre - block.forward * gc_fixed::Fx::from_int(20),
+            aim: block.centre,
+            shots: crate::formation::MAX_MODELS,
+            damage,
+            accuracy: 100,
+            tower: false,
+            kind: TowerShot::Arrows,
+            tricks: 0,
+        };
+        let (hurt, side) = falls_on(&w.regiments, &w.units, &w.terrain, i, &block, &fall);
+        assert_eq!(side, super::Side::Rear);
+        assert!(hurt > SHOT_MOST, "{hurt}");
     }
 }

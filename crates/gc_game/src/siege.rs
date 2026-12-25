@@ -346,6 +346,10 @@ pub enum Sound {
     Chime,
     /// A hidden trap goes off.
     Sprung,
+    /// A stretch of a fortress wall is felled (see `siege_ui::Breaches`).
+    Breach,
+    /// A gate or gatehouse is destroyed.
+    GateDown,
 }
 
 /// A soldier at a building's wall on screen: where he stands, the way he
@@ -714,6 +718,13 @@ impl Siege {
             }
             WallTwist::None => {}
         }
+    }
+
+    /// A sound of the siege's own, told by the game (a breach, a gate down),
+    /// heard where it happened.
+    pub fn cue(&mut self, sound: Sound, at: Vec2) {
+        // Told once in a while, so never crowded out by the blows of a frame.
+        self.noises.push(Noise { sound, at });
     }
 
     fn noise(&mut self, sound: Sound, at: Vec2) {
@@ -1282,6 +1293,12 @@ impl Siege {
         })
     }
 
+    /// Where each burning shot is in the air: on the map and its height.
+    pub fn burning(&self) -> impl Iterator<Item = (Vec2, f32)> {
+        let fires = self.shots.iter().filter(|s| s.kind == Kind::Fire);
+        fires.map(|s| s.at(0, ((self.time - s.born) / s.flight).clamp(0.0, 1.0)))
+    }
+
     /// Draw the chunks, shots, stuck arrows and rubble, as boxes; `ground`
     /// is the height of the ground at a point. Adds nothing past `limit`
     /// boxes in `out`.
@@ -1292,7 +1309,7 @@ impl Siege {
             let t = ((now - s.born) / s.flight).clamp(0.0, 1.0);
             let (size, color, facing) = match s.kind {
                 Kind::Arrows => (ARROW_SIZE, ARROW_COLOR, s.dir),
-                Kind::Fire => ([0.3, 0.3, 0.45], [255, 140, 40, 255], s.dir),
+                Kind::Fire => ([0.22, 0.22, 0.3], [74, 52, 40, 0], s.dir),
                 _ => (
                     [0.42, 0.38, 0.42],
                     [96, 92, 86, 0],

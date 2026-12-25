@@ -6,12 +6,13 @@
 //! The breaker's blows spread a third to the tiles beside the one hit, so
 //! a breach should come out two to four tiles wide.
 
-use gc_fixed::{Fx, FxVec2};
-use gc_sim::siege::{HoldingKind, HoldingSetup, LineSetup, SiegeSetup};
+use gc_fixed::Fx;
 use gc_sim::structures::StructureHandle;
 use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle, TICKS_PER_SECOND, World};
 
-use super::arena::{Arena, Real, SOUTH, centre, move_to, of, order, soldiers, spawn};
+use super::arena::{
+    Real, SOUTH, WALLED_TILES, centre, move_to, of, order, soldiers, spawn, walled_siege,
+};
 use super::{Report, Scenario, seconds};
 
 pub(super) const SCENARIO: Scenario = Scenario {
@@ -21,7 +22,7 @@ pub(super) const SCENARIO: Scenario = Scenario {
     run,
 };
 
-const TILES: u32 = 96;
+const TILES: u32 = WALLED_TILES;
 const SECOND: u32 = TICKS_PER_SECOND;
 const ATTACKER: PlayerId = 0;
 const DEFENDER: PlayerId = 1;
@@ -50,36 +51,8 @@ const COLUMN_LIMIT_SECS: u32 = 180;
 const BULK_LIMIT_SECS: u32 = 120;
 
 fn run(real: &Real, report: &mut Report) {
-    let arena = Arena::new(TILES);
-    let mut world = arena.world(real, 7, 5_000);
+    let mut world = walled_siege(real, 7, WALL_Y, &[]);
     let stone = real.building("Stone Wall");
-    let laid = world.siege(&SiegeSetup {
-        attackers: 1 << ATTACKER,
-        clock_ticks: 0,
-        attacker_percent: 130,
-        holdings: &[HoldingSetup {
-            at: FxVec2::from_ints(88, 88),
-            act: 3,
-            last: true,
-            adds_time: false,
-            holder: Some(DEFENDER),
-            kind: HoldingKind::Ground,
-        }],
-        works: &[],
-        lines: &[LineSetup {
-            building: stone,
-            from: (0, WALL_Y as i16),
-            to: ((TILES - 1) as i16, WALL_Y as i16),
-            owner: DEFENDER,
-            hp_percent: 100,
-        }],
-        beacons: &[],
-        relief: &[],
-        ways: &[],
-        dams: &[],
-        ramps: &[],
-    });
-    report.check("the Siege is laid with its wall", laid);
     let whole = standing(&world, stone).len();
     report.check("the wall stands whole", whole == TILES as usize);
 

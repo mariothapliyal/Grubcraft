@@ -54,7 +54,7 @@ impl Choice {
     pub fn tip(self) -> &'static str {
         match self {
             Choice::Preset(p) => p.tip(),
-            Choice::Saved(_) => "Your saved shape. Shift+O saves the selection's shape.",
+            Choice::Saved(_) => "Your saved shape. {SaveShape} saves the selection's shape.",
         }
     }
 }

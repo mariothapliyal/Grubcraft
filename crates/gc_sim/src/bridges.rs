@@ -8,6 +8,7 @@
 
 use alloc::vec::Vec;
 
+use crate::brigades::Brigades;
 use crate::conquest::Conquest;
 use crate::conquest::overlaps;
 use crate::drawn::{self, DrawnPath};
@@ -111,6 +112,7 @@ pub(crate) fn settle_decks(
     changes: &mut Vec<([i32; 4], bool)>,
     nav: &mut Nav,
     terrain: &mut Terrain,
+    brigades: &mut Brigades,
     regs: &mut Regiments,
     units: &[UnitStats],
 ) {
@@ -135,7 +137,7 @@ pub(crate) fn settle_decks(
             terrain.set_deck(x, y, on);
         }
         if !on {
-            drop_from(&feet, nav, regs, units, |p| p);
+            drop_from(&feet, nav, brigades, regs, units, |p| p);
         }
     }
     changes.clear();
@@ -147,6 +149,20 @@ pub(crate) fn settle_decks(
 pub(crate) fn drop_from(
     feet: &[[i32; 4]],
     nav: &Nav,
+    brigades: &mut Brigades,
+    regs: &mut Regiments,
+    units: &[UnitStats],
+    land: impl Fn(crate::FxVec2) -> crate::FxVec2,
+) {
+    let on = |x: i32, y: i32| feet.iter().any(|&f| overlaps(f, [x, y, 1, 1]));
+    drop_where(on, nav, brigades, regs, units, land);
+}
+
+/// [`drop_from`] the tiles `on` picks.
+pub(crate) fn drop_where(
+    on: impl Fn(i32, i32) -> bool,
+    nav: &Nav,
+    brigades: &mut Brigades,
     regs: &mut Regiments,
     units: &[UnitStats],
     land: impl Fn(crate::FxVec2) -> crate::FxVec2,
@@ -156,33 +172,36 @@ pub(crate) fn drop_from(
             continue;
         }
         let p = regs.position[i];
-        let at = [p.x.floor_int(), p.y.floor_int(), 1, 1];
-        if !feet.iter().any(|&f| overlaps(f, at)) || nav.walkable(regs.owner[i], p) {
+        if !on(p.x.floor_int(), p.y.floor_int()) || nav.walkable(regs.tread(i), p) {
             continue;
         }
         regs.wound_last(i, usize::from(regs.models[i]), DROP_HP);
         regs.disorder(i);
-        wash_up(nav, regs, units, i, land(p));
+        wash_up(nav, brigades, regs, units, i, land(p));
     }
 }
 
 /// Slot `i`, in the water at `p`, comes out on the nearest bank where its
-/// block fits (or, failing that, any open ground near), and halts there.
+/// block fits (or, failing that, any open ground near), and halts there, to
+/// take up its march again (see [`crate::orders::Wait`]).
 /// Returns where it came out: `p` itself if there is nowhere.
 pub(crate) fn wash_up(
     nav: &Nav,
+    brigades: &mut Brigades,
     regs: &mut Regiments,
     units: &[UnitStats],
     i: usize,
     p: crate::FxVec2,
 ) -> crate::FxVec2 {
-    let owner = regs.owner[i];
-    let mut bank = nav.settle(owner, p, regs.berth(units, i));
-    if !nav.walkable(owner, bank) {
-        bank = nav.settle(owner, p, 0);
+    let tread = regs.tread(i);
+    let mut bank = nav.settle(tread, p, regs.berth(units, i));
+    if !nav.walkable(tread, bank) {
+        bank = nav.settle(tread, p, 0);
     }
-    regs.position[i] = bank;
+    regs.jump_to(i, bank);
+    let wait = brigades.let_go(regs, i);
     regs.halt(i);
+    regs.set_wait(i, wait);
     bank
 }
 
@@ -319,7 +338,10 @@ impl Conquest {
                 tile,
                 // Unfinished bridges count as built (see `settle_decks`).
                 fits: nav.deck_footing(tile.0, tile.1).and_then(|()| {
-                    if water(tile) || ground(tile) {
+                    // (A channel, dry or not: full, it would shut the deck.)
+                    if s.channel_on(tile) || s.missed_on(player, [tile.0, tile.1, 1, 1]) {
+                        Err(Refusal::Built)
+                    } else if water(tile) || ground(tile) {
                         Ok(())
                     } else {
                         Err(Refusal::Rough)

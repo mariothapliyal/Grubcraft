@@ -3,24 +3,27 @@
 //! battle side of a level is in [`crate::difficulty::Knobs`].
 
 use super::opening::Opening;
+use super::pace::Pace;
 use super::spymaster::Read;
 use crate::difficulty::Difficulty;
 use crate::perception::TICKS;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strategy {
+    /// Marrow in store at which it stops gathering more: Marrow it has no
+    /// use for yet is Grub, and soldiers, it could have had.
+    pub marrow_enough: u32,
+    /// Weighs an attack against the army an enemy likely has, not only the
+    /// part of it that it has seen.
+    pub reckons: bool,
     /// Share of the workers its nodes take that it keeps, percent: a
     /// Recruit leaves seeps part worked. (The Choir's workers only build,
     /// so it keeps its few whatever the level.)
     pub workers_percent: u8,
     /// Production buildings it keeps per tier.
     pub producers_per_tier: u8,
-    /// Ticks it waits after ordering a regiment at a production building
-    /// before it orders the next there (0: it keeps every queue full). The
-    /// Brood's regiments hatch together rather than one after another, so
-    /// without it a Recruit's one Hatchery Pit turns all its Grub into an
-    /// army at once (11 regiments by 5:00, Mario 2026-11-27).
-    pub train_gap: u32,
+    /// How hard it presses: its army's growth and its attacks.
+    pub pace: Pace,
     /// Weighs its army against the enemy's, as far as it knows it, before
     /// it sets out, and goes for the enemy it has the best odds against.
     pub weighs_odds: bool,
@@ -38,6 +41,8 @@ pub struct Strategy {
     pub keeps_watch: bool,
     /// The Choir: puts Resonators where their chords cover its seeps.
     pub chords: bool,
+    /// Studies (docs/51-research.md) what suits its army.
+    pub studies: bool,
     /// Reckons with the towers about a battle: where its line stands, and
     /// how the fight will go.
     pub minds_towers: bool,
@@ -46,9 +51,6 @@ pub struct Strategy {
     pub shelter_from: u8,
     /// Trains towards what does well against the enemy army it has seen.
     pub counters: bool,
-    /// Counts only the enemies near the target, so it strikes a base
-    /// whose army is away.
-    pub opportunist: bool,
     /// How soon it takes its first expansion, percent of the time its
     /// greed sets; `None` never expands until its seeps run low.
     pub expand_percent: Option<u8>,
@@ -77,14 +79,9 @@ pub struct Strategy {
     pub early: Early,
 }
 
-/// A Recruit's [`Strategy::train_gap`]: a little over a Yari Ashigaru's
-/// training time, so a Clans Recruit's Dojo is barely slowed (6 regiments
-/// by 5:00 either way) while the Brood's 11 by 5:00 fall to 7.
-const RECRUIT_TRAIN_GAP: u32 = (30.0 * TICKS) as u32;
-
 /// The supply of the attack it sends at an enemy it has seen expand
 /// early.
-const PUNISH_WAVE: u8 = 10;
+const PUNISH_WAVE: u8 = 16;
 
 /// How long it keeps answering an enemy's early build, ticks: past it, the
 /// usual rules.
@@ -100,9 +97,30 @@ pub enum Fortify {
     /// Field works only: a barricade at its rally point, and stakes there
     /// against riders and monsters.
     Field,
-    /// Field works, a front wall with a gate (raised once it is rich),
-    /// traps on the approach, and a bridge when water cuts it off.
+    /// Field works, a tower by its hall, and a wall with a gate (raised by
+    /// the gate once it is rich).
+    Town,
+    /// All that, a second tower, moats, traps
+    /// on the approach, dams, and a bridge when water cuts it off.
     Full,
+}
+
+impl Fortify {
+    /// Whether it walls its town.
+    pub fn walls(self) -> bool {
+        matches!(self, Fortify::Town | Fortify::Full)
+    }
+
+    /// The towers it keeps by its hall at tick `now`, whatever its opening:
+    /// a player who comes to raid it finds some defence.
+    pub fn towers(self, now: u32) -> u8 {
+        let due = |minute: u32| u8::from(now >= minute * 60 * gc_sim::TICKS_PER_SECOND);
+        match self {
+            Fortify::None | Fortify::Field => 0,
+            Fortify::Town => due(6),
+            Fortify::Full => due(5) + due(9),
+        }
+    }
 }
 
 /// Which of the powers its faction's meter pays for a level uses (the
@@ -219,19 +237,21 @@ impl Strategy {
     pub fn of(level: Difficulty) -> Strategy {
         match level {
             Difficulty::Recruit => Strategy {
+                marrow_enough: 600,
+                reckons: false,
                 workers_percent: 60,
                 producers_per_tier: 1,
-                train_gap: RECRUIT_TRAIN_GAP,
+                pace: Pace::of(level),
                 weighs_odds: false,
                 draws_off: false,
                 powers: Powers::Never,
                 keeps_watch: false,
                 chords: false,
+                studies: false,
                 minds_towers: false,
                 shelter_from: 0,
                 guards: false,
                 counters: false,
-                opportunist: false,
                 expand_percent: None,
                 scouting: Scouting::Never,
                 adapts: false,
@@ -243,19 +263,21 @@ impl Strategy {
                 early: Early::USUAL,
             },
             Difficulty::Veteran => Strategy {
+                marrow_enough: 600,
+                reckons: false,
                 workers_percent: 70,
                 producers_per_tier: 2,
-                train_gap: 0,
+                pace: Pace::of(level),
                 weighs_odds: true,
                 draws_off: true,
                 powers: Powers::Homely,
                 keeps_watch: false,
                 chords: true,
+                studies: true,
                 minds_towers: true,
                 shelter_from: 7,
                 guards: false,
                 counters: false,
-                opportunist: false,
                 expand_percent: Some(100),
                 scouting: Scouting::Early,
                 adapts: false,
@@ -263,23 +285,25 @@ impl Strategy {
                 pushes: false,
                 raids: false,
                 creeps: true,
-                fortifies: Fortify::Field,
+                fortifies: Fortify::Town,
                 early: Early::USUAL,
             },
             Difficulty::General => Strategy {
-                workers_percent: 85,
+                marrow_enough: 600,
+                reckons: false,
+                workers_percent: 77,
                 producers_per_tier: 2,
-                train_gap: 0,
+                pace: Pace::of(level),
                 weighs_odds: true,
                 draws_off: true,
                 powers: Powers::All,
                 keeps_watch: true,
                 chords: true,
+                studies: true,
                 minds_towers: true,
                 shelter_from: 13,
                 guards: true,
                 counters: true,
-                opportunist: false,
                 expand_percent: Some(100),
                 scouting: Scouting::Always,
                 adapts: true,
@@ -291,19 +315,21 @@ impl Strategy {
                 early: Early::USUAL,
             },
             Difficulty::Warlord => Strategy {
-                workers_percent: 100,
+                marrow_enough: 300,
+                reckons: true,
+                workers_percent: 85,
                 producers_per_tier: 3,
-                train_gap: 0,
+                pace: Pace::of(level),
                 weighs_odds: true,
                 draws_off: true,
                 powers: Powers::All,
                 keeps_watch: true,
                 chords: true,
+                studies: true,
                 minds_towers: true,
                 shelter_from: 13,
                 guards: true,
                 counters: true,
-                opportunist: true,
                 expand_percent: Some(70),
                 scouting: Scouting::Always,
                 adapts: true,

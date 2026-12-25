@@ -111,7 +111,8 @@ record; anything I worked out myself says so. All paths are under `crates/gc_sim
 - **Watch for:** sight is edge to edge today (docs/20); a grid makes it cell to cell, so ranges shift
   by up to 2 tiles and `tests/fog.rs` needs new numbers. Keep cover and spotting (`near`) as they are.
   `gc_game/src/fog.rs` and the minimap should then read this grid rather than `World::sight` circles,
-  or the picture and the rules will disagree behind hills.
+  or the picture and the rules will disagree behind hills. (Done another way: lines of sight between
+  blocks, see docs/20; the picture reads `World::looks`.)
 - **Verify:** `tests/fog.rs`, a new ridge test, `conquest-6p` with and without `--no-fog`, and a
   balance batch (bows shoot at what a side sees).
 

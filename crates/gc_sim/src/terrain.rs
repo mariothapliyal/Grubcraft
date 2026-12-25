@@ -394,7 +394,7 @@ pub(crate) fn index_in(side: i32, x: i32, y: i32) -> Option<usize> {
 }
 
 impl Terrain {
-    pub(crate) fn new(ground: &Ground, map_tiles: u32) -> Terrain {
+    pub fn new(ground: &Ground, map_tiles: u32) -> Terrain {
         let n = map_tiles as usize;
         let (cover_tiles, cover) = if n > 0 && ground.cover.len() == n * n {
             (map_tiles as i32, ground.cover.to_vec())
@@ -709,7 +709,12 @@ impl Terrain {
 
     /// What covers the tile `p` is on (open off the map or with no cover).
     pub fn cover(&self, p: FxVec2) -> Cover {
-        self.tile_of(p.x.floor_int(), p.y.floor_int())
+        self.cover_at(p.x.floor_int(), p.y.floor_int())
+    }
+
+    /// What covers tile `(x, y)` (open off the map or with no cover).
+    pub(crate) fn cover_at(&self, x: i32, y: i32) -> Cover {
+        self.tile_of(x, y)
             .map_or(Cover::Open, |i| Cover::from_u8(self.cover[i]))
     }
 
@@ -721,11 +726,15 @@ impl Terrain {
     /// Ground height at `p`, in [`HEIGHT_UNITS`] per tile: the height of the
     /// tile `p` is on (0 on flat ground).
     pub fn height(&self, p: FxVec2) -> i32 {
+        self.tile_height(p.x.floor_int(), p.y.floor_int())
+    }
+
+    /// Ground height of tile `(x, y)`, or of the nearest on the map.
+    pub(crate) fn tile_height(&self, x: i32, y: i32) -> i32 {
         if self.tiles == 0 {
             return 0;
         }
-        let x = p.x.floor_int().clamp(0, self.tiles - 1);
-        let y = p.y.floor_int().clamp(0, self.tiles - 1);
+        let (x, y) = (x.clamp(0, self.tiles - 1), y.clamp(0, self.tiles - 1));
         i32::from(self.height[(y * self.tiles + x) as usize])
     }
 
@@ -847,15 +856,16 @@ impl Terrain {
         let (h, line) = (self.height(p), self.water_line_at(p));
         // Only ground a river could reach asks after its water.
         let rise = match &self.rivers {
-            Some(w) if w.most() > 0 && h < line + i32::from(w.most()) => {
-                w.rise_at(p.x.floor_int(), p.y.floor_int())
+            Some(w) if w.moves() && h < line + i32::from(w.most()) => {
+                // (Not on land walls or banks keep dry.)
+                w.rise_at(p.x.floor_int(), p.y.floor_int())?
             }
             _ => 0,
         };
         // Over land a river has risen over, as far as the water stands
         // over it, not above the line.
-        let up = (line + i32::from(rise) - h).clamp(0, i32::from(rise)) as u16;
-        (h < line + i32::from(rise) && !self.on_deck(p)).then_some(up)
+        let up = (line + rise - h).clamp(0, rise.max(0)) as u16;
+        (h < line + rise && !self.on_deck(p)).then_some(up)
     }
 
     /// The flow layer, one [`Flow`] byte a tile (empty: still water).
@@ -884,7 +894,10 @@ impl Terrain {
     pub fn river_rise(&self, p: FxVec2) -> u16 {
         (self.rivers.as_ref())
             .filter(|w| w.most() > 0)
-            .map_or(0, |w| w.rise_at(p.x.floor_int(), p.y.floor_int()))
+            .map_or(0, |w| {
+                let rise = w.rise_at(p.x.floor_int(), p.y.floor_int());
+                rise.unwrap_or(0).max(0) as u16
+            })
     }
 
     /// Whether `p` is in a river that is up ([`crate::rivers::DEEP_RISE`]
@@ -1104,8 +1117,36 @@ impl Terrain {
     /// level, raised by a flood or dropped by low water as the map's line
     /// is.
     pub fn water_line_at(&self, p: FxVec2) -> i32 {
-        i32::from(self.tile_level(p.x.floor_int(), p.y.floor_int())) + i32::from(self.rise)
-            - i32::from(self.low)
+        self.water_line_on(p.x.floor_int(), p.y.floor_int())
+    }
+
+    /// [`Terrain::water_line_at`] tile (`x`, `y`).
+    pub fn water_line_on(&self, x: i32, y: i32) -> i32 {
+        i32::from(self.tile_level(x, y)) + i32::from(self.rise) - i32::from(self.low)
+    }
+
+    /// The map's edge in tiles, 0 on flat ground.
+    pub(crate) fn edge(&self) -> i32 {
+        self.tiles
+    }
+
+    /// How high the ground of a tile on the map stands, or its water where
+    /// that is higher: `rise_at` of [`crate::lines`], for many tiles.
+    pub(crate) fn rises(&self) -> impl Fn(i32, i32) -> i32 + '_ {
+        let (height, levels, side) = (&self.height[..], &self.levels[..], self.tiles);
+        let (own, up) = (
+            !levels.is_empty(),
+            i32::from(self.rise) - i32::from(self.low),
+        );
+        let line = i32::from(self.water_level);
+        move |x, y| {
+            let i = (y * side + x) as usize;
+            let level = match own {
+                true if levels[i] != 0 => i32::from(levels[i]),
+                _ => line,
+            };
+            i32::from(height[i]).max(level + up)
+        }
     }
 
     /// Whether any tile has water at its own level rather than the map's
@@ -1129,6 +1170,12 @@ impl Terrain {
             })
     }
 
+    /// How deep the tile `(x, y)`'s middle lies under its water's level,
+    /// height units (0 on dry land).
+    pub(crate) fn tile_depth(&self, x: i32, y: i32) -> u16 {
+        index_in(self.tiles, x, y).map_or(0, |i| self.level_of(i).saturating_sub(self.height[i]))
+    }
+
     /// Whether no tile beside `(x, y)` (side by side, on the map) is a
     /// cliff's rise from it: as the map has it, more than 1.2 tiles of
     /// height a tile.
@@ -1148,6 +1195,14 @@ impl Terrain {
     /// flood); never off the map.
     pub(crate) fn tile_under_water(&self, x: i32, y: i32) -> bool {
         index_in(self.tiles, x, y).is_some_and(|i| self.height[i] < self.level_of(i))
+    }
+
+    /// How far tile `at` lies over the level of the water of tile `water`,
+    /// height units; `None` off the map.
+    pub(crate) fn over_water(&self, at: (i32, i32), water: (i32, i32)) -> Option<i32> {
+        let i = index_in(self.tiles, at.0, at.1)?;
+        let j = index_in(self.tiles, water.0, water.1)?;
+        Some(i32::from(self.height[i]) - i32::from(self.level_of(j)))
     }
 
     /// Whether something at `from` fights downhill against something at `to`.
@@ -1327,7 +1382,7 @@ impl Terrain {
 }
 
 /// Put `key` in the sorted set `set` (`on`) or take it out.
-fn set_member(set: &mut Vec<u32>, key: u32, on: bool) {
+pub(crate) fn set_member<T: Ord>(set: &mut Vec<T>, key: T, on: bool) {
     match (set.binary_search(&key), on) {
         (Err(at), true) => set.insert(at, key),
         (Ok(at), false) => {

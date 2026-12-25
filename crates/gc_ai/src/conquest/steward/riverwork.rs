@@ -262,12 +262,12 @@ impl Steward {
         let hostile = |o: PlayerId| o != s.party && s.view.hostile(s.party, o);
         let role = |b: u16| table.get(usize::from(b)).map(|b| b.role);
         // Their bridges it has seen, and their towers.
-        let bridges: Vec<_> = (st.iter())
-            .filter(|v| hostile(v.owner) && v.seen_by(s.party) && v.finished())
+        let bridges: Vec<_> = (st.known(s.party))
+            .filter(|v| hostile(v.owner) && v.finished())
             .filter(|v| role(v.building) == Some(Role::Bridge))
             .collect();
-        let towers: Vec<Vec2> = (st.iter())
-            .filter(|v| hostile(v.owner) && v.seen_by(s.party))
+        let towers: Vec<Vec2> = (st.known(s.party))
+            .filter(|v| hostile(v.owner))
             .filter(|v| role(v.building) == Some(Role::Defence))
             .map(|v| v2(v.centre()))
             .collect();

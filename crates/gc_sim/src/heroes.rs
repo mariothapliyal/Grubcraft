@@ -626,7 +626,8 @@ fn fall(regs: &mut Regiments, stats: &[UnitStats], units: &[ConquestUnit], h: &H
         {
             regs.disorder(j);
         } else if leadable(regs, stats, units, j) {
-            morale::shake(regs, j, FALL, morale::WHY_GENERAL);
+            let points = stats[usize::from(regs.unit[j])].hero_shock(FALL);
+            morale::shake(regs, j, points, morale::WHY_GENERAL);
         }
     }
 }

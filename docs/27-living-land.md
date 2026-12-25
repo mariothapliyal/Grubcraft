@@ -1,6 +1,6 @@
 # 27 · Living Land: organic world generation
 
-*Plan, 2026-10-22. Stage 1, grown land, is built (2026-10-23, see [Stage 1 as built](#stage-1-as-built)), and stage 2, ways through (2026-10-24, see [Stage 2 as built](#stage-2-as-built)); stage 3, Measured maps, and stage 4, sites by reason and habitats, are built too (2026-10-25), and [41](41-finish-living-land.md) finished the rest on 2026-10-30 and 2026-10-31 (Conquest on grown land, Measured as the Field Battle default, riversides and trails). Stage 5, water that runs downhill, is built too (2026-11-22, see [Stage 5](#stage-5-water-that-runs-downhill)). The fairness model was decided by Mario on 2026-10-22 (see [Fairness](#fairness)).*
+*Plan, 2026-10-22. Stage 1, grown land, is built (2026-10-23, see [Stage 1 as built](#stage-1-as-built)), and stage 2, ways through (2026-10-24, see [Stage 2 as built](#stage-2-as-built)); stage 3, Measured maps, and stage 4, sites by reason and habitats, are built too (2026-10-25), and [41](41-finish-living-land.md) finished the rest on 2026-10-30 and 2026-10-31 (Conquest on grown land, Measured as the Field Battle default, riversides and trails). Stage 5, water that runs downhill, is built too (2026-11-22, see [Stage 5](#stage-5-water-that-runs-downhill)). Rivers that wander, uneven banks and a character for every map came on 2026-12-25 (see [Rivers that wander](#rivers-that-wander-and-land-of-its-own-character)), which replaces what the stage 1 and 2 notes say about river lines, banks and ford spacing. The fairness model was decided by Mario on 2026-10-22 (see [Fairness](#fairness)).*
 
 Mario asked for maps that are "truly random, truly chaotic, like nature", where no two things are alike. Today's maps tend to be lines, ovals and circles. This document says why, what replaces it, how maps stay fair, how the biomes get depth, and the order of the work. The concept page with prototype maps is the "Grubcraft Living Land" artifact (https://claude.ai/artifact/S9PTV2MgvKnoHBFZ16s6Wt). The Python prototype that made them is in the project files under `design/world-gen/proto/`.
 
@@ -244,6 +244,69 @@ The renderer's river texture is now the water's height over the map's line on ev
 - Replays: the level layer round-trips, and levels that don't fit the map don't read.
 - Renderer: the half floats match the standard; a map without high water uploads nothing more.
 - Map check sweeps (`gc_mapcheck`, a quarter of the grown and lobby maps per PR, all of them in the batch) keep every start joined and Measured fair.
+
+## Rivers that wander, and land of its own character
+
+*Built 2026-12-25.* Mario: "make the terrain generation truly dynamic. For example you can see the rivers are still very linear", and "in general the terrain should have a truly dynamic and natural spirit". Every grown map changes: the Land maps and the Measured ones in Field Battles, Conquest's grown land, and the launch maps grown from a preset. Classic maps and the hand-written siege maps are as they were.
+
+### What made it look drawn
+
+- A river followed the way a raindrop takes, which is nearly the shortest way to the edge, then got a little wiggle of its own. Real rivers spend thousands of years moving sideways. Ours never did.
+- Rivers were one line from source to mouth, one width all along, with the same bank on both sides.
+- Hills were the same size on every map, and lay in no direction. The dials were three fixed sets, so two Mixed maps were two pictures of the same country.
+
+### The river's course (`grown/course.rs`)
+
+1. **The drainage** still says which way the water goes, so rivers run downhill, join and reach the edge or a lake.
+2. **Swing.** The course is swung off that line by broad and small noise (26 and 11 tiles), a little at a time, going round what it may not cross.
+3. **Wander.** Then the bends grow for 72 rounds. A bank is eaten as fast as the bend there, and the bends just above it, are tight (Howard and Knutson's model). So bends grow, lean down the valley and double back. A loop that closes on itself is cut off, and on low ground a long one can stay as a crescent lake (one a river at most).
+4. **Room.** The land says how freely each point may move: far on a flat plain, hardly at all in a gorge, never into a start's clearing, not across its own turned copy on mirrored land, and less and less near the map's edge. A river that comes within 8 tiles of the edge runs off the map there and doesn't follow the edge.
+5. **Forks.** A wide river on flat land parts round islands and comes together again.
+6. **Width** follows the water that has gathered by that point and varies along the way, so a brook at the source is a broad river at the mouth.
+
+### How much water
+
+Mario, on the first pictures: "lets make sure not to overdo it too much with water features but don't think I don't love it!" So the seed also draws how wet the land is (`Dials::varied`):
+
+| Land | How often | Water |
+|---|---|---|
+| Dry | one map in six | none, or one or two short rivers (0 to 1% of the map) |
+| Usual | four in six | a few rivers (about 2 to 6%), islands seldom, lakes small if any |
+| Wet | one in six | more rivers and forks, and some lakes (about 6 to 8%) |
+
+Marrowfen stays a fen, and Hollow Lung has a few rivers round its bowl. A river that joins another or leaves the map within 36 tiles of its source isn't laid.
+
+### Banks
+
+The ground rises from the water at a rate that changes along the shore: a long low meadow here, a hollow behind it, a dry rise there. So when a river floods, the water's edge runs in and out over the low ground and not in a straight line along the tiles.
+
+### The lie of the land (`Nature` in `grown/shape.rs`)
+
+Each seed draws a character for its map before any land is grown: which way the ranges run and how stretched they are, how wide and high the hills are, whether the land lies round a great vale or has a spine of high ground across it, and how far it falls from one side to the other. The dials of Plains, Mixed and Wild are then moved a good way by the seed (`Dials::varied`: mountains, crest height, sharp or soft benches, how many rivers, how large the lakes, how much forest, how much the rivers bend and part). A launch map made from a preset keeps its own dials and a steadier lie: its rivers differ, and its hills a little. Hollow Lung's bowl is bent out of round, but for its four corners, where the Shrines stand on the rim. Woods thin out toward their edges and toward the starts, and no longer follow a river as a band of even width.
+
+### What keeps it playable
+
+- **Fords** come about every 80 tiles on rivers of 28 tiles or more (about every 53 on wide ones; none where the water falls), since a winding river is longer and closes off more ground.
+- **Ways through** run up to eight rounds, and the start walks settle together with them, up to three times. Whatever a loop of river cuts off gets a ford or a ramp, or grows over with thicket if it is tiny.
+- **Dry bars in a river** (left between two reaches of one water) are drowned, so they never read as a crossing.
+- **Measured** land whose walks come out more than 10% apart is grown again from another seed, twice at most.
+- `MAP_MAKER` is 2, so a replay recorded on the old land is drawn on the ground it stored. `PROTOCOL` moves too: two builds that grow different land can't play together.
+
+### Glades (`open_glades` in `stamp.rs`)
+
+No wood, thicket or scrub stands within 5 tiles of a creep camp or the Heart, 4 of a Shrine or 3 of a Bloodseep place or frontier site, on every map (`Kind::glade`). What is drawn there and what the rules hold are the same, so nobody is slowed, hidden or blocked by trees that can't be seen. Tall grass stays, and still hides. Woods keep standing round seeps and veins, where the drawing has them too.
+
+### Real use
+
+- **Small armies.** A regiment crosses at any ford. With one about every 80 tiles there are usually two or three in reach, on different bends, so an enemy holding one ford can be walked round.
+- **Big armies and lines** reform into a column at a ford, as before. The inside of a bend is a pocket with water on three sides: strong to hold (one way in by land), and a trap for an army pushed into it.
+- **In combat** a loop lets archers on the near bank shoot across the neck at both reaches. Wading keeps its rules (60% pace, heavier blows).
+- **Bases and traffic.** No river runs through a start's clearing, and the room to build round each start stays within 4% of the middle one. Workers and carts take fords and bridges as before.
+- **Bridges and dams.** Both are drawn bank to bank, and a dam is straight and square to the flow, so on a tight bend the ghost is refused and the player moves a few tiles to a straighter reach. The low river below a dam opens new crossings on about half its stretches (tested between 15% and 70%), so a dam is worth building and doesn't empty the river.
+- **Floods.** Low meadows flood first and dry rises last, so the way round a flood depends on where you stand.
+- **Sieges** on grown land lay their fortress by the same room rules.
+- **Computer players** read fords, routes and chokes from the walking grid, and need no new rule.
+- **Stress scenario `winding-river`:** eight regiments cross a river that doubles back, on grown land. All must arrive, dry-shod or wading, and none may stand in deep water.
 
 ## Finishing touches (2026-11-22)
 

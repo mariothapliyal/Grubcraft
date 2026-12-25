@@ -99,6 +99,26 @@ const HIGHLIGHT: f32 = 1.6;
 // A highlight of 255 (`GHOST_HIGHLIGHT`) colours the model in its team
 // colour alone, for `fs_ghost`: a building about to be placed.
 const GHOST_FROM: f32 = 254.5 / 255.0;
+// A highlight of 254 (`BEACON_HIGHLIGHT`): the team parts give off the team
+// colour, as brightly as the tone byte says, and there is no highlight.
+const BEACON_FROM: f32 = 253.5 / 255.0;
+// The light a beacon's team parts give off at its brightest, in the team
+// colour's hue: a dim team colour shines as brightly as a pale one.
+const BEACON_LIGHT: f32 = 2.4;
+// Added to a textured beacon's brightness (0 to 1) where the tone travels, so
+// that it can't be taken for a tone (-1 to 1).
+const BEACON_TONE: f32 = 2.0;
+
+fn is_beacon(highlight: f32) -> bool {
+    return highlight >= BEACON_FROM && highlight < GHOST_FROM;
+}
+
+// The light a beacon's team parts give off, `lit` from 0 to 1 (`team`, the
+// team colour, linear).
+fn beacon_light(team: vec3<f32>, lit: f32) -> vec3<f32> {
+    let most = max(team.r, max(team.g, team.b));
+    return team / max(most, 0.05) * lit * BEACON_LIGHT;
+}
 
 // A ghost's colour at a pixel (`fs_ghost`): every other pixel is left out, so the ground
 // and what stands behind show through without sorting, and the rest is
@@ -2029,7 +2049,9 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         let felled = smoothstep(0.2, 0.55, scar.r + ragged) * smoothstep(0.0, 0.1, scar.r) * keep;
         let burnt = smoothstep(0.2, 0.55, scar.g + ragged) * smoothstep(0.0, 0.1, scar.g) * keep;
         let grit = 0.7 + 0.6 * nz(xz * 2.1);
-        albedo = mix(albedo, srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)) * grit, worn * 0.85);
+        // Grass is trodden down to bare earth; earth is trodden dark.
+        let trod = mix(albedo * 0.42, srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)), grass_k);
+        albedo = mix(albedo, trod * grit, worn * 0.85);
         albedo = mix(albedo, srgb_to_linear(vec3<f32>(0.27, 0.17, 0.1)) * grit, felled);
         if burnt > 0.0 {
             // Char, with drifts of grey ash over it.
@@ -3212,6 +3234,11 @@ struct SoldierOut {
     @location(1) @interpolate(perspective, centroid) normal: vec3<f32>,
     @location(2) @interpolate(perspective, centroid) color: vec3<f32>,
     @location(3) @interpolate(perspective, centroid) highlight: f32,
+    // A far mesh's vertex: roughness, metal, occlusion and 1; else zeros.
+    @location(4) @interpolate(perspective, centroid) surface: vec4<f32>,
+    @location(5) @interpolate(perspective, centroid) glow: vec3<f32>,
+    // Its albedo, linear, and how much of it is the team's.
+    @location(6) @interpolate(perspective, centroid) albedo: vec4<f32>,
 };
 
 struct TexturedOut {
@@ -4048,14 +4075,46 @@ fn skinned(v: SoldierIn) -> Posed {
     return out;
 }
 
+// The team colour and tone byte a model is painted with: a beacon's last
+// byte is its brightness, so it has no tone.
+fn paint_of(highlight: f32, team_color: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(team_color.rgb, select(team_color.a, 128.0 / 255.0, is_beacon(highlight)));
+}
+
+// A beacon's light on a vertex painted in vertex colours.
+fn light_beacon(
+    out: ptr<function, SoldierOut>,
+    team_material: vec2<u32>,
+    highlight: f32,
+    team_color: vec4<f32>,
+) {
+    if is_beacon(highlight) {
+        let team = f32(team_material.x) / 255.0;
+        (*out).glow += beacon_light(srgb_to_linear(team_color.rgb), team_color.a) * team;
+        (*out).highlight = 0.0;
+    }
+}
+
 @vertex
 fn vs_soldier(v: SoldierIn) -> SoldierOut {
-    return painted(skinned(v), v.team_material, v.vcolor, v.flags, v.team_color);
+    let paint = paint_of(v.flags.y, v.team_color);
+    var out = painted(skinned(v), v.team_material, v.vcolor, v.flags, paint);
+    if v.detail_classes.y == COARSE_MARK {
+        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, paint);
+    }
+    light_beacon(&out, v.team_material, v.flags.y, v.team_color);
+    return out;
 }
 
 @vertex
 fn vs_still(v: StillIn) -> SoldierOut {
-    return painted(still_posed(v), v.team_material, v.vcolor, v.flags, v.team_color);
+    let paint = paint_of(v.flags.y, v.team_color);
+    var out = painted(still_posed(v), v.team_material, v.vcolor, v.flags, paint);
+    if v.detail_classes.y == COARSE_MARK {
+        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, paint);
+    }
+    light_beacon(&out, v.team_material, v.flags.y, v.team_color);
+    return out;
 }
 
 // A posed vertex of a model painted in vertex colours, as the fragment
@@ -4082,6 +4141,34 @@ fn painted(p: Posed, team_material: vec2<u32>, vcolor: vec4<f32>, flags: vec4<f3
     return out;
 }
 
+// The detail classes byte of a far mesh's vertex (`COARSE_MARK` in
+// gc_assets/src/model.rs).
+const COARSE_MARK = 255u;
+
+// A far mesh's vertex, coloured as `fs_soldier_textured` colours the surface
+// it was averaged from: `vcolor` is the albedo outside the team parts and, in
+// alpha, the team parts' grey; `vuv` roughness with metal, and the emitted
+// light in 5, 6 and 5 bits (gc_artbake's coarse.rs).
+fn far_paint(
+    out: ptr<function, SoldierOut>,
+    team_material: vec2<u32>,
+    tangent_w: vec2<f32>,
+    vcolor: vec4<f32>,
+    vuv: vec2<f32>,
+    team_color: vec4<f32>,
+) {
+    let team = f32(team_material.x) / 255.0;
+    let tone = tone_of(team_color.a);
+    let own = srgb_to_linear(vcolor.rgb) * tone_mul(tone);
+    let tinted = srgb_to_linear(team_color.rgb) * min(vcolor.a * 1.25, 1.2) * tone_mul(tone / 3.0);
+    let a = u32(round(vuv.x * 65535.0));
+    let e = u32(round(vuv.y * 65535.0));
+    (*out).albedo = vec4<f32>(mix(own, tinted, team), team);
+    (*out).surface = vec4<f32>(f32(a & 255u) / 255.0, f32(a >> 8u) / 255.0, tangent_w.y, 1.0);
+    let glow = vec3<f32>(f32(e >> 11u) / 31.0, f32((e >> 5u) & 63u) / 63.0, f32(e & 31u) / 31.0);
+    (*out).glow = srgb_to_linear(glow);
+}
+
 // Position only, for the shadow map.
 @vertex
 fn vs_soldier_depth(
@@ -4095,12 +4182,54 @@ fn vs_soldier_depth(
 fn fs_soldier(in: SoldierOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Thin double-sided parts (cloaks, blades) light from whichever side shows.
     let n = select(-in.normal, in.normal, front);
+    let unit = n / max(length(n), 1e-6);
+//#if high
+    // Derivatives here, in uniform control flow.
+    let kernel = normal_kernel(dpdx(unit), dpdy(unit));
+//#endif
+    if in.surface.w > 0.5 && in.highlight < GHOST_FROM {
+        // The two sides of a far mesh's thin sheet share their vertices, and so
+        // one normal, which on one side points away from the eye.
+        let away = dot(unit, normalize(g.camera_pos.xyz - in.world)) < FAR_AWAY;
+//#if high
+        return far_lit(in, select(unit, -unit, away), kernel);
+//#else
+        return far_lit(in, select(unit, -unit, away));
+//#endif
+    }
     let dry = srgb_to_linear(in.color);
     // Only falling snow settles on soldiers: they don't stand still long
     // enough on the Highland's peaks to gather what lies there.
     let albedo = mix(dry * (1.0 - WET_DARK * drench(n)), SNOW_ALBEDO, snow_lying(0u) * smoothstep(0.45, 0.9, n.y) * SNOW_ON_MODELS);
     let c = shade(albedo, n, in.world) + albedo * rim(n, in.world);
     // The selection glows as brightly in rain as in the dry.
+    return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
+}
+
+// The cosine to the eye below which a far mesh's normal is the other side's.
+// One bent a little past the outline of a round part stays as it is.
+const FAR_AWAY: f32 = -0.25;
+
+// A far mesh's pixel, lit and weathered as `fs_soldier_textured` does.
+//#if high
+fn far_lit(in: SoldierOut, n: vec3<f32>, kernel: f32) -> vec4<f32> {
+//#else
+fn far_lit(in: SoldierOut, n: vec3<f32>) -> vec4<f32> {
+//#endif
+    let dry = in.albedo.rgb;
+    let team = in.albedo.a;
+    let metal = in.surface.y;
+    let soaked = drench(n) * (1.0 - metal);
+    var albedo = dry * (1.0 - WET_DARK * soaked * (1.0 - 0.5 * team));
+    var rough = mix(in.surface.x, min(in.surface.x, 0.3), soaked * 0.7);
+    let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - metal) * (1.0 - 0.75 * team);
+    albedo = mix(albedo, SNOW_ALBEDO, dust);
+    rough = mix(rough, 0.9, dust);
+//#if high
+    let c = shade_material(albedo, n, in.world, rough, metal, in.surface.z, in.glow, kernel) + albedo * rim(n, in.world);
+//#else
+    let c = shade_material(albedo, n, in.world, rough, metal, in.surface.z, in.glow) + albedo * rim(n, in.world);
+//#endif
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }
 
@@ -4153,6 +4282,10 @@ fn textured(
     out.tone = tone_of(team_color.a);
     out.detail = detail_classes.y | (u32(round(vcolor.a * 255.0)) << 8u);
     out.highlight = flags.y;
+    if is_beacon(flags.y) {
+        out.highlight = 0.0;
+        out.tone = BEACON_TONE + team_color.a;
+    }
     return out;
 }
 
@@ -4189,9 +4322,11 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     // Team parts are painted in greys, light grey (0.8 linear) taking the
     // whole team colour and darker greys (folds, occlusion) less of it.
     let grey = dot(a.rgb, vec3<f32>(0.3, 0.59, 0.11));
+    let beacon = max(in.tone - BEACON_TONE, 0.0);
+    let tone = select(in.tone, 0.0, in.tone >= BEACON_TONE);
     var albedo = mix(
-        a.rgb * tone_mul(in.tone),
-        in.team_color * min(grey * 1.25, 1.2) * tone_mul(in.tone / 3.0),
+        a.rgb * tone_mul(tone),
+        in.team_color * min(grey * 1.25, 1.2) * tone_mul(tone / 3.0),
         a.a,
     );
     // Surface detail over the baked atlas: the pattern's grain at its own
@@ -4253,10 +4388,11 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
+    let emitted = e.rgb + beacon_light(in.team_color, beacon) * a.a;
 //#if high
-    let c = shade_material(albedo, n, in.world, rough, e.a, ao, e.rgb, kernel) + albedo * rim(n, in.world);
+    let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted, kernel) + albedo * rim(n, in.world);
 //#else
-    let c = shade_material(albedo, n, in.world, rough, e.a, ao, e.rgb) + albedo * rim(n, in.world);
+    let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted) + albedo * rim(n, in.world);
 //#endif
     // The selection glows as brightly in rain as in the dry.
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);

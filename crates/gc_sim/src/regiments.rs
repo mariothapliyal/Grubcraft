@@ -4,11 +4,13 @@ use alloc::vec::Vec;
 use gc_fixed::{Angle, Fx, FxVec2};
 
 use crate::bodies::Body;
+use crate::brigades::right_of;
 use crate::combat::{Combat, OPEN_GROUND, PATIENCE};
 use crate::formation::{self, MAX_MODELS};
 use crate::morale::{self, MoraleState};
 use crate::nav::{self, Nav};
-use crate::orders::{NO_PLAN, Plan, PlanIndex, Plans, Queue, Step};
+use crate::orders::{NO_PLAN, Plan, PlanIndex, Plans, Queue, Step, Wait};
+use crate::passages::{CLOSED, Filing, Pass};
 use crate::reinforce::Refill;
 use crate::state::{State, packed_state};
 use crate::steering::{Drive, Steering, percent_of};
@@ -313,6 +315,9 @@ macro_rules! regiment_fields {
             /// side's champion winning or losing (see [`crate::champions`]).
             /// By party id.
             pub(crate) party_morale: Vec<i16>,
+            /// What each unit type weighs on the ground (see
+            /// [`nav::Load`]), by unit id: the match's own, not state.
+            pub(crate) loads: alloc::sync::Arc<[nav::Load]>,
             pub(crate) alive: Vec<bool>,
             pub(crate) generation: Vec<u16>,
             /// Hit points per soldier, `MAX_MODELS` per regiment, by
@@ -365,6 +370,7 @@ macro_rules! regiment_fields {
                 let n = capacity as usize;
                 Regiments {
                     party_morale: vec![0; PlayerId::MAX as usize + 1],
+                    loads: alloc::sync::Arc::from([]),
                     alive: vec![false; n],
                     generation: vec![0; n],
                     hp: vec![0; n * MAX_MODELS as usize],
@@ -601,6 +607,9 @@ regiment_fields! {
     drill: bool = false,
     /// Ticks left until it is back in order (0: in order).
     disorder: u8 = 0,
+    /// How far its ranks have closed up to go over a bridge or through a
+    /// gate, 0 (as it marches) to [`crate::passages::CLOSED`].
+    closed: u8 = 0,
     /// Ticks its men stay bodies pushed off their slots, 0 while it sleeps
     /// (see [`crate::bodies`]).
     awake: u8 = 0,
@@ -738,6 +747,9 @@ regiment_fields! {
     /// On a wall with loopholes (an Ember Castle Wall, see
     /// [`crate::twists`]): its shooters reload faster.
     loophole: bool = false,
+    /// On a wall: what arrows at it do, in percent (see
+    /// [`crate::breaches`]).
+    wall_cover: u8 = crate::manning::WALL_COVER_PERCENT as u8,
     /// Ticks until the next stone may fall on it from an Ember Castle
     /// Wall it strikes (see [`crate::twists`]).
     stoned_left: u16 = 0,
@@ -783,6 +795,24 @@ regiment_fields! {
     /// Volleys left of a Split Beam, and the percent more each deals.
     volleys_up: u8 = 0,
     volley_bonus: u8 = 0,
+    /// Ticks left that acid eats its melee defence, and how many coats of it
+    /// stick (see [`crate::tricks`]).
+    acid_left: u16 = 0,
+    acid: u8 = 0,
+    /// Ticks left that spores spoil its aim.
+    spores_left: u16 = 0,
+    /// Ticks left that a pulse has it out of step, and ticks it has stood
+    /// where it was put, digging in (see [`crate::tricks`]).
+    rung_left: u16 = 0,
+    dug: u8 = 0,
+    /// Ticks until its ability is ready again (see [`crate::tricks`]).
+    trick_wait: u16 = 0,
+    /// Grub it has taken back from a building and not yet been paid, in
+    /// [`crate::tricks::REPOSSESS_SCALE`]ths.
+    repossessed: u16 = 0,
+    /// What it fights with of its side's research, packed (see
+    /// [`crate::research::Lore`]).
+    lore: u16 = 0,
     /// Recruited from prisoners taken from another side (see
     /// [`crate::prisoners`]): never reinforced or evolved.
     turncoat: bool = false,
@@ -953,6 +983,14 @@ impl Regiments {
         self.generation[i] = self.generation[i].wrapping_add(1);
         self.free.push(h.index);
         true
+    }
+
+    /// The handle of the regiment that slot `i` was last given up by.
+    pub(crate) fn last_handle(&self, i: usize) -> RegimentHandle {
+        RegimentHandle {
+            index: i as u32,
+            generation: self.generation[i].wrapping_sub(1),
+        }
     }
 
     /// Make free slot `h.index` the next one [`Regiments::spawn`] fills, with
@@ -1168,6 +1206,7 @@ impl Regiments {
             && self.target[i].is_none_or(near)
             && self.attack_target[i].is_none()
             && near(order.target);
+        self.set_wait(i, None);
         self.target[i] = Some(order.target);
         self.target_facing[i] = order.facing.or(short.then_some(self.facing[i]));
         self.drill[i] = short;
@@ -1235,6 +1274,61 @@ impl Regiments {
         self.set_plan(i, plan);
     }
 
+    /// Slot `i` waits for a way to where `wait` was taking it, or for
+    /// nothing. (With no plan free to keep it in, it gives up the march.)
+    pub(crate) fn set_wait(&mut self, i: usize, wait: Option<Wait>) {
+        let plan = self.plan(i);
+        if plan.waits != wait {
+            self.set_plan(
+                i,
+                Plan {
+                    waits: wait,
+                    ..plan
+                },
+            );
+        }
+    }
+
+    /// Slot `i` waits no more, and drops the orders queued behind its wait:
+    /// it stands where it is.
+    pub(crate) fn give_up_wait(&mut self, i: usize) {
+        if self.plan(i).waits.is_some() {
+            self.set_plan(i, Plan::NONE);
+        }
+    }
+
+    /// What slot `i`, in the water, is to do once it is ashore: take up the
+    /// march it is on again.
+    pub(crate) fn wait_ashore(&self, i: usize) -> Option<Wait> {
+        // (One waiting already may only be on its way back to its place.)
+        let waits = self.plan(i).waits.map(|w| w.march);
+        let march = waits.or_else(|| self.march(i))?;
+        Some(Wait { march, open: true })
+    }
+
+    /// The march slot `i` is on, to take up again: none for one on no
+    /// order of its player's, or after an enemy.
+    pub(crate) fn march(&self, i: usize) -> Option<Step> {
+        let target = self.target[i].filter(|_| self.seeks_place(i))?;
+        if self.attack_target[i].is_some() {
+            return None;
+        }
+        let plan = self.plan(i);
+        let (pace, hunt, brigade) = match plan.hunt {
+            Some(Step::Move { pace, brigade, .. }) if !plan.diverted => (pace, true, brigade),
+            _ if self.pace[i] < self.speed[i] => (self.pace[i] * TICKS_PER_SECOND as i32, false, 0),
+            _ => (Fx::ZERO, false, 0),
+        };
+        Some(Step::Move {
+            target,
+            facing: self.target_facing[i],
+            files: 0,
+            pace,
+            hunt,
+            brigade,
+        })
+    }
+
     /// Slot `i`'s queued orders and attack-move.
     pub(crate) fn plan(&self, i: usize) -> Plan {
         self.plans.get(self.plan[i])
@@ -1266,7 +1360,7 @@ impl Regiments {
         files: u16,
     ) -> Option<usize> {
         let i = self.resolve(h)?;
-        self.position[i] = position;
+        self.jump_to(i, position);
         self.facing[i] = facing;
         if files != 0 {
             self.set_frontage(i, files);
@@ -1300,6 +1394,14 @@ impl Regiments {
         self.reform[i] = 0;
     }
 
+    /// The room between regiment `i`'s files and its ranks as they stand
+    /// now: closed up on a bridge or in a gate.
+    pub(crate) fn spacing_now(&self, units: &[UnitStats], i: usize) -> (Fx, Fx) {
+        let (files, ranks) = units[usize::from(self.unit[i])].spacing(self.formation[i]);
+        let ranks = crate::passages::close_up(ranks, self.closed[i]);
+        (files, ranks)
+    }
+
     /// Cells a route should keep between slot `i`'s centre and blocked
     /// ground: half the larger side of its block at its full frontage,
     /// and half a tile more, between [`nav::CLEARANCE`] and
@@ -1318,6 +1420,23 @@ impl Regiments {
         // rounded up, plus one cell.
         let cells = w.max(d).ceil_int() + 1;
         cells.clamp(i32::from(nav::CLEARANCE), i32::from(nav::MAX_BERTH)) as u8
+    }
+
+    /// What slot `i` walks the map as: its owner and its load (see
+    /// [`nav::Load`]), as every question asked of [`Nav`] takes it.
+    #[inline]
+    pub(crate) fn tread(&self, i: usize) -> PlayerId {
+        nav::tread(self.owner[i], self.load(i))
+    }
+
+    /// Whether any unit type in the match weighs `load`.
+    pub(crate) fn weighs(&self, load: nav::Load) -> bool {
+        self.loads.contains(&load)
+    }
+
+    /// Slot `i`'s load on the ground.
+    pub(crate) fn load(&self, i: usize) -> nav::Load {
+        (self.loads.get(usize::from(self.unit[i]))).map_or(nav::Load::Foot, |&l| l)
     }
 
     /// Whether slot `i` is standing, not marching (it may be fighting).
@@ -1350,13 +1469,20 @@ impl Regiments {
     /// while it marches; once there is room again it widens back to its
     /// frontage, more slowly, so it doesn't flicker. Only while it marches
     /// or is still narrowed, never in melee or braced.
-    fn squeeze(&mut self, i: usize, nav: &Nav, terrain: &Terrain, units: &[UnitStats]) {
+    fn squeeze(
+        &mut self,
+        i: usize,
+        nav: &Nav,
+        terrain: &Terrain,
+        units: &[UnitStats],
+        pass: Option<&Pass>,
+    ) {
         let models = self.models[i].max(1);
         let frontage = self.frontage[i].clamp(1, models);
         let marching = self.target[i].is_some();
-        let owner = self.owner[i];
+        let tread = self.tread(i);
         if !nav.has_map()
-            || (!marching && self.files[i] == frontage && !nav.on_bridge(owner, self.position[i]))
+            || (!marching && self.files[i] == frontage && !nav.on_bridge(tread, self.position[i]))
         {
             return;
         }
@@ -1366,6 +1492,9 @@ impl Regiments {
         }
         let stats = &units[self.unit[i] as usize];
         let (fs, rs) = stats.spacing(self.formation[i]);
+        // Going over a bridge or through a gate, it is as wide as that is,
+        // wherever across it the block is just now.
+        let through = (pass.filter(|p| p.narrow())).map(|p| p.files.min(frontage));
         let look = if marching { SQUEEZE_LOOK } else { Fx::ZERO };
         // Open all round for the whole block at full frontage: no need to
         // measure.
@@ -1387,12 +1516,13 @@ impl Regiments {
         let half = formation::block_size(files, models, fs, rs).1 / 2;
         let lines = [half + look, half, Fx::ZERO, -half];
         let (at, ahead) = (self.position[i], self.facing[i].to_vec());
-        let tight = !nav.open_around(owner, at, reach_tiles)
-            || lines.iter().any(|&a| nav.on_bridge(owner, at + ahead * a));
+        let tight = through.is_none()
+            && (!nav.open_around(tread, at, reach_tiles)
+                || lines.iter().any(|&a| nav.on_bridge(tread, at + ahead * a)));
         let reach = Fx::from_int(reach_tiles);
         let room = tight.then(|| {
             let here =
-                nav.room_across(owner, at, self.facing[i], reach, &lines, |p| terrain.wet(p));
+                nav.room_across(tread, at, self.facing[i], reach, &lines, |p| terrain.wet(p));
             // A narrows its route turns into just ahead (a gate, a
             // bridge's deck): it narrows to fit on the way up to it, so it
             // files in as a column instead of jamming the mouth broadside.
@@ -1407,9 +1537,9 @@ impl Regiments {
                     // (On it, there is no telling which way is across.)
                     let near =
                         d != FxVec2::ZERO && d.x.abs() < NARROWS_AHEAD && d.y.abs() < NARROWS_AHEAD;
-                    let narrows = near && !nav.open_around(owner, w, reach_tiles);
+                    let narrows = near && !nav.open_around(tread, w, reach_tiles);
                     narrows.then(|| {
-                        nav.half_width_across(owner, w, Angle::of_vec(d), reach, |p| terrain.wet(p))
+                        nav.half_width_across(tread, w, Angle::of_vec(d), reach, |p| terrain.wet(p))
                     })
                 });
             ahead.map_or(here, |width| here.min(width))
@@ -1420,6 +1550,9 @@ impl Regiments {
             .find(|&f| fits(f, Fx::ZERO))
             .unwrap_or(1)
             .max(self.files_floor[i].min(frontage));
+        // (Waiting its turn, no narrower than that, whatever is beside it.)
+        let waiting = (pass.filter(|p| !p.gone())).map_or(1, |p| p.files.min(frontage));
+        let fit = through.unwrap_or(fit.max(waiting));
         if fit < files {
             // Halve the gap each step: a sudden narrows closes quickly.
             let narrower = files - (files - fit).div_ceil(2);
@@ -1542,6 +1675,7 @@ impl Regiments {
 
     /// Slot `i` drops its orders: no move, no facing to turn to, no enemy.
     pub(crate) fn halt(&mut self, i: usize) {
+        self.set_wait(i, None);
         self.target[i] = None;
         self.set_seeks_place(i, false);
         self.target_facing[i] = None;
@@ -1633,6 +1767,7 @@ impl Regiments {
             // resets them when that fight is over).
             self.end_round(i);
         }
+        self.set_wait(i, None);
         self.take_on(i, target);
         self.target_facing[i] = None;
         self.drill[i] = false;
@@ -1760,6 +1895,7 @@ impl Regiments {
             return false;
         }
         self.braced[i] = true;
+        self.give_up_wait(i);
         self.target[i] = None;
         self.target_facing[i] = None;
         self.drill[i] = false;
@@ -1892,13 +2028,13 @@ impl Regiments {
     }
 
     /// The last `count` soldiers of slot `i` are killed (drowned, say),
-    /// never the last one standing.
-    pub(crate) fn kill_last(&mut self, i: usize, count: usize) {
+    /// never the last one standing: how many.
+    pub(crate) fn kill_last(&mut self, i: usize, count: usize) -> u16 {
         let models = usize::from(self.models[i]);
         let count = count.min(models.saturating_sub(1));
         let hp = &self.hp[i * MAX_MODELS as usize..][..models];
         let lost: u32 = hp.iter().rev().take(count).map(|&h| u32::from(h)).sum();
-        self.take_damage(i, lost);
+        self.take_damage(i, lost)
     }
 
     /// Each wounded soldier of slot `i` gets `amount` hit points back, up
@@ -2013,6 +2149,15 @@ impl Regiments {
     /// `was_at`).
     pub(crate) fn mark_positions(&mut self) {
         self.was_at.copy_from_slice(&self.position);
+    }
+
+    /// Slot `i` is all at once at `to`, not having walked there (put down,
+    /// dragged, thrown, washed ashore): nothing it dug or gained on the way
+    /// goes with it.
+    pub(crate) fn jump_to(&mut self, i: usize, to: FxVec2) {
+        self.position[i] = to;
+        self.was_at[i] = to;
+        self.dug[i] = 0;
     }
 
     /// How far regiment `i` has moved this tick so far: nothing after a
@@ -2161,10 +2306,12 @@ impl Regiments {
             charge: self.charge[i],
             charge_bonus: self.charge_bonus[i],
             morale: self.morale_state[i],
+            lore: self.lore_of(i),
             morale_points: (self.morale[i].max(0) / morale::SCALE) as u8,
             break_at: morale::break_at_now(self, i),
             rank: crate::veterancy::rank_of(self, i),
             disorder: self.disorder[i],
+            closed: self.closed[i],
             giving_ground: self.driven_pace(i) > 0 && self.engaged[i].is_some(),
             ploughed: if self.plougher(i).is_some() {
                 self.ploughed[i]
@@ -2186,6 +2333,14 @@ impl Regiments {
             in_town: self.in_town[i],
             climber: self.climber[i],
             sung: self.sung_left[i] > 0,
+            acid: if self.acid_left[i] > 0 {
+                self.acid[i]
+            } else {
+                0
+            },
+            spored: self.spores_left[i] > 0,
+            dug_in: self.dug_in(i),
+            rung: self.rung_left[i] > 0,
             hunting: plan.hunt.is_some(),
             diverted: plan.diverted,
             abouts: self.abouts[i],
@@ -2276,6 +2431,14 @@ impl Regiments {
             .map(|i| self.view(i))
     }
 
+    /// `player`'s live regiments, in slot order, without reading each
+    /// one's whole [`RegimentView`] as [`Regiments::iter`] does.
+    pub fn owned_by(&self, player: PlayerId) -> impl Iterator<Item = RegimentHandle> + '_ {
+        (0..self.alive.len())
+            .filter(move |&i| self.alive[i] && self.owner[i] == player)
+            .map(|i| self.handle(i))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn step_movement(
         &mut self,
@@ -2285,9 +2448,20 @@ impl Regiments {
         units: &[UnitStats],
         stances: &Stances,
         steering: &Steering,
+        filing: &Filing,
         tick: u32,
     ) {
         for i in 0..self.alive.len() {
+            let pass = filing.of(i);
+            // Its ranks close up to go through, and open out again after. If
+            // it has to fight there they stay as they are: opened out, they
+            // would stand among the men close behind.
+            // (One in a fight has no [`Pass`].)
+            if pass.is_some_and(Pass::narrow) {
+                self.closed[i] = (self.closed[i] + 1).min(CLOSED);
+            } else if self.closed[i] > 0 && !filing.holds(i) {
+                self.closed[i] -= 1;
+            }
             // On a wall, the wall holds it where it stands.
             if !self.alive[i] || self.on_wall[i] {
                 continue;
@@ -2324,7 +2498,7 @@ impl Regiments {
                 self.aside[i] = 0;
             }
             if self.engaged[i].is_none() && !self.braced[i] {
-                self.squeeze(i, nav, terrain, units);
+                self.squeeze(i, nav, terrain, units, pass);
             }
             let turn = self.turn[i];
             // A hero a player steers goes where it is pointed, in melee too
@@ -2368,17 +2542,43 @@ impl Regiments {
                 // A turn on the way counts as reached once the block is
                 // near it and can see the next (stepping aside for friends
                 // may never let it stand on the very point).
-                let near = u64::from(WAYPOINT_NEAR.raw().unsigned_abs()) + 1;
+                let turns = pass.filter(|_| self.falling_back[i] == 0);
+                // Through a passage it goes in and out straight, on its own
+                // side when friends come the other way.
+                // (Once it is out, its own side may be shut by a building
+                // beside the mouth.)
+                let lane = |nav: &Nav, point: FxVec2, last: bool| match turns {
+                    Some(p) if !last => {
+                        let own = p.in_lane(point);
+                        if own == point || nav.walkable(self.tread(i), own) {
+                            own
+                        } else {
+                            point
+                        }
+                    }
+                    _ => point,
+                };
+                let wheel = (turns.filter(|_| !last)).map_or(Fx::ZERO, |p| p.wheel(point));
+                point = lane(nav, point, last);
+                let near = WAYPOINT_NEAR.max(wheel);
+                let near = u64::from(near.raw().unsigned_abs()) + 1;
                 if (point - self.position[i]).length_sq_raw() < near * near
                     && nav
                         .after_next(i)
-                        .is_some_and(|p| !nav.blocks(self.owner[i], self.position[i], p))
+                        .is_some_and(|p| !nav.blocks(self.tread(i), self.position[i], p))
                 {
                     nav.reached(i);
                     let Some(next) = nav.steer(i, target) else {
                         continue;
                     };
-                    (point, last) = next;
+                    (point, last) = (lane(nav, next.0, next.1), next.1);
+                }
+                // Straight on until its last rank is out too, so it doesn't
+                // swing its tail over the edge or through who comes next.
+                if let Some(ahead) = turns.and_then(Pass::straight_out)
+                    && !nav.blocks(self.tread(i), self.position[i], self.position[i] + ahead)
+                {
+                    (point, last) = (self.position[i] + ahead, false);
                 }
                 let delta = point - self.position[i];
                 let dist = delta.length();
@@ -2438,13 +2638,22 @@ impl Regiments {
                     // In tight ground (a ford, a gate, a pass) it squares up
                     // first, so it narrows into a column across its way
                     // rather than going in broadside (see `squeeze`).
-                    if wheeling && !nav.open_around(self.owner[i], self.position[i], OPEN_GROUND) {
+                    // (With a passage before it, it has: see `Pass::files`.)
+                    if wheeling
+                        && turns.is_none()
+                        && !nav.open_around(self.tread(i), self.position[i], OPEN_GROUND)
+                    {
                         continue;
                     }
-                    let Some(pace) = wheeling_pace(pace, off) else {
+                    let Some(slower) = wheeling_pace(pace, off) else {
                         continue;
                     };
-                    pace
+                    // (Those behind it wait on its turn into a passage.)
+                    if turns.is_some_and(|p| p.narrow() && p.hurries()) {
+                        pace
+                    } else {
+                        slower
+                    }
                 };
                 let dir = if dist.raw() > 0 {
                     FxVec2::new(delta.x / dist, delta.y / dist)
@@ -2463,7 +2672,8 @@ impl Regiments {
                 ));
                 let ghost = self.stuck[i].through();
                 let full = step;
-                let step = if ghost {
+                // (Those waiting by the way let one whose turn it is by.)
+                let step = if ghost || turns.is_some_and(Pass::through) {
                     step
                 } else {
                     crate::combat::pushing(step, self.crowd[i])
@@ -2483,6 +2693,35 @@ impl Regiments {
                 } else {
                     step
                 };
+                let unhurried = step.min(full);
+                // Its turn over a bridge or through a gate: no further than
+                // comes up behind the one before it.
+                let step = match turns {
+                    Some(p) if p.room <= Fx::ZERO => {
+                        // Waiting on the bank, it makes room for those
+                        // waiting beside it.
+                        if p.waits_outside() {
+                            let most = step / 2;
+                            let (apart, _) =
+                                combat.keep_apart(self, units, stances, i, dir, None, most, 0);
+                            let run = p.run;
+                            let clear = right_of(run) * p.clear().min(most);
+                            let here = self.position[i];
+                            let to = here + right_of(dir) * apart + clear;
+                            if to != here
+                                && let Some(to) = nav.slide(self.tread(i), here, to)
+                            {
+                                self.position[i] = to;
+                            }
+                        }
+                        continue;
+                    }
+                    Some(p) if p.hurries() => {
+                        (step * 3 / 2).min(combat.max_step()).max(step).min(p.room)
+                    }
+                    Some(p) => step.min(p.room),
+                    None => step,
+                };
                 // Keeping its spacing from friends (docs/29): a step aside
                 // from any it comes too near.
                 let goal = last.then_some(point);
@@ -2491,15 +2730,22 @@ impl Regiments {
                 // there) it queues instead (below), where a step aside
                 // would only push it into the wall or the water; in a fight
                 // it keeps to its foe, friends beside it or not.
-                let tight = !nav.open_around(self.owner[i], self.position[i], OPEN_GROUND);
+                let tight = !nav.open_around(self.tread(i), self.position[i], OPEN_GROUND);
                 let cramped = tight
                     && (terrain.wet(self.position[i])
                         || !nav.open_around(
-                            self.owner[i],
+                            self.tread(i),
                             self.position[i],
                             crate::combat::ELBOW_ROOM,
                         ));
-                let aside = if ghost || cramped || self.engaged[i].is_some() {
+                let aside = if let Some(p) = turns.filter(|p| p.near()) {
+                    // (To the middle of its way over, nobody else's.)
+                    if p.within() {
+                        p.aside.clamp(-step / 2, step / 2)
+                    } else {
+                        Fx::ZERO
+                    }
+                } else if ghost || cramped || self.engaged[i].is_some() {
                     Fx::ZERO
                 } else if self.apart(i) > 0 {
                     self.set_apart(i, self.apart(i) - 1);
@@ -2507,10 +2753,8 @@ impl Regiments {
                 } else {
                     let (aside, wait) =
                         combat.keep_apart(self, units, stances, i, dir, goal, step, KEEP_EVERY - 1);
-                    debug_assert!(
-                        i16::try_from(aside.raw()).is_ok(),
-                        "a step aside of half a tile or more"
-                    );
+                    // (A fast rider's step on good ground can be over half
+                    // a tile: it is remembered as that much.)
                     self.aside[i] = aside.raw().clamp(i16::MIN.into(), i16::MAX.into()) as i16;
                     self.set_apart(i, wait);
                     aside
@@ -2543,7 +2787,13 @@ impl Regiments {
                         continue;
                     }
                 } else if tight {
-                    let found = combat.friend_in_the_way(self, units, stances, i, next, dir);
+                    let found = combat
+                        .friend_in_the_way(self, units, stances, i, next, dir)
+                        .and_then(|j| match (turns, filing.of(j)) {
+                            // (Those going through with it take turns.)
+                            (Some(a), Some(b)) if a.shares(b) && !a.gone() => Err(Fx::ZERO),
+                            _ => Ok(j),
+                        });
                     // Following a friend marching on ahead (its route goes
                     // where this one's does, room beside it or not) uses
                     // up no patience: the queue is moving.
@@ -2614,11 +2864,11 @@ impl Regiments {
                     // The step aside goes with the step, as far as the
                     // ground lets it; where it can't, the step alone.
                     let aside = FxVec2::new(-dir.y, dir.x) * aside;
-                    nav.slide(self.owner[i], here, next + aside).or_else(|| {
+                    nav.slide(self.tread(i), here, next + aside).or_else(|| {
                         if aside == FxVec2::ZERO {
                             None
                         } else {
-                            nav.slide(self.owner[i], here, next)
+                            nav.slide(self.tread(i), here, next)
                         }
                     })
                 } {
@@ -2627,7 +2877,7 @@ impl Regiments {
                     // little (it steers back onto its way each tick), unless
                     // that would take it onto blocked ground.
                     let drift = terrain.drift(next, dir, step);
-                    if drift != FxVec2::ZERO && !nav.blocks(self.owner[i], next, next + drift) {
+                    if drift != FxVec2::ZERO && !nav.blocks(self.tread(i), next, next + drift) {
                         self.position[i] = next + drift;
                     }
                 } else {
@@ -2636,7 +2886,12 @@ impl Regiments {
                 }
                 let stepped = (self.position[i] - was).dot(dir).max(Fx::ZERO);
                 self.set_keep(i, KEEP_STEPPED, stepped > Fx::ZERO);
-                self.momentum[i] = ease_momentum(coasting, hundredths_per_second(stepped));
+                // (Hurrying out of the way of those behind is no charge.)
+                let run = match turns {
+                    Some(p) if p.hurries() => stepped.min(unhurried),
+                    _ => stepped,
+                };
+                self.momentum[i] = ease_momentum(coasting, hundredths_per_second(run));
                 if ghost {
                     self.stuck[i].step_through();
                 } else if stepped * 4 < full
@@ -2740,16 +2995,16 @@ impl Regiments {
         }
         let to = if drive.dodge.is_some() {
             // It cannot cross blocked ground (nor slide along it).
-            (!nav.blocks(self.owner[i], here, next)).then_some(next)
+            (!nav.blocks(self.tread(i), here, next)).then_some(next)
         } else {
-            nav.slide(self.owner[i], here, next)
+            nav.slide(self.tread(i), here, next)
         };
         if let Some(to) = to {
             self.position[i] = to;
             if drive.dodge.is_none() {
                 // Wading, the current carries it down a little.
                 let drift = terrain.drift(to, dir, step);
-                if drift != FxVec2::ZERO && !nav.blocks(self.owner[i], to, to + drift) {
+                if drift != FxVec2::ZERO && !nav.blocks(self.tread(i), to, to + drift) {
                     self.position[i] = to + drift;
                 }
             }
@@ -2870,6 +3125,8 @@ pub struct RegimentView {
     pub morale: MoraleState,
     /// Morale in points (0 to 100); meaningless for regiments that never rout.
     pub morale_points: u8,
+    /// What it fights with of its side's research.
+    pub lore: crate::research::Lore,
     /// Its breaking point as it stands (lowered while its general is near):
     /// the percent of its full hit points it must be down to before it can
     /// rout or waver (100 for non-fighters such as Caravans, whose nerve
@@ -2881,6 +3138,9 @@ pub struct RegimentView {
     /// re-formed, from [`DISORDER_TICKS`](crate::combat::DISORDER_TICKS)
     /// (full disorder) down to 0 (in order).
     pub disorder: u8,
+    /// How far its ranks have closed up on a bridge or in a gate (see
+    /// [`RegimentView::rank_spacing`]).
+    pub closed: u8,
     /// Losing its melee and being driven back (see
     /// [`Combat::push_lines`](crate::combat::Combat::push_lines)), or
     /// pinned where it can't give ground.
@@ -2922,6 +3182,14 @@ pub struct RegimentView {
     pub climber: bool,
     /// Slowed by a Choir Singing Wall it struck (see [`crate::twists`]).
     pub sung: bool,
+    /// Coats of acid eating its melee defence, and whether spores spoil its
+    /// aim (see [`crate::tricks`]).
+    pub acid: u8,
+    pub spored: bool,
+    /// Dug in or rooted where it stands (see [`crate::tricks`]).
+    pub dug_in: bool,
+    /// Its armour rings from a Sonic Pulse: less defence for a while.
+    pub rung: bool,
     /// On an attack-move (see [`crate::orders`]).
     pub hunting: bool,
     /// On an attack-move and turned aside to fight what it met.
@@ -3005,6 +3273,12 @@ pub enum Waiting {
 }
 
 impl RegimentView {
+    /// The room between its ranks now, `spacing` as it marches: less while
+    /// it is closed up to go over a bridge or through a gate.
+    pub fn rank_spacing(&self, spacing: Fx) -> Fx {
+        crate::passages::close_up(spacing, self.closed)
+    }
+
     pub fn ranks(&self) -> u16 {
         formation::ranks(self.files, self.models)
     }
