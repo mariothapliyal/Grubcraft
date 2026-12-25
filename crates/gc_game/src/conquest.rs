@@ -26,6 +26,7 @@ use gc_ui::Settings;
 use gc_ui::lobby::{
     COLORS, FogSetting, GameMode, LobbySettings, MatchStart, Slot, SlotKind, Tempo, Victory,
 };
+use gc_ui::omens::Omen;
 use glam::Vec2;
 
 use crate::buildings::{self, Table};
@@ -467,6 +468,7 @@ pub struct LandOptions {
     /// The Titan Events happen.
     pub titan: bool,
     pub gut_fog: GutFogLevel,
+    pub omen: Option<Omen>,
 }
 
 /// None of it (the lobby's defaults are [`LandOptions::of`] its
@@ -476,6 +478,7 @@ impl Default for LandOptions {
         LandOptions {
             titan: false,
             gut_fog: GutFogLevel::Off,
+            omen: None,
         }
     }
 }
@@ -486,12 +489,13 @@ impl LandOptions {
     pub const TITAN: LandOptions = LandOptions {
         titan: true,
         gut_fog: GutFogLevel::Off,
+        omen: None,
     };
 }
 
 impl LandOptions {
-    /// The lobby's settings.
-    pub fn of(settings: &LobbySettings) -> LandOptions {
+    /// The lobby's settings, under `omen`.
+    pub fn of(settings: &LobbySettings, omen: Option<Omen>) -> LandOptions {
         LandOptions {
             titan: settings.titan_events,
             gut_fog: match settings.gut_fog {
@@ -499,6 +503,7 @@ impl LandOptions {
                 FogSetting::Light => GutFogLevel::Light,
                 FogSetting::Heavy => GutFogLevel::Heavy,
             },
+            omen,
         }
     }
 }
@@ -513,8 +518,9 @@ pub fn plan_with(
     tempo: Tempo,
     victories: Victories,
     seed: u64,
-    land: LandOptions,
+    mut land: LandOptions,
 ) -> ConquestRecord {
+    crate::omens::settle(&mut land);
     let mut start = [(0, 0); MAX_PARTIES];
     let mut meters = [Meter::NotBuilt; MAX_PARTIES];
     for ((s, m), &f) in start.iter_mut().zip(&mut meters).zip(factions) {
@@ -529,7 +535,7 @@ pub fn plan_with(
     } else {
         Vec::new()
     };
-    ConquestRecord {
+    let mut plan = ConquestRecord {
         buildings: table.stats.clone(),
         units: units_of(data),
         structures: ConquestSetup::default().structures,
@@ -565,8 +571,11 @@ pub fn plan_with(
         } else {
             crate::titan_plan::low_ground_of(map, seed)
         },
+        omen: Default::default(),
         siege: None,
-    }
+    };
+    crate::omens::change(&mut plan, land.omen);
+    plan
 }
 
 /// What the simulation plays a lobby's Victory setting for.

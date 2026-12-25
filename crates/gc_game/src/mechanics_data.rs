@@ -18,6 +18,7 @@ use gc_sim::{
     vision,
 };
 use gc_ui::guide::GuideEntry;
+use gc_ui::omens::Omen;
 
 /// The longest label a "Numbers" row can show (the card's label column).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -106,6 +107,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         titan_events_entry(),
         shrines_entry(),
         gut_fog_entry(),
+        omens_entry(),
         rivers_entry(),
         siege_entry(),
         council_entry(),
@@ -1298,6 +1300,21 @@ fn titan_events_entry() -> GuideEntry {
             morale_points(titan::HEARTBEAT_MORALE)
         ),
     );
+    let [(first, two), (last, one)] = gc_sim::HEART_WAKES;
+    let of = |t: u32| minutes(t / gc_sim::TICKS_PER_SECOND / 60);
+    fact(
+        &mut f,
+        "Waking",
+        format!(
+            "From minute {} holding the Heart for {} wins, from minute {} for {}; whoever is \
+             holding it then has no longer left than before. From then on everyone sees who \
+             stands at the Heart while it beats",
+            first / gc_sim::TICKS_PER_SECOND / 60,
+            of(two),
+            last / gc_sim::TICKS_PER_SECOND / 60,
+            of(one)
+        ),
+    );
     fact(&mut f, "Tempo", "Faster tempos bring every time forward");
     entry(
         "Titan Events",
@@ -1306,8 +1323,8 @@ fn titan_events_entry() -> GuideEntry {
         &format!(
             "The Titan stirs. Tremors open Bloodseeps, rich seeps far from every start, so they \
              are always contested. A Marrow Bloom refills a creep-guarded vein. Every {} the \
-             Titan's Heart beats and heals everyone near it, creeps too. A lobby switch turns all \
-             of it off.",
+             Titan's Heart beats and heals everyone near it, creeps too. Late on the Titan \
+             wakes, and a shorter hold on its Heart wins. A lobby switch turns it all off.",
             minutes(titan::HEARTBEAT_MINUTES)
         ),
         f,
@@ -1387,6 +1404,24 @@ fn gut_fog_entry() -> GuideEntry {
          valleys.",
         f,
         "Fog of war, Titan Events",
+    )
+}
+
+fn omens_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    for omen in Omen::ALL {
+        fact(&mut f, omen.name(), omen.tells());
+    }
+    entry(
+        "Omens",
+        "World, lobby setting",
+        "M4",
+        "A lobby setting for Conquest, None unless the host changes it. An Omen makes one thing \
+         different for the whole match, the same for everyone. The host picks one, or By lot, \
+         which draws one that suits the map. The loading screen says which it is and what it \
+         does, and so does the news as the match begins.",
+        f,
+        "Titan Events, Gut Fog",
     )
 }
 
@@ -1882,7 +1917,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 29] = [
+    const WANTED: [&str; 30] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
@@ -1905,6 +1940,7 @@ mod tests {
         "Titan Events",
         "Shrines",
         "Gut Fog",
+        "Omens",
         "Rivers, floods and dams",
         "Siege",
         "War council",

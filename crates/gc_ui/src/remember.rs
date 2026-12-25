@@ -12,6 +12,7 @@ use crate::lobby::{
     LobbyState, MAX_PLAYERS, MapSize, Network, OnDrop, SiegeClock, SiegeFortress, SlotEdit,
     SlotKind, Tempo, TimeOfDay, Victory, WeatherSetting, YearSetting, maps_for,
 };
+use crate::omens::OmenSetting;
 
 /// The choice in `all` whose name is `name`, else `default`.
 fn named<T: Copy>(all: &[T], name_of: fn(T) -> &'static str, name: &str, default: T) -> T {
@@ -88,6 +89,7 @@ pub struct SavedRules {
     pub seasons: String,
     pub titan_events: bool,
     pub gut_fog: String,
+    pub omen: String,
     pub siege_clock: String,
     pub siege_fortress: String,
     pub play_both: bool,
@@ -124,6 +126,7 @@ impl SavedRules {
             seasons: s.seasons.name().into(),
             titan_events: s.titan_events,
             gut_fog: s.gut_fog.name().into(),
+            omen: s.omen.name().into(),
             siege_clock: s.siege_clock.name().into(),
             siege_fortress: s.siege_fortress.name().into(),
             play_both: s.play_both,
@@ -168,6 +171,7 @@ impl SavedRules {
         );
         s.titan_events = self.titan_events;
         s.gut_fog = named(&FogSetting::ALL, FogSetting::name, &self.gut_fog, d.gut_fog);
+        s.omen = named(&OmenSetting::ALL, OmenSetting::name, &self.omen, d.omen);
         s.siege_clock = named(
             &SiegeClock::ALL,
             SiegeClock::name,

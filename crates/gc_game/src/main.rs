@@ -312,6 +312,7 @@ mod mercenaries_golden;
 mod models;
 mod motion;
 mod moves;
+mod omens;
 mod online;
 #[cfg(test)]
 mod possessed_golden;
@@ -1105,6 +1106,9 @@ struct Running {
     /// When the next frame may start under Settings' frame cap (see
     /// [`Running::next_frame_due`]); `None` when uncapped.
     frame_due: Option<Instant>,
+    /// When the match was last looked at: the end of the last frame, or
+    /// [`Running::play_unseen`].
+    played_at: Instant,
     /// Whether the window was last made fullscreen (it opens windowed).
     fullscreen: bool,
     /// When the screen's refresh rate was last asked for, and the rate

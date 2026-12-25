@@ -21,6 +21,11 @@ use crate::{
 /// being played is done.
 const TURNS_AHEAD: usize = 3;
 
+/// A network match goes on by itself once no frame has moved it for this
+/// long. A minimised window may be asked for no frame at all, and the
+/// others would wait for its orders.
+const UNSEEN_TURNS: Duration = TICK.saturating_mul(2);
+
 impl Running {
     /// The ticks this frame plays, from wherever the match gets them: the
     /// host's turns, the replay being watched, or this machine's own clock.
@@ -64,6 +69,17 @@ impl Running {
         };
         self.alpha = (into_tick.as_secs_f32() / TICK.as_secs_f32()).min(1.0);
         ticks
+    }
+
+    /// Keep a network match going while no frame is drawn. When to look
+    /// again, if there is one.
+    pub(crate) fn play_unseen(&mut self, now: Instant) -> Option<Instant> {
+        self.online.as_ref()?;
+        if now >= self.played_at + UNSEEN_TURNS {
+            self.play_match(now, Duration::ZERO);
+            self.played_at = Instant::now();
+        }
+        Some(self.played_at + UNSEEN_TURNS)
     }
 
     /// Whether this machine is playing old turns of a network match to

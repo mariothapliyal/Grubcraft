@@ -69,6 +69,7 @@ pub mod manning;
 pub mod moats;
 pub mod morale;
 pub mod nav;
+pub mod omens;
 pub mod orders;
 mod passages;
 pub mod power;
@@ -147,8 +148,8 @@ pub use structures::{
 };
 pub use terrain::{Cover, Flow, Footing, Ground, Growth, Terrain};
 pub use verdict::{
-    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HOLD_TICKS, HeartPace,
-    HeartView, Verdict, Victories, Win,
+    EXILE_TICKS, HEART_HOLD_TICKS, HEART_REACH, HEART_UNLOCK_TICKS, HEART_WAKES, HOLD_TICKS,
+    HeartPace, HeartView, Verdict, Victories, Win,
 };
 pub use vision::Ambush;
 pub use walls::WallRaise;
@@ -1653,15 +1654,21 @@ impl World {
                 }
             }
         }
-        self.lay_out_hamlets(setup.hamlets, setup.hires);
+        self.lay_out_hamlets(setup.hamlets, setup.hires, setup.omen.hamlet_liking);
         self.lay_out_sites(setup.sites, setup.camps);
-        self.lay_out_companies(setup.companies);
+        self.lay_out_companies(setup.companies, setup.omen.company_percent);
         self.shrines = shrines::Shrines::lay_out(setup.shrines);
         self.gut_fog.start(&setup.gut_fog);
         self.vision.reserve_banks(self.gut_fog.banks.len());
         if let Some(t) = &setup.titan {
             let first = setup.nodes.len();
-            (self.titan).start(t, first, setup.heart, setup.build_percent);
+            (self.titan).start(
+                t,
+                first,
+                setup.heart,
+                setup.build_percent,
+                setup.omen.tremor_minutes,
+            );
         }
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());
@@ -1672,8 +1679,13 @@ impl World {
         let mut v = setup.victories;
         v.heart &= setup.heart.is_some();
         if v.any() {
-            self.judge
-                .conquest(verdict::Throne::new(v, setup.heart, setup.build_percent));
+            // The Titan wakes only where its other events happen too.
+            self.judge.conquest(verdict::Throne::new(
+                v,
+                setup.heart,
+                setup.build_percent,
+                self.titan.on(),
+            ));
             // ...and in fog of war.
             if let Some(c) = &mut self.conquest {
                 c.structures.fog();
@@ -2852,10 +2864,25 @@ impl World {
                 self.tick,
             );
         }
-        if !self.hamlets.is_empty() || !self.sites.is_empty() || !self.shrines.list.is_empty() {
+        // Once the Titan has begun to wake, everyone sees the ground its
+        // beat heals.
+        let bared = (self.heart())
+            .filter(|h| h.woken() && self.titan.beating(self.tick))
+            .map(|h| h.at);
+        if !self.hamlets.is_empty()
+            || !self.sites.is_empty()
+            || !self.shrines.list.is_empty()
+            || self.titan.on()
+        {
             let rumours = (self.hamlets.services.rumours.iter()).map(|r| (r.owner, r.at));
             let watches = self.sites.watches().chain(self.shrines.watches());
-            self.vision.hear(rumours.chain(watches));
+            let far = hamlets::rumour_sight();
+            let watched = rumours.chain(watches).map(|(p, at)| (p, at, far));
+            let reach = Fx::from_int(titan::HEARTBEAT_TILES);
+            let beat = (bared.into_iter())
+                .flat_map(|at| verdict::parties(u8::MAX).map(move |p| (p, at, reach)));
+            // First, as only so many fit.
+            self.vision.hear(beat.chain(watched));
         }
         self.vision.update(
             &mut self.regiments,
