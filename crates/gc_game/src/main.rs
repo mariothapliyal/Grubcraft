@@ -2075,6 +2075,7 @@ impl Running {
         } else {
             game_dt.as_secs_f32() * self.effects.time_scale()
         };
+        let marked_out = !self.on_stage() && !dev_views::bare();
         for r in self.world.regiments.iter().take_while(|_| !viewing) {
             // Enemies hidden in woods and tall grass aren't drawn (their
             // soldiers keep marching out of sight, below).
@@ -2216,7 +2217,8 @@ impl Running {
                 );
                 continue;
             }
-            if block.disorder > 0.0 {
+            // Not in a painted scene or a shot with the interface off.
+            if block.disorder > 0.0 && marked_out {
                 Self::push_disorder_outline(
                     &mut self.instances,
                     pos,
