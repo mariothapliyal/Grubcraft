@@ -98,8 +98,8 @@ fn ud_rnm(base: vec3<f32>, detail: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     // Derivatives of the atlas coordinate, in uniform flow.
-    let uv_dx = dpdx(in.uv) * FINER;
-    let uv_dy = dpdy(in.uv) * FINER;
+    let uv_dx = dpdx(in.uv) * finer();
+    let uv_dy = dpdy(in.uv) * finer();
     let maps = material_maps(in.maps, in.uv, uv_dx, uv_dy);
     let a = maps.a;
     let b = maps.b;
@@ -113,18 +113,10 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         a.a,
     );
     var shine = e.rgb;
-    // Men have a tone each; a building has none.
-    if is_engine(tone) {
-        albedo = mix(engine_paint(albedo, in.team_color), albedo, a.a);
-    } else if REAL && abs(tone) > 0.004 {
-        if (in.maps & GLASSY) != 0u {
-            albedo = side_glass(albedo, in.team_color, a.a);
-            shine = side_glass(shine, in.team_color, a.a);
-        } else {
-            albedo = side_cloth(albedo, in.team_color, e.a, a.a);
-        }
-    } else if REAL {
-        albedo = weathered(albedo, e.a);
+    if REAL {
+        let worn = side_worn(albedo, shine, in.maps, in.team_color, tone, e.a, a.a);
+        albedo = worn.albedo;
+        shine = worn.shine;
     }
     var nxy = b.xy * 2.0 - 1.0;
     var rough = b.w;

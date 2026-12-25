@@ -115,13 +115,14 @@ pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
 pub use quality::{
     Air, Quality, SHED_FLUTTER_AT, SHED_LIGHTS_AT, SHED_MARKS_AT, SHED_NEAR_AT, SHED_ORDER,
-    SHED_PCSS_AT, SHED_SHAFTS_AT, SHED_STEPS, Tier,
+    SHED_PCSS_AT, SHED_SHAFTS_AT, SHED_STEPS, Spend, Tier,
 };
 pub use timing::GpuTimes;
 pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
 pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE};
 pub use water::{ChannelWater, WaterTile};
 pub use water_data::flow_vector;
+pub use weather::draws_ground_fog;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
 pub use budget::Figure;
@@ -333,6 +334,9 @@ pub struct RendererOptions {
     /// who starts on High does not wait for both; the other text's are made
     /// when the tier first needs them.
     pub first_tier: Tier,
+    /// How many times the sides of the models', plants' and Ultra ground's
+    /// textures are halved.
+    pub halve_maps: u8,
 }
 
 impl Default for RendererOptions {
@@ -354,6 +358,7 @@ impl Default for RendererOptions {
             ultra_shadows: true,
             filmic: true,
             first_tier: Tier::Standard,
+            halve_maps: 0,
         }
     }
 }
@@ -513,6 +518,7 @@ impl Cull {
             map_size,
             max_height,
             shadows::SHADOW_RANGE,
+            SHADOW_SIZE,
         );
         let sweep = sweep.then_some(Sweep {
             toward_sun,
@@ -654,7 +660,12 @@ struct Globals {
     /// Which lights reach where ([`lights::cells`]).
     light_area: [f32; 4],
     light_cells: [[u32; 4]; lights::CELLS * lights::CELLS / 2],
+    /// The Gut Fog's banks ([`Renderer::set_gut_fog`]).
+    gut: [[f32; 4]; GUT_BANKS],
 }
+
+/// The most banks of Gut Fog there can be.
+const GUT_BANKS: usize = 4;
 
 /// The most a world colour may be before the samples are averaged, in the
 /// HDR scale (sunlit white paint is about 1.7): High and Ultra only.
@@ -883,6 +894,8 @@ pub struct Renderer {
     full_blood: bool,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
     wind: [f32; 2],
+    /// The Gut Fog's banks (see [`Renderer::set_gut_fog`]).
+    gut_fog: [[f32; 4]; GUT_BANKS],
     /// How deep into the view a contact shadow has faded to nothing, in
     /// tiles; 0 for never ([`Renderer::set_contact_reach`]).
     contact_reach: f32,
@@ -1707,37 +1720,17 @@ impl Renderer {
         let scenery = scenery::make(&device, &layout, hdr_target, first_high);
         let particles =
             particles::make(&device, &queue, &bind_group_layout, hdr_target, first_high);
-        let depth_map = |label, side, usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: side,
-                    height: side,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: SHADOW_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                view_formats: &[],
-            })
-        };
         let shadow_side = if options.shadows { SHADOW_SIZE } else { 1 };
-        let shadow_texture = depth_map(
-            "sun shadow map",
-            shadow_side,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        );
+        let [shadow_texture, shadow_still] = sun_maps(&device, shadow_side);
         let shadow_map = shadow_texture.create_view(&Default::default());
-        let shadow_still = depth_map(
-            "sun shadow of what holds still",
-            shadow_side,
-            wgpu::TextureUsages::COPY_SRC,
-        );
         let shadow_still_view = shadow_still.create_view(&Default::default());
-        let no_shadow_map = depth_map("no shadow map", 1, wgpu::TextureUsages::TEXTURE_BINDING)
-            .create_view(&Default::default());
+        let no_shadow_map = depth_map(
+            &device,
+            "no shadow map",
+            1,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        )
+        .create_view(&Default::default());
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("sun shadow"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1816,9 +1809,7 @@ impl Renderer {
             + scenery_detail.bytes
             + 3 * size_of::<Globals>() as u64
             + size_of::<NearShadow>() as u64
-            + 2 * u64::from(shadow_side)
-                * u64::from(shadow_side)
-                * u64::from(SHADOW_FORMAT.block_copy_size(None).unwrap_or(4))
+            + 2 * shadows::map_bytes(shadow_side)
             + chunk_indices.size()
             + box_instances.size()
             + soldiers.instances.size()
@@ -1885,7 +1876,11 @@ impl Renderer {
             look: Look::default(),
             lights: Vec::new(),
             distortions: Vec::new(),
-            quality: Quality::default(),
+            // The game's first tier, so that nothing is made for another.
+            quality: Quality {
+                tier: options.first_tier,
+                ..Quality::default()
+            },
             air: Air::default(),
             filmic_tuned: true,
             peak_white: 1.0,
@@ -1896,6 +1891,7 @@ impl Renderer {
             trample_gate: 0.0,
             full_blood: false,
             wind: [0.0; 2],
+            gut_fog: [[0.0; 4]; GUT_BANKS],
             contact_reach: 0.0,
             chunk_indices,
             chunk_instances,
@@ -1989,33 +1985,37 @@ impl Renderer {
     }
 
     /// Which looks to draw from the next frame on: the Graphics preset's
-    /// tier and Clarity. Nothing is rebuilt; the shaders read it each
-    /// frame, so it may change as often as the game likes.
+    /// tier, its spend and Clarity. The shaders read them each frame, so most
+    /// changes cost nothing; another `spend.size` or `spend.shadow_halved`
+    /// makes the images it sizes again.
     ///
-    /// On Ultra the ground is the Ultra roster (see
-    /// [`Renderer::set_ground_pack`]), made when the tier first is Ultra
-    /// (a hitch of a fraction of a second, so the game sets the tier before
-    /// the map loads) and dropped again when it falls.
+    /// On Ultra, and at every tier of the realistic look, the ground is the
+    /// Ultra roster (see [`Renderer::set_ground_pack`]), made when it is
+    /// first wanted (a hitch of a fraction of a second, so the game sets the
+    /// tier before the map loads) and dropped when it no longer is.
     pub fn set_quality(&mut self, quality: &Quality) {
+        let size = self.world_size();
         self.quality = *quality;
+        if self.world_size() != size {
+            self.remake_world_targets();
+        }
+        self.refresh_sun_maps();
         self.particles
             .prepare(&self.device, &self.queue, quality.tier);
-        if (quality.tier == Tier::Ultra) != self.ultra.is_some() {
-            self.refresh_ultra();
-        }
+        self.refresh_ultra();
         self.refresh_near();
         self.refresh_trample();
         self.refresh_other();
         self.refresh_water();
         // The Ultra soldier detail is made when the tier first is Ultra and
-        // kept while it is High or Ultra (the frame-time governor steps
-        // between the two, and making it again costs a shader compile and
-        // the pack's upload in the middle of a match); the draw takes the
-        // pipeline of the tier it is at. It is dropped when the tier falls to
-        // Standard (the preset left Ultra), the models change or the pack does.
+        // kept while the preset is Ultra (the frame-time governor steps the
+        // tier down and up again, and making it again costs a shader compile
+        // and the pack's upload in the middle of a match); the draw takes the
+        // pipeline of the tier it is at. It is dropped when the preset leaves
+        // Ultra, the models change or the pack does.
         self.soldiers.ultra_on = quality.tier == Tier::Ultra;
         let has = self.soldiers.ultra.is_some();
-        if (quality.tier == Tier::Ultra && !has) || (quality.tier == Tier::Standard && has) {
+        if has != quality.may_reach(Tier::Ultra) && (has || quality.tier == Tier::Ultra) {
             self.refresh_soldier_ultra();
         }
     }
@@ -2034,7 +2034,7 @@ impl Renderer {
             Ok(mut w) => {
                 if let Some(ground) = &self.water_ground {
                     w.set_map(&self.device, &self.queue, ground);
-                    w.catch_up(&self.queue, &self.water_said);
+                    w.catch_up(&self.water_said);
                 }
                 self.water = Some(w);
             }
@@ -2047,7 +2047,7 @@ impl Renderer {
     pub fn set_river_low(&mut self, values: Option<&[u8]>) {
         self.water_said.low = values.map(<[u8]>::to_vec);
         if let Some(w) = &mut self.water {
-            w.set_low(&self.queue, values);
+            w.set_low(values);
         }
     }
 
@@ -2055,7 +2055,7 @@ impl Renderer {
     pub fn set_water_tiles(&mut self, tiles: Option<&[WaterTile]>) {
         self.water_said.tiles = tiles.map(<[WaterTile]>::to_vec);
         if let Some(w) = &mut self.water {
-            w.set_tiles(&self.queue, tiles);
+            w.set_tiles(tiles);
         }
     }
 
@@ -2066,7 +2066,7 @@ impl Renderer {
         }
         self.water_said.channels = channels.to_vec();
         if let Some(w) = &mut self.water {
-            w.set_channels(&self.queue, channels);
+            w.set_channels(channels);
         }
     }
 
@@ -2156,7 +2156,7 @@ impl Renderer {
     /// Make or drop the Ultra soldier detail to match the tier and the
     /// models (made on Ultra, kept on High once made).
     fn refresh_soldier_ultra(&mut self) {
-        let kept = self.quality.tier == Tier::High && self.soldiers.ultra.is_some();
+        let kept = self.quality.may_reach(Tier::Ultra) && self.soldiers.ultra.is_some();
         let want = (self.quality.tier == Tier::Ultra || kept)
             && self.options.ultra_detail
             && self.detail_pack.is_some()
@@ -2214,37 +2214,48 @@ impl Renderer {
             self.static_gpu_bytes -= u.bytes;
             self.rebind_world();
         }
-        if self.quality.tier == Tier::Ultra {
+        if self.wants_ultra_ground() {
             self.refresh_ultra();
         }
         self.refresh_near();
     }
 
+    /// Make the sun's maps again when the preset asks for another size.
+    fn refresh_sun_maps(&mut self) {
+        let old = self.shadow_texture.width();
+        let side = SHADOW_SIZE >> self.quality.spend.shadow_halved;
+        if !self.options.shadows || side == old {
+            return;
+        }
+        [self.shadow_texture, self.shadow_still] = sun_maps(&self.device, side);
+        self.shadow_map = self.shadow_texture.create_view(&Default::default());
+        self.shadow_still_view = self.shadow_still.create_view(&Default::default());
+        self.static_gpu_bytes += 2 * shadows::map_bytes(side);
+        self.static_gpu_bytes -= 2 * shadows::map_bytes(old);
+        // The kept map is empty.
+        self.land_changes += 1;
+        self.rebind_world();
+    }
+
     /// Make or drop Ultra's near shadow map (the far map's size, 8 MB) to
     /// match the Ultra ground, whose shader text reads it, and bind it.
     fn refresh_near(&mut self) {
-        let want = self.ultra.is_some() && self.options.shadows && self.options.ultra_shadows;
+        let want = self.ultra.is_some()
+            && self.quality.tier == Tier::Ultra
+            && self.options.shadows
+            && self.options.ultra_shadows;
         if want == self.near_shadow.is_some() {
             return;
         }
         if want {
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("near sun shadow map"),
-                size: wgpu::Extent3d {
-                    width: SHADOW_SIZE,
-                    height: SHADOW_SIZE,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: SHADOW_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
+            let texture = depth_map(
+                &self.device,
+                "near sun shadow map",
+                SHADOW_SIZE,
+                wgpu::TextureUsages::TEXTURE_BINDING,
+            );
             let view = texture.create_view(&Default::default());
-            let bytes = shadows::near_map_bytes();
+            let bytes = shadows::map_bytes(SHADOW_SIZE);
             self.near_shadow = Some(NearMap {
                 _texture: texture,
                 view,
@@ -2257,10 +2268,17 @@ impl Renderer {
         self.rebind_world();
     }
 
-    /// Make or drop the Ultra ground to match the tier, and bind the arrays
-    /// that are in use to the map's world bind groups.
+    /// Whether the ground is the Ultra roster: on Ultra, and at every tier of
+    /// the realistic look, which has no other.
+    fn wants_ultra_ground(&self) -> bool {
+        self.quality.tier == Tier::Ultra || real::on()
+    }
+
+    /// Make or drop the Ultra ground to match the tier, with that tier's
+    /// pipelines, and bind the arrays that are in use to the map's world bind
+    /// groups.
     fn refresh_ultra(&mut self) {
-        let want = self.quality.tier == Tier::Ultra && self.ground_pack.is_some();
+        let want = self.wants_ultra_ground() && self.ground_pack.is_some();
         if !want {
             if let Some(u) = self.ultra.take() {
                 self.static_gpu_bytes -= u.bytes;
@@ -2268,7 +2286,9 @@ impl Renderer {
             }
             return;
         }
-        if self.ultra.is_some() || self.ultra_failed {
+        let tier = self.quality.tier;
+        let made = (self.ultra.as_ref()).is_some_and(|u| u.draws_at() == tier);
+        if made || self.ultra_failed {
             return;
         }
         let Some((pack, extra)) = self.ground_pack else {
@@ -2283,8 +2303,26 @@ impl Renderer {
             keep: keep_layouts.as_ref().map(|l| &l.0),
             kept: keep_layouts.as_ref().map(|l| &l.1),
         };
+        if let Some(u) = &mut self.ultra {
+            if let Err(e) = u.draw_at(&self.device, &layouts, self.hdr_target, tier) {
+                logln!("grubcraft: Ultra ground off: {e}");
+                self.static_gpu_bytes -= u.bytes;
+                self.ultra = None;
+                self.ultra_failed = true;
+                self.rebind_world();
+            }
+            return;
+        }
         let mut up = upload::Uploader::new(&self.device, &self.queue);
-        match ground_ultra::UltraGround::new(&mut up, &pack, &extra, &layouts, self.hdr_target) {
+        match ground_ultra::UltraGround::new(
+            &mut up,
+            &pack,
+            &extra,
+            &layouts,
+            self.hdr_target,
+            tier,
+            self.options.halve_maps,
+        ) {
             Ok(u) => {
                 drop(up);
                 self.static_gpu_bytes += u.bytes;
@@ -2330,6 +2368,16 @@ impl Renderer {
     /// (the sky's, from the game).
     pub fn set_wind(&mut self, wind: [f32; 2]) {
         self.wind = wind;
+    }
+
+    /// The banks of Gut Fog, from the next frame on: each one's middle, its
+    /// reach and the height of the ground there, in tiles. The realistic look
+    /// draws them as fog on High and Ultra.
+    pub fn set_gut_fog(&mut self, banks: impl Iterator<Item = [f32; 4]>) {
+        self.gut_fog = [[0.0; 4]; GUT_BANKS];
+        for (to, bank) in self.gut_fog.iter_mut().zip(banks) {
+            *to = bank;
+        }
     }
 
     /// Keep at most `bytes` of posed meshes for what stands still
@@ -2471,6 +2519,7 @@ impl Renderer {
                 terrain.tiles as f32,
                 terrain.max_height + RELIEF_MAX,
                 self.shadow_range,
+                self.shadow_texture.width(),
             )
         })
     }
@@ -2566,6 +2615,7 @@ impl Renderer {
             &self.soldiers,
             models,
             detail,
+            self.options.halve_maps,
         )?);
         // The kept shadow map may hold shadows of the old ones.
         self.land_changes += 1;
@@ -2617,6 +2667,7 @@ impl Renderer {
             self.hdr_target,
             models,
             sways,
+            self.options.halve_maps,
         )?;
         self.scenery.set_plants(plants);
         Ok(())
@@ -2627,7 +2678,9 @@ impl Renderer {
     /// Instances past [`MAX_SCENERY_INSTANCES`] are left out and counted in
     /// [`RenderStats::dropped`]. Does nothing before [`Renderer::set_scenery`].
     pub fn set_scenery_frame(&mut self, instances: &[SceneryInstance], batches: &[SceneryBatch]) {
-        self.scenery.set_frame(&self.queue, instances, batches);
+        let plain_shadows = self.quality.spend.shadow_halved > 0;
+        self.scenery
+            .set_frame(&self.queue, instances, batches, plain_shadows);
     }
 
     /// Show `text` in the dev overlay (lines separated by `\n`), or hide it
@@ -2727,7 +2780,8 @@ impl Renderer {
     pub fn world_size(&self) -> (u32, u32) {
         let mut scale = self.world_scale * self.world_share;
         if self.temporal.is_some() {
-            scale = (scale * temporal::SHARE).max(MIN_WORLD_SCALE.min(scale));
+            scale = (scale * f32::from(self.quality.spend.size) / 100.0)
+                .max(temporal::LEAST_SHARE.min(scale));
         }
         scaled(self.config.width, self.config.height, scale)
     }
@@ -2740,8 +2794,11 @@ impl Renderer {
     pub fn set_world_scale(&mut self, scale: f32) {
         let step = (scale.clamp(MIN_WORLD_SCALE, 1.0) * 20.0).round() / 20.0;
         if step.is_finite() && step != self.world_scale {
+            let size = self.world_size();
             self.world_scale = step;
-            self.remake_world_targets();
+            if self.world_size() != size {
+                self.remake_world_targets();
+            }
         }
     }
 
@@ -3055,13 +3112,16 @@ impl Renderer {
     /// after Ultra). A new map starts empty; what the old held goes to the
     /// scars.
     fn refresh_trample(&mut self) {
+        let may_grow = self.quality.may_reach(Tier::Ultra);
         let want = match self.quality.tier {
             Tier::Standard => 0,
+            // Never shown at this preset.
+            _ if !may_grow && self.quality.trample_gate() == 0.0 => 0,
             Tier::High => trample::TEXELS_HIGH,
             Tier::Ultra => trample::TEXELS_ULTRA,
         };
         let have = self.trample.as_ref().map_or(0, |t| t.per);
-        if want == have || (want > 0 && have > want) {
+        if want == have || (want > 0 && have > want && may_grow) {
             return;
         }
         // What the old map held is not lost with it: it goes to the scars.
@@ -3373,7 +3433,7 @@ impl Renderer {
         if let Some(w) = &mut self.water
             && (values.is_some() || terrain.rivered)
         {
-            w.set_rise(&self.queue, values);
+            w.set_rise(values);
         }
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
@@ -3608,7 +3668,13 @@ impl Renderer {
                 texel * 1.5,
                 if shadows { 1.0 } else { 0.0 },
                 shadows::SHADOW_FADE,
-                0.0,
+                // Textures are read as finely as the gathered picture shows
+                // them, not as the smaller one drawn would.
+                if self.temporal.is_some() {
+                    self.world_size().1 as f32 / self.config.height.max(1) as f32
+                } else {
+                    1.0
+                },
             ],
             inv_view_proj: drawn_view.inverse().to_cols_array_2d(),
             sun_color: rgba(look.sun_color, look.foliage_glow),
@@ -3703,6 +3769,11 @@ impl Renderer {
             },
             light_area,
             light_cells,
+            gut: if self.quality.clarity {
+                [[0.0; 4]; GUT_BANKS]
+            } else {
+                self.gut_fog
+            },
         };
         // Ultra's marched shafts (in the world pass) take the place of the
         // strategy camera's screen-space ones (the composite's); a ride has
@@ -3844,13 +3915,14 @@ impl Renderer {
                 }
             }
         }
-        if let Some(grass) = self.ultra.as_mut().and_then(|u| u.grass.as_mut()) {
+        if let Some(grass) = self.ultra.as_mut().and_then(|u| u.now.grass.as_mut()) {
             grass.look(
                 &self.queue,
                 frame.view_proj,
                 frame.camera_pos,
                 n as f32 * size,
                 (0.0, terrain.max_height),
+                self.quality.spend.blades,
             );
         }
         if let Some(w) = &mut self.water {
@@ -4023,7 +4095,7 @@ impl Renderer {
                     ground_use,
                     self.ultra
                         .as_ref()
-                        .and_then(|u| u.kept.as_ref())
+                        .and_then(|u| u.now.kept.as_ref())
                         .or_else(|| other.and_then(|o| o.kept.as_ref())),
                 )
             }) {
@@ -4034,7 +4106,7 @@ impl Renderer {
                     .ultra
                     .as_ref()
                     .map_or(other.map_or(&self.terrain_pipeline, |o| &o.terrain), |u| {
-                        &u.terrain
+                        &u.now.terrain
                     });
                 (plain, &self.visible_chunks, 0)
             };
@@ -4226,7 +4298,7 @@ impl Renderer {
                     Part::World,
                     self.ultra
                         .as_ref()
-                        .map(|u| &u.scenery)
+                        .map(|u| &u.now.scenery)
                         .or_else(|| other.map(|o| &o.scenery)),
                 )
             } else {
@@ -4243,7 +4315,7 @@ impl Renderer {
             triangles = tris + scenery_tris;
             split(&mut pass, "world/soldiers");
             if self.options.draw_terrain
-                && let Some(grass) = self.ultra.as_ref().and_then(|u| u.grass.as_ref())
+                && let Some(grass) = self.ultra.as_ref().and_then(|u| u.now.grass.as_ref())
             {
                 let (calls, tris) = grass.draw(&mut pass);
                 draw_calls += calls;
@@ -4254,7 +4326,9 @@ impl Renderer {
             draw_calls += draw_boxes(&mut pass, other.map_or(&self.block_pipeline, |o| &o.block));
             // Patches in place of shadow at the feet; among grass, which has
             // the real one, they only blot it.
-            if self.ultra.as_ref().is_none_or(|u| u.grass.is_none()) {
+            if self.quality.spend.blades == 0
+                || self.ultra.as_ref().is_none_or(|u| u.now.grass.is_none())
+            {
                 draw_calls += self.soldiers.draw_contacts(&mut pass);
             }
             // The water over its bed and all that stands in it.
@@ -4924,6 +4998,48 @@ fn chunk_instance(levels: &[u8], chunks_per_side: u32, chunk: [u32; 2]) -> [u32;
     [x, z, own | west << 2 | east << 4 | north << 6 | south << 8]
 }
 
+/// A depth image `side` texels a side for the sun's pass.
+fn depth_map(
+    device: &wgpu::Device,
+    label: &str,
+    side: u32,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: SHADOW_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+        view_formats: &[],
+    })
+}
+
+/// The sun's shadow map, and the kept one of what holds still.
+fn sun_maps(device: &wgpu::Device, side: u32) -> [wgpu::Texture; 2] {
+    use wgpu::TextureUsages as Use;
+    [
+        depth_map(
+            device,
+            "sun shadow map",
+            side,
+            Use::TEXTURE_BINDING | Use::COPY_DST,
+        ),
+        depth_map(
+            device,
+            "sun shadow of what holds still",
+            side,
+            Use::COPY_SRC,
+        ),
+    ]
+}
+
 /// What the kept shadow map of what holds still was drawn for
 /// (`Renderer::shadow_still`): everything the terrain, still scenery and
 /// settled figures' shadow shaders read that can change. A new input to them
@@ -5389,8 +5505,14 @@ mod tests {
             );
             let camera = perspective(0.61, 1.7, 1.0, 1080.0)
                 * look_at_mat4(focus + away * back, focus, Vec3::Y);
-            let (sun_map, texel) =
-                shadows::sun_view_proj(camera, sun, 512.0, top + 6.0, shadows::SHADOW_RANGE);
+            let (sun_map, texel) = shadows::sun_view_proj(
+                camera,
+                sun,
+                512.0,
+                top + 6.0,
+                shadows::SHADOW_RANGE,
+                SHADOW_SIZE,
+            );
             let sweep = Sweep {
                 toward_sun: sun,
                 floor,
@@ -5681,10 +5803,11 @@ mod tests {
     #[test]
     fn globals_layout_is_stable() {
         // 3 matrices, 14 vectors, 48 for the lights, 4 appended, then Ultra's
-        // sixteen more lights, the ground marks' vector and the lights' grid.
+        // sixteen more lights, the ground marks' vector, the lights' grid
+        // and the Gut Fog's banks.
         assert_eq!(
             size_of::<Globals>(),
-            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 2 + 128) * 16
+            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 2 + 128 + 4) * 16
         );
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(std::mem::offset_of!(Globals, quality), 1184);
@@ -5708,7 +5831,7 @@ mod tests {
             .filter(|n| !n.is_empty())
             .collect();
         assert_eq!(
-            &names[names.len() - 9..],
+            &names[names.len() - 10..],
             [
                 "lights",
                 "quality",
@@ -5718,7 +5841,8 @@ mod tests {
                 "lights_extra",
                 "marks",
                 "light_area",
-                "light_cells"
+                "light_cells",
+                "gut"
             ]
         );
     }

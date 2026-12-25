@@ -124,7 +124,8 @@ mod tests {
             m.name = GroundMaterial::name_bytes(kit);
         }
         // `world_source` ends in `hook`.
-        let source = crate::ground_ultra::world_source(&materials).expect("the swaps are found");
+        let source = crate::ground_ultra::world_source(&materials, crate::Tier::Ultra)
+            .expect("the swaps are found");
         assert!(source.contains("fn fg_land("));
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));

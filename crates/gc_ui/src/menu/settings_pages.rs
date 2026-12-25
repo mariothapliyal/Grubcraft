@@ -409,7 +409,7 @@ impl<N: Network> Menu<N> {
         if let Some(help) = help {
             ui.label(note_x, back.y - 24, 1, theme::INK, &fit(help, 1, room));
         } else if page == Page::Graphics {
-            let cost = fit(self.settings.graphics.describe(), 1, room);
+            let cost = fit(self.settings.graphics.describe(status.realistic), 1, room);
             ui.label(note_x, back.y - 24, 1, theme::INK_MUTED, &cost);
             if let Some(held) = &status.held {
                 let held = fit(held, 1, room);

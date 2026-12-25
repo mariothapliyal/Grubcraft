@@ -366,9 +366,9 @@ impl Running {
     }
 
     /// How high the feet of the hero `h`, who is at `at`, are drawn: in a
-    /// ford, or up on a deck.
+    /// ford, on a river's ice, or up on a deck.
     pub(crate) fn hero_feet(&self, h: RegimentHandle, at: Vec2) -> f32 {
-        self.heightmap.drawn_height(at.x, at.y) + self.puppets.lift_of(h)
+        self.standing().base(at) + self.puppets.lift_of(h)
     }
 
     /// Put the view at the eye of the hero `h`.

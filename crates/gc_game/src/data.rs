@@ -14,6 +14,18 @@ pub fn load() -> GameData<'static> {
     GameData::from_pack(&pack).unwrap_or_else(|e| panic!("embedded game data: {e}"))
 }
 
+/// The atlas of portraits: of the revamp's models where they are to hand and
+/// their cells are those the interface asks for, else of the models in git.
+pub fn portraits() -> &'static [u8] {
+    let ours = (gc_ui::portraits::LIST.lines()).map(|l| l.split('\t').next().unwrap_or(l));
+    let new = gc_art::new_portraits_list();
+    if !new.is_empty() && core::str::from_utf8(new).is_ok_and(|l| l.lines().eq(ours)) {
+        gc_art::new_portraits()
+    } else {
+        gc_art::portraits()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gc_data::UnitRecord;
@@ -33,11 +45,18 @@ mod tests {
     fn every_unit_and_building_has_a_portrait() {
         let data = super::load();
         // The atlas is cut in cells the renderer's size, one for each name.
-        let png = gc_art::portraits();
-        let [w, h] = [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
-        let side = gc_render::PORTRAIT_SIDE;
-        assert_eq!((w % side, h % side), (0, 0), "{w} by {h}");
-        assert!((w / side * (h / side)) as usize >= gc_ui::portraits::LIST.lines().count());
+        for png in [gc_art::portraits(), super::portraits()] {
+            let [w, h] = [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
+            let side = gc_render::PORTRAIT_SIDE;
+            assert_eq!((w % side, h % side), (0, 0), "{w} by {h}");
+            assert!((w / side * (h / side)) as usize >= gc_ui::portraits::LIST.lines().count());
+        }
+        // New pictures there but left out: make them again (`game_atlas.py`
+        // of assets-src/portraits), in the order of `assets/portraits.txt`.
+        assert!(
+            gc_art::new_portraits_list().is_empty()
+                || super::portraits().as_ptr() == gc_art::new_portraits().as_ptr()
+        );
         let units = (data.units.iter().map(UnitRecord::name))
             .chain(data.creeps.iter().map(UnitRecord::name))
             .chain(data.conquest_units.iter().map(ConquestUnitRecord::name));
