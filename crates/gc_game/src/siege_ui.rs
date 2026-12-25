@@ -398,7 +398,7 @@ impl Running {
             draw.text(x, y, scale, theme::INK, b);
         }
         if buttons > 0 {
-            self.run_council((panel.x + pad, y + line), input);
+            self.run_council((panel.x + pad, y + line, panel.w - 2 * pad), input);
         } else {
             self.hud.council.hide();
         }

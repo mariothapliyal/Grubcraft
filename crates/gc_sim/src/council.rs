@@ -132,11 +132,11 @@ impl Move {
         match self {
             Move::Bombardment => (3500, 400),
             Move::Mine => (2500, 200),
-            Move::FreshHost => (6000, 600),
+            Move::FreshHost => (3000, 300),
             Move::GreatAssault => (2000, 300),
             Move::ArrowStorm => (3000, 300),
             Move::Masons => (2500, 200),
-            Move::Townsfolk => (5000, 400),
+            Move::Townsfolk => (2500, 200),
             Move::StandFast => (2000, 300),
         }
     }

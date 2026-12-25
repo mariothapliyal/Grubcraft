@@ -10,7 +10,7 @@ use crate::hud::{HudInput, SlotState, muted_ink, slot_colors};
 use crate::icons::{Icon, icon};
 use crate::ui::{Press, theme};
 
-/// A button's size, and the gap under it.
+/// The least width of a button, its height, and the gap under it.
 pub const BUTTON_W: i32 = 208;
 const BUTTON_H: i32 = 34;
 const GAP: i32 = 3;
@@ -55,11 +55,12 @@ impl Council {
         self.press = Press::default();
     }
 
-    /// Draw `buttons` down from (`x`, `y`): the one clicked, if any.
+    /// Draw `buttons` down from (`x`, `y`), `w` wide: the one clicked, if
+    /// any.
     pub fn frame(
         &mut self,
         draw: &mut DrawList,
-        (x, y): (i32, i32),
+        (x, y, w): (i32, i32, i32),
         input: HudInput,
         buttons: &[CouncilButton],
     ) -> Option<usize> {
@@ -67,7 +68,7 @@ impl Council {
         let mut called = None;
         let mut tip = None;
         for (i, b) in buttons.iter().enumerate() {
-            let r = Rect::new(x, y + height(i), BUTTON_W, BUTTON_H);
+            let r = Rect::new(x, y + height(i), w, BUTTON_H);
             let over = r.contains(input.mouse.0, input.mouse.1);
             let (clicked, _) = self.press.widget(
                 i as u32,
@@ -143,7 +144,10 @@ mod tests {
                 left_released: true,
                 ..HudInput::default()
             };
-            assert_eq!(council.frame(&mut d, (100, 50), click, &buttons), Some(i));
+            assert_eq!(
+                council.frame(&mut d, (100, 50, BUTTON_W), click, &buttons),
+                Some(i)
+            );
             assert!(council.wants(mouse) && !council.wants((90, 55)));
         }
         council.hide();
@@ -152,7 +156,7 @@ mod tests {
 
     #[test]
     fn a_name_and_a_price_fit_their_button() {
-        for text in ["Townsfolk to arms", "6000 Grub 600 Marrow"] {
+        for text in ["Townsfolk to arms", "3500 Grub 400 Marrow"] {
             assert!(text_width(text, 1) <= BUTTON_W - 8 - 26 - 5, "{text}");
         }
     }

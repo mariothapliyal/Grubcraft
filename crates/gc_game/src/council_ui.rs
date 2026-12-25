@@ -234,8 +234,8 @@ impl Running {
         if self.council_move(0).is_some() { 4 } else { 0 }
     }
 
-    /// Draw the council's buttons down from `at`, and carry out a click.
-    pub(crate) fn run_council(&mut self, at: (i32, i32), input: HudInput) {
+    /// Draw the council's buttons down from `at` (x, y and width), and carry out a click.
+    pub(crate) fn run_council(&mut self, at: (i32, i32, i32), input: HudInput) {
         let side = self.sandbox.side;
         let now: Vec<(Move, String, String, SlotState, f32)> = (0..self.council_buttons())
             .filter_map(|k| self.council_move(k))
@@ -530,7 +530,7 @@ impl Running {
         let side = self.sandbox.side;
         let attacker = self.world.siege_view().is_some_and(|v| v.attacks(side));
         let line = if attacker {
-            format!("{title}. That ground is ours for good.")
+            format!("{title}. That ground is yours for good.")
         } else {
             format!("{title}. That ground is lost for good. Fall back!")
         };

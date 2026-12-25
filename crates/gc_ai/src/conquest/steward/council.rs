@@ -8,7 +8,7 @@
 use gc_fixed::Fx;
 use gc_sim::council::{self, Move, UnderWay};
 use gc_sim::structures::Role;
-use gc_sim::{Command, TICKS_PER_SECOND};
+use gc_sim::{Command, Refusal, TICKS_PER_SECOND};
 use glam::Vec2;
 
 use super::super::Sense;
@@ -51,8 +51,19 @@ impl Steward {
             return;
         }
         let attacks = siege.attacks(s.party);
-        let call = council::ALL
+        // A host it wants comes first, and it saves up for one.
+        let host = if attacks {
+            Move::FreshHost
+        } else {
+            Move::Townsfolk
+        };
+        let wants_host = aim(s, host).is_some();
+        if wants_host && s.world.may_call(s.party, host) == Err(Refusal::Price) {
+            return;
+        }
+        let call = [host]
             .into_iter()
+            .chain(council::ALL.into_iter().filter(|&m| m != host))
             .filter(|m| m.attackers() == attacks && s.world.may_call(s.party, *m).is_ok())
             // Not over one of its side's just like it.
             .filter_map(|m| Some((m, aim(s, m)?)))
