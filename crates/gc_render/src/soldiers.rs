@@ -156,6 +156,9 @@ const CONTACT_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
 /// The tone byte (the last of [`SoldierInstance::color`]) that leaves a
 /// soldier as painted.
 pub const TONE_NEUTRAL: u8 = 128;
+/// The tone byte of a siege engine, which no man has: its timber stays timber
+/// and its lacquer takes its side's colour (`ENGINE_TONE` of `world.wgsl`).
+pub const TONE_ENGINE: u8 = 127;
 
 /// The highlight byte (the second of [`SoldierInstance::flags`]) that draws
 /// a model as a ghost: see-through, in its team colour alone (a building

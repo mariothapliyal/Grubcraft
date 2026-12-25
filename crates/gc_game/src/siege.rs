@@ -100,9 +100,14 @@ fn hurt_knob() -> f32 {
     })
 }
 
+/// The share of its hit points a building shows it has left (1 when whole).
+pub fn health(hp: u32, max_hp: u32) -> f32 {
+    (hp as f32 / max_hp.max(1) as f32).min(hurt_knob())
+}
+
 /// Whether a building with `hp` of `max_hp` is badly enough hurt to burn.
 pub fn burns(hp: u32, max_hp: u32) -> bool {
-    (hp as f32) < BURNS_BELOW * max_hp as f32
+    health(hp, max_hp) < BURNS_BELOW
 }
 /// How far a burning building's light reaches past its walls, in tiles.
 const FIRE_LIGHT_REACH: f32 = 5.0;
@@ -285,6 +290,8 @@ pub struct Look {
     /// Share of its hit points left, as the damage shows (1 while it goes
     /// up: it has few hit points yet, and doesn't smoke for it).
     pub hp: f32,
+    /// Whether it smokes and burns when hurt (a stone wall only cracks).
+    pub takes_fire: bool,
     /// What it is in the life of a town: a forge, a store, a gate, a tower
     /// (see [`crate::ambient::town`]).
     pub part: crate::ambient::town::Part,
@@ -1054,7 +1061,15 @@ impl Siege {
     ) {
         let dt = self.dt;
         for h in shown {
-            let Some(look) = self.look(h).filter(|l| l.hp < SMOKES_BELOW).copied() else {
+            let Some(look) = (self.look(h).copied()).filter(|l| {
+                // A wall has no hearth to smoke: it burns, or it does not.
+                let from = if l.role == Role::Wall {
+                    BURNS_BELOW
+                } else {
+                    SMOKES_BELOW
+                };
+                l.takes_fire && l.hp < from
+            }) else {
                 continue;
             };
             let roof = look.base + look.top * 0.8;
@@ -1072,8 +1087,12 @@ impl Siege {
             for spot in (0..spots).filter(|&k| damage >= 0.25 * k as f32) {
                 let off = Vec2::new(hash(seed, spot, 4), hash(seed, spot, 5)) * look.size() * 0.3;
                 let at = up(centre + off, roof);
-                self.fx
-                    .smoke(at, thick * 0.7, if fire { 0.85 } else { 0.3 }, dt);
+                // A sheet's column is as wide as three tiles of a wall.
+                let smokes = !self.fx.sheets() || area >= 2.0 || seed.is_multiple_of(3);
+                if smokes {
+                    self.fx
+                        .smoke(at, thick * 0.7, if fire { 0.85 } else { 0.3 }, dt);
+                }
                 if fire {
                     // A sheet is a whole fire, as big as the building feeds.
                     let blaze = if self.fx.sheets() {
@@ -1524,6 +1543,7 @@ mod tests {
             role: Role::Housing,
             finished: true,
             hp,
+            takes_fire: true,
             part: crate::ambient::town::Part::None,
         }
     }

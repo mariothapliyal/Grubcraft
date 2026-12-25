@@ -3131,9 +3131,10 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
             }
         }
         // Rain on flat ground: a sun behind broken cloud has no highlight, or
-        // every pool between here and it is a white sheet.
+        // every pool between here and it is a white sheet. So with the moon, and mostly with a
+        // low sun over a bog.
         if REAL && rough < PLAIN_GROUND {
-            rough = mix(rough, PLAIN_GROUND, smoothstep(0.15, 0.45, g.misc.w) * smoothstep(0.75, 0.9, n.y));
+            rough = mix(rough, PLAIN_GROUND, max(max(smoothstep(0.15, 0.45, g.misc.w), g.sun_dir.w), 0.6) * smoothstep(0.75, 0.9, n.y));
         }
         // The lighting model follows the roughness alone (a glow of any size
         // must not switch plain ground to the highlight's), the glow added
@@ -3430,6 +3431,23 @@ fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3
 // the darkest of its paint (linear) is lifted to where its boards show.
 fn weathered(albedo: vec3<f32>, metal: f32) -> vec3<f32> {
     return albedo + (albedo * 0.8 + 0.014) * exp(-luma(albedo) * 28.0) * (1.0 - metal);
+}
+
+// A siege engine's tone (TONE_ENGINE in soldiers.rs), which no man has.
+const ENGINE_TONE: f32 = -1.0 / 128.0;
+
+fn is_engine(tone: f32) -> bool {
+    return REAL && abs(tone - ENGINE_TONE) < 0.002;
+}
+
+// A siege engine's timber, rope and hide are as painted; its red lacquer and
+// its crew's blue cloth take its side's colour (linear), or a violet cart
+// would pass for a red one.
+fn engine_paint(albedo: vec3<f32>, side: vec3<f32>) -> vec3<f32> {
+    let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
+    let lacquer = smoothstep(2.4, 4.5, albedo.r / max(albedo.g, 0.004));
+    let blue = smoothstep(1.5, 2.6, albedo.b / max(albedo.r, 0.004));
+    return mix(albedo, hue * (luma(albedo) * 1.3 + 0.01), 0.9 * max(lacquer, blue));
 }
 
 // What wet ground mirrors of a sky this bright: silt and ripples keep a
@@ -4336,7 +4354,9 @@ fn far_paint(
     // Men have a tone each; a building has none.
     if REAL {
         let metal = f32(u32(round(vuv.x * 65535.0)) >> 8u) / 255.0;
-        if abs(tone) > 0.004 {
+        if is_engine(tone) {
+            cloth = engine_paint(own, srgb_to_linear(team_color.rgb));
+        } else if abs(tone) > 0.004 {
             cloth = side_cloth(own, srgb_to_linear(team_color.rgb), metal, 0.0);
         } else {
             cloth = weathered(own, metal);

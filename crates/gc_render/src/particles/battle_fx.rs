@@ -48,7 +48,7 @@ const LEAN: f32 = 0.35;
 fn budget(tier: Tier) -> f32 {
     match tier {
         Tier::Ultra => 2.5,
-        _ => 1.25,
+        _ => 1.8,
     }
 }
 
@@ -57,6 +57,10 @@ const IS_LARGE: u8 = 1;
 const MIRROR: u8 = 2;
 const STANDS: u8 = 4;
 const LOOPS: u8 = 8;
+/// A sheet played slower than this many pictures a second blends each into the
+/// next, which reads two at every pixel. The rest go from one to the next at
+/// once, as film does (a whole `frame`, which the shader reads once).
+const BLEND_BELOW: f32 = 29.0;
 
 /// A cloud as the GPU reads it (`FxIn` in the shader).
 #[repr(C)]
@@ -164,7 +168,7 @@ fn goes_below(sheet: usize, seed: u8) -> Option<f32> {
     match SHEETS[sheet].kind {
         Kind::Fire if Shape::EmberSheet.sheet() == Some(sheet) => Some(0.55),
         Kind::Fire => Some(0.1 + 0.2 * chance),
-        Kind::Smoke if SHEETS[sheet].loops => Some(0.35 + 0.2 * chance),
+        Kind::Smoke if SHEETS[sheet].loops => Some(0.15 + 0.4 * chance),
         Kind::Smoke => Some(0.55 + 0.45 * chance),
         _ => None,
     }
@@ -489,15 +493,20 @@ fn lay_out(
         if (planes.iter()).any(|n| n.truncate().dot(middle) + n.w < -half * 1.6) {
             continue;
         }
-        let (frame, shows) = if sheet.loops {
+        let (frame, pace, shows) = if sheet.loops {
             let phase = f32::from(p.seed) / 4.0;
             let shows = smoothstep(0.0, COMES, age) * smoothstep(0.0, GOES, c.dies - now);
-            ((now * sheet.fps + phase).rem_euclid(FRAMES as f32), shows)
+            let frame = (now * sheet.fps + phase).rem_euclid(FRAMES as f32);
+            (frame, sheet.fps, shows)
         } else {
-            (u * (FRAMES as f32 - 1.0), 1.0)
+            (u * (FRAMES as f32 - 1.0), FRAMES as f32 / p.life, 1.0)
         };
+        let blends = pace < BLEND_BELOW;
+        let frame = if blends { frame } else { frame.floor() };
         let i = (frame as usize).min(FRAMES - 1);
-        let next = if sheet.loops {
+        let next = if !blends {
+            i
+        } else if sheet.loops {
             (i + 1) % FRAMES
         } else {
             (i + 1).min(FRAMES - 1)
@@ -652,7 +661,7 @@ fn pipeline(
                 format: hdr.format,
                 blend: Some(wgpu::BlendState {
                     color: premultiplied,
-                    alpha: premultiplied,
+                    alpha: super::MARKS,
                 }),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
