@@ -4605,6 +4605,27 @@ fn material_maps(maps: u32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> Ma
     }
 }
 
+struct SideWorn {
+    albedo: vec3<f32>,
+    shine: vec3<f32>,
+}
+
+// How the realistic look wears a side's colour: `albedo` and `shine` of a
+// surface whose material flags are `maps`. Men have a tone each, a siege
+// engine its own and a building none.
+fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, maps: u32, side: vec3<f32>, tone: f32, metal: f32, team: f32) -> SideWorn {
+    if is_engine(tone) {
+        return SideWorn(mix(engine_paint(albedo, side), albedo, team), shine);
+    }
+    if abs(tone) <= 0.004 {
+        return SideWorn(weathered(albedo, metal), shine);
+    }
+    if (maps & GLASSY) != 0u {
+        return SideWorn(side_glass(albedo, side, team), side_glass(shine, side, team));
+    }
+    return SideWorn(side_cloth(albedo, side, metal, team), shine);
+}
+
 @fragment
 fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     let maps = material_maps(in.maps, in.uv, dpdx(in.uv) * finer(), dpdy(in.uv) * finer());
@@ -4622,9 +4643,10 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
         a.a,
     );
     var shine = e.rgb;
-    if REAL && (in.maps & GLASSY) != 0u && abs(tone) > 0.004 && !is_engine(tone) {
-        albedo = side_glass(albedo, in.team_color, a.a);
-        shine = side_glass(shine, in.team_color, a.a);
+    if REAL {
+        let worn = side_worn(albedo, shine, in.maps, in.team_color, tone, e.a, a.a);
+        albedo = worn.albedo;
+        shine = worn.shine;
     }
     // Surface detail over the baked atlas: the pattern's grain at its own
     // repeat, which shades the colour, leans the normal, shifts the roughness
