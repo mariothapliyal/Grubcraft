@@ -134,6 +134,10 @@ pub struct Art {
     pub sizes: Vec<Size>,
     /// By model, those its men are drawn as ([`Art::dressed`]).
     pub(crate) dress: Vec<Vec<usize>>,
+    /// By model, how far ahead of where it stands its front reaches.
+    pub fronts: Vec<f32>,
+    /// The building models' surfaces, which shots and rams meet.
+    pub skins: std::sync::Arc<crate::skin::Skins>,
     /// How tall the middle soldier model is, which the contact shadows fade
     /// by ([`contact_reach`]).
     pub man_height: f32,
@@ -189,6 +193,15 @@ fn dress(models: &Models<'_>, model: usize) -> Vec<usize> {
     std::iter::once(model).chain(others).collect()
 }
 
+/// How far ahead of where it stands model `model`'s front reaches at rest.
+fn front(models: &Models<'_>, model: usize) -> f32 {
+    let far = (models.close_vertices(model))
+        .map(|v| v.pos[2])
+        .max()
+        .unwrap_or(0);
+    f32::from(far) / gc_assets::model::POSITION_SCALE + models.feet_shift(model)
+}
+
 /// [`Art::dressed`], for when the rest of the art is borrowed.
 pub fn dressed(dress: &[Vec<usize>], model: usize, look: u8) -> usize {
     let of = &dress[model];
@@ -210,6 +223,8 @@ impl Art {
             clips,
             sizes: (0..count).map(|m| Size::of(models, &looks, m)).collect(),
             dress: (0..count).map(|m| dress(models, m)).collect(),
+            fronts: (0..count).map(|m| front(models, m)).collect(),
+            skins: crate::skin::Skins::new(models, |m| looks.top(m)).into(),
             looks,
             wrecks: crate::wreck::Wrecks::new(buildings, models),
             fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),

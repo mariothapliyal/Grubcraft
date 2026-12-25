@@ -346,6 +346,7 @@ mod siege_plan;
 mod siege_ui;
 mod site_marks;
 mod site_ui;
+mod skin;
 mod sky_news;
 mod sounds;
 #[cfg(test)]
@@ -2437,6 +2438,8 @@ impl Running {
                     .map_or(0.0, |t| {
                         RAM_DRAW * (t.min(1.0) * std::f32::consts::PI).sin()
                     });
+                // An engine is long: its nose comes to the wall, not its middle.
+                let front = if engine { art.fronts[model] } else { 0.0 };
                 if let Some(w) = wall {
                     siege.untouch(r.handle, w.handle);
                 }
@@ -2490,7 +2493,8 @@ impl Running {
                         let mut battering = None;
                         if let Some(w) = wall.filter(|_| s.fight.is_none() && s.speed <= 0.6) {
                             if melee && lean > 0.0 {
-                                let stand = siege::stand_at(&w, s.pos, s.facing, lean, draw_back);
+                                let stand =
+                                    siege.stand_at(&w, s.pos, s.facing, lean, front, draw_back);
                                 (s.pos, s.facing) = (stand.pos, stand.facing);
                                 if let Some(near) = stand.swing {
                                     battering = Some(near);
@@ -2896,6 +2900,9 @@ impl Running {
         let sheets = self.renderer.effect_sheets();
         self.effects.set_sheets(sheets);
         self.siege.set_sheets(sheets);
+        if let Some(art) = &self.art {
+            self.siege.set_skins(art.skins.clone());
+        }
         self.renderer
             .set_full_blood(self.menu.settings().full_blood);
 
