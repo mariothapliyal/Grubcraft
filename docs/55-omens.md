@@ -34,7 +34,7 @@ Computer players need nothing new: they already read the dark, the weather, the 
 
 ## How it is built
 
-- `gc_ui::omens`: the names, the texts and the lobby's choice (`LobbySettings::omen`, sent as one byte, protocol 73).
+- `gc_ui::omens`: the names, the texts and the lobby's choice (`LobbySettings::omen`, sent as one byte, since protocol 73).
 - `gc_game::omens`: which Omen a match has (`of`), and what it does to the sky (`sky`), the living land (`settle`) and the plan (`change`). Every machine works it out from the settings, the map and the seed, so nothing else is sent.
 - `gc_sim::omens::OmenRules`: the three numbers the simulation did not have (Tremor times, the companies' percent, the hamlets' first liking), in `ConquestSetup`. Their defaults are the usual rules, and the state hashes other values only, so matches with no Omen play as before and the golden replays did not move.
 - `Sky::year_from`: a match can begin in another season than spring.

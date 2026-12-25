@@ -5,6 +5,7 @@
 //! friendly hamlets and the strong camps. By lot, every machine draws the
 //! same one.
 
+use gc_map::Map;
 use gc_sim::hamlets::Quote;
 use gc_sim::relations::Stance;
 use gc_sim::sky::Season;
@@ -37,20 +38,20 @@ fn cheaper(a: Asked, b: Asked) -> bool {
 
 const MINUTE: u32 = 60 * TICKS_PER_SECOND;
 
-fn begin(real: &Real, omen: OmenSetting) -> World {
-    let tiles = MapSize::Medium.conquest_tiles();
-    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED);
+fn begin(real: &Real, map: &Map, omen: OmenSetting) -> World {
     let sides = [Faction::EmberClans, Faction::Brood];
-    let (game, plan) = Headless::new(real, map, &sides, SEED).planned_under(Some(omen));
+    let (game, plan) = Headless::new(real, map.clone(), &sides, SEED).planned_under(Some(omen));
     let mut world = game.world(&plan);
     game.open(&mut world, World::tick);
     world
 }
 
 fn run(real: &Real, report: &mut Report) {
-    let plain = begin(real, OmenSetting::None);
+    let tiles = MapSize::Medium.conquest_tiles();
+    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED);
+    let plain = begin(real, &map, OmenSetting::None);
     for omen in Omen::ALL {
-        let mut world = begin(real, OmenSetting::Is(omen));
+        let mut world = begin(real, &map, OmenSetting::Is(omen));
         let ok = match omen {
             Omen::LongNight => {
                 let dark = world.daylight().dark();
@@ -104,8 +105,6 @@ fn run(real: &Real, report: &mut Report) {
         omen: OmenSetting::ByLot,
         ..Default::default()
     };
-    let tiles = MapSize::Medium.conquest_tiles();
-    let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, SEED);
     let mut drawn: Vec<Omen> = (0..64)
         .filter_map(|seed| crate::omens::of(&lobby, &map, seed))
         .collect();

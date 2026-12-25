@@ -184,12 +184,6 @@ impl Stance {
 /// The liking a hamlet turns Friendly at (and [`GAP`] past it coming up).
 pub const FRIENDLY_FROM: i32 = 30;
 
-/// A liking from its memories' sum (in 256ths), -100 to 100, that began
-/// `warmth` above [`START_LIKING`].
-fn liking_of(warmth: i32, sum: i32) -> i32 {
-    (START_LIKING + warmth + sum / ONE).clamp(-100, 100)
-}
-
 /// Each deed's fading a second, in 65536ths: half over its half-life,
 /// times 1 - ln 2 / half a second (ln 2 = 45426 / 65536).
 const KEEP: [i64; Deed::ALL.len()] = {
@@ -273,8 +267,14 @@ impl Ledger {
     /// Hamlet `h`'s liking of player `p`, -100 to 100.
     pub fn liking(&self, h: usize, p: PlayerId) -> i32 {
         let wronged = self.of(h, p).any(Memory::wrong);
+        self.liking_from(self.of(h, p).map(|m| m.liking).sum(), wronged)
+    }
+
+    /// A liking from its memories' sum (in 256ths), -100 to 100; a wrong
+    /// among them ends the warmth the match began with.
+    fn liking_from(&self, sum: i32, wronged: bool) -> i32 {
         let warmth = if wronged { 0 } else { self.warmth };
-        liking_of(warmth, self.of(h, p).map(|m| m.liking).sum())
+        (START_LIKING + warmth + sum / ONE).clamp(-100, 100)
     }
 
     /// Hamlet `h`'s trust in player `p`, 0 to 100.
@@ -403,8 +403,7 @@ impl Ledger {
                     .get(h * MAX_PARTIES + usize::from(p))
                     .copied()
                     .unwrap_or_default();
-                let warmth = if wronged { 0 } else { self.warmth };
-                let mut now = Stance::from_liking(liking_of(warmth, sum), was);
+                let mut now = Stance::from_liking(self.liking_from(sum, wronged), was);
                 if was == Stance::Hostile && now != Stance::Hostile && holds(h, p) {
                     now = Stance::Hostile;
                 }

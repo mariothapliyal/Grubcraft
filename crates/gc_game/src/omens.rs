@@ -63,7 +63,7 @@ pub fn fits(omen: Omen, map: &Map) -> bool {
         Omen::HungryRivers => map.flow.iter().any(|&f| f != 0),
         Omen::RestlessTitan => has(&[Kind::Bloodseep]),
         Omen::FreeYear => crate::creeps::companies_on(map) > 0,
-        Omen::OldFriends => has(&[Kind::Village, Kind::Town, Kind::Bazaar]),
+        Omen::OldFriends => !crate::conquest::posts_of(map).is_empty(),
         Omen::Hunt => has(&[Kind::CreepCamp, Kind::MarrowVein]),
     }
 }
