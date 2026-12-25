@@ -48,6 +48,7 @@ use super::{
     BLOCKED, CELLS_PER_TILE, CLEAR_CAP, CLEARANCE, DECK, FORD, GRAPH_BERTH, Grid, Load, Nav, OPEN,
     Route, SECTOR, Search,
 };
+use crate::passages::{self, Side};
 use crate::regiments::Regiments;
 use crate::{MAX_PARTIES, PlayerId};
 
@@ -277,6 +278,34 @@ impl Nav {
     /// with no map.
     pub(crate) fn set_built_all(&mut self, all: &[[i32; 4]], on: bool, regs: &Regiments) {
         self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Built(on), from, regs));
+        // (A wall beside a gate makes its sides.)
+        if !self.built.gates.is_empty() {
+            self.find_passages();
+        }
+    }
+
+    /// Work out the passages afresh from what stands now.
+    fn find_passages(&mut self) {
+        let Some(g) = self.base() else { return };
+        let side = |p: FxVec2| {
+            if !g.on_map(p) {
+                return Side::Shut;
+            }
+            let c = g.cell_at(p) as usize;
+            match g.ground[c] {
+                _ if g.is_bridged(c) => Side::Deck,
+                BLOCKED | FORD => Side::Shut,
+                _ if g.built[c] > 0 => Side::Shut,
+                _ => Side::Open,
+            }
+        };
+        // Walked on by somebody: a gate shut on this grid may let others
+        // through.
+        let open = |a: FxVec2, b: FxVec2| {
+            let steps = (b - a).length().ceil_int() * 2;
+            (0..steps).all(|k| side(a + (b - a) * Fx::from_ratio(k, steps)) != Side::Shut)
+        };
+        self.passages = Arc::new(passages::find(&self.built, side, open));
     }
 
     /// Shut (`on`) the ground on each of `all`'s tiles to everyone, as a
@@ -383,7 +412,20 @@ impl Nav {
     /// water or a flood, on every side's grid, or shut it again as the
     /// bridge falls (see [`crate::bridges`]).
     pub(crate) fn set_bridged_all(&mut self, all: &[[i32; 4]], on: bool, regs: &Regiments) {
+        let decks = &mut self.built.decks;
+        for &[x, y, w, d] in all {
+            for t in (y..y + d).flat_map(|y| (x..x + w).map(move |x| (x, y))) {
+                match (decks.binary_search(&t), on) {
+                    (Err(k), true) => decks.insert(k, t),
+                    (Ok(k), false) => {
+                        decks.remove(k);
+                    }
+                    _ => {}
+                }
+            }
+        }
         self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Bridged(on), from, regs));
+        self.find_passages();
     }
 
     /// Freeze the fords (`on`), so routes cost them as open ground, or
@@ -434,6 +476,18 @@ impl Nav {
         };
         if self.grids.is_empty() || was == now {
             return;
+        }
+        let (opens, opened) = (now.own || now.others, was.own || was.others);
+        if opens != opened {
+            let gates = &mut self.built.gates;
+            match (gates.binary_search(&tiles), opens) {
+                (Err(k), true) => gates.insert(k, tiles),
+                (Ok(k), false) => {
+                    gates.remove(k);
+                }
+                _ => {}
+            }
+            self.find_passages();
         }
         let parties = self.parties;
         let walks = |view: &super::Views, v: u8| {

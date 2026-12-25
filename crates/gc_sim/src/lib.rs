@@ -67,6 +67,7 @@ pub mod moats;
 pub mod morale;
 pub mod nav;
 pub mod orders;
+mod passages;
 pub mod power;
 pub mod powers;
 #[cfg(test)]
@@ -1398,6 +1399,9 @@ pub struct World {
     combat: Combat,
     /// The working lists for men's bodies (see [`bodies`]): not state.
     body_scratch: bodies::Scratch,
+    /// Who goes through which bridge or gate just now: not state (see
+    /// [`passages`]).
+    filing: passages::Filing,
     units: Vec<UnitStats>,
     map_tiles: u32,
     nav: Nav,
@@ -1496,6 +1500,7 @@ impl World {
             siege: None,
             combat: Combat::new(setup.capacities.regiments as usize),
             body_scratch: bodies::Scratch::new(),
+            filing: passages::Filing::default(),
             units: setup.units.iter().map(|u| u.sanitized()).collect(),
             map_tiles: setup.map_tiles,
             nav,
@@ -2550,6 +2555,8 @@ impl World {
         );
         self.nav.plan(&mut self.regiments, &self.units, self.tick);
         self.combat.mark_holders(&self.regiments, &self.nav);
+        self.filing
+            .tell_off(&self.regiments, &self.units, &self.stances, &self.nav);
         self.regiments.step_movement(
             &mut self.nav,
             &self.terrain,
@@ -2557,6 +2564,7 @@ impl World {
             &self.units,
             &self.stances,
             &self.steering,
+            &self.filing,
             self.tick,
         );
         // Men near a fight are pushed off their slots before melee picks

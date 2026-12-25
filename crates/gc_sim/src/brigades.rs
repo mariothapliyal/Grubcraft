@@ -154,6 +154,10 @@ const SLANT: Fx = Fx::from_int(2);
 /// (see [`Brigade::lead_in`]).
 const LEAD_IN: Fx = Fx::from_int(30);
 
+/// How far before a bridge or a gate on its track a member leaves the body
+/// to go through in its own turn, in tiles.
+const PASSAGE: Fx = Fx::from_int(16);
+
 /// How long the first member of a brigade waits for a second to join,
 /// in ticks, before it is no brigade.
 const MUSTER: u8 = 60;
@@ -1058,6 +1062,28 @@ impl Brigades {
             let of = &self.of;
             self.list.retain(|&i| of[i as usize] == tag);
             if self.list.len() < 2 {
+                self.disband(regs, slot);
+                return;
+            }
+        }
+        // Over a bridge or through a gate each goes in its own turn (see
+        // [`crate::passages`]).
+        let b = self.pool[slot];
+        let mouth = (0..b.len as usize)
+            .find(|&k| b.cum[k] > b.tail && crate::passages::is_mouth(nav.passages(), b.track[k]));
+        if let Some(k) = mouth {
+            let mut left = 0;
+            for n in 0..self.list.len() {
+                let i = self.list[n];
+                if self.members[i as usize].arc + PASSAGE >= b.cum[k] {
+                    self.release(regs, i as usize);
+                } else {
+                    self.list[left] = i;
+                    left += 1;
+                }
+            }
+            self.list.truncate(left);
+            if left < 2 {
                 self.disband(regs, slot);
                 return;
             }

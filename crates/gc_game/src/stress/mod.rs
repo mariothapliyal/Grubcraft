@@ -32,6 +32,7 @@ mod big_army;
 mod bridge;
 mod bridge_flood;
 mod bridge_flood_armies;
+mod bridge_march;
 mod brigade;
 pub(crate) mod camps;
 mod charges;
@@ -120,6 +121,7 @@ const SCENARIOS: &[Scenario] = &[
     big_army::GATE,
     big_army::BRIDGE,
     mountain::SCENARIO,
+    bridge_march::SCENARIO,
     bridge_flood::SCENARIO,
     bridge_flood_armies::SCENARIO,
     dam_walkway::SCENARIO,
