@@ -191,6 +191,10 @@ fn pose_between(
     alpha: f32,
 ) -> (Vec2, Vec2) {
     match prev {
+        // Set down elsewhere (Phase Shift), it is there at once.
+        Some((h, prev, _)) if h == handle && prev.distance(cur) > crate::puppets::SET_DOWN => {
+            (cur, cur_facing)
+        }
         // A block that faced about this tick (its facing flipped, where a
         // turn moves it a few degrees) shows its new facing at once.
         Some((h, prev, prev_facing)) if h == handle => (
@@ -255,5 +259,8 @@ mod tests {
         let now = (Vec2::new(12.0, 0.0), Vec2::X);
         assert_eq!(pose_between(prev, HANDLE, now, 0.5), now);
         assert_eq!(pose_between(None, HANDLE, now, 0.5), now);
+        // Nor does one set down across the map slide there.
+        let far = Some((HANDLE, Vec2::new(60.0, 0.0), Vec2::X));
+        assert_eq!(pose_between(far, HANDLE, now, 0.5), now);
     }
 }

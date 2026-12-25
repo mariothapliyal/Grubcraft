@@ -40,8 +40,9 @@ const CATCH_UP: f32 = 1.35;
 /// Extra speed per tile of distance from the slot, so stragglers close gaps.
 const PULL_PER_TILE: f32 = 1.5;
 /// A block this far from where it was a frame ago, over what it can walk in
-/// that time, was set down there (a faction power): its men go with it.
-const SET_DOWN: f32 = 4.0;
+/// that time, was set down there (Phase Shift): its men go with it. Past the
+/// longest dash.
+pub(crate) const SET_DOWN: f32 = 11.0;
 /// Below this distance a soldier is standing in its slot.
 const SETTLED: f32 = 0.03;
 /// Turn speed for a soldier's facing, radians per second.
@@ -1314,8 +1315,9 @@ pub struct Puppets {
     /// update.
     watched: Vec<bool>,
     away: Vec<bool>,
-    /// Whether the match has been hurried on since its last update.
-    hurried: Vec<bool>,
+    /// Whether the match has been hurried on in this frame, and since it.
+    hurried: bool,
+    hurry: bool,
     /// Per regiment, whether its men may hold partners, to clear them only
     /// once when it stops fighting.
     paired: Vec<bool>,
@@ -1414,7 +1416,8 @@ impl Puppets {
             stance: vec![(Stance::None, Stance::None, f32::NEG_INFINITY); regiment_capacity],
             watched: vec![true; regiment_capacity],
             away: vec![false; regiment_capacity],
-            hurried: vec![false; regiment_capacity],
+            hurried: false,
+            hurry: false,
             paired: vec![false; regiment_capacity],
             general: vec![NO_GENERAL; regiment_capacity],
             abouts: vec![0; regiment_capacity],
@@ -1509,10 +1512,10 @@ impl Puppets {
     }
 
     /// The match has been hurried on by more than its men could keep up
-    /// with: at their next update they are put where they would be, and
+    /// with: in the next frame they are put where they would be, and
     /// whatever blows they were trading are long over.
     pub fn hurried(&mut self) {
-        self.hurried.fill(true);
+        self.hurry = true;
     }
 
     /// Regiment `r`'s men are no longer where they were fighting.
@@ -1659,6 +1662,7 @@ impl Puppets {
     pub fn advance(&mut self, dt: f32) {
         self.time += dt;
         self.dt = dt;
+        self.hurried = std::mem::take(&mut self.hurry);
         let time = self.time;
         self.sinking
             .retain(|&(_, from)| time - from < CORPSE_SINK_SECONDS);
@@ -2416,10 +2420,9 @@ impl Puppets {
             self.stance[r] = (self.stance[r].1, block.stance, self.time);
         }
         let watched = self.watched[r];
-        let hurried = std::mem::take(&mut self.hurried[r]);
         let walked = block.speed * CATCH_UP * dt.max(0.0);
         let set_down =
-            !fresh && (hurried || self.centre[r].distance(block.centre) > SET_DOWN + walked);
+            !fresh && (self.hurried || self.centre[r].distance(block.centre) > SET_DOWN + walked);
         if set_down {
             self.break_off(r);
         }
@@ -2853,6 +2856,9 @@ impl Puppets {
                 .unwrap_or(gone);
             let (victim, last) = (base + pick, base + gone);
             let killer = match (slain, blow) {
+                // No blow of a hurried match is seen: its men are not yet
+                // where they fell.
+                _ if self.hurried => NONE as usize,
                 (Some((_, killer)), _) => killer,
                 (None, Some((.., by))) if by != NONE => by as usize,
                 _ => self.partner[victim] as usize,
@@ -3629,6 +3635,34 @@ mod tests {
         }
     }
 
+    /// In a match hurried on, a man is not sent after one who fell where his
+    /// regiment stood long before.
+    #[test]
+    fn nobody_goes_back_for_a_blow_of_a_hurried_match() {
+        let mut p = Puppets::new(2, 64);
+        let mut a = block(0, Vec2::new(20.0, 20.0), Vec2::NEG_Y, true);
+        let mut b = block(1, Vec2::new(20.3, 16.8), Vec2::Y, true);
+        for _ in 0..60 {
+            p.advance(0.016);
+            p.pair(|a, b| a != b);
+            p.update(&a, 0, 0.016, |_| {});
+            p.update(&b, 1, 0.016, |_| {});
+        }
+        a.centre.x += 9.0;
+        b.centre.x += 9.0;
+        b.models -= 1;
+        p.hurried();
+        for _ in 0..30 {
+            p.advance(0.016);
+            p.pair(|a, b| a != b);
+            let mut men = Vec::new();
+            p.update(&a, 0, 0.016, |s| men.push(s.pos));
+            p.update(&b, 1, 0.016, |_| {});
+            assert!(men.iter().all(|m| m.distance(a.centre) < 5.0), "{men:?}");
+        }
+        assert_eq!(p.corpse_count(), 1);
+    }
+
     #[test]
     fn a_block_first_met_out_of_sight_stands_in_its_places() {
         let mut p = Puppets::new(1, 8);
@@ -3668,7 +3702,7 @@ mod tests {
         let mut p = Puppets::new(1, 4);
         let mut b = block(0, Vec2::ZERO, Vec2::NEG_Y, false);
         p.update(&b, 0, 0.016, |_| {});
-        b.centre.y -= SET_DOWN;
+        b.centre.y -= 10.0;
         let mut speeds = Vec::new();
         p.update(&b, 0, 0.016, |s| speeds.push(s.speed));
         // One frame in, nobody is near marching pace.
