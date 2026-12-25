@@ -419,6 +419,7 @@ impl App {
             ambient: ambient::Ambient::new(opts.fell_demo, opts.hamlet_demo),
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
+            breaches: siege_ui::Breaches::default(),
             gate_swings: buildings::GateSwings::default(),
             aftermath: aftermath::Aftermath::default(),
             ruin_clock: 0.0,

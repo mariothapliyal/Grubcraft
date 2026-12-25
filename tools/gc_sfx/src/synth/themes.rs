@@ -10,7 +10,7 @@ use crate::det::Det;
 use crate::voices::ratio;
 
 /// `semitones` from A4 (440 Hz), in Hz.
-fn hz(semitones: f32) -> f32 {
+pub(super) fn hz(semitones: f32) -> f32 {
     440.0 * ratio(semitones)
 }
 
@@ -46,17 +46,17 @@ fn buzz(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32, pulse
 
 /// A voice sliding from `from` to `to` Hz over its length, with vibrato and
 /// breath: a moan, a keening, a theremin in a cellar.
-struct Moan {
-    beat: f32,
-    beats: f32,
-    from: f32,
-    to: f32,
-    amp: f32,
-    harsh: f32,
-    seed: u32,
+pub(super) struct Moan {
+    pub(super) beat: f32,
+    pub(super) beats: f32,
+    pub(super) from: f32,
+    pub(super) to: f32,
+    pub(super) amp: f32,
+    pub(super) harsh: f32,
+    pub(super) seed: u32,
 }
 
-fn moan(b: &mut Buf, c: Clock, m: Moan) {
+pub(super) fn moan(b: &mut Buf, c: Clock, m: Moan) {
     let rate = b.rate;
     let dur = m.beats * c.beat;
     let mut phase = 0.0f32;
@@ -79,7 +79,7 @@ fn moan(b: &mut Buf, c: Clock, m: Moan) {
 
 /// A sung "ah": harmonics weighted by two vocal formants, three voices a
 /// hair apart, swelling in and out. The Choir's.
-fn choir_note(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32) {
+pub(super) fn choir_note(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32) {
     let rate = b.rate;
     let dur = beats * c.beat;
     let weights: Vec<f32> = (1..=14)
@@ -112,7 +112,7 @@ fn choir_note(b: &mut Buf, c: Clock, beat: f32, beats: f32, freq: f32, amp: f32)
 }
 
 /// A struck bell or glass: inharmonic partials with their own decays.
-fn bell(b: &mut Buf, at: f32, freq: f32, amp: f32, ring: f32) {
+pub(super) fn bell(b: &mut Buf, at: f32, freq: f32, amp: f32, ring: f32) {
     const PARTIALS: [(f32, f32, f32); 5] = [
         (1.0, 1.0, 1.0),
         (2.0, 0.55, 0.7),
@@ -143,7 +143,15 @@ fn bell(b: &mut Buf, at: f32, freq: f32, amp: f32, ring: f32) {
 }
 
 /// A whisper: a swell of band-limited noise, like wind through a ribcage.
-fn whisper(b: &mut Buf, c: Clock, beat: f32, beats: f32, centre: f32, amp: f32, seed: u32) {
+pub(super) fn whisper(
+    b: &mut Buf,
+    c: Clock,
+    beat: f32,
+    beats: f32,
+    centre: f32,
+    amp: f32,
+    seed: u32,
+) {
     let rate = b.rate;
     let dur = beats * c.beat;
     let (mut hp, mut lp) = (OnePole::default(), Pole2::default());

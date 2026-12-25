@@ -340,6 +340,7 @@ mod siege;
 mod siege_golden;
 #[cfg(test)]
 mod siege_kit;
+mod siege_names;
 mod siege_plan;
 mod siege_ui;
 mod site_marks;
@@ -927,6 +928,8 @@ struct Running {
     arrows: field::Arrows,
     /// Blows on buildings, shots at them, and buildings coming down.
     siege: siege::Siege,
+    /// The breaches and gates lately told, so a run of falling walls is one.
+    breaches: siege_ui::Breaches,
     /// How far open each gate's door leaves are drawn.
     gate_swings: buildings::GateSwings,
     /// Fallen standards, crows and grime (see [`aftermath`]).
@@ -3357,6 +3360,15 @@ impl Running {
             return gc_audio::SoundId::MENU_THEME;
         }
         let side = self.sandbox.side;
+        // A Siege plays the theme of its act: it grows as the attackers take
+        // the ground, and never falls back when a holding is retaken.
+        if let Some(view) = self.world.siege_view() {
+            let act = siege_ui::siege_act(self.world.holdings(), |p| view.attacks(p));
+            let reached = gc_audio::SoundId::siege_theme(act);
+            let theme = self.theme_of_side.map_or(reached, |(_, t)| t.max(reached));
+            self.theme_of_side = Some((side, theme));
+            return theme;
+        }
         match self.theme_of_side {
             Some((of, theme)) if of == side => theme,
             _ => {

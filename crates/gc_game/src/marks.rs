@@ -12,7 +12,7 @@ use glam::Vec2;
 use crate::convert::{from_fx_vec, season_news};
 use crate::{
     DEBRIS_NEWS_SECONDS, JAM_NEWS_SECONDS, Running, THUNDER_REACH, aftermath, attacker_of,
-    band_word, buildings, cinema, color_of, director, lying_bodies, quiet_since,
+    band_word, buildings, cinema, color_of, director, lying_bodies, quiet_since, siege, siege_ui,
 };
 
 /// A dam's line, at the dam.
@@ -29,6 +29,8 @@ impl Running {
     /// out leaves its last soldiers where they stood.
     pub(crate) fn leave_marks(&mut self) {
         let mut wall_lines = self.wall_alerts();
+        // Breaches and gates down in a Siege.
+        let mut works_lines: Vec<News> = Vec::new();
         let terrain = self.world.terrain();
         let in_wood = |p| terrain.cover(p) == gc_sim::Cover::Wood;
         let heightmap = &self.heightmap;
@@ -226,10 +228,39 @@ impl Running {
                     let look = self.siege.look(structure);
                     let friendly = look.is_some_and(|l| !self.world.hostile(side, l.owner));
                     if self.reveal_all || friendly || shown.contains(&structure) {
+                        // A defender's wall or gate felled in a Siege: a
+                        // breach or a gate down, told once for a run of them.
+                        let mut works = None;
                         if let Some(l) = look {
                             self.cinema
                                 .blow(l.centre(), focus, distance, cinema::BUILDING_FELL);
                             self.director.note(l.centre(), director::BUILDING_FELL);
+                            let gate = l.part == crate::ambient::town::Part::Gate;
+                            let wall = l.role == gc_sim::structures::Role::Wall;
+                            if (gate || wall)
+                                && !old_news
+                                && let Some(view) = self.world.siege_view()
+                                && view.defends(l.owner)
+                            {
+                                works = Some((gate, l.centre(), view.attacks(side)));
+                            }
+                        }
+                        if let Some((gate, at, attacker)) = works
+                            && self.breaches.admit(gate, self.world.tick_count(), at)
+                        {
+                            let line = if gate {
+                                siege_ui::gate_news(attacker)
+                            } else {
+                                siege_ui::breach_news(attacker)
+                            };
+                            works_lines
+                                .push(News::new(AlertKind::Siege, line).at(at.to_array()));
+                            let sound = if gate {
+                                siege::Sound::GateDown
+                            } else {
+                                siege::Sound::Breach
+                            };
+                            self.siege.cue(sound, at);
                         }
                         self.siege.fallen(structure);
                     } else {
@@ -471,6 +502,7 @@ impl Running {
             news.extend((weather.into_iter()).map(|w| News::new(AlertKind::Weather, w)));
             news.extend(town);
             news.append(&mut wall_lines);
+            news.append(&mut works_lines);
             news.extend(prisoners.map(|p| News::new(AlertKind::Rout, p)));
             news.extend(executed.map(|e| News::new(AlertKind::Player, e)));
             news.append(&mut dam_lines);
