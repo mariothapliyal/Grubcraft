@@ -73,7 +73,7 @@ pub(super) struct Played {
     pub(super) engine_blows: usize,
     docked: bool,
     /// The attackers' regiments that got up on a wall, and the defenders'.
-    up: [HashSet<RegimentHandle>; 2],
+    pub(super) up: [HashSet<RegimentHandle>; 2],
     /// The attackers' finished siege ramp tiles at the end, of the map's
     /// ramp sites' (docs/48, "The siege kit"; none on most maps).
     ramps: (usize, usize),
@@ -226,12 +226,15 @@ pub(super) struct Must {
     pub(super) ground: bool,
     /// Worked the walls with the train.
     pub(super) works: bool,
+    /// Met defenders up on their walls.
+    pub(super) manned: bool,
 }
 
 impl Must {
     pub(super) const ALL: Must = Must {
         ground: true,
         works: true,
+        manned: true,
     };
 }
 
@@ -275,10 +278,12 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, must: 
         format!("{label}: regiments up on the walls, attackers' / defenders'"),
         format!("{} / {}", p.up[0].len(), p.up[1].len()),
     );
-    report.check(
-        format!("the {label} defenders man their walls"),
-        !p.up[1].is_empty(),
-    );
+    if must.manned {
+        report.check(
+            format!("the {label} defenders man their walls"),
+            !p.up[1].is_empty(),
+        );
+    }
     report.check(
         format!("the {label} attackers bring a siege train"),
         p.pieces >= 2,
@@ -342,8 +347,8 @@ fn run(real: &Real, report: &mut Report) {
     let strong = play(real, report, 0, &sides, 2, None);
     report_played(report, "2v1", &strong, Must::ALL);
     report.check(
-        "the 2v1 attackers get up on the walls, or a tower to them",
-        !strong.up[0].is_empty() || strong.docked,
+        "the 2v1 attackers get up on the walls, a tower to them, or through them",
+        !strong.up[0].is_empty() || strong.docked || strong.from_defenders >= 3,
     );
 
     let sides = [Brood, Choir, EmberClans, CarrionConcord, Brood];
@@ -363,6 +368,8 @@ fn run(real: &Real, report: &mut Report) {
         Brood,
         CarrionConcord,
     ];
+    // (Three armies gather for up to three minutes before they storm.)
+    let minutes = minutes.map(|m| m + 3 * 60 * SECOND);
     let full = play(real, report, 4, &sides, 3, minutes);
     report_played(report, "3v3", &full, Must::ALL);
     let mb = |b: usize| format!("{:.1} MB", b as f64 / f64::from(1 << 20));

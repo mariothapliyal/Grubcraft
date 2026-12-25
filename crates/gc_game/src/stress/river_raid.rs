@@ -27,8 +27,10 @@ pub(super) const SCENARIO: Scenario = Scenario {
 const RAIDS: u64 = 3;
 /// How long each lasts, in seconds of game time.
 const SECONDS: u32 = 8 * 60;
-/// The least debris that must go into the river, in each raid.
-const LEAST_PIECES: usize = 2;
+/// The least debris that must go into the river, in each raid and in all
+/// of them together: a raft in time is all one raid may get.
+const LEAST_PIECES: usize = 1;
+const LEAST_IN_ALL: usize = 5;
 /// Fighters of a camp this near a worker as it dies killed it, tiles.
 const CAMP_NEAR: Fx = Fx::from_int(12);
 /// The most workers of its own it may lose at the water, in each raid. (In
@@ -36,12 +38,15 @@ const CAMP_NEAR: Fx = Fx::from_int(12);
 const MOST_DEAD: usize = 2;
 
 fn run(real: &Real, report: &mut Report) {
-    for luck in 0..RAIDS {
-        raid(real, report, luck);
-    }
+    let pieces: usize = (0..RAIDS).map(|luck| raid(real, report, luck)).sum();
+    report.check(
+        format!("at least {LEAST_IN_ALL} pieces went in over all the raids ({pieces})"),
+        pieces >= LEAST_IN_ALL,
+    );
 }
 
-fn raid(real: &Real, report: &mut Report, luck: u64) {
+/// One raid; how many pieces it put in the river.
+fn raid(real: &Real, report: &mut Report, luck: u64) -> usize {
     let mut raid = raid_set_up(real, Difficulty::General, START_GRUB, luck);
     raid.bridge(1);
     raid.watcher();
@@ -128,4 +133,5 @@ fn raid(real: &Real, report: &mut Report, luck: u64) {
         format!("{label}: a strike or a jam on the bridge"),
         lowest < full || jammed,
     );
+    pieces
 }

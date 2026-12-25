@@ -69,6 +69,11 @@ const GUARDED: f32 = gc_sim::camps::GUARD_TILES as f32 + 4.0;
 /// there may pass a camp not yet cleared, tiles.
 const EXPAND_REACH: f32 = 130.0;
 const CAMP_WAKES: f32 = gc_sim::camps::GUARD_TILES as f32;
+/// The fewest workers that count as all its level keeps: fewer is a base
+/// that has yet to grow, or lost its workers.
+const STAFFED_LEAST: u16 = 8;
+/// How long an army it is short of puts off its second base.
+const EXPAND_ANYWAY: u32 = 120 * TICKS_PER_SECOND;
 /// Ticks a lay may take to show on the field before it is tried again.
 const LAY_TICKS: u32 = 3 * TICKS_PER_SECOND;
 /// Ticks a worker sent somewhere is left alone before it counts as idle.
@@ -1352,7 +1357,7 @@ impl Steward {
         let opening_more = production > 0 && production < usize::from(s.plan.early.producers);
         let grown = !self.arming
             && production < usize::from(s.plan.producers_per_tier) * usize::from(look.tier.max(1))
-            && workers >= 8 + 6 * production;
+            && (workers >= 8 + 6 * production || self.staffed(s));
         // In a Siege, production enough to spend the war chest on.
         let siege = siegework::side(s).is_some();
         let want_more = if siege {
@@ -1668,6 +1673,12 @@ impl Steward {
         // every hub it has is at home.
         let early =
             s.plan.early.expand_at.is_some_and(|t| s.now >= t) && self.hubs_at_home(s, look);
+        // Nor does being outmatched put its second base off for long: on
+        // one base it only falls further behind, and arms for ever.
+        let late = s.now >= s.expand_after.saturating_add(EXPAND_ANYWAY)
+            && full
+            && self.hubs_at_home(s, look)
+            && !in_danger(s, look);
         let rising = look
             .mine
             .iter()
@@ -1675,7 +1686,11 @@ impl Steward {
         // Arming puts off growing, but not replacing seeps that run dry, nor
         // taking an open Bloodseep nobody holds.
         !rising
-            && (running_out || early || (time && full && !self.arming) || free_bloodseep(s, look))
+            && (running_out
+                || early
+                || late
+                || (time && full && !self.arming)
+                || free_bloodseep(s, look))
     }
 
     /// The middle of the nearest cluster of Grub seeps no hall of its own
@@ -1772,7 +1787,9 @@ impl Steward {
         // the tiers (the Clans' siege kit is all tier 2).
         let siege = siegework::side(s).is_some();
         let ready = production
-            && (siege || workers >= 12 + 6 * usize::from(look.tier.saturating_sub(1)))
+            && (siege
+                || workers >= 12 + 6 * usize::from(look.tier.saturating_sub(1))
+                || self.staffed(s))
             && army >= 8.0 * f32::from(look.tier);
         if !ready {
             return;
@@ -1804,6 +1821,14 @@ impl Steward {
         if !self.is_busy(main.view.handle) {
             self.order_upgrade(s, clicks, main.view.handle);
         }
+    }
+
+    /// Whether it has all the workers its level keeps at the seeps it
+    /// works. That is under a dozen on one base, which must not hold back
+    /// its tier for good where there is nowhere to expand to.
+    fn staffed(&self, s: &Sense) -> bool {
+        matches!(s.kit.economy, EconomyStyle::Shared | EconomyStyle::Veins)
+            && self.ledger.workers >= self.ledger.want_workers.max(STAFFED_LEAST)
     }
 
     /// Order a building up a level and mark it busy.
@@ -1996,7 +2021,8 @@ impl Steward {
             // Nor does anyone a breaker past the few an army needs, or
             // more of one class or kind than an army wants: a building
             // that trains only one thing filled armies with rams, rocket
-            // carts or moths, whatever they were short of.
+            // carts or moths, whatever they were short of. (Rams hurt no
+            // regiment, so they are never bought as cheap fighters.)
             let mut options = options;
             options.retain(|u| {
                 if is_breaker(u) || only_breaks(s, u) || besieger && u.unit.engine.is_some() {

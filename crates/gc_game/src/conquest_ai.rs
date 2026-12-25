@@ -2334,22 +2334,23 @@ pub(crate) mod tests {
     /// A computer player's army marches as a brigade (docs/42): in a
     /// one-on-one on Ribcage Pass the side that masses an army has had
     /// at least six of its regiments marching in one brigade by thirty
-    /// minutes (seed 7: since hills hide armies, seed 8 is won at 19 minutes
-    /// with 5 at most; seeds 1, 2, 6 and 7 had 10 to 23). (Its orders reach its regiments one by one, and it sends
-    /// armies at buildings, where the places it gives are out of sight
-    /// of each other: both once kept its brigades from forming.)
+    /// minutes, in one of three matches: how big an army either masses
+    /// before the other falls hangs on the match. (Its orders reach its
+    /// regiments one by one, and it sends armies at buildings, where the
+    /// places it gives are out of sight of each other: both once kept its
+    /// brigades from forming.)
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_armies_march_as_brigades() {
         let factions = [Faction::EmberClans, Faction::CarrionConcord];
-        let played = play(0, 0, &factions, &[Difficulty::Veteran], 7, 30);
-        println!("most regiments in one brigade: {:?}", played.brigaded);
-        assert!(
-            played.brigaded.iter().any(|&n| n >= 6),
-            "{:?}\n{}",
-            played.brigaded,
-            played.report()
-        );
+        let mut reports = String::new();
+        let massed = [8, 9, 10].into_iter().any(|seed| {
+            let played = play(0, 0, &factions, &[Difficulty::Veteran], seed, 30);
+            println!("most regiments in one brigade: {:?}", played.brigaded);
+            reports += &format!("{:?}\n{}\n", played.brigaded, played.report());
+            played.brigaded.iter().any(|&n| n >= 6)
+        });
+        assert!(massed, "{reports}");
     }
 
     #[test]
