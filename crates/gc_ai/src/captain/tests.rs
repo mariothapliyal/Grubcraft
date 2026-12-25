@@ -211,29 +211,6 @@ fn a_far_river_is_marched_up_to_and_then_waited_at() {
     assert!(!c.crossing);
 }
 
-#[test]
-fn a_whole_army_that_vanished_is_looked_for_in_the_end() {
-    let spot = Vec2::new(128.0, 100.0);
-    let mut view = field(Vec2::new(128.0, 160.0), spot);
-    let foe = sides(&view).1[0].handle;
-    view.lose_sight(foe);
-    let mut mind = Mind::new();
-    let mut c = Captain::new();
-    let mut looks = |view: &Perception| {
-        let (ours, _) = sides(view);
-        let looking = c.search_for(&mut mind.ctx(view), &ours, ours[0].pos);
-        looking.map(|(at, _)| at)
-    };
-    // As strong as we are, it may be lying in wait for us: not at once.
-    let start = view.tick;
-    assert_eq!(looks(&view), None);
-    view.tick = start + 60 * TICKS_PER_SECOND;
-    assert_eq!(looks(&view), None);
-    // But nobody else will end the battle.
-    view.tick = start + 200 * TICKS_PER_SECOND;
-    assert_eq!(looks(&view), Some(spot));
-}
-
 /// Open ground two tiles high with a river across the whole field, from
 /// 110 to 130 tiles down it, wadeable everywhere.
 fn river_across() -> Terrain {

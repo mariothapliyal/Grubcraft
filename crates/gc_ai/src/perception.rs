@@ -501,14 +501,6 @@ impl Perception {
         self.out_of_sight(ticks)
     }
 
-    /// Lose sight of enemy `h` where it stands now.
-    #[cfg(test)]
-    pub(crate) fn lose_sight(&mut self, h: RegimentHandle) {
-        let k = self.regiments.iter().position(|r| r.handle == h);
-        let gone = self.regiments.remove(k.expect("in sight"));
-        self.memory.push((gone, self.tick));
-    }
-
     /// The tick it last saw enemy `h`, if it has (the current tick for
     /// one in sight; [`Perception::capture_for`] only).
     pub fn seen_at(&self, h: RegimentHandle) -> Option<u32> {

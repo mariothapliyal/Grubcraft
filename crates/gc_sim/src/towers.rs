@@ -351,7 +351,6 @@ fn drag(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, to: FxVe
         return;
     }
     regs.jump_to(j, at);
-    regs.halt(j);
 }
 
 /// Whether regiment slot `j` is an enemy of `owner`'s that their side can
