@@ -211,6 +211,8 @@ mod director;
 mod draw_buildings;
 mod draw_field;
 mod draw_life;
+#[cfg(test)]
+mod duels;
 mod effects;
 #[cfg(test)]
 mod faction_golden;
@@ -266,8 +268,6 @@ mod standard_ui;
 mod startup;
 mod steer_input;
 mod steer_predict;
-#[cfg(test)]
-mod duels;
 #[cfg(test)]
 mod stress;
 mod take_command;

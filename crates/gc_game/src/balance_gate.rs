@@ -226,10 +226,6 @@ fn top(by: &[u32], names: &[String], n: usize, total: u32) -> String {
 #[ignore = "the balance tournament: run in release by the batch, by balance PRs and by hand"]
 fn balance_tournament() {
     let started = std::time::Instant::now();
-    gc_sim::tricks::COUNTER.store(
-        env_number("COUNTER", 150),
-        std::sync::atomic::Ordering::Relaxed,
-    );
     let seeds = env_number("BALANCE_GAMES", 8);
     let battles = env_number("BALANCE_BATTLES", 32);
     let minutes = env_number("BALANCE_MINUTES", 40) as u32;

@@ -4,7 +4,7 @@
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
-use gc_sim::tricks::{self, Trick};
+use gc_sim::tricks::{self, Kind, Trick};
 use gc_sim::{
     Capacities, Command, MatchSetup, MoraleState, PlayerCommand, RegimentHandle, RegimentView,
     UnitStats, World,
@@ -124,16 +124,61 @@ const AHEAD: (i32, i32) = (100, 88);
 #[test]
 fn some_blows_and_volleys_are_made_for_a_target() {
     let melee = |mine, theirs| harm(with(mine, foot()), with(theirs, foot()), AHEAD, SOUTH, 1200);
-    let plain = melee(0, 0);
-    about(melee(tricks::SCYTHING, tricks::MONSTER), plain, 130);
-    about(melee(tricks::SCYTHING, tricks::ARMOURED), plain, 100);
+    let tried = |mine, theirs| (melee(mine, theirs), melee(0, theirs));
+    let (sweep, plain) = tried(tricks::SCYTHING, tricks::MONSTER);
+    about(sweep, plain, 130);
+    let (sweep, plain) = tried(tricks::SCYTHING, tricks::ARMOURED);
+    about(sweep, plain, 100);
     let far = (100, 80);
     let shots = |mine, theirs| harm(with(mine, bows()), with(theirs, foot()), far, SOUTH, 1200);
-    let plain = shots(0, 0);
-    about(shots(tricks::AUDIT, tricks::ARMOURED), plain, 130);
-    about(shots(tricks::AUDIT, tricks::MONSTER), plain, 100);
-    about(shots(tricks::GLINT, tricks::AIR), plain, 150);
-    about(shots(tricks::GLINT, 0), plain, 100);
+    let tried = |mine, theirs| (shots(mine, theirs), shots(0, theirs));
+    for (mine, theirs, percent) in [
+        (tricks::AUDIT, tricks::ARMOURED, 130),
+        (tricks::AUDIT, tricks::MONSTER, 100),
+        (tricks::GLINT, tricks::AIR, 150),
+        (tricks::GLINT, 0, 100),
+    ] {
+        let (with, plain) = tried(mine, theirs);
+        about(with, plain, percent);
+    }
+}
+
+/// Each kind hits what it beats half as hard again, and only that; whoever
+/// fights alone counters nobody.
+#[test]
+fn a_regiment_hits_the_kind_it_beats_harder() {
+    let spears = foot();
+    let swords = UnitStats {
+        reach: false,
+        tricks: tricks::ARMOURED,
+        ..foot()
+    };
+    let monster = with(tricks::MONSTER, foot());
+    let hero = UnitStats {
+        models: 1,
+        ..swords
+    };
+    assert_eq!(
+        [spears, swords, monster, bows(), hero].map(|u| u.kind()),
+        [
+            Kind::Spears,
+            Kind::Swords,
+            Kind::Monster,
+            Kind::Shooters,
+            Kind::Other
+        ]
+    );
+    let melee = |mine, theirs| harm(mine, theirs, AHEAD, SOUTH, 1200);
+    about(melee(spears, monster), melee(spears, spears), 150);
+    about(melee(spears, swords), melee(spears, spears), 100);
+    let shots = |theirs| harm(bows(), theirs, (100, 80), SOUTH, 1200);
+    about(shots(swords), shots(spears), 150);
+    for a in Kind::ALL {
+        assert!(!a.beats(a) && !Kind::Engine.beats(a) && !Kind::Other.beats(a));
+        for b in Kind::ALL {
+            assert!(!(a.beats(b) && b.beats(a)), "{a:?} and {b:?}");
+        }
+    }
 }
 
 #[test]

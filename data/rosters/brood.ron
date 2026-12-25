@@ -790,7 +790,7 @@
                 name: "Broodmother Bulk",
                 faction: Brood,
                 models: 1,
-                hp_per_model: 600,
+                hp_per_model: 380,
                 files: 1,
                 speed: 1.75,
                 turn_rate: 45.0,

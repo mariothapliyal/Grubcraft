@@ -145,7 +145,7 @@ const CONCORD: Primer = Primer {
         ),
         l(
             "Your economy",
-            "Caravans carry Grub from the Counting House to a trade post. A neutral hamlet pays in full, your Waystation pays half, and an allied main building pays in full. Pay is 37 Grub plus 1.1 per tile, so a 40-tile run earns about 81 Grub.",
+            "Caravans carry Grub from the Counting House to a trade post. A neutral hamlet pays in full, your Waystation pays half, and an allied main building pays in full. Pay is 50 Grub plus 0.6 per tile, so a 40-tile run earns 74 Grub.",
         ),
         l(
             "Tithe and the dead",

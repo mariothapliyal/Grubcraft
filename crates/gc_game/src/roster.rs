@@ -58,20 +58,6 @@ pub fn short_name(faction: Faction) -> &'static str {
     }
 }
 
-/// What a faction's regiments cost in a Field Battle, in percent of their
-/// roster cost (docs/17-unit-rosters.md#field-battle-prices). Conquest
-/// prices are set against each faction's own economy, so the same price
-/// buys a different army when there is no economy: the Brood's cheap swarm
-/// costs more, the Choir's dear glass less.
-fn field_price_percent(faction: Faction) -> u32 {
-    match faction {
-        Faction::EmberClans => 100,
-        Faction::Brood => 100,
-        Faction::Choir => 100,
-        Faction::CarrionConcord => 100,
-    }
-}
-
 /// What a hero costs in a Field Battle army at level 1 unless
 /// [`FIELD_HERO_PRICES`] names him (every hero is hired for the same in
 /// Conquest); each level past the first adds
@@ -113,9 +99,9 @@ pub fn hero_type(unit: &ConquestUnitRecord) -> gc_ai::army::HeroType {
 }
 
 /// What `unit` costs in a Field Battle army, from its roster cost: three
-/// points a Grub and six a Marrow, times its faction's
-/// [`field_price_percent`], to the nearest 10 (a Yari Ashigaru regiment is
-/// 360). 0 for a troop a Field Battle army can't take: the ones the sandbox
+/// points a Grub and six a Marrow, the same for every faction and with what
+/// it evolved from counted in, to the nearest 10 (a Yari Ashigaru regiment is
+/// 360; docs/17-unit-rosters.md#field-battle-prices). 0 for a troop a Field Battle army can't take: the ones the sandbox
 /// leaves out, and summoned troops (a power calls them, nobody buys them).
 pub fn field_points(units: &[ConquestUnitRecord], unit: &ConquestUnitRecord) -> u32 {
     // Nothing to ram, climb or break stands on a Field Battle's ground.
@@ -130,7 +116,6 @@ pub fn field_points(units: &[ConquestUnitRecord], unit: &ConquestUnitRecord) -> 
     let raw = 3 * chain
         .map(|u| u32::from(u.cost_grub) + 2 * u32::from(u.cost_marrow))
         .sum::<u32>();
-    let raw = raw * field_price_percent(unit.faction()) / 100;
     (raw + 5) / 10 * 10
 }
 
@@ -147,7 +132,11 @@ pub fn field_tables(data: &gc_data::GameData) -> gc_match::Tables {
         factions: (data.conquest_units.iter())
             .map(|u| u.stats.faction())
             .collect(),
-        points: data.conquest_units.iter().map(|u| field_points(data.conquest_units, u)).collect(),
+        points: data
+            .conquest_units
+            .iter()
+            .map(|u| field_points(data.conquest_units, u))
+            .collect(),
         heroes: data.conquest_units.iter().map(hero_type).collect(),
         roster: crate::conquest::units_of(data),
     }

@@ -9,11 +9,12 @@
 //! [`GuideEntry`]: a summary, a "Numbers" table and a "See also" row.
 
 use crate::buildings::price_text;
-use crate::guide_data::{fact, num, secs, tiles};
+use crate::guide_data::{fact, fight_kind_name, kinds_where, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, morale,
-    prisoners, relations, shrines, siege, siege_kit, sites, standards, terrain, titan, tricks,
+    prisoners, relations, shrines, siege, siege_kit, sites, standards, terrain, titan,
+    tricks::{self, Kind},
     vision,
 };
 use gc_ui::guide::GuideEntry;
@@ -88,6 +89,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         fog_of_war_entry(),
         formations_entry(),
         charges_entry(),
+        counters_entry(),
         morale_entry(),
         standards_entry(),
         research_entry(),
@@ -347,6 +349,30 @@ fn charges_entry() -> GuideEntry {
          stop a charge that comes at their front. Mud, woods and slopes uphill soften it.",
         f,
         "Formations and frontage, Morale",
+    )
+}
+
+fn counters_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    for kind in Kind::ALL {
+        let beaten = kinds_where(|k| kind.beats(k));
+        if !beaten.is_empty() {
+            fact(&mut f, fight_kind_name(kind), format!("Beat {beaten}"));
+        }
+    }
+    entry(
+        "Who beats whom",
+        "Rule, battle",
+        "core",
+        &format!(
+            "Every fighting regiment has something it beats, and does {}% more damage to it, in \
+             melee and with arrows. Its card in the Guide says what it is strong and weak against. \
+             Artillery beats no troops: it is for walls and buildings. Heroes and workers count as \
+             nothing here. A good position can still win the wrong match-up.",
+            tricks::COUNTER_PERCENT - 100
+        ),
+        f,
+        "Formations and frontage, Charges",
     )
 }
 

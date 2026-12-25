@@ -13,7 +13,8 @@
 //!   [`SPORES`] or fear ([`SCREAMING`]); a [`SALVO`] bursts over whoever
 //!   stands near, friends too, and can't be aimed close; a [`LARVA_SAC`]
 //!   bursts and hatches; [`HUNKER`] and [`ROOT`] harden a regiment that
-//!   has stood its ground;
+//!   has stood its ground; and whatever a regiment is ([`Kind`], read from
+//!   its numbers), it hits the kinds it beats harder;
 //! - morale ([`crate::morale`]): enemies near [`TERROR`] or a
 //!   [`DREAD_LIGHT`] lose heart each second, whoever [`TERROR`] charges
 //!   does at once, and [`SWARM`] feels casualties less and a fallen hero
@@ -312,15 +313,20 @@ pub enum Kind {
     Horse,
     Monster,
     Engine,
-    /// Heroes, workers and whatever else counters nothing.
+    /// Heroes, workers and whatever else beats nothing and falls to nothing.
     Other,
 }
 
 impl UnitStats {
-    /// Which kind it is, read from what it is and what it carries.
+    /// Which kind it is, read from what it is and what it carries. Whoever
+    /// fights alone and is no monster or engine is a hero or a worker.
     pub fn kind(&self) -> Kind {
         if self.has(MONSTER) {
             Kind::Monster
+        } else if self.range >= ENGINE_RANGE {
+            Kind::Engine
+        } else if self.models == 1 {
+            Kind::Other
         } else if self.has(ARMOURED) {
             if self.speed >= HORSE_SPEED {
                 Kind::Horse
@@ -329,14 +335,10 @@ impl UnitStats {
             }
         } else if self.reach {
             Kind::Spears
-        } else if self.range >= ENGINE_RANGE {
-            Kind::Engine
         } else if self.range > Fx::ZERO {
             Kind::Shooters
-        } else if self.models > 1 {
-            Kind::Swarm
         } else {
-            Kind::Other
+            Kind::Swarm
         }
     }
 }
@@ -347,8 +349,20 @@ const HORSE_SPEED: Fx = Fx::from_int(5);
 const ENGINE_RANGE: Fx = Fx::from_int(38);
 
 impl Kind {
-    /// Whether it beats `other`: each fighting kind has two it
-    /// beats, and artillery none: its work is buildings and walls.
+    pub const ALL: [Kind; 8] = [
+        Kind::Spears,
+        Kind::Swarm,
+        Kind::Swords,
+        Kind::Shooters,
+        Kind::Horse,
+        Kind::Monster,
+        Kind::Engine,
+        Kind::Other,
+    ];
+
+    /// Whether it beats `other`: its blows and shots do
+    /// [`COUNTER_PERCENT`] to them. Artillery beats no troops: its work is
+    /// buildings and walls.
     pub fn beats(self, other: Kind) -> bool {
         use Kind::*;
         matches!(
@@ -363,18 +377,12 @@ impl Kind {
     }
 }
 
-pub static COUNTER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(150);
+/// What a blow or a shot does to the kind it beats, in percent.
+pub const COUNTER_PERCENT: u64 = 150;
 
 fn counter_percent(a: &UnitStats, d: &UnitStats) -> u64 {
     if a.kind().beats(d.kind()) {
-        COUNTER.load(core::sync::atomic::Ordering::Relaxed)
-    } else if d.kind() == Kind::Engine {
-        // TRIAL stand-in for the fortifications thread's siege rules.
-        match a.kind() {
-            Kind::Shooters => 20,
-            Kind::Spears | Kind::Swarm | Kind::Swords => 50,
-            _ => 100,
-        }
+        COUNTER_PERCENT
     } else {
         100
     }

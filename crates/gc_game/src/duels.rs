@@ -1,6 +1,6 @@
 //! What each regiment is worth for its price (docs/17-unit-rosters.md,
 //! "The balance rules"): every fighting regiment of every faction against
-//! every other at equal cost on open ground, no walls, heroes or powers.
+//! every other at equal cost on open ground, no walls or powers (heroes and siege engines only when `DUEL_ONLY` names them).
 //!
 //! ```text
 //! cargo test --release -p gc_game duel_table -- --ignored --nocapture
@@ -9,7 +9,9 @@
 //! `DUEL_SPEND` is what each side spends (Grub, Marrow counted twice),
 //! `DUEL_SEEDS` how many fights a pair, `DUEL_ONLY` names to keep (comma
 //! separated), and `DUEL_SET` tries numbers without touching the data:
-//! `Yari Ashigaru:hp=10,grub=110;Yumi Ashigaru:acc=30`.
+//! `Yari Ashigaru:hp=10,grub=110;Yumi Ashigaru:acc=30`. `DUEL_SCREEN` puts
+//! that many Yari Ashigaru before each side, and `DUEL_OUT` names the file
+//! (`target/balance/duels.csv`): each pair's share of its spending left.
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -96,20 +98,14 @@ fn fighters(real: &Real, costs: &[(u32, u32)]) -> Vec<Fighter> {
                 && (only.is_empty() || only.split(',').any(|n| n.trim() == u.name()))
         })
         .map(|i| {
-            let mut cost = 0;
-            let mut at = i;
-            loop {
-                cost += costs[at].0 + 2 * costs[at].1;
-                match usize::from(units[at].evolves_from) {
-                    from if from < units.len() => at = from,
-                    _ => break,
-                }
-            }
+            let grown = std::iter::successors(Some(i), |&at| {
+                Some(usize::from(units[at].evolves_from)).filter(|&from| from < units.len())
+            });
             Fighter {
                 unit: i as u16,
                 name: units[i].name().into(),
                 class: units[i].class(),
-                cost,
+                cost: grown.map(|at| costs[at].0 + 2 * costs[at].1).sum(),
                 shoots: real.units[i].range > gc_fixed::Fx::ZERO,
                 reach: real.units[i].reach,
                 kind: real.units[i].kind(),
@@ -157,7 +153,12 @@ fn fight(real: &Real, a: &Fighter, b: &Fighter, spend: u32, seed: u64) -> (f64, 
                 (f.unit, centre(x, y))
             })
             .collect();
-        sides.push(spawn(&mut world, p, &at, if p == 0 { SOUTH } else { NORTH }));
+        sides.push(spawn(
+            &mut world,
+            p,
+            &at,
+            if p == 0 { SOUTH } else { NORTH },
+        ));
     }
     let mut screens: [Vec<RegimentHandle>; 2] = Default::default();
     // A line of Yari Ashigaru before each side, for those who fight from
@@ -196,8 +197,8 @@ fn fight(real: &Real, a: &Fighter, b: &Fighter, spend: u32, seed: u64) -> (f64, 
             })
             .sum();
         let k = usize::from(p);
-        let spent = price([a.unit, b.unit][k]) * sides[k].len() as u32
-            + 120 * screens[k].len() as u32;
+        let spent =
+            price([a.unit, b.unit][k]) * sides[k].len() as u32 + 120 * screens[k].len() as u32;
         on / f64::from(spent)
     };
     for t in 0..SECONDS * TICKS_PER_SECOND {
@@ -216,7 +217,6 @@ fn fight(real: &Real, a: &Fighter, b: &Fighter, spend: u32, seed: u64) -> (f64, 
             break;
         }
     }
-    // What they still differ in spending, taken out.
     (left(&world, 0), left(&world, 1))
 }
 
@@ -237,8 +237,12 @@ fn sent(
         .filter_map(|r| {
             // Whoever rides past the enemy's line does so while there is
             // someone behind it.
-            let foe = (foes.iter())
-                .min_by_key(|f| (past.contains(&f.handle), (f.position - r.position).length_sq_raw()))?;
+            let foe = (foes.iter()).min_by_key(|f| {
+                (
+                    past.contains(&f.handle),
+                    (f.position - r.position).length_sq_raw(),
+                )
+            })?;
             if braces {
                 return (!r.braced).then(|| {
                     order(
@@ -265,7 +269,6 @@ fn sent(
 #[test]
 #[ignore = "a measurement: run it by hand with --release"]
 fn duel_table() {
-    gc_sim::tricks::COUNTER.store(number("COUNTER", 150).into(), Ordering::Relaxed);
     let (real, costs) = load();
     let all = fighters(&real, &costs);
     let spend = number("DUEL_SPEND", 1_000);
@@ -313,6 +316,11 @@ fn duel_table() {
             a.name, a.kind, a.cost, b.name, b.kind, b.cost, n.0, n.1
         );
     }
-    let to = std::env::var("DUEL_OUT").unwrap_or_else(|_| "/tmp/duels.csv".into());
+    let to = std::env::var("DUEL_OUT").unwrap_or_else(|_| {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/balance");
+        std::fs::create_dir_all(dir).unwrap();
+        format!("{dir}/duels.csv")
+    });
     std::fs::write(&to, out).unwrap();
+    println!("wrote {to}");
 }

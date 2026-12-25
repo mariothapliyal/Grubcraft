@@ -371,7 +371,7 @@
         (
             name: "Debt Collectors",
             tagline: "Cavalry: a big charge for raiding.",
-            summary: "Heavy living cavalry with a big charge, made for raiding: they are paid half the Grub price of whatever buildings they tear down. Strong against archers and artillery; spears stop them. Needs Marrow.",
+            summary: "Heavy living cavalry with a big charge, made for raiding: they are paid half the Grub price of whatever buildings they tear down. Strong against archers; spears stop them. Needs Marrow.",
         ),
         (
             name: "Lantern Wraiths",

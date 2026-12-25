@@ -182,7 +182,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 130;
+pub const SIM_VERSION: u32 = 131;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1596,10 +1596,6 @@ impl World {
         self.combat.set_civil((0..self.units.len()).map(|u| {
             let unit = conquest.unit(u as UnitId);
             unit.worker || unit.trades()
-        }));
-        // A ram's blows only harm buildings, in every mode.
-        self.combat.set_engines((0..self.units.len()).map(|u| {
-            (conquest.unit(u as UnitId).engine).filter(|e| *e == siege_kit::Engine::Ram)
         }));
         // Conquest's commanders will be its heroes.
         self.generals = None;

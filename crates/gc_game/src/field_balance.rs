@@ -129,7 +129,10 @@ pub(crate) fn play_pairs(pairs: &[(F, F)], from: u64, n: u64, army: bool) -> Vec
                                 let spent: u32 = (m.world.regiments.iter())
                                     .filter(|r| r.owner == p)
                                     .map(|r| {
-                                        roster::field_points(data.conquest_units, &data.conquest_units[r.unit as usize])
+                                        roster::field_points(
+                                            data.conquest_units,
+                                            &data.conquest_units[r.unit as usize],
+                                        )
                                     })
                                     .sum();
                                 army.sort();

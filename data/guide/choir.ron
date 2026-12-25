@@ -330,7 +330,7 @@
         (
             name: "Glass Striders",
             tagline: "Cavalry: fast crystal riders.",
-            summary: "Fast crystal cavalry. Strong against archers and artillery behind a screen; spears and braced lines stop them. Needs Marrow and power.",
+            summary: "Fast crystal cavalry. Strong against archers behind a screen; spears and braced lines stop them. Needs Marrow and power.",
         ),
         (
             name: "Skyglass",
