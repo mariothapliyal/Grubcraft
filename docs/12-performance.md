@@ -108,7 +108,7 @@ On a MacBook with an M4 (2560x1520, `classic-wild`, governor and vsync off, whol
 | Battle | 9.1 | 10.6 | 12.8 | 19.0 |
 | GPU memory | 724 MB | 933 MB | 1,757 MB | 1,833 MB |
 
-A bank of Gut Fog that fills the view adds about 1.3 ms on Balanced and 2.1 ms on Ultra there (`land-mixed`; the fog of war was lifted only in the view with the bank, so part of that is not the fog's). A wood has not been timed on the M4.
+A bank of Gut Fog that fills the view adds about 1.3 ms on Balanced and 2.1 ms on Ultra there (`land-mixed`; the fog of war was lifted only in the view with the bank, so part of that is not the fog's). The edge of a wood with tall crops and four regiments by a river is the dearest view timed: 28 to 30 ms on Ultra and 17 ms on Balanced (one run each), about the same with the river open or frozen. A dam with a low river below it is 19 to 20 ms on Ultra.
 
 The ground's and the scenery's shaders have the tier written in (`rock::at_tier`), so the tiers do not share pipelines: another tier's are made the first time it is drawn, a hitch, and the last one's are kept, so the governor's steps between Ultra and High pay it once.
 
