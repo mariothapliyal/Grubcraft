@@ -337,6 +337,7 @@ mod siege;
 mod siege_golden;
 #[cfg(test)]
 mod siege_kit;
+mod siege_names;
 mod siege_plan;
 mod siege_ui;
 mod site_marks;

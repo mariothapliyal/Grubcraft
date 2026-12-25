@@ -728,6 +728,7 @@ impl Running {
         const CAMP: u64 = 1 << 63;
         const ITEM: u64 = 1 << 62;
         const HAMLET: u64 = 1 << 61;
+        const HOLDING: u64 = 1 << 55;
         const SITE: u64 = 1 << 60;
         const TITAN: u64 = 1 << 59;
         if !self.can_hover_world() {
@@ -759,6 +760,9 @@ impl Running {
                 title,
                 lines,
             ));
+        }
+        if let Some((k, title, lines)) = self.holding_tip(p) {
+            return Some((HOLDING | k as u64, title, lines));
         }
         if let Some(k) = crate::hamlet_marks::hamlet_at(self.hamlet_memory.marks(), p) {
             let (title, lines) = self.hamlet_tip(k)?;

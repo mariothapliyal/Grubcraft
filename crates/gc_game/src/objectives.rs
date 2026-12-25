@@ -178,10 +178,11 @@ impl Running {
                 .any(|h| h.last && h.holder.is_some_and(|p| view.attacks(p)));
             let keep_of = KEEP_HOLD_SECS * TICKS_PER_SECOND;
             if holds && view.keep_held > 0 {
+                let keep = self.last_objective_name();
                 let text = if attacks {
-                    "Your side holds the keep"
+                    format!("Your side holds {keep}")
                 } else {
-                    "The attackers hold the keep"
+                    format!("The attackers hold {keep}")
                 };
                 out.push(Objective {
                     left_secs: Some(secs(keep_of.saturating_sub(view.keep_held))),
@@ -191,11 +192,14 @@ impl Running {
             }
             if let Some(end) = view.clock_end {
                 let text = if attacks {
-                    "Take the keep before the clock runs out"
+                    format!(
+                        "Take {} before the clock runs out",
+                        self.last_objective_name()
+                    )
                 } else if me.is_some_and(|me| view.defends(me)) {
-                    "Hold out until the clock runs out"
+                    "Hold out until the clock runs out".to_string()
                 } else {
-                    "The Siege clock"
+                    "The Siege clock".to_string()
                 };
                 out.push(Objective {
                     left_secs: Some(secs(end.saturating_sub(world.battle_ticks()))),

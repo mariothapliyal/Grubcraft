@@ -14,6 +14,7 @@ use gc_ui::ui::theme;
 use glam::Vec2;
 
 use crate::camp_marks::push_dashed_ring;
+use crate::siege_names::{holding_names, mid};
 use crate::{Running, color_of, from_fx_vec};
 
 /// A holding nobody holds: grey, as a Shrine nobody holds.
@@ -23,57 +24,6 @@ pub use crate::titan_ui::NEUTRAL;
 /// is taken has a Shrine's (holdings are taken as Shrines are).
 const RING_DASHES: usize = 16;
 use crate::titan_ui::{FILL_DASHES, fill_dashes};
-
-/// What a holding is called by its kind, where it isn't plain ground:
-/// "Beacon", "Hut (hidden way)", "Dam". `letter` tells several of a kind
-/// apart: "Beacon A", "Hut A (hidden way)".
-pub fn kind_name(kind: HoldingKind, letter: Option<char>) -> Option<String> {
-    let with = |base: &str| match letter {
-        Some(l) => format!("{base} {l}"),
-        None => base.to_string(),
-    };
-    match kind {
-        HoldingKind::Ground => None,
-        HoldingKind::Beacon => Some(with("Beacon")),
-        HoldingKind::Hut { .. } => Some(format!("{} (hidden way)", with("Hut"))),
-        HoldingKind::Dam { .. } => Some(with("Dam")),
-    }
-}
-
-/// The names of the holdings, in their own order: "The keep" for the last
-/// objective, else a beacon, hut or dam by its kind, else "Act N", with a
-/// letter A, B, C when an act (or a kind) has several.
-pub fn holding_names(holdings: &[Holding]) -> Vec<String> {
-    let kind_of = |h: &Holding| std::mem::discriminant(&h.kind);
-    // Holding `me`'s letter among those `alike` it, when there are several.
-    let letter = |me: usize, alike: &dyn Fn(&Holding) -> bool| {
-        let before = holdings[..me].iter().filter(|o| alike(o)).count();
-        let all = holdings.iter().filter(|o| alike(o)).count();
-        (all > 1).then(|| char::from(b'A' + (before as u8).min(25)))
-    };
-    holdings
-        .iter()
-        .enumerate()
-        .map(|(me, h)| {
-            if h.last {
-                return "The keep".to_string();
-            }
-            if h.kind != HoldingKind::Ground {
-                let by_kind = letter(me, &|o| !o.last && kind_of(o) == kind_of(h));
-                if let Some(name) = kind_name(h.kind, by_kind) {
-                    return name;
-                }
-            }
-            let by_act = letter(me, &|o| {
-                o.act == h.act && !o.last && o.kind == HoldingKind::Ground
-            });
-            match by_act {
-                Some(l) => format!("Act {}{l}", h.act),
-                None => format!("Act {}", h.act),
-            }
-        })
-        .collect()
-}
 
 /// The holdings' places in the panel: by act, the last objective at the
 /// end, ties in the map's order.
@@ -92,6 +42,7 @@ pub fn taking_text(secs: u8) -> String {
 /// `lost` when it was theirs, else by which side (`attackers`) took it and
 /// whether from someone (`held`).
 pub fn news_line(name: &str, by_me: bool, lost: bool, attackers: bool, held: bool) -> String {
+    let name = mid(name);
     match (by_me, lost, attackers) {
         (true, _, _) => format!("You took {name}"),
         (false, true, _) => format!("You lost {name}"),
@@ -266,6 +217,37 @@ fn panel_place(
 }
 
 impl Running {
+    /// The names of this Siege's holdings (see [`crate::siege_names`]).
+    pub(crate) fn siege_names(&self) -> Vec<String> {
+        holding_names(self.world.holdings(), self.heightmap.siege.as_ref())
+    }
+
+    /// The last objective's name, as it reads inside a sentence.
+    pub(crate) fn last_objective_name(&self) -> String {
+        let names = self.siege_names();
+        let last = self.world.holdings().iter().position(|h| h.last);
+        last.and_then(|i| names.get(i))
+            .map_or_else(|| "the Keep".to_string(), |n| mid(n))
+    }
+
+    /// The hover tip of the holding at `p`, if one is there: its name, and
+    /// who holds it.
+    pub(crate) fn holding_tip(&self, p: Vec2) -> Option<(usize, String, Vec<String>)> {
+        let (i, h) = (self.world.holdings().iter().enumerate())
+            .find(|(_, h)| from_fx_vec(h.at).distance(p) <= TAKE_TILES as f32)?;
+        let name = self.siege_names().swap_remove(i);
+        let holder = match h.holder {
+            Some(p) => format!("Held by {}", gc_match::battle::party_name(&self.parties, p)),
+            None => "Held by nobody".to_string(),
+        };
+        let what = if h.last {
+            "The last objective".to_string()
+        } else {
+            format!("Act {}", h.act)
+        };
+        Some((i, name, vec![what, holder]))
+    }
+
     /// The first beacon the viewer may light now, if any.
     pub(crate) fn lightable_beacon(&self) -> Option<u8> {
         if self.watching.is_some() {
@@ -295,7 +277,7 @@ impl Running {
         let view = self.world.siege_view()?;
         let side = self.sandbox.side;
         let holdings = self.world.holdings();
-        let names = holding_names(holdings);
+        let names = self.siege_names();
         let who = |p: Option<PlayerId>| match p {
             Some(p) => gc_match::battle::party_name(&self.parties, p),
             None => "nobody".to_string(),
@@ -323,7 +305,10 @@ impl Running {
             .map(|i| {
                 let h = &holdings[i];
                 Row {
-                    name: format!("{}:", names[i]),
+                    name: match h.kind {
+                        HoldingKind::Hut { .. } => format!("{} (hidden way):", names[i]),
+                        _ => format!("{}:", names[i]),
+                    },
                     swatch: h.holder.map_or(NEUTRAL, |p| color_of(&self.parties, p)),
                     holder: who(h.holder),
                     taking: h.taking.map_or(String::new(), |(_, s)| taking_text(s)),
@@ -452,7 +437,7 @@ impl Running {
             return Vec::new();
         }
         let side = self.sandbox.side;
-        let names = holding_names(self.world.holdings());
+        let names = self.siege_names();
         let mut lines: Vec<News> = Vec::new();
         let told = |line: String| News::new(gc_ui::alerts::AlertKind::Siege, line);
         let attacker = view.attacks(side);
@@ -537,15 +522,13 @@ mod tests {
     }
 
     #[test]
-    fn holdings_are_named_by_act_with_a_letter_for_several() {
+    fn the_panel_lists_by_act_with_the_last_at_the_end() {
         let hs = [
             holding(2, false),
             holding(1, false),
             holding(2, false),
             holding(3, true),
         ];
-        let names = holding_names(&hs);
-        assert_eq!(names, ["Act 2A", "Act 1", "Act 2B", "The keep"]);
         assert_eq!(panel_order(&hs), [1, 0, 2, 3]);
     }
 
@@ -558,51 +541,25 @@ mod tests {
     #[test]
     fn the_news_says_who_took_what() {
         assert_eq!(
-            news_line("Act 1", true, false, true, true),
-            "You took Act 1"
+            news_line("The Old Wall", true, false, true, true),
+            "You took the Old Wall"
         );
         assert_eq!(
-            news_line("Act 1", false, true, true, true),
-            "You lost Act 1"
+            news_line("West Farm", false, true, true, true),
+            "You lost West Farm"
         );
         assert_eq!(
-            news_line("The keep", false, false, true, true),
-            "The attackers took The keep"
+            news_line("The Keep", false, false, true, true),
+            "The attackers took the Keep"
         );
         assert_eq!(
-            news_line("Act 2", false, false, false, true),
-            "The defenders retook Act 2"
+            news_line("The Dyke", false, false, false, true),
+            "The defenders retook the Dyke"
         );
         assert_eq!(
-            news_line("Act 1", false, false, false, false),
-            "The defenders took Act 1"
+            news_line("The Dyke", false, false, false, false),
+            "The defenders took the Dyke"
         );
-    }
-
-    #[test]
-    fn beacons_huts_and_dams_are_named_by_kind() {
-        let mut hs = [
-            holding(1, false),
-            holding(1, false),
-            holding(2, false),
-            holding(2, false),
-            holding(3, true),
-        ];
-        hs[1].kind = HoldingKind::Beacon;
-        hs[2].kind = HoldingKind::Hut { way: 0 };
-        hs[3].kind = HoldingKind::Dam { dam: 0 };
-        let names = holding_names(&hs);
-        assert_eq!(
-            names,
-            ["Act 1", "Beacon", "Hut (hidden way)", "Dam", "The keep"]
-        );
-        hs[0].kind = HoldingKind::Beacon;
-        assert_eq!(holding_names(&hs)[..2], ["Beacon A", "Beacon B"]);
-        assert_eq!(
-            kind_name(HoldingKind::Hut { way: 1 }, Some('B')).as_deref(),
-            Some("Hut B (hidden way)")
-        );
-        assert_eq!(kind_name(HoldingKind::Ground, None), None);
     }
 
     #[test]
