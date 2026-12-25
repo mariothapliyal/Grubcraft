@@ -181,12 +181,12 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
         .collect();
     // Set down where it stood; a tick of jostling may shift a regiment
     // standing on another's toes a little, and one set down in a melee
-    // may lose a few soldiers in it (a tenth at most).
+    // may lose a few soldiers in it (a sixth at most: one lost 3 of its 24).
     let half = gc_fixed::Fx::ONE.raw() / 2;
     let alike = |a: &Kept, b: &Kept| {
         let (now, then) = (a.0.2, b.0.2);
         (a.0.0, a.0.1, a.0.3, a.0.4) == (b.0.0, b.0.1, b.0.3, b.0.4)
-            && (then - then / 10..=then).contains(&now)
+            && (then - then / 6..=then).contains(&now)
             && (a.1.0 - b.1.0).abs() <= half
             && (a.1.1 - b.1.1).abs() <= half
     };

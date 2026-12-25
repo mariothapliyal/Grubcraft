@@ -31,6 +31,7 @@ use super::saboteurs::Saboteurs;
 use super::scout::Scout;
 use super::sovereign::{self, PushPhase};
 use super::spymaster::{Sighted, WORKS_REACH, enemy_buildings, fights, friendly, unit_of};
+use super::steward::siegework;
 use super::storm::{self, Storm};
 use super::walls;
 use super::wallwatch::Wallwatch;
@@ -39,7 +40,7 @@ use super::{Sense, march_load, spymaster};
 use crate::captain::{Captain, Ctx};
 use crate::difficulty::Knobs;
 use crate::hazards::Hazards;
-use crate::orders::{Act, Orders, ROUTINE, Want, brigade_group};
+use crate::orders::{Act, Orders, ROUTINE, Want, brigade_group, siege_group};
 use crate::perception::{Class, Perception, Seen, right_of, to_fx_vec, v2};
 use crate::personality::Personality;
 use crate::river::Crest;
@@ -147,6 +148,10 @@ const ALL_HANDS: f32 = 0.5;
 /// and of the places round the ground: above [`ROUTINE`], which waits on
 /// orders a long fight keeps spending.
 const PRESSING: u8 = 2;
+/// The groups of those sent back to refill, one for each reinforcement
+/// point: spots this near each other, in tiles, are by the same one.
+const REFILLING: u32 = 0x1000_0000;
+const SAME_POINT: f32 = 24.0;
 /// Regiments farther than this from the ground they hold march up to it
 /// as one body before each takes its place, in tiles.
 const RING_NEAR: f32 = ENGAGE;
@@ -1731,8 +1736,14 @@ impl Marshal {
     }
 
     /// Each regiment refilling that isn't in reach of a reinforcement
-    /// point yet marches to the nearest one.
+    /// point yet marches to the nearest one. Those bound for the same one go
+    /// on one order, as a player boxes the cut-up ones and sends them back
+    /// together, and it doesn't wait on the attention routine orders leave
+    /// in hand. (An order apiece, and routine, they never got one while a
+    /// battle went on: twenty beaten regiments stood where they had stopped
+    /// running for the rest of a Siege, holding a third of its supply.)
     fn send_to_reinforce(&mut self, s: &Sense, army: &[&Seen]) {
+        let mut points: Vec<Vec2> = Vec::new();
         for r in army.iter().filter(|r| self.mending.contains(&r.handle)) {
             // The undead refill by a Reliquary (see `gc_sim::tithe`).
             if s.world.refills_here(r.handle) {
@@ -1741,17 +1752,22 @@ impl Marshal {
             let Some(spot) = s.world.refill_spot(r.handle) else {
                 continue;
             };
+            let to = s.terrain.clamp(v2(spot), 2.0);
+            let point =
+                (points.iter().position(|p| p.distance(to) <= SAME_POINT)).unwrap_or_else(|| {
+                    points.push(to);
+                    points.len() - 1
+                });
             self.wants.push(Want {
                 regiment: r.handle,
                 act: Act::Move {
-                    to: s.terrain.clamp(v2(spot), 2.0),
+                    to,
                     facing: None,
                     pace: s.view.pace(r),
                     hunt: false,
                 },
-                priority: ROUTINE,
-                // Each to its own spot: an order of its own.
-                group: 0,
+                priority: PRESSING,
+                group: REFILLING + point as u32,
             });
         }
     }
@@ -2464,7 +2480,10 @@ impl Marshal {
                         regiment: r.handle,
                         act,
                         priority: 2,
-                        group: 0,
+                        group: match act {
+                            Act::Siege(t) => siege_group(t),
+                            _ => 0,
+                        },
                     });
                 }
                 Some(_) => {}
@@ -3436,10 +3455,12 @@ fn dares_retake(s: &Sense, army: &[&Seen], at: Vec2) -> bool {
 /// Where the army gathers in a Siege (docs/48, stage 5): at the front,
 /// not at home, so what it trains joins it there. An attacker gathers at
 /// the holding its side holds nearest the ground it fights for next (its
-/// forward camp); a defender at its line, the holding of the innermost
-/// acts' outermost it still holds (the first act is left to delay with its
-/// forts), the one nearest the attackers. `None` before an attacker holds
-/// anything, or outside a Siege.
+/// forward camp) that is clear of the fortress's works, or at a camp on
+/// the road there when that is far off (see
+/// [`siegework::camp_on_the_way`]); a defender at its line, the holding of
+/// the innermost acts' outermost it still holds (the first act is left to
+/// delay with its forts), the one nearest the attackers. `None` before an
+/// attacker holds anything, or outside a Siege.
 fn siege_rally(s: &Sense) -> Option<Vec2> {
     let siege = s.world.siege_view()?;
     let holdings = s.world.holdings();
@@ -3451,7 +3472,13 @@ fn siege_rally(s: &Sense) -> Option<Vec2> {
     };
     let at = if siege.attacks(s.party) {
         let next = v2(ground(s)?.at);
-        held().min_by(nearest(next))?.at
+        let clear = held().filter(|h| siegework::clear_of_works(s, v2(h.at)));
+        let held = v2(clear
+            .min_by(nearest(next))
+            .or_else(|| held().min_by(nearest(next)))?
+            .at);
+        let camp = siegework::camp_on_the_way(s, held, next).unwrap_or(held);
+        return Some(s.terrain.clamp(camp, 4.0));
     } else {
         let first = holdings.iter().map(|h| h.act).min()?;
         let foes: Vec<&Seen> = (s.view.regiments.iter()).filter(|r| is_foe(s, r)).collect();

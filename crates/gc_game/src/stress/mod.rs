@@ -43,6 +43,7 @@ mod crossing;
 mod dam_burst;
 mod dam_walkway;
 mod draw_the_road;
+mod drawn;
 mod dropped;
 mod evolve_tithe;
 mod forest;
