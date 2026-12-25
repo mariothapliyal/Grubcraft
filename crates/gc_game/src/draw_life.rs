@@ -45,6 +45,7 @@ impl Running {
         let viewer = self.sandbox.side;
         let (prev, alpha, world, parties) =
             (&self.prev_positions, self.alpha, &self.world, &self.parties);
+        let decks = &self.decks;
         let banners = world
             .regiments
             .iter()
@@ -54,6 +55,9 @@ impl Running {
             .filter_map(|r| {
                 let model = banner_model(r.morale)?;
                 let (pos, facing) = drawn_pose(prev, alpha, &r);
+                // On a bridge, planted in its deck.
+                let ground = ground_of(map, pos);
+                let foot = ground + decks.raise(pos, ground);
                 let turn = scenery::turn_of(facing);
                 let team = color_of(parties, r.owner);
                 let tint = match r.morale {
@@ -64,7 +68,7 @@ impl Running {
                 };
                 Some(scenery::Extra {
                     model,
-                    at: Vec3::new(pos.x, ground_of(map, pos), pos.y),
+                    at: Vec3::new(pos.x, foot, pos.y),
                     turn,
                     scale: 1.0,
                     tint,
