@@ -13,27 +13,27 @@ const TICKS: u32 = 2_400; // two minutes of game time
 
 /// Expected state hash every 600 ticks (30 s of game time).
 const GOLDEN: [(u32, u64); 4] = [
-    (600, 0x4c080ab7a9029224),
-    (1200, 0x424603624344e333),
-    (1800, 0x0530c2eb5012f204),
-    (2400, 0xf93e933636b24a77),
+    (600, 0xca7ae95da8c916d6),
+    (1200, 0xc1534f4a46ddba75),
+    (1800, 0xd62965721e407940),
+    (2400, 0x36eb3fca7ded57b8),
 ];
 
 /// The same drill on the ridged test map, where most orders need routes.
 const GOLDEN_RIBS: [(u32, u64); 4] = [
-    (600, 0xf7a5fa0c1901fed3),
-    (1200, 0xd0947448b62cb527),
-    (1800, 0xf1137a1715dd5ce6),
-    (2400, 0x08ef8d401d177288),
+    (600, 0x641b2e62168a17f7),
+    (1200, 0x888ab7c63ceda7e0),
+    (1800, 0xe9bffed684d7e382),
+    (2400, 0xe517cef4e8512655),
 ];
 
 /// The same drill on terraced, river-cut ground, where high ground and
 /// fords change the fighting.
 const GOLDEN_GROUND: [(u32, u64); 4] = [
-    (600, 0x26ffe280de5e62b8),
-    (1200, 0x177bdee142cc7517),
-    (1800, 0x9a044076fd8cf686),
-    (2400, 0xad80fbb09e4d0189),
+    (600, 0x1779510cdc1fc155),
+    (1200, 0x63e50e6e9aded71d),
+    (1800, 0x503bf5c61af038e2),
+    (2400, 0x7a9c1070d2905232),
 ];
 
 /// Terraces a little under a tile high, every 16 tiles, crossed by shallow

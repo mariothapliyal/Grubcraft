@@ -474,7 +474,7 @@ fn the_concord_trades_for_its_grub() {
             .iter()
             .find(|u| u.name() == "Caravan")
             .unwrap();
-        assert_eq!((caravan.trade_base, caravan.trade_tenths), (37, 11));
+        assert_eq!((caravan.trade_base, caravan.trade_tenths), (50, 6));
         assert_eq!(caravan.faction(), Faction::CarrionConcord);
     });
 }

@@ -711,7 +711,7 @@ fn unit_flag_text(f: Flag) -> Option<&'static str> {
 pub(crate) fn fight_kind_name(kind: FightKind) -> &'static str {
     match kind {
         FightKind::Spears => "Spears",
-        FightKind::Swarm => "Swarms and light foot",
+        FightKind::Swarm => "Light foot",
         FightKind::Swords => "Heavy foot",
         FightKind::Shooters => "Shooters",
         FightKind::Horse => "Cavalry",
@@ -2149,7 +2149,7 @@ mod tests {
             .collect();
         assert_eq!(evo.len(), 4);
         let spit = evo.iter().find(|u| u.name == "Spitters").unwrap();
-        assert_eq!(spit.cost, "50 Grub, 15 Marrow, 15 s in the cocoon");
+        assert_eq!(spit.cost, "30 Grub, 15 Marrow, 15 s in the cocoon");
         // A unit.
         let yari = find(&d, 0, false, "Yari Ashigaru");
         assert_eq!(fact_of(&yari.facts, "Cost"), "120 Grub");

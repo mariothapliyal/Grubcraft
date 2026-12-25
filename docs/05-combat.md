@@ -317,8 +317,8 @@ Before the lines meet, each side may send out its best fighter to duel the other
 | Kind | Who | Beats | Falls to |
 |---|---|---|---|
 | Spears | Weapons with reach, no armour (Yari Ashigaru, Bone Pikes, Mantid Reapers) | Horse, monsters | Swords |
-| Swords | Armoured foot (Katana Samurai, Chitin Guard, Gravewardens) | Spears, swarms | Shooters, monsters |
-| Swarms | Unarmoured foot with short weapons (Skitterlings, Shardlings, Burrowers) | Shooters | Swords, monsters |
+| Swords ("Heavy foot" in the game) | Armoured foot (Katana Samurai, Chitin Guard, Gravewardens) | Spears, swarms | Shooters, monsters |
+| Swarms ("Light foot" in the game) | Unarmoured foot with short weapons (Skitterlings, Shardlings, Burrowers) | Shooters | Swords, monsters |
 | Shooters | Unarmoured troops who shoot (Yumi Ashigaru, Prism Lancers, Crossbow Auditors, Spitters) | Swords, monsters | Swarms, horse |
 | Horse | Armoured troops at 5 tiles a second or more | Shooters | Spears |
 | Monsters | The Monster class | Swords, swarms | Spears, shooters |

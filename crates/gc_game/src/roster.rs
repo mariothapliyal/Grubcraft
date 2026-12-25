@@ -203,7 +203,10 @@ mod tests {
             field_points(data.conquest_units, u)
         };
         assert_eq!(price("Yari Ashigaru"), 360);
-        assert_eq!(price("Katana Samurai"), 720);
+        assert_eq!(price("Katana Samurai"), 900);
+        // An evolved regiment costs what it grew from too.
+        assert_eq!(price("Mantid Reapers"), 540 + price("Chitin Guard"));
+        assert_eq!(price("Climbing Hulk"), 0, "no walls to climb");
         assert_eq!(price("Hands"), 0, "workers stay home");
         assert_eq!(
             price("Spectral Samurai"),

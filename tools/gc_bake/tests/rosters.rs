@@ -49,8 +49,9 @@ fn check_ability(file: &str, owner: &str, a: &Ability) {
 fn supply_range(class: Class) -> std::ops::RangeInclusive<u8> {
     match class {
         Class::Worker => 1..=1,
-        Class::Light => 2..=3,
-        Class::Spear | Class::Ranged => 3..=4,
+        Class::Light => 3..=4,
+        Class::Spear => 4..=5,
+        Class::Ranged => 4..=4,
         Class::Heavy => 4..=5,
         Class::Cavalry => 5..=5,
         Class::Air => 3..=3,
@@ -163,11 +164,11 @@ fn rosters_follow_the_design_rules() {
                     "{at}: only workers build"
                 );
             }
-            // Only the Concord's Caravan trades, for 37 Grub and 1.1 a tile.
+            // Only the Concord's Caravan trades, for 50 Grub and 0.6 a tile.
             let caravan = faction == FactionDef::CarrionConcord && u.stats.name == "Caravan";
             assert_eq!(
                 u.trade.as_ref().map(|t| (t.base, t.per_tile_tenths)),
-                caravan.then_some((37, 11)),
+                caravan.then_some((50, 6)),
                 "{at}: trade"
             );
             assert!(!u.abilities.is_empty(), "{at}: no abilities");

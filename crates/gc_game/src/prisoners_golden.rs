@@ -1,7 +1,7 @@
 //! The prisoners golden replay (`replays/conquest-prisoners-1v1.gcr`): four
 //! minutes of Conquest on Ribcage Pass between a scripted Ember Clans side
 //! and a scripted Brood side (docs/45). The host raises a regiment of
-//! Skitterlings for the Brood midway, alone, and Mounted Samurai and Yari
+//! Skitterlings for the Brood midway, alone, and two of Mounted Samurai
 //! for the Clans a little way off; the Clans hunt the Skitterlings until
 //! they give themselves up, and then the Brood buys them back (`Ransom`,
 //! replay format 60). Twice more the host raises Skitterlings midway and
@@ -121,7 +121,9 @@ impl Script {
                 ));
             }
         }
-        if matches!(self.phase, 1 | 3) && t == self.raise_at {
+        // The first lot again, when it was cut down to the last man.
+        let again = self.phase == 0 && t > RAISE_AT;
+        if (again || matches!(self.phase, 1 | 3)) && t == self.raise_at {
             let prey = open(self.middle, &[]);
             out.push(order(1, spawn(ids.prey, prey)));
             // Each lot wears its hunters out: fresh ones for the next.
@@ -131,7 +133,9 @@ impl Script {
                 taken.push(at);
                 out.push(order(0, spawn(unit, at)));
             }
-            self.phase += 1;
+            if !again {
+                self.phase += 1;
+            }
         }
         // The hunters stay on the Skitterlings while they run, until they
         // give up (an attack-move: a hunter that has lost sight of them may
@@ -168,8 +172,8 @@ impl Script {
         };
         let lost = (world.regiments.iter())
             .all(|r| r.owner != 1 || r.unit != ids.prey || !near(r.position));
-        if matches!(self.phase, 2 | 4) && !held && lost && t > self.raise_at + 1 {
-            (self.phase, self.raise_at) = (self.phase - 1, t + NEXT_PREY);
+        if hunting && !held && lost && t > self.raise_at.max(RAISE_AT) + 1 {
+            (self.phase, self.raise_at) = (self.phase.saturating_sub(1), t + NEXT_PREY);
         }
         match self.phase {
             // The Brood buy the first back.
@@ -235,7 +239,7 @@ pub fn record() -> Replay {
     let mut script = Script {
         ids: Ids {
             prey: real.unit("Skitterlings"),
-            hunters: [real.unit("Mounted Samurai"), real.unit("Yari Ashigaru")],
+            hunters: [real.unit("Mounted Samurai"); 2],
             plot: real.building("Ancestor Shrine"),
             house: real.building("Farmstead"),
         },

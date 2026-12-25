@@ -147,7 +147,10 @@ fn some_blows_and_volleys_are_made_for_a_target() {
 /// fights alone counters nobody.
 #[test]
 fn a_regiment_hits_the_kind_it_beats_harder() {
-    let spears = foot();
+    let spears = UnitStats {
+        reach: true,
+        ..foot()
+    };
     let swords = UnitStats {
         reach: false,
         tricks: tricks::ARMOURED,
