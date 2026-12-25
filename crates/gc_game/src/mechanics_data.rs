@@ -705,12 +705,10 @@ fn hamlets_entry() -> GuideEntry {
         "Hamlets",
         "World, Conquest",
         "M4",
-        "Grubfolk hamlets are places, not scenery: a garrison, a store and a mind about you. \
-         Villages are small, Towns bigger, and the Bazaar the richest. They trade, hire out troops, \
-         sell rumours and items, and remember how you treat them. They only fight those they have \
-         turned Hostile to. Select a hamlet to open its parley panel. The villagers show how it counts you: friends are \
-         waved at, strangers looked over, enemies run from. Ask one about trouble, and they mark on \
-         the map what you could do for them.",
+        "Grubfolk hamlets are places, not scenery: a garrison, a store and a mind about you. They \
+         trade, hire out troops, sell rumours and items, and fight only those they are Hostile to. \
+         Their people wave at friends, look strangers over and run from enemies. Ask one about \
+         trouble, and they mark on the map what you could do for them.",
         f,
         "The market, Mercenaries, Reputation, Raiding and ruin",
     )
