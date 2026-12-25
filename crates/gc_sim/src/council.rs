@@ -478,15 +478,15 @@ impl World {
                     }
                 }
                 Move::Masons if since.is_multiple_of(TICKS_PER_SECOND) => {
-                    self.masons_work(u.by, u.at)
+                    self.masons_work(u.by, u.at);
                 }
-                Move::Mine if since.is_multiple_of(TICKS_PER_SECOND) => {
-                    if self.countermined(u.by, u.at) {
-                        u.dug += 1;
-                        if u.dug >= COUNTERMINE_SECS {
-                            self.events.hamlet(Event::MineFoiled { at: u.at });
-                            return false;
-                        }
+                Move::Mine
+                    if since.is_multiple_of(TICKS_PER_SECOND) && self.countermined(u.by, u.at) =>
+                {
+                    u.dug += 1;
+                    if u.dug >= COUNTERMINE_SECS {
+                        self.events.hamlet(Event::MineFoiled { at: u.at });
+                        return false;
                     }
                 }
                 _ => {}

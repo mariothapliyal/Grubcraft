@@ -100,6 +100,7 @@ sees last tick's.
 
 ### Siege
 - `siege.rs` (`Siege`, holdings, beats, war chest, `siege_allows`), `siege_kit.rs` (engines),
+  `council.rs` (the war council's great moves, `Command::Council`),
   `siege_beats.rs` (beacons, hidden ways, dam holdings). Most kit rules apply only in a Siege: the engines
   are given to combat by `World::siege`, so a Clans Battering Ram in plain Conquest is an ordinary Siege-class unit.
 

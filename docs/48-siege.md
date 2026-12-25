@@ -81,6 +81,35 @@ An act is not a wall that opens: the attackers may go for any holding at any tim
 
 **Siege-only switches:** no gathering, creeps, hamlets, companies or Titan Events; no Ransom or Execute (main buildings hold prisoners today). Prisoners are still taken and show on the result card.
 
+## The war council
+
+*Built 2026-12-25 (Mario: "take it to the next level").* The war chest buys more than regiments. Under the Siege panel each side has four **great moves**. Both sides are told of every call, and its ring lies on the ground for all to see, so each one is a question the other side can answer.
+
+| Side | Move | Price (Grub, Marrow) | Again after | What it does |
+|---|---|---|---|---|
+| Attackers | **Bombardment** | 3,500, 400 | 150 s | 6 s after the call, 24 stones fall for 12 s on a circle 7 tiles round the point: 30 hit points to each regiment and 220 to each building where one lands, friend or foe. Main buildings take none. |
+| Attackers | **Mine** | 2,500, 200 | 180 s | After 45 s the wall pieces within a tile of the point fall. Defending foot on the ground within 4 tiles of it for 10 s in all break in and stop it. |
+| Attackers | **Fresh host** | 6,000, 600 | 300 s | 4 regiments come at the foremost holding, over the supply cap if need be. |
+| Attackers | **Great assault** | 2,000, 300 | 240 s | For 45 s regiments within 24 tiles of the point can't rout and march 25% faster. |
+| Defenders | **Arrow storm** | 3,000, 300 | 150 s | 6 s after the call, 22 hit points a second for 10 s to every enemy regiment in a circle of 7 tiles. Engines take a fifth, buildings none. |
+| Defenders | **Masons** | 2,500, 200 | 150 s | For 20 s, standing walls, gates and towers within 12 tiles mend 2% a second, half that with an enemy close. What has fallen stays down. |
+| Defenders | **Townsfolk** | 5,000, 400 | 300 s | 3 regiments muster in the keep (at the hall once the keep is lost), over the supply cap if need be. |
+| Defenders | **Stand fast** | 2,000, 300 | 240 s | Broken regiments within 24 tiles of the point rally, and for 45 s none there can rout. |
+
+An aimed move needs one of the side's regiments or holdings within 24 tiles of its point. Every price and strength is a first pass. The rules are `gc_sim::council`, the buttons and effects `gc_game/src/council_ui.rs`.
+
+**Acts fall for good.** Once the attackers hold ground of an act, and the defenders neither hold nor are taking any of it, for 20 s, the act falls: its ground is locked to the attackers, ground nobody took goes with it (with the time it would have added), and the defenders fight for the next act.
+
+**Extra time.** When the clock runs out with attackers in the keep the Siege goes on, 5 minutes at most, until they hold it or are driven out.
+
+### Real use
+
+- **Six seconds of warning** is enough for a regiment on open ground to walk out of a circle of 7 tiles, and too little for a jam at a gate or a file on a ladder. So stones and arrows punish crowds, and answer a siege column at a gate or a block plugging a breach. The caller's own men are hurt by their own stones, so a bombardment opens an assault and can't cover one.
+- **A mine** makes a gap a column can walk through where no engine could reach, once its 45 s are up. A single regiment of foot answers it, which draws a regiment off the walls: regiments on a walkway don't dig, only those on the ground beside it.
+- **The hosts** come as formed regiments on free ground beside their point, and walk from there: townsfolk leave the keep by its gate as any army does.
+- **Masons and stones** meet at the wall: a bombardment breaks a stretch the masons can hold up if they are called before it falls.
+- Checked by the stress scenario `siege-council` and by the played matches of `siege-match`, where computer players must use both sides' councils.
+
 ## The five set maps
 
 Each is a hand-written map (the `data/maps/*.ron` format, with the additions in [stage 2](#stage-2--the-map-format-and-the-first-map-map-tools)), asymmetric, with the attackers' camp on one side and the defenders' land on the other. Each has a story, strategic terrain, at least three ways at its outer works, and objectives in acts. Names are Grubcraft's own: the story is inspired by real and famous sieges, never copied from one.
@@ -232,6 +261,7 @@ Siege lives or dies on its AI. Each sim stage gives the computer players enough 
 - **Map knowledge:** each set map writes its routes as chains of waypoints (the ways at each act, with their widths) and its beats. The AI marches a route leg by leg as a player draws a road, since the route search alone always picks the cheapest way, and it reads the beats as the map's plan, so it doesn't have to discover a goat track or a dam's use from the ground alone. The Steward gets a Siege economy (spend the war chest; no gathering), since today it assumes gathering.
 - **The besieger:** picks a main route and one or two threats from the map's routes (cheapest ground, fewest towers covering it, weakest wall, weather), takes holdings in order of what they open, builds a forward camp at each, sends a raid round a hidden way once found, uses the dam or the Sternum when the map has one, brings wall-breakers onto the towers covering its main stretch before the stretch itself, rams with escorts at the gate, ladders and towers at once to stretch the garrison, and feeds breaches from reserves. Against a relief army it turns a line to face it.
 - **The defender:** holds act 1 to delay, not to the death, and falls back in good order when a holding is lost; mans each sector by threat with a reserve on the wall street; plugs breaches with spears matching their width; braces a gate a ram comes at; lights the beacon; sallies with cavalry against unescorted engines and ramp builders; opens the spillway on an army in the fords; falls back to act 3 when act 2 has two breaches it can't hold.
+- **The war council** (`conquest/steward/council.rs`, built 2026-12-25). A computer player calls a move when it would do something: stones or arrows on three or more enemy regiments together with none of its own near, stones on works its army stands before, a mine where no foot guards the wall, the masons for a battered stretch, an assault as its army comes up to its goal, a stand when regiments break round it, a host when it is thin after a ring fell. It walks idle regiments out from under a warning, and sends up to two regiments of foot to dig at a mine under its wall. It gives up ground of an act that has fallen.
 - **No rehearsal yet.** The battle Warlord rehearses in a fork of the sim, but a fork carries no buildings (`fork.rs` sets `conquest: None`), so it can't rehearse a siege. Siege AI scores its plans without forking.
 
 **Done means:** two General computer players finish every set map, with the attackers winning 40% to 60% of games on each map averaged over faction pairs (no single pair outside 25% to 75%), and no engine standing idle for more than 60 s.
@@ -432,7 +462,7 @@ Stage 1a, then 1b. Stage 2 starts with stage 1a (the rivers come first and need 
 ### Later, with their own plans
 
 - **Last Stand** (the roadmap's Co-op Siege): players hold a set map's town together against Titan-spawn waves.
-- **Mines and sappers,** and gatehouse oil.
+- **Gatehouse oil.** (Mines were built with [the war council](#the-war-council).)
 - **Restage a siege** from Conquest, and the campaign's stronghold battles (both need the setup command to carry hit points, a sim change).
 - **Forks with buildings,** so the Warlord can rehearse a siege.
 - **The kit in Conquest,** if Mario wants it.

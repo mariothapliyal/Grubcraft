@@ -4,7 +4,8 @@
 //! them (war chest, tier 2, bases, first armies, the defenders' walls and
 //! towers), then scripted: the defender lights the beacon at once, the
 //! attackers' army marches on the beacon's holding, and the relief army
-//! the beacon called comes in at the map's edge and marches its road.
+//! the beacon called comes in at the map's edge and marches its road. On the
+//! way both sides call on their war council.
 //!
 //! To record it again (only when the script or the data change what it
 //! does; a simulation change that only moves the hashes is blessed
@@ -17,6 +18,7 @@
 use gc_data::Faction;
 use gc_fixed::Fx;
 use gc_replay::{Recorder, Replay};
+use gc_sim::council::Move;
 use gc_sim::events::Event;
 use gc_sim::{Command, PlayerCommand, PlayerId, TICKS_PER_SECOND, World};
 
@@ -36,6 +38,9 @@ const DEFENDER: PlayerId = 1;
 const MINUTES: u32 = 7;
 const LIGHT_AT: u32 = 5 * TICKS_PER_SECOND;
 const MARCH_AT: u32 = 10 * TICKS_PER_SECOND;
+/// When both sides call on their war council: a host each, and a storm of
+/// stones and one of arrows on the ground they fight for.
+const COUNCIL_AT: u32 = 180 * TICKS_PER_SECOND;
 
 /// Both sides' orders this tick.
 fn script(world: &World, kit: &Kit, out: &mut Vec<PlayerCommand>) {
@@ -46,9 +51,24 @@ fn script(world: &World, kit: &Kit, out: &mut Vec<PlayerCommand>) {
             command: Command::LightBeacon { beacon: 0 },
         });
     }
+    let beacon = world.siege_beacons()[0].setup.holding;
+    let target = world.holdings()[usize::from(beacon)].at;
+    let calls = [
+        (ATTACKER, Move::FreshHost),
+        (DEFENDER, Move::Townsfolk),
+        (ATTACKER, Move::Bombardment),
+        (DEFENDER, Move::ArrowStorm),
+    ];
+    for (k, (player, what)) in calls.into_iter().enumerate() {
+        if t == COUNCIL_AT + k as u32 * TICKS_PER_SECOND {
+            let command = Command::Council {
+                what: what as u8,
+                at: target,
+            };
+            out.push(PlayerCommand { player, command });
+        }
+    }
     if t == MARCH_AT {
-        let beacon = world.siege_beacons()[0].setup.holding;
-        let target = world.holdings()[usize::from(beacon)].at;
         let army = (world.regiments.iter())
             .filter(|r| r.owner == ATTACKER && r.unit != kit.worker)
             .map(|r| r.handle);
@@ -107,7 +127,7 @@ pub fn record() -> Replay {
     replay.note = format!(
         "{NAME}: Siege recorded from gc_game's siege_golden.rs, seed {SEED}, Conquest map \
          {CHOICE}; Ember Clans attacking the Carrion Concord's fortress: the \
-         beacon lit, the attack on its holding, the relief army coming; scripted, {MINUTES} minutes"
+         beacon lit, the attack on its holding, the relief army coming, four moves of the war council; scripted, {MINUTES} minutes"
     );
     replay
 }

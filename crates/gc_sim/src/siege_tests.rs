@@ -854,10 +854,12 @@ fn the_clock_waits_while_the_attackers_are_in_the_keep() {
     w.hurt(i, 100_000);
     run(&mut w, 1, &mut log);
     assert_eq!(w.verdict().map(|v| v.by), Some(Win::Clock));
-    assert!(
-        EXTRA_SECS > KEEP_HOLD_SECS,
-        "room for a hold begun at the end"
-    );
+    const {
+        assert!(
+            EXTRA_SECS > KEEP_HOLD_SECS,
+            "room for a hold begun at the end"
+        );
+    }
 }
 
 #[test]
