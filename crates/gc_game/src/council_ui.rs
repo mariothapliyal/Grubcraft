@@ -71,7 +71,7 @@ pub fn name(what: Move) -> &'static str {
         Move::GreatAssault => "Great assault",
         Move::ArrowStorm => "Arrow storm",
         Move::Masons => "Masons",
-        Move::Townsfolk => "Townsfolk to arms",
+        Move::Townsfolk => "Townsfolk",
         Move::StandFast => "Stand fast",
     }
 }

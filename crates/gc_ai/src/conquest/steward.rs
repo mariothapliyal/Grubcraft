@@ -2078,12 +2078,9 @@ impl Steward {
     }
 
     /// Whether its level's pace lets it train a regiment of `supply` now
-    /// (see [`super::pace`]). A Siege's war chest sets the pace of both its
-    /// sides.
+    /// (see [`super::pace`]).
     fn may_levy(&self, s: &Sense, supply: u8) -> bool {
-        s.plan.pace.levy.is_none()
-            || siegework::side(s).is_some()
-            || self.leave.allows(supply.into())
+        s.plan.pace.levy.is_none() || self.leave.allows(supply.into())
     }
 
     /// Whether it must build up its army before anything else: for a level
