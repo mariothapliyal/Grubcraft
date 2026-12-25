@@ -98,7 +98,7 @@ An act is not a wall that opens: the attackers may go for any holding at any tim
 
 An aimed move needs one of the side's regiments or holdings within 24 tiles of its point. Every price and strength is a first pass. The rules are `gc_sim::council`, the buttons and effects `gc_game/src/council_ui.rs`.
 
-**Acts fall for good.** Once the attackers hold ground of an act, and the defenders neither hold nor are taking any of it, for 20 s, the act falls: its ground is locked to the attackers, ground nobody took goes with it (with the time it would have added), and the defenders fight for the next act.
+**Acts fall for good.** Once the attackers hold half an act's ground or more, and the defenders neither hold nor are taking any of it, the act falls: its ground is locked to the attackers, and ground nobody took goes with it (with the time it would have added). The defenders fall back in good order: their broken regiments rally and none rout for 20 s.
 
 **Extra time.** When the clock runs out with attackers in the keep the Siege goes on, 5 minutes at most, until they hold it or are driven out.
 

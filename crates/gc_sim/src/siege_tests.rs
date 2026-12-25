@@ -1009,3 +1009,31 @@ fn ground_nobody_holds_goes_with_the_act_and_adds_its_time() {
     let added = w.siege_view().unwrap().clock_end.unwrap() - end;
     assert_eq!(added, 2 * ADD_SECS * TICKS_PER_SECOND);
 }
+
+#[test]
+fn an_act_stands_until_the_attackers_hold_half_its_ground() {
+    let open = |x| HoldingSetup {
+        at: at((x, 100)),
+        act: 1,
+        last: false,
+        adds_time: false,
+        holder: None,
+        kind: HoldingKind::Ground,
+    };
+    let holdings = [open(20), open(32)];
+    let mut w = world_with(
+        crate::Ground::FLAT,
+        &Beats {
+            holdings: &holdings,
+            ..Beats::default()
+        },
+    );
+    let mut log = Vec::new();
+    spawn(&mut w, A, SOLDIERS, FIELD.0 + 2, FIELD.1);
+    run(&mut w, u32::from(TAKE_SECS) + 1, &mut log);
+    assert_eq!(w.siege_view().unwrap().acts_fallen, 0, "one of three");
+    spawn(&mut w, A, SOLDIERS, 21, 100);
+    run(&mut w, u32::from(TAKE_SECS) + 1, &mut log);
+    let locked = w.holdings().iter().filter(|h| h.locked).count();
+    assert_eq!(locked, 3, "two of three taken: all of it falls");
+}

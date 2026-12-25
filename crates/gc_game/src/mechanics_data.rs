@@ -1430,8 +1430,8 @@ fn siege_entry() -> GuideEntry {
         &mut f,
         "Acts",
         format!(
-            "Hold an act's ground with no defender on it or taking it and in {} it falls: it \
-             can't be retaken",
+            "Once the attackers hold half an act's ground and the defenders none, it falls: \
+             it can't be retaken. The defenders rally, and none of them rout for {}",
             secs(siege::FALL_BACK_SECS)
         ),
     );

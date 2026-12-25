@@ -833,8 +833,8 @@ impl crate::World {
         keep
     }
 
-    /// The next act falls once the attackers hold ground of it and the
-    /// defenders none: for good.
+    /// The next act falls, for good, once the attackers hold half its ground
+    /// or more and the defenders neither hold nor are taking any.
     fn acts_fall(&mut self) {
         let Some(siege) = &mut self.siege else { return };
         let act = siege.acts_fallen + 1;
@@ -858,6 +858,10 @@ impl crate::World {
             (h.holder.into_iter().chain(taking)).any(|p| siege.defends(p))
         };
         if of_it().any(defended) {
+            return;
+        }
+        let held = of_it().filter(|h| h.holder.is_some()).count();
+        if held * 2 < of_it().count() {
             return;
         }
         // Whoever took ground of it last also gets what nobody held.
