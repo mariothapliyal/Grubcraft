@@ -18,10 +18,9 @@ jobs:
         run: |
           Expand-Archive target/Grubcraft-Windows.zip -DestinationPath target/smoke
           $env:SMOKE_HIDDEN_FRAMES = '0'
-          $env:GC_UP_OLD = '1'
-          echo '=== OLD'
-          python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 2
-          Remove-Item env:GC_UP_OLD
-          echo '=== NEW'
-          python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 2
+          foreach ($k in '32768', '4096', '512') {
+            $env:GC_UP_CHUNK_KB = $k
+            echo "=== chunks of $k KB"
+            python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 2
+          }
           exit 0
