@@ -101,7 +101,12 @@ fi
 
 if $quick; then
   crates=$(grep -oE '^(crates|tools)/[^/]+/' <<<"$changed" | cut -d/ -f2 | sort -u \
-    | while read -r c; do [ -f "crates/$c/Cargo.toml" ] || [ -f "tools/$c/Cargo.toml" ] && echo "$c"; done || true)
+    | while read -r c; do
+        # (A tool with a workspace of its own is not one of the game's crates.)
+        for toml in "crates/$c/Cargo.toml" "tools/$c/Cargo.toml"; do
+          if [ -f "$toml" ] && ! grep -q '^\[workspace\]' "$toml"; then echo "$c"; fi
+        done
+      done || true)
   if [ -n "$crates" ]; then
     step "Tests of the changed crates: $(echo $crates)"
     run cargo test $(printf -- '-p %s ' $crates)

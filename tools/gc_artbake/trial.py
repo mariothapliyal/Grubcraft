@@ -57,6 +57,9 @@ CALLED = {
     "ember/bridge": "Timber Bridge", "ember/weir": "Stone Weir", "ember/earth-ramp": "Earth Ramp",
     "concord/bridge": "Bone Causeway", "concord/weir": "Ossuary Dam", "concord/earth-ramp": "Bone Ramp",
     "concord/stakes": "Bone Stakes", "concord/barricade": "Coffin Barricade", "ember/barricade": "Cart Barricade",
+    # (What `bridge_kit.rs` puts on every bridge of theirs.)
+    "ember/bridge-heads": "Bridge", "brood/bridge-heads": "Chitin Span",
+    "choir/bridge-heads": "Glass Span", "concord/bridge-heads": "Bone Causeway",
 }
 LOOKS = {
     "run-a": "", "end": "end-post", "broken": "cracked", "run-broken": "cracked",
