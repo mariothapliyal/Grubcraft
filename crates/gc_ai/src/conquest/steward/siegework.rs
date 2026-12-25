@@ -124,21 +124,27 @@ pub(super) fn under_towers(s: &Sense, p: Vec2) -> bool {
 /// line of the bailey wall: nearest the next ground, it was where the army
 /// gathered, under the wall, and it lost several armies there.)
 pub(in crate::conquest) fn clear_of_works(s: &Sense, p: Vec2) -> bool {
-    !under_towers(s, p)
-        && s.world.structures().is_none_or(|st| {
-            !st.iter().any(|v| {
-                s.view.rival(s.party, v.owner)
-                    && v2(v.centre()).distance(p) <= WALL_CLEAR
-                    && (st.buildings().get(usize::from(v.building)))
-                        .is_some_and(|b| b.flags & (LINE | GATE) != 0)
+    !under_towers(s, p) && !enemy_walls(s).any(|w| w.distance(p) <= WALL_CLEAR)
+}
+
+/// Where each piece of the enemy's walls and gates stands.
+fn enemy_walls<'a>(s: &'a Sense) -> impl Iterator<Item = Vec2> + 'a {
+    s.world.structures().into_iter().flat_map(move |st| {
+        (st.iter())
+            .filter(|v| s.view.rival(s.party, v.owner))
+            .filter(|v| {
+                (st.buildings().get(usize::from(v.building)))
+                    .is_some_and(|b| b.flags & (LINE | GATE) != 0)
             })
-        })
+            .map(|v| v2(v.centre()))
+    })
 }
 
 /// Where a besieger whose nearest ground, `held`, is a long march from the
 /// ground it fights for next, `next`, makes its camp: on the road between
-/// them, [`CAMP_OUT`] short of the fortress. `None` when `held` is near
-/// enough to camp at, or nowhere between will do.
+/// them, [`CAMP_OUT`] short of it and outside every wall across the road.
+/// `None` when `held` is near enough to camp at, or nowhere between will
+/// do.
 ///
 /// (Without one it gathered, trained and refilled at the first ground it
 /// took: on the big Conquest maps that is 160 tiles from the walls, so
@@ -148,8 +154,15 @@ pub(in crate::conquest) fn camp_on_the_way(s: &Sense, held: Vec2, next: Vec2) ->
     let road = held.distance(next);
     let back = (held - next).normalize_or_zero();
     let land = s.terrain.ground_near(held)?;
+    if CAMP_OUT + CAMP_HOLDING > road {
+        return None;
+    }
+    let first = (enemy_walls(s).map(|w| w - next))
+        .filter(|w| w.perp_dot(back).abs() <= WALL_CLEAR && w.dot(back) <= road)
+        .map(|w| w.dot(back) + WALL_CLEAR)
+        .fold(CAMP_OUT, f32::max);
     (0..)
-        .map(|k| CAMP_OUT + CAMP_STEP * k as f32)
+        .map(|k| first + CAMP_STEP * k as f32)
         .take_while(|out| out + CAMP_HOLDING <= road)
         .map(|out| next + back * out)
         .find(|&p| s.terrain.walkable(p) && s.terrain.is_on(land, p) && !under_towers(s, p))

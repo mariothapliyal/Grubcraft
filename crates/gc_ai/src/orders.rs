@@ -137,11 +137,17 @@ struct Waiting {
     /// The look it was last wanted at.
     seen: u32,
     priority: u8,
+    group: u32,
 }
 
 impl Waiting {
+    /// Whether it is still waiting, rather than long since dropped.
+    fn wanted(&self, now: u32) -> bool {
+        now <= self.seen + STILL_WANTED
+    }
+
     fn overdue(&self, now: u32) -> bool {
-        now >= self.since + OVERDUE && now <= self.seen + STILL_WANTED
+        now >= self.since + OVERDUE && self.wanted(now)
     }
 }
 
@@ -200,10 +206,16 @@ impl Orders {
             (std::cmp::Reverse(w.priority), since)
         });
         // Those overdue that aren't among these.
-        let others: Vec<(u8, u32)> = (waiting.iter().flatten())
-            .filter(|x| x.overdue(now) && !wants.iter().any(|w| w.regiment == x.regiment))
-            .map(|x| (x.priority, x.since))
-            .collect();
+        // (One of a group stands for all: they go on one order.)
+        let mut others: Vec<Waiting> = Vec::new();
+        for x in waiting.iter().flatten().filter(|x| x.overdue(now)) {
+            if !wants.iter().any(|w| w.regiment == x.regiment) {
+                match (others.iter_mut()).find(|o| o.group != 0 && o.group == x.group) {
+                    Some(o) => o.since = o.since.min(x.since),
+                    None => others.push(*x),
+                }
+            }
+        }
         self.waiting = waiting;
         let mut paid_groups = std::mem::take(&mut self.paid_groups);
         paid_groups.clear();
@@ -215,7 +227,8 @@ impl Orders {
             if self.waiting.len() <= i {
                 self.waiting.resize(i + 1, None);
             }
-            let waited = self.waiting[i].take().filter(|x| x.regiment == w.regiment);
+            let waited =
+                (self.waiting[i].take()).filter(|x| x.regiment == w.regiment && x.wanted(now));
             let Some(r) = view.get(w.regiment) else {
                 continue;
             };
@@ -248,17 +261,18 @@ impl Orders {
                 let since = (waited.filter(|x| x.overdue(now))).map_or(u32::MAX, |x| x.since);
                 let owed = (others
                     .iter()
-                    .filter(|&&(p, s)| p >= w.priority && s < since))
+                    .filter(|x| x.priority >= w.priority && x.since < since))
                 .take(usize::from(SET_ASIDE))
                 .count();
                 let keep = keep + owed as f32;
-                if self.hands.attention < 1.0 + keep {
+                if self.hands.attention < (1.0 + keep).min(self.hands.cap) {
                     self.waited[(w.priority as usize).min(7)] += 1;
                     self.waiting[i] = Some(Waiting {
                         regiment: w.regiment,
                         since: waited.map_or(now, |x| x.since),
                         seen: now,
                         priority: w.priority,
+                        group: w.group,
                     });
                     continue;
                 }

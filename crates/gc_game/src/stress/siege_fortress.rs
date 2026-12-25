@@ -145,10 +145,7 @@ fn run(real: &Real, report: &mut Report) {
     let played = play_sized(real, report, citadel, &sides, 2, ticks);
     report_played(report, "Citadel 2v1", &played, Must::ALL);
     // The first ground they take is far from the walls here.
-    report.metric(
-        "Citadel 2v1: buildings that train at the front",
-        played.forward_works,
-    );
+    report.metric("Citadel 2v1: barracks at the front", played.forward_works);
     report.check(
         "the Citadel 2v1 attackers train by the front",
         played.forward_works > 0,
