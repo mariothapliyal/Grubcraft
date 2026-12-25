@@ -20,6 +20,9 @@ const LETS_GO: f32 = 0.7;
 /// Pieces a building breaks into at most.
 const MOST_PIECES: usize = 40;
 
+/// What a hall leaves standing of a shell all in one piece, in tiles.
+const SHELL_LEFT: f32 = 1.2;
+
 /// One piece, in its building's own space (tiles, +z its front).
 #[derive(Clone, Copy, Debug)]
 struct Part {
@@ -133,11 +136,21 @@ impl Wreck {
             // The footing it stood on stays where it is.
             let footing = p.centre.y - p.half.y < 0.15 && p.half.x * p.half.z > 0.45 * broadest;
             if footing {
+                // A hall's whole shell (a Hive's, all one piece) slumps to a
+                // low ruin; a tower's shaft stands.
+                let slumps = if p.half.x.min(p.half.z) > 1.1 {
+                    (p.centre.y + p.half.y - SHELL_LEFT).max(0.0)
+                } else {
+                    0.0
+                };
+                let t = (age - LETS_GO * r(5)).max(0.0);
+                let down = (0.25 * GRAVITY * t * t).min(slumps);
+                let lean = down * (0.02 + 0.02 * r(3));
                 return Lying {
                     model: p.model,
                     pos: centre,
-                    lift: -(2.2 * p.half.y + 0.2) * sunk,
-                    tip: [0, 0],
+                    lift: -down - (2.2 * p.half.y + 0.2) * sunk,
+                    tip: [(lean * 255.0) as u8, (r(1) * 255.0) as u8],
                 };
             }
             // A panel or post standing on edge goes over flat, toward its
@@ -230,7 +243,8 @@ mod tests {
         for (p, l) in wreck.parts.iter().zip(&down) {
             let y = height(p, l);
             assert!(
-                y > -0.1 && y < (0.6 * high).max(p.half.y + 0.5),
+                y + p.half.y > 0.5 * SHELL_LEFT.min(p.half.y)
+                    && y < (0.6 * high).max(p.half.y + 0.5),
                 "{y} of {high}"
             );
         }
