@@ -39,6 +39,10 @@ impl Running {
             .economy()
             .into_iter()
             .flat_map(gc_sim::Economy::nodes);
+        // An open Bloodseep is a landmark, where the pack has its model.
+        let titan = self.world.titan();
+        let own = self.own_seeps();
+        let nodes = nodes.filter(move |n| !(own && titan.seeps().any(|s| s.node == n.index)));
         let nodes = nodes.map(|n| buildings::node_look(&n, |p| ground_of(map, p)));
         // Shaken regiments plant a morale standard at their centre (the
         // Commander View has its own flags).

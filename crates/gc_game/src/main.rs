@@ -2833,6 +2833,9 @@ impl Running {
             live && !viewing && !self.commander,
             &cull,
         );
+        if live && !viewing && !self.commander {
+            self.tend_spills(dt.as_secs_f32() * fx_speed, &cull);
+        }
         // Blows behind the menu, in Commander View (where the soldiers are
         // blocks) and under the unit viewer show nothing, and don't pile up.
         if viewing || self.commander || !live {
@@ -2876,6 +2879,23 @@ impl Running {
             .set_filmic(self.atmosphere.extra(atmosphere::Extra::Filmic) > 0.5);
         let wind = self.atmosphere.wind();
         self.renderer.set_wind([wind.x, wind.y]);
+        // (Not from the saddle, where a bank round the eye would fill the
+        // screen, nor over the unit viewer.)
+        let fogless = self.ride.is_some() || self.viewer.is_some();
+        // The simulation moves a bank once a second: the way it has gone
+        // since is its next step's share.
+        let second = gc_sim::TICKS_PER_SECOND;
+        let share =
+            ((self.world.tick_count() % second) as f32 + self.alpha).max(0.0) / second as f32;
+        let banks = self.world.gut_fog().banks().iter().filter(|_| !fogless);
+        let banks = banks.map(|b| {
+            let step = crate::fx_to_f32(gc_sim::gut_fog::DRIFT_PACE) * share;
+            let at = from_fx_vec(b.at);
+            let at = at + (from_fx_vec(b.to) - at).clamp_length_max(step);
+            let reach = gc_sim::gut_fog::BANK_TILES as f32;
+            [at.x, at.y, reach, self.heightmap.surface_at(at.x, at.y)]
+        });
+        self.renderer.set_gut_fog(banks);
         // What the weather puts in the air, for the High and Ultra looks
         // (mist banks on the water, the rain and snow veils).
         let (rain, snow) = self.atmosphere.precipitation();
@@ -3266,7 +3286,7 @@ impl Running {
                     // The realistic look's own mist (weather.wgsl) lies on the
                     // water already, without puffs that the banks cut.
                     (
-                        if gc_render::Renderer::realistic() {
+                        if gc_render::draws_ground_fog(tier) {
                             0.0
                         } else {
                             self.atmosphere.mist()
@@ -3286,8 +3306,9 @@ impl Running {
                 );
                 // Gut Fog: a bank is a patch of the same mist, on any ground,
                 // pale and sickly, that follows the bank as it drifts.
+                // (The realistic look draws the banks as fog: `set_gut_fog`.)
                 let banks = self.world.gut_fog().banks();
-                if !banks.is_empty() {
+                if !banks.is_empty() && !gc_render::draws_ground_fog(tier) {
                     let reach = gc_sim::gut_fog::BANK_TILES as f32;
                     let in_bank = |p: Vec2| {
                         (banks.iter())

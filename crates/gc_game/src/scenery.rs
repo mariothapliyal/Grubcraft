@@ -21,6 +21,7 @@ use gc_map::{Kind as Site, Map};
 use gc_render::{
     Cull, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
 };
+use gc_sim::Cover;
 use glam::{Vec2, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -456,6 +457,29 @@ fn clear_radius(site: Site) -> i32 {
         Site::Shrine | Site::GrubSeep | Site::MarrowVein => 4,
         Site::Bloodseep | Site::FrontierSlot => 3,
     }
+}
+
+/// How far round a site (tiles) no tree of a wood stands over it either: a
+/// Shrine, a camp or a frontier site among trees would never be seen. Never more
+/// than its [`clear_radius`]; `None` where the woods may stand.
+fn glade_radius(site: Site) -> Option<i32> {
+    match site {
+        Site::Heart | Site::CreepCamp | Site::OldMouth => Some(5),
+        Site::Shrine => Some(4),
+        Site::Bloodseep | Site::FrontierSlot => Some(3),
+        _ => None,
+    }
+}
+
+/// What may stand on a tile for the sites near it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Room {
+    /// All the land grows.
+    Free,
+    /// No bushes, rocks or lone trees on open ground.
+    Clear,
+    /// Nor a wood's trees.
+    Glade,
 }
 
 /// What the placement reads of a map.
@@ -1302,15 +1326,19 @@ fn lot(p: &Placed) -> u8 {
 
 /// Tiles near a site, where open ground keeps its bushes, rocks and lone
 /// trees off.
-fn keep_clear(t: &Terrain) -> Vec<bool> {
+fn keep_clear(t: &Terrain) -> Vec<Room> {
     let n = t.tiles as i32;
-    let mut clear = vec![false; (n as usize) * (n as usize)];
+    let mut clear = vec![Room::Free; (n as usize) * (n as usize)];
     for &(site, (sx, sy)) in &t.sites {
         let r = clear_radius(site);
+        let glade = glade_radius(site);
         for y in (sy - r).max(0)..=(sy + r).min(n - 1) {
             for x in (sx - r).max(0)..=(sx + r).min(n - 1) {
-                if (x - sx) * (x - sx) + (y - sy) * (y - sy) <= r * r {
-                    clear[(y * n + x) as usize] = true;
+                let far = (x - sx) * (x - sx) + (y - sy) * (y - sy);
+                let room = &mut clear[(y * n + x) as usize];
+                if far <= r * r {
+                    let open = glade.is_some_and(|g| far <= g * g);
+                    *room = (*room).max(if open { Room::Glade } else { Room::Clear });
                 }
             }
         }
@@ -1552,6 +1580,13 @@ impl Placer<'_> {
         }
     }
 
+    /// The bushes of a wood without its trees.
+    fn undergrowth(&mut self, t: &Tile, rng: &mut Rng) {
+        self.cliff_rocks(t, true, rng);
+        let bushes = 1 + u32::from(rng.chance(0.3));
+        self.scatter(t, rng, t.set.bushes, bushes);
+    }
+
     fn tile(&mut self, t: &Tile, cover: u8, thicket: bool, clear: bool, rng: &mut Rng) {
         self.cliff_rocks(t, clear, rng);
         let set = t.set;
@@ -1616,7 +1651,7 @@ impl Placer<'_> {
 
 fn build_chunk(
     t: &Terrain,
-    clear: &[bool],
+    clear: &[Room],
     seed: u64,
     models: &SceneryModels,
     cx: u32,
@@ -1690,10 +1725,20 @@ fn build_chunk(
                 // the land's grass, bushes and lone trees.
                 Some(Habitat::Trail) => {}
                 Some(Habitat::GravelBar | Habitat::Beach) => placer.pebbles(&tile, &mut rng),
-                _ => placer.tile(&tile, cover, thicket, clear[i], &mut rng),
+                _ => {
+                    // The rules still have a wood in its glade: undergrowth
+                    // says so, and goes when the wood is cleared. (A thicket
+                    // nobody can enter keeps its firs.)
+                    let wood = cover == Cover::Wood as u8 && !thicket;
+                    if wood && clear[i] == Room::Glade {
+                        placer.undergrowth(&tile, &mut rng);
+                    } else {
+                        placer.tile(&tile, cover, thicket, clear[i] > Room::Free, &mut rng);
+                    }
+                }
             }
             if let Some(habitat) = habitat {
-                placer.habitat_dressing(&tile, habitat, clear[i], &mut rng);
+                placer.habitat_dressing(&tile, habitat, clear[i] > Room::Free, &mut rng);
             }
         }
     }

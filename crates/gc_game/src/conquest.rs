@@ -375,6 +375,12 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
         mode: GameMode::Conquest,
         map: choice,
         map_seed,
+        // `GC_GUT_FOG=1`, a dev knob: heavy Gut Fog.
+        gut_fog: if std::env::var_os("GC_GUT_FOG").is_some() {
+            FogSetting::Heavy
+        } else {
+            FogSetting::Off
+        },
         ..LobbySettings::default()
     };
     // `GC_FOES=same`, a dev knob: everyone plays your faction.
