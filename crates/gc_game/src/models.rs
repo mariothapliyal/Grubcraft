@@ -1603,8 +1603,8 @@ mod tests {
     fn riders_and_heroes_kill_men_and_riders_die_in_the_saddle() {
         let models = load().unwrap();
         let clips = Clips::new(&models);
-        let by = |name| models.by_name(name).unwrap();
-        let kills = |killer: &'static str, victim: &'static str, n: usize| {
+        let by = |name: &str| models.by_name(name).unwrap();
+        let kills = |killer: &str, victim: &str, n: usize| {
             let (k, v) = (by(killer), by(victim));
             let own = clips.best_kills(k, v).count();
             assert!(own >= n, "{killer} on {victim}: {own}");
@@ -1647,19 +1647,11 @@ mod tests {
             }
         }
         // Every hero has a kill of his own.
-        for hero in [
-            "The Ronin",
-            "The Onmyoji",
-            "The Maestro",
-            "The Refractor",
-            "The Hollow Bell",
-            "The Magnate",
-            "The Undertaker",
-            "The Usurer",
-            "The Devourer",
-            "The Whisperer",
-            "The Queen-in-Waiting",
-        ] {
+        for hero in crate::data::load()
+            .conquest_units
+            .iter()
+            .filter(|u| u.hero())
+        {
             for man in [
                 "Katana Samurai",
                 "Tuner",
@@ -1667,7 +1659,7 @@ mod tests {
                 "Grubfolk Militia",
                 "The Usurer",
             ] {
-                kills(hero, man, 1);
+                kills(hero.name(), man, 1);
             }
         }
     }
