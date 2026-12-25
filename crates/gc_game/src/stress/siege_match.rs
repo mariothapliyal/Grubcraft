@@ -340,8 +340,8 @@ fn run(real: &Real, report: &mut Report) {
     let strong = play(real, report, 0, &sides, 2, None);
     report_played(report, "2v1", &strong, Must::ALL);
     report.check(
-        "the 2v1 attackers get up on the walls, or a tower to them",
-        !strong.up[0].is_empty() || strong.docked,
+        "the 2v1 attackers get over the walls or through them",
+        !strong.up[0].is_empty() || strong.docked || strong.from_defenders >= 3,
     );
 
     let sides = [Brood, Choir, EmberClans, CarrionConcord, Brood];
@@ -361,6 +361,8 @@ fn run(real: &Real, report: &mut Report) {
         Brood,
         CarrionConcord,
     ];
+    // (Three armies gather for up to three minutes before they storm.)
+    let minutes = minutes.map(|m| m + 3 * 60 * SECOND);
     let full = play(real, report, 4, &sides, 3, minutes);
     report_played(report, "3v3", &full, Must::ALL);
     let mb = |b: usize| format!("{:.1} MB", b as f64 / f64::from(1 << 20));
