@@ -138,13 +138,13 @@ pub(crate) struct Hamlet {
     grub: u32,
     marrow: u32,
     /// What a Marrow costs here now, in Grub.
-    price: Fx,
+    pub(crate) price: Fx,
     /// The tick it rebuilds (sacked), or 0 standing.
     ruined_until: u32,
     /// A sacked Bazaar: never rebuilds.
     razed: bool,
     /// The players who have met it, as a bitmask.
-    known: u8,
+    pub(crate) known: u8,
     /// Who is holding its green to sack it, and since when.
     sack: Option<(PlayerId, u32)>,
     /// Since when it has had no garrison (killed with no sack).
@@ -251,6 +251,8 @@ pub struct Hamlets {
     pub(crate) ledger: Ledger,
     /// Their mercenaries, rumours and items.
     pub(crate) services: Services,
+    /// What they ask of the players (see [`crate::pleas`]).
+    pub(crate) pleas: crate::pleas::Pleas,
 }
 
 /// The band hamlet `k`'s garrison is in.
@@ -287,6 +289,7 @@ impl Hamlets {
             ledger: Ledger::new(list.len(), liking),
             services: Services::new(list.iter().map(|h| h.setup.kind), hires),
             list,
+            pleas: crate::pleas::Pleas::default(),
         }
     }
 
@@ -314,7 +317,16 @@ impl Hamlets {
     /// Hamlet `k`'s price of a lot for `player`.
     pub(crate) fn quote(&self, k: usize, player: PlayerId, buy: bool) -> Option<Quote> {
         let h = self.list.get(k)?;
-        Some(h.quote(self.ledger.stance(k, player), buy))
+        Some(h.quote(self.price_stance(k, player), buy))
+    }
+
+    /// The stance hamlet `k` prices things for `player` by: its own, or
+    /// Friendly while it owes them a favour (see [`crate::pleas`]).
+    fn price_stance(&self, k: usize, player: PlayerId) -> Stance {
+        match self.pleas.favours(k, player) {
+            true => Stance::Friendly,
+            false => self.ledger.stance(k, player),
+        }
     }
 
     /// Whether `player` may deal with hamlet `k`: known, standing, not
@@ -386,6 +398,7 @@ impl Hamlets {
         }
         self.ledger.hash_into(h);
         self.services.hash_into(h);
+        self.pleas.hash_into(h);
     }
 }
 
@@ -698,6 +711,7 @@ impl crate::World {
         if self.tick.is_multiple_of(TICKS_PER_SECOND) {
             self.settle_hamlets();
             self.tend_services();
+            self.tend_pleas();
             for e in self.hamlets.services.told.drain(..) {
                 self.events.hamlet(e);
             }
@@ -929,9 +943,11 @@ impl crate::World {
         let grub = u32::from(lots) * LOT_GRUB;
         let paid = (self.conquest.as_mut()).is_some_and(|c| c.economy.spend(player, grub, 0));
         if paid {
+            // One it asked for counts twice (and no further than any).
+            let times = if self.gift_eases(player, k) { 2 } else { 1 };
             self.hamlets
                 .ledger
-                .remember(k, player, Deed::Gift, (grub / 20) as i32);
+                .remember(k, player, Deed::Gift, times * (grub / 20) as i32);
         }
         paid
     }
@@ -998,6 +1014,7 @@ mod tests {
             list: alloc::vec![village()],
             ledger: Ledger::new(1, crate::relations::START_LIKING),
             services: Services::default(),
+            pleas: crate::pleas::Pleas::default(),
         };
         let first = hs.quote(0, 0, true).unwrap().marrow;
         let mut got = 0;

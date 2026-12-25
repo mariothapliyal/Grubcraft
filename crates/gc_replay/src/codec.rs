@@ -838,6 +838,7 @@ impl Writer {
                 self.u8(69);
                 self.u8(site);
             }
+            Command::KeepGrain => self.u8(79),
             Command::HireCompany { company } => {
                 self.u8(70);
                 self.u8(company);
@@ -1632,6 +1633,7 @@ impl<'a> Reader<'a> {
                 slot: self.u8()?,
             },
             69 => Command::Rob { site: self.u8()? },
+            79 => Command::KeepGrain,
             70 => Command::HireCompany {
                 company: self.u8()?,
             },
@@ -1863,6 +1865,7 @@ mod tests {
                 slot: 3,
             },
             Command::Rob { site: 2 },
+            Command::KeepGrain,
             Command::HireCompany { company: 0 },
             Command::DismissCompany { company: 1 },
             Command::Outbid { company: 2 },

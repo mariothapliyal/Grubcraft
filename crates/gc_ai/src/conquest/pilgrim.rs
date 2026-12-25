@@ -13,10 +13,15 @@
 //! its side of, to pay the hermit for the place (the Marshal then marches
 //! there a minute before the beacon).
 //!
+//! A hamlet that asks for a guard (`gc_sim::pleas`) is an errand too: it
+//! stands on the green until the hamlet has thanked it. One that a rival
+//! took toll of it goes to once the rival has walked off.
+//!
 //! Fallen standards (`gc_sim::standards`) are errands too, and come first:
 //! one of its side's, or an enemy's it sees lying, is fetched, and
 //! whoever waits at the rally point with one brings it home.
 
+use gc_sim::pleas::PleaKind;
 use gc_sim::sites::{HERMIT_GRUB, SiteKind};
 use gc_sim::{RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
@@ -54,6 +59,8 @@ enum Errand {
     Shrine(usize),
     /// Asking the hermit where the next Tremor opens.
     Hermit,
+    /// Answering the hamlet that asks for it.
+    Plea,
     /// Taking up the standard lying there.
     Standard,
     /// Bringing the one it carries home.
@@ -124,6 +131,7 @@ impl Pilgrim {
                         }
                         told || !wants_word(s)
                     }
+                    Errand::Plea => s.world.plea(s.party).is_none_or(|p| v2(p.at) != at),
                     Errand::Standard => {
                         let taken = self.regiment.is_some_and(|h| carries(s, h));
                         if taken {
@@ -172,9 +180,17 @@ impl Pilgrim {
                     .map(|v| (Errand::Hermit, v2(v.setup.at)));
                 let standards =
                     lying(s, |at| at.distance(rally) <= REACH).map(|at| (Errand::Standard, at));
-                // A standard rots; a Shrine stays where it is.
-                let later = |e: Errand| e != Errand::Standard;
-                let wanted = (standards.chain(shrines).chain(hermits))
+                let plea = (s.world.plea(s.party))
+                    .filter(|p| matches!(p.kind, PleaKind::Guard | PleaKind::Toll))
+                    .map(|p| (Errand::Plea, v2(p.at)));
+                // A standard rots, a hamlet asks for a few minutes; a
+                // Shrine stays where it is.
+                let later = |e: Errand| match e {
+                    Errand::Standard | Errand::Home => 0,
+                    Errand::Plea => 1,
+                    Errand::Shrine(_) | Errand::Hermit => 2,
+                };
+                let wanted = (standards.chain(plea).chain(shrines).chain(hermits))
                     .filter(|&(_, at)| at.distance(rally) <= REACH)
                     .filter(|&(_, at)| spymaster::fighters_near(s, &[at], CLEAR).next().is_none())
                     .min_by(|a, b| {
@@ -196,6 +212,7 @@ impl Pilgrim {
                 let what = match errand {
                     Errand::Shrine(_) => "take the Shrine",
                     Errand::Hermit => "ask the hermit",
+                    Errand::Plea => "stand by the hamlet that asks for us",
                     Errand::Standard | Errand::Home => "take up the standard",
                 };
                 notes.push(format!(
@@ -212,11 +229,16 @@ impl Pilgrim {
     fn send(&mut self, s: &Sense, r: &Seen, errand: Errand, at: Vec2) {
         let pace = s.slowest(std::iter::once(r));
         let walk = (2.0 * r.pos.distance(at) / pace) as u32;
+        // A hamlet's plea has its own end.
+        let ends = match errand {
+            Errand::Plea => s.world.plea(s.party).map(|p| p.until),
+            _ => None,
+        };
         self.regiment = Some(r.handle);
         self.phase = Phase::Out {
             errand,
             at,
-            ends: s.now + (walk + SLACK_SECS) * TICKS_PER_SECOND,
+            ends: ends.unwrap_or(s.now + (walk + SLACK_SECS) * TICKS_PER_SECOND),
         };
     }
 

@@ -29,6 +29,8 @@ pub struct ParleyPanel {
     pub reasons: Vec<String>,
     /// The market lines (what a lot of Marrow costs, and what it pays).
     pub quotes: Vec<String>,
+    /// What they ask of you now, and how long is left.
+    pub asks: Option<String>,
     /// A warning in red over everything else (the attack confirmation).
     pub warning: Option<String>,
 }
@@ -140,15 +142,17 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
             y += line;
         }
     }
-    if let Some(w) = &p.warning {
+    let band = (p.warning.as_ref().map(|w| (w, theme::MADDER)))
+        .or(p.asks.as_ref().map(|a| (a, theme::WOAD)));
+    if let Some((w, color)) = band {
         let lines = wrap(w, 1, inner.w.max(80));
         let h = lines.len() as i32 * line + 6;
         let band = Rect::new(inner.x - 4, inner.bottom() - h, inner.w + 8, h);
         draw.rect(band, mix(theme::LINEN, [255, 250, 230, 255], 0.45));
-        draw.border(band, 1, theme::MADDER);
+        draw.border(band, 1, color);
         for (i, l) in lines.iter().enumerate() {
             let at = band.y + 3 + i as i32 * line;
-            draw.text_bold(band.x + 4, at, 1, theme::MADDER, l);
+            draw.text_bold(band.x + 4, at, 1, color, l);
         }
     }
 }

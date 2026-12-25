@@ -68,10 +68,14 @@ pub enum Deed {
     BrokeContract,
     /// Word from a kin company that the player broke a contract.
     KinBroke,
+    /// Did what it asked (see [`crate::pleas`]).
+    Answered,
+    /// Word from a kin hamlet of an answer.
+    KinAnswered,
 }
 
 impl Deed {
-    pub const ALL: [Deed; 13] = [
+    pub const ALL: [Deed; 15] = [
         Deed::Traded,
         Deed::Gift,
         Deed::Creeps,
@@ -85,6 +89,8 @@ impl Deed {
         Deed::PaidLate,
         Deed::BrokeContract,
         Deed::KinBroke,
+        Deed::Answered,
+        Deed::KinAnswered,
     ];
 }
 
@@ -127,6 +133,8 @@ pub const fn rule(deed: Deed) -> Rule {
         Deed::PaidLate => r(-5, -10, 20, 30, 600),
         Deed::BrokeContract => r(-60, -40, 100, 60, 1800),
         Deed::KinBroke => r(-12, -15, 24, 30, 1800),
+        Deed::Answered => r(12, 8, 30, 25, 600),
+        Deed::KinAnswered => r(3, 0, 9, 0, 300),
     }
 }
 

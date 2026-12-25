@@ -13,7 +13,7 @@ use crate::guide_data::{fact, fight_kind_name, kinds_where, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
     TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, lines, morale,
-    prisoners, relations, shrines, siege, siege_kit, sites, standards, terrain, titan,
+    pleas, prisoners, relations, shrines, siege, siege_kit, sites, standards, terrain, titan,
     tricks::{self, Kind},
     vision,
 };
@@ -103,6 +103,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         companies_entry(),
         raiding_entry(),
         reputation_entry(),
+        pleas_entry(),
         sites_entry(),
         titan_events_entry(),
         shrines_entry(),
@@ -903,7 +904,7 @@ fn hamlets_entry() -> GuideEntry {
          sell rumours and items, and remember how you treat them. They only fight those they have \
          turned Hostile to. Select a hamlet to open its parley panel.",
         f,
-        "The market, Mercenaries, Reputation, Raiding and ruin",
+        "The market, Mercenaries, Reputation, What hamlets ask, Raiding and ruin",
     )
 }
 
@@ -1164,6 +1165,7 @@ fn reputation_entry() -> GuideEntry {
     fact(&mut f, "Traded", deed(Deed::Traded));
     fact(&mut f, "Cleared creeps", deed(Deed::Creeps));
     fact(&mut f, "Rescued", deed(Deed::Rescued));
+    fact(&mut f, "Answered a plea", deed(Deed::Answered));
     fact(&mut f, "Attacked", deed(Deed::Attacked));
     fact(&mut f, "Robbed", deed(Deed::Robbed));
     fact(&mut f, "Raided", deed(Deed::Raided));
@@ -1193,6 +1195,68 @@ fn reputation_entry() -> GuideEntry {
          fights you. Word travels, so a raid in one place is felt in others.",
         f,
         "Hamlets, Raiding and ruin, Mercenary companies",
+    )
+}
+
+fn pleas_entry() -> GuideEntry {
+    use pleas::PleaKind;
+    let mut f = Rows::new();
+    let when = |k: PleaKind| {
+        format!(
+            "From {}, {} to do it",
+            secs(k.from_secs()),
+            secs(k.lasts_secs())
+        )
+    };
+    fact(
+        &mut f,
+        "Seed grain",
+        format!(
+            "{}: clear the camp they name. Leave the grain and Militia come, their first {} paid; \
+             keep it for {} Grub and they count it a robbery",
+            when(PleaKind::SeedGrain),
+            secs(pleas::FREE_SECS),
+            pleas::GRAIN_GRUB
+        ),
+    );
+    fact(
+        &mut f,
+        "Guard",
+        format!(
+            "{}: stand on the green for {} in all. Friendly prices for {}",
+            when(PleaKind::Guard),
+            secs(pleas::GUARD_SECS),
+            secs(pleas::FAVOUR_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Lean winter",
+        format!("{}: a gift counts twice", when(PleaKind::LeanWinter)),
+    );
+    fact(
+        &mut f,
+        "Toll",
+        format!(
+            "{}: be there with no fighter of that rival within {}. They show you the rival's base",
+            when(PleaKind::Toll),
+            tiles(pleas::TOLL_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Last asked",
+        format!("Before {}, one plea at a time", secs(pleas::LAST_SECS)),
+    );
+    entry(
+        "What hamlets ask",
+        "World, Conquest",
+        "M4",
+        "A hamlet that has met you and is not Wary of you may ask for help: to clear a camp that \
+         took its grain, guard its green, feed it, or drive off a rival. Two yellow rings mark the \
+         place. Help and it thanks you and likes you more; ignore it and nothing is lost.",
+        f,
+        "Hamlets, Reputation, Creep camps",
     )
 }
 

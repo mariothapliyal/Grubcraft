@@ -870,6 +870,8 @@ impl Running {
                     // A click on a lost caravan's own block offers to rob
                     // it, though the regiment come to rob it stands close.
                     let caravan = self.caravan_at_cursor();
+                    // So does one on the grain a hamlet asked for.
+                    let grain = self.grain_under_cursor();
                     // A click on a company's block that is not yours opens
                     // its card.
                     let company = caravan
@@ -878,6 +880,7 @@ impl Running {
                         .flatten();
                     let own = match caravan.or(company) {
                         Some(_) => None,
+                        None if grain => None,
                         None => self.own_regiment_at_cursor(reach),
                     };
                     match own {
@@ -886,7 +889,9 @@ impl Running {
                             if building.is_none() {
                                 self.hands.clicks.forget();
                             }
-                            if let Some(k) = caravan {
+                            if grain {
+                                self.open_grain();
+                            } else if let Some(k) = caravan {
                                 self.open_rob(k);
                             } else if let Some(k) = company {
                                 self.open_company(k);

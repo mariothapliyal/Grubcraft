@@ -261,6 +261,9 @@ mod person_hud;
 mod person_ranged;
 mod picking;
 mod plates;
+mod plea_ui;
+#[cfg(test)]
+mod pleas_golden;
 mod post_game;
 #[cfg(test)]
 mod presentation_bench;
@@ -1076,7 +1079,8 @@ struct Running {
     parley: Option<parley::Parley>,
     /// The parley panel and buttons as last built.
     parley_cache: Option<parley::ParleyCache>,
-    /// The lost caravan whose Rob button is open.
+    /// The lost caravan, or the hamlet's grain, whose Rob or Keep button is
+    /// open.
     rob: Option<site_ui::RobOpen>,
     /// The mercenary company whose card is open.
     company: Option<company_ui::CompanyOpen>,
@@ -1927,6 +1931,7 @@ impl Running {
             self.push_hamlet_marks();
             self.push_last_seen();
             self.push_site_marks();
+            self.push_plea_mark();
             self.push_titan_marks();
             self.push_standard_marks();
             self.push_siege_marks();

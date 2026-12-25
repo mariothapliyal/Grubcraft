@@ -343,7 +343,7 @@ impl Services {
 
 impl Hamlets {
     /// Hamlet `k`, if it will serve `player` at all: met, standing,
-    /// Neutral or better, not held against them.
+    /// Neutral or better, not held against them; the stance it prices by.
     fn serves(
         &self,
         regs: &crate::regiments::Regiments,
@@ -356,7 +356,13 @@ impl Hamlets {
         if stance < Stance::Neutral {
             return Err(Refused::Wary);
         }
-        Ok(stance)
+        Ok(self.price_stance(k, player))
+    }
+
+    /// A minute's upkeep of a mercenary of `kind` from hamlet `k`, as
+    /// `player` would pay it.
+    pub(crate) fn upkeep_for(&self, k: usize, player: PlayerId, kind: Hire) -> Quote {
+        priced(self.price_stance(k, player), kind.rule().upkeep)
     }
 }
 
@@ -432,6 +438,28 @@ impl crate::World {
         let Ok(q) = self.hire_check(player, k, kind) else {
             return false;
         };
+        let due = self.tick + UPKEEP_SECS * TICKS_PER_SECOND;
+        let came = self.mercenary_comes(player, k, kind, q.upkeep, due);
+        if came {
+            if let Some(c) = &mut self.conquest {
+                c.economy.spend(player, q.now.grub, q.now.marrow);
+            }
+            self.hamlets.services.stalls[k].pool -= 1;
+            self.hamlets.ledger.remember(k, player, Deed::Traded, 1);
+        }
+        came
+    }
+
+    /// A mercenary of `kind` comes out on hamlet `k`'s green for `player`,
+    /// its `upkeep` first due at tick `due`; `false` with no room for it.
+    pub(crate) fn mercenary_comes(
+        &mut self,
+        player: PlayerId,
+        k: usize,
+        kind: Hire,
+        upkeep: Quote,
+        due: u32,
+    ) -> bool {
         let Some(unit) = self.hamlets.services.units[kind as usize] else {
             return false;
         };
@@ -455,25 +483,19 @@ impl crate::World {
         else {
             return false;
         };
-        if let Some(c) = &mut self.conquest {
-            c.economy.spend(player, q.now.grub, q.now.marrow);
-        }
         if let Some(i) = self.regiments.resolve(h) {
             self.vision
                 .start(&self.regiments, &self.units, &self.terrain, i);
         }
-        let s = &mut self.hamlets.services;
-        s.stalls[k].pool -= 1;
-        s.contracts.push(Contract {
+        self.hamlets.services.contracts.push(Contract {
             owner: player,
             regiment: h,
             hamlet: k as u8,
             kind,
-            upkeep: q.upkeep,
-            due: self.tick + UPKEEP_SECS * TICKS_PER_SECOND,
+            upkeep,
+            due,
             overdue: false,
         });
-        self.hamlets.ledger.remember(k, player, Deed::Traded, 1);
         self.count_hired();
         self.hamlets
             .services
@@ -572,14 +594,19 @@ impl crate::World {
         }
         let s = &mut self.hamlets.services;
         s.rumour_ready[usize::from(player)] = self.tick + RUMOUR_EVERY_SECS * TICKS_PER_SECOND;
-        // At most one live a player (the wait is longer than a rumour).
-        s.rumours.retain(|r| r.owner != player);
-        s.rumours.push(Rumour {
+        self.hear_rumour(Rumour {
             owner: player,
             at,
             until: self.tick + RUMOUR_SECS * TICKS_PER_SECOND,
         });
         true
+    }
+
+    /// `rumour` goes round: at most one live a player, the last.
+    pub(crate) fn hear_rumour(&mut self, rumour: Rumour) {
+        let rumours = &mut self.hamlets.services.rumours;
+        rumours.retain(|r| r.owner != rumour.owner);
+        rumours.push(rumour);
     }
 
     /// The live rumours.

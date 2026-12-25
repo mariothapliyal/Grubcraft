@@ -751,6 +751,7 @@ impl Running {
         const TITAN: u64 = 1 << 59;
         const LAST_SEEN: u64 = 1 << 57;
         const STANDARD: u64 = 1 << 58;
+        const PLEA: u64 = 1 << 56;
         if !self.can_hover_world() {
             return None;
         }
@@ -786,6 +787,9 @@ impl Running {
         }
         if let Some((k, title, lines)) = self.holding_tip(p) {
             return Some((HOLDING | k as u64, title, lines));
+        }
+        if let Some((title, lines)) = self.plea_tip(p) {
+            return Some((PLEA, title, lines));
         }
         if let Some(k) = crate::hamlet_marks::hamlet_at(self.hamlet_memory.marks(), p) {
             let (title, lines) = self.hamlet_tip(k)?;

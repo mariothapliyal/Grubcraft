@@ -836,6 +836,7 @@ impl Running {
             kind: hamlet_marks::kind_word(kind).to_string(),
             met: mark.met,
             warning: self.warning_for(k).map(str::to_string),
+            asks: self.asks_of_you(k),
             ..ParleyPanel::default()
         };
         if !mark.met {

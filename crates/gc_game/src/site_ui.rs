@@ -17,11 +17,19 @@ use glam::Vec2;
 use crate::parley::{Answer, SLOT_BUY};
 use crate::{Running, from_fx_vec, site_marks};
 
-/// The caravan whose Rob button is open, and the selection that stood when
+/// What a click offers to take: the caravan at this site, or the grain a
+/// hamlet asked the viewer for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loot {
+    Caravan(usize),
+    Grain,
+}
+
+/// What the Rob (or Keep) button is open for, and the selection that stood when
 /// it was opened (a change of selection closes it).
 #[derive(Clone, Debug)]
 pub struct RobOpen {
-    pub site: usize,
+    pub loot: Loot,
     selection: Vec<RegimentHandle>,
 }
 
@@ -128,19 +136,35 @@ impl Running {
 
     /// Open the Rob button for the caravan at site `k`, if one waits there.
     pub fn open_rob(&mut self, k: usize) {
-        if self.caravan_waits(k) {
+        self.offer(Loot::Caravan(k));
+    }
+
+    /// Open the Keep button for the grain a hamlet asked the viewer for.
+    pub fn open_grain(&mut self) {
+        self.offer(Loot::Grain);
+    }
+
+    fn offer(&mut self, loot: Loot) {
+        if self.loot_waits(loot) {
             self.rob = Some(RobOpen {
-                site: k,
+                loot,
                 selection: self.selected.regiments().to_vec(),
             });
         }
     }
 
+    fn loot_waits(&self, loot: Loot) -> bool {
+        match loot {
+            Loot::Caravan(k) => self.caravan_waits(k),
+            Loot::Grain => self.world.grain_check(self.sandbox.side).is_ok(),
+        }
+    }
+
     /// Close the Rob button when the selection has changed since it opened,
-    /// or when the caravan is gone.
+    /// or when what it is for is gone.
     pub fn tend_rob(&mut self) {
         if let Some(r) = &self.rob
-            && (!self.caravan_waits(r.site)
+            && (!self.loot_waits(r.loot)
                 || r.selection != self.selected.regiments()
                 || self.watching.is_some())
         {
@@ -151,7 +175,10 @@ impl Running {
     /// The Rob button: its tooltip says the loot, the warning and, when the
     /// simulation would refuse, why.
     pub fn rob_answer(&self) -> Option<Answer> {
-        let site = self.rob.as_ref()?.site;
+        let site = match self.rob.as_ref()?.loot {
+            Loot::Caravan(k) => k,
+            Loot::Grain => return Some(self.keep_answer()),
+        };
         let answer = self.world.rob_check(self.sandbox.side, site);
         Some(Answer {
             label: "Rob",
@@ -170,6 +197,23 @@ impl Running {
         })
     }
 
+    /// The Keep button for a hamlet's grain, with its answer.
+    fn keep_answer(&self) -> Answer {
+        let answer = self.world.grain_check(self.sandbox.side);
+        Answer {
+            label: "Keep",
+            detail: answer.map_or(String::new(), |g| crate::hamlet_marks::cost_short(g, 0)),
+            tip: crate::plea_ui::keep_tip(answer),
+            state: if answer.is_ok() {
+                SlotState::Ready
+            } else {
+                SlotState::Blocked
+            },
+            icon: Icon::Grub,
+            picture: None,
+        }
+    }
+
     /// Put the Rob button on the grid's first slot.
     pub fn rob_grid<'a>(answer: &'a Answer, grid: &mut [gc_ui::hud::GridSlot<'a>; GRID_SLOTS]) {
         grid[SLOT_BUY] = answer.slot();
@@ -178,14 +222,21 @@ impl Running {
     /// A grid key or click while the Rob button is open: rob the caravan, or
     /// say why not. Whether the slot was the button's.
     pub fn rob_press(&mut self, slot: usize) -> bool {
-        let Some(site) = self.rob.as_ref().map(|r| r.site) else {
+        let Some(loot) = self.rob.as_ref().map(|r| r.loot) else {
             return false;
         };
         if slot != SLOT_BUY || self.watching.is_some() {
             return false;
         }
-        match self.world.rob_check(self.sandbox.side, site) {
-            Ok(_) => self.orders([Command::Rob { site: site as u8 }]),
+        let side = self.sandbox.side;
+        let order = match loot {
+            Loot::Caravan(k) => {
+                (self.world.rob_check(side, k)).map(|_| Command::Rob { site: k as u8 })
+            }
+            Loot::Grain => self.world.grain_check(side).map(|_| Command::KeepGrain),
+        };
+        match order {
+            Ok(order) => self.orders([order]),
             Err(why) => self.refuse(crate::hamlet_marks::refusal_words(why)),
         }
         true

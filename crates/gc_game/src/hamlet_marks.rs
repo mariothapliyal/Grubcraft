@@ -103,6 +103,8 @@ pub fn deed_sentence(deed: Deed) -> &'static str {
         Deed::PaidLate => "You paid us late",
         Deed::BrokeContract => "You left us unpaid",
         Deed::KinBroke => "Word came you cheated a kin company",
+        Deed::Answered => "You came when we asked",
+        Deed::KinAnswered => "Word came you helped a kin hamlet",
     }
 }
 

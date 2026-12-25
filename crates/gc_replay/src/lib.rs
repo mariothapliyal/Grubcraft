@@ -74,6 +74,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 85: keeping a hamlet's grain (command tag 79; nothing to read in older
+///   files);
 /// - 84: the Omen's numbers in the Conquest setup, and how far into its year
 ///   the sky starts (read as none, and as its start);
 /// - 83: 81 and 82 together (the first file format with both);
@@ -177,7 +179,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 84;
+pub const FORMAT: u16 = 85;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.

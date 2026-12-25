@@ -233,4 +233,5 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 7. Route links cost a seventh of what they did | built 2026-12-24: a six-player match runs on 32% fewer instructions, with the same outcome ([perf log](perf-log.md)) | #524 |
 | Balance: the Choir starts with two Resonators, the Clans' Hands gather a little slower | built 2026-12-24, Mario's choice: three lopsided pairings down to one ([04](04-economy.md)) | #524 |
 | Omens (DESIGN-18, [55](55-omens.md)) | built 2026-12-26: a lobby setting, None by default, that makes one thing different for a whole Conquest match; eight of them, or one by lot | |
+| Pleas ([56](56-pleas.md)) | built 2026-12-26: hamlets ask players for four kinds of help, and thank them or remember it | |
 | The rest of waves 3 to 7 | planned | |
