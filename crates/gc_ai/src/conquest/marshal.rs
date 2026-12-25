@@ -3534,11 +3534,13 @@ fn brawl_at_heart(s: &Sense) -> bool {
 }
 
 /// Whether an enemy has held the Heart (held as `holder` says, from
-/// [`heart_holder`]) for [`HEART_ALARM`] or more, or a third of the hold
-/// that wins once the Titan wakes and that is shorter.
+/// [`heart_holder`]) for [`HEART_ALARM`] or more.
+///
+/// The alarm does not come sooner once the Titan wakes and a shorter hold
+/// wins. Armies that answered sooner left more matches open, which is what
+/// the waking is there to end (docs/50-next-level.md, DESIGN-15).
 fn heart_alarm(s: &Sense, holder: Option<(bool, u32)>) -> bool {
-    let alarm = ground(s).map_or(HEART_ALARM, |h| HEART_ALARM.min(h.hold / 3));
-    holder.is_some_and(|(enemy, since)| enemy && s.world.tick_count() >= since + alarm)
+    holder.is_some_and(|(enemy, since)| enemy && s.world.tick_count() >= since + HEART_ALARM)
 }
 
 /// Whether an attack under way turns for the Heart, standing as `heart`
@@ -3551,11 +3553,9 @@ fn heart_comes_first(s: &Sense, heart: HeartNow) -> bool {
 }
 
 /// Whether an enemy has held the Heart a while (see [`heart_alarm`]) and
-/// it knows of no other enemy, so nobody else will stop them, or the Titan
-/// has begun to wake, so nobody else may have the time.
+/// it knows of no other enemy: nobody else will stop them.
 fn lone_alarm(s: &Sense, holder: Option<(bool, u32)>) -> bool {
-    heart_alarm(s, holder)
-        && (spymaster::enemies(s).len() < 2 || ground(s).is_some_and(|h| h.woken()))
+    heart_alarm(s, holder) && spymaster::enemies(s).len() < 2
 }
 
 fn we_hold_heart(s: &Sense) -> bool {
