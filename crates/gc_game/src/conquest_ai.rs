@@ -1748,15 +1748,16 @@ pub(crate) mod tests {
     }
 
     /// A General's scout comes to look at the enemy's start within the
-    /// first five minutes of a one-on-one on Ribcage Pass, unless its side
-    /// saw it first some other way. Two scouts meeting halfway can turn
+    /// first seven minutes of a one-on-one on Ribcage Pass (the hills hide a
+    /// base from afar, so it must come close), unless its side saw it first
+    /// some other way. Two scouts meeting halfway can turn
     /// each other back, so one of the two finding it is enough.
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_a_generals_scout_finds_the_enemy_start() {
         let factions = [Faction::EmberClans, Faction::EmberClans];
         for seed in [7, 8] {
-            let played = play(0, 0, &factions, &[Difficulty::General], seed, 5);
+            let played = play(0, 0, &factions, &[Difficulty::General], seed, 7);
             let looked: Vec<Option<u32>> = played.sides.iter().map(|s| s.scout_looked).collect();
             // Or the enemy start was seen first by others (an army that
             // marched on it, a hamlet's road), so the scout went on to the
@@ -2333,15 +2334,15 @@ pub(crate) mod tests {
     /// A computer player's army marches as a brigade (docs/42): in a
     /// one-on-one on Ribcage Pass the side that masses an army has had
     /// at least six of its regiments marching in one brigade by thirty
-    /// minutes (seed 8: with prisoners and the column of march, seed 7's
-    /// biggest brigades were 3 and 5). (Its orders reach its regiments one by one, and it sends
+    /// minutes (seed 7: since hills hide armies, seed 8 is won at 19 minutes
+    /// with 5 at most; seeds 1, 2, 6 and 7 had 10 to 23). (Its orders reach its regiments one by one, and it sends
     /// armies at buildings, where the places it gives are out of sight
     /// of each other: both once kept its brigades from forming.)
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
     fn ai_only_armies_march_as_brigades() {
         let factions = [Faction::EmberClans, Faction::CarrionConcord];
-        let played = play(0, 0, &factions, &[Difficulty::Veteran], 8, 30);
+        let played = play(0, 0, &factions, &[Difficulty::Veteran], 7, 30);
         println!("most regiments in one brigade: {:?}", played.brigaded);
         assert!(
             played.brigaded.iter().any(|&n| n >= 6),
@@ -2412,11 +2413,12 @@ pub(crate) mod tests {
         let map = conquest::choice_of("hollow-lung").unwrap();
         let medium = gc_ui::lobby::MapSize::Medium.conquest_tiles();
         let factions = [Faction::EmberClans, Faction::Brood];
-        let played = play(map, medium, &factions, &[Difficulty::General], 3, 60);
+        let played = play(map, medium, &factions, &[Difficulty::General], 4, 60);
         println!("{}\nshrines taken: {:?}", played.report(), played.shrines);
         assert!(played.winner().is_some(), "{}", played.report());
         // The Pilgrim sets out for the nearest Shrine within reach of its
-        // rally point: each side takes one of the rim's four.
+        // rally point: each side takes one of the rim's four. (Seed 4: in
+        // seed 3 one side is beaten in 15 minutes, before it has one.)
         assert!(
             played.shrines.iter().all(|taken| !taken.is_empty()),
             "each side takes a rim Shrine, took {:?}\n{}",
