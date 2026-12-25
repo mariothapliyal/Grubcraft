@@ -128,7 +128,7 @@ pub use scenery::{MAX_SCENERY_INSTANCES, SceneryBatch, SceneryInstance, surface_
 pub use soldiers::{
     BEACON_HIGHLIGHT, Budgeted, FEET_AS_POSED, GHOST_HIGHLIGHT, LAYER_ADDITIVE, MAX_JOBS,
     MAX_SOLDIER_INSTANCES, POSE_LAYERS, PoseLayer, SHADOW_MIN_LOD, SoldierBatch, SoldierInstance,
-    TONE_NEUTRAL, measure_budget, pitch_bytes,
+    TONE_ENGINE, TONE_NEUTRAL, measure_budget, pitch_bytes,
 };
 pub use still::{STILL_CACHE_BYTES, STILL_CACHE_BYTES_BATTERY};
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -1694,38 +1694,7 @@ impl Renderer {
         let block = |color, entry| make_block_pipeline(&device, &layout, &shader, color, entry);
         let block_pipeline = block(Target::Color(hdr_target, "fs_block"), "vs_block");
         let block_shadow_pipeline = block(Target::Shadow, "vs_block_shadow");
-        // The sky: one triangle at the far plane, drawn after everything else.
-        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("sky"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_sky"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: hdr_target.multisample(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_sky"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: hdr_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let sky_pipeline = make_sky_pipeline(&device, &layout, &shader, hdr_target);
 
         let mask = covered::Mask::new(&device, hdr_target);
         let mut soldiers =
@@ -3611,8 +3580,8 @@ impl Renderer {
         self.trample_gate = self.quality.trample_gate();
         let mut globals = Globals {
             view_proj: drawn_view.to_cols_array_2d(),
-            camera_pos: frame.camera_pos.extend(1.0).to_array(),
-            sun_dir: sun.extend(0.0).to_array(),
+            camera_pos: frame.camera_pos.extend(self.air.rain).to_array(),
+            sun_dir: sun.extend(look.moonlit()).to_array(),
             map: [
                 terrain.samples_per_tile as f32,
                 terrain.max_height,
@@ -3991,17 +3960,25 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        self.weather.draw(
-            &self.queue,
-            &mut encoder,
-            &look,
-            frame.time_seconds,
-            self.wind,
-        );
         // Taken out for the frame, so the passes below can write to it.
         let mut timer = if self.timing { self.timer.take() } else { None };
         if let Some(t) = &mut timer {
             t.begin();
+        }
+        // Only High's text reads the sky's pictures (`other` below is the
+        // text the first pipelines were not made from).
+        let other_text = self.other.is_some() && self.wants_other();
+        if other_text == self.first_high {
+            self.weather.rest();
+        } else {
+            self.weather.draw(
+                &self.queue,
+                &mut encoder,
+                &look,
+                frame.time_seconds,
+                self.wind,
+                timer.as_mut(),
+            );
         }
         let mut draw_calls = 0;
         let draw_boxes = |pass: &mut wgpu::RenderPass<'_>, pipeline| {
@@ -4283,7 +4260,7 @@ impl Renderer {
             }
             split(&mut pass, "world/water");
             // The sky last, at the far plane: only pixels nothing covered.
-            pass.set_pipeline(&self.sky_pipeline);
+            pass.set_pipeline(other.map_or(&self.sky_pipeline, |o| &o.sky));
             pass.draw(0..3, 0..1);
             draw_calls += 1;
             split(&mut pass, "world/boxes+sky");
@@ -4560,6 +4537,46 @@ impl<'a> Target<'a> {
             Target::Shadow => ([None], None),
         }
     }
+}
+
+/// The sky: one triangle at the far plane, drawn after everything else.
+pub(crate) fn make_sky_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    hdr: Hdr,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sky"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_sky"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: hdr.multisample(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_sky"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: hdr.format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// The pipeline that draws the boxes: `entry` is the vertex shader, `color`
@@ -5541,6 +5558,12 @@ mod tests {
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         sources.push(plants::shader_source());
         sources.push(water::source().expect("the Ultra text"));
+        // The realistic look's weather, on High and on Ultra, and its sky.
+        let weather = weather::apply(&rock::world_body(true)).expect("the weather goes in");
+        let ultra = shadow_ultra::apply(&weather).expect("the Ultra shadows still splice in");
+        sources.push(rock::world_head() + &weather);
+        sources.push(rock::world_head() + &ultra);
+        sources.push(weather::sky_source());
         for high in [false, true] {
             let world = rock::world_source_for(high);
             sources.push(soldiers::split_wide(&world, &[9, 14, 24, 25, 26, 27]));

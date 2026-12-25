@@ -27,10 +27,25 @@ Armies must stay readable in every weather, at play height. Fog banks thin with 
 
 ## Cost
 
-On the cloud's software renderer (not an M4 figure), the same rainy battle at 1280 by 760 on Ultra: 4,608 ms a frame before, 4,260 ms after, which is within its noise. The land's own share rose from 16 to 27 ms; the glow and composite stayed at about 41 ms. The passes' timer does not cover the dome's compute pass; whole runs took the same time. GPU memory: 9.4 MB (8.4 the dome, 1 the noise).
+On the cloud's software renderer (not an M4 figure), the same rainy battle at 1280 by 760 on Ultra: 4,608 ms a frame before, 4,260 ms after, which is within its noise. The land's own share rose from 16 to 27 ms; the glow and composite stayed at about 41 ms. The dome's pass was not timed then; `--gpu-times` lists it as "sky" now. GPU memory: 9.4 MB (8.4 the dome, 1 the noise).
 
 ## Left to do
 
 - Frame times on the M4 (the cloud machine has no graphics card).
 - The sky's drift follows the wind's strength but not its direction.
 - Snow keeps no footprints.
+
+## Seasons, hours and the review (2026-12-25)
+
+- **Seen in the running game**: noon, golden hour, dusk, night, overcast and storm; rain, snow and fog; spring, autumn and winter.
+- **Dusk** has its own realistic look: rose at the horizon, deep blue overhead, clouds lit the colour of the last sun.
+- **Autumn** turns the meadow russet and gold in drifts (`real_grass`), ground and blades alike. **Snow** under a high sun is toned down so its drifts still show.
+- **Rain at dusk and night** keeps more of the sky's light, so an army is still seen. The night is its own value (`Look::night`): cloud puts the stars out, and the moon stays the moon.
+- **Rain that falls now** (`camera_pos.w`) drives the splashes, rings and curtains; how soaked the ground is (`misc.w`) drives puddles and darkness, so nothing splashes once the rain has stopped, or on a riverbed.
+- **The dark dashes in low sun** came from the shafts' march: its jitter was fixed to the ray's direction in cells several pixels long. It is by screen pixel now (`shaft_light`).
+- **Changing tier** changes the sky's pipeline too (`OtherLooks::sky`), and Standard does no work for the sky.
+
+At low angles the sky under the horizon (past the edge of the map) keeps the
+horizon's own light and fades to the air's colour lower down, and clouds lose
+their shape in the last few degrees: a hard dark band stood there before.
+Rain and snow are drawn after the frames are gathered, so they stay sharp.

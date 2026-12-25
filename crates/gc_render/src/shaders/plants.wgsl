@@ -72,10 +72,36 @@ fn plant_look(entry: u32, at: vec2<f32>) -> vec2<u32> {
     return vec2<u32>(0u);
 }
 
+// The share of the grass and bushes that grows on a faction's land.
+const PLANTS_LEFT: f32 = 0.08;
+
+// The share of its size a plant at `v.at` stands at: grass and bushes give way
+// as a faction's land comes to lie there (paving, crops, flesh), each in its
+// own time, to the one in twelve that grows on; trees and rocks stay.
+fn plant_growth(v: PlantIn) -> f32 {
+    if (v.kind & 255u) != DETAIL_FOLIAGE {
+        return 1.0;
+    }
+    let own = hash2(v.at * 1.9 + vec2<f32>(17.0, 3.0));
+    if own > 1.0 - PLANTS_LEFT {
+        return 1.0;
+    }
+    let cover = textureSampleLevel(land_map, soft_sampler, v.at / f32(textureDimensions(land_map).x), 0.0).r;
+    let gone = 0.15 + 0.5 * own;
+    return 1.0 - smoothstep(gone - 0.1, gone + 0.1, cover);
+}
+
 // Where a vertex stands (`place` of scenery.wgsl, for these).
 fn plant_place(v: PlantIn) -> vec3<f32> {
     let left = vec2<f32>(v.facing.y, -v.facing.x);
-    var local = vec3<f32>(v.pos.xyz) * (v.scale / PLANT_SCALE);
+    var local = vec3<f32>(v.pos.xyz) * (v.scale * plant_growth(v) / PLANT_SCALE);
+    if (v.kind & 255u) >= DETAIL_STONE {
+        // Boulders stand among men, not over them: each its own size and
+        // squatness, and bedded in the ground.
+        let size = mix(0.42, 0.85, hash2(v.at * 1.7 + vec2<f32>(3.0, 8.0)));
+        let squat = mix(0.6, 1.0, hash2(v.at * 2.9 + vec2<f32>(11.0, 2.0)));
+        local = local * vec3<f32>(size, size * squat, size) - vec3<f32>(0.0, 0.07, 0.0);
+    }
     let t = tip_of(v.kind);
     if t.x > 0.0 {
         local = tipped(local, t);
@@ -208,6 +234,7 @@ fn plant_light(in: PlantOut, color: vec4<f32>, relief: vec4<f32>, leafy: f32) ->
     } else {
         // So is a boulder's: chalk, that a low sun burns white.
         albedo *= mix(1.0, 0.42, smoothstep(0.04, 0.22, luma(albedo)));
+        albedo = weathered(albedo, 0.0);
     }
     var rough = relief.w;
     let ao = relief.z * luma(in.shade.rgb) * model_contact(in.world, max(in.up, 0.0));
