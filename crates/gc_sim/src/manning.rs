@@ -1082,7 +1082,7 @@ impl Conquest {
             return;
         };
         let at = nav.settle(regs.tread(r), at, regs.berth(units, r));
-        regs.position[r] = at;
+        regs.jump_to(r, at);
     }
 
     /// Regiment slot `r` has been taken off to somewhere else (Phase
