@@ -411,7 +411,7 @@ fn beside(moats: &HashMap<(i32, i32), &Shape>, mid: Vec2, dir: Vec2, side: Vec2)
                 let off = m - mid;
                 d.dot(dir).abs() > 0.8
                     && off.dot(dir).abs() < 0.75
-                    && (0.6..1.35).contains(&off.dot(side))
+                    && (0.6..1.2).contains(&off.dot(side))
             })
         })
     })

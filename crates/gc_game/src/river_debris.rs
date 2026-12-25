@@ -5,7 +5,6 @@
 //! sits low on the bed.
 
 use gc_sim::rivers::debris::{Kind, Seen};
-use gc_sim::terrain::HEIGHT_UNITS;
 use glam::{Vec2, Vec3};
 
 use crate::scenery::{Extra, Model, fall_of, turn_of};
@@ -26,18 +25,6 @@ const RAFT_TIMBER: [u8; 3] = [130, 110, 84];
 /// A fallen span's deck timbers: two, weathered grey.
 const WRECK_TIMBERS: usize = 2;
 const WRECK_TIMBER: [u8; 3] = [112, 106, 100];
-
-/// The river's surface at `at` (tiles) on `map`: the water's own level,
-/// eased between tile centres as it is drawn ([`gc_map::Map::water_at`]),
-/// so a piece riding over a fall slides down it with the water instead of
-/// dropping a step at the tile edge; raised by a flood or dropped by low
-/// water as the map's line is, and by the rivers' rise.
-pub fn surface(map: &gc_map::Map, t: &gc_sim::terrain::Terrain, at: gc_fixed::FxVec2) -> f32 {
-    let (x, y) = (at.x.floor_int(), at.y.floor_int());
-    let lift = t.water_line_at(at) - i32::from(t.tile_level(x, y)) + i32::from(t.river_rise(at));
-    let p = crate::from_fx_vec(at);
-    map.water_at(p.x, p.y) + lift as f32 / HEIGHT_UNITS as f32
-}
 
 /// Where a piece floats, and the way it goes.
 fn lie(p: &Seen, surface: &impl Fn(gc_fixed::FxVec2) -> f32) -> (Vec2, Vec2, f32) {
