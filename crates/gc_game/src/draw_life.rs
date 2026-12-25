@@ -20,6 +20,8 @@ use crate::{
 /// settled again until the camera has moved that far.
 const YARDS_REACH: f32 = 90.0;
 const YARDS_SLACK: f32 = 6.0;
+/// And stands this far from the middle of a seep or a vein.
+const NODE_CLEAR: f32 = 2.2;
 /// The Choir's chips among `props::Props::chips`.
 const CRYSTAL_CHIPS: usize = 3;
 
@@ -255,21 +257,40 @@ impl Running {
             }
         }
         let hm = &self.heightmap;
+        // Seeps and veins, which the land grows round.
+        let nodes: Vec<Vec2> = (self.world.economy().into_iter())
+            .flat_map(gc_sim::Economy::nodes)
+            .map(|n| crate::from_fx_vec(n.at))
+            .filter(|p| p.distance(focus) <= reach + 8.0)
+            .collect();
         let free = |p: Vec2| {
-            hm.height_at(p.x, p.y) > hm.water_at(p.x, p.y) + ambient::walkers::SHORE
+            !nodes.iter().any(|n| n.distance(p) < NODE_CLEAR)
+                && hm.height_at(p.x, p.y) > hm.water_at(p.x, p.y) + ambient::walkers::SHORE
                 && !looks.iter().any(|(l, ..)| l.gap(p) < ambient::yards::CLEAR)
         };
         let ground = |p: Vec2| ground_of(hm, p);
-        let mut placed = Vec::new();
+        let mut wanted = Vec::new();
         for (look, kind, facing) in &looks {
             if look.centre().distance(focus) <= reach {
-                placed.extend(ambient::yards::about(look, *kind, *facing, ground, free));
+                wanted.extend(ambient::yards::about(look, *kind, *facing, ground, free));
             }
         }
         let edge = (self.land.edges(focus, reach))
-            .filter_map(|(tile, kind, cover, out)| ambient::yards::at_edge(tile, kind, cover, out))
-            .filter(|p| ambient::yards::stands(p.at, ground) && free(p.at));
-        placed.extend(edge);
+            .filter_map(|(tile, kind, cover, out)| ambient::yards::at_edge(tile, kind, cover, out));
+        wanted.extend(edge);
+        // Off the crops, and what then stands in another left out.
+        let mut placed: Vec<Placed> = Vec::with_capacity(wanted.len());
+        for p in wanted {
+            let Some(p) = p.off_the_crops(|at| self.land.field_at(at)) else {
+                continue;
+            };
+            if ambient::yards::stands(p.at, ground)
+                && free(p.at)
+                && !placed.iter().any(|q| q.crosses(&p))
+            {
+                placed.push(p);
+            }
+        }
         self.yards = Yards {
             last: Some(now),
             focus,

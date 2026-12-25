@@ -30,6 +30,7 @@ use gc_sim::{PlayerId, StructureHandle, StructureView, Terrain, World};
 use glam::Vec2;
 
 use crate::buildings::{Table, centre_of};
+use crate::fields;
 use crate::known::Known;
 
 /// The grid is redrawn this often.
@@ -312,6 +313,34 @@ impl LandView {
             let out = Vec2::new(thins(at(1, 0), at(-1, 0)), thins(at(0, 1), at(0, -1)));
             Some(((x as i32, y as i32), l.owner[i], cover, out))
         })
+    }
+
+    /// The Clans' field whose crop grows at `p`, if one does.
+    pub fn field_at(&self, p: Vec2) -> Option<fields::Field> {
+        let l = &self.land;
+        // As the shader reads the grid: eased between the tiles' middles.
+        let eased = |of: &[f32], p: Vec2| {
+            let p = (p - 0.5).clamp(Vec2::ZERO, Vec2::splat(l.tiles as f32 - 1.001));
+            let (x, y, f) = (p.x as usize, p.y as usize, p.fract());
+            let row = |y: usize| of[y * l.tiles + x] * (1.0 - f.x) + of[y * l.tiles + x + 1] * f.x;
+            row(y) * (1.0 - f.y) + row(y + 1) * f.y
+        };
+        let (x, y) = (p.x as usize, p.y as usize);
+        if p.min_element() < 0.0
+            || x.max(y) >= l.tiles
+            || l.tiles < 2
+            || l.owner[y * l.tiles + x] != LAND_CLANS
+        {
+            return None;
+        }
+        // It thins out towards the walls and where the ground is a yard.
+        let here = eased(&l.cover, p) > 0.2 && eased(&l.near, p) > 2.4 && eased(&l.work, p) < 0.4;
+        let field = fields::at(p);
+        let whole = here
+            && field.pick > fields::FALLOW
+            && eased(&l.cover, field.mid) > fields::COVERED
+            && eased(&l.near, field.mid) > fields::CLEAR_OF_WALLS;
+        (whole && field.inside > 0.3).then_some(field)
     }
 
     /// Forget the land, for a new match.

@@ -2236,7 +2236,7 @@ pub fn inside_left(path: &gc_sim::drawn::DrawnPath, hall: Vec2) -> Option<bool> 
 /// colour, dimmer as its hit points fall, and a bar over it once it is
 /// damaged, white for a moment as a blow lands (`flash`, 0 to 1).
 /// `across` is the way the camera looks along the ground, so the bars face
-/// it.
+/// it; `None` draws no bars.
 #[allow(clippy::too_many_arguments)]
 pub fn push(
     world: &World,
