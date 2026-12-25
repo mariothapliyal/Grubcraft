@@ -7,7 +7,7 @@
 
 use crate::draw::{DrawList, Rect, fit, text_width, wrap};
 use crate::hud::{
-    HudInput, SlotState, muted_ink, slot_colors, slot_face, tip_frame, tip_size,
+    HudInput, SlotState, muted_ink, price_ink, slot_colors, slot_face, tip_frame, tip_size,
     tip_title_and_lines,
 };
 use crate::icons::{Icon, icon};
@@ -45,10 +45,9 @@ pub struct CouncilButton<'a> {
 }
 
 /// How the buttons are set, by the room there is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
     /// A column, the price under the name.
-    #[default]
     Full,
     /// A column, the price at the end of the name's line.
     Small,
@@ -99,17 +98,13 @@ fn price_width(price: [u32; 2]) -> i32 {
 }
 
 /// A button's price, each part by its own picture and in its own colour,
-/// red where it is short, and quiet on a button that can't be pressed.
+/// red where it is short.
 fn draw_price(draw: &mut DrawList, (mut x, y): (i32, i32), b: &CouncilButton, hot: bool) {
     let kinds = [(Icon::Grub, theme::GRUB), (Icon::Marrow, theme::MARROW)];
     for (k, (pic, own)) in kinds.into_iter().enumerate() {
         icon(draw, Rect::new(x, y + 1, COIN, COIN), pic, own);
         let n = b.price[k].to_string();
-        let ink = match (b.short[k], hot) {
-            (true, _) => theme::BAD_INK,
-            (_, true) => theme::LINEN,
-            _ => own,
-        };
+        let ink = price_ink(b.short[k], hot.then_some(theme::LINEN), own);
         draw.text(x + COIN + 3, y, 1, ink, &n);
         x += COIN + 3 + text_width(&n, 1) + COIN_GAP;
     }
@@ -150,6 +145,7 @@ impl Council {
         let mut tip = None;
         for (i, b) in buttons.iter().enumerate() {
             let r = form.button(at, i);
+            self.over.push(r);
             let over = r.contains(input.mouse.0, input.mouse.1);
             let (clicked, down) = self.press.widget(
                 i as u32,
@@ -171,18 +167,23 @@ impl Council {
             let pic = Rect::new(r.x + 6, r.y + (r.h - pic) / 2, pic, pic);
             icon(draw, pic, b.icon, text);
             let (left, right) = (pic.right() + 7, r.right() - 7);
-            let wide = if b.detail.is_empty() {
-                price_width(b.price)
-            } else {
-                text_width(b.detail, 1)
-            };
+            // While it rests, a thread of gold along its foot fills up.
+            let rest = b.resting.clamp(0.0, 1.0);
+            if rest > 0.0 {
+                let track = Rect::new(r.x + 5, r.bottom() - 5, r.w - 10, 2);
+                draw.meter(track, 1.0 - rest, theme::WELD, theme::EDGE);
+            }
             if form == Form::Tight {
                 draw.text(left, r.y + 5, 1, text, &fit(b.name, 1, right - left));
-                self.over.push(r);
                 continue;
             }
             // The price stands under the name, or at the line's end.
             let (under, room) = if small {
+                let wide = if b.detail.is_empty() {
+                    price_width(b.price)
+                } else {
+                    text_width(b.detail, 1)
+                };
                 let x = (right - wide).max(left);
                 ((x, r.y + 5), x - left - 6)
             } else {
@@ -199,13 +200,6 @@ impl Council {
                 let detail = fit(b.detail, 1, right - under.0);
                 draw.text(under.0, under.1, 1, ink, &detail);
             }
-            // While it rests, a thread of gold along its foot fills up.
-            let rest = b.resting.clamp(0.0, 1.0);
-            if rest > 0.0 {
-                let track = Rect::new(r.x + 5, r.bottom() - 5, r.w - 10, 2);
-                draw.meter(track, 1.0 - rest, theme::WELD, theme::EDGE);
-            }
-            self.over.push(r);
         }
         self.press.end_frame(input.left_released);
         if let Some((r, b)) = tip.filter(|t| !t.1.tip.is_empty()) {

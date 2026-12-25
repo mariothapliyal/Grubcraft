@@ -66,16 +66,16 @@ pub const BEACON_TIP: &str =
 /// how it stands on the right.
 pub struct Beat {
     pub icon: Icon,
-    pub label: String,
+    pub label: &'static str,
     pub value: String,
     pub ink: Color,
 }
 
 impl Beat {
-    pub fn new(icon: Icon, label: &str, value: impl Into<String>, ink: Color) -> Beat {
+    pub fn new(icon: Icon, label: &'static str, value: impl Into<String>, ink: Color) -> Beat {
         Beat {
             icon,
-            label: label.to_string(),
+            label,
             value: value.into(),
             ink,
         }
@@ -454,7 +454,7 @@ impl Running {
             w = w.max(MARK + wide(&r.name) + crown + GAP + wide(&r.holder));
         }
         for b in &beats {
-            w = w.max(MARK + wide(&b.label) + GAP + wide(&b.value));
+            w = w.max(MARK + wide(b.label) + GAP + wide(&b.value));
         }
         let buttons = self.council_buttons();
         if buttons > 0 {
@@ -514,13 +514,7 @@ impl Running {
                 Some(_) => theme::LINEN,
                 None => theme::INK_MUTED,
             };
-            draw.text(
-                right - text_width(&r.holder, scale),
-                ty,
-                scale,
-                ink,
-                &r.holder,
-            );
+            draw.text_right(right, ty, scale, ink, &r.holder);
             y += line;
         }
         for b in &beats {
@@ -531,14 +525,8 @@ impl Running {
                 b.icon,
                 theme::INK_MUTED,
             );
-            draw.text(x + MARK, ty, scale, theme::INK, &b.label);
-            draw.text(
-                right - text_width(&b.value, scale),
-                ty,
-                scale,
-                b.ink,
-                &b.value,
-            );
+            draw.text(x + MARK, ty, scale, theme::INK, b.label);
+            draw.text_right(right, ty, scale, b.ink, &b.value);
             y += line;
         }
         if buttons > 0 {

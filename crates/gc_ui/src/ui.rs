@@ -331,8 +331,7 @@ impl Ui {
 
     /// Text right-aligned to `right`.
     pub fn label_right(&mut self, right: i32, y: i32, scale: i32, color: Color, text: &str) {
-        self.draw
-            .text(right - text_width(text, scale), y, scale, color, text);
+        self.draw.text_right(right, y, scale, color, text);
     }
 
     /// A small heading over a group of widgets, with a line running out of

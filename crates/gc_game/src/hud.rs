@@ -1895,8 +1895,7 @@ impl Running {
         // Under a hover card that reaches over it from beside it.
         let card = siege.zip(self.hud.hud.tooltip_rect());
         if card.is_some_and(|(s, t)| s.intersect(t).is_some() && !s.contains(cursor.0, cursor.1)) {
-            let panel = self.hud.draw.quads.len() - before;
-            self.hud.draw.quads.rotate_right(panel);
+            self.hud.draw.tuck(before, 0);
         }
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
@@ -1927,8 +1926,7 @@ impl Running {
                 gc_ui::hud::draw_chevrons(draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
             }
         }
-        let marks = draw.quads.len() - before;
-        draw.quads.rotate_right(marks);
+        let marks = draw.tuck(before, 0);
         self.hud.plates = plates;
         // A Siege's title, lower left, clear of the minimap and the
         // button over it.
@@ -1941,8 +1939,7 @@ impl Running {
         let before = draw.quads.len();
         self.titles.draw(draw, screen, foot - 68);
         // Over the plates and under all of the HUD, its tooltips above all.
-        let title = draw.quads.len() - before;
-        draw.quads[marks..].rotate_right(title);
+        draw.tuck(before, marks);
         let asked = self.hud.draw.quads.len() + self.hud.draw.dropped;
         self.hud.quad_peak = self.hud.quad_peak.max(asked);
         if self.hud.draw.dropped > 0 && !self.hud.drop_told {
@@ -2000,9 +1997,7 @@ impl Running {
         let mut events = Vec::new();
         (self.hud.news).frame(&mut self.hud.draw, input, view, &mut events);
         if !self.hud.news.log_open() {
-            let quads = &mut self.hud.draw.quads;
-            let n = quads.len() - before;
-            quads[over_field..].rotate_right(n);
+            self.hud.draw.tuck(before, over_field);
         }
         for e in events {
             match e {
