@@ -1474,7 +1474,7 @@ impl Regiments {
         // wherever across it the block is just now.
         // (Waiting its turn, no narrower than that, whatever is beside it.)
         let fit = match pass {
-            Some(p) if p.near() => fit.max(p.files.min(frontage)),
+            Some(p) if p.turns() => fit.max(p.files.min(frontage)),
             _ => fit,
         };
         let pass = pass.filter(|p| p.narrow());
@@ -2616,7 +2616,7 @@ impl Regiments {
                         continue;
                     }
                     Some(p) if p.hurries() => {
-                        (step * 5 / 4).min(combat.max_step()).max(step).min(p.room)
+                        (step * 3 / 2).min(combat.max_step()).max(step).min(p.room)
                     }
                     Some(p) => step.min(p.room),
                     None => step,
