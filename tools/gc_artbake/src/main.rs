@@ -33,6 +33,7 @@
 //!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
+//!        gc_artbake --check-model DIR [--kind KIND] [--like NAME] [--triangles A,B,C,D]  (is a delivered model fit to bake?)
 //! A skinned model's levels 2 and 3 are small vertex coloured meshes
 //! (`coarse.rs`) where such a mesh's picture stays close to level 1's.
 //! `--table` prints the triangles and vertices of every model and level of
@@ -40,12 +41,19 @@
 //! `--report` prints each model's most common colours, for choosing team colours.
 //! `--check` bakes nothing: it checks `--out` and its manifest.
 
+mod budget;
+mod check;
 mod coarse;
+#[cfg(test)]
+mod deliveries;
 mod detail;
 mod detail_ultra;
+mod gather;
 mod manifest;
 mod portraits;
 mod rig;
+mod ship;
+mod sizes;
 mod table;
 mod terrain;
 mod textures;
@@ -58,14 +66,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use base64::Engine;
 use gc_assets::detail::{DetailTag, tiles_code};
 use gc_assets::model::{
-    BONE_TEXELS_PER_ROW, BONES_PER_VERTEX, ClipKind, ClipRecord, LODS, MAX_BONES, MAX_MATERIALS,
-    ModelRecord, ModelTables, ModelVertex, NAME_BYTES, POSITION_SCALE, f16_bits,
+    BONE_TEXELS_PER_ROW, BONES_PER_VERTEX, ClipKind, ClipRecord, LODS, ModelRecord, ModelTables,
+    ModelVertex, NAME_BYTES, POSITION_SCALE, f16_bits,
 };
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use serde::Deserialize;
 
 /// Frames per second clips are sampled at. The shader blends between frames.
 pub(crate) const SAMPLE_FPS: f32 = 12.0;
+/// How far from its origin a vertex can be stored, in tiles.
+const ROOM: f32 = i16::MAX as f32 / POSITION_SCALE;
+/// Most different vertices a model's levels may have together: their indices
+/// are 16 bits.
+const MOST_VERTICES: usize = 1 << 16;
 /// How much moving a texture coordinate across the whole atlas counts,
 /// against moving a vertex across the whole model, when a textured model's
 /// smaller levels of detail collapse across texture seams.
@@ -104,8 +117,16 @@ struct ModelConfig {
     /// `shared:` + a path under the shared assets folder, or `repo:` + a
     /// path under the repository's `assets-src/`.
     source: String,
-    /// Height of the rest pose, in tiles.
+    /// Height of the rest pose, in tiles. With `sized_like`, the height of
+    /// that model's.
     height: f32,
+    /// Another source this one is drawn at the scale of: `height` is then
+    /// that one's height, and this one's follows from its own rest pose. For
+    /// a model made anew, whose banner or raised spear reaches higher or
+    /// lower than the old one's, so its man would be drawn bigger or smaller
+    /// (`sizes.rs`).
+    #[serde(default)]
+    sized_like: Option<String>,
     /// Turn the model this many degrees about the vertical so it faces +z.
     #[serde(default)]
     turn: f32,
@@ -129,8 +150,21 @@ struct ModelConfig {
     /// rigs are their own, with no fight library to play.
     #[serde(default)]
     contacts: HashMap<String, f32>,
-    /// Triangle budgets for each level of detail, from full to fewest.
+    /// Triangle budgets for each level of detail, from full to fewest. Left
+    /// out with `made_lods`, whose levels have the triangles they have.
+    #[serde(default)]
     lod_triangles: [usize; LODS],
+    /// The four levels of detail are made by hand, each a glTF of its own:
+    /// `source` is the full one, `<model>_lod0.glb`, with `_lod1` to `_lod3`
+    /// beside it on the same joints (docs/52-model-deliveries.md). They are
+    /// baked as they are. Clips are read from the full one.
+    #[serde(default)]
+    made_lods: bool,
+    /// Take only the meshes of these nodes: a collapse piece, one of the many
+    /// that a delivery keeps in one file. A level may lack some of them, not
+    /// all.
+    #[serde(default)]
+    nodes: Vec<String>,
     /// Painted texture maps, for models whose detail is in textures rather
     /// than vertex colours. Models naming the very same maps share one
     /// material (a building's construction stages).
@@ -182,6 +216,17 @@ struct ModelConfig {
     /// posed from a shared skeleton.
     #[serde(default)]
     weapon: Option<String>,
+}
+
+impl ModelConfig {
+    /// The glTF of each level of a model with `made_lods`.
+    fn levels(&self) -> Result<[String; LODS], String> {
+        let stem = self.source.strip_suffix("_lod0.glb").ok_or_else(|| {
+            let source = &self.source;
+            format!("made_lods, but its source {source:?} does not end in _lod0.glb")
+        })?;
+        Ok(core::array::from_fn(|n| format!("{stem}_lod{n}.glb")))
+    }
 }
 
 /// One tagged move: a glTF animation and what it is for. Tags are named as
@@ -377,6 +422,24 @@ struct Options {
 }
 
 impl Options {
+    /// To bake the soldiers' pack of the repository at `root`.
+    fn new(root: &Path) -> Options {
+        Options {
+            config: root.join("assets-src/models.ron"),
+            shared: PathBuf::from("/mnt/project-files/assets-src"),
+            repo_src: root.join("assets-src"),
+            out: root.join("assets/models.pak"),
+            report: false,
+            check: false,
+            detail: false,
+            terrain: false,
+            scenery_ultra: false,
+            detail_ultra: false,
+            portraits: false,
+            table: false,
+        }
+    }
+
     /// The file a `shared:` or `repo:` source names.
     fn resolve(&self, src: &str) -> Result<PathBuf, String> {
         if let Some(p) = src.strip_prefix("shared:") {
@@ -391,21 +454,10 @@ impl Options {
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut opts = Options {
-        config: root.join("assets-src/models.ron"),
-        shared: PathBuf::from("/mnt/project-files/assets-src"),
-        repo_src: root.join("assets-src"),
-        out: root.join("assets/models.pak"),
-        report: false,
-        check: false,
-        detail: false,
-        terrain: false,
-        scenery_ultra: false,
-        detail_ultra: false,
-        portraits: false,
-        table: false,
-    };
+    let mut opts = Options::new(&root);
     let mut out_given = false;
+    let mut ask = check::Ask::default();
+    let mut packs = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -446,10 +498,21 @@ fn main() {
         let Some(value) = args.next() else { usage() };
         match flag.as_str() {
             "--config" => opts.config = value.into(),
+            "--ship" => packs = Some(PathBuf::from(value)),
             "--shared" => opts.shared = value.into(),
             "--out" => {
                 opts.out = value.into();
                 out_given = true;
+            }
+            "--check-model" => ask.dirs.push(value.into()),
+            "--kind" => ask.kind = Some(value),
+            "--like" => ask.like = Some(value),
+            "--triangles" => {
+                let counts: Result<Vec<usize>, _> = value.split(',').map(str::parse).collect();
+                let Some(counts) = counts.ok().and_then(|c| c.try_into().ok()) else {
+                    usage()
+                };
+                ask.triangles = Some(counts);
             }
             _ => usage(),
         }
@@ -475,7 +538,14 @@ fn main() {
     if opts.portraits && !out_given {
         opts.out = root.join("assets/portraits.png");
     }
-    let result = if opts.table {
+    let result = if let Some(packs) = packs {
+        if !out_given {
+            usage();
+        }
+        ship::run(&packs, &opts.out)
+    } else if !ask.dirs.is_empty() {
+        check::run(&ask, &root, &opts)
+    } else if opts.table {
         table::print(&opts.out)
     } else if opts.portraits && opts.check {
         portraits::check(&root, &opts.out)
@@ -496,7 +566,7 @@ fn main() {
     } else if opts.check {
         manifest::check(&opts)
     } else {
-        run(&opts)
+        run(&opts, &root.join("assets"))
     };
     if let Err(e) = result {
         eprintln!("gc_artbake: {e}");
@@ -506,17 +576,21 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]"
+        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --ship FOLDER --out FOLDER\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
     );
     std::process::exit(2);
 }
 
-fn run(opts: &Options) -> Result<(), String> {
+fn run(opts: &Options, assets: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(&opts.config)
         .map_err(|e| format!("{}: {e}", opts.config.display()))?;
-    let config: Config =
+    let mut config: Config =
         ron::from_str(&text).map_err(|e| format!("{}: {e}", opts.config.display()))?;
+    sizes::set_sides(&mut config, opts)?;
+    sizes::set_heights(&mut config, opts)?;
+    budget::check(assets, &opts.out, &config)?;
     let (bytes, tables) = bake_pack(&config, opts)?;
+    budget::warn_of_size(bytes.len());
     if let Some(dir) = opts.out.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -535,9 +609,6 @@ fn run(opts: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// A model baked by itself, with its albedo map and that map's path.
-type Baked = (Option<(Image, PathBuf)>, BakedModel);
-
 /// Bake every model in `config` into pack bytes, without writing anything.
 fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), String> {
     let resolve = |src: &str| opts.resolve(src);
@@ -547,15 +618,21 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
     let mut materials: HashMap<String, usize> = HashMap::new();
     // Every model is baked by itself, several at once; the pack is then
     // put together in the file's order.
-    let one = |m: &ModelConfig| -> Result<Baked, String> {
+    let one = |m: &ModelConfig| -> Result<BakedModel, String> {
         let path = resolve(&m.source).map_err(|e| format!("{}: {e}", m.name))?;
+        let levels = if m.made_lods {
+            (m.levels()
+                .and_then(|l| l[1..].iter().map(|l| resolve(l)).collect()))
+            .map_err(|e| format!("{}: {e}", m.name))?
+        } else {
+            Vec::new()
+        };
         // A painted albedo map also gives the vertex colours (for the report
         // and anything drawn without textures).
         let albedo = match &m.textures {
             Some(t) => {
                 let path = resolve(&t.albedo).map_err(|e| format!("{}: {e}", m.name))?;
-                let img = textures::load_png(&path).map_err(|e| format!("{}: {e}", m.name))?;
-                Some((img, path))
+                Some(textures::load_png(&path).map_err(|e| format!("{}: {e}", m.name))?)
             }
             None => None,
         };
@@ -575,26 +652,25 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             })
             .collect::<Result<Vec<_>, String>>()
             .map_err(|e| format!("{}: {e}", m.name))?;
-        let albedo_img = albedo.as_ref().map(|a| &a.0);
         let maps = match &m.textures {
-            Some(t) => {
+            Some(t) if !m.made_lods => {
                 Some(coarse::Maps::load(t, resolve).map_err(|e| format!("{}: {e}", m.name))?)
             }
-            None => None,
+            _ => None,
         };
-        let baked = bake_model(
+        bake_model(
             m,
             &path,
-            albedo_img,
+            &levels,
+            albedo.as_ref(),
             library.as_deref(),
             &sets,
             maps.as_ref(),
         )
-        .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))?;
-        Ok((albedo, baked))
+        .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))
     };
     let next = AtomicUsize::new(0);
-    let done: Vec<OnceLock<Result<Baked, String>>> =
+    let done: Vec<OnceLock<Result<BakedModel, String>>> =
         config.models.iter().map(|_| OnceLock::new()).collect();
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     std::thread::scope(|s| {
@@ -611,22 +687,24 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
         }
     });
     for (m, done) in config.models.iter().zip(done) {
-        let (albedo, mut baked) = done.into_inner().ok_or("a model was not baked")??;
+        let mut baked = done.into_inner().ok_or("a model was not baked")??;
         if opts.report {
             report(&baked);
         }
-        if let (Some(cfg), Some((albedo, albedo_path))) = (&m.textures, &albedo) {
+        if let Some(cfg) = &m.textures {
             let key = format!("{cfg:?}");
             let material = match materials.get(&key) {
                 Some(&material) => material,
                 None => {
-                    let material = tables.materials();
-                    if material >= MAX_MATERIALS {
-                        return Err(format!("{}: more than {MAX_MATERIALS} materials", m.name));
+                    // A vertex names its material in a byte.
+                    const MOST: usize = u8::MAX as usize;
+                    if tables.materials() >= MOST {
+                        return Err(format!("{}: more than {MOST} materials", m.name));
                     }
-                    let texels = textures::bake(cfg, albedo, albedo_path, resolve)
+                    let (record, blocks) =
+                        textures::bake(cfg, resolve).map_err(|e| format!("{}: {e}", m.name))?;
+                    let material = (tables.add_material(record, &blocks))
                         .map_err(|e| format!("{}: {e}", m.name))?;
-                    tables.textures.extend_from_slice(&texels);
                     materials.insert(key, material);
                     material
                 }
@@ -643,12 +721,7 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
     let bytes = pack.finish();
     // The game turns soldier models off for a pack its loader rejects, so
     // load it here first.
-    let mut store = vec![0u128; bytes.len().div_ceil(16)];
-    bytemuck::cast_slice_mut::<u128, u8>(&mut store)[..bytes.len()].copy_from_slice(&bytes);
-    let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-    let loaded = gc_assets::Pack::parse(view).map_err(|e| e.to_string());
-    loaded
-        .and_then(|p| gc_assets::model::Models::from_pack(&p).map_err(|e| e.to_string()))
+    portraits::with_models(&bytes, |_| Ok(()))
         .map_err(|e| format!("the baked pack does not load: {e}"))?;
     Ok((bytes, tables))
 }
@@ -666,6 +739,9 @@ struct Vert {
     /// The surface classes and mix, from the source's `COLOR_0` (the repeat
     /// code is added once the model's size is known).
     detail: DetailTag,
+    /// How far the wind sways it, where the model says (`color` is then its
+    /// shade, see [`gc_assets::material::SHADED`]).
+    sway: Option<u8>,
     /// Heaviest bone first; weights sum to 1.
     bones: [(u8, f32); BONES_PER_VERTEX],
 }
@@ -739,7 +815,8 @@ impl BakedModel {
             vertex_count: self.verts.len() as u32,
             lods,
             first_clip,
-            clip_count: t.clips.len() as u32 - first_clip,
+            clip_count: (t.clips.len() as u32 - first_clip) as u16,
+            first_material: 0,
             height: self.height,
             bones: self.bones,
         });
@@ -772,6 +849,8 @@ struct Source {
     doc: gltf::Document,
     buffers: Vec<Vec<u8>>,
     images: Vec<Option<Image>>,
+    /// The nodes to take meshes from ([`ModelConfig::nodes`]), all if empty.
+    only: Vec<String>,
 }
 
 struct Image {
@@ -791,6 +870,23 @@ impl Image {
 }
 
 fn load(path: &Path) -> Result<Source, String> {
+    let mut src = open(path)?;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    for img in src.doc.images() {
+        let data = match img.source() {
+            gltf::image::Source::View { view, .. } => {
+                let buf = &src.buffers[view.buffer().index()];
+                buf[view.offset()..view.offset() + view.length()].to_vec()
+            }
+            gltf::image::Source::Uri { uri, .. } => read_uri(dir, uri)?,
+        };
+        src.images.push(decode_png(&data).ok());
+    }
+    Ok(src)
+}
+
+/// The glTF at `path` with its buffers, its images left undecoded.
+fn open(path: &Path) -> Result<Source, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let gltf = gltf::Gltf::from_slice(&bytes).map_err(|e| e.to_string())?;
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -802,21 +898,11 @@ fn load(path: &Path) -> Result<Source, String> {
         };
         buffers.push(data);
     }
-    let mut images = Vec::new();
-    for img in gltf.document.images() {
-        let data = match img.source() {
-            gltf::image::Source::View { view, .. } => {
-                let buf = &buffers[view.buffer().index()];
-                buf[view.offset()..view.offset() + view.length()].to_vec()
-            }
-            gltf::image::Source::Uri { uri, .. } => read_uri(dir, uri)?,
-        };
-        images.push(decode_png(&data).ok());
-    }
     Ok(Source {
         doc: gltf.document,
         buffers,
-        images,
+        images: Vec::new(),
+        only: Vec::new(),
     })
 }
 
@@ -827,9 +913,14 @@ fn read_uri(dir: &Path, uri: &str) -> Result<Vec<u8>, String> {
             .decode(data)
             .map_err(|e| e.to_string())
     } else {
-        let path = dir.join(uri.replace("%20", " "));
+        let path = uri_path(dir, uri);
         std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
     }
+}
+
+/// The file a glTF in `dir` calls `uri`.
+fn uri_path(dir: &Path, uri: &str) -> PathBuf {
+    dir.join(uri.replace("%20", " "))
 }
 
 fn decode_png(data: &[u8]) -> Result<Image, String> {
@@ -932,6 +1023,8 @@ impl Skeleton {
 fn bake_model(
     cfg: &ModelConfig,
     path: &Path,
+    // Levels 1 to 3, for a model with `made_lods`.
+    made: &[PathBuf],
     albedo: Option<&Image>,
     library: Option<&Path>,
     sets: &[(PathBuf, &[MoveConfig])],
@@ -949,170 +1042,61 @@ fn bake_model(
             "contacts: {bad:?} are not the model's attack clips"
         ));
     }
-    let src = load(path)?;
+    let shaded = cfg.textures.as_ref().is_some_and(|t| t.shaded);
+    let colours = match (shaded, cfg.detail_tile.is_some()) {
+        (true, true) => {
+            return Err("shaded and detail_tile both read COLOR_0; a model has one".into());
+        }
+        (true, false) => gather::Colours::Shade,
+        (false, true) => gather::Colours::Classes,
+        (false, false) => gather::Colours::Unread,
+    };
+    if !cfg.made_lods && cfg.lod_triangles.contains(&0) {
+        return Err("lod_triangles is missing (or made_lods)".into());
+    }
+    // The glTFs' own images are only for a model without maps of its own.
+    let read_all = if albedo.is_some() { open } else { load };
+    let read = |path: &Path| -> Result<Source, String> {
+        let only = cfg.nodes.clone();
+        Ok(Source {
+            only,
+            ..read_all(path)?
+        })
+    };
+    let src = read(path)?;
     let doc = &src.doc;
     let get = |b: gltf::Buffer<'_>| src.buffers.get(b.index()).map(std::vec::Vec::as_slice);
     let skel = Skeleton::new(doc);
-    let rest_globals = skel.globals(&skel.rest);
-
-    // A model without a skin (a building) never moves: every part hangs
-    // from the one still bone.
-    let skin = doc.skins().next();
-    if skin.is_none() && !cfg.clips.is_empty() {
+    let bones = gather::Bones::new(&src, &skel)?;
+    if !bones.skinned && !cfg.clips.is_empty() {
         return Err("clips named, but the model is not rigged".into());
     }
-    let joints: Vec<usize> = skin
-        .iter()
-        .flat_map(|s| s.joints().map(|j| j.index()))
-        .collect();
-    if joints.len() > MAX_BONES as usize {
-        return Err(format!("{} bones, more than {MAX_BONES}", joints.len()));
-    }
-    let inverse_bind: Vec<Mat4> = match skin
-        .as_ref()
-        .and_then(|s| s.reader(get).read_inverse_bind_matrices())
-    {
-        Some(r) => r.map(|m| Mat4::from_cols_array_2d(&m)).collect(),
-        None => vec![Mat4::IDENTITY; joints.len()],
-    };
-    // Exporters may bind a mesh in a different pose from the skeleton's
-    // rest pose (a T-pose bind under an A-pose rest). Skinned vertices are
-    // kept in the bind pose, seen from the first joint, and each bone's
-    // matrices carry its own bind-to-rest difference relative to that, so
-    // the shader's weighted blend is exact skinning. `bind_fix` is that
-    // difference per bone (the identity when bind and rest agree, and for
-    // the still bone).
-    let bind_to_rest: Vec<Mat4> = (0..joints.len())
-        .map(|b| rest_globals[joints[b]] * inverse_bind[b])
-        .collect();
-    let bind_space = bind_to_rest.first().copied().unwrap_or(Mat4::IDENTITY);
-    let bind_fix: Vec<Mat4> = bind_to_rest
-        .iter()
-        .map(|m| *m * bind_space.inverse())
-        .chain([Mat4::IDENTITY])
-        .collect();
-    let joint_of_node: HashMap<usize, usize> =
-        joints.iter().enumerate().map(|(b, &n)| (n, b)).collect();
-    // Parts that hang from no bone use one extra bone that never moves.
-    let still_bone = joints.len();
 
     // 1. Gather every triangle, with the bones it follows, in the rest pose
-    // (skinned meshes in their bind pose, see above).
-    let mut verts: Vec<Vert> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    for node in doc.nodes() {
-        let Some(mesh) = node.mesh() else { continue };
-        let skinned = node.skin().is_some();
-        // The bone a rigid part hangs from: the nearest ancestor joint.
-        let mut holder = None;
-        let mut at = Some(node.index());
-        while let Some(i) = at {
-            if let Some(&b) = joint_of_node.get(&i) {
-                holder = Some(b);
-                break;
-            }
-            at = skel.parent[i];
+    // (skinned meshes in their bind pose, see `gather::Bones`).
+    let (mut verts, indices) = gather::gather(&src, &skel, &bones, albedo, colours)?;
+    let full = verts.len();
+    // The levels made by hand, their vertices after the full one's.
+    let mut made_indices: Vec<Vec<u32>> = Vec::new();
+    for (path, before) in made.iter().zip(0..) {
+        let named = |e: String| format!("{}: {e}", path.display());
+        let level = read(path).map_err(named)?;
+        let (more, tris) =
+            gather::gather_level(&level, (&skel, &bones), albedo, colours).map_err(named)?;
+        let finer = made_indices.last().unwrap_or(&indices).len();
+        if tris.len() > finer {
+            return Err(named(format!(
+                "{} triangles, more than lod{before}'s {}",
+                tris.len() / 3,
+                finer / 3
+            )));
         }
-        for prim in mesh.primitives() {
-            if prim.mode() != gltf::mesh::Mode::Triangles {
-                continue;
-            }
-            let reader = prim.reader(get);
-            let positions: Vec<Vec3> = reader
-                .read_positions()
-                .ok_or("primitive without positions")?
-                .map(Vec3::from)
-                .collect();
-            let normals: Vec<Vec3> = match reader.read_normals() {
-                Some(n) => n.map(Vec3::from).collect(),
-                None => vec![Vec3::Y; positions.len()],
-            };
-            let uvs: Vec<Vec2> = match reader.read_tex_coords(0) {
-                Some(t) => t.into_f32().map(Vec2::from).collect(),
-                None => vec![Vec2::ZERO; positions.len()],
-            };
-            let tangents: Option<Vec<Vec4>> =
-                reader.read_tangents().map(|t| t.map(Vec4::from).collect());
-            let tags: Option<Vec<DetailTag>> = cfg
-                .detail_tile
-                .and_then(|_| reader.read_colors(0))
-                .map(|c| c.into_rgba_f32().map(detail_tag).collect());
-            // Every vertex's (joint, weight) pairs, from both sets of four an
-            // exporter may write.
-            let mut influences: Vec<Vec<(u16, f32)>> = Vec::new();
-            for set in 0..2 {
-                let (Some(j), Some(w)) = (reader.read_joints(set), reader.read_weights(set)) else {
-                    break;
-                };
-                influences.resize(positions.len(), Vec::new());
-                for (k, (j, w)) in j.into_u16().zip(w.into_f32()).enumerate() {
-                    influences[k].extend(j.into_iter().zip(w));
-                }
-            }
-            let material = prim.material();
-            let pbr = material.pbr_metallic_roughness();
-            let factor = Vec4::from(pbr.base_color_factor());
-            let texture = albedo.or_else(|| {
-                pbr.base_color_texture()
-                    .and_then(|t| src.images.get(t.texture().source().index()))
-                    .and_then(|i| i.as_ref())
-            });
-
-            let base = verts.len() as u32;
-            let mut mirrored = false;
-            for k in 0..positions.len() {
-                let (bones, to_model) = match influences.get(k) {
-                    Some(inf) if skinned => (top_weights(inf), bind_space),
-                    _ => {
-                        let bone = holder.unwrap_or(still_bone);
-                        let to_model = bind_fix[bone].inverse() * rest_globals[node.index()];
-                        (rigid_skin(bone as u8), to_model)
-                    }
-                };
-                mirrored = to_model.determinant() < 0.0;
-                let tangent = tangents.as_ref().map_or(Vec4::ZERO, |t| {
-                    let dir = to_model
-                        .transform_vector3(t[k].truncate())
-                        .normalize_or_zero();
-                    // A mirroring transform flips the bitangent too.
-                    let mirrored = to_model.determinant() < 0.0;
-                    dir.extend(if (t[k].w < 0.0) != mirrored {
-                        -1.0
-                    } else {
-                        1.0
-                    })
-                });
-                let mut color = Vec3::splat(255.0) * factor.truncate();
-                if let Some(img) = texture {
-                    let c = img.sample(uvs[k]);
-                    color *= Vec3::new(f32::from(c[0]), f32::from(c[1]), f32::from(c[2])) / 255.0;
-                }
-                verts.push(Vert {
-                    pos: to_model.transform_point3(positions[k]),
-                    normal: to_model.transform_vector3(normals[k]).normalize_or(Vec3::Y),
-                    tangent,
-                    uv: uvs[k],
-                    color: color.round().to_array().map(|c| c.clamp(0.0, 255.0) as u8),
-                    detail: tags.as_ref().map_or(DetailTag::default(), |t| t[k]),
-                    bones,
-                });
-            }
-            let first = indices.len();
-            match reader.read_indices() {
-                Some(i) => indices.extend(i.into_u32().map(|i| base + i)),
-                None => indices.extend(base..verts.len() as u32),
-            }
-            if mirrored {
-                // Keep the outside counter-clockwise, as back-face culling expects.
-                for tri in indices[first..].as_chunks_mut::<3>().0 {
-                    tri.swap(1, 2);
-                }
-            }
-        }
+        let base = verts.len() as u32;
+        made_indices.push(tris.iter().map(|i| base + i).collect());
+        verts.extend(more);
     }
-    if indices.is_empty() {
-        return Err("no triangles".into());
-    }
+    let (joints, rest_globals) = (&bones.joints, &bones.rest_globals);
+    let (bind_fix, skinned) = (&bones.bind_fix, bones.skinned);
     // Tangents orient a normal map; a model with only a colour map (the
     // creatures) has none, and the flat normal it gets needs no tangent.
     let normal_mapped = cfg.textures.as_ref().is_some_and(|t| t.normal.is_some());
@@ -1123,12 +1107,9 @@ fn bake_model(
     // 2. Into game space: face +z, feet on the ground, `height` tall.
     let turn = Mat4::from_rotation_y(cfg.turn.to_radians());
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for v in &verts {
+    for v in &verts[..full] {
         // Measured in the rest pose, where skinned vertices may not be.
-        let rest = v.bones.iter().fold(Vec3::ZERO, |p, &(b, w)| {
-            p + bind_fix[b as usize].transform_point3(v.pos) * w
-        });
-        let p = turn.transform_point3(rest);
+        let p = turn.transform_point3(bones.at_rest(v));
         lo = lo.min(p);
         hi = hi.max(p);
     }
@@ -1139,12 +1120,10 @@ fn bake_model(
         return Err("scale is for keep_origin models (the rest are scaled to height)".into());
     }
     let to_game = if cfg.keep_origin {
-        // Stored positions reach this far from the origin, in tiles.
-        let room = f32::from(i16::MAX) / POSITION_SCALE;
         let (lo, hi) = (lo * cfg.scale, hi * cfg.scale);
-        if lo.min_element() < -room || hi.max_element() > room {
+        if lo.min_element() < -ROOM || hi.max_element() > ROOM {
             return Err(format!(
-                "reaches {lo} to {hi}, beyond the {room:.2} tiles a position can store"
+                "reaches {lo} to {hi}, beyond the {ROOM:.2} tiles a position can store"
             ));
         }
         Mat4::from_scale(Vec3::splat(cfg.scale)) * turn
@@ -1162,6 +1141,12 @@ fn bake_model(
             .transform_vector3(v.tangent.truncate())
             .normalize_or_zero();
         v.tangent = t.extend(v.tangent.w);
+    }
+    if let Some(v) = (verts[full..].iter()).find(|v| v.pos.abs().max_element() > ROOM) {
+        return Err(format!(
+            "one of levels 1 to 3 reaches {}, beyond the {ROOM:.2} tiles a position can store",
+            v.pos
+        ));
     }
 
     if cfg.detail_tile.is_some() && verts.iter().all(|v| v.detail.class_a == 0) {
@@ -1196,7 +1181,9 @@ fn bake_model(
             })
         })
         .collect();
-    let indices: Vec<u32> = indices.iter().map(|&i| remap[i as usize]).collect();
+    let welded_onto =
+        |tris: &[u32]| -> Vec<u32> { tris.iter().map(|&i| remap[i as usize]).collect() };
+    let indices = welded_onto(&indices);
 
     // 4. The levels of detail, each ordered for the vertex cache.
     let positions: Vec<[f32; 3]> = welded
@@ -1264,14 +1251,23 @@ fn bake_model(
         cut
     };
     let mut chain: Vec<Vec<u32>> = Vec::with_capacity(LODS);
-    for &tris in &cfg.lod_triangles {
-        let finer = chain.last().unwrap_or(&indices);
-        chain.push(meshopt::optimize_vertex_cache(
-            &simplify(finer, tris),
-            welded.len(),
-        ));
+    if cfg.made_lods {
+        let coarser = made_indices.iter().map(|tris| welded_onto(tris));
+        chain.push(meshopt::optimize_vertex_cache(&indices, welded.len()));
+        chain.extend(coarser.map(|tris| meshopt::optimize_vertex_cache(&tris, welded.len())));
+        if chain.len() != LODS {
+            return Err(format!("{} levels of detail, not {LODS}", chain.len()));
+        }
+    } else {
+        for &tris in &cfg.lod_triangles {
+            let finer = chain.last().unwrap_or(&indices);
+            chain.push(meshopt::optimize_vertex_cache(
+                &simplify(finer, tris),
+                welded.len(),
+            ));
+        }
     }
-    if skin.is_some() {
+    if skinned && !cfg.made_lods {
         let soldier = coarse::Subject {
             name: &cfg.name,
             height: cfg.height,
@@ -1310,8 +1306,11 @@ fn bake_model(
             verts_out.push(welded[i as usize]);
         }
     }
-    if verts_out.len() > u16::MAX as usize + 1 {
-        return Err(format!("{} vertices, more than 65,536", verts_out.len()));
+    if verts_out.len() > MOST_VERTICES {
+        return Err(format!(
+            "{} vertices, more than {MOST_VERTICES}",
+            verts_out.len()
+        ));
     }
     let lods = core::array::from_fn(|l| {
         chain[l]
@@ -1327,7 +1326,7 @@ fn bake_model(
         let kind = named(&ClipKind::ALL, kind_name, "clip kind")?;
         let anim = anim_named(doc, anim_name)?;
         let contact = cfg.contacts.get(kind_name).copied();
-        let globals = sample_clip(&anim, Some, kind.loops(), contact, &skel, &joints, get)
+        let globals = sample_clip(&anim, Some, kind.loops(), contact, &skel, joints, get)
             .map_err(|e| format!("clip {kind_name}: {e}"))?;
         sampled.push((kind, anim_name.clone(), globals));
     }
@@ -1338,11 +1337,11 @@ fn bake_model(
     // rows of its own. Either way a frame's bone matrix is
     // `to_game * global * rest_inverse * bind_fix * from_game`.
     let rest_inverse: Vec<Mat4> = joints.iter().map(|&n| rest_globals[n].inverse()).collect();
-    let rig = rig::Rig::new(&joints, &skel.parent, &skel.names, &rest_globals);
+    let rig = rig::Rig::new(joints, &skel.parent, &skel.names, rest_globals);
     let pose_frames = |frames: &[Vec<Mat4>]| -> Option<Vec<Vec<rig::JointPose>>> {
         frames.iter().map(|g| rig::poses(&rig, g)).collect()
     };
-    let posed_clips: Option<Vec<rig::PosedClip>> = skin.as_ref().and_then(|_| {
+    let posed_clips: Option<Vec<rig::PosedClip>> = skinned.then_some(()).and_then(|()| {
         sampled
             .iter()
             .map(|(kind, name, frames)| {
@@ -1380,7 +1379,7 @@ fn bake_model(
                         let at = |e: String| format!("moves from {}: {e}", p.display());
                         let lib = load(p).map_err(at)?;
                         let lib_skel = Skeleton::new(&lib.doc);
-                        let to_model = library_rig(&rig, &joints, &skel, &lib_skel).map_err(at)?;
+                        let to_model = library_rig(&rig, joints, &skel, &lib_skel).map_err(at)?;
                         Ok((lib, to_model))
                     })
                     .transpose()?;
@@ -1391,7 +1390,7 @@ fn bake_model(
                 for m in moves {
                     let tag_sets = m.tag_sets()?;
                     let mut globals =
-                        sampled_move(m, tag_sets[0], moves_src, to_model, &skel, &joints)?;
+                        sampled_move(m, tag_sets[0], moves_src, to_model, &skel, joints)?;
                     // A hand carries a held joint in a library's move that
                     // does not key it; one that does moves it as keyed.
                     let carried: Vec<_> = match to_model {
@@ -1436,7 +1435,7 @@ fn bake_model(
         pre: to_game,
         post: rest_inverse
             .iter()
-            .zip(&bind_fix)
+            .zip(bind_fix)
             .map(|(inv, fix)| *inv * *fix * from_game)
             .chain([Mat4::IDENTITY])
             .collect(),
@@ -1455,7 +1454,7 @@ fn bake_model(
                         .zip(&rest_inverse)
                         .map(|(g, inv)| *g * *inv)
                         .chain([Mat4::IDENTITY])
-                        .zip(&bind_fix)
+                        .zip(bind_fix)
                         .map(|(m, fix)| to_game * m * *fix * from_game)
                         .collect()
                 })
@@ -1463,7 +1462,7 @@ fn bake_model(
             clips.push((kind, frames));
         }
     }
-    if skin.is_none() {
+    if !skinned {
         // A still model stands in one pose: one frame where nothing moves.
         clips.push((ClipKind::Idle, vec![vec![Mat4::IDENTITY]]));
     }
@@ -1607,7 +1606,12 @@ fn quantise(
             n(v.tangent.z),
             n(v.tangent.w),
         ],
-        color: [v.color[0], v.color[1], v.color[2], v.detail.params_byte()],
+        color: [
+            v.color[0],
+            v.color[1],
+            v.color[2],
+            v.sway.unwrap_or(v.detail.params_byte()),
+        ],
         uv: [unorm16(v.uv.x), unorm16(v.uv.y)],
     }
 }
@@ -2090,6 +2094,7 @@ mod tests {
                     uv: Vec2::new(x * uv, y * uv),
                     color: [0; 3],
                     detail: DetailTag::default(),
+                    sway: None,
                     bones: rigid_skin(0),
                 })
                 .collect()
@@ -2124,18 +2129,8 @@ mod tests {
     ) -> (Result<Vec<u8>, String>, ModelTables, ModelConfig) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let opts = Options {
-            config: root.join("assets-src/models.ron"),
             shared: PathBuf::from("/nonexistent"),
-            repo_src: root.join("assets-src"),
-            out: PathBuf::new(),
-            report: false,
-            check: false,
-            detail: false,
-            terrain: false,
-            scenery_ultra: false,
-            detail_ultra: false,
-            portraits: false,
-            table: false,
+            ..Options::new(&root)
         };
         let mut config: Config = ron::from_str(
             r#"(models: [(
@@ -2204,7 +2199,33 @@ mod tests {
             assert!(got.is_err(), "{moves} baked");
             got.unwrap_err()
         };
-        assert!(err(format!("[{}]", half("Kill", ", reach: Some(2.0)"))).contains("lacks a half"));
+        // A killer baked without victims meets those of a pack joined to his.
+        let killer = bake_bug_with(&format!("[{}]", half("Kill", ", reach: Some(2.0)")));
+        let victim = bake_bug_with(&format!("[{}]", half("Killed", "")));
+        let mut joined = gc_assets::model::ModelTables::default();
+        for bytes in [killer.0.unwrap(), victim.0.unwrap()] {
+            let pack = gc_assets::Pack::parse(&bytes).unwrap();
+            let one = gc_assets::model::Models::from_pack(&pack).unwrap();
+            assert!(one.anim.pairs.is_empty());
+            joined.append(&one).unwrap();
+        }
+        let q = joined.anim.pairs[0];
+        assert_eq!(
+            (joined.anim.pairs.len(), q.reach, q.contact),
+            (1, p.reach, p.contact)
+        );
+        let act = |m: u32| joined.anim.moves[m as usize].act();
+        assert_eq!((act(q.kill), act(q.killed)), (Act::Kill, Act::Killed));
+
+        // One from an older bake, which lands at another time, does not.
+        let late =
+            r#"[(anim: "Attack.000", act: "Killed", contact: Some(0.3), pair: Some("Bite"))]"#;
+        let late = bake_bug_with(late).0.unwrap();
+        let pack = gc_assets::Pack::parse(&late).unwrap();
+        let one = gc_assets::model::Models::from_pack(&pack).unwrap();
+        let e = joined.append(&one).unwrap_err().to_string();
+        assert!(e.contains("differ in length or contact"), "{e}");
+
         let long = r#"(anim: "Idle", act: "Killed", contact: Some(0.2), pair: Some("Bite"))"#;
         let e = err(format!("[{}, {long}]", half("Kill", ", reach: Some(2.0)")));
         assert!(e.contains("differ in length"), "{e}");
@@ -2275,7 +2296,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (_, _, cfg) = bake_alien_bug();
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
-        let baked = bake_model(&cfg, &path, None, None, &[], None).unwrap();
+        let baked = bake_model(&cfg, &path, &[], None, None, &[], None).unwrap();
         let posed = baked
             .posed
             .as_ref()
@@ -2316,8 +2337,8 @@ mod tests {
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
         let (_, _, mut cfg) = bake_alien_bug();
         cfg.moves = ron::from_str(r#"[(anim: "Attack.001", act: "Parry")]"#).unwrap();
-        let own = bake_model(&cfg, &path, None, None, &[], None).unwrap();
-        let from = bake_model(&cfg, &path, None, Some(&path), &[], None).unwrap();
+        let own = bake_model(&cfg, &path, &[], None, None, &[], None).unwrap();
+        let from = bake_model(&cfg, &path, &[], None, Some(&path), &[], None).unwrap();
         let (own, from) = (own.posed.unwrap(), from.posed.unwrap());
         let (a, b) = (own.clips.last().unwrap(), from.clips.last().unwrap());
         assert_eq!(a.name, b.name);
@@ -2555,7 +2576,7 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        let baked = bake_model(&cfg, &path, None, None, &[], None).unwrap();
+        let baked = bake_model(&cfg, &path, &[], None, None, &[], None).unwrap();
         let mut t = ModelTables::default();
         let mut anim = rig::AnimBuilder::default();
         baked.append_to(&mut t, &mut anim, "Alien Bug").unwrap();
@@ -2591,7 +2612,7 @@ mod tests {
         }
 
         cfg.moves[0].act = "Somersault".into();
-        let err = bake_model(&cfg, &path, None, None, &[], None)
+        let err = bake_model(&cfg, &path, &[], None, None, &[], None)
             .err()
             .unwrap();
         assert!(err.contains("unknown act"), "{err}");
