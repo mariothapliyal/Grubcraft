@@ -305,8 +305,8 @@ impl Running {
     /// (as a plain box) without one, or when far away. Only those the camera
     /// (or the sun, for shadows) can see are drawn. A body lying down gets a
     /// level of detail coarser than a man standing at the same spot, and
-    /// past the coarsest a box, so the dead of a whole battle cost little to
-    /// draw. The living take the renderer's room for soldiers first.
+    /// past the coarsest a box (not in the realistic look), so the dead of a
+    /// whole battle cost little to draw. The living take the renderer's room for soldiers first.
     pub(crate) fn push_corpses(&mut self, cull: &gc_render::Cull) {
         profile::zone!("corpses");
         let living = self.art.as_ref().map_or(0, |a| a.buckets.len());
@@ -338,8 +338,12 @@ impl Running {
                     };
                     // Still standing, waiting for the blow, he is a man.
                     let lying = age >= 0.0 && art.view.force.is_none();
+                    // (Among the realistic look's men a box is seen for what
+                    // it is: there he stays a man at the coarsest.)
+                    let coarsest = LODS - usize::from(gc_render::Renderer::realistic());
+                    let lod = spot.lod + if lying { CORPSE_LOD_BIAS } else { 0 };
                     let spot = Spot {
-                        lod: spot.lod + if lying { CORPSE_LOD_BIAS } else { 0 },
+                        lod: lod.min(coarsest),
                         ..spot
                     };
                     // Out of soldier room, he is drawn as a box instead.
