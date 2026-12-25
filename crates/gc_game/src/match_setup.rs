@@ -509,6 +509,7 @@ impl Running {
             dam_layout,
             ramp_rows,
             wall_lines_key,
+            ditches,
             volleys,
             selected,
             idle_from,
@@ -554,6 +555,7 @@ impl Running {
             sky_news,
             debris_told,
             jam_told,
+            ice_told,
             renderer,
             hud,
             talk,
@@ -697,6 +699,7 @@ impl Running {
         *dam_layout = Default::default();
         *ramp_rows = Default::default();
         *wall_lines_key = 0;
+        *ditches = crate::ditch_kit::Ditches::default();
         volleys.fill(Default::default());
         selected.clear();
         *idle_from = None;
@@ -746,6 +749,7 @@ impl Running {
         *talk = Default::default();
         *debris_told = None;
         *jam_told = None;
+        *ice_told = None;
         renderer.clear_particles();
         hud.forget_readout();
         hud.big_map = false;

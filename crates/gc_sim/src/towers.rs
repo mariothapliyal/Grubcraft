@@ -68,7 +68,7 @@ use crate::powers::raise_beside;
 use crate::regiments::{RegimentHandle, Regiments, hash_handle};
 use crate::stances::Stances;
 use crate::structures::{
-    Breaker, Quirk, SILENCES, StructureHandle, Structures, TOLL, TowerAttack, TowerShot,
+    Quirk, SILENCES, StructureHandle, Structures, TOLL, TowerAttack, TowerShot,
 };
 use crate::terrain::Terrain;
 use crate::veins::within;
@@ -343,10 +343,10 @@ fn drag(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, to: FxVe
         return;
     }
     let way = (to - from).normalized();
-    let owner = regs.owner[j];
-    let at = nav.settle(owner, from + way * pull, regs.berth(units, j));
+    let tread = regs.tread(j);
+    let at = nav.settle(tread, from + way * pull, regs.berth(units, j));
     // Never through a wall: only onto ground it could walk to from here.
-    if !nav.walkable(owner, at) || !nav.clear_line(owner, from, at) {
+    if !nav.walkable(tread, at) || !nav.clear_line(tread, from, at) {
         return;
     }
     regs.position[j] = at;
@@ -406,7 +406,7 @@ impl Structures {
             }
             let siege = kinds
                 .get(usize::from(regs.unit[j]))
-                .is_some_and(|k| matches!(k.breaker, Breaker::Siege | Breaker::Artillery));
+                .is_some_and(|k| k.breaker.is_engine());
             let big = attack.shot == TowerShot::Bolt
                 && units
                     .get(usize::from(regs.unit[j]))

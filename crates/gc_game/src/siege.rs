@@ -31,6 +31,10 @@ const MAX_SHOTS: usize = 256;
 const MAX_STUCK: usize = 192;
 /// Fallen buildings sinking or lying in rubble at once, at most.
 const MAX_FALLS: usize = 48;
+/// A piece of a bridge falls with a tile of it that came down at most this
+/// long ago, in seconds, and this far off, in tiles (an arch spans several).
+const SPAN_FELL: f32 = 3.0;
+const SPAN_NEAR: f32 = 2.5;
 /// Wall points kept per regiment, where its soldiers last swung.
 const TOUCHES: usize = 6;
 
@@ -61,6 +65,8 @@ const SINK_FROM: f32 = TOPPLE_SHARE * 0.9;
 const RUBBLE_SECONDS: f32 = 90.0;
 const SMOULDER_SECONDS: f32 = 25.0;
 const RUBBLE_SINK: f32 = 6.0;
+/// Chip models drawn for each box of rubble, where the pack has them.
+const RUBBLE_CHIPS: usize = 2;
 /// A regiment that loosed at a building this recently is still shooting.
 const SHOOTING_SECONDS: f32 = 1.2;
 /// Dust thrown up by a building going down, in puffs a second.
@@ -473,6 +479,12 @@ fn topples(role: Role) -> bool {
     matches!(role, Role::Wall | Role::Defence)
 }
 
+/// Whether a building of this kind stands over water, which takes what
+/// falls of it and puts out its fire.
+fn over_water(role: Role) -> bool {
+    matches!(role, Role::Bridge)
+}
+
 /// A building brought down: sinking, then rubble.
 #[derive(Clone, Copy, Debug)]
 struct Fall {
@@ -549,6 +561,8 @@ pub struct Siege {
     stuck: Vec<Stuck>,
     shots: Vec<Shot>,
     falls: Vec<Fall>,
+    /// What fallen bridges come down as.
+    pub spans: crate::bridge_fall::Falling,
     /// By regiment slot: when it last struck a building.
     struck: Vec<Option<(RegimentHandle, f32)>>,
     /// By regiment slot: how far its front rank has closed to the wall.
@@ -577,6 +591,7 @@ impl Siege {
             stuck: Vec::with_capacity(MAX_STUCK),
             shots: Vec::with_capacity(MAX_SHOTS),
             falls: Vec::with_capacity(MAX_FALLS),
+            spans: Default::default(),
             struck: vec![None; regiments],
             lean: vec![0.0; regiments],
             touches: vec![None; regiments],
@@ -966,7 +981,13 @@ impl Siege {
     fn collapse(&mut self, look: Look) {
         let centre = look.centre();
         let area = look.area();
-        let n = (6.0 + area / 2.0).min(16.0) as usize;
+        // A bridge breaks into its own pieces, over water that takes no marks.
+        let bridge = over_water(look.role);
+        let n = if bridge {
+            0
+        } else {
+            (6.0 + area / 2.0).min(16.0) as usize
+        };
         for k in 0..n {
             let dir = Vec2::from_angle(k as f32 * 2.4 + self.roll());
             let y = look.base + look.top * (0.3 + self.roll().abs() * 0.5);
@@ -986,16 +1007,22 @@ impl Siege {
         // A building coming down churns the ground it stood on, and timber
         // burns it.
         let size = (look.size() * 0.5).max_element().clamp(0.8, 4.0);
-        self.fx
-            .stamp_with(StampKind::Churn, foot, Vec2::X, size, 1.0);
-        if look.stuff.style == Style::Timber {
+        if !bridge {
+            self.fx
+                .stamp_with(StampKind::Churn, foot, Vec2::X, size, 1.0);
+        }
+        if look.stuff.style == Style::Timber && !bridge {
             self.fx
                 .stamp_with(StampKind::Scorch, foot, Vec2::X, size * 0.9, 0.85);
         }
         self.fx.dust_burst(
             foot,
             reach * 0.8,
-            10.0 + area.min(20.0),
+            if over_water(look.role) {
+                1.0
+            } else {
+                10.0 + area.min(20.0)
+            },
             rgb(look.stuff.dust),
         );
         match look.stuff.style {
@@ -1047,11 +1074,16 @@ impl Siege {
     fn falling(&mut self, look: &Look) {
         let ground = look.base;
         let dt = self.dt;
-        for _ in 0..self.spawns(COLLAPSE_DUST_RATE, dt) {
+        let rate = if over_water(look.role) { 0.04 } else { 1.0 };
+        for _ in 0..self.spawns(COLLAPSE_DUST_RATE * rate, dt) {
             let (rise, swell) = (self.roll().abs(), self.roll().abs());
             let at = self.over(look, ground + rise * look.top * 0.4);
             self.fx
                 .dust_cloud(at, 0.9 + swell * 0.5, 1.0, rgb(look.stuff.dust));
+        }
+        if over_water(look.role) {
+            // (Its pieces splash as each goes in: `bridge_fall.rs`.)
+            return;
         }
         let top = ground + look.top * 0.5;
         if self.fx.sheets() && look.stuff.style == Style::Timber {
@@ -1158,7 +1190,7 @@ impl Siege {
         }
         for f in &self.falls {
             let age = self.time - f.born - COLLAPSE_SECONDS * 0.5;
-            if !(0.0..SMOULDER_SECONDS).contains(&age) {
+            if !(0.0..SMOULDER_SECONDS).contains(&age) || over_water(f.look.role) {
                 continue;
             }
             let at = up(f.look.centre(), f.look.base + 0.4);
@@ -1242,6 +1274,7 @@ impl Siege {
             }
             self.falling(&look);
         }
+        self.spans.advance(now, |at| self.fx.splash(at, 1.3));
         self.falls
             .retain(|f| now - f.born < COLLAPSE_SECONDS + RUBBLE_SECONDS);
         self.jolts.retain(|j| now - j.at < JOLT_SECONDS);
@@ -1387,6 +1420,22 @@ impl Siege {
         (1.0 - left / RUBBLE_SINK).clamp(0.0, 1.0)
     }
 
+    /// When the bridge tile that came down nearest `p` just now lets go, and
+    /// its side's colour, if one did.
+    pub fn span_fell(&self, p: Vec2) -> Option<(f32, [u8; 3])> {
+        let apart = |f: &&Fall| f.look.centre().distance_squared(p);
+        (self.falls.iter())
+            .filter(|f| f.look.role == Role::Bridge && self.time - f.born < SPAN_FELL)
+            .filter(|f| apart(f) < SPAN_NEAR * SPAN_NEAR)
+            .min_by(|a, b| apart(a).total_cmp(&apart(b)))
+            .map(|f| (f.born, f.look.colour))
+    }
+
+    /// The siege's time, in seconds: it stands still behind the menu.
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
     /// Every building down or coming down, for the ones that break into
     /// pieces of their own (`wreck.rs`).
     pub fn wreckage(&self) -> impl Iterator<Item = Wreckage<'_>> + '_ {
@@ -1485,8 +1534,29 @@ impl Siege {
         for f in &self.falls {
             // (What it broke into lies there instead.)
             let own = (art.as_ref()).and_then(|a| a.wrecks.of(f.look.building));
-            if own.is_none() {
-                self.rubble(f, out);
+            if own.is_none() && !over_water(f.look.role) {
+                self.rubble(f, |at, k, b| {
+                    let model = (art.as_deref())
+                        .and_then(|a| a.props.chips[f.look.stuff.style as usize][k % 3]);
+                    let Some((art, model)) = art.as_deref_mut().zip(model) else {
+                        out.push(b);
+                        return;
+                    };
+                    // Chips of its stuff: small, so more of them for a box.
+                    for n in 0..RUBBLE_CHIPS {
+                        let r = |axis| hash(f.seed, (k * RUBBLE_CHIPS + n) as u32, axis);
+                        let at = at + Vec2::new(r(4), r(5)) * b.size[0] * 0.7;
+                        let size = b.size[0] * (0.45 + 0.2 * r(6));
+                        let prop = Prop {
+                            facing: Vec2::from_angle(r(7) * PI),
+                            // The model's origin is its middle.
+                            lift: b.lift + b.size[1] * 0.5,
+                            scale: size / props::CHIP_LENGTH,
+                            ..Prop::at(at)
+                        };
+                        props::put(art, model, prop, ground(at));
+                    }
+                });
             }
         }
         out.truncate(limit);
@@ -1494,7 +1564,8 @@ impl Siege {
 
     /// A fallen building's rubble, once its model is half sunk: a heap,
     /// smouldering at first, that sinks away in the end.
-    fn rubble(&self, f: &Fall, out: &mut Vec<BoxInstance>) {
+    /// `piece` takes each box of it, with its place and number.
+    fn rubble(&self, f: &Fall, mut piece: impl FnMut(Vec2, usize, BoxInstance)) {
         let age = self.time - f.born - COLLAPSE_SECONDS * 0.5;
         if age < 0.0 {
             return;
@@ -1513,13 +1584,14 @@ impl Siege {
                     .min(1.0);
             let w = 0.35 + r(2) * 0.7;
             let h = (0.2 + middle * (look.top * 0.18).min(1.2)) * (1.0 - sink);
-            out.push(BoxInstance {
+            let box_ = BoxInstance {
                 pos: at.to_array(),
                 facing: Vec2::from_angle(r(3) * TAU).to_array(),
                 size: [w, h.max(0.02), w * 0.8],
                 color: look.stuff.colours[k % 3],
                 lift: -0.05 - 0.3 * sink,
-            });
+            };
+            piece(at, k, box_);
         }
     }
 

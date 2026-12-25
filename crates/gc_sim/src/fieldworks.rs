@@ -64,12 +64,15 @@ pub(crate) struct Planting {
 
 impl Structures {
     /// Whether building slot `i` stands on the walkable grid as built: all
-    /// but stakes, which are walked through, a finished bridge, which is
+    /// but stakes and banks, which are walked through, a channel not full of
+    /// water (see [`crate::moats`]), a finished bridge, which is
     /// walked over (see [`crate::bridges`]), and a ramp tile, whose ground
     /// its site keeps shut until it is finished (see [`crate::ramps`]).
     pub(crate) fn walls_ground(&self, i: usize) -> bool {
         let stats = self.stats_of(i);
-        if stats.walked_through() || stats.is_ramp() {
+        if stats.is_channel() {
+            self.full(i)
+        } else if stats.walked_through() || stats.is_ramp() {
             false
         } else if stats.builds_out() {
             !self.finished(i)
@@ -163,7 +166,7 @@ pub(crate) fn stakes_bite(
             continue;
         }
         let tile = (p.x.floor_int(), p.y.floor_int());
-        let Some(s) = structures.stakes_at(tile) else {
+        let Some(s) = structures.walked_at(tile, Role::Stakes) else {
             continue;
         };
         if structures.owner_of(s) == regs.owner[i] {
@@ -189,12 +192,18 @@ impl Structures {
             .any(|&((_, ty), _)| ty >= y && ty < y + d)
     }
 
-    /// The finished stake tile standing at `tile`, if any.
-    fn stakes_at(&self, tile: (i32, i32)) -> Option<usize> {
+    /// The finished tile of a `role` that is walked through standing at
+    /// `tile`, if any.
+    pub(crate) fn walked_at(&self, tile: (i32, i32), role: Role) -> Option<usize> {
+        self.walked_slot(tile)
+            .filter(|&s| self.finished(s) && self.stats_of(s).role == role)
+    }
+
+    /// The tile that is walked through, finished or not, standing at `tile`.
+    pub(crate) fn walked_slot(&self, tile: (i32, i32)) -> Option<usize> {
         let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
         let &(t, s) = self.walked_tiles.get(at)?;
-        let s = s as usize;
-        (t == tile && self.finished(s) && self.stats_of(s).role == Role::Stakes).then_some(s)
+        (t == tile).then_some(s as usize)
     }
 }
 

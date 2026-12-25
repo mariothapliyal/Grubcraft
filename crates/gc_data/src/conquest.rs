@@ -19,7 +19,7 @@ pub const CONQUEST_UNITS_PATH: &str = "data/conquest_units";
 pub const POWERS_PATH: &str = "data/powers";
 pub const RESEARCH_PATH: &str = "data/research";
 /// Bump whenever [`BuildingRecord`]'s layout or meaning changes.
-pub const BUILDING_SCHEMA: u32 = 17;
+pub const BUILDING_SCHEMA: u32 = 18;
 /// Bump whenever [`ConquestUnitRecord`]'s layout or meaning changes (or
 /// [`crate::UNIT_SCHEMA`], whose record it holds).
 pub const CONQUEST_UNIT_SCHEMA: u32 = 10;
@@ -64,10 +64,16 @@ pub enum Role {
     /// A drawn siege ramp up a cliff at a Siege's ramp site (see
     /// `gc_sim::ramps`). Added in building schema 17 (FORMAT 75).
     Ramp = 14,
+    /// A drawn earth bank that holds a flood back (see
+    /// `gc_sim::rivers::dikes`). Added in building schema 18.
+    Bank = 15,
+    /// A drawn channel or moat (see `gc_sim::moats`). Added in building
+    /// schema 18.
+    Channel = 16,
 }
 
 impl Role {
-    pub const ALL: [Role; 15] = [
+    pub const ALL: [Role; 17] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -83,6 +89,8 @@ impl Role {
         Role::Trap,
         Role::Dam,
         Role::Ramp,
+        Role::Bank,
+        Role::Channel,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -778,6 +786,8 @@ pub fn validate_building(b: &BuildingRecord, count: usize) -> Result<(), &'stati
         Role::Ramp,
         Role::Stakes,
         Role::Barricade,
+        Role::Bank,
+        Role::Channel,
     ]
     .iter()
     .any(|&r| b.role == r as u8)
@@ -787,9 +797,16 @@ pub fn validate_building(b: &BuildingRecord, count: usize) -> Result<(), &'stati
     }
     // A bridge goes up levels (braced, then reinforced piers); a dam, a
     // ramp or a field work doesn't.
-    if [Role::Dam, Role::Ramp, Role::Stakes, Role::Barricade]
-        .iter()
-        .any(|&r| b.role == r as u8)
+    if [
+        Role::Dam,
+        Role::Ramp,
+        Role::Stakes,
+        Role::Barricade,
+        Role::Bank,
+        Role::Channel,
+    ]
+    .iter()
+    .any(|&r| b.role == r as u8)
         && b.upgrades_from != NONE
     {
         return Err("a dam, ramp or field work has no levels");

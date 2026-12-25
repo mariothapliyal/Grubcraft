@@ -191,6 +191,8 @@ enum Role {
     Ramp,
     Stakes,
     Barricade,
+    Bank,
+    Channel,
     Trap,
     #[serde(other)]
     Other,
@@ -653,6 +655,12 @@ fn building_flag_text(f: BuildingFlag, b: &RBuilding) -> Option<String> {
         BuildingFlag::Line if b.role == Role::Barricade => {
             "Drawn like a wall at any angle; blocks walking, and troops of yours within 2 tiles take less damage".into()
         }
+        BuildingFlag::Line if b.role == Role::Bank => {
+            "Drawn like a wall at any angle; anyone walks over it, and from high ground to high ground it holds a flood half a tile deep off the land behind it".into()
+        }
+        BuildingFlag::Line if b.role == Role::Channel => {
+            "Drawn like a wall at any angle; fills from a river or lake beside it or a full channel tile, and nobody crosses a full one".into()
+        }
         BuildingFlag::Line if b.role == Role::Bridge => {
             "Drawn bank to bank across water along a gentle curve, three to five tiles wide ([ and ]); anyone can cross it, troops on a tile that falls drop in the river, and logs and rafts coming down jam on or strike its piers (less once braced or reinforced)".into()
         }
@@ -761,6 +769,8 @@ fn role_name(r: Role) -> &'static str {
         Role::Ramp => "Siege ramp",
         Role::Stakes => "Stakes",
         Role::Barricade => "Barricade",
+        Role::Bank => "Earth bank",
+        Role::Channel => "Channel",
         Role::Trap => "Trap",
         Role::Other => "Building",
     }

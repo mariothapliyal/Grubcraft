@@ -45,6 +45,7 @@ impl Running {
         let viewer = self.sandbox.side;
         let (prev, alpha, world, parties) =
             (&self.prev_positions, self.alpha, &self.world, &self.parties);
+        let decks = &self.decks;
         let banners = world
             .regiments
             .iter()
@@ -54,6 +55,9 @@ impl Running {
             .filter_map(|r| {
                 let model = banner_model(r.morale)?;
                 let (pos, facing) = drawn_pose(prev, alpha, &r);
+                // On a bridge, planted in its deck.
+                let ground = ground_of(map, pos);
+                let foot = ground + decks.raise(pos, ground);
                 let turn = scenery::turn_of(facing);
                 let team = color_of(parties, r.owner);
                 let tint = match r.morale {
@@ -64,7 +68,7 @@ impl Running {
                 };
                 Some(scenery::Extra {
                     model,
-                    at: Vec3::new(pos.x, ground_of(map, pos), pos.y),
+                    at: Vec3::new(pos.x, foot, pos.y),
                     turn,
                     scale: 1.0,
                     tint,
@@ -77,7 +81,23 @@ impl Running {
         // The realistic look's own models, in place of the scenery's.
         let props = self.art.as_ref().map(|a| a.props).unwrap_or_default();
         let viewer_of_standards = self.fogged_viewer();
+        let carried = self.aftermath.trophies(
+            |h| {
+                let r = world.regiments.get(h)?;
+                (!self.commander && (self.reveal_all || world.sees(viewer, h)))
+                    .then(|| drawn_pose(prev, alpha, &r))
+            },
+            |p| ground_of(map, p),
+        );
+        let mut banners: Vec<scenery::Extra> = banners.chain(carried).collect();
         if let Some(art) = self.art.as_mut() {
+            banners.retain(|b| {
+                let Some((model, prop)) = props.banner(b) else {
+                    return true;
+                };
+                let ground = self.heightmap.drawn_height(prop.pos.x, prop.pos.y);
+                !props::put(art, model, prop, ground)
+            });
             for p in self.aftermath.planted(viewer_of_standards) {
                 if let Some(model) = props.fallen[p.faction.index()] {
                     let prop = Prop {
@@ -132,14 +152,6 @@ impl Running {
             .planted(viewer_of_standards)
             .filter(move |p| props.fallen[p.faction.index()].is_none())
             .map(|p| p.extra(ground_of(map, p.at)));
-        let carried = self.aftermath.trophies(
-            |h| {
-                let r = world.regiments.get(h)?;
-                (!self.commander && (self.reveal_all || world.sees(viewer, h)))
-                    .then(|| drawn_pose(prev, alpha, &r))
-            },
-            |p| ground_of(map, p),
-        );
         let piled = self.wood_piles(focus, distance);
         let hamlets: Vec<scenery::Extra> = if self.commander {
             Vec::new()
@@ -161,7 +173,6 @@ impl Running {
                 .chain(falling)
                 .chain(logs)
                 .chain(fallen)
-                .chain(carried)
                 .chain(stumps)
                 .chain(piled)
                 .chain(hamlets),
@@ -693,6 +704,8 @@ impl Running {
                                 | Role::Ramp
                                 | Role::Stakes
                                 | Role::Barricade
+                                | Role::Bank
+                                | Role::Channel
                                 | Role::Trap
                         )
                     ),

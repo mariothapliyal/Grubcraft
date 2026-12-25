@@ -296,7 +296,7 @@
         (
             name: "Braced Timber Bridge",
             blurb: "Tier 2 of the Timber Bridge: twice as tough. Select a bridge and press {Guide} to raise the whole joined span.",
-            summary: "Level 2 of the Timber Bridge: cross-bracing and doubled pilings under the deck, twice as tough. Select a bridge and press {Guide}: the whole joined bridge is paid now and a Hand raises it a span at a time, and troops keep crossing meanwhile.",
+            summary: "Level 2 of the Timber Bridge: cross-bracing, arches and doubled pilings under the deck, twice as tough. Select a bridge and press {Guide}: the whole joined bridge is paid now and a Hand raises it a span at a time, and troops keep crossing meanwhile.",
             notes: [
                 ("Stone-Footed Bridge", "More than three times as tough, and debris glances off its cutwaters."),
             ],
@@ -353,7 +353,7 @@
         (
             name: "Stone Weir",
             blurb: "Straight across a river with a ford: holds a reservoir. O opens the spillway to flood downstream.",
-            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub and 1 Marrow a tile. Finished bank to bank, it holds a reservoir that drowns the fords and low ground above it. Select it and press {ArmyShape} to open the spillway: a flood comes down the river below. If a tile over the river falls, the whole reservoir comes down.",
+            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub and 1 Marrow a tile. It drowns the fords above it, and the river below runs low. {ArmyShape} opens the spillway to flood downstream. If a tile over the river falls it bursts; a worker sent to a standing tile mends it.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Needs a river with a ford. Two dams each, six on the map."),
@@ -370,6 +370,28 @@
                 (icon: Hammer, text: "Put four workers on it: a ramp goes up in under two minutes."),
                 (icon: Alarm, text: "Rim towers shoot your builders. Hold the foot with your army first."),
                 (icon: Move, text: "A column three abreast or the biggest monster climbs it at once."),
+            ],
+        ),
+        (
+            name: "Earth Bank",
+            blurb: "A low bank that holds a flood off the land behind it. Everyone walks over it.",
+            summary: "You draw it like a wall, a tile at a time, and Hands raise it. Anyone walks over it. From high ground to high ground, it holds a flood up to half a tile deep off the land behind it. A stone wall or gate holds a full tile; palisades, fences, ridges and light curtains hold none.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Run it from high ground to high ground: a gap lets the flood round behind."),
+                (icon: Alarm, text: "A flood over half a tile deep tops it. A stone wall holds a full tile."),
+                (icon: Move, text: "It stops no soldier, so it needs a wall or an army behind it in a fight."),
+            ],
+        ),
+        (
+            name: "Moat",
+            blurb: "A moat that fills from a river or lake. Full, nobody crosses it, nor any ladder or ram.",
+            summary: "Drawn like a wall and dug by Hands. It fills from a river or lake beside it, or a full channel tile. Nobody crosses a full one, so no ladder, ram or siege tower reaches the wall behind. Attackers fill in a tile by striking it, drain it with a dam upstream, or walk over when the rivers freeze.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Draw two lines, two tiles wide, and start at the water so nothing slips through."),
+                (icon: Move, text: "In front of your own gate it leaves a causeway, so your army can come out."),
+                (icon: Alarm, text: "A dam upstream or a hard frost leaves it open. Keep men on the wall."),
             ],
         ),
     ],

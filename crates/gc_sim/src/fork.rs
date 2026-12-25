@@ -245,6 +245,7 @@ impl World {
         w.combat_rng = self.combat_rng.clone();
         w.judge = self.judge.clone();
         w.regiments.party_morale.clone_from(&regs.party_morale);
+        w.regiments.loads = regs.loads.clone();
         let mut copied = alloc::vec![false; capacity as usize];
         for &i in &picked {
             if w.regiments.copy_from(regs, i) {

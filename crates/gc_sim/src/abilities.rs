@@ -1114,7 +1114,7 @@ impl World {
     /// open to it on its own side's grid (its own gates open, enemy gates
     /// and walls shut). Out of any fight. Where it landed.
     fn blink(&mut self, i: usize, to: FxVec2) -> Result<FxVec2, Refusal> {
-        let (p, from) = (self.regiments.owner[i], self.regiments.position[i]);
+        let (p, from) = (self.regiments.tread(i), self.regiments.position[i]);
         let stats = &self.units[usize::from(self.regiments.unit[i])];
         let berth = Regiments::berth_of(stats, Formation::Line, stats.files, stats.models);
         if !self.nav.walkable(p, to) || !self.nav.clear_line(p, from, to) {
