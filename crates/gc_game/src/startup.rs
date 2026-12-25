@@ -528,6 +528,7 @@ impl App {
             guide: None,
             chronicle: gc_match::chronicle::Chronicle::default(),
             post_game: None,
+            war_scroll: None,
             post_game_targets: Vec::new(),
             post_game_due: None,
             siege_start: None,
@@ -543,6 +544,7 @@ impl App {
             river_watch: Default::default(),
             river_picture: Default::default(),
             land: Default::default(),
+            yards: Default::default(),
             scars: Default::default(),
             tracks: Default::default(),
             data_label: format!(

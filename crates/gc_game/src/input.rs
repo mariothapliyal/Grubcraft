@@ -91,6 +91,10 @@ impl ApplicationHandler for App {
             r.person_release_eaten(&event);
             return;
         }
+        if r.reading_scroll() && !r.menu_open && r.war_scroll_event(&event) {
+            r.person_release_eaten(&event);
+            return;
+        }
         if r.menu_open {
             if r.viewer_event(&event) {
                 r.person_release_eaten(&event);
@@ -999,6 +1003,7 @@ impl Running {
         self.menu_open = true;
         // The menu takes the screen; the report can be opened again after.
         self.post_game = None;
+        self.close_war_scroll();
         if !self.in_person() {
             self.leave_ride();
         }

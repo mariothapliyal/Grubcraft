@@ -79,5 +79,6 @@ If we change either model, say so in the credit ("adapted from ..."). The battle
 |---|---|---|---|
 | Cormorant SC Bold, cut to Latin for the interface's titles (`crates/gc_type/fonts/cormorant-sc-700.ttf`, licence text beside it) | Christian Thalmann and the Cormorant Project Authors | SIL OFL 1.1 | https://github.com/CatharsisFonts/Cormorant |
 | Fira Sans Condensed, cut to Latin for the interface's text (`crates/gc_type/fonts/fira-sans-condensed-500.ttf`, licence text beside it) | The Mozilla Foundation and Telefonica S.A. | SIL OFL 1.1 | https://github.com/mozilla/Fira |
+| IM Fell English, cut to Latin for the war scroll's tale (`crates/gc_type/fonts/im-fell-english.ttf`, licence text beside it) | Igino Marini | SIL OFL 1.1 | https://iginomarini.com/fell/ |
 
 Full file lists, hashes and licence evidence: [assets-src/MANIFEST.md](assets-src/MANIFEST.md).

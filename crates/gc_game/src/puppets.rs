@@ -39,6 +39,10 @@ const SLOT_JITTER: f32 = 0.07;
 const CATCH_UP: f32 = 1.35;
 /// Extra speed per tile of distance from the slot, so stragglers close gaps.
 const PULL_PER_TILE: f32 = 1.5;
+/// A block this far from where it was a frame ago, over what it can walk in
+/// that time, was set down there (Phase Shift): its men go with it. Past the
+/// longest dash.
+pub(crate) const SET_DOWN: f32 = 11.0;
 /// Below this distance a soldier is standing in its slot.
 const SETTLED: f32 = 0.03;
 /// Turn speed for a soldier's facing, radians per second.
@@ -105,9 +109,9 @@ const DUEL_LEASH: f32 = 0.6;
 const LEASH_BOLD: f32 = 0.6;
 /// A matched kill plays only when the two stand within the leash of its
 /// reach, as the killer is warped onto it; a big body (cavalry, monsters)
-/// lunges forward onto it as far as the boldest man strays, since one
-/// alone, a beast among men, keeps its foes further off than the length
-/// of its kill. It steps back no further than a man does.
+/// and a hero on his own lunge forward onto it as far as the boldest man
+/// strays, since one alone, a beast among men, keeps its foes further off
+/// than the length of its kill. They step back no further than a man does.
 const HEAVY_LUNGE: f32 = DUEL_LEASH + LEASH_BOLD;
 /// Choosing a new man, the soldiers already fighting him make him seem
 /// further away by this much times their number squared, in tiles squared,
@@ -1311,6 +1315,9 @@ pub struct Puppets {
     /// update.
     watched: Vec<bool>,
     away: Vec<bool>,
+    /// Whether the match has been hurried on in this frame, and since it.
+    hurried: bool,
+    hurry: bool,
     /// Per regiment, whether its men may hold partners, to clear them only
     /// once when it stops fighting.
     paired: Vec<bool>,
@@ -1409,6 +1416,8 @@ impl Puppets {
             stance: vec![(Stance::None, Stance::None, f32::NEG_INFINITY); regiment_capacity],
             watched: vec![true; regiment_capacity],
             away: vec![false; regiment_capacity],
+            hurried: false,
+            hurry: false,
             paired: vec![false; regiment_capacity],
             general: vec![NO_GENERAL; regiment_capacity],
             abouts: vec![0; regiment_capacity],
@@ -1500,6 +1509,21 @@ impl Puppets {
         if let Some(w) = self.watched.get_mut(handle.index as usize) {
             *w = watched;
         }
+    }
+
+    /// The match has been hurried on by more than its men could keep up
+    /// with: in the next frame they are put where they would be, and
+    /// whatever blows they were trading are long over.
+    pub fn hurried(&mut self) {
+        self.hurry = true;
+    }
+
+    /// Regiment `r`'s men are no longer where they were fighting.
+    fn break_off(&mut self, r: usize) {
+        let men = r * SLOTS..(r + 1) * SLOTS;
+        self.partner[men.clone()].fill(NONE);
+        self.act[men.clone()].fill((Act::None, 0.0));
+        self.brandish[men].fill(f32::NEG_INFINITY);
     }
 
     /// How far from its centre the men of `block` may be: its ranks and
@@ -1638,6 +1662,7 @@ impl Puppets {
     pub fn advance(&mut self, dt: f32) {
         self.time += dt;
         self.dt = dt;
+        self.hurried = std::mem::take(&mut self.hurry);
         let time = self.time;
         self.sinking
             .retain(|&(_, from)| time - from < CORPSE_SINK_SECONDS);
@@ -2374,15 +2399,13 @@ impl Puppets {
         let fresh = self.owner[r] != Some(block.handle);
         self.owner[r] = Some(block.handle);
         if fresh {
-            self.partner[r * SLOTS..(r + 1) * SLOTS].fill(NONE);
-            self.act[r * SLOTS..(r + 1) * SLOTS].fill((Act::None, 0.0));
+            self.break_off(r);
             self.reeling[r * SLOTS..(r + 1) * SLOTS].fill(f32::NEG_INFINITY);
             self.told[r * SLOTS..(r + 1) * SLOTS].fill(None);
             self.filled[r * SLOTS..(r + 1) * SLOTS].fill(self.time);
             self.lift[r * SLOTS..(r + 1) * SLOTS].fill(0.0);
             self.last_fall[r] = (Vec2::ZERO, f32::NEG_INFINITY);
             self.glance[r * SLOTS..(r + 1) * SLOTS].fill(Head::default());
-            self.brandish[r * SLOTS..(r + 1) * SLOTS].fill(f32::NEG_INFINITY);
             for k in 0..SLOTS {
                 self.looks[r * SLOTS + k] = look_of(block.handle, k);
                 self.consts[r * SLOTS + k] = SlotConst::of(block.handle, k);
@@ -2397,9 +2420,15 @@ impl Puppets {
             self.stance[r] = (self.stance[r].1, block.stance, self.time);
         }
         let watched = self.watched[r];
-        // Coming back into sight: place them as if they were first seen,
-        // but walking.
-        let back_in_sight = !fresh && watched && self.away[r];
+        let walked = block.speed * CATCH_UP * dt.max(0.0);
+        let set_down =
+            !fresh && (self.hurried || self.centre[r].distance(block.centre) > SET_DOWN + walked);
+        if set_down {
+            self.break_off(r);
+        }
+        // Coming back into sight, or set down elsewhere: place them as if
+        // they were first seen, but walking.
+        let back_in_sight = !fresh && watched && (self.away[r] || set_down);
         let placed = fresh || back_in_sight;
         self.away[r] = !watched;
         self.unit[r] = block.unit;
@@ -2407,7 +2436,7 @@ impl Puppets {
         self.ploughed_by[r] = block.ploughed_by.filter(|_| block.ploughed > 0.0);
         self.fighter[r] = block.fighter;
         self.models[r] = models as u16;
-        self.drift[r] = if fresh {
+        self.drift[r] = if fresh || set_down {
             Vec2::ZERO
         } else if dt <= 0.0 {
             // Paused: men the camera comes to meanwhile are caught in stride.
@@ -2827,6 +2856,9 @@ impl Puppets {
                 .unwrap_or(gone);
             let (victim, last) = (base + pick, base + gone);
             let killer = match (slain, blow) {
+                // No blow of a hurried match is seen: its men are not yet
+                // where they fell.
+                _ if self.hurried => NONE as usize,
                 (Some((_, killer)), _) => killer,
                 (None, Some((.., by))) if by != NONE => by as usize,
                 _ => self.partner[victim] as usize,
@@ -2918,6 +2950,7 @@ impl Puppets {
                         let front = hero.is_some() || killer % SLOTS < self.front(kr);
                         let lunge = match self.fighter[kr].mass {
                             Mass::Heavy => HEAVY_LUNGE,
+                            _ if self.models[kr] == 1 => HEAVY_LUNGE,
                             _ => DUEL_LEASH,
                         };
                         let pair = match hero {
@@ -3568,6 +3601,66 @@ mod tests {
                 assert!((s.speed - b.speed).abs() < 0.2, "{}", s.speed);
             }
         }
+    }
+
+    /// A block sent across the map by a power takes its men with it, and a
+    /// man dealing a killing blow is not held where he dealt it.
+    #[test]
+    fn a_block_set_down_elsewhere_brings_its_men() {
+        for hurried in [false, true] {
+            let mut p = Puppets::new(2, 64);
+            let mut b = block(1, Vec2::new(20.0, 20.0), Vec2::NEG_Y, false);
+            for _ in 0..30 {
+                p.advance(0.016);
+                handed(&mut p, &b);
+            }
+            let man = b.handle.index as usize * SLOTS;
+            p.act[man] = (Act::Kill, p.time);
+            p.killing[man].spot = b.centre;
+            p.killing[man].front = true;
+            // Hurried on, a few tiles are as far out of place as many.
+            b.centre.x += if hurried { 3.0 } else { 90.0 };
+            if hurried {
+                p.hurried();
+            }
+            p.advance(0.016);
+            let men = handed(&mut p, &b);
+            assert_eq!(men.len(), 8);
+            for (k, s) in men.iter().enumerate() {
+                let at = b.centre + slot_offset(k as u16, b.files, b.models, 1.0, 1.0);
+                assert!(s.pos.distance(at) < 0.3, "{k}: {} for {at}", s.pos);
+                assert!(s.fight.is_none(), "{:?}", s.fight);
+                assert!(s.speed < 0.5, "{}", s.speed);
+            }
+        }
+    }
+
+    /// In a match hurried on, a man is not sent after one who fell where his
+    /// regiment stood long before.
+    #[test]
+    fn nobody_goes_back_for_a_blow_of_a_hurried_match() {
+        let mut p = Puppets::new(2, 64);
+        let mut a = block(0, Vec2::new(20.0, 20.0), Vec2::NEG_Y, true);
+        let mut b = block(1, Vec2::new(20.3, 16.8), Vec2::Y, true);
+        for _ in 0..60 {
+            p.advance(0.016);
+            p.pair(|a, b| a != b);
+            p.update(&a, 0, 0.016, |_| {});
+            p.update(&b, 1, 0.016, |_| {});
+        }
+        a.centre.x += 9.0;
+        b.centre.x += 9.0;
+        b.models -= 1;
+        p.hurried();
+        for _ in 0..30 {
+            p.advance(0.016);
+            p.pair(|a, b| a != b);
+            let mut men = Vec::new();
+            p.update(&a, 0, 0.016, |s| men.push(s.pos));
+            p.update(&b, 1, 0.016, |_| {});
+            assert!(men.iter().all(|m| m.distance(a.centre) < 5.0), "{men:?}");
+        }
+        assert_eq!(p.corpse_count(), 1);
     }
 
     #[test]

@@ -43,6 +43,7 @@ mod rock;
 mod scenery;
 mod scenery_ultra;
 mod screen;
+mod scroll;
 mod settle;
 mod shadow_ultra;
 mod shadows;
@@ -120,9 +121,11 @@ pub use quality::{
     Air, Quality, SHED_FLUTTER_AT, SHED_LIGHTS_AT, SHED_MARKS_AT, SHED_NEAR_AT, SHED_ORDER,
     SHED_PCSS_AT, SHED_SHAFTS_AT, SHED_STEPS, Spend, Tier,
 };
+pub use screen::Photograph;
+pub use scroll::{SCROLL_SCENES, SCROLL_STRIP, SCROLL_WIDE, ScrollStrip, ScrollView};
 pub use timing::GpuTimes;
 pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
-pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE};
+pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE, decode_rgba};
 pub use water::{ChannelWater, WaterTile};
 pub use water_data::flow_vector;
 pub use weather::draws_ground_fog;
@@ -969,6 +972,11 @@ pub struct Renderer {
     /// What opaque interface hides, as shares of the window (see
     /// [`Renderer::set_covered`]), and the mask it is drawn as.
     covered: Vec<[f32; 4]>,
+    /// The war scroll, while one hangs over the window.
+    scroll: Option<scroll::Scroll>,
+    /// A photograph of the world was asked for, and the last one taken.
+    photo_wanted: bool,
+    photo: Option<Photograph>,
     mask: covered::Mask,
     /// Screen pixels per UI pixel, as last given to [`Renderer::set_ui`].
     ui_scale: f32,
@@ -1953,6 +1961,9 @@ impl Renderer {
             timer,
             timing: false,
             covered: Vec::new(),
+            scroll: None,
+            photo_wanted: false,
+            photo: None,
             mask,
             ui_scale: 1.0,
             world_scale: 1.0,
@@ -2766,6 +2777,38 @@ impl Renderer {
         self.ui.set_live(&self.queue, id, rgba);
     }
 
+    /// Hang up a war scroll `height` rows tall, with nothing on it yet; or
+    /// put the one there away. Whether it hangs.
+    pub fn hang_scroll(&mut self, height: Option<u32>) -> bool {
+        self.scroll = height.and_then(|h| scroll::Scroll::new(&self.device, self.config.format, h));
+        self.scroll.is_some()
+    }
+
+    /// Give the scroll a strip of its sheet.
+    pub fn set_scroll_strip(&mut self, strip: &ScrollStrip) {
+        if let Some(s) = &self.scroll {
+            s.upload(&self.queue, strip);
+        }
+    }
+
+    /// How the scroll hangs from now on (`None`: it is not drawn).
+    pub fn set_scroll_view(&mut self, view: Option<ScrollView>) {
+        if let Some(s) = &mut self.scroll {
+            s.view = view;
+        }
+    }
+
+    /// Have the next frame drawn photographed: the finished picture of the
+    /// world, without the interface.
+    pub fn photograph(&mut self) {
+        self.photo_wanted = true;
+    }
+
+    /// The photograph asked for, once it is taken.
+    pub fn take_photograph(&mut self) -> Option<Photograph> {
+        self.photo.take()
+    }
+
     /// The atlas the UI's portrait quads are cut from, a PNG of cells
     /// [`PORTRAIT_SIDE`] a side. Returns false for a file it can't read.
     pub fn set_ui_portraits(&mut self, png: &[u8]) -> bool {
@@ -3413,9 +3456,10 @@ impl Renderer {
     /// Draw the factions' lands over the ground: four bytes per map tile (red,
     /// green, blue, alpha), row by row from the north-west corner. Red is
     /// how much of the tile the land covers (0 bare, 255 fully), green is
-    /// whose it is (one of the `LAND_*` kinds), blue is its distance from
-    /// the nearest source in quarter tiles (the pulses run along it), alpha
-    /// is spare. Edges are blurred over about a tile. `None` is bare ground
+    /// whose it is (one of the `LAND_*` kinds, in the low three bits) and what
+    /// yard lies there (the next three), blue is its distance from the nearest
+    /// source in quarter tiles (the pulses run along it), alpha is how much of
+    /// the yard it is. Edges are blurred over about a tile. `None` is bare ground
     /// again, as after `set_terrain`; it costs nothing when the ground is
     /// already bare. Does nothing before `set_terrain`, or when `values` is
     /// not `tiles × tiles × 4` long.
@@ -4041,7 +4085,13 @@ impl Renderer {
         let overlay_visible = !bare && self.overlay.count > 0;
         let ui_visible = !bare && self.ui.count > 0;
         // A UI that is not drawn hides nothing.
-        let covered = if ui_visible { &self.covered[..] } else { &[] };
+        // (A photograph shows the world under the interface too.)
+        let photo = self.photo_wanted && !bare;
+        let covered = if ui_visible && !photo {
+            &self.covered[..]
+        } else {
+            &[]
+        };
         let mut hidden = Vec::new();
         covered::hidden(covered, self.world_size(), &mut hidden);
         self.mask.set(&self.queue, &hidden, self.world_size());
@@ -4098,6 +4148,7 @@ impl Renderer {
                         kept_ground::weather_step(globals.haze[3], 256.0),
                         kept_ground::weather_step(globals.misc[3], 256.0),
                         kept_ground::weather_step(globals.light_meta[1], 1024.0),
+                        kept_ground::weather_step(globals.air[3], 64.0),
                     ],
                 };
                 let drawn = !bare && self.options.draw_terrain && !self.visible_chunks.is_empty();
@@ -4443,6 +4494,32 @@ impl Renderer {
                 .post
                 .glow(&mut encoder, &self.post_targets, timer.as_mut());
         }
+        let size = (self.config.width, self.config.height);
+        let scroll = (self.scroll.as_ref()).filter(|s| s.prepare(&self.queue, size));
+        let photo = photo.then(|| {
+            let mut config = screen::image_config(size.0, size.1);
+            config.format = self.config.format;
+            let picture = screen::image(&self.device, &config);
+            let target = picture.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("photograph"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations::default(),
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(self.post.composite());
+            pass.set_bind_group(0, self.post_targets.composite_group(), &[]);
+            pass.draw(0..3, 0..1);
+            draw_calls += 1;
+            picture
+        });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("screen"),
@@ -4482,6 +4559,10 @@ impl Renderer {
                 }
                 pass.set_scissor_rect(0, 0, size.0, size.1);
             }
+            if let Some(s) = scroll {
+                s.draw(&mut pass);
+                draw_calls += 1;
+            }
             if ui_visible {
                 pass.set_pipeline(&self.ui.pipeline);
                 pass.set_bind_group(0, &self.ui.bind_group, &[]);
@@ -4514,6 +4595,10 @@ impl Renderer {
             if let Err(e) = self.device.poll(wait) {
                 gc_platform::logln!("waiting for the GPU: {e}");
             }
+        }
+        if let Some(picture) = photo {
+            self.photo_wanted = false;
+            self.photo = screen::photograph(&self.device, &self.queue, &picture);
         }
         screen::shoot(&self.device, &self.queue, surface_texture.texture());
         if let screen::Drawn::Window(t) = surface_texture {
@@ -5811,6 +5896,7 @@ mod tests {
             include_str!("shaders/overlay.wgsl").to_string(),
             include_str!("shaders/covered.wgsl").to_string(),
             include_str!("shaders/ui.wgsl").to_string(),
+            include_str!("shaders/scroll.wgsl").to_string(),
             // The ground marks' passes (one text, no variants).
             include_str!("shaders/trample.wgsl").to_string(),
         ];

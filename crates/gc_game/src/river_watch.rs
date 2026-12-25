@@ -64,6 +64,11 @@ fn layout_seed(rivers: &Rivers) -> u64 {
     })
 }
 
+/// The name of river `river` of `rivers`.
+pub fn name_of(rivers: &Rivers, river: usize) -> String {
+    name(layout_seed(rivers), river)
+}
+
 /// What the viewer has been told of the rivers, and how they stood a
 /// second ago.
 #[derive(Default)]

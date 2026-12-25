@@ -611,6 +611,7 @@ impl Running {
             river_watch,
             river_picture,
             land,
+            yards,
             scars,
             tracks,
             theme_of_side,
@@ -640,6 +641,7 @@ impl Running {
             showroom: _,
             chronicle: _,
             post_game: _,
+            war_scroll: _,
             post_game_targets: _,
             post_game_due: _,
             post_game_auto: _,
@@ -809,6 +811,7 @@ impl Running {
         river_watch.reset();
         river_picture.reset();
         land.reset();
+        *yards = Default::default();
         scars.reset();
         tracks.reset();
         *theme_of_side = None;

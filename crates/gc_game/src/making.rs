@@ -326,7 +326,7 @@ impl Setting<'_> {
             MatchKind::Continue(c) => {
                 news.at(Stage::Playing);
                 let me = c.start.local_player as PlayerId;
-                let (world, past) = play_to(&c.replay, c.replay.ticks, me, news)
+                let (world, past) = play_to(&c.replay, c.replay.ticks, me, false, news)
                     .map_err(|why| format!("That match can't be continued: {why}"))?;
                 let recorder = gc_replay::Recorder::resume((*c.replay).clone());
                 Ok(Played {
@@ -342,7 +342,7 @@ impl Setting<'_> {
                 };
                 news.at(Stage::Playing);
                 let side = replay.header.recorded_by.unwrap_or(0);
-                let (world, past) = play_to(replay, tick, side, news)
+                let (world, past) = play_to(replay, tick, side, true, news)
                     .map_err(|why| format!("The replay can't be opened there: {why}"))?;
                 Ok(Played {
                     past: Some(past),
@@ -508,11 +508,19 @@ impl Played {
     }
 }
 
-/// The world of `replay` at tick `to`, and what `side` had seen by then.
-fn play_to(replay: &Replay, to: u32, side: PlayerId, news: &News) -> Result<(World, Past), String> {
+/// The world of `replay` at tick `to`, and what `side` had seen by then:
+/// `all` there was to see, for one who watches the replay.
+fn play_to(
+    replay: &Replay,
+    to: u32,
+    side: PlayerId,
+    all: bool,
+    news: &News,
+) -> Result<(World, Past), String> {
     let to = to.min(replay.ticks);
     tagged_alloc::scope(Tag::Sim, || {
         let mut past = Past::new(replay.teams.len(), replay.map_tiles, side);
+        past.reveal_all = all;
         let world = replay
             .verify_on(replay.new_world(), to, |world| {
                 past.note(world);

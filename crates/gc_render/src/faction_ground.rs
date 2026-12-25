@@ -69,7 +69,7 @@ const SWAPS: [(&str, &str); 3] = [
     ),
     (
         "        let l = faction_land(xz, land.r, land.b * 255.0 / 4.0, pixel);\n",
-        "        let l = fg_land(xz, land.r, land.b * 255.0 / 4.0, dpx.xz, dpy.xz, pixel);\n",
+        "        let l = fg_land(xz, land, scar, dpx.xz, dpy.xz, pixel);\n",
     ),
     (
         "        var emit = m.glow;\n",

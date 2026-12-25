@@ -42,6 +42,7 @@ pub mod skin;
 mod text_check;
 pub mod ui;
 pub mod viewer;
+pub mod war_scroll;
 
 pub use draw::{Color, DrawList, Quad, Rect};
 pub use icons::Icon;

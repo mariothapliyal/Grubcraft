@@ -5,14 +5,17 @@
 //! reach), the Choir's fields of power, and the finished buildings of the
 //! Clans and the Concord. A few times a second this turns that into a grid
 //! for the renderer, four bytes a tile: how much of the tile the land
-//! covers, whose land it is, and how far it is from the nearest source. The
+//! covers, whose land it is and what yard lies there, how far it is from the
+//! nearest source, and how much of a yard it is. The
 //! shader draws the ground; this decides only where. The land is not a ring
 //! round each building: it spreads from tile to tile over uneven ground
 //! ([`spread`]), so it runs out in tongues and falls short in bays,
-//! and stops at water and cliffs. The cover grows
-//! outwards over a few seconds when a building appears and fades when one is
-//! lost, so the land creeps rather than appears. Presentation only: it reads
-//! the world and writes nothing to it.
+//! and stops at water and cliffs. When a building is
+//! finished the land creeps out from it; when one is lost its plot lies
+//! abandoned, and what nothing else holds withers and draws back from its
+//! edge over a minute or two. The fourth byte is the yard: the ground round
+//! each building is worked as its trade works it ([`yard_of`]). Presentation
+//! only: it reads the world and writes nothing to it.
 
 use std::cell::Cell;
 use std::collections::BinaryHeap;
@@ -23,16 +26,44 @@ use gc_data::Faction;
 use gc_render::{LAND_BROOD, LAND_CHOIR, LAND_CLANS, LAND_CONCORD, Renderer};
 use gc_sim::structures::Role;
 use gc_sim::terrain::HEIGHT_UNITS;
-use gc_sim::{StructureView, Terrain, World};
+use gc_sim::{PlayerId, StructureView, Terrain, World};
 use glam::Vec2;
 
 use crate::buildings::{Table, centre_of};
 
 /// The grid is redrawn this often.
 const EVERY: Duration = Duration::from_millis(250);
-/// How fast the cover spreads and withdraws, in full covers a second.
-const GROW: f32 = 0.3;
-const FADE: f32 = 0.6;
+/// And only this often while nothing grows and old land is going back to
+/// grass, which takes minutes.
+const EVERY_SLOW: Duration = Duration::from_secs(2);
+/// How fast the edge of new land creeps out from its building, in tiles a
+/// second, and how fast a tile it has come to is covered, in full covers a
+/// second.
+const CREEP: f32 = 0.8;
+const GROW: f32 = 0.6;
+/// How fast the edge of abandoned land draws back, in tiles a second, the
+/// Clans' and the Concord's, and the Brood's and the Choir's (theirs shows
+/// where they can build, so it goes sooner); and how fast a tile it has left
+/// goes bare.
+const RETREAT: f32 = 0.13;
+const RULED_RETREAT: f32 = 0.35;
+const FADE: f32 = 0.1;
+/// The creeping edge is this ragged, in tiles.
+const RAGGED: f32 = 3.0;
+/// How fast a yard comes and goes, in full yards a second.
+const WORK: f32 = 0.3;
+/// How fast abandoned land withers, a second, and how long a lost building's
+/// plot takes to be forgotten where other land still lies.
+const WITHER: f32 = 0.4;
+const FORGET: f32 = 1.0 / 200.0;
+/// How fast the distance to the nearest source follows a new one, in tiles a
+/// second.
+const NEARING: f32 = 1.2;
+/// A building going up breaks the ground this far round it.
+const SITE_REACH: f32 = 1.5;
+/// The match has jumped, not played on, when this many ticks pass between two
+/// looks at it (a quarter of a second apart, at up to eight times the speed).
+const JUMP: u32 = 200;
 /// How far the Clans' and the Concord's land reaches from the edge of a
 /// main building, an outpost and any other building, in tiles. Walls and
 /// towers spread none.
@@ -72,6 +103,50 @@ const CLIFF: f32 = 0.6;
 /// scales them back).
 const FAR: f32 = 63.75;
 
+/// What the ground round a building is worked as: bits 3 to 5 of the grid's
+/// second byte, over the land's kind (`FG_YARD_*` in faction_ground.wgsl).
+mod yard {
+    pub const NONE: u8 = 0;
+    /// Timber, straw, sorted bone, digesting pits.
+    pub const STORE: u8 = 1;
+    /// Ash and cinders.
+    pub const FORGE: u8 = 2;
+    /// Ground raked and trampled by drill.
+    pub const DRILL: u8 = 3;
+    /// The paved court of a hall.
+    pub const COURT: u8 = 4;
+    /// Kitchen beds, graves, fungus, frost flowers.
+    pub const GARDEN: u8 = 5;
+    /// Earth broken for a building going up.
+    pub const SITE: u8 = 6;
+    /// Abandoned.
+    pub const RUIN: u8 = 7;
+    /// Where the yard is in the byte.
+    pub const SHIFT: u8 = 3;
+}
+
+/// The land of `faction`.
+pub fn kind_of(faction: Faction) -> u8 {
+    match faction {
+        Faction::EmberClans => LAND_CLANS,
+        Faction::Brood => LAND_BROOD,
+        Faction::Choir => LAND_CHOIR,
+        Faction::CarrionConcord => LAND_CONCORD,
+    }
+}
+
+/// The yard a finished building of `role` keeps.
+fn yard_of(role: Role) -> u8 {
+    match role {
+        Role::Main | Role::Outpost | Role::Heroes => yard::COURT,
+        Role::Housing => yard::GARDEN,
+        Role::Economy => yard::STORE,
+        Role::Production => yard::DRILL,
+        Role::Tech => yard::FORGE,
+        _ => yard::NONE,
+    }
+}
+
 /// One building the land spreads from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Source {
@@ -84,9 +159,30 @@ pub struct Source {
     pub reach: f32,
     /// The centre of the building it links through, when that is shown too.
     pub linked: Option<Vec2>,
+    /// What the ground round it is worked as (`yard`), and the way its door
+    /// looks, where most of the yard lies.
+    yard: u8,
+    facing: Vec2,
 }
 
 impl Source {
+    /// How much of its yard is at `p`, 0 to 1: a skirt round the building and
+    /// a yard before its door, with an uneven edge.
+    fn yard_at(&self, p: Vec2) -> f32 {
+        let out = self.outside(p);
+        let ahead = (p - self.centre).normalize_or_zero().dot(self.facing);
+        let front = match self.yard {
+            yard::NONE => return 0.0,
+            yard::SITE => 0.0,
+            yard::DRILL => 4.5,
+            yard::GARDEN => 1.6,
+            _ => 2.8,
+        };
+        let uneven = noise(p / 2.3 + 11.0) - 0.4;
+        let reach = 1.5 + front * smooth(0.1, 0.8, ahead) + 1.6 * uneven;
+        1.0 - smooth(reach - 0.4, reach + 0.9, out)
+    }
+
     /// How far `p` is from the building's edge, in tiles; 0 inside.
     fn outside(&self, p: Vec2) -> f32 {
         ((p - self.centre).abs() - self.half)
@@ -98,8 +194,16 @@ impl Source {
 #[derive(Default)]
 pub struct LandView {
     land: Land,
-    /// When the grid was last drawn.
+    /// When the world was last looked at, for whom, and at which tick.
     last: Option<Instant>,
+    view: (PlayerId, bool),
+    tick: u32,
+    /// When the land was last moved on, and whether nothing was growing, so
+    /// it need not be as often.
+    stepped: Option<Instant>,
+    slow: bool,
+    /// The middles of the finished buildings, seen or not, at the last look.
+    standing: Vec<Vec2>,
     /// Whether the cover had stopped moving.
     settled: bool,
     /// Whether the renderer holds anything but bare ground.
@@ -109,10 +213,11 @@ pub struct LandView {
     /// Where the land will head, being worked out for `land.sources` beside
     /// the game: some milliseconds, too long for a frame. Taken at the next
     /// redraw, so runs repeat exactly.
-    coming: Option<JoinHandle<Spread>>,
+    coming: Option<JoinHandle<(Spread, News)>>,
 }
 
-/// The land per tile, in the order of the map.
+/// The land per tile, in the order of the map. What moves is moved only where
+/// it does (`moving`), since most of a map never does.
 #[derive(Default)]
 struct Land {
     tiles: usize,
@@ -122,8 +227,22 @@ struct Land {
     /// Where the land is heading and how far from the nearest source.
     target: Vec<f32>,
     dist: Vec<f32>,
-    /// How much is covered now.
+    /// The yard it is to have, and how much of it.
+    yard: Vec<u8>,
+    worked: Vec<f32>,
+    /// How much is covered now, how far from a source it shows, and how much
+    /// of its yard is there.
     cover: Vec<f32>,
+    near: Vec<f32>,
+    work: Vec<f32>,
+    /// How withered it is, 0 to 1.
+    ruin: Vec<f32>,
+    /// Seconds until the creeping or withdrawing edge comes to it.
+    wait: Vec<f32>,
+    /// The tiles that are not yet as they are to be.
+    moving: Vec<u32>,
+    /// How many tiles have any cover.
+    covered: usize,
     /// Whose land each tile last was (0 for none yet, else a `Source::kind`),
     /// kept while it fades.
     owner: Vec<u8>,
@@ -137,6 +256,20 @@ struct Spread {
     dist: Vec<f32>,
     /// Whose it is, where any is to be.
     owner: Vec<u8>,
+    /// The yard and how much of it (`Source::yard_at`).
+    yard: Vec<u8>,
+    worked: Vec<f32>,
+    /// Which source, counted from 1, it runs from.
+    from: Vec<u16>,
+}
+
+/// What became of the buildings between one [`Spread`] and the next.
+#[derive(Default)]
+struct News {
+    /// By source: it stood before it was first shown, so its land did too.
+    stood: Vec<bool>,
+    /// The sources lost.
+    lost: Vec<Source>,
 }
 
 /// What a step came to.
@@ -144,11 +277,38 @@ struct Spread {
 struct Step {
     /// Any land remains.
     any: bool,
-    /// Some cover moved, so the grid differs from the last one.
+    /// The grid differs from the last one.
     moved: bool,
+    /// Some land is growing, or a yard coming.
+    growing: bool,
 }
 
 impl LandView {
+    /// The tiles of living land within `reach` of `focus` that are not wholly
+    /// covered: each one's place, kind of land and cover, and the way the
+    /// cover thins.
+    pub fn edges(
+        &self,
+        focus: Vec2,
+        reach: f32,
+    ) -> impl Iterator<Item = ((i32, i32), u8, f32, Vec2)> {
+        let l = &self.land;
+        tiles_in(focus - reach, focus + reach, l.tiles).filter_map(move |(x, y)| {
+            let i = y * l.tiles + x;
+            let cover = l.cover[i];
+            if cover <= 0.0 || cover >= 1.0 || l.ruin[i] > 0.5 {
+                return None;
+            }
+            let at = |dx: isize, dy: isize| {
+                let (x, y) = (x.checked_add_signed(dx)?, y.checked_add_signed(dy)?);
+                (x < l.tiles && y < l.tiles).then(|| l.cover[y * l.tiles + x])
+            };
+            let thins = |a: Option<f32>, b: Option<f32>| b.unwrap_or(cover) - a.unwrap_or(cover);
+            let out = Vec2::new(thins(at(1, 0), at(-1, 0)), thins(at(0, 1), at(0, -1)));
+            Some(((x as i32, y as i32), l.owner[i], cover, out))
+        })
+    }
+
     /// Forget the land, for a new match.
     pub fn reset(&mut self) {
         *self = Self {
@@ -158,67 +318,96 @@ impl LandView {
     }
 
     /// Draw the factions' lands for the buildings `shown` allows (see
-    /// `shown_to`). Call it every frame; it only redraws a few times a
-    /// second, and does nothing where there is no land or it has settled.
+    /// `shown_to`) `view`, the viewing side, and whether all is revealed.
+    /// Call it every frame; it only redraws a few times a second, and does
+    /// nothing where there is no land or it has settled.
     pub fn update(
         &mut self,
         now: Instant,
         renderer: &mut Renderer,
         world: &World,
-        shown: impl Fn(&StructureView) -> bool + Copy,
+        (view, shown): ((PlayerId, bool), impl Fn(&StructureView) -> bool + Copy),
         tiles: u32,
         table: &Table,
     ) {
-        let elapsed = self.last.map(|t| now.duration_since(t));
-        if elapsed.is_some_and(|e| e < EVERY) {
+        if (self.last).is_some_and(|t| now.duration_since(t) < EVERY) {
             return;
         }
         self.last = Some(now);
+        let tiles = tiles as usize;
         if std::mem::take(&mut self.stale) {
             renderer.set_land(None);
         }
-        let tiles = tiles as usize;
-        let mut changed = false;
-        if let Some(spread) = self.coming.take().and_then(|s| s.join().ok()) {
-            self.land.head_for(spread);
-            changed = true;
-        }
+        // Another side's view, or another moment of the match, is shown as it
+        // stands: nobody's buildings were lost.
+        let tick = world.tick_count();
+        let jumped = self.view != view || !(self.tick..self.tick + JUMP).contains(&tick);
+        (self.view, self.tick) = (view, tick);
         let sources = sources(world, shown, table);
         let same = sources == self.land.sources;
+        let stood = std::mem::replace(&mut self.standing, standing(world, table));
+        let elapsed = self.stepped.map(|t| now.duration_since(t));
+        let mut changed = false;
+        if let Some((spread, news)) = self.coming.take().and_then(|s| s.join().ok()) {
+            self.land.head_for(spread, &news);
+            changed = true;
+        }
         if !changed && ((sources.is_empty() && !self.shown) || (self.settled && same)) {
             return;
         }
+        let early = elapsed.is_some_and(|e| e < EVERY_SLOW);
+        if same && self.slow && !changed && !jumped && early {
+            return;
+        }
+        self.stepped = Some(now);
         // Land that is not yet on screen is shown as it stands, not grown
-        // (a game just started or loaded, an enemy base just seen).
+        // (a game just started or loaded).
+        let whole = !self.shown || jumped;
         let dt = elapsed
-            .filter(|_| self.shown)
+            .filter(|_| !whole)
             .map_or(f32::INFINITY, |e| e.as_secs_f32());
         self.land.fit(tiles);
         if !same {
+            let news = self.land.news(&sources, &stood, &self.standing);
             self.land.sources.clone_from(&sources);
             let terrain = world.terrain().clone();
-            let work = move || spread(tiles, &sources, &|x, y| barred(&terrain, tiles, x, y));
-            if self.shown {
-                self.coming = Some(std::thread::spawn(work));
-            } else {
-                self.land.head_for(work());
+            let work = move || {
+                let to = spread(tiles, &sources, &|x, y| barred(&terrain, tiles, x, y));
+                (to, news)
+            };
+            if whole {
+                let (to, _) = work();
+                self.land.head_for(to, &News::default());
                 changed = true;
+            } else {
+                self.coming = Some(std::thread::spawn(work));
             }
         }
         let step = self.land.step(dt);
-        // The distances in the grid change with the sources even when no
-        // cover moves.
         if step.moved || changed {
             renderer.set_land(step.any.then_some(self.land.grid.as_slice()));
         }
-        self.settled = !step.moved && self.coming.is_none();
+        self.slow = !step.growing;
+        self.settled = self.land.moving.is_empty() && self.coming.is_none();
         self.shown = step.any;
     }
 }
 
+/// The middles of every finished building that may spread land, shown or not.
+fn standing(world: &World, table: &Table) -> Vec<Vec2> {
+    (world.structures().into_iter())
+        .flat_map(gc_sim::Structures::iter)
+        .filter(|s| {
+            let role = table.stats.get(usize::from(s.building)).map(|b| b.role);
+            s.finished() && role.and_then(settled_reach).is_some()
+        })
+        .map(|s| centre_of(s.tile, s.width, s.depth))
+        .collect()
+}
+
 /// The buildings `side` is shown that spread land, as sources of it: the
 /// Brood's veins, the Choir's fields of power, and what the Clans and the
-/// Concord have built and finished.
+/// Concord have built, or are building.
 pub(crate) fn sources(
     world: &World,
     shown: impl Fn(&StructureView) -> bool + Copy,
@@ -233,6 +422,12 @@ pub(crate) fn sources(
         half: Vec2::new(f32::from(s.width), f32::from(s.depth)) / 2.0,
         reach,
         linked,
+        yard: if s.finished() {
+            (table.stats.get(usize::from(s.building))).map_or(yard::NONE, |b| yard_of(b.role))
+        } else {
+            yard::SITE
+        },
+        facing: crate::buildings::facing_of(s.turn),
     };
     let veins = world.veins().filter_map(|v| {
         let s = structures.get(v.building).filter(|s| shown(s))?;
@@ -246,18 +441,17 @@ pub(crate) fn sources(
         let s = structures.get(f.building).filter(|s| shown(s))?;
         Some(source(LAND_CHOIR, &s, f.reach as f32, None))
     });
-    let settled = structures
-        .iter()
-        .filter(|s| s.finished() && shown(s))
-        .filter_map(|s| {
-            let kind = match table.faction(s.building)? {
-                Faction::EmberClans => LAND_CLANS,
-                Faction::CarrionConcord => LAND_CONCORD,
-                _ => return None,
-            };
-            let reach = settled_reach(table.stats.get(usize::from(s.building))?.role)?;
-            Some((s.owner, source(kind, &s, reach, None)))
-        });
+    let settled = structures.iter().filter(|s| shown(s)).filter_map(|s| {
+        let kind = kind_of(table.faction(s.building)?);
+        if ruled(kind) {
+            return None;
+        }
+        let mut reach = settled_reach(table.stats.get(usize::from(s.building))?.role)?;
+        if !s.finished() {
+            reach = SITE_REACH;
+        }
+        Some((s.owner, source(kind, &s, reach, None)))
+    });
     // The middles of the main buildings and outposts, which the rest of a
     // settled base is joined to.
     let hubs: Vec<_> = (structures.iter())
@@ -269,6 +463,10 @@ pub(crate) fn sources(
         .map(|s| (s.owner, centre_of(s.tile, s.width, s.depth)))
         .collect();
     let settled = settled.map(|(owner, mut s)| {
+        // (No lane is trodden to a building before it stands.)
+        if s.yard == yard::SITE {
+            return s;
+        }
         let hub = (hubs.iter())
             .filter(|(o, at)| *o == owner && *at != s.centre)
             .map(|&(_, at)| at)
@@ -388,58 +586,207 @@ impl Land {
     /// Hold a map `tiles` across.
     fn fit(&mut self, tiles: usize) {
         if self.tiles != tiles {
-            self.tiles = tiles;
-            for v in [&mut self.target, &mut self.dist, &mut self.cover] {
-                v.clear();
-                v.resize(tiles * tiles, 0.0);
-            }
-            self.owner.clear();
-            self.owner.resize(tiles * tiles, 0);
-            self.grid.clear();
-            self.grid.resize(tiles * tiles * 4, 0);
-        }
-    }
-
-    /// Head for `to` from now on. What fades keeps its owner.
-    fn head_for(&mut self, to: Spread) {
-        self.target = to.target;
-        self.dist = to.dist;
-        for (owner, new) in self.owner.iter_mut().zip(to.owner) {
-            if new != 0 {
-                *owner = new;
-            }
-        }
-    }
-
-    /// Move the cover towards where it is heading, `dt` seconds on, and fill
-    /// `grid`.
-    fn step(&mut self, dt: f32) -> Step {
-        let mut step = Step {
-            any: false,
-            moved: false,
-        };
-        for (i, (cover, &target)) in self.cover.iter_mut().zip(&self.target).enumerate() {
-            let before = *cover;
-            *cover = if target > before {
-                (before + GROW * dt).min(target)
-            } else {
-                (before - FADE * dt).max(target)
+            let n = tiles * tiles;
+            *self = Land {
+                tiles,
+                target: vec![0.0; n],
+                dist: vec![FAR; n],
+                yard: vec![0; n],
+                worked: vec![0.0; n],
+                cover: vec![0.0; n],
+                near: vec![FAR; n],
+                work: vec![0.0; n],
+                ruin: vec![0.0; n],
+                wait: vec![0.0; n],
+                owner: vec![0; n],
+                // (Bare, and far from any source.)
+                grid: [0, 0, 255, 0].repeat(n),
+                ..Land::default()
             };
-            step.moved |= *cover != before;
-            let texel = &mut self.grid[i * 4..i * 4 + 4];
-            // Bare tiles keep their distance (far), so the edge of the land
-            // does not blend towards a source.
-            texel[2] = (self.dist[i] * 4.0).round().min(255.0) as u8;
-            if *cover > 0.0 {
-                step.any = true;
-                texel[0] = (*cover * 255.0).round() as u8;
-                texel[1] = self.owner[i];
-            } else {
-                texel[..2].fill(0);
+        }
+    }
+
+    /// What changes from the sources now to `to`, where buildings stood at
+    /// `before` at the last look and stand at `after`.
+    fn news(&self, to: &[Source], before: &[Vec2], after: &[Vec2]) -> News {
+        let is = |s: &Source, all: &[Source]| {
+            (all.iter()).any(|o| o.centre == s.centre && o.kind == s.kind)
+        };
+        News {
+            stood: (to.iter())
+                .map(|s| before.contains(&s.centre) && !is(s, &self.sources))
+                .collect(),
+            // (A Pustule cut off from its Hive still stands.)
+            lost: (self.sources.iter())
+                .filter(|s| !is(s, to) && !after.contains(&s.centre))
+                .copied()
+                .collect(),
+        }
+    }
+
+    /// Head for `to` from now on, given the `news`. What withdraws keeps its
+    /// owner.
+    fn head_for(&mut self, to: Spread, news: &News) {
+        let tiles = self.tiles;
+        // The land's furthest tile that is to go, by kind of land: the edge
+        // draws back from there.
+        let mut furthest = [0.0f32; 8];
+        for i in 0..self.cover.len() {
+            if to.target[i] < self.target[i] && self.cover[i] > 0.0 {
+                let k = usize::from(self.owner[i] & 7);
+                furthest[k] = furthest[k].max(self.dist[i]);
             }
         }
-        step
+        for s in &news.lost {
+            let pad = s.half + 2.5;
+            for (x, y) in tiles_in(s.centre - pad, s.centre + pad, tiles) {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let edge = 1.0 + 1.5 * noise(p / 1.7 + 53.0);
+                let left = 1.0 - smooth(edge - 0.8, edge, s.outside(p));
+                let i = y * tiles + x;
+                if self.cover[i] > 0.0 {
+                    self.ruin[i] = self.ruin[i].max(left);
+                }
+            }
+        }
+        self.moving.clear();
+        for i in 0..self.cover.len() {
+            let (was, now) = (self.target[i], to.target[i]);
+            let p = Vec2::new((i % tiles) as f32 + 0.5, (i / tiles) as f32 + 0.5);
+            let stood = (usize::from(to.from[i]).checked_sub(1))
+                .and_then(|n| news.stood.get(n))
+                .is_some_and(|&stood| stood);
+            let ragged = || RAGGED * noise(p / 1.9 + 31.0);
+            if now > was {
+                self.wait[i] = (to.dist[i] + ragged()) / CREEP;
+            } else if now < was && now < self.cover[i] {
+                let kind = self.owner[i];
+                let pace = if ruled(kind) { RULED_RETREAT } else { RETREAT };
+                let in_from_edge = furthest[usize::from(kind & 7)] - self.dist[i];
+                self.wait[i] = (in_from_edge.max(0.0) + ragged()) / pace;
+            }
+            let mut anew = stood;
+            if to.owner[i] != 0 && self.owner[i] != to.owner[i] {
+                self.owner[i] = to.owner[i];
+                anew = true;
+            }
+            self.target[i] = now;
+            // Land that goes keeps its place in the base it was.
+            if now > 0.0 || self.cover[i] == 0.0 {
+                self.dist[i] = to.dist[i];
+            }
+            // A yard that goes thins out as what it was.
+            if to.worked[i] > 0.0 && self.yard[i] != to.yard[i] {
+                self.yard[i] = to.yard[i];
+                self.work[i] = self.work[i].min(to.worked[i]);
+                anew = true;
+            }
+            self.worked[i] = to.worked[i];
+            if stood && now > was {
+                self.cover[i] = self.cover[i].max(now);
+                self.near[i] = self.dist[i];
+                self.work[i] = self.worked[i];
+            } else if self.cover[i] == 0.0 {
+                self.near[i] = self.dist[i];
+            }
+            if self.unsettled(i) || anew {
+                self.moving.push(i as u32);
+            }
+        }
+        self.covered = self.cover.iter().filter(|&&c| c > 0.0).count();
     }
+
+    /// Whether tile `i` is not yet as it is to be.
+    fn unsettled(&self, i: usize) -> bool {
+        self.cover[i] != self.target[i]
+            || self.near[i] != self.dist[i]
+            || self.work[i] != self.worked[i]
+            || self.ruin[i] > 0.0
+    }
+
+    /// Move the land towards where it is heading, `dt` seconds on (all the
+    /// way, for no end of time), and fill `grid`.
+    fn step(&mut self, dt: f32) -> Step {
+        let (mut moved, mut growing) = (false, false);
+        let mut moving = std::mem::take(&mut self.moving);
+        moving.retain(|&i| {
+            let i = i as usize;
+            let (before, target) = (self.cover[i], self.target[i]);
+            let left = self.wait[i];
+            self.wait[i] = (left - dt).max(0.0);
+            // The part of the step after the edge came to the tile.
+            let on = (dt - left).max(0.0);
+            let mut cover = before;
+            if target > before {
+                cover = (before + GROW * on).min(target);
+                growing = true;
+            } else if target < before {
+                cover = (before - FADE * on).max(target);
+            }
+            self.cover[i] = cover;
+            match (before > 0.0, cover > 0.0) {
+                (false, true) => self.covered += 1,
+                (true, false) => self.covered -= 1,
+                _ => {}
+            }
+            // Land with nothing to hold it withers; the plot of a lost
+            // building among other land is forgotten, and at once when
+            // something else is made of it.
+            self.ruin[i] = if dt == f32::INFINITY || cover == 0.0 {
+                0.0
+            } else if target == 0.0 {
+                (self.ruin[i] + WITHER * dt).min(1.0)
+            } else {
+                let pace = if self.worked[i] > 0.3 { WORK } else { FORGET };
+                (self.ruin[i] - pace * dt).max(0.0)
+            };
+            if cover > 0.0 {
+                let (near, dist) = (self.near[i], self.dist[i]);
+                let work = (self.work[i], self.worked[i]);
+                self.near[i] = towards(near, dist, NEARING * dt);
+                self.work[i] = towards(work.0, work.1, WORK * dt);
+                growing |= near != dist || work.0 < work.1;
+            } else if target == 0.0 {
+                self.dist[i] = FAR;
+                self.near[i] = FAR;
+                self.work[i] = self.worked[i];
+            }
+            let texel = self.texel(i);
+            let drawn = &mut self.grid[i * 4..i * 4 + 4];
+            moved |= *drawn != texel;
+            drawn.copy_from_slice(&texel);
+            self.unsettled(i)
+        });
+        self.moving = moving;
+        Step {
+            any: self.covered > 0,
+            moved,
+            growing,
+        }
+    }
+
+    /// Tile `i` as the renderer is given it.
+    fn texel(&self, i: usize) -> [u8; 4] {
+        // Bare tiles keep their distance (far), so the edge of the land
+        // does not blend towards a source.
+        let near = (self.near[i] * 4.0).round().min(255.0) as u8;
+        if self.cover[i] <= 0.0 {
+            return [0, 0, near, 0];
+        }
+        let byte = |v: f32| (v * 255.0).round() as u8;
+        let (yard, much) = if self.ruin[i] > self.work[i] {
+            (yard::RUIN, self.ruin[i])
+        } else {
+            (self.yard[i], self.work[i])
+        };
+        let kind = self.owner[i] | yard << yard::SHIFT;
+        [byte(self.cover[i]), kind, near, byte(much)]
+    }
+}
+
+/// `from`, moved towards `to` by at most `by`.
+fn towards(from: f32, to: f32, by: f32) -> f32 {
+    from + (to - from).clamp(-by, by)
 }
 
 /// Work out where the land is heading: from each source it runs from tile to
@@ -452,6 +799,9 @@ fn spread(tiles: usize, sources: &[Source], barred: &dyn Fn(usize, usize) -> boo
         target: vec![0.0; tiles * tiles],
         dist: vec![FAR; tiles * tiles],
         owner: vec![0; tiles * tiles],
+        yard: vec![0; tiles * tiles],
+        worked: vec![0.0; tiles * tiles],
+        from: vec![0; tiles * tiles],
     };
     // Whether a tile is barred, once it has been asked.
     let known = vec![Cell::new(None); tiles * tiles];
@@ -514,6 +864,7 @@ fn spread(tiles: usize, sources: &[Source], barred: &dyn Fn(usize, usize) -> boo
                 SETTLED_FRAY
             };
             to.owner[i] = kind;
+            to.from[i] = u16::try_from(n + 1).unwrap_or(0);
             to.target[i] = smooth(0.0, fray, left as f32 / PARTS);
         }
         if ruled(kind) {
@@ -560,7 +911,36 @@ fn spread(tiles: usize, sources: &[Source], barred: &dyn Fn(usize, usize) -> boo
             }
         }
     }
+    lay_yards(tiles, sources, &mut to);
     to
+}
+
+/// Lay each building's yard on its own land. Where two meet, the one there is
+/// more of has the tile, and thins towards the other, so that no line shows.
+fn lay_yards(tiles: usize, sources: &[Source], to: &mut Spread) {
+    // The most of any other kind of yard on each tile.
+    let mut other = vec![0.0f32; tiles * tiles];
+    for s in sources.iter().filter(|s| s.yard != yard::NONE) {
+        let pad = s.half + 8.0;
+        for (x, y) in tiles_in(s.centre - pad, s.centre + pad, tiles) {
+            let i = y * tiles + x;
+            if to.target[i] == 0.0 || to.owner[i] != s.kind {
+                continue;
+            }
+            let much = s.yard_at(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+            if to.yard[i] == s.yard {
+                to.worked[i] = to.worked[i].max(much);
+            } else if much > to.worked[i] {
+                other[i] = other[i].max(to.worked[i]);
+                (to.yard[i], to.worked[i]) = (s.yard, much);
+            } else {
+                other[i] = other[i].max(much);
+            }
+        }
+    }
+    for (worked, other) in to.worked.iter_mut().zip(other) {
+        *worked = (*worked - 0.8 * other).max(0.0);
+    }
 }
 
 /// The tiles from `lo` to `hi` on a map `tiles` across.
@@ -606,7 +986,11 @@ mod tests {
         barred: &dyn Fn(usize, usize) -> bool,
     ) -> Step {
         land.fit(tiles);
-        land.head_for(spread(tiles, sources, barred));
+        if land.sources != sources {
+            let news = land.news(sources, &[], &[]);
+            land.sources = sources.to_vec();
+            land.head_for(spread(tiles, sources, barred), &news);
+        }
         land.step(dt)
     }
 
@@ -617,6 +1001,8 @@ mod tests {
             half: Vec2::splat(2.5),
             reach: 15.0,
             linked: None,
+            yard: yard::NONE,
+            facing: Vec2::Y,
         }
     }
 
@@ -640,27 +1026,107 @@ mod tests {
         assert!(near[2] < far[2], "{near:?} {far:?}");
     }
 
+    /// Move `land` on by `secs`, a quarter of a second at a time.
+    fn wait(land: &mut Land, secs: f32) {
+        for _ in 0..(secs * 4.0) as usize {
+            land.step(0.25);
+        }
+    }
+
     #[test]
-    fn the_cover_creeps_out_over_seconds_and_withdraws_when_the_source_goes() {
+    fn new_land_creeps_out_from_its_building() {
         let mut land = Land::default();
-        step(&mut land, 64, &[hive()], 0.0, &OPEN);
+        step(&mut land, 64, &[hall()], 0.0, &OPEN);
         assert!(land.cover.iter().all(|&c| c == 0.0));
-        step(&mut land, 64, &[hive()], 1.0, &OPEN);
-        let after_a_second = land.cover[32 * 64 + 32];
-        assert!((after_a_second - GROW).abs() < 1e-4, "{after_a_second}");
-        for _ in 0..8 {
-            step(&mut land, 64, &[hive()], 1.0, &OPEN);
-        }
-        assert_eq!(land.cover[32 * 64 + 32], 1.0);
-        // The source is lost: it fades, not vanishes, and then goes.
-        assert!(step(&mut land, 64, &[], 1.0, &OPEN).any);
-        assert!(land.cover[32 * 64 + 32] < 1.0);
-        for _ in 0..3 {
-            step(&mut land, 64, &[], 1.0, &OPEN);
-        }
-        assert!(!step(&mut land, 64, &[], 1.0, &OPEN).any);
+        wait(&mut land, 6.0);
+        // It has come to the building's own ground, and not to its edge.
+        assert!(texel(&land, 32, 32)[0] > 200);
+        let most = |land: &Land| {
+            (0..64 * 64)
+                .filter(|&i| land.cover[i] > 0.5)
+                .map(|i| land.dist[i])
+                .fold(0.0, f32::max)
+        };
+        let early = most(&land);
+        wait(&mut land, 6.0);
+        let later = most(&land);
+        assert!(early > 1.0 && later > early + 2.0, "{early} {later}");
+        wait(&mut land, 60.0);
+        // It is where the first look at it would have shown it.
+        let mut whole = Land::default();
+        step(&mut whole, 64, &[hall()], f32::INFINITY, &OPEN);
+        assert_eq!(land.grid, whole.grid);
+        assert!(land.moving.is_empty());
+    }
+
+    #[test]
+    fn lost_land_withers_and_draws_back_from_its_edge() {
+        let mut land = Land::default();
+        step(&mut land, 64, &[hall()], f32::INFINITY, &OPEN);
+        let all = land.covered;
+        assert!(step(&mut land, 64, &[], 0.25, &OPEN).any);
+        wait(&mut land, 5.0);
+        assert_eq!(
+            texel(&land, 32, 32)[1],
+            LAND_CLANS | yard::RUIN << yard::SHIFT
+        );
+        assert!(texel(&land, 32, 32)[3] > 200);
+        // Half a minute on some of its edge is gone, and the plot is not.
+        wait(&mut land, 30.0);
+        assert!(land.covered < all && land.covered > all / 3);
+        assert_eq!(texel(&land, 32, 32)[0], 255);
+        wait(&mut land, 240.0);
+        assert_eq!(land.covered, 0);
+        assert!(land.moving.is_empty());
         // Bare, and far from any source.
         assert_eq!(texel(&land, 32, 32), [0, 0, 255, 0]);
+    }
+
+    #[test]
+    fn a_lost_building_leaves_its_plot_in_the_land_round_it() {
+        let shed = Source {
+            centre: Vec2::new(40.0, 32.0),
+            half: Vec2::splat(1.5),
+            reach: OTHER_REACH,
+            yard: yard::STORE,
+            ..hall()
+        };
+        let mut land = Land::default();
+        step(&mut land, 64, &[hall(), shed], f32::INFINITY, &OPEN);
+        let yard = texel(&land, 40, 34);
+        assert_eq!(yard[1] >> yard::SHIFT, yard::STORE);
+        assert!(yard[3] > 200, "{yard:?}");
+        step(&mut land, 64, &[hall()], 0.25, &OPEN);
+        wait(&mut land, 5.0);
+        let plot = texel(&land, 40, 32);
+        assert_eq!((plot[0], plot[1] >> yard::SHIFT), (255, yard::RUIN));
+        // Forgotten after some minutes.
+        wait(&mut land, 220.0);
+        assert_eq!(texel(&land, 40, 32)[3], 0);
+        assert!(land.moving.is_empty());
+        // A building that comes into sight long after it was built has its
+        // land about it at once.
+        let news = land.news(&[hall(), shed], &[shed.centre], &[shed.centre]);
+        assert_eq!(news.stood, [false, true]);
+        assert!(news.lost.is_empty());
+    }
+
+    #[test]
+    fn yards_thin_out_where_two_meet() {
+        let at = |x: f32, yard: u8| Source {
+            centre: Vec2::new(x, 32.0),
+            half: Vec2::splat(1.5),
+            reach: OTHER_REACH,
+            yard,
+            ..hall()
+        };
+        let sources = [at(30.0, yard::STORE), at(35.0, yard::FORGE)];
+        let to = spread(64, &sources, &OPEN);
+        let row = |x: usize| (to.yard[32 * 64 + x], to.worked[32 * 64 + x]);
+        assert_eq!((row(30).0, row(35).0), (yard::STORE, yard::FORGE));
+        assert!(row(30).1 > 0.9 && row(35).1 > 0.9);
+        let least = (30..36).map(|x| row(x).1).fold(1.0, f32::min);
+        assert!(least < 0.6, "{least}");
     }
 
     #[test]
@@ -672,6 +1138,7 @@ mod tests {
             half: Vec2::splat(1.0),
             reach: 3.0,
             linked: Some(Vec2::new(32.0, 32.0)),
+            ..hive()
         };
         step(&mut land, 64, &[hive(), pustule], f32::INFINITY, &OPEN);
         // Midway the two reaches do not meet (15 from the hive's edge and 3
@@ -689,7 +1156,8 @@ mod tests {
             first,
             Step {
                 any: true,
-                moved: true
+                moved: true,
+                growing: true
             }
         );
         // Nothing asked for has changed, so nothing moves.
@@ -698,11 +1166,13 @@ mod tests {
             again,
             Step {
                 any: true,
-                moved: false
+                moved: false,
+                growing: false
             }
         );
         // A lost source moves it again.
         assert!(step(&mut land, 64, &[], 0.25, &OPEN).moved);
+        assert!(!land.moving.is_empty());
     }
 
     #[test]
