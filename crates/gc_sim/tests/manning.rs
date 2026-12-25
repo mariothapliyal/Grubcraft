@@ -843,6 +843,12 @@ fn a_wall_is_taken_from_its_defenders_section_by_section() {
     let ours = spawn(&mut w, 0, FOOT, 14, 55);
     assert!(man(&mut w, 0, ours, (WALL_X, 57)));
     climb(&mut w, ours);
+    // (Told to hold, or it would go along to meet them.)
+    let hold = Command::Hold {
+        regiment: ours,
+        on: true,
+    };
+    assert!(order(&mut w, 0, hold));
     let held = w.wall_tiles(ours).len();
     let mut theirs = Vec::new();
     for x in [26, 30, 34] {
@@ -1004,4 +1010,99 @@ fn men_fighting_on_the_wall_fall_back_to_the_next() {
     let inner =
         |w: &World| view(w, ours).is_some_and(|v| v.on_wall && v.position.x < Fx::from_int(10));
     assert!(until(&mut w, 60, inner), "{:?}", view(&w, ours));
+}
+
+#[test]
+fn men_on_a_wall_throw_stones_on_whoever_is_at_its_foot() {
+    // A foot regiment 11 tiles out, or hacking at the wall, for 40 seconds,
+    // with foot of the owner's on the wall over it or nobody.
+    let lost = |held: bool, hacks: bool| {
+        let mut w = world();
+        if held {
+            let ours = spawn(&mut w, 0, FOOT, 14, 25);
+            assert!(man(&mut w, 0, ours, (WALL_X, 25)));
+            climb(&mut w, ours);
+        }
+        let foe = spawn(&mut w, 1, FOOT, if hacks { 26 } else { 32 }, 25);
+        let whole = hp(&w, foe);
+        if hacks {
+            let structure = tile(&w, (WALL_X, 25));
+            let regiment = foe;
+            assert!(order(
+                &mut w,
+                1,
+                Command::AttackStructure {
+                    regiment,
+                    structure
+                }
+            ));
+        }
+        for _ in 0..40 * TICKS_PER_SECOND {
+            w.tick(&[]);
+        }
+        whole - hp(&w, foe)
+    };
+    assert_eq!(lost(false, true), 0, "nobody up there");
+    assert_eq!(lost(true, false), 0, "out of a stone's reach");
+    let stoned = lost(true, true);
+    assert!((60..200).contains(&stoned), "{stoned} hit points");
+}
+
+#[test]
+fn foot_on_a_wall_go_along_it_to_where_it_is_climbed_unless_told_to_hold() {
+    // Ours hold the south end of the wall; the ladders go up at the north.
+    let goes = |hold: bool| {
+        let mut w = world();
+        let ours = spawn(&mut w, 0, FOOT, 14, 36);
+        assert!(man(&mut w, 0, ours, (WALL_X, 38)));
+        climb(&mut w, ours);
+        if hold {
+            assert!(order(
+                &mut w,
+                0,
+                Command::Hold {
+                    regiment: ours,
+                    on: true
+                }
+            ));
+        }
+        let before = w.wall_tiles(ours).to_vec();
+        for _ in 0..5 * TICKS_PER_SECOND {
+            w.tick(&[]);
+        }
+        assert_eq!(w.wall_tiles(ours), before, "nobody comes: it stays put");
+        storm(&mut w, 1);
+        assert!(until(&mut w, 40, |w| view(w, ours).is_some_and(|v| v.engaged)));
+        w.wall_tiles(ours) != before
+    };
+    assert!(goes(false), "it went to meet them");
+    assert!(!goes(true), "told to hold, it kept its place");
+}
+
+#[test]
+fn hold_stops_a_regiment_going_along_a_wall_and_lasts_till_its_next_order() {
+    let mut w = world();
+    let ours = spawn(&mut w, 0, FOOT, 14, 36);
+    assert!(man(&mut w, 0, ours, (WALL_X, 38)));
+    climb(&mut w, ours);
+    let start = w.wall_tiles(ours).to_vec();
+    // Sent to the far end, it is told to hold on the way.
+    assert!(man(&mut w, 0, ours, (WALL_X, 10)));
+    for _ in 0..2 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    let on = Command::Hold {
+        regiment: ours,
+        on: true,
+    };
+    assert!(order(&mut w, 0, on));
+    let there = w.wall_tiles(ours).to_vec();
+    assert_ne!(there, start, "it was on its way");
+    for _ in 0..5 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    assert_eq!(w.wall_tiles(ours), there, "it holds where it was told to");
+    assert!(view(&w, ours).is_some_and(|v| v.hold));
+    assert!(man(&mut w, 0, ours, (WALL_X, 10)));
+    assert!(!view(&w, ours).is_some_and(|v| v.hold), "an order lifts it");
 }
