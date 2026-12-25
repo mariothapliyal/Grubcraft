@@ -205,7 +205,11 @@ impl Running {
             .hud
             .hover_own
             .filter(|h| !self.selected.regiments().contains(h));
-        for h in self.selected.regiments().iter().copied().chain(hovered) {
+        // Not the way of the hero the view is at: it runs from his own feet.
+        let held = self.embodied();
+        let shown =
+            (self.selected.regiments().iter().copied().chain(hovered)).filter(|&h| Some(h) != held);
+        for h in shown {
             let Some(r) = self.world.regiments.get(h) else {
                 continue;
             };

@@ -1035,7 +1035,7 @@ impl Running {
                 std::env::var("GC_FIGHT_MEN")
                     .unwrap_or_else(|_| "Katana Samurai,Yari Ashigaru".into()),
             ),
-            // `GC_FIGHT_FOES` names Ember units to face them instead.
+            // `GC_FIGHT_FOES` names units to face them instead.
             match std::env::var("GC_FIGHT_FOES") {
                 Ok(foes) => (gc_ui::lobby::Faction::EmberClans, foes),
                 Err(_) => (gc_ui::lobby::Faction::Brood, "Chitin Guard".into()),
@@ -1043,9 +1043,12 @@ impl Running {
         ];
         for (slot, (faction, men)) in setup.players.iter_mut().zip(sides) {
             slot.kind = gc_ui::lobby::SlotKind::Ai;
-            slot.faction = faction;
             let of = |n: &str| self.units.names.iter().position(|u| u == n);
             let men: Vec<u16> = men.split(',').filter_map(|n| Some(of(n)? as u16)).collect();
+            // The side is the first unit's own, if units were named.
+            slot.faction = (men.first())
+                .and_then(|&u| self.units.factions.get(usize::from(u)))
+                .map_or(faction, |f| *f);
             slot.army = men.iter().copied().cycle().take(men.len().max(8)).collect();
         }
         Some(setup)

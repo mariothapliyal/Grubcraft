@@ -663,6 +663,9 @@ pub fn fall_of(turn: u8, dir: Vec2) -> u8 {
     (x.atan2(z) / std::f32::consts::TAU * 256.0).round() as i32 as u8
 }
 
+/// How far round a tree's trunk is, as a share of its height.
+const TRUNK: f32 = 0.05;
+
 /// A tree or bush that stood on a tile, as [`Scenery::standing`] finds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stood {
@@ -852,41 +855,81 @@ impl Scenery {
     /// not hidden under a building. Ask before [`Scenery::fell`] takes
     /// them off, to show them coming down.
     pub fn standing(&self, tile: (i32, i32)) -> impl Iterator<Item = Stood> + '_ {
+        self.on_tile(tile).filter_map(|(at, p)| {
+            let info = &self.models.info[usize::from(p.model)];
+            if info.rock {
+                return None;
+            }
+            Some(Stood {
+                model: self.models.model_of(p.model)?,
+                at,
+                turn: p.angle,
+                scale: f32::from(p.scale) / 100.0,
+                tint: p.tint,
+                tree: info.class == 0,
+            })
+        })
+    }
+
+    /// The trees, bushes and rocks on `tile`, and where.
+    fn on_tile(&self, tile: (i32, i32)) -> impl Iterator<Item = (Vec2, &Placed)> + '_ {
+        self.on_tiles(tile, tile)
+    }
+
+    /// The trees, bushes and rocks on the tiles from `lo` to `hi`, both
+    /// counted, and where.
+    fn on_tiles(
+        &self,
+        lo: (i32, i32),
+        hi: (i32, i32),
+    ) -> impl Iterator<Item = (Vec2, &Placed)> + '_ {
         let n = self.tiles as i32;
-        let (x, y) = tile;
-        let on = (0..n).contains(&x) && (0..n).contains(&y) && !self.chunks.is_empty();
-        let bit = |bits: &[u64]| {
-            let i = y as usize * n as usize + x as usize;
-            bits[i / 64] >> (i % 64) & 1 != 0
+        let held = |v: i32| v.clamp(0, (n - 1).max(0)) as u32 / CHUNK;
+        let (xs, ys) = (held(lo.0)..=held(hi.0), held(lo.1)..=held(hi.1));
+        let chunks = ys.flat_map(move |cy| xs.clone().map(move |cx| (cx, cy)));
+        let there = move |x: i32, y: i32| {
+            let on = (0..n).contains(&x) && (0..n).contains(&y);
+            let bit = |bits: &[u64]| {
+                let i = y as usize * n as usize + x as usize;
+                bits[i / 64] >> (i % 64) & 1 != 0
+            };
+            on && !bit(&self.felled) && !bit(&self.occupied)
         };
-        let gone = !on || bit(&self.felled) || bit(&self.occupied);
-        let (cx, cy) = (x.max(0) as u32 / CHUNK, y.max(0) as u32 / CHUNK);
-        let origin = [(cx * CHUNK) as f32, (cy * CHUNK) as f32];
-        let chunk = (!gone)
-            .then(|| self.chunks.get((cy * self.side + cx) as usize))
-            .flatten();
-        chunk
-            .into_iter()
-            .flat_map(|c| c.classes[..2].iter().flat_map(|s| s.iter()))
-            .filter_map(move |p| {
+        chunks
+            .filter_map(|(cx, cy)| {
+                let chunk = self.chunks.get((cy * self.side + cx) as usize)?;
+                Some((chunk, [(cx * CHUNK) as f32, (cy * CHUNK) as f32]))
+            })
+            .flat_map(|(c, origin)| {
+                (c.classes[..2].iter().flat_map(|s| s.iter())).map(move |p| (p, origin))
+            })
+            .filter_map(move |(p, origin)| {
                 let at = Vec2::new(
                     origin[0] + f32::from(p.x) / STEPS,
                     origin[1] + f32::from(p.y) / STEPS,
                 );
-                let info = &self.models.info[usize::from(p.model)];
-                let here = at.x.floor() as i32 == x && at.y.floor() as i32 == y;
-                if !here || info.rock {
-                    return None;
-                }
-                Some(Stood {
-                    model: self.models.model_of(p.model)?,
-                    at,
-                    turn: p.angle,
-                    scale: f32::from(p.scale) / 100.0,
-                    tint: p.tint,
-                    tree: info.class == 0,
-                })
+                let (x, y) = (at.x.floor() as i32, at.y.floor() as i32);
+                let wanted = (lo.0..=hi.0).contains(&x) && (lo.1..=hi.1).contains(&y);
+                (wanted && there(x, y)).then_some((at, p))
             })
+    }
+
+    /// The trunks and rocks from `lo` to `hi` that a camera should not stand
+    /// in: where, how far round and how high, in tiles.
+    pub fn solids_in(&self, lo: Vec2, hi: Vec2) -> impl Iterator<Item = (Vec2, f32, f32)> + '_ {
+        let tile = |p: Vec2| (p.x.floor() as i32, p.y.floor() as i32);
+        self.on_tiles(tile(lo), tile(hi)).filter_map(|(at, p)| {
+            let info = &self.models.info[usize::from(p.model)];
+            let scale = f32::from(p.scale) / 100.0;
+            let round = if info.rock {
+                info.radius * scale
+            } else if info.class == 0 {
+                (info.height * scale * TRUNK).clamp(0.2, 0.6)
+            } else {
+                return None;
+            };
+            Some((at, round, info.height * scale))
+        })
     }
 
     /// What the scenery stands on now (see the field's note).

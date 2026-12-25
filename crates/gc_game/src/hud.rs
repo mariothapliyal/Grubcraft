@@ -807,6 +807,9 @@ impl Running {
         if let Some((id, title, lines)) = self.standard_tip_at(p) {
             return Some((STANDARD | id, title, lines));
         }
+        if let Some(tip) = self.node_tip(p, &seen) {
+            return Some(tip);
+        }
         let camps = self.camp_memory.views();
         let i = crate::camp_marks::camp_at(camps, p)?;
         let c = camps[i];
@@ -822,6 +825,34 @@ impl Running {
             lines.push(crate::site_marks::barrow_line().to_string());
         }
         Some((CAMP | i as u64, title, lines))
+    }
+
+    /// The seep or vein at `p`: what it is, what it gives and how to get it.
+    fn node_tip(&self, p: Vec2, seen: &dyn Fn(Vec2) -> bool) -> Option<(u64, String, Vec<String>)> {
+        const NODE: u64 = 1 << 57;
+        const REACH: f32 = 2.5;
+        let n = (self.world.economy()?.nodes())
+            .filter(|n| seen(crate::from_fx_vec(n.at)))
+            .find(|n| crate::from_fx_vec(n.at).distance(p) < REACH)?;
+        let (title, for_what) = match (n.resource, n.temporary) {
+            (gc_sim::Resource::Grub, true) => {
+                ("Spilled Grub", "Grub pays for everything you build.")
+            }
+            (gc_sim::Resource::Grub, _) => ("Grub seep", "Grub pays for everything you build."),
+            (gc_sim::Resource::Marrow, _) => (
+                "Marrow vein",
+                "Marrow pays for tiers, elite troops, heroes and research.",
+            ),
+        };
+        let left = match n.left {
+            0 => "Nearly dry: only dregs are left".to_string(),
+            left => format!("{left} of {} left, {} at work", n.full, n.workers),
+        };
+        let mut lines = vec![for_what.to_string(), left];
+        if self.idle_workers(self.sandbox.side).next().is_some() {
+            lines.push("Select workers and right-click it to gather".to_string());
+        }
+        Some((NODE | u64::from(n.index), title.to_string(), lines))
     }
 
     /// The tracks on the ground under the mouse, for their tooltip: the
@@ -1249,6 +1280,10 @@ impl Running {
         let lone_notes = lone
             .map(|r| regiment_notes(&self.world, &self.units, &r))
             .unwrap_or_default();
+        // The hero that F6 would play from its own eye.
+        let playable = (self.hero_selected()).filter(|_| {
+            self.menu.settings().hero_view && !self.in_person() && self.watching.is_none()
+        });
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1314,6 +1349,10 @@ impl Running {
             match focused.as_slice() {
                 &[h] => hero_panel(&self.world, h, &self.units.names, |p| {
                     crate::color_of(&self.parties, p)
+                })
+                .map(|panel| HeroPanel {
+                    view: playable == Some(h),
+                    ..panel
                 }),
                 // The hero that fell in first person stays on the panel,
                 // with its revive timer, until it stands again.
@@ -1694,7 +1733,7 @@ impl Running {
             .filter(|n| tick.saturating_sub(n.last) <= NOTE_FRESH)
             .map(|n| MapRing {
                 at: n.at.to_array(),
-                color: gc_ui::ui::theme::MADDER,
+                color: gc_ui::ui::theme::BAD_INK,
                 beat,
             })
             .collect();
@@ -1877,7 +1916,7 @@ impl Running {
         for &([x, y], rank) in &chevrons {
             if room(draw) >= MARK_QUADS {
                 // Ink under gold, so they read on grass and sky alike.
-                gc_ui::hud::draw_chevrons(draw, x + 1, y + 1, rank, gc_ui::ui::theme::INK);
+                gc_ui::hud::draw_chevrons(draw, x + 1, y + 1, rank, gc_ui::ui::theme::EDGE);
                 gc_ui::hud::draw_chevrons(draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
             }
         }
@@ -1986,7 +2025,7 @@ impl Running {
         let panel = gc_ui::Rect::new(x, foot - tall - 2 * pad - row * (h + 3 * pad), w, tall);
         let draw = &mut self.hud.draw;
         draw.shadow(panel, 3);
-        draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
+        draw.boxed(panel, gc_ui::ui::theme::GROUND, 2);
         for (i, line) in lines.iter().enumerate() {
             let y = panel.y + pad / 2 + h * i as i32;
             draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
@@ -2024,14 +2063,14 @@ impl Running {
     fn net_chip(&self) -> Option<(String, gc_ui::Color)> {
         let o = self.online.as_ref().filter(|o| o.ended.is_none())?;
         if o.desync.is_some() {
-            return Some(("out of sync".into(), theme::MADDER));
+            return Some(("out of sync".into(), theme::BAD_INK));
         }
         let turns = self.menu.network().input_delay()?;
         let ms = turns * gc_net::TURN.as_millis() as u32;
         let color = match ms {
-            0..=150 => theme::WODE,
-            151..=300 => theme::WELD,
-            _ => theme::MADDER,
+            0..=150 => theme::GOOD_INK,
+            151..=300 => theme::WAVER_INK,
+            _ => theme::BAD_INK,
         };
         Some((format!("{ms} ms"), color))
     }
@@ -2059,6 +2098,7 @@ impl Running {
                 self.ui_sound(sounds::UiSound::Select);
             }
             HudEvent::Command(slot) => self.grid_press(slot),
+            HudEvent::HeroView => self.toggle_take_command(),
             HudEvent::Group(n) => self.recall_group(n),
             HudEvent::Army => self.select_whole_army(),
             HudEvent::Power(slot) => self.power_press(slot),
@@ -2504,9 +2544,13 @@ impl Running {
             return None;
         }
         let b = self.world.bank(self.sandbox.side)?;
+        let tick = self.world.tick_count();
+        let [grub_rate, marrow_rate] = self.chronicle.income_rate(self.sandbox.side, tick);
         Some(TopBar {
             grub: b.grub,
             marrow: b.marrow,
+            grub_rate,
+            marrow_rate,
             supply_used: b.supply_used,
             supply_cap: b.supply_cap,
             upkeep_percent: b.upkeep_percent(),
@@ -2560,7 +2604,9 @@ impl Running {
         let name = (self.world.regiments.get(ride.regiment))
             .map_or("the regiment", |r| self.units.name(r.unit));
         if ride.camera.is_in_person() {
-            return Some(format!("{name}'s eye - Tab frees the mouse, F6 steps out"));
+            return Some(format!(
+                "Hero view: {name} - Tab takes the mouse back, F6 goes to the map"
+            ));
         }
         Some(format!("Riding with {name} - {{Ride}} or Esc to return"))
     }
@@ -2938,7 +2984,7 @@ impl PlaceView<'_> {
     }
 }
 
-/// A faction's colour on the Place panel: the tapestry dyes.
+/// A faction's colour on the Place panel: one each.
 fn faction_dye(f: gc_ai::Faction) -> [u8; 3] {
     let [r, g, b, _] = match f {
         gc_ai::Faction::EmberClans => gc_ui::ui::theme::MADDER,
@@ -3356,6 +3402,7 @@ pub(crate) fn fallen_panel<'a>(
         }),
         items: hero_items(hero),
         revive_secs: Some(revive_secs_of(ticks_left.flatten())),
+        view: false,
     })
 }
 
@@ -3410,6 +3457,7 @@ pub(crate) fn hero_panel<'a>(
         }),
         items: hero_items(hero),
         revive_secs: None,
+        view: false,
     })
 }
 
@@ -3446,6 +3494,7 @@ fn preview_hero(color: [u8; 3]) -> HeroPanel<'static> {
             None,
         ],
         revive_secs: None,
+        view: false,
     }
 }
 

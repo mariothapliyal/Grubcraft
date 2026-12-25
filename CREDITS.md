@@ -44,6 +44,7 @@ The stand-ins are simplified and recoloured by the baker (team colours, fewer tr
 | 3D Lowpoly Samurai with Animations | null-painter-error | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) | https://opengameart.org/content/3d-lowpoly-samurai-with-animations-fbx-format |
 | Spider [Animated] | PantherOne | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://opengameart.org/content/spider-animated |
 | Battlecry (layered with other voices and pitched, in the Ember Clans' battle cries) | spookymodem | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://opengameart.org/content/battlecry |
+| 78 interface icons from game-icons.net (the command grid, banners, top bar and Quick Start), recoloured and given relief | Lorc, Delapouite and contributors | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | https://game-icons.net |
 
 If we change either model, say so in the credit ("adapted from ..."). The battle cries are made by layering and pitching recordings, which the credit says.
 
@@ -59,7 +60,7 @@ If we change either model, say so in the credit ("adapted from ..."). The battle
 | Ground 054, Grass 001, Rock 035 textures (Rock 035 used for the in-game terrain rock) | ambientCG (ambientcg.com) | https://ambientcg.com |
 | Grass 001, Gravel 041, Ground 054, Ground 069, Ground 109, Rock 035, Scattered Leaves 009 and Snow 010A textures (the Ultra ground) | ambientCG (ambientcg.com) | https://ambientcg.com |
 | Rock 050, Rock 051, Rock 053 and Bark 016 textures (the Ultra rock and bark) | ambientCG (ambientcg.com) | https://ambientcg.com |
-| Bricks 096, Bricks 105, Wood 060, Planks 039, Plaster 007, Roofing Tiles 014 B, Fabric 030, Leather 030, Metal 064 and Metal 017 textures (the Ultra building and unit detail) | ambientCG (ambientcg.com) | https://ambientcg.com |
+| Bricks 096, Bricks 105, Wood 060, Planks 039, Plaster 007, Roofing Tiles 014 B, Fabric 030, Leather 030, Metal 064 and Metal 017 textures (the Ultra building and unit detail, and the interface's panel frames and grain) | ambientCG (ambientcg.com) | https://ambientcg.com |
 | Rock Face 03, Bark Brown 02 and Pine Bark textures (the Ultra rock and bark) | Poly Haven (Dario Barresi with Rico Cilliers, Rob Tuytel, Dimitrios Savva) | https://polyhaven.com/textures |
 | Leafy Grass, Brown Mud Leaves 01, Forest Ground 04, Aerial Grass Rock and Dense Sand textures (the Ultra ground) | Poly Haven (Charlotte Baglioni, Rob Tuytel with Rico Cilliers, Dimitrios Savva) | https://polyhaven.com/textures |
 | Dirt Floor, Grey Stone Path, Farm Furrows, Tiger Rock, Brown Mud Dry, Roots, Mud Cracked Dry Riverbed 002, Moon Dusted 03, Monastery Stone Floor, Mud Cracked Dry 03 and Marble Cliff 02 textures (the factions' ground) | Poly Haven (Amal Kumar, Dario Barresi, Dimitrios Savva, Greg Zaal, Jenelle van Heerden, Rico Cilliers, Rob Tuytel, eye-candy.xyz) | https://polyhaven.com/textures |
@@ -71,5 +72,12 @@ If we change either model, say so in the credit ("adapted from ..."). The battle
 | 80 CC0 creature SFX (Brood battle cries) | rubberduck / Chasersgaming | https://opengameart.org/content/80-cc0-creature-sfx |
 | Chant (Shard Choir battle cries) | christislord | https://opengameart.org/content/chant |
 | Bell dings/chimes (Shard Choir battle cries) | PWL | https://opengameart.org/content/bell-dingschimes |
+
+## Fonts (SIL Open Font License 1.1)
+
+| Asset | Author | Licence | Source |
+|---|---|---|---|
+| Cormorant SC Bold, cut to Latin for the interface's titles (`crates/gc_type/fonts/cormorant-sc-700.ttf`, licence text beside it) | Christian Thalmann and the Cormorant Project Authors | SIL OFL 1.1 | https://github.com/CatharsisFonts/Cormorant |
+| Fira Sans Condensed, cut to Latin for the interface's text (`crates/gc_type/fonts/fira-sans-condensed-500.ttf`, licence text beside it) | The Mozilla Foundation and Telefonica S.A. | SIL OFL 1.1 | https://github.com/mozilla/Fira |
 
 Full file lists, hashes and licence evidence: [assets-src/MANIFEST.md](assets-src/MANIFEST.md).

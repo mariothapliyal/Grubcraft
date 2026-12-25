@@ -262,6 +262,7 @@ mod orders;
 mod overlay;
 mod parley;
 mod past;
+mod person_body;
 mod person_cast;
 mod person_feel;
 mod person_hud;
@@ -286,6 +287,7 @@ mod team_colors;
 mod titan_plan;
 mod turns;
 mod view;
+mod view_switch;
 #[cfg(test)]
 mod wall_survey;
 mod watch;
@@ -682,6 +684,42 @@ const RIDE_PICK_HEIGHT: f32 = 3.0;
 const MOST_FIRES_DRAWN: usize = 96;
 /// Thickness of the ground plate drawn under a selected regiment.
 const PLATE_HEIGHT: f32 = 0.05;
+
+/// The mark round a chosen regiment of `size` (width, depth): a bracket at
+/// each corner and a line along the front, on the ground.
+fn regiment_mark(
+    pos: Vec2,
+    facing: Vec2,
+    size: Vec2,
+    color: [u8; 4],
+    lift: f32,
+    out: &mut Vec<BoxInstance>,
+) {
+    const THICK: f32 = 0.14;
+    let side = Vec2::new(-facing.y, facing.x);
+    let half = size / 2.0;
+    let arm = (size * 0.3).min(Vec2::splat(1.2));
+    let mut piece = |x: f32, z: f32, w: f32, d: f32| {
+        out.push(BoxInstance {
+            pos: (pos + side * x + facing * z).to_array(),
+            facing: facing.to_array(),
+            size: [w, PLATE_HEIGHT, d],
+            color,
+            lift,
+        });
+    };
+    for x in [-1.0, 1.0] {
+        for z in [-1.0, 1.0] {
+            // The front is one whole line, so only the back has arms across.
+            if z < 0.0 {
+                piece(x * (half.x - arm.x / 2.0), z * half.y, arm.x, THICK);
+            }
+            let along = half.y - arm.y / 2.0;
+            piece(x * (half.x - THICK / 2.0), z * along, THICK, arm.y);
+        }
+    }
+    piece(0.0, half.y, size.x, THICK);
+}
 /// The command grid's default keys, slot by slot (`gc_ui::keys::Action`).
 const GRID_CODES: [KeyCode; gc_ui::hud::GRID_SLOTS] = [
     KeyCode::KeyQ,
@@ -2008,18 +2046,12 @@ impl Running {
         // stay readable.
         let zoom = self.banner_zoom();
         let ridden = self.ride.as_ref().map(|ride| ride.regiment);
-        // The man whose eye the view is at is not drawn (his head would fill
-        // the screen); his body and arm come with the next stage.
-        // Pulled back into third person the hero is drawn as ever.
-        let embodied = self.embodied().filter(|_| {
-            !self
-                .ride
-                .as_ref()
-                .is_some_and(|r| r.camera.is_third_person())
-        });
-        let pulled_back = self
-            .embodied()
-            .filter(|_| (self.ride.as_ref()).is_some_and(|r| r.camera.is_third_person()));
+        // The hero the view is with, and only if it is at his own eye: then
+        // his body is drawn round it (see `person_body`).
+        let held = self.embodied();
+        let third = (self.ride.as_ref()).is_some_and(|r| r.camera.is_third_person());
+        let embodied = held.filter(|_| !third);
+        let own = embodied.and_then(|h| self.own_body(h));
         let haste_glow = self.haste_glow();
         // From the hero's eye, soldiers of friends within a step of it are
         // not drawn (docs/46, 4.6): one shoved through the hero would fill
@@ -2086,7 +2118,7 @@ impl Running {
             let (pos, facing) = drawn_pose(&self.prev_positions, self.alpha, &r);
             // The hero the view is pulled back from is drawn where the eye
             // is, ahead of the sim by what the keys have asked.
-            let pos = if pulled_back == Some(r.handle) {
+            let pos = if held == Some(r.handle) {
                 pos + self.person_lead
             } else {
                 pos
@@ -2113,18 +2145,15 @@ impl Running {
                 && (selected || marked == Some(r.handle) || tower_target == Some(r.handle))
                 && ridden != Some(r.handle)
             {
-                self.instances.push(BoxInstance {
-                    pos: pos.to_array(),
-                    facing: facing.to_array(),
-                    size: [width + 0.3, PLATE_HEIGHT, depth + 0.3],
-                    color: if selected {
-                        // Darker than the team colour so the soldiers on it stand out.
-                        [cr / 2 + 20, cg / 2 + 20, cb / 2 + 20, 255]
-                    } else {
-                        [255, 40, 20, 255]
-                    },
-                    lift: up,
-                });
+                // Brighter than the team colour, to be seen on any ground.
+                let lit = |c: u8| 255 - (255 - c) / 4 * 3;
+                let color = if selected {
+                    [lit(cr), lit(cg), lit(cb), 255]
+                } else {
+                    [255, 40, 20, 255]
+                };
+                let size = Vec2::new(width + 0.5, depth + 0.5);
+                regiment_mark(pos, facing, size, color, up, &mut self.instances);
             }
             let stance = stance_of(&self.world, &r, stats);
             let block = block_of(&r, stats, pos, facing, under_trees, stance);
@@ -2433,8 +2462,8 @@ impl Running {
             if !cocooned {
                 self.husks.hatched(r.handle, self.puppets.time());
             }
-            if embodied == Some(r.handle) {
-                // The eye's own body is not drawn, but its puppets must keep
+            if embodied == Some(r.handle) && (own.is_none() || cocooned) {
+                // An eye with no body to draw, or shut in a sac, but its puppets must keep
                 // updating or the foe in front of it loses its partner.
                 self.puppets.update_on(
                     &block,
@@ -2455,7 +2484,11 @@ impl Running {
                 let heightmap = &self.heightmap;
                 let clips = &art.clips;
                 let time = self.puppets.time();
-                let highlight = if selected { 70 } else { 0 };
+                let highlight = if selected && held != Some(r.handle) {
+                    70
+                } else {
+                    0
+                };
                 // Torches burn only in the dark.
                 let dark = self.world.air().dark;
                 let torchlit = r.torches && dark;
@@ -2514,6 +2547,7 @@ impl Running {
                     .is_some_and(|b| *b != gc_sim::structures::Breaker::Regiment);
                 // Soldiers at a building they attack face it: blades close
                 // up to the wall and swing at it, archers shoot.
+                let own_body = own.filter(|_| held == Some(r.handle));
                 let siege = &mut self.siege;
                 let wall = (self.world.siege_target(r.handle))
                     .and_then(|h| siege.look(h).copied())
@@ -2573,7 +2607,10 @@ impl Running {
                     deck,
                     |s, motion| {
                         let mut s = s;
-                        if let Some(eye) = near_eye
+                        if let Some(own) = own_body {
+                            // Where the eye is, whatever his feet are at.
+                            (s.pos, s.facing) = own.pose(s.facing);
+                        } else if let Some(eye) = near_eye
                             && friendly
                             && person_ranged::hides_near_eye(eye, s.pos)
                         {
@@ -2588,12 +2625,15 @@ impl Running {
                             if melee && lean > 0.0 {
                                 let stand =
                                     siege.stand_at(&w, s.pos, s.facing, lean, front, draw_back);
-                                (s.pos, s.facing) = (stand.pos, stand.facing);
+                                // (His own body stays round his eye.)
+                                if own_body.is_none() {
+                                    (s.pos, s.facing) = (stand.pos, stand.facing);
+                                }
                                 if let Some(near) = stand.swing {
                                     battering = Some(near);
                                     siege.touch(r.handle, near);
                                 }
-                            } else if !melee && shooting {
+                            } else if !melee && shooting && own_body.is_none() {
                                 s.facing = (w.centre() - s.pos).normalize_or(s.facing);
                             }
                         }
@@ -2654,8 +2694,8 @@ impl Running {
                             s.fight.is_none() && s.speed <= 0.25 && s.pos.distance(c) <= CUT_REACH
                         });
                         let working = working.or(chopping.map(|(_, c, _)| c));
-                        let facing =
-                            working.map_or(s.facing, |c| (c - s.pos).normalize_or(s.facing));
+                        let facing = (working.filter(|_| own_body.is_none()))
+                            .map_or(s.facing, |c| (c - s.pos).normalize_or(s.facing));
                         if let Some((_, c, wood)) = chopping {
                             let tool = at + Vec3::new(facing.x * 0.5, 0.9, facing.y * 0.5);
                             let target = Vec3::new(c.x, heightmap.height_at(c.x, c.y), c.y);
@@ -2703,7 +2743,10 @@ impl Running {
                             _ => ([0, 0], 0.0),
                         };
                         let turn_weight = (turn_weight * 255.0) as u8;
-                        let (color, scale) = if s.general {
+                        // The eye is at the height of a head at its true size.
+                        let (color, scale) = if own_body.is_some() {
+                            ([wr, wg, wb, tone], 1.0)
+                        } else if s.general {
                             (
                                 general_colour([wr, wg, wb], tone),
                                 look.scale * GENERAL_SCALE,
@@ -2825,7 +2868,11 @@ impl Running {
                     gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
                 );
             }
-            self.push_routes();
+            // (At a hero's eye they are bright slabs in the grass: only while
+            // he gives orders.)
+            if !self.in_person() || self.person_free {
+                self.push_routes();
+            }
             self.push_army_standards();
         } else {
             // Blows told while the unit viewer is open show nothing.

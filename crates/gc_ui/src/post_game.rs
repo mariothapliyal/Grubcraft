@@ -14,8 +14,9 @@
 //! overlap it. Escape is "Back to the field".
 
 pub use crate::conquest::clock;
-use crate::draw::{LINE_H, Rect, fit, mix, text_width, wrap};
+use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
 use crate::hud::rgb;
+use crate::skin::Fade;
 use crate::ui::{ButtonStyle, Press, Ui, theme};
 
 /// Battles listed at most.
@@ -80,6 +81,9 @@ impl BattleRow {
 pub struct PostGame {
     /// "Victory", "Defeat" or "<Side> wins".
     pub headline: String,
+    /// Whether the player won, once their match is won or lost: the head of
+    /// the screen is lit gold or red for it.
+    pub won: Option<bool>,
     /// Match length in seconds.
     pub length_secs: u32,
     /// The players, in the order of each graph's lines.
@@ -171,6 +175,9 @@ pub struct Layout {
     pub next: Rect,
 }
 
+/// The head of the panel where the window has the height for a great title.
+const TALL_HEAD: i32 = 68;
+
 /// The layout for `rows` battle rows (as many as fit are kept).
 pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
     let w = (screen.0 - 32).clamp(320, 1100);
@@ -186,7 +193,7 @@ pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
     let next = Rect::new(back.x - 12 - 220, buttons_y, 220, BUTTON_H);
     let stats = Rect::new(x0, buttons_y - 10 - STATS_H, inner_w, STATS_H);
 
-    let top = panel.y + 52;
+    let top = panel.y + if h >= 640 { TALL_HEAD } else { 52 };
     let bottom = stats.y - 10;
     let col_h = (bottom - top).max(0);
     let left_w = (inner_w - GAP) * 45 / 100;
@@ -297,21 +304,41 @@ impl PostGameScreen {
         ui.draw
             .rect(Rect::new(0, 0, ui.screen.0, ui.screen.1), theme::SCRIM);
         ui.panel(l.panel);
-        // Room for the banner: the panel less the length text on the right.
-        let room = (l.panel.w - 48 - 160 - 40).max(64);
-        ui.banner(
-            l.panel.x + 24,
-            l.panel.y - 10,
-            2,
-            &fit(&self.data.headline, 2, room),
-        );
+        let p = l.panel;
+        let ink = match self.data.won {
+            Some(won) => {
+                let light = if won {
+                    [128, 78, 18, 120]
+                } else {
+                    [120, 20, 10, 170]
+                };
+                let head = Rect::new(p.x + 4, p.y + 4, p.w - 8, l.tabs[0].y - p.y + 40);
+                ui.draw.fade(head, Fade::Down, light);
+                if won { theme::GOLD } else { theme::LINEN }
+            }
+            None => theme::GOLD,
+        };
+        // Room for the title: the panel less the length text on the right.
+        let room = (p.w - 48 - 160 - 40).max(64);
+        let great = l.tabs[0].y - p.y >= TALL_HEAD;
+        let scale = if great && text_width(&self.data.headline, 3) <= room {
+            3
+        } else {
+            2
+        };
+        let title = fit(&self.data.headline, scale, room);
+        ui.banner_in(p.x + 8, p.y + 6, scale, &title, ink);
         let length = format!("Match length {}", clock(self.data.length_secs));
         let room = (l.panel.w - 48) / 3;
         ui.label_right(
             l.panel.right() - 24,
             l.panel.y + 14,
             1,
-            theme::INK_MUTED,
+            if self.data.won.is_some() {
+                theme::INK
+            } else {
+                theme::INK_MUTED
+            },
             &fit(&length, 1, room),
         );
 
@@ -393,15 +420,17 @@ impl PostGameScreen {
 
         // Grid: top, middle and bottom lines, and a tick for each step of
         // minutes along the bottom.
-        let grid = mix(theme::LINEN, theme::INK, 0.12);
+        let grid = theme::LINE;
         for k in 0..=2 {
             let y = plot.y + (plot.h - 1) * k / 2;
             ui.draw.rect(Rect::new(plot.x, y, plot.w, 1), grid);
         }
         ui.draw
-            .rect(Rect::new(plot.x, plot.y, 1, plot.h), theme::INK);
-        ui.draw
-            .rect(Rect::new(plot.x, plot.bottom() - 1, plot.w, 1), theme::INK);
+            .rect(Rect::new(plot.x, plot.y, 1, plot.h), theme::INK_MUTED);
+        ui.draw.rect(
+            Rect::new(plot.x, plot.bottom() - 1, plot.w, 1),
+            theme::INK_MUTED,
+        );
         ui.label_right(
             plot.x - 4,
             plot.y - 4,
@@ -418,7 +447,8 @@ impl PostGameScreen {
         let mut m = 0;
         while m * 60 <= total {
             let x = plot.x + (m * 60) as i32 * (plot.w - 1) / total as i32;
-            ui.draw.rect(Rect::new(x, plot.bottom(), 1, 4), theme::INK);
+            ui.draw
+                .rect(Rect::new(x, plot.bottom(), 1, 4), theme::INK_MUTED);
             let label = format!("{m}m");
             let lw = text_width(&label, 1);
             let lx = (x - lw / 2).clamp(area.x + 2, area.right() - 2 - lw);
@@ -490,7 +520,7 @@ impl PostGameScreen {
             if y + LINE_H > area.bottom() {
                 break;
             }
-            ui.draw.rect(Rect::new(x, y + 3, 10, 10), theme::INK);
+            ui.draw.rect(Rect::new(x, y + 3, 10, 10), theme::EDGE);
             ui.draw.rect(Rect::new(x + 1, y + 4, 8, 8), rgb(p.color));
             ui.label(x + 14, y, 1, theme::INK, &name);
             x += w;
@@ -503,7 +533,7 @@ impl PostGameScreen {
             l.battles.x,
             l.battles.y + 2,
             1,
-            theme::MADDER,
+            theme::GOLD,
             "Biggest battles",
         );
         let mut event = None;
@@ -567,7 +597,7 @@ impl PostGameScreen {
         // Play both sides: the rounds take the room of the two stats.
         if let Some(rounds) = &self.data.rounds {
             ui.draw
-                .text_bold(area.x, area.y, 1, theme::MADDER, "Both sides");
+                .text_bold(area.x, area.y, 1, theme::GOLD, "Both sides");
             for (k, line) in rounds.lines.iter().take(3).enumerate() {
                 let y = area.y + LINE_H + 4 + k as i32 * (LINE_H + 4);
                 ui.label(area.x, y, 1, theme::INK, &fit(line, 1, area.w));
@@ -588,7 +618,7 @@ impl PostGameScreen {
         ];
         for (k, (title, text)) in stats.into_iter().enumerate() {
             let y = area.y + k as i32 * (STATS_H / 2);
-            ui.draw.text_bold(area.x, y, 1, theme::MADDER, title);
+            ui.draw.text_bold(area.x, y, 1, theme::GOLD, title);
             ui.label(area.x, y + LINE_H + 2, 1, theme::INK, &fit(text, 1, area.w));
         }
     }
@@ -671,6 +701,7 @@ mod tests {
         };
         PostGame {
             headline: "Victory".into(),
+            won: Some(true),
             length_secs: 905,
             players,
             sample_secs,
@@ -761,7 +792,7 @@ mod tests {
     /// The glyphs drawn, bold and shadowed text counted once.
     fn glyphs(ui: &Ui) -> Vec<Quad> {
         let mut out: Vec<Quad> = Vec::new();
-        for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
+        for q in ui.draw.quads.iter().filter(|q| q.ch().is_some()) {
             let again = out.iter().any(|o| {
                 o.ch() == q.ch()
                     && o.size[1] == q.size[1]
@@ -939,8 +970,8 @@ mod tests {
                 s.select_tab(tab);
                 frame(&mut s, &mut ui, screen, UiInput::default());
                 let l = layout(screen, 5);
-                let banner_w = text_width("Victory", 2) + 40;
-                let banner = Rect::new(l.panel.x + 24 - 3, 0, banner_w + 6, l.panel.y + 60);
+                let banner_w = text_width("Victory", 3) + 40;
+                let banner = Rect::new(l.panel.x + 8, 0, banner_w, l.tabs[0].y - 2);
                 let g: Vec<Rect> = glyphs(&ui)
                     .iter()
                     .map(quad_rect)
@@ -956,6 +987,18 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_long_headline_is_smaller_rather_than_cut() {
+        for headline in ["Victory", "Victory - The attackers held the keep"] {
+            let mut d = data();
+            d.headline = headline.into();
+            let mut s = PostGameScreen::new(d);
+            let mut ui = Ui::new();
+            frame(&mut s, &mut ui, (1024, 768), UiInput::default());
+            assert!(text_of(&ui).contains(headline), "{headline}");
         }
     }
 

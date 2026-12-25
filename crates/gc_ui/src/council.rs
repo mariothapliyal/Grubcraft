@@ -7,7 +7,8 @@
 
 use crate::draw::{DrawList, Rect, fit, text_width, wrap};
 use crate::hud::{
-    HudInput, SlotState, muted_ink, slot_colors, tip_frame, tip_size, tip_title_and_lines,
+    HudInput, SlotState, muted_ink, slot_colors, slot_face, tip_frame, tip_size,
+    tip_title_and_lines,
 };
 use crate::icons::{Icon, icon};
 use crate::ui::{Press, theme};
@@ -72,7 +73,7 @@ impl Council {
         for (i, b) in buttons.iter().enumerate() {
             let r = Rect::new(x, y + height(i), w, BUTTON_H);
             let over = r.contains(input.mouse.0, input.mouse.1);
-            let (clicked, _) = self.press.widget(
+            let (clicked, down) = self.press.widget(
                 i as u32,
                 r,
                 input.mouse,
@@ -85,14 +86,14 @@ impl Council {
             if over {
                 tip = Some((r, b.name, b.tip));
             }
-            let (back, edge, text) = slot_colors(b.state, over && b.state == SlotState::Ready);
-            draw.rect(r, back);
+            let hot = over && b.state == SlotState::Ready;
+            let (_, text) = slot_colors(b.state, hot);
+            slot_face(draw, r, b.state, hot, down);
             // What is left of its rest drains away along the button.
             let left = (b.resting.clamp(0.0, 1.0) * r.w as f32) as i32;
             if left > 0 {
                 draw.rect(Rect::new(r.x, r.y, left, r.h), theme::SHADOW);
             }
-            draw.border(r, 2, edge);
             let (pic, words) = r.inset(4).split_left(26);
             icon(draw, pic, b.icon, text);
             let words = Rect::new(words.x + 5, words.y, words.w - 5, words.h);

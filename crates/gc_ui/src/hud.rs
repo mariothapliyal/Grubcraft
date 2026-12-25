@@ -3,8 +3,8 @@
 //! bar.
 //! Docs: docs/08-ui-ux.md#screen-layout-1080p-reference.
 //!
-//! The look is a Bayeux tapestry: linen cloth, ink outlines and stitched
-//! borders in madder, woad, weld and wode wool (docs/08-ui-ux.md#visual-style).
+//! The look is dark leather and iron: dark leather panels in worn bronze
+//! frames, pale text, gold titles and metal buttons (docs/08-ui-ux.md#visual-style).
 //!
 //! Like the menus this knows nothing about the GPU or the simulation. Each
 //! frame the game describes what to show ([`HudData`]) and what the mouse
@@ -14,7 +14,7 @@
 //! north (smaller z) at the top of the minimap.
 
 use crate::alerts::{self, AlertData};
-use crate::conquest::{self, StructurePanel, TipsCard, TopBar};
+use crate::conquest::{self, STOCK_TIPS, StructurePanel, TipsCard, TopBar};
 use crate::draw::{Color, DrawList, MapPicture, Rect, fit, mix, text_height, text_width, wrap};
 use crate::group_bar::{self, GroupBar};
 use crate::hero::{self, HeroPanel};
@@ -25,12 +25,13 @@ use crate::orders::{self, Order, Orders, Wait};
 use crate::placer::{self, PlacePicker};
 use crate::portraits;
 use crate::powers::{self, PowerButton};
+use crate::skin::{Fade, PLAIN, Part};
 use crate::ui::{Press, theme};
 
 /// Height of the bottom bar, in UI pixels.
 pub const BAR_HEIGHT: i32 = 168;
 /// Height of the top bar (Conquest), in UI pixels.
-pub const TOP_BAR_HEIGHT: i32 = 36;
+pub const TOP_BAR_HEIGHT: i32 = 46;
 const MARGIN: i32 = 8;
 /// A mouse that rests on nothing.
 const NOWHERE: (i32, i32) = (-1, -1);
@@ -250,11 +251,12 @@ impl CardState {
         }
     }
 
-    /// The colour of its words: darker than the bar where it is pale.
+    /// The colour of its words: paler than the bar, to be read.
     pub fn ink(self) -> Color {
         match self {
+            CardState::Steady => theme::WOAD_INK,
             CardState::Wavering => theme::WAVER_INK,
-            _ => self.bar(),
+            CardState::Routing => theme::BAD_INK,
         }
     }
 
@@ -536,7 +538,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ),
             ("Shift+F2-5", "Saved view (Ctrl: save)"),
             ("{Ride}", "Ride a regiment"),
-            ("F6", "Hero's eye: WASD; hold Q wheel; E"),
+            ("F6", "Hero view; V first or third person"),
             ("{Director}", "Director camera"),
             ("{Pause}", "Pause"),
             ("- =", "Slower, faster (offline)"),
@@ -685,6 +687,7 @@ const WIDGET_EXECUTE: u32 = 19 << 24;
 const WIDGET_DISMISS: u32 = 20 << 24;
 const WIDGET_BEACON: u32 = 21 << 24;
 const WIDGET_ORDERS: u32 = 24 << 24;
+const WIDGET_HERO_VIEW: u32 = 25 << 24;
 pub(crate) const WIDGET_GROUP: u32 = 22 << 24;
 const WIDGET_MAP: u32 = 23 << 24;
 /// The match kit's buttons (the surrender vote's Yes and No).
@@ -777,6 +780,8 @@ pub enum HudEvent {
     Group(usize),
     /// The whole-army button was clicked.
     Army,
+    /// The Hero view button on the hero's panel was clicked.
+    HeroView,
     /// The surrender vote banner's Yes (`true`) or No was clicked.
     SurrenderVote(bool),
 }
@@ -880,11 +885,9 @@ pub(crate) fn tip_size(width: i32, lines: usize) -> (i32, i32) {
     )
 }
 
-/// A tooltip's box: shadow, linen, and a weld line inside the edge.
+/// A tooltip's box: near-black leather in a thin bronze frame.
 pub(crate) fn tip_frame(draw: &mut DrawList, r: Rect) {
-    draw.shadow(r, 3);
-    draw.boxed(r, linen_light(), 2);
-    draw.border(r.inset(3), 1, theme::WELD);
+    draw.plate(r, theme::GROUND);
 }
 
 /// Where a `w` by `h` tooltip goes beside the mouse: right of it, left of
@@ -909,7 +912,7 @@ pub(crate) fn tip_title_and_lines(
     body: &[String],
 ) -> i32 {
     let mut ty = r.y + TIP_PAD - 1;
-    draw.text_bold(r.x + TIP_PAD, ty, 1, theme::MADDER, title);
+    draw.text_bold(r.x + TIP_PAD, ty, 1, theme::GOLD, title);
     for line in body {
         ty += TIP_ROW;
         draw.text(r.x + TIP_PAD, ty, 1, theme::INK, line);
@@ -957,6 +960,8 @@ const TIP_STAT: u32 = 170;
 const TIP_SKY: u32 = 174;
 const TIP_SEASON: u32 = 175;
 const TIP_ORDERS: u32 = 176;
+const TIP_HERO_VIEW: u32 = 177;
+const TIP_STOCK: u32 = 190;
 const TIP_ABILITY: u32 = 180;
 /// The height of a line under the stat chips.
 const LINE: i32 = 16;
@@ -985,24 +990,37 @@ impl From<KitTip> for Tip {
     }
 }
 
-/// A button's background, edge and text colours: dim while it can't be
-/// used, lit under the mouse (`hot`) and weld yellow while it waits for a
-/// click.
-pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) {
+/// A button's background and text colours: dim while it can't be used, lit
+/// under the mouse (`hot`) and bronze while it waits for a click.
+pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color) {
     match state {
-        SlotState::Off | SlotState::Blocked => (
-            mix(theme::LINEN, theme::LINEN_DK, 0.35),
-            dim_ink(),
-            muted_ink(),
-        ),
-        SlotState::Ready if hot => (
-            mix(theme::LINEN_DK, theme::LINEN, 0.5),
-            theme::INK,
-            theme::INK,
-        ),
-        SlotState::Ready => (theme::LINEN_DK, theme::INK, theme::INK),
-        SlotState::Armed => (theme::WELD, theme::INK, theme::INK),
+        SlotState::Off | SlotState::Blocked => (theme::CLOTH_OFF, muted_ink()),
+        SlotState::Ready if hot => (theme::CLOTH_HOT, theme::LINEN),
+        SlotState::Ready => (theme::CLOTH, theme::INK),
+        SlotState::Armed => (theme::CHOSEN, theme::LINEN),
     }
+}
+
+/// A command button's sunk face and metal frame.
+pub(crate) fn slot_face(draw: &mut DrawList, r: Rect, state: SlotState, hot: bool, down: bool) {
+    let (mut back, _) = slot_colors(state, hot);
+    if down {
+        back = mix(back, theme::EDGE, 0.35);
+    }
+    if state == SlotState::Armed {
+        draw.shade(r, 8, [255, 176, 84, 130]);
+    }
+    draw.leather(r.inset(2), 3, back);
+    if hot || state == SlotState::Armed {
+        draw.fade(r.inset(2), Fade::Up, [255, 168, 80, 60]);
+    }
+    let (part, tint) = match state {
+        SlotState::Armed => (Part::SlotGold, PLAIN),
+        SlotState::Ready if hot => (Part::SlotGold, PLAIN),
+        SlotState::Ready => (Part::SlotHot, PLAIN),
+        _ => (Part::Slot, [170, 170, 170, 255]),
+    };
+    draw.frame(r, part, tint);
 }
 
 /// A button that builds, trains or hires: the portrait down its left side,
@@ -1044,6 +1062,8 @@ fn pictured_slot(
     }
     let at = Rect::new(cell.x + 2, cell.y + 2, side, side);
     portraits::plated(draw, at, picture, tint);
+    let edge = Rect::new(at.right() - side / 3, at.y, side / 3, side);
+    draw.fade(edge, Fade::Left, back);
     let top = inner.y - 2;
     portraits::caption(draw, (inner.x + 1, top), key, key_ink, back);
     // Clear of the border at both ends.
@@ -1056,7 +1076,7 @@ fn pictured_slot(
         right(line, first + 14 * k as i32);
     }
     let mut x = inner.right() - 1 - text_width(slot.price, 1);
-    for (part, ink) in price_parts(slot.price, slot.short, text) {
+    for (part, ink) in price_parts(slot.price, slot.short, text, slot.state == SlotState::Off) {
         portraits::caption(draw, (x, top), part, ink, back);
         x += text_width(part, 1);
     }
@@ -1066,17 +1086,30 @@ fn pictured_slot(
 const PICTURE_MIN: i32 = 24;
 
 /// A price ("180/40") cut into its Grub and its Marrow, what is short of
-/// either in madder.
-fn price_parts(price: &str, short: [bool; 2], ink: Color) -> Vec<(&str, Color)> {
-    let pick = |short: bool| if short { theme::MADDER } else { ink };
+/// either in red, and all of it in `ink` on a button that is `off`.
+fn price_parts(price: &str, short: [bool; 2], ink: Color, off: bool) -> Vec<(&str, Color)> {
+    let pick = |short: bool, own: Color| match (short, off) {
+        (true, _) => theme::BAD_INK,
+        (_, true) => ink,
+        _ => own,
+    };
     match price.find('/') {
         _ if price.is_empty() => Vec::new(),
         Some(at) => vec![
-            (&price[..at], pick(short[0])),
+            (&price[..at], pick(short[0], theme::GRUB)),
             (&price[at..=at], ink),
-            (&price[at + 1..], pick(short[1])),
+            (&price[at + 1..], pick(short[1], theme::MARROW)),
         ],
-        None => vec![(price, pick(short[0]))],
+        None => vec![(price, pick(short[0], theme::GRUB))],
+    }
+}
+
+/// A price in words: "180 Grub, 40 Marrow".
+fn price_words(price: &str) -> String {
+    match price.split_once('/') {
+        Some((grub, marrow)) => format!("{grub} Grub, {marrow} Marrow"),
+        None if price.bytes().all(|b| b.is_ascii_digit()) => format!("{price} Grub"),
+        None => price.to_string(),
     }
 }
 
@@ -1090,10 +1123,9 @@ fn lock_badge(draw: &mut DrawList, at: (i32, i32), lock: u8) {
     };
     let w = (text_width(&tier, 1) + 4).max(14);
     let r = Rect::new(at.0, at.1, w, 14);
-    draw.rect(r, theme::INK);
+    draw.fill(r, 3, 0, theme::EDGE);
     if tier.is_empty() {
-        draw.border(Rect::new(r.x + 4, r.y + 2, 6, 6), 1, theme::LINEN);
-        draw.rect(Rect::new(r.x + 3, r.y + 6, 8, 6), theme::LINEN);
+        icons::icon(draw, r.inset(1), Icon::Lock, theme::WELD);
     } else {
         draw.text(r.x + 2, r.y - 1, 1, theme::LINEN, &tier);
     }
@@ -1160,29 +1192,30 @@ fn syllables(word: &str) -> impl Iterator<Item = usize> {
     })
 }
 
-/// Ink faded into the linen: a disabled outline.
-pub(crate) fn dim_ink() -> Color {
-    mix(theme::INK, theme::LINEN, 0.6)
-}
-
-/// Ink faded a little: secondary text on linen.
+/// Secondary text.
 pub(crate) fn muted_ink() -> Color {
-    mix(theme::INK, theme::LINEN, 0.3)
+    theme::INK_MUTED
 }
 
-/// The lighter linen of panels set into the bar.
-pub(crate) fn linen_light() -> Color {
-    mix(theme::LINEN, [255, 250, 230, 255], 0.45)
+/// The ground of boxes set into a panel.
+pub(crate) fn raised() -> Color {
+    [46, 39, 34, 255]
 }
 
 pub(crate) fn rgb(c: [u8; 3]) -> Color {
     [c[0], c[1], c[2], 255]
 }
 
-/// A meter with an ink outline: `frac` of it filled in `color`.
+/// A meter sunk in a dark track: `frac` of it filled in `color`, lit from
+/// above.
 pub(crate) fn ink_meter(draw: &mut DrawList, r: Rect, frac: f32, color: Color) {
-    draw.rect(r, theme::INK);
-    draw.meter(r.inset(2), frac, color, theme::LINEN_DK);
+    draw.fill(r, 2, 0, theme::EDGE);
+    let inner = r.inset(if r.h > 6 { 2 } else { 1 });
+    draw.rect(inner, [44, 38, 34, 255]);
+    let w = (inner.w as f32 * frac.clamp(0.0, 1.0)).round() as i32;
+    let w = if frac > 0.0 { w.max(1) } else { 0 };
+    let bright = mix(color, [255, 255, 255, 255], 0.12);
+    draw.gloss(Rect::new(inner.x, inner.y, w, inner.h), 1, bright);
 }
 
 /// A tick on health bar `r` at the breaking point, `percent` of full
@@ -1194,8 +1227,12 @@ fn break_mark(draw: &mut DrawList, r: Rect, percent: u8) {
     }
     let inner = r.inset(2);
     let x = inner.x + inner.w * i32::from(percent) / 100;
-    draw.rect(Rect::new(x - 1, r.y - 2, 2, r.h + 4), theme::INK);
+    draw.rect(Rect::new(x - 1, r.y - 1, 3, r.h + 2), theme::EDGE);
+    draw.rect(Rect::new(x, r.y - 1, 1, r.h + 2), theme::LINEN);
 }
+
+/// Icons on buttons: pale bronze.
+pub(crate) const ICON_METAL: Color = [226, 190, 132, 255];
 
 impl Hud {
     /// Whether the mouse is dragging the view about on a map.
@@ -1346,6 +1383,11 @@ impl Hud {
         let foot = layout.hero_foot().min(over_bar);
         if let Some(h) = &data.hero {
             hero::draw(draw, foot, h, &mut self.over);
+            if h.view
+                && let Some(r) = hero::view_button(foot)
+            {
+                self.hero_view_button(draw, r, input, events);
+            }
             if let Some((slot, anchor)) = hero::item_under(foot, input.mouse) {
                 self.tip = Some(match h.items[slot] {
                     Some(item) => Tip {
@@ -1369,10 +1411,16 @@ impl Hud {
             }
         }
         let first_badge = self.over.len();
+        let panel = data.hero.as_ref().and_then(|h| hero::panel(foot, h.view));
+        let solid: Vec<Rect> = [layout.map_island]
+            .into_iter()
+            .chain(group_bar)
+            .chain(panel)
+            .collect();
         alerts::draw(
             draw,
             layout.field,
-            group_bar,
+            &solid,
             input,
             &mut self.press,
             data.alerts,
@@ -1384,7 +1432,9 @@ impl Hud {
         // The chat stands over the hero's panel and the group bar, not on them.
         self.group_bar = group_bar;
         let mut chat_field = layout.field;
-        let top = data.hero.map_or(over_bar, |_| hero::panel_top(foot));
+        let top = data
+            .hero
+            .map_or(over_bar, |h| hero::panel_top(foot, h.view));
         chat_field.h = (top - chat_field.y).max(0);
         if tall {
             let past = layout.minimap.right() + MARGIN;
@@ -1515,7 +1565,7 @@ impl Hud {
                 r.right() - PAD - text_width(&key, 1),
                 r.y + PAD - 1,
                 1,
-                theme::WOAD,
+                theme::WOAD_INK,
                 &key,
             );
         }
@@ -1582,7 +1632,7 @@ impl Hud {
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
         let (tx, mut ty) = (r.x + PAD, r.y + PAD - 1);
-        draw.text_bold(tx, ty, 1, theme::MADDER, &title);
+        draw.text_bold(tx, ty, 1, theme::GOLD, &title);
         ty += ROW;
         draw.text(tx, ty, 1, theme::INK, &count);
         ty += ROW;
@@ -1601,7 +1651,7 @@ impl Hud {
         }
         if !c.studied.is_empty() {
             ty += ROW;
-            draw.text(tx, ty, 1, theme::WOAD, c.studied);
+            draw.text(tx, ty, 1, theme::WOAD_INK, c.studied);
         }
         for note in c.notes {
             ty += ROW;
@@ -1653,10 +1703,11 @@ impl Hud {
     ) {
         let bar = layout.top;
         self.over.push(bar);
-        draw.rect(bar, theme::LINEN);
-        draw.rect(Rect::new(0, bar.bottom() - 3, bar.w, 3), theme::INK);
-        draw.stitch_row(0, bar.bottom() - 8, bar.w, 2);
-        let band = Rect::new(0, 0, bar.w, bar.h - 8);
+        let under = Rect::new(0, bar.bottom(), bar.w, 10);
+        draw.fade(under, Fade::Down, [0, 0, 0, 170]);
+        draw.leather(bar, 0, theme::LEATHER);
+        metal_edge(draw, Rect::new(0, bar.bottom() - 4, bar.w, 4));
+        let band = Rect::new(0, 0, bar.w, bar.h - 4);
         let chip_h = 24;
         let chip_y = band.y + (band.h - chip_h) / 2;
         let text_y = chip_y + (chip_h - 16) / 2;
@@ -1841,10 +1892,10 @@ impl Hud {
         let chip = |draw: &mut DrawList, right: &mut i32, icon: Icon, text: &str, dye: Color| {
             let w = status_width(icon, text);
             let r = Rect::new(*right - w, chip_y, w, chip_h);
-            draw.boxed(r, theme::LINEN_DK, 2);
+            draw.sunk(r, false);
             let mut x = r.x + 8;
             if icon != Icon::None {
-                icons::icon(draw, Rect::new(x, r.y + 6, 12, 12), icon, dye);
+                icons::icon(draw, Rect::new(x - 2, r.y + 4, 16, 16), icon, dye);
                 x += 16;
             }
             if !text.is_empty() {
@@ -1871,14 +1922,14 @@ impl Hud {
             tips.push((r, TIP_SEASON, "Season", st.season));
         }
         if !st.sky.is_empty() {
-            let r = chip(draw, &mut right, Icon::Cloud, "", theme::WOAD);
+            let r = chip(draw, &mut right, Icon::Cloud, "", theme::WOAD_INK);
             tips.push((r, TIP_SKY, "Weather", st.sky));
         }
         if !st.speed.is_empty() || st.paused {
             let (icon, text, dye) = if st.paused {
-                (Icon::Pause, "paused", theme::MADDER)
+                (Icon::Pause, "paused", theme::BAD_INK)
             } else {
-                (Icon::Play, st.speed, theme::WOAD)
+                (Icon::Play, st.speed, theme::WOAD_INK)
             };
             chip(draw, &mut right, icon, text, dye);
         }
@@ -1886,9 +1937,9 @@ impl Hud {
             let text = mode_text(&st, tight);
             let w = 8 + 14 + 6 + text_width(&text, 1) + 8;
             let r = Rect::new(right - w, chip_y, w, chip_h);
-            draw.boxed(r, theme::LINEN_DK, 2);
+            draw.sunk(r, false);
             let swatch = Rect::new(r.x + 8, r.y + 5, 14, 14);
-            draw.boxed(swatch, rgb(st.side_color), 2);
+            draw.gloss(swatch, 3, rgb(st.side_color));
             draw.text_bold(swatch.right() + 6, text_y, 1, theme::INK, &text);
             right = r.x - gap;
         }
@@ -1907,7 +1958,55 @@ impl Hud {
 
         if let Some(t) = &data.top {
             let area = Rect::new(MARGIN, band.y, (right - MARGIN).max(0), band.h);
-            conquest::draw_resources(draw, area, t);
+            let stocks = conquest::draw_resources(draw, area, t);
+            for (i, (r, (name, text))) in stocks.into_iter().zip(STOCK_TIPS).enumerate() {
+                if r.contains(input.mouse.0, input.mouse.1) {
+                    let rate = [t.grub_rate, t.marrow_rate].get(i).copied();
+                    self.tip = Some(Tip {
+                        id: TIP_STOCK + i as u32,
+                        anchor: r,
+                        name: name.into(),
+                        key: String::new(),
+                        text: text.into(),
+                        note: rate.map_or(String::new(), |n| format!("+{n} in the last minute")),
+                    });
+                }
+            }
+        }
+    }
+
+    /// The Hero view button on the hero's panel.
+    fn hero_view_button(
+        &mut self,
+        draw: &mut DrawList,
+        r: Rect,
+        input: HudInput,
+        events: &mut Vec<HudEvent>,
+    ) {
+        self.over.push(r);
+        let (clicked, down) = self.press.widget(
+            WIDGET_HERO_VIEW,
+            r,
+            input.mouse,
+            input.left_pressed,
+            input.left_released,
+        );
+        if clicked {
+            events.push(HudEvent::HeroView);
+        }
+        let hot = r.contains(input.mouse.0, input.mouse.1);
+        hero::draw_view_button(draw, r, down, hot);
+        if hot {
+            self.tip = Some(Tip {
+                id: TIP_HERO_VIEW,
+                anchor: r,
+                name: "Hero view".to_string(),
+                key: "F6".to_string(),
+                text: "See and fight as this hero. In it, V changes between first and third \
+                       person, and F6 comes back to the map."
+                    .to_string(),
+                note: String::new(),
+            });
         }
     }
 
@@ -2015,7 +2114,8 @@ impl Hud {
             let on = slot.state != SlotState::Off;
             // A slot that means nothing for the selection is bare.
             if !on && slot.label.is_empty() {
-                draw.border(cell, 1, dim_ink());
+                draw.fill(cell.inset(1), 3, 0, [12, 11, 11, 150]);
+                draw.outline(cell.inset(1), 3, 2, [70, 62, 52, 130]);
                 continue;
             }
             let over = cell.contains(input.mouse.0, input.mouse.1);
@@ -2042,24 +2142,20 @@ impl Hud {
                         SlotState::Off => "Not available now".to_string(),
                         _ if !slot.why.is_empty() => slot.why.to_string(),
                         _ if slot.price.is_empty() => slot.detail.to_string(),
-                        _ => slot.price.to_string(),
+                        _ => price_words(slot.price),
                     },
                 });
             }
-            // A blocked button keeps its cloth and ink: what is short, or
-            // its badge, says why.
-            let (mut back, edge, text) = match slot.state {
-                SlotState::Blocked => (theme::LINEN_DK, muted_ink(), theme::INK),
+            // A blocked button keeps its ink: what is short, or its badge,
+            // says why.
+            let (back, text) = match slot.state {
+                SlotState::Blocked => (theme::CLOTH_OFF, theme::INK),
                 state => slot_colors(state, hot),
             };
-            if down && on {
-                back = mix(back, theme::INK, 0.18);
-            }
-            draw.rect(cell, back);
-            draw.border(cell, 2, edge);
+            slot_face(draw, cell, slot.state, hot, down && on);
             let inner = cell.inset(3);
             let key = &*keys::cell_label(Action::slot(i));
-            let key_ink = if on { theme::MADDER } else { text };
+            let key_ink = if on { theme::GOLD } else { text };
             if let Some(picture) = slot.picture {
                 pictured_slot(draw, cell, slot, picture, (key, key_ink), (back, text));
                 if let Some(lock) = slot.lock {
@@ -2081,21 +2177,29 @@ impl Hud {
             };
             if slot.price.is_empty() && lines.len() == 1 {
                 // The picture over the name.
-                let room = Rect::new(inner.x, inner.y, inner.w, inner.h - 18);
-                let mid = Rect::new(room.x + (room.w - 24) / 2, room.y + 1, 24, room.h.min(24));
-                icons::icon(draw, mid, slot.icon, text);
+                let side = (inner.h - 16).min(30);
+                let mid = Rect::new(inner.x + (inner.w - side) / 2, inner.y, side, side);
+                let metal = match slot.state {
+                    SlotState::Off | SlotState::Blocked => muted_ink(),
+                    _ if hot => theme::WELD_HI,
+                    SlotState::Armed => theme::LINEN,
+                    SlotState::Ready => ICON_METAL,
+                };
+                icons::icon(draw, mid, slot.icon, metal);
                 draw.text(middle(&lines[0]), inner.bottom() - 16, 1, text, &lines[0]);
                 continue;
             }
             // The price, or a small picture, across from the key; under it
             // one line or two.
             if slot.price.is_empty() {
-                let corner = Rect::new(inner.right() - 12, inner.y, 12, 12);
-                icons::icon(draw, corner, slot.icon, text);
+                let corner = Rect::new(inner.right() - 16, inner.y, 16, 16);
+                icons::icon(draw, corner, slot.icon, ICON_METAL);
             } else {
                 let x = inner.right() - text_width(slot.price, 1);
                 let mut x = x;
-                for (part, ink) in price_parts(slot.price, slot.short, text) {
+                for (part, ink) in
+                    price_parts(slot.price, slot.short, text, slot.state == SlotState::Off)
+                {
                     draw.text(x, inner.y - 2, 1, ink, part);
                     x += text_width(part, 1);
                 }
@@ -2158,10 +2262,12 @@ impl Hud {
             events.push(HudEvent::ToggleBigMap);
         }
 
-        // A weld-yellow frame round the map, like a framed panel of cloth.
-        draw.rect(r.inset(-5), theme::WELD);
-        draw.border(r.inset(-5), 2, theme::INK);
+        if large {
+            draw.shade(r, 40, [0, 0, 0, 220]);
+        }
+        draw.rect(r.inset(-3), theme::EDGE);
         draw.picture(r, m.picture);
+        draw.inner(r, 22, [0, 0, 0, 120]);
 
         let to_screen = |p: [f32; 2]| -> (i32, i32) {
             (
@@ -2176,7 +2282,7 @@ impl Hud {
             match_kit::map_mark(draw, r, m.map_tiles, p, input.now_ms);
         }
         // The camera's ground: a white outline with a dark edge.
-        for (shift, color) in [(1, theme::INK), (0, [255, 250, 230, 255])] {
+        for (shift, color) in [(1, theme::EDGE), (0, [255, 250, 230, 255])] {
             for (i, &a) in m.view.iter().enumerate() {
                 let b = m.view[(i + 1) % m.view.len()];
                 let (a, b) = (to_screen(a), to_screen(b));
@@ -2189,16 +2295,12 @@ impl Hud {
                 );
             }
         }
-        draw.border(r, 2, theme::INK);
+        draw.frame(r.inset(-6), Part::Map, PLAIN);
 
         let hot = button.contains(mx, my);
-        let mut back = if hot { theme::WELD } else { theme::LINEN_DK };
-        if down {
-            back = mix(back, theme::INK, 0.2);
-        }
-        draw.boxed(button, back, 2);
+        slot_face(draw, button, SlotState::Ready, hot, down);
         let mark = if large { "x" } else { "+" };
-        draw.text_centered(button, 1, theme::INK, mark);
+        draw.text_centered(button, 1, theme::LINEN, mark);
         if hot {
             let (name, text) = if large {
                 ("Close the large map", "Esc closes it too.")
@@ -2231,7 +2333,7 @@ impl Hud {
                 x,
                 strip.y + (strip.h - text_height(1)) / 2,
                 1,
-                theme::MADDER,
+                theme::GOLD,
                 SHAPE_LABEL,
             );
         }
@@ -2262,11 +2364,8 @@ impl Hud {
             } else {
                 SlotState::Ready
             };
-            let (mut back, _, text) = slot_colors(state, over);
-            if down {
-                back = mix(back, theme::INK, 0.18);
-            }
-            draw.boxed(rect, back, 2);
+            let (_, text) = slot_colors(state, over);
+            slot_face(draw, rect, state, over, down);
             if chip.on {
                 let x = rect.x + (rect.w - text_width(chip.label, 1)) / 2;
                 draw.text_bold(
@@ -2328,7 +2427,7 @@ impl Hud {
             inner = Rect::new(inner.x, inner.y + used, inner.w, inner.h - used);
         }
         if let Some(s) = &data.structure {
-            draw.text_bold(inner.x, inner.y - 2, 1, theme::MADDER, data.tray_title);
+            draw.text_bold(inner.x, inner.y - 2, 1, theme::GOLD, data.tray_title);
             let row = Rect::new(inner.x, inner.y + 18, inner.w, inner.h - 18);
             if let Some(t) = conquest::draw_structure(draw, &mut self.press, row, input, s, events)
             {
@@ -2360,7 +2459,7 @@ impl Hud {
         let Some(cards) = plan.cards else {
             return Some(r);
         };
-        draw.text_bold(cards_x, inner.y - 2, 1, theme::MADDER, data.tray_title);
+        draw.text_bold(cards_x, inner.y - 2, 1, theme::GOLD, data.tray_title);
         for (i, card) in data.cards.iter().take(cards.shown).enumerate() {
             let (col, line) = ((i % cards.cols) as i32, (i / cards.cols) as i32);
             let rect = Rect::new(
@@ -2401,7 +2500,7 @@ impl Hud {
         if cards.shown < data.cards.len() {
             let more = format!("+{}", data.cards.len() - cards.shown);
             let x = inner.right() - text_width(&more, 1);
-            draw.text_bold(x.max(cards_x), inner.y - 2, 1, theme::WOAD, &more);
+            draw.text_bold(x.max(cards_x), inner.y - 2, 1, theme::WOAD_INK, &more);
         }
         Some(r)
     }
@@ -2419,7 +2518,7 @@ impl Hud {
                 draw.text(x, y, 1, muted_ink(), &fit("...", 1, at.right() - x));
                 break;
             }
-            draw.text_bold(x, y, 1, theme::WOAD, &word);
+            draw.text_bold(x, y, 1, theme::WOAD_INK, &word);
             let r = Rect::new(x, y - 2, text_width(name, 1), LINE);
             if r.contains(input.mouse.0, input.mouse.1) {
                 self.tip = Some(Tip {
@@ -2499,10 +2598,14 @@ impl Hud {
                 CHIP_W,
                 CHIP_H,
             );
-            draw.boxed(r, theme::LINEN_DK, 2);
+            draw.boxed(r, raised(), 1);
             draw.text(r.x + 7, r.y + 5, 1, muted_ink(), label);
-            draw.text_bold(r.x + 7, r.y + 24, 1, theme::INK, &value);
-            let ink = if sign < 0 { theme::MADDER } else { theme::WODE };
+            draw.text_bold(r.x + 7, r.y + 24, 1, theme::LINEN, &value);
+            let ink = if sign < 0 {
+                theme::BAD_INK
+            } else {
+                theme::GOOD_INK
+            };
             let at = r.x + 7 + text_width(&value, 1) + 6;
             draw.text(at, r.y + 24, 1, ink, &fit(&more, 1, r.right() - 3 - at));
             if r.contains(input.mouse.0, input.mouse.1) {
@@ -2524,23 +2627,29 @@ const ICON_CHIP_W: i32 = 28;
 /// How many steps the top bar's chips can say less by.
 const TIGHTEST: u8 = 5;
 
-/// A weld button of the top bar: `(down, hot, lit)`.
+/// A button of the top bar: `(down, hot, lit)`.
 fn top_chip(draw: &mut DrawList, r: Rect, state: (bool, bool, bool), icon: Icon, word: &str) {
-    let fill = match state {
-        (true, ..) => mix(theme::WELD, theme::INK, 0.2),
-        (_, true, true) => mix(theme::WELD, [255, 240, 190, 255], 0.4),
-        (_, _, true) => theme::WELD,
-        _ => theme::LINEN_DK,
+    let (down, hot, lit) = state;
+    let ink = match (lit, hot) {
+        (false, _) => muted_ink(),
+        (_, true) => theme::LINEN,
+        _ => theme::INK,
     };
-    draw.boxed(r, fill, 2);
-    let x = if word.is_empty() {
-        r.x + (r.w - 12) / 2
+    let state = if lit {
+        SlotState::Ready
     } else {
-        r.x + 7
+        SlotState::Off
     };
-    icons::icon(draw, Rect::new(x, r.y + 6, 12, 12), icon, theme::INK);
+    slot_face(draw, r, state, hot && lit, down);
+    let x = if word.is_empty() {
+        r.x + (r.w - 16) / 2
+    } else {
+        r.x + 6
+    };
+    let metal = if lit { ICON_METAL } else { muted_ink() };
+    icons::icon(draw, Rect::new(x, r.y + 4, 16, 16), icon, metal);
     if !word.is_empty() {
-        draw.text_bold(r.x + 24, r.y + (r.h - 16) / 2, 1, theme::INK, word);
+        draw.text_bold(r.x + 25, r.y + (r.h - 16) / 2, 1, ink, word);
     }
 }
 
@@ -2679,18 +2788,27 @@ fn chips_width(data: &HudData, tight: u8) -> i32 {
     widths.iter().map(|w| w + GAP).sum()
 }
 
-/// The ground of one island: cloth with an inked and stitched edge and a
-/// small shadow.
+/// A bar of worn bronze between two dark lines, along `r`.
+fn metal_edge(draw: &mut DrawList, r: Rect) {
+    draw.rect(r, theme::EDGE);
+    draw.iron(
+        Rect::new(r.x, r.y + 1, r.w, r.h - 2),
+        0,
+        [214, 150, 84, 255],
+    );
+}
+
+/// The ground of one island at the screen's foot: leather under a bronze
+/// edge, with a soft shadow.
 fn island(draw: &mut DrawList, r: Rect) {
     // A pixel past its foot, for UI scales that do not divide the window's
     // height.
     let r = Rect::new(r.x, r.y, r.w, r.h + 1);
-    draw.shadow(r, 3);
-    draw.rect(r, theme::LINEN);
-    draw.rect(Rect::new(r.x, r.y, r.w, 3), theme::INK);
-    draw.rect(Rect::new(r.x, r.y, 2, r.h), theme::INK);
-    draw.rect(Rect::new(r.right() - 2, r.y, 2, r.h), theme::INK);
-    draw.stitch_row(r.x + 4, r.y + 5, r.w - 8, 2);
+    draw.shade(r, 14, [0, 0, 0, 170]);
+    draw.leather(r, 0, theme::LEATHER);
+    draw.inner(r, 26, [0, 0, 0, 110]);
+    // The frame's foot is under the screen's.
+    draw.frame(Rect::new(r.x - 1, r.y, r.w + 2, r.h + 8), Part::Tip, PLAIN);
 }
 
 /// How the cards stand in the tray.
@@ -2794,14 +2912,13 @@ fn shape_chips_width(chips: &[ShapeChip]) -> i32 {
 
 /// A card of the two-row tray: the portrait over its two bars.
 fn draw_small_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
-    let back = if hot {
-        mix(theme::LINEN_DK, theme::LINEN, 0.5)
-    } else {
-        theme::LINEN_DK
-    };
-    draw.boxed(r, back, 2);
+    let back = if hot { theme::CLOTH_HOT } else { raised() };
     if c.selected {
-        draw.border(r.inset(1), 2, theme::WELD);
+        draw.shade(r, 7, [255, 176, 84, 120]);
+    }
+    draw.boxed(r, back, 1);
+    if c.selected {
+        draw.outline(r, 3, 4, theme::WELD);
     }
     let inner = r.inset(3);
     let portrait = Rect::new(inner.x, inner.y, inner.w, inner.h - 11);
@@ -2812,8 +2929,8 @@ fn draw_small_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     if c.state != CardState::Steady {
         let tab = Rect::new(portrait.right() - 11, portrait.y + 1, 10, 14);
         draw.rect(tab, c.state.bar());
-        draw.border(tab, 1, theme::INK);
-        draw.text_centered(tab, 1, ink_on([200, 170, 60]), "!");
+        draw.border(tab, 1, theme::EDGE);
+        draw.text_centered(tab, 1, theme::EDGE, "!");
     }
     let health = health_frac(c.hp);
     let bar = Rect::new(inner.x, portrait.bottom() + 1, inner.w, 5);
@@ -2893,8 +3010,10 @@ fn banner(draw: &mut DrawList, r: Rect, fill: Color) {
             );
         }
     };
-    shape(draw, r, theme::INK);
+    shape(draw, r, theme::EDGE);
+    shape(draw, r.inset(1), theme::BRONZE);
     shape(draw, r.inset(3), fill);
+    draw.fade(r.inset(3), Fade::Left, [0, 0, 0, 90]);
 }
 
 /// The selection panel: a banner in the side's colour with the unit's
@@ -2911,7 +3030,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         portraits::framed(draw, at, cell, s.color);
         (Rect::new(banner_rect.x + 11, at.bottom() + 6, 28, 22), 92)
     } else {
-        (Rect::new(banner_rect.x + 7, banner_rect.y + 12, 36, 28), 61)
+        (Rect::new(banner_rect.x + 7, banner_rect.y + 10, 36, 36), 61)
     };
     icons::icon(draw, mark, s.icon, ink);
     draw_chevrons(
@@ -2929,7 +3048,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     let mut y = r.y;
     // The name big when it fits, otherwise at normal size.
     if text_width(s.name, 2) <= w {
-        draw.text_bold(x, y, 2, theme::INK, s.name);
+        draw.text_bold(x, y, 2, theme::LINEN, s.name);
         y += 34;
     } else {
         draw.text_bold(x, y + 8, 1, theme::INK, &fit(s.name, 1, w));
@@ -3000,7 +3119,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     };
     if let Some((icon, text)) = s.orders.shown(s.queued) {
         let ink = if s.state == CardState::Routing {
-            theme::MADDER
+            theme::BAD_INK
         } else {
             theme::INK
         };
@@ -3012,22 +3131,22 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         line(s.state.ink(), false, None, &why);
     }
     for note in s.notes {
-        line(theme::WOAD, true, None, note);
+        line(theme::WOAD_INK, true, None, note);
     }
     if s.general {
         let text = "Your general rides here: guard him";
-        line(theme::MADDER, true, None, text);
+        line(theme::MADDER_INK, true, None, text);
     }
     if let Some(m) = s.mercenary {
         let (cost, warning) = mercenary_lines(m);
         if let Some(warning) = warning {
-            line(theme::MADDER, true, None, warning);
+            line(theme::MADDER_INK, true, None, warning);
         }
         line(theme::INK, false, None, &cost);
     }
     if !s.abilities.is_empty() {
         let names: Vec<&str> = s.abilities.iter().map(|a| a.0).collect();
-        line(theme::WOAD, true, None, &names.join(", "));
+        line(theme::WOAD_INK, true, None, &names.join(", "));
     }
     if !s.research.is_empty() {
         line(theme::INK, false, None, s.research);
@@ -3046,7 +3165,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
 /// right of `field`, `top` pixels down. Returns its rectangle.
 fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) -> Option<Rect> {
     const PAD: i32 = 18;
-    const ROW: i32 = 18;
+    const ROW: i32 = 17;
     const GAP: i32 = 22;
     let groups = help_groups(scroll.sandbox_tools);
     let widths: Vec<(i32, i32)> = groups
@@ -3122,12 +3241,10 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         return None;
     }
     let r = Rect::new(r.x, r.y, w, h);
-    draw.shadow(r, 4);
-    let content = draw.cloth(r, theme::LINEN);
-    let _ = content;
+    draw.plate(r, theme::GROUND);
     let x0 = r.x + PAD;
     let mut y = r.y + PAD - 4;
-    draw.text_bold(x0, y, 1, theme::MADDER, "THE MARSHAL'S SCROLL");
+    draw.text_bold(x0, y, 1, theme::GOLD, "THE MARSHAL'S SCROLL");
     let hint = "{Scroll} or {IdleWorker} closes";
     draw.text(
         r.right() - PAD - text_width(hint, 1),
@@ -3143,14 +3260,14 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         let mut cy = y;
         for g in (c..groups.len()).step_by(columns) {
             let (name, keys) = groups[g];
-            draw.text_bold(col_x, cy, 1, theme::WOAD, name);
-            draw.rect(Rect::new(col_x, cy + 17, *cw, 1), theme::INK);
+            draw.text_bold(col_x, cy, 1, theme::WOAD_INK, name);
+            draw.rect(Rect::new(col_x, cy + 17, *cw, 1), theme::LINE);
             cy += 24;
             for (key, what) in keys {
                 if cy + 16 > limit {
                     break;
                 }
-                draw.text_bold(col_x, cy, 1, theme::MADDER, key);
+                draw.text_bold(col_x, cy, 1, theme::GOLD, key);
                 draw.text(col_x + widths[g].0, cy, 1, theme::INK, what);
                 cy += ROW;
             }
@@ -3159,8 +3276,8 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     }
     if !notes.is_empty() {
         let mut ny = r.bottom() - PAD - notes_h + 4;
-        draw.text_bold(x0, ny, 1, theme::WOAD, "Now");
-        draw.rect(Rect::new(x0, ny + 17, inner_w, 1), theme::INK);
+        draw.text_bold(x0, ny, 1, theme::WOAD_INK, "Now");
+        draw.rect(Rect::new(x0, ny + 17, inner_w, 1), theme::LINE);
         ny += 24;
         for line in &notes {
             draw.text(x0, ny, 1, theme::INK, line);
@@ -3185,8 +3302,8 @@ fn deploy_panel(
     if inner.w < 48 {
         return;
     }
-    draw.boxed(r, linen_light(), 2);
-    draw.border(r.inset(3), 1, theme::WELD);
+    draw.boxed(r, raised(), 2);
+    draw.outline(r, 3, 3, theme::WELD);
     let left = format!(
         "{}:{:02} left",
         deploy.seconds_left / 60,
@@ -3196,7 +3313,7 @@ fn deploy_panel(
         inner.x,
         inner.y,
         1,
-        theme::MADDER,
+        theme::GOLD,
         &fit("DEPLOYMENT", 1, inner.w),
     );
     draw.text(
@@ -3220,8 +3337,8 @@ fn deploy_panel(
     );
     let button = Rect::new(inner.x, inner.bottom() - 44, inner.w, 44);
     if deploy.ready {
-        draw.boxed(button, theme::LINEN_DK, 2);
-        draw.text_centered(button, 1, theme::WODE, "Ready");
+        draw.boxed(button, theme::LINE, 2);
+        draw.text_centered(button, 1, theme::GOOD_INK, "Ready");
         return;
     }
     let hot = button.contains(input.mouse.0, input.mouse.1);
@@ -3232,37 +3349,32 @@ fn deploy_panel(
         input.left_pressed,
         input.left_released,
     );
-    draw.boxed(
-        button,
-        if down {
-            mix(theme::WELD, theme::INK, 0.2)
-        } else if hot {
-            mix(theme::WELD, [255, 240, 190, 255], 0.4)
-        } else {
-            theme::WELD
-        },
-        2,
-    );
+    let fill = if hot {
+        theme::PRIMARY_HOT
+    } else {
+        theme::PRIMARY
+    };
+    let fill = if down { theme::PRIMARY_DOWN } else { fill };
+    draw.plaque(button, fill, true, hot && !down, true);
     let scale = if inner.w >= text_width("Ready", 2) + 8 {
         2
     } else {
         1
     };
-    draw.text_centered(button, scale, theme::INK, "Ready");
+    draw.text_centered(button, scale, theme::LINEN, "Ready");
     if clicked {
         events.push(HudEvent::Ready);
     }
 }
 
 fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
-    let back = if hot {
-        mix(theme::LINEN_DK, theme::LINEN, 0.5)
-    } else {
-        theme::LINEN_DK
-    };
-    draw.boxed(r, back, 2);
+    let back = if hot { theme::CLOTH_HOT } else { raised() };
     if c.selected {
-        draw.border(r.inset(2), 2, theme::WELD);
+        draw.shade(r, 7, [255, 176, 84, 120]);
+    }
+    draw.boxed(r, back, 1);
+    if c.selected {
+        draw.outline(r, 3, 4, theme::WELD);
     }
     let inner = r.inset(5);
 
@@ -3287,8 +3399,8 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     if c.state == CardState::Wavering {
         let tab = Rect::new(portrait.right() - 14, portrait.y + 2, 12, 14);
         draw.rect(tab, theme::WELD);
-        draw.border(tab, 1, theme::INK);
-        draw.text_centered(tab, 1, theme::INK, "!");
+        draw.border(tab, 1, theme::EDGE);
+        draw.text_centered(tab, 1, theme::EDGE, "!");
     }
     let mut y = portrait.bottom() + 1;
     draw.text(inner.x, y, 1, theme::INK, &fit(&c.name, 1, inner.w));
@@ -3307,7 +3419,7 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     y += 7;
     if c.state == CardState::Routing {
         let label = Rect::new(portrait.x, portrait.bottom() - 18, portrait.w, 16);
-        draw.rect(label, theme::INK);
+        draw.rect(label, theme::EDGE);
         draw.text_centered(label, 1, theme::LINEN, "ROUT");
     }
     // A veteran's chevrons, in the portrait's bottom right corner (over
@@ -3322,7 +3434,7 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
             // A dark patch, so the chevrons read over the picture.
             let tall = 5 * i32::from(c.rank.min(3)) + 5;
             let patch = Rect::new(portrait.right() - 20, bottom - tall + 2, 17, tall);
-            draw.rect(patch, theme::INK);
+            draw.rect(patch, theme::EDGE);
             theme::LINEN
         } else {
             ink_on(c.color)
@@ -3339,11 +3451,10 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     );
 }
 
-/// Ink that reads on cloth of colour `c`: dark on a light colour, linen
-/// on a dark one.
+/// Ink that reads on colour `c`: dark on a light one, pale on a dark one.
 pub(crate) fn ink_on(c: [u8; 3]) -> Color {
     if luma(c) > 140 {
-        theme::INK
+        theme::EDGE
     } else {
         theme::LINEN
     }
@@ -3366,16 +3477,16 @@ pub(crate) fn draw_portrait(draw: &mut DrawList, r: Rect, color: [u8; 3], name: 
         let ink = ink_on(color);
         draw.text_centered(r, scale, ink, &initial.to_string());
     }
-    draw.border(r, 2, theme::INK);
+    draw.border(r, 2, theme::EDGE);
 }
 
-/// Wode green for a healthy meter, madder red once `frac` drops under about
+/// Green for a healthy meter, red once `frac` drops under about
 /// a third.
 pub(crate) fn health_color(frac: f32) -> Color {
     if frac < 0.35 {
-        theme::MADDER
+        [206, 62, 40, 255]
     } else {
-        theme::WODE
+        [112, 160, 62, 255]
     }
 }
 
@@ -3932,6 +4043,7 @@ mod tests {
             abilities: Default::default(),
             items: [None; 3],
             revive_secs: None,
+            view: false,
         };
         let data = HudData {
             grid: &grid,
@@ -4178,7 +4290,8 @@ mod tests {
                     assert!(!hud.wants(screen, middle), "nothing selected, no tray");
                     assert!(d.quads.iter().all(|q| {
                         let x = i32::from(q.pos[0]);
-                        i32::from(q.pos[1]) < layout.bar.y - 40
+                        q.is_soft()
+                            || i32::from(q.pos[1]) < layout.bar.y - 40
                             || x < layout.map_island.right() + 8
                             || x >= layout.grid_island.x - 8
                     }));
@@ -4244,7 +4357,7 @@ mod tests {
             },
         ];
         for top in meters {
-            for net in [None, Some(("out of sync", theme::MADDER))] {
+            for net in [None, Some(("out of sync", theme::BAD_INK))] {
                 let extras = Extras {
                     top: Some(top),
                     status: Some(StatusStrip {
@@ -4321,6 +4434,7 @@ mod tests {
                     abilities: Default::default(),
                     items: [None; 3],
                     revive_secs: None,
+                    view: false,
                 }),
                 groups: GroupBar {
                     army_button: true,
@@ -4377,6 +4491,46 @@ mod tests {
         assert!(fired.contains(&HudEvent::Ransom), "{fired:?}");
         assert!(!fired.iter().any(|e| matches!(e, HudEvent::Power(_))));
         assert!(hud.orders_open);
+    }
+
+    #[test]
+    fn the_hero_view_button_stands_on_the_panel_and_says_so() {
+        let screen = (1280, 720);
+        let hero = |view| Extras {
+            hero: Some(HeroPanel {
+                view,
+                name: "The Daimyo",
+                role: "hero",
+                color: [200, 60, 50],
+                level: 3,
+                hp: 212,
+                max_hp: 340,
+                xp: 0.4,
+                abilities: Default::default(),
+                items: [None; 3],
+                revive_secs: None,
+            }),
+            ..Extras::default()
+        };
+        let foot = HudLayout::new(screen).hero_foot();
+        let r = hero::view_button(foot).expect("there is room");
+        assert!(hero::panel_top(foot, true) == r.y && hero::panel_top(foot, false) > r.bottom());
+        let click = |hud: &mut Hud, view| {
+            let mut fired = Vec::new();
+            for (left_pressed, left_released) in [(true, false), (false, true)] {
+                let input = HudInput {
+                    mouse: (r.x + 20, r.y + 10),
+                    left_pressed,
+                    left_released,
+                    ..HudInput::default()
+                };
+                fired.extend(run_on(screen, hud, input, &[], hero(view)).0);
+            }
+            fired
+        };
+        let mut hud = Hud::default();
+        assert_eq!(click(&mut hud, true), vec![HudEvent::HeroView]);
+        assert!(!click(&mut Hud::default(), false).contains(&HudEvent::HeroView));
     }
 
     #[test]
@@ -4742,14 +4896,14 @@ mod tests {
         }
         assert_ne!(blocked, short);
         assert_ne!(blocked, locked);
-        // Only the Grub is short, so the Marrow keeps its ink.
-        let inks = price_parts("150/20", [true, false], theme::INK);
+        // Only the Grub is short, so the Marrow keeps its colour.
+        let inks = price_parts("150/20", [true, false], theme::INK, false);
         assert_eq!(
             inks,
             [
-                ("150", theme::MADDER),
+                ("150", theme::BAD_INK),
                 ("/", theme::INK),
-                ("20", theme::INK)
+                ("20", theme::MARROW)
             ]
         );
         // A bare slot draws its faint edge and nothing else.
@@ -4866,8 +5020,8 @@ mod tests {
             let l = |v: u8| (f32::from(v) / 255.0).powf(2.2);
             0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2]) + 0.05
         };
-        let (back, _, text) = slot_colors(SlotState::Blocked, false);
-        let contrast = light(back) / light(text);
+        let (back, text) = slot_colors(SlotState::Blocked, false);
+        let contrast = light(text) / light(back);
         assert!(contrast > 4.4, "{contrast}");
         assert_ne!(back, slot_colors(SlotState::Ready, false).0);
     }
@@ -4882,6 +5036,8 @@ mod tests {
 
     fn top_bar() -> TopBar {
         TopBar {
+            grub_rate: 0,
+            marrow_rate: 0,
             grub: 1240,
             marrow: 185,
             supply_used: 64,
@@ -4953,17 +5109,17 @@ mod tests {
         let mut hud = Hud::default();
         let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], with_top(top)).1;
         let roomy = bar(top_bar());
-        assert_eq!(in_top_bar(&roomy, theme::MADDER), 0);
+        assert_eq!(in_top_bar(&roomy, theme::BAD_INK), 0);
         let full = bar(TopBar {
             supply_used: 90,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::MADDER), bold("90/90"));
+        assert_eq!(in_top_bar(&full, theme::BAD_INK), bold("90/90"));
         let taxed = bar(TopBar {
             upkeep_percent: 80,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&taxed, theme::MADDER), bold("80%"));
+        assert_eq!(in_top_bar(&taxed, theme::BAD_INK), bold("80%"));
     }
 
     #[test]
@@ -4986,8 +5142,8 @@ mod tests {
             larva_room: 3,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&empty, theme::MADDER), bold("0/3"));
-        assert_eq!(in_top_bar(&plain, theme::MADDER), 0);
+        assert_eq!(in_top_bar(&empty, theme::BAD_INK), bold("0/3"));
+        assert_eq!(in_top_bar(&plain, theme::BAD_INK), 0);
     }
 
     #[test]
@@ -5019,8 +5175,8 @@ mod tests {
             chords: 1,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::WODE), bold("100/100"));
-        assert_eq!(in_top_bar(&plain, theme::WODE), 0);
+        assert_eq!(in_top_bar(&full, theme::GOOD_INK), bold("100/100"));
+        assert_eq!(in_top_bar(&plain, theme::GOOD_INK), 0);
     }
 
     #[test]
@@ -5049,8 +5205,8 @@ mod tests {
             honor: Some(100),
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::WODE), bold("100/100"));
-        assert_eq!(in_top_bar(&clans, theme::WODE), 0);
+        assert_eq!(in_top_bar(&full, theme::GOOD_INK), bold("100/100"));
+        assert_eq!(in_top_bar(&clans, theme::GOOD_INK), 0);
     }
 
     #[test]
@@ -5079,8 +5235,8 @@ mod tests {
             tithe: Some(250),
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::WODE), bold("250/250"));
-        assert_eq!(in_top_bar(&concord, theme::WODE), 0);
+        assert_eq!(in_top_bar(&full, theme::GOOD_INK), bold("250/250"));
+        assert_eq!(in_top_bar(&concord, theme::GOOD_INK), 0);
     }
 
     /// A frame with the mouse at `mouse` and the clock at `now_ms`.
@@ -5837,7 +5993,7 @@ mod tests {
         };
         let (ev, _) = run_with(&mut Hud::default(), click, &cards[..1], extras(one));
         assert!(ev.is_empty());
-        // The chosen chip is weld yellow.
+        // The chosen chip is gold.
         let (_, d) = run_with(
             &mut Hud::default(),
             HudInput::default(),
@@ -5845,9 +6001,10 @@ mod tests {
             extras(army(&shapes)),
         );
         let lit = rects[1];
-        assert!(d.quads.iter().any(|q| q.glyph == SOLID
-            && q.color == theme::WELD
-            && lit.contains(i32::from(q.pos[0]), i32::from(q.pos[1]))));
+        assert!(
+            d.quads.iter().any(|q| q.color == theme::CHOSEN
+                && lit.contains(i32::from(q.pos[0]), i32::from(q.pos[1])))
+        );
     }
 
     #[test]
@@ -5872,6 +6029,7 @@ mod tests {
                 None,
             ],
             revive_secs: None,
+            view: false,
         };
         let l = HudLayout::new(SCREEN);
         let cell = hero::item_cell(l.bar.y, 0);
@@ -6121,6 +6279,7 @@ mod tests {
             abilities: [ability("Rally", 2), ability("Banner", 0)],
             items: [Some(HeroItem::default()), None, None],
             revive_secs: None,
+            view: true,
         };
         // A hired regiment with everything there is to say about it.
         let hired = Selection {
@@ -6197,6 +6356,7 @@ mod tests {
                 hero: Some(HeroPanel {
                     name: "The Daimyo",
                     revive_secs: Some(75),
+                    view: false,
                     ..hero
                 }),
                 structure,

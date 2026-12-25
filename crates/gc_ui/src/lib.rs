@@ -38,6 +38,7 @@ pub mod primers;
 pub mod quick_start;
 pub mod remember;
 pub mod settings;
+pub mod skin;
 #[cfg(test)]
 mod text_check;
 pub mod ui;

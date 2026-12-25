@@ -1,11 +1,11 @@
 //! The control-group bar over the command bar's left end: a button for the
 //! whole army, then a tab for each filled group with its number, the picture
-//! of its commonest type, how many it holds, a health line, a madder edge
+//! of its commonest type, how many it holds, a health line, a red edge
 //! while it fights and a lock when it is an army. Docs:
 //! docs/08-ui-ux.md#screen-layout-1080p-reference.
 
 use crate::draw::{DrawList, Rect, text_height, text_width};
-use crate::hud::{HudEvent, HudInput, WIDGET_GROUP};
+use crate::hud::{HudEvent, HudInput, ICON_METAL, SlotState, WIDGET_GROUP, slot_face};
 use crate::icons::{Icon, icon};
 use crate::match_kit::KitTip;
 use crate::portraits;
@@ -69,8 +69,7 @@ pub fn rects(left: i32, foot: i32, right: i32, n: usize) -> Vec<Rect> {
 
 /// A small padlock with its top left corner at (`x`, `y`).
 fn lock(draw: &mut DrawList, x: i32, y: i32) {
-    draw.border(Rect::new(x + 1, y, 6, 6), 1, theme::INK);
-    draw.rect(Rect::new(x, y + 4, 8, 6), theme::INK);
+    icon(draw, Rect::new(x, y, 10, 10), Icon::Lock, theme::WELD);
 }
 
 /// Draw the bar between `left` and `right`, standing on `foot`; report
@@ -95,20 +94,20 @@ pub(crate) fn draw(
         let (clicked, _) =
             press.widget(id, r, input.mouse, input.left_pressed, input.left_released);
         over.push(r);
-        draw.shadow(r, 2);
-        draw.boxed(r, theme::LINEN, 2);
+        let tab_lit = i.checked_sub(first).is_some_and(|t| bar.tabs[t].lit);
+        slot_face(draw, r, SlotState::Ready, hot || tab_lit, false);
         let Some(tab) = i.checked_sub(first).map(|t| &bar.tabs[t]) else {
             icon(
                 draw,
                 Rect::new(r.x, r.y + 2, r.w, 24),
                 Icon::Flag,
-                theme::INK,
+                ICON_METAL,
             );
             let word = "All";
             let x = r.x + (r.w - text_width(word, 1)) / 2;
             draw.text(x, r.bottom() - text_height(1) - 2, 1, theme::INK, word);
             if hot {
-                draw.border(r, 2, theme::WELD);
+                draw.outline(r, 3, 4, theme::WELD_HI);
                 tip = Some(KitTip {
                     id: TIP,
                     anchor: r,
@@ -132,32 +131,32 @@ pub(crate) fn draw(
             let at = Rect::new(r.right() - 36, r.y + 2, 34, 34);
             portraits::plated(draw, at, cell, portraits::LIT);
             let at = (r.x + 4, r.y + 19);
-            portraits::caption(draw, at, &count, theme::INK, theme::LINEN);
+            portraits::caption(draw, at, &count, theme::LINEN, theme::GROUND);
         } else {
             icon(
                 draw,
                 Rect::new(r.x + 13, r.y + 2, 24, 20),
                 tab.icon,
-                theme::INK,
+                ICON_METAL,
             );
             let x = r.x + (r.w - text_width(&count, 1)) / 2;
             draw.text(x, r.y + 20, 1, theme::INK, &count);
         }
         if tab.army {
-            draw.rect(Rect::new(r.right() - 13, r.y + 3, 10, 12), theme::LINEN);
+            draw.rect(Rect::new(r.right() - 13, r.y + 3, 10, 12), theme::GROUND);
             lock(draw, r.right() - 12, r.y + 4);
         }
         let health = if tab.health < 0.35 {
-            theme::MADDER
+            theme::BAD_INK
         } else {
-            theme::WODE
+            theme::GOOD_INK
         };
         let line = Rect::new(r.x + 4, r.bottom() - 6, r.w - 8, 3);
-        draw.meter(line, tab.health, health, theme::LINEN_DK);
+        draw.meter(line, tab.health, health, theme::LINE);
         if tab.fighting {
-            draw.border(r, 3, theme::MADDER);
+            draw.outline(r, 3, 5, [226, 70, 44, 255]);
         } else if tab.lit || hot {
-            draw.border(r, 2, theme::WELD);
+            draw.outline(r, 3, 4, theme::WELD_HI);
         }
         if hot {
             let what = match (tab.buildings, tab.count) {
@@ -211,7 +210,7 @@ mod tests {
         alerts::draw(
             &mut DrawList::default(),
             field,
-            Some(bar),
+            &[bar],
             HudInput::default(),
             &mut Press::default(),
             AlertData {

@@ -215,6 +215,7 @@ pub fn build(
     let targets = shown.iter().map(|&b| b.clone()).collect();
     let data = PostGame {
         headline,
+        won: None,
         length_secs: length_ticks / TICKS_PER_SECOND,
         players,
         sample_secs: samples.iter().map(|s| s.tick / TICKS_PER_SECOND).collect(),
@@ -308,6 +309,7 @@ impl Running {
         let mut data = data;
         data.rounds = self.rounds_card();
         data.tale = self.siege_tale();
+        data.won = (verdict.filter(|v| v.by != Win::Draw)).and(battle.won);
         self.post_game = Some(PostGameScreen::new(data));
         self.post_game_targets = targets;
         self.post_game_due = None;

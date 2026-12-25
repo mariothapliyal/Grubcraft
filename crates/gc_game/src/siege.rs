@@ -782,6 +782,11 @@ impl Siege {
         self.looks[i] = Some(look);
     }
 
+    /// Every building as last drawn.
+    pub fn looks(&self) -> impl Iterator<Item = &Look> {
+        self.looks.iter().flatten()
+    }
+
     /// Building `h` as last drawn, if it is still there.
     pub fn look(&self, h: StructureHandle) -> Option<&Look> {
         self.looks

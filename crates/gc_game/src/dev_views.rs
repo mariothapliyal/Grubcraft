@@ -17,6 +17,10 @@
 //! the frame the first view gives way to the second from, counted as if it
 //! had just begun there (after `GC_PLAY_FROM` has hurried the match on, say).
 //!
+//! `GC_HERO_VIEW="N,YAW,PITCH,BACK;..."` does the same from the Nth hero: at
+//! its eye, or BACK tiles behind it. With BACK under 0 the hero is selected on
+//! the map instead, seen from -BACK tiles.
+//!
 //! `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from one place to another, each
 //! full of that much water (0 dry to 1), the ground cut away under them.
 //!
@@ -76,6 +80,31 @@ fn env_number(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.parse().ok()
 }
 
+/// How many frames each view is held.
+fn view_frames() -> u64 {
+    env_number("GC_VIEW_FRAMES").unwrap_or(4).max(1)
+}
+
+/// `GC_HERO_VIEW`'s looks, and how many frames each is held.
+fn hero_looks() -> Option<&'static (Vec<[f32; 4]>, u64)> {
+    static LOOKS: OnceLock<Option<(Vec<[f32; 4]>, u64)>> = OnceLock::new();
+    LOOKS
+        .get_or_init(|| {
+            let text = std::env::var("GC_HERO_VIEW")
+                .ok()
+                .filter(|v| !v.is_empty())?;
+            let look = |v: &str| {
+                let mut look = [0.0; 4];
+                for (to, n) in look.iter_mut().zip(v.split(',')) {
+                    *to = n.trim().parse().unwrap_or(*to);
+                }
+                look
+            };
+            Some((text.split(';').map(look).collect(), view_frames()))
+        })
+        .as_ref()
+}
+
 fn views() -> Option<&'static Views> {
     static VIEWS: OnceLock<Option<Views>> = OnceLock::new();
     VIEWS
@@ -83,7 +112,7 @@ fn views() -> Option<&'static Views> {
             let text = std::env::var("GC_VIEWS").ok()?;
             Some(Views {
                 views: text.split(';').map(view_of).collect(),
-                held: env_number("GC_VIEW_FRAMES").unwrap_or(4).max(1),
+                held: view_frames(),
                 from: env_number("GC_VIEW_FROM").unwrap_or(0),
             })
         })
@@ -556,9 +585,50 @@ impl Running {
         }
     }
 
+    /// `GC_HERO_VIEW="N,YAW,PITCH,BACK;..."`: take the view of the Nth hero on
+    /// the field (either side's), and look YAW degrees round from where it
+    /// faces, PITCH up and BACK tiles behind it, each for `GC_VIEW_FRAMES`.
+    fn hero_view(&mut self) {
+        let Some((looks, held)) = hero_looks() else {
+            return;
+        };
+        if self.loading.is_some() || !self.match_started {
+            return;
+        }
+        let at = (self.stats.frames / held) as usize;
+        let [nth, yaw, pitch, back] = looks[at.min(looks.len() - 1)];
+        let Some(hero) = (self.world.heroes().filter_map(|h| h.regiment)).nth(nth as usize) else {
+            return;
+        };
+        if back < 0.0 {
+            self.leave_ride();
+            self.selected.select_only(hero);
+            if let Some(r) = self.world.regiments.get(hero) {
+                self.camera.focus = crate::convert::from_fx_vec(r.position);
+            }
+            self.camera.set_distance(-back);
+            return;
+        }
+        if self.ride.as_ref().is_none_or(|r| r.regiment != hero) {
+            self.enter_hero(hero);
+        }
+        let Some(r) = self.world.regiments.get(hero) else {
+            return;
+        };
+        let facing = self.ride_target(&r).facing.to_angle();
+        if let Some(ride) = &mut self.ride {
+            let turn = facing + yaw.to_radians() - ride.camera.yaw();
+            ride.camera.look(turn, -10.0);
+            ride.camera.look(0.0, crate::camera::EYE_PITCH_LIMIT);
+            ride.camera.look(0.0, pitch.to_radians());
+            ride.camera.set_back(back);
+        }
+    }
+
     /// Put the camera at this frame's view.
     pub(crate) fn dev_view(&mut self) {
         self.stage_scene();
+        self.hero_view();
         let Some(Views { views, held, from }) = views() else {
             return;
         };

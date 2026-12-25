@@ -440,13 +440,20 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
     return out;
 }
 
+// How far round the sun its glow makes ghosts, and how far a ghost may reach
+// on the screen, both in heights of the picture.
+const GHOST_REACH: f32 = 0.12;
+const GHOST_SIZE: f32 = 0.35;
 // Ghosts of the sun's glow, for the ride and first person on Ultra: the glow
 // mirrored through the middle of the picture a few times, each in its own tint
 // and fading toward the edge, as light bouncing between a lens's glass does.
-// Taken from the finished glow image, so they cost five taps a pixel while the
-// sun is near the screen (`grade.focus.y`) and nothing otherwise. They mirror
-// the whole glow image, so a fire or a torch ghosts too, faintly.
+// Taken from the finished glow image, so they cost a few taps in the pixels they
+// cover while the sun is near the screen (`grade.focus.y`), nothing otherwise. Only the glow
+// close round the sun counts: a bright sky mirrored whole lies over the ground
+// as a coloured fog.
 fn lens_ghosts(uv: vec2<f32>) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(src));
+    let wide = size.x / size.y;
     var acc = vec3<f32>(0.0);
     for (var i = 0; i < 5; i++) {
         var k = 0.0;
@@ -454,14 +461,20 @@ fn lens_ghosts(uv: vec2<f32>) -> vec3<f32> {
         switch i {
             case 0: { k = 0.45; tint = vec3<f32>(1.0, 0.75, 0.5); }
             case 1: { k = 0.9; tint = vec3<f32>(0.6, 0.85, 1.0); }
-            case 2: { k = 1.4; tint = vec3<f32>(0.7, 1.0, 0.7); }
-            case 3: { k = 2.0; tint = vec3<f32>(1.0, 0.6, 0.9); }
+            case 2: { k = 1.4; tint = vec3<f32>(0.24, 0.32, 0.24); }
+            case 3: { k = 2.0; tint = vec3<f32>(0.3, 0.2, 0.26); }
             default: { k = -0.5; tint = vec3<f32>(1.0, 0.9, 0.6); }
         }
         let at = uv + (vec2<f32>(0.5) - uv) * k;
+        // A ghost is drawn 1 / |1 - k| times the size of what it mirrors.
+        let reach = min(GHOST_REACH, GHOST_SIZE * abs(1.0 - k));
+        let off = (at - grade.focus.zw) * vec2<f32>(wide, 1.0);
         let inside = f32(all(at == clamp(at, vec2<f32>(0.0), vec2<f32>(1.0))));
         let edge = 1.0 - smoothstep(0.25, 0.75, length(at - 0.5));
-        acc += textureSampleLevel(bloom, src_sampler, at, 0.0).rgb * tint * (inside * edge);
+        let share = inside * edge * (1.0 - smoothstep(0.0, reach, length(off)));
+        if share > 0.0 {
+            acc += textureSampleLevel(bloom, src_sampler, at, 0.0).rgb * tint * share;
+        }
     }
     return acc;
 }
@@ -605,7 +618,7 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
 //#if high
         c += textureSampleLevel(bloom, src_sampler, uv, 0.0).rgb * (BLOOM_STRENGTH * grade.bloom.z);
         if grade.view.z > 0.5 && grade.focus.y > 0.0 {
-            c += lens_ghosts(uv) * (BLOOM_STRENGTH * 0.16 * grade.focus.y);
+            c += lens_ghosts(uv) * (BLOOM_STRENGTH * 0.1 * grade.focus.y);
         }
     }
     if grade.mode.x > 0.5 && (grade.air.x + grade.air.y + grade.air.z) > 0.0 {
