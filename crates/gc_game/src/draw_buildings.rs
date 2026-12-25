@@ -346,6 +346,9 @@ impl Running {
                 } else {
                     1.0
                 },
+                takes_fire: (self.art.as_ref())
+                    .and_then(|art| art.looks.wall_kit_for(s.building))
+                    .is_none_or(|kit| kit.takes_fire()),
                 part: self.buildings.town_part(s.building),
             });
         }
