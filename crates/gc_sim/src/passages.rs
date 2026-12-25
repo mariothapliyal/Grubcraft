@@ -32,13 +32,17 @@ use crate::stances::Stances;
 
 /// How far before its mouth a way into a passage turns to go in square on,
 /// in tiles, where there is open ground that far.
-const APPROACH: i32 = 4;
+const APPROACH: i32 = 3;
 /// How near the entry mouth regiments take their turns, in tiles.
 const ZONE: Fx = Fx::from_int(12);
+/// How near it they start to stand behind those already waiting.
+const QUEUE: Fx = Fx::from_int(28);
 /// How near it one coming the other way makes both keep to their side.
 const MEET: Fx = Fx::from_int(8);
+/// Those nearer the mouth than this go in whoever stands beside them.
+const STAND: Fx = Fx::from_int(6);
 /// Clear ground between one regiment and the next in the file, in tiles.
-const GAP: Fx = Fx::from_ratio(2, 5);
+const GAP: Fx = Fx::from_ratio(1, 4);
 /// How far before the mouth the front rank is when the block has narrowed.
 const NARROW: Fx = Fx::from_int(3);
 /// How squarely one out of it faces away from it to be coming from it (as
@@ -46,7 +50,7 @@ const NARROW: Fx = Fx::from_int(3);
 const OUTWARD: Fx = Fx::from_ratio(4, 5);
 /// Room kept between the outermost soldiers' middles and the edge of the
 /// deck, and of a half of it.
-const EDGE: Fx = Fx::from_ratio(1, 2);
+const EDGE: Fx = Fx::from_ratio(1, 5);
 const LANE_EDGE: Fx = Fx::from_ratio(3, 10);
 /// The narrowest passage (half its width) two can pass on side by side.
 const TWO_WAY: Fx = Fx::from_ratio(3, 2);
@@ -551,6 +555,10 @@ pub(crate) struct Pass {
     pub(crate) files: u16,
     /// How far it may go before it comes up behind the one before it.
     pub(crate) room: Fx,
+    /// About how far from its middle its men stand, and the way it goes
+    /// next: for standing beside others on the bank.
+    reach: Fx,
+    toward: FxVec2,
     /// Whether others come behind it.
     pressed: bool,
 }
@@ -605,6 +613,12 @@ impl Pass {
 
     /// Whether it takes its turn with others: near the passage or in it.
     pub(crate) fn turns(&self) -> bool {
+        self.to_mouth < QUEUE
+    }
+
+    /// Whether it is so near the passage that it minds only those going
+    /// through with it.
+    pub(crate) fn near(&self) -> bool {
         self.to_mouth < ZONE
     }
 
@@ -667,7 +681,7 @@ impl Filing {
                     }));
                 continue;
             }
-            if let Some(pass) = pass_of(regs, units, nav, passages, i) {
+            if let Some(pass) = pass_of(regs, units, nav, passages, i).filter(Pass::turns) {
                 self.of[i] = Some(pass);
                 self.list.push(i as u32);
             }
@@ -679,7 +693,7 @@ impl Filing {
             for &(which, at, deep, j) in &self.fighting {
                 let p = &passages[usize::from(which)];
                 let left = if me.exit == 1 { p.length() - at } else { at };
-                if which == me.which && left < me.left && friend(j as usize) {
+                if which == me.which && me.near() && left < me.left && friend(j as usize) {
                     me.room = me.room.min(me.left - left - me.deep - deep - GAP);
                 }
             }
@@ -697,8 +711,16 @@ impl Filing {
                     continue;
                 }
                 let before = (them.left, j) < (me.left, i);
-                me.pressed |= !before && them.to_mouth < ZONE;
-                if before {
+                me.pressed |= !before && them.near();
+                if before && me.to_mouth > STAND && them.to_mouth > STAND {
+                    // Both still on the bank: no nearer than beside it.
+                    let d = regs.position[j] - regs.position[i];
+                    let reach = (me.reach + them.reach).raw() as u64;
+                    if d.length_sq_raw() < reach * reach && d.dot(me.toward) > Fx::ZERO {
+                        me.room = me.room.min(Fx::ZERO);
+                    }
+                }
+                if before && me.near() {
                     me.room = me.room.min(me.left - them.left - me.deep - them.deep - GAP);
                 }
             }
@@ -760,27 +782,43 @@ fn pass_of(
             run,
             files,
             room: Fx::MAX,
+            reach: {
+                let (w, d) = units[usize::from(regs.unit[i])].block_size_in(
+                    regs.formation[i],
+                    regs.files[i],
+                    regs.models[i],
+                );
+                (w + d) / 4
+            },
+            toward: regs.facing[i].to_vec(),
             pressed: false,
         }
     };
     let target = regs.target[i]?;
     let way = nav.waypoints(i);
-    let first = way.first().and_then(|&next| {
-        (passages.iter().enumerate()).find_map(|(k, p)| Some((next, k, p.point(next)?)))
+    // The next point of a passage on its way, and how far off it is.
+    let mut from = (here, Fx::ZERO);
+    let first = way.iter().enumerate().find_map(|(n, &q)| {
+        from = (q, from.1 + (q - from.0).length());
+        (passages.iter().enumerate()).find_map(|(k, p)| Some((n, k, p.point(q)?)))
     });
-    let Some((next, which, first)) = first else {
+    if first.is_none_or(|(n, ..)| n > 0)
         // Its way through is behind it, but its last ranks may not be.
-        let (which, exit, past) = (passages.iter().enumerate())
-            .find_map(|(k, p)| p.just_out(here).map(|(exit, past)| (k, exit, past)))?;
+        && let Some((which, exit, past)) = (passages.iter().enumerate())
+            .find_map(|(k, p)| p.just_out(here).map(|(exit, past)| (k, exit, past)))
+    {
         let pass = pass(which, exit, -past);
         let on = |v: FxVec2| v.normalized().dot(pass.run) > OUTWARD;
         let far = (target - here).dot(pass.run) > Fx::ZERO || (target - here).length() > pass.deep;
-        return (past < pass.deep && far && on(regs.facing[i].to_vec())).then_some(pass);
-    };
-    let rest = &way[1..];
+        if past < pass.deep && far && on(regs.facing[i].to_vec()) {
+            return Some(pass);
+        }
+    }
+    let (n, which, first) = first?;
+    let rest = &way[n + 1..];
     let p = &passages[which];
-    let mut walked = (next - here).length();
-    let mut last = (next, first);
+    let mut walked = from.1;
+    let mut last = (from.0, first);
     let mut mouth = matches!(first, Point::Mouth(_)).then_some((first, walked));
     for &q in rest {
         let Some(point) = p.point(q) else { break };

@@ -1474,7 +1474,7 @@ impl Regiments {
         // wherever across it the block is just now.
         // (Waiting its turn, no narrower than that, whatever is beside it.)
         let fit = match pass {
-            Some(p) if p.turns() => fit.max(p.files.min(frontage)),
+            Some(p) if p.near() => fit.max(p.files.min(frontage)),
             _ => fit,
         };
         let pass = pass.filter(|p| p.narrow());
@@ -2538,13 +2538,22 @@ impl Regiments {
                     // In tight ground (a ford, a gate, a pass) it squares up
                     // first, so it narrows into a column across its way
                     // rather than going in broadside (see `squeeze`).
-                    if wheeling && !nav.open_around(self.tread(i), self.position[i], OPEN_GROUND) {
+                    // (With a passage before it, it has: see `Pass::files`.)
+                    if wheeling
+                        && turns.is_none()
+                        && !nav.open_around(self.tread(i), self.position[i], OPEN_GROUND)
+                    {
                         continue;
                     }
-                    let Some(pace) = wheeling_pace(pace, off) else {
+                    let Some(slower) = wheeling_pace(pace, off) else {
                         continue;
                     };
-                    pace
+                    // (Those behind it wait on its turn into a passage.)
+                    if turns.is_some_and(Pass::hurries) {
+                        pace
+                    } else {
+                        slower
+                    }
                 };
                 let dir = if dist.raw() > 0 {
                     FxVec2::new(delta.x / dist, delta.y / dist)
@@ -2628,7 +2637,7 @@ impl Regiments {
                             self.position[i],
                             crate::combat::ELBOW_ROOM,
                         ));
-                let aside = if let Some(p) = turns {
+                let aside = if let Some(p) = turns.filter(|p| p.near()) {
                     // (To the middle of its way over, nobody else's.)
                     if p.within() {
                         p.aside.clamp(-step / 2, step / 2)
