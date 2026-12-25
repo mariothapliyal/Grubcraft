@@ -1,4 +1,4 @@
-//! Passages (docs/42-armies-that-march.md, "Over a bridge"): the narrows
+//! Passages (docs/42-armies-that-march.md, "Over a bridge in full"): the narrows
 //! soldiers build and march through: a bridge's or a dam's deck, and the
 //! way under a gate. Each has a middle line, a width and two mouths.
 //!
@@ -17,7 +17,8 @@
 //!   each other round a ring.
 //!
 //! All of it is worked out from the walkable grid and the routes, so none
-//! of it is state: it is not hashed.
+//! of it is state or hashed, but for how far a regiment's ranks have closed
+//! up ([`close_up`]), which it keeps itself.
 
 use alloc::vec::Vec;
 

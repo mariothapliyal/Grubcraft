@@ -2,7 +2,7 @@
 //! and one order given: one way, both ways at once, and against each other.
 //! They must take turns, each side keeping to its own half of the deck when
 //! friends come the other way, with nobody walking through anybody or off
-//! the edge (docs/42-armies-that-march.md, "Over a bridge").
+//! the edge (docs/42-armies-that-march.md, "Over a bridge in full").
 
 use std::ops::Range;
 
@@ -57,55 +57,87 @@ struct Case {
     name: &'static str,
     /// The bridge's width; none: a gate in a wall.
     bridge: Option<i32>,
+    /// How far its middle bows out to one side, in tiles.
+    bend: i32,
     who: Who,
     /// Everyone is over and standing within this many seconds.
     limit: u32,
 }
 
-const CASES: [Case; 7] = [
+const CASES: [Case; 9] = [
     Case {
         name: "4-wide bridge, one way",
         bridge: Some(4),
+        bend: 0,
         who: Who::OneArmy,
         limit: 33,
     },
     Case {
         name: "3-wide bridge, one way",
         bridge: Some(3),
+        bend: 0,
         who: Who::OneArmy,
         limit: 33,
     },
     Case {
         name: "4-wide bridge, both ways",
         bridge: Some(4),
+        bend: 0,
         who: Who::BothWays,
         limit: 40,
     },
     Case {
         name: "3-wide bridge, both ways",
         bridge: Some(3),
+        bend: 0,
         who: Who::BothWays,
         limit: 40,
     },
     Case {
+        name: "bent bridge, one way",
+        bridge: Some(4),
+        bend: 3,
+        who: Who::OneArmy,
+        limit: 35,
+    },
+    Case {
+        name: "bent bridge, both ways",
+        bridge: Some(4),
+        bend: 3,
+        who: Who::BothWays,
+        limit: 42,
+    },
+    Case {
         name: "gate, both ways",
         bridge: None,
+        bend: 0,
         who: Who::BothWays,
         limit: 40,
     },
     Case {
         name: "4-wide bridge, a fight",
         bridge: Some(4),
+        bend: 0,
         who: Who::Foes,
         limit: FIGHT,
     },
     Case {
         name: "3-wide bridge, a fight",
         bridge: Some(3),
+        bend: 0,
         who: Who::Foes,
         limit: FIGHT,
     },
 ];
+
+impl Case {
+    /// How far aside the bridge's tiles in column `x` lie.
+    fn bow(&self, x: i32) -> i32 {
+        let (from, long) = (SPAN.start(), SPAN.end() - SPAN.start());
+        let (on, left) = (x - from, SPAN.end() - x);
+        (4 * self.bend * on * left + long * long / 2) / (long * long)
+    }
+}
 
 fn send(
     real: &Real,
@@ -147,7 +179,10 @@ fn play(real: &Real, report: &mut Report, case: &Case) {
     let mut world = arena.world(real, 12, 0);
     // The passage: its tiles, and which way over it is.
     let (xs, ys, along_x) = if let Some(wide) = case.bridge {
-        timber_bridge(real, &mut world, SPAN, ROW..ROW + wide);
+        for x in SPAN {
+            let y = ROW + case.bow(x);
+            timber_bridge(real, &mut world, x..=x, y..y + wide);
+        }
         (RIVER, ROW..ROW + wide, true)
     } else {
         let span = gated_wall(real, &mut world, TILES, WALL_ROW, GATE_X);
@@ -191,7 +226,7 @@ fn play(real: &Real, report: &mut Report, case: &Case) {
     for t in 1..=case.limit * TICKS_PER_SECOND {
         report.tick(&mut world, &[]);
         if t % 5 == 0 {
-            seen.look(&world, &all, &xs, &ys, along_x);
+            seen.look(&world, &all, (&xs, &ys), along_x, case);
         }
         if of(&world, &all).all(|v| !v.moving) {
             done = Some(t);
@@ -249,9 +284,9 @@ impl Seen {
         &mut self,
         world: &World,
         all: &[RegimentHandle],
-        xs: &Range<i32>,
-        ys: &Range<i32>,
+        (xs, ys): (&Range<i32>, &Range<i32>),
         along_x: bool,
+        case: &Case,
     ) {
         let within = |v: f32, r: &Range<i32>| v > r.start as f32 && v < r.end as f32;
         let mut men = Vec::new();
@@ -259,7 +294,7 @@ impl Seen {
             for p in world.men_at(v.handle) {
                 let (x, y) = (crate::fx_to_f32(p.x), crate::fx_to_f32(p.y));
                 let (over, on) = if along_x {
-                    (within(x, xs), within(y, ys))
+                    (within(x, xs), within(y - case.bow(x as i32) as f32, ys))
                 } else {
                     (within(y, ys), within(x, xs))
                 };

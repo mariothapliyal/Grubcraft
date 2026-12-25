@@ -662,7 +662,7 @@ fn building_flag_text(f: BuildingFlag, b: &RBuilding) -> Option<String> {
             "Drawn like a wall at any angle; fills from a river or lake beside it or a full channel tile, and nobody crosses a full one".into()
         }
         BuildingFlag::Line if b.role == Role::Bridge => {
-            "Drawn bank to bank across water along a gentle curve, three to five tiles wide ([ and ]); anyone can cross it, troops on a tile that falls drop in the river, and logs and rafts coming down jam on or strike its piers (less once braced or reinforced)".into()
+            "Drawn bank to bank across water along a gentle curve, three to five tiles wide ([ and ]); anyone can cross it, regiments take turns and keep to the right when friends come the other way, troops on a tile that falls drop in the river, and logs and rafts coming down jam on or strike its piers (less once braced or reinforced)".into()
         }
         BuildingFlag::Line if b.role == Role::Dam => {
             "Drawn straight across a river with a ford, three or four tiles deep ([ and ]); holds a reservoir that drowns the fords and low ground upstream; O opens the spillway for a flood downstream; it breaks if a tile over the river falls".into()

@@ -858,6 +858,11 @@ the measuring found, so a later look starts from here:
 - **Route search** is about 4% of a drill tick, so item 15 has little to
   win until something else makes searches dearer.
 
+Turn-taking came back on 2026-12-25 in another form ([Over a
+bridge](#over-a-bridge-in-full)): the waiters stand beside the way out
+instead of in it, and ranks close up on the deck, which is what makes it
+faster than pushing through.
+
 ## Advance in line in full
 
 ### What was wrong
@@ -1152,3 +1157,87 @@ deployed when they were 32 tiles off, stood formed in line facing them
 - The computer generals march in column already (their own rule) and do
   not use this order.
 
+## Over a bridge in full
+
+### What was wrong
+
+Mario, 2026-12-25, of two armies meeting on a bridge: "look at the
+pathfinding of the troops". Measured in a new stress scenario,
+`taking-turns` (six regiments a side, sent as a player sends them):
+regiments went onto a bridge from every side at once and stood inside
+each other (a third of the men on a 4-wide bridge with friends coming the
+other way, 13 to 18% in a fight), hung off its edge, and left half the
+deck empty.
+
+### What was built
+
+`SIM_VERSION` 133 (provisional), `gc_sim::passages`. A **passage** is a
+bridge's or a dam's deck, or the way under a gate: a middle line, a width
+and two mouths, found from the walkable grid whenever it changes. No unit
+number changed.
+
+1. **The way.** A route through a passage is laid along its middle, bends
+   and all: in square at the mouth, straight out at the far side until
+   the last rank is off it.
+2. **The width.** A regiment goes as many files wide as the deck holds
+   (four on a 3-wide bridge), with its ranks closed up by 40% while it is
+   on it. They open again when it is off, or when it fights.
+3. **The turn.** Regiments going the same way go one behind another, the
+   one with least of the way left first. The rest keep their ranks and
+   wait on the bank, out of the way of those coming out. One is waited
+   for only by those behind it on the same way, so no ring of regiments
+   can wait on each other.
+4. **Two ways at once.** When friends come the other way, each side keeps
+   to its right-hand half where the passage is 3 tiles wide or more.
+5. **Fighting.** Regiments behind a fight on the deck stand behind it
+   instead of walking into it.
+6. **Brigades.** Members leave their place in the brigade 16 tiles before
+   a mouth, so the brigade doesn't pull its wings over the water.
+7. **Drawing** (`gc_game::puppets`). The block on screen is bent along
+   the middle line of a bridge that bends.
+
+### Real use
+
+- **One regiment:** narrows on the way up, crosses at the deck's full
+  width, and takes its own shape again on the far side.
+- **An army, one way:** files over regiment by regiment without gaps.
+- **Two friendly armies:** two lanes, both moving.
+- **Two enemy armies:** the first regiments meet on the deck, front to
+  front; the rest stand behind them in order. Archers who can't get on
+  shoot from the bank.
+- **Big things** (engines, great beasts): take the middle and the whole
+  width; nobody shares the deck with them.
+- **Gates and dam walkways:** the same rules.
+- **A bridge that falls** under a column: the men on it wash up as
+  before, and those waiting go round by another bridge.
+- **Computer players** move by the same orders, so they queue and share
+  the deck without rules of their own.
+
+### What it measured
+
+Before and after, `STRESS=taking-turns` and the scenarios named:
+
+| Crossing | Time | Men inside another regiment |
+|---|---|---|
+| 4-wide bridge, one way | 26.5 s (was over 33 s) | 0% (was 7%) |
+| 3-wide bridge, one way | 26.0 s (was 32.5 s) | 0% (was 14%) |
+| 4-wide bridge, both ways | 26.9 s (was 38.0 s) | 0% (was 33%) |
+| 3-wide bridge, both ways | 28.1 s (was 35.5 s) | 1% (was 30%) |
+| Gate, both ways | 28.8 s (was 31.9 s) | 3% (was 17%) |
+| 4-wide bridge, a fight | | 1% (was 13%) |
+| 3-wide bridge, a fight | | 1% (was 18%) |
+| `gate` (200 soldiers) | 23.4 s (was 20.6 s) | |
+| `dam-walkway`, both ways | 36.3 s (was 35.2 s) | |
+| `bridge-flood-armies` | 35.8 s (was 34.3 s) | |
+| `army-bridge` (16 regiments, 2 wide) | 39.5 s (was 31.5 s) | |
+| `army-gate` (48 regiments, one gate) | 92.5 s (was 49.1 s) | |
+
+### What it does not do yet
+
+- A very big army through one narrow gate takes nearly twice as long as
+  when its regiments walked through each other. More gates, or a wider
+  bridge, are the answer in play.
+- At a gate about one man in seven brushes the post as his rank turns in
+  or out (one in three before).
+- Fords and narrow streets are not passages: there regiments still trail
+  and push as before.
