@@ -395,8 +395,8 @@ impl Running {
     /// Carry the flight `dt` seconds on; it ends by itself. A rejoining
     /// player has no opening.
     pub(crate) fn advance_opening(&mut self, dt: f32) {
-        let rejoining = self.online.is_some()
-            && (self.menu.net().catching_up() || self.menu.net().rejoin_progress().is_some());
+        // (Not `catching_up`, which a short stall sets for any joiner.)
+        let rejoining = self.online.is_some() && self.menu.net().rejoin_progress().is_some();
         let held = self.opening_held;
         let Some(opening) = &mut self.opening else {
             return;

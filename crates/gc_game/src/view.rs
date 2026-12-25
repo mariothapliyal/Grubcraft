@@ -180,10 +180,10 @@ impl Running {
             self.commander = false;
             return;
         }
-        // A Siege's title is shown while the field is.
+        // A Siege's title ages in the frames that draw it.
         // `GC_OPENING_AT` holds it too, for screenshots.
         let held = self.opening_held.is_some() && self.titles.settled();
-        if !held && !self.paused && !self.menu_open && self.post_game.is_none() {
+        if !held && !self.paused {
             self.titles.advance(dt);
         }
         // The unit viewer's camera orbits the model on show.

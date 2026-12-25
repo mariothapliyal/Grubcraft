@@ -454,13 +454,12 @@ impl Running {
             _ => None,
         };
 
-        // A Siege newly started opens with its flight: not one taken up
-        // again, watched or restaged, nor the second round of Play both sides.
-        let opening_hour = match &kind {
-            MatchKind::Battle(s)
-                if s.settings.mode == GameMode::Siege && s.settings.first_round.is_none() =>
-            {
-                Some(s.settings.time_of_day)
+        // A Siege newly started (not one taken up again, watched or
+        // restaged) has its title, and its flight too unless it is the
+        // second round of Play both sides.
+        let opening = match &kind {
+            MatchKind::Battle(s) if s.settings.mode == GameMode::Siege => {
+                Some((s.settings.time_of_day, s.settings.first_round.is_none()))
             }
             _ => None,
         };
@@ -498,8 +497,10 @@ impl Running {
         self.new_chronicle();
         if let Some(past) = past {
             self.take_in(past);
-        } else if let Some(hour) = opening_hour.filter(|_| self.opens) {
-            self.begin_opening(hour);
+        } else if let Some((hour, flight)) = opening.filter(|_| self.opens) {
+            if flight {
+                self.begin_opening(hour);
+            }
             self.siege_start_title(hour);
         }
         if let Some(note) = map_note {
@@ -569,7 +570,6 @@ impl Running {
             breaches,
             holding_names,
             titles,
-            keep_entered,
             opening,
             opens: _,
             opening_held: _,
@@ -767,7 +767,6 @@ impl Running {
         *breaches = Default::default();
         *holding_names = Default::default();
         titles.clear();
-        *keep_entered = false;
         *opening = None;
         *skip_release = None;
         *gate_swings = Default::default();

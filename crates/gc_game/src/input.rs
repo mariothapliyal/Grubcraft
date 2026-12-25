@@ -128,6 +128,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(f) => {
                 r.input.focused = f;
+                // A skipping click's release may never come.
+                r.skip_release = None;
                 // So are Alt (as in Alt+Tab), Shift and the rest: plates and
                 // orders must not go by a key nobody holds.
                 if !f {
@@ -1416,6 +1418,16 @@ impl Running {
         {
             self.skip_release = None;
             return true;
+        }
+        // Its release was lost if the button goes down again.
+        if let WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button,
+            ..
+        } = event
+            && self.skip_release == Some(*button)
+        {
+            self.skip_release = None;
         }
         if self.opening.is_none() || self.menu_open {
             return false;

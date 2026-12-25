@@ -7,14 +7,14 @@
 
 use std::collections::VecDeque;
 
+use gc_match::chronicle::SiegeFact;
 use gc_sim::events::Event;
-use gc_sim::siege::TAKE_TILES;
 use gc_ui::draw::{Color, DrawList, Rect, text_height, text_width, wrap};
 use gc_ui::lobby::TimeOfDay;
 use gc_ui::ui::theme;
 
+use crate::Running;
 use crate::siege_names::capital;
-use crate::{Running, from_fx_vec};
 
 /// Seconds a title takes to come in, stays, and takes to go.
 pub const TITLE_IN: f32 = 0.5;
@@ -43,6 +43,8 @@ pub struct Titles {
     /// The first is showing; its age in seconds is `age`.
     queue: VecDeque<(String, String)>,
     age: f32,
+    /// Whether the last frame drew it: it ages only while it is seen.
+    seen: bool,
 }
 
 impl Titles {
@@ -56,7 +58,7 @@ impl Titles {
 
     /// `dt` seconds go by.
     pub fn advance(&mut self, dt: f32) {
-        if self.queue.is_empty() {
+        if !std::mem::take(&mut self.seen) || self.queue.is_empty() {
             return;
         }
         self.age += dt;
@@ -68,10 +70,11 @@ impl Titles {
 
     /// Draw the title showing, if one is, its foot `foot` UI pixels down a
     /// screen `screen` wide and tall.
-    pub fn draw(&self, draw: &mut DrawList, screen: (i32, i32), foot: i32) {
+    pub fn draw(&mut self, draw: &mut DrawList, screen: (i32, i32), foot: i32) {
         let Some((big, small)) = self.queue.front() else {
             return;
         };
+        self.seen = true;
         if let Some((alpha, slide)) = title_at(self.age) {
             caption(draw, screen, foot, big, small, (alpha, alpha), slide as i32);
         }
@@ -190,17 +193,16 @@ impl Running {
         let Some(view) = self.world.siege_view() else {
             return;
         };
+        if self.world.verdict().is_some() {
+            return;
+        }
         let attacker = view.attacks(self.sandbox.side);
         let now = self.world.tick_count();
         let mut titles = Vec::new();
         for e in self.world.events() {
             match *e {
                 Event::BeaconLit { beacon, comes, .. } => {
-                    let dawn =
-                        (self.world.siege_beacons().get(usize::from(beacon))).is_some_and(|b| {
-                            b.setup.hour.is_some()
-                                && comes.saturating_sub(now) > b.setup.delay_ticks
-                        });
+                    let dawn = self.waits_for_dawn(beacon, comes);
                     titles.push(beacon_title(attacker, dawn));
                 }
                 Event::ReliefCame { regiments, .. } if regiments > 0 => {
@@ -215,17 +217,12 @@ impl Running {
                 _ => {}
             }
         }
-        if !self.keep_entered
-            && let Some(last) = self.world.holdings().iter().find(|h| h.last)
-        {
-            let at = from_fx_vec(last.at);
-            let reach = (TAKE_TILES + 2) as f32;
-            if (self.world.regiments.iter())
-                .any(|r| view.attacks(r.owner) && from_fx_vec(r.position).distance(at) <= reach)
-            {
-                self.keep_entered = true;
-                titles.push(keep_title(attacker, &self.last_objective_name()));
-            }
+        // The chronicle, which has taken this tick in, says when the
+        // attackers first got into the last objective.
+        let entered = (self.chronicle.siege_moments().iter().rev())
+            .find(|m| m.fact == SiegeFact::KeepEntered);
+        if entered.is_some_and(|m| m.tick == now) {
+            titles.push(keep_title(attacker, &self.last_objective_name()));
         }
         if !old_news {
             for (big, small) in titles {
@@ -348,9 +345,14 @@ mod tests {
         t.push("One".into(), "a".into());
         t.push("Two".into(), "b".into());
         assert_eq!(t.queue.front().unwrap().0, "One");
+        // Undrawn, it waits.
+        t.advance(100.0);
+        assert_eq!(t.age, 0.0);
+        t.seen = true;
         t.advance(TITLE_IN + TITLE_HOLD + TITLE_OUT + 0.01);
         assert_eq!(t.queue.front().unwrap().0, "Two");
         assert_eq!(t.age, 0.0);
+        t.seen = true;
         t.advance(100.0);
         assert!(t.queue.is_empty());
     }

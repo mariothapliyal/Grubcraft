@@ -13,7 +13,6 @@ use std::collections::VecDeque;
 
 use gc_ai::perception::v2;
 use gc_sim::events::{Event, VolleyId};
-use gc_sim::siege::TAKE_TILES;
 use gc_sim::structures::{Role, StructureHandle};
 use gc_sim::{MAX_PARTIES, PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitId, World};
 use glam::Vec2;
@@ -108,10 +107,6 @@ struct Last {
     foe: Option<RegimentHandle>,
 }
 
-/// Attackers this near the last objective, in tiles past its taking
-/// distance, are in it.
-const ENTER_SLACK: i32 = 2;
-
 /// Something a Siege would be told by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiegeFact {
@@ -159,6 +154,14 @@ struct Work {
     at: (i32, i32),
 }
 
+/// Seconds left on a clock ending at battle tick `end`, at a verdict
+/// given `since` ticks before battle tick `now`; `None` with no clock or
+/// none left.
+fn clock_left(end: Option<u32>, now: u32, since: u32) -> Option<u32> {
+    let left = end?.checked_sub(now.saturating_sub(since))?;
+    (left > 0).then_some(left / TICKS_PER_SECOND)
+}
+
 /// The chronicle of one match. Feed it every tick with [`Chronicle::observe`].
 #[derive(Clone, Default)]
 pub struct Chronicle {
@@ -189,6 +192,9 @@ pub struct Chronicle {
     siege: Vec<SiegeMoment>,
     /// The defenders' walls and gates, once listed.
     works: Option<Vec<Work>>,
+    /// Set once the Siege is decided, which ends its moments: the seconds
+    /// that were then left on its clock, if it had any to run.
+    decided: Option<Option<u32>>,
 }
 
 /// The regiment `h` in a list kept by slot, if that slot still holds it.
@@ -244,6 +250,15 @@ impl Chronicle {
         let Some(view) = world.siege_view() else {
             return;
         };
+        if self.decided.is_some() {
+            return;
+        }
+        // The deciding tick is still read; nothing after it is.
+        if let Some(v) = world.verdict() {
+            let clock = view.clock_end.filter(|_| !view.extra_time);
+            let since = tick.saturating_sub(v.tick);
+            self.decided = Some(clock_left(clock, world.battle_ticks(), since));
+        }
         let works = self.works.get_or_insert_with(|| {
             let Some(structures) = world.structures() else {
                 return Vec::new();
@@ -295,18 +310,16 @@ impl Chronicle {
             };
             self.siege.push(SiegeMoment { tick, fact });
         }
-        if !told(&self.siege, |f| matches!(f, SiegeFact::KeepEntered))
-            && let Some(last) = world.holdings().iter().find(|h| h.last)
-        {
-            let at = v2(last.at);
-            let reach = (TAKE_TILES + ENTER_SLACK) as f32;
-            if (world.regiments.iter())
-                .any(|r| view.attacks(r.owner) && v2(r.position).distance(at) <= reach)
-            {
-                let fact = SiegeFact::KeepEntered;
-                self.siege.push(SiegeMoment { tick, fact });
-            }
+        if !told(&self.siege, |f| matches!(f, SiegeFact::KeepEntered)) && world.in_the_keep() {
+            let fact = SiegeFact::KeepEntered;
+            self.siege.push(SiegeMoment { tick, fact });
         }
+    }
+
+    /// Seconds left on a decided Siege's clock when it was decided, if it
+    /// had a clock that had not run out.
+    pub fn siege_left(&self) -> Option<u32> {
+        self.decided.flatten()
     }
 
     /// A Siege's moments, in the order they happened.
@@ -570,6 +583,17 @@ impl Chronicle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clock_left_is_what_it_was_at_the_verdict() {
+        let s = TICKS_PER_SECOND;
+        assert_eq!(clock_left(Some(100 * s), 60 * s, 0), Some(40));
+        // Read later, it is no different.
+        assert_eq!(clock_left(Some(100 * s), 90 * s, 30 * s), Some(40));
+        assert_eq!(clock_left(Some(100 * s), 100 * s, 0), None);
+        assert_eq!(clock_left(Some(100 * s), 130 * s, 0), None);
+        assert_eq!(clock_left(None, 60 * s, 0), None);
+    }
 
     fn last(index: u32, owner: PlayerId, x: f32) -> Last {
         Last {
