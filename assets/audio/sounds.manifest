@@ -8,5 +8,5 @@ manifest = 1
 baker = gc_sfx 2
 clips = 100
 sources = synthesised; battle cries from assets-src/voices
-bank = 758d414c3cf96823d208ffacaad3a754
+bank = 843633711e59cc02cbf20e3bbfad723a
 bank_bytes = 3277114

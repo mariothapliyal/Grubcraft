@@ -47,6 +47,14 @@ pub enum Command {
     /// Which music theme plays ([`SoundId::theme`]); the old one fades out
     /// and the new one in.
     MusicTheme(u8),
+    /// The place it is all heard in, as [`Room`](crate::Room) has it: the
+    /// reverb glides to it.
+    Room {
+        size: u8,
+        bright: u8,
+        wet: u8,
+        echo: u8,
+    },
     /// Silence every sound effect now.
     StopEffects,
     /// Forget the sounds whose delay has not run out; those playing go on.
@@ -92,6 +100,17 @@ impl Command {
             Command::MusicTheme(v) => 7 | u64::from(v) << 8,
             Command::StopEffects => 5,
             Command::DropWaiting => 9,
+            Command::Room {
+                size,
+                bright,
+                wet,
+                echo,
+            } => {
+                10 | u64::from(size) << 8
+                    | u64::from(bright) << 16
+                    | u64::from(wet) << 24
+                    | u64::from(echo) << 32
+            }
         }
     }
 
@@ -120,6 +139,12 @@ impl Command {
             7 => Command::MusicTheme(byte(8)),
             5 => Command::StopEffects,
             9 => Command::DropWaiting,
+            10 => Command::Room {
+                size: byte(8),
+                bright: byte(16),
+                wet: byte(24),
+                echo: byte(32),
+            },
             _ => return None,
         })
     }
@@ -219,6 +244,12 @@ mod tests {
             Command::MusicTheme(4),
             Command::StopEffects,
             Command::DropWaiting,
+            Command::Room {
+                size: 1,
+                bright: 200,
+                wet: 3,
+                echo: 255,
+            },
         ];
         for c in all {
             assert_eq!(Command::unpack(c.pack()), Some(c));

@@ -1,8 +1,8 @@
 //! Mixes a sound log (`GC_SOUND_LOG`, see `Audio::log`) to a WAV file: what
 //! the game would have played.
 //!
-//! `cargo run --release -p gc_audio --example render_log -- BANK LOG OUT.wav [FROM TO]`
-//! (seconds of the log to keep).
+//! `cargo run --release -p gc_audio --example render_log -- BANK[,UNDER] LOG OUT.wav [FROM TO]`
+//! (seconds of the log to keep). UNDER is a bank the first is laid over.
 
 use gc_audio::mixer::Mixer;
 use gc_audio::queue::{Command, channel};
@@ -17,8 +17,11 @@ const BLOCK: usize = 480;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let seconds = |i: usize, or: f64| args.get(i).map_or(or, |v| v.parse().expect("seconds"));
-    let blob: &'static [u8] = std::fs::read(&args[0]).expect("bank").leak();
-    let bank = Bank::parse(blob).expect("bank");
+    let banks = args[0].split(',').map(|path| {
+        let blob: &'static [u8] = std::fs::read(path).expect("bank").leak();
+        Bank::parse(blob).expect("bank")
+    });
+    let bank = banks.reduce(|over, under| over.over(under)).expect("bank");
     let log = std::fs::read_to_string(&args[1]).expect("log");
     let mut lines = log.lines().filter_map(|line| {
         let (at, word) = line.split_once(' ')?;

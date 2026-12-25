@@ -4,6 +4,7 @@ use crate::bank::Bus;
 use crate::bank::{Bank, BankError, SoundId};
 use crate::mixer::{Meter, Mixer};
 use crate::queue::{Command, DELAY_STEP, Producer, channel};
+use crate::reverb::Room;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use std::cell::{Cell, RefCell};
@@ -235,6 +236,16 @@ impl Audio {
     /// 0 stops the music.
     pub fn set_music_volume(&self, volume: f32) {
         self.send(Command::MusicVolume(to_byte(volume)));
+    }
+
+    /// The place the match is heard in now; the mixer glides to it.
+    pub fn set_room(&self, room: Room) {
+        self.send(Command::Room {
+            size: to_byte(room.size),
+            bright: to_byte(room.bright),
+            wet: to_byte(room.wet),
+            echo: to_byte(room.echo),
+        });
     }
 
     /// Switch the music to theme `theme` ([`SoundId::theme`]): the old one
