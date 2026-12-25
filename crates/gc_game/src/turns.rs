@@ -34,7 +34,7 @@ impl Running {
     pub(crate) fn play_match(&mut self, now: Instant, game_dt: Duration) -> u32 {
         if self.loading.is_some() {
             // The others hear from this machine while it makes its match.
-            self.menu.net().pump(now);
+            self.menu.net().pump();
             return 0;
         }
         if self.winding() {
@@ -411,7 +411,7 @@ impl Running {
         if (self.online.as_mut()).is_some_and(crate::online::Online::settled) {
             lan.loaded(Ok(()));
         }
-        lan.pump(now);
+        lan.pump();
         let events = lan.match_events();
         let in_match = lan.in_match();
         let now_ms = self.now_ms();
@@ -539,7 +539,7 @@ impl Running {
         // so that the next can be started the moment it is done.
         while let Some(o) = &mut self.online
             && o.turns.len() < TURNS_AHEAD
-            && let Some(turn) = self.menu.net().next_turn(now)
+            && let Some(turn) = self.menu.net().next_turn()
         {
             o.turns.push_back(turn);
         }

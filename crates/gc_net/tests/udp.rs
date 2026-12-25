@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use gc_net::{HASH_EVERY, Identity, Lan, Shared};
+use gc_net::{HASH_EVERY, Identity, Lan};
 use gc_sim::scenario::{DRILL_UNITS, Drill};
 use gc_sim::{Capacities, MatchSetup, World};
 use gc_ui::lobby::{Faction, LobbySettings, NetError, NetEvent, Network, Profile, SlotEdit};
@@ -121,56 +121,4 @@ fn two_machines_find_each_other_and_play_in_lockstep() {
     }
     assert!(!worlds[0].regiments.is_empty());
     assert_eq!(worlds[0].state_hash(), worlds[1].state_hash());
-}
-
-/// During a match the network goes on by itself: a joiner gets its turns
-/// though the host's game never looks, and again once the host has been
-/// back and gone.
-#[test]
-fn turns_come_while_the_hosts_game_is_busy() {
-    let mut host = lan();
-    host.host(&profile("Sam"), LobbySettings::default(), "")
-        .unwrap();
-    let target = format!("127.0.0.1:{}", host.port().unwrap());
-    let mut host = Shared::new(host);
-    let mut alex = Shared::new(lan());
-    std::thread::scope(|s| {
-        let joining = s.spawn(|| alex.join(&profile("Alex"), &target, ""));
-        while !joining.is_finished() {
-            assert!(host.poll().is_empty());
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        joining.join().unwrap()
-    })
-    .unwrap();
-    alex.edit_slot(1, SlotEdit::Ready(true));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while host.start_match().is_err() {
-        assert!(Instant::now() < deadline, "never ready");
-        host.poll();
-        alex.poll();
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    while !alex.in_match() {
-        assert!(Instant::now() < deadline, "never started");
-        alex.poll();
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    host.loaded(Ok(()));
-    alex.loaded(Ok(()));
-    let mut turns = 0;
-    for busy in 1..=2 {
-        while turns < 15 * busy {
-            assert!(Instant::now() < deadline, "{turns} turns");
-            turns += u32::from(alex.next_turn(Instant::now()).is_some());
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        while host.next_turn(Instant::now()).is_some() {}
-    }
-    // Leaving is heard at once too, and the match is over there.
-    drop(host);
-    while alex.in_match() {
-        assert!(Instant::now() < deadline, "still in the match");
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }

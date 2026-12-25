@@ -249,7 +249,7 @@ impl Match {
         while self.net.now() < end {
             self.net.advance(STEP);
             let now = self.net.now();
-            for i in 0..self.lans.len() {
+            for (i, last) in last.iter_mut().enumerate() {
                 self.lans[i].pump(now);
                 if i == 0 && now < free {
                     continue;
@@ -260,8 +260,8 @@ impl Match {
                 if i == 0 {
                     free = now + rest;
                 } else {
-                    longest = longest.max(now - last[i]);
-                    last[i] = now;
+                    longest = longest.max(now - *last);
+                    *last = now;
                 }
                 self.recorders[i].tick(&mut self.worlds[i], &turn.orders);
                 if let Some(hash) = self.recorders[i].hash_now() {
