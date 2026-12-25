@@ -49,7 +49,7 @@ impl Running {
         let viewer = self.sandbox.side;
         let (prev, alpha, world, parties) =
             (&self.prev_positions, self.alpha, &self.world, &self.parties);
-        let decks = &self.decks;
+        let standing = standing!(self);
         let banners = world
             .regiments
             .iter()
@@ -59,9 +59,9 @@ impl Running {
             .filter_map(|r| {
                 let model = banner_model(r.morale)?;
                 let (pos, facing) = drawn_pose(prev, alpha, &r);
-                // On a bridge, planted in its deck.
-                let ground = ground_of(map, pos);
-                let foot = ground + decks.raise(pos, ground);
+                // On a bridge, planted in its deck; on a frozen river, in
+                // the ice.
+                let foot = standing.height(pos);
                 let turn = scenery::turn_of(facing);
                 let team = color_of(parties, r.owner);
                 let tint = match r.morale {
@@ -91,7 +91,7 @@ impl Running {
                 (!self.commander && (self.reveal_all || world.sees(viewer, h)))
                     .then(|| drawn_pose(prev, alpha, &r))
             },
-            |p| ground_of(map, p),
+            |p| standing.height(p),
         );
         let mut banners: Vec<scenery::Extra> = banners.chain(carried).collect();
         if let Some(art) = self.art.as_mut() {
@@ -99,7 +99,11 @@ impl Running {
                 let Some((model, prop)) = props.banner(b) else {
                     return true;
                 };
-                let ground = self.heightmap.drawn_height(prop.pos.x, prop.pos.y);
+                let ground = standing.base(prop.pos);
+                let prop = Prop {
+                    lift: b.at.y - ground,
+                    ..prop
+                };
                 !props::put(art, model, prop, ground)
             });
             for p in self.aftermath.planted(viewer_of_standards) {
@@ -118,16 +122,15 @@ impl Running {
                     );
                 }
             }
-            let t = world.terrain();
             let (reveal, fog) = (self.reveal_all, &self.fog);
             if let Some(model) = props.raft {
                 let rafts = world.flood().rivers().debris_seen();
                 for (at, way, y) in river_debris::rafts(
                     rafts,
-                    |p| river_debris::surface(map, t, p),
+                    |p| standing.water_surface(crate::from_fx_vec(p)),
                     |tile| reveal || fog.sees_tile(tile),
                 ) {
-                    let ground = self.heightmap.drawn_height(at.x, at.y);
+                    let ground = standing.base(at);
                     let prop = Prop {
                         facing: way,
                         lift: y - ground,
@@ -138,7 +141,6 @@ impl Running {
             }
         }
         let logs = {
-            let t = world.terrain();
             let (reveal, fog) = (self.reveal_all, &self.fog);
             river_debris::extras(
                 world
@@ -146,7 +148,7 @@ impl Running {
                     .rivers()
                     .debris_seen()
                     .filter(move |p| props.raft.is_none() || p.kind != Kind::Raft),
-                move |p| river_debris::surface(map, t, p),
+                move |p| standing.water_surface(crate::from_fx_vec(p)),
                 self.scenery.height_of(river_debris::LOG_MODEL),
                 move |tile| reveal || fog.sees_tile(tile),
             )
@@ -181,6 +183,7 @@ impl Running {
                 .chain(piled)
                 .chain(hamlets),
         );
+        self.scenery.set_spend(self.quality().spend);
         let (instances, batches) = self.scenery.frame(focus, distance, !self.commander, cull);
         self.renderer.set_scenery_frame(instances, batches);
         // The shade the trees, rocks and buildings near the camera leave in

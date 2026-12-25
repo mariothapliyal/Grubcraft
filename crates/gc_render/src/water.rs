@@ -101,6 +101,9 @@ struct WaterMap {
     /// How silted each risen tile is, and when that was last worked out.
     silt: Vec<f32>,
     settled: Instant,
+    /// Whether the GPU's levels, and its state of each tile, wait for the
+    /// next look to be sent.
+    stale: (bool, bool),
     /// The ice and its holes.
     ice: Vec<WaterTile>,
     /// The channels' water, over the line, where there is any.
@@ -457,6 +460,7 @@ impl Water {
             low: vec![0.0; n],
             silt: vec![0.0; n],
             settled: Instant::now(),
+            stale: (false, false),
             ice: vec![WaterTile::default(); n],
             channels: vec![None; n],
             dug: vec![(0, false); n],
@@ -471,24 +475,24 @@ impl Water {
     }
 
     /// All that the game `said` of the map's water, over a new surface.
-    pub fn catch_up(&mut self, queue: &wgpu::Queue, said: &WaterSaid) {
+    pub fn catch_up(&mut self, said: &WaterSaid) {
         if said.rise.is_some() {
-            self.set_rise(queue, said.rise.as_deref());
+            self.set_rise(said.rise.as_deref());
         }
         if said.low.is_some() {
-            self.set_low(queue, said.low.as_deref());
+            self.set_low(said.low.as_deref());
         }
         if said.tiles.is_some() {
-            self.set_tiles(queue, said.tiles.as_deref());
+            self.set_tiles(said.tiles.as_deref());
         }
         if !said.channels.is_empty() {
-            self.set_channels(queue, &said.channels);
+            self.set_channels(&said.channels);
         }
     }
 
     /// How far the rivers raise each tile's water: as
     /// [`Renderer::set_river_water`](crate::Renderer::set_river_water) takes it.
-    pub fn set_rise(&mut self, queue: &wgpu::Queue, values: Option<&[u8]>) {
+    pub fn set_rise(&mut self, values: Option<&[u8]>) {
         if let Some(m) = &mut self.map {
             let before = m.rise.clone();
             take(&mut m.rise, values);
@@ -496,33 +500,33 @@ impl Water {
             for ((silt, &was), &now) in m.silt.iter_mut().zip(&before).zip(&m.rise) {
                 *silt = (*silt + (now - was).abs() / SILT_STIRS).min(1.0);
             }
-            m.upload_levels(queue);
-            m.upload_state(queue);
+            m.stale.0 = true;
+            m.stale.1 = true;
         }
     }
 
     /// How far the rivers run below their level, the same way.
-    pub fn set_low(&mut self, queue: &wgpu::Queue, values: Option<&[u8]>) {
+    pub fn set_low(&mut self, values: Option<&[u8]>) {
         if let Some(m) = &mut self.map {
             take(&mut m.low, values);
-            m.upload_levels(queue);
+            m.stale.0 = true;
         }
     }
 
     /// The ice and the holes in it, one a tile; `None` for none.
-    pub fn set_tiles(&mut self, queue: &wgpu::Queue, tiles: Option<&[WaterTile]>) {
+    pub fn set_tiles(&mut self, tiles: Option<&[WaterTile]>) {
         let Some(m) = &mut self.map else { return };
         match tiles {
             Some(t) if t.len() == m.ice.len() => m.ice.copy_from_slice(t),
             Some(_) => return,
             None => m.ice.fill(WaterTile::default()),
         }
-        m.upload_state(queue);
+        m.stale.1 = true;
     }
 
     /// The dug channels that hold water. It lies in the ditch the ground is
     /// cut to, so nothing shows until `Renderer::set_ground_cuts` has cut it.
-    pub fn set_channels(&mut self, queue: &wgpu::Queue, channels: &[ChannelWater]) {
+    pub fn set_channels(&mut self, channels: &[ChannelWater]) {
         let Some(m) = &mut self.map else { return };
         m.channels.fill(None);
         m.dug.fill((0, false));
@@ -558,8 +562,8 @@ impl Water {
                 m.dug[i] = (255, m.dug[i].1 || c.iced);
             }
         }
-        m.upload_levels(queue);
-        m.upload_state(queue);
+        m.stale.0 = true;
+        m.stale.1 = true;
     }
 
     /// Pick this frame's blocks: those with water over their lowest ground
@@ -567,7 +571,12 @@ impl Water {
     pub fn look(&mut self, queue: &wgpu::Queue, view_proj: Mat4, eye: Vec3, line: f32) {
         self.drawn = [0; QUADS.len()];
         let Some(m) = &mut self.map else { return };
-        if m.settled.elapsed().as_secs_f32() > SILT_EVERY && m.settle() {
+        m.stale.1 |= m.settled.elapsed().as_secs_f32() > SILT_EVERY && m.settle();
+        let (levels, state) = std::mem::take(&mut m.stale);
+        if levels {
+            m.upload_levels(queue);
+        }
+        if state {
             m.upload_state(queue);
         }
         let planes = crate::frustum_planes(view_proj);

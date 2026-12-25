@@ -255,6 +255,17 @@ fn wt_cracks(p: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(near.y - near.x, own);
 }
 
+// How open the ice is that something heavy went through: a ragged hole, not
+// the tiles the rules break, with a few plates of it still afloat.
+fn wt_broken(xz: vec2<f32>) -> f32 {
+    let bend = vec2<f32>(vnoise(xz * 1.1), vnoise(xz.yx * 1.1 + 17.0)) - 0.5;
+    let chip = vec2<f32>(vnoise(xz * 3.9 + 5.0), vnoise(xz.yx * 3.9 + 29.0)) - 0.5;
+    let open = smoothstep(0.42, 0.50, wt_state(xz + bend * 1.5 + chip * 0.6).g);
+    let plate = wt_cracks(xz * 0.75 + bend * 0.25);
+    let afloat = smoothstep(0.07, 0.10, plate.x) * step(0.66, plate.y);
+    return open * (1.0 - afloat);
+}
+
 // What the water mirrors: the sky and its clouds, or the banks, their trees and
 // the hills, found by following the ray over the height map. (Not the soldiers
 // and buildings: they are not in any map.)
@@ -446,7 +457,10 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
 
     // Ice: a cold winter's in the shallows, or as thick as the rules say.
     var frozen = g.sky_top.w * (1.0 - smoothstep(0.30, 0.46, w.depth + (still.height - 0.5) * 0.12));
-    frozen = max(frozen, smoothstep(0.35, 0.65, state.r + (vnoise(xz * 1.9) - 0.5) * 0.3)) * (1.0 - smoothstep(0.3, 0.6, state.g));
+    frozen = max(frozen, smoothstep(0.35, 0.65, state.r + (vnoise(xz * 1.9) - 0.5) * 0.3));
+    if state.g > 0.004 {
+        frozen *= 1.0 - wt_broken(xz);
+    }
     if frozen > 0.002 {
         // (The copy to read is worked out: no differences inside a branch.)
         let lod = log2(max(pixel * f32(textureDimensions(water_waves).x), 1e-3));
