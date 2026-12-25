@@ -857,7 +857,9 @@ impl Marshal {
         // A Siege's defender fights at its works and no further: chasing a
         // beaten attacker to its camp, it gave its walls up and won by
         // keeping the attackers in their own base.
-        let line: Option<Vec<Vec2>> = s.defending().then(|| held_ground(s).collect());
+        let line: Option<Vec<Vec2>> = s
+            .defending()
+            .then(|| held_ground(s).map(|h| v2(h.at)).collect());
         let there = |p: Vec2| {
             stand.is_none_or(|at| p.distance(at) <= BATTLE_REACH)
                 && (line.as_ref()).is_none_or(|l| l.iter().any(|at| p.distance(*at) <= LEASH))
@@ -2313,8 +2315,7 @@ impl Marshal {
         // or at a building or ramp it is putting up, kills what comes up
         // behind the army (workers above all): its breakers see to those
         // first, while the army is about.
-        let kept: Vec<Vec2> = (s.world.holdings().iter())
-            .filter(|h| h.kind.is_ground() && friendly(s, h.holder))
+        let kept: Vec<Vec2> = held_ground(s)
             .map(|h| v2(h.at))
             .chain(going_up(s))
             .collect();
@@ -3014,25 +3015,19 @@ fn draws_off(s: &Sense) -> bool {
 }
 
 /// The supply a besieger storms its next ground with, `waited` minutes
-/// after it might have gone (see [`Marshal::decide`]).
+/// after it might have gone (see [`Marshal::decide`]): its level's share
+/// of [`STORM_SHARE`].
 fn besieging_wave(s: &Sense, waited: f32) -> f32 {
-    let held = siege_ground(s).is_some_and(|h| h.holder.is_some());
-    let Some(bank) = s
-        .world
-        .bank(s.party)
-        .filter(|_| held && waited < STORM_PATIENCE)
-    else {
+    let gathers = waited < STORM_PATIENCE && siege_ground(s).is_some_and(|h| h.holder.is_some());
+    let Some(bank) = s.world.bank(s.party).filter(|_| gathers) else {
         return FIRST_WAVE;
     };
-    (STORM_SHARE * bank.supply_cap as f32).max(FIRST_WAVE)
+    (STORM_SHARE * s.plan.pace.wave * bank.supply_cap as f32).max(FIRST_WAVE)
 }
 
 /// The ground its side holds in a Siege.
-fn held_ground<'a>(s: &Sense<'a>) -> impl Iterator<Item = Vec2> + use<'a> {
-    let (view, party) = (s.view, s.party);
-    (s.world.holdings().iter())
-        .filter(move |h| h.kind.is_ground() && h.holder.is_some_and(|p| !view.rival(party, p)))
-        .map(|h| v2(h.at))
+fn held_ground<'a>(s: &'a Sense) -> impl Iterator<Item = &'a gc_sim::siege::Holding> + Clone {
+    (s.world.holdings().iter()).filter(|h| h.kind.is_ground() && friendly(s, h.holder))
 }
 
 /// The supply in fighters it waits for before setting out: a wave that
@@ -3405,7 +3400,7 @@ fn dares_retake(s: &Sense, army: &[&Seen], at: Vec2) -> bool {
 fn siege_rally(s: &Sense) -> Option<Vec2> {
     let siege = s.world.siege_view()?;
     let holdings = s.world.holdings();
-    let held = || (holdings.iter()).filter(|h| friendly(s, h.holder) && h.kind.is_ground());
+    let held = || held_ground(s);
     let nearest = |to: Vec2| {
         move |a: &&gc_sim::siege::Holding, b: &&gc_sim::siege::Holding| {
             v2(a.at).distance(to).total_cmp(&v2(b.at).distance(to))

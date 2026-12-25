@@ -41,9 +41,10 @@ const THINK: u32 = 5 * TICKS_PER_SECOND;
 const LOTS: u32 = 3;
 /// Grub it keeps back beyond what it saves for before buying Marrow.
 const GRUB_SPARE: u32 = 400;
-/// Selling Marrow: with more than this banked and less Grub than
+/// Selling Marrow: with this many times what its level keeps of it
+/// ([`Strategy::marrow_enough`](super::super::strategy::Strategy::marrow_enough)) banked and less Grub than
 /// [`GRUB_SHORT`].
-const MARROW_PILED: u32 = 1_800;
+const MARROW_PILED: u32 = 3;
 const GRUB_SHORT: u32 = 150;
 /// A gift: with this much Grub banked, at most every this long.
 const GIFT_GRUB: u32 = 600;
@@ -130,7 +131,8 @@ impl Steward {
         }
         let spare = bank.grub.saturating_sub(self.ledger.saving.0);
         let buy = trades && self.wants_marrow(s, look) && spare >= GRUB_SPARE + 100;
-        let sell = trades && bank.marrow >= MARROW_PILED && bank.grub < GRUB_SHORT;
+        let sell =
+            trades && bank.marrow >= MARROW_PILED * s.plan.marrow_enough && bank.grub < GRUB_SHORT;
         // Hiring or a rumour, done at once with a regiment there.
         let errand = self.errand(s, look, k, spare, &bank);
         let mut visit = false;

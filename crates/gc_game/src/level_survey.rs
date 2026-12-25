@@ -176,12 +176,12 @@ pub(crate) fn meet(
                     "  {}s lost {} at {:.0},{:.0} by {:?}",
                     t / TICKS_PER_SECOND,
                     name(*unit),
-                    p.x.raw() >> 16,
-                    p.y.raw() >> 16,
+                    p.x.floor_int(),
+                    p.y.floor_int(),
                     by.map(|r| (
                         r.owner,
                         name(r.unit),
-                        (r.position - *p).length().raw() >> 16
+                        (r.position - *p).length().floor_int()
                     ))
                 );
             }
@@ -269,8 +269,8 @@ pub(crate) fn meet(
                 "  {} p{} {:.0},{:.0}",
                 real.data.buildings[usize::from(b.building)].name(),
                 b.owner,
-                c.x.raw() >> 16,
-                c.y.raw() >> 16
+                c.x.floor_int(),
+                c.y.floor_int()
             );
         }
     }

@@ -1337,7 +1337,7 @@ pub(crate) mod tests {
             // These as a Veteran has them.
             "works" => plan.fortifies = veteran.fortifies,
             "scouting" => plan.scouting = veteran.scouting,
-            "workers" => plan.workers_percent = 85,
+            "workers" => plan.workers_percent = veteran.workers_percent,
             "producers" => plan.producers_per_tier = veteran.producers_per_tier,
             "expanding" => plan.expand_percent = veteran.expand_percent,
             // These as a General has them.

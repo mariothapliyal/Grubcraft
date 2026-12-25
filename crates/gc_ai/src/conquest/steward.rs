@@ -46,7 +46,7 @@ use super::strategy::{Early, Fortify};
 use super::{marshal, menders, pace, placing, sovereign, spymaster};
 use crate::cost::{Planner, timed};
 use crate::orders::Hands as Clicks;
-use crate::perception::{Class, Seen, to_fx, to_fx_vec, v2};
+use crate::perception::{Class, Seen, segment_distance, to_fx, to_fx_vec, v2};
 
 /// Ticks between looks.
 const THINK_TICKS: u32 = TICKS_PER_SECOND / 2;
@@ -319,12 +319,6 @@ impl Mine {
     }
 }
 
-/// How far `p` is from the straight way from `a` to `b`.
-fn off_line(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let along = ((p - a).dot(b - a) / (b - a).length_squared().max(1.0)).clamp(0.0, 1.0);
-    p.distance(a + (b - a) * along)
-}
-
 /// How far `p` is from the edge of the footprint at `tile`, `size` across
 /// and deep, in tiles (0 inside it).
 fn gap(tile: (i32, i32), size: (u8, u8), p: Vec2) -> f32 {
@@ -400,12 +394,12 @@ impl Steward {
         self.busy.retain(|&(_, _, t)| s.now <= t + reaction);
         self.mends
             .retain(|&(_, t)| s.now < t + reaction + SENT_TICKS);
-        // What it saved for at its last think (a building, the next tier):
-        // the army it trains first while arming, before the build and the
-        // tier up that set it again, keeps it back too.
         if let Some(levy) = &s.plan.pace.levy {
             self.leave.grow(levy, s.now);
         }
+        // What it saved for at its last think (a building, the next tier):
+        // the army it trains first while arming, before the build and the
+        // tier up that set it again, keeps it back too.
         let saved = std::mem::take(&mut self.ledger.saving);
         self.ledger.tier = look.tier;
 
@@ -1713,7 +1707,9 @@ impl Steward {
             .filter(|&p| {
                 hubs.iter().any(|&h| {
                     h.distance(p) <= EXPAND_REACH
-                        && guarded.iter().all(|&g| off_line(g, h, p) > CAMP_WAKES)
+                        && guarded
+                            .iter()
+                            .all(|&g| segment_distance(g, h, p) > CAMP_WAKES)
                 })
             })
             .collect();
@@ -1904,16 +1900,11 @@ impl Steward {
         // it holds back for could be a long time coming).
         let choosy =
             bank.supply_used as f32 >= CHOOSY_FROM * marshal::supply_ceiling(s, bank) as f32;
-        for (k, share) in mix.iter_mut().enumerate() {
-            let trained = (s.kit.units.iter())
-                .filter(|u| u.fighter && u.unit.tier <= look.tier && !is_breaker(u))
-                .filter(|u| class_of(s, u.id) == Some(k))
-                .any(|u| {
-                    (look.mine.iter())
-                        .any(|m| m.finished() && s.world.trains(s.party, m.view.building, u.id))
-                });
-            if choosy && !trained {
-                *share = 0.0;
+        if choosy {
+            for (k, share) in mix.iter_mut().enumerate() {
+                if !trains_class(s, look, k) {
+                    *share = 0.0;
+                }
             }
         }
         let all: f32 = mix.iter().sum();
@@ -1970,10 +1961,9 @@ impl Steward {
                 if is_breaker(u) {
                     return if want_breaker && !besieger { 1.0 } else { -1.0 };
                 }
-                let Some(info) = s.view.units.get(usize::from(u.id)) else {
+                let Some(k) = class_of(s, u.id) else {
                     return -1.0;
                 };
-                let k = class_slot(info.class);
                 mix[k] - tally.by_class[k] as f32 / total
             };
             // The class it is shortest of first, the higher tier first
@@ -2248,6 +2238,18 @@ fn class_of(s: &Sense, u: UnitId) -> Option<usize> {
     (s.view.units.get(usize::from(u))).map(|info| class_slot(info.class))
 }
 
+/// Whether its buildings train a fighter of class slot `k` that isn't a
+/// breaker.
+fn trains_class(s: &Sense, look: &Look, k: usize) -> bool {
+    (s.kit.units.iter())
+        .filter(|u| u.fighter && u.unit.tier <= look.tier && !is_breaker(u))
+        .filter(|u| class_of(s, u.id) == Some(k))
+        .any(|u| {
+            (look.mine.iter())
+                .any(|m| m.finished() && s.world.trains(s.party, m.view.building, u.id))
+        })
+}
+
 /// A siege engine or artillery: what knocks buildings down.
 fn is_breaker(u: &KitUnit) -> bool {
     matches!(
@@ -2281,5 +2283,6 @@ fn free_bloodseep(s: &Sense, look: &Look) -> bool {
 /// Whether its army is smaller than its level ever means to have (see
 /// [`super::pace::Pace::least_army`]).
 fn in_danger(s: &Sense, look: &Look) -> bool {
-    s.kit.supply_of(look.army.iter().copied()) < s.plan.pace.least_army(s.now)
+    let least = s.plan.pace.least_army(s.now);
+    least > 0.0 && s.kit.supply_of(look.army.iter().copied()) < least
 }

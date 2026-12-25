@@ -226,17 +226,17 @@ pub fn army_of<'a>(s: &'a Sense, owner: u8) -> impl Iterator<Item = &'a Seen> + 
 /// steady player would have by now. Weighed against the two regiments it
 /// had met, an attack on six looked a sure thing.
 pub fn likely_army<'a>(s: &'a Sense, owner: u8) -> Vec<&'a Seen> {
-    let known: Vec<&Seen> = army_of(s, owner).collect();
-    let supply = s.kit.supply_of(known.iter().copied());
+    let mut army: Vec<&Seen> = army_of(s, owner).collect();
+    let mut supply = s.kit.supply_of(army.iter().copied());
     if !s.plan.reckons || supply <= 0.0 {
-        return known;
+        return army;
     }
     let likely = super::pace::steady_army(s.now);
-    let mut army = known.clone();
-    let mut reckoned = supply;
-    for r in known.iter().cycle() {
-        reckoned += s.kit.supply_of([*r]);
-        if reckoned > likely {
+    let known = army.len();
+    for i in 0.. {
+        let r = army[i % known];
+        supply += s.kit.supply_of([r]);
+        if supply > likely {
             break;
         }
         army.push(r);

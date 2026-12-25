@@ -134,8 +134,7 @@ impl Pace {
         if self.levy.is_some() {
             return 0.0;
         }
-        let veteran = Pace::of(Difficulty::Veteran).levy;
-        veteran.map_or(0.0, |l| (self.least * l.between(0, now)).min(LEAST_MOST))
+        (self.least * veteran_raised(now)).min(LEAST_MOST)
     }
 
     /// The ticks it rests between attacks.
@@ -147,8 +146,13 @@ impl Pace {
 /// The supply in fighters a steady player opposite likely has at tick
 /// `now`, having lost some on the way: most of what a Veteran has raised.
 pub fn steady_army(now: u32) -> f32 {
-    let veteran = Pace::of(Difficulty::Veteran).levy;
-    veteran.map_or(0.0, |l| (STEADY_SHARE * l.between(0, now)).min(STEADY_MOST))
+    (STEADY_SHARE * veteran_raised(now)).min(STEADY_MOST)
+}
+
+/// The supply in fighters a Veteran has leave to raise by tick `now`.
+fn veteran_raised(now: u32) -> f32 {
+    let levy = Pace::of(Difficulty::Veteran).levy;
+    levy.map_or(0.0, |l| l.between(0, now))
 }
 
 /// The leave to train it has built up under its [`Levy`].
