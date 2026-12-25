@@ -376,8 +376,9 @@ fn release_of(name: &str) -> f32 {
         // A gun or a lance of light kicks at once.
         "Crossbow Auditors" | "Prism Lancers" | "The Refractor" => 0.15,
         "Ishibiya" => 0.83,
-        "Shellbacks" | "Monolith" => 0.6,
-        "Lantern Wraiths" | "Broodmother Bulk" | "Fire Spirit" | "Spitters" | "Skyglass" => 0.55,
+        "Shellbacks" | "Marrow Golem" | "Monolith" => 0.6,
+        "Lantern Wraiths" | "Broodmother Bulk" | "Fire Spirit" | "Spitters" | "Bile Toad"
+        | "Skyglass" => 0.55,
         "War Kite" | "Mausoleum Engine" => 0.45,
         _ => 0.5,
     }

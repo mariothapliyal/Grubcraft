@@ -79,24 +79,25 @@ fn blade_growth(xz: vec2<f32>, h0: f32, eco: vec4<f32>) -> f32 {
 fn vs_blade(@builtin(vertex_index) vi: u32, @location(0) patch_at: vec4<f32>) -> BladeOut {
     var out: BladeOut;
     out.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
-    // patch_at: the corner (tiles), the vertices a blade has, the patch's side.
+    // patch_at: the corner (tiles), the vertices a blade has, the share of the
+    // blades this preset draws.
     let verts = u32(patch_at.z);
     let id = vi / verts;
     let corner = vi % verts;
     let r = blade_random(vec3<u32>(vec2<u32>(patch_at.xy), id));
-    var xz = patch_at.xy + r.xy * patch_at.w;
+    var xz = patch_at.xy + r.xy * PATCH_SIDE;
     // Two in three blades grow in tufts, which stand anywhere in the patch
     // (on a grid, however strayed, they would show rows), tight or loose.
     let tuft = blade_random(vec3<u32>(vec2<u32>(patch_at.xy), 77777u + id % TUFTS));
     if r.w < 0.66 {
         let spread = (r.xy - 0.5) * (r.xy - 0.5) * sign(r.xy - 0.5) * 4.0;
-        xz = patch_at.xy + tuft.xy * patch_at.w + spread * mix(0.12, 0.5, tuft.z);
+        xz = patch_at.xy + tuft.xy * PATCH_SIDE + spread * mix(0.12, 0.5, tuft.z);
     }
 
     let h0 = height_at(xz);
     let eye = distance(g.camera_pos.xyz, vec3<f32>(xz.x, h0, xz.y));
     // Fewer and wider with distance, by the blade's own number, so none pops.
-    let order = (f32(id) + 0.5) / BLADES_NEAR;
+    let order = (f32(id) + 0.5) / (BLADES_NEAR * patch_at.w);
     let share = min(1.0, pow(BLADE_FULL / max(eye, 1.0), 1.6)) * (1.0 - smoothstep(0.75 * BLADE_REACH, BLADE_REACH, eye));
     let stand = 1.0 - smoothstep(0.75 * share, share, order);
     if stand <= 0.0 {

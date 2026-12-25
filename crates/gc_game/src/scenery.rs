@@ -23,6 +23,7 @@ use gc_platform::logln;
 use gc_render::{
     Cull, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
 };
+use gc_sim::Cover;
 use glam::{Vec2, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -473,6 +474,29 @@ fn clear_radius(site: Site) -> i32 {
     }
 }
 
+/// How far round a site (tiles) no tree of a wood stands over it either: a
+/// Shrine, a camp or a frontier site among trees would never be seen. Never more
+/// than its [`clear_radius`]; `None` where the woods may stand.
+fn glade_radius(site: Site) -> Option<i32> {
+    match site {
+        Site::Heart | Site::CreepCamp | Site::OldMouth => Some(5),
+        Site::Shrine => Some(4),
+        Site::Bloodseep | Site::FrontierSlot => Some(3),
+        _ => None,
+    }
+}
+
+/// What may stand on a tile for the sites near it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Room {
+    /// All the land grows.
+    Free,
+    /// No bushes, rocks or lone trees on open ground.
+    Clear,
+    /// Nor a wood's trees.
+    Glade,
+}
+
 /// What the placement reads of a map.
 pub struct Terrain<'a> {
     pub tiles: u32,
@@ -569,11 +593,25 @@ struct Placed {
 
 struct Chunk {
     /// What stands here, by class (see [`Info::class`]), so a frame can skip
-    /// a whole class that is out of reach.
+    /// a whole class that is out of reach. Grass and pebbles stand in the
+    /// order of their [`lot`]s ([`Chunk::grown`]).
     classes: [Box<[Placed]>; 3],
     /// A sphere round everything in it, for culling.
     centre: Vec3,
     radius: f32,
+}
+
+impl Chunk {
+    /// What stands here of `class` with `share` percent of the grass and
+    /// pebbles, always the same ones.
+    fn grown(&self, class: usize, share: u8) -> &[Placed] {
+        let all = &self.classes[class];
+        if class < 2 || share >= 100 {
+            all
+        } else {
+            &all[..all.partition_point(|p| lot(p) < share)]
+        }
+    }
 }
 
 /// A building footprint: north-west tile, width and depth.
@@ -695,6 +733,7 @@ pub struct Scenery {
     /// and the chunks holding any ([`Scenery::fell`]).
     felled: Vec<u64>,
     felled_chunks: Vec<bool>,
+    spend: gc_render::Spend,
     rects: Vec<Rect>,
     spare: Vec<Rect>,
     /// The extra models, set each frame ([`Scenery::set_extras`]), and
@@ -734,6 +773,7 @@ impl Scenery {
             occupied_chunks: vec![false; (side * side) as usize],
             felled: vec![0; (n as usize * n as usize).div_ceil(64)],
             felled_chunks: vec![false; (side * side) as usize],
+            spend: gc_render::Spend::default(),
             rects: Vec::new(),
             spare: Vec::new(),
             extras: Vec::new(),
@@ -1030,6 +1070,11 @@ impl Scenery {
         self.models.id(model).is_some() && !self.instances.is_empty()
     }
 
+    /// How much of it to draw from now on, and how finely.
+    pub fn set_spend(&mut self, spend: gc_render::Spend) {
+        self.spend = spend;
+    }
+
     /// The scenery near the camera's ground point `focus`, the camera
     /// `distance` back, sorted into batches by model and level of detail:
     /// trees, rocks and bushes, and grass and pebbles unless `grass` is
@@ -1047,6 +1092,9 @@ impl Scenery {
         }
         let reach =
             std::array::from_fn::<f32, 3, _>(|c| REACH_NEAR[c] + distance * REACH_PER_ZOOM[c]);
+        let grown = self.spend.plants;
+        // How far off a thing counts as when its level is chosen.
+        let farther = 1.0 / self.spend.detail();
         let widest = reach[0].max(reach[1]);
         self.near.clear();
         for (k, c) in self.chunks.iter().enumerate() {
@@ -1065,7 +1113,7 @@ impl Scenery {
             let eye = d.hypot(distance);
             let lods = std::array::from_fn(|class| {
                 let on = d <= reach[class] && (class < 2 || (grass && screen));
-                on.then(|| lod_for(class, eye))
+                on.then(|| lod_for(class, eye * farther))
             });
             self.near.push(Near {
                 d,
@@ -1102,7 +1150,7 @@ impl Scenery {
             let felling = felled_chunks[n.chunk as usize];
             for (class, lod) in n.lods.iter().enumerate() {
                 let Some(lod) = *lod else { continue };
-                for p in &chunk.classes[class] {
+                for p in chunk.grown(class, grown) {
                     if !n.screen && !models.info[usize::from(p.model)].shadow {
                         continue;
                     }
@@ -1171,7 +1219,7 @@ impl Scenery {
             }
             let bin = Bin {
                 model: id,
-                lod: lod_for(usize::from(info.class), d.hypot(distance)),
+                lod: lod_for(usize::from(info.class), d.hypot(distance) * farther),
                 on_screen,
                 extra: true,
             }
@@ -1183,12 +1231,9 @@ impl Scenery {
         for (i, n) in near.iter().enumerate() {
             // At most what its classes in reach hold (buildings may hide
             // some): too many, and this chunk and every one farther go.
-            let most: usize = n
-                .lods
-                .iter()
-                .zip(&chunks[n.chunk as usize].classes)
-                .filter(|(lod, _)| lod.is_some())
-                .map(|(_, slice)| slice.len())
+            let most: usize = (n.lods.iter().enumerate())
+                .filter(|(_, lod)| lod.is_some())
+                .map(|(class, _)| chunks[n.chunk as usize].grown(class, grown).len())
                 .sum();
             if total + most > MAX_SCENERY_INSTANCES {
                 break;
@@ -1289,17 +1334,26 @@ pub fn lod_for(class: usize, eye: f32) -> u8 {
     LOD_AT[class].iter().filter(|&&at| eye > at).count() as u8
 }
 
+/// A number from 0 to 99 of `p`'s own, from where it stands.
+fn lot(p: &Placed) -> u8 {
+    (crate::puppets::mix(p.x.into(), p.y.into(), 0, 0) * 100.0) as u8
+}
+
 /// Tiles near a site, where open ground keeps its bushes, rocks and lone
 /// trees off.
-fn keep_clear(t: &Terrain) -> Vec<bool> {
+fn keep_clear(t: &Terrain) -> Vec<Room> {
     let n = t.tiles as i32;
-    let mut clear = vec![false; (n as usize) * (n as usize)];
+    let mut clear = vec![Room::Free; (n as usize) * (n as usize)];
     for &(site, (sx, sy)) in &t.sites {
         let r = clear_radius(site);
+        let glade = glade_radius(site);
         for y in (sy - r).max(0)..=(sy + r).min(n - 1) {
             for x in (sx - r).max(0)..=(sx + r).min(n - 1) {
-                if (x - sx) * (x - sx) + (y - sy) * (y - sy) <= r * r {
-                    clear[(y * n + x) as usize] = true;
+                let far = (x - sx) * (x - sx) + (y - sy) * (y - sy);
+                let room = &mut clear[(y * n + x) as usize];
+                if far <= r * r {
+                    let open = glade.is_some_and(|g| far <= g * g);
+                    *room = (*room).max(if open { Room::Glade } else { Room::Clear });
                 }
             }
         }
@@ -1541,6 +1595,13 @@ impl Placer<'_> {
         }
     }
 
+    /// The bushes of a wood without its trees.
+    fn undergrowth(&mut self, t: &Tile, rng: &mut Rng) {
+        self.cliff_rocks(t, true, rng);
+        let bushes = 1 + u32::from(rng.chance(0.3));
+        self.scatter(t, rng, t.set.bushes, bushes);
+    }
+
     fn tile(&mut self, t: &Tile, cover: u8, thicket: bool, clear: bool, rng: &mut Rng) {
         self.cliff_rocks(t, clear, rng);
         let set = t.set;
@@ -1605,7 +1666,7 @@ impl Placer<'_> {
 
 fn build_chunk(
     t: &Terrain,
-    clear: &[bool],
+    clear: &[Room],
     seed: u64,
     models: &SceneryModels,
     cx: u32,
@@ -1679,10 +1740,20 @@ fn build_chunk(
                 // the land's grass, bushes and lone trees.
                 Some(Habitat::Trail) => {}
                 Some(Habitat::GravelBar | Habitat::Beach) => placer.pebbles(&tile, &mut rng),
-                _ => placer.tile(&tile, cover, thicket, clear[i], &mut rng),
+                _ => {
+                    // The rules still have a wood in its glade: undergrowth
+                    // says so, and goes when the wood is cleared. (A thicket
+                    // nobody can enter keeps its firs.)
+                    let wood = cover == Cover::Wood as u8 && !thicket;
+                    if wood && clear[i] == Room::Glade {
+                        placer.undergrowth(&tile, &mut rng);
+                    } else {
+                        placer.tile(&tile, cover, thicket, clear[i] > Room::Free, &mut rng);
+                    }
+                }
             }
             if let Some(habitat) = habitat {
-                placer.habitat_dressing(&tile, habitat, clear[i], &mut rng);
+                placer.habitat_dressing(&tile, habitat, clear[i] > Room::Free, &mut rng);
             }
         }
     }
@@ -1690,10 +1761,11 @@ fn build_chunk(
         (lo, hi) = (0.0, 0.0);
     }
     let Out {
-        classes,
+        mut classes,
         height,
         radius,
     } = placer.out;
+    classes[2].sort_by_key(lot);
     // Scenery on cliffs stands on the renderer's relief, up to this much
     // higher than the heights here.
     let cliffs = (oy..(oy + CHUNK).min(n)).any(|y| {
@@ -2021,6 +2093,41 @@ mod tests {
         }
         // Grass drops detail sooner than trees.
         assert!(lod_for(2, 60.0) > lod_for(0, 60.0));
+    }
+
+    #[test]
+    fn a_lighter_spend_thins_the_grass_and_coarsens_the_rest() {
+        let w = World::new();
+        let mut s = w.build(7, &models());
+        let focus = Vec2::new(20.0, 20.0);
+        let class_of: Vec<_> = (s.models.info.iter())
+            .map(|m| usize::from(m.class))
+            .collect();
+        let mut counts = |plants, figures| {
+            s.set_spend(gc_render::Spend {
+                plants,
+                figures,
+                ..Default::default()
+            });
+            let (_, batches) = s.frame(focus, 10.0, true, &Cull::EVERYTHING);
+            let mut classes = [0; 3];
+            let mut levels = 0;
+            for b in batches {
+                let class = class_of[usize::from(b.model)];
+                classes[class] += b.count;
+                levels += u32::from(b.lod) * u32::from(class < 2) * b.count;
+            }
+            (classes, levels)
+        };
+        let (full, fine) = counts(100, 100);
+        let (thin, _) = counts(40, 100);
+        let (none, coarse) = counts(0, 50);
+        // Trees, rocks and bushes stay: units hide and stop at them.
+        assert_eq!((full[0], full[1]), (thin[0], thin[1]));
+        assert_eq!((full[0], full[1], 0), (none[0], none[1], none[2]));
+        let kept = f64::from(thin[2]) / f64::from(full[2]);
+        assert!((0.3..0.5).contains(&kept), "kept {kept}");
+        assert!(coarse > fine);
     }
 
     #[test]

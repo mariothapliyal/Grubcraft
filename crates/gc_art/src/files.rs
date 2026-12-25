@@ -26,10 +26,18 @@ pub enum Apart {
     FactionGround,
     /// The battle effects' picture sheets.
     Effects,
+    /// The portraits of the new models ([`gc_assets::portraits`]); loose, a
+    /// picture and a list of names.
+    Portraits,
 }
 
 impl Apart {
-    const ALL: [Apart; 3] = [Apart::Plants, Apart::FactionGround, Apart::Effects];
+    const ALL: [Apart; 4] = [
+        Apart::Plants,
+        Apart::FactionGround,
+        Apart::Effects,
+        Apart::Portraits,
+    ];
 
     /// Its folder in a checkout, and its file's name there and in the list.
     fn place(self) -> (&'static str, &'static str) {
@@ -37,6 +45,7 @@ impl Apart {
             Apart::Plants => ("plants", "scenery"),
             Apart::FactionGround => ("faction-ground", "faction-ground"),
             Apart::Effects => ("effects", "effects"),
+            Apart::Portraits => ("portraits", "portraits"),
         }
     }
 
@@ -118,9 +127,13 @@ impl Aligned {
     /// A copy of a file, or what is wrong with it.
     fn read(path: &Path) -> Result<Aligned, String> {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        Ok(Aligned::copy(&bytes))
+    }
+
+    fn copy(bytes: &[u8]) -> Aligned {
         let mut pack = Aligned::new(bytes.len());
-        pack.bytes_mut().copy_from_slice(&bytes);
-        Ok(pack)
+        pack.bytes_mut().copy_from_slice(bytes);
+        pack
     }
 
     /// Its bytes for good, for what is read as long as the game runs.
@@ -151,14 +164,32 @@ pub fn apart(which: Apart) -> Result<Option<Aligned>, Fault> {
     let pack = if let Some(file) = files.iter().find(|f| f.name == name) {
         unpack(&folder(), file).map(Some)
     } else {
-        let path = loose().map(|dir| dir.join(folder_name).join(format!("{name}.pak")));
-        let path = path.filter(|p| files.is_empty() && p.exists());
-        path.map(|p| Aligned::read(&p)).transpose()
+        let dir = loose().filter(|_| files.is_empty());
+        let dir = dir.map(|dir| dir.join(folder_name));
+        dir.map_or(Ok(None), |dir| match which {
+            Apart::Portraits => loose_portraits(&dir),
+            _ => {
+                let path = Some(dir.join(format!("{name}.pak"))).filter(|p| p.exists());
+                path.map(|p| Aligned::read(&p)).transpose()
+            }
+        })
     };
     pack.map_err(|why| Fault {
         name: name.into(),
         why,
     })
+}
+
+/// The pack of the picture and names in `dir`, if they are there.
+fn loose_portraits(dir: &Path) -> Result<Option<Aligned>, String> {
+    let [png, names] = ["png", "txt"].map(|kind| dir.join(format!("portraits.{kind}")));
+    if !png.exists() {
+        return Ok(None);
+    }
+    let png = std::fs::read(png).map_err(|e| e.to_string())?;
+    let names = std::fs::read_to_string(names).map_err(|e| format!("its names: {e}"))?;
+    let pack = gc_assets::portraits::pack(&png, &names);
+    Ok(Some(Aligned::copy(&pack)))
 }
 
 /// Give `then` every pack of soldiers and buildings beside the game in turn,

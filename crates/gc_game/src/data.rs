@@ -2,8 +2,10 @@
 //! and embedded in the executable. Art and audio will live in a separate,
 //! memory-mapped pack when they arrive.
 
+use gc_art::files::{self, Apart, Fault};
 use gc_assets::{Aligned, Pack};
 use gc_data::GameData;
+use gc_platform::logln;
 
 static PACK: &Aligned<[u8]> = &Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/grubcraft.pak")));
 
@@ -12,6 +14,39 @@ static PACK: &Aligned<[u8]> = &Aligned(*include_bytes!(concat!(env!("OUT_DIR"), 
 pub fn load() -> GameData<'static> {
     let pack = Pack::parse(&PACK.0).unwrap_or_else(|e| panic!("embedded asset pack: {e}"));
     GameData::from_pack(&pack).unwrap_or_else(|e| panic!("embedded game data: {e}"))
+}
+
+/// The atlas of portraits drawn from the revamp's models, if its art file is
+/// there and its cells are those the interface asks for. What is wrong with
+/// it goes in `faults`.
+fn new_portraits(faults: &mut Vec<Fault>) -> Option<&'static [u8]> {
+    let why = match files::apart(Apart::Portraits) {
+        Ok(None) => return None,
+        Ok(Some(pack)) => {
+            let pack = Pack::parse(pack.keep()).ok();
+            let ours = (gc_ui::portraits::LIST.lines()).map(|l| l.split('\t').next().unwrap_or(l));
+            match pack.and_then(|p| gc_assets::portraits::read(&p)) {
+                Some((png, names)) if names.lines().eq(ours) => return Some(png),
+                Some(_) => "not the names this version has",
+                None => "not portraits",
+            }
+            .into()
+        }
+        Err(fault) => fault.why,
+    };
+    let fault = Fault {
+        name: "portraits".into(),
+        why,
+    };
+    logln!("grubcraft: art file off: {fault}");
+    faults.push(fault);
+    None
+}
+
+/// The atlas of portraits to show: the new one, else that of the models in
+/// git.
+pub fn portraits(faults: &mut Vec<Fault>) -> &'static [u8] {
+    new_portraits(faults).unwrap_or_else(gc_art::portraits)
 }
 
 #[cfg(test)]
@@ -33,11 +68,16 @@ mod tests {
     fn every_unit_and_building_has_a_portrait() {
         let data = super::load();
         // The atlas is cut in cells the renderer's size, one for each name.
-        let png = gc_art::portraits();
-        let [w, h] = [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
-        let side = gc_render::PORTRAIT_SIDE;
-        assert_eq!((w % side, h % side), (0, 0), "{w} by {h}");
-        assert!((w / side * (h / side)) as usize >= gc_ui::portraits::LIST.lines().count());
+        let mut faults = Vec::new();
+        for png in [gc_art::portraits(), super::portraits(&mut faults)] {
+            let [w, h] = [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
+            let side = gc_render::PORTRAIT_SIDE;
+            assert_eq!((w % side, h % side), (0, 0), "{w} by {h}");
+            assert!((w / side * (h / side)) as usize >= gc_ui::portraits::LIST.lines().count());
+        }
+        // New pictures there but left out: make them again (`game_atlas.py`
+        // of assets-src/portraits), in the order of `assets/portraits.txt`.
+        assert!(faults.is_empty(), "{faults:?}");
         let units = (data.units.iter().map(UnitRecord::name))
             .chain(data.creeps.iter().map(UnitRecord::name))
             .chain(data.conquest_units.iter().map(ConquestUnitRecord::name));

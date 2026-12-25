@@ -329,8 +329,8 @@ fn single_plane(layer: i32, mean: vec3<f32>, scale: f32, p: vec3<f32>, nl: vec3<
 @fragment
 fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Derivatives first, while control flow is uniform.
-    let dpx = dpdx(in.local) * FINER;
-    let dpy = dpdy(in.local) * FINER;
+    let dpx = dpdx(in.local) * finer();
+    let dpy = dpdy(in.local) * finer();
     // A little colour noise by place, so a wood is not one flat green.
     let wobble = vnoise((in.at + in.local.xz) * 1.7 + vec2<f32>(in.local.y * 0.9, 0.0));
     var albedo = srgb_to_linear(in.color) * (0.91 + 0.18 * wobble);

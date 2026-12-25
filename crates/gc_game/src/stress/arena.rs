@@ -218,7 +218,7 @@ impl Arena {
     }
 
     /// The map as painted.
-    fn map(&self) -> &Map {
+    pub fn map(&self) -> &Map {
         self.map.get_or_init(|| {
             let mut map = Map::from_def(&self.def);
             if let Some(way) = self.flowing {

@@ -307,6 +307,7 @@ impl Running {
         let living = self.art.as_ref().map_or(0, |a| a.buckets.len());
         let mut room = gc_render::MAX_SOLDIER_INSTANCES.saturating_sub(living);
         let viewer = self.fogged_viewer();
+        let standing = standing!(self);
         for c in self.puppets.corpses() {
             if !viewer.is_none_or(|side| c.seen.by(side)) {
                 continue;
@@ -314,10 +315,8 @@ impl Running {
             let [r, g, b] = color_of(&self.parties, c.owner);
             // Those who fell on a bridge lie on its deck while that stands,
             // and those on a bank or in a ditch, there.
-            let hm = &self.heightmap;
-            let raised = self.decks.raise(c.pos, hm.drawn_height(c.pos.x, c.pos.y))
-                + self.ditches.stand(c.pos);
-            let ground = hm.height_at(c.pos.x, c.pos.y) + raised;
+            let raised = standing.lift(c.pos);
+            let ground = standing.base(c.pos) + raised;
             let model = self.units.models.get(c.unit as usize).copied().flatten();
             // Whether the model path has already found him on screen.
             let mut seen = false;
@@ -406,10 +405,10 @@ impl Running {
 
     /// Arrows that killed soldiers who fell this frame stay in their bodies.
     pub(crate) fn keep_arrows_in_the_fallen(&mut self) {
+        let standing = standing!(self);
         for l in self.puppets.drain_lodged() {
             // On the ground the body is drawn on (`push_corpses`).
-            let ground = self.heightmap.height_at(l.pos.x, l.pos.y);
-            let ground = ground + self.decks.raise(l.pos, ground) + self.ditches.stand(l.pos);
+            let ground = standing.height(l.pos);
             self.arrows.stick(l.pos, l.dir, ground, field::IN_BODY);
         }
     }
@@ -419,15 +418,13 @@ impl Running {
     /// see, at most [`BLOWS_SHOWN`] a frame.
     pub(crate) fn show_blows(&mut self, cull: &gc_render::Cull) {
         self.effects.set_full_blood(self.menu.settings().full_blood);
-        let (hm, decks, ditches) = (&self.heightmap, &self.decks, &self.ditches);
         // A rejoining player catching up sees the blows but doesn't hear them.
         let heard = !(self.online.is_some() && self.menu.net().catching_up());
         let mut sounded = 0;
         let (reveal, fog) = (self.reveal_all, &self.fog);
+        let standing = standing!(self);
         let on_screen = self.puppets.drain_impacts().filter_map(|i| {
-            let ground = hm.height_at(i.pos.x, i.pos.y);
-            let up = decks.raise(i.pos, ground) + ditches.stand(i.pos);
-            let at = glam::Vec3::new(i.pos.x, ground + up, i.pos.y);
+            let at = glam::Vec3::new(i.pos.x, standing.height(i.pos), i.pos.y);
             // A fight in the fog is neither seen nor heard.
             (cull.in_view(at, 1.0) && (reveal || fog.sees_at(i.pos))).then_some((i, at))
         });
@@ -471,9 +468,9 @@ impl Running {
             .structures()
             .into_iter()
             .flat_map(|all| all.iter().filter(move |v| shown(v)).map(|v| v.handle));
-        let hm = &self.heightmap;
+        let heights = standing!(self);
         self.siege.push(
-            |p| hm.drawn_height(p.x, p.y),
+            |p| heights.base(p),
             gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
             self.art.as_mut(),
             &mut self.instances,

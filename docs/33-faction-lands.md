@@ -28,10 +28,18 @@ and, a few times a second, fills a grid for the renderer, four bytes a tile:
 | B | distance to the nearest source in quarter tiles, up to 63.75 |
 | A | spare |
 
-Each source covers fully out to 70% of its reach from the building's edge and
-thins to nothing at the reach. A building linked to another shown building
-adds a corridor of land (2.6 tiles each side) between the two, so the network
-is joined up even where the reaches do not meet. `Renderer::set_land` uploads
+The land is not a ring round each building. It spreads from tile to tile
+(`Land::spread`), spending a source's reach on the ground it crosses, and the
+ground costs more in some patches than in others, the same every match. So it
+runs out in tongues, falls short in bays, and goes round what is in its way.
+Nothing lies on water or cliffs, and they stop the Clans' and the Concord's
+land. The Brood's and the Choir's shows where they can build, so theirs
+carries on past a river and never runs past its reach. The last tiles thin to
+nothing (4 for the Clans and the Concord, 2.5 for the others). A building
+linked to another shown building adds a wandering corridor of land (2.6 tiles
+each side) between the two, so the network is joined up even where the
+reaches do not meet; the Clans' and the Concord's buildings link to the
+nearest main building or outpost of their side within 26 tiles. `Renderer::set_land` uploads
 the grid as an `Rgba8Unorm` texture (binding 16, a tile each, 2.4 MB on a
 768-tile map; one fetch a pixel, and the shader draws nothing where the cover
 is under 0.05; where there is cover it gathers the four nearest kinds too).
@@ -80,7 +88,7 @@ and a fading tile keeps the look of the land it had.
 
 | Faction | Spreads from | Look |
 |---|---|---|
-| Ember Clans | every finished building except walls and towers: 10 tiles from a Hall, 6 from an outpost, 2.5 from the rest | tilled earth: fields of about six tiles with furrows turned their own way, between yards of trodden earth |
+| Ember Clans | every finished building except walls and towers: a reach of 14 tiles from a Hall, 8 from an outpost, 4.5 from the rest, on ground that costs 0.5 to 2.6 a tile | tilled earth: fields of about six tiles with furrows turned their own way, between yards of trodden earth |
 | Shard Choir | each finished powering building's field of power (`World::power_fields`: Spire 8, Resonator 6) | frosted lavender ground with pale cracks, glinting crystal dust and faint rings that spread out from the source |
 | Carrion Concord | the same as the Clans | grey ash, dried and split, with flecks of bone |
 
@@ -88,7 +96,7 @@ Walls, towers and unfinished buildings spread no land (Clans and Concord), so
 land follows the settled base, not the siege line. Only buildings the viewing
 side is shown count, as for the Brood.
 
-In the realistic look (`GC_REAL=1` on Ultra) these four painted grounds give way
+In the realistic look (`GC_REAL=1`) these four painted grounds give way
 to textures: see docs/31, "The factions' ground". Everything else on this page,
 the grid and how the land spreads and fades, is the same there.
 
@@ -100,7 +108,8 @@ or a sibling.
 ## Tuning
 
 The numbers are constants at the top of `land.rs` (growth and fade speed,
-corridor width, and the Clans' and Concord's reaches) and in each land's
+corridor width, how far it wanders, what the ground costs, and the Clans' and
+Concord's reaches) and in each land's
 function (`brood_land`, `clans_land`, `choir_land`, `concord_land`: colours,
 widths, glow strength). The Brood's and the Choir's reach is the simulation's
 (docs/21: Hive 15 tiles, Pustule 8; Spire 8, Resonator 6); the Clans' and

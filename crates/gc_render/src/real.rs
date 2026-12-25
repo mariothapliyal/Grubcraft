@@ -26,16 +26,9 @@ pub(crate) fn text(name: &str, built_in: &'static str) -> String {
 /// What goes in front of the world shader.
 pub(crate) fn head() -> String {
     format!(
-        "const REAL: bool = {};\nconst WATER_SURFACE: bool = {};\nconst FINER: f32 = {:?};\n{}",
+        "const REAL: bool = {};\nconst WATER_SURFACE: bool = {};\n{}",
         on(),
         on(),
-        // Textures are read as finely as the gathered picture shows them, not
-        // as the smaller one drawn would.
-        if crate::temporal::wanted() {
-            crate::temporal::SHARE
-        } else {
-            1.0
-        },
         text("real.wgsl", include_str!("shaders/real.wgsl"))
     )
 }

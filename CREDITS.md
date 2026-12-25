@@ -18,6 +18,7 @@ The soldier and unit models baked into `assets/models.pak` (see `assets-src/mode
 | Lantern Wraiths, made for Grubcraft on the Casual_2 (Ultimate Modular Men) | Grubcraft; body and rig by Quaternius | CC0 | Lantern Wraiths |
 | Mausoleum Engine, made for Grubcraft (fully custom) | Grubcraft | CC0 | Mausoleum Engine |
 | The Insolvent, made for Grubcraft on the Farmer (Ultimate Modular Men) | Grubcraft; body and rig by Quaternius | CC0 | The Insolvent |
+| Bones of the revamped Carrion Concord models, shaped from BodyParts3D | BodyParts3D, © The Database Center for Life Science; changed by Grubcraft | CC BY 4.0 | The revamp's Carrion Concord units |
 | Bound Dead, made for Grubcraft on the Farmer (Ultimate Modular Men) | Grubcraft; body and rig by Quaternius | CC0 | Bound Dead |
 | Grubfolk Militia, made for Grubcraft on the Farmer (Ultimate Modular Men) | Grubcraft; body and rig by Quaternius | CC0 | Grubfolk Militia |
 | The Magnate, made for Grubcraft on the King (Ultimate Modular Men) | Grubcraft; body and rig by Quaternius | CC0 | The Magnate |
