@@ -177,7 +177,7 @@ impl Running {
 
     /// The next Bloodseep the viewer knows of at `tick`: the one with a
     /// beacon, or the one a hermit told them of before it.
-    fn coming_seep(&self, tick: u32) -> Option<u16> {
+    pub(crate) fn coming_seep(&self, tick: u32) -> Option<u16> {
         (self.world.coming_seep(self.sandbox.side, tick)).map(|s| s.node)
     }
 
@@ -191,6 +191,9 @@ impl Running {
             .map(|s| self.sees(s.at))
             .collect();
         let stoneless = (self.art.as_ref()).is_none_or(|art| art.landmarks.shrine.is_none());
+        // The Bloodseep's own model and its sparks (landmarks.rs) stand for
+        // the pillar, but for the Commander View, which has no sparks.
+        let pillar = self.commander || !self.own_seeps();
         let out = &mut self.instances;
         if self.world.titan().on() {
             for s in self.world.titan().seeps() {
@@ -201,13 +204,15 @@ impl Running {
                 } else if beacon == Some(s.node) {
                     // A pillar of amber light and a ring on the ground
                     // that breathes in and out.
-                    out.push(BoxInstance {
-                        pos: at.to_array(),
-                        facing: [0.0, 1.0],
-                        size: [0.3, 7.0, 0.3],
-                        color: [BEACON[0], BEACON[1], BEACON[2], 255],
-                        lift: 0.0,
-                    });
+                    if pillar {
+                        out.push(BoxInstance {
+                            pos: at.to_array(),
+                            facing: [0.0, 1.0],
+                            size: [0.3, 7.0, 0.3],
+                            color: [BEACON[0], BEACON[1], BEACON[2], 255],
+                            lift: 0.0,
+                        });
+                    }
                     let r = pulse_radius(tick, SEEP_TILES as f32 + 1.0);
                     push_dashed_ring(out, at, r, 16, [0.55, 0.06, 0.2], BEACON);
                 }

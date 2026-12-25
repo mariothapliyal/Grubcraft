@@ -30,13 +30,14 @@ pub const SHADOW_FADE: f32 = 0.95;
 /// The sun's view and projection, and the size of one shadow texel in
 /// tiles, covering what `view_proj` shows of a map `map_size` tiles across
 /// whose ground lies between 0 and `max_height`, out to `range` tiles from
-/// the camera. `sun` points toward the sun.
+/// the camera, in a map `texels` a side. `sun` points toward the sun.
 pub fn sun_view_proj(
     view_proj: Mat4,
     sun: Vec3,
     map_size: f32,
     max_height: f32,
     range: f32,
+    texels: u32,
 ) -> (Mat4, f32) {
     // The ground the view can show: along each corner's ray, from where it
     // comes down to the highest ground to where it meets the lowest (or the
@@ -75,7 +76,7 @@ pub fn sun_view_proj(
     }
     let extent = (hi.x - lo.x).max(hi.y - lo.y) / SHADOW_FADE;
     let side = (extent / SIDE_STEP).ceil().max(1.0) * SIDE_STEP;
-    let texel = side / SHADOW_SIZE as f32;
+    let texel = side / texels as f32;
     let snap = |v: f32| (v / texel).floor() * texel;
     let left = snap((lo.x + hi.x - side) * 0.5);
     let bottom = snap((lo.y + hi.y - side) * 0.5);
@@ -121,9 +122,9 @@ pub const NEAR_REACH: f32 = 220.0;
 #[cfg(test)]
 pub const NEAR_BLEND: f32 = 0.1;
 
-/// The near map's size in bytes (the far map's: 16 bits a texel).
-pub fn near_map_bytes() -> u64 {
-    u64::from(SHADOW_SIZE) * u64::from(SHADOW_SIZE) * 2
+/// The bytes of a map `side` texels a side (16 bits a texel).
+pub fn map_bytes(side: u32) -> u64 {
+    u64::from(side) * u64::from(side) * 2
 }
 
 /// The near square's side for a camera `zoom` tiles from what it looks at.
@@ -257,7 +258,7 @@ mod tests {
         // Under every look, the low suns included.
         for preset in crate::LookPreset::ALL {
             let sun = preset.look().sun_dir();
-            let (m, _) = sun_view_proj(camera(focus), sun, 512.0, 40.0, SHADOW_RANGE);
+            let (m, _) = sun_view_proj(camera(focus), sun, 512.0, 40.0, SHADOW_RANGE, SHADOW_SIZE);
             for p in [
                 focus,
                 focus + Vec3::new(30.0, 0.0, 10.0),
@@ -292,6 +293,7 @@ mod tests {
             512.0,
             40.0,
             SHADOW_RANGE,
+            SHADOW_SIZE,
         );
         let inv = view_proj.inverse();
         for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
@@ -311,8 +313,8 @@ mod tests {
         let sun = crate::Look::default().sun_dir();
         let a = Vec3::new(200.0, 0.0, 200.0);
         let b = a + Vec3::new(3.37, 0.0, 1.91);
-        let (ma, ta) = sun_view_proj(camera(a), sun, 512.0, 40.0, SHADOW_RANGE);
-        let (mb, tb) = sun_view_proj(camera(b), sun, 512.0, 40.0, SHADOW_RANGE);
+        let (ma, ta) = sun_view_proj(camera(a), sun, 512.0, 40.0, SHADOW_RANGE, SHADOW_SIZE);
+        let (mb, tb) = sun_view_proj(camera(b), sun, 512.0, 40.0, SHADOW_RANGE, SHADOW_SIZE);
         assert_eq!(ta, tb);
         // A fixed world point lands on the same sub-texel spot in both.
         let p = Vec3::new(210.0, 5.0, 190.0);
@@ -326,9 +328,9 @@ mod tests {
 
     #[test]
     fn the_near_map_costs_eight_mebibytes() {
-        assert_eq!(near_map_bytes(), 8 << 20);
+        assert_eq!(map_bytes(SHADOW_SIZE), 8 << 20);
         assert_eq!(
-            near_map_bytes(),
+            map_bytes(SHADOW_SIZE),
             u64::from(SHADOW_SIZE)
                 * u64::from(SHADOW_SIZE)
                 * u64::from(SHADOW_FORMAT.block_copy_size(None).unwrap())
@@ -396,6 +398,7 @@ mod tests {
             512.0,
             40.0,
             SHADOW_RANGE,
+            SHADOW_SIZE,
         );
         let p = Vec3::new(210.0, 5.0, 190.0);
         assert!((m.project_point3(p).z - f.project_point3(p).z).abs() < 1e-5);

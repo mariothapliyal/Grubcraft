@@ -339,15 +339,19 @@ pub fn units_of(data: &GameData) -> Vec<ConquestUnit> {
         .collect()
 }
 
-/// The battle stats of every Conquest unit type, by unit type, then the
-/// creep camps' Titan-spawn (see [`crate::creeps`]): the unit table a
-/// Conquest world is made with.
+/// Every Conquest unit type by id: the roster's, then the creep camps'
+/// Titan-spawn (see [`crate::creeps`]), which no army buys.
+pub(crate) fn unit_records<'a>(
+    data: &GameData<'a>,
+) -> impl Iterator<Item = &'a gc_data::UnitRecord> + use<'a> {
+    (data.conquest_units.iter().map(|u| &u.stats)).chain(data.creeps)
+}
+
+/// The battle stats of every Conquest unit type, by unit type: the unit
+/// table a Conquest world is made with.
 #[cfg(test)]
 pub(crate) fn unit_stats(data: &GameData) -> Vec<gc_sim::UnitStats> {
-    (data.conquest_units.iter().map(|u| &u.stats))
-        .chain(data.creeps)
-        .map(gc_match::stats_of)
-        .collect()
+    unit_records(data).map(gc_match::stats_of).collect()
 }
 
 /// Grub and Marrow each faction starts with (docs/04-economy.md,
@@ -375,6 +379,12 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
         mode: GameMode::Conquest,
         map: choice,
         map_seed,
+        // `GC_GUT_FOG=1`, a dev knob: heavy Gut Fog.
+        gut_fog: if std::env::var_os("GC_GUT_FOG").is_some() {
+            FogSetting::Heavy
+        } else {
+            FogSetting::Off
+        },
         ..LobbySettings::default()
     };
     // `GC_FOES=same`, a dev knob: everyone plays your faction.
