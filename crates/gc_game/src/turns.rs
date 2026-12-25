@@ -13,8 +13,8 @@ use gc_ui::news::News;
 
 use crate::convert::{angle_vec, from_fx_vec};
 use crate::{
-    CATCH_UP_BUDGET, DEPLOY_REPLAY_SPEED, MAX_TICKS_PER_FRAME, PLAY_FROM_TICKS_PER_FRAME, Running,
-    TICK, color_of, conquest_ai, profile, replays, sounds,
+    CATCH_UP_BUDGET, DEPLOY_REPLAY_SPEED, MAX_TICKS_PER_FRAME, PLAY_FROM_TICKS_PER_FRAME,
+    REJOIN_BUDGET, Running, TICK, color_of, conquest_ai, profile, replays, sounds,
 };
 
 /// Turns of a network match taken from the host's clock before the one
@@ -506,9 +506,13 @@ impl Running {
         // A player who rejoined replays the match so far as fast as a
         // frame's budget allows.
         let started = Instant::now();
+        let budget = if self.menu.net().rejoin_progress().is_some() {
+            REJOIN_BUDGET
+        } else {
+            CATCH_UP_BUDGET
+        };
         let mut turns = 0;
-        while (turns < MAX_TICKS_PER_FRAME
-            || (self.catching_up() && started.elapsed() < CATCH_UP_BUDGET))
+        while (turns < MAX_TICKS_PER_FRAME || (self.catching_up() && started.elapsed() < budget))
             && self.online_turn(now)
         {
             turns += 1;

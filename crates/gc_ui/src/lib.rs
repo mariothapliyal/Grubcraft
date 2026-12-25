@@ -47,6 +47,6 @@ pub mod viewer;
 pub use draw::{Color, DrawList, Quad, Rect};
 pub use icons::Icon;
 pub use lobby::{LocalNetwork, MatchStart, Network};
-pub use menu::{Menu, MenuAction, ReplayEntry, Screen, SurrenderItem};
+pub use menu::{Menu, MenuAction, ReplayEntry, SavedMatch, Screen, SurrenderItem};
 pub use settings::Settings;
 pub use ui::{Ui, UiInput};

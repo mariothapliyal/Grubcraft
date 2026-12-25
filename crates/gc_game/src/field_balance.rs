@@ -33,6 +33,7 @@ pub(crate) fn setup(a: F, b: F, map_seed: u64, level: Difficulty) -> MatchStart 
         players,
         local_player: 0,
         seed: None,
+        id: 0,
     }
 }
 

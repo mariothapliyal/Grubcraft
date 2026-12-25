@@ -871,6 +871,10 @@ const PLAY_FROM_TICKS_PER_FRAME: u32 = 200;
 /// How long a frame may spend simulating when an online match is catching
 /// up after a rejoin.
 const CATCH_UP_BUDGET: Duration = Duration::from_millis(25);
+/// And while it plays the whole match so far, with nothing on screen to do
+/// but watch the bar fill: some ten frames a second, the rest of the time
+/// spent getting there.
+const REJOIN_BUDGET: Duration = Duration::from_millis(90);
 
 const _: () = assert!(gc_data::MAX_MODELS == gc_sim::formation::MAX_MODELS);
 // The baked weapon bits and masses mean the same to the simulation.

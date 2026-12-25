@@ -1066,6 +1066,7 @@ impl LobbyState {
             players,
             local_player,
             seed,
+            id: 0,
         }
     }
 
@@ -1116,6 +1117,8 @@ pub struct Profile {
     pub color: u8,
     pub faction: Faction,
     pub version: String,
+    /// The way back into the last match joined ([`Network::pass`]), or 0.
+    pub pass: u128,
 }
 
 /// A lobby seen on the local network.
@@ -1131,6 +1134,8 @@ pub struct DiscoveredGame {
     /// The match has started: only a player who was in it can join, to
     /// take their place again.
     pub playing: bool,
+    /// A saved match, waiting for those who played it.
+    pub saved: bool,
     /// What to hand to [`Network::join`].
     pub address: String,
 }
@@ -1161,6 +1166,9 @@ pub struct MatchStart {
     /// which every machine must use. `None` for a match on this machine
     /// alone (a practice lobby, or one where every other player is an AI).
     pub seed: Option<u64>,
+    /// Names a network match on every machine and in each recording of it,
+    /// also when it is gone on with later; 0 for one on this machine alone.
+    pub id: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -1221,6 +1229,11 @@ pub trait Network {
     fn edit_settings(&mut self, settings: LobbySettings);
     /// Host only: start the match for everyone.
     fn start_match(&mut self) -> Result<MatchStart, NetError>;
+    /// After joining a match: what gets this player's place in it back,
+    /// from any address.
+    fn pass(&self) -> Option<u128> {
+        None
+    }
     /// Leave (or close) the lobby.
     fn leave(&mut self);
     /// Events since the last call.
@@ -1493,6 +1506,7 @@ mod tests {
             color: 0,
             faction: Faction::EmberClans,
             version: "0.1.0".into(),
+            pass: 0,
         }
     }
 

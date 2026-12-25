@@ -1126,7 +1126,7 @@ impl Running {
                 }
             }
             MenuAction::Resume => self.close_menu(),
-            MenuAction::Continue => self.continue_match(),
+            MenuAction::Continue { path, online } => self.continue_match(path, online),
             MenuAction::Surrender => self.surrender_now(),
             MenuAction::Quit => self.quit = true,
             MenuAction::Update => self.updater.install(),
