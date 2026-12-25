@@ -119,11 +119,13 @@ class Part:
 
 class Convex(Part):
     """planes: (normal, offset, level) with level the highest detail level that draws the plane (3 = always)."""
+    far_mode = 'whole'      # 'whole', 'struck' or 'pieces': which set of far_hidden planes counts (set by build.py)
     def __init__(s, planes, mat, axis=(0, 0, 1), foot=None, dens=1.0, brk='break_glass', seed=0, mats=None, tone=None):
         s.planes = [(tuple(map(float, n)), float(d), l) for n, d, l in planes]
         s.mat, s.axis, s.dens, s.brk, s.seed, s.mats = mat, unit(axis), dens, brk, seed, mats or {}
         s.tone = tone
         s.charts = {}
+        s.far_hidden = {}       # by (far_mode, detail level 2 or 3): planes left out of the mesh
         s.cache = {}
         base = [p for p in s.planes if p[2] == 3]
         s.base = base
@@ -165,7 +167,7 @@ class Convex(Part):
         return sum(len(f) - 2 for _, f in s.mesh(lod, ()))
 
     def mesh(s, lod, cuts):
-        key = (min(lod, 3), tuple((tuple(np.round(c[0], 6)), round(c[1], 6)) for c in cuts))
+        key = (Convex.far_mode, min(lod, 3), tuple((tuple(np.round(c[0], 6)), round(c[1], 6)) for c in cuts))
         if key in s.cache:
             return s.cache[key]
         pl = [p for p in s.planes if p[2] >= lod and (p[2] == 3 or p in s.charts)]      # a bevel the chips hide has no chart: leave it out
@@ -173,6 +175,8 @@ class Convex(Part):
         out = []
         for i, p in enumerate(full):
             f = face_of(full, i)
+            if i < len(pl) and lod >= 2 and p in s.far_hidden.get((Convex.far_mode, min(lod, 3)), ()) and not (cuts and Convex.far_mode == 'struck' and p[0][2] > -.95 and not s.far_hidden.get('slab')):
+                continue      # a face no one sees from afar: still bounds the solid, but costs no triangles
             if f and (i >= len(pl) or p in s.charts):
                 out.append((p, np.array(f)))
         s.cache[key] = out

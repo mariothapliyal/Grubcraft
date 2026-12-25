@@ -7,18 +7,24 @@ from models.works import kit, broken
 Z = V(0, 0, 1); PIECES = (('4', ''), ('c', '_corner'), ('t', '_tee'), ('x', '_cross'), ('e', '_end'), ('o', '_lone'))
 
 
-def hexa(plan, z, zb, mat, seed, gaps=(), lift=0.0, bev=0.0, brk='break_glass', gap=0.006):
+def hexa(plan, z, zb, mat, seed, gaps=(), lift=0.0, bev=0.0, brk='break_glass', gap=0.006, far=None):
     """A convex plan polygon whose corners carry the top heights z (all in one plane), standing on zb. `gaps` = plan edges to draw in."""
     P = [np.array(p, float) for p in plan]; keep = [i for i in range(len(P)) if np.linalg.norm(P[i] - P[i - 1]) > 1e-6]; ed = [i for i in range(len(P))]
+    inner = tuple(gaps) + (0,) if far == 'bed' else ()      # sides against a neighbouring strip
     if len(keep) < len(P):
-        q = [P[i] for i in keep]; zz = [z[i] for i in keep]; gaps = tuple(k for k, i in enumerate(keep) if (i in gaps)); P, z = q, zz
+        inner = tuple(k for k, i in enumerate(keep) if i in inner); q = [P[i] for i in keep]; zz = [z[i] for i in keep]; gaps = tuple(k for k, i in enumerate(keep) if (i in gaps)); P, z = q, zz
     m = len(P); area = sum(P[i][0] * P[(i + 1) % m][1] - P[(i + 1) % m][0] * P[i][1] for i in range(m))
-    if area < 0: P = P[::-1]; z = list(z)[::-1]; gaps = tuple((m - 2 - k) % m for k in gaps)
+    if area < 0: P = P[::-1]; z = list(z)[::-1]; gaps = tuple((m - 2 - k) % m for k in gaps); inner = tuple((m - 2 - k) % m for k in inner)
     T = [V(p[0], p[1], h + lift) for p, h in zip(P, z)]; n = unit(np.cross(T[1] - T[0], T[2] - T[0])); d = max(n @ t for t in T); pl = [(n, d, 3), (V(0, 0, -1), -zb, 3)]
+    if far == 'bed': gaps = ()
+    hid = [pl[1]]
     for i in range(m):
-        e = P[(i + 1) % m] - P[i]; s = unit(V(e[1], -e[0], 0)); o = s[:2] @ P[i] - (gap if i in gaps else 0); pl.append((s, o, 3))
+        e = P[(i + 1) % m] - P[i]; s = unit(V(e[1], -e[0], 0)); o = s[:2] @ P[i] - (gap if i in gaps else 0); pl.append((s, o, 3)); hid += [pl[-1]] if i in inner or far == 'slab' else []
         if bev and i in gaps: q = unit(s + n); a = V(*(s[:2] * o), 0); t = a + Z * ((d - n @ a) / n[2]); pl.append((q, q @ t - bev * .6, 1))
-    return Convex(pl, mat, seed=seed, brk=brk)
+    c = Convex(pl, mat, seed=seed, brk=brk); key = lambda q: (tuple(map(float, q[0])), float(q[1]), q[2])
+    if far:      # far away the bed alone carries the shape, whole, inside the budget; the slabs only colour it
+        h = {key(q) for q in hid}; al = {key(q) for q in pl}; c.far_hidden = {('whole', 2): h, ('whole', 3): h, ('struck', 2): {key(pl[1])}, ('struck', 3): h} if far == 'bed' else {('whole', 2): h, ('whole', 3): al, ('struck', 2): al, ('struck', 3): al, 'slab': True}
+    return c
 
 
 def lay(shape):
@@ -79,9 +85,10 @@ def strips(B, lk, shape, prof, zb, seed, scale=1.0, only=None, keep=2):
             m = mat if isinstance(mat, str) else mat[(j * 2 + i + (g.rand() < .3)) % len(mat)]
             br = 'break_stone' if m in ('stone', 'paving') else 'break_metal' if m.startswith('pewter') else 'break_glass'
             lo = zb if np.isscalar(zb) else min(z0, z1) - zb[0]
-            B.add(hexa(q, zz, lo, back, seed + 5, lift=-.014, brk=br), lk, keep=3)
             gp = [k for k, on in ((0, i > 0), (1, g1), (2, i < len(prof) - 1), (3, g0)) if on]
-            B.add(hexa(q, zz, min(z0, z1) - .05, m, seed + j * 9 + i, gaps=gp, bev=.007, brk=br, gap=.004), lk, keep=keep)
+            far = lk not in ('1', '2') and not (shape == 'corner' and j >= 4)
+            B.add(hexa(q, zz, lo, back, seed + 5, gaps=gp, lift=-.014, brk=br, far='bed' if far else None), lk, keep=3)
+            B.add(hexa(q, zz, min(z0, z1) - .05, m, seed + j * 9 + i, gaps=gp, bev=.007, brk=br, gap=.004, far='slab' if far else None), lk, keep=keep)
 
 
 def poly_area(q): return abs(sum(q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1] for i in range(4))) / 2
@@ -101,7 +108,7 @@ def pegs(B, lk, pts, h=.42):
 def crystal_levee():
     """Fused glass on a dark stone foot, half a tile high, smooth enough to march over; a line of light runs along the crest."""
     B = kit('crystal-levee', PIECES + (('b', '_b'), ('1', '_stage1'), ('2', '_stage2'), ('d', '_damaged'), ('p', '_pieces')), 4096)
-    B.budget = (1350, 950, 300, 80); s = sl(.18, .58, .5, 0.0); P = [(0, .03, .5, .5, 'core', 'core'), (.03, .18, .5, .5, GL, 'smoke'), (.18, .215, .5, s(.215), 'pewter', 'pewter'), (.215, .45, s(.215), s(.45), GL, 'smoke'), (.45, .58, s(.45), 0.0, 'stone', 'stone')]
+    B.budget = (1350, 950, 500, 290); B.piece_budget = (1350, 950, 300, 80); s = sl(.18, .58, .5, 0.0); P = [(0, .03, .5, .5, 'core', 'core'), (.03, .18, .5, .5, GL, 'smoke'), (.18, .215, .5, s(.215), 'pewter', 'pewter'), (.215, .45, s(.215), s(.45), GL, 'smoke'), (.45, .58, s(.45), 0.0, 'stone', 'stone')]
     for (l, _), shape in zip(PIECES, ('straight', 'corner', 'tee', 'cross', 'end', 'lone')): strips(B, l, shape, P, -.15, 10 + ord(l))
     strips(B, 'b', 'straight', P, -.15, 77)
     strips(B, '1', 'straight', [(.30, .45, .02, .02, 'stone', 'stone'), (.45, .58, s(.45), 0.0, 'stone', 'stone')], -.15, 90); pegs(B, '1', ((-.2, -.35), (.2, -.35), (-.2, .35), (.2, .35)))
@@ -114,7 +121,7 @@ def crystal_levee():
 def mirror_channel():
     """A ditch lined with polished glass: pale plates down both sides, a dark bed with a line of light, a pewter lip."""
     F = dict(zip('4ctxeo', 'FCTXEO')); B = kit('mirror-channel', PIECES + tuple((F[l], (n + '-full') if n else '_full') for l, n in PIECES) + (('s', '_side'), ('S', '_side-full'), ('m', '_middle'), ('M', '_middle-full'), ('u', '_side-end'), ('U', '_side-end-full'), ('v', '_side-end-b'), ('V', '_side-end-b-full'), ('n', '_middle-end'), ('N', '_middle-end-full'), ('w', '_causeway'), ('W', '_causeway-side'), ('1', '_stage1'), ('2', '_stage2'), ('d', '_damaged'), ('D', '_damaged-full'), ('p', '_pieces')), 4096)
-    B.budget = (1350, 950, 300, 80); s = sl(.24, .44, -.5, 0.0); zw = -.12; dw = .24 + .2 * .38 / .5
+    B.budget = (1350, 950, 500, 290); B.piece_budget = (1350, 950, 300, 80); s = sl(.24, .44, -.5, 0.0); zw = -.12; dw = .24 + .2 * .38 / .5
     P = [(0, .025, -.5, -.5, 'core', 'core'), (.025, .24, -.5, -.5, ('smoke', 'smoke', 'stone'), 'stone'), (.24, .44, -.5, 0.0, GL, 'smoke'), (.44, .52, 0.0, .05, 'pewter', 'pewter'), (.52, .60, .05, 0.0, 'stone', 'stone')]
     for (l, _), shape in zip(PIECES, ('straight', 'corner', 'tee', 'cross', 'end', 'lone')):
         strips(B, l + F[l], shape, P, -.6, 10 + ord(l)); strips(B, F[l], shape, [(0, dw, zw, zw, 'pool', 'pool')], (.03,), 40)

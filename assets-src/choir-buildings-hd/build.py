@@ -10,10 +10,11 @@ names = [a for i, a in enumerate(A) if not a.startswith('--') and (i == 0 or A[i
 def make(B, out, paint=True, states=None):
     d = f'{out}/{B.name}'; os.makedirs(d, exist_ok=True); t0 = time.time(); B.pack(); facts = {'name': B.name, 'density_px_per_tile': round(B.density), 'atlas': B.atlas, 'triangles': {}}
     for st, tag in states or (('4', ''), ('1', '_stage1'), ('2', '_stage2'), ('3', '_stage3'), ('d', '_damaged'), ('p', '_pieces')):
+        Convex.far_mode = 'pieces' if st == 'p' else 'struck' if st in 'dD' else 'whole'
         items = B.pieces() if st == 'p' else B.items(st)
         if not items: continue
         for lod in range(4):
-            bud = getattr(B, 'budget', LOD_BUDGET[B.kind])[lod]; bud = int(bud * 0.9) if st == 'p' else bud
+            bud = getattr(B, 'budget', LOD_BUDGET[B.kind])[lod] if not (st == 'p' and hasattr(B, 'piece_budget')) else B.piece_budget[lod]; bud = int(bud * 0.9) if st == 'p' else bud
             nodes, n = B.mesh(items, max(lod, 1) if st == 'p' else lod, bud)
             facts['triangles'].setdefault(tag.strip('_') or 'finished', []).append(n)
             write_glb(f'{d}/{B.name}{tag}_lod{lod}.glb', nodes, B.name + tag, pivots=st == 'p')
