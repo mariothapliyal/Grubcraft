@@ -23,8 +23,8 @@ use crate::kit::{
 use crate::link::Link;
 use crate::net::{Net, Socket, Udp};
 use crate::proto::{
-    Beacon, Kind, LobbyWire, MAX_MESSAGE, MAX_PACKET, Msg, NOBODY, PROTOCOL, header, read_header,
-    short_name,
+    Beacon, Kind, LobbyWire, MAX_MESSAGE, MAX_PACKET, Msg, NO_HURRY, NOBODY, PROTOCOL, header,
+    read_header, short_name,
 };
 use crate::wire::{Reader, Writer, command_size};
 
@@ -246,8 +246,13 @@ impl Peer {
 }
 
 struct HostGame {
-    /// When turn 0 began; `None` until everyone has loaded.
+    /// When turn `go_from` began, on a clock that has run since; `None`
+    /// until everyone has loaded.
     go_at: Option<Instant>,
+    go_from: u32,
+    /// A saved match gone on with ([`Lan::resume`]) stands from this turn
+    /// until everyone who played it is back, or the host carries on.
+    gathering: Option<u32>,
     started_at: Instant,
     host_loaded: bool,
     /// Turns that have come due.
@@ -274,9 +279,11 @@ struct HostGame {
     map_hash: u64,
     /// Each player's lobby slot.
     slots: Vec<usize>,
-    /// The address each human player plays from: only that computer may
-    /// take their place back after a restart.
+    /// The address each human player plays from, and the pass each was sent
+    /// with the start: only that computer, or whoever has the pass, may take
+    /// their place back after a restart.
     ips: Vec<Option<IpAddr>>,
+    passes: Vec<u128>,
     /// Commands waiting for a turn, in arrival order.
     inbox: VecDeque<PlayerCommand>,
     /// This machine's state hashes, oldest first.
@@ -289,6 +296,8 @@ struct HostGame {
 
 /// The host's side of the match kit ([`crate::kit`]).
 struct HostKit {
+    /// The host's own player.
+    me: PlayerId,
     names: Vec<String>,
     players: Vec<KitPlayer>,
     /// The pause under way, if any.
@@ -313,6 +322,7 @@ struct KitPlayer {
 impl HostKit {
     fn new(start: &MatchStart) -> HostKit {
         HostKit {
+            me: start.local_player as PlayerId,
             names: start.players.iter().map(|s| s.name.clone()).collect(),
             players: (start.players.iter())
                 .map(|s| KitPlayer {
@@ -359,8 +369,9 @@ struct ClientGame {
     me: PlayerId,
     delay: u32,
     on_drop: OnDrop,
-    /// Paused by the host while someone reconnects: who, and until when.
-    wait: Option<(String, Instant)>,
+    /// Paused by the host while someone reconnects: who, and until when
+    /// (`None`: for as long as it takes, a saved match's players gathering).
+    wait: Option<(String, Option<Instant>)>,
     /// The match kit as the host tells it: names by player, a
     /// player's pause, this player's pauses left and its team's vote.
     names: Vec<String>,
@@ -371,6 +382,8 @@ struct ClientGame {
     pings: Burst,
     /// Turn bundles received and not yet simulated, in turn order.
     ready: VecDeque<Vec<PlayerCommand>>,
+    /// What has come of a turn too big for one message.
+    partial: Vec<PlayerCommand>,
     next_turn: u32,
     /// When the next turn is due on this machine's clock; `None` until the
     /// first turn arrives, and after a turn came late (the clock then
@@ -430,6 +443,9 @@ pub struct Lan {
     games: Vec<DiscoveredGame>,
     events: Vec<NetEvent>,
     match_events: Vec<MatchEvent>,
+    /// This machine's way back into the last match it joined
+    /// ([`Network::pass`]).
+    pass: Option<u128>,
 }
 
 impl Lan {
@@ -452,6 +468,7 @@ impl Lan {
             games: Vec::new(),
             events: Vec::new(),
             match_events: Vec::new(),
+            pass: None,
         }
     }
 
@@ -509,14 +526,14 @@ impl Lan {
         match &self.role {
             Role::Host(h) => {
                 let g = h.game.as_ref()?;
+                if g.gathering.is_some() && g.go_at.is_some() {
+                    let code = h.invite.as_ref().map_or(String::new(), |i| {
+                        format!(". They join with the code {}", i.code)
+                    });
+                    return Some(format!("Paused: waiting for {}{code}", g.waiting_for));
+                }
                 if !g.waiting_for.is_empty() {
-                    let left = h
-                        .peers
-                        .iter()
-                        .filter_map(|p| p.lost_at.filter(|_| !p.gone))
-                        .map(|t| RECONNECT_WAIT.saturating_sub(now.saturating_duration_since(t)))
-                        .min()
-                        .unwrap_or_default();
+                    let left = reconnect_left(&h.peers, now);
                     return Some(format!(
                         "Paused: waiting for {} to reconnect ({} s)",
                         g.waiting_for,
@@ -550,6 +567,9 @@ impl Lan {
                     });
                 }
                 if let Some((who, until)) = &g.wait {
+                    let Some(until) = until else {
+                        return Some(format!("Paused: waiting for {who}"));
+                    };
                     let left = until.saturating_duration_since(now);
                     return Some(format!(
                         "Paused: waiting for {who} to reconnect ({} s)",
@@ -676,7 +696,9 @@ impl Lan {
             Role::Client(c) => c
                 .game
                 .as_ref()
-                .filter(|g| g.rejoining.is_some())
+                // One that is level with the others while the match stands
+                // has nothing to show.
+                .filter(|g| g.rejoining.is_some() && !(g.wait.is_some() && g.is_level()))
                 .map(|g| (g.next_turn, g.next_turn + g.ready.len() as u32)),
             _ => None,
         }
@@ -704,6 +726,15 @@ impl Lan {
     /// the match carries on and their regiments stand and defend.
     pub fn carry_on(&mut self) {
         let now = self.net.now();
+        let Role::Host(h) = &mut self.role else {
+            return;
+        };
+        if let Some(g) = &mut h.game
+            && g.gathering.take().is_some()
+        {
+            let text = format!("Carrying on without {}.", g.waiting_for);
+            self.tell_everyone(text);
+        }
         let Role::Host(h) = &self.role else { return };
         let lost: Vec<usize> = (0..h.peers.len())
             .filter(|&i| h.peers[i].lost_at.is_some() && !h.peers[i].gone)
@@ -730,14 +761,12 @@ impl Lan {
         let Some(g) = &h.game else {
             return Vec::new();
         };
-        // The host is player 0 and plays from this machine.
-        (1..g.start.players.len())
-            .filter(|&i| g.start.players[i].kind == SlotKind::Human)
+        if g.gathering.is_some() {
+            return Vec::new();
+        }
+        // One the match waits for still has their side.
+        g.away(&h.peers, |p| !p.gone && p.catch_up_to.is_none())
             .map(|i| i as PlayerId)
-            .filter(|&p| {
-                !(h.peers.iter())
-                    .any(|peer| peer.player == Some(p) && !peer.gone && peer.catch_up_to.is_none())
-            })
             .collect()
     }
 
@@ -804,6 +833,43 @@ impl Lan {
             }
         }
         round_two(&mut h.lobby, |i| i == 0);
+        Ok(())
+    }
+
+    /// Go on over the network with a saved match this machine's player was
+    /// in: `start` as its recording has it, and every turn it recorded. This
+    /// machine hosts it whoever did before. It stands a moment after where it
+    /// stopped until everyone who played it is here (they join as any game,
+    /// by the name they had) or the host carries on ([`Lan::carry_on`]);
+    /// from then on it is like any other match.
+    pub fn resume(
+        &mut self,
+        me: &Profile,
+        start: &MatchStart,
+        turns: Vec<Vec<PlayerCommand>>,
+        password: &str,
+    ) -> Result<(), NetError> {
+        let map_hash = (self.id.map_hash)(&start.settings, start.players.len());
+        self.host(me, start.settings.clone(), password)?;
+        let now = self.net.now();
+        let Role::Host(h) = &mut self.role else {
+            return Ok(());
+        };
+        for (slot, s) in h.lobby.slots.iter_mut().zip(&start.players) {
+            slot.clone_from(s);
+        }
+        h.lobby.local_slot = start.local_player;
+        let slots = (0..start.players.len()).collect();
+        let mut g = HostGame::new(start.clone(), slots, map_hash, now);
+        g.handed = turns.len() as u32;
+        g.clock = g.handed;
+        g.next_close = g.handed;
+        g.history = turns;
+        // Past the next state hash, so that everyone's can be checked
+        // against this machine's before the match goes on.
+        g.gathering = Some((g.handed / HASH_EVERY + 1) * HASH_EVERY);
+        h.game = Some(g);
+        self.update_wait(now);
         Ok(())
     }
 
@@ -1008,14 +1074,16 @@ impl Lan {
         let Role::Host(h) = &self.role else {
             return None;
         };
-        let host = h.lobby.slots[0].name.clone();
+        let host = &h.lobby.slots[h.lobby.local_slot];
+        let gathering = h.game.as_ref().is_some_and(|g| g.gathering.is_some());
         Some(Beacon {
-            host,
+            host: host.name.clone(),
             map: h.lobby.settings.map_name().to_string(),
             players: h.lobby.slots.iter().filter(|s| s.occupied()).count() as u8,
             max_players: MAX_PLAYERS as u8,
             version: self.id.version.clone(),
-            playing: h.game.is_some(),
+            playing: h.game.is_some() && !gathering,
+            saved: gathering,
             locked: !h.password.is_empty(),
         })
     }
@@ -1150,13 +1218,14 @@ impl Lan {
                 name,
                 faction,
                 color,
+                pass,
             } => {
                 if h.peers[index].slot.is_some() {
                     return;
                 }
                 if h.game.is_some() && plays_with(&theirs, &version) && their_data == data_hash {
                     let name = short_name(name.trim());
-                    if self.rejoin(index, &name, now) {
+                    if self.rejoin(index, &name, pass, now) {
                         return;
                     }
                 }
@@ -1164,7 +1233,7 @@ impl Lan {
                     return;
                 };
                 let refuse = if h.game.is_some() {
-                    Some("That game has already started.".to_string())
+                    Some(h.no_place())
                 } else if their_data != data_hash && plays_with(&theirs, &version) {
                     // Different rules are let in and held at the lobby's
                     // version line; the same rules with different data would
@@ -1173,7 +1242,7 @@ impl Lan {
                 } else {
                     None
                 };
-                let free = (1..MAX_PLAYERS).find(|&i| h.lobby.slots[i].kind == SlotKind::Open);
+                let free = (0..MAX_PLAYERS).find(|&i| h.lobby.slots[i].kind == SlotKind::Open);
                 let peer = &mut h.peers[index];
                 match (refuse, free) {
                     (Some(reason), _) => peer.link.send(&Msg::Refuse { reason }),
@@ -1275,7 +1344,10 @@ impl Lan {
             Msg::Hash { tick, hash } => {
                 let player = h.peers[index].player;
                 if let (Some(g), Some(player)) = (&mut h.game, player) {
-                    if g.theirs.len() < 1024 {
+                    // A machine playing a saved match through says one for
+                    // every stretch of it, long before the first that counts.
+                    let counts = g.gathering.is_none_or(|from| tick >= from);
+                    if counts && g.theirs.len() < 1024 {
                         g.theirs.push((player, tick, hash));
                     }
                     self.compare_hashes();
@@ -1336,10 +1408,13 @@ impl Lan {
                 players,
                 you,
                 input_delay,
+                pass,
+                id,
             } => {
                 if c.game.is_some() {
                     return;
                 }
+                self.pass = (pass != 0).then_some(pass);
                 let seed = settings.map_seed;
                 c.game = Some(ClientGame {
                     map: HostMap { seed, map_hash },
@@ -1354,6 +1429,7 @@ impl Lan {
                     chat: Burst::default(),
                     pings: Burst::default(),
                     ready: VecDeque::new(),
+                    partial: Vec::new(),
                     next_turn: 0,
                     due: None,
                     starved: None,
@@ -1370,14 +1446,22 @@ impl Lan {
                     players,
                     local_player: you as usize,
                     seed: Some(seed),
+                    id,
                 }));
             }
-            Msg::Bundle { turn, commands } => {
+            Msg::Bundle {
+                turn,
+                commands,
+                more,
+            } => {
                 if let Some(g) = &mut c.game {
                     // The stream is ordered; the check guards against a
                     // host bug rather than the network.
                     if turn == g.next_turn + g.ready.len() as u32 {
-                        g.ready.push_back(commands);
+                        g.partial.extend(commands);
+                        if !more {
+                            g.ready.push_back(std::mem::take(&mut g.partial));
+                        }
                     }
                 }
             }
@@ -1394,12 +1478,13 @@ impl Lan {
             }
             Msg::Wait { who, seconds } => {
                 if let Some(g) = &mut c.game {
-                    g.wait = (!who.is_empty()).then(|| {
-                        (
-                            who,
-                            self.net.now() + Duration::from_secs(u64::from(seconds)),
-                        )
-                    });
+                    let until = (seconds != NO_HURRY)
+                        .then(|| self.net.now() + Duration::from_secs(u64::from(seconds)));
+                    if who.is_empty() && g.wait.is_some() && g.is_level() {
+                        // It stood where the match stood: it is level with it.
+                        g.rejoining = None;
+                    }
+                    g.wait = (!who.is_empty()).then_some((who, until));
                 }
             }
             Msg::Desync { tick } if c.game.is_some() => {
@@ -1487,31 +1572,51 @@ impl Lan {
     /// player lost connection or left). They are sent the match's start
     /// and every turn so far, and catch up from the first. Returns false
     /// when there is no such place.
-    fn rejoin(&mut self, index: usize, name: &str, now: Instant) -> bool {
+    fn rejoin(&mut self, index: usize, name: &str, pass: u128, now: Instant) -> bool {
         let Role::Host(h) = &mut self.role else {
             return false;
         };
         let Some(g) = &mut h.game else { return false };
         let ip = h.peers[index].addr.ip();
-        // The host is player 0 and never rejoins. A place is taken back
-        // from the computer that held it, under the name it had (an empty
-        // name was "Player N" in the lobby).
-        let Some(player) = (1..g.start.players.len()).find(|&i| {
+        // The host never rejoins. A place is taken back from the computer
+        // that held it, under the name it had (an empty name was "Player N"
+        // in the lobby), or from anywhere by the pass sent with the start:
+        // theirs alone, so nobody waits for the old connection to time out.
+        // A saved match knows no computers yet, only names.
+        let vacant = |i: usize| {
+            !(h.peers.iter()).any(|p| p.holds_place(now) && p.player == Some(i as PlayerId))
+        };
+        let named = |i: usize| {
             let s = &g.start.players[i];
-            let named = if name.is_empty() {
+            if name.is_empty() {
                 g.slots
                     .get(i)
                     .is_some_and(|slot| s.name == format!("Player {}", slot + 1))
             } else {
                 s.name == name
-            };
-            s.kind == SlotKind::Human
-                && named
-                && g.ips.get(i) == Some(&Some(ip))
-                && !(h.peers.iter()).any(|p| p.holds_place(now) && p.player == Some(i as PlayerId))
-        }) else {
+            }
+        };
+        let from_there = |i: usize| g.ips.get(i).is_some_and(|at| at.is_none_or(|a| a == ip));
+        let found = g
+            .others()
+            .find(|&i| pass != 0 && g.passes.get(i) == Some(&pass))
+            .or_else(|| g.others().find(|&i| named(i) && from_there(i) && vacant(i)))
+            .or_else(|| {
+                // Someone who has changed their name since: there is no
+                // doubt which place is theirs when only one is left.
+                let taken =
+                    |i: usize| (h.peers.iter()).any(|p| !p.gone && p.player == Some(i as PlayerId));
+                let mut left = g.others().filter(|&i| !taken(i));
+                let only = left.next().filter(|_| left.next().is_none());
+                only.filter(|_| g.gathering.is_some())
+            });
+        let Some(player) = found else {
             return false;
         };
+        // From now on, theirs from this computer.
+        if let Some(at) = g.ips.get_mut(player) {
+            *at = Some(ip);
+        }
         // The new game is judged afresh: one that goes out of sync again
         // replaying is reported again, and nothing the old one sent is
         // compared with it.
@@ -1533,16 +1638,20 @@ impl Lan {
         peer.drop_at = None;
         // It builds its world first, and says when it has.
         peer.loaded = false;
-        peer.catch_up_to = Some(g.history.len() as u32);
+        peer.catch_up_to = Some(g.gathering.unwrap_or(g.history.len() as u32));
         peer.link.send(&g.start_msg(player as PlayerId));
         for (turn, commands) in g.history.iter().enumerate() {
-            peer.link.send(&Msg::Bundle {
-                turn: turn as u32,
-                commands: commands.clone(),
-            });
+            for bundle in bundles(turn as u32, commands) {
+                peer.link.send(&bundle);
+            }
         }
         let name = peer.name.clone();
-        self.tell_everyone(format!("{name} rejoined and is catching up."));
+        let back = if g.gathering.is_some() {
+            "is here"
+        } else {
+            "rejoined"
+        };
+        self.tell_everyone(format!("{name} {back} and is catching up."));
         // A pause under way: the rejoiner hears of it.
         if let Role::Host(h) = &mut self.role
             && let Some(g) = &h.game
@@ -1556,7 +1665,7 @@ impl Lan {
             && let Some(g) = &h.game
             && !g.waiting_for.is_empty()
         {
-            let seconds = reconnect_left(&h.peers, now).as_secs() as u16;
+            let seconds = g.wait_left(&h.peers, now);
             let who = g.waiting_for.clone();
             h.peers[index].link.send(&Msg::Wait { who, seconds });
         }
@@ -1601,21 +1710,28 @@ impl Lan {
         let Role::Host(h) = &mut self.role else {
             return;
         };
-        let Some(g) = &mut h.game else { return };
-        let lost: Vec<&Peer> = h
-            .peers
-            .iter()
-            .filter(|p| p.lost_at.is_some() && !p.gone)
-            .collect();
-        let who = lost
-            .iter()
-            .map(|p| p.name.as_str())
+        let who = if let Some(g) = &h.game
+            && g.gathering.is_some()
+        {
+            // Everyone who played it, until their machines have caught up.
+            let here = |p: &Peer| p.active() && p.catch_up_to.is_none();
+            (g.away(&h.peers, here)
+                .map(|i| g.start.players[i].name.as_str()))
             .collect::<Vec<_>>()
-            .join(", ");
+            .join(", ")
+        } else {
+            (h.peers.iter())
+                .filter(|p| p.lost_at.is_some() && !p.gone)
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let Some(g) = &mut h.game else { return };
+        let gathered = who.is_empty() && g.gathering.take().is_some();
         if who == g.waiting_for {
             return;
         }
-        let left = reconnect_left(&h.peers, now);
+        let seconds = g.wait_left(&h.peers, now);
         if who.is_empty() && g.kit.hold.is_none() {
             g.restart_turns(now);
         }
@@ -1623,8 +1739,11 @@ impl Lan {
         for p in h.peers.iter_mut().filter(|p| !p.gone) {
             p.link.send(&Msg::Wait {
                 who: who.clone(),
-                seconds: left.as_secs() as u16,
+                seconds,
             });
+        }
+        if gathered {
+            self.tell_everyone("Everyone is here: the match goes on.".into());
         }
     }
 
@@ -1635,8 +1754,11 @@ impl Lan {
                     .retain(|p| p.drop_at.is_none_or(|t| now < t) || (p.slot.is_some() && !p.gone));
                 // Once the match is under way, "Pause and wait" holds it for
                 // a player who goes quiet instead of playing on without them.
-                let wait = h.lobby.settings.on_drop == OnDrop::Wait
-                    && h.game.as_ref().is_some_and(|g| g.go_at.is_some());
+                // A saved match waits for everyone anyway.
+                let wait = h.game.as_ref().is_some_and(|g| {
+                    let waits = h.lobby.settings.on_drop == OnDrop::Wait;
+                    g.go_at.is_some() && (waits || g.gathering.is_some())
+                });
                 let mut silent = Vec::new();
                 let mut lost = Vec::new();
                 let mut back = Vec::new();
@@ -1669,7 +1791,11 @@ impl Lan {
                     }
                 }
                 let late: Vec<usize> = match &h.game {
-                    Some(g) if g.go_at.is_none() && now - g.started_at > LOAD_TIMEOUT => {
+                    Some(g)
+                        if g.go_at.is_none()
+                            && g.gathering.is_none()
+                            && now - g.started_at > LOAD_TIMEOUT =>
+                    {
                         (0..h.peers.len())
                             .filter(|&i| h.peers[i].player.is_some() && !h.peers[i].loaded)
                             .collect()
@@ -1839,6 +1965,7 @@ impl Lan {
                 version: b.version,
                 locked: b.locked,
                 playing: b.playing,
+                saved: b.saved,
                 address: from.to_string(),
             };
             // The same host heard on loopback and on the network is one game.
@@ -1877,7 +2004,10 @@ impl Lan {
     pub fn chat(&mut self, team: bool, text: &str) {
         let now = self.net.now();
         match &mut self.role {
-            Role::Host(_) => self.kit_chat(0, team, text, now),
+            Role::Host(h) => {
+                let me = h.me();
+                self.kit_chat(me, team, text, now);
+            }
             Role::Client(c) => {
                 let Some(g) = &mut c.game else { return };
                 let Some(text) = clean_chat(text) else { return };
@@ -1905,7 +2035,10 @@ impl Lan {
     pub fn ping(&mut self, kind: PingKind, at: [f32; 2]) {
         let now = self.net.now();
         match &mut self.role {
-            Role::Host(_) => self.kit_called(0, kind, at, now),
+            Role::Host(h) => {
+                let me = h.me();
+                self.kit_called(me, kind, at, now);
+            }
             Role::Client(c) => {
                 let Some(g) = &mut c.game else { return };
                 if !g.pings.allow(now, PING_BURST, PING_WINDOW) {
@@ -1953,7 +2086,10 @@ impl Lan {
     pub fn surrender(&mut self, yes: bool) {
         let now = self.net.now();
         match &mut self.role {
-            Role::Host(_) => self.kit_surrender(0, yes, now),
+            Role::Host(h) => {
+                let me = h.me();
+                self.kit_surrender(me, yes, now);
+            }
             Role::Client(c) if c.game.is_some() => c.link.send(&Msg::Surrender { yes }),
             _ => {}
         }
@@ -1968,7 +2104,8 @@ impl Lan {
         match &mut self.role {
             Role::Host(h) => {
                 let on = h.game.as_ref().is_some_and(|g| g.kit.hold.is_none());
-                self.kit_pause(0, on, now);
+                let me = h.me();
+                self.kit_pause(me, on, now);
             }
             Role::Client(c) => {
                 if let Some(g) = &c.game {
@@ -1987,7 +2124,7 @@ impl Lan {
         let (hold, names, me) = match &self.role {
             Role::Host(h) => {
                 let g = h.game.as_ref()?;
-                (g.kit.hold?, &g.kit.names, 0)
+                (g.kit.hold?, &g.kit.names, g.kit.me)
             }
             Role::Client(c) => {
                 let g = c.game.as_ref()?;
@@ -2005,7 +2142,7 @@ impl Lan {
     /// How many pauses this machine's player has left, during a match.
     pub fn pauses_left(&self) -> Option<u8> {
         match &self.role {
-            Role::Host(h) => h.game.as_ref().map(|g| g.kit.pauses_left(0)),
+            Role::Host(h) => h.game.as_ref().map(|g| g.kit.pauses_left(g.kit.me)),
             Role::Client(c) => c.game.as_ref().map(|g| g.pauses_left),
             Role::Idle => None,
         }
@@ -2017,9 +2154,9 @@ impl Lan {
         match &self.role {
             Role::Host(h) => {
                 let g = h.game.as_ref()?;
-                let team = g.kit.team(0)?;
+                let team = g.kit.team(g.kit.me)?;
                 let (_, v) = g.kit.votes.iter().find(|(t, _)| *t == team)?;
-                Some(v.view(&g.kit.names, 0, now))
+                Some(v.view(&g.kit.names, g.kit.me, now))
             }
             Role::Client(c) => {
                 let g = c.game.as_ref()?;
@@ -2047,10 +2184,11 @@ impl Lan {
         let (Some(theirs), Some(text)) = (g.kit.team(from), clean_chat(text)) else {
             return;
         };
-        if !g.kit.players[usize::from(from)]
-            .chat
-            .allow(now, CHAT_BURST + slack(from), CHAT_WINDOW)
-        {
+        if !g.kit.players[usize::from(from)].chat.allow(
+            now,
+            CHAT_BURST + slack(from, g.kit.me),
+            CHAT_WINDOW,
+        ) {
             return;
         }
         let hears = |p: PlayerId| !team || g.kit.team(p) == Some(theirs);
@@ -2060,7 +2198,7 @@ impl Lan {
             text: text.clone(),
         };
         send_where(peers, &msg, |p| p != from && hears(p));
-        if hears(0) {
+        if hears(g.kit.me) {
             events.push(MatchEvent::Chat {
                 player: from,
                 from: name_of(&g.kit.names, from),
@@ -2087,10 +2225,11 @@ impl Lan {
         let Some(team) = g.kit.team(from) else {
             return false;
         };
-        if !g.kit.players[usize::from(from)]
-            .pings
-            .allow(now, PING_BURST + slack(from), PING_WINDOW)
-        {
+        if !g.kit.players[usize::from(from)].pings.allow(
+            now,
+            PING_BURST + slack(from, g.kit.me),
+            PING_WINDOW,
+        ) {
             return false;
         }
         let (x, y) = kit::to_wire(at);
@@ -2102,7 +2241,7 @@ impl Lan {
             y,
         };
         send_where(peers, &msg, |p| p != from && g.kit.team(p) == Some(team));
-        if g.kit.team(0) == Some(team) {
+        if g.kit.team(g.kit.me) == Some(team) {
             events.push(MatchEvent::Ping {
                 player: from,
                 from: name_of(&g.kit.names, from),
@@ -2122,6 +2261,12 @@ impl Lan {
         if g.go_at.is_none() || g.kit.surrendered.contains(&team) {
             return;
         }
+        if g.gathering.is_some() {
+            // Nobody answers for those who are still on their way.
+            let text = "You can't surrender before everyone is back.";
+            notify(g.kit.me, peers, events, |p| p == from, text);
+            return;
+        }
         let name = name_of(&g.kit.names, from);
         match (g.kit.votes.iter().position(|(t, _)| *t == team), yes) {
             (None, false) => return,
@@ -2133,7 +2278,7 @@ impl Lan {
                         "You can call another surrender vote in {} s.",
                         at.saturating_duration_since(now).as_secs() + 1
                     );
-                    notify(peers, events, |p| p == from, &text);
+                    notify(g.kit.me, peers, events, |p| p == from, &text);
                     return;
                 }
                 g.kit.votes.push((
@@ -2146,7 +2291,13 @@ impl Lan {
                     },
                 ));
                 let text = format!("{name} asks to surrender.");
-                notify(peers, events, |p| g.kit.team(p) == Some(team), &text);
+                notify(
+                    g.kit.me,
+                    peers,
+                    events,
+                    |p| g.kit.team(p) == Some(team),
+                    &text,
+                );
             }
             (Some(i), true) => g.kit.votes[i].1.yes |= 1 << from,
             (Some(_), false) => {
@@ -2166,12 +2317,12 @@ impl Lan {
         let Some((g, peers, events)) = self.host_parts() else {
             return;
         };
-        // The host is player 0, always here; joiners until they leave for
+        // The host is always here; joiners until they leave for
         // good. A joiner who lost connection still counts, so nobody's
         // yes is taken for granted while they're reconnecting.
         let here = (peers.iter().filter(|p| !p.gone))
             .filter_map(|p| p.player)
-            .fold(1u8, |m, p| m | 1 << p);
+            .fold(1u8 << g.kit.me, |m, p| m | 1 << p);
         let mut passed = Vec::new();
         let mut changed = Vec::new();
         let mut empty = Vec::new();
@@ -2214,7 +2365,7 @@ impl Lan {
                 .collect();
             g.kit.send_votes(peers, team, now);
             let text = format!("{} surrendered.", names.join(" and "));
-            notify(peers, events, |_| true, &text);
+            notify(g.kit.me, peers, events, |_| true, &text);
         }
     }
 
@@ -2238,7 +2389,7 @@ impl Lan {
         }
         if g.kit.pauses_left(from) == 0 {
             let text = "You have no pauses left in this match.";
-            notify(peers, events, |p| p == from, text);
+            notify(g.kit.me, peers, events, |p| p == from, text);
             return;
         }
         g.kit.players[usize::from(from)].pauses_used += 1;
@@ -2252,7 +2403,7 @@ impl Lan {
             "{name} paused the match ({left} pause{} left).",
             if left == 1 { "" } else { "s" }
         );
-        notify(peers, events, |_| true, &text);
+        notify(g.kit.me, peers, events, |_| true, &text);
     }
 
     /// Host, every pump: pauses and votes that ran out, and votes whose
@@ -2295,13 +2446,13 @@ impl HostGame {
             self.restart_turns(now);
         }
         self.kit.send_hold(peers, |_| true, now);
-        notify(peers, events, |_| true, why);
+        notify(self.kit.me, peers, events, |_| true, why);
     }
 
     /// Turns carry on from `now`: none piled up while the match stood.
     fn restart_turns(&mut self, now: Instant) {
         if self.go_at.is_some() {
-            self.go_at = now.checked_sub(TURN * self.clock);
+            (self.go_at, self.go_from) = (Some(now), self.clock);
         }
     }
 }
@@ -2324,7 +2475,7 @@ impl HostKit {
             k.vote_again = Some(now + VOTE_AGAIN_AFTER);
         }
         self.send_votes(peers, team, now);
-        notify(peers, events, |p| self.team(p) == Some(team), why);
+        notify(self.me, peers, events, |p| self.team(p) == Some(team), why);
     }
 
     /// Tell a team's joiners how its vote stands.
@@ -2368,8 +2519,8 @@ impl HostKit {
 /// One more than a joiner's own limit lets through, on the host: a
 /// joiner's lines can arrive bunched up, and the joiner has already shown
 /// them as said. The host's own player gets no slack.
-fn slack(from: PlayerId) -> usize {
-    usize::from(from != 0)
+fn slack(from: PlayerId, host: PlayerId) -> usize {
+    usize::from(from != host)
 }
 
 /// Send `msg` to every connected player `to` picks.
@@ -2381,8 +2532,9 @@ fn send_where(peers: &mut [Peer], msg: &Msg, to: impl Fn(PlayerId) -> bool) {
     }
 }
 
-/// A notice for the players `to` picks, the host (player 0) included.
+/// A notice for the players `to` picks, the `host`'s own included.
 fn notify(
+    host: PlayerId,
     peers: &mut [Peer],
     events: &mut Vec<MatchEvent>,
     to: impl Fn(PlayerId) -> bool,
@@ -2390,7 +2542,7 @@ fn notify(
 ) {
     let msg = Msg::Notice { text: text.into() };
     send_where(peers, &msg, &to);
-    if to(0) {
+    if to(host) {
         events.push(MatchEvent::Notice(text.into()));
     }
 }
@@ -2458,26 +2610,46 @@ fn coalesce_steer(inbox: &mut VecDeque<PlayerCommand>, new: &PlayerCommand) -> b
     }
 }
 
-/// Split queued orders into messages that each fit a packet.
-fn orders_messages(outbox: &mut Vec<PlayerCommand>) -> Vec<Msg> {
-    let mut msgs = Vec::new();
-    let mut batch = Vec::new();
+/// Split commands into batches that each fit a packet.
+fn batches(commands: impl IntoIterator<Item = PlayerCommand>) -> Vec<Vec<PlayerCommand>> {
+    let mut batches: Vec<Vec<PlayerCommand>> = Vec::new();
     let mut bytes = 0;
-    for c in outbox.drain(..) {
+    for c in commands {
         let n = command_size(&c);
-        if bytes + n > MAX_BUNDLE_BYTES && !batch.is_empty() {
-            msgs.push(Msg::Orders {
-                commands: std::mem::take(&mut batch),
-            });
-            bytes = 0;
+        match batches.last_mut() {
+            Some(last) if bytes + n <= MAX_BUNDLE_BYTES => {
+                bytes += n;
+                last.push(c);
+            }
+            _ => {
+                bytes = n;
+                batches.push(vec![c]);
+            }
         }
-        bytes += n;
-        batch.push(c);
     }
-    if !batch.is_empty() {
-        msgs.push(Msg::Orders { commands: batch });
+    batches
+}
+
+/// Queued orders as messages that each fit a packet.
+fn orders_messages(outbox: &mut Vec<PlayerCommand>) -> Vec<Msg> {
+    (batches(outbox.drain(..)).into_iter())
+        .map(|commands| Msg::Orders { commands })
+        .collect()
+}
+
+/// A turn as messages that each fit a packet: one, but for a turn played
+/// on one machine alone, which had no such limit ([`Lan::resume`]).
+fn bundles(turn: u32, commands: &[PlayerCommand]) -> impl Iterator<Item = Msg> {
+    let mut batches = batches(commands.iter().cloned());
+    if batches.is_empty() {
+        batches.push(Vec::new());
     }
-    msgs
+    let last = batches.len() - 1;
+    (batches.into_iter().enumerate()).map(move |(i, commands)| Msg::Bundle {
+        turn,
+        commands,
+        more: i < last,
+    })
 }
 
 /// Once everyone has loaded, begin: close the first turns (the first holds
@@ -2487,20 +2659,46 @@ fn start_turns(h: &mut Host, now: Instant) {
     if g.go_at.is_some() || !g.host_loaded {
         return;
     }
-    let waiting = h
-        .peers
-        .iter()
-        .any(|p| p.player.is_some() && !p.loaded && !p.gone);
+    // (Nobody has to be there for a saved match to come up on the host: it
+    // stands until they are.)
+    let waiting = g.gathering.is_none()
+        && (h.peers.iter()).any(|p| p.player.is_some() && !p.loaded && !p.gone);
     if waiting {
         return;
     }
-    g.go_at = Some(now);
-    for turn in 0..g.delay {
+    (g.go_at, g.go_from) = (Some(now), g.clock);
+    for turn in g.next_close..g.clock + g.delay {
         close_turn(h, turn);
     }
 }
 
+/// A number nobody can guess, for a pass; 0, which opens nothing, if the system has no
+/// randomness to give.
+fn new_pass() -> u128 {
+    let mut bytes = [0; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        return 0;
+    }
+    u128::from_le_bytes(bytes)
+}
+
 impl Host {
+    /// The host's own player.
+    fn me(&self) -> PlayerId {
+        self.game.as_ref().map_or(0, |g| g.kit.me)
+    }
+
+    /// Why someone who asks to join a match under way can't.
+    fn no_place(&self) -> String {
+        match &self.game {
+            Some(g) if g.gathering.is_some() => format!(
+                "That is a saved match, waiting for {}. Play under the name you had in it to take your place.",
+                g.waiting_for
+            ),
+            _ => "That game has already started.".into(),
+        }
+    }
+
     /// Whether `ip` has used up its wrong passwords for now: its guesses go
     /// unanswered, and it gets no key exchange to guess with.
     fn out_of_guesses(&mut self, ip: IpAddr, now: Instant) -> bool {
@@ -2523,10 +2721,9 @@ fn close_turn(h: &mut Host, turn: u32) {
         commands.extend(g.inbox.pop_front());
     }
     for p in h.peers.iter_mut().filter(|p| p.player.is_some() && !p.gone) {
-        p.link.send(&Msg::Bundle {
-            turn,
-            commands: commands.clone(),
-        });
+        for bundle in bundles(turn, &commands) {
+            p.link.send(&bundle);
+        }
     }
     g.history.push(commands);
     g.next_close = turn + 1;
@@ -2571,6 +2768,36 @@ fn adapt_delay(h: &mut Host) {
 }
 
 impl HostGame {
+    /// The match `start`, about to begin.
+    fn new(start: MatchStart, slots: Vec<usize>, map_hash: u64, now: Instant) -> HostGame {
+        let players = start.players.len();
+        HostGame {
+            go_at: None,
+            go_from: 0,
+            gathering: None,
+            started_at: now,
+            host_loaded: false,
+            clock: 0,
+            handed: 0,
+            behind_since: None,
+            next_close: 0,
+            delay: INPUT_DELAY,
+            lower_votes: 0,
+            waiting_for: String::new(),
+            history: Vec::new(),
+            map_hash,
+            slots,
+            ips: vec![None; players],
+            passes: (0..players).map(|_| new_pass()).collect(),
+            inbox: VecDeque::new(),
+            hashes: VecDeque::new(),
+            theirs: Vec::new(),
+            desynced: Vec::new(),
+            kit: HostKit::new(&start),
+            start,
+        }
+    }
+
     /// The match's start as player `you` is told it, with the input delay
     /// as it is now.
     fn start_msg(&self, you: PlayerId) -> Msg {
@@ -2580,6 +2807,35 @@ impl HostGame {
             players: self.start.players.clone(),
             you,
             input_delay: self.delay as u8,
+            pass: self.passes.get(usize::from(you)).copied().unwrap_or(0),
+            id: self.start.id,
+        }
+    }
+
+    /// The people's places in the match but the host's.
+    fn others(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.start.players.len())
+            .filter(|&i| i != usize::from(self.kit.me))
+            .filter(|&i| self.start.players[i].kind == SlotKind::Human)
+    }
+
+    /// Those whose player is not `here`.
+    fn away<'a>(
+        &'a self,
+        peers: &'a [Peer],
+        here: impl Fn(&Peer) -> bool + 'a,
+    ) -> impl Iterator<Item = usize> + 'a {
+        self.others()
+            .filter(move |&i| !(peers.iter()).any(|p| p.player == Some(i as PlayerId) && here(p)))
+    }
+
+    /// How many seconds more the match waits for someone, as the players
+    /// are told it.
+    fn wait_left(&self, peers: &[Peer], now: Instant) -> u16 {
+        if self.gathering.is_some() {
+            NO_HURRY
+        } else {
+            reconnect_left(peers, now).as_secs() as u16
         }
     }
 }
@@ -2590,7 +2846,7 @@ fn reconnect_left(peers: &[Peer], now: Instant) -> Duration {
         .iter()
         .filter(|p| !p.gone)
         .filter_map(|p| p.lost_at)
-        .map(|t| RECONNECT_WAIT.saturating_sub(now - t))
+        .map(|t| RECONNECT_WAIT.saturating_sub(now.saturating_duration_since(t)))
         .min()
         .unwrap_or_default()
 }
@@ -2612,11 +2868,13 @@ pub struct Turn {
 fn run_clock(h: &mut Host, now: Instant) {
     loop {
         let Some(g) = &mut h.game else { return };
-        if !g.waiting_for.is_empty() || g.kit.hold.is_some() {
+        // (A saved match gone on with plays on to where it stands.)
+        let stands = g.gathering.is_none_or(|from| g.clock >= from);
+        if (!g.waiting_for.is_empty() && stands) || g.kit.hold.is_some() {
             return;
         }
         let Some(go) = g.go_at else { return };
-        if now < go + TURN * g.clock {
+        if now < go + TURN * (g.clock - g.go_from) {
             return;
         }
         // (The turn that came due last is only just being asked for.)
@@ -2653,7 +2911,12 @@ fn host_turn(h: &mut Host, now: Instant) -> Option<Turn> {
     if g.handed >= g.clock {
         return None;
     }
-    let due = g.go_at? + TURN * g.handed;
+    let go = g.go_at?;
+    let due = match g.handed.checked_sub(g.go_from) {
+        Some(since) => go + TURN * since,
+        // Due before the clock was last set going again.
+        None => (go.checked_sub(TURN * (g.go_from - g.handed))).unwrap_or(go),
+    };
     let orders = g.history.get(g.handed as usize).cloned()?;
     g.handed += 1;
     if g.handed == g.clock {
@@ -2715,6 +2978,11 @@ impl ClientGame {
     /// (a rejoin, or this machine stalled): catch up as fast as it can.
     fn behind(&self) -> bool {
         self.ready.len() as u32 > self.delay + CATCH_UP_AFTER
+    }
+
+    /// No more turns waiting than the host hands out ahead of time.
+    fn is_level(&self) -> bool {
+        self.ready.len() as u32 <= self.delay + 1
     }
 
     /// Spare turns kept against a slow one: a turn, or what the host's
@@ -2786,11 +3054,7 @@ fn client_turn(g: &mut ClientGame, now: Instant) -> Option<Turn> {
         }
     }
     if let Some(kept_up) = g.rejoining {
-        let kept_up = if waiting > g.delay + 1 {
-            0
-        } else {
-            kept_up + 1
-        };
+        let kept_up = if !g.is_level() { 0 } else { kept_up + 1 };
         g.rejoining = (kept_up < CAUGHT_UP_TURNS).then_some(kept_up);
     }
     let due = if stalled { now } else { due.min(now) };
@@ -2827,6 +3091,7 @@ impl Lan {
             name: short_name(&me.name),
             faction: me.faction,
             color: me.color,
+            pass: me.pass,
         });
         self.role = Role::Client(Box::new(Client {
             host: addr,
@@ -2878,15 +3143,16 @@ impl Lan {
 /// human place nobody `held` now is the computer's, every side swaps
 /// ([`swap_sides`]), and the other people say again that they are ready.
 fn round_two(lobby: &mut LobbyState, held: impl Fn(usize) -> bool) {
-    for i in 1..MAX_PLAYERS {
+    let host = lobby.local_slot;
+    for i in (0..MAX_PLAYERS).filter(|&i| i != host) {
         if lobby.slots[i].kind == SlotKind::Human && !held(i) {
-            apply_edit(lobby, 0, true, i, SlotEdit::Kind(SlotKind::Ai));
+            apply_edit(lobby, host, true, i, SlotEdit::Kind(SlotKind::Ai));
         }
     }
     swap_sides(&mut lobby.slots);
-    for s in lobby.slots.iter_mut().skip(1) {
+    for (i, s) in lobby.slots.iter_mut().enumerate() {
         if s.kind == SlotKind::Human {
-            s.ready = false;
+            s.ready = i == host;
         }
     }
 }
@@ -2972,7 +3238,10 @@ impl Network for Lan {
 
     fn edit_slot(&mut self, slot: usize, edit: SlotEdit) {
         match &mut self.role {
-            Role::Host(h) if h.game.is_none() => apply_edit(&mut h.lobby, 0, true, slot, edit),
+            Role::Host(h) if h.game.is_none() => {
+                let host = h.lobby.local_slot;
+                apply_edit(&mut h.lobby, host, true, slot, edit);
+            }
             Role::Client(c) if c.game.is_none() => {
                 c.link.send(&Msg::Edit {
                     slot: slot as u8,
@@ -3016,31 +3285,15 @@ impl Network for Lan {
         }
         // The world is seeded with the map seed, so the lobby's settings
         // are all a joiner needs to make the same battle.
-        let start = h.lobby.match_start(Some(h.lobby.settings.map_seed));
-        let mut g = HostGame {
-            go_at: None,
-            started_at: self.net.now(),
-            host_loaded: false,
-            clock: 0,
-            handed: 0,
-            behind_since: None,
-            next_close: 0,
-            delay: INPUT_DELAY,
-            lower_votes: 0,
-            waiting_for: String::new(),
-            history: Vec::new(),
-            map_hash: map_hash(&start.settings, start.players.len()),
-            start: start.clone(),
-            slots: (0..MAX_PLAYERS)
-                .filter(|&i| h.lobby.slots[i].occupied())
-                .collect(),
-            ips: vec![None; start.players.len()],
-            inbox: VecDeque::new(),
-            hashes: VecDeque::new(),
-            theirs: Vec::new(),
-            desynced: Vec::new(),
-            kit: HostKit::new(&start),
-        };
+        let mut start = h.lobby.match_start(Some(h.lobby.settings.map_seed));
+        start.id = new_pass() as u64;
+        let slots = (0..MAX_PLAYERS).filter(|&i| h.lobby.slots[i].occupied());
+        let mut g = HostGame::new(
+            start.clone(),
+            slots.collect(),
+            map_hash(&start.settings, start.players.len()),
+            self.net.now(),
+        );
         for p in h.peers.iter_mut().filter(|p| !p.gone) {
             let Some(slot) = p.slot else { continue };
             let you = g.slots.iter().position(|&s| s == slot).unwrap_or(0) as PlayerId;
@@ -3053,6 +3306,10 @@ impl Network for Lan {
         h.game = Some(g);
         self.flush(self.net.now(), true);
         Ok(start)
+    }
+
+    fn pass(&self) -> Option<u128> {
+        self.pass
     }
 
     fn leave(&mut self) {

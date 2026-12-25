@@ -18,6 +18,8 @@ pub const FAR: (i32, i32) = (24, 9);
 pub const NEAR: (i32, i32) = (46, 21);
 /// A hero's plate.
 pub const HERO: (i32, i32) = (100, 34);
+/// The plate where a regiment was last seen, with room for how long ago.
+pub const SEEN: (i32, i32) = (66, 21);
 /// The order picture beside a selected regiment's plate.
 const ORDER: i32 = 16;
 /// Steps a plate takes upward to clear one already placed, at most.
@@ -26,7 +28,7 @@ const SHIFTS: i32 = 3;
 /// regiment nearly done, and what is gone.
 const STRONG: Color = [146, 190, 82, 255];
 const WEAK: Color = [232, 104, 76, 255];
-const GONE: Color = [92, 72, 50, 255];
+const GONE: Color = [58, 50, 46, 255];
 /// The white rag of flight, as on the standard.
 const ROUTING: Color = [245, 245, 240, 255];
 /// Under this share of its strength a regiment's bar is [`WEAK`].
@@ -88,6 +90,7 @@ fn size(p: &Plate) -> (i32, i32) {
     match (p.far, p.hero) {
         (true, None) => FAR,
         (_, Some(_)) => HERO,
+        (false, None) if p.last_seen.is_some() => SEEN,
         (false, None) => NEAR,
     }
 }
@@ -106,6 +109,7 @@ fn quads(p: &Plate) -> usize {
         + match (p.hero, p.far) {
             (Some(_), _) => 26,
             (None, true) => 7,
+            (None, false) if p.last_seen.is_some() => 14 + icon_quads(p.icon),
             (None, false) => 8 + icon_quads(p.icon) + usize::from(p.rank),
         }
 }
@@ -189,8 +193,8 @@ pub fn draw(
         if let Some(order) = p.order {
             let tab = Rect::new(r.right() + 1, r.bottom() - ORDER, ORDER, ORDER);
             if tab.right() <= field.right() {
-                draw.rect(tab, theme::INK);
-                draw.rect(tab.inset(1), theme::LINEN);
+                draw.rect(tab, theme::EDGE);
+                draw.rect(tab.inset(1), theme::GROUND);
                 icon(draw, tab.inset(2), order.icon(), theme::INK);
             }
         }
@@ -202,9 +206,9 @@ pub fn draw(
 /// wavering, white routing) while shaken.
 fn ground(draw: &mut DrawList, r: Rect, p: &Plate) {
     if p.selected {
-        draw.rect(r.inset(-1), theme::LINEN);
+        draw.rect(r.inset(-1), theme::WELD_HI);
     }
-    draw.rect(r, theme::INK);
+    draw.rect(r, theme::EDGE);
     draw.rect(Rect::new(r.x + 1, r.y + 1, r.w - 2, 3), rgb(p.team));
     let shaken = match p.state {
         CardState::Steady => return,
@@ -221,18 +225,18 @@ fn bar(draw: &mut DrawList, r: Rect, p: &Plate) {
     draw.rect(r, GONE);
     let full = (r.w as f32 * p.health.clamp(0.0, 1.0)).round() as i32;
     let color = if p.health < WEAK_UNDER { WEAK } else { STRONG };
-    draw.rect(Rect::new(r.x, r.y, full, r.h), color);
+    draw.gloss(Rect::new(r.x, r.y, full, r.h), 0, color);
     if let Some(at) = p.break_at {
         let x = r.w * i32::from(at) / 100;
-        let ink = if x < full { theme::INK } else { theme::LINEN };
+        let ink = if x < full { theme::EDGE } else { theme::LINEN };
         draw.rect(Rect::new(r.x + x, r.y, 1, r.h), ink);
     }
 }
 
 /// The unit's mark on the team's colour.
 fn mark(draw: &mut DrawList, r: Rect, p: &Plate) {
-    draw.rect(r, rgb(p.team));
-    icon(draw, r.inset(2), p.icon, crate::hud::ink_on(p.team));
+    draw.gloss(r, 2, rgb(p.team));
+    icon(draw, r.inset(1), p.icon, crate::hud::ink_on(p.team));
 }
 
 fn far_plate(draw: &mut DrawList, r: Rect, p: &Plate) {
@@ -253,20 +257,22 @@ fn near_plate(draw: &mut DrawList, r: Rect, p: &Plate) {
 }
 
 /// Where a regiment was last seen: its unit and side, washed out, and how
-/// long ago.
+/// long ago. See-through, with a broken look: no strength bar and no strip,
+/// so it is never taken for a regiment in sight.
 fn last_seen_plate(draw: &mut DrawList, r: Rect, p: &Plate, seconds: u16) {
     let faded = |[r, g, b, _]: Color, a: u8| [r, g, b, a];
-    let team = faded(rgb(p.team), 150);
-    draw.rect(r, faded(theme::INK, 130));
-    draw.rect(Rect::new(r.x + 1, r.y + 1, r.w - 2, 3), team);
+    let team = rgb(p.team);
+    draw.rect(r, faded(theme::EDGE, 150));
+    draw.border(r, 1, faded(team, 170));
     if p.far {
         return;
     }
-    let face = Rect::new(r.x + 1, r.y + 4, 16, 16);
-    icon(draw, face.inset(2), p.icon, faded(theme::LINEN, 190));
-    let ago = format!("{seconds}s");
-    let x = r.x + 18 + (r.w - 19 - text_width(&ago, 1)) / 2;
-    draw.text(x, r.y + 8, 1, faded(theme::LINEN, 220), &ago);
+    let face = Rect::new(r.x + 3, r.y + 3, 15, 15);
+    draw.rect(face, faded(team, 110));
+    icon(draw, face.inset(1), p.icon, faded(theme::LINEN, 200));
+    let ago = format!("{seconds}s ago");
+    let x = r.x + 19 + (r.w - 21 - text_width(&ago, 1)) / 2;
+    draw.text(x, r.y + 3, 1, faded(theme::LINEN, 235), &ago);
 }
 
 fn hero_plate(draw: &mut DrawList, r: Rect, p: &Plate, hero: HeroPlate) {
@@ -361,6 +367,7 @@ mod tests {
         draw(&mut list, &mut vec![gone], FIELD, &[], ROOM);
         assert!(!list.quads.is_empty());
         assert!(list.quads.iter().all(|q| q.color[3] < 255));
+        assert!(list.quads.len() <= quads(&gone));
         assert!(weight(&gone) < weight(&plate((600, 200))));
     }
 
@@ -442,8 +449,8 @@ mod tests {
     #[test]
     fn the_strength_bar_reads_on_the_plates_ink() {
         use crate::color_check::contrast;
-        assert!(contrast(STRONG, theme::INK) > 6.0);
-        assert!(contrast(WEAK, theme::INK) > 4.5);
+        assert!(contrast(STRONG, theme::EDGE) > 6.0);
+        assert!(contrast(WEAK, theme::EDGE) > 4.5);
         assert!(contrast(STRONG, GONE) > 3.0);
         assert!(contrast(WEAK, GONE) > 2.0);
         assert!(contrast(theme::LINEN, GONE) > 4.5);

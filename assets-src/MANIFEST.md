@@ -13,6 +13,7 @@ Generated 2026-10-12 right after download, with later downloads added in their o
 | Alien Bug, author CDmir | "CC0" | opengameart.org/content/alien-bug-animated |
 | Quaternius Ultimate Monsters, Ultimate Modular Men, Easy Enemy Pack, LowPoly RPG Characters | Pack pages say "License: CC0". The packs contain no licence file. quaternius.com/license.html describes a Quaternius Asset License that forbids redistributing raw assets, so they stay out of the repo | quaternius.com/packs/<pack>.html |
 | ambientCG Ground054, Grass001, Rock035 (Rock035 also baked to 512px PNGs for the terrain shader, see the "Baked for the terrain shader" section) | ambientCG API reports CC0 for all assets | ambientcg.com |
+| game-icons.net pictures (`icons.json` of the npm package `@iconify-json/game-icons` 1.2.4, SHA-256 `b948029964d549d0ae3b17afead9c9d6f019ddcbdc34f52cb915dc460575c4cd`), baked into `assets/ui-icons.png` and `assets/ui-skin.png` by `assets-src/ui/bake_ui.py` | CC BY 3.0, by Lorc, Delapouite and contributors | game-icons.net |
 | The Ultra ground's other ambientCG and Poly Haven sets | Licence lines read from each asset's page, 2026-11-29 | see "Ultra ground textures" at the end |
 | Battle-cry voices, read 2026-10-16: Voice Clip Pack - Male Adventurer RPG (author field wolfwoot, uploaded by 2DPIXX; the page asks for credit as "Brandon Song", optional) | "License(s): CC0" and "Feel free to use for whatever type of project." on the OpenGameArt page | opengameart.org/content/voice-clip-pack-male-adventurer-rpg |
 | Battlecry, author spookymodem | "License(s): CC-BY 3.0" on the OpenGameArt page ("A deep warcry before charging into battle."). **Credit required**: it is in CREDITS.md and on the credits screen | opengameart.org/content/battlecry |
@@ -1148,3 +1149,32 @@ Each is turned into a colour change (the set's colour as its ratio to its own me
 The Titan's Heart (`Titan Heart`), our own work, made for the game: built from code by `design/landmarks/source/heart.py` in the shared folder (Blender's Python module, `bpy` 5.3.1), with its textures painted and baked by the same script. No third-party art. Sources in the shared folder under `assets-src/grubcraft/landmarks/heart/`; settings in `assets-src/buildings/landmarks.ron`.
 
 The small marks (`Shrine Stone`, `Rally Pennant`, `Waystation Ruin`, `Waystation Crates`, `Relic Barrow`, `Hermit Hollow`, `Titan Scar`), our own work: built from code by `design/landmarks/source/marks.py` in the same way, with one atlas between them. Sources under `assets-src/grubcraft/landmarks/marks/`.
+
+## The factions' ground (`assets/revamp/faction-ground/faction-ground.pak`, not in git)
+
+Twelve kits at 1,024 px, three a faction, for the ground of each faction's land in the realistic look (`docs/31-surface-detail.md`, "The factions' ground"). The roster and its order are `assets-src/faction-ground/materials.json`. The Clans' three are scans as they are; the other nine are our own work, made by `tools/ground_textures/faction_{brood,concord,choir}.py` from noise and shapes with some of the scans below in them (brood_resin and choir_shards use none). To make them again, with the scans in `sets/`:
+
+```sh
+python3 -I tools/ground_textures/fetch.py sets polyhaven:dirt_floor polyhaven:grey_stone_path polyhaven:farm_furrows polyhaven:tiger_rock polyhaven:brown_mud_dry polyhaven:roots polyhaven:mud_cracked_dry_riverbed_002 polyhaven:moon_dusted_03 polyhaven:monastery_stone_floor polyhaven:mud_cracked_dry_03 polyhaven:marble_cliff_02
+FACTION_SETS=sets python3 -I tools/ground_textures/faction_brood.py
+python3 -I tools/ground_textures/faction_concord.py sets previews
+python3 -I tools/ground_textures/faction_choir.py sets sets previews
+python3 -I tools/ground_textures/prepare_ultra.py assets-src/faction-ground/materials.json sets /mnt/project-files/assets-src/revamp/ground
+cargo run -p gc_artbake --release -- --faction-ground --shared /mnt/project-files/assets-src
+```
+
+Licence line, as Poly Haven's pages gave it on 2026-12-24: "CC0 1.0 Universal - public domain dedication, no attribution required". All eleven are CC0.
+
+| Poly Haven set | Used in | Page | Download (sha256, first 16 hex digits) |
+|---|---|---|---|
+| dirt_floor (eye-candy.xyz) | clans_yard; the ground under the Concord's bones | https://polyhaven.com/a/dirt_floor | `dirt_floor_diff_1k.jpg` `6c2e7f1c5eab8239`; `dirt_floor_nor_gl_1k.jpg` `9481dc2cee97b240`; `dirt_floor_rough_1k.jpg` `093166ffda063b8f`; `dirt_floor_ao_1k.jpg` `a3e1d6c64c7b85ce`; `dirt_floor_disp_1k.jpg` `bf20aa1eb5ee0d84` |
+| grey_stone_path (Amal Kumar) | clans_paving | https://polyhaven.com/a/grey_stone_path | `grey_stone_path_diff_1k.jpg` `9b98572f768a5ca2`; `grey_stone_path_nor_gl_1k.jpg` `a48a14b446ab1e99`; `grey_stone_path_rough_1k.jpg` `dccd822a0a6739ae`; `grey_stone_path_ao_1k.jpg` `f79a681a76d4800b`; `grey_stone_path_disp_1k.jpg` `54074836c9675bc1` |
+| farm_furrows (Amal Kumar) | clans_plot | https://polyhaven.com/a/farm_furrows | `farm_furrows_diff_1k.jpg` `991caba24cc555a9`; `farm_furrows_nor_gl_1k.jpg` `5e65f903ca3c4ab6`; `farm_furrows_rough_1k.jpg` `00ce3484b9688847`; `farm_furrows_ao_1k.jpg` `0b1dd374ef771408`; `farm_furrows_disp_1k.jpg` `a1c8c39bb9ff7ef8` |
+| tiger_rock (Dario Barresi) | brood_flesh (grain only) | https://polyhaven.com/a/tiger_rock | `tiger_rock_diff_1k.jpg` `7b55ea05fa6d5974`; `tiger_rock_nor_gl_1k.jpg` `2185b573c5a85196`; `tiger_rock_rough_1k.jpg` `7be6ca1d3fffa57e`; `tiger_rock_ao_1k.jpg` `043a5ec72618e6b2`; `tiger_rock_disp_1k.jpg` `96b13c3ed3b195ad` |
+| brown_mud_dry (Rob Tuytel) | brood_edge | https://polyhaven.com/a/brown_mud_dry | `brown_mud_dry_diff_1k.jpg` `a56281b644de6147`; `brown_mud_dry_nor_gl_1k.jpg` `4dd82ecb3e810d4d`; `brown_mud_dry_rough_1k.jpg` `31fb99629f533924`; `brown_mud_dry_ao_1k.jpg` `c212423e0a5fda2c`; `brown_mud_dry_disp_1k.jpg` `b903d2b713606b6b` |
+| roots (Dario Barresi, Dimitrios Savva) | brood_edge | https://polyhaven.com/a/roots | `roots_diff_1k.jpg` `0093e1ffafc90d10`; `roots_nor_gl_1k.jpg` `8dcbb042fb451d6f`; `roots_rough_1k.jpg` `6c7da3213fa65681`; `roots_ao_1k.jpg` `9f96062513d4bb62`; `roots_disp_1k.jpg` `1c964d3959cbca7d` |
+| mud_cracked_dry_riverbed_002 (Dario Barresi, Dimitrios Savva) | concord_ash | https://polyhaven.com/a/mud_cracked_dry_riverbed_002 | `mud_cracked_dry_riverbed_002_diff_1k.jpg` `b180810587890ab3`; `mud_cracked_dry_riverbed_002_nor_gl_1k.jpg` `ce36e5481c11d5bc`; `mud_cracked_dry_riverbed_002_rough_1k.jpg` `165091bf0d7af081`; `mud_cracked_dry_riverbed_002_ao_1k.jpg` `9d1909fe19885c64`; `mud_cracked_dry_riverbed_002_disp_1k.jpg` `78d19c220ef706b0` |
+| moon_dusted_03 (Greg Zaal, Rico Cilliers, Jenelle van Heerden) | concord_ash, concord_bones | https://polyhaven.com/a/moon_dusted_03 | `moon_dusted_03_diff_1k.jpg` `f0f7a97000ec8ed5`; `moon_dusted_03_nor_gl_1k.jpg` `69ec4a4534bfe0dd`; `moon_dusted_03_rough_1k.jpg` `2db2a903b6f2a8dd`; `moon_dusted_03_ao_1k.jpg` `dec076769b3edba5`; `moon_dusted_03_disp_1k.jpg` `aa1fc749103529ed` |
+| monastery_stone_floor (Amal Kumar) | concord_slabs | https://polyhaven.com/a/monastery_stone_floor | `monastery_stone_floor_diff_1k.jpg` `8e52ec982469ce9d`; `monastery_stone_floor_nor_gl_1k.jpg` `f2f1c3e8d52c1e3a`; `monastery_stone_floor_rough_1k.jpg` `8d987222b727442c`; `monastery_stone_floor_ao_1k.jpg` `c7b0d90cf7c33c68`; `monastery_stone_floor_disp_1k.jpg` `f8bb0120984d2871` |
+| mud_cracked_dry_03 (Dario Barresi, Dimitrios Savva) | choir_frost | https://polyhaven.com/a/mud_cracked_dry_03 | `mud_cracked_dry_03_diff_1k.jpg` `b49e3d76bbb142c3`; `mud_cracked_dry_03_nor_gl_1k.jpg` `f9fc5aa9b9e9c5d6`; `mud_cracked_dry_03_rough_1k.jpg` `1974f1d5eab7f00f`; `mud_cracked_dry_03_ao_1k.jpg` `45f3733f24c1f43a`; `mud_cracked_dry_03_disp_1k.jpg` `3f87ebedfbece4b0` |
+| marble_cliff_02 (Amal Kumar) | choir_plates | https://polyhaven.com/a/marble_cliff_02 | `marble_cliff_02_diff_1k.jpg` `a1ca15e1b5cd7d0d`; `marble_cliff_02_nor_gl_1k.jpg` `046d22b521c769de`; `marble_cliff_02_rough_1k.jpg` `702aefde0af04a7a`; `marble_cliff_02_ao_1k.jpg` `48c8d91d9764affb`; `marble_cliff_02_disp_1k.jpg` `9c43f52ded9237aa` |

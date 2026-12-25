@@ -283,6 +283,9 @@ pub struct Atmosphere {
     /// Whether this match's season has been drawn yet: its first frame
     /// starts with the season's frost and ice, not easing in from bare.
     seasons_seen: bool,
+    /// Whether the match has seen its first spring out, after which winters
+    /// leave their snow.
+    past_spring: bool,
     storm: Storm,
     /// The sky the match has now, which the weather and the light follow
     /// until F12 (weather) or F9 (look) takes them over, or `--weather` or
@@ -459,6 +462,7 @@ impl Atmosphere {
             ice: 0.0,
             season_flag: None,
             seasons_seen: false,
+            past_spring: false,
             storm: Storm::new(),
             sky: None,
             weather_preview: false,
@@ -511,6 +515,9 @@ impl Atmosphere {
         } else {
             1.0
         };
+        // Rain or snow asked for by the flag has been falling a good while.
+        self.soaked = f32::from(u8::from(self.weather == Weather::Rain));
+        self.settled = f32::from(u8::from(self.weather == Weather::Snow));
     }
 
     /// F12: the next weather; it comes in over a few seconds.
@@ -634,11 +641,31 @@ impl Atmosphere {
         self.shares = None;
         self.start_weather();
         self.leaving = (Weather::Clear, 0.0);
-        self.soaked = 0.0;
-        self.settled = 0.0;
         self.ice = 0.0;
         self.seasons_seen = false;
+        self.past_spring = false;
         self.storm = Storm::new();
+    }
+
+    /// The air of the same match at another moment, under `sky` and at rest:
+    /// what falls has settled, what is wet has soaked and what froze is ice.
+    pub fn at_rest(&self, sky: SkyView, map: &Map) -> Atmosphere {
+        let mut air = Atmosphere {
+            preset: self.preset,
+            forced: self.forced,
+            weather: self.weather,
+            fade: self.fade,
+            season_flag: self.season_flag,
+            weather_preview: self.weather_preview,
+            look_preview: self.look_preview,
+            ..Atmosphere::new(self.look_flag, None)
+        };
+        air.follow(sky);
+        air.look(1e4, map, Vec2::ZERO, 1.0, false);
+        // (The lands' shares start right where the camera is.)
+        air.shares = None;
+        air.storm = Storm::new();
+        air
     }
 
     /// F9: the next prepared look.
@@ -716,7 +743,13 @@ impl Atmosphere {
         // Snow settles while it falls and stays while it eases, melts slowly
         // once it has stopped and quickly under rain. Winter's frost is a
         // thin snow that lies whatever the weather: the least it melts to.
-        let frost = year.map_or(0.0, |y| y.winter * WINTER_SNOW);
+        // The year opens on the edge of a winter this match never had: its
+        // first spring is green, not half thawed.
+        self.past_spring |= self.season_flag.is_some()
+            || (self.sky.and_then(|sky| sky.year)).is_some_and(|at| at >= 1.0);
+        let frost = year
+            .filter(|_| self.past_spring)
+            .map_or(0.0, |y| y.winter * WINTER_SNOW);
         if !self.seasons_seen && year.is_some() {
             // A match joined or opened in winter starts frozen and frosted.
             self.seasons_seen = true;
@@ -774,7 +807,13 @@ impl Atmosphere {
         look.wet = self.soaked * share;
         look.snow = self.settled * share;
         if let Some(year) = year {
-            look.dry = year.dry;
+            // (The realistic look's own grass is part straw already.)
+            let straw = if gc_render::Renderer::realistic() {
+                0.45
+            } else {
+                1.0
+            };
+            look.dry = year.dry * straw;
             look.autumn = year.autumn;
         }
         look.ice = self.ice;
@@ -1455,6 +1494,8 @@ mod tests {
     #[test]
     fn the_ground_soaks_in_rain_and_dries_slowly_after() {
         let mut atmosphere = Atmosphere::new(None, None).with_weather(Some(Weather::Rain));
+        assert_eq!(atmosphere.soaked, 1.0, "the flag's rain has fallen a while");
+        atmosphere.soaked = 0.0;
         assert!(run(&mut atmosphere, 0.1).wet < 0.05, "dry at first");
         let wet = run(&mut atmosphere, 40.0).wet;
         assert!(wet > 0.9, "sodden after a while of rain: {wet}");

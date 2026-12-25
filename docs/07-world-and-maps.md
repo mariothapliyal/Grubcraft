@@ -48,6 +48,8 @@ Field Battle maps (smaller, 64 × 64 to 96 × 96, terrain-focused): **Ashen Ford
 
 Grubfolk are small, round, hard-working neutral farmers who live by seeps and have survived every war on the corpse by trading with all sides. On the field each hamlet is dressed with cottages, a well, a barn (in a Village or Town), haystacks and fence round its green, three market stalls in a Town and a ring of seven in the Bazaar ([34](34-ambient-life.md#stage-5a-as-built-grubfolk-hamlets)).
 
+The people of a hamlet have names, trades and homes, keep a day, know whose soldiers are passing and can be talked to ([34 · Ambient life](34-ambient-life.md#the-people-of-a-hamlet), [08 · Talking to villagers](08-ui-ux.md#talking-to-villagers)). They are a picture: nothing can hurt them.
+
 ### Hamlet sizes
 | Size | Market | Mercenaries | Garrison |
 |---|---|---|---|

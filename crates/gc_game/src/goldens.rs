@@ -957,7 +957,7 @@ const RIVER_STORM: &[gc_sim::Spell] = &[
 /// The names of a recording's `units` unit types, as the game's own
 /// recordings keep them, so that the game can still show it once its table
 /// has grown: the Field types, or the roster's and then the creeps'.
-fn unit_names(data: &gc_data::GameData, units: usize) -> Vec<String> {
+pub(crate) fn unit_names(data: &gc_data::GameData, units: usize) -> Vec<String> {
     let name = |u: &gc_data::UnitRecord| u.name().to_string();
     let names: Vec<String> = if units == data.units.len() {
         data.units.iter().map(name).collect()

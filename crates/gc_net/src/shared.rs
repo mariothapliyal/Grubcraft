@@ -220,6 +220,17 @@ impl Shared {
         self.change(|lan| lan.host_next_round(me, settings, players))
     }
 
+    /// See [`Lan::resume`].
+    pub fn resume(
+        &mut self,
+        me: &Profile,
+        start: &MatchStart,
+        turns: Vec<Vec<PlayerCommand>>,
+        password: &str,
+    ) -> Result<(), NetError> {
+        self.change(|lan| lan.resume(me, start, turns, password))
+    }
+
     /// See [`Lan::announce`].
     pub fn announce(&mut self, text: String) {
         self.held().lan.announce(text);
@@ -315,6 +326,10 @@ impl Network for Shared {
         self.change(Lan::start_match)
     }
 
+    fn pass(&self) -> Option<u128> {
+        self.held().lan.pass()
+    }
+
     fn leave(&mut self) {
         self.change(Lan::leave);
     }
@@ -352,6 +367,7 @@ mod tests {
             color: 0,
             faction: Faction::EmberClans,
             version: "test".into(),
+            pass: 0,
         }
     }
 

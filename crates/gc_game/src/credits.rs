@@ -2,13 +2,55 @@
 
 const CREDITS: &str = include_str!("../../../CREDITS.md");
 
-/// Lines for the credits panel: "Asset, by Author (licence)" for each
-/// credited asset, grouped under the file's headings.
-pub fn lines() -> Vec<String> {
-    let mut out = vec!["CREDITS   C closes".to_string()];
+/// What fits on the screen at once: letters across and lines down.
+const ACROSS: usize = 104;
+const DOWN: usize = 36;
+
+/// The credits panel's text, a page at a time.
+pub fn pages() -> Vec<String> {
+    let lines: Vec<String> = lines().iter().flat_map(|l| wrapped(l)).collect();
+    let of = lines.len().div_ceil(DOWN);
+    (lines.chunks(DOWN).enumerate())
+        .map(|(k, page)| {
+            let next = if k + 1 < of {
+                "turns the page"
+            } else {
+                "closes"
+            };
+            let head = format!("CREDITS {} of {of}   C {next}", k + 1);
+            format!("{head}\n\n{}", page.join("\n"))
+        })
+        .collect()
+}
+
+/// `line` broken between words to fit [`ACROSS`], the rest set in.
+fn wrapped(line: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    for word in line.split(' ') {
+        let row = out.last_mut().expect("never empty");
+        if row.is_empty() {
+            row.push_str(word);
+        } else if row.len() + 1 + word.len() <= ACROSS {
+            row.push(' ');
+            row.push_str(word);
+        } else {
+            out.push(format!("  {word}"));
+        }
+    }
+    out
+}
+
+/// "Asset, by Author (licence)" for each credited asset, grouped under the
+/// file's headings.
+fn lines() -> Vec<String> {
+    let mut out = Vec::new();
+    // Which column of the table in hand holds the licence, if any does.
+    let mut licence_at = None;
     for line in CREDITS.lines() {
         if let Some(heading) = line.strip_prefix("## ") {
-            out.push(String::new());
+            if !out.is_empty() {
+                out.push(String::new());
+            }
             out.push(ascii(heading).to_uppercase());
             continue;
         }
@@ -16,15 +58,14 @@ pub fn lines() -> Vec<String> {
             continue;
         };
         let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-        if cells.len() < 3 || cells[0].starts_with("---") || matches!(cells[0], "Asset" | "Model") {
+        if cells.len() < 3 || cells[0].starts_with("---") {
             continue;
         }
-        // A licence column holds "CC..." (possibly as a Markdown link).
-        let licence = cells
-            .iter()
-            .skip(2)
-            .find(|c| c.contains("CC"))
-            .map(|c| strip_link(c));
+        if matches!(cells[0], "Asset" | "Model") {
+            licence_at = cells.iter().position(|&c| c == "Licence");
+            continue;
+        }
+        let licence = licence_at.map(|at: usize| strip_link(cells[at]));
         let mut text = format!("{}, by {}", strip_link(cells[0]), strip_link(cells[1]));
         if let Some(l) = licence {
             text += &format!(" ({l})");
@@ -44,7 +85,8 @@ fn strip_link(s: &str) -> String {
 
 /// The overlay font is ASCII only.
 fn ascii(s: &str) -> String {
-    s.chars()
+    s.replace('\u{a9}', "(c)")
+        .chars()
         .map(|c| match c {
             '\u{2013}' | '\u{2014}' => '-',
             '\u{2018}' | '\u{2019}' => '\'',
@@ -57,6 +99,24 @@ fn ascii(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn every_page_fits_the_screen() {
+        let pages = super::pages();
+        assert!(pages.len() > 1);
+        for page in &pages {
+            // One letter is left for the panel behind the text.
+            let letters = page.chars().filter(|c| !c.is_whitespace()).count();
+            assert!(letters < gc_render::MAX_OVERLAY_CHARS, "{letters}");
+            assert!(page.lines().all(|l| l.len() <= super::ACROSS), "{page}");
+        }
+        let all: String = pages.concat().split_whitespace().collect();
+        for line in super::lines() {
+            // A wrapped line may run over onto the next page.
+            let text: String = line.split_whitespace().collect();
+            assert!(all.contains(&text) || line.len() > super::ACROSS, "{line}");
+        }
+    }
+
+    #[test]
     fn credits_name_every_cc_by_author() {
         let lines = super::lines();
         for author in [
@@ -65,6 +125,8 @@ mod tests {
             "spookymodem",
             "Quaternius",
             "CDmir",
+            "BodyParts3D, (c) The Database Center for Life Science (CC-BY 4.0)",
+            "Delapouite",
         ] {
             assert!(
                 lines.iter().any(|l| l.contains(author)),

@@ -6,11 +6,11 @@
 //! (keys A and S), which the game fills from [`HeroPanel::abilities`].
 //! Drawn above the bar's left end, over the battlefield.
 
-use crate::draw::{DrawList, Rect, fit, mix, text_width};
+use crate::draw::{DrawList, LINE_H, Rect, fit, text_height, text_width};
 use crate::hud::{
-    HERO_ABILITIES, HERO_SLOT_FIRST, dim_ink, draw_portrait, health_color, ink_meter, linen_light,
-    muted_ink,
+    HERO_ABILITIES, HERO_SLOT_FIRST, draw_portrait, health_color, ink_meter, muted_ink, raised,
 };
+use crate::icons::{self, Icon};
 use crate::keys::{self, Action};
 use crate::portraits;
 use crate::ui::theme;
@@ -23,6 +23,9 @@ const ROW_H: i32 = 24;
 const ABILITY_W: i32 = 40;
 const ITEM_W: i32 = 24;
 const GAP: i32 = 3;
+/// The Hero view button on top of the panel, and the room between them.
+const VIEW_H: i32 = 30;
+const VIEW_GAP: i32 = 4;
 const XP_COLOR: [u8; 4] = theme::WOAD;
 
 /// One of a hero's two abilities (the basic one and the ultimate).
@@ -146,6 +149,9 @@ pub struct HeroPanel<'a> {
     pub items: [Option<HeroItem<'a>>; 3],
     /// Seconds until the hero can be revived, when dead.
     pub revive_secs: Option<u32>,
+    /// The Hero view button stands on the panel: this hero can be played
+    /// from its own eye.
+    pub view: bool,
 }
 
 /// Where item slot `slot` (0 to 2) is, on a screen whose bar starts at
@@ -178,11 +184,62 @@ fn panel_rect(bar_top: i32) -> Rect {
     Rect::new(MARGIN, bar_top - MARGIN - HEIGHT, WIDTH, HEIGHT)
 }
 
-/// Where the panel's top is over a bar that starts at `bar_top`: the bar's
-/// own top when the panel is not drawn (too short a screen).
-pub fn panel_top(bar_top: i32) -> i32 {
+/// Where the panel's top is over a bar that starts at `bar_top`, with its
+/// Hero view button or without: the bar's own top when the panel is not
+/// drawn (too short a screen).
+pub fn panel_top(bar_top: i32, view: bool) -> i32 {
     let y = panel_rect(bar_top).y;
-    if y < 0 { bar_top } else { y }
+    match view_button(bar_top).filter(|_| view) {
+        Some(button) => button.y,
+        None if y < 0 => bar_top,
+        None => y,
+    }
+}
+
+/// The whole panel, with its Hero view button or without; `None` when it is
+/// not drawn.
+pub fn panel(bar_top: i32, view: bool) -> Option<Rect> {
+    let r = panel_rect(bar_top);
+    let top = panel_top(bar_top, view);
+    (r.y >= 0).then(|| Rect::new(r.x, top, r.w, r.bottom() - top))
+}
+
+/// Where the Hero view button stands on the panel; `None` on a screen too
+/// short for it.
+pub fn view_button(bar_top: i32) -> Option<Rect> {
+    let r = panel_rect(bar_top);
+    (r.y - VIEW_GAP - VIEW_H >= 0).then(|| Rect::new(r.x, r.y - VIEW_GAP - VIEW_H, r.w, VIEW_H))
+}
+
+/// How wide the cap of the key `key` is.
+pub fn key_width(key: &str) -> i32 {
+    text_width(key, 1) + 8
+}
+
+/// A key's cap, its left edge at `x`, half way down the button `r`.
+pub fn key_cap(draw: &mut DrawList, x: i32, r: Rect, key: &str) {
+    let h = LINE_H + 2;
+    let cap = Rect::new(x, r.y + (r.h - h) / 2, key_width(key), h);
+    draw.boxed(cap, theme::FIELD, 1);
+    draw.text_centered(cap, 1, theme::GOLD, key);
+}
+
+/// Draw the Hero view button at `r`: `down` is pressed, `hot` has the mouse.
+pub fn draw_view_button(draw: &mut DrawList, r: Rect, down: bool, hot: bool) {
+    draw.shadow(r, 3);
+    let back = match (down, hot) {
+        (true, _) => theme::CLOTH_DOWN,
+        (_, true) => theme::CLOTH_HOT,
+        _ => theme::CLOTH,
+    };
+    draw.boxed(r, back, 2);
+    draw.border(r, 1, theme::GOLD);
+    let ink = if hot { theme::LINEN } else { theme::INK };
+    let eye = Rect::new(r.x + 10, r.y + (r.h - 18) / 2, 18, 18);
+    icons::icon(draw, eye, Icon::Eye, theme::GOLD);
+    let ty = r.y + (r.h - text_height(1)) / 2;
+    draw.text_bold(eye.right() + 8, ty, 1, ink, "Hero view");
+    key_cap(draw, r.right() - 8 - key_width("F6"), r, "F6");
 }
 
 /// Draw the panel above a bar that starts at `bar_top`, and note its
@@ -193,12 +250,11 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
         return;
     }
     over.push(r);
-    draw.shadow(r, 3);
-    draw.cloth(r, theme::LINEN);
+    draw.plate(r, theme::GROUND);
 
     let portrait = Rect::new(r.x + 10, r.y + 10, PORTRAIT, PORTRAIT);
     if let Some(secs) = hero.revive_secs {
-        draw.rect(portrait, theme::LINEN_DK);
+        draw.rect(portrait, theme::LINE);
         if let Some(cell) = portraits::cell(hero.name) {
             portraits::picture(draw, portrait, cell, portraits::DIMMED);
         }
@@ -208,20 +264,20 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
             format!("{}:{:02}", secs / 60, secs % 60)
         };
         for (text, y, ink) in [
-            ("DEAD", portrait.y + 20, theme::MADDER),
+            ("DEAD", portrait.y + 20, theme::BAD_INK),
             (&t, portrait.bottom() - 18, theme::INK),
         ] {
             let x = portrait.x + (portrait.w - text_width(text, 1)) / 2;
             portraits::caption(draw, (x, y), text, ink, theme::LINEN_DK);
         }
-        draw.border(portrait, 1, theme::INK);
+        draw.border(portrait, 1, theme::EDGE);
     } else {
         draw_portrait(draw, portrait, hero.color, hero.name, 3);
     }
 
     let x = portrait.right() + 6;
     let w = r.right() - 10 - x;
-    draw.text_bold(x, r.y + 9, 1, theme::INK, &fit(hero.name, 1, w));
+    draw.text_bold(x, r.y + 9, 1, theme::GOLD, &fit(hero.name, 1, w));
     let sub = format!("Lv {} {}", hero.level, hero.role);
     draw.text(x, r.y + 25, 1, muted_ink(), &fit(&sub, 1, w));
     let hp_frac = hero.hp as f32 / hero.max_hp.max(1) as f32;
@@ -236,12 +292,7 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
     } else {
         format!("{}/{}", hero.hp, hero.max_hp)
     };
-    draw.meter(
-        Rect::new(x, r.y + 54, w, 4),
-        hero.xp,
-        XP_COLOR,
-        theme::LINEN_DK,
-    );
+    draw.meter(Rect::new(x, r.y + 54, w, 4), hero.xp, XP_COLOR, theme::LINE);
     draw.text(x, r.y + 58, 1, muted_ink(), &fit(&hp, 1, w));
 
     // Ranks and cooldowns, then the three item slots.
@@ -254,17 +305,16 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
     {
         let cell = Rect::new(cell_x, row_y, ABILITY_W, ROW_H);
         let (back, ink) = match (a.rank, a.cooldown_secs) {
-            (0, _) => (theme::LINEN, dim_ink()),
-            (_, 0) => (theme::LINEN_DK, theme::INK),
-            _ => (theme::LINEN_DK, muted_ink()),
+            (0, _) => (theme::CLOTH_OFF, theme::OFF_EDGE),
+            (_, 0) => (theme::CLOTH, theme::INK),
+            _ => (theme::CLOTH, muted_ink()),
         };
         draw.boxed(cell, back, 2);
         if a.rank > 0 && a.cooldown_secs > 0 {
             // The shade draws back up as the cooldown runs out.
-            let [r, g, b, _] = theme::INK;
-            draw.rect(sweep_rect(cell, a.sweep), [r, g, b, 70]);
+            draw.rect(sweep_rect(cell, a.sweep), [0, 0, 0, 130]);
         }
-        draw.text(cell.x + 3, cell.y + 1, 1, theme::MADDER, &key);
+        draw.text(cell.x + 3, cell.y + 1, 1, theme::GOLD, &key);
         // Short enough to clear the key letter: minutes from 100 seconds.
         let line = if a.rank == 0 {
             "-".to_string()
@@ -283,12 +333,12 @@ pub fn draw(draw: &mut DrawList, bar_top: i32, hero: &HeroPanel, over: &mut Vec<
         let cell = item_cell(bar_top, slot);
         // An empty slot is dimmed; a full one is lit and shows its initial.
         let back = match item {
-            Some(_) => linen_light(),
-            None => mix(theme::LINEN, theme::LINEN_DK, 0.35),
+            Some(_) => raised(),
+            None => theme::FIELD,
         };
         draw.boxed(cell, back, 2);
         if let Some(initial) = item.and_then(|i| i.name.chars().next()) {
-            draw.text_centered(cell, 1, theme::MADDER, &initial.to_string());
+            draw.text_centered(cell, 1, theme::MADDER_INK, &initial.to_string());
         }
     }
 }
@@ -328,6 +378,7 @@ mod tests {
                 None,
             ],
             revive_secs: None,
+            view: false,
         }
     }
 

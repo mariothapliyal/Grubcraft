@@ -516,6 +516,10 @@ pub fn upload_ui(
     scale: f32,
 ) {
     buf.clear();
+    if crate::dev_views::bare() {
+        renderer.set_ui(buf, scale);
+        return;
+    }
     if let Some(picture) = &draw.live {
         renderer.set_ui_picture(picture.id, &picture.rgba);
     }
@@ -751,7 +755,8 @@ impl Running {
         const TITAN: u64 = 1 << 59;
         const LAST_SEEN: u64 = 1 << 57;
         const STANDARD: u64 = 1 << 58;
-        const PLEA: u64 = 1 << 56;
+        const VILLAGER: u64 = 1 << 56;
+        const PLEA: u64 = 1 << 52;
         if !self.can_hover_world() {
             return None;
         }
@@ -788,6 +793,9 @@ impl Running {
         if let Some((k, title, lines)) = self.holding_tip(p) {
             return Some((HOLDING | k as u64, title, lines));
         }
+        if let Some((id, name, lines)) = self.villager_tip(p) {
+            return Some((VILLAGER | id, name, lines));
+        }
         if let Some((title, lines)) = self.plea_tip(p) {
             return Some((PLEA, title, lines));
         }
@@ -807,6 +815,9 @@ impl Running {
         if let Some((id, title, lines)) = self.standard_tip_at(p) {
             return Some((STANDARD | id, title, lines));
         }
+        if let Some(tip) = self.node_tip(p, &seen) {
+            return Some(tip);
+        }
         let camps = self.camp_memory.views();
         let i = crate::camp_marks::camp_at(camps, p)?;
         let c = camps[i];
@@ -824,10 +835,38 @@ impl Running {
         Some((CAMP | i as u64, title, lines))
     }
 
+    /// The seep or vein at `p`: what it is, what it gives and how to get it.
+    fn node_tip(&self, p: Vec2, seen: &dyn Fn(Vec2) -> bool) -> Option<(u64, String, Vec<String>)> {
+        const NODE: u64 = 1 << 54;
+        const REACH: f32 = 2.5;
+        let n = (self.world.economy()?.nodes())
+            .filter(|n| seen(crate::from_fx_vec(n.at)))
+            .find(|n| crate::from_fx_vec(n.at).distance(p) < REACH)?;
+        let (title, for_what) = match (n.resource, n.temporary) {
+            (gc_sim::Resource::Grub, true) => {
+                ("Spilled Grub", "Grub pays for everything you build.")
+            }
+            (gc_sim::Resource::Grub, _) => ("Grub seep", "Grub pays for everything you build."),
+            (gc_sim::Resource::Marrow, _) => (
+                "Marrow vein",
+                "Marrow pays for tiers, elite troops, heroes and research.",
+            ),
+        };
+        let left = match n.left {
+            0 => "Nearly dry: only dregs are left".to_string(),
+            left => format!("{left} of {} left, {} at work", n.full, n.workers),
+        };
+        let mut lines = vec![for_what.to_string(), left];
+        if self.idle_workers(self.sandbox.side).next().is_some() {
+            lines.push("Select workers and right-click it to gather".to_string());
+        }
+        Some((NODE | u64::from(n.index), title.to_string(), lines))
+    }
+
     /// The tracks on the ground under the mouse, for their tooltip: the
     /// last thing asked, after regiments, buildings and everything else.
     fn tracks_under_cursor(&self) -> Option<(u64, String, Vec<String>)> {
-        const TRACKS: u64 = 1 << 58;
+        const TRACKS: u64 = 1 << 53;
         if !self.can_hover_world()
             || self.hud.armed.is_some()
             || self.pick_building(|_| true).is_some()
@@ -855,7 +894,9 @@ impl Running {
         // looser pickers.
         let under = self.regiment_containing_cursor();
         let enemy_of = |h: gc_sim::RegimentHandle| {
-            (self.world.regiments.get(h)).is_some_and(|r| self.world.hostile(side, r.owner))
+            // A hamlet's guards are no enemy while it is not Hostile.
+            (self.world.regiments.get(h))
+                .is_some_and(|r| self.world.stances().fights(side, 0, r.owner, r.band))
         };
         if let Some(h) = under {
             return Some((h, enemy_of(h)));
@@ -887,7 +928,7 @@ impl Running {
     /// menu or nothing).
     pub fn hud_drawn(&self) -> bool {
         self.guide.is_none()
-            && self.post_game.is_none()
+            && !self.report_up()
             && !self.menu_open
             && self.match_started
             && self.showroom.is_none()
@@ -899,6 +940,9 @@ impl Running {
     /// for leaving out what is under them; none when the HUD is not drawn.
     /// (The tray may go before this frame is drawn.)
     pub(crate) fn sure_islands(&self) -> Vec<[f32; 4]> {
+        if self.scroll_covers() {
+            return vec![[0.0, 0.0, 1.0, 1.0]];
+        }
         if !self.hud_drawn() {
             return Vec::new();
         }
@@ -1206,6 +1250,7 @@ impl Running {
                 }
             }
         }
+        let bubbles = self.bubbles(view_proj, self.view_focus().0, screen);
         let ability_tips = self.hero_selected().map(|h| self.ability_tips(h));
         let rob = self.rob_answer();
         let company = self.company_card();
@@ -1249,6 +1294,10 @@ impl Running {
         let lone_notes = lone
             .map(|r| regiment_notes(&self.world, &self.units, &r))
             .unwrap_or_default();
+        // The hero that F6 would play from its own eye.
+        let playable = (self.hero_selected()).filter(|_| {
+            self.menu.settings().hero_view && !self.in_person() && self.watching.is_none()
+        });
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1314,6 +1363,10 @@ impl Running {
             match focused.as_slice() {
                 &[h] => hero_panel(&self.world, h, &self.units.names, |p| {
                     crate::color_of(&self.parties, p)
+                })
+                .map(|panel| HeroPanel {
+                    view: playable == Some(h),
+                    ..panel
                 }),
                 // The hero that fell in first person stays on the panel,
                 // with its revive timer, until it stands again.
@@ -1686,6 +1739,7 @@ impl Running {
         if hud.hud.parley.as_ref() != panel {
             hud.hud.parley = panel.cloned();
         }
+        hud.hud.bubbles = bubbles;
         hud.events.clear();
         // Attacks going on, as rings on the map.
         let beat = (now_ms % RING_BEAT_MS) as f32 / RING_BEAT_MS as f32;
@@ -1694,7 +1748,7 @@ impl Running {
             .filter(|n| tick.saturating_sub(n.last) <= NOTE_FRESH)
             .map(|n| MapRing {
                 at: n.at.to_array(),
-                color: gc_ui::ui::theme::MADDER,
+                color: gc_ui::ui::theme::BAD_INK,
                 beat,
             })
             .collect();
@@ -1801,6 +1855,7 @@ impl Running {
             alerts: AlertData {
                 alerts: &hud.alerts,
                 idle_workers: hud.readout.and_then(|r| r.idle_workers),
+                news: hud.news.over(),
             },
             kit: KitData {
                 map_tiles: map,
@@ -1847,15 +1902,24 @@ impl Running {
         let hint = hint.map(|text| self.draw_hint(screen, &text, 0));
         let big_map = self.hud.hud.big_map();
         let coach = self.draw_coach(screen, big_map, coach_buttons);
+        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
         let council_input = HudInput {
-            mouse: if log_has_mouse { NOWHERE } else { cursor },
+            mouse: if log_has_mouse || hud_has_mouse {
+                NOWHERE
+            } else {
+                cursor
+            },
             ..input
         };
+        let before = self.hud.draw.quads.len();
         let siege = self.draw_siege_panel(screen, council_input);
+        // Under the rest of the HUD (the help, the large map, hover cards),
+        // which takes the mouse where it covers the panel.
+        self.hud.draw.tuck(before, over_field);
+        self.hud.council.draw_tip(&mut self.hud.draw);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
         avoid.extend([hint, coach, siege, vote].into_iter().flatten());
-        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
         let news_input = HudInput {
             mouse: if hud_has_mouse { NOWHERE } else { cursor },
             ..input
@@ -1877,12 +1941,11 @@ impl Running {
         for &([x, y], rank) in &chevrons {
             if room(draw) >= MARK_QUADS {
                 // Ink under gold, so they read on grass and sky alike.
-                gc_ui::hud::draw_chevrons(draw, x + 1, y + 1, rank, gc_ui::ui::theme::INK);
+                gc_ui::hud::draw_chevrons(draw, x + 1, y + 1, rank, gc_ui::ui::theme::EDGE);
                 gc_ui::hud::draw_chevrons(draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
             }
         }
-        let marks = draw.quads.len() - before;
-        draw.quads.rotate_right(marks);
+        let marks = draw.tuck(before, 0);
         self.hud.plates = plates;
         // A Siege's title, lower left, clear of the minimap and the
         // button over it.
@@ -1891,7 +1954,11 @@ impl Running {
             .map(|r| r.y)
             .min()
             .unwrap_or(screen.1 * 88 / 100);
-        self.titles.draw(&mut self.hud.draw, screen, foot - 68);
+        let draw = &mut self.hud.draw;
+        let before = draw.quads.len();
+        self.titles.draw(draw, screen, foot - 68);
+        // Over the plates and under all of the HUD, its tooltips above all.
+        draw.tuck(before, marks);
         let asked = self.hud.draw.quads.len() + self.hud.draw.dropped;
         self.hud.quad_peak = self.hud.quad_peak.max(asked);
         if self.hud.draw.dropped > 0 && !self.hud.drop_told {
@@ -1949,9 +2016,7 @@ impl Running {
         let mut events = Vec::new();
         (self.hud.news).frame(&mut self.hud.draw, input, view, &mut events);
         if !self.hud.news.log_open() {
-            let quads = &mut self.hud.draw.quads;
-            let n = quads.len() - before;
-            quads[over_field..].rotate_right(n);
+            self.hud.draw.tuck(before, over_field);
         }
         for e in events {
             match e {
@@ -1986,7 +2051,7 @@ impl Running {
         let panel = gc_ui::Rect::new(x, foot - tall - 2 * pad - row * (h + 3 * pad), w, tall);
         let draw = &mut self.hud.draw;
         draw.shadow(panel, 3);
-        draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
+        draw.boxed(panel, gc_ui::ui::theme::GROUND, 2);
         for (i, line) in lines.iter().enumerate() {
             let y = panel.y + pad / 2 + h * i as i32;
             draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
@@ -2024,14 +2089,14 @@ impl Running {
     fn net_chip(&self) -> Option<(String, gc_ui::Color)> {
         let o = self.online.as_ref().filter(|o| o.ended.is_none())?;
         if o.desync.is_some() {
-            return Some(("out of sync".into(), theme::MADDER));
+            return Some(("out of sync".into(), theme::BAD_INK));
         }
         let turns = self.menu.network().input_delay()?;
         let ms = turns * gc_net::TURN.as_millis() as u32;
         let color = match ms {
-            0..=150 => theme::WODE,
-            151..=300 => theme::WELD,
-            _ => theme::MADDER,
+            0..=150 => theme::GOOD_INK,
+            151..=300 => theme::WAVER_INK,
+            _ => theme::BAD_INK,
         };
         Some((format!("{ms} ms"), color))
     }
@@ -2059,6 +2124,7 @@ impl Running {
                 self.ui_sound(sounds::UiSound::Select);
             }
             HudEvent::Command(slot) => self.grid_press(slot),
+            HudEvent::HeroView => self.toggle_take_command(),
             HudEvent::Group(n) => self.recall_group(n),
             HudEvent::Army => self.select_whole_army(),
             HudEvent::Power(slot) => self.power_press(slot),
@@ -2504,9 +2570,13 @@ impl Running {
             return None;
         }
         let b = self.world.bank(self.sandbox.side)?;
+        let tick = self.world.tick_count();
+        let [grub_rate, marrow_rate] = self.chronicle.income_rate(self.sandbox.side, tick);
         Some(TopBar {
             grub: b.grub,
             marrow: b.marrow,
+            grub_rate,
+            marrow_rate,
             supply_used: b.supply_used,
             supply_cap: b.supply_cap,
             upkeep_percent: b.upkeep_percent(),
@@ -2560,7 +2630,9 @@ impl Running {
         let name = (self.world.regiments.get(ride.regiment))
             .map_or("the regiment", |r| self.units.name(r.unit));
         if ride.camera.is_in_person() {
-            return Some(format!("{name}'s eye - Tab frees the mouse, F6 steps out"));
+            return Some(format!(
+                "Hero view: {name} - Tab takes the mouse back, F6 goes to the map"
+            ));
         }
         Some(format!("Riding with {name} - {{Ride}} or Esc to return"))
     }
@@ -2938,7 +3010,7 @@ impl PlaceView<'_> {
     }
 }
 
-/// A faction's colour on the Place panel: the tapestry dyes.
+/// A faction's colour on the Place panel: one each.
 fn faction_dye(f: gc_ai::Faction) -> [u8; 3] {
     let [r, g, b, _] = match f {
         gc_ai::Faction::EmberClans => gc_ui::ui::theme::MADDER,
@@ -3356,6 +3428,7 @@ pub(crate) fn fallen_panel<'a>(
         }),
         items: hero_items(hero),
         revive_secs: Some(revive_secs_of(ticks_left.flatten())),
+        view: false,
     })
 }
 
@@ -3410,6 +3483,7 @@ pub(crate) fn hero_panel<'a>(
         }),
         items: hero_items(hero),
         revive_secs: None,
+        view: false,
     })
 }
 
@@ -3446,6 +3520,7 @@ fn preview_hero(color: [u8; 3]) -> HeroPanel<'static> {
             None,
         ],
         revive_secs: None,
+        view: false,
     }
 }
 
@@ -3461,14 +3536,15 @@ pub(crate) fn project_ahead(
 }
 
 /// Where the ground point `p` appears on a screen of `screen` UI pixels, which
-/// may be far outside it. A point behind the camera lands on the opposite
-/// side of where it projects, so the arrow still points the right way.
+/// may be far outside it. A point behind the camera lands far off on the side
+/// it is on, which dividing by its negative depth would turn about, so an
+/// arrow to it points the right way.
 pub(crate) fn project(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> [f32; 2] {
     let clip = view_proj * p.extend(1.0);
     let ndc = if clip.w > 1e-4 {
         Vec2::new(clip.x, clip.y) / clip.w
     } else {
-        -Vec2::new(clip.x, clip.y).normalize_or(Vec2::Y) * 1000.0
+        Vec2::new(clip.x, clip.y).normalize_or(Vec2::NEG_Y) * 1000.0
     };
     to_screen(ndc, screen)
 }
@@ -3657,6 +3733,7 @@ mod tests {
         // Far behind the camera still lands on a definite side, not NaN.
         let behind = at(100.0, 100.0 + 5000.0);
         assert!(behind.iter().all(|v| v.is_finite()));
+        assert!(behind[1] > screen.1 as f32, "{behind:?} is not below");
     }
 
     #[test]

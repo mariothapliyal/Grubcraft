@@ -11,6 +11,7 @@ Starting the game
    blocked the first time. After this, double-click works.
 If the Open button is missing: open System Settings, Privacy & Security,
 scroll down and click "Open Anyway" next to Grubcraft.
+If it runs slowly, choose Balanced or Battery under Settings, Graphics.
 
 Local network access
 --------------------
@@ -52,7 +53,9 @@ Updating
 Grubcraft can update itself. Keep Grubcraft.app in Applications (or in any
 folder you can write to). When a newer build is out, a line appears under
 the buttons in the main menu. Click Update, wait for it to download, then
-click Restart now. The game starts again on the new build.
+click Restart now. The game starts again on the new build. An update
+fetches only the art that has changed. If the main menu says that art files
+are missing, click Fetch them.
 If it says to move Grubcraft.app into Applications first, do that and try
 again. If it says macOS blocks the update, open System Settings, Privacy &
 Security, App Management, and switch Grubcraft on.

@@ -762,6 +762,8 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "gc_assets",
+ "memmap2",
+ "zstd",
 ]
 
 [[package]]
@@ -854,6 +856,7 @@ dependencies = [
  "gc_platform",
  "gc_render",
  "gc_replay",
+ "gc_scroll",
  "gc_sim",
  "gc_ui",
  "glam",
@@ -960,6 +963,14 @@ dependencies = [
  "gltf",
  "ron",
  "serde",
+]
+
+[[package]]
+name = "gc_scroll"
+version = "0.1.0"
+dependencies = [
+ "gc_type",
+ "glam",
 ]
 
 [[package]]

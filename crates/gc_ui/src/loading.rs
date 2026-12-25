@@ -64,7 +64,7 @@ fn teams(seats: &[Seat]) -> Vec<u8> {
 /// Call between `Ui::begin_frame` and `Ui::end_frame`.
 pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
     let (w, h) = ui.screen;
-    ui.draw.rect(Rect::new(0, 0, w, h), theme::INK);
+    ui.draw.rect(Rect::new(0, 0, w, h), theme::EDGE);
     let panel_w = (w - 48).min(1040);
     let panel_h = (h - 48).min(600);
     let panel = Rect::new((w - panel_w) / 2, (h - panel_h) / 2, panel_w, panel_h);
@@ -72,7 +72,7 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
     let banner_w = text_width(&card.title, 3) + 40;
     ui.banner(
         panel.x + (panel.w - banner_w) / 2,
-        panel.y - 14,
+        panel.y + 10,
         3,
         &card.title,
     );
@@ -112,7 +112,7 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
         Some(map) => ui.draw.picture(picture, map),
         None => ui.draw.rect(picture, theme::FIELD_CLOTH),
     }
-    ui.draw.border(picture, 2, theme::INK);
+    ui.draw.border(picture, 2, theme::EDGE);
     let list_x = picture.right() + 28;
     let mut list = Rect::new(list_x, middle.y, middle.right() - list_x, middle.h);
     if card.omen {
@@ -137,9 +137,8 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
     };
     let bar = Rect::new(panel.x + 32, panel.bottom() - 24 - BAR_ROW + 20, bar_w, 14);
     ui.label(bar.x, bar.y - 20, 1, theme::INK, along.doing);
-    ui.draw
-        .meter(bar, along.done, theme::MADDER, theme::FIELD_CLOTH);
-    ui.draw.border(bar, 1, theme::INK);
+    ui.draw.meter(bar, along.done, theme::WELD, theme::FIELD);
+    ui.draw.border(bar, 1, theme::EDGE);
     let mut called_off = card.cancel && ui.input.escape;
     if card.cancel {
         let r = Rect::new(bar.right() + 20, bar.y - 16, 120, BAR_ROW - 6);

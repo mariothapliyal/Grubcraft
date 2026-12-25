@@ -1,0 +1,56 @@
+(
+    models: [
+        (
+            // choir/bridge-heads: apron albedo
+            name: "Glass Span Apron",
+            source: "shared:revamp/choir/bridge-heads/bridge-heads_apron_lod0.glb",
+            made_lods: true,
+            height: 0.637,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/bridge-heads/albedo.png", team: Some("shared:revamp/choir/bridge-heads/team.png"), normal: Some("shared:revamp/choir/bridge-heads/normal.png"), orm: Some("shared:revamp/choir/bridge-heads/orm.png"), emissive: Some("shared:revamp/choir/bridge-heads/emissive.png"), glass: Some("shared:revamp/choir/bridge-heads/glass.png"))),
+        ),
+        (
+            // choir/bridge-heads: arch albedo
+            name: "Glass Span Arch",
+            source: "shared:revamp/choir/bridge-heads/bridge-heads_arch_lod0.glb",
+            made_lods: true,
+            height: 1.216,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/bridge-heads/albedo.png", team: Some("shared:revamp/choir/bridge-heads/team.png"), normal: Some("shared:revamp/choir/bridge-heads/normal.png"), orm: Some("shared:revamp/choir/bridge-heads/orm.png"), emissive: Some("shared:revamp/choir/bridge-heads/emissive.png"), glass: Some("shared:revamp/choir/bridge-heads/glass.png"))),
+        ),
+        (
+            // choir/bridge-heads: crown albedo
+            name: "Glass Span Crown",
+            source: "shared:revamp/choir/bridge-heads/bridge-heads_crown_lod0.glb",
+            made_lods: true,
+            height: 2.358,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/bridge-heads/albedo.png", team: Some("shared:revamp/choir/bridge-heads/team.png"), normal: Some("shared:revamp/choir/bridge-heads/normal.png"), orm: Some("shared:revamp/choir/bridge-heads/orm.png"), emissive: Some("shared:revamp/choir/bridge-heads/emissive.png"), glass: Some("shared:revamp/choir/bridge-heads/glass.png"))),
+        ),
+        (
+            // choir/bridge-heads: head-post albedo
+            name: "Glass Span Head Post",
+            source: "shared:revamp/choir/bridge-heads/bridge-heads_head-post_lod0.glb",
+            made_lods: true,
+            height: 3.268,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/bridge-heads/albedo.png", team: Some("shared:revamp/choir/bridge-heads/team.png"), normal: Some("shared:revamp/choir/bridge-heads/normal.png"), orm: Some("shared:revamp/choir/bridge-heads/orm.png"), emissive: Some("shared:revamp/choir/bridge-heads/emissive.png"), glass: Some("shared:revamp/choir/bridge-heads/glass.png"))),
+        ),
+        (
+            // choir/bridge-heads: head-tower albedo
+            name: "Glass Span Head Tower",
+            source: "shared:revamp/choir/bridge-heads/bridge-heads_head-tower_lod0.glb",
+            made_lods: true,
+            height: 4.665,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/bridge-heads/albedo.png", team: Some("shared:revamp/choir/bridge-heads/team.png"), normal: Some("shared:revamp/choir/bridge-heads/normal.png"), orm: Some("shared:revamp/choir/bridge-heads/orm.png"), emissive: Some("shared:revamp/choir/bridge-heads/emissive.png"), glass: Some("shared:revamp/choir/bridge-heads/glass.png"))),
+        ),
+    ],
+    move_sets: {
+    },
+)

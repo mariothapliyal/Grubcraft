@@ -21,7 +21,8 @@
 use std::path::{Path, PathBuf};
 
 use gc_assets::ground::{
-    BLOCKS_PER_LAYER, EXTRA_LAYERS, GROUND_SCHEMA, GroundMaterial, GroundTables, LAYERS, MIPS, SIDE,
+    BLOCKS_PER_LAYER, EXTRA_LAYERS, FACTION_LAYERS, GROUND_SCHEMA, GroundMaterial, GroundTables,
+    LAYERS, MIPS, SIDE,
 };
 use gc_assets::manifest::{Manifest, hash_hex};
 use serde::Deserialize;
@@ -40,7 +41,7 @@ const TOKSVIG: f32 = 0.5;
 
 const LAYERS_RON: &str = "layers.ron";
 
-/// One of the two packs this mode bakes.
+/// One of the packs this mode bakes.
 #[derive(Clone, Copy)]
 pub struct Set {
     /// The roster the baker's layer images were prepared from (repo).
@@ -51,26 +52,43 @@ pub struct Set {
     layers: usize,
     /// What the manifest calls the baker (and its flag).
     label: &'static str,
+    /// The flag that bakes it.
+    pub flag: &'static str,
     pub default_out: &'static str,
 }
 
 /// `assets/terrain-ultra.pak`: the thirteen ground kits.
-pub const GROUND: Set = Set {
+const GROUND: Set = Set {
     config: "terrain-ultra/materials.json",
     shared_dir: "terrain-ultra",
     layers: LAYERS,
     label: "terrain",
+    flag: "--terrain",
     default_out: "assets/terrain-ultra.pak",
 };
 
 /// `assets/scenery-ultra.pak`: four rock kits and three bark kits.
-pub const SCENERY: Set = Set {
+const SCENERY: Set = Set {
     config: "scenery-ultra/materials.json",
     shared_dir: "scenery-ultra",
     layers: EXTRA_LAYERS,
     label: "scenery",
+    flag: "--scenery-ultra",
     default_out: "assets/scenery-ultra.pak",
 };
+
+/// `assets/revamp/faction-ground/faction-ground.pak`: three kits for each
+/// faction's land. Like the revamp's model packs it is not in the repository.
+const FACTIONS: Set = Set {
+    config: "faction-ground/materials.json",
+    shared_dir: "revamp/ground",
+    layers: FACTION_LAYERS,
+    label: "faction ground",
+    flag: "--faction-ground",
+    default_out: "assets/revamp/faction-ground/faction-ground.pak",
+};
+
+pub const SETS: [&Set; 3] = [&GROUND, &SCENERY, &FACTIONS];
 
 #[derive(Deserialize)]
 struct Layers {
@@ -300,11 +318,7 @@ pub fn run(shared: &Path, repo_src: &Path, out: &Path, set: &Set) -> Result<(), 
             &format!("{} not in the repo", image_hash(&dir.join(&name))?),
         );
     }
-    let flag = if set.label == "terrain" {
-        "--terrain"
-    } else {
-        "--scenery-ultra"
-    };
+    let flag = set.flag;
     let header = format!(
         "Written by `cargo run -p gc_artbake --release -- {flag}` beside {}\n\
         and checked by `cargo run -p gc_artbake -- {flag} --check` in CI. Do not edit by hand.\n\
@@ -334,11 +348,7 @@ pub fn check(shared: &Path, repo_src: &Path, out: &Path, set: &Set) -> Result<()
         format!(
             "{}: {e} (run `cargo run -p gc_artbake --release -- {}` to write it)",
             path.display(),
-            if set.label == "terrain" {
-                "--terrain"
-            } else {
-                "--scenery-ultra"
-            }
+            set.flag
         )
     })?;
     let m = Manifest::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -392,11 +402,7 @@ pub fn check(shared: &Path, repo_src: &Path, out: &Path, set: &Set) -> Result<()
         "{} is stale:\n  {}\nRe-bake with `cargo run -p gc_artbake --release -- {} --out {}` and commit the pack and its manifest together.",
         out.display(),
         stale.found.join("\n  "),
-        if set.label == "terrain" {
-            "--terrain"
-        } else {
-            "--scenery-ultra"
-        },
+        set.flag,
         out.display(),
     ))
 }

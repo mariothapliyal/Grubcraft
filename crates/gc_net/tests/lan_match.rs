@@ -17,8 +17,8 @@ use gc_sim::scenario::{DRILL_UNITS, Drill};
 use gc_sim::steering::{Gait, Power};
 use gc_sim::{Capacities, Command, MatchSetup, PlayerCommand, RegimentHandle, World};
 use gc_ui::lobby::{
-    DiscoveredGame, LobbySettings, MAX_PLAYERS, NetError, NetEvent, Network, OnDrop, SlotEdit,
-    SlotKind,
+    DiscoveredGame, LobbySettings, MAX_PLAYERS, MatchStart, NetError, NetEvent, Network, OnDrop,
+    Profile, SlotEdit, SlotKind,
 };
 
 mod common;
@@ -70,6 +70,8 @@ struct Match {
     /// The most regiments each player has had on the host's field.
     peak: Vec<usize>,
     cmds: Vec<PlayerCommand>,
+    /// The match as each machine was told it.
+    starts: Vec<MatchStart>,
 }
 
 impl Match {
@@ -87,17 +89,23 @@ impl Match {
         on_drop: OnDrop,
         teams: &[u8],
     ) -> Match {
-        let (mut lans, mine, players) = Match::started(net, names, ai, on_drop, teams);
+        let (mut lans, mine, players, starts) = Match::started(net, names, ai, on_drop, teams);
         for l in &mut lans {
             l.loaded(Ok(()));
         }
-        Match::playing(net, lans, mine, players)
+        Match {
+            starts,
+            ..Match::playing(net, lans, mine, players)
+        }
     }
 
     /// As [`Match::on`], with no machine yet saying it has loaded.
     fn unloaded(net: &MemoryNet, names: &[&str], ai: &[usize], on_drop: OnDrop) -> Match {
-        let (lans, mine, players) = Match::started(net, names, ai, on_drop, &[]);
-        Match::playing(net, lans, mine, players)
+        let (lans, mine, players, starts) = Match::started(net, names, ai, on_drop, &[]);
+        Match {
+            starts,
+            ..Match::playing(net, lans, mine, players)
+        }
     }
 
     /// The lobby filled and the match started: the machines, each one's
@@ -108,7 +116,7 @@ impl Match {
         ai: &[usize],
         on_drop: OnDrop,
         teams: &[u8],
-    ) -> (Vec<Lan>, Vec<Vec<u8>>, u8) {
+    ) -> (Vec<Lan>, Vec<Vec<u8>>, u8, Vec<MatchStart>) {
         let mut host = lan(net);
         host.host(
             &profile("Mario"),
@@ -144,17 +152,21 @@ impl Match {
         assert_eq!(start.seed, Some(SEED));
         settle(net, &mut lans.iter_mut().collect::<Vec<_>>());
         let mut mine = vec![vec![0u8]];
+        let mut starts = vec![start.clone()];
         mine[0].extend((names.len() + 1..start.players.len()).map(|p| p as u8));
         for l in &mut lans[1..] {
             match l.poll().as_slice() {
-                [NetEvent::Started(s)] => mine.push(vec![s.local_player as u8]),
+                [NetEvent::Started(s)] => {
+                    mine.push(vec![s.local_player as u8]);
+                    starts.push(s.clone());
+                }
                 other => panic!("{other:?}"),
             }
             assert_eq!(l.host_map().unwrap().map_hash, 7);
         }
         // The drill fields four players unless the match has more.
         let players = start.players.len().max(4) as u8;
-        (lans, mine, players)
+        (lans, mine, players, starts)
     }
 
     fn start(names: &[&str], ai: &[usize], on_drop: OnDrop) -> Match {
@@ -174,6 +186,7 @@ impl Match {
             mine,
             peak: vec![0; usize::from(players)],
             cmds: Vec::new(),
+            starts: Vec::new(),
         };
         // The armies, ordered before the first turn.
         for i in 0..n {
@@ -1889,4 +1902,221 @@ fn round_two_on_one_machine_keeps_the_players_and_swaps_their_sides() {
         (SlotKind::Ai, Faction::Brood, ATTACKING_TEAM)
     );
     assert_eq!(s[2].kind, SlotKind::Open);
+}
+
+/// Everyone leaves a match of Mario (the host), Alex and Sam; then `host` of
+/// them goes on with it from their own recording. Only that machine is in
+/// the match returned, its world played to where it stopped.
+fn left_and_resumed(host: usize) -> Match {
+    let mut m = Match::start(&["Alex", "Sam"], &[], OnDrop::Wait);
+    m.run(&[], 203, Match::turns(203));
+    m.net.set_loss(0);
+    let replay = m.recorders[host].replay().clone();
+    let start = m.starts[host].clone();
+    for l in m.lans.iter_mut().rev() {
+        l.leave();
+    }
+    let mut turns: Vec<_> = (0..replay.ticks)
+        .map(|t| replay.commands_at(t).to_vec())
+        .collect();
+    // Played on alone for a turn, with more orders in it than a message
+    // holds.
+    let said: Vec<_> = turns.iter().flatten().cloned().collect();
+    turns.push(said.iter().cycle().take(300).cloned().collect());
+    let mut lan = lan(&m.net);
+    lan.resume(&profile(NAMES[host]), &start, turns.clone(), "")
+        .unwrap();
+    lan.loaded(Ok(()));
+    let (mut worlds, mut recorders) = machines(1);
+    for t in &turns {
+        recorders[0].tick(&mut worlds[0], t);
+    }
+    m.lans = vec![lan];
+    (m.worlds, m.recorders) = (std::mem::take(&mut worlds), std::mem::take(&mut recorders));
+    m.drills = vec![drill(4)];
+    m.mine = vec![vec![host as u8]];
+    m
+}
+
+const NAMES: [&str; 3] = ["Mario", "Alex", "Sam"];
+
+impl Match {
+    /// `name` joins the match gone on with, as player `player`.
+    fn come_back(&mut self, name: &str, player: u8) {
+        let mut l = lan(&self.net);
+        join(&self.net, &mut l, name, &mut self.lans[0]).unwrap();
+        match l.poll().as_slice() {
+            [NetEvent::Started(s)] => assert_eq!(s.local_player, usize::from(player)),
+            other => panic!("{other:?}"),
+        }
+        l.loaded(Ok(()));
+        let (worlds, recorders) = machines(1);
+        self.lans.push(l);
+        self.worlds.extend(worlds);
+        self.recorders.extend(recorders);
+        self.drills.push(drill(4));
+        self.mine.push(vec![player]);
+    }
+}
+
+#[test]
+fn a_match_everyone_left_is_gone_on_with_by_whoever_hosts_it() {
+    // Alex, who only joined it, hosts it now.
+    let mut m = left_and_resumed(1);
+    let net = m.net.clone();
+    // It stands just after where it stopped, where hashes are compared.
+    m.run(&[], u32::MAX, Duration::from_secs(5));
+    assert_eq!(m.ticks(), [210]);
+    assert!(m.lans[0].paused_for_player());
+    assert!(m.lans[0].uncommanded().is_empty(), "nobody is stood in for");
+    let waiting = m.lans[0].waiting().unwrap();
+    assert!(waiting.contains("waiting for Mario, Sam"), "{waiting}");
+    assert_eq!(m.lans[0].match_events(), []);
+
+    // It is listed as whose game it is now.
+    let listed = find(&net, &mut lan(&net), "Alex", &mut m.lans[0]);
+    assert!(listed.saved);
+
+    // Someone else has no place in it.
+    let err = join(&net, &mut lan(&net), "Kim", &mut m.lans[0]).unwrap_err();
+    assert!(
+        matches!(&err, NetError::Refused(why) if why.contains("Mario, Sam")),
+        "{err:?}"
+    );
+
+    m.come_back("Mario", 0);
+    m.run(&[], u32::MAX, Duration::from_secs(5));
+    assert_eq!(m.ticks()[0], 210, "Sam is still missing");
+    assert!(m.lans[1].waiting().unwrap().contains("waiting for Sam"));
+    assert_eq!(m.lans[1].rejoin_progress(), None, "it has caught up");
+
+    // Sam plays under another name these days: only their place is left.
+    m.come_back("Samwise", 2);
+    m.run(&[], 230, Match::turns(100));
+    for lan in &m.lans[1..] {
+        assert_eq!(lan.rejoin_progress(), None, "nothing left to catch up");
+    }
+    m.run(&[], 500, Match::turns(500));
+    assert!(!m.lans[0].paused_for_player());
+    assert_eq!(m.ticks(), [500; 3]);
+    m.settle();
+    assert!(m.same_worlds());
+    let events = m.lans[1].match_events();
+    assert!(notice(&events, "Everyone is here: the match goes on."));
+    assert_eq!(m.desyncs(), []);
+
+    // The host's chat goes out under their own name.
+    m.lans[0].chat(false, "hello again");
+    m.settle();
+    let heard = m.lans[2].match_events();
+    assert!(
+        heard
+            .iter()
+            .any(|e| matches!(e, MatchEvent::Chat { player: 1, from, .. } if from == "Alex")),
+        "{heard:?}"
+    );
+}
+
+#[test]
+fn a_match_gone_on_with_can_carry_on_without_someone() {
+    let mut m = left_and_resumed(0);
+    m.come_back("Alex", 1);
+    m.run(&[], u32::MAX, Duration::from_secs(5));
+    assert_eq!(m.ticks()[0], 210);
+    m.lans[0].carry_on();
+    m.run(&[], 400, Match::turns(200));
+    assert_eq!(m.ticks(), [400; 2]);
+    assert_eq!(m.lans[0].uncommanded(), [2], "the computer has Sam's side");
+    // Sam can still come, as after a crash.
+    m.come_back("Sam", 2);
+    m.run(&[], 700, Match::turns(700));
+    m.settle();
+    assert!(m.same_worlds());
+    assert_eq!(m.lans[0].uncommanded(), []);
+    assert_eq!(m.desyncs(), []);
+}
+
+#[test]
+fn a_saved_match_waits_through_a_lost_connection_and_nobody_gives_up_for_the_absent() {
+    let mut m = left_and_resumed(1);
+    m.come_back("Mario", 0);
+    m.run(&[], u32::MAX, Duration::from_secs(5));
+    m.lans[1].surrender(true);
+    m.run(&[], u32::MAX, Duration::from_secs(1));
+    assert!(m.lans[1].surrender_vote().is_none());
+    let events = m.lans[1].match_events();
+    assert!(notice(
+        &events,
+        "You can't surrender before everyone is back."
+    ));
+
+    // Mario's connection fails for longer than a player may be quiet.
+    m.run(&[1], u32::MAX, Duration::from_secs(8));
+    let waiting = m.lans[0].waiting().unwrap();
+    assert!(waiting.contains("Mario, Sam"), "{waiting}");
+    m.run(&[], u32::MAX, Duration::from_secs(5));
+    assert!(m.lans[0].waiting().unwrap().contains("waiting for Sam"));
+    m.come_back("Sam", 2);
+    m.run(&[], 400, Match::turns(400));
+    m.settle();
+    assert_eq!(m.ticks(), [400; 3]);
+    assert!(m.same_worlds());
+}
+
+/// Whoever hosts a match gone on with keeps their place in the lobby it
+/// ends in, and a place whose player never came is the computer's.
+#[test]
+fn round_two_of_a_match_gone_on_with_knows_its_host() {
+    let mut m = left_and_resumed(1);
+    m.come_back("Sam", 2);
+    m.run(&[], u32::MAX, Duration::from_secs(5));
+    m.lans[0].carry_on();
+    m.run(&[], 300, Match::turns(200));
+    let settings = m.lans[0].lobby().unwrap().settings.clone();
+    assert!(m.lans[0].next_round(settings));
+    m.settle();
+    let lobby = m.lans[0].lobby().unwrap();
+    let kinds: Vec<_> = (lobby.slots[..3].iter())
+        .map(|s| (s.kind, s.ready))
+        .collect();
+    assert_eq!(kinds[0].0, SlotKind::Ai);
+    assert_eq!(
+        kinds[1..],
+        [(SlotKind::Human, true), (SlotKind::Human, false)]
+    );
+    m.lans[0].edit_slot(1, SlotEdit::Team(4));
+    assert_eq!(m.lans[0].lobby().unwrap().slots[1].team, 4);
+}
+
+#[test]
+fn the_pass_takes_a_place_back_from_anywhere() {
+    let mut m = Match::start(&["Alex", "Sam"], &[], OnDrop::Wait);
+    m.run(&[], 100, Match::turns(100));
+    let pass = m.lans[1].pass().expect("sent with the start");
+    assert_ne!(Some(pass), m.lans[2].pass());
+    // Alex's machine has another address and another name now, and the old
+    // connection has not timed out yet.
+    let net = m.net.clone();
+    let target = address(&m.lans[0]);
+    let join_as = |name: &str, pass: u128, host: &mut Lan| {
+        let mut l = lan(&net);
+        let me = Profile {
+            pass,
+            ..profile(name)
+        };
+        l.start_join(&me, &target, "").unwrap();
+        loop {
+            net.advance(STEP);
+            host.pump(net.now());
+            if let Some(done) = l.joining() {
+                return done.map(|()| l);
+            }
+        }
+    };
+    assert!(join_as("Al", pass ^ 1, &mut m.lans[0]).is_err());
+    let mut back = join_as("Al", pass, &mut m.lans[0]).unwrap();
+    match back.poll().as_slice() {
+        [NetEvent::Started(s)] => assert_eq!(s.local_player, 1),
+        other => panic!("{other:?}"),
+    }
 }

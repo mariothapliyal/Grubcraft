@@ -79,19 +79,24 @@ fn the_colour_blind_team_colours_stay_apart() {
 #[test]
 fn the_themes_text_can_be_read_on_its_grounds() {
     let pairs = [
-        ("ink on linen", theme::INK, theme::LINEN),
+        ("ink on a panel", theme::INK, theme::PANEL),
+        ("ink on leather", theme::INK, theme::LEATHER),
         ("ink on cloth", theme::INK, theme::CLOTH),
         ("ink on hot cloth", theme::INK, theme::CLOTH_HOT),
         ("ink on pressed cloth", theme::INK, theme::CLOTH_DOWN),
-        ("ink on a field", theme::INK, theme::FIELD_CLOTH),
-        ("muted ink on linen", theme::INK_MUTED, theme::LINEN),
-        ("madder on linen", theme::MADDER, theme::LINEN),
-        ("good on linen", theme::GOOD_INK, theme::LINEN),
-        ("bad on linen", theme::BAD_INK, theme::LINEN),
-        ("dark weld on linen", theme::WAVER_INK, theme::LINEN),
+        ("ink on a field", theme::INK, theme::FIELD),
+        ("muted on the ground", theme::INK_MUTED, theme::GROUND),
+        ("muted on leather", theme::INK_MUTED, theme::LEATHER),
+        ("muted on a panel", theme::MUTED, theme::PANEL),
+        ("madder on leather", theme::MADDER_INK, theme::LEATHER),
+        ("woad on leather", theme::WOAD_INK, theme::LEATHER),
+        ("good on leather", theme::GOOD_INK, theme::LEATHER),
+        ("bad on leather", theme::BAD_INK, theme::LEATHER),
+        ("wavering on leather", theme::WAVER_INK, theme::LEATHER),
+        ("gold on leather", theme::GOLD, theme::LEATHER),
+        ("grub on leather", theme::GRUB, theme::LEATHER),
+        ("marrow on leather", theme::MARROW, theme::LEATHER),
         ("linen on madder", theme::LINEN, theme::PRIMARY),
-        ("text on a dark panel", theme::TEXT, theme::PANEL),
-        ("muted on a dark panel", theme::MUTED, theme::PANEL),
     ];
     for (name, ink, ground) in pairs {
         let ratio = contrast(ink, ground);

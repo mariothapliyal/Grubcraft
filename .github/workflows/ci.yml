@@ -121,6 +121,7 @@ jobs:
         with:
           alsa: 'true'
           cache-key: ${{ matrix.name }}
+      - uses: ./.github/actions/art
       - run: cargo test --workspace
         if: matrix.debug
       # Only the tests of the code the feature adds; the rest have just run.
@@ -216,6 +217,7 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           alsa: 'true'
+      - uses: ./.github/actions/art
       - name: Virtual screen and software Vulkan
         run: sudo apt-get install -y xvfb mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0
       - run: cargo build --release -p gc_game
@@ -246,11 +248,15 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           targets: aarch64-apple-darwin x86_64-apple-darwin
+      - uses: ./.github/actions/art
       - run: ./scripts/bundle-macos.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Grubcraft-macOS
-          path: target/Grubcraft-macOS.zip
+          # And the one without its art, when it has any ("Updates").
+          path: |
+            target/Grubcraft-macOS.zip
+            target/Grubcraft-macOS-without-art.zip
           retention-days: 14
       # After the upload, as on Windows. The runner's GPU is Apple's
       # paravirtual Metal device, so this catches shaders and pipelines that
@@ -271,6 +277,14 @@ jobs:
           test -d "$dir/.Grubcraft-old.app"
           test ! -e "$dir/.Grubcraft-update"
           codesign --verify --deep --strict "$dir/Grubcraft.app"
+          # The zip without art takes this copy's own, and the signature,
+          # which covers them, still holds.
+          small="$PWD/target/Grubcraft-macOS-without-art.zip"
+          if [ -f "$small" ]; then
+            rm -rf "$dir/.Grubcraft-old.app"
+            "$dir/Grubcraft.app/Contents/MacOS/grubcraft" --apply-update "$small"
+            codesign --verify --deep --strict "$dir/Grubcraft.app"
+          fi
           python3 scripts/smoke-run.py "$dir/Grubcraft.app/Contents/MacOS/grubcraft" 60 menu
 
   windows-exe:
@@ -279,12 +293,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/rust
+      - uses: ./.github/actions/art
       - run: ./scripts/bundle-windows.ps1
         shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
           name: Grubcraft-Windows
-          path: target/Grubcraft-Windows.zip
+          # And the one without its art, when it has any ("Updates").
+          path: |
+            target/Grubcraft-Windows.zip
+            target/Grubcraft-Windows-without-art.zip
           retention-days: 14
       # After the upload, so a failing smoke run still leaves the zip to download.
       # The zip as friends get it, on Windows' software adapter (WARP). WARP
@@ -312,6 +330,16 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "the update failed ($($p.ExitCode))" }
           foreach ($f in 'grubcraft.exe.old', 'dxcompiler.dll.old', 'dxil.dll.old', '.update-old.txt') {
             if (-not (Test-Path "target/smoke/Grubcraft/$f")) { throw "$f is missing after the update" }
+          }
+          # The zip without art leaves the folder's own where they are.
+          $small = 'target/Grubcraft-Windows-without-art.zip'
+          if (Test-Path $small) {
+            $before = (Get-ChildItem target/smoke/Grubcraft/art -Filter *.pak.zst).Name
+            $small = (Resolve-Path $small).Path
+            $p = Start-Process target/smoke/Grubcraft/grubcraft.exe -ArgumentList '--apply-update', "`"$small`"" -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne 0) { throw "the update without art failed ($($p.ExitCode))" }
+            $after = (Get-ChildItem target/smoke/Grubcraft/art -Filter *.pak.zst).Name
+            if (Compare-Object $before $after) { throw 'the art files changed' }
           }
           if (Test-Path target/smoke/Grubcraft/.update) { throw 'the unpacked update was left behind' }
       # Then as a player with a Vulkan driver starts it, from the main menu:

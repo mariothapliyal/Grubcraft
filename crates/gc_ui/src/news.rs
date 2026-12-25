@@ -255,6 +255,11 @@ impl Feed {
         self.over.iter().any(|r| r.contains(mouse.0, mouse.1))
     }
 
+    /// Where they stand, as last drawn.
+    pub fn over(&self) -> &[Rect] {
+        &self.over
+    }
+
     /// How many pixels of the field's top the banners take, 0 for none.
     pub fn banner_foot(&self) -> i32 {
         self.banner_foot
@@ -395,16 +400,16 @@ impl Feed {
             }
             if let Some(t) = &time {
                 let right = r.right() - PAD - 4 - text_width(t, 1);
-                draw.text_bold(right, r.y + PAD, 1, theme::MADDER, t);
+                draw.text_bold(right, r.y + PAD, 1, theme::MADDER_INK, t);
             }
             let mut under = r.y + PAD + text_h;
             let bar = if o.waits { theme::WELD } else { theme::MADDER };
             if let Some(full) = o.bar {
                 let track = Rect::new(r.x + PAD + 4, under + 3, r.w - 2 * PAD - 8, 6);
-                draw.rect(track, theme::LINEN_DK);
+                draw.rect(track, theme::LINE);
                 let filled = track.w * i32::from(full.min(1000)) / 1000;
                 draw.rect(Rect::new(track.x, track.y, filled, track.h), bar);
-                draw.border(track, 1, theme::INK);
+                draw.border(track, 1, theme::EDGE);
                 under += 10;
             }
             if o.out {
@@ -444,7 +449,7 @@ impl Feed {
             self.press
                 .widget(id, r, input.mouse, input.left_pressed, input.left_released);
         draw.boxed(r, if hot { theme::WELD_HI } else { theme::WELD }, 2);
-        draw.text_centered(r, 1, theme::INK, label);
+        draw.text_centered(r, 1, theme::EDGE, label);
         clicked
     }
 
@@ -521,7 +526,7 @@ impl Feed {
             if count > 1 {
                 let times = format!("x{count}");
                 let cx = r.right() - PAD - text_width(&times, 1);
-                draw.text_bold(cx, r.y + PAD, 1, faded(theme::MADDER, solid), &times);
+                draw.text_bold(cx, r.y + PAD, 1, faded(theme::MADDER_INK, solid), &times);
             }
             self.over.push(r);
         }
@@ -588,7 +593,7 @@ impl Feed {
             if e.count > 1 {
                 let times = format!("x{}", e.count);
                 let cx = r.right() - PAD - text_width(&times, 1);
-                draw.text_bold(cx, ly, 1, theme::MADDER, &times);
+                draw.text_bold(cx, ly, 1, theme::MADDER_INK, &times);
             }
             ly += tall;
             shown += 1;
@@ -712,14 +717,14 @@ fn faded(c: Color, solid: f32) -> Color {
     [c[0], c[1], c[2], (f32::from(c[3]) * solid) as u8]
 }
 
-/// A linen card with an ink edge.
+/// A dark leather card in a thin frame.
 fn panel(draw: &mut DrawList, r: Rect, solid: f32) {
     draw.rect(
         Rect::new(r.x + 2, r.y + 2, r.w, r.h),
         faded([20, 12, 6, 90], solid),
     );
-    draw.rect(r, faded(theme::LINEN, solid));
-    draw.border(r, 2, faded(theme::INK, solid));
+    draw.rect(r, faded(theme::GROUND, solid));
+    draw.border(r, 2, faded(theme::EDGE, solid));
 }
 
 #[cfg(test)]

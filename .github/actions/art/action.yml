@@ -1,0 +1,16 @@
+name: Art files
+description: Fetch the art files this build lists (assets/art.list) into assets/art. Run it after checkout, in a job that builds the game to run it, test it or bundle it.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: assets/art
+        key: art-${{ hashFiles('assets/art.list') }}
+        # Most files are the same from one list to the next.
+        restore-keys: art-
+        enableCrossOsArchive: true
+    - shell: bash
+      # Windows calls it python.
+      run: $(command -v python3 || command -v python) scripts/art-files.py fetch

@@ -43,7 +43,7 @@ impl Running {
 
     /// Where site `s` is on the ground: a caravan where it stands, else the
     /// site's spot.
-    fn site_spot(&self, s: &Site) -> Vec2 {
+    pub fn site_spot(&self, s: &Site) -> Vec2 {
         let caravan = (s.caravan)
             .and_then(|h| self.world.regiments.get(h))
             .map(|r| from_fx_vec(r.position));

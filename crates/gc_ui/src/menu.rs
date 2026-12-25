@@ -17,12 +17,15 @@ use crate::omens::OmenSetting;
 use crate::portraits;
 use crate::remember::{HostMemory, hosted_default};
 use crate::settings::{GraphicsStatus, Settings};
+use crate::skin::{Fade, PLAIN, Part};
 use crate::ui::{ButtonStyle, Ui, theme};
 
+mod saves;
 mod settings_pages;
 mod skirmish;
 mod welcome;
 
+pub use saves::SavedMatch;
 use settings_pages::KeysPage;
 pub use settings_pages::{FILE_ONLY, Page, ROWS, Row};
 
@@ -61,12 +64,19 @@ pub enum Screen {
     Army,
     /// The saved replays, to watch.
     Replays,
+    /// The matches left before their end, to go on with.
+    Saves,
     Settings,
     /// Learn: the First Harvest tutorial and the faction primers.
     Learn,
     /// One faction's primer, from Learn.
     Primer,
 }
+
+/// The faction and team steppers of a lobby row: wide enough for every name
+/// between their arrows (36 pixels each).
+const FACTION_W: i32 = 180;
+const TEAM_W: i32 = 140;
 
 /// A saved replay, as the Replays screen lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,8 +96,12 @@ pub enum MenuAction {
     None,
     /// Close the menu and carry on with the current match.
     Resume,
-    /// Go on with the unfinished match of [`Menu::set_unfinished`].
-    Continue,
+    /// Go on with the match saved at this path ([`Menu::set_saves`]), alone
+    /// or hosting it for the friends who played it.
+    Continue {
+        path: PathBuf,
+        online: bool,
+    },
     /// The Surrender item was confirmed: the game calls the surrender vote
     /// (a network battle) or concedes at once (offline).
     Surrender,
@@ -124,6 +138,9 @@ pub enum MenuAction {
 pub enum UpdateNote {
     /// A newer build can be installed; the line says which.
     Available(String),
+    /// Files of the game are missing or damaged, as the line says, and can
+    /// be fetched again.
+    Broken(String),
     /// Downloading or installing: the line says how far along.
     Busy(String),
     /// Installed, as the line says; a restart starts it.
@@ -328,8 +345,10 @@ pub struct Menu<N: Network = LocalNetwork> {
     graphics: GraphicsStatus,
     /// The main menu's update line, when there is news.
     update: Option<UpdateNote>,
-    /// See [`Menu::set_unfinished`].
-    unfinished: Option<String>,
+    /// The matches that can be gone on with.
+    saves: saves::Shelf,
+    /// Why no match can start ([`Menu::set_no_matches`]).
+    no_matches: Option<&'static str>,
 }
 
 /// Vertical flow of equally wide rows.
@@ -358,7 +377,7 @@ const PREVIEWS_KEPT: usize = 20;
 /// The height of the main menu's update line.
 const UPDATE_STRIP_H: i32 = 44;
 
-/// The main menu's update line, on a strip of cloth under its panel (`main`):
+/// The main menu's update line, on a strip under its panel (`main`):
 /// what the updater says, with Update, Restart now or Try again beside it.
 /// The action of a clicked button. With an `unfinished` match, it says what
 /// updating may cost.
@@ -383,6 +402,11 @@ fn update_strip(
             theme::INK,
             Some(("Update", MenuAction::Update)),
         ),
+        UpdateNote::Broken(text) => (
+            text.as_str(),
+            theme::BAD_INK,
+            Some(("Fetch them", MenuAction::Update)),
+        ),
         UpdateNote::Busy(text) => (text.as_str(), theme::INK_MUTED, None),
         UpdateNote::Ready(text) => (
             text.as_str(),
@@ -398,7 +422,7 @@ fn update_strip(
     let w = ui.screen.0;
     let strip_w = (main.w + 240).min(w - 24);
     let strip = Rect::new(
-        (w - strip_w) / 2,
+        main.x.min(w - strip_w - 12),
         main.y + main.h + 12,
         strip_w,
         UPDATE_STRIP_H,
@@ -413,6 +437,9 @@ fn update_strip(
     ui.button(r, label, ButtonStyle::Normal, true)
         .then_some(action)
 }
+
+/// The left edge of the main menu's column.
+const LEFT: i32 = 64;
 
 fn centered(screen: (i32, i32), w: i32, h: i32) -> Rect {
     let w = w.min(screen.0 - 24);
@@ -467,7 +494,8 @@ impl<N: Network> Menu<N> {
             primer_faction: Faction::EmberClans,
             graphics: GraphicsStatus::default(),
             update: None,
-            unfinished: None,
+            saves: saves::Shelf::default(),
+            no_matches: None,
         };
         if welcome {
             menu.save_settings();
@@ -605,12 +633,10 @@ impl<N: Network> Menu<N> {
         self.update = note;
     }
 
-    /// The match the main menu offers to go on with, as "Conquest, 23:40"
-    /// (`None`: there is none).
-    pub fn set_unfinished(&mut self, what: Option<&str>) {
-        if self.unfinished.as_deref() != what {
-            self.unfinished = what.map(String::from);
-        }
+    /// Why no match can start (the game's art is missing), or `None`. The
+    /// main menu says it and greys every way into a match.
+    pub fn set_no_matches(&mut self, why: Option<&'static str>) {
+        self.no_matches = why;
     }
 
     /// Whether a match is running behind the menu, which adds Resume.
@@ -637,6 +663,7 @@ impl<N: Network> Menu<N> {
             color: self.settings.player_color,
             faction: self.settings.faction,
             version: self.version.clone(),
+            pass: 0,
         }
     }
 
@@ -686,7 +713,7 @@ impl<N: Network> Menu<N> {
         let Some(p) = self.current_preview() else {
             ui.draw.rect(r, theme::FIELD_CLOTH);
             ui.draw.text_centered(r, 1, theme::DISABLED_INK, "...");
-            ui.draw.border(r, 2, theme::INK);
+            ui.draw.border(r, 2, theme::EDGE);
             return;
         };
         ui.draw.picture(r, &p.picture);
@@ -700,7 +727,7 @@ impl<N: Network> Menu<N> {
                 ui.draw.rect(Rect::new(x - 2, y - 2, 5, 5), theme::MADDER);
             }
         }
-        ui.draw.border(r, 2, theme::INK);
+        ui.draw.border(r, 2, theme::EDGE);
     }
 
     /// Whether the Controls page is waiting for a key.
@@ -727,6 +754,15 @@ impl<N: Network> Menu<N> {
         self.save_settings();
     }
 
+    /// Keep the way back into the match just joined, for Rejoin.
+    fn keep_pass(&mut self) {
+        let pass = self.net.pass().map_or(String::new(), |p| format!("{p:x}"));
+        if self.settings.last_pass != pass {
+            self.settings.last_pass = pass;
+            self.save_settings();
+        }
+    }
+
     fn save_settings(&mut self) {
         self.settings.sanitize();
         self.unsaved_letters = false;
@@ -746,7 +782,10 @@ impl<N: Network> Menu<N> {
         self.wanted_preview = None;
         for event in self.net.poll() {
             match event {
-                NetEvent::Started(start) => return MenuAction::StartMatch(start),
+                NetEvent::Started(start) => {
+                    self.keep_pass();
+                    return MenuAction::StartMatch(start);
+                }
                 NetEvent::Left(why) => {
                     self.show(Screen::Play);
                     self.message = Some((why, true));
@@ -754,20 +793,26 @@ impl<N: Network> Menu<N> {
             }
         }
         let (w, h) = ui.screen;
-        ui.draw.rect(Rect::new(0, 0, w, h), theme::SCRIM);
+        // The main menu shades its own side of the scene.
+        if self.screen != Screen::Main || (self.welcome && !self.in_match) {
+            ui.draw.rect(Rect::new(0, 0, w, h), theme::SCRIM);
+        }
         let mut escape = ui.input.escape;
         if escape && ui.text_focused() {
             ui.reset();
             escape = false;
         }
         match self.screen {
-            Screen::Main if self.welcome && !self.in_match => self.welcome_card(ui, escape),
+            Screen::Main if self.welcome && !self.in_match && self.no_matches.is_none() => {
+                self.welcome_card(ui, escape)
+            }
             Screen::Main => self.main_screen(ui, escape),
             Screen::Skirmish => self.skirmish_screen(ui, escape),
             Screen::Play => self.play_screen(ui, escape),
             Screen::Lobby => self.lobby_screen(ui, escape),
             Screen::Army => self.army_screen(ui, escape),
             Screen::Replays => self.replays_screen(ui, escape),
+            Screen::Saves => self.saves_screen(ui, escape),
             Screen::Settings => self.settings_screen(ui, escape),
             Screen::Learn => self.learn_screen(ui, escape),
             Screen::Primer => self.primer_screen(ui, escape),
@@ -780,74 +825,102 @@ impl<N: Network> Menu<N> {
         let count = 9
             + i32::from(self.in_match)
             + i32::from(surrender)
-            + i32::from(self.unfinished.is_some());
+            + i32::from(self.saves.next().is_some())
+            + i32::from(self.saves.more());
         // The update line goes under the panel, between matches. The panel
         // makes room for it only in a window too short to fit it below, so
         // the buttons don't move when the line appears in most windows.
         let show_update = self.update.is_some() && !self.in_match;
-        // The line under the name goes where the window is short.
+        // Short windows lose the line under the name, then room.
         let tall = h >= 560;
-        let head = if tall { 104 } else { 74 };
-        let layout = |below: i32| {
-            // Up to 66 pixels for each button and its gap, less in a short window.
-            let step = ((h - below - head - 12 - 48) / count).clamp(33, 66);
-            let panel = centered((w, h - below), 460, head + count * step + 12);
-            (step, panel)
-        };
-        let (mut step, mut panel) = layout(0);
-        if show_update && panel.y + panel.h + 12 + UPDATE_STRIP_H > h - 32 {
-            (step, panel) = layout(UPDATE_STRIP_H + 12);
-        }
-        let (button_h, gap) = (step - step / 5, step / 5);
-        ui.panel(panel);
-        // The game's name, hung from the top of the cloth.
-        let title = "GRUBCRAFT";
-        let banner_w = crate::draw::text_width(title, 3) + 40;
-        ui.banner(panel.x + (panel.w - banner_w) / 2, panel.y - 14, 3, title);
+        let mark_w = if tall { 440.min(w - 48) } else { 300 };
+        let mark = Rect::new(
+            LEFT - 26,
+            if tall { 34 } else { 8 },
+            mark_w,
+            mark_w * 130 / 640,
+        );
+        let head = mark.bottom() + if tall { 52 } else { 6 };
+        let below = 36 + i32::from(show_update) * (UPDATE_STRIP_H + 12);
+        let step = ((h - below - head) / count).clamp(26, 50);
+        let panel = Rect::new(LEFT, head, 380.min(w - 2 * LEFT), count * step);
+        let (button_h, gap) = (step - step / 8, step / 8);
+        // The scene stays clear at the right; the column stands in shade.
+        let shade = Rect::new(0, 0, (w * 3 / 5).max(620), h);
+        ui.draw.fade(shade, Fade::Right, [5, 5, 7, 235]);
+        ui.draw
+            .fade(Rect::new(0, h - 140, w, 140), Fade::Up, [5, 5, 7, 200]);
+        ui.draw.inner(Rect::new(0, 0, w, h), 220, [0, 0, 0, 120]);
+        ui.draw.sprite(mark, Part::Wordmark, PLAIN);
         if tall {
-            ui.label_centered(
-                Rect::new(panel.x, panel.y + 72, panel.w, 16),
+            ui.label(
+                LEFT + 2,
+                mark.bottom() + 6,
                 1,
-                theme::INK_MUTED,
-                "Command regiments across the body of a fallen Titan",
+                if self.no_matches.is_some() {
+                    theme::BAD_INK
+                } else {
+                    theme::INK_MUTED
+                },
+                self.no_matches
+                    .unwrap_or("Command regiments across the body of a fallen Titan"),
             );
+            let line = Rect::new(LEFT, mark.bottom() + 32, 360, 1);
+            ui.draw.fade(line, Fade::Right, theme::BRONZE);
         }
         let mut stack = Stack {
-            x: panel.x + 50,
-            y: panel.y + head,
-            w: panel.w - 100,
+            x: panel.x,
+            y: panel.y,
+            w: panel.w,
             gap,
         };
         let mut action = MenuAction::None;
-        if self.in_match && ui.button(stack.next(button_h), "Resume", ButtonStyle::Primary, true) {
+        let playable = self.no_matches.is_none();
+        if self.in_match && ui.menu_item(stack.next(button_h), "Resume", ButtonStyle::Primary, true)
+        {
             action = MenuAction::Resume;
         }
         // The match that was left comes first: the way back in.
-        if let Some(what) = &self.unfinished {
+        if let Some(saved) = self.saves.next() {
             let style = if self.in_match {
                 ButtonStyle::Normal
             } else {
                 ButtonStyle::Primary
             };
             let r = stack.next(button_h);
-            let label = fit(&format!("Continue ({what})"), 2, r.w - 16);
-            if ui.button(r, &label, style, true) {
-                action = MenuAction::Continue;
+            let label = fit(&format!("Continue ({})", saved.label), 2, r.w - 16);
+            // One played with friends asks first whether they are coming.
+            let (path, alone) = (saved.path.clone(), saved.friends.is_empty());
+            if ui.menu_item(r, &label, style, playable) {
+                if alone {
+                    let online = false;
+                    action = MenuAction::Continue { path, online };
+                } else {
+                    self.saves.page = 0;
+                    self.go(ui, Screen::Saves);
+                }
             }
         }
-        let primary = if self.in_match || self.unfinished.is_some() {
+        if self.saves.more() {
+            let r = stack.next(button_h);
+            if ui.menu_item(r, "Saved matches", ButtonStyle::Normal, playable) {
+                self.saves.page = 0;
+                self.go(ui, Screen::Saves);
+            }
+        }
+        let primary = if self.in_match || self.saves.next().is_some() {
             ButtonStyle::Normal
         } else {
             ButtonStyle::Primary
         };
-        if ui.button(stack.next(button_h), "Skirmish", primary, true) {
+        if ui.menu_item(stack.next(button_h), "Skirmish", primary, playable) {
             self.go(ui, Screen::Skirmish);
         }
-        if ui.button(
+        if ui.menu_item(
             stack.next(button_h),
             "Play with friends",
             ButtonStyle::Normal,
-            true,
+            playable,
         ) {
             self.go(ui, Screen::Play);
         }
@@ -856,31 +929,36 @@ impl<N: Network> Menu<N> {
         } else {
             "Sandbox"
         };
-        if ui.button(stack.next(button_h), sandbox, ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), sandbox, ButtonStyle::Normal, playable) {
             action = MenuAction::StartSandbox;
         }
         if surrender {
             action = self.surrender_item(ui, stack.next(button_h), action);
         }
-        if ui.button(stack.next(button_h), "Replays", ButtonStyle::Normal, true) {
+        if ui.menu_item(
+            stack.next(button_h),
+            "Replays",
+            ButtonStyle::Normal,
+            playable,
+        ) {
             self.go(ui, Screen::Replays);
             action = MenuAction::ListReplays;
         }
-        if ui.button(stack.next(button_h), "Learn", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Learn", ButtonStyle::Normal, playable) {
             self.go(ui, Screen::Learn);
         }
-        if ui.button(stack.next(button_h), "Guide", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Guide", ButtonStyle::Normal, true) {
             action = MenuAction::OpenGuide;
         }
-        if ui.button(
+        if ui.menu_item(
             stack.next(button_h),
             "Unit viewer",
             ButtonStyle::Normal,
-            true,
+            playable,
         ) {
             action = MenuAction::OpenViewer;
         }
-        if ui.button(stack.next(button_h), "Settings", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Settings", ButtonStyle::Normal, true) {
             self.go(ui, Screen::Settings);
         }
         let quit = if cfg!(target_os = "macos") {
@@ -888,25 +966,29 @@ impl<N: Network> Menu<N> {
         } else {
             "Exit"
         };
-        if ui.button(stack.next(button_h), quit, ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), quit, ButtonStyle::Normal, true) {
             action = MenuAction::Quit;
         }
+        // (A match that can't be gone on with is no reason to wait.)
+        let goes_on = self.saves.next().is_some() && self.no_matches.is_none();
         if show_update
             && let Some(note) = &self.update
-            && let Some(asked) = update_strip(ui, panel, note, self.unfinished.is_some())
+            && let Some(asked) = update_strip(ui, panel, note, goes_on)
         {
             action = asked;
         }
         let version = format!("Grubcraft {}", self.version);
         let hint = "Esc closes menus";
         // The update line reaches down over them in a short window.
-        if !show_update || panel.bottom() + 12 + UPDATE_STRIP_H <= h - 24 {
+        let clear = !show_update || panel.bottom() + 12 + UPDATE_STRIP_H <= h - 24;
+        if clear {
             ui.label(12, h - 24, 1, theme::MUTED, &version);
             ui.label_right(w - 12, h - 24, 1, theme::MUTED, hint);
         }
         // Why a button did nothing (the unit viewer without its models),
         // on the bottom line between the version and the hint.
-        if let Some((text, _)) = &self.message {
+        let said = self.message.as_ref().map(|(text, _)| &**text);
+        if let Some(text) = said.or(self.no_matches.filter(|_| !tall && clear)) {
             let side = 12 + text_width(&version, 1).max(text_width(hint, 1)) + 16;
             let room = (w - 2 * side).max(64);
             let line = Rect::new(0, h - 24, w, 16);
@@ -935,7 +1017,7 @@ impl<N: Network> Menu<N> {
             "Surrender"
         };
         // Never the primary button: Enter must not give up the match.
-        let clicked = ui.button(r, label, ButtonStyle::Normal, usable);
+        let clicked = ui.menu_item(r, label, ButtonStyle::Normal, usable);
         if let SurrenderItem::Off(why) = self.surrender {
             let (mx, my) = ui.input.mouse;
             if r.contains(mx, my) {
@@ -992,7 +1074,7 @@ impl<N: Network> Menu<N> {
             w: card_w,
             gap: sp(12),
         };
-        ui.label(s.x, s.y, 2, theme::MADDER, "Host a game");
+        ui.label(s.x, s.y, 2, theme::MADDER_INK, "Host a game");
         s.skip(sp(40));
         let hint_y = s.y;
         s.skip(sp(34));
@@ -1114,13 +1196,13 @@ impl<N: Network> Menu<N> {
             w: card_w,
             gap: sp(12),
         };
-        ui.label(s.x, s.y, 2, theme::MADDER, "Join a game");
+        ui.label(s.x, s.y, 2, theme::MADDER_INK, "Join a game");
         s.skip(sp(40));
         ui.label(s.x, s.y, 1, theme::INK_MUTED, "Games on your network:");
         s.skip(sp(24));
         let list = Rect::new(s.x, s.y, s.w, sp(112));
         ui.draw.rect(list, theme::FIELD_CLOTH);
-        ui.draw.border(list, 2, theme::INK);
+        ui.draw.border(list, 2, theme::EDGE);
         let games: Vec<_> = self.net.discovered().to_vec();
         if games.is_empty() {
             ui.label_centered(list, 1, theme::DISABLED_INK, "No games found yet");
@@ -1145,7 +1227,13 @@ impl<N: Network> Menu<N> {
                 g.map,
                 g.players,
                 g.max_players,
-                if g.playing { "  (in progress)" } else { "" },
+                if g.saved {
+                    "  (saved match)"
+                } else if g.playing {
+                    "  (in progress)"
+                } else {
+                    ""
+                },
                 if g.locked { "  (password)" } else { "" }
             );
             let ty = row.y + (row.h - 16) / 2;
@@ -1230,11 +1318,16 @@ impl<N: Network> Menu<N> {
             join_to = Some((last.clone(), self.join_password.clone()));
         }
         if let Some((target, password)) = join_to {
-            let me = self.profile();
+            let mut me = self.profile();
+            if self.settings.last_game == target {
+                // For the host it came from only.
+                me.pass = u128::from_str_radix(&self.settings.last_pass, 16).unwrap_or(0);
+            }
             match self.net.join(&me, &target, &password) {
                 Ok(()) => {
                     if self.settings.last_game != target {
                         self.settings.last_game = target;
+                        self.settings.last_pass.clear();
                         self.save_settings();
                     }
                     self.go(ui, Screen::Lobby);
@@ -1312,7 +1405,7 @@ impl<N: Network> Menu<N> {
         // (a shipped Conquest map has its own size, and no Size).
         let sized = settings.has_map_size();
         const HEADING: &str = "Match rules";
-        ui.label(panel.x + 164, panel.y + 24, 1, theme::MADDER, HEADING);
+        ui.label(panel.x + 164, panel.y + 24, 1, theme::MADDER_INK, HEADING);
         let after = panel.x + 164 + text_width(HEADING, 1) + 12;
         let conquest = settings.mode == GameMode::Conquest;
         let size_w = if conquest { 164 } else { 200 };
@@ -1324,7 +1417,13 @@ impl<N: Network> Menu<N> {
         // build, as much of it as there is room for.
         let mut build = format!("Build {}", lobby.host_version);
         if !conquest {
-            let host = (lobby.slots.iter()).find(|s| s.kind == SlotKind::Human);
+            // A joiner isn't told whose the lobby is: the first in it hosts,
+            // but after a saved match that somebody else went on with.
+            let host = if lobby.is_host {
+                lobby.slots.get(lobby.local_slot)
+            } else {
+                lobby.slots.iter().find(|s| s.kind == SlotKind::Human)
+            };
             build = format!("Host: {}   {build}", host.map_or("", |s| s.name.as_str()));
         }
         let from = if conquest { omen_r } else { size_r }.right() + 12;
@@ -1718,8 +1817,8 @@ impl<N: Network> Menu<N> {
                 &fit(&format!("{}{you}", slot.name), 1, row.x + 242 - name_x),
             );
             let ctl_h = row_h - 16;
-            let faction_r = Rect::new(row.x + 250, row.y + 8, 200, ctl_h);
-            let team_r = Rect::new(faction_r.right() + 8, row.y + 8, 120, ctl_h);
+            let faction_r = Rect::new(row.x + 250, row.y + 8, FACTION_W, ctl_h);
+            let team_r = Rect::new(faction_r.right() + 8, row.y + 8, TEAM_W, ctl_h);
             let status_r = Rect::new(
                 team_r.right() + 8,
                 row.y + 8,
@@ -1765,7 +1864,7 @@ impl<N: Network> Menu<N> {
                 }
                 _ => {
                     let (text, color) = if slot.kind == SlotKind::Human && is_me && lobby.is_host {
-                        ("Host", theme::MADDER)
+                        ("Host", theme::MADDER_INK)
                     } else if slot.kind == SlotKind::Ai {
                         (
                             AI_LEVELS[slot.ai_level as usize % AI_LEVELS.len()],
@@ -2196,30 +2295,7 @@ impl<N: Network> Menu<N> {
                 &fit(text, 1, room),
             );
         }
-        if pages > 1 {
-            if ui.button(
-                Rect::new(panel.x + 24 + 148, btn_y, 120, 44),
-                "Newer",
-                ButtonStyle::Normal,
-                page > 0,
-            ) {
-                page -= 1;
-            }
-            ui.label_centered(
-                Rect::new(panel.x + 24 + 148 + 128, btn_y, 120, 44),
-                1,
-                theme::INK_MUTED,
-                &format!("{} of {pages}", page + 1),
-            );
-            if ui.button(
-                Rect::new(panel.x + 24 + 148 + 256, btn_y, 120, 44),
-                "Older",
-                ButtonStyle::Normal,
-                page + 1 < pages,
-            ) {
-                page += 1;
-            }
-        }
+        page = saves::pager(ui, panel, btn_y, page, pages);
         if let ReplayShelf::Loaded { page: stored, .. } = &mut self.replays {
             *stored = page;
         }
@@ -2272,6 +2348,7 @@ impl<N: Network> Menu<N> {
             players: vec![me, ai],
             local_player: 0,
             seed: None,
+            id: 0,
         }
     }
 
@@ -2295,7 +2372,7 @@ impl<N: Network> Menu<N> {
         let x = panel.x + 24;
         let w = panel.w - 48;
         let mut y = panel.y + 64;
-        ui.label(x, y, 2, theme::MADDER, "First Harvest");
+        ui.label(x, y, 2, theme::MADDER_INK, "First Harvest");
         y += 2 * LINE_H + 4;
         let intro = "A guided first match: gather Grub, build, train a regiment, march it, \
                      make a group, use a hero, hold the Titan's Heart and hit the enemy, with \
@@ -2319,8 +2396,16 @@ impl<N: Network> Menu<N> {
         y += LINE_H + 12;
         let gap = 12;
         let bw = (w - 3 * gap) / 4;
+        // Their crests, in a window tall enough for them.
+        let side = panel.bottom() - 60 - LINE_H - 8 - 44 - 6 - y;
+        let side = if side >= 40 { side.min(84) } else { 0 };
         for (i, f) in Faction::ALL.iter().enumerate() {
-            let r = Rect::new(x + i as i32 * (bw + gap), y, bw, 52);
+            let at = x + i as i32 * (bw + gap);
+            if side > 0 {
+                let crest = Rect::new(at + (bw - side) / 2, y, side, side);
+                ui.draw.sprite(crest, Part::crest(*f), PLAIN);
+            }
+            let r = Rect::new(at, y + side + 6, bw, 44);
             if ui.button(r, f.short_name(), ButtonStyle::Normal, true) {
                 self.primer_faction = *f;
                 self.go(ui, Screen::Primer);
@@ -2363,10 +2448,15 @@ impl<N: Network> Menu<N> {
                 card_w,
                 card_h,
             );
-            ui.draw.rect(r, theme::CLOTH);
-            ui.draw.border(r, 2, theme::INK);
+            ui.draw.boxed(r, theme::GROUND, 1);
             let badge = format!("{}  {}", i + 1, lesson.title);
-            ui.label(r.x + 12, r.y + 8, 1, theme::MADDER, &fit(&badge, 1, room));
+            ui.label(
+                r.x + 12,
+                r.y + 8,
+                1,
+                theme::MADDER_INK,
+                &fit(&badge, 1, room),
+            );
             for (k, line) in wrap(lesson.text, 1, room).iter().enumerate() {
                 let ly = r.y + 8 + LINE_H + 4 + k as i32 * LINE_H;
                 if ly + LINE_H > r.bottom() - 2 {
@@ -2524,10 +2614,15 @@ mod tests {
                 k += 1;
             }
             let (a, b) = (q[i], q[j - 1]);
-            found.push((
+            let at = (
                 (i32::from(a.pos[0]) + i32::from(b.pos[0]) + i32::from(b.size[0])) / 2,
                 i32::from(a.pos[1]) + i32::from(a.size[1]) / 2,
-            ));
+            );
+            // A title or a button's word is drawn again over its shadow.
+            let near = |&(x, y): &(i32, i32)| (x - at.0).abs() <= 1 && (y - at.1).abs() <= 2;
+            if !found.last().is_some_and(near) {
+                found.push(at);
+            }
         }
         found
     }
@@ -2602,7 +2697,7 @@ mod tests {
     #[test]
     fn every_screen_has_a_title_banner_and_a_hint() {
         let mut h = Harness::new();
-        assert!(h.has("GRUBCRAFT") && h.has("Command regiments"));
+        assert!(h.has("Command regiments"));
         h.click("Play with friends");
         assert!(h.has("Host a game, or join one"));
         h.click("Back");
@@ -2672,14 +2767,19 @@ mod tests {
                 .filter(|q| q.glyph == crate::draw::SOLID)
                 .map(|q| q.color)
                 .collect();
-        assert!(solid.contains(&theme::LINEN) && solid.contains(&theme::MADDER));
-        assert!(!solid.contains(&theme::PANEL));
+        assert!(!solid.contains(&theme::SCRIM), "the land shows behind it");
     }
 
     #[test]
     fn main_menu_has_the_expected_buttons() {
         let h = Harness::new();
-        for t in ["GRUBCRAFT", "Play", "Sandbox", "Settings", "Exit"] {
+        for t in [
+            "Play with friends",
+            "Skirmish",
+            "Sandbox",
+            "Settings",
+            "Exit",
+        ] {
             assert!(h.has(t) || h.has("Quit"), "{t}");
         }
         assert!(!h.has("Resume"));
@@ -2959,25 +3059,106 @@ mod tests {
         action
     }
 
+    fn saved(n: usize, friends: &[&str]) -> SavedMatch {
+        SavedMatch {
+            path: n.to_string().into(),
+            label: "Conquest, 23:40".into(),
+            title: format!("Match {n}:"),
+            detail: "Today 6:09 pm".into(),
+            friends: friends.iter().map(|&f| f.into()).collect(),
+        }
+    }
+
+    #[test]
+    fn any_saved_match_can_be_gone_on_with() {
+        let mut h = Harness::new();
+        let all: Vec<SavedMatch> = (1..=20).map(|n| saved(n, &[])).collect();
+        h.menu.set_saves(all.iter(), Some(0));
+        h.frame(UiInput::default());
+        h.click("Saved matches");
+        assert_eq!(h.menu.screen(), Screen::Saves);
+        h.frame(UiInput::default());
+        assert!(h.has("Match 1:") && !h.has("Match 20:"));
+        assert!(!h.has("With friends"), "nobody else played any of them");
+        while h.has("Older") && !h.has("Match 20:") {
+            h.click("Older");
+            h.frame(UiInput::default());
+        }
+        // Five to a page: the first on the last page is the sixteenth.
+        let action = action_of_click(&mut h, "Continue");
+        assert!(
+            matches!(&action, MenuAction::Continue { path, online: false } if path.as_os_str() == "16"),
+            "{action:?}"
+        );
+        h.click("Back");
+        assert_eq!(h.menu.screen(), Screen::Main);
+    }
+
+    #[test]
+    fn a_match_with_friends_asks_whether_they_are_coming() {
+        let mut h = Harness::new();
+        h.menu.set_saves([saved(7, &["Alex"])].iter(), Some(0));
+        h.frame(UiInput::default());
+        h.click("Continue");
+        assert_eq!(h.menu.screen(), Screen::Saves);
+        h.frame(UiInput::default());
+        for (button, with) in [("With friends", true), ("Alone", false)] {
+            let action = action_of_click(&mut h, button);
+            assert!(
+                matches!(action, MenuAction::Continue { online, .. } if online == with),
+                "{button}"
+            );
+        }
+    }
+
     #[test]
     fn the_main_menu_goes_on_with_an_unfinished_match() {
         let mut h = Harness::new();
         h.frame(UiInput::default());
         assert!(!h.has("Continue"));
-        h.menu.set_unfinished(Some("Conquest, 23:40"));
+        h.menu.set_saves([saved(1, &[])].iter(), Some(0));
         h.menu
             .set_update(Some(UpdateNote::Available("A newer build is out".into())));
         h.frame(UiInput::default());
         assert!(h.has("Continue (Conquest, 23:40)"));
         // Updating may leave it behind, which the update line says.
         assert!(h.has("before you update"));
+        assert!(!h.has("Saved matches"), "Continue is all there is");
         assert!(matches!(
             action_of_click(&mut h, "Continue"),
-            MenuAction::Continue
+            MenuAction::Continue { path, online: false } if path.as_os_str() == "1"
         ));
-        h.menu.set_unfinished(None);
+        h.menu.set_saves([].iter(), None);
         h.frame(UiInput::default());
         assert!(!h.has("Continue") && !h.has("before you update"));
+    }
+
+    #[test]
+    fn no_match_starts_while_the_art_is_missing() {
+        let mut h = Harness::new();
+        h.menu.set_saves([saved(1, &[])].iter(), Some(0));
+        h.menu.set_no_matches(Some("Matches are off: no art."));
+        h.frame(UiInput::default());
+        assert!(h.has("Matches are off"));
+        for way in [
+            "Continue (Conquest, 23:40)",
+            "Skirmish",
+            "Play with friends",
+            "Sandbox",
+            "Replays",
+            "Learn",
+            "Unit viewer",
+        ] {
+            assert!(
+                matches!(action_of_click(&mut h, way), MenuAction::None),
+                "{way}"
+            );
+            assert_eq!(h.menu.screen, Screen::Main, "{way}");
+        }
+        h.menu.set_no_matches(None);
+        h.frame(UiInput::default());
+        h.click("Skirmish");
+        assert_eq!(h.menu.screen, Screen::Skirmish);
     }
 
     #[test]
@@ -2997,6 +3178,13 @@ mod tests {
             .set_update(Some(UpdateNote::Busy("Downloading the update: 40%".into())));
         h.frame(UiInput::default());
         assert!(h.has("40%") && !h.has("Try again") && !h.has("Restart now"));
+        h.menu
+            .set_update(Some(UpdateNote::Broken("Art files are missing".into())));
+        h.frame(UiInput::default());
+        assert!(matches!(
+            action_of_click(&mut h, "Fetch them"),
+            MenuAction::Update
+        ));
         h.menu
             .set_update(Some(UpdateNote::Failed("Update failed: offline".into())));
         h.frame(UiInput::default());
@@ -3214,6 +3402,12 @@ mod tests {
 
     #[test]
     fn a_siege_lobby_has_a_clock_and_names_its_sides() {
+        for name in team_names(GameMode::Siege) {
+            assert!(text_width(name, 1) <= TEAM_W - 72, "{name} is cut");
+        }
+        for f in Faction::ALL {
+            assert!(text_width(f.name(), 1) <= FACTION_W - 72, "{f:?} is cut");
+        }
         assert_eq!(team_names(GameMode::Siege)[0], "Attackers");
         assert_eq!(team_names(GameMode::Siege)[3], "Defenders");
         assert_eq!(team_names(GameMode::Conquest)[0], "Team 1");
@@ -3716,6 +3910,7 @@ mod tests {
             version: "0.1.0".into(),
             locked: false,
             playing: false,
+            saved: false,
             address: format!("10.0.0.{n}:7777"),
         }
     }
@@ -4303,7 +4498,7 @@ mod tests {
                 } else if wanted.is_some() {
                     assert!(picture_quads(&h.ui.draw) > 0, "{size:?}");
                 }
-                for q in &h.ui.draw.quads {
+                for q in h.ui.draw.quads.iter().filter(|q| !q.is_soft()) {
                     let right = i32::from(q.pos[0]) + i32::from(q.size[0]);
                     let bottom = i32::from(q.pos[1]) + i32::from(q.size[1]);
                     assert!(right <= size.0 && bottom <= size.1, "{size:?}: {q:?}");
@@ -4377,7 +4572,7 @@ mod tests {
                 h.ui.begin_frame(UiInput::default(), size);
                 h.menu.frame(&mut h.ui);
                 h.ui.end_frame();
-                for q in &h.ui.draw.quads {
+                for q in h.ui.draw.quads.iter().filter(|q| !q.is_soft()) {
                     let right = i32::from(q.pos[0]) + i32::from(q.size[0]);
                     let bottom = i32::from(q.pos[1]) + i32::from(q.size[1]);
                     assert!(
@@ -4397,6 +4592,7 @@ mod tests {
             let mut h = Harness::new();
             h.menu.settings.player_name = "Marshal Ana of t".into();
             h.menu.set_graphics_status(crate::settings::GraphicsStatus {
+                realistic: false,
                 ultra_offered: true,
                 held: Some(
                     "Ultra is easing off to hold the frame rate: ground relief, rain rings and 3 more off.".into(),
@@ -4464,12 +4660,16 @@ mod tests {
                 h.ui.end_frame();
                 crate::text_check::text_keeps_to_its_place(what, &h.ui.draw, screen);
                 crate::text_check::no_text_is_half_covered(what, &h.ui.draw, screen);
-                let foot = (h.ui.draw.quads.iter())
+                let foot = (h.ui.draw.quads.iter().filter(|q| !q.is_soft()))
                     .map(|q| i32::from(q.pos[1]) + i32::from(q.size[1]))
                     .max();
                 assert!(foot <= Some(screen.1), "{what} at {screen:?}: {foot:?}");
             };
             let mut h = Harness::new();
+            let shelf: Vec<_> = (0..12).map(|n| saved(n, &["Alex", "Sam"])).collect();
+            h.menu.set_saves(shelf.iter(), Some(0));
+            h.menu.show(Screen::Saves);
+            check(&mut h, "Saved matches");
             for page in settings_pages::Page::ALL {
                 h.menu.show(Screen::Settings);
                 h.menu.page = page;
@@ -4485,7 +4685,8 @@ mod tests {
             h.menu.welcome = true;
             check(&mut h, "the welcome card");
             h.menu.welcome = false;
-            h.menu.set_unfinished(Some("Field Battle, 1:23:40"));
+            h.menu
+                .set_saves([saved(1, &[]), saved(2, &[])].iter(), Some(0));
             h.menu
                 .set_update(Some(UpdateNote::Available("A newer build is out".into())));
             check(&mut h, "the main menu with an update");

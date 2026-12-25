@@ -386,8 +386,18 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
         mode: GameMode::Conquest,
         map: choice,
         map_seed,
+        // `GC_GUT_FOG=1`, a dev knob: heavy Gut Fog.
+        gut_fog: if std::env::var_os("GC_GUT_FOG").is_some() {
+            FogSetting::Heavy
+        } else {
+            FogSetting::Off
+        },
         ..LobbySettings::default()
     };
+    // `GC_FOES=same`, a dev knob: everyone plays your faction.
+    let alike = std::env::var("GC_FOES").is_ok_and(|v| v == "same");
+    // `GC_LEVEL=0..3`, another: the computer players' level.
+    let level = std::env::var("GC_LEVEL").ok().and_then(|v| v.parse().ok());
     // A made map's size caps its players, as in the lobby.
     let players = lobby.max_players().max(2);
     let slots = (0..players)
@@ -398,12 +408,17 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
             } else {
                 SlotKind::Ai
             };
+            slot.ai_level = level.unwrap_or(slot.ai_level);
             slot.name = if i == 0 {
                 settings.player_name.clone()
             } else {
                 format!("AI {}", i + 1)
             };
-            slot.faction = Faction::ALL[(settings.faction.index() + i) % Faction::ALL.len()];
+            slot.faction = if alike {
+                settings.faction
+            } else {
+                Faction::ALL[(settings.faction.index() + i) % Faction::ALL.len()]
+            };
             slot.color = (settings.player_color + i as u8) % COLORS;
             slot.team = i as u8;
             slot
@@ -414,6 +429,7 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
         players: slots,
         local_player: 0,
         seed: None,
+        id: 0,
     }
 }
 
@@ -549,7 +565,7 @@ pub fn plan_with(
             .objects_of(Kind::Heart)
             .next()
             .map(|o| tile_centre(o.at)),
-        powers: data.powers.iter().map(power_of).collect(),
+        powers: (data.powers.iter()).map(power_of).collect(),
         meters,
         research: data.research.iter().map(study_of).collect(),
         camps,
@@ -1604,7 +1620,7 @@ mod tests {
         let team = |p: PlayerId| if p == 0 { [200, 50, 50] } else { [50, 50, 200] };
         let draw = |world: &World| {
             let mut out = Vec::new();
-            buildings::push_veins(world, 0, false, team, &mut out);
+            buildings::push_veins(world, 0, false, true, team, &mut out);
             out
         };
         // Boxes lying within `r` tiles of `at`.
