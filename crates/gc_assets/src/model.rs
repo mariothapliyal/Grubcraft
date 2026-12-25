@@ -195,7 +195,26 @@ impl ModelRecord {
     pub fn name(&self) -> &str {
         name_str(&self.name)
     }
+
+    /// Whether another model took its name ([`ModelTables::append_over`]):
+    /// nothing draws it.
+    pub fn replaced(&self) -> bool {
+        self.name[0] == REPLACED
+    }
+
+    /// Whether it is called `name`, without reading its name as text: packs
+    /// hold thousands of models, looked through for each of thousands of
+    /// names.
+    fn is_called(&self, name: &str) -> bool {
+        let n = name.len();
+        n <= NAME_BYTES
+            && self.name[..n] == *name.as_bytes()
+            && self.name.get(n).is_none_or(|&b| b == 0)
+    }
 }
+
+/// What the name of a model another replaced begins with.
+const REPLACED: u8 = b'~';
 
 /// A zero-padded UTF-8 name as text (`?` if it is not UTF-8).
 pub fn name_str(name: &[u8; NAME_BYTES]) -> &str {
@@ -432,7 +451,7 @@ impl<'a> Models<'a> {
     }
 
     pub fn by_name(&self, name: &str) -> Option<usize> {
-        self.models.iter().position(|m| m.name() == name)
+        self.models.iter().position(|m| m.is_called(name))
     }
 
     /// A model's vertices but for those of its far meshes, whose poles are
@@ -658,8 +677,8 @@ impl ModelTables {
         let old = self.models.len();
         self.append(m)?;
         for r in &mut self.models[..old] {
-            if m.models.iter().any(|new| new.name() == r.name()) {
-                r.name[0] = b'~';
+            if m.models.iter().any(|new| new.name == r.name) {
+                r.name[0] = REPLACED;
             }
         }
         Ok(())

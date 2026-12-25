@@ -17,6 +17,9 @@ use gc_assets::model::Models;
 const GRAVITY: f32 = 7.0;
 /// The last piece lets go this long after the first.
 const LETS_GO: f32 = 0.7;
+/// Every piece has come to rest this long after the building gave way (from
+/// thirty tiles up), and a wall's stump has settled between its neighbours'.
+pub const AT_REST: f32 = 4.5;
 /// Pieces a building breaks into at most.
 const MOST_PIECES: usize = 40;
 
@@ -50,6 +53,10 @@ pub struct Lying {
     pub lift: f32,
     /// The tip and way bytes of `SoldierInstance::flags`.
     pub tip: [u8; 2],
+    /// Where it comes to lie, and how far it has come from the building's
+    /// floor to the ground there, 0 to 1.
+    pub on: Vec2,
+    pub landed: f32,
 }
 
 /// By building type, what it comes down as, if the pack has it.
@@ -58,6 +65,8 @@ pub struct Wrecks(Vec<Option<Wreck>>);
 impl Wrecks {
     pub fn new(table: &Table, models: &Models<'_>) -> Wrecks {
         let of = |name: &str| {
+            // (The pack's name for it, as in `wall_kit.rs`.)
+            let name = if name == "Stake Line" { "Stakes" } else { name };
             // (A name is cut as for two figures.)
             let ten = look_name(name, "Piece 10");
             let stem = ten.trim_end_matches("10");
@@ -77,15 +86,15 @@ impl Wrecks {
         )
     }
 
-    pub fn of(&self, building: BuildingId) -> Option<&Wreck> {
-        self.0.get(usize::from(building))?.as_ref()
+    /// The wreck of the building type at `place` in the game's own table
+    /// (see `Art::wreck`).
+    pub fn at(&self, place: usize) -> Option<&Wreck> {
+        self.0.get(place)?.as_ref()
     }
 }
 
 fn part(models: &Models<'_>, model: usize) -> Part {
-    let m = &models.models[model];
-    let first = m.first_vertex as usize;
-    let (lo, hi) = (models.vertices[first..first + m.vertex_count as usize].iter())
+    let (lo, hi) = (models.close_vertices(model))
         .map(|v| Vec3::from(v.pos.map(f32::from)) / gc_assets::model::POSITION_SCALE)
         .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
     Part {
@@ -112,7 +121,7 @@ impl Wreck {
         way: Option<Vec2>,
         age: f32,
         sunk: f32,
-        in_a_row: bool,
+        in_a_row: f32,
         seed: u32,
     ) -> impl Iterator<Item = Lying> + '_ {
         let left = Vec2::new(front.y, -front.x);
@@ -122,16 +131,14 @@ impl Wreck {
             .fold(0.0, f32::max);
         // A wall's stump is the torn ends of the runs beside it. With those
         // down as well it is only what sticks out of the ground.
-        let low = if in_a_row {
-            0.62 + 0.2 * crate::puppets::mix(seed, 0, 0, 9)
-        } else {
-            0.0
-        };
+        let low = in_a_row * (0.62 + 0.2 * crate::puppets::mix(seed, 0, 0, 9));
         let stump = self.stump.map(|p| Lying {
             model: p.model,
             pos: centre,
             lift: -2.0 * p.half.y * (low + (1.0 - low) * sunk),
             tip: [0, 0],
+            on: centre,
+            landed: 0.0,
         });
         let pieces = self.parts.iter().enumerate().map(move |(k, p)| {
             let r = |salt: u32| crate::puppets::mix(seed, k as u32, 0, salt);
@@ -154,6 +161,8 @@ impl Wreck {
                     pos: centre,
                     lift: -down - (2.2 * p.half.y + 0.2) * sunk,
                     tip: [(lean * 255.0) as u8, (r(1) * 255.0) as u8],
+                    on: centre,
+                    landed: 0.0,
                 };
             }
             // A panel or post standing on edge goes over flat, toward its
@@ -198,7 +207,10 @@ impl Wreck {
             };
             let out = 0.10 + 0.35 * r(6);
             let thrown = way.unwrap_or(Vec2::ZERO) * p.centre.y * (0.45 + 0.4 * r(7));
-            let at = centre + on_map(p.centre.x, p.centre.z) * (1.0 + out * done) + thrown * done;
+            let away = |done: f32| {
+                centre + on_map(p.centre.x, p.centre.z) * (1.0 + out * done) + thrown * done
+            };
+            let at = away(done);
             let tip = ((over * done * done.sqrt() * 255.0) as u8).min(254);
             let c = tipped(tip);
             Lying {
@@ -206,6 +218,8 @@ impl Wreck {
                 pos: at - on_map(c.x, c.z),
                 lift: height - c.y - (rest + flat + 0.3) * sunk,
                 tip: [tip, turn],
+                on: away(1.0),
+                landed: done,
             }
         });
         stump.into_iter().chain(pieces)
@@ -228,11 +242,11 @@ mod tests {
         let table = Table::new(&crate::data::load());
         let all = Wrecks::new(&table, &crate::models::load().unwrap());
         for name in ["Watchtower", "Horoku Tower"] {
-            let Some(wreck) = all.of(table.named(name)).filter(|w| w.breaks()) else {
+            let Some(wreck) = all.at(table.named(name).into()).filter(|w| w.breaks()) else {
                 continue;
             };
             let skip = usize::from(wreck.stump.is_some());
-            let down = wreck.lying(Vec2::ZERO, Vec2::Y, None, 9.0, 0.0, false, 7);
+            let down = wreck.lying(Vec2::ZERO, Vec2::Y, None, 9.0, 0.0, 0.0, 7);
             for (p, l) in wreck.parts.iter().zip(down.skip(skip)) {
                 let top = if l.tip[0] < 64 { p.half.y } else { 0.0 };
                 assert!(height(p, &l) + top < 1.6, "{name}: {p:?} {l:?}");
@@ -245,19 +259,19 @@ mod tests {
         let table = Table::new(&crate::data::load());
         let all = Wrecks::new(&table, &crate::models::load().unwrap());
         // (A pack without the pieces lets it sink.)
-        let Some(wreck) = all.of(table.named("Granary")) else {
+        let Some(wreck) = all.at(table.named("Granary").into()) else {
             return;
         };
         assert!(wreck.breaks());
         let at = Vec2::new(50.0, 60.0);
-        for l in wreck.lying(at, Vec2::Y, None, 0.0, 0.0, false, 7) {
+        for l in wreck.lying(at, Vec2::Y, None, 0.0, 0.0, 0.0, 7) {
             assert_eq!((l.pos, l.tip[0]), (at, 0), "in its place at first");
             assert!(l.lift.abs() < 1e-3, "{l:?}");
         }
         let high = wreck.parts.iter().map(|p| p.centre.y).fold(0.0, f32::max);
         let skip = usize::from(wreck.stump.is_some());
         let down: Vec<_> = wreck
-            .lying(at, Vec2::Y, None, 9.0, 0.0, false, 7)
+            .lying(at, Vec2::Y, None, 9.0, 0.0, 0.0, 7)
             .skip(skip)
             .collect();
         for (p, l) in wreck.parts.iter().zip(&down) {
@@ -270,7 +284,7 @@ mod tests {
         }
         // It rests: nothing moves once it is down.
         let later: Vec<_> = wreck
-            .lying(at, Vec2::Y, None, 20.0, 0.0, false, 7)
+            .lying(at, Vec2::Y, None, 20.0, 0.0, 0.0, 7)
             .skip(skip)
             .collect();
         for (a, b) in down.iter().zip(&later) {

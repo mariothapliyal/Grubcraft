@@ -228,8 +228,8 @@ impl App {
             .chain(std::iter::repeat_n(gc_ai::army::HeroType::No, creep_count))
             .collect();
         let viewer_entries = models.as_ref().map(viewer::Entries::new);
-        let art =
-            models.map(|models| Art::new(&models, &buildings::Table::new(&game_data), opts.lod));
+        let building_table = buildings::Table::new(&game_data);
+        let art = models.map(|models| Art::new(&models, &building_table, opts.lod));
         let village = loaded.map(|all| all.village);
         art_faults.append(&mut apart_faults);
         self.memory_timeline.mark("models uploaded");
@@ -267,7 +267,6 @@ impl App {
         tagged_alloc::scope(Tag::Render, || {
             renderer.set_terrain(baked_ground(&heightmap, &scenery.canopy()));
         });
-        let building_table = buildings::Table::new(&game_data);
         let (world, prev_positions, pending) = tagged_alloc::scope(Tag::Sim, || {
             let mut world = World::new(&MatchSetup {
                 seed: opts.seed,
@@ -443,6 +442,9 @@ impl App {
             puppets: Puppets::new(capacities.regiments as usize, MAX_CORPSES),
             said_left_out: false,
             effects: effects::Field::new(opts.fx),
+            spells: crate::spells::Spells::default(),
+            husks: crate::cocoon::Husks::default(),
+            wakes: Vec::new(),
             lights: lights::Lights::default(),
             haze: haze::Haze::default(),
             ambient: ambient::Ambient::new(opts.fell_demo, opts.hamlet_demo),

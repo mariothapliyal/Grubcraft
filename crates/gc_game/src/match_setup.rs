@@ -63,6 +63,15 @@ impl UnitTable {
             .unwrap_or_else(|| self.stats.get(unit).is_some_and(|s| s.morale == 0))
     }
 
+    /// What unit type `unit` shoots, as it is drawn.
+    pub(crate) fn missile(&self, unit: usize) -> crate::missiles::Missile {
+        let breaker = self.breakers.get(unit).copied().unwrap_or_default();
+        (self.factions.get(unit)).map_or_else(Default::default, |&f| {
+            let heavy = matches!(breaker, Breaker::Siege | Breaker::Artillery);
+            crate::missiles::Missile::of(f, heavy, breaker == Breaker::Artillery)
+        })
+    }
+
     /// The name of unit type `u`. A replay brings its own unit types, which
     /// may be more than this build has names for.
     pub(crate) fn name(&self, u: gc_sim::UnitId) -> &str {
@@ -547,6 +556,8 @@ impl Running {
             alpha,
             said_left_out,
             effects,
+            spells,
+            husks,
             lights,
             haze,
             ambient,
@@ -712,6 +723,8 @@ impl Running {
             replay_list: _,
             map_previews: _,
             viewer_entries: _,
+            // Laid out anew each frame.
+            wakes: _,
         } = self;
         hud.forget_news();
         cinema.reset();
@@ -734,6 +747,8 @@ impl Running {
         *alpha = 0.0;
         *said_left_out = false;
         effects.clear();
+        spells.clear();
+        husks.clear();
         lights.clear();
         haze.clear();
         ambient.felling.reset();
@@ -973,6 +988,10 @@ impl Running {
     /// computer players: Katana and Yari, or the units `GC_FIGHT_MEN` names
     /// ("A,B,C"), against Chitin Guards.
     fn staged_fight(&self, setup: &MatchStart, starts: &mut Vec<Vec2>) -> Option<MatchStart> {
+        // (Never against other people.)
+        if self.online.is_some() {
+            return None;
+        }
         let v = std::env::var("GC_FIGHT").ok()?;
         let n: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
         let &[x, z, gap] = &n[..] else { return None };
@@ -988,7 +1007,7 @@ impl Running {
                 std::env::var("GC_FIGHT_MEN")
                     .unwrap_or_else(|_| "Katana Samurai,Yari Ashigaru".into()),
             ),
-            // `GC_FIGHT_FOES` names Ember units to face them instead.
+            // `GC_FIGHT_FOES` names units to face them instead.
             match std::env::var("GC_FIGHT_FOES") {
                 Ok(foes) => (gc_ui::lobby::Faction::EmberClans, foes),
                 Err(_) => (gc_ui::lobby::Faction::Brood, "Chitin Guard".into()),
@@ -996,9 +1015,12 @@ impl Running {
         ];
         for (slot, (faction, men)) in setup.players.iter_mut().zip(sides) {
             slot.kind = gc_ui::lobby::SlotKind::Ai;
-            slot.faction = faction;
             let of = |n: &str| self.units.names.iter().position(|u| u == n);
             let men: Vec<u16> = men.split(',').filter_map(|n| Some(of(n)? as u16)).collect();
+            // The side is the first unit's own, if units were named.
+            slot.faction = (men.first())
+                .and_then(|&u| self.units.factions.get(usize::from(u)))
+                .map_or(faction, |f| *f);
             slot.army = men.iter().copied().cycle().take(men.len().max(8)).collect();
         }
         Some(setup)

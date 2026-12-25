@@ -16,6 +16,7 @@ use crate::lobby::{
 use crate::portraits;
 use crate::remember::{HostMemory, hosted_default};
 use crate::settings::{GraphicsStatus, Settings};
+use crate::skin::{Fade, PLAIN, Part};
 use crate::ui::{ButtonStyle, Ui, theme};
 
 mod settings_pages;
@@ -66,6 +67,11 @@ pub enum Screen {
     /// One faction's primer, from Learn.
     Primer,
 }
+
+/// The faction and team steppers of a lobby row: wide enough for every name
+/// between their arrows (36 pixels each).
+const FACTION_W: i32 = 180;
+const TEAM_W: i32 = 140;
 
 /// A saved replay, as the Replays screen lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -359,7 +365,7 @@ const PREVIEWS_KEPT: usize = 20;
 /// The height of the main menu's update line.
 const UPDATE_STRIP_H: i32 = 44;
 
-/// The main menu's update line, on a strip of cloth under its panel (`main`):
+/// The main menu's update line, on a strip under its panel (`main`):
 /// what the updater says, with Update, Restart now or Try again beside it.
 /// The action of a clicked button. With an `unfinished` match, it says what
 /// updating may cost.
@@ -404,7 +410,7 @@ fn update_strip(
     let w = ui.screen.0;
     let strip_w = (main.w + 240).min(w - 24);
     let strip = Rect::new(
-        (w - strip_w) / 2,
+        main.x.min(w - strip_w - 12),
         main.y + main.h + 12,
         strip_w,
         UPDATE_STRIP_H,
@@ -419,6 +425,9 @@ fn update_strip(
     ui.button(r, label, ButtonStyle::Normal, true)
         .then_some(action)
 }
+
+/// The left edge of the main menu's column.
+const LEFT: i32 = 64;
 
 fn centered(screen: (i32, i32), w: i32, h: i32) -> Rect {
     let w = w.min(screen.0 - 24);
@@ -699,7 +708,7 @@ impl<N: Network> Menu<N> {
         let Some(p) = self.current_preview() else {
             ui.draw.rect(r, theme::FIELD_CLOTH);
             ui.draw.text_centered(r, 1, theme::DISABLED_INK, "...");
-            ui.draw.border(r, 2, theme::INK);
+            ui.draw.border(r, 2, theme::EDGE);
             return;
         };
         ui.draw.picture(r, &p.picture);
@@ -713,7 +722,7 @@ impl<N: Network> Menu<N> {
                 ui.draw.rect(Rect::new(x - 2, y - 2, 5, 5), theme::MADDER);
             }
         }
-        ui.draw.border(r, 2, theme::INK);
+        ui.draw.border(r, 2, theme::EDGE);
     }
 
     /// Whether the Controls page is waiting for a key.
@@ -767,7 +776,10 @@ impl<N: Network> Menu<N> {
             }
         }
         let (w, h) = ui.screen;
-        ui.draw.rect(Rect::new(0, 0, w, h), theme::SCRIM);
+        // The main menu shades its own side of the scene.
+        if self.screen != Screen::Main || (self.welcome && !self.in_match) {
+            ui.draw.rect(Rect::new(0, 0, w, h), theme::SCRIM);
+        }
         let mut escape = ui.input.escape;
         if escape && ui.text_focused() {
             ui.reset();
@@ -800,28 +812,31 @@ impl<N: Network> Menu<N> {
         // makes room for it only in a window too short to fit it below, so
         // the buttons don't move when the line appears in most windows.
         let show_update = self.update.is_some() && !self.in_match;
-        // The line under the name goes where the window is short.
+        // Short windows lose the line under the name, then room.
         let tall = h >= 560;
-        let head = if tall { 104 } else { 74 };
-        let layout = |below: i32| {
-            // Up to 66 pixels for each button and its gap, less in a short window.
-            let step = ((h - below - head - 12 - 48) / count).clamp(33, 66);
-            let panel = centered((w, h - below), 460, head + count * step + 12);
-            (step, panel)
-        };
-        let (mut step, mut panel) = layout(0);
-        if show_update && panel.y + panel.h + 12 + UPDATE_STRIP_H > h - 32 {
-            (step, panel) = layout(UPDATE_STRIP_H + 12);
-        }
-        let (button_h, gap) = (step - step / 5, step / 5);
-        ui.panel(panel);
-        // The game's name, hung from the top of the cloth.
-        let title = "GRUBCRAFT";
-        let banner_w = crate::draw::text_width(title, 3) + 40;
-        ui.banner(panel.x + (panel.w - banner_w) / 2, panel.y - 14, 3, title);
+        let mark_w = if tall { 440.min(w - 48) } else { 300 };
+        let mark = Rect::new(
+            LEFT - 26,
+            if tall { 34 } else { 8 },
+            mark_w,
+            mark_w * 130 / 640,
+        );
+        let head = mark.bottom() + if tall { 52 } else { 6 };
+        let below = 36 + i32::from(show_update) * (UPDATE_STRIP_H + 12);
+        let step = ((h - below - head) / count).clamp(26, 50);
+        let panel = Rect::new(LEFT, head, 380.min(w - 2 * LEFT), count * step);
+        let (button_h, gap) = (step - step / 8, step / 8);
+        // The scene stays clear at the right; the column stands in shade.
+        let shade = Rect::new(0, 0, (w * 3 / 5).max(620), h);
+        ui.draw.fade(shade, Fade::Right, [5, 5, 7, 235]);
+        ui.draw
+            .fade(Rect::new(0, h - 140, w, 140), Fade::Up, [5, 5, 7, 200]);
+        ui.draw.inner(Rect::new(0, 0, w, h), 220, [0, 0, 0, 120]);
+        ui.draw.sprite(mark, Part::Wordmark, PLAIN);
         if tall {
-            ui.label_centered(
-                Rect::new(panel.x, panel.y + 72, panel.w, 16),
+            ui.label(
+                LEFT + 2,
+                mark.bottom() + 6,
                 1,
                 if self.no_matches.is_some() {
                     theme::BAD_INK
@@ -831,16 +846,19 @@ impl<N: Network> Menu<N> {
                 self.no_matches
                     .unwrap_or("Command regiments across the body of a fallen Titan"),
             );
+            let line = Rect::new(LEFT, mark.bottom() + 32, 360, 1);
+            ui.draw.fade(line, Fade::Right, theme::BRONZE);
         }
         let mut stack = Stack {
-            x: panel.x + 50,
-            y: panel.y + head,
-            w: panel.w - 100,
+            x: panel.x,
+            y: panel.y,
+            w: panel.w,
             gap,
         };
         let mut action = MenuAction::None;
         let playable = self.no_matches.is_none();
-        if self.in_match && ui.button(stack.next(button_h), "Resume", ButtonStyle::Primary, true) {
+        if self.in_match && ui.menu_item(stack.next(button_h), "Resume", ButtonStyle::Primary, true)
+        {
             action = MenuAction::Resume;
         }
         // The match that was left comes first: the way back in.
@@ -852,7 +870,7 @@ impl<N: Network> Menu<N> {
             };
             let r = stack.next(button_h);
             let label = fit(&format!("Continue ({what})"), 2, r.w - 16);
-            if ui.button(r, &label, style, playable) {
+            if ui.menu_item(r, &label, style, playable) {
                 action = MenuAction::Continue;
             }
         }
@@ -861,10 +879,10 @@ impl<N: Network> Menu<N> {
         } else {
             ButtonStyle::Primary
         };
-        if ui.button(stack.next(button_h), "Skirmish", primary, playable) {
+        if ui.menu_item(stack.next(button_h), "Skirmish", primary, playable) {
             self.go(ui, Screen::Skirmish);
         }
-        if ui.button(
+        if ui.menu_item(
             stack.next(button_h),
             "Play with friends",
             ButtonStyle::Normal,
@@ -877,13 +895,13 @@ impl<N: Network> Menu<N> {
         } else {
             "Sandbox"
         };
-        if ui.button(stack.next(button_h), sandbox, ButtonStyle::Normal, playable) {
+        if ui.menu_item(stack.next(button_h), sandbox, ButtonStyle::Normal, playable) {
             action = MenuAction::StartSandbox;
         }
         if surrender {
             action = self.surrender_item(ui, stack.next(button_h), action);
         }
-        if ui.button(
+        if ui.menu_item(
             stack.next(button_h),
             "Replays",
             ButtonStyle::Normal,
@@ -892,13 +910,13 @@ impl<N: Network> Menu<N> {
             self.go(ui, Screen::Replays);
             action = MenuAction::ListReplays;
         }
-        if ui.button(stack.next(button_h), "Learn", ButtonStyle::Normal, playable) {
+        if ui.menu_item(stack.next(button_h), "Learn", ButtonStyle::Normal, playable) {
             self.go(ui, Screen::Learn);
         }
-        if ui.button(stack.next(button_h), "Guide", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Guide", ButtonStyle::Normal, true) {
             action = MenuAction::OpenGuide;
         }
-        if ui.button(
+        if ui.menu_item(
             stack.next(button_h),
             "Unit viewer",
             ButtonStyle::Normal,
@@ -906,7 +924,7 @@ impl<N: Network> Menu<N> {
         ) {
             action = MenuAction::OpenViewer;
         }
-        if ui.button(stack.next(button_h), "Settings", ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), "Settings", ButtonStyle::Normal, true) {
             self.go(ui, Screen::Settings);
         }
         let quit = if cfg!(target_os = "macos") {
@@ -914,7 +932,7 @@ impl<N: Network> Menu<N> {
         } else {
             "Exit"
         };
-        if ui.button(stack.next(button_h), quit, ButtonStyle::Normal, true) {
+        if ui.menu_item(stack.next(button_h), quit, ButtonStyle::Normal, true) {
             action = MenuAction::Quit;
         }
         // (A match that can't be gone on with is no reason to wait.)
@@ -965,7 +983,7 @@ impl<N: Network> Menu<N> {
             "Surrender"
         };
         // Never the primary button: Enter must not give up the match.
-        let clicked = ui.button(r, label, ButtonStyle::Normal, usable);
+        let clicked = ui.menu_item(r, label, ButtonStyle::Normal, usable);
         if let SurrenderItem::Off(why) = self.surrender {
             let (mx, my) = ui.input.mouse;
             if r.contains(mx, my) {
@@ -1022,7 +1040,7 @@ impl<N: Network> Menu<N> {
             w: card_w,
             gap: sp(12),
         };
-        ui.label(s.x, s.y, 2, theme::MADDER, "Host a game");
+        ui.label(s.x, s.y, 2, theme::MADDER_INK, "Host a game");
         s.skip(sp(40));
         let hint_y = s.y;
         s.skip(sp(34));
@@ -1144,13 +1162,13 @@ impl<N: Network> Menu<N> {
             w: card_w,
             gap: sp(12),
         };
-        ui.label(s.x, s.y, 2, theme::MADDER, "Join a game");
+        ui.label(s.x, s.y, 2, theme::MADDER_INK, "Join a game");
         s.skip(sp(40));
         ui.label(s.x, s.y, 1, theme::INK_MUTED, "Games on your network:");
         s.skip(sp(24));
         let list = Rect::new(s.x, s.y, s.w, sp(112));
         ui.draw.rect(list, theme::FIELD_CLOTH);
-        ui.draw.border(list, 2, theme::INK);
+        ui.draw.border(list, 2, theme::EDGE);
         let games: Vec<_> = self.net.discovered().to_vec();
         if games.is_empty() {
             ui.label_centered(list, 1, theme::DISABLED_INK, "No games found yet");
@@ -1355,7 +1373,7 @@ impl<N: Network> Menu<N> {
         // (a shipped Conquest map has its own size, and no Size).
         let sized = settings.has_map_size();
         const HEADING: &str = "Match rules";
-        ui.label(panel.x + 164, panel.y + 24, 1, theme::MADDER, HEADING);
+        ui.label(panel.x + 164, panel.y + 24, 1, theme::MADDER_INK, HEADING);
         let after = panel.x + 164 + text_width(HEADING, 1) + 12;
         let size_r = Rect::new(after, panel.y + 14, 200, sp(36));
         // The footer, after Leave: a Field Battle has Army, then whether
@@ -1732,8 +1750,8 @@ impl<N: Network> Menu<N> {
                 &fit(&format!("{}{you}", slot.name), 1, row.x + 242 - name_x),
             );
             let ctl_h = row_h - 16;
-            let faction_r = Rect::new(row.x + 250, row.y + 8, 200, ctl_h);
-            let team_r = Rect::new(faction_r.right() + 8, row.y + 8, 120, ctl_h);
+            let faction_r = Rect::new(row.x + 250, row.y + 8, FACTION_W, ctl_h);
+            let team_r = Rect::new(faction_r.right() + 8, row.y + 8, TEAM_W, ctl_h);
             let status_r = Rect::new(
                 team_r.right() + 8,
                 row.y + 8,
@@ -1779,7 +1797,7 @@ impl<N: Network> Menu<N> {
                 }
                 _ => {
                     let (text, color) = if slot.kind == SlotKind::Human && is_me && lobby.is_host {
-                        ("Host", theme::MADDER)
+                        ("Host", theme::MADDER_INK)
                     } else if slot.kind == SlotKind::Ai {
                         (
                             AI_LEVELS[slot.ai_level as usize % AI_LEVELS.len()],
@@ -2309,7 +2327,7 @@ impl<N: Network> Menu<N> {
         let x = panel.x + 24;
         let w = panel.w - 48;
         let mut y = panel.y + 64;
-        ui.label(x, y, 2, theme::MADDER, "First Harvest");
+        ui.label(x, y, 2, theme::MADDER_INK, "First Harvest");
         y += 2 * LINE_H + 4;
         let intro = "A guided first match: gather Grub, build, train a regiment, march it, \
                      make a group, use a hero, hold the Titan's Heart and hit the enemy, with \
@@ -2333,8 +2351,16 @@ impl<N: Network> Menu<N> {
         y += LINE_H + 12;
         let gap = 12;
         let bw = (w - 3 * gap) / 4;
+        // Their crests, in a window tall enough for them.
+        let side = panel.bottom() - 60 - LINE_H - 8 - 44 - 6 - y;
+        let side = if side >= 40 { side.min(84) } else { 0 };
         for (i, f) in Faction::ALL.iter().enumerate() {
-            let r = Rect::new(x + i as i32 * (bw + gap), y, bw, 52);
+            let at = x + i as i32 * (bw + gap);
+            if side > 0 {
+                let crest = Rect::new(at + (bw - side) / 2, y, side, side);
+                ui.draw.sprite(crest, Part::crest(*f), PLAIN);
+            }
+            let r = Rect::new(at, y + side + 6, bw, 44);
             if ui.button(r, f.short_name(), ButtonStyle::Normal, true) {
                 self.primer_faction = *f;
                 self.go(ui, Screen::Primer);
@@ -2377,10 +2403,15 @@ impl<N: Network> Menu<N> {
                 card_w,
                 card_h,
             );
-            ui.draw.rect(r, theme::CLOTH);
-            ui.draw.border(r, 2, theme::INK);
+            ui.draw.boxed(r, theme::GROUND, 1);
             let badge = format!("{}  {}", i + 1, lesson.title);
-            ui.label(r.x + 12, r.y + 8, 1, theme::MADDER, &fit(&badge, 1, room));
+            ui.label(
+                r.x + 12,
+                r.y + 8,
+                1,
+                theme::MADDER_INK,
+                &fit(&badge, 1, room),
+            );
             for (k, line) in wrap(lesson.text, 1, room).iter().enumerate() {
                 let ly = r.y + 8 + LINE_H + 4 + k as i32 * LINE_H;
                 if ly + LINE_H > r.bottom() - 2 {
@@ -2538,10 +2569,15 @@ mod tests {
                 k += 1;
             }
             let (a, b) = (q[i], q[j - 1]);
-            found.push((
+            let at = (
                 (i32::from(a.pos[0]) + i32::from(b.pos[0]) + i32::from(b.size[0])) / 2,
                 i32::from(a.pos[1]) + i32::from(a.size[1]) / 2,
-            ));
+            );
+            // A title or a button's word is drawn again over its shadow.
+            let near = |&(x, y): &(i32, i32)| (x - at.0).abs() <= 1 && (y - at.1).abs() <= 2;
+            if !found.last().is_some_and(near) {
+                found.push(at);
+            }
         }
         found
     }
@@ -2616,7 +2652,7 @@ mod tests {
     #[test]
     fn every_screen_has_a_title_banner_and_a_hint() {
         let mut h = Harness::new();
-        assert!(h.has("GRUBCRAFT") && h.has("Command regiments"));
+        assert!(h.has("Command regiments"));
         h.click("Play with friends");
         assert!(h.has("Host a game, or join one"));
         h.click("Back");
@@ -2686,14 +2722,19 @@ mod tests {
                 .filter(|q| q.glyph == crate::draw::SOLID)
                 .map(|q| q.color)
                 .collect();
-        assert!(solid.contains(&theme::LINEN) && solid.contains(&theme::MADDER));
-        assert!(!solid.contains(&theme::PANEL));
+        assert!(!solid.contains(&theme::SCRIM), "the land shows behind it");
     }
 
     #[test]
     fn main_menu_has_the_expected_buttons() {
         let h = Harness::new();
-        for t in ["GRUBCRAFT", "Play", "Sandbox", "Settings", "Exit"] {
+        for t in [
+            "Play with friends",
+            "Skirmish",
+            "Sandbox",
+            "Settings",
+            "Exit",
+        ] {
             assert!(h.has(t) || h.has("Quit"), "{t}");
         }
         assert!(!h.has("Resume"));
@@ -3263,6 +3304,12 @@ mod tests {
 
     #[test]
     fn a_siege_lobby_has_a_clock_and_names_its_sides() {
+        for name in team_names(GameMode::Siege) {
+            assert!(text_width(name, 1) <= TEAM_W - 72, "{name} is cut");
+        }
+        for f in Faction::ALL {
+            assert!(text_width(f.name(), 1) <= FACTION_W - 72, "{f:?} is cut");
+        }
         assert_eq!(team_names(GameMode::Siege)[0], "Attackers");
         assert_eq!(team_names(GameMode::Siege)[3], "Defenders");
         assert_eq!(team_names(GameMode::Conquest)[0], "Team 1");
@@ -4352,7 +4399,7 @@ mod tests {
                 } else if wanted.is_some() {
                     assert!(picture_quads(&h.ui.draw) > 0, "{size:?}");
                 }
-                for q in &h.ui.draw.quads {
+                for q in h.ui.draw.quads.iter().filter(|q| !q.is_soft()) {
                     let right = i32::from(q.pos[0]) + i32::from(q.size[0]);
                     let bottom = i32::from(q.pos[1]) + i32::from(q.size[1]);
                     assert!(right <= size.0 && bottom <= size.1, "{size:?}: {q:?}");
@@ -4426,7 +4473,7 @@ mod tests {
                 h.ui.begin_frame(UiInput::default(), size);
                 h.menu.frame(&mut h.ui);
                 h.ui.end_frame();
-                for q in &h.ui.draw.quads {
+                for q in h.ui.draw.quads.iter().filter(|q| !q.is_soft()) {
                     let right = i32::from(q.pos[0]) + i32::from(q.size[0]);
                     let bottom = i32::from(q.pos[1]) + i32::from(q.size[1]);
                     assert!(
@@ -4514,7 +4561,7 @@ mod tests {
                 h.ui.end_frame();
                 crate::text_check::text_keeps_to_its_place(what, &h.ui.draw, screen);
                 crate::text_check::no_text_is_half_covered(what, &h.ui.draw, screen);
-                let foot = (h.ui.draw.quads.iter())
+                let foot = (h.ui.draw.quads.iter().filter(|q| !q.is_soft()))
                     .map(|q| i32::from(q.pos[1]) + i32::from(q.size[1]))
                     .max();
                 assert!(foot <= Some(screen.1), "{what} at {screen:?}: {foot:?}");

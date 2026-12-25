@@ -954,7 +954,13 @@ fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
             // The path's own earth, its pebbles standing out of the ground
             // where the track is thin.
             let pt = ug_color(11, pxz, dpx.xz, dpy.xz, ug_blend(xz));
-            let path_col = mix(albedo * 0.42, ug_albedo(11, ug_track(), pt.rgb), grass_k) * grit;
+            var path_col = mix(albedo * 0.42, ug_albedo(11, ug_track(), pt.rgb), grass_k) * grit;
+            if REAL {
+                // Trodden turf, not a gravel path: the scan is pale stones.
+                let trodden = srgb_to_linear(vec3<f32>(0.33, 0.29, 0.225));
+                let grain = muted(min(pt.rgb / gm_mean(11u), vec3<f32>(2.5)), 0.4);
+                path_col = mix(albedo * 0.55, trodden * grain, 0.35 + 0.45 * grass_k) * grit;
+            }
             let path_k = smoothstep(0.1, 0.9, worn + (pt.w - ug_h) * 0.35 * worn) * 0.9;
             albedo = mix(albedo, path_col, path_k);
         }

@@ -1,6 +1,7 @@
 //! Scenes staged in the sandbox to look at: the siege, the wall, the bridge
 //! and the march through the gates.
 
+use gc_sim::formation::{GroupMember, GroupOrder, group_move};
 use gc_sim::{BuildingId, PlayerCommand, UnitId};
 use glam::Vec2;
 
@@ -436,23 +437,26 @@ impl Running {
             let ends = [b.points[0], b.points[b.points.len() - 1]];
             for (player, _, at, way) in b.armies() {
                 let to = if at == ends[0] { ends[1] } else { ends[0] };
-                for r in self.world.regiments.iter() {
-                    let near = from_fx_vec(r.position).distance(at) < 22.0;
-                    if r.owner != player || usize::from(r.unit) != soldiers || !near {
-                        continue;
-                    }
-                    orders.push(PlayerCommand {
-                        player,
-                        command: gc_sim::Command::MoveTo {
-                            regiment: r.handle,
-                            target: fx_vec(to + way * 8.0),
-                            facing: Some(gc_fixed::Angle::of_vec(fx_vec(way))),
-                            files: 0,
-                            pace: gc_fixed::Fx::ZERO,
-                            brigade: 0,
-                        },
-                    });
-                }
+                // As a player sends them: all picked and one order given.
+                let mut army: Vec<_> = (self.world.regiments.iter())
+                    .filter(|r| {
+                        let near = from_fx_vec(r.position).distance(at) < 22.0;
+                        r.owner == player && usize::from(r.unit) == soldiers && near
+                    })
+                    .map(|r| GroupMember::of(&r, &self.units.stats[usize::from(r.unit)]))
+                    .collect();
+                let mut sent = Vec::new();
+                group_move(
+                    &mut army,
+                    GroupOrder {
+                        target: fx_vec(to + way * 14.0),
+                        facing: Some(gc_fixed::Angle::of_vec(fx_vec(way))),
+                        width: None,
+                        brigade: 1 + u16::from(player),
+                    },
+                    &mut sent,
+                );
+                orders.extend((sent.into_iter()).map(|command| PlayerCommand { player, command }));
             }
         }
         let wanted = bridges.iter().any(|b| b.men != [0, 0]);

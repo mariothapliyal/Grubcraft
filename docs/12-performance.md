@@ -34,6 +34,8 @@ If a friend's machine is older than the low tier, the Battery preset is the safe
 
 **Hidden windows (fixed November 2026):** a Mac skips every frame while the game's window is hidden (covered by another window, minimised, or in another Space), and the game asked for the next frame at once, thousands a second. Each frame's uploads (particles, instances, lights, the fog map) still went to the GPU queue, where wgpu keeps each in a staging buffer until the next submit, and a skipped frame submitted nothing: the process grew by hundreds of MB a second, to the 7 to 9 GB Mario saw. Now a skipped frame still submits its uploads (`Renderer::skip`), and the game waits a 60th of a second before the next. The smoke run's hidden frames guard both.
 
+**Drawing into an image (December 2026):** with `GC_SHOT` the renderer draws into an image, not the window, and nothing made the game wait for the GPU: it ran up to Metal's limit of 4,096 command buffers ahead, and a battle that holds 4.6 GB read as 8.8 GB. Each frame now waits for the one before it (`Renderer::image_frame`). Memory read in a `GC_SHOT` run before this is too high.
+
 **Loading a match (November 2026):** the models and their textures (about 350 MB on the GPU) were written all at once, and wgpu stages every write until the next submit, so a match load held two extra copies and peaked about 300 MB above where it settled (1.6 GB against 1.3 GB in a Linux Recruit battle). They now go up 32 MB at a time (`gc_render`'s `Uploader`), and the peak is where it settles.
 
 The target is that the whole game stays under **6 GB** on the largest map with six players at maximum supply. Apart from the simulation's heap gate and the AI target below, there are no per-subsystem limits inside that ceiling; instead each subsystem is tracked so growth is visible:
@@ -110,11 +112,22 @@ On a MacBook with an M4 (2560x1520, `classic-wild`, governor and vsync off, whol
 
 A bank of Gut Fog that fills the view adds about 1.3 ms on Balanced and 2.1 ms on Ultra there (`land-mixed`; the fog of war was lifted only in the view with the bank, so part of that is not the fog's). The edge of a wood with tall crops and four regiments by a river is the dearest view timed: 28 to 30 ms on Ultra and 17 ms on Balanced (one run each), about the same with the river open or frozen. A dam with a low river below it is 19 to 20 ms on Ultra.
 
-The ground's and the scenery's shaders have the tier written in (`rock::at_tier`), so the tiers do not share pipelines: another tier's are made the first time it is drawn, a hitch, and the last one's are kept, so the governor's steps between Ultra and High pay it once.
+The ground's and the scenery's shaders have the tier written in (`rock::at_tier`), so the tiers do not share pipelines: another tier's are made the first time it is drawn, a hitch, and the last one's are kept. On Ultra with the governor on, High's are made at the start of play on a thread of their own (`Renderer::make_ready_for`), so its first step down is no hitch either.
 
 What each dial saves, from Ultra on the Ember base, one at a time to Battery's value: the drawn size 22%, the extras 16%, the figures' detail 11%, the plants 7% and the blades 3% (both inside the noise there); texture size saves memory, not time. Tried and not kept, because they saved nothing past the noise: one shadow tap in place of eight, no cloud shadows, one ground layer in place of three (5%).
 
 A wood is the dearest thing in view, and most of that is its shadow. On Battery and Balanced leafy plants cast the shadow of their coarsest level. Tried at every setting, it took 29% off the battle by a wood on Ultra and 20% on High, but on an M4 the trees looked flat, because their leaves shade each other less, so High and Ultra keep the finer casters.
+
+Each of the sun's maps is given only the scenery that can touch it, the nearest to the sun first, so that leaves hidden behind others are not cut out (`SceneryGpu::cast`, `scenery.rs`). This does not change a dot of the maps. From a hero's eye, which sees three times the trees the camera over the map does, two more things save work, and only there: a leaf's holes are read from its map once instead of up to eight times (`fs_plant_shadow_quick`), and leafy plants past 60 tiles cast the shadow of their coarsest level into the far map. Software renderer, ms a frame before and after, one run each:
+
+| Scene | Far shadow map | Near shadow map | Whole frame |
+|---|---|---|---|
+| Hero in the open facing a wood, Ultra | 4,886 to 1,778 | 510 to 277 | 7,051 to 4,223 |
+| Hero at the edge of a wood, Ultra | 2,787 to 1,067 | 3,455 to 1,929 | 8,476 to 5,418 |
+| The same two on High | 5,046 to 1,652, and 2,720 to 912 | none | 6,487 to 2,907, and 4,509 to 2,521 |
+| Over the map, battle by a wood, Ultra | 2,242 to 1,673 | 2,947 to 2,401 | 7,368 to 6,026 |
+
+Reading a leaf's map is most of the pass there, because the software renderer unpacks the texture by hand; a graphics chip does that for nearly nothing, so expect a smaller gain on one. Choosing the casters takes 0.5 to 1.9 ms of the processor on the same busy cloud machine. Tried and not kept: leaving plants under 1.6 tiles out of the far map (nothing saved). Not tried: drawing the far map every second or third frame, whose cost would come back as a longer frame each time.
 
 With every pack loaded the models' textures are about 1.6 GB and their vertices 0.6 GB. By that count, not by a measurement, the GPU holds about 2.4 GB on High and Ultra, 1.2 GB on Balanced and 0.9 GB on Battery.
 

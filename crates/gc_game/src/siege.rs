@@ -23,6 +23,7 @@ use glam::{Vec2, Vec3};
 
 use crate::art::Art;
 use crate::field::{ARROW_COLOR, ARROW_SIZE, ARROWS_PER_VOLLEY};
+use crate::missiles::Missile;
 use crate::props::{self, Prop};
 use crate::skin::Skins;
 
@@ -36,6 +37,12 @@ const MAX_FALLS: usize = 48;
 /// A piece of a bridge falls with a tile of it that came down at most this
 /// long ago, in seconds, and this far off, in tiles (an arch spans several).
 const SPAN_FELL: f32 = 3.0;
+/// How long a fallen wall's stump takes to settle when its neighbour comes
+/// down as well, in seconds.
+const ROW_SETTLES: f32 = 0.6;
+/// When the river starts to take a fallen dam's pieces, and how long that
+/// takes, in seconds.
+const DAM_WASHES: (f32, f32) = (2.5, 3.0);
 const SPAN_NEAR: f32 = 2.5;
 /// Wall points kept per regiment, where its soldiers last swung.
 const TOUCHES: usize = 6;
@@ -155,6 +162,14 @@ struct Force {
 }
 
 impl Kind {
+    /// How many of `missile` one blow draws in the air.
+    fn throws(self, missile: Missile) -> usize {
+        match (self, missile) {
+            (Kind::Fire | Kind::Boulder, Missile::Rocket) => 3,
+            _ => self.count(),
+        }
+    }
+
     /// The blow of a unit that shoots (`ranged`) or not, of breaker class
     /// `breaker`.
     pub fn of(ranged: bool, breaker: Breaker) -> Kind {
@@ -347,6 +362,8 @@ pub struct Attacker {
     /// The height of the ground it stands on.
     pub ground: f32,
     pub kind: Kind,
+    /// What it throws, as it is drawn.
+    pub missile: Missile,
     /// Width of its front, in tiles.
     pub frontage: f32,
     /// The viewer can see it: its shots are drawn.
@@ -437,6 +454,7 @@ type Ends = [(Vec2, f32); ARROWS_PER_VOLLEY];
 struct Shot {
     structure: StructureHandle,
     kind: Kind,
+    missile: Missile,
     from: Vec2,
     from_y: f32,
     /// Where each arrow of it lands, or its one stone or pot, and how high.
@@ -478,7 +496,7 @@ fn topples(role: Role) -> bool {
 /// Whether a building of this kind stands over water, which takes what
 /// falls of it and puts out its fire.
 fn over_water(role: Role) -> bool {
-    matches!(role, Role::Bridge)
+    matches!(role, Role::Bridge | Role::Dam)
 }
 
 /// A building brought down: sinking, then rubble.
@@ -494,6 +512,8 @@ struct Fall {
     /// The way it topples (a unit step on the map), if it does: tall, thin
     /// things fall along the last blow instead of only sinking.
     topple: Option<Vec2>,
+    /// When the wall next to it in the line was down as well, if it is one.
+    row_from: Option<f32>,
 }
 
 /// A fallen building, for the game to draw in pieces.
@@ -506,8 +526,9 @@ pub struct Wreckage<'a> {
     pub way: Option<Vec2>,
     /// How far what is left has sunk into the ground, 0 to 1.
     pub sunk: f32,
-    /// Whether it is a wall whose neighbour in the line is down too.
-    pub in_a_row: bool,
+    /// How far it has settled, 0 to 1, for a wall whose neighbour in the
+    /// line is down too.
+    pub in_a_row: f32,
     pub seed: u32,
 }
 
@@ -515,6 +536,8 @@ pub struct Wreckage<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sinking {
     pub building: gc_sim::BuildingId,
+    /// Whether it was built when it came down.
+    pub finished: bool,
     pub model: usize,
     /// Whether it has given way yet (its last shot has landed).
     pub going: bool,
@@ -569,6 +592,10 @@ pub struct Siege {
     /// building last frame.
     touches: Vec<Option<Touches>>,
     noises: Vec<Noise>,
+    /// Buildings that gave way, for the marks they leave (`spells.rs`).
+    downs: Vec<Look>,
+    /// Living buildings that are done growing, likewise.
+    grown: Vec<Look>,
     /// When each wall last showed its twist, so a crowd at one wall does
     /// not show it every tick.
     twisted: Vec<(StructureHandle, f32)>,
@@ -594,6 +621,8 @@ impl Siege {
             struck: vec![None; regiments],
             lean: vec![0.0; regiments],
             touches: vec![None; regiments],
+            downs: Vec::new(),
+            grown: Vec::new(),
             noises: Vec::new(),
             twisted: Vec::new(),
             fx: Effects::new(0x51e6_e000),
@@ -651,22 +680,24 @@ impl Siege {
 
     /// Where the shots of a blow of `kind` from `from` land on `look`: the
     /// walls (or roof) in their way.
-    fn ends(&self, look: &Look, kind: Kind, from: Vec2, seed: u32) -> Ends {
+    fn ends(&self, look: &Look, shot: (Kind, Missile), from: Vec2, seed: u32) -> Ends {
         let wall = look.nearest(from);
         let toward = (wall - from).normalize_or(Vec2::X);
         let to_y = look.base + (look.top * 0.45).clamp(0.6, 2.5);
         std::array::from_fn(|k| {
-            let (spread, rise) = if kind == Kind::Arrows {
-                let across = Vec2::new(-toward.y, toward.x);
-                (
-                    across * hash(seed, k as u32, 0) * 1.2,
-                    hash(seed, k as u32, 1) * 0.45,
-                )
-            } else {
-                (Vec2::ZERO, 0.0)
+            // (A salvo of rockets is spread along the wall, as arrows are.)
+            let (wide, tall) = match shot {
+                (Kind::Arrows, _) => (1.2, 0.45),
+                (_, Missile::Rocket) => (1.4, 0.6),
+                _ => (0.0, 0.0),
             };
+            let spread = toward.perp() * hash(seed, k as u32, 0) * wide;
+            let rise = hash(seed, k as u32, 1) * tall;
             let end = look.nearest(wall + spread);
             let y = to_y + rise;
+            if k >= shot.0.throws(shot.1) {
+                return (end, y);
+            }
             // On past the edge of its yard, coming down a little, to what
             // stands in it: straight on, or else toward the middle.
             [end + toward * look.size().max_element(), look.centre()]
@@ -732,11 +763,24 @@ impl Siege {
         if self.looks.len() <= i {
             self.looks.resize(i + 1, None);
         }
+        let before = self.look(look.handle).copied();
+        if look.stuff.style == Style::Shell
+            && look.finished
+            && self.fx.sheets()
+            && before.is_some_and(|old| !old.finished)
+        {
+            push_latest(&mut self.grown, look);
+        }
         // The arrows in it do not hang where a broken wall was.
-        if self.looks[i].is_some_and(|old| old.handle == look.handle && old.model != look.model) {
+        if before.is_some_and(|old| old.model != look.model) {
             self.stuck.retain(|a| a.structure != look.handle);
         }
         self.looks[i] = Some(look);
+    }
+
+    /// Every building as last drawn.
+    pub fn looks(&self) -> impl Iterator<Item = &Look> {
+        self.looks.iter().flatten()
     }
 
     /// Building `h` as last drawn, if it is still there.
@@ -760,24 +804,28 @@ impl Siege {
         let wall = look.nearest(a.at);
         let toward = (wall - a.at).normalize_or(Vec2::X);
         if a.kind.shot() {
+            // (The old look's are all one box.)
+            let missile = if self.fx.sheets() {
+                a.missile
+            } else {
+                Missile::Arrow
+            };
+            self.seed = self.seed.wrapping_add(0x9E37_79B9);
+            let ends = self.ends(&look, (a.kind, missile), a.at, self.seed);
             if !a.seen {
                 // Unseen archers: their shots land unannounced.
-                self.seed = self.seed.wrapping_add(0x9E37_79B9);
-                let ends = self.ends(&look, a.kind, a.at, self.seed);
-                for (at, y) in ends.into_iter().take(a.kind.count()) {
-                    self.land(&look, a.kind, at, y - look.base, toward);
-                }
+                self.land_shots(&look, (a.kind, missile), |k| (ends[k], toward));
                 self.noise(a.kind.sound(), wall);
                 return;
             }
             let (speed, _) = a.kind.flight();
-            self.seed = self.seed.wrapping_add(0x9E37_79B9);
             let shot = Shot {
                 structure,
                 kind: a.kind,
+                missile,
                 from: a.at,
                 from_y: a.ground + RELEASE_HEIGHT,
-                ends: self.ends(&look, a.kind, a.at, self.seed),
+                ends,
                 born: self.time,
                 flight: (a.at.distance(wall) / speed).clamp(0.25, 2.5),
             };
@@ -785,6 +833,10 @@ impl Siege {
             push_capped(&mut self.shots, MAX_SHOTS, k, shot);
             if a.kind != Kind::Arrows {
                 self.noise(Sound::Launch, a.at);
+                if self.fx.sheets() {
+                    let from = up(a.at, a.ground + RELEASE_HEIGHT);
+                    a.missile.launch(&mut self.fx, from, toward);
+                }
             }
             return;
         }
@@ -806,6 +858,27 @@ impl Siege {
         };
         self.land(&look, a.kind, point, height, toward);
         self.noise(a.kind.sound(), point);
+    }
+
+    /// The shots of one blow come down on `look`, each where `at` says, coming
+    /// that way.
+    fn land_shots(
+        &mut self,
+        look: &Look,
+        (kind, missile): (Kind, Missile),
+        at: impl Fn(usize) -> ((Vec2, f32), Vec2),
+    ) {
+        let n = kind.throws(missile);
+        for k in 0..n {
+            let ((pos, y), way) = at(k);
+            let height = (y - look.base).max(0.3);
+            self.land(look, kind, pos, height, way);
+            if self.fx.sheets() && kind != Kind::Arrows {
+                let size = 1.0 / (n as f32).sqrt();
+                let p = up(pos - way * 0.3, look.base + height);
+                missile.burst(&mut self.fx, p, true, size);
+            }
+        }
     }
 
     /// Wall `structure`'s twist answered (an `Event::Twist`): `front` is
@@ -945,7 +1018,7 @@ impl Siege {
         let (radius, puffs) = if force.big { (0.8, 1.5) } else { (0.35, 1.0) };
         self.fx
             .dust_cloud(p, radius, force.puffs as f32 * puffs, rgb(look.stuff.dust));
-        if kind == Kind::Fire {
+        if kind == Kind::Fire && !self.fx.sheets() {
             // The shot bursts in flame.
             self.fx.fire_hit(p);
         }
@@ -998,6 +1071,7 @@ impl Siege {
             seed: self.seed,
             burst: now,
             topple,
+            row_from: None,
         };
         let k = self.pick(MAX_FALLS);
         push_capped(&mut self.falls, MAX_FALLS, k, fall);
@@ -1064,6 +1138,9 @@ impl Siege {
     /// A building starts down: a burst of chunks and dust from every side,
     /// by what it is made of, and the crash.
     fn collapse(&mut self, look: Look) {
+        if self.fx.sheets() {
+            push_latest(&mut self.downs, look);
+        }
         let centre = look.centre();
         let area = look.area();
         // A bridge breaks into its own pieces, over water that takes no marks.
@@ -1325,7 +1402,7 @@ impl Siege {
             let s = self.shots[k];
             let t = (now - s.born) / s.flight;
             if t < 1.0 {
-                if s.kind == Kind::Fire {
+                if s.kind == Kind::Fire && !self.fx.sheets() {
                     let (pos, y) = s.at(0, t);
                     self.fx.trail(up(pos, y), self.dt);
                 }
@@ -1338,11 +1415,7 @@ impl Siege {
             let Some(look) = self.look(s.structure).copied().or(fell.map(|f| f.look)) else {
                 continue;
             };
-            for a in 0..s.kind.count() {
-                let (pos, y) = s.at(a, 1.0);
-                let height = (y - look.base).max(0.3);
-                self.land(&look, s.kind, pos, height, s.way(a));
-            }
+            self.land_shots(&look, (s.kind, s.missile), |a| (s.at(a, 1.0), s.way(a)));
             self.noise(s.kind.sound(), s.ends[0].0);
         }
         // Collapsing buildings throw up dust as they go down.
@@ -1360,8 +1433,16 @@ impl Siege {
             self.falling(&look);
         }
         self.spans.advance(now, |at| self.fx.splash(at, 1.3));
-        self.falls
-            .retain(|f| now - f.born < COLLAPSE_SECONDS + RUBBLE_SECONDS);
+        // (A bridge's pieces are `spans`: its fall is no more than the word
+        // for them to let go, and must not crowd out what lies in ruins.)
+        self.falls.retain(|f| {
+            let lasts = match f.look.role {
+                Role::Bridge => SPAN_FELL,
+                _ => COLLAPSE_SECONDS + RUBBLE_SECONDS,
+            };
+            now - f.born < lasts
+        });
+        self.settle_rows();
         self.jolts.retain(|j| now - j.at < JOLT_SECONDS);
     }
 
@@ -1482,6 +1563,7 @@ impl Siege {
             let across = Vec2::new((now * 37.0).cos(), (now * 29.0).sin()) * shudder;
             Some(Sinking {
                 building: f.look.building,
+                finished: f.look.finished,
                 model,
                 going: now >= f.born,
                 pos: f.look.centre() + across,
@@ -1505,6 +1587,13 @@ impl Siege {
         (1.0 - left / RUBBLE_SINK).clamp(0.0, 1.0)
     }
 
+    /// Whether any of a bridge came down just now.
+    pub fn span_falling(&self) -> bool {
+        self.falls
+            .iter()
+            .any(|f| over_water(f.look.role) && self.time - f.born < SPAN_FELL)
+    }
+
     /// When the bridge tile that came down nearest `p` just now lets go, and
     /// its side's colour, if one did.
     pub fn span_fell(&self, p: Vec2) -> Option<(f32, [u8; 3])> {
@@ -1521,33 +1610,64 @@ impl Siege {
         self.time
     }
 
+    /// Note which fallen walls have a neighbour in the line down as well:
+    /// their stumps settle low, and stay so.
+    fn settle_rows(&mut self) {
+        let down = |f: &Fall| f.look.role == Role::Wall && self.time >= f.born;
+        for k in 0..self.falls.len() {
+            let f = &self.falls[k];
+            if f.row_from.is_some() || !down(f) {
+                continue;
+            }
+            let near = |o: &Fall| {
+                let apart = o.look.centre().distance(f.look.centre());
+                down(o) && (0.1..1.6).contains(&apart)
+            };
+            if self.falls.iter().any(near) {
+                self.falls[k].row_from = Some(self.time);
+            }
+        }
+    }
+
     /// Every building down or coming down, for the ones that break into
     /// pieces of their own (`wreck.rs`).
     pub fn wreckage(&self) -> impl Iterator<Item = Wreckage<'_>> + '_ {
         self.falls.iter().map(|f| {
             let age = self.time - f.born;
-            let in_a_row = f.look.role == Role::Wall
-                && self.falls.iter().any(|o| {
-                    let apart = o.look.centre().distance(f.look.centre());
-                    o.look.role == Role::Wall && (0.1..1.6).contains(&apart)
-                });
+            let settled = |from: f32| ((self.time - from) / ROW_SETTLES).clamp(0.0, 1.0);
+            // The river takes a dam's stones.
+            let washed = match f.look.role {
+                Role::Dam => ((age - DAM_WASHES.0) / DAM_WASHES.1).clamp(0.0, 1.0),
+                _ => 0.0,
+            };
             Wreckage {
-                in_a_row,
+                in_a_row: f.row_from.map_or(0.0, settled),
                 look: &f.look,
                 age,
                 way: f.topple,
-                sunk: self.sunk(f),
+                sunk: self.sunk(f).max(washed),
                 seed: f.seed,
             }
         })
+    }
+
+    /// The buildings that gave way since this was last called.
+    pub fn take_downs(&mut self) -> Vec<Look> {
+        std::mem::take(&mut self.downs)
+    }
+
+    /// The Brood's buildings that grew up since this was last called.
+    pub fn take_grown(&mut self) -> Vec<Look> {
+        std::mem::take(&mut self.grown)
     }
 
     /// Draw the chunks, shots, stuck arrows and rubble, as boxes; `ground`
     /// is the height of the ground at a point. Adds nothing past `limit`
     /// boxes in `out`.
     pub fn push(
-        &self,
+        &mut self,
         ground: impl Fn(Vec2) -> f32,
+        wakes: &mut Vec<gc_render::Ribbon>,
         limit: usize,
         mut art: Option<&mut Art>,
         out: &mut Vec<BoxInstance>,
@@ -1556,6 +1676,21 @@ impl Siege {
         let now = self.time;
         for s in &self.shots {
             let t = ((now - s.born) / s.flight).clamp(0.0, 1.0);
+            let own = (art.as_deref_mut())
+                .filter(|_| self.fx.sheets())
+                .and_then(|art| Some((art.props.missiles[s.missile as usize]?, art)));
+            if let Some((model, art)) = own {
+                for k in 0..s.kind.throws(s.missile) {
+                    let place = |t: f32| {
+                        let (at, y) = s.at(k, t.clamp(0.0, 1.0));
+                        up(at, y)
+                    };
+                    (s.missile).draw(art, model, place, t, &ground, s.way(k), now * 9.0);
+                    let back = |ago: f32| place(t - ago / s.flight);
+                    wakes.extend(s.missile.fly(&mut self.fx, back, now, self.dt));
+                }
+                continue;
+            }
             let (size, color, facing) = match s.kind {
                 Kind::Arrows => (ARROW_SIZE, ARROW_COLOR, s.way(0)),
                 Kind::Fire => ([0.3, 0.3, 0.45], [255, 140, 40, 255], s.way(0)),
@@ -1567,10 +1702,11 @@ impl Siege {
             };
             for k in 0..s.kind.count() {
                 let (pos, y) = s.at(k, t);
+                let floor = ground(pos);
                 if let Some(art) = art.as_deref_mut()
                     && let Some(model) = match s.kind {
                         Kind::Arrows => art.props.arrow,
-                        Kind::Fire => art.props.fire_pot,
+                        Kind::Fire => art.props.missiles[Missile::FirePot as usize],
                         _ => None,
                     }
                 {
@@ -1581,10 +1717,10 @@ impl Siege {
                         } else {
                             0.0
                         },
-                        lift: y - ground(pos),
+                        lift: y - floor,
                         ..Prop::at(pos)
                     };
-                    if props::put(art, model, prop, ground(pos)) {
+                    if props::put(art, model, prop, floor) {
                         continue;
                     }
                 }
@@ -1593,7 +1729,7 @@ impl Siege {
                     facing: facing.to_array(),
                     size,
                     color,
-                    lift: y - ground(pos),
+                    lift: y - floor,
                 });
             }
         }
@@ -1656,7 +1792,7 @@ impl Siege {
         }
         for f in &self.falls {
             // (What it broke into lies there instead.)
-            let own = (art.as_ref()).and_then(|a| a.wrecks.of(f.look.building));
+            let own = (art.as_ref()).and_then(|a| a.wreck(f.look.building, f.look.finished));
             if own.is_none() && !over_water(f.look.role) {
                 self.rubble(f, |at, k, b| {
                     let model = (art.as_deref())
@@ -1759,6 +1895,14 @@ impl Siege {
     }
 }
 
+/// Add `look`, and let the oldest of more than [`MAX_FALLS`] go.
+fn push_latest(to: &mut Vec<Look>, look: Look) {
+    to.push(look);
+    if to.len() > MAX_FALLS {
+        to.remove(0);
+    }
+}
+
 /// Add `item` to `pool`, or once it holds `cap`, put it in place of item
 /// `k` (one chosen at random).
 fn push_capped<T>(pool: &mut Vec<T>, cap: usize, k: usize, item: T) {
@@ -1820,6 +1964,7 @@ mod tests {
             at,
             ground: 0.0,
             kind: Kind::Blade,
+            missile: Missile::Arrow,
             frontage: 4.0,
             seen: true,
         }
@@ -1984,7 +2129,7 @@ mod tests {
         assert_eq!(s.shots.len(), 1);
         assert!(s.chips.is_empty(), "not there yet");
         let mut out = Vec::new();
-        s.push(flat, 1000, None, &mut out);
+        s.push(flat, &mut Vec::new(), 1000, None, &mut out);
         assert_eq!(out.len(), ARROWS_PER_VOLLEY);
         for _ in 0..30 {
             s.advance(0.05, flat);
@@ -2101,6 +2246,41 @@ mod tests {
     }
 
     #[test]
+    fn a_walls_stump_settles_once_its_neighbour_is_down_and_a_dam_washes_away() {
+        let mut s = Siege::new(8);
+        let of = |n: u32, role, east: f32| {
+            let l = look(handle(n), 0.9);
+            Look {
+                role,
+                min: l.min + Vec2::X * east,
+                max: l.min + Vec2::new(east + 1.0, 1.0),
+                ..l
+            }
+        };
+        for l in [
+            of(0, Role::Wall, 0.0),
+            of(1, Role::Wall, 1.0),
+            of(2, Role::Dam, 9.0),
+        ] {
+            s.remember(l);
+        }
+        let row = |s: &Siege| s.wreckage().next().expect("the first wall").in_a_row;
+        s.fallen(handle(0));
+        s.fallen(handle(2));
+        s.advance(1.0, flat);
+        assert_eq!(row(&s), 0.0, "its neighbour stands");
+        assert_eq!(s.wreckage().nth(1).expect("the dam").sunk, 0.0);
+        s.fallen(handle(1));
+        s.advance(0.1, flat);
+        s.advance(ROW_SETTLES / 2.0, flat);
+        assert!((0.3..0.7).contains(&row(&s)), "it settles, not jumps");
+        s.advance(6.0, flat);
+        assert_eq!(row(&s), 1.0);
+        let sunk: Vec<f32> = s.wreckage().map(|w| w.sunk).collect();
+        assert_eq!(sunk, [0.0, 1.0, 0.0], "only the dam's stones are gone");
+    }
+
+    #[test]
     fn a_fallen_building_sinks_then_lies_in_rubble_that_goes_in_the_end() {
         let mut s = Siege::new(8);
         let h = handle(0);
@@ -2114,7 +2294,7 @@ mod tests {
         s.advance(COLLAPSE_SECONDS, flat);
         assert_eq!(s.sinking().count(), 0);
         let mut out = Vec::new();
-        s.push(flat, 10_000, None, &mut out);
+        s.push(flat, &mut Vec::new(), 10_000, None, &mut out);
         assert!(out.len() >= 8, "rubble");
         // A blow told after it fell finds nothing to hit.
         s.struck(h, blade(Vec2::new(12.0, 16.0)));

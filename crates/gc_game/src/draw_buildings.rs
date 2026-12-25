@@ -182,11 +182,23 @@ impl Running {
         // What a tile seen to fall took with it comes down.
         let old = std::mem::replace(&mut self.decks, decks);
         let Some(art) = &self.art else { return };
+        if !self.siege.span_falling() {
+            return;
+        }
+        // (Ice holds what falls on it.)
+        let ice = self.world.terrain().frozen();
+        let now = self.siege.time();
         for piece in old.lost(&self.decks) {
             if let Some((born, colour)) = self.siege.span_fell(piece.at) {
                 let tall = art.sizes[piece.model].height;
                 let (bed, water) = ((land.bed)(piece.at), (land.water)(piece.at));
-                (self.siege.spans).drop(piece, tall, colour, born, bed, water);
+                let (bed, water) = if ice {
+                    (bed.max(water), f32::MIN)
+                } else {
+                    (bed, water)
+                };
+                // (The nearest may have come down a little before this did.)
+                (self.siege.spans).drop(piece, tall, colour, born.max(now), bed, water);
             }
         }
     }
@@ -351,48 +363,60 @@ impl Running {
         {
             buildings::push_nodes(&self.world, &mut self.instances);
         }
+        // (The realistic look draws the Choir's lines and fields, the flow
+        // along the Brood's veins and what a power hastes its own way:
+        // `draw_spells.rs`.)
+        let old_look = !self.spells.on();
         buildings::push_veins(
             &self.world,
             self.sandbox.side,
             self.reveal_all,
+            old_look,
             |p| color_of(parties, p),
             &mut self.instances,
         );
-        buildings::push_tuning(
-            &self.world,
-            self.sandbox.side,
-            self.reveal_all,
-            &mut self.instances,
-        );
-        buildings::push_chords(
-            &self.world,
-            self.sandbox.side,
-            self.reveal_all,
-            &mut self.instances,
-        );
-        // The fields of power stand out while a building that needs one is
-        // being placed.
-        let lit = self.laying().is_some_and(|id| {
-            (self.buildings.stats.get(usize::from(id)))
-                .is_some_and(|s| s.flags & gc_sim::structures::NEEDS_POWER != 0)
-        });
-        buildings::push_fields(
-            &self.world,
-            self.sandbox.side,
-            self.reveal_all,
-            lit,
-            &mut self.instances,
-        );
-        buildings::push_haste(
-            &self.world,
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
-            haste_glow,
-            &mut self.instances,
-        );
+        if old_look {
+            buildings::push_tuning(
+                &self.world,
+                self.sandbox.side,
+                self.reveal_all,
+                &mut self.instances,
+            );
+            buildings::push_chords(
+                &self.world,
+                self.sandbox.side,
+                self.reveal_all,
+                &mut self.instances,
+            );
+        }
+        if old_look {
+            buildings::push_fields(
+                &self.world,
+                self.sandbox.side,
+                self.reveal_all,
+                self.laying_needs_power(),
+                &mut self.instances,
+            );
+            buildings::push_haste(
+                &self.world,
+                buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+                haste_glow,
+                &mut self.instances,
+            );
+        }
         if art.as_ref().is_none_or(|art| art.heart.is_none()) {
             buildings::push_heart(&self.world, parties, &mut self.instances);
         }
         self.push_reliquary_reach();
+    }
+
+    /// Whether a building that needs power is being placed: the fields of
+    /// power stand out then.
+    pub(crate) fn laying_needs_power(&self) -> bool {
+        self.laying().is_some_and(|id| {
+            (self.buildings.stats.get(usize::from(id)))
+                .is_some_and(|s| s.flags & gc_sim::structures::NEEDS_POWER != 0)
+        })
     }
 
     /// Note how every building the viewer is shown is drawn, for the blows
@@ -515,9 +539,14 @@ impl Running {
             let look = fall.look;
             // (A bridge comes down in the pieces it was laid in.)
             let falls = fall.age >= 0.0 && look.role != gc_sim::structures::Role::Bridge;
-            let Some(wreck) = art.wrecks.of(look.building).filter(|_| falls) else {
+            let wreck = art.wreck(look.building, look.finished);
+            let Some(wreck) = wreck.filter(|_| falls) else {
                 continue;
             };
+            // Once all of it has come to rest it is drawn from kept meshes.
+            let rest = fall.age > crate::wreck::AT_REST
+                && fall.sunk == 0.0
+                && fall.in_a_row.fract() == 0.0;
             let [r, g, b] = look.colour;
             let lying: Vec<_> = wreck
                 .lying(
@@ -533,14 +562,18 @@ impl Running {
             for l in lying {
                 // (Drawn from its origin, which is not where the piece is.)
                 let at = Vec3::new(look.centre().x, look.base, look.centre().y);
-                let still = art.clips.pose(l.model, Action::Idle, time);
+                let steady = art.steady[l.model].filter(|_| rest);
+                let still = steady.or_else(|| art.clips.pose(l.model, Action::Idle, time));
                 let (Some(spot), Some(pose)) = (art.place(l.model, 1.0, at), still) else {
                     continue;
                 };
                 let mut flags = models::pose_flags(pose, 0, false);
                 [flags[2], flags[3]] = l.tip;
-                let floor = look.base - ground(l.pos.x, l.pos.y);
-                art.buckets.push(
+                // It lands on the ground where it comes down, which may lie
+                // lower or higher than the building's floor.
+                let down = (ground(l.on.x, l.on.y) - look.base) * l.landed;
+                let floor = look.base + down - ground(l.pos.x, l.pos.y);
+                art.buckets.push_building(
                     l.model,
                     spot,
                     SoldierInstance {
@@ -553,6 +586,7 @@ impl Running {
                         scale: 1.0,
                         ..Default::default()
                     },
+                    steady.is_some(),
                 );
             }
         }
@@ -580,7 +614,8 @@ impl Running {
         for fall in self.siege.sinking() {
             // (Not one that breaks into pieces, once it does.)
             let breaks = self.buildings.is_bridge(fall.building)
-                || (art.wrecks.of(fall.building)).is_some_and(crate::wreck::Wreck::breaks);
+                || (art.wreck(fall.building, fall.finished))
+                    .is_some_and(crate::wreck::Wreck::breaks);
             if breaks && fall.going {
                 continue;
             }
@@ -719,8 +754,9 @@ impl Running {
             }
             // At rest (built, unshaken, not alight) it is drawn from kept
             // meshes: the models that hold one pose are.
-            let at_rest =
-                s.finished() && !self.siege.shaking(s.handle) && !siege::burns(s.hp, s.max_hp);
+            let alight = siege::burns(s.hp, s.max_hp)
+                && (art.looks.wall_kit_for(s.building)).is_none_or(wall_kit::WallKit::takes_fire);
+            let at_rest = s.finished() && !self.siege.shaking(s.handle) && !alight;
             if !pieces.is_empty() {
                 let highlight = if picked.contains(&s.handle) { 40 } else { 0 };
                 let (shake, rise) = self.siege.jolt(s.handle);

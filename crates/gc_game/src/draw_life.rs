@@ -354,6 +354,7 @@ impl Running {
             && !self.commander
             && self.viewer.is_none()
         {
+            let size = CROW_SCALE * art.animals.crow;
             let mut birds = Vec::new();
             let (reveal, fog) = (self.reveal_all, &self.fog);
             self.aftermath.birds(
@@ -366,7 +367,7 @@ impl Running {
             );
             for b in birds {
                 let foot = Vec3::new(b.pos.x, ground(b.pos.x, b.pos.y) + b.lift, b.pos.y);
-                let Some(spot) = art.place(crow, CROW_SCALE, foot) else {
+                let Some(spot) = art.place(crow, size, foot) else {
                     continue;
                 };
                 let (action, rate) = if b.aloft > 0.05 {
@@ -387,7 +388,7 @@ impl Running {
                         flags: models::pose_flags(pose, 0, false),
                         color: [255, 255, 255, gc_render::TONE_NEUTRAL],
                         lift: b.lift,
-                        scale: CROW_SCALE,
+                        scale: size,
                         ..Default::default()
                     },
                 );
@@ -411,7 +412,9 @@ impl Running {
             let (reveal, fog) = (self.reveal_all, &self.fog);
             for d in self.ambient.wildlife.seen() {
                 // An animal whose model the pack lacks is not drawn.
-                let Some(model) = art.fauna[d.kind.index()] else {
+                let deer = d.kind == ambient::wildlife::Species::Deer;
+                let stag = art.stag.filter(|_| deer && d.first);
+                let Some(model) = stag.or(art.fauna[d.kind.index()]) else {
                     continue;
                 };
                 let tile = (d.pos.x.floor() as i32, d.pos.y.floor() as i32);
@@ -419,14 +422,18 @@ impl Running {
                     continue;
                 }
                 let foot = Vec3::new(d.pos.x, ground(d.pos.x, d.pos.y) + d.lift, d.pos.y);
-                let Some(spot) = art.place(model, d.scale, foot) else {
+                let size = art.animals.of(d.kind);
+                let Some(spot) = art.place(model, d.scale * size, foot) else {
                     continue;
                 };
+                // Shorter legs take more steps over the same ground.
                 let (action, rate) = match d.doing {
                     ambient::wildlife::Doing::Graze => (Action::Cheer, 1.0),
                     ambient::wildlife::Doing::Stand => (Action::Idle, 1.0),
-                    ambient::wildlife::Doing::Walk => (Action::Walk, 1.0),
-                    ambient::wildlife::Doing::Bolt => (Action::Run, ambient::wildlife::RUN_RATE),
+                    ambient::wildlife::Doing::Walk => (Action::Walk, 1.0 / size),
+                    ambient::wildlife::Doing::Bolt => {
+                        (Action::Run, ambient::wildlife::RUN_RATE / size)
+                    }
                     // A heron's Run clip is its wing beat.
                     ambient::wildlife::Doing::Fly => (Action::Run, 1.0),
                 };
@@ -444,7 +451,7 @@ impl Running {
                         flags: models::pose_flags(pose, 0, false),
                         color: [255, 255, 255, gc_render::TONE_NEUTRAL],
                         lift: d.lift,
-                        scale: d.scale,
+                        scale: d.scale * size,
                         ..Default::default()
                     },
                 );
@@ -487,6 +494,7 @@ impl Running {
             }
         }
         if let Some(dove) = art.dove {
+            let size = art.animals.dove;
             let (reveal, fog) = (self.reveal_all, &self.fog);
             for d in self.ambient.birds.seen() {
                 let tile = (d.pos.x.floor() as i32, d.pos.y.floor() as i32);
@@ -495,12 +503,12 @@ impl Running {
                 }
                 let base = ground(d.pos.x, d.pos.y);
                 let foot = Vec3::new(d.pos.x, base + d.alt, d.pos.y);
-                let Some(spot) = art.place(dove, d.scale, foot) else {
+                let Some(spot) = art.place(dove, d.scale * size, foot) else {
                     continue;
                 };
                 let (action, rate) = match d.doing {
                     ambient::birds::Doing::Stand => (Action::Idle, 1.0),
-                    ambient::birds::Doing::Strut => (Action::Walk, 1.0),
+                    ambient::birds::Doing::Strut => (Action::Walk, 1.0 / size),
                     ambient::birds::Doing::Fly => (Action::Cheer, ambient::birds::FLAP_RATE),
                 };
                 let Some(pose) = art.clips.pose(dove, action, (time + d.phase * 4.0) * rate) else {
@@ -516,7 +524,7 @@ impl Running {
                         flags: models::pose_flags(pose, 0, false),
                         color: [255, 255, 255, gc_render::TONE_NEUTRAL],
                         lift: d.alt,
-                        scale: d.scale,
+                        scale: d.scale * size,
                         ..Default::default()
                     },
                 );
@@ -531,16 +539,20 @@ impl Running {
                 }
                 let model = folk[v.kind.index()];
                 let foot = Vec3::new(v.pos.x, ground(v.pos.x, v.pos.y), v.pos.y);
-                let Some(spot) = art.place(model, 1.0, foot) else {
+                let size = match v.kind {
+                    ambient::villagers::Kind::Dog => art.animals.dog,
+                    _ => 1.0,
+                };
+                let Some(spot) = art.place(model, size, foot) else {
                     continue;
                 };
-                let action = match v.doing {
-                    ambient::villagers::Doing::Stand => Action::Idle,
-                    ambient::villagers::Doing::Walk => Action::Walk,
-                    ambient::villagers::Doing::Run => Action::Run,
-                    ambient::villagers::Doing::Work => Action::Cheer,
+                let (action, rate) = match v.doing {
+                    ambient::villagers::Doing::Stand => (Action::Idle, 1.0),
+                    ambient::villagers::Doing::Walk => (Action::Walk, 1.0 / size),
+                    ambient::villagers::Doing::Run => (Action::Run, 1.0 / size),
+                    ambient::villagers::Doing::Work => (Action::Cheer, 1.0),
                 };
-                let Some(pose) = art.clips.pose(model, action, time + v.phase) else {
+                let Some(pose) = art.clips.pose(model, action, (time + v.phase) * rate) else {
                     continue;
                 };
                 art.buckets.push(
@@ -553,7 +565,7 @@ impl Running {
                         flags: models::pose_flags(pose, 0, false),
                         color: [255, 255, 255, gc_render::TONE_NEUTRAL],
                         lift: 0.0,
-                        scale: 1.0,
+                        scale: size,
                         ..Default::default()
                     },
                 );

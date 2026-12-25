@@ -46,6 +46,7 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `particles.rs`, `particle_atlas.rs` | A 32,768 slot ring drawn with closed-form motion, and its painted atlas |
 | `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
 | `particles/battle_fx.rs`, `effects/sheets.rs` | The realistic look's fire, smoke, dust, bursts, liquids and glass from animated picture sheets, and the recipes that make them (docs/30, "Battle effects from picture sheets") |
+| `particles/spells.rs`, `shaders/spells.wgsl`, `effects/magic.rs` | The realistic look's spells: figures laid over the ground (`Sigil`) and bands in the air (`Ribbon`), and the particles that go with them. The game's side is `gc_game/src/spells.rs` (one score per ability and power), `draw_spells.rs` and `missiles.rs` (docs/30, "Spells, powers, missiles") |
 | `budget.rs` | Who is coarsened and left out when the soldiers pass the skinning budget |
 | `still.rs` | The kept meshes of what stands still on the GPU: their buffers and what makes them |
 | `still_plan.rs` | The same without a GPU: which meshes are kept, the order figures are drawn from them, when they go in the kept shadow map |

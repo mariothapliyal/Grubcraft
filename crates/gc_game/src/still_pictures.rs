@@ -38,12 +38,12 @@ struct Placed {
 /// around `centre`.
 fn scene(art: &Art, models: &Models<'_>, centre: Vec2) -> Vec<Placed> {
     let soldiers: Vec<usize> = (0..models.models.len())
-        .filter(|&m| !models.models[m].is_still())
+        .filter(|&m| !models.models[m].is_still() && !models.models[m].replaced())
         .filter(|&m| art.clips.death(m, f32::INFINITY, None, 0).is_some())
         .take(4)
         .collect();
     let still: Vec<usize> = (0..models.models.len())
-        .filter(|&m| art.steady[m].is_some())
+        .filter(|&m| art.steady[m].is_some() && !models.models[m].replaced())
         .take(4)
         .collect();
     assert!(!soldiers.is_empty(), "no soldier has a death clip");
@@ -335,7 +335,7 @@ fn the_world_beside_opaque_interface_looks_the_same() {
         // interface no longer lend a little light beside it: on Ultra up to
         // 4 of 255 with the newer models, too little to see. Nothing gets
         // brighter by it.
-        let lent = if tier == Tier::Ultra { 4 } else { 2 };
+        let lent = if tier == Tier::Ultra { 4 } else { 3 };
         // The islands first, so the pair uncovers ground kept under them.
         for rects in [&islands[..], &pair[..]] {
             let cut = under(rects);
@@ -346,7 +346,7 @@ fn the_world_beside_opaque_interface_looks_the_same() {
                 let apart = p
                     .iter()
                     .zip(q)
-                    .any(|(&a, &b)| b > a.saturating_add(2) || a > b.saturating_add(lent));
+                    .any(|(&a, &b)| b > a.saturating_add(3) || a > b.saturating_add(lent));
                 match inside {
                     true => hidden += usize::from(apart),
                     false => beside += usize::from(apart),

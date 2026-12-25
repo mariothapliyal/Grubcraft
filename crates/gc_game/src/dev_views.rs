@@ -15,6 +15,11 @@
 //! the frame the first view gives way to the second from, counted as if it
 //! had just begun there (after `GC_PLAY_FROM` has hurried the match on, say).
 //!
+//! `GC_HERO_VIEW="N,YAW,PITCH,BACK;..."` does the same from the Nth hero: at
+//! its eye, or BACK tiles behind it. With BACK under 0 the hero is selected on
+//! the map instead, seen from -BACK tiles. `GC_BARE=1` leaves the interface
+//! off such shots, and off any other run.
+//!
 //! `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from one place to another, each
 //! full of that much water (0 dry to 1), the ground cut away under them.
 //!
@@ -22,7 +27,17 @@
 //! parts by `;`, each beginning with its owner's number: `0,Dojo,X,Z[,TURN]` a
 //! building with its north-west tile there, `0,Stone Wall,X,Z,to,X,Z` a run
 //! of them, and `1,Katana Samurai,X,Z,at,X,Z` a regiment that attacks toward
-//! the second place.
+//! the second place. `0,The Ronin,X,Z,cast,SLOT,X,Z` is a hero of the top
+//! level who casts ability SLOT (0 or 1) at the second place (or at the enemy
+//! nearest it) on frame 60, or the one given as a last value; without
+//! `cast` a hero stands or attacks as a regiment does. `GC_HERO_VIEW` finds
+//! either, in the order they are written. (A player has each hero once, and
+//! three at most.)
+//! `2,Overclock,X,Z,power,FRAME[,X,Z]` uses a faction power (free in a staged
+//! match) on what of that player's stands there, a shift going to the building
+//! at the second place, and `1,Skitterlings,X,Z,evolve,FRAME,Spitters` has the
+//! regiment there evolve; `1,Gnawer,X,Z,build,FRAME,Pustule,X,Z` has it lay
+//! that building at the second place.
 
 use std::sync::OnceLock;
 
@@ -67,6 +82,31 @@ fn env_number(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.parse().ok()
 }
 
+/// How many frames each view is held.
+fn view_frames() -> u64 {
+    env_number("GC_VIEW_FRAMES").unwrap_or(4).max(1)
+}
+
+/// `GC_HERO_VIEW`'s looks, and how many frames each is held.
+fn hero_looks() -> Option<&'static (Vec<[f32; 4]>, u64)> {
+    static LOOKS: OnceLock<Option<(Vec<[f32; 4]>, u64)>> = OnceLock::new();
+    LOOKS
+        .get_or_init(|| {
+            let text = std::env::var("GC_HERO_VIEW")
+                .ok()
+                .filter(|v| !v.is_empty())?;
+            let look = |v: &str| {
+                let mut look = [0.0; 4];
+                for (to, n) in look.iter_mut().zip(v.split(',')) {
+                    *to = n.trim().parse().unwrap_or(*to);
+                }
+                look
+            };
+            Some((text.split(';').map(look).collect(), view_frames()))
+        })
+        .as_ref()
+}
+
 fn views() -> Option<&'static Views> {
     static VIEWS: OnceLock<Option<Views>> = OnceLock::new();
     VIEWS
@@ -74,7 +114,7 @@ fn views() -> Option<&'static Views> {
             let text = std::env::var("GC_VIEWS").ok()?;
             Some(Views {
                 views: text.split(';').map(view_of).collect(),
-                held: env_number("GC_VIEW_FRAMES").unwrap_or(4).max(1),
+                held: view_frames(),
                 from: env_number("GC_VIEW_FROM").unwrap_or(0),
             })
         })
@@ -96,9 +136,10 @@ pub(crate) fn film_rate() -> u32 {
     })
 }
 
-/// Whether the views are on, and the interface so off.
-pub(crate) fn on() -> bool {
-    views().is_some()
+/// Whether the interface is off: for `GC_VIEWS`, or by `GC_BARE`.
+pub(crate) fn bare() -> bool {
+    static BARE: OnceLock<bool> = OnceLock::new();
+    views().is_some() || *BARE.get_or_init(|| std::env::var_os("GC_BARE").is_some())
 }
 
 /// `GC_MOATS`: the ditches dug beside the match's own, and the water in them.
@@ -140,6 +181,33 @@ struct Staged {
     /// Where a run of walls ends or a regiment goes.
     to: Option<[i32; 2]>,
     turn: u8,
+    /// The ability a hero casts at `to`, and on which frame.
+    cast: Option<(u8, u64)>,
+    /// What is done with it instead of standing it there, and on which frame.
+    act: Option<(Act, u64)>,
+}
+
+/// Something done to what stands at a staged part's place.
+enum Act {
+    /// The faction power it names, a shift going to the building at `to`.
+    Power,
+    /// Its regiment evolves into this unit.
+    Evolve(String),
+    /// Its workers lay this building at `to`.
+    Build(String),
+}
+
+/// `plan` as a staged scene (`GC_STAGE`) has it: free powers, and enough in
+/// store for anything in it, so all of it can be looked at. (Never for an
+/// online match, whose players must all have the same rules.)
+pub(crate) fn stage_plan(plan: &mut gc_replay::ConquestRecord) {
+    if std::env::var_os("GC_STAGE").is_none() {
+        return;
+    }
+    plan.start.fill((5000, 5000));
+    for p in &mut plan.powers {
+        (p.tier, p.cost) = (1, 0);
+    }
 }
 
 fn staged() -> Vec<Staged> {
@@ -147,11 +215,28 @@ fn staged() -> Vec<Staged> {
     let part = |p: &str| {
         let f: Vec<&str> = p.split(',').map(str::trim).collect();
         let n = |i: usize| f.get(i).and_then(|v| v.parse::<i32>().ok());
+        let cast = (f.get(4) == Some(&"cast")).then(|| n(5)).flatten();
+        let act = match f.get(4) {
+            Some(&"power") => Some(Act::Power),
+            Some(&"evolve") => f.get(6).map(|&into| Act::Evolve(into.to_owned())),
+            Some(&"build") => f.get(6).map(|&what| Act::Build(what.to_owned())),
+            _ => None,
+        };
+        // (The place a cast is aimed at comes after its slot, and an act's
+        // after its frame, or the building's name.)
+        let to = match act {
+            Some(Act::Build(_)) => 7,
+            Some(_) => 6,
+            None if cast.is_some() => 6,
+            None => 5,
+        };
         Some(Staged {
+            act: act.zip(Some(n(5).map_or(60, |f| f as u64))),
+            cast: cast.map(|slot| (slot as u8, n(8).map_or(60, |f| f as u64))),
             player: n(0)? as u8,
             name: (*f.get(1)?).to_owned(),
             from: [n(2)?, n(3)?],
-            to: n(5).zip(n(6)).map(|(x, z)| [x, z]),
+            to: n(to).zip(n(to + 1)).map(|(x, z)| [x, z]),
             turn: n(4).unwrap_or(0) as u8,
         })
     };
@@ -198,13 +283,27 @@ impl Running {
     /// Put up `GC_STAGE`'s scene at the first frame, and send its regiments
     /// off once they stand.
     fn stage_scene(&mut self) {
-        let frame = self.stats.frames;
-        self.raze_scene(frame);
-        if frame != 0 && frame != 20 {
+        // (Never in a match with other people, or in a recording.)
+        if self.online.is_some() || self.watching.is_some() {
             return;
         }
+        let frame = self.stats.frames;
+        self.raze_scene(frame);
+        static PARTS: OnceLock<Vec<Staged>> = OnceLock::new();
         let place = |[x, z]: [i32; 2]| glam::Vec2::new(x as f32, z as f32);
-        for part in staged() {
+        let parts = PARTS.get_or_init(staged);
+        // (Whoever's it is, it is to be looked at.)
+        self.reveal_all |= !parts.is_empty();
+        for part in parts {
+            if let Some((act, when)) = &part.act {
+                if frame == *when {
+                    self.stage_act(part, act);
+                }
+                continue;
+            }
+            if frame != 0 && frame != part.cast.map_or(20, |c| c.1) {
+                continue;
+            }
             let mut order = |command| {
                 self.human_orders.push(gc_sim::PlayerCommand {
                     player: part.player,
@@ -213,14 +312,57 @@ impl Running {
             };
             let unit = self.units.names.iter().position(|n| *n == part.name);
             if let Some(unit) = unit {
-                let to = part.to.map_or(place(part.from), place);
-                let way = (to - place(part.from)).normalize_or(glam::Vec2::Y);
+                let from = place(part.from);
+                let to = part.to.map_or(from, place);
+                let way = (to - from).normalize_or(glam::Vec2::Y);
                 let facing = gc_fixed::Angle::of_vec(crate::fx_vec(way));
                 if frame == 0 {
-                    order(gc_sim::Command::SpawnRegiment {
-                        unit: unit as gc_sim::UnitId,
-                        position: crate::fx_vec(place(part.from)),
-                        facing,
+                    let hero =
+                        part.cast.is_some() || gc_sim::abilities::Kit::named(&part.name).is_some();
+                    let (unit, position) = (unit as gc_sim::UnitId, crate::fx_vec(from));
+                    order(if hero {
+                        gc_sim::Command::SpawnHero {
+                            unit,
+                            position,
+                            facing,
+                            level: 10,
+                        }
+                    } else {
+                        gc_sim::Command::SpawnRegiment {
+                            unit,
+                            position,
+                            facing,
+                        }
+                    });
+                    continue;
+                }
+                if let Some((slot, _)) = part.cast {
+                    use gc_sim::abilities::{Aim, CastTarget};
+                    let world = &self.world;
+                    let hero = (world.heroes())
+                        .find(|h| h.owner == part.player && usize::from(h.unit) == unit);
+                    let Some((h, kit)) = hero.and_then(|h| Some((h.regiment?, h.kit?.kit))) else {
+                        eprintln!("GC_STAGE: no {} to cast", part.name);
+                        continue;
+                    };
+                    let near = |r: &gc_sim::RegimentView| {
+                        crate::convert::from_fx_vec(r.position).distance_squared(to)
+                    };
+                    let target = match kit.abilities()[usize::from(slot.min(1))].aim {
+                        Aim::Hero => CastTarget::Hero,
+                        Aim::Point => CastTarget::Point(crate::fx_vec(to)),
+                        Aim::Regiment => (world.regiments.iter())
+                            .filter(|r| world.hostile(part.player, r.owner))
+                            .min_by(|a, b| near(a).total_cmp(&near(b)))
+                            .map_or(CastTarget::Hero, |r| CastTarget::Regiment(r.handle)),
+                    };
+                    if let Err(why) = world.cast_check(part.player, h, slot, target) {
+                        eprintln!("GC_STAGE: {} can't cast {slot}: {why:?}", part.name);
+                    }
+                    order(gc_sim::Command::Cast {
+                        regiment: h,
+                        ability: slot,
+                        target,
                     });
                     continue;
                 }
@@ -230,7 +372,18 @@ impl Running {
                         && usize::from(r.unit) == unit
                         && at.distance(place(part.from)) < 3.0
                 });
+                // (Sent to where an enemy's building stands, it storms that.)
+                let storms = (self.world.structures().into_iter())
+                    .flat_map(gc_sim::Structures::iter)
+                    .find(|s| {
+                        let at = glam::Vec2::new(s.tile.0 as f32, s.tile.1 as f32);
+                        self.world.hostile(part.player, s.owner) && at.distance(to) < 0.5
+                    });
                 match stands {
+                    Some(r) if storms.is_some() => order(gc_sim::Command::AttackStructure {
+                        regiment: r.handle,
+                        structure: storms.expect("just seen").handle,
+                    }),
                     Some(r) => order(gc_sim::Command::AttackMove {
                         regiment: r.handle,
                         target: crate::fx_vec(to),
@@ -267,6 +420,100 @@ impl Running {
                     eprintln!("GC_STAGE: no {} on {tile:?}", part.name);
                 }
             }
+        }
+    }
+
+    /// Use a power on what stands at the part's place, evolve it, or have it
+    /// build.
+    fn stage_act(&mut self, part: &Staged, act: &Act) {
+        use gc_sim::{Command, PowerEffect, PowerTarget};
+        let place = |[x, z]: [i32; 2]| glam::Vec2::new(x as f32, z as f32);
+        let from = place(part.from);
+        let regiment = (self.world.regiments.iter())
+            .filter(|r| r.owner == part.player)
+            .map(|r| {
+                (
+                    r.handle,
+                    crate::convert::from_fx_vec(r.position).distance(from),
+                )
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let building = |at: glam::Vec2| {
+            (self.world.structures().into_iter())
+                .flat_map(gc_sim::Structures::iter)
+                .filter(|s| s.owner == part.player)
+                .map(|s| {
+                    let tile = glam::Vec2::new(s.tile.0 as f32, s.tile.1 as f32);
+                    (s.handle, tile.distance(at))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        };
+        let command = match act {
+            Act::Power => {
+                let power = self.data.powers.iter().position(|p| p.name() == part.name);
+                let target = power.map(|k| self.world.powers()[k].effect);
+                let target = match target {
+                    Some(PowerEffect::Haste { .. }) => match (regiment, building(from)) {
+                        (Some(r), b) if b.is_none_or(|b| r.1 < b.1) => {
+                            Some(PowerTarget::Regiment(r.0))
+                        }
+                        (_, b) => b.map(|b| PowerTarget::Structure(b.0)),
+                    },
+                    Some(PowerEffect::March { .. }) => regiment.map(|r| PowerTarget::Regiment(r.0)),
+                    Some(PowerEffect::Shift { .. }) => {
+                        let to = part.to.and_then(|to| building(place(to)));
+                        regiment.zip(to).map(|(r, to)| PowerTarget::Shift {
+                            regiment: r.0,
+                            to: to.0,
+                        })
+                    }
+                    Some(PowerEffect::Grant { .. }) => Some(PowerTarget::Caster),
+                    Some(PowerEffect::Summon { .. }) => {
+                        building(from).map(|b| PowerTarget::Structure(b.0))
+                    }
+                    Some(_) => Some(PowerTarget::Point(crate::fx_vec(from))),
+                    None => None,
+                };
+                power.zip(target).map(|(k, target)| Command::UsePower {
+                    power: k as u8,
+                    target,
+                })
+            }
+            Act::Evolve(into) => (self.units.names.iter())
+                .position(|n| n == into)
+                .zip(regiment)
+                .map(|(into, r)| {
+                    let into = into as gc_sim::UnitId;
+                    if let Err(why) = self.world.can_evolve(part.player, r.0, into) {
+                        eprintln!("GC_STAGE: {} can't evolve: {why:?}", part.name);
+                    }
+                    Command::Evolve {
+                        regiment: r.0,
+                        into,
+                    }
+                }),
+            Act::Build(what) => (0..self.buildings.len() as gc_sim::BuildingId)
+                .find(|&id| self.buildings.name(id) == what)
+                .zip(regiment)
+                .zip(part.to)
+                .map(|((building, r), [x, z])| {
+                    if let Err(why) = self.world.can_lay(part.player, building, (x, z), 0) {
+                        eprintln!("GC_STAGE: {what} can't go there: {why:?}");
+                    }
+                    Command::Build {
+                        regiment: r.0,
+                        building,
+                        tile: (x as i16, z as i16),
+                        turn: 0,
+                    }
+                }),
+        };
+        match command {
+            Some(command) => self.human_orders.push(gc_sim::PlayerCommand {
+                player: part.player,
+                command,
+            }),
+            None => eprintln!("GC_STAGE: {} can't be done", part.name),
         }
     }
 
@@ -329,9 +576,50 @@ impl Running {
         }
     }
 
+    /// `GC_HERO_VIEW="N,YAW,PITCH,BACK;..."`: take the view of the Nth hero on
+    /// the field (either side's), and look YAW degrees round from where it
+    /// faces, PITCH up and BACK tiles behind it, each for `GC_VIEW_FRAMES`.
+    fn hero_view(&mut self) {
+        let Some((looks, held)) = hero_looks() else {
+            return;
+        };
+        if self.loading.is_some() || !self.match_started {
+            return;
+        }
+        let at = (self.stats.frames / held) as usize;
+        let [nth, yaw, pitch, back] = looks[at.min(looks.len() - 1)];
+        let Some(hero) = (self.world.heroes().filter_map(|h| h.regiment)).nth(nth as usize) else {
+            return;
+        };
+        if back < 0.0 {
+            self.leave_ride();
+            self.selected.select_only(hero);
+            if let Some(r) = self.world.regiments.get(hero) {
+                self.camera.focus = crate::convert::from_fx_vec(r.position);
+            }
+            self.camera.set_distance(-back);
+            return;
+        }
+        if self.ride.as_ref().is_none_or(|r| r.regiment != hero) {
+            self.enter_hero(hero);
+        }
+        let Some(r) = self.world.regiments.get(hero) else {
+            return;
+        };
+        let facing = self.ride_target(&r).facing.to_angle();
+        if let Some(ride) = &mut self.ride {
+            let turn = facing + yaw.to_radians() - ride.camera.yaw();
+            ride.camera.look(turn, -10.0);
+            ride.camera.look(0.0, crate::camera::EYE_PITCH_LIMIT);
+            ride.camera.look(0.0, pitch.to_radians());
+            ride.camera.set_back(back);
+        }
+    }
+
     /// Put the camera at this frame's view.
     pub(crate) fn dev_view(&mut self) {
         self.stage_scene();
+        self.hero_view();
         let Some(Views { views, held, from }) = views() else {
             return;
         };
@@ -380,6 +668,10 @@ impl Running {
                 hm.max_height(),
                 hm.water_at(x, z)
             );
+            for s in (self.world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
+                let name = self.buildings.name(s.building);
+                eprintln!("GC_VIEWS: {name} of {} at {:?}", s.owner, s.tile);
+            }
         }
         self.camera.set_distance(distance);
         self.camera.focus = glam::Vec2::new(x, z);

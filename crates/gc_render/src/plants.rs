@@ -12,7 +12,7 @@ use gc_assets::model::{LODS, ModelVertex, Models, POSITION_SCALE};
 use gc_assets::scenery::SWAY_MAX;
 
 use crate::Target;
-use crate::scenery::SceneryInstance;
+use crate::scenery::{Bound, SceneryInstance};
 use crate::soldiers::Materials;
 
 /// One model's place in the buffers.
@@ -23,6 +23,7 @@ struct PlantModel {
     sways: bool,
     /// Whether any of its maps has leaves cut out of it.
     cutout: bool,
+    bound: Bound,
 }
 
 pub(crate) struct Plants {
@@ -33,6 +34,8 @@ pub(crate) struct Plants {
     leaves_depth: wgpu::RenderPipeline,
     solid: wgpu::RenderPipeline,
     leaves_shadow: wgpu::RenderPipeline,
+    /// For a camera among the men.
+    leaves_shadow_quick: wgpu::RenderPipeline,
     solid_shadow: wgpu::RenderPipeline,
     group: wgpu::BindGroup,
     vertices: wgpu::Buffer,
@@ -84,7 +87,7 @@ impl Plants {
             return Err("this GPU has no BC7 textures".into());
         }
         let mut up = crate::upload::Uploader::new(device, queue);
-        let materials = Materials::upload(&mut up, m, true, halved);
+        let materials = Materials::upload(&mut up, m, true, halved)?;
         let mut vertices = m.vertices.to_vec();
         let mut models = Vec::with_capacity(m.models.len());
         for (r, &sway) in m.models.iter().zip(sways) {
@@ -105,6 +108,7 @@ impl Plants {
                 lods: r.lods,
                 sways: own.iter().any(|v| v.color[3] > 0),
                 cutout,
+                bound: Bound::of(own.iter().map(|v| v.pos), POSITION_SCALE),
             });
         }
         let vertices = up.buffer(
@@ -152,6 +156,11 @@ impl Plants {
             solid: color("plants, solid", "fs_plant_solid"),
             leaves_depth: color("plants, leaves' depth", cut),
             leaves_shadow: make("plants, leaves' shadow", Some(cut), Target::Shadow),
+            leaves_shadow_quick: make(
+                "plants, leaves' shadow, quick",
+                Some("fs_plant_shadow_quick"),
+                Target::Shadow,
+            ),
             solid_shadow: make("plants, solid shadow", None, Target::Shadow),
             group,
             bytes: vertices.size()
@@ -175,18 +184,28 @@ impl Plants {
         self.models[model].cutout
     }
 
+    pub fn bound(&self, model: usize) -> Bound {
+        self.models[model].bound
+    }
+
     /// Draw `runs` (a model, its level of detail, and its first instance and
     /// the one past its last), the solid ones first: they hide some leaves.
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         shadow: bool,
+        quick: bool,
         instances: &wgpu::Buffer,
         runs: impl Iterator<Item = (usize, usize, u32, u32)> + Clone,
     ) -> (u32, u32, u64) {
         let (mut calls, mut drawn, mut tris) = (0, 0, 0);
+        let leaves_shadow = if quick {
+            &self.leaves_shadow_quick
+        } else {
+            &self.leaves_shadow
+        };
         let steps: &[_] = if shadow {
-            &[(false, &self.solid_shadow), (true, &self.leaves_shadow)]
+            &[(false, &self.solid_shadow), (true, leaves_shadow)]
         } else {
             &[
                 (false, &self.solid),

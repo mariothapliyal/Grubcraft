@@ -51,7 +51,7 @@ const HERO_ABILITIES: &str = "Two, on keys {Slot5} and {Slot6}: the first ranks 
 /// Taking command of a hero from its own eye (docs/46-first-person-hero.md).
 /// Each line is one row of the hero's Overview card; the numbers are the
 /// simulation's (a test pins them).
-const FP_ENTER: &str = "Turn on Hero view (F6) in Settings. Select the hero, press F6. WASD walk, the mouse looks, Shift sprints, Space sidesteps";
+const FP_ENTER: &str = "Select the hero, press F6 (or its Hero view button). V swaps first and third person, the wheel sets how far back, F6 returns to the map. WASD walk, Shift sprints, Space sidesteps";
 const FP_BLOWS: &str = "Left button: tap for a light blow, hold 0.6 s and let go for a heavy one. Right button holds the guard up (pace halves)";
 const FP_STAMINA: &str = "100 points: a sprint drains 15 a second, a sidestep costs 30 and then waits 2 s, a winded hero under 20 walks. Resting refills it";
 const FP_ARMY: &str = "Hold Q for the wheel: Advance to my sight, Charge, Skirmish, Brace, Fall back, Run to me, Follow me, Hold here. E calls the army to you. Tab gives the mouse back";
@@ -1727,7 +1727,6 @@ mod tests {
     /// reaches its last line.
     #[test]
     fn every_mechanics_entry_fits_the_guide_and_scrolls_to_its_end() {
-        use gc_ui::draw::SOLID;
         use gc_ui::guide::{Guide, GuideTab};
         use gc_ui::{Ui, UiInput};
 
@@ -1745,7 +1744,7 @@ mod tests {
                     ui.begin_frame(UiInput::default(), screen);
                     g.frame(&mut ui);
                     ui.end_frame();
-                    for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
+                    for q in ui.draw.quads.iter().filter(|q| q.ch().is_some()) {
                         assert!(
                             i32::from(q.pos[0]) + i32::from(q.size[0]) <= screen.0
                                 && i32::from(q.pos[1]) + 16 <= screen.1,
@@ -1754,7 +1753,7 @@ mod tests {
                         );
                     }
                     let mut glyphs: Vec<_> =
-                        ui.draw.quads.iter().filter(|q| q.glyph != SOLID).collect();
+                        ui.draw.quads.iter().filter(|q| q.ch().is_some()).collect();
                     glyphs.sort_by_key(|q| (q.pos[1], q.pos[0]));
                     text = glyphs.iter().filter_map(|q| q.ch()).collect();
                     let before = g.scroll();

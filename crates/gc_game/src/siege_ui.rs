@@ -302,18 +302,18 @@ impl Running {
         let (panel, line) = panel_place(screen, w + 2 * pad, lines, powers, &over);
         let draw = &mut self.hud.draw;
         draw.shadow(panel, 3);
-        draw.boxed(panel, theme::LINEN, 2);
+        draw.boxed(panel, theme::GROUND, 2);
         let x = panel.x + pad;
         let mut y = panel.y + pad / 2 + 2;
         draw.text_bold(x, y, scale, theme::INK, head);
         for r in &rows {
             y += line;
-            let color = if r.last { theme::MADDER } else { theme::INK };
+            let color = if r.last { theme::BAD_INK } else { theme::INK };
             draw.text(x, y, scale, color, &r.name);
             let sx = x + name_w + 8;
             let sw = gc_ui::Rect::new(sx, y, swatch, swatch);
             draw.rect(sw, [r.swatch[0], r.swatch[1], r.swatch[2], 255]);
-            draw.border(sw, 1, theme::INK);
+            draw.border(sw, 1, theme::EDGE);
             let hx = sx + swatch + 4;
             draw.text(hx, y, scale, theme::INK, &r.holder);
             if !r.taking.is_empty() {

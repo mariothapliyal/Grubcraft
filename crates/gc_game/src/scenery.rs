@@ -21,7 +21,7 @@ use gc_map::grown::Habitat;
 use gc_map::{Kind as Site, Map};
 use gc_platform::logln;
 use gc_render::{
-    Cull, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
+    Cull, Image, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
 };
 use gc_sim::Cover;
 use glam::{Vec2, Vec3};
@@ -43,34 +43,54 @@ pub fn load(
     let mut models = SceneryModels::from_pack(&scenery);
     // `GC_PLANTS=0` (a dev knob) keeps the old ones, to compare.
     let wanted = !std::env::var("GC_PLANTS").is_ok_and(|v| v == "0");
-    if !gc_render::Renderer::realistic() || !wanted {
-        return Ok(models);
-    }
-    let plants = gc_art::files::apart(Apart::Plants).unwrap_or_else(|fault| {
-        logln!("grubcraft: art file off: {fault}");
-        faults.push(fault);
-        None
-    });
-    if let Some(plants) = plants {
-        let pack = Pack::parse(plants.bytes()).map_err(|e| format!("plant pack: {e}"))?;
-        let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
-        let mut all = ModelTables::default();
-        all.append(&plants).map_err(|e| format!("plants: {e}"))?;
-        // With the village's houses, which came among the models that are
-        // not scenery.
-        if let Some(village) = village {
-            let village = village.as_models().map_err(|e| format!("village: {e}"))?;
-            all.append(&village).map_err(|e| format!("village: {e}"))?;
-        }
-        let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
-        let old = |name: &str| scenery.models.iter().find(|m| m.name() == slug(name));
-        let sways: Vec<f32> = (all.models.iter())
-            .map(|p| old(p.name()).map_or(0.0, |m| m.sway))
-            .collect();
-        renderer.set_plants(&all, &sways)?;
-        models.add_plants(&all);
+    if gc_render::Renderer::realistic()
+        && wanted
+        && let Err(e) = load_plants(renderer, village, &scenery, &mut models, faults)
+    {
+        logln!("grubcraft: the old trees and rocks stay: {e}");
     }
     Ok(models)
+}
+
+/// Draw the revamp's plants and rocks from their art file, with the
+/// `village`'s houses, which came among the models that are not scenery, in
+/// place of the scenery pack's of their names. Nothing changes on an error;
+/// a file that can't be read is one more of `faults`.
+fn load_plants(
+    renderer: &mut gc_render::Renderer,
+    village: Option<&ModelTables>,
+    scenery: &gc_assets::scenery::Scenery<'_>,
+    models: &mut SceneryModels,
+    faults: &mut Vec<Fault>,
+) -> Result<(), String> {
+    let plants = match gc_art::files::apart(Apart::Plants) {
+        Ok(Some(plants)) => plants,
+        Ok(None) => return Ok(()),
+        Err(fault) => {
+            let said = fault.to_string();
+            faults.push(fault);
+            return Err(said);
+        }
+    };
+    let pack = Pack::parse(plants.bytes()).map_err(|e| format!("plant pack: {e}"))?;
+    let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
+    let mut all = ModelTables::default();
+    all.append(&plants).map_err(|e| format!("plants: {e}"))?;
+    if let Some(village) = village {
+        let village = village.as_models().map_err(|e| format!("village: {e}"))?;
+        all.append(&village).map_err(|e| format!("village: {e}"))?;
+    }
+    let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
+    let old = |name: &str| {
+        let name = slug(name);
+        scenery.models.iter().find(|m| m.name() == name)
+    };
+    let sways: Vec<f32> = (all.models.iter())
+        .map(|p| old(p.name()).map_or(0.0, |m| m.sway))
+        .collect();
+    renderer.set_plants(&all, &sways)?;
+    models.add_plants(&all);
+    Ok(())
 }
 
 /// Whether the delivered model `name` is one of the scenery's. The banners
@@ -682,6 +702,9 @@ pub fn fall_of(turn: u8, dir: Vec2) -> u8 {
     (x.atan2(z) / std::f32::consts::TAU * 256.0).round() as i32 as u8
 }
 
+/// How far round a tree's trunk is, as a share of its height.
+const TRUNK: f32 = 0.05;
+
 /// A tree or bush that stood on a tile, as [`Scenery::standing`] finds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stood {
@@ -701,6 +724,8 @@ struct Near {
     /// Tiles from the focus to its nearest edge, about.
     d: f32,
     chunk: u32,
+    /// Itself, or its image past the map's edge (east, south).
+    image: [Image; 2],
     /// Per class: the level of detail, or `None` if the class is out of
     /// reach.
     lods: [Option<u8>; 3],
@@ -869,41 +894,81 @@ impl Scenery {
     /// not hidden under a building. Ask before [`Scenery::fell`] takes
     /// them off, to show them coming down.
     pub fn standing(&self, tile: (i32, i32)) -> impl Iterator<Item = Stood> + '_ {
+        self.on_tile(tile).filter_map(|(at, p)| {
+            let info = &self.models.info[usize::from(p.model)];
+            if info.rock {
+                return None;
+            }
+            Some(Stood {
+                model: self.models.model_of(p.model)?,
+                at,
+                turn: p.angle,
+                scale: f32::from(p.scale) / 100.0,
+                tint: p.tint,
+                tree: info.class == 0,
+            })
+        })
+    }
+
+    /// The trees, bushes and rocks on `tile`, and where.
+    fn on_tile(&self, tile: (i32, i32)) -> impl Iterator<Item = (Vec2, &Placed)> + '_ {
+        self.on_tiles(tile, tile)
+    }
+
+    /// The trees, bushes and rocks on the tiles from `lo` to `hi`, both
+    /// counted, and where.
+    fn on_tiles(
+        &self,
+        lo: (i32, i32),
+        hi: (i32, i32),
+    ) -> impl Iterator<Item = (Vec2, &Placed)> + '_ {
         let n = self.tiles as i32;
-        let (x, y) = tile;
-        let on = (0..n).contains(&x) && (0..n).contains(&y) && !self.chunks.is_empty();
-        let bit = |bits: &[u64]| {
-            let i = y as usize * n as usize + x as usize;
-            bits[i / 64] >> (i % 64) & 1 != 0
+        let held = |v: i32| v.clamp(0, (n - 1).max(0)) as u32 / CHUNK;
+        let (xs, ys) = (held(lo.0)..=held(hi.0), held(lo.1)..=held(hi.1));
+        let chunks = ys.flat_map(move |cy| xs.clone().map(move |cx| (cx, cy)));
+        let there = move |x: i32, y: i32| {
+            let on = (0..n).contains(&x) && (0..n).contains(&y);
+            let bit = |bits: &[u64]| {
+                let i = y as usize * n as usize + x as usize;
+                bits[i / 64] >> (i % 64) & 1 != 0
+            };
+            on && !bit(&self.felled) && !bit(&self.occupied)
         };
-        let gone = !on || bit(&self.felled) || bit(&self.occupied);
-        let (cx, cy) = (x.max(0) as u32 / CHUNK, y.max(0) as u32 / CHUNK);
-        let origin = [(cx * CHUNK) as f32, (cy * CHUNK) as f32];
-        let chunk = (!gone)
-            .then(|| self.chunks.get((cy * self.side + cx) as usize))
-            .flatten();
-        chunk
-            .into_iter()
-            .flat_map(|c| c.classes[..2].iter().flat_map(|s| s.iter()))
-            .filter_map(move |p| {
+        chunks
+            .filter_map(|(cx, cy)| {
+                let chunk = self.chunks.get((cy * self.side + cx) as usize)?;
+                Some((chunk, [(cx * CHUNK) as f32, (cy * CHUNK) as f32]))
+            })
+            .flat_map(|(c, origin)| {
+                (c.classes[..2].iter().flat_map(|s| s.iter())).map(move |p| (p, origin))
+            })
+            .filter_map(move |(p, origin)| {
                 let at = Vec2::new(
                     origin[0] + f32::from(p.x) / STEPS,
                     origin[1] + f32::from(p.y) / STEPS,
                 );
-                let info = &self.models.info[usize::from(p.model)];
-                let here = at.x.floor() as i32 == x && at.y.floor() as i32 == y;
-                if !here || info.rock {
-                    return None;
-                }
-                Some(Stood {
-                    model: self.models.model_of(p.model)?,
-                    at,
-                    turn: p.angle,
-                    scale: f32::from(p.scale) / 100.0,
-                    tint: p.tint,
-                    tree: info.class == 0,
-                })
+                let (x, y) = (at.x.floor() as i32, at.y.floor() as i32);
+                let wanted = (lo.0..=hi.0).contains(&x) && (lo.1..=hi.1).contains(&y);
+                (wanted && there(x, y)).then_some((at, p))
             })
+    }
+
+    /// The trunks and rocks from `lo` to `hi` that a camera should not stand
+    /// in: where, how far round and how high, in tiles.
+    pub fn solids_in(&self, lo: Vec2, hi: Vec2) -> impl Iterator<Item = (Vec2, f32, f32)> + '_ {
+        let tile = |p: Vec2| (p.x.floor() as i32, p.y.floor() as i32);
+        self.on_tiles(tile(lo), tile(hi)).filter_map(|(at, p)| {
+            let info = &self.models.info[usize::from(p.model)];
+            let scale = f32::from(p.scale) / 100.0;
+            let round = if info.rock {
+                info.radius * scale
+            } else if info.class == 0 {
+                (info.height * scale * TRUNK).clamp(0.2, 0.6)
+            } else {
+                return None;
+            };
+            Some((at, round, info.height * scale))
+        })
     }
 
     /// What the scenery stands on now (see the field's note).
@@ -1101,28 +1166,43 @@ impl Scenery {
             if c.classes.iter().all(|s| s.is_empty()) {
                 continue;
             }
-            let d = (Vec2::new(c.centre.x, c.centre.z).distance(focus) - CHUNK_RADIUS).max(0.0);
-            if d > widest {
-                continue;
+            // The chunk, and its images in the land past the map's edge.
+            let tiles = self.tiles as f32;
+            let corner = [k as u32 % self.side, k as u32 / self.side].map(|c| (c * CHUNK) as f32);
+            for (image, _) in gc_render::images(corner, CHUNK as f32, tiles) {
+                let centre = Vec3::new(
+                    image[0].place(c.centre.x, tiles),
+                    c.centre.y,
+                    image[1].place(c.centre.z, tiles),
+                );
+                let d = (Vec2::new(centre.x, centre.z).distance(focus) - CHUNK_RADIUS).max(0.0);
+                if d > widest {
+                    continue;
+                }
+                // Off screen, only the sun sees it: shadow casters alone.
+                let screen = cull.on_screen(centre, c.radius);
+                if !screen && !cull.sees(centre, c.radius) {
+                    continue;
+                }
+                let eye = d.hypot(distance);
+                let lods = std::array::from_fn(|class| {
+                    let on = d <= reach[class] && (class < 2 || (grass && screen));
+                    on.then(|| lod_for(class, eye * farther))
+                });
+                self.near.push(Near {
+                    d,
+                    chunk: k as u32,
+                    image,
+                    lods,
+                    screen,
+                });
             }
-            // Off screen, only the sun sees it: shadow casters alone.
-            let screen = cull.on_screen(c.centre, c.radius);
-            if !screen && !cull.sees(c.centre, c.radius) {
-                continue;
-            }
-            let eye = d.hypot(distance);
-            let lods = std::array::from_fn(|class| {
-                let on = d <= reach[class] && (class < 2 || (grass && screen));
-                on.then(|| lod_for(class, eye * farther))
-            });
-            self.near.push(Near {
-                d,
-                chunk: k as u32,
-                lods,
-                screen,
-            });
         }
-        self.near.sort_unstable_by(|a, b| a.d.total_cmp(&b.d));
+        // The images last: if there is too much for the buffer, the map's
+        // own stands.
+        let past = |n: &Near| n.image != [Image::Own; 2];
+        self.near
+            .sort_unstable_by(|a, b| past(a).cmp(&past(b)).then(a.d.total_cmp(&b.d)));
 
         let Scenery {
             models,
@@ -1276,16 +1356,21 @@ impl Scenery {
                     | u32::from(n.fall) << 16,
             };
         }
+        let size = *tiles as f32;
         for n in &near[..taken] {
             visit(n, &mut |p, bin, origin| {
                 let slot = cursor[bin] as usize;
                 cursor[bin] += 1;
+                let pos = [
+                    origin[0] + f32::from(p.x) / STEPS,
+                    origin[1] + f32::from(p.y) / STEPS,
+                ];
+                // An image faces another way, so the two are not seen to be
+                // one and the same.
+                let turn = if n.image == [Image::Own; 2] { 0 } else { 97 };
                 instances[slot] = SceneryInstance {
-                    pos: [
-                        origin[0] + f32::from(p.x) / STEPS,
-                        origin[1] + f32::from(p.y) / STEPS,
-                    ],
-                    facing: facings[usize::from(p.angle)],
+                    pos: std::array::from_fn(|i| n.image[i].place(pos[i], size)),
+                    facing: facings[usize::from(p.angle.wrapping_add(turn))],
                     scale: f32::from(p.scale) / 100.0,
                     tint: p.tint,
                     kind: models.info[Bin::of(bin).model].detail,
@@ -2176,8 +2261,11 @@ mod tests {
         assert!(n > 100 && nb > 1);
         let (i, b) = (i.to_vec(), b.to_vec());
         check_batches(&s, &i, &b);
-        // The instances are on the map and scaled about 1.
-        assert!(i.iter().all(|x| (0.0..64.0).contains(&x.pos[0])));
+        // The instances are on the map or in the mirror past its edge, and
+        // scaled about 1.
+        assert!(i.iter().all(|x| (-64.0..=128.0).contains(&x.pos[0])));
+        assert!(i.iter().any(|x| (0.0..64.0).contains(&x.pos[0])));
+        assert!(i.iter().any(|x| x.pos[0] < 0.0));
         assert!(i.iter().all(|x| (0.6..1.5).contains(&x.scale)));
         // A trees-only (Commander View) frame is a part of it.
         let (i2, b2) = s.frame(focus, 10.0, false, &Cull::EVERYTHING);
@@ -2308,8 +2396,11 @@ mod tests {
         w.cover = vec![2; w.cover.len()];
         let mut s = w.build(7, &models());
         let focus = Vec2::new(20.0, 20.0);
+        // There, or in the mirror past the map's edge (0 and 64).
         let inside = |i: &SceneryInstance| {
-            (14.0..20.0).contains(&i.pos[0]) && (14.0..20.0).contains(&i.pos[1])
+            i.pos
+                .iter()
+                .all(|v| (14.0..20.0).contains(&v.abs().min(128.0 - v)))
         };
         let before = s.frame(focus, 10.0, true, &Cull::EVERYTHING).0.to_vec();
         assert!(before.iter().any(inside));

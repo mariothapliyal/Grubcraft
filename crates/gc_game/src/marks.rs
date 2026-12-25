@@ -10,6 +10,7 @@ use gc_ui::news::News;
 use glam::Vec2;
 
 use crate::convert::{from_fx_vec, season_news};
+use crate::missiles::Missile;
 use crate::{
     DEBRIS_NEWS_SECONDS, JAM_NEWS_SECONDS, Running, THUNDER_REACH, aftermath, attacker_of,
     band_word, buildings, cinema, color_of, director, lying_bodies, quiet_since,
@@ -22,6 +23,23 @@ fn dam_news(at: (i32, i32), line: String) -> News {
 }
 
 impl Running {
+    /// What `shooter` throws, by its faction and what it is.
+    /// (Arrows all, in the old look.)
+    fn missile_of(&self, shooter: gc_sim::events::Shooter, kind: TowerShot) -> Missile {
+        if !self.spells.on() {
+            return Missile::Arrow;
+        }
+        if let Some(h) = shooter.tower() {
+            let of = (self.world.structures())
+                .and_then(|s| s.get(h))
+                .and_then(|s| self.buildings.faction(s.building));
+            return of.map_or(Missile::Arrow, |f| Missile::of_tower(f, kind));
+        }
+        (shooter.regiment())
+            .and_then(|h| self.world.regiments.get(h))
+            .map_or(Missile::Arrow, |r| self.units.missile(usize::from(r.unit)))
+    }
+
     /// Put the marks of the tick just played on the field, as the
     /// simulation told it (so a viewer who skipped ticks, catching up or
     /// seeking, leaves none for them): the arrows of a volley that came down
@@ -45,6 +63,8 @@ impl Running {
             (ground >= heightmap.water_at(p.x, p.y) && !buildings::covers(world, shown, p))
                 .then(|| standing.height(p))
         };
+        // What happened while catching up online is old news.
+        let old_news = self.online.is_some() && self.menu.net().catching_up();
         // Where each volley came from, as the arrows in the air are drawn, so
         // they come down where they were seen to. One pass over the volleys
         // in a tick that loosed any.
@@ -55,7 +75,19 @@ impl Running {
             .any(|e| matches!(e, Event::Loosed { .. }))
         {
             for v in self.world.volleys() {
-                self.arrows.loosed(v.id, v.from, v.shots);
+                let new = self.arrows.told(v.id).is_none();
+                if !new {
+                    continue;
+                }
+                let missile = self.missile_of(v.shooter, v.kind);
+                self.arrows.loosed(v.id, v.from, v.shots, missile);
+                let at = from_fx_vec(v.from);
+                if self.spells.on() && !old_news && (self.reveal_all || self.fog.sees_at(at)) {
+                    let dir = (from_fx_vec(v.aim) - at).normalize_or(glam::Vec2::X);
+                    let up = self.heightmap.drawn_height(at.x, at.y) + crate::ARROW_HEIGHT;
+                    let from = glam::Vec3::new(at.x, up, at.y);
+                    missile.launch(self.effects.recipes(), from, dir);
+                }
             }
         }
         // Buildings whose blows this tick were shown.
@@ -70,9 +102,8 @@ impl Running {
         // What the dams did this tick, told once each, and where.
         let mut dam_lines: Vec<News> = Vec::new();
         let mut weather = Vec::new();
+        let mut casts = Vec::new();
         let (focus, distance) = self.view_focus();
-        // What happened while catching up online is old news.
-        let old_news = self.online.is_some() && self.menu.net().catching_up();
         for e in self.world.events() {
             // Dam news marks the dam on the map.
             let side = self.sandbox.side;
@@ -100,11 +131,33 @@ impl Running {
                     lost,
                     kind,
                 } => {
+                    let told = (self.arrows.told(volley)).filter(|_| self.spells.on() && !old_news);
                     if let Some(flight) = self.arrows.landed(volley, at, kind, in_wood, dry) {
                         self.puppets.shot_down(target, flight.dir, lost);
                         if self.reveal_all || self.world.sees(self.sandbox.side, target) {
                             let p = from_fx_vec(at);
                             let spot = glam::Vec3::new(p.x, standing.height(p), p.y);
+                            let (missile, shots) = told.unwrap_or_default();
+                            if !matches!(missile, Missile::Arrow | Missile::Bolt) {
+                                let n = if missile.is_light() {
+                                    crate::field::ARROWS_PER_VOLLEY.min(usize::from(shots))
+                                } else {
+                                    missile.drawn(shots)
+                                };
+                                // Several share what one would do.
+                                let size = if missile.is_light() {
+                                    1.0
+                                } else {
+                                    1.0 / (n as f32).powf(0.35)
+                                };
+                                for k in 0..n {
+                                    let p = if n == 1 { p } else { flight.at(k, 1.0) };
+                                    let y = standing.height(p);
+                                    let fx = self.effects.recipes();
+                                    missile.burst(fx, glam::Vec3::new(p.x, y, p.y), false, size);
+                                }
+                                continue;
+                            }
                             match kind {
                                 TowerShot::Arrows => self.effects.arrows_landed(spot, lost.max(2)),
                                 TowerShot::Bolt => self.effects.bolt_landed(spot),
@@ -275,6 +328,11 @@ impl Running {
                 }
                 // A hero's ability goes off with a burst where it was aimed,
                 // when that is seen.
+                Event::Cast { hero, slot, at } if self.spells.on() => {
+                    if !old_news {
+                        casts.push((hero, slot, from_fx_vec(at)));
+                    }
+                }
                 Event::Cast { at, .. } => {
                     let p = from_fx_vec(at);
                     if self.reveal_all || self.fog.sees_tile((p.x as i32, p.y as i32)) {
@@ -500,5 +558,8 @@ impl Running {
             self.puppets.struck(b);
         }
         self.person_blows();
+        if !old_news {
+            self.tell_spells(casts);
+        }
     }
 }

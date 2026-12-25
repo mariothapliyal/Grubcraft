@@ -12,6 +12,7 @@
 use std::collections::VecDeque;
 
 use gc_ai::perception::v2;
+use gc_sim::economy::{GRUB_LOAD, MARROW_LOAD};
 use gc_sim::events::{Event, VolleyId};
 use gc_sim::{MAX_PARTIES, PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitId, World};
 use glam::Vec2;
@@ -106,6 +107,47 @@ struct Last {
     foe: Option<RegimentHandle>,
 }
 
+/// Ticks in one of the slots a player's income is kept in, a minute's worth.
+const RATE_SLOT: u32 = 5 * TICKS_PER_SECOND;
+const RATE_SLOTS: usize = 12;
+/// A rise in one tick of more than this many workers' loads at once is a
+/// lump (an order taken back, a prize), not income.
+const LUMP_LOADS: u32 = 4;
+
+/// What each player's workers and tolls brought in over the last minute.
+#[derive(Clone, Default)]
+struct Rates {
+    /// The tick of the first rise it could have seen, and the slot being
+    /// filled (tick / [`RATE_SLOT`]).
+    since: Option<u32>,
+    slot: u32,
+    /// Grub and Marrow by slot (round and round) and player.
+    slots: [[[u32; 2]; MAX_PARTIES]; RATE_SLOTS],
+}
+
+impl Rates {
+    /// Tick `tick` begins: slots a minute old are emptied.
+    fn turn_to(&mut self, tick: u32) {
+        self.since.get_or_insert(tick);
+        let slot = tick / RATE_SLOT;
+        let passed = slot.saturating_sub(self.slot).min(RATE_SLOTS as u32);
+        for k in 0..passed {
+            self.slots[(slot - k) as usize % RATE_SLOTS] = Default::default();
+        }
+        self.slot = slot;
+    }
+
+    fn add(&mut self, p: usize, rise: [u32; 2]) {
+        let load = [GRUB_LOAD, MARROW_LOAD];
+        let into = &mut self.slots[self.slot as usize % RATE_SLOTS][p];
+        for ((sum, rise), load) in into.iter_mut().zip(rise).zip(load) {
+            if rise <= LUMP_LOADS * load {
+                *sum += rise;
+            }
+        }
+    }
+}
+
 /// The chronicle of one match. Feed it every tick with [`Chronicle::observe`].
 #[derive(Clone, Default)]
 pub struct Chronicle {
@@ -125,6 +167,7 @@ pub struct Chronicle {
     /// since the last sample.
     banked: [Option<(u32, u32)>; MAX_PARTIES],
     gained: [u32; MAX_PARTIES],
+    rates: Rates,
     /// Who loosed each volley still in the air, oldest first.
     volleys: VecDeque<(VolleyId, RegimentHandle)>,
     /// Every regiment after the last tick, and after this one, by slot.
@@ -181,16 +224,38 @@ impl Chronicle {
         }
     }
 
+    /// The Grub and Marrow player `p` takes in a minute, going by the last
+    /// one, without lumps such as an order taken back. A young match counts
+    /// what time there has been.
+    pub fn income_rate(&self, p: PlayerId, tick: u32) -> [u32; 2] {
+        let minute = 60 * TICKS_PER_SECOND;
+        let seen = tick.saturating_sub(self.rates.since.unwrap_or(tick));
+        let seen = seen.clamp(minute / 3, minute);
+        [0, 1].map(|which| {
+            let slots = self.rates.slots.iter();
+            let sum: u32 = slots
+                .filter_map(|s| s.get(usize::from(p)).map(|g| g[which]))
+                .sum();
+            sum * minute / seen
+        })
+    }
+
     /// Count what each player banked this tick: any rise in their Grub and
     /// Marrow (spending only ever lowers them).
     fn bank(&mut self, world: &World) {
         let Some(economy) = world.economy() else {
             return;
         };
+        self.rates.turn_to(world.tick_count());
         for p in 0..self.players {
             let (grub, marrow) = economy.store(p as PlayerId);
             if let Some((was_grub, was_marrow)) = self.banked[p] {
-                self.gained[p] += grub.saturating_sub(was_grub) + marrow.saturating_sub(was_marrow);
+                let rise = [
+                    grub.saturating_sub(was_grub),
+                    marrow.saturating_sub(was_marrow),
+                ];
+                self.gained[p] += rise[0] + rise[1];
+                self.rates.add(p, rise);
             }
             self.banked[p] = Some((grub, marrow));
         }
@@ -449,6 +514,26 @@ mod tests {
             at: Vec2::new(x, 0.0),
             foe: None,
         }
+    }
+
+    #[test]
+    fn income_is_the_last_minutes_and_an_order_taken_back_is_none() {
+        let mut c = Chronicle::new(2);
+        let t = TICKS_PER_SECOND;
+        for tick in 0..120 * t {
+            c.rates.turn_to(tick);
+            if tick % t == 0 {
+                c.rates.add(1, [GRUB_LOAD, 0]);
+            }
+        }
+        // The slot being filled is the twelfth, full on its last tick.
+        assert_eq!(c.income_rate(1, 120 * t - 1), [60 * GRUB_LOAD, 0]);
+        assert_eq!(c.income_rate(0, 120 * t - 1), [0, 0]);
+        c.rates.add(1, [400, 100]);
+        assert_eq!(c.income_rate(1, 120 * t - 1), [60 * GRUB_LOAD, 0]);
+        // A minute with nothing coming in empties it.
+        c.rates.turn_to(181 * t);
+        assert_eq!(c.income_rate(1, 181 * t), [0, 0]);
     }
 
     #[test]

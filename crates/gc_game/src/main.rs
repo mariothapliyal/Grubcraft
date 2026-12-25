@@ -216,6 +216,7 @@ mod ditch_kit;
 mod draw_buildings;
 mod draw_field;
 mod draw_life;
+mod draw_spells;
 mod effects;
 #[cfg(test)]
 mod faction_golden;
@@ -248,6 +249,7 @@ mod map_keys;
 mod marks;
 mod match_setup;
 mod match_thread;
+mod missiles;
 mod news;
 mod objectives;
 mod options;
@@ -255,6 +257,7 @@ mod orders;
 mod overlay;
 mod parley;
 mod past;
+mod person_body;
 mod person_cast;
 mod person_feel;
 mod person_hud;
@@ -262,6 +265,7 @@ mod person_ranged;
 mod picking;
 mod plates;
 mod post_game;
+mod power_edge;
 #[cfg(test)]
 mod presentation_bench;
 mod ramp_kit;
@@ -277,6 +281,7 @@ mod team_colors;
 mod titan_plan;
 mod turns;
 mod view;
+mod view_switch;
 #[cfg(test)]
 mod wall_survey;
 mod watch;
@@ -351,6 +356,7 @@ mod site_ui;
 mod skin;
 mod sky_news;
 mod sounds;
+mod spells;
 #[cfg(test)]
 mod still_pictures;
 mod talk;
@@ -663,6 +669,42 @@ const RIDE_PICK_HEIGHT: f32 = 3.0;
 const MOST_FIRES_DRAWN: usize = 96;
 /// Thickness of the ground plate drawn under a selected regiment.
 const PLATE_HEIGHT: f32 = 0.05;
+
+/// The mark round a chosen regiment of `size` (width, depth): a bracket at
+/// each corner and a line along the front, on the ground.
+fn regiment_mark(
+    pos: Vec2,
+    facing: Vec2,
+    size: Vec2,
+    color: [u8; 4],
+    lift: f32,
+    out: &mut Vec<BoxInstance>,
+) {
+    const THICK: f32 = 0.14;
+    let side = Vec2::new(-facing.y, facing.x);
+    let half = size / 2.0;
+    let arm = (size * 0.3).min(Vec2::splat(1.2));
+    let mut piece = |x: f32, z: f32, w: f32, d: f32| {
+        out.push(BoxInstance {
+            pos: (pos + side * x + facing * z).to_array(),
+            facing: facing.to_array(),
+            size: [w, PLATE_HEIGHT, d],
+            color,
+            lift,
+        });
+    };
+    for x in [-1.0, 1.0] {
+        for z in [-1.0, 1.0] {
+            // The front is one whole line, so only the back has arms across.
+            if z < 0.0 {
+                piece(x * (half.x - arm.x / 2.0), z * half.y, arm.x, THICK);
+            }
+            let along = half.y - arm.y / 2.0;
+            piece(x * (half.x - THICK / 2.0), z * along, THICK, arm.y);
+        }
+    }
+    piece(0.0, half.y, size.x, THICK);
+}
 /// The command grid's default keys, slot by slot (`gc_ui::keys::Action`).
 const GRID_CODES: [KeyCode; gc_ui::hud::GRID_SLOTS] = [
     KeyCode::KeyQ,
@@ -945,6 +987,12 @@ struct Running {
     /// Particles collected this frame (dust, sparks, smoke), handed to the
     /// renderer just before it draws.
     effects: effects::Field,
+    /// The shapes of the abilities and powers at work.
+    spells: spells::Spells,
+    /// The split sacs of the Brood's hatchings.
+    husks: cocoon::Husks,
+    /// What this frame's shots draw behind them in the air.
+    wakes: Vec<gc_render::Ribbon>,
     /// The lamps and fires that light the ground at night.
     lights: lights::Lights,
     /// The shimmer over fires and the rings from blasts (High and Ultra).
@@ -1385,6 +1433,7 @@ fn attacker_of(
         at,
         ground: ground(at),
         kind: siege::Kind::of(stats.range.raw() > 0, breaker.unwrap_or_default()),
+        missile: units.missile(usize::from(r.unit)),
         frontage: fx_to_f32(frontage),
         seen,
     })
@@ -1663,6 +1712,9 @@ impl Running {
             // looks instead, once a window of frames has been timed.
             let scale = auto_resolution.update(0.0, 0.0, None);
             self.renderer.set_world_scale(scale);
+            if govern && preset == gc_ui::settings::GraphicsPreset::Ultra {
+                self.renderer.make_ready_for(gc_render::Tier::High);
+            }
             if govern
                 && self.renderer.gpu_frames() >= resolution::WINDOW_FRAMES
                 && let Some(times) = self.renderer.gpu_times()
@@ -1797,7 +1849,8 @@ impl Running {
         gc_ui::keys::show(&self.menu.settings().keys);
         // A film (`GC_FILM`, screen.rs in gc_render) is drawn slower than it
         // plays: each frame is a thirtieth (or so) of a second of the match.
-        let now = if dev_views::filming() {
+        // (An online match keeps to the real clock, which paces its turns.)
+        let now = if dev_views::filming() && self.online.is_none() {
             self.last_frame + Duration::from_secs(1) / dev_views::film_rate()
         } else {
             Instant::now()
@@ -1948,18 +2001,12 @@ impl Running {
         // stay readable.
         let zoom = self.banner_zoom();
         let ridden = self.ride.as_ref().map(|ride| ride.regiment);
-        // The man whose eye the view is at is not drawn (his head would fill
-        // the screen); his body and arm come with the next stage.
-        // Pulled back into third person the hero is drawn as ever.
-        let embodied = self.embodied().filter(|_| {
-            !self
-                .ride
-                .as_ref()
-                .is_some_and(|r| r.camera.is_third_person())
-        });
-        let pulled_back = self
-            .embodied()
-            .filter(|_| (self.ride.as_ref()).is_some_and(|r| r.camera.is_third_person()));
+        // The hero the view is with, and only if it is at his own eye: then
+        // his body is drawn round it (see `person_body`).
+        let held = self.embodied();
+        let third = (self.ride.as_ref()).is_some_and(|r| r.camera.is_third_person());
+        let embodied = held.filter(|_| !third);
+        let own = embodied.and_then(|h| self.own_body(h));
         let haste_glow = self.haste_glow();
         // From the hero's eye, soldiers of friends within a step of it are
         // not drawn (docs/46, 4.6): one shoved through the hero would fill
@@ -2026,7 +2073,7 @@ impl Running {
             let (pos, facing) = drawn_pose(&self.prev_positions, self.alpha, &r);
             // The hero the view is pulled back from is drawn where the eye
             // is, ahead of the sim by what the keys have asked.
-            let pos = if pulled_back == Some(r.handle) {
+            let pos = if held == Some(r.handle) {
                 pos + self.person_lead
             } else {
                 pos
@@ -2053,18 +2100,15 @@ impl Running {
                 && (selected || marked == Some(r.handle) || tower_target == Some(r.handle))
                 && ridden != Some(r.handle)
             {
-                self.instances.push(BoxInstance {
-                    pos: pos.to_array(),
-                    facing: facing.to_array(),
-                    size: [width + 0.3, PLATE_HEIGHT, depth + 0.3],
-                    color: if selected {
-                        // Darker than the team colour so the soldiers on it stand out.
-                        [cr / 2 + 20, cg / 2 + 20, cb / 2 + 20, 255]
-                    } else {
-                        [255, 40, 20, 255]
-                    },
-                    lift: up,
-                });
+                // Brighter than the team colour, to be seen on any ground.
+                let lit = |c: u8| 255 - (255 - c) / 4 * 3;
+                let color = if selected {
+                    [lit(cr), lit(cg), lit(cb), 255]
+                } else {
+                    [255, 40, 20, 255]
+                };
+                let size = Vec2::new(width + 0.5, depth + 0.5);
+                regiment_mark(pos, facing, size, color, up, &mut self.instances);
             }
             let stance = stance_of(&self.world, &r, stats);
             let block = block_of(&r, stats, pos, facing, under_trees, stance);
@@ -2188,12 +2232,30 @@ impl Running {
                 (buildings::Aura::Acid, u16::from(r.acid)),
                 (buildings::Aura::Spores, u16::from(r.spored)),
             ];
+            // (The realistic look draws them its own way: `spells.rs`.)
             // A worker is no block to frame: a town of them hurried would be a
             // heap of squares. What harms one still shows.
             let worker = self.world.is_worker(r.handle);
-            for (aura, left) in auras {
+            let auras = auras.map(|(aura, left)| {
                 let harms = matches!(aura, buildings::Aura::Acid | buildings::Aura::Spores);
-                if left == 0 || (worker && !harms) {
+                (aura, if worker && !harms { 0 } else { left })
+            });
+            let old_look = !self.spells.on();
+            self.spells.block(
+                r.handle,
+                spells::Body {
+                    at: glam::Vec3::new(pos.x, self.heightmap.height_at(pos.x, pos.y) + up, pos.y),
+                    facing,
+                    half: Vec2::new(width, depth) * 0.5,
+                    // (A hired or a borrowed one keeps its own people's light.)
+                    faction: (self.units.factions.get(usize::from(r.unit)).copied())
+                        .unwrap_or_else(|| self.faction_of(r.owner)),
+                    auras: auras.map(|(_, left)| left),
+                    cocoon: self.world.cocoon_of(r.handle).is_some(),
+                },
+            );
+            for (aura, left) in auras {
+                if left == 0 || !old_look {
                     continue;
                 }
                 buildings::push_regiment_aura(
@@ -2349,8 +2411,11 @@ impl Running {
             }
             // A cocooned regiment is drawn as sacs, not its model.
             let cocooned = self.world.regiments.cocoon_of(r.handle).is_some();
-            if embodied == Some(r.handle) {
-                // The eye's own body is not drawn, but its puppets must keep
+            if !cocooned {
+                self.husks.hatched(r.handle, self.puppets.time());
+            }
+            if embodied == Some(r.handle) && (own.is_none() || cocooned) {
+                // An eye with no body to draw, or shut in a sac, but its puppets must keep
                 // updating or the foe in front of it loses its partner.
                 self.puppets.update_on(
                     &block,
@@ -2371,7 +2436,11 @@ impl Running {
                 let heightmap = &self.heightmap;
                 let clips = &art.clips;
                 let time = self.puppets.time();
-                let highlight = if selected { 70 } else { 0 };
+                let highlight = if selected && held != Some(r.handle) {
+                    70
+                } else {
+                    0
+                };
                 // Torches burn only in the dark.
                 let dark = self.world.air().dark;
                 let torchlit = r.torches && dark;
@@ -2430,6 +2499,7 @@ impl Running {
                     .is_some_and(|b| *b != gc_sim::structures::Breaker::Regiment);
                 // Soldiers at a building they attack face it: blades close
                 // up to the wall and swing at it, archers shoot.
+                let own_body = own.filter(|_| held == Some(r.handle));
                 let siege = &mut self.siege;
                 let wall = (self.world.siege_target(r.handle))
                     .and_then(|h| siege.look(h).copied())
@@ -2489,7 +2559,10 @@ impl Running {
                     deck,
                     |s, motion| {
                         let mut s = s;
-                        if let Some(eye) = near_eye
+                        if let Some(own) = own_body {
+                            // Where the eye is, whatever his feet are at.
+                            (s.pos, s.facing) = own.pose(s.facing);
+                        } else if let Some(eye) = near_eye
                             && friendly
                             && person_ranged::hides_near_eye(eye, s.pos)
                         {
@@ -2504,12 +2577,15 @@ impl Running {
                             if melee && lean > 0.0 {
                                 let stand =
                                     siege.stand_at(&w, s.pos, s.facing, lean, front, draw_back);
-                                (s.pos, s.facing) = (stand.pos, stand.facing);
+                                // (His own body stays round his eye.)
+                                if own_body.is_none() {
+                                    (s.pos, s.facing) = (stand.pos, stand.facing);
+                                }
                                 if let Some(near) = stand.swing {
                                     battering = Some(near);
                                     siege.touch(r.handle, near);
                                 }
-                            } else if !melee && shooting {
+                            } else if !melee && shooting && own_body.is_none() {
                                 s.facing = (w.centre() - s.pos).normalize_or(s.facing);
                             }
                         }
@@ -2570,8 +2646,8 @@ impl Running {
                             s.fight.is_none() && s.speed <= 0.25 && s.pos.distance(c) <= CUT_REACH
                         });
                         let working = working.or(chopping.map(|(_, c, _)| c));
-                        let facing =
-                            working.map_or(s.facing, |c| (c - s.pos).normalize_or(s.facing));
+                        let facing = (working.filter(|_| own_body.is_none()))
+                            .map_or(s.facing, |c| (c - s.pos).normalize_or(s.facing));
                         if let Some((_, c, wood)) = chopping {
                             let tool = at + Vec3::new(facing.x * 0.5, 0.9, facing.y * 0.5);
                             let target = Vec3::new(c.x, heightmap.height_at(c.x, c.y), c.y);
@@ -2619,7 +2695,10 @@ impl Running {
                             _ => ([0, 0], 0.0),
                         };
                         let turn_weight = (turn_weight * 255.0) as u8;
-                        let (color, scale) = if s.general {
+                        // The eye is at the height of a head at its true size.
+                        let (color, scale) = if own_body.is_some() {
+                            ([wr, wg, wb, tone], 1.0)
+                        } else if s.general {
                             (
                                 general_colour([wr, wg, wb], tone),
                                 look.scale * GENERAL_SCALE,
@@ -2656,6 +2735,10 @@ impl Running {
             let color = [cr, cg, cb, if selected { 70 } else { 0 }];
             let instances = &mut self.instances;
             let time = self.puppets.time();
+            let mut cocoon = (self.art.as_mut())
+                .filter(|_| cocooned)
+                .and_then(|art| Some((art.props.cocoon?, art, self.husks.sacs(r.handle))));
+            let heightmap = &self.heightmap;
             let sac_size = ((file_spacing * 0.7).clamp(0.3, 0.6), SOLDIER_HEIGHT * 0.75);
             self.puppets.update_on(
                 &block,
@@ -2664,6 +2747,21 @@ impl Running {
                 firm(r.owner, block.centre, extent),
                 deck,
                 |s, _| {
+                    if let Some((model, art, sacs)) = &mut cocoon {
+                        let ground = heightmap.drawn_height(s.pos.x, s.pos.y);
+                        let prop = props::Prop {
+                            facing: s.facing,
+                            lift: s.lift,
+                            scale: cocoon::swell(s.phase, time) * sac_size.0 / 0.6,
+                            color: [cr, cg, cb],
+                            highlight: color[3],
+                            ..props::Prop::at(s.pos)
+                        };
+                        if props::put(art, *model, prop, ground) {
+                            sacs.push(prop);
+                            return;
+                        }
+                    }
                     if cocooned {
                         instances.extend(cocoon::sac(
                             (s.pos, s.facing),
@@ -2688,9 +2786,11 @@ impl Running {
         }
         self.keep_arrows_in_the_fallen();
         self.look_over_the_field();
-        if !self.commander && !viewing {
+        let up_close = !self.commander && !viewing;
+        if up_close {
             self.push_corpses(&cull);
         }
+        self.push_husks(up_close);
         if let (Some(stage), Some(art)) = (&self.viewer, &mut self.art) {
             stage.push(art, &mut self.instances, color_of(&self.parties, HUMAN));
         }
@@ -2705,7 +2805,7 @@ impl Running {
             );
         }
         if !viewing {
-            self.push_arrows(now);
+            self.push_arrows(now, fx_dt);
             self.push_siege(&cull);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
                 let standing = standing!(self);
@@ -2719,7 +2819,11 @@ impl Running {
                     gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
                 );
             }
-            self.push_routes();
+            // (At a hero's eye they are bright slabs in the grass: only while
+            // he gives orders.)
+            if !self.in_person() || self.person_free {
+                self.push_routes();
+            }
             self.push_army_standards();
         } else {
             // Blows told while the unit viewer is open show nothing.
@@ -2935,6 +3039,7 @@ impl Running {
         let sheets = self.renderer.effect_sheets();
         self.effects.set_sheets(sheets);
         self.siege.set_sheets(sheets);
+        self.spells.set_on(sheets && self.renderer.spells_ready());
         if let Some(art) = &self.art {
             self.siege.set_skins(art.skins.clone());
         }
@@ -3425,6 +3530,8 @@ impl Running {
                 );
             }
         }
+        self.draw_spells(dt.as_secs_f32() * fx_speed, viewing, &cull);
+        let heightmap = &self.heightmap;
         let particles = self.effects.frame(
             dt.as_secs_f32() * fx_speed,
             density,
@@ -3514,7 +3621,7 @@ impl Running {
             camera_pos: eye,
             time_seconds: match self.still_at {
                 Some(_) => self.stats.frames as f32 / 30.0,
-                None => (self.last_frame.saturating_duration_since(self.started)).as_secs_f32(),
+                None => self.atmosphere_seconds(),
             },
         };
         let outcome = {

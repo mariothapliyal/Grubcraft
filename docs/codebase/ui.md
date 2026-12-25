@@ -7,10 +7,10 @@ For a developer new to the area. Sizes are lines including tests, as of 2026-12-
 - `crates/gc_ui` (about 21,800 lines) lays out and draws every menu, the battle HUD, the Guide, the lobby, the match report and the Place panel. It has no GPU code and knows nothing of the simulation. It depends only on `gc_data`, `gc_platform`, `gc_type`, `ron` and `serde`.
 - `crates/gc_type` holds the two typefaces, their measures (`set`, `advance`, `width`, `baseline`) and their rasteriser.
 - `crates/gc_game/src` holds the glue: it reads the world, fills plain structs (`HudData`, `GuideData`, `PostGame` and so on), hands them to `gc_ui`, and turns the events that come back into simulation commands. Most of it is `impl Running` spread over many files.
-- `crates/gc_render` draws the result. `ui_text.rs` and `shaders/ui.wgsl` draw the UI (`Renderer::set_ui`); `overlay.rs` and `shaders/overlay.wgsl` draw the developer overlay's text (`Renderer::set_overlay`).
+- `crates/gc_render` draws the result. `ui_text.rs` and `shaders/ui.wgsl` draw the UI (`Renderer::set_ui`), where kinds 5 to 14 are the textured look (`ui_text/skin.rs`); `overlay.rs` and `shaders/overlay.wgsl` draw the developer overlay's text (`Renderer::set_overlay`).
 - `gc_net` depends on `gc_ui`, because the lobby model and the `Network` trait live in `gc_ui::lobby`. `gc_match` reads the lobby types and `PLAYER_COLORS` from there too.
 
-Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face, size, character and a pen position to an eighth of a UI pixel (`gc_type::GlyphCode`). Body text (text scale 1) is Fira Sans Condensed 500 at 15 px in a 16 px line; titles (scale 2 and up) are Grenze 700 at 15 px a step. `gc_render` rasterises glyphs at their size on screen into a coverage atlas as they are first wanted. The developer overlay keeps the one-bit font of `gc_render::debug_font`. A quad can also be a picture: a 96 pixel cell of the portrait atlas (`DrawList::portrait`; `gc_ui::portraits` finds a unit's or building's cell by name; the game gives the renderer the atlas once, at start, where it is 1,536 by 1,248 texels, 7.7 MB, with no mips: the shader takes four samples a pixel) or the live picture, 512 by 512, which is the minimap or a map preview (`DrawList::picture` with a `MapPicture`, uploaded when its id changes). One frame has one live picture. It is all still one draw call. Icons, chevrons and banners are runs of rectangles.
+Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face, size, character and a pen position to an eighth of a UI pixel (`gc_type::GlyphCode`). Body text (text scale 1) is Fira Sans Condensed 500 at 15 px in a 16 px line; titles (scale 2 and up) are Cormorant SC 700 at 15 px a step. `gc_render` rasterises glyphs at their size on screen into a coverage atlas as they are first wanted. The developer overlay keeps the one-bit font of `gc_render::debug_font`. A quad can also be a picture: a 96 pixel cell of the portrait atlas (`DrawList::portrait`; `gc_ui::portraits` finds a unit's or building's cell by name; the game gives the renderer the atlas once, at start, where it is 1,536 by 1,248 texels, 7.7 MB, with no mips: the shader takes four samples a pixel) or the live picture, 512 by 512, which is the minimap or a map preview (`DrawList::picture` with a `MapPicture`, uploaded when its id changes). One frame has one live picture. It is all still one draw call. Icons, chevrons and banners are runs of rectangles.
 
 ## Modules in `gc_ui`
 
@@ -18,7 +18,8 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 |---|---|---|
 | `draw` | The draw list, rectangles, text helpers | `DrawList`, `Quad`, `Rect`, `LINE_H`, `MAX_QUADS`, `fit`, `wrap`, `tail`, `text_width`, `typable` |
 | `ui` | The widget toolkit for menus, and the colours | `Ui`, `UiInput`, `Press`, `ButtonStyle`, `theme` |
-| `icons` | 12 by 12 bit pictures | `Icon`, `icon` |
+| `skin` | The look: dark leather and iron panels, bronze frames, metal buttons, and the parts of the baked atlases (`assets/ui-skin.png`, `ui-grain.png`, `ui-skin.txt`) that each look quad draws. The codes match `gc_render/src/ui_text/skin.rs` | `Part` |
+| `icons` | The 78 game-icons.net pictures, in the order of `assets-src/ui/icons.txt` (baked to `assets/ui-icons.png`) | `Icon`, `icon` |
 | `portraits` | Which cell of the atlas shows a name, the framed picture, and text that reads over one; a name with none shows its first letter | `cell`, `framed`, `plated`, `caption`, `LIST` |
 | `menu` | All menu screens; `menu/skirmish.rs`, `menu/settings_pages.rs` and `menu/welcome.rs` hold those three | `Menu`, `Screen`, `MenuAction`, `Page`, `Stack` (private) |
 | `remember` | What the menus keep between launches | `SkirmishMemory`, `HostMemory` |
@@ -90,7 +91,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - `Hud::wants` says whether the mouse belongs to the HUD. A panel drawn over the field must be added there, or clicks fall through to the battle. `hero`, `parley`, `placer`, tips and help all do this.
 - The minimap follows the press like a slider, not the release. While the mouse is on the large map (Shift+M, or the button on the small map's corner), no widget under it gets the mouse. The prisoners' panel under its chip works the same way; a click anywhere off it closes it.
 - What a click brings must not move what was clicked: the group tabs stand above the band with a tray or without, or the second click of two would land on a card.
-- `SlotState::Off` does not click. `SlotState::Blocked` clicks, so the game can say why. `Off` with no name is drawn bare; `Blocked` keeps its cloth, with `short`, `lock` and `why` saying what is missing.
+- `SlotState::Off` does not click. `SlotState::Blocked` clicks, so the game can say why. `Off` with no name is drawn bare; `Blocked` keeps its look, with `short`, `lock` and `why` saying what is missing.
 
 ## Data flow for text
 

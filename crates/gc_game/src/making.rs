@@ -474,6 +474,9 @@ impl Setting<'_> {
         if siege {
             plan = siege_plan::conquest_plan(plan, start.players.len());
         }
+        if !self.networked {
+            crate::dev_views::stage_plan(&mut plan);
+        }
         tagged_alloc::scope(Tag::Sim, || {
             let done = world.conquest(&plan.setup());
             debug_assert!(done, "conquest() on a world that has already begun");
