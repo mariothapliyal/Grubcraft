@@ -616,7 +616,9 @@ mod tests {
         w.run(&mut bed, 1, Difficulty::Veteran);
         assert!(w.watch.retaking.is_empty(), "a General's");
         let mut w = Post0::new();
-        w.run(&mut bed, 60, Difficulty::General);
+        // (The climbers beat the first man for man and drop stones on those
+        // waiting below, so it takes a second regiment.)
+        w.run(&mut bed, 90, Difficulty::General);
         assert!(w.notes.iter().any(|n| n.contains("throw them off")));
         assert!(
             !bed.world.on_wall(foe),

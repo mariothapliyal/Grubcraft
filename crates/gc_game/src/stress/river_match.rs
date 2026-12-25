@@ -32,8 +32,11 @@ pub(super) const SCENARIO: Scenario = Scenario {
 const SECOND: u32 = TICKS_PER_SECOND;
 const MINUTES: u32 = 15;
 /// Seeds of grown land at the smallest Conquest size with a river near
-/// both starts (those where armies meet the floods at fords).
-const SEEDS: [u64; 3] = [5, 9, 11];
+/// both starts, those where armies meet the floods at fords: on most they
+/// don't. Of seeds 1 to 60 a Warlord used the river in 6 matches before
+/// siege weapons were toughened and in 9 after, and in these three both
+/// times. (5, 9 and 11 hung on one line in one match, which was gone after.)
+const SEEDS: [u64; 3] = [20, 33, 38];
 /// The most regiments the floods may sweep out of the fords, in all the
 /// matches.
 const SWEPT_MOST: usize = 2;

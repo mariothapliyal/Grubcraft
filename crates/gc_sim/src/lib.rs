@@ -36,6 +36,7 @@ pub mod companies;
 pub mod conquest;
 pub mod deploy;
 pub mod drawn;
+pub mod drops;
 pub mod economy;
 pub mod events;
 pub mod evolve;
@@ -182,7 +183,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 131;
+pub const SIM_VERSION: u32 = 132;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -2164,6 +2165,12 @@ impl World {
             .map_or(&[], |c| c.manning.tiles_of(h))
     }
 
+    /// The pieces of raised wall joined to wall piece `h` that can be
+    /// walked along from it, itself first and the nearest along it next.
+    pub fn walkway_from(&self, h: StructureHandle) -> Vec<StructureHandle> {
+        (self.conquest.as_ref()).map_or(Vec::new(), |c| c.walkway_from(h))
+    }
+
     /// What raising `player`'s wall tile `h` a level would do: the next
     /// level, how many tiles it raises and what that costs, or why it
     /// can't (see [`Command::RaiseWall`]). A side that can't pay gets
@@ -2604,6 +2611,14 @@ impl World {
                 &self.vision,
                 self.tick,
             );
+            conquest.drops(
+                &mut self.combat,
+                &self.regiments,
+                &self.units,
+                &self.stances,
+                &self.vision,
+                self.tick,
+            );
             // Burning ground sets the growth under it alight.
             for (x, y) in conquest.structures.kindle.drain(..) {
                 self.fires.kindle(&self.terrain, x, y);
@@ -2627,7 +2642,7 @@ impl World {
             if self.tick.is_multiple_of(TICKS_PER_SECOND) {
                 towns::mend_in_towns(&conquest.structures.towns, &mut self.regiments, &self.units);
                 conquest.reinforce(&mut self.regiments, &self.units);
-                conquest.crumble(&mut self.regiments);
+                conquest.crumble(&mut self.regiments, &self.units);
                 if self.flood.rivers.floodplain_shut() {
                     (conquest.structures).drown(&self.flood.rivers, &mut self.nav, &self.regiments);
                 }
@@ -3049,12 +3064,13 @@ impl World {
                 _ => false,
             },
             Command::Hold { regiment, on } => {
-                // The wall holds a regiment on it already.
-                let done = !self.on_wall(regiment)
-                    && self.commands(pc.player, regiment)
-                    && self.regiments.hold(regiment, on);
+                // (On a wall it keeps to its stretch: see `manning::along`.)
+                let done = self.commands(pc.player, regiment) && self.regiments.hold(regiment, on);
                 if done && on {
                     self.regiments.fresh(regiment, None);
+                    if let Some(c) = &mut self.conquest {
+                        c.halt_along(regiment);
+                    }
                 }
                 done
             }

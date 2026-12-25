@@ -4,10 +4,10 @@
 //! no way to the wall until its foot fill a tile of each row in.
 
 use gc_sim::scenario::NORTH;
-use gc_sim::{Command, RegimentHandle, StructureHandle, TICKS_PER_SECOND, World};
+use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND, World};
 
 use super::arena::{
-    Arena, Real, SOUTH, centre, grid, march, of, order, put_up, spawn, until_ticks,
+    Arena, Real, SOUTH, centre, grid, march, of, order, put_up, spawn, structure_at, until_ticks,
 };
 use super::{Report, Scenario, seconds};
 
@@ -87,7 +87,7 @@ fn run(real: &Real, report: &mut Report) {
     // the crossing, under the gate.
     let party = [(katana, centre(TRY_X, 36)), (yari, centre(TRY_X + 8, 36))];
     let foes = spawn(&mut w, 1, &party, SOUTH);
-    let wall = piece(&w, (TRY_X, WALL_Y)).expect("a wall");
+    let wall = structure_at(&w, (TRY_X, WALL_Y)).expect("a wall");
     let climb = |world: &mut World, foes: &[RegimentHandle], report: &mut Report| {
         report.tick(
             world,
@@ -120,7 +120,7 @@ fn run(real: &Real, report: &mut Report) {
     let start = w.tick_count();
     for y in MOAT {
         let at = (TRY_X, y);
-        if let Some(structure) = piece(&w, at) {
+        if let Some(structure) = structure_at(&w, at) {
             let strike = |&regiment| {
                 order(
                     1,
@@ -133,7 +133,7 @@ fn run(real: &Real, report: &mut Report) {
             let orders: Vec<_> = foes.iter().map(strike).collect();
             report.tick(&mut w, &orders);
         }
-        while piece(&w, at).is_some() && w.tick_count() - start < FILL_SECONDS * SECOND {
+        while structure_at(&w, at).is_some() && w.tick_count() - start < FILL_SECONDS * SECOND {
             report.tick(&mut w, &[]);
         }
     }
@@ -143,7 +143,8 @@ fn run(real: &Real, report: &mut Report) {
     );
     report.check(
         format!("two regiments fill a way over within {FILL_SECONDS} s"),
-        MOAT.into_iter().all(|y| piece(&w, (TRY_X, y)).is_none()),
+        MOAT.into_iter()
+            .all(|y| structure_at(&w, (TRY_X, y)).is_none()),
     );
     climb(&mut w, &foes, report);
     let start = w.tick_count();
@@ -151,10 +152,4 @@ fn run(real: &Real, report: &mut Report) {
         report.tick(&mut w, &[]);
     }
     report.check("the ladders go up over the filled way", w.on_wall(foes[0]));
-}
-
-/// The building on tile `at`, if one stands there.
-fn piece(w: &World, at: (i32, i32)) -> Option<StructureHandle> {
-    let s = w.structures()?;
-    s.iter().find(|v| v.tile == at).map(|v| v.handle)
 }

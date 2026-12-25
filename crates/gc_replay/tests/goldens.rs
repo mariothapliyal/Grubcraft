@@ -269,7 +269,7 @@ fn the_goldens_cover_every_kind_of_command() {
 /// rewritten by `cargo run --release -p gc_replay -- pin` (or by
 /// `scripts/rules-bump.py`, which also takes the next free version).
 const PINNED: (u32, &[(&str, u64)]) = (
-    131,
+    132,
     &[
         ("conquest-companies-1v1", 0x5f248aa4fe8ecca9),
         ("conquest-dam-1v1", 0x2b2c28f7819880bb),
@@ -281,15 +281,15 @@ const PINNED: (u32, &[(&str, u64)]) = (
         ("conquest-mercenaries-1v1", 0x03e8c66910dba7db),
         ("conquest-prisoners-1v1", 0xa6150addb5f92537),
         ("conquest-research-1v1", 0x78efd6a8b21d540d),
-        ("conquest-ribcage-1v1", 0x0ac980b5d699320c),
+        ("conquest-ribcage-1v1", 0x27b8f9839c476597),
         ("conquest-river-1v1", 0xd42175629479911f),
-        ("conquest-siege-1v1", 0xe00b4f58beacb0b5),
+        ("conquest-siege-1v1", 0x0c6e23740a265ab6),
         ("conquest-titan-1v1", 0x7607fbc78cc05f62),
         ("conquest-walls-1v1", 0x2df70ec37e66ce8f),
         ("field-1v1", 0xf21e929eea414a49),
         ("field-2v2", 0x158b49f40e6e84e4),
         ("field-8000pt-2v2", 0x47e622c27a6f26ae),
-        ("field-abilities-1v1", 0x2ffb99eded530d68),
+        ("field-abilities-1v1", 0x5625495ec92635f3),
         ("field-brace-1v1", 0xc90b81960c683170),
         ("field-brigade-1v1", 0xc3723c48477ae8c6),
         ("field-champions-1v1", 0x0e3fcd05b82223a6),

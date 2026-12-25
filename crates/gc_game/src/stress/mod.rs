@@ -50,6 +50,7 @@ mod frontier;
 mod gate;
 mod gated_towns;
 pub(crate) mod hamlets;
+mod held_wall;
 mod heroes;
 mod high_water;
 mod launch_maps;
@@ -77,6 +78,7 @@ mod siege_story;
 mod siege_streets;
 mod siege_survey;
 mod siege_tower;
+mod siege_weapons;
 mod signatures;
 mod titan;
 mod town;
@@ -173,6 +175,8 @@ const SCENARIOS: &[Scenario] = &[
     siege_breach::SCENARIO,
     siege_ramp::SCENARIO,
     siege_tower::SCENARIO,
+    siege_weapons::SCENARIO,
+    held_wall::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

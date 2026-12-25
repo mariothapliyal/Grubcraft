@@ -4,8 +4,10 @@
 //!
 //! A side wins by **holding the field**: it still has regiments fighting,
 //! and none of its enemies' fighting regiments are in its sight, for
-//! [`HOLD_TICKS`] in a row (looked at once a second). Allies share the hold. Once decided, the
-//! verdict stands for the rest of the match; the battle itself goes on.
+//! [`HOLD_TICKS`] in a row (looked at once a second). Enemies it can't see
+//! only keep the battle going while they have a third of its strength
+//! ([`SURVIVORS`]). Allies share the hold. Once decided, the verdict stands
+//! for the rest of the match; the battle itself goes on.
 //!
 //! Conquest is won otherwise (docs/06-game-modes.md, "Victory conditions"),
 //! by whichever of these the lobby turned on ([`Victories`]):
@@ -554,14 +556,27 @@ impl Judge {
     }
 }
 
+/// Enemies out of sight are survivors, not an army, when the side holding
+/// the field has more than this many times their hit points.
+const SURVIVORS: u64 = 3;
+
+/// The hit points of the regiments still fighting of the parties in `mask`.
+fn strength(regs: &Regiments, mask: u8) -> u64 {
+    (0..regs.alive.len())
+        .filter(|&i| fighting(regs, i) && mask & (1 << regs.owner[i]) != 0)
+        .map(|i| u64::from(regs.hp_left(i)))
+        .sum()
+}
+
 /// The party holding the field, if one is: it has regiments still fighting
 /// (not broken, not wiped out) and sees none of its enemies' fighting
 /// regiments. It must also have one not hidden from its enemies, so
 /// survivors rallying in a wood don't drag a battle on; two armies out of
 /// each other's sight are still facing each other, and so are two armies
-/// hidden from each other only by the dark. With no enemy left
-/// standing at all, hiding doesn't matter. Among allies that qualify, the
-/// lowest-numbered party is named.
+/// hidden from each other only by the dark. An army standing in a wood is
+/// still in the battle too, seen or not (see [`SURVIVORS`]). With no enemy
+/// left standing at all, hiding doesn't matter. Among allies that qualify,
+/// the lowest-numbered party is named.
 pub(crate) fn holding_the_field(
     regs: &Regiments,
     stances: &Stances,
@@ -591,6 +606,7 @@ pub(crate) fn holding_the_field(
                     && foes & (1 << regs.owner[i]) != 0
                     && vision.faces(p, i, regs.owner[i])
             })
+            && strength(regs, foes) * SURVIVORS < strength(regs, standing & !foes)
     })
 }
 

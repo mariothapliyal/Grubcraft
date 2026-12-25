@@ -654,6 +654,7 @@ fn tricks_of(u: &rosters::Unit) -> u32 {
     let class = match unit_class(u.class) {
         cq::Class::Heavy | cq::Class::Cavalry => tricks::ARMOURED,
         cq::Class::Monster => tricks::MONSTER,
+        cq::Class::Siege | cq::Class::Artillery => tricks::ENGINE,
         _ => 0,
     };
     (u.abilities.iter())

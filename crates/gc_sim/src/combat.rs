@@ -1252,8 +1252,7 @@ impl Combat {
     }
 
     /// Tell which units are siege engines, by unit (a Siege's, see
-    /// [`crate::siege_kit`]): they shoot and strike only buildings, and a
-    /// roof covers rams and siege towers.
+    /// [`crate::siege_kit`]): they shoot and strike only buildings.
     pub(crate) fn set_engines(
         &mut self,
         engines: impl Iterator<Item = Option<crate::siege_kit::Engine>>,
@@ -3204,9 +3203,8 @@ impl Combat {
                 landed = landed * crate::manning::REACH_VS_LADDER_PERCENT / 100;
             }
             // What its blows are made for (see `tricks`).
-            landed = landed
-                * tricks::blow_percent(attacker, defender, regs.morale_state[j].broken())
-                / 100;
+            let (hero, broken) = (regs.hero_level[i] > 0, regs.morale_state[j].broken());
+            landed = landed * tricks::blow_percent(attacker, hero, defender, broken) / 100;
             landed = landed * BATTLE_PACE_PERCENT / 100;
             // Even a blow that can't wound shoves, by the weight of all the
             // blows the regiment strikes.
@@ -3218,10 +3216,13 @@ impl Combat {
             regs.pressing[i] = regs.pressing[i].saturating_add(shove);
             regs.pressed[j] = regs.pressed[j].saturating_add(shove);
             // A veteran's blows cut deeper (see [`veterancy`]); they push
-            // no harder. A siege engine's wound no one (see `siege_kit`).
+            // no harder. A ram's or siege tower's wound no one, nor in a
+            // Siege a wall-breaker's (see `siege_kit`), but another siege
+            // weapon: two that meet would stand locked for good.
             let mut landed = landed * veterancy::damage_percent(regs, i) / 100;
             landed = landed * regs.lore_of(j).taken() / 100;
-            if self.engine(regs, i).is_some() {
+            let for_walls = attacker.has(tricks::ENGINE) && attacker.range == Fx::ZERO;
+            if !defender.has(tricks::ENGINE) && (for_walls || self.engine(regs, i).is_some()) {
                 landed = 0;
             }
             // A hero stands out in the press: more blows find it than its
@@ -3330,7 +3331,7 @@ impl Combat {
                     steering.crouching(regs, i, tick),
                 ),
                 kind: TowerShot::Arrows,
-                tricks: stats.tricks,
+                tricks: tricks::of_shot(stats, regs.hero_level[i] > 0),
             };
             // A Split Beam's charged volley (see `abilities`), and what its
             // shot is made for (see `tricks`).
@@ -3403,9 +3404,7 @@ impl Combat {
                 continue;
             }
             let (mut expected, side) = falls_on(regs, units, terrain, j, &block, &fall);
-            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1))
-                * roof_percent(&self.engines, regs, j)
-                / 100;
+            expected = expected * u64::from(under) / u64::from(regs.models[j].max(1));
             // A raised guard turns some of what comes at its front.
             if steering.blocks(regs, j, tick, fall.from) {
                 let kept = expected * steering::GUARD_MISSILE_PERCENT / 100;
@@ -3452,7 +3451,8 @@ impl Combat {
             let place = placement!(regs, stances);
             // (Volleys are a party's: garrisons, the only bands, carry no bows.)
             self.each_near(&place, block.centre, reach, Whose::Foes(owner, 0), |k| {
-                if k == j || regs.models[k] == 0 {
+                // (One at a wall's foot doesn't splash those up on it.)
+                if k == j || regs.models[k] == 0 || regs.on_wall[k] != regs.on_wall[j] {
                     return;
                 }
                 let theirs = Block::of(regs, units, k);
@@ -3477,7 +3477,7 @@ impl Combat {
                     units,
                     nav,
                     k,
-                    expected * SPLASH_PERCENT / 100 * roof_percent(&self.engines, regs, k) / 100,
+                    expected * SPLASH_PERCENT / 100,
                     side,
                     rng,
                 );
@@ -3532,8 +3532,7 @@ impl Combat {
         for &k in &beside[..n] {
             let block = Block::of(regs, units, k);
             let (expected, side) = falls_on(regs, units, terrain, k, &block, fall);
-            let expected =
-                expected * tricks::SALVO_PERCENT / 100 * roof_percent(&self.engines, regs, k) / 100;
+            let expected = expected * tricks::SALVO_PERCENT / 100;
             let (_, hp) = deal(regs, units, nav, k, expected, side, rng);
             if hp > 0 {
                 tricks::hit_by(regs, k, fall.tricks);
@@ -3903,7 +3902,7 @@ impl Combat {
             damage: damage.min(SHOT_MOST) as u32,
             accuracy,
             kind: TowerShot::Arrows,
-            tricks: stats.tricks,
+            tricks: tricks::of_shot(stats, regs.hero_level[i] > 0),
         };
         if !self.loose(regs, j, shot, tick) {
             return false;
@@ -4088,6 +4087,10 @@ fn falls_on(
     } else {
         100
     };
+    let timber = match fall.kind {
+        TowerShot::Arrows => tricks::arrow_percent(fall.tricks, stats),
+        _ => 100,
+    };
     let expected = u64::from(fall.shots)
         * u64::from(fall.accuracy)
         * density
@@ -4101,7 +4104,8 @@ fn falls_on(
         * VOLLEY_PACE_PERCENT
         / 100
         * bolt_percent
-        / 100;
+        * timber
+        / (100 * 100);
     // A bolt runs down one file and stops.
     let expected = if fall.kind == TowerShot::Bolt {
         let file = u64::from(formation::ranks(regs.files[j], regs.models[j]))
@@ -4123,15 +4127,6 @@ fn falls_on(
         expected
     };
     (expected, side)
-}
-
-/// What volleys do to regiment `j`, in percent, by the units' `engines`: a
-/// roofed siege engine's roof turns half (see [`crate::siege_kit`]).
-fn roof_percent(engines: &[Option<crate::siege_kit::Engine>], regs: &Regiments, j: usize) -> u64 {
-    match engines.get(usize::from(regs.unit[j])).copied().flatten() {
-        Some(e) if e.roofed() => crate::siege_kit::ROOF_PERCENT,
-        _ => 100,
-    }
 }
 
 /// Apply `expected` damage (in 1/256 hit points) to regiment `j`, rolled

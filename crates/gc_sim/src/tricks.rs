@@ -90,9 +90,15 @@ pub const MONSTER: u32 = 1 << (TARGETS + 1);
 pub const AIR: u32 = 1 << (TARGETS + 2);
 /// One of the Choir's crystal regiments.
 pub const CRYSTAL: u32 = 1 << (TARGETS + 3);
+/// A siege weapon or artillery piece: arrows do [`ENGINE_ARROW_PERCENT`]
+/// to it and blades [`ENGINE_BLADE_PERCENT`], and its crew never runs (see [`crate::morale`]).
+pub const ENGINE: u32 = 1 << (TARGETS + 4);
 
 /// Every bit that means something.
-pub const ALL: u32 = ((KIAI << 1) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL;
+pub const ALL: u32 = ((KIAI << 1) - 1) | ARMOURED | MONSTER | AIR | CRYSTAL | ENGINE;
+
+/// Set on a hero's shots alone, never on a unit: arrows of its own kind.
+const HERO_SHOT: u32 = 1 << 31;
 
 /// How near [`TERROR`] is felt, edge to edge, in tiles.
 pub const TERROR_TILES: i32 = 10;
@@ -139,6 +145,13 @@ pub const MENDING_TILES: i32 = 6;
 pub const MENDING_SECONDS: u32 = 5;
 pub const TUNING_TILES: i32 = 8;
 pub const TUNING_SECONDS: u32 = 4;
+/// What arrows do to a siege weapon, in percent: its timber and hide stop
+/// most of them. Bolts, blasts, rockets, monsters, heroes and fire do all
+/// they do to anyone.
+pub const ENGINE_ARROW_PERCENT: u64 = 20;
+/// What the blades of men and horses do to a siege weapon, in percent (see
+/// [`timber_percent`]).
+pub const ENGINE_BLADE_PERCENT: u64 = 50;
 pub const SALVO_BURST: Fx = Fx::from_int(3);
 /// What a burst does to the regiments beside its target, in percent of
 /// what the salvo would do aimed at them.
@@ -202,17 +215,39 @@ pub(crate) fn from_on_high(usual: Fx) -> Fx {
     usual * HIGH_SIGHT / crate::vision::SIGHT
 }
 
-/// What a blow by `a` does to `d`, in percent, for the tricks of `a`;
-/// `broken`: `d` is running.
-pub(crate) fn blow_percent(a: &UnitStats, d: &UnitStats, broken: bool) -> u64 {
+/// What a blow by `a` (a `hero`?) does to `d`, in percent, for the tricks of
+/// both; `broken`: `d` is running.
+pub(crate) fn blow_percent(a: &UnitStats, hero: bool, d: &UnitStats, broken: bool) -> u64 {
     let mut percent = 100;
+    // Men and horses hack slowly at a siege weapon's timber, but charging
+    // horse rides down the crew of one that shoots.
+    let ridden_down = d.range > Fx::ZERO && a.can_wedge();
+    if d.has(ENGINE) && !hero && !a.has(MONSTER | ENGINE) && !ridden_down {
+        percent = ENGINE_BLADE_PERCENT;
+    }
     if broken && a.has(RIDE_DOWN) {
-        percent = RIDE_DOWN_PERCENT;
+        percent = percent * RIDE_DOWN_PERCENT / 100;
     }
     if a.has(SCYTHING) && d.has(MONSTER) {
         percent = percent * SCYTHING_PERCENT / 100;
     }
     percent
+}
+
+/// The tricks a shot of `a`'s (a `hero`?) carries to where it lands.
+pub(crate) fn of_shot(a: &UnitStats, hero: bool) -> u32 {
+    if hero { a.tricks | HERO_SHOT } else { a.tricks }
+}
+
+/// What arrows with these `tricks` ([`of_shot`]) do to `d`, in percent: they
+/// stick in a siege weapon's timber, but a hero's, a monster's or another
+/// siege weapon's shots break it.
+pub(crate) fn arrow_percent(tricks: u32, d: &UnitStats) -> u64 {
+    if d.has(ENGINE) && tricks & (MONSTER | ENGINE | HERO_SHOT) == 0 {
+        ENGINE_ARROW_PERCENT
+    } else {
+        100
+    }
 }
 
 /// What a volley by `a` does to `d`, in percent, for the tricks of `a`.

@@ -376,7 +376,7 @@ const UNIT_FLAGS: u16 = (1 << 15) - 1;
 /// [`ConquestUnitRecord::kit`]'s low byte: which siege engine a unit is
 /// (schema 9, docs/48-siege.md, "The siege kit").
 pub const PIECE_NONE: u8 = 0;
-/// A roofed ram that hits only buildings.
+/// A ram that hits only buildings.
 pub const PIECE_RAM: u8 = 1;
 /// A siege tower that docks at a raised wall for foot to cross.
 pub const PIECE_TOWER: u8 = 2;

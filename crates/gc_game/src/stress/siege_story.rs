@@ -20,6 +20,10 @@ pub(super) const SCENARIO: Scenario = Scenario {
 
 /// How long each story map is played.
 const MINUTES: u32 = 8;
+/// The Ribwall's: its walls stand so far back that the first attackers come
+/// within 30 tiles of them, and the defenders man them, at five to nine
+/// minutes.
+const RIBWALL_MINUTES: u32 = 14;
 
 fn run(real: &Real, report: &mut Report) {
     // Each map at another split: 1v1, a few holding the wall against
@@ -39,7 +43,11 @@ fn run(real: &Real, report: &mut Report) {
         let name = SIEGE_STORY_MAPS[k].trim_start_matches("The ");
         let split = format!("{attackers}v{}", factions.len() - attackers);
         let label = format!("{name} {split}");
-        let ticks = Some(MINUTES * 60 * TICKS_PER_SECOND);
+        let minutes = match name {
+            "Ribwall" => RIBWALL_MINUTES,
+            _ => MINUTES,
+        };
+        let ticks = Some(minutes * 60 * TICKS_PER_SECOND);
         let played = play(
             real,
             report,

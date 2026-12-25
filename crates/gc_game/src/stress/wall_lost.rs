@@ -17,7 +17,7 @@ use gc_sim::{Command, StructureHandle, TICKS_PER_SECOND, World};
 
 use super::arena::{
     Arena, Real, SOUTH, centre, grid, march, move_to, of, order, put_up, soldiers, spawn,
-    until_ticks,
+    structure_at, until_ticks,
 };
 use super::{Report, Scenario, seconds};
 
@@ -65,8 +65,7 @@ fn wall(real: &Real, world: &mut World, name: &str, row: i32) -> StructureHandle
 }
 
 fn piece(w: &World, at: (i32, i32)) -> StructureHandle {
-    let s = w.structures().unwrap();
-    s.iter().find(|v| v.tile == at).expect("a piece").handle
+    structure_at(w, at).expect("a piece")
 }
 
 fn winched(real: &Real, report: &mut Report) {

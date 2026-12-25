@@ -8,6 +8,7 @@ use std::cell::OnceCell;
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_map::Map;
 use gc_map::def::{CoverKind, CoverOp, MapDef, Mode, Shape, SizeClass, Symmetry, TerrainOp};
+use gc_sim::siege::{HoldingKind, HoldingSetup, LineSetup, SiegeSetup, WorkSetup};
 use gc_sim::terrain::Cover;
 use gc_sim::{
     Capacities, Command, ConquestSetup, MatchSetup, PlayerCommand, PlayerId, RegimentHandle,
@@ -585,6 +586,50 @@ pub(crate) fn put_up(
                 .handle
         })
         .collect()
+}
+
+/// The structure on tile `at`, if one stands there.
+pub(crate) fn structure_at(world: &World, at: (i32, i32)) -> Option<StructureHandle> {
+    (world.structures()?.iter())
+        .find(|v| v.tile == at)
+        .map(|v| v.handle)
+}
+
+/// How wide the map of a [`walled_siege`] is, in tiles.
+pub(crate) const WALLED_TILES: u32 = 96;
+
+/// A Siege on flat ground: player 0 attacks, and player 1's Stone Wall runs
+/// right across the map on row `wall_y`, with player 1's `works` beside it.
+pub(crate) fn walled_siege(real: &Real, seed: u64, wall_y: i32, works: &[WorkSetup]) -> World {
+    let mut world = Arena::new(WALLED_TILES).world(real, seed, 5_000);
+    let laid = world.siege(&SiegeSetup {
+        attackers: 1,
+        clock_ticks: 0,
+        attacker_percent: 130,
+        holdings: &[HoldingSetup {
+            at: FxVec2::from_ints(88, 88),
+            act: 3,
+            last: true,
+            adds_time: false,
+            holder: Some(1),
+            kind: HoldingKind::Ground,
+        }],
+        works,
+        lines: &[LineSetup {
+            building: real.building("Stone Wall"),
+            from: (0, wall_y as i16),
+            to: ((WALLED_TILES - 1) as i16, wall_y as i16),
+            owner: 1,
+            hp_percent: 100,
+        }],
+        beacons: &[],
+        relief: &[],
+        ways: &[],
+        dams: &[],
+        ramps: &[],
+    });
+    assert!(laid, "the Siege is laid");
+    world
 }
 
 /// March `regiment` of `player`'s to `to`.
