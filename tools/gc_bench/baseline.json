@@ -6,14 +6,14 @@
       "--regiments-per-player",
       "150"
     ],
-    "instructions": 8234992698
+    "instructions": 8234997870
   },
   "pathing-storm": {
     "args": [],
-    "instructions": 2370181611
+    "instructions": 2370184364
   },
   "field-8000pt-2v2": {
     "args": [],
-    "instructions": 22519870894
+    "instructions": 22521721748
   }
 }
