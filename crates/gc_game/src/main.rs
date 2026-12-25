@@ -1882,7 +1882,6 @@ impl Running {
             self.push_clearing_marks();
             self.push_power_aim();
             self.push_rumour_aim();
-            let hm = &self.heightmap;
             self.siege.set_density(self.preset().effects_density());
             // Behind the menu its time stands still, as the particles' do.
             let siege_dt = if self.menu_open && self.online.is_none() {
