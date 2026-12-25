@@ -261,7 +261,14 @@ fn plant_light(in: PlantOut, color: vec4<f32>, relief: vec4<f32>, leafy: f32) ->
     // As `fs_soldier_textured` reads the same maps.
     let bt = cross(n0, t) * select(-1.0, 1.0, in.tangent.w >= 0.0);
     let nxy = relief.xy * 2.0 - 1.0;
-    let n = normalize(t * nxy.x + bt * nxy.y + n0 * sqrt(max(1.0 - dot(nxy, nxy), 0.0)));
+    var n = normalize(t * nxy.x + bt * nxy.y + n0 * sqrt(max(1.0 - dot(nxy, nxy), 0.0)));
+    // From the map, herbs in the grass are lit as the grass is, by the ground
+    // they grow on: each leaf by its own facing, half of them are black specks.
+    if (in.entry & PLANT_CUTOUT) != 0u {
+        let low = 1.0 - smoothstep(0.15, 0.4, in.up);
+        let far = smoothstep(12.0, 30.0, distance(in.world, g.camera_pos.xyz));
+        n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.75 * low * far));
+    }
     let kernel = normal_kernel(dpdx(n), dpdy(n));
     // Neighbours are not one colour.
     var albedo = color.rgb * in.tint * (0.88 + 0.24 * hash2(in.at * 3.7));
