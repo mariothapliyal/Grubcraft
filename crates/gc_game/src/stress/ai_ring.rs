@@ -6,7 +6,7 @@
 use gc_ai::Difficulty;
 use gc_data::Faction;
 use gc_sim::structures::GATE;
-use gc_sim::{TICKS_PER_SECOND, Victories};
+use gc_sim::{TICKS_PER_SECOND, Victories, World};
 
 use super::arena::Real;
 use super::{Report, Scenario};
@@ -41,11 +41,11 @@ fn run(real: &Real, report: &mut Report) {
     let mut gated = true;
     let mut played = 0;
     for seed in SEEDS {
-        let (walled, gates) = play(real, report, seed);
+        let (walled, shut_in) = play(real, report, seed);
         played += 1;
         for p in 0..FACTIONS.len() {
             done[p] |= walled[p].is_some();
-            gated &= walled[p].is_none() || gates[p] > 0;
+            gated &= !shut_in[p];
         }
         if done.iter().all(|&d| d) {
             break;
@@ -59,16 +59,17 @@ fn run(real: &Real, report: &mut Report) {
         ),
         done.iter().all(|&d| d),
     );
-    report.check("a town walled all round has a gate", gated);
+    report.check("a town walled all round always has a gate out", gated);
 }
 
 /// Play the match of `seed`, to the limit or until both towns are walled
-/// all round: when each was, and how many gates each has at the end.
+/// all round: when each was, and whether either was ever walled with no
+/// gate out of it (see [`has_way_out`]).
 fn play(
     real: &Real,
     report: &mut Report,
     seed: u64,
-) -> ([Option<u32>; FACTIONS.len()], [usize; FACTIONS.len()]) {
+) -> ([Option<u32>; FACTIONS.len()], [bool; FACTIONS.len()]) {
     let game = Headless::new(real, conquest::make_map(MAP, 0, seed), &FACTIONS, seed);
     // Nobody wins, so each has the whole time to wall its town whatever
     // the other does to it.
@@ -83,6 +84,7 @@ fn play(
         minds.add(game.mind(p, Difficulty::General, 7, None));
     }
     let mut walled = [None; FACTIONS.len()];
+    let mut shut_in = [false; FACTIONS.len()];
     let mut cmds = Vec::new();
     let end = LIMIT_MINUTES * 60 * TICKS_PER_SECOND;
     while world.verdict().is_none() && world.tick_count() < end {
@@ -94,8 +96,9 @@ fn play(
             continue;
         }
         for (p, at) in walled.iter_mut().enumerate() {
-            if at.is_none() && world.walled_town(p as u8) {
-                *at = Some(t);
+            if world.walled_town(p as u8) {
+                at.get_or_insert(t);
+                shut_in[p] |= !has_way_out(real, &world, p as u8);
             }
         }
         if walled.iter().all(Option::is_some) {
@@ -128,5 +131,24 @@ fn play(
             format!("{curved} of {lines}"),
         );
     }
-    (walled, core::array::from_fn(|p| count(p as u8, true)))
+    (walled, shut_in)
+}
+
+/// Whether player `p`'s walled town has a finished gate with its own
+/// ground on one side and walkable ground outside on another.
+fn has_way_out(real: &Real, world: &World, p: u8) -> bool {
+    let st = world.structures().unwrap();
+    (st.iter())
+        .filter(|s| s.owner == p && s.finished())
+        .filter(|s| real.table.stats[usize::from(s.building)].flags & GATE != 0)
+        .any(|s| {
+            let (w, d) = (i32::from(s.width), i32::from(s.depth));
+            let (x, y) = (s.tile.0 + w / 2, s.tile.1 + d / 2);
+            // (It is 1 by 3: the way through it is the short way.)
+            let (dx, dy) = if d > w { (1, 0) } else { (0, 1) };
+            let sides = [(x - dx, y - dy), (x + dx, y + dy)];
+            let inside = |(x, y): (i32, i32)| st.towns().inside(p, x, y);
+            sides.iter().any(|&t| inside(t))
+                && (sides.iter()).any(|&(x, y)| !inside((x, y)) && !world.town_ground_shut(x, y))
+        })
 }
