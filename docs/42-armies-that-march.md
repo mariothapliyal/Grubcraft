@@ -476,7 +476,7 @@ The stress scenarios play each march twice on the same ground:
 | `brigade-gate`: 8 regiments, four abreast, through one Gate | 38.0 s, 10.4 s, 119 | 42.3 s, 2.2 s, 26 |
 | `brigade-column-gate`: 12 regiments, two abreast, through one Gate | 36.1 s, 13.2 s, 161 | 30.8 s, 5.6 s, 64 |
 | `brigade-corner`: 8 regiments back round the corner of a thicket (the brigade lets go) | 58.4 s, 20.8 s, 78 | 58.0 s, 20.4 s, 82 |
-| `brigade-big-gate`: 24 regiments, eight abreast, through one Gate (the brigade lets go) | 45.3 s, 17.0 s, 469 (62.5 s, 32.5 s, 457 since they take turns) | 46.4 s, 17.2 s, 510 (63.8 s, 33.7 s, 451) |
+| `brigade-big-gate`: 24 regiments, eight abreast, through one Gate (the brigade lets go) | 45.3 s, 17.0 s, 469 (52.0 s, 23.0 s, 383 since they take turns) | 46.4 s, 17.2 s, 510 (52.8 s, 23.6 s, 396) |
 
 The first three are held to arriving no more than 15% later than apart,
 no further apart and in no more disorder; the two where the brigade lets
@@ -1186,7 +1186,10 @@ number changed.
    one with least of the way left first. The rest keep their ranks and
    wait on the bank, out of the way of those coming out. One is waited
    for only by those behind it on the same way, so no ring of regiments
-   can wait on each other.
+   can wait on each other. With others behind it, a regiment steps out
+   (half as fast again) from 12 tiles before the mouth until it is 4
+   tiles clear of the far one, so the file stays closed up and the way
+   out doesn't fill.
 4. **Two ways at once.** When friends come the other way, each side keeps
    to its right-hand half where the passage is 3 tiles wide or more.
 5. **Fighting.** Regiments behind a fight on the deck stand behind it
@@ -1220,26 +1223,30 @@ Before and after, `STRESS=taking-turns` and the scenarios named:
 
 | Crossing | Time | Men inside another regiment |
 |---|---|---|
-| 4-wide bridge, one way | 24.6 s (was over 33 s) | 0% (was 7%) |
+| 4-wide bridge, one way | 23.2 s (was over 33 s) | 0% (was 7%) |
 | 3-wide bridge, one way | 24.6 s (was 32.5 s) | 0% (was 14%) |
-| 4-wide bridge, both ways | 26.9 s (was 38.0 s) | 0% (was 33%) |
-| 3-wide bridge, both ways | 27.1 s (was 35.5 s) | 1% (was 30%) |
-| Bent 4-wide bridge, one way | 29.7 s | 0% |
-| Bent 4-wide bridge, both ways | 31.4 s | 0% |
-| Gate, both ways | 27.4 s (was 31.9 s) | 0% (was 17%) |
-| 4-wide bridge, a fight | | 3% (was 13%) |
+| 4-wide bridge, both ways | 27.5 s (was 38.0 s) | 0% (was 33%) |
+| 3-wide bridge, both ways | 27.0 s (was 35.5 s) | 0% (was 30%) |
+| Bent 4-wide bridge, one way | 27.8 s | 0% |
+| Bent 4-wide bridge, both ways | 29.9 s | 0% |
+| Gate, both ways | 26.5 s (was 31.9 s) | 0% (was 17%) |
+| 4-wide bridge, a fight | | 2% (was 13%) |
 | 3-wide bridge, a fight | | 1% (was 18%) |
-| `gate` (200 soldiers) | 23.5 s (was 20.6 s) | |
-| `dam-walkway`, both ways | 35.0 s (was 35.2 s) | |
-| `bridge-flood-armies` | 36.0 s (was 34.3 s) | |
-| `army-bridge` (16 regiments, 2 wide) | 42.8 s (was 31.5 s) | |
-| `army-gate` (48 regiments, one gate) | 90.9 s (was 49.1 s) | |
+| `gate` (200 soldiers) | 21.4 s (was 20.6 s) | |
+| `dam-walkway`, both ways | 32.9 s (was 35.2 s) | |
+| `bridge-flood-armies` | 32.7 s (was 34.3 s) | |
+| `army-bridge` (16 regiments, 2 wide) | 31.4 s (was 31.5 s) | |
+| `army-gate` (48 regiments, one gate) | 70.4 s (was 49.1 s) | |
 
 ### What it does not do yet
 
-- A very big army through one narrow gate takes nearly twice as long as
-  when its regiments walked through each other. More gates, or a wider
-  bridge, are the answer in play.
+- A very big army still takes longer through one narrow gate than when
+  its regiments walked through each other: 48 regiments, 70 s against
+  49 s. The old time can't be had honestly. It put 41 men a second
+  through an opening three tiles wide, ten ranks a second, which only men
+  standing inside each other can do. Four abreast, ranks closed up and
+  stepping out, 936 men need about 45 s to pass, and the last regiment
+  another 15 s to reach its place. More gates are the answer in play.
 - Openings more than 6 tiles wide (a wall its own side walks through)
   have no turns either: there is room.
 - Fords and narrow streets are not passages: there regiments still trail
