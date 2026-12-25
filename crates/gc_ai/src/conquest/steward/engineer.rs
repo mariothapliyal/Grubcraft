@@ -1078,7 +1078,7 @@ fn ring_site(s: &Sense, look: &Look, home: Vec2) -> Option<Site> {
     };
     // Its walls and gates, standing or going up; its buildings far from
     // home close a ring as walls do, and are left outside it.
-    let mut inside = Vec::new();
+    let (mut inside, mut outside) = (Vec::new(), Vec::new());
     for m in &look.mine {
         let near = (m.at() - home).abs().max_element() <= TOWN as f32;
         match m.stats.role {
@@ -1087,11 +1087,11 @@ fn ring_site(s: &Sense, look: &Look, home: Vec2) -> Option<Site> {
             | Role::Dam
             | Role::Ramp
             | Role::Stakes
-            | Role::Barricade
             | Role::Trap
             | Role::Bank
             | Role::Channel => {}
             _ if near => inside.push(m),
+            Role::Barricade => outside.push(m.view.tile),
             _ => foot(m).for_each(|t| set(&mut site, t, Ground::Walled)),
         }
     }
@@ -1134,6 +1134,17 @@ fn ring_site(s: &Sense, look: &Look, home: Vec2) -> Option<Site> {
         if node.distance(home) <= NODES_IN {
             keep(&mut site, tile_of(node), NODE_ROOM);
             lane(&mut site, node);
+        }
+    }
+    // Nobody walks through a barricade: a ring close round one could shut
+    // off the gate behind it. Those near home are kept, with room to walk
+    // round them; the ring stays inside the others, where it fits.
+    for (x, y) in outside {
+        let kept = |t| site.index(t).is_some_and(|i| site.keep[i]);
+        if !(-2..=2).any(|dy| (-2..=2).any(|dx| kept((x + dx, y + dy))))
+            && let Some(i) = site.index((x, y))
+        {
+            site.out[i] = true;
         }
     }
     site.keep_joined(at);
