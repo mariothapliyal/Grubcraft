@@ -6,42 +6,43 @@ Written by `credits.py` beside `clips.py` (see [README.md](README.md)): every re
 |---|---|---|---|---|
 | anvil1 | andrescompovigo | CC0 | https://freesound.org/s/219627/ | Anvil, BedHomeEmber, BedVillage |
 | Hammer and anvil | Duasun | CC0 | https://freesound.org/s/321889/ | Anvil |
-| jc-sounds-fantasy-sfx-pack-vol-1 | JC Sounds | CC-BY 4.0 | https://opengameart.org/content/jc-sounds-fantasy-sfx-pack-vol-1 | ArrowImpact, ArrowPass, ArrowRelease, BedClashSmall, ChoirCast, EmberCast, Kindle, Swing |
-| 75-cc0-breaking-falling-hit-sfx | rubberduck | CC0 | https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx | ArrowImpact, BedRainArmour, Blast, BodyFall, ChoirDeath, ChoirStrain, HitArmour, HitCrystal, Shatter, SiegeImpact |
+| jc-sounds-fantasy-sfx-pack-vol-1 | JC Sounds | CC-BY 4.0 | https://opengameart.org/content/jc-sounds-fantasy-sfx-pack-vol-1 | ArrowImpact, ArrowPass, ArrowRelease, BeaconLit, BedClashSmall, ChoirCast, EmberCast, Kindle, Swing |
+| 75-cc0-breaking-falling-hit-sfx | rubberduck | CC0 | https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx | ArrowImpact, BedRainArmour, Blast, BodyFall, Breach, ChoirDeath, ChoirStrain, GateDown, HitArmour, HitCrystal, Shatter, SiegeImpact |
 | Log Split | Veridiansunrise | CC0 | https://freesound.org/s/177045/ | ArrowImpact |
 | fleshy-fight-sounds | will_leamon | OGA-BY 3.0 | https://opengameart.org/content/fleshy-fight-sounds | ArrowImpact, BedClashLarge, HitBone, HitFlesh, HitHeavy, LineCrash |
 | ArrowHit03 | Yap_Audio_Production | CC-BY 3.0 | https://freesound.org/s/218462/ | ArrowImpact |
 | Swing Woosh | josepharaoh99 | CC0 | https://freesound.org/s/389590/ | ArrowPass, Swing |
 | Arrow Loose and Flyby | saturdaysoundguy | CC0 | https://freesound.org/s/394180/ | ArrowPass, ArrowRelease |
 | Arrow Loose | saturdaysoundguy | CC0 | https://freesound.org/s/394185/ | ArrowRelease |
+| Churches of Ohrid 2 | cms4f | CC0 | https://freesound.org/s/159166/ | BeaconLit, BedHomeConcord, CarrionCast, Toll |
+| Fire | ken788 | CC0 | https://freesound.org/s/386751/ | BeaconLit, BedFire, Kindle |
 | Body fall_03 | Adam_N | CC0 | https://freesound.org/s/346693/ | BedBattle, BedClashLarge, BedClashSmall, BedRumble, BodyFall, HitHeavy |
 | Body fall_02 | Adam_N | CC0 | https://freesound.org/s/346694/ | BedBattle, BedClashLarge, BedClashSmall, BedRumble, BodyFall, HitHeavy |
-| crit - Shout - scream | albertgrinyo | CC0 | https://freesound.org/s/420015/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, LineCrash, Shatter |
-| Male screaming | AlbertTrepat | CC-BY 3.0 | https://freesound.org/s/222530/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberDeath, EmberVictory, LineCrash, Shatter |
+| crit - Shout - scream | albertgrinyo | CC0 | https://freesound.org/s/420015/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, HoldingTaken, LineCrash, Shatter |
+| Male screaming | AlbertTrepat | CC-BY 3.0 | https://freesound.org/s/222530/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberDeath, EmberVictory, HoldingTaken, LineCrash, Shatter |
 | medieval-sound-effects-weapon-impacts | Ben Jaszczak & Brian Nelson | CC0 | https://opengameart.org/content/medieval-sound-effects-weapon-impacts | BedBattle, BedClashSmall, Clash, HitArmour, HitBlock, HitParry, LineCrash |
 | angry mob loop | benjaminharveydesign | CC0 | https://freesound.org/s/316640/ | BedBattle, BedCrowd |
-| No 1 | blue2107 | CC0 | https://freesound.org/s/172080/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, LineCrash, Shatter |
-| yell 2 | Corsica_S | CC-BY 3.0 | https://freesound.org/s/163728/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, LineCrash, Shatter |
-| yell 1 | Corsica_S | CC-BY 3.0 | https://freesound.org/s/163729/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, LineCrash, Shatter |
-| Scream!!! | estefaniabonnin | CC0 | https://freesound.org/s/219867/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, LineCrash, Shatter |
-| Scream | FngerSounds | CC0 | https://freesound.org/s/249791/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, LineCrash, Shatter |
-| screaming_male_painII | GabrielaUPF | CC-BY 3.0 | https://freesound.org/s/220289/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberDeath, EmberVictory, LineCrash, Shatter |
-| human male scream 2 | JohnsonBrandEditing | CC0 | https://freesound.org/s/243376/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, LineCrash, Shatter |
-| human male scream 4 | JohnsonBrandEditing | CC0 | https://freesound.org/s/243380/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, LineCrash, Shatter |
-| Euphoric man/boy yell | joseppujol | CC0 | https://freesound.org/s/221548/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, LineCrash, Shatter |
+| No 1 | blue2107 | CC0 | https://freesound.org/s/172080/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, HoldingTaken, LineCrash, Shatter |
+| yell 2 | Corsica_S | CC-BY 3.0 | https://freesound.org/s/163728/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, HoldingTaken, LineCrash, Shatter |
+| yell 1 | Corsica_S | CC-BY 3.0 | https://freesound.org/s/163729/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, HoldingTaken, LineCrash, Shatter |
+| Scream!!! | estefaniabonnin | CC0 | https://freesound.org/s/219867/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, HoldingTaken, LineCrash, Shatter |
+| Scream | FngerSounds | CC0 | https://freesound.org/s/249791/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, HoldingTaken, LineCrash, Shatter |
+| screaming_male_painII | GabrielaUPF | CC-BY 3.0 | https://freesound.org/s/220289/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberDeath, EmberVictory, HoldingTaken, LineCrash, Shatter |
+| human male scream 2 | JohnsonBrandEditing | CC0 | https://freesound.org/s/243376/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, HoldingTaken, LineCrash, Shatter |
+| human male scream 4 | JohnsonBrandEditing | CC0 | https://freesound.org/s/243380/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, HoldingTaken, LineCrash, Shatter |
+| Euphoric man/boy yell | joseppujol | CC0 | https://freesound.org/s/221548/ | BedBattle, BedClashLarge, BedCrowd, BedHomeEmber, Charge, EmberCharge, EmberVictory, HoldingTaken, LineCrash, Shatter |
 | crowd-shoutingspeaking-ambience | StarNinjas | CC0 | https://opengameart.org/content/crowd-shoutingspeaking-ambience | BedBattle, BedClashLarge, BedCrowd |
 | 20-sword-sound-effects-attacks-and-clashes | StarNinjas | CC0 | https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes | BedBattle, BedClashLarge, BedClashSmall, LineCrash |
 | fantasy-weapons-and-apparel-sfx-library | Vehicle | CC0 | https://opengameart.org/content/fantasy-weapons-and-apparel-sfx-library | BedBattle, BedClashLarge, BedClashSmall, BedHoofGallop, BedHoofTrot, BedMarchEmber, BodyFall, HitParry, LineCrash, Rattle, UiAttack, UiMove, UiSelect |
 | birds 01 | Anthousai | CC0 | https://freesound.org/s/398736/ | BedBirds |
 | january birds yorkshire | cybergrrl | CC0 | https://freesound.org/s/334520/ | BedBirds |
-| 35-wooden-crackshitsdestructions | Independent.nu | CC0 | https://opengameart.org/content/35-wooden-crackshitsdestructions | BedClashLarge, BedClashSmall, HitBlock, HitHeavy, LineCrash, Shatter, SiegeImpact, SiegeLaunch, WallHit |
+| 35-wooden-crackshitsdestructions | Independent.nu | CC0 | https://opengameart.org/content/35-wooden-crackshitsdestructions | BedClashLarge, BedClashSmall, GateDown, HitBlock, HitHeavy, LineCrash, Shatter, SiegeImpact, SiegeLaunch, WallHit |
 | 11-male-human-paindeath-sounds | Michel Baradari | CC-BY 3.0 | https://opengameart.org/content/11-male-human-paindeath-sounds | BedClashLarge, BedClashSmall, BedCrowd, EmberCharge, EmberDeath, EmberStrain, EmberVictory, LineCrash, Shatter, Waver |
 | 15-vocal-male-strainhurtpainjump-sounds | qubodup | CC0 | https://opengameart.org/content/15-vocal-male-strainhurtpainjump-sounds | BedClashLarge, BedClashSmall, BedCrowd, EmberCharge, EmberStrain, EmberVictory, LineCrash, Shatter, Waver |
 | 10-impactshield-blocks | StarNinjas | CC0 | https://opengameart.org/content/10-impactshield-blocks | BedClashLarge, BedClashSmall, HitBlock, HitHeavy, LineCrash, Shatter |
 | swamp-environment-audio | LokiF | CC0 | https://opengameart.org/content/swamp-environment-audio | BedFen, BedHomeBrood |
 | Frogs Choir | vasili081123 | CC0 | https://freesound.org/s/274216/ | BedFen |
 | Fire Crackle and Flames 002 | FractalStudios | CC0 | https://freesound.org/s/363092/ | BedFire |
-| Fire | ken788 | CC0 | https://freesound.org/s/386751/ | BedFire, Kindle |
 | Fire Burning Loop | midimagician | CC0 | https://freesound.org/s/249418/ | BedFire |
 | Birds_Chirping | CapsLok | CC0 | https://freesound.org/s/254081/ | BedForest, BirdCall |
 | F8_wind leaves | Iamgiorgio | CC0 | https://freesound.org/s/371719/ | BedForest, BedMeadow, BedWoods |
@@ -62,9 +63,8 @@ Written by `credits.py` beside `clips.py` (see [README.md](README.md)): every re
 | Wine Glass Hit Eb5 | spectral9 | CC0 | https://freesound.org/s/255662/ | BedHomeChoir, ChoirDeath |
 | Groan_male | Adam_N | CC0 | https://freesound.org/s/166124/ | BedHomeConcord, CarrionCharge, CarrionDeath, CarrionStrain, CarrionVictory, EmberDeath, Waver |
 | growl | Chobiboko | CC0 | https://freesound.org/s/261149/ | BedHomeConcord, CarrionCharge, CarrionDeath, CarrionStrain, CarrionVictory, Waver |
-| Churches of Ohrid 2 | cms4f | CC0 | https://freesound.org/s/159166/ | BedHomeConcord, CarrionCast, Toll |
 | Raven call | dauser | CC0 | https://freesound.org/s/328846/ | BedHomeConcord, Crow |
-| Goahti door creaks | el-bee | CC-BY 3.0 | https://freesound.org/s/318892/ | BedHomeConcord, Creak, SiegeLaunch |
+| Goahti door creaks | el-bee | CC-BY 3.0 | https://freesound.org/s/318892/ | BedHomeConcord, Creak, GateDown, SiegeLaunch |
 | Window Whoosh | junkfood2121 | CC0 | https://freesound.org/s/204347/ | BedHomeConcord, BedWaste |
 | Crackling Leaves OWI | miekyj | CC0 | https://freesound.org/s/326457/ | BedHomeConcord, BedMarchBrood, BedMarchConcord, HitBone, HitIchor |
 | SZ_Zombies_04 | PaulMorek | CC0 | https://freesound.org/s/196718/ | BedHomeConcord, CarrionCharge, CarrionDeath, CarrionStrain, CarrionVictory, Waver |
@@ -121,32 +121,32 @@ Written by `credits.py` beside `clips.py` (see [README.md](README.md)): every re
 | Birds2 Clean | BoredtoInsanity | CC0 | https://freesound.org/s/389739/ | BirdCall |
 | Explosion_001 | cydon | CC0 | https://freesound.org/s/268557/ | Blast |
 | Explosion 3 | Deganoth | CC0 | https://freesound.org/s/165909/ | Blast |
-| My First Recorded Explosion | hoffy1138 | CC0 | https://freesound.org/s/276968/ | Blast, SiegeImpact |
+| My First Recorded Explosion | hoffy1138 | CC0 | https://freesound.org/s/276968/ | Blast, Breach, SiegeImpact |
 | oil barrel explosion | Veiler | CC0 | https://freesound.org/s/265623/ | Blast |
 | BodyFall | 000600 | CC0 | https://freesound.org/s/187136/ | BodyFall |
 | Body fall_01 | Adam_N | CC0 | https://freesound.org/s/346695/ | BodyFall |
+| Huge Explosion Part 3 - Long Crash | benjaminharveydesign | CC0 | https://freesound.org/s/366086/ | Breach, Collapse, GateDown |
+| Falling logs 01 | Jagadamba | CC-BY 3.0 | https://freesound.org/s/258042/ | Breach, Collapse |
+| cannon_boom9 | ReadeOnly | CC0 | https://freesound.org/s/186949/ | Breach, SiegeImpact |
+| Tree stump breaks and falls | speedygonzo | CC-BY 3.0 | https://freesound.org/s/257650/ | Breach, Collapse, GateDown, Timber |
 | Dino Hiss Dragon Roar | syrvive | CC0 | https://freesound.org/s/320345/ | BroodCast |
 | Cow - Moo 4 - 96kHz | JarredGibb | CC0 | https://freesound.org/s/233127/ | Cattle |
 | Cow - Moo 1 - 96kHz | JarredGibb | CC0 | https://freesound.org/s/233130/ | Cattle |
 | Wine Glass Hit Eb4 | spectral9 | CC0 | https://freesound.org/s/255619/ | ChoirStrain |
 | Wine Glass Hit G#5 | spectral9 | CC0 | https://freesound.org/s/255650/ | ChoirStrain |
 | Wood_Chop_03 | dheming | CC-BY 3.0 | https://freesound.org/s/240984/ | Chop |
-| Huge Explosion Part 3 - Long Crash | benjaminharveydesign | CC0 | https://freesound.org/s/366086/ | Collapse |
 | Explosion and Rubble/Debris | CkSned | CC0 | https://freesound.org/s/132929/ | Collapse |
-| Falling logs 01 | Jagadamba | CC-BY 3.0 | https://freesound.org/s/258042/ | Collapse |
-| Tree stump breaks and falls | speedygonzo | CC-BY 3.0 | https://freesound.org/s/257650/ | Collapse, Timber |
-| Squeaking Door | lordhell666 | CC0 | https://freesound.org/s/379748/ | Creak |
+| Squeaking Door | lordhell666 | CC0 | https://freesound.org/s/379748/ | Creak, GateDown |
 | U.S. National Park Service - American Crow | qubodup | CC0 | https://freesound.org/s/182090/ | Crow |
 | screaming_male_horror | GabrielaUPF | CC-BY 3.0 | https://freesound.org/s/220291/ | EmberDeath |
 | screaming_male_painIII | GabrielaUPF | CC-BY 3.0 | https://freesound.org/s/220293/ | EmberDeath |
 | Male Death 2 | scorpion67890 | CC0 | https://freesound.org/s/396799/ | EmberDeath |
 | Rushing Water | bruce965 | CC-BY 3.0 | https://freesound.org/s/403321/ | FloodRush |
 | Hawk,Cry,Bird,Ext | Framing_Noise | CC0 | https://freesound.org/s/319619/ | Hawk |
+| F Horn - sustain - D3 (MOHorn_sus_D2_v4_1.wav) | Samulis | CC0 | https://freesound.org/s/373269/ | HoldingLost, HoldingTaken, Rally, ReliefHorns, RoutHorn |
+| Tenor Trombone - sustain - D#2 (tenortbn_sus_D#1_v2_1.wav) | Samulis | CC0 | https://freesound.org/s/374018/ | HoldingLost, HoldingTaken, Rally, ReliefHorns, RoutHorn |
 | Owl in Arkansas Backyard 01 | gfrog | CC0 | https://freesound.org/s/157870/ | Owl |
-| F Horn - sustain - D3 (MOHorn_sus_D2_v4_1.wav) | Samulis | CC0 | https://freesound.org/s/373269/ | Rally, RoutHorn |
-| Tenor Trombone - sustain - D#2 (tenortbn_sus_D#1_v2_1.wav) | Samulis | CC0 | https://freesound.org/s/374018/ | Rally, RoutHorn |
 | Supernatural Explosion | Quaker540 | CC0 | https://freesound.org/s/256960/ | SiegeImpact |
-| cannon_boom9 | ReadeOnly | CC0 | https://freesound.org/s/186949/ | SiegeImpact |
 | swishes-sound-pack | artisticdude | CC0 | https://opengameart.org/content/swishes-sound-pack | SiegeLaunch |
 | water splash 6 | lwdickens | CC0 | https://freesound.org/s/269007/ | Splash |
 | splash5 | tran5ient | CC0 | https://freesound.org/s/190081/ | Splash |

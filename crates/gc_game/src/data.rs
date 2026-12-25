@@ -2,8 +2,12 @@
 //! and embedded in the executable. Art and audio will live in a separate,
 //! memory-mapped pack when they arrive.
 
+use std::sync::OnceLock;
+
+use gc_art::files::{self, Apart, Fault};
 use gc_assets::{Aligned, Pack};
 use gc_data::GameData;
+use gc_platform::logln;
 
 static PACK: &Aligned<[u8]> = &Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/grubcraft.pak")));
 
@@ -14,31 +18,61 @@ pub fn load() -> GameData<'static> {
     GameData::from_pack(&pack).unwrap_or_else(|e| panic!("embedded game data: {e}"))
 }
 
-/// The atlas of portraits: of the revamp's models where they are to hand and
-/// their first cells are those the interface asks for, else of the models in
-/// git. Any cells after those (the villagers) are made known to it.
-pub fn portraits() -> &'static [u8] {
-    match new_portraits() {
-        Some(more) => {
-            gc_ui::portraits::has_more(more);
-            gc_art::new_portraits()
+/// The atlas of portraits drawn from the revamp's models, if its art file is
+/// there and its first cells are those the interface asks for; any after
+/// those (the villagers) are made known to it. What is wrong with the file
+/// goes in `faults`.
+fn new_portraits(faults: &mut Vec<Fault>) -> Option<&'static [u8]> {
+    let why = match files::apart(Apart::Portraits) {
+        Ok(None) => return None,
+        Ok(Some(pack)) => {
+            let pack = Pack::parse(pack.keep()).ok();
+            match pack.and_then(|p| gc_assets::portraits::read(&p)) {
+                Some((png, names)) => match names_after_ours(names) {
+                    Some(more) => {
+                        gc_ui::portraits::has_more(more);
+                        return Some(png);
+                    }
+                    None => "not the names this version has",
+                },
+                None => "not portraits",
+            }
+            .into()
         }
-        None => gc_art::portraits(),
-    }
+        Err(fault) => fault.why,
+    };
+    let fault = Fault {
+        name: "portraits".into(),
+        why,
+    };
+    logln!("grubcraft: art file off: {fault}");
+    faults.push(fault);
+    None
 }
 
-/// The names the revamp's atlas has after the interface's own, or nothing if
-/// it is not to hand or does not begin with those.
-fn new_portraits() -> Option<Vec<String>> {
-    let mut new = core::str::from_utf8(gc_art::new_portraits_list())
-        .ok()?
-        .lines();
+/// The names of an atlas's cells after the interface's own, or `None` if it
+/// does not begin with those.
+fn names_after_ours(names: &str) -> Option<Vec<String>> {
+    let mut new = names.lines();
     for ours in gc_ui::portraits::LIST.lines() {
         if new.next()? != ours.split('\t').next()? {
             return None;
         }
     }
     Some(new.map(str::to_owned).collect())
+}
+
+static PORTRAITS: OnceLock<&'static [u8]> = OnceLock::new();
+
+/// Find the atlas of portraits to show: the new one, else that of the models
+/// in git.
+pub fn load_portraits(faults: &mut Vec<Fault>) -> &'static [u8] {
+    PORTRAITS.get_or_init(|| new_portraits(faults).unwrap_or_else(gc_art::portraits))
+}
+
+/// The atlas [`load_portraits`] found.
+pub fn portraits() -> &'static [u8] {
+    PORTRAITS.get().copied().unwrap_or_else(gc_art::portraits)
 }
 
 #[cfg(test)]
@@ -60,7 +94,11 @@ mod tests {
     fn every_unit_and_building_has_a_portrait() {
         let data = super::load();
         // The atlas is cut in cells the renderer's size, one for each name.
-        for png in [gc_art::portraits(), super::portraits()] {
+        let mut faults = Vec::new();
+        for png in [
+            gc_art::portraits(),
+            super::new_portraits(&mut faults).unwrap_or_else(gc_art::portraits),
+        ] {
             let [w, h] = [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
             let side = gc_render::PORTRAIT_SIDE;
             assert_eq!((w % side, h % side), (0, 0), "{w} by {h}");
@@ -68,10 +106,7 @@ mod tests {
         }
         // New pictures there but left out: make them again (`game_atlas.py`
         // of assets-src/portraits), in the order of `assets/portraits.txt`.
-        assert!(
-            gc_art::new_portraits_list().is_empty()
-                || super::portraits().as_ptr() == gc_art::new_portraits().as_ptr()
-        );
+        assert!(faults.is_empty(), "{faults:?}");
         let units = (data.units.iter().map(UnitRecord::name))
             .chain(data.creeps.iter().map(UnitRecord::name))
             .chain(data.conquest_units.iter().map(ConquestUnitRecord::name));

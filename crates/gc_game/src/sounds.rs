@@ -824,6 +824,23 @@ fn closing_on(at: Vec2, heading: Vec2, foe: Vec2) -> bool {
         && ahead * ahead >= CHARGE_AHEAD * CHARGE_AHEAD * d2
 }
 
+/// The sound for a holding changing hands, and how loud: the falling call
+/// when the viewer's side (`ours`: the viewer and its allies) lost it, the
+/// rising one when it took it, and the rising one softer for other sides'.
+fn holding_cue(
+    ours: impl Fn(PlayerId) -> bool,
+    by: PlayerId,
+    from: Option<PlayerId>,
+) -> (SoundId, f32) {
+    if from.is_some_and(&ours) && !ours(by) {
+        (SoundId::HoldingLost, 0.85)
+    } else if ours(by) {
+        (SoundId::HoldingTaken, 0.85)
+    } else {
+        (SoundId::HoldingTaken, 0.6)
+    }
+}
+
 /// A Settings slider (0..=100) as a volume, 0.0..=1.0.
 fn slider_gain(slider: u8) -> f32 {
     f32::from(slider.min(100)) / 100.0
@@ -1116,6 +1133,7 @@ impl Sounds {
         self.charges(world, heard, &shown, &voice);
         self.deeds(world, heard, (viewer, barks), &shown, &sees, &voice);
         self.duel(world, heard, &shown, &voice);
+        self.siege_told(world, heard, viewer);
 
         let mut battle = Battle::default();
         for r in world.regiments.iter() {
@@ -1584,6 +1602,59 @@ impl Sounds {
         }
     }
 
+    /// The Siege's news, heard: a horn call when a holding changes hands (the
+    /// falling one when the viewer's side loses it), a beacon catching, and
+    /// the relief army's horns from the edge it comes in at. None while a
+    /// rejoining player catches up.
+    fn siege_told(&mut self, world: &World, heard: bool, viewer: PlayerId) {
+        if !heard {
+            return;
+        }
+        for e in world.events() {
+            match *e {
+                Event::HoldingTaken { by, from, .. } => {
+                    let (sound, gain) = holding_cue(|p| !world.hostile(viewer, p), by, from);
+                    self.emit(sound, gain, 0.0, PRI_MORALE, 0.0, 1.0, 0.0);
+                }
+                Event::BeaconLit { .. } => {
+                    self.emit(SoundId::BeaconLit, 0.8, 0.0, PRI_MORALE, 0.0, 1.0, 0.0);
+                }
+                Event::ReliefCame {
+                    beacon, regiments, ..
+                } if regiments > 0 => {
+                    let from = world
+                        .siege_beacons()
+                        .get(usize::from(beacon))
+                        .map(|b| from_fx_vec(b.setup.from));
+                    self.relief_horns(from);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The relief army's horns, from `from` (the edge it arrives at) if
+    /// known: panned towards it and duller the further the camera is, but
+    /// never out of earshot, since they answer across the whole field.
+    fn relief_horns(&self, from: Option<Vec2>) {
+        let (pan, far) = from.map_or((0.0, 0.0), |at| {
+            let offset = at - self.focus;
+            (
+                (offset.dot(self.right) / (self.hearing * 2.0)).clamp(-1.0, 1.0),
+                (offset.length() / (self.hearing * 4.0)).clamp(0.0, 1.0),
+            )
+        });
+        self.emit(
+            SoundId::ReliefHorns,
+            1.0 - 0.5 * far,
+            pan,
+            PRI_MORALE,
+            0.5 * far,
+            1.0,
+            0.0,
+        );
+    }
+
     /// A volley loosed this tick sounds a twang, if its shooter can be seen
     /// (archers loose from the middle of their ranks); one that came down
     /// sounds its impact, louder for more arrows, wherever it fell.
@@ -1686,6 +1757,17 @@ impl Sounds {
                         }
                         gc_sim::tricks::Trick::Devour => {
                             self.play_at_speed(SoundId::HitHeavy, at, 1.0, 1.2, PRI_BLOWS, 0.6);
+                        }
+                        // The dead get up under a low toll; the glass rings
+                        // as it throws a line back, and as it leaps.
+                        gc_sim::tricks::Trick::Interment => {
+                            self.play_at_speed(SoundId::Waver, at, 1.0, 1.0, PRI_BLOWS, 0.6);
+                        }
+                        gc_sim::tricks::Trick::SonicPulse => {
+                            self.play_at_speed(SoundId::ChoirCharge, at, 1.0, 1.4, PRI_CHARGE, 0.7);
+                        }
+                        gc_sim::tricks::Trick::PhaseCharge => {
+                            self.play_at(SoundId::ChoirCharge, at, 1.0, 1.4, PRI_CHARGE);
                         }
                     }
                 }
@@ -1898,6 +1980,9 @@ impl Sounds {
             Sound::Hum => (SoundId::Waver, 0.25, 0.8, PRI_MORALE),
             Sound::Chime => (SoundId::Rally, 0.25, 0.8, PRI_MORALE),
             Sound::Sprung => (SoundId::SiegeImpact, 0.5, 1.0, PRI_BLOWS),
+            // A wall or a gate going down carries as far as a collapse.
+            Sound::Breach => (SoundId::Breach, 0.9, 2.2, PRI_MORALE),
+            Sound::GateDown => (SoundId::GateDown, 1.0, 2.4, PRI_MORALE),
         };
         self.play_at(sound, noise.at, gain, reach, priority);
         match noise.sound {
@@ -1909,6 +1994,37 @@ impl Sounds {
             }
             _ => {}
         }
+    }
+
+    /// A bombardment's stone lands at `at`.
+    pub fn stone_down(&self, at: Vec2) {
+        let speed = 0.8 + 0.25 * hash01(at);
+        self.play_at_speed(SoundId::SiegeImpact, at, 1.0, 2.0, PRI_MORALE, speed);
+    }
+
+    /// A few of an arrow storm's arrows land at `at`.
+    pub fn arrows_down(&self, at: Vec2) {
+        let speed = 0.9 + 0.2 * hash01(at);
+        self.play_at_speed(SoundId::ArrowImpact, at, 0.6, 1.4, PRI_ARROWS, speed);
+    }
+
+    /// A mine brings a wall down at `at`.
+    pub fn mine_sprung(&self, at: Vec2) {
+        self.play_at_speed(SoundId::SiegeImpact, at, 1.0, 3.0, PRI_MORALE, 0.6);
+        self.play_at(SoundId::Collapse, at, 1.0, 3.0, PRI_MORALE);
+    }
+
+    /// A move of the war council is called at `at`.
+    pub fn council_called(&self, what: gc_sim::council::Move, at: Vec2) {
+        use gc_sim::council::Move;
+        let (sound, speed) = match what {
+            Move::Bombardment => (SoundId::SiegeLaunch, 0.8),
+            Move::ArrowStorm => (SoundId::ArrowRelease, 0.8),
+            Move::Mine | Move::Masons => (SoundId::WallHit, 0.7),
+            Move::GreatAssault => (SoundId::Charge, 0.85),
+            Move::FreshHost | Move::Townsfolk | Move::StandFast => (SoundId::Rally, 0.85),
+        };
+        self.play_at_speed(sound, at, 1.0, 3.0, PRI_MORALE, speed);
     }
 
     /// A blow landing on a soldier at `at` (a point on the ground the
@@ -2485,9 +2601,11 @@ mod tests {
         for id in SoundId::ALL.into_iter().filter(|id| id.is_voice_line()) {
             assert!(seconds(id) <= VOICE_SECONDS, "{id:?} runs {}s", seconds(id));
         }
-        for theme in 0..SoundId::MENU_THEME {
+        // The factions' themes and the Siege's three acts.
+        let themes = (0..SoundId::MENU_THEME).chain((1..=3).map(SoundId::siege_theme));
+        for theme in themes {
             let (calm, battle) = SoundId::theme(theme);
-            let battle = battle.expect("a faction's theme has a battle layer");
+            let battle = battle.expect("a theme but the menus' has a battle layer");
             let (a, b) = (bank.clip(calm).unwrap(), bank.clip(battle).unwrap());
             assert_eq!(a.samples, b.samples, "theme {theme}'s layers are in step");
             assert_eq!(a.rate, b.rate);
@@ -2499,6 +2617,25 @@ mod tests {
     /// The times the gate is asked at, and what it says.
     fn said(gate: &mut VoiceGate, line: VoiceLine, now: f32, far: bool) -> bool {
         gate.admit(line, now, far).is_some()
+    }
+
+    #[test]
+    fn a_holding_lost_sounds_the_falling_call_and_one_won_the_rising() {
+        // Players 0 and 1 are the viewer's side, 2 and 3 the other.
+        let ours = |p: PlayerId| p < 2;
+        let (me, ally, them, other) = (0, 1, 2, 3);
+        assert_eq!(holding_cue(ours, them, Some(me)).0, SoundId::HoldingLost);
+        assert_eq!(
+            holding_cue(ours, them, Some(ally)).0,
+            SoundId::HoldingLost,
+            "an ally's loss is ours"
+        );
+        assert_eq!(holding_cue(ours, me, Some(them)).0, SoundId::HoldingTaken);
+        assert_eq!(holding_cue(ours, ally, None).0, SoundId::HoldingTaken);
+        // A holding changing hands between others is heard, but softer.
+        let (sound, gain) = holding_cue(ours, them, Some(other));
+        assert_eq!(sound, SoundId::HoldingTaken);
+        assert!(gain < holding_cue(ours, me, None).1);
     }
 
     #[test]

@@ -27,6 +27,9 @@ const STEPS: [(i32, i32); 8] = [
     (-1, -1),
 ];
 
+/// How high above the ground a man's eyes are, in tiles.
+const EYES: f32 = gc_sim::lines::EYES as f32 / gc_sim::terrain::HEIGHT_UNITS as f32;
+
 #[derive(Clone)]
 pub struct Terrain {
     map_tiles: u32,
@@ -41,6 +44,8 @@ pub struct Terrain {
     /// Ground height at each tile's centre, tiles, row by row; empty when
     /// the map has no heights (tests' open planes).
     height: Vec<f32>,
+    /// See [`Terrain::hilly`].
+    hilly: bool,
     /// Ground lower than this is under water: deep water is blocked, the
     /// rest is a ford.
     water_level: f32,
@@ -159,6 +164,12 @@ fn soft_stamp(ground: &gc_sim::Terrain) -> (u32, u32) {
     (ground.soaked(), ground.rubble_moves())
 }
 
+/// A tile no way crosses (see [`Terrain::cheapest`]).
+const NO_WAY: u32 = u32::MAX;
+/// How many tiles of open ground it goes round rather than cross one it
+/// shuns (see [`Terrain::way_round`]).
+const SHUNNED: u32 = 12;
+
 impl Terrain {
     /// An open plane `map_tiles` across (zero: unbounded), as tests use.
     pub fn open(map_tiles: u32) -> Terrain {
@@ -168,6 +179,7 @@ impl Terrain {
             cost: Vec::new(),
             clear: Vec::new(),
             height: Vec::new(),
+            hilly: false,
             water_level: f32::MIN,
             water_levels: Vec::new(),
             cover: Vec::new(),
@@ -197,6 +209,7 @@ impl Terrain {
             cost: nav.to_vec(),
             clear: vec![0; nav.len()],
             height: Vec::new(),
+            hilly: false,
             water_level: f32::MIN,
             water_levels: Vec::new(),
             cover: Vec::new(),
@@ -222,6 +235,9 @@ impl Terrain {
     pub fn with_heights(mut self, heights: Vec<f32>, water_level: f32) -> Terrain {
         let n = self.map_tiles as usize;
         if heights.len() == n * n && n > 0 {
+            let (lo, hi) =
+                (heights.iter()).fold((f32::MAX, f32::MIN), |(lo, hi), &h| (lo.min(h), hi.max(h)));
+            self.hilly = hi - lo > 2.0 * EYES;
             self.height = heights;
             self.water_level = water_level;
         }
@@ -649,6 +665,29 @@ impl Terrain {
         self.height[(y * n + x) as usize]
     }
 
+    /// Whether the ground rises and falls enough to hide anyone.
+    pub fn hilly(&self) -> bool {
+        self.hilly
+    }
+
+    /// Whether a hill stands between those at `a` and `b`, each with its
+    /// eyes so high above the ground (height units), so that neither sees
+    /// the other: the simulation's rule (`gc_sim::lines`), by the
+    /// minds' heights and without its trees.
+    pub fn hill_between(&self, (a, ea): (Vec2, i32), (b, eb): (Vec2, i32)) -> bool {
+        if self.height.is_empty() {
+            return false;
+        }
+        let rise = |p: Vec2| self.height(p).max(self.water_level_at(p));
+        let eyes = |e: i32| e as f32 / gc_sim::terrain::HEIGHT_UNITS as f32;
+        let (za, zb) = (rise(a) + eyes(ea), rise(b) + eyes(eb));
+        let n = a.distance(b).min(64.0) as i32;
+        (1..n).any(|k| {
+            let t = k as f32 / n as f32;
+            rise(a.lerp(b, t)) > za + (zb - za) * t
+        })
+    }
+
     /// Whether `p` is off the map or on ground no regiment crosses (a cliff
     /// or deep water).
     pub fn blocked(&self, p: Vec2) -> bool {
@@ -760,8 +799,6 @@ impl Terrain {
     /// clearing a path saves a longer way round. Empty when the cheapest
     /// way goes round, or there is no thicket or no way at all.
     pub fn thicket_on_way(&self, from: Vec2, to: Vec2, per_thicket: u32) -> Vec<(i32, i32)> {
-        use std::cmp::Reverse;
-        use std::collections::BinaryHeap;
         let n = self.map_tiles as i32;
         if self.side == 0 || self.under.is_empty() {
             return Vec::new();
@@ -777,7 +814,6 @@ impl Terrain {
         // Each tile's cost to step onto, in tenths of an open tile (none
         // where it can't be), read at its first cell as the walkable grid
         // has it; thicket at what it costs to clear.
-        const NO_WAY: u32 = u32::MAX;
         let step = |t: usize| {
             let (x, y) = self.tile_cell(t);
             let c = (y * self.side + x) as usize;
@@ -795,6 +831,71 @@ impl Terrain {
                 }
             }
         };
+        (self.cheapest(start, goal, step).into_iter())
+            .filter(|&t| thicket(t))
+            .map(|t| (t as i32 % n, t as i32 / n))
+            .collect()
+    }
+
+    /// The cheapest way from `from` to `to` where ground within so many
+    /// tiles of each of `shun` costs [`SHUNNED`] times as much: round them
+    /// where there is a way round, past them where there is none. Tile by
+    /// tile, the first after `from`; empty with no way at all.
+    pub fn way_round(&self, from: Vec2, to: Vec2, shun: &[(Vec2, f32)]) -> Vec<Vec2> {
+        let n = self.map_tiles as i32;
+        if self.side == 0 {
+            return Vec::new();
+        }
+        let tile = |p: Vec2| {
+            ((p.x.floor() as i32).clamp(0, n - 1) + (p.y.floor() as i32).clamp(0, n - 1) * n)
+                as usize
+        };
+        let mid = |t: usize| Vec2::new((t as i32 % n) as f32 + 0.5, (t as i32 / n) as f32 + 0.5);
+        let mut shunned = vec![false; (n * n) as usize];
+        for &(s, reach) in shun {
+            let r = reach.ceil() as i32;
+            for y in -r..=r {
+                for x in -r..=r {
+                    let p = s + Vec2::new(x as f32, y as f32);
+                    let t = tile(p);
+                    if self.inside(p, 0.5) && mid(t).distance(s) <= reach {
+                        shunned[t] = true;
+                    }
+                }
+            }
+        }
+        // (Where it stands and where it is going may be tight ground.)
+        let ends = [tile(from), tile(to)];
+        let step = |t: usize| {
+            if !ends.contains(&t) && !self.walkable(mid(t)) {
+                return NO_WAY;
+            }
+            let c = match self.cost(mid(t)) {
+                BLOCKED => OPEN,
+                c => c,
+            };
+            10 * u32::from(c) * if shunned[t] { SHUNNED } else { 1 }
+        };
+        let way = self.cheapest(ends[0], ends[1], step);
+        way.into_iter().map(mid).collect()
+    }
+
+    /// The cheapest way over tiles from `start` to `goal`, where `step` is
+    /// what stepping onto a tile costs, in tenths of an open tile (never
+    /// less than 10), [`NO_WAY`] where it can't be: `start` left out, and
+    /// empty with no way.
+    fn cheapest(&self, start: usize, goal: usize, step: impl Fn(usize) -> u32) -> Vec<usize> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let n = self.map_tiles as i32;
+        // (Each is asked for up to a dozen times. None costs nothing.)
+        let mut costs = vec![0u32; (n * n) as usize];
+        let mut step = |t: usize| {
+            if costs[t] == 0 {
+                costs[t] = step(t);
+            }
+            costs[t]
+        };
         // A*, guessing what is left as open ground the shortest way (no
         // step costs less).
         let (gx, gy) = (goal as i32 % n, goal as i32 / n);
@@ -802,8 +903,8 @@ impl Terrain {
             let (dx, dy) = ((x - gx).unsigned_abs(), (y - gy).unsigned_abs());
             10 * dx.max(dy) + 4 * dx.min(dy)
         };
-        let mut best = vec![u32::MAX; self.growth.len()];
-        let mut came = vec![u32::MAX; self.growth.len()];
+        let mut best = vec![u32::MAX; (n * n) as usize];
+        let mut came = vec![u32::MAX; (n * n) as usize];
         let mut todo = BinaryHeap::new();
         best[start] = 0;
         todo.push(Reverse((0u32, start)));
@@ -850,9 +951,7 @@ impl Terrain {
         let mut way = Vec::new();
         let mut t = goal;
         while t != start {
-            if thicket(t) {
-                way.push((t as i32 % n, t as i32 / n));
-            }
+            way.push(t);
             t = came[t] as usize;
         }
         way.reverse();
@@ -1012,6 +1111,27 @@ mod tests {
         assert_eq!(hedge(0..2).thicket_on_way(from, to, 4).len(), 3);
         // No thicket, no way: nothing.
         assert!(hedge(0..32).thicket_on_way(from, to, 12).is_empty());
+    }
+
+    #[test]
+    fn a_way_goes_round_what_it_shuns_and_past_it_where_it_must() {
+        let side = 64 * CELLS_PER_TILE as usize;
+        let ground = Terrain::new(&vec![OPEN; side * side], 64);
+        let (from, to) = (Vec2::new(5.5, 32.5), Vec2::new(58.5, 32.5));
+        let camp = Vec2::new(32.0, 32.0);
+        let near = |way: &[Vec2]| {
+            (way.iter())
+                .map(|p| p.distance(camp))
+                .fold(f32::MAX, f32::min)
+        };
+        let round = ground.way_round(from, to, &[(camp, 10.0)]);
+        assert!(near(&round) > 10.0, "{}", near(&round));
+        assert_eq!(round.last(), Some(&to));
+        // Shunned from edge to edge, it still gets there.
+        let past = ground.way_round(from, to, &[(camp, 40.0)]);
+        assert_eq!(past.last(), Some(&to));
+        // Nothing to shun: straight.
+        assert!(near(&ground.way_round(from, to, &[])) < 1.0);
     }
 
     /// A 16-tile map: tile (5, 5) half ford and half deep, tile (6, 5)

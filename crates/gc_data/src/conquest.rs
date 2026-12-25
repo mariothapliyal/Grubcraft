@@ -22,7 +22,7 @@ pub const RESEARCH_PATH: &str = "data/research";
 pub const BUILDING_SCHEMA: u32 = 18;
 /// Bump whenever [`ConquestUnitRecord`]'s layout or meaning changes (or
 /// [`crate::UNIT_SCHEMA`], whose record it holds).
-pub const CONQUEST_UNIT_SCHEMA: u32 = 10;
+pub const CONQUEST_UNIT_SCHEMA: u32 = 11;
 /// Bump whenever [`PowerRecord`]'s layout or meaning changes.
 pub const POWER_SCHEMA: u32 = 4;
 /// Bump whenever [`ResearchRecord`]'s layout or meaning changes.
@@ -376,7 +376,7 @@ const UNIT_FLAGS: u16 = (1 << 15) - 1;
 /// [`ConquestUnitRecord::kit`]'s low byte: which siege engine a unit is
 /// (schema 9, docs/48-siege.md, "The siege kit").
 pub const PIECE_NONE: u8 = 0;
-/// A roofed ram that hits only buildings.
+/// A ram that hits only buildings.
 pub const PIECE_RAM: u8 = 1;
 /// A siege tower that docks at a raised wall for foot to cross.
 pub const PIECE_TOWER: u8 = 2;
@@ -1015,7 +1015,7 @@ mod tests {
         // Changing these means bumping the schemas.
         assert_eq!(size_of::<BuildingRecord>(), 72);
         assert_eq!(align_of::<BuildingRecord>(), 4);
-        assert_eq!(size_of::<ConquestUnitRecord>(), 112);
+        assert_eq!(size_of::<ConquestUnitRecord>(), 116);
         assert_eq!(align_of::<ConquestUnitRecord>(), 4);
         assert_eq!(size_of::<PowerRecord>(), 48);
         assert_eq!(align_of::<PowerRecord>(), 4);

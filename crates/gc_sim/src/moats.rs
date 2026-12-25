@@ -205,7 +205,7 @@ impl Structures {
         self.moat_ice = ice;
         for (feet, on) in [(open, false), (shut, true)] {
             if !feet.is_empty() {
-                nav.set_built_all(&feet, on, regs);
+                nav.freeing(true, |nav| nav.set_built_all(&feet, on, regs));
             }
         }
         self.moat_room = room;

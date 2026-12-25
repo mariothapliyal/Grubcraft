@@ -36,6 +36,7 @@ use std::path::Path;
 use gc_fixed::FxVec2;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
 use gc_sim::companies::{CompanyKind, CompanySetup, MAX_COMPANIES, MAX_ROSTER};
+use gc_sim::council::{HostSetup, MAX_HOST};
 use gc_sim::gut_fog::{GutFogLevel, GutFogSetup, MAX_LOW};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
@@ -72,6 +73,13 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 83: 81 and 82 together (the first file format with both);
+/// - 82: a unit's tricks may pass 32 bits (nothing to read in older files;
+///   82 itself has no war council hosts);
+/// - 81: the Siege war council's order (command tag 78) and the hosts it
+///   brings (read as none; `gc_sim::council`);
+/// - 80: the order to leave a wall (command tag 77; nothing to read in
+///   older files);
 /// - 79: earth banks and channels, two new roles in the building table
 ///   (nothing to read in older files);
 /// - 78: what a match can research (read as none; `gc_sim::research`) and
@@ -166,7 +174,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 79;
+pub const FORMAT: u16 = 83;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -330,6 +338,8 @@ pub struct SiegeRecord {
     pub dams: Vec<DamSetup>,
     /// The ramp sites (format 75 on).
     pub ramps: Vec<RampSetup>,
+    /// The war council's hosts (format 81 on).
+    pub hosts: Vec<HostSetup>,
 }
 
 impl SiegeRecord {
@@ -346,6 +356,7 @@ impl SiegeRecord {
             ways: &self.ways,
             dams: &self.dams,
             ramps: &self.ramps,
+            hosts: &self.hosts,
         }
     }
 
@@ -433,6 +444,11 @@ impl SiegeRecord {
             tile(w, k.foot);
             tile(w, k.top);
         }
+        w.var(self.hosts.len() as u64);
+        for k in &self.hosts {
+            w.u8(k.owner);
+            w.var(u64::from(k.unit));
+        }
     }
 
     fn read(r: &mut Reader, format: u16) -> Option<SiegeRecord> {
@@ -497,6 +513,7 @@ impl SiegeRecord {
             ways: Vec::new(),
             dams: Vec::new(),
             ramps: Vec::new(),
+            hosts: Vec::new(),
         };
         if format >= 73 {
             record.read_beats(r)?;
@@ -514,6 +531,18 @@ impl SiegeRecord {
                     Some(RampSetup {
                         foot: tile(r)?,
                         top: tile(r)?,
+                    })
+                })
+                .collect::<Option<_>>()?;
+        }
+        // (82 was the fog branch's, before the two met.)
+        if format == 81 || format >= 83 {
+            let n: usize = r.var_as().filter(|&n| n <= MAX_HOST)?;
+            record.hosts = (0..n)
+                .map(|_| {
+                    Some(HostSetup {
+                        owner: r.u8()?,
+                        unit: r.var_as()?,
                     })
                 })
                 .collect::<Option<_>>()?;
@@ -837,7 +866,7 @@ impl ConquestRecord {
         }
         let research = if format >= 78 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_RESEARCH)?;
-            let mut research = Vec::with_capacity(n.min(r.remaining()));
+            let mut research = Vec::with_capacity(r.room_for(n));
             for _ in 0..n {
                 research.push(r.study()?.sanitized());
             }
@@ -847,7 +876,7 @@ impl ConquestRecord {
         };
         let camps = if format >= 64 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_CAMPS)?;
-            let mut camps = Vec::with_capacity(n.min(r.remaining()));
+            let mut camps = Vec::with_capacity(r.room_for(n));
             for _ in 0..n {
                 let at = r.vec()?;
                 let mut creeps = [None; MAX_CAMP_REGIMENTS];
@@ -871,7 +900,7 @@ impl ConquestRecord {
         };
         let hamlets = if format >= 65 {
             let n: usize = r.var_as().filter(|&n| n <= MAX_HAMLETS)?;
-            let mut hamlets = Vec::with_capacity(n.min(r.remaining()));
+            let mut hamlets = Vec::with_capacity(r.room_for(n));
             for _ in 0..n {
                 let at = r.vec()?;
                 let kind = HamletKind::from_u8(r.u8()?)?;
@@ -1707,14 +1736,14 @@ impl Replay {
     /// `info` is the info block, for format 10 and later; older formats
     /// have it at the start of the body.
     fn read_body(r: &mut Reader, format: u16, info: Option<Info>) -> Option<Replay> {
-        // Counts are checked against the bytes left before allocating.
+        // Counts are checked before allocating (see `Reader::room_for`).
         let mut info = match info {
             Some(info) => info,
             None => Replay::read_head(r, format)?,
         };
         let map_tiles = info.map_tiles;
         let n: usize = r.var_as()?;
-        let mut units = Vec::with_capacity(n.min(r.remaining()));
+        let mut units = Vec::with_capacity(r.room_for(n));
         for _ in 0..n {
             units.push(r.stats()?);
         }
@@ -1792,7 +1821,7 @@ impl Replay {
             info.ticks = r.var_as()?;
         }
         let n: usize = r.var_as()?;
-        let mut turns = Vec::with_capacity(n.min(r.remaining()));
+        let mut turns = Vec::with_capacity(r.room_for(n));
         let mut tick = 0u32;
         for i in 0..n {
             let delta: u32 = r.var_as()?;
@@ -1801,14 +1830,14 @@ impl Replay {
             }
             tick = tick.checked_add(delta)?;
             let count: usize = r.var_as()?;
-            let mut commands = Vec::with_capacity(count.min(r.remaining()));
+            let mut commands = Vec::with_capacity(r.room_for(count));
             for _ in 0..count {
                 commands.push(r.command()?);
             }
             turns.push((tick, commands));
         }
         let n: usize = r.var_as()?;
-        let mut checkpoints = Vec::with_capacity(n.min(r.remaining()));
+        let mut checkpoints = Vec::with_capacity(r.room_for(n));
         let mut tick = 0u32;
         for _ in 0..n {
             tick = tick.checked_add(r.var_as()?)?;
@@ -1910,7 +1939,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
     let build = text(r)?;
     let data_hash = r.u64()?;
     let n: usize = r.var_as()?;
-    let mut players = Vec::with_capacity(n.min(r.remaining()));
+    let mut players = Vec::with_capacity(r.room_for(n));
     for _ in 0..n {
         let name = text(r)?;
         let color = r.bytes()?.try_into().ok()?;
@@ -1950,7 +1979,7 @@ fn read_header(r: &mut Reader, format: u16) -> Option<Header> {
     let mut unit_names = Vec::new();
     if format >= 15 {
         let n: usize = r.var_as()?;
-        unit_names.reserve(n.min(r.remaining()));
+        unit_names.reserve(r.room_for(n));
         for _ in 0..n {
             unit_names.push(text(r)?);
         }
@@ -2916,6 +2945,7 @@ mod tests {
             }],
             dams: Vec::new(),
             ramps: Vec::new(),
+            hosts: vec![HostSetup { owner: 1, unit: 3 }],
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));

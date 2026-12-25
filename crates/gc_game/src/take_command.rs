@@ -1331,10 +1331,13 @@ impl Running {
             }
             _ => None,
         };
+        // A Siege's title stands over the hero's panel.
+        let mut over = Vec::new();
         if let Some(panel) = panel {
-            let mut over = Vec::new();
             gc_ui::hero::draw(&mut self.hud.draw, screen.1, &panel, &mut over);
         }
+        let foot = over.first().map_or(screen.1 * 88 / 100, |r| r.y - 16);
+        self.titles.draw(&mut self.hud.draw, screen, foot);
         if falling {
             self.draw_alert_text(screen, FALLEN_LINE);
         }

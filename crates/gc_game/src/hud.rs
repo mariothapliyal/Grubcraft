@@ -32,6 +32,7 @@ use crate::ledger::Ledger;
 use crate::objectives::ThroneSeen;
 use crate::past::Winding;
 use crate::selection;
+use crate::standard_ui::regiment_notes;
 use crate::tracks::Eyes;
 use crate::{Running, from_fx_vec, fx_vec, sounds};
 use gc_match::battle::party_name;
@@ -75,6 +76,19 @@ pub enum Armed {
     /// Conquest: the ground a rumour from this hamlet (its number) is
     /// bought for, chosen by a left-click.
     Rumour(u8),
+    /// A Siege: the place this move of the war council (its number) is
+    /// called at.
+    Council(u8),
+}
+
+impl Armed {
+    /// Whether a right click only puts it down, ordering nothing.
+    pub fn put_down_by_right_click(self) -> bool {
+        matches!(
+            self,
+            Armed::Power(_) | Armed::Wall(..) | Armed::Rumour(_) | Armed::Council(_)
+        )
+    }
 }
 
 /// Slots of the command grid, row by row (docs/08-ui-ux.md#screen-layout-1080p-reference).
@@ -196,8 +210,12 @@ struct Readout {
 /// Everything the HUD keeps between frames.
 #[derive(Default)]
 pub struct HudState {
+    /// Whether your wall's first gap has been told of.
+    pub(crate) gap_told: bool,
     /// The news feed, the objective banners and the refusal line.
     pub(crate) news: Feed,
+    /// The war council's buttons, in a Siege.
+    pub(crate) council: gc_ui::council::Council,
     /// What this side has finished, to tell of the next.
     pub(crate) ledger: Ledger,
     pub(crate) throne: ThroneSeen,
@@ -354,6 +372,7 @@ impl HudState {
     pub fn release_buttons(&mut self) {
         self.hud = Hud::default();
         self.news.hide();
+        self.council.hide();
         self.input = HudInput::default();
         self.left_held = false;
         self.right_held = false;
@@ -369,7 +388,7 @@ impl HudState {
     }
 
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
-        self.hud.wants(screen, mouse) || self.news.wants(mouse)
+        self.hud.wants(screen, mouse) || self.news.wants(mouse) || self.council.wants(mouse)
     }
 
     /// The islands at the screen's foot, as last drawn.
@@ -392,6 +411,7 @@ impl HudState {
     pub fn forget_news(&mut self) {
         self.news = Feed::default();
         self.ledger = Ledger::default();
+        self.gap_told = false;
         self.throne = ThroneSeen::default();
     }
 
@@ -696,6 +716,7 @@ impl Running {
                 .map_or(&[], |u| abilities_of(self.units.name(u))),
             // Filled in where the panel is built, which holds the line.
             research: "",
+            notes: &[],
         };
         Some((name, selection))
     }
@@ -729,8 +750,11 @@ impl Running {
         const CAMP: u64 = 1 << 63;
         const ITEM: u64 = 1 << 62;
         const HAMLET: u64 = 1 << 61;
+        const HOLDING: u64 = 1 << 55;
         const SITE: u64 = 1 << 60;
         const TITAN: u64 = 1 << 59;
+        const LAST_SEEN: u64 = 1 << 57;
+        const STANDARD: u64 = 1 << 58;
         const VILLAGER: u64 = 1 << 56;
         if !self.can_hover_world() {
             return None;
@@ -762,6 +786,12 @@ impl Running {
                 lines,
             ));
         }
+        if let Some((id, title, lines)) = self.last_seen_tip(p) {
+            return Some((LAST_SEEN | u64::from(id), title, lines));
+        }
+        if let Some((k, title, lines)) = self.holding_tip(p) {
+            return Some((HOLDING | k as u64, title, lines));
+        }
         if let Some((id, name, lines)) = self.villager_tip(p) {
             return Some((VILLAGER | id, name, lines));
         }
@@ -777,6 +807,9 @@ impl Running {
         }
         if let Some((id, title, lines)) = self.titan_tip_at(p) {
             return Some((TITAN | id, title, lines));
+        }
+        if let Some((id, title, lines)) = self.standard_tip_at(p) {
+            return Some((STANDARD | id, title, lines));
         }
         if let Some(tip) = self.node_tip(p, &seen) {
             return Some(tip);
@@ -800,7 +833,7 @@ impl Running {
 
     /// The seep or vein at `p`: what it is, what it gives and how to get it.
     fn node_tip(&self, p: Vec2, seen: &dyn Fn(Vec2) -> bool) -> Option<(u64, String, Vec<String>)> {
-        const NODE: u64 = 1 << 57;
+        const NODE: u64 = 1 << 54;
         const REACH: f32 = 2.5;
         let n = (self.world.economy()?.nodes())
             .filter(|n| seen(crate::from_fx_vec(n.at)))
@@ -829,7 +862,7 @@ impl Running {
     /// The tracks on the ground under the mouse, for their tooltip: the
     /// last thing asked, after regiments, buildings and everything else.
     fn tracks_under_cursor(&self) -> Option<(u64, String, Vec<String>)> {
-        const TRACKS: u64 = 1 << 58;
+        const TRACKS: u64 = 1 << 53;
         if !self.can_hover_world()
             || self.hud.armed.is_some()
             || self.pick_building(|_| true).is_some()
@@ -1166,6 +1199,7 @@ impl Running {
         let mut plates = std::mem::take(&mut self.hud.plates);
         let hovered = hover.map(|(h, _)| h);
         self.unit_plates(view_proj, screen, open, hovered, &picked, &mut plates);
+        self.last_seen_plates(view_proj, screen, open, &mut plates);
         self.hud.picked = picked;
         let bare =
             |h: gc_sim::RegimentHandle| plates.binary_search_by_key(&h.index, |p| p.id).is_err();
@@ -1219,6 +1253,14 @@ impl Running {
         let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));
         // A dam of yours: its reservoir lines.
         let dam_lines = self.dam_lines();
+        // How far gone the selected wall tile is.
+        let wear = picked_structure
+            .and_then(|h| self.world.structures()?.get(h))
+            .and_then(|s| {
+                let own = s.owner == self.sandbox.side;
+                let grown = self.buildings.is_grown(s.building);
+                crate::wall_hold::wear_words(s.wear, own, grown)
+            });
         // What a selected building of yours trains.
         let makes = picked_structure
             .and_then(|h| self.world.structures()?.get(h))
@@ -1237,13 +1279,17 @@ impl Running {
             (s.owner == self.sandbox.side).then(|| (self.study_title(item), percent))
         });
         // What a lone regiment's side has studied.
-        let studied = match self.focused().as_slice() {
-            &[h] => (self.world.regiments.get(h))
-                .filter(|r| r.owner == self.sandbox.side)
-                .map(|r| studied_by(&self.world, &self.data, r))
-                .unwrap_or_default(),
-            _ => String::new(),
+        let lone = match self.focused().as_slice() {
+            &[h] => self.world.regiments.get(h),
+            _ => None,
         };
+        let studied = lone
+            .filter(|r| r.owner == self.sandbox.side)
+            .map(|r| studied_by(&self.world, &self.data, r))
+            .unwrap_or_default();
+        let lone_notes = lone
+            .map(|r| regiment_notes(&self.world, &self.units, &r))
+            .unwrap_or_default();
         // The hero that F6 would play from its own eye.
         let playable = (self.hero_selected()).filter(|_| {
             self.menu.settings().hero_view && !self.in_person() && self.watching.is_none()
@@ -1252,7 +1298,10 @@ impl Running {
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
         if self.selected.regiments().is_empty()
-            && !matches!(hud.armed, Some(Armed::Power(_) | Armed::Rumour(_)))
+            && !matches!(
+                hud.armed,
+                Some(Armed::Power(_) | Armed::Rumour(_) | Armed::Council(_))
+            )
         {
             hud.armed = None;
         }
@@ -1405,7 +1454,8 @@ impl Running {
                 | Armed::Fell
                 | Armed::Dump
                 | Armed::Power(_)
-                | Armed::Rumour(_),
+                | Armed::Rumour(_)
+                | Armed::Council(_),
             )
             | None => {}
         }
@@ -1425,11 +1475,8 @@ impl Running {
                         _ => None,
                     };
                     let mut tip = blurb.map_or(look, String::as_str);
-                    if matches!(
-                        card.slots[i],
-                        Some(Action::Evolve(_) | Action::Spillway | Action::Research(_))
-                    ) || matches!(card.slots[i], Some(Action::CallOff) if !card_tips[i].is_empty())
-                    {
+                    // What was worked out for this very button comes first.
+                    if !card_tips[i].is_empty() {
                         tip = &card_tips[i];
                     }
                     if let Some(Action::Lay(b)) = card.slots[i]
@@ -1613,6 +1660,7 @@ impl Running {
                         .then_some(s.gate)
                         .flatten()
                         .map(|m| (crate::conquest_card::gate_line(m), gate_now(s.open))),
+                    wear: wear.as_ref().map(|(head, line)| (*head, line.as_str())),
                     dam: dam_lines
                         .as_ref()
                         .filter(|_| mine)
@@ -1642,8 +1690,12 @@ impl Running {
         }
         let over_field = hud.draw.quads.len();
         // The regiment the mouse rests on: its card, after the delay.
-        let hover_studied = (hover.and_then(|(h, _)| self.world.regiments.get(h)))
+        let hovered = hover.and_then(|(h, _)| self.world.regiments.get(h));
+        let hover_studied = hovered
             .map(|r| studied_by(&self.world, &self.data, r))
+            .unwrap_or_default();
+        let hover_notes = hovered
+            .map(|r| regiment_notes(&self.world, &self.units, &r))
             .unwrap_or_default();
         let hover_card = hover.and_then(|(h, enemy)| {
             let r = self.world.regiments.get(h)?;
@@ -1663,6 +1715,7 @@ impl Running {
                 state: card_state(r.morale),
                 why: f.why,
                 studied: &hover_studied,
+                notes: &hover_notes,
             })
         });
         // A hamlet's parley buttons go over the grid's first row.
@@ -1716,6 +1769,7 @@ impl Running {
                 name,
                 shapes: &shape_chips,
                 research: &studied,
+                notes: &lone_notes,
                 ..*s
             }),
             help: hud.help.then_some(HelpScroll {
@@ -1768,6 +1822,7 @@ impl Running {
                             | Armed::AttackMove
                             | Armed::Power(_)
                             | Armed::Cast(_)
+                            | Armed::Council(_)
                     )
                 ),
             },
@@ -1830,6 +1885,7 @@ impl Running {
         self.hud.power_details = power_details;
         // What to click for a power being aimed, else the ride's way out.
         let hint = (self.power_hint())
+            .or_else(|| self.council_hint())
             .or_else(|| self.rumour_hint())
             .or_else(|| self.ride_hint())
             .or_else(|| self.place_hint())
@@ -1842,11 +1898,24 @@ impl Running {
         let hint = hint.map(|text| self.draw_hint(screen, &text, 0));
         let big_map = self.hud.hud.big_map();
         let coach = self.draw_coach(screen, big_map, coach_buttons);
-        let siege = self.draw_siege_panel(screen);
+        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
+        let council_input = HudInput {
+            mouse: if log_has_mouse || hud_has_mouse {
+                NOWHERE
+            } else {
+                cursor
+            },
+            ..input
+        };
+        let before = self.hud.draw.quads.len();
+        let siege = self.draw_siege_panel(screen, council_input);
+        // Under the rest of the HUD (the help, the large map, hover cards),
+        // which takes the mouse where it covers the panel.
+        self.hud.draw.tuck(before, over_field);
+        self.hud.council.draw_tip(&mut self.hud.draw);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
         avoid.extend([hint, coach, siege, vote].into_iter().flatten());
-        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
         let news_input = HudInput {
             mouse: if hud_has_mouse { NOWHERE } else { cursor },
             ..input
@@ -1872,9 +1941,20 @@ impl Running {
                 gc_ui::hud::draw_chevrons(draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
             }
         }
-        let marks = draw.quads.len() - before;
-        draw.quads.rotate_right(marks);
+        let marks = draw.tuck(before, 0);
         self.hud.plates = plates;
+        // A Siege's title, lower left, clear of the minimap and the
+        // button over it.
+        let foot = (self.hud.hud.islands().iter())
+            .filter(|r| r.x < screen.0 / 3 && r.y > screen.1 / 2)
+            .map(|r| r.y)
+            .min()
+            .unwrap_or(screen.1 * 88 / 100);
+        let draw = &mut self.hud.draw;
+        let before = draw.quads.len();
+        self.titles.draw(draw, screen, foot - 68);
+        // Over the plates and under all of the HUD, its tooltips above all.
+        draw.tuck(before, marks);
         let asked = self.hud.draw.quads.len() + self.hud.draw.dropped;
         self.hud.quad_peak = self.hud.quad_peak.max(asked);
         if self.hud.draw.dropped > 0 && !self.hud.drop_told {
@@ -1932,9 +2012,7 @@ impl Running {
         let mut events = Vec::new();
         (self.hud.news).frame(&mut self.hud.draw, input, view, &mut events);
         if !self.hud.news.log_open() {
-            let quads = &mut self.hud.draw.quads;
-            let n = quads.len() - before;
-            quads[over_field..].rotate_right(n);
+            self.hud.draw.tuck(before, over_field);
         }
         for e in events {
             match e {
@@ -2105,10 +2183,7 @@ impl Running {
             return;
         }
         // As on the field, it puts an aimed order down.
-        let aimed = matches!(
-            self.hud.armed,
-            Some(Armed::Power(_) | Armed::Wall(..) | Armed::Rumour(_))
-        );
+        let aimed = self.hud.armed.is_some_and(Armed::put_down_by_right_click);
         self.hud.armed = None;
         if !aimed {
             self.hud.map_aim = Some(at);
@@ -2440,6 +2515,7 @@ impl Running {
             Armed::Clear | Armed::Fell => return self.finish_clearing(),
             Armed::Dump => return self.finish_dumping(),
             Armed::Power(power) => return self.finish_power(power),
+            Armed::Council(_) => return self.finish_council(),
             Armed::Cast(ability) => return self.finish_cast(ability),
             Armed::Rumour(k) => return self.finish_rumour(usize::from(k)),
             Armed::Move => match self.ground_under_cursor() {
@@ -3170,10 +3246,10 @@ fn gate_now(open: bool) -> &'static str {
 }
 
 /// The tooltip of a wall on the build menu (it replaces a building's).
-const WALL_TIP: &str = "Draw this wall: click its start, then click each end or bend, a tile at a time. Right-click ends it; Shift locks 15-degree steps. B plans it as a blueprint, paid as workers build it; O draws a ring. The worker clears trees in its way first; red tiles are left out.";
+const WALL_TIP: &str = "Draw this wall: click its start, then click each end or bend, a tile at a time. Right-click ends it. Ends snap to cliffs; Shift locks 15-degree steps, no snap. B plans a blueprint; O draws a ring with gate and tower spots. The worker clears trees in its way first; red tiles are left out.";
 /// The Light Curtain's and the Resin Ridge's tips say what is different.
-const WALL_TIP_PASS: &str = "Draw this wall: click its start, then each end or bend. Your own troops walk through it; it drops when power fails. Right-click ends it; Shift locks 15-degree steps. B plans a blueprint; O draws a ring. Trees in its way are cleared first; red tiles are left out.";
-const WALL_TIP_GROWN: &str = "Draw this wall: click its start, then each end or bend. It grows on its own along your root-veins, with no Gnawer; red tiles (off the veins, rock, trees) are left out. Right-click ends it; Shift locks 15-degree steps. O draws a ring.";
+const WALL_TIP_PASS: &str = "Draw this wall: click its start, then each end or bend. Your own troops walk through it; it drops when power fails. Right-click ends it. Ends snap to cliffs; Shift stops that. B plans a blueprint; O draws a ring. Trees in its way are cleared first; red tiles are left out.";
+const WALL_TIP_GROWN: &str = "Draw this wall: click its start, then each end or bend. It grows on its own along your root-veins, with no Gnawer; red tiles (off the veins, rock, trees) are left out. Right-click ends it. Ends snap to cliffs; Shift stops that. O draws a ring.";
 
 /// The build-menu tooltip of a bridge.
 const DAM_TIP: &str = "Dam: drawn straight across a river with a ford. Holds a reservoir that drowns the fords and low ground upstream; open the spillway ({ArmyShape}) to send a flood downstream. Breaks if a tile over the river falls.";
@@ -3201,7 +3277,7 @@ fn wall_tip(flags: u16) -> &'static str {
 }
 
 /// The tooltip of a gate's upgrade button.
-const GATEHOUSE_TIP: &str = "Raise the gate to a gatehouse: archers or foot can man its top. It goes up on its own, and the door keeps working.";
+const GATEHOUSE_TIP: &str = "Raise the gate to a gatehouse: foot and archers can man its top in two ranks. It goes up on its own, and the door keeps working.";
 
 /// The picture and tooltip line of a Conquest card slot.
 fn card_look(action: Option<Action>) -> (Icon, &'static str) {
@@ -3247,6 +3323,8 @@ fn card_look(action: Option<Action>) -> (Icon, &'static str) {
         Some(Action::Evolve(_)) => (Icon::Ultimate, ""),
         // Its own line is the card's tip (see the card's loop above).
         Some(Action::Spillway) => (Icon::Flag, ""),
+        // Its own line is the card's tip (see the card's loop above).
+        Some(Action::LeaveWall) => (Icon::FallBack, ""),
         // Its own line is the card's tip (see the card's loop above).
         Some(Action::Research(_)) => (Icon::Book, ""),
         Some(Action::CallOff) => (
@@ -3538,8 +3616,8 @@ mod tests {
                 continue;
             }
             // Every troop whose ability works by itself has it named.
-            // The bits from `ARMOURED` up say what it is, not what it does.
-            let works = stats.tricks & (gc_sim::tricks::ARMOURED - 1);
+            // The `TARGETS` bits say what it is, not what it does.
+            let works = stats.tricks & !gc_sim::tricks::TARGETS;
             assert!(
                 works == 0 || !abilities_of(u.name()).is_empty(),
                 "{}",

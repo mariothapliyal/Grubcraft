@@ -77,7 +77,10 @@ sees last tick's.
 - `walls.rs`: drawn wall lines, `line_tiles`, `wither` (cut-off living walls). `drawn.rs`: their geometry.
 - `gates.rs`: `GateMode`, `Door { own, others }`, `work_gates`. `towers.rs`: targets, focus, shots, quirks.
 - `manning.rs`: `Hold` with `Phase::{Going, Climbing, Holding}`, ladders, docks of siege towers,
-  `come_down`, `fall`. A regiment up there has `Regiments::on_wall` set.
+  `come_down`, `fall`. A regiment up there has `Regiments::on_wall` set. `manning/along.rs`: fighting
+  along a walkway and winching a gate from inside. `manning/withdraw.rs`: `Command::LeaveWall`, a whole
+  wall falling back with its gate shut behind the last man.
+- `breaches.rs`: `Wear`, the steps a wall tile weakens in, and the gap foot squeeze through.
 - `towns.rs`: does a ring of walls and cliffs close round the main building. `twists.rs`: wall quirks.
 - `traps.rs`, `fieldworks.rs`: hidden traps, stakes, barricades. `blueprints.rs`: planned walls.
 - `bridges.rs`, `ramps.rs`: tiles that open ground. `clearing.rs`: felling and grubbing out.
@@ -97,6 +100,7 @@ sees last tick's.
 
 ### Siege
 - `siege.rs` (`Siege`, holdings, beats, war chest, `siege_allows`), `siege_kit.rs` (engines),
+  `council.rs` (the war council's great moves, `Command::Council`),
   `siege_beats.rs` (beacons, hidden ways, dam holdings). Most kit rules apply only in a Siege: the engines
   are given to combat by `World::siege`, so a Clans Battering Ram in plain Conquest is an ordinary Siege-class unit.
 

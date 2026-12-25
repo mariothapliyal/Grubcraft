@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use gc_ai::perception::v2;
 use gc_sim::economy::{GRUB_LOAD, MARROW_LOAD};
 use gc_sim::events::{Event, VolleyId};
-use gc_sim::structures::StructureHandle;
+use gc_sim::structures::{Role, StructureHandle};
 use gc_sim::{MAX_PARTIES, PlayerId, RegimentHandle, TICKS_PER_SECOND, UnitId, World};
 use glam::Vec2;
 
@@ -194,6 +194,61 @@ struct Last {
     foe: Option<RegimentHandle>,
 }
 
+/// Something a Siege would be told by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiegeFact {
+    /// Holding `holding` was taken `by`, `from` whoever held it.
+    Taken {
+        holding: u8,
+        by: PlayerId,
+        from: Option<PlayerId>,
+    },
+    /// The first stretch of a defender's wall felled, at this tile.
+    Breach {
+        at: (i32, i32),
+    },
+    /// The first defender's gate felled, at this tile.
+    GateDown {
+        at: (i32, i32),
+    },
+    BeaconLit,
+    ReliefCame {
+        regiments: u8,
+    },
+    WayFound,
+    ActFallen {
+        act: u8,
+    },
+    /// The attackers first reached the last objective.
+    KeepEntered,
+    /// The clock ran out with them in it.
+    LastMinute,
+}
+
+/// A [`SiegeFact`] and the tick it happened on, from the start of the match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SiegeMoment {
+    pub tick: u32,
+    pub fact: SiegeFact,
+}
+
+/// One of a defender's walls or gates as the Siege began: a felled one is
+/// gone from the world by the time it is told.
+#[derive(Clone, Copy)]
+struct Work {
+    handle: StructureHandle,
+    gate: bool,
+    at: (i32, i32),
+}
+
+/// Seconds left on a clock ending at battle tick `end`, at a verdict
+/// given `since` ticks before battle tick `now`; `None` with no clock or
+/// none left.
+fn clock_left(end: Option<u32>, now: u32, since: u32) -> Option<u32> {
+    let left = end?.checked_sub(now.saturating_sub(since))?;
+    (left > 0).then_some(left / TICKS_PER_SECOND)
+}
+
 /// Ticks in one of the slots a player's income is kept in, a minute's worth.
 const RATE_SLOT: u32 = 5 * TICKS_PER_SECOND;
 const RATE_SLOTS: usize = 12;
@@ -262,6 +317,13 @@ pub struct Chronicle {
     now: Vec<Option<Last>>,
     /// Soldiers each regiment lost this tick to volleys, by handle.
     shot: Vec<(RegimentHandle, u32)>,
+    /// A Siege's moments, in the order they happened.
+    siege: Vec<SiegeMoment>,
+    /// The defenders' walls and gates, once listed.
+    works: Option<Vec<Work>>,
+    /// Set once the Siege is decided, which ends its moments: the seconds
+    /// that were then left on its clock, if it had any to run.
+    decided: Option<Option<u32>>,
     fallen: Vec<FallenRegiment>,
     heroes: Vec<HeroDeeds>,
     happenings: Vec<Happening>,
@@ -310,12 +372,95 @@ impl Chronicle {
             });
         }
         self.read_events(world, tick);
+        self.read_siege(world, tick);
         self.note_happenings(world, tick);
         std::mem::swap(&mut self.last, &mut self.now);
         self.close_quiet(tick);
         if tick > 0 && tick.is_multiple_of(SAMPLE_SECS * TICKS_PER_SECOND) {
             self.sample(world, tick);
         }
+    }
+
+    /// A Siege's moments of this tick.
+    fn read_siege(&mut self, world: &World, tick: u32) {
+        let Some(view) = world.siege_view() else {
+            return;
+        };
+        if self.decided.is_some() {
+            return;
+        }
+        // The deciding tick is still read; nothing after it is.
+        if let Some(v) = world.verdict() {
+            let clock = view.clock_end.filter(|_| !view.extra_time);
+            let since = tick.saturating_sub(v.tick);
+            self.decided = Some(clock_left(clock, world.battle_ticks(), since));
+        }
+        let works = self.works.get_or_insert_with(|| {
+            let Some(structures) = world.structures() else {
+                return Vec::new();
+            };
+            let buildings = structures.buildings();
+            (structures.iter())
+                .filter(|s| view.defends(s.owner))
+                .filter_map(|s| {
+                    let gate = s.gate.is_some();
+                    let wall = buildings
+                        .get(usize::from(s.building))
+                        .is_some_and(|b| b.role == Role::Wall);
+                    (gate || wall).then_some(Work {
+                        handle: s.handle,
+                        gate,
+                        at: s.tile,
+                    })
+                })
+                .collect()
+        });
+        let told =
+            |list: &[SiegeMoment], same: fn(&SiegeFact) -> bool| list.iter().any(|m| same(&m.fact));
+        for e in world.events() {
+            let fact = match *e {
+                Event::HoldingTaken { holding, by, from } => SiegeFact::Taken { holding, by, from },
+                Event::Fallen { structure } => {
+                    let Some(w) = works.iter().find(|w| w.handle == structure) else {
+                        continue;
+                    };
+                    let at = w.at;
+                    if w.gate {
+                        if told(&self.siege, |f| matches!(f, SiegeFact::GateDown { .. })) {
+                            continue;
+                        }
+                        SiegeFact::GateDown { at }
+                    } else {
+                        if told(&self.siege, |f| matches!(f, SiegeFact::Breach { .. })) {
+                            continue;
+                        }
+                        SiegeFact::Breach { at }
+                    }
+                }
+                Event::BeaconLit { .. } => SiegeFact::BeaconLit,
+                Event::ReliefCame { regiments, .. } => SiegeFact::ReliefCame { regiments },
+                Event::WayFound { .. } => SiegeFact::WayFound,
+                Event::ActFallen { act } => SiegeFact::ActFallen { act },
+                Event::LastMinute => SiegeFact::LastMinute,
+                _ => continue,
+            };
+            self.siege.push(SiegeMoment { tick, fact });
+        }
+        if !told(&self.siege, |f| matches!(f, SiegeFact::KeepEntered)) && world.in_the_keep() {
+            let fact = SiegeFact::KeepEntered;
+            self.siege.push(SiegeMoment { tick, fact });
+        }
+    }
+
+    /// Seconds left on a decided Siege's clock when it was decided, if it
+    /// had a clock that had not run out.
+    pub fn siege_left(&self) -> Option<u32> {
+        self.decided.flatten()
+    }
+
+    /// A Siege's moments, in the order they happened.
+    pub fn siege_moments(&self) -> &[SiegeMoment] {
+        &self.siege
     }
 
     /// The Grub and Marrow player `p` takes in a minute, going by the last
@@ -718,6 +863,17 @@ fn gathering(army: &[(Vec2, f32)]) -> Option<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clock_left_is_what_it_was_at_the_verdict() {
+        let s = TICKS_PER_SECOND;
+        assert_eq!(clock_left(Some(100 * s), 60 * s, 0), Some(40));
+        // Read later, it is no different.
+        assert_eq!(clock_left(Some(100 * s), 90 * s, 30 * s), Some(40));
+        assert_eq!(clock_left(Some(100 * s), 100 * s, 0), None);
+        assert_eq!(clock_left(Some(100 * s), 130 * s, 0), None);
+        assert_eq!(clock_left(None, 60 * s, 0), None);
+    }
 
     #[test]
     fn an_army_is_its_biggest_gathering() {

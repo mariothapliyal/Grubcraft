@@ -6,7 +6,7 @@
 # Hashes are XXH3-128.
 manifest = 1
 baker = gc_sfx 2
-clips = 100
+clips = 112
 sources = synthesised; battle cries from assets-src/voices
-bank = 843633711e59cc02cbf20e3bbfad723a
-bank_bytes = 3277114
+bank = 9d368a7bad33f65f778c29422cbaaecc
+bank_bytes = 4105207

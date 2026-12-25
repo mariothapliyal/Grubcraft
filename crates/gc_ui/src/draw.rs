@@ -426,6 +426,19 @@ impl DrawList {
         self.rect(Rect::new(track.x, track.y, w, track.h), color);
     }
 
+    /// Put what was drawn since the list was `from` long under everything
+    /// from place `at` on: how much that was.
+    pub fn tuck(&mut self, from: usize, at: usize) -> usize {
+        let n = self.quads.len() - from;
+        self.quads[at..].rotate_right(n);
+        n
+    }
+
+    /// Text right-aligned to `right`.
+    pub fn text_right(&mut self, right: i32, y: i32, scale: i32, color: Color, text: &str) {
+        self.text(right - text_width(text, scale), y, scale, color, text);
+    }
+
     /// Text centred in `r`.
     pub fn text_centered(&mut self, r: Rect, scale: i32, color: Color, text: &str) {
         let x = r.x + (r.w - text_width(text, scale)) / 2;

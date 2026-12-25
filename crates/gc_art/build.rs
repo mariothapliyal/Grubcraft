@@ -23,50 +23,29 @@ fn main() {
     }
     // With `/` on Windows too: the assembler reads `\\` as an escape.
     let slashed = |dir: &Path| dir.display().to_string().replace('\\', "/");
+    // What players download never looks in the checkout it was built from.
+    println!("cargo:rerun-if-env-changed=GRUBCRAFT_BUNDLED");
+    let bundled = std::env::var("GRUBCRAFT_BUNDLED").unwrap_or_default();
+    println!("cargo:rustc-env=BUNDLED={bundled}");
     println!("cargo:rustc-env=ASSETS={}", slashed(&assets));
-    let joined = join_models(&assets, &out_dir);
-    println!("cargo:rustc-env=JOINED={}", slashed(&joined));
+    // Every model has a newer one among the art files that lie beside the
+    // game, so once those are released (docs/52, "Shipping the packs beside
+    // the game") the program goes without the older ones.
+    println!("cargo:rustc-check-cfg=cfg(built_in_models)");
+    let list = assets.join("art.list");
+    println!("cargo:rerun-if-changed={}", list.display());
+    let released = std::fs::read_to_string(&list).is_ok_and(|l| !l.trim().is_empty());
+    if !released {
+        println!("cargo:rustc-cfg=built_in_models");
+        let joined = join_models(&assets, &out_dir);
+        println!("cargo:rustc-env=JOINED={}", slashed(&joined));
+    }
     // A development build with `assets/revamp/LOOSE` (git-ignored) there
     // reads the joined pack from disk as it runs: embedded, it is copied some
     // six times over by a build, a gigabyte and more each time.
     println!("cargo:rustc-check-cfg=cfg(loose_models)");
     if cfg!(unix) && assets.join("revamp/LOOSE").exists() {
         println!("cargo:rustc-cfg=loose_models");
-    }
-    // The revamp's trees, bushes and rocks, the factions' ground textures and
-    // the portraits of its models, with the name of each cell.
-    // In folders of their own: the packs in `revamp` itself are joined with
-    // the models.
-    for (var, pack) in [
-        ("PLANTS", "plants/scenery.pak"),
-        ("FACTION_GROUND", "faction-ground/faction-ground.pak"),
-        ("NEW_PORTRAITS", "portraits/portraits.png"),
-        ("NEW_PORTRAITS_LIST", "portraits/portraits.txt"),
-    ] {
-        let mut path = assets.join("revamp").join(pack);
-        watch(&path);
-        if !path.exists() {
-            // They are not in git: an empty file does without.
-            path = out_dir.join(format!("no-{var}"));
-            std::fs::write(&path, []).expect("write an empty pack");
-        }
-        println!("cargo:rustc-env={var}={}", slashed(&path));
-    }
-    // The battle effects' picture sheets (`gc_artbake --effects`), which are
-    // not in the repository yet: an empty file where there are none.
-    let effects = assets.join("revamp/effects/effects.pak");
-    watch(&effects);
-    let sheets = std::fs::read(&effects).unwrap_or_default();
-    let sheets = write_afresh(&out_dir, "effects", &sheets);
-    println!("cargo:rustc-env=EFFECTS={}", slashed(&sheets));
-}
-
-/// Run this again when `path` changes, if it is there: cargo takes a missing
-/// file for a changed one, and would join the packs and build the game anew
-/// every time.
-fn watch(path: &Path) {
-    if path.exists() {
-        println!("cargo:rerun-if-changed={}", path.display());
     }
 }
 
@@ -87,17 +66,6 @@ fn join_models(assets: &Path, out_dir: &Path) -> PathBuf {
         .collect();
     more.sort();
     packs.extend(more);
-    // The revamp's packs, after everything their models replace.
-    let revamp = assets.join("revamp");
-    // (Its folder tells of the ones inside it too.)
-    watch(if revamp.exists() { &revamp } else { assets });
-    let mut new: Vec<PathBuf> = std::fs::read_dir(&revamp)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "pak"))
-        .collect();
-    new.sort();
     // Load `bytes` as a model pack and hand its models to `then`.
     fn with_models(
         bytes: &[u8],
@@ -114,16 +82,6 @@ fn join_models(assets: &Path, out_dir: &Path) -> PathBuf {
         println!("cargo:rerun-if-changed={}", path.display());
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         if let Err(e) = with_models(&bytes, |m| joined.append(m).map_err(|e| e.to_string())) {
-            eprintln!("error: {}: {e}", path.display());
-            std::process::exit(1);
-        }
-    }
-    for path in &new {
-        println!("cargo:rerun-if-changed={}", path.display());
-        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        // A new model takes the old one's name; the game finds models by it.
-        let added = |m: &Models<'_>| joined.append_over(m).map_err(|e| e.to_string());
-        if let Err(e) = with_models(&bytes, added) {
             eprintln!("error: {}: {e}", path.display());
             std::process::exit(1);
         }

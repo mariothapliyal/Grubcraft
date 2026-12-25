@@ -204,6 +204,7 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 2a. Split `main.rs` | merged 2026-12-23: 13,292 lines to 3,400 and nineteen files, each a pure move | #510 |
 | 2b. Twin worlds | merged 2026-12-23: the match plays on a thread of its own, a replay jump plays on a thread, and every golden plays through a twin in CI | #511 |
 | 2c. Save and continue | merged 2026-12-23: offline, Continue goes on from the newest unfinished match (the online lobby for it is left) | #511 |
+| 2c, the rest. Going on with friends, and several saved matches (INFRA-2, -9) | built 2026-12-26: anyone who was in a match can host it again from their own recording, a Saved matches screen, and a place that survives a new address | draft |
 | 2d. Loading that moves | merged 2026-12-23: every match is made behind a loading screen with a tip and Cancel where it can be called off | #511 |
 | 3a. Real type (UI-1, first two of three stages) | merged 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | #510 |
 | 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | merged 2026-12-23 | #510 |
@@ -228,4 +229,8 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | The Titan's Heart is a model (first of the Conquest landmarks), and workers say what they are at | built 2026-12-24: a beating heart in place of two boxes, dark before it opens, the holder's colour while held ([25](25-scenery-models.md#the-titans-heart)) | #522 |
 | Read the ground (DESIGN-14) | built 2026-12-24: armies leave tracks a scout can read on ground in sight ([35](35-ground-marks.md#tracks)) | #523 |
 | Models for the other marks of a Conquest map: the Shrine, the rally flag and the frontier sites | built 2026-12-24: seven small models in place of boxes and bare rings, lit in the holder's colour or dark once taken | #523 |
+| 6b, second part. Seven more troop abilities (DESIGN-1) | built 2026-12-24: digging in, eating the dead, raising them, the pulse, the leap and hatching sacs ([52](52-standards.md)) | #524 |
+| 6d. Raise the standard (DESIGN-20) | built 2026-12-24: a veteran regiment wiped out leaves a standard that is brought home for its rank or hung as a trophy; computer players fetch them ([52](52-standards.md)) | #524 |
+| 7. Route links cost a seventh of what they did | built 2026-12-24: a six-player match runs on 32% fewer instructions, with the same outcome ([perf log](perf-log.md)) | #524 |
+| Balance: the Choir starts with two Resonators, the Clans' Hands gather a little slower | built 2026-12-24, Mario's choice: three lopsided pairings down to one ([04](04-economy.md)) | #524 |
 | The rest of waves 3 to 7 | planned | |

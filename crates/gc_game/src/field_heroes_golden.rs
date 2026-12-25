@@ -22,7 +22,8 @@ use gc_ui::lobby::{Budget, Faction as F, LobbySettings, MatchStart, Slot, SlotKi
 use crate::roster;
 
 pub const NAME: &str = "field-heroes-1v1";
-const SEED: u64 = 0x4e52;
+/// (On some seeds the two armies pass each other by for six minutes.)
+const SEED: u64 = 0x4e54;
 const MINUTES: u32 = 6;
 
 /// The lobby's match: two Veteran computer players, champions allowed.
@@ -50,6 +51,7 @@ fn setup() -> MatchStart {
         players,
         local_player: 0,
         seed: None,
+        id: 0,
     }
 }
 

@@ -26,8 +26,8 @@ use crate::match_setup::MatchKind;
 use crate::sandbox_tools::sandbox_tool;
 use crate::startup::{App, GPU_TIMES_FROM};
 use crate::{
-    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, models,
-    replays, selection, sounds, viewer,
+    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, replays,
+    selection, sounds, viewer,
 };
 
 /// What P leaves `paused` as offline. A replay played to its end stays
@@ -91,6 +91,9 @@ impl ApplicationHandler for App {
             r.person_release_eaten(&event);
             return;
         }
+        if r.opening_event(&event) {
+            return;
+        }
         if r.reading_scroll() && !r.menu_open && r.war_scroll_event(&event) {
             r.person_release_eaten(&event);
             return;
@@ -129,6 +132,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(f) => {
                 r.input.focused = f;
+                // A skipping click's release may never come.
+                r.skip_release = None;
                 // So are Alt (as in Alt+Tab), Shift and the rest: plates and
                 // orders must not go by a key nobody holds.
                 if !f {
@@ -600,7 +605,11 @@ impl ApplicationHandler for App {
                 match r.stats.frames {
                     1 => r.memory_timeline.mark("frame 1"),
                     2 => r.memory_timeline.mark("frame 2"),
-                    10 => r.memory_timeline.mark("frame 10"),
+                    10 => {
+                        // What the first frames let go of the uploads.
+                        gc_platform::memory::give_back_freed();
+                        r.memory_timeline.mark("frame 10");
+                    }
                     120 => r.memory_timeline.mark("frame 120"),
                     _ => {}
                 }
@@ -927,19 +936,20 @@ impl Running {
                 self.road_preview = None;
                 // While the armies deploy an order places, and a power or
                 // wall being aimed takes the right button: no road then.
-                let aiming = matches!(
-                    self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
-                );
+                let aiming = self
+                    .hud
+                    .armed
+                    .is_some_and(hud::Armed::put_down_by_right_click);
                 self.road_on = self.input.command && !aiming && !self.world.deploying();
             }
             (MouseButton::Right, ElementState::Released) => {
                 // A right-click puts down a power being aimed, and orders
                 // nothing; any other armed order it takes the place of.
-                if matches!(
-                    self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
-                ) {
+                if self
+                    .hud
+                    .armed
+                    .is_some_and(hud::Armed::put_down_by_right_click)
+                {
                     self.hud.armed = None;
                     self.input.right_down = None;
                     return;
@@ -1125,7 +1135,7 @@ impl Running {
                 }
             }
             MenuAction::Resume => self.close_menu(),
-            MenuAction::Continue => self.continue_match(),
+            MenuAction::Continue { path, online } => self.continue_match(path, online),
             MenuAction::Surrender => self.surrender_now(),
             MenuAction::Quit => self.quit = true,
             MenuAction::Update => self.updater.install(),
@@ -1197,21 +1207,15 @@ impl Running {
     /// Open the unit viewer over the menu, on the unit called `unit` (or the
     /// first one with a model, for "start").
     pub(crate) fn open_viewer(&mut self, unit: &str) {
-        let models = match models::load() {
-            Ok(m) if self.art.is_some() => m,
-            result => {
-                if let Err(e) = result {
-                    logln!("grubcraft: unit viewer: {e}");
-                }
-                self.menu
-                    .tell("The unit viewer needs the 3D models, which did not load.".into());
-                return;
-            }
+        let Some(entries) = self.viewer_entries.clone() else {
+            self.menu
+                .tell("The unit viewer needs the 3D models, which did not load.".into());
+            return;
         };
         self.leave_ride();
         let heightmap = &self.heightmap;
         let mut viewer = viewer::Viewer::new(
-            &models,
+            entries,
             heightmap.tiles as f32,
             |p| heightmap.height_at(p.x, p.y),
             &self.camera,
@@ -1414,6 +1418,55 @@ impl Running {
         self.renderer.clear_ui();
         self.input.left_down = None;
         self.input.right_down = None;
+    }
+}
+
+impl Running {
+    /// While a Siege's opening flies, any key or click skips it and gives no
+    /// order: whether `event` was taken.
+    fn opening_event(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::MouseInput {
+            state: ElementState::Released,
+            button,
+            ..
+        } = event
+            && self.skip_release == Some(*button)
+        {
+            self.skip_release = None;
+            return true;
+        }
+        // Its release was lost if the button goes down again.
+        if let WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button,
+            ..
+        } = event
+            && self.skip_release == Some(*button)
+        {
+            self.skip_release = None;
+        }
+        if self.opening.is_none() || self.menu_open {
+            return false;
+        }
+        match event {
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                if key.state == ElementState::Pressed && !key.repeat {
+                    self.opening = None;
+                }
+                true
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if *state == ElementState::Pressed {
+                    self.opening = None;
+                    self.skip_release = Some(*button);
+                }
+                true
+            }
+            WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::RotationGesture { .. } => true,
+            _ => false,
+        }
     }
 }
 

@@ -186,7 +186,7 @@ impl Moats {
             let st = s.world.structures()?;
             let mut channels = spymaster::enemy_sighted(s).into_iter();
             let c = channels.find(|b| {
-                b.role == Role::Channel && st.get(b.handle).is_some_and(|v| v.tile == t)
+                b.role == Role::Channel && st.recall(s.party, b.handle).is_some_and(|v| v.tile == t)
             })?;
             Some(c.handle)
         });

@@ -570,6 +570,24 @@ impl Table {
         })
     }
 
+    /// The tower the ring tool suggests behind the wall `building`: its
+    /// faction's cheapest arrow tower (not a level 2).
+    pub fn tower_for(&self, building: BuildingId) -> Option<BuildingId> {
+        let faction = self.faction(building)?;
+        (0..self.stats.len() as BuildingId)
+            .filter(|&i| {
+                let s = &self.stats[usize::from(i)];
+                self.factions[usize::from(i)] == faction
+                    && s.role == Role::Defence
+                    && s.upgrades_from.is_none()
+                    && s.attack.is_some_and(|a| a.shot == TowerShot::Arrows)
+            })
+            .min_by_key(|&i| {
+                let s = &self.stats[usize::from(i)];
+                (s.tier, s.cost_marrow, s.cost_grub)
+            })
+    }
+
     /// How high above the ground a man stands on a wall piece of type
     /// `building` (`open`: its door is open to everyone).
     pub fn stand_height(&self, building: BuildingId, open: bool) -> f32 {
@@ -1192,15 +1210,10 @@ fn boxed_line(stats: &BuildingStats) -> bool {
 /// takes another.
 const SPOT_SLACK: f32 = 0.15;
 
-/// Whether a building of `world` that `shown` allows stands over `p`
-/// (always false outside Conquest, the only mode with buildings).
-pub fn covers(world: &World, shown: impl Fn(&StructureView) -> bool, p: Vec2) -> bool {
-    world.structures().is_some_and(|all| {
-        all.iter().filter(|b| shown(b)).any(|b| {
-            let (x, y) = (b.tile.0 as f32, b.tile.1 as f32);
-            (x..x + f32::from(b.width)).contains(&p.x) && (y..y + f32::from(b.depth)).contains(&p.y)
-        })
-    })
+/// Whether building `b` stands over `p`.
+pub fn covers(b: &StructureView, p: Vec2) -> bool {
+    let (x, y) = (b.tile.0 as f32, b.tile.1 as f32);
+    (x..x + f32::from(b.width)).contains(&p.x) && (y..y + f32::from(b.depth)).contains(&p.y)
 }
 
 /// A price as "30 Grub", "5 Marrow" or "30 Grub, 5 Marrow" ("free" for none).
@@ -2119,7 +2132,8 @@ pub fn joined_piece<'a>(
 /// once a drawing and kept: a kit wall's front, and the walkway men on a
 /// Stone Wall stand on, go by it. It reads every hall (main building or
 /// outpost) whether or not the viewer has seen it, so a wall faces the same
-/// way on every screen and never turns as the fog lifts.
+/// way on every screen and never turns as the fog lifts; and it reads those
+/// the viewer doesn't know are gone.
 pub struct WallSides<'a> {
     world: &'a World,
     halls: Vec<(PlayerId, Vec2)>,
@@ -2129,9 +2143,15 @@ pub struct WallSides<'a> {
 }
 
 impl<'a> WallSides<'a> {
-    pub fn new(world: &'a World, table: &Table) -> WallSides<'a> {
+    /// `gone` are the buildings gone without the viewer knowing.
+    pub fn new(
+        world: &'a World,
+        table: &Table,
+        gone: impl Iterator<Item = StructureView>,
+    ) -> WallSides<'a> {
         let halls = (world.structures().into_iter())
             .flat_map(gc_sim::Structures::iter)
+            .chain(gone)
             .filter(|s| {
                 (table.stats.get(usize::from(s.building)))
                     .is_some_and(|st| matches!(st.role, Role::Main | Role::Outpost))
@@ -2212,33 +2232,29 @@ pub fn inside_left(path: &gc_sim::drawn::DrawnPath, hall: Vec2) -> Option<bool> 
     (c.abs() > 1e-3).then_some(c > 0.0)
 }
 
-/// Draw every standing building that `shown` allows: a box in its owner's
+/// Draw every building of `shown`: a box in its owner's
 /// colour, dimmer as its hit points fall, and a bar over it once it is
 /// damaged, white for a moment as a blow lands (`flash`, 0 to 1).
 /// `across` is the way the camera looks along the ground, so the bars face
-/// it.
+/// it; `None` draws no bars.
 #[allow(clippy::too_many_arguments)]
 pub fn push(
     world: &World,
     table: &Table,
     ground: impl Fn(f32, f32) -> f32,
     team: impl Fn(PlayerId) -> [u8; 3],
-    shown: impl Fn(&StructureView) -> bool,
+    shown: impl Iterator<Item = StructureView>,
     modelled: impl Fn(&StructureView) -> Option<f32>,
     leaves_modelled: impl Fn(&StructureView) -> bool,
     flash: impl Fn(StructureHandle) -> f32,
-    across: Vec2,
+    across: Option<Vec2>,
     decks: &Decks,
     lines: &WallLines,
     out: &mut Vec<BoxInstance>,
 ) {
-    let Some(structures) = world.structures() else {
-        return;
-    };
-    let right = Vec2::new(-across.y, across.x);
     // The channel tiles that hold water, found once a channel is drawn.
     let mut full: Option<HashSet<(i32, i32)>> = None;
-    for s in structures.iter().filter(|s| shown(s)) {
+    for s in shown {
         if out.len() + 12 > MAX_BOX_INSTANCES {
             return;
         }
@@ -2340,9 +2356,10 @@ pub fn push(
                 (false, Some(_)) => {}
             }
         }
-        if s.hp >= s.max_hp {
+        let Some(across) = across.filter(|_| s.hp < s.max_hp) else {
             continue;
-        }
+        };
+        let right = Vec2::new(-across.y, across.x);
         let (lo, hi) = ground_range(&ground, &s);
         // A wall's tiles are side by side, so each bar is only a tile long.
         let len = if s.line.is_some() {
@@ -2750,19 +2767,15 @@ const AURA_WIDTH: f32 = 0.2;
 const AURA_REACH: f32 = 0.6;
 const AURA_LIFT: f32 = RING_LIFT + 0.02;
 
-/// Ring each building that `shown` allows and a power has hasted (Conquest)
+/// Ring each building of `shown` that a power has hasted (Conquest)
 /// with a cyan ribbon `glow` bright.
 pub fn push_haste(
     world: &World,
-    shown: impl Fn(&StructureView) -> bool,
+    shown: impl Iterator<Item = StructureView>,
     glow: u8,
     out: &mut Vec<BoxInstance>,
 ) {
-    let Some(structures) = world.structures() else {
-        return;
-    };
-    let hasted = |s: &StructureView| world.structure_haste(s.handle) > 0 && shown(s);
-    for s in structures.iter().filter(hasted) {
+    for s in shown.filter(|s| world.structure_haste(s.handle) > 0) {
         let foot = [s.tile.0, s.tile.1, i32::from(s.width), i32::from(s.depth)];
         let look = (AURA_WIDTH, HASTE_COLOR, glow);
         push_ring(foot.map(|v| v as f32), AURA_REACH, look, AURA_LIFT, out);
@@ -3203,6 +3216,7 @@ pub fn footprint_view(tile: (i32, i32), width: u8, depth: u8, turn: u8) -> Struc
         seen: u8::MAX,
         gate: None,
         open: false,
+        wear: Default::default(),
         line: None,
         drawing: None,
     }
@@ -3335,10 +3349,10 @@ pub fn push_blueprint(
     out.push(block(&view, height, [r, g, b, BLUEPRINT_GLOW], &ground));
 }
 
-/// The nearest building `accept` allows that the ray from `origin` along
+/// The nearest building of `shown` that `accept` allows and that the ray from `origin` along
 /// `dir` passes through.
 pub fn pick(
-    world: &World,
+    shown: impl Iterator<Item = StructureView>,
     table: &Table,
     ground: impl Fn(f32, f32) -> f32,
     (origin, dir): (Vec3, Vec3),
@@ -3346,7 +3360,7 @@ pub fn pick(
     decks: &Decks,
 ) -> Option<StructureHandle> {
     let mut best: Option<(f32, StructureHandle)> = None;
-    for s in world.structures()?.iter().filter(|s| accept(s)) {
+    for s in shown.filter(|s| accept(s)) {
         let role = table.stats.get(usize::from(s.building))?.role;
         let (lo, _) = ground_range(&ground, &s);
         // A bridge's deck may stand above the ground under it.
@@ -4283,6 +4297,7 @@ mod tests {
             seen: 1,
             gate: None,
             open: false,
+            wear: Default::default(),
             line: None,
             drawing: None,
         };
@@ -4353,6 +4368,7 @@ mod tests {
             seen: 1,
             gate: Some(gc_sim::gates::GateMode::Auto),
             open: false,
+            wear: Default::default(),
             line: None,
             drawing: None,
         }
@@ -4660,6 +4676,7 @@ mod tests {
                     seen: 1,
                     gate: None,
                     open: false,
+                    wear: Default::default(),
                     line: None,
                     drawing: None,
                 };

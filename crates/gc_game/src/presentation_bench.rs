@@ -146,7 +146,7 @@ fn draw(
             r.owner,
             dt,
             firm_ground(nav, r.owner, pos, extent),
-            crate::puppets::Footing::ground,
+            crate::puppets::Stand::ground,
             |s, motion| {
                 let Some(spot) = view.place(body, Vec3::new(s.pos.x, s.lift, s.pos.y)) else {
                     return;

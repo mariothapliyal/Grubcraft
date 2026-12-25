@@ -410,13 +410,29 @@ fn out_of_play(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     return mix(c, mix(c, vec3<f32>(luma(c)), 0.3) * 0.8, k);
 }
 
+// The realistic look's shade is deep, and at dusk or by night a shroud over
+// it would be black: ground out of sight keeps a thin cool mist that lifts
+// only what is darker than it, the same at every hour. Ground never seen
+// keeps less than half of it, so the two still tell apart.
+fn out_of_sight_mist(c: vec3<f32>, seen: f32) -> vec3<f32> {
+    if !REAL {
+        return c;
+    }
+    let known = mix(0.45, 1.0, smoothstep(0.15, 0.5, seen)) * (1.0 - smoothstep(0.6, 1.0, seen));
+    let light = 0.055 * known;
+    // Half the ground's own colour, or a wide field of it looks like water.
+    let own = clamp(c / (luma(c) + 1e-4), vec3<f32>(0.6), vec3<f32>(1.5));
+    let tint = mix(vec3<f32>(0.9, 1.0, 1.1), own, 0.5);
+    return c + tint * light * light / (light + luma(c) + 1e-4);
+}
+
 fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
 //#if high
     if g.quality.x < 0.5 || g.quality.y > 0.5 {
         let seen = seen_at(xz);
         let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
         let grey = vec3<f32>(luma(c));
-        return mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen);
+        return out_of_sight_mist(mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen), seen);
     }
     if REAL {
         // Far off, toward the horizon, the air hides more than the shroud:
@@ -437,8 +453,13 @@ fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
 // colour. Clarity keeps the plain shroud: competitive readability first.
 fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let drift = vec2<f32>(g.misc.y * 0.03, -g.misc.y * 0.02);
-    let warp = vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5;
-    let seen = seen_at(xz + warp * 0.7);
+    var warp = 0.7 * (vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
+    if REAL {
+        // Its fog map is spread softer, so the edge can wander further: long
+        // tongues of mist in place of a circle's rim.
+        warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
+    }
+    let seen = seen_at(xz + warp);
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
     let breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
@@ -450,12 +471,12 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let warm = g.sun_color.rgb / max(luma(g.sun_color.rgb), 0.05);
     let tinted = mix(c, c * clamp(warm, vec3<f32>(0.6), vec3<f32>(1.5)), rim * 0.55);
     let grey = vec3<f32>(luma(tinted));
-    return mix(tinted, grey, out * 0.5) * (1.0 - dark);
+    return out_of_sight_mist(mix(tinted, grey, out * 0.5) * (1.0 - dark), seen);
 //#else
     let seen = seen_at(xz);
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let grey = vec3<f32>(luma(c));
-    return mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen);
+    return out_of_sight_mist(mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen), seen);
 //#endif
 }
 
@@ -1287,6 +1308,11 @@ fn muted(ratio: vec3<f32>, chroma: f32) -> vec3<f32> {
     return mix(vec3<f32>(luma(ratio)), ratio, chroma);
 }
 
+// The rock on a side that faces east or west is taken from elsewhere in its
+// texture: with the same place as on one that faces south, the two faces of a
+// square corner would mirror each other.
+const ROCK_SIDE_SHIFT: f32 = 7.3;
+
 // Triplanar Rock035 at `p` on a surface facing `ng`: the three projections
 // weighted by how squarely they face the surface, each normal map blended in
 // whiteout style. `dpx` and `dpy` are the screen derivatives of `p`, taken
@@ -1298,7 +1324,7 @@ fn rock_surface(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> 
     var nn = vec3<f32>(0.0);
     var used = 0.0;
     if w.x > 0.04 {
-        let q = rock_plane(vec2<f32>(p.z, -p.y), vec2<f32>(dpx.z, -dpx.y), vec2<f32>(dpy.z, -dpy.y), ng.zy, ng.x);
+        let q = rock_plane(vec2<f32>(p.z + ROCK_SIDE_SHIFT, -p.y), vec2<f32>(dpx.z, -dpx.y), vec2<f32>(dpy.z, -dpy.y), ng.zy, ng.x);
         nn += q.tn.zyx * w.x;
         col += q.c * w.x;
         used += w.x;
@@ -4839,7 +4865,8 @@ const HEM_NONE: f32 = 99.0;
 fn hem_at(world: vec3<f32>, lift: f32) -> vec2<f32> {
     let terrain = height_at(world.xz);
     let surface = water_surface(world.xz);
-    let up = world.y - max(terrain, surface - 0.05);
+    // (A man down in a ditch has a `lift` below 0: his feet are there.)
+    let up = world.y - max(terrain, surface - 0.05) - min(lift, 0.0);
     return vec2<f32>(select(up, HEM_NONE, lift > 0.001), max(surface - terrain, 0.0));
 }
 
@@ -4859,8 +4886,7 @@ fn hem_wear(albedo: vec3<f32>, rough: f32, world: vec3<f32>, hem: vec2<f32>, tea
     var a = albedo;
     var r = rough;
     let own = (1.0 - 0.6 * metal) * (1.0 - 0.8 * team);
-    // What lies under the ground, as a ditch's sides do, is no hem, nor is a
-    // man who stands down in one caked to his helmet.
+    // What lies under the ground, as a ditch's sides do, is no hem.
     let near = smoothstep(HEM_TOP, 0.0, up) * smoothstep(-0.16, -0.06, up);
     let tile = vec2<i32>(xz);
     let scar = textureSampleLevel(scar_map, soft_sampler, xz / f32(textureDimensions(scar_map).x), 0.0);

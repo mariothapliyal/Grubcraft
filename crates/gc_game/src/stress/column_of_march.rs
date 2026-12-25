@@ -13,7 +13,7 @@ use gc_sim::formation::{GroupMember, GroupOrder};
 use gc_sim::scenario::NORTH;
 use gc_sim::{Command, Formation, TICKS_PER_SECOND, World};
 
-use super::arena::{Arena, EAST, Real, centre, of, order, spawn};
+use super::arena::{Arena, EAST, Real, centre, members, of, order, spawn};
 use super::{Report, Scenario, seconds};
 use crate::column;
 
@@ -93,9 +93,7 @@ fn walk(real: &Real, report: &mut Report, how: How) -> Walk {
     } else {
         Vec::new()
     };
-    let mut members: Vec<GroupMember> = of(&world, &army)
-        .map(|v| GroupMember::of(&v, &real.units[usize::from(v.unit)]))
-        .collect();
+    let mut members: Vec<GroupMember> = members(real, &world, &army);
     let goal = GroupOrder {
         target: centre(GOAL.0, GOAL.1),
         facing: Some(NORTH),

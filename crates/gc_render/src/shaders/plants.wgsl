@@ -47,6 +47,8 @@ const PLANT_CUTOUT: u32 = 1u << 16u;
 const PLANT_SHADED: u32 = 2u << 16u;
 // Set by `vs_plant`: grass, a herb or a bush, not a tree.
 const PLANT_FOLIAGE: u32 = 1u << 31u;
+// Set by `vs_plant`: wickerwork (`surface_kind::WICKER`), whose gaps let the sun by.
+const PLANT_WICKER: u32 = 1u << 30u;
 // The seasons a material has a look for (`Season` in gc_assets), from bit 19.
 const PLANT_AUTUMN: u32 = 1u;
 const PLANT_SNOW: u32 = 3u;
@@ -112,7 +114,8 @@ fn plant_place(v: PlantIn) -> vec3<f32> {
     }
     let flat_xz = v.at + left * local.x + v.facing * local.z;
     let ground = max(surface_height(v.at), water_surface(v.at) - 0.05);
-    if t.x > 0.0 {
+    // (A felled tree rests on the ground; a stone on end is set into it.)
+    if t.x > 0.0 && (v.kind & 255u) < DETAIL_STONE {
         local.y = max(local.y, max(surface_height(flat_xz), water_surface(flat_xz) - 0.05) - ground);
     }
     var move_by = vec3<f32>(0.0);
@@ -160,6 +163,9 @@ fn vs_plant(v: PlantIn) -> PlantOut {
     out.look = look.x | (look.y << 8u);
     if (v.kind & 255u) == DETAIL_FOLIAGE {
         out.entry |= PLANT_FOLIAGE;
+    }
+    if (v.kind >> 31u) != 0u {
+        out.entry |= PLANT_WICKER;
     }
     // The placing's tint is made for the painted look: half of it here.
     out.tint = mix(vec3<f32>(1.0), srgb_to_linear(v.tint.rgb) / srgb_to_linear(vec3<f32>(128.0 / 255.0)), 0.5);
@@ -290,7 +296,11 @@ fn plant_light(in: PlantOut, color: vec4<f32>, relief: vec4<f32>, leafy: f32) ->
         albedo = weathered(albedo, 0.0);
     }
     var rough = relief.w;
-    let ao = relief.z * luma(in.shade.rgb) * model_contact(in.world, max(in.up, 0.0));
+    var ao = relief.z * luma(in.shade.rgb) * model_contact(in.world, max(in.up, 0.0));
+    let wicker = (in.entry & PLANT_WICKER) != 0u;
+    if wicker {
+        ao = mix(ao, 1.0, 0.45);
+    }
     let soaked = drench(leaf);
     albedo *= 1.0 - WET_DARK * soaked;
     rough = mix(rough, min(rough, 0.35), soaked * 0.6);
@@ -299,6 +309,15 @@ fn plant_light(in: PlantOut, color: vec4<f32>, relief: vec4<f32>, leafy: f32) ->
     let snow = dusting(leaf, in.at) * select(SNOW_ON_SCENERY, 0.0, in.look > 255u);
     albedo = mix(albedo, SNOW_ALBEDO, snow);
     var c = shade_material(albedo, n, in.world, rough, 0.0, ao, vec3<f32>(0.0), kernel);
+    // Sun comes through between the rods and along their rounds, so the side
+    // away from it is brown, not black. (Read past the fence's own shadow.)
+    if wicker {
+        let away = max(-dot(n0, g.sun_dir.xyz), 0.0);
+        if away > 0.0 {
+            let sun = sunlight_soft(in.world + g.sun_dir.xyz * 0.4, g.sun_dir.xyz);
+            c += bare * g.sun_color.rgb * (0.45 * min(away * 2.0, 1.0) * sun * relief.z) * (1.0 - air_amount(in.world, distance(in.world, g.camera_pos.xyz)));
+        }
+    }
     // Leaves pass the sun on: with it behind them they glow, yellower than
     // they are lit from the front, and it wraps round the lit side's edge.
     if leafy > 0.0 {

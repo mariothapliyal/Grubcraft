@@ -84,6 +84,7 @@ const CHUNK_QUADS: u32 = 64;
 const TERRAIN_LEVELS: usize = 4;
 // A level takes two bits of the packed instance word (`chunk_instance`).
 const _: () = assert!(TERRAIN_LEVELS <= 4);
+pub use real::set_realistic;
 pub use rock::RELIEF_MAX;
 /// How far from the eye (in tiles, to the nearest point of the chunk's box)
 /// a chunk stays at level 0, 1 and 2; beyond the last it is level 3.

@@ -344,7 +344,7 @@ impl Running {
             MatchKind::Sandbox { roster: true } => Play::SandboxRoster,
             MatchKind::Sandbox { roster: false } => Play::Field,
         };
-        let networked = matches!(&kind, MatchKind::Battle(start) if start.seed.is_some());
+        let networked = kind.start().is_some_and(|start| start.seed.is_some());
         let table = self.table_of(play);
         // A network match plays with the game data as built (whatever the
         // sandbox tuned stays in the sandbox).
@@ -455,11 +455,21 @@ impl Running {
         // armies.
         self.thread.given = networked.then(Vec::new);
         self.siege_start = siege_start;
-        self.online = match &kind {
-            MatchKind::Battle(start) if networked => Some(online::Online::new(
+        self.online = match kind.start() {
+            Some(start) if networked => Some(online::Online::new(
                 self.menu.net().is_host(),
                 start.clone(),
             )),
+            _ => None,
+        };
+
+        // A Siege newly started (not one taken up again, watched or
+        // restaged) has its title, and its flight too unless it is the
+        // second round of Play both sides.
+        let opening = match &kind {
+            MatchKind::Battle(s) if s.settings.mode == GameMode::Siege => {
+                Some((s.settings.time_of_day, s.settings.first_round.is_none()))
+            }
             _ => None,
         };
 
@@ -496,6 +506,11 @@ impl Running {
         self.new_chronicle();
         if let Some(past) = past {
             self.take_in(past);
+        } else if let Some((hour, flight)) = opening.filter(|_| self.opens) {
+            if flight {
+                self.begin_opening(hour);
+            }
+            self.siege_start_title(hour);
         }
         if let Some(note) = map_note {
             self.tell(note.into());
@@ -563,6 +578,13 @@ impl Running {
             ambient,
             arrows,
             siege,
+            breaches,
+            holding_names,
+            titles,
+            opening,
+            opens: _,
+            opening_held: _,
+            skip_release,
             gate_swings,
             aftermath,
             ruin_clock,
@@ -614,6 +636,8 @@ impl Running {
             yards,
             scars,
             tracks,
+            known,
+            last_seen,
             theme_of_side,
             sky_news,
             debris_told,
@@ -725,6 +749,7 @@ impl Running {
             sounds: _,
             replay_list: _,
             map_previews: _,
+            viewer_entries: _,
             // Laid out anew each frame.
             wakes: _,
         } = self;
@@ -761,6 +786,11 @@ impl Running {
         ambient.town.clear();
         *arrows = field::Arrows::new(field::MAX_STUCK);
         siege.clear();
+        *breaches = Default::default();
+        *holding_names = Default::default();
+        titles.clear();
+        *opening = None;
+        *skip_release = None;
         *gate_swings = Default::default();
         aftermath.clear();
         *ruin_clock = 0.0;
@@ -814,6 +844,8 @@ impl Running {
         *yards = Default::default();
         scars.reset();
         tracks.reset();
+        known.reset();
+        last_seen.reset();
         *theme_of_side = None;
         // The last match's weather and fires are no news in this one.
         *sky_news = Default::default();
@@ -843,6 +875,8 @@ impl Running {
         self.camera.map_size = self.heightmap.tiles as f32;
         self.blocked_marks = land.blocked;
         self.scenery = land.scenery;
+        // The last map's, and what it took to make this one.
+        gc_platform::memory::give_back_freed();
     }
 
     /// What the panel calls a lobby match.
@@ -1144,7 +1178,9 @@ impl Running {
 
     /// Take up a match where its recording stopped: this machine's player
     /// has their side again, and the computer players theirs, as they were.
-    /// Whoever else played it over the network, the computer stands in for.
+    /// Whoever else played it over the network, the computer stands in for,
+    /// unless it goes on over the network: then the host's machine waits for
+    /// them (`Running::cover_dropped` if they never come).
     fn take_up(&mut self, c: Unfinished) {
         let start = &c.start;
         let players = &start.players;
@@ -1158,6 +1194,7 @@ impl Running {
                 }
                 let level = match slot.kind {
                     SlotKind::Ai => gc_ai::Difficulty::from_index(usize::from(slot.ai_level)),
+                    _ if self.online.is_some() => continue,
                     _ => gc_match::cover::COVER_LEVEL,
                 };
                 self.minds.add(if self.play == Play::Conquest {
@@ -1186,7 +1223,7 @@ impl Running {
     }
 
     /// Where `side`'s main building stands, or else its first regiment.
-    fn own_place(&self, side: PlayerId) -> Vec2 {
+    pub(crate) fn own_place(&self, side: PlayerId) -> Vec2 {
         let hall = self.world.structures().and_then(|s| {
             let main = |v: &gc_sim::structures::StructureView| {
                 (s.buildings().get(usize::from(v.building)))

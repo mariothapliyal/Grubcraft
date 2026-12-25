@@ -31,7 +31,7 @@ pub const CREEPS_PATH: &str = "data/creeps";
 /// Pack path of the data manifest (the data hash).
 pub const MANIFEST_PATH: &str = "data/manifest";
 /// Bump whenever [`UnitRecord`]'s layout or meaning changes.
-pub const UNIT_SCHEMA: u32 = 8;
+pub const UNIT_SCHEMA: u32 = 9;
 /// Longest unit name, in UTF-8 bytes.
 pub const NAME_BYTES: usize = 32;
 /// Most soldiers in one regiment. Must equal `gc_sim::formation::MAX_MODELS`
@@ -150,11 +150,25 @@ pub struct UnitRecord {
     /// Zero; keeps the record free of padding.
     pub reserved: u16,
     /// [`tricks`] bits: what its abilities do in the simulation, and what
-    /// it is to others'.
-    pub tricks: u32,
+    /// it is to others': the lower half, then the upper. Read them with
+    /// [`UnitRecord::tricks`].
+    pub tricks: [u32; 2],
 }
 
 impl UnitRecord {
+    /// Its [`tricks`] bits.
+    pub fn tricks(&self) -> u64 {
+        u64::from(self.tricks[0]) | u64::from(self.tricks[1]) << 32
+    }
+
+    /// The same record with the [`tricks`] bits `bits`.
+    pub fn with_tricks(self, bits: u64) -> UnitRecord {
+        UnitRecord {
+            tricks: [bits as u32, (bits >> 32) as u32],
+            ..self
+        }
+    }
+
     pub fn name(&self) -> &str {
         name_of(&self.name)
     }
@@ -427,7 +441,7 @@ pub fn validate_stats(u: &UnitRecord) -> Result<(), &'static str> {
     if u.weapons & !(WEAPON_REACH | WEAPON_SWING_ROOM | WEAPON_SHIELD | WEAPON_DISCIPLINE) != 0 {
         return Err("unknown weapon flags");
     }
-    if u.tricks & !tricks::ALL != 0 {
+    if u.tricks() & !tricks::ALL != 0 {
         return Err("unknown tricks");
     }
     if u.reserved != 0 {
@@ -443,7 +457,7 @@ mod tests {
     #[test]
     fn record_layout_is_stable() {
         // Changing this means bumping UNIT_SCHEMA.
-        assert_eq!(size_of::<UnitRecord>(), 80);
+        assert_eq!(size_of::<UnitRecord>(), 84);
         assert_eq!(align_of::<UnitRecord>(), 4);
     }
 

@@ -3,7 +3,7 @@
 # Where each recording comes from: assets/audio/README.md.
 # Hashes are XXH3-128.
 manifest = 1
-sounds = 107
-takes = 396
-bank = a382e9d2e19638acd00e8ed4a9dcc686
-bank_bytes = 51042959
+sounds = 119
+takes = 413
+bank = f36d81e9212566bc093f132b325d442c
+bank_bytes = 59506625

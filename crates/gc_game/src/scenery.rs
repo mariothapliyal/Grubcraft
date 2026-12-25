@@ -12,6 +12,7 @@
 //! by distance, and their instances sorted into one batch per model and
 //! level for the renderer ([`Scenery::frame`]).
 
+use gc_art::files::{Apart, Fault};
 use gc_assets::Pack;
 use gc_assets::model::{ModelTables, Models};
 use gc_assets::scenery::{Family, LODS};
@@ -22,16 +23,17 @@ use gc_platform::logln;
 use gc_render::{
     Cull, Image, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
 };
-use gc_sim::Cover;
 use glam::{Vec2, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Load the embedded scenery pack (baked by `tools/gc_scenebake`) onto the
-/// GPU and index its models by name. An error means the committed pack is
-/// broken: the game runs without scenery.
+/// GPU and index its models by name, with the plants beside the game and the
+/// `village` in place of those of the same names. An error means the
+/// committed pack is broken: the game runs without scenery.
 pub fn load(
     renderer: &mut gc_render::Renderer,
-    art: Option<&Models<'_>>,
+    village: Option<&ModelTables>,
+    faults: &mut Vec<Fault>,
 ) -> Result<SceneryModels, String> {
     let pack = Pack::parse(gc_art::scenery()).map_err(|e| format!("embedded scenery pack: {e}"))?;
     let scenery = gc_assets::scenery::Scenery::from_pack(&pack)
@@ -42,47 +44,59 @@ pub fn load(
     let wanted = !std::env::var("GC_PLANTS").is_ok_and(|v| v == "0");
     if gc_render::Renderer::realistic()
         && wanted
-        && !gc_art::plants().is_empty()
-        && let Err(e) = load_plants(renderer, art, &scenery, &mut models)
+        && let Err(e) = load_plants(renderer, village, &scenery, &mut models, faults)
     {
         logln!("grubcraft: the old trees and rocks stay: {e}");
     }
     Ok(models)
 }
 
-/// Draw the revamp's plants and rocks, and the village's houses among `art`,
-/// in place of the scenery pack's of their names. Nothing changes on an error.
+/// Draw the revamp's plants and rocks from their art file, with the
+/// `village`'s houses, which came among the models that are not scenery, in
+/// place of the scenery pack's of their names. Nothing changes on an error;
+/// a file that can't be read is one more of `faults`.
 fn load_plants(
     renderer: &mut gc_render::Renderer,
-    art: Option<&Models<'_>>,
+    village: Option<&ModelTables>,
     scenery: &gc_assets::scenery::Scenery<'_>,
     models: &mut SceneryModels,
+    faults: &mut Vec<Fault>,
 ) -> Result<(), String> {
-    let pack = Pack::parse(gc_art::plants()).map_err(|e| format!("plant pack: {e}"))?;
+    let plants = match gc_art::files::apart(Apart::Plants) {
+        Ok(Some(plants)) => plants,
+        Ok(None) => return Ok(()),
+        Err(fault) => {
+            let said = fault.to_string();
+            faults.push(fault);
+            return Err(said);
+        }
+    };
+    let pack = Pack::parse(plants.bytes()).map_err(|e| format!("plant pack: {e}"))?;
     let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
-    // With the village's houses, which came among the models that are not
-    // scenery. The banners stay there: their cloth is the team's
-    // (`props::Props::banner`).
+    let mut all = ModelTables::default();
+    all.append(&plants).map_err(|e| format!("plants: {e}"))?;
+    if let Some(village) = village {
+        let village = village.as_models().map_err(|e| format!("village: {e}"))?;
+        all.append(&village).map_err(|e| format!("village: {e}"))?;
+    }
+    let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
     let old = |name: &str| {
         let name = slug(name);
         scenery.models.iter().find(|m| m.name() == name)
     };
-    let mut all = ModelTables::default();
-    all.append(&plants).map_err(|e| format!("plants: {e}"))?;
-    if let Some(m) = art {
-        for r in (m.models.iter())
-            .filter(|r| old(r.name()).is_some() && !slug(r.name()).starts_with("banner-"))
-        {
-            (all.append_still(m, r)).map_err(|e| format!("{}: {e}", r.name()))?;
-        }
-    }
-    let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
     let sways: Vec<f32> = (all.models.iter())
         .map(|p| old(p.name()).map_or(0.0, |m| m.sway))
         .collect();
     renderer.set_plants(&all, &sways)?;
     models.add_plants(&all);
     Ok(())
+}
+
+/// Whether the delivered model `name` is one of the scenery's. The banners
+/// are not: their cloth is the team's (`props::Props::banner`).
+pub fn draws(name: &str) -> bool {
+    let name = slug(name);
+    !name.starts_with("banner-") && Model::SPECS.iter().any(|s| s.name == name)
 }
 
 /// A delivered model's name ("Oak A") as the catalogue has it ("oak-a").
@@ -207,7 +221,7 @@ catalogue! {
     GrubfolkBarn "grubfolk-barn" Rock 1 true NONE,
     GrubfolkWell "grubfolk-well" Rock 1 true STONE,
     Haystack "haystack" Rock 1 true NONE,
-    WattleFence "wattle-fence" Rock 1 true BROADLEAF,
+    WattleFence "wattle-fence" Rock 1 true WICKERWORK,
     MarketStall "market-stall" Rock 1 true NONE,
     BannerWavering "banner-wavering" Tree 1 true NONE,
     BannerRouting "banner-routing" Tree 1 true NONE,
@@ -477,29 +491,6 @@ fn clear_radius(site: Site) -> i32 {
         Site::Shrine | Site::GrubSeep | Site::MarrowVein => 4,
         Site::Bloodseep | Site::FrontierSlot => 3,
     }
-}
-
-/// How far round a site (tiles) no tree of a wood stands over it either: a
-/// Shrine, a camp or a frontier site among trees would never be seen. Never more
-/// than its [`clear_radius`]; `None` where the woods may stand.
-fn glade_radius(site: Site) -> Option<i32> {
-    match site {
-        Site::Heart | Site::CreepCamp | Site::OldMouth => Some(5),
-        Site::Shrine => Some(4),
-        Site::Bloodseep | Site::FrontierSlot => Some(3),
-        _ => None,
-    }
-}
-
-/// What may stand on a tile for the sites near it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Room {
-    /// All the land grows.
-    Free,
-    /// No bushes, rocks or lone trees on open ground.
-    Clear,
-    /// Nor a wood's trees.
-    Glade,
 }
 
 /// What the placement reads of a map.
@@ -1318,6 +1309,7 @@ impl Scenery {
                     model: b.model as u16,
                     lod: b.lod,
                     shadow: models.info[b.model].shadow,
+                    open: models.info[b.model].detail & surface_kind::WICKER != 0,
                     on_screen: b.on_screen,
                     moves: b.extra,
                     first: at,
@@ -1410,20 +1402,16 @@ fn lot(p: &Placed) -> u8 {
 }
 
 /// Tiles near a site, where open ground keeps its bushes, rocks and lone
-/// trees off.
-fn keep_clear(t: &Terrain) -> Vec<Room> {
+/// trees off. (The map has no wood right round one: `Site::glade`.)
+fn keep_clear(t: &Terrain) -> Vec<bool> {
     let n = t.tiles as i32;
-    let mut clear = vec![Room::Free; (n as usize) * (n as usize)];
+    let mut clear = vec![false; (n as usize) * (n as usize)];
     for &(site, (sx, sy)) in &t.sites {
         let r = clear_radius(site);
-        let glade = glade_radius(site);
         for y in (sy - r).max(0)..=(sy + r).min(n - 1) {
             for x in (sx - r).max(0)..=(sx + r).min(n - 1) {
-                let far = (x - sx) * (x - sx) + (y - sy) * (y - sy);
-                let room = &mut clear[(y * n + x) as usize];
-                if far <= r * r {
-                    let open = glade.is_some_and(|g| far <= g * g);
-                    *room = (*room).max(if open { Room::Glade } else { Room::Clear });
+                if (x - sx) * (x - sx) + (y - sy) * (y - sy) <= r * r {
+                    clear[(y * n + x) as usize] = true;
                 }
             }
         }
@@ -1566,6 +1554,25 @@ impl Placer<'_> {
         }
     }
 
+    /// Colour what was placed since `from` (the classes' lengths then) from
+    /// dry to green in drifts some tiles across, so that a stand of tall
+    /// grass is no one pale patch. Where it stands is the rules' own.
+    fn green_in_drifts(&mut self, from: [usize; 3]) {
+        for (class, from) in self.out.classes.iter_mut().zip(from) {
+            for p in &mut class[from..] {
+                let x = self.origin.0 as f32 + f32::from(p.x) / STEPS;
+                let y = self.origin.1 as f32 + f32::from(p.y) / STEPS;
+                let wave = (x * 0.61 + (y * 0.37).sin() * 1.9).sin()
+                    + (y * 0.53 + (x * 0.29).sin() * 2.3).sin()
+                    + (x * 1.7 - y * 1.3).sin() * 0.5;
+                let green = (0.5 + wave * 0.3).clamp(0.0, 1.0);
+                for (c, most) in p.tint.iter_mut().zip([0.5, 0.22, 0.45_f32]) {
+                    *c = (f32::from(*c) * (1.0 - most * green)) as u8;
+                }
+            }
+        }
+    }
+
     /// Extra rocks on a cliff or steep flank, visual only: a few on a steep
     /// flank, more on a cliff face and most at a cliff's foot. Never on flat
     /// ground, by the shore, or near a site (`clear`), and at most the
@@ -1665,13 +1672,6 @@ impl Placer<'_> {
         }
     }
 
-    /// The bushes of a wood without its trees.
-    fn undergrowth(&mut self, t: &Tile, rng: &mut Rng) {
-        self.cliff_rocks(t, true, rng);
-        let bushes = 1 + u32::from(rng.chance(0.3));
-        self.scatter(t, rng, t.set.bushes, bushes);
-    }
-
     fn tile(&mut self, t: &Tile, cover: u8, thicket: bool, clear: bool, rng: &mut Rng) {
         self.cliff_rocks(t, clear, rng);
         let set = t.set;
@@ -1701,7 +1701,11 @@ impl Placer<'_> {
                     set.grass
                 };
                 let count = 3 + u32::from(rng.chance(0.5));
+                let from = self.out.classes.each_ref().map(Vec::len);
                 self.scatter(t, rng, list, count);
+                if gc_render::Renderer::realistic() {
+                    self.green_in_drifts(from);
+                }
             }
             _ => {
                 let count = rng.count(set.grass_per_tile);
@@ -1736,7 +1740,7 @@ impl Placer<'_> {
 
 fn build_chunk(
     t: &Terrain,
-    clear: &[Room],
+    clear: &[bool],
     seed: u64,
     models: &SceneryModels,
     cx: u32,
@@ -1810,20 +1814,10 @@ fn build_chunk(
                 // the land's grass, bushes and lone trees.
                 Some(Habitat::Trail) => {}
                 Some(Habitat::GravelBar | Habitat::Beach) => placer.pebbles(&tile, &mut rng),
-                _ => {
-                    // The rules still have a wood in its glade: undergrowth
-                    // says so, and goes when the wood is cleared. (A thicket
-                    // nobody can enter keeps its firs.)
-                    let wood = cover == Cover::Wood as u8 && !thicket;
-                    if wood && clear[i] == Room::Glade {
-                        placer.undergrowth(&tile, &mut rng);
-                    } else {
-                        placer.tile(&tile, cover, thicket, clear[i] > Room::Free, &mut rng);
-                    }
-                }
+                _ => placer.tile(&tile, cover, thicket, clear[i], &mut rng),
             }
             if let Some(habitat) = habitat {
-                placer.habitat_dressing(&tile, habitat, clear[i] > Room::Free, &mut rng);
+                placer.habitat_dressing(&tile, habitat, clear[i], &mut rng);
             }
         }
     }

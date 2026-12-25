@@ -13,6 +13,7 @@
 
 use crate::research_words;
 use gc_sim::research::Effect;
+use gc_sim::tricks::{COUNTER_PERCENT, Kind as FightKind};
 use std::collections::HashMap;
 
 use gc_data::Faction;
@@ -538,6 +539,10 @@ pub fn load() -> GuideData {
 /// Join rosters and guide text into a [`GuideData`].
 pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
     let mut factions = Vec::new();
+    let data = crate::data::load();
+    let kinds: Kinds = (data.conquest_units.iter())
+        .map(|u| (u.name(), gc_match::stats_of(&u.stats).kind()))
+        .collect();
     let mut tiers = crate::mechanics_data::TierPrices::new();
     for (i, f) in Faction::ALL.into_iter().enumerate() {
         let roster: Roster = ron::from_str(src.rosters[i])
@@ -555,7 +560,7 @@ pub fn build(src: &Sources<'_>) -> Result<GuideData, String> {
             roster.tier_price(2),
             roster.tier_price(3),
         ));
-        factions.push(faction_guide(f, &roster, &text));
+        factions.push(faction_guide(f, &roster, &text, &kinds));
     }
     Ok(GuideData {
         factions,
@@ -662,7 +667,7 @@ fn building_flag_text(f: BuildingFlag, b: &RBuilding) -> Option<String> {
             "Drawn like a wall at any angle; fills from a river or lake beside it or a full channel tile, and nobody crosses a full one".into()
         }
         BuildingFlag::Line if b.role == Role::Bridge => {
-            "Drawn bank to bank across water along a gentle curve, three to five tiles wide ([ and ]); anyone can cross it, troops on a tile that falls drop in the river, and logs and rafts coming down jam on or strike its piers (less once braced or reinforced)".into()
+            "Drawn bank to bank across water along a gentle curve, three to five tiles wide ([ and ]); anyone can cross it, regiments take turns and keep to the right when friends come the other way, troops on a tile that falls drop in the river, and logs and rafts coming down jam on or strike its piers (less once braced or reinforced)".into()
         }
         BuildingFlag::Line if b.role == Role::Dam => {
             "Drawn straight across a river with a ford, three or four tiles deep ([ and ]); holds a reservoir that drowns the fords and low ground upstream; O opens the spillway for a flood downstream; it breaks if a tile over the river falls".into()
@@ -706,6 +711,30 @@ fn unit_flag_text(f: Flag) -> Option<&'static str> {
         | Flag::Terror
         | Flag::Other => return None,
     })
+}
+
+/// What a kind of regiment is called on a card.
+pub(crate) fn fight_kind_name(kind: FightKind) -> &'static str {
+    match kind {
+        FightKind::Spears => "Spears",
+        FightKind::Swarm => "Light foot",
+        FightKind::Swords => "Heavy foot",
+        FightKind::Shooters => "Shooters",
+        FightKind::Horse => "Cavalry",
+        FightKind::Monster => "Monsters",
+        FightKind::Engine => "Artillery",
+        FightKind::Other => "Heroes and workers",
+    }
+}
+
+/// The names of the kinds that pass `is`, one after another.
+pub(crate) fn kinds_where(is: impl Fn(FightKind) -> bool) -> String {
+    join(
+        FightKind::ALL
+            .into_iter()
+            .filter(|&k| is(k))
+            .map(fight_kind_name),
+    )
 }
 
 /// How a regiment fights, from the numbers the battle does use: reach,
@@ -945,11 +974,18 @@ fn ability_upgrade(a: &Ability, hero: bool) -> GuideUpgrade {
 
 // ---- the join -------------------------------------------------------------
 
-fn faction_guide(f: Faction, r: &Roster, t: &GuideFile) -> FactionGuide {
+/// What each unit counts as for who beats whom, as the simulation says.
+type Kinds<'a> = HashMap<&'a str, FightKind>;
+
+fn faction_guide(f: Faction, r: &Roster, t: &GuideFile, kinds: &Kinds<'_>) -> FactionGuide {
     let text_b: HashMap<&str, &BuildingText> =
         t.buildings.iter().map(|b| (b.name.as_str(), b)).collect();
     let text_u: HashMap<&str, &UnitText> = t.units.iter().map(|u| (u.name.as_str(), u)).collect();
-    let ctx = Ctx { r, text_u: &text_u };
+    let ctx = Ctx {
+        r,
+        text_u: &text_u,
+        kinds,
+    };
     let buildings = r
         .buildings
         .iter()
@@ -968,6 +1004,7 @@ fn faction_guide(f: Faction, r: &Roster, t: &GuideFile) -> FactionGuide {
 struct Ctx<'a> {
     r: &'a Roster,
     text_u: &'a HashMap<&'a str, &'a UnitText>,
+    kinds: &'a Kinds<'a>,
 }
 
 impl Ctx<'_> {
@@ -1383,6 +1420,20 @@ impl Ctx<'_> {
             );
         }
         fact(&mut links, "How it fights", how_it_fights(u));
+        let kind = (self.kinds.get(name.as_str()).copied()).unwrap_or(FightKind::Other);
+        let beaten = kinds_where(|k| kind.beats(k));
+        if !beaten.is_empty() {
+            let more = COUNTER_PERCENT - 100;
+            fact(
+                &mut links,
+                "Strong against",
+                format!("{beaten} (+{more}% damage)"),
+            );
+        }
+        let beats_it = kinds_where(|k| k.beats(kind));
+        if !beats_it.is_empty() {
+            fact(&mut links, "Weak against", beats_it);
+        }
 
         let mut upgrades: Vec<GuideUpgrade> = kids.iter().map(|k| self.evolution(k)).collect();
         upgrades.extend(ability_cards(&u.abilities, false));
@@ -1550,13 +1601,29 @@ mod tests {
         assert_eq!(seen, Kit::ALL.len());
     }
 
-    /// No card promises a class multiplier (no rule applies one): every
-    /// regiment says how it fights from its own numbers instead.
+    /// Every regiment says how it fights from its own numbers, and what the
+    /// simulation makes it strong and weak against; nothing else does.
     #[test]
-    fn every_regiment_says_how_it_fights_and_no_card_promises_a_counter() {
+    fn every_regiment_says_how_it_fights_and_whom_it_beats() {
         let d = load();
+        let troop = |name: &str| {
+            let mut all = d.factions.iter().flat_map(|f| &f.troops);
+            all.find(|e| e.name == name).unwrap()
+        };
+        let yari = troop("Yari Ashigaru");
+        assert_eq!(
+            fact_of(&yari.links, "Strong against"),
+            "Cavalry, Monsters (+50% damage)"
+        );
+        assert_eq!(fact_of(&yari.links, "Weak against"), "Heavy foot");
+        let cart = troop("Ember Rocket Cart");
+        assert!(cart.links.iter().all(|(l, _)| l != "Strong against"));
         for (f, r) in d.factions.iter().zip(rosters()) {
-            for e in f.buildings.iter().chain(&f.troops) {
+            let heroes = f
+                .troops
+                .iter()
+                .filter(|e| r.heroes.iter().any(|h| h.stats.name == e.name));
+            for e in f.buildings.iter().chain(heroes) {
                 for (l, v) in &e.links {
                     assert!(
                         l != "Strong against" && l != "Weak against" && !v.contains("(x"),
@@ -1604,7 +1671,7 @@ mod tests {
                 matches!(u.from, From::Summoned(_))
             }
             "Siege Engine" => sim.breaker == Breaker::Siege,
-            "Covered Roof" => sim.engine.is_some_and(Engine::roofed),
+            "Stout Frame" => stats.has(gc_sim::tricks::ENGINE),
             "Siege Tower" => sim.engine == Some(Engine::Tower),
             "Wall-breaker" => sim.engine == Some(Engine::Breaker),
             "Resonant Blows" => sim.kit_twist == KitTwist::SpreadsHalf,
@@ -2091,7 +2158,7 @@ mod tests {
             .collect();
         assert_eq!(evo.len(), 4);
         let spit = evo.iter().find(|u| u.name == "Spitters").unwrap();
-        assert_eq!(spit.cost, "50 Grub, 15 Marrow, 15 s in the cocoon");
+        assert_eq!(spit.cost, "30 Grub, 15 Marrow, 15 s in the cocoon");
         // A unit.
         let yari = find(&d, 0, false, "Yari Ashigaru");
         assert_eq!(fact_of(&yari.facts, "Cost"), "120 Grub");

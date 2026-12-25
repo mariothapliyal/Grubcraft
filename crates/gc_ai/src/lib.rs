@@ -158,8 +158,10 @@ impl Mind {
         config: MindConfig,
         knobs: Knobs,
         persona: &'static Personality,
-        captain: Captain,
+        mut captain: Captain,
     ) -> Mind {
+        // A mind leads a whole side.
+        captain.roams = true;
         let mut journal = Journal::new();
         journal.note(
             0,
@@ -347,7 +349,7 @@ impl Mind {
             // No fires of its own in Conquest: its workers and buildings
             // stand about the field (docs/41, step 6).
             self.torches(view);
-            self.stances(view);
+            self.stances(view, world);
             self.orders.release(view.tick, out);
             return;
         }
@@ -388,7 +390,7 @@ impl Mind {
             self.orders.decide(view, &mut self.wants);
         }
         self.torches(view);
-        self.stances(view);
+        self.stances(view, world);
         self.fire_woods(view, world);
         self.cast_heroes(view, world);
         self.orders.release(view.tick, out);
@@ -524,7 +526,7 @@ impl Mind {
     /// Once a second, after its other orders: hold, skirmish, run, column
     /// and wedge where they pay (see [`stances`]), one order a regiment at
     /// most, each costing an order as a person's would.
-    fn stances(&mut self, view: &Perception) {
+    fn stances(&mut self, view: &Perception, world: &World) {
         let second = gc_sim::TICKS_PER_SECOND;
         if !self.knobs.stances || !(view.tick + u32::from(self.party)).is_multiple_of(second) {
             return;
@@ -544,17 +546,32 @@ impl Mind {
             if self.stances_given.len() <= slot {
                 self.stances_given.resize(slot + 1, None);
             }
+            let braces = |c: &Command| matches!(c, Command::Brace { .. });
+            // Nobody braces on a wall: it would be refused, and hold up
+            // the orders after it.
+            if braces(&command) && world.on_wall(handle) {
+                continue;
+            }
             // The same order is on its way (or was refused): not again for
-            // a few seconds.
-            if self.stances_given[slot]
-                .is_some_and(|(c, at)| c == command && view.tick < at + 3 * second)
-            {
+            // a few seconds. Nor are points just set lifted that soon.
+            if self.stances_given[slot].is_some_and(|(c, at)| {
+                (c == command || matches!(c, Command::Brace { on: true, .. }) && braces(&command))
+                    && view.tick < at + stances::BRACE_KEEP
+            }) {
                 continue;
             }
             if !self.orders.give(view.tick, command) {
                 break;
             }
             self.stances_given[slot] = Some((command, view.tick));
+            if matches!(command, Command::Brace { on: true, .. }) {
+                // The Marshal's army keeps its own orders in Conquest.
+                let orders = match &mut self.realm {
+                    Some(realm) => &mut realm.marshal.orders,
+                    None => &mut self.orders,
+                };
+                orders.told_to_brace(handle, view.tick);
+            }
         }
     }
 

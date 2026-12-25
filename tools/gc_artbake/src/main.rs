@@ -55,6 +55,7 @@ mod gather;
 mod manifest;
 mod portraits;
 mod rig;
+mod ship;
 mod sizes;
 mod table;
 mod terrain;
@@ -460,6 +461,7 @@ fn main() {
     let mut opts = Options::new(&root);
     let mut out_given = false;
     let mut ask = check::Ask::default();
+    let mut packs = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if let Some(&set) = terrain::SETS.iter().find(|s| s.flag == flag) {
@@ -500,6 +502,7 @@ fn main() {
         let Some(value) = args.next() else { usage() };
         match flag.as_str() {
             "--config" => opts.config = value.into(),
+            "--ship" => packs = Some(PathBuf::from(value)),
             "--shared" => opts.shared = value.into(),
             "--out" => {
                 opts.out = value.into();
@@ -536,7 +539,12 @@ fn main() {
     if opts.portraits && !out_given {
         opts.out = root.join("assets/portraits.png");
     }
-    let result = if !ask.dirs.is_empty() {
+    let result = if let Some(packs) = packs {
+        if !out_given {
+            usage();
+        }
+        ship::run(&packs, &opts.out)
+    } else if !ask.dirs.is_empty() {
         check::run(&ask, &root, &opts)
     } else if opts.table {
         table::print(&opts.out)
@@ -576,7 +584,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --effects [--shared DIR] [--out FILE]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --faction-ground [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
+        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --effects [--shared DIR] [--out FILE]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --faction-ground [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --ship FOLDER --out FOLDER\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
     );
     std::process::exit(2);
 }
@@ -2216,6 +2224,15 @@ mod tests {
         );
         let act = |m: u32| joined.anim.moves[m as usize].act();
         assert_eq!((act(q.kill), act(q.killed)), (Act::Kill, Act::Killed));
+
+        // One from an older bake, which lands at another time, does not.
+        let late =
+            r#"[(anim: "Attack.000", act: "Killed", contact: Some(0.3), pair: Some("Bite"))]"#;
+        let late = bake_bug_with(late).0.unwrap();
+        let pack = gc_assets::Pack::parse(&late).unwrap();
+        let one = gc_assets::model::Models::from_pack(&pack).unwrap();
+        let e = joined.append(&one).unwrap_err().to_string();
+        assert!(e.contains("differ in length or contact"), "{e}");
 
         let long = r#"(anim: "Idle", act: "Killed", contact: Some(0.2), pair: Some("Bite"))"#;
         let e = err(format!("[{}, {long}]", half("Kill", ", reach: Some(2.0)")));

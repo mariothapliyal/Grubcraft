@@ -492,6 +492,7 @@ mod tests {
             players: (0..4).map(slot).collect(),
             local_player: 0,
             seed: None,
+            id: 0,
         };
         let tables = Tables::new(crate::test_data());
         let map = FieldMap::new(0, 256, 9, 4).make();

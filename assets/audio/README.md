@@ -3,7 +3,7 @@
 Two banks make up the game's sound, both compressed as IMA ADPCM and embedded in the game (`crates/gc_art`):
 
 - `recorded.gcsnd` (about 50 MB): real recordings and music played on sampled instruments, in several takes of each sound, and in stereo where it matters. What the player hears is nearly all from here.
-- `sounds.gcsnd` (about 3.3 MB): the older bank, synthesised or layered by `tools/gc_sfx`. A sound in both is played from the recordings (`Bank::over`); the unit voice lines, the Shard Choir's cries, the rout and rally cries and whatever has no recording come from here.
+- `sounds.gcsnd` (about 4.1 MB): the older bank, synthesised or layered by `tools/gc_sfx`. A sound in both is played from the recordings (`Bank::over`); the unit voice lines, the Shard Choir's cries, the rout and rally cries, the Siege's horns and music and whatever has no recording come from here.
 
 The list of sounds is `SoundId` in `crates/gc_audio/src/bank.rs`.
 
@@ -16,7 +16,7 @@ They are cut, levelled and layered outside git, because the sources are gigabyte
 | File | What it does |
 |---|---|
 | `clips.py`, `clips_table.py` | One short recipe for each sound: which recordings, how they are cut and layered. Writes `Name-1.wav`, `Name-2.wav`... |
-| `music.py`, `drums.py` | The nine pieces of music as notes, played on the MuseScore General soundfont |
+| `music.py`, `drums.py` | The fifteen pieces of music as notes, played on the MuseScore General soundfont |
 | `credits.py` | The tables in `CREDITS.md` and `SOURCES.md` |
 
 To pack a folder of finished 16-bit WAV files into the bank:
@@ -102,6 +102,14 @@ Lengths and descriptions are of the synthesised bank; a recorded take may be lon
 | `MusicBroodCalm` / `MusicBroodBattle` | 14.55 s loops | The Brood's theme (E phrygian dominant, 132 bpm): a buzzing wing-beat drone, ticks like mandibles, a high plucked chitter and a climbing keen; the battle layer adds drums, a gnawing bass, tritone stabs and risers |
 | `MusicChoirCalm` / `MusicChoirBattle` | 13.33 s loops | The Shard Choir's theme (A major, 72 bpm): sung "ah" pads over A, F# minor, D, E with struck glass; the battle layer adds timpani, hard chords and a quick glass arpeggio |
 | `MusicConcordCalm` / `MusicConcordBattle` | 14.55 s loops | The Carrion Concord's theme (D minor, 66 bpm): a deep drone, a tolling bell, moans from the ground and whispers; the battle layer adds slow heavy drums, bones on the off-beats and a plucked ostinato |
+| `Breach` | 1.60 s | A wall stretch of a fortress falls in a Siege (a deep stone crack and thud, a dark roar of masonry, big blocks landing, rubble pouring down); played where it fell, at most once per 8 s within 20 tiles, so a wall-breaker felling several tiles makes one |
+| `GateDown` | 1.80 s | A gate or gatehouse of the defenders falls in a Siege (timber splitting, iron clanking, a low boom, the leaves hitting the ground with a deeper one, chains running out, dust settling); same throttle, kept apart from the breach's |
+| `HoldingTaken` / `HoldingLost` | 1.2 / 1.2 s | A Siege holding changes hands (`Event::HoldingTaken`), heard centred: a bright horn call rising in three notes over a drum (softer when neither side is the viewer's); the call falling in a minor figure, with a low horn and slow drums, when the viewer's side loses it |
+| `BeaconLit` | 2.00 s | A Siege beacon is lit (`Event::BeaconLit`), centred: a whoosh that climbs and falls away, a fluttering roar, crackle and pops, a bell tolling twice far off |
+| `ReliefHorns` | 2.95 s | A relief army comes (`Event::ReliefCame` with regiments), panned towards the edge it arrives at and duller the further the camera is: three hills' chorus of war horns answering each other, then one chord, darkened and echoed over a far drum |
+| `MusicSiege1Calm` / `MusicSiege1Battle` | 13.33 s loops | The Siege's act 1 theme, the approach (E minor, 72 bpm): a low drone, a heartbeat of low drums, wind and a far horn calling E, G, B, A, F sharp; the battle layer adds low drums every second beat, a roll, a semitone leaning on the drone and a slow plucked pulse |
+| `MusicSiege2Calm` / `MusicSiege2Battle` | 15.00 s loops | Act 2, the outer works (E minor, 96 bpm): strings moving E, C, D under a plucked ostinato in eighths, drums every second beat and the call in the open; the battle layer has drums every beat with fills, brass chords, the ostinato harder, rim clicks and the call louder |
+| `MusicSiege3Calm` / `MusicSiege3Battle` | 16.00 s loops | Act 3, the last stand (E minor, 120 bpm): sung chords E minor, C, D and B over a low root with bells, a drum on every second beat and a root pulse; the battle layer has short hard chords an octave up, brass, driving drums with fills, an ostinato, the call at the top of the brass and a riser |
 | `MusicMenu` | 11.43 s loop | The menus' neutral theme (C major pentatonic, 84 bpm): a soft drone, a plucked arpeggio and a flute. One layer, no battle |
 
 ## Ambient beds
@@ -142,7 +150,13 @@ The mixer puts every sound on its slider's bus (`SoundId::bus`) and applies Mast
 
 ## Music themes
 
-Music is a pair of looped layers (calm and battle) that crossfade with battle intensity. `SoundId::theme(n)` names the pair of theme `n`: 0 the Ember Clans' (`MusicCalm`, `MusicBattle`), 1 Brood, 2 Choir, 3 Concord (the faction order of `SoundId::cry`), 4 (`SoundId::MENU_THEME`) the menus' neutral loop, which has no battle layer. The game asks for the local player's faction's theme in a match (the pause menu keeps it) and the menu theme in the main menu (`Sounds::set_theme`, from `check_devices`). The mixer fades the old theme out and the new one in (`Command::MusicTheme`, 1.2 s each way) and starts the new one from its beginning. A pair's loops must be the same length (a test checks it); different themes need not be.
+Music is a pair of looped layers (calm and battle) that crossfade with battle intensity. `SoundId::theme(n)` names the pair of theme `n`: 0 the Ember Clans' (`MusicCalm`, `MusicBattle`), 1 Brood, 2 Choir, 3 Concord (the faction order of `SoundId::cry`), 4 (`SoundId::MENU_THEME`) the menus' neutral loop, which has no battle layer, 5 to 7 (`SoundId::siege_theme(act)`) the Siege's acts 1 to 3, each with a calm and a battle layer (see below). The game asks for the local player's faction's theme in a match (the pause menu keeps it), the Siege's act theme in a Siege, and the menu theme in the main menu (`Sounds::set_theme`, from `check_devices`). The mixer fades the old theme out and the new one in (`Command::MusicTheme`, 1.2 s each way) and starts the new one from its beginning. A pair's loops must be the same length (a test checks it); different themes need not be.
+
+### The Siege's theme
+
+In a Siege the match theme is the current act's, not the faction's (`Running::music_theme`). The act is worked out by `siege_ui::siege_act` from the world each frame: one past the highest `act` among the ground holdings (not huts) the attackers hold, the last objective counting as act 3, at most 3, so it is act 1 at the start and the music moves up when a holding is taken; it stays there if the defenders retake it. A change of act fades like any theme change. The three acts are one tune in E minor (a horn call, E G B then A F sharp, in the far distance in act 1, in the open over a plucked ostinato in act 2, at the top of sung chords in act 3) at 72, 96 and 120 beats a minute, and are mixed louder act by act (their peaks are 0.40 to 0.90 of full scale, set in `synth.rs`). `tools/gc_sfx/src/synth/siege.rs` makes them and the Siege's effects.
+
+The Siege's news sounds are played in `sounds.rs` off the events (`siege_told`: `HoldingTaken`, `BeaconLit`, `ReliefCame`); the breach and the gate down are told by `marks.rs` when a defender's wall piece or gate falls (`Event::Fallen`, for what the renderer remembers of the building: its owner, its role and whether it is a gate) and played through `siege::Sound`. News lines go with them (`siege_ui.rs`).
 
 ## Recorded sources (the battle cries and voice lines)
 

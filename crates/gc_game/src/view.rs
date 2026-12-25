@@ -181,6 +181,22 @@ impl Running {
             room.aim(&mut self.camera, |p| heightmap.height_at(p.x, p.y));
             return;
         }
+        // A Siege's opening has the camera to itself: the battlefield view
+        // waits at the viewer's base, and nothing held moves it.
+        if self.opening.is_some() && !self.menu_open {
+            self.advance_opening(dt);
+            self.hands.glide.stop();
+            self.input.turn = [false; 2];
+            self.input.arrows = [false; 4];
+            self.commander = false;
+            return;
+        }
+        // A Siege's title ages in the frames that draw it.
+        // `GC_OPENING_AT` holds it too, for screenshots.
+        let held = self.opening_held.is_some() && self.titles.settled();
+        if !held && !self.paused {
+            self.titles.advance(dt);
+        }
         // The unit viewer's camera orbits the model on show.
         if let Some(viewer) = &mut self.viewer {
             self.hands.glide.stop();
@@ -352,6 +368,9 @@ impl Running {
     /// Where the view in use is looking and how far it is from the ground:
     /// the bird's-eye camera's focus, or a little ahead of a ride.
     pub(crate) fn view_focus(&self) -> (Vec2, f32) {
+        if let Some(shot) = self.opening_shot() {
+            return shot.view();
+        }
         match &self.ride {
             Some(ride) => {
                 let (eye, forward) = (ride.camera.eye(), ride.camera.forward());
@@ -366,9 +385,10 @@ impl Running {
 
     /// How far the eye is above the ground under it, in tiles.
     pub(crate) fn eye_height(&self) -> f32 {
-        let eye = match &self.ride {
-            Some(ride) => ride.camera.eye(),
-            None => self.camera.eye(),
+        let eye = match (self.opening_shot(), &self.ride) {
+            (Some(shot), _) => shot.eye,
+            (None, Some(ride)) => ride.camera.eye(),
+            (None, None) => self.camera.eye(),
         };
         eye.y - self.heightmap.height_at(eye.x, eye.z)
     }

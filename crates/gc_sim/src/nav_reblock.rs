@@ -48,6 +48,7 @@ use super::{
     BLOCKED, CELLS_PER_TILE, CLEAR_CAP, CLEARANCE, DECK, FORD, GRAPH_BERTH, Grid, Load, Nav, OPEN,
     Route, SECTOR, Search,
 };
+use crate::passages::{self, Side};
 use crate::regiments::Regiments;
 use crate::{MAX_PARTIES, PlayerId};
 
@@ -277,6 +278,35 @@ impl Nav {
     /// with no map.
     pub(crate) fn set_built_all(&mut self, all: &[[i32; 4]], on: bool, regs: &Regiments) {
         self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Built(on), from, regs));
+        // (A wall beside a gate makes its sides, and one before a mouth
+        // shuts it.)
+        if all.iter().any(|&r| self.built.near(r)) {
+            self.find_passages();
+        }
+    }
+
+    /// Work out the passages afresh from what stands now.
+    fn find_passages(&mut self) {
+        let Some(g) = self.base() else { return };
+        let side = |p: FxVec2| {
+            if !g.on_map(p) {
+                return Side::Shut;
+            }
+            let c = g.cell_at(p) as usize;
+            match g.ground[c] {
+                _ if g.is_bridged(c) => Side::Deck,
+                BLOCKED | FORD => Side::Shut,
+                _ if g.built[c] > 0 => Side::Shut,
+                _ => Side::Open,
+            }
+        };
+        // Walked on by somebody: a gate shut on this grid may let others
+        // through.
+        let open = |a: FxVec2, b: FxVec2| {
+            let steps = (b - a).length().ceil_int() * 2;
+            (0..steps).all(|k| side(a + (b - a) * Fx::from_ratio(k, steps)) != Side::Shut)
+        };
+        self.passages = Arc::new(passages::find(&self.built, side, open));
     }
 
     /// Shut (`on`) the ground on each of `all`'s tiles to everyone, as a
@@ -331,6 +361,7 @@ impl Nav {
             // Alike again: back on the others' grids, its own not brought up
             // to date first.
             self.view.copy_within(..MAX_PARTIES, first);
+            self.freed.water = true;
             self.drop_unwalked();
             let boxes = self.grids[0].groups(all);
             let boxes: Vec<[i32; 4]> = boxes.into_iter().map(|(g, _)| g).collect();
@@ -383,7 +414,14 @@ impl Nav {
     /// water or a flood, on every side's grid, or shut it again as the
     /// bridge falls (see [`crate::bridges`]).
     pub(crate) fn set_bridged_all(&mut self, all: &[[i32; 4]], on: bool, regs: &Regiments) {
+        let decks = &mut self.built.decks;
+        for &[x, y, w, d] in all {
+            for t in (y..y + d).flat_map(|y| (x..x + w).map(move |x| (x, y))) {
+                crate::terrain::set_member(decks, t, on);
+            }
+        }
         self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Bridged(on), from, regs));
+        self.find_passages();
     }
 
     /// Freeze the fords (`on`), so routes cost them as open ground, or
@@ -434,6 +472,11 @@ impl Nav {
         };
         if self.grids.is_empty() || was == now {
             return;
+        }
+        let (opens, opened) = (now.own || now.others, was.own || was.others);
+        if opens != opened {
+            crate::terrain::set_member(&mut self.built.gates, tiles, opens);
+            self.find_passages();
         }
         let parties = self.parties;
         let walks = |view: &super::Views, v: u8| {
@@ -526,6 +569,11 @@ impl Nav {
             Change::Bridged(on) | Change::Exposed(on) => on,
             Change::Opened(open) => open,
         };
+        match change {
+            _ if !freed || changed.is_empty() => {}
+            Change::Built(_) | Change::Opened(_) => self.freed.built = true,
+            _ => self.freed.water = true,
+        }
         // Any route passing near a change is found again (walking the old
         // way meanwhile: if the change blocks it, the regiment stops at
         // the edge and looks again then), and, once ground is freed, any
@@ -1497,21 +1545,32 @@ impl Grid {
             Vec::with_capacity(old.edge_to.len()),
         );
         first.push(0);
+        // Sectors whose nodes have the numbers they had.
+        let kept: Vec<bool> = (0..dirty.len())
+            .map(|s| !dirty[s] && self.nodes_in(s) == old.nodes_in(s))
+            .collect();
         for (u, &p) in partner.iter().enumerate() {
-            let cell = self.node_cell[u];
-            self.link_across(u, p, &mut to, &mut cost);
-            let s = self.sector_of(cell) as usize;
+            let s = self.sector_of(self.node_cell[u]) as usize;
             if dirty[s] {
+                self.link_across(u, p, &mut to, &mut cost);
                 self.link_within(u, place[u], &costs[s], &mut to, &mut cost);
+                first.push(to.len() as u32);
+                continue;
+            }
+            // The same node, by its place in the sector, in the old graph;
+            // its first edge was to its partner.
+            let was = old.nodes_in(s)[place[u] as usize] as usize;
+            let edges = old.edge_first[was] as usize..old.edge_first[was + 1] as usize;
+            let across = self.sector_of(self.node_cell[p as usize]) as usize;
+            if kept[s] && kept[across] && old.edge_to[edges.start] == p {
+                to.extend_from_slice(&old.edge_to[edges.clone()]);
+                cost.extend_from_slice(&old.edge_cost[edges]);
             } else {
-                // The same node, by its place in the sector, in the old
-                // graph; its first edge was to its partner.
-                let was = old.sector_nodes[old.sector_first[s] as usize + place[u] as usize];
+                self.link_across(u, p, &mut to, &mut cost);
                 let nodes_here = self.nodes_in(s);
-                for e in old.edge_first[was as usize] + 1..old.edge_first[was as usize + 1] {
-                    let v = old.edge_to[e as usize];
-                    to.push(nodes_here[old.place[v as usize] as usize]);
-                    cost.push(old.edge_cost[e as usize]);
+                for e in edges.skip(1) {
+                    to.push(nodes_here[old.place[old.edge_to[e] as usize] as usize]);
+                    cost.push(old.edge_cost[e]);
                 }
             }
             first.push(to.len() as u32);
@@ -1606,10 +1665,13 @@ impl OldGraph {
         }
     }
 
+    /// The nodes of sector `s`, in order.
+    fn nodes_in(&self, s: usize) -> &[u32] {
+        &self.sector_nodes[self.sector_first[s] as usize..self.sector_first[s + 1] as usize]
+    }
+
     fn cells_of(&self, s: usize) -> impl Iterator<Item = u32> + '_ {
-        self.sector_nodes[self.sector_first[s] as usize..self.sector_first[s + 1] as usize]
-            .iter()
-            .map(|&n| self.node_cell[n as usize])
+        self.nodes_in(s).iter().map(|&n| self.node_cell[n as usize])
     }
 }
 

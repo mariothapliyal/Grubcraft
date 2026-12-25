@@ -21,6 +21,7 @@ pub mod marshal;
 mod menders;
 mod moats;
 pub mod opening;
+pub mod pace;
 mod pilgrim;
 pub mod placing;
 pub mod raider;
@@ -29,9 +30,12 @@ pub mod scout;
 pub mod sovereign;
 pub mod spymaster;
 pub mod steward;
+mod storm;
 pub mod strategy;
 #[cfg(test)]
 pub(crate) mod testbed;
+mod walls;
+mod wallwatch;
 mod withdraw;
 
 use std::sync::Arc;
@@ -198,6 +202,15 @@ fn other_starts<'a>(s: &'a Sense, home: Vec2) -> impl Iterator<Item = Vec2> + 'a
         .iter()
         .copied()
         .filter(move |p| p.distance(home) > OTHER_START)
+}
+
+/// The posts of the creep camps not yet cleared: nothing is built near
+/// them, and a lone regiment goes round them.
+fn guarded_posts(s: &Sense) -> Vec<Vec2> {
+    (s.view.camps().iter())
+        .filter(|c| c.mood != gc_sim::camps::Mood::Cleared)
+        .map(|c| crate::perception::v2(c.at))
+        .collect()
 }
 
 /// A Conquest mind's economy and army.

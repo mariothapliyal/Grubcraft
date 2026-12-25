@@ -1,0 +1,56 @@
+(
+    models: [
+        (
+            // ember/bridge-heads: apron albedo
+            name: "Bridge Apron",
+            source: "shared:revamp/ember/bridge-heads/bridge-heads_apron_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/ember/bridge-heads/albedo.png", team: Some("shared:revamp/ember/bridge-heads/team.png"), normal: Some("shared:revamp/ember/bridge-heads/normal.png"), orm: Some("shared:revamp/ember/bridge-heads/orm.png"), emissive: Some("shared:revamp/ember/bridge-heads/emissive.png"))),
+        ),
+        (
+            // ember/bridge-heads: arch albedo
+            name: "Bridge Arch",
+            source: "shared:revamp/ember/bridge-heads/bridge-heads_arch_lod0.glb",
+            made_lods: true,
+            height: 1.189,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/ember/bridge-heads/albedo.png", team: Some("shared:revamp/ember/bridge-heads/team.png"), normal: Some("shared:revamp/ember/bridge-heads/normal.png"), orm: Some("shared:revamp/ember/bridge-heads/orm.png"), emissive: Some("shared:revamp/ember/bridge-heads/emissive.png"))),
+        ),
+        (
+            // ember/bridge-heads: crown albedo
+            name: "Bridge Crown",
+            source: "shared:revamp/ember/bridge-heads/bridge-heads_crown_lod0.glb",
+            made_lods: true,
+            height: 2.380,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/ember/bridge-heads/albedo.png", team: Some("shared:revamp/ember/bridge-heads/team.png"), normal: Some("shared:revamp/ember/bridge-heads/normal.png"), orm: Some("shared:revamp/ember/bridge-heads/orm.png"), emissive: Some("shared:revamp/ember/bridge-heads/emissive.png"))),
+        ),
+        (
+            // ember/bridge-heads: head-post albedo
+            name: "Bridge Head Post",
+            source: "shared:revamp/ember/bridge-heads/bridge-heads_head-post_lod0.glb",
+            made_lods: true,
+            height: 3.265,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/ember/bridge-heads/albedo.png", team: Some("shared:revamp/ember/bridge-heads/team.png"), normal: Some("shared:revamp/ember/bridge-heads/normal.png"), orm: Some("shared:revamp/ember/bridge-heads/orm.png"), emissive: Some("shared:revamp/ember/bridge-heads/emissive.png"))),
+        ),
+        (
+            // ember/bridge-heads: head-tower albedo
+            name: "Bridge Head Tower",
+            source: "shared:revamp/ember/bridge-heads/bridge-heads_head-tower_lod0.glb",
+            made_lods: true,
+            height: 4.697,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/ember/bridge-heads/albedo.png", team: Some("shared:revamp/ember/bridge-heads/team.png"), normal: Some("shared:revamp/ember/bridge-heads/normal.png"), orm: Some("shared:revamp/ember/bridge-heads/orm.png"), emissive: Some("shared:revamp/ember/bridge-heads/emissive.png"))),
+        ),
+    ],
+    move_sets: {
+    },
+)

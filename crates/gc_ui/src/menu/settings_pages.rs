@@ -272,7 +272,14 @@ pub const ROWS: [Row; 32] = [
 
 /// Fields with no row: what the game keeps for itself, and the keys, which
 /// have their own list on the Controls page.
-pub const FILE_ONLY: [&str; 5] = ["last_game", "hint_matches", "skirmish", "host", "keys"];
+pub const FILE_ONLY: [&str; 6] = [
+    "last_game",
+    "last_pass",
+    "hint_matches",
+    "skirmish",
+    "host",
+    "keys",
+];
 
 /// Put the field named `field` back to its default.
 fn reset(s: &mut Settings, field: &str) {

@@ -134,6 +134,9 @@ pub struct StructurePanel<'a> {
     /// A gate of yours: a line on how it is set, and one on whether it is
     /// open right now (None for any other building).
     pub gate: Option<(&'a str, &'a str)>,
+    /// A worn wall tile: how far gone it is, and what that means (None for
+    /// a sound one, or any other building). Drawn beside the card.
+    pub wear: Option<(&'a str, &'a str)>,
     /// A dam of yours: its reservoir (None for any other building).
     pub dam: Option<DamPanel<'a>>,
     /// Whether it has tips, and whether they are showing: draws the info
@@ -172,6 +175,8 @@ pub struct TipsCard<'a> {
 
 /// Width of the tips card.
 const TIPS_W: i32 = 400;
+/// Room beside a worn wall's card for what it says.
+const WEAR_W: i32 = 280;
 /// Room the info button takes at the right of the building's card.
 const INFO_W: i32 = 26;
 
@@ -516,7 +521,12 @@ fn has_queue(s: &StructurePanel) -> bool {
 /// How wide a building's panel is in the tray.
 pub(crate) fn structure_width(s: &StructurePanel) -> i32 {
     let slots = QUEUE_SLOTS as i32 * (QUEUE_SLOT_MAX_W + CARD_GAP);
-    STRUCT_CARD_W + if has_queue(s) { slots } else { 0 }
+    let beside = match s.wear {
+        _ if has_queue(s) => slots,
+        Some(_) => WEAR_W,
+        None => 0,
+    };
+    STRUCT_CARD_W + beside
 }
 
 /// A selected building in the tray row `row`: its card, then the queue slots.
@@ -557,6 +567,18 @@ pub(crate) fn draw_structure(
     }
 
     let left = card.right() + CARD_GAP;
+    // Walls have no queue, so what a worn one says has the room.
+    if let Some((head, text)) = s.wear.filter(|_| !queues) {
+        draw.text_bold(left, row.y + 4, 1, theme::MADDER, head);
+        let lines = wrap(text, 1, (row.right() - left).max(0));
+        for (i, line) in lines.iter().enumerate() {
+            let y = row.y + 4 + LINE_H * (i as i32 + 1);
+            if y + LINE_H > row.bottom() {
+                break;
+            }
+            draw.text(left, y, 1, muted_ink(), line);
+        }
+    }
     let gaps = (QUEUE_SLOTS as i32 - 1) * CARD_GAP;
     let slot_w = ((row.right() - left - gaps) / QUEUE_SLOTS as i32).min(QUEUE_SLOT_MAX_W);
     if slot_w < 24 || !queues {

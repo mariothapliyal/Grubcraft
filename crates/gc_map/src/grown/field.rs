@@ -7,7 +7,7 @@
 //! Everything is integer maths with a fixed order of work, so the same
 //! seed makes the same fields on every machine.
 
-use gc_fixed::{Fx, Pcg32, isqrt_u64};
+use gc_fixed::{Angle, Fx, Pcg32, isqrt_u64};
 
 /// Fixed point: 1.0, and one tile of height or distance.
 pub(crate) const ONE: i32 = 1 << 16;
@@ -171,6 +171,18 @@ impl Grid {
     pub(crate) fn percentile(&self, per_mille: i32) -> i32 {
         let every = (self.v.len() >> 16).max(1) | 1;
         percentile(self.v.iter().copied().step_by(every).collect(), per_mille)
+    }
+
+    /// Each tile and its turned copy as the mean of the two, so the grid is
+    /// its own turned copy.
+    pub(crate) fn turned_alike(mut self) -> Grid {
+        let last = self.v.len() - 1;
+        for i in 0..=last / 2 {
+            let mean = ((i64::from(self.v[i]) + i64::from(self.v[last - i])) / 2) as i32;
+            self.v[i] = mean;
+            self.v[last - i] = mean;
+        }
+        self
     }
 
     /// The grid stretched so its `lo` and `hi` per-mille values become 0
@@ -428,11 +440,9 @@ pub(crate) fn value_noise(seed: u32, x: i64, y: i64) -> i32 {
     ((top * one + (bottom - top) * v) / (one * one)) as i32
 }
 
-/// Fractal noise: `octaves` layers of [`value_noise`], the first with
-/// swells `cell` tiles across (fixed point), each finer layer half the
-/// size and half as strong (`gain` 0.5), stopping below 1.5 tiles. Raw,
-/// about 0.2 to 0.8; [`fbm`] stretches it.
-pub(crate) fn fbm_raw(n: usize, seed: u32, cell: i32, octaves: usize) -> Grid {
+/// The layers of fractal noise, each a lattice's seed and its cell (as
+/// [`fbm_raw`] has them), and what their weights sum to.
+fn layers(seed: u32, cell: i32, octaves: usize) -> (Vec<(u32, i64)>, i64) {
     let mut layers = Vec::new();
     let mut c = i64::from(cell.max(ONE));
     for k in 0..octaves {
@@ -449,6 +459,15 @@ pub(crate) fn fbm_raw(n: usize, seed: u32, cell: i32, octaves: usize) -> Grid {
         .map(|k| 1i64 << (16 - k))
         .sum::<i64>()
         .max(1);
+    (layers, norm)
+}
+
+/// Fractal noise: `octaves` layers of [`value_noise`], the first with
+/// swells `cell` tiles across (fixed point), each finer layer half the
+/// size and half as strong (`gain` 0.5), stopping below 1.5 tiles. Raw,
+/// about 0.2 to 0.8; [`fbm`] stretches it.
+pub(crate) fn fbm_raw(n: usize, seed: u32, cell: i32, octaves: usize) -> Grid {
+    let (layers, norm) = layers(seed, cell, octaves);
     let mut sum = vec![0i64; n * n];
     for (k, &(s, c)) in layers.iter().enumerate() {
         // Each layer is moved by its own offset so the lattices don't line up.
@@ -504,6 +523,67 @@ pub(crate) fn fbm(n: usize, seed: u32, cell: i32, octaves: usize) -> Grid {
     fbm_raw(n, seed, cell, octaves).stretch(5, 995)
 }
 
+/// Which way a land's folds lie: noise read through it has swells drawn out
+/// `long` times along the grain and squeezed as much across it, and no
+/// lattice of its own running square to the map.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lie {
+    cos: i64,
+    sin: i64,
+    long: i64,
+}
+
+impl Lie {
+    pub(crate) fn new(way: Angle, long: i32) -> Lie {
+        Lie {
+            cos: i64::from(way.cos().raw()),
+            sin: i64::from(way.sin().raw()),
+            long: i64::from(long.max(ONE / 2)),
+        }
+    }
+
+    /// How far a point is along the grain and across it.
+    pub(crate) fn along(&self, x: i64, y: i64) -> (i64, i64) {
+        (
+            (x * self.cos + y * self.sin) >> 16,
+            (y * self.cos - x * self.sin) >> 16,
+        )
+    }
+}
+
+/// [`fbm`] lying along `lie`.
+pub(crate) fn fbm_laid(n: usize, seed: u32, cell: i32, octaves: usize, lie: &Lie) -> Grid {
+    let one = i64::from(ONE);
+    let (layers, norm) = layers(seed, cell, octaves);
+    let at = |x: usize, y: usize| {
+        let (u, v) = lie.along(x as i64 * one, y as i64 * one);
+        let (u, v) = (u * one / lie.long, v * lie.long / one);
+        let mut sum = 0i64;
+        for (k, &(s, c)) in layers.iter().enumerate() {
+            let off = i64::from(s & 0xffff) * 37;
+            let v = value_noise(s, u * one / c + off, v * one / c + off / 3);
+            sum += i64::from(v) << (16 - k);
+        }
+        (sum / norm) as i32
+    };
+    // Bands of rows side by side: each tile's noise depends only on where it
+    // is, so it is the same however many threads there are.
+    let mut v = vec![0; n * n];
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let rows = n.div_ceil(threads.clamp(1, 16)).max(1);
+    std::thread::scope(|scope| {
+        for (k, band) in v.chunks_mut(rows * n).enumerate() {
+            let at = &at;
+            scope.spawn(move || {
+                for (i, v) in band.iter_mut().enumerate() {
+                    *v = at(i % n, k * rows + i / n);
+                }
+            });
+        }
+    });
+    Grid { n, v }.stretch(5, 995)
+}
+
 /// `field` bent by noise: each tile reads the field up to `strength` tiles
 /// (fixed point) away, in a direction set by two fractal noises with
 /// swells `scale` tiles across.
@@ -525,8 +605,15 @@ pub(crate) fn warp(field: &Grid, seeds: &mut Seeds, strength: i32, scale: i32) -
 
 /// Ridged multifractal noise, 0 to [`ONE`]: sharp, branching crests, each
 /// layer weighted by the one before so detail gathers on the ridges, then
-/// warped by `bend` tiles.
-pub(crate) fn ridged(n: usize, seeds: &mut Seeds, cell: i32, octaves: usize, bend: i32) -> Grid {
+/// warped by `bend` tiles. The crests run along `lie`.
+pub(crate) fn ridged(
+    n: usize,
+    seeds: &mut Seeds,
+    cell: i32,
+    octaves: usize,
+    bend: i32,
+    lie: &Lie,
+) -> Grid {
     let mut out = vec![0i64; n * n];
     let mut weight = vec![ONE; n * n];
     let (mut c, mut total) = (cell, 0i64);
@@ -534,7 +621,7 @@ pub(crate) fn ridged(n: usize, seeds: &mut Seeds, cell: i32, octaves: usize, ben
         if c < 2 * ONE {
             break;
         }
-        let o = fbm(n, seeds.next(), c, 1);
+        let o = fbm_laid(n, seeds.next(), c, 1, lie);
         let amp = 1i64 << (16 - k);
         for i in 0..n * n {
             let s = ONE - (2 * o.v[i] - ONE).abs();

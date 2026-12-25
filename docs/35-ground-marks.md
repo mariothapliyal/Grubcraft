@@ -84,7 +84,7 @@ an army.
 - **Sight:** the wear and the words are given only for a tile the viewing side
   sees now. A hidden march shows nothing until the ground comes into sight,
   and the wear goes again when it leaves. In a match without fog the same
-  sight circles count, though the whole field is drawn. A replay with
+  lines of sight count, though the whole field is drawn. A replay with
   everything revealed shows all.
 - **Held back 15 s:** a step shows only 15 seconds after it was taken, so the
   ground does not point out men walking unseen in the dark.

@@ -443,7 +443,7 @@ fn rock_surface_ultra(layer: i32, p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, d
     let rt = 1.0 / gm_tile(u32(layer));
     let far = ug_far(vec2<f32>(length(dpx) * rt, 0.0), vec2<f32>(length(dpy) * rt, 0.0), UG_FAR);
     let wmin = max(w.x, max(w.y, w.z)) - (0.5 - 0.3 * far);
-    var ax = vec2<f32>(p.z, -p.y);
+    var ax = vec2<f32>(p.z + ROCK_SIDE_SHIFT, -p.y);
     var ay = vec2<f32>(p.x, -p.z);
     var az = vec2<f32>(p.x, -p.y);
     let axx = vec2<f32>(dpx.z, -dpx.y);

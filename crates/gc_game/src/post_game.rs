@@ -231,6 +231,7 @@ pub fn build(
             .map(|d| deadliest_line(d, parties, units)),
         funny: funny_line(chronicle.most_routed(), &all, parties, units),
         rounds: None,
+        tale: None,
         scroll: false,
     };
     (data, targets)
@@ -321,6 +322,7 @@ impl Running {
         );
         let mut data = data;
         data.rounds = self.rounds_card();
+        data.tale = self.siege_tale();
         data.scroll = self.can_unroll();
         data.won = (verdict.filter(|v| v.by != Win::Draw)).and(battle.won);
         self.post_game = Some(PostGameScreen::new(data));

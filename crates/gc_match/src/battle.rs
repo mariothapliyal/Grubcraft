@@ -729,6 +729,7 @@ pub fn quick_battle(level: u8, settings: &Settings, map_seed: u64, players: usiz
         players: slots,
         local_player: 0,
         seed: None,
+        id: 0,
     }
 }
 
@@ -880,6 +881,7 @@ pub(crate) mod tests {
             players,
             local_player: 0,
             seed: None,
+            id: 0,
         }
     }
 
@@ -1296,7 +1298,7 @@ pub(crate) mod tests {
             }
         }
         Played {
-            holder: m.world.verdict().map(|v| v.holder),
+            holder: m.world.verdict().and_then(|v| v.winner()),
             ticks: m.world.tick_count(),
             first_contact,
             fielded,

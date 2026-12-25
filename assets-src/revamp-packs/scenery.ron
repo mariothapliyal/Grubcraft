@@ -1,0 +1,476 @@
+(
+    models: [
+        (
+            // scenery/alder: felled albedo
+            name: "Alder Felled",
+            source: "shared:revamp/scenery/alder/alder_felled_lod0.glb",
+            made_lods: true,
+            height: 1.360,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/alder: whole albedo
+            name: "Alder",
+            source: "shared:revamp/scenery/alder/alder_lod0.glb",
+            made_lods: true,
+            height: 4.663,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/birch: felled albedo
+            name: "Birch Felled",
+            source: "shared:revamp/scenery/birch/birch_felled_lod0.glb",
+            made_lods: true,
+            height: 1.692,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/birch: whole albedo
+            name: "Birch",
+            source: "shared:revamp/scenery/birch/birch_lod0.glb",
+            made_lods: true,
+            height: 4.868,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/bone-ribs: whole albedo
+            name: "Bone Ribs",
+            source: "shared:revamp/scenery/bone-ribs/bone-ribs_lod0.glb",
+            made_lods: true,
+            height: 1.962,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_bones/albedo.png", team: Some("shared:revamp/scenery/_bones/team.png"), normal: Some("shared:revamp/scenery/_bones/normal.png"), orm: Some("shared:revamp/scenery/_bones/orm.png"), emissive: Some("shared:revamp/scenery/_bones/emissive.png"), shaded: true, seasons: ["Snow"])),
+        ),
+        (
+            // scenery/bone-spire: whole albedo
+            name: "Bone Spire",
+            source: "shared:revamp/scenery/bone-spire/bone-spire_lod0.glb",
+            made_lods: true,
+            height: 4.061,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_bones/albedo.png", team: Some("shared:revamp/scenery/_bones/team.png"), normal: Some("shared:revamp/scenery/_bones/normal.png"), orm: Some("shared:revamp/scenery/_bones/orm.png"), emissive: Some("shared:revamp/scenery/_bones/emissive.png"), shaded: true, seasons: ["Snow"])),
+        ),
+        (
+            // scenery/boulder: whole albedo
+            name: "Boulder",
+            source: "shared:revamp/scenery/boulder/boulder_lod0.glb",
+            made_lods: true,
+            height: 0.975,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/boulder/albedo.png", team: Some("shared:revamp/scenery/boulder/team.png"), normal: Some("shared:revamp/scenery/boulder/normal.png"), orm: Some("shared:revamp/scenery/boulder/orm.png"), seasons: ["Snow"])),
+        ),
+        (
+            // scenery/crag: whole albedo
+            name: "Crag",
+            source: "shared:revamp/scenery/crag/crag_lod0.glb",
+            made_lods: true,
+            height: 2.464,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/crag/albedo.png", team: Some("shared:revamp/scenery/crag/team.png"), normal: Some("shared:revamp/scenery/crag/normal.png"), orm: Some("shared:revamp/scenery/crag/orm.png"), seasons: ["Snow"])),
+        ),
+        (
+            // scenery/crag-pine: felled albedo
+            name: "Crag Pine Felled",
+            source: "shared:revamp/scenery/crag-pine/crag-pine_felled_lod0.glb",
+            made_lods: true,
+            height: 1.783,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/crag-pine: whole albedo
+            name: "Crag Pine",
+            source: "shared:revamp/scenery/crag-pine/crag-pine_lod0.glb",
+            made_lods: true,
+            height: 4.170,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/dry-grass: whole albedo
+            name: "Dry Grass",
+            source: "shared:revamp/scenery/dry-grass/dry-grass_lod0.glb",
+            made_lods: true,
+            height: 0.342,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/fallen-log: whole albedo
+            name: "Fallen Log",
+            source: "shared:revamp/scenery/fallen-log/fallen-log_lod0.glb",
+            made_lods: true,
+            height: 0.741,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/fern: whole albedo
+            name: "Fern",
+            source: "shared:revamp/scenery/fern/fern_lod0.glb",
+            made_lods: true,
+            height: 0.422,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/glowcap: whole albedo
+            name: "Glowcap",
+            source: "shared:revamp/scenery/glowcap/glowcap_lod0.glb",
+            made_lods: true,
+            height: 0.647,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/grass-clump: whole albedo
+            name: "Grass Clump",
+            source: "shared:revamp/scenery/grass-clump/grass-clump_lod0.glb",
+            made_lods: true,
+            height: 0.306,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/grub-seep: whole albedo
+            name: "Grub Seep",
+            source: "shared:revamp/scenery/grub-seep/grub-seep_lod0.glb",
+            made_lods: true,
+            height: 0.338,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_bones/albedo.png", team: Some("shared:revamp/scenery/_bones/team.png"), normal: Some("shared:revamp/scenery/_bones/normal.png"), orm: Some("shared:revamp/scenery/_bones/orm.png"), emissive: Some("shared:revamp/scenery/_bones/emissive.png"), shaded: true, seasons: ["Snow"])),
+        ),
+        (
+            // scenery/heather: whole albedo
+            name: "Heather",
+            source: "shared:revamp/scenery/heather/heather_lod0.glb",
+            made_lods: true,
+            height: 0.470,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/leafy-bush: whole albedo
+            name: "Leafy Bush",
+            source: "shared:revamp/scenery/leafy-bush/leafy-bush_lod0.glb",
+            made_lods: true,
+            height: 0.953,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/log-heap: whole albedo
+            name: "Log Heap",
+            source: "shared:revamp/scenery/log-heap/log-heap_lod0.glb",
+            made_lods: true,
+            height: 0.609,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/log-pile: whole albedo
+            name: "Log Pile",
+            source: "shared:revamp/scenery/log-pile/log-pile_lod0.glb",
+            made_lods: true,
+            height: 0.926,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/marrow-vein: whole albedo
+            name: "Marrow Vein",
+            source: "shared:revamp/scenery/marrow-vein/marrow-vein_lod0.glb",
+            made_lods: true,
+            height: 1.315,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_bones/albedo.png", team: Some("shared:revamp/scenery/_bones/team.png"), normal: Some("shared:revamp/scenery/_bones/normal.png"), orm: Some("shared:revamp/scenery/_bones/orm.png"), emissive: Some("shared:revamp/scenery/_bones/emissive.png"), shaded: true, seasons: ["Snow"])),
+        ),
+        (
+            // scenery/mossy-boulder: whole albedo
+            name: "Mossy Boulder",
+            source: "shared:revamp/scenery/mossy-boulder/mossy-boulder_lod0.glb",
+            made_lods: true,
+            height: 1.238,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/mossy-boulder/albedo.png", team: Some("shared:revamp/scenery/mossy-boulder/team.png"), normal: Some("shared:revamp/scenery/mossy-boulder/normal.png"), orm: Some("shared:revamp/scenery/mossy-boulder/orm.png"), seasons: ["Snow"])),
+        ),
+        (
+            // scenery/oak-a: felled albedo
+            name: "Oak A Felled",
+            source: "shared:revamp/scenery/oak-a/oak-a_felled_lod0.glb",
+            made_lods: true,
+            height: 2.119,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/oak-a: whole albedo
+            name: "Oak A",
+            source: "shared:revamp/scenery/oak-a/oak-a_lod0.glb",
+            made_lods: true,
+            height: 4.713,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/oak-b: felled albedo
+            name: "Oak B Felled",
+            source: "shared:revamp/scenery/oak-b/oak-b_felled_lod0.glb",
+            made_lods: true,
+            height: 2.117,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/oak-b: whole albedo
+            name: "Oak B",
+            source: "shared:revamp/scenery/oak-b/oak-b_lod0.glb",
+            made_lods: true,
+            height: 4.734,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/pebbles: whole albedo
+            name: "Pebbles",
+            source: "shared:revamp/scenery/pebbles/pebbles_lod0.glb",
+            made_lods: true,
+            height: 0.263,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/pebbles/albedo.png", team: Some("shared:revamp/scenery/pebbles/team.png"), normal: Some("shared:revamp/scenery/pebbles/normal.png"), orm: Some("shared:revamp/scenery/pebbles/orm.png"), seasons: ["Snow"])),
+        ),
+        (
+            // scenery/pine-a: felled albedo
+            name: "Pine A Felled",
+            source: "shared:revamp/scenery/pine-a/pine-a_felled_lod0.glb",
+            made_lods: true,
+            height: 1.980,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/pine-a: whole albedo
+            name: "Pine A",
+            source: "shared:revamp/scenery/pine-a/pine-a_lod0.glb",
+            made_lods: true,
+            height: 5.907,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/pine-b: felled albedo
+            name: "Pine B Felled",
+            source: "shared:revamp/scenery/pine-b/pine-b_felled_lod0.glb",
+            made_lods: true,
+            height: 1.877,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/pine-b: whole albedo
+            name: "Pine B",
+            source: "shared:revamp/scenery/pine-b/pine-b_lod0.glb",
+            made_lods: true,
+            height: 6.386,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/reeds: whole albedo
+            name: "Reeds",
+            source: "shared:revamp/scenery/reeds/reeds_lod0.glb",
+            made_lods: true,
+            height: 1.061,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/scree: whole albedo
+            name: "Scree",
+            source: "shared:revamp/scenery/scree/scree_lod0.glb",
+            made_lods: true,
+            height: 0.173,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/scree/albedo.png", team: Some("shared:revamp/scenery/scree/team.png"), normal: Some("shared:revamp/scenery/scree/normal.png"), orm: Some("shared:revamp/scenery/scree/orm.png"), seasons: ["Snow"])),
+        ),
+        (
+            // scenery/sedge: whole albedo
+            name: "Sedge",
+            source: "shared:revamp/scenery/sedge/sedge_lod0.glb",
+            made_lods: true,
+            height: 0.336,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/slab: whole albedo
+            name: "Slab",
+            source: "shared:revamp/scenery/slab/slab_lod0.glb",
+            made_lods: true,
+            height: 0.582,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/slab/albedo.png", team: Some("shared:revamp/scenery/slab/team.png"), normal: Some("shared:revamp/scenery/slab/normal.png"), orm: Some("shared:revamp/scenery/slab/orm.png"), seasons: ["Snow"])),
+        ),
+        (
+            // scenery/snag: felled albedo
+            name: "Snag Felled",
+            source: "shared:revamp/scenery/snag/snag_felled_lod0.glb",
+            made_lods: true,
+            height: 1.912,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/snag: whole albedo
+            name: "Snag",
+            source: "shared:revamp/scenery/snag/snag_lod0.glb",
+            made_lods: true,
+            height: 3.677,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/stump: whole albedo
+            name: "Stump",
+            source: "shared:revamp/scenery/stump/stump_lod0.glb",
+            made_lods: true,
+            height: 0.834,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/stump/albedo.png", team: Some("shared:revamp/scenery/stump/team.png"), normal: Some("shared:revamp/scenery/stump/normal.png"), orm: Some("shared:revamp/scenery/stump/orm.png"), seasons: ["Snow"])),
+        ),
+        (
+            // scenery/stump-broad: whole albedo
+            name: "Stump Broad",
+            source: "shared:revamp/scenery/stump-broad/stump-broad_lod0.glb",
+            made_lods: true,
+            height: 0.750,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/stump-conifer: whole albedo
+            name: "Stump Conifer",
+            source: "shared:revamp/scenery/stump-conifer/stump-conifer_lod0.glb",
+            made_lods: true,
+            height: 0.717,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/tall-grass: whole albedo
+            name: "Tall Grass",
+            source: "shared:revamp/scenery/tall-grass/tall-grass_lod0.glb",
+            made_lods: true,
+            height: 0.894,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/thicket-fir: felled albedo
+            name: "Thicket Fir Felled",
+            source: "shared:revamp/scenery/thicket-fir/thicket-fir_felled_lod0.glb",
+            made_lods: true,
+            height: 2.091,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/thicket-fir: whole albedo
+            name: "Thicket Fir",
+            source: "shared:revamp/scenery/thicket-fir/thicket-fir_lod0.glb",
+            made_lods: true,
+            height: 7.350,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/thorn-scrub: whole albedo
+            name: "Thorn Scrub",
+            source: "shared:revamp/scenery/thorn-scrub/thorn-scrub_lod0.glb",
+            made_lods: true,
+            height: 0.832,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/wildflowers: whole albedo
+            name: "Wildflowers",
+            source: "shared:revamp/scenery/wildflowers/wildflowers_lod0.glb",
+            made_lods: true,
+            height: 0.363,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_undergrowth/albedo.png", normal: Some("shared:revamp/scenery/_undergrowth/normal.png"), orm: Some("shared:revamp/scenery/_undergrowth/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/willow: felled albedo
+            name: "Willow Felled",
+            source: "shared:revamp/scenery/willow/willow_felled_lod0.glb",
+            made_lods: true,
+            height: 2.444,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+        (
+            // scenery/willow: whole albedo
+            name: "Willow",
+            source: "shared:revamp/scenery/willow/willow_lod0.glb",
+            made_lods: true,
+            height: 3.876,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/scenery/_trees/albedo.png", normal: Some("shared:revamp/scenery/_trees/normal.png"), orm: Some("shared:revamp/scenery/_trees/orm.png"), cutout: true, shaded: true, seasons: ["Spring", "Autumn", "Winter", "Snow", "Charred"])),
+        ),
+    ],
+    move_sets: {
+    },
+)

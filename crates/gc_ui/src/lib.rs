@@ -14,6 +14,7 @@ pub mod alerts;
 #[cfg(test)]
 mod color_check;
 pub mod conquest;
+pub mod council;
 pub mod draw;
 pub mod group_bar;
 pub mod guide;
@@ -47,6 +48,6 @@ pub mod war_scroll;
 pub use draw::{Color, DrawList, Quad, Rect};
 pub use icons::Icon;
 pub use lobby::{LocalNetwork, MatchStart, Network};
-pub use menu::{Menu, MenuAction, ReplayEntry, Screen, SurrenderItem};
+pub use menu::{Menu, MenuAction, ReplayEntry, SavedMatch, Screen, SurrenderItem};
 pub use settings::Settings;
 pub use ui::{Ui, UiInput};

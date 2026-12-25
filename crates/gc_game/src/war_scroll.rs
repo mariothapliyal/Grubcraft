@@ -220,6 +220,11 @@ struct Stage {
     puppets: Puppets,
     volleys: Vec<crate::motion::Volleys>,
     siege: crate::siege::Siege,
+    breaches: crate::siege_ui::Breaches,
+    titles: crate::siege_titles::Titles,
+    opening: Option<crate::opening::Opening>,
+    last_seen: crate::last_seen::LastSeen,
+    known: crate::known::Known,
     spells: crate::spells::Spells,
     husks: crate::cocoon::Husks,
     arrows: crate::field::Arrows,
@@ -279,6 +284,11 @@ impl Stage {
             puppets: Puppets::new(0, 0),
             volleys: vec![Default::default(); regiments],
             siege: crate::siege::Siege::new(regiments),
+            breaches: Default::default(),
+            titles: Default::default(),
+            opening: None,
+            last_seen: Default::default(),
+            known: Default::default(),
             spells: Default::default(),
             husks: Default::default(),
             arrows: crate::field::Arrows::new(crate::field::MAX_STUCK),
@@ -332,6 +342,11 @@ impl Stage {
             puppets,
             volleys,
             siege,
+            breaches,
+            titles,
+            opening,
+            last_seen,
+            known,
             spells,
             husks,
             arrows,
@@ -393,6 +408,10 @@ impl Stage {
             fog: _,
 
             // Not of the match, or not touched while a report is up.
+            holding_names: _,
+            opens: _,
+            opening_held: _,
+            skip_release: _,
             person_free: _,
             wheel: _,
             predict: _,
@@ -445,6 +464,7 @@ impl Stage {
             chronicle: _,
             post_game: _,
             war_scroll: _,
+            viewer_entries: _,
             post_game_targets: _,
             post_game_due: _,
             post_game_auto: _,
@@ -523,7 +543,7 @@ impl Stage {
                 $(std::mem::swap(&mut self.$field, $field);)*
             };
         }
-        swap!(world prev_positions alpha sim_clock puppets volleys siege spells husks arrows aftermath gate_swings cinema was_deploying director camera ride reveal_all selected order_marks attack_mark armies speed paused lens show_blocked commander hud camp_memory hamlet_memory settled_sites hired_names river_watch sky_news debris_told jam_told ice_told sounds atmosphere effects lights haze ambient folk yards ruin_clock);
+        swap!(world prev_positions alpha sim_clock puppets volleys siege breaches titles opening last_seen known spells husks arrows aftermath gate_swings cinema was_deploying director camera ride reveal_all selected order_marks attack_mark armies speed paused lens show_blocked commander hud camp_memory hamlet_memory settled_sites hired_names river_watch sky_news debris_told jam_told ice_told sounds atmosphere effects lights haze ambient folk yards ruin_clock);
     }
 }
 
@@ -1142,6 +1162,7 @@ impl Running {
                 self.world.tick(stage.replay.commands_at(tick));
                 self.leave_marks();
             }
+            self.look_at_buildings();
             self.alpha = self.sim_clock.as_secs_f32() / TICK.as_secs_f32();
             *left -= 1;
             if *left == BARE_FRAMES || *left == 0 {

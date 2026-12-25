@@ -1,24 +1,174 @@
-//! Soldier and building models, baked from glTF by `tools/gc_artbake` into
-//! `assets/models.pak` and `assets/buildings/*.pak`, joined into one pack by
-//! the build script and embedded in the executable, and the choice of
-//! which animation frame each soldier shows.
+//! Soldier and building models, baked from glTF by `tools/gc_artbake`: those
+//! in the art files beside the game ([`gc_art::files`]), joined at the start.
+//! Until art is released the older ones of `assets/models.pak` and
+//! `assets/buildings/*.pak` are built into the executable too, and stand in
+//! for any that are missing.
+//! And the choice of which animation frame each soldier shows.
 
+use gc_art::files::{Apart, Fault};
 use gc_assets::Pack;
 use gc_assets::anim::{Act, JointPose, JointRecord, Mask, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
 use gc_assets::ground::Ground;
-use gc_assets::model::{ModelVertex, Models, POSITION_SCALE};
-use gc_render::{LAYER_ADDITIVE, PoseLayer};
+use gc_assets::model::{ModelTables, ModelVertex, Models, POSITION_SCALE};
+use gc_platform::logln;
+use gc_render::{LAYER_ADDITIVE, PoseLayer, Renderer};
 use glam::{Mat4, Quat, Vec3};
 
 use crate::moves::{MoveClip, Moves, Want};
 use crate::puppets::{KillTiming, Kills, Move};
+use crate::scenery;
 
-/// The embedded models. The pack is checked when the game starts; a failure
-/// means the committed pack is broken, so the game runs with boxes instead.
+/// The embedded models, if this build has any. The pack is checked when the
+/// game starts; a failure means the committed pack is broken, so the game runs
+/// with boxes instead.
+fn embedded() -> Result<Option<Models<'static>>, String> {
+    let Some(bytes) = gc_art::models() else {
+        return Ok(None);
+    };
+    let pack = Pack::parse(bytes).map_err(|e| format!("embedded model pack: {e}"))?;
+    let models = Models::from_pack(&pack).map_err(|e| format!("embedded model pack: {e}"))?;
+    Ok(Some(models))
+}
+
+/// Every model the game draws. It is big, so the game lets go of it once the
+/// GPU has the models and `Art` has read what it needs.
+pub struct Loaded {
+    embedded: Option<Models<'static>>,
+    /// Those and the ones beside the game, if there are any, without their
+    /// maps: they are bigger than all the rest and only the GPU needs them.
+    joined: Option<ModelTables>,
+    /// The first material of each art file in `joined`.
+    first_material: Vec<(String, usize)>,
+    /// The models of the art files that are drawn as scenery (the village's
+    /// houses), with their maps.
+    pub village: ModelTables,
+    /// The art files that are missing or damaged. Their models are drawn as
+    /// the embedded ones they replace, if there are any: without those,
+    /// soldiers and buildings would be missing from a match.
+    pub faults: Vec<Fault>,
+}
+
+impl Loaded {
+    /// The models, or none at all without a single usable art file.
+    pub fn models(&self) -> Option<Models<'_>> {
+        (self.joined.as_ref())
+            .and_then(|t| t.as_models().ok())
+            .or(self.embedded)
+    }
+
+    /// Whether there are art files with models, and they go together.
+    pub fn joined(&self) -> bool {
+        self.joined.is_some()
+    }
+
+    /// Give the models to `renderer`, which keeps its own. The maps of the
+    /// art files go one file at a time; those that fail now are returned.
+    pub fn show(
+        &self,
+        renderer: &mut Renderer,
+        detail: Option<&Detail<'_>>,
+    ) -> Result<Vec<Fault>, String> {
+        let Some(models) = self.models() else {
+            return Ok(Vec::new());
+        };
+        renderer.set_models(&models, detail)?;
+        if self.joined.is_none() {
+            return Ok(Vec::new());
+        }
+        if let Some(embedded) = &self.embedded {
+            renderer.set_maps(0, embedded)?;
+        }
+        // Those that failed the first time are not among `first_material`.
+        let mut faults = gc_art::files::each(|name, bytes| {
+            let Some((_, first)) = self.first_material.iter().find(|(n, _)| n == name) else {
+                return Ok(());
+            };
+            with_models(bytes, |m| renderer.set_maps(*first, m))
+        });
+        // (One that failed the first time is known already.)
+        faults.retain(|f| self.first_material.iter().any(|(name, _)| *name == f.name));
+        for fault in &faults {
+            logln!("grubcraft: art file off: its maps: {fault}");
+        }
+        Ok(faults)
+    }
+}
+
+/// Read `bytes`, a model pack, and hand its models to `then`.
+fn with_models(
+    bytes: &[u8],
+    then: impl FnOnce(&Models<'_>) -> Result<(), String>,
+) -> Result<(), String> {
+    let pack = Pack::parse(bytes).map_err(|e| e.to_string())?;
+    then(&Models::from_pack(&pack).map_err(|e| e.to_string())?)
+}
+
+/// Load the embedded models and the art files beside the game. A new model
+/// takes the place of the embedded one of its name.
+pub fn load_all() -> Result<Loaded, String> {
+    let embedded = embedded()?;
+    let mut tables = ModelTables {
+        without_maps: true,
+        ..Default::default()
+    };
+    let mut first_material = Vec::new();
+    let mut village = ModelTables::default();
+    // Whole packs that do not go together are a mistake in the build, and
+    // leave the tables half joined.
+    let mut unlike = None;
+    let mut join = |name: &str, m: &Models<'_>| {
+        if unlike.is_none()
+            && let Err(e) = tables.append_over(m)
+        {
+            unlike = Some(format!("{name}: {e}"));
+        }
+        tables.materials()
+    };
+    let faults = gc_art::files::each(|name, bytes| {
+        with_models(bytes, |m| {
+            if first_material.is_empty()
+                && let Some(embedded) = &embedded
+            {
+                join("the embedded models", embedded);
+            }
+            let after = join(name, m);
+            first_material.push((name.to_string(), after.saturating_sub(m.materials())));
+            (m.models.iter())
+                .filter(|r| scenery::draws(r.name()))
+                .try_for_each(|r| village.append_still(m, r))
+                .map_err(|e| e.to_string())
+        })
+    });
+    let unlike = unlike.or_else(|| tables.as_models().err().map(|e| e.to_string()));
+    for fault in &faults {
+        logln!("grubcraft: art file off: {fault}");
+    }
+    if let Some(e) = &unlike {
+        logln!("grubcraft: art files off: they do not go together: {e}");
+    }
+    let joined = (unlike.is_none() && !first_material.is_empty()).then_some(tables);
+    Ok(Loaded {
+        embedded,
+        joined,
+        first_material,
+        village,
+        faults,
+    })
+}
+
+/// [`load_all`] for the tests, which all look at the one copy. The art
+/// files' maps are not in it: a test that draws them calls [`Loaded::show`]
+/// of [`all`].
+#[cfg(test)]
 pub fn load() -> Result<Models<'static>, String> {
-    let pack = Pack::parse(gc_art::models()).map_err(|e| format!("embedded model pack: {e}"))?;
-    Models::from_pack(&pack).map_err(|e| format!("embedded model pack: {e}"))
+    all()?.models().ok_or_else(|| "no models".into())
+}
+
+#[cfg(test)]
+pub fn all() -> Result<&'static Loaded, String> {
+    static ALL: std::sync::OnceLock<Result<Loaded, String>> = std::sync::OnceLock::new();
+    ALL.get_or_init(load_all).as_ref().map_err(Clone::clone)
 }
 
 /// The embedded surface detail textures (`assets/detail.pak`), layered over
@@ -36,7 +186,14 @@ pub fn load_detail() -> Result<Detail<'static>, String> {
 pub fn load_detail_ultra() -> Result<Detail<'static>, String> {
     let pack = Pack::parse(gc_art::detail_ultra())
         .map_err(|e| format!("embedded detail-ultra pack: {e}"))?;
-    Detail::from_pack(&pack).map_err(|e| format!("embedded detail-ultra pack: {e}"))
+    let mut detail =
+        Detail::from_pack(&pack).map_err(|e| format!("embedded detail-ultra pack: {e}"))?;
+    // The class maps are numbered by the embedded soldiers' materials.
+    if gc_art::models().is_none() {
+        detail.unit_side = 0;
+        detail.unit_classes = &[];
+    }
+    Ok(detail)
 }
 
 /// The embedded Ultra ground textures (`assets/terrain-ultra.pak`) and the
@@ -55,29 +212,45 @@ pub fn load_ground() -> Result<(Ground<'static>, Ground<'static>), String> {
     Ok((ground, extra))
 }
 
-/// The embedded ground of each faction's land (`faction-ground.pak`), which
-/// the realistic look draws on Ultra; `None` in a build without the pack.
-pub fn load_faction_ground() -> Result<Option<Ground<'static>>, String> {
-    let bytes = gc_art::faction_ground();
-    if bytes.is_empty() {
-        return Ok(None);
+/// The pack `which` beside the game, kept for good, if it is there and the
+/// realistic look, the only one to draw it, is on. What is wrong with it goes
+/// in `faults`.
+fn apart(which: Apart, faults: &mut Vec<Fault>) -> Option<&'static [u8]> {
+    if !gc_render::Renderer::realistic() {
+        return None;
     }
-    let pack = Pack::parse(bytes).map_err(|e| format!("embedded faction ground pack: {e}"))?;
-    Ground::factions_from_pack(&pack)
-        .map(Some)
-        .map_err(|e| format!("embedded faction ground pack: {e}"))
+    let pack = gc_art::files::apart(which).unwrap_or_else(|fault| {
+        logln!("grubcraft: art file off: {fault}");
+        faults.push(fault);
+        None
+    });
+    pack.map(gc_art::files::Aligned::keep)
 }
 
-/// Give the renderer the battle effects' picture sheets, in a game built with
-/// them. It draws with them in the realistic look.
-pub fn set_effect_sheets(renderer: &mut gc_render::Renderer) -> Result<(), String> {
-    let bytes = gc_art::effects();
-    if bytes.is_empty() {
+/// The ground of each faction's land, which the realistic look draws on
+/// Ultra; `None` where its art file is not there.
+pub fn load_faction_ground(faults: &mut Vec<Fault>) -> Result<Option<Ground<'static>>, String> {
+    let Some(bytes) = apart(Apart::FactionGround, faults) else {
+        return Ok(None);
+    };
+    let pack = Pack::parse(bytes).map_err(|e| format!("faction ground pack: {e}"))?;
+    Ground::factions_from_pack(&pack)
+        .map(Some)
+        .map_err(|e| format!("faction ground pack: {e}"))
+}
+
+/// Give the renderer the battle effects' picture sheets, if their art file is
+/// there. It draws with them in the realistic look.
+pub fn set_effect_sheets(
+    renderer: &mut gc_render::Renderer,
+    faults: &mut Vec<Fault>,
+) -> Result<(), String> {
+    let Some(bytes) = apart(Apart::Effects, faults) else {
         return Ok(());
-    }
-    let pack = Pack::parse(bytes).map_err(|e| format!("embedded effect sheets: {e}"))?;
-    let sheets = gc_assets::effects::Effects::from_pack(&pack)
-        .map_err(|e| format!("embedded effect sheets: {e}"))?;
+    };
+    let pack = Pack::parse(bytes).map_err(|e| format!("effect sheets: {e}"))?;
+    let sheets =
+        gc_assets::effects::Effects::from_pack(&pack).map_err(|e| format!("effect sheets: {e}"))?;
     renderer.set_effect_sheets(sheets)
 }
 
@@ -1085,6 +1258,47 @@ pub(crate) fn never_drawn_alone(name: &str) -> bool {
 mod tests {
     use super::*;
     use gc_assets::model::ClipKind;
+    use std::path::{Path, PathBuf};
+
+    fn assets() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
+    }
+
+    /// The models of a pack in `assets`.
+    fn with_older(path: &Path, then: impl FnOnce(&Models<'_>)) {
+        let file = std::fs::read(path).expect("the pack");
+        let store = gc_assets::aligned_copy(&file);
+        let view = &bytemuck::cast_slice::<u128, u8>(&store)[..file.len()];
+        with_models(view, |m| {
+            then(m);
+            Ok(())
+        })
+        .expect("the pack loads");
+    }
+
+    /// The program goes without the older models once `assets/art.list` names
+    /// art files, so those must have every one of them. (Until then the older
+    /// ones are loaded, and there is nothing to compare.)
+    #[test]
+    fn every_older_model_is_among_those_the_game_loads() {
+        if gc_art::models().is_some() {
+            return;
+        }
+        let models = load().expect("the art files");
+        let mut packs = vec![assets().join("models.pak")];
+        let buildings = std::fs::read_dir(assets().join("buildings")).expect("the folder");
+        packs.extend(buildings.map(|e| e.expect("a file").path()));
+        packs.retain(|p| p.extension().is_some_and(|x| x == "pak"));
+        assert!(packs.len() > 1);
+        for path in packs {
+            with_older(&path, |older| {
+                for m in older.models {
+                    let name = m.name();
+                    assert!(models.by_name(name).is_some(), "{name}: no newer model");
+                }
+            });
+        }
+    }
 
     /// The Ultra class maps are numbered by the soldier pack's materials (the
     /// shader reads map `n` for material `n`); a textured model added to or
@@ -1092,19 +1306,13 @@ mod tests {
     /// later soldier onto another material's classes.
     #[test]
     fn the_unit_class_maps_are_one_a_soldier_material() {
-        let file = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../assets/models.pak"
-        ))
-        .expect("models.pak");
-        let store = gc_assets::aligned_copy(&file);
-        let view = &bytemuck::cast_slice::<u128, u8>(&store)[..file.len()];
-        let pack = Pack::parse(view).expect("models.pak parses");
-        let soldiers = Models::from_pack(&pack).expect("models.pak loads");
-        let detail = load_detail_ultra().expect("detail-ultra.pak loads");
+        let mut materials = 0;
+        with_older(&assets().join("models.pak"), |m| materials = m.materials());
+        let detail = Pack::parse(gc_art::detail_ultra()).expect("detail-ultra.pak parses");
+        let detail = Detail::from_pack(&detail).expect("detail-ultra.pak loads");
         assert_eq!(
             detail.unit_maps(),
-            soldiers.materials(),
+            materials,
             "detail-ultra.pak's unit class maps and models.pak's materials differ: \
              re-run tools/ground_textures/unit_classes.py and re-bake --detail-ultra"
         );

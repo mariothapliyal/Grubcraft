@@ -1,0 +1,56 @@
+(
+    models: [
+        (
+            // concord/bridge-heads: apron albedo
+            name: "Bone Causeway Apron",
+            source: "shared:revamp/concord/bridge-heads/bridge-heads_apron_lod0.glb",
+            made_lods: true,
+            height: 0.655,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/bridge-heads/albedo.png", team: Some("shared:revamp/concord/bridge-heads/team.png"), normal: Some("shared:revamp/concord/bridge-heads/normal.png"), orm: Some("shared:revamp/concord/bridge-heads/orm.png"), emissive: Some("shared:revamp/concord/bridge-heads/emissive.png"))),
+        ),
+        (
+            // concord/bridge-heads: arch albedo
+            name: "Bone Causeway Arch",
+            source: "shared:revamp/concord/bridge-heads/bridge-heads_arch_lod0.glb",
+            made_lods: true,
+            height: 1.050,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/bridge-heads/albedo.png", team: Some("shared:revamp/concord/bridge-heads/team.png"), normal: Some("shared:revamp/concord/bridge-heads/normal.png"), orm: Some("shared:revamp/concord/bridge-heads/orm.png"), emissive: Some("shared:revamp/concord/bridge-heads/emissive.png"))),
+        ),
+        (
+            // concord/bridge-heads: crown albedo
+            name: "Bone Causeway Crown",
+            source: "shared:revamp/concord/bridge-heads/bridge-heads_crown_lod0.glb",
+            made_lods: true,
+            height: 2.126,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/bridge-heads/albedo.png", team: Some("shared:revamp/concord/bridge-heads/team.png"), normal: Some("shared:revamp/concord/bridge-heads/normal.png"), orm: Some("shared:revamp/concord/bridge-heads/orm.png"), emissive: Some("shared:revamp/concord/bridge-heads/emissive.png"))),
+        ),
+        (
+            // concord/bridge-heads: head-post albedo
+            name: "Bone Causeway Head Post",
+            source: "shared:revamp/concord/bridge-heads/bridge-heads_head-post_lod0.glb",
+            made_lods: true,
+            height: 3.290,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/bridge-heads/albedo.png", team: Some("shared:revamp/concord/bridge-heads/team.png"), normal: Some("shared:revamp/concord/bridge-heads/normal.png"), orm: Some("shared:revamp/concord/bridge-heads/orm.png"), emissive: Some("shared:revamp/concord/bridge-heads/emissive.png"))),
+        ),
+        (
+            // concord/bridge-heads: head-tower albedo
+            name: "Bone Causeway Head Tower",
+            source: "shared:revamp/concord/bridge-heads/bridge-heads_head-tower_lod0.glb",
+            made_lods: true,
+            height: 4.690,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/concord/bridge-heads/albedo.png", team: Some("shared:revamp/concord/bridge-heads/team.png"), normal: Some("shared:revamp/concord/bridge-heads/normal.png"), orm: Some("shared:revamp/concord/bridge-heads/orm.png"), emissive: Some("shared:revamp/concord/bridge-heads/emissive.png"))),
+        ),
+    ],
+    move_sets: {
+    },
+)

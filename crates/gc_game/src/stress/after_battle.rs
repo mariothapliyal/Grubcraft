@@ -14,13 +14,13 @@
 
 use std::time::{Duration, Instant};
 
-use gc_match::chronicle::{Battle, Chronicle, MIN_LOST, SAMPLE_SECS};
+use gc_match::chronicle::{Chronicle, MIN_LOST, SAMPLE_SECS};
 use gc_match::restage;
 use gc_sim::{TICKS_PER_SECOND, World};
 
 use super::{Report, Scenario};
 use crate::headless::Real;
-use crate::restage_golden::{self, FACTIONS, RESTAGED_MINUTES};
+use crate::restage_golden::{self, FACTIONS, RESTAGED_MINUTES, between_players};
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "after-battle",
@@ -171,7 +171,7 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
         ((r.owner, r.unit, r.models, r.files, r.rank), at)
     };
     let mut copied: Vec<_> = world.regiments.iter().map(|r| key(&r)).collect();
-    let mut stood: Vec<_> = (then.regiments.iter())
+    let stood: Vec<_> = (then.regiments.iter())
         .filter(|r| {
             orders.iter().any(|o| {
                 matches!(o.command, gc_sim::Command::SpawnCopy { position, unit, .. }
@@ -180,17 +180,25 @@ fn restaged(report: &mut Report, source: &gc_replay::Replay, chronicle: &Chronic
         })
         .map(|r| key(&r))
         .collect();
-    copied.sort_unstable();
-    stood.sort_unstable();
     // Set down where it stood; a tick of jostling may shift a regiment
-    // standing on another's toes a little.
+    // standing on another's toes a little, and one set down in a melee
+    // may lose a few soldiers in it (a sixth at most: one lost 3 of its 24).
     let half = gc_fixed::Fx::ONE.raw() / 2;
-    let alike = |(a, b): (&Kept, &Kept)| {
-        a.0 == b.0 && (a.1.0 - b.1.0).abs() <= half && (a.1.1 - b.1.1).abs() <= half
+    let alike = |a: &Kept, b: &Kept| {
+        let (now, then) = (a.0.2, b.0.2);
+        (a.0.0, a.0.1, a.0.3, a.0.4) == (b.0.0, b.0.1, b.0.3, b.0.4)
+            && (then - then / 6..=then).contains(&now)
+            && (a.1.0 - b.1.0).abs() <= half
+            && (a.1.1 - b.1.1).abs() <= half
     };
+    let as_it_stood = copied.len() == stood.len()
+        && (stood.iter()).all(|b| {
+            let found = copied.iter().position(|a| alike(a, b));
+            found.map(|k| copied.swap_remove(k)).is_some()
+        });
     report.check(
         "each regiment stands as it stood, soldiers, frontage and rank",
-        copied.len() == stood.len() && copied.iter().zip(&stood).all(alike),
+        as_it_stood,
     );
     let heroes = |w: &World| {
         let mut h: Vec<_> = w
@@ -275,15 +283,6 @@ fn health(world: &World, p: gc_sim::PlayerId) -> u32 {
         .sum()
 }
 
-/// The biggest battle both players lost soldiers in (a camp fight can be
-/// bigger).
-fn between_players<'a>(battles: &[&'a Battle]) -> Option<&'a Battle> {
-    battles
-        .iter()
-        .copied()
-        .find(|b| b.lost[0] > 0 && b.lost[1] > 0)
-}
-
 /// The war scroll of the match (docs/54-war-scroll.md): its tale, the
 /// moments it would photograph, and the sheet painted and saved, with a
 /// stand-in for the photographs.
@@ -326,9 +325,19 @@ fn scroll(
             s.tick <= source.ticks && on(s.at.x) && on(s.at.y)
         }),
     );
+    // By their first blow: of two fought at once, the first to begin may be
+    // the last to reach its worst, the moment that is pictured.
+    let battles = chronicle.biggest_battles();
+    let began_at: Vec<u32> = (shots.iter())
+        .filter_map(|s| {
+            (battles.iter())
+                .find(|b| b.fury.tick == s.tick && b.fury.at == s.at)
+                .map(|b| b.first)
+        })
+        .collect();
     report.check(
         "battles are told in the order they were fought",
-        shots.windows(2).all(|w| w[0].tick <= w[1].tick),
+        began_at.len() + 1 == shots.len() && began_at.is_sorted(),
     );
     let began = Instant::now();
     let mut sheet = gc_scroll::Scroll::new(&tale);

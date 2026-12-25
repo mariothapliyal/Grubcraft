@@ -175,7 +175,7 @@ Ditches, the same way (a view of 58 tiles of moat): the frame went from 509 to 5
 
 ### The dev knob
 
-`GC_VIEWS="X,Z,YAW,PITCH,DISTANCE[,RISE,ICE,LOW,MEN];..."` holds the camera at each view in turn for `GC_VIEW_FRAMES` frames (4) with the interface hidden, raising or lowering the rivers by tiles and freezing them (0 to 1) as asked, and setting a regiment down at X,Z. Left out, the water is the match's own, so it works on a replay (`--watch`) too. With `GC_SHOT` it takes the same pictures every run. `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from place to place, each full of that much water.
+`GC_VIEWS="X,Z,YAW,PITCH,DISTANCE[,RISE,ICE,LOW,MEN];..."` holds the camera at each view in turn for `GC_VIEW_FRAMES` frames (4) with the interface hidden, raising or lowering the rivers by tiles and freezing them (0 to 1) as asked, and setting a regiment down at X,Z. Left out, the water is the match's own, so it works on a replay (`--watch`) too. With `GC_SHOT` it takes the same pictures every run. Places by name (`@hamlet`, `@camp:1`; the list is in `dev_views.rs`) lift the fog of war, but for `@lastseen` and `@standard`; `GC_VIEW_HUD=1` leaves the interface on. `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from place to place, each full of that much water.
 
 ## Ultra textures, stage 1 (2026-11-29)
 

@@ -244,10 +244,9 @@ impl Running {
     /// power hastes, of those shown, and the outline of the Choir's fields of
     /// power: as [`buildings::push_fields`] says whose and when they stand out.
     fn building_marks(&self, now: f32, sees: impl Fn(Vec2, f32) -> bool) -> Vec<Sigil> {
-        let Some(structures) = self.world.structures() else {
+        if self.world.structures().is_none() {
             return Vec::new();
-        };
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
+        }
         let mut marks: Vec<_> =
             (buildings::vein_flows(&self.world, self.sandbox.side, self.reveal_all).iter())
                 .filter_map(|flow| {
@@ -268,12 +267,13 @@ impl Running {
                     })
                 })
                 .collect();
-        for s in structures.iter() {
+        // (Those in sight: nothing moves on the ones remembered.)
+        for s in self.known.in_sight() {
             let grows = !s.finished()
                 && s.line.is_none()
                 && self.buildings.faction(s.building) == Some(gc_data::Faction::Brood);
             let hasted = self.world.structure_haste(s.handle) > 0;
-            if !(grows || hasted) || !shown(&s) {
+            if !(grows || hasted) {
                 continue;
             }
             let half = Vec2::new(f32::from(s.width), f32::from(s.depth)) * 0.5;

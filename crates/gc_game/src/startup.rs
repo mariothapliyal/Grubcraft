@@ -134,11 +134,12 @@ impl App {
         if let Some(scale) = opts.world_scale {
             renderer.set_world_scale(scale);
         }
+        let mut apart_faults = Vec::new();
         // The Graphics preset is known now: on Ultra the ground textures go
         // to the GPU before the first map, not on the first frame of it.
         {
             gc_render::set_faction_ground(
-                models::load_faction_ground()
+                models::load_faction_ground(&mut apart_faults)
                     .map_err(|e| logln!("grubcraft: faction ground off: {e}"))
                     .ok()
                     .flatten(),
@@ -148,7 +149,7 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
                     .ok(),
             );
-            if !renderer.set_ui_portraits(crate::data::portraits()) {
+            if !renderer.set_ui_portraits(crate::data::load_portraits(&mut apart_faults)) {
                 logln!("grubcraft: portraits off: the embedded atlas can't be read");
             }
             renderer.set_detail(
@@ -156,7 +157,7 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra detail off: {e}"))
                     .ok(),
             );
-            if let Err(e) = models::set_effect_sheets(&mut renderer) {
+            if let Err(e) = models::set_effect_sheets(&mut renderer, &mut apart_faults) {
                 logln!("grubcraft: effect sheets off: {e}");
             }
             renderer.set_quality(&quality);
@@ -180,15 +181,22 @@ impl App {
         let detail = models::load_detail()
             .map_err(|e| logln!("grubcraft: surface detail off: {e}"))
             .ok();
-        let models = match models::load()
-            .and_then(|m| renderer.set_models(&m, detail.as_ref()).map(|()| m))
-        {
-            Ok(m) => Some(m),
-            Err(e) => {
-                logln!("grubcraft: soldier models off: {e}");
-                None
-            }
-        };
+        // Kept only until `Art` has read what it needs of them.
+        let mut art_faults = Vec::new();
+        let loaded = models::load_all()
+            .and_then(|mut all| {
+                art_faults.append(&mut all.faults);
+                art_faults.extend(all.show(&mut renderer, detail.as_ref())?);
+                Ok(all)
+            })
+            .inspect_err(|e| logln!("grubcraft: soldier models off: {e}"))
+            .ok();
+        // Without the older models built in, a match with art files missing
+        // would have soldiers nobody sees: the menu says so, and starts none.
+        let whole = art_faults.is_empty() && loaded.as_ref().is_some_and(models::Loaded::joined);
+        let playable = gc_art::models().is_some() || whole;
+        let files_off = !art_faults.is_empty();
+        let models = loaded.as_ref().and_then(models::Loaded::models);
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
         let mut other_units = UnitTable::of(conquest::unit_records(&game_data), models.as_ref());
         let creep_count = game_data.creeps.len();
@@ -211,16 +219,20 @@ impl App {
             ))
             .collect();
         // A Field Battle army buys roster troops at points from their cost.
-        other_units.points = (game_data.conquest_units.iter())
-            .map(roster::field_points)
+        other_units.points = (0..game_data.conquest_units.len())
+            .map(|at| roster::field_points(game_data.conquest_units, at))
             .chain(std::iter::repeat_n(0, creep_count))
             .collect();
         other_units.heroes = (game_data.conquest_units.iter())
             .map(roster::hero_type)
             .chain(std::iter::repeat_n(gc_ai::army::HeroType::No, creep_count))
             .collect();
+        let viewer_entries = models.as_ref().map(viewer::Entries::new);
         let building_table = buildings::Table::new(&game_data);
-        let art = (models.as_ref()).map(|models| Art::new(models, &building_table, opts.lod));
+        let art = models.map(|models| Art::new(&models, &building_table, opts.lod));
+        let village = loaded.map(|all| all.village);
+        art_faults.append(&mut apart_faults);
+        gc_platform::memory::give_back_freed();
         self.memory_timeline.mark("models uploaded");
         // gc_data and the lobby list the factions in the same order. A
         // Field Battle plays on the roster table, every faction's full
@@ -240,10 +252,11 @@ impl App {
         let capacities = Capacities::default();
         let nav = tagged_alloc::scope(Tag::Map, || heightmap.sim_nav_costs());
         let blocked_marks = blocked_marks(&nav, heightmap.tiles);
-        let scenery_models = scenery::load(&mut renderer, models.as_ref()).unwrap_or_else(|e| {
-            logln!("grubcraft: scenery off: {e}");
-            scenery::SceneryModels::default()
-        });
+        let scenery_models = scenery::load(&mut renderer, village.as_ref(), &mut art_faults)
+            .unwrap_or_else(|e| {
+                logln!("grubcraft: scenery off: {e}");
+                scenery::SceneryModels::default()
+            });
         let scenery = tagged_alloc::scope(Tag::Render, || {
             // The showroom stands on bare ground, with no trees in the way.
             if opts.showroom.is_some() {
@@ -351,19 +364,30 @@ impl App {
             data_hash: game_data.short_hash(),
             map_hash: battle_map_hash,
         });
-        let updater = updater::Updater::new(settings.check_for_updates);
+        let updater = updater::Updater::new(settings.check_for_updates, &art_faults);
         let mut menu = Menu::new(lan, settings, settings_path, &online::version());
         menu.set_roster(roster);
         // (Only a seed asked for: the lobby otherwise keeps the last one.)
         if opts.seed != gc_ui::lobby::DEFAULT_MAP_SEED {
             menu.set_host_map_seed(opts.seed);
         }
-        let show_menu = opts.menu.unwrap_or(
-            opts.frames.is_none()
-                && opts.battle.is_none()
-                && opts.conquest.is_none()
-                && opts.watch.is_none(),
-        );
+        if !playable {
+            logln!("grubcraft: models off: no match starts without the art");
+            menu.set_no_matches(Some(if !files_off {
+                "Matches are off: the art could not be loaded. The log says why."
+            } else if updater.can_repair() {
+                "Matches are off until the missing art files are back."
+            } else {
+                "No art, no matches: run scripts/art-files.py fetch."
+            }));
+        }
+        let show_menu = !playable
+            || opts.menu.unwrap_or(
+                opts.frames.is_none()
+                    && opts.battle.is_none()
+                    && opts.conquest.is_none()
+                    && opts.watch.is_none(),
+            );
         let sounds = if opts.audio {
             tagged_alloc::scope(Tag::Audio, || {
                 sounds::Sounds::start(capacities.regiments as usize, volumes)
@@ -427,6 +451,17 @@ impl App {
             ambient: ambient::Ambient::new(opts.fell_demo, opts.hamlet_demo),
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
+            breaches: siege_ui::Breaches::default(),
+            holding_names: Default::default(),
+            titles: siege_titles::Titles::default(),
+            opening: None,
+            // A measured run (`--frames`) has no opening, unless a
+            // screenshot asks for one.
+            opens: opts.frames.is_none() || std::env::var_os("GC_OPENING_AT").is_some(),
+            opening_held: std::env::var("GC_OPENING_AT")
+                .ok()
+                .and_then(|v| v.parse().ok()),
+            skip_release: None,
             gate_swings: buildings::GateSwings::default(),
             aftermath: aftermath::Aftermath::default(),
             ruin_clock: 0.0,
@@ -443,6 +478,7 @@ impl App {
             wall_lines_key: 0,
             ditches: ditch_kit::Ditches::default(),
             art,
+            viewer_entries,
             commander: false,
             volleys: vec![Default::default(); capacities.regiments as usize],
             units,
@@ -547,6 +583,8 @@ impl App {
             yards: Default::default(),
             scars: Default::default(),
             tracks: Default::default(),
+            known: Default::default(),
+            last_seen: Default::default(),
             data_label: format!(
                 "{:016x}   {} unit types",
                 game_data.short_hash(),
@@ -603,6 +641,9 @@ impl App {
             r.repaint_parties();
             r.menu.set_in_match(r.match_started);
             r.look_for_unfinished();
+            if !playable {
+                return Ok(());
+            }
             if let Some(unit) = &opts.viewer {
                 r.open_viewer(unit);
             }
@@ -655,12 +696,27 @@ impl App {
                     }
                 }
             }
+            // `GC_SELF_PLAY=1`: a dev knob, to watch a whole match.
+            let self_play = std::env::var_os("GC_SELF_PLAY").is_some_and(|v| v == "1");
             if let Some(choice) = opts.conquest {
                 let mut setup = conquest::quick_conquest(choice, r.menu.settings(), opts.seed);
                 opts.set_sky(&mut setup);
-                // `GC_SELF_PLAY=1`: a dev knob, to watch a whole match.
-                if std::env::var_os("GC_SELF_PLAY").is_some_and(|v| v == "1") {
+                if self_play {
                     setup.players[0].kind = gc_ui::lobby::SlotKind::Ai;
+                }
+                r.start_match_now(MatchKind::Battle(setup));
+            }
+            // `GC_SIEGE=MAP[:defend]`, a dev knob for screenshots: a Siege
+            // against one computer player, on map MAP of the lobby's list.
+            if let Ok(knob) = std::env::var("GC_SIEGE") {
+                let mut parts = knob.split(':');
+                let map = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+                let defend = parts.next() == Some("defend");
+                let mut setup = conquest::quick_siege(map, defend, r.menu.settings(), opts.seed);
+                opts.set_sky(&mut setup);
+                if self_play {
+                    let me = setup.local_player;
+                    setup.players[me].kind = gc_ui::lobby::SlotKind::Ai;
                 }
                 r.start_match_now(MatchKind::Battle(setup));
             }

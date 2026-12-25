@@ -18,6 +18,8 @@ pub const FAR: (i32, i32) = (24, 9);
 pub const NEAR: (i32, i32) = (46, 21);
 /// A hero's plate.
 pub const HERO: (i32, i32) = (100, 34);
+/// The plate where a regiment was last seen, with room for how long ago.
+pub const SEEN: (i32, i32) = (66, 21);
 /// The order picture beside a selected regiment's plate.
 const ORDER: i32 = 16;
 /// Steps a plate takes upward to clear one already placed, at most.
@@ -68,6 +70,9 @@ pub struct Plate {
     pub fighting: bool,
     /// The small plate: the view is pulled far back.
     pub far: bool,
+    /// Not a regiment in sight but where one was last seen, this many
+    /// seconds ago: a faded plate with the time in place of the strength.
+    pub last_seen: Option<u16>,
 }
 
 /// Whether a regiment gets a plate under the setting `show`. `alt` is held,
@@ -85,13 +90,16 @@ fn size(p: &Plate) -> (i32, i32) {
     match (p.far, p.hero) {
         (true, None) => FAR,
         (_, Some(_)) => HERO,
+        (false, None) if p.last_seen.is_some() => SEEN,
         (false, None) => NEAR,
     }
 }
 
-/// Which plate keeps its place when two meet: the higher.
-fn weight(p: &Plate) -> (bool, bool, bool, i32) {
-    (p.hero.is_some(), p.selected, p.fighting, p.at.1)
+/// Which plate keeps its place when two meet: the higher. One last seen
+/// makes way for those in sight.
+fn weight(p: &Plate) -> (bool, bool, bool, bool, i32) {
+    let live = p.last_seen.is_none();
+    (p.hero.is_some(), p.selected, p.fighting, live, p.at.1)
 }
 
 /// About how many quads `p` takes drawn whole.
@@ -101,6 +109,7 @@ fn quads(p: &Plate) -> usize {
         + match (p.hero, p.far) {
             (Some(_), _) => 26,
             (None, true) => 7,
+            (None, false) if p.last_seen.is_some() => 14 + icon_quads(p.icon),
             (None, false) => 8 + icon_quads(p.icon) + usize::from(p.rank),
         }
 }
@@ -172,6 +181,10 @@ pub fn draw(
     let at = place(plates, field, islands);
     for (p, r) in plates.iter().zip(at).rev() {
         let Some(r) = r else { continue };
+        if let Some(seconds) = p.last_seen {
+            last_seen_plate(draw, r, p, seconds);
+            continue;
+        }
         match p.hero {
             Some(hero) => hero_plate(draw, r, p, hero),
             None if p.far => far_plate(draw, r, p),
@@ -243,6 +256,25 @@ fn near_plate(draw: &mut DrawList, r: Rect, p: &Plate) {
     }
 }
 
+/// Where a regiment was last seen: its unit and side, washed out, and how
+/// long ago. See-through, with a broken look: no strength bar and no strip,
+/// so it is never taken for a regiment in sight.
+fn last_seen_plate(draw: &mut DrawList, r: Rect, p: &Plate, seconds: u16) {
+    let faded = |[r, g, b, _]: Color, a: u8| [r, g, b, a];
+    let team = rgb(p.team);
+    draw.rect(r, faded(theme::EDGE, 150));
+    draw.border(r, 1, faded(team, 170));
+    if p.far {
+        return;
+    }
+    let face = Rect::new(r.x + 3, r.y + 3, 15, 15);
+    draw.rect(face, faded(team, 110));
+    icon(draw, face.inset(1), p.icon, faded(theme::LINEN, 200));
+    let ago = format!("{seconds}s ago");
+    let x = r.x + 19 + (r.w - 21 - text_width(&ago, 1)) / 2;
+    draw.text(x, r.y + 3, 1, faded(theme::LINEN, 235), &ago);
+}
+
 fn hero_plate(draw: &mut DrawList, r: Rect, p: &Plate, hero: HeroPlate) {
     if p.enemy {
         draw.rect(r.inset(-2), theme::WELD_HI);
@@ -291,6 +323,7 @@ mod tests {
             order: None,
             fighting: false,
             far: false,
+            last_seen: None,
         }
     }
 
@@ -324,6 +357,18 @@ mod tests {
                 assert!(!meets(*a, *b), "{a:?} {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_plate_last_seen_is_faded_tells_the_time_and_makes_way() {
+        let mut gone = plate((600, 300));
+        gone.last_seen = Some(42);
+        let mut list = DrawList::default();
+        draw(&mut list, &mut vec![gone], FIELD, &[], ROOM);
+        assert!(!list.quads.is_empty());
+        assert!(list.quads.iter().all(|q| q.color[3] < 255));
+        assert!(list.quads.len() <= quads(&gone));
+        assert!(weight(&gone) < weight(&plate((600, 200))));
     }
 
     #[test]

@@ -1,8 +1,6 @@
 //! What the frame draws of buildings: ghosts, decks, dams, wall lines and
 //! the models of every building.
 
-use std::collections::{HashMap, HashSet};
-
 use gc_render::SoldierInstance;
 use gc_sim::{BuildingId, StructureView};
 use glam::{Vec2, Vec3};
@@ -12,7 +10,7 @@ use crate::heart;
 use crate::models::Action;
 use crate::{
     RELIQUARY_RING_GLOW, Running, bridge_kit, bridge_span, buildings, color_of, dam_kit, ditch_kit,
-    models, ramp_kit, scenery, siege, swing, wall_kit, wall_lines,
+    known, models, ramp_kit, scenery, siege, swing, wall_kit, wall_lines,
 };
 
 /// The tiles' handles and places folded together: a tile added or lost
@@ -129,7 +127,11 @@ impl Running {
         };
         // (One walk over the map's structures: this runs every frame.)
         let (mut bridges, mut dams) = (Vec::new(), Vec::new());
-        for s in (self.world.structures().into_iter()).flat_map(gc_sim::Structures::iter) {
+        for s in (self.world.structures().into_iter())
+            .flat_map(gc_sim::Structures::iter)
+            .map(|s| self.known.get(s.handle).unwrap_or(s))
+            .chain(self.known.gone())
+        {
             if b.is_deck(s.building) {
                 (if b.is_dam(s.building) {
                     &mut dams
@@ -209,6 +211,7 @@ impl Running {
         let b = &self.buildings;
         let dams: Vec<(i32, i32)> = (self.world.structures().into_iter())
             .flat_map(gc_sim::Structures::iter)
+            .chain(self.known.gone())
             .filter(|s| b.is_dam(s.building))
             .map(|s| s.tile)
             .collect();
@@ -225,18 +228,15 @@ impl Running {
     /// in sight has been added or lost since last time (see [`wall_lines`]).
     pub(crate) fn settle_wall_lines(&mut self) {
         let b = &self.buildings;
-        let shown = buildings::shown_to(b, self.sandbox.side, self.reveal_all);
-        let tiles = || {
-            (self.world.structures().into_iter())
-                .flat_map(gc_sim::Structures::iter)
-                .filter(|s| shown(s))
-                .filter_map(|s| Some((s, b.line_kind(s.building)?)))
-        };
+        let shown = self.field_buildings();
+        let tiles = || (shown.iter().copied()).filter_map(|s| Some((s, b.line_kind(s.building)?)));
         let key = tiles_key(tiles().map(|(s, _)| s));
         if key == self.wall_lines_key {
             return;
         }
-        self.wall_lines = wall_lines::WallLines::new(&self.world, &mut self.wall_anchors, tiles());
+        let tiles: Vec<_> = tiles().collect();
+        self.wall_lines =
+            wall_lines::WallLines::new(&self.world, &mut self.wall_anchors, tiles.into_iter());
         self.wall_lines_key = key;
     }
 
@@ -245,23 +245,28 @@ impl Running {
     /// [`Running::settle_wall_lines`]).
     pub(crate) fn settle_ditches(&mut self) {
         let b = &self.buildings;
-        let shown = buildings::shown_to(b, self.sandbox.side, self.reveal_all);
-        let of = |kind| {
-            (self.world.structures().into_iter())
-                .flat_map(gc_sim::Structures::iter)
-                .filter(move |s| b.line_kind(s.building) == Some(kind) && s.finished())
-                .filter(|s| shown(s))
-        };
+        let works: Vec<_> = (self.field_buildings().iter())
+            .filter_map(|s| Some((*s, b.line_kind(s.building).filter(|_| s.finished())?)))
+            .collect();
+        let of = |kind| (works.iter()).filter_map(move |&(s, k)| (k == kind).then_some(s));
         let (moats, banks) = (
             || of(wall_lines::Kind::Channel),
             || of(wall_lines::Kind::Bank),
         );
-        let water = (self.world.channels()).map(|((x, y), wet, covered)| {
-            [x as u32, y as u32, u32::from(wet) << 1 | u32::from(covered)]
+        // (What the viewer knows of the water in them, or on a Siege's opening
+        // flight, how it is.)
+        let shown = (self.walls_revealed() && !self.reveal_all).then(|| known::moats(&self.world));
+        let state = |s: &StructureView| match &shown {
+            Some(all) => all.get(&s.tile).copied().unwrap_or_default(),
+            None => self.known.moat(s.handle),
+        };
+        let water = moats().map(|s| {
+            let known::Moat { wet, covered, iced } = state(&s);
+            let bits = u32::from(iced) << 2 | u32::from(wet) << 1 | u32::from(covered);
+            [s.tile.0 as u32, s.tile.1 as u32, bits]
         });
-        let ice = (self.world.iced_channels()).map(|(x, y)| [x as u32, y as u32, 4]);
         // (The lines' key too: a tile's piece turns with its neighbours.)
-        let key = (water.chain(ice).flatten().map(u64::from))
+        let key = (water.flatten().map(u64::from))
             .chain([
                 tiles_key(moats()),
                 tiles_key(banks()),
@@ -272,21 +277,17 @@ impl Running {
         if !self.ditches.stale(key) {
             return;
         }
-        let state: HashMap<_, _> = (self.world.channels())
-            .map(|(t, wet, covered)| (t, (wet, covered)))
-            .collect();
-        let iced: HashSet<_> = self.world.iced_channels().collect();
         let kit = |s: &StructureView| {
             (self.art.as_ref()).is_some_and(|art| art.looks.ditch_kit_for(s.building).is_some())
         };
         let lines = &self.wall_lines;
         let moats: Vec<_> = (moats().filter(kit))
             .filter_map(|s| {
-                let (wet, covered) = state.get(&s.tile).copied().unwrap_or_default();
+                let known::Moat { wet, covered, iced } = state(&s);
                 Some(ditch_kit::Moat {
                     tile: s.tile,
-                    wet: wet || iced.contains(&s.tile),
-                    iced: iced.contains(&s.tile),
+                    wet,
+                    iced,
                     covered,
                     shape: lines.shape(&s, wall_lines::Kind::Channel)?.clone(),
                 })
@@ -311,7 +312,10 @@ impl Running {
     pub(crate) fn push_buildings(&mut self) {
         let haste_glow = self.haste_glow();
         let look = self.active_camera().forward();
-        let across = Vec2::new(look.x, look.z).normalize_or(Vec2::NEG_Y);
+        // (No bars on a Siege's opening or in the war scroll's paintings:
+        // they are films, not the field.)
+        let field = self.opening.is_none() && !self.on_stage() && !crate::dev_views::bare();
+        let across = field.then(|| Vec2::new(look.x, look.z).normalize_or(Vec2::NEG_Y));
         let (hm, parties, art) = (&self.heightmap, &self.parties, &self.art);
         let siege = &self.siege;
         let ground = |x, z| hm.surface_at(x, z);
@@ -320,7 +324,7 @@ impl Running {
             &self.buildings,
             ground,
             |p| color_of(parties, p),
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+            self.field_buildings().into_owned().into_iter(),
             |s| {
                 let art = art.as_ref()?;
                 if art.looks.kit_for(s.building).is_some() {
@@ -399,7 +403,7 @@ impl Running {
             );
             buildings::push_haste(
                 &self.world,
-                buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+                self.known.in_sight(),
                 haste_glow,
                 &mut self.instances,
             );
@@ -422,13 +426,11 @@ impl Running {
     /// Note how every building the viewer is shown is drawn, for the blows
     /// on it and its fall (see [`siege`]).
     pub(crate) fn note_building_looks(&mut self) {
-        let Some(structures) = self.world.structures() else {
-            return;
-        };
         let standing = standing!(self);
         let ground = |x, z| standing.base(Vec2::new(x, z));
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
-        for s in structures.iter().filter(|s| shown(s)) {
+        // (A slot freed by one the viewer doesn't know is gone may hold another
+        // by now, whose look is the one to keep.)
+        for s in self.known.gone().chain(self.known.standing()) {
             let Some(stats) = self.buildings.stats.get(usize::from(s.building)) else {
                 continue;
             };
@@ -464,6 +466,9 @@ impl Running {
                 })
                 .filter(|w| w.min_element() > 0.25)
                 .map_or(footprint, |w| w.min(footprint));
+            if !self.known.is_steady(s.handle) {
+                self.siege.seen_again(s.handle);
+            }
             self.siege.remember(siege::Look {
                 handle: s.handle,
                 building: s.building,
@@ -500,16 +505,16 @@ impl Running {
     /// fallen buildings sinking (after `Art::begin`).
     pub(crate) fn push_building_models(&mut self) {
         let ghost = self.building_ghost_view();
+        let shown = self.field_buildings().into_owned();
         let picked = self.selected.structures();
-        let (Some(art), Some(structures)) = (&mut self.art, self.world.structures()) else {
+        let Some(art) = &mut self.art else {
             return;
         };
         // As the skinning shader clamps it, so the lift lands where meant.
         let standing = standing!(self);
         let ground = |x, z| standing.base(Vec2::new(x, z));
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
         let time = self.puppets.time();
-        self.gate_swings.update(structures.iter(), time);
+        self.gate_swings.update(shown.iter().copied(), time);
         // The building being placed: its finished model, see-through in the
         // colour that says whether it fits.
         if let Some((view, [r, g, b, _])) = ghost
@@ -666,21 +671,21 @@ impl Running {
         let decks = &self.decks;
         // Which side of each kit wall is outside.
         let table = &self.buildings;
-        let mut sides = buildings::WallSides::new(&self.world, table);
+        let mut sides = buildings::WallSides::new(&self.world, table, self.known.gone());
         let mut pieces = Vec::new();
         // How far each row of a siege ramp is built (only in a Siege).
         let rows = &mut self.ramp_rows;
         rows.refresh(self.world.ramp_sites());
         if rows.any() {
             rows.begin();
-            for s in structures.iter().filter(|s| shown(s)) {
+            for s in &shown {
                 if art.looks.ramp_kit_for(s.building).is_some() {
-                    rows.add(&s);
+                    rows.add(s);
                 }
             }
         }
         let rows = &*rows;
-        for s in structures.iter().filter(|s| shown(s)) {
+        for s in shown {
             let [r, g, b] = color_of(&self.parties, s.owner);
             pieces.clear();
             if let Some(kit) = art.looks.ramp_kit_for(s.building) {
@@ -715,7 +720,7 @@ impl Running {
             } else if let Some(kit) = art.looks.wall_kit_for(s.building) {
                 // As the lines join it to its neighbours: a post at each
                 // joint, an end post only where the wall stops.
-                let dropped = self.world.powered(s.handle) == Some(false);
+                let dropped = self.known.is_dropped(s.handle);
                 let mut lay = |centre: Vec2, dir: Vec2, len: f32, ends, arm| {
                     let tile = wall_kit::Tile {
                         s: &s,

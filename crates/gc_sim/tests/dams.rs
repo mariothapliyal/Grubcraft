@@ -1026,6 +1026,7 @@ fn a_sieges_dam_is_worked_by_whoever_holds_the_holding_by_it() {
         ways: &[],
         dams: &[dam],
         ramps: &[],
+        hosts: &[],
     }));
     assert_eq!(w.flood().rivers().dams().len(), 1, "laid by the map");
     let tile = (w.structures().unwrap().iter())

@@ -155,6 +155,22 @@ pub fn pick_army_within(
         army.push(u as UnitId);
         left -= points[u];
     }
+    // As many regiments as it may have and points still over: trade its
+    // cheapest up, each for the dearest of its own class it can pay for.
+    let mut order: Vec<usize> = (0..army.len()).collect();
+    order.sort_by_key(|&i| points[usize::from(army[i])]);
+    for i in order {
+        let was = usize::from(army[i]);
+        let dearer = (0..units.len())
+            .filter(|&u| factions.get(u) == Some(&faction) && usable(u))
+            .filter(|&u| Class::of(&units[u]) == Class::of(&units[was]))
+            .filter(|&u| points[u] > points[was] && points[u] - points[was] <= left)
+            .max_by_key(|&u| points[u]);
+        if let Some(u) = dearer {
+            left -= points[u] - points[was];
+            army[i] = u as UnitId;
+        }
+    }
     army
 }
 
@@ -385,6 +401,19 @@ mod tests {
             );
             assert!(cost(&next) > budget, "{budget}: room left");
         }
+        // With only four regiments to its name it takes dearer ones.
+        let few = pick_army_within(
+            &DRILL_UNITS,
+            &points,
+            &f,
+            Faction::EmberClans,
+            Preset::Balanced,
+            8_000,
+            4,
+        );
+        let plain = pick_army(&DRILL_UNITS, &f, Faction::EmberClans, Preset::Balanced, 4);
+        assert_eq!(few.len(), 4);
+        assert!(cost(&few) >= cost(&plain));
         let pikes = pick_army_within(
             &DRILL_UNITS,
             &points,

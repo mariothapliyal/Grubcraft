@@ -4,7 +4,8 @@
 //! A battle is recorded from its first tick with `gc_replay::Recorder` and
 //! saved to a `replays` folder beside `settings.ron`: once a minute while it
 //! lasts, when it is decided, and when you leave it. The newest
-//! [`KEEP`] are kept. A desync report is the same file, saved to
+//! [`KEEP`] are kept, and older ones of matches that can still be gone on
+//! with. A desync report is the same file, saved to
 //! `desync-reports` with the tick the worlds parted at.
 
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ use gc_match::battle::Party;
 
 /// Saved replays kept in the folder; older ones are deleted.
 pub const KEEP: usize = 50;
+/// How many unfinished matches older than those are kept all the same.
+const KEEP_SAVES: usize = 20;
 /// A battle's recording is saved this often while it is played.
 pub const SAVE_EVERY: u32 = 60 * TICKS_PER_SECOND;
 
@@ -58,6 +61,13 @@ fn when(at: u64, now: u64) -> String {
         }
         _ => format!("{} UTC", date_time(at)),
     }
+}
+
+/// When the file at `path` was saved, as the lists say it.
+pub fn saved_when(path: &Path) -> Option<String> {
+    let at = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let since = at.duration_since(UNIX_EPOCH).ok()?;
+    Some(when(since.as_secs(), now()))
 }
 
 /// [`when`] for dates already worked out.
@@ -135,11 +145,20 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Delete all but the newest `keep` replays in `dir`, and what a game that
-/// was killed as it saved left half written.
+/// was killed as it saved left half written. Older matches that can still be
+/// gone on with stay, up to [`KEEP_SAVES`] of them.
 pub fn prune(dir: &Path, keep: usize) {
-    let found = files(dir);
-    let old = found[..found.len().saturating_sub(keep)].iter().cloned();
-    for file in old.chain(half_written(dir)) {
+    let mut old = files(dir);
+    old.truncate(old.len().saturating_sub(keep));
+    let mut saves = 0;
+    old.reverse();
+    old.retain(|path| {
+        let save = saves < KEEP_SAVES
+            && Replay::read_header(path).is_ok_and(|info| crate::unfinished::is_save(&info));
+        saves += usize::from(save);
+        !save
+    });
+    for file in old.into_iter().chain(half_written(dir)) {
         if let Err(e) = std::fs::remove_file(&file) {
             logln!("grubcraft: could not delete {}: {e}", file.display());
         }
@@ -295,11 +314,7 @@ pub fn list(
         .into_iter()
         .rev()
         .map(|path| {
-            let saved = std::fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(String::new(), |d| format!("{}, ", when(d.as_secs(), now())));
+            let saved = saved_when(&path).map_or(String::new(), |when| format!("{when}, "));
             match Replay::read_header(&path) {
                 Ok(r) => {
                     let mut detail = format!("{saved}{} long", gc_ai::lens::clock(r.ticks));
@@ -388,10 +403,8 @@ mod tests {
         assert_eq!(p, Path::new("r/2026-10-15 21-50-07 Field Battle.gcr"));
     }
 
-    #[test]
-    fn only_the_newest_are_kept_and_listed_first() {
-        let dir = std::env::temp_dir().join(format!("grubcraft-replays-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    /// A recording of an empty drill field.
+    fn recorder() -> gc_replay::Recorder {
         let units = gc_sim::scenario::DRILL_UNITS;
         let setup = gc_sim::MatchSetup {
             seed: 1,
@@ -406,7 +419,15 @@ mod tests {
             generals: true,
         };
         let world = gc_sim::World::new(&setup);
-        let mut rec = gc_replay::Recorder::new(&setup, &world, "test");
+        gc_replay::Recorder::new(&setup, &world, "test")
+    }
+
+    #[test]
+    fn only_the_newest_are_kept_and_listed_first() {
+        let dir = std::env::temp_dir().join(format!("grubcraft-replays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let units = gc_sim::scenario::DRILL_UNITS;
+        let mut rec = recorder();
         rec.header_mut().players = players(&[
             Party {
                 name: "Red (Mario)".into(),
@@ -482,6 +503,32 @@ mod tests {
         assert_eq!(later[1].path, listed[1].path);
         let back = parties(&Replay::load(&listed[1].path).unwrap().header);
         assert_eq!(back[0].faction, Some(gc_ai::Faction::Brood));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An unfinished match older than the replays kept is not thrown away
+    /// with them.
+    #[test]
+    fn an_old_match_that_can_be_gone_on_with_is_kept() {
+        let dir = std::env::temp_dir().join(format!("gc-saves-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let save_at = |second: u64, ended: bool| {
+            let mut replay = recorder().finish();
+            replay.ticks = 60 * gc_sim::TICKS_PER_SECOND;
+            replay.header.resume = vec![1];
+            replay.header.result = ended.then_some(gc_sim::Verdict {
+                holder: 0,
+                tick: 9,
+                by: gc_sim::Win::Keep,
+            });
+            let path = new_path(&dir, 1_792_101_000 + second, "Conquest");
+            save(&replay, &path).unwrap();
+            path
+        };
+        let (left, over) = (save_at(0, false), save_at(1, true));
+        let newest = save_at(2, true);
+        prune(&dir, 1);
+        assert!(left.exists() && !over.exists() && newest.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
