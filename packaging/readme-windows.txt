@@ -6,9 +6,11 @@ Starting the game
 1. Unzip the whole folder first. Do not run the game from inside the zip.
 2. Open the Grubcraft folder and double-click grubcraft.exe.
 Keep the files in the Grubcraft folder together: grubcraft.exe holds the
-game, and dxcompiler.dll and dxil.dll help it start fast. Nothing needs
-installing. You can move the folder anywhere. The exe is big: the first
-start can take half a minute while Windows Defender scans it.
+game, dxcompiler.dll and dxil.dll help it start fast, and the art folder
+holds the models and textures. Nothing needs installing. You can move the
+folder anywhere. The game is big (1.2 GB): the first start can take half a
+minute while Windows Defender scans it.
+If it runs slowly, choose Balanced or Battery under Settings, Graphics.
 
 "Windows protected your PC" (SmartScreen)
 -----------------------------------------
@@ -69,7 +71,9 @@ Grubcraft can update itself. Keep the Grubcraft folder somewhere you can
 write to, such as your Desktop, Documents or a games folder (not Program
 Files). When a newer build is out, a line appears under the buttons in the
 main menu. Click Update, wait for it to download, then click Restart now.
-The game starts again on the new build.
+The game starts again on the new build. An update fetches only the art that
+has changed. If the main menu says that art files are missing, click Fetch
+them.
 If the update fails, the line says why; Try again tries once more.
 To stop the game checking, set check_for_updates to false in settings.ron.
 
