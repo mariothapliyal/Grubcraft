@@ -283,6 +283,17 @@ impl Art {
         };
     }
 
+    /// What a building of this type breaks into as it comes down, if its
+    /// pack has the pieces and it stood `finished`: one going up falls as
+    /// the little there is of it.
+    pub fn wreck(
+        &self,
+        building: gc_sim::BuildingId,
+        finished: bool,
+    ) -> Option<&crate::wreck::Wreck> {
+        (self.wrecks.at(self.looks.place(building))).filter(|_| finished)
+    }
+
     /// How tall each model is.
     pub fn heights(&self) -> Vec<f32> {
         self.sizes.iter().map(|s| s.height).collect()

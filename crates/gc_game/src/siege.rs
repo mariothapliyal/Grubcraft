@@ -37,6 +37,12 @@ const MAX_FALLS: usize = 48;
 /// A piece of a bridge falls with a tile of it that came down at most this
 /// long ago, in seconds, and this far off, in tiles (an arch spans several).
 const SPAN_FELL: f32 = 3.0;
+/// How long a fallen wall's stump takes to settle when its neighbour comes
+/// down as well, in seconds.
+const ROW_SETTLES: f32 = 0.6;
+/// When the river starts to take a fallen dam's pieces, and how long that
+/// takes, in seconds.
+const DAM_WASHES: (f32, f32) = (2.5, 3.0);
 const SPAN_NEAR: f32 = 2.5;
 /// Wall points kept per regiment, where its soldiers last swung.
 const TOUCHES: usize = 6;
@@ -490,7 +496,7 @@ fn topples(role: Role) -> bool {
 /// Whether a building of this kind stands over water, which takes what
 /// falls of it and puts out its fire.
 fn over_water(role: Role) -> bool {
-    matches!(role, Role::Bridge)
+    matches!(role, Role::Bridge | Role::Dam)
 }
 
 /// A building brought down: sinking, then rubble.
@@ -506,6 +512,8 @@ struct Fall {
     /// The way it topples (a unit step on the map), if it does: tall, thin
     /// things fall along the last blow instead of only sinking.
     topple: Option<Vec2>,
+    /// When the wall next to it in the line was down as well, if it is one.
+    row_from: Option<f32>,
 }
 
 /// A fallen building, for the game to draw in pieces.
@@ -518,8 +526,9 @@ pub struct Wreckage<'a> {
     pub way: Option<Vec2>,
     /// How far what is left has sunk into the ground, 0 to 1.
     pub sunk: f32,
-    /// Whether it is a wall whose neighbour in the line is down too.
-    pub in_a_row: bool,
+    /// How far it has settled, 0 to 1, for a wall whose neighbour in the
+    /// line is down too.
+    pub in_a_row: f32,
     pub seed: u32,
 }
 
@@ -527,6 +536,8 @@ pub struct Wreckage<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sinking {
     pub building: gc_sim::BuildingId,
+    /// Whether it was built when it came down.
+    pub finished: bool,
     pub model: usize,
     /// Whether it has given way yet (its last shot has landed).
     pub going: bool,
@@ -1055,6 +1066,7 @@ impl Siege {
             seed: self.seed,
             burst: now,
             topple,
+            row_from: None,
         };
         let k = self.pick(MAX_FALLS);
         push_capped(&mut self.falls, MAX_FALLS, k, fall);
@@ -1416,8 +1428,16 @@ impl Siege {
             self.falling(&look);
         }
         self.spans.advance(now, |at| self.fx.splash(at, 1.3));
-        self.falls
-            .retain(|f| now - f.born < COLLAPSE_SECONDS + RUBBLE_SECONDS);
+        // (A bridge's pieces are `spans`: its fall is no more than the word
+        // for them to let go, and must not crowd out what lies in ruins.)
+        self.falls.retain(|f| {
+            let lasts = match f.look.role {
+                Role::Bridge => SPAN_FELL,
+                _ => COLLAPSE_SECONDS + RUBBLE_SECONDS,
+            };
+            now - f.born < lasts
+        });
+        self.settle_rows();
         self.jolts.retain(|j| now - j.at < JOLT_SECONDS);
     }
 
@@ -1538,6 +1558,7 @@ impl Siege {
             let across = Vec2::new((now * 37.0).cos(), (now * 29.0).sin()) * shudder;
             Some(Sinking {
                 building: f.look.building,
+                finished: f.look.finished,
                 model,
                 going: now >= f.born,
                 pos: f.look.centre() + across,
@@ -1584,22 +1605,42 @@ impl Siege {
         self.time
     }
 
+    /// Note which fallen walls have a neighbour in the line down as well:
+    /// their stumps settle low, and stay so.
+    fn settle_rows(&mut self) {
+        let down = |f: &Fall| f.look.role == Role::Wall && self.time >= f.born;
+        for k in 0..self.falls.len() {
+            let f = &self.falls[k];
+            if f.row_from.is_some() || !down(f) {
+                continue;
+            }
+            let near = |o: &Fall| {
+                let apart = o.look.centre().distance(f.look.centre());
+                down(o) && (0.1..1.6).contains(&apart)
+            };
+            if self.falls.iter().any(near) {
+                self.falls[k].row_from = Some(self.time);
+            }
+        }
+    }
+
     /// Every building down or coming down, for the ones that break into
     /// pieces of their own (`wreck.rs`).
     pub fn wreckage(&self) -> impl Iterator<Item = Wreckage<'_>> + '_ {
         self.falls.iter().map(|f| {
             let age = self.time - f.born;
-            let in_a_row = f.look.role == Role::Wall
-                && self.falls.iter().any(|o| {
-                    let apart = o.look.centre().distance(f.look.centre());
-                    o.look.role == Role::Wall && (0.1..1.6).contains(&apart)
-                });
+            let settled = |from: f32| ((self.time - from) / ROW_SETTLES).clamp(0.0, 1.0);
+            // The river takes a dam's stones.
+            let washed = match f.look.role {
+                Role::Dam => ((age - DAM_WASHES.0) / DAM_WASHES.1).clamp(0.0, 1.0),
+                _ => 0.0,
+            };
             Wreckage {
-                in_a_row,
+                in_a_row: f.row_from.map_or(0.0, settled),
                 look: &f.look,
                 age,
                 way: f.topple,
-                sunk: self.sunk(f),
+                sunk: self.sunk(f).max(washed),
                 seed: f.seed,
             }
         })
@@ -1746,7 +1787,7 @@ impl Siege {
         }
         for f in &self.falls {
             // (What it broke into lies there instead.)
-            let own = (art.as_ref()).and_then(|a| a.wrecks.of(f.look.building));
+            let own = (art.as_ref()).and_then(|a| a.wreck(f.look.building, f.look.finished));
             if own.is_none() && !over_water(f.look.role) {
                 self.rubble(f, |at, k, b| {
                     let model = (art.as_deref())
@@ -2197,6 +2238,41 @@ mod tests {
                 .filter(|f| f.way == Vec2::ZERO)
                 .all(|f| f.tip == 0.0)
         );
+    }
+
+    #[test]
+    fn a_walls_stump_settles_once_its_neighbour_is_down_and_a_dam_washes_away() {
+        let mut s = Siege::new(8);
+        let of = |n: u32, role, east: f32| {
+            let l = look(handle(n), 0.9);
+            Look {
+                role,
+                min: l.min + Vec2::X * east,
+                max: l.min + Vec2::new(east + 1.0, 1.0),
+                ..l
+            }
+        };
+        for l in [
+            of(0, Role::Wall, 0.0),
+            of(1, Role::Wall, 1.0),
+            of(2, Role::Dam, 9.0),
+        ] {
+            s.remember(l);
+        }
+        let row = |s: &Siege| s.wreckage().next().expect("the first wall").in_a_row;
+        s.fallen(handle(0));
+        s.fallen(handle(2));
+        s.advance(1.0, flat);
+        assert_eq!(row(&s), 0.0, "its neighbour stands");
+        assert_eq!(s.wreckage().nth(1).expect("the dam").sunk, 0.0);
+        s.fallen(handle(1));
+        s.advance(0.1, flat);
+        s.advance(ROW_SETTLES / 2.0, flat);
+        assert!((0.3..0.7).contains(&row(&s)), "it settles, not jumps");
+        s.advance(6.0, flat);
+        assert_eq!(row(&s), 1.0);
+        let sunk: Vec<f32> = s.wreckage().map(|w| w.sunk).collect();
+        assert_eq!(sunk, [0.0, 1.0, 0.0], "only the dam's stones are gone");
     }
 
     #[test]
