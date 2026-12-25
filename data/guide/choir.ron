@@ -208,7 +208,7 @@
             summary: "Level 3, the top: humming crystal, 4 times as tough as a Light Curtain. Needs tier 2. Your troops walk through it; it drops without power. Select a Glass Wall and press {Guide}. Its twist: its song slows whoever strikes it for 3 s, to half as many blows and a slower walk.",
             notes: [],
             tips: [
-                (icon: Alarm, text: "Climb an enemy's raised wall (right-click it); hold by a gate 6 s to winch it open."),
+                (icon: Alarm, text: "Storm an enemy's raised wall (right-click it); hold by a gate 6 s to winch it open."),
                 (icon: Grub, text: "Each tile costs 20 Grub and 5 Marrow, paid for the whole stretch up front."),
                 (icon: Flag, text: "Two ranks fit: spears at the parapet, archers behind. Plug a gap with spears and a barricade."),
             ],

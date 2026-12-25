@@ -23,10 +23,11 @@ pub const STANDING_BY_TILES: f32 = 12.0;
 
 /// The moment to restage `battle` of the match `replay` recorded, and the
 /// orders that set its armies out as they stood then ([`copy_battle`]): of
-/// each second from when Watch opens it to its last death, the one when
-/// the players' regiments that fought it had the most soldiers on the
-/// field near it (an army that came late is in the fight then). Ties go to
-/// the earliest. One pass over the recording, on which `go_on` is asked
+/// each second from when Watch opens it to its last death with the most
+/// players there (a long camp fight can be over before the enemy comes),
+/// the one when their regiments that fought it had the most soldiers on
+/// the field near it (an army that came late is in the fight then). Ties
+/// go to the earliest. One pass over the recording, on which `go_on` is asked
 /// at every tick; `None` once it says no.
 pub fn fullest(
     replay: &Replay,
@@ -37,7 +38,7 @@ pub fn fullest(
     let mut world = replay.new_world();
     let near = battle.reach + STANDING_BY_TILES;
     let players = replay.teams.len();
-    let (mut best, mut most, mut orders) = (from, 0u32, Vec::new());
+    let (mut best, mut most, mut orders) = (from, (0, 0), Vec::new());
     let second = gc_sim::TICKS_PER_SECOND;
     loop {
         let now = world.tick_count();
@@ -45,13 +46,18 @@ pub fn fullest(
             return None;
         }
         if now >= from && (now - from).is_multiple_of(second) {
-            let soldiers = (world.regiments.iter())
+            let mut soldiers = [0u32; MAX_PARTIES];
+            for r in (world.regiments.iter())
                 .filter(|r| battle.regiments.contains(&r.handle))
                 .filter(|r| v2(r.position).distance(battle.centre) <= near)
-                .map(|r| u32::from(r.models))
-                .sum::<u32>();
-            if soldiers > most {
-                (best, most) = (now, soldiers);
+            {
+                soldiers[usize::from(r.owner)] += u32::from(r.models);
+            }
+            let there = &soldiers[..players.min(MAX_PARTIES)];
+            let sides = there.iter().filter(|&&n| n > 0).count();
+            let full = (sides, there.iter().sum::<u32>());
+            if full > most {
+                (best, most) = (now, full);
                 orders = copy_battle(&world, players, battle);
             }
         }
