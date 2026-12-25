@@ -192,6 +192,8 @@ pub struct AlertData<'a> {
     pub alerts: &'a [Alert],
     /// How many workers stand idle; `None` hides the button (no workers).
     pub idle_workers: Option<u32>,
+    /// Where the news, its log and the banners stood last frame.
+    pub news: &'a [Rect],
 }
 
 /// Where the idle-worker button sits: the `field`'s bottom-right corner.
@@ -208,8 +210,9 @@ pub(crate) fn idle_button(field: Rect) -> Rect {
 /// in `over` every rectangle that now takes the mouse from the battlefield.
 /// `field` is the screen between the bars (see
 /// [`HudLayout::field`](crate::hud::HudLayout::field)). A badge that would
-/// lie on one of `solid` (the minimap, the control-group bar and the hero's
-/// panel, lowest first) stands above it.
+/// lie on one of `solid` (the power buttons, the news, the minimap, the
+/// control-group bar, the hero's panel) stands clear of them all: further down
+/// in the field's upper half, further up in its lower.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     draw: &mut DrawList,
@@ -228,20 +231,25 @@ pub fn draw(
         let Some((mut r, side)) = badge_for(a.at, field) else {
             continue;
         };
-        let mut lifted = false;
-        for piece in solid {
-            if piece.intersect(r).is_some() {
-                r.y = piece.y - STACK;
-                lifted = true;
+        // Badges moved off one piece would all land on the same place, so a
+        // moved one stands clear of the ones before it too.
+        let down = r.y + r.h / 2 < field.y + field.h / 2;
+        let home = r;
+        loop {
+            let others = if r == home { &[][..] } else { &over[first..] };
+            let Some(piece) = (solid.iter().chain(others)).find(|p| p.intersect(r).is_some())
+            else {
+                break;
+            };
+            let y = if down {
+                piece.bottom() + ARROW * 2
+            } else {
+                piece.y - STACK
+            };
+            if !(field.y..=field.bottom() - BADGE).contains(&y) {
+                break;
             }
-        }
-        // Badges lifted off one piece would all land on the same place: each
-        // stands above the ones before it, as far as the field goes.
-        while lifted
-            && r.y - STACK >= field.y
-            && over[first..].iter().any(|b| b.intersect(r).is_some())
-        {
-            r.y -= STACK;
+            r.y = y;
         }
         let hot = r.contains(input.mouse.0, input.mouse.1);
         let (hit, _) = press.widget(
@@ -332,6 +340,7 @@ mod tests {
         let data = AlertData {
             alerts,
             idle_workers: idle,
+            news: &[],
         };
         let mut press = Press::default();
         draw(
@@ -357,6 +366,7 @@ mod tests {
             let data = AlertData {
                 alerts: &alerts,
                 idle_workers: None,
+                news: &[],
             };
             let (mut d, mut over, mut events) = Default::default();
             let input = HudInput::default();
@@ -383,6 +393,15 @@ mod tests {
         // Two of them stand one above the other, both in reach of the mouse.
         let two = badges(&[bar, panel], &[at, [-900.0, 900.0]]);
         assert!(two[0].intersect(two[1]).is_none(), "{two:?}");
+        // At the top, under the power buttons, two of them side by side.
+        let powers = Rect::new(0, field.y, 900, 52);
+        let up = badges(&[powers], &[[300.0, -500.0], [340.0, -500.0]]);
+        assert!(up.iter().all(|b| b.y > powers.bottom()), "{up:?}");
+        assert!(up[0].intersect(up[1]).is_none(), "{up:?}");
+        // A panel tall enough to reach the upper half still sends it up, not
+        // back down on the bar.
+        let tall = Rect::new(6, field.y + 60, 140, bar.y - field.y - 60);
+        assert!(badge(&[bar, tall], at).bottom() < tall.y);
         // Far from both it stays where it was.
         let away = [2000.0, 100.0];
         assert_eq!(badge(&[bar, panel], away), badge(&[], away));

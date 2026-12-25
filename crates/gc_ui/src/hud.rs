@@ -1412,8 +1412,10 @@ impl Hud {
         }
         let first_badge = self.over.len();
         let panel = data.hero.as_ref().and_then(|h| hero::panel(foot, h.view));
-        let solid: Vec<Rect> = [layout.map_island]
-            .into_iter()
+        let powers = data.powers.len();
+        let solid: Vec<Rect> = (powers::buttons_rect(layout.field, powers).into_iter())
+            .chain(data.alerts.news.iter().copied())
+            .chain([layout.map_island])
             .chain(group_bar)
             .chain(panel)
             .collect();
@@ -3651,6 +3653,7 @@ mod tests {
             alerts: AlertData {
                 alerts: extras.alerts,
                 idle_workers: None,
+                news: &[],
             },
             groups: extras.groups,
             kit: extras.kit,
@@ -4565,6 +4568,7 @@ mod tests {
             alerts: AlertData {
                 alerts: &[],
                 idle_workers: None,
+                news: &[],
             },
             groups: GroupBar::default(),
             kit: KitData::default(),

@@ -18,6 +18,7 @@ const STUFF: u32 = 5;
 const FRAME: u32 = 6;
 const SPRITE: u32 = 7;
 const ICON: u32 = 8;
+const ARC: u32 = 9;
 
 /// The skin's parts, in the order of `assets/ui-skin.txt`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,13 +72,13 @@ impl Quad {
     fn kind(&self) -> Option<u32> {
         (self.glyph & 0x001f_ffff)
             .checked_sub(FIRST)
-            .filter(|&k| k <= ICON)
+            .filter(|&k| k <= ARC)
     }
 
     /// Whether this is a shadow, a glow or a wash of light: it has no edge
     /// and may reach outside what it belongs to.
     pub fn is_soft(&self) -> bool {
-        matches!(self.kind(), Some(SHADE | FADE | INNER))
+        matches!(self.kind(), Some(SHADE | FADE | INNER | ARC))
     }
 
     /// Whether this is a shadow laid under words over a picture.
@@ -127,6 +128,13 @@ impl DrawList {
     /// `color` at the edges of `r`, gone `depth` pixels in.
     pub fn inner(&mut self, r: Rect, depth: u32, color: Color) {
         self.look(r, INNER, depth.clamp(1, 2047), color);
+    }
+
+    /// A glowing crescent on the circle inside the square `r`, its middle
+    /// `turn` radians clockwise from the top.
+    pub fn arc(&mut self, r: Rect, turn: f32, color: Color) {
+        let part = (turn / std::f32::consts::TAU).rem_euclid(1.0) * 1024.0;
+        self.look(r, ARC, part.round() as u32 % 1024, color);
     }
 
     pub fn fade(&mut self, r: Rect, way: Fade, color: Color) {
@@ -186,6 +194,8 @@ mod tests {
         d.shade(Rect::new(2, 2, 40, 40), 10, [0, 0, 0, 200]);
         d.frame(Rect::new(10, 10, 80, 80), Part::Tip, PLAIN);
         assert_eq!((d.quads[0].pos, d.quads[0].size), ([0, 0], [52, 52]));
+        d.arc(Rect::new(9, 9, 90, 90), -std::f32::consts::FRAC_PI_2, PLAIN);
+        assert_eq!(d.quads[2].glyph >> 21, 768, "a quarter turn to the left");
         assert!(d.quads.iter().all(|q| q.ch().is_none()));
     }
 }

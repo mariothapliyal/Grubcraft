@@ -221,6 +221,7 @@ mod tests {
                     fresh: true,
                 }],
                 idle_workers: None,
+                news: &[],
             },
             &mut over,
             &mut Vec::new(),

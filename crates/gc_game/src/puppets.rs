@@ -3809,7 +3809,7 @@ mod tests {
                 last.clear();
                 p.advance(dt);
                 p.update_on(&b, 0, dt, ground, Stand::ground, |s, _| {
-                    last.push((s.pos, b.centre))
+                    last.push((s.pos, b.centre));
                 });
             }
             last
