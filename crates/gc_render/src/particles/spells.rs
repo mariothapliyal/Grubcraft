@@ -48,6 +48,9 @@ pub enum Mark {
     /// Round a regiment: a rim that burns or shines, its own look by
     /// `style` (see [`Rim`]).
     Rim,
+    /// A living gut along the length, swallowing toward `dir`: what swells
+    /// in it shines as `heart` (black for one that lies dry).
+    Gut,
 }
 
 /// How a [`Mark::Rim`] looks: the order is the shader's.
@@ -414,6 +417,7 @@ mod tests {
         let text = source();
         for (name, value) in [
             ("MARK_RIM", Mark::Rim as u32),
+            ("MARK_GUT", Mark::Gut as u32),
             ("BAND_WISP", Band::Wisp as u32),
         ] {
             let line = format!("const {name}: u32 = {value}u;");

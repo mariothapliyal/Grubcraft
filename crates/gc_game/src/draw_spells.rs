@@ -9,7 +9,7 @@ use gc_sim::structures::Role;
 
 use crate::convert::from_fx_vec;
 use crate::siege::Style;
-use crate::spells::{ACID_HEART, BRUISE, GLASS, ICE, LEAP_TILES, VIOLET};
+use crate::spells::{ACID_HEART, BRUISE, GLASS, GRUB, ICE, LEAP_TILES, VIOLET};
 use crate::{Running, buildings, fx_to_f32, spells};
 
 impl Running {
@@ -234,19 +234,38 @@ impl Running {
             .map(|(s, node)| {
                 let mid = buildings::centre_of(s.tile, s.width, s.depth);
                 let from = Vec3::new(mid.x, hm.height_at(mid.x, mid.y) + 2.2, mid.y);
-                line(from, over(node, 0.5), 0.2, 0.6, ICE)
+                line(from, over(node, 0.5), 0.36, 0.95, ICE)
             });
         links.chain(tuned).collect()
     }
 
-    /// The veins that feed each building of the Brood as it grows, and the
+    /// The guts that carry the Brood's Grub home, the veins that feed each of
+    /// its buildings as it grows, and the
     /// light running round each that a power hastes, of those shown.
     fn building_marks(&self, now: f32) -> Vec<Sigil> {
         let Some(structures) = self.world.structures() else {
             return Vec::new();
         };
         let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
-        let mut marks = Vec::new();
+        let mut marks: Vec<_> =
+            (buildings::vein_flows(&self.world, self.sandbox.side, self.reveal_all).iter())
+                .filter_map(|flow| {
+                    let way = flow.to? - flow.from;
+                    Some(Sigil {
+                        at: flow.from + way * 0.5,
+                        half: Vec2::new(1.0, way.length() * 0.5),
+                        dir: way.try_normalize()?,
+                        mark: Mark::Gut,
+                        rim: Rim::Seethe,
+                        color: flow.colour(crate::color_of(&self.parties, flow.owner)),
+                        heart: if flow.cut { [0; 3] } else { GRUB },
+                        age: now % 600.0,
+                        grow: 1.0,
+                        strength: 1.0,
+                        seed: flow.from.x as i32 as u8,
+                    })
+                })
+                .collect();
         for s in structures.iter() {
             let grows = !s.finished()
                 && s.line.is_none()

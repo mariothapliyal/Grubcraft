@@ -2509,25 +2509,36 @@ fn push_ribbon(
     }
 }
 
-/// Draw what moves along the Brood's root-veins (Conquest); the veins
-/// themselves are the ground's (`land.rs`). Where `side`'s burrowed workers
-/// work a node on the veins, a bright ribbon pulses from the node to the
-/// building that carries the load home; a node off the veins gets a dull
-/// stub and a red cross, so the break shows. `reveal_all` shows every
-/// side's workers too.
-pub fn push_veins(
-    world: &World,
-    side: PlayerId,
-    reveal_all: bool,
-    team: impl Fn(PlayerId) -> [u8; 3],
-    out: &mut Vec<BoxInstance>,
-) {
+/// What burrowed workers of `owner` at a node on or off the Brood's
+/// root-veins send home.
+pub struct VeinFlow {
+    pub owner: PlayerId,
+    /// The node.
+    pub from: Vec2,
+    /// The building that carries the load home; for a node that is `cut`
+    /// off, a little way toward the nearest veins, if there are any.
+    pub to: Option<Vec2>,
+    pub cut: bool,
+}
+
+impl VeinFlow {
+    /// The flow's colour, its side's being `team`.
+    pub fn colour(&self, team: [u8; 3]) -> [u8; 3] {
+        if self.cut {
+            CUT_COLOR
+        } else {
+            tint(VEIN_FLOW_COLOR, team, 25)
+        }
+    }
+}
+
+/// The flows of `side`'s workers, or everyone's if `reveal_all`: an enemy's
+/// can be in the fog.
+pub fn vein_flows(world: &World, side: PlayerId, reveal_all: bool) -> Vec<VeinFlow> {
     let Some(economy) = world.economy() else {
-        return;
+        return Vec::new();
     };
-    // The nodes burrowed workers are at, each once, with who works it:
-    // `side`'s own only, unless everything is shown (an enemy's workers
-    // can be in the fog).
+    // The nodes burrowed workers are at, each once, with who works it.
     let mut worked: Vec<(PlayerId, u16)> = Vec::new();
     for r in world.regiments.iter() {
         if (r.owner == side || reveal_all)
@@ -2537,55 +2548,70 @@ pub fn push_veins(
             worked.push((r.owner, node));
         }
     }
-    let tick = world.tick_count();
     let nodes = economy.node_positions();
-    for &(owner, node) in &worked {
+    let flow = |(owner, node): (PlayerId, u16)| {
+        let &node_at = nodes.get(usize::from(node))?;
+        let from = crate::from_fx_vec(node_at);
+        let home = world.vein_home(owner, node_at);
+        let to = match &home {
+            Some(v) => Some(crate::from_fx_vec(v.at)),
+            None => (world.veins())
+                .filter(|v| v.owner == owner)
+                .min_by_key(|v| (v.at - node_at).length_sq_raw())
+                .map(|v| {
+                    let d = crate::from_fx_vec(v.at) - from;
+                    from + d.normalize_or_zero() * CUT_STUB.min(d.length() / 2.0)
+                }),
+        };
+        Some(VeinFlow {
+            owner,
+            from,
+            to,
+            cut: home.is_none(),
+        })
+    };
+    worked.into_iter().filter_map(flow).collect()
+}
+
+/// Draw what moves along the Brood's root-veins (Conquest); the veins
+/// themselves are the ground's (`land.rs`). Where `side`'s burrowed workers
+/// work a node on the veins, a bright ribbon pulses from the node to the
+/// building that carries the load home; a node off the veins gets a dull
+/// stub and a red cross, so the break shows. `reveal_all` shows every
+/// side's workers too. Without `ribbons` only the crosses are drawn.
+pub fn push_veins(
+    world: &World,
+    side: PlayerId,
+    reveal_all: bool,
+    ribbons: bool,
+    team: impl Fn(PlayerId) -> [u8; 3],
+    out: &mut Vec<BoxInstance>,
+) {
+    let phase = (world.tick_count() / FLOW_PULSE_TICKS) as usize % 4;
+    for flow in vein_flows(world, side, reveal_all) {
         if out.len() >= MAX_BOX_INSTANCES {
             return;
         }
-        let Some(&node_at) = nodes.get(usize::from(node)) else {
-            continue;
-        };
-        let at = crate::from_fx_vec(node_at);
-        if let Some(v) = world.vein_home(owner, node_at) {
+        if let Some(to) = flow.to.filter(|_| ribbons) {
             // The Grub flows: pulses run from the node to the building
             // that carries it home.
+            let end = if flow.cut { 0.5 } else { 1.0 };
             push_ribbon(
-                at,
-                crate::from_fx_vec(v.at),
-                (VEIN_FLOW_WIDTH, VEIN_FLOW_WIDTH),
-                tint(VEIN_FLOW_COLOR, team(owner), 25),
+                flow.from,
+                to,
+                (VEIN_FLOW_WIDTH, VEIN_FLOW_WIDTH * end),
+                flow.colour(team(flow.owner)),
                 RIBBON_LIFT + 0.01,
-                |i| {
-                    let phase = (tick / FLOW_PULSE_TICKS) as usize % 4;
-                    if (i + 4 - phase).is_multiple_of(4) {
-                        150
-                    } else {
-                        80
-                    }
+                |i| match (i + 4 - phase).is_multiple_of(4) {
+                    _ if flow.cut => 0,
+                    true => 150,
+                    false => 80,
                 },
                 out,
             );
-            continue;
         }
-        // Cut off: a dull stub towards the nearest veins and a red cross on
-        // the node.
-        let nearest = world
-            .veins()
-            .filter(|v| v.owner == owner)
-            .min_by_key(|v| (v.at - node_at).length_sq_raw());
-        if let Some(v) = nearest {
-            let d = crate::from_fx_vec(v.at) - at;
-            let stub = d.normalize_or_zero() * CUT_STUB.min(d.length() / 2.0);
-            push_ribbon(
-                at,
-                at + stub,
-                (VEIN_FLOW_WIDTH, VEIN_FLOW_WIDTH * 0.5),
-                CUT_COLOR,
-                RIBBON_LIFT + 0.01,
-                |_| 0,
-                out,
-            );
+        if !flow.cut {
+            continue;
         }
         for facing in [Vec2::new(1.0, 1.0), Vec2::new(1.0, -1.0)] {
             if out.len() >= MAX_BOX_INSTANCES {
@@ -2593,7 +2619,7 @@ pub fn push_veins(
             }
             let [r, g, b] = CUT_MARK_COLOR;
             out.push(BoxInstance {
-                pos: at.to_array(),
+                pos: flow.from.to_array(),
                 facing: facing.normalize().to_array(),
                 size: [0.25, 0.1, 1.5],
                 color: [r, g, b, CUT_GLOW],

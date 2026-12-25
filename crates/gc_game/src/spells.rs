@@ -34,6 +34,8 @@ pub(crate) const GLASS: Rgb = [225, 240, 255];
 pub(crate) const VIOLET: Rgb = [150, 104, 255];
 pub(crate) const ACID: Rgb = [120, 214, 26];
 pub(crate) const ACID_HEART: Rgb = [206, 255, 96];
+/// What the Brood's guts carry.
+pub(crate) const GRUB: Rgb = [255, 170, 206];
 pub(crate) const BRUISE: Rgb = [150, 36, 172];
 const SPORE: Rgb = [196, 142, 60];
 pub(crate) const GHOST: Rgb = [44, 206, 134];

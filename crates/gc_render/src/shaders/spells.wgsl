@@ -16,6 +16,7 @@ const MARK_GHOST: u32 = 7u;
 const MARK_LEDGER: u32 = 8u;
 const MARK_STREAK: u32 = 9u;
 const MARK_RIM: u32 = 10u;
+const MARK_GUT: u32 = 11u;
 
 const BAND_SLASH: u32 = 0u;
 const BAND_BEAM: u32 = 1u;
@@ -366,6 +367,34 @@ fn sp_sigil(in: SigilOut, px: f32) -> Paint {
         let vein = sp_line(sp_crack(in.q * 1.6 + seed) , 0.05, px * 1.6) * smoothstep(1.0, 0.2, abs(wide));
         out.own = (hot * (core * 3.4 * cool + vein * 1.4 * sqrt(cool)) + c * (bed * 1.1 * cool)) * on;
         out.ink = vec4<f32>(vec3<f32>(0.012, 0.011, 0.012) * in.lit, 1.0) * (bed * 0.85 * on);
+        return out;
+    }
+    if mark == MARK_GUT {
+        let long = in.half.y * 2.0;
+        let at = in.q.y + in.half.y;
+        let ends = smoothstep(0.0, 0.5, at) * smoothstep(0.0, 0.5, long - at);
+        // It winds, but begins and ends where it should.
+        let loose = smoothstep(0.0, 2.5, at) * smoothstep(0.0, 2.5, long - at);
+        let d = in.q.x - (vnoise(vec2<f32>(at * 0.34, seed)) - 0.5) * 1.1 * loose
+            - (vnoise(vec2<f32>(at * 1.1, seed + 9.0)) - 0.5) * 0.25 * loose;
+        // Mouthfuls, all going one way.
+        let gulp = sp_bump(fract(at * 0.24 - age * 0.5 + seed * 0.13), 0.5, 0.13) * step(0.01, max(hot.r, hot.g));
+        let w = 0.13 + 0.24 * gulp + 0.05 * vnoise(vec2<f32>(at * 2.3, seed + 4.0));
+        let k = d / w;
+        let body = smoothstep(w + px, w - px, abs(d)) * ends;
+        let round_ = sqrt(max(1.0 - k * k, 0.0));
+        // Small roots that hold it to the ground.
+        let root = sp_line(abs(vnoise(in.q * vec2<f32>(1.1, 1.9) + seed) - 0.5), 0.035, 0.02 + px)
+            * smoothstep(0.95, 0.25, abs(d)) * ends;
+        let shade = smoothstep(w * 2.6, w * 0.8, abs(d)) * 0.55 * ends;
+        // Raw meat, with only a breath of its side's colour.
+        let meat = mix(vec3<f32>(0.20, 0.012, 0.03), c * 0.5, 0.3);
+        let flesh = meat * in.lit * (0.05 + 0.42 * round_ * round_ * (0.7 + 0.6 * vnoise(in.q * 6.0)));
+        let wet = sp_bump(k, -0.35, 0.16) * body;
+        var ink = vec4<f32>(vec3<f32>(0.03, 0.012, 0.02) * in.lit, 1.0) * max(shade, root * 0.75);
+        ink = mix(ink, vec4<f32>(flesh, 1.0), body);
+        out.ink = ink;
+        out.own = hot * (body * gulp * gulp * round_ * 0.5) + in.lit * (wet * 0.07) + c * (root * gulp * 0.35);
         return out;
     }
     // MARK_RIM: round a regiment's block. `d` is 0 on its edge, more outside.
