@@ -242,6 +242,8 @@ pub struct ConquestSetup<'a> {
     pub shrines: &'a [FxVec2],
     /// The Gut Fog (see [`crate::gut_fog`]).
     pub gut_fog: crate::gut_fog::GutFogSetup<'a>,
+    /// What the match's Omen changes.
+    pub omen: crate::omens::OmenRules,
 }
 
 impl ConquestSetup<'_> {
@@ -278,6 +280,7 @@ impl Default for ConquestSetup<'_> {
                 level: crate::gut_fog::GutFogLevel::Off,
                 low: &[],
             },
+            omen: crate::omens::OmenRules::default(),
         }
     }
 }

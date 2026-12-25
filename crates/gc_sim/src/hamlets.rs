@@ -263,9 +263,13 @@ impl Hamlets {
         self.list.is_empty()
     }
 
-    /// Set out the hamlets `setups`, their stores full and no garrisons
-    /// yet.
-    pub(crate) fn lay_out(setups: &[HamletSetup], hires: [Option<UnitId>; HIRE_KINDS]) -> Hamlets {
+    /// Set out the hamlets `setups`, their stores full, no garrisons yet
+    /// and every player liked by `liking`.
+    pub(crate) fn lay_out(
+        setups: &[HamletSetup],
+        hires: [Option<UnitId>; HIRE_KINDS],
+        liking: i32,
+    ) -> Hamlets {
         let n = setups.len().min(MAX_HAMLETS).min(MAX_BANDS - 1);
         let mut list = Vec::with_capacity(n);
         for s in setups.iter().take(n) {
@@ -280,7 +284,7 @@ impl Hamlets {
             });
         }
         Hamlets {
-            ledger: Ledger::new(list.len()),
+            ledger: Ledger::new(list.len(), liking),
             services: Services::new(list.iter().map(|h| h.setup.kind), hires),
             list,
         }
@@ -633,11 +637,12 @@ impl crate::World {
         &mut self,
         setups: &[HamletSetup],
         hires: [Option<UnitId>; HIRE_KINDS],
+        liking: i32,
     ) {
         if setups.is_empty() || !self.stances.is_world(GRUBFOLK) {
             return;
         }
-        self.hamlets = Hamlets::lay_out(setups, hires);
+        self.hamlets = Hamlets::lay_out(setups, hires, liking);
         self.hamlet_moves = Vec::with_capacity(self.hamlets.list.len() * 3);
         for k in 0..self.hamlets.list.len() {
             self.raise_garrison(k);
@@ -991,7 +996,7 @@ mod tests {
     fn buying_a_thousand_grub_of_marrow_costs_about_thirty_percent_more_than_the_first_lot() {
         let mut hs = Hamlets {
             list: alloc::vec![village()],
-            ledger: Ledger::new(1),
+            ledger: Ledger::new(1, crate::relations::START_LIKING),
             services: Services::default(),
         };
         let first = hs.quote(0, 0, true).unwrap().marrow;

@@ -637,6 +637,7 @@ const GOLDENS: &[Golden] = &[
                 },
             }],
             year_ticks: 0,
+            year_from: 0,
         },
         full_rosters: false,
     },

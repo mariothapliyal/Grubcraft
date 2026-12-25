@@ -679,7 +679,14 @@ pub(crate) mod tests {
         // Conquest weather through the seasons (floods and all), as a real
         // match is played; else none of it, as the checks are pinned to.
         let living = std::env::var("AI_LIVING").is_ok_and(|v| v == "1");
-        let (game, plan) = Headless::new(&real, map, factions, seed).planned(living);
+        // AI_OMEN=NAME: that, under an Omen.
+        let omen = std::env::var("AI_OMEN").ok().map(|name| {
+            let all = &gc_ui::omens::OmenSetting::ALL;
+            crate::options::by_name(all, gc_ui::omens::OmenSetting::name, &name)
+                .unwrap_or_else(|| panic!("no Omen {name}"))
+        });
+        let (game, plan) = Headless::new(&real, map, factions, seed)
+            .planned_under(omen.or(living.then_some(Default::default())));
         let (data, units) = (&real.data, &real.units);
         assert!(plan.victories.any() && plan.victories != Victories::default());
         let mut world = game.world(&plan);

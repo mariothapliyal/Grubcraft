@@ -18,6 +18,7 @@ use gc_sim::{
     vision,
 };
 use gc_ui::guide::GuideEntry;
+use gc_ui::omens::Omen;
 
 /// The longest label a "Numbers" row can show (the card's label column).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -106,6 +107,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         titan_events_entry(),
         shrines_entry(),
         gut_fog_entry(),
+        omens_entry(),
         rivers_entry(),
         siege_entry(),
         council_entry(),
@@ -1390,6 +1392,24 @@ fn gut_fog_entry() -> GuideEntry {
     )
 }
 
+fn omens_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    for omen in Omen::ALL {
+        fact(&mut f, omen.name(), omen.tells());
+    }
+    entry(
+        "Omens",
+        "World, lobby setting",
+        "",
+        "A lobby setting for Conquest, None unless the host changes it. An Omen makes one thing \
+         different for the whole match, the same for everyone. The host picks one, or By lot, \
+         which draws one that suits the map. The loading screen says which it is and what it \
+         does, and so does the news as the match begins.",
+        f,
+        "Titan Events, Gut Fog, Rivers, floods and dams",
+    )
+}
+
 fn rivers_entry() -> GuideEntry {
     use gc_sim::rivers::dams;
     let mut f = Rows::new();
@@ -1905,6 +1925,7 @@ mod tests {
         "Titan Events",
         "Shrines",
         "Gut Fog",
+        "Omens",
         "Rivers, floods and dams",
         "Siege",
         "War council",

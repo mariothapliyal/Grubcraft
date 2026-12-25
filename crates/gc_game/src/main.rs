@@ -311,6 +311,7 @@ mod mercenaries_golden;
 mod models;
 mod motion;
 mod moves;
+mod omens;
 mod online;
 #[cfg(test)]
 mod possessed_golden;

@@ -69,6 +69,7 @@ pub mod manning;
 pub mod moats;
 pub mod morale;
 pub mod nav;
+pub mod omens;
 pub mod orders;
 mod passages;
 pub mod power;
@@ -1652,15 +1653,21 @@ impl World {
                 }
             }
         }
-        self.lay_out_hamlets(setup.hamlets, setup.hires);
+        self.lay_out_hamlets(setup.hamlets, setup.hires, setup.omen.hamlet_liking);
         self.lay_out_sites(setup.sites, setup.camps);
-        self.lay_out_companies(setup.companies);
+        self.lay_out_companies(setup.companies, setup.omen.company_percent);
         self.shrines = shrines::Shrines::lay_out(setup.shrines);
         self.gut_fog.start(&setup.gut_fog);
         self.vision.reserve_banks(self.gut_fog.banks.len());
         if let Some(t) = &setup.titan {
             let first = setup.nodes.len();
-            (self.titan).start(t, first, setup.heart, setup.build_percent);
+            (self.titan).start(
+                t,
+                first,
+                setup.heart,
+                setup.build_percent,
+                setup.omen.tremor_minutes,
+            );
         }
         self.events
             .reserve(setup.structures as usize, self.regiments.capacity());

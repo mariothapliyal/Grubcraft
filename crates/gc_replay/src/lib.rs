@@ -39,6 +39,7 @@ use gc_sim::companies::{CompanyKind, CompanySetup, MAX_COMPANIES, MAX_ROSTER};
 use gc_sim::council::{HostSetup, MAX_HOST};
 use gc_sim::gut_fog::{GutFogLevel, GutFogSetup, MAX_LOW};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
+use gc_sim::omens::OmenRules;
 use gc_sim::powers::MAX_POWERS;
 use gc_sim::ramps::{MAX_RAMPS, RampSetup};
 use gc_sim::research::MAX_RESEARCH;
@@ -73,6 +74,8 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 84: the Omen's numbers in the Conquest setup, and how far into its year
+///   the sky starts (read as none, and as its start);
 /// - 83: 81 and 82 together (the first file format with both);
 /// - 82: a unit's tricks may pass 32 bits (nothing to read in older files;
 ///   82 itself has no war council hosts);
@@ -174,7 +177,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 83;
+pub const FORMAT: u16 = 84;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -317,6 +320,8 @@ pub struct ConquestRecord {
     /// The Gut Fog and the low ground its banks drift over (format 69 on).
     pub gut_fog: GutFogLevel,
     pub low: Vec<FxVec2>,
+    /// What its Omen changed (format 84 on).
+    pub omen: OmenRules,
     /// What made it a Siege, if it is one (format 72 on).
     pub siege: Option<SiegeRecord>,
 }
@@ -664,6 +669,7 @@ impl ConquestRecord {
             shrines: setup.shrines.iter().take(MAX_SHRINES).copied().collect(),
             gut_fog: setup.gut_fog.level,
             low: setup.gut_fog.low.iter().take(MAX_LOW).copied().collect(),
+            omen: setup.omen,
             siege: None,
         }
     }
@@ -697,6 +703,7 @@ impl ConquestRecord {
                 level: self.gut_fog,
                 low: &self.low,
             },
+            omen: self.omen,
         }
     }
 
@@ -806,6 +813,12 @@ impl ConquestRecord {
         if let Some(siege) = &self.siege {
             siege.write(w);
         }
+        for m in self.omen.tremor_minutes {
+            w.var(u64::from(m));
+        }
+        w.var(u64::from(self.omen.company_percent));
+        // (Liking is -100 to 100.)
+        w.u8((self.omen.hamlet_liking.clamp(-100, 100) + 100) as u8);
     }
 
     fn read(r: &mut Reader, format: u16) -> Option<ConquestRecord> {
@@ -985,6 +998,15 @@ impl ConquestRecord {
         } else {
             None
         };
+        let omen = if format >= 84 {
+            OmenRules {
+                tremor_minutes: [r.var_as()?, r.var_as()?, r.var_as()?],
+                company_percent: r.var_as()?,
+                hamlet_liking: i32::from(r.u8()?) - 100,
+            }
+        } else {
+            OmenRules::default()
+        };
         Some(ConquestRecord {
             buildings,
             units,
@@ -1010,6 +1032,7 @@ impl ConquestRecord {
             shrines,
             gut_fog,
             low,
+            omen,
             siege,
         })
     }
@@ -1146,6 +1169,7 @@ pub struct SkyRecord {
     pub runs: bool,
     pub spells: Vec<Spell>,
     pub year_ticks: u32,
+    pub year_from: u32,
 }
 
 impl Default for SkyRecord {
@@ -1169,6 +1193,7 @@ impl SkyRecord {
                 spells
             },
             year_ticks: sky.year_ticks,
+            year_from: sky.year_from,
         }
     }
 
@@ -1179,6 +1204,7 @@ impl SkyRecord {
             runs: self.runs,
             spells: &self.spells,
             year_ticks: self.year_ticks,
+            year_from: self.year_from,
         }
     }
 
@@ -1204,6 +1230,7 @@ impl SkyRecord {
             w.u8(wx.wind.1 as u8);
         }
         w.var(u64::from(self.year_ticks));
+        w.var(u64::from(self.year_from));
     }
 
     fn read(r: &mut Reader, format: u16) -> Option<SkyRecord> {
@@ -1233,12 +1260,14 @@ impl SkyRecord {
             });
         }
         let year_ticks = if format >= 43 { r.var_as()? } else { 0 };
+        let year_from = if format >= 84 { r.var_as()? } else { 0 };
         Some(SkyRecord {
             start,
             day_ticks,
             runs,
             spells,
             year_ticks,
+            year_from,
         })
     }
 }
@@ -2641,6 +2670,11 @@ mod tests {
                 level: GutFogLevel::Light,
                 low: &[FxVec2::from_ints(20, 20), FxVec2::from_ints(44, 44)],
             },
+            omen: OmenRules {
+                tremor_minutes: [6, 14, 22],
+                company_percent: 50,
+                hamlet_liking: -35,
+            },
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));
@@ -3256,6 +3290,7 @@ mod tests {
             runs: true,
             spells: gc_sim::sky::changing(9, gc_sim::sky::Climate::Cold, 20_000),
             year_ticks: 4 * 60 * gc_sim::TICKS_PER_SECOND,
+            year_from: 60 * gc_sim::TICKS_PER_SECOND,
         };
         assert!(replay.sky.spells.len() > 1);
         assert_eq!(Replay::decode(&replay.encode()).unwrap(), replay);
@@ -3284,6 +3319,15 @@ mod tests {
         let mut body = replay.body(Writer::before_tricks());
         let at = body.len() - tail.buf.len() - 1;
         assert_eq!(body.remove(at), 0, "an empty hero table");
+        // The sky ends with how far into its year it starts (format 84 on).
+        assert_eq!(replay.sky.year_from, 0);
+        let mut sky = Writer::before_tricks();
+        replay.write_units(&mut sky);
+        replay.write_map(&mut sky);
+        replay.write_layers(&mut sky);
+        replay.write_generals(&mut sky);
+        replay.write_sky(&mut sky);
+        assert_eq!(body.remove(sky.buf.len() - 1), 0, "the start of a year");
         body
     }
 
@@ -3306,7 +3350,8 @@ mod tests {
         replay.write_layers(&mut layers);
         replay.write_generals(&mut layers);
         replay.write_sky(&mut layers);
-        let (at, layers) = (map.buf.len(), layers.buf.len());
+        // (`body_61` left the sky's last byte out.)
+        let (at, layers) = (map.buf.len(), layers.buf.len() - 1);
         let mut old_body = body[..at].to_vec();
         assert_eq!(
             body[at..at + 4],

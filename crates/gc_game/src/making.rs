@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -24,6 +24,7 @@ use gc_ui::Network;
 use gc_ui::draw::MapPicture;
 use gc_ui::loading::{Along, Card, Seat};
 use gc_ui::lobby::{GameMode, MatchStart, SlotKind};
+use gc_ui::omens::OmenSetting;
 use glam::Vec2;
 
 use crate::ambient::{Caravans, Hamlets};
@@ -78,7 +79,7 @@ pub(crate) struct Made {
     /// The map's fingerprint, for a network match to compare.
     pub(crate) map_hash: Option<u64>,
     /// What to tell a replay's viewer about the map.
-    pub(crate) map_note: Option<&'static str>,
+    pub(crate) map_note: Option<String>,
     pub(crate) world: World,
     pub(crate) recording: Option<Recording>,
     pub(crate) minds: Minds,
@@ -157,6 +158,8 @@ pub(crate) struct News {
     /// Set to have it stop.
     stop: AtomicBool,
     picture: Mutex<Option<MapPicture>>,
+    /// The Omen's name and what it does.
+    omen: OnceLock<(&'static str, &'static str)>,
 }
 
 impl News {
@@ -215,6 +218,10 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
     }
     let minimap = MapGround::new(&map);
     news.show(&minimap.still);
+    let omen = (kind.start()).and_then(|s| crate::omens::told(&s.settings, &map, brief.seed));
+    if let Some(omen) = omen {
+        let _ = news.omen.set(omen);
+    }
     let land_took = started.elapsed();
 
     news.at(Stage::World);
@@ -271,7 +278,8 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
         map_key,
         land,
         map_hash,
-        map_note,
+        map_note: (map_note.map(String::from))
+            .or_else(|| omen.map(|(name, tells)| format!("{name}. {tells}"))),
         world: played.world,
         recording: played.recording,
         minds: tagged_alloc::scope(Tag::Ai, || Minds::new(ground).live()),
@@ -420,7 +428,8 @@ impl Setting<'_> {
     fn battle(&self, start: &MatchStart) -> Played {
         let settings = &start.settings;
         let teams: Vec<u8> = start.players.iter().map(|s| s.team).collect();
-        let sky = battle::sky_of(settings, self.seed, self.map);
+        let omen = crate::omens::of(settings, self.map, self.seed);
+        let sky = crate::omens::sky(settings, self.seed, self.map, omen);
         let setup = MatchSetup {
             champions: battle::champions_allowed(start),
             sky: sky.sky(),
@@ -462,6 +471,7 @@ impl Setting<'_> {
         let settings = &start.settings;
         let siege = settings.mode == GameMode::Siege;
         let factions = conquest::factions(start);
+        let omen = crate::omens::of(settings, self.map, self.seed);
         let mut plan = conquest::plan_with(
             self.buildings,
             self.data,
@@ -470,7 +480,7 @@ impl Setting<'_> {
             settings.tempo,
             conquest::victories(settings.victory),
             self.seed,
-            conquest::LandOptions::of(settings),
+            conquest::LandOptions::of(settings, omen),
         );
         if siege {
             plan = siege_plan::conquest_plan(plan, start.players.len());
@@ -556,6 +566,7 @@ impl Loading {
             doing,
             done,
             picture: self.picture.as_ref(),
+            omen: self.news.omen.get().copied(),
         };
         gc_ui::loading::screen(ui, &self.card, &along)
     }
@@ -725,12 +736,16 @@ fn card(kind: &MatchKind, colorblind: bool) -> Card {
             })
             .collect()
     };
+    let has_omen = |start: &MatchStart| {
+        start.settings.mode == GameMode::Conquest && start.settings.omen != OmenSetting::None
+    };
     match kind {
         MatchKind::Battle(start) => Card {
             title: start.settings.mode.name().to_uppercase(),
             place: start.settings.map_name().into(),
             seats: seats(start),
             cancel: start.seed.is_none(),
+            omen: has_omen(start),
             ..Card::default()
         },
         MatchKind::Continue(c) => Card {
@@ -743,6 +758,7 @@ fn card(kind: &MatchKind, colorblind: bool) -> Card {
             ),
             seats: seats(&c.start),
             cancel: true,
+            omen: has_omen(&c.start),
             ..Card::default()
         },
         MatchKind::Replay { replay, .. } => Card {

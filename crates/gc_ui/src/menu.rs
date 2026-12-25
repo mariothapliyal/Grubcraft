@@ -13,6 +13,7 @@ use crate::lobby::{
     YearSetting, army_points, field_map_tiles, fresh_map_seed, map_code, maps_for, parse_map_code,
     team_color, thousands,
 };
+use crate::omens::OmenSetting;
 use crate::portraits;
 use crate::remember::{HostMemory, hosted_default};
 use crate::settings::{GraphicsStatus, Settings};
@@ -195,6 +196,9 @@ fn rules_summary(s: &LobbySettings) -> String {
             parts.push(format!("Seasons: {}", s.seasons.name()));
             parts.push(format!("Titan Events: {}", on_off(s.titan_events)));
             parts.push(format!("Gut Fog: {}", s.gut_fog.name()));
+            if s.omen != OmenSetting::None {
+                parts.push(format!("Omen: {}", s.omen.name()));
+            }
         }
         GameMode::FieldBattle => {
             parts.push(format!("Points: {}", thousands(s.budget.points())));
@@ -1303,13 +1307,15 @@ impl<N: Network> Menu<N> {
             .iter()
             .find(|s| s.kind == SlotKind::Human)
             .map_or("", |s| s.name.as_str());
-        ui.label_right(
-            panel.right() - 24,
-            panel.y + 24,
-            1,
-            theme::INK_MUTED,
-            &format!("Host: {host_name}   Build {}", lobby.host_version),
-        );
+        // The host sits in the rows below; a Conquest match has its Omen
+        // where the name would be.
+        let build = if lobby.settings.mode == GameMode::Conquest {
+            format!("Build {}", lobby.host_version)
+        } else {
+            format!("Host: {host_name}   Build {}", lobby.host_version)
+        };
+        let build_x = panel.right() - 24 - text_width(&build, 1);
+        ui.label(build_x, panel.y + 24, 1, theme::INK_MUTED, &build);
 
         // Match settings: the host edits, everyone sees.
         let mut settings = lobby.settings.clone();
@@ -1324,6 +1330,8 @@ impl<N: Network> Menu<N> {
         ui.label(panel.x + 164, panel.y + 24, 1, theme::MADDER, HEADING);
         let after = panel.x + 164 + text_width(HEADING, 1) + 12;
         let size_r = Rect::new(after, panel.y + 14, 200, sp(36));
+        let omen_x = if sized { size_r.right() + 12 } else { after };
+        let omen_r = Rect::new(omen_x, size_r.y, (build_x - 12 - omen_x).min(236), size_r.h);
         // The footer, after Leave: a Field Battle has Army, then whether
         // champions may duel before a battle with a computer player. A
         // Conquest match has no Army, and which victories count and how
@@ -1461,6 +1469,15 @@ impl<N: Network> Menu<N> {
                     settings.seasons = YearSetting::ALL[at];
                     changed = true;
                 }
+                let names = OmenSetting::ALL.map(OmenSetting::name);
+                let mut at = OmenSetting::ALL
+                    .iter()
+                    .position(|&o| o == settings.omen)
+                    .unwrap_or(0);
+                if ui.stepper(omen_r, "Omen", &mut at, &names) {
+                    settings.omen = OmenSetting::ALL[at];
+                    changed = true;
+                }
                 let mut on = usize::from(!settings.titan_events);
                 if ui.stepper(titan_r, "Titan Events", &mut on, &["On", "Off"]) {
                     settings.titan_events = on == 0;
@@ -1533,7 +1550,15 @@ impl<N: Network> Menu<N> {
             // The red squares on the picture, said once, if there is room
             // over the map code's row.
             if strip.y + 38 + 14 <= strip.bottom() - sp(36) {
-                let hint = if crate::lobby::story_map(settings.map).is_some()
+                // An Omen says what it does in the place of that.
+                let omen = if settings.mode == GameMode::Conquest {
+                    settings.omen.brief()
+                } else {
+                    ""
+                };
+                let hint = if !omen.is_empty() {
+                    omen
+                } else if crate::lobby::story_map(settings.map).is_some()
                     && settings.mode == GameMode::Siege
                 {
                     "The map sets the camps and the keep."
