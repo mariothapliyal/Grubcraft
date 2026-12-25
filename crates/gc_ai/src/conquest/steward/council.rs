@@ -28,9 +28,14 @@ const UP_REACH: f32 = 30.0;
 /// Hit points' worth of damage standing round a point that calls masons.
 const MASONS_WORTH: u32 = 900;
 /// A host is called with less than this share of the supply cap in the
-/// field, or (an attacker) with the chest this many times its price.
+/// field after a ring fell, or with more than this one, when a host is the
+/// only way left to turn the chest into men: at once by an attacker, by a
+/// defender with the chest this many times its price.
 const THIN: f32 = 0.6;
+const FULL: f32 = 0.9;
 const RICH: u32 = 2;
+/// It keeps the council for a siege that has begun: none this early.
+const OPENS_SECS: u32 = 150;
 /// How many regiments it sends to dig at a mine, from how far.
 const DIGGERS: usize = 2;
 const DIGGERS_FROM: f32 = 60.0;
@@ -42,6 +47,9 @@ impl Steward {
             return;
         };
         answer_council(s, clicks);
+        if s.world.battle_ticks() < OPENS_SECS * TICKS_PER_SECOND {
+            return;
+        }
         let attacks = siege.attacks(s.party);
         let call = council::ALL
             .into_iter()
@@ -144,17 +152,18 @@ fn aim(s: &Sense, what: Move) -> Option<Vec2> {
         }
         Move::FreshHost | Move::Townsfolk => {
             let bank = s.world.bank(s.party)?;
-            let thin = (bank.supply_used as f32) < THIN * bank.supply_cap as f32;
+            let fielded = bank.supply_used as f32 / bank.supply_cap.max(1) as f32;
+            let (thin, full) = (fielded < THIN, fielded > FULL);
             let rich = bank.grub >= RICH * what.cost().0;
-            // The defenders keep theirs for when a ring has fallen and
-            // their army is spent, or the keep itself is in danger.
+            // The defenders first keep theirs for when a ring has fallen
+            // and their army is spent, or the keep itself is in danger.
             let fallen = s.world.siege_view()?.acts_fallen > 0;
             let pressed = (s.world.holdings().iter())
                 .any(|h| h.last && (!friendly(s, h.holder) || h.taking.is_some()));
             let call = if s.defending() {
-                thin && fallen || pressed
+                thin && fallen || pressed || full && rich
             } else {
-                rich || thin && fallen
+                full || thin && fallen
             };
             call.then_some(Vec2::ZERO)
         }
