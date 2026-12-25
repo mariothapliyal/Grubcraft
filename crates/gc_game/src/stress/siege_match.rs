@@ -24,7 +24,7 @@ use gc_ai::Difficulty;
 use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
 use gc_platform::tagged_alloc::{self, Tag};
 use gc_sim::events::Event;
-use gc_sim::siege::{SUPPLY_BASE, SUPPLY_MAX};
+use gc_sim::siege::{EXTRA_SECS, SUPPLY_BASE, SUPPLY_MAX};
 use gc_sim::{PlayerId, RegimentHandle, TICKS_PER_SECOND, Win, World};
 use gc_ui::lobby::SiegeFortress;
 
@@ -80,6 +80,11 @@ pub(super) struct Played {
     /// Main buildings the attackers put up during the match: their
     /// forward camps (docs/48 stage 5b).
     pub(super) forward_halls: usize,
+    /// How often each move of the war council was called, mines that
+    /// sprang and were foiled, and acts that fell.
+    pub(super) calls: [usize; gc_sim::council::MOVES],
+    mines: [usize; 2],
+    pub(super) acts_fallen: u8,
 }
 
 /// The attackers' finished main buildings.
@@ -134,7 +139,7 @@ pub(super) fn play_sized(
     let halls_at_start = attackers_halls(&world, attacking);
     let mut cmds = Vec::new();
     while world.verdict().is_none()
-        && world.battle_ticks() <= end(&world) + SECOND
+        && world.battle_ticks() <= end(&world) + (EXTRA_SECS + 1) * SECOND
         && ticks.is_none_or(|t| world.battle_ticks() < t)
     {
         cmds.clear();
@@ -162,6 +167,10 @@ pub(super) fn play_sized(
                         .is_some_and(|r| attacking(r.owner) && piece(r.unit) != 0);
                     out.engine_blows += usize::from(engine);
                 }
+                Event::CouncilCalled { what, .. } => out.calls[what as usize] += 1,
+                Event::MineSprung { .. } => out.mines[0] += 1,
+                Event::MineFoiled { .. } => out.mines[1] += 1,
+                Event::ActFallen { act } => out.acts_fallen = act,
                 _ => {}
             }
         }
@@ -237,6 +246,20 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, must: 
         format!("{label}: holdings taken back by the defenders"),
         retaken,
     );
+    let called = (gc_sim::council::ALL.iter())
+        .filter(|&&m| p.calls[m as usize] > 0)
+        .map(|&m| format!("{m:?} {}", p.calls[m as usize]))
+        .collect::<Vec<_>>();
+    report.metric(
+        format!("{label}: the war council's moves; mines sprung / foiled; acts fallen"),
+        format!(
+            "{}; {} / {}; {}",
+            called.join(", "),
+            p.mines[0],
+            p.mines[1],
+            p.acts_fallen
+        ),
+    );
     let peak = format!("{} / {}", p.peak[0], p.peak[1]);
     report.metric(format!("{label}: peak supply, attackers / defenders"), peak);
     if must.ground {
@@ -293,6 +316,11 @@ fn run(real: &Real, report: &mut Report) {
         "it is decided as a Siege is (the keep held, the clock, or a side wiped out)",
         duel.verdict
             .is_some_and(|v| matches!(v.by, Win::Keep | Win::Clock | Win::Annihilation)),
+    );
+
+    report.check(
+        "both sides of the 1v1 call on their war council",
+        duel.calls[..4].iter().any(|&n| n > 0) && duel.calls[4..].iter().any(|&n| n > 0),
     );
 
     let mut took = usize::from(duel.taken_by_attackers > 0);
@@ -446,7 +474,7 @@ mod diary {
         let mut peak = [0u32; 2];
         loop {
             let end = world.siege_view().and_then(|s| s.clock_end).unwrap_or(0);
-            if world.verdict().is_some() || world.battle_ticks() > end + SECOND {
+            if world.verdict().is_some() || world.battle_ticks() > end + (EXTRA_SECS + 1) * SECOND {
                 break;
             }
             cmds.clear();
@@ -455,6 +483,14 @@ mod diary {
             let now = world.battle_ticks();
             let sec = now / SECOND;
             for e in world.events() {
+                if let Event::CouncilCalled { .. }
+                | Event::MineSprung { .. }
+                | Event::MineFoiled { .. }
+                | Event::ActFallen { .. }
+                | Event::LastMinute = *e
+                {
+                    let _ = writeln!(out, "{sec:5} == {e:?}");
+                }
                 if let Event::HoldingTaken {
                     by, from, holding, ..
                 } = *e

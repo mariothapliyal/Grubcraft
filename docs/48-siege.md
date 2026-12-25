@@ -81,6 +81,37 @@ An act is not a wall that opens: the attackers may go for any holding at any tim
 
 **Siege-only switches:** no gathering, creeps, hamlets, companies or Titan Events; no Ransom or Execute (main buildings hold prisoners today). Prisoners are still taken and show on the result card.
 
+## The war council
+
+*Built 2026-12-25 (Mario: "take it to the next level").* The war chest buys more than regiments. Under the Siege panel each side has four **great moves**. Both sides are told of every call, and its ring lies on the ground for all to see, so each one is a question the other side can answer.
+
+| Side | Move | Price (Grub, Marrow) | Again after | What it does |
+|---|---|---|---|---|
+| Attackers | **Bombardment** | 3,500, 400 | 150 s | 6 s after the call, 24 stones fall for 12 s on a circle 7 tiles round the point: 30 hit points to each regiment and 220 to each building where one lands, friend or foe. Main buildings take none. |
+| Attackers | **Mine** | 2,500, 200 | 180 s | After 45 s the wall pieces within a tile of the point fall. Defending foot on the ground within 4 tiles of it for 10 s in all break in and stop it. |
+| Attackers | **Fresh host** | 3,000, 300 | 300 s | 4 regiments come at the foremost holding, over the supply cap if need be. |
+| Attackers | **Great assault** | 2,000, 300 | 240 s | For 45 s regiments within 24 tiles of the point can't rout and march 25% faster. |
+| Defenders | **Arrow storm** | 3,000, 300 | 150 s | 6 s after the call, 22 hit points a second for 10 s to every enemy regiment in a circle of 7 tiles. Engines take a fifth, buildings none. |
+| Defenders | **Masons** | 2,500, 200 | 150 s | For 20 s, standing walls, gates and towers within 12 tiles mend 2% a second, half that with an enemy close. What has fallen stays down. |
+| Defenders | **Townsfolk** | 2,500, 200 | 300 s | 3 regiments muster in the keep (at the hall once the keep is lost), over the supply cap if need be. |
+| Defenders | **Stand fast** | 2,000, 300 | 240 s | Broken regiments within 24 tiles of the point rally, and for 45 s none there can rout. |
+
+An aimed move needs one of the side's regiments or holdings within 24 tiles of its point. Every price and strength is a first pass. The rules are `gc_sim::council`, the buttons and effects `gc_game/src/council_ui.rs`.
+
+**Acts fall for good.** Once the attackers hold half an act's ground or more, and the defenders neither hold nor are taking any of it, the act falls: its ground is locked to the attackers, and ground nobody took goes with it (with the time it would have added). The defenders fall back in good order: their broken regiments rally and none rout for 20 s.
+
+**The stores run down.** The defenders are shut in. Their pay and their supply cap fall evenly from full to 50% over the clock the match started with, and stay there; the Siege panel says how much is left. The defence is strongest at the start and thinnest at the end, so holding ground early buys time and every attack after it costs the garrison more. What holdings pay is not cut. Regiments over the shrunken cap stay: the garrison just can't replace them. Added because attackers seldom won between even computer players: they took the first ground and then met a garrison that refilled as fast as they did until the clock ran out.
+
+**Extra time.** When the clock runs out with attackers in the keep the Siege goes on, 5 minutes at most, until they hold it or are driven out.
+
+### Real use
+
+- **Six seconds of warning** is enough for a regiment on open ground to walk out of a circle of 7 tiles, and too little for a jam at a gate or a file on a ladder. So stones and arrows punish crowds, and answer a siege column at a gate or a block plugging a breach. The caller's own men are hurt by their own stones, so a bombardment opens an assault and can't cover one.
+- **A mine** makes a gap a column can walk through where no engine could reach, once its 45 s are up. A single regiment of foot answers it, which draws a regiment off the walls: regiments on a walkway don't dig, only those on the ground beside it.
+- **The hosts** come as formed regiments on free ground beside their point, and walk from there: townsfolk leave the keep by its gate as any army does.
+- **Masons and stones** meet at the wall: a bombardment breaks a stretch the masons can hold up if they are called before it falls.
+- Checked by the stress scenario `siege-council` and by the played matches of `siege-match`, where computer players must use both sides' councils.
+
 ## The five set maps
 
 Each is a hand-written map (the `data/maps/*.ron` format, with the additions in [stage 2](#stage-2--the-map-format-and-the-first-map-map-tools)), asymmetric, with the attackers' camp on one side and the defenders' land on the other. Each has a story, strategic terrain, at least three ways at its outer works, and objectives in acts. Names are Grubcraft's own: the story is inspired by real and famous sieges, never copied from one.
@@ -232,6 +263,7 @@ Siege lives or dies on its AI. Each sim stage gives the computer players enough 
 - **Map knowledge:** each set map writes its routes as chains of waypoints (the ways at each act, with their widths) and its beats. The AI marches a route leg by leg as a player draws a road, since the route search alone always picks the cheapest way, and it reads the beats as the map's plan, so it doesn't have to discover a goat track or a dam's use from the ground alone. The Steward gets a Siege economy (spend the war chest; no gathering), since today it assumes gathering.
 - **The besieger:** picks a main route and one or two threats from the map's routes (cheapest ground, fewest towers covering it, weakest wall, weather), takes holdings in order of what they open, builds a forward camp at each, sends a raid round a hidden way once found, uses the dam or the Sternum when the map has one, brings wall-breakers onto the towers covering its main stretch before the stretch itself, rams with escorts at the gate, ladders and towers at once to stretch the garrison, and feeds breaches from reserves. Against a relief army it turns a line to face it.
 - **The defender:** holds act 1 to delay, not to the death, and falls back in good order when a holding is lost; mans each sector by threat with a reserve on the wall street; plugs breaches with spears matching their width; braces a gate a ram comes at; lights the beacon; sallies with cavalry against unescorted engines and ramp builders; opens the spillway on an army in the fords; falls back to act 3 when act 2 has two breaches it can't hold.
+- **The war council** (`conquest/steward/council.rs`, built 2026-12-25). A computer player calls a move when it would do something: stones or arrows on three or more enemy regiments together with none of its own near, stones on works its army stands before, a mine where no foot guards the wall, the masons for a battered stretch, an assault as its army comes up to its goal, a stand when regiments break round it, a host when it is thin after a ring fell or its army is at the supply cap (it saves up for one then). It walks idle regiments out from under a warning, and sends up to two regiments of foot to dig at a mine under its wall. It gives up ground of an act that has fallen.
 - **No rehearsal yet.** The battle Warlord rehearses in a fork of the sim, but a fork carries no buildings (`fork.rs` sets `conquest: None`), so it can't rehearse a siege. Siege AI scores its plans without forking.
 
 **Done means:** two General computer players finish every set map, with the attackers winning 40% to 60% of games on each map averaged over faction pairs (no single pair outside 25% to 75%), and no engine standing idle for more than 60 s.
@@ -301,7 +333,10 @@ Built 2026-12-05, after stage 1b, with the five set maps in `data/maps/siege/` (
 - **Hours and size.** A story map keeps its own start hour and hour pace: Deepwall starts at 7 pm, and its relief comes at dawn. The Size setting does not apply to story maps, which keep their own size. The Siege clock setting still applies.
 - **Two fixes on the way.** The random-land fortress's gates now stand along their walls (stage 1a had turned them across the walls). Bases are no longer built on top of wall lines.
 - **Stress scenario.** `siege-story`: computer Generals fight each story map at another split, for eight minutes: The Gullet 1v1, Deepwall 3v2, The Crown Mesa 1v2, Marrowmere 2v2 and The Ribwall 3v3. In each, the attackers take ground.
-- **Not built yet.** The opening camera flight and story lines (stage 7); AI that uses a map's written routes (stage 5); and rain_percent, the map's wet weather. (Ramp sites came with stage 3b, below.)
+- **The opening (stage 7, built).** A Siege begins with a flight of about 18 seconds along the map's `opening` waypoints (on a fortress, a way laid from the attackers' camp past a holding of each act to the last objective), under letterbox bars with the HUD hidden. The three `story` lines fade in and out under the map's name, lower left; then the camera glides to the viewer's own base. The fog is lifted and a night is lit as dusk while it runs, so the works can be seen. The match runs on underneath; any key or click skips it, and that input gives no order. It is not played on a replay joined midway, a rejoin or the second round of Play both sides (which still has its start title). The code is `opening.rs` in the game crate.
+- **Titles.** Big moments are titled lower left: a large line, a bronze rule and a line under it, in for half a second, held for three and faded, one after another when two come together. They mark the start ("Hold until dawn"), a beacon lit, relief come, the hidden way found, an act fallen, the attackers first reaching the last objective and the clock run out with them in it. They never take a click or a key (`siege_titles.rs`).
+- **The siege retold.** A Siege's end screen opens on a tab that retells it: a verdict ("Held to the last minute", "The Keep fell with 6:40 on the clock") over up to twelve moments with their times and places, the first and the ending always among them (`siege_retold.rs`; the moments are kept by `gc_match`'s chronicle).
+- **Not built yet.** AI that uses a map's written routes (stage 5); and rain_percent, the map's wet weather. (Ramp sites came with stage 3b, below.)
 
 ### Stage 2 · The map format and the first map (map tools)
 
@@ -434,6 +469,10 @@ The openings' flights and text; the pre-cut collapse chunks and the cracks and h
 
 *Lead: Sonnet 5.5 (render, UI, sound); Opus 5.5 reviews. 3D chunks: Sonnet 5.5 alone.*
 
+**Built so far (sounds, news and act music, 2026-12-05):** six new sounds in the bank (`gc_sfx`, `synth/siege.rs`; the bank is now 112 sounds, about 0.8 MB bigger): `Breach` (a wall stretch felled), `GateDown`, `HoldingTaken` and `HoldingLost` (a horn call rising, and falling when the viewer's side loses one), `BeaconLit` and `ReliefHorns` (placed at the relief's arrival edge). A breach or a gate down is told only in a Siege, only for a defender's wall piece, gate or gatehouse the viewer saw fall, and once for a run of them (one per 8 s within 20 tiles, gates apart from walls). News lines, each viewer-sided: "Breach! The wall is open." / "Breach! They are through the wall.", "The gate is down." / "Our gate is down!", and for a beacon whose relief waits for the map's dawn hour, "The beacon is lit. Relief at dawn." / "The defenders lit a beacon. Their relief comes at dawn." The Siege has its own music, three themes (calm and battle layers each) in one key that build through the acts: the approach (sparse, low drums and drones, 72 bpm), the outer works (ostinato and more drums, 96) and the last stand (sung chords and a driving drum, 120). The act is one past the highest act among the ground holdings the attackers hold (huts do not count), the last objective counting as act 3; the music never drops back when a holding is retaken. Details are in `assets/audio/README.md`. Not done: the openings, collapse chunks, tower ramp and minimap overlay of this stage.
+
+**Built (names, 2026-12-25):** every holding is called by name in the panel, the news, the objective banners and its hover tip. A story map's names are its holdings' labels; a fortress names its own from the land ("The South Field", "The East Yard", "The Keep", "The Beacon"), "Near" and "Far" telling two apart, so the same layout always reads the same (`siege_names.rs`).
+
 ### Stage 8 · Siege playtest
 
 One playtest in the real game: every set map against computer players and a Play both sides match, with clips of each new piece and real-match screenshots, a report of what is clunky or breaks across systems, and fixes filed. Fixes are for what is broken or clunky, not balance (no balance pass, Mario 2026-12-05). *Haiku 5.5 and Sonnet 5.5 capture; Opus 5.5 judges.*
@@ -445,7 +484,7 @@ Stage 1a, then 1b. Stage 2 starts with stage 1a (the rivers come first and need 
 ### Later, with their own plans
 
 - **Last Stand** (the roadmap's Co-op Siege): players hold a set map's town together against Titan-spawn waves.
-- **Mines and sappers,** and gatehouse oil.
+- **Gatehouse oil.** (Mines were built with [the war council](#the-war-council).)
 - **Restage a siege** from Conquest, and the campaign's stronghold battles (both need the setup command to carry hit points, a sim change).
 - **Forks with buildings,** so the Warlord can rehearse a siege.
 - **The kit in Conquest,** if Mario wants it.

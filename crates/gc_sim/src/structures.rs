@@ -1668,6 +1668,32 @@ impl Structures {
         }
     }
 
+    /// Every standing building that `hit` picks loses `scaled` hit points
+    /// (in 1/[`HP_SCALE`]); those left with none fall together. How many.
+    pub(crate) fn wear_down_all(
+        &mut self,
+        scaled: u32,
+        nav: &mut Nav,
+        regs: &Regiments,
+        hit: impl Fn(&Structures, usize) -> bool,
+    ) -> usize {
+        // (Allocates only once something falls.)
+        let mut gone = Vec::new();
+        for i in 0..self.hp.len() {
+            if self.stands(i) && hit(self, i) {
+                self.hp[i] = self.hp[i].saturating_sub(scaled);
+                if self.hp[i] == 0 {
+                    gone.push(i);
+                }
+            }
+        }
+        for &i in &gone {
+            self.fell(i);
+        }
+        self.remove_all(&gone, nav, regs);
+        gone.len()
+    }
+
     /// One second of floods: each building but a bridge whose middle
     /// stands on floodplain the river has shut loses
     /// [`crate::rivers::DROWNED_PERCENT`] of its hit points, and falls at

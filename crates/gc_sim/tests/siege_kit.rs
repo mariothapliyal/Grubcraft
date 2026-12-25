@@ -253,6 +253,7 @@ fn world(make: Make) -> World {
         ways: &[],
         dams: &[],
         ramps: &[],
+        hosts: &[],
     }));
     w
 }

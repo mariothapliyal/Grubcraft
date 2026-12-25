@@ -249,6 +249,7 @@ mod match_setup;
 mod match_thread;
 mod news;
 mod objectives;
+mod opening;
 mod options;
 mod orders;
 mod overlay;
@@ -283,6 +284,7 @@ mod watch;
 // The Guide's data (docs/08-ui-ux.md#guide).
 mod column;
 mod company_ui;
+mod council_ui;
 #[cfg(test)]
 mod dam_golden;
 mod drawn_tool;
@@ -343,7 +345,10 @@ mod siege;
 mod siege_golden;
 #[cfg(test)]
 mod siege_kit;
+mod siege_names;
 mod siege_plan;
+mod siege_retold;
+mod siege_titles;
 mod siege_ui;
 mod site_marks;
 mod site_ui;
@@ -941,6 +946,20 @@ struct Running {
     arrows: field::Arrows,
     /// Blows on buildings, shots at them, and buildings coming down.
     siege: siege::Siege,
+    /// The breaches and gates lately told, so a run of falling walls is one.
+    breaches: siege_ui::Breaches,
+    /// This match's holdings' names, once asked for.
+    holding_names: std::cell::OnceCell<Vec<String>>,
+    /// The Siege's titles, showing and waiting (see [`siege_titles`]).
+    titles: siege_titles::Titles,
+    /// A Siege's opening flight, while it flies (see [`opening`]).
+    opening: Option<opening::Opening>,
+    /// Whether matches open with it, and `GC_OPENING_AT`: the second of it
+    /// held for a screenshot.
+    opens: bool,
+    opening_held: Option<f32>,
+    /// A mouse button whose press skipped the opening: its release is eaten.
+    skip_release: Option<winit::event::MouseButton>,
     /// How far open each gate's door leaves are drawn.
     gate_swings: buildings::GateSwings,
     /// Fallen standards, crows and grime (see [`aftermath`]).
@@ -1819,8 +1838,9 @@ impl Running {
         let pixel_scale = camera.pixel_scale(self.window.inner_size().height as f32);
         // A low camera sees a long strip of ground: spend the shadow map's
         // texels on what is near it.
-        self.renderer
-            .set_shadow_range(self.ride.is_some().then_some(camera::RIDE_SHADOW_RANGE));
+        self.renderer.set_shadow_range(
+            (self.ride.is_some() || self.opening.is_some()).then_some(camera::RIDE_SHADOW_RANGE),
+        );
 
         self.instances.clear();
         self.boxed.clear();
@@ -1909,6 +1929,7 @@ impl Running {
             self.push_titan_marks();
             self.push_standard_marks();
             self.push_siege_marks();
+            self.push_council_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
@@ -2548,7 +2569,9 @@ impl Running {
         }
         if !viewing {
             self.push_arrows(now);
-            self.push_siege(&cull);
+            let shot_dt = game_dt.as_secs_f32() * self.effects.time_scale();
+            self.push_council_shots(now, shot_dt);
+            self.push_siege(&cull, shot_dt);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
                 let hm = &self.heightmap;
                 let (reveal, fog) = (self.reveal_all, &self.fog);
@@ -2609,6 +2632,9 @@ impl Running {
             let offer = self.surrender_offer();
             self.menu.set_surrender(offer);
             self.run_menu();
+        } else if self.opening.is_some() {
+            self.hud.forget_hover();
+            self.run_opening();
         } else if self.look_grabbed {
             self.run_person_hud();
         } else if self.hud_drawn() {
@@ -2626,6 +2652,10 @@ impl Running {
             self.heightmap.tiles,
             !self.reveal_all,
         );
+        // The opening flies over the land whole; what stands on it is still
+        // only what the viewer may see.
+        self.fog
+            .draw_ground(&mut self.renderer, self.opening.is_none());
         self.refresh_camp_memory();
         self.refresh_hamlet_memory();
         self.refresh_settled_sites();
@@ -2703,7 +2733,11 @@ impl Running {
             |tile| scenery.occupied_at(tile),
         );
         let (view_focus, view_distance) = self.view_focus();
-        self.atmosphere.follow(atmosphere::SkyView::of(&self.world));
+        let mut sky = atmosphere::SkyView::of(&self.world);
+        if self.opening.is_some() {
+            sky = opening::film_sky(sky);
+        }
+        self.atmosphere.follow(sky);
         let mut look = self.atmosphere.look(
             dt.as_secs_f32(),
             heightmap,
@@ -2731,7 +2765,7 @@ impl Running {
             // How far the view is from what it looks at, in tiles: the rain
             // the particles draw thins out with it, the veils take over.
             zoom: view_distance,
-            ride: self.ride.is_some(),
+            ride: self.ride.is_some() || self.opening.is_some(),
         });
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).
@@ -2778,12 +2812,12 @@ impl Running {
             if live { dt.as_secs_f32() } else { 0.0 },
             settings.reduced_shake,
             !settings.clarity,
-            self.watching.is_some() && self.director.is_on(),
+            self.opening.is_some() || (self.watching.is_some() && self.director.is_on()),
         );
         // Clarity keeps the picture plain: no softened edges, no shafts. The
         // shafts are for the ride camera, where the sky is in view.
         let plain = settings.clarity;
-        let riding = self.ride.is_some();
+        let riding = self.ride.is_some() || self.opening.is_some();
         let tilt = if settings.tilt_shift && !plain && !riding && self.viewer.is_none() {
             1.0
         } else {
@@ -3379,6 +3413,15 @@ impl Running {
             return gc_audio::SoundId::MENU_THEME;
         }
         let side = self.sandbox.side;
+        // A Siege plays the theme of its act: it grows as the attackers take
+        // the ground, and never falls back when a holding is retaken.
+        if let Some(view) = self.world.siege_view() {
+            let act = siege_ui::siege_act(self.world.holdings(), |p| view.attacks(p));
+            let reached = gc_audio::SoundId::siege_theme(act);
+            let theme = self.theme_of_side.map_or(reached, |(_, t)| t.max(reached));
+            self.theme_of_side = Some((side, theme));
+            return theme;
+        }
         match self.theme_of_side {
             Some((of, theme)) if of == side => theme,
             _ => {

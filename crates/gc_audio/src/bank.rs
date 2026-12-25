@@ -216,6 +216,32 @@ pub enum SoundId {
     LineCrash = 98,
     /// A volley passing over the camera.
     ArrowPass = 99,
+    /// A breach: a wall stretch felled in a Siege (a deep crumbling crash,
+    /// rubble pouring).
+    Breach = 100,
+    /// A gate or gatehouse destroyed in a Siege (timber and iron, chains, a
+    /// low boom).
+    GateDown = 101,
+    /// A holding changes hands: a rising horn call.
+    HoldingTaken = 102,
+    /// The viewer's side loses a holding: the call falling.
+    HoldingLost = 103,
+    /// A Siege beacon is lit: fire catching, a roar and a distant bell.
+    BeaconLit = 104,
+    /// A relief army comes: war horns answering each other from afar.
+    ReliefHorns = 105,
+    /// Music, the Siege's act 1 theme, calm layer (loops): the approach.
+    MusicSiege1Calm = 106,
+    /// Music, the Siege's act 1 theme, battle layer.
+    MusicSiege1Battle = 107,
+    /// Music, the Siege's act 2 theme, calm layer (loops): the outer works.
+    MusicSiege2Calm = 108,
+    /// Music, the Siege's act 2 theme, battle layer.
+    MusicSiege2Battle = 109,
+    /// Music, the Siege's act 3 theme, calm layer (loops): the last stand.
+    MusicSiege3Calm = 110,
+    /// Music, the Siege's act 3 theme, battle layer.
+    MusicSiege3Battle = 111,
 }
 
 impl SoundId {
@@ -248,7 +274,7 @@ impl SoundId {
         ],
     ];
 
-    pub const COUNT: usize = 100;
+    pub const COUNT: usize = 112;
 
     pub const ALL: [SoundId; SoundId::COUNT] = [
         SoundId::ArrowRelease,
@@ -351,6 +377,18 @@ impl SoundId {
         SoundId::BedRumble,
         SoundId::LineCrash,
         SoundId::ArrowPass,
+        SoundId::Breach,
+        SoundId::GateDown,
+        SoundId::HoldingTaken,
+        SoundId::HoldingLost,
+        SoundId::BeaconLit,
+        SoundId::ReliefHorns,
+        SoundId::MusicSiege1Calm,
+        SoundId::MusicSiege1Battle,
+        SoundId::MusicSiege2Calm,
+        SoundId::MusicSiege2Battle,
+        SoundId::MusicSiege3Calm,
+        SoundId::MusicSiege3Battle,
     ];
 
     /// The ambient beds, in the order [`Bed`](crate::queue::Command::Bed) numbers them.
@@ -419,17 +457,43 @@ impl SoundId {
 
     /// The music themes, by [`SoundId::theme`] number: the calm layer and
     /// the battle layer that crossfades with it (the menu's has none).
-    const THEMES: [(SoundId, Option<SoundId>); 5] = [
+    const THEMES: [(SoundId, Option<SoundId>); 8] = [
         (SoundId::MusicCalm, Some(SoundId::MusicBattle)),
         (SoundId::MusicBroodCalm, Some(SoundId::MusicBroodBattle)),
         (SoundId::MusicChoirCalm, Some(SoundId::MusicChoirBattle)),
         (SoundId::MusicConcordCalm, Some(SoundId::MusicConcordBattle)),
         (SoundId::MusicMenu, None),
+        (SoundId::MusicSiege1Calm, Some(SoundId::MusicSiege1Battle)),
+        (SoundId::MusicSiege2Calm, Some(SoundId::MusicSiege2Battle)),
+        (SoundId::MusicSiege3Calm, Some(SoundId::MusicSiege3Battle)),
     ];
 
     /// The theme number of the menus' music; 0 to 3 are the factions', in
     /// the order of [`SoundId::cry`].
     pub const MENU_THEME: u8 = 4;
+
+    /// The theme number of the Siege's act 1 music; acts 2 and 3 follow it.
+    pub const SIEGE_THEME: u8 = 5;
+
+    /// How many music themes there are: the factions', the menus' and the
+    /// Siege's three acts.
+    pub const THEME_COUNT: u8 = SoundId::THEMES.len() as u8;
+
+    /// The theme number of the Siege's music for `act` (1 to 3; others are
+    /// clamped to those).
+    pub fn siege_theme(act: u8) -> u8 {
+        SoundId::SIEGE_THEME + act.clamp(1, 3) - 1
+    }
+
+    /// `theme` if it names a theme, else the menus' (so a stray number from
+    /// the command queue is harmless).
+    pub fn valid_theme(theme: u8) -> u8 {
+        if theme < SoundId::THEME_COUNT {
+            theme
+        } else {
+            SoundId::MENU_THEME
+        }
+    }
 
     pub fn from_u8(v: u8) -> Option<SoundId> {
         SoundId::ALL.get(v as usize).copied()
@@ -443,9 +507,10 @@ impl SoundId {
 
     /// The calm and battle layers of music theme `theme` (0 to 3 a
     /// faction's, [`SoundId::MENU_THEME`] the menus', which has no battle
-    /// layer; any other number is the menus' too).
+    /// layer, [`SoundId::siege_theme`] the Siege's acts'; any other number
+    /// is the menus' too).
     pub fn theme(theme: u8) -> (SoundId, Option<SoundId>) {
-        SoundId::THEMES[usize::from(theme.min(SoundId::MENU_THEME))]
+        SoundId::THEMES[usize::from(SoundId::valid_theme(theme))]
     }
 
     /// A unit voice line of a faction (numbered as for [`SoundId::cry`]).
@@ -777,12 +842,26 @@ mod tests {
 
     #[test]
     fn music_themes_and_new_beds_are_classified() {
-        for theme in 0..=SoundId::MENU_THEME {
+        for theme in 0..SoundId::THEME_COUNT {
             let (calm, battle) = SoundId::theme(theme);
             assert!(calm.is_music() && battle.is_none_or(SoundId::is_music));
             assert_eq!(battle.is_none(), theme == SoundId::MENU_THEME);
         }
-        assert_eq!(SoundId::theme(9).0, SoundId::MusicMenu);
+        assert_eq!(SoundId::theme(SoundId::THEME_COUNT).0, SoundId::MusicMenu);
+        assert_eq!(SoundId::theme(200).0, SoundId::MusicMenu);
+        // The Siege's three acts follow the menus' theme and are their own.
+        assert_eq!(SoundId::siege_theme(1), SoundId::SIEGE_THEME);
+        assert_eq!(SoundId::siege_theme(3), SoundId::THEME_COUNT - 1);
+        assert_eq!(SoundId::siege_theme(0), SoundId::siege_theme(1));
+        assert_eq!(SoundId::siege_theme(9), SoundId::siege_theme(3));
+        assert_eq!(
+            SoundId::theme(SoundId::siege_theme(2)).0,
+            SoundId::MusicSiege2Calm
+        );
+        assert_eq!(
+            SoundId::theme(SoundId::siege_theme(3)).1,
+            Some(SoundId::MusicSiege3Battle)
+        );
         assert_eq!(SoundId::BEDS.len(), 23);
         for bed in SoundId::BEDS {
             assert!(bed.is_bed() && !bed.is_music());
@@ -793,7 +872,7 @@ mod tests {
         );
         assert_eq!(
             SoundId::ALL.iter().filter(|s| s.is_music()).count(),
-            2 * 4 + 1
+            2 * 4 + 1 + 2 * 3
         );
     }
 }

@@ -4,7 +4,7 @@
 
 use gc_match::battle::party_name;
 use gc_sim::events::Event;
-use gc_sim::siege::KEEP_HOLD_SECS;
+use gc_sim::siege::{EXTRA_SECS, KEEP_HOLD_SECS};
 use gc_sim::structures::Role;
 use gc_sim::{EXILE_TICKS, HEART_HOLD_TICKS, HeartPace, PlayerId, TICKS_PER_SECOND};
 use gc_ui::alerts::AlertKind;
@@ -178,10 +178,11 @@ impl Running {
                 .any(|h| h.last && h.holder.is_some_and(|p| view.attacks(p)));
             let keep_of = KEEP_HOLD_SECS * TICKS_PER_SECOND;
             if holds && view.keep_held > 0 {
+                let keep = self.last_objective_name();
                 let text = if attacks {
-                    "Your side holds the keep"
+                    format!("Your side holds {keep}")
                 } else {
-                    "The attackers hold the keep"
+                    format!("The attackers hold {keep}")
                 };
                 out.push(Objective {
                     left_secs: Some(secs(keep_of.saturating_sub(view.keep_held))),
@@ -190,12 +191,25 @@ impl Running {
                 });
             }
             if let Some(end) = view.clock_end {
-                let text = if attacks {
-                    "Take the keep before the clock runs out"
-                } else if me.is_some_and(|me| view.defends(me)) {
-                    "Hold out until the clock runs out"
+                // Past the clock's end the attackers in the keep fight on.
+                let (end, extra) = if view.extra_time {
+                    (end + EXTRA_SECS * TICKS_PER_SECOND, true)
                 } else {
-                    "The Siege clock"
+                    (end, false)
+                };
+                let text = if extra && attacks {
+                    format!("Extra time: stay in {}", self.last_objective_name())
+                } else if extra {
+                    format!("Extra time: clear {}", self.last_objective_name())
+                } else if attacks {
+                    format!(
+                        "Take {} before the clock runs out",
+                        self.last_objective_name()
+                    )
+                } else if me.is_some_and(|me| view.defends(me)) {
+                    "Hold out until the clock runs out".to_string()
+                } else {
+                    "The Siege clock".to_string()
                 };
                 out.push(Objective {
                     left_secs: Some(secs(end.saturating_sub(world.battle_ticks()))),

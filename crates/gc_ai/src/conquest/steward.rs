@@ -14,6 +14,7 @@
 mod bridgework;
 mod chords;
 mod companies;
+mod council;
 mod damsites;
 mod damwork;
 mod dikework;
@@ -431,6 +432,7 @@ impl Steward {
             self.build_ramps(s, clicks, &look);
             self.mend_works(s, clicks, &look);
             self.light_beacons(s, clicks);
+            self.sit_in_council(s, clicks);
             self.work_the_dams(s, clicks, &look)
         } else {
             // A company, like a hero, before the army spends it all.
@@ -2076,9 +2078,12 @@ impl Steward {
     }
 
     /// Whether its level's pace lets it train a regiment of `supply` now
-    /// (see [`super::pace`]).
+    /// (see [`super::pace`]). A Siege's war chest sets the pace of both its
+    /// sides.
     fn may_levy(&self, s: &Sense, supply: u8) -> bool {
-        s.plan.pace.levy.is_none() || self.leave.allows(supply.into())
+        s.plan.pace.levy.is_none()
+            || siegework::side(s).is_some()
+            || self.leave.allows(supply.into())
     }
 
     /// Whether it must build up its army before anything else: for a level

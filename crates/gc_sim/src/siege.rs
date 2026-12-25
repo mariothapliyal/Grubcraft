@@ -9,6 +9,8 @@
 //!   [`SiegeSetup::attacker_percent`] of that, and every holding pays its
 //!   holder [`HOLDING_GRUB_PER_MIN`] and [`HOLDING_MARROW_PER_MIN`] on top.
 //!   Grub is cut by upkeep as gathered Grub is.
+//! - **The stores.** The defenders are shut in: their chest and supply cap
+//!   run down evenly to [`STORES_LEAST_PERCENT`] over the starting clock.
 //! - **Holdings** (the map's objectives) are taken as a Shrine is: a side's
 //!   standing regiments within [`TAKE_TILES`] for [`TAKE_SECS`] seconds,
 //!   with no hostile regiment as near; regiments up on a walkway don't
@@ -22,7 +24,17 @@
 //!   [`KEEP_HOLD_SECS`] win ([`Win::Keep`]). A hostile regiment there pauses
 //!   the hold rather than starting it again; the defenders retaking it
 //!   does start it again.
-//! - **The clock.** When it runs out, the defenders win ([`Win::Clock`]).
+//! - **Acts fall.** Once the attackers hold ground of an act and the
+//!   defenders none of it (nor of those before it), it is the attackers'
+//!   for good ([`Holding::locked`]), with what nobody held of it: the
+//!   defenders can't retake it. Their broken regiments rally and none of
+//!   theirs can rout for [`FALL_BACK_SECS`], to fall back in good order. The
+//!   act of the last objective never falls: the hold there decides it.
+//! - **The clock.** When it runs out, the defenders win ([`Win::Clock`]),
+//!   unless the attackers are in the last objective: then the match goes on
+//!   while they are, [`EXTRA_SECS`] at most.
+//! - **The war council** ([`crate::council`]): the great moves each side
+//!   buys from its chest.
 //!   Annihilation still ends the match either way.
 //! - **Works.** The map's fortifications are laid finished, at their hit
 //!   points, when the match is made ([`SiegeSetup::works`]), and every
@@ -62,6 +74,10 @@ pub const START_STORE: (u32, u32) = (5000, 1500);
 pub const ATTACKER_PERCENT: u32 = 130;
 /// How often the chest pays, seconds.
 pub const PAY_SECS: u32 = 5;
+/// The defenders are shut in: their stores run down evenly from full to
+/// this many percent over the clock the match started with, and stay there.
+/// Their chest and their supply cap are this share of what they were.
+pub const STORES_LEAST_PERCENT: u32 = 50;
 /// What each holding pays its holder a minute, on top.
 pub const HOLDING_GRUB_PER_MIN: u32 = 200;
 pub const HOLDING_MARROW_PER_MIN: u32 = 50;
@@ -80,6 +96,11 @@ pub const LOST_GROUND_MORALE: i16 = 10;
 /// How much longer the clock runs the first time the attackers take a
 /// holding that adds time, seconds.
 pub const ADD_SECS: u32 = 180;
+/// How long after an act falls no defending regiment can rout, seconds.
+pub const FALL_BACK_SECS: u32 = 20;
+/// The longest a match goes on past its clock with the attackers in the
+/// last objective, seconds.
+pub const EXTRA_SECS: u32 = 300;
 /// How long the attackers must hold the last objective to win, seconds.
 pub const KEEP_HOLD_SECS: u32 = 120;
 /// An attacker may lay a main building this near a holding it holds.
@@ -286,6 +307,9 @@ pub struct SiegeSetup<'a> {
     /// The ramp sites, shut until an attacker's ramp is built on one (see
     /// [`crate::ramps`]).
     pub ramps: &'a [crate::ramps::RampSetup],
+    /// The regiments each player's Fresh host or Townsfolk brings (see
+    /// [`crate::council`]).
+    pub hosts: &'a [crate::council::HostSetup],
 }
 
 /// A holding in play.
@@ -303,10 +327,24 @@ pub struct Holding {
     pub taking: Option<(PlayerId, u8)>,
     /// Whether the attackers have taken it before.
     pub taken_once: bool,
+    /// Its act has fallen: it is the attackers' for good.
+    pub locked: bool,
     pub kind: HoldingKind,
     /// A dam holding's dam, by where the rivers keep it (see
     /// [`crate::rivers::dams::Dam::at`]), once laid.
     pub dam_at: Option<(i32, i32)>,
+}
+
+impl Holding {
+    /// The attackers have it: the first time, it may put time on the clock
+    /// that ends at `clock_end` (0 for none); not once it has run out into
+    /// `extra` time.
+    fn first_take(&mut self, clock_end: &mut u32, extra: bool) {
+        if !self.taken_once && self.adds_time && *clock_end > 0 && !extra {
+            *clock_end += ADD_SECS * TICKS_PER_SECOND;
+        }
+        self.taken_once = true;
+    }
 }
 
 /// A beacon in play.
@@ -338,6 +376,14 @@ pub struct SiegeView {
     pub keep_held: u32,
     /// The attackers' share of the chest and the supply cap, percent.
     pub attacker_percent: u32,
+    /// What is left of the defenders' stores: their share of the chest and
+    /// the supply cap, percent.
+    pub stores: u32,
+    /// How many acts have fallen.
+    pub acts_fallen: u8,
+    /// Whether the clock has run out with the attackers in the last
+    /// objective, so the match goes on.
+    pub extra_time: bool,
 }
 
 impl SiegeView {
@@ -363,11 +409,20 @@ pub struct Siege {
     /// Ticks the attackers have held the last objective.
     pub(crate) keep_held: u32,
     pub(crate) attacker_percent: u32,
+    /// The clock the match started with, ticks; 0 for none.
+    clock: u32,
+    /// What is left of the defenders' stores, percent.
+    pub(crate) stores: u32,
     /// Towers each player has laid.
     pub(crate) towers_laid: [u8; MAX_PARTIES],
     pub(crate) beacons: Vec<Beacon>,
     pub(crate) relief: Vec<ReliefSetup>,
     pub(crate) ways: Vec<Way>,
+    /// How many acts have fallen, the first ones first.
+    pub(crate) acts_fallen: u8,
+    /// The match goes on past its clock.
+    pub(crate) extra_time: bool,
+    pub(crate) council: crate::council::Council,
 }
 
 impl Siege {
@@ -388,6 +443,7 @@ impl Siege {
                     since: 0,
                     taking: None,
                     taken_once: false,
+                    locked: false,
                     kind: h.kind,
                     dam_at: None,
                 })
@@ -395,6 +451,8 @@ impl Siege {
             clock_end: setup.clock_ticks,
             keep_held: 0,
             attacker_percent: setup.attacker_percent,
+            clock: setup.clock_ticks,
+            stores: 100,
             towers_laid: [0; MAX_PARTIES],
             beacons: (setup.beacons.iter().take(MAX_BEACONS))
                 .map(|&b| Beacon {
@@ -413,6 +471,9 @@ impl Siege {
                     open: false,
                 })
                 .collect(),
+            acts_fallen: 0,
+            extra_time: false,
+            council: crate::council::Council::new(setup.hosts),
         }
     }
 
@@ -448,12 +509,22 @@ impl Siege {
     }
 
     /// Player `p`'s share of the chest and of the supply cap, percent:
-    /// `attacker_percent` for an attacker, 100 for a defender.
+    /// `attacker_percent` for an attacker, what is left of the stores for a
+    /// defender.
     fn share(&self, p: PlayerId) -> u32 {
         if self.attacks(p) {
             self.attacker_percent
         } else {
-            100
+            self.stores
+        }
+    }
+
+    /// The defenders' stores `now` battle ticks in (see
+    /// [`STORES_LEAST_PERCENT`]).
+    fn eat_stores(&mut self, now: u32) {
+        if self.clock > 0 {
+            let gone = u64::from(100 - STORES_LEAST_PERCENT) * u64::from(now.min(self.clock));
+            self.stores = 100 - (gone / u64::from(self.clock)) as u32;
         }
     }
 
@@ -495,6 +566,9 @@ impl Siege {
             clock_end: (self.clock_end > 0).then_some(self.clock_end),
             keep_held: self.keep_held,
             attacker_percent: self.attacker_percent,
+            stores: self.stores,
+            acts_fallen: self.acts_fallen,
+            extra_time: self.extra_time,
         }
     }
 
@@ -504,6 +578,7 @@ impl Siege {
         h.u32(self.clock_end);
         h.u32(self.keep_held);
         h.u32(self.attacker_percent);
+        h.u32(self.stores);
         for n in self.towers_laid {
             h.u8(n);
         }
@@ -525,6 +600,9 @@ impl Siege {
         for w in &self.ways {
             h.u8(u8::from(w.open));
         }
+        h.u8(self.acts_fallen);
+        h.u8(u8::from(self.extra_time));
+        self.council.hash_into(h);
     }
 }
 
@@ -724,6 +802,11 @@ impl crate::World {
                 siege.keep_held += TICKS_PER_SECOND;
             }
         }
+        self.acts_fall();
+        let now = self.battle_ticks();
+        if let Some(siege) = &mut self.siege {
+            siege.eat_stores(now);
+        }
         self.pay_the_chest();
         let caps = self.siege.as_ref().map(Siege::supply_caps);
         if let (Some(c), Some(caps)) = (&mut self.conquest, caps) {
@@ -741,6 +824,10 @@ impl crate::World {
         let players = siege.attackers | siege.defenders;
         let attackers = siege.attackers;
         let holding = &mut siege.holdings[k];
+        // An act that has fallen is not fought over again.
+        if holding.locked {
+            return None;
+        }
         // Regiments manning a wall hold it, not the ground.
         let present = crate::shrines::presence(regs, holding.at, |i, p| {
             !regs.on_wall[i] && players & owner_bit(p) != 0
@@ -761,11 +848,8 @@ impl crate::World {
         });
         let Some((by, from)) = taken else { return keep };
         let by_attackers = attackers & owner_bit(by) != 0 && holding.kind.is_ground();
-        if by_attackers && !holding.taken_once {
-            holding.taken_once = true;
-            if holding.adds_time && siege.clock_end > 0 {
-                siege.clock_end += ADD_SECS * TICKS_PER_SECOND;
-            }
+        if by_attackers {
+            holding.first_take(&mut siege.clock_end, siege.extra_time);
         }
         (self.events).hamlet(Event::HoldingTaken {
             holding: k as u8,
@@ -786,6 +870,79 @@ impl crate::World {
             }
         }
         keep
+    }
+
+    /// The next act falls, for good, once the attackers hold half its ground
+    /// or more and the defenders neither hold nor are taking any.
+    fn acts_fall(&mut self) {
+        let Some(siege) = &mut self.siege else { return };
+        let act = siege.acts_fallen + 1;
+        let ground = |h: &&Holding| h.kind.is_ground();
+        let last_act = (siege.holdings.iter()).filter(|h| h.last).map(|h| h.act);
+        if last_act.min().is_none_or(|last| act >= last) {
+            return;
+        }
+        let of_it = || {
+            (siege.holdings.iter())
+                .filter(ground)
+                .filter(|h| h.act == act)
+        };
+        // (An act with no ground of its own falls with the one before.)
+        if of_it().next().is_none() {
+            siege.acts_fallen = act;
+            return;
+        }
+        let defended = |h: &Holding| {
+            let taking = h.taking.map(|(p, _)| p);
+            (h.holder.into_iter().chain(taking)).any(|p| siege.defends(p))
+        };
+        if of_it().any(defended) {
+            return;
+        }
+        let held = of_it().filter(|h| h.holder.is_some()).count();
+        if held * 2 < of_it().count() {
+            return;
+        }
+        // Whoever took ground of it last also gets what nobody held.
+        let Some(by) = of_it()
+            .filter(|h| h.holder.is_some())
+            .max_by_key(|h| h.since)
+            .and_then(|h| h.holder)
+        else {
+            return;
+        };
+        siege.acts_fallen = act;
+        for h in (siege.holdings.iter_mut()).filter(|h| h.act == act && h.kind.is_ground()) {
+            h.locked = true;
+            h.taking = None;
+            if h.holder.is_none() {
+                h.holder = Some(by);
+                h.since = self.tick;
+            }
+            h.first_take(&mut siege.clock_end, siege.extra_time);
+        }
+        let lasts = (FALL_BACK_SECS * TICKS_PER_SECOND) as u16;
+        let regs = &mut self.regiments;
+        for i in 0..regs.alive.len() {
+            if regs.alive[i] && siege.defends(regs.owner[i]) {
+                crate::morale::rally_now(regs, i);
+                regs.steady(i, lasts);
+            }
+        }
+        self.events.hamlet(Event::ActFallen { act });
+    }
+
+    /// Whether the attackers hold or stand in a last objective.
+    pub fn in_the_keep(&self) -> bool {
+        let Some(siege) = &self.siege else {
+            return false;
+        };
+        siege.holdings.iter().filter(|h| h.last).any(|h| {
+            h.holder.is_some_and(|p| siege.attacks(p))
+                || crate::shrines::presence(&self.regiments, h.at, |i, p| {
+                    !self.regiments.on_wall[i] && siege.attacks(p)
+                }) != 0
+        })
     }
 
     /// Every [`PAY_SECS`] the chest pays every player still in.
@@ -820,9 +977,13 @@ impl crate::World {
                 .or_else(|| parties(mask).next())
         };
         let battle = self.battle_ticks();
+        let time_up = siege.clock_end > 0 && battle >= siege.clock_end;
+        let extra = time_up
+            && battle < siege.clock_end + EXTRA_SECS * TICKS_PER_SECOND
+            && self.in_the_keep();
         let verdict = if siege.keep_held >= KEEP_HOLD_SECS * TICKS_PER_SECOND {
             lowest(siege.attackers).map(|holder| (holder, Win::Keep))
-        } else if siege.clock_end > 0 && battle >= siege.clock_end {
+        } else if time_up && !extra {
             lowest(siege.defenders).map(|holder| (holder, Win::Clock))
         } else {
             None
@@ -833,6 +994,12 @@ impl crate::World {
                 tick: self.tick,
                 by,
             });
+        } else if extra
+            && let Some(siege) = &mut self.siege
+            && !siege.extra_time
+        {
+            siege.extra_time = true;
+            self.events.hamlet(Event::LastMinute);
         }
     }
 }

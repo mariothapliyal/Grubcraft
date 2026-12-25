@@ -112,7 +112,7 @@ What does decide a fight:
 
 ## 9. Siege
 
-The defender starts with a finished fortress, the attacker with a war chest and a camp. Nobody gathers: both sides are paid a war chest by the minute, and holdings pay Grub, Marrow and supply to whoever holds them. Taking one shakes every defender and can add time. Attackers win by taking the last objective and holding it; defenders win when the clock runs out. Story beats (`siege_beats.rs`) are a beacon that brings a relief army, a hidden way in, and a dam worked by whoever holds it. In the last recorded survey all ten games between equal Generals ran to the clock, and that survey was not repeated after the attackers' supply went to 130%.
+The defender starts with a finished fortress, the attacker with a war chest and a camp. Nobody gathers: both sides are paid a war chest by the minute, and holdings pay Grub, Marrow and supply to whoever holds them. Taking one shakes every defender and can add time. Attackers win by taking the last objective and holding it; defenders win when the clock runs out. Story beats (`siege_beats.rs`) are a beacon that brings a relief army, a hidden way in, and a dam worked by whoever holds it. Each side buys four great moves from its war council (`council.rs`: stones, mines, hosts, arrow storms, masons, stands), acts fall for good once the attackers hold half their ground and the defenders none, and attackers in the keep when the clock runs out get up to 5 minutes more. In the last recorded survey all ten games between equal Generals ran to the clock, and that survey was not repeated after the attackers' supply went to 130%.
 
 ## 10. Computer players
 

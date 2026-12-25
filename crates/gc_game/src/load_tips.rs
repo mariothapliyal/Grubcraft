@@ -31,11 +31,15 @@ const CONQUEST: [&str; 10] = [
     "Long heavy rain shuts the fords. Troops caught in one are lost to the river.",
 ];
 
-const SIEGE: [&str; 4] = [
+const SIEGE: [&str; 8] = [
     "The attackers win when they have held the keep for two minutes. The defenders win when the clock runs out.",
     "Siege engines are trained at the attackers' main building. March an army ahead of them.",
     "A Siege is won one holding at a time: each one the attackers take brings them supply and Grub.",
     "Defenders share their walls: any of them can mend a work, whoever's it is.",
+    "Your war council's great moves are under the Siege panel. A full war chest wins nothing.",
+    "Digging under your wall? Stand foot soldiers over the ring for ten seconds and the mine is found.",
+    "The defenders are shut in and their stores run down: they are strongest at the start of a Siege and hungriest at its end.",
+    "Once an act has fallen its ground is lost for good. Drive the attackers off it before it does.",
 ];
 
 /// The tip number `n` for a match of `mode` (`None`: no match from the
@@ -64,5 +68,12 @@ mod tests {
         let field = all(Some(GameMode::FieldBattle));
         assert!(ANY.iter().all(|t| field.contains(t)));
         assert!(!field.contains(&CONQUEST[0]));
+    }
+
+    /// The numbers a tip gives are the rules'.
+    #[test]
+    fn the_siege_tips_say_the_rules_numbers() {
+        assert_eq!(gc_sim::siege::KEEP_HOLD_SECS, 120, "{}", SIEGE[0]);
+        assert_eq!(gc_sim::council::COUNTERMINE_SECS, 10, "{}", SIEGE[5]);
     }
 }

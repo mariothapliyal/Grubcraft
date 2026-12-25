@@ -855,6 +855,12 @@ impl Writer {
                 self.u8(75);
                 self.u8(beacon);
             }
+            // Format 81.
+            Command::Council { what, at } => {
+                self.u8(78);
+                self.u8(what);
+                self.vec(at);
+            }
             // Format 70.
             Command::SpawnCopy {
                 unit,
@@ -1636,6 +1642,10 @@ impl<'a> Reader<'a> {
                 company: self.u8()?,
             },
             75 => Command::LightBeacon { beacon: self.u8()? },
+            78 => Command::Council {
+                what: self.u8()?,
+                at: self.vec()?,
+            },
             76 => Command::Research {
                 structure: self.structure()?,
                 item: self.u8()?,
@@ -1857,6 +1867,10 @@ mod tests {
             Command::DismissCompany { company: 1 },
             Command::Outbid { company: 2 },
             Command::LightBeacon { beacon: 1 },
+            Command::Council {
+                what: 3,
+                at: FxVec2::from_ints(70, -2),
+            },
             Command::Research {
                 structure: StructureHandle {
                     index: 3,

@@ -416,6 +416,24 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
     }
 }
 
+/// A Siege on map `choice` of its lobby list against one computer player,
+/// this machine's player attacking unless `defend`.
+pub fn quick_siege(choice: usize, defend: bool, settings: &Settings, map_seed: u64) -> MatchStart {
+    use gc_ui::lobby::{ATTACKING_TEAM, SIEGE_MAPS};
+    let mut start = quick_conquest(0, settings, map_seed);
+    start.settings.mode = GameMode::Siege;
+    start.settings.map = choice.min(SIEGE_MAPS.len() - 1);
+    start.players.truncate(2);
+    for (i, slot) in start.players.iter_mut().enumerate() {
+        slot.team = if (i == 0) != defend {
+            ATTACKING_TEAM
+        } else {
+            ATTACKING_TEAM + 1
+        };
+    }
+    start
+}
+
 /// What a Conquest world is made with beyond its battle setup, made alike
 /// on every machine from the lobby's settings, the map and the baked data:
 /// the world takes its [`ConquestRecord::setup`], and the recording keeps

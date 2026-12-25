@@ -108,6 +108,7 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         gut_fog_entry(),
         rivers_entry(),
         siege_entry(),
+        council_entry(),
         walls_entry(),
         post_game_entry(),
         restage_entry(),
@@ -1483,6 +1484,14 @@ fn siege_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Stores",
+        format!(
+            "The defenders' pay and supply cap fall evenly to {}% over the clock the match starts with",
+            siege::STORES_LEAST_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
         "Take",
         format!(
             "Stand within {} for {}",
@@ -1527,6 +1536,23 @@ fn siege_entry() -> GuideEntry {
         format!(
             "Defenders win when it runs out; the first take of some holdings adds {}",
             secs(siege::ADD_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Extra time",
+        format!(
+            "Attackers in the keep as it runs out fight on, {} at most, until they hold it or are out",
+            secs(siege::EXTRA_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Acts",
+        format!(
+            "Once the attackers hold half an act's ground and the defenders none, it falls: \
+             it can't be retaken. The defenders rally, and none of them rout for {}",
+            secs(siege::FALL_BACK_SECS)
         ),
     );
     fact(
@@ -1652,6 +1678,44 @@ fn siege_entry() -> GuideEntry {
          siege ramps up the cliffs at a map's ramp sites.",
         f,
         "Upkeep and supply",
+    )
+}
+
+/// The war council of a Siege: a row for each side's four moves.
+fn council_entry() -> GuideEntry {
+    use crate::council_ui::{moves, name, tip};
+    use gc_ui::lobby::thousands;
+    let mut f = Rows::new();
+    for m in [true, false].into_iter().flat_map(moves) {
+        let (grub, marrow) = m.cost();
+        fact(
+            &mut f,
+            name(m),
+            format!(
+                "{} Grub, {marrow} Marrow, again after {}. {}",
+                thousands(grub),
+                secs(m.cooldown_secs()),
+                tip(m)
+            ),
+        );
+    }
+    fact(
+        &mut f,
+        "Reach",
+        format!(
+            "A move you aim lands within {} of your side's regiments or holdings",
+            tiles(gc_sim::council::AIM_TILES)
+        ),
+    );
+    entry(
+        "War council",
+        "Siege",
+        "M5",
+        "The great moves of a Siege, bought from the war chest with the buttons under the Siege \
+         panel. The first four are the attackers', the rest the defenders'. Both sides are told \
+         of every call and see its ring on the ground.",
+        f,
+        "Siege",
     )
 }
 
@@ -1803,7 +1867,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 28] = [
+    const WANTED: [&str; 29] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
@@ -1828,6 +1892,7 @@ mod tests {
         "Gut Fog",
         "Rivers, floods and dams",
         "Siege",
+        "War council",
         "Holding a wall",
         "Post-game report",
         "Restage",
@@ -1929,6 +1994,8 @@ mod tests {
             "Home",
             &standards::HOME_TILES.to_string(),
         );
+        has("Siege", "Acts", &siege::FALL_BACK_SECS.to_string());
+        has("War council", "Dig a mine", "2,500 Grub");
         has("Morale", "Breaking point", &morale::LINE_BREAK.to_string());
         has("Prisoners", "Stockade", &prisoners::MAIN_HOLDS.to_string());
         has(

@@ -36,6 +36,7 @@ use std::path::Path;
 use gc_fixed::FxVec2;
 use gc_sim::camps::{CampSetup, MAX_CAMP_REGIMENTS, MAX_CAMPS};
 use gc_sim::companies::{CompanyKind, CompanySetup, MAX_COMPANIES, MAX_ROSTER};
+use gc_sim::council::{HostSetup, MAX_HOST};
 use gc_sim::gut_fog::{GutFogLevel, GutFogSetup, MAX_LOW};
 use gc_sim::hamlets::{HIRE_KINDS, HamletKind, HamletSetup, MAX_HAMLETS};
 use gc_sim::powers::MAX_POWERS;
@@ -72,7 +73,10 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///   the Concord's raising and hiring powers;
 /// - 54: the brigade a move belongs to (moves and attack-moves tagged 52
 ///   and 53, queued steps tagged 3 and 4; read as moves in no brigade);
+/// - 83: 81 and 82 together (the first file format with both);
 /// - 82: a unit's tricks may pass 32 bits (nothing to read in older files);
+/// - 81: the Siege war council's order (command tag 78) and the hosts it
+///   brings (read as none; `gc_sim::council`);
 /// - 80: the order to leave a wall (command tag 77; nothing to read in
 ///   older files);
 /// - 79: earth banks and channels, two new roles in the building table
@@ -169,7 +173,7 @@ pub const MAGIC: [u8; 4] = *b"GCRP";
 ///
 /// Anything older is refused with [`Error::Format`].
 // scripts/rules-bump.py reads and sets this line as written.
-pub const FORMAT: u16 = 82;
+pub const FORMAT: u16 = 83;
 /// The oldest format this build still reads.
 const OLDEST_FORMAT: u16 = 2;
 /// Replay files end in `.gcr`.
@@ -333,6 +337,8 @@ pub struct SiegeRecord {
     pub dams: Vec<DamSetup>,
     /// The ramp sites (format 75 on).
     pub ramps: Vec<RampSetup>,
+    /// The war council's hosts (format 81 on).
+    pub hosts: Vec<HostSetup>,
 }
 
 impl SiegeRecord {
@@ -349,6 +355,7 @@ impl SiegeRecord {
             ways: &self.ways,
             dams: &self.dams,
             ramps: &self.ramps,
+            hosts: &self.hosts,
         }
     }
 
@@ -436,6 +443,11 @@ impl SiegeRecord {
             tile(w, k.foot);
             tile(w, k.top);
         }
+        w.var(self.hosts.len() as u64);
+        for k in &self.hosts {
+            w.u8(k.owner);
+            w.var(u64::from(k.unit));
+        }
     }
 
     fn read(r: &mut Reader, format: u16) -> Option<SiegeRecord> {
@@ -500,6 +512,7 @@ impl SiegeRecord {
             ways: Vec::new(),
             dams: Vec::new(),
             ramps: Vec::new(),
+            hosts: Vec::new(),
         };
         if format >= 73 {
             record.read_beats(r)?;
@@ -517,6 +530,17 @@ impl SiegeRecord {
                     Some(RampSetup {
                         foot: tile(r)?,
                         top: tile(r)?,
+                    })
+                })
+                .collect::<Option<_>>()?;
+        }
+        if format >= 81 {
+            let n: usize = r.var_as().filter(|&n| n <= MAX_HOST)?;
+            record.hosts = (0..n)
+                .map(|_| {
+                    Some(HostSetup {
+                        owner: r.u8()?,
+                        unit: r.var_as()?,
                     })
                 })
                 .collect::<Option<_>>()?;
@@ -2919,6 +2943,7 @@ mod tests {
             }],
             dams: Vec::new(),
             ramps: Vec::new(),
+            hosts: vec![HostSetup { owner: 1, unit: 3 }],
         };
         let mut world = World::new(&setup);
         assert!(world.conquest(&conquest));

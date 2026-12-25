@@ -34,6 +34,8 @@ pub struct FogView {
     looks: Vec<Look>,
     /// When the grid was last drawn, and for which side.
     last: Option<(Instant, PlayerId)>,
+    /// The renderer was last given no ground fog though the grid stands.
+    hidden: bool,
 }
 
 /// `side`'s bit in the marks of who has seen what.
@@ -165,6 +167,18 @@ impl FogView {
         self.last = Some((now, side));
         self.look(world, side, tiles);
         renderer.set_fog(Some(&self.canvas.grid));
+    }
+
+    /// After [`FogView::update`]: leave the ground fog undrawn, or draw it
+    /// again. What the side sees is kept either way, for what shows only in
+    /// sight.
+    pub fn draw_ground(&mut self, renderer: &mut Renderer, drawn: bool) {
+        if !drawn {
+            renderer.set_fog(None);
+            self.hidden = true;
+        } else if std::mem::take(&mut self.hidden) {
+            renderer.set_fog(self.grid());
+        }
     }
 
     /// See what `side` sees in `world`, on a map `tiles` across, and

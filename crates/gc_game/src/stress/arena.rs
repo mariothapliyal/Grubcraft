@@ -635,6 +635,7 @@ pub(crate) fn walled_siege(real: &Real, seed: u64, wall_y: i32, works: &[WorkSet
         ways: &[],
         dams: &[],
         ramps: &[],
+        hosts: &[],
     });
     assert!(laid, "the Siege is laid");
     world

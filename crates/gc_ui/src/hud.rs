@@ -873,7 +873,7 @@ fn rested<T: PartialEq + Copy>(seen: &mut Option<(T, u64)>, id: T, now_ms: u64) 
 }
 
 /// The size of a tooltip box for `lines` rows up to `width` pixels long.
-fn tip_size(width: i32, lines: usize) -> (i32, i32) {
+pub(crate) fn tip_size(width: i32, lines: usize) -> (i32, i32) {
     (
         width + 2 * TIP_PAD,
         lines as i32 * TIP_ROW + 2 * TIP_PAD - 2,
@@ -881,7 +881,7 @@ fn tip_size(width: i32, lines: usize) -> (i32, i32) {
 }
 
 /// A tooltip's box: shadow, linen, and a weld line inside the edge.
-fn tip_frame(draw: &mut DrawList, r: Rect) {
+pub(crate) fn tip_frame(draw: &mut DrawList, r: Rect) {
     draw.shadow(r, 3);
     draw.boxed(r, linen_light(), 2);
     draw.border(r.inset(3), 1, theme::WELD);
@@ -902,7 +902,12 @@ fn tip_beside_mouse(screen: (i32, i32), mouse: (i32, i32), w: i32, h: i32) -> Re
 
 /// A tooltip's bold title and, under it, `body` in ink, one line each, in
 /// the frame `r`. Returns the y of the last line drawn.
-fn tip_title_and_lines(draw: &mut DrawList, r: Rect, title: &str, body: &[String]) -> i32 {
+pub(crate) fn tip_title_and_lines(
+    draw: &mut DrawList,
+    r: Rect,
+    title: &str,
+    body: &[String],
+) -> i32 {
     let mut ty = r.y + TIP_PAD - 1;
     draw.text_bold(r.x + TIP_PAD, ty, 1, theme::MADDER, title);
     for line in body {
