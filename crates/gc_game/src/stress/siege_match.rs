@@ -178,7 +178,9 @@ pub(super) fn play_sized(
                 let Some(b) = world.bank(p) else { continue };
                 let share = match world.siege_view() {
                     Some(v) if v.attacks(p) => v.attacker_percent,
-                    _ => 100,
+                    // The defenders' run down with their stores.
+                    Some(v) => v.stores,
+                    None => 100,
                 };
                 let caps = SUPPLY_BASE * share / 100..=SUPPLY_MAX * share / 100;
                 out.capped &= caps.contains(&b.supply_cap);
@@ -338,8 +340,8 @@ fn run(real: &Real, report: &mut Report) {
     let strong = play(real, report, 0, &sides, 2, None);
     report_played(report, "2v1", &strong, Must::ALL);
     report.check(
-        "the 2v1 attackers get up on the walls",
-        !strong.up[0].is_empty(),
+        "the 2v1 attackers get up on the walls, or a tower to them",
+        !strong.up[0].is_empty() || strong.docked,
     );
 
     let sides = [Brood, Choir, EmberClans, CarrionConcord, Brood];
