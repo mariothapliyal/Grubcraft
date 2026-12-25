@@ -708,6 +708,8 @@ struct TerrainGpu {
     ecology_map: wgpu::Texture,
     ecology: Vec<[u8; 4]>,
     heights_side: u32,
+    /// The lowest and highest ground about each height sample ([`reaches`]).
+    reaches: Vec<[u16; 2]>,
     /// The lowest ground of each chunk, in tiles ([`chunk_floors`]).
     chunk_floors: Vec<f32>,
     tiles: u32,
@@ -750,13 +752,28 @@ struct TerrainGpu {
 impl TerrainGpu {
     /// The ground's height at `xz` tiles, from the nearest height sample.
     fn ground_height(&self, xz: glam::Vec2) -> f32 {
-        if self.heights.is_empty() || self.heights_side == 0 {
-            return 0.0;
-        }
-        let side = i64::from(self.heights_side);
-        let at = |v: f32| ((v * self.samples_per_tile as f32).round() as i64).clamp(0, side - 1);
-        let h = self.heights[(at(xz.y) * side + at(xz.x)) as usize];
+        let h = self.heights.get(self.sample(xz)).copied().unwrap_or(0);
         f32::from(h) * (self.max_height / 65535.0)
+    }
+
+    /// Between which heights the drawn ground at `xz` tiles is: its relief
+    /// raises it, and reads the map up to half a tile to the side.
+    fn ground_range(&self, xz: glam::Vec2) -> [f32; 2] {
+        let reach = self.reaches.get(self.sample(xz)).copied();
+        let [low, high] = reach.unwrap_or([0, u16::MAX]);
+        let tiles = |h: u16| f32::from(h) * (self.max_height / 65535.0);
+        [tiles(low), tiles(high) + RELIEF_MAX]
+    }
+
+    /// The nearest height sample to `xz` tiles.
+    fn sample(&self, xz: glam::Vec2) -> usize {
+        let side = i64::from(self.heights_side.max(1));
+        let at = |v: f32| {
+            // (Past the map's edge the land is the map's, in a mirror.)
+            let v = beyond::fold(v, self.tiles as f32) * self.samples_per_tile as f32;
+            (v.round() as i64).clamp(0, side - 1)
+        };
+        (at(xz.y) * side + at(xz.x)) as usize
     }
 }
 
@@ -3029,6 +3046,11 @@ impl Renderer {
             bind_group,
             shadow_bind_group,
             near_bind_group,
+            reaches: reaches(
+                t.heights.as_ref(),
+                t.size as usize,
+                t.samples_per_tile as usize,
+            ),
             heights: t.heights,
             ecology_map,
             ecology: t.ecology,
@@ -3860,6 +3882,18 @@ impl Renderer {
         let planes = frustum_planes(frame.view_proj);
         let sun_planes = frustum_planes(sun_view_proj);
         let near_planes = near_fit.map(|n| frustum_planes(n.0));
+        if shadows && !bare && self.options.draw_blocks {
+            let near = near_planes.map(unit_planes);
+            let eye = frame.camera_pos;
+            self.scenery.cast(
+                &self.queue,
+                &unit_planes(sun_planes),
+                near.as_ref(),
+                |at| terrain.ground_range(at.into()),
+                terrain.max_height + RELIEF_MAX,
+                (self.air.ride).then(|| glam::Vec2::new(eye.x, eye.z)),
+            );
+        }
         // The map's chunks, and those of the land past its edge round them.
         let margin = beyond::chunks(terrain.chunks_per_side);
         let n = terrain.chunks_per_side + 2 * margin;
@@ -4248,7 +4282,7 @@ impl Renderer {
             pass.set_bind_group(0, &terrain.near_bind_group, &[]);
             draw_calls += draw_terrain(&mut pass, TerrainPass::Near);
             if self.options.draw_blocks {
-                draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
+                draw_calls += self.scenery.draw(&mut pass, Part::NearShadow, None).0;
             }
             draw_calls += self.soldiers.draw(&mut pass, true, None, Which::All).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
@@ -5173,6 +5207,29 @@ const FLOOR_MARGIN: f32 = 1.0;
 /// Texels of the sun's map a shadow's soft edge can reach past its caster.
 const SOFT_TEXELS: f32 = 8.0;
 
+/// The lowest and highest of the `side` by `side` `heights` that the drawn
+/// ground nearest each may be read from: half a tile round, and the sample
+/// past that.
+fn reaches(heights: &[u16], side: usize, per_tile: usize) -> Vec<[u16; 2]> {
+    let radius = per_tile.div_ceil(2) + 1;
+    let about = |i: usize| i.saturating_sub(radius)..(i + radius + 1).min(side);
+    let span = |all: &mut dyn Iterator<Item = [u16; 2]>| {
+        all.fold([u16::MAX, 0], |[l, h], [low, high]| {
+            [l.min(low), h.max(high)]
+        })
+    };
+    // Along the rows, then across them.
+    let rows: Vec<[u16; 2]> = (0..heights.len())
+        .map(|i| {
+            let (row, x) = (i / side * side, i % side);
+            span(&mut heights[row..][about(x)].iter().map(|&h| [h, h]))
+        })
+        .collect();
+    (0..heights.len())
+        .map(|i| span(&mut about(i / side).map(|z| rows[z * side + i % side])))
+        .collect()
+}
+
 /// The lowest ground of each chunk of `t`, row by row, `chunks` a side.
 fn chunk_floors(t: &Terrain<'_>, chunks: u32) -> Vec<f32> {
     let span = (CHUNK_TILES * t.samples_per_tile) as usize;
@@ -5268,6 +5325,27 @@ fn trample_blank_view(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Textu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each sample's reach is the lowest and highest of the samples round it
+    /// that the drawn ground there may be read from, at the map's edges too.
+    #[test]
+    fn a_samples_reach_holds_all_the_ground_near_it() {
+        let side = 9;
+        let heights: Vec<u16> = (0..side * side)
+            .map(|i| ((i * 7919 + (i / side) * 104_729) % 65_536) as u16)
+            .collect();
+        for (per_tile, radius) in [(1, 2), (2, 2), (4, 3)] {
+            let reach = reaches(&heights, side, per_tile);
+            for (i, &got) in reach.iter().enumerate() {
+                let near = (heights.iter().enumerate())
+                    .filter(|(k, _)| (k / side).abs_diff(i / side) <= radius)
+                    .filter(|(k, _)| (k % side).abs_diff(i % side) <= radius)
+                    .map(|(_, &h)| h);
+                let want = [near.clone().min().unwrap(), near.max().unwrap()];
+                assert_eq!(got, want, "sample {i}, {per_tile} a tile");
+            }
+        }
+    }
 
     /// The slope map, filtered, gives the smooth ground's normal as the
     /// terrain shader used to work it out: from the bilinear height a sample

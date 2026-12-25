@@ -48,6 +48,18 @@ fn along(at: f32, size: f32, tiles: f32) -> impl Iterator<Item = (Image, f32)> +
     })
 }
 
+/// Where on a map `tiles` long the land at `v`, on it or past an edge, is
+/// taken from.
+pub(crate) fn fold(v: f32, tiles: f32) -> f32 {
+    if v < 0.0 {
+        -v
+    } else if v > tiles {
+        2.0 * tiles - v
+    } else {
+        v
+    }
+}
+
 /// Which image of the map a piece is seen in, along one axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Image {
@@ -87,5 +99,10 @@ mod tests {
         // A point keeps its distance from the edge.
         assert_eq!(Image::Low.place(3.0, 512.0), -3.0);
         assert_eq!(Image::High.place(509.0, 512.0), 515.0);
+        // And what is seen there is that point's.
+        for image in [Image::Own, Image::Low, Image::High] {
+            assert_eq!(fold(image.place(3.0, 512.0), 512.0), 3.0);
+            assert_eq!(fold(image.place(509.0, 512.0), 512.0), 509.0);
+        }
     }
 }
