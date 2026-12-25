@@ -428,6 +428,10 @@ mod tests {
             for _ in 0..40 * gc_sim::TICKS_PER_SECOND {
                 world.tick(&[]);
             }
+            // A ram has one body, and wounds no troops.
+            if field_points(&data.conquest_units[unit]) == 0 {
+                continue;
+            }
             assert!(
                 soldiers(&world) < before,
                 "{} against {} never fought",

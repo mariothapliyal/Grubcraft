@@ -392,7 +392,7 @@
         (
             name: "Phase Arch",
             tagline: "Siege tower: Choir foot phase onto the wall from it.",
-            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Arrows barely scratch it, blades do half, and its crew never runs. Docked, Choir foot within 6 tiles phase up.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it. Arrows barely scratch it, blades do half; its crew never runs. Docked, Choir foot within 6 tiles phase up.",
         ),
         (
             name: "Shatter Harp",
