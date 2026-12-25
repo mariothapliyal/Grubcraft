@@ -12,6 +12,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use gc_assets::scenery::{LODS, POSITION_SCALE, SWAY_MAX, Scenery, SceneryVertex};
+use glam::{Vec2, Vec3, Vec4};
 
 use crate::Target;
 
@@ -55,6 +56,13 @@ pub struct SceneryInstance {
     /// base toward the way it faces (0 upright, 255 lying down), for a
     /// tree coming down.
     pub kind: u32,
+}
+
+impl SceneryInstance {
+    /// Whether it is a tree coming down or lying.
+    fn tipped(&self) -> bool {
+        self.kind >> 8 & 255 != 0
+    }
 }
 
 /// A run of instances drawn with one model at one level of detail.
@@ -110,6 +118,107 @@ struct ModelGpu {
     /// Whether any of it moves in the wind; a model that holds still casts
     /// into the kept shadow map (`Renderer::shadow_still`).
     sways: bool,
+    bound: Bound,
+}
+
+/// How many bands of depth the sun's maps are drawn in, from the sun on. More
+/// hide more leaves behind others, and take more draw calls.
+const CAST_BANDS: f32 = 8.0;
+/// From how far off, in tiles, a tree's shadow in the far map is its simplest
+/// model's, for a camera among the men: it sees three times the trees the
+/// one over the map does, most of them a few pixels tall in the haze.
+const RIDE_COARSE: f32 = 60.0;
+
+/// A caster in one of the sun's maps.
+struct Cast {
+    /// The order they are drawn in: the band of depth, the draw in
+    /// `caster_draws` and whether it is coarse, which one draw shares (`RUN`),
+    /// then the depth.
+    key: u64,
+    /// Its place in `casters`.
+    at: u32,
+}
+
+impl Cast {
+    const RUN: u32 = 16;
+
+    /// `depth` is 0 at the map's near side, which is the sun's, to 1.
+    fn new(at: u32, draw: usize, leafy: bool, coarse: bool, depth: f32) -> Cast {
+        let depth = depth.clamp(0.0, 1.0);
+        // Only leaves are cut out, so only they gain by being hidden.
+        let band = if leafy {
+            (depth * CAST_BANDS).min(CAST_BANDS - 1.0)
+        } else {
+            0.0
+        };
+        let run = (band as u64) << 40 | (draw as u64) << 1 | u64::from(coarse);
+        Cast {
+            key: run << Self::RUN | (depth * 65535.0) as u64,
+            at,
+        }
+    }
+
+    fn run(&self) -> u64 {
+        self.key >> Self::RUN
+    }
+
+    fn draw(&self) -> usize {
+        (self.run() >> 1 & 0xffff_ffff) as usize
+    }
+
+    fn coarse(&self) -> bool {
+        self.run() & 1 == 1
+    }
+}
+
+/// The upright cylinder round its base that holds a model, in tiles at
+/// scale 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Bound {
+    radius: f32,
+    /// From its roots (at most 0) to its top (at least 0).
+    low: f32,
+    high: f32,
+}
+
+/// The most a vertex moves in the wind at scale 1, in tiles, for a
+/// `SWAY_MAX` of a quarter (`gust` by `wind_strength` in scenery.wgsl, and
+/// the leaves' own shiver).
+const SWAY_MOST: f32 = 0.8;
+impl Bound {
+    /// The bound of vertices at `at`, in `steps` a tile.
+    pub fn of(at: impl Iterator<Item = [i16; 3]>, steps: f32) -> Bound {
+        let mut b = Bound {
+            radius: 0.0,
+            low: 0.0,
+            high: 0.0,
+        };
+        for p in at {
+            let [x, y, z] = p.map(|v| f32::from(v) / steps);
+            b.radius = b.radius.max(x.hypot(z));
+            b.low = b.low.min(y);
+            b.high = b.high.max(y);
+        }
+        b
+    }
+
+    /// Whether `n`, whose base stands somewhere from `low` to `high`, may
+    /// touch what `planes` (their normals of length one) hold: never wrongly
+    /// no. A tree lying down is raised to the ground under each part of it,
+    /// so its `high` is the map's.
+    fn touches(self, n: &SceneryInstance, [low, high]: [f32; 2], planes: &[Vec4; 6]) -> bool {
+        // A sphere round the model from its middle; for one tipped over,
+        // from its base.
+        let (middle, half) = if n.tipped() {
+            (0.0, self.high.max(-self.low))
+        } else {
+            ((self.low + self.high) * 0.5, (self.high - self.low) * 0.5)
+        };
+        let round = (self.radius.hypot(half) + SWAY_MOST) * n.scale;
+        let at = Vec3::new(n.pos[0], low + middle * n.scale, n.pos[1]);
+        (planes.iter())
+            .all(|p| p.truncate().dot(at) + p.w + (p.y * (high - low)).max(0.0) >= -round)
+    }
 }
 
 /// The finest level the sun's pass draws a caster at.
@@ -122,6 +231,8 @@ pub(crate) enum Part {
     World,
     /// Every caster, into the sun's map, while the kept map is not used.
     Shadow,
+    /// Every caster, into Ultra's near map.
+    NearShadow,
     /// The casters that hold still (rocks, and anything else with no
     /// vertex in the wind), into the sun's kept map.
     StillShadow,
@@ -156,6 +267,19 @@ pub(crate) struct SceneryGpu {
     instances: wgpu::Buffer,
     models: Option<ModelsGpu>,
     draws: Vec<Draw>,
+    /// The frame's casters, and the draws of them, `first` and `end` counted
+    /// in it.
+    casters: Vec<SceneryInstance>,
+    caster_draws: Vec<Draw>,
+    /// Those that touch the sun's map and then those that touch the near one
+    /// ([`SceneryGpu::cast`]), with the draws of each.
+    cast: wgpu::Buffer,
+    cast_next: Vec<SceneryInstance>,
+    order: Vec<Cast>,
+    /// Whether the camera is among the men ([`SceneryGpu::cast`]).
+    riding: bool,
+    far: Vec<Draw>,
+    near: Vec<Draw>,
     /// Instances left out this frame for want of room.
     dropped: u32,
     /// What the still casters are this frame (model, level and instances,
@@ -260,8 +384,21 @@ pub(crate) fn make(
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }),
+        cast: device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scenery casters"),
+            size: (2 * MAX_SCENERY_INSTANCES * size_of::<SceneryInstance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }),
         models: None,
         draws: Vec::new(),
+        casters: Vec::new(),
+        caster_draws: Vec::new(),
+        cast_next: Vec::new(),
+        order: Vec::new(),
+        riding: false,
+        far: Vec::new(),
+        near: Vec::new(),
         dropped: 0,
         still: Vec::new(),
         still_next: Vec::new(),
@@ -271,9 +408,9 @@ pub(crate) fn make(
 }
 
 impl SceneryGpu {
-    /// The fixed instance buffer's size, for the static GPU memory total.
+    /// The fixed instance buffers' size, for the static GPU memory total.
     pub fn instance_bytes(&self) -> u64 {
-        self.instances.size()
+        self.instances.size() + self.cast.size()
     }
 
     /// Bytes of the model buffers, once uploaded.
@@ -292,6 +429,7 @@ impl SceneryGpu {
     pub fn set_plants(&mut self, plants: crate::plants::Plants) {
         self.plants = Some(plants);
         self.draws.clear();
+        self.caster_draws.clear();
         self.still_version += 1;
     }
 
@@ -338,6 +476,12 @@ impl SceneryGpu {
                     lods: r.lods,
                     // The bake scales every vertex's wind weight by it.
                     sways: r.sway > 0.0,
+                    bound: Bound::of(
+                        scenery.vertices[r.first_vertex as usize..][..r.vertex_count as usize]
+                            .iter()
+                            .map(|v| v.pos),
+                        POSITION_SCALE,
+                    ),
                 })
                 .collect(),
         });
@@ -358,6 +502,8 @@ impl SceneryGpu {
         plain_shadows: bool,
     ) {
         self.draws.clear();
+        self.casters.clear();
+        self.caster_draws.clear();
         self.dropped = 0;
         let Some(models) = &self.models else {
             return;
@@ -385,7 +531,7 @@ impl SceneryGpu {
             if b.first >= end {
                 continue;
             }
-            self.draws.push(Draw {
+            let draw = Draw {
                 model,
                 lod: usize::from(b.lod).min(LODS - 1),
                 shadow: b.shadow,
@@ -394,7 +540,18 @@ impl SceneryGpu {
                 plain_shadow: leafy && (plain_shadows || !b.on_screen),
                 first: b.first,
                 end,
-            });
+            };
+            self.draws.push(draw);
+            // (Batches do not share instances, so these fit too.)
+            if draw.shadow {
+                let first = self.casters.len() as u32;
+                (self.casters).extend_from_slice(&instances[b.first as usize..end as usize]);
+                self.caster_draws.push(Draw {
+                    first,
+                    end: self.casters.len() as u32,
+                    ..draw
+                });
+            }
         }
         // Where in the instance buffer a still caster sits does not change
         // its shadow, so only what is drawn goes in.
@@ -411,6 +568,81 @@ impl SceneryGpu {
         if self.still_next != self.still {
             std::mem::swap(&mut self.still, &mut self.still_next);
             self.still_version += 1;
+        }
+    }
+
+    /// Pick the casters each of the sun's maps can show, those the sun meets
+    /// first in front: the ones that touch what `far` holds and, where there
+    /// is one, `near` (planes of length one). The rest would be posed and then
+    /// clipped, and a leaf behind another be cut out for nothing; neither
+    /// changes the maps. `ground` is between which heights the ground of a
+    /// place is drawn, `top` the highest there is, and `ride` the eye of a
+    /// camera among the men.
+    pub fn cast(
+        &mut self,
+        queue: &wgpu::Queue,
+        far: &[Vec4; 6],
+        near: Option<&[Vec4; 6]>,
+        ground: impl Fn([f32; 2]) -> [f32; 2],
+        top: f32,
+        ride: Option<Vec2>,
+    ) {
+        self.far.clear();
+        self.near.clear();
+        self.riding = ride.is_some();
+        let Some(models) = &self.models else { return };
+        let own = models.models.len();
+        let next = &mut self.cast_next;
+        next.clear();
+        let maps = [
+            (Some(far), ride, &mut self.far),
+            (near, None, &mut self.near),
+        ];
+        for (planes, eye, draws) in maps {
+            let Some(planes) = planes else { continue };
+            let deep = planes[4].w + planes[5].w;
+            let order = &mut self.order;
+            order.clear();
+            for (draw, d) in self.caster_draws.iter().enumerate() {
+                let (bound, leafy) = match (models.models.get(d.model), &self.plants) {
+                    (Some(m), _) => (m.bound, false),
+                    (None, Some(p)) => (p.bound(d.model - own), p.leafy(d.model - own)),
+                    _ => continue,
+                };
+                // The kept map does not know where the eye was.
+                let eye = eye.filter(|_| leafy && !d.still);
+                for at in d.first..d.end {
+                    let n = &self.casters[at as usize];
+                    let mut stands = ground(n.pos);
+                    if n.tipped() {
+                        stands[1] = top;
+                    }
+                    if !bound.touches(n, stands, planes) {
+                        continue;
+                    }
+                    let base = Vec3::new(n.pos[0], stands[0], n.pos[1]);
+                    let depth = (planes[4].truncate().dot(base) + planes[4].w) / deep;
+                    let coarse = eye.is_some_and(|e| {
+                        e.distance_squared(n.pos.into()) > RIDE_COARSE * RIDE_COARSE
+                    });
+                    order.push(Cast::new(at, draw, leafy, coarse, depth));
+                }
+            }
+            order.sort_unstable_by_key(|c| c.key);
+            for run in order.chunk_by(|a, b| a.run() == b.run()) {
+                let d = &self.caster_draws[run[0].draw()];
+                let first = next.len() as u32;
+                next.extend(run.iter().map(|c| self.casters[c.at as usize]));
+                draws.push(Draw {
+                    first,
+                    end: next.len() as u32,
+                    plain_shadow: d.plain_shadow || run[0].coarse(),
+                    ..*d
+                });
+            }
+        }
+        if !next.is_empty() {
+            queue.write_buffer(&self.cast, 0, bytemuck::cast_slice(next));
         }
     }
 
@@ -434,22 +666,27 @@ impl SceneryGpu {
             return (calls, drawn, tris);
         };
         let shadow = part != Part::World;
+        let (draws, instances) = match part {
+            Part::World => (&self.draws, &self.instances),
+            Part::NearShadow => (&self.near, &self.cast),
+            _ => (&self.far, &self.cast),
+        };
         pass.set_pipeline(if shadow {
             &self.shadow_pipeline
         } else {
             ultra.unwrap_or(&self.pipeline)
         });
-        pass.set_vertex_buffer(1, self.instances.slice(..));
+        pass.set_vertex_buffer(1, instances.slice(..));
         pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint16);
         let wanted = |d: &&Draw| match part {
             Part::World => d.on_screen,
-            Part::Shadow => d.shadow,
+            Part::Shadow | Part::NearShadow => true,
             Part::StillShadow => d.still,
-            Part::MovingShadow => d.shadow && !d.still,
+            Part::MovingShadow => !d.still,
         };
         let mut bound = None;
         let own = self.own_models();
-        for d in self.draws.iter().filter(wanted).filter(|d| d.model < own) {
+        for d in draws.iter().filter(wanted).filter(|d| d.model < own) {
             let model = &models.models[d.model];
             // Bound from its first vertex, never with a base vertex
             // (`SoldiersGpu::draw` says why).
@@ -465,13 +702,15 @@ impl SceneryGpu {
             tris += u64::from(len / 3) * u64::from(d.end - d.first);
         }
         if let Some(plants) = &self.plants {
-            let runs = (self.draws.iter().filter(wanted))
+            let runs = (draws.iter().filter(wanted))
                 .filter(|d| d.model >= own)
                 .map(|d| {
                     let lod = if shadow { d.shadow_lod() } else { d.lod };
                     (d.model - own, lod, d.first, d.end)
                 });
-            let (c, d, t) = plants.draw(pass, shadow, &self.instances, runs);
+            // The kept map may outlast the ride.
+            let quick = self.riding && part != Part::StillShadow;
+            let (c, d, t) = plants.draw(pass, shadow, quick, instances, runs);
             (calls, drawn, tris) = (calls + c, drawn + d, tris + t);
         }
         (calls, drawn, tris)
@@ -503,6 +742,60 @@ impl Draw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever vertex of a model lands in a map, however the model is turned,
+    /// sized, tipped, blown about or raised by the ground's relief, the model
+    /// is drawn into that map.
+    #[test]
+    fn a_caster_that_reaches_a_map_is_never_left_out_of_it() {
+        let mut seed = 7_u32;
+        let mut roll = |low: f32, high: f32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            low + (high - low) * (seed >> 8) as f32 / (1 << 24) as f32
+        };
+        let planes = [
+            Vec4::new(1.0, 0.0, 0.0, 6.0),
+            Vec4::new(-1.0, 0.0, 0.0, 6.0),
+            Vec4::new(0.0, 0.6, 0.8, 6.0),
+            Vec4::new(0.0, -0.6, -0.8, 6.0),
+            Vec4::new(0.0, 0.8, -0.6, 9.0),
+            Vec4::new(0.0, -0.8, 0.6, 9.0),
+        ];
+        let (mut reached, mut left_out) = (0, 0);
+        for _ in 0..20_000 {
+            let at = [
+                roll(-9000.0, 9000.0),
+                roll(-900.0, 9000.0),
+                roll(-9000.0, 9000.0),
+            ];
+            let bound = Bound::of([at.map(|v| v as i16)].into_iter(), POSITION_SCALE);
+            let tipped = roll(0.0, 1.0) < 0.3;
+            let n = SceneryInstance {
+                pos: [roll(-20.0, 20.0), roll(-20.0, 20.0)],
+                scale: roll(0.3, 1.8),
+                kind: if tipped { 200 << 8 } else { 0 },
+                ..Default::default()
+            };
+            let low = roll(0.0, 8.0);
+            let high = low + roll(0.0, 9.0);
+            let mut v = Vec3::from(at) / POSITION_SCALE * n.scale;
+            if tipped {
+                v = glam::Quat::from_rotation_x(roll(0.0, 1.6)) * v;
+            }
+            v = glam::Quat::from_rotation_y(roll(0.0, 6.3)) * v;
+            v += Vec3::new(roll(-0.55, 0.55), 0.0, roll(-0.55, 0.55)) * n.scale;
+            let mut world = Vec3::new(n.pos[0], roll(low, high), n.pos[1]) + v;
+            if tipped {
+                world.y = world.y.max(roll(low, high));
+            }
+            let inside = planes.iter().all(|p| p.truncate().dot(world) + p.w >= 0.0);
+            let kept = bound.touches(&n, [low, high], &planes);
+            assert!(kept || !inside, "{n:?} at {world}");
+            reached += u32::from(inside);
+            left_out += u32::from(!kept);
+        }
+        assert!(reached > 500 && left_out > 5_000, "{reached} {left_out}");
+    }
 
     #[test]
     fn a_plain_shadow_is_cast_by_the_coarsest_level() {
