@@ -906,15 +906,9 @@ impl Running {
             let of = |n: &str| self.units.names.iter().position(|u| u == n);
             let men: Vec<u16> = men.split(',').filter_map(|n| Some(of(n)? as u16)).collect();
             // The side is the first unit's own, if units were named.
-            let first = men
-                .first()
-                .and_then(|&u| self.units.factions.get(usize::from(u)));
-            slot.faction = match first {
-                Some(gc_ai::Faction::Brood) => gc_ui::lobby::Faction::Brood,
-                Some(gc_ai::Faction::Choir) => gc_ui::lobby::Faction::ShardChoir,
-                Some(gc_ai::Faction::Concord) => gc_ui::lobby::Faction::CarrionConcord,
-                _ => faction,
-            };
+            slot.faction = (men.first())
+                .and_then(|&u| self.units.factions.get(usize::from(u)))
+                .map_or(faction, |f| *f);
             slot.army = men.iter().copied().cycle().take(men.len().max(8)).collect();
         }
         Some(setup)
