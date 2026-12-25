@@ -1804,9 +1804,13 @@ fn left_and_resumed(host: usize) -> Match {
     for l in m.lans.iter_mut().rev() {
         l.leave();
     }
-    let turns: Vec<_> = (0..replay.ticks)
+    let mut turns: Vec<_> = (0..replay.ticks)
         .map(|t| replay.commands_at(t).to_vec())
         .collect();
+    // Played on alone for a turn, with more orders in it than a message
+    // holds.
+    let said: Vec<_> = turns.iter().flatten().cloned().collect();
+    turns.push(said.iter().cycle().take(300).cloned().collect());
     let mut lan = lan(&m.net);
     lan.resume(&profile(NAMES[host]), &start, turns.clone(), "")
         .unwrap();
@@ -1918,6 +1922,58 @@ fn a_match_gone_on_with_can_carry_on_without_someone() {
     assert!(m.same_worlds());
     assert_eq!(m.lans[0].uncommanded(), []);
     assert_eq!(m.desyncs(), []);
+}
+
+#[test]
+fn a_saved_match_waits_through_a_lost_connection_and_nobody_gives_up_for_the_absent() {
+    let mut m = left_and_resumed(1);
+    m.come_back("Mario", 0);
+    m.run(&[], u32::MAX, Duration::from_secs(5));
+    m.lans[1].surrender(true);
+    m.run(&[], u32::MAX, Duration::from_secs(1));
+    assert!(m.lans[1].surrender_vote().is_none());
+    let events = m.lans[1].match_events();
+    assert!(notice(
+        &events,
+        "You can't surrender before everyone is back."
+    ));
+
+    // Mario's connection fails for longer than a player may be quiet.
+    m.run(&[1], u32::MAX, Duration::from_secs(8));
+    let waiting = m.lans[0].waiting().unwrap();
+    assert!(waiting.contains("Mario, Sam"), "{waiting}");
+    m.run(&[], u32::MAX, Duration::from_secs(5));
+    assert!(m.lans[0].waiting().unwrap().contains("waiting for Sam"));
+    m.come_back("Sam", 2);
+    m.run(&[], 400, Match::turns(400));
+    m.settle();
+    assert_eq!(m.ticks(), [400; 3]);
+    assert!(m.same_worlds());
+}
+
+/// Whoever hosts a match gone on with keeps their place in the lobby it
+/// ends in, and a place whose player never came is the computer's.
+#[test]
+fn round_two_of_a_match_gone_on_with_knows_its_host() {
+    let mut m = left_and_resumed(1);
+    m.come_back("Sam", 2);
+    m.run(&[], u32::MAX, Duration::from_secs(5));
+    m.lans[0].carry_on();
+    m.run(&[], 300, Match::turns(200));
+    let settings = m.lans[0].lobby().unwrap().settings.clone();
+    assert!(m.lans[0].next_round(settings));
+    m.settle();
+    let lobby = m.lans[0].lobby().unwrap();
+    let kinds: Vec<_> = (lobby.slots[..3].iter())
+        .map(|s| (s.kind, s.ready))
+        .collect();
+    assert_eq!(kinds[0].0, SlotKind::Ai);
+    assert_eq!(
+        kinds[1..],
+        [(SlotKind::Human, true), (SlotKind::Human, false)]
+    );
+    m.lans[0].edit_slot(1, SlotEdit::Team(4));
+    assert_eq!(m.lans[0].lobby().unwrap().slots[1].team, 4);
 }
 
 #[test]

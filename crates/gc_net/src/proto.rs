@@ -150,13 +150,17 @@ pub enum Msg {
         input_delay: u8,
         /// The reader's way back into their place, from any address.
         pass: u128,
+        /// Names the match ([`gc_ui::lobby::MatchStart::id`]).
+        id: u64,
     },
     /// Player → host: my world is built (or why it could not be).
     Loaded { error: Option<String> },
     /// Host → everyone: the commands for one turn, in the order to apply them.
+    /// With `more`, the turn has others too, in the next one of these.
     Bundle {
         turn: u32,
         commands: Vec<PlayerCommand>,
+        more: bool,
     },
     /// Player → host: my orders, to be put in a coming turn.
     Orders { commands: Vec<PlayerCommand> },
@@ -170,7 +174,7 @@ pub enum Msg {
     /// the host (it adapts to the slowest connection).
     Delay { turns: u8 },
     /// Host → everyone: the match is paused while `who` reconnects, for
-    /// at most `seconds` more (`u16::MAX`: for as long as it takes). An
+    /// at most `seconds` more ([`NO_HURRY`]: for as long as it takes). An
     /// empty `who` means it carries on.
     Wait { who: String, seconds: u16 },
     /// Host → everyone: a player's world stopped matching the host's at
@@ -211,6 +215,8 @@ pub enum Msg {
 
 /// A player number that is nobody: no vote, no pause.
 pub const NOBODY: u8 = u8::MAX;
+/// [`Msg::Wait`]'s seconds when the match waits for as long as it takes.
+pub const NO_HURRY: u16 = u16::MAX;
 
 fn write_pass(w: &mut Writer, pass: u128) {
     w.u64(pass as u64);
@@ -472,6 +478,7 @@ impl Msg {
                 you,
                 input_delay,
                 pass,
+                id,
             } => {
                 w.u8(5);
                 w.u64(*map_hash);
@@ -483,6 +490,7 @@ impl Msg {
                 w.u8(*you);
                 w.u8(*input_delay);
                 write_pass(&mut w, *pass);
+                w.u64(*id);
             }
             Msg::Loaded { error } => {
                 w.u8(6);
@@ -494,9 +502,14 @@ impl Msg {
                     }
                 }
             }
-            Msg::Bundle { turn, commands } => {
+            Msg::Bundle {
+                turn,
+                commands,
+                more,
+            } => {
                 w.u8(7);
                 w.var(u64::from(*turn));
+                w.bool(*more);
                 write_player_commands(&mut w, commands);
             }
             Msg::Orders { commands } => {
@@ -639,6 +652,7 @@ impl Msg {
                     players,
                     input_delay: r.u8()?,
                     pass: read_pass(&mut r)?,
+                    id: r.u64()?,
                 }
             }
             6 => Msg::Loaded {
@@ -646,6 +660,7 @@ impl Msg {
             },
             7 => Msg::Bundle {
                 turn: r.var_as()?,
+                more: r.bool()?,
                 commands: read_player_commands(&mut r)?,
             },
             8 => Msg::Orders {
@@ -821,6 +836,7 @@ mod tests {
                 you: 2,
                 input_delay: 2,
                 pass: 1 << 90,
+                id: 1 << 60,
             },
             Msg::Start {
                 map_hash: 0,
@@ -832,6 +848,7 @@ mod tests {
                 you: 1,
                 input_delay: 2,
                 pass: 1 << 90,
+                id: 1 << 60,
             },
             Msg::Start {
                 map_hash: 0,
@@ -844,6 +861,7 @@ mod tests {
                 you: 1,
                 input_delay: 2,
                 pass: 1 << 90,
+                id: 1 << 60,
             },
             // More players than Ribcage Pass has starts.
             Msg::Start {
@@ -857,6 +875,7 @@ mod tests {
                 you: 1,
                 input_delay: 2,
                 pass: 1 << 90,
+                id: 1 << 60,
             },
         ];
         for m in refused {
@@ -875,6 +894,7 @@ mod tests {
             you: 1,
             input_delay: 2,
             pass: 1 << 90,
+            id: 9,
         });
         round_trip(Msg::Start {
             map_hash: u64::MAX,
@@ -883,6 +903,7 @@ mod tests {
             you: 1,
             input_delay: 2,
             pass: 1 << 90,
+            id: 9,
         });
         round_trip(Msg::Loaded { error: None });
         round_trip(Msg::Loaded {
@@ -890,6 +911,7 @@ mod tests {
         });
         round_trip(Msg::Bundle {
             turn: 123_456,
+            more: true,
             commands: vec![PlayerCommand {
                 player: 1,
                 command: Command::MoveTo {

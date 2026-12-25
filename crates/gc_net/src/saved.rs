@@ -16,6 +16,7 @@ pub fn write_start(start: &MatchStart, roll: u64) -> Vec<u8> {
         you: start.local_player as u8,
         input_delay: 0,
         pass: 0,
+        id: start.id,
     };
     let mut bytes = vec![PROTOCOL];
     bytes.extend(roll.to_le_bytes());
@@ -37,6 +38,7 @@ pub fn read_start(bytes: &[u8]) -> Option<(MatchStart, u64)> {
             settings,
             players,
             you,
+            id,
             ..
         } => {
             let start = MatchStart {
@@ -44,6 +46,7 @@ pub fn read_start(bytes: &[u8]) -> Option<(MatchStart, u64)> {
                 players,
                 local_player: usize::from(you),
                 seed: None,
+                id,
             };
             Some((start, u64::from_le_bytes(roll)))
         }
@@ -73,6 +76,7 @@ mod tests {
             players: vec![slot("AI 1", SlotKind::Ai), slot("Mario", SlotKind::Human)],
             local_player: 1,
             seed: Some(5),
+            id: 1 << 63,
         };
         let bytes = write_start(&start, u64::MAX - 7);
         let (back, roll) = read_start(&bytes).expect("readable");
@@ -80,6 +84,7 @@ mod tests {
         assert_eq!(back.settings, start.settings);
         assert_eq!(back.players, start.players);
         assert_eq!((back.local_player, back.seed), (1, None));
+        assert_eq!(back.id, start.id);
         // Another build's, a cut one, and none at all.
         let mut other = bytes.clone();
         other[0] ^= 1;

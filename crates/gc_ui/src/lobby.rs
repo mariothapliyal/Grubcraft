@@ -1066,6 +1066,7 @@ impl LobbyState {
             players,
             local_player,
             seed,
+            id: 0,
         }
     }
 
@@ -1165,6 +1166,9 @@ pub struct MatchStart {
     /// which every machine must use. `None` for a match on this machine
     /// alone (a practice lobby, or one where every other player is an AI).
     pub seed: Option<u64>,
+    /// Names a network match on every machine and in each recording of it,
+    /// also when it is gone on with later; 0 for one on this machine alone.
+    pub id: u64,
 }
 
 #[derive(Clone, Debug)]

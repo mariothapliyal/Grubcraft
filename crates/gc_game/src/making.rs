@@ -328,7 +328,10 @@ impl Setting<'_> {
                 let me = c.start.local_player as PlayerId;
                 let (world, past) = play_to(&c.replay, c.replay.ticks, me, news)
                     .map_err(|why| format!("That match can't be continued: {why}"))?;
-                let recorder = gc_replay::Recorder::resume((*c.replay).clone());
+                let mut recorder = gc_replay::Recorder::resume((*c.replay).clone());
+                if self.networked {
+                    recorder = for_a_network_match(recorder);
+                }
                 Ok(Played {
                     recording: Some(Recording::into_file(recorder, c.path.clone())),
                     past: Some(past),
@@ -446,12 +449,8 @@ impl Setting<'_> {
         if let Some(plan) = plan {
             recorder = recorder.conquest(plan);
         }
-        // A network match hashes as often as the machines compare, and
-        // keeps each system's hashes for a desync report.
         if self.networked {
-            recorder = recorder
-                .checkpoint_every(gc_net::HASH_EVERY)
-                .with_system_trail();
+            recorder = for_a_network_match(recorder);
         }
         Played::fresh(world, Some(Recording::new(recorder, self.replays, mode)))
     }
@@ -773,6 +772,14 @@ fn card(kind: &MatchKind, colorblind: bool) -> Card {
     }
 }
 
+/// A network match hashes as often as the machines compare, and keeps each
+/// system's hashes for a desync report.
+fn for_a_network_match(recorder: gc_replay::Recorder) -> gc_replay::Recorder {
+    recorder
+        .checkpoint_every(gc_net::HASH_EVERY)
+        .with_system_trail()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -797,6 +804,7 @@ mod tests {
             players: vec![slot(0), slot(1)],
             local_player: 0,
             seed: None,
+            id: 0,
         }
     }
 

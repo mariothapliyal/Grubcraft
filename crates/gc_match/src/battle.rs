@@ -729,6 +729,7 @@ pub fn quick_battle(level: u8, settings: &Settings, map_seed: u64, players: usiz
         players: slots,
         local_player: 0,
         seed: None,
+        id: 0,
     }
 }
 
@@ -880,6 +881,7 @@ pub(crate) mod tests {
             players,
             local_player: 0,
             seed: None,
+            id: 0,
         }
     }
 

@@ -30,7 +30,7 @@ pub(super) struct Shelf {
     matches: Vec<SavedMatch>,
     /// The one the main menu's Continue goes on with.
     next: Option<usize>,
-    page: usize,
+    pub(super) page: usize,
     /// What friends must type to come back, if anything.
     password: String,
 }
@@ -49,12 +49,30 @@ impl Shelf {
 
 const ROW_BUTTON_W: i32 = 164;
 
+/// The buttons that turn the pages of a list in `panel`, beside its Back
+/// button: the page to show next.
+pub(super) fn pager(ui: &mut Ui, panel: Rect, btn_y: i32, page: usize, pages: usize) -> usize {
+    if pages < 2 {
+        return page;
+    }
+    let at = |i: i32| Rect::new(panel.x + 24 + 148 + i * 108, btn_y, 100, 44);
+    let newer = ui.button(at(0), "Newer", ButtonStyle::Normal, page > 0);
+    let of = format!("{} of {pages}", page + 1);
+    ui.label_centered(at(1), 1, theme::INK_MUTED, &of);
+    let older = ui.button(at(2), "Older", ButtonStyle::Normal, page + 1 < pages);
+    page + usize::from(older) - usize::from(newer)
+}
+
 impl<N: Network> Menu<N> {
     /// The matches that can be gone on with, newest first, and which of them
     /// the main menu offers itself. Set every frame the menu is open.
-    pub fn set_saves(&mut self, matches: &[SavedMatch], next: Option<usize>) {
-        if self.saves.matches != matches {
-            self.saves.matches = matches.to_vec();
+    pub fn set_saves<'a>(
+        &mut self,
+        matches: impl Iterator<Item = &'a SavedMatch> + Clone,
+        next: Option<usize>,
+    ) {
+        if !self.saves.matches.iter().eq(matches.clone()) {
+            self.saves.matches = matches.cloned().collect();
         }
         self.saves.next = next;
     }
@@ -72,9 +90,10 @@ impl<N: Network> Menu<N> {
         ui.header(
             panel,
             "Saved matches",
-            "Every match you leave is kept. Go on with any of them from where it stopped.",
+            "Matches left before their end. Go on with any of them from where it stopped.",
         );
-        let row_h = sp(60);
+        // Two lines of text on the smallest screens too.
+        let row_h = sp(60).max(52);
         let top = panel.y + sp(64);
         let btn_y = panel.bottom() - 52;
         let bottom = btn_y - 44;
@@ -139,19 +158,7 @@ impl<N: Network> Menu<N> {
             let line = fit(text, 1, (panel.w - 48).max(64));
             ui.label(panel.x + 24, btn_y - 28, 1, ink, &line);
         }
-        let mut turn = page;
-        if pages > 1 {
-            let at = |i: i32| Rect::new(panel.x + 24 + 148 + i * 108, btn_y, 100, 44);
-            if ui.button(at(0), "Newer", ButtonStyle::Normal, page > 0) {
-                turn = page - 1;
-            }
-            let of = format!("{} of {pages}", page + 1);
-            ui.label_centered(at(1), 1, theme::INK_MUTED, &of);
-            if ui.button(at(2), "Older", ButtonStyle::Normal, page + 1 < pages) {
-                turn = page + 1;
-            }
-        }
-        self.saves.page = turn;
+        self.saves.page = pager(ui, panel, btn_y, page, pages);
         if with_friends {
             let r = Rect::new(panel.right() - 24 - 280, btn_y + 4, 280, 36);
             let hint = "Password for friends (optional)";

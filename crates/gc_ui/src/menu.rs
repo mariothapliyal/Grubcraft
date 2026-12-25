@@ -642,7 +642,7 @@ impl<N: Network> Menu<N> {
             color: self.settings.player_color,
             faction: self.settings.faction,
             version: self.version.clone(),
-            pass: u128::from_str_radix(&self.settings.last_pass, 16).unwrap_or(0),
+            pass: 0,
         }
     }
 
@@ -867,6 +867,7 @@ impl<N: Network> Menu<N> {
                     let online = false;
                     action = MenuAction::Continue { path, online };
                 } else {
+                    self.saves.page = 0;
                     self.go(ui, Screen::Saves);
                 }
             }
@@ -874,6 +875,7 @@ impl<N: Network> Menu<N> {
         if self.saves.more() {
             let r = stack.next(button_h);
             if ui.menu_item(r, "Saved matches", ButtonStyle::Normal, true) {
+                self.saves.page = 0;
                 self.go(ui, Screen::Saves);
             }
         }
@@ -1278,11 +1280,16 @@ impl<N: Network> Menu<N> {
             join_to = Some((last.clone(), self.join_password.clone()));
         }
         if let Some((target, password)) = join_to {
-            let me = self.profile();
+            let mut me = self.profile();
+            if self.settings.last_game == target {
+                // For the host it came from only.
+                me.pass = u128::from_str_radix(&self.settings.last_pass, 16).unwrap_or(0);
+            }
             match self.net.join(&me, &target, &password) {
                 Ok(()) => {
                     if self.settings.last_game != target {
                         self.settings.last_game = target;
+                        self.settings.last_pass.clear();
                         self.save_settings();
                     }
                     self.go(ui, Screen::Lobby);
@@ -1350,11 +1357,14 @@ impl<N: Network> Menu<N> {
         );
         ui.panel(panel);
         ui.header(panel, "Lobby", "");
-        let host_name = lobby
-            .slots
-            .iter()
-            .find(|s| s.kind == SlotKind::Human)
-            .map_or("", |s| s.name.as_str());
+        // A joiner isn't told whose the lobby is: the first in it hosts,
+        // but after a saved match that somebody else went on with.
+        let host_name = if lobby.is_host {
+            lobby.slots.get(lobby.local_slot)
+        } else {
+            lobby.slots.iter().find(|s| s.kind == SlotKind::Human)
+        };
+        let host_name = host_name.map_or("", |s| s.name.as_str());
         ui.label_right(
             panel.right() - 24,
             panel.y + 24,
@@ -2228,30 +2238,7 @@ impl<N: Network> Menu<N> {
                 &fit(text, 1, room),
             );
         }
-        if pages > 1 {
-            if ui.button(
-                Rect::new(panel.x + 24 + 148, btn_y, 120, 44),
-                "Newer",
-                ButtonStyle::Normal,
-                page > 0,
-            ) {
-                page -= 1;
-            }
-            ui.label_centered(
-                Rect::new(panel.x + 24 + 148 + 128, btn_y, 120, 44),
-                1,
-                theme::INK_MUTED,
-                &format!("{} of {pages}", page + 1),
-            );
-            if ui.button(
-                Rect::new(panel.x + 24 + 148 + 256, btn_y, 120, 44),
-                "Older",
-                ButtonStyle::Normal,
-                page + 1 < pages,
-            ) {
-                page += 1;
-            }
-        }
+        page = saves::pager(ui, panel, btn_y, page, pages);
         if let ReplayShelf::Loaded { page: stored, .. } = &mut self.replays {
             *stored = page;
         }
@@ -2304,6 +2291,7 @@ impl<N: Network> Menu<N> {
             players: vec![me, ai],
             local_player: 0,
             seed: None,
+            id: 0,
         }
     }
 
@@ -3028,7 +3016,7 @@ mod tests {
     fn any_saved_match_can_be_gone_on_with() {
         let mut h = Harness::new();
         let all: Vec<SavedMatch> = (1..=20).map(|n| saved(n, &[])).collect();
-        h.menu.set_saves(&all, Some(0));
+        h.menu.set_saves(all.iter(), Some(0));
         h.frame(UiInput::default());
         h.click("Saved matches");
         assert_eq!(h.menu.screen(), Screen::Saves);
@@ -3042,7 +3030,7 @@ mod tests {
         // Five to a page: the first on the last page is the sixteenth.
         let action = action_of_click(&mut h, "Continue");
         assert!(
-            matches!(&action, MenuAction::Continue { path, online: false } if *path == PathBuf::from("16")),
+            matches!(&action, MenuAction::Continue { path, online: false } if path.as_os_str() == "16"),
             "{action:?}"
         );
         h.click("Back");
@@ -3052,7 +3040,7 @@ mod tests {
     #[test]
     fn a_match_with_friends_asks_whether_they_are_coming() {
         let mut h = Harness::new();
-        h.menu.set_saves(&[saved(7, &["Alex"])], Some(0));
+        h.menu.set_saves([saved(7, &["Alex"])].iter(), Some(0));
         h.frame(UiInput::default());
         h.click("Continue");
         assert_eq!(h.menu.screen(), Screen::Saves);
@@ -3071,7 +3059,7 @@ mod tests {
         let mut h = Harness::new();
         h.frame(UiInput::default());
         assert!(!h.has("Continue"));
-        h.menu.set_saves(&[saved(1, &[])], Some(0));
+        h.menu.set_saves([saved(1, &[])].iter(), Some(0));
         h.menu
             .set_update(Some(UpdateNote::Available("A newer build is out".into())));
         h.frame(UiInput::default());
@@ -3081,9 +3069,9 @@ mod tests {
         assert!(!h.has("Saved matches"), "Continue is all there is");
         assert!(matches!(
             action_of_click(&mut h, "Continue"),
-            MenuAction::Continue { path, online: false } if path == PathBuf::from("1")
+            MenuAction::Continue { path, online: false } if path.as_os_str() == "1"
         ));
-        h.menu.set_saves(&[], None);
+        h.menu.set_saves([].iter(), None);
         h.frame(UiInput::default());
         assert!(!h.has("Continue") && !h.has("before you update"));
     }
@@ -4586,6 +4574,10 @@ mod tests {
                 assert!(foot <= Some(screen.1), "{what} at {screen:?}: {foot:?}");
             };
             let mut h = Harness::new();
+            let shelf: Vec<_> = (0..12).map(|n| saved(n, &["Alex", "Sam"])).collect();
+            h.menu.set_saves(shelf.iter(), Some(0));
+            h.menu.show(Screen::Saves);
+            check(&mut h, "Saved matches");
             for page in settings_pages::Page::ALL {
                 h.menu.show(Screen::Settings);
                 h.menu.page = page;
@@ -4601,7 +4593,8 @@ mod tests {
             h.menu.welcome = true;
             check(&mut h, "the welcome card");
             h.menu.welcome = false;
-            h.menu.set_saves(&[saved(1, &[]), saved(2, &[])], Some(0));
+            h.menu
+                .set_saves([saved(1, &[]), saved(2, &[])].iter(), Some(0));
             h.menu
                 .set_update(Some(UpdateNote::Available("A newer build is out".into())));
             check(&mut h, "the main menu with an update");

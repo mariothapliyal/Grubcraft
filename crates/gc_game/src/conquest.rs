@@ -422,6 +422,7 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
         players: slots,
         local_player: 0,
         seed: None,
+        id: 0,
     }
 }
 

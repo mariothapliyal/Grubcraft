@@ -50,6 +50,7 @@ fn setup() -> MatchStart {
         players,
         local_player: 0,
         seed: None,
+        id: 0,
     }
 }
 
