@@ -740,6 +740,11 @@ impl Siege {
     }
 
     /// Building `h` as last drawn, if it is still there.
+    pub fn looks(&self) -> impl Iterator<Item = &Look> {
+        self.looks.iter().flatten()
+    }
+
+    /// How the building `h` stands, if it does.
     pub fn look(&self, h: StructureHandle) -> Option<&Look> {
         self.looks
             .get(h.index as usize)?

@@ -6,10 +6,11 @@
 //! (keys A and S), which the game fills from [`HeroPanel::abilities`].
 //! Drawn above the bar's left end, over the battlefield.
 
-use crate::draw::{DrawList, Rect, fit, text_width};
+use crate::draw::{DrawList, Rect, fit, text_height, text_width};
 use crate::hud::{
     HERO_ABILITIES, HERO_SLOT_FIRST, draw_portrait, health_color, ink_meter, muted_ink, raised,
 };
+use crate::icons::{self, Icon};
 use crate::keys::{self, Action};
 use crate::portraits;
 use crate::ui::theme;
@@ -22,6 +23,9 @@ const ROW_H: i32 = 24;
 const ABILITY_W: i32 = 40;
 const ITEM_W: i32 = 24;
 const GAP: i32 = 3;
+/// The Hero view button on top of the panel, and the room between them.
+const VIEW_H: i32 = 30;
+const VIEW_GAP: i32 = 4;
 const XP_COLOR: [u8; 4] = theme::WOAD;
 
 /// One of a hero's two abilities (the basic one and the ultimate).
@@ -145,6 +149,9 @@ pub struct HeroPanel<'a> {
     pub items: [Option<HeroItem<'a>>; 3],
     /// Seconds until the hero can be revived, when dead.
     pub revive_secs: Option<u32>,
+    /// The Hero view button stands on the panel: this hero can be played
+    /// from its own eye.
+    pub view: bool,
 }
 
 /// Where item slot `slot` (0 to 2) is, on a screen whose bar starts at
@@ -177,11 +184,44 @@ fn panel_rect(bar_top: i32) -> Rect {
     Rect::new(MARGIN, bar_top - MARGIN - HEIGHT, WIDTH, HEIGHT)
 }
 
-/// Where the panel's top is over a bar that starts at `bar_top`: the bar's
-/// own top when the panel is not drawn (too short a screen).
-pub fn panel_top(bar_top: i32) -> i32 {
+/// Where the panel's top is over a bar that starts at `bar_top`, with its
+/// Hero view button or without: the bar's own top when the panel is not
+/// drawn (too short a screen).
+pub fn panel_top(bar_top: i32, view: bool) -> i32 {
     let y = panel_rect(bar_top).y;
-    if y < 0 { bar_top } else { y }
+    match view_button(bar_top).filter(|_| view) {
+        Some(button) => button.y,
+        None if y < 0 => bar_top,
+        None => y,
+    }
+}
+
+/// Where the Hero view button stands on the panel; `None` on a screen too
+/// short for it.
+pub fn view_button(bar_top: i32) -> Option<Rect> {
+    let r = panel_rect(bar_top);
+    (r.y - VIEW_GAP - VIEW_H >= 0).then(|| Rect::new(r.x, r.y - VIEW_GAP - VIEW_H, r.w, VIEW_H))
+}
+
+/// Draw the Hero view button at `r`: `down` is pressed, `hot` has the mouse.
+pub fn draw_view_button(draw: &mut DrawList, r: Rect, down: bool, hot: bool) {
+    draw.shadow(r, 3);
+    let back = match (down, hot) {
+        (true, _) => theme::CLOTH_DOWN,
+        (_, true) => theme::CLOTH_HOT,
+        _ => theme::CLOTH,
+    };
+    draw.boxed(r, back, 2);
+    draw.border(r, 1, theme::GOLD);
+    let ink = if hot { theme::LINEN } else { theme::INK };
+    let eye = Rect::new(r.x + 10, r.y + (r.h - 18) / 2, 18, 18);
+    icons::icon(draw, eye, Icon::Eye, theme::GOLD);
+    let ty = r.y + (r.h - text_height(1)) / 2;
+    draw.text_bold(eye.right() + 8, ty, 1, ink, "Hero view");
+    let w = text_width("F6", 1) + 12;
+    let cap = Rect::new(r.right() - 8 - w, r.y + 5, w, r.h - 10);
+    draw.boxed(cap, theme::FIELD, 1);
+    draw.text_centered(cap, 1, theme::GOLD, "F6");
 }
 
 /// Draw the panel above a bar that starts at `bar_top`, and note its
@@ -320,6 +360,7 @@ mod tests {
                 None,
             ],
             revive_secs: None,
+            view: false,
         }
     }
 

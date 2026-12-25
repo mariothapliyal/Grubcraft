@@ -629,6 +629,9 @@ pub fn fall_of(turn: u8, dir: Vec2) -> u8 {
     (x.atan2(z) / std::f32::consts::TAU * 256.0).round() as i32 as u8
 }
 
+/// How far round a tree's trunk is, as a share of its height.
+const TRUNK: f32 = 0.05;
+
 /// A tree or bush that stood on a tile, as [`Scenery::standing`] finds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stood {
@@ -814,6 +817,24 @@ impl Scenery {
     /// not hidden under a building. Ask before [`Scenery::fell`] takes
     /// them off, to show them coming down.
     pub fn standing(&self, tile: (i32, i32)) -> impl Iterator<Item = Stood> + '_ {
+        self.on_tile(tile).filter_map(|(at, p)| {
+            let info = &self.models.info[usize::from(p.model)];
+            if info.rock {
+                return None;
+            }
+            Some(Stood {
+                model: self.models.model_of(p.model)?,
+                at,
+                turn: p.angle,
+                scale: f32::from(p.scale) / 100.0,
+                tint: p.tint,
+                tree: info.class == 0,
+            })
+        })
+    }
+
+    /// The trees, bushes and rocks on `tile`, and where.
+    fn on_tile(&self, tile: (i32, i32)) -> impl Iterator<Item = (Vec2, &Placed)> + '_ {
         let n = self.tiles as i32;
         let (x, y) = tile;
         let on = (0..n).contains(&x) && (0..n).contains(&y) && !self.chunks.is_empty();
@@ -835,20 +856,26 @@ impl Scenery {
                     origin[0] + f32::from(p.x) / STEPS,
                     origin[1] + f32::from(p.y) / STEPS,
                 );
-                let info = &self.models.info[usize::from(p.model)];
                 let here = at.x.floor() as i32 == x && at.y.floor() as i32 == y;
-                if !here || info.rock {
-                    return None;
-                }
-                Some(Stood {
-                    model: self.models.model_of(p.model)?,
-                    at,
-                    turn: p.angle,
-                    scale: f32::from(p.scale) / 100.0,
-                    tint: p.tint,
-                    tree: info.class == 0,
-                })
+                here.then_some((at, p))
             })
+    }
+
+    /// The trunks and rocks on `tile` that a camera should not stand in:
+    /// where, how far round and how high, in tiles.
+    pub fn solid(&self, tile: (i32, i32)) -> impl Iterator<Item = (Vec2, f32, f32)> + '_ {
+        self.on_tile(tile).filter_map(|(at, p)| {
+            let info = &self.models.info[usize::from(p.model)];
+            let scale = f32::from(p.scale) / 100.0;
+            let round = if info.rock {
+                info.radius * scale
+            } else if info.class == 0 {
+                (info.height * scale * TRUNK).clamp(0.2, 0.6)
+            } else {
+                return None;
+            };
+            Some((at, round, info.height * scale))
+        })
     }
 
     /// What the scenery stands on now (see the field's note).

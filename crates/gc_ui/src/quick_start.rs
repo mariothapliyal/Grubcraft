@@ -43,7 +43,7 @@ const STEPS: [Step; 6] = [
             (Icon::Grub, theme::GRUB),
             (Icon::Host, ICON_METAL),
         ],
-        text: "Select a building, press a button to hire (five queue). Heroes: hire one, select it, press F6 (Settings first).",
+        text: "Select a building, press a button to hire (five queue). Heroes: hire one, select it, F6 to play as it, V swaps view.",
     },
     Step {
         title: "Command",

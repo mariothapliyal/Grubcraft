@@ -1234,6 +1234,10 @@ impl Running {
                 .unwrap_or_default(),
             _ => String::new(),
         };
+        // The hero that F6 would play from its own eye.
+        let playable = (self.hero_selected()).filter(|_| {
+            self.menu.settings().hero_view && !self.in_person() && self.watching.is_none()
+        });
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
@@ -1296,6 +1300,10 @@ impl Running {
             match focused.as_slice() {
                 &[h] => hero_panel(&self.world, h, &self.units.names, |p| {
                     crate::color_of(&self.parties, p)
+                })
+                .map(|panel| HeroPanel {
+                    view: playable == Some(h),
+                    ..panel
                 }),
                 // The hero that fell in first person stays on the panel,
                 // with its revive timer, until it stands again.
@@ -2022,6 +2030,7 @@ impl Running {
                 self.ui_sound(sounds::UiSound::Select);
             }
             HudEvent::Command(slot) => self.grid_press(slot),
+            HudEvent::HeroView => self.toggle_take_command(),
             HudEvent::Group(n) => self.recall_group(n),
             HudEvent::Army => self.select_whole_army(),
             HudEvent::Power(slot) => self.power_press(slot),
@@ -2529,7 +2538,9 @@ impl Running {
         let name = (self.world.regiments.get(ride.regiment))
             .map_or("the regiment", |r| self.units.name(r.unit));
         if ride.camera.is_in_person() {
-            return Some(format!("{name}'s eye - Tab frees the mouse, F6 steps out"));
+            return Some(format!(
+                "Hero view: {name} - Tab takes the mouse back, F6 goes to the map"
+            ));
         }
         Some(format!("Riding with {name} - {{Ride}} or Esc to return"))
     }
@@ -3323,6 +3334,7 @@ pub(crate) fn fallen_panel<'a>(
         }),
         items: hero_items(hero),
         revive_secs: Some(revive_secs_of(ticks_left.flatten())),
+        view: false,
     })
 }
 
@@ -3377,6 +3389,7 @@ pub(crate) fn hero_panel<'a>(
         }),
         items: hero_items(hero),
         revive_secs: None,
+        view: false,
     })
 }
 
@@ -3413,6 +3426,7 @@ fn preview_hero(color: [u8; 3]) -> HeroPanel<'static> {
             None,
         ],
         revive_secs: None,
+        view: false,
     }
 }
 

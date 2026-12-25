@@ -253,6 +253,7 @@ mod orders;
 mod overlay;
 mod parley;
 mod past;
+mod person_body;
 mod person_cast;
 mod person_feel;
 mod person_hud;
@@ -275,6 +276,7 @@ mod team_colors;
 mod titan_plan;
 mod turns;
 mod view;
+mod view_switch;
 #[cfg(test)]
 mod wall_survey;
 mod watch;
@@ -934,6 +936,9 @@ struct Running {
     /// Where the eye is ahead of the drawn hero (the body goes there when
     /// the view is pulled back).
     person_lead: Vec2,
+    /// How far over the ground the hero held was last drawn: he is on a
+    /// bridge's deck, or a wall.
+    person_lift: f32,
     /// First person's feel layer, damage markers and death fall.
     fx: take_command::PersonFx,
     heightmap: Arc<Map>,
@@ -1979,6 +1984,22 @@ impl Running {
         let pulled_back = self
             .embodied()
             .filter(|_| (self.ride.as_ref()).is_some_and(|r| r.camera.is_third_person()));
+        // His own body round the eye: which way that looks and where his head
+        // is, and how high he stands for the next frame's eye.
+        let own = embodied.and_then(|h| {
+            let unit = self.world.regiments.get(h)?.unit;
+            let model = self
+                .units
+                .models
+                .get(usize::from(unit))
+                .copied()
+                .flatten()?;
+            let height = self.art.as_ref()?.sizes[model].height;
+            let yaw = self.ride.as_ref()?.camera.yaw();
+            Some((self.take_eye()?, yaw, self.head_of_unit(unit), height))
+        });
+        let held = embodied.or(pulled_back);
+        let mut stands = 0.0;
         let haste_glow = self.haste_glow();
         // From the hero's eye, soldiers of friends within a step of it are
         // not drawn (docs/46, 4.6): one shoved through the hero would fill
@@ -2043,7 +2064,7 @@ impl Running {
             let (pos, facing) = drawn_pose(&self.prev_positions, self.alpha, &r);
             // The hero the view is pulled back from is drawn where the eye
             // is, ahead of the sim by what the keys have asked.
-            let pos = if pulled_back == Some(r.handle) {
+            let pos = if held == Some(r.handle) {
                 pos + self.person_lead
             } else {
                 pos
@@ -2369,8 +2390,8 @@ impl Running {
             }
             // A cocooned regiment is drawn as sacs, not its model.
             let cocooned = self.world.regiments.cocoon_of(r.handle).is_some();
-            if embodied == Some(r.handle) {
-                // The eye's own body is not drawn, but its puppets must keep
+            if embodied == Some(r.handle) && (own.is_none() || cocooned) {
+                // An eye with no body to draw, or shut in a sac, but its puppets must keep
                 // updating or the foe in front of it loses its partner.
                 self.puppets.update_on(
                     &block,
@@ -2391,7 +2412,11 @@ impl Running {
                 let heightmap = &self.heightmap;
                 let clips = &art.clips;
                 let time = self.puppets.time();
-                let highlight = if selected { 70 } else { 0 };
+                let highlight = if selected && held != Some(r.handle) {
+                    70
+                } else {
+                    0
+                };
                 // Torches burn only in the dark.
                 let dark = self.world.air().dark;
                 let torchlit = r.torches && dark;
@@ -2513,7 +2538,16 @@ impl Running {
                     deck,
                     |s, motion| {
                         let mut s = s;
-                        if let Some(eye) = near_eye
+                        if held == Some(r.handle) {
+                            stands = s.lift;
+                        }
+                        if let Some((eye, yaw, head, height)) = own
+                            && held == Some(r.handle)
+                        {
+                            // Where the eye is, whatever his feet are at.
+                            s.facing = person_body::turned(s.facing, yaw, head.turns);
+                            s.pos = eye - s.facing * head.ahead * height;
+                        } else if let Some(eye) = near_eye
                             && friendly
                             && person_ranged::hides_near_eye(eye, s.pos)
                         {
@@ -2634,7 +2668,11 @@ impl Running {
                             _ => ([0, 0], 0.0),
                         };
                         let turn_weight = (turn_weight * 255.0) as u8;
-                        let (color, scale) = if s.general {
+                        // The eye is at the height of a head at its true size.
+                        let own_eye = own.is_some() && held == Some(r.handle);
+                        let (color, scale) = if own_eye {
+                            ([wr, wg, wb, tone], 1.0)
+                        } else if s.general {
                             (
                                 general_colour([wr, wg, wb], tone),
                                 look.scale * GENERAL_SCALE,
@@ -2701,6 +2739,7 @@ impl Running {
                 },
             );
         }
+        self.person_lift = stands;
         self.keep_arrows_in_the_fallen();
         self.look_over_the_field();
         if !self.commander && !viewing {

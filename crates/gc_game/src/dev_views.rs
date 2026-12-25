@@ -6,6 +6,9 @@
 //! the rivers; left out, the water is the match's own. A
 //! ninth other than 0 sets a regiment down at X,Z (in the sandbox).
 //!
+//! `GC_HERO_VIEW="N,YAW,PITCH,BACK;..."` does the same from the Nth hero: at
+//! its eye, or BACK tiles behind it.
+//!
 //! `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from one place to another, each
 //! full of that much water (0 dry to 1), the ground cut away under them.
 //!
@@ -220,9 +223,50 @@ impl Running {
         }
     }
 
+    /// `GC_HERO_VIEW="N,YAW,PITCH,BACK;..."`: take the view of the Nth hero on
+    /// the field (either side's), and look YAW degrees round from where it
+    /// faces, PITCH up and BACK tiles behind it, each for `GC_VIEW_FRAMES`.
+    fn hero_view(&mut self) {
+        let Ok(text) = std::env::var("GC_HERO_VIEW") else {
+            return;
+        };
+        if self.loading.is_some() || !self.match_started {
+            return;
+        }
+        let held = std::env::var("GC_VIEW_FRAMES").ok();
+        let held = held.and_then(|v| v.parse().ok()).unwrap_or(4u64);
+        let looks: Vec<&str> = text.split(';').collect();
+        let at = (self.stats.frames / held) as usize;
+        let Some(look) = looks.get(at.min(looks.len().saturating_sub(1))) else {
+            return;
+        };
+        let mut n = look.split(',').map(|v| v.trim().parse().unwrap_or(0.0));
+        let mut next = || n.next().unwrap_or(0.0f32);
+        let nth = next() as usize;
+        let (yaw, pitch, back) = (next(), next(), next());
+        let Some(hero) = (self.world.heroes().filter_map(|h| h.regiment)).nth(nth) else {
+            return;
+        };
+        if self.ride.as_ref().is_none_or(|r| r.regiment != hero) {
+            self.enter_hero(hero);
+        }
+        let Some(r) = self.world.regiments.get(hero) else {
+            return;
+        };
+        let facing = self.ride_target(&r).facing.to_angle();
+        if let Some(ride) = &mut self.ride {
+            let turn = facing + yaw.to_radians() - ride.camera.yaw();
+            ride.camera.look(turn, -10.0);
+            ride.camera.look(0.0, crate::camera::EYE_PITCH_LIMIT);
+            ride.camera.look(0.0, pitch.to_radians());
+            ride.camera.set_back(back);
+        }
+    }
+
     /// Put the camera at this frame's view.
     pub(crate) fn dev_view(&mut self) {
         self.stage_scene();
+        self.hero_view();
         let Some((views, held)) = views() else { return };
         let at = (self.stats.frames / held) as usize;
         let mut view = views[at.min(views.len() - 1)];

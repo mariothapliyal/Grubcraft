@@ -225,9 +225,10 @@ pub struct Settings {
     /// How many matches have been started with hints on offer, counted up
     /// to [`HINT_MATCHES`]: contextual hints show in the first few only.
     pub hint_matches: u8,
-    /// Take command of a hero in first person (docs/46). Off by default
-    /// until the whole mode has landed.
-    pub take_command: bool,
+    /// F6 plays the selected hero in first or third person (docs/46). It was
+    /// `take_command`, off by default: a new name, so that files saved with
+    /// that off have it on.
+    pub hero_view: bool,
     /// Mouse look speed in first person, percent of the standard speed.
     pub look_speed: u16,
     /// Mouse up looks down in first person.
@@ -285,7 +286,7 @@ impl Default for Settings {
             pan_speed: 100,
             edge_scroll: true,
             hint_matches: 0,
-            take_command: false,
+            hero_view: true,
             look_speed: 100,
             look_invert_y: false,
             eye_fov: 75,
@@ -567,9 +568,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         // A file from before them loads with both off.
         let old = temp("old_toggles");
-        std::fs::write(&old, "(take_command: true)").unwrap();
+        std::fs::write(&old, "(take_command: false, reduced_shake: true)").unwrap();
         let o = Settings::load(&old);
-        assert!(o.take_command && !o.guard_toggle && !o.sprint_toggle);
+        assert!(o.reduced_shake && !o.guard_toggle && !o.sprint_toggle);
+        assert!(o.hero_view, "on, whatever the old switch said");
         let _ = std::fs::remove_file(&old);
     }
 

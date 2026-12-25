@@ -579,15 +579,22 @@ struct InPerson {
     /// (the wheel pulls it out into third person), eased towards `orbit_goal`.
     orbit: f32,
     orbit_goal: f32,
+    /// How far back [`FollowCamera::flip`] goes: where the wheel last had it.
+    orbit_last: f32,
+    /// How far back the eye may hang before something is in the way, tiles.
+    clear: f32,
 }
 
 /// First person looks no further up or down than this, short of straight.
 pub const EYE_PITCH_LIMIT: f32 = 80.0 * std::f32::consts::PI / 180.0;
 /// The first-person fields of view settings may choose, degrees (vertical).
 pub const EYE_FOV_RANGE: (f32, f32) = (55.0, 100.0);
-/// First person's near plane: the hero's own head is hidden, so the eye can
-/// sit close to things.
-const EYE_NEAR: f32 = 0.12;
+/// First person's near plane. The hero's own body is drawn round the eye:
+/// this is far enough out that none of his head is, and near enough that his
+/// arms and chest are.
+const EYE_NEAR: f32 = 0.27;
+/// And third person's, where a wall may be close behind.
+const THIRD_NEAR: f32 = 0.1;
 /// Furthest the wheel pulls the hero's view back, in tiles.
 pub const ORBIT_MAX: f32 = 14.0;
 /// One wheel notch pulls the view this far, in tiles.
@@ -596,6 +603,18 @@ const ORBIT_STEP: f32 = 0.9;
 const ORBIT_THIRD: f32 = 0.45;
 /// How fast the view eases to where the wheel put it, per second.
 const ORBIT_RATE: f32 = 9.0;
+/// How far behind the hero third person starts, in heights of the eye.
+const ORBIT_START: f32 = 1.7;
+/// Pulled back, the eye stands over the hero's right shoulder, so he is not
+/// under the crosshair: this far to the side and up, in heights of the eye,
+/// once it is `SHOULDER_FULL` heights back.
+const SHOULDER_SIDE: f32 = 0.3;
+const SHOULDER_UP: f32 = 0.12;
+const SHOULDER_FULL: f32 = 1.2;
+/// The eye stops this far short of what is behind it, in tiles.
+const CLEAR_GAP: f32 = 0.25;
+/// How fast the eye goes back out once the way is free, per second.
+const CLEAR_RATE: f32 = 3.0;
 
 impl FollowCamera {
     /// Start exactly on the target (no swoop in from somewhere else).
@@ -632,6 +651,8 @@ impl FollowCamera {
             fov_y: fov_deg.clamp(EYE_FOV_RANGE.0, EYE_FOV_RANGE.1).to_radians(),
             orbit: 0.0,
             orbit_goal: 0.0,
+            orbit_last: height * ORBIT_START,
+            clear: ORBIT_MAX,
         });
         cam
     }
@@ -645,15 +666,97 @@ impl FollowCamera {
     /// head into third person, negative ones bring it back in (and the last
     /// of the way snaps to the eye). Does nothing behind a block.
     pub fn pull_back(&mut self, notches: f32) {
+        if let ViewKind::InPerson(p) = self.view {
+            let goal = p.orbit_goal + notches * ORBIT_STEP;
+            self.set_back(goal);
+        }
+    }
+
+    /// Change between the hero's own eye and third person, as far back as it
+    /// last was. Does nothing behind a block.
+    pub fn flip(&mut self) {
         if let ViewKind::InPerson(p) = &mut self.view {
-            let goal = (p.orbit_goal + notches * ORBIT_STEP).clamp(0.0, ORBIT_MAX);
+            p.orbit_goal = if p.orbit_goal > 0.0 {
+                0.0
+            } else {
+                p.orbit_last
+            };
+        }
+    }
+
+    /// Whether third person is what was asked for (the view may still be on
+    /// its way there, or held in by a wall).
+    pub fn wants_third_person(&self) -> bool {
+        self.back_goal() > 0.0
+    }
+
+    /// How far back the view is asked to hang, in tiles (0: at the eye).
+    pub fn back_goal(&self) -> f32 {
+        match self.view {
+            ViewKind::InPerson(p) => p.orbit_goal,
+            _ => 0.0,
+        }
+    }
+
+    /// The hero's head and where the eye would hang with nothing in the way,
+    /// while the view is pulled back.
+    pub fn boom(&self) -> Option<(Vec3, Vec3)> {
+        let ViewKind::InPerson(p) = self.view else {
+            return None;
+        };
+        (p.orbit > 0.0).then(|| {
+            let head = Vec3::new(self.anchor.x, self.ground + p.height, self.anchor.y);
+            (head, head + self.hang(p.orbit))
+        })
+    }
+
+    /// The way from the hero's head to its eye is free for `share` of
+    /// [`FollowCamera::boom`]'s length: come in at once to stay on this side
+    /// of what is there, and go back out gently.
+    pub fn keep_clear(&mut self, dt: f32, share: f32) {
+        if let ViewKind::InPerson(p) = &mut self.view {
+            let free = if share >= 1.0 {
+                ORBIT_MAX
+            } else {
+                (p.orbit * share - CLEAR_GAP).max(0.0)
+            };
+            p.clear = if free < p.clear {
+                free
+            } else {
+                p.clear + (free - p.clear) * (1.0 - (-dt.max(0.0) * CLEAR_RATE).exp())
+            };
+        }
+    }
+
+    /// From the head to the eye, hung `out` tiles back: along the view, and
+    /// over the right shoulder.
+    fn hang(&self, out: f32) -> Vec3 {
+        let ViewKind::InPerson(p) = self.view else {
+            return Vec3::ZERO;
+        };
+        let t = (out / (p.height * SHOULDER_FULL)).clamp(0.0, 1.0);
+        let over = p.height * t * t * (3.0 - 2.0 * t);
+        let f = self.forward_xz();
+        let level = -f * out * p.pitch.cos() + Vec2::new(-f.y, f.x) * over * SHOULDER_SIDE;
+        let up = over * SHOULDER_UP - out * p.pitch.sin();
+        Vec3::new(level.x, up, level.y)
+    }
+
+    /// Hang the view `back` tiles behind the hero (0: at its eye), easing
+    /// there. Does nothing behind a block.
+    pub fn set_back(&mut self, back: f32) {
+        if let ViewKind::InPerson(p) = &mut self.view {
+            let goal = back.clamp(0.0, ORBIT_MAX);
             p.orbit_goal = if goal < ORBIT_THIRD { 0.0 } else { goal };
+            if p.orbit_goal > 0.0 {
+                p.orbit_last = p.orbit_goal;
+            }
         }
     }
 
     /// Whether the hero is being seen from behind rather than from its eye.
     pub fn is_third_person(&self) -> bool {
-        matches!(self.view, ViewKind::InPerson(p) if p.orbit > ORBIT_THIRD)
+        self.is_in_person() && self.orbit_out() > ORBIT_THIRD
     }
 
     /// Carry the view by `trim` from now on (replacing the last). Does
@@ -738,13 +841,14 @@ impl FollowCamera {
     }
 
     fn eye_xz(&self) -> Vec2 {
-        self.anchor - self.forward_xz() * (self.back + self.orbit_out() * self.pitch().cos())
+        let hang = self.hang(self.orbit_out());
+        self.anchor - self.forward_xz() * self.back + Vec2::new(hang.x, hang.z)
     }
 
     /// How far the eye hangs back from the head (zero except in person).
     fn orbit_out(&self) -> f32 {
         match self.view {
-            ViewKind::InPerson(p) => p.orbit,
+            ViewKind::InPerson(p) => p.orbit.min(p.clear),
             ViewKind::Behind => 0.0,
         }
     }
@@ -756,7 +860,7 @@ impl FollowCamera {
             ViewKind::InPerson(p) => p.height,
         };
         let trim = self.trim();
-        let y = self.ground + height + trim.lift - self.orbit_out() * self.pitch().sin();
+        let y = self.ground + height + trim.lift + self.hang(self.orbit_out()).y;
         // A fallen eye may go below the usual clearance, down to the grass.
         let floor = if trim.lift < 0.0 {
             self.floor - RIDE_MIN_CLEARANCE + 0.2
@@ -816,6 +920,7 @@ impl FollowCamera {
         let view = look_at_mat4(eye, eye + self.forward(), Vec3::Y);
         let near = match self.view {
             ViewKind::Behind => RIDE_NEAR,
+            ViewKind::InPerson(_) if self.is_third_person() => THIRD_NEAR,
             ViewKind::InPerson(_) => EYE_NEAR,
         };
         let proj = perspective(self.fov_y(), aspect, near, RIDE_FAR);
@@ -874,7 +979,7 @@ fn heading_of(facing: Vec2) -> f32 {
 }
 
 /// An angle difference folded into -pi..pi, so turns take the short way round.
-fn wrap_angle(a: f32) -> f32 {
+pub fn wrap_angle(a: f32) -> f32 {
     let tau = std::f32::consts::TAU;
     a - tau * (a / tau).round()
 }
@@ -1137,6 +1242,68 @@ mod tests {
         }
         assert!(!cam.is_third_person(), "scrolled all the way in is the eye");
         assert!((cam.eye() - head).length() < 0.01);
+    }
+
+    /// A hero's view, settled `back` tiles behind him.
+    fn settled(back: f32) -> (FollowCamera, RideTarget) {
+        let t = target(Vec2::new(50.0, 50.0), Vec2::X);
+        let mut cam = FollowCamera::in_person(t, 1.4, 75.0, flat);
+        cam.set_back(back);
+        settle(&mut cam, t);
+        (cam, t)
+    }
+
+    fn settle(cam: &mut FollowCamera, t: RideTarget) {
+        for _ in 0..200 {
+            cam.update(0.05, t, flat);
+        }
+    }
+
+    #[test]
+    fn one_key_changes_between_first_and_third_person() {
+        let (mut cam, t) = settled(0.0);
+        cam.flip();
+        assert!(cam.wants_third_person());
+        settle(&mut cam, t);
+        assert!(cam.is_third_person(), "never pulled back before");
+        cam.pull_back(2.0);
+        let far = cam.back_goal();
+        cam.flip();
+        assert!(!cam.wants_third_person());
+        settle(&mut cam, t);
+        assert!(!cam.is_third_person());
+        cam.flip();
+        assert_eq!(cam.back_goal(), far, "as far back as it last was");
+    }
+
+    #[test]
+    fn third_person_leaves_the_hero_to_the_left_of_the_crosshair() {
+        let (cam, t) = settled(3.0);
+        let to_hero = t.pos - Vec2::new(cam.eye().x, cam.eye().z);
+        let ahead = cam.forward_xz();
+        // Facing +X with +Z to the south, his right hand is +Z.
+        assert!(ahead.x > 0.9 && to_hero.y < -0.3, "{to_hero:?}");
+        assert!(to_hero.x > 2.5);
+    }
+
+    #[test]
+    fn a_wall_brings_third_person_in_at_once_and_lets_it_out_gently() {
+        let (mut cam, _) = settled(4.0);
+        let (head, eye) = cam.boom().expect("pulled back");
+        assert!((cam.eye() - eye).length() < 1e-3);
+        cam.keep_clear(0.016, 0.5);
+        let near = (cam.eye() - head).length();
+        assert!(near < 2.1, "{near}");
+        assert!(
+            cam.boom() == Some((head, eye)),
+            "the way tried is the whole of it"
+        );
+        cam.keep_clear(0.016, 1.0);
+        assert!((cam.eye() - head).length() < near + 1.0);
+        for _ in 0..200 {
+            cam.keep_clear(0.05, 1.0);
+        }
+        assert!((cam.eye() - eye).length() < 0.01);
     }
 
     #[test]

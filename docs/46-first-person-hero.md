@@ -339,6 +339,18 @@ The plan takes the recommended option unless he says otherwise. Because PR B cha
 - **Footprints against the eye.** The hero's own body is not drawn in first person, so the eye is never inside a model, and the near plane (0.12) is far inside the smallest block (1.0 by 1.0; the Daimyo 1.4 by 2.0, the Devourer 1.75 by 2.5 is the largest, tested from the roster files). The near-eye cull of 4.6 did not exist; it is now built: friendly soldiers within 0.6 tile of the eye are left undrawn in first person (not when pulled back). The Daimyo's horse is part of his model, which is not drawn.
 - **Not built.** An eye height per footprint (the eye is 0.9 of the model's height as before); a screenshot of any of it; the sim's `reload` and the sim's blink refusal as exact reads.
 
+## Built with the graphics revamp: your own body, third person and swapping views (client only)
+
+Mario, 2026-12-25: "Are we optimising first person, 3rd person mode for the new upgrades it could really be lit", and "Make it clear how to swap views".
+
+- **On by default.** The setting is now `hero_view` (it was `take_command`, off by default), so a settings file that saved the old switch off has the new one on.
+- **Swapping views.** `V` changes between first and third person and the wheel sets how far back third person hangs. `gc_game::view_switch` draws the switch at the top: Map (F6), First person, Third person, the one in use lit, the others with their key. The view last used is kept for the next hero (not between runs). With Tab's free mouse `V` stays the map's Fall back key. The keys' list goes after 25 s; `H` shows or hides it. On the map, the selected hero's panel has a **Hero view F6** button.
+- **Your own body (4.2, in place of the head mask and eye-track bake).** In first person the hero is drawn like anyone else, set back from the eye by how far his face is in front of where he stands (`person_body::HEADS`, measured from the twelve heroes' models standing idle), and the near plane (0.27 tiles) cuts what is nearer than his arms. His weapon, his blows and his shadow come with it. He is drawn turning with the view once it is more than about 34 degrees from his facing (57 for the Daimyo's horse). A cocooned hero has no body to see.
+- **Third person** hangs over the right shoulder, so that the crosshair is clear of the hero, and comes in at once when a hill, a building, a trunk or a rock is in the way, then goes back out gently (`Running::clear_boom`). Bushes and leaves do not stop it.
+- **Height.** The eye stands on the hero's drawn feet, so it is right on a bridge's deck, a rampart and in a ford.
+
+**Real use.** In a line of men the third-person view passes through soldiers (they are not solid to it; friendly ones close to the eye are hidden in first person only). Bridges, dams, ramps, banks, gates and fieldworks never stop the camera, so the view does not jump in and out as he goes over or through them; walls, towers and houses do. In a wood it comes in for trunks, not for leaves, so a branch may cross the picture. Nothing here reaches the simulation: replays and online play are unchanged.
+
 ## Review log
 
 Revision 2 changed the following after the Opus 5.5 review (the review checked each claim against the code):

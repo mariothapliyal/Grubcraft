@@ -535,7 +535,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ),
             ("Shift+F2-5", "Saved view (Ctrl: save)"),
             ("{Ride}", "Ride a regiment"),
-            ("F6", "Hero's eye: WASD; hold Q wheel; E"),
+            ("F6", "Hero view; V first or third person"),
             ("{Director}", "Director camera"),
             ("{Pause}", "Pause"),
             ("- =", "Slower, faster (offline)"),
@@ -684,6 +684,7 @@ const WIDGET_EXECUTE: u32 = 19 << 24;
 const WIDGET_DISMISS: u32 = 20 << 24;
 const WIDGET_BEACON: u32 = 21 << 24;
 const WIDGET_ORDERS: u32 = 24 << 24;
+const WIDGET_HERO_VIEW: u32 = 25 << 24;
 pub(crate) const WIDGET_GROUP: u32 = 22 << 24;
 const WIDGET_MAP: u32 = 23 << 24;
 /// The match kit's buttons (the surrender vote's Yes and No).
@@ -776,6 +777,8 @@ pub enum HudEvent {
     Group(usize),
     /// The whole-army button was clicked.
     Army,
+    /// The Hero view button on the hero's panel was clicked.
+    HeroView,
     /// The surrender vote banner's Yes (`true`) or No was clicked.
     SurrenderVote(bool),
 }
@@ -947,6 +950,7 @@ const TIP_STAT: u32 = 170;
 const TIP_SKY: u32 = 174;
 const TIP_SEASON: u32 = 175;
 const TIP_ORDERS: u32 = 176;
+const TIP_HERO_VIEW: u32 = 177;
 const TIP_STOCK: u32 = 190;
 const TIP_ABILITY: u32 = 180;
 /// The height of a line under the stat chips.
@@ -1369,6 +1373,11 @@ impl Hud {
         let foot = layout.hero_foot().min(over_bar);
         if let Some(h) = &data.hero {
             hero::draw(draw, foot, h, &mut self.over);
+            if h.view
+                && let Some(r) = hero::view_button(foot)
+            {
+                self.hero_view_button(draw, r, input, events);
+            }
             if let Some((slot, anchor)) = hero::item_under(foot, input.mouse) {
                 self.tip = Some(match h.items[slot] {
                     Some(item) => Tip {
@@ -1407,7 +1416,9 @@ impl Hud {
         // The chat stands over the hero's panel and the group bar, not on them.
         self.group_bar = group_bar;
         let mut chat_field = layout.field;
-        let top = data.hero.map_or(over_bar, |_| hero::panel_top(foot));
+        let top = data
+            .hero
+            .map_or(over_bar, |h| hero::panel_top(foot, h.view));
         chat_field.h = (top - chat_field.y).max(0);
         if tall {
             let past = layout.minimap.right() + MARGIN;
@@ -1939,6 +1950,41 @@ impl Hud {
                     });
                 }
             }
+        }
+    }
+
+    /// The Hero view button on the hero's panel.
+    fn hero_view_button(
+        &mut self,
+        draw: &mut DrawList,
+        r: Rect,
+        input: HudInput,
+        events: &mut Vec<HudEvent>,
+    ) {
+        self.over.push(r);
+        let (clicked, down) = self.press.widget(
+            WIDGET_HERO_VIEW,
+            r,
+            input.mouse,
+            input.left_pressed,
+            input.left_released,
+        );
+        if clicked {
+            events.push(HudEvent::HeroView);
+        }
+        let hot = r.contains(input.mouse.0, input.mouse.1);
+        hero::draw_view_button(draw, r, down, hot);
+        if hot {
+            self.tip = Some(Tip {
+                id: TIP_HERO_VIEW,
+                anchor: r,
+                name: "Hero view".to_string(),
+                key: "F6".to_string(),
+                text: "See and fight as this hero. In it, V changes between first and third \
+                       person, and F6 comes back to the map."
+                    .to_string(),
+                note: String::new(),
+            });
         }
     }
 
@@ -3972,6 +4018,7 @@ mod tests {
             abilities: Default::default(),
             items: [None; 3],
             revive_secs: None,
+            view: false,
         };
         let data = HudData {
             grid: &grid,
@@ -4362,6 +4409,7 @@ mod tests {
                     abilities: Default::default(),
                     items: [None; 3],
                     revive_secs: None,
+                    view: false,
                 }),
                 groups: GroupBar {
                     army_button: true,
@@ -4418,6 +4466,46 @@ mod tests {
         assert!(fired.contains(&HudEvent::Ransom), "{fired:?}");
         assert!(!fired.iter().any(|e| matches!(e, HudEvent::Power(_))));
         assert!(hud.orders_open);
+    }
+
+    #[test]
+    fn the_hero_view_button_stands_on_the_panel_and_says_so() {
+        let screen = (1280, 720);
+        let hero = |view| Extras {
+            hero: Some(HeroPanel {
+                view,
+                name: "The Daimyo",
+                role: "hero",
+                color: [200, 60, 50],
+                level: 3,
+                hp: 212,
+                max_hp: 340,
+                xp: 0.4,
+                abilities: Default::default(),
+                items: [None; 3],
+                revive_secs: None,
+            }),
+            ..Extras::default()
+        };
+        let foot = HudLayout::new(screen).hero_foot();
+        let r = hero::view_button(foot).expect("there is room");
+        assert!(hero::panel_top(foot, true) == r.y && hero::panel_top(foot, false) > r.bottom());
+        let click = |hud: &mut Hud, view| {
+            let mut fired = Vec::new();
+            for (left_pressed, left_released) in [(true, false), (false, true)] {
+                let input = HudInput {
+                    mouse: (r.x + 20, r.y + 10),
+                    left_pressed,
+                    left_released,
+                    ..HudInput::default()
+                };
+                fired.extend(run_on(screen, hud, input, &[], hero(view)).0);
+            }
+            fired
+        };
+        let mut hud = Hud::default();
+        assert_eq!(click(&mut hud, true), vec![HudEvent::HeroView]);
+        assert!(!click(&mut Hud::default(), false).contains(&HudEvent::HeroView));
     }
 
     #[test]
@@ -5914,6 +6002,7 @@ mod tests {
                 None,
             ],
             revive_secs: None,
+            view: false,
         };
         let l = HudLayout::new(SCREEN);
         let cell = hero::item_cell(l.bar.y, 0);
@@ -6162,6 +6251,7 @@ mod tests {
             abilities: [ability("Rally", 2), ability("Banner", 0)],
             items: [Some(HeroItem::default()), None, None],
             revive_secs: None,
+            view: true,
         };
         // A hired regiment with everything there is to say about it.
         let hired = Selection {
@@ -6238,6 +6328,7 @@ mod tests {
                 hero: Some(HeroPanel {
                     name: "The Daimyo",
                     revive_secs: Some(75),
+                    view: false,
                     ..hero
                 }),
                 structure,

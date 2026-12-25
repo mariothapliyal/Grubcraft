@@ -51,7 +51,7 @@ const HERO_ABILITIES: &str = "Two, on keys {Slot5} and {Slot6}: the first ranks 
 /// Taking command of a hero from its own eye (docs/46-first-person-hero.md).
 /// Each line is one row of the hero's Overview card; the numbers are the
 /// simulation's (a test pins them).
-const FP_ENTER: &str = "Turn on Hero view (F6) in Settings. Select the hero, press F6. WASD walk, the mouse looks, Shift sprints, Space sidesteps";
+const FP_ENTER: &str = "Select the hero, press F6 (or its Hero view button). V swaps first and third person, the wheel sets how far back, F6 returns to the map. WASD walk, Shift sprints, Space sidesteps";
 const FP_BLOWS: &str = "Left button: tap for a light blow, hold 0.6 s and let go for a heavy one. Right button holds the guard up (pace halves)";
 const FP_STAMINA: &str = "100 points: a sprint drains 15 a second, a sidestep costs 30 and then waits 2 s, a winded hero under 20 walks. Resting refills it";
 const FP_ARMY: &str = "Hold Q for the wheel: Advance to my sight, Charge, Skirmish, Brace, Fall back, Run to me, Follow me, Hold here. E calls the army to you. Tab gives the mouse back";

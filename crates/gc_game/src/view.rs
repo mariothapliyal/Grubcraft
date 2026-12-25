@@ -93,6 +93,7 @@ impl Running {
         self.steer_in.reset();
         self.person_buttons_reset();
         self.person_lead = Vec2::ZERO;
+        self.person_lift = 0.0;
         // No carry of the view, damage marker or fall goes on past the
         // ride (the fallen hero stays, for its panel's revive timer).
         self.fx.reset_view();
@@ -155,10 +156,18 @@ impl Running {
         let heightmap = &self.heightmap;
         match (target, &mut self.ride) {
             (Some(target), Some(ride)) => {
-                ride.camera.update(dt, target, |p| ground_of(heightmap, p));
+                if ride.camera.is_in_person() {
+                    // Where his feet are drawn: in a ford, or up on a deck.
+                    let lift = self.person_lift;
+                    let feet = |p: Vec2| heightmap.drawn_height(p.x, p.y) + lift;
+                    ride.camera.update(dt, target, feet);
+                } else {
+                    ride.camera.update(dt, target, |p| ground_of(heightmap, p));
+                }
             }
             _ => self.leave_ride(),
         }
+        self.clear_boom(dt);
     }
 
     pub(crate) fn update_camera(&mut self, dt: f32) {

@@ -485,6 +485,7 @@ impl Running {
             predict,
             person_t,
             person_lead,
+            person_lift,
             fx,
             drill,
             parties,
@@ -670,6 +671,7 @@ impl Running {
         predict.reset();
         *person_t = None;
         *person_lead = Vec2::ZERO;
+        *person_lift = 0.0;
         fx.reset_match();
         *drill = None;
         *parties = sandbox_parties();
@@ -893,7 +895,7 @@ impl Running {
                 std::env::var("GC_FIGHT_MEN")
                     .unwrap_or_else(|_| "Katana Samurai,Yari Ashigaru".into()),
             ),
-            // `GC_FIGHT_FOES` names Ember units to face them instead.
+            // `GC_FIGHT_FOES` names units to face them instead.
             match std::env::var("GC_FIGHT_FOES") {
                 Ok(foes) => (gc_ui::lobby::Faction::EmberClans, foes),
                 Err(_) => (gc_ui::lobby::Faction::Brood, "Chitin Guard".into()),
@@ -901,9 +903,18 @@ impl Running {
         ];
         for (slot, (faction, men)) in setup.players.iter_mut().zip(sides) {
             slot.kind = gc_ui::lobby::SlotKind::Ai;
-            slot.faction = faction;
             let of = |n: &str| self.units.names.iter().position(|u| u == n);
             let men: Vec<u16> = men.split(',').filter_map(|n| Some(of(n)? as u16)).collect();
+            // The side is the first unit's own, if units were named.
+            let first = men
+                .first()
+                .and_then(|&u| self.units.factions.get(usize::from(u)));
+            slot.faction = match first {
+                Some(gc_ai::Faction::Brood) => gc_ui::lobby::Faction::Brood,
+                Some(gc_ai::Faction::Choir) => gc_ui::lobby::Faction::ShardChoir,
+                Some(gc_ai::Faction::Concord) => gc_ui::lobby::Faction::CarrionConcord,
+                _ => faction,
+            };
             slot.army = men.iter().copied().cycle().take(men.len().max(8)).collect();
         }
         Some(setup)

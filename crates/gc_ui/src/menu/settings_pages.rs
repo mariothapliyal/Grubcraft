@@ -210,9 +210,9 @@ pub const ROWS: [Row; 32] = [
     ),
     row(
         Page::Controls,
-        "take_command",
+        "hero_view",
         "Hero view (F6)",
-        "Lets F6 take command of a hero in first person.",
+        "F6 plays the selected hero; V swaps first and third person.",
     ),
     row(
         Page::Controls,
@@ -300,7 +300,7 @@ fn reset(s: &mut Settings, field: &str) {
         "smooth_camera" => s.smooth_camera = d.smooth_camera,
         "pan_speed" => s.pan_speed = d.pan_speed,
         "edge_scroll" => s.edge_scroll = d.edge_scroll,
-        "take_command" => s.take_command = d.take_command,
+        "hero_view" => s.hero_view = d.hero_view,
         "look_speed" => s.look_speed = d.look_speed,
         "look_invert_y" => s.look_invert_y = d.look_invert_y,
         "eye_fov" => s.eye_fov = d.eye_fov,
@@ -624,7 +624,7 @@ impl<N: Network> Menu<N> {
             "smooth_camera" => _ = ui.toggle(r, label, &mut s.smooth_camera),
             "pan_speed" => steps(ui, r, label, &mut s.pan_speed, &PAN_SPEEDS, percent),
             "edge_scroll" => _ = ui.toggle(r, label, &mut s.edge_scroll),
-            "take_command" => _ = ui.toggle(r, label, &mut s.take_command),
+            "hero_view" => _ = ui.toggle(r, label, &mut s.hero_view),
             "look_speed" => steps(ui, r, label, &mut s.look_speed, &LOOK_SPEEDS, percent),
             "look_invert_y" => _ = ui.toggle(r, label, &mut s.look_invert_y),
             "eye_fov" => steps(ui, r, label, &mut s.eye_fov, &EYE_FOVS, |v| {
@@ -694,7 +694,7 @@ mod tests {
             smooth_camera: false,
             pan_speed: 200,
             edge_scroll: false,
-            take_command: true,
+            hero_view: true,
             look_speed: 300,
             look_invert_y: true,
             eye_fov: 100,

@@ -403,6 +403,7 @@ impl App {
             person_down: [false; 3],
             person_t: None,
             person_lead: Vec2::ZERO,
+            person_lift: 0.0,
             fx: take_command::PersonFx::default(),
             heightmap,
             map_key: opts.map.is_none().then_some(first_key),

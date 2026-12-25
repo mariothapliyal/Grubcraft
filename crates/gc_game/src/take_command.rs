@@ -36,12 +36,11 @@ use crate::person_ranged::{self, Shots};
 use crate::selection::Picked;
 use crate::steer_input::{self, Button, Key};
 use crate::steer_predict;
+use crate::view_switch;
 use crate::{Ride, Running, TICK, drawn_position, from_fx_vec, fx_to_f32, fx_vec, to_fx};
 
 /// Radians the view turns for one raw mouse count at the standard speed.
 const LOOK_PER_COUNT: f32 = 0.0022;
-/// How high the eye sits, as a share of the model's height.
-const EYE_OF_HEIGHT: f32 = 0.9;
 /// The eye's height when the hero has no model to measure.
 const EYE_FALLBACK: f32 = 1.4;
 
@@ -83,6 +82,11 @@ pub(crate) struct PersonFx {
     pub eye_target: Option<RideTarget>,
     /// The hero's own volleys (a ranged hero's reload sweep and hit tell).
     pub shots: Shots,
+    /// The card of what the keys do.
+    pub card: view_switch::Card,
+    /// How far back the view last hung, in tiles (0: at the eye): the next
+    /// hero is seen from there too.
+    pub back: f32,
 }
 
 impl PersonFx {
@@ -106,8 +110,9 @@ impl PersonFx {
     }
 }
 
-/// The hint under the top edge, as short phrases that wrap into rows.
-const HINT: [&str; 11] = [
+/// What the keys do, under the view switch, as short phrases that wrap into
+/// rows. The switch has the keys that change the view.
+const HINT: [&str; 10] = [
     "WASD: walk",
     "Shift: sprint",
     "Space: sidestep",
@@ -116,10 +121,13 @@ const HINT: [&str; 11] = [
     "1 and 2: abilities (click to aim)",
     "Hold Q: army wheel",
     "E: to me",
-    "Wheel: third person",
+    "Wheel: nearer, farther",
     "Tab: orders",
-    "F6: leave",
 ];
+
+/// Under the switch once the keys are put away, and in the row under them.
+const KEYS_AWAY: &str = "H: show the keys";
+const KEYS_SHOWN: &str = "H: hide the keys";
 
 /// Said in the hint, on a row of its own, while a ranged hero's shot let go
 /// on the move is held back (the sim refuses shots on the move).
@@ -148,9 +156,10 @@ fn hint_rows(room: i32, notice: Option<&str>) -> Vec<String> {
 }
 
 /// How wide a hint row may be on a UI screen `screen_w` wide, with `pad`
-/// inside the panel and a margin of 4 at each edge.
+/// inside the panel and a margin of 4 at each edge: no more than a couple of
+/// short rows' worth, out of the way of the view.
 fn hint_room(screen_w: i32, pad: i32) -> i32 {
-    (screen_w - 2 * pad - 8).max(0)
+    (screen_w - 2 * pad - 8).clamp(0, 720)
 }
 
 /// Whether a mouse event is first person's: a press with the mouse grabbed
@@ -337,8 +346,8 @@ impl Running {
         if self.person_gated() {
             return self.refuse(REJOIN_NOTICE.into());
         }
-        if !self.menu.settings().take_command {
-            return self.refuse("Turn on Take command (preview) in Settings first.".into());
+        if !self.menu.settings().hero_view {
+            return self.refuse("Hero view (F6) is off: turn it on in Settings, Controls.".into());
         }
         self.director.stop();
         if !self.match_started || self.menu_open || self.showroom.is_some() || self.viewer.is_some()
@@ -353,6 +362,11 @@ impl Running {
         let Some(h) = self.hero_selected().or(any) else {
             return self.refuse("Select your hero first, then press F6.".into());
         };
+        self.enter_hero(h);
+    }
+
+    /// Put the view at the eye of the hero `h`.
+    pub(crate) fn enter_hero(&mut self, h: RegimentHandle) {
         let Some(r) = self.world.regiments.get(h) else {
             return;
         };
@@ -360,10 +374,12 @@ impl Running {
         let height = (self.units.models.get(r.unit as usize).copied().flatten())
             .zip(self.art.as_ref())
             .map_or(EYE_FALLBACK, |(model, art)| {
-                art.sizes[model].height * EYE_OF_HEIGHT
+                art.sizes[model].height * self.head_of_unit(r.unit).up
             });
         let fov = f32::from(self.menu.settings().eye_fov);
-        let camera = FollowCamera::in_person(target, height, fov, |p| self.ground_at(p));
+        let mut camera = FollowCamera::in_person(target, height, fov, |p| self.ground_at(p));
+        // As the last one was seen.
+        camera.set_back(self.fx.back);
         self.ride = Some(Ride {
             regiment: h,
             camera,
@@ -375,6 +391,7 @@ impl Running {
         self.predict.reset();
         self.person_t = None;
         self.person_lead = Vec2::ZERO;
+        self.person_lift = 0.0;
         self.fx.reset_view();
         self.fx.held = self.world.hero_of(h).map(|hero| (hero.owner, hero.unit));
         // A hero stood again is no longer the fallen one.
@@ -463,6 +480,7 @@ impl Running {
     pub fn person_pull_back(&mut self, notches: f32) {
         if let Some(ride) = &mut self.ride {
             ride.camera.pull_back(notches);
+            self.fx.back = ride.camera.back_goal();
         }
     }
 
@@ -568,12 +586,24 @@ impl Running {
             // the faction powers among them) and the modifiers are as ever,
             // on whatever keys the player has them.
             _ if passes(self.bound_code(code)) => false,
+            // First person and third.
+            KeyCode::KeyV => {
+                if fresh && let Some(ride) = &mut self.ride {
+                    ride.camera.flip();
+                    self.fx.back = ride.camera.back_goal();
+                }
+                true
+            }
+            KeyCode::KeyH => {
+                if fresh {
+                    self.fx.card.toggle();
+                }
+                true
+            }
             // Every other key is swallowed: no order may leave by accident.
             _ => {
                 if fresh {
-                    self.refuse(
-                        "Orders: Tab frees the mouse. F6 steps out of first person.".into(),
-                    );
+                    self.refuse("Orders: Tab frees the mouse. F6 goes back to the map.".into());
                 }
                 true
             }
@@ -1046,6 +1076,7 @@ impl Running {
             }
         }
         self.fx.markers.step(dt);
+        self.fx.card.step(dt);
         if walking {
             for _ in 0..frame.footfalls {
                 self.person_sound(PersonSound::Footfall {
@@ -1290,8 +1321,18 @@ impl Running {
         }
         let pad = 8;
         let gap = 4;
+        let third = (self.ride.as_ref()).is_some_and(|r| r.camera.wants_third_person());
+        view_switch::draw(&mut self.hud.draw, screen.0, third);
         let notice = (self.steer_in.stand_still_hint()).then_some(STAND_STILL);
-        let lines = hint_rows(hint_room(screen.0, pad), notice);
+        let lines = if self.fx.card.open() {
+            let mut rows = hint_rows(hint_room(screen.0, pad), notice);
+            rows.push(KEYS_SHOWN.to_string());
+            rows
+        } else {
+            (notice.into_iter().chain([KEYS_AWAY]))
+                .map(str::to_string)
+                .collect()
+        };
         let w = lines
             .iter()
             .map(|t| gc_ui::draw::text_width(t, 1))
@@ -1301,7 +1342,7 @@ impl Running {
         let rows = lines.len() as i32;
         let panel = Rect::new(
             (screen.0 - w) / 2 - pad,
-            12,
+            view_switch::TOP + view_switch::HEIGHT + 10,
             w + 2 * pad,
             rows * h + (rows - 1) * gap + pad,
         );
