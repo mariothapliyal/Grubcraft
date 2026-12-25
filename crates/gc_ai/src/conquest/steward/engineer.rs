@@ -27,7 +27,7 @@
 //! enemy's are the Marshal's.
 
 use gc_sim::drawn::{DrawnPath, STANDARD};
-use gc_sim::structures::{GATE, GROWN, NEEDS_POWER, Refusal, Role, StructureHandle};
+use gc_sim::structures::{GATE, GROWN, LINE, NEEDS_POWER, Refusal, Role, StructureHandle};
 use gc_sim::walls::WallTile;
 use gc_sim::{BuildingId, Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
@@ -555,6 +555,9 @@ impl Steward {
                 k += 1;
                 continue;
             }
+            if !grown && hands_full(s, look) {
+                return None;
+            }
             let line = p.line;
             let tiles = (s.world.line_fits(s.party, wall.id, &line)).unwrap_or_default();
             let crowded = |t: &WallTile| t.fits == Err(Refusal::Crowded);
@@ -625,6 +628,9 @@ impl Steward {
             .kit
             .building(raise.to)
             .is_some_and(|b| b.stats.flags & GROWN != 0);
+        if !grown && hands_full(s, look) {
+            return None;
+        }
         let worker = self.hands(s, look, grown, tile)?;
         self.engineer.raised += 1;
         let order = Command::RaiseWall {
@@ -1482,6 +1488,17 @@ pub(super) fn banks(s: &Sense, wet: Vec2, dir: Vec2) -> Option<Line> {
         .map(|d| wet + dir * d as f32)
         .find(|&p| deep(p))?;
     Some((tile(back), tile(on)))
+}
+
+/// Whether as many workers build its town's walls as may at a time: the
+/// Concord has only three or four, who dig its Marrow too, and the walls
+/// kept them all from it for ten minutes.
+fn hands_full(s: &Sense, look: &Look) -> bool {
+    let wall = |h| (look.mine.iter()).any(|m| m.view.handle == h && m.stats.flags & LINE != 0);
+    let building = (look.workers.iter())
+        .filter(|w| s.world.building_target(w.handle).is_some_and(wall))
+        .count();
+    building >= (look.workers.len() / 4).max(1)
 }
 
 #[cfg(test)]
