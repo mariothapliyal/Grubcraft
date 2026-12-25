@@ -14,26 +14,12 @@ const SLICE: usize = 32 << 20;
 /// waiting (logged: the staging is then freed a frame or two later).
 const SLICE_WAIT: Duration = Duration::from_secs(10);
 
-/// What a copy to a texture must start at a multiple of in its buffer
-/// (Direct3D 12's `D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT`).
-const PLACED_AT: usize = 512;
-
 /// Writes to the GPU that keep at most about [`SLICE`] bytes staged; what
 /// is left is handed over when it is dropped.
 pub(crate) struct Uploader<'a> {
     pub device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
     staged: usize,
-    texels: Option<Texels>,
-}
-
-/// Texture writes gathered in one buffer. The maps of all the art are some
-/// ten thousand of them, and [`wgpu::Queue::write_texture`] makes a buffer
-/// for each.
-struct Texels {
-    buffer: wgpu::Buffer,
-    used: usize,
-    copies: wgpu::CommandEncoder,
 }
 
 impl<'a> Uploader<'a> {
@@ -42,7 +28,6 @@ impl<'a> Uploader<'a> {
             device,
             queue,
             staged: 0,
-            texels: None,
         }
     }
 
@@ -56,11 +41,7 @@ impl<'a> Uploader<'a> {
 
     /// Submit what is staged and wait for the GPU, which frees the staging.
     fn hand_over(&mut self) {
-        let copies = self.texels.take().map(|texels| {
-            texels.buffer.unmap();
-            texels.copies.finish()
-        });
-        let index = self.queue.submit(copies);
+        let index = self.queue.submit([]);
         let wait = wgpu::PollType::Wait {
             submission_index: Some(index),
             timeout: Some(SLICE_WAIT),
@@ -100,9 +81,8 @@ impl<'a> Uploader<'a> {
         buffer
     }
 
-    /// [`wgpu::Queue::write_texture`], gathered: it is done at the next
-    /// submit, so nothing may draw with the texture before this is dropped.
-    /// `layout` starts at the start of `data`.
+    /// [`wgpu::Queue::write_texture`], counted as wgpu stages it: each row
+    /// padded to 256 bytes.
     pub fn texture(
         &mut self,
         to: wgpu::TexelCopyTextureInfo<'_>,
@@ -110,54 +90,13 @@ impl<'a> Uploader<'a> {
         layout: wgpu::TexelCopyBufferLayout,
         size: wgpu::Extent3d,
     ) {
-        let row = layout.bytes_per_row.map_or(data.len(), |row| row as usize);
-        // Each row takes a multiple of 256 bytes.
-        let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
-        let len = data.len().div_ceil(row.max(1)) * padded;
-        if len > SLICE {
-            self.queue.write_texture(to, data, layout, size);
-            self.count(len);
-            return;
-        }
-        if (self.texels.as_ref()).is_some_and(|t| t.used + len > SLICE) {
-            self.hand_over();
-        }
-        let texels = self.texels.get_or_insert_with(|| Texels {
-            buffer: self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("texels to upload"),
-                size: SLICE as u64,
-                usage: wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: true,
-            }),
-            used: 0,
-            copies: (self.device).create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("texture uploads"),
-            }),
+        self.queue.write_texture(to, data, layout, size);
+        let staged = layout.bytes_per_row.map_or(data.len(), |row| {
+            let row = row as usize;
+            data.len() / row.max(1)
+                * row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize)
         });
-        let at = texels.used;
-        {
-            let mut mapped = (texels.buffer)
-                .get_mapped_range_mut(at as u64..(at + len) as u64)
-                .expect("the rest of a mapped buffer");
-            for (k, bytes) in data.chunks(row.max(1)).enumerate() {
-                let from = k * padded;
-                (mapped.slice(from..from + bytes.len())).copy_from_slice(bytes);
-            }
-        }
-        texels.copies.copy_buffer_to_texture(
-            wgpu::TexelCopyBufferInfo {
-                buffer: &texels.buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: at as u64,
-                    bytes_per_row: Some(padded as u32),
-                    rows_per_image: layout.rows_per_image,
-                },
-            },
-            to,
-            size,
-        );
-        texels.used = (at + len).next_multiple_of(PLACED_AT);
-        self.count(len);
+        self.count(staged);
     }
 }
 
