@@ -267,6 +267,7 @@ pub fn stuff(faction: Option<Faction>, armour: Armour) -> Stuff {
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
     pub handle: StructureHandle,
+    pub building: gc_sim::BuildingId,
     /// The corners of its walls on the map, in tiles.
     pub min: Vec2,
     pub max: Vec2,
@@ -487,10 +488,28 @@ struct Fall {
     topple: Option<Vec2>,
 }
 
+/// A fallen building, for the game to draw in pieces.
+#[derive(Clone, Copy, Debug)]
+pub struct Wreckage<'a> {
+    pub look: &'a Look,
+    /// Seconds since it gave way (less than 0 while its last shot flies).
+    pub age: f32,
+    /// The way it was knocked over, if it was.
+    pub way: Option<Vec2>,
+    /// How far what is left has sunk into the ground, 0 to 1.
+    pub sunk: f32,
+    /// Whether it is a wall whose neighbour in the line is down too.
+    pub in_a_row: bool,
+    pub seed: u32,
+}
+
 /// A fallen building's model, sinking, for the game to draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sinking {
+    pub building: gc_sim::BuildingId,
     pub model: usize,
+    /// Whether it has given way yet (its last shot has landed).
+    pub going: bool,
     pub pos: Vec2,
     /// The way the model faces, as it did standing.
     pub facing: Vec2,
@@ -924,6 +943,15 @@ impl Siege {
         }
     }
 
+    /// A drawn wall's run faces `facing`, as its line joins it up.
+    pub fn stands(&mut self, structure: StructureHandle, facing: Vec2) {
+        if let Some(Some(l)) = self.looks.get_mut(structure.index as usize)
+            && l.handle == structure
+        {
+            l.facing = facing;
+        }
+    }
+
     /// Building `structure` is gone unseen: drop it without a show.
     pub fn forget(&mut self, structure: StructureHandle) {
         if let Some(l) = self.looks.get_mut(structure.index as usize) {
@@ -1310,9 +1338,12 @@ impl Siege {
             let model = f.look.model?;
             // Standing until its last shot lands.
             let t = ((now - f.born) / COLLAPSE_SECONDS).max(0.0);
-            if t >= 1.0 {
+            // A wall knocked over lies where it fell, half in the ground.
+            let lies = f.look.role == Role::Wall && gc_render::Renderer::realistic();
+            if t >= 1.0 && !lies {
                 return None;
             }
+            let t = t.min(1.0);
             // Slow to give, then gone in a rush, shuddering as it goes. A
             // toppling one tips over first (slowly, then faster) and sinks
             // when it nearly lies.
@@ -1327,18 +1358,53 @@ impl Siege {
                 }
                 None => (smooth(t), 0.0),
             };
+            let sunk = self.sunk(f);
             let going = if now < f.born { 0.0 } else { 1.0 - t };
             let shudder = (now * 41.0).sin() * 0.06 * going;
             let across = Vec2::new((now * 37.0).cos(), (now * 29.0).sin()) * shudder;
             Some(Sinking {
+                building: f.look.building,
                 model,
+                going: now >= f.born,
                 pos: f.look.centre() + across,
                 facing: f.look.facing,
-                lift: f.look.lift - f.look.top * 1.05 * down,
+                lift: f.look.lift
+                    - if lies {
+                        0.08 + sunk
+                    } else {
+                        f.look.top * 1.05 * down
+                    },
                 colour: f.look.colour,
                 tip,
                 way: f.topple.unwrap_or(Vec2::ZERO),
             })
+        })
+    }
+
+    /// How far what is left of `f` has sunk into the ground, 0 to 1.
+    fn sunk(&self, f: &Fall) -> f32 {
+        let left = f.born + COLLAPSE_SECONDS + RUBBLE_SECONDS - self.time;
+        (1.0 - left / RUBBLE_SINK).clamp(0.0, 1.0)
+    }
+
+    /// Every building down or coming down, for the ones that break into
+    /// pieces of their own (`wreck.rs`).
+    pub fn wreckage(&self) -> impl Iterator<Item = Wreckage<'_>> + '_ {
+        self.falls.iter().map(|f| {
+            let age = self.time - f.born;
+            let in_a_row = f.look.role == Role::Wall
+                && self.falls.iter().any(|o| {
+                    let apart = o.look.centre().distance(f.look.centre());
+                    o.look.role == Role::Wall && (0.1..1.6).contains(&apart)
+                });
+            Wreckage {
+                in_a_row,
+                look: &f.look,
+                age,
+                way: f.topple,
+                sunk: self.sunk(f),
+                seed: f.seed,
+            }
         })
     }
 
@@ -1417,7 +1483,11 @@ impl Siege {
             });
         }
         for f in &self.falls {
-            self.rubble(f, out);
+            // (What it broke into lies there instead.)
+            let own = (art.as_ref()).and_then(|a| a.wrecks.of(f.look.building));
+            if own.is_none() {
+                self.rubble(f, out);
+            }
         }
         out.truncate(limit);
     }
@@ -1530,6 +1600,7 @@ mod tests {
     fn look(h: StructureHandle, hp: f32) -> Look {
         Look {
             handle: h,
+            building: 0,
             min: Vec2::new(10.0, 10.0),
             max: Vec2::new(14.0, 13.0),
             base: 0.0,

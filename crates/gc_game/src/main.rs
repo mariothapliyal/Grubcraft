@@ -357,6 +357,7 @@ mod viewer;
 mod wall_kit;
 mod wall_lines;
 mod wall_tool;
+mod wreck;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
