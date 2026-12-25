@@ -569,13 +569,13 @@ fn draw_arrow(draw: &mut DrawList, x: i32, y: i32) {
     draw.rect(Rect::new(x - 2, y - 17, 4, 9), theme::WELD_HI);
 }
 
-/// A pulsing ring of stitches of radius `r` round `(x, y)`, with an arrow
+/// A pulsing dotted ring of radius `r` round `(x, y)`, with an arrow
 /// over it.
 fn draw_ring(draw: &mut DrawList, x: i32, y: i32, r: i32, ms: u64) {
     let r = r + pulse(ms);
-    const STITCHES: i32 = 32;
-    for k in 0..STITCHES {
-        let a = k as f32 / STITCHES as f32 * std::f32::consts::TAU;
+    const DOTS: i32 = 32;
+    for k in 0..DOTS {
+        let a = k as f32 / DOTS as f32 * std::f32::consts::TAU;
         let (px, py) = (
             x + (a.cos() * r as f32).round() as i32,
             y + (a.sin() * r as f32).round() as i32,

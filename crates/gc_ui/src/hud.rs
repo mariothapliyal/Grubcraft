@@ -3,8 +3,8 @@
 //! bar.
 //! Docs: docs/08-ui-ux.md#screen-layout-1080p-reference.
 //!
-//! The look is a Bayeux tapestry: linen cloth, ink outlines and stitched
-//! borders in madder, woad, weld and wode wool (docs/08-ui-ux.md#visual-style).
+//! The look is dark leather and iron: dark leather panels in worn bronze
+//! frames, pale text, gold titles and metal buttons (docs/08-ui-ux.md#visual-style).
 //!
 //! Like the menus this knows nothing about the GPU or the simulation. Each
 //! frame the game describes what to show ([`HudData`]) and what the mouse

@@ -355,7 +355,7 @@ const PREVIEWS_KEPT: usize = 20;
 /// The height of the main menu's update line.
 const UPDATE_STRIP_H: i32 = 44;
 
-/// The main menu's update line, on a strip of cloth under its panel (`main`):
+/// The main menu's update line, on a strip under its panel (`main`):
 /// what the updater says, with Update, Restart now or Try again beside it.
 /// The action of a clicked button. With an `unfinished` match, it says what
 /// updating may cost.

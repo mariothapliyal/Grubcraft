@@ -261,7 +261,7 @@ mod tests {
         assert!(look(u32::from('a'), &parts).is_none());
         assert!(look(0x001F_0000, &parts).is_none());
         assert!(look(u32::MAX, &parts).is_none());
-        let (kind, at, more) = look(17 << 21 | FIRST + ICON, &parts).unwrap();
+        let (kind, at, more) = look((17 << 21) | (FIRST + ICON), &parts).unwrap();
         assert_eq!((kind, at, more[0]), (SHAPES + ICON, [96, 96], 96));
         let (kind, _, more) = look(9 << 21 | FIRST, &parts).unwrap();
         assert_eq!((kind, more[0]), (SHAPES, 9));

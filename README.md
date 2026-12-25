@@ -63,7 +63,7 @@ To measure memory on your machine: `cargo run --release -p gc_game -- --frames 6
 | `crates/gc_audio` | Sound: ADPCM bank, 32-voice mixer, lock-free command queue, `cpal` output |
 | `crates/gc_platform` | Memory accounting and OS process stats |
 | `crates/gc_render` | wgpu renderer (Metal, DirectX 12, Vulkan) |
-| `crates/gc_type` | The two interface typefaces (Grenze and Fira Sans Condensed), with their licences, for `gc_ui` and `gc_render` |
+| `crates/gc_type` | The two interface typefaces (Cormorant SC and Fira Sans Condensed), with their licences, for `gc_ui` and `gc_render` |
 | `crates/gc_ui` | Menus, lobby, settings, the Guide and the battle HUD (immediate-mode UI, no GPU code) |
 | `crates/gc_net` | LAN play: UDP transport, finding games on the network, join codes, the lobby protocol and host-sequenced lockstep turns |
 | `crates/gc_ai` | Computer players for Field Battle and Conquest: battle tactics, difficulty levels, personalities and the Conquest minds; they read the sim and send ordinary commands |

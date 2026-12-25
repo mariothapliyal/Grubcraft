@@ -712,7 +712,7 @@ fn faded(c: Color, solid: f32) -> Color {
     [c[0], c[1], c[2], (f32::from(c[3]) * solid) as u8]
 }
 
-/// A linen card with an ink edge.
+/// A dark leather card in a thin frame.
 fn panel(draw: &mut DrawList, r: Rect, solid: f32) {
     draw.rect(
         Rect::new(r.x + 2, r.y + 2, r.w, r.h),

@@ -222,8 +222,8 @@ impl Gains {
             self.slots.rotate_right(1);
             self.slots[0] = [0; 2];
         }
-        for i in 0..2 {
-            self.slots[0][i] += have[i].saturating_sub(self.had[i]);
+        for (slot, (now, had)) in self.slots[0].iter_mut().zip(have.iter().zip(self.had)) {
+            *slot += now.saturating_sub(had);
         }
         (self.tick, self.had) = (tick, have);
     }
@@ -2953,7 +2953,7 @@ impl PlaceView<'_> {
     }
 }
 
-/// A faction's colour on the Place panel: the tapestry dyes.
+/// A faction's colour on the Place panel: one each.
 fn faction_dye(f: gc_ai::Faction) -> [u8; 3] {
     let [r, g, b, _] = match f {
         gc_ai::Faction::EmberClans => gc_ui::ui::theme::MADDER,

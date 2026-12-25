@@ -300,7 +300,7 @@ fn radians_of(a: Angle) -> f32 {
     f32::from(a.0) / 65536.0 * std::f32::consts::TAU
 }
 
-/// A linen line in the middle of the screen, `top` pixels down.
+/// A line in the middle of the screen, `top` pixels down.
 fn draw_hint_at(draw: &mut gc_ui::DrawList, screen: (i32, i32), line: &str, top: i32) {
     let line = gc_ui::draw::fit(line, 1, screen.0 - 32);
     let w = gc_ui::draw::text_width(&line, 1) + 16;

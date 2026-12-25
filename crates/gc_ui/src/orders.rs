@@ -183,7 +183,7 @@ impl Orders {
     }
 }
 
-/// The small order picture tab: linen with an ink border, the order's
+/// The small order picture tab: dark leather with a thin frame, the order's
 /// icon inside. Used on the army cards and over banners in the world.
 pub fn draw_tab(draw: &mut DrawList, tab: Rect, order: Order) {
     draw.rect(tab, raised());

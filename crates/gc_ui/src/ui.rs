@@ -1021,7 +1021,7 @@ mod tests {
         let r = Rect::new(60, 60, 400, 300);
         ui.panel(r);
         let quads = &ui.draw.quads;
-        assert!(quads.iter().any(|q| q.is_filled()));
+        assert!(quads.iter().any(super::super::draw::Quad::is_filled));
         for q in quads.iter().filter(|q| !q.is_soft()) {
             let at = Rect::new(
                 q.pos[0].into(),

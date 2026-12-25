@@ -1,6 +1,6 @@
 //! The control-group bar over the command bar's left end: a button for the
 //! whole army, then a tab for each filled group with its number, the picture
-//! of its commonest type, how many it holds, a health line, a madder edge
+//! of its commonest type, how many it holds, a health line, a red edge
 //! while it fights and a lock when it is an army. Docs:
 //! docs/08-ui-ux.md#screen-layout-1080p-reference.
 

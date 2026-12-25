@@ -1,4 +1,4 @@
-//! The Place panel (Sandbox): a linen cloth over the battlefield that lists
+//! The Place panel (Sandbox): a dark leather panel over the battlefield that lists
 //! the regiment types the sandbox can put down, a row of the sandbox's sides,
 //! and the roster troops it cannot place yet, greyed with the reason.
 //! Docs: docs/08-ui-ux.md#the-place-panel.
