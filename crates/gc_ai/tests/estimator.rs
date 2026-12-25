@@ -128,7 +128,7 @@ fn fight(seed: u64) -> Battle {
         }
         world.tick(&out);
         if let Some(v) = world.verdict() {
-            winner = Some(v.holder);
+            winner = v.winner();
             break;
         }
     }

@@ -266,16 +266,17 @@ fn coming_into_sight_is_no_ambush() {
 }
 
 #[test]
-fn sight_is_drawn_as_circles_round_a_side() {
+fn a_side_looks_round_from_its_regiments_and_buildings() {
     let mut w = fogged();
     spawn(&mut w, 0, 20, 64);
     put_up(&mut w, 0, HOUSE, 30, 30);
     spawn(&mut w, 1, 110, 64);
-    let mut circles = Vec::new();
-    w.sight(0, &mut circles);
-    assert_eq!(circles.len(), 2);
-    assert!(circles.iter().all(|&(_, r)| r > Role::Housing.sight()));
-    assert!(circles[0].1 > SIGHT);
+    let mut looks = Vec::new();
+    w.looks(0, &mut looks);
+    assert_eq!(looks.len(), 2);
+    assert!(looks.iter().all(|l| l.reach > Role::Housing.sight()));
+    assert!(looks[0].reach > SIGHT);
+    assert!(looks[1].eyes > looks[0].eyes, "a house looks out higher up");
 }
 
 #[test]
@@ -316,9 +317,9 @@ fn a_flyer_sees_further_than_the_rest() {
     run(&mut w, 2 * SIGHT_EVERY);
     assert!(w.sees(0, theirs) && seen_by(&w, hall, 0));
     assert!(!w.sees(1, high), "and isn't seen back");
-    let mut circles = Vec::new();
-    w.sight(0, &mut circles);
-    assert!(circles[0].1 > gc_sim::tricks::HIGH_SIGHT);
+    let mut looks = Vec::new();
+    w.looks(0, &mut looks);
+    assert!(looks[0].reach > gc_sim::tricks::HIGH_SIGHT);
 }
 
 #[test]

@@ -22,17 +22,17 @@ Abilities are listed as **Name** · kind · cooldown · range · radius · durat
 
 ## Classes and counters
 
-*The counters are planned, not built: no rule applies them, and the Guide does not show them. Class changes only the damage done to buildings. Unit abilities below are design unless the roster marks them `built: Some(Rule)`; [quick reference, section 8](quick-reference.md#8-built-vs-not-yet-built) lists which. The Guide and Unit viewer show the rest as Planned.*
+*Who beats whom is built (2026-12-25), by what a regiment carries rather than by its class: see [05 · Combat](05-combat.md#counters-soft-rock-paper-scissors). Class changes only the damage done to buildings. Unit abilities below are design unless the roster marks them `built: Some(Rule)`; [quick reference, section 8](quick-reference.md#8-built-vs-not-yet-built) lists which. The Guide and Unit viewer show the rest as Planned.*
 
-Every unit has one **class**. Class drives soft counters (the [counters table](05-combat.md#counters-soft-rock-paper-scissors) in 05) and the supply rule.
+Every unit has one **class**. Class drives the damage done to buildings and the supply rule.
 
 | Class | What it is | Supply |
 |---|---|---|
 | Worker | Gathers and builds | 1 |
-| Light | Fast, fragile infantry and swarms | 2 to 3 |
-| Spear | Spear and pike lines, anti-cavalry | 3 to 4 |
+| Light | Fast, fragile infantry and swarms | 3 to 4 |
+| Spear | Spear and pike lines, anti-cavalry | 4 to 5 |
 | Heavy | Armoured and elite infantry | 4 to 5 |
-| Ranged | Archers, crossbows, beams, acid | 3 to 4 |
+| Ranged | Archers, crossbows, beams, acid | 4 |
 | Cavalry | Riders and fast shock units | 5 |
 | Air | Flying regiments | 3 |
 | Artillery | Long-range area fire | 4 |
@@ -43,20 +43,30 @@ Every unit has one **class**. Class drives soft counters (the [counters table](0
 
 Summoned units use no supply.
 
-**Counter multipliers** (proposed): damage a regiment of the row class deals to the column class. Unlisted pairs are ×1.0. Every value sits between 0.7 and 1.5, so the "wrong" army can still win from a good position.
+<a id="balance-rules"></a>
+### Balance rules
 
-| Attacker ↓ / Target → | Light | Spear | Heavy | Ranged | Cavalry | Air | Artillery / Siege | Monster | Worker |
-|---|---|---|---|---|---|---|---|---|---|
-| Light | | | 0.8 | 1.2 | | | 1.3 | | 1.2 |
-| Spear | | | 0.8 | | 1.5 | | | 1.2 | |
-| Heavy | 1.4 | 1.2 | | | | | | 0.8 | |
-| Ranged | 1.2 | 1.2 | 1.2 | | 0.8 | | | 1.3 | |
-| Cavalry | | 0.7 | | 1.4 | | | 1.5 | | 1.3 |
-| Air | | | | 1.2 | | | 1.5 | | 1.5 |
-| Artillery | 1.3 | 1.3 | 1.3 | | 0.7 | | | | |
-| Monster | 1.4 | 1.2 | 1.2 | 1.2 | | | | | |
+Since 2026-12-25 (approved by Mario) numbers follow five plain rules, not win rates:
 
-Heroes take and deal ×1.0 against everything. Siege units deal ×3.0 to Fortified structures (a separate rule from these counters).
+1. **You get what you pay for.** Equal money makes an even fight. One Marrow counts as two Grub.
+2. **Same job, same price, in every faction.** Swarms are the one exception: cheaper and weaker.
+3. **Every fighter has something it beats**, by 50% more damage ([05 · Combat](05-combat.md#counters-soft-rock-paper-scissors)).
+4. **Siege weapons are for walls and buildings**: hard to kill and poor against troops.
+5. **No hidden prices.** Field Battles use Conquest's prices.
+
+| Job | Price (Grub / Marrow) | Supply |
+|---|---|---|
+| Swarm | 90 | 3 |
+| Spears and basic foot | 120 | 4 |
+| Glass foot, shooters | 150 | 4 |
+| Horse | 180 / 40 | 5 |
+| Heavy foot | 220 / 40 | 5 |
+| Artillery | 150 / 60 | 4 |
+| Monsters | 300 / 150 | 6 |
+
+A Brood evolution is paid on top of what it grew from: Spitters 30 / 15 and Burrowers 60 / 15 (from Skitterlings), Mantid Reapers and Shellbacks 100 / 40 (from a Chitin Guard). Flying units still walk, so their numbers wait until they fly.
+
+To check a number, fight every regiment against every other at equal cost: `cargo test --release -p gc_game duel_table -- --ignored --nocapture` (`gc_game/src/duels.rs`; `DUEL_SET` tries numbers without touching the rosters). The [balance tournament](#balance-tournament) is only a check that whole matches hold up. With these rules, 384 Conquest games a set at Veteran gave the Clans 109 wins of 192, the Brood 103, the Choir 79 and the Concord 90, with one pair outside the band (the Choir against the Concord on grown Medium land, 25%).
 
 ## Shared rules
 
@@ -78,14 +88,14 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Hands | 1 | Worker | 50 / 0 | 1 | 12 | Clan Hall | 1 × 20 | 1 | 3.0 | 180 | 1.0 / 1.0 | 5 / 5 / 2 | 0 | — | |
 | Yari Ashigaru | 1 | Spear | 120 / 0 | 4 | 22 | Dojo | 28 × 9 | 8 | 3.0 | 60 | 0.75 / 0.85 | 25 / 45 / 2 | 20 | 60 | |
-| Yumi Ashigaru | 1 | Ranged | 130 / 0 | 3 | 22 | Dojo | 16 × 8 | 8 | 3.0 | 70 | 0.8 / 1.0 | 15 / 20 / 2 | 5 | 50 | 30, 4, 4.0 s, 32% |
-| Battering Ram | 1 | Siege | 100 / 0 | 4 | 25 | Ember Workshop | 1 × 300 | 1 | 2.0 | 45 | 1.5 / 3.0 | 20 / 10 / 40 | 0 | 50 | |
-| Katana Samurai | 2 | Heavy | 160 / 40 | 5 | 30 | Dojo | 16 × 14 | 8 | 3.0 | 75 | 0.8 / 0.9 | 50 / 45 / 5 | 30 | 80 | |
-| Mounted Samurai | 2 | Cavalry | 180 / 40 | 5 | 32 | Stables | 8 × 30 | 4 | 6.5 | 140 | 1.4 / 2.0 | 40 / 30 / 6 | 80 | 70 | |
-| Yabusame Riders (new) | 2 | Cavalry | 170 / 40 | 5 | 30 | Stables | 8 × 22 | 4 | 6.0 | 140 | 1.4 / 2.0 | 30 / 25 / 3 | 20 | 60 | 24, 4, 3.5 s, 30% |
-| Ember Rocket Cart | 2 | Artillery | 150 / 60 | 4 | 35 | Ember Workshop | 4 × 25 | 4 | 2.0 | 40 | 2.5 / 2.5 | 5 / 10 / 2 | 0 | 45 | 60, 12, 10.0 s, 20% |
+| Yumi Ashigaru | 1 | Ranged | 150 / 0 | 4 | 22 | Dojo | 16 × 9 | 8 | 3.0 | 70 | 0.8 / 1.0 | 15 / 20 / 2 | 5 | 50 | 30, 4, 4.0 s, 35% |
+| Battering Ram | 1 | Siege | 100 / 0 | 4 | 25 | Ember Workshop | 1 × 600 | 1 | 2.0 | 45 | 1.5 / 3.0 | 20 / 10 / 40 | 0 | 50 | |
+| Katana Samurai | 2 | Heavy | 220 / 40 | 5 | 30 | Dojo | 16 × 13 | 8 | 3.0 | 75 | 0.8 / 0.9 | 42 / 45 / 5 | 30 | 80 | |
+| Mounted Samurai | 2 | Cavalry | 180 / 40 | 5 | 32 | Stables | 8 × 35 | 4 | 6.5 | 140 | 1.4 / 2.0 | 48 / 30 / 6 | 80 | 70 | |
+| Yabusame Riders (new) | 2 | Cavalry | 180 / 40 | 5 | 30 | Stables | 8 × 35 | 4 | 6.0 | 140 | 1.4 / 2.0 | 30 / 25 / 3 | 20 | 60 | 24, 5, 3.5 s, 45% |
+| Ember Rocket Cart | 2 | Artillery | 150 / 60 | 4 | 35 | Ember Workshop | 4 × 75 | 4 | 2.0 | 40 | 2.5 / 2.5 | 5 / 10 / 2 | 0 | 45 | 60, 24, 10.0 s, 45% |
 | War Kite | 2 | Air | 140 / 40 | 3 | 28 | Kite Loft | 4 × 18 | 4 | 7.0 | 120 | 2.0 / 2.0 | 20 / 15 / 2 | 0 | 50 | 6, 5, 6.0 s, 50% |
-| Oni-Bound | 3 | Monster | 250 / 150 | 6 | 50 | Ancestor Shrine | 1 × 520 | 1 | 2.75 | 90 | 3.0 / 3.0 | 60 / 40 / 32 | 40 | 90 | |
+| Oni-Bound | 3 | Monster | 300 / 150 | 6 | 50 | Ancestor Shrine | 1 × 520 | 1 | 2.75 | 90 | 3.0 / 3.0 | 60 / 40 / 32 | 40 | 90 | |
 
 **Summoned**
 
@@ -108,7 +118,7 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
   - *Flags: anti-air.*
 - **Battering Ram**
   - **Siege Engine** · passive — Its blows only harm structures (×3.0 against Fortified). [ModifyStat]
-  - **Covered Roof** · passive — Takes 50% less damage from ranged volleys. [ModifyStat]
+  - **Stout Frame** · passive — Arrows do a fifth to it and soldiers' blades half, and it never routs. [ModifyStat]
   - *Flags: siege only.*
 - **Katana Samurai**
   - **Kiai** · autocast · 45 s · radius 6 — A battle shout as they meet the enemy, by themselves, at most every 45 s: enemy regiments within 6 tiles lose 12 morale; the samurai gain 5. [AreaPulse, ModifyMorale]
@@ -119,12 +129,14 @@ Disciplined spear lines, elite samurai, shock cavalry, fire from above. **Format
 - **Yabusame Riders** (new)
   - **Parthian Shot** · passive — Can loose volleys while moving, at 75% accuracy; skirmishes by default (the Skirmish order is built since 2026-11-20; this ability, shooting on the move, is not yet). [ModifyStat]
 - **Ember Rocket Cart**
+  - **Stout Frame** · passive — Arrows do a fifth to it and soldiers' blades half, and it never routs. [ModifyStat]
   - **Rocket Salvo** · passive — Each volley also bursts at half strength on every other regiment within 3 tiles of where it lands, friends too. Cannot fire at regiments closer than 10 tiles. [Damage, AreaPulse]
   - **Screaming Fire** · passive — Regiments hit lose 4 extra morale per salvo. [ModifyMorale]
   - *Flags: friendly fire. Cannot fire at targets closer than 10 tiles (proposed min range).*
 - **War Kite**
   - **Fire Pots** · passive — Its drops set structures burning (3 damage a second for 5 s). [ApplyStatus]
   - **High Watch** · passive — In fog of war it sees 44 tiles instead of the usual 32. [Reveal]
+  - **Scout** · passive — Spots regiments hidden in woods, tall grass or the dark from twice as far as others do. [Reveal]
   - *Flags: flying, anti-air.*
 - **Oni-Bound**
   - **Terror** · aura · radius 10 — Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10. [ModifyMorale]
@@ -183,16 +195,16 @@ A swarm that changes shape mid-battle and feeds on the dead. **Metamorphosis** (
 | Unit | T | Class | Cost | Sup | Time | From | Models × HP | Files | Speed | Turn | Spacing | Atk / Def / Dmg | Chg | Mor | Ranged |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Gnawer | 1 | Worker | 50 / 0 | 1 | 12 | Hive | 1 × 18 | 1 | 3.25 | 180 | 1.0 / 1.0 | 5 / 5 / 2 | 0 | — | |
-| Skitterlings | 1 | Light | 65 / 0 | 3 | 13 | Hatchery Pit | 32 × 6 | 8 | 4.0 | 120 | 0.8 / 0.8 | 46 / 22 / 3 | 40 | 60 | |
-| Chitin Guard | 1 | Heavy | 90 / 0 | 4 | 22 | Hatchery Pit | 12 × 12 | 6 | 2.75 | 70 | 0.9 / 1.0 | 24 / 45 / 4 | 15 | 60 | |
+| Skitterlings | 1 | Light | 90 / 0 | 3 | 13 | Hatchery Pit | 32 × 5 | 8 | 4.0 | 120 | 0.8 / 0.8 | 34 / 22 / 3 | 40 | 60 | |
+| Chitin Guard | 1 | Heavy | 120 / 0 | 4 | 22 | Hatchery Pit | 12 × 12 | 6 | 2.75 | 70 | 0.9 / 1.0 | 24 / 45 / 4 | 15 | 60 | |
 | Reclaimer | 1 | Support | 75 / 0 | 2 | 18 | Hatchery Pit | 1 × 60 | 1 | 2.5 | 120 | 1.5 / 1.5 | 10 / 20 / 3 | 0 | 40 | |
-| Spitters | 2 | Ranged | 50 / 15 | 3 | 15 | Skitterlings | 16 × 5 | 8 | 3.5 | 100 | 0.8 / 0.9 | 17 / 15 / 2 | 5 | 45 | 22, 3, 3.0 s, 35% |
-| Burrowers | 2 | Light | 60 / 15 | 3 | 15 | Skitterlings | 16 × 7 | 8 | 4.0 | 110 | 0.8 / 0.8 | 38 / 25 / 3 | 50 | 50 | |
-| Mantid Reapers | 2 | Spear | 70 / 25 | 4 | 15 | Chitin Guard | 12 × 11 | 6 | 3.25 | 90 | 1.0 / 1.1 | 47 / 35 / 6 | 25 | 65 | |
-| Shellbacks | 2 | Heavy | 75 / 25 | 5 | 15 | Chitin Guard | 8 × 23 | 4 | 1.5 | 40 | 1.3 / 1.3 | 21 / 70 / 4 | 0 | 75 | 18, 3, 3.0 s, 40% |
+| Spitters | 2 | Ranged | 30 / 15 | 4 | 15 | Skitterlings | 16 × 5 | 8 | 3.5 | 100 | 0.8 / 0.9 | 17 / 15 / 2 | 5 | 45 | 22, 3, 3.0 s, 35% |
+| Burrowers | 2 | Light | 60 / 15 | 4 | 15 | Skitterlings | 16 × 11 | 8 | 4.0 | 110 | 0.8 / 0.8 | 50 / 25 / 4 | 50 | 50 | |
+| Mantid Reapers | 2 | Spear | 100 / 40 | 5 | 15 | Chitin Guard | 12 × 14 | 6 | 3.25 | 90 | 1.0 / 1.1 | 52 / 35 / 7 | 25 | 65 | |
+| Shellbacks | 2 | Heavy | 100 / 40 | 5 | 15 | Chitin Guard | 8 × 36 | 4 | 1.5 | 40 | 1.3 / 1.3 | 21 / 70 / 4 | 0 | 75 | 18, 4, 3.0 s, 55% |
 | Drone-Moths | 2 | Air | 100 / 25 | 3 | 25 | Moth Roost | 6 × 11 | 3 | 7.5 | 150 | 1.6 / 1.6 | 17 / 15 / 2 | 0 | 40 | 5, 4, 8.0 s, 50% |
-| Broodmother Bulk | 2 | Artillery | 160 / 60 | 4 | 35 | Gorge | 1 × 380 | 1 | 1.75 | 45 | 3.0 / 3.0 | 15 / 25 / 8 | 0 | 55 | 45, 10, 12.0 s, 30% |
-| Colossus Maw | 3 | Monster | 260 / 140 | 6 | 55 | Gorge | 1 × 600 | 1 | 2.5 | 70 | 3.5 / 3.5 | 55 / 35 / 28 | 50 | 95 | |
+| Broodmother Bulk | 2 | Artillery | 150 / 60 | 4 | 35 | Gorge | 1 × 600 | 1 | 1.75 | 45 | 3.0 / 3.0 | 15 / 25 / 8 | 0 | 55 | 45, 14, 12.0 s, 60% |
+| Colossus Maw | 3 | Monster | 300 / 150 | 6 | 55 | Gorge | 1 × 540 | 1 | 2.5 | 70 | 3.5 / 3.5 | 50 / 35 / 28 | 50 | 95 | |
 
 Every Brood regiment hatches from a larva, which can come from any Hive or Hatchery Pit. Gnawers hatch at a Hive and tier-1 fighters at a Hatchery Pit, so the Pit is the Brood's barracks (2026-11-27, Mario: 11 regiments by 5:00 was too many). With the Pit and a Recruit's 30 s between regiments ([18](18-ai.md)), the AI's Brood have about 7 fighting regiments at 5:00 on Recruit (down from 10 or 11) and 6 on Veteran (down from 9 or 10). Dearer Skitterlings were tried and dropped: at 90 Grub and 3 supply the Brood won 3 of 192 Conquest games at Veteran, and at 75 Grub 35 of 192; at 65 they win 73 of 192, as before the Pit (75).
 
@@ -210,11 +222,12 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
 - **Skitterlings** (existing)
   - **Swarm Instinct** · passive — Loses 30% less morale from casualties, but 50% more when a hero of yours dies nearby. [ModifyMorale]
   - **Metamorphosis** · order — Evolves into Spitters or Burrowers. [Transform]
+  - **Stealthy** · passive — Hidden, it is spotted only from half the usual distance, and tall grass hides it on the march too. [ModifyStat]
 - **Chitin Guard**
-  - **Hunker** · toggle — +20 melee defence, −50% speed. [ModifyStat]
+  - **Hunker** · passive: after standing 3 s where they were put, +20 melee defence, until they march or attack. [ModifyStat] *Built (2026-12-24).*
   - **Metamorphosis** · order — Evolves into Mantid Reapers or Shellbacks. [Transform]
 - **Reclaimer**
-  - **Digest** · autocast — Eats a corpse every 0.5 s within 2 tiles, 2 Grub each. [Economy, RaiseCorpses]
+  - **Digest** · autocast: eats a corpse every 0.5 s within 2 tiles, 2 Grub each. With nothing else to do it goes to corpses within 10 tiles, unless an enemy is near them or it is told to hold. [Economy, RaiseCorpses] *Built (2026-12-24).*
   - **Mending Ooze** · aura · radius 6 — Friendly regiments within 6 tiles that aren't fighting regain 1 hit point per soldier every 5 s. [Heal]
 - **Spitters**
   - **Acid** · passive — Regiments hit lose 10 melee defence for 8 s (stacks twice). [ApplyStatus]
@@ -222,26 +235,28 @@ Every Brood regiment hatches from a larva, which can come from any Hive or Hatch
 - **Burrowers**
   - **Tunnel** · toggle — Burrowed: hidden, crosses cliffs and rib-ridges, speed 2.5, cannot fight. [Burrow]
   - **Ambush** · passive — For 3 s after surfacing, its blows count as rear hits. [ModifyStat]
+  - **Stealthy** · passive — Hidden, it is spotted only from half the usual distance, and tall grass hides it on the march too. [ModifyStat]
   - *Flags: burrows.*
 - **Mantid Reapers**
   - **Scything Arms** · passive — +30% damage to Monsters (on top of the Spear class bonus against Cavalry). [ModifyStat]
 - **Shellbacks**
-  - **Root** · toggle — Cannot move; +25 melee defence; spine range +6. [ModifyStat]
+  - **Root** · passive: after standing 3 s where they were put, +25 melee defence and spine range +6, until they march or attack. [ModifyStat] *Built (2026-12-24).*
   - **Spines** · passive — Its volleys can only target air regiments. [ModifyStat]
   - *Flags: anti-air.*
 - **Drone-Moths**
   - **Spore Bomb** · passive — Regiments hit shoot 15% less accurately for 6 s. [ApplyStatus]
-  - **Antennae** · aura · radius 10 — Detects burrowed and hidden units. [Reveal]
+  - **Antennae** · aura · radius 10 — Finds every regiment hiding within 10 tiles, however well it hides. [Reveal]
   - *Flags: flying, detector.*
 - **Broodmother Bulk**
-  - **Larva Sac** · passive — Each sac bursts over a 2-tile radius (can hit friends) and hatches a Spawnlings regiment at the impact point for 20 s. [SpawnVolley, Summon, AreaPulse]
+  - **Stout Frame** · passive — Arrows do a fifth to it and soldiers' blades half, and it never routs. [ModifyStat]
+  - **Larva Sac** · passive: each sac bursts over a 2-tile radius (can hit friends) and hatches a Spawnlings regiment where it lands for 20 s. [SpawnVolley, Summon, AreaPulse] *Built (2026-12-24).*
   - *Flags: friendly fire.*
 - **Colossus Maw**
   - **Devour** · autocast · 20 s — Every 20 s, by itself, it swallows 3 soldiers of the regiment it fights (not monsters or heroes), healing 40 hit points for each. [Damage, Heal]
   - **Terror** · aura · radius 10 — Enemy regiments within 10 tiles lose 1 morale a second; a regiment it charges loses 10. [ModifyMorale]
   - *Flags: terror.*
 - **Spawnlings**
-  - **Short-lived** · passive — Lasts 30 s (20 s from a Larva Sac, planned); never routs. [Summon]
+  - **Short-lived** · passive — Lasts 30 s (20 s from a Larva Sac); never routs. [Summon]
 
 ### Larvae (meter)
 
@@ -284,13 +299,13 @@ Few, costly crystal soldiers who blink across the map and bend light through eac
 | Unit | T | Class | Cost | Sup | Time | From | Models × HP | Files | Speed | Turn | Spacing | Atk / Def / Dmg | Chg | Mor | Ranged |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Tuner | 1 | Worker | 60 / 0 | 1 | 14 | Spire | 1 × 30 | 1 | 3.0 | 180 | 1.0 / 1.0 | 5 / 10 / 2 | 0 | — | |
-| Shardlings | 1 | Light | 100 / 0 | 3 | 20 | Forge of Facets | 14 × 10 | 6 | 3.25 | 80 | 0.6 / 0.9 | 40 / 40 / 4 | 30 | 54 | |
-| Prism Lancers | 1 | Ranged | 125 / 0 | 4 | 24 | Forge of Facets | 10 × 8 | 5 | 3.0 | 70 | 0.9 / 1.0 | 15 / 25 / 2 | 0 | 55 | 26, 6, 4.5 s, 45% |
-| Harmonic Walkers | 2 | Heavy | 170 / 50 | 5 | 32 | Forge of Facets | 6 × 32 | 3 | 2.75 | 50 | 1.6 / 1.8 | 40 / 50 / 7 | 20 | 70 | |
-| Glass Striders (new) | 2 | Cavalry | 175 / 45 | 5 | 32 | Forge of Facets | 6 × 26 | 3 | 7.0 | 150 | 1.4 / 2.0 | 45 / 30 / 6 | 70 | 60 | |
+| Shardlings | 1 | Light | 150 / 0 | 4 | 20 | Forge of Facets | 14 × 9 | 6 | 3.25 | 80 | 0.6 / 0.9 | 36 / 40 / 4 | 30 | 54 | |
+| Prism Lancers | 1 | Ranged | 150 / 0 | 4 | 24 | Forge of Facets | 10 × 8 | 5 | 3.0 | 70 | 0.9 / 1.0 | 15 / 25 / 2 | 0 | 55 | 26, 6, 4.5 s, 45% |
+| Harmonic Walkers | 2 | Heavy | 220 / 40 | 5 | 32 | Forge of Facets | 6 × 42 | 3 | 2.75 | 50 | 1.6 / 1.8 | 48 / 50 / 8 | 20 | 70 | |
+| Glass Striders (new) | 2 | Cavalry | 180 / 40 | 5 | 32 | Forge of Facets | 6 × 36 | 3 | 7.0 | 150 | 1.4 / 2.0 | 56 / 30 / 7 | 70 | 60 | |
 | Skyglass | 2 | Air | 130 / 40 | 3 | 26 | Skyglass Loom | 4 × 16 | 4 | 8.0 | 160 | 1.8 / 1.8 | 25 / 20 / 3 | 0 | 50 | 14, 5, 2.5 s, 50% |
 | Conductor | 2 | Support | 120 / 60 | 3 | 30 | Spire | 1 × 140 | 1 | 3.0 | 120 | 1.5 / 1.5 | 20 / 30 / 4 | 0 | 60 | |
-| Monolith | 3 | Monster | 280 / 160 | 6 | 60 | Forge of Facets | 1 × 650 | 1 | 1.75 | 30 | 4.0 / 4.0 | 35 / 40 / 20 | 0 | 100 | 32, 40, 8.0 s, 70% |
+| Monolith | 3 | Monster | 300 / 150 | 6 | 60 | Forge of Facets | 1 × 1000 | 1 | 1.75 | 30 | 4.0 / 4.0 | 35 / 40 / 20 | 0 | 100 | 32, 60, 8.0 s, 75% |
 
 The Choir has no summoned units.
 
@@ -304,9 +319,9 @@ The Choir has no summoned units.
   - **Refraction** · passive — A beam volley that passes through an allied Crystal regiment splits into two volleys of 75% damage aimed at the two nearest enemies past it. [SpawnVolley]
   - *Flags: direct fire (needs line of sight), anti-air.*
 - **Harmonic Walkers**
-  - **Sonic Pulse** · active · 25 s · range 8 — Cone in front: enemy regiments are knocked back 3 tiles, lose 6 morale and suffer −20 melee defence for 5 s while they re-form. [Knockback, ModifyMorale, ApplyStatus]
+  - **Sonic Pulse** · autocast · 25 s · range 8: as they meet the enemy, enemy regiments within 8 tiles before them lose 6 morale and suffer -20 melee defence for 5 s, and all but the heavy are thrown back 3 tiles. [Knockback, ModifyMorale, ApplyStatus] *Built (2026-12-24).*
 - **Glass Striders** (new)
-  - **Phase Charge** · active · 30 s · range 10 — Blinks straight into contact with an enemy regiment, counting as a full-speed charge. [Teleport]
+  - **Phase Charge** · autocast · 30 s · range 10: ordered to attack a regiment, they leap the last 3 to 10 tiles into a full-speed charge. Not through walls or friends, nor onto braced spears. [Teleport] *Built (2026-12-24).*
 - **Skyglass**
   - **Glint** · passive — +50% damage to air regiments. [ModifyStat]
   - *Flags: flying, anti-air, direct fire.*
@@ -357,7 +372,7 @@ The Choir has no summoned units.
 
 ## 4 · The Carrion Concord
 
-Merchant-necromancers: cheap undead that never break, beside living specialists that do (all but the Ledger Clerks: no faction's workers rout). **The dead don't rout** (signature): undead regiments ignore morale. Instead they **crumble**: more than 30 tiles from every Reliquary and main building, one that was not summoned loses one model every 60 s, and they can only be reinforced with Tithe, never Grub. *Built: undead never rout, and Grub never refills them; crumbling and the Tithe refill came in 2026-11-21.*
+Merchant-necromancers: cheap undead that never break, beside living specialists that do (all but the Ledger Clerks: no faction's workers rout). **The dead don't rout** (signature): undead regiments ignore morale. Instead they **crumble**: more than 30 tiles from every Reliquary and main building, one that was not summoned loses one model every 60 s (a regiment of one great body, a tenth of it), and they can only be reinforced with Tithe, never Grub. *Built: undead never rout, and Grub never refills them; crumbling and the Tithe refill came in 2026-11-21.*
 
 ### Regiments
 
@@ -365,13 +380,13 @@ Merchant-necromancers: cheap undead that never break, beside living specialists 
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Ledger Clerk | 1 | Worker | 50 / 0 | 1 | 12 | Counting House | 1 × 20 | 1 | 3.0 | 180 | 1.0 / 1.0 | 5 / 5 / 2 | 0 | — | |
 | Caravan | 1 | Support | 75 / 0 | 2 | 20 | Counting House | 1 × 220 | 1 | 2.25 | 45 | 2.5 / 3.5 | 0 / 10 / 1 | 0 | 30 | |
-| Bone Pikes | 1 | Spear | 100 / 0 | 3 | 18 | Ossuary | 19 × 8 | 10 | 2.75 | 45 | 0.7 / 0.9 | 28 / 52 / 2 | 14 | — | |
-| Crossbow Auditors | 1 | Ranged | 125 / 0 | 4 | 24 | Guildhall | 12 × 9 | 6 | 3.0 | 70 | 0.8 / 1.0 | 20 / 25 / 2 | 0 | 55 | 26, 7, 6.0 s, 40% |
-| Gravewardens (new) | 2 | Heavy | 170 / 40 | 5 | 30 | Ossuary | 12 × 18 | 6 | 2.5 | 55 | 0.9 / 1.0 | 45 / 50 / 6 | 15 | — | |
-| Debt Collectors | 2 | Cavalry | 190 / 50 | 5 | 34 | Guildhall | 6 × 34 | 3 | 6.0 | 120 | 1.5 / 2.1 | 45 / 40 / 7 | 70 | 65 | |
+| Bone Pikes | 1 | Spear | 120 / 0 | 4 | 18 | Ossuary | 19 × 8 | 10 | 2.75 | 45 | 0.7 / 0.9 | 28 / 52 / 2 | 14 | — | |
+| Crossbow Auditors | 1 | Ranged | 150 / 0 | 4 | 24 | Guildhall | 12 × 9 | 6 | 3.0 | 70 | 0.8 / 1.0 | 20 / 25 / 2 | 0 | 55 | 26, 7, 6.0 s, 40% |
+| Gravewardens (new) | 2 | Heavy | 220 / 40 | 5 | 30 | Ossuary | 12 × 17 | 6 | 2.5 | 55 | 0.9 / 1.0 | 40 / 50 / 6 | 15 | — | |
+| Debt Collectors | 2 | Cavalry | 180 / 40 | 5 | 34 | Guildhall | 6 × 40 | 3 | 6.0 | 120 | 1.5 / 2.1 | 52 / 40 / 7 | 70 | 65 | |
 | Lantern Wraiths | 2 | Air | 140 / 40 | 3 | 28 | Lantern Spire | 4 × 16 | 4 | 6.5 | 140 | 1.8 / 1.8 | 30 / 25 / 3 | 0 | — | 8, 3, 3.0 s, 40% |
-| Mausoleum Engine | 3 | Siege | 240 / 120 | 4 | 50 | Ossuary | 1 × 500 | 1 | 1.5 | 30 | 3.5 / 4.0 | 20 / 40 / 30 | 0 | — | 40, 14, 9.0 s, 30% |
-| The Insolvent | 3 | Monster | 260 / 150 | 6 | 55 | Ossuary | 1 × 640 | 1 | 2.5 | 60 | 3.5 / 3.5 | 50 / 35 / 30 | 40 | — | |
+| Mausoleum Engine | 3 | Siege | 240 / 120 | 4 | 50 | Ossuary | 1 × 800 | 1 | 1.5 | 30 | 3.5 / 4.0 | 20 / 40 / 30 | 0 | — | 40, 14, 9.0 s, 30% |
+| The Insolvent | 3 | Monster | 300 / 150 | 6 | 55 | Ossuary | 1 × 1000 | 1 | 2.5 | 60 | 3.5 / 3.5 | 70 / 35 / 30 | 40 | — | |
 
 **Summoned**
 
@@ -388,7 +403,7 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
   - **Mine** · passive — Carries 5 Marrow per trip to a Counting House. [Gather]
   - **Build** · order — Builds and repairs Concord structures (8 hit points a second). [Construct]
 - **Caravan**
-  - **Trade Run** · autocast — Shuttles between the Counting House and a trade post; each delivery pays 37 Grub plus 1.1 per tile of route (full rate at a hamlet or an ally, half at a Waystation). [Economy]
+  - **Trade Run** · autocast — Shuttles between the Counting House and a trade post; each delivery pays 50 Grub plus 0.6 per tile of route (full rate at a hamlet or an ally, half at a Waystation). [Economy]
   - **Strongbox** · passive — When destroyed it drops half its cargo as a Grub pile anyone can collect. [Economy]
 - **Bone Pikes** (existing)
   - **Undead** · passive — Never routs; crumbles away from Reliquaries. [ModifyMorale]
@@ -403,13 +418,15 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
   - *Flags: undead.*
 - **Debt Collectors**
   - **Repossess** · passive — Takes back half the Grub price of the enemy buildings it tears down, blow by blow. [Economy]
+  - **Scout** · passive — Spots regiments hidden in woods, tall grass or the dark from twice as far as others do. [Reveal]
   - *Living riders on undead horses: they rout.*
 - **Lantern Wraiths**
   - **Dread Light** · aura · radius 8 — Enemy regiments within 8 tiles lose 1.5 morale a second. [ModifyMorale]
   - **Undead** · passive — As above. [ModifyMorale]
   - *Flags: flying, undead.*
 - **Mausoleum Engine**
-  - **Interment** · autocast · 15 s · radius 10 — Raises up to 8 corpses nearby as a Bound Dead regiment for 30 s. [RaiseCorpses, Summon]
+  - **Stout Frame** · passive — Arrows do a fifth to it and soldiers' blades half, and it never routs. [ModifyStat]
+  - **Interment** · autocast · 15 s · radius 10: with an enemy within 30 tiles, raises up to 8 corpses within 10 tiles as a Bound Dead regiment for 30 s. [RaiseCorpses, Summon] *Built (2026-12-24).*
   - **Siege Engine** · passive — ×3.0 damage to Fortified structures. [ModifyStat]
   - *Flags: undead.*
 - **The Insolvent**
@@ -462,6 +479,8 @@ Grubfolk Militia are neutral hirelings; until the data has a neutral faction the
 
 ## Balance notes
 
+**Dated:** prices, supply and some hit points and attacks have changed since, by the [balance rules](#balance-rules) of 2026-12-25; the tables above are what holds. The figures below are from the first pass and are kept for the reasoning.
+
 A few figures to sanity-check the first pass (front rank fighting a defence-40 enemy head on, in Line, no charge, steady morale; spears and pikes count half their second rank):
 
 | Unit | Total HP | Melee damage a second | Grub-equivalent cost* | HP per 100 Grub |
@@ -512,7 +531,9 @@ Two Veteran AIs, one per faction, on the generated map with every rule in play (
 
 <a id="roster-field-table"></a>**Field Battles on the rosters.** Since #174 a lobby Field Battle plays every faction's full roster, priced from its roster cost (3 points a Grub, 6 a Marrow), so the `gc_match` `faction_table` below measures the five `units.ron` regiments, which players no longer field. `field_balance::roster_field_table` in `gc_game` plays them as the lobby does (each AI buys its own mix, the default lobby map with a fresh seed each battle): `AI_BATTLES=64 AI_FROM=1 cargo test -p gc_game --release roster_field_table -- --ignored --nocapture` (`AI_PAIR` narrows it, `AI_ARMY=1` prints the first battle's armies). After this pass, 64 battles a pair: Ember Clans v Brood 9%, v Choir 72%, v Concord 75%; Brood v Choir 91%, v Concord 92%; Choir v Concord 69%. The Brood wins nine in ten, and armies differ a lot in size (a 4,000-point Concord army is 4 regiments, a Brood one 9, with a Colossus Maw). Prices that also count supply (half the cost price, half 120 points a supply) lifted the Concord (the Clans won 20% against it) but left the Brood on top (86% to 91%), so cheapness is not what makes the Brood strong there. The [Field Battle prices](#field-battle-prices) below even it out.
 
-<a id="field-battle-prices"></a>**Field Battle prices (2026-10-31, faction rebalance PR 6).** Two things made the roster table lopsided. First, the AI's army builder stopped at the largest size of its preset mix that fitted the budget, and for the Concord the next size brought in a dear type, so a 4,000-point Concord army was 4 regiments costing 2,450. Now what is left buys more of the faction's own regiments, the dearest that fits and line troops first (the Concord fields 6 for 3,950). Second, Conquest prices are set against each faction's economy, which a Field Battle doesn't have. So each faction's regiments now cost a share of their roster price in Field Battles (`roster::field_price_percent`): Ember Clans 100%, Brood 128%, Choir 70% (78% since PR 7, below), Carrion Concord 110%. Conquest prices are unchanged. Heroes don't take the faction share: since H3 a hero costs 600 points at level 1, the Usurer and the Ronin 900 and the Queen-in-Waiting and the Refractor 450 (2026-11-29, [43](43-heroes.md#field-battle-balance-with-heroes)). The table (48 battles a pair, seeds 1 and 1001):
+<a id="field-battle-prices"></a>**Field Battle prices today (2026-12-25).** Every faction pays three points a Grub and six a Marrow, and an evolved Brood regiment costs what it grew from too (it used to be left out). The faction shares described next are gone; the Siege camp's engines can't be bought for a Field Battle.
+
+**Faction shares, until 2026-12-25 (from 2026-10-31, faction rebalance PR 6).** Two things made the roster table lopsided. First, the AI's army builder stopped at the largest size of its preset mix that fitted the budget, and for the Concord the next size brought in a dear type, so a 4,000-point Concord army was 4 regiments costing 2,450. Now what is left buys more of the faction's own regiments, the dearest that fits and line troops first (the Concord fields 6 for 3,950). Second, Conquest prices are set against each faction's economy, which a Field Battle doesn't have. So each faction's regiments now cost a share of their roster price in Field Battles (`roster::field_price_percent`): Ember Clans 100%, Brood 128%, Choir 70% (78% since PR 7, below), Carrion Concord 110%. Conquest prices are unchanged. Heroes don't take the faction share: since H3 a hero costs 600 points at level 1, the Usurer and the Ronin 900 and the Queen-in-Waiting and the Refractor 450 (2026-11-29, [43](43-heroes.md#field-battle-balance-with-heroes)). The table (48 battles a pair, seeds 1 and 1001):
 
 | | Brood | Choir | Carrion Concord |
 |---|---|---|---|
@@ -619,7 +640,7 @@ What the engine thread would need to add for these rosters to work in the game. 
 
 1. **Move units into roster files.** `gc_bake` already bakes each trainable unit's `stats` block into the Conquest unit table. What is left is to build the Field Battle unit table from the rosters too (Field Battle points would move into the roster entries) and retire `units.ron`.
 2. **Unit record additions** (a new `UNIT_SCHEMA`; schema 5 already added `mass` and the `reach`, `swing_room` and `shield` weapon flags): `class` (u8, the classes above), `tier` (u8), `flags` (u16 bitset: flying, anti-air, crystal, undead, burrows, siege-only, friendly fire, direct fire, detector, terror), `supply` (u8), `cost_grub` and `cost_marrow` (u16), `train_ticks` (u16), `vision` (tiles, Fx), and `abilities` (a range into an ability table).
-3. **Counter table**: a 12 × 12 table of percent multipliers keyed by class, baked from data, applied to melee and missile damage beside the facing multiplier.
+3. **Counters**: built 2026-12-25 without a table ([05](05-combat.md#counters-soft-rock-paper-scissors)).
 4. **Ranged additions**: `min_range` (artillery), `splash_radius` (rockets, sacs), `direct_fire` (line of sight), and a structure-damage multiplier.
 5. **Heroes**: a hero table (base stats as a unit record, per-level hp and damage growth, four ability ids, ultimate flag) and the leadership rule above.
 6. **Ability table**: one record per ability with kind, cooldown, range, radius, duration and a short list of effect primitives with parameters. The primitives this roster uses beyond those named in 10 · Architecture are **ModifyStat**, **Reveal**, **Stun**, **Knockback**, **Control**, **Economy**, **Construct**, **Gather** and **Burrow**.
@@ -656,6 +677,6 @@ The in-game Guide ([08 · UI/UX](08-ui-ux.md#guide)) shows the numbers of this f
 - **Blurbs.** Every building has one `blurb`, a single plain sentence of at most 120 characters that a worker's build-menu button and an upgrade button show as their tooltip: what the building does, what it unlocks or trains, and when to build it. It names nothing the roster or the summary does not say. A test fails a building with no blurb or one over 120 characters.
 - **Units.** `tagline` is the one-line benefit shown wherever the unit appears as something a building trains, hires or evolves into. A unit's own Upgrades tab lists its evolutions and its roster abilities (the roster's `effect` is the benefit line).
 - **Built or planned.** A unit or hero ability the simulation does carries `built: Some(Rule)` in its roster; the Guide tags the rest "Planned" and the Unit viewer says "Planned, not in the game yet". A partly built one is marked built and its `effect` says what is planned. A `guide_data` test fails a built ability with no rule behind it, and one fails a hero summary that names an ability its hero lacks. The baked data does not carry the mark, so the data hash is unchanged.
-- **How it fights.** A regiment's card sums up its own numbers (reach, range, charge, buildings). There are no class counter lines.
+- **How it fights.** A regiment's card sums up its own numbers (reach, range, charge, buildings), then "Strong against" and "Weak against", worked out from the simulation's own rule.
 - **Rules, checked by `guide_data` tests.** Every building, unit and hero in the rosters has exactly one entry, and every entry names something in the roster. Summaries are at most 350 characters, taglines at most 80, text is printable ASCII (the font draws nothing else) with no stray spaces. Every tier upgrade has a note, and no note names something that does not exist. Adding a roster entry without prose fails `cargo test -p gc_game guide_data`.
 - **Hero hire cost.** Rosters have no field for it (the baker gives every hero the same price), so the Guide prints that price (200 Grub and 50 Marrow, 40 s, 5 supply) and the level, leadership and revive rules from [43 · Heroes](43-heroes.md). The abilities listed above have worked since H2 (2026-11-28).

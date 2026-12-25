@@ -221,9 +221,10 @@ fn a_lone_gatehouse_holds_a_rank_along_its_top_facing_out() {
     climb(&mut w, foot);
     assert_eq!(w.wall_tiles(foot), &[tile(&w, (40, 20))]);
     let v = view(&w, foot);
-    // Three tiles of room: three soldiers a rank, on its middle.
+    // Three tiles of room: three soldiers a rank, a step out from its
+    // middle, at the parapet, with room for archers behind them.
     assert_eq!(v.frontage, 3);
-    let middle = FxVec2::new(Fx::from_ratio(81, 2), Fx::from_ratio(43, 2));
+    let middle = FxVec2::new(Fx::from_ratio(163, 4), Fx::from_ratio(43, 2));
     assert!(
         (v.position - middle).length() < Fx::from_ratio(1, 4),
         "{v:?}"

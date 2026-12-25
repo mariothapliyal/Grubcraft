@@ -204,6 +204,7 @@ impl Structures {
         for i in self.standing().filter(|&i| own(i)) {
             let is_wall = self.stats_of(i).role == Role::Wall;
             let gap = !self.finished(i) && is_wall
+                || self.gapped[i]
                 || self.is_gate(i) && self.gate[i] == GateMode::Open
                 || self.is_door(i) && !self.is_gate(i) && !self.powered(i);
             if gap {

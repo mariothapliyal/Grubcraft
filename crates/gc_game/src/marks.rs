@@ -9,11 +9,12 @@ use gc_ui::alerts::AlertKind;
 use gc_ui::news::News;
 use glam::Vec2;
 
+use crate::aftermath::Colours;
 use crate::convert::{from_fx_vec, season_news};
 use crate::missiles::Missile;
 use crate::{
     DEBRIS_NEWS_SECONDS, JAM_NEWS_SECONDS, Running, THUNDER_REACH, aftermath, attacker_of,
-    band_word, buildings, cinema, color_of, director, lying_bodies, quiet_since,
+    band_word, buildings, cinema, color_of, director, lying_bodies, quiet_since, siege, siege_ui,
 };
 
 /// A dam's line, at the dam.
@@ -46,6 +47,15 @@ impl Running {
     /// stay in the ground, and in the soldiers it killed; a regiment wiped
     /// out leaves its last soldiers where they stood.
     pub(crate) fn leave_marks(&mut self) {
+        let mut wall_lines = self.wall_alerts();
+        // Breaches and gates down in a Siege.
+        let mut works_lines: Vec<News> = Vec::new();
+        // (A mine's own news tells of the wall it brings down.)
+        for e in self.world.events() {
+            if let Event::MineSprung { at, fell: 1.., .. } = *e {
+                (self.breaches).admit(false, self.world.tick_count(), from_fx_vec(at));
+            }
+        }
         let terrain = self.world.terrain();
         let in_wood = |p| terrain.cover(p) == gc_sim::Cover::Wood;
         let heightmap = &self.heightmap;
@@ -208,8 +218,15 @@ impl Running {
                             .filter(|&(_, d)| d <= aftermath::TAKE_RADIUS)
                             .min_by(|a, b| a.1.total_cmp(&b.1))
                             .map(|(h, _)| h);
-                        self.aftermath
-                            .wiped(regiment, at, facing, tint, dead, victor);
+                        let counts = world.events().iter().any(|e| {
+                            matches!(*e, Event::StandardFell { regiment: r, .. } if r == regiment)
+                        });
+                        let colours = match victor {
+                            _ if counts => Colours::Count,
+                            Some(victor) => Colours::Taken(victor),
+                            None => Colours::Torn,
+                        };
+                        (self.aftermath).wiped(regiment, at, facing, tint, dead, colours);
                         let faction = self.faction_of(owner);
                         self.aftermath.raised_by(at, faction);
                         // The crows that come stand on the bodies.
@@ -281,10 +298,39 @@ impl Running {
                     let look = self.siege.look(structure);
                     let friendly = look.is_some_and(|l| !self.world.hostile(side, l.owner));
                     if self.reveal_all || friendly || shown.contains(&structure) {
+                        // A defender's wall or gate felled in a Siege: a
+                        // breach or a gate down, told once for a run of them.
+                        let mut works = None;
                         if let Some(l) = look {
                             self.cinema
                                 .blow(l.centre(), focus, distance, cinema::BUILDING_FELL);
                             self.director.note(l.centre(), director::BUILDING_FELL);
+                            let gate = l.part == crate::ambient::town::Part::Gate;
+                            let wall = l.role == gc_sim::structures::Role::Wall;
+                            if (gate || wall)
+                                && !old_news
+                                && let Some(view) = self.world.siege_view()
+                                && view.defends(l.owner)
+                            {
+                                works = Some((gate, l.centre(), view.attacks(side)));
+                            }
+                        }
+                        if let Some((gate, at, attacker)) = works
+                            && self.breaches.admit(gate, self.world.tick_count(), at)
+                        {
+                            let line = if gate {
+                                siege_ui::gate_news(attacker)
+                            } else {
+                                siege_ui::breach_news(attacker)
+                            };
+                            works_lines
+                                .push(News::new(AlertKind::Siege, line).at(at.to_array()));
+                            let sound = if gate {
+                                siege::Sound::GateDown
+                            } else {
+                                siege::Sound::Breach
+                            };
+                            self.siege.cue(sound, at);
                         }
                         self.siege.fallen(structure);
                     } else {
@@ -530,6 +576,8 @@ impl Running {
         if !old_news {
             news.extend((weather.into_iter()).map(|w| News::new(AlertKind::Weather, w)));
             news.extend(town);
+            news.append(&mut wall_lines);
+            news.append(&mut works_lines);
             news.extend(prisoners.map(|p| News::new(AlertKind::Rout, p)));
             news.extend(executed.map(|e| News::new(AlertKind::Player, e)));
             news.append(&mut dam_lines);
@@ -542,17 +590,24 @@ impl Running {
             // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom,
             // the Heart's beat, Shrines taken or lost.
             news.extend(self.titan_news());
+            // Fallen standards: lost, taken, home or hung.
+            news.extend(self.standard_news());
             // A Siege's holdings changing hands.
             news.extend(self.siege_news());
+            news.extend(self.council_news());
             // Mercenary companies hired, unpaid, gone or turned.
             news.extend(self.company_news());
         }
+        self.siege_title_events(old_news);
         // Old news is not refused again either.
         if let (Some(why), false) = (refused, old_news) {
             self.refuse(why.to_string());
         }
         for n in news {
             self.post(n);
+        }
+        if !old_news {
+            self.council_lands();
         }
         for b in self.world.blows() {
             self.puppets.struck(b);

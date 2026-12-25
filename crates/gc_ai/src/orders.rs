@@ -19,7 +19,8 @@ use gc_sim::structures::StructureHandle;
 use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle, World};
 use glam::Vec2;
 
-use crate::perception::{Perception, to_fx, to_fx_vec, v2, vec_angle};
+use crate::perception::{Perception, Seen, to_fx, to_fx_vec, v2, vec_angle};
+use crate::{hazards, stances};
 
 /// What a regiment should do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,6 +115,8 @@ pub struct Orders {
     hands: Hands,
     /// The order last decided for each regiment, by pool index.
     sent: Vec<Option<Sent>>,
+    /// When each regiment was last told to brace, by pool index.
+    bracing: Vec<Option<(RegimentHandle, u32)>>,
     /// Groups already paid for in this look (a handful at most), kept to
     /// reuse its room.
     paid_groups: Vec<u32>,
@@ -132,6 +135,7 @@ impl Orders {
         Orders {
             hands: Hands::new(party, reaction_ticks, orders_per_minute, 3.0),
             sent: Vec::new(),
+            bracing: Vec::new(),
             paid_groups: Vec::new(),
             decided: [0; 8],
             waited: [0; 8],
@@ -159,6 +163,10 @@ impl Orders {
             };
             let prev = self.sent[i].filter(|s| s.regiment == w.regiment);
             if already_there(r, &w.act) {
+                continue;
+            }
+            // (Getting clear of fire, flood and the like comes first.)
+            if w.priority < hazards::FLEE && self.set_against_horse(view, r) {
                 continue;
             }
             let needed = match prev {
@@ -211,6 +219,18 @@ impl Orders {
         self.paid_groups = paid_groups;
     }
 
+    /// Whether `r` has its points set against cavalry: any other order would
+    /// lift them just as the charge arrives, so it waits until the horse has
+    /// struck or gone, and a few seconds at least, as horse weaves on its
+    /// way in.
+    fn set_against_horse(&self, view: &Perception, r: &Seen) -> bool {
+        let told = self.bracing.get(r.handle.index as usize).copied().flatten();
+        !r.engaged
+            && (told.is_some_and(|(h, at)| h == r.handle && view.tick < at + stances::BRACE_KEEP)
+                || r.braced
+                    && stances::horse_coming(view, self.hands.party, r, stances::BRACE_WITHIN))
+    }
+
     /// Whether the last order sent to `r` plainly isn't being carried out,
     /// so sending it again is worth an order. Also notes how far it has to go.
     fn not_carried_out(&mut self, view: &Perception, r: &crate::perception::Seen, s: Sent) -> bool {
@@ -261,6 +281,20 @@ impl Orders {
         self.hands.give(now, command)
     }
 
+    /// `h` was just told to brace: its points stay down until the horse has
+    /// struck or gone (see [`Orders::decide`]). Bracing drops the order it
+    /// was on, so the next one counts as new.
+    pub fn told_to_brace(&mut self, h: RegimentHandle, now: u32) {
+        let i = h.index as usize;
+        if self.bracing.len() <= i {
+            self.bracing.resize(i + 1, None);
+        }
+        self.bracing[i] = Some((h, now));
+        if let Some(sent) = self.sent.get_mut(i) {
+            *sent = None;
+        }
+    }
+
     /// Send the orders whose reaction time is up.
     pub fn release(&mut self, tick: u32, out: &mut Vec<PlayerCommand>) {
         self.hands.release(tick, out);
@@ -275,11 +309,15 @@ impl Orders {
     /// order can be sent again: for one the caller can tell has stopped
     /// that this can't (a siege; buildings aren't in the look).
     pub fn forget_landed(&mut self, h: RegimentHandle, now: u32) {
-        if let Some(slot) = self.sent.get_mut(h.index as usize)
-            && slot.is_some_and(|s| s.regiment == h && now >= s.lands + GRACE_TICKS)
-        {
-            *slot = None;
+        if self.landed(h, now).is_some() {
+            self.sent[h.index as usize] = None;
         }
+    }
+
+    /// The order last sent to `h`, once it has had time to land.
+    pub fn landed(&self, h: RegimentHandle, now: u32) -> Option<Act> {
+        let sent = (*self.sent.get(h.index as usize)?)?;
+        (sent.regiment == h && now >= sent.lands + GRACE_TICKS).then_some(sent.act)
     }
 
     /// The order last decided for a regiment, if any.

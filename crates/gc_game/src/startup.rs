@@ -211,8 +211,8 @@ impl App {
             ))
             .collect();
         // A Field Battle army buys roster troops at points from their cost.
-        other_units.points = (game_data.conquest_units.iter())
-            .map(roster::field_points)
+        other_units.points = (0..game_data.conquest_units.len())
+            .map(|at| roster::field_points(game_data.conquest_units, at))
             .chain(std::iter::repeat_n(0, creep_count))
             .collect();
         other_units.heroes = (game_data.conquest_units.iter())
@@ -427,6 +427,17 @@ impl App {
             ambient: ambient::Ambient::new(opts.fell_demo, opts.hamlet_demo),
             arrows: field::Arrows::new(field::MAX_STUCK),
             siege: siege::Siege::new(capacities.regiments as usize),
+            breaches: siege_ui::Breaches::default(),
+            holding_names: Default::default(),
+            titles: siege_titles::Titles::default(),
+            opening: None,
+            // A measured run (`--frames`) has no opening, unless a
+            // screenshot asks for one.
+            opens: opts.frames.is_none() || std::env::var_os("GC_OPENING_AT").is_some(),
+            opening_held: std::env::var("GC_OPENING_AT")
+                .ok()
+                .and_then(|v| v.parse().ok()),
+            skip_release: None,
             gate_swings: buildings::GateSwings::default(),
             aftermath: aftermath::Aftermath::default(),
             ruin_clock: 0.0,
@@ -544,6 +555,7 @@ impl App {
             land: Default::default(),
             scars: Default::default(),
             tracks: Default::default(),
+            last_seen: Default::default(),
             data_label: format!(
                 "{:016x}   {} unit types",
                 game_data.short_hash(),
@@ -659,6 +671,16 @@ impl App {
                 if std::env::var_os("GC_SELF_PLAY").is_some_and(|v| v == "1") {
                     setup.players[0].kind = gc_ui::lobby::SlotKind::Ai;
                 }
+                r.start_match_now(MatchKind::Battle(setup));
+            }
+            // `GC_SIEGE=MAP[:defend]`, a dev knob for screenshots: a Siege
+            // against one computer player, on map MAP of the lobby's list.
+            if let Ok(knob) = std::env::var("GC_SIEGE") {
+                let mut parts = knob.split(':');
+                let map = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+                let defend = parts.next() == Some("defend");
+                let mut setup = conquest::quick_siege(map, defend, r.menu.settings(), opts.seed);
+                opts.set_sky(&mut setup);
                 r.start_match_now(MatchKind::Battle(setup));
             }
             if opts.siege {

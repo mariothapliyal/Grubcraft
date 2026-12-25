@@ -178,6 +178,12 @@ pub fn fighters_near<'a>(
     })
 }
 
+/// Enemy regiments in sight that fight and have not broken.
+pub fn foes_in_sight<'a>(s: &'a Sense) -> impl Iterator<Item = &'a Seen> + Clone {
+    (s.view.regiments.iter())
+        .filter(|r| s.view.rival(s.party, r.owner) && !r.broken() && fights(s, r))
+}
+
 /// How near enemy fighters in sight must be to threaten a small party
 /// out on its own (a scout, raiders), tiles.
 const DANGER: f32 = 22.0;
@@ -209,12 +215,33 @@ fn known<'a>(s: &'a Sense) -> impl Iterator<Item = &'a Seen> + 'a {
         .filter(|r| !r.broken() && !s.kit.all_workers.contains(&r.unit))
 }
 
-/// How far from a base an opportunist counts its defenders, tiles.
-const DEFENDERS_REACH: f32 = 50.0;
-
 /// The fighting regiments of `owner` it knows of.
 pub fn army_of<'a>(s: &'a Sense, owner: u8) -> impl Iterator<Item = &'a Seen> + 'a {
     known(s).filter(move |r| r.owner == owner)
+}
+
+/// The army it weighs an attack on `owner` against: the regiments it knows
+/// of, and for a level that reckons on what it hasn't seen
+/// ([`super::strategy::Strategy::reckons`]) as many more like them as a
+/// steady player would have by now. Weighed against the two regiments it
+/// had met, an attack on six looked a sure thing.
+pub fn likely_army<'a>(s: &'a Sense, owner: u8) -> Vec<&'a Seen> {
+    let mut army: Vec<&Seen> = army_of(s, owner).collect();
+    let mut supply = s.kit.supply_of(army.iter().copied());
+    if !s.plan.reckons || supply <= 0.0 {
+        return army;
+    }
+    let likely = super::pace::steady_army(s.now);
+    let known = army.len();
+    for i in 0.. {
+        let r = army[i % known];
+        supply += s.kit.supply_of([r]);
+        if supply > likely {
+            break;
+        }
+        army.push(r);
+    }
+    army
 }
 
 /// Whether it has seen enemy riders or monsters (heavy regiments, which
@@ -263,15 +290,6 @@ pub fn guess(s: &Sense, r: &Seen) -> (Vec2, f32) {
     };
     let off = (pace * seconds * STRAY).min(MOST_STRAY);
     (s.terrain.clamp(r.pos + ahead, 0.0), off)
-}
-
-/// The part of `owner`'s army it expects to meet attacking its building
-/// at `at`: all of it, or for an opportunist only the regiments that may
-/// be within [`DEFENDERS_REACH`] of it (where it guesses those it has lost
-/// sight of went), so it strikes a base whose army is away.
-pub fn defenders<'a>(s: &'a Sense, owner: u8, at: Vec2) -> impl Iterator<Item = &'a Seen> + 'a {
-    let opportunist = s.plan.opportunist;
-    army_of(s, owner).filter(move |r| !opportunist || may_be_within(s, r, at, DEFENDERS_REACH))
 }
 
 /// In a Siege, the fortifications within this many tiles of a holding are

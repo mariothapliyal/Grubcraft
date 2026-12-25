@@ -38,10 +38,24 @@ impl Running {
     /// The camera in use: the ride camera while riding, else the bird's-eye
     /// one.
     pub(crate) fn active_camera(&self) -> ActiveCamera<'_> {
+        if let Some(shot) = self.opening_shot() {
+            return ActiveCamera::Film(shot, self.camera.aspect);
+        }
         match &self.ride {
             Some(ride) => ActiveCamera::Ride(&ride.camera, self.camera.aspect),
             None => ActiveCamera::Rts(&self.camera),
         }
+    }
+
+    /// Whether every building is drawn: with the fog lifted, and on a
+    /// Siege's opening flight, which shows the stronghold the story is about.
+    pub(crate) fn walls_revealed(&self) -> bool {
+        self.reveal_all || self.opening.is_some()
+    }
+
+    /// The opening flight's camera, while it flies.
+    pub(crate) fn opening_shot(&self) -> Option<crate::camera::FilmShot> {
+        (self.opening.as_ref()).map(|o| o.shot(&self.heightmap, &self.camera))
     }
 
     /// The bird's-eye camera, for moving the view: any move of it takes the

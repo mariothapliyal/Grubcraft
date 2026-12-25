@@ -463,6 +463,16 @@ impl Running {
             _ => None,
         };
 
+        // A Siege newly started (not one taken up again, watched or
+        // restaged) has its title, and its flight too unless it is the
+        // second round of Play both sides.
+        let opening = match &kind {
+            MatchKind::Battle(s) if s.settings.mode == GameMode::Siege => {
+                Some((s.settings.time_of_day, s.settings.first_round.is_none()))
+            }
+            _ => None,
+        };
+
         self.matches += 1;
         let sandbox = matches!(kind, MatchKind::Sandbox { .. });
         self.sandbox = Sandbox::new(sandbox);
@@ -496,6 +506,11 @@ impl Running {
         self.new_chronicle();
         if let Some(past) = past {
             self.take_in(past);
+        } else if let Some((hour, flight)) = opening.filter(|_| self.opens) {
+            if flight {
+                self.begin_opening(hour);
+            }
+            self.siege_start_title(hour);
         }
         if let Some(note) = map_note {
             self.tell(note.into());
@@ -563,6 +578,13 @@ impl Running {
             ambient,
             arrows,
             siege,
+            breaches,
+            holding_names,
+            titles,
+            opening,
+            opens: _,
+            opening_held: _,
+            skip_release,
             gate_swings,
             aftermath,
             ruin_clock,
@@ -612,6 +634,7 @@ impl Running {
             land,
             scars,
             tracks,
+            last_seen,
             theme_of_side,
             sky_news,
             debris_told,
@@ -758,6 +781,11 @@ impl Running {
         ambient.town.clear();
         *arrows = field::Arrows::new(field::MAX_STUCK);
         siege.clear();
+        *breaches = Default::default();
+        *holding_names = Default::default();
+        titles.clear();
+        *opening = None;
+        *skip_release = None;
         *gate_swings = Default::default();
         aftermath.clear();
         *ruin_clock = 0.0;
@@ -809,6 +837,7 @@ impl Running {
         land.reset();
         scars.reset();
         tracks.reset();
+        last_seen.reset();
         *theme_of_side = None;
         // The last match's weather and fires are no news in this one.
         *sky_news = Default::default();
@@ -1178,7 +1207,7 @@ impl Running {
     }
 
     /// Where `side`'s main building stands, or else its first regiment.
-    fn own_place(&self, side: PlayerId) -> Vec2 {
+    pub(crate) fn own_place(&self, side: PlayerId) -> Vec2 {
         let hall = self.world.structures().and_then(|s| {
             let main = |v: &gc_sim::structures::StructureView| {
                 (s.buildings().get(usize::from(v.building)))

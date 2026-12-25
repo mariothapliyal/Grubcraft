@@ -21,6 +21,7 @@ pub mod marshal;
 mod menders;
 mod moats;
 pub mod opening;
+pub mod pace;
 mod pilgrim;
 pub mod placing;
 pub mod raider;
@@ -29,9 +30,12 @@ pub mod scout;
 pub mod sovereign;
 pub mod spymaster;
 pub mod steward;
+mod storm;
 pub mod strategy;
 #[cfg(test)]
 pub(crate) mod testbed;
+mod walls;
+mod wallwatch;
 mod withdraw;
 
 use std::sync::Arc;

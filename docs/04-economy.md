@@ -40,7 +40,7 @@ All four economies were tuned so that a **fully developed seep produces about 20
 
 | Faction | To saturate one seep | Ceiling | Main risk |
 |---|---|---|---|
-| Ember Clans | 5 Hands (250 Grub) + optional Granary | about 240/min | Hands killed in transit |
+| Ember Clans | 5 Hands (250 Grub) + optional Granary | about 200/min | Hands killed in transit |
 | Brood | 5 Gnawers (250 Grub, 5 larvae) + vein link | about 230/min | Pustule killed, vein cut |
 | Choir | 1 Resonator (175 Grub) per seep | about 109/min, up to about 140/min in a large chord | One pylon breaks the chord |
 | Concord | n/a (trade-based) | ~200/min per 3-caravan route of average length | Caravans raided |
@@ -55,16 +55,18 @@ A Marrow vein saturated by 3 workers (or one Siphon) yields about **50 Marrow pe
 
 *Built (2026-10-16, Conquest step 4a): until each faction's own economy arrives (Choir Resonators, Concord caravans), every faction's main building takes both Grub and Marrow from workers, so all four can gather in Conquest. The roster files say so for now (`data/rosters/*.ron`), each marked to come out when that faction's own economy is built. Since faction depth stage 2 (2026-10-17) the Brood's Hive takes none: Gnawers send their loads home through the root-veins. Since stage 3 the Choir's Spire takes none either: its seeps and veins are tuned, and Tuners only build. Since stage 6 (2026-10-17) the Concord's buildings take Marrow only (the Counting House, Exchange, Grand Bourse and Waystation have `DropOffMarrow` and no `DropOffGrub` in the roster): Clerks mine Marrow only (a `Gather` order to a Grub seep or a Grub pile is refused: the game bakes, for each unit, the drop-offs its faction's buildings lack), and the Concord's Grub is from caravans, below.*
 
+*Since 2026-12-25 a delivery pays 50 Grub plus 0.6 a tile (74 at 40 tiles, 62 at 20), a run of 26 tiles as before and longer ones less: on big maps the Concord had earned 27% to 112% more Grub than the others by minute 10.*
+
 *Built (2026-10-17, faction depth stage 6): caravan trade (see [03 · Factions](03-factions.md#economy-trade-routes-and-tithes)).* A caravan ordered to a trade post shuttles between it and the owner's nearest main building; a delivery pays 37 Grub plus 1.1 per whole tile of straight line between them (81 at 40 tiles, 59 at 20, 92 at 50; rebalanced 2026-10-30 from 40 plus 1.2), halved at a Waystation, and at an ally's main building the ally gains 20% of it as a bonus. It loads for 8 seconds at the post (tempo scales it), and Grub banked is cut by upkeep as ever. A caravan destroyed with cargo drops half of it as a Grub pile anyone can gather. Each caravan's post and cargo are in the state hash. The numbers (`37`, `1.1`, since 2026-10-30) are the Caravan's in the roster; the Waystation's half, the ally's 20%, the load time, the 3-tile reach and the 16 piles are constants of `gc_sim::economy` (`WAYSTATION_PERCENT`, `ALLY_PERCENT`, `LOAD_TICKS`, `POST_REACH`, `MAX_PILES`). Measured (Concord AI against Clans AI, Ribcage Pass, seed 7, Veteran, ten minutes): the Concord banks about 170 Grub a minute from caravans (a caravan makes a delivery of 85 about every 60 to 75 seconds on a hamlet 31 tiles out as the crow flies, 45 by the road, and the AI runs three), where its old worker drop-offs banked about 300; raiders at the ford cost it deliveries, as the design intends.
 
 ## Starting state (Conquest)
 
 | | Clans | Brood | Choir | Concord |
 |---|---|---|---|---|
-| Main building | Clan Hall | Hive | Spire + 1 Resonator | Counting House |
+| Main building | Clan Hall | Hive | Spire + 2 Resonators | Counting House |
 | Workers | 5 Hands | 6 Gnawers + 3 larvae | 3 Tuners | 4 Clerks + 1 Caravan |
 | Grub / Marrow | 250 / 0 | 300 / 0 | 300 / 0 | 350 / 0 |
-| Supply cap | 12 | 12 | 12 | 12 |
+| Supply cap | 12 | 12 | 16 | 12 |
 
 *Even early game (2026-10-30, faction rebalance PR 2): the Clans start with 250 Grub and the Concord with 350 (both were 300), so first armies come closer together. The Clans gather fastest and had their first army (450 Grub's worth) ready at about 3:40, the Choir at 4:35 and the Concord at 4:45; now they are at about 3:50, 4:30 and 4:10. The Brood's first wave (about 5:25) is set by the Brood swarm cut, which came next (#359, 2026-10-31: its first army at about 6:15).*
 
@@ -75,6 +77,8 @@ A Marrow vein saturated by 3 workers (or one Siphon) yields about **50 Marrow pe
 *Brood start (2026-11-22, balance tournament, docs/17): the Brood start with 6 Gnawers (was 4). The tournament on today's rules had the Brood's first army ready at about 5:44 (never, in 17 of 192 games) against 3:59 to 4:25 for the others, and the Brood winning 32 of 192 Conquest games: their Grub at 5 minutes was about half the others'. With 6 Gnawers first armies are ready from 4:01 to 4:32 (the Brood's at about 4:20), and the Brood win about two Conquest games in five. With 5 their first army came at 5:00 and the Clans beat them 82% on grown Medium maps.*
 
 *After frontage (2026-10-31, PR 5): `gather_percent: 125`, so 10 Grub take about 7.2 s and 5 Marrow about 9.6 s, and five Hands on a seep near the hall bring in about 210 Grub a minute (still about 9% more than before PR 1). With the hit point changes of [docs/17](17-unit-rosters.md#frontage-pass) the tournament reads Clans 53%, Brood 43%, Choir 48%, Concord 45%.*
+
+*The Choir's start (2026-12-24, on the rules with research, abilities and standards; Mario's choice): the Choir starts with 2 Resonators (was 1), so both of its home seeps are tuned from the first second, and Hands have `gather_percent: 115` (was 125): 10 Grub in about 7.8 s, 5 Marrow in about 10.4 s. Before, the Choir's first army came at 7:47 against the Clans' 4:02, and of 192 one-on-one games each the Clans won 118, the Brood 98, the Concord 94 and the Choir 69, with three lopsided pairings. Now first armies come from 4:22 to 6:22, the wins are 89, 88, 93 and 111, and one pairing is lopsided: the Choir beats the Concord in 78% on Ribcage Pass.*
 
 Every start position has 2 Grub seeps and 1 Marrow vein within its natural base area, a "natural expansion" with 2 more seeps nearby, and a Grubfolk hamlet within reach.
 

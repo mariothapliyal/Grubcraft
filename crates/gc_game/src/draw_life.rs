@@ -85,15 +85,16 @@ impl Running {
         // The realistic look's own models, in place of the scenery's.
         let props = self.art.as_ref().map(|a| a.props).unwrap_or_default();
         let viewer_of_standards = self.fogged_viewer();
-        let carried = self.aftermath.trophies(
-            |h| {
-                let r = world.regiments.get(h)?;
-                (!self.commander && (self.reveal_all || world.sees(viewer, h)))
-                    .then(|| drawn_pose(prev, alpha, &r))
-            },
-            |p| standing.height(p),
-        );
-        let mut banners: Vec<scenery::Extra> = banners.chain(carried).collect();
+        // Where a regiment that is drawn and carries something is.
+        let pose = |h| {
+            let r = world.regiments.get(h)?;
+            (!self.commander && (self.reveal_all || world.sees(viewer, h)))
+                .then(|| drawn_pose(prev, alpha, &r))
+        };
+        let carried = self.aftermath.trophies(pose, |p| standing.height(p));
+        // The standards that count, lying and carried.
+        let counting = self.standard_extras(pose, |p| standing.height(p));
+        let mut banners: Vec<scenery::Extra> = banners.chain(carried).chain(counting).collect();
         if let Some(art) = self.art.as_mut() {
             banners.retain(|b| {
                 let Some((model, prop)) = props.banner(b) else {

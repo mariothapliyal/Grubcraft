@@ -24,6 +24,7 @@ near a fight by `bodies.rs`. A regiment is a rectangle: centre, facing, files wi
 | `nav.rs` | The walking grid (`Grid`), searches (`Search`), routes per regiment (`Nav`), smoothing |
 | `nav_cells.rs` | `Cells<T>`: a grid layer in runs of 4,096 cells shared by `Arc` until written |
 | `nav_reblock.rs` | Changing the grid in a match: buildings, gates, floods, bridges, frost, burnt woods |
+| `nav_sector.rs` | The costs between a sector's portals (`SectorSearch`), which the links are made of: straight off over plain ground, else a search with a ring of buckets |
 | `gates.rs` | Gate settings, and opening and shutting doors each tick |
 | `brigades.rs` | Regiments ordered together marching as one body along one track |
 | `formation.rs` | Block sizes, soldier slots, plain group moves (`group_move`) |
@@ -170,8 +171,12 @@ player has used all of them a Shift order is refused and an attack-move marches 
 - Fog of war (Conquest): 32 tiles edge to edge, each regiment and building every `SIGHT_EVERY` 4
   ticks. A sighting lingers 3 seconds. Fog banks halve it.
 - Buildings watch as `Post`s, collected and counting-sorted into cells every tick.
-- Sight is by distance only. Hills do not block it (planned in docs 20 and 10, not built).
-- The game's fog picture is separate: `World::sight` gives circles, `gc_game/src/fog.rs` paints them
+- Hills and thick woods block it (`lines.rs`): `Terrain::clear_line` from eye to eye, at most 64
+  looks along a line, the same both ways. `Vision::behind` marks who has somebody in reach but the
+  ground between; with no fog a regiment is looked at every `LINES_EVERY` 8 ticks.
+- The traits Scout, Stealthy, Antennae and Tall (`tricks.rs`) scale the spotting distances.
+- The game's fog picture is separate: `World::looks` gives where each side looks from,
+  `gc_game/src/fog.rs` paints what they see (`Terrain::survey`)
   four times a second. It can differ a little from the simulation at a block's corners.
 - `Regiments` never read sight directly. Ask `sees`, `faces` (also heard in the dark) or `hidden`.
 

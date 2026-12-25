@@ -158,8 +158,10 @@ impl Mind {
         config: MindConfig,
         knobs: Knobs,
         persona: &'static Personality,
-        captain: Captain,
+        mut captain: Captain,
     ) -> Mind {
+        // A mind leads a whole side.
+        captain.roams = true;
         let mut journal = Journal::new();
         journal.note(
             0,
@@ -545,16 +547,31 @@ impl Mind {
                 self.stances_given.resize(slot + 1, None);
             }
             // The same order is on its way (or was refused): not again for
-            // a few seconds.
-            if self.stances_given[slot]
-                .is_some_and(|(c, at)| c == command && view.tick < at + 3 * second)
-            {
+            // a few seconds. Nor are points just set lifted that soon.
+            let lifts = matches!(command, Command::Brace { on: false, .. });
+            if self.stances_given[slot].is_some_and(|(c, at)| {
+                let set = lifts
+                    && c == (Command::Brace {
+                        regiment: handle,
+                        on: true,
+                    });
+                c == command && view.tick < at + 3 * second
+                    || set && view.tick < at + stances::BRACE_KEEP
+            }) {
                 continue;
             }
             if !self.orders.give(view.tick, command) {
                 break;
             }
             self.stances_given[slot] = Some((command, view.tick));
+            if matches!(command, Command::Brace { on: true, .. }) {
+                // The Marshal's army keeps its own orders in Conquest.
+                let orders = match &mut self.realm {
+                    Some(realm) => &mut realm.marshal.orders,
+                    None => &mut self.orders,
+                };
+                orders.told_to_brace(handle, view.tick);
+            }
         }
     }
 

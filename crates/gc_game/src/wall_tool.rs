@@ -21,11 +21,17 @@
 //! straight lines and the 15 degree steps. In ring mode a drag closes into
 //! a smooth loop.
 //!
+//! An end also snaps to a cliff or deep water (`rough_snap`), and the hint
+//! says so when an end stops a few tiles short of one. A ring shows where a
+//! gate and towers would suit (`ring_tool`); `T` hides them.
+//!
 //! A bridge (docs/26-fortifications.md, "Bridges") is drawn with the same
 //! tool: dragged from bank to bank it bends gently and has no corners, and a
 //! click on each bank draws it straight (turned to the nearer axis). `[` and
 //! `]` choose how wide it is. No blueprints, no ring, and it snaps to the
 //! ends of your own bridges rather than to walls, towers and gates.
+
+use std::collections::HashSet;
 
 use gc_sim::blueprints::MAX_PLANS;
 use gc_sim::drawn::{BRIDGE_WIDTHS, DrawnPath, STANDARD};
@@ -37,15 +43,20 @@ use glam::Vec2;
 use winit::keyboard::KeyCode;
 
 use crate::buildings::{self, Fit};
+use crate::convert::{fx_to_f32, fx_vec};
 use crate::drawn_tool::{self, Drag, centre_half};
 use crate::hud::Armed;
-use crate::ring_tool::{self, GateSpot, Piece, Tile};
+use crate::ring_tool::{self, GateAsk, GateSpot, Piece, Tile, TowerAsk};
+use crate::rough_snap::{self, Ground};
 use crate::{Running, color_of, from_fx_vec};
 
 /// A seep or vein this near a main building of yours (in tiles) is one the
 /// ring suggests a gate on the way to; and how many of them it looks at.
 const GATE_ROUTE_REACH: f32 = 45.0;
 const GATE_ROUTES: usize = 4;
+/// A bridge or ford this near a ring's middle (in tiles) is a way the town
+/// uses, so a gate faces it.
+const GATE_CROSSING_REACH: f32 = 60.0;
 
 /// How near, in tiles, the mouse must be to a wall end, tower or gate for
 /// the wall to start or end on it.
@@ -105,6 +116,17 @@ pub fn snap_tile(p: Vec2, anchors: &[Anchor]) -> (i32, i32) {
         }
     }
     best.1
+}
+
+/// [`snap_tile`], and with no anchor in reach, a cliff or deep water: see
+/// [`rough_snap::cliff_snap`]. `ground` is `None` when that is off.
+pub fn snap_point(p: Vec2, anchors: &[Anchor], ground: Option<&dyn Fn(Tile) -> Ground>) -> Tile {
+    if anchors.iter().any(|a| distance_to(p, a.rect) <= SNAP_REACH) {
+        return snap_tile(p, anchors);
+    }
+    ground
+        .and_then(|g| rough_snap::cliff_snap(p, g))
+        .unwrap_or_else(|| snap_tile(p, &[]))
 }
 
 /// `to` with the line from `from` turned to the nearest multiple of
@@ -209,6 +231,8 @@ pub struct WallMode {
     pub ring: Option<Vec<Tile>>,
     /// A bridge's width: which of [`BRIDGE_WIDTHS`].
     pub width: usize,
+    /// The ring's gate and tower suggestions are turned off.
+    pub no_spots: bool,
 }
 
 impl Default for WallMode {
@@ -220,6 +244,7 @@ impl Default for WallMode {
                 .iter()
                 .position(|&w| w == STANDARD)
                 .unwrap_or(0),
+            no_spots: false,
         }
     }
 }
@@ -316,6 +341,7 @@ struct RingKey {
     corners: Vec<Tile>,
     closing: bool,
     blueprint: bool,
+    no_spots: bool,
     building: BuildingId,
     tick: u32,
 }
@@ -328,6 +354,9 @@ pub struct RingPreview {
     pub laid: usize,
     /// Where gates would suit (drawn, not placed).
     pub gates: Vec<GateSpot>,
+    /// Where towers would cover the wall, by their north-west tiles (drawn,
+    /// not placed).
+    pub towers: Vec<Tile>,
     /// A click now would close the ring.
     pub closing: bool,
     key: RingKey,
@@ -433,9 +462,91 @@ impl Running {
         let (x, y) = if self.input.shift && self.wall_from().is_some() {
             (at.x.floor() as i32, at.y.floor() as i32)
         } else {
-            snap_tile(at, anchors)
+            self.snap_at(at, anchors)
         };
         Some((x.clamp(0, tiles - 1), y.clamp(0, tiles - 1)))
+    }
+
+    /// Whether the tool's line is one that closes a way on the ground (a
+    /// wall, stakes or a barricade), which snaps to cliffs and water.
+    fn meets_rough(&self) -> bool {
+        !matches!(
+            self.armed_role(),
+            Some(Role::Bridge | Role::Dam | Role::Ramp) | None
+        )
+    }
+
+    /// What tile `t` is to a line of `building`.
+    fn line_ground(&self, building: BuildingId, t: Tile) -> Ground {
+        let max = self.heightmap.tiles as i32;
+        if !(0..max).contains(&t.0) || !(0..max).contains(&t.1) {
+            return Ground::Walk;
+        }
+        let side = self.sandbox.side;
+        let built =
+            self.built_at(t) || (self.world.plans().iter()).any(|p| p.owner == side && p.tile == t);
+        if built {
+            return Ground::Built;
+        }
+        // Nobody walks there if no part of the tile can be stood on.
+        let nav = self.world.nav();
+        let at = |x: f32, y: f32| fx_vec(Vec2::new(t.0 as f32 + x, t.1 as f32 + y));
+        let stand = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
+            .iter()
+            .any(|&(x, y)| nav.standable(side, at(x, y)));
+        if !stand {
+            let water = self.world.terrain().wet(at(0.5, 0.5));
+            return Ground::Blocked { water };
+        }
+        match self.world.wall_ground(side, building, t) {
+            Ok(()) | Err(Refusal::Overgrown) => Ground::Open,
+            Err(_) => Ground::Walk,
+        }
+    }
+
+    /// Whether a building stands on tile `t` (another side's traps, which
+    /// are hidden, aside).
+    fn built_at(&self, (x, y): Tile) -> bool {
+        let side = self.sandbox.side;
+        self.world.structures().is_some_and(|all| {
+            all.iter().any(|s| {
+                (s.tile.0..s.tile.0 + i32::from(s.width)).contains(&x)
+                    && (s.tile.1..s.tile.1 + i32::from(s.depth)).contains(&y)
+                    && (s.owner == side || !self.buildings.is_trap(s.building))
+            })
+        })
+    }
+
+    /// The tile picked for an end at ground point `at`: an anchor's, else a
+    /// tile against a cliff or water in reach, else the one under it. Shift
+    /// turns the cliffs off.
+    fn snap_at(&self, at: Vec2, anchors: &[Anchor]) -> Tile {
+        let Some(Armed::Wall(building, _)) = self.hud.armed else {
+            return snap_tile(at, anchors);
+        };
+        let ground = |t| self.line_ground(building, t);
+        let on = !self.input.shift && self.meets_rough();
+        snap_point(
+            at,
+            anchors,
+            on.then_some(&ground as &dyn Fn(Tile) -> Ground),
+        )
+    }
+
+    /// The hint's words if an end of `line` stops a few tiles short of a
+    /// cliff or water; `how` closes it.
+    fn gap_hint(&self, building: BuildingId, line: [i32; 4], how: &str) -> Option<String> {
+        let [x0, y0, x1, y1] = line;
+        let (a, b) = ((x0, y0), (x1, y1));
+        if a == b || !self.meets_rough() {
+            return None;
+        }
+        let ground = |t| self.line_ground(building, t);
+        [(b, a), (a, b)]
+            .iter()
+            .filter_map(|&(end, other)| rough_snap::gap_to_rough(end, other, &ground))
+            .min_by_key(|g| g.0)
+            .map(|(tiles, water)| rough_snap::gap_words(tiles, water, how))
     }
 
     /// The two ends of the wall as it would be drawn now: the start
@@ -512,7 +623,7 @@ impl Running {
             return;
         };
         let max = self.heightmap.tiles as i32 - 1;
-        let t = snap_tile(at, &self.wall_anchors());
+        let t = self.snap_at(at, &self.wall_anchors());
         self.hud.wall_drag = Some(Drag::new((t.0.clamp(0, max), t.1.clamp(0, max))));
     }
 
@@ -529,7 +640,7 @@ impl Running {
         let end = if self.input.shift {
             (at.x.floor() as i32, at.y.floor() as i32)
         } else {
-            snap_tile(at, &self.wall_anchors())
+            self.snap_at(at, &self.wall_anchors())
         };
         let end = (end.0.clamp(0, max), end.1.clamp(0, max));
         let start = (i32::from(drag.raw[0].0) / 2, i32::from(drag.raw[0].1) / 2);
@@ -727,6 +838,134 @@ impl Running {
             .collect()
     }
 
+    /// The bridge or ford nearest `middle` that the town would use, else
+    /// the middle of the map.
+    fn way_out(&self, middle: Vec2) -> Vec2 {
+        let side = self.sandbox.side;
+        let bridges = (self.world.structures().into_iter())
+            .flat_map(gc_sim::structures::Structures::iter)
+            .filter(|s| s.owner == side)
+            .filter(|s| self.buildings.is_bridge(s.building))
+            .map(|s| s.tile);
+        (self.world.flood().fords())
+            .chain(bridges)
+            .map(|t| buildings::centre_of(t, 1, 1))
+            .map(|p| (p.distance(middle), p))
+            .filter(|&(d, _)| d <= GATE_CROSSING_REACH)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(Vec2::splat(self.heightmap.tiles as f32 / 2.0), |(_, p)| p)
+    }
+
+    /// Whether a tower of type `tower` could stand on `[x, y, w, d]`, going
+    /// by the ground: what stands or grows there now can be moved off, and
+    /// the price is not looked at.
+    fn tower_fits(&self, wall: BuildingId, tower: BuildingId, [x, y, w, d]: [i32; 4]) -> bool {
+        let side = self.sandbox.side;
+        match self.world.can_lay(side, tower, (x, y), 0) {
+            Ok(()) | Err(Refusal::Overgrown | Refusal::Crowded) => true,
+            // The check stops at the price before it looks at the ground.
+            Err(Refusal::Price) => (y..y + d).all(|y| {
+                (x..x + w).all(|x| {
+                    !self.built_at((x, y))
+                        && matches!(
+                            self.world.wall_ground(side, wall, (x, y)),
+                            Ok(()) | Err(Refusal::Overgrown)
+                        )
+                })
+            }),
+            Err(_) => false,
+        }
+    }
+
+    /// Where gates and towers would suit the ring through `corners`, whose
+    /// wall lays `walls` (with `planned`, the tiles that wait).
+    fn ring_spots(
+        &self,
+        building: BuildingId,
+        corners: &[Tile],
+        walls: &HashSet<Tile>,
+    ) -> (Vec<GateSpot>, Vec<Tile>) {
+        let ring = ring_tool::ring_loop(corners);
+        let side = self.sandbox.side;
+        let mine = || {
+            (self.world.structures().into_iter())
+                .flat_map(gc_sim::structures::Structures::iter)
+                .filter(move |s| s.owner == side)
+        };
+        // A ring that already has a gate of yours in it needs none.
+        let gated = mine()
+            .filter(|s| self.buildings.is_gate(s.building))
+            .any(|s| {
+                ring.iter().any(|t| {
+                    (s.tile.0..s.tile.0 + i32::from(s.width)).contains(&t.0)
+                        && (s.tile.1..s.tile.1 + i32::from(s.depth)).contains(&t.1)
+                })
+            });
+        let mut gates = Vec::new();
+        let mut gate_tiles = Vec::new();
+        if let Some(gate) = self.buildings.gate_for(building)
+            && let Some(stats) = self.buildings.stats.get(usize::from(gate))
+            && !gated
+        {
+            let middle = corners
+                .iter()
+                .map(|&t| buildings::centre_of(t, 1, 1))
+                .sum::<Vec2>()
+                / corners.len() as f32;
+            gates = ring_tool::gate_spots(&GateAsk {
+                ring: &ring,
+                corners,
+                walls,
+                routes: &self.gate_routes(),
+                facing: self.way_out(middle),
+                long: usize::from(stats.width.max(stats.depth)),
+                long_along_x: stats.width >= stats.depth,
+            });
+            for spot in &gates {
+                let (w, d) = stats.size(spot.turn);
+                let (x, y) = buildings::tile_for(buildings::centre_of(spot.tile, 1, 1), w, d);
+                for y in y..y + i32::from(d) {
+                    gate_tiles.extend((x..x + i32::from(w)).map(|x| (x, y)));
+                }
+            }
+        }
+        let mut towers = Vec::new();
+        if let Some(tower) = self.buildings.tower_for(building)
+            && let Some(stats) = self.buildings.stats.get(usize::from(tower))
+            && let Some(attack) = stats.attack
+        {
+            let range = fx_to_f32(attack.range);
+            // The wall that no tower of yours reaches yet.
+            let standing: Vec<(Vec2, f32)> = mine()
+                .filter_map(|s| {
+                    let reach = self.buildings.stats.get(usize::from(s.building))?.attack?;
+                    let at = buildings::centre_of(s.tile, s.width, s.depth);
+                    Some((at, fx_to_f32(reach.range)))
+                })
+                .collect();
+            let bare: Vec<Tile> = (ring.iter().copied())
+                .filter(|t| walls.contains(t))
+                .filter(|&t| {
+                    let at = buildings::centre_of(t, 1, 1);
+                    standing.iter().all(|&(p, r)| p.distance(at) > r)
+                })
+                .collect();
+            let (w, d) = stats.size(0);
+            towers = ring_tool::tower_spots(
+                &TowerAsk {
+                    ring: &ring,
+                    corners,
+                    bare: &bare,
+                    gates: &gate_tiles,
+                    range,
+                    size: (i32::from(w), i32::from(d)),
+                },
+                &|rect| self.tower_fits(building, tower, rect),
+            );
+        }
+        (gates, towers)
+    }
+
     /// The ring as it would be ordered now. `old` is the last frame's, kept
     /// as it is while nothing it was worked out from has changed.
     fn ring_preview(&self, building: BuildingId, old: Option<RingPreview>) -> Option<RingPreview> {
@@ -742,6 +981,7 @@ impl Running {
             corners,
             closing,
             blueprint,
+            no_spots: self.hud.wall_mode.no_spots,
             building,
             // Rebuilt once a second: the ground changes slowly enough.
             tick: self.world.tick_count() / gc_sim::TICKS_PER_SECOND,
@@ -751,22 +991,18 @@ impl Running {
         }
         let pieces = self.ring_pieces(building, blueprint, &key.corners);
         let laid = ring_tool::laid_tiles(&pieces, blueprint);
-        let gates = match self.buildings.gate_for(building) {
-            Some(gate) if key.corners.len() >= 3 => {
-                let stats = &self.buildings.stats[usize::from(gate)];
-                ring_tool::gate_spots(
-                    &ring_tool::ring_segments(&key.corners),
-                    &self.gate_routes(),
-                    &laid,
-                    stats.width >= stats.depth,
-                )
-            }
-            _ => Vec::new(),
+        let (gates, towers) = if key.corners.len() >= 3 && !key.no_spots {
+            // Towers cover the tiles that wait as well.
+            let walls = ring_tool::laid_tiles(&pieces, true);
+            self.ring_spots(building, &key.corners, &walls)
+        } else {
+            (Vec::new(), Vec::new())
         };
         Some(RingPreview {
             pieces,
             laid: laid.len(),
             gates,
+            towers,
             closing,
             key,
         })
@@ -857,6 +1093,18 @@ impl Running {
                     "Lines: click where the wall starts.".into()
                 });
             }
+            KeyCode::KeyT => {
+                if self.hud.wall_mode.ring.is_none() {
+                    return false;
+                }
+                let off = !self.hud.wall_mode.no_spots;
+                self.hud.wall_mode.no_spots = off;
+                self.tell(if off {
+                    "Gate and tower spots hidden. T shows them.".into()
+                } else {
+                    "Gold spots show where a gate and towers would suit. T hides them.".into()
+                });
+            }
             KeyCode::Enter | KeyCode::NumpadEnter => {
                 if self.hud.wall_mode.ring.is_none() {
                     return false;
@@ -921,7 +1169,7 @@ impl Running {
                 return;
             };
             // The corners and joins are shared by two pieces: drawn once.
-            let mut drawn = std::collections::HashSet::new();
+            let mut drawn = HashSet::new();
             for piece in &ring.pieces {
                 let tiles = ghost_tiles(piece, open, waits)
                     .into_iter()
@@ -936,24 +1184,30 @@ impl Running {
                     &mut self.instances,
                 );
             }
-            if let Some(gate) = self.buildings.gate_for(id)
-                && let Some(stats) = self.buildings.stats.get(usize::from(gate))
-            {
-                for spot in &ring.gates {
-                    let (w, d) = stats.size(spot.turn);
-                    let at = buildings::centre_of(spot.tile, 1, 1);
-                    let tile = buildings::tile_for(at, w, d);
-                    buildings::push_ghost(
-                        stats,
-                        tile,
-                        spot.turn,
-                        Fit::Suggested,
-                        colour,
-                        false,
-                        ground,
-                        &mut self.instances,
-                    );
-                }
+            let gate = self.buildings.gate_for(id);
+            let tower = self.buildings.tower_for(id);
+            let gates = (ring.gates.iter()).map(|g| {
+                let at = buildings::centre_of(g.tile, 1, 1);
+                (gate, Some(at), (0, 0), g.turn)
+            });
+            let towers = ring.towers.iter().map(|&t| (tower, None, t, 0));
+            for (kind, at, tile, turn) in gates.chain(towers) {
+                let Some(stats) = kind.and_then(|b| self.buildings.stats.get(usize::from(b)))
+                else {
+                    continue;
+                };
+                let (w, d) = stats.size(turn);
+                let tile = at.map_or(tile, |at| buildings::tile_for(at, w, d));
+                buildings::push_ghost(
+                    stats,
+                    tile,
+                    turn,
+                    Fit::Suggested,
+                    colour,
+                    false,
+                    ground,
+                    &mut self.instances,
+                );
             }
             return;
         }
@@ -1366,6 +1620,11 @@ impl Running {
                 red,
                 ring.len() >= 3,
                 preview.closing,
+                Spots {
+                    gates: preview.gates.len(),
+                    towers: preview.towers.len(),
+                    hidden: self.hud.wall_mode.no_spots,
+                },
             ));
         }
         let bridge = self.buildings.is_deck(id);
@@ -1396,12 +1655,12 @@ impl Running {
         let (grub, marrow) = wall_price(stats, now as u32);
         let price = (!blueprint).then(|| buildings::price_text(grub, marrow));
         let clear = format!("{}{}", waiting(plan, waits), left_out(out));
-        Some(hint_line(
-            n,
-            price.as_deref(),
-            &clear,
-            self.buildings.is_grown(id),
-        ))
+        let grown = self.buildings.is_grown(id);
+        let line = self.hud.wall_preview.as_ref()?.line;
+        if let Some(gap) = self.gap_hint(id, line, "click nearer") {
+            return Some(gap_line(n, price.as_deref(), &clear, &gap));
+        }
+        Some(hint_line(n, price.as_deref(), &clear, grown))
     }
 
     /// The line shown while a curve is dragged: its length and price, or
@@ -1423,6 +1682,9 @@ impl Running {
         let (grub, marrow) = wall_price(stats, now as u32);
         let price = (!blueprint).then(|| buildings::price_text(grub, marrow));
         let clear = format!("{}{}", waiting(plan, waits), left_out(out));
+        if let Some(gap) = self.gap_hint(id, piece.line, "drag on") {
+            return Some(gap_line(n, price.as_deref(), &clear, &gap));
+        }
         let dam = self.buildings.is_dam(id);
         let bridge = self.buildings.is_deck(id).then(|| {
             (
@@ -1582,6 +1844,40 @@ fn ring_start_hint(blueprint: bool) -> String {
     )
 }
 
+/// The hint while an end stops short of a cliff or water: `price` is `None`
+/// for a blueprint.
+fn gap_line(n: usize, price: Option<&str>, clear: &str, gap: &str) -> String {
+    let tiles = buildings::plural(n, "tile", "tiles");
+    let cost = price.unwrap_or("paid as workers build them");
+    format!("{n} {tiles}, {cost}{clear} - {gap}")
+}
+
+/// How many places a ring suggests, or that they are hidden.
+#[derive(Clone, Copy, Debug, Default)]
+struct Spots {
+    gates: usize,
+    towers: usize,
+    hidden: bool,
+}
+
+impl Spots {
+    /// The hint's words for them; nothing with none to show.
+    fn words(self) -> String {
+        if self.hidden {
+            return " - T shows gate and tower spots".into();
+        }
+        let gates = buildings::plural(self.gates, "gate", "gates");
+        let towers = buildings::plural(self.towers, "tower", "towers");
+        let list = match (self.gates, self.towers) {
+            (0, 0) => return String::new(),
+            (g, 0) => format!("{g} {gates}"),
+            (0, t) => format!("{t} {towers}"),
+            (g, t) => format!("{g} {gates}, {t} {towers}"),
+        };
+        format!(" - gold: {list} to build after, T hides")
+    }
+}
+
 /// The hint while a ring is drawn: its size and price (or that blueprints
 /// are paid as workers build), the sides left out, and how to close it.
 ///
@@ -1592,6 +1888,7 @@ fn ring_hint(
     red: usize,
     closable: bool,
     closing: bool,
+    spots: Spots,
 ) -> String {
     let word = buildings::plural(tiles, "tile", "tiles");
     let mut line = match price {
@@ -1602,13 +1899,19 @@ fn ring_hint(
         let pieces = buildings::plural(red, "piece", "pieces");
         line.push_str(&format!(" - {red} red {pieces} won't go"));
     }
+    let spots = if closable {
+        spots.words()
+    } else {
+        String::new()
+    };
     line.push_str(if closing {
         " - click to close the ring"
     } else if closable {
-        " - click the first corner or press Enter to close it"
+        " - first corner or Enter closes"
     } else {
         " - click the next corner"
     });
+    line.push_str(&spots);
     line
 }
 
@@ -1684,17 +1987,20 @@ mod tests {
         let plan = hint_line(12, None, "", false);
         assert!(plan.contains("paid as workers build"), "{plan}");
         assert!(!plan.contains("120 Grub"), "{plan}");
-        let ring = ring_hint(40, None, 0, true, false);
+        let ring = ring_hint(40, None, 0, true, false, Spots::default());
         assert!(
             ring.contains("paid as workers build") && !ring.contains("400"),
             "{ring}"
         );
-        let built = ring_hint(40, Some("400 Grub"), 2, true, false);
+        let built = ring_hint(40, Some("400 Grub"), 2, true, false, Spots::default());
         assert!(
             built.contains("400 Grub") && built.contains("2 red pieces"),
             "{built}"
         );
-        assert!(ring_hint(3, Some("30 Grub"), 0, false, false).contains("next corner"));
+        assert!(
+            ring_hint(3, Some("30 Grub"), 0, false, false, Spots::default())
+                .contains("next corner")
+        );
     }
 
     #[test]
@@ -1719,7 +2025,24 @@ mod tests {
             ring_start_hint(true),
             hint_line(32, Some("320 Grub, 100 Marrow"), ", ground to clear", false),
             hint_line(32, None, ", ground to clear", false),
-            ring_hint(300, Some("3000 Grub, 100 Marrow"), 12, true, false),
+            ring_hint(
+                300,
+                Some("3000 Grub, 100 Marrow"),
+                12,
+                true,
+                false,
+                Spots {
+                    gates: 2,
+                    towers: 12,
+                    hidden: false,
+                },
+            ),
+            gap_line(
+                32,
+                Some("320 Grub, 100 Marrow"),
+                ", ground to clear first, 3 left out (red)",
+                &rough_snap::gap_words(4, true, "click nearer"),
+            ),
         ] {
             assert!(line.len() <= 150, "{} chars: {line}", line.len());
             assert!(line.is_ascii(), "{line}");
@@ -1806,6 +2129,47 @@ mod tests {
         }
         assert_eq!(snap_tile(Vec2::new(18.9, 20.5), &tower), (19, 20));
         assert_eq!(snap_tile(Vec2::new(21.5, 23.4), &tower), (21, 22));
+    }
+
+    #[test]
+    fn a_wall_end_wins_over_a_cliff() {
+        let cliff = |t: Tile| {
+            if t.0 >= 20 {
+                Ground::Blocked { water: false }
+            } else {
+                Ground::Open
+            }
+        };
+        let ends = [tile_anchor(18, 11)];
+        let p = Vec2::new(19.4, 10.5);
+        assert_eq!(snap_point(p, &ends, Some(&cliff)), (18, 11));
+        // With no anchor, the cliff; with snapping off, the tile under it.
+        assert_eq!(
+            snap_point(Vec2::new(18.6, 10.5), &[], Some(&cliff)),
+            (19, 10)
+        );
+        assert_eq!(snap_point(Vec2::new(18.6, 10.5), &[], None), (18, 10));
+    }
+
+    #[test]
+    fn a_rings_spots_are_named_with_their_key() {
+        let spots = Spots {
+            gates: 1,
+            towers: 4,
+            hidden: false,
+        };
+        let line = ring_hint(80, Some("800 Grub"), 0, true, false, spots);
+        assert!(
+            line.contains("800 Grub") && line.contains("1 gate, 4 towers"),
+            "{line}"
+        );
+        assert!(line.ends_with("T hides"), "{line}");
+        let hidden = Spots {
+            hidden: true,
+            ..spots
+        };
+        assert!(hidden.words().contains("T shows"));
+        assert_eq!(Spots::default().words(), "");
     }
 
     #[test]

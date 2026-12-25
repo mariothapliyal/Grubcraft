@@ -356,7 +356,8 @@ impl Setting<'_> {
                     restage::fullest(&r.replay, &r.battle, |tick| news.played(tick, to))
                         .ok_or(CALLED_OFF)?;
                 let sides = restage::sides(&orders);
-                if sides.len() < 2 {
+                let team = |p: &gc_sim::PlayerId| r.replay.teams.get(usize::from(*p));
+                if sides.iter().all(|p| team(p) == team(&sides[0])) {
                     return Err("Only one side's regiments were in that battle: there is nothing to restage.".into());
                 }
                 let me = if sides.contains(&r.side) {

@@ -542,6 +542,16 @@ pub struct Stats {
     /// (above 0); the rosters leave it out, which reads as 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub points: u16,
+    /// What a unit of `data/creeps.ron` counts as to those it fights (who
+    /// beats whom, docs/05): a roster unit's class says it instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_as: Option<CountsAs>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CountsAs {
+    Armoured,
+    Monster,
 }
 
 fn is_false(v: &bool) -> bool {

@@ -752,6 +752,8 @@ pub struct StructureView {
     /// A gate open to everyone (its gates swung back); a shut one still
     /// lets its own side through unless it is Locked.
     pub open: bool,
+    /// How far gone a wall tile is (see [`crate::breaches`]).
+    pub wear: crate::breaches::Wear,
     /// A tile of a drawn wall: the ends of the line it was drawn in, in
     /// tiles, `[x0, y0, x1, y1]` (None for any other building). On a curve,
     /// the line along the curve near it (see [`crate::drawn::DrawnPath::chord`]).
@@ -1086,6 +1088,14 @@ pub struct Structures {
     /// A channel tile's water: [`crate::moats::WET`] and
     /// [`crate::moats::COVERED`] bits (0 for any other building).
     pub(crate) moat: Vec<u8>,
+    /// A gate: seconds an enemy up on the wall has been at its winch (see
+    /// [`crate::manning::along`]), and the gates just opened so.
+    pub(crate) winched: Vec<u8>,
+    /// A wall tile beaten down to a gap, and one whose builders an enemy is
+    /// close by (see [`crate::breaches`]).
+    pub(crate) gapped: Vec<bool>,
+    pub(crate) under_fire: Vec<bool>,
+    pub(crate) seized: Vec<StructureHandle>,
     /// The channel tiles iced over now, as `(x, y)`, sorted, and room to
     /// weigh them in.
     pub(crate) moat_ice: Vec<(i32, i32)>,
@@ -1203,6 +1213,10 @@ impl Structures {
             drawing: vec![crate::drawn::NO_DRAWING; n],
             ashore: vec![false; n],
             moat: vec![0; n],
+            winched: vec![0; n],
+            gapped: vec![false; n],
+            under_fire: vec![false; n],
+            seized: Vec::with_capacity(n),
             moat_ice: Vec::new(),
             moat_room: Default::default(),
             drawings: crate::drawn::Drawings::default(),
@@ -1339,6 +1353,7 @@ impl Structures {
             seen: self.seen(i),
             gate: self.is_gate(i).then_some(self.gate[i]),
             open: self.gate_door[i].others,
+            wear: self.wear_of(i),
             line: self.is_line(i).then(|| self.line[i].map(i32::from)),
             drawing: (self.is_line(i) && self.drawing[i] != crate::drawn::NO_DRAWING)
                 .then_some(self.drawing[i]),
@@ -1580,7 +1595,14 @@ impl Structures {
     /// The footprint of the finished main building of `owner`'s nearest
     /// `here`: where a caravan's cargo comes home to.
     pub(crate) fn nearest_main(&self, owner: PlayerId, here: FxVec2) -> Option<[i32; 4]> {
-        self.nearest_finished(owner, here, |i| self.stats_of(i).role == Role::Main)
+        self.main_near(owner, here).map(|i| self.footprint(i))
+    }
+
+    /// The finished main building of `owner`'s nearest `here`.
+    pub(crate) fn main_near(&self, owner: PlayerId, here: FxVec2) -> Option<usize> {
+        (self.finished_of(owner))
+            .filter(|&i| self.stats_of(i).role == Role::Main)
+            .min_by_key(|&i| (nearest_point(self.footprint(i), here) - here).length_sq_raw())
     }
 
     /// `owner`'s supply cap: what their finished buildings add, up to
@@ -1644,6 +1666,32 @@ impl Structures {
             self.fell(i);
             self.remove(i, nav, regs);
         }
+    }
+
+    /// Every standing building that `hit` picks loses `scaled` hit points
+    /// (in 1/[`HP_SCALE`]); those left with none fall together. How many.
+    pub(crate) fn wear_down_all(
+        &mut self,
+        scaled: u32,
+        nav: &mut Nav,
+        regs: &Regiments,
+        hit: impl Fn(&Structures, usize) -> bool,
+    ) -> usize {
+        // (Allocates only once something falls.)
+        let mut gone = Vec::new();
+        for i in 0..self.hp.len() {
+            if self.stands(i) && hit(self, i) {
+                self.hp[i] = self.hp[i].saturating_sub(scaled);
+                if self.hp[i] == 0 {
+                    gone.push(i);
+                }
+            }
+        }
+        for &i in &gone {
+            self.fell(i);
+        }
+        self.remove_all(&gone, nav, regs);
+        gone.len()
     }
 
     /// One second of floods: each building but a bridge whose middle
@@ -1829,6 +1877,9 @@ impl Structures {
         self.drawing[i] = crate::drawn::NO_DRAWING;
         self.ashore[i] = false;
         self.moat[i] = 0;
+        self.winched[i] = 0;
+        self.gapped[i] = false;
+        self.under_fire[i] = false;
         if self.buildings[building as usize].walked_through() {
             let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
             self.walked_tiles.insert(at, (tile, index));
@@ -1976,6 +2027,7 @@ impl Structures {
             .filter(|&&i| self.walls_ground(i))
             .map(|&i| self.footprint(i))
             .collect();
+        let water = slots.iter().any(|&i| self.full(i));
         // One by one, so a builder handed on to another of them is handed
         // on again.
         for &i in slots {
@@ -1985,7 +2037,7 @@ impl Structures {
             self.ground_down(i);
             self.free_slot(i);
         }
-        nav.set_built_all(&feet, false, regs);
+        nav.freeing(water, |nav| nav.set_built_all(&feet, false, regs));
     }
 
     /// Free building slot `i` (standing, or just brought to nothing).
@@ -1993,7 +2045,8 @@ impl Structures {
         self.hand_on_wall(i, regs);
         self.shut_door(i, nav, regs);
         if self.walls_ground(i) {
-            nav.set_built(self.footprint(i), false, regs);
+            let foot = self.footprint(i);
+            nav.freeing(self.full(i), |nav| nav.set_built(foot, false, regs));
         }
         self.ground_down(i);
         self.free_slot(i);
@@ -2097,6 +2150,7 @@ impl Structures {
         air: crate::Air,
     ) {
         self.fallen.clear();
+        self.seized.clear();
         self.struck.clear();
         self.consumed.clear();
         self.climbed.clear();
@@ -2273,6 +2327,12 @@ impl Structures {
         } else {
             OTHER_HAND
         };
+        // With an enemy close by, a wall goes up slowly.
+        let pace = if self.under_fire[s] {
+            crate::breaches::UNDER_FIRE_PERCENT
+        } else {
+            100
+        };
         if self.finished(s) && self.upgrade_to[s].is_some() && self.by_hand(s) {
             // A drawn wall going up a level: the builders raise it.
             self.crew[s] += 1;
@@ -2287,10 +2347,11 @@ impl Structures {
                 return false;
             }
             self.crew[s] += 1;
-            self.heal(s, REPAIR_HP);
+            self.heal(s, REPAIR_HP * pace / 100);
             return true;
         }
         self.crew[s] += 1;
+        let hand = hand * pace / 100;
         // Hit points rise with the work done, from the foundation's to
         // full, so damage taken while building stays taken.
         let full = u64::from(self.work_full[s].max(1));
@@ -2479,7 +2540,10 @@ impl Structures {
             if self.is_line(i) {
                 self.line[i].iter().for_each(|&v| h.u16(v as u16));
                 h.u32(self.drawing[i]);
-                h.u8(u8::from(self.ashore[i]) | self.moat[i] << 1);
+                h.u8(u8::from(self.ashore[i])
+                    | self.moat[i] << 1
+                    | u8::from(self.gapped[i]) << 4
+                    | u8::from(self.under_fire[i]) << 5);
             }
             if self.stats_of(i).flags & LARVAE != 0 {
                 h.u8(self.larvae[i]);
@@ -2500,7 +2564,7 @@ impl Structures {
             if self.stats_of(i).attack.is_some() {
                 self.hash_tower(i, h);
             }
-            if self.is_door(i) {
+            if self.is_door(i) || self.gapped[i] {
                 self.hash_gate(i, h);
             }
         }

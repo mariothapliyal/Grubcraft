@@ -121,7 +121,7 @@
         (
             name: "Harpoon Maw",
             blurb: "Bolt tower: a heavy bolt down a file of soldiers that drags its target 3 tiles toward the tower.",
-            summary: "Bolt tower: one heavy bolt every 6 seconds that runs down a single file of soldiers, twice as hard on monsters, riders and engines. It shoots siege engines first, then big soldiers. Its harpoon drags the regiment it hits 3 tiles toward the tower and halts it, unless that regiment is locked in melee or standing on a wall.",
+            summary: "Bolt tower: one heavy bolt every 6 seconds that runs down a single file of soldiers, twice as hard on monsters, riders and engines. It shoots siege engines first, then big soldiers. Its harpoon drags the regiment it hits 3 tiles toward the tower, unless that regiment is locked in melee or standing on a wall.",
             notes: [
                 ("Harpoon Gullet", "Level 2 at tier 2, upgraded in place with {Slot12}: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
             ],
@@ -180,14 +180,14 @@
         (
             name: "Resin Ridge",
             blurb: "A wall the Hive grows along its root-veins. It needs no Gnawer and heals on the veins.",
-            summary: "A wall the Hive grows: drag for a smooth curve, or click corner to corner; right-click to finish. It grows only where your root-veins reach: tiles off them, on rock or under trees are left out (red). It takes no Gnawer and grows every tile at once. It heals on the veins and withers off them.",
+            summary: "A wall the Hive grows: drag for a smooth curve, or click corner to corner; right-click to finish. It grows only where your root-veins reach: tiles off them, on rock or under trees are left out (red). Ends snap to cliffs and water (Shift: off). It takes no Gnawer and grows every tile at once. It heals on the veins and withers off them.",
             notes: [
                 ("Chitin Wall", "Twice and a half as tough, grown with no Gnawer while the veins reach it."),
             ],
             tips: [
                 (icon: Hammer, text: "Spread veins first: a ridge grows only where your root-veins reach."),
                 (icon: Alarm, text: "Cut the veins under an enemy ridge and it withers away on its own."),
-                (icon: Move, text: "Press O to ring your hive: every tile grows at once and the ring leans on cliffs."),
+                (icon: Move, text: "Press O to ring your hive: gold spots show where a gate and towers would suit. T hides them."),
             ],
         ),
         (
@@ -198,9 +198,9 @@
                 ("Thorn Bulwark", "The Brood's toughest wall: four times a Resin Ridge. Needs tier 2."),
             ],
             tips: [
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Hammer, text: "Select the ridge and press {Guide}: the joined stretch is paid now and grows up on its own."),
-                (icon: Alarm, text: "Cut off from the veins it stops growing, so guard the relays behind it."),
+                (icon: Flag, text: "Right-click it with foot or archers to man it: they drop stones on whoever is at its foot."),
+                (icon: Alarm, text: "It fails in steps: cracked, parapet gone, a gap foot can use. On the veins it heals shut."),
+                (icon: Move, text: "{Slot8} with it selected: all on it fall back to the next wall, and the gate shuts after."),
             ],
         ),
         (
@@ -209,8 +209,8 @@
             summary: "Level 3, the top: a spined bulwark, 4 times as tough as a Resin Ridge. Needs tier 2. Select a Chitin Wall and press {Guide}; it grows on its own while the veins reach it. Its twist: each melee blow on it costs the striker 3 hit points; archers are spared.",
             notes: [],
             tips: [
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Alarm, text: "Right-click an enemy raised wall with foot or archers to climb it; spears stop climbers."),
+                (icon: Flag, text: "Two ranks fit: spears at the parapet, archers behind. Plug a gap with spears and a barricade."),
+                (icon: Alarm, text: "Storm an enemy's raised wall (right-click it); hold by a gate 6 s to winch it open."),
                 (icon: Grub, text: "Each tile costs 20 Grub and 5 Marrow, paid for the whole stretch up front."),
             ],
         ),
@@ -234,8 +234,8 @@
             notes: [],
             tips: [
                 (icon: Flag, text: "Alt+right-click it with foot or archers to man it: they shoot further, take half from arrows."),
-                (icon: Alarm, text: "Enemies can climb it on ladders; spears stop climbers. Lock the jaws under attack."),
-                (icon: Move, text: "A raised wall touching it joins its ridge, so one regiment can hold both."),
+                (icon: Alarm, text: "Enemies 6 s on it or the wall beside it winch it open. Keep men on the wall by every gate."),
+                (icon: Move, text: "Two ranks fit: spears in front, archers behind. A raised wall beside it joins the walkway."),
             ],
         ),
         (
@@ -278,7 +278,7 @@
         (
             name: "Spine Stakes",
             blurb: "Draw spines that stop enemy riders and beasts dead; foot troops pass at half pace. Wears down each time.",
-            summary: "A line of hardened spines you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead, hurt and disordered. It wears down each time.",
+            summary: "A line of hardened spines you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead for 4 seconds, hurt and disordered, then pick their way on. It wears down each time.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Draw it like a wall, at any angle. It costs little and goes up fast."),
@@ -357,7 +357,7 @@
         (
             name: "Gnawer",
             tagline: "Worker: burrows into seeps, or is spent to grow a building.",
-            summary: "The Brood's worker. Burrow In sends it into a seep (5 at most), delivering Grub down the vein network with no trips home. Grow Structure uses it up to start a building, so every building costs a Gnawer as well as Grub. Hatch plenty early. They also clear land ({Slot6}) by eating it: slower, but even scrub pays a little Grub.",
+            summary: "The Brood's worker. Burrow In sends it into a seep (5 at most) to send Grub down the veins with no trips home. Grow Structure uses it up, so every building costs a Gnawer as well as Grub. Hatch plenty early. They also clear land ({Slot6}) by eating it: slower, but even scrub pays a little Grub. They can't patch walls; those heal on the veins.",
         ),
         (
             name: "Skitterlings",
@@ -432,12 +432,12 @@
         (
             name: "Butting Grub",
             tagline: "Ram: breaks gates, armoured against volleys.",
-            summary: "A ram for gates. Attackers train it at their main building in a Siege. It harms only structures (x3 against Fortified), its blows spread a third to the wall tiles each side, and its roof halves damage from volleys. Escort it to a gate: a gate with defending foot in it is braced and takes a third less.",
+            summary: "A ram for gates. Attackers train it at their main building in a Siege. It harms only structures (x3 against Fortified), its blows spread a third to the wall tiles each side, arrows barely scratch it, blades do half, and its crew never runs. Escort it to a gate: a gate with defending foot in it is braced and takes a third less.",
         ),
         (
             name: "Climbing Hulk",
             tagline: "Siege tower: docks on a raised wall and puts foot on it.",
-            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Its roof halves damage from volleys.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Arrows barely scratch it, blades do half, and its crew never runs.",
         ),
         (
             name: "Spitting Gorge",

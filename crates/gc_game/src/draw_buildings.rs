@@ -225,7 +225,7 @@ impl Running {
     /// in sight has been added or lost since last time (see [`wall_lines`]).
     pub(crate) fn settle_wall_lines(&mut self) {
         let b = &self.buildings;
-        let shown = buildings::shown_to(b, self.sandbox.side, self.reveal_all);
+        let shown = buildings::shown_to(b, self.sandbox.side, self.walls_revealed());
         let tiles = || {
             (self.world.structures().into_iter())
                 .flat_map(gc_sim::Structures::iter)
@@ -320,7 +320,7 @@ impl Running {
             &self.buildings,
             ground,
             |p| color_of(parties, p),
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+            buildings::shown_to(&self.buildings, self.sandbox.side, self.walls_revealed()),
             |s| {
                 let art = art.as_ref()?;
                 if art.looks.kit_for(s.building).is_some() {
@@ -500,6 +500,7 @@ impl Running {
     /// fallen buildings sinking (after `Art::begin`).
     pub(crate) fn push_building_models(&mut self) {
         let ghost = self.building_ghost_view();
+        let revealed = self.walls_revealed();
         let picked = self.selected.structures();
         let (Some(art), Some(structures)) = (&mut self.art, self.world.structures()) else {
             return;
@@ -507,7 +508,7 @@ impl Running {
         // As the skinning shader clamps it, so the lift lands where meant.
         let standing = standing!(self);
         let ground = |x, z| standing.base(Vec2::new(x, z));
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
+        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, revealed);
         let time = self.puppets.time();
         self.gate_swings.update(structures.iter(), time);
         // The building being placed: its finished model, see-through in the

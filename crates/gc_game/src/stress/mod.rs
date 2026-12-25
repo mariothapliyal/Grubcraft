@@ -34,6 +34,7 @@ mod bridge_flood;
 mod bridge_flood_armies;
 mod brigade;
 pub(crate) mod camps;
+mod carry_on;
 mod charges;
 mod column_of_march;
 mod company_turns;
@@ -50,6 +51,7 @@ mod frontier;
 mod gate;
 mod gated_towns;
 pub(crate) mod hamlets;
+mod held_wall;
 mod heroes;
 mod high_water;
 mod launch_maps;
@@ -65,10 +67,12 @@ mod prisoners;
 mod rally;
 mod reinforce;
 mod research;
+mod ridge;
 mod river_match;
 mod river_raid;
 mod siege_beats;
 mod siege_breach;
+mod siege_council;
 mod siege_fortress;
 mod siege_match;
 mod siege_ramp;
@@ -77,11 +81,16 @@ mod siege_story;
 mod siege_streets;
 mod siege_survey;
 mod siege_tower;
+mod siege_weapons;
 mod signatures;
+mod standards;
+mod taking_turns;
 mod titan;
 mod town;
 mod wall_line;
+mod wall_lost;
 mod walls;
+mod winding_river;
 
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -118,13 +127,16 @@ const SCENARIOS: &[Scenario] = &[
     big_army::GATE,
     big_army::BRIDGE,
     mountain::SCENARIO,
+    taking_turns::SCENARIO,
     bridge_flood::SCENARIO,
     bridge_flood_armies::SCENARIO,
+    carry_on::SCENARIO,
     dam_walkway::SCENARIO,
     dam_burst::SCENARIO,
     low_water::SCENARIO,
     moat::SCENARIO,
     wall_line::SCENARIO,
+    wall_lost::SCENARIO,
     ai_ring::SCENARIO,
     ai_home::SCENARIO,
     ally_calls::SCENARIO,
@@ -132,6 +144,7 @@ const SCENARIOS: &[Scenario] = &[
     gated_towns::SCENARIO,
     new_orders::SCENARIO,
     reinforce::SCENARIO,
+    ridge::SCENARIO,
     river_match::SCENARIO,
     river_raid::SCENARIO,
     brigade::FORD,
@@ -149,9 +162,11 @@ const SCENARIOS: &[Scenario] = &[
     possessed::SCENARIO,
     abilities::SCENARIO,
     signatures::SCENARIO,
+    standards::SCENARIO,
     research::SCENARIO,
     dropped::SCENARIO,
     high_water::SCENARIO,
+    winding_river::SCENARIO,
     prisoners::SCENARIO,
     camps::SCENARIO,
     hamlets::SCENARIO,
@@ -169,8 +184,11 @@ const SCENARIOS: &[Scenario] = &[
     siege_survey::SCENARIO,
     siege_sally::SCENARIO,
     siege_breach::SCENARIO,
+    siege_council::SCENARIO,
     siege_ramp::SCENARIO,
     siege_tower::SCENARIO,
+    siege_weapons::SCENARIO,
+    held_wall::SCENARIO,
 ];
 
 /// What one scenario found: its checks, its metrics and its tick times.

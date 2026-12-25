@@ -534,6 +534,13 @@ impl Regiments {
         self.march_left[i] = self.march_left[i].max(ticks);
     }
 
+    /// Slot `i`, unless it is broken, can't rout for `ticks` at least.
+    pub(crate) fn steady(&mut self, i: usize, ticks: u16) {
+        if self.fit(i) {
+            self.steadfast_left[i] = self.steadfast_left[i].max(ticks);
+        }
+    }
+
     /// Slot `i`'s hit points left, every soldier's.
     pub(crate) fn hp_left(&self, i: usize) -> u32 {
         let m = crate::formation::MAX_MODELS as usize;
@@ -668,7 +675,7 @@ impl World {
             self.provoke(player, t);
         }
         if walking && let Some(i) = self.regiments.resolve(hero) {
-            self.regiments.target[i] = None;
+            self.end_walk(i);
         }
         true
     }
@@ -762,6 +769,9 @@ impl World {
             // It can no longer go off (the target hid, the hero was
             // stunned): told, as a refusal at the cast is.
             self.events.cast_refused(r, p.slot, why);
+            if p.toward.is_some() {
+                self.end_walk(i);
+            }
             return call_off(self);
         }
         let to = match p.target {
@@ -769,7 +779,12 @@ impl World {
             CastTarget::Point(at) => at,
             CastTarget::Regiment(t) => match self.regiments.resolve(t) {
                 Some(j) => self.regiments.position[j],
-                None => return call_off(self),
+                None => {
+                    if p.toward.is_some() {
+                        self.end_walk(i);
+                    }
+                    return call_off(self);
+                }
             },
         };
         let reach = Fx::from_int(i32::from(a.range));
@@ -785,7 +800,7 @@ impl World {
                     self.heroes.get_mut(k).ready_at[usize::from(p.slot)] = ready;
                     // Walked there to cast: it stops where it cast from.
                     if p.toward.is_some() && self.regiments.resolve(r) == Some(i) {
-                        self.regiments.target[i] = None;
+                        self.end_walk(i);
                     }
                     self.events.cast(r, p.slot, to);
                 }
@@ -810,6 +825,7 @@ impl World {
                 return;
             }
             // It got as near as it can, and that is not near enough.
+            self.end_walk(i);
             self.events.cast_refused(r, p.slot, Refusal::Rough);
             return call_off(self);
         }
@@ -828,6 +844,13 @@ impl World {
             toward: Some(to),
             ..p
         });
+    }
+
+    /// Slot `i`'s walk to a cast is over: it goes no further, nor later on
+    /// if the way was shut (see [`crate::orders::Wait`]).
+    fn end_walk(&mut self, i: usize) {
+        self.regiments.target[i] = None;
+        self.regiments.set_wait(i, None);
     }
 
     /// A move, attack or work order for regiment `h` calls off its
@@ -1360,7 +1383,7 @@ impl World {
 /// A regiment of `unit` of `player`'s put down for `lasts` ticks at the
 /// nearest free ground within [`SUMMON_TILES`] of `at` that a straight
 /// line from `at` reaches (so not through a wall).
-fn summon_beside(
+pub(crate) fn summon_beside(
     regs: &mut Regiments,
     nav: &crate::nav::Nav,
     units: &[UnitStats],

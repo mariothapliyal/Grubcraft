@@ -222,6 +222,7 @@ impl Running {
         }
         // The frontier sites found, and the Titan's seeps.
         let sites = self.site_dots().into_iter().chain(self.titan_dots());
+        let sites = sites.chain(self.standard_dots());
         marks.extend(sites.map(|(at, colour)| Mark::Site { at, colour }));
         marks.extend(
             self.shrine_dots()
@@ -258,6 +259,7 @@ impl Running {
                 colour: crate::buildings::heart_color(&heart, &self.parties),
             });
         }
+        marks.extend((self.last_seen_dots()).map(|(at, colour)| Mark::LastSeen { at, colour }));
         let picked = self.selected.regiments();
         for r in self.world.regiments.iter() {
             if !(r.owner == side || self.reveal_all || self.world.sees(side, r.handle)) {

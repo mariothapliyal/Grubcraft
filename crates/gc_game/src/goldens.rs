@@ -979,6 +979,10 @@ fn record_golden_replays() {
         let replay = crate::siege_golden::record();
         write(crate::siege_golden::NAME, replay);
     }
+    if wanted(crate::walls_golden::NAME) {
+        let replay = crate::walls_golden::record();
+        write(crate::walls_golden::NAME, replay);
+    }
     if wanted(crate::dam_golden::NAME) {
         let replay = crate::dam_golden::record();
         write(crate::dam_golden::NAME, replay);

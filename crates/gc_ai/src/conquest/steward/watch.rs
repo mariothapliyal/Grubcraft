@@ -123,13 +123,31 @@ impl Steward {
 
     /// Lock the gates enemies stand at with none of its side's to come home
     /// by them, and let those open by themselves again.
-    fn set_gates(&mut self, s: &Sense, clicks: &mut Clicks, look: &Look, foes: &[&Seen]) {
+    pub(super) fn set_gates(
+        &mut self,
+        s: &Sense,
+        clicks: &mut Clicks,
+        look: &Look,
+        foes: &[&Seen],
+    ) {
         let Some(home) = self.home else { return };
         let foes: Vec<&Seen> = (foes.iter().copied()).filter(|f| fights(s, f)).collect();
         for m in look.mine.iter().filter(|m| m.finished()) {
             let (Some(mode), gate) = (m.view.gate, m.view.handle) else {
                 continue;
             };
+            // One it left unlocked and finds Locked shut behind men falling
+            // back from its wall (see [`Command::LeaveWall`]): its to open.
+            if mode != GateMode::Locked {
+                if !self.unlocked.contains(&gate) {
+                    self.unlocked.push(gate);
+                }
+            } else if let Some(k) = self.unlocked.iter().position(|&g| g == gate) {
+                self.unlocked.swap_remove(k);
+                if !self.locked.contains(&gate) {
+                    self.locked.push(gate);
+                }
+            }
             let at = m.at();
             let near = |reach: f32| foes.iter().any(|f| f.pos.distance(at) <= reach);
             let want = match mode {

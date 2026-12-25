@@ -326,13 +326,19 @@ pub fn units_of(data: &GameData) -> Vec<ConquestUnit> {
                     })
                     .map(|b| b.trap_unit);
             }
-            // The unit type a hero's ability summons, by its name.
+            // What a hero's ability or a troop's own raises, by its name in
+            // the same roster.
+            let named = |name: &str| {
+                (data.conquest_units.iter())
+                    .position(|s| s.faction() == u.faction() && s.name() == name)
+                    .map(|s| s as UnitId)
+            };
+            if let Some(name) = gc_sim::tricks::raises(u.stats.tricks()) {
+                c.raises = named(name);
+                debug_assert!(c.raises.is_some(), "no {name} for {}", u.name());
+            }
             if let Some(k) = &mut c.kit {
-                k.summons = k.kit.summons().and_then(|name| {
-                    (data.conquest_units.iter())
-                        .position(|s| s.faction() == u.faction() && s.name() == name)
-                        .map(|s| s as UnitId)
-                });
+                k.summons = k.kit.summons().and_then(named);
             }
             c
         })
@@ -423,6 +429,24 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
         local_player: 0,
         seed: None,
     }
+}
+
+/// A Siege on map `choice` of its lobby list against one computer player,
+/// this machine's player attacking unless `defend`.
+pub fn quick_siege(choice: usize, defend: bool, settings: &Settings, map_seed: u64) -> MatchStart {
+    use gc_ui::lobby::{ATTACKING_TEAM, SIEGE_MAPS};
+    let mut start = quick_conquest(0, settings, map_seed);
+    start.settings.mode = GameMode::Siege;
+    start.settings.map = choice.min(SIEGE_MAPS.len() - 1);
+    start.players.truncate(2);
+    for (i, slot) in start.players.iter_mut().enumerate() {
+        slot.team = if (i == 0) != defend {
+            ATTACKING_TEAM
+        } else {
+            ATTACKING_TEAM + 1
+        };
+    }
+    start
 }
 
 /// What a Conquest world is made with beyond its battle setup, made alike
@@ -1702,8 +1726,8 @@ mod tests {
         }
     }
 
-    /// A Choir opening tunes the nearest seep with its starting
-    /// Resonator, and a beam is drawn to it from the Resonator, for the
+    /// A Choir opening tunes the two nearest seeps with its starting
+    /// Resonators, and a beam is drawn to each from its Resonator, for the
     /// buildings a side is shown (all with `reveal_all`).
     #[test]
     fn tuning_beams_are_drawn_for_the_resonators_a_side_is_shown() {
@@ -1740,7 +1764,7 @@ mod tests {
             .collect();
         for p in 0..2 {
             let mine = tuned.iter().filter(|t| t.1 == p).count();
-            assert_eq!(mine, 1, "player {p}'s Resonator tunes one seep");
+            assert_eq!(mine, 2, "player {p}'s Resonators tune a seep each");
         }
 
         // A beam ends on each node you tune; the enemy's only with

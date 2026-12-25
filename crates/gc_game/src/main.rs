@@ -217,6 +217,8 @@ mod draw_buildings;
 mod draw_field;
 mod draw_life;
 mod draw_spells;
+#[cfg(test)]
+mod duels;
 mod effects;
 #[cfg(test)]
 mod faction_golden;
@@ -242,6 +244,8 @@ mod headless;
 mod input;
 mod land;
 mod ledger;
+#[cfg(test)]
+mod level_survey;
 mod lights;
 mod load_tips;
 mod making;
@@ -252,6 +256,7 @@ mod match_thread;
 mod missiles;
 mod news;
 mod objectives;
+mod opening;
 mod options;
 mod orders;
 mod overlay;
@@ -270,6 +275,7 @@ mod presentation_bench;
 mod ramp_kit;
 mod sandbox_tools;
 mod scenes;
+mod standard_ui;
 mod startup;
 mod steer_input;
 mod steer_predict;
@@ -286,6 +292,7 @@ mod watch;
 // The Guide's data (docs/08-ui-ux.md#guide).
 mod column;
 mod company_ui;
+mod council_ui;
 #[cfg(test)]
 mod dam_golden;
 mod drawn_tool;
@@ -300,6 +307,7 @@ mod hero_casts;
 mod hero_golden;
 mod hud;
 mod landmarks;
+mod last_seen;
 mod lens;
 mod map_live;
 mod map_picture;
@@ -337,6 +345,7 @@ mod river_golden;
 mod river_watch;
 mod road;
 mod roster;
+mod rough_snap;
 mod sandbox;
 mod scars;
 mod scenery;
@@ -347,7 +356,10 @@ mod siege;
 mod siege_golden;
 #[cfg(test)]
 mod siege_kit;
+mod siege_names;
 mod siege_plan;
+mod siege_retold;
+mod siege_titles;
 mod siege_ui;
 mod site_marks;
 mod site_ui;
@@ -365,10 +377,13 @@ mod tracks;
 mod unfinished;
 mod updater;
 mod viewer;
+mod wall_hold;
 mod wall_kit;
 mod wall_lines;
 mod wall_tool;
 mod wreck;
+#[cfg(test)]
+mod walls_golden;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -853,6 +868,16 @@ const _: () = {
         s::STITCHED,
         s::DEVOUR,
         s::KIAI,
+        s::HUNKER,
+        s::ROOT,
+        s::DIGEST,
+        s::INTERMENT,
+        s::SONIC_PULSE,
+        s::PHASE_CHARGE,
+        s::LARVA_SAC,
+        s::SCOUT,
+        s::STEALTHY,
+        s::ANTENNAE,
     ];
     let mut k = 0;
     while k < bits.len() {
@@ -861,7 +886,8 @@ const _: () = {
     }
     assert!(bits.len() == d::BY_NAME.len() && d::ALL == s::ALL);
     assert!(d::ARMOURED == s::ARMOURED && d::MONSTER == s::MONSTER);
-    assert!(d::AIR == s::AIR && d::CRYSTAL == s::CRYSTAL);
+    assert!(d::AIR == s::AIR && d::CRYSTAL == s::CRYSTAL && d::ENGINE == s::ENGINE);
+    assert!(d::TALL == s::TALL);
 };
 
 /// A road preview: (points, shift, alt, waypoints, the last leg's moves).
@@ -965,6 +991,20 @@ struct Running {
     arrows: field::Arrows,
     /// Blows on buildings, shots at them, and buildings coming down.
     siege: siege::Siege,
+    /// The breaches and gates lately told, so a run of falling walls is one.
+    breaches: siege_ui::Breaches,
+    /// This match's holdings' names, once asked for.
+    holding_names: std::cell::OnceCell<Vec<String>>,
+    /// The Siege's titles, showing and waiting (see [`siege_titles`]).
+    titles: siege_titles::Titles,
+    /// A Siege's opening flight, while it flies (see [`opening`]).
+    opening: Option<opening::Opening>,
+    /// Whether matches open with it, and `GC_OPENING_AT`: the second of it
+    /// held for a screenshot.
+    opens: bool,
+    opening_held: Option<f32>,
+    /// A mouse button whose press skipped the opening: its release is eaten.
+    skip_release: Option<winit::event::MouseButton>,
     /// How far open each gate's door leaves are drawn.
     gate_swings: buildings::GateSwings,
     /// Fallen standards, crows and grime (see [`aftermath`]).
@@ -1195,6 +1235,8 @@ struct Running {
     scars: scars::ScarView,
     /// Where regiments have gone, for a scout to read.
     tracks: tracks::Tracks,
+    /// Where the enemies out of sight were last seen.
+    last_seen: last_seen::LastSeen,
     /// Data hash and size, for the overlay.
     data_label: String,
     seed: u64,
@@ -1332,7 +1374,7 @@ fn block_of(
         files: r.files,
         models: r.models,
         file_spacing: fx_to_f32(file_spacing),
-        rank_spacing: fx_to_f32(rank_spacing),
+        rank_spacing: fx_to_f32(r.rank_spacing(rank_spacing)),
         speed: fx_to_f32(stats.speed),
         engaged: r.engaged,
         routing: r.morale.broken(),
@@ -1866,8 +1908,9 @@ impl Running {
         let pixel_scale = camera.pixel_scale(self.window.inner_size().height as f32);
         // A low camera sees a long strip of ground: spend the shadow map's
         // texels on what is near it.
-        self.renderer
-            .set_shadow_range(self.ride.is_some().then_some(camera::RIDE_SHADOW_RANGE));
+        self.renderer.set_shadow_range(
+            (self.ride.is_some() || self.opening.is_some()).then_some(camera::RIDE_SHADOW_RANGE),
+        );
 
         self.instances.clear();
         self.boxed.clear();
@@ -1954,9 +1997,12 @@ impl Running {
         if !viewing {
             self.push_camp_marks();
             self.push_hamlet_marks();
+            self.push_last_seen();
             self.push_site_marks();
             self.push_titan_marks();
+            self.push_standard_marks();
             self.push_siege_marks();
+            self.push_council_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
@@ -2109,6 +2155,9 @@ impl Running {
                 let slots = self.manned_slots(r.handle);
                 self.puppets.stand_on_wall(r.handle, slots.into_iter());
             }
+            let winding = self.world.winding(r.handle);
+            self.puppets
+                .wind_along(r.handle, winding.iter().map(|&p| from_fx_vec(p)));
             // Men nobody can see only keep their places (and fall): those
             // hidden, out of sight of camera and sun, or under a Commander
             // View block. The hero whose eye the view is at keeps his
@@ -2762,7 +2811,8 @@ impl Running {
         }
         if !viewing {
             self.push_arrows(now, fx_dt);
-            self.push_siege(&cull);
+            self.push_council_shots(now, fx_dt);
+            self.push_siege(&cull, fx_dt);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
                 let standing = standing!(self);
                 let (reveal, fog) = (self.reveal_all, &self.fog);
@@ -2828,6 +2878,9 @@ impl Running {
             let offer = self.surrender_offer();
             self.menu.set_surrender(offer);
             self.run_menu();
+        } else if self.opening.is_some() {
+            self.hud.forget_hover();
+            self.run_opening();
         } else if self.look_grabbed {
             self.run_person_hud();
         } else if self.hud_drawn() {
@@ -2845,6 +2898,10 @@ impl Running {
             self.heightmap.tiles,
             !self.reveal_all,
         );
+        // The opening flies over the land whole; what stands on it is still
+        // only what the viewer may see.
+        self.fog
+            .draw_ground(&mut self.renderer, self.opening.is_none());
         self.refresh_camp_memory();
         self.refresh_hamlet_memory();
         self.refresh_settled_sites();
@@ -2926,7 +2983,11 @@ impl Running {
             |tile| scenery.occupied_at(tile),
         );
         let (view_focus, view_distance) = self.view_focus();
-        self.atmosphere.follow(atmosphere::SkyView::of(&self.world));
+        let mut sky = atmosphere::SkyView::of(&self.world);
+        if self.opening.is_some() {
+            sky = opening::film_sky(sky);
+        }
+        self.atmosphere.follow(sky);
         let mut look = self.atmosphere.look(
             dt.as_secs_f32(),
             heightmap,
@@ -2972,7 +3033,7 @@ impl Running {
             // the particles draw thins out with it, the veils take over.
             zoom: view_distance,
             eye: self.eye_height(),
-            ride: self.ride.is_some(),
+            ride: self.ride.is_some() || self.opening.is_some(),
         });
         // The Graphics preset's share of the looks that cost more (the
         // resolution is `choose_resolution`'s).
@@ -3024,12 +3085,12 @@ impl Running {
             if live { dt.as_secs_f32() } else { 0.0 },
             settings.reduced_shake,
             !settings.clarity,
-            self.watching.is_some() && self.director.is_on(),
+            self.opening.is_some() || (self.watching.is_some() && self.director.is_on()),
         );
         // Clarity keeps the picture plain: no softened edges, no shafts. The
         // shafts are for the ride camera, where the sky is in view.
         let plain = settings.clarity;
-        let riding = self.ride.is_some();
+        let riding = self.ride.is_some() || self.opening.is_some();
         let tilt = if settings.tilt_shift && !plain && !riding && self.viewer.is_none() {
             1.0
         } else {
@@ -3647,6 +3708,15 @@ impl Running {
             return gc_audio::SoundId::MENU_THEME;
         }
         let side = self.sandbox.side;
+        // A Siege plays the theme of its act: it grows as the attackers take
+        // the ground, and never falls back when a holding is retaken.
+        if let Some(view) = self.world.siege_view() {
+            let act = siege_ui::siege_act(self.world.holdings(), |p| view.attacks(p));
+            let reached = gc_audio::SoundId::siege_theme(act);
+            let theme = self.theme_of_side.map_or(reached, |(_, t)| t.max(reached));
+            self.theme_of_side = Some((side, theme));
+            return theme;
+        }
         match self.theme_of_side {
             Some((of, theme)) if of == side => theme,
             _ => {

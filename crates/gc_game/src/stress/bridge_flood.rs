@@ -41,16 +41,13 @@ const WEAK: [(i32, i32); 3] = [(30, ROW), (30, ROW + 1), (30, ROW + 2)];
 /// How far the archers wear it: under the strain line (75%), over the
 /// sweep line (50%), so the flood and its logs decide when it goes.
 const WEAKEN_TO: u32 = 58;
-/// When the column's head sets off: a regiment is on the weak span when
-/// the flood takes it (checked: 47.5 s and 48.5 s do it, 48.25 s and
-/// 48.75 s don't; the closed-up column crosses quickly since columns grow
-/// forward as they narrow, 2026-11-01).
-const SET_OFF: u32 = 48 * SECOND + SECOND / 2;
-/// How many regiments lead the column, and how long after them the rest
-/// set off (closed up, the whole column would be over before the last
-/// lane went, with none left to go round).
-const HEAD: usize = 3;
-const TAIL_LAG: u32 = 6 * SECOND;
+/// When the column sets off, well before the flood takes the span.
+const SET_OFF: u32 = 45 * SECOND;
+/// The regiment told to stand on the weak span until it goes, so that one
+/// is on it whatever the pace. Those before it get over; those behind it
+/// are on their way, short of the gap, when the last row goes.
+const ON_SPAN: usize = 2;
+const TAIL_LAG: u32 = 14 * SECOND;
 const LIMIT_SECONDS: u32 = 150;
 /// How soon each regiment still short of the gap when the crossing breaks
 /// must be on its way round.
@@ -109,12 +106,9 @@ fn run(real: &Real, report: &mut Report) {
     // the water.
     let mut on_span = 0;
     let mut washed_up = true;
-    // The regiments the fall caught (on the span, or routed by it), and the
-    // orders given again to those that came to a halt short of the far
-    // bank, washed up or rallied, as a player would. The rest go round on
-    // their own.
+    // The regiments the fall caught (on the span, or routed by it). Nobody
+    // is given another order: they pick themselves up and go round.
     let mut caught: Vec<RegimentHandle> = Vec::new();
-    let mut reordered = 0;
     // Regiment-ticks over the river, off the deck, after the first tick of
     // washing up.
     let mut in_river = 0u32;
@@ -144,29 +138,21 @@ fn run(real: &Real, report: &mut Report) {
             }));
         }
         if t > SET_OFF && t % SECOND == 0 {
-            for (i, &r) in column.iter().enumerate() {
-                let Some(v) = of(&world, &[r]).next() else {
-                    continue;
-                };
-                if v.morale == MoraleState::Routing && !caught.contains(&r) {
-                    caught.push(r);
-                }
-                let short = (goals[i] - v.position).length() > Fx::from_int(3);
-                let halted = !v.moving && v.morale != MoraleState::Routing;
-                if caught.contains(&r) && halted && short {
-                    orders.push(move_to(0, v.handle, goals[i]));
-                    reordered += 1;
+            for v in of(&world, &column) {
+                if v.morale == MoraleState::Routing && !caught.contains(&v.handle) {
+                    caught.push(v.handle);
                 }
             }
         }
-        // The head sets off first and the rest after it, so some are still
-        // short of the gap when the span goes.
-        for (from, to, when) in [(0, HEAD, SET_OFF), (HEAD, column.len(), SET_OFF + TAIL_LAG)] {
-            if t == when {
-                orders.extend(
-                    (column[from..to].iter().zip(&goals[from..to]))
-                        .map(|(&r, &g)| move_to(0, r, g)),
-                );
+        for (i, (&r, &goal)) in column.iter().zip(&goals).enumerate() {
+            let lag = if i > ON_SPAN { TAIL_LAG } else { 0 };
+            if t == SET_OFF + lag {
+                let to = if i == ON_SPAN {
+                    centre(WEAK[1].0, WEAK[1].1)
+                } else {
+                    goal
+                };
+                orders.push(move_to(0, r, to));
             }
         }
         let was: Vec<_> = weak.iter().map(|&h| hp(&world, h).is_some()).collect();
@@ -237,7 +223,6 @@ fn run(real: &Real, report: &mut Report) {
         .max()
         .flatten();
     report.metric("regiments the fall caught", caught.len());
-    report.metric("orders given again to those halted short", reordered);
     report.metric("regiments short of the gap", behind.len());
     report.metric("slowest on its way round", seconds(slowest));
     report.metric("all across and standing", seconds(done));

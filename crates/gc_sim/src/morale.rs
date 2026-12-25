@@ -265,7 +265,11 @@ pub(crate) fn update(
             continue;
         }
         let stats = &units[regs.unit[i] as usize];
-        if stats.morale != 0 {
+        if stats.has(tricks::ENGINE) {
+            // A siege weapon has no nerve to lose: its crew stays by it.
+            regs.morale[i] = fresh(stats);
+            regs.why[i] = 0;
+        } else if stats.morale != 0 {
             if regs.morale_state[i].broken() {
                 let home = home(regs, i);
                 flee(regs, combat, stances, vision, i, map_tiles, home);
@@ -301,7 +305,7 @@ fn check(
     vision: &Vision,
     i: usize,
     tick: u32,
-    play: u32,
+    play: u64,
 ) -> bool {
     let stats = &units[regs.unit[i] as usize];
     let full = i32::from(regs.full_models[i].max(1));
@@ -494,6 +498,7 @@ pub(crate) fn rally_now(regs: &mut Regiments, i: usize) {
     regs.target[i] = None;
     regs.target_facing[i] = None;
     regs.pace[i] = regs.speed[i];
+    regs.give_up_wait(i);
 }
 
 /// Regiment `i` loses `points` of morale at once, as [`shift`] does, and

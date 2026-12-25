@@ -570,6 +570,24 @@ impl Table {
         })
     }
 
+    /// The tower the ring tool suggests behind the wall `building`: its
+    /// faction's cheapest arrow tower (not a level 2).
+    pub fn tower_for(&self, building: BuildingId) -> Option<BuildingId> {
+        let faction = self.faction(building)?;
+        (0..self.stats.len() as BuildingId)
+            .filter(|&i| {
+                let s = &self.stats[usize::from(i)];
+                self.factions[usize::from(i)] == faction
+                    && s.role == Role::Defence
+                    && s.upgrades_from.is_none()
+                    && s.attack.is_some_and(|a| a.shot == TowerShot::Arrows)
+            })
+            .min_by_key(|&i| {
+                let s = &self.stats[usize::from(i)];
+                (s.tier, s.cost_marrow, s.cost_grub)
+            })
+    }
+
     /// How high above the ground a man stands on a wall piece of type
     /// `building` (`open`: its door is open to everyone).
     pub fn stand_height(&self, building: BuildingId, open: bool) -> f32 {
@@ -3203,6 +3221,7 @@ pub fn footprint_view(tile: (i32, i32), width: u8, depth: u8, turn: u8) -> Struc
         seen: u8::MAX,
         gate: None,
         open: false,
+        wear: Default::default(),
         line: None,
         drawing: None,
     }
@@ -4283,6 +4302,7 @@ mod tests {
             seen: 1,
             gate: None,
             open: false,
+            wear: Default::default(),
             line: None,
             drawing: None,
         };
@@ -4353,6 +4373,7 @@ mod tests {
             seen: 1,
             gate: Some(gc_sim::gates::GateMode::Auto),
             open: false,
+            wear: Default::default(),
             line: None,
             drawing: None,
         }
@@ -4660,6 +4681,7 @@ mod tests {
                     seen: 1,
                     gate: None,
                     open: false,
+                    wear: Default::default(),
                     line: None,
                     drawing: None,
                 };
