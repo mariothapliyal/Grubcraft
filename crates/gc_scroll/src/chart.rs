@@ -89,7 +89,9 @@ pub fn draw(canvas: &mut Canvas, a: Area, land: &Land, tale: &Tale) {
             let far = land.read(&broad, u, v);
             let bank = smoothstep(0.80, 0.50, w);
             let ripple = smoothstep(0.03, 0.0, (far - 0.72).abs());
-            let much = 0.34 + 0.36 * bank + 0.18 * ripple
+            let much = 0.34
+                + 0.36 * bank
+                + 0.18 * ripple
                 + 0.16 * (fbm(fx * 0.02, fy * 0.02, 3, seed ^ 6) - 0.5);
             return (much * on, WATER);
         }
@@ -144,7 +146,10 @@ pub fn draw(canvas: &mut Canvas, a: Area, land: &Land, tale: &Tale) {
         let big = size / 1000.0 * (4.0 + 2.6 * r(4));
         let trunk = [at, at + Vec2::new(0.0, big * 1.5)];
         canvas.stroke(&trunk, |_| 0.8, SUMI, 0.55, 0.0, k as u32);
-        for (n, off) in [(-0.62, 0.1), (0.62, 0.05), (0.0, -0.72)].iter().enumerate() {
+        for (n, off) in [(-0.62, 0.1), (0.62, 0.05), (0.0, -0.72)]
+            .iter()
+            .enumerate()
+        {
             let at = at + Vec2::new(off.0, off.1) * big;
             canvas.blot(at, big * 0.74, LEAVES, 0.50, (k * 3 + n as i32) as u32);
         }
@@ -154,10 +159,20 @@ pub fn draw(canvas: &mut Canvas, a: Area, land: &Land, tale: &Tale) {
     for (k, march) in (0..).zip(&tale.marches) {
         // A little aside of each other, where two went one road.
         let aside = Vec2::splat((k as f32 - 1.5) * 0.003);
-        let way: Vec<Vec2> = curve(&march.way).into_iter().map(|p| place(p + aside)).collect();
+        let way: Vec<Vec2> = curve(&march.way)
+            .into_iter()
+            .map(|p| place(p + aside))
+            .collect();
         let ink = pigment(march.dye);
         let wide = size * 0.0046;
-        canvas.stroke(&way, |t| wide * (0.65 + 0.5 * t), ink, 0.80, 0.42, seed ^ (k + 300));
+        canvas.stroke(
+            &way,
+            |t| wide * (0.65 + 0.5 * t),
+            ink,
+            0.80,
+            0.42,
+            seed ^ (k + 300),
+        );
         if let [.., was, end] = way[..] {
             // The head of an arrow, in two flicks.
             let back = (way[way.len().saturating_sub(6)] - end).normalize_or(was - end);
@@ -174,7 +189,13 @@ pub fn draw(canvas: &mut Canvas, a: Area, land: &Land, tale: &Tale) {
         let ink = pigment(town.dye);
         let r = size * 0.0135;
         canvas.blot(at, r * 1.9, ink, 0.55, seed ^ (400 + k));
-        let c = [(-1.0, -0.7), (1.0, -0.7), (1.0, 0.8), (-1.0, 0.8), (-1.0, -0.7)];
+        let c = [
+            (-1.0, -0.7),
+            (1.0, -0.7),
+            (1.0, 0.8),
+            (-1.0, 0.8),
+            (-1.0, -0.7),
+        ];
         let walls = c.map(|(x, y)| at + Vec2::new(x, y) * r);
         canvas.stroke(&walls, |_| 1.7, SUMI, 0.92, 0.1, seed ^ k);
         let roof = [(-1.45, -0.62), (0.0, -1.55), (1.45, -0.62)];
@@ -197,7 +218,14 @@ pub fn draw(canvas: &mut Canvas, a: Area, land: &Land, tale: &Tale) {
         // Crossed strokes behind it, for swords.
         for turn in [0.75f32, 2.4] {
             let v = Vec2::from_angle(turn) * r * 1.9;
-            canvas.stroke(&[at - v, at + v], |t| 3.2 - 1.6 * t, SUMI, 0.9, 0.2, seed ^ k);
+            canvas.stroke(
+                &[at - v, at + v],
+                |t| 3.2 - 1.6 * t,
+                SUMI,
+                0.9,
+                0.2,
+                seed ^ k,
+            );
         }
         canvas.blot(at, r * 1.05, CINNABAR, 0.55, seed ^ k);
         let d = (2.0 * r) as i32;
@@ -245,7 +273,13 @@ fn soften(field: &[f32], side: usize, r: usize) -> Vec<f32> {
                 for b in 0..side {
                     let (lo, hi) = (b.saturating_sub(r), (b + r).min(side - 1));
                     let sum: f32 = (lo..=hi)
-                        .map(|c| if along { from[a * side + c] } else { from[c * side + a] })
+                        .map(|c| {
+                            if along {
+                                from[a * side + c]
+                            } else {
+                                from[c * side + a]
+                            }
+                        })
                         .sum();
                     let k = if along { a * side + b } else { b * side + a };
                     to[k] = sum / (hi - lo + 1) as f32;

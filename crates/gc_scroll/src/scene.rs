@@ -71,9 +71,7 @@ fn sample(photo: &Photo, x: f32, y: f32) -> Px {
         (iy + 1).min(photo.height - 1),
     );
     let (u, v) = (x - ix as f32, y - iy as f32);
-    let at = |x: usize, y: usize, i: usize| {
-        f32::from(photo.rgba[(y * photo.width + x) * 4 + i])
-    };
+    let at = |x: usize, y: usize, i: usize| f32::from(photo.rgba[(y * photo.width + x) * 4 + i]);
     std::array::from_fn(|i| {
         let top = mix(at(ix, iy, i), at(jx, iy, i), u);
         let foot = mix(at(ix, jy, i), at(jx, jy, i), u);
@@ -248,11 +246,16 @@ pub fn paint(photo: &Photo, w: usize, h: usize, how: Manner) -> Painted {
             let wash = (step + smoothstep(0.32, 0.62, part)) / 5.0;
             let pool = smoothstep(0.42, 0.56, part) * smoothstep(0.80, 0.60, part);
             let grain = noise(fx * 0.55, fy * 0.55, seed ^ 31) - 0.5;
-            let mut ink = wash.powf(1.25) * 0.90 + pool * 0.055 * (1.0 - wash)
+            let mut ink = wash.powf(1.25) * 0.90
+                + pool * 0.055 * (1.0 - wash)
                 + grain * 0.10 * wash * (1.0 - wash) * 2.0;
             // The outlines, drawn over with a drier brush.
             let line = smoothstep(0.012, 0.05, (broad[k] - fine[k]) / span.max(0.3));
-            let hairs = smoothstep(0.18, 0.55, fbm(fx * 0.10 + fy * 0.03, fy * 0.10, 3, seed ^ 41));
+            let hairs = smoothstep(
+                0.18,
+                0.55,
+                fbm(fx * 0.10 + fy * 0.03, fy * 0.10, 3, seed ^ 41),
+            );
             ink = ink.max(line * (0.30 + 0.62 * hairs));
             // Far things go into the mist, thickest low down in the valleys.
             let far = mist(x, y);

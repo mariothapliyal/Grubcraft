@@ -639,9 +639,8 @@ impl Chronicle {
             };
         }
         for p in 0..self.players {
-            let men = |r: &gc_sim::RegimentView| {
-                usize::from(r.owner) == p && !world.is_worker(r.handle)
-            };
+            let men =
+                |r: &gc_sim::RegimentView| usize::from(r.owner) == p && !world.is_worker(r.handle);
             let army: Vec<(Vec2, f32)> = (world.regiments.iter().filter(men))
                 .map(|r| (v2(r.position), f32::from(r.models)))
                 .collect();

@@ -18,7 +18,7 @@ pub const SHEET: usize = 1440;
 /// The paper's left and right edges on it: silk either side.
 pub const PAPER: (i32, i32) = (112, SHEET as i32 - 112);
 /// The silk's own edges: the rollers stick out past it.
-const SILK: (i32, i32) = (44, SHEET as i32 - 44);
+pub const SILK: (i32, i32) = (44, SHEET as i32 - 44);
 /// How tall the roller at the foot is, with the silk below the paper.
 pub const ROLLER: i32 = 92;
 const SILK_TOP: i32 = 190;
@@ -109,7 +109,10 @@ fn mount(canvas: &mut Canvas, foot: i32, tale: &Tale) {
         // Shade where the paper is pasted over it, and at its own edges.
         let side = (x - SILK.0).min(SILK.1 - 1 - x) as f32;
         let hem = mix(0.55, 1.0, smoothstep(0.0, 9.0, side));
-        let near = (PAPER.0 - x).max(x - PAPER.1).max(SILK_TOP - y).max(y - foot);
+        let near = (PAPER.0 - x)
+            .max(x - PAPER.1)
+            .max(SILK_TOP - y)
+            .max(y - foot);
         let under = mix(0.62, 1.0, smoothstep(0.0, 12.0, near as f32));
         std::array::from_fn(|i| mix(deep[i], gold[i], figure) * thread * worn * hem * under)
     });
@@ -126,7 +129,10 @@ fn mount(canvas: &mut Canvas, foot: i32, tale: &Tale) {
     canvas.glaze(paper, |x, y| {
         let rim = (x - l).min(r - 1 - x).min(y - SILK_TOP).min(foot - 1 - y) as f32;
         let wob = fbm(x as f32 * 0.02, y as f32 * 0.02, 3, seed ^ 15) * 60.0;
-        (0.30 * smoothstep(70.0, 0.0, rim + wob - 24.0), [0.70, 0.54, 0.36])
+        (
+            0.30 * smoothstep(70.0, 0.0, rim + wob - 24.0),
+            [0.70, 0.54, 0.36],
+        )
     });
     // The rod at the head, with its two cords.
     let rod = Area::new(20, 0, SHEET as i32 - 40, 40);
@@ -146,7 +152,11 @@ fn wood(x: i32, v: f32, knob: i32, seed: u32) -> [f32; 3] {
     if end < knob {
         [226.0 * light, 210.0 * light, 176.0 * light]
     } else {
-        [92.0 * light * grain, 44.0 * light * grain, 30.0 * light * grain]
+        [
+            92.0 * light * grain,
+            44.0 * light * grain,
+            30.0 * light * grain,
+        ]
     }
 }
 
@@ -206,7 +216,10 @@ fn woven(weave: Weave, x: f32, y: f32) -> f32 {
             let (w, h) = (26.0, 40.0);
             let d = ((x / w).rem_euclid(2.0) - 1.0).abs() + ((y / h).rem_euclid(2.0) - 1.0).abs();
             let near = |k: f32| line((d - k) * 18.0, 0.9);
-            near(1.0).max(near(0.55)).max(near(1.45)).max(near(0.18) * 0.7)
+            near(1.0)
+                .max(near(0.55))
+                .max(near(1.45))
+                .max(near(0.18) * 0.7)
         }
         Weave::Coins => {
             let r = 27.0;
@@ -253,7 +266,9 @@ impl<'a> Desk<'a> {
         }
         for (k, b) in tale.battles.iter().enumerate() {
             self.heading(Some(k + 1), &b.heading, &b.when);
-            self.bare_scene();
+            if tale.pictured {
+                self.bare_scene();
+            }
             self.passage(&b.words);
         }
         if !tale.chances.is_empty() {
@@ -281,7 +296,9 @@ impl<'a> Desk<'a> {
             }
         }
         self.heading(None, "The End of It", "");
-        self.bare_scene();
+        if tale.pictured {
+            self.bare_scene();
+        }
         self.passage(&tale.ending);
         self.foot(tale);
     }
@@ -331,7 +348,13 @@ impl<'a> Desk<'a> {
                 )
             })
             .collect();
-        self.stroke(&way, |t| 3.0 + 9.0 * (t * 2.6).sin().max(0.0), SUMI, 0.86, 0.62);
+        self.stroke(
+            &way,
+            |t| 3.0 + 9.0 * (t * 2.6).sin().max(0.0),
+            SUMI,
+            0.86,
+            0.62,
+        );
         self.y += 38.0;
         self.press(&tale.seal, 150);
         self.y += 60.0;
@@ -372,8 +395,11 @@ impl<'a> Desk<'a> {
         if long > 40.0 {
             for side in [-1.0, 1.0] {
                 let from = Vec2::new(MIDDLE + side * half, self.y - 19.0);
-                let way = [from, from + Vec2::new(side * long * 0.5, 4.0), from
-                    + Vec2::new(side * long, -2.0)];
+                let way = [
+                    from,
+                    from + Vec2::new(side * long * 0.5, 4.0),
+                    from + Vec2::new(side * long, -2.0),
+                ];
                 self.stroke(&way, |t| 5.5 * (1.0 - 0.85 * t), SUMI, 0.80, 0.55);
             }
         }
@@ -427,7 +453,11 @@ impl<'a> Desk<'a> {
         let wide: f32 = words.iter().map(|w| hand.width(w)).sum();
         let gap = (room - wide) / (words.len().max(2) - 1) as f32;
         // (A line of a few long words is left as it is.)
-        let gap = if gap > hand.size { hand.width(" ") } else { gap };
+        let gap = if gap > hand.size {
+            hand.width(" ")
+        } else {
+            gap
+        };
         let mut at = x;
         for w in words {
             self.write(hand, at, y, Side::Left, w);
@@ -457,7 +487,11 @@ impl<'a> Desk<'a> {
         self.y += 36.0;
         let side = 280;
         let top = self.y;
-        let x = if right { TEXT.1 as i32 - side } else { TEXT.0 as i32 };
+        let x = if right {
+            TEXT.1 as i32 - side
+        } else {
+            TEXT.0 as i32
+        };
         let a = Area::new(x, top as i32, side, side);
         let seed = self.next();
         if let Some(c) = &mut self.canvas {
@@ -489,7 +523,11 @@ impl<'a> Desk<'a> {
             }
         }
         let gap = 40.0;
-        let from = if right { TEXT.0 } else { TEXT.0 + side as f32 + gap };
+        let from = if right {
+            TEXT.0
+        } else {
+            TEXT.0 + side as f32 + gap
+        };
         let room = TEXT.1 - TEXT.0 - side as f32 - gap;
         let hand = Self::fit(Face::Title, 54.0, SUMI, &hero.name, room);
         self.y += 72.0;

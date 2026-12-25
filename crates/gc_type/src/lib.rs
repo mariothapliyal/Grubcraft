@@ -83,7 +83,9 @@ impl Font {
             others,
             missing: latin['?' as usize]?,
             em: f32::from(measures.units_per_em),
-            capital: measures.cap_height.unwrap_or(0.66 * f32::from(measures.units_per_em)),
+            capital: measures
+                .cap_height
+                .unwrap_or(0.66 * f32::from(measures.units_per_em)),
             face,
         })
     }

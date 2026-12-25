@@ -113,7 +113,7 @@ pub struct Lost {
     pub words: String,
 }
 
-/// The seal at the head and foot of the scroll.
+/// All there is to tell.
 #[derive(Clone, Debug, Default)]
 pub struct Tale {
     /// Any number: the same one paints the same scroll.
@@ -141,4 +141,7 @@ pub struct Tale {
     pub ending: String,
     /// The small line at the foot.
     pub colophon: String,
+    /// Whether the battles and the end have scenes: places are left bare for
+    /// them. Without, the tale is told in words and on the map alone.
+    pub pictured: bool,
 }

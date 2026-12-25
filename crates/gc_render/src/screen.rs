@@ -108,6 +108,34 @@ pub(crate) fn read(
     )
 }
 
+/// The world as a frame drew it, before the interface: sRGB, RGBA bytes.
+pub struct Photograph {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
+pub(crate) fn photograph(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    picture: &wgpu::Texture,
+) -> Option<Photograph> {
+    let mut rgba = read(device, queue, picture)?;
+    if matches!(
+        picture.format(),
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+    ) {
+        for px in rgba.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+    }
+    Some(Photograph {
+        width: picture.width() as usize,
+        height: picture.height() as usize,
+        rgba,
+    })
+}
+
 /// `GC_SHOT=N[+M...]:PATH` (a dev knob): the frames, counted from the first
 /// drawn, that a window saves as `PATH-N.png`.
 pub(crate) fn shot_wanted() -> Option<&'static (Vec<u32>, String)> {

@@ -245,7 +245,10 @@ mod tests {
         let file = encode(&rgb, 20, 90).expect("a file");
         assert_eq!(file[..2], [0xff, 0xd8]);
         assert_eq!(file[file.len() - 2..], [0xff, 0xd9]);
-        let at = file.windows(2).position(|w| w == [0xff, 0xc0]).expect("a frame");
+        let at = file
+            .windows(2)
+            .position(|w| w == [0xff, 0xc0])
+            .expect("a frame");
         assert_eq!(file[at + 5..at + 9], [0, 13, 0, 20]);
         assert!(encode(&[], 20, 90).is_none());
         assert!(encode(&rgb, 0, 90).is_none());

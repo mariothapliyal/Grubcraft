@@ -89,7 +89,12 @@ impl Hand {
         let mut lines = Vec::new();
         let mut line = String::new();
         for word in text.split_whitespace() {
-            let room = room - if lines.len() < inset_lines { inset } else { 0.0 };
+            let room = room
+                - if lines.len() < inset_lines {
+                    inset
+                } else {
+                    0.0
+                };
             let longer = if line.is_empty() {
                 word.to_string()
             } else {
@@ -255,12 +260,7 @@ impl Canvas {
         }
         for (k, &m) in mask.iter().enumerate() {
             if m > 0.004 {
-                self.dab(
-                    x0 + (k % w) as i32,
-                    y0 + (k / w) as i32,
-                    m * much,
-                    ink,
-                );
+                self.dab(x0 + (k % w) as i32, y0 + (k / w) as i32, m * much, ink);
             }
         }
     }
@@ -354,12 +354,13 @@ impl Canvas {
             } + wob;
             let body = smoothstep(-0.6, 0.9, inside);
             // Paste misses the hollows of the paper.
-            let worn = smoothstep(0.24, 0.42, fbm(x as f32 * 0.16, y as f32 * 0.16, 3, seed ^ 3));
+            let worn = smoothstep(
+                0.24,
+                0.42,
+                fbm(x as f32 * 0.16, y as f32 * 0.16, 3, seed ^ 3),
+            );
             let ring = smoothstep(3.0, 4.0, inside) * smoothstep(6.4, 5.4, inside);
-            (
-                body * (0.70 + 0.27 * worn) * (1.0 - 0.8 * ring),
-                CINNABAR,
-            )
+            (body * (0.70 + 0.27 * worn) * (1.0 - 0.8 * ring), CINNABAR)
         });
         let line = size * 0.94;
         let first = cy + size * 0.33 - line * (words.len() as f32 - 1.0) * 0.5;

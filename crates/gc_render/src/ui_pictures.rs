@@ -123,7 +123,7 @@ impl Pictures {
 
 /// A PNG's size and its pixels as straight RGBA; `None` if it is not an
 /// 8-bit RGBA one.
-pub(crate) fn decode_rgba(bytes: &[u8]) -> Option<((u32, u32), Vec<u8>)> {
+pub fn decode_rgba(bytes: &[u8]) -> Option<((u32, u32), Vec<u8>)> {
     let mut reader = png::Decoder::new(bytes).read_info().ok()?;
     let mut rgba = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut rgba).ok()?;

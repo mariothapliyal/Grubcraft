@@ -277,6 +277,7 @@ mod steer_predict;
 #[cfg(test)]
 mod stress;
 mod take_command;
+mod tale;
 mod team_colors;
 mod titan_plan;
 mod turns;
@@ -284,6 +285,7 @@ mod view;
 mod view_switch;
 #[cfg(test)]
 mod wall_survey;
+mod war_scroll;
 mod watch;
 // The Guide's data (docs/08-ui-ux.md#guide).
 mod column;
@@ -1199,6 +1201,8 @@ struct Running {
     chronicle: gc_match::chronicle::Chronicle,
     /// The post-game screen, over the battle, while it is open.
     post_game: Option<gc_ui::post_game::PostGameScreen>,
+    /// The war scroll over the field, while it hangs there.
+    war_scroll: Option<Box<war_scroll::WarScroll>>,
     /// Where each battle row's Watch goes, as of when the screen opened.
     post_game_targets: Vec<gc_match::chronicle::Battle>,
     /// When the screen is to open by itself (a decided match, a replay's
@@ -1892,6 +1896,10 @@ impl Running {
         self.play_match(now, game_dt);
         self.look_at_own_zone();
         self.update_post_game();
+        // (While the war scroll is painted, the rest of the frame draws the
+        // past instead of the match: `leave_stage` puts it back.)
+        let real_dt = dt;
+        let (dt, game_dt) = self.enter_stage(dt, game_dt);
         let alpha = self.alpha;
         // Riding with a regiment: its camera follows where it is drawn now.
         self.update_ride(dt.as_secs_f32());
@@ -2869,6 +2877,9 @@ impl Running {
         } else if self.post_game.is_some() && !self.menu_open {
             self.hud.forget_hover();
             self.run_post_game();
+        } else if self.reading_scroll() && !self.menu_open {
+            self.hud.forget_hover();
+            self.run_war_scroll();
         } else if self.menu_open {
             self.hud.forget_hover();
             // A network battle goes on behind the menu.
@@ -2895,21 +2906,25 @@ impl Running {
         self.refresh_camp_memory();
         self.refresh_hamlet_memory();
         self.refresh_settled_sites();
-        self.river_picture.update(
-            self.last_frame,
-            &mut self.renderer,
-            &self.world,
-            self.heightmap.tiles,
-            |tile| self.reveal_all || self.fog.sees_tile(tile),
-        );
-        self.land.update(
-            self.last_frame,
-            &mut self.renderer,
-            &self.world,
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
-            self.heightmap.tiles,
-            &self.buildings,
-        );
+        // The land's own marks are the match's, not the past's.
+        let staged = self.on_stage();
+        if !staged {
+            self.river_picture.update(
+                self.last_frame,
+                &mut self.renderer,
+                &self.world,
+                self.heightmap.tiles,
+                |tile| self.reveal_all || self.fog.sees_tile(tile),
+            );
+            self.land.update(
+                self.last_frame,
+                &mut self.renderer,
+                &self.world,
+                buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+                self.heightmap.tiles,
+                &self.buildings,
+            );
+        }
         // Dust, sparks and worn ground go with game time: still while paused
         // or behind the menu, slow in slow motion.
         let live = !self.paused && !(self.menu_open && self.online.is_none());
@@ -2920,16 +2935,19 @@ impl Running {
         };
         let (side, reveal) = (self.sandbox.side, self.reveal_all);
         let eyes = tracks::Eyes::new(&self.world, &self.fog, side, reveal);
-        self.scars.update(
-            self.last_frame,
-            &mut self.renderer,
-            &self.world,
-            (side, reveal),
-            (self.heightmap.tiles, pace),
-            (&self.tracks, &eyes),
-        );
+        if !staged {
+            self.scars.update(
+                self.last_frame,
+                &mut self.renderer,
+                &self.world,
+                (side, reveal),
+                (self.heightmap.tiles, pace),
+                (&self.tracks, &eyes),
+            );
+        }
         let fx_speed = pace * self.effects.time_scale();
-        self.renderer.set_effects_speed(fx_speed);
+        self.renderer
+            .set_effects_speed(fx_speed * self.stage_haste(real_dt));
         // Only soldiers the viewer sees scare the crows, so they give no
         // one away.
         let (world, viewer, reveal) = (&self.world, self.sandbox.side, self.reveal_all);
@@ -2941,7 +2959,7 @@ impl Running {
         );
         self.tend_ruins(
             dt.as_secs_f32() * fx_speed,
-            live && !viewing && !self.commander,
+            live && !viewing && !self.commander && !staged,
             &cull,
         );
         if live && !viewing && !self.commander {
@@ -3640,6 +3658,7 @@ impl Running {
             self.choose_resolution();
             self.tell_graphics_status();
         }
+        self.leave_stage();
         let left_out = self.renderer.stats().dropped;
         if left_out > 0 && !self.said_left_out {
             self.said_left_out = true;

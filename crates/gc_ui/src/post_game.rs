@@ -97,6 +97,8 @@ pub struct PostGame {
     pub funny: Option<String>,
     /// A Siege played on both sides: how the rounds went.
     pub rounds: Option<RoundsCard>,
+    /// The match is over, so its war scroll can be unrolled.
+    pub scroll: bool,
 }
 
 /// What a Siege's Play both sides adds to the screen.
@@ -122,6 +124,8 @@ pub enum PostGameEvent {
     Back,
     /// Leave for the main menu.
     MainMenu,
+    /// Unroll the match's war scroll.
+    Scroll,
     /// Go on to the next round of Play both sides, the sides swapped.
     NextRound,
 }
@@ -159,6 +163,8 @@ pub struct Layout {
     pub menu: Rect,
     /// The next round's button, left of Back to the field.
     pub next: Rect,
+    /// The War scroll button's place.
+    pub scroll: Rect,
 }
 
 /// The head of the panel where the window has the height for a great title.
@@ -177,6 +183,7 @@ pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
     let menu = Rect::new(right - 140, buttons_y, 140, BUTTON_H);
     let back = Rect::new(menu.x - 12 - 200, buttons_y, 200, BUTTON_H);
     let next = Rect::new(back.x - 12 - 220, buttons_y, 220, BUTTON_H);
+    let scroll = Rect::new(x0, buttons_y, (next.x - 12 - x0).min(140), BUTTON_H);
     let stats = Rect::new(x0, buttons_y - 10 - STATS_H, inner_w, STATS_H);
 
     let top = panel.y + if h >= 640 { TALL_HEAD } else { 52 };
@@ -226,6 +233,7 @@ pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
         back,
         menu,
         next,
+        scroll,
     }
 }
 
@@ -335,6 +343,9 @@ impl PostGameScreen {
         }
         if ui.button(l.menu, "Main menu", ButtonStyle::Normal, true) {
             event = PostGameEvent::MainMenu;
+        }
+        if self.data.scroll && ui.button(l.scroll, "War scroll", ButtonStyle::Normal, true) {
+            event = PostGameEvent::Scroll;
         }
         if let Some(label) = self.data.rounds.as_ref().and_then(|r| r.next.as_ref())
             && ui.button(l.next, label, ButtonStyle::Primary, true)
@@ -634,6 +645,7 @@ mod tests {
             deadliest: Some("Ashigaru of Mario: 51 kills".into()),
             funny: Some("The Skitterlings of Brood broke and ran 4 times and lived.".into()),
             rounds: None,
+            scroll: true,
         }
     }
 
@@ -817,7 +829,7 @@ mod tests {
             assert!(inside(l.panel, whole), "{screen:?}");
             assert_eq!(l.rows.len(), 5, "{screen:?}");
             let mut parts = vec![
-                l.chart, l.legend, l.battles, l.stats, l.back, l.menu, l.next,
+                l.chart, l.legend, l.battles, l.stats, l.back, l.menu, l.next, l.scroll,
             ];
             parts.extend(l.tabs);
             for p in &parts {

@@ -424,6 +424,7 @@ impl Running {
             && !self.menu_open
             && self.guide.is_none()
             && self.post_game.is_none()
+            && !self.reading_scroll()
             && !self.chat_is_open()
             && self.match_started
             // The hero fell: the mouse is let go and the view only waits.

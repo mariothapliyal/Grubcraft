@@ -852,6 +852,7 @@ dependencies = [
  "gc_platform",
  "gc_render",
  "gc_replay",
+ "gc_scroll",
  "gc_sim",
  "gc_ui",
  "glam",
