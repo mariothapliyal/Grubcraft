@@ -21,7 +21,7 @@ const TALL: f32 = 0.8;
 const MOST: usize = 2048;
 
 /// A patch as the shader reads it: its corner, the vertices a blade has and
-/// its side.
+/// the share of its blades this preset draws.
 type Patch = [f32; 4];
 
 pub(crate) struct Grass {
@@ -39,7 +39,7 @@ fn share(eye: f32) -> f32 {
 /// What goes behind the Ultra world shader.
 pub(crate) fn source() -> String {
     format!(
-        "\nconst BLADES_NEAR: f32 = {BLADES}.0;\nconst BLADE_FULL: f32 = {FULL:?};\nconst BLADE_REACH: f32 = {REACH:?};\n{}",
+        "\nconst PATCH_SIDE: f32 = {PATCH:?};\nconst BLADES_NEAR: f32 = {BLADES}.0;\nconst BLADE_FULL: f32 = {FULL:?};\nconst BLADE_REACH: f32 = {REACH:?};\n{}",
         crate::real::text("grass.wgsl", include_str!("shaders/grass.wgsl"))
     )
 }
@@ -77,7 +77,7 @@ impl Grass {
 
     /// Pick this frame's patches: those within reach of `eye` that
     /// `view_proj` sees, on a map `tiles` a side with ground between the
-    /// heights `low` and `high`.
+    /// heights `low` and `high`, with `kept` percent of their blades.
     pub fn look(
         &mut self,
         queue: &wgpu::Queue,
@@ -85,8 +85,12 @@ impl Grass {
         eye: Vec3,
         tiles: f32,
         (low, high): (f32, f32),
+        kept: u8,
     ) {
         self.counts.clear();
+        if kept == 0 {
+            return;
+        }
         // How far off the ground can be and still be within reach.
         let over = (eye.y - high).max(0.0);
         if over >= REACH {
@@ -113,13 +117,14 @@ impl Grass {
         // The nearest first: they hide what is behind, and stay if too many.
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
         found.truncate(MOST);
+        let kept = f32::from(kept) / 100.0;
         let patches: Vec<Patch> = found
             .iter()
             .map(|&(near, [x, z])| {
                 let verts = if near < PLAIN { 9 } else { 3 };
-                let blades = (BLADES as f32 * share(near)).ceil() as u32;
+                let blades = (BLADES as f32 * share(near) * kept).ceil() as u32;
                 self.counts.push(blades.min(BLADES) * verts);
-                [x, z, verts as f32, PATCH]
+                [x, z, verts as f32, kept]
             })
             .collect();
         if !patches.is_empty() {

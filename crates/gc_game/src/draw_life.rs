@@ -177,6 +177,7 @@ impl Running {
                 .chain(piled)
                 .chain(hamlets),
         );
+        self.scenery.set_spend(self.quality().spend);
         let (instances, batches) = self.scenery.frame(focus, distance, !self.commander, cull);
         self.renderer.set_scenery_frame(instances, batches);
         // The shade the trees, rocks and buildings near the camera leave in
