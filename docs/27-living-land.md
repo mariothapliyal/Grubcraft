@@ -292,6 +292,10 @@ Each seed draws a character for its map before any land is grown: which way the 
 - **Measured** land whose walks come out more than 10% apart is grown again from another seed, twice at most.
 - `MAP_MAKER` is 2, so a replay recorded on the old land is drawn on the ground it stored. `PROTOCOL` moves too: two builds that grow different land can't play together.
 
+### Glades (`open_glades` in `stamp.rs`)
+
+No wood, thicket or scrub stands within 5 tiles of a creep camp or the Heart, 4 of a Shrine or 3 of a Bloodseep place or frontier site, on every map (`Kind::glade`). What is drawn there and what the rules hold are the same, so nobody is slowed, hidden or blocked by trees that can't be seen. Tall grass stays, and still hides. Woods keep standing round seeps and veins, where the drawing has them too.
+
 ### Real use
 
 - **Small armies.** A regiment crosses at any ford. With one about every 80 tiles there are usually two or three in reach, on different bends, so an enemy holding one ford can be walked round.

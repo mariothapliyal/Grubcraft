@@ -1980,6 +1980,8 @@ pub(crate) mod tests {
     fn ai_only_generals_cut_a_path_through_thicket_that_cuts_them_off() {
         use gc_map::def::{CoverKind, CoverOp, Shape};
         let mut def = gc_map::shipped("ribcage_pass").expect("shipped");
+        // Without the sites whose glades would open a gap in the belt.
+        def.objects.retain(|o| o.kind.glade().is_none());
         // A belt of thicket from corner to corner across the middle, about
         // five tiles wide.
         def.cover.push(CoverOp {

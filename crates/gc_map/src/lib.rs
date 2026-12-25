@@ -290,7 +290,7 @@ mod tests {
     fn shipped_maps_are_the_same_on_every_machine() {
         let hash = |name| Map::from_def(&shipped(name).unwrap()).hash();
         assert_eq!(hash("ribcage_pass"), 0x3dd0_e864_31a5_88c4);
-        assert_eq!(hash("four_teeth"), 0x44a9_affb_53d9_a5a6);
+        assert_eq!(hash("four_teeth"), 0x3f64_084e_48fb_ffc6);
         let siege = |name| Map::from_def(&siege_map(name).unwrap()).hash();
         assert_eq!(siege("the_gullet"), 0x8ec2_a2da_1962_b68b);
         assert_eq!(siege("deepwall"), 0xcfce_2b72_ea97_ef98);
@@ -482,7 +482,7 @@ mod tests {
         assert_eq!(hash(GROWN + 3), 0x78a4_d0a9_79f0_29ea);
         // Measured fairness: the start search, its settling on the true
         // walks and the paired sites.
-        assert_eq!(hash(MEASURED + 2), 0xa3bc_3d47_f483_f78b);
+        assert_eq!(hash(MEASURED + 2), 0x8636_d2db_4ca9_6630);
         // Three and five players round a ring.
         let ring = |tiles, seed, ring| {
             FieldMap {
@@ -494,7 +494,7 @@ mod tests {
             .make()
             .hash()
         };
-        assert_eq!(ring(256, 7, 3), 0xafe2_87a5_c0ce_19a6);
+        assert_eq!(ring(256, 7, 3), 0x4728_1f5a_9b75_ef12);
         assert_eq!(ring(320, 1, 5), 0xd358_1af4_631a_d961);
     }
 
