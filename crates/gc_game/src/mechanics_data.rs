@@ -190,8 +190,8 @@ fn walls_entry() -> GuideEntry {
         "core",
         "Men on a wall drop stones on whoever is at its foot, and go along it to meet a climb. \
          Foot that climb your wall fight along it and can winch your gate open, so keep men on \
-         it by every gate. A wall fails in steps. Plug a gap with spears on Hold and a \
-         barricade behind them for archers. When a wall is lost, fall back: the gate shuts \
+         it by every gate. A wall fails in steps. Plug a gap with spears on Hold, \
+         archers behind a barricade. When a wall is lost, fall back: the gate shuts \
          behind the last man.",
         f,
         "Siege, Formations and frontage",
