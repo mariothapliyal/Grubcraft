@@ -2377,12 +2377,11 @@ pub(crate) mod tests {
         let map = conquest::choice_of("hollow-lung").unwrap();
         let medium = gc_ui::lobby::MapSize::Medium.conquest_tiles();
         let factions = [Faction::EmberClans, Faction::Brood];
-        let played = play(map, medium, &factions, &[Difficulty::General], 4, 60);
+        let played = play(map, medium, &factions, &[Difficulty::General], 3, 60);
         println!("{}\nshrines taken: {:?}", played.report(), played.shrines);
         assert!(played.winner().is_some(), "{}", played.report());
         // The Pilgrim sets out for the nearest Shrine within reach of its
-        // rally point: each side takes one of the rim's four. (Seed 4: in
-        // seed 3 one side is beaten in 15 minutes, before it has one.)
+        // rally point: each side takes one of the rim's four.
         assert!(
             played.shrines.iter().all(|taken| !taken.is_empty()),
             "each side takes a rim Shrine, took {:?}\n{}",
