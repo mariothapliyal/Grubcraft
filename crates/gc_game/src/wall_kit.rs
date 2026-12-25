@@ -91,7 +91,7 @@ pub struct Tile<'a> {
 
 /// How much of a run's length a piece may come short by before it takes
 /// another run (as `buildings::SPOT_SLACK`).
-const SLACK: f32 = 0.15;
+pub(crate) const SLACK: f32 = 0.15;
 
 /// How much a tile's runs may come short by before a half run fills it out.
 const HALF_FROM: f32 = 0.25;
@@ -141,7 +141,7 @@ const NAME_BYTES: usize = 24;
 /// Below this share of its hit points a run shows cracked, broken, open and
 /// burnt, each where the kit has it.
 const CRACKED_BELOW: u32 = 75;
-const BROKEN_BELOW: u32 = 50;
+pub(crate) const BROKEN_BELOW: u32 = 50;
 const GAP_BELOW: u32 = 25;
 const BURNT_BELOW: u32 = 20;
 
@@ -486,7 +486,7 @@ fn forward(way: Vec2) -> bool {
 }
 
 /// A number below `n` that tile `tile` always gets for its `k`th piece.
-fn pick(tile: (i32, i32), k: usize, n: usize) -> usize {
+pub(crate) fn pick(tile: (i32, i32), k: usize, n: usize) -> usize {
     let mut h = (tile.0 as u32).wrapping_mul(0x9E37_79B1)
         ^ (tile.1 as u32).wrapping_mul(0x85EB_CA77)
         ^ (k as u32).wrapping_mul(0xC2B2_AE3D);

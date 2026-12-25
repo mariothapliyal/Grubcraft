@@ -210,6 +210,7 @@ mod dam_kit;
 mod data;
 mod dev_views;
 mod director;
+mod ditch_kit;
 mod draw_buildings;
 mod draw_field;
 mod draw_life;
@@ -302,6 +303,8 @@ mod match_kit;
 mod mechanics_data;
 #[cfg(test)]
 mod mercenaries_golden;
+#[cfg(test)]
+mod moat_scene;
 mod models;
 mod motion;
 mod moves;
@@ -979,6 +982,8 @@ struct Running {
     wall_lines: wall_lines::WallLines,
     wall_anchors: wall_lines::Anchors,
     wall_lines_key: u64,
+    /// The moats dug and the banks thrown up (see [`ditch_kit`]).
+    ditches: ditch_kit::Ditches,
     /// Soldier models; None if the embedded pack failed to load (boxes then).
     art: Option<Art>,
     /// Soldiers have given way to one banner block per regiment (zoomed out).
@@ -1224,6 +1229,8 @@ struct Running {
     debris_told: Option<u32>,
     /// The tick the news last told of debris jamming on our bridges.
     jam_told: Option<u32>,
+    /// The tick the news last told of the river ice breaking under troops.
+    ice_told: Option<u32>,
     /// The game data's short hash, for replays.
     data_hash: u64,
     quit: bool,
@@ -1846,6 +1853,7 @@ impl Running {
         let viewing = self.viewer.is_some() || self.loading.is_some();
         if !viewing {
             self.settle_wall_lines();
+            self.settle_ditches();
             self.push_placement_ghost();
             self.push_building_ghost();
             self.push_wall_ghost();
@@ -1946,11 +1954,17 @@ impl Running {
         // an empty list.
         let terrain = self.world.terrain();
         let (decks, hm) = (&self.decks, &self.heightmap);
-        let dams = &self.dam_layout;
+        let (dams, ditches) = (&self.dam_layout, &self.ditches);
         let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
-                return puppets::Footing::ground(p);
+                // On an earth bank, or down in a ditch: both slope.
+                let lift = ditches.stand(p);
+                return puppets::Footing {
+                    lift,
+                    joined: lift != 0.0,
+                    ..puppets::Footing::ground(p)
+                };
             }
             // A dam's walkway stands on the river line plane the dam is
             // drawn on (the surface), not the deck height of a bridge.

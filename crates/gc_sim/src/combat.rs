@@ -1469,7 +1469,7 @@ impl Combat {
                 || !(regs.engaged[i].is_some()
                     || regs.held[i] > 0
                     || (regs.target[i].is_none() && regs.attack_target[i].is_none())
-                    || !nav.open_around(regs.owner[i], regs.position[i], OPEN_GROUND))
+                    || !nav.open_around(regs.tread(i), regs.position[i], OPEN_GROUND))
             {
                 continue;
             }
@@ -1756,7 +1756,7 @@ impl Combat {
         let here = regs.position[i];
         [apart, -apart]
             .iter()
-            .any(|&d| nav.clear_line(regs.owner[i], here, them.centre + right * d))
+            .any(|&d| nav.clear_line(regs.tread(i), here, them.centre + right * d))
     }
 
     /// Contacts, charges and chasing, before anyone moves this tick.
@@ -2154,11 +2154,11 @@ impl Combat {
             }));
             // Where the whole block fits, if it fits where it stands.
             let berth = regs.berth(units, i);
-            let roomy = nav.fits(owner, me, berth);
+            let roomy = nav.fits(regs.tread(i), me, berth);
             let Some(to) = ways.map(|a| me + a.to_vec() * SKIRMISH_STEP).find(|&to| {
-                nav.standable(owner, to)
-                    && (!roomy || nav.fits(owner, to, berth))
-                    && nav.clear_line(owner, me, to)
+                nav.standable(regs.tread(i), to)
+                    && (!roomy || nav.fits(regs.tread(i), to, berth))
+                    && nav.clear_line(regs.tread(i), me, to)
             }) else {
                 continue;
             };
@@ -2408,9 +2408,9 @@ impl Combat {
                 // The place it has is taken.
                 if at != target
                     && far < best.0
-                    && nav.fits(owner, at, berth)
-                    && !nav.steep(owner, at)
-                    && nav.clear_line(owner, spot, at)
+                    && nav.fits(regs.tread(i), at, berth)
+                    && !nav.steep(regs.tread(i), at)
+                    && nav.clear_line(regs.tread(i), spot, at)
                     && !taken(at, true)
                 {
                     best = (far, at);
@@ -2593,7 +2593,7 @@ impl Combat {
             return false;
         };
         let to = from + step;
-        if may_step(nav, owner, from, to, regs.berth(units, i)) {
+        if may_step(nav, regs.tread(i), from, to, regs.berth(units, i)) {
             if stepping_out && regs.home[i].is_none() {
                 regs.home[i] = Some(from);
                 regs.way_wait[i] = 0;
@@ -2815,9 +2815,9 @@ impl Combat {
         } else {
             push
         };
-        let (owner, from) = (regs.owner[i], regs.position[i]);
+        let from = regs.position[i];
         let to = from + step;
-        if may_step(nav, owner, from, to, regs.berth(units, i)) {
+        if may_step(nav, regs.tread(i), from, to, regs.berth(units, i)) {
             if shoved && regs.home[i].is_none() {
                 regs.home[i] = Some(from);
                 regs.way_wait[i] = 0;
@@ -2883,7 +2883,7 @@ impl Combat {
             let pace = Fx::from_raw((GIVE_GROUND.raw() * i32::from(giving) / 100).max(1));
             let mass = units[regs.unit[i] as usize].mass;
             let give = away * self.air.march(terrain.going(pace, me.centre, away, mass));
-            if nav.blocks(regs.owner[j], foe, foe + give) {
+            if nav.blocks(regs.tread(j), foe, foe + give) {
                 // Its foe can't follow, so nobody is pushing.
                 continue;
             }
@@ -2892,7 +2892,7 @@ impl Combat {
             let wing = across * me.extent_along(across);
             if [rear, rear + wing, rear - wing]
                 .iter()
-                .any(|&p| ground_ends(terrain, nav, regs.owner[i], map_tiles, me.centre, p))
+                .any(|&p| ground_ends(terrain, nav, regs.tread(i), map_tiles, me.centre, p))
                 || self.backs_into(regs, stances, i, me.centre + give)
             {
                 regs.disorder(i);
@@ -2965,7 +2965,7 @@ impl Combat {
                 };
                 let can_step = |&k: &usize| {
                     let at = self.blocks[k].centre;
-                    !nav.blocks(regs.owner[k], at, at + step)
+                    !nav.blocks(regs.tread(k), at, at + step)
                 };
                 return (chain[..=hop].windows(2).all(draws_away)
                     && chain[..hop].iter().all(can_step))
@@ -3010,7 +3010,7 @@ impl Combat {
                 .air
                 .march(terrain.going(CLOSE_UP, me.centre, toward, mass));
         let next = me.centre + step;
-        (!nav.blocks(regs.owner[i], me.centre, next) && !self.backs_into(regs, stances, i, next))
+        (!nav.blocks(regs.tread(i), me.centre, next) && !self.backs_into(regs, stances, i, next))
             .then_some(step)
     }
 
@@ -4340,7 +4340,7 @@ fn strikers(
                 continue;
             }
             let corner = them.nearest(p);
-            if nav.blocks(regs.owner[i], p, corner) {
+            if nav.blocks(regs.tread(i), p, corner) {
                 continue;
             }
             round_used += 1;
@@ -4350,7 +4350,7 @@ fn strikers(
         }
         if along.abs() > extent {
             let end = them.centre + axis * if along > Fx::ZERO { extent } else { -extent };
-            if nav.blocks(regs.owner[i], p, end) {
+            if nav.blocks(regs.tread(i), p, end) {
                 continue;
             }
         }
@@ -4491,7 +4491,6 @@ fn open_side(
         // Its own side is free: straight in.
         return None;
     }
-    let owner = regs.owner[i];
     (0..4u8)
         // Next to it: not the same side, nor the one across. Only off a
         // side shared with friends, and only to one that stays emptier
@@ -4510,9 +4509,9 @@ fn open_side(
                 corner: true,
             };
             let (corner, spot) = round.spots(them, me);
-            let open = !nav.blocks(owner, me.centre, corner)
-                && !nav.blocks(owner, corner, spot)
-                && room_for(nav, owner, me, &[corner, spot]);
+            let open = !nav.blocks(regs.tread(i), me.centre, corner)
+                && !nav.blocks(regs.tread(i), corner, spot)
+                && room_for(nav, regs.tread(i), me, &[corner, spot]);
             open.then(|| (on[s as usize], (spot - me.centre).length_sq_raw(), round))
         })
         .min_by_key(|&(n, d, _)| (n, d))
@@ -4528,8 +4527,8 @@ fn open_side(
             let (_, spot) = square.spots(them, me);
             (!approaching
                 && on[mine as usize] == 1
-                && !nav.blocks(owner, me.centre, spot)
-                && room_for(nav, owner, me, &[spot]))
+                && !nav.blocks(regs.tread(i), me.centre, spot)
+                && room_for(nav, regs.tread(i), me, &[spot]))
             .then_some(square)
         })
 }
@@ -4775,7 +4774,7 @@ fn step_up(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, j: usize, ranks
         let (_, spacing) = units[regs.unit[j] as usize].spacing(regs.formation[j]);
         let step = Fx::from_raw(spacing.raw() * i32::from(ranks_before - ranks_after) / 2);
         let to = regs.position[j] + regs.facing[j].to_vec() * step;
-        if !nav.blocks(regs.owner[j], regs.position[j], to) {
+        if !nav.blocks(regs.tread(j), regs.position[j], to) {
             regs.position[j] = to;
         }
     }
