@@ -1338,7 +1338,8 @@ pub struct Footing {
     pub at: Vec2,
     /// How high over the ground there.
     pub lift: f32,
-    /// It meets the ground without a step (a bridge's deck): he is as high
+    /// It meets the ground without a step (a bridge's deck,
+    /// a bank, a ditch): he is as high
     /// as it is at once. Onto the rest (a dam) he climbs.
     pub joined: bool,
 }
@@ -2490,7 +2491,10 @@ impl Puppets {
                 stand.map(|_| deck(self.pos[i]))
             };
             let up = held.map_or(0.0, |(_, lift)| lift);
-            let up = footing.map_or(up, |f| self.ladder[r].max(f.lift));
+            let up = footing.map_or(up, |f| match self.ladder[r] {
+                l if l > 0.0 => l.max(f.lift),
+                _ => f.lift,
+            });
             let joined = footing.is_some_and(|f| f.joined) && self.ladder[r] <= 0.0;
             let climb = CLIMB_RATE * dt.max(0.0);
             self.lift[i] = if placed || !watched || joined {

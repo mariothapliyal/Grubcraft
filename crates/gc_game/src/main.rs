@@ -210,6 +210,7 @@ mod dam_kit;
 mod data;
 mod dev_views;
 mod director;
+mod ditch_kit;
 mod draw_buildings;
 mod draw_field;
 mod draw_life;
@@ -302,6 +303,8 @@ mod match_kit;
 mod mechanics_data;
 #[cfg(test)]
 mod mercenaries_golden;
+#[cfg(test)]
+mod moat_scene;
 mod models;
 mod motion;
 mod moves;
@@ -343,6 +346,7 @@ mod siege_plan;
 mod siege_ui;
 mod site_marks;
 mod site_ui;
+mod skin;
 mod sky_news;
 mod sounds;
 #[cfg(test)]
@@ -705,6 +709,11 @@ const BANNER_SIZE: [f32; 3] = [0.12, 0.8, 0.7];
 /// The flag over a regiment of yours that no enemy can see
 /// (docs/20-ambushes.md): moss green, above the treetops.
 const HIDDEN_FLAG: [f32; 3] = [0.9, 0.5, 0.12];
+/// The moss of a standard's cloth, duller than the plain flag's: the cloth
+/// is far bigger. In grass, with no treetops to clear, it stands this much as
+/// high.
+const HIDDEN_CLOTH: [u8; 3] = [82, 120, 58];
+const HIDDEN_IN_GRASS: f32 = 0.6;
 /// A regiment's burning torches (picture only): one warm light over the
 /// block, `TORCH_LIGHT_HEIGHT` tiles up, reaching `TORCH_LIGHT_RADIUS` (what
 /// the simulation's torchlight reveals is 10 tiles from the block's edge; the
@@ -979,6 +988,8 @@ struct Running {
     wall_lines: wall_lines::WallLines,
     wall_anchors: wall_lines::Anchors,
     wall_lines_key: u64,
+    /// The moats dug and the banks thrown up (see [`ditch_kit`]).
+    ditches: ditch_kit::Ditches,
     /// Soldier models; None if the embedded pack failed to load (boxes then).
     art: Option<Art>,
     /// Soldiers have given way to one banner block per regiment (zoomed out).
@@ -1224,6 +1235,8 @@ struct Running {
     debris_told: Option<u32>,
     /// The tick the news last told of debris jamming on our bridges.
     jam_told: Option<u32>,
+    /// The tick the news last told of the river ice breaking under troops.
+    ice_told: Option<u32>,
     /// The game data's short hash, for replays.
     data_hash: u64,
     quit: bool,
@@ -1846,6 +1859,7 @@ impl Running {
         let viewing = self.viewer.is_some() || self.loading.is_some();
         if !viewing {
             self.settle_wall_lines();
+            self.settle_ditches();
             self.push_placement_ghost();
             self.push_building_ghost();
             self.push_wall_ghost();
@@ -1946,11 +1960,17 @@ impl Running {
         // an empty list.
         let terrain = self.world.terrain();
         let (decks, hm) = (&self.decks, &self.heightmap);
-        let dams = &self.dam_layout;
+        let (dams, ditches) = (&self.dam_layout, &self.ditches);
         let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
-                return puppets::Footing::ground(p);
+                // On an earth bank, or down in a ditch: both slope.
+                let lift = ditches.stand(p);
+                return puppets::Footing {
+                    lift,
+                    joined: lift != 0.0,
+                    ..puppets::Footing::ground(p)
+                };
             }
             // A dam's walkway stands on the river line plane the dam is
             // drawn on (the surface), not the deck height of a bridge.
@@ -2182,14 +2202,47 @@ impl Running {
             }
             // Your regiments that no enemy can see carry a moss-green flag
             // above the treetops.
-            if !self.world.hostile(viewer, r.owner) && self.world.hidden(r.handle) {
-                self.instances.push(BoxInstance {
-                    pos: pos.to_array(),
-                    facing: facing.to_array(),
-                    size: HIDDEN_FLAG.map(|v| v * zoom),
-                    color: HIDDEN_COLOR,
-                    lift: HIDDEN_LIFT * zoom + raised,
+            // (Workers do without, as with the morale banner below: a dozen of
+            // them cutting wood would be a dozen flags.)
+            if !self.world.hostile(viewer, r.owner)
+                && !self.world.is_worker(r.handle)
+                && self.world.hidden(r.handle)
+            {
+                let [wide, high, thick] = HIDDEN_FLAG.map(|v| v * zoom);
+                let lift = HIDDEN_LIFT * zoom;
+                let faction = self.units.factions.get(usize::from(r.unit));
+                let ground = self.heightmap.drawn_height(pos.x, pos.y);
+                // The faction's own standard in moss, where it has a model.
+                let planted = faction.is_some_and(|f| {
+                    let Some(art) = self.art.as_mut() else {
+                        return false;
+                    };
+                    let Some(model) = art.props.standards[f.index()] else {
+                        return false;
+                    };
+                    let wooded = matches!(
+                        (self.world.terrain()).growth(pos.x as i32, pos.y as i32),
+                        Growth::Woods | Growth::Thicket
+                    );
+                    let short = if wooded { 1.0 } else { HIDDEN_IN_GRASS };
+                    let prop = props::Prop {
+                        facing,
+                        scale: short * (lift + high) / props::STANDARD_POLE,
+                        color: HIDDEN_CLOTH,
+                        lift: raised,
+                        ..props::Prop::at(pos)
+                    };
+                    props::put(art, model, prop, ground)
                 });
+                if !planted {
+                    self.instances.push(BoxInstance {
+                        pos: pos.to_array(),
+                        facing: facing.to_array(),
+                        size: [wide, high, thick],
+                        color: HIDDEN_COLOR,
+                        lift: lift + raised,
+                    });
+                }
             }
             let blink = self.started.elapsed().as_millis() % 600 < 300;
             // Workers carry no morale banner: they never rout and are not in
@@ -2301,6 +2354,7 @@ impl Running {
             if let (Some(model), Some(art)) = (model, self.art.as_mut()) {
                 let (view, body) = (art.view, art.sizes[model]);
                 let buckets = &mut art.buckets;
+                let dress = &art.dress;
                 let heightmap = &self.heightmap;
                 let clips = &art.clips;
                 let time = self.puppets.time();
@@ -2384,6 +2438,8 @@ impl Running {
                     .map_or(0.0, |t| {
                         RAM_DRAW * (t.min(1.0) * std::f32::consts::PI).sin()
                     });
+                // An engine is long: its nose comes to the wall, not its middle.
+                let front = if engine { art.fronts[model] } else { 0.0 };
                 if let Some(w) = wall {
                     siege.untouch(r.handle, w.handle);
                 }
@@ -2437,7 +2493,8 @@ impl Running {
                         let mut battering = None;
                         if let Some(w) = wall.filter(|_| s.fight.is_none() && s.speed <= 0.6) {
                             if melee && lean > 0.0 {
-                                let stand = siege::stand_at(&w, s.pos, s.facing, lean, draw_back);
+                                let stand =
+                                    siege.stand_at(&w, s.pos, s.facing, lean, front, draw_back);
                                 (s.pos, s.facing) = (stand.pos, stand.facing);
                                 if let Some(near) = stand.swing {
                                     battering = Some(near);
@@ -2480,11 +2537,7 @@ impl Running {
                         }
                         let look = models::look(s.look);
                         let ([wr, wg, wb], tone) = aftermath::worn([cr, cg, cb], look.tone, dirt);
-                        let tone = match tone {
-                            _ if engine => gc_render::TONE_ENGINE,
-                            gc_render::TONE_ENGINE => gc_render::TONE_NEUTRAL + 1,
-                            tone => tone,
-                        };
+                        let tone = models::tone_of(tone, engine);
                         // The rate keeps loops out of step; blows are timed by
                         // their own progress, so it leaves fights alone.
                         let seconds = time * look.rate + s.phase * 4.0;
@@ -2557,7 +2610,7 @@ impl Running {
                             ([wr, wg, wb, tone], look.scale)
                         };
                         buckets.push(
-                            model,
+                            art::dressed(dress, model, s.look),
                             spot,
                             SoldierInstance {
                                 pos: s.pos.to_array(),
@@ -2847,6 +2900,9 @@ impl Running {
         let sheets = self.renderer.effect_sheets();
         self.effects.set_sheets(sheets);
         self.siege.set_sheets(sheets);
+        if let Some(art) = &self.art {
+            self.siege.set_skins(art.skins.clone());
+        }
         self.renderer
             .set_full_blood(self.menu.settings().full_blood);
 

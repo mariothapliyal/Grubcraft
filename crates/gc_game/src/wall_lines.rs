@@ -36,11 +36,14 @@ const APART: f32 = 0.3;
 /// Two joints closer than this round a tile's point (as a cosine) are a
 /// hairpin: the tile shows a piece to each, not one between them.
 const HAIRPIN: f32 = 0.5;
+/// A line running back beside another's end lies this near its way, and a
+/// tile this near it is not beside that end but before it (as cosines).
+const ALONGSIDE: f32 = 0.8;
 /// The most links a tile takes.
 const LINKS: usize = 4;
 
 /// What a tile laid along a line is, for joining: walls join walls and
-/// gates, stakes stakes, barricades barricades.
+/// gates, and each field work its own kind.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
     Wall,
@@ -48,6 +51,8 @@ pub enum Kind {
     Gate,
     Stakes,
     Barricade,
+    Bank,
+    Channel,
 }
 
 impl Kind {
@@ -56,6 +61,8 @@ impl Kind {
             Kind::Wall | Kind::Gate => 0,
             Kind::Stakes => 1,
             Kind::Barricade => 2,
+            Kind::Bank => 3,
+            Kind::Channel => 4,
         }
     }
 }
@@ -417,6 +424,11 @@ impl WallLines {
                     })
                     .filter(|&j| !n.links.contains(&j) && nodes[j].links.len() < LINKS)
                     .filter(|&j| on.is_none_or(|on| on.dot(way(j)) > least))
+                    // (Two lines of a moat end side by side.)
+                    .filter(|&j| {
+                        n.kind != Kind::Channel
+                            || on.is_none_or(|on| on.dot(way(j)) > ALONGSIDE || !back(nodes, j, on))
+                    })
                     .max_by(|&a, &b| score(a).total_cmp(&score(b)));
                 match best {
                     Some(j) => link(nodes, i, j),
@@ -430,6 +442,13 @@ impl WallLines {
             .map(|(i, n)| ((n.owner, n.kind.class(), n.tile), shape_of(nodes, i)))
             .collect();
     }
+}
+
+/// Whether node `j`'s line runs back from it, against the way `on`: it lies
+/// beside a line that ends going `on`, not before it.
+fn back(nodes: &[Node], j: usize, on: Vec2) -> bool {
+    let at = nodes[j].at;
+    (nodes[j].links.iter()).any(|&k| (nodes[k].at - at).normalize_or_zero().dot(on) < -ALONGSIDE)
 }
 
 /// The piece node `i` shows, from its links.
@@ -708,5 +727,47 @@ mod tests {
                 assert!((p.length() - 6.0).abs() < 0.6, "{p} is off the curve");
             }
         }
+    }
+
+    /// A moat's two lines, ending a tile apart, stop side by side; one drawn
+    /// on from an end joins it.
+    #[test]
+    fn the_lines_of_a_moat_end_side_by_side() {
+        let south = Some(Vec2::Y);
+        let mut nodes = Vec::new();
+        for (row, last) in [(0, 4), (1, 5)] {
+            nodes.extend((0..=last).map(|y| node((row, y), Some((row as u32, y as f32)), south)));
+        }
+        nodes.push(node((0, 5), Some((2, 0.0)), Some(Vec2::new(-0.8, 0.6))));
+        nodes.push(node((-1, 6), Some((2, 1.0)), Some(Vec2::new(-0.8, 0.6))));
+        for n in &mut nodes {
+            n.kind = Kind::Channel;
+        }
+        let lines = settled(nodes);
+        let shape = |tile| &lines.shapes[&(0, Kind::Channel.class(), tile)];
+        assert_eq!(shape((0, 0)).ends[0], Joint::Stop);
+        assert_eq!(shape((1, 0)).ends[0], Joint::Stop);
+        assert_eq!(shape((1, 5)).ends[1], Joint::Stop);
+        assert_ne!(shape((0, 4)).ends[1], Joint::Stop, "the next line goes on");
+        assert!(lines.shapes.values().all(|s| s.arms.is_empty()));
+    }
+
+    /// One dug at a slant into the middle of another runs into it.
+    #[test]
+    fn a_moat_joins_the_middle_of_another() {
+        let mut nodes = Vec::new();
+        for x in 0..7 {
+            nodes.push(node((x, 4), Some((0, x as f32)), Some(Vec2::X)));
+        }
+        let slant = Vec2::ONE.normalize();
+        for k in 0..4 {
+            nodes.push(node((k, k), Some((1, k as f32)), Some(slant)));
+        }
+        for n in &mut nodes {
+            n.kind = Kind::Channel;
+        }
+        let lines = settled(nodes);
+        let shape = &lines.shapes[&(0, Kind::Channel.class(), (3, 3))];
+        assert_ne!(shape.ends[1], Joint::Stop);
     }
 }

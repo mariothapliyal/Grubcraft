@@ -77,6 +77,12 @@ pub fn model_name(name: &str) -> &str {
         .map_or(name, |&(_, borrowed)| borrowed)
 }
 
+/// The model a unit called `name` is drawn with: its own if the pack has one,
+/// else the one it borrows ([`model_name`]).
+pub fn model_of(models: &gc_assets::model::Models<'_>, name: &str) -> Option<usize> {
+    (models.by_name(name)).or_else(|| models.by_name(model_name(name)))
+}
+
 /// Maps this many tiles a side or more (Large) have the Old Mouth.
 const OLD_MOUTH_TILES: u32 = 640;
 

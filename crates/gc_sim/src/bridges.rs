@@ -151,13 +151,24 @@ pub(crate) fn drop_from(
     units: &[UnitStats],
     land: impl Fn(crate::FxVec2) -> crate::FxVec2,
 ) {
+    let on = |x: i32, y: i32| feet.iter().any(|&f| overlaps(f, [x, y, 1, 1]));
+    drop_where(on, nav, regs, units, land);
+}
+
+/// [`drop_from`] the tiles `on` picks.
+pub(crate) fn drop_where(
+    on: impl Fn(i32, i32) -> bool,
+    nav: &Nav,
+    regs: &mut Regiments,
+    units: &[UnitStats],
+    land: impl Fn(crate::FxVec2) -> crate::FxVec2,
+) {
     for i in 0..regs.alive.len() {
         if !regs.alive[i] || regs.on_wall[i] {
             continue;
         }
         let p = regs.position[i];
-        let at = [p.x.floor_int(), p.y.floor_int(), 1, 1];
-        if !feet.iter().any(|&f| overlaps(f, at)) || nav.walkable(regs.owner[i], p) {
+        if !on(p.x.floor_int(), p.y.floor_int()) || nav.walkable(regs.tread(i), p) {
             continue;
         }
         regs.wound_last(i, usize::from(regs.models[i]), DROP_HP);
@@ -176,10 +187,10 @@ pub(crate) fn wash_up(
     i: usize,
     p: crate::FxVec2,
 ) -> crate::FxVec2 {
-    let owner = regs.owner[i];
-    let mut bank = nav.settle(owner, p, regs.berth(units, i));
-    if !nav.walkable(owner, bank) {
-        bank = nav.settle(owner, p, 0);
+    let tread = regs.tread(i);
+    let mut bank = nav.settle(tread, p, regs.berth(units, i));
+    if !nav.walkable(tread, bank) {
+        bank = nav.settle(tread, p, 0);
     }
     regs.position[i] = bank;
     regs.halt(i);
@@ -319,7 +330,10 @@ impl Conquest {
                 tile,
                 // Unfinished bridges count as built (see `settle_decks`).
                 fits: nav.deck_footing(tile.0, tile.1).and_then(|()| {
-                    if water(tile) || ground(tile) {
+                    // (A channel, dry or not: full, it would shut the deck.)
+                    if s.channel_on(tile) {
+                        Err(Refusal::Built)
+                    } else if water(tile) || ground(tile) {
                         Ok(())
                     } else {
                         Err(Refusal::Rough)

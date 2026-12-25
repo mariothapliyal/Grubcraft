@@ -1,6 +1,8 @@
 //! What the frame draws of buildings: ghosts, decks, dams, wall lines and
 //! the models of every building.
 
+use std::collections::{HashMap, HashSet};
+
 use gc_render::SoldierInstance;
 use gc_sim::{BuildingId, StructureView};
 use glam::{Vec2, Vec3};
@@ -9,8 +11,8 @@ use crate::convert::{from_fx_vec, fx_vec};
 use crate::heart;
 use crate::models::Action;
 use crate::{
-    RELIQUARY_RING_GLOW, Running, bridge_kit, bridge_span, buildings, color_of, dam_kit, models,
-    ramp_kit, scenery, siege, swing, wall_kit, wall_lines,
+    RELIQUARY_RING_GLOW, Running, bridge_kit, bridge_span, buildings, color_of, dam_kit, ditch_kit,
+    models, ramp_kit, scenery, siege, swing, wall_kit, wall_lines,
 };
 
 /// The tiles' handles and places folded together: a tile added or lost
@@ -19,8 +21,13 @@ fn tiles_key(tiles: impl Iterator<Item = gc_sim::StructureView>) -> u64 {
     tiles.fold(0xcbf2_9ce4_8422_2325u64, |k, s| {
         let h = (u64::from(s.handle.index) << 16) | u64::from(s.handle.generation);
         let at = (u64::from(s.tile.0 as u32) << 32) | u64::from(s.tile.1 as u32);
-        ((k ^ h).wrapping_mul(0x0100_0000_01b3) ^ at).wrapping_mul(0x0100_0000_01b3)
+        fold(fold(k, h), at)
     })
+}
+
+/// `value` folded into the key `k`.
+fn fold(k: u64, value: u64) -> u64 {
+    (k ^ value).wrapping_mul(0x0100_0000_01b3)
 }
 
 impl Running {
@@ -233,6 +240,72 @@ impl Running {
         self.wall_lines_key = key;
     }
 
+    /// Work out again how the moats and banks in sight lie, and cut the
+    /// ground and lay the water for them, if any has changed (after
+    /// [`Running::settle_wall_lines`]).
+    pub(crate) fn settle_ditches(&mut self) {
+        let b = &self.buildings;
+        let shown = buildings::shown_to(b, self.sandbox.side, self.reveal_all);
+        let of = |kind| {
+            (self.world.structures().into_iter())
+                .flat_map(gc_sim::Structures::iter)
+                .filter(move |s| b.line_kind(s.building) == Some(kind) && s.finished())
+                .filter(|s| shown(s))
+        };
+        let (moats, banks) = (
+            || of(wall_lines::Kind::Channel),
+            || of(wall_lines::Kind::Bank),
+        );
+        let water = (self.world.channels()).map(|((x, y), wet, covered)| {
+            [x as u32, y as u32, u32::from(wet) << 1 | u32::from(covered)]
+        });
+        let ice = (self.world.iced_channels()).map(|(x, y)| [x as u32, y as u32, 4]);
+        // (The lines' key too: a tile's piece turns with its neighbours.)
+        let key = (water.chain(ice).flatten().map(u64::from))
+            .chain([
+                tiles_key(moats()),
+                tiles_key(banks()),
+                self.wall_lines_key,
+                u64::from(self.art.is_some()),
+            ])
+            .fold(tiles_key(std::iter::empty()), fold);
+        if !self.ditches.stale(key) {
+            return;
+        }
+        let state: HashMap<_, _> = (self.world.channels())
+            .map(|(t, wet, covered)| (t, (wet, covered)))
+            .collect();
+        let iced: HashSet<_> = self.world.iced_channels().collect();
+        let kit = |s: &StructureView| {
+            (self.art.as_ref()).is_some_and(|art| art.looks.ditch_kit_for(s.building).is_some())
+        };
+        let lines = &self.wall_lines;
+        let moats: Vec<_> = (moats().filter(kit))
+            .filter_map(|s| {
+                let (wet, covered) = state.get(&s.tile).copied().unwrap_or_default();
+                Some(ditch_kit::Moat {
+                    tile: s.tile,
+                    wet: wet || iced.contains(&s.tile),
+                    iced: iced.contains(&s.tile),
+                    covered,
+                    shape: lines.shape(&s, wall_lines::Kind::Channel)?.clone(),
+                })
+            })
+            .collect();
+        let banks =
+            (banks().filter(kit)).filter_map(|s| lines.shape(&s, wall_lines::Kind::Bank).cloned());
+        let hm = &self.heightmap;
+        self.ditches.settle(&moats, banks, |p| {
+            hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y)
+        });
+        let (mut cuts, mut water) = self.ditches.cuts(&moats);
+        let asked = crate::dev_views::moats();
+        cuts.extend(asked.0);
+        water.extend(asked.1);
+        self.renderer.set_ground_cuts(&cuts);
+        self.renderer.set_channels(&water);
+    }
+
     /// Every standing building as a box, the selected one with a rim, and
     /// every gathering spot.
     pub(crate) fn push_buildings(&mut self) {
@@ -258,6 +331,9 @@ impl Running {
                 }
                 if art.looks.ramp_kit_for(s.building).is_some() {
                     return Some(ramp_kit::BAR_HEIGHT);
+                }
+                if let Some(kit) = art.looks.ditch_kit_for(s.building) {
+                    return Some(art.looks.top(kit.run()));
                 }
                 Some(art.looks.top(art.looks.model_of(s)?))
             },
@@ -346,11 +422,10 @@ impl Running {
             };
             // A kit wall stands, and falls, as one of its runs.
             let model = self.art.as_ref().and_then(|art| {
-                (art.looks.model_of(&s)).or_else(|| {
-                    art.looks
-                        .wall_kit_for(s.building)
-                        .map(wall_kit::WallKit::run)
-                })
+                let looks = &art.looks;
+                (looks.model_of(&s))
+                    .or_else(|| looks.wall_kit_for(s.building).map(wall_kit::WallKit::run))
+                    .or_else(|| (looks.ditch_kit_for(s.building)).map(ditch_kit::DitchKit::run))
             });
             let top = match (model, &self.art) {
                 (Some(m), Some(art)) => art.looks.top(m),
@@ -589,6 +664,12 @@ impl Running {
                 kit.pieces(rows, &s, &|p: Vec2| ground(p.x, p.y), &mut pieces);
             } else if art.looks.kit_for(s.building).is_some() {
                 decks.pieces(s.tile, &|p: Vec2| ground(p.x, p.y), &mut pieces);
+            } else if let Some(kit) = art.looks.ditch_kit_for(s.building) {
+                if let Some(shape) = buildings::joined_piece(table, &self.wall_lines, &s) {
+                    let sheet = !self.renderer.draws_channels();
+                    let (dug, ground) = (self.ditches.dug(s.tile), |p: Vec2| ground(p.x, p.y));
+                    kit.pieces(&s, shape, dug, sheet, ground, &mut pieces);
+                }
             } else if let Some(dam) = (art.looks.dam_kit_for(s.building))
                 .filter(|_| s.finished())
                 .zip(self.dam_layout.get(s.tile))

@@ -932,8 +932,22 @@ fn shade_ggx(
     emit: vec3<f32>,
     kernel: f32,
 ) -> vec3<f32> {
+    return shade_ggx_sun(albedo, n, world, rough, metal, ao, emit, kernel, sun_ndl(n, world));
+}
+
+// `shade_ggx` with the sun's share (the cosine term, shadowed) given.
+fn shade_ggx_sun(
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    world: vec3<f32>,
+    rough: f32,
+    metal: f32,
+    ao: f32,
+    emit: vec3<f32>,
+    kernel: f32,
+    ndl: f32,
+) -> vec3<f32> {
     let sun = g.sun_dir.xyz;
-    let ndl = sun_ndl(n, world);
     let v = normalize(g.camera_pos.xyz - world);
     let h = normalize(sun + v);
     let ndv = max(dot(n, v), 1e-3);
@@ -3139,15 +3153,22 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
         // The lighting model follows the roughness alone (a glow of any size
         // must not switch plain ground to the highlight's), the glow added
         // to either.
+//#if high
+        // (The sun is looked up once, before the two part: a copy of the
+        // shadow's code in each made the whole ground slower.)
+        let direct = sun_ndl(n, world);
+        if rough > 1.5 {
+            c = shade_ao_sun(albedo, n, world, ground_contact(world), emit, direct);
+        } else {
+            c = shade_ggx_sun(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit, 0.0, direct);
+        }
+//#else
         if rough > 1.5 {
             c = shade_ao(albedo, n, world, ground_contact(world), emit);
         } else {
-//#if high
-            c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit, 0.0);
-//#else
             c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit);
-//#endif
         }
+//#endif
         c = c * ground_shade(world);
     }
 
@@ -3425,6 +3446,20 @@ fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3
     let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
     let lean = (1.0 - metal) * (1.0 - team) * (1.0 - smoothstep(0.10, 0.40, l));
     return mix(albedo, hue * (l * 1.4 + 0.022), 0.34 * lean) + 0.008 * lean;
+}
+
+// The bit of `TexturedOut.maps` a material of glass has (GLASS in the table).
+const GLASSY: u32 = 0x4000u;
+
+// A man of glass is stained by his side: his body and the light in it are its
+// colour in the main, its brightest facets the least, and dark enough for what
+// glints on him to show. White glass would be a ghost of no side at dusk.
+fn side_glass(c: vec3<f32>, side: vec3<f32>, team: f32) -> vec3<f32> {
+    let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
+    let l = luma(c);
+    let facet = smoothstep(0.35, 0.8, l);
+    let stained = mix(c, hue * l, mix(0.62, 0.25, facet)) * mix(0.42, 0.62, facet);
+    return mix(stained, c, team);
 }
 
 // Old timber and pitch in a building's shade would be holes in the picture:
@@ -4482,6 +4517,7 @@ fn textured(
     out.uv = vuv;
     let material = past * 255u + max(team_material.y, 1u) - 1u;
     out.maps = (material_table[material >> 2u][material & 3u] & 0x3fffu) | (material << 16u);
+    out.maps |= (material_table[material >> 2u][material & 3u] >> 4u) & GLASSY;
     out.team_color = srgb_to_linear(team_color.rgb);
     out.tone = tone_of(team_color.a);
     out.detail = detail_classes.y | (u32(round(vcolor.a * 255.0)) << 8u);
@@ -4569,6 +4605,11 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
         in.team_color * min(grey * 1.25, 1.2) * tone_mul(tone / 3.0),
         a.a,
     );
+    var shine = e.rgb;
+    if REAL && (in.maps & GLASSY) != 0u && abs(tone) > 0.004 && !is_engine(tone) {
+        albedo = side_glass(albedo, in.team_color, a.a);
+        shine = side_glass(shine, in.team_color, a.a);
+    }
     // Surface detail over the baked atlas: the pattern's grain at its own
     // repeat, which shades the colour, leans the normal, shifts the roughness
     // and darkens the cavities. Mips fade it to nothing with distance.
@@ -4628,7 +4669,7 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
-    let emitted = e.rgb + beacon_light(in.team_color, beacon) * a.a;
+    let emitted = shine + beacon_light(in.team_color, beacon) * a.a;
 //#if high
     let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted, kernel) + albedo * rim(n, in.world);
 //#else

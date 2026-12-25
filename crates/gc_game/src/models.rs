@@ -261,13 +261,14 @@ fn nth(all: &[MoveClip], k: u32) -> Option<MoveClip> {
 /// Where a soldier of look `look` starts in a list of moves, salted per
 /// list, so that the man whose first blow is a thrust does not also always
 /// stagger and fall the same way.
-fn by_look(look: u32, salt: u32) -> u32 {
+pub(crate) fn by_look(look: u32, salt: u32) -> u32 {
     (crate::puppets::mix(look, 0, 0, salt) * 256.0) as u32
 }
 
 const SWING_SALT: u32 = 41;
 const STAGGER_SALT: u32 = 42;
 const DEATH_SALT: u32 = 43;
+pub(crate) const DRESS_SALT: u32 = 44;
 
 /// A matched kill: the killer's and the victim's halves of one move, made
 /// together, as long as each other and played as made (not retimed like an
@@ -941,6 +942,16 @@ pub struct Look {
     pub rate: f32,
     /// His height, 0.97 to 1.03.
     pub scale: f32,
+}
+
+/// The tone byte a unit's body is drawn with: a siege engine, whole or
+/// wrecked, has one of its own, which no man is given.
+pub fn tone_of(tone: u8, engine: bool) -> u8 {
+    match tone {
+        _ if engine => gc_render::TONE_ENGINE,
+        gc_render::TONE_ENGINE => gc_render::TONE_NEUTRAL + 1,
+        tone => tone,
+    }
 }
 
 /// The look of a soldier whose stable look value is `seed`
