@@ -73,6 +73,17 @@ impl Told<'_> {
                     SiegeFact::Taken { by, .. } => self.attacks(by),
                     _ => false,
                 };
+                // A hut off the ground (the hidden way's) is a small thing.
+                let ground = |h: u8| self.places.get(usize::from(h)).is_some_and(|p| p.ground);
+                if !ground(holding) {
+                    return if self.attacks(by) {
+                        (format!("The attackers took {inside}."), 25)
+                    } else if from.is_some() {
+                        (format!("The defenders won back {inside}."), 20)
+                    } else {
+                        (format!("The defenders took {inside}."), 10)
+                    };
+                }
                 if self.attacks(by) {
                     let again = (before.iter()).any(|b| {
                         taken_by_attackers(b)
@@ -80,7 +91,10 @@ impl Told<'_> {
                     });
                     if again {
                         (format!("The attackers took {inside} again."), 45)
-                    } else if before.iter().any(taken_by_attackers) {
+                    } else if before.iter().any(|b| {
+                        taken_by_attackers(b)
+                            && matches!(b.fact, SiegeFact::Taken { holding: h, .. } if ground(h))
+                    }) {
                         (capital(&format!("{inside} fell to the attackers.")), 60)
                     } else {
                         let line = format!("{inside} fell, the first ground lost.");
@@ -131,6 +145,10 @@ impl Told<'_> {
             Win::Keep => capital(&format!("{} was taken. The siege was over.", self.keep())),
             Win::Clock => "The defenders held out. The siege was over.".to_string(),
             Win::Draw => "Neither side was left to claim the field.".to_string(),
+            Win::Surrender if self.attacks(v.holder) => {
+                "The defenders conceded. The siege was over.".to_string()
+            }
+            Win::Surrender => "The attackers conceded. The siege was over.".to_string(),
             _ if self.attacks(v.holder) => "The last of the defenders fell.".to_string(),
             _ => "The attack was broken.".to_string(),
         }
@@ -150,6 +168,8 @@ impl Told<'_> {
             (Win::Clock, _) if self.entered() => "Held to the last minute".to_string(),
             (Win::Clock, _) => "Held until the clock ran out".to_string(),
             (Win::Draw, _) => "Neither side won".to_string(),
+            (Win::Surrender, _) if self.attacks(v.holder) => "The defenders conceded".to_string(),
+            (Win::Surrender, _) => "The attackers gave up the siege".to_string(),
             _ if self.attacks(v.holder) => "Taken: the defenders were destroyed".to_string(),
             _ => "The attack was thrown back".to_string(),
         }
@@ -159,10 +179,19 @@ impl Told<'_> {
     /// told the same tick, already says. The first moment always stands.
     fn said_by_its_act(&self, i: usize) -> bool {
         let m = self.moments[i];
+        let SiegeFact::Taken { holding, .. } = m.fact else {
+            return false;
+        };
+        let Some(place) = self.places.get(usize::from(holding)) else {
+            return false;
+        };
         i > 0
-            && matches!(m.fact, SiegeFact::Taken { .. })
-            && (self.moments.iter())
-                .any(|o| o.tick == m.tick && matches!(o.fact, SiegeFact::ActFallen { .. }))
+            && place.ground
+            && !place.last
+            && (self.moments.iter()).any(|o| {
+                o.tick == m.tick
+                    && matches!(o.fact, SiegeFact::ActFallen { act } if act == place.act)
+            })
     }
 
     /// The retelling: the first moment, the ending and the weightiest
@@ -200,11 +229,7 @@ impl Running {
     pub(crate) fn siege_tale(&self) -> Option<SiegeTale> {
         let view = self.world.siege_view()?;
         let verdict = self.world.verdict();
-        let battle_start = self.world.tick_count() - self.world.battle_ticks();
-        let left = verdict.zip(view.clock_end).and_then(|(v, end)| {
-            let left = end.checked_sub(v.tick.saturating_sub(battle_start))?;
-            (left > 0 && !view.extra_time).then_some(left / TICKS_PER_SECOND)
-        });
+        let left = self.chronicle.siege_left();
         let places: Vec<Place> = (self.world.holdings().iter().zip(self.siege_names()))
             .map(|(h, name)| Place {
                 name: name.clone(),
@@ -330,6 +355,76 @@ mod tests {
         assert!((tale.moments.iter()).any(|m| m.1 == "The attackers broke into the Keep."));
         assert!(tale.moments.windows(2).all(|w| w[0].0 <= w[1].0));
         assert_eq!(tale.verdict, "Held to the last minute");
+    }
+
+    #[test]
+    fn a_surrender_is_conceded_not_destroyed() {
+        let places = places();
+        let told = |holder| Told {
+            moments: &[],
+            places: &places,
+            attackers: 0b01,
+            verdict: verdict(Win::Surrender, holder, 600),
+            left: Some(100),
+        };
+        assert_eq!(told(0).tale().verdict, "The defenders conceded");
+        assert_eq!(
+            told(0).tale().moments[0].1,
+            "The defenders conceded. The siege was over."
+        );
+        assert_eq!(told(1).tale().verdict, "The attackers gave up the siege");
+        assert_eq!(
+            told(1).tale().moments[0].1,
+            "The attackers conceded. The siege was over."
+        );
+    }
+
+    #[test]
+    fn a_hut_is_not_the_first_ground_lost() {
+        let mut places = places();
+        places[1].ground = false;
+        let moments = [taken(10, 1, 0, None), taken(20, 0, 0, Some(1))];
+        let told = Told {
+            moments: &moments,
+            places: &places,
+            attackers: 0b01,
+            verdict: None,
+            left: None,
+        };
+        assert_eq!(
+            told.sentence(&moments[0], &[]).0,
+            "The attackers took West Farm."
+        );
+        assert_eq!(
+            told.sentence(&moments[1], &moments[..1]).0,
+            "The Dyke fell, the first ground lost."
+        );
+        assert!(told.sentence(&moments[0], &[]).1 < told.sentence(&moments[1], &[]).1);
+    }
+
+    #[test]
+    fn only_its_own_acts_ground_is_said_by_an_acts_fall() {
+        let mut places = places();
+        places[1].ground = false;
+        let moments = [
+            at(5, SiegeFact::BeaconLit),
+            // Act 1's ground, its hut, and the last objective (act 3).
+            taken(20, 0, 0, Some(1)),
+            taken(20, 1, 0, Some(1)),
+            taken(20, 2, 0, Some(1)),
+            at(20, SiegeFact::ActFallen { act: 1 }),
+        ];
+        let told = Told {
+            moments: &moments,
+            places: &places,
+            attackers: 0b01,
+            verdict: None,
+            left: None,
+        };
+        let dropped: Vec<usize> = (0..moments.len())
+            .filter(|&i| told.said_by_its_act(i))
+            .collect();
+        assert_eq!(dropped, [1]);
     }
 
     #[test]

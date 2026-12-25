@@ -223,6 +223,16 @@ fn panel_place(
 }
 
 impl Running {
+    /// Whether beacon `beacon`'s relief, due on tick `comes`, is waiting
+    /// for the dawn hour rather than its delay. Lit after the hour has
+    /// passed, it comes after its delay.
+    pub(crate) fn waits_for_dawn(&self, beacon: u8, comes: u32) -> bool {
+        let now = self.world.tick_count();
+        (self.world.siege_beacons().get(usize::from(beacon))).is_some_and(|b| {
+            b.setup.hour.is_some() && comes.saturating_sub(now) > b.setup.delay_ticks
+        })
+    }
+
     /// The names of this Siege's holdings (see [`crate::siege_names`]).
     /// They hang on the land alone, so they are made once a match.
     pub(crate) fn siege_names(&self) -> &[String] {
@@ -493,12 +503,7 @@ impl Running {
                 }
                 Event::BeaconLit { beacon, comes, .. } => {
                     // A beacon whose relief waits for the dawn hour says so.
-                    // Lit after the hour has passed, it comes after its delay.
-                    let dawn =
-                        (self.world.siege_beacons().get(usize::from(beacon))).is_some_and(|b| {
-                            b.setup.hour.is_some()
-                                && comes.saturating_sub(now) > b.setup.delay_ticks
-                        });
+                    let dawn = self.waits_for_dawn(beacon, comes);
                     lines.push(told(beacon_lit_news(
                         attacker,
                         comes.saturating_sub(now),

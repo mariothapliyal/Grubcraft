@@ -937,8 +937,6 @@ struct Running {
     holding_names: std::cell::OnceCell<Vec<String>>,
     /// The Siege's titles, showing and waiting (see [`siege_titles`]).
     titles: siege_titles::Titles,
-    /// Whether the attackers have been in the last objective yet.
-    keep_entered: bool,
     /// A Siege's opening flight, while it flies (see [`opening`]).
     opening: Option<opening::Opening>,
     /// Whether matches open with it, and `GC_OPENING_AT`: the second of it
@@ -2630,10 +2628,12 @@ impl Running {
             &self.world,
             self.sandbox.side,
             self.heightmap.tiles,
-            // The opening flies over the land whole; what stands on it is
-            // still only what the viewer may see.
-            !self.reveal_all && self.opening.is_none(),
+            !self.reveal_all,
         );
+        // The opening flies over the land whole; what stands on it is still
+        // only what the viewer may see.
+        self.fog
+            .draw_ground(&mut self.renderer, self.opening.is_none());
         self.refresh_camp_memory();
         self.refresh_hamlet_memory();
         self.refresh_settled_sites();

@@ -417,7 +417,6 @@ impl App {
             breaches: siege_ui::Breaches::default(),
             holding_names: Default::default(),
             titles: siege_titles::Titles::default(),
-            keep_entered: false,
             opening: None,
             // A measured run (`--frames`) has no opening, unless a
             // screenshot asks for one.

@@ -931,7 +931,7 @@ impl crate::World {
     }
 
     /// Whether the attackers hold or stand in a last objective.
-    fn in_the_keep(&self) -> bool {
+    pub fn in_the_keep(&self) -> bool {
         let Some(siege) = &self.siege else {
             return false;
         };
