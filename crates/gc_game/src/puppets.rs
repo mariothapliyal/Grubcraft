@@ -1577,6 +1577,14 @@ impl Puppets {
             .is_some_and(|w| !w.is_empty())
     }
 
+    /// How far over the ground the first man of regiment `handle` was last
+    /// drawn: he is on a bridge's deck, or a wall.
+    pub fn lift_of(&self, handle: RegimentHandle) -> f32 {
+        let r = handle.index as usize;
+        let known = self.owner.get(r).is_some_and(|&o| o == Some(handle));
+        if known { self.lift[r * SLOTS] } else { 0.0 }
+    }
+
     /// How high the top of the wall regiment `handle` stands on is (the
     /// highest of its tiles), or 0 if it is not on one.
     pub fn wall_top(&self, handle: RegimentHandle) -> f32 {

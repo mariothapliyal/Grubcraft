@@ -3,7 +3,8 @@
 //! the card of what the keys do, which puts itself away once it has been
 //! read (docs/46, "Swapping views").
 
-use gc_ui::draw::{LINE_H, text_height, text_width};
+use gc_ui::draw::{text_height, text_width};
+use gc_ui::hero::{key_cap, key_width};
 use gc_ui::icons::{self, Icon};
 use gc_ui::ui::theme;
 use gc_ui::{DrawList, Rect};
@@ -57,10 +58,6 @@ fn width(word: &str, key: &str) -> i32 {
     PAD + ICON + 5 + text_width(word, 1) + 7 + key_width(key) + PAD - 2
 }
 
-fn key_width(key: &str) -> i32 {
-    text_width(key, 1) + 8
-}
-
 /// Where the three chips are on a screen `screen_w` wide.
 pub fn chips(screen_w: i32) -> [Rect; 3] {
     let widths = VIEWS.map(|(_, word, key)| width(word, key));
@@ -97,13 +94,6 @@ pub fn draw(draw: &mut DrawList, screen_w: i32, third: bool) {
             key_cap(draw, x + text_width(word, 1) + 7, r, key);
         }
     }
-}
-
-/// A key's cap at `x` in the chip `r`.
-fn key_cap(draw: &mut DrawList, x: i32, r: Rect, key: &str) {
-    let cap = Rect::new(x, r.y + (r.h - LINE_H) / 2 - 1, key_width(key), LINE_H + 2);
-    draw.boxed(cap, theme::FIELD, 1);
-    draw.text_centered(cap, 1, theme::GOLD, key);
 }
 
 #[cfg(test)]

@@ -76,6 +76,9 @@ impl Running {
             return;
         };
         self.hands.glide.stop();
+        if ride.camera.is_in_person() {
+            self.fx.back = ride.camera.back_goal();
+        }
         // The hero is told to stop where it stands (unless it is gone), and
         // nothing of first person may stay down behind it.
         if let Some(h) = self.steer_in.live_hero()
@@ -93,7 +96,6 @@ impl Running {
         self.steer_in.reset();
         self.person_buttons_reset();
         self.person_lead = Vec2::ZERO;
-        self.person_lift = 0.0;
         // No carry of the view, damage marker or fall goes on past the
         // ride (the fallen hero stays, for its panel's revive timer).
         self.fx.reset_view();
@@ -158,12 +160,12 @@ impl Running {
             (Some(target), Some(ride)) => {
                 if ride.camera.is_in_person() {
                     // Where his feet are drawn: in a ford, or up on a deck.
-                    let lift = self.person_lift;
-                    let feet = |p: Vec2| heightmap.drawn_height(p.x, p.y) + lift;
-                    ride.camera.update(dt, target, feet);
-                } else {
-                    ride.camera.update(dt, target, |p| ground_of(heightmap, p));
+                    // (Fallen, he is gone, and the view stays there.)
+                    let at = target.centre;
+                    let feet = heightmap.drawn_height(at.x, at.y) + self.puppets.lift_of(handle);
+                    ride.camera.stand_at(feet);
                 }
+                ride.camera.update(dt, target, |p| ground_of(heightmap, p));
             }
             _ => self.leave_ride(),
         }

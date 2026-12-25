@@ -936,9 +936,6 @@ struct Running {
     /// Where the eye is ahead of the drawn hero (the body goes there when
     /// the view is pulled back).
     person_lead: Vec2,
-    /// How far over the ground the hero held was last drawn: he is on a
-    /// bridge's deck, or a wall.
-    person_lift: f32,
     /// First person's feel layer, damage markers and death fall.
     fx: take_command::PersonFx,
     heightmap: Arc<Map>,
@@ -1972,34 +1969,12 @@ impl Running {
         // stay readable.
         let zoom = self.banner_zoom();
         let ridden = self.ride.as_ref().map(|ride| ride.regiment);
-        // The man whose eye the view is at is not drawn (his head would fill
-        // the screen); his body and arm come with the next stage.
-        // Pulled back into third person the hero is drawn as ever.
-        let embodied = self.embodied().filter(|_| {
-            !self
-                .ride
-                .as_ref()
-                .is_some_and(|r| r.camera.is_third_person())
-        });
-        let pulled_back = self
-            .embodied()
-            .filter(|_| (self.ride.as_ref()).is_some_and(|r| r.camera.is_third_person()));
-        // His own body round the eye: which way that looks and where his head
-        // is, and how high he stands for the next frame's eye.
-        let own = embodied.and_then(|h| {
-            let unit = self.world.regiments.get(h)?.unit;
-            let model = self
-                .units
-                .models
-                .get(usize::from(unit))
-                .copied()
-                .flatten()?;
-            let height = self.art.as_ref()?.sizes[model].height;
-            let yaw = self.ride.as_ref()?.camera.yaw();
-            Some((self.take_eye()?, yaw, self.head_of_unit(unit), height))
-        });
-        let held = embodied.or(pulled_back);
-        let mut stands = 0.0;
+        // The hero the view is with, and only if it is at his own eye: then
+        // his body is drawn round it (see `person_body`).
+        let held = self.embodied();
+        let third = (self.ride.as_ref()).is_some_and(|r| r.camera.is_third_person());
+        let embodied = held.filter(|_| !third);
+        let own = embodied.and_then(|h| self.own_body(h));
         let haste_glow = self.haste_glow();
         // From the hero's eye, soldiers of friends within a step of it are
         // not drawn (docs/46, 4.6): one shoved through the hero would fill
@@ -2479,6 +2454,7 @@ impl Running {
                     .is_some_and(|b| *b != gc_sim::structures::Breaker::Regiment);
                 // Soldiers at a building they attack face it: blades close
                 // up to the wall and swing at it, archers shoot.
+                let own_body = own.filter(|_| held == Some(r.handle));
                 let siege = &mut self.siege;
                 let wall = (self.world.siege_target(r.handle))
                     .and_then(|h| siege.look(h).copied())
@@ -2538,15 +2514,9 @@ impl Running {
                     deck,
                     |s, motion| {
                         let mut s = s;
-                        if held == Some(r.handle) {
-                            stands = s.lift;
-                        }
-                        if let Some((eye, yaw, head, height)) = own
-                            && held == Some(r.handle)
-                        {
+                        if let Some(own) = own_body {
                             // Where the eye is, whatever his feet are at.
-                            s.facing = person_body::turned(s.facing, yaw, head.turns);
-                            s.pos = eye - s.facing * head.ahead * height;
+                            (s.pos, s.facing) = own.pose(s.facing);
                         } else if let Some(eye) = near_eye
                             && friendly
                             && person_ranged::hides_near_eye(eye, s.pos)
@@ -2562,12 +2532,15 @@ impl Running {
                             if melee && lean > 0.0 {
                                 let stand =
                                     siege.stand_at(&w, s.pos, s.facing, lean, front, draw_back);
-                                (s.pos, s.facing) = (stand.pos, stand.facing);
+                                // (His own body stays round his eye.)
+                                if own_body.is_none() {
+                                    (s.pos, s.facing) = (stand.pos, stand.facing);
+                                }
                                 if let Some(near) = stand.swing {
                                     battering = Some(near);
                                     siege.touch(r.handle, near);
                                 }
-                            } else if !melee && shooting {
+                            } else if !melee && shooting && own_body.is_none() {
                                 s.facing = (w.centre() - s.pos).normalize_or(s.facing);
                             }
                         }
@@ -2619,8 +2592,8 @@ impl Running {
                             s.fight.is_none() && s.speed <= 0.25 && s.pos.distance(c) <= CUT_REACH
                         });
                         let working = working.or(chopping.map(|(_, c, _)| c));
-                        let facing =
-                            working.map_or(s.facing, |c| (c - s.pos).normalize_or(s.facing));
+                        let facing = (working.filter(|_| own_body.is_none()))
+                            .map_or(s.facing, |c| (c - s.pos).normalize_or(s.facing));
                         if let Some((_, c, wood)) = chopping {
                             let tool = at + Vec3::new(facing.x * 0.5, 0.9, facing.y * 0.5);
                             let target = Vec3::new(c.x, heightmap.height_at(c.x, c.y), c.y);
@@ -2669,8 +2642,7 @@ impl Running {
                         };
                         let turn_weight = (turn_weight * 255.0) as u8;
                         // The eye is at the height of a head at its true size.
-                        let own_eye = own.is_some() && held == Some(r.handle);
-                        let (color, scale) = if own_eye {
+                        let (color, scale) = if own_body.is_some() {
                             ([wr, wg, wb, tone], 1.0)
                         } else if s.general {
                             (
@@ -2739,7 +2711,6 @@ impl Running {
                 },
             );
         }
-        self.person_lift = stands;
         self.keep_arrows_in_the_fallen();
         self.look_over_the_field();
         if !self.commander && !viewing {
@@ -2773,7 +2744,11 @@ impl Running {
                     gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
                 );
             }
-            self.push_routes();
+            // (At a hero's eye they are bright slabs in the grass: only while
+            // he gives orders.)
+            if !self.in_person() || self.person_free {
+                self.push_routes();
+            }
             self.push_army_standards();
         } else {
             // Blows told while the unit viewer is open show nothing.

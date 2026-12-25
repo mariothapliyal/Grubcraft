@@ -371,13 +371,12 @@ impl Running {
             return;
         };
         let target = self.ride_target(&r);
-        let height = (self.units.models.get(r.unit as usize).copied().flatten())
-            .zip(self.art.as_ref())
-            .map_or(EYE_FALLBACK, |(model, art)| {
-                art.sizes[model].height * self.head_of_unit(r.unit).up
-            });
+        let height = (self.model_height(r.unit))
+            .map_or(EYE_FALLBACK, |tall| tall * self.head_of_unit(r.unit).up);
         let fov = f32::from(self.menu.settings().eye_fov);
         let mut camera = FollowCamera::in_person(target, height, fov, |p| self.ground_at(p));
+        let tall = self.model_height(r.unit).unwrap_or_default();
+        camera.keep_out_of(tall * self.head_of_unit(r.unit).behind);
         // As the last one was seen.
         camera.set_back(self.fx.back);
         self.ride = Some(Ride {
@@ -391,7 +390,6 @@ impl Running {
         self.predict.reset();
         self.person_t = None;
         self.person_lead = Vec2::ZERO;
-        self.person_lift = 0.0;
         self.fx.reset_view();
         self.fx.held = self.world.hero_of(h).map(|hero| (hero.owner, hero.unit));
         // A hero stood again is no longer the fallen one.
@@ -480,7 +478,6 @@ impl Running {
     pub fn person_pull_back(&mut self, notches: f32) {
         if let Some(ride) = &mut self.ride {
             ride.camera.pull_back(notches);
-            self.fx.back = ride.camera.back_goal();
         }
     }
 
@@ -582,15 +579,10 @@ impl Running {
                 }
                 true
             }
-            // The menu, the pause and chat, the function keys (F1 help and
-            // the faction powers among them) and the modifiers are as ever,
-            // on whatever keys the player has them.
-            _ if passes(self.bound_code(code)) => false,
             // First person and third.
             KeyCode::KeyV => {
                 if fresh && let Some(ride) = &mut self.ride {
                     ride.camera.flip();
-                    self.fx.back = ride.camera.back_goal();
                 }
                 true
             }
@@ -600,6 +592,10 @@ impl Running {
                 }
                 true
             }
+            // The menu, the pause and chat, the function keys (F1 help and
+            // the faction powers among them) and the modifiers are as ever,
+            // on whatever keys the player has them.
+            _ if passes(self.bound_code(code)) => false,
             // Every other key is swallowed: no order may leave by accident.
             _ => {
                 if fresh {

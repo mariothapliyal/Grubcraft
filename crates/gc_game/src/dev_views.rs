@@ -22,6 +22,30 @@ use std::sync::OnceLock;
 
 use crate::Running;
 
+/// How many frames each view is held.
+fn view_frames() -> u64 {
+    let held = std::env::var("GC_VIEW_FRAMES").ok();
+    held.and_then(|v| v.parse().ok()).unwrap_or(4)
+}
+
+/// `GC_HERO_VIEW`'s looks, and how many frames each is held.
+fn hero_looks() -> Option<&'static (Vec<[f32; 4]>, u64)> {
+    static LOOKS: OnceLock<Option<(Vec<[f32; 4]>, u64)>> = OnceLock::new();
+    LOOKS
+        .get_or_init(|| {
+            let text = std::env::var("GC_HERO_VIEW").ok()?;
+            let look = |v: &str| {
+                let mut look = [0.0; 4];
+                for (to, n) in look.iter_mut().zip(v.split(',')) {
+                    *to = n.trim().parse().unwrap_or(*to);
+                }
+                look
+            };
+            Some((text.split(';').map(look).collect(), view_frames()))
+        })
+        .as_ref()
+}
+
 fn views() -> Option<&'static (Vec<[f32; 9]>, u64)> {
     static VIEWS: OnceLock<Option<(Vec<[f32; 9]>, u64)>> = OnceLock::new();
     VIEWS
@@ -37,11 +61,7 @@ fn views() -> Option<&'static (Vec<[f32; 9]>, u64)> {
                     view
                 })
                 .collect();
-            let held = std::env::var("GC_VIEW_FRAMES")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(4);
-            Some((views, held))
+            Some((views, view_frames()))
         })
         .as_ref()
 }
@@ -227,24 +247,15 @@ impl Running {
     /// the field (either side's), and look YAW degrees round from where it
     /// faces, PITCH up and BACK tiles behind it, each for `GC_VIEW_FRAMES`.
     fn hero_view(&mut self) {
-        let Ok(text) = std::env::var("GC_HERO_VIEW") else {
+        let Some((looks, held)) = hero_looks() else {
             return;
         };
         if self.loading.is_some() || !self.match_started {
             return;
         }
-        let held = std::env::var("GC_VIEW_FRAMES").ok();
-        let held = held.and_then(|v| v.parse().ok()).unwrap_or(4u64);
-        let looks: Vec<&str> = text.split(';').collect();
         let at = (self.stats.frames / held) as usize;
-        let Some(look) = looks.get(at.min(looks.len().saturating_sub(1))) else {
-            return;
-        };
-        let mut n = look.split(',').map(|v| v.trim().parse().unwrap_or(0.0));
-        let mut next = || n.next().unwrap_or(0.0f32);
-        let nth = next() as usize;
-        let (yaw, pitch, back) = (next(), next(), next());
-        let Some(hero) = (self.world.heroes().filter_map(|h| h.regiment)).nth(nth) else {
+        let [nth, yaw, pitch, back] = looks[at.min(looks.len() - 1)];
+        let Some(hero) = (self.world.heroes().filter_map(|h| h.regiment)).nth(nth as usize) else {
             return;
         };
         if self.ride.as_ref().is_none_or(|r| r.regiment != hero) {

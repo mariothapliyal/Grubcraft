@@ -12,7 +12,7 @@ use gc_sim::structures::Role;
 
 use crate::Running;
 use crate::ambient::town::Part;
-use crate::camera::wrap_angle;
+use crate::person_feel::wrap;
 
 /// How a hero's eye sits in his model, in heights of the model.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,15 +21,18 @@ pub struct Head {
     pub up: f32,
     /// How far the eye is in front of where he stands.
     pub ahead: f32,
+    /// How far his body reaches behind where he stands.
+    pub behind: f32,
     /// How far his body may face from where the eye looks, in radians: past
     /// that he is drawn turning with it.
     pub turns: f32,
 }
 
-const fn head(up: f32, ahead: f32) -> Head {
+const fn head(up: f32, ahead: f32, behind: f32) -> Head {
     Head {
         up,
         ahead,
+        behind,
         turns: 0.6,
     }
 }
@@ -43,32 +46,33 @@ const HEADS: [(&str, Head); 12] = [
         Head {
             up: 0.94,
             ahead: 0.1,
+            behind: 0.3,
             turns: 1.0,
         },
     ),
-    ("The Ronin", head(0.9, 0.12)),
-    ("The Onmyoji", head(0.8, 0.11)),
-    ("The Queen-in-Waiting", head(0.75, 0.3)),
+    ("The Ronin", head(0.9, 0.12, 0.2)),
+    ("The Onmyoji", head(0.8, 0.11, 0.2)),
+    ("The Queen-in-Waiting", head(0.85, 0.4, 1.0)),
     // It goes on all fours, its head well out in front: seen over the snout.
-    ("The Devourer", head(0.8, 0.55)),
-    ("The Whisperer", head(0.8, 0.15)),
-    ("The Maestro", head(0.82, 0.12)),
-    ("The Refractor", head(0.83, 0.12)),
-    ("The Hollow Bell", head(0.8, 0.12)),
-    ("The Magnate", head(0.86, 0.13)),
-    ("The Undertaker", head(0.83, 0.13)),
-    ("The Usurer", head(0.8, 0.16)),
+    ("The Devourer", head(0.8, 0.55, 1.2)),
+    ("The Whisperer", head(0.8, 0.2, 0.55)),
+    ("The Maestro", head(0.82, 0.12, 0.2)),
+    ("The Refractor", head(0.83, 0.12, 0.3)),
+    ("The Hollow Bell", head(0.8, 0.12, 0.25)),
+    ("The Magnate", head(0.86, 0.13, 0.15)),
+    ("The Undertaker", head(0.83, 0.13, 0.15)),
+    ("The Usurer", head(0.8, 0.16, 0.2)),
 ];
 
 /// The head of the hero called `name`; a man's for anyone else.
 pub fn head_of(name: &str) -> Head {
-    (HEADS.iter().find(|(n, _)| *n == name)).map_or(head(0.9, 0.1), |(_, h)| *h)
+    (HEADS.iter().find(|(n, _)| *n == name)).map_or(head(0.9, 0.1, 0.2), |(_, h)| *h)
 }
 
 /// Which way a body facing `body` is drawn when its eye looks along `yaw`:
 /// no more than `most` radians from it.
 pub fn turned(body: Vec2, yaw: f32, most: f32) -> Vec2 {
-    let off = wrap_angle(body.to_angle() - yaw);
+    let off = wrap(body.to_angle() - yaw);
     Vec2::from_angle(yaw + off.clamp(-most, most))
 }
 
@@ -105,24 +109,44 @@ fn stands_in_the_way(role: Role, part: Part) -> bool {
     !walked && part != Part::Gate
 }
 
-/// The share of the way from `head` to `eye` that is free, tried every
-/// `STEP` tiles. What holds the head itself is not in the way: he stands in
-/// a gate, or brushes past a tree.
-fn free_share(head: Vec3, eye: Vec3, solids: &[Solid], ground: impl Fn(Vec2) -> f32) -> f32 {
+/// How far back from the head at `eye_at(0.0)` the eye may hang, up to
+/// `most` tiles, tried every `STEP`: `None` if all of it is free. What holds
+/// the head itself is not in the way: he stands in a doorway, or brushes past
+/// a tree.
+fn free_way(
+    most: f32,
+    eye_at: impl Fn(f32) -> Vec3,
+    solids: &[Solid],
+    ground: impl Fn(Vec2) -> f32,
+) -> Option<f32> {
     const STEP: f32 = 0.2;
     /// The ground is kept this far under the eye, in tiles.
     const OVER: f32 = 0.2;
-    let way = eye - head;
-    let steps = (way.length() / STEP).ceil().max(1.0);
-    for k in 1..=steps as u32 {
-        let share = k as f32 / steps;
-        let p = head + way * share;
-        let buried = p.y < ground(Vec2::new(p.x, p.z)) + OVER;
-        if buried || solids.iter().any(|s| s.holds(p) && !s.holds(head)) {
-            return (k - 1) as f32 / steps;
-        }
+    let head = eye_at(0.0);
+    let steps = (most / STEP).ceil() as u32;
+    let blocked = |k: &u32| {
+        let p = eye_at((*k as f32 * STEP).min(most));
+        p.y < ground(Vec2::new(p.x, p.z)) + OVER
+            || solids.iter().any(|s| s.holds(p) && !s.holds(head))
+    };
+    (1..=steps).find(blocked).map(|k| (k - 1) as f32 * STEP)
+}
+
+/// His own body round the eye this frame.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnBody {
+    eye: Vec2,
+    yaw: f32,
+    head: Head,
+    height: f32,
+}
+
+impl OwnBody {
+    /// Where he is drawn and which way he faces, when he would face `facing`.
+    pub fn pose(&self, facing: Vec2) -> (Vec2, Vec2) {
+        let facing = turned(facing, self.yaw, self.head.turns);
+        (self.eye - facing * self.head.ahead * self.height, facing)
     }
-    1.0
 }
 
 impl Running {
@@ -131,15 +155,38 @@ impl Running {
         (self.units.names.get(usize::from(unit))).map_or_else(|| head_of(""), |name| head_of(name))
     }
 
+    /// How tall the model of `unit` is, in tiles.
+    pub(crate) fn model_height(&self, unit: gc_sim::UnitId) -> Option<f32> {
+        let model = (self.units.models.get(usize::from(unit)).copied()).flatten()?;
+        Some(self.art.as_ref()?.sizes[model].height)
+    }
+
+    /// The body of the hero `h`, whose eye the view is at.
+    pub(crate) fn own_body(&self, h: gc_sim::RegimentHandle) -> Option<OwnBody> {
+        let unit = self.world.regiments.get(h)?.unit;
+        Some(OwnBody {
+            eye: self.take_eye()?,
+            yaw: self.ride.as_ref()?.camera.yaw(),
+            head: self.head_of_unit(unit),
+            height: self.model_height(unit)?,
+        })
+    }
+
     /// Bring a view that is pulled back in to this side of what is behind
     /// the hero.
     pub(crate) fn clear_boom(&mut self, dt: f32) {
-        let Some((head, eye)) = self.ride.as_ref().and_then(|r| r.camera.boom()) else {
+        let Some(camera) = (self.ride.as_ref()).map(|r| &r.camera) else {
             return;
         };
-        let (a, b) = (Vec2::new(head.x, head.z), Vec2::new(eye.x, eye.z));
-        // Trees and rocks reach this far past the tile they stand on.
+        let out = camera.boom();
+        if out <= 0.0 {
+            return;
+        }
+        let flat = |p: Vec3| Vec2::new(p.x, p.z);
+        let (a, b) = (flat(camera.hung(0.0)), flat(camera.hung(out)));
+        // Trees and rocks reach this far past where they stand.
         let (lo, hi) = (a.min(b) - 2.0, a.max(b) + 2.0);
+        let hm = &self.heightmap;
         let mut solids: Vec<Solid> = (self.siege.looks())
             .filter(|l| stands_in_the_way(l.role, l.part))
             .filter(|l| l.min.cmple(hi).all() && l.max.cmpge(lo).all())
@@ -149,21 +196,21 @@ impl Running {
                 top: l.base + l.top,
             })
             .collect();
-        let hm = &self.heightmap;
-        for z in lo.y.floor() as i32..=hi.y.floor() as i32 {
-            for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-                solids.extend((self.scenery.solid((x, z))).map(|(at, radius, height)| {
-                    Solid::Round {
-                        at,
-                        radius,
-                        top: hm.height_at(at.x, at.y) + height,
-                    }
-                }));
-            }
-        }
-        let share = free_share(head, eye, &solids, |p| hm.surface_at(p.x, p.y));
+        solids.extend(
+            (self.scenery.solids_in(lo, hi)).map(|(at, radius, height)| Solid::Round {
+                at,
+                radius,
+                top: hm.height_at(at.x, at.y) + height,
+            }),
+        );
+        let free = free_way(
+            out,
+            |o| camera.hung(o),
+            &solids,
+            |p| hm.surface_at(p.x, p.y),
+        );
         if let Some(ride) = &mut self.ride {
-            ride.camera.keep_clear(dt, share);
+            ride.camera.keep_clear(dt, free);
         }
     }
 }
@@ -185,9 +232,13 @@ mod tests {
     #[test]
     fn every_hero_has_a_head() {
         let real = crate::headless::Real::load();
-        for (name, _) in HEADS {
-            // Panics for a name that is no unit's.
-            real.unit(name);
+        let heroes: Vec<&str> = (real.data.conquest_units.iter())
+            .filter(|u| crate::roster::hero_type(u) != gc_ai::army::HeroType::No)
+            .map(|u| u.name())
+            .collect();
+        assert_eq!(heroes.len(), HEADS.len(), "{heroes:?}");
+        for name in heroes {
+            assert!(HEADS.iter().any(|(n, _)| *n == name), "{name}");
         }
     }
 
@@ -207,27 +258,36 @@ mod tests {
 
     #[test]
     fn the_way_back_stops_at_what_is_in_it() {
-        let (head, eye) = (Vec3::new(0.0, 1.5, 0.0), Vec3::new(-4.0, 1.5, 0.0));
+        let back = |out: f32| Vec3::new(-out, 1.5, 0.0);
         let flat = |_: Vec2| 0.0;
-        assert_eq!(free_share(head, eye, &[], flat), 1.0);
+        let free = |solids: &[Solid]| free_way(4.0, back, solids, flat);
+        assert_eq!(free(&[]), None);
         let wall = |x: f32, top: f32| Solid::Square {
             min: Vec2::new(x - 1.0, -3.0),
             max: Vec2::new(x, 3.0),
             top,
         };
-        let share = free_share(head, eye, &[wall(-2.0, 3.0)], flat);
-        assert!((0.4..0.5).contains(&share), "short of it: {share}");
-        assert_eq!(free_share(head, eye, &[wall(-2.0, 1.0)], flat), 1.0, "over");
-        assert_eq!(free_share(head, eye, &[wall(0.5, 3.0)], flat), 1.0, "in it");
+        let short = free(&[wall(-2.0, 3.0)]).expect("a wall");
+        assert!((1.7..2.0).contains(&short), "short of it: {short}");
+        assert_eq!(free(&[wall(-2.0, 1.0)]), None, "over it");
+        assert_eq!(free(&[wall(0.5, 3.0)]), None, "he is in it");
         let tree = Solid::Round {
             at: Vec2::new(-3.0, 0.1),
             radius: 0.4,
             top: 6.0,
         };
-        let share = free_share(head, eye, &[tree], flat);
-        assert!((0.55..0.66).contains(&share), "{share}");
+        let short = free(&[tree]).expect("a tree");
+        assert!((2.3..2.65).contains(&short), "{short}");
         // A bank rising behind him.
-        let share = free_share(head, eye, &[], |p| -p.x);
-        assert!((0.2..0.34).contains(&share), "{share}");
+        let short = free_way(4.0, back, &[], |p| -p.x).expect("a bank");
+        assert!((1.0..1.35).contains(&short), "{short}");
+        // Something beside the straight way, on the way the eye takes.
+        let over = |out: f32| Vec3::new(-out, 1.5, 0.4);
+        let post = Solid::Round {
+            at: Vec2::new(-3.0, 0.6),
+            radius: 0.3,
+            top: 6.0,
+        };
+        assert!(free_way(4.0, over, &[post], flat).is_some());
     }
 }

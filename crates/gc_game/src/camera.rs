@@ -4,6 +4,7 @@
 //! docs/08-ui-ux.md#camera.
 
 use crate::buildings::ray_box;
+use crate::land::smooth;
 use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
 use glam::{Mat4, Vec2, Vec3, Vec4Swizzles};
 
@@ -583,6 +584,10 @@ struct InPerson {
     orbit_last: f32,
     /// How far back the eye may hang before something is in the way, tiles.
     clear: f32,
+    /// Nearer than this is inside the hero: the view is at his eye instead.
+    least: f32,
+    /// How high his feet are, if not on the ground: up on a deck or a wall.
+    feet: Option<f32>,
 }
 
 /// First person looks no further up or down than this, short of straight.
@@ -599,12 +604,14 @@ const THIRD_NEAR: f32 = 0.1;
 pub const ORBIT_MAX: f32 = 14.0;
 /// One wheel notch pulls the view this far, in tiles.
 const ORBIT_STEP: f32 = 0.9;
-/// Under this the view is at the eye; over it the hero is seen from behind.
+/// The wheel leaves a hero no nearer than this seen from behind, in tiles.
 const ORBIT_THIRD: f32 = 0.45;
 /// How fast the view eases to where the wheel put it, per second.
 const ORBIT_RATE: f32 = 9.0;
-/// How far behind the hero third person starts, in heights of the eye.
+/// How far behind the hero third person starts, in heights of the eye, and at
+/// the least in shares of the nearest it may be.
 const ORBIT_START: f32 = 1.7;
+const ORBIT_START_OVER: f32 = 1.4;
 /// Pulled back, the eye stands over the hero's right shoulder, so he is not
 /// under the crosshair: this far to the side and up, in heights of the eye,
 /// once it is `SHOULDER_FULL` heights back.
@@ -613,6 +620,9 @@ const SHOULDER_UP: f32 = 0.12;
 const SHOULDER_FULL: f32 = 1.2;
 /// The eye stops this far short of what is behind it, in tiles.
 const CLEAR_GAP: f32 = 0.25;
+/// Brought in as far as the hero's own eye, the view goes back out only once
+/// there is this much more room than it needs, in tiles.
+const CLEAR_AGAIN: f32 = 0.3;
 /// How fast the eye goes back out once the way is free, per second.
 const CLEAR_RATE: f32 = 3.0;
 
@@ -653,6 +663,8 @@ impl FollowCamera {
             orbit_goal: 0.0,
             orbit_last: height * ORBIT_START,
             clear: ORBIT_MAX,
+            least: ORBIT_THIRD,
+            feet: None,
         });
         cam
     }
@@ -662,13 +674,46 @@ impl FollowCamera {
         matches!(self.view, ViewKind::InPerson(_))
     }
 
+    /// The hero reaches `behind` tiles back from where he stands: third
+    /// person keeps out of him.
+    pub fn keep_out_of(&mut self, behind: f32) {
+        if let ViewKind::InPerson(p) = &mut self.view {
+            p.least = behind.max(ORBIT_THIRD);
+            p.orbit_last = p.orbit_last.max(p.least * ORBIT_START_OVER);
+        }
+    }
+
+    /// The hero's feet are this high (a height of the world).
+    pub fn stand_at(&mut self, feet: f32) {
+        if let ViewKind::InPerson(p) = &mut self.view {
+            p.feet = Some(feet);
+        }
+    }
+
     /// The wheel: positive `notches` pull the view back out of the hero's
     /// head into third person, negative ones bring it back in (and the last
     /// of the way snaps to the eye). Does nothing behind a block.
     pub fn pull_back(&mut self, notches: f32) {
         if let ViewKind::InPerson(p) = self.view {
             let goal = p.orbit_goal + notches * ORBIT_STEP;
-            self.set_back(goal);
+            self.set_back(if notches < 0.0 && goal < p.least {
+                0.0
+            } else {
+                goal
+            });
+        }
+    }
+
+    /// Hang the view `back` tiles behind the hero (0: at its eye), easing
+    /// there. Does nothing behind a block.
+    pub fn set_back(&mut self, back: f32) {
+        if let ViewKind::InPerson(p) = &mut self.view {
+            if back < ORBIT_THIRD {
+                p.orbit_goal = 0.0;
+            } else {
+                p.orbit_goal = back.clamp(p.least, ORBIT_MAX);
+                p.orbit_last = p.orbit_goal;
+            }
         }
     }
 
@@ -684,46 +729,53 @@ impl FollowCamera {
         }
     }
 
+    /// How far back the view is asked to hang, in tiles (0: at the eye).
+    pub fn back_goal(&self) -> f32 {
+        match self.view {
+            ViewKind::InPerson(p) => p.orbit_goal,
+            ViewKind::Behind => 0.0,
+        }
+    }
+
     /// Whether third person is what was asked for (the view may still be on
     /// its way there, or held in by a wall).
     pub fn wants_third_person(&self) -> bool {
         self.back_goal() > 0.0
     }
 
-    /// How far back the view is asked to hang, in tiles (0: at the eye).
-    pub fn back_goal(&self) -> f32 {
+    /// How far back the eye would hang with nothing in the way, in tiles.
+    pub fn boom(&self) -> f32 {
         match self.view {
-            ViewKind::InPerson(p) => p.orbit_goal,
-            _ => 0.0,
+            ViewKind::InPerson(p) => p.orbit,
+            ViewKind::Behind => 0.0,
         }
     }
 
-    /// The hero's head and where the eye would hang with nothing in the way,
-    /// while the view is pulled back.
-    pub fn boom(&self) -> Option<(Vec3, Vec3)> {
-        let ViewKind::InPerson(p) = self.view else {
-            return None;
-        };
-        (p.orbit > 0.0).then(|| {
-            let head = Vec3::new(self.anchor.x, self.ground + p.height, self.anchor.y);
-            (head, head + self.hang(p.orbit))
-        })
+    /// Where the eye is once it hangs `out` tiles back from the hero's head.
+    pub fn hung(&self, out: f32) -> Vec3 {
+        let head = Vec3::new(
+            self.anchor.x,
+            self.ground + self.eye_height(),
+            self.anchor.y,
+        );
+        head + self.hang(out)
     }
 
-    /// The way from the hero's head to its eye is free for `share` of
-    /// [`FollowCamera::boom`]'s length: come in at once to stay on this side
-    /// of what is there, and go back out gently.
-    pub fn keep_clear(&mut self, dt: f32, share: f32) {
+    /// The way back from the hero's head is free for `free` tiles, or all of
+    /// it (`None`): come in at once to stay on this side of what is there, as
+    /// far as his own eye if there is no room behind him, and go back out
+    /// gently.
+    pub fn keep_clear(&mut self, dt: f32, free: Option<f32>) {
         if let ViewKind::InPerson(p) = &mut self.view {
-            let free = if share >= 1.0 {
-                ORBIT_MAX
-            } else {
-                (p.orbit * share - CLEAR_GAP).max(0.0)
-            };
-            p.clear = if free < p.clear {
+            let free = free.map_or(ORBIT_MAX, |f| f - CLEAR_GAP);
+            let shut = p.clear < p.least;
+            p.clear = if free < p.least + if shut { CLEAR_AGAIN } else { 0.0 } {
+                0.0
+            } else if free < p.clear {
                 free
             } else {
-                p.clear + (free - p.clear) * (1.0 - (-dt.max(0.0) * CLEAR_RATE).exp())
+                let from = p.clear.max(p.least);
+                from + (free - from) * (1.0 - (-dt.max(0.0) * CLEAR_RATE).exp())
             };
         }
     }
@@ -734,29 +786,16 @@ impl FollowCamera {
         let ViewKind::InPerson(p) = self.view else {
             return Vec3::ZERO;
         };
-        let t = (out / (p.height * SHOULDER_FULL)).clamp(0.0, 1.0);
-        let over = p.height * t * t * (3.0 - 2.0 * t);
+        let over = p.height * smooth(0.0, p.height * SHOULDER_FULL, out);
         let f = self.forward_xz();
         let level = -f * out * p.pitch.cos() + Vec2::new(-f.y, f.x) * over * SHOULDER_SIDE;
         let up = over * SHOULDER_UP - out * p.pitch.sin();
         Vec3::new(level.x, up, level.y)
     }
 
-    /// Hang the view `back` tiles behind the hero (0: at its eye), easing
-    /// there. Does nothing behind a block.
-    pub fn set_back(&mut self, back: f32) {
-        if let ViewKind::InPerson(p) = &mut self.view {
-            let goal = back.clamp(0.0, ORBIT_MAX);
-            p.orbit_goal = if goal < ORBIT_THIRD { 0.0 } else { goal };
-            if p.orbit_goal > 0.0 {
-                p.orbit_last = p.orbit_goal;
-            }
-        }
-    }
-
     /// Whether the hero is being seen from behind rather than from its eye.
     pub fn is_third_person(&self) -> bool {
-        self.is_in_person() && self.orbit_out() > ORBIT_THIRD
+        self.is_in_person() && self.orbit_out() > 0.0
     }
 
     /// Carry the view by `trim` from now on (replacing the last). Does
@@ -814,12 +853,10 @@ impl FollowCamera {
         }
         // The head stands on the ground under the man; the floor is the ground
         // under the eye (the two differ once the wheel has pulled the view back).
-        let head = if self.is_in_person() {
-            self.anchor
-        } else {
-            self.eye_xz()
+        let g = match self.view {
+            ViewKind::InPerson(p) => p.feet.unwrap_or_else(|| ground_at(self.anchor)),
+            ViewKind::Behind => ground_at(self.eye_xz()),
         };
-        let g = ground_at(head);
         self.ground += (g - self.ground) * ease(RIDE_GROUND_RATE);
         self.floor = ground_at(self.eye_xz()) + RIDE_MIN_CLEARANCE;
     }
@@ -847,10 +884,11 @@ impl FollowCamera {
 
     /// How far the eye hangs back from the head (zero except in person).
     fn orbit_out(&self) -> f32 {
-        match self.view {
-            ViewKind::InPerson(p) => p.orbit.min(p.clear),
-            ViewKind::Behind => 0.0,
-        }
+        let ViewKind::InPerson(p) = self.view else {
+            return 0.0;
+        };
+        let out = p.orbit.min(p.clear);
+        if out < p.least { 0.0 } else { out }
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -979,7 +1017,7 @@ fn heading_of(facing: Vec2) -> f32 {
 }
 
 /// An angle difference folded into -pi..pi, so turns take the short way round.
-pub fn wrap_angle(a: f32) -> f32 {
+fn wrap_angle(a: f32) -> f32 {
     let tau = std::f32::consts::TAU;
     a - tau * (a / tau).round()
 }
@@ -1279,7 +1317,7 @@ mod tests {
     #[test]
     fn third_person_leaves_the_hero_to_the_left_of_the_crosshair() {
         let (cam, t) = settled(3.0);
-        let to_hero = t.pos - Vec2::new(cam.eye().x, cam.eye().z);
+        let to_hero = t.centre - Vec2::new(cam.eye().x, cam.eye().z);
         let ahead = cam.forward_xz();
         // Facing +X with +Z to the south, his right hand is +Z.
         assert!(ahead.x > 0.9 && to_hero.y < -0.3, "{to_hero:?}");
@@ -1289,21 +1327,51 @@ mod tests {
     #[test]
     fn a_wall_brings_third_person_in_at_once_and_lets_it_out_gently() {
         let (mut cam, _) = settled(4.0);
-        let (head, eye) = cam.boom().expect("pulled back");
-        assert!((cam.eye() - eye).length() < 1e-3);
-        cam.keep_clear(0.016, 0.5);
-        let near = (cam.eye() - head).length();
-        assert!(near < 2.1, "{near}");
-        assert!(
-            cam.boom() == Some((head, eye)),
-            "the way tried is the whole of it"
-        );
-        cam.keep_clear(0.016, 1.0);
-        assert!((cam.eye() - head).length() < near + 1.0);
+        let far = cam.eye();
+        assert_eq!(cam.hung(cam.boom()), far);
+        cam.keep_clear(0.016, Some(2.0));
+        let near = cam.eye();
+        assert!(near.x > far.x + 2.0, "{near}");
+        cam.keep_clear(0.016, None);
+        assert!(cam.eye().x > far.x + 1.5, "gently");
         for _ in 0..200 {
-            cam.keep_clear(0.05, 1.0);
+            cam.keep_clear(0.05, None);
         }
-        assert!((cam.eye() - eye).length() < 0.01);
+        assert!((cam.eye() - far).length() < 0.01);
+    }
+
+    #[test]
+    fn with_no_room_behind_him_the_view_is_the_heros_own_and_does_not_flicker() {
+        let (mut cam, t) = settled(4.0);
+        cam.keep_out_of(1.2);
+        cam.keep_clear(0.016, Some(1.3));
+        assert!(!cam.is_third_person() && cam.wants_third_person());
+        assert!((cam.eye().x - t.centre.x).abs() < 1e-4, "at the eye itself");
+        cam.keep_clear(0.016, Some(1.5));
+        assert!(!cam.is_third_person(), "only just room: he stays");
+        cam.keep_clear(0.016, Some(2.5));
+        assert!(cam.is_third_person());
+        assert!(t.centre.x - cam.eye().x >= 1.2, "never inside him");
+        // One notch out of the head is out of him too, and one in is back.
+        cam.set_back(0.0);
+        cam.pull_back(1.0);
+        assert_eq!(cam.back_goal(), 1.2);
+        cam.pull_back(-1.0);
+        assert_eq!(cam.back_goal(), 0.0);
+    }
+
+    #[test]
+    fn a_hero_up_on_a_deck_is_seen_from_there_and_the_bank_behind_stays_low() {
+        let (mut cam, t) = settled(0.0);
+        cam.stand_at(5.0);
+        settle(&mut cam, t);
+        assert!((cam.eye().y - 6.4).abs() < 0.01, "{}", cam.eye());
+        // Looking up from behind, the eye may sink below the deck, to the
+        // ground there.
+        cam.set_back(6.0);
+        cam.look(0.0, 1.0);
+        settle(&mut cam, t);
+        assert!(cam.eye().y < 5.0, "{}", cam.eye());
     }
 
     #[test]

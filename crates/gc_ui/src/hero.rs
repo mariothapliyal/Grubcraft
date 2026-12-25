@@ -6,7 +6,7 @@
 //! (keys A and S), which the game fills from [`HeroPanel::abilities`].
 //! Drawn above the bar's left end, over the battlefield.
 
-use crate::draw::{DrawList, Rect, fit, text_height, text_width};
+use crate::draw::{DrawList, LINE_H, Rect, fit, text_height, text_width};
 use crate::hud::{
     HERO_ABILITIES, HERO_SLOT_FIRST, draw_portrait, health_color, ink_meter, muted_ink, raised,
 };
@@ -203,6 +203,19 @@ pub fn view_button(bar_top: i32) -> Option<Rect> {
     (r.y - VIEW_GAP - VIEW_H >= 0).then(|| Rect::new(r.x, r.y - VIEW_GAP - VIEW_H, r.w, VIEW_H))
 }
 
+/// How wide the cap of the key `key` is.
+pub fn key_width(key: &str) -> i32 {
+    text_width(key, 1) + 8
+}
+
+/// A key's cap, its left edge at `x`, half way down the button `r`.
+pub fn key_cap(draw: &mut DrawList, x: i32, r: Rect, key: &str) {
+    let h = LINE_H + 2;
+    let cap = Rect::new(x, r.y + (r.h - h) / 2, key_width(key), h);
+    draw.boxed(cap, theme::FIELD, 1);
+    draw.text_centered(cap, 1, theme::GOLD, key);
+}
+
 /// Draw the Hero view button at `r`: `down` is pressed, `hot` has the mouse.
 pub fn draw_view_button(draw: &mut DrawList, r: Rect, down: bool, hot: bool) {
     draw.shadow(r, 3);
@@ -218,10 +231,7 @@ pub fn draw_view_button(draw: &mut DrawList, r: Rect, down: bool, hot: bool) {
     icons::icon(draw, eye, Icon::Eye, theme::GOLD);
     let ty = r.y + (r.h - text_height(1)) / 2;
     draw.text_bold(eye.right() + 8, ty, 1, ink, "Hero view");
-    let w = text_width("F6", 1) + 12;
-    let cap = Rect::new(r.right() - 8 - w, r.y + 5, w, r.h - 10);
-    draw.boxed(cap, theme::FIELD, 1);
-    draw.text_centered(cap, 1, theme::GOLD, "F6");
+    key_cap(draw, r.right() - 8 - key_width("F6"), r, "F6");
 }
 
 /// Draw the panel above a bar that starts at `bar_top`, and note its

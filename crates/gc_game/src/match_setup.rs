@@ -485,7 +485,6 @@ impl Running {
             predict,
             person_t,
             person_lead,
-            person_lift,
             fx,
             drill,
             parties,
@@ -671,7 +670,6 @@ impl Running {
         predict.reset();
         *person_t = None;
         *person_lead = Vec2::ZERO;
-        *person_lift = 0.0;
         fx.reset_match();
         *drill = None;
         *parties = sandbox_parties();
