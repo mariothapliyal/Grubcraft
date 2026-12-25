@@ -2261,6 +2261,7 @@ impl Running {
                     depth,
                     block.disorder,
                     r.handle.index,
+                    self.spells.on(),
                 );
             }
             // A regiment hasted, marching, steadfast, summoned, sung to,

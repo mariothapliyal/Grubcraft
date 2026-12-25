@@ -410,13 +410,26 @@ fn out_of_play(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     return mix(c, mix(c, vec3<f32>(luma(c)), 0.3) * 0.8, k);
 }
 
+// The realistic look's shade is deep, and at dusk or by night a shroud over
+// it would be black: ground out of sight keeps a thin cool mist that lifts
+// only what is darker than it, the same at every hour. Ground never seen
+// keeps less than half of it, so the two still tell apart.
+fn out_of_sight_mist(c: vec3<f32>, seen: f32) -> vec3<f32> {
+    if !REAL {
+        return c;
+    }
+    let known = mix(0.45, 1.0, smoothstep(0.15, 0.5, seen)) * (1.0 - smoothstep(0.6, 1.0, seen));
+    let light = 0.055 * known;
+    return c + vec3<f32>(0.86, 1.0, 1.16) * light * light / (light + luma(c) + 1e-4);
+}
+
 fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
 //#if high
     if g.quality.x < 0.5 || g.quality.y > 0.5 {
         let seen = seen_at(xz);
         let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
         let grey = vec3<f32>(luma(c));
-        return mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen);
+        return out_of_sight_mist(mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen), seen);
     }
     if REAL {
         // Far off, toward the horizon, the air hides more than the shroud:
@@ -455,12 +468,12 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let warm = g.sun_color.rgb / max(luma(g.sun_color.rgb), 0.05);
     let tinted = mix(c, c * clamp(warm, vec3<f32>(0.6), vec3<f32>(1.5)), rim * 0.55);
     let grey = vec3<f32>(luma(tinted));
-    return mix(tinted, grey, out * 0.5) * (1.0 - dark);
+    return out_of_sight_mist(mix(tinted, grey, out * 0.5) * (1.0 - dark), seen);
 //#else
     let seen = seen_at(xz);
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let grey = vec3<f32>(luma(c));
-    return mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen);
+    return out_of_sight_mist(mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen), seen);
 //#endif
 }
 
@@ -1292,6 +1305,11 @@ fn muted(ratio: vec3<f32>, chroma: f32) -> vec3<f32> {
     return mix(vec3<f32>(luma(ratio)), ratio, chroma);
 }
 
+// The rock on a side that faces east or west is taken from elsewhere in its
+// texture: with the same place as on one that faces south, the two faces of a
+// square corner would mirror each other.
+const ROCK_SIDE_SHIFT: f32 = 7.3;
+
 // Triplanar Rock035 at `p` on a surface facing `ng`: the three projections
 // weighted by how squarely they face the surface, each normal map blended in
 // whiteout style. `dpx` and `dpy` are the screen derivatives of `p`, taken
@@ -1303,7 +1321,7 @@ fn rock_surface(p: vec3<f32>, ng: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> 
     var nn = vec3<f32>(0.0);
     var used = 0.0;
     if w.x > 0.04 {
-        let q = rock_plane(vec2<f32>(p.z, -p.y), vec2<f32>(dpx.z, -dpx.y), vec2<f32>(dpy.z, -dpy.y), ng.zy, ng.x);
+        let q = rock_plane(vec2<f32>(p.z + ROCK_SIDE_SHIFT, -p.y), vec2<f32>(dpx.z, -dpx.y), vec2<f32>(dpy.z, -dpy.y), ng.zy, ng.x);
         nn += q.tn.zyx * w.x;
         col += q.c * w.x;
         used += w.x;

@@ -1538,6 +1538,25 @@ impl Placer<'_> {
         }
     }
 
+    /// Colour what was placed since `from` (the classes' lengths then) from
+    /// dry to green in drifts some tiles across, so that a stand of tall
+    /// grass is no one pale patch. Where it stands is the rules' own.
+    fn green_in_drifts(&mut self, from: [usize; 3]) {
+        for (class, from) in self.out.classes.iter_mut().zip(from) {
+            for p in &mut class[from..] {
+                let x = self.origin.0 as f32 + f32::from(p.x) / STEPS;
+                let y = self.origin.1 as f32 + f32::from(p.y) / STEPS;
+                let wave = (x * 0.61 + (y * 0.37).sin() * 1.9).sin()
+                    + (y * 0.53 + (x * 0.29).sin() * 2.3).sin()
+                    + (x * 1.7 - y * 1.3).sin() * 0.5;
+                let green = (0.5 + wave * 0.3).clamp(0.0, 1.0);
+                for (c, most) in p.tint.iter_mut().zip([0.5, 0.22, 0.45_f32]) {
+                    *c = (f32::from(*c) * (1.0 - most * green)) as u8;
+                }
+            }
+        }
+    }
+
     /// Extra rocks on a cliff or steep flank, visual only: a few on a steep
     /// flank, more on a cliff face and most at a cliff's foot. Never on flat
     /// ground, by the shore, or near a site (`clear`), and at most the
@@ -1666,7 +1685,11 @@ impl Placer<'_> {
                     set.grass
                 };
                 let count = 3 + u32::from(rng.chance(0.5));
+                let from = self.out.classes.each_ref().map(Vec::len);
                 self.scatter(t, rng, list, count);
+                if gc_render::Renderer::realistic() {
+                    self.green_in_drifts(from);
+                }
             }
             _ => {
                 let count = rng.count(set.grass_per_tile);

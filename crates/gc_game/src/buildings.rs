@@ -2245,7 +2245,7 @@ pub fn push(
     modelled: impl Fn(&StructureView) -> Option<f32>,
     leaves_modelled: impl Fn(&StructureView) -> bool,
     flash: impl Fn(StructureHandle) -> f32,
-    across: Vec2,
+    across: Option<Vec2>,
     decks: &Decks,
     lines: &WallLines,
     out: &mut Vec<BoxInstance>,
@@ -2253,7 +2253,6 @@ pub fn push(
     let Some(structures) = world.structures() else {
         return;
     };
-    let right = Vec2::new(-across.y, across.x);
     // The channel tiles that hold water, found once a channel is drawn.
     let mut full: Option<HashSet<(i32, i32)>> = None;
     for s in structures.iter().filter(|s| shown(s)) {
@@ -2358,9 +2357,10 @@ pub fn push(
                 (false, Some(_)) => {}
             }
         }
-        if s.hp >= s.max_hp {
+        let Some(across) = across.filter(|_| s.hp < s.max_hp) else {
             continue;
-        }
+        };
+        let right = Vec2::new(-across.y, across.x);
         let (lo, hi) = ground_range(&ground, &s);
         // A wall's tiles are side by side, so each bar is only a tile long.
         let len = if s.line.is_some() {

@@ -100,7 +100,14 @@ impl Running {
         depth: f32,
         d: f32,
         seed: u32,
+        fine: bool,
     ) {
+        // Thin strokes in the realistic look, where thick ones read as toys.
+        let (thick, color) = if fine {
+            (0.05, [214, 158, 84, DISORDER_GLOW / 2])
+        } else {
+            (0.12, [235, 150, 40, DISORDER_GLOW])
+        };
         let half = (width / 2.0 + 0.4, depth / 2.0 + 0.4);
         let corners = buildings::block_corners(centre, facing, half);
         let length = DISORDER_DASH * (0.3 + 0.7 * d);
@@ -118,8 +125,8 @@ impl Running {
                 instances.push(BoxInstance {
                     pos: (a + edge * t + out * (0.25 * d * spread_hash(seed, dash, 1))).to_array(),
                     facing: [skew.y, -skew.x],
-                    size: [length, PLATE_HEIGHT, 0.12],
-                    color: [235, 150, 40, DISORDER_GLOW],
+                    size: [length, PLATE_HEIGHT, thick],
+                    color,
                     lift: 0.01,
                 });
             }
