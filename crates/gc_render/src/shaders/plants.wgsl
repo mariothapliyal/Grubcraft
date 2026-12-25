@@ -45,6 +45,8 @@ struct PlantOut {
 
 const PLANT_CUTOUT: u32 = 1u << 16u;
 const PLANT_SHADED: u32 = 2u << 16u;
+// Set by `vs_plant`: grass, a herb or a bush, not a tree.
+const PLANT_FOLIAGE: u32 = 1u << 31u;
 // The seasons a material has a look for (`Season` in gc_assets), from bit 19.
 const PLANT_AUTUMN: u32 = 1u;
 const PLANT_SNOW: u32 = 3u;
@@ -156,6 +158,9 @@ fn vs_plant(v: PlantIn) -> PlantOut {
     out.entry = plant_entry(v);
     let look = plant_look(out.entry, v.at);
     out.look = look.x | (look.y << 8u);
+    if (v.kind & 255u) == DETAIL_FOLIAGE {
+        out.entry |= PLANT_FOLIAGE;
+    }
     // The placing's tint is made for the painted look: half of it here.
     out.tint = mix(vec3<f32>(1.0), srgb_to_linear(v.tint.rgb) / srgb_to_linear(vec3<f32>(128.0 / 255.0)), 0.5);
     out.at = v.at;
@@ -263,13 +268,15 @@ fn plant_light(in: PlantOut, color: vec4<f32>, relief: vec4<f32>, leafy: f32) ->
     // As `fs_soldier_textured` reads the same maps.
     let bt = cross(n0, t) * select(-1.0, 1.0, in.tangent.w >= 0.0);
     let nxy = relief.xy * 2.0 - 1.0;
-    var n = normalize(t * nxy.x + bt * nxy.y + n0 * sqrt(max(1.0 - dot(nxy, nxy), 0.0)));
-    // From the map, herbs in the grass are lit as the grass is, by the ground
-    // they grow on: each leaf by its own facing, half of them are black specks.
-    if (in.entry & PLANT_CUTOUT) != 0u {
+    let leaf = normalize(t * nxy.x + bt * nxy.y + n0 * sqrt(max(1.0 - dot(nxy, nxy), 0.0)));
+    // From the map, the low leaves in the grass are lit as the grass is, by the
+    // ground they grow on: each by its own facing, half of them are black
+    // specks. Snow, rain and light from behind still fall on them as they are.
+    var n = leaf;
+    if (in.entry & PLANT_CUTOUT) != 0u && (in.entry & PLANT_FOLIAGE) != 0u {
         let low = 1.0 - smoothstep(0.15, 0.4, in.up);
         let far = smoothstep(12.0, 30.0, distance(in.world, g.camera_pos.xyz));
-        n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.75 * low * far));
+        n = normalize(mix(leaf, vec3<f32>(0.0, 1.0, 0.0), 0.75 * low * far));
     }
     let kernel = normal_kernel(dpdx(n), dpdy(n));
     // Neighbours are not one colour.
@@ -284,18 +291,18 @@ fn plant_light(in: PlantOut, color: vec4<f32>, relief: vec4<f32>, leafy: f32) ->
     }
     var rough = relief.w;
     let ao = relief.z * luma(in.shade.rgb) * model_contact(in.world, max(in.up, 0.0));
-    let soaked = drench(n);
+    let soaked = drench(leaf);
     albedo *= 1.0 - WET_DARK * soaked;
     rough = mix(rough, min(rough, 0.35), soaked * 0.6);
     let bare = albedo;
     // The snowy look has its snow painted on.
-    let snow = dusting(n, in.at) * select(SNOW_ON_SCENERY, 0.0, in.look > 255u);
+    let snow = dusting(leaf, in.at) * select(SNOW_ON_SCENERY, 0.0, in.look > 255u);
     albedo = mix(albedo, SNOW_ALBEDO, snow);
     var c = shade_material(albedo, n, in.world, rough, 0.0, ao, vec3<f32>(0.0), kernel);
     // Leaves pass the sun on: with it behind them they glow, yellower than
     // they are lit from the front, and it wraps round the lit side's edge.
     if leafy > 0.0 {
-        let ndl = dot(n, g.sun_dir.xyz);
+        let ndl = dot(leaf, g.sun_dir.xyz);
         let through = max(-ndl, 0.0) * 0.9 + max(0.3 - abs(ndl), 0.0) * 0.5;
         if through > 0.0 {
             let glow = bare * vec3<f32>(1.25, 1.15, 0.55) * g.sun_color.rgb * through * sunlight_soft(in.world, g.sun_dir.xyz);

@@ -150,10 +150,10 @@ impl Lock {
 // ---------------------------------------------------------------------------
 // The screen edge: vignette and the low-health wash
 
-/// How far in from the screen's edge a dark or red edge reaches at full
-/// strength, in UI pixels: a third of the shorter side.
+/// How far in from the screen's edge a dark or red edge reaches, in UI
+/// pixels: a third of the shorter side.
 pub fn edge_depth(screen: (i32, i32)) -> u32 {
-    (screen.0.min(screen.1) / 3).max(2) as u32
+    (screen.0.min(screen.1) / 3).max(0) as u32
 }
 
 /// How much of the low-health wash shows: none above 35% of full health,
@@ -251,28 +251,15 @@ pub fn bearing(yaw: f32, to: Vec2, from: Vec2) -> f32 {
     wrap(d.y.atan2(d.x) - yaw)
 }
 
-/// The side of the marker's box, in UI pixels.
-pub const MARKER_SIZE: i32 = 18;
-/// How much of the screen's foot no marker covers, in UI pixels.
-const FOOT_CLEAR: i32 = 140;
+/// How much of the screen's foot the markers' ring keeps clear of (the hero
+/// panel is 126 tall with its margin), in UI pixels.
+const FOOT_CLEAR: i32 = 130;
 
-/// Where a marker for a blow from `rel` sits on a `screen` of UI pixels: on
-/// an ellipse round the crosshair, kept wholly on screen.
-pub fn marker_rect(screen: (i32, i32), rel: f32) -> Rect {
-    let (cx, cy) = (screen.0 as f32 / 2.0, screen.1 as f32 / 2.0);
-    let (rx, ry) = (screen.0 as f32 * 0.30, screen.1 as f32 * 0.30);
-    let x = cx + rel.sin() * rx;
-    let y = cy - rel.cos() * ry;
-    let half = MARKER_SIZE / 2;
-    // Clear of the hero panel and the group strip along the foot (the
-    // panel is 126 tall with its margin), but never above the middle.
-    let lowest = (screen.1 - FOOT_CLEAR).max(screen.1 / 2 + 2 * MARKER_SIZE) - MARKER_SIZE;
-    Rect::new(
-        (x.round() as i32 - half).clamp(0, (screen.0 - MARKER_SIZE).max(0)),
-        (y.round() as i32 - half).clamp(0, lowest.max(0)),
-        MARKER_SIZE,
-        MARKER_SIZE,
-    )
+/// The square whose circle, round the crosshair, the markers lie on, on a
+/// `screen` of UI pixels.
+pub fn marker_ring(screen: (i32, i32)) -> Rect {
+    let half = (screen.1 * 3 / 10).min(screen.1 / 2 - FOOT_CLEAR).max(60);
+    Rect::new(screen.0 / 2 - half, screen.1 / 2 - half, 2 * half, 2 * half)
 }
 
 // ---------------------------------------------------------------------------
@@ -666,17 +653,12 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_sits_on_the_side_the_blow_came_from_and_on_screen() {
+    fn the_markers_ring_is_round_the_crosshair_and_on_screen() {
         for screen in [(1280, 720), (1024, 576), (640, 360)] {
-            let ahead = marker_rect(screen, 0.0);
-            let right = marker_rect(screen, PI / 2.0);
-            let left = marker_rect(screen, -PI / 2.0);
-            let behind = marker_rect(screen, PI);
-            assert!(ahead.y < screen.1 / 2 && behind.y > screen.1 / 2);
-            assert!(right.x > screen.0 / 2 && left.x < screen.0 / 2);
-            for r in [ahead, right, left, behind, marker_rect(screen, 2.0)] {
-                assert!(r.x >= 0 && r.y >= 0 && r.right() <= screen.0 && r.bottom() <= screen.1);
-            }
+            let r = marker_ring(screen);
+            assert_eq!(r.w, r.h);
+            assert_eq!((r.x + r.w / 2, r.y + r.h / 2), (screen.0 / 2, screen.1 / 2));
+            assert!(r.x >= 0 && r.y >= 0 && r.right() <= screen.0 && r.bottom() <= screen.1);
         }
     }
 

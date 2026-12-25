@@ -17,7 +17,8 @@
 //!
 //! `GC_HERO_VIEW="N,YAW,PITCH,BACK;..."` does the same from the Nth hero: at
 //! its eye, or BACK tiles behind it. With BACK under 0 the hero is selected on
-//! the map instead, seen from -BACK tiles.
+//! the map instead, seen from -BACK tiles. `GC_BARE=1` leaves the interface
+//! off such shots, and off any other run.
 //!
 //! `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from one place to another, each
 //! full of that much water (0 dry to 1), the ground cut away under them.
@@ -28,7 +29,10 @@
 //! of them, and `1,Katana Samurai,X,Z,at,X,Z` a regiment that attacks toward
 //! the second place. `0,The Ronin,X,Z,cast,SLOT,X,Z` is a hero of the top
 //! level who casts ability SLOT (0 or 1) at the second place (or at the enemy
-//! nearest it) on frame 60, or the one given as a last value.
+//! nearest it) on frame 60, or the one given as a last value; without
+//! `cast` a hero stands or attacks as a regiment does. `GC_HERO_VIEW` finds
+//! either, in the order they are written. (A player has each hero once, and
+//! three at most.)
 //! `2,Overclock,X,Z,power,FRAME[,X,Z]` uses a faction power (free in a staged
 //! match) on what of that player's stands there, a shift going to the building
 //! at the second place, and `1,Skitterlings,X,Z,evolve,FRAME,Spitters` has the
@@ -132,9 +136,10 @@ pub(crate) fn film_rate() -> u32 {
     })
 }
 
-/// Whether the views are on, and the interface so off.
-pub(crate) fn on() -> bool {
-    views().is_some()
+/// Whether the interface is off: for `GC_VIEWS`, or by `GC_BARE`.
+pub(crate) fn bare() -> bool {
+    static BARE: OnceLock<bool> = OnceLock::new();
+    views().is_some() || *BARE.get_or_init(|| std::env::var_os("GC_BARE").is_some())
 }
 
 /// `GC_MOATS`: the ditches dug beside the match's own, and the water in them.
@@ -306,18 +311,32 @@ impl Running {
                 });
             };
             let unit = self.units.names.iter().position(|n| *n == part.name);
-            if let (Some(unit), Some((slot, _))) = (unit, part.cast) {
-                let to = part.to.map_or(place(part.from), place);
+            if let Some(unit) = unit {
+                let from = place(part.from);
+                let to = part.to.map_or(from, place);
+                let way = (to - from).normalize_or(glam::Vec2::Y);
+                let facing = gc_fixed::Angle::of_vec(crate::fx_vec(way));
                 if frame == 0 {
-                    order(gc_sim::Command::SpawnHero {
-                        unit: unit as gc_sim::UnitId,
-                        position: crate::fx_vec(place(part.from)),
-                        facing: gc_fixed::Angle::of_vec(crate::fx_vec(
-                            (to - place(part.from)).normalize_or(glam::Vec2::Y),
-                        )),
-                        level: 10,
+                    let hero =
+                        part.cast.is_some() || gc_sim::abilities::Kit::named(&part.name).is_some();
+                    let (unit, position) = (unit as gc_sim::UnitId, crate::fx_vec(from));
+                    order(if hero {
+                        gc_sim::Command::SpawnHero {
+                            unit,
+                            position,
+                            facing,
+                            level: 10,
+                        }
+                    } else {
+                        gc_sim::Command::SpawnRegiment {
+                            unit,
+                            position,
+                            facing,
+                        }
                     });
-                } else {
+                    continue;
+                }
+                if let Some((slot, _)) = part.cast {
                     use gc_sim::abilities::{Aim, CastTarget};
                     let world = &self.world;
                     let hero = (world.heroes())
@@ -344,19 +363,6 @@ impl Running {
                         regiment: h,
                         ability: slot,
                         target,
-                    });
-                }
-                continue;
-            }
-            if let Some(unit) = unit {
-                let to = part.to.map_or(place(part.from), place);
-                let way = (to - place(part.from)).normalize_or(glam::Vec2::Y);
-                let facing = gc_fixed::Angle::of_vec(crate::fx_vec(way));
-                if frame == 0 {
-                    order(gc_sim::Command::SpawnRegiment {
-                        unit: unit as gc_sim::UnitId,
-                        position: crate::fx_vec(place(part.from)),
-                        facing,
                     });
                     continue;
                 }

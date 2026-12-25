@@ -7,7 +7,7 @@
 
 /// The first code of a look quad, and how many kinds there are.
 const FIRST: u32 = 0x0011_0000;
-const KINDS: u32 = 9;
+const KINDS: u32 = 10;
 /// Kinds are drawn as these numbers and up in `ui.wgsl`.
 const SHAPES: u32 = 5;
 /// The kinds that need a place in a picture.
@@ -271,5 +271,8 @@ mod tests {
         assert_eq!((kind, at, more[0]), (SHAPES + ICON, [96, 96], 96));
         let (kind, _, more) = look((9 << 21) | FIRST, &parts).unwrap();
         assert_eq!((kind, more[0]), (SHAPES, 9));
+        // The last shape there is, and the first code that is none.
+        let (kind, ..) = look(FIRST + KINDS - 1, &parts).unwrap();
+        assert_eq!(kind, SHAPES + KINDS - 1);
     }
 }
