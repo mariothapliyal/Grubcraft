@@ -187,7 +187,7 @@ pub fn called_line(what: Move, ours: bool) -> &'static str {
 }
 
 /// "The Old Wall and the West Farm have fallen", of places by their names.
-fn fallen_line(names: &[&str]) -> String {
+pub(crate) fn fallen_line(names: &[&str]) -> String {
     match names {
         [] => "The outer ground has fallen".into(),
         [one] => format!("{one} has fallen"),
