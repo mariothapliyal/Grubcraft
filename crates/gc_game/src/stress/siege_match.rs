@@ -73,7 +73,7 @@ pub(super) struct Played {
     pub(super) engine_blows: usize,
     docked: bool,
     /// The attackers' regiments that got up on a wall, and the defenders'.
-    pub(super) up: [HashSet<RegimentHandle>; 2],
+    up: [HashSet<RegimentHandle>; 2],
     /// The attackers' finished siege ramp tiles at the end, of the map's
     /// ramp sites' (docs/48, "The siege kit"; none on most maps).
     ramps: (usize, usize),
@@ -248,15 +248,12 @@ pub(super) struct Must {
     pub(super) ground: bool,
     /// Worked the walls with the train.
     pub(super) works: bool,
-    /// Met defenders up on their walls.
-    pub(super) manned: bool,
 }
 
 impl Must {
     pub(super) const ALL: Must = Must {
         ground: true,
         works: true,
-        manned: true,
     };
 }
 
@@ -300,12 +297,10 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, must: 
         format!("{label}: regiments up on the walls, attackers' / defenders'"),
         format!("{} / {}", p.up[0].len(), p.up[1].len()),
     );
-    if must.manned {
-        report.check(
-            format!("the {label} defenders man their walls"),
-            !p.up[1].is_empty(),
-        );
-    }
+    report.check(
+        format!("the {label} defenders man their walls"),
+        !p.up[1].is_empty(),
+    );
     report.check(
         format!("the {label} attackers bring a siege train"),
         p.pieces >= 2,
