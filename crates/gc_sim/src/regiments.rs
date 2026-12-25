@@ -2514,12 +2514,21 @@ impl Regiments {
                 let turns = pass.filter(|_| self.falling_back[i] == 0);
                 // Through a passage it goes in and out straight, on its own
                 // side when friends come the other way.
-                let lane = |point: FxVec2, last: bool| match turns {
-                    Some(p) if !last => p.in_lane(point),
+                // (Once it is out, its own side may be shut by a building
+                // beside the mouth.)
+                let lane = |nav: &Nav, point: FxVec2, last: bool| match turns {
+                    Some(p) if !last => {
+                        let own = p.in_lane(point);
+                        if own == point || nav.walkable(self.tread(i), own) {
+                            own
+                        } else {
+                            point
+                        }
+                    }
                     _ => point,
                 };
                 let wheel = (turns.filter(|_| !last)).map_or(Fx::ZERO, |p| p.wheel(point));
-                point = lane(point, last);
+                point = lane(nav, point, last);
                 let near = WAYPOINT_NEAR.max(wheel);
                 let near = u64::from(near.raw().unsigned_abs()) + 1;
                 if (point - self.position[i]).length_sq_raw() < near * near
@@ -2531,7 +2540,7 @@ impl Regiments {
                     let Some(next) = nav.steer(i, target) else {
                         continue;
                     };
-                    (point, last) = (lane(next.0, next.1), next.1);
+                    (point, last) = (lane(nav, next.0, next.1), next.1);
                 }
                 // Straight on until its last rank is out too, so it doesn't
                 // swing its tail over the edge or through who comes next.
@@ -2653,6 +2662,7 @@ impl Regiments {
                 } else {
                     step
                 };
+                let unhurried = step.min(full);
                 // Its turn over a bridge or through a gate: no further than
                 // comes up behind the one before it.
                 let step = match turns {
@@ -2847,7 +2857,7 @@ impl Regiments {
                 self.set_keep(i, KEEP_STEPPED, stepped > Fx::ZERO);
                 // (Hurrying out of the way of those behind is no charge.)
                 let run = match turns {
-                    Some(p) if p.hurries() => stepped.min(full),
+                    Some(p) if p.hurries() => stepped.min(unhurried),
                     _ => stepped,
                 };
                 self.momentum[i] = ease_momentum(coasting, hundredths_per_second(run));
