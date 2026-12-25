@@ -476,7 +476,7 @@ The stress scenarios play each march twice on the same ground:
 | `brigade-gate`: 8 regiments, four abreast, through one Gate | 38.0 s, 10.4 s, 119 | 42.3 s, 2.2 s, 26 |
 | `brigade-column-gate`: 12 regiments, two abreast, through one Gate | 36.1 s, 13.2 s, 161 | 30.8 s, 5.6 s, 64 |
 | `brigade-corner`: 8 regiments back round the corner of a thicket (the brigade lets go) | 58.4 s, 20.8 s, 78 | 58.0 s, 20.4 s, 82 |
-| `brigade-big-gate`: 24 regiments, eight abreast, through one Gate (the brigade lets go) | 45.3 s, 17.0 s, 469 | 46.4 s, 17.2 s, 510 |
+| `brigade-big-gate`: 24 regiments, eight abreast, through one Gate (the brigade lets go) | 45.3 s, 17.0 s, 469 (62.5 s, 32.5 s, 457 since they take turns) | 46.4 s, 17.2 s, 510 (63.8 s, 33.7 s, 451) |
 
 The first three are held to arriving no more than 15% later than apart,
 no further apart and in no more disorder; the two where the brigade lets
