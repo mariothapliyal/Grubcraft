@@ -31,6 +31,9 @@ const BED: f32 = 0.5;
 const BED_FLAT: f32 = 0.24;
 const BED_EDGE: f32 = 0.56;
 const ICE_DOWN: f32 = 0.12;
+/// How far short of where a moat stops its cut does, whose round end reaches
+/// that far on: or a bare hole would lie past the end of its model.
+const STOP_SHORT: f32 = 0.5;
 
 /// How much higher the second of two pieces that overlap lies, so that they
 /// never fight.
@@ -337,14 +340,27 @@ impl Ditches {
         let square = |p: Vec2| causeways.iter().any(|c| c.distance(p) < SLACK);
         (moats.iter().filter(|m| !m.covered))
             .flat_map(|m| {
-                let cut = |from: Vec2, to: Vec2, open| GroundCut {
-                    from: from.to_array(),
-                    to: to.to_array(),
-                    open,
-                    square: [from, to].map(square),
+                let cut = |from: Vec2, to: Vec2, open, stops: [bool; 2]| {
+                    let square = [from, to].map(square);
+                    // (A hair is left of a lone one, for its way.)
+                    let short = STOP_SHORT.min(from.distance(to) * 0.49);
+                    let dir = (to - from).normalize_or_zero();
+                    let [a, b] = [0, 1].map(|i| match stops[i] && !square[i] {
+                        true => dir * short,
+                        false => Vec2::ZERO,
+                    });
+                    GroundCut {
+                        from: (from + a).to_array(),
+                        to: (to - b).to_array(),
+                        open,
+                        square,
+                    }
                 };
-                let main = cut(m.shape.from, m.shape.to, self.dug(m.tile).open);
-                let arms = m.shape.arms.iter().map(|&(a, b, _)| cut(a, b, [false; 2]));
+                let dug = self.dug(m.tile);
+                let stops = [0, 1].map(|i| m.shape.ends[i] == Joint::Stop && !dug.mouth[i]);
+                let main = cut(m.shape.from, m.shape.to, dug.open, stops);
+                let arms = (m.shape.arms.iter())
+                    .map(|&(a, b, joint)| cut(a, b, [false; 2], [false, joint == Joint::Stop]));
                 let all: Vec<_> = std::iter::once(main).chain(arms).collect();
                 all.into_iter().map(move |cut| (m, cut))
             })
@@ -460,6 +476,34 @@ mod tests {
             (-BED, -BED, -BED)
         );
         assert_eq!((at(4.1, 2.5), at(2.5, 1.9)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_moat_is_cut_no_further_than_its_model() {
+        let shape = |ends| Shape {
+            ends,
+            ..along(2, 2.5)
+        };
+        let ends_of = |ends, river: fn(Vec2) -> bool| {
+            let moats = [Moat {
+                tile: (2, 2),
+                wet: true,
+                iced: false,
+                covered: false,
+                shape: shape(ends),
+            }];
+            let mut d = Ditches::default();
+            d.settle(&moats, std::iter::empty(), river);
+            let cut = d.cuts(&moats).0[0];
+            (cut.from[0], cut.to[0])
+        };
+        use Joint::{Bare, Stop};
+        assert_eq!(ends_of([Stop, Bare], |_| false), (2.49, 3.0));
+        assert_eq!(ends_of([Bare, Bare], |_| false), (2.0, 3.0));
+        let (a, b) = ends_of([Stop, Stop], |_| false);
+        assert!(a < b && a > 2.4 && b < 2.6, "a lone one is round");
+        // Where it runs out into the river it goes on.
+        assert_eq!(ends_of([Stop, Bare], |p| p.x < 2.0), (2.0, 3.0));
     }
 
     #[test]
