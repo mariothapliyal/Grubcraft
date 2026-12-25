@@ -171,6 +171,10 @@ impl Plants {
         self.models[model].sways
     }
 
+    pub fn leafy(&self, model: usize) -> bool {
+        self.models[model].cutout
+    }
+
     /// Draw `runs` (a model, its level of detail, and its first instance and
     /// the one past its last), the solid ones first: they hide some leaves.
     pub fn draw(

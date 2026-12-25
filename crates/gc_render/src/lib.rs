@@ -511,6 +511,7 @@ impl Cull {
             map_size,
             max_height,
             shadows::SHADOW_RANGE,
+            SHADOW_SIZE,
         );
         let sweep = sweep.then_some(Sweep {
             toward_sun,
@@ -1704,37 +1705,17 @@ impl Renderer {
         let scenery = scenery::make(&device, &layout, hdr_target, first_high);
         let particles =
             particles::make(&device, &queue, &bind_group_layout, hdr_target, first_high);
-        let depth_map = |label, side, usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: side,
-                    height: side,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: SHADOW_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                view_formats: &[],
-            })
-        };
         let shadow_side = if options.shadows { SHADOW_SIZE } else { 1 };
-        let shadow_texture = depth_map(
-            "sun shadow map",
-            shadow_side,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        );
+        let [shadow_texture, shadow_still] = sun_maps(&device, shadow_side);
         let shadow_map = shadow_texture.create_view(&Default::default());
-        let shadow_still = depth_map(
-            "sun shadow of what holds still",
-            shadow_side,
-            wgpu::TextureUsages::COPY_SRC,
-        );
         let shadow_still_view = shadow_still.create_view(&Default::default());
-        let no_shadow_map = depth_map("no shadow map", 1, wgpu::TextureUsages::TEXTURE_BINDING)
-            .create_view(&Default::default());
+        let no_shadow_map = depth_map(
+            &device,
+            "no shadow map",
+            1,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        )
+        .create_view(&Default::default());
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("sun shadow"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1813,9 +1794,7 @@ impl Renderer {
             + scenery_detail.bytes
             + 3 * size_of::<Globals>() as u64
             + size_of::<NearShadow>() as u64
-            + 2 * u64::from(shadow_side)
-                * u64::from(shadow_side)
-                * u64::from(SHADOW_FORMAT.block_copy_size(None).unwrap_or(4))
+            + 2 * shadows::map_bytes(shadow_side)
             + chunk_indices.size()
             + box_instances.size()
             + soldiers.instances.size()
@@ -1998,6 +1977,7 @@ impl Renderer {
         if self.world_size() != size {
             self.remake_world_targets();
         }
+        self.refresh_sun_maps();
         self.particles
             .prepare(&self.device, &self.queue, quality.tier);
         if self.wants_ultra_ground() != self.ultra.is_some() {
@@ -2207,6 +2187,23 @@ impl Renderer {
         self.refresh_near();
     }
 
+    /// Make the sun's maps again when the preset asks for another size.
+    fn refresh_sun_maps(&mut self) {
+        let old = self.shadow_texture.width();
+        let side = SHADOW_SIZE >> self.quality.spend.shadow_halved;
+        if !self.options.shadows || side == old {
+            return;
+        }
+        [self.shadow_texture, self.shadow_still] = sun_maps(&self.device, side);
+        self.shadow_map = self.shadow_texture.create_view(&Default::default());
+        self.shadow_still_view = self.shadow_still.create_view(&Default::default());
+        self.static_gpu_bytes += 2 * shadows::map_bytes(side);
+        self.static_gpu_bytes -= 2 * shadows::map_bytes(old);
+        // The kept map is empty.
+        self.land_changes += 1;
+        self.rebind_world();
+    }
+
     /// Make or drop Ultra's near shadow map (the far map's size, 8 MB) to
     /// match the Ultra ground, whose shader text reads it, and bind it.
     fn refresh_near(&mut self) {
@@ -2218,23 +2215,14 @@ impl Renderer {
             return;
         }
         if want {
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("near sun shadow map"),
-                size: wgpu::Extent3d {
-                    width: SHADOW_SIZE,
-                    height: SHADOW_SIZE,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: SHADOW_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
+            let texture = depth_map(
+                &self.device,
+                "near sun shadow map",
+                SHADOW_SIZE,
+                wgpu::TextureUsages::TEXTURE_BINDING,
+            );
             let view = texture.create_view(&Default::default());
-            let bytes = shadows::near_map_bytes();
+            let bytes = shadows::map_bytes(SHADOW_SIZE);
             self.near_shadow = Some(NearMap {
                 _texture: texture,
                 view,
@@ -2474,6 +2462,7 @@ impl Renderer {
                 terrain.tiles as f32,
                 terrain.max_height + RELIEF_MAX,
                 self.shadow_range,
+                self.shadow_texture.width(),
             )
         })
     }
@@ -4169,7 +4158,7 @@ impl Renderer {
             pass.set_bind_group(0, &terrain.near_bind_group, &[]);
             draw_calls += draw_terrain(&mut pass, TerrainPass::Near);
             if self.options.draw_blocks {
-                draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
+                draw_calls += self.scenery.draw(&mut pass, Part::NearShadow, None).0;
             }
             draw_calls += self.soldiers.draw(&mut pass, true, None, Which::All).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
@@ -4935,6 +4924,48 @@ fn chunk_instance(levels: &[u8], chunks_per_side: u32, chunk: [u32; 2]) -> [u32;
     [x, z, own | west << 2 | east << 4 | north << 6 | south << 8]
 }
 
+/// A depth image `side` texels a side for the sun's pass.
+fn depth_map(
+    device: &wgpu::Device,
+    label: &str,
+    side: u32,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: SHADOW_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+        view_formats: &[],
+    })
+}
+
+/// The sun's shadow map, and the kept one of what holds still.
+fn sun_maps(device: &wgpu::Device, side: u32) -> [wgpu::Texture; 2] {
+    use wgpu::TextureUsages as Use;
+    [
+        depth_map(
+            device,
+            "sun shadow map",
+            side,
+            Use::TEXTURE_BINDING | Use::COPY_DST,
+        ),
+        depth_map(
+            device,
+            "sun shadow of what holds still",
+            side,
+            Use::COPY_SRC,
+        ),
+    ]
+}
+
 /// What the kept shadow map of what holds still was drawn for
 /// (`Renderer::shadow_still`): everything the terrain, still scenery and
 /// settled figures' shadow shaders read that can change. A new input to them
@@ -5401,7 +5432,7 @@ mod tests {
             let camera = perspective(0.61, 1.7, 1.0, 1080.0)
                 * look_at_mat4(focus + away * back, focus, Vec3::Y);
             let (sun_map, texel) =
-                shadows::sun_view_proj(camera, sun, 512.0, top + 6.0, shadows::SHADOW_RANGE);
+                shadows::sun_view_proj(camera, sun, 512.0, top + 6.0, shadows::SHADOW_RANGE, SHADOW_SIZE);
             let sweep = Sweep {
                 toward_sun: sun,
                 floor,

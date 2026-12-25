@@ -127,6 +127,8 @@ pub(crate) enum Part {
     StillShadow,
     /// The casters that sway, into the sun's map each frame.
     MovingShadow,
+    /// Every caster, into Ultra's near map.
+    NearShadow,
 }
 
 struct ModelsGpu {
@@ -144,6 +146,8 @@ struct Draw {
     on_screen: bool,
     /// A caster with nothing in the wind, which goes in the kept map.
     still: bool,
+    /// A plant with leaves cut out of its texture.
+    leafy: bool,
     first: u32,
     end: u32,
 }
@@ -369,10 +373,11 @@ impl SceneryGpu {
         for b in batches {
             let end = b.first.saturating_add(b.count).min(count as u32);
             let model = usize::from(b.model);
-            let sways = match (models.models.get(model), &self.plants) {
-                (Some(m), _) => m.sways,
+            let (sways, leafy) = match (models.models.get(model), &self.plants) {
+                (Some(m), _) => (m.sways, false),
                 (None, Some(p)) if model - models.models.len() < p.len() => {
-                    p.sways(model - models.models.len())
+                    let plant = model - models.models.len();
+                    (p.sways(plant), p.leafy(plant))
                 }
                 _ => continue,
             };
@@ -385,6 +390,7 @@ impl SceneryGpu {
                 shadow: b.shadow,
                 on_screen: b.on_screen,
                 still: b.shadow && !b.moves && !sways,
+                leafy,
                 first: b.first,
                 end,
             });
@@ -394,7 +400,7 @@ impl SceneryGpu {
         let next = &mut self.still_next;
         next.clear();
         for d in self.draws.iter().filter(|d| d.still) {
-            for n in [d.model, d.shadow_lod(), (d.end - d.first) as usize] {
+            for n in [d.model, d.lod_in(Part::StillShadow), (d.end - d.first) as usize] {
                 next.extend_from_slice(&(n as u32).to_le_bytes());
             }
             next.extend_from_slice(bytemuck::cast_slice(
@@ -436,7 +442,7 @@ impl SceneryGpu {
         pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint16);
         let wanted = |d: &&Draw| match part {
             Part::World => d.on_screen,
-            Part::Shadow => d.shadow,
+            Part::Shadow | Part::NearShadow => d.shadow,
             Part::StillShadow => d.still,
             Part::MovingShadow => d.shadow && !d.still,
         };
@@ -450,7 +456,7 @@ impl SceneryGpu {
                 pass.set_vertex_buffer(0, models.vertices.slice(model.vertices_at..));
                 bound = Some(d.model);
             }
-            let lod = if shadow { d.shadow_lod() } else { d.lod };
+            let lod = d.lod_in(part);
             let [first, len] = model.lods[lod];
             pass.draw_indexed(first..first + len, 0, d.first..d.end);
             calls += 1;
@@ -460,10 +466,7 @@ impl SceneryGpu {
         if let Some(plants) = &self.plants {
             let runs = (self.draws.iter().filter(wanted))
                 .filter(|d| d.model >= own)
-                .map(|d| {
-                    let lod = if shadow { d.shadow_lod() } else { d.lod };
-                    (d.model - own, lod, d.first, d.end)
-                });
+                .map(|d| (d.model - own, d.lod_in(part), d.first, d.end));
             let (c, d, t) = plants.draw(pass, shadow, &self.instances, runs);
             (calls, drawn, tris) = (calls + c, drawn + d, tris + t);
         }
@@ -472,15 +475,22 @@ impl SceneryGpu {
 }
 
 impl Draw {
-    /// The level the sun's pass draws these casters at: no finer than
+    /// The level `part` draws these at. The sun's passes: no finer than
     /// `SHADOW_LOD`, which on screen is the level its silhouette needs (a
     /// coarser caster shades the surface drawn finer: a rock's lit face
     /// went dark). Off screen and at least that far, the coarsest: only
     /// its shadow shows, and far off, where it is small. Nearer casters
     /// keep their level off screen, so the big shadows near the camera do
-    /// not change as their casters come into view.
-    fn shadow_lod(&self) -> usize {
-        if !self.on_screen && self.lod >= SHADOW_LOD {
+    /// not change as their casters come into view. A leafy plant's coarsest
+    /// level is pictures of itself, whose shadow only Ultra's near map is
+    /// fine enough to tell from the model's: a wood of them is most of the
+    /// sun's work.
+    fn lod_in(&self, part: Part) -> usize {
+        if part == Part::World {
+            return self.lod;
+        }
+        let pictured = self.leafy && part != Part::NearShadow;
+        if pictured || (!self.on_screen && self.lod >= SHADOW_LOD) {
             LODS - 1
         } else {
             self.lod.max(SHADOW_LOD)

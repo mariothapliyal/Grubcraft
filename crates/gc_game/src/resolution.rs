@@ -362,20 +362,23 @@ const BATTERY: Spend = Spend {
     plants: 40,
     figures: 50,
     halved: 2,
+    shadow_halved: 1,
 };
 const BALANCED: Spend = Spend {
-    size: 50,
+    size: 55,
     blades: 25,
     plants: 60,
     figures: 60,
     halved: 1,
+    shadow_halved: 1,
 };
 const HIGH: Spend = Spend {
-    size: 59,
+    size: 60,
     blades: 60,
     plants: 80,
     figures: 80,
     halved: 0,
+    shadow_halved: 0,
 };
 
 /// The tier and extras to draw at: what `preset` asks for, less what the
@@ -393,14 +396,15 @@ pub fn drawn(preset: GraphicsPreset, level: u8) -> (Tier, u8, Spend) {
     trial().unwrap_or((tier, shed, spend))
 }
 
-/// `GC_SPEND=SHED,SIZE,BLADES,PLANTS,FIGURES,HALVED` (a dev knob) tries
+/// `GC_SPEND=SHED,SIZE,BLADES,PLANTS,FIGURES,HALVED,SHADOW_HALVED`
+/// (a dev knob) tries
 /// another spend; a shed of 20 or more is that less 20, with Ultra's tier.
 fn trial() -> Option<(Tier, u8, Spend)> {
     static TRIAL: OnceLock<Option<(Tier, u8, Spend)>> = OnceLock::new();
     *TRIAL.get_or_init(|| {
         let set = std::env::var("GC_SPEND").ok()?;
         let n: Vec<u8> = set.split(',').map_while(|v| v.parse().ok()).collect();
-        let [shed, size, blades, plants, figures, halved] = n[..] else {
+        let [shed, size, blades, plants, figures, halved, shadow_halved] = n[..] else {
             return None;
         };
         let tier = if shed >= 20 { Tier::Ultra } else { Tier::High };
@@ -410,6 +414,7 @@ fn trial() -> Option<(Tier, u8, Spend)> {
             plants,
             figures,
             halved,
+            shadow_halved,
         };
         Some((tier, shed % 20, spend))
     })
@@ -550,7 +555,8 @@ mod capability_tests {
             gc_render::Quality {
                 tier,
                 clarity: false,
-                shed
+                shed,
+                ..Default::default()
             }
             .trample_gate()
                 > 0.0
@@ -558,6 +564,39 @@ mod capability_tests {
         assert_eq!(painted(GraphicsPreset::High, 0), (Tier::High, 0));
         assert_eq!(painted(GraphicsPreset::High, 1), (Tier::Standard, 0));
         assert_eq!(painted(GraphicsPreset::Balanced, 4), (Tier::Standard, 0));
+    }
+
+    #[test]
+    fn a_lighter_preset_of_the_realistic_look_never_costs_more() {
+        use gc_render::Tier;
+        // Every rung from Ultra untouched down to Battery, the governor's
+        // included.
+        let steps = (0..=ladder_len(GraphicsPreset::Ultra)).map(|l| (GraphicsPreset::Ultra, l));
+        let rungs: Vec<_> = steps
+            .chain([
+                (GraphicsPreset::High, 1),
+                (GraphicsPreset::Balanced, 0),
+                (GraphicsPreset::Battery, 0),
+            ])
+            .map(|(p, l)| realistic(p, l))
+            .collect();
+        for w in rungs.windows(2) {
+            let ((ta, _, a), (tb, _, b)) = (w[0], w[1]);
+            assert!(tb <= ta, "{w:?}");
+            assert!(
+                b.size <= a.size
+                    && b.blades <= a.blades
+                    && b.plants <= a.plants
+                    && b.figures <= a.figures
+                    && b.halved >= a.halved
+                    && b.shadow_halved >= a.shadow_halved,
+                "{w:?}"
+            );
+        }
+        // None falls to Standard, which has only the painted look, and Ultra
+        // is what it was before there was a spend.
+        assert!(rungs.iter().all(|r| r.0 >= Tier::High));
+        assert_eq!(rungs[0], (Tier::Ultra, 0, Spend::default()));
     }
 
     #[test]

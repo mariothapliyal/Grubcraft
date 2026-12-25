@@ -33,7 +33,7 @@ pub struct Spend {
     pub size: u8,
     /// The blades of grass near the camera.
     pub blades: u8,
-    /// Grass plants and pebbles, and how far they and the bushes reach.
+    /// Grass plants and pebbles.
     pub plants: u8,
     /// How tall a figure or building counts as when its level of detail is
     /// chosen.
@@ -41,6 +41,8 @@ pub struct Spend {
     /// How many times the models' and the ground's maps are halved. Read only
     /// when they are uploaded.
     pub halved: u8,
+    /// How many times the sides of the sun's shadow map are halved.
+    pub shadow_halved: u8,
 }
 
 impl Default for Spend {
@@ -51,6 +53,7 @@ impl Default for Spend {
             plants: 100,
             figures: 100,
             halved: 0,
+            shadow_halved: 0,
         }
     }
 }
@@ -65,10 +68,10 @@ pub struct Quality {
     pub clarity: bool,
     /// How many of Ultra's heaviest extras the frame-time governor has
     /// switched off, 0 to [`SHED_STEPS`] (docs/12-performance.md, "The
-    /// governor"). It means nothing to the shaders below Ultra; the game
-    /// draws Ultra held at High's looks as High with `SHED_STEPS` shed, which
-    /// keeps the ground's marks off ([`Quality::trample_gate`]). The order is
-    /// `SHED_ORDER`.
+    /// governor"), or a lighter preset of the realistic look does without.
+    /// The game draws Ultra held at High's looks as High with `SHED_STEPS`
+    /// shed, which keeps the ground's marks off
+    /// ([`Quality::trample_gate`]). The order is `SHED_ORDER`.
     pub shed: u8,
     pub spend: Spend,
 }
@@ -258,6 +261,7 @@ mod tests {
             tier,
             clarity,
             shed,
+            ..Default::default()
         };
         let all = ShadowLooks {
             contact_hardening: true,
@@ -308,16 +312,18 @@ mod tests {
             tier: Tier::High,
             clarity: true,
             shed: 0,
+            ..Default::default()
         };
         assert_eq!(q.lanes(), [1.0, 1.0, 0.0, 0.0]);
     }
 
     #[test]
-    fn shedding_counts_only_on_ultra_and_stops_at_the_last_step() {
+    fn shedding_counts_above_standard_and_stops_at_the_last_step() {
         let q = |tier, shed| Quality {
             tier,
             clarity: false,
             shed,
+            ..Default::default()
         };
         // The shaders count from the bark's reach, after the shadows' three.
         assert_eq!(q(Tier::Ultra, 3).shed_lane(), 0.0);
@@ -326,7 +332,9 @@ mod tests {
             q(Tier::Ultra, 200).shed_lane(),
             f32::from(SHED_STEPS - SHED_LEAD)
         );
-        assert_eq!(q(Tier::High, 3).shed_lane(), 0.0);
+        // High has the Ultra ground's relief to shed in the realistic look.
+        assert_eq!(q(Tier::High, 6).shed_lane(), 3.0);
+        assert_eq!(q(Tier::Standard, 6).shed_lane(), 0.0);
         assert_eq!(SHED_ORDER.len(), usize::from(SHED_STEPS));
     }
 
@@ -336,6 +344,7 @@ mod tests {
             tier,
             clarity,
             shed,
+            ..Default::default()
         };
         assert_eq!(q(Tier::Standard, false, 0).trample_gate(), 0.0);
         assert_eq!(q(Tier::High, false, 0).trample_gate(), 1.0);

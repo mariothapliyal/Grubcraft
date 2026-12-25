@@ -27,7 +27,9 @@ struct Globals {
     sun_view_proj: mat4x4<f32>,
     // x: how far to push the lookup out along the surface normal (tiles),
     // y: 1 with shadows on, z: where shadows start fading toward the map's
-    // edge (`SHADOW_FADE` in shadows.rs)
+    // edge (`SHADOW_FADE` in shadows.rs), w: how much finer than the drawn
+    // pixel textures are read, as a share of it (the frames gathered over
+    // time show more than one frame has; 1 without them)
     shadow: vec4<f32>,
     // The camera's view backwards, for the sky.
     inv_view_proj: mat4x4<f32>,

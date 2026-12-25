@@ -2026,6 +2026,38 @@ mod tests {
     }
 
     #[test]
+    fn a_lighter_spend_thins_the_grass_and_coarsens_the_rest() {
+        let w = World::new();
+        let mut s = w.build(7, &models());
+        let focus = Vec2::new(20.0, 20.0);
+        let mut counts = |plants, figures| {
+            s.set_spend(gc_render::Spend {
+                plants,
+                figures,
+                ..Default::default()
+            });
+            let (_, batches) = s.frame(focus, 10.0, true, &Cull::EVERYTHING);
+            let mut classes = [0; 3];
+            let mut levels = 0;
+            for b in batches.to_vec() {
+                let class = usize::from(s.models.info[usize::from(b.model)].class);
+                classes[class] += b.count;
+                levels += u32::from(b.lod) * u32::from(class < 2) * b.count;
+            }
+            (classes, levels)
+        };
+        let (full, fine) = counts(100, 100);
+        let (thin, _) = counts(40, 100);
+        let (none, coarse) = counts(0, 50);
+        // Trees, rocks and bushes stay: units hide and stop at them.
+        assert_eq!((full[0], full[1]), (thin[0], thin[1]));
+        assert_eq!((full[0], full[1], 0), (none[0], none[1], none[2]));
+        let kept = f64::from(thin[2]) / f64::from(full[2]);
+        assert!((0.3..0.5).contains(&kept), "kept {kept}");
+        assert!(coarse > fine);
+    }
+
+    #[test]
     fn bins_keep_model_level_and_screen_apart() {
         let mut seen = std::collections::HashSet::new();
         for model in 0..3 {
