@@ -348,10 +348,6 @@ const WALL_SPREAD: f32 = 0.8;
 /// How fast a soldier climbs to or down from the wall top, in tiles per
 /// second.
 const CLIMB_RATE: f32 = 1.5;
-/// Up to this much, a step of the ground (a bank, a ditch) and no wall, he
-/// keeps to as he walks: so many tiles up for one on.
-const STEP: f32 = 0.7;
-const STEP_SLOPE: f32 = 2.5;
 
 /// How many men a wall slot has room for in one rank: one a tile of its
 /// length.
@@ -1333,6 +1329,30 @@ pub struct Puppets {
     /// then, in ticks (interpolated).
     generals: Vec<General>,
     general_now: f32,
+}
+
+/// Where a soldier is drawn on what is under his feet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footing {
+    /// Where he stands, off the rail of a bridge.
+    pub at: Vec2,
+    /// How high over the ground there.
+    pub lift: f32,
+    /// It meets the ground without a step (a bridge's deck,
+    /// a bank, a ditch): he is as high
+    /// as it is at once. Onto the rest (a dam) he climbs.
+    pub joined: bool,
+}
+
+impl Footing {
+    /// On the ground at `at`.
+    pub fn ground(at: Vec2) -> Footing {
+        Footing {
+            at,
+            lift: 0.0,
+            joined: false,
+        }
+    }
 }
 
 impl Puppets {
@@ -2322,7 +2342,7 @@ impl Puppets {
     #[cfg(test)]
     pub fn update(&mut self, block: &Block, owner: u8, dt: f32, out: impl FnMut(Soldier)) {
         let mut out = out;
-        self.update_on(block, owner, dt, |_| true, |_| 0.0, |s, _| out(s));
+        self.update_on(block, owner, dt, |_| true, Footing::ground, |s, _| out(s));
     }
 
     /// [`Puppets::update`] on a map where soldiers may stand only where
@@ -2330,15 +2350,15 @@ impl Puppets {
     /// the block falls off firm ground stands at the nearest firm ground on
     /// the way in toward the middle of his block instead, so a block
     /// brushing the bank crowds along it rather than wading off the edge.
-    /// `deck` is how high a soldier standing at a point is lifted off the
-    /// ground by a bridge under him (0 off any).
+    /// `deck` is where a soldier standing at a point is drawn on what
+    /// carries him over the ground there ([`Footing::ground`] off any).
     pub fn update_on(
         &mut self,
         block: &Block,
         owner: u8,
         dt: f32,
         firm: impl Fn(Vec2) -> bool,
-        deck: impl Fn(Vec2) -> f32,
+        deck: impl Fn(Vec2) -> Footing,
         mut out: impl FnMut(Soldier, &mut Motion),
     ) {
         let r = block.handle.index as usize;
@@ -2459,24 +2479,25 @@ impl Puppets {
                 let wander = Vec2::from_angle(self.time * DISORDER_RATE * tau + man.wander);
                 slot += wander * (DISORDER_DRIFT * mess * man.drift);
             }
-            let slot = match held {
-                Some((spot, _)) => spot,
-                None => onto_ground(slot, block.centre, &firm),
-            };
-            // Up to the top of the wall or ladder, or onto a bridge's deck.
-            let up = match held {
-                Some((_, lift)) => lift,
-                None if self.ladder[r] > 0.0 => self.ladder[r].max(deck(slot)),
-                None => deck(slot),
-            };
-            let strides = held.is_none() && (up - self.lift[i]).abs() < STEP;
-            let walk = if strides {
-                STEP_SLOPE * block.speed
+            let stand = held
+                .is_none()
+                .then(|| deck(onto_ground(slot, block.centre, &firm)));
+            let slot = stand.map_or_else(|| held.map_or(slot, |(spot, _)| spot), |f| f.at);
+            // Up to the top of the wall or ladder, or as high as the deck is
+            // under his own feet, wherever his place in the block is.
+            let footing = if placed || !watched {
+                stand
             } else {
-                0.0
+                stand.map(|_| deck(self.pos[i]))
             };
-            let climb = (CLIMB_RATE + walk) * dt.max(0.0);
-            self.lift[i] = if placed || !watched {
+            let up = held.map_or(0.0, |(_, lift)| lift);
+            let up = footing.map_or(up, |f| match self.ladder[r] {
+                l if l > 0.0 => l.max(f.lift),
+                _ => f.lift,
+            });
+            let joined = footing.is_some_and(|f| f.joined) && self.ladder[r] <= 0.0;
+            let climb = CLIMB_RATE * dt.max(0.0);
+            self.lift[i] = if placed || !watched || joined {
                 up
             } else {
                 self.lift[i] + (up - self.lift[i]).clamp(-climb, climb)

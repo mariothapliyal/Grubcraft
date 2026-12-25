@@ -185,6 +185,7 @@ impl DitchKit {
                 facing,
                 lift: OVERLAP_LIFT * k as f32,
                 pitch: 0.0,
+                bend: None,
             });
         }
     }

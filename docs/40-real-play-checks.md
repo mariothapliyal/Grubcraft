@@ -22,7 +22,7 @@ above its floor: the threshold or deck under the middle of the way through). Eac
 - and the model must leave open what the footprint lets through.
 
 Passages today: every gate and gatehouse (footprint: its long side) and
-every bridge, measured at the narrowest width a player can draw (3 tiles, `gc_sim::drawn::BRIDGE_WIDTHS`); drawn bridges are built from the timber kit's pieces (`bridge_kit`).
+every bridge, measured at the narrowest width a player can draw (3 tiles, `gc_sim::drawn::BRIDGE_WIDTHS`); drawn bridges are built from each faction's kit (`bridge_kit`), and everything that stands along a deck's edges in it (rails, posts, the heads at the ends, the crown) is held to the same need by `drawn_bridges_leave_their_deck_open`.
 
 Problems already found are listed in `KNOWN` with what fixes them. A new
 problem fails the check; so does a listed one that has been fixed, so the
