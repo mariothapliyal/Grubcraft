@@ -27,6 +27,7 @@ pub(crate) const WORLD: &str = include_str!("shaders/world.wgsl");
 /// The world shader's text for Standard (`high` false) or for High and Ultra.
 pub(crate) fn world_body(high: bool) -> String {
     let body = crate::variant::select(&crate::real::text("world.wgsl", WORLD), high);
+    let body = crate::bridge_bend::apply(&body).expect("bridges bend in world.wgsl");
     if high && crate::real::on() {
         return crate::weather::apply(&body).expect("the weather goes into world.wgsl");
     }
@@ -38,6 +39,14 @@ pub(crate) fn world_body(high: bool) -> String {
 /// constants in front.
 pub(crate) fn world_source_ultra() -> Result<String, String> {
     Ok(world_head() + &crate::shadow_ultra::apply(&world_body(true))?)
+}
+
+/// `text` for a pipeline that only ever draws at Ultra: the tier is written
+/// in as a number, so the GPU's compiler drops the other tiers' looks. Left
+/// in, never taken, they cost the ground a tenth of a big fight's frame. (Not
+/// for the plants' shader, which High draws with too.)
+pub(crate) fn at_ultra(text: &str) -> String {
+    text.replace("g.quality.x", "2.0")
 }
 
 /// The relief's, the lands' and the ground patterns' constants, which go in

@@ -28,9 +28,6 @@ const WT_DEEP = vec3<f32>(0.0055, 0.0170, 0.0185);
 const WT_SHOAL = vec3<f32>(0.015, 0.031, 0.021);
 const WT_SILT = vec3<f32>(0.125, 0.078, 0.038);
 
-// How far a dug channel's bed lies under the ground, tiles.
-const CHANNEL_BED: f32 = 0.5;
-
 struct WaterOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) @interpolate(perspective, centroid) world: vec3<f32>,
@@ -299,6 +296,9 @@ fn wt_mirror(wp: vec3<f32>, r: vec3<f32>, sun: f32, off: f32) -> vec3<f32> {
             soil = mix(vec3<f32>(0.075, 0.078, 0.030), vec3<f32>(0.018, 0.028, 0.010), clamp(tree * 1.6, 0.0, 1.0));
             soil = mix(soil, vec3<f32>(0.13, 0.12, 0.095), face);
             bare = face;
+            if hit >= 1.0 {
+                break;
+            }
         }
         before = ground;
         gone = gone * 1.55;
@@ -367,19 +367,17 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // White water. On an open shore, lines of small breakers come in and run
     // out at the edge; in a current it gathers where the bed is shallow and
     // the water fast; a fall is all white; a gale tears the crests.
-    let lace_still = still.foam;
-    let lace_run = run.foam;
     let edge = clamp(w.depth / 0.10, 0.0, 1.0);
     let ragged = (still.height - 0.5) * 1.3;
     let lap = fract(ashore * 0.62 + t * 0.16 + ragged * 0.35);
     let breaker = smoothstep(0.62, 0.94, lap) * (1.0 - smoothstep(0.94, 1.0, lap))
         * (1.0 - smoothstep(0.6, 2.6, ashore)) * (0.25 + 0.75 * open);
     let wash = 1.0 - smoothstep(0.02, 0.13 + 0.10 * sin(t * 0.9 + ragged * 5.0) * open, w.depth);
-    var white = smoothstep(0.42, 0.75, lace_still) * breaker * 0.9;
-    white = max(white, wash * smoothstep(0.30, 0.62, lace_still) * mix(0.55, 0.85, open));
+    var white = smoothstep(0.42, 0.75, still.foam) * breaker * 0.9;
+    white = max(white, wash * smoothstep(0.30, 0.62, still.foam) * mix(0.55, 0.85, open));
     let shoal = 1.0 - smoothstep(0.10, 0.55, w.depth);
     let rush = smoothstep(0.10, 0.42, speed) * (0.22 + 0.78 * shoal) + 0.45 * w.flood * runs;
-    white = max(white, smoothstep(0.80 - 0.52 * rush, 1.08 - 0.45 * rush, lace_run + 0.25 * (run.height - 0.5)) * runs);
+    white = max(white, smoothstep(0.80 - 0.52 * rush, 1.08 - 0.45 * rush, run.foam + 0.25 * (run.height - 0.5)) * runs);
     // (A fall's threads run down it, along the slope of the water itself.)
     if fall > 0.0 {
         let down = -tilt / max(length(tilt), 1e-3);
@@ -390,7 +388,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         white = max(white, smoothstep(0.80 - 0.48 * fall, 1.05 - 0.40 * fall, threads));
     }
     let gale = smoothstep(0.75, 1.0, wt_wind()) * open;
-    white = max(white, gale * smoothstep(0.60, 0.80, still.height) * smoothstep(0.45, 0.8, lace_still));
+    white = max(white, gale * smoothstep(0.60, 0.80, still.height) * smoothstep(0.45, 0.8, still.foam));
     white = clamp(white, 0.0, 1.0) * edge;
 
     // Light: the sun and sky through the surface, given back by the deep.
@@ -401,7 +399,9 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // A fen's water is brown, a highland's cold: a third of the land's hue.
     var body = clear * mix(vec3<f32>(1.0), water_albedo(xz) / vec3<f32>(0.0116, 0.0467, 0.0467), 0.35);
     let cloudy = 0.8 + 0.4 * run.height;
-    body = mix(body, WT_SILT * cloudy, w.flood);
+    // (Darker in the realistic look, whose storm sun is strong and warm: it
+    // would light the silt to the colour of dry sand.)
+    body = mix(body, WT_SILT * select(1.0, 0.4, REAL) * cloudy, w.flood);
     // Thin crests let the light through.
     let crest = max(mix(still.height, run.height, runs) - 0.5, 0.0) * 0.9;
     body = body * (1.0 + crest * open);
@@ -417,7 +417,14 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     let r = reflect(-v, normalize(vec3<f32>(n.x * 0.7, n.y, n.z * 0.7)));
     // (Within the shore map's reach the finer distance.)
     let land_off = select(wd.a * SHORE_REACH - 1.0, max(ashore, 0.0), ashore < 3.0) * (1.0 - 0.9 * w.dug);
-    let mirror = wt_mirror(wp, r, sun, land_off);
+    var mirror = wt_mirror(wp, r, sun, land_off);
+    if REAL {
+        // Rain breaks the mirror up, and the river under it is dark and cold
+        // with only a gleam of the low sun's sky.
+        let rain = smoothstep(0.4, 0.9, g.misc.w);
+        let cold = luma(mirror) * vec3<f32>(0.80, 1.0, 1.12);
+        mirror = mix(mirror, mix(cold, mirror, 0.35) / (1.6 + 2.5 * luma(mirror)), rain);
+    }
     // Under heavy cloud the sun has no edge to glitter with.
     let dull = 1.0 - 0.85 * smoothstep(0.35, 0.8, g.light_meta.w);
     var glint = g.sun_color.rgb * min(wt_glint(n, v, lost) * 0.6, 0.8) * sun * edge * dull;

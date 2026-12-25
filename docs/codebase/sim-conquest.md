@@ -84,7 +84,8 @@ sees last tick's.
 
 ### Water, sky and fire
 - `flood.rs` (fords), `rivers.rs` (stretches of 16 tiles, stores, swell, fronts, flood bands),
-  `rivers/dams.rs`, `rivers/debris.rs`, `rivers/debris/piers.rs`, `sky.rs` (weather, day, seasons), `fire.rs`.
+  `rivers/dams.rs`, `rivers/low.rs` (beds bared below a dam), `rivers/dikes.rs` (walls and banks that hold a flood),
+  `moats.rs` (channels), `ice.rs` (deep rivers frozen), `rivers/debris.rs`, `rivers/debris/piers.rs`, `sky.rs` (weather, day, seasons), `fire.rs`.
 - Rivers are weighed once a second, or every tick while a front moves. `threatened` is stamped by change.
 
 ### The living world

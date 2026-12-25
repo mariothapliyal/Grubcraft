@@ -69,6 +69,7 @@ impl Mind {
             journal: &mut self.journal,
             next_slip: &mut self.next_slip,
             crests: &[],
+            low_ground: None,
         }
     }
 }
@@ -309,5 +310,29 @@ fn one_standing_to_the_last_never_falls_back() {
         // Told so halfway back, it turns and stands.
         c.stand_to_the_last();
         assert_ne!(c.posture, Posture::Withdraw);
+    }
+}
+
+#[test]
+fn the_line_does_not_stand_below_an_enemys_loaded_dam() {
+    let line = Vec2::new(128.0, 160.0);
+    let mut view = field(line, Vec2::new(128.0, 80.0));
+    view.tick = 60 * TICKS_PER_SECOND;
+    let (ours, fighting) = sides(&view);
+    let low = |p: Vec2| p.distance(line) < 6.0;
+    for threatened in [false, true] {
+        let mut mind = Mind::new();
+        let mut c = Captain::new();
+        c.started = true;
+        c.posture = Posture::Hold;
+        c.forward = -Vec2::Y;
+        c.anchor = line;
+        c.enemy_at = Vec2::new(128.0, 80.0);
+        c.line_width = 12.0;
+        c.line_depth = 4.0;
+        let mut ctx = mind.ctx(&view);
+        ctx.low_ground = threatened.then_some(&low);
+        c.choose_ground(&mut ctx, &ours, &fighting);
+        assert_eq!(low(c.anchor), !threatened, "{}", c.anchor);
     }
 }

@@ -123,6 +123,10 @@ fn vs_battle_fx(p: FxIn) -> FxOut {
     out.sun = g.sun_color.rgb * sunlight_soft(middle, vec3<f32>(0.0, 1.0, 0.0));
     out.sky = ambient_light(vec3<f32>(0.0, 0.5, 0.0));
     out.fires = min(local_lights(middle, vec3<f32>(0.0, -0.5, 0.0)), vec3<f32>(4.0));
+    if p.sheet.y == FX_FIRE {
+        // A flame takes no light: how far up its picture it is, from the foot.
+        out.fires = vec3<f32>(1.0 - uv.y - p.play.y);
+    }
     // `finish` is linear in its colour: two probes give both parts.
     let f0 = finish(vec3<f32>(0.0), middle);
     let f1 = finish(vec3<f32>(1.0), middle);
@@ -131,32 +135,33 @@ fn vs_battle_fx(p: FxIn) -> FxOut {
 }
 
 // A flame's light by its brightness, 0 to 1, in the HDR scale: dull red,
-// orange, yellow and a pale heart.
+// orange, yellow and a pale heart. The film curve keeps a colour's ratios past
+// 2 to 5, where it would else turn yellow by itself: so the green climbs with
+// the red there, or a dull pink line shows round every hot heart.
 fn fx_fire_ramp(h: f32) -> vec3<f32> {
     let x = clamp(h, 0.0, 1.0);
-    var c = vec3<f32>(1.5, 0.10, 0.008) * smoothstep(0.02, 0.30, x);
-    c = mix(c, vec3<f32>(5.0, 1.05, 0.07), smoothstep(0.25, 0.60, x));
-    c = mix(c, vec3<f32>(8.0, 3.3, 0.45), smoothstep(0.55, 0.88, x));
-    return mix(c, vec3<f32>(10.5, 6.8, 2.4), smoothstep(0.86, 1.0, x));
+    var c = vec3<f32>(1.3, 0.09, 0.006) * smoothstep(0.02, 0.30, x);
+    c = mix(c, vec3<f32>(2.6, 0.62, 0.03), smoothstep(0.25, 0.60, x));
+    c = mix(c, vec3<f32>(5.0, 4.4, 0.50), smoothstep(0.45, 0.88, x));
+    return mix(c, vec3<f32>(9.0, 6.6, 2.4), smoothstep(0.82, 1.0, x));
 }
 
-// Layer `i` of a sheet between its two pictures.
-fn fx_tap(in: FxOut, i: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+// Layer `i` of a sheet's picture whose cell starts at `cell`.
+fn fx_picture(in: FxOut, cell: vec2<f32>, i: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let layer = i32(in.sheet.x + i);
-    let a = in.uv + in.cells.xy;
-    let b = in.uv + in.cells.zw;
     if (in.sheet.z & FX_LARGE) != 0u {
-        return mix(
-            textureSampleGrad(fx_large, fx_sampler, a, layer, dx, dy),
-            textureSampleGrad(fx_large, fx_sampler, b, layer, dx, dy),
-            in.play.x,
-        );
+        return textureSampleGrad(fx_large, fx_sampler, in.uv + cell, layer, dx, dy);
     }
-    return mix(
-        textureSampleGrad(fx_small, fx_sampler, a, layer, dx, dy),
-        textureSampleGrad(fx_small, fx_sampler, b, layer, dx, dy),
-        in.play.x,
-    );
+    return textureSampleGrad(fx_small, fx_sampler, in.uv + cell, layer, dx, dy);
+}
+
+// Layer `i` of a sheet between its two pictures, or of the one it is at.
+fn fx_tap(in: FxOut, i: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    let first = fx_picture(in, in.cells.xy, i, dx, dy);
+    if in.play.x == 0.0 {
+        return first;
+    }
+    return mix(first, fx_picture(in, in.cells.zw, i, dx, dy), in.play.x);
 }
 
 @fragment
@@ -175,14 +180,18 @@ fn fs_battle_fx(in: FxOut) -> @location(0) vec4<f32> {
     let side = min(cell.x, 1.0 - cell.x);
     let column = kind == FX_SMOKE && (in.sheet.z & FX_LOOPS) != 0u;
     let edge_fade = smoothstep(0.0, 0.12, side) * smoothstep(0.0, select(0.12, 0.42, column), cell.y)
-        * smoothstep(0.0, 0.03, 1.0 - cell.y);
+        * smoothstep(0.0, select(0.03, 0.2, kind == FX_LIQUID), 1.0 - cell.y);
     a *= edge_fade;
     if kind == FX_FIRE {
         // Soot, dark and in front of what is behind; the flame shines
         // through it.
         a = first.g * in.tint.a * edge_fade;
         lit = vec3<f32>(0.035) * (in.sun + in.sky);
-        own = fx_fire_ramp(first.r * in.play.y) * (in.tint.a * edge_fade);
+        // The burning pool at its foot would lie over a roof as a white slab:
+        // the flames come up out of what burns, reddest where they leave it.
+        let foot = smoothstep(0.02, 0.24, in.fires.x);
+        own = fx_fire_ramp(first.r * in.play.y * mix(0.5, 1.0, foot))
+            * (in.tint.a * edge_fade * mix(0.12, 1.0, foot));
     } else if kind == FX_SMOKE || kind == FX_BURST {
         if first.a < 0.004 && kind == FX_SMOKE {
             discard;
@@ -222,5 +231,7 @@ fn fs_battle_fx(in: FxOut) -> @location(0) vec4<f32> {
         }
     }
     let c = lit * in.air.w + in.air.rgb;
-    return vec4<f32>(c * a + own * in.air.w, a);
+    // (Light that covers nothing leaves its mark too: `MARKS` in particles.rs.)
+    let light = own * in.air.w;
+    return vec4<f32>(c * a + light, a - min(light.r, 1.0) / 64.0);
 }

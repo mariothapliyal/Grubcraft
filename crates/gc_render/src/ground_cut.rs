@@ -9,7 +9,7 @@
 //! from its index), so an index carries how far its vertex is lowered in its
 //! upper bits. No shader discards, and ground without a cut costs nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::ecology::DITCH;
@@ -43,11 +43,14 @@ pub struct GroundCut {
     /// right, looking from `from` to `to` with x east and z south, so that
     /// its bed runs on flat to that side.
     pub open: [bool; 2],
+    /// Whether it ends square there, at `from` and at `to`, with the ground
+    /// beyond left whole: against a causeway. (Else its end is round.)
+    pub square: [bool; 2],
 }
 
 impl GroundCut {
     /// How far (x, z) is from the ditch's middle.
-    fn distance(&self, x: f32, z: f32) -> f32 {
+    pub fn distance(&self, x: f32, z: f32) -> f32 {
         let from = glam::Vec2::from(self.from);
         let way = glam::Vec2::from(self.to) - from;
         let length = way.length();
@@ -58,6 +61,9 @@ impl GroundCut {
         };
         let to = glam::Vec2::new(x, z) - from;
         let along = to.dot(way);
+        if self.square[0] && along < 0.0 || self.square[1] && along > length {
+            return f32::INFINITY;
+        }
         let past = (-along).max(along - length).max(0.0);
         let right = way.perp_dot(to);
         let open = self.open[usize::from(right > 0.0)] && right.abs() <= OPEN;
@@ -66,35 +72,34 @@ impl GroundCut {
 }
 
 /// How far the ground is lowered this far from a ditch's middle, in steps.
-fn drop_at(distance: f32) -> u32 {
+fn drop_at(distance: f32) -> u8 {
     let t = ((ENDS - distance) / (ENDS - FLAT)).clamp(0.0, 1.0);
-    (t * t * (3.0 - 2.0 * t) * STEPS).round() as u32
+    (t * t * (3.0 - 2.0 * t) * STEPS).round() as u8
 }
 
-/// Each chunk's indices, one after the other, and where each chunk's lie.
-fn mesh(cuts: &[GroundCut], chunks_per_side: u32) -> (Vec<u32>, BTreeMap<[u32; 2], Range<u32>>) {
-    // The lowered vertices, by their place on the whole map's fine grid.
-    let mut drops: BTreeMap<[u32; 2], u32> = BTreeMap::new();
-    let last = chunks_per_side * CHUNK_QUADS * PIECES;
-    for cut in cuts {
-        let span = |axis: usize| {
-            let (a, b) = (cut.from[axis], cut.to[axis]);
-            let place = |v: f32| (v * PER_TILE as f32).max(0.0) as u32;
-            place(a.min(b) - ENDS)..=(place(a.max(b) + ENDS) + 1).min(last)
-        };
-        for z in span(1) {
-            for x in span(0) {
-                let at = |v: u32| v as f32 / PER_TILE as f32;
-                let drop = drop_at(cut.distance(at(x), at(z)));
-                if drop > 0 {
-                    let was = drops.entry([x, z]).or_default();
-                    *was = drop.max(*was);
-                }
-            }
-        }
-    }
-    // The quads they are corners, edges or middles of, and those round them.
-    let quads_per_side = chunks_per_side * CHUNK_QUADS;
+/// Quads a side of what [`mesh`] looks at: the chunk's, and one more all
+/// round.
+const AROUND: u32 = CHUNK_QUADS + 2;
+
+/// The indices of `chunk`, or none if nothing here cuts it. The outermost
+/// quads of its neighbours count, for its edge has to meet theirs.
+fn mesh(cuts: &[GroundCut], chunk: [u32; 2], chunks_per_side: u32) -> Vec<u32> {
+    // The vertices, by how far each is lowered, and the quads they are
+    // corners, edges or middles of. (Places go from the quad before the
+    // chunk's first.)
+    let side = AROUND * PIECES + 1;
+    let mut drops = vec![0u8; (side * side) as usize];
+    let mut fine = [false; (AROUND * AROUND) as usize];
+    let mut any = false;
+    let last = i64::from(chunks_per_side * CHUNK_QUADS * PIECES);
+    let start = chunk.map(|c| (i64::from(c * CHUNK_QUADS) - 1) * i64::from(PIECES));
+    let quads = i64::from(chunks_per_side * CHUNK_QUADS);
+    let on_map = |x: u32, z: u32| {
+        let whole = |c: u32, v: u32| i64::from(c * CHUNK_QUADS + v) - 1;
+        [whole(chunk[0], x), whole(chunk[1], z)]
+            .iter()
+            .all(|q| (0..quads).contains(q))
+    };
     let of = |v: u32| {
         let q = v / PIECES;
         let first = if v.is_multiple_of(PIECES) {
@@ -102,85 +107,143 @@ fn mesh(cuts: &[GroundCut], chunks_per_side: u32) -> (Vec<u32>, BTreeMap<[u32; 2
         } else {
             q
         };
-        first..=q.min(quads_per_side - 1)
+        first..=q.min(AROUND - 1)
     };
-    let mut fine: BTreeSet<[u32; 2]> = BTreeSet::new();
-    for &[x, z] in drops.keys() {
-        fine.extend(of(z).flat_map(|z| of(x).map(move |x| [x, z])));
-    }
-    let mut chunks: BTreeSet<[u32; 2]> = BTreeSet::new();
-    for &[x, z] in &fine {
-        let near = [
-            [x, z],
-            [x.saturating_sub(1), z],
-            [(x + 1).min(quads_per_side - 1), z],
-            [x, z.saturating_sub(1)],
-            [x, (z + 1).min(quads_per_side - 1)],
-        ];
-        chunks.extend(near.map(|q| q.map(|v| v / CHUNK_QUADS)));
-    }
-
-    let mut indices = Vec::new();
-    let mut ranges = BTreeMap::new();
-    for chunk in chunks {
-        let start = indices.len() as u32;
-        let corner = chunk.map(|c| c * CHUNK_QUADS);
-        let index = |[x, z]: [u32; 2]| {
-            let whole = [corner[0] * PIECES + x, corner[1] * PIECES + z];
-            let drop = drops.get(&whole).copied().unwrap_or(0);
-            (drop << SHIFT) | (z * SIDE + x)
+    for cut in cuts {
+        let span = |axis: usize| {
+            let (a, b) = (cut.from[axis], cut.to[axis]);
+            let place = |v: f32| (v * PER_TILE as f32).floor() as i64;
+            let from = place(a.min(b) - ENDS).max(start[axis]).max(0);
+            let to = place(a.max(b) + ENDS) + 1;
+            from..=to.min(start[axis] + i64::from(side) - 1).min(last)
         };
-        let mut quad = |x: u32, z: u32, step: u32| {
-            let (r, d) = (x + step, z + step);
-            let [i, down, right, diag] = [[x, z], [x, d], [r, z], [r, d]].map(index);
-            indices.extend([i, down, right, right, down, diag]);
-        };
-        let mut fans = Vec::new();
-        for z in 0..CHUNK_QUADS {
-            for x in 0..CHUNK_QUADS {
-                let whole = [corner[0] + x, corner[1] + z];
-                let (fx, fz) = (x * PIECES, z * PIECES);
-                if fine.contains(&whole) {
-                    for k in 0..PIECES * PIECES {
-                        quad(fx + k % PIECES, fz + k / PIECES, 1);
-                    }
+        for z in span(1) {
+            for x in span(0) {
+                let at = |v: i64| v as f32 / PER_TILE as f32;
+                let drop = drop_at(cut.distance(at(x), at(z)));
+                if drop == 0 {
                     continue;
                 }
-                // The sides that meet a fine quad: west, south, east, north,
-                // the way round that the triangles face up.
-                let [wx, wz] = whole;
-                let sides = [
-                    wx.checked_sub(1).map(|x| [x, wz]),
-                    Some([wx, wz + 1]),
-                    Some([wx + 1, wz]),
-                    wz.checked_sub(1).map(|z| [wx, z]),
-                ]
-                .map(|q| q.is_some_and(|q| fine.contains(&q)));
-                if sides == [false; 4] {
-                    quad(fx, fz, PIECES);
-                } else {
-                    fans.push(([fx, fz], sides));
+                let (x, z) = ((x - start[0]) as u32, (z - start[1]) as u32);
+                let was = &mut drops[(z * side + x) as usize];
+                *was = drop.max(*was);
+                for z in of(z) {
+                    for x in of(x) {
+                        let now = on_map(x, z);
+                        fine[(z * AROUND + x) as usize] |= now;
+                        any |= now;
+                    }
                 }
             }
         }
-        for ([x, z], sides) in fans {
-            let middle = index([x + PIECES / 2, z + PIECES / 2]);
+    }
+    let mut indices = Vec::new();
+    if !any {
+        return indices;
+    }
+    let is_fine = |x: u32, z: u32| fine[(z * AROUND + x) as usize];
+    let index = |[x, z]: [u32; 2]| {
+        let drop = drops[((z + PIECES) * side + x + PIECES) as usize];
+        (u32::from(drop) << SHIFT) | (z * SIDE + x)
+    };
+    let quad = |x: u32, z: u32, step: u32| {
+        let (r, d) = (x + step, z + step);
+        let [i, down, right, diag] = [[x, z], [x, d], [r, z], [r, d]].map(index);
+        [i, down, right, right, down, diag]
+    };
+    let mut cut_here = false;
+    for z in 0..CHUNK_QUADS {
+        for x in 0..CHUNK_QUADS {
+            let (fx, fz) = (x * PIECES, z * PIECES);
+            let (qx, qz) = (x + 1, z + 1);
+            if is_fine(qx, qz) {
+                cut_here = true;
+                for k in 0..PIECES * PIECES {
+                    indices.extend(quad(fx + k % PIECES, fz + k / PIECES, 1));
+                }
+                continue;
+            }
+            // The sides that meet a fine quad: west, south, east, north, the
+            // way round that the triangles face up.
+            let sides = [
+                is_fine(qx - 1, qz),
+                is_fine(qx, qz + 1),
+                is_fine(qx + 1, qz),
+                is_fine(qx, qz - 1),
+            ];
+            if sides == [false; 4] {
+                indices.extend(quad(fx, fz, PIECES));
+                continue;
+            }
+            cut_here = true;
+            let middle = index([fx + PIECES / 2, fz + PIECES / 2]);
             let corners = [[0, 0], [0, 1], [1, 1], [1, 0]];
             for (k, cut) in sides.into_iter().enumerate() {
                 let (a, b) = (corners[k], corners[(k + 1) % 4]);
                 let steps = if cut { PIECES } else { 1 };
                 let on = |s: u32| {
                     let mix = |a: u32, b: u32| (a * (steps - s) + b * s) * PIECES / steps;
-                    index([x + mix(a[0], b[0]), z + mix(a[1], b[1])])
+                    index([fx + mix(a[0], b[0]), fz + mix(a[1], b[1])])
                 };
                 for s in 0..steps {
                     indices.extend([middle, on(s), on(s + 1)]);
                 }
             }
         }
-        ranges.insert(chunk, start..indices.len() as u32);
     }
-    (indices, ranges)
+    // (Only the corner of a neighbour may be cut, which it needn't meet.)
+    if !cut_here {
+        indices.clear();
+    }
+    indices
+}
+
+/// The cuts that reach each chunk or the quads round it.
+fn by_chunk(cuts: &[GroundCut], chunks_per_side: u32) -> BTreeMap<[u32; 2], Vec<GroundCut>> {
+    let mut chunks: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    let reach = ENDS + CHUNK_TILES as f32 / CHUNK_QUADS as f32 + 1.0 / PER_TILE as f32;
+    for cut in cuts {
+        let span = |axis: usize| {
+            let (a, b) = (cut.from[axis], cut.to[axis]);
+            let of = |v: f32| (v / CHUNK_TILES as f32).max(0.0) as u32;
+            of(a.min(b) - reach)..=of(a.max(b) + reach).min(chunks_per_side - 1)
+        };
+        for z in span(1) {
+            for x in span(0) {
+                chunks.entry([x, z]).or_default().push(*cut);
+            }
+        }
+    }
+    chunks
+}
+
+/// A chunk with a cut near it: the cuts, its indices (none if they all miss
+/// it), and where in the buffer those lie.
+struct CutChunk {
+    cuts: Vec<GroundCut>,
+    indices: Vec<u32>,
+    range: Range<u32>,
+}
+
+/// Bring `chunks` up to date with `cuts`: only a chunk whose own cuts have
+/// changed is meshed again, for a moat is dug a tile at a time.
+fn settle(chunks: &mut BTreeMap<[u32; 2], CutChunk>, cuts: &[GroundCut], chunks_per_side: u32) {
+    let mut old = std::mem::take(chunks);
+    let mut end = 0;
+    for (chunk, cuts) in by_chunk(cuts, chunks_per_side) {
+        let indices = match old.remove(&chunk) {
+            Some(was) if was.cuts == cuts => was.indices,
+            _ => mesh(&cuts, chunk, chunks_per_side),
+        };
+        let range = end..end + indices.len() as u32;
+        end = range.end;
+        let now = CutChunk {
+            cuts,
+            indices,
+            range,
+        };
+        chunks.insert(chunk, now);
+    }
 }
 
 /// The cuts in this map's ground.
@@ -188,7 +251,9 @@ fn mesh(cuts: &[GroundCut], chunks_per_side: u32) -> (Vec<u32>, BTreeMap<[u32; 2
 pub(crate) struct Cuts {
     now: Vec<GroundCut>,
     indices: Option<wgpu::Buffer>,
-    ranges: BTreeMap<[u32; 2], Range<u32>>,
+    chunks: BTreeMap<[u32; 2], CutChunk>,
+    /// How many chunks a side the map has that they are of.
+    across: u32,
 }
 
 impl Cuts {
@@ -201,20 +266,29 @@ impl Cuts {
         cuts: &[GroundCut],
         chunks_per_side: u32,
     ) -> bool {
-        if self.now == cuts {
+        if self.now == cuts && self.across == chunks_per_side {
             return false;
         }
+        if self.across != chunks_per_side {
+            self.chunks.clear();
+            self.across = chunks_per_side;
+        }
         self.now = cuts.to_vec();
-        let (indices, ranges) = mesh(cuts, chunks_per_side);
-        self.ranges = ranges;
-        self.indices = (!indices.is_empty()).then(|| {
+        settle(&mut self.chunks, cuts, chunks_per_side);
+        let size: u64 = (self.chunks.values())
+            .map(|c| size_of_val(&c.indices[..]) as u64)
+            .sum();
+        self.indices = (size > 0).then(|| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("cut ground"),
-                size: (indices.len() * 4) as u64,
+                size,
                 usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&indices));
+            for c in self.chunks.values().filter(|c| !c.indices.is_empty()) {
+                let at = u64::from(c.range.start) * 4;
+                queue.write_buffer(&buffer, at, bytemuck::cast_slice(&c.indices));
+            }
             buffer
         });
         true
@@ -240,7 +314,7 @@ impl Cuts {
 
     /// Whether this chunk has indices of its own.
     pub fn has(&self, chunk: [u32; 2]) -> bool {
-        self.ranges.contains_key(&chunk)
+        (self.chunks.get(&chunk)).is_some_and(|c| !c.indices.is_empty())
     }
 
     /// Draw `chunks`, whose instances start at `first`, with the terrain's
@@ -251,8 +325,8 @@ impl Cuts {
         };
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         for (at, &[x, z, _]) in (first..).zip(chunks) {
-            if let Some(range) = self.ranges.get(&[x, z]) {
-                pass.draw_indexed(range.clone(), 0, at..at + 1);
+            if let Some(c) = self.chunks.get(&[x, z]) {
+                pass.draw_indexed(c.range.clone(), 0, at..at + 1);
             }
         }
         chunks.len() as u32
@@ -265,6 +339,8 @@ impl Cuts {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     fn place(index: u32) -> [i64; 2] {
@@ -280,17 +356,21 @@ mod tests {
             from,
             to,
             open: [false; 2],
+            square: [false; 2],
         };
         let cuts = [
             line([28.5, 28.5], [36.5, 36.5]),
             line([0.5, 0.5], [0.5, 9.5]),
         ];
-        let (indices, ranges) = mesh(&cuts, 2);
-        assert_eq!(ranges.len(), 4);
-        for range in ranges.values() {
+        let mut chunks = BTreeMap::new();
+        settle(&mut chunks, &cuts, 2);
+        assert_eq!(chunks.len(), 4);
+        let side = i64::from(SIDE - 1);
+        let mut seams = BTreeSet::new();
+        for (chunk, CutChunk { indices, .. }) in &chunks {
             let mut twice = 0;
             let mut edges: BTreeMap<_, i32> = BTreeMap::new();
-            for t in indices[range.start as usize..range.end as usize].chunks(3) {
+            for t in indices.chunks(3) {
                 let [a, b, c] = [t[0], t[1], t[2]].map(place);
                 let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
                 assert!(area < 0, "faces down: {a:?} {b:?} {c:?}");
@@ -299,14 +379,22 @@ mod tests {
                     *edges.entry((from, to)).or_default() += 1;
                 }
             }
-            let side = i64::from(SIDE - 1);
             assert_eq!(twice, 2 * side * side, "covers the chunk once");
             // Every edge inside is shared, whole, by the triangle beyond it.
             for (&(from, to), &n) in &edges {
                 assert_eq!(n, 1);
                 let rim = (0..2).any(|k| from[k] == to[k] && (from[k] == 0 || from[k] == side));
                 assert!(rim || edges.contains_key(&(to, from)), "{from:?} {to:?}");
+                if !edges.contains_key(&(to, from)) {
+                    let whole = |p: [i64; 2]| [0, 1].map(|k| i64::from(chunk[k]) * side + p[k]);
+                    seams.insert((whole(from), whole(to)));
+                }
             }
+        }
+        // And every edge between two chunks is the same from both.
+        for &(from, to) in &seams {
+            let end = (0..2).any(|k| from[k] == to[k] && (from[k] == 0 || from[k] == 2 * side));
+            assert!(end || seams.contains(&(to, from)), "{from:?} {to:?}");
         }
     }
 
@@ -316,13 +404,16 @@ mod tests {
             from: [4.5, 4.5],
             to: [9.5, 4.5],
             open: [false, true],
+            square: [true, false],
         };
         let drop = |x, z| drop_at(cut.distance(x, z));
-        assert_eq!(drop(6.0, 4.5), STEPS as u32);
-        assert_eq!(drop(6.0, 4.1), STEPS as u32);
+        assert_eq!(drop(6.0, 4.5), STEPS as u8);
+        assert_eq!(drop(6.0, 4.1), STEPS as u8);
         assert_eq!(drop(6.0, 3.9), 0, "the left is a bank");
-        assert_eq!(drop(6.0, 5.0), STEPS as u32, "the right runs on");
+        assert_eq!(drop(6.0, 5.0), STEPS as u8, "the right runs on");
         assert_eq!(drop(10.2, 4.5), 0, "and it ends");
+        assert_eq!(drop(9.8, 4.5), STEPS as u8, "round");
+        assert_eq!((drop(4.5, 4.5), drop(4.4, 4.5)), (STEPS as u8, 0), "square");
     }
 
     #[test]
@@ -344,13 +435,39 @@ mod tests {
                     from: at(k),
                     to: at(k + 1),
                     open: [false; 2],
+                    square: [false; 2],
                 }
             })
             .collect();
-        let (indices, ranges) = mesh(&cuts, 8);
+        let mut chunks = BTreeMap::new();
+        settle(&mut chunks, &cuts, 8);
+        let end = chunks.values().last().unwrap().range.end as usize;
         // About 60,000 triangles more, for all of it.
-        let plain = ranges.len() * (CHUNK_QUADS * CHUNK_QUADS * 6) as usize;
-        assert!(indices.len() < plain * 3, "{} {plain}", indices.len());
+        let cut = chunks.values().filter(|c| !c.indices.is_empty()).count();
+        let plain = cut * (CHUNK_QUADS * CHUNK_QUADS * 6) as usize;
+        assert!(end < plain * 3, "{end} {plain}");
+
+        // Another tile dug leaves the chunks away from it as they were.
+        let mut more = cuts.clone();
+        more.push(GroundCut {
+            from: [40.0, 40.0],
+            to: [41.0, 40.0],
+            open: [false; 2],
+            square: [false; 2],
+        });
+        let before: BTreeMap<_, _> = (chunks.iter())
+            .map(|(&at, c)| (at, c.indices.as_ptr()))
+            .collect();
+        settle(&mut chunks, &more, 8);
+        let made: Vec<_> = (chunks.iter())
+            .filter(|(at, c)| before.get(*at) != Some(&c.indices.as_ptr()))
+            .map(|(&at, _)| at)
+            .collect();
+        assert_eq!(made, [[1, 1]]);
+        // And it is what cutting them all at once gives.
+        let mut afresh = BTreeMap::new();
+        settle(&mut afresh, &more, 8);
+        assert!((chunks.values().zip(afresh.values())).all(|(a, b)| a.indices == b.indices));
     }
 
     #[test]

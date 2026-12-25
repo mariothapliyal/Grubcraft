@@ -91,7 +91,7 @@ pub struct Tile<'a> {
 
 /// How much of a run's length a piece may come short by before it takes
 /// another run (as `buildings::SPOT_SLACK`).
-const SLACK: f32 = 0.15;
+pub(crate) const SLACK: f32 = 0.15;
 
 /// How much a tile's runs may come short by before a half run fills it out.
 const HALF_FROM: f32 = 0.25;
@@ -130,7 +130,7 @@ fn stand(wall: &str) -> Option<(f32, f32)> {
 
 /// The pack's name for `wall`'s look `look`: names hold 24 bytes, so the
 /// wall's is cut to make room (as `trial.py` cuts it).
-fn look_name(wall: &str, look: &str) -> String {
+pub(crate) fn look_name(wall: &str, look: &str) -> String {
     let room = NAME_BYTES - look.len() - 1;
     format!("{} {look}", wall[..wall.len().min(room)].trim_end())
 }
@@ -141,7 +141,7 @@ const NAME_BYTES: usize = 24;
 /// Below this share of its hit points a run shows cracked, broken, open and
 /// burnt, each where the kit has it.
 const CRACKED_BELOW: u32 = 75;
-const BROKEN_BELOW: u32 = 50;
+pub(crate) const BROKEN_BELOW: u32 = 50;
 const GAP_BELOW: u32 = 25;
 const BURNT_BELOW: u32 = 20;
 
@@ -312,6 +312,12 @@ impl WallKit {
         })
     }
 
+    /// Whether it takes fire: a log palisade does, stone, bone and crystal
+    /// only crack.
+    pub fn takes_fire(&self) -> bool {
+        self.burnt.is_some()
+    }
+
     /// The run model a finished wall tile shows (for its height).
     pub fn run(&self) -> usize {
         self.runs[0]
@@ -339,6 +345,7 @@ impl WallKit {
                 facing,
                 lift,
                 pitch: 0.0,
+                bend: None,
             });
         };
         let mut put = |model: Option<usize>, at: Vec2| {
@@ -347,7 +354,7 @@ impl WallKit {
             }
         };
         let half = t.dir * (t.len / 2.0);
-        let hp = s.hp * 100 / s.max_hp.max(1);
+        let hp = (crate::siege::health(s.hp, s.max_hp) * 100.0 + 0.001) as u32;
         let post = match self.worn {
             Some(worn) if s.finished() && hp < BROKEN_BELOW => Some(worn.post),
             _ => self.post,
@@ -479,7 +486,7 @@ fn forward(way: Vec2) -> bool {
 }
 
 /// A number below `n` that tile `tile` always gets for its `k`th piece.
-fn pick(tile: (i32, i32), k: usize, n: usize) -> usize {
+pub(crate) fn pick(tile: (i32, i32), k: usize, n: usize) -> usize {
     let mut h = (tile.0 as u32).wrapping_mul(0x9E37_79B1)
         ^ (tile.1 as u32).wrapping_mul(0x85EB_CA77)
         ^ (k as u32).wrapping_mul(0xC2B2_AE3D);

@@ -413,11 +413,8 @@ struct Options {
     check: bool,
     /// Bake or check the shared detail textures instead of a model pack.
     detail: bool,
-    terrain: bool,
-    /// The Ultra rock and bark kits (`--scenery-ultra`), the terrain mode's other pack.
-    scenery_ultra: bool,
-    /// The factions' ground kits (`--faction-ground`), a third pack of it.
-    faction_ground: bool,
+    /// The pack of ground kits to bake or check (one of `terrain::SETS`).
+    ground: Option<&'static terrain::Set>,
     /// The Ultra detail pack (`--detail-ultra`).
     detail_ultra: bool,
     /// The battle effects' sheets (`--effects`).
@@ -439,9 +436,7 @@ impl Options {
             report: false,
             check: false,
             detail: false,
-            terrain: false,
-            scenery_ultra: false,
-            faction_ground: false,
+            ground: None,
             detail_ultra: false,
             effects: false,
             portraits: false,
@@ -469,6 +464,10 @@ fn main() {
     let mut packs = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if let Some(&set) = terrain::SETS.iter().find(|s| s.flag == flag) {
+            opts.ground = Some(set);
+            continue;
+        }
         match flag.as_str() {
             "--report" => {
                 opts.report = true;
@@ -488,18 +487,6 @@ fn main() {
             }
             "--detail" => {
                 opts.detail = true;
-                continue;
-            }
-            "--terrain" => {
-                opts.terrain = true;
-                continue;
-            }
-            "--faction-ground" => {
-                opts.faction_ground = true;
-                continue;
-            }
-            "--scenery-ultra" => {
-                opts.scenery_ultra = true;
                 continue;
             }
             "--effects" => {
@@ -537,14 +524,10 @@ fn main() {
     if opts.detail && !out_given {
         opts.out = root.join("assets/detail.pak");
     }
-    if opts.terrain && !out_given {
-        opts.out = root.join(terrain::GROUND.default_out);
-    }
-    if opts.faction_ground && !out_given {
-        opts.out = root.join(terrain::FACTIONS.default_out);
-    }
-    if opts.scenery_ultra && !out_given {
-        opts.out = root.join(terrain::SCENERY.default_out);
+    if let Some(set) = opts.ground
+        && !out_given
+    {
+        opts.out = root.join(set.default_out);
     }
     if opts.effects && !out_given {
         opts.out = root.join(effects::DEFAULT_OUT);
@@ -553,14 +536,6 @@ fn main() {
         opts.out = root.join(detail_ultra::DEFAULT_OUT);
     }
     let detail_dir = opts.repo_src.join("detail");
-    let set = if opts.scenery_ultra {
-        &terrain::SCENERY
-    } else if opts.faction_ground {
-        &terrain::FACTIONS
-    } else {
-        &terrain::GROUND
-    };
-    let ground = opts.terrain || opts.scenery_ultra || opts.faction_ground;
     if opts.portraits && !out_given {
         opts.out = root.join("assets/portraits.png");
     }
@@ -585,10 +560,13 @@ fn main() {
         detail_ultra::check(&opts.shared, &opts.repo_src, &opts.out)
     } else if opts.detail_ultra {
         detail_ultra::run(&opts.shared, &opts.repo_src, &opts.out)
-    } else if ground && opts.check {
-        terrain::check(&opts.shared, &opts.repo_src, &opts.out, set)
-    } else if ground {
-        terrain::run(&opts.shared, &opts.repo_src, &opts.out, set)
+    } else if let Some(set) = opts.ground {
+        let go = if opts.check {
+            terrain::check
+        } else {
+            terrain::run
+        };
+        go(&opts.shared, &opts.repo_src, &opts.out, set)
     } else if opts.detail && opts.check {
         detail::check(&detail_dir, &opts.out)
     } else if opts.detail {

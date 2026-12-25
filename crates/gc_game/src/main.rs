@@ -181,8 +181,9 @@ mod atmosphere;
 #[cfg(test)]
 mod balance_gate;
 mod bound_keys;
-mod bridge_deck;
+mod bridge_fall;
 mod bridge_kit;
+mod bridge_span;
 mod buildings;
 mod camera;
 mod camp_marks;
@@ -209,6 +210,7 @@ mod dam_kit;
 mod data;
 mod dev_views;
 mod director;
+mod ditch_kit;
 mod draw_buildings;
 mod draw_field;
 mod draw_life;
@@ -301,6 +303,8 @@ mod match_kit;
 mod mechanics_data;
 #[cfg(test)]
 mod mercenaries_golden;
+#[cfg(test)]
+mod moat_scene;
 mod models;
 mod motion;
 mod moves;
@@ -342,6 +346,7 @@ mod siege_plan;
 mod siege_ui;
 mod site_marks;
 mod site_ui;
+mod skin;
 mod sky_news;
 mod sounds;
 #[cfg(test)]
@@ -357,6 +362,7 @@ mod viewer;
 mod wall_kit;
 mod wall_lines;
 mod wall_tool;
+mod wreck;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -496,7 +502,7 @@ fn mid_of(pos: Vec2, facing: Vec2, flag: [f32; 3]) -> Vec2 {
 /// Gives the flag's middle and how high its foot is lifted, to mark it.
 fn push_standard(
     instances: &mut Vec<BoxInstance>,
-    stand: Option<(&mut Art, usize, f32)>,
+    stand: Option<(&mut Art, usize, f32, f32)>,
     pos: Vec2,
     facing: Vec2,
     pole: [f32; 3],
@@ -505,15 +511,16 @@ fn push_standard(
 ) -> (Vec2, f32) {
     let mid = mid_of(pos, facing, flag);
     let lift = pole[1] - flag[1];
-    if let Some((art, model, ground)) = stand {
+    if let Some((art, model, ground, lift)) = stand {
         let prop = props::Prop {
             facing,
             scale: pole[1] / props::STANDARD_POLE,
             color,
+            lift,
             ..props::Prop::at(pos)
         };
         if props::put(art, model, prop, ground) {
-            return (mid, lift);
+            return (mid, pole[1] - flag[1]);
         }
     }
     instances.push(BoxInstance {
@@ -702,6 +709,11 @@ const BANNER_SIZE: [f32; 3] = [0.12, 0.8, 0.7];
 /// The flag over a regiment of yours that no enemy can see
 /// (docs/20-ambushes.md): moss green, above the treetops.
 const HIDDEN_FLAG: [f32; 3] = [0.9, 0.5, 0.12];
+/// The moss of a standard's cloth, duller than the plain flag's: the cloth
+/// is far bigger. In grass, with no treetops to clear, it stands this much as
+/// high.
+const HIDDEN_CLOTH: [u8; 3] = [82, 120, 58];
+const HIDDEN_IN_GRASS: f32 = 0.6;
 /// A regiment's burning torches (picture only): one warm light over the
 /// block, `TORCH_LIGHT_HEIGHT` tiles up, reaching `TORCH_LIGHT_RADIUS` (what
 /// the simulation's torchlight reveals is 10 tiles from the block's edge; the
@@ -961,7 +973,7 @@ struct Running {
     bridge_scene: Option<(u8, [Vec2; 2])>,
     /// How high every bridge's deck is drawn, worked out again only when a
     /// bridge tile is added or lost.
-    decks: bridge_deck::Decks,
+    decks: bridge_span::Decks,
     /// Where each dam tile lies in its dam (see [`dam_kit`]).
     dam_layout: dam_kit::DamLayout,
     /// The rows of the Siege's ramps and how far each is built (see
@@ -976,6 +988,8 @@ struct Running {
     wall_lines: wall_lines::WallLines,
     wall_anchors: wall_lines::Anchors,
     wall_lines_key: u64,
+    /// The moats dug and the banks thrown up (see [`ditch_kit`]).
+    ditches: ditch_kit::Ditches,
     /// Soldier models; None if the embedded pack failed to load (boxes then).
     art: Option<Art>,
     viewer_entries: Option<viewer::Entries>,
@@ -1222,6 +1236,8 @@ struct Running {
     debris_told: Option<u32>,
     /// The tick the news last told of debris jamming on our bridges.
     jam_told: Option<u32>,
+    /// The tick the news last told of the river ice breaking under troops.
+    ice_told: Option<u32>,
     /// The game data's short hash, for replays.
     data_hash: u64,
     quit: bool,
@@ -1582,7 +1598,8 @@ impl Running {
     /// down; a frame later than that starts the count again from now.
     fn next_frame_due(&self, now: Instant) -> Option<Instant> {
         let (cap, held) = self.frame_rate();
-        if cap == 0 || held || self.opts_gpu_times {
+        // (A film's clock runs ahead of the wall's: it would wait for it.)
+        if cap == 0 || held || self.opts_gpu_times || dev_views::filming() {
             return None;
         }
         let period = Duration::from_secs(1) / cap;
@@ -1843,6 +1860,7 @@ impl Running {
         let viewing = self.viewer.is_some() || self.loading.is_some();
         if !viewing {
             self.settle_wall_lines();
+            self.settle_ditches();
             self.push_placement_ghost();
             self.push_building_ghost();
             self.push_wall_ghost();
@@ -1943,20 +1961,35 @@ impl Running {
         // an empty list.
         let terrain = self.world.terrain();
         let (decks, hm) = (&self.decks, &self.heightmap);
-        let dams = &self.dam_layout;
+        let (dams, ditches) = (&self.dam_layout, &self.ditches);
+        let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
-                return 0.0;
+                // On an earth bank, or down in a ditch: both slope.
+                let lift = ditches.stand(p);
+                return puppets::Footing {
+                    lift,
+                    joined: lift != 0.0,
+                    ..puppets::Footing::ground(p)
+                };
             }
             // A dam's walkway stands on the river line plane the dam is
             // drawn on (the surface), not the deck height of a bridge.
             if dams.has_at(p) {
-                return dam_kit::DAM_TOP + hm.surface_at(p.x, p.y) - hm.drawn_height(p.x, p.y);
+                let up = hm.surface_at(p.x, p.y) - hm.drawn_height(p.x, p.y);
+                return puppets::Footing {
+                    lift: dam_kit::DAM_TOP + up,
+                    ..puppets::Footing::ground(p)
+                };
             }
-            let raise = decks
-                .floor_at(p)
-                .map_or(0.0, |f| f - hm.drawn_height(p.x, p.y));
-            raise + buildings::DECK_TOP
+            match decks.footing(p, || wet(p)) {
+                Some((at, top)) => puppets::Footing {
+                    at,
+                    lift: top - hm.drawn_height(at.x, at.y),
+                    joined: true,
+                },
+                None => puppets::Footing::ground(p),
+            }
         };
         // Footsteps and wear follow the effects clock: none behind the menu
         // or while it stands still.
@@ -1995,6 +2028,7 @@ impl Running {
             let (width, depth) = (fx_to_f32(size.0), fx_to_f32(size.1));
             // Marks of a regiment on a wall sit on the wall top.
             let up = self.mark_lift(&r);
+            let marks = self.instances.len();
             // No plate under the regiment we ride with: the eye is inside it
             // and the plate would fill the view.
             if seen
@@ -2136,8 +2170,12 @@ impl Running {
                 (buildings::Aura::Acid, u16::from(r.acid)),
                 (buildings::Aura::Spores, u16::from(r.spored)),
             ];
+            // A worker is no block to frame: a town of them hurried would be a
+            // heap of squares. What harms one still shows.
+            let worker = self.world.is_worker(r.handle);
             for (aura, left) in auras {
-                if left == 0 {
+                let harms = matches!(aura, buildings::Aura::Acid | buildings::Aura::Spores);
+                if left == 0 || (worker && !harms) {
                     continue;
                 }
                 buildings::push_regiment_aura(
@@ -2149,16 +2187,63 @@ impl Running {
                     &mut self.instances,
                 );
             }
+            // Over a bridge what flies above them flies as far above the deck.
+            let raised = if r.on_wall {
+                0.0
+            } else {
+                decks.raise(pos, hm.drawn_height(pos.x, pos.y))
+            };
+            if !r.on_wall {
+                decks.carry(
+                    &mut self.instances,
+                    marks,
+                    &|p| hm.drawn_height(p.x, p.y),
+                    &wet,
+                );
+            }
             // Your regiments that no enemy can see carry a moss-green flag
             // above the treetops.
-            if !self.world.hostile(viewer, r.owner) && self.world.hidden(r.handle) {
-                self.instances.push(BoxInstance {
-                    pos: pos.to_array(),
-                    facing: facing.to_array(),
-                    size: HIDDEN_FLAG.map(|v| v * zoom),
-                    color: HIDDEN_COLOR,
-                    lift: HIDDEN_LIFT * zoom,
+            // (Workers do without, as with the morale banner below: a dozen of
+            // them cutting wood would be a dozen flags.)
+            if !self.world.hostile(viewer, r.owner)
+                && !self.world.is_worker(r.handle)
+                && self.world.hidden(r.handle)
+            {
+                let [wide, high, thick] = HIDDEN_FLAG.map(|v| v * zoom);
+                let lift = HIDDEN_LIFT * zoom;
+                let faction = self.units.factions.get(usize::from(r.unit));
+                let ground = self.heightmap.drawn_height(pos.x, pos.y);
+                // The faction's own standard in moss, where it has a model.
+                let planted = faction.is_some_and(|f| {
+                    let Some(art) = self.art.as_mut() else {
+                        return false;
+                    };
+                    let Some(model) = art.props.standards[f.index()] else {
+                        return false;
+                    };
+                    let wooded = matches!(
+                        (self.world.terrain()).growth(pos.x as i32, pos.y as i32),
+                        Growth::Woods | Growth::Thicket
+                    );
+                    let short = if wooded { 1.0 } else { HIDDEN_IN_GRASS };
+                    let prop = props::Prop {
+                        facing,
+                        scale: short * (lift + high) / props::STANDARD_POLE,
+                        color: HIDDEN_CLOTH,
+                        lift: raised,
+                        ..props::Prop::at(pos)
+                    };
+                    props::put(art, model, prop, ground)
                 });
+                if !planted {
+                    self.instances.push(BoxInstance {
+                        pos: pos.to_array(),
+                        facing: facing.to_array(),
+                        size: [wide, high, thick],
+                        color: HIDDEN_COLOR,
+                        lift: lift + raised,
+                    });
+                }
             }
             let blink = self.started.elapsed().as_millis() % 600 < 300;
             // Workers carry no morale banner: they never rout and are not in
@@ -2177,6 +2262,7 @@ impl Running {
             if self.commander {
                 // One block per regiment with a tall banner: the flag shows
                 // the team, or the morale colour when shaken.
+                let first = self.instances.len();
                 let shade = if selected { 255 } else { 210 };
                 let tint = |c: u8| (u32::from(c) * shade / 255) as u8;
                 self.instances.push(BoxInstance {
@@ -2201,7 +2287,7 @@ impl Running {
                 let stand = faction.and_then(|f| {
                     let art = self.art.as_mut()?;
                     let model = art.props.standards[f.index()]?;
-                    Some((art, model, ground))
+                    Some((art, model, ground, raised))
                 });
                 // A model's cloth takes the colour only in part, so a
                 // strip of it flies above as well.
@@ -2226,6 +2312,9 @@ impl Running {
                 if self.menu.settings().high_contrast_banners {
                     push_edges(&mut self.instances, mid, facing, size, lift);
                 }
+                for mark in &mut self.instances[first..] {
+                    mark.lift += raised;
+                }
                 // Keep the puppets marching (and falling) out of sight.
                 self.puppets.update_on(
                     &block,
@@ -2243,7 +2332,7 @@ impl Running {
                     facing: facing.to_array(),
                     size: BANNER_SIZE,
                     color,
-                    lift: BANNER_LIFT + up,
+                    lift: BANNER_LIFT + up + raised,
                 });
             }
             // A cocooned regiment is drawn as sacs, not its model.
@@ -2266,6 +2355,7 @@ impl Running {
             if let (Some(model), Some(art)) = (model, self.art.as_mut()) {
                 let (view, body) = (art.view, art.sizes[model]);
                 let buckets = &mut art.buckets;
+                let dress = &art.dress;
                 let heightmap = &self.heightmap;
                 let clips = &art.clips;
                 let time = self.puppets.time();
@@ -2328,6 +2418,8 @@ impl Running {
                     }
                 }
                 let dirt = self.aftermath.dirt(r.handle);
+                let engine = (self.units.breakers.get(usize::from(r.unit)))
+                    .is_some_and(|b| *b != gc_sim::structures::Breaker::Regiment);
                 // Soldiers at a building they attack face it: blades close
                 // up to the wall and swing at it, archers shoot.
                 let siege = &mut self.siege;
@@ -2347,6 +2439,8 @@ impl Running {
                     .map_or(0.0, |t| {
                         RAM_DRAW * (t.min(1.0) * std::f32::consts::PI).sin()
                     });
+                // An engine is long: its nose comes to the wall, not its middle.
+                let front = if engine { art.fronts[model] } else { 0.0 };
                 if let Some(w) = wall {
                     siege.untouch(r.handle, w.handle);
                 }
@@ -2400,7 +2494,8 @@ impl Running {
                         let mut battering = None;
                         if let Some(w) = wall.filter(|_| s.fight.is_none() && s.speed <= 0.6) {
                             if melee && lean > 0.0 {
-                                let stand = siege::stand_at(&w, s.pos, s.facing, lean, draw_back);
+                                let stand =
+                                    siege.stand_at(&w, s.pos, s.facing, lean, front, draw_back);
                                 (s.pos, s.facing) = (stand.pos, stand.facing);
                                 if let Some(near) = stand.swing {
                                     battering = Some(near);
@@ -2416,7 +2511,15 @@ impl Running {
                             return;
                         };
                         let toward = if s.backing { -s.facing } else { s.facing };
-                        effects.footstep(fx_dt, at, toward, s.speed, |p| {
+                        // Beside a deck tile he is at the bridge's rail, over
+                        // the water: he stirs neither it nor its bed.
+                        let decked = |o: Vec2| walked.on_deck(fx_vec(s.pos + o * 0.7));
+                        let at_rail = !decked(Vec2::ZERO)
+                            && [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+                                .into_iter()
+                                .any(decked);
+                        let speed = if at_rail { 0.0 } else { s.speed };
+                        effects.footstep(fx_dt, at, toward, speed, |p| {
                             let dry =
                                 walked.frozen() || walked.on_deck(fx_vec(Vec2::new(p.x, p.z)));
                             if dry {
@@ -2435,6 +2538,7 @@ impl Running {
                         }
                         let look = models::look(s.look);
                         let ([wr, wg, wb], tone) = aftermath::worn([cr, cg, cb], look.tone, dirt);
+                        let tone = models::tone_of(tone, engine);
                         // The rate keeps loops out of step; blows are timed by
                         // their own progress, so it leaves fights alone.
                         let seconds = time * look.rate + s.phase * 4.0;
@@ -2507,7 +2611,7 @@ impl Running {
                             ([wr, wg, wb, tone], look.scale)
                         };
                         buckets.push(
-                            model,
+                            art::dressed(dress, model, s.look),
                             spot,
                             SoldierInstance {
                                 pos: s.pos.to_array(),
@@ -2773,6 +2877,7 @@ impl Running {
             // How far the view is from what it looks at, in tiles: the rain
             // the particles draw thins out with it, the veils take over.
             zoom: view_distance,
+            eye: self.eye_height(),
             ride: self.ride.is_some(),
         });
         // The Graphics preset's share of the looks that cost more (the
@@ -2796,6 +2901,9 @@ impl Running {
         let sheets = self.renderer.effect_sheets();
         self.effects.set_sheets(sheets);
         self.siege.set_sheets(sheets);
+        if let Some(art) = &self.art {
+            self.siege.set_skins(art.skins.clone());
+        }
         self.renderer
             .set_full_blood(self.menu.settings().full_blood);
 
@@ -2865,7 +2973,13 @@ impl Running {
                 view_focus,
                 view_distance,
                 sun,
-                density,
+                // Rain and snow beat them out of the air.
+                match self.atmosphere.weather() {
+                    (gc_render::Weather::Rain | gc_render::Weather::Snow, share) => {
+                        density * (1.0 - share)
+                    }
+                    _ => density,
+                },
                 &self.heightmap,
                 |tile| reveal || fog.sees_tile(tile),
                 &mut self.effects,
@@ -2939,8 +3053,11 @@ impl Running {
                     // Forge sparks, and lanterns on the gates and towers of the
                     // viewer's own walled town (an enemy's ring is not for
                     // them to see closed).
-                    let walled = (reveal || look.owner == self.sandbox.side)
-                        && self.world.walled_town(look.owner);
+                    // The realistic look lights every gate and tower, which
+                    // tells nothing.
+                    let walled = gc_render::Renderer::realistic()
+                        || (reveal || look.owner == self.sandbox.side)
+                            && self.world.walled_town(look.owner);
                     ambient::town::emit(
                         look,
                         walled,
@@ -3140,7 +3257,17 @@ impl Running {
                 self.effects.mist(
                     dt.as_secs_f32() * fx_speed,
                     density,
-                    (self.atmosphere.mist(), MIST_TINT, wind),
+                    // The realistic look's own mist (weather.wgsl) lies on the
+                    // water already, without puffs that the banks cut.
+                    (
+                        if gc_render::Renderer::realistic() {
+                            0.0
+                        } else {
+                            self.atmosphere.mist()
+                        },
+                        MIST_TINT,
+                        wind,
+                    ),
                     (view_focus, view_distance, Vec2::new(eye.x, eye.z)),
                     |p| heightmap.surface_at(p.x, p.y),
                     |p| {

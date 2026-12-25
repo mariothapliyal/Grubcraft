@@ -14,6 +14,7 @@
 //! - nothing here lights anything: the ground is still lit once a pixel, by
 //!   `light_ground`.
 
+use std::fmt::Write as _;
 use std::sync::RwLock;
 
 use gc_assets::ground::{EXTRA_LAYERS, FACTION_LAYERS, Ground, GroundMaterial, LAYERS};
@@ -42,6 +43,23 @@ pub(crate) fn pack() -> Option<Ground<'static>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The kits, as the pack names them; the shader's `FG_` and the name in
+/// capitals is a kit's layer.
+const KITS: [&str; FACTION_LAYERS] = [
+    "clans_yard",
+    "clans_paving",
+    "clans_plot",
+    "brood_flesh",
+    "brood_resin",
+    "brood_edge",
+    "concord_ash",
+    "concord_slabs",
+    "concord_bones",
+    "choir_frost",
+    "choir_plates",
+    "choir_shards",
+];
+
 /// What is replaced in the Ultra world shader, each once.
 const SWAPS: [(&str, &str); 3] = [
     // The ground under a land that hides it.
@@ -62,10 +80,20 @@ const SWAPS: [(&str, &str); 3] = [
 /// `world` (the whole Ultra world shader, with the table of `materials` in
 /// front) with the factions' ground in it, where `materials` has theirs.
 pub(crate) fn hook(world: String, materials: &[GroundMaterial]) -> Result<String, String> {
-    if materials.len() < FIRST + FACTION_LAYERS {
+    let own = materials.get(FIRST..).unwrap_or_default();
+    if own.is_empty() {
         return Ok(world);
     }
     let mut out = world;
+    for kit in KITS {
+        let at = own.iter().position(|m| m.name_str() == kit);
+        let layer = FIRST + at.ok_or_else(|| format!("the factions' ground has no {kit}"))?;
+        let _ = write!(
+            out,
+            "\nconst FG_{}: i32 = {layer};",
+            kit.to_ascii_uppercase()
+        );
+    }
     for (from, to) in SWAPS {
         let count = out.matches(from).count();
         if count != 1 {
@@ -80,7 +108,7 @@ pub(crate) fn hook(world: String, materials: &[GroundMaterial]) -> Result<String
         include_str!("shaders/faction_ground.wgsl"),
     )
     .replace("\r\n", "\n");
-    Ok(format!("{out}\nconst FG_FIRST: i32 = {FIRST};\n{own}"))
+    Ok(format!("{out}\n{own}"))
 }
 
 #[cfg(test)]
@@ -91,7 +119,10 @@ mod tests {
 
     #[test]
     fn the_hooked_shader_is_valid() {
-        let materials = vec![GroundMaterial::zeroed(); FIRST + FACTION_LAYERS];
+        let mut materials = vec![GroundMaterial::zeroed(); FIRST + FACTION_LAYERS];
+        for (m, kit) in materials[FIRST..].iter_mut().zip(KITS) {
+            m.name = GroundMaterial::name_bytes(kit);
+        }
         // `world_source` ends in `hook`.
         let source = crate::ground_ultra::world_source(&materials).expect("the swaps are found");
         assert!(source.contains("fn fg_land("));

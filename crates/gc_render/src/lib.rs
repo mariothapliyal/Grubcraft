@@ -13,6 +13,7 @@
 use gc_platform::logln;
 
 mod baked;
+mod bridge_bend;
 mod budget;
 mod contact;
 mod covered;
@@ -101,6 +102,7 @@ const CHUNK_INSTANCE_BYTES: u64 = 12;
 /// Fixed capacity of the box instance buffer (soldiers and markers); never reallocated.
 pub const MAX_BOX_INSTANCES: usize = 65_536;
 pub use baked::BakedTerrain;
+pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
 pub use faction_ground::set_faction_ground;
@@ -128,7 +130,7 @@ pub use scenery::{MAX_SCENERY_INSTANCES, SceneryBatch, SceneryInstance, surface_
 pub use soldiers::{
     BEACON_HIGHLIGHT, Budgeted, FEET_AS_POSED, GHOST_HIGHLIGHT, LAYER_ADDITIVE, MAX_JOBS,
     MAX_SOLDIER_INSTANCES, POSE_LAYERS, PoseLayer, SHADOW_MIN_LOD, SoldierBatch, SoldierInstance,
-    TONE_NEUTRAL, measure_budget, pitch_bytes,
+    TONE_ENGINE, TONE_NEUTRAL, measure_budget, pitch_bytes,
 };
 pub use still::{STILL_CACHE_BYTES, STILL_CACHE_BYTES_BATTERY};
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -833,6 +835,7 @@ pub struct Renderer {
     /// The ground cut away under dug channels (ground_cut.rs).
     cuts: ground_cut::Cuts,
     water_ground: Option<water::WaterGround>,
+    water_said: water::WaterSaid,
     other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
@@ -1693,38 +1696,7 @@ impl Renderer {
         let block = |color, entry| make_block_pipeline(&device, &layout, &shader, color, entry);
         let block_pipeline = block(Target::Color(hdr_target, "fs_block"), "vs_block");
         let block_shadow_pipeline = block(Target::Shadow, "vs_block_shadow");
-        // The sky: one triangle at the far plane, drawn after everything else.
-        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("sky"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_sky"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: hdr_target.multisample(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_sky"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: hdr_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let sky_pipeline = make_sky_pipeline(&device, &layout, &shader, hdr_target);
 
         let mask = covered::Mask::new(&device, hdr_target);
         let mut soldiers =
@@ -1901,6 +1873,7 @@ impl Renderer {
             water: None,
             cuts: ground_cut::Cuts::default(),
             water_ground: None,
+            water_said: Default::default(),
             other_failed: false,
             detail_pack: None,
             soldier_ultra_failed: false,
@@ -2061,6 +2034,7 @@ impl Renderer {
             Ok(mut w) => {
                 if let Some(ground) = &self.water_ground {
                     w.set_map(&self.device, &self.queue, ground);
+                    w.catch_up(&self.queue, &self.water_said);
                 }
                 self.water = Some(w);
             }
@@ -2071,6 +2045,7 @@ impl Renderer {
     /// How far each river tile's water runs below its level, a byte a tile as
     /// [`Renderer::set_river_water`]'s are; `None` for none.
     pub fn set_river_low(&mut self, values: Option<&[u8]>) {
+        self.water_said.low = values.map(<[u8]>::to_vec);
         if let Some(w) = &mut self.water {
             w.set_low(&self.queue, values);
         }
@@ -2078,16 +2053,27 @@ impl Renderer {
 
     /// The ice on each tile's water and the holes in it; `None` for none.
     pub fn set_water_tiles(&mut self, tiles: Option<&[WaterTile]>) {
+        self.water_said.tiles = tiles.map(<[WaterTile]>::to_vec);
         if let Some(w) = &mut self.water {
             w.set_tiles(&self.queue, tiles);
         }
     }
 
-    /// The dug channels that hold water now.
+    /// The dug channels that hold water now. Cheap when nothing changed.
     pub fn set_channels(&mut self, channels: &[ChannelWater]) {
+        if self.water_said.channels == channels {
+            return;
+        }
+        self.water_said.channels = channels.to_vec();
         if let Some(w) = &mut self.water {
             w.set_channels(&self.queue, channels);
         }
+    }
+
+    /// Whether the water of [`Renderer::set_channels`] is drawn, on this
+    /// tier.
+    pub fn draws_channels(&self) -> bool {
+        self.water.is_some() && self.quality.tier != Tier::Standard
     }
 
     /// The ditches the ground is cut away for, all of them each time: the
@@ -2774,6 +2760,7 @@ impl Renderer {
     pub fn set_terrain(&mut self, mut t: BakedTerrain) {
         let tiles = t.tiles;
         self.water_ground = t.water.take();
+        self.water_said = Default::default();
         self.cuts = ground_cut::Cuts::default();
         if let (Some(w), Some(ground)) = (&mut self.water, &self.water_ground) {
             w.set_map(&self.device, &self.queue, ground);
@@ -3382,6 +3369,7 @@ impl Renderer {
         let Some(terrain) = &mut self.terrain else {
             return;
         };
+        self.water_said.rise = values.map(<[u8]>::to_vec);
         if let Some(w) = &mut self.water
             && (values.is_some() || terrain.rivered)
         {
@@ -3600,8 +3588,8 @@ impl Renderer {
         self.trample_gate = self.quality.trample_gate();
         let mut globals = Globals {
             view_proj: drawn_view.to_cols_array_2d(),
-            camera_pos: frame.camera_pos.extend(1.0).to_array(),
-            sun_dir: sun.extend(0.0).to_array(),
+            camera_pos: frame.camera_pos.extend(self.air.rain).to_array(),
+            sun_dir: sun.extend(look.moonlit()).to_array(),
             map: [
                 terrain.samples_per_tile as f32,
                 terrain.max_height,
@@ -3980,17 +3968,25 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        self.weather.draw(
-            &self.queue,
-            &mut encoder,
-            &look,
-            frame.time_seconds,
-            self.wind,
-        );
         // Taken out for the frame, so the passes below can write to it.
         let mut timer = if self.timing { self.timer.take() } else { None };
         if let Some(t) = &mut timer {
             t.begin();
+        }
+        // Only High's text reads the sky's pictures (`other` below is the
+        // text the first pipelines were not made from).
+        let other_text = self.other.is_some() && self.wants_other();
+        if other_text == self.first_high {
+            self.weather.rest();
+        } else {
+            self.weather.draw(
+                &self.queue,
+                &mut encoder,
+                &look,
+                frame.time_seconds,
+                self.wind,
+                timer.as_mut(),
+            );
         }
         let mut draw_calls = 0;
         let draw_boxes = |pass: &mut wgpu::RenderPass<'_>, pipeline| {
@@ -4272,7 +4268,7 @@ impl Renderer {
             }
             split(&mut pass, "world/water");
             // The sky last, at the far plane: only pixels nothing covered.
-            pass.set_pipeline(&self.sky_pipeline);
+            pass.set_pipeline(other.map_or(&self.sky_pipeline, |o| &o.sky));
             pass.draw(0..3, 0..1);
             draw_calls += 1;
             split(&mut pass, "world/boxes+sky");
@@ -4549,6 +4545,46 @@ impl<'a> Target<'a> {
             Target::Shadow => ([None], None),
         }
     }
+}
+
+/// The sky: one triangle at the far plane, drawn after everything else.
+pub(crate) fn make_sky_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    hdr: Hdr,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sky"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_sky"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: hdr.multisample(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_sky"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: hdr.format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// The pipeline that draws the boxes: `entry` is the vertex shader, `color`
@@ -5529,6 +5565,13 @@ mod tests {
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         sources.push(plants::shader_source());
+        sources.push(water::source().expect("the Ultra text"));
+        // The realistic look's weather, on High and on Ultra, and its sky.
+        let weather = weather::apply(&rock::world_body(true)).expect("the weather goes in");
+        let ultra = shadow_ultra::apply(&weather).expect("the Ultra shadows still splice in");
+        sources.push(rock::world_head() + &weather);
+        sources.push(rock::world_head() + &ultra);
+        sources.push(weather::sky_source());
         for high in [false, true] {
             let world = rock::world_source_for(high);
             sources.push(soldiers::split_wide(&world, &[9, 14, 24, 25, 26, 27]));

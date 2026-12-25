@@ -13,6 +13,7 @@
 //! collapse, arrows stuck in a wall and the heaps of rubble are boxes.
 
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 
 use gc_data::Faction;
 use gc_render::{BoxInstance, Effects, GHOST, ICHOR, Particle, StampKind};
@@ -23,6 +24,7 @@ use glam::{Vec2, Vec3};
 use crate::art::Art;
 use crate::field::{ARROW_COLOR, ARROW_SIZE, ARROWS_PER_VOLLEY};
 use crate::props::{self, Prop};
+use crate::skin::Skins;
 
 /// Chunks, shots in the air and arrows stuck in walls at once, at most:
 /// when full, a new one takes the place of one at random.
@@ -31,6 +33,10 @@ const MAX_SHOTS: usize = 256;
 const MAX_STUCK: usize = 192;
 /// Fallen buildings sinking or lying in rubble at once, at most.
 const MAX_FALLS: usize = 48;
+/// A piece of a bridge falls with a tile of it that came down at most this
+/// long ago, in seconds, and this far off, in tiles (an arch spans several).
+const SPAN_FELL: f32 = 3.0;
+const SPAN_NEAR: f32 = 2.5;
 /// Wall points kept per regiment, where its soldiers last swung.
 const TOUCHES: usize = 6;
 
@@ -61,6 +67,8 @@ const SINK_FROM: f32 = TOPPLE_SHARE * 0.9;
 const RUBBLE_SECONDS: f32 = 90.0;
 const SMOULDER_SECONDS: f32 = 25.0;
 const RUBBLE_SINK: f32 = 6.0;
+/// Chip models drawn for each box of rubble, where the pack has them.
+const RUBBLE_CHIPS: usize = 2;
 /// A regiment that loosed at a building this recently is still shooting.
 const SHOOTING_SECONDS: f32 = 1.2;
 /// Dust thrown up by a building going down, in puffs a second.
@@ -82,6 +90,13 @@ const MEND_COLOUR: [u8; 3] = [200, 255, 225];
 /// second; how near it they stand to swing, and how far at most they step
 /// up to it on screen.
 const LEAN_RATE: f32 = 2.5;
+/// How high a ram's head swings, and how steeply a shot comes down on a
+/// building, in tiles a tile.
+const RAM_HEIGHT: f32 = 0.55;
+const SHOT_DROP: f32 = 0.25;
+/// How much of an arrow in a wall shows, and how far its head is down.
+const ARROW_OUT: f32 = 0.75;
+const ARROW_DOWN: f32 = 0.25;
 const WALL_GAP: f32 = 0.5;
 const WALL_STEP: f32 = 2.4;
 /// Below these shares of its hit points a building smokes, and burns.
@@ -100,9 +115,14 @@ fn hurt_knob() -> f32 {
     })
 }
 
+/// The share of its hit points a building shows it has left (1 when whole).
+pub fn health(hp: u32, max_hp: u32) -> f32 {
+    (hp as f32 / max_hp.max(1) as f32).min(hurt_knob())
+}
+
 /// Whether a building with `hp` of `max_hp` is badly enough hurt to burn.
 pub fn burns(hp: u32, max_hp: u32) -> bool {
-    (hp as f32) < BURNS_BELOW * max_hp as f32
+    health(hp, max_hp) < BURNS_BELOW
 }
 /// How far a burning building's light reaches past its walls, in tiles.
 const FIRE_LIGHT_REACH: f32 = 5.0;
@@ -262,6 +282,7 @@ pub fn stuff(faction: Option<Faction>, armour: Armour) -> Stuff {
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
     pub handle: StructureHandle,
+    pub building: gc_sim::BuildingId,
     /// The corners of its walls on the map, in tiles.
     pub min: Vec2,
     pub max: Vec2,
@@ -285,6 +306,8 @@ pub struct Look {
     /// Share of its hit points left, as the damage shows (1 while it goes
     /// up: it has few hit points yet, and doesn't smoke for it).
     pub hp: f32,
+    /// Whether it smokes and burns when hurt (a stone wall only cracks).
+    pub takes_fire: bool,
     /// What it is in the life of a town: a forge, a store, a gate, a tower
     /// (see [`crate::ambient::town`]).
     pub part: crate::ambient::town::Part,
@@ -371,22 +394,6 @@ pub struct Stand {
     pub swing: Option<Vec2>,
 }
 
-/// A soldier of a melee regiment at `wall`, standing at `pos` as his
-/// regiment places him: he steps up to the wall as far as `lean` (0 to 1)
-/// has his rank closed, less `draw_back` (a ram between blows), and faces
-/// it. The front rank reaches it and swings; those behind wait.
-pub fn stand_at(wall: &Look, pos: Vec2, facing: Vec2, lean: f32, draw_back: f32) -> Stand {
-    let near = wall.nearest(pos);
-    let to = (near - pos).normalize_or(facing);
-    let gap = pos.distance(near);
-    let step = (gap - WALL_GAP).clamp(0.0, WALL_STEP) * lean;
-    Stand {
-        pos: pos + to * (step - draw_back),
-        facing: to,
-        swing: (gap - step <= WALL_GAP + 0.4).then_some(near),
-    }
-}
-
 /// A colour without its glow.
 fn rgb([r, g, b, _]: [u8; 4]) -> [u8; 3] {
     [r, g, b]
@@ -423,39 +430,42 @@ struct Stuck {
     born: f32,
 }
 
+/// Where the arrows of a volley land, and how high.
+type Ends = [(Vec2, f32); ARROWS_PER_VOLLEY];
+
 #[derive(Clone, Copy, Debug)]
 struct Shot {
     structure: StructureHandle,
     kind: Kind,
     from: Vec2,
     from_y: f32,
-    to: Vec2,
-    to_y: f32,
-    /// From `from` to `to`, and across it, for spreading a volley.
-    dir: Vec2,
+    /// Where each arrow of it lands, or its one stone or pot, and how high.
+    ends: Ends,
     born: f32,
     flight: f32,
-    seed: u32,
 }
 
 impl Shot {
     /// Where arrow (or stone) `k` is at `t` (0 to 1) of its flight, and how
     /// high.
     fn at(&self, k: usize, t: f32) -> (Vec2, f32) {
-        let (spread, rise) = if self.kind == Kind::Arrows {
-            let across = Vec2::new(-self.dir.y, self.dir.x);
-            (
-                across * hash(self.seed, k as u32, 0) * 1.2,
-                hash(self.seed, k as u32, 1) * 0.45,
-            )
-        } else {
-            (Vec2::ZERO, 0.0)
-        };
-        let length = self.from.distance(self.to);
+        let (to, to_y) = self.ends[k];
         let (_, arc) = self.kind.flight();
-        let pos = self.from.lerp(self.to + spread, t);
-        let y = self.from_y + (self.to_y + rise - self.from_y) * t + (t * PI).sin() * length * arc;
+        let pos = self.from.lerp(to, t);
+        let y =
+            self.from_y + (to_y - self.from_y) * t + (t * PI).sin() * self.from.distance(to) * arc;
         (pos, y)
+    }
+
+    /// The way arrow (or stone) `k` flies.
+    fn way(&self, k: usize) -> Vec2 {
+        (self.ends[k].0 - self.from).normalize_or(Vec2::X)
+    }
+
+    /// Radians nose up arrow `k` flies at `t`.
+    fn pitch(&self, k: usize, t: f32) -> f32 {
+        let ((a, low), (b, high)) = (self.at(k, t - 0.01), self.at(k, t + 0.01));
+        (high - low).atan2(a.distance(b))
     }
 }
 
@@ -463,6 +473,12 @@ impl Shot {
 /// towers, which are tall for how wide they stand.
 fn topples(role: Role) -> bool {
     matches!(role, Role::Wall | Role::Defence)
+}
+
+/// Whether a building of this kind stands over water, which takes what
+/// falls of it and puts out its fire.
+fn over_water(role: Role) -> bool {
+    matches!(role, Role::Bridge)
 }
 
 /// A building brought down: sinking, then rubble.
@@ -480,10 +496,28 @@ struct Fall {
     topple: Option<Vec2>,
 }
 
+/// A fallen building, for the game to draw in pieces.
+#[derive(Clone, Copy, Debug)]
+pub struct Wreckage<'a> {
+    pub look: &'a Look,
+    /// Seconds since it gave way (less than 0 while its last shot flies).
+    pub age: f32,
+    /// The way it was knocked over, if it was.
+    pub way: Option<Vec2>,
+    /// How far what is left has sunk into the ground, 0 to 1.
+    pub sunk: f32,
+    /// Whether it is a wall whose neighbour in the line is down too.
+    pub in_a_row: bool,
+    pub seed: u32,
+}
+
 /// A fallen building's model, sinking, for the game to draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sinking {
+    pub building: gc_sim::BuildingId,
     pub model: usize,
+    /// Whether it has given way yet (its last shot has landed).
+    pub going: bool,
     pub pos: Vec2,
     /// The way the model faces, as it did standing.
     pub facing: Vec2,
@@ -518,11 +552,15 @@ pub struct Siege {
     time: f32,
     seed: u32,
     looks: Vec<Option<Look>>,
+    /// The building models' surfaces; empty, blows land on their boxes.
+    skins: Arc<Skins>,
     jolts: Vec<Jolt>,
     chips: Vec<Chip>,
     stuck: Vec<Stuck>,
     shots: Vec<Shot>,
     falls: Vec<Fall>,
+    /// What fallen bridges come down as.
+    pub spans: crate::bridge_fall::Falling,
     /// By regiment slot: when it last struck a building.
     struck: Vec<Option<(RegimentHandle, f32)>>,
     /// By regiment slot: how far its front rank has closed to the wall.
@@ -546,11 +584,13 @@ impl Siege {
             time: 0.0,
             seed: 0x5EED_0001,
             looks: Vec::new(),
+            skins: Arc::default(),
             jolts: Vec::new(),
             chips: Vec::with_capacity(MAX_CHIPS),
             stuck: Vec::with_capacity(MAX_STUCK),
             shots: Vec::with_capacity(MAX_SHOTS),
             falls: Vec::with_capacity(MAX_FALLS),
+            spans: Default::default(),
             struck: vec![None; regiments],
             lean: vec![0.0; regiments],
             touches: vec![None; regiments],
@@ -594,10 +634,95 @@ impl Siege {
         self.fx.set_sheets(on);
     }
 
+    /// Land shots and rams on the surfaces of the building models.
+    pub fn set_skins(&mut self, skins: Arc<Skins>) {
+        self.skins = skins;
+    }
+
+    /// Where the way from `from` to `to` (their y on the map) first meets
+    /// building `look` as drawn. None if it misses, or for one drawn as
+    /// boxes or from pieces, such as a wall.
+    fn meet(&self, look: &Look, from: Vec3, to: Vec3) -> Option<Vec3> {
+        let model = look.model.filter(|_| look.role != Role::Wall)?;
+        let floor = Vec3::Y * look.base;
+        let hit = (self.skins).hit(model, look.centre(), look.facing, from - floor, to - floor)?;
+        Some(hit + floor)
+    }
+
+    /// Where the shots of a blow of `kind` from `from` land on `look`: the
+    /// walls (or roof) in their way.
+    fn ends(&self, look: &Look, kind: Kind, from: Vec2, seed: u32) -> Ends {
+        let wall = look.nearest(from);
+        let toward = (wall - from).normalize_or(Vec2::X);
+        let to_y = look.base + (look.top * 0.45).clamp(0.6, 2.5);
+        std::array::from_fn(|k| {
+            let (spread, rise) = if kind == Kind::Arrows {
+                let across = Vec2::new(-toward.y, toward.x);
+                (
+                    across * hash(seed, k as u32, 0) * 1.2,
+                    hash(seed, k as u32, 1) * 0.45,
+                )
+            } else {
+                (Vec2::ZERO, 0.0)
+            };
+            let end = look.nearest(wall + spread);
+            let y = to_y + rise;
+            // On past the edge of its yard, coming down a little, to what
+            // stands in it: straight on, or else toward the middle.
+            [end + toward * look.size().max_element(), look.centre()]
+                .into_iter()
+                .find_map(|goal| {
+                    let far = goal - end;
+                    let back = end - far.normalize_or(toward);
+                    let drop = SHOT_DROP * back.distance(goal);
+                    self.meet(look, up(back, y), up(goal, y - drop))
+                })
+                .map_or((end, y), |hit| (Vec2::new(hit.x, hit.z), hit.y))
+        })
+    }
+
+    /// A soldier of a melee regiment at `wall`, standing at `pos` as his
+    /// regiment places him: he steps up to the wall as far as `lean` (0 to 1)
+    /// has his rank closed, less `draw_back` (a ram between blows), and faces
+    /// it. The front rank reaches it and swings; those behind wait. An engine
+    /// reaching `front` tiles ahead stands that far from what it strikes.
+    pub fn stand_at(
+        &self,
+        wall: &Look,
+        pos: Vec2,
+        facing: Vec2,
+        lean: f32,
+        front: f32,
+        draw_back: f32,
+    ) -> Stand {
+        let edge = wall.nearest(pos);
+        let engine = front > 0.0;
+        let near = (engine.then(|| {
+            let y = wall.base + RAM_HEIGHT;
+            let met = self.meet(wall, up(pos, y), up(wall.centre(), y))?;
+            Some(Vec2::new(met.x, met.z))
+        }))
+        .flatten()
+        .unwrap_or(edge);
+        let to = (near - pos).normalize_or(facing);
+        let gap = pos.distance(near);
+        let stand = front.max(WALL_GAP);
+        // Men only ever step up to it.
+        let back = if engine { -WALL_STEP } else { 0.0 };
+        let step = (gap - stand).clamp(back, WALL_STEP) * lean;
+        Stand {
+            pos: pos + to * (step - draw_back),
+            facing: to,
+            swing: (gap - step <= stand + 0.4).then_some(near),
+        }
+    }
+
     /// Forget everything (a new match, or a seek).
     pub fn clear(&mut self) {
         let regiments = self.struck.len();
+        let skins = std::mem::take(&mut self.skins);
         *self = Siege::new(regiments);
+        self.skins = skins;
     }
 
     /// Note how building `look.handle` is drawn this frame.
@@ -606,6 +731,10 @@ impl Siege {
         let i = look.handle.index as usize;
         if self.looks.len() <= i {
             self.looks.resize(i + 1, None);
+        }
+        // The arrows in it do not hang where a broken wall was.
+        if self.looks[i].is_some_and(|old| old.handle == look.handle && old.model != look.model) {
+            self.stuck.retain(|a| a.structure != look.handle);
         }
         self.looks[i] = Some(look);
     }
@@ -633,10 +762,10 @@ impl Siege {
         if a.kind.shot() {
             if !a.seen {
                 // Unseen archers: their shots land unannounced.
-                let across = Vec2::new(-toward.y, toward.x);
-                for _ in 0..a.kind.count() {
-                    let at = look.nearest(wall + across * self.roll() * 1.2);
-                    self.land(&look, a.kind, at, 0.8, toward);
+                self.seed = self.seed.wrapping_add(0x9E37_79B9);
+                let ends = self.ends(&look, a.kind, a.at, self.seed);
+                for (at, y) in ends.into_iter().take(a.kind.count()) {
+                    self.land(&look, a.kind, at, y - look.base, toward);
                 }
                 self.noise(a.kind.sound(), wall);
                 return;
@@ -648,12 +777,9 @@ impl Siege {
                 kind: a.kind,
                 from: a.at,
                 from_y: a.ground + RELEASE_HEIGHT,
-                to: wall - toward * 0.1,
-                to_y: look.base + (look.top * 0.45).clamp(0.6, 2.5),
-                dir: toward,
+                ends: self.ends(&look, a.kind, a.at, self.seed),
                 born: self.time,
                 flight: (a.at.distance(wall) / speed).clamp(0.25, 2.5),
-                seed: self.seed,
             };
             let k = self.pick(MAX_SHOTS);
             push_capped(&mut self.shots, MAX_SHOTS, k, shot);
@@ -674,7 +800,7 @@ impl Siege {
             }
         };
         let height = if a.kind == Kind::Ram {
-            0.55
+            RAM_HEIGHT
         } else {
             0.5 + self.roll().abs() * 0.5
         };
@@ -854,7 +980,7 @@ impl Siege {
             let shot = (self.shots.iter())
                 .filter(|s| s.structure == structure)
                 .max_by(|a, b| a.born.total_cmp(&b.born))
-                .map(|s| s.dir);
+                .map(|s| s.way(0));
             (shot.or_else(|| self.jolt_of(structure).map(|j| j.dir)))
                 .and_then(Vec2::try_normalize)
                 .unwrap_or_else(|| Vec2::from_angle(hash(self.seed, 0, 0) * PI))
@@ -917,6 +1043,15 @@ impl Siege {
         }
     }
 
+    /// A drawn wall's run faces `facing`, as its line joins it up.
+    pub fn stands(&mut self, structure: StructureHandle, facing: Vec2) {
+        if let Some(Some(l)) = self.looks.get_mut(structure.index as usize)
+            && l.handle == structure
+        {
+            l.facing = facing;
+        }
+    }
+
     /// Building `structure` is gone unseen: drop it without a show.
     pub fn forget(&mut self, structure: StructureHandle) {
         if let Some(l) = self.looks.get_mut(structure.index as usize) {
@@ -931,7 +1066,13 @@ impl Siege {
     fn collapse(&mut self, look: Look) {
         let centre = look.centre();
         let area = look.area();
-        let n = (6.0 + area / 2.0).min(16.0) as usize;
+        // A bridge breaks into its own pieces, over water that takes no marks.
+        let bridge = over_water(look.role);
+        let n = if bridge {
+            0
+        } else {
+            (6.0 + area / 2.0).min(16.0) as usize
+        };
         for k in 0..n {
             let dir = Vec2::from_angle(k as f32 * 2.4 + self.roll());
             let y = look.base + look.top * (0.3 + self.roll().abs() * 0.5);
@@ -951,16 +1092,22 @@ impl Siege {
         // A building coming down churns the ground it stood on, and timber
         // burns it.
         let size = (look.size() * 0.5).max_element().clamp(0.8, 4.0);
-        self.fx
-            .stamp_with(StampKind::Churn, foot, Vec2::X, size, 1.0);
-        if look.stuff.style == Style::Timber {
+        if !bridge {
+            self.fx
+                .stamp_with(StampKind::Churn, foot, Vec2::X, size, 1.0);
+        }
+        if look.stuff.style == Style::Timber && !bridge {
             self.fx
                 .stamp_with(StampKind::Scorch, foot, Vec2::X, size * 0.9, 0.85);
         }
         self.fx.dust_burst(
             foot,
             reach * 0.8,
-            10.0 + area.min(20.0),
+            if over_water(look.role) {
+                1.0
+            } else {
+                10.0 + area.min(20.0)
+            },
             rgb(look.stuff.dust),
         );
         match look.stuff.style {
@@ -1012,11 +1159,16 @@ impl Siege {
     fn falling(&mut self, look: &Look) {
         let ground = look.base;
         let dt = self.dt;
-        for _ in 0..self.spawns(COLLAPSE_DUST_RATE, dt) {
+        let rate = if over_water(look.role) { 0.04 } else { 1.0 };
+        for _ in 0..self.spawns(COLLAPSE_DUST_RATE * rate, dt) {
             let (rise, swell) = (self.roll().abs(), self.roll().abs());
             let at = self.over(look, ground + rise * look.top * 0.4);
             self.fx
                 .dust_cloud(at, 0.9 + swell * 0.5, 1.0, rgb(look.stuff.dust));
+        }
+        if over_water(look.role) {
+            // (Its pieces splash as each goes in: `bridge_fall.rs`.)
+            return;
         }
         let top = ground + look.top * 0.5;
         if self.fx.sheets() && look.stuff.style == Style::Timber {
@@ -1054,7 +1206,15 @@ impl Siege {
     ) {
         let dt = self.dt;
         for h in shown {
-            let Some(look) = self.look(h).filter(|l| l.hp < SMOKES_BELOW).copied() else {
+            let Some(look) = (self.look(h).copied()).filter(|l| {
+                // A wall has no hearth to smoke: it burns, or it does not.
+                let from = if l.role == Role::Wall {
+                    BURNS_BELOW
+                } else {
+                    SMOKES_BELOW
+                };
+                l.takes_fire && l.hp < from
+            }) else {
                 continue;
             };
             let roof = look.base + look.top * 0.8;
@@ -1072,8 +1232,12 @@ impl Siege {
             for spot in (0..spots).filter(|&k| damage >= 0.25 * k as f32) {
                 let off = Vec2::new(hash(seed, spot, 4), hash(seed, spot, 5)) * look.size() * 0.3;
                 let at = up(centre + off, roof);
-                self.fx
-                    .smoke(at, thick * 0.7, if fire { 0.85 } else { 0.3 }, dt);
+                // A sheet's column is as wide as three tiles of a wall.
+                let smokes = !self.fx.sheets() || area >= 2.0 || seed.is_multiple_of(3);
+                if smokes {
+                    self.fx
+                        .smoke(at, thick * 0.7, if fire { 0.85 } else { 0.3 }, dt);
+                }
                 if fire {
                     // A sheet is a whole fire, as big as the building feeds.
                     let blaze = if self.fx.sheets() {
@@ -1111,7 +1275,7 @@ impl Siege {
         }
         for f in &self.falls {
             let age = self.time - f.born - COLLAPSE_SECONDS * 0.5;
-            if !(0.0..SMOULDER_SECONDS).contains(&age) {
+            if !(0.0..SMOULDER_SECONDS).contains(&age) || over_water(f.look.role) {
                 continue;
             }
             let at = up(f.look.centre(), f.look.base + 0.4);
@@ -1177,9 +1341,9 @@ impl Siege {
             for a in 0..s.kind.count() {
                 let (pos, y) = s.at(a, 1.0);
                 let height = (y - look.base).max(0.3);
-                self.land(&look, s.kind, look.nearest(pos), height, s.dir);
+                self.land(&look, s.kind, pos, height, s.way(a));
             }
-            self.noise(s.kind.sound(), s.to);
+            self.noise(s.kind.sound(), s.ends[0].0);
         }
         // Collapsing buildings throw up dust as they go down.
         for f in 0..self.falls.len() {
@@ -1195,6 +1359,7 @@ impl Siege {
             }
             self.falling(&look);
         }
+        self.spans.advance(now, |at| self.fx.splash(at, 1.3));
         self.falls
             .retain(|f| now - f.born < COLLAPSE_SECONDS + RUBBLE_SECONDS);
         self.jolts.retain(|j| now - j.at < JOLT_SECONDS);
@@ -1291,9 +1456,12 @@ impl Siege {
             let model = f.look.model?;
             // Standing until its last shot lands.
             let t = ((now - f.born) / COLLAPSE_SECONDS).max(0.0);
-            if t >= 1.0 {
+            // A wall knocked over lies where it fell, half in the ground.
+            let lies = f.look.role == Role::Wall && gc_render::Renderer::realistic();
+            if t >= 1.0 && !lies {
                 return None;
             }
+            let t = t.min(1.0);
             // Slow to give, then gone in a rush, shuddering as it goes. A
             // toppling one tips over first (slowly, then faster) and sinks
             // when it nearly lies.
@@ -1308,18 +1476,69 @@ impl Siege {
                 }
                 None => (smooth(t), 0.0),
             };
+            let sunk = self.sunk(f);
             let going = if now < f.born { 0.0 } else { 1.0 - t };
             let shudder = (now * 41.0).sin() * 0.06 * going;
             let across = Vec2::new((now * 37.0).cos(), (now * 29.0).sin()) * shudder;
             Some(Sinking {
+                building: f.look.building,
                 model,
+                going: now >= f.born,
                 pos: f.look.centre() + across,
                 facing: f.look.facing,
-                lift: f.look.lift - f.look.top * 1.05 * down,
+                lift: f.look.lift
+                    - if lies {
+                        0.08 + sunk
+                    } else {
+                        f.look.top * 1.05 * down
+                    },
                 colour: f.look.colour,
                 tip,
                 way: f.topple.unwrap_or(Vec2::ZERO),
             })
+        })
+    }
+
+    /// How far what is left of `f` has sunk into the ground, 0 to 1.
+    fn sunk(&self, f: &Fall) -> f32 {
+        let left = f.born + COLLAPSE_SECONDS + RUBBLE_SECONDS - self.time;
+        (1.0 - left / RUBBLE_SINK).clamp(0.0, 1.0)
+    }
+
+    /// When the bridge tile that came down nearest `p` just now lets go, and
+    /// its side's colour, if one did.
+    pub fn span_fell(&self, p: Vec2) -> Option<(f32, [u8; 3])> {
+        let apart = |f: &&Fall| f.look.centre().distance_squared(p);
+        (self.falls.iter())
+            .filter(|f| f.look.role == Role::Bridge && self.time - f.born < SPAN_FELL)
+            .filter(|f| apart(f) < SPAN_NEAR * SPAN_NEAR)
+            .min_by(|a, b| apart(a).total_cmp(&apart(b)))
+            .map(|f| (f.born, f.look.colour))
+    }
+
+    /// The siege's time, in seconds: it stands still behind the menu.
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
+    /// Every building down or coming down, for the ones that break into
+    /// pieces of their own (`wreck.rs`).
+    pub fn wreckage(&self) -> impl Iterator<Item = Wreckage<'_>> + '_ {
+        self.falls.iter().map(|f| {
+            let age = self.time - f.born;
+            let in_a_row = f.look.role == Role::Wall
+                && self.falls.iter().any(|o| {
+                    let apart = o.look.centre().distance(f.look.centre());
+                    o.look.role == Role::Wall && (0.1..1.6).contains(&apart)
+                });
+            Wreckage {
+                in_a_row,
+                look: &f.look,
+                age,
+                way: f.topple,
+                sunk: self.sunk(f),
+                seed: f.seed,
+            }
         })
     }
 
@@ -1338,8 +1557,8 @@ impl Siege {
         for s in &self.shots {
             let t = ((now - s.born) / s.flight).clamp(0.0, 1.0);
             let (size, color, facing) = match s.kind {
-                Kind::Arrows => (ARROW_SIZE, ARROW_COLOR, s.dir),
-                Kind::Fire => ([0.3, 0.3, 0.45], [255, 140, 40, 255], s.dir),
+                Kind::Arrows => (ARROW_SIZE, ARROW_COLOR, s.way(0)),
+                Kind::Fire => ([0.3, 0.3, 0.45], [255, 140, 40, 255], s.way(0)),
                 _ => (
                     [0.42, 0.38, 0.42],
                     [96, 92, 86, 0],
@@ -1348,6 +1567,27 @@ impl Siege {
             };
             for k in 0..s.kind.count() {
                 let (pos, y) = s.at(k, t);
+                if let Some(art) = art.as_deref_mut()
+                    && let Some(model) = match s.kind {
+                        Kind::Arrows => art.props.arrow,
+                        Kind::Fire => art.props.fire_pot,
+                        _ => None,
+                    }
+                {
+                    let prop = Prop {
+                        facing: s.way(k),
+                        pitch: if s.kind == Kind::Arrows {
+                            s.pitch(k, t)
+                        } else {
+                            0.0
+                        },
+                        lift: y - ground(pos),
+                        ..Prop::at(pos)
+                    };
+                    if props::put(art, model, prop, ground(pos)) {
+                        continue;
+                    }
+                }
                 out.push(BoxInstance {
                     pos: pos.to_array(),
                     facing: facing.to_array(),
@@ -1358,6 +1598,23 @@ impl Siege {
             }
         }
         for a in &self.stuck {
+            if let Some(art) = art.as_deref_mut()
+                && let Some(model) = art.props.arrow
+            {
+                // Its head is in the wall.
+                let out_of_it = ARROW_SIZE[2] * (ARROW_OUT - 0.5);
+                let at = a.pos - a.dir * (out_of_it * ARROW_DOWN.cos());
+                let prop = Prop {
+                    facing: a.dir,
+                    pitch: -ARROW_DOWN,
+                    lift: a.y + out_of_it * ARROW_DOWN.sin() - ground(at),
+                    still: true,
+                    ..Prop::at(at)
+                };
+                if props::put(art, model, prop, ground(at)) {
+                    continue;
+                }
+            }
             out.push(BoxInstance {
                 pos: a.pos.to_array(),
                 facing: a.dir.to_array(),
@@ -1398,14 +1655,40 @@ impl Siege {
             });
         }
         for f in &self.falls {
-            self.rubble(f, out);
+            // (What it broke into lies there instead.)
+            let own = (art.as_ref()).and_then(|a| a.wrecks.of(f.look.building));
+            if own.is_none() && !over_water(f.look.role) {
+                self.rubble(f, |at, k, b| {
+                    let model = (art.as_deref())
+                        .and_then(|a| a.props.chips[f.look.stuff.style as usize][k % 3]);
+                    let Some((art, model)) = art.as_deref_mut().zip(model) else {
+                        out.push(b);
+                        return;
+                    };
+                    // Chips of its stuff: small, so more of them for a box.
+                    for n in 0..RUBBLE_CHIPS {
+                        let r = |axis| hash(f.seed, (k * RUBBLE_CHIPS + n) as u32, axis);
+                        let at = at + Vec2::new(r(4), r(5)) * b.size[0] * 0.7;
+                        let size = b.size[0] * (0.45 + 0.2 * r(6));
+                        let prop = Prop {
+                            facing: Vec2::from_angle(r(7) * PI),
+                            // The model's origin is its middle.
+                            lift: b.lift + b.size[1] * 0.5,
+                            scale: size / props::CHIP_LENGTH,
+                            ..Prop::at(at)
+                        };
+                        props::put(art, model, prop, ground(at));
+                    }
+                });
+            }
         }
         out.truncate(limit);
     }
 
     /// A fallen building's rubble, once its model is half sunk: a heap,
     /// smouldering at first, that sinks away in the end.
-    fn rubble(&self, f: &Fall, out: &mut Vec<BoxInstance>) {
+    /// `piece` takes each box of it, with its place and number.
+    fn rubble(&self, f: &Fall, mut piece: impl FnMut(Vec2, usize, BoxInstance)) {
         let age = self.time - f.born - COLLAPSE_SECONDS * 0.5;
         if age < 0.0 {
             return;
@@ -1424,13 +1707,14 @@ impl Siege {
                     .min(1.0);
             let w = 0.35 + r(2) * 0.7;
             let h = (0.2 + middle * (look.top * 0.18).min(1.2)) * (1.0 - sink);
-            out.push(BoxInstance {
+            let box_ = BoxInstance {
                 pos: at.to_array(),
                 facing: Vec2::from_angle(r(3) * TAU).to_array(),
                 size: [w, h.max(0.02), w * 0.8],
                 color: look.stuff.colours[k % 3],
                 lift: -0.05 - 0.3 * sink,
-            });
+            };
+            piece(at, k, box_);
         }
     }
 
@@ -1511,6 +1795,7 @@ mod tests {
     fn look(h: StructureHandle, hp: f32) -> Look {
         Look {
             handle: h,
+            building: 0,
             min: Vec2::new(10.0, 10.0),
             max: Vec2::new(14.0, 13.0),
             base: 0.0,
@@ -1524,6 +1809,7 @@ mod tests {
             role: Role::Housing,
             finished: true,
             hp,
+            takes_fire: true,
             part: crate::ambient::town::Part::None,
         }
     }
@@ -1713,6 +1999,23 @@ mod tests {
             s.advance(0.05, flat);
         }
         assert!(!s.shooting(a.handle));
+    }
+
+    #[test]
+    fn a_ram_stands_its_own_length_from_the_wall_and_men_step_up_to_it() {
+        let s = Siege::new(8);
+        let wall = look(handle(0), 1.0);
+        let edge = Vec2::new(12.0, wall.max.y);
+        // Driven too close, the ram is drawn back; too far, up to the wall.
+        for gap in [1.0, 3.5] {
+            let ram = s.stand_at(&wall, edge + Vec2::Y * gap, Vec2::NEG_Y, 1.0, 2.0, 0.0);
+            assert!((ram.pos.distance(edge) - 2.0).abs() < 1e-4, "{ram:?}");
+            assert_eq!(ram.swing, Some(edge));
+        }
+        let man = |gap| s.stand_at(&wall, edge + Vec2::Y * gap, Vec2::NEG_Y, 1.0, 0.0, 0.0);
+        assert!((man(2.0).pos.distance(edge) - WALL_GAP).abs() < 1e-4);
+        assert!((man(0.2).pos.distance(edge) - 0.2).abs() < 1e-4);
+        assert_eq!(man(6.0).swing, None);
     }
 
     #[test]

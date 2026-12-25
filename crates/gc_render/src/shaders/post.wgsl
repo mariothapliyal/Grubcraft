@@ -55,7 +55,7 @@ struct Grade {
     // The way out of the eye through the screen's middle, and what a step of
     // 1 across and up it (-1 to 1) adds
     ray: array<vec4<f32>, 3>,
-    // xyz: the way rain falls, w: how far the eye is above what it looks at
+    // xyz: the way rain falls, w: how far the eye is above the ground
     fall: vec4<f32>,
 };
 @group(0) @binding(3) var<uniform> grade: Grade;
@@ -294,9 +294,9 @@ fn vnoise2(p: vec2<f32>) -> f32 {
     );
 }
 
-// How much of a pixel the rain of one layer covers: a streak per occupied
+// How much of a pixel one layer of blown grit covers: a streak per occupied
 // cell, leaning with the wind and falling at the layer's speed.
-fn rain_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f32) -> f32 {
+fn grit_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f32) -> f32 {
     let scale = 46.0 * pow(0.68, i);
     var p = vec2<f32>(uv.x * aspect, uv.y) * scale;
     p.x += p.y * lean;
@@ -323,15 +323,20 @@ fn rain_layer(uv: vec2<f32>, aspect: f32, t: f32, i: f32, density: f32, lean: f3
 // z how far off the axis the ray points (its sine), w the angle a pixel spans.
 const FALL_RADII = array<f32, 5>(44.0, 27.0, 16.0, 9.5, 5.5);
 
+// How much of layer `i` stands above the ground, which is `reach` tiles from
+// the axis along this ray.
+fn above_ground(i: i32, reach: f32) -> f32 {
+    return 1.0 - smoothstep(0.75, 1.0, FALL_RADII[i] / reach);
+}
+
 fn falling_rain(q: vec4<f32>, t: f32, i: i32, density: f32) -> f32 {
-    var radii = FALL_RADII;
     let near = f32(i) * 0.25;
     let columns = floor(mix(620.0, 230.0, near));
     let long = mix(0.13, 0.42, near);
     let x = q.x * columns;
     let column = floor(x);
     let own = hash12(vec2<f32>(column, f32(i) * 31.0 + 7.0));
-    let y = q.y / long - t * (13.0 / (radii[i] * long)) * (0.85 + 0.3 * own) + own * 37.0;
+    let y = q.y / long - t * (13.0 / (FALL_RADII[i] * long)) * (0.85 + 0.3 * own) + own * 37.0;
     let row = floor(y);
     let h = hash12(vec2<f32>(column + f32(i) * 57.0, row));
     if h > density {
@@ -350,14 +355,13 @@ fn falling_rain(q: vec4<f32>, t: f32, i: i32, density: f32) -> f32 {
 
 // Soft flakes, round on the screen, wandering as they come down.
 fn falling_snow(q: vec4<f32>, t: f32, i: i32, density: f32) -> f32 {
-    var radii = FALL_RADII;
     let near = f32(i) * 0.25;
     let columns = floor(mix(560.0, 150.0, near));
     let side = 6.2831853 / columns;
     let wander = sin(t * 0.9 + q.y * 9.0 + f32(i) * 2.1) * 0.30 + sin(t * 0.37 + q.x * 40.0) * 0.25;
     let x = q.x * columns + wander;
     let long = side * mix(1.6, 2.2, near);
-    let y = q.y / long - t * (1.9 / (radii[i] * long));
+    let y = q.y / long - t * (1.9 / (FALL_RADII[i] * long));
     let cell = vec2<f32>(floor(x), floor(y));
     let h = hash12(cell + vec2<f32>(f32(i) * 57.0, 9.0));
     if h > density {
@@ -379,7 +383,6 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
     // A gust mask, rolling with the wind: the weather comes in sheets.
     let gust = 0.55 + 0.45 * smoothstep(0.3, 0.8, vnoise2(uv * vec2<f32>(2.2 * aspect, 1.1) - vec2<f32>(t * (0.05 + lean * 0.4), 0.0)));
     if grade.air.x + grade.air.y > 0.0 && layers > 0 {
-        var radii = FALL_RADII;
         let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
         let d = normalize(grade.ray[0].xyz + grade.ray[1].xyz * ndc.x + grade.ray[2].xyz * ndc.y);
         let axis = grade.fall.xyz;
@@ -390,7 +393,7 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
         let pixel = 2.0 * length(grade.ray[2].xyz) / f32(textureDimensions(src).y);
         let q = vec4<f32>(round, down / off, off, pixel);
         // What would fall past the ground is not there.
-        let ground = grade.fall.w / max(-d.y, 0.02);
+        let ground = grade.fall.w / max(-d.y, 1e-4);
         // Straight down the axis the cells run to nothing.
         let open = smoothstep(0.10, 0.28, off);
         // Rain shows against what is behind it: faint in the dark, brighter
@@ -399,7 +402,7 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
             let density = (0.08 + 0.40 * grade.air.x) * gust;
             var rain = 0.0;
             for (var i = 0; i < layers; i++) {
-                let seen = 1.0 - smoothstep(0.75, 1.0, radii[i] / (off * ground));
+                let seen = above_ground(i, off * ground);
                 if seen > 0.0 {
                     rain += falling_rain(q, t, i, density) * seen * (0.55 + 0.12 * f32(i));
                 }
@@ -411,7 +414,7 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
             let density = (0.08 + 0.34 * grade.air.y) * gust;
             var snow = 0.0;
             for (var i = 0; i < layers; i++) {
-                let seen = 1.0 - smoothstep(0.75, 1.0, radii[i] / (off * ground));
+                let seen = above_ground(i, off * ground);
                 if seen > 0.0 {
                     snow += falling_snow(q, t, i, density) * seen * (0.9 - 0.08 * f32(i));
                 }
@@ -430,7 +433,7 @@ fn precipitation(c: vec3<f32>, uv: vec2<f32>, aspect: f32) -> vec3<f32> {
         var grit = 0.0;
         for (var i = 0; i < 2; i++) {
             // The rain's cells turned on their side: streaks along the wind.
-            grit += rain_layer(vec2<f32>(uv.y, 1.0 - uv.x + 0.0), 1.0 / aspect, t, f32(i + 1), 0.16 * grade.air.z, -0.35) * 0.6;
+            grit += grit_layer(vec2<f32>(uv.y, 1.0 - uv.x + 0.0), 1.0 / aspect, t, f32(i + 1), 0.16 * grade.air.z, -0.35) * 0.6;
         }
         out += dust * min(grit, 1.0) * grade.air.z * 0.7 * strength;
     }

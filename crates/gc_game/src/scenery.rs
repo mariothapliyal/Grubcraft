@@ -55,8 +55,8 @@ pub fn load(
         let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
         let mut all = ModelTables::default();
         all.append(&plants).map_err(|e| format!("plants: {e}"))?;
-        // With the village's houses and the banners, which came among the
-        // models that are not scenery.
+        // With the village's houses, which came among the models that are
+        // not scenery.
         if let Some(village) = village {
             let village = village.as_models().map_err(|e| format!("village: {e}"))?;
             all.append(&village).map_err(|e| format!("village: {e}"))?;
@@ -72,10 +72,11 @@ pub fn load(
     Ok(models)
 }
 
-/// Whether the delivered model `name` is one of the scenery's.
+/// Whether the delivered model `name` is one of the scenery's. The banners
+/// are not: their cloth is the team's (`props::Props::banner`).
 pub fn draws(name: &str) -> bool {
     let name = slug(name);
-    Model::SPECS.iter().any(|s| s.name == name)
+    !name.starts_with("banner-") && Model::SPECS.iter().any(|s| s.name == name)
 }
 
 /// A delivered model's name ("Oak A") as the catalogue has it ("oak-a").
