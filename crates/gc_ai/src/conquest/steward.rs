@@ -2025,7 +2025,7 @@ impl Steward {
             // regiment, so they are never bought as cheap fighters.)
             let mut options = options;
             options.retain(|u| {
-                if is_breaker(u) || only_breaks(s, u) || besieger && u.unit.engine.is_some() {
+                if is_breaker(u) || besieger && u.unit.engine.is_some() {
                     deficit(u) > 0.0
                 } else {
                     !choosy
@@ -2313,13 +2313,6 @@ fn is_breaker(u: &KitUnit) -> bool {
         u.unit.breaker,
         gc_sim::structures::Breaker::Siege | gc_sim::structures::Breaker::Artillery
     )
-}
-
-/// One that hurts only buildings and other siege weapons, never a regiment:
-/// a ram or a siege tower.
-fn only_breaks(s: &Sense, u: &KitUnit) -> bool {
-    (s.world.units().get(usize::from(u.id)))
-        .is_some_and(|t| t.has(gc_sim::tricks::ENGINE) && t.range == gc_fixed::Fx::ZERO)
 }
 
 pub(super) fn class_slot(c: Class) -> usize {
