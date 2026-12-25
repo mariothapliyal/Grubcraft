@@ -327,10 +327,10 @@ impl Teller<'_> {
         let bare = |r: &str| r.trim_start_matches("the ").to_string();
         let k = k as u32;
         let first = match place {
-            Place::Town(p) if last => format!("The Last Stand of {}", cap_name(&self.name(*p))),
+            Place::Town(p) if last => format!("The Last Stand of {}", self.name(*p)),
             Place::Town(p) => match self.say(k, &["a", "b"]) {
-                "a" => format!("The Storm on {}", cap_name(&self.name(*p))),
-                _ => format!("At the Gates of {}", cap_name(&self.name(*p))),
+                "a" => format!("The Storm on {}", self.name(*p)),
+                _ => format!("At the Gates of {}", self.name(*p)),
             },
             Place::Hamlet(h) => format!("The Fight for {h}"),
             Place::River(r) => match self.say(k, &["a", "b", "c"]) {
@@ -411,9 +411,14 @@ impl Teller<'_> {
         });
         if worst.killed >= 12 {
             out.push(format!(
-                "At its worst {} fell in {} seconds, and that is the moment painted here.",
+                "At its worst {} fell in {} seconds{}.",
                 number(worst.killed),
-                number(gc_match::chronicle::FURY_SECS)
+                number(gc_match::chronicle::FURY_SECS),
+                if self.s.pictured {
+                    ", and that is the moment painted here"
+                } else {
+                    ""
+                }
             ));
         }
         if let [(loser, most), .., (winner, least)] = sides[..] {
@@ -446,9 +451,7 @@ impl Teller<'_> {
                 let each: Vec<String> = (sides.iter().filter(|s| s.1 > 0))
                     .map(|&(p, n)| format!("{} {}", name(p), number(n)))
                     .collect();
-                out.push(format!("{} lost.", cap(&list(&each))).replace(" lost.", "."));
-                let line = out.pop().unwrap_or_default();
-                out.push(format!("The dead were counted: {}", uncap(&line)));
+                out.push(format!("The dead were counted: {}.", list(&each)));
             }
         }
         // Whom it finished.
@@ -469,11 +472,7 @@ impl Teller<'_> {
             if let What::HeroFell { owner, unit } = h.what
                 && near(h.at, h.tick)
             {
-                out.push(format!(
-                    "{} of {} fell there.",
-                    cap(&self.unit(unit)),
-                    name(owner)
-                ));
+                out.push(format!("{} of {} fell there.", self.the(unit), name(owner)));
                 break;
             }
         }
@@ -482,6 +481,16 @@ impl Teller<'_> {
 
     fn unit(&self, unit: gc_sim::UnitId) -> String {
         (self.s.units.get(usize::from(unit))).map_or_else(|| "a regiment".into(), Clone::clone)
+    }
+
+    /// "The Yari Ashigaru"; heroes are called "The Ronin" already.
+    fn the(&self, unit: gc_sim::UnitId) -> String {
+        let name = self.unit(unit);
+        if name.starts_with("The ") {
+            name
+        } else {
+            format!("The {name}")
+        }
     }
 
     /// How the match was decided, with the winners' and losers' names.
@@ -546,18 +555,6 @@ impl Teller<'_> {
                 }
             )
         }
-    }
-}
-
-/// `name` in a heading: "the Brood" stays small after "of".
-fn cap_name(name: &str) -> String {
-    name.to_string()
-}
-
-fn uncap(line: &str) -> String {
-    match line.strip_prefix("The ") {
-        Some(rest) => format!("the {rest}"),
-        None => line.to_string(),
     }
 }
 
@@ -712,6 +709,11 @@ pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
     let mut told: Vec<&Battle> = s.chronicle.biggest_battles();
     let fought = told.len();
     let dead: u32 = told.iter().map(|b| b.killed()).sum();
+    // Fights with the wild are told only for want of better.
+    told.sort_by_key(|b| {
+        let hosts = b.sides().filter(|&p| usize::from(p) < players).count();
+        std::cmp::Reverse(b.killed() * if hosts > 1 { 4 } else { 1 })
+    });
     let greatest = told.first().map(|b| t.place(b.centre));
     told.truncate(MOST_BATTLES);
     told.sort_by_key(|b| b.first);
@@ -760,7 +762,8 @@ pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
     let by = verdict.map(|v| v.by);
     let title = match (&greatest, by) {
         _ if siege && by == Some(Win::Keep) => "The Keep That Fell".into(),
-        _ if siege => "The Keep That Held".into(),
+        _ if siege && verdict.is_some() => "The Keep That Held".into(),
+        _ if siege => "The Siege".into(),
         (Some(Place::River(r)), _) => format!("The War of the {}", bare(r)),
         (Some(Place::Hamlet(h)), _) => format!("The War for {h}"),
         (_, Some(Win::Annihilation)) if theirs.len() == 1 => {
@@ -879,8 +882,8 @@ pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
         honours.push((
             "The Deadliest".to_string(),
             format!(
-                "The {} of {}, one regiment, who killed {}.",
-                t.unit(d.unit),
+                "{} of {}, one regiment, who killed {}.",
+                t.the(d.unit),
                 t.name(d.owner),
                 number(d.kills)
             ),
@@ -890,8 +893,8 @@ pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
         honours.push((
             "The Swiftest of Foot".to_string(),
             format!(
-                "The {} of {}, who broke and ran {} and {}.",
-                t.unit(d.unit),
+                "{} of {}, who broke and ran {} and {}.",
+                t.the(d.unit),
                 t.name(d.owner),
                 times(d.routs),
                 if d.alive {
@@ -1061,5 +1064,86 @@ mod tests {
         );
         let plain = names(&[party("red", None), party("blue", None)], 2);
         assert_eq!(plain, ["the red host", "the blue host"]);
+    }
+
+    /// A whole Conquest match of computer players, recorded to `OUT`, to
+    /// watch its scroll in the game (`grubcraft --watch FILE`):
+    ///
+    /// ```text
+    /// OUT=/tmp/match.gcr SIDES=4 SEED=7 cargo test --release -p gc_game record_a_match -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "records a long match to look at; run by hand"]
+    fn record_a_match() {
+        use crate::conquest;
+        use crate::headless::{Headless, Real};
+        use gc_ui::lobby::{MapSize, Tempo};
+        let number = |name: &str, or: u64| {
+            let set = std::env::var(name).ok();
+            set.map_or(or, |v| v.parse().expect("a number"))
+        };
+        let out = std::env::var("OUT").expect("OUT, the file to write");
+        let sides = number("SIDES", 2) as usize;
+        let seed = number("SEED", 7);
+        let minutes = number("MINUTES", 45) as u32;
+        let factions = [
+            Faction::EmberClans,
+            Faction::CarrionConcord,
+            Faction::Brood,
+            Faction::Choir,
+        ];
+        let factions = &factions[..sides];
+        let real = Real::load();
+        let tiles = MapSize::Medium.conquest_tiles();
+        let map = conquest::make_map(gc_ui::lobby::DEFAULT_CONQUEST_MAP, tiles, seed);
+        let teams: Vec<u8> = (0..sides).map(|p| (p * 2 / sides) as u8).collect();
+        let game = Headless::new(&real, map, factions, seed).sided(&teams);
+        let plan = game.plan_with(
+            Tempo::Swift,
+            gc_sim::Victories::BOTH,
+            conquest::LandOptions::TITAN,
+        );
+        let mut world = game.world(&plan);
+        let mut rec = gc_replay::Recorder::new(&game.setup(), &world, String::new()).conquest(plan);
+        game.open(&mut world, |w, orders| rec.tick(w, orders));
+        let mut minds = game.minds();
+        for p in 0..sides {
+            let level = match p {
+                0 => gc_ai::Difficulty::Warlord,
+                _ => gc_ai::Difficulty::General,
+            };
+            minds.add(game.mind(p, level, 3 + 6 * p as u32, None));
+        }
+        let mut chronicle = Chronicle::new(sides);
+        let mut orders = Vec::new();
+        while world.verdict().is_none() && world.tick_count() < minutes * 60 * TICKS_PER_SECOND {
+            orders.clear();
+            minds.tick(&world, &mut orders);
+            rec.tick(&mut world, &orders);
+            chronicle.observe(&world);
+        }
+        let mut replay = rec.finish();
+        replay.header.map = Some(gc_ui::lobby::DEFAULT_CONQUEST_MAP as u8);
+        replay.header.players = (factions.iter().enumerate())
+            .map(|(k, f)| {
+                let (word, color) = gc_ui::lobby::team_color(k as u8, false);
+                gc_replay::Player {
+                    name: format!("{word} (AI {})", k + 1),
+                    color,
+                    faction: Some(*f as u8),
+                }
+            })
+            .collect();
+        replay.header.unit_names = crate::goldens::unit_names(&real.data, replay.units.len());
+        replay
+            .save(std::path::Path::new(&out))
+            .expect("the file is written");
+        println!(
+            "{} ticks, {:?}, {} battles, {} heroes",
+            replay.ticks,
+            world.verdict(),
+            chronicle.biggest_battles().len(),
+            chronicle.heroes().len()
+        );
     }
 }

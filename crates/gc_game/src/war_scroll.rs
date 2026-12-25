@@ -22,7 +22,7 @@ use gc_match::rebuild::Rebuild;
 use gc_platform::logln;
 use gc_platform::tagged_alloc::Tag;
 use gc_platform::thread::spawn_named;
-use gc_render::{SCROLL_SCENES, SCROLL_STRIP, SCROLL_WIDE, ScrollStrip, ScrollView};
+use gc_render::{Figure, SCROLL_SCENES, SCROLL_STRIP, SCROLL_WIDE, ScrollStrip, ScrollView};
 use gc_replay::Replay;
 use gc_scroll::{Photo, Scroll, Tale};
 use gc_sim::{TICKS_PER_SECOND, World};
@@ -42,6 +42,9 @@ const FILM_STEP: Duration = Duration::from_millis(80);
 /// How many of them lead up to the photograph: time for the lines to close,
 /// men to fall and smoke to rise.
 const FILM_FRAMES: u32 = 40;
+/// Frames of the same instant after it with nobody on the field: against
+/// the last of them the painter sees who stood where, to the pixel.
+const BARE_FRAMES: u32 = 5;
 /// How fast the scroll unrolls by itself, in its own pixels a second: a
 /// reading pace.
 const PACE: f32 = 125.0;
@@ -165,6 +168,10 @@ pub(crate) struct WarScroll {
     past: Option<World>,
     /// Whether the stage is what the frame is drawing now.
     staged: bool,
+    /// The stage stands still and empty, for the second photograph.
+    bare: bool,
+    /// The first one, till then.
+    taken: Option<Photo>,
     /// Seconds since the sheet was hung.
     age: f32,
     top: f32,
@@ -302,40 +309,41 @@ fn cover_top(r: &Running, p: Vec2) -> f32 {
 /// Where the painter stands for `shot`: low beside the fight, side on to
 /// the two lines so both are seen, where nothing is in the way.
 fn stand(r: &Running, world: &World, shot: &Shot) -> RtsCamera {
-    // The regiments that make the picture, and what they are.
-    let near = if shot.wide { 34.0 } else { 20.0 };
+    let near = if shot.wide { 34.0 } else { 22.0 };
+    // The regiments thereabouts: where, whose, and how much they matter.
     let field: Vec<(Vec2, gc_sim::PlayerId, f32)> = (world.regiments.iter())
-        .filter(|g| !world.is_worker(g.handle))
+        .filter(|g| !world.is_worker(g.handle) && g.models > 0)
         .map(|g| {
             let in_it = g.engaged || shot.regiments.contains(&g.handle);
-            let weight = f32::from(g.models) * if in_it { 1.0 } else { 0.25 };
+            let weight = f32::from(g.models) * if in_it { 1.0 } else { 0.2 };
             (from_fx_vec(g.position), g.owner, weight)
         })
         .filter(|g| g.0.distance(shot.at) < near)
         .collect();
-    let mean = |of: &dyn Fn(gc_sim::PlayerId) -> bool| {
-        let (mut sum, mut all) = (Vec2::ZERO, 0.0);
-        for g in field.iter().filter(|g| of(g.1)) {
-            sum += g.0 * g.2;
-            all += g.2;
+    // The two foes nearest each other and the killing.
+    let mut pair = None;
+    let mut closest = f32::MAX;
+    for (i, a) in field.iter().enumerate() {
+        for b in field[i + 1..].iter().filter(|b| world.hostile(a.1, b.1)) {
+            let mid = (a.0 + b.0) * 0.5;
+            let far = a.0.distance(b.0) + mid.distance(shot.at) * 0.6 - (a.2 + b.2) * 0.04;
+            if far < closest {
+                closest = far;
+                pair = Some((mid, (b.0 - a.0).normalize_or(Vec2::X)));
+            }
         }
-        (all > 0.0).then(|| sum / all)
+    }
+    let (middle, across) = match pair {
+        Some((mid, across)) => (mid.lerp(shot.at, 0.35), across),
+        None => (shot.at, Vec2::X),
     };
-    let middle = mean(&|_| true).map_or(shot.at, |m| m.lerp(shot.at, 0.4));
-    let first = field.first().map_or(0, |g| g.1);
-    let ours = mean(&|p| !world.hostile(p, first));
-    let theirs = mean(&|p| world.hostile(p, first));
-    let across = match (ours, theirs) {
-        (Some(a), Some(b)) => (b - a).normalize_or(Vec2::X),
-        _ => Vec2::X,
-    };
-    let spread = (field.iter())
+    let spread = (field.iter().filter(|g| g.0.distance(middle) < 9.0))
         .map(|g| g.0.distance(middle))
         .fold(0.0, f32::max);
     let distance = if shot.wide {
-        36.0
+        24.0
     } else {
-        (13.0 + spread * 0.75).clamp(17.0, 26.0)
+        (8.5 + spread * 0.55).clamp(9.5, 13.5)
     };
     let mut camera = RtsCamera {
         aspect: r.camera.aspect,
@@ -407,6 +415,119 @@ fn mist(r: &Running, camera: &RtsCamera) -> Vec<f32> {
 
 const MIST_ACROSS: usize = 48;
 
+/// Who the view shows and where, for the painter: every man, beast and
+/// building drawn in this frame, in the colour of its side. On a grid
+/// [`FIGURES_ACROSS`] wide.
+fn figures(r: &Running, camera: &RtsCamera) -> Vec<[u8; 4]> {
+    let (across, down) = (FIGURES_ACROSS as f32, FIGURES_ACROSS as f32 * 9.0 / 16.0);
+    let mut out = vec![[0; 4]; across as usize * down as usize];
+    let Some(art) = &r.art else {
+        return out;
+    };
+    let view = camera.view_proj();
+    // Feet, head, breadth, colour, and how far off.
+    let mut stand: Vec<(Vec3, Vec3, f32, [u8; 4], f32)> = Vec::new();
+    for b in art.batches.iter().filter(|b| b.on_screen) {
+        let size = art.sizes[usize::from(b.model)];
+        let of = b.first as usize..(b.first + b.count) as usize;
+        for s in &art.soldiers[of] {
+            let foot = Vec3::new(
+                s.pos[0],
+                r.heightmap.surface_at(s.pos[0], s.pos[1]) + s.lift,
+                s.pos[1],
+            );
+            let tall = size.height * s.scale;
+            let [red, green, blue, _] = s.color;
+            let far = camera.eye().distance(foot);
+            let (head, broad, colour) = match b.figure {
+                Figure::Living => (tall, tall * 0.30, [red, green, blue, 255]),
+                Figure::Dead => (tall * 0.12, tall * 0.35, [red, green, blue, 255]),
+                Figure::Still => {
+                    let broad = (size.reach * s.scale * 0.7).min(tall * 0.9);
+                    (tall, broad, [255; 4])
+                }
+            };
+            stand.push((foot, foot + Vec3::Y * head, broad, colour, far));
+        }
+    }
+    // The nearest are laid last.
+    stand.sort_by(|a, b| b.4.total_cmp(&a.4));
+    let on = |p: Vec3| {
+        let c = view * p.extend(1.0);
+        (c.w > 0.05).then(|| {
+            let ndc = Vec2::new(c.x, c.y) / c.w;
+            Vec2::new((ndc.x * 0.5 + 0.5) * across, (0.5 - ndc.y * 0.5) * down)
+        })
+    };
+    for (foot, head, broad, colour, far) in stand {
+        let (Some(a), Some(b)) = (on(foot), on(head)) else {
+            continue;
+        };
+        // How many cells a tile is that far off.
+        let tile = down * 0.5 * view.row(1).truncate().length() / far.max(0.5);
+        let reach = (broad * tile).clamp(0.6, 60.0);
+        let (low, high) = (a.min(b) - reach, a.max(b) + reach);
+        for y in low.y.max(0.0) as usize..(high.y.min(down - 1.0) + 1.0).max(0.0) as usize {
+            for x in low.x.max(0.0) as usize..(high.x.min(across - 1.0) + 1.0).max(0.0) as usize {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let k = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-3)).clamp(0.0, 1.0);
+                if p.distance(a.lerp(b, k)) <= reach {
+                    out[y * FIGURES_ACROSS + x] = colour;
+                }
+            }
+        }
+    }
+    out
+}
+
+const FIGURES_ACROSS: usize = 640;
+
+/// How surely somebody hides what was `bare` there, 0 to 1. A shadow, the
+/// same colour only darker, is nobody.
+fn change(seen: [f32; 3], bare: [f32; 3]) -> f32 {
+    let apart = (0..3).map(|i| (seen[i] - bare[i]).abs()).sum::<f32>();
+    let there = ((apart - 16.0) / 32.0).clamp(0.0, 1.0);
+    let (light, ground) = (seen.iter().sum::<f32>(), bare.iter().sum::<f32>());
+    let share = light / ground.max(1.0);
+    if !(0.12..1.0).contains(&share) {
+        return there;
+    }
+    let off = (0..3)
+        .map(|i| (seen[i] - bare[i] * share).abs())
+        .sum::<f32>()
+        / light.max(1.0);
+    there * ((off - 0.10) / 0.12).clamp(0.0, 1.0)
+}
+
+/// Trim the figures of `photo` to what is not in `bare`, the same view with
+/// nobody in it.
+fn sharpen(photo: &mut Photo, bare: &gc_render::Photograph) {
+    if (bare.width, bare.height) != (photo.width, photo.height) {
+        return;
+    }
+    let across = photo.figures_across;
+    let down = photo.figures.len() / across;
+    let colour = |c: &[u8]| [c[0], c[1], c[2]].map(f32::from);
+    for (k, cell) in photo.figures.iter_mut().enumerate() {
+        if cell[3] == 0 {
+            continue;
+        }
+        let (x, y) = (k % across, k / across);
+        let (x0, x1) = (x * photo.width / across, (x + 1) * photo.width / across);
+        let (y0, y1) = (y * photo.height / down, (y + 1) * photo.height / down);
+        let (mut most, mut n) = (0.0, 0.0);
+        for py in y0..y1.max(y0 + 1) {
+            for px in x0..x1.max(x0 + 1) {
+                let at = (py * photo.width + px) * 4;
+                let (a, b) = (colour(&photo.rgba[at..]), colour(&bare.rgba[at..]));
+                most += change(a, b);
+                n += 1.0;
+            }
+        }
+        cell[3] = (f32::from(cell[3]) * most / n) as u8;
+    }
+}
+
 /// A place left to the mist, where a moment couldn't be played back.
 fn lost_in_mist() -> Photo {
     Photo {
@@ -415,6 +536,7 @@ fn lost_in_mist() -> Photo {
         rgba: [206, 200, 190, 255].repeat(16 * 9),
         mist: vec![1.0; 16 * 9],
         mist_across: 16,
+        ..Photo::default()
     }
 }
 
@@ -427,6 +549,11 @@ impl WarScroll {
             .clamp(size.0 * 0.4, SCROLL_WIDE as f32 * 1.25);
         let left = ((size.0 - wide) * 0.5).min(size.0 - side - wide).max(0.0);
         (left, wide / SCROLL_WIDE as f32)
+    }
+
+    /// Whether the frame being drawn shows the field with nobody on it.
+    pub(crate) fn empties_field(&self) -> bool {
+        self.staged && self.bare
     }
 
     fn all_painted(&self) -> bool {
@@ -585,6 +712,8 @@ impl Running {
             reel: Reel::Next,
             past: None,
             staged: false,
+            bare: false,
+            taken: None,
             age: 0.0,
             top: -HEADROOM,
             unrolled: 0.0,
@@ -691,7 +820,7 @@ impl Running {
                 (Some(Ok((world, ()))), Some(replay)) => {
                     w.past = Some(world.clone());
                     let stage = Stage::new(self, world, replay.clone(), &w.shots[k].1);
-                    w.reel = Reel::Filming(k, Box::new(stage), FILM_FRAMES);
+                    w.reel = Reel::Filming(k, Box::new(stage), FILM_FRAMES + BARE_FRAMES);
                 }
                 (Some(why), _) => {
                     if let Err(why) = why {
@@ -732,7 +861,9 @@ impl Running {
                 self.effects.clear();
                 self.renderer.clear_particles();
             }
-            self.sim_clock += FILM_STEP;
+            if *left > BARE_FRAMES {
+                self.sim_clock += FILM_STEP;
+            }
             while self.sim_clock >= TICK {
                 self.sim_clock -= TICK;
                 let tick = self.world.tick_count();
@@ -745,24 +876,34 @@ impl Running {
             }
             self.alpha = self.sim_clock.as_secs_f32() / TICK.as_secs_f32();
             *left -= 1;
-            if *left == 0 {
+            if *left == BARE_FRAMES || *left == 0 {
                 self.renderer.photograph();
             }
+            w.bare = *left < BARE_FRAMES;
             w.staged = true;
         }
-        let staged = w.staged;
+        let (staged, bare) = (w.staged, w.bare);
         self.war_scroll = Some(w);
-        if staged {
+        if staged && bare {
+            (Duration::ZERO, Duration::ZERO)
+        } else if staged {
             (FILM_STEP, FILM_STEP)
         } else {
             (dt, game_dt)
         }
     }
 
+    /// Whether this frame is drawn with nobody on the field.
+    pub(crate) fn bare_stage(&self) -> bool {
+        self.war_scroll.as_ref().is_some_and(|w| w.empties_field())
+    }
+
     /// How much faster the stage's time runs than the clock's, for a frame
     /// that took `real`.
     pub(crate) fn stage_haste(&self, real: Duration) -> f32 {
-        if self.on_stage() {
+        if self.bare_stage() {
+            0.0
+        } else if self.on_stage() {
             FILM_STEP.as_secs_f32() / real.as_secs_f32().max(0.004)
         } else {
             1.0
@@ -778,25 +919,40 @@ impl Running {
         if std::mem::take(&mut w.staged)
             && let Reel::Filming(k, mut stage, left) = std::mem::replace(&mut w.reel, Reel::Out)
         {
-            let taken = self.renderer.take_photograph();
-            let mist = taken.as_ref().map(|_| mist(self, &self.camera));
-            stage.swap(self);
-            // (A frame the window skipped takes no photograph: try again.)
-            if left > 0 || taken.is_none() {
-                w.reel = Reel::Filming(k, stage, left.max(1));
+            let picture = self.renderer.take_photograph();
+            // The first photograph, or the second that shows the bare field.
+            let mut done = false;
+            match (picture, w.taken.take()) {
+                (Some(p), None) => {
+                    w.taken = Some(Photo {
+                        width: p.width,
+                        height: p.height,
+                        rgba: p.rgba,
+                        mist: mist(self, &self.camera),
+                        mist_across: MIST_ACROSS,
+                        figures: figures(self, &self.camera),
+                        figures_across: FIGURES_ACROSS,
+                    });
+                }
+                (Some(bare), Some(mut photo)) => {
+                    sharpen(&mut photo, &bare);
+                    let _ = w.jobs.send(Job::Paint(w.shots[k].0, photo));
+                    done = true;
+                }
+                (None, taken) => w.taken = taken,
             }
-            if let (Some(p), Some(mist)) = (taken, mist) {
-                let photo = Photo {
-                    width: p.width,
-                    height: p.height,
-                    rgba: p.rgba,
-                    mist,
-                    mist_across: MIST_ACROSS,
-                };
-                let _ = w.jobs.send(Job::Paint(w.shots[k].0, photo));
+            stage.swap(self);
+            if done {
                 w.reel = Reel::Next;
                 self.effects.clear();
                 self.renderer.clear_particles();
+            } else {
+                // (A frame the window skipped takes no photograph: again.)
+                let left = match &w.taken {
+                    None => left.max(BARE_FRAMES + 1),
+                    Some(_) => left.max(1),
+                };
+                w.reel = Reel::Filming(k, stage, left);
             }
         }
         let asked = std::mem::take(&mut w.asked);
@@ -943,6 +1099,8 @@ mod tests {
             reel: Reel::Out,
             past: None,
             staged: false,
+            bare: false,
+            taken: None,
             age: 0.0,
             top: -HEADROOM,
             unrolled: 0.0,
@@ -954,6 +1112,15 @@ mod tests {
             line: String::new(),
             asked: ScrollEvent::None,
         }
+    }
+
+    #[test]
+    fn a_shadow_is_nobody_and_a_soldier_is_somebody() {
+        let grass = [90.0, 130.0, 50.0];
+        assert_eq!(change(grass, grass), 0.0);
+        assert_eq!(change(grass.map(|v| v * 0.5), grass), 0.0);
+        assert_eq!(change([120.0, 40.0, 150.0], grass), 1.0);
+        assert_eq!(change([230.0, 225.0, 220.0], grass), 1.0);
     }
 
     #[test]

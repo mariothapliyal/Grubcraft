@@ -186,6 +186,52 @@ fn level(luma: &[f32], k: f32) -> f32 {
     1.0
 }
 
+/// A coarse grid laid over the photo, read smoothly at the painting's own
+/// pixels (cut as `fitted` cuts it).
+struct Overlay<'a, T> {
+    cells: &'a [T],
+    across: usize,
+    down: usize,
+    /// Cells a pixel, and the cell of the first one.
+    step: (f32, f32),
+    from: (f32, f32),
+}
+
+impl<'a, T: Copy> Overlay<'a, T> {
+    /// None if the grid is too small to be one.
+    fn new(cells: &'a [T], across: usize, photo: &Photo, w: usize, h: usize) -> Option<Self> {
+        let down = cells.len().checked_div(across)?;
+        if across < 2 || down < 2 {
+            return None;
+        }
+        let (pw, ph) = (photo.width as f32, photo.height as f32);
+        let k = (pw / w as f32).min(ph / h as f32);
+        let (u, v) = (across as f32 / pw, down as f32 / ph);
+        Some(Overlay {
+            cells,
+            across,
+            down,
+            step: (k * u, k * v),
+            from: (
+                (pw - w as f32 * k) * 0.5 * u - 0.5,
+                (ph - h as f32 * k) * 0.5 * v - 0.5,
+            ),
+        })
+    }
+
+    /// `N` values of a cell, blended between the four about a pixel.
+    fn at<const N: usize>(&self, x: usize, y: usize, of: impl Fn(T) -> [f32; N]) -> [f32; N] {
+        let fx = (self.from.0 + x as f32 * self.step.0).clamp(0.0, self.across as f32 - 1.0);
+        let fy = (self.from.1 + y as f32 * self.step.1).clamp(0.0, self.down as f32 - 1.0);
+        let (ix, iy) = (fx as usize, fy as usize);
+        let (jx, jy) = ((ix + 1).min(self.across - 1), (iy + 1).min(self.down - 1));
+        let cell = |x: usize, y: usize| of(self.cells[y * self.across + x]);
+        let (a, b, c, d) = (cell(ix, iy), cell(jx, iy), cell(ix, jy), cell(jx, jy));
+        let (s, t) = (fx - ix as f32, fy - iy as f32);
+        std::array::from_fn(|i| mix(mix(a[i], b[i], s), mix(c[i], d[i], s), t))
+    }
+}
+
 /// Paint `photo` in ink, `w` by `h` pixels.
 pub fn paint(photo: &Photo, w: usize, h: usize, how: Manner) -> Painted {
     let mut glaze = vec![[1.0; 3]; w * h];
@@ -198,45 +244,58 @@ pub fn paint(photo: &Photo, w: usize, h: usize, how: Manner) -> Painted {
     }
     let sharp = fitted(photo, w, h);
     let tones: Vec<f32> = sharp.iter().map(|&c| luma(c)).collect();
-    let flat = patches(&sharp, w, h, how.patch);
     let (dark, mid, light) = (level(&tones, 0.02), level(&tones, 0.5), level(&tones, 0.97));
     let span = (light - dark).max(0.08);
     // The middle tone is brought to where paper and ink balance.
     let bend = (0.60f32.ln() / ((mid - dark) / span).clamp(0.05, 0.95).ln()).clamp(0.45, 1.6);
     let level = |l: f32| ((l - dark) / span).clamp(0.0, 1.0).powf(bend);
+    let far = Overlay::new(&photo.mist, photo.mist_across, photo, w, h);
+    let folk = Overlay::new(&photo.figures, photo.figures_across, photo, w, h);
     // Outlines: where a fine blur is darker than a broad one.
     let r = (how.patch as usize / 3).max(1);
-    let (fine, broad) = (blurred(&tones, w, r), blurred(&tones, w, r * 3));
+    // A figure is small: its own lines are finer, its shape's the boldest.
+    let shape = folk.as_ref().map(|f| {
+        let there: Vec<f32> = (0..w * h)
+            .map(|k| f.at(k % w, k / w, |c: [u8; 4]| [f32::from(c[3]) / 255.0])[0])
+            .collect();
+        // Loose specks (the flicker of a shadow's edge) are no figure.
+        let about = blurred(&there, w, 6);
+        let close = blurred(&there, w, 2);
+        (close.iter().zip(&about))
+            .map(|(c, a)| c * smoothstep(0.16, 0.34, *a))
+            .collect::<Vec<f32>>()
+    });
+    let (near, broad) = (blurred(&tones, w, r), blurred(&tones, w, r * 3));
     // Broad shapes, so the light of a hillside survives the levelling.
     let seed = how.seed;
-    let mist = |x: usize, y: usize| -> f32 {
-        let across = photo.mist_across;
-        if across < 2 || photo.mist.len() < across * 2 {
-            return 0.0;
-        }
-        let down = photo.mist.len() / across;
-        // The picture's own cut (see `fitted`).
-        let (pw, ph) = (photo.width as f32, photo.height as f32);
-        let k = (pw / w as f32).min(ph / h as f32);
-        let u = ((pw - w as f32 * k) * 0.5 + x as f32 * k) / pw;
-        let v = ((ph - h as f32 * k) * 0.5 + y as f32 * k) / ph;
-        let fx = (u * across as f32 - 0.5).clamp(0.0, across as f32 - 1.0);
-        let fy = (v * down as f32 - 0.5).clamp(0.0, down as f32 - 1.0);
-        let (ix, iy) = (fx as usize, fy as usize);
-        let (jx, jy) = ((ix + 1).min(across - 1), (iy + 1).min(down - 1));
-        let at = |x: usize, y: usize| photo.mist[y * across + x];
-        let (s, t) = (fx - ix as f32, fy - iy as f32);
-        mix(
-            mix(at(ix, iy), at(jx, iy), s),
-            mix(at(ix, jy), at(jx, jy), s),
-            t,
-        )
+    // The ground is laid in with a broad brush, the figures with a fine one.
+    let fine = if folk.is_some() {
+        how.patch / 2
+    } else {
+        how.patch
     };
+    let flat = patches(&sharp, w, h, fine);
+    let ground = (folk.as_ref()).map(|_| patches(&sharp, w, h, how.patch * 2));
     by_rows(&mut glaze, w, |y, row| {
         for (x, out) in row.iter_mut().enumerate() {
             let k = y * w + x;
             let (fx, fy) = (x as f32, y as f32);
-            let c = flat[k];
+            // How much of a figure is here, and the colour of its side.
+            let [r, g, b, stands] = folk.as_ref().map_or([1.0; 4], |f| {
+                f.at(x, y, |c| {
+                    let a = f32::from(c[3]) / 255.0;
+                    let of = |v: u8| f32::from(v) / 255.0 * a;
+                    [of(c[0]), of(c[1]), of(c[2]), a]
+                })
+            });
+            let side = [r, g, b].map(|v| v / stands.max(0.01));
+            let c = match &ground {
+                Some(g) => {
+                    let s = smoothstep(0.1, 0.6, stands);
+                    std::array::from_fn(|i| mix(g[k][i], flat[k][i], s))
+                }
+                None => flat[k],
+            };
             let l = level(luma(c));
             // Washes: five depths of ink, their borders wandering and wet.
             let wander = (fbm(fx * 0.028, fy * 0.028, 3, seed) - 0.5) * 0.16
@@ -250,18 +309,28 @@ pub fn paint(photo: &Photo, w: usize, h: usize, how: Manner) -> Painted {
                 + pool * 0.055 * (1.0 - wash)
                 + grain * 0.10 * wash * (1.0 - wash) * 2.0;
             // The outlines, drawn over with a drier brush.
-            let line = smoothstep(0.012, 0.05, (broad[k] - fine[k]) / span.max(0.3));
+            let line = smoothstep(0.012, 0.05, (broad[k] - near[k]) / span.max(0.3));
             let hairs = smoothstep(
                 0.18,
                 0.55,
                 fbm(fx * 0.10 + fy * 0.03, fy * 0.10, 3, seed ^ 41),
             );
-            ink = ink.max(line * (0.30 + 0.62 * hairs));
+            // The ground is a pale wash, with only its strongest lines.
+            if let Some(shape) = &shape {
+                ink *= mix(0.74, 0.98, stands);
+                let within = smoothstep(0.45, 0.9, shape[k]);
+                ink = ink.max(line * hairs * mix(0.34, 0.62, within));
+                // Round each figure, one dark line.
+                let round = smoothstep(0.24, 0.40, shape[k]) * smoothstep(0.62, 0.46, shape[k]);
+                ink = ink.max(round * (0.42 + 0.45 * hairs));
+            } else {
+                ink = ink.max(line * (0.30 + 0.62 * hairs));
+            }
             // Far things go into the mist, thickest low down in the valleys.
-            let far = mist(x, y);
+            let far = far.as_ref().map_or(0.0, |m| m.at(x, y, |v| [v])[0]);
             let drift = fbm(fx * 0.006, fy * 0.018, 4, seed ^ 51);
             let veil = smoothstep(0.10, 1.05, far + (drift - 0.5) * 0.45);
-            ink *= 1.0 - 0.90 * veil;
+            ink *= 1.0 - if folk.is_some() { 0.72 } else { 0.90 } * veil;
             // Colour: what is strong in the view, thinned; reds and fire most.
             let most = c[0].max(c[1]).max(c[2]).max(0.02);
             let least = c[0].min(c[1]).min(c[2]);
@@ -272,14 +341,28 @@ pub fn paint(photo: &Photo, w: usize, h: usize, how: Manner) -> Painted {
                 * (0.09 * strong + 0.95 * hot * strong + 0.60 * cold * strong)
                 * (1.0 - 0.75 * veil)
                 * smoothstep(0.04, 0.22, most);
+            // Armies in their own colours, the land in a breath of its.
+            let keep = if folk.is_some() {
+                let tint = mix(0.13, 0.50, stands) * smoothstep(0.03, 0.16, most);
+                keep.max(tint * (1.0 - 0.7 * veil) * smoothstep(0.05, 0.35, strong))
+            } else {
+                keep
+            };
             let dye: Px = c.map(|v| (v / most).powf(1.25).max(0.03));
+            // A wash of their side's colour over the figures.
+            let worn = if folk.is_some() {
+                0.16 * smoothstep(0.35, 0.8, stands) * (1.0 - 0.6 * veil)
+            } else {
+                0.0
+            };
             // Brown-black ink, a little blue where it is thin and far.
             let body = [mix(0.10, 0.12, veil), 0.095, mix(0.09, 0.12, veil)];
             let edge = rim(fx, fy, w as f32, h as f32, how.ragged, seed);
             for i in 0..3 {
                 let inked = mix(1.0, body[i], ink.clamp(0.0, 0.97));
                 let dyed = mix(1.0, dye[i], (keep * 1.5).min(0.92));
-                out[i] = mix(1.0, inked * dyed, edge);
+                let sided = mix(1.0, side[i].max(0.06), worn);
+                out[i] = mix(1.0, inked * dyed * sided, edge);
             }
         }
     });

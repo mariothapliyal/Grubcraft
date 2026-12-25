@@ -2866,6 +2866,10 @@ impl Running {
         // Every model is in: arrows, standards and chips among them.
         if let Some(art) = &mut self.art {
             art.finish();
+            if self.war_scroll.as_ref().is_some_and(|w| w.empties_field()) {
+                art.soldiers.clear();
+                art.batches.clear();
+            }
         }
 
         if self.loading.is_some() {

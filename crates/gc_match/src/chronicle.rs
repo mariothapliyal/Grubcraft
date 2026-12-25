@@ -74,8 +74,9 @@ pub struct Battle {
     /// [`FURY_SECS`] seconds came to an end, where those deaths were, and
     /// how many.
     pub fury: Fury,
-    /// The soldiers it has cost since a spell of [`FURY_SECS`] began.
-    spell: Fury,
+    /// The spell of [`FURY_SECS`] now being counted: when it began, and
+    /// what it has cost so far.
+    pub spell: Fury,
 }
 
 /// A few seconds of a battle: the tick they ended on (or, of a spell under

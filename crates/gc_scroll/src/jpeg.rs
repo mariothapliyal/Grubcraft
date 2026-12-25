@@ -166,13 +166,14 @@ pub fn encode(rgb: &[[u8; 3]], width: usize, quality: u8) -> Option<Vec<u8>> {
     for by in (0..height).step_by(8) {
         for bx in (0..width).step_by(8) {
             let mut parts = [[0.0f32; 64]; 3];
-            for k in 0..64 {
+            let [light, blue, red] = &mut parts;
+            for (k, ((light, blue), red)) in light.iter_mut().zip(blue).zip(red).enumerate() {
                 let x = (bx + k % 8).min(width - 1);
                 let y = (by + k / 8).min(height - 1);
                 let [r, g, b] = rgb[y * width + x].map(f32::from);
-                parts[0][k] = 0.299 * r + 0.587 * g + 0.114 * b - 128.0;
-                parts[1][k] = -0.168_736 * r - 0.331_264 * g + 0.5 * b;
-                parts[2][k] = 0.5 * r - 0.418_688 * g - 0.081_312 * b;
+                *light = 0.299 * r + 0.587 * g + 0.114 * b - 128.0;
+                *blue = -0.168_736 * r - 0.331_264 * g + 0.5 * b;
+                *red = 0.5 * r - 0.418_688 * g - 0.081_312 * b;
             }
             for (p, block) in parts.iter().enumerate() {
                 let table = &coarse[usize::from(p > 0)];

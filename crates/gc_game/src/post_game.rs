@@ -730,6 +730,8 @@ mod tests {
                     generation: 0,
                 })
                 .collect(),
+            fury: gc_match::chronicle::Fury::default(),
+            spell: gc_match::chronicle::Fury::default(),
         }
     }
 

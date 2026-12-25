@@ -50,6 +50,12 @@ pub struct Photo {
     /// a grid of its own `mist_across` wide. Empty: no mist.
     pub mist: Vec<f32>,
     pub mist_across: usize,
+    /// Who stands where, on a grid of its own `figures_across` wide: the
+    /// colour of their side, and how surely one of them is there. Buildings
+    /// are white. The painter keeps the figures and lets the ground be.
+    /// Empty: the whole picture matters alike.
+    pub figures: Vec<[u8; 4]>,
+    pub figures_across: usize,
 }
 
 /// The land the match was fought over, on a square grid, row by row.

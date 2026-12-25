@@ -49,6 +49,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `guide_data.rs`, `mechanics_data.rs` | Join rosters, `data/guide/*.ron` and simulation constants into `GuideData`. `blurb_book` and `tip_book` feed tooltips and building tips |
 | `coach.rs` | The First Harvest tutorial and the contextual hints, both decided from one `Snapshot` |
 | `load_tips.rs` | The tips the loading screen shows (their rules are in `quick-reference.md`) |
+| `tale.rs`, `war_scroll.rs` | The war scroll: its words from the `Chronicle`, and the photographs of the past ([54](../54-war-scroll.md)) |
 | `post_game.rs` | Builds the match report from the `Chronicle`; opens it, and runs Watch and Restage |
 | `siege_ui.rs`, `titan_ui.rs`, `company_ui.rs`, `parley.rs`, `site_ui.rs`, `sky_news.rs` | Words, marks, tooltips and news of each system |
 | `camp_marks.rs`, `hamlet_marks.rs`, `site_marks.rs` | Remembered views of world sites, for fog |

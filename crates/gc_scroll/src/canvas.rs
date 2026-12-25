@@ -170,7 +170,7 @@ impl Canvas {
     pub fn paper(&mut self, a: Area, seed: u32) {
         self.fill(a, |x, y| paper_at(x, y, seed));
         // Fibres: short bent hairs, a little darker or paler than the sheet.
-        let count = (a.w as i64 * a.h as i64 / 5200) as i32;
+        let count = (i64::from(a.w) * i64::from(a.h) / 5200) as i32;
         for k in 0..count {
             let r = |n| hash(k, n, seed ^ 0x51);
             let mut at = Vec2::new(
