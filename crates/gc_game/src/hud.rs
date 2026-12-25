@@ -1892,9 +1892,12 @@ impl Running {
         };
         let before = self.hud.draw.quads.len();
         let siege = self.draw_siege_panel(screen, council_input);
-        // Under the hover card of what the mouse is on beside it.
-        let panel = self.hud.draw.quads.len() - before;
-        self.hud.draw.quads.rotate_right(panel);
+        // Under a hover card that reaches over it from beside it.
+        let card = siege.zip(self.hud.hud.tooltip_rect());
+        if card.is_some_and(|(s, t)| s.intersect(t).is_some() && !s.contains(cursor.0, cursor.1)) {
+            let panel = self.hud.draw.quads.len() - before;
+            self.hud.draw.quads.rotate_right(panel);
+        }
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
         avoid.extend([hint, coach, siege, vote].into_iter().flatten());

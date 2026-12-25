@@ -10,7 +10,7 @@ use gc_render::BoxInstance;
 use gc_sim::council::{self, Move, STONES, UnderWay, stone_at, stone_lands};
 use gc_sim::events::Event;
 use gc_sim::{Command, PlayerId, Refusal, TICKS_PER_SECOND};
-use gc_ui::council::CouncilButton;
+use gc_ui::council::{CouncilButton, Form};
 use gc_ui::hud::{HudInput, SlotState};
 use gc_ui::icons::Icon;
 use gc_ui::news::News;
@@ -261,7 +261,7 @@ impl Running {
     }
 
     /// Draw the council's buttons down from `at` (x, y and width), and carry out a click.
-    pub(crate) fn run_council(&mut self, at: (i32, i32, i32), small: bool, input: HudInput) {
+    pub(crate) fn run_council(&mut self, at: (i32, i32, i32), form: Form, input: HudInput) {
         let side = self.sandbox.side;
         let (grub, marrow) = (self.world.economy()).map_or((0, 0), |e| e.store(side));
         let now: Vec<(Move, String, String, SlotState, f32)> = (0..self.council_buttons())
@@ -300,7 +300,7 @@ impl Running {
                 }
             })
             .collect();
-        let clicked = (self.hud.council).frame(&mut self.hud.draw, at, small, input, &buttons);
+        let clicked = (self.hud.council).frame(&mut self.hud.draw, at, form, input, &buttons);
         if let Some(slot) = clicked {
             self.council_press(slot);
         }

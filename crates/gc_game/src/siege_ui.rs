@@ -8,7 +8,8 @@ use gc_render::BoxInstance;
 use gc_sim::events::Event;
 use gc_sim::siege::{Holding, HoldingKind, TAKE_SECS, TAKE_TILES};
 use gc_sim::{PlayerId, TICKS_PER_SECOND};
-use gc_ui::draw::{Color, HEADLET, fit, text_height, text_width};
+use gc_ui::council::Form;
+use gc_ui::draw::{Color, HEADLET, SMALL, fit, text_height, text_width};
 use gc_ui::icons::{Icon, icon};
 use gc_ui::news::News;
 use gc_ui::skin::Fade;
@@ -242,9 +243,9 @@ struct Place {
     panel: gc_ui::Rect,
     /// How far apart its lines are.
     line: i32,
-    /// Little room: the council's buttons are one line each, without a
-    /// heading.
-    small: bool,
+    /// How the council's buttons are set. Only in full do they have a
+    /// heading, and on the least window the panel has none either.
+    form: Form,
 }
 
 /// Where the Siege panel stands, `w` wide with `lines` lines under its
@@ -273,22 +274,32 @@ fn panel_place(
         .filter(|r| r.right() > x && r.y > field.y + field.h / 2)
         .map(|r| r.y)
         .fold(field.bottom(), i32::min);
-    let rest = |small: bool| {
-        let head = if buttons > 0 && !small {
-            COUNCIL_ROOM
-        } else {
-            0
+    let rest = |form: Form| {
+        let heads = match form {
+            Form::Full if buttons > 0 => HEAD_ROOM + COUNCIL_ROOM,
+            Form::Full | Form::Small => HEAD_ROOM,
+            Form::Tight => 0,
         };
-        2 * PAD + HEAD_ROOM + head + gc_ui::council::height(buttons, small)
+        2 * PAD + heads + form.height(buttons)
     };
     let h = text_height(1);
     let room = foot - y - 4;
-    let small = lines * (h + 1) + rest(false) > room;
-    let line = ((room - rest(small)) / lines.max(1)).clamp(h, h + 5);
+    let form = [(Form::Full, h + 1), (Form::Small, h - 1)]
+        .into_iter()
+        .find(|&(form, line)| lines * line + rest(form) <= room)
+        .map_or(Form::Tight, |(form, _)| form);
+    // Letters are 12 tall, so lines may close up a little under their height.
+    let line = ((room - rest(form)) / lines.max(1)).clamp(h - 4, h + 5);
+    let w = if form == Form::Tight && buttons > 0 {
+        w.max(form.width() + 2 * PAD)
+    } else {
+        w
+    };
+    let x = screen.0 - w - OFF;
     Place {
-        panel: gc_ui::Rect::new(x, y, w, lines * line + rest(small)),
+        panel: gc_ui::Rect::new(x, y, w, lines * line + rest(form)),
         line,
-        small,
+        form,
     }
 }
 
@@ -447,23 +458,30 @@ impl Running {
         }
         let buttons = self.council_buttons();
         if buttons > 0 {
-            w = w.max(gc_ui::council::BUTTON_W);
+            w = w.max(Form::Full.width());
         }
         let lines = (rows.len() + beats.len()) as i32;
         let over: Vec<gc_ui::Rect> = self.hud.covered().collect();
         let powers = self.offered_powers().count();
-        let Place { panel, line, small } =
+        let Place { panel, line, form } =
             panel_place(screen, w + 2 * PAD, (lines, buttons), powers, &over);
         let draw = &mut self.hud.draw;
         draw.plate(panel, theme::GROUND);
         let (x, right) = (panel.x + PAD, panel.right() - PAD);
         let mut y = panel.y + PAD;
-        icon(draw, gc_ui::Rect::new(x, y, 16, 16), sign, theme::GOLD);
-        draw.text(x + MARK, y - 1, HEADLET, theme::GOLD, head);
-        let rule = gc_ui::Rect::new(x, y + HEAD_ROOM - 6, right - x, 1);
-        draw.fade(rule, Fade::Right, theme::BRONZE);
-        y += HEAD_ROOM;
-        let up = (line - text_height(1)) / 2;
+        if form != Form::Tight {
+            icon(draw, gc_ui::Rect::new(x, y, 16, 16), sign, theme::GOLD);
+            draw.text(x + MARK, y - 1, HEADLET, theme::GOLD, head);
+            let rule = gc_ui::Rect::new(x, y + HEAD_ROOM - 6, right - x, 1);
+            draw.fade(rule, Fade::Right, theme::BRONZE);
+            y += HEAD_ROOM;
+        }
+        // Lines closer than body text's take the caption's.
+        let scale = if line < text_height(1) { SMALL } else { 1 };
+        let up = (line - text_height(scale)) / 2;
+        let mark = (line - 1).min(13);
+        // Where a mark `side` across stands in the middle of the line at `y`.
+        let middle = |y: i32, side: i32| y + (line - side) / 2;
         for r in &rows {
             if let Some((secs, [cr, cg, cb])) = r.taking {
                 let bar = gc_ui::Rect::new(x - 3, y, right - x + 6, line - 1);
@@ -477,43 +495,60 @@ impl Running {
                 );
             }
             let ty = y + up;
-            let swatch = gc_ui::Rect::new(x + 1, ty + 1, 13, 13);
+            let swatch = gc_ui::Rect::new(x + 1, middle(y, mark), mark, mark);
             draw.fill(swatch, 3, 0, theme::EDGE);
             let [cr, cg, cb] = r.swatch;
             draw.gloss(swatch.inset(1), 2, [cr, cg, cb, 255]);
             let ink = if r.last { theme::GOLD } else { theme::INK };
-            draw.text(x + MARK, ty, 1, ink, &r.name);
+            draw.text(x + MARK, ty, scale, ink, &r.name);
             if r.last {
-                let at = x + MARK + text_width(&r.name, 1) + 4;
-                icon(draw, gc_ui::Rect::new(at, ty + 1, 13, 13), Icon::Crown, ink);
+                let at = x + MARK + text_width(&r.name, scale) + 4;
+                icon(
+                    draw,
+                    gc_ui::Rect::new(at, middle(y, mark), mark, mark),
+                    Icon::Crown,
+                    ink,
+                );
             }
             let ink = match r.taking {
                 Some(_) => theme::LINEN,
                 None => theme::INK_MUTED,
             };
-            draw.text(right - text_width(&r.holder, 1), ty, 1, ink, &r.holder);
+            draw.text(
+                right - text_width(&r.holder, scale),
+                ty,
+                scale,
+                ink,
+                &r.holder,
+            );
             y += line;
         }
         for b in &beats {
             let ty = y + up;
             icon(
                 draw,
-                gc_ui::Rect::new(x, ty, 15, 15),
+                gc_ui::Rect::new(x, middle(y, mark + 2), mark + 2, mark + 2),
                 b.icon,
                 theme::INK_MUTED,
             );
-            draw.text(x + MARK, ty, 1, theme::INK, &b.label);
-            draw.text(right - text_width(&b.value, 1), ty, 1, b.ink, &b.value);
+            draw.text(x + MARK, ty, scale, theme::INK, &b.label);
+            draw.text(
+                right - text_width(&b.value, scale),
+                ty,
+                scale,
+                b.ink,
+                &b.value,
+            );
             y += line;
         }
         if buttons > 0 {
-            if !small {
+            if form == Form::Full {
                 let rule = gc_ui::Rect::new(x, y + 2, right - x, 1);
                 draw.fade(rule, Fade::Right, theme::BRONZE);
                 draw.text(x, y + 5, HEADLET, theme::GOLD, "War council");
                 y += COUNCIL_ROOM;
             }
-            self.run_council((x, y, right - x), small, input);
+            self.run_council((x, y, right - x), form, input);
         } else {
             self.hud.council.hide();
         }
@@ -651,7 +686,7 @@ mod tests {
             let panel = place.panel;
             assert!(panel.intersect(powers).is_none(), "{screen:?}: {panel:?}");
             assert!(panel.intersect(idle).is_none(), "{screen:?}: {panel:?}");
-            assert!(place.line >= text_height(1));
+            assert!(place.line >= text_height(1) - 4);
         }
         // With room, the corner itself and the lines well apart.
         let place = panel_place((1280, 720), 240, (8, 0), 4, &[]);
@@ -662,16 +697,20 @@ mod tests {
     #[test]
     fn the_council_closes_up_on_a_small_window_and_stays_on_the_field() {
         use gc_ui::hud::HudLayout;
-        for (screen, small) in [
-            ((800, 600), true),
-            ((1280, 760), false),
-            ((1920, 1080), false),
+        for (screen, lines, form) in [
+            ((853, 480), 8, Form::Tight),
+            ((853, 480), 10, Form::Tight),
+            ((800, 600), 8, Form::Small),
+            ((800, 600), 10, Form::Small),
+            ((1280, 760), 8, Form::Full),
+            ((1920, 1080), 12, Form::Full),
         ] {
             let field = HudLayout::new(screen).field;
-            let place = panel_place(screen, 240, (8, 4), 4, &[]);
-            assert_eq!(place.small, small, "{screen:?}");
+            let place = panel_place(screen, 256, (lines, 4), 4, &[]);
+            assert_eq!(place.form, form, "{screen:?}");
             let foot = place.panel.bottom();
             assert!(foot <= field.bottom(), "{screen:?}: {foot}");
+            assert!(place.panel.right() < screen.0);
         }
     }
 

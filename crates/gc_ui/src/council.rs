@@ -18,6 +18,8 @@ use crate::ui::{Press, theme};
 pub const BUTTON_W: i32 = 236;
 const BUTTON_H: i32 = 40;
 const SMALL_H: i32 = 26;
+/// The least width of two columns of names.
+const TIGHT_W: i32 = 264;
 const GAP: i32 = 3;
 /// The side of the picture by a price, and the room between its two parts.
 const COIN: i32 = 13;
@@ -42,13 +44,52 @@ pub struct CouncilButton<'a> {
     pub resting: f32,
 }
 
-fn button_h(small: bool) -> i32 {
-    if small { SMALL_H } else { BUTTON_H }
+/// How the buttons are set, by the room there is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    /// A column, the price under the name.
+    #[default]
+    Full,
+    /// A column, the price at the end of the name's line.
+    Small,
+    /// Two columns of names; the price is in the tip.
+    Tight,
 }
 
-/// How tall a column of `n` buttons is, `small` for one line a button.
-pub fn height(n: usize, small: bool) -> i32 {
-    n as i32 * (button_h(small) + GAP)
+impl Form {
+    fn columns(self) -> usize {
+        if self == Form::Tight { 2 } else { 1 }
+    }
+
+    fn button_h(self) -> i32 {
+        if self == Form::Full {
+            BUTTON_H
+        } else {
+            SMALL_H
+        }
+    }
+
+    /// The least width of the buttons.
+    pub fn width(self) -> i32 {
+        if self == Form::Tight {
+            TIGHT_W
+        } else {
+            BUTTON_W
+        }
+    }
+
+    /// How tall `n` buttons are.
+    pub fn height(self, n: usize) -> i32 {
+        n.div_ceil(self.columns()) as i32 * (self.button_h() + GAP)
+    }
+
+    /// Where button `i` is, of buttons down from (`x`, `y`), `w` wide.
+    fn button(self, (x, y, w): (i32, i32, i32), i: usize) -> Rect {
+        let n = self.columns();
+        let each = (w + GAP) / n as i32;
+        let x = x + (i % n) as i32 * each;
+        Rect::new(x, y + self.height(i / n * n), each - GAP, self.button_h())
+    }
 }
 
 /// How wide a price is drawn.
@@ -98,16 +139,17 @@ impl Council {
     pub fn frame(
         &mut self,
         draw: &mut DrawList,
-        (x, y, w): (i32, i32, i32),
-        small: bool,
+        at: (i32, i32, i32),
+        form: Form,
         input: HudInput,
         buttons: &[CouncilButton],
     ) -> Option<usize> {
         self.over.clear();
+        let small = form != Form::Full;
         let mut called = None;
         let mut tip = None;
         for (i, b) in buttons.iter().enumerate() {
-            let r = Rect::new(x, y + height(i, small), w, button_h(small));
+            let r = form.button(at, i);
             let over = r.contains(input.mouse.0, input.mouse.1);
             let (clicked, down) = self.press.widget(
                 i as u32,
@@ -120,7 +162,7 @@ impl Council {
                 called = Some(i);
             }
             if over {
-                tip = Some((r, b.name, b.tip));
+                tip = Some((r, b));
             }
             let hot = over && b.state == SlotState::Ready;
             let (_, text) = slot_colors(b.state, hot);
@@ -134,6 +176,11 @@ impl Council {
             } else {
                 text_width(b.detail, 1)
             };
+            if form == Form::Tight {
+                draw.text(left, r.y + 5, 1, text, &fit(b.name, 1, right - left));
+                self.over.push(r);
+                continue;
+            }
             // The price stands under the name, or at the line's end.
             let (under, room) = if small {
                 let x = (right - wide).max(left);
@@ -161,13 +208,20 @@ impl Council {
             self.over.push(r);
         }
         self.press.end_frame(input.left_released);
-        if let Some((r, title, text)) = tip.filter(|t| !t.2.is_empty()) {
-            let lines = wrap(text, 1, TIP_W);
+        if let Some((r, b)) = tip.filter(|t| !t.1.tip.is_empty()) {
+            let mut lines = wrap(b.tip, 1, TIP_W);
+            if form == Form::Tight {
+                let [grub, marrow] = b.price;
+                lines.insert(0, format!("{grub} Grub, {marrow} Marrow"));
+                if !b.detail.is_empty() {
+                    lines.insert(1, b.detail.to_string());
+                }
+            }
             let wide = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
-            let (w, h) = tip_size(wide.max(text_width(title, 1) + 8), lines.len() + 1);
-            let card = Rect::new((r.x - w - 8).max(0), r.y, w, h);
+            let (w, h) = tip_size(wide.max(text_width(b.name, 1) + 8), lines.len() + 1);
+            let card = Rect::new((at.0 - w - 8).max(0), r.y, w, h);
             tip_frame(draw, card);
-            tip_title_and_lines(draw, card, title, &lines);
+            tip_title_and_lines(draw, card, b.name, &lines);
         }
         called
     }
@@ -196,7 +250,7 @@ mod tests {
         let mut council = Council::default();
         for i in 0..2 {
             let mut d = DrawList::default();
-            let mouse = (110, 55 + height(i, false));
+            let mouse = (110, 55 + Form::Full.height(i));
             let click = HudInput {
                 mouse,
                 left_pressed: true,
@@ -204,7 +258,7 @@ mod tests {
                 ..HudInput::default()
             };
             assert_eq!(
-                council.frame(&mut d, (100, 50, BUTTON_W), false, click, &buttons),
+                council.frame(&mut d, (100, 50, BUTTON_W), Form::Full, click, &buttons),
                 Some(i)
             );
             assert!(council.wants(mouse) && !council.wants((90, 55)));
@@ -218,5 +272,20 @@ mod tests {
         let room = BUTTON_W - 6 - (SMALL_H - 8) - 7 - 7;
         let name = text_width("Great assault", 1).max(text_width("Bombardment", 1));
         assert!(name + 6 + price_width([3500, 400]) <= room);
+    }
+
+    #[test]
+    fn on_the_least_window_the_names_stand_whole_in_two_columns() {
+        let at = (100, 50, TIGHT_W);
+        let all: Vec<Rect> = (0..4).map(|i| Form::Tight.button(at, i)).collect();
+        let foot = 50 + Form::Tight.height(4);
+        for (i, r) in all.iter().enumerate() {
+            assert!(r.right() <= 100 + TIGHT_W && r.bottom() <= foot, "{r:?}");
+            assert!(all[..i].iter().all(|o| o.intersect(*r).is_none()));
+        }
+        let room = all[0].w - 6 - (SMALL_H - 8) - 7 - 7;
+        for name in ["Great assault", "Bombardment"] {
+            assert!(text_width(name, 1) <= room, "{name}");
+        }
     }
 }
