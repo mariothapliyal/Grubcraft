@@ -39,7 +39,6 @@ const THROUGH_SECS: u32 = 60;
 
 fn run(real: &Real, report: &mut Report) {
     let mut world = Arena::new(TILES).world(real, 5, 100_000);
-    gated_wall(real, &mut world, TILES, WALL_ROW, GATE_X);
     let [yari, katana, _] = real.ember_line();
     let keep = real.building("Castle Keep");
     let hosts: Vec<_> = [(ATTACKER, katana), (DEFENDER, yari), (DEFENDER, yari)]
@@ -74,6 +73,7 @@ fn run(real: &Real, report: &mut Report) {
         hosts: &hosts,
     });
     report.check("the Siege is laid with its hosts", laid);
+    gated_wall(real, &mut world, TILES, WALL_ROW, GATE_X);
     mines(report, &mut world, yari, katana);
     stones(report, &mut world, yari);
     townsfolk(report, &mut world);
