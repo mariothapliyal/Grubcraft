@@ -1891,7 +1891,14 @@ impl Running {
             mouse: if log_has_mouse { NOWHERE } else { cursor },
             ..input
         };
+        let before = self.hud.draw.quads.len();
         let siege = self.draw_siege_panel(screen, council_input);
+        // Under a hover card that reaches over it from beside it.
+        let card = siege.zip(self.hud.hud.tooltip_rect());
+        if card.is_some_and(|(s, t)| s.intersect(t).is_some() && !s.contains(cursor.0, cursor.1)) {
+            let panel = self.hud.draw.quads.len() - before;
+            self.hud.draw.quads.rotate_right(panel);
+        }
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
         avoid.extend([hint, coach, siege, vote].into_iter().flatten());
@@ -1931,7 +1938,12 @@ impl Running {
             .map(|r| r.y)
             .min()
             .unwrap_or(screen.1 * 88 / 100);
-        self.titles.draw(&mut self.hud.draw, screen, foot - 68);
+        let draw = &mut self.hud.draw;
+        let before = draw.quads.len();
+        self.titles.draw(draw, screen, foot - 68);
+        // Over the plates and under all of the HUD, its tooltips above all.
+        let title = draw.quads.len() - before;
+        draw.quads[marks..].rotate_right(title);
         let asked = self.hud.draw.quads.len() + self.hud.draw.dropped;
         self.hud.quad_peak = self.hud.quad_peak.max(asked);
         if self.hud.draw.dropped > 0 && !self.hud.drop_told {
