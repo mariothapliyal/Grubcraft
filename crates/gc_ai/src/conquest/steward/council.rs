@@ -293,7 +293,8 @@ fn answer_council(s: &Sense, clicks: &mut Clicks) {
                 if near.first().is_some_and(|r| r.pos.distance(at) < there) {
                     continue;
                 }
-                for r in near.into_iter().take(DIGGERS) {
+                // (One on the march is taken to be on its way there.)
+                for r in near.into_iter().take(DIGGERS).filter(|r| !r.moving) {
                     go(clicks, r, at);
                 }
             }

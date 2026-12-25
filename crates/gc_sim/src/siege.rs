@@ -331,9 +331,10 @@ pub struct Holding {
 
 impl Holding {
     /// The attackers have it: the first time, it may put time on the clock
-    /// that ends at `clock_end` (0 for none).
-    fn first_take(&mut self, clock_end: &mut u32) {
-        if !self.taken_once && self.adds_time && *clock_end > 0 {
+    /// that ends at `clock_end` (0 for none); not once it has run out into
+    /// `extra` time.
+    fn first_take(&mut self, clock_end: &mut u32, extra: bool) {
+        if !self.taken_once && self.adds_time && *clock_end > 0 && !extra {
             *clock_end += ADD_SECS * TICKS_PER_SECOND;
         }
         self.taken_once = true;
@@ -817,7 +818,7 @@ impl crate::World {
         let Some((by, from)) = taken else { return keep };
         let by_attackers = attackers & owner_bit(by) != 0 && holding.kind.is_ground();
         if by_attackers {
-            holding.first_take(&mut siege.clock_end);
+            holding.first_take(&mut siege.clock_end, siege.extra_time);
         }
         (self.events).hamlet(Event::HoldingTaken {
             holding: k as u8,
@@ -887,7 +888,7 @@ impl crate::World {
                 h.holder = Some(by);
                 h.since = self.tick;
             }
-            h.first_take(&mut siege.clock_end);
+            h.first_take(&mut siege.clock_end, siege.extra_time);
         }
         let lasts = (FALL_BACK_SECS * TICKS_PER_SECOND) as u16;
         let regs = &mut self.regiments;

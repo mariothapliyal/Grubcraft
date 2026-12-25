@@ -342,6 +342,14 @@ impl Running {
         let Some(at) = self.ground_under_cursor().map(fx_vec) else {
             return;
         };
+        let side = self.sandbox.side;
+        // It may have grown too dear while it was aimed.
+        if let Err(why) = self.world.may_call(side, what) {
+            self.hud.armed = None;
+            let cooling = self.world.council_cooling(side, what);
+            self.refuse(held_line(what, why, cooling));
+            return;
+        }
         if self
             .world
             .council_aim(self.sandbox.side, what, at)

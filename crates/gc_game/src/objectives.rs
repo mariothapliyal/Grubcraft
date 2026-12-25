@@ -4,7 +4,7 @@
 
 use gc_match::battle::party_name;
 use gc_sim::events::Event;
-use gc_sim::siege::KEEP_HOLD_SECS;
+use gc_sim::siege::{EXTRA_SECS, KEEP_HOLD_SECS};
 use gc_sim::structures::Role;
 use gc_sim::{EXILE_TICKS, HEART_HOLD_TICKS, HeartPace, PlayerId, TICKS_PER_SECOND};
 use gc_ui::alerts::AlertKind;
@@ -191,7 +191,17 @@ impl Running {
                 });
             }
             if let Some(end) = view.clock_end {
-                let text = if attacks {
+                // Past the clock's end the attackers in the keep fight on.
+                let (end, extra) = if view.extra_time {
+                    (end + EXTRA_SECS * TICKS_PER_SECOND, true)
+                } else {
+                    (end, false)
+                };
+                let text = if extra && attacks {
+                    format!("Extra time: stay in {}", self.last_objective_name())
+                } else if extra {
+                    format!("Extra time: clear {}", self.last_objective_name())
+                } else if attacks {
                     format!(
                         "Take {} before the clock runs out",
                         self.last_objective_name()

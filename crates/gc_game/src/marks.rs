@@ -33,7 +33,7 @@ impl Running {
         let mut works_lines: Vec<News> = Vec::new();
         // (A mine's own news tells of the wall it brings down.)
         for e in self.world.events() {
-            if let Event::MineSprung { at, .. } = *e {
+            if let Event::MineSprung { at, fell: 1.., .. } = *e {
                 (self.breaches).admit(false, self.world.tick_count(), from_fx_vec(at));
             }
         }
@@ -534,7 +534,9 @@ impl Running {
         for n in news {
             self.post(n);
         }
-        self.council_lands();
+        if !old_news {
+            self.council_lands();
+        }
         for b in self.world.blows() {
             self.puppets.struck(b);
         }

@@ -202,7 +202,8 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
   - Ember Clans: Ballista Yagura (175), no quirk.
   - Carrion Concord: Collector's Bolt (185): each soldier it kills pays you 3 Grub.
   - Shard Choir: Prism Lance (190, needs power): the beam runs on through up to 3 more regiments in line behind.
-  - Brood: Harpoon Maw (160, range 32): drags the regiment it hits 3 tiles toward it and halts it, unless that regiment is in melee or on a wall.
+  - Brood: Harpoon Maw (160, range 32): drags the regiment it hits 3 tiles toward it, unless that regiment is in melee or on a wall.
+- **Siege weapons** (rams, siege towers, wall-breakers, Rocket Carts, Bulks, the Mausoleum Engine), in every mode since 2026-12-25: arrows do a fifth to them and soldiers' blades half (charge cavalry full to the ones that shoot), and they never rout. Bolts, blasts, monsters, heroes and fire do full damage. Rams and siege towers hurt only buildings and other siege weapons, so rams can't be bought in a Field Battle.
 - **Blast towers** (tier 2, 50 Marrow; range 36): six shots every 6 s (Chord Obelisk 5 s) into the fullest enemy block in range; the more packed, the harder (up to 1.75x). Half splashes on up to 4 other enemy regiments within 2 tiles of the target. Siege first. They cannot hit anything within 8 tiles of them, so guard them with troops. A shield wall does not stop them.
   - Ember Clans: Horoku Tower (200 + 50): fire-pots leave burning ground (4 tiles across) for 8 s and set woods and scrub alight.
   - Carrion Concord: Corpse Catapult (210 + 50): every 10 soldiers it kills rise beside it as 10 Bone Pikes, yours for 30 s.
