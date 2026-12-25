@@ -2743,6 +2743,14 @@ impl Running {
                         else {
                             return;
                         };
+                        // A blow bends him: round his own eye, his head stays
+                        // where it is and the rest of him moves.
+                        if own_body.is_some() {
+                            let gone = clips.head_from_idle(model, pose, &layers);
+                            let (pos, up) = person_body::hung_from_head(s.pos, facing, gone);
+                            s.lift += up + standing.base(s.pos) - standing.base(pos);
+                            s.pos = pos;
+                        }
                         // Knocked down, his feet go where the fall puts them.
                         let feet = match s.fight {
                             Some(puppets::Move::Down(f)) => {
