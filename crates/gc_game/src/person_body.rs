@@ -3,7 +3,9 @@
 //!
 //! In first person he is drawn as anyone else is, a little behind the eye so
 //! that it looks out of his face; the camera's near plane cuts away what is
-//! nearer than his chest and arms, so nothing of his head shows. Pulled back,
+//! nearer than his chest and arms, so nothing of his head shows. A blow that
+//! bends him forward would take his head out in front of the eye, so his body
+//! hangs from his head while he strikes. Pulled back,
 //! the camera comes in rather than stand inside a hill, a house or a tree.
 
 use glam::{Vec2, Vec3};
@@ -68,6 +70,11 @@ const HEADS: [(&str, Head); 12] = [
 /// The head of the hero called `name`; a man's for anyone else.
 pub fn head_of(name: &str) -> Head {
     (HEADS.iter().find(|(n, _)| *n == name)).map_or(head(0.9, 0.1, 0.2), |(_, h)| *h)
+}
+
+/// Whether `name` is a hero's.
+pub fn is_hero(name: &str) -> bool {
+    HEADS.iter().any(|(n, _)| *n == name)
 }
 
 /// Which way a body facing `body` is drawn when its eye looks along `yaw`:
@@ -180,6 +187,14 @@ impl OwnBody {
     }
 }
 
+/// Where a body at `pos` facing `facing` is drawn, and how much higher, for
+/// its head to stay where it is as he stands idle, when his move has taken it
+/// `gone` from there (model space: `x` to his left, `y` up, `z` ahead).
+pub fn hung_from_head(pos: Vec2, facing: Vec2, gone: Vec3) -> (Vec2, f32) {
+    let left = Vec2::new(facing.y, -facing.x);
+    (pos - left * gone.x - facing * gone.z, -gone.y)
+}
+
 impl Running {
     /// How the hero held has his head.
     pub(crate) fn head_of_unit(&self, unit: gc_sim::UnitId) -> Head {
@@ -248,6 +263,16 @@ impl Running {
 mod tests {
     use super::*;
     use std::f32::consts::{FRAC_PI_2, PI};
+
+    #[test]
+    fn a_body_bent_forward_hangs_back_from_its_head() {
+        // Facing east, his head gone half a tile ahead, a little to his left
+        // (north, as y runs south) and down.
+        let gone = Vec3::new(0.1, -0.3, 0.5);
+        let (pos, up) = hung_from_head(Vec2::new(4.0, 4.0), Vec2::X, gone);
+        assert!(pos.abs_diff_eq(Vec2::new(3.5, 4.1), 1e-5), "{pos}");
+        assert_eq!(up, 0.3);
+    }
 
     #[test]
     fn what_he_walks_over_or_through_does_not_stop_the_camera() {
