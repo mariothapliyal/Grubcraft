@@ -100,14 +100,15 @@ fn skin_bridge(n: u32, i: u32, sv: SetVertex, posed: vec3<f32>, m: mat3x4<f32>) 
     let pos = vec2<f32>(bitcast<f32>(instances[i]), bitcast<f32>(instances[i + 1u]));
     let facing = vec2<f32>(bitcast<f32>(instances[i + 2u]), bitcast<f32>(instances[i + 3u]));
     let lift = bitcast<f32>(instances[i + 7u]);
-    let upright = vec3<f32>(0.0);
+    // (Tipped only when it is coming down.)
+    let tip = instance_tip(instances[i + 5u]);
     // The piece stands at its own place, and is bent about the middle line's.
     let mid = pos - vec2<f32>(facing.y, -facing.x) * b.aside;
-    let world = placed(bridge_bend_point(b, posed), mid, facing, upright, ground_at(pos) + lift, 1.0);
+    let world = placed(bridge_bend_point(b, posed), mid, facing, tip, ground_at(pos) + lift, 1.0);
     let bend_normal = bridge_bend_normal(b, posed, still_dir(m, sv.normal));
-    let normal = normalize(turned_dir(bend_normal, facing, upright) + vec3<f32>(0.0, 1e-4, 0.0));
+    let normal = normalize(turned_dir(bend_normal, facing, tip) + vec3<f32>(0.0, 1e-4, 0.0));
     let bend_tangent = bridge_bend_tangent(b, posed, still_dir(m, sv.tangent));
-    let along = turned_dir(bend_tangent, facing, upright);
+    let along = turned_dir(bend_tangent, facing, tip);
     let tangent = along / max(length(along), 1e-6);
 
     out_pos[n * 3u] = world.x;

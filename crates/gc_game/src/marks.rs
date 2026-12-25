@@ -311,6 +311,20 @@ impl Running {
                     "The rivers have gone down: the fords are open again"
                 }),
                 Event::Season { season } => weather.push(season_news(season)),
+                Event::Ice { thick } => weather.push(if thick {
+                    "The rivers have frozen hard: foot can cross anywhere, heavy troops break the ice"
+                } else {
+                    "The river ice is breaking up"
+                }),
+                // Told of where the viewer sees it, and not over and over.
+                Event::IceBroke { at } => {
+                    let now = self.world.tick_count();
+                    if (self.reveal_all || self.fog.sees_tile(at))
+                        && quiet_since(&mut self.ice_told, now, JAM_NEWS_SECONDS)
+                    {
+                        weather.push("The ice broke under heavy troops");
+                    }
+                }
                 // A hero's ability goes off with a burst where it was aimed,
                 // when that is seen.
                 Event::Cast { hero, slot, at } if self.spells.on() => {
@@ -488,8 +502,11 @@ impl Running {
             .is_multiple_of(gc_sim::TICKS_PER_SECOND)
         {
             let (fog, reveal) = (&self.fog, self.reveal_all);
-            watched = (self.river_watch)
-                .look(self.world.flood().rivers(), |t| reveal || fog.sees_tile(t));
+            // A dry summer's low water is told map-wide, on its own.
+            let dry = self.world.terrain().low() > 0;
+            watched = (self.river_watch).look(self.world.flood().rivers(), dry, |t| {
+                reveal || fog.sees_tile(t)
+            });
         }
         if let Some(w) = &watched {
             weather.push(w.as_str());

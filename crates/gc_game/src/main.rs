@@ -181,6 +181,7 @@ mod atmosphere;
 #[cfg(test)]
 mod balance_gate;
 mod bound_keys;
+mod bridge_fall;
 mod bridge_kit;
 mod bridge_span;
 mod buildings;
@@ -209,6 +210,7 @@ mod dam_kit;
 mod data;
 mod dev_views;
 mod director;
+mod ditch_kit;
 mod draw_buildings;
 mod draw_field;
 mod draw_life;
@@ -303,6 +305,8 @@ mod match_kit;
 mod mechanics_data;
 #[cfg(test)]
 mod mercenaries_golden;
+#[cfg(test)]
+mod moat_scene;
 mod models;
 mod motion;
 mod moves;
@@ -985,6 +989,8 @@ struct Running {
     wall_lines: wall_lines::WallLines,
     wall_anchors: wall_lines::Anchors,
     wall_lines_key: u64,
+    /// The moats dug and the banks thrown up (see [`ditch_kit`]).
+    ditches: ditch_kit::Ditches,
     /// Soldier models; None if the embedded pack failed to load (boxes then).
     art: Option<Art>,
     /// Soldiers have given way to one banner block per regiment (zoomed out).
@@ -1230,6 +1236,8 @@ struct Running {
     debris_told: Option<u32>,
     /// The tick the news last told of debris jamming on our bridges.
     jam_told: Option<u32>,
+    /// The tick the news last told of the river ice breaking under troops.
+    ice_told: Option<u32>,
     /// The game data's short hash, for replays.
     data_hash: u64,
     quit: bool,
@@ -1853,6 +1861,7 @@ impl Running {
         let viewing = self.viewer.is_some() || self.loading.is_some();
         if !viewing {
             self.settle_wall_lines();
+            self.settle_ditches();
             self.push_placement_ghost();
             self.push_building_ghost();
             self.push_wall_ghost();
@@ -1953,11 +1962,17 @@ impl Running {
         // an empty list.
         let terrain = self.world.terrain();
         let (decks, hm) = (&self.decks, &self.heightmap);
-        let dams = &self.dam_layout;
+        let (dams, ditches) = (&self.dam_layout, &self.ditches);
         let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
-                return puppets::Footing::ground(p);
+                // On an earth bank, or down in a ditch: both slope.
+                let lift = ditches.stand(p);
+                return puppets::Footing {
+                    lift,
+                    joined: lift != 0.0,
+                    ..puppets::Footing::ground(p)
+                };
             }
             // A dam's walkway stands on the river line plane the dam is
             // drawn on (the surface), not the deck height of a bridge.
@@ -2205,14 +2220,43 @@ impl Running {
             }
             // Your regiments that no enemy can see carry a moss-green flag
             // above the treetops.
-            if !self.world.hostile(viewer, r.owner) && self.world.hidden(r.handle) {
-                self.instances.push(BoxInstance {
-                    pos: pos.to_array(),
-                    facing: facing.to_array(),
-                    size: HIDDEN_FLAG.map(|v| v * zoom),
-                    color: HIDDEN_COLOR,
-                    lift: HIDDEN_LIFT * zoom + raised,
+            // (Workers do without, as with the morale banner below: a dozen of
+            // them cutting wood would be a dozen flags.)
+            if !self.world.hostile(viewer, r.owner)
+                && !self.world.is_worker(r.handle)
+                && self.world.hidden(r.handle)
+            {
+                let [wide, high, thick] = HIDDEN_FLAG.map(|v| v * zoom);
+                let lift = HIDDEN_LIFT * zoom;
+                let [red, green, blue, _] = HIDDEN_COLOR;
+                let faction = self.units.factions.get(usize::from(r.unit));
+                let ground = self.heightmap.drawn_height(pos.x, pos.y);
+                // The faction's own standard in moss, where it has a model.
+                let planted = faction.is_some_and(|f| {
+                    let Some(art) = self.art.as_mut() else {
+                        return false;
+                    };
+                    let Some(model) = art.props.standards[f.index()] else {
+                        return false;
+                    };
+                    let prop = props::Prop {
+                        facing,
+                        scale: (lift + high) / props::STANDARD_POLE,
+                        color: [red, green, blue],
+                        lift: raised,
+                        ..props::Prop::at(pos)
+                    };
+                    props::put(art, model, prop, ground)
                 });
+                if !planted {
+                    self.instances.push(BoxInstance {
+                        pos: pos.to_array(),
+                        facing: facing.to_array(),
+                        size: [wide, high, thick],
+                        color: HIDDEN_COLOR,
+                        lift: lift + raised,
+                    });
+                }
             }
             let blink = self.started.elapsed().as_millis() % 600 < 300;
             // Workers carry no morale banner: they never rout and are not in

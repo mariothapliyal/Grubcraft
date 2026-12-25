@@ -446,7 +446,7 @@ A dam is drawn across a river. Its walkway is a crossing, and the water behind i
 ### Placement
 
 - A dam is drawn like a bridge, from bank to bank. Its line is straight and square across the flow, within 30 degrees of square to the flow at its middle tile.
-- Every river tile of the line lies in one stretch. That stretch has a ford, because the water engine runs only on rivers with fords. There are no more than 16 tiles of water across at any row of the walkway. The line is at most `MAX_BRIDGE_LENGTH` (32 tiles), counting the banks.
+- Every river tile of the line lies in one stretch. The stretch needs no ford: every river runs, floods and carries debris. There are no more than 16 tiles of water across at any row of the walkway. The line is at most `MAX_BRIDGE_LENGTH` (32 tiles), counting the banks.
 - The walkway runs along the flow. It is 3 tiles deep (narrow) or 4 tiles deep (standard), named as bridges are named.
 - No dam may sit within 2 stretches of another dam. A player may have at most 2 dams, and a map may have at most `MAX_DAMS` (6).
 - A dam is refused if the floodplain of its full reservoir holds any player's main hall, a Heart, a shrine or a hamlet green.
@@ -459,14 +459,14 @@ A dam is drawn across a river. Its walkway is a crossing, and the water behind i
 - A storm front that stops at a closed dam fills the reservoir on the tick it reaches the dam. Its water is not run on down the river.
 - `level = store / (STORE_PER_UNIT × own)`, capped at `DAM_CREST`, which is 0.9 tile (230 height units). The owner is told when the reservoir is full (`DamFull`).
 - Water above the crest spills on, and the stretches below get the overflow as store.
-- The dam's own stretch swells to `level`, the whole stretch and not only the part below the dam (a simplification). Stretches that flow into it take at least `level / 2` of swell. This is the backwater.
+- The dam's own stretch swells to `level` above the dam. Below the dam, the rest of the stretch stands as the river below does (see [11. Low water below a dam](#11-low-water-below-a-dam)). Stretches that flow into it take at least `level / 2` of swell. This is the backwater.
 - A storm front that reaches a closed, holding dam stops there, as long as it started upstream of the dam. A full reservoir, or an open spillway, lets it through unchanged.
 - **What floods** (all of it built machinery):
   - The stretch's ford groups shut at full flood (`FLOOD_RISE` 0.3). Troops in them struggle to the bank. It is a slow swell, not a sweep.
   - Its floodplain bands shut where the water stands `WADING_DEPTH` over the band's middle. At full level that means bands under 0.55 tile. The rest stays wading ground.
   - Buildings on shut floodplain lose 2% of their hit points a second.
   - Bridges in the reservoir take high-water strain if they are hurt.
-- Below a closed dam there is only the stretch's own rain. Nothing changes on the grid for "low water" below the dam. This is a simplification, and the gauge reads Low, which is cosmetic only.
+- Below a closed dam the river runs low, and deep crossings become fords: see [11. Low water below a dam](#11-low-water-below-a-dam).
 
 ### Spillway
 
@@ -492,7 +492,7 @@ A dam is drawn across a river. Its walkway is a crossing, and the water behind i
 - A breach starts a burst at once, with a crest equal to the dam's level. A full reservoir gives a crest of 0.9 tile, which is Catastrophic. The burst is told to everyone at once (`Event::DamBurst`). It has no lead time, but players can read the danger ahead of it from the dam's hit points, the strain news and the reservoir bar.
 - A breach while the level is under a third of `DAM_CREST` gives no front. It gives only rubble.
 - The reservoir empties. Up to 3 rubble pieces go into the river, where the breach was. The floodplain above reopens as the level falls.
-- The dam is struck off as a dam. Its standing tiles stay as a broken walkway, and they can be repaired as tiles. It never holds water again, so a new dam must be drawn. This is simpler, and it avoids rebuild loops.
+- The dam is struck off as a dam. Its standing tiles stay as a broken walkway. Workers can close the gap and the dam holds water again: see [Mending a broken dam](#mending-a-broken-dam).
 - **Strain.** While the level is at least two thirds of `DAM_CREST`, a dam tile under 50% hit points loses 0.3% a second. A battered full dam therefore fails on its own, and draining it saves it.
 - **Debris.** A piece reaching a closed dam grounds against it. It does not jam or choke the river there.
 
@@ -506,6 +506,8 @@ The minds use dams by level:
 | Veteran | never builds or opens one; keeps its rally point off the floodplain below a loaded enemy dam |
 | General | one moat dam; opens its spillway on an enemy army in the fords below; breaks a seen enemy dam whose flood would drown enemy buildings and none of its own |
 | Warlord | two dams, the second a weapon dam; also opens the spillway on a hurt enemy bridge below, and drains its own dam when it breaks |
+
+Low water, ice, moats and banks gave them more to do with the river: see [16. Computer players and the new water](#16-computer-players-and-the-new-water).
 
 - **Build.** General and up minds build a dam at tier 2, when they fortify fully, they can spare the cost of its tiles plus 250 Grub. They try at most 4 orders in a game, and wait for each to show on the rivers' list before the next.
   - A moat dam sits on a ford within 64 tiles of the mind's hall, on the side the enemy comes from. Its reservoir would drown that ford.
@@ -531,14 +533,20 @@ The minds use dams by level:
 ### Known gaps
 
 - Fordwatch does not treat a loaded enemy dam as a forecast flood. A spillway front is handled as any flood is, once it is told.
-- The Captain's held line is not moved off a dam's floodplain (only the Marshal's rally point is).
-- A storm front a closed dam stops still reads as coming for the whole of the dam's own stretch (the minds read a stretch's arrival at its top), so a mind may keep troops off floodplain below the dam that the front won't reach.
-- The whole dam stretch stands at the reservoir's level, including the part below the dam.
 - A spillway open on a full dam takes the strain off its weak tiles at once.
+
+### Mending a broken dam
+
+A broken dam used to be lost for good. Workers sent to build on any standing tile of it (the ordinary Build order on the tile) now close the gap.
+
+- **What it costs.** Every missing tile at its full price, paid when the work starts: a full breach of a 4-deep dam is about 40 Grub and 4 Marrow. The work takes as long as building those tiles did (8 seconds each at match tempo).
+- **What it does.** Once every river tile stands again the dam is a dam once more, with an empty reservoir that fills in the usual 3 minutes.
+- **Refused** when another dam now stands within reach of its place, when the player has as many dams as they may, when its water would now drown a main hall, the Titan's Heart, a Shrine or a hamlet, or when they can't pay. The dam's card says which.
+- **In play.** Breaking a dam buys the attacker a flood and about 5 minutes. Holding the ground by the breach keeps it broken, so a raid that stays is worth more than one that leaves.
 
 ### Budgets
 
-- **Dam state.** Up to 6 dams, a few hundred bytes in all, plus their handles. The dam state is allocated only on maps with rivers that have fords. `field-8000pt-2v2` has no flow layer, so dams cost it nothing.
+- **Dam state.** Up to 6 dams, a few hundred bytes in all, plus their handles. The dam state is allocated only on maps with rivers (every river floods and dams, with a ford or without: section 11). `field-8000pt-2v2` has no flow layer, so dams cost it nothing.
 - **Front slots.** Raising `MAX_FRONTS` from 4 to 6 costs about 100 bytes on every map. The heap on `field-8000pt-2v2` is about 7.09 of 8 MB after the change.
 - **Tick.** Each second, the dam work is proportional to the number of dams and their tiles (O(dams + tiles)). Each tick, the front work is what it is today. The data adds 4 building records, one dam for each faction.
 - The `conquest-6p` laying budget and the instruction counts are checked. The no-allocation-in-tick test runs over a breach.
@@ -552,3 +560,83 @@ The minds use dams by level:
 - Placement uses `DrawLine`, which the goldens already cover.
 - A test pins the rule that storm fronts use slots 0 to 3 only, against the `field-river-storm-1v1` and `conquest-river-1v1` goldens.
 - Rehearsal (scratch) worlds run dams but start no fronts, as they do not start storm fronts.
+
+## 11. Low water below a dam
+
+A closed dam that holds takes water from the river below it, and that opens ground.
+
+- **The fall.** Just below the dam the water drops ¾ of a tile (`DAM_LOW`). Each stretch further down keeps ⅞ of the drop, and every river that joins makes it up, so the river is itself again some way down. It falls and returns over about a minute, not at once.
+- **What it bares.** The river's deep channel is sorted into beds by reach and depth. A bed opens to foot, horse and engines as wading ground once the water over it is no deeper than a regiment can wade. It shuts again when the water comes back 0.05 tile over that. Summer lows and dams add up.
+- **How it ends.** Opening the spillway, or breaking the dam, brings the water back. Those still wading in a bed that a front refills are swept, as in a ford.
+- **Every river floods.** Rivers with no ford now swell, flood, carry debris and warn like the rest, so a river nobody can wade is still a river to watch.
+
+### Real use
+
+- **Small raid.** Two or three regiments wade a bared bed in column, slower than on dry ground and with the usual wading penalties. It is a way round a guarded bridge, for as long as the dam holds.
+- **Large army.** A bared reach is as wide as the reach itself, 16 tiles or more, so a large army crosses in full lines in place of a column. This is the reason to build a dam before an assault.
+- **Biggest units.** A bed is as open as a ford: the Broodmother Bulk and engines wade it, unless the water runs high (section 15).
+- **The danger.** Whoever holds the spillway holds the road. An army in the bed when the spillway opens is swept 15 seconds after the warning.
+- **As a defence.** Your own dam upstream of your own moat or river line takes them away. The computer players weigh this before they build one.
+
+## 12. Walls and banks against a flood
+
+- **What holds water.** Stone walls (level 2 and 3) and gates hold back 1 tile of water over their ground (`WALL_CREST`). An **earth bank**, a new field work every faction's workers can draw like a wall, holds back ½ a tile (`BANK_CREST`). A first-level palisade, fence or web holds nothing: water runs between the stakes. A Choir wall holds only while powered.
+- **How the water runs.** Floodwater comes from the river, tile to tile, over land lower than it stands. A dike stops it until the water stands higher than the dike, and then it runs over. A line from high ground to high ground keeps everything behind it dry. A line with an open end or a breach keeps nothing.
+- **Banks don't block.** Everyone walks over a bank, slowly, and it gives no cover. Its only job is water.
+- **When it breaks.** Lose one tile while the flood stands and the water comes in at once.
+- **Right up to the cliff.** A drawn wall, bank or channel also takes the half-open tile at the foot of a cliff or on a steep river bank, so a line leaves no gap at its end for men to slip through.
+
+### Real use
+
+- A town on a floodplain is ringed on its river side, tied into rising ground at both ends. Gates in the line hold water while they stand.
+- An army camped behind a bank keeps dry feet and its roads open while the enemy's side of the river is shut.
+- A wall that holds a flood back is a target: a wall-breaker that fells one tile at the crest floods the town. A small raid can cut a bank the same way.
+- Grand battle: only the state of about a few hundred floodplain tiles is worked out, five times a second while a flood runs, so army size costs nothing.
+
+## 13. Channels and moats
+
+- **Digging.** Workers draw a **channel** like a wall. A finished tile fills when water reaches it, from a river or lake beside it or from a full tile beside it, corner to corner too, so a moat drawn aslant fills all along. The water it draws from may lie up to a tile below it, which covers a steep bank. No bridge is laid over a channel, dry or full.
+- **What it stops.** Nobody walks through a full channel, on any side. Ladders, rams and siege towers can't get to a wall behind one.
+- **Getting over it.** Fill it in (strike a tile until it is gone, which leaves firm ground), lay an earth ramp where the mode has them, drain it (a dam upstream that drops the water ½ a tile wherever it is fed), or wait for the frost.
+- **The gate's crossing is always clear.** Channel tiles before or behind one of your gates, a tile to either side of its way and up to 10 out, run under a causeway. It is 5 tiles wide before a 3-wide gate, so a column passes with room and the Broodmother Bulk (2.7 tiles) fits. The causeway stays if the gate falls, which gives the attacker one narrow way in.
+
+### Real use
+
+- **Small raid.** It can't cross a full moat under fire. It can break the channel up near the river, out of bowshot of the walls, and the moat below that point runs dry.
+- **Large army.** It fills the ditch at several places at once, or takes the causeway and the gate.
+- **Traffic.** Your own army leaves by the causeways, so dig a moat with as many gates as your army needs. The computer players leave at least one.
+- **Siege engines and biggest units** cross only by a causeway, a filled tile or a ramp.
+- **Factions.** Clans dig a Moat, the Concord a Burial Ditch, the Brood a Gnawed Ditch and the Choir a Mirror Channel. The rules are the same.
+
+## 14. Thick ice
+
+- In a hard enough winter for long enough, the deep rivers freeze too. Foot and light and medium horse cross anywhere.
+- Heavy cavalry, monsters and siege engines are routed round by fords and bridges. One that ends up on the ice (pushed there, or caught) breaks a hole: everyone within 2 tiles goes in the water, and the hole takes a minute to freeze over.
+- A full moat freezes with the rivers and bears the same loads: engines and monsters still need the causeway.
+- A thaw or a flood breaks it all up, and those on it go in. The thaw is told ahead with the season.
+
+### Real use
+
+- A river line is no defence in a hard winter against foot. Defenders watch the whole bank or pull back to the walls, and frozen moats bear foot too.
+- A large army crosses in full lines, but its heavy horse and engines arrive later and by the known crossings, where they can be met alone.
+
+## 15. Fords too high for engines
+
+Siege engines no longer go into a ford that runs high (a Minor flood or more). They wait or go round by a bridge, and the rest of the army is not held up by them. Foot and horse wade it as before, more slowly.
+
+## 16. Computer players and the new water
+
+What each level does with sections 11 to 15. A level also does all that the ones before it do.
+
+| Level | With the new water |
+|---|---|
+| Recruit | goes by a bared bed or thick ice when the way leads over it; leaves engines behind at a high ford without waiting for them |
+| Veteran | lays no house on floodplain that a flood would reach; keeps its rally point and its held line off land below a loaded dam; raises the walls it has on the floodplain to stone first, and banks a town that has none; gets an attack over a moat; waits up to 45 seconds for a ford to fall for its engines |
+| General | dams a river to bare a road to an enemy no ford or bridge leads to, or to run dry the moats fed below it; mends its own broken dam when no enemy is within 25 tiles of the gap; digs a moat before its gate; sends two fast regiments to break a dam above its town or fill in the head of a moat |
+| Warlord | does it with two dams |
+
+- **New ways over.** While a bared bed or the ice opens a crossing on the enemy's way to a mind's home, its army waits 9 tiles behind that crossing instead of at its usual rally point, and its barricades and stakes go there too.
+- **What the way won't bear.** Engines at a high ford, and engines, monsters and heavy cavalry at thick ice, are taken out of the wave where there is no way round. If they are more than half of the wave, the attack is called off.
+- **Moats in attack.** The army goes for the gate and its causeway. Where no way leads over, one foot regiment fills in two tiles or more while the rest wait 9 tiles short of the water. A crew that gets nowhere in two minutes is called off.
+- **Moats in defence.** A town with a closed ring and stone on either side of its gate digs a moat two tiles wide, 3 to 6 tiles before the gate, with a feed of up to 30 tiles from the nearest river or lake.
+- **Reading the dikes.** A mind knows which land behind walls and banks a coming flood won't reach, so it doesn't pull troops out from behind a sound one.

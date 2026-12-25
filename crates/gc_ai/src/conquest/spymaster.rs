@@ -62,7 +62,7 @@ impl Sighted {
 }
 
 /// Whether `role` is a work rather than a building of a base: a wall or
-/// gate, a bridge, dam or siege ramp, stakes, a barricade or a trap. Those
+/// gate, a bridge, dam or siege ramp, stakes, a barricade, a trap, an earth bank or a channel. Those
 /// stand out on the approaches, so they say nothing of where a base is or
 /// how big.
 pub fn is_works(role: Role) -> bool {
@@ -75,7 +75,22 @@ pub fn is_works(role: Role) -> bool {
             | Role::Stakes
             | Role::Barricade
             | Role::Trap
+            | Role::Bank
+            | Role::Channel
     )
+}
+
+/// The channel tiles of its enemies' its side has seen, wet or dry, as
+/// `(x, y)`.
+pub fn enemy_channels(s: &Sense) -> Vec<(i32, i32)> {
+    // (Most matches have none: nothing is looked up then.)
+    if s.world.channels().next().is_none() {
+        return Vec::new();
+    }
+    (enemy_sighted(s).iter())
+        .filter(|b| b.role == Role::Channel)
+        .map(|b| (b.at.x.floor() as i32, b.at.y.floor() as i32))
+        .collect()
 }
 
 /// The enemy buildings its side has seen that make up their bases: works

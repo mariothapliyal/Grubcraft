@@ -77,6 +77,12 @@ pub enum Role {
     /// A drawn siege ramp up a cliff, at a Siege map's ramp site (see
     /// `gc_sim::ramps`).
     Ramp = 14,
+    /// A drawn earth bank, walked over, that keeps a flood off the land
+    /// behind it (see `gc_sim::rivers::dikes`).
+    Bank = 15,
+    /// A drawn channel that fills from a river or lake beside it and bars
+    /// the way: a moat (see `gc_sim::moats`).
+    Channel = 16,
 }
 
 impl Role {
@@ -88,14 +94,19 @@ impl Role {
             Role::Main => 32,
             Role::Outpost => 28,
             Role::Defence => 36,
-            Role::Wall | Role::Bridge | Role::Dam | Role::Stakes | Role::Barricade | Role::Ramp => {
-                8
-            }
+            Role::Wall
+            | Role::Bridge
+            | Role::Dam
+            | Role::Stakes
+            | Role::Barricade
+            | Role::Ramp
+            | Role::Bank
+            | Role::Channel => 8,
             _ => 20,
         })
     }
 
-    pub const ALL: [Role; 15] = [
+    pub const ALL: [Role; 17] = [
         Role::Main,
         Role::Outpost,
         Role::Housing,
@@ -111,6 +122,8 @@ impl Role {
         Role::Trap,
         Role::Dam,
         Role::Ramp,
+        Role::Bank,
+        Role::Channel,
     ];
 
     pub fn from_u8(v: u8) -> Option<Role> {
@@ -223,6 +236,11 @@ impl Armour {
 }
 
 impl Breaker {
+    /// Whether it is an engine: a ram, a cart or the like.
+    pub(crate) fn is_engine(self) -> bool {
+        matches!(self, Breaker::Siege | Breaker::Artillery)
+    }
+
     pub fn from_u8(v: u8) -> Option<Breaker> {
         [
             Breaker::Regiment,
@@ -319,8 +337,8 @@ pub enum Refusal {
     /// Within a creep camp's leash: clear the camp first (see
     /// [`crate::camps`]).
     Guarded,
-    /// A dam where none may stand: not across one stretch of a river with
-    /// a ford, too wide a river, or too near another dam (see
+    /// A dam where none may stand: not across one stretch of a river,
+    /// too wide a river, or too near another dam (see
     /// [`crate::rivers::dams`]).
     Undammable,
     /// A dam whose full reservoir would drown a main building, the Heart,
@@ -560,15 +578,31 @@ impl BuildingStats {
     pub fn spares_builder(&self) -> bool {
         matches!(
             self.role,
-            Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade
+            Role::Bridge
+                | Role::Dam
+                | Role::Ramp
+                | Role::Stakes
+                | Role::Barricade
+                | Role::Bank
+                | Role::Channel
         )
     }
 
-    /// Whether it is walked through, built or not, so it never stands on
-    /// the walkable grid: stakes (see [`crate::fieldworks`]) and traps
-    /// (see [`crate::traps`]).
+    /// Whether it is walked through or over, built or not, so it never
+    /// stands on the walkable grid: stakes (see [`crate::fieldworks`]),
+    /// traps (see [`crate::traps`]), earth banks (see
+    /// [`crate::rivers::dikes`]) and channels, but for those full of water
+    /// (see [`crate::moats`]).
     pub fn walked_through(&self) -> bool {
-        matches!(self.role, Role::Stakes | Role::Trap)
+        matches!(
+            self.role,
+            Role::Stakes | Role::Trap | Role::Bank | Role::Channel
+        )
+    }
+
+    /// Whether it is a channel (see [`crate::moats`]).
+    pub fn is_channel(&self) -> bool {
+        self.role == Role::Channel
     }
 
     /// Whether only its owner ever sees it: a trap (see [`crate::traps`]).
@@ -1049,6 +1083,13 @@ pub struct Structures {
     /// dry ground (a bridge's builders reach it from the bank).
     pub(crate) drawing: Vec<u32>,
     pub(crate) ashore: Vec<bool>,
+    /// A channel tile's water: [`crate::moats::WET`] and
+    /// [`crate::moats::COVERED`] bits (0 for any other building).
+    pub(crate) moat: Vec<u8>,
+    /// The channel tiles iced over now, as `(x, y)`, sorted, and room to
+    /// weigh them in.
+    pub(crate) moat_ice: Vec<(i32, i32)>,
+    pub(crate) moat_room: crate::moats::Room,
     /// Every line drawn in the match (see [`crate::drawn`]).
     pub(crate) drawings: crate::drawn::Drawings,
 }
@@ -1161,6 +1202,9 @@ impl Structures {
             line: vec![[0; 4]; n],
             drawing: vec![crate::drawn::NO_DRAWING; n],
             ashore: vec![false; n],
+            moat: vec![0; n],
+            moat_ice: Vec::new(),
+            moat_room: Default::default(),
             drawings: crate::drawn::Drawings::default(),
         }
     }
@@ -1666,7 +1710,8 @@ impl Structures {
 
     /// Whether a building of type `building` may stand with its north-west
     /// tile at `tile`, turned `turn` quarter turns: on the map, on ground
-    /// regiments can walk, clear of other buildings (see `Nav::footing`),
+    /// regiments can walk (some of it, for a drawn line's), clear of other
+    /// buildings (see `Nav::footing`),
     /// and with no regiment standing on it (none looked for without `regs`:
     /// for laying out what is built later) or node (`nodes`) within it.
     /// `spare` counts what stands on a tile that will be gone first:
@@ -1691,7 +1736,7 @@ impl Structures {
             return Err(Refusal::Unknown);
         }
         let foot @ [_, _, w, d] = b.footprint(tile, turn);
-        nav.footing(foot, spare)?;
+        nav.footing(foot, b.flags & LINE != 0, spare)?;
         // No regiment's centre on ground it couldn't stand on once the
         // building is up.
         let margin = Fx::from_ratio(i32::from(CLEARANCE), CELLS_PER_TILE);
@@ -1783,6 +1828,7 @@ impl Structures {
         self.line[i] = [0; 4];
         self.drawing[i] = crate::drawn::NO_DRAWING;
         self.ashore[i] = false;
+        self.moat[i] = 0;
         if self.buildings[building as usize].walked_through() {
             let at = self.walked_tiles.partition_point(|&(t, _)| t < tile);
             self.walked_tiles.insert(at, (tile, index));
@@ -2196,7 +2242,7 @@ impl Structures {
             }
             // In a Siege an engine's blow on a wall spreads along it (see
             // `siege_kit`).
-            if in_siege && matches!(breaker, Breaker::Siege | Breaker::Artillery) {
+            if in_siege && breaker.is_engine() {
                 let half = kind.is_some_and(|k| k.kit_twist == KitTwist::SpreadsHalf);
                 let percent = if half {
                     SPREAD_HALF_PERCENT
@@ -2307,7 +2353,10 @@ impl Structures {
         let [x, y, w, d] = self.footprint(s);
         let breach = self.in_siege() && self.wall_piece(s);
         let n = if breach { BREACH_RUBBLE_TILES } else { 0 };
-        self.rubble.push([x - n, y - n, w + 2 * n, d + 2 * n]);
+        // (A channel filled in leaves firm ground.)
+        if !self.stats_of(s).is_channel() {
+            self.rubble.push([x - n, y - n, w + 2 * n, d + 2 * n]);
+        }
         self.remove(s, nav, regs);
     }
 
@@ -2430,7 +2479,7 @@ impl Structures {
             if self.is_line(i) {
                 self.line[i].iter().for_each(|&v| h.u16(v as u16));
                 h.u32(self.drawing[i]);
-                h.u8(u8::from(self.ashore[i]));
+                h.u8(u8::from(self.ashore[i]) | self.moat[i] << 1);
             }
             if self.stats_of(i).flags & LARVAE != 0 {
                 h.u8(self.larvae[i]);

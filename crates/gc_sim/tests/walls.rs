@@ -44,8 +44,16 @@ fn world() -> World {
 
 /// [`world`], with each side starting with `grub`.
 fn world_with(grub: u32) -> World {
+    world_by_water(grub, 0)
+}
+
+/// [`world_with`], the westmost `water` half tiles of rows 16 to 23 too
+/// deep to walk.
+fn world_by_water(grub: u32, water: usize) -> World {
     let side = (MAP as i32 * CELLS_PER_TILE) as usize;
-    let nav = vec![1u8; side * side];
+    let nav: Vec<u8> = (0..side * side)
+        .map(|c| u8::from(c % side >= water || !(32..48).contains(&(c / side))))
+        .collect();
     let n = MAP as usize;
     let mut cover = vec![Cover::Open as u8; n * n];
     let mut growth = vec![Growth::Open as u8; n * n];
@@ -514,6 +522,24 @@ fn a_line_that_cant_go_up_at_all_is_refused() {
     assert_eq!(w.wall_plan(0, HALL, (0, 0), (4, 0)), Err(Refusal::Unknown));
     assert_eq!(grub(&w, 0), START_GRUB);
     assert!(walls(&w, 0).0.is_empty());
+}
+
+/// A wall stands on the half-open tile beside deep water, so nobody gets
+/// round its end; only a tile all under water takes none of it.
+#[test]
+fn a_wall_goes_right_up_to_the_water() {
+    for (from, shut) in [(20, true), (21, false)] {
+        // Tile 20 is half water, half bank.
+        let mut w = world_by_water(START_GRUB, 41);
+        assert_eq!(w.wall_ground(0, PALISADE, (19, 20)), Err(Refusal::Rough));
+        assert_eq!(w.wall_ground(0, PALISADE, (20, 20)), Ok(()));
+        for x in from..MAP as i16 {
+            spawn_structure(&mut w, 0, PALISADE, (x, 20));
+        }
+        let r = spawn(&mut w, 1, 24, 14);
+        let through = crosses(&mut w, 1, r, (24, 30));
+        assert_eq!(through, !shut, "from column {from}");
+    }
 }
 
 #[test]
