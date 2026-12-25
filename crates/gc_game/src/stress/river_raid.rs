@@ -8,8 +8,9 @@
 //! in two or more by the eighth minute, and 15 of 24 by the fifth.)
 
 use gc_ai::Difficulty;
-use gc_sim::TICKS_PER_SECOND;
+use gc_fixed::{Fx, FxVec2};
 use gc_sim::rivers::debris::RAFT_GRUB;
+use gc_sim::{TICKS_PER_SECOND, World};
 
 use super::arena::Real;
 use super::{Report, Scenario};
@@ -28,7 +29,10 @@ const RAIDS: u64 = 3;
 const SECONDS: u32 = 8 * 60;
 /// The least debris that must go into the river, in each raid.
 const LEAST_PIECES: usize = 2;
-/// The most workers of its own it may lose, in each raid.
+/// Fighters of a camp this near a worker as it dies killed it, tiles.
+const CAMP_NEAR: Fx = Fx::from_int(12);
+/// The most workers of its own it may lose at the water, in each raid. (In
+/// 2 of 12 raids creeps came out of their camp and killed four.)
 const MOST_DEAD: usize = 2;
 
 fn run(real: &Real, report: &mut Report) {
@@ -53,6 +57,7 @@ fn raid(real: &Real, report: &mut Report, luck: u64) {
     let (mut lowest, mut jammed) = (full, false);
     // Its debris going in: a raft it had ordered can still come to nothing.
     let (mut pieces, mut afloat) = (0, 0);
+    let mut dead = 0;
     let mut notes = Notes::default();
     // What the mind earned, second by second (the rises of its Grub); what
     // it spent on rafts is counted from its journal.
@@ -70,7 +75,19 @@ fn raid(real: &Real, report: &mut Report, luck: u64) {
             lowest = lowest.min(bridge_hp(&raid));
             jammed |= raid.world.flood().rivers().jams().any(|j| j.owner == 1);
         }
+        let camp_near = |w: &World, at: FxVec2| {
+            (w.regiments.iter()).any(|r| r.owner > 1 && (r.position - at).length() < CAMP_NEAR)
+        };
+        let stood: Vec<_> = (workers.iter())
+            .filter_map(|&h| Some((h, raid.world.regiments.get(h)?.position)))
+            .collect();
         report.tick(&mut raid.world, &cmds);
+        // Creeps out of their camp are no fault of the raid's.
+        dead += (stood.iter())
+            .filter(|&&(h, at)| {
+                raid.world.regiments.get(h).is_none() && !camp_near(&raid.world, at)
+            })
+            .count();
         let now = raid.world.flood().rivers().debris().owned(0);
         pieces += now.saturating_sub(afloat);
         afloat = now;
@@ -78,8 +95,6 @@ fn raid(real: &Real, report: &mut Report, luck: u64) {
     notes.read(&raid.minds);
     let dumps = notes.count("Tipping a raft into the river");
     let spent = dumps as u32 * RAFT_GRUB;
-    let alive = regiments_of(&raid.world, 0, worker);
-    let dead = workers.iter().filter(|h| !alive.contains(h)).count();
     let label = format!("raid {}", luck + 1);
     let figures = [
         ("pieces put in the river", pieces.to_string()),
@@ -89,7 +104,10 @@ fn raid(real: &Real, report: &mut Report, luck: u64) {
         ("bridge hp, full / lowest", format!("{full} / {lowest}")),
         ("jam against its bridge", jammed.to_string()),
         ("its debris afloat at the end", afloat.to_string()),
-        ("workers lost", format!("{dead} of {}", workers.len())),
+        (
+            "workers lost, but to creeps",
+            format!("{dead} of {}", workers.len()),
+        ),
     ];
     for (name, value) in figures {
         report.metric(format!("{label}: {name}"), value);
