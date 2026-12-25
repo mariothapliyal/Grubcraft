@@ -14,6 +14,7 @@ use gc_ui::council::CouncilButton;
 use gc_ui::hud::{HudInput, SlotState};
 use gc_ui::icons::Icon;
 use gc_ui::news::News;
+use gc_ui::ui::theme;
 use glam::{Vec2, Vec3};
 
 use crate::camp_marks::push_dashed_ring;
@@ -22,6 +23,7 @@ use crate::hud::Armed;
 use crate::missiles::Missile;
 use crate::props::{self, Prop};
 use crate::siege_names::mid;
+use crate::siege_ui::Beat;
 use crate::{Running, buildings, color_of, field, from_fx_vec, fx_vec, spread_hash};
 
 /// How long a stone or an arrow is seen in the air before it lands, ticks,
@@ -142,13 +144,13 @@ pub fn tip(what: Move) -> String {
     }
 }
 
-/// A button's second line: the price, or what holds the move back.
-pub fn detail(what: Move, held: Result<(), Refusal>, cooling: u32, armed: bool) -> String {
-    let (grub, marrow) = what.cost();
+/// What holds a move back, or what to do while it is aimed; empty when only
+/// its price stands on its button.
+pub fn detail(held: Result<(), Refusal>, cooling: u32, armed: bool) -> String {
     match held {
         _ if armed => "Pick a place".into(),
         Err(Refusal::Cooling) => format!("Ready in {} s", cooling_secs(cooling)),
-        Ok(()) | Err(Refusal::Price) => format!("{grub} Grub {marrow} Marrow"),
+        Ok(()) | Err(Refusal::Price) => String::new(),
         Err(_) => "Not now".into(),
     }
 }
@@ -206,18 +208,20 @@ pub(crate) fn fallen_line(names: &[&str]) -> String {
     }
 }
 
-/// A move under way, for the Siege panel, `left` ticks from its end; none
-/// for one there is nothing to wait for.
-pub fn under_way_line(u: &UnderWay, now: u32) -> String {
+/// A move under way, for the Siege panel: how long it has to go, and for a
+/// mine how far the defenders have dug it out.
+pub fn under_way_beat(u: &UnderWay, now: u32) -> Beat {
     let left = cooling_secs(u.until().saturating_sub(now));
-    if u.what == Move::Mine && u.dug > 0 {
-        return format!(
-            "Mine: {left} s, dug out {}/{}",
-            u.dug,
-            council::COUNTERMINE_SECS
-        );
-    }
-    format!("{}: {left} s", name(u.what))
+    let value = if u.what == Move::Mine && u.dug > 0 {
+        format!("{left} s, dug out {}/{}", u.dug, council::COUNTERMINE_SECS)
+    } else {
+        format!("{left} s")
+    };
+    let label = match u.what {
+        Move::Mine => "Mine",
+        what => name(what),
+    };
+    Beat::new(picture(u.what), label, value, theme::WAVER_INK)
 }
 
 /// The seconds of the storm `u` with arrows landing within `ticks`.
@@ -257,8 +261,9 @@ impl Running {
     }
 
     /// Draw the council's buttons down from `at` (x, y and width), and carry out a click.
-    pub(crate) fn run_council(&mut self, at: (i32, i32, i32), input: HudInput) {
+    pub(crate) fn run_council(&mut self, at: (i32, i32, i32), small: bool, input: HudInput) {
         let side = self.sandbox.side;
+        let (grub, marrow) = (self.world.economy()).map_or((0, 0), |e| e.store(side));
         let now: Vec<(Move, String, String, SlotState, f32)> = (0..self.council_buttons())
             .filter_map(|k| self.council_move(k))
             .map(|m| {
@@ -273,7 +278,7 @@ impl Running {
                 let whole = (m.cooldown_secs() * TICKS_PER_SECOND) as f32;
                 (
                     m,
-                    detail(m, held, cooling, armed),
+                    detail(held, cooling, armed),
                     tip(m),
                     state,
                     cooling as f32 / whole,
@@ -281,16 +286,21 @@ impl Running {
             })
             .collect();
         let buttons: Vec<CouncilButton> = (now.iter())
-            .map(|(m, detail, tip, state, resting)| CouncilButton {
-                name: name(*m),
-                detail,
-                tip,
-                icon: picture(*m),
-                state: *state,
-                resting: *resting,
+            .map(|(m, detail, tip, state, resting)| {
+                let price: [u32; 2] = m.cost().into();
+                CouncilButton {
+                    name: name(*m),
+                    price,
+                    short: [grub < price[0], marrow < price[1]],
+                    detail,
+                    tip,
+                    icon: picture(*m),
+                    state: *state,
+                    resting: *resting,
+                }
             })
             .collect();
-        let clicked = (self.hud.council).frame(&mut self.hud.draw, at, input, &buttons);
+        let clicked = (self.hud.council).frame(&mut self.hud.draw, at, small, input, &buttons);
         if let Some(slot) = clicked {
             self.council_press(slot);
         }
@@ -674,10 +684,10 @@ mod tests {
 
     #[test]
     fn a_button_says_the_price_or_what_holds_it_back() {
-        let m = Move::Bombardment;
-        assert_eq!(detail(m, Ok(()), 0, false), "3500 Grub 400 Marrow");
-        assert_eq!(detail(m, Err(Refusal::Cooling), 21, false), "Ready in 2 s");
-        assert_eq!(detail(m, Ok(()), 0, true), "Pick a place");
+        assert_eq!(detail(Ok(()), 0, false), "");
+        assert_eq!(detail(Err(Refusal::Price), 0, false), "");
+        assert_eq!(detail(Err(Refusal::Cooling), 21, false), "Ready in 2 s");
+        assert_eq!(detail(Ok(()), 0, true), "Pick a place");
     }
 
     #[test]

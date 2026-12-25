@@ -14,7 +14,7 @@
 //! overlap it. Escape is "Back to the field".
 
 pub use crate::conquest::clock;
-use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
+use crate::draw::{HEAD, HEAD_H, LINE_H, Rect, fit, text_width, wrap};
 use crate::hud::rgb;
 use crate::skin::Fade;
 use crate::ui::{ButtonStyle, Press, Ui, theme};
@@ -624,30 +624,49 @@ impl PostGameScreen {
     }
 }
 
-/// The Siege's verdict and under it its moments, each with its time.
+/// The Siege's verdict and under it its moments down a thread of bronze,
+/// each with its time, the ending in gold.
 fn retelling(ui: &mut Ui, area: Rect, tale: &SiegeTale) {
-    ui.draw.boxed(area, theme::FIELD_CLOTH, 2);
-    let x = area.x + 10;
-    let room = (area.w - 20).max(0);
+    const THREAD: i32 = 18;
+    ui.draw.sunk(area, false);
+    let x = area.x + 12;
+    let room = (area.w - 24).max(0);
     let mut y = area.y + 8;
-    for line in wrap(&tale.verdict, 1, room).iter().take(2) {
-        ui.draw.text_bold(x, y, 1, theme::MADDER, line);
-        y += LINE_H + 2;
+    // The headline's size where it fits on a line, else body text on two.
+    if text_width(&tale.verdict, HEAD) <= room {
+        ui.label(x, y, HEAD, theme::GOLD, &tale.verdict);
+        y += HEAD_H + 4;
+    } else {
+        for line in wrap(&tale.verdict, 1, room).iter().take(2) {
+            ui.draw.text_bold(x, y, 1, theme::GOLD, line);
+            y += LINE_H + 2;
+        }
     }
-    ui.draw.rect(Rect::new(x, y + 2, room, 2), theme::WELD);
-    y += 10;
-    let time_w = text_width("00:00:00", 1).min(room / 3);
-    let words = (room - time_w).max(0);
+    let rule = Rect::new(x, y, room, 1);
+    ui.draw.fade(rule, Fade::Right, theme::BRONZE);
+    y += 8;
+    if tale.moments.is_empty() {
+        ui.label(x, y, 1, theme::INK_MUTED, "Nothing to tell yet.");
+        return;
+    }
+    let time_w = (tale.moments.iter())
+        .map(|(secs, _)| text_width(&clock(*secs), 1))
+        .max()
+        .unwrap_or(0);
+    let words_x = x + time_w + THREAD;
+    let words = (x + room - words_x).max(0);
     // Sentences wrap where all of them have the room to; else each is cut
     // to its line.
     let wrapped: Vec<Vec<String>> = (tale.moments.iter())
         .map(|(_, text)| wrap(text, 1, words))
         .collect();
     let lines: usize = wrapped.iter().map(Vec::len).sum();
-    let gap = 3;
-    let tall = lines as i32 * LINE_H + tale.moments.len() as i32 * gap;
-    let fits = y + tall <= area.bottom() - 4;
-    for ((secs, text), parts) in tale.moments.iter().zip(wrapped) {
+    let count = tale.moments.len() as i32;
+    let spare = area.bottom() - 6 - y - lines as i32 * LINE_H;
+    let fits = spare >= count * 3;
+    let gap = if fits { (spare / count).min(8) } else { 3 };
+    let mut above: Option<i32> = None;
+    for (k, ((secs, text), parts)) in tale.moments.iter().zip(wrapped).enumerate() {
         let parts = if fits {
             parts
         } else {
@@ -656,15 +675,24 @@ fn retelling(ui: &mut Ui, area: Rect, tale: &SiegeTale) {
         if y + parts.len() as i32 * LINE_H > area.bottom() - 2 {
             break;
         }
-        ui.label(x, y, 1, theme::INK_MUTED, &clock(*secs));
+        let last = k + 1 == tale.moments.len();
+        let ink = if last { theme::GOLD } else { theme::INK };
+        let time = clock(*secs);
+        let time_x = x + time_w - text_width(&time, 1);
+        ui.label(time_x, y, 1, theme::INK_MUTED, &time);
+        let bead = Rect::new(x + time_w + THREAD / 2 - 3, y + 5, 7, 7);
+        if let Some(from) = above {
+            let thread = Rect::new(bead.x + 3, from, 1, bead.y - from);
+            ui.draw.rect(thread, theme::LINE);
+        }
+        above = Some(bead.bottom());
+        let fill = if last { theme::WELD_HI } else { theme::BRONZE };
+        ui.draw.fill(bead, 3, 0, fill);
         for part in parts {
-            ui.label(x + time_w, y, 1, theme::INK, &part);
+            ui.label(words_x, y, 1, ink, &part);
             y += LINE_H;
         }
         y += gap;
-    }
-    if tale.moments.is_empty() {
-        ui.label(x, y, 1, theme::INK_MUTED, "Nothing to tell yet.");
     }
 }
 

@@ -13,10 +13,15 @@ use crate::hud::{
 use crate::icons::{Icon, icon};
 use crate::ui::{Press, theme};
 
-/// The least width of a button, its height, and the gap under it.
-pub const BUTTON_W: i32 = 208;
-const BUTTON_H: i32 = 34;
+/// The least width of a button, its height with its price under its name
+/// and with both on one line, and the gap under it.
+pub const BUTTON_W: i32 = 236;
+const BUTTON_H: i32 = 40;
+const SMALL_H: i32 = 26;
 const GAP: i32 = 3;
+/// The side of the picture by a price, and the room between its two parts.
+const COIN: i32 = 13;
+const COIN_GAP: i32 = 7;
 /// How wide the box that says what a move does is.
 const TIP_W: i32 = 250;
 
@@ -24,7 +29,10 @@ const TIP_W: i32 = 250;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CouncilButton<'a> {
     pub name: &'a str,
-    /// The second line: its price, or why it can't be called now.
+    /// Its price in Grub and Marrow, and whether each is short.
+    pub price: [u32; 2],
+    pub short: [bool; 2],
+    /// Why it can't be called now, in the price's place; empty for none.
     pub detail: &'a str,
     /// What it does, shown while the mouse rests on it.
     pub tip: &'a str,
@@ -34,9 +42,36 @@ pub struct CouncilButton<'a> {
     pub resting: f32,
 }
 
-/// How tall a column of `n` buttons is.
-pub fn height(n: usize) -> i32 {
-    n as i32 * (BUTTON_H + GAP)
+fn button_h(small: bool) -> i32 {
+    if small { SMALL_H } else { BUTTON_H }
+}
+
+/// How tall a column of `n` buttons is, `small` for one line a button.
+pub fn height(n: usize, small: bool) -> i32 {
+    n as i32 * (button_h(small) + GAP)
+}
+
+/// How wide a price is drawn.
+fn price_width(price: [u32; 2]) -> i32 {
+    let one = |n: u32| COIN + 3 + text_width(&n.to_string(), 1);
+    one(price[0]) + COIN_GAP + one(price[1])
+}
+
+/// A button's price, each part by its own picture and in its own colour,
+/// red where it is short, and quiet on a button that can't be pressed.
+fn draw_price(draw: &mut DrawList, (mut x, y): (i32, i32), b: &CouncilButton, hot: bool) {
+    let kinds = [(Icon::Grub, theme::GRUB), (Icon::Marrow, theme::MARROW)];
+    for (k, (pic, own)) in kinds.into_iter().enumerate() {
+        icon(draw, Rect::new(x, y + 1, COIN, COIN), pic, own);
+        let n = b.price[k].to_string();
+        let ink = match (b.short[k], hot) {
+            (true, _) => theme::BAD_INK,
+            (_, true) => theme::LINEN,
+            _ => own,
+        };
+        draw.text(x + COIN + 3, y, 1, ink, &n);
+        x += COIN + 3 + text_width(&n, 1) + COIN_GAP;
+    }
 }
 
 /// The buttons, with what the mouse went down on and where they were drawn.
@@ -64,6 +99,7 @@ impl Council {
         &mut self,
         draw: &mut DrawList,
         (x, y, w): (i32, i32, i32),
+        small: bool,
         input: HudInput,
         buttons: &[CouncilButton],
     ) -> Option<usize> {
@@ -71,7 +107,7 @@ impl Council {
         let mut called = None;
         let mut tip = None;
         for (i, b) in buttons.iter().enumerate() {
-            let r = Rect::new(x, y + height(i), w, BUTTON_H);
+            let r = Rect::new(x, y + height(i, small), w, button_h(small));
             let over = r.contains(input.mouse.0, input.mouse.1);
             let (clicked, down) = self.press.widget(
                 i as u32,
@@ -89,17 +125,39 @@ impl Council {
             let hot = over && b.state == SlotState::Ready;
             let (_, text) = slot_colors(b.state, hot);
             slot_face(draw, r, b.state, hot, down);
-            // What is left of its rest drains away along the button.
-            let left = (b.resting.clamp(0.0, 1.0) * r.w as f32) as i32;
-            if left > 0 {
-                draw.rect(Rect::new(r.x, r.y, left, r.h), theme::SHADOW);
-            }
-            let (pic, words) = r.inset(4).split_left(26);
+            let pic = r.h - if small { 8 } else { 14 };
+            let pic = Rect::new(r.x + 6, r.y + (r.h - pic) / 2, pic, pic);
             icon(draw, pic, b.icon, text);
-            let words = Rect::new(words.x + 5, words.y, words.w - 5, words.h);
-            draw.text(words.x, words.y - 1, 1, text, &fit(b.name, 1, words.w));
-            let detail = fit(b.detail, 1, words.w);
-            draw.text(words.x, words.y + 12, 1, muted_ink(), &detail);
+            let (left, right) = (pic.right() + 7, r.right() - 7);
+            let wide = if b.detail.is_empty() {
+                price_width(b.price)
+            } else {
+                text_width(b.detail, 1)
+            };
+            // The price stands under the name, or at the line's end.
+            let (under, room) = if small {
+                let x = (right - wide).max(left);
+                ((x, r.y + 5), x - left - 6)
+            } else {
+                ((left, r.y + 20), right - left)
+            };
+            draw.text(left, r.y + 5, 1, text, &fit(b.name, 1, room));
+            if b.detail.is_empty() {
+                draw_price(draw, under, b, hot);
+            } else {
+                let ink = match b.state {
+                    SlotState::Armed => theme::LINEN,
+                    _ => muted_ink(),
+                };
+                let detail = fit(b.detail, 1, right - under.0);
+                draw.text(under.0, under.1, 1, ink, &detail);
+            }
+            // While it rests, a thread of gold along its foot fills up.
+            let rest = b.resting.clamp(0.0, 1.0);
+            if rest > 0.0 {
+                let track = Rect::new(r.x + 5, r.bottom() - 5, r.w - 10, 2);
+                draw.meter(track, 1.0 - rest, theme::WELD, theme::EDGE);
+            }
             self.over.push(r);
         }
         self.press.end_frame(input.left_released);
@@ -122,7 +180,9 @@ mod tests {
     fn button(state: SlotState) -> CouncilButton<'static> {
         CouncilButton {
             name: "Bombardment",
-            detail: "3500 Grub 400 Marrow",
+            price: [3500, 400],
+            short: [false; 2],
+            detail: "",
             tip: "Stones fall on a circle of ground.",
             icon: Icon::Fire,
             state,
@@ -136,7 +196,7 @@ mod tests {
         let mut council = Council::default();
         for i in 0..2 {
             let mut d = DrawList::default();
-            let mouse = (110, 55 + height(i));
+            let mouse = (110, 55 + height(i, false));
             let click = HudInput {
                 mouse,
                 left_pressed: true,
@@ -144,7 +204,7 @@ mod tests {
                 ..HudInput::default()
             };
             assert_eq!(
-                council.frame(&mut d, (100, 50, BUTTON_W), click, &buttons),
+                council.frame(&mut d, (100, 50, BUTTON_W), false, click, &buttons),
                 Some(i)
             );
             assert!(council.wants(mouse) && !council.wants((90, 55)));
@@ -154,9 +214,9 @@ mod tests {
     }
 
     #[test]
-    fn a_name_and_a_price_fit_their_button() {
-        for text in ["Townsfolk", "3500 Grub 400 Marrow"] {
-            assert!(text_width(text, 1) <= BUTTON_W - 8 - 26 - 5, "{text}");
-        }
+    fn a_name_and_a_price_fit_on_one_line() {
+        let room = BUTTON_W - 6 - (SMALL_H - 8) - 7 - 7;
+        let name = text_width("Great assault", 1).max(text_width("Bombardment", 1));
+        assert!(name + 6 + price_width([3500, 400]) <= room);
     }
 }
