@@ -31,6 +31,12 @@ pub fn silk(team: [u8; 3]) -> [u8; 3] {
     })
 }
 
+/// How large the sac of the soldier whose number is `phase` is at `time`
+/// seconds, as a share of its size.
+pub fn swell(phase: f32, time: f32) -> f32 {
+    1.0 + PULSE_DEPTH * (time * PULSE_RATE + phase * TAU).sin()
+}
+
 /// The soldier at `at` facing `facing` (`lift` off the ground, `phase` his
 /// number in [0, 1) so the sacs don't breathe in step) as a sac `width`
 /// wide and `height` tall at `time` seconds, `highlight` the selection's
@@ -44,7 +50,7 @@ pub fn sac(
     team: [u8; 3],
     highlight: u8,
 ) -> [BoxInstance; 2] {
-    let pulse = 1.0 + PULSE_DEPTH * (time * PULSE_RATE + phase * TAU).sin();
+    let pulse = swell(phase, time);
     let [r, g, b] = silk(team);
     let part = |(h, w): (f32, f32), base: f32| BoxInstance {
         pos: at.to_array(),

@@ -146,6 +146,20 @@ fn fx_fire_ramp(h: f32) -> vec3<f32> {
     return mix(c, vec3<f32>(9.0, 6.6, 2.4), smoothstep(0.82, 1.0, x));
 }
 
+// The same in another colour than fire's own: a fire tinted white burns as fire
+// does, any other tint is that of its flames (a fox's blue, a ghost's green).
+fn fx_flame(h: f32, tint: vec3<f32>) -> vec3<f32> {
+    let most = max(tint.r, max(tint.g, tint.b));
+    let least = min(tint.r, min(tint.g, tint.b));
+    if least > most * 0.98 {
+        return fx_fire_ramp(h);
+    }
+    let x = clamp(h, 0.0, 1.0);
+    let c = tint / max(most, 1e-3);
+    let body = c * (2.6 * smoothstep(0.04, 0.6, x));
+    return mix(body, c * 2.0 + vec3<f32>(3.2), smoothstep(0.55, 1.0, x));
+}
+
 // Layer `i` of a sheet's picture whose cell starts at `cell`.
 fn fx_picture(in: FxOut, cell: vec2<f32>, i: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let layer = i32(in.sheet.x + i);
@@ -190,7 +204,7 @@ fn fs_battle_fx(in: FxOut) -> @location(0) vec4<f32> {
         // The burning pool at its foot would lie over a roof as a white slab:
         // the flames come up out of what burns, reddest where they leave it.
         let foot = smoothstep(0.02, 0.24, in.fires.x);
-        own = fx_fire_ramp(first.r * in.play.y * mix(0.5, 1.0, foot))
+        own = fx_flame(first.r * in.play.y * mix(0.5, 1.0, foot), in.tint.rgb)
             * (in.tint.a * edge_fade * mix(0.12, 1.0, foot));
     } else if kind == FX_SMOKE || kind == FX_BURST {
         if first.a < 0.004 && kind == FX_SMOKE {

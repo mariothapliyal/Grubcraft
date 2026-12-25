@@ -524,7 +524,9 @@ pub fn plan_with(
             .objects_of(Kind::Heart)
             .next()
             .map(|o| tile_centre(o.at)),
-        powers: data.powers.iter().map(power_of).collect(),
+        powers: (data.powers.iter())
+            .map(|p| crate::dev_views::staged_power(power_of(p)))
+            .collect(),
         meters,
         research: data.research.iter().map(study_of).collect(),
         camps,

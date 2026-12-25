@@ -63,6 +63,15 @@ impl UnitTable {
             .unwrap_or_else(|| self.stats.get(unit).is_some_and(|s| s.morale == 0))
     }
 
+    /// What unit type `unit` shoots, as it is drawn.
+    pub(crate) fn missile(&self, unit: usize) -> crate::missiles::Missile {
+        let breaker = self.breakers.get(unit).copied().unwrap_or_default();
+        (self.factions.get(unit)).map_or_else(Default::default, |&f| {
+            let heavy = matches!(breaker, Breaker::Siege | Breaker::Artillery);
+            crate::missiles::Missile::of(f, heavy, breaker == Breaker::Artillery)
+        })
+    }
+
     /// The name of unit type `u`. A replay brings its own unit types, which
     /// may be more than this build has names for.
     pub(crate) fn name(&self, u: gc_sim::UnitId) -> &str {
@@ -497,6 +506,7 @@ impl Running {
             alpha,
             said_left_out,
             effects,
+            spells,
             lights,
             haze,
             ambient,
@@ -658,6 +668,8 @@ impl Running {
             sounds: _,
             replay_list: _,
             map_previews: _,
+            // Laid out anew each frame.
+            wakes: _,
         } = self;
         hud.forget_news();
         cinema.reset();
@@ -680,6 +692,7 @@ impl Running {
         *alpha = 0.0;
         *said_left_out = false;
         effects.clear();
+        spells.clear();
         lights.clear();
         haze.clear();
         ambient.felling.reset();

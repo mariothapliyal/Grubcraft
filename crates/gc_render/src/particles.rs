@@ -26,7 +26,8 @@ use bytemuck::{Pod, Zeroable};
 use crate::particle_atlas;
 use glam::Vec3;
 
-mod battle_fx;
+pub(crate) mod battle_fx;
+pub mod spells;
 use battle_fx::{BattleFx, Eye};
 
 /// Slots in the ring buffer: the most particles alive at once.
@@ -499,6 +500,8 @@ pub(crate) struct ParticlesGpu {
     /// The effects drawn from picture sheets, and what their pipeline is made
     /// with.
     battle: BattleFx,
+    /// The shapes of the abilities and powers.
+    spells: spells::Spells,
     world_layout: wgpu::BindGroupLayout,
     hdr: crate::Hdr,
 }
@@ -732,6 +735,7 @@ pub(crate) fn make(
         ring: Ring::default(),
         pending: Vec::new(),
         battle: BattleFx::default(),
+        spells: spells::Spells::default(),
         world_layout: world_layout.clone(),
         hdr,
     };
@@ -767,6 +771,8 @@ impl ParticlesGpu {
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tier: crate::Tier) {
         self.ultra_wanted = tier == crate::Tier::Ultra;
         self.battle.prepare(device, queue, self.hdr, tier);
+        self.spells
+            .prepare(device, &self.world_layout, self.hdr, tier);
         let rich = tier != crate::Tier::Standard;
         if self.was_rich && !rich && self.fire_dies > self.clock {
             // Standard's text has no flame pictures: a tongue or fireball
@@ -942,9 +948,9 @@ impl ParticlesGpu {
         other: Option<&wgpu::RenderPipeline>,
         rich: bool,
     ) -> u32 {
-        // The clouds first: the sparks and embers among them are small and
-        // bright, and show through.
-        let clouds = self.battle.draw(pass);
+        // The clouds before the sparks and embers among them, which are small
+        // and bright and show through; under both, the spells' shapes.
+        let clouds = self.spells.draw(pass) + self.battle.draw(pass);
         let runs = self.ring.live_runs();
         if runs[0].1 == 0 {
             return clouds;

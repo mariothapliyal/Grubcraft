@@ -423,6 +423,8 @@ impl App {
             puppets: Puppets::new(capacities.regiments as usize, MAX_CORPSES),
             said_left_out: false,
             effects: effects::Field::new(opts.fx),
+            spells: crate::spells::Spells::default(),
+            wakes: Vec::new(),
             lights: lights::Lights::default(),
             haze: haze::Haze::default(),
             ambient: ambient::Ambient::new(opts.fell_demo, opts.hamlet_demo),

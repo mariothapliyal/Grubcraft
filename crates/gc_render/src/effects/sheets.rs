@@ -209,6 +209,64 @@ impl Effects {
         }
     }
 
+    pub(super) fn sheet_witchfire(&mut self, pos: Vec3, size: f32, tint: [u8; 3], alpha: u8) {
+        if self.sheets {
+            let (shape, half) = if size >= 0.9 {
+                (Shape::FireBuilding, 2.1)
+            } else {
+                (Shape::FireSmall, 2.0)
+            };
+            self.keep(sheet(shape, pos, size * half, tint, alpha, 1.0));
+        }
+    }
+
+    pub(super) fn sheet_miasma(
+        &mut self,
+        pos: Vec3,
+        spread: f32,
+        tint: [u8; 3],
+        amount: f32,
+        size: f32,
+    ) {
+        if !self.sheets {
+            return;
+        }
+        for _ in 0..self.count(amount) {
+            let at = self.rng.disc() * spread;
+            // (Wide and thin, so many run into one cloud.)
+            let half = size * self.rng.between(0.6, 0.95);
+            let tint = self.jitter(tint, 0.12);
+            let (spin, slow) = (self.spin(1), self.rng.between(1.3, 2.0));
+            self.sheet(Particle {
+                vel: Vec3::new(at.x, 0.5, at.y) * 0.12,
+                size: [half * 0.6, half * 1.3],
+                drag: 0.5,
+                lift: 0.05,
+                spin,
+                light: 0.0,
+                ..sheet(
+                    Shape::SmokePuff,
+                    pos + Vec3::new(at.x, half * 0.45, at.y),
+                    half,
+                    tint,
+                    125,
+                    slow,
+                )
+            });
+        }
+    }
+
+    pub(super) fn sheet_slime(&mut self, pos: Vec3, tint: [u8; 3], size: f32) {
+        if self.sheets && self.density > 0.0 {
+            // (Deep in colour and wet, not a lamp: the rings and veins glow.)
+            let deep = tint.map(|c| (u16::from(c) * 9 / 20) as u8);
+            self.sheet(Particle {
+                light: 0.06,
+                ..sheet(Shape::SplashAcid, pos, size * 0.6, deep, 230, 0.8)
+            });
+        }
+    }
+
     pub(super) fn sheet_ground_fire(&mut self, pos: Vec3, half: f32, strength: f32, dt: f32) {
         let k = strength.min(1.0);
         let alpha = (255.0 * k) as u8;
@@ -288,7 +346,7 @@ impl Effects {
                 drag: 1.0,
                 flags: flags::WIND,
                 light: 0.8,
-                ..sheet(Shape::SmokePuff, pos, half, [120, 114, 108], 190, slow)
+                ..sheet(Shape::SmokePuff, pos, half, [110, 112, 116], 190, slow)
             });
         }
     }

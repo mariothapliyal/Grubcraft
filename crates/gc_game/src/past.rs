@@ -148,6 +148,7 @@ impl Running {
         self.prev_positions.fill(None);
         self.fresh_puppets();
         self.siege.clear();
+        self.spells.clear();
         self.arrows = field::Arrows::new(field::MAX_STUCK);
         self.aftermath.clear();
         self.tracks.reset();

@@ -127,6 +127,11 @@ impl Field {
         self.full_blood = full;
     }
 
+    /// The recipes themselves, for what makes its own (`spells.rs`).
+    pub(crate) fn recipes(&mut self) -> &mut Effects {
+        &mut self.fx
+    }
+
     /// Draw the big effects from picture sheets.
     pub fn set_sheets(&mut self, on: bool) {
         self.fx.set_sheets(on);

@@ -5,11 +5,12 @@ use gc_assets::model::LODS;
 use gc_render::{BoxInstance, HitStyle, SoldierInstance};
 use gc_sim::PlayerId;
 use gc_sim::structures::TowerShot;
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 use super::*;
 use crate::art::Spot;
 use crate::convert::{drawn_position, from_fx_vec, push_dots, spread_hash};
+use crate::missiles::Missile;
 use crate::props::{self, Prop};
 
 impl Running {
@@ -461,6 +462,7 @@ impl Running {
         let hm = &self.heightmap;
         self.siege.push(
             |p| hm.drawn_height(p.x, p.y),
+            &mut self.wakes,
             gc_render::MAX_BOX_INSTANCES - BOX_ROOM_AFTER_CORPSES,
             self.art.as_mut(),
             &mut self.instances,
@@ -486,7 +488,11 @@ impl Running {
     /// Arrows loosed out of a wood or into one stick in the branches as often
     /// as the simulation's trees catch them. Only a picture; the simulation
     /// decides what they hit. Those that come down stay (`leave_marks`).
-    pub(crate) fn push_arrows(&mut self, now: f32) {
+    ///
+    /// `dt` is the effects' clock since the last frame, for what the shots
+    /// draw behind them.
+    pub(crate) fn push_arrows(&mut self, now: f32, dt: f32) {
+        self.wakes.clear();
         let terrain = self.world.terrain();
         // An arrow is drawn while it flies over ground in sight.
         let (reveal, fog) = (self.reveal_all, &self.fog);
@@ -527,6 +533,51 @@ impl Running {
                 let along = (b.0 - a.0).normalize_or(flight.dir);
                 (along, (b.1 - a.1).atan2(a.0.distance(b.0)))
             };
+            // What a war machine or a tower's engine throws is itself.
+            let (missile, shots) = (self.arrows.told(v.id))
+                .filter(|_| self.spells.on())
+                .unwrap_or_default();
+            if !missile.is_light()
+                && let Some(art) = self.art.as_mut()
+                && let Some(model) = art.props.missiles[missile as usize]
+            {
+                let seconds = flight_ticks / gc_sim::TICKS_PER_SECOND as f32;
+                // A war machine's fly high; those of one salvo a breath
+                // after each other.
+                let kind = match missile {
+                    Missile::Bolt => TowerShot::Bolt,
+                    Missile::Rocket => TowerShot::Arrows,
+                    _ => TowerShot::Blast,
+                };
+                for k in 0..missile.drawn(shots) {
+                    let one = missile.drawn(shots) == 1;
+                    let place = |t: f32| {
+                        let t = t.clamp(0.0, 1.0);
+                        let at = if one {
+                            flight.from.lerp(flight.aim, t)
+                        } else {
+                            flight.at(k, t)
+                        };
+                        let up = hm.drawn_height(at.x, at.y) + lifted(t) + flight.arc(kind, t);
+                        Vec3::new(at.x, up + 0.15, at.y)
+                    };
+                    let here = place(flown);
+                    let flat = Vec2::new(here.x, here.z);
+                    if !seen(flat) {
+                        continue;
+                    }
+                    let ground = |p: Vec2| hm.drawn_height(p.x, p.y);
+                    let turn = now * 0.45 + k as f32;
+                    missile.draw(art, model, place, flown, ground, flight.dir, turn);
+                    self.wakes.extend(missile.fly(
+                        self.effects.recipes(),
+                        |ago| place(flown - ago / seconds),
+                        now / gc_sim::TICKS_PER_SECOND as f32,
+                        dt,
+                    ));
+                }
+                continue;
+            }
             // A tower's bolt or blast is one round, straight at its aim.
             if v.kind != TowerShot::Arrows {
                 let at = flight.from.lerp(flight.aim, flown);
@@ -536,11 +587,11 @@ impl Running {
                 let lift = lifted(flown) + flight.arc(v.kind, flown);
                 let bolt = v.kind == TowerShot::Bolt;
                 if let Some(art) = self.art.as_mut()
-                    && let Some(model) = if bolt {
-                        art.props.bolt
+                    && let Some(model) = art.props.missiles[if bolt {
+                        Missile::Bolt
                     } else {
-                        art.props.fire_pot
-                    }
+                        Missile::FirePot
+                    } as usize]
                 {
                     let (facing, pitch) = heading(None, flown);
                     // The models' origins are their middles, the boxes'
@@ -591,13 +642,14 @@ impl Running {
                 let lift = lifted(t) + flight.arc(TowerShot::Arrows, t);
                 if models < field::MAX_ARROW_MODELS
                     && let Some(art) = self.art.as_mut()
-                    && let Some(model) = art.props.arrow
+                    && let Some(model) = art.props.missiles[missile as usize].or(art.props.arrow)
                 {
                     let (facing, pitch) = heading(Some(k), t);
                     let prop = Prop {
                         facing,
                         pitch,
                         lift: lift + field::ARROW_SIZE[1] * 0.5,
+                        scale: missile.scale(),
                         ..Prop::at(at)
                     };
                     models += 1;
