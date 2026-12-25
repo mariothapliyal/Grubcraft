@@ -2021,10 +2021,11 @@ impl Steward {
             // Nor does anyone a breaker past the few an army needs, or
             // more of one class or kind than an army wants: a building
             // that trains only one thing filled armies with rams, rocket
-            // carts or moths, whatever they were short of.
+            // carts or moths, whatever they were short of. (Rams hurt no
+            // regiment, so they are never bought as cheap fighters.)
             let mut options = options;
             options.retain(|u| {
-                if is_breaker(u) || besieger && u.unit.engine.is_some() {
+                if is_breaker(u) || only_breaks(s, u) || besieger && u.unit.engine.is_some() {
                     deficit(u) > 0.0
                 } else {
                     !choosy
