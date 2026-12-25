@@ -960,6 +960,8 @@ pub struct Renderer {
     /// Skip every frame as a hidden window does (see
     /// [`Renderer::pretend_hidden`]).
     hidden: bool,
+    /// The last frame handed to the GPU, when drawing into an image.
+    image_frame: Option<wgpu::SubmissionIndex>,
     /// GPU timings per pass, where the GPU can take them; written only
     /// while `timing` is on (see [`Renderer::set_gpu_timing`]).
     timer: Option<timing::GpuTimer>,
@@ -1947,6 +1949,7 @@ impl Renderer {
             last_frame_time: None,
             ui,
             hidden: false,
+            image_frame: None,
             timer,
             timing: false,
             covered: Vec::new(),
@@ -4488,7 +4491,20 @@ impl Renderer {
         if let Some(t) = &mut timer {
             t.resolve(&mut encoder);
         }
-        self.queue.submit([encoder.finish()]);
+        let submitted = self.queue.submit([encoder.finish()]);
+        // A window makes the game wait for the GPU; an image does not, and
+        // frames would pile up by the thousand, with gigabytes held for them.
+        if let screen::Drawn::Image(_) = &surface_texture
+            && let Some(before) = self.image_frame.replace(submitted)
+        {
+            let wait = wgpu::PollType::Wait {
+                submission_index: Some(before),
+                timeout: Some(std::time::Duration::from_secs(60)),
+            };
+            if let Err(e) = self.device.poll(wait) {
+                gc_platform::logln!("waiting for the GPU: {e}");
+            }
+        }
         screen::shoot(&self.device, &self.queue, surface_texture.texture());
         if let screen::Drawn::Window(t) = surface_texture {
             self.queue.present(t);
