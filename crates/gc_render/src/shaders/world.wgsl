@@ -4851,7 +4851,9 @@ fn hem_wear(albedo: vec3<f32>, rough: f32, world: vec3<f32>, hem: vec2<f32>, tea
     var a = albedo;
     var r = rough;
     let own = (1.0 - 0.6 * metal) * (1.0 - 0.8 * team);
-    let near = smoothstep(HEM_TOP, 0.0, up);
+    // What lies under the ground, as a ditch's sides do, is no hem, nor is a
+    // man who stands down in one caked to his helmet.
+    let near = smoothstep(HEM_TOP, 0.0, up) * smoothstep(-0.16, -0.06, up);
     let tile = vec2<i32>(xz);
     let scar = textureSampleLevel(scar_map, soft_sampler, xz / f32(textureDimensions(scar_map).x), 0.0);
     var churn = scar.b;
