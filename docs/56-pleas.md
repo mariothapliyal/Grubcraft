@@ -5,7 +5,7 @@ In Conquest a hamlet that has met you, and thinks no worse of you than Neutral, 
 | Plea | When | What to do | What you get |
 |---|---|---|---|
 | **Seed grain** | from 2:00, a creep camp within 40 tiles of the hamlet, nearer your main building than any rival's and reachable on foot (before 5:00 only camps of up to 3 regiments; never the Old Mouth) | clear that camp within 3 minutes | the grain lies there 20 seconds. Leave it: the hamlet fetches it and sends a Militia regiment with its first 3 minutes paid (60 Grub if you have no supply or room for it). Keep it: 100 Grub, and the hamlet remembers a robbery |
-| **Guard** | from 4:00, a player it is Hostile to, or a roused camp, within 40 tiles | stand a fighting regiment on its green for 60 seconds in all, within 3 minutes | it trades with you at Friendly prices for 3 minutes |
+| **Guard** | from 4:00, a player it is Hostile to, or a roused camp, within 40 tiles | stand a fighting regiment on its green for 60 seconds in all, within 3 minutes | it trades with you at Friendly prices for 3 minutes, whoever else you guard meanwhile |
 | **Lean winter** | from 5:00, its Marrow costs 25% or more above the usual, or it snows | send any gift within 2 minutes | the gift counts twice |
 | **Toll** | from 7:00, a rival's army has stood within 12 tiles for a minute | be there within 2 minutes with none of that rival's fighters left within 12 tiles | it shows you that rival's nearest main building for as long as a rumour would, in place of any rumour of yours still showing (60 Grub if that rival has no base) |
 
@@ -16,7 +16,7 @@ In Conquest a hamlet that has met you, and thinks no worse of you than Neutral, 
 
 ## On screen
 
-The asking is a news line with an alert at the edge of the screen, a mark of two yellow rings at the place, a yellow dot on the minimap, and a tooltip on the mark with what they want, what it brings and the time left. The hamlet's parley panel says it too. When the grain lies at the camp, a click on the mark puts a **Keep** button on the grid's first slot (`Command::KeepGrain`); doing nothing is the friendly answer.
+The asking is a news line with an alert at the edge of the screen, a mark of two yellow rings at the place, a yellow dot on the minimap, and a tooltip on the mark with what they want, what it brings and the time left. The hamlet's parley panel says it too. When the grain lies at the camp, a click on the mark puts a **Keep** button on the grid's first slot (`Command::KeepGrain`); a click on your own regiment standing there picks the regiment first, and a second click is for the grain; doing nothing is the friendly answer.
 
 ## Real use
 
@@ -29,7 +29,7 @@ The asking is a news line with an alert at the edge of the screen, a mark of two
 
 ## Computer players
 
-Veteran and up answer. The Creeper takes the camp a hamlet named before nearer ones, if it would beat it cheaply anyway, and leaves the grain. The Pilgrim (one regiment lent from those waiting) stands guard, or goes to a hamlet whose toll-taker has walked off, one trip a plea and not while it knows of a rival's fighters within 20 tiles; it comes back when the base is attacked. Every level sends a gift in a lean winter if it has 300 Grub more than it is saving for. None of them ever keeps the grain.
+Veteran and up answer. The Creeper takes the camp a hamlet named before nearer ones, if it would beat it cheaply anyway, and leaves the grain. The Pilgrim (one regiment lent from those waiting) stands guard, or goes to a hamlet whose toll-taker has walked off, one trip a plea and not while it knows of a rival's fighters within 20 tiles; it comes back when the base is attacked. Every level sends a gift in a lean winter if it has 300 Grub more than it is saving for. None of them ever keeps the grain, and none raids a hamlet that is asking for its help or owes it for a guard.
 
 ## How it is built
 

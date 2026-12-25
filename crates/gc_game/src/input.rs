@@ -843,6 +843,7 @@ impl Running {
             }
             (MouseButton::Left, ElementState::Released) => {
                 let before = self.selected.structures().to_vec();
+                let grain = self.grain_clicked();
                 if self.input.shift {
                     self.selected.drop_structure();
                 } else {
@@ -877,8 +878,9 @@ impl Running {
                     let reach = if building.is_some() { 1.5 } else { 6.0 };
                     // A click on a lost caravan's own block offers to rob
                     // it, though the regiment come to rob it stands close.
-                    // So does one on the grain a hamlet asked for.
-                    let loot = if self.grain_under_cursor() {
+                    // So does one on the grain a hamlet asked for (see
+                    // `grain_clicked`).
+                    let loot = if grain {
                         Some(Loot::Grain)
                     } else {
                         self.caravan_at_cursor().map(Loot::Caravan)

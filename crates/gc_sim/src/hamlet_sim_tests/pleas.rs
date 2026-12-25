@@ -195,7 +195,7 @@ fn a_guard_on_the_green_wins_friendly_prices_for_a_while() {
     assert!(w.plea(0).is_some(), "not a minute yet");
     run(&mut w, 8, &mut log);
     assert_eq!(ends(&log), [(0, PleaKind::Guard, PleaEnd::Answered)]);
-    assert_eq!(w.favour(0).unwrap().0, 0);
+    assert!(w.favour(0, 0).is_some());
     assert_eq!(stance(&w, 0, 0), Stance::Neutral);
     assert!(w.hamlets.quote(0, 0, true).unwrap().marrow > usual);
     // (With the raider gone, or it would ask for a guard again.)
@@ -203,14 +203,29 @@ fn a_guard_on_the_green_wins_friendly_prices_for_a_while() {
     // Unless they turn it Wary.
     w.hamlets.ledger.remember(0, 0, Deed::Attacked, 1);
     run(&mut w, 2, &mut log);
-    assert!(w.favour(0).is_some());
+    assert!(w.favour(0, 0).is_some());
     assert!(
         w.hamlets
             .quote(0, 0, true)
             .is_none_or(|q| q.marrow <= usual)
     );
     run(&mut w, FAVOUR_SECS + 3, &mut log);
-    assert_eq!(w.favour(0), None);
+    assert_eq!(w.favour(0, 0), None);
+}
+
+#[test]
+fn a_second_guard_leaves_the_first_hamlets_favour() {
+    let mut w = plea_world(PleaKind::Guard.from_secs(), &[]);
+    let now = w.tick_count();
+    let pleas = &mut w.hamlets.pleas;
+    pleas.owe(0, 0, now + 900);
+    pleas.owe(1, 0, now + 3900);
+    assert!(pleas.favours(0, 0) && pleas.favours(1, 0));
+    // Again at the first: its own is put off, the other's stays.
+    pleas.owe(0, 0, now + 5000);
+    assert_eq!(w.favour(0, 0), Some(now + 5000));
+    assert_eq!(w.favour(1, 0), Some(now + 3900));
+    assert_eq!(w.favour(0, 1), None);
 }
 
 #[test]

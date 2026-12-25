@@ -119,11 +119,17 @@ impl Running {
             .filter(|(plea, _)| from_fx_vec(plea.at).distance(p) <= REACH)
     }
 
-    /// Whether the mouse is on the grain a hamlet asked the viewer for.
-    pub fn grain_under_cursor(&self) -> bool {
-        (self.ground_under_cursor())
+    /// Whether a click now is for the grain a hamlet asked the viewer for.
+    /// The troops that cleared the camp often stand on it: a click on one of
+    /// them picks it, and a click on it once picked is for the grain.
+    pub fn grain_clicked(&self) -> bool {
+        let on_grain = (self.ground_under_cursor())
             .and_then(|p| self.on_plea(p))
-            .is_some_and(|(plea, _)| plea.grain)
+            .is_some_and(|(plea, _)| plea.grain);
+        let ours = self.regiment_containing_cursor().filter(|&h| {
+            (self.world.regiments.get(h)).is_some_and(|r| r.owner == self.sandbox.side)
+        });
+        on_grain && ours.is_none_or(|h| self.selected.regiments().contains(&h))
     }
 
     /// The tooltip for the mouse on the mark of a plea at `p`.

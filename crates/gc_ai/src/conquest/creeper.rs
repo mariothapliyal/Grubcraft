@@ -427,7 +427,11 @@ fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> 
         return None;
     }
     let ours = Force::of(s.view, party.iter().copied());
-    let spared = market(s);
+    // Its market, a hamlet asking for its help and one that owes it for a
+    // guard.
+    let asks = s.world.plea(s.party).map(|p| usize::from(p.hamlet));
+    let market = market(s);
+    let spared = |k| Some(k) == market || Some(k) == asks || s.world.favour(k, s.party).is_some();
     // A rival army (seen now or last seen) near enough to punish a raid.
     let rival_near = |at: Vec2| {
         (s.view.regiments.iter().chain(s.view.last_seen())).any(|r| {
@@ -456,7 +460,7 @@ fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> 
                 // Only a Hostile hamlet can be sacked; attacking its guard
                 // makes it so, and with no guard there is nothing to attack.
                 && (stance == Stance::Hostile || guard_of(k, at).is_some())
-                && Some(k) != spared
+                && !spared(k)
                 && at.distance(from) <= REACH
                 && !rival_near(at)
                 && beaten(k, at)

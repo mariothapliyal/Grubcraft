@@ -14,7 +14,7 @@
 use gc_ai::Difficulty;
 use gc_data::Faction;
 use gc_sim::events::Event;
-use gc_sim::pleas::{FIRST_SECS, GRAIN_GRUB, GRAIN_SECS, Plea, PleaEnd, PleaKind};
+use gc_sim::pleas::{FIRST_SECS, GRAIN_GRUB, GRAIN_SECS, LAST_SECS, Plea, PleaEnd, PleaKind};
 use gc_sim::{Command, PlayerCommand, TICKS_PER_SECOND, Victories, World};
 use gc_ui::lobby::{MapSize, Tempo};
 
@@ -39,16 +39,32 @@ const RAISE_AT: u32 = 2 * SECOND;
 /// Regiments sent at the camp.
 const PARTY: usize = 4;
 const CROWD_SECS: u32 = 7 * 60;
-const AI_SECS: u32 = 10 * 60;
+/// As long as anyone is asked, and a minute to answer the last.
+const AI_SECS: u32 = LAST_SECS + 60;
+const TRIES: u64 = 3;
 
 fn run(real: &Real, report: &mut Report) {
     grain(real, report, false);
     grain(real, report, true);
     crowd(real, report);
-    let mut world = fresh(&game(real));
-    let counts = computer_players(&game(real), &mut world, AI_SECS, |w, c| {
-        report.tick(w, c);
-    });
+    // Whether a plea can be answered hangs on what is by the hamlet that
+    // asks, and in about one match of five none can: three tries.
+    let sides = [Faction::EmberClans, Faction::Brood];
+    let mut counts = Vec::new();
+    for n in 0..TRIES {
+        let game = game_on(real, MapSize::Medium, &sides, [SEED + n, SEED + n]);
+        counts.extend(computer_players(
+            &game,
+            &mut fresh(&game),
+            AI_SECS,
+            |w, c| {
+                report.tick(w, c);
+            },
+        ));
+        if counts.iter().any(|c| c.1 > 0) {
+            break;
+        }
+    }
     report.metric(
         "computer players: asked and answered, each",
         format!("{counts:?}"),
@@ -264,7 +280,7 @@ fn ten_matches_answered() {
         ][n as usize % 2];
         let game = game_on(&real, MapSize::Medium, &sides, [SEED + n % 3, SEED + n]);
         let mut world = fresh(&game);
-        let counts = computer_players(&game, &mut world, 16 * 60, |w, c| {
+        let counts = computer_players(&game, &mut world, AI_SECS, |w, c| {
             w.tick(c);
         });
         println!(
