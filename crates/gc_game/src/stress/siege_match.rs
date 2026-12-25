@@ -23,7 +23,7 @@ use gc_ai::Difficulty;
 use gc_data::Faction::{self, Brood, CarrionConcord, Choir, EmberClans};
 use gc_platform::tagged_alloc::{self, Tag};
 use gc_sim::events::Event;
-use gc_sim::siege::{SUPPLY_BASE, SUPPLY_MAX};
+use gc_sim::siege::{EXTRA_SECS, SUPPLY_BASE, SUPPLY_MAX};
 use gc_sim::{PlayerId, RegimentHandle, TICKS_PER_SECOND, Win, World};
 use gc_ui::lobby::SiegeFortress;
 
@@ -78,6 +78,11 @@ pub(super) struct Played {
     /// Main buildings the attackers put up during the match: their
     /// forward camps (docs/48 stage 5b).
     pub(super) forward_halls: usize,
+    /// How often each move of the war council was called, mines that
+    /// sprang and were foiled, and acts that fell.
+    pub(super) calls: [usize; gc_sim::council::MOVES],
+    mines: [usize; 2],
+    pub(super) acts_fallen: u8,
 }
 
 /// The attackers' finished main buildings.
@@ -132,7 +137,7 @@ pub(super) fn play_sized(
     let halls_at_start = attackers_halls(&world, attacking);
     let mut cmds = Vec::new();
     while world.verdict().is_none()
-        && world.battle_ticks() <= end(&world) + SECOND
+        && world.battle_ticks() <= end(&world) + (EXTRA_SECS + 1) * SECOND
         && ticks.is_none_or(|t| world.battle_ticks() < t)
     {
         cmds.clear();
@@ -160,6 +165,10 @@ pub(super) fn play_sized(
                         .is_some_and(|r| attacking(r.owner) && piece(r.unit) != 0);
                     out.engine_blows += usize::from(engine);
                 }
+                Event::CouncilCalled { what, .. } => out.calls[what as usize] += 1,
+                Event::MineSprung { .. } => out.mines[0] += 1,
+                Event::MineFoiled { .. } => out.mines[1] += 1,
+                Event::ActFallen { act } => out.acts_fallen = act,
                 _ => {}
             }
         }
@@ -235,6 +244,20 @@ pub(super) fn report_played(report: &mut Report, label: &str, p: &Played, must: 
         format!("{label}: holdings taken back by the defenders"),
         retaken,
     );
+    let called = (gc_sim::council::ALL.iter())
+        .filter(|&&m| p.calls[m as usize] > 0)
+        .map(|&m| format!("{m:?} {}", p.calls[m as usize]))
+        .collect::<Vec<_>>();
+    report.metric(
+        format!("{label}: the war council's moves; mines sprung / foiled; acts fallen"),
+        format!(
+            "{}; {} / {}; {}",
+            called.join(", "),
+            p.mines[0],
+            p.mines[1],
+            p.acts_fallen
+        ),
+    );
     let peak = format!("{} / {}", p.peak[0], p.peak[1]);
     report.metric(format!("{label}: peak supply, attackers / defenders"), peak);
     if must.ground {
@@ -293,6 +316,11 @@ fn run(real: &Real, report: &mut Report) {
             .is_some_and(|v| matches!(v.by, Win::Keep | Win::Clock | Win::Annihilation)),
     );
 
+    report.check(
+        "both sides of the 1v1 call on their war council",
+        duel.calls[..4].iter().any(|&n| n > 0) && duel.calls[4..].iter().any(|&n| n > 0),
+    );
+
     let mut took = usize::from(duel.taken_by_attackers > 0);
     let minutes = Some(DUEL_MINUTES * 60 * SECOND);
     let pairs = [[Brood, EmberClans], [Choir, Brood], [CarrionConcord, Choir]];
@@ -345,4 +373,264 @@ fn run(real: &Real, report: &mut Report) {
         format!("the 3v3's simulation heap within {}", mb(SIM_HEAP_BUDGET)),
         full.heap <= SIM_HEAP_BUDGET,
     );
+}
+
+#[cfg(test)]
+mod diary {
+    use super::*;
+    use std::fmt::Write as _;
+
+    /// Plays whole 1v1 Sieges between Generals, prints a line for each and
+    /// writes its diary (every 30 s both sides' stores, supply, losses and
+    /// army, with what each mind notes) to `OUT`: every pair of factions on
+    /// each of `MAPS` with each of `SEEDS`, or the `ONLY` ones by number,
+    /// `JOBS` at a time.
+    /// `cargo test --release -p gc_game siege_diary -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measuring run, not a check: run it by hand with --release"]
+    fn siege_diary() {
+        let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
+        let real = Real::load();
+        let all = [EmberClans, CarrionConcord, Brood, Choir];
+        let maps: Vec<usize> = var("MAPS", "0")
+            .split(',')
+            .map(|x| x.parse().unwrap())
+            .collect();
+        let seeds: Vec<u64> = var("SEEDS", "11")
+            .split(',')
+            .map(|x| x.parse().unwrap())
+            .collect();
+        let every: u32 = var("EVERY", "30").parse().unwrap();
+        let mut jobs = Vec::new();
+        for &m in &maps {
+            for &sd in &seeds {
+                for a in all {
+                    for d in all {
+                        if a != d {
+                            jobs.push((m, sd, a, d));
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(only) = std::env::var("ONLY") {
+            let k: Vec<usize> = only.split(',').map(|x| x.parse().unwrap()).collect();
+            jobs = k.iter().map(|&k| jobs[k]).collect();
+        }
+        std::fs::create_dir_all(var("OUT", "diary")).unwrap();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|t| {
+            for _ in 0..var("JOBS", "4").parse().unwrap() {
+                t.spawn(|| {
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(m, sd, a, d)) = jobs.get(k) else {
+                            break;
+                        };
+                        let (line, text) = diary(&real, m, sd, a, d, every);
+                        println!("{line}");
+                        let f = format!(
+                            "{}/m{m}-s{sd}-{}-{}.txt",
+                            var("OUT", "diary"),
+                            a.name(),
+                            d.name()
+                        );
+                        std::fs::write(f.replace(' ', ""), text).unwrap();
+                    }
+                });
+            }
+        });
+    }
+
+    fn diary(
+        real: &Real,
+        m: usize,
+        seed: u64,
+        a: Faction,
+        d: Faction,
+        every: u32,
+    ) -> (String, String) {
+        let (game, mut world, _) =
+            siege_plan::headless_sized(real, m, &[a, d], 1, seed, SiegeFortress::Castle);
+        let mut minds = game.minds();
+        for i in 0..2 {
+            minds.add(game.mind(i, Difficulty::General, 0, None));
+        }
+        let mut out = String::new();
+        let v2 = |p: gc_fixed::FxVec2| {
+            glam::Vec2::new(p.x.raw() as f32 / 65536.0, p.y.raw() as f32 / 65536.0)
+        };
+        for h in world.holdings() {
+            let _ = writeln!(
+                out,
+                "act {} last {} adds {} at {:?} holder {:?} {:?}",
+                h.act,
+                h.last,
+                h.adds_time,
+                v2(h.at),
+                h.holder,
+                h.kind
+            );
+        }
+        let mut cmds = Vec::new();
+        let mut seen = [0usize; 2];
+        let (mut first, mut keep_best, mut keep) = ([0u32; 4], 0u32, 0u32);
+        let mut fell = [0u32; 2];
+        let mut last: std::collections::HashMap<RegimentHandle, (u8, u32, u16)> =
+            Default::default();
+        let mut peak = [0u32; 2];
+        loop {
+            let end = world.siege_view().and_then(|s| s.clock_end).unwrap_or(0);
+            if world.verdict().is_some() || world.battle_ticks() > end + (EXTRA_SECS + 1) * SECOND {
+                break;
+            }
+            cmds.clear();
+            minds.tick(&world, &mut cmds);
+            world.tick(&cmds);
+            let now = world.battle_ticks();
+            let sec = now / SECOND;
+            for e in world.events() {
+                if let Event::CouncilCalled { .. }
+                | Event::MineSprung { .. }
+                | Event::MineFoiled { .. }
+                | Event::ActFallen { .. }
+                | Event::LastMinute = *e
+                {
+                    let _ = writeln!(out, "{sec:5} == {e:?}");
+                }
+                if let Event::HoldingTaken {
+                    by, from, holding, ..
+                } = *e
+                {
+                    let h = &world.holdings()[usize::from(holding)];
+                    let _ = writeln!(
+                        out,
+                        "{sec:5} ** p{by} takes act {} {:?} last {} from {from:?}",
+                        h.act,
+                        v2(h.at),
+                        h.last
+                    );
+                    if by == 0 {
+                        let k = if h.last {
+                            3
+                        } else {
+                            usize::from(h.act).min(3) - 1
+                        };
+                        if first[k] == 0 {
+                            first[k] = sec;
+                        }
+                    }
+                }
+            }
+            if now.is_multiple_of(SECOND) {
+                let mut nowr: std::collections::HashMap<RegimentHandle, (u8, u32, u16)> =
+                    Default::default();
+                for r in world.regiments.iter() {
+                    if r.owner < 2 {
+                        let n = u32::from(r.models);
+                        if let Some(&(_, was, _)) = last.get(&r.handle) {
+                            fell[usize::from(r.owner)] += was.saturating_sub(n);
+                        }
+                        nowr.insert(r.handle, (r.owner, n, r.unit));
+                    }
+                }
+                for (h, &(o, was, _)) in &last {
+                    if !nowr.contains_key(h) {
+                        fell[usize::from(o)] += was;
+                    }
+                }
+                last = nowr;
+                let on = world
+                    .holdings()
+                    .iter()
+                    .any(|h| h.last && h.holder == Some(0));
+                keep = if on { keep + 1 } else { 0 };
+                keep_best = keep_best.max(keep);
+                for (p, peak) in (0u8..).zip(&mut peak) {
+                    if let Some(b) = world.bank(p) {
+                        *peak = (*peak).max(b.supply_used);
+                    }
+                }
+            }
+            for p in 0..2u8 {
+                if let Some(mind) = minds.get(p) {
+                    let fresh: Vec<_> = mind
+                        .journal()
+                        .entries()
+                        .map(|e| (e.tick, e.text.clone()))
+                        .collect();
+                    for (t, x) in fresh
+                        .iter()
+                        .filter(|(t, _)| *t >= seen[usize::from(p)] as u32)
+                    {
+                        let _ = writeln!(out, "{:5}    p{p}: {x}", t / SECOND);
+                    }
+                    if let Some((t, _)) = fresh.last() {
+                        seen[usize::from(p)] = seen[usize::from(p)].max(*t as usize + 1);
+                    }
+                }
+            }
+            if now.is_multiple_of(SECOND * every) {
+                let holds: String = world
+                    .holdings()
+                    .iter()
+                    .map(|h| match h.holder {
+                        Some(0) => 'A',
+                        Some(_) => 'D',
+                        None => '.',
+                    })
+                    .collect();
+                let _ = write!(out, "{sec:5} [{holds}] end {} ", end / SECOND);
+                for p in 0..2u8 {
+                    let b = world.bank(p).unwrap();
+                    let mut n = std::collections::BTreeMap::<&str, (u32, u32)>::new();
+                    let mut mid = glam::Vec2::ZERO;
+                    let mut k = 0.0;
+                    for r in world.regiments.iter().filter(|r| r.owner == p) {
+                        let name = real
+                            .data
+                            .conquest_units
+                            .get(usize::from(r.unit))
+                            .map_or("?", |u| u.name());
+                        let e = n.entry(name).or_default();
+                        e.0 += 1;
+                        e.1 += u32::from(r.models);
+                        mid += v2(r.position);
+                        k += 1.0;
+                    }
+                    let _ = write!(
+                        out,
+                        "| p{p} grub {} mar {} sup {}/{} fell {} at {:.0} ",
+                        b.grub,
+                        b.marrow,
+                        b.supply_used,
+                        b.supply_cap,
+                        fell[usize::from(p)],
+                        if k > 0.0 { mid / k } else { mid }
+                    );
+                    for (name, (c, m)) in n {
+                        let _ = write!(out, "{c} {name}({m}) ");
+                    }
+                }
+                let _ = writeln!(out);
+            }
+        }
+        let line = format!(
+            "m{m} s{seed} {:14} v {:14}: {:?} at {:4}s | first act1 {:4} act2 {:4} act3 {:4} last {:4} | keep held {keep_best:3}s | fell {:5}/{:5} | peak sup {}/{}",
+            a.name(),
+            d.name(),
+            world.verdict().map(|v| v.by),
+            world.battle_ticks() / SECOND,
+            first[0],
+            first[1],
+            first[2],
+            first[3],
+            fell[0],
+            fell[1],
+            peak[0],
+            peak[1]
+        );
+        let _ = writeln!(out, "{line}");
+        (line, out)
+    }
 }

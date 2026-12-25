@@ -186,14 +186,15 @@ pub fn way_found_news(attacker: bool) -> String {
     }
 }
 
-/// Where the Siege panel stands, `w` wide with `lines` lines, and how far
+/// Where the Siege panel stands, `w` wide with `lines` lines over
+/// buttons `tail` tall, and how far
 /// apart they are: at the field's top right, under the `powers` power
 /// buttons where those reach that far. Its lines close up where a button of
 /// `over`, the HUD's other panels, stands low in that corner.
 fn panel_place(
     screen: (i32, i32),
     w: i32,
-    lines: i32,
+    (lines, tail): (i32, i32),
     powers: usize,
     over: &[gc_ui::Rect],
 ) -> (gc_ui::Rect, i32) {
@@ -212,8 +213,8 @@ fn panel_place(
         .map(|r| r.y)
         .fold(field.bottom(), i32::min);
     let h = text_height(1);
-    let line = ((foot - y - 2 * PAD) / lines.max(1)).clamp(h, h + 6);
-    (gc_ui::Rect::new(x, y, w, lines * line + PAD), line)
+    let line = ((foot - y - 2 * PAD - tail) / lines.max(1)).clamp(h, h + 6);
+    (gc_ui::Rect::new(x, y, w, lines * line + PAD + tail), line)
 }
 
 impl Running {
@@ -273,8 +274,16 @@ impl Running {
 
     /// The Siege panel: the viewer's side and each holding, at the top right
     /// under the top bar, and where it is. Nothing outside a Siege.
-    pub(crate) fn draw_siege_panel(&mut self, screen: (i32, i32)) -> Option<gc_ui::Rect> {
-        let view = self.world.siege_view()?;
+    /// The war council's buttons stand under its lines and take `input`.
+    pub(crate) fn draw_siege_panel(
+        &mut self,
+        screen: (i32, i32),
+        input: gc_ui::hud::HudInput,
+    ) -> Option<gc_ui::Rect> {
+        let Some(view) = self.world.siege_view() else {
+            self.hud.council.hide();
+            return None;
+        };
         let side = self.sandbox.side;
         let holdings = self.world.holdings();
         let names = self.siege_names();
@@ -311,7 +320,11 @@ impl Running {
                     },
                     swatch: h.holder.map_or(NEUTRAL, |p| color_of(&self.parties, p)),
                     holder: who(h.holder),
-                    taking: h.taking.map_or(String::new(), |(_, s)| taking_text(s)),
+                    taking: match h.taking {
+                        Some((_, s)) => taking_text(s),
+                        None if h.locked => "for good".to_string(),
+                        None => String::new(),
+                    },
                     last: h.last,
                 }
             })
@@ -324,6 +337,9 @@ impl Running {
         }
         for w in self.world.siege_ways() {
             beats.push(way_line(w.open).to_string());
+        }
+        for u in self.world.council_under_way() {
+            beats.push(crate::council_ui::under_way_line(u, now));
         }
 
         let scale = 1;
@@ -347,10 +363,15 @@ impl Running {
         for b in &beats {
             w = w.max(text_width(b, scale));
         }
+        let buttons = self.council_buttons();
+        if buttons > 0 {
+            w = w.max(gc_ui::council::BUTTON_W);
+        }
         let lines = 1 + rows.len() as i32 + beats.len() as i32;
+        let tail = gc_ui::council::height(buttons);
         let over: Vec<gc_ui::Rect> = self.hud.covered().collect();
         let powers = self.offered_powers().count();
-        let (panel, line) = panel_place(screen, w + 2 * pad, lines, powers, &over);
+        let (panel, line) = panel_place(screen, w + 2 * pad, (lines, tail), powers, &over);
         let draw = &mut self.hud.draw;
         draw.shadow(panel, 3);
         draw.boxed(panel, theme::LINEN, 2);
@@ -375,6 +396,11 @@ impl Running {
         for b in &beats {
             y += line;
             draw.text(x, y, scale, theme::INK, b);
+        }
+        if buttons > 0 {
+            self.run_council((panel.x + pad, y + line, panel.w - 2 * pad), input);
+        } else {
+            self.hud.council.hide();
         }
         Some(panel)
     }
@@ -495,13 +521,13 @@ mod tests {
             let field = HudLayout::new(screen).field;
             let powers = gc_ui::powers::row_rect(field, 4).unwrap();
             let idle = gc_ui::Rect::new(field.right() - 120, field.bottom() - 36, 112, 28);
-            let (panel, line) = panel_place(screen, 220, 9, 4, &[idle]);
+            let (panel, line) = panel_place(screen, 220, (9, 0), 4, &[idle]);
             assert!(panel.intersect(powers).is_none(), "{screen:?}: {panel:?}");
             assert!(panel.intersect(idle).is_none(), "{screen:?}: {panel:?}");
             assert!(line >= text_height(1));
         }
         // With room, the corner itself and the lines well apart.
-        let (panel, line) = panel_place((1280, 720), 220, 9, 4, &[]);
+        let (panel, line) = panel_place((1280, 720), 220, (9, 0), 4, &[]);
         assert_eq!(panel.y, gc_ui::hud::TOP_BAR_HEIGHT + 8);
         assert_eq!(line, text_height(1) + 6);
     }
@@ -516,6 +542,7 @@ mod tests {
             since: 0,
             taking: None,
             taken_once: false,
+            locked: false,
             kind: gc_sim::siege::HoldingKind::Ground,
             dam_at: None,
         }

@@ -14,6 +14,7 @@ pub mod alerts;
 #[cfg(test)]
 mod color_check;
 pub mod conquest;
+pub mod council;
 pub mod draw;
 pub mod group_bar;
 pub mod guide;

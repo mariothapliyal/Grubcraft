@@ -34,6 +34,7 @@ pub mod clearing;
 pub mod combat;
 pub mod companies;
 pub mod conquest;
+pub mod council;
 pub mod deploy;
 pub mod drawn;
 pub mod economy;
@@ -182,7 +183,7 @@ pub const SYSTEMS: [&str; 15] = [
 /// replays need blessing (`gc_replay/tests/goldens.rs` checks), with
 /// `scripts/rules-bump.py`, which takes the next number free on main.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const SIM_VERSION: u32 = 131;
+pub const SIM_VERSION: u32 = 133;
 
 /// A tile in a command, widened.
 fn tile(t: (i16, i16)) -> (i32, i32) {
@@ -1116,6 +1117,10 @@ pub enum Command {
     /// Siege: light beacon `beacon` (see [`siege_beats`]), while a
     /// defender holds it; its relief army comes to the issuer.
     LightBeacon { beacon: u8 },
+    /// Siege: the issuer calls move `what` of the war council at `at`, paid
+    /// from the war chest (see [`council::Move`]; `at` is not looked at for
+    /// a move that isn't aimed).
+    Council { what: u8, at: FxVec2 },
     /// Conquest: set one of the issuer's gates Auto, Locked or Open (see
     /// [`gates`]). Takes effect once it is built.
     SetGate {
@@ -1345,6 +1350,7 @@ impl Command {
             | Command::SetGate { .. }
             | Command::Spillway { .. }
             | Command::LightBeacon { .. }
+            | Command::Council { .. }
             | Command::BuildWall { .. }
             | Command::DrawLine { .. }
             | Command::PlanLine { .. }
@@ -2721,6 +2727,7 @@ impl World {
             self.tend_companies();
             self.tend_titan();
             self.tend_shrines();
+            self.tend_council();
             self.tend_siege();
             if !self.gut_fog.banks.is_empty() && self.tick.is_multiple_of(TICKS_PER_SECOND) {
                 self.gut_fog.tend(self.tick);
@@ -3480,6 +3487,7 @@ impl World {
             }
             Command::Spillway { structure, open } => self.spillway(pc.player, structure, open),
             Command::LightBeacon { beacon } => self.light_beacon(pc.player, beacon),
+            Command::Council { what, at } => self.call_council(pc.player, what, at),
             Command::SetGate { structure, mode } => self.conquest.as_mut().is_some_and(|c| {
                 let s = &mut c.structures;
                 let Some(i) = s.usable(structure, pc.player).filter(|&i| s.is_gate(i)) else {

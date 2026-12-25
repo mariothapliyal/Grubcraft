@@ -75,6 +75,9 @@ pub enum Armed {
     /// Conquest: the ground a rumour from this hamlet (its number) is
     /// bought for, chosen by a left-click.
     Rumour(u8),
+    /// A Siege: the place this move of the war council (its number) is
+    /// called at.
+    Council(u8),
 }
 
 /// Slots of the command grid, row by row (docs/08-ui-ux.md#screen-layout-1080p-reference).
@@ -200,6 +203,8 @@ pub struct HudState {
     pub(crate) gap_told: bool,
     /// The news feed, the objective banners and the refusal line.
     pub(crate) news: Feed,
+    /// The war council's buttons, in a Siege.
+    pub(crate) council: gc_ui::council::Council,
     /// What this side has finished, to tell of the next.
     pub(crate) ledger: Ledger,
     pub(crate) throne: ThroneSeen,
@@ -356,6 +361,7 @@ impl HudState {
     pub fn release_buttons(&mut self) {
         self.hud = Hud::default();
         self.news.hide();
+        self.council.hide();
         self.input = HudInput::default();
         self.left_held = false;
         self.right_held = false;
@@ -371,7 +377,7 @@ impl HudState {
     }
 
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
-        self.hud.wants(screen, mouse) || self.news.wants(mouse)
+        self.hud.wants(screen, mouse) || self.news.wants(mouse) || self.council.wants(mouse)
     }
 
     /// The islands at the screen's foot, as last drawn.
@@ -1218,7 +1224,10 @@ impl Running {
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
         if self.selected.regiments().is_empty()
-            && !matches!(hud.armed, Some(Armed::Power(_) | Armed::Rumour(_)))
+            && !matches!(
+                hud.armed,
+                Some(Armed::Power(_) | Armed::Rumour(_) | Armed::Council(_))
+            )
         {
             hud.armed = None;
         }
@@ -1367,7 +1376,8 @@ impl Running {
                 | Armed::Fell
                 | Armed::Dump
                 | Armed::Power(_)
-                | Armed::Rumour(_),
+                | Armed::Rumour(_)
+                | Armed::Council(_),
             )
             | None => {}
         }
@@ -1735,6 +1745,7 @@ impl Running {
                             | Armed::AttackMove
                             | Armed::Power(_)
                             | Armed::Cast(_)
+                            | Armed::Council(_)
                     )
                 ),
             },
@@ -1796,6 +1807,7 @@ impl Running {
         self.hud.power_details = power_details;
         // What to click for a power being aimed, else the ride's way out.
         let hint = (self.power_hint())
+            .or_else(|| self.council_hint())
             .or_else(|| self.rumour_hint())
             .or_else(|| self.ride_hint())
             .or_else(|| self.place_hint())
@@ -1808,7 +1820,11 @@ impl Running {
         let hint = hint.map(|text| self.draw_hint(screen, &text, 0));
         let big_map = self.hud.hud.big_map();
         let coach = self.draw_coach(screen, big_map, coach_buttons);
-        let siege = self.draw_siege_panel(screen);
+        let council_input = HudInput {
+            mouse: if log_has_mouse { NOWHERE } else { cursor },
+            ..input
+        };
+        let siege = self.draw_siege_panel(screen, council_input);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
         avoid.extend([hint, coach, siege, vote].into_iter().flatten());
@@ -2072,7 +2088,7 @@ impl Running {
         // As on the field, it puts an aimed order down.
         let aimed = matches!(
             self.hud.armed,
-            Some(Armed::Power(_) | Armed::Wall(..) | Armed::Rumour(_))
+            Some(Armed::Power(_) | Armed::Wall(..) | Armed::Rumour(_) | Armed::Council(_))
         );
         self.hud.armed = None;
         if !aimed {
@@ -2405,6 +2421,7 @@ impl Running {
             Armed::Clear | Armed::Fell => return self.finish_clearing(),
             Armed::Dump => return self.finish_dumping(),
             Armed::Power(power) => return self.finish_power(power),
+            Armed::Council(_) => return self.finish_council(),
             Armed::Cast(ability) => return self.finish_cast(ability),
             Armed::Rumour(k) => return self.finish_rumour(usize::from(k)),
             Armed::Move => match self.ground_under_cursor() {

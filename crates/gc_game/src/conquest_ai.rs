@@ -1319,7 +1319,8 @@ pub(crate) mod tests {
     }
 
     /// Take `habit` out of how a commander plays.
-    fn drop_habit(plan: &mut Strategy, habit: &str) {
+    pub(crate) fn drop_habit(plan: &mut Strategy, habit: &str) {
+        let veteran = Strategy::of(Difficulty::Veteran);
         match habit {
             "draws_off" => plan.draws_off = false,
             "powers" => plan.powers = Powers::Never,
@@ -1329,6 +1330,24 @@ pub(crate) mod tests {
             "watch" => plan.keeps_watch = false,
             "guards" => plan.guards = false,
             "studies" => plan.studies = false,
+            "raids" => plan.raids = false,
+            "creeps" => plan.creeps = false,
+            "adapts" => plan.adapts = false,
+            "pushes" => plan.pushes = false,
+            // These as a Veteran has them.
+            "works" => plan.fortifies = veteran.fortifies,
+            "scouting" => plan.scouting = veteran.scouting,
+            "workers" => plan.workers_percent = veteran.workers_percent,
+            "producers" => plan.producers_per_tier = veteran.producers_per_tier,
+            "expanding" => plan.expand_percent = veteran.expand_percent,
+            // These as a General has them.
+            "pace" => plan.pace = Strategy::of(Difficulty::General).pace,
+            "warlord" => {
+                *plan = Strategy {
+                    early: plan.early,
+                    ..Strategy::of(Difficulty::General)
+                }
+            }
             other => panic!("no habit called {other}"),
         }
     }
@@ -1514,7 +1533,10 @@ pub(crate) mod tests {
     }
 
     /// `work` on each of `jobs`, spread over every core, in their order.
-    fn over_every_core<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> Vec<R> {
+    pub(crate) fn over_every_core<J: Sync, R: Send>(
+        jobs: &[J],
+        work: impl Fn(&J) -> R + Sync,
+    ) -> Vec<R> {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let results = std::sync::Mutex::new(Vec::new());
         let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
@@ -1978,11 +2000,10 @@ pub(crate) mod tests {
     /// Generals fortify (docs/26-fortifications.md, stage 8): in a
     /// one-on-one on Ribcage Pass some side draws a front wall with a gate
     /// and a barricade at its rally point, and some General lays traps on
-    /// the approach; a Veteran puts up field works at most, and no walls
-    /// or traps.
+    /// the approach; a Veteran walls too, but lays no traps.
     #[test]
     #[ignore = "slow in debug builds: CI runs it with --release"]
-    fn ai_only_generals_wall_and_trap_veterans_only_field_works() {
+    fn ai_only_generals_lay_traps_veterans_wall_too() {
         // Traps come last, once Grub piles up: a quick win may come first,
         // so a trap in any General's game counts.
         let general = |f: Faction, seed: u64| {
@@ -2084,14 +2105,17 @@ pub(crate) mod tests {
             40,
         );
         for side in &played.sides {
-            let w = side.works;
-            assert_eq!(
-                (w.walls, w.gates, w.traps),
-                (0, 0, 0),
-                "{}",
-                played.report()
-            );
+            assert_eq!(side.works.traps, 0, "{}", played.report());
         }
+        // A Veteran, the level a lobby gives, walls its town and puts a
+        // tower by its hall: it built neither until 2026-12-25, so most
+        // players never met a wall.
+        let some = |f: fn(&Works) -> u32| played.sides.iter().any(|s| f(&s.works) > 0);
+        assert!(
+            some(|w| w.walls) && some(|w| w.gates),
+            "no Veteran walled: {}",
+            played.report()
+        );
     }
 
     /// The Brood and the Concord play their faction rules (docs/03): a

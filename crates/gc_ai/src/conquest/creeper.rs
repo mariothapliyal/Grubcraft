@@ -11,7 +11,7 @@
 //! home, a timing push). Like the raiders it is not part of the army while
 //! it is out.
 //!
-//! An opportunist that raids ([`super::strategy::Strategy::opportunist`]
+//! A level that raids ([`super::strategy::Strategy::raids`]
 //! and `raids`), with no camp worth it, may send the party to sack a
 //! hamlet instead (docs/47, stage 2, "Computer players"): one it has met,
 //! standing, not Friendly to it and not the market it trades at, whose
@@ -416,7 +416,7 @@ pub(crate) fn met_hamlets<'a>(s: &'a Sense) -> impl Iterator<Item = (usize, Vec2
 /// The hamlet nearest `from`, within [`REACH`], that `party` would sack
 /// cheaply, if its level raids hamlets (see the module docs).
 fn choose_raid(s: &Sense, party: &[&Seen], from: Vec2) -> Option<(usize, Vec2)> {
-    if !(s.plan.opportunist && s.plan.raids) {
+    if !s.plan.raids {
         return None;
     }
     let ours = Force::of(s.view, party.iter().copied());

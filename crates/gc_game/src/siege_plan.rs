@@ -18,6 +18,7 @@ use gc_data::{Faction, GameData};
 use gc_fixed::{Angle, FxVec2};
 use gc_map::{Kind, Map};
 use gc_replay::{ConquestRecord, SiegeRecord};
+use gc_sim::council::HostSetup;
 use gc_sim::ramps::RampSetup;
 use gc_sim::rivers::dams::DAM_WIDTHS;
 use gc_sim::siege::{
@@ -39,6 +40,10 @@ pub(crate) const CAMP_SPACING: i32 = 14;
 /// Regiments each side's first army has (and how many of them are siege
 /// engines, for an attacker whose faction has one at tier 2).
 const FIRST_ARMY: usize = 8;
+/// Regiments an attacker's Fresh host brings, and a defender's Townsfolk (see
+/// `gc_sim::council`).
+const ATTACKERS_HOST: usize = 4;
+const DEFENDERS_HOST: usize = 3;
 /// Regiments in each defender's relief army.
 const RELIEF_ARMY: usize = 6;
 /// A relief army comes in this far inside the map's edge, tiles.
@@ -1249,16 +1254,34 @@ pub fn plan(
                 top: tile16(r.top),
             })
             .collect(),
+        hosts: (factions.iter().enumerate())
+            .flat_map(|(owner, &f)| {
+                let owner = owner as PlayerId;
+                let army = if roles.attackers.contains(&owner) {
+                    ATTACKERS_HOST
+                } else if roles.defenders.contains(&owner) {
+                    DEFENDERS_HOST
+                } else {
+                    0
+                };
+                (fighters(data, f, army).into_iter()).map(move |unit| HostSetup { owner, unit })
+            })
+            .collect(),
     }
 }
 
 /// The unit types of a defender of faction `f`'s relief army: its first
 /// army's fighters, [`RELIEF_ARMY`] of them.
 fn relief_army(data: &GameData, f: Faction) -> Vec<u16> {
+    fighters(data, f, RELIEF_ARMY)
+}
+
+/// `n` fighters of faction `f`'s first army, over and over.
+fn fighters(data: &GameData, f: Faction, n: usize) -> Vec<u16> {
     let fighters: Vec<u16> = (first_army(data, f, false).into_iter())
         .filter(|&u| !data.conquest_units[usize::from(u)].worker())
         .collect();
-    fighters.into_iter().cycle().take(RELIEF_ARMY).collect()
+    fighters.into_iter().cycle().take(n).collect()
 }
 
 /// Make `world`, fresh from [`World::conquest`], the Siege `roles` play on

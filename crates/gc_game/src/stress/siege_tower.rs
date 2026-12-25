@@ -81,6 +81,7 @@ fn run(real: &Real, report: &mut Report) {
         ways: &[],
         dams: &[],
         ramps: &[],
+        hosts: &[],
     });
     report.check("the Siege is laid with its wall and watchtower", laid);
     let wall =

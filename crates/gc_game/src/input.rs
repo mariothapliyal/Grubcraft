@@ -915,7 +915,12 @@ impl Running {
                 // wall being aimed takes the right button: no road then.
                 let aiming = matches!(
                     self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
+                    Some(
+                        hud::Armed::Power(_)
+                            | hud::Armed::Wall(..)
+                            | hud::Armed::Rumour(_)
+                            | hud::Armed::Council(_)
+                    )
                 );
                 self.road_on = self.input.command && !aiming && !self.world.deploying();
             }
@@ -924,7 +929,12 @@ impl Running {
                 // nothing; any other armed order it takes the place of.
                 if matches!(
                     self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
+                    Some(
+                        hud::Armed::Power(_)
+                            | hud::Armed::Wall(..)
+                            | hud::Armed::Rumour(_)
+                            | hud::Armed::Council(_)
+                    )
                 ) {
                     self.hud.armed = None;
                     self.input.right_down = None;

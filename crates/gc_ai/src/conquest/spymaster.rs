@@ -215,9 +215,6 @@ fn known<'a>(s: &'a Sense) -> impl Iterator<Item = &'a Seen> + 'a {
         .filter(|r| !r.broken() && !s.kit.all_workers.contains(&r.unit))
 }
 
-/// How far from a base an opportunist counts its defenders, tiles.
-const DEFENDERS_REACH: f32 = 50.0;
-
 /// The fighting regiments of `owner` it knows of.
 pub fn army_of<'a>(s: &'a Sense, owner: u8) -> impl Iterator<Item = &'a Seen> + 'a {
     known(s).filter(move |r| r.owner == owner)
@@ -269,15 +266,6 @@ pub fn guess(s: &Sense, r: &Seen) -> (Vec2, f32) {
     };
     let off = (pace * seconds * STRAY).min(MOST_STRAY);
     (s.terrain.clamp(r.pos + ahead, 0.0), off)
-}
-
-/// The part of `owner`'s army it expects to meet attacking its building
-/// at `at`: all of it, or for an opportunist only the regiments that may
-/// be within [`DEFENDERS_REACH`] of it (where it guesses those it has lost
-/// sight of went), so it strikes a base whose army is away.
-pub fn defenders<'a>(s: &'a Sense, owner: u8, at: Vec2) -> impl Iterator<Item = &'a Seen> + 'a {
-    let opportunist = s.plan.opportunist;
-    army_of(s, owner).filter(move |r| !opportunist || may_be_within(s, r, at, DEFENDERS_REACH))
 }
 
 /// In a Siege, the fortifications within this many tiles of a holding are

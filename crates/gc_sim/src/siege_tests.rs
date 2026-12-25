@@ -7,15 +7,16 @@ use alloc::vec::Vec;
 use gc_fixed::FxVec2;
 
 use crate::conquest::ConquestUnit;
+use crate::council::{self, HostSetup, Move};
 use crate::events::Event;
 use crate::gates::GateMode;
 use crate::nav::CELLS_PER_TILE;
 use crate::scenario::DRILL_UNITS;
 use crate::siege::{
     ADD_SECS, ATTACKER_PERCENT, BOUND_SUPPLY, BeaconSetup, CHEST_GRUB_PER_MIN,
-    CHEST_MARROW_PER_MIN, HUT_HOLD_SECS, HoldingKind, HoldingSetup, KEEP_HOLD_SECS, LineSetup,
-    PAY_SECS, ROAD_POINTS, ReliefSetup, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup, TAKE_SECS,
-    TOWER_CAP, WaySetup, WorkSetup,
+    CHEST_MARROW_PER_MIN, EXTRA_SECS, HUT_HOLD_SECS, HoldingKind, HoldingSetup, KEEP_HOLD_SECS,
+    LineSetup, PAY_SECS, ROAD_POINTS, ReliefSetup, SUPPLY_BASE, SUPPLY_PER_HOLDING, SiegeSetup,
+    TAKE_SECS, TOWER_CAP, WaySetup, WorkSetup,
 };
 use crate::structures::{Armour, BuildingStats, GATE, LINE, Role, StructureView, Trap, WallTwist};
 use crate::test_util::{order, spawn};
@@ -89,6 +90,7 @@ struct Beats<'a> {
     relief: &'a [ReliefSetup],
     ways: &'a [WaySetup],
     ramps: &'a [crate::ramps::RampSetup],
+    hosts: &'a [HostSetup],
 }
 
 /// [`world`] on `ground`, with `beats`.
@@ -129,6 +131,7 @@ fn world_with(ground: crate::Ground, beats: &Beats) -> World {
     };
     let soldier = ConquestUnit {
         supply: 2,
+        mans_walls: true,
         ..ConquestUnit::default()
     };
     assert!(w.conquest(&ConquestSetup {
@@ -203,6 +206,7 @@ fn world_with(ground: crate::Ground, beats: &Beats) -> World {
         ways: beats.ways,
         dams: &[],
         ramps: beats.ramps,
+        hosts: beats.hosts,
     }));
     w
 }
@@ -249,6 +253,7 @@ fn the_maps_works_are_laid_finished_at_their_hit_points() {
         ways: &[],
         dams: &[],
         ramps: &[],
+        hosts: &[],
     };
     assert!(!w.siege(&again), "only once");
 }
@@ -554,6 +559,7 @@ fn beats_world() -> World {
             relief: &relief,
             ways: &ways,
             ramps: &[],
+            hosts: &[],
         },
     )
 }
@@ -764,4 +770,242 @@ fn those_on_a_ramp_tile_that_falls_drop_to_its_foot_hurt() {
     );
     let shut = at(under) + FxVec2::new(gc_fixed::Fx::HALF, gc_fixed::Fx::HALF);
     assert!(!w.nav.standable(A, shut), "its ground shut again");
+}
+
+fn call(w: &mut World, player: u8, what: Move, to: (i32, i32)) -> bool {
+    order(
+        w,
+        player,
+        Command::Council {
+            what: what as u8,
+            at: at(to),
+        },
+    )
+}
+
+/// Banks topped up, so prices don't get in the way.
+fn rich(w: &mut World) {
+    for p in 0..3 {
+        w.conquest
+            .as_mut()
+            .unwrap()
+            .economy
+            .refund(p, 40_000, 8_000);
+    }
+}
+
+fn hp_of(w: &World, r: crate::RegimentHandle) -> u32 {
+    let i = w.regiments.resolve(r).expect("still there");
+    u32::from(w.regiments.models[i])
+}
+
+#[test]
+fn an_act_that_falls_is_the_attackers_for_good_and_the_keep_never_is() {
+    let mut w = world();
+    let mut log = Vec::new();
+    let a = spawn(&mut w, A, SOLDIERS, FIELD.0 + 2, FIELD.1);
+    run(&mut w, u32::from(TAKE_SECS) + 1, &mut log);
+    let falls = |log: &[Event]| {
+        (log.iter())
+            .filter(|e| matches!(e, Event::ActFallen { .. }))
+            .count()
+    };
+    assert_eq!(falls(&log), 1, "act 2 has no ground, so nobody hears of it");
+    assert_eq!(w.siege_view().unwrap().acts_fallen, 2);
+    assert!(w.holdings()[0].locked);
+    // The defenders walk in unopposed, and get nothing.
+    order(
+        &mut w,
+        A,
+        Command::MoveTo {
+            regiment: a,
+            target: at((20, 64)),
+            facing: None,
+            files: 0,
+            brigade: 0,
+            pace: gc_fixed::Fx::ZERO,
+        },
+    );
+    run(&mut w, 30, &mut log);
+    spawn(&mut w, D1, SOLDIERS, FIELD.0, FIELD.1);
+    run(&mut w, u32::from(TAKE_SECS) + 5, &mut log);
+    assert_eq!(w.holdings()[0].holder, Some(A));
+    // The keep, once taken, can still be taken back.
+    spawn(&mut w, A, SOLDIERS, KEEP.0, KEEP.1);
+    run(&mut w, u32::from(TAKE_SECS) + 1, &mut log);
+    assert_eq!(w.holdings()[1].holder, Some(A));
+    assert!(!w.holdings()[1].locked);
+}
+
+#[test]
+fn the_clock_waits_while_the_attackers_are_in_the_keep() {
+    let mut w = world();
+    let mut log = Vec::new();
+    run(&mut w, CLOCK_SECS - 3, &mut log);
+    let a = spawn(&mut w, A, SOLDIERS, KEEP.0, KEEP.1);
+    spawn(&mut w, D1, SOLDIERS, KEEP.0 + 5, KEEP.1);
+    run(&mut w, 5, &mut log);
+    assert!(w.verdict().is_none(), "they fight on in the keep");
+    assert!(w.siege_view().unwrap().extra_time);
+    let told = (log.iter()).filter(|e| **e == Event::LastMinute).count();
+    assert_eq!(told, 1);
+    // Whoever is left standing decides it, well within the most there is.
+    let i = w.regiments.resolve(a).unwrap();
+    w.hurt(i, 100_000);
+    run(&mut w, 1, &mut log);
+    assert_eq!(w.verdict().map(|v| v.by), Some(Win::Clock));
+    const {
+        assert!(
+            EXTRA_SECS > KEEP_HOLD_SECS,
+            "room for a hold begun at the end"
+        );
+    }
+}
+
+#[test]
+fn a_bombardment_gives_warning_then_breaks_men_and_walls_but_no_hall() {
+    let mut w = world();
+    rich(&mut w);
+    spawn(&mut w, A, SOLDIERS, 70, 70);
+    let caught = spawn(&mut w, D1, SOLDIERS, 72, 92);
+    let mut log = Vec::new();
+    let before = grub(&w, A);
+    assert!(!call(&mut w, D1, Move::Bombardment, (72, 90)), "not theirs");
+    assert!(
+        !call(&mut w, A, Move::Bombardment, (72, 10)),
+        "out of reach"
+    );
+    assert_eq!(grub(&w, A), before, "a refusal costs nothing");
+    assert!(call(&mut w, A, Move::Bombardment, (72, 90)));
+    assert_eq!(before - grub(&w, A), Move::Bombardment.cost().0);
+    assert!(!call(&mut w, A, Move::Bombardment, (72, 90)), "resting");
+    let men = hp_of(&w, caught);
+    let hp = |w: &World| -> u32 {
+        (w.structures().unwrap().iter())
+            .filter(|s| s.building == WALL && (65..80).contains(&s.tile.0))
+            .map(|s| s.hp)
+            .sum()
+    };
+    let wall = hp(&w);
+    run(&mut w, council::WARN_SECS - 1, &mut log);
+    assert_eq!(
+        (hp_of(&w, caught), hp(&w)),
+        (men, wall),
+        "time to walk clear"
+    );
+    run(&mut w, council::BARRAGE_SECS + 2, &mut log);
+    assert!(hp_of(&w, caught) < men);
+    assert!(hp(&w) < wall);
+    assert!(w.council_under_way().is_empty());
+
+    let hall = structure_at(&w, (110, 100)).hp;
+    spawn(&mut w, A, SOLDIERS, 100, 118);
+    run(&mut w, Move::Bombardment.cooldown_secs(), &mut log);
+    assert!(call(&mut w, A, Move::Bombardment, (111, 101)));
+    run(&mut w, 20, &mut log);
+    assert_eq!(structure_at(&w, (110, 100)).hp, hall);
+}
+
+#[test]
+fn a_mine_fells_the_wall_unless_the_defenders_dig_down_to_it() {
+    for dug in [false, true] {
+        let mut w = world();
+        rich(&mut w);
+        spawn(&mut w, A, SOLDIERS, 70, 70);
+        let mut log = Vec::new();
+        assert!(!call(&mut w, A, Move::Mine, (70, 80)), "no wall there");
+        assert!(call(&mut w, A, Move::Mine, (75, 91)));
+        if dug {
+            spawn(&mut w, D1, SOLDIERS, 75, 93);
+        }
+        run(&mut w, council::MINE_SECS + 1, &mut log);
+        let sprang = (log.iter()).find_map(|e| match *e {
+            Event::MineSprung { fell, .. } => Some(fell),
+            _ => None,
+        });
+        let foiled = log.iter().any(|e| matches!(e, Event::MineFoiled { .. }));
+        assert_eq!(foiled, dug);
+        assert_eq!(sprang.is_some_and(|n| n > 0), !dug, "{sprang:?}");
+    }
+}
+
+#[test]
+fn hosts_come_where_their_side_stands() {
+    let host = |owner| HostSetup {
+        owner,
+        unit: SOLDIERS,
+    };
+    let hosts = [host(A), host(A), host(D1)];
+    let mut w = world_with(
+        crate::Ground::FLAT,
+        &Beats {
+            hosts: &hosts,
+            ..Beats::default()
+        },
+    );
+    rich(&mut w);
+    assert!(!call(&mut w, D2, Move::Townsfolk, (0, 0)), "none listed");
+    assert!(call(&mut w, A, Move::FreshHost, (0, 0)));
+    assert!(call(&mut w, D1, Move::Townsfolk, (0, 0)));
+    let near = |w: &World, p: u8, to: (i32, i32)| {
+        (w.regiments.iter())
+            .filter(|r| r.owner == p && crate::generals::near(r.position, at(to), 20))
+            .count()
+    };
+    assert_eq!(near(&w, A, (12, 12)), 2, "by their hall: no holding yet");
+    assert_eq!(near(&w, D1, KEEP), 1);
+}
+
+#[test]
+fn arrows_masons_and_resolve_do_their_work() {
+    let mut w = world();
+    rich(&mut w);
+    let mut log = Vec::new();
+    let a = spawn(&mut w, A, SOLDIERS, 70, 70);
+    let d = spawn(&mut w, D1, SOLDIERS, 72, 94);
+    let (men, ours) = (hp_of(&w, a), hp_of(&w, d));
+    assert!(call(&mut w, D1, Move::ArrowStorm, (70, 70)));
+    run(&mut w, 20, &mut log);
+    assert!(hp_of(&w, a) < men);
+    assert_eq!(hp_of(&w, d), ours);
+    // Masons mend the weak tower (40%), and the half-whole wall by it.
+    let tower = structure_at(&w, (94, 94)).hp;
+    assert!(call(&mut w, D1, Move::Masons, (94, 94)));
+    run(&mut w, council::MASONS_SECS + 1, &mut log);
+    assert!(structure_at(&w, (94, 94)).hp > tower);
+    // (The first of them may have broken under the arrows.)
+    let a = spawn(&mut w, A, SOLDIERS, 60, 70);
+    assert!(call(&mut w, A, Move::GreatAssault, (70, 70)));
+    assert!(call(&mut w, D1, Move::StandFast, (72, 94)));
+    for r in [a, d] {
+        let i = w.regiments.resolve(r).unwrap();
+        assert!(w.regiments.steadfast_left[i] > 0);
+    }
+}
+
+#[test]
+fn ground_nobody_holds_goes_with_the_act_and_adds_its_time() {
+    let open = HoldingSetup {
+        at: at((20, 100)),
+        act: 1,
+        last: false,
+        adds_time: true,
+        holder: None,
+        kind: HoldingKind::Ground,
+    };
+    let mut w = world_with(
+        crate::Ground::FLAT,
+        &Beats {
+            holdings: &[open],
+            ..Beats::default()
+        },
+    );
+    let mut log = Vec::new();
+    let end = w.siege_view().unwrap().clock_end.unwrap();
+    spawn(&mut w, A, SOLDIERS, FIELD.0 + 2, FIELD.1);
+    run(&mut w, u32::from(TAKE_SECS) + 1, &mut log);
+    let ground = w.holdings()[2];
+    assert_eq!((ground.holder, ground.locked), (Some(A), true));
+    let added = w.siege_view().unwrap().clock_end.unwrap() - end;
+    assert_eq!(added, 2 * ADD_SECS * TICKS_PER_SECOND);
 }

@@ -236,6 +236,8 @@ mod headless;
 mod input;
 mod land;
 mod ledger;
+#[cfg(test)]
+mod level_survey;
 mod lights;
 mod load_tips;
 mod making;
@@ -279,6 +281,7 @@ mod watch;
 // The Guide's data (docs/08-ui-ux.md#guide).
 mod column;
 mod company_ui;
+mod council_ui;
 #[cfg(test)]
 mod dam_golden;
 mod drawn_tool;
@@ -1899,6 +1902,7 @@ impl Running {
             self.push_site_marks();
             self.push_titan_marks();
             self.push_siege_marks();
+            self.push_council_marks();
         }
         // Flags and banners grow as the Commander View pulls back, so they
         // stay readable.
@@ -2535,6 +2539,7 @@ impl Running {
         }
         if !viewing {
             self.push_arrows(now);
+            self.push_council_shots(now);
             self.push_siege(&cull);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
                 let hm = &self.heightmap;

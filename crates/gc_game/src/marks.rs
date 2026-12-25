@@ -517,6 +517,7 @@ impl Running {
             news.extend(self.titan_news());
             // A Siege's holdings changing hands.
             news.extend(self.siege_news());
+            news.extend(self.council_news());
             // Mercenary companies hired, unpaid, gone or turned.
             news.extend(self.company_news());
         }
@@ -527,6 +528,7 @@ impl Running {
         for n in news {
             self.post(n);
         }
+        self.council_lands();
         for b in self.world.blows() {
             self.puppets.struck(b);
         }
