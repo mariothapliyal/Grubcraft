@@ -1886,21 +1886,24 @@ impl Running {
         let hint = hint.map(|text| self.draw_hint(screen, &text, 0));
         let big_map = self.hud.hud.big_map();
         let coach = self.draw_coach(screen, big_map, coach_buttons);
+        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
         let council_input = HudInput {
-            mouse: if log_has_mouse { NOWHERE } else { cursor },
+            mouse: if log_has_mouse || hud_has_mouse {
+                NOWHERE
+            } else {
+                cursor
+            },
             ..input
         };
         let before = self.hud.draw.quads.len();
         let siege = self.draw_siege_panel(screen, council_input);
-        // Under a hover card that reaches over it from beside it.
-        let card = siege.zip(self.hud.hud.tooltip_rect());
-        if card.is_some_and(|(s, t)| s.intersect(t).is_some() && !s.contains(cursor.0, cursor.1)) {
-            self.hud.draw.tuck(before, 0);
-        }
+        // Under the rest of the HUD (the help, the large map, hover cards),
+        // which takes the mouse where it covers the panel.
+        self.hud.draw.tuck(before, over_field);
+        self.hud.council.draw_tip(&mut self.hud.draw);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
         avoid.extend([hint, coach, siege, vote].into_iter().flatten());
-        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
         let news_input = HudInput {
             mouse: if hud_has_mouse { NOWHERE } else { cursor },
             ..input

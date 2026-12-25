@@ -15,11 +15,9 @@ use crate::ui::{Press, theme};
 
 /// The least width of a button, its height with its price under its name
 /// and with both on one line, and the gap under it.
-pub const BUTTON_W: i32 = 236;
+pub const BUTTON_W: i32 = 264;
 const BUTTON_H: i32 = 40;
 const SMALL_H: i32 = 26;
-/// The least width of two columns of names.
-const TIGHT_W: i32 = 264;
 const GAP: i32 = 3;
 /// The side of the picture by a price, and the room between its two parts.
 const COIN: i32 = 13;
@@ -68,15 +66,6 @@ impl Form {
         }
     }
 
-    /// The least width of the buttons.
-    pub fn width(self) -> i32 {
-        if self == Form::Tight {
-            TIGHT_W
-        } else {
-            BUTTON_W
-        }
-    }
-
     /// How tall `n` buttons are.
     pub fn height(self, n: usize) -> i32 {
         n.div_ceil(self.columns()) as i32 * (self.button_h() + GAP)
@@ -115,6 +104,8 @@ fn draw_price(draw: &mut DrawList, (mut x, y): (i32, i32), b: &CouncilButton, ho
 pub struct Council {
     press: Press,
     over: Vec<Rect>,
+    /// The box that says what the move under the mouse does.
+    tip: Option<(Rect, String, Vec<String>)>,
 }
 
 impl Council {
@@ -126,11 +117,12 @@ impl Council {
     /// Nothing is drawn this frame.
     pub fn hide(&mut self) {
         self.over.clear();
+        self.tip = None;
         self.press = Press::default();
     }
 
-    /// Draw `buttons` down from (`x`, `y`), `w` wide: the one clicked, if
-    /// any.
+    /// Draw `buttons` down from `at` (x and y), as wide as its third: the
+    /// one clicked, if any. [`Council::draw_tip`] then draws its tip.
     pub fn frame(
         &mut self,
         draw: &mut DrawList,
@@ -202,7 +194,7 @@ impl Council {
             }
         }
         self.press.end_frame(input.left_released);
-        if let Some((r, b)) = tip.filter(|t| !t.1.tip.is_empty()) {
+        self.tip = tip.filter(|t| !t.1.tip.is_empty()).map(|(r, b)| {
             let mut lines = wrap(b.tip, 1, TIP_W);
             if form == Form::Tight {
                 let [grub, marrow] = b.price;
@@ -214,10 +206,18 @@ impl Council {
             let wide = lines.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
             let (w, h) = tip_size(wide.max(text_width(b.name, 1) + 8), lines.len() + 1);
             let card = Rect::new((at.0 - w - 8).max(0), r.y, w, h);
-            tip_frame(draw, card);
-            tip_title_and_lines(draw, card, b.name, &lines);
-        }
+            (card, b.name.to_string(), lines)
+        });
         called
+    }
+
+    /// Draw the box that says what the move under the mouse does, over
+    /// whatever is drawn before it.
+    pub fn draw_tip(&self, draw: &mut DrawList) {
+        if let Some((card, title, lines)) = &self.tip {
+            tip_frame(draw, *card);
+            tip_title_and_lines(draw, *card, title, lines);
+        }
     }
 }
 
@@ -270,11 +270,11 @@ mod tests {
 
     #[test]
     fn on_the_least_window_the_names_stand_whole_in_two_columns() {
-        let at = (100, 50, TIGHT_W);
+        let at = (100, 50, BUTTON_W);
         let all: Vec<Rect> = (0..4).map(|i| Form::Tight.button(at, i)).collect();
         let foot = 50 + Form::Tight.height(4);
         for (i, r) in all.iter().enumerate() {
-            assert!(r.right() <= 100 + TIGHT_W && r.bottom() <= foot, "{r:?}");
+            assert!(r.right() <= 100 + BUTTON_W && r.bottom() <= foot, "{r:?}");
             assert!(all[..i].iter().all(|o| o.intersect(*r).is_none()));
         }
         let room = all[0].w - 6 - (SMALL_H - 8) - 7 - 7;
