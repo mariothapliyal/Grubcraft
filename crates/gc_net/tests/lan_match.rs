@@ -509,7 +509,7 @@ fn a_host_that_stops_is_waited_for() {
     let ticks = m.ticks();
     assert!(ticks[1] <= ticks[0] + 25, "{ticks:?}");
     let told = m.lans[1].waiting();
-    assert_eq!(told.as_deref(), Some("Waiting for Mario's computer..."));
+    assert_eq!(told.as_deref(), Some("Waiting for the host's computer..."));
     m.run(&[], 160, Match::turns(100));
     assert_eq!(m.lans[1].waiting(), None);
     m.settle();

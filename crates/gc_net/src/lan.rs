@@ -581,10 +581,8 @@ impl Lan {
                 }
                 // It answers, but its game has stopped or can't keep up.
                 let starved = g.starved.filter(|_| g.hold.is_none())?;
-                (now.saturating_duration_since(starved) > STARVED_AFTER).then(|| {
-                    let host = g.names.first().map_or("the host", String::as_str);
-                    format!("Waiting for {host}'s computer...")
-                })
+                (now.saturating_duration_since(starved) > STARVED_AFTER)
+                    .then(|| "Waiting for the host's computer...".into())
             }
             Role::Idle => None,
         }

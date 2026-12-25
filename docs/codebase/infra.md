@@ -71,7 +71,7 @@ ahead of the host's own game, or `SLOW_HOST_LAG` (8) once it has been behind for
   `Command::is_player_order` (spawning, tuning and removing are for the host and the sandbox).
 - A message over `MAX_MESSAGE` must never reach `Link::send`. Release builds do not check it, and the stream is
   in order, so one that cannot fit a packet blocks everything behind it.
-- Any change to what travels bumps `PROTOCOL` (69 now). `Msg` tags 0 to 23 and command tags 0 to 73 are used.
+- Any change to what travels bumps `PROTOCOL` (75 now). `Msg` tags 0 to 23 and command tags 0 to 73 are used.
 - Decoders return `None` for anything malformed and never panic (`garbage_never_panics` in `proto.rs` and `wire.rs`).
 
 ## gc_match
