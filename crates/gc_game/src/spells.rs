@@ -1373,7 +1373,9 @@ impl Live {
                 );
                 if b.at(t, 0.0) {
                     b.fx.flash(mid + chest, COIN_HEART, 10.0, 2.6, 0.6, 4.0);
-                    b.fx.dust_burst(mid, 2.5, 12.0, EARTH);
+                    // (Under the size that brings up one great cloud: the men in
+                    // the seal are to be seen.)
+                    b.fx.dust_burst(mid, 1.8, 6.0, EARTH);
                 }
                 // Six chains out of the ground, over it and tight.
                 for n in 0..6 {

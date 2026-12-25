@@ -19,7 +19,7 @@
 //! `2,Overclock,X,Z,power,FRAME[,X,Z]` uses a faction power (free in a staged
 //! match) on what of that player's stands there, a shift going to the building
 //! at the second place, and `1,Skitterlings,X,Z,evolve,FRAME,Spitters` has the
-//! regiment there evolve; `1,Gnawers,X,Z,build,FRAME,Pustule,X,Z` has it lay
+//! regiment there evolve; `1,Gnawer,X,Z,build,FRAME,Pustule,X,Z` has it lay
 //! that building at the second place.
 
 use std::sync::OnceLock;
