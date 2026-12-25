@@ -41,16 +41,13 @@ const WEAK: [(i32, i32); 3] = [(30, ROW), (30, ROW + 1), (30, ROW + 2)];
 /// How far the archers wear it: under the strain line (75%), over the
 /// sweep line (50%), so the flood and its logs decide when it goes.
 const WEAKEN_TO: u32 = 58;
-/// When the column's head sets off: a regiment is on the weak span when
-/// the flood takes it, and the rest short of it (checked: 53 s and 53.25 s
-/// do it, 52.75 s and 53.5 s don't; the column closes its ranks on a
-/// bridge and crosses quickly since 2026-12-25).
-const SET_OFF: u32 = 53 * SECOND;
-/// How many regiments lead the column, and how long after them the rest
-/// set off (closed up, the whole column would be over before the last
-/// lane went, with none left to go round).
-const HEAD: usize = 3;
-const TAIL_LAG: u32 = 6 * SECOND;
+/// When the column sets off, well before the flood takes the span.
+const SET_OFF: u32 = 45 * SECOND;
+/// The regiment told to stand on the weak span until it goes, so that one
+/// is on it whatever the pace. Those before it get over; those behind it
+/// are on their way, short of the gap, when the last row goes.
+const ON_SPAN: usize = 2;
+const TAIL_LAG: u32 = 14 * SECOND;
 const LIMIT_SECONDS: u32 = 150;
 /// How soon each regiment still short of the gap when the crossing breaks
 /// must be on its way round.
@@ -159,14 +156,15 @@ fn run(real: &Real, report: &mut Report) {
                 }
             }
         }
-        // The head sets off first and the rest after it, so some are still
-        // short of the gap when the span goes.
-        for (from, to, when) in [(0, HEAD, SET_OFF), (HEAD, column.len(), SET_OFF + TAIL_LAG)] {
-            if t == when {
-                orders.extend(
-                    (column[from..to].iter().zip(&goals[from..to]))
-                        .map(|(&r, &g)| move_to(0, r, g)),
-                );
+        for (i, (&r, &goal)) in column.iter().zip(&goals).enumerate() {
+            let lag = if i > ON_SPAN { TAIL_LAG } else { 0 };
+            if t == SET_OFF + lag {
+                let to = if i == ON_SPAN {
+                    centre(WEAK[1].0, WEAK[1].1)
+                } else {
+                    goal
+                };
+                orders.push(move_to(0, r, to));
             }
         }
         let was: Vec<_> = weak.iter().map(|&h| hp(&world, h).is_some()).collect();

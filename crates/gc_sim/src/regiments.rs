@@ -2604,7 +2604,7 @@ impl Regiments {
                 let ghost = self.stuck[i].through();
                 let full = step;
                 // (Those waiting by the way let one whose turn it is by.)
-                let step = if ghost || turns.is_some_and(Pass::narrow) {
+                let step = if ghost || turns.is_some_and(|p| p.narrow() || p.out()) {
                     step
                 } else {
                     crate::combat::pushing(step, self.crowd[i])

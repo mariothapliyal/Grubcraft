@@ -48,6 +48,9 @@ const STAND: Fx = Fx::from_int(6);
 const GAP: Fx = Fx::from_ratio(1, 4);
 /// How far before the mouth the front rank is when the block has narrowed.
 const NARROW: Fx = Fx::from_int(3);
+/// How far past the far mouth it hurries on, so as not to stop up the way
+/// out, once its last rank is out.
+const AWAY: Fx = Fx::from_int(4);
 /// How squarely one out of it faces away from it to be coming from it (as
 /// a cosine).
 const OUTWARD: Fx = Fx::from_ratio(4, 5);
@@ -720,6 +723,11 @@ impl Pass {
         (self.left <= Fx::ZERO && self.left > -self.deep).then(|| self.run * Fx::from_int(2))
     }
 
+    /// Whether it is out at the far side.
+    pub(crate) fn out(&self) -> bool {
+        self.left <= Fx::ZERO
+    }
+
     /// Whether it is on the bank it sets out from, clear of the mouth.
     pub(crate) fn waits_outside(&self) -> bool {
         self.to_mouth > self.deep + Fx::ONE
@@ -735,9 +743,10 @@ impl Pass {
         }
     }
 
-    /// Whether it steps out so as not to hold up those behind it.
+    /// Whether it steps out, from a little before the passage to a little
+    /// past it, so as not to hold up those behind it.
     pub(crate) fn hurries(&self) -> bool {
-        self.pressed && self.narrow()
+        self.pressed && self.near()
     }
 
     /// `point` of its way, on its own side when friends come the other way.
@@ -962,7 +971,7 @@ fn pass_of(
         let pass = pass(which, exit, -past);
         let on = |v: FxVec2| v.normalized().dot(pass.run) > OUTWARD;
         let far = (target - here).dot(pass.run) > Fx::ZERO || (target - here).length() > pass.deep;
-        if past < pass.deep && far && on(regs.facing[i].to_vec()) {
+        if past < pass.deep + AWAY && far && on(regs.facing[i].to_vec()) {
             return Some(pass);
         }
     }
