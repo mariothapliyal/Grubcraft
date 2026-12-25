@@ -113,6 +113,7 @@ pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
 pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
+pub use particles::spells::{Band, Mark, Ribbon, Rim, Sigil};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
 pub use quality::{
@@ -5704,6 +5705,8 @@ mod tests {
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
         sources.push(plants::shader_source());
+        sources.push(particles::battle_fx::source());
+        sources.push(particles::spells::source());
         sources.push(water::source().expect("the Ultra text"));
         // The realistic look's weather, on High and on Ultra, and its sky.
         let weather = weather::apply(&rock::world_body(true)).expect("the weather goes in");

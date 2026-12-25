@@ -363,25 +363,32 @@ impl Running {
         {
             buildings::push_nodes(&self.world, &mut self.instances);
         }
+        // (The realistic look draws the Choir's lines, the flow along the
+        // Brood's veins and what a power hastes its own way:
+        // `draw_spells.rs`.)
+        let old_look = !self.spells.on();
         buildings::push_veins(
             &self.world,
             self.sandbox.side,
             self.reveal_all,
+            old_look,
             |p| color_of(parties, p),
             &mut self.instances,
         );
-        buildings::push_tuning(
-            &self.world,
-            self.sandbox.side,
-            self.reveal_all,
-            &mut self.instances,
-        );
-        buildings::push_chords(
-            &self.world,
-            self.sandbox.side,
-            self.reveal_all,
-            &mut self.instances,
-        );
+        if old_look {
+            buildings::push_tuning(
+                &self.world,
+                self.sandbox.side,
+                self.reveal_all,
+                &mut self.instances,
+            );
+            buildings::push_chords(
+                &self.world,
+                self.sandbox.side,
+                self.reveal_all,
+                &mut self.instances,
+            );
+        }
         // The fields of power stand out while a building that needs one is
         // being placed.
         let lit = self.laying().is_some_and(|id| {
@@ -395,12 +402,14 @@ impl Running {
             lit,
             &mut self.instances,
         );
-        buildings::push_haste(
-            &self.world,
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
-            haste_glow,
-            &mut self.instances,
-        );
+        if old_look {
+            buildings::push_haste(
+                &self.world,
+                buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+                haste_glow,
+                &mut self.instances,
+            );
+        }
         if art.as_ref().is_none_or(|art| art.heart.is_none()) {
             buildings::push_heart(&self.world, parties, &mut self.instances);
         }
