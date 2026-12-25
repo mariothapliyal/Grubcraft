@@ -7,7 +7,8 @@
 //! ninth other than 0 sets a regiment down at X,Z (in the sandbox).
 //!
 //! `GC_HERO_VIEW="N,YAW,PITCH,BACK;..."` does the same from the Nth hero: at
-//! its eye, or BACK tiles behind it.
+//! its eye, or BACK tiles behind it. With BACK under 0 the hero is selected on
+//! the map instead, seen from -BACK tiles.
 //!
 //! `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from one place to another, each
 //! full of that much water (0 dry to 1), the ground cut away under them.
@@ -258,6 +259,15 @@ impl Running {
         let Some(hero) = (self.world.heroes().filter_map(|h| h.regiment)).nth(nth as usize) else {
             return;
         };
+        if back < 0.0 {
+            self.leave_ride();
+            self.selected.select_only(hero);
+            if let Some(r) = self.world.regiments.get(hero) {
+                self.camera.focus = crate::convert::from_fx_vec(r.position);
+            }
+            self.camera.set_distance(-back);
+            return;
+        }
         if self.ride.as_ref().is_none_or(|r| r.regiment != hero) {
             self.enter_hero(hero);
         }
