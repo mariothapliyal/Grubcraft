@@ -1661,15 +1661,19 @@ impl Renderer {
             source: wgpu::ShaderSource::Wgsl(rock::world_source_for(first_high).into()),
         });
 
-        let hdr_format = if small_hdr {
+        // (Frames gathered over time smooth the edges instead of the
+        // multisampling below, where they are. The gathering reads the marks
+        // that clouds and lights leave in the alpha, which the small format
+        // does not have.)
+        let gathers = options.msaa >= 4 && temporal::wanted();
+        let hdr_format = if small_hdr && !gathers {
             wgpu::TextureFormat::Rg11b10Ufloat
         } else {
             wgpu::TextureFormat::Rgba16Float
         };
         // Anti-aliasing needs the HDR image drawn multisampled and resolved.
-        // (Frames gathered over time smooth the edges instead, where they are.)
-        let temporal = (options.msaa >= 4 && temporal::wanted())
-            .then(|| temporal::Temporal::new(&device, (config.width, config.height)));
+        let temporal =
+            gathers.then(|| temporal::Temporal::new(&device, (config.width, config.height)));
         let samples = {
             let f = adapter.get_texture_format_features(hdr_format);
             let ok = options.msaa >= 4
