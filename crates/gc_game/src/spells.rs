@@ -958,7 +958,7 @@ impl Live {
                 );
                 if b.at(t, DIG) {
                     b.fx.flash(to + chest, SPORE, 9.0, 2.0, 0.4, 5.0);
-                    b.fx.dust_burst(to, 3.4, 26.0, EARTH);
+                    b.fx.dust_burst(to, 2.4, 12.0, EARTH);
                     b.fx.debris(to, EARTH, 46.0, 1.7);
                     b.fx.slime(to, BRUISE, 2.6);
                 }
@@ -987,7 +987,7 @@ impl Live {
                 b.mark(Mark::Maw, at, 5.0, c, t, open, 1.0, self.seed);
                 if b.at(t, 0.0) || b.at(t, 2.2) {
                     b.fx.flash(at + chest, DEBT, 11.0, 2.4, 0.5, 6.0);
-                    b.fx.dust_burst(at, 5.0, 30.0, EARTH);
+                    b.fx.dust_burst(at, 3.0, 12.0, EARTH);
                     b.fx.debris(at, EARTH, 50.0, 1.8);
                 }
                 if b.at(t, 2.2) {
