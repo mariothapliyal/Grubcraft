@@ -875,6 +875,8 @@ impl Running {
         self.camera.map_size = self.heightmap.tiles as f32;
         self.blocked_marks = land.blocked;
         self.scenery = land.scenery;
+        // The last map's, and what it took to make this one.
+        gc_platform::memory::give_back_freed();
     }
 
     /// What the panel calls a lobby match.
