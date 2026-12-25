@@ -1165,7 +1165,7 @@ fn reputation_entry() -> GuideEntry {
     fact(&mut f, "Traded", deed(Deed::Traded));
     fact(&mut f, "Cleared creeps", deed(Deed::Creeps));
     fact(&mut f, "Rescued", deed(Deed::Rescued));
-    fact(&mut f, "Answered a plea", deed(Deed::Answered));
+    fact(&mut f, "Plea answered", deed(Deed::Answered));
     fact(&mut f, "Attacked", deed(Deed::Attacked));
     fact(&mut f, "Robbed", deed(Deed::Robbed));
     fact(&mut f, "Raided", deed(Deed::Raided));
@@ -1966,7 +1966,7 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 30] = [
+    const WANTED: [&str; 31] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
@@ -1985,6 +1985,7 @@ mod tests {
         "Mercenary companies",
         "Raiding and ruin",
         "Reputation",
+        "What hamlets ask",
         "Frontier sites",
         "Titan Events",
         "Shrines",
