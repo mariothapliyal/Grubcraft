@@ -566,13 +566,12 @@ impl Running {
         if let Some(w) = &watched {
             weather.push(w.as_str());
         }
+        let taken = |n| format!("{n} prisoner{} taken", if n == 1 { "" } else { "s" });
         let prisoners = match (took, lost_men) {
             (0, 0) => None,
-            (n, 0) => Some(format!("{n} prisoners taken")),
-            (0, n) => Some(format!("{n} of your soldiers gave themselves up")),
-            (n, m) => Some(format!(
-                "{n} prisoners taken, and {m} of yours gave themselves up"
-            )),
+            (n, 0) => Some(taken(n)),
+            (0, n) => Some(format!("{n} of your soldiers surrendered")),
+            (n, m) => Some(format!("{}, and {m} of yours surrendered", taken(n))),
         };
         // Kept up while catching up online, but what happened then is old
         // news.
