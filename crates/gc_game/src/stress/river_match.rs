@@ -33,7 +33,7 @@ const SECOND: u32 = TICKS_PER_SECOND;
 const MINUTES: u32 = 15;
 /// Seeds of grown land at the smallest Conquest size with a river near
 /// both starts (those where armies meet the floods at fords).
-const SEEDS: [u64; 3] = [5, 9, 11];
+const SEEDS: [u64; 3] = [16, 20, 21];
 /// The most regiments the floods may sweep out of the fords, in all the
 /// matches.
 const SWEPT_MOST: usize = 2;

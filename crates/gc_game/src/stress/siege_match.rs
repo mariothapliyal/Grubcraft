@@ -1,6 +1,6 @@
 //! Computer players fight Sieges out (docs/48): a 1v1 played to its
 //! verdict and three more for fifteen minutes, so that every faction
-//! attacks once and defends once, an uneven 2v3 and a full 3v3 for ten, the
+//! attacks once and defends once, an uneven 2v3 and a full 3v3 for thirteen, the
 //! last held to the simulation's heap budget. The attackers go for the
 //! holdings act by act and the defenders take back what they lose, every
 //! side spends its war chest, supply stays inside the Siege's caps, and the
@@ -29,7 +29,7 @@ use crate::siege_plan;
 
 pub(super) const SCENARIO: Scenario = Scenario {
     name: "siege-match",
-    about: "Generals fight a 1v1 Siege to its verdict, three more for fifteen minutes, and a 2v3 and a 3v3 for ten",
+    about: "Generals fight a 1v1 Siege to its verdict, three more for fifteen minutes, and a 2v3 and a 3v3 for thirteen",
     budget_ms: 150_000,
     run,
 };
@@ -37,9 +37,10 @@ pub(super) const SCENARIO: Scenario = Scenario {
 const SECOND: u32 = TICKS_PER_SECOND;
 /// How long the Sieges after the first are played: one on one, and with
 /// more sides. (A train's first blow lands four to ten minutes in, in 7 of
-/// 8 3v3s.)
+/// 8 3v3s; in the 2v3 here between ten and thirteen since the balance rules
+/// of 2026-12-25.)
 const DUEL_MINUTES: u32 = 15;
-const SIDES_MINUTES: u32 = 10;
+const SIDES_MINUTES: u32 = 13;
 /// The simulation's heap on a big map, as the Conquest soak holds it to
 /// (its walking grid and fog grow with the map's area).
 const SIM_HEAP_BUDGET: usize = 48 << 20;

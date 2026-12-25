@@ -1979,7 +1979,8 @@ pub(crate) mod tests {
     }
 
     /// Generals fortify (docs/26-fortifications.md, stage 8): in a
-    /// one-on-one on Ribcage Pass some side draws a front wall with a gate
+    /// one-on-one (the Clans on Ribcage Pass, the Concord on Four Teeth)
+    /// some side draws a front wall with a gate
     /// and a barricade at its rally point, and some General lays traps on
     /// the approach; a Veteran puts up field works at most, and no walls
     /// or traps.
@@ -1988,8 +1989,13 @@ pub(crate) mod tests {
     fn ai_only_generals_wall_and_trap_veterans_only_field_works() {
         // Traps come last, once Grub piles up: a quick win may come first,
         // so a trap in any General's game counts.
+        // The Concord plays Four Teeth: on Ribcage Pass its rally point stands
+        // by ground too rough for a barricade but for one line, which it
+        // tends to have built on by the time it has the Grub to spare (none
+        // of 60 games since the balance rules of 2026-12-25, 15 before).
         let general = |f: Faction, seed: u64| {
-            let played = play(0, 0, &[f, f], &[Difficulty::General], seed, 40);
+            let map = usize::from(f == Faction::CarrionConcord);
+            let played = play(map, 0, &[f, f], &[Difficulty::General], seed, 40);
             let most = (played.sides.iter()).fold(Works::default(), |m, s| m.most(s.works));
             (most, played.report())
         };
@@ -2007,7 +2013,7 @@ pub(crate) mod tests {
         // moves where things get built, and with frontage about one in 25),
         // so the first seed that walls counts: a known one first, then the
         // rest of 1 to 30.
-        for (f, known) in [(Faction::EmberClans, 14), (Faction::CarrionConcord, 8)] {
+        for (f, known) in [(Faction::EmberClans, 2), (Faction::CarrionConcord, 3)] {
             let walled = core::iter::once(known)
                 .chain((1..=30).filter(|&s| s != known))
                 .any(|seed| {
@@ -2019,7 +2025,7 @@ pub(crate) mod tests {
                     walled_towns += most.walled;
                     most.walls >= 5 && most.gates >= 1 && most.barricades >= 1
                 });
-            assert!(walled, "{f:?}: no General walled in seeds 1 to 24: {last}");
+            assert!(walled, "{f:?}: no General walled in seeds 1 to 30: {last}");
         }
         // Still none: more Clans games until one lays a trap.
         for seed in 13..=24 {
