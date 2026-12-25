@@ -4922,6 +4922,14 @@ impl World {
         (0..n).map(move |k| i.map_or(FxVec2::ZERO, |i| self.regiments.off_slot(i, k as u16)))
     }
 
+    /// The middle line of the bridge regiment `h` is on, mouth to mouth,
+    /// if it bends; empty otherwise.
+    pub fn winding(&self, h: RegimentHandle) -> &[FxVec2] {
+        self.regiments.resolve(h).map_or(&[], |i| {
+            passages::winding(self.nav.passages(), self.regiments.position[i])
+        })
+    }
+
     /// Where each soldier of regiment `h` stands, in slot order: his slot,
     /// or where his body has been pushed to off it (see [`bodies`]);
     /// nothing if `h` is gone.
@@ -5283,3 +5291,4 @@ fn stand_back(regs: &mut Regiments, units: &[UnitStats], nav: &Nav, combat: &Com
         regs.set_seeks_place(i, true);
     }
 }
+pub static NOPASS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); // TEMP

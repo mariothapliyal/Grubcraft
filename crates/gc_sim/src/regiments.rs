@@ -10,7 +10,7 @@ use crate::formation::{self, MAX_MODELS};
 use crate::morale::{self, MoraleState};
 use crate::nav::{self, Nav};
 use crate::orders::{NO_PLAN, Plan, PlanIndex, Plans, Queue, Step};
-use crate::passages::{Filing, Pass};
+use crate::passages::{CLOSED, Filing, Pass};
 use crate::reinforce::Refill;
 use crate::state::{State, packed_state};
 use crate::steering::{Drive, Steering, percent_of};
@@ -607,6 +607,9 @@ regiment_fields! {
     drill: bool = false,
     /// Ticks left until it is back in order (0: in order).
     disorder: u8 = 0,
+    /// How far its ranks have closed up to go over a bridge or through a
+    /// gate, 0 (as it marches) to [`crate::passages::CLOSED`].
+    closed: u8 = 0,
     /// Ticks its men stay bodies pushed off their slots, 0 while it sleeps
     /// (see [`crate::bodies`]).
     awake: u8 = 0,
@@ -1469,6 +1472,11 @@ impl Regiments {
             .max(self.files_floor[i].min(frontage));
         // Going over a bridge or through a gate, as wide as that is,
         // wherever across it the block is just now.
+        // (Waiting its turn, no narrower than that, whatever is beside it.)
+        let fit = match pass {
+            Some(p) if p.turns() => fit.max(p.files.min(frontage)),
+            _ => fit,
+        };
         let pass = pass.filter(|p| p.narrow());
         let fit = pass.map_or(fit, |p| p.files.min(frontage));
         if fit < files {
@@ -2217,6 +2225,7 @@ impl Regiments {
             break_at: morale::break_at_now(self, i),
             rank: crate::veterancy::rank_of(self, i),
             disorder: self.disorder[i],
+            closed: self.closed[i],
             giving_ground: self.driven_pace(i) > 0 && self.engaged[i].is_some(),
             ploughed: if self.plougher(i).is_some() {
                 self.ploughed[i]
@@ -2348,6 +2357,14 @@ impl Regiments {
     ) {
         for i in 0..self.alive.len() {
             let pass = filing.of(i);
+            // Its ranks close up to go through, and open out again after or
+            // to fight.
+            let close = pass.is_some_and(Pass::narrow) && self.engaged[i].is_none();
+            self.closed[i] = if close {
+                (self.closed[i] + 1).min(CLOSED)
+            } else {
+                self.closed[i].saturating_sub(1)
+            };
             // On a wall, the wall holds it where it stands.
             if !self.alive[i] || self.on_wall[i] {
                 continue;
@@ -2546,7 +2563,8 @@ impl Regiments {
                 ));
                 let ghost = self.stuck[i].through();
                 let full = step;
-                let step = if ghost {
+                // (Those waiting by the way let one whose turn it is by.)
+                let step = if ghost || turns.is_some_and(Pass::narrow) {
                     step
                 } else {
                     crate::combat::pushing(step, self.crowd[i])
@@ -2587,6 +2605,9 @@ impl Regiments {
                             }
                         }
                         continue;
+                    }
+                    Some(p) if p.hurries() => {
+                        (step * 5 / 4).min(combat.max_step()).max(step).min(p.room)
                     }
                     Some(p) => step.min(p.room),
                     None => step,
@@ -3002,6 +3023,9 @@ pub struct RegimentView {
     /// re-formed, from [`DISORDER_TICKS`](crate::combat::DISORDER_TICKS)
     /// (full disorder) down to 0 (in order).
     pub disorder: u8,
+    /// How far its ranks have closed up on a bridge or in a gate (see
+    /// [`RegimentView::rank_spacing`]).
+    pub closed: u8,
     /// Losing its melee and being driven back (see
     /// [`Combat::push_lines`](crate::combat::Combat::push_lines)), or
     /// pinned where it can't give ground.
@@ -3130,6 +3154,12 @@ pub enum Waiting {
 }
 
 impl RegimentView {
+    /// The room between its ranks now, `spacing` as it marches: less while
+    /// it is closed up to go over a bridge or through a gate.
+    pub fn rank_spacing(&self, spacing: Fx) -> Fx {
+        crate::passages::close_up(spacing, self.closed)
+    }
+
     pub fn ranks(&self) -> u16 {
         formation::ranks(self.files, self.models)
     }

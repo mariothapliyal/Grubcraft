@@ -38,7 +38,7 @@ const ZONE: Fx = Fx::from_int(12);
 /// How near it one coming the other way makes both keep to their side.
 const MEET: Fx = Fx::from_int(8);
 /// Clear ground between one regiment and the next in the file, in tiles.
-const GAP: Fx = Fx::from_ratio(3, 5);
+const GAP: Fx = Fx::from_ratio(2, 5);
 /// How far before the mouth the front rank is when the block has narrowed.
 const NARROW: Fx = Fx::from_int(3);
 /// How squarely one out of it faces away from it to be coming from it (as
@@ -50,10 +50,21 @@ const EDGE: Fx = Fx::from_ratio(1, 2);
 const LANE_EDGE: Fx = Fx::from_ratio(3, 10);
 /// The narrowest passage (half its width) two can pass on side by side.
 const TWO_WAY: Fx = Fx::from_ratio(3, 2);
+/// How many ticks a regiment takes to close its ranks up, and the share of
+/// the room between them, in percent, that goes when it has.
+pub(crate) const CLOSED: u8 = 8;
+const CLOSER: i32 = 40;
 /// How far past the deck's edge a way may cut its end and still go in.
 const SLACK: Fx = Fx::from_ratio(3, 4);
 /// The middle line's points, at the most, and those a way is laid through.
 const WAY: usize = 48;
+
+/// The room between ranks `closed` ([`CLOSED`] at most) of the way closed
+/// up, `spacing` in open ground.
+pub(crate) fn close_up(spacing: Fx, closed: u8) -> Fx {
+    let full = i32::from(CLOSED) * 100;
+    spacing * (full - i32::from(closed) * CLOSER) / full
+}
 
 /// One passage.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,6 +239,13 @@ enum Point {
 /// needs a way laid through it.
 pub(crate) fn on_way(passages: &[Passage], a: FxVec2, b: FxVec2) -> bool {
     passages.iter().any(|p| p.on_way(a, b))
+}
+
+/// The middle line of the passage `p` is in, if it bends; empty otherwise.
+pub(crate) fn winding(passages: &[Passage], p: FxVec2) -> &[FxVec2] {
+    (passages.iter())
+        .find(|q| q.turns.len() > 2 && q.inside(p).is_some())
+        .map_or(&[], |q| &q.line)
 }
 
 /// Whether `p` is a mouth of one of `passages`.
@@ -533,6 +551,8 @@ pub(crate) struct Pass {
     pub(crate) files: u16,
     /// How far it may go before it comes up behind the one before it.
     pub(crate) room: Fx,
+    /// Whether others come behind it.
+    pressed: bool,
 }
 
 impl Pass {
@@ -576,6 +596,11 @@ impl Pass {
         } else {
             Fx::ZERO
         }
+    }
+
+    /// Whether it steps out so as not to hold up those behind it.
+    pub(crate) fn hurries(&self) -> bool {
+        self.pressed && self.narrow()
     }
 
     /// Whether it takes its turn with others: near the passage or in it.
@@ -672,6 +697,7 @@ impl Filing {
                     continue;
                 }
                 let before = (them.left, j) < (me.left, i);
+                me.pressed |= !before && them.to_mouth < ZONE;
                 if before {
                     me.room = me.room.min(me.left - them.left - me.deep - them.deep - GAP);
                 }
@@ -728,12 +754,13 @@ fn pass_of(
             exit: exit as u8,
             left,
             to_mouth: left - p.length(),
-            deep: deep(files.min(regs.files[i])).max(deep(files)),
+            deep: close_up(deep(files.min(regs.files[i])), CLOSED),
             aside: -right,
             lane: Fx::ZERO,
             run,
             files,
             room: Fx::MAX,
+            pressed: false,
         }
     };
     let target = regs.target[i]?;

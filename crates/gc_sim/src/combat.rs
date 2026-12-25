@@ -4597,6 +4597,7 @@ impl Edge {
 /// Where soldier `k` of regiment `i` stands.
 pub(crate) fn slot_pos(regs: &Regiments, units: &[UnitStats], i: usize, k: u16) -> FxVec2 {
     let (fs, rs) = units[regs.unit[i] as usize].spacing(regs.formation[i]);
+    let rs = crate::passages::close_up(rs, regs.closed[i]);
     let local = formation::slot_offset(k, regs.files[i], regs.models[i], fs, rs);
     formation::local_to_world(regs.position[i], regs.facing[i], local)
 }

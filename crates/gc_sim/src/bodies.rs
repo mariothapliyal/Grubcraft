@@ -276,6 +276,7 @@ pub(crate) fn step(
         }
         let stats = &units[regs.unit[i] as usize];
         let (fs, rs) = stats.spacing(regs.formation[i]);
+        let rs = crate::passages::close_up(rs, regs.closed[i]);
         let rot = regs.facing[i].wrapping_add(Angle::QUARTER);
         let (c, s) = (rot.cos(), rot.sin());
         let turn = |v: FxVec2| FxVec2::new(v.x * c - v.y * s, v.x * s + v.y * c);
