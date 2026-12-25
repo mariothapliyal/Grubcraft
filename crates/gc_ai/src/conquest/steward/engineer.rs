@@ -46,6 +46,8 @@ const THINK_TICKS: u32 = 2 * TICKS_PER_SECOND;
 /// the boldest, 6 for the most cautious.
 const WALL_AFTER_BOLD: u32 = 10 * 60 * TICKS_PER_SECOND;
 const WALL_AFTER_CAUTIOUS: u32 = 6 * 60 * TICKS_PER_SECOND;
+/// How long after that it walls its town though it is short of an army.
+const WALL_ANYWAY: u32 = 2 * 60 * TICKS_PER_SECOND;
 /// How far round the ring from its gate the front wall goes either way,
 /// tiles: what it draws before tier 2.
 const FRONT: u32 = 9;
@@ -355,7 +357,12 @@ impl Steward {
             _ => spare,
         };
         let full = s.plan.fortifies == Fortify::Full;
-        let late = s.now >= wall_after(s.caution);
+        let walls = s.plan.fortifies.walls();
+        let due = wall_after(s.caution);
+        let late = s.now >= due;
+        // Short of an army, soldiers come before walls and traps; but one
+        // that stays the weaker needs its walls the most.
+        let hold = self.arming && s.now < due + WALL_ANYWAY;
         // Most pressing first: a breach in its ring, a way to the enemy,
         // then field works, then the wall and its ring, then traps.
         let walled = s.world.walled_town(s.party);
@@ -367,7 +374,7 @@ impl Steward {
             .brace_bridge(s, look)
             .or_else(|| self.plug_hole(s, look, home, saved))
             .or_else(|| {
-                (full && breached)
+                (walls && breached)
                     .then(|| self.wall(s, look, home, spare))
                     .flatten()
             })
@@ -397,15 +404,16 @@ impl Steward {
                 .flatten()
                 .or_else(|| self.stakes(s, look, rally))
             })
-            // Short of an army, soldiers come before walls and traps.
             .or_else(|| {
-                if self.arming || !full {
-                    return None;
-                }
-                (look.tier >= 2 || late)
+                (walls && !hold && (look.tier >= 2 || late))
                     .then(|| self.wall(s, look, home, spare))
                     .flatten()
-                    .or_else(|| self.moat(s, look, (spare, bank.marrow)))
+            })
+            .or_else(|| {
+                if hold || !full {
+                    return None;
+                }
+                (self.moat(s, look, (spare, bank.marrow)))
                     .or_else(|| self.traps(s, look, home, toward, spare))
                     .or_else(|| self.raise_bridge(s, look, spare))
             });

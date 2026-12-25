@@ -16,8 +16,11 @@ use crate::conquest::kit::KitBuilding;
 use crate::conquest::{Sense, spymaster};
 use crate::perception::v2;
 
-/// Production buildings it keeps to spend the war chest.
-pub(super) const PRODUCERS: usize = 5;
+/// Production buildings it keeps to spend the war chest, and the most it
+/// adds while Grub piles up unspent, one for each so much of it.
+const PRODUCERS: usize = 5;
+const PRODUCERS_MORE: usize = 4;
+const PILED_UP: u32 = 2_500;
 /// Workers it keeps: defenders more, to mend the fortress.
 const ATTACKER_WORKERS: usize = 5;
 const DEFENDER_WORKERS: usize = 9;
@@ -66,6 +69,11 @@ const TOWER_CLEAR: f32 = 4.0;
 /// In a Siege, whether its side attacks.
 pub(super) fn side(s: &Sense) -> Option<bool> {
     Some(s.world.siege_view()?.attacks(s.party))
+}
+
+/// The production buildings it wants with `grub` in hand.
+pub(super) fn producers(grub: u32) -> usize {
+    PRODUCERS + ((grub / PILED_UP) as usize).min(PRODUCERS_MORE)
 }
 
 pub(super) fn workers(attacker: bool) -> usize {
