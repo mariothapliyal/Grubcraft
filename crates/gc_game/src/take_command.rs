@@ -1266,6 +1266,7 @@ impl Running {
         let (cx, cy) = (screen.0 / 2, screen.1 / 2);
         let falling = self.fx.fall.is_some();
         self.draw_edges(screen);
+        self.draw_markers(screen);
         let cross = |draw: &mut gc_ui::DrawList, r: Rect| {
             draw.rect(Rect::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), theme::EDGE);
             draw.rect(r, theme::LINEN);
@@ -1309,7 +1310,6 @@ impl Running {
                 self.hud.draw.text(r.x + 4, r.y + 2, 1, ink, &text);
             }
         }
-        self.draw_markers(screen);
         let panel = match (self.embodied(), self.fx.fallen) {
             (Some(h), _) => crate::hud::hero_panel(&self.world, h, &self.units.names, |p| {
                 crate::color_of(&self.parties, p)

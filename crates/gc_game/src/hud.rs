@@ -1785,6 +1785,7 @@ impl Running {
             alerts: AlertData {
                 alerts: &hud.alerts,
                 idle_workers: hud.readout.and_then(|r| r.idle_workers),
+                news: hud.news.over(),
             },
             kit: KitData {
                 map_tiles: map,

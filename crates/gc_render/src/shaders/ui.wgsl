@@ -125,8 +125,8 @@ fn slice(at: f32, size: f32, len: f32, corner: f32) -> f32 {
 
 // Half how much of the circle an arc takes (radians), half how thick it is at
 // its middle, and how far its glow goes, in UI pixels.
-const ARC_REACH: f32 = 0.42;
-const ARC_THICK: f32 = 5.0;
+const ARC_REACH: f32 = 0.5;
+const ARC_THICK: f32 = 7.0;
 const ARC_GLOW: f32 = 14.0;
 
 // The skin is drawn at three texels to a UI pixel.

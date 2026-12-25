@@ -271,5 +271,8 @@ mod tests {
         assert_eq!((kind, at, more[0]), (SHAPES + ICON, [96, 96], 96));
         let (kind, _, more) = look((9 << 21) | FIRST, &parts).unwrap();
         assert_eq!((kind, more[0]), (SHAPES, 9));
+        // The last shape there is, and the first code that is none.
+        let (kind, ..) = look(FIRST + KINDS - 1, &parts).unwrap();
+        assert_eq!(kind, SHAPES + KINDS - 1);
     }
 }

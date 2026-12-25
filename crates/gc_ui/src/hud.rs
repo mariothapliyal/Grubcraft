@@ -21,7 +21,6 @@ use crate::hero::{self, HeroPanel};
 use crate::icons::{self, Icon};
 use crate::keys::{self, Action};
 use crate::match_kit::{self, KitData, KitTip};
-use crate::news;
 use crate::orders::{self, Order, Orders, Wait};
 use crate::placer::{self, PlacePicker};
 use crate::portraits;
@@ -1404,8 +1403,9 @@ impl Hud {
         let first_badge = self.over.len();
         let panel = data.hero.as_ref().and_then(|h| hero::panel(foot, h.view));
         let powers = data.powers.len();
-        let solid: Vec<Rect> = (powers::row_rect(layout.field, powers).into_iter())
-            .chain([news::log_place(layout.field, powers), layout.map_island])
+        let solid: Vec<Rect> = (powers::buttons_rect(layout.field, powers).into_iter())
+            .chain(data.alerts.news.iter().copied())
+            .chain([layout.map_island])
             .chain(group_bar)
             .chain(panel)
             .collect();
@@ -3634,6 +3634,7 @@ mod tests {
             alerts: AlertData {
                 alerts: extras.alerts,
                 idle_workers: None,
+                news: &[],
             },
             groups: extras.groups,
             kit: extras.kit,
@@ -4548,6 +4549,7 @@ mod tests {
             alerts: AlertData {
                 alerts: &[],
                 idle_workers: None,
+                news: &[],
             },
             groups: GroupBar::default(),
             kit: KitData::default(),
