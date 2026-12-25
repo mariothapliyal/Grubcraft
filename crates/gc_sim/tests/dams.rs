@@ -1487,7 +1487,10 @@ fn workers_dig_every_tile_of_a_moat() {
     let r = RIVER.end;
     let plans: [(&str, &[((i32, i32), (i32, i32))]); 7] = [
         ("one row", &[((20, r), (20, r + 14))]),
-        ("two rows", &[((20, r), (20, r + 14)), ((21, r), (21, r + 14))]),
+        (
+            "two rows",
+            &[((20, r), (20, r + 14)), ((21, r), (21, r + 14))],
+        ),
         (
             "three rows",
             &[
@@ -1546,9 +1549,8 @@ fn workers_dig_every_tile_of_a_moat() {
             let c = |v: i32| (2 * v + 1) as i16;
             let mut asked = 0;
             for (k, &(from, to)) in lines.iter().enumerate() {
-                let path =
-                    DrawnPath::new(&[(c(from.0), c(from.1)), (c(to.0), c(to.1))], |_| true)
-                        .unwrap();
+                let path = DrawnPath::new(&[(c(from.0), c(from.1)), (c(to.0), c(to.1))], |_| true)
+                    .unwrap();
                 asked += path.wall_tiles().len();
                 let regiment = Some(men[k % men.len()]);
                 let draw = Command::DrawLine {
@@ -1567,7 +1569,13 @@ fn workers_dig_every_tile_of_a_moat() {
                 let Some(structure) = structure else { break };
                 let idle: Vec<_> = w.idle_workers(0).collect();
                 for regiment in idle {
-                    order(&mut w, Command::Construct { regiment, structure });
+                    order(
+                        &mut w,
+                        Command::Construct {
+                            regiment,
+                            structure,
+                        },
+                    );
                 }
                 run(&mut w, 5);
             }

@@ -363,6 +363,30 @@ pub struct Table {
     units: Vec<ConquestUnit>,
 }
 
+/// The kinds of building that joined every faction's list after recordings
+/// were first kept, in among the others. Another that does is added here.
+const JOINED_SINCE: [Role; 4] = [Role::Dam, Role::Ramp, Role::Bank, Role::Channel];
+
+/// Where in `now` each building type of a recording's table is, if every one
+/// has a place and none is left over. A recording keeps no building names,
+/// but the types keep their order, so it is this table but for the kinds
+/// that had yet to join it.
+pub(crate) fn places_of(recorded: &[BuildingStats], now: &[BuildingStats]) -> Option<Vec<usize>> {
+    let mut left = recorded.iter().peekable();
+    let mut places = Vec::with_capacity(recorded.len());
+    for (i, n) in now.iter().enumerate() {
+        match left.peek() {
+            Some(b) if b.role == n.role || !JOINED_SINCE.contains(&n.role) => {
+                left.next();
+                places.push(i);
+            }
+            _ if JOINED_SINCE.contains(&n.role) => {}
+            _ => return None,
+        }
+    }
+    left.next().is_none().then_some(places)
+}
+
 impl Table {
     pub fn new(data: &GameData) -> Table {
         let stats: Vec<BuildingStats> = data.buildings.iter().map(stats_of).collect();
@@ -384,6 +408,19 @@ impl Table {
                 .collect(),
             factions: data.buildings.iter().map(BuildingRecord::faction).collect(),
             units: vec![ConquestUnit::default(); data.units.len()],
+        }
+    }
+
+    /// The table a recording was played on: its own stats, with this one's
+    /// names and the rest at `places` (see [`places_of`]).
+    pub(crate) fn as_recorded(&self, stats: &[BuildingStats], places: &[usize]) -> Table {
+        Table {
+            stats: stats.to_vec(),
+            names: places.iter().map(|&i| self.names[i].clone()).collect(),
+            factions: places.iter().map(|&i| self.factions[i]).collect(),
+            levels: (0..stats.len()).map(|i| level_in(stats, i)).collect(),
+            parts: places.iter().map(|&i| self.parts[i]).collect(),
+            units: self.units.clone(),
         }
     }
 
@@ -698,6 +735,9 @@ pub struct Looks {
     wall_kits: Vec<Option<crate::wall_kit::WallKit>>,
     /// By building type, the kit of a siege ramp, if the pack has all of it.
     ramp_kits: Vec<Option<crate::ramp_kit::RampKit>>,
+    /// While a recording is shown, the building type each of its own is;
+    /// empty when they are the game's.
+    places: Vec<usize>,
 }
 
 /// By building type, the model of each stage: its own, or for a tower with
@@ -825,24 +865,37 @@ impl Looks {
                         .flatten()
                 })
                 .collect(),
+            places: Vec::new(),
         }
+    }
+
+    /// Show the types of a recording's table, each of which is this one's at
+    /// `places`; none, the game's own.
+    pub(crate) fn show_as(&mut self, places: Vec<usize>) {
+        self.places = places;
+    }
+
+    /// Where building type `building` is in the tables here.
+    fn place(&self, building: BuildingId) -> usize {
+        let id = usize::from(building);
+        self.places.get(id).copied().unwrap_or(id)
     }
 
     /// The kit that builds siege ramp type `building`, if it is a ramp and
     /// the pack has its pieces.
     pub fn ramp_kit_for(&self, building: BuildingId) -> Option<&crate::ramp_kit::RampKit> {
-        self.ramp_kits.get(usize::from(building))?.as_ref()
+        self.ramp_kits.get(self.place(building))?.as_ref()
     }
 
     /// The kit that builds dam type `building`, if it is a dam and the
     /// pack has its pieces.
     pub fn dam_kit_for(&self, building: BuildingId) -> Option<&crate::dam_kit::DamKit> {
-        self.dam_kits.get(usize::from(building))?.as_ref()
+        self.dam_kits.get(self.place(building))?.as_ref()
     }
 
     /// The kit that builds drawn wall type `building`, if it has one.
     pub fn wall_kit_for(&self, building: BuildingId) -> Option<&crate::wall_kit::WallKit> {
-        self.wall_kits.get(usize::from(building))?.as_ref()
+        self.wall_kits.get(self.place(building))?.as_ref()
     }
 
     /// The timber kit that builds bridge type `building`, or `None` for
@@ -850,7 +903,7 @@ impl Looks {
     pub fn kit_for(&self, building: BuildingId) -> Option<&crate::bridge_kit::BridgeKit> {
         let bridge = self
             .bridges
-            .get(usize::from(building))
+            .get(self.place(building))
             .copied()
             .unwrap_or(false);
         self.kit.as_ref().filter(|_| bridge)
@@ -886,7 +939,7 @@ impl Looks {
     }
 
     fn stage(&self, building: BuildingId, stage: usize) -> Option<usize> {
-        self.stages.get(usize::from(building))?[stage]
+        self.stages.get(self.place(building))?[stage]
     }
 
     /// The model `s` shows now: its construction stage while it goes up,
@@ -916,7 +969,7 @@ impl Looks {
 
     /// The door leaf model of gate type `building`, if it has one.
     pub fn leaf_of(&self, building: BuildingId) -> Option<Leaf> {
-        *self.leaves.get(usize::from(building))?
+        *self.leaves.get(self.place(building))?
     }
 
     /// The door leaf model `s` hangs with the look it shows now, if any: a
@@ -960,7 +1013,7 @@ impl Looks {
 
     /// The worker model of a building type's faction, if it has one.
     pub fn worker_of(&self, building: BuildingId) -> Option<usize> {
-        *self.crews.get(usize::from(building))?
+        *self.crews.get(self.place(building))?
     }
 
     /// The worker model shown at work on `s`'s tier upgrade, if any.
