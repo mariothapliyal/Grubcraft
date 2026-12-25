@@ -172,6 +172,8 @@
 // (`gc_platform::diag::alert`).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+mod standing;
 mod aftermath;
 mod ambient;
 mod army_shape;
@@ -1966,12 +1968,12 @@ impl Running {
         let (decks, hm) = (&self.decks, &self.heightmap);
         let (dams, ditches) = (&self.dam_layout, &self.ditches);
         let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
-        let on_ice = |p: Vec2| river_watch::ice_over(world, hm, p);
+        let standing = standing!(self);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
-                // On an earth bank, down in a ditch, or on a frozen river:
-                // all meet the ground beside them.
-                let lift = ditches.stand(p) + on_ice(p);
+                // On an earth bank, down in a ditch, on a frozen river or
+                // in a low one: all meet the ground beside them.
+                let lift = standing.lift(p);
                 return puppets::Footing {
                     lift,
                     joined: lift != 0.0,
@@ -1981,7 +1983,7 @@ impl Running {
             // A dam's walkway stands on the river line plane the dam is
             // drawn on (the surface), not the deck height of a bridge.
             if dams.has_at(p) {
-                let up = hm.surface_at(p.x, p.y) - hm.drawn_height(p.x, p.y);
+                let up = hm.surface_at(p.x, p.y) - standing.base(p);
                 return puppets::Footing {
                     lift: dam_kit::DAM_TOP + up,
                     ..puppets::Footing::ground(p)
@@ -1990,7 +1992,7 @@ impl Running {
             match decks.footing(p, || wet(p)) {
                 Some((at, top)) => puppets::Footing {
                     at,
-                    lift: top - hm.drawn_height(at.x, at.y),
+                    lift: top - standing.base(at),
                     joined: true,
                 },
                 None => puppets::Footing::ground(p),
@@ -2192,22 +2194,12 @@ impl Running {
                     &mut self.instances,
                 );
             }
-            // Over a bridge what flies above them flies as far above the deck.
-            let raised = if r.on_wall {
-                0.0
-            } else {
-                decks.raise(pos, hm.drawn_height(pos.x, pos.y)) + on_ice(pos)
-            };
+            // What flies above them flies as far above a deck, bank or ice.
+            let raised = if r.on_wall { 0.0 } else { standing.lift(pos) };
             if !r.on_wall {
-                decks.carry(
-                    &mut self.instances,
-                    marks,
-                    &|p| hm.drawn_height(p.x, p.y),
-                    &wet,
-                );
-                if terrain.frozen() {
-                    bridge_span::raise_marks(&mut self.instances, marks, &on_ice);
-                }
+                let up = |p| standing.flat_lift(p);
+                let everywhere = standing.afloat_anywhere();
+                decks.carry(&mut self.instances, marks, &up, &wet, everywhere);
             }
             // Your regiments that no enemy can see carry a moss-green flag
             // above the treetops.
@@ -2413,11 +2405,7 @@ impl Running {
                         let along = (i as f32 - (count - 1) as f32 / 2.0) * TORCH_LIGHT_SPACING;
                         let at = pos + side * along;
                         effects.regiment_light(
-                            glam::Vec3::new(
-                                at.x,
-                                heightmap.height_at(at.x, at.y) + TORCH_LIGHT_HEIGHT,
-                                at.y,
-                            ),
+                            glam::Vec3::new(at.x, standing.height(at) + TORCH_LIGHT_HEIGHT, at.y),
                             colour,
                             radius,
                             strength,
@@ -2513,8 +2501,14 @@ impl Running {
                                 s.facing = (w.centre() - s.pos).normalize_or(s.facing);
                             }
                         }
-                        let ground = heightmap.height_at(s.pos.x, s.pos.y);
-                        let at = glam::Vec3::new(s.pos.x, ground + s.lift, s.pos.y);
+                        // On what bears him, or on the bed he wades on.
+                        let drawn = standing.base(s.pos) + s.lift;
+                        let feet = if s.lift > 0.0 {
+                            drawn
+                        } else {
+                            heightmap.height_at(s.pos.x, s.pos.y) + ditches.stand(s.pos)
+                        };
+                        let at = glam::Vec3::new(s.pos.x, feet, s.pos.y);
                         let Some(spot) = view.place(body, at) else {
                             return;
                         };
@@ -2528,8 +2522,8 @@ impl Running {
                                 .any(decked);
                         let speed = if at_rail { 0.0 } else { s.speed };
                         effects.footstep(fx_dt, at, toward, speed, |p| {
-                            let dry =
-                                walked.frozen() || walked.on_deck(fx_vec(Vec2::new(p.x, p.z)));
+                            let dry = walked.on_deck(fx_vec(Vec2::new(p.x, p.z)))
+                                || standing.on_ice(Vec2::new(p.x, p.z));
                             if dry {
                                 f32::MIN
                             } else {
@@ -2542,7 +2536,7 @@ impl Running {
                         if torchlit && torch_bearer(s.phase) {
                             let hand = glam::Vec3::new(
                                 s.pos.x - s.facing.y * 0.12,
-                                ground + body.height * TORCH_HEIGHT,
+                                drawn + body.height * TORCH_HEIGHT,
                                 s.pos.y + s.facing.x * 0.12,
                             );
                             effects.torch(hand, fx_dt * torch_flames);

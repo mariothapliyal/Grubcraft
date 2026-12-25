@@ -243,6 +243,10 @@ pub struct RiverPicture {
     levels: [Vec<u8>; 2],
     next: [Vec<u8>; 2],
     ice: Vec<WaterTile>,
+    /// Whether any of the water drawn stands over the line, or under it.
+    moved: [bool; 2],
+    /// Whether the renderer draws a low river low (the old water does not).
+    low_drawn: bool,
     /// When it was last brought up to date.
     last: Option<Instant>,
 }
@@ -279,13 +283,14 @@ impl RiverPicture {
         self.last = Some(now);
         let changed = self.look(world, side, seen);
         let [up, low] = &self.levels;
-        let any = |v: &[u8]| v.iter().any(|&b| b > 0);
         if changed.up {
-            renderer.set_river_water(Some(up.as_slice()).filter(|v| any(v)));
+            renderer.set_river_water(self.moved[0].then_some(up.as_slice()));
         }
         if changed.low {
-            renderer.set_river_low(Some(low.as_slice()).filter(|v| any(v)));
+            renderer.set_river_low(self.moved[1].then_some(low.as_slice()));
         }
+        // (One water draws both; the old one stays at its line.)
+        self.low_drawn = renderer.draws_channels();
         if changed.ice {
             let ice = Some(self.ice.as_slice());
             renderer.set_water_tiles(ice.filter(|v| v.iter().any(|t| t.ice > 0)));
@@ -316,14 +321,50 @@ impl RiverPicture {
             self.ice = vec![WaterTile::default(); (n * n) as usize];
         }
         self.look_at_levels(world.terrain(), n);
-        let mut changed = Changed {
+        std::mem::swap(&mut self.next, &mut self.levels);
+        self.moved = [0, 1].map(|k| self.levels[k].iter().any(|&b| b > 0));
+        Changed {
             up: self.next[0] != self.levels[0],
             low: self.next[1] != self.levels[1],
-            ice: false,
+            ice: self.look_at_ice(world.flood(), n, ice_step, seen),
+        }
+    }
+
+    /// It as a renderer that draws all of it is given it.
+    #[cfg(test)]
+    pub(crate) fn of(world: &gc_sim::World, side: u32) -> RiverPicture {
+        let mut picture = RiverPicture {
+            low_drawn: true,
+            ..RiverPicture::default()
         };
-        std::mem::swap(&mut self.next, &mut self.levels);
-        changed.ice = self.look_at_ice(world.flood(), n, ice_step, seen);
-        changed
+        picture.look(world, side, |_| true);
+        picture
+    }
+
+    /// Whether a river is drawn below its line anywhere.
+    pub fn runs_low(&self) -> bool {
+        self.low_drawn && self.moved[1]
+    }
+
+    /// How far the river at `p` is drawn over its line and under it, tiles,
+    /// eased between tile centres as the renderer does.
+    pub fn drawn_at(&self, p: glam::Vec2) -> [f32; 2] {
+        let on = [self.moved[0], self.runs_low()];
+        let n = self.made_for.map_or(0, |(side, _)| side as i32);
+        if n == 0 || on == [false; 2] {
+            return [0.0; 2];
+        }
+        let from = p - 0.5;
+        let (tile, f) = (from.floor().as_ivec2(), from - from.floor());
+        let ease = |v: &[u8]| {
+            let at = |x: i32, y: i32| {
+                let (x, y) = ((tile.x + x).clamp(0, n - 1), (tile.y + y).clamp(0, n - 1));
+                f32::from(v[(y * n + x) as usize]) / 128.0
+            };
+            let row = |y| at(0, y) + (at(1, y) - at(0, y)) * f.x;
+            row(0) + (row(1) - row(0)) * f.y
+        };
+        [0, 1].map(|k| if on[k] { ease(&self.levels[k]) } else { 0.0 })
     }
 
     /// How the water stands now, into `next`: on the river's tiles, and as
@@ -381,17 +422,6 @@ impl RiverPicture {
     }
 }
 
-/// How far over the ground of `map` at `p` the ice lies that bears what
-/// stands there: 0 off it, and in a hole.
-pub fn ice_over(world: &gc_sim::World, map: &gc_map::Map, p: glam::Vec2) -> f32 {
-    let (terrain, at) = (world.terrain(), crate::fx_vec(p));
-    let holed = |ice: &gc_sim::ice::Ice| ice.broken(at.x.floor_int(), at.y.floor_int());
-    if !terrain.frozen() || terrain.on_deck(at) || holed(world.flood().ice()) {
-        return 0.0;
-    }
-    (crate::river_debris::surface(map, terrain, at) - map.height_at(p.x, p.y)).max(0.0)
-}
-
 /// `s` with its first letter in capitals: "The Brackwater".
 pub fn capitalised(s: &str) -> String {
     let mut c = s.chars();
@@ -401,9 +431,43 @@ pub fn capitalised(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::stress::arena::{self, squall};
+    use gc_sim::sky::{Spell, Weather, WeatherKind};
+
+    const MINUTE: u32 = 60 * gc_sim::TICKS_PER_SECOND;
+    /// A year of [`hard_winter`], ticks: its rivers are thick with ice
+    /// before it ends.
+    pub(crate) const WINTER: u32 = 12 * MINUTE;
+
+    pub(crate) fn hard_winter() -> gc_sim::Sky<'static> {
+        const SNOW: Weather = Weather {
+            kind: WeatherKind::Snow,
+            strength: 255,
+            cloud: 255,
+            wind: (0, 0),
+        };
+        const HARD: [Spell; 3] = [
+            Spell {
+                at: 0,
+                weather: Weather::FAIR,
+            },
+            Spell {
+                at: 9 * MINUTE,
+                weather: SNOW,
+            },
+            Spell {
+                at: WINTER,
+                weather: Weather::FAIR,
+            },
+        ];
+        gc_sim::Sky {
+            spells: &HARD,
+            year_ticks: WINTER,
+            ..gc_sim::Sky::STILL
+        }
+    }
 
     #[test]
     fn rivers_of_a_map_have_names_of_their_own() {
@@ -594,34 +658,15 @@ mod tests {
         assert_eq!(picture.look(&w, TILES, all), Changed::default(), "once");
     }
 
-    /// Thick ice grows over the deep river and its ford, bears what stands
-    /// on it at the water's height, and is gone after the thaw.
+    /// Thick ice grows over the deep river and its ford, and is gone after
+    /// the thaw.
     #[test]
-    fn thick_ice_is_drawn_and_stood_on_till_the_thaw() {
-        use gc_sim::sky::{Spell, Weather, WeatherKind};
-        const MINUTE: u32 = 60 * gc_sim::TICKS_PER_SECOND;
-        let snow = Weather {
-            kind: WeatherKind::Snow,
-            strength: 255,
-            cloud: 255,
-            wind: (0, 0),
-        };
-        let spell = |at, weather| Spell { at, weather };
-        let hard = [
-            spell(0, Weather::FAIR),
-            spell(9 * MINUTE, snow),
-            spell(12 * MINUTE, Weather::FAIR),
-        ];
-        let sky = gc_sim::Sky {
-            spells: &hard,
-            year_ticks: 12 * MINUTE,
-            ..gc_sim::Sky::STILL
-        };
-        let mut w = river_world(3, sky);
+    fn thick_ice_is_drawn_till_the_thaw() {
+        let mut w = river_world(3, hard_winter());
         let mut picture = RiverPicture::default();
         assert!(!picture.look(&w, 128, |_| true).ice);
         while !w.flood().ice().thick() {
-            assert!(w.tick_count() < 12 * MINUTE, "never froze");
+            assert!(w.tick_count() < WINTER, "never froze");
             w.tick(&[]);
         }
         let mut looks = 0;

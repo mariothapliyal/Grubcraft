@@ -72,12 +72,11 @@ fn moat_scene() {
     let Ok(to) = std::env::var("MOAT_SCENE") else {
         return;
     };
-    let faction = match std::env::var("MOAT_FACTION").as_deref() {
-        Ok("Brood") => Faction::Brood,
-        Ok("Concord") => Faction::CarrionConcord,
-        Ok("Choir") => Faction::Choir,
-        _ => Faction::EmberClans,
-    };
+    let faction = std::env::var("MOAT_FACTION").map_or(Faction::EmberClans, |name| {
+        (Faction::ALL.into_iter())
+            .find(|f| f.short_name() == name)
+            .expect("a faction's short name")
+    });
     let winter = std::env::var("MOAT_WINTER").is_ok_and(|v| v == "1");
     let real = Real::load();
     let map = conquest::make_map(GROWN, 0, SEED);
@@ -104,8 +103,7 @@ fn moat_scene() {
     let heavy = (0..real.data.conquest_units.len())
         .find(|&u| {
             real.data.conquest_units[u].faction() == faction
-                && real.units[u].mass != gc_sim::Mass::Light
-                && real.units[u].mass != gc_sim::Mass::Medium
+                && real.units[u].mass == gc_sim::Mass::Heavy
         })
         .expect("a heavy unit") as u16;
     let seconds = if winter { YEAR } else { SECONDS };

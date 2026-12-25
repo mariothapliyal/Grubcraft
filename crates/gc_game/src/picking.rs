@@ -5,7 +5,7 @@ use glam::{Vec2, Vec3};
 
 use crate::camera::{ActiveCamera, RtsCamera};
 use crate::convert::{banner_model, drawn_pose, drawn_position, fx_to_f32};
-use crate::river_watch::ice_over;
+use crate::standing::Standing;
 use crate::{
     ATTACK_PICK_TILES, BANNER_LIFT, BANNER_SIZE, COMMANDER_IN, COMMANDER_POLE, MIN_BOX_PIXELS,
     RIDE_PICK_HEIGHT, RIDE_PICK_MARGIN, Running, buildings, camera, puppets,
@@ -302,6 +302,11 @@ impl Running {
         Some(art.looks.top(art.looks.wall_kit_for(s.building)?.run()))
     }
 
+    /// How high what stands on the map is drawn.
+    pub(crate) fn standing(&self) -> Standing<'_> {
+        standing!(self)
+    }
+
     /// How far up a regiment's marks sit: the wall top (or deck) it stands
     /// on, else the ground.
     pub(crate) fn mark_lift(&self, r: &gc_sim::RegimentView) -> f32 {
@@ -318,8 +323,7 @@ impl Running {
     pub(crate) fn banner_top(&self, r: &gc_sim::RegimentView) -> Vec3 {
         let p = drawn_position(&self.prev_positions, self.alpha, r);
         // Over a bridge or a frozen river, clear of its deck or ice too.
-        let ground = self.heightmap.height_at(p.x, p.y);
-        let deck = self.decks.raise(p, ground) + ice_over(&self.world, &self.heightmap, p);
+        let foot = self.standing().height(p);
         let lift = if self.commander {
             COMMANDER_POLE[1] * self.banner_zoom() + 1.0
         } else {
@@ -329,7 +333,7 @@ impl Running {
                 .map_or(0.0, |m| self.scenery.height_of(m) + 0.3);
             banner.max(standard)
         };
-        Vec3::new(p.x, ground + deck + lift, p.y)
+        Vec3::new(p.x, foot + lift, p.y)
     }
 
     fn nearest_own(&self, p: Vec2, radius: f32) -> Option<RegimentHandle> {

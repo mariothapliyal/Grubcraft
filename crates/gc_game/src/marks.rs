@@ -37,11 +37,12 @@ impl Running {
         // Only buildings the viewer is shown, so arrows don't trace hidden
         // ones.
         let world = &self.world;
+        let standing = standing!(self);
         let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
         let dry = |p: Vec2| {
             let ground = heightmap.height_at(p.x, p.y);
-            (ground >= heightmap.water_at(p.x, p.y) && !buildings::covers(world, shown, p))
-                .then_some(ground)
+            let borne = ground >= heightmap.water_at(p.x, p.y) || standing.on_ice(p);
+            (borne && !buildings::covers(world, shown, p)).then(|| standing.height(p))
         };
         // Where each volley came from, as the arrows in the air are drawn, so
         // they come down where they were seen to. One pass over the volleys
@@ -102,8 +103,7 @@ impl Running {
                         self.puppets.shot_down(target, flight.dir, lost);
                         if self.reveal_all || self.world.sees(self.sandbox.side, target) {
                             let p = from_fx_vec(at);
-                            let ground = self.heightmap.height_at(p.x, p.y);
-                            let spot = glam::Vec3::new(p.x, ground, p.y);
+                            let spot = glam::Vec3::new(p.x, standing.height(p), p.y);
                             match kind {
                                 TowerShot::Arrows => self.effects.arrows_landed(spot, lost.max(2)),
                                 TowerShot::Bolt => self.effects.bolt_landed(spot),
@@ -174,8 +174,8 @@ impl Running {
                         && !(f.charge > 0 && foe.index < regiment.index)
                     {
                         let p = from_fx_vec(r.position).lerp(from_fx_vec(f.position), 0.5);
-                        let ground = self.heightmap.height_at(p.x, p.y);
-                        self.effects.charge_hit(glam::Vec3::new(p.x, ground, p.y));
+                        let at = glam::Vec3::new(p.x, standing.height(p), p.y);
+                        self.effects.charge_hit(at);
                         self.cinema.blow(p, focus, distance, cinema::CHARGE_HIT);
                         self.director.note(p, director::CHARGE_HIT);
                     }
@@ -277,8 +277,8 @@ impl Running {
                 Event::Cast { at, .. } => {
                     let p = from_fx_vec(at);
                     if self.reveal_all || self.fog.sees_tile((p.x as i32, p.y as i32)) {
-                        let ground = self.heightmap.height_at(p.x, p.y);
-                        self.effects.cast(glam::Vec3::new(p.x, ground, p.y));
+                        let at = glam::Vec3::new(p.x, standing.height(p), p.y);
+                        self.effects.cast(at);
                     }
                 }
                 Event::Surrendered {
@@ -427,7 +427,7 @@ impl Running {
                             && !self.menu.settings().clarity
                             && self.viewer.is_none()
                         {
-                            let ground = self.heightmap.height_at(at.x, at.y);
+                            let ground = standing.height(at);
                             self.effects
                                 .strike_at(glam::Vec3::new(at.x, ground, at.y), distance);
                         }
