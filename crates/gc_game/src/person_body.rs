@@ -12,6 +12,7 @@ use gc_sim::structures::Role;
 
 use crate::Running;
 use crate::ambient::town::Part;
+use crate::camera::{CLEAR_AGAIN, CLEAR_GAP};
 use crate::person_feel::wrap;
 
 /// How a hero's eye sits in his model, in heights of the model.
@@ -111,8 +112,7 @@ fn stands_in_the_way(role: Role, part: Part) -> bool {
 
 /// How far back from the head at `eye_at(0.0)` the eye may hang, up to
 /// `most` tiles, tried every `STEP`: `None` if all of it is free. What holds
-/// the head itself is not in the way: he stands in a doorway, or brushes past
-/// a tree.
+/// the head itself is not in the way: he stands in a doorway.
 fn free_way(
     most: f32,
     eye_at: impl Fn(f32) -> Vec3,
@@ -137,6 +137,30 @@ fn free_way(
         *(if blocked(mid) { &mut shut } else { &mut free }) = mid;
     }
     Some(free)
+}
+
+/// The eye would hang `rest` tiles back and is free for `free` of them: come
+/// in to this side of a trunk or rock it would be in, if that leaves it
+/// `least` back. One it only looks past is let be, or a walk in the woods
+/// would throw the view in and out.
+fn beside(
+    free: Option<f32>,
+    rest: f32,
+    least: f32,
+    eye_at: impl Fn(f32) -> Vec3,
+    things: &[Solid],
+) -> Option<f32> {
+    const STEP: f32 = 0.05;
+    let mut out = free.map_or(rest, |f| (f - CLEAR_GAP).min(rest));
+    let mut moved = false;
+    while things.iter().any(|s| s.holds(eye_at(out))) {
+        out -= STEP;
+        moved = true;
+        if out < least + CLEAR_AGAIN {
+            return free;
+        }
+    }
+    if moved { Some(out + CLEAR_GAP) } else { free }
 }
 
 /// His own body round the eye this frame.
@@ -194,7 +218,7 @@ impl Running {
         // Trees and rocks reach this far past where they stand.
         let (lo, hi) = (a.min(b) - 2.0, a.max(b) + 2.0);
         let hm = &self.heightmap;
-        let mut solids: Vec<Solid> = (self.siege.looks())
+        let walls: Vec<Solid> = (self.siege.looks())
             .filter(|l| stands_in_the_way(l.role, l.part))
             .filter(|l| l.min.cmple(hi).all() && l.max.cmpge(lo).all())
             .map(|l| Solid::Square {
@@ -203,19 +227,16 @@ impl Running {
                 top: l.base + l.top,
             })
             .collect();
-        solids.extend(
-            (self.scenery.solids_in(lo, hi)).map(|(at, radius, height)| Solid::Round {
+        let things: Vec<Solid> = (self.scenery.solids_in(lo, hi))
+            .map(|(at, radius, height)| Solid::Round {
                 at,
                 radius,
                 top: hm.height_at(at.x, at.y) + height,
-            }),
-        );
-        let free = free_way(
-            out,
-            |o| camera.hung(o),
-            &solids,
-            |p| hm.surface_at(p.x, p.y),
-        );
+            })
+            .collect();
+        let free = free_way(out, |o| camera.hung(o), &walls, |p| hm.surface_at(p.x, p.y));
+        let (rest, least) = camera.rest();
+        let free = beside(free, rest, least, |o| camera.hung(o), &things);
         if let Some(ride) = &mut self.ride {
             ride.camera.keep_clear(dt, free);
             ride.camera.settle_floor(|p| hm.surface_at(p.x, p.y));
@@ -293,6 +314,24 @@ mod tests {
             }
             assert_eq!((was, changes), (room, u32::from(room)), "{gap}");
         }
+    }
+
+    #[test]
+    fn a_tree_only_stops_an_eye_that_would_be_in_it() {
+        let back = |out: f32| Vec3::new(-out, 1.5, 0.0);
+        let tree = |x: f32| Solid::Round {
+            at: Vec2::new(-x, 0.0),
+            radius: 0.4,
+            top: 60.0,
+        };
+        let go = |free, x| beside(free, 4.0, 0.5, back, &[tree(x)]);
+        assert_eq!(go(None, 2.0), None, "looked past");
+        let eye = go(None, 4.0).expect("in the way") - CLEAR_GAP;
+        assert!((3.5..=3.6).contains(&eye), "{eye}");
+        assert_eq!(go(Some(3.0), 4.0), Some(3.0), "the wall is nearer");
+        let eye = go(Some(3.0), 2.75).expect("in the way") - CLEAR_GAP;
+        assert!((2.2..=2.35).contains(&eye), "{eye}");
+        assert_eq!(beside(None, 0.9, 0.5, back, &[tree(0.9)]), None, "no room");
     }
 
     #[test]

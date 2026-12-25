@@ -619,10 +619,10 @@ const SHOULDER_SIDE: f32 = 0.3;
 const SHOULDER_UP: f32 = 0.12;
 const SHOULDER_FULL: f32 = 1.2;
 /// The eye stops this far short of what is behind it, in tiles.
-const CLEAR_GAP: f32 = 0.25;
+pub const CLEAR_GAP: f32 = 0.25;
 /// Brought in as far as the hero's own eye, the view goes back out only once
 /// there is this much more room than it needs, in tiles.
-const CLEAR_AGAIN: f32 = 0.3;
+pub const CLEAR_AGAIN: f32 = 0.3;
 /// How fast the eye goes back out once the way is free, per second.
 const CLEAR_RATE: f32 = 3.0;
 
@@ -755,6 +755,15 @@ impl FollowCamera {
                 p.orbit.max(p.orbit_goal) + CLEAR_GAP + CLEAR_AGAIN
             }
             _ => 0.0,
+        }
+    }
+
+    /// How far back the eye hangs with nothing in the way, and the nearest it
+    /// may, in tiles.
+    pub fn rest(&self) -> (f32, f32) {
+        match self.view {
+            ViewKind::InPerson(p) => (p.orbit, p.least),
+            ViewKind::Behind => (0.0, 0.0),
         }
     }
 
