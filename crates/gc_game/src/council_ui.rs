@@ -25,10 +25,14 @@ use crate::{Running, buildings, color_of, field, from_fx_vec, fx_vec, spread_has
 const STONE_FLIGHT: f32 = 2.4 * TICKS_PER_SECOND as f32;
 const STONE_FROM: f32 = 34.0;
 const STONE_ARC: f32 = 17.0;
-const STONE_SIZE: [f32; 3] = [0.85, 0.85, 0.85];
-const STONE_COLOR: [u8; 4] = [88, 82, 74, 0];
-const FIRE_SIZE: [f32; 3] = [0.5, -0.5, 0.5];
-const FIRE_COLOR: [u8; 4] = [255, 150, 50, 0];
+/// A stone is three blocks turned across one another, so it reads as a rough
+/// boulder from any side: size, colour, how far each is turned and how high
+/// its foot sits.
+const STONE_BLOCKS: [([f32; 3], [u8; 4], f32, f32); 3] = [
+    ([0.62, 0.34, 0.5], [92, 86, 78, 0], 0.0, 0.12),
+    ([0.5, 0.46, 0.44], [78, 72, 66, 0], 0.8, 0.06),
+    ([0.36, 0.6, 0.38], [104, 97, 88, 0], 1.7, 0.0),
+];
 const ARROW_FLIGHT: f32 = 1.3 * TICKS_PER_SECOND as f32;
 const ARROW_FROM: f32 = 26.0;
 const ARROW_ARC: f32 = 8.0;
@@ -397,7 +401,7 @@ impl Running {
     }
 
     /// The stones and arrows in the air at `now` (ticks, interpolated).
-    pub(crate) fn push_council_shots(&mut self, now: f32) {
+    pub(crate) fn push_council_shots(&mut self, now: f32, dt: f32) {
         for u in self.world.council_under_way() {
             let at = from_fx_vec(u.at);
             let from = || self.thrown_from(u.by, at);
@@ -412,18 +416,17 @@ impl Running {
                         }
                         let pos = from_fx_vec(to) + back * STONE_FROM * left;
                         let lift = STONE_ARC * (std::f32::consts::PI * left).sin();
-                        for (size, color, up) in [
-                            (STONE_SIZE, STONE_COLOR, 0.0),
-                            (FIRE_SIZE, FIRE_COLOR, 0.35),
-                        ] {
+                        for (size, color, turn, up) in STONE_BLOCKS {
                             self.instances.push(BoxInstance {
                                 pos: pos.to_array(),
-                                facing: Vec2::from_angle(now * 0.3 + k as f32).to_array(),
+                                facing: Vec2::from_angle(now * 0.3 + k as f32 + turn).to_array(),
                                 size,
                                 color,
                                 lift: lift + up,
                             });
                         }
+                        let high = self.heightmap.height_at(pos.x, pos.y) + lift + 0.3;
+                        self.effects.fire_trail(Vec3::new(pos.x, high, pos.y), dt);
                     }
                 }
                 Move::ArrowStorm => {

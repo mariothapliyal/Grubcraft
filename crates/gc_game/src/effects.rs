@@ -361,6 +361,13 @@ impl Field {
         }
     }
 
+    /// A burning stone in the air at `pos`, for `dt` seconds: fire licking
+    /// round it and a streak of smoke left behind.
+    pub fn fire_trail(&mut self, pos: Vec3, dt: f32) {
+        self.fx.flames(pos, 0.45, dt);
+        self.fx.smoke(pos, 0.5, 0.75, dt * 1.5);
+    }
+
     /// What a burnt tree leaves as it crumbles at `pos`: a puff of ash.
     pub fn ash_down(&mut self, pos: Vec3, tall: f32) {
         self.fx.dust_burst(pos, 0.5 + 0.1 * tall, 3.0 + tall, ASH);

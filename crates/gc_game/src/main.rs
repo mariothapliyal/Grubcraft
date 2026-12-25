@@ -2528,7 +2528,7 @@ impl Running {
         }
         if !viewing {
             self.push_arrows(now);
-            self.push_council_shots(now);
+            self.push_council_shots(now, game_dt.as_secs_f32() * self.effects.time_scale());
             self.push_siege(&cull);
             if !self.commander && self.art.as_ref().is_none_or(|a| a.crow.is_none()) {
                 let hm = &self.heightmap;
