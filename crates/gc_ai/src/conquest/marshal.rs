@@ -856,10 +856,15 @@ impl Marshal {
         let stand = last_stand(s);
         // A Siege's defender fights at its works and no further: chasing a
         // beaten attacker to its camp, it gave its walls up and won by
-        // keeping the attackers in their own base.
-        let line: Option<Vec<Vec2>> = s
-            .defending()
-            .then(|| held_ground(s).map(|h| v2(h.at)).collect());
+        // keeping the attackers in their own base. (The ground it is out to
+        // retake counts as its own; a last stand has its own limit.)
+        let line: Option<Vec<Vec2>> = (s.defending() && stand.is_none()).then(|| {
+            let retaking = match self.goal {
+                Goal::Heart(at) => Some(at),
+                _ => None,
+            };
+            (held_ground(s).map(|h| v2(h.at)).chain(retaking)).collect()
+        });
         let there = |p: Vec2| {
             stand.is_none_or(|at| p.distance(at) <= BATTLE_REACH)
                 && (line.as_ref()).is_none_or(|l| l.iter().any(|at| p.distance(*at) <= LEASH))
@@ -1030,15 +1035,26 @@ impl Marshal {
         let enough = have >= FIRST_WAVE;
         // Before a timing push it holds the army back while it arms; at
         // the push it goes with everything it has.
-        let attack_from = *self.attack_from.get_or_insert_with(|| {
-            let pressing = s.plan.early.first_wave.is_some();
-            // A Siege is on from its first moment.
+        let first = |pressing| {
+            // A Siege is on from its first moment. (A mind that takes over
+            // in mid-match has nothing overdue.)
             if s.world.siege_view().is_some() {
                 s.now
             } else {
-                s.plan.pace.first_attack(c.persona, pressing)
+                (s.plan.pace.first_attack(c.persona, pressing)).max(s.now)
             }
-        });
+        };
+        let pressing = s.plan.early.first_wave.is_some();
+        let mut attack_from = self.attack_from.unwrap_or_else(|| first(pressing));
+        if pressing && !self.attacked && self.attack_from.is_some() {
+            // Its scouts have found something to punish since.
+            attack_from = attack_from.min(first(true));
+        }
+        if self.goal.is_out() {
+            // The next one is due from when this one ends.
+            attack_from = attack_from.max(s.now);
+        }
+        self.attack_from = Some(attack_from);
         // How long an attack has been due, minutes.
         let waited = s.now.saturating_sub(attack_from) as f32 / (60 * TICKS_PER_SECOND) as f32;
         let phase = s.push_phase();
