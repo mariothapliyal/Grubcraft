@@ -7,11 +7,12 @@
 use std::ops::Range;
 
 use gc_fixed::{Angle, FxVec2};
-use gc_sim::formation::{GroupMember, GroupOrder, group_move};
+use gc_sim::formation::{GroupOrder, group_move};
 use gc_sim::{PlayerCommand, RegimentHandle, TICKS_PER_SECOND, World};
 
 use super::arena::{
-    Arena, EAST, Real, WEST, centre, gated_wall, grid, of, order, soldiers, spawn, timber_bridge,
+    Arena, EAST, Real, WEST, centre, gated_wall, grid, members, of, order, soldiers, spawn,
+    timber_bridge,
 };
 use super::{Report, Scenario, seconds};
 
@@ -39,7 +40,7 @@ const FIGHT: u32 = 60;
 const OFF_BRIDGE: f32 = 2.0;
 /// (A bent deck's tiles go in steps, which the deck as drawn does not.)
 const OFF_BENT: f32 = 7.0;
-const OFF_GATE: f32 = 20.0;
+const OFF_GATE: f32 = 5.0;
 /// Two men of different regiments nearer than this, in tiles, stand in the
 /// same place.
 const INSIDE: f32 = 0.2;
@@ -150,9 +151,7 @@ fn send(
     facing: Angle,
     brigade: u16,
 ) -> Vec<PlayerCommand> {
-    let mut m: Vec<_> = of(world, army)
-        .map(|v| GroupMember::of(&v, &real.units[usize::from(v.unit)]))
-        .collect();
+    let mut m = members(real, world, army);
     let mut out = Vec::new();
     group_move(
         &mut m,

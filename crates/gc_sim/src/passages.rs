@@ -28,6 +28,7 @@ use crate::UnitStats;
 use crate::brigades::right_of;
 use crate::formation;
 use crate::nav::Nav;
+use crate::ramps::centre;
 use crate::regiments::Regiments;
 use crate::stances::Stances;
 
@@ -56,6 +57,8 @@ const EDGE: Fx = Fx::from_ratio(1, 5);
 const LANE_EDGE: Fx = Fx::from_ratio(3, 10);
 /// The narrowest passage (half its width) two can pass on side by side.
 const TWO_WAY: Fx = Fx::from_ratio(3, 2);
+/// The widest opening in a wall regiments take turns through, in tiles.
+const WIDEST: i32 = 6;
 /// How many ticks a regiment takes to close its ranks up, and the share of
 /// the room between them, in percent, that goes when it has.
 pub(crate) const CLOSED: u8 = 8;
@@ -79,13 +82,19 @@ pub(crate) struct Passage {
     line: Vec<FxVec2>,
     /// How far along the line each point is.
     cum: Vec<Fx>,
+    /// The way each leg of the line runs, and at each mouth the mouth and
+    /// the way in.
+    dirs: Vec<FxVec2>,
+    mouths: [(FxVec2, FxVec2); 2],
     /// Half the width.
     half: Fx,
+    /// The corners of a box round all that is ever at it (see [`ZONE`]).
+    bounds: (FxVec2, FxVec2),
     /// The point before each mouth.
     before: [FxVec2; 2],
     /// The points a way through it is laid on, mouth to mouth: the bends
-    /// of the line.
-    turns: Vec<FxVec2>,
+    /// of the line, as indices into it.
+    turns: Vec<usize>,
 }
 
 impl Passage {
@@ -102,10 +111,13 @@ impl Passage {
             run += (w[1] - w[0]).length();
             cum.push(run);
         }
-        let mut turns = Vec::new();
-        turns.push(line[0]);
+        let dirs: Vec<FxVec2> = (line.windows(2))
+            .map(|w| (w[1] - w[0]).normalized())
+            .collect();
+        let last = line.len() - 1;
+        let mut turns = alloc::vec![0];
         let mut from = 0;
-        for k in 1..line.len() - 1 {
+        for k in 1..last {
             // Kept where the line on from the last one kept would pass a
             // point between by more than a little.
             let (a, b) = (line[from], line[k + 1]);
@@ -115,41 +127,44 @@ impl Passage {
                 .iter()
                 .any(|p| off(p) > Fx::from_ratio(1, 4))
             {
-                turns.push(line[k]);
+                turns.push(k);
                 from = k;
             }
         }
-        turns.push(line[line.len() - 1]);
-        let mut passage = Passage {
+        turns.push(last);
+        let mouths = [
+            (line[0], dirs[0]),
+            (line[last], (line[last - 1] - line[last]).normalized()),
+        ];
+        let mut before = [FxVec2::ZERO; 2];
+        for (before, (mouth, inward)) in before.iter_mut().zip(mouths) {
+            *before = (1..=APPROACH)
+                .rev()
+                .map(|d| mouth - inward * Fx::from_int(d))
+                .find(|&p| open(p, mouth))?;
+        }
+        let (low, high) = bounds_of(line.iter().copied());
+        let round = FxVec2::new(half + ZONE, half + ZONE);
+        Some(Passage {
             line,
             cum,
+            dirs,
+            mouths,
             half,
-            before: [FxVec2::ZERO; 2],
+            bounds: (low - round, high + round),
+            before,
             turns,
-        };
-        for end in 0..2 {
-            let (mouth, inward) = passage.mouth(end);
-            let at = (1..=APPROACH)
-                .rev()
-                .map(|d| mouth - inward * Fx::from_int(d));
-            passage.before[end] = at.into_iter().find(|&p| open(p, mouth))?;
-        }
-        Some(passage)
+        })
     }
 
     fn length(&self) -> Fx {
         self.cum[self.cum.len() - 1]
     }
 
-    /// The mouth at `end` (0 or 1) and the way in there.
-    fn mouth(&self, end: usize) -> (FxVec2, FxVec2) {
-        let n = self.line.len();
-        let (a, b) = if end == 0 {
-            (self.line[0], self.line[1])
-        } else {
-            (self.line[n - 1], self.line[n - 2])
-        };
-        (a, (b - a).normalized())
+    /// Whether anything between the corners `low` and `high` may be at it.
+    fn near(&self, (low, high): (FxVec2, FxVec2)) -> bool {
+        let (l, h) = self.bounds;
+        low.x <= h.x && low.y <= h.y && high.x >= l.x && high.y >= l.y
     }
 
     /// How far along the line `p` is (past the ends, straight on), how far
@@ -160,7 +175,7 @@ impl Passage {
         let mut best = (u64::MAX, Fx::ZERO, Fx::ZERO, FxVec2::ZERO);
         for k in 0..=last {
             let len = self.cum[k + 1] - self.cum[k];
-            let dir = (self.line[k + 1] - self.line[k]).normalized();
+            let dir = self.dirs[k];
             let mut t = (p - self.line[k]).dot(dir);
             if k > 0 {
                 t = t.max(Fx::ZERO);
@@ -191,7 +206,7 @@ impl Passage {
     /// If `p` is straight out from a mouth: from which, and how far.
     fn just_out(&self, p: FxVec2) -> Option<(usize, Fx)> {
         (0..2).find_map(|end| {
-            let (mouth, inward) = self.mouth(end);
+            let (mouth, inward) = self.mouths[end];
             let d = p - mouth;
             if d.x.abs() > ZONE || d.y.abs() > ZONE {
                 return None;
@@ -204,7 +219,7 @@ impl Passage {
 
     /// Whether the leg from `a` to `b` goes in (`true`) or out at `end`.
     fn passes(&self, end: usize, a: FxVec2, b: FxVec2) -> Option<bool> {
-        self.crosses(self.mouth(end), a, b)
+        self.crosses(self.mouths[end], a, b)
     }
 
     /// Whether the leg from `a` to `b` crosses the line across `at` = (a
@@ -225,12 +240,14 @@ impl Passage {
     /// no way round: towards its second mouth (`true`) or its first.
     fn halfway(&self, a: FxVec2, b: FxVec2) -> Option<bool> {
         let k = self.line.len() / 2;
-        let run = (self.line[k] - self.line[k - 1]).normalized();
-        self.crosses((self.line[k], run), a, b)
+        self.crosses((self.line[k], self.dirs[k - 1]), a, b)
     }
 
     /// Whether a straight walk from `a` to `b` goes in or out of it.
     fn on_way(&self, a: FxVec2, b: FxVec2) -> bool {
+        if !self.near(bounds_of([a, b])) {
+            return false;
+        }
         self.halfway(a, b).is_some() || (0..2).any(|end| self.passes(end, a, b).is_some())
     }
 
@@ -269,11 +286,14 @@ impl Passage {
 
     /// Which of the points a way through it is laid on `p` is, if any.
     fn point(&self, p: FxVec2) -> Option<Point> {
+        if !self.near((p, p)) {
+            return None;
+        }
         let n = self.turns.len();
         if let Some(end) = self.before.iter().position(|&b| b == p) {
             return Some(Point::Before(end));
         }
-        match self.turns.iter().position(|&t| t == p)? {
+        match self.turns.iter().position(|&t| self.line[t] == p)? {
             0 => Some(Point::Mouth(0)),
             k if k == n - 1 => Some(Point::Mouth(1)),
             _ => Some(Point::Turn),
@@ -289,6 +309,16 @@ enum Point {
     Before(usize),
     Mouth(usize),
     Turn,
+}
+
+/// The corners of a box round `points`.
+fn bounds_of(points: impl IntoIterator<Item = FxVec2>) -> (FxVec2, FxVec2) {
+    let mut corners = (FxVec2::new(Fx::MAX, Fx::MAX), FxVec2::new(Fx::MIN, Fx::MIN));
+    for p in points {
+        corners.0 = FxVec2::new(corners.0.x.min(p.x), corners.0.y.min(p.y));
+        corners.1 = FxVec2::new(corners.1.x.max(p.x), corners.1.y.max(p.y));
+    }
+    corners
 }
 
 /// Whether a straight walk from `a` to `b` goes in or out of a passage: it
@@ -308,7 +338,7 @@ pub(crate) fn winding(passages: &[Passage], p: FxVec2) -> &[FxVec2] {
 
 /// Whether `p` is a mouth of one of `passages`.
 pub(crate) fn is_mouth(passages: &[Passage], p: FxVec2) -> bool {
-    (passages.iter()).any(|q| q.turns[0] == p || q.turns[q.turns.len() - 1] == p)
+    (passages.iter()).any(|q| matches!(q.point(p), Some(Point::Mouth(_))))
 }
 
 /// Lay the way `out[..n]` from `from` along the middle of every passage it
@@ -326,7 +356,11 @@ pub(crate) fn guide(
     let mut len = n.min(WAY);
     way[..len].copy_from_slice(&out[..len]);
     let mut changed = false;
-    for p in passages {
+    let mut round = bounds_of(way[..len].iter().copied().chain([from]));
+    'passages: for p in passages {
+        if !p.near(round) {
+            continue;
+        }
         let (enter, leave) = p.ends_of(from, &way[..len]);
         if enter.is_none() && leave.is_none() {
             continue;
@@ -341,16 +375,30 @@ pub(crate) fn guide(
         };
         let near = Fx::from_int(APPROACH) + Fx::from_ratio(3, 2);
         if let Some((k, e)) = enter {
-            let (mouth, inward) = p.mouth(e);
+            let (mouth, inward) = p.mouths[e];
             let mut kept = k;
             while kept > 0 && (way[kept - 1] - mouth).length() < near {
                 kept -= 1;
             }
+            // Keeping those it needs to get round what stands before it;
+            // where there is no open way in at all, its way is let be.
+            let square = loop {
+                let last = if kept > 0 { way[kept - 1] } else { from };
+                // (One already nearer than that goes straight in.)
+                let short = (last - mouth).dot(inward) > -Fx::from_int(APPROACH);
+                if !short && open(last, p.before[e]) {
+                    break true;
+                }
+                if open(last, mouth) {
+                    break false;
+                }
+                if kept == k {
+                    continue 'passages;
+                }
+                kept += 1;
+            };
             way[..kept].iter().for_each(|&q| push(q));
-            let last = if kept > 0 { way[kept - 1] } else { from };
-            // (One already nearer than that goes straight in.)
-            let short = (last - mouth).dot(inward) > -Fx::from_int(APPROACH);
-            if !short && open(last, p.before[e]) {
+            if square {
                 push(p.before[e]);
             }
             push(mouth);
@@ -359,27 +407,40 @@ pub(crate) fn guide(
         if let Some((l, x)) = leave {
             // The turns still before it, on the way to `x`.
             let at = match enter {
-                Some((_, e)) => p.cum[p.cum.len() - 1] * e as i32,
+                Some((_, e)) => p.length() * e as i32,
                 None => p.place(from).0,
             };
             for k in 1..turns - 1 {
                 let k = if x == 1 { k } else { turns - 1 - k };
-                let arc = p.place(p.turns[k]).0;
-                if if x == 1 {
+                let (arc, turn) = (p.cum[p.turns[k]], p.line[p.turns[k]]);
+                let ahead = if x == 1 {
                     arc > at + Fx::ONE
                 } else {
                     arc < at - Fx::ONE
-                } {
-                    push(p.turns[k]);
+                };
+                if ahead {
+                    push(turn);
                 }
             }
-            let (mouth, _) = p.mouth(x);
+            let (mouth, _) = p.mouths[x];
             push(mouth);
             let mut k = l;
             while k + 1 < len && (way[k] - mouth).length() < near {
                 k += 1;
             }
-            if (way[k] - mouth).length() >= near && open(p.before[x], way[k]) {
+            let square = loop {
+                if (way[k] - mouth).length() >= near && open(p.before[x], way[k]) {
+                    break true;
+                }
+                if open(mouth, way[k]) {
+                    break false;
+                }
+                if k == l {
+                    continue 'passages;
+                }
+                k -= 1;
+            };
+            if square {
                 push(p.before[x]);
             }
             way[k..len].iter().for_each(|&q| push(q));
@@ -387,6 +448,7 @@ pub(crate) fn guide(
             way[k..len].iter().for_each(|&q| push(q));
         }
         (way, len) = (next, m);
+        round = bounds_of(way[..len].iter().copied().chain([from]));
         changed = true;
     }
     if !changed {
@@ -403,6 +465,18 @@ pub(crate) fn guide(
 pub(crate) struct Built {
     pub(crate) decks: Vec<(i32, i32)>,
     pub(crate) gates: Vec<[i32; 4]>,
+}
+
+impl Built {
+    /// Whether what stands on `[x, y, w, d]` can matter to a passage.
+    pub(crate) fn near(&self, [x, y, w, d]: [i32; 4]) -> bool {
+        let reach = APPROACH + 1;
+        let by = |a: i32, b: i32, c: i32, e: i32| {
+            a < x + w + reach && x < a + c + reach && b < y + d + reach && y < b + e + reach
+        };
+        self.decks.iter().any(|&(a, b)| by(a, b, 1, 1))
+            || self.gates.iter().any(|&[a, b, c, e]| by(a, b, c, e))
+    }
 }
 
 /// What the ground is to a passage, at a point.
@@ -424,27 +498,30 @@ pub(crate) fn find(
     open: impl Fn(FxVec2, FxVec2) -> bool,
 ) -> Vec<Passage> {
     let mut found = Vec::new();
-    let mut left = built.decks.clone();
+    let mut seen = alloc::vec![false; built.decks.len()];
     let mut tiles = Vec::new();
-    while let Some(t) = left.pop() {
+    for first in (0..built.decks.len()).rev() {
+        if core::mem::replace(&mut seen[first], true) {
+            continue;
+        }
         tiles.clear();
-        tiles.push(t);
+        tiles.push(built.decks[first]);
         let mut k = 0;
         while k < tiles.len() {
             let (x, y) = tiles[k];
             k += 1;
-            left.retain(|&(a, b)| {
-                let joins = (a - x).abs() <= 1 && (b - y).abs() <= 1;
-                if joins {
-                    tiles.push((a, b));
+            for t in (x - 1..=x + 1).flat_map(|a| (y - 1..=y + 1).map(move |b| (a, b))) {
+                if let Ok(n) = built.decks.binary_search(&t)
+                    && !core::mem::replace(&mut seen[n], true)
+                {
+                    tiles.push(t);
                 }
-                !joins
-            });
+            }
         }
-        let points: Vec<FxVec2> = tiles.iter().map(|&(x, y)| middle(x, y)).collect();
+        let points: Vec<FxVec2> = tiles.iter().map(|&t| centre(t)).collect();
         found.extend(deck(&points, &side, &open));
     }
-    for &[x, y, w, d] in &built.gates {
+    for [x, y, w, d] in openings(&built.gates) {
         // The way through runs across the wall: its sides are shut and its
         // ends open.
         let mid = FxVec2::new(Fx::from_ratio(2 * x + w, 2), Fx::from_ratio(2 * y + d, 2));
@@ -456,7 +533,9 @@ pub(crate) fn find(
             let (reach, half) = (Fx::from_ratio(long, 2), Fx::from_ratio(wide, 2));
             let right = right_of(dir);
             let shut = |s: i32| side(mid + right * ((half + Fx::HALF) * s)) == Side::Shut;
-            if shut(1) && shut(-1) {
+            // (One as wide as a stretch of wall its side walks through is no
+            // narrows.)
+            if wide <= WIDEST && shut(1) && shut(-1) {
                 let line = [mid - dir * reach, mid, mid + dir * reach].to_vec();
                 found.extend(Passage::along(line, half, &open));
                 break;
@@ -466,8 +545,24 @@ pub(crate) fn find(
     found
 }
 
-fn middle(x: i32, y: i32) -> FxVec2 {
-    FxVec2::new(Fx::from_ratio(2 * x + 1, 2), Fx::from_ratio(2 * y + 1, 2))
+/// The openings `gates` make: those side by side are one.
+fn openings(gates: &[[i32; 4]]) -> Vec<[i32; 4]> {
+    let mut out: Vec<[i32; 4]> = Vec::with_capacity(gates.len());
+    for &[x, y, w, d] in gates {
+        let joined = out.iter_mut().find_map(|o| {
+            if o[1] == y && o[3] == d && o[0] + o[2] == x {
+                Some(&mut o[2]).map(|long| *long += w)
+            } else if o[0] == x && o[2] == w && o[1] + o[3] == y {
+                Some(&mut o[3]).map(|long| *long += d)
+            } else {
+                None
+            }
+        });
+        if joined.is_none() {
+            out.push([x, y, w, d]);
+        }
+    }
+    out
 }
 
 /// The passage over the deck whose tiles' middles are `tiles`, along its
@@ -575,6 +670,8 @@ pub(crate) struct Pass {
     to_mouth: Fx,
     /// Half its depth as it goes through.
     deep: Fx,
+    /// The mouth it goes in at and the point before that.
+    way_in: [FxVec2; 2],
     /// How far it is from where it should be across the way: to its right
     /// when positive.
     pub(crate) aside: Fx,
@@ -607,9 +704,10 @@ impl Pass {
         self.to_mouth < self.deep + from && self.left > -self.deep
     }
 
-    /// How near the turn into the passage it starts to wheel.
-    pub(crate) fn wheel(&self) -> Fx {
-        if self.to_mouth > Fx::ZERO {
+    /// How near `point` of its way it starts to wheel: early at the turn
+    /// into the passage.
+    pub(crate) fn wheel(&self, point: FxVec2) -> Fx {
+        if self.to_mouth > Fx::ZERO && self.way_in.contains(&point) {
             self.deep
         } else {
             Fx::ZERO
@@ -642,9 +740,9 @@ impl Pass {
         self.pressed && self.narrow()
     }
 
-    /// Whether it takes its turn with others: near the passage or in it.
-    pub(crate) fn turns(&self) -> bool {
-        self.to_mouth < QUEUE
+    /// `point` of its way, on its own side when friends come the other way.
+    pub(crate) fn in_lane(&self, point: FxVec2) -> FxVec2 {
+        point + right_of(self.run) * self.lane
     }
 
     /// Whether it is so near the passage that it minds only those going
@@ -664,7 +762,7 @@ impl Pass {
 #[derive(Clone, Default)]
 pub(crate) struct Filing {
     of: Vec<Option<Pass>>,
-    /// Those with a [`Pass`], in slot order.
+    /// Those with a [`Pass`], by the passage and then in slot order.
     list: Vec<u32>,
     /// Those fighting in a passage, who hold up all behind them: which
     /// passage, how far along it, half their depth and their slot.
@@ -674,6 +772,11 @@ pub(crate) struct Filing {
 impl Filing {
     pub(crate) fn of(&self, i: usize) -> Option<&Pass> {
         self.of.get(i)?.as_ref()
+    }
+
+    /// Which passage regiment `i` of the list is at.
+    fn pass_at(&self, i: u32) -> u16 {
+        self.of[i as usize].as_ref().map_or(u16::MAX, |p| p.which)
     }
 
     /// Work out who goes through which passage, and in what turn.
@@ -698,6 +801,15 @@ impl Filing {
             if !regs.alive[i] || regs.on_wall[i] || regs.morale_state[i].broken() {
                 continue;
             }
+            // A lone man (a worker, a hero) slips by, and holds nobody up.
+            if !regs.is_block(i)
+                && units[usize::from(regs.unit[i])]
+                    .spacing(regs.formation[i])
+                    .0
+                    <= Fx::ONE
+            {
+                continue;
+            }
             if regs.engaged[i].is_some() {
                 let here = regs.position[i];
                 self.fighting
@@ -712,11 +824,19 @@ impl Filing {
                     }));
                 continue;
             }
-            if let Some(pass) = pass_of(regs, units, nav, passages, i).filter(Pass::turns) {
+            // Held fast on the bank, or backing away there, it has no turn.
+            let held =
+                regs.trapped_left[i] > 0 || regs.cocoon_left[i] > 0 || regs.falling_back[i] > 0;
+            if let Some(pass) = pass_of(regs, units, nav, passages, i)
+                .filter(|p| p.to_mouth < QUEUE && (p.within() || !held))
+            {
                 self.of[i] = Some(pass);
                 self.list.push(i as u32);
             }
         }
+        let mut list = core::mem::take(&mut self.list);
+        list.sort_unstable_by_key(|&i| (self.pass_at(i), i));
+        self.list = list;
         for n in 0..self.list.len() {
             let i = self.list[n] as usize;
             let Some(mut me) = self.of[i] else { continue };
@@ -729,12 +849,13 @@ impl Filing {
                 }
             }
             let mut met = false;
-            for &j in &self.list {
+            let first = (self.list).partition_point(|&j| self.pass_at(j) < me.which);
+            for &j in &self.list[first..] {
                 let j = j as usize;
-                let Some(them) = self.of[j].filter(|t| j != i && t.which == me.which) else {
-                    continue;
+                let Some(them) = self.of[j].as_ref().filter(|t| t.which == me.which) else {
+                    break;
                 };
-                if !friend(j) {
+                if j == i || !friend(j) {
                     continue;
                 }
                 if them.exit != me.exit {
@@ -792,7 +913,6 @@ fn pass_of(
     i: usize,
 ) -> Option<Pass> {
     let here = regs.position[i];
-    let deep = |files: u16| half_depth(regs, units, i, files);
     let pass = |which: usize, exit: usize, left: Fx| {
         let p = &passages[which];
         let files = files_in(regs, units, i, p.half - EDGE);
@@ -807,7 +927,8 @@ fn pass_of(
             exit: exit as u8,
             left,
             to_mouth: left - p.length(),
-            deep: close_up(deep(files.min(regs.files[i])), CLOSED),
+            way_in: [p.mouths[1 - exit].0, p.before[1 - exit]],
+            deep: close_up(half_depth(regs, units, i, files.min(regs.files[i])), CLOSED),
             aside: -right,
             lane: Fx::ZERO,
             run,
@@ -865,15 +986,14 @@ fn pass_of(
         // Out already, or as good as.
         (None, Point::Before(x)) => {
             let past = if x == 1 { p.length() - at } else { at };
-            Some(pass(which, x, past.min(Fx::ZERO)))
+            Some(pass(which, x, past))
         }
         (Some((Point::Mouth(m), far)), end) => {
             // Bound for a place on the deck, it goes in at the last mouth
             // on its way.
             let stops = !inside
                 && end == Point::Mouth(m)
-                && first != Point::Mouth(1 - m)
-                && !way.iter().any(|&q| p.point(q) == Some(Point::Mouth(1 - m)));
+                && way.last().is_some_and(|&q| p.inside(q).is_some());
             if stops {
                 Some(pass(which, 1 - m, far + p.length()))
             } else {
@@ -931,7 +1051,7 @@ mod tests {
             panic!("one bridge, {} passages", passages.len())
         };
         assert!(p.turns.len() > 2, "it bends");
-        let mouths = [p.turns[0], p.turns[p.turns.len() - 1]];
+        let mouths = p.mouths.map(|m| m.0);
         // Onto the deck and off it over its south side on the bank, as the
         // shortest way goes, and by a straight walk.
         let ways: [&[FxVec2]; 2] = [&[at(10, 23), at(22, 24), at(40, 40)], &[at(40, 23)]];
@@ -947,10 +1067,56 @@ mod tests {
     }
 
     #[test]
+    fn a_way_keeps_the_corner_of_what_stands_before_a_gate() {
+        // A gate 3 wide in a wall along row 20, a house 2 tiles south.
+        let house =
+            |p: FxVec2| (18..22).contains(&p.x.floor_int()) && (23..26).contains(&p.y.floor_int());
+        let side = |p: FxVec2| {
+            let wall = p.y.floor_int() == 20 && !(18..21).contains(&p.x.floor_int());
+            if wall || house(p) {
+                Side::Shut
+            } else {
+                Side::Open
+            }
+        };
+        let open = |a: FxVec2, b: FxVec2| {
+            (0..=60).all(|k| side(a + (b - a) * Fx::from_ratio(k, 60)) == Side::Open)
+        };
+        let built = Built {
+            decks: Vec::new(),
+            gates: [[18, 20, 3, 1]].to_vec(),
+        };
+        let passages = find(&built, side, open);
+        assert_eq!(passages.len(), 1);
+        let from = at(20, 40);
+        let mut out = [FxVec2::ZERO; 24];
+        out[..4].copy_from_slice(&[at(17, 27), at(17, 22), at(19, 22), at(19, 5)]);
+        let (n, _) = guide(&passages, from, &mut out, 4, open);
+        let mut a = from;
+        for &b in &out[..n] {
+            assert!(open(a, b), "{a:?} to {b:?} is shut");
+            a = b;
+        }
+        assert!(out[..n].contains(&passages[0].mouths[0].0));
+    }
+
+    #[test]
     fn a_way_along_the_bank_is_left_alone() {
         let passages = bent();
         let way = [at(4, 40)];
         assert_eq!(laid(&passages, at(4, 5), &way), way);
+    }
+
+    #[test]
+    fn gates_side_by_side_are_one_opening() {
+        let gates = [
+            [3, 8, 1, 1],
+            [4, 8, 1, 1],
+            [5, 8, 1, 1],
+            [9, 1, 1, 3],
+            [9, 4, 1, 3],
+        ];
+        assert_eq!(openings(&gates), [[3, 8, 3, 1], [9, 1, 1, 6]]);
     }
 
     #[test]

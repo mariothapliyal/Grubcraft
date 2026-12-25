@@ -3144,8 +3144,10 @@ pub(crate) fn drawn_on_bend(line: &[Vec2], centre: Vec2, facing: Vec2, square: V
 
 /// How a block's ranks follow a winding bridge, so a deep column goes round
 /// the bend with it rather than sticking out over the water.
-struct Bend<'a> {
-    line: &'a [Vec2],
+struct Bend {
+    /// The bridge's middle line: where each leg of it starts, the way it
+    /// runs and how far along the line that is.
+    legs: Vec<(Vec2, Vec2, f32)>,
     /// How far along the line its middle is, and how far to its own right.
     at: f32,
     off: f32,
@@ -3155,14 +3157,19 @@ struct Bend<'a> {
     share: f32,
 }
 
-impl<'a> Bend<'a> {
-    fn of(line: &'a [Vec2], centre: Vec2, facing: Vec2) -> Option<Bend<'a>> {
+impl Bend {
+    fn of(line: &[Vec2], centre: Vec2, facing: Vec2) -> Option<Bend> {
+        if line.len() < 2 {
+            return None;
+        }
+        let mut legs = Vec::with_capacity(line.len() - 1);
         let mut best = (f32::INFINITY, 0.0, 0.0, Vec2::ZERO);
         let mut walked = 0.0;
         for (k, leg) in line.windows(2).enumerate() {
             let along = leg[1] - leg[0];
             let long = along.length().max(1e-3);
             let dir = along / long;
+            legs.push((leg[0], dir, walked));
             // (Straight on past its ends.)
             let from = if k == 0 { f32::NEG_INFINITY } else { 0.0 };
             let to = if k + 2 == line.len() {
@@ -3186,7 +3193,7 @@ impl<'a> Bend<'a> {
         let share =
             ((along.abs() - 0.7) / 0.2).clamp(0.0, 1.0) * (2.0 - past / BEND_REACH).clamp(0.0, 1.0);
         (share > 0.0).then_some(Bend {
-            line,
+            legs,
             at,
             off: right * way,
             way,
@@ -3197,17 +3204,9 @@ impl<'a> Bend<'a> {
     /// The point `at` along the line (straight on past its ends) and the
     /// way it runs there.
     fn point(&self, at: f32) -> (Vec2, Vec2) {
-        let mut left = at;
-        let last = self.line.len() - 2;
-        for (k, leg) in self.line.windows(2).enumerate() {
-            let along = leg[1] - leg[0];
-            let long = along.length().max(1e-3);
-            if left <= long || k == last {
-                return (leg[0] + along / long * left, along / long);
-            }
-            left -= long;
-        }
-        unreachable!("a line has two points")
+        let k = self.legs.partition_point(|leg| leg.2 <= at).max(1) - 1;
+        let (from, dir, walked) = self.legs[k];
+        (from + dir * (at - walked), dir)
     }
 
     /// Where the man who would stand at `square` in a square block stands:

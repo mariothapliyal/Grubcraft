@@ -1072,18 +1072,15 @@ impl Brigades {
         let mouth = (0..b.len as usize)
             .find(|&k| b.cum[k] > b.tail && crate::passages::is_mouth(nav.passages(), b.track[k]));
         if let Some(k) = mouth {
-            let mut left = 0;
             for n in 0..self.list.len() {
-                let i = self.list[n];
-                if self.members[i as usize].arc + PASSAGE >= b.cum[k] {
-                    self.release(regs, i as usize);
-                } else {
-                    self.list[left] = i;
-                    left += 1;
+                let i = self.list[n] as usize;
+                if self.members[i].arc + PASSAGE >= b.cum[k] {
+                    self.release(regs, i);
                 }
             }
-            self.list.truncate(left);
-            if left < 2 {
+            let of = &self.of;
+            self.list.retain(|&i| of[i as usize] == slot as u8 + 1);
+            if self.list.len() < 2 {
                 self.disband(regs, slot);
                 return;
             }

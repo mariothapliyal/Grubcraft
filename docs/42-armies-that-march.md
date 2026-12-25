@@ -1205,6 +1205,7 @@ number changed.
 - **Two enemy armies:** the first regiments meet on the deck, front to
   front; the rest stand behind them in order. Archers who can't get on
   shoot from the bank.
+- **Workers and heroes** alone don't queue: they slip by, as before.
 - **Big things** (engines, great beasts): take the middle and the whole
   width; nobody shares the deck with them.
 - **Gates and dam walkways:** the same rules.
@@ -1219,27 +1220,27 @@ Before and after, `STRESS=taking-turns` and the scenarios named:
 
 | Crossing | Time | Men inside another regiment |
 |---|---|---|
-| 4-wide bridge, one way | 24.8 s (was over 33 s) | 0% (was 7%) |
+| 4-wide bridge, one way | 24.6 s (was over 33 s) | 0% (was 7%) |
 | 3-wide bridge, one way | 24.6 s (was 32.5 s) | 0% (was 14%) |
 | 4-wide bridge, both ways | 26.9 s (was 38.0 s) | 0% (was 33%) |
 | 3-wide bridge, both ways | 27.1 s (was 35.5 s) | 1% (was 30%) |
-| Bent 4-wide bridge, one way | 26.8 s | 0% |
-| Bent 4-wide bridge, both ways | 29.0 s | 0% |
-| Gate, both ways | 28.8 s (was 31.9 s) | 3% (was 17%) |
+| Bent 4-wide bridge, one way | 29.7 s | 0% |
+| Bent 4-wide bridge, both ways | 31.4 s | 0% |
+| Gate, both ways | 27.4 s (was 31.9 s) | 0% (was 17%) |
 | 4-wide bridge, a fight | | 3% (was 13%) |
 | 3-wide bridge, a fight | | 1% (was 18%) |
-| `gate` (200 soldiers) | 23.4 s (was 20.6 s) | |
-| `dam-walkway`, both ways | 36.3 s (was 35.2 s) | |
-| `bridge-flood-armies` | 35.8 s (was 34.3 s) | |
-| `army-bridge` (16 regiments, 2 wide) | 39.5 s (was 31.5 s) | |
-| `army-gate` (48 regiments, one gate) | 92.5 s (was 49.1 s) | |
+| `gate` (200 soldiers) | 23.5 s (was 20.6 s) | |
+| `dam-walkway`, both ways | 35.0 s (was 35.2 s) | |
+| `bridge-flood-armies` | 36.0 s (was 34.3 s) | |
+| `army-bridge` (16 regiments, 2 wide) | 42.8 s (was 31.5 s) | |
+| `army-gate` (48 regiments, one gate) | 90.9 s (was 49.1 s) | |
 
 ### What it does not do yet
 
 - A very big army through one narrow gate takes nearly twice as long as
   when its regiments walked through each other. More gates, or a wider
   bridge, are the answer in play.
-- At a gate about one man in seven brushes the post as his rank turns in
-  or out (one in three before).
+- Openings more than 6 tiles wide (a wall its own side walks through)
+  have no turns either: there is room.
 - Fords and narrow streets are not passages: there regiments still trail
   and push as before.

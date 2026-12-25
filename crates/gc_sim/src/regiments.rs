@@ -1326,6 +1326,14 @@ impl Regiments {
         self.reform[i] = 0;
     }
 
+    /// The room between regiment `i`'s files and its ranks as they stand
+    /// now: closed up on a bridge or in a gate.
+    pub(crate) fn spacing_now(&self, units: &[UnitStats], i: usize) -> (Fx, Fx) {
+        let (files, ranks) = units[usize::from(self.unit[i])].spacing(self.formation[i]);
+        let ranks = crate::passages::close_up(ranks, self.closed[i]);
+        (files, ranks)
+    }
+
     /// Cells a route should keep between slot `i`'s centre and blocked
     /// ground: half the larger side of its block at its full frontage,
     /// and half a tile more, between [`nav::CLEARANCE`] and
@@ -1416,6 +1424,9 @@ impl Regiments {
         }
         let stats = &units[self.unit[i] as usize];
         let (fs, rs) = stats.spacing(self.formation[i]);
+        // Going over a bridge or through a gate, it is as wide as that is,
+        // wherever across it the block is just now.
+        let through = (pass.filter(|p| p.narrow())).map(|p| p.files.min(frontage));
         let look = if marching { SQUEEZE_LOOK } else { Fx::ZERO };
         // Open all round for the whole block at full frontage: no need to
         // measure.
@@ -1437,8 +1448,9 @@ impl Regiments {
         let half = formation::block_size(files, models, fs, rs).1 / 2;
         let lines = [half + look, half, Fx::ZERO, -half];
         let (at, ahead) = (self.position[i], self.facing[i].to_vec());
-        let tight = !nav.open_around(tread, at, reach_tiles)
-            || lines.iter().any(|&a| nav.on_bridge(tread, at + ahead * a));
+        let tight = through.is_none()
+            && (!nav.open_around(tread, at, reach_tiles)
+                || lines.iter().any(|&a| nav.on_bridge(tread, at + ahead * a)));
         let reach = Fx::from_int(reach_tiles);
         let room = tight.then(|| {
             let here =
@@ -1470,15 +1482,9 @@ impl Regiments {
             .find(|&f| fits(f, Fx::ZERO))
             .unwrap_or(1)
             .max(self.files_floor[i].min(frontage));
-        // Going over a bridge or through a gate, as wide as that is,
-        // wherever across it the block is just now.
         // (Waiting its turn, no narrower than that, whatever is beside it.)
-        let fit = match pass {
-            Some(p) if p.turns() => fit.max(p.files.min(frontage)),
-            _ => fit,
-        };
-        let pass = pass.filter(|p| p.narrow());
-        let fit = pass.map_or(fit, |p| p.files.min(frontage));
+        let waiting = pass.map_or(1, |p| p.files.min(frontage));
+        let fit = through.unwrap_or(fit.max(waiting));
         if fit < files {
             // Halve the gap each step: a sudden narrows closes quickly.
             let narrower = files - (files - fit).div_ceil(2);
@@ -1507,7 +1513,7 @@ impl Regiments {
             }
             self.files[i] = narrower;
             self.reform[i] = SQUEEZE_TICKS;
-        } else if fit > files && (pass.is_some() || fits(files + 1, WIDEN_SPARE)) {
+        } else if fit > files && fits(files + 1, WIDEN_SPARE) {
             self.files[i] = files + 1;
             self.reform[i] = WIDEN_TICKS;
         }
@@ -2445,17 +2451,16 @@ impl Regiments {
                 // A turn on the way counts as reached once the block is
                 // near it and can see the next (stepping aside for friends
                 // may never let it stand on the very point).
-                let turns = pass.filter(|p| p.turns() && self.falling_back[i] == 0);
+                let turns = pass.filter(|_| self.falling_back[i] == 0);
                 // Through a passage it goes in and out straight, on its own
                 // side when friends come the other way.
-                let mut near = WAYPOINT_NEAR;
-                if let Some(p) = turns
-                    && !last
-                {
-                    near = near.max(p.wheel());
-                    let side = right_of(p.run) * p.lane;
-                    point += side;
-                }
+                let lane = |point: FxVec2, last: bool| match turns {
+                    Some(p) if !last => p.in_lane(point),
+                    _ => point,
+                };
+                let wheel = (turns.filter(|_| !last)).map_or(Fx::ZERO, |p| p.wheel(point));
+                point = lane(point, last);
+                let near = WAYPOINT_NEAR.max(wheel);
                 let near = u64::from(near.raw().unsigned_abs()) + 1;
                 if (point - self.position[i]).length_sq_raw() < near * near
                     && nav
@@ -2466,12 +2471,7 @@ impl Regiments {
                     let Some(next) = nav.steer(i, target) else {
                         continue;
                     };
-                    (point, last) = next;
-                    if let Some(p) = turns
-                        && !last
-                    {
-                        point += right_of(p.run) * p.lane;
-                    }
+                    (point, last) = (lane(next.0, next.1), next.1);
                 }
                 // Straight on until its last rank is out too, so it doesn't
                 // swing its tail over the edge or through who comes next.
@@ -2608,7 +2608,7 @@ impl Regiments {
                             let here = self.position[i];
                             let to = here + right_of(dir) * apart + clear;
                             if to != here
-                                && let Some(to) = nav.slide(self.owner[i], here, to)
+                                && let Some(to) = nav.slide(self.tread(i), here, to)
                             {
                                 self.position[i] = to;
                             }

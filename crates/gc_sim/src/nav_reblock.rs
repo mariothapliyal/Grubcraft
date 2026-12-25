@@ -278,8 +278,9 @@ impl Nav {
     /// with no map.
     pub(crate) fn set_built_all(&mut self, all: &[[i32; 4]], on: bool, regs: &Regiments) {
         self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Built(on), from, regs));
-        // (A wall beside a gate makes its sides.)
-        if !self.built.gates.is_empty() {
+        // (A wall beside a gate makes its sides, and one before a mouth
+        // shuts it.)
+        if all.iter().any(|&r| self.built.near(r)) {
             self.find_passages();
         }
     }
@@ -415,13 +416,7 @@ impl Nav {
         let decks = &mut self.built.decks;
         for &[x, y, w, d] in all {
             for t in (y..y + d).flat_map(|y| (x..x + w).map(move |x| (x, y))) {
-                match (decks.binary_search(&t), on) {
-                    (Err(k), true) => decks.insert(k, t),
-                    (Ok(k), false) => {
-                        decks.remove(k);
-                    }
-                    _ => {}
-                }
+                crate::terrain::set_member(decks, t, on);
             }
         }
         self.on_every_grid(|nav, v, from| nav.change(v, all, Change::Bridged(on), from, regs));
@@ -479,14 +474,7 @@ impl Nav {
         }
         let (opens, opened) = (now.own || now.others, was.own || was.others);
         if opens != opened {
-            let gates = &mut self.built.gates;
-            match (gates.binary_search(&tiles), opens) {
-                (Err(k), true) => gates.insert(k, tiles),
-                (Ok(k), false) => {
-                    gates.remove(k);
-                }
-                _ => {}
-            }
+            crate::terrain::set_member(&mut self.built.gates, tiles, opens);
             self.find_passages();
         }
         let parties = self.parties;

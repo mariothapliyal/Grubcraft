@@ -131,7 +131,7 @@ impl RampSetup {
 }
 
 /// The middle of tile `t`.
-fn centre(t: (i32, i32)) -> FxVec2 {
+pub(crate) fn centre(t: (i32, i32)) -> FxVec2 {
     let half = |v: i32| gc_fixed::Fx::from_ratio(2 * v + 1, 2);
     FxVec2::new(half(t.0), half(t.1))
 }
