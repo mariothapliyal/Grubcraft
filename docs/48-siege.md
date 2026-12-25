@@ -331,7 +331,8 @@ Built 2026-12-05, after stage 1b, with the five set maps in `data/maps/siege/` (
 - **Hours and size.** A story map keeps its own start hour and hour pace: Deepwall starts at 7 pm, and its relief comes at dawn. The Size setting does not apply to story maps, which keep their own size. The Siege clock setting still applies.
 - **Two fixes on the way.** The random-land fortress's gates now stand along their walls (stage 1a had turned them across the walls). Bases are no longer built on top of wall lines.
 - **Stress scenario.** `siege-story`: computer Generals fight each story map at another split, for eight minutes: The Gullet 1v1, Deepwall 3v2, The Crown Mesa 1v2, Marrowmere 2v2 and The Ribwall 3v3. In each, the attackers take ground.
-- **Not built yet.** The opening camera flight and story lines (stage 7); AI that uses a map's written routes (stage 5); and rain_percent, the map's wet weather. (Ramp sites came with stage 3b, below.)
+- **The opening (stage 7, built).** A Siege begins with a flight of about 18 seconds along the map's `opening` waypoints (on a fortress, a way laid from the attackers' camp past a holding of each act to the last objective), under letterbox bars with the HUD hidden. The three `story` lines fade in and out under the map's name, lower left; then the camera glides to the viewer's own base. The fog is lifted and a night is lit as dusk while it runs, so the works can be seen. The match runs on underneath; any key or click skips it, and that input gives no order. It is not played on a replay joined midway, a rejoin or the second round of Play both sides. The code is `opening.rs` in the game crate.
+- **Not built yet.** AI that uses a map's written routes (stage 5); and rain_percent, the map's wet weather. (Ramp sites came with stage 3b, below.)
 
 ### Stage 2 · The map format and the first map (map tools)
 
