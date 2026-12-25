@@ -36,6 +36,7 @@ pub mod companies;
 pub mod conquest;
 pub mod deploy;
 pub mod drawn;
+pub mod drops;
 pub mod economy;
 pub mod events;
 pub mod evolve;
@@ -2604,6 +2605,14 @@ impl World {
                 &self.vision,
                 self.tick,
             );
+            conquest.drops(
+                &mut self.combat,
+                &self.regiments,
+                &self.units,
+                &self.stances,
+                &self.vision,
+                self.tick,
+            );
             // Burning ground sets the growth under it alight.
             for (x, y) in conquest.structures.kindle.drain(..) {
                 self.fires.kindle(&self.terrain, x, y);
@@ -3049,10 +3058,8 @@ impl World {
                 _ => false,
             },
             Command::Hold { regiment, on } => {
-                // The wall holds a regiment on it already.
-                let done = !self.on_wall(regiment)
-                    && self.commands(pc.player, regiment)
-                    && self.regiments.hold(regiment, on);
+                // (On a wall it keeps to its stretch: see `manning::along`.)
+                let done = self.commands(pc.player, regiment) && self.regiments.hold(regiment, on);
                 if done && on {
                     self.regiments.fresh(regiment, None);
                 }

@@ -1309,8 +1309,10 @@ impl Running {
         self.building_under_cursor(|o| self.world.hostile(side, o))
     }
 
-    /// A right-click on a raised wall of an enemy: the selected regiments
-    /// that can climb it are sent up ladders, and the rest lay siege to it.
+    /// A right-click on a raised wall of an enemy storms it: the selected
+    /// foot go up ladders side by side along it, not in a queue at one spot
+    /// (up to two over a siege tower, if one comes too), archers with them
+    /// shoot whoever holds it, and the rest lay siege to it.
     /// Ctrl+right-click sends all of them to siege instead (returns false,
     /// leaving that to the usual right-click). Returns whether any
     /// regiment was sent up.
@@ -1326,16 +1328,84 @@ impl Running {
         if up.is_empty() {
             return false;
         }
-        self.orders(up.into_iter().map(|regiment| Command::Climb {
-            regiment,
-            structure: wall,
-        }));
+        let orders = self.storm(up, wall);
+        self.orders(orders);
         if !rest.is_empty() {
             let selected = std::mem::replace(&mut self.selected, Picked::from(rest));
             self.issue_siege(wall);
             self.selected = selected;
         }
         true
+    }
+
+    /// What each of `up`, who can all climb the enemy's `wall`, does in a
+    /// storm of it (see [`Self::climb_right_click`]).
+    fn storm(&self, up: Vec<RegimentHandle>, wall: StructureHandle) -> Vec<Command> {
+        let regiments = &self.world.regiments;
+        let views: Vec<_> = up.iter().filter_map(|&h| regiments.get(h)).collect();
+        let stats = |r: &gc_sim::RegimentView| &self.world.units()[usize::from(r.unit)];
+        let (towers, men): (Vec<_>, Vec<_>) =
+            (views.into_iter()).partition(|r| stats(r).tricks & gc_sim::tricks::ENGINE != 0);
+        let (archers, foot): (Vec<_>, Vec<_>) =
+            (men.into_iter()).partition(|r| stats(r).range > gc_fixed::Fx::ZERO);
+        let Some(all) = self.world.structures() else {
+            return Vec::new();
+        };
+        let Some(struck) = all.get(wall) else {
+            return Vec::new();
+        };
+        let at = |s: &StructureView| buildings::centre_of(s.tile, s.width, s.depth);
+        let middle = at(&struck);
+        // The enemies up there, near enough to be the ones holding it.
+        let holders: Vec<_> = (regiments.iter())
+            .filter(|r| {
+                self.world.on_wall(r.handle) && self.world.hostile(self.sandbox.side, r.owner)
+            })
+            .filter(|r| self.world.sees(self.sandbox.side, r.handle))
+            .map(|r| (r.handle, from_fx_vec(r.position)))
+            .filter(|(_, p)| p.distance(middle) < STORM_TILES)
+            .collect();
+        let cover = !foot.is_empty() && !holders.is_empty();
+        let (shoot, climb) = if cover {
+            (archers, foot)
+        } else {
+            (Vec::new(), foot.into_iter().chain(archers).collect())
+        };
+        let mut orders: Vec<Command> = (towers.iter())
+            .map(|r| Command::Climb {
+                regiment: r.handle,
+                structure: wall,
+            })
+            .collect();
+        orders.extend(shoot.iter().filter_map(|r| {
+            let p = from_fx_vec(r.position);
+            let nearest = (holders.iter())
+                .min_by(|a, b| p.distance_squared(a.1).total_cmp(&p.distance_squared(b.1)))?;
+            Some(Command::Attack {
+                regiment: r.handle,
+                target: nearest.0,
+            })
+        }));
+        if let Some(first) = climb.first() {
+            let pieces: Vec<_> = (all.iter())
+                .filter(|s| s.owner == struck.owner && at(s).distance(middle) < STORM_TILES)
+                .filter(|s| self.world.climb_check(first.handle, s.handle).is_ok())
+                .map(|s| (s.handle, at(&s)))
+                .collect();
+            let men: Vec<_> = (climb.iter())
+                .map(|r| (r.handle, from_fx_vec(r.position)))
+                .collect();
+            let over = towers.len().min(1) * gc_sim::siege_kit::TOWER_REGIMENTS as usize;
+            orders.extend(
+                (ladders((wall, middle), &pieces, &men, over).into_iter()).map(
+                    |(regiment, structure)| Command::Climb {
+                        regiment,
+                        structure,
+                    },
+                ),
+            );
+        }
+        orders
     }
 
     /// The line under the cursor over an enemy wall with regiments
@@ -1346,7 +1416,7 @@ impl Running {
             return Some("Right-click to attack the wall".into());
         }
         if climbers > 0 {
-            return Some("Right-click to climb the wall on ladders (Ctrl: attack it)".into());
+            return Some("Right-click to storm the wall on ladders (Ctrl: attack it)".into());
         }
         Some(
             match why? {
@@ -1781,6 +1851,45 @@ fn mend_why(why: Refusal) -> &'static str {
     }
 }
 
+/// How far along a wall from the piece clicked a storm spreads, in tiles.
+const STORM_TILES: f32 = 24.0;
+/// How far apart along a wall regiments put up their ladders, in tiles.
+const LADDERS_APART: f32 = 5.0;
+
+/// Where each of `men` (with where they stand) climbs a wall: `over` of them
+/// at the piece `clicked`, by a siege tower, and the rest one each at it and
+/// at the `pieces` nearest it, [`LADDERS_APART`]. Each spot takes whoever
+/// is nearest it; with more regiments than spots, they go up behind others.
+fn ladders<R: Copy, S: Copy>(
+    clicked: (S, Vec2),
+    pieces: &[(S, Vec2)],
+    men: &[(R, Vec2)],
+    over: usize,
+) -> Vec<(R, S)> {
+    let mut near: Vec<_> = pieces.to_vec();
+    let gap = |p: Vec2| p.distance_squared(clicked.1);
+    near.sort_by(|a, b| gap(a.1).total_cmp(&gap(b.1)));
+    let mut spots = vec![clicked];
+    for &p in &near {
+        if spots.iter().all(|s| s.1.distance(p.1) >= LADDERS_APART) {
+            spots.push(p);
+        }
+    }
+    let mut left = men.to_vec();
+    // The tower has its spot to itself, while there are others.
+    let ladders = &spots[usize::from(over > 0 && spots.len() > 1)..];
+    let order = std::iter::repeat_n(clicked, over).chain(ladders.iter().copied().cycle());
+    let mut out = Vec::with_capacity(men.len());
+    for spot in order.take(men.len()) {
+        let to = |m: &(R, Vec2)| m.1.distance_squared(spot.1);
+        let next = (0..left.len()).min_by(|&a, &b| to(&left[a]).total_cmp(&to(&left[b])));
+        if let Some(k) = next {
+            out.push((left.swap_remove(k).0, spot.0));
+        }
+    }
+    out
+}
+
 /// Of the `selected` regiments, how many `check` lets man a wall, and
 /// if none can, why: the first refusal given by a regiment that can man
 /// walls at all (`Refusal::Unknown` means it can't, or not that wall).
@@ -1803,6 +1912,29 @@ fn man_verdict<T: Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_storm_puts_its_ladders_side_by_side() {
+        let wall: Vec<_> = (0..40).map(|x| (x, Vec2::new(x as f32, 10.0))).collect();
+        let men: Vec<_> = (0..4)
+            .map(|k| (k, Vec2::new(10.0 + 6.0 * k as f32, 0.0)))
+            .collect();
+        let mut up = ladders(wall[20], &wall, &men, 0);
+        up.sort();
+        let spots: Vec<_> = up.iter().map(|u| u.1).collect();
+        for (k, a) in spots.iter().enumerate() {
+            assert!(
+                spots[k + 1..].iter().all(|b| a.abs_diff(*b) >= 5),
+                "{spots:?}"
+            );
+        }
+        assert!(spots.contains(&20));
+        // Two over the tower at the piece clicked, the rest on ladders.
+        let up = ladders(wall[20], &wall, &men, 2);
+        assert_eq!(up.iter().filter(|u| u.1 == 20).count(), 2);
+        // A wall one piece long: they go up one behind another.
+        assert_eq!(ladders(wall[0], &wall[..1], &men, 0).len(), 4);
+    }
 
     #[test]
     fn manning_goes_to_those_who_can_and_names_the_refusal() {

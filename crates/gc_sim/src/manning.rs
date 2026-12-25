@@ -233,6 +233,24 @@ impl Manning {
         })
     }
 
+    /// Each regiment slot up on a walkway, with the pieces it holds and how
+    /// many of its soldiers stand on each.
+    pub(crate) fn holding<'a>(
+        &'a self,
+        regs: &'a Regiments,
+    ) -> impl Iterator<Item = (usize, impl Iterator<Item = (StructureHandle, u16)> + 'a)> + 'a {
+        let up = self.holds.iter().filter(|o| o.phase == Phase::Holding);
+        up.filter_map(|o| {
+            let r = regs.resolve(o.regiment)?;
+            let pieces = o.tiles[..usize::from(o.held)].iter().enumerate();
+            let models = regs.models[r];
+            Some((
+                r,
+                pieces.map(move |(f, &t)| (t, on_piece(o, f, models) as u16)),
+            ))
+        })
+    }
+
     /// The tiles regiment `h` holds, if it is on a wall.
     pub(crate) fn tiles_of(&self, h: RegimentHandle) -> &[StructureHandle] {
         self.holds

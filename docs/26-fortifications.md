@@ -108,6 +108,14 @@ Each answer is told to the screen as `Event::Twist` (the wall, the twist, and th
 - **Piece by piece.** Where an enemy holds the next piece they fight him end on, up to 4 wide, at full strength (the ladder's penalties are for the ladder's head only). Every 5 seconds the side having clearly the worse of it gives up a piece. A regiment pushed off its last piece comes down inside, in disorder. The defenders at a ladder's head give ground the same way.
 - **The gate from inside.** Six unfought seconds on the wall by a gate, or on its gatehouse, and it is winched open to everyone, whatever its owner set. It is the owner's again as soon as they are off it, or once any of the owner's side is there too.
 
+### Under the wall
+
+*Built 2026-12-25 (Mario: "Revamp the fortification and siege mode to be broadly improved"). Code: `gc_sim::drops`, `gc_sim::manning::along`, and the storm order in `gc_game::conquest_card`.*
+
+- **Stones and oil.** Every 4 seconds a regiment holding a stretch of wall, on either side, throws down on the enemy regiment most of its men stand over, within 2 tiles of the wall: one stone a man there, 4 hit points each. They fall as a blast does: a packed block is hurt more, a shield wall turns none, a ram takes them in full. Whoever has climbed onto the wall is fought, not stoned. All factions and all walls and gatehouses alike; an empty wall throws nothing.
+- **Going to meet them.** A melee regiment on its own side's wall, with nobody climbing its own stretch, goes along by itself to the nearest place enemies climb or stand that no friendly foot holds. Told to **Hold** (`S`) it stays where it is, so keep a regiment on Hold by the gate. Shooters stay put.
+- **One order storms a wall.** Right-click an enemy's raised wall with several regiments: each foot regiment gets its own ladder, side by side, two go over a siege tower docked there, archers shoot those on the wall, and the rest lay siege to it. `Ctrl` + right-click has everyone strike the wall, as before.
+
 ### Walls weaken in steps
 
 | Hit points left | Step | What it does |
@@ -149,6 +157,7 @@ In a Siege, from Veteran up:
 - **Small raid.** Two or three regiments up ladders still meet the defenders at the ladder's head at half strength, so a manned stone wall holds. An unmanned one no longer does: six seconds by the gate and the rest of the army walks in. Keep someone on the wall by every gate.
 - **Large army.** Attack in several places: a regiment up at one end draws defenders along the wall from the others, and a stretch taken lets the next regiments up the stairs behind them. Rams and climbers at one gate work together.
 - **Biggest units.** The Broodmother Bulk (2.7 tiles) and every heavy or engine never use a gap. They need two or three tiles of breach side by side, a gate, or an earth ramp.
+- **At the foot of a held wall.** Swordsmen hacking at a wall with men on it are stoned as long as they stay, so shoot the men off first, bring a ram (which shrugs most of it off) or go up. A raiding party of one regiment gets nowhere; a large army storms on a wide front, one ladder a regiment, so that the garrison can't meet them all. A garrison smaller than its wall follows the ladders, and a feint at one end draws it: Hold keeps a regiment by the gate.
 - **Breaches.** A gap passes a regiment in single file, so a spear line behind it holds many times its number. Defenders plug it with a spear line on Hold, throw up a barricade behind it for the archers, and send workers to patch it: slow under fire, but 10% of the wall's hit points is enough to shut it.
 - **Traffic.** Both sides may use a gap: the defender's own foot sally through it too. A regiment on the wall doesn't block the ground below.
 - **Falling back in good order.** Engaged regiments leave with a loss of time but not of order. The enemy can follow through the open gate if he is close behind, so go early.

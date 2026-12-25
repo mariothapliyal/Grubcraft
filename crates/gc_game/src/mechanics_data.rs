@@ -162,6 +162,20 @@ fn walls_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Stones",
+        format!(
+            "Every {} s, {} damage a man, on the enemies most of them stand over",
+            gc_sim::drops::DROP_TICKS / gc_sim::TICKS_PER_SECOND,
+            gc_sim::drops::DROP_HP
+        ),
+    );
+    fact(
+        &mut f,
+        "Going along",
+        "Foot on a wall go by themselves to where it is climbed. On Hold they stay put",
+    );
+    fact(
+        &mut f,
         "Two ranks",
         "On level 3 walls and gatehouses: melee in front, shooters behind",
     );
@@ -174,8 +188,9 @@ fn walls_entry() -> GuideEntry {
         "Holding a wall",
         "Rule, Conquest",
         "core",
-        "Foot that climb your wall fight along it and can winch your gate open, so keep men on \
-         the wall by every gate. A wall fails in steps. Plug a gap with spears on Hold and a \
+        "Men on a wall drop stones on whoever hacks at its foot, and go along it to meet a \
+         climb. Foot that climb your wall fight along it and can winch your gate open, so keep \
+         men on the wall by every gate. A wall fails in steps. Plug a gap with spears on Hold and a \
          barricade behind them for archers. When a wall is lost, fall back: the gate shuts \
          behind the last man.",
         f,
