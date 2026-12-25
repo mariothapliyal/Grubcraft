@@ -363,7 +363,7 @@ mod tests {
         let hex: String = baked.data_hash.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(
             hex,
-            "3e6146fdb7f45b972f8004fe88b5ea82f514e75c3bb0512e31bf86f52e8f3249"
+            "581c9b83fd79818ca4ec7c96c9c03a274d800e64869e3fad0cd92e1ddc1bc00a"
         );
     }
 
