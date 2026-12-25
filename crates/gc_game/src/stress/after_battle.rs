@@ -325,9 +325,19 @@ fn scroll(
             s.tick <= source.ticks && on(s.at.x) && on(s.at.y)
         }),
     );
+    // By their first blow: of two fought at once, the first to begin may be
+    // the last to reach its worst, the moment that is pictured.
+    let battles = chronicle.biggest_battles();
+    let began_at: Vec<u32> = (shots.iter())
+        .filter_map(|s| {
+            (battles.iter())
+                .find(|b| b.fury.tick == s.tick && b.fury.at == s.at)
+                .map(|b| b.first)
+        })
+        .collect();
     report.check(
         "battles are told in the order they were fought",
-        shots.windows(2).all(|w| w[0].tick <= w[1].tick),
+        began_at.len() + 1 == shots.len() && began_at.is_sorted(),
     );
     let began = Instant::now();
     let mut sheet = gc_scroll::Scroll::new(&tale);
