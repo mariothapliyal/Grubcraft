@@ -72,7 +72,7 @@ impl Ice {
     }
 
     /// Whether `(x, y)` is a tile of deep river that can freeze.
-    pub(crate) fn freezes(&self, x: i32, y: i32) -> bool {
+    pub fn freezes(&self, x: i32, y: i32) -> bool {
         self.tiles.binary_search(&(y, x)).is_ok()
     }
 

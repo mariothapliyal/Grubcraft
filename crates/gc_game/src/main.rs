@@ -1967,8 +1967,8 @@ impl Running {
         let terrain = world.terrain();
         let (decks, hm) = (&self.decks, &self.heightmap);
         let (dams, ditches) = (&self.dam_layout, &self.ditches);
-        let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y);
         let standing = standing!(self);
+        let wet = |p: Vec2| hm.water_at(p.x, p.y) > hm.height_at(p.x, p.y) && !standing.on_ice(p);
         let deck = |p: Vec2| {
             if !terrain.on_deck(fx_vec(p)) {
                 // On an earth bank, down in a ditch, on a frozen river or
@@ -1983,9 +1983,8 @@ impl Running {
             // A dam's walkway stands on the river line plane the dam is
             // drawn on (the surface), not the deck height of a bridge.
             if dams.has_at(p) {
-                let up = hm.surface_at(p.x, p.y) - standing.base(p);
                 return puppets::Footing {
-                    lift: dam_kit::DAM_TOP + up,
+                    lift: dam_kit::DAM_TOP + standing.plane_lift(p),
                     ..puppets::Footing::ground(p)
                 };
             }
@@ -2312,8 +2311,9 @@ impl Running {
                 if self.menu.settings().high_contrast_banners {
                     push_edges(&mut self.instances, mid, facing, size, lift);
                 }
+                // (Its block lies over the banks of a ditch or a low river.)
                 for mark in &mut self.instances[first..] {
-                    mark.lift += raised;
+                    mark.lift += raised.max(0.0);
                 }
                 // Keep the puppets marching (and falling) out of sight.
                 self.puppets.update_on(
@@ -3356,7 +3356,7 @@ impl Running {
         if fx_speed > 0.0 {
             let (reveal, fog) = (self.reveal_all, &self.fog);
             let fire_dt = dt.as_secs_f32() * fx_speed;
-            let t = self.world.terrain();
+            let standing = standing!(self);
             for p in self.world.flood().rivers().jam_fires() {
                 let at = from_fx_vec(p);
                 if at.distance_squared(view_focus) > view_distance * view_distance
@@ -3364,7 +3364,7 @@ impl Running {
                 {
                     continue;
                 }
-                let water = river_debris::surface(heightmap, t, p);
+                let water = standing.water_surface(at);
                 self.effects
                     .blaze(glam::Vec3::new(at.x, water, at.y), 1.6, fire_dt);
             }

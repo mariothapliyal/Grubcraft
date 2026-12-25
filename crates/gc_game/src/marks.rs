@@ -31,7 +31,8 @@ impl Running {
         let terrain = self.world.terrain();
         let in_wood = |p| terrain.cover(p) == gc_sim::Cover::Wood;
         let heightmap = &self.heightmap;
-        // Arrows that come down in the water are lost, and so are those that
+        // Arrows that come down in the water are lost (or on its ice, which
+        // goes at the thaw from under them), and so are those that
         // land on a building (the picture has no roof or wall to stick them
         // in, and a shaft showing through a wall would look wrong).
         // Only buildings the viewer is shown, so arrows don't trace hidden
@@ -41,8 +42,8 @@ impl Running {
         let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
         let dry = |p: Vec2| {
             let ground = heightmap.height_at(p.x, p.y);
-            let borne = ground >= heightmap.water_at(p.x, p.y) || standing.on_ice(p);
-            (borne && !buildings::covers(world, shown, p)).then(|| standing.height(p))
+            (ground >= heightmap.water_at(p.x, p.y) && !buildings::covers(world, shown, p))
+                .then(|| standing.height(p))
         };
         // Where each volley came from, as the arrows in the air are drawn, so
         // they come down where they were seen to. One pass over the volleys

@@ -143,7 +143,7 @@ With `GC_REAL=1`, on High and Ultra, the ground no longer paints the water into 
 
 - **Rivers** (`gc_game/src/river_watch.rs`, `RiverPicture`): ten times a second it reads how each river tile stands over or under its line, and sends what changed. A river below a closed dam is drawn low, with its bed and banks bare, and fills again when the spillway opens.
 - **Thick ice** grows over the deep river and its fords in about three seconds once it bears troops, and goes the same way. A match joined in a hard winter starts frozen. A hole is ragged, with plates of ice afloat in it, and shows only once the viewer has the tile in sight, so it doesn't tell of an army in the fog.
-- **On the ice** men, the fallen, arrows, marks, banners and standards are drawn at the ice's height (`ice_over`), on frozen fords as well as on the deep river. In a hole they are in the water.
+- **On the ice** men, the fallen, marks, banners and standards are drawn at the ice's height, on frozen fords and, once it is thick, on the deep river. In a hole they are in the water, and in a low river they wade where it is drawn. One place works out every such height, on a deck, bank, ditch, ice or water: `standing.rs`.
 - The lower tiers and the old look don't draw low water or thick ice: a bared bed is shown under the river's usual water there.
 
 ### Ditches: the ground cut under moats (`ground_cut.rs`)

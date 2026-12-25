@@ -68,13 +68,28 @@ impl Standing<'_> {
         }
     }
 
-    /// Whether what stands at `p` is on a river's ice (or on ground of a
-    /// frozen map), not in the water or a hole.
+    /// How high the water at `p` is drawn, or would be over dry ground.
+    pub fn water_surface(&self, p: Vec2) -> f32 {
+        let (_, line, [up, low]) = self.water(p);
+        line + up - low
+    }
+
+    /// How far over the renderer's base the water line plane there is that
+    /// it draws a dam on (or the ground, where that is higher).
+    pub fn plane_lift(&self, p: Vec2) -> f32 {
+        let (bed, line, [up, _]) = self.water(p);
+        bed.max(line + up) - bed.max(line + up - WADING)
+    }
+
+    /// Whether what stands at `p` is on ice that bears it (or on ground of a
+    /// frozen map), not in the water or a hole: shallows freeze at once, a
+    /// deep river only once its ice is thick.
     pub fn on_ice(&self, p: Vec2) -> bool {
         let tile = p.floor().as_ivec2();
-        let terrain = self.world.terrain();
+        let (terrain, ice) = (self.world.terrain(), self.world.flood().ice());
         terrain.frozen()
-            && !self.world.flood().ice().broken(tile.x, tile.y)
+            && (!ice.freezes(tile.x, tile.y) || ice.bears(tile.x, tile.y))
+            && !ice.broken(tile.x, tile.y)
             && !terrain.on_deck(fx_vec(p))
     }
 
@@ -147,10 +162,18 @@ mod tests {
             assert_eq!(s.base(DEEP), line - WADING);
             assert_eq!((s.lift(DEEP), s.lift(LAND)), (0.0, 0.0));
         });
+        let mut thin = false;
         while !w.flood().ice().thick() {
             assert!(w.tick_count() < WINTER, "never froze");
             w.tick(&[]);
+            if w.terrain().frozen() && !w.flood().ice().thick() && !thin {
+                thin = true;
+                standing(&land, &w, |s| {
+                    assert!(!s.on_ice(DEEP), "thin ice bears none");
+                });
+            }
         }
+        assert!(thin);
         standing(&land, &w, |s| {
             assert!(s.on_ice(DEEP));
             assert!((s.height(DEEP) - line).abs() < 0.01, "{}", s.height(DEEP));
