@@ -214,12 +214,12 @@ fn kept(kind: u8, role: Role) -> Vec<(Thing, f32, Spot)> {
             (Grave(1), 0.55, back(0.9, 0.9)),
         ],
         (LAND_CHOIR, _) => vec![
-            (Shard(0), 10.0, front(-1.15, 0.8)),
-            (Shard(1), 7.2, front(-1.0, 1.2)),
-            (Shard(2), 5.2, front(-1.3, 1.3)),
-            (Shard(1), 8.8, back(1.0, 0.9)),
-            (Shard(0), 6.0, back(0.75, 1.2)),
-            (Shard(2), 7.6, back(-0.9, 0.8)),
+            (Shard(0), 6.2, front(-1.15, 0.8)),
+            (Shard(1), 4.5, front(-1.0, 1.2)),
+            (Shard(2), 3.2, front(-1.3, 1.3)),
+            (Shard(1), 5.5, back(1.0, 0.9)),
+            (Shard(0), 3.7, back(0.75, 1.2)),
+            (Shard(2), 4.7, back(-0.9, 0.8)),
         ],
         _ => Vec::new(),
     }
@@ -301,7 +301,7 @@ pub fn at_edge(tile: (i32, i32), kind: u8, cover: f32, out: Vec2) -> Option<Plac
     }
     let (thing, scale) = match kind {
         LAND_BROOD => (Thing::Scenery(Model::Glowcap), 1.9),
-        LAND_CHOIR => (Thing::Shard((own(2) * 2.99) as u8), 6.5),
+        LAND_CHOIR => (Thing::Shard((own(2) * 2.99) as u8), 5.0),
         LAND_CONCORD if own(2) < 0.6 => (Thing::Headstone, 1.2),
         LAND_CONCORD => (Thing::Scenery(Model::BoneRibs), 0.85),
         LAND_CLANS => (Thing::Scenery(Model::WattleFence), 0.8),

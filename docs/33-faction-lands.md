@@ -28,6 +28,9 @@ and, a few times a second, fills a grid for the renderer, four bytes a tile:
 | B | distance to the nearest source in quarter tiles, up to 63.75 |
 | A | how much of that yard the tile is, or how far abandoned land has withered |
 
+Whatever reads the green byte for whose land it is must mask it with 7
+(`& 7u`): the yard lies in the bits above.
+
 The land is not a ring round each building. It spreads from tile to tile
 (`land::spread`), spending a source's reach on the ground it crosses, and the
 ground costs more in some patches than in others, the same every match. So the
