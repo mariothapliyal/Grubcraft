@@ -675,7 +675,7 @@ impl Rivers<'_> {
             })
         };
         if self.mirrored && meets(&course) {
-            course = drained.clone();
+            course.clone_from(&drained);
             loops = course::wander(&mut course, course::ROUNDS / 3, &width_at, &free);
             if meets(&course) {
                 (course, loops) = (drained, Vec::new());

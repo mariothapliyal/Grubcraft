@@ -185,16 +185,14 @@ impl Captain {
                 }
             }
             // Nobody comes on, nobody fights: over in the end.
-            let standoff = self.river.is_some()
-                && !self.crossing
-                && !crest
-                && quiet
-                && !watching
-                && self.onlooking.is_none();
+            // Floods and crossings called off again count as well.
+            let wading = ours.iter().any(|r| ctx.terrain.water(r.pos));
+            let standoff =
+                self.river.is_some() && quiet && !wading && !watching && self.onlooking.is_none();
             let since = standoff.then(|| self.river_quiet_since.unwrap_or(now));
             self.river_quiet_since = since;
             let tired = site::RIVER_TIRED * if margin < 0.0 { 1.5 } else { 1.0 };
-            if since.is_some_and(|s| (now - s) as f32 / TICKS > tired) {
+            if !self.crossing && !crest && since.is_some_and(|s| (now - s) as f32 / TICKS > tired) {
                 self.crossing = true;
                 self.baiting = false;
                 // One that expects to lose has waited long enough for them.
@@ -208,8 +206,12 @@ impl Captain {
             // Behind water it waits for them; while its champion fights it
             // watches; whatever the plan.
             let halted = behind_water || watching;
+            // Whatever the odds, never halting in the river on its way over.
+            let midstream = self.crossing && wading;
             let advance = if halted {
                 false
+            } else if midstream {
+                true
             } else if only_archers || self.pouncing || self.bridgehead.is_some() {
                 // Falling on two sides at grips, or going over to the far
                 // bank: whatever the odds.
@@ -251,7 +253,8 @@ impl Captain {
                             "Tired of waiting",
                         );
                     }
-                    !halted && (only_archers || self.pouncing || self.bridgehead.is_some())
+                    !halted
+                        && (midstream || only_archers || self.pouncing || self.bridgehead.is_some())
                 }
                 _ => advance,
             };

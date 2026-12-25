@@ -201,8 +201,11 @@ fn a_far_river_is_marched_up_to_and_then_waited_at() {
     assert!(!look(&mut c, &far));
     let near = field(Vec2::new(128.0, 160.0), enemy);
     assert!(look(&mut c, &near), "it walks into the river");
+    assert_eq!(c.posture, Posture::Hold);
+    assert!(c.anchor.distance(Vec2::new(128.0, 160.0)) < 5.0);
     // Once over a river it chose to cross, it waits at the next one.
     c.crossing = true;
+    c.posture = Posture::Advance;
     let over = field(Vec2::new(128.0, 105.0), enemy);
     look(&mut c, &over);
     assert!(!c.crossing);
@@ -436,6 +439,37 @@ fn the_line_does_not_stand_below_an_enemys_loaded_dam() {
         c.choose_ground(&mut ctx, &ours, &fighting);
         assert_eq!(low(c.anchor), !threatened, "{}", c.anchor);
     }
+}
+
+#[test]
+fn a_line_halfway_over_a_river_never_halts_in_it() {
+    let mut view = field(Vec2::new(128.0, 120.0), Vec2::new(128.0, 70.0));
+    view.tick = 60 * TICKS_PER_SECOND;
+    let (ours, theirs) = sides(&view);
+    let mut mind = Mind::new();
+    mind.terrain = river_across();
+    let mut c = Captain::new();
+    c.started = true;
+    c.posture = Posture::Hold;
+    c.river = Some(ground::Crossing {
+        near: 0.0,
+        far: 10.0,
+    });
+    // The attack that sent it over is called off while it wades.
+    c.press(true);
+    c.press(false);
+    c.called_back(&mut mind.ctx(&view), &ours);
+    assert!(c.crossing);
+    // Nor does expecting to lose stop it.
+    c.estimate = Some(Estimate {
+        margin: 2.0 * LOSING,
+        ours_break: 0.0,
+        theirs_break: 0.0,
+        ours_lost: 0.0,
+        theirs_lost: 0.0,
+    });
+    c.choose_posture(&mut mind.ctx(&view), &ours, &theirs);
+    assert_eq!(c.posture, Posture::Advance);
 }
 
 #[test]

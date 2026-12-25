@@ -39,6 +39,15 @@ impl Captain {
         {
             self.crossing = false;
         }
+        // Come up to a river on the march: halt here and wait, with its
+        // patience new.
+        if river.is_some() && self.posture == Posture::Advance && !self.crossing && !self.pressing {
+            self.posture = Posture::Hold;
+            self.posture_since = now;
+            self.standoff_since = now;
+            self.anchor = t.clamp(line, 4.0);
+            self.leave_cover();
+        }
         if river.is_some() != self.river.is_some() && !self.crossing {
             let note = if river.is_some() {
                 "Water between us: waiting for them to cross"
@@ -433,7 +442,12 @@ impl Captain {
     /// over, it finishes the crossing rather than halting in the water.
     /// Weighed before the posture, so the line never holds in the river.
     pub(super) fn called_back(&mut self, ctx: &mut Ctx, ours: &[&Seen]) {
-        let Some((b, _)) = self.bridgehead.filter(|_| !self.crossing) else {
+        if self.crossing {
+            return;
+        }
+        let Some((b, _)) = self.bridgehead else {
+            // Going straight over, with some in the river.
+            self.crossing = self.river.is_some() && ours.iter().any(|r| ctx.terrain.water(r.pos));
             return;
         };
         let (wading, across) = begun(ctx.terrain, ours, b);
@@ -450,6 +464,7 @@ impl Captain {
     fn call_off_crossing(&mut self, ctx: &mut Ctx, ours: &[&Seen], note: &str) {
         let t = ctx.terrain;
         self.bridgehead = None;
+        self.landed_since = None;
         // Only a crossing it chose itself is called off: one sent to
         // attack still presses on (see `press`), or it would halt at
         // the bank for good.
@@ -483,7 +498,6 @@ impl Captain {
         if !wading
             && across == 0
             && !self.pressing
-            && !self.tired_of_crests(ctx.view.tick)
             && let Some(c) = self.crest_on(ctx, ours, exit, self.shut_reach())
         {
             let note = crest_note(c, ctx.view.tick);
@@ -508,9 +522,11 @@ impl Captain {
             self.call_off_crossing(ctx, ours, &format!("{cause}: {then}"));
             return;
         }
-        // Some stand at the bridgehead and nobody comes after them (the rest
-        // may be over as well, round a loop of the river): long enough.
-        let landed = !wading && ours.iter().any(|r| r.pos.distance(b) < LANDED);
+        // Most stand about the bridgehead and nobody is in the water: they
+        // are over, though a loop of the river may lie between them.
+        let about = self.line_width * 0.5 + LANDED;
+        let near = ours.iter().filter(|r| r.pos.distance(b) < about).count();
+        let landed = !wading && near * 2 >= ours.len();
         let now = ctx.view.tick;
         self.landed_since = landed.then(|| self.landed_since.unwrap_or(now));
         let settled = (self.landed_since).is_some_and(|s| (now - s) as f32 / TICKS > LANDED_WAIT);
@@ -574,10 +590,10 @@ fn crest_note(c: &crate::river::Crest, now: u32) -> String {
 /// How long floods hold it behind the water at most, seconds: longer than
 /// a crest takes to pass.
 const CREST_PATIENCE: f32 = 90.0;
-/// A regiment this near the bridgehead has landed, tiles; and with some
-/// landed and nobody in the water for this long, seconds, the crossing is
-/// done.
-const LANDED: f32 = 8.0;
+/// A regiment this far beyond the line's ends has landed, tiles; and with
+/// most landed and nobody in the water for this long, seconds, the
+/// crossing is done.
+const LANDED: f32 = 10.0;
 const LANDED_WAIT: f32 = 30.0;
 
 /// The least distance from where a crossing comes out that a shut ford
