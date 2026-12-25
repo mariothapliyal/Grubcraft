@@ -24,7 +24,7 @@ use crate::terrain::Terrain;
 pub(crate) const FLEE: u8 = u8::MAX;
 /// How far a regiment caught in burning woods marches away from the fire,
 /// in tiles.
-pub(crate) const FLEE_FIRE: f32 = 8.0;
+const FLEE_FIRE: f32 = 8.0;
 
 /// How far from a ford's tiles a regiment is clear of it.
 const CLEAR_OF_FORD: f32 = 2.5;
