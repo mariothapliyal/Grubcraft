@@ -413,8 +413,8 @@ impl Running {
         let Some(structures) = self.world.structures() else {
             return;
         };
-        let hm = &self.heightmap;
-        let ground = |x, z| hm.drawn_height(x, z);
+        let standing = standing!(self);
+        let ground = |x, z| standing.base(Vec2::new(x, z));
         let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
         for s in structures.iter().filter(|s| shown(s)) {
             let Some(stats) = self.buildings.stats.get(usize::from(s.building)) else {
@@ -492,9 +492,9 @@ impl Running {
         let (Some(art), Some(structures)) = (&mut self.art, self.world.structures()) else {
             return;
         };
-        let hm = &self.heightmap;
         // As the skinning shader clamps it, so the lift lands where meant.
-        let ground = |x, z| hm.drawn_height(x, z);
+        let standing = standing!(self);
+        let ground = |x, z| standing.base(Vec2::new(x, z));
         let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
         let time = self.puppets.time();
         self.gate_swings.update(structures.iter(), time);

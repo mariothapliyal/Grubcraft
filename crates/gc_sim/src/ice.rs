@@ -72,12 +72,17 @@ impl Ice {
     }
 
     /// Whether `(x, y)` is a tile of deep river that can freeze.
-    pub(crate) fn freezes(&self, x: i32, y: i32) -> bool {
+    pub fn freezes(&self, x: i32, y: i32) -> bool {
         self.tiles.binary_search(&(y, x)).is_ok()
     }
 
     fn hole(&self, x: i32, y: i32) -> Option<usize> {
         (self.holes).binary_search_by(|h| h.0.cmp(&(y, x))).ok()
+    }
+
+    /// Whether a hole is broken in it at tile `(x, y)` now.
+    pub fn broken(&self, x: i32, y: i32) -> bool {
+        self.hole(x, y).is_some()
     }
 
     /// The holes broken in it now, as `(x, y)`.

@@ -2034,7 +2034,7 @@ impl Renderer {
             Ok(mut w) => {
                 if let Some(ground) = &self.water_ground {
                     w.set_map(&self.device, &self.queue, ground);
-                    w.catch_up(&self.queue, &self.water_said);
+                    w.catch_up(&self.water_said);
                 }
                 self.water = Some(w);
             }
@@ -2047,7 +2047,7 @@ impl Renderer {
     pub fn set_river_low(&mut self, values: Option<&[u8]>) {
         self.water_said.low = values.map(<[u8]>::to_vec);
         if let Some(w) = &mut self.water {
-            w.set_low(&self.queue, values);
+            w.set_low(values);
         }
     }
 
@@ -2055,7 +2055,7 @@ impl Renderer {
     pub fn set_water_tiles(&mut self, tiles: Option<&[WaterTile]>) {
         self.water_said.tiles = tiles.map(<[WaterTile]>::to_vec);
         if let Some(w) = &mut self.water {
-            w.set_tiles(&self.queue, tiles);
+            w.set_tiles(tiles);
         }
     }
 
@@ -2066,7 +2066,7 @@ impl Renderer {
         }
         self.water_said.channels = channels.to_vec();
         if let Some(w) = &mut self.water {
-            w.set_channels(&self.queue, channels);
+            w.set_channels(channels);
         }
     }
 
@@ -3373,7 +3373,7 @@ impl Renderer {
         if let Some(w) = &mut self.water
             && (values.is_some() || terrain.rivered)
         {
-            w.set_rise(&self.queue, values);
+            w.set_rise(values);
         }
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
