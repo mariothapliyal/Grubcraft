@@ -100,7 +100,7 @@ fn moat_scene() {
             .expect("built by every faction") as u16
     };
     let (moat, bank) = (built(Role::Channel), built(Role::Bank));
-    let (wall, gate) = (kit.wall.expect("a wall"), kit.gate.expect("a gate"));
+    let wall = kit.wall.expect("a wall");
     let heavy = (0..real.data.conquest_units.len())
         .find(|&u| {
             real.data.conquest_units[u].faction() == faction
@@ -125,10 +125,13 @@ fn moat_scene() {
         let t = world.tick_count();
         let mut out = Vec::new();
         if t == 2 {
-            out.push(order(Command::SpawnStructure {
-                building: gate,
-                tile: (GATE.0 as i16, GATE.1 as i16),
-                turn: 0,
+            // (The Choir builds none.)
+            out.extend(kit.gate.map(|building| {
+                order(Command::SpawnStructure {
+                    building,
+                    tile: (GATE.0 as i16, GATE.1 as i16),
+                    turn: 0,
+                })
             }));
             out.extend((0..8).map(|k| set_down(kit.worker, (50, 104 + 3 * k))));
         }

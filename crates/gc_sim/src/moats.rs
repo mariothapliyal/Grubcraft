@@ -3,7 +3,9 @@
 //! workers. A finished tile **fills** once water reaches it: from a river or
 //! a lake beside it, or from a full channel tile beside it (corner to
 //! corner too, whoever dug it). Nobody walks through a full one, so no
-//! ladder, ram or siege tower gets to the wall behind it.
+//! ladder, ram or siege tower gets to the wall behind it. The water is let
+//! in last: a tile beside one of its side's still to dig stays dry until
+//! that is dug, or the diggers would be cut off from it.
 //!
 //! An attacker gets over by:
 //!
@@ -85,6 +87,20 @@ impl Structures {
             .is_some_and(|s| self.stats_of(s).is_channel())
     }
 
+    /// Whether the dug channel tile `s`, not full yet, is kept dry for those
+    /// digging one beside it.
+    fn kept_dry(&self, s: usize) -> bool {
+        let [x, y, _, _] = self.footprint(s);
+        self.moat[s] & WET == 0
+            && (DIRS.iter()).any(|&(dx, dy)| {
+                self.walked_slot((x + dx, y + dy)).is_some_and(|t| {
+                    self.stats_of(t).is_channel()
+                        && !self.finished(t)
+                        && self.shares(self.owner_of(s), self.owner_of(t))
+                })
+            })
+    }
+
     /// The land the crossing of gate slot `g` covers a channel on.
     fn crossing(&self, g: usize) -> [i32; 4] {
         let [x, y, w, d] = self.footprint(g);
@@ -95,8 +111,9 @@ impl Structures {
     }
 
     /// Bring every channel to the water: `fed` says whether open water runs
-    /// into a channel on a tile, and `iced` whether ice on it bears foot. A channel full of water is shut to everyone, and an
-    /// iced one to the heavy loads.
+    /// into a channel on a tile, and `iced` whether ice on it bears foot. A
+    /// channel full of water is shut to everyone, and an iced one to the
+    /// heavy loads.
     fn fill(
         &mut self,
         fed: impl Fn(i32, i32) -> bool,
@@ -125,7 +142,7 @@ impl Structures {
         wet.resize(self.moat.len(), false);
         for &s in slots.iter() {
             let [x, y, _, _] = self.footprint(s);
-            if fed(x, y) {
+            if fed(x, y) && !self.kept_dry(s) {
                 wet[s] = true;
                 queue.push(s);
             }
@@ -135,7 +152,8 @@ impl Structures {
         while let Some(s) = queue.pop() {
             let [x, y, _, _] = self.footprint(s);
             for (dx, dy) in DIRS {
-                if let Some(t) = self.channel_at((x + dx, y + dy)).filter(|&t| !wet[t]) {
+                let next = self.channel_at((x + dx, y + dy));
+                if let Some(t) = next.filter(|&t| !wet[t] && !self.kept_dry(t)) {
                     wet[t] = true;
                     queue.push(t);
                 }
