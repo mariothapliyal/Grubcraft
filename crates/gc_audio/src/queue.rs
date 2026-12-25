@@ -54,7 +54,8 @@ pub enum Command {
 }
 
 impl Command {
-    fn pack(self) -> u64 {
+    /// The command as one word, as it sits in the queue and in a log.
+    pub fn pack(self) -> u64 {
         match self {
             Command::Play {
                 sound,
@@ -94,7 +95,7 @@ impl Command {
         }
     }
 
-    fn unpack(word: u64) -> Option<Command> {
+    pub fn unpack(word: u64) -> Option<Command> {
         let byte = |shift: u32| (word >> shift) as u8;
         Some(match byte(0) {
             1 => Command::Play {

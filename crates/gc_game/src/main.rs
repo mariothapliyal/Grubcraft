@@ -1869,6 +1869,9 @@ impl Running {
         }
         let dt = gap.min(Duration::from_millis(250));
         self.last_frame = now;
+        if let Some(sounds) = &mut self.sounds {
+            sounds.tick_clock(gap);
+        }
         // The screen's refresh rate, asked of the OS once a second (it is a
         // display mode query on a Mac), for the frame cap and the budget.
         if self

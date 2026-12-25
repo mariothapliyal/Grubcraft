@@ -721,7 +721,7 @@ pub struct Sounds {
     volumes: Volumes,
     /// The rules for unit voice lines, and the clock they run on.
     voice: VoiceGate,
-    epoch: Instant,
+    clock: f64,
     /// The music theme asked for (see [`SoundId::theme`]).
     theme: u8,
     /// The battle cries still sounding.
@@ -805,7 +805,12 @@ fn levels(master: u8, music: u8, muted: bool, music_on: bool) -> (f32, f32) {
 }
 
 /// Open the default output with the embedded sound bank.
+/// `GC_SOUND_LOG=PATH` (a dev knob, for films) writes the mixer's commands to
+/// PATH instead of playing them; see [`Audio::log`].
 fn open_audio() -> Result<Audio, gc_audio::AudioError> {
+    if let Ok(path) = std::env::var("GC_SOUND_LOG") {
+        return Audio::log(&path).map_err(|e| gc_audio::AudioError::Device(e.to_string()));
+    }
     Bank::parse(gc_art::sounds())
         .map_err(gc_audio::AudioError::from)
         .and_then(Audio::start)
@@ -834,7 +839,7 @@ impl Sounds {
                     music_on: true,
                     volumes,
                     voice: VoiceGate::default(),
-                    epoch: Instant::now(),
+                    clock: 0.0,
                     theme: SoundId::MENU_THEME,
                     cries: CryCap::default(),
                     duel_cried: None,
@@ -915,6 +920,14 @@ impl Sounds {
     /// (see [`air_of`]).
     pub fn sky(&mut self, rain: f32, gale: f32, muffle: f32) {
         (self.rain, self.gale, self.muffle) = (rain, gale, muffle);
+    }
+
+    /// A frame, `gap` after the last one, is about to be drawn. A film's
+    /// frames are further apart on the wall than in the film, so the voices
+    /// (and a log) go by this clock.
+    pub fn tick_clock(&mut self, gap: Duration) {
+        self.clock += gap.as_secs_f64();
+        self.audio.set_log_time(self.clock);
     }
 
     /// Whether a match is on screen. Called once a frame: the beds are
@@ -1033,7 +1046,7 @@ impl Sounds {
         self.hush = zoom_hush(listener.distance);
         self.crash *= CRASH_FADE;
         self.volleys(world, heard, &shown, &known, &sees);
-        let now = self.epoch.elapsed().as_secs_f32();
+        let now = self.clock as f32;
         self.regiments_told(world, heard, barks, (viewer, now), &shown, &voice);
         self.charges(world, heard, &shown, &voice);
         self.duel(world, heard, &shown, &voice);
@@ -1917,7 +1930,7 @@ impl Sounds {
     /// ([`VoiceLine::Order`]): centred, at most one line at a time, and not
     /// again soon after the last of its kind (see [`VoiceGate`]).
     pub fn acknowledge(&mut self, line: VoiceLine, faction: gc_ai::Faction) {
-        let now = self.epoch.elapsed().as_secs_f32();
+        let now = self.clock as f32;
         if let Some(take) = self.voice.admit(line, now, false) {
             let id = SoundId::voice(faction.index() as u8, line, take);
             self.emit(id, ACK_GAIN, 0.0, PRI_VOICE, 0.0, 1.0, 0.0);
