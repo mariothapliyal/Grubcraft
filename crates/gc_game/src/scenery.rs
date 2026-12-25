@@ -1551,6 +1551,13 @@ impl Placer<'_> {
         }
     }
 
+    /// The bushes of a wood without its trees.
+    fn undergrowth(&mut self, t: &Tile, rng: &mut Rng) {
+        self.cliff_rocks(t, true, rng);
+        let bushes = 1 + u32::from(rng.chance(0.3));
+        self.scatter(t, rng, t.set.bushes, bushes);
+    }
+
     fn tile(&mut self, t: &Tile, cover: u8, thicket: bool, clear: bool, rng: &mut Rng) {
         self.cliff_rocks(t, clear, rng);
         let set = t.set;
@@ -1690,11 +1697,15 @@ fn build_chunk(
                 Some(Habitat::Trail) => {}
                 Some(Habitat::GravelBar | Habitat::Beach) => placer.pebbles(&tile, &mut rng),
                 _ => {
-                    // A wood's glade grows tall grass: the rules still hide
-                    // men there, and slow them, as in the wood.
-                    let glade = clear[i] == Room::Glade && cover == Cover::Wood as u8;
-                    let cover = if glade { Cover::Grass as u8 } else { cover };
-                    placer.tile(&tile, cover, thicket, clear[i] > Room::Free, &mut rng);
+                    // The rules still have a wood in its glade: undergrowth
+                    // says so, and goes when the wood is cleared. (A thicket
+                    // nobody can enter keeps its firs.)
+                    let wood = cover == Cover::Wood as u8 && !thicket;
+                    if wood && clear[i] == Room::Glade {
+                        placer.undergrowth(&tile, &mut rng);
+                    } else {
+                        placer.tile(&tile, cover, thicket, clear[i] > Room::Free, &mut rng);
+                    }
                 }
             }
             if let Some(habitat) = habitat {

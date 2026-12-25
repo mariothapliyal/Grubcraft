@@ -192,8 +192,8 @@ impl Running {
             .collect();
         let stoneless = (self.art.as_ref()).is_none_or(|art| art.landmarks.shrine.is_none());
         // The Bloodseep's own model and its sparks (landmarks.rs) stand for
-        // the pillar.
-        let pillar = !self.own_seeps();
+        // the pillar, but for the Commander View, which has no sparks.
+        let pillar = self.commander || !self.own_seeps();
         let out = &mut self.instances;
         if self.world.titan().on() {
             for s in self.world.titan().seeps() {

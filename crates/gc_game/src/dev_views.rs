@@ -333,12 +333,17 @@ impl Running {
         let Some(Views { views, held, from }) = views() else {
             return;
         };
+        // (A named place lifts the fog of war: never against other people.)
+        if self.online.is_some() && views.iter().any(|v| v.place.is_some()) {
+            return;
+        }
         if self.stats.frames == 0 && views.iter().any(|v| v.place.is_some()) {
             for (name, at) in self.places() {
                 eprintln!("GC_VIEWS: {name} at {:.0},{:.0}", at.x, at.y);
             }
         }
         let frame = self.stats.frames.saturating_sub(*from);
+        let changes = self.stats.frames >= *from && frame.is_multiple_of(*held);
         let at = (frame / held) as usize;
         let view_at = |k: usize| {
             let View { numbers, place } = views.get(k)?;
@@ -389,7 +394,7 @@ impl Running {
             self.renderer.set_channels(&water);
         }
         // (A view that says nothing of the water leaves the match's own.)
-        if (rise, ice, low) != (0.0, 0.0, 0.0) && frame.is_multiple_of(*held) {
+        if (rise, ice, low) != (0.0, 0.0, 0.0) && changes {
             let n = (self.heightmap.tiles * self.heightmap.tiles) as usize;
             let level = |v: f32| (v > 0.0).then(|| vec![(v * 128.0) as u8; n]);
             self.renderer.set_river_water(level(rise).as_deref());
@@ -400,7 +405,7 @@ impl Running {
             };
             self.renderer.set_water_tiles(Some(&vec![ice; n]));
         }
-        if men != 0.0 && frame.is_multiple_of(*held) {
+        if men != 0.0 && changes {
             self.human_orders.push(gc_sim::PlayerCommand {
                 player: 0,
                 command: gc_sim::Command::SpawnRegiment {

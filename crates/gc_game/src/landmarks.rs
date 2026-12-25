@@ -11,6 +11,7 @@ use glam::{Vec2, Vec3};
 use std::sync::OnceLock;
 
 use crate::Running;
+use crate::buildings::node_fill;
 use crate::color_of;
 use crate::from_fx_vec;
 use crate::models::{self, Action, Pose};
@@ -124,8 +125,9 @@ pub enum Spill {
     /// A Tremor is coming: its seal comes up out of the ground, this many
     /// seconds ago.
     Rising(f32),
-    /// The Tremor broke it open, this many seconds ago.
-    Open(f32),
+    /// The Tremor broke it open this many seconds ago, and it is this full
+    /// ([`node_fill`]; 0 once dry).
+    Open(f32, f32),
 }
 
 /// How deep the seal starts under the ground (tiles), and the seconds it
@@ -134,17 +136,19 @@ const SEAL_DEEP: f32 = 1.7;
 const SEAL_RISES: f32 = 4.0;
 
 impl Spill {
-    /// Its glow's colour, how bright it is and how high it stands, at `time`.
+    /// Its glow's colour, how bright it is and how high it stands, at `time`
+    /// (in seconds of the match).
     fn look(self, time: f32) -> ([u8; 3], f32, f32) {
         match self {
             Spill::Rising(since) => {
                 let up = (since / SEAL_RISES).clamp(0.0, 1.0);
-                // It throbs faster as the minute runs out.
-                let rate = 2.0 + since * 0.12;
-                let lit = 0.6 + 0.4 * (time * rate).sin();
+                // It throbs faster as the minute runs out, from one beat in
+                // three seconds to three in two.
+                let lit = 0.6 + 0.4 * (since * (2.0 + since * 0.06)).sin();
                 (BEACON, lit, -SEAL_DEEP * (1.0 - up) * (1.0 - up))
             }
-            Spill::Open(_) => (SEEP_RED, 0.55 + 0.2 * (time * 1.9).sin(), 0.0),
+            Spill::Open(_, 0.0) => (COLD, 0.0, 0.0),
+            Spill::Open(_, full) => (SEEP_RED, full * (0.55 + 0.2 * (time * 1.9).sin()), 0.0),
         }
     }
 }
@@ -173,7 +177,7 @@ impl Running {
             let spill = if *rising {
                 Spill::Rising(time)
             } else {
-                Spill::Open(time)
+                Spill::Open(time, 1.0)
             };
             return titan.seeps().map(|s| (from_fx_vec(s.at), spill)).collect();
         }
@@ -183,7 +187,16 @@ impl Running {
         (titan.seeps().filter(|_| titan.on()))
             .filter_map(|s| {
                 let spill = match s.opened_at {
-                    Some(t) => Spill::Open(since(t)),
+                    Some(t) => {
+                        let mut nodes = self
+                            .world
+                            .economy()
+                            .into_iter()
+                            .flat_map(gc_sim::Economy::nodes);
+                        let node = nodes.find(|n| n.index == s.node);
+                        let full = node.filter(|n| n.left > 0).map_or(0.0, |n| node_fill(&n));
+                        Spill::Open(since(t), full)
+                    }
                     // (A hermit's word comes before the beacon: the ground
                     // stirs only from the beacon's minute on.)
                     None => {
@@ -225,12 +238,13 @@ impl Running {
                         fx.heave(foot, 2.4, dt);
                     }
                 }
-                Spill::Open(since) => {
+                Spill::Open(_, 0.0) => {}
+                Spill::Open(since, full) => {
                     if since < 1.5 {
                         fx.heave(foot, 3.0, dt * 2.0);
                     }
-                    fx.cinders(foot + Vec3::Y * 0.4, 0.9, 5.0 * dt);
-                    fx.hearth(foot + Vec3::Y * 0.4, 0.9, dt * 0.7);
+                    fx.cinders(foot + Vec3::Y * 0.4, 0.9, 5.0 * full * dt);
+                    fx.hearth(foot + Vec3::Y * 0.4, 0.9 * full, dt * 0.7);
                 }
             }
         }
@@ -295,11 +309,16 @@ impl Running {
         for (at, spill) in spills {
             let model = (marks.seeps).map(|[sealed, open]| match spill {
                 Spill::Rising(_) => sealed,
-                Spill::Open(_) => open,
+                Spill::Open(..) => open,
             });
+            let scale = match spill {
+                Spill::Rising(_) => 1.0,
+                Spill::Open(_, full) => full.max(0.55),
+            };
             let (colour, lit, lift) = spill.look(time);
             put(model, at, &|pose| SoldierInstance {
                 lift,
+                scale,
                 ..lit_instance(at, pose, colour, lit)
             });
         }
@@ -350,6 +369,24 @@ mod tests {
         assert_eq!(lift(0.0), -SEAL_DEEP);
         assert!(lift(1.0) < lift(2.0) && lift(2.0) < 0.0);
         assert_eq!((lift(SEAL_RISES), lift(50.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_seal_throbs_faster_but_never_flickers() {
+        let beat = |since: f32| {
+            let lit = |k: u32| Spill::Rising(since + k as f32 / 60.0).look(2000.0).1;
+            (0..60)
+                .map(|k| (lit(k + 1) - lit(k)).abs())
+                .fold(0.0, f32::max)
+        };
+        assert!(beat(50.0) > beat(1.0));
+        assert!(beat(59.0) < 0.07, "{}", beat(59.0));
+    }
+
+    #[test]
+    fn a_dry_bloodseep_is_dark() {
+        assert_eq!(Spill::Open(90.0, 0.0).look(3.0), (COLD, 0.0, 0.0));
+        assert!(Spill::Open(90.0, 0.4).look(3.0).1 < Spill::Open(90.0, 1.0).look(3.0).1);
     }
 
     #[test]
