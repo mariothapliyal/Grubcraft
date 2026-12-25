@@ -480,6 +480,7 @@ impl App {
             attack_warn: None,
             parley: None,
             parley_cache: None,
+            folk: Default::default(),
             rob: None,
             company: None,
             hired_names: Vec::new(),

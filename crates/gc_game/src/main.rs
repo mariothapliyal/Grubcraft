@@ -225,6 +225,7 @@ mod field;
 #[cfg(test)]
 mod field_balance;
 mod fog;
+mod folk;
 mod footprints;
 mod fortress;
 #[cfg(test)]
@@ -1120,6 +1121,9 @@ struct Running {
     parley: Option<parley::Parley>,
     /// The parley panel and buttons as last built.
     parley_cache: Option<parley::ParleyCache>,
+    /// What the Grubfolk have asked of the viewer, and the news they pass
+    /// on.
+    folk: folk::scene::Word,
     /// The lost caravan whose Rob button is open.
     rob: Option<site_ui::RobOpen>,
     /// The mercenary company whose card is open.
@@ -3234,7 +3238,7 @@ impl Running {
                 && self.art.as_ref().is_some_and(|a| {
                     a.fauna.iter().any(Option::is_some)
                         || a.dove.is_some()
-                        || a.folk.is_some()
+                        || a.folk.iter().any(Option::is_some)
                         || a.cart.is_some()
                 });
             if showing {
@@ -3297,16 +3301,42 @@ impl Running {
                     tame,
                     &threats,
                 );
+                // The Grubfolk's own guards worry neither villagers nor
+                // carters.
+                let armies: Vec<ambient::villagers::Army> = (world.regiments.iter())
+                    .filter(|r| r.owner != gc_sim::GRUBFOLK)
+                    .filter(|r| reveal || world.sees(viewer, r.handle))
+                    .map(|r| ambient::villagers::Army {
+                        at: from_fx_vec(r.position),
+                        owner: r.owner,
+                    })
+                    .collect();
+                let strangers: Vec<Vec2> = armies.iter().map(|a| a.at).collect();
                 let eyes = ambient::villagers::Eyes {
-                    armies: &threats,
+                    armies: &strangers,
                     fights: &fights,
                 };
+                let homes = folk::scene::homes(&self.ambient.hamlets, self.hamlet_memory.marks());
+                let light = world.daylight();
+                self.ambient.villagers.held = folk::scene::held(
+                    self.parley.as_ref(),
+                    &homes,
+                    &self.ambient.hamlets,
+                    &strangers,
+                );
                 self.ambient.villagers.advance(
                     step,
                     view_focus,
                     view_distance,
                     &self.ambient.hamlets,
-                    eyes,
+                    ambient::villagers::Day {
+                        armies: &armies,
+                        fights: &fights,
+                        hour: folk::talk::Hour::of(light.light(), light.rising()),
+                        weather: world.weather().kind,
+                        stance: &|site, owner| folk::scene::stance(world, &homes, site, owner),
+                        gone: &|site| homes[site].is_some_and(|h| h.razed),
+                    },
                     |t| scenery.occupied_at(t),
                 );
                 self.ambient

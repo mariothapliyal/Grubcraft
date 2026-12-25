@@ -887,6 +887,8 @@ impl Running {
                                 self.open_company(k);
                             } else if let Some(b) = building {
                                 self.click_building(b, before);
+                            } else if let Some((k, v)) = self.villager_under_cursor() {
+                                self.talk_to(k, v.who);
                             } else if let Some(k) = self.hamlet_under_cursor() {
                                 // Nothing of yours there: the hamlet's
                                 // garrison or green opens its parley panel.

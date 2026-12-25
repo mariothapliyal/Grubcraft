@@ -693,6 +693,14 @@ fn hamlets_entry() -> GuideEntry {
             tiles(hamlets::CLEAR_TILES)
         ),
     );
+    fact(
+        &mut f,
+        "Talk",
+        format!(
+            "Click a villager with a regiment within {} for news, advice and what they need",
+            tiles(hamlets::MEET_TILES)
+        ),
+    );
     entry(
         "Hamlets",
         "World, Conquest",
@@ -700,7 +708,9 @@ fn hamlets_entry() -> GuideEntry {
         "Grubfolk hamlets are places, not scenery: a garrison, a store and a mind about you. \
          Villages are small, Towns bigger, and the Bazaar the richest. They trade, hire out troops, \
          sell rumours and items, and remember how you treat them. They only fight those they have \
-         turned Hostile to. Select a hamlet to open its parley panel.",
+         turned Hostile to. Select a hamlet to open its parley panel. The villagers show how it counts you: friends are \
+         waved at, strangers looked over, enemies run from. Ask one about trouble, and they mark on \
+         the map what you could do for them.",
         f,
         "The market, Mercenaries, Reputation, Raiding and ruin",
     )

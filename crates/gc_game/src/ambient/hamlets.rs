@@ -37,7 +37,7 @@ const ASH: [u8; 3] = [36, 33, 31];
 
 /// What a site is: how big its hamlet is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Size {
+pub enum Size {
     Village,
     Town,
     Bazaar,
@@ -69,11 +69,11 @@ fn dwelling(model: Model) -> bool {
 
 /// A small random stream from a seed (xorshift).
 #[derive(Clone, Debug)]
-pub(super) struct Rng(u32);
+pub struct Rng(u32);
 
 impl Rng {
     /// A stream from any seed.
-    pub(super) fn seeded(seed: u32) -> Rng {
+    pub fn seeded(seed: u32) -> Rng {
         let mut r = Rng(seed.wrapping_mul(0x9e37_79b1) | 1);
         for _ in 0..4 {
             r.unit();
@@ -95,7 +95,7 @@ impl Rng {
         Rng(x)
     }
 
-    pub(super) fn unit(&mut self) -> f32 {
+    pub fn unit(&mut self) -> f32 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 17;
@@ -664,7 +664,7 @@ impl Hamlets {
     }
 
     /// How big site `i` is.
-    pub(super) fn size(&self, i: usize) -> Size {
+    pub fn size(&self, i: usize) -> Size {
         self.sizes[i]
     }
 

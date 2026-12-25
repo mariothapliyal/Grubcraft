@@ -310,6 +310,19 @@ Dealing with hamlets uses one small panel, never a pop-up that pauses the game. 
 - **News** says when you hire ("Hired Militia at Millbrook"), when upkeep goes unpaid ("Cannot pay Militia's upkeep: it leaves in a minute unless paid") and when a mercenary leaves your service ("Militia has left your service").
 - A hamlet that is Wary of you sells none of this, and its buttons say so.
 
+### Talking to villagers
+
+*As built (2026-12-26):* click any villager of a hamlet, or **Talk** (on V in a Village or Town, where the panel has a key to spare; in the Bazaar click anybody). Resting the mouse on one shows their name and trade. The parley panel turns to its talk page: their portrait, name and trade, how the hamlet counts you, and what they say. They stop what they are doing and turn to you.
+
+- **News** (Q): what Marrow costs against the usual, hands for hire, what is in the shop, who burnt which hamlet.
+- **Trouble?** (W): the nearest thing you could help with that you know of. A lost caravan comes first, then a creep camp within 30 tiles. They point the way, and the place gets an alert badge. If you clear the camp, whoever asked thanks you by name in the news.
+- **Yourself** (E): who they are and whom they live with.
+- **And us?** (R): how the hamlet counts you, and the deeds of yours it weighs most.
+- **Advice** (A): something true about the game, by trade.
+- **Market** (Z): back to the trading page.
+
+Everything they say is true and is yours to know: it is read from the match as your side sees it. Talking needs the hamlet met and in sight, with one of your regiments within 20 tiles. It changes nothing in the match. The rewards for helping are the ones the hamlets already gave.
+
 ## Frontier sites (M4)
 
 *As built (stage 3, first half, 2026-12-03):* a site is hidden until one of your regiments comes near it, and [47](47-the-reach-lives.md#frontier-sites-and-first-contact-campaign-c-0) has the rules.
