@@ -140,18 +140,31 @@ fn charge_with(world: &World, out: &mut Vec<PlayerCommand>, charging: fn(PlayerI
             );
             dx * dx + dy * dy
         };
-        let nearest = world
-            .regiments
-            .iter()
+        // The nearest it can see; with none in sight it marches at the
+        // nearest there is (hills and woods hide armies).
+        let nearest = (world.regiments.iter())
             .filter(|e| world.hostile(r.owner, e.owner) && !e.morale.broken())
-            .min_by_key(distance);
-        if let Some(e) = nearest {
-            out.push(PlayerCommand {
-                player: world.stances().commander(r.owner),
-                command: Command::Attack {
+            .map(|e| (!world.sees(r.owner, e.handle), distance(&e), e))
+            .min_by_key(|&(unseen, far, _)| (unseen, far));
+        if let Some((unseen, _, e)) = nearest {
+            let command = if unseen {
+                Command::AttackMove {
+                    regiment: r.handle,
+                    target: e.position,
+                    facing: None,
+                    files: 0,
+                    pace: Fx::ZERO,
+                    brigade: 0,
+                }
+            } else {
+                Command::Attack {
                     regiment: r.handle,
                     target: e.handle,
-                },
+                }
+            };
+            out.push(PlayerCommand {
+                player: world.stances().commander(r.owner),
+                command,
             });
         }
     }
