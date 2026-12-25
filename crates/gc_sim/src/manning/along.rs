@@ -6,6 +6,12 @@
 //!   makes along it, a piece every [`PACE_TICKS`], for the nearest enemy up
 //!   there, then for the nearest gate. Any regiment may be sent along the
 //!   walkway it stands on.
+//! - **To where it is needed.** A melee regiment on its own side's wall,
+//!   with nobody coming up its own stretch, goes along by itself to the
+//!   nearest place enemies climb or stand that no friend holds (see
+//!   [`Conquest::threatened`]).
+//! - **Hold.** A regiment told to hold keeps to its stretch: none of the
+//!   above, unless it is sent.
 //! - **Section by section.** Against a piece an enemy holds it fights
 //!   that regiment end on, a few wide, at full strength (this is no ladder's
 //!   head). Every [`STEP_TICKS`] of it the side having the worse of it gives up a
@@ -120,6 +126,13 @@ impl Conquest {
         on
     }
 
+    /// Regiment `h`, told to Hold, goes no further along its wall.
+    pub(crate) fn halt_along(&mut self, h: RegimentHandle) {
+        if let Some(k) = self.manning.find(h.index as usize) {
+            self.manning.holds[k].goal = None;
+        }
+    }
+
     /// Regiment slot `r`, if it holds the walkway wall tile `h` is on, sets
     /// off along it. Whether it did.
     pub(super) fn go_along(&mut self, r: usize, h: StructureHandle, regs: &mut Regiments) -> bool {
@@ -133,6 +146,8 @@ impl Conquest {
         regs.target[r] = None;
         regs.attack_target[r] = None;
         self.manning.holds[k].goal = Some(h);
+        // (An order, as any other, lifts Hold.)
+        regs.hold[r] = false;
         true
     }
 
@@ -264,18 +279,21 @@ impl Conquest {
         let held = &hold.tiles[..usize::from(hold.held)];
         let from = self.structures.resolve(held[0])?;
         let theirs = stances.hostile(regs.owner[r], self.structures.owner_of(from));
-        if hold.goal.is_none() && hold.shoots {
+        if hold.goal.is_none() && (hold.shoots || regs.hold[r]) {
             return None;
         }
-        let foes = self.held_against(k, regs, stances);
+        let mut foes = self.held_against(k, regs, stances);
         let s = &self.structures;
         let to = match hold.goal {
             Some(g) => s.resolve(g).filter(|&i| s.walkway(i)),
-            // Its own wall: only at a foe beside it.
-            None if !theirs => (foes.iter()).filter_map(|&f| s.resolve(f)).find(|&f| {
-                held.iter()
-                    .any(|t| foot_reaches(s.footprint(t.index as usize), s.footprint(f), 0))
-            }),
+            // Its own wall: at a foe beside it, or where it is needed.
+            None if !theirs => {
+                let beside = (foes.iter()).filter_map(|&f| s.resolve(f)).find(|&f| {
+                    held.iter()
+                        .any(|t| foot_reaches(s.footprint(t.index as usize), s.footprint(f), 0))
+                });
+                beside.or_else(|| self.threatened(k, r, from, &mut foes, regs, stances))
+            }
             None => {
                 // A gate it holds the wall at already keeps it there.
                 let by_gate = (s.standing()).any(|g| {
@@ -323,6 +341,58 @@ impl Conquest {
         }
         self.give_back(stretch);
         next
+    }
+
+    /// The piece of its own side's walkway, out from wall slot `from`, that
+    /// hold `k`'s regiment, slot `r`, is needed at: the nearest one that
+    /// enemies are up their ladders at or stand on (`foes`), with none of
+    /// its side's melee regiments on it. None while enemies come up its own
+    /// stretch.
+    fn threatened(
+        &mut self,
+        k: usize,
+        r: usize,
+        from: usize,
+        foes: &mut Vec<StructureHandle>,
+        regs: &Regiments,
+        stances: &Stances,
+    ) -> Option<usize> {
+        let me = regs.owner[r];
+        let holds = &self.manning.holds;
+        let climbed = holds.iter().filter_map(|h| {
+            let j = regs.resolve(h.regiment)?;
+            // On its ladders, or up them and fighting for a piece.
+            let at = match h.phase {
+                Phase::Climbing(_) if h.ladder => h.tile,
+                Phase::Holding if regs.climber[j] => h.tiles[0],
+                _ => return None,
+            };
+            regs.fights_party(stances, me, j).then_some(at)
+        });
+        let own = &holds[k].tiles[..usize::from(holds[k].held)];
+        let taken = foes.len();
+        foes.extend(climbed);
+        if foes[taken..].iter().any(|t| own.contains(t)) {
+            return None;
+        }
+        // Those its side's foot keep already need nobody else.
+        foes.retain(|t| {
+            !holds.iter().any(|h| {
+                !h.shoots
+                    && h.tiles[..usize::from(h.held)].contains(t)
+                    && !regs.fights_party(stances, me, h.regiment.index as usize)
+            })
+        });
+        if foes.is_empty() {
+            return None;
+        }
+        let stretch = self.walkway_stretch(from);
+        let s = &self.structures;
+        let to = (stretch.iter().take(LOOK_PIECES))
+            .find(|&&i| foes.contains(&s.handle(i)))
+            .copied();
+        self.give_back(stretch);
+        to
     }
 
     /// Hold `k`'s regiment, slot `r`, falls on slot `j` for the piece `t` it

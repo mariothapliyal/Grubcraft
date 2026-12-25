@@ -65,9 +65,9 @@ fn crown_mesa(real: &Real) -> (crate::headless::Headless<'_>, World) {
     (game, world)
 }
 
-/// Pull down the defenders' towers that reach `foot` (four single Hands
+/// Pull down the defenders' towers that reach any of `feet` (four single Hands
 /// do not live under their bolts).
-fn pull_towers(world: &mut World, report: &mut Report, foot: FxVec2) {
+fn pull_towers(world: &mut World, report: &mut Report, feet: &[FxVec2]) {
     let reach = |w: &World| -> Vec<gc_sim::structures::StructureHandle> {
         let Some(s) = w.structures() else {
             return Vec::new();
@@ -79,7 +79,8 @@ fn pull_towers(world: &mut World, report: &mut Report, foot: FxVec2) {
                     .attack
                     .is_some_and(|a| {
                         let at = FxVec2::from_ints(v.tile.0, v.tile.1);
-                        (at - foot).length() < a.range + Fx::from_int(12)
+                        feet.iter()
+                            .any(|&f| (at - f).length() < a.range + Fx::from_int(12))
                     })
             })
             .map(|v| v.handle)
@@ -125,7 +126,11 @@ fn by_the_computer(real: &Real, report: &mut Report) {
     let Some(&east) = world.ramp_sites().get(1) else {
         return;
     };
-    pull_towers(&mut world, report, east.foot_point());
+    // (It may choose any of the sites its army holds.)
+    let feet: Vec<_> = (world.ramp_sites().iter())
+        .map(RampSetup::foot_point)
+        .collect();
+    pull_towers(&mut world, report, &feet);
     let spear = real.unit("Yari Ashigaru");
     let army: Vec<(u16, FxVec2)> = (0..4)
         .map(|k| (spear, behind(&east, 8) + FxVec2::from_ints(0, 4 * k - 6)))
@@ -197,7 +202,7 @@ fn by_hand(real: &Real, report: &mut Report) {
             .collect::<Vec<_>>(),
         NORTH,
     );
-    pull_towers(&mut world, report, foot);
+    pull_towers(&mut world, report, &[foot]);
     let top = west.top_point();
     let ramp = real.building("Earth Ramp");
     let drawn = report.tick(

@@ -40,8 +40,10 @@ pub(super) const SCENARIO: Scenario = Scenario {
 const SECOND: u32 = TICKS_PER_SECOND;
 /// A map with a hermit's hollow among its sites.
 const SEED: u64 = 0x7175;
-/// Another map for the computer players.
-const OTHER_SEED: u64 = 0x7174;
+/// Another with one. On maps with a hermit's hollow, two Generals buy its
+/// word on about three in four and gather from the first Bloodseep on
+/// about half (seeds 0x7160 to 0x718f), so one match alone proves little.
+const OTHER_SEED: u64 = 0x7180;
 /// How long the computer players play, seconds (the first Tremor is at
 /// 9:00 at Swift tempo).
 const AI_SECS: u32 = 13 * 60;
@@ -301,8 +303,8 @@ struct Played {
     opened: bool,
 }
 
-/// Two General computer players from the start of a fresh match on the
-/// hermit's map and on another: big fights can keep both armies busy
+/// Two General computer players from the start of a fresh match on
+/// two hermit's maps: big fights can keep both armies busy
 /// through one Tremor, so each check needs one of the two matches.
 fn computer_players(report: &mut Report, real: &Real) {
     let mut all = Vec::new();
@@ -322,7 +324,7 @@ fn computer_players(report: &mut Report, real: &Real) {
     );
     report.check(
         "the computer players buy the hermit's word",
-        all[0].words >= 1,
+        all.iter().any(|p| p.words >= 1),
     );
     report.check(
         "the computer players go to the open Bloodseep",
