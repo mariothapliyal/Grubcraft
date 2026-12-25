@@ -87,6 +87,9 @@ struct Globals {
     // tiles, zw its cells per tile; then two words of bits a cell.
     light_area: vec4<f32>,
     light_cells: array<vec4<u32>, 128>,
+    // The Gut Fog's banks (`Renderer::set_gut_fog`): xy the middle, z the
+    // reach, w the ground's height there, in tiles; a reach of 0 for none.
+    gut: array<vec4<f32>, 4>,
 //#endif
 };
 
@@ -523,6 +526,12 @@ fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
     return min(1.0 - exp(-tau), BANK_MOST * mist);
 }
 
+// The Gut Fog, which the painted look draws as puffs (weather.wgsl has the
+// realistic look's).
+fn gut_fog(c: vec3<f32>, world: vec3<f32>, dist: f32) -> vec3<f32> {
+    return c;
+}
+
 //#endif
 // Fade lit colour into the air, which is warmer toward the sun. Its colours
 // are in the HDR scale.
@@ -538,7 +547,7 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     if g.quality.x > 0.5 {
         amount = 1.0 - (1.0 - amount) * (1.0 - fog_bank(world, dist));
     }
-    let out = mix(c, mix(g.fog.rgb, g.haze.rgb, toward), amount);
+    let out = mix(gut_fog(c, world, dist), mix(g.fog.rgb, g.haze.rgb, toward), amount);
     // No world colour past the ceiling before the samples are averaged: one
     // blazing sample would drag its whole pixel to white (docs/30:55). A
     // Globals value, so a display with more headroom can raise it.

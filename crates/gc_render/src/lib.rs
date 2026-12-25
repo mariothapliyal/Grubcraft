@@ -652,7 +652,12 @@ struct Globals {
     /// Which lights reach where ([`lights::cells`]).
     light_area: [f32; 4],
     light_cells: [[u32; 4]; lights::CELLS * lights::CELLS / 2],
+    /// The Gut Fog's banks ([`Renderer::set_gut_fog`]).
+    gut: [[f32; 4]; GUT_BANKS],
 }
+
+/// The most banks of Gut Fog there can be.
+const GUT_BANKS: usize = 4;
 
 /// The most a world colour may be before the samples are averaged, in the
 /// HDR scale (sunlit white paint is about 1.7): High and Ultra only.
@@ -880,6 +885,8 @@ pub struct Renderer {
     full_blood: bool,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
     wind: [f32; 2],
+    /// The Gut Fog's banks (see [`Renderer::set_gut_fog`]).
+    gut_fog: [[f32; 4]; GUT_BANKS],
     /// How deep into the view a contact shadow has faded to nothing, in
     /// tiles; 0 for never ([`Renderer::set_contact_reach`]).
     contact_reach: f32,
@@ -1892,6 +1899,7 @@ impl Renderer {
             trample_gate: 0.0,
             full_blood: false,
             wind: [0.0; 2],
+            gut_fog: [[0.0; 4]; GUT_BANKS],
             contact_reach: 0.0,
             chunk_indices,
             chunk_instances,
@@ -2313,6 +2321,16 @@ impl Renderer {
     /// (the sky's, from the game).
     pub fn set_wind(&mut self, wind: [f32; 2]) {
         self.wind = wind;
+    }
+
+    /// The banks of Gut Fog, from the next frame on: each one's middle, its
+    /// reach and the height of the ground there, in tiles. The realistic look
+    /// draws them as fog on High and Ultra.
+    pub fn set_gut_fog(&mut self, banks: impl Iterator<Item = [f32; 4]>) {
+        self.gut_fog = [[0.0; 4]; GUT_BANKS];
+        for (to, bank) in self.gut_fog.iter_mut().zip(banks) {
+            *to = bank;
+        }
     }
 
     /// Keep at most `bytes` of posed meshes for what stands still
@@ -3684,6 +3702,11 @@ impl Renderer {
             },
             light_area,
             light_cells,
+            gut: if self.quality.clarity {
+                [[0.0; 4]; GUT_BANKS]
+            } else {
+                self.gut_fog
+            },
         };
         // Ultra's marched shafts (in the world pass) take the place of the
         // strategy camera's screen-space ones (the composite's); a ride has
@@ -5688,7 +5711,7 @@ mod tests {
             .filter(|n| !n.is_empty())
             .collect();
         assert_eq!(
-            &names[names.len() - 9..],
+            &names[names.len() - 10..],
             [
                 "lights",
                 "quality",
@@ -5698,7 +5721,8 @@ mod tests {
                 "lights_extra",
                 "marks",
                 "light_area",
-                "light_cells"
+                "light_cells",
+                "gut"
             ]
         );
     }
