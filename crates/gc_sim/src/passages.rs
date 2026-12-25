@@ -62,6 +62,10 @@ const LANE_EDGE: Fx = Fx::from_ratio(3, 10);
 const TWO_WAY: Fx = Fx::from_ratio(3, 2);
 /// The widest opening in a wall regiments take turns through, in tiles.
 const WIDEST: i32 = 6;
+/// With an enemy this near, in tiles, one standing idle in a passage holds
+/// its ground: friends don't walk through it to get at him. (Not so far as
+/// an archer over the river holds up a column.)
+const HOLD_FOE: Fx = Fx::from_int(10);
 /// How many ticks a regiment takes to close its ranks up, and the share of
 /// the room between them, in percent, that goes when it has.
 pub(crate) const CLOSED: u8 = 8;
@@ -783,6 +787,11 @@ impl Filing {
         self.of.get(i)?.as_ref()
     }
 
+    /// Whether regiment `i` fights in a passage, or holds its ground there.
+    pub(crate) fn holds(&self, i: usize) -> bool {
+        self.fighting.iter().any(|f| f.3 as usize == i)
+    }
+
     /// Which passage regiment `i` of the list is at.
     fn pass_at(&self, i: u32) -> u16 {
         self.of[i as usize].as_ref().map_or(u16::MAX, |p| p.which)
@@ -819,7 +828,9 @@ impl Filing {
             {
                 continue;
             }
-            if regs.engaged[i].is_some() {
+            // One left standing there with a foe near holds its ground: its
+            // friends stand behind it, and don't walk through it.
+            if regs.engaged[i].is_some() || holds_deck(regs, stances, passages, i) {
                 let here = regs.position[i];
                 self.fighting
                     .extend(passages.iter().enumerate().filter_map(|(k, p)| {
@@ -827,7 +838,7 @@ impl Filing {
                         Some((
                             k as u16,
                             at,
-                            half_depth(regs, units, i, regs.files[i]),
+                            close_up(half_depth(regs, units, i, regs.files[i]), regs.closed[i]),
                             i as u32,
                         ))
                     }));
@@ -894,6 +905,20 @@ impl Filing {
             self.of[i] = Some(me);
         }
     }
+}
+
+/// Whether regiment `i` stands idle in a passage with a foe near.
+fn holds_deck(regs: &Regiments, stances: &Stances, passages: &[Passage], i: usize) -> bool {
+    let here = regs.position[i];
+    let near = HOLD_FOE.raw() as u64;
+    regs.idle(i)
+        && passages.iter().any(|p| p.inside(here).is_some())
+        && (0..regs.alive.len()).any(|j| {
+            regs.alive[j]
+                && !regs.morale_state[j].broken()
+                && regs.fights(stances, i, j)
+                && (regs.position[j] - here).length_sq_raw() < near * near
+        })
 }
 
 /// How many files of regiment `i` have their outermost men within `out` of

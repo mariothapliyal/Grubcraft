@@ -2413,11 +2413,14 @@ impl Regiments {
     ) {
         for i in 0..self.alive.len() {
             let pass = filing.of(i);
-            // Its ranks close up to go through, and open out again after or
-            // to fight.
+            // Its ranks close up to go through, and open out again after. If
+            // it has to fight there they stay as they are: opened out, they
+            // would stand among the men close behind.
             let close = pass.is_some_and(Pass::narrow) && self.engaged[i].is_none();
             self.closed[i] = if close {
                 (self.closed[i] + 1).min(CLOSED)
+            } else if filing.holds(i) {
+                self.closed[i]
             } else {
                 self.closed[i].saturating_sub(1)
             };

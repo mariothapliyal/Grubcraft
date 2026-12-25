@@ -1181,7 +1181,8 @@ number changed.
    the last rank is off it.
 2. **The width.** A regiment goes as many files wide as the deck holds
    (four on a 3-wide bridge), with its ranks closed up by 40% while it is
-   on it. They open again when it is off, or when it fights.
+   on it. They open again when it is off. In a fight on the deck they
+   stay closed up: opened out, they would stand among the men behind.
 3. **The turn.** Regiments going the same way go one behind another, the
    one with least of the way left first. The rest keep their ranks and
    wait on the bank, out of the way of those coming out. One is waited
@@ -1193,7 +1194,8 @@ number changed.
 4. **Two ways at once.** When friends come the other way, each side keeps
    to its right-hand half where the passage is 3 tiles wide or more.
 5. **Fighting.** Regiments behind a fight on the deck stand behind it
-   instead of walking into it.
+   instead of walking into it. So they do behind one that has beaten its
+   foe and stands there with another within 10 tiles.
 6. **Brigades.** Members leave their place in the brigade 16 tiles before
    a mouth, so the brigade doesn't pull its wings over the water.
 7. **Drawing** (`gc_game::puppets`). The block on screen is bent along
@@ -1259,8 +1261,8 @@ Before and after, `STRESS=taking-turns` and the scenarios named:
 | Bent 4-wide bridge, one way | 27.8 s | 0% |
 | Bent 4-wide bridge, both ways | 29.9 s | 0% |
 | Gate, both ways | 26.5 s (was 31.9 s) | 0% (was 17%) |
-| 4-wide bridge, a fight | | 2% (was 13%) |
-| 3-wide bridge, a fight | | 1% (was 18%) |
+| 4-wide bridge, a fight | | 0% (was 13%) |
+| 3-wide bridge, a fight | | 0% (was 18%) |
 | `gate` (200 soldiers) | 21.4 s (was 20.6 s) | |
 | `dam-walkway`, both ways | 32.9 s (was 35.2 s) | |
 | `bridge-flood-armies` | 32.7 s (was 34.3 s) | |
