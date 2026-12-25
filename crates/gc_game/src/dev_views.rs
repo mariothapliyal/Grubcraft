@@ -11,7 +11,9 @@
 //! `seep`, `heart`, `camp`, `boss`, `waystation`, `caravan`, `scar`,
 //! `barrow`, `hermit`, `gutfog` or a land (`meadow`, `forest`, `fen`,
 //! `highland`, `waste`, `valley`; the second is at the edge of its woods). Such a view lifts the fog of war, and
-//! where every place is gets printed at the first frame. `GC_VIEW_FROM` is
+//! where every place is gets printed at the first frame; but `lastseen` (an
+//! enemy gone out of sight) and `standard` (a fallen one that lies there) keep
+//! the fog. `GC_VIEW_HUD=1` leaves the interface on. `GC_VIEW_FROM` is
 //! the frame the first view gives way to the second from, counted as if it
 //! had just begun there (after `GC_PLAY_FROM` has hurried the match on, say).
 //!
@@ -103,9 +105,14 @@ pub(crate) fn film_rate() -> u32 {
     })
 }
 
+/// The places a view goes to without lifting the fog of war.
+const LAST_SEEN: &str = "lastseen";
+const STANDARD: &str = "standard";
+
 /// Whether the views are on, and the interface so off.
 pub(crate) fn on() -> bool {
-    views().is_some()
+    static HUD: OnceLock<bool> = OnceLock::new();
+    views().is_some() && !*HUD.get_or_init(|| std::env::var_os("GC_VIEW_HUD").is_some())
 }
 
 /// `GC_MOATS`: the ditches dug beside the match's own, and the water in them.
@@ -514,6 +521,14 @@ impl Running {
             .chain(world.gut_fog().banks().iter().map(|b| ("gutfog", b.at)))
             .map(|(name, at)| (name.to_string(), from_fx_vec(at)))
             .chain(lands.iter().cloned())
+            .chain(
+                self.last_seen_dots()
+                    .map(|(at, _)| (LAST_SEEN.to_string(), at)),
+            )
+            .chain(
+                self.standard_dots()
+                    .map(|(at, _)| (STANDARD.to_string(), at)),
+            )
             .collect()
     }
 
@@ -567,7 +582,8 @@ impl Running {
                 let at = places.nth(*k)?.1;
                 [numbers[0], numbers[1]] = at.to_array();
             }
-            Some((numbers, place.is_some()))
+            let lifts = |name: &str| ![LAST_SEEN, STANDARD].contains(&name);
+            Some((numbers, place.as_ref().is_some_and(|(n, _)| lifts(n))))
         };
         let Some((mut view, placed)) = view_at(at.min(views.len() - 1)) else {
             return;

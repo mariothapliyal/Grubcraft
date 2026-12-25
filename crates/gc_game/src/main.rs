@@ -381,9 +381,9 @@ mod wall_hold;
 mod wall_kit;
 mod wall_lines;
 mod wall_tool;
-mod wreck;
 #[cfg(test)]
 mod walls_golden;
+mod wreck;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -2890,6 +2890,7 @@ impl Running {
             self.renderer.clear_ui();
         }
 
+        let soft = self.spells.on();
         self.fog.update(
             self.last_frame,
             &mut self.renderer,
@@ -2897,6 +2898,7 @@ impl Running {
             self.sandbox.side,
             self.heightmap.tiles,
             !self.reveal_all,
+            soft,
         );
         // The opening flies over the land whole; what stands on it is still
         // only what the viewer may see.
@@ -2912,11 +2914,12 @@ impl Running {
             self.heightmap.tiles,
             |tile| self.reveal_all || self.fog.sees_tile(tile),
         );
+        let revealed = self.walls_revealed();
         self.land.update(
             self.last_frame,
             &mut self.renderer,
             &self.world,
-            buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all),
+            buildings::shown_to(&self.buildings, self.sandbox.side, revealed),
             self.heightmap.tiles,
             &self.buildings,
         );

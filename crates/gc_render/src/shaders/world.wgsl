@@ -437,8 +437,13 @@ fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
 // colour. Clarity keeps the plain shroud: competitive readability first.
 fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let drift = vec2<f32>(g.misc.y * 0.03, -g.misc.y * 0.02);
-    let warp = vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5;
-    let seen = seen_at(xz + warp * 0.7);
+    var warp = 0.7 * (vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
+    if REAL {
+        // Its fog map is spread softer, so the edge can wander further: long
+        // tongues of mist in place of a circle's rim.
+        warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
+    }
+    let seen = seen_at(xz + warp);
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
     let breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;

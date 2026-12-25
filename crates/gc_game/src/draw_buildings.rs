@@ -245,7 +245,7 @@ impl Running {
     /// [`Running::settle_wall_lines`]).
     pub(crate) fn settle_ditches(&mut self) {
         let b = &self.buildings;
-        let shown = buildings::shown_to(b, self.sandbox.side, self.reveal_all);
+        let shown = buildings::shown_to(b, self.sandbox.side, self.walls_revealed());
         let of = |kind| {
             (self.world.structures().into_iter())
                 .flat_map(gc_sim::Structures::iter)

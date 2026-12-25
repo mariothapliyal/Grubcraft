@@ -23,6 +23,9 @@ pub use crate::titan_ui::NEUTRAL;
 /// The dashes of a holding's outer ring; the inner one that fills as it
 /// is taken has a Shrine's (holdings are taken as Shrines are).
 const RING_DASHES: usize = 16;
+/// How much taller a holding's standard is than the post it stands in for.
+const STANDARD_TALLER: f32 = 1.6;
+use crate::props::{self, Prop};
 use crate::titan_ui::{FILL_DASHES, fill_dashes};
 
 /// The holdings' places in the panel: by act, the last objective at the
@@ -438,13 +441,29 @@ impl Running {
             };
             push_dashed_ring(out, at, TAKE_TILES as f32, dashes, dash, color);
             let height = if h.last { 2.4 } else { tall };
-            out.push(BoxInstance {
-                pos: at.to_array(),
-                facing: [0.0, 1.0],
-                size: [0.35, height, 0.35],
-                color: [color[0], color[1], color[2], 0],
-                lift: 0.0,
+            // Its holder's own standard stands there, where there is a model.
+            let model = h.holder.and_then(|p| {
+                let faction = self.parties.get(usize::from(p))?.faction?;
+                self.art.as_ref()?.props.standards[faction.index()]
             });
+            let planted = (self.art.as_mut().zip(model)).is_some_and(|(art, model)| {
+                let prop = Prop {
+                    scale: height * STANDARD_TALLER / props::STANDARD_POLE,
+                    color,
+                    still: true,
+                    ..Prop::at(at)
+                };
+                props::put(art, model, prop, self.heightmap.drawn_height(at.x, at.y))
+            });
+            if !planted {
+                out.push(BoxInstance {
+                    pos: at.to_array(),
+                    facing: [0.0, 1.0],
+                    size: [0.35, height, 0.35],
+                    color: [color[0], color[1], color[2], 0],
+                    lift: 0.0,
+                });
+            }
             if let Some((taker, secs)) = h.taking {
                 let c = color_of(&self.parties, taker);
                 for k in 0..fill_dashes(secs) {

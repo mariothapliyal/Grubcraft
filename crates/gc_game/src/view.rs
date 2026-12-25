@@ -374,9 +374,10 @@ impl Running {
 
     /// How far the eye is above the ground under it, in tiles.
     pub(crate) fn eye_height(&self) -> f32 {
-        let eye = match &self.ride {
-            Some(ride) => ride.camera.eye(),
-            None => self.camera.eye(),
+        let eye = match (self.opening_shot(), &self.ride) {
+            (Some(shot), _) => shot.eye,
+            (None, Some(ride)) => ride.camera.eye(),
+            (None, None) => self.camera.eye(),
         };
         eye.y - self.heightmap.height_at(eye.x, eye.z)
     }
