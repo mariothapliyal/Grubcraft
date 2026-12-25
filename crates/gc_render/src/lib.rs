@@ -2138,15 +2138,7 @@ impl Renderer {
         if self.other.is_some() || self.other_failed || !self.wants_other() {
             return;
         }
-        let keep_layouts = self
-            .kept_ground
-            .as_ref()
-            .map(|k| k.pipeline_layouts(&self.device, &self.bind_group_layout));
-        let layouts = ground_ultra::Layouts {
-            world: &self.world_layout,
-            keep: keep_layouts.as_ref().map(|l| &l.0),
-            kept: keep_layouts.as_ref().map(|l| &l.1),
-        };
+        let layouts = self.ground_layouts();
         match looks::OtherLooks::new(
             &self.device,
             !self.first_high,
@@ -2308,6 +2300,32 @@ impl Renderer {
         self.quality.tier == Tier::Ultra || real::on()
     }
 
+    /// The pipeline layouts the Ultra ground is drawn with.
+    fn ground_layouts(&self) -> ground_ultra::Layouts {
+        let (keep, kept) = (self.kept_ground.as_ref())
+            .map(|k| k.pipeline_layouts(&self.device, &self.bind_group_layout))
+            .unzip();
+        ground_ultra::Layouts {
+            world: self.world_layout.clone(),
+            keep,
+            kept,
+        }
+    }
+
+    /// `tier` may be drawn at soon (the frame-time governor's next step down):
+    /// make what it needs beside the game, so going there is no hitch. Cheap
+    /// once that has begun.
+    pub fn make_ready_for(&mut self, tier: Tier) {
+        // (The painted look drops the Ultra ground on any other tier.)
+        if !real::on() || self.ultra.as_ref().is_none_or(|u| u.ready_for(tier)) {
+            return;
+        }
+        let layouts = self.ground_layouts();
+        if let Some(u) = &mut self.ultra {
+            u.make_ready(&self.device, layouts, self.hdr_target, tier);
+        }
+    }
+
     /// Make or drop the Ultra ground to match the tier, with that tier's
     /// pipelines, and bind the arrays that are in use to the map's world bind
     /// groups.
@@ -2328,15 +2346,7 @@ impl Renderer {
         let Some((pack, extra)) = self.ground_pack else {
             return;
         };
-        let keep_layouts = self
-            .kept_ground
-            .as_ref()
-            .map(|k| k.pipeline_layouts(&self.device, &self.bind_group_layout));
-        let layouts = ground_ultra::Layouts {
-            world: &self.world_layout,
-            keep: keep_layouts.as_ref().map(|l| &l.0),
-            kept: keep_layouts.as_ref().map(|l| &l.1),
-        };
+        let layouts = self.ground_layouts();
         if let Some(u) = &mut self.ultra {
             if let Err(e) = u.draw_at(&self.device, &layouts, self.hdr_target, tier) {
                 logln!("grubcraft: Ultra ground off: {e}");

@@ -30,13 +30,18 @@ and, a few times a second, fills a grid for the renderer, four bytes a tile:
 
 The land is not a ring round each building. It spreads from tile to tile
 (`land::spread`), spending a source's reach on the ground it crosses, and the
-ground costs more in some patches than in others, the same every match. So it
-runs out in tongues, falls short in bays, and goes round what is in its way.
+ground costs more in some patches than in others, the same every match. So the
+Clans' and the Concord's runs out in tongues, falls short in bays, and goes
+round what is in its way.
 Nothing lies on water or cliffs (the map's own water: ice, a flood or a
 bridge changes nothing), and they stop the Clans' and the Concord's
-land. The Brood's and the Choir's shows where they can build, so theirs
-carries on past a river and never runs past its reach. The last tiles thin to
-nothing (4 for the Clans and the Concord, 2.5 for the others). A building
+land. The Brood's and the Choir's shows where they can build, so theirs lies as
+far as the rules say, measured straight from the building's edge, past a river
+too, and never further. So it is no clean ring, up to 2 tiles of its edge are
+missing in small bays. The Brood's has deep bays as well, up to
+half its reach, crossed by veins and patches that run on to where it ends.
+The last tiles thin to nothing (4 for the Clans and the
+Concord, 1.5 for the others). A building
 linked to another shown building adds a wandering corridor of land (2.6 tiles
 each side) between the two, so the network is joined up even where the
 reaches do not meet; the Clans' and the Concord's buildings link to the

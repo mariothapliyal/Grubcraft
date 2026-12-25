@@ -8,9 +8,13 @@
 //! shader as they were. See docs/31-surface-detail.md, "Ultra textures,
 //! stage 1", and `shaders/world_ultra.wgsl`.
 
+use std::thread::JoinHandle;
+use std::time::Instant;
+
 use gc_assets::detail::blocks_per_layer;
 use gc_assets::ground::{EXTRA_LAYERS, Ground, GroundArray, GroundMaterial, LAYERS, MIPS, SIDE};
 use gc_assets::model::Block;
+use gc_platform::logln;
 
 use crate::detail::upload_bc7_layers_from;
 use crate::upload::Uploader;
@@ -202,6 +206,8 @@ pub(crate) struct UltraGround {
     /// The last other tier's, kept because the frame-time governor goes back
     /// and forth and a compile in mid-match is a hitch.
     spare: Option<GroundLooks>,
+    /// A tier's, being made beside the game ([`UltraGround::make_ready`]).
+    coming: Option<(Tier, JoinHandle<Result<GroundLooks, String>>)>,
 }
 
 /// The pipelines that draw with the Ultra ground's arrays. Their shaders have
@@ -219,10 +225,10 @@ pub(crate) struct GroundLooks {
 
 /// Pipeline layouts the Ultra pipelines are made with: the world's, and
 /// with the kept ground's two images where that is on.
-pub(crate) struct Layouts<'a> {
-    pub world: &'a wgpu::PipelineLayout,
-    pub keep: Option<&'a wgpu::PipelineLayout>,
-    pub kept: Option<&'a wgpu::PipelineLayout>,
+pub(crate) struct Layouts {
+    pub world: wgpu::PipelineLayout,
+    pub keep: Option<wgpu::PipelineLayout>,
+    pub kept: Option<wgpu::PipelineLayout>,
 }
 
 impl UltraGround {
@@ -233,7 +239,7 @@ impl UltraGround {
         up: &mut Uploader<'_>,
         ground: &Ground<'_>,
         extra: &Ground<'_>,
-        layouts: &Layouts<'_>,
+        layouts: &Layouts,
         hdr: Hdr,
         tier: Tier,
         halved: u8,
@@ -327,6 +333,7 @@ impl UltraGround {
             materials,
             now,
             spare: None,
+            coming: None,
         })
     }
 
@@ -335,12 +342,42 @@ impl UltraGround {
         self.now.tier
     }
 
+    /// Whether the pipelines of `tier` are made, or being made.
+    pub fn ready_for(&self, tier: Tier) -> bool {
+        self.now.tier == tier
+            || self.spare.as_ref().is_some_and(|s| s.tier == tier)
+            || self.coming.as_ref().is_some_and(|c| c.0 == tier)
+    }
+
+    /// Make `tier`'s pipelines on a thread of their own, for `draw_at` to
+    /// take when the governor first goes there: in a frame of a match the
+    /// compile is a hitch.
+    pub fn make_ready(&mut self, device: &wgpu::Device, layouts: Layouts, hdr: Hdr, tier: Tier) {
+        if self.ready_for(tier) {
+            return;
+        }
+        let (device, materials) = (device.clone(), self.materials.clone());
+        let made = std::thread::Builder::new()
+            .name("ground looks".into())
+            .spawn(move || {
+                let start = Instant::now();
+                let looks = GroundLooks::new(&device, &materials, &layouts, hdr, tier);
+                logln!(
+                    "grubcraft: the ground's {tier:?} look made ready in {:.0} ms, beside the game",
+                    start.elapsed().as_secs_f32() * 1000.0
+                );
+                looks
+            });
+        // (Without a thread it is made when it is wanted.)
+        self.coming = made.ok().map(|thread| (tier, thread));
+    }
+
     /// Draw at `tier` from here on: with the pipelines made for it before, or
     /// made now.
     pub fn draw_at(
         &mut self,
         device: &wgpu::Device,
-        layouts: &Layouts<'_>,
+        layouts: &Layouts,
         hdr: Hdr,
         tier: Tier,
     ) -> Result<(), String> {
@@ -349,7 +386,10 @@ impl UltraGround {
         }
         let next = match self.spare.take() {
             Some(s) if s.tier == tier => s,
-            _ => GroundLooks::new(device, &self.materials, layouts, hdr, tier)?,
+            _ => match self.coming.take_if(|c| c.0 == tier) {
+                Some((_, thread)) => thread.join().map_err(|_| "its thread died")??,
+                None => GroundLooks::new(device, &self.materials, layouts, hdr, tier)?,
+            },
         };
         self.spare = Some(std::mem::replace(&mut self.now, next));
         Ok(())
@@ -360,7 +400,7 @@ impl GroundLooks {
     fn new(
         device: &wgpu::Device,
         materials: &[GroundMaterial],
-        layouts: &Layouts<'_>,
+        layouts: &Layouts,
         hdr: Hdr,
         tier: Tier,
     ) -> Result<GroundLooks, String> {
@@ -390,22 +430,26 @@ impl GroundLooks {
                 },
             )
         };
-        let terrain = pipeline(layouts.world, "fs_terrain");
+        let terrain = pipeline(&layouts.world, "fs_terrain");
         let grass = crate::real::on()
-            .then(|| crate::grass::Grass::new(device, layouts.world, &shader, hdr));
-        let kept = layouts.keep.zip(layouts.kept).map(|(keep, kept)| {
-            (
-                pipeline(keep, "fs_terrain_keep"),
-                pipeline(kept, "fs_terrain_kept"),
-            )
-        });
+            .then(|| crate::grass::Grass::new(device, &layouts.world, &shader, hdr));
+        let kept = layouts
+            .keep
+            .as_ref()
+            .zip(layouts.kept.as_ref())
+            .map(|(keep, kept)| {
+                (
+                    pipeline(keep, "fs_terrain_keep"),
+                    pipeline(kept, "fs_terrain_kept"),
+                )
+            });
         let scenery_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scenery.wgsl, Ultra bark"),
             source: wgpu::ShaderSource::Wgsl(scenery_source.into()),
         });
         let scenery = crate::scenery::color_pipeline(
             device,
-            layouts.world,
+            &layouts.world,
             &scenery_shader,
             "scenery ultra",
             hdr,
