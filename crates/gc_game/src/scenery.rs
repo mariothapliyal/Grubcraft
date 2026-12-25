@@ -18,6 +18,7 @@ use gc_assets::scenery::{Family, LODS};
 use gc_map::def::Land;
 use gc_map::grown::Habitat;
 use gc_map::{Kind as Site, Map};
+use gc_platform::logln;
 use gc_render::{
     Cull, Image, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
 };
@@ -39,30 +40,49 @@ pub fn load(
     let mut models = SceneryModels::from_pack(&scenery);
     // `GC_PLANTS=0` (a dev knob) keeps the old ones, to compare.
     let wanted = !std::env::var("GC_PLANTS").is_ok_and(|v| v == "0");
-    if gc_render::Renderer::realistic() && wanted && !gc_art::plants().is_empty() {
-        let pack = Pack::parse(gc_art::plants()).map_err(|e| format!("plant pack: {e}"))?;
-        let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
-        // With the village's houses, which came among the models that are not
-        // scenery. The banners stay there: their cloth is the team's
-        // (`props::Props::banner`).
-        let old = |name: &str| scenery.models.iter().find(|m| m.name() == slug(name));
-        let mut all = ModelTables::default();
-        all.append(&plants).map_err(|e| format!("plants: {e}"))?;
-        if let Some(m) = art {
-            for r in (m.models.iter())
-                .filter(|r| old(r.name()).is_some() && !slug(r.name()).starts_with("banner-"))
-            {
-                (all.append_still(m, r)).map_err(|e| format!("{}: {e}", r.name()))?;
-            }
-        }
-        let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
-        let sways: Vec<f32> = (all.models.iter())
-            .map(|p| old(p.name()).map_or(0.0, |m| m.sway))
-            .collect();
-        renderer.set_plants(&all, &sways)?;
-        models.add_plants(&all);
+    if gc_render::Renderer::realistic()
+        && wanted
+        && !gc_art::plants().is_empty()
+        && let Err(e) = load_plants(renderer, art, &scenery, &mut models)
+    {
+        logln!("grubcraft: the old trees and rocks stay: {e}");
     }
     Ok(models)
+}
+
+/// Draw the revamp's plants and rocks, and the village's houses among `art`,
+/// in place of the scenery pack's of their names. Nothing changes on an error.
+fn load_plants(
+    renderer: &mut gc_render::Renderer,
+    art: Option<&Models<'_>>,
+    scenery: &gc_assets::scenery::Scenery<'_>,
+    models: &mut SceneryModels,
+) -> Result<(), String> {
+    let pack = Pack::parse(gc_art::plants()).map_err(|e| format!("plant pack: {e}"))?;
+    let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
+    // With the village's houses, which came among the models that are not
+    // scenery. The banners stay there: their cloth is the team's
+    // (`props::Props::banner`).
+    let old = |name: &str| {
+        let name = slug(name);
+        scenery.models.iter().find(|m| m.name() == name)
+    };
+    let mut all = ModelTables::default();
+    all.append(&plants).map_err(|e| format!("plants: {e}"))?;
+    if let Some(m) = art {
+        for r in (m.models.iter())
+            .filter(|r| old(r.name()).is_some() && !slug(r.name()).starts_with("banner-"))
+        {
+            (all.append_still(m, r)).map_err(|e| format!("{}: {e}", r.name()))?;
+        }
+    }
+    let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
+    let sways: Vec<f32> = (all.models.iter())
+        .map(|p| old(p.name()).map_or(0.0, |m| m.sway))
+        .collect();
+    renderer.set_plants(&all, &sways)?;
+    models.add_plants(&all);
+    Ok(())
 }
 
 /// A delivered model's name ("Oak A") as the catalogue has it ("oak-a").
