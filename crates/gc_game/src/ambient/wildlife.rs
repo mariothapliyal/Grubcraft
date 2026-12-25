@@ -399,6 +399,8 @@ struct Herd {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seen {
     pub kind: Species,
+    /// The first of its herd: a stag among the deer.
+    pub first: bool,
     pub pos: Vec2,
     pub facing: Vec2,
     pub doing: Doing,
@@ -581,9 +583,10 @@ impl Wildlife {
         }
         self.seen.clear();
         for h in self.herds.values() {
-            for d in &h.animals {
+            for (k, d) in h.animals.iter().enumerate() {
                 self.seen.push(Seen {
                     kind: h.kind,
+                    first: k == 0,
                     pos: d.pos,
                     facing: d.facing,
                     doing: d.doing,

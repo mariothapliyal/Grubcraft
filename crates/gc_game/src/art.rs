@@ -149,6 +149,10 @@ pub struct Art {
     /// the pack has it (a pack without the goat or the hare shows only the
     /// others).
     pub fauna: [Option<usize>; ambient::wildlife::Species::ALL.len()],
+    /// How big the animals are drawn.
+    pub animals: ambient::sizes::Sizes,
+    /// The stag among the deer, if the pack has it.
+    pub stag: Option<usize>,
     /// The dove of the ambient birds, if the pack has it.
     pub dove: Option<usize>,
     /// The crow of the battlefield's aftermath, if the pack has it (else
@@ -228,6 +232,8 @@ impl Art {
             looks,
             wrecks: crate::wreck::Wrecks::new(buildings, models),
             fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
+            animals: ambient::sizes::Sizes::new(realistic),
+            stag: models.by_name("Deer Stag"),
             dove: models.by_name("Dove"),
             crow: models.by_name("Crow"),
             heart: models.by_name(crate::heart::MODEL),
