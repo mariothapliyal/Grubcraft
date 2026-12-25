@@ -33,8 +33,9 @@ pub const LEAD_IN_SECS: u32 = 10;
 pub const FURY_SECS: u32 = 4;
 /// Regiments this near each other, in tiles, march as one army.
 const ARMY_TILES: f32 = 30.0;
-/// The most of each kind of happening and of fallen regiments remembered.
-const MOST_KEPT: usize = 512;
+/// The most happenings and the most fallen regiments remembered: more than
+/// the longest match has, and 100 KB of each.
+const MOST_KEPT: usize = 4096;
 /// Volleys in the air remembered at once, to know who loosed each one when
 /// it lands; more than enough for six armies of archers and towers.
 const VOLLEYS: usize = 512;
@@ -440,7 +441,14 @@ impl Chronicle {
             match *e {
                 Event::GreatFlood { .. } => self.happened(tick, Vec2::ZERO, What::GreatFlood),
                 Event::DamBurst { at, .. } => self.happened(tick, tile(at), What::DamBurst),
-                Event::IceBroke { at } => self.happened(tick, tile(at), What::IceBroke),
+                // (Once a minute at most: it goes on breaking under an army.)
+                Event::IceBroke { at }
+                    if !(self.happenings.iter().rev())
+                        .take_while(|h| h.tick + 60 * TICKS_PER_SECOND > tick)
+                        .any(|h| h.what == What::IceBroke) =>
+                {
+                    self.happened(tick, tile(at), What::IceBroke);
+                }
                 Event::Fallen { structure } => {
                     let was = self.standing.iter().find(|s| s.0 == structure);
                     if let Some(&(_, owner, building, at)) = was

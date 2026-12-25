@@ -186,7 +186,10 @@ pub(crate) struct WarScroll {
     past: Option<World>,
     /// Whether the stage is what the frame is drawing now.
     staged: bool,
-    /// The first one, till then.
+    /// The window skipped the frame of the first photograph: the same
+    /// instant once more.
+    again: bool,
+    /// The first photograph, till the second.
     taken: Option<Photo>,
     /// Seconds since the sheet was hung.
     age: f32,
@@ -755,7 +758,8 @@ fn sharpen(photo: &mut Photo, bare: &Photograph) {
 fn hung(size: (f32, f32), side: f32) -> (f32, f32) {
     let wide = (size.0 - side * 1.15)
         .min(size.1 * 1.16)
-        .clamp(size.0 * 0.4, SCROLL_WIDE as f32 * 1.25);
+        .max(size.0 * 0.4)
+        .min(SCROLL_WIDE as f32 * 1.25);
     let left = ((size.0 - wide) * 0.5).min(size.0 - side - wide).max(0.0);
     (left, wide / SCROLL_WIDE as f32)
 }
@@ -791,6 +795,7 @@ impl WarScroll {
             reel: Reel::Next,
             past: None,
             staged: false,
+            again: false,
             taken: None,
             age: 0.0,
             top: -HEADROOM,
@@ -1118,7 +1123,7 @@ impl Running {
                 self.fresh_puppets();
                 self.renderer.clear_particles();
             }
-            if *left > BARE_FRAMES {
+            if *left > BARE_FRAMES && !w.again {
                 self.sim_clock += FILM_STEP;
             }
             while self.sim_clock >= TICK {
@@ -1138,7 +1143,7 @@ impl Running {
             }
             w.staged = true;
         }
-        let (staged, bare) = (w.staged, w.bare_stage());
+        let (staged, bare) = (w.staged, w.bare_stage() || w.again);
         self.war_scroll = Some(w);
         if staged && bare {
             (Duration::ZERO, Duration::ZERO)
@@ -1205,7 +1210,8 @@ impl Running {
                 w.past.get_or_insert(stage.world);
                 self.renderer.clear_particles();
             } else {
-                // (A frame the window skipped takes no photograph: again.)
+                // (A frame the window skipped takes no photograph.)
+                w.again = w.taken.is_none() && left <= BARE_FRAMES;
                 let left = match &w.taken {
                     None => left.max(BARE_FRAMES + 1),
                     Some(_) => left.max(1),
@@ -1251,7 +1257,11 @@ impl Running {
         input.mouse = self.ui_cursor();
         self.ui.begin_frame(input, screen);
         if let Some(w) = &mut self.war_scroll {
-            w.asked = gc_ui::war_scroll::frame(&w.panel(), &mut self.ui);
+            let asked = gc_ui::war_scroll::frame(&w.panel(), &mut self.ui);
+            // (A key may have asked for something already.)
+            if asked != ScrollEvent::None {
+                w.asked = asked;
+            }
         }
         self.ui.end_frame();
         hud::upload_ui(&mut self.renderer, &mut self.ui_quads, &self.ui.draw, scale);
@@ -1410,6 +1420,8 @@ mod tests {
             ((1920.0, 1080.0), 204.0),
             ((3840.0, 2160.0), 408.0),
             ((3440.0, 1440.0), 204.0),
+            ((5120.0, 1440.0), 204.0),
+            ((7680.0, 4320.0), 612.0),
         ] {
             let (left, scale) = hung(size, side);
             assert!(left >= 0.0);

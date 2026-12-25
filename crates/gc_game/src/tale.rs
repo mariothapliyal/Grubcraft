@@ -372,13 +372,17 @@ impl Teller<'_> {
         let who: Vec<String> = sides.iter().map(|s| name(s.0)).collect();
         // Who came, and to where.
         let by = self.by(place);
+        // (An ally at the hall came to help.)
+        let foes: Vec<String> = match place {
+            Place::Town(home) => (sides.iter().map(|s| s.0))
+                .filter(|&p| self.s.world.hostile(p, *home))
+                .map(name)
+                .collect(),
+            _ => Vec::new(),
+        };
         out.push(match place {
-            Place::Town(home) if who.len() > 1 => {
+            Place::Town(home) if !foes.is_empty() => {
                 let host = name(*home);
-                let foes: Vec<String> = (sides.iter().map(|s| s.0))
-                    .filter(|&p| p != *home)
-                    .map(name)
-                    .collect();
                 match self.pick(k, 2) {
                     0 => format!(
                         "{} carried the war to the halls of {host}.",
@@ -639,6 +643,16 @@ fn march(chronicle: &Chronicle, p: usize, tiles: f32) -> Vec<Vec2> {
     way.into_iter().map(|at| at / tiles).collect()
 }
 
+/// What a Siege decided `by` this is called; `held` if its defenders won.
+fn siege_title(by: Option<Win>, held: bool) -> &'static str {
+    match by {
+        None | Some(Win::Draw) => "The Siege",
+        Some(_) if held => "The Keep That Held",
+        Some(Win::Surrender) => "The Keep That Yielded",
+        Some(_) => "The Keep That Fell",
+    }
+}
+
 /// The tale of a match, and the moments to paint: one for each battle told
 /// of, then the end.
 pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
@@ -756,12 +770,10 @@ pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
         wide: true,
     });
 
-    let siege = s.world.siege_view().is_some();
+    let siege = s.world.siege_view();
     let by = verdict.map(|v| v.by);
-    let title = match (&greatest, by) {
-        _ if siege && by == Some(Win::Keep) => "The Keep That Fell".into(),
-        _ if siege && verdict.is_some() => "The Keep That Held".into(),
-        _ if siege => "The Siege".into(),
+    let title = siege.map(|v| siege_title(by, v.defenders >> lead & 1 == 1).to_string());
+    let title = title.unwrap_or_else(|| match (&greatest, by) {
         (Some(Place::River(r)), _) => format!("The War of the {}", bare(r)),
         (Some(Place::Hamlet(h)), _) => format!("The War for {h}"),
         (_, Some(Win::Annihilation)) if theirs.len() == 1 => {
@@ -771,7 +783,7 @@ pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
         (Some(Place::Heights), _) => "The War of the Heights".into(),
         (Some(_), _) => format!("The War of {}", t.name(lead)),
         (None, _) => "The Quiet War".into(),
-    };
+    });
 
     // The opening.
     let day = s.world.daylight();
@@ -972,7 +984,7 @@ pub fn tell(s: &Source) -> (Tale, Vec<Shot>) {
                 Some(Mark {
                     at: homes[p]? / tiles,
                     dye: dye(p as PlayerId),
-                    name: if conquest || siege {
+                    name: if conquest || siege.is_some() {
                         cap(&t.names[p])
                     } else {
                         format!("{}'s line", cap(&t.names[p]))
@@ -1038,6 +1050,22 @@ mod tests {
                 "fortieth"
             ]
         );
+    }
+
+    #[test]
+    fn a_siege_is_named_after_its_keep() {
+        assert_eq!(siege_title(Some(Win::Keep), false), "The Keep That Fell");
+        assert_eq!(siege_title(Some(Win::Clock), true), "The Keep That Held");
+        // Either side may give up.
+        assert_eq!(
+            siege_title(Some(Win::Surrender), true),
+            "The Keep That Held"
+        );
+        assert_eq!(
+            siege_title(Some(Win::Surrender), false),
+            "The Keep That Yielded"
+        );
+        assert_eq!(siege_title(None, false), "The Siege");
     }
 
     #[test]
