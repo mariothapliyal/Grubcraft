@@ -319,6 +319,9 @@ const SHY_GAP: f32 = 20.0;
 /// stand. It forms again if they gather past the second share.
 const FINISH_SHARE: f32 = 0.35;
 const REFORM_SHARE: f32 = 0.5;
+/// This long after first meeting an army it marched to find, it doesn't take
+/// the few it sees for all that is left, unless it has seen twice as many.
+const VANGUARD_SECONDS: f32 = 30.0;
 /// Finishing off: an enemy regiment already set upon counts this many
 /// tiles further away, so the hunters spread out.
 const FINISH_SPREAD: f32 = 20.0;
@@ -489,6 +492,10 @@ pub struct Captain {
     withdrawn_at: Option<u32>,
     withdrawals: u32,
     standoff_since: u32,
+    /// The most enemy soldiers it has known of at once, and when it first
+    /// had any in sight.
+    most_seen: f32,
+    met_at: Option<u32>,
     /// Waiting behind the water for a flood's crest to pass (see
     /// [`crate::river`]).
     awaiting_crest: bool,
@@ -611,6 +618,8 @@ impl Captain {
             withdrawn_at: None,
             withdrawals: 0,
             standoff_since: 0,
+            most_seen: 0.0,
+            met_at: None,
             awaiting_crest: false,
             watching_since: None,
             waiting_since: None,
@@ -795,7 +804,13 @@ impl Captain {
         } else {
             FINISH_SHARE
         };
-        let beaten = theirs <= mine * share;
+        self.most_seen = self.most_seen.max(theirs);
+        let met = *self.met_at.get_or_insert(view.tick);
+        // The first few to come over a hill are not all there are.
+        let vanguard = self.roams
+            && theirs > self.most_seen * 0.5
+            && (view.tick - met) as f32 / TICKS < VANGUARD_SECONDS;
+        let beaten = !vanguard && theirs <= mine * share;
         if beaten != self.finishing {
             self.finishing = beaten;
             let note = if beaten {
