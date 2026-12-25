@@ -68,6 +68,11 @@ pub enum Screen {
     Primer,
 }
 
+/// The faction and team steppers of a lobby row: wide enough for every name
+/// between their arrows (36 pixels each).
+const FACTION_W: i32 = 180;
+const TEAM_W: i32 = 140;
+
 /// A saved replay, as the Replays screen lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplayEntry {
@@ -1711,8 +1716,8 @@ impl<N: Network> Menu<N> {
                 &fit(&format!("{}{you}", slot.name), 1, row.x + 242 - name_x),
             );
             let ctl_h = row_h - 16;
-            let faction_r = Rect::new(row.x + 250, row.y + 8, 200, ctl_h);
-            let team_r = Rect::new(faction_r.right() + 8, row.y + 8, 120, ctl_h);
+            let faction_r = Rect::new(row.x + 250, row.y + 8, FACTION_W, ctl_h);
+            let team_r = Rect::new(faction_r.right() + 8, row.y + 8, TEAM_W, ctl_h);
             let status_r = Rect::new(
                 team_r.right() + 8,
                 row.y + 8,
@@ -3230,6 +3235,12 @@ mod tests {
 
     #[test]
     fn a_siege_lobby_has_a_clock_and_names_its_sides() {
+        for name in team_names(GameMode::Siege) {
+            assert!(text_width(name, 1) <= TEAM_W - 72, "{name} is cut");
+        }
+        for f in Faction::ALL {
+            assert!(text_width(f.name(), 1) <= FACTION_W - 72, "{f:?} is cut");
+        }
         assert_eq!(team_names(GameMode::Siege)[0], "Attackers");
         assert_eq!(team_names(GameMode::Siege)[3], "Defenders");
         assert_eq!(team_names(GameMode::Conquest)[0], "Team 1");

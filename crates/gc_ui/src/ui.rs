@@ -272,30 +272,36 @@ impl Ui {
     }
 
     /// A panel: a soft shadow, dark leather with a warm light at its head,
-    /// and the great bronze frame. A small one gets the light frame.
+    /// and the great bronze frame. A small one gets the light frame. The
+    /// great frame stands a little outside `r`, clear of the buttons along
+    /// its foot, where the screen has room.
     pub fn panel(&mut self, r: Rect) {
+        let great = r.w >= 200 && r.h >= 120;
+        let room = r.x.min(r.y).clamp(0, 6);
+        let r = if great { r.inset(-room) } else { r };
         let d = &mut self.draw;
         d.shade(Rect::new(r.x, r.y + 8, r.w, r.h), 34, [0, 0, 0, 210]);
         d.leather(r.inset(3), 8, theme::LEATHER);
         d.inner(r.inset(4), 90, [0, 0, 0, 120]);
         let head = Rect::new(r.x + 8, r.y + 8, r.w - 16, (r.h / 2).min(130));
         d.fade(head, Fade::Down, [255, 190, 110, 20]);
-        let part = if r.w >= 200 && r.h >= 120 {
-            Part::Panel
-        } else {
-            Part::Tip
-        };
+        let part = if great { Part::Panel } else { Part::Tip };
         d.frame(r, part, PLAIN);
     }
 
     /// `title` in gold at text scale `scale`, with its shadow: the head of
     /// a panel. Returns the room it takes, from `(x, y)`.
     pub fn banner(&mut self, x: i32, y: i32, scale: i32, title: &str) -> Rect {
+        self.banner_in(x, y, scale, title, theme::GOLD)
+    }
+
+    /// [`Ui::banner`] in another colour.
+    pub fn banner_in(&mut self, x: i32, y: i32, scale: i32, title: &str, ink: Color) -> Rect {
         let h = text_height(scale);
         let body = Rect::new(x, y, text_width(title, scale) + 40, h + 12);
         let (x, ty) = (x + 20, y + 6);
         self.draw.text(x + 1, ty + 2, scale, [0, 0, 0, 200], title);
-        self.draw.text(x, ty, scale, theme::GOLD, title);
+        self.draw.text(x, ty, scale, ink, title);
         body
     }
 
@@ -1029,7 +1035,8 @@ mod tests {
                 q.size[0].into(),
                 q.size[1].into(),
             );
-            assert_eq!(at.intersect(r), Some(at));
+            // The great frame stands six pixels out.
+            assert_eq!(at.intersect(r.inset(-6)), Some(at));
         }
     }
 

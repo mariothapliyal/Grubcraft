@@ -379,7 +379,7 @@ fn resources_end(
     let limit = area.right();
     let ink = theme::INK;
     let mut x = area.x;
-    let supply_color = if t.supply_used >= t.supply_cap {
+    let supply_color = if t.supply_used >= t.supply_cap && t.supply_used > 0 {
         theme::BAD_INK
     } else {
         theme::LINEN
