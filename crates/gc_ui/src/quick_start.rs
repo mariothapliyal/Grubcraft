@@ -70,7 +70,7 @@ const STEPS: [Step; 6] = [
             (Icon::Flag, theme::GOLD),
             (Icon::Handshake, ICON_METAL),
         ],
-        text: "Alt+click pings; computer allies answer. Online: Enter chats, {Pause} pauses. Dropped? Play with friends, Rejoin. Left a match? Saved matches.",
+        text: "Alt+click pings; computer allies answer. Online: Enter chats, {Pause} pauses. Dropped? Rejoin. Left a match? Saved matches.",
     },
 ];
 
