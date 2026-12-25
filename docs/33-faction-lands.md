@@ -38,7 +38,9 @@ bridge changes nothing), and they stop the Clans' and the Concord's
 land. The Brood's and the Choir's shows where they can build, so theirs lies as
 far as the rules say, measured straight from the building's edge, past a river
 too, and never further. So it is no clean ring, up to 2 tiles of its edge are
-missing in small bays. The last tiles thin to nothing (4 for the Clans and the
+missing in small bays. The Brood's has deep bays as well, up to
+half its reach, crossed by veins and patches that run on to where it ends.
+The last tiles thin to nothing (4 for the Clans and the
 Concord, 1.5 for the others). A building
 linked to another shown building adds a wandering corridor of land (2.6 tiles
 each side) between the two, so the network is joined up even where the

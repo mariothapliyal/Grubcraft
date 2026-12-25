@@ -57,8 +57,12 @@ const RULED_FRAY: f32 = 1.5;
 const SETTLED_GOING: (f32, f32) = (0.5, 2.6);
 /// The Brood's and the Choir's land says where they can build, so it lies as
 /// the simulation measures that: straight from the building's edge, over any
-/// ground. So it is no clean ring, up to this many tiles of it are missing.
+/// ground. So it is no clean ring, small bays up to this many tiles deep are
+/// missing.
 const RULED_RAGGED: f32 = 2.0;
+/// The Brood's has deep bays too, up to this share of its reach, with veins
+/// and patches in them that carry on to where the land ends.
+const BROOD_BAYS: f32 = 0.5;
 /// The spread is counted in this many parts of a tile.
 const PARTS: f32 = 256.0;
 /// Ground steeper than this between two tiles, in tiles of height, is a
@@ -323,12 +327,31 @@ fn bays(p: Vec2) -> f32 {
     smooth(0.2, 0.8, noise(q / 3.1 + 17.0) * 0.6 + noise(q / 1.3) * 0.4)
 }
 
-/// What the tile round `p` costs land of `kind` to cross, in tiles of its
-/// reach.
-fn going(kind: u8, p: Vec2) -> f32 {
-    if ruled(kind) {
-        return 1.0;
-    }
+/// How much of a deep bay of the Brood's land is at `p`, 0 to 1: none along
+/// the winding veins that cross it.
+fn deep_bays(p: Vec2) -> f32 {
+    let q = Vec2::new(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+    let bay = smooth(0.3, 0.55, noise(q / 4.0 + 71.0));
+    // A line where the noise crosses its middle.
+    let off = (noise(q / 3.0 + 23.0) - 0.5).abs();
+    bay * smooth(0.04, 0.13, off)
+}
+
+/// How much of its reach the ruled land of `s` has left at `p`.
+fn ruled_left(s: &Source, p: Vec2) -> f32 {
+    // (A tile is reached by its near side, half a tile before its middle.)
+    let left = (s.reach + 0.5 - s.outside(p)).min(s.reach);
+    let deep = if s.kind == LAND_BROOD {
+        s.reach * BROOD_BAYS * deep_bays(p)
+    } else {
+        0.0
+    };
+    left - (RULED_RAGGED * bays(p)).max(deep)
+}
+
+/// What the tile round `p` costs the Clans' and the Concord's land to cross,
+/// in tiles of its reach.
+fn going(p: Vec2) -> f32 {
     let (easy, tough) = SETTLED_GOING;
     easy + (tough - easy) * hardness(p)
 }
@@ -420,9 +443,9 @@ impl Land {
 }
 
 /// Work out where the land is heading: from each source it runs from tile to
-/// tile, spending its reach on the ground it crosses (`going`; the Brood's and
-/// the Choir's lies on all their reach at once), and from a corridor to the
-/// building it links through. Where lands meet, the one with
+/// tile, spending its reach on the ground it crosses (`going`), and from a
+/// corridor to the building it links through; the Brood's and the Choir's lies
+/// on all its reach at once (`ruled_left`). Where lands meet, the one with
 /// the most reach left has the tile. `barred`: the tiles land cannot lie on.
 fn spread(tiles: usize, sources: &[Source], barred: &dyn Fn(usize, usize) -> bool) -> Spread {
     let mut to = Spread {
@@ -460,16 +483,18 @@ fn spread(tiles: usize, sources: &[Source], barred: &dyn Fn(usize, usize) -> boo
         for (x, y) in tiles_in(s.centre - pad, s.centre + pad, tiles) {
             let mut left = s.reach;
             if ruled(s.kind) {
-                // (A tile is reached by its near side, half a tile before its
-                // middle.)
-                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                left = own - s.outside(p);
-                left = left.min(s.reach) - RULED_RAGGED * bays(p);
+                left = ruled_left(s, Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
             }
             queue(&mut next, (left.max(0.0) * PARTS) as u32, y * tiles + x, n);
         }
         for p in s.linked.iter().flat_map(|&to| corridor(s.centre, to)) {
-            if p.min_element() >= 0.0 && p.max_element() < tiles as f32 {
+            if ruled(s.kind) {
+                let pad = Vec2::splat(CORRIDOR);
+                for (x, y) in tiles_in(p - pad, p + pad, tiles) {
+                    let left = CORRIDOR - p.distance(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+                    queue(&mut next, (left.max(0.0) * PARTS) as u32, y * tiles + x, n);
+                }
+            } else if p.min_element() >= 0.0 && p.max_element() < tiles as f32 {
                 let i = p.y as usize * tiles + p.x as usize;
                 queue(&mut next, (CORRIDOR * PARTS) as u32, i, n);
             }
@@ -491,7 +516,10 @@ fn spread(tiles: usize, sources: &[Source], barred: &dyn Fn(usize, usize) -> boo
             to.owner[i] = kind;
             to.target[i] = smooth(0.0, fray, left as f32 / PARTS);
         }
-        let cost = going(kind, Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) * PARTS;
+        if ruled(kind) {
+            continue;
+        }
+        let cost = going(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) * PARTS;
         for (dx, dy) in [
             (-1, 0),
             (1, 0),
@@ -734,21 +762,30 @@ mod tests {
     fn the_brood_s_land_never_runs_past_its_reach() {
         let mut land = Land::default();
         step(&mut land, 64, &[hive()], f32::INFINITY, &|x, _| x == 40);
-        // The whole of where they can build shows but for its last two tiles,
-        // and those are ragged.
+        // It is no disc: much of its outer half is bare. But veins of it show
+        // where it ends, all the way round.
         let (mut shown, mut bare) = (0, 0);
+        let mut ends = [false; 12];
         for (x, y) in tiles_in(Vec2::ZERO, Vec2::splat(64.0), 64) {
             let outside = hive().outside(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
             let cover = texel(&land, x, y)[0];
             if outside > 15.5 {
                 assert_eq!(cover, 0, "{x} {y}");
-            } else if outside < 13.0 && x != 40 {
+            } else if x != 40 && outside < 5.0 {
                 assert!(cover > 200, "{x} {y}: {cover}");
-            } else if x != 40 && outside > 14.0 {
+            } else if x != 40 {
                 *(if cover > 80 { &mut shown } else { &mut bare }) += 1;
             }
+            if cover > 80 && outside > 12.0 {
+                let turn = (y as f32 - 31.5).atan2(x as f32 - 31.5) / std::f32::consts::TAU;
+                ends[(turn.rem_euclid(1.0) * 12.0) as usize % 12] = true;
+            }
         }
-        assert!(shown > 20 && bare > 20, "{shown} shown, {bare} bare");
+        assert!(
+            shown > bare / 2 && bare > shown / 4,
+            "{shown} shown, {bare} bare"
+        );
+        assert_eq!(ends, [true; 12]);
         // Over the river, not on it.
         assert_eq!(texel(&land, 40, 32)[0], 0);
         assert!(texel(&land, 42, 32)[0] > 0);
