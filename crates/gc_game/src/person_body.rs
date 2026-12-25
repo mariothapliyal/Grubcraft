@@ -124,12 +124,19 @@ fn free_way(
     const OVER: f32 = 0.2;
     let head = eye_at(0.0);
     let steps = (most / STEP).ceil() as u32;
-    let blocked = |k: &u32| {
-        let p = eye_at((*k as f32 * STEP).min(most));
+    let blocked = |out: f32| {
+        let p = eye_at(out.min(most));
         p.y < ground(Vec2::new(p.x, p.z)) + OVER
             || solids.iter().any(|s| s.holds(p) && !s.holds(head))
     };
-    (1..=steps).find(blocked).map(|k| (k - 1) as f32 * STEP)
+    let hit = (1..=steps).find(|&k| blocked(k as f32 * STEP))? as f32 * STEP;
+    // Closer than a step, or the view would come in by steps.
+    let (mut free, mut shut) = (hit - STEP, hit);
+    for _ in 0..4 {
+        let mid = (free + shut) * 0.5;
+        *(if blocked(mid) { &mut shut } else { &mut free }) = mid;
+    }
+    Some(free)
 }
 
 /// His own body round the eye this frame.
@@ -211,6 +218,7 @@ impl Running {
         );
         if let Some(ride) = &mut self.ride {
             ride.camera.keep_clear(dt, free);
+            ride.camera.settle_floor(|p| hm.surface_at(p.x, p.y));
         }
     }
 }
@@ -254,6 +262,37 @@ mod tests {
         // Over the seam at half a turn he goes the short way.
         assert!(near(turned(Vec2::from_angle(3.0), -3.0, 0.1), -3.0 - 0.1));
         assert!(near(turned(Vec2::X, PI, 0.0), PI));
+    }
+
+    #[test]
+    fn a_wall_close_behind_never_lets_third_person_flash_up() {
+        use crate::camera::{FollowCamera, RideTarget};
+        let hero = RideTarget {
+            centre: Vec2::ZERO,
+            facing: Vec2::X,
+            depth: 0.0,
+        };
+        // (How far behind him the wall is, and whether there is room.)
+        for (gap, room) in [(0.4, false), (0.65, false), (0.9, true), (2.0, true)] {
+            let mut cam = FollowCamera::in_person(hero, 1.4, 75.0, |_| 0.0);
+            cam.set_back(2.4);
+            let wall = Solid::Square {
+                min: Vec2::new(-gap - 1.0, -5.0),
+                max: Vec2::new(-gap, 5.0),
+                top: 9.0,
+            };
+            let mut changes = 0;
+            let mut was = false;
+            for _ in 0..240 {
+                cam.update(1.0 / 60.0, hero, |_| 0.0);
+                let free = free_way(cam.boom(), |o| cam.hung(o), &[wall], |_| 0.0);
+                cam.keep_clear(1.0 / 60.0, free);
+                changes += u32::from(cam.is_third_person() != was);
+                was = cam.is_third_person();
+                assert!(cam.eye().x > -gap, "in the wall: {}", cam.eye());
+            }
+            assert_eq!((was, changes), (room, u32::from(room)), "{gap}");
+        }
     }
 
     #[test]

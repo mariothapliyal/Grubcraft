@@ -683,10 +683,13 @@ impl FollowCamera {
         }
     }
 
-    /// The hero's feet are this high (a height of the world).
+    /// The hero's feet are this high (a height of the world). The view
+    /// starts at the first, and eases to the next.
     pub fn stand_at(&mut self, feet: f32) {
-        if let ViewKind::InPerson(p) = &mut self.view {
-            p.feet = Some(feet);
+        if let ViewKind::InPerson(p) = &mut self.view
+            && p.feet.replace(feet).is_none()
+        {
+            self.ground = feet;
         }
     }
 
@@ -743,11 +746,15 @@ impl FollowCamera {
         self.back_goal() > 0.0
     }
 
-    /// How far back the eye would hang with nothing in the way, in tiles.
+    /// How far back it matters to know what is in the way, in tiles: past
+    /// where the eye hangs or is going, by the room `keep_clear` asks for.
+    /// Zero at the eye.
     pub fn boom(&self) -> f32 {
         match self.view {
-            ViewKind::InPerson(p) => p.orbit,
-            ViewKind::Behind => 0.0,
+            ViewKind::InPerson(p) if p.orbit > 0.0 => {
+                p.orbit.max(p.orbit_goal) + CLEAR_GAP + CLEAR_AGAIN
+            }
+            _ => 0.0,
         }
     }
 
@@ -858,6 +865,11 @@ impl FollowCamera {
             ViewKind::Behind => ground_at(self.eye_xz()),
         };
         self.ground += (g - self.ground) * ease(RIDE_GROUND_RATE);
+        self.settle_floor(ground_at);
+    }
+
+    /// Take the floor from the ground under where the eye is now.
+    pub fn settle_floor(&mut self, ground_at: impl Fn(Vec2) -> f32) {
         self.floor = ground_at(self.eye_xz()) + RIDE_MIN_CLEARANCE;
     }
 
@@ -1328,7 +1340,7 @@ mod tests {
     fn a_wall_brings_third_person_in_at_once_and_lets_it_out_gently() {
         let (mut cam, _) = settled(4.0);
         let far = cam.eye();
-        assert_eq!(cam.hung(cam.boom()), far);
+        assert!((cam.hung(4.0) - far).length() < 1e-4);
         cam.keep_clear(0.016, Some(2.0));
         let near = cam.eye();
         assert!(near.x > far.x + 2.0, "{near}");

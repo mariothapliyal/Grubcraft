@@ -365,6 +365,12 @@ impl Running {
         self.enter_hero(h);
     }
 
+    /// How high the feet of the hero `h`, who is at `at`, are drawn: in a
+    /// ford, or up on a deck.
+    pub(crate) fn hero_feet(&self, h: RegimentHandle, at: Vec2) -> f32 {
+        self.heightmap.drawn_height(at.x, at.y) + self.puppets.lift_of(h)
+    }
+
     /// Put the view at the eye of the hero `h`.
     pub(crate) fn enter_hero(&mut self, h: RegimentHandle) {
         let Some(r) = self.world.regiments.get(h) else {
@@ -376,7 +382,10 @@ impl Running {
         let fov = f32::from(self.menu.settings().eye_fov);
         let mut camera = FollowCamera::in_person(target, height, fov, |p| self.ground_at(p));
         let tall = self.model_height(r.unit).unwrap_or_default();
-        camera.keep_out_of(tall * self.head_of_unit(r.unit).behind);
+        // (A general is drawn bigger, and any hero may become one.)
+        let behind = self.head_of_unit(r.unit).behind * crate::GENERAL_SCALE * 1.03;
+        camera.keep_out_of(tall * behind);
+        camera.stand_at(self.hero_feet(h, target.centre));
         // As the last one was seen.
         camera.set_back(self.fx.back);
         self.ride = Some(Ride {
@@ -476,7 +485,9 @@ impl Running {
     /// The wheel while in first person: out pulls the view back into third
     /// person behind the hero, in returns to its eye.
     pub fn person_pull_back(&mut self, notches: f32) {
-        if let Some(ride) = &mut self.ride {
+        if self.fx.fall.is_none()
+            && let Some(ride) = &mut self.ride
+        {
             ride.camera.pull_back(notches);
         }
     }
@@ -581,7 +592,10 @@ impl Running {
             }
             // First person and third.
             KeyCode::KeyV => {
-                if fresh && let Some(ride) = &mut self.ride {
+                if fresh
+                    && self.fx.fall.is_none()
+                    && let Some(ride) = &mut self.ride
+                {
                     ride.camera.flip();
                 }
                 true

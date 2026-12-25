@@ -132,7 +132,8 @@ impl Running {
         };
         // The hero fell: the view waits at its eye, then lifts.
         if self.fx.fall.is_some() {
-            return self.update_fall(dt);
+            self.update_fall(dt);
+            return self.clear_boom(dt);
         }
         let mut target = self
             .world
@@ -152,17 +153,16 @@ impl Running {
         // A hero's regiment is gone because it died: the eye falls with it.
         if target.is_none() && self.in_person() && self.hero_has_fallen() {
             self.begin_fall();
-            return self.update_fall(dt);
+            self.update_fall(dt);
+            return self.clear_boom(dt);
         }
         let target = target.map(|(t, _)| t);
+        // (Fallen, he is gone, and the view stays where they were.)
+        let feet = target.map(|t| self.hero_feet(handle, t.centre));
         let heightmap = &self.heightmap;
         match (target, &mut self.ride) {
             (Some(target), Some(ride)) => {
-                if ride.camera.is_in_person() {
-                    // Where his feet are drawn: in a ford, or up on a deck.
-                    // (Fallen, he is gone, and the view stays there.)
-                    let at = target.centre;
-                    let feet = heightmap.drawn_height(at.x, at.y) + self.puppets.lift_of(handle);
+                if let Some(feet) = feet {
                     ride.camera.stand_at(feet);
                 }
                 ride.camera.update(dt, target, |p| ground_of(heightmap, p));
