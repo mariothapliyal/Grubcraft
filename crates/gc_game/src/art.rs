@@ -199,7 +199,7 @@ fn dress(models: &Models<'_>, model: usize) -> Vec<usize> {
 
 /// How far ahead of where it stands model `model`'s front reaches at rest.
 fn front(models: &Models<'_>, model: usize) -> f32 {
-    let far = (models.close_vertices(model))
+    let far = (models.vertices_of(model).iter())
         .map(|v| v.pos[2])
         .max()
         .unwrap_or(0);

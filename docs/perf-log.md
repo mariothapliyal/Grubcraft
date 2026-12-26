@@ -2,6 +2,16 @@
 
 Before and after numbers from each milestone's performance pass ([12 · Performance](12-performance.md#the-loop)). Newest first.
 
+## The ground's noise from a table (2026-12-26)
+
+The ground works its colours out from some two dozen noises a pixel, and each hashes four corners. With all noise taken out, a frame of `four_teeth` on Ultra was 2.7 ms shorter of 14.1 on GitHub's Mac (`scripts/shader-trials.py`, `noise-off`), about as much of it as on an M4.
+
+The corners are now drawn once at the start into a table of 4096 x 4096 floats (64 MB, `noise.rs`), by the function that worked them out, and read four at a time (`read_noise`). `scripts/shader-trials.py --only noise-worked-out` puts the old sums back to time the two.
+
+- **The picture:** the same to the bit but for PIXELS of the 35 million in 36 pictures (six lands, in rain, snow and fog, at night and at dusk, on Ultra, High and Battery), none over 2 steps of 255; two runs of the same build differ in 48. With half floats (32 MB) 2% of the pixels were a step out, and 18 of them more than 2.
+- **What keeps to the sums:** noise finer than 3 times a tile (the land drawn past the map would run off the table and show another pattern), noise turned about, and what is not the ground's.
+- **Tried and dropped:** the table with the sums behind it, for places outside it. The branch alone cost all of the gain (+0.1 ms against -1.5).
+
 ## Only the art a match shows, and a quicker launch (2026-12-26)
 
 Every match held the art of all four factions, 2.2 GB on the GPU, unpacked twice at launch. The picture is the same as before: `four_teeth` on Ultra differs from the old build in as many pixels as two runs of the old build do from each other (0 or 1), but for the last row of the second table.

@@ -9,11 +9,11 @@
 const SIDE: u32 = 4096;
 /// How many of them lie before the map's own: `CORNERS_BEFORE`.
 const BEFORE: u32 = 768;
-/// Half floats: a corner is within 1/2048 of what `vnoise` has, less than it
-/// takes to move a colour on the screen by a step.
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+/// Whole floats, so the picture is to the bit what `vnoise` draws (with half
+/// floats a fiftieth of it was a step of 255 out).
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// The table's bytes on the GPU.
-pub(crate) const BYTES: u64 = SIDE as u64 * SIDE as u64 * 2;
+pub(crate) const BYTES: u64 = SIDE as u64 * SIDE as u64 * 4;
 
 /// The table's constants for the world shader's text.
 pub(crate) fn head() -> String {

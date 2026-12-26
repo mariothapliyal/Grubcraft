@@ -3,7 +3,7 @@
 //!
 //! The program carries the list of those it was built with ([`list`]), and
 //! looks for them where the bundles put them ([`folder`]). While the list is
-//! empty, as it is until art is first released, a checkout's own packs in
+//! empty, as a checkout's may be to try new packs, its own packs in
 //! `assets/revamp/` are read instead, as they are: a new bake shows at the
 //! next start, with nothing to compress and nothing to build.
 

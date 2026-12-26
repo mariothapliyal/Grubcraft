@@ -274,7 +274,7 @@ fn widest_walker(data: &GameData<'_>, models: &Models<'_>) -> Option<(f32, Strin
         .filter(|u| !flies(u))
         .filter_map(|u| {
             let m = models.by_name(u.name())?;
-            let across = (models.close_vertices(m))
+            let across = (models.vertices_of(m).iter())
                 .map(|v| f32::from(v.pos[0]).abs() * 2.0 / POSITION_SCALE)
                 .fold(0.0, f32::max);
             Some((across, u.name().to_string()))

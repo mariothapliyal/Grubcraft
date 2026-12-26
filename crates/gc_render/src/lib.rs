@@ -323,9 +323,9 @@ pub struct RendererOptions {
     /// "Graphics stage 4"). A dev switch to compare in screenshots; the
     /// sources are simply left out of the grade when it is off.
     pub haze: bool,
-    /// Ultra's detail over buildings and units (the 512 px classes, the unit
-    /// class maps and the steep parallax; docs/31-surface-detail.md, "Ultra
-    /// textures, stage 4"). A dev switch to compare in screenshots: off, Ultra
+    /// Ultra's detail over buildings and units (the 512 px classes
+    /// and the steep parallax; docs/31-surface-detail.md, "Ultra textures,
+    /// stage 4"). A dev switch to compare in screenshots: off, Ultra
     /// draws them with the Standard 256 px detail as High does. It does
     /// nothing below Ultra.
     pub ultra_detail: bool,
@@ -1676,11 +1676,20 @@ impl Renderer {
                 },
                 weather::layout_entry(27),
                 weather::layout_entry(28),
-                weather::layout_entry(29),
+                wgpu::BindGroupLayoutEntry {
+                    ty: wgpu::BindingType::Texture {
+                        // (Not every chip can filter whole floats, and
+                        // nothing asks it to.)
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    ..weather::layout_entry(29)
+                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 30,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
                     count: None,
                 },
             ],
