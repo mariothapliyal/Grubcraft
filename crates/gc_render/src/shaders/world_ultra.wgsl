@@ -846,11 +846,14 @@ fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
             // Where the heights are gone a layer's score is its prior plus
             // half its k: one that falls short of the top layer's by more than
             // the blend's width has no weight and is not read.
-            if li.y >= 0 && (far < 1.0 || lw.y + gm_k(u32(li.y)) * 0.5 >= top_far) {
+            // (Near, one that the greatest height would not bring within it.)
+            if li.y >= 0 && (far < 1.0 || lw.y + gm_k(u32(li.y)) * 0.5 >= top_far)
+                && lw.y + gm_k(u32(li.y)) * mix(0.5, 1.0, own_h) > s.x - UG_DEPTH {
                 ta1 = ug_color(li.y, pxz, dpx.xz, dpy.xz, um);
                 s.y = lw.y + gm_k(u32(li.y)) * mix(0.5, ta1.w, own_h);
             }
-            if li.z >= 0 && (far < 1.0 || lw.z + gm_k(u32(li.z)) * 0.5 >= top_far) {
+            if li.z >= 0 && (far < 1.0 || lw.z + gm_k(u32(li.z)) * 0.5 >= top_far)
+                && lw.z + gm_k(u32(li.z)) * mix(0.5, 1.0, own_h) > max(s.x, s.y) - UG_DEPTH {
                 ta2 = ug_color(li.z, pxz, dpx.xz, dpy.xz, um);
                 s.z = lw.z + gm_k(u32(li.z)) * mix(0.5, ta2.w, own_h);
             }

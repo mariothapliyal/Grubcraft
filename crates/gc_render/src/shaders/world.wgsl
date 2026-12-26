@@ -2224,7 +2224,10 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         rock = max(smoothstep(0.19, 0.32, slope + jitter), smoothstep(0.02, 0.25, w));
     }
     let fringe = smoothstep(0.1, 0.18, slope + jitter) * (1.0 - rock);
-    albedo = mix(albedo, soil * (0.75 + 0.5 * vnoise(xz * 2.3)), fringe * 0.7);
+    // (What has no weight is not worked out, here and below.)
+    if fringe > 0.0 {
+        albedo = mix(albedo, soil * (0.75 + 0.5 * vnoise(xz * 2.3)), fringe * 0.7);
+    }
 
     // How much of the pixel is open grass (the meadow's wind shows on it).
     let grass_k = grass_in * (1.0 - dry_in) * (1.0 - fringe * 0.7) * (1.0 - rock);
@@ -2304,7 +2307,11 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         let worn = smoothstep(0.25, 0.75, scar.b + ragged) * keep;
         let felled = smoothstep(0.2, 0.55, scar.r + ragged) * smoothstep(0.0, 0.1, scar.r) * keep;
         let burnt = smoothstep(0.2, 0.55, scar.g + ragged) * smoothstep(0.0, 0.1, scar.g) * keep;
-        let grit = 0.7 + 0.6 * nz(xz * 2.1);
+        let turned = max(felled, worn * 0.5);
+        var grit = 0.7;
+        if turned > 0.0 {
+            grit += 0.6 * nz(xz * 2.1);
+        }
         // Grass is trodden down to bare earth; earth is trodden dark.
         let trod = mix(albedo * 0.42, srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)), grass_k);
         albedo = mix(albedo, trod * grit, worn * 0.85);
@@ -2317,8 +2324,10 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         }
         wet = wet * (1.0 - max(worn, max(felled, burnt)));
         // Turned earth lies in clods.
-        let clod = vec2<f32>(vnoise(xz * 3.3) - 0.5, vnoise(xz * 3.3 + vec2<f32>(6.0, 2.0)) - 0.5);
-        nd = normalize(nd + vec3<f32>(clod.x, 0.0, clod.y) * 0.45 * max(felled, worn * 0.5));
+        if turned > 0.0 {
+            let clod = vec2<f32>(vnoise(xz * 3.3) - 0.5, vnoise(xz * 3.3 + vec2<f32>(6.0, 2.0)) - 0.5);
+            nd = normalize(nd + vec3<f32>(clod.x, 0.0, clod.y) * 0.45 * turned);
+        }
     }
 
     // A faction's land over the ground, where it has spread (and the ground

@@ -45,6 +45,16 @@ const TOGETHER: usize = 6;
 /// How many families may wait, read, to be taken in: a frame takes one, and
 /// each is held twice until then.
 const WAITING: usize = 4;
+/// The most bytes a frame copies to the GPU of what was read ahead (or one
+/// mip, if that is bigger), so that no frame is longer for it. `GC_ART_FRAME`
+/// (a dev knob) is another number of MB.
+pub(crate) fn a_frame() -> u64 {
+    static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        let set = std::env::var("GC_ART_FRAME").ok();
+        set.and_then(|v| v.parse().ok()).unwrap_or(4u64).max(1) << 20
+    })
+}
 /// Rows of texels copied from a buffer must be a multiple of this long.
 const ROW: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
 
@@ -57,6 +67,7 @@ pub(crate) struct Maps {
 /// One mip of one layer among the staged bytes.
 struct MipCopy {
     at: u64,
+    bytes: u64,
     row: u32,
     mip: u32,
     layer: u32,
@@ -70,6 +81,7 @@ pub(crate) struct Ready {
     vertices: (u64, u32),
     indices: (u64, u32),
     texture: Option<wgpu::Texture>,
+    /// The mips still to be copied to it, the last first.
     mips: Vec<MipCopy>,
     pub maps: Option<Maps>,
     /// Its models' levels, counted from its own first vertex and index.
@@ -82,16 +94,27 @@ impl Ready {
         [self.vertices.1, self.indices.1]
     }
 
-    /// Copy its maps to their texture, and its vertices and indices into the
-    /// shared buffers from `at` on.
+    /// Copy its vertices and indices into the shared buffers from `at` on.
     pub fn copy(&self, encoder: &mut wgpu::CommandEncoder, to: [&wgpu::Buffer; 2], at: [u32; 2]) {
         let parts = [(self.vertices, VERTEX_BYTES), (self.indices, INDEX_BYTES)];
         for (((from, count), each), (to, at)) in parts.into_iter().zip(to.into_iter().zip(at)) {
             let (at, bytes) = (u64::from(at) * each, u64::from(count) * each);
             encoder.copy_buffer_to_buffer(&self.staged, from, to, at, bytes);
         }
+    }
+
+    /// Whether its maps are all copied.
+    pub fn mapped(&self) -> bool {
+        self.mips.is_empty()
+    }
+
+    /// Copy its maps to their texture, a mip at a time while there are bytes
+    /// `left`, which this takes from.
+    pub fn copy_maps(&mut self, encoder: &mut wgpu::CommandEncoder, left: &mut u64) {
         let Some(texture) = &self.texture else { return };
-        for c in &self.mips {
+        while *left > 0 {
+            let Some(c) = self.mips.pop() else { return };
+            *left = left.saturating_sub(c.bytes);
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
                     buffer: &self.staged,
@@ -255,6 +278,7 @@ impl Maker {
                     &m.textures[r.layer(layer)],
                 );
             }
+            mips.reverse();
             texture = Some(made);
             maps = Some(Maps { group, bytes });
         }
@@ -340,6 +364,7 @@ impl Maker {
             let row = across * size_of::<Block>();
             mips.push(MipCopy {
                 at: stage.add_rows(bytemuck::cast_slice(own), row),
+                bytes: size_of_val(own) as u64,
                 row: row.next_multiple_of(ROW) as u32,
                 mip,
                 layer: layer as u32,

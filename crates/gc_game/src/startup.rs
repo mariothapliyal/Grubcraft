@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gc_ai::Minds;
+use gc_art::files::Apart;
 use gc_map::Map;
 use gc_match::{battle, terrain_view};
 use gc_net::{Lan, Shared};
@@ -157,16 +158,17 @@ impl App {
         // The Graphics preset is known now: on Ultra the ground textures go
         // to the GPU before the first map, not on the first frame of it.
         {
-            gc_render::set_faction_ground(
-                models::load_faction_ground(&mut apart_faults)
+            let factions = models::apart(Apart::FactionGround, &mut apart_faults);
+            let factions = factions.as_ref().and_then(|pack| {
+                models::faction_ground(pack.bytes())
                     .map_err(|e| logln!("grubcraft: faction ground off: {e}"))
                     .ok()
-                    .flatten(),
-            );
+            });
             renderer.set_ground_pack(
                 models::load_ground()
                     .map_err(|e| logln!("grubcraft: Ultra ground off: {e}"))
                     .ok(),
+                factions.as_ref(),
             );
             if !renderer.set_ui_portraits(crate::data::load_portraits(&mut apart_faults)) {
                 logln!("grubcraft: portraits off: the embedded atlas can't be read");
@@ -176,7 +178,8 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra detail off: {e}"))
                     .ok(),
             );
-            if let Err(e) = models::set_effect_sheets(&mut renderer, &mut apart_faults) {
+            let tier = quality.tier;
+            if let Err(e) = models::set_effect_sheets(&mut renderer, tier, &mut apart_faults) {
                 logln!("grubcraft: effect sheets off: {e}");
             }
             renderer.set_quality(&quality);

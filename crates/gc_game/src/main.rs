@@ -3820,7 +3820,7 @@ impl Running {
             clock.add(Part::Scene, render_from - frame_from - ticks_took);
             clock.add(Part::Render, render.saturating_sub(waited));
             clock.add(Part::Wait, waited);
-            clock.next();
+            clock.next(self.renderer.model_bytes_copied());
         }
         if outcome == gc_render::FrameOutcome::Skipped {
             self.resume_at = Some(Instant::now() + SKIPPED_FRAME_PAUSE);

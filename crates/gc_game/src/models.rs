@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use gc_art::files::{Apart, Fault};
+use gc_art::files::{Aligned, Apart, Fault};
 use gc_assets::Pack;
 use gc_assets::anim::{Act, JointPose, JointRecord, Mask, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
@@ -214,46 +214,45 @@ pub fn load_ground() -> Result<(Ground<'static>, Ground<'static>), String> {
     Ok((ground, extra))
 }
 
-/// The pack `which` beside the game, kept for good, if it is there and the
-/// realistic look, the only one to draw it, is on. What is wrong with it goes
-/// in `faults`.
-fn apart(which: Apart, faults: &mut Vec<Fault>) -> Option<&'static [u8]> {
+/// The pack `which` beside the game, if it is there and the realistic look,
+/// the only one to draw it, is on. What is wrong with it goes in `faults`.
+pub fn apart(which: Apart, faults: &mut Vec<Fault>) -> Option<Aligned> {
     if !gc_render::Renderer::realistic() {
         return None;
     }
-    let pack = gc_art::files::apart(which).unwrap_or_else(|fault| {
+    gc_art::files::apart(which).unwrap_or_else(|fault| {
         logln!("grubcraft: art file off: {fault}");
         faults.push(fault);
         None
-    });
-    pack.map(gc_art::files::Aligned::keep)
+    })
 }
 
-/// The ground of each faction's land, which the realistic look draws on
-/// Ultra; `None` where its art file is not there.
-pub fn load_faction_ground(faults: &mut Vec<Fault>) -> Result<Option<Ground<'static>>, String> {
-    let Some(bytes) = apart(Apart::FactionGround, faults) else {
-        return Ok(None);
-    };
+/// The ground of each faction's land in its pack's `bytes`, which the
+/// realistic look draws on Ultra.
+pub fn faction_ground(bytes: &[u8]) -> Result<Ground<'_>, String> {
     let pack = Pack::parse(bytes).map_err(|e| format!("faction ground pack: {e}"))?;
-    Ground::factions_from_pack(&pack)
-        .map(Some)
-        .map_err(|e| format!("faction ground pack: {e}"))
+    Ground::factions_from_pack(&pack).map_err(|e| format!("faction ground pack: {e}"))
 }
 
 /// Give the renderer the battle effects' picture sheets, if their art file is
-/// there. It draws with them in the realistic look.
+/// there. It draws with them in the realistic look, on High and Ultra: at a
+/// lower `tier` they are read again once they are wanted.
 pub fn set_effect_sheets(
     renderer: &mut gc_render::Renderer,
+    tier: gc_render::Tier,
     faults: &mut Vec<Fault>,
 ) -> Result<(), String> {
-    let Some(bytes) = apart(Apart::Effects, faults) else {
+    let Some(pack) = apart(Apart::Effects, faults) else {
         return Ok(());
     };
-    let pack = Pack::parse(bytes).map_err(|e| format!("effect sheets: {e}"))?;
-    let sheets =
-        gc_assets::effects::Effects::from_pack(&pack).map_err(|e| format!("effect sheets: {e}"))?;
-    renderer.set_effect_sheets(sheets)
+    gc_assets::effects::Effects::parse(pack.bytes())?;
+    let mut now = (tier != gc_render::Tier::Standard).then_some(pack);
+    renderer.set_effect_sheets(Box::new(move || {
+        let pack = now
+            .take()
+            .or_else(|| apart(Apart::Effects, &mut Vec::new()));
+        pack.map(|p| Box::new(p) as Box<dyn AsRef<[u8]>>)
+    }))
 }
 
 /// What a soldier is doing, which picks the clip he plays.

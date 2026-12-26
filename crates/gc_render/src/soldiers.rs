@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use crate::budget::{self, Figure, Load};
 use crate::detail::DetailGpu;
-use crate::families::{Families, Held, INDEX_BYTES, Loader, Made, Maker, Maps, State};
+use crate::families::{Families, Held, INDEX_BYTES, Loader, Maker, Maps, Ready, State, a_frame};
 use crate::still::{self, StillGpu};
 use crate::still_plan::{Casters, Order};
 use crate::upload::Uploader;
@@ -588,8 +588,14 @@ pub(crate) struct ModelGpu {
     /// Each family's place, and what reads them.
     families: Vec<State>,
     loader: Loader,
+    /// The family being copied, a part a frame.
+    coming: Option<(usize, Ready)>,
+    /// The bigger shared buffers the families held are being copied to.
+    moving: Option<Moving>,
     /// Families a frame had to wait for.
     pub late: u32,
+    /// Bytes the last frame copied for families, new and moved.
+    pub copied: u64,
     /// Per instance, where its skinned vertices start (see `prepare`).
     pub origins: wgpu::Buffer,
     /// What the skinning pass poses (`Jobs` in world.wgsl).
@@ -684,6 +690,16 @@ pub struct ModelInfo {
     pub fit: u32,
 }
 
+/// Bigger shared buffers, and what of the families held is in them already.
+struct Moving {
+    to: [wgpu::Buffer; 2],
+    taken: [u32; 2],
+    /// Where each family copied starts there.
+    at: Vec<(usize, [u32; 2])>,
+    /// The first family not looked at yet.
+    next: usize,
+}
+
 impl ModelGpu {
     /// The maps of a family that is held and has any.
     fn maps(&self, family: u32) -> Option<&Maps> {
@@ -720,40 +736,109 @@ impl ModelGpu {
         self.loader.ask(away);
     }
 
-    /// Take in one family that has been read ahead, and all those the frame's
-    /// `batches` have figures of, waiting for them. Whether the shared buffers
-    /// were replaced ([`ModelGpu::take_in`]).
+    /// Go on taking in what has been read ahead, a part a frame, and take in
+    /// all the families the frame's `batches` have figures of, waiting for
+    /// them. Whether the shared buffers were replaced: the groups that hold
+    /// them are then to be made again.
     fn bring(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batches: &[SoldierBatch],
     ) -> bool {
-        let mut made: Vec<Made> = self.loader.next().into_iter().collect();
+        self.copied = 0;
+        if self.coming.is_none()
+            && let Some((family, made)) = self.loader.next()
+        {
+            self.coming = self.whole(family, made);
+        }
         let drawn = batches.iter().filter(|b| b.count > 0);
         let drawn = drawn.map(|b| b.model as usize);
         let mut late = self.families_of(drawn, |s| matches!(s, State::Away | State::Asked));
-        late.retain(|f| made.iter().all(|(there, _)| there != f));
-        if !late.is_empty() {
-            let from = std::time::Instant::now();
-            let away = |f: &usize| matches!(self.families[*f], State::Away);
-            self.loader.ask(late.iter().copied().filter(away));
-            let names: Vec<&str> = (late.iter())
-                .map(|&f| self.loader.source().name(f))
-                .collect();
-            let names = names.join(", ");
-            self.late += late.len() as u32;
-            made.extend(self.loader.now(late));
-            logln!(
-                "grubcraft: a frame waited {} ms for the art of {names}",
-                from.elapsed().as_millis()
-            );
+        if self.coming.is_none() && late.is_empty() {
+            return false;
         }
-        !made.is_empty() && self.take_in(device, queue, made)
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("models taken in"),
+        });
+        let mut replaced = false;
+        if late.is_empty() {
+            let mut left = a_frame();
+            if let Some((_, ready)) = &mut self.coming {
+                ready.copy_maps(&mut encoder, &mut left);
+            }
+            if let Some((family, ready)) = self.coming.take_if(|(_, r)| r.mapped()) {
+                match self.make_room(device, &mut encoder, ready.counts(), &mut left) {
+                    Ok(Some(new)) => {
+                        replaced = new;
+                        self.take_in(&mut encoder, family, ready);
+                    }
+                    // Another frame goes on with it.
+                    Ok(None) => self.coming = Some((family, ready)),
+                    Err(e) => self.lose(family, &e),
+                }
+            }
+            self.copied = a_frame() - left;
+        } else {
+            let mut ready: Vec<(usize, Ready)> = self.coming.take().into_iter().collect();
+            late.retain(|f| ready.iter().all(|(there, _)| there != f));
+            if !late.is_empty() {
+                ready.extend(self.wait_for(late));
+            }
+            for (family, mut ready) in ready {
+                let mut left = u64::MAX;
+                ready.copy_maps(&mut encoder, &mut left);
+                match self.make_room(device, &mut encoder, ready.counts(), &mut left) {
+                    Ok(new) => {
+                        replaced |= new.unwrap_or_default();
+                        self.take_in(&mut encoder, family, ready);
+                    }
+                    Err(e) => self.lose(family, &e),
+                }
+                self.copied += u64::MAX - left;
+            }
+        }
+        queue.submit([encoder.finish()]);
+        replaced
+    }
+
+    /// Wait for the families `late`; what was made meanwhile.
+    fn wait_for(&mut self, late: Vec<usize>) -> Vec<(usize, Ready)> {
+        let from = std::time::Instant::now();
+        let away = |f: &usize| matches!(self.families[*f], State::Away);
+        self.loader.ask(late.iter().copied().filter(away));
+        let names: Vec<&str> = (late.iter())
+            .map(|&f| self.loader.source().name(f))
+            .collect();
+        let names = names.join(", ");
+        self.late += late.len() as u32;
+        let made = self.loader.now(late);
+        logln!(
+            "grubcraft: a frame waited {} ms for the art of {names}",
+            from.elapsed().as_millis()
+        );
+        (made.into_iter())
+            .filter_map(|(family, made)| self.whole(family, made))
+            .collect()
+    }
+
+    /// The family made, unless it could not be.
+    fn whole(&mut self, family: usize, made: Result<Ready, String>) -> Option<(usize, Ready)> {
+        made.map_err(|e| self.lose(family, &e))
+            .ok()
+            .map(|ready| (family, ready))
+    }
+
+    /// `family` is never drawn, for the reason `why`.
+    fn lose(&mut self, family: usize, why: &str) {
+        let name = self.loader.source().name(family);
+        logln!("grubcraft: art not drawn: {name}: {why}");
+        self.families[family] = State::Lost;
     }
 
     /// Let go of every family but those of `models`.
     pub fn hold_only(&mut self, models: impl Iterator<Item = usize>) {
+        self.moving = None;
         let kept = self.families_of(models, |s| matches!(s, State::Held(_) | State::Asked));
         for f in self.loader.forget(|f| kept.binary_search(&f).is_ok()) {
             self.families[f] = State::Away;
@@ -779,59 +864,56 @@ impl ModelGpu {
         })
     }
 
-    /// Put `made` in the shared buffers, which are replaced by bigger ones
-    /// when there is no room, and draw from them. Whether they were replaced:
-    /// the groups that hold them are then to be made again.
-    fn take_in(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, made: Vec<Made>) -> bool {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("models taken in"),
-        });
-        let mut ready = Vec::with_capacity(made.len());
-        for (family, made) in made {
-            match made {
-                Ok(r) => ready.push((family, r)),
-                Err(e) => {
-                    let name = self.loader.source().name(family);
-                    logln!("grubcraft: art not drawn: {name}: {e}");
-                    self.families[family] = State::Lost;
-                }
+    /// Have room in the shared buffers for `new` vertices and indices. Where
+    /// there is not enough, the families held are copied into bigger ones
+    /// while there are bytes `left`; `None` while that is not done. Whether
+    /// the buffers were replaced.
+    fn make_room(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        new: [u32; 2],
+        left: &mut u64,
+    ) -> Result<Option<bool>, String> {
+        let mut replaced = false;
+        loop {
+            let room = [
+                (self.vertices.size() / VERTEX_BYTES) as u32,
+                (self.indices.size() / INDEX_BYTES) as u32,
+            ];
+            if (0..2).all(|k| self.taken[k] + new[k] <= room[k]) {
+                return Ok(Some(replaced));
             }
-        }
-        let new = ready.iter().fold([0; 2], |[v, i], (_, r)| {
-            let [vertices, indices] = r.counts();
-            [v + vertices, i + indices]
-        });
-        let room = [
-            (self.vertices.size() / VERTEX_BYTES) as u32,
-            (self.indices.size() / INDEX_BYTES) as u32,
-        ];
-        let full = (0..2).any(|k| self.taken[k] + new[k] > room[k]);
-        if full {
-            let live = self.live();
-            let need = [live[0] + new[0], live[1] + new[1]];
-            if let Err(e) = self.move_over(device, &mut encoder, need) {
-                logln!("grubcraft: art not drawn: {e}");
-                for (family, _) in ready {
-                    self.families[family] = State::Lost;
+            let mut moving = match self.moving.take() {
+                Some(moving) => moving,
+                None => {
+                    let live = self.live();
+                    self.bigger(device, [live[0] + new[0], live[1] + new[1]])?
                 }
-                return false;
-            }
-        }
-        for (family, r) in ready {
-            let (at, counts) = (self.taken, r.counts());
-            r.copy(&mut encoder, [&self.vertices, &self.indices], at);
-            self.taken = [at[0] + counts[0], at[1] + counts[1]];
-            let held = Held {
-                at,
-                counts,
-                levels: r.levels,
-                maps: r.maps,
             };
-            self.set_levels(family, &held);
-            self.families[family] = State::Held(held);
+            if !self.move_some(encoder, &mut moving, left) {
+                self.moving = Some(moving);
+                return Ok(None);
+            }
+            self.move_in(device, moving);
+            replaced = true;
         }
-        queue.submit([encoder.finish()]);
-        full
+    }
+
+    /// Put `family` in the shared buffers, which have room for it, and draw
+    /// it from them.
+    fn take_in(&mut self, encoder: &mut wgpu::CommandEncoder, family: usize, r: Ready) {
+        let (at, counts) = (self.taken, r.counts());
+        r.copy(encoder, [&self.vertices, &self.indices], at);
+        self.taken = [at[0] + counts[0], at[1] + counts[1]];
+        let held = Held {
+            at,
+            counts,
+            levels: r.levels,
+            maps: r.maps,
+        };
+        self.set_levels(family, &held);
+        self.families[family] = State::Held(held);
     }
 
     /// Where the models of `family`, `held`, are drawn from.
@@ -844,14 +926,9 @@ impl ModelGpu {
         }
     }
 
-    /// Copy the families held, close together, into new shared buffers with
-    /// room for `need` vertices and indices and some more.
-    fn move_over(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        need: [u32; 2],
-    ) -> Result<(), String> {
+    /// New shared buffers with room for `need` vertices and indices and some
+    /// more.
+    fn bigger(&self, device: &wgpu::Device, need: [u32; 2]) -> Result<Moving, String> {
         let limits = device.limits();
         let parts = vertex_bindings(&limits).len() as u64;
         // The skinning pass's bindings must hold the vertices (see
@@ -871,33 +948,58 @@ impl ModelGpu {
             let some_more = u64::from(need[k]) * 5 / 4;
             some_more.next_multiple_of(ROOM_STEP).max(ROOM_START[k])
         });
-        let new = shared_buffers(device, [room[0].min(most), room[1]]);
-        let mut taken = [0; 2];
-        for state in &mut self.families {
-            let State::Held(held) = state else { continue };
-            for (k, (from, each)) in [(&self.vertices, VERTEX_BYTES), (&self.indices, INDEX_BYTES)]
-                .into_iter()
-                .enumerate()
-            {
-                let bytes = u64::from(held.counts[k]) * each;
-                let (at, to) = (u64::from(held.at[k]) * each, u64::from(taken[k]) * each);
-                encoder.copy_buffer_to_buffer(from, at, &new[k], to, bytes);
-                held.at[k] = taken[k];
-                taken[k] += held.counts[k];
+        Ok(Moving {
+            to: shared_buffers(device, [room[0].min(most), room[1]]),
+            taken: [0; 2],
+            at: Vec::new(),
+            next: 0,
+        })
+    }
+
+    /// Copy the families held, close together, into the buffers of `moving`
+    /// while there are bytes `left`. Whether all are there.
+    fn move_some(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        moving: &mut Moving,
+        left: &mut u64,
+    ) -> bool {
+        while let Some(state) = self.families.get(moving.next) {
+            if let State::Held(held) = state {
+                if *left == 0 {
+                    return false;
+                }
+                let from = [(&self.vertices, VERTEX_BYTES), (&self.indices, INDEX_BYTES)];
+                moving.at.push((moving.next, moving.taken));
+                for (k, (from, each)) in from.into_iter().enumerate() {
+                    let bytes = u64::from(held.counts[k]) * each;
+                    let (at, to) = (held.at[k], moving.taken[k]);
+                    let (at, to) = (u64::from(at) * each, u64::from(to) * each);
+                    encoder.copy_buffer_to_buffer(from, at, &moving.to[k], to, bytes);
+                    moving.taken[k] += held.counts[k];
+                    *left = left.saturating_sub(bytes);
+                }
             }
+            moving.next += 1;
         }
-        [self.vertices, self.indices] = new;
-        self.taken = taken;
-        self.split = vertex_split(&limits, self.vertices.size() / VERTEX_BYTES) as u32;
-        for f in 0..self.families.len() {
+        true
+    }
+
+    /// Draw from the buffers of `moving`, which has all the families held.
+    fn move_in(&mut self, device: &wgpu::Device, moving: Moving) {
+        [self.vertices, self.indices] = moving.to;
+        self.taken = moving.taken;
+        let vertices = self.vertices.size() / VERTEX_BYTES;
+        self.split = vertex_split(&device.limits(), vertices) as u32;
+        for (f, at) in moving.at {
             // (Out and back in, to be read while the levels are written.)
-            let state = std::mem::replace(&mut self.families[f], State::Away);
-            if let State::Held(held) = &state {
+            let mut state = std::mem::replace(&mut self.families[f], State::Away);
+            if let State::Held(held) = &mut state {
+                held.at = at;
                 self.set_levels(f, held);
             }
             self.families[f] = state;
         }
-        Ok(())
     }
 
     /// Make the groups that hold the shared buffers again.
@@ -2546,7 +2648,10 @@ pub(crate) fn upload(
         taken: [0; 2],
         families,
         loader: Loader::new(maker),
+        coming: None,
+        moving: None,
         late: 0,
+        copied: 0,
         origins,
         jobs,
         skin_pos,

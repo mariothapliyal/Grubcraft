@@ -869,13 +869,13 @@ impl ParticlesGpu {
         self.battle.clear();
     }
 
-    /// Take the battle effects' picture sheets, for High and Ultra.
+    /// How to read the battle effects' picture sheets, for High and Ultra.
     pub fn set_sheets(
         &mut self,
         device: &wgpu::Device,
-        pack: gc_assets::effects::Effects<'static>,
+        read: battle_fx::ReadSheets,
     ) -> Result<(), String> {
-        self.battle.set_pack(device, &self.world_layout, pack)
+        self.battle.set_pack(device, &self.world_layout, read)
     }
 
     pub fn sheets_ready(&self) -> bool {

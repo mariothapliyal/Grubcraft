@@ -232,13 +232,13 @@ pub(crate) struct Layouts {
 }
 
 impl UltraGround {
-    /// Upload `ground` and build the pipelines, when the GPU takes BC7 and
-    /// enough array layers; otherwise none (Ultra then draws the Standard
-    /// ground). The textures' sides are `halved` times.
+    /// Upload the ground, the scenery's kits and the factions' ground, and
+    /// build the pipelines, when the GPU takes BC7 and enough array layers;
+    /// otherwise none (Ultra then draws the Standard ground). The textures'
+    /// sides are `halved` times.
     pub fn new(
         up: &mut Uploader<'_>,
-        ground: &Ground<'_>,
-        extra: &Ground<'_>,
+        (ground, extra, factions): (&Ground<'_>, &Ground<'_>, Option<&Ground<'_>>),
         layouts: &Layouts,
         hdr: Hdr,
         tier: Tier,
@@ -252,7 +252,7 @@ impl UltraGround {
             return Err("the GPU does not read BC7".into());
         }
         // The factions' ground goes behind the other kits.
-        let factions = crate::faction_ground::pack();
+        let factions = factions.filter(|_| crate::faction_ground::on());
         let layers = LAYERS + EXTRA_LAYERS + factions.map_or(0, |f| f.materials.len());
         if layers > device.limits().max_texture_array_layers as usize {
             return Err("too few texture array layers".into());
@@ -283,7 +283,7 @@ impl UltraGround {
             });
             put(up, &texture, ground.array(which), 0);
             put(up, &texture, extra.array(which), LAYERS as u32);
-            if let Some(f) = &factions {
+            if let Some(f) = factions {
                 let first = crate::faction_ground::FIRST as u32;
                 put(up, &texture, f.array(which), first);
             }

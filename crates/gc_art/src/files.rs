@@ -167,6 +167,12 @@ impl Aligned {
     }
 }
 
+impl AsRef<[u8]> for Aligned {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
 /// The packs a checkout keeps loose while nothing is listed, if this is not a
 /// build for players.
 fn loose() -> Option<PathBuf> {

@@ -111,13 +111,13 @@ pub use beyond::{Image, images};
 pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
-pub use faction_ground::set_faction_ground;
 pub use families::Families;
 pub use ground_cut::GroundCut;
 pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
 pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
+pub use particles::battle_fx::ReadSheets;
 pub use particles::spells::{Band, Mark, Ribbon, Rim, Sigil};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
@@ -2053,7 +2053,7 @@ impl Renderer {
         self.refresh_sun_maps();
         self.particles
             .prepare(&self.device, &self.queue, quality.tier);
-        self.refresh_ultra();
+        self.refresh_ultra(None);
         self.refresh_near();
         self.refresh_trample();
         self.refresh_other();
@@ -2243,12 +2243,16 @@ impl Renderer {
     /// The Ultra ground textures (`assets/terrain-ultra.pak`) and the Ultra rock
     /// and bark kits (`assets/scenery-ultra.pak`), embedded by the game, as one
     /// pair that is used together. Nothing is uploaded until the tier is Ultra.
+    /// `factions`, the ground of each faction's land, goes behind them in the
+    /// realistic look. That look uploads all three here and keeps them, so
+    /// `factions` is not held after this returns.
     pub fn set_ground_pack(
         &mut self,
         pack: Option<(
             gc_assets::ground::Ground<'static>,
             gc_assets::ground::Ground<'static>,
         )>,
+        factions: Option<&gc_assets::ground::Ground<'_>>,
     ) {
         self.ground_pack = pack;
         self.ultra_failed = false;
@@ -2258,7 +2262,7 @@ impl Renderer {
             self.rebind_world();
         }
         if self.wants_ultra_ground() {
-            self.refresh_ultra();
+            self.refresh_ultra(factions);
         }
         self.refresh_near();
     }
@@ -2345,8 +2349,8 @@ impl Renderer {
 
     /// Make or drop the Ultra ground to match the tier, with that tier's
     /// pipelines, and bind the arrays that are in use to the map's world bind
-    /// groups.
-    fn refresh_ultra(&mut self) {
+    /// groups. `factions` is for the arrays' making.
+    fn refresh_ultra(&mut self, factions: Option<&gc_assets::ground::Ground<'_>>) {
         let want = self.wants_ultra_ground() && self.ground_pack.is_some();
         if !want {
             if let Some(u) = self.ultra.take() {
@@ -2377,8 +2381,7 @@ impl Renderer {
         let mut up = upload::Uploader::new(&self.device, &self.queue);
         match ground_ultra::UltraGround::new(
             &mut up,
-            &pack,
-            &extra,
+            (&pack, &extra, factions),
             &layouts,
             self.hdr_target,
             tier,
@@ -2740,6 +2743,11 @@ impl Renderer {
             let (held, all) = m.families();
             (held, all, m.late)
         })
+    }
+
+    /// Bytes of models' art the last frame copied to the GPU.
+    pub fn model_bytes_copied(&self) -> u64 {
+        self.soldiers.models.as_ref().map_or(0, |m| m.copied)
     }
 
     /// Upload the scenery models (trees, bushes, grass, rocks) once.
