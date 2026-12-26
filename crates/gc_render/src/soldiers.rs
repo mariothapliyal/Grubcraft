@@ -619,23 +619,25 @@ pub struct Budgeted {
 
 /// What [`SoldiersGpu::prepare`] would make of `batches` of the pack
 /// `models`, worked out without a GPU, for benchmarks.
-pub fn measure_budget(models: &Models<'_>, batches: &[SoldierBatch]) -> Budgeted {
+pub fn budget_meter(models: &Models<'_>) -> impl Fn(&[SoldierBatch]) -> Budgeted {
     let levels = level_vertices(models).models;
-    let mut out = Budgeted::default();
-    let mut loads: Vec<Load> = batches
-        .iter()
-        .filter_map(|b| {
-            let record = models.models.get(b.model as usize)?;
-            let levels = &levels[b.model as usize];
-            Some(load_of(b, b.count as usize, levels, record.bones))
-        })
-        .collect();
-    let vertices = |loads: &[Load]| loads.iter().map(|l| l.len[l.lod] * l.n).sum();
-    out.figures = loads.iter().map(|l| l.n).sum();
-    out.asked = vertices(&loads);
-    out.left_out = budget::fit(&mut loads, &mut Vec::new(), SKIN_VERTICES, PALETTE_BONES);
-    out.posed = vertices(&loads);
-    out
+    let bones: Vec<u32> = models.models.iter().map(|r| r.bones).collect();
+    move |batches| {
+        let mut out = Budgeted::default();
+        let mut loads: Vec<Load> = batches
+            .iter()
+            .filter_map(|b| {
+                let m = b.model as usize;
+                Some(load_of(b, b.count as usize, levels.get(m)?, bones[m]))
+            })
+            .collect();
+        let vertices = |loads: &[Load]| loads.iter().map(|l| l.len[l.lod] * l.n).sum();
+        out.figures = loads.iter().map(|l| l.n).sum();
+        out.asked = vertices(&loads);
+        out.left_out = budget::fit(&mut loads, &mut Vec::new(), SKIN_VERTICES, PALETTE_BONES);
+        out.posed = vertices(&loads);
+        out
+    }
 }
 
 /// A buffer of skinned positions and the groups that use it.
