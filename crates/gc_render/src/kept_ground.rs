@@ -145,7 +145,7 @@ impl KeptGround {
     /// is worked out as without them.
     ///
     /// `ultra` is the Ultra ground's pair of pipelines (storing, reading),
-    /// which stand in for the Standard ones while it is made.
+    /// which stand in for High's while it is made.
     pub fn pass<'a>(
         &'a self,
         using: Use,

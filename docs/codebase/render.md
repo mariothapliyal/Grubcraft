@@ -40,16 +40,14 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `contact.rs` | 512 x 512 field of what stands near the ground, for soft darkening (High, Ultra) |
 | `trample.rs` | Lasting marks on the ground: a wrap-around 128-tile map, stamps, slow fading, a CPU ledger |
 | `ecology.rs`, `water_data.rs` | One texel a tile, worked out on the CPU at `set_terrain` |
-| `rock.rs`, `surface.rs`, `detail.rs` | Ground, cliff and scenery textures; `rock.rs` also assembles the world shader text (`world_source_for`) and holds `RELIEF_MAX` |
+| `rock.rs`, `surface.rs`, `detail.rs` | Ground, cliff and scenery textures; `rock.rs` also assembles the world shader text (`world_source`, `world_source_ultra`) and holds `RELIEF_MAX` |
 | `look.rs` | `Look` (all colours and light numbers), presets, the day cycle, weather and land blends, the F10 knobs |
-| `looks.rs` | `OtherLooks`: the pipelines of the other quality text, made when the tier changes |
-| `variant.rs` | Picks lines of WGSL by `//#if high`, `//#else`, `//#endif` |
 | `quality.rs` | `Tier`, the quality lanes in `Globals`, the governor's `SHED_ORDER` |
 | `post.rs`, `grade_lut.rs` | Glow chain, composite, the 32-cubed grade table |
 | `particles.rs`, `particle_atlas.rs` | A 32,768 slot ring drawn with closed-form motion, and its painted atlas |
 | `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
-| `particles/battle_fx.rs`, `effects/sheets.rs` | The realistic look's fire, smoke, dust, bursts, liquids and glass from animated picture sheets, and the recipes that make them (docs/30, "Battle effects from picture sheets") |
-| `particles/spells.rs`, `shaders/spells.wgsl`, `effects/magic.rs` | The realistic look's spells: figures laid over the ground (`Sigil`) and bands in the air (`Ribbon`), and the particles that go with them. The game's side is `gc_game/src/spells.rs` (one score per ability and power), `draw_spells.rs` and `missiles.rs` (docs/30, "Spells, powers, missiles") |
+| `particles/battle_fx.rs`, `effects/sheets.rs` | Fire, smoke, dust, bursts, liquids and glass from animated picture sheets, and the recipes that make them (docs/30, "Battle effects from picture sheets") |
+| `particles/spells.rs`, `shaders/spells.wgsl`, `effects/magic.rs` | Spells: figures laid over the ground (`Sigil`) and bands in the air (`Ribbon`), and the particles that go with them. The game's side is `gc_game/src/spells.rs` (one score per ability and power), `draw_spells.rs` and `missiles.rs` (docs/30, "Spells, powers, missiles") |
 | `budget.rs` | Who is coarsened and left out when the soldiers pass the skinning budget |
 | `still.rs` | The kept meshes of what stands still on the GPU: their buffers and what makes them |
 | `still_plan.rs` | The same without a GPU: which meshes are kept, the order figures are drawn from them, when they go in the kept shadow map |
@@ -68,14 +66,11 @@ and `ui` stand alone.
 
 ## Quality tiers
 
-`Tier::Standard` serves Battery and Balanced, then `High`, then `Ultra`. Standard is the floor and
-its shader text must not change by accident: `the_standard_text_has_none_of_the_high_looks`
-guards it. High and Standard are two texts of one file; both sets of pipelines can exist at once,
-one of them in `OtherLooks`. Ultra splices more text in and adds packs loaded from disk.
-
-In the realistic look (`GC_REAL=1`) Standard is not used: Battery, Balanced and High draw at
-`Tier::High` with the Ultra ground, and `Quality::spend` (a `Spend`) says how much of the look each
-pays for. The table is in docs/12, "The realistic look at each setting".
+`Tier::High` serves Battery, Balanced and High, `Tier::Ultra` the Ultra preset. Every preset draws the
+same look, with the Ultra ground; `Quality::spend` (a `Spend`) says how much of it each pays for. The
+table is in docs/12, "The look at each setting". High's shader text is the shared one; Ultra splices
+more text in and adds packs loaded from disk. (Until 26 December 2026 there was a third tier,
+`Standard`, with a painted look of its own.)
 
 The governor (`quality.rs`) sheds Ultra and High looks one step at a time when the GPU is late:
 shafts first, then the near shadow map, then soft shadow edges, then smaller things. Balanced can
@@ -247,7 +242,6 @@ until the camera moves.
 | Test (all in `gc_render` unless said) | Guards |
 |---|---|
 | `shaders_validate` | every text variant parses and validates |
-| `the_standard_text_has_none_of_the_high_looks` | the low tier stays as it was |
 | `globals_layout_is_stable`, `the_near_shadow_uniform_matches_its_shader_struct`, `the_grade_uniform_matches_the_shaders` | Rust and WGSL structs |
 | instance size tests | vertex layouts |
 | chunk level and crack tests in `lib.rs` | no gaps between terrain levels |

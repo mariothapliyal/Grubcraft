@@ -2,7 +2,7 @@
 //! light and colour"). After the film curve the composite does the same
 //! little sum on every pixel: saturation, split toning (cool shade, warm
 //! light) and contrast round mid grey. The toning and the contrast depend on
-//! the colour alone, so High and Ultra work them out once per look here, as a
+//! the colour alone, so they are worked out once per look here, as a
 //! 32 x 32 x 32 table, and the composite reads it with two filtered taps
 //! instead of the sum. Saturation stays a few operations in the shader, in
 //! linear light before the table: a table of 32 steps cannot follow where a
@@ -36,8 +36,8 @@ pub struct GradeKey {
     pub contrast: f32,
     pub shadow_tint: [f32; 3],
     pub light_tint: [f32; 3],
-    /// How far moonlight takes the green out of grass and leaves (the
-    /// realistic look's night), 0 to 1.
+    /// How far moonlight takes the green out of grass and leaves,
+    /// 0 to 1.
     pub moon: f32,
 }
 
@@ -54,11 +54,7 @@ impl GradeKey {
             contrast: q(look.contrast),
             shadow_tint: look.shadow_tint.map(q),
             light_tint: look.light_tint.map(q),
-            moon: if crate::real::on() {
-                q(look.night)
-            } else {
-                0.0
-            },
+            moon: q(look.night),
         }
     }
 
@@ -190,7 +186,7 @@ mod tests {
         t.map(|v| ((v.powf(1.0 / 2.2) - 0.45) * look.contrast + 0.45).clamp(0.0, 1.0))
     }
 
-    /// What High and Ultra's shader does: saturation, then the table.
+    /// What the shader does: saturation, then the table.
     fn through_table(look: &Look, lut: &[u8], t: [f32; 3]) -> [f32; 3] {
         let t = saturate(t, look.saturation);
         sample(lut, t.map(|v| v.min(1.0).powf(1.0 / 2.2)))
@@ -245,7 +241,12 @@ mod tests {
     fn the_six_looks_through_the_table_match_the_plain_grade() {
         for preset in LookPreset::ALL {
             let look = preset.look();
-            let lut = build(&GradeKey::of(&look));
+            // (The moonlight comes on top: the plain grade has none.)
+            let key = GradeKey {
+                moon: 0.0,
+                ..GradeKey::of(&look)
+            };
+            let lut = build(&key);
             let mut most = 0.0f32;
             let mut exact = 0.0f32;
             let mut corner = 0.0f32;
@@ -262,10 +263,7 @@ mod tests {
                         }
                         corner = corner.max(w);
                         let satd = saturate(t, look.saturation);
-                        exact = exact.max(worst(
-                            grade_linear(&GradeKey::of(&look), satd),
-                            plain(&look, t),
-                        ));
+                        exact = exact.max(worst(grade_linear(&key, satd), plain(&look, t)));
                     }
                 }
             }
@@ -314,8 +312,8 @@ mod tests {
                 keys.push(key);
             }
         }
-        // Rebuilds in a day of 14,400 frames: a few hundred at most.
-        assert!(keys.len() < 600, "{} rebuilds", keys.len());
+        // Rebuilds in a day of 14,400 frames: under a thousand.
+        assert!(keys.len() < 900, "{} rebuilds", keys.len());
         assert!(keys.len() > 3, "{} rebuilds", keys.len());
     }
 }

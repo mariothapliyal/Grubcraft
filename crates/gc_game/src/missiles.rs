@@ -1,8 +1,8 @@
-//! What towers and war machines throw, in the realistic look, by faction: the
-//! Clans' rockets and fire-pots, the Concord's bone shot, the Brood's gobs of
-//! acid and the Choir's glass, each with its model, the band it draws behind it
-//! in the air and the way it bursts. Without it (the painted look, or a weak
-//! machine) the boxes and arrows of before are drawn.
+//! What towers and war machines throw, by faction: the Clans' rockets and
+//! fire-pots, the Concord's bone shot, the Brood's gobs of acid and the Choir's
+//! glass, each with its model, the band it draws behind it in the air and the
+//! way it bursts. Without it (a GPU that cannot read the effects' sheets) the
+//! boxes and arrows of before are drawn.
 //!
 //! Only a picture: the simulation knows arrows, bolts and blasts.
 

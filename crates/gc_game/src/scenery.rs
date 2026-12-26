@@ -42,10 +42,7 @@ pub fn load(
     let mut models = SceneryModels::from_pack(&scenery);
     // `GC_PLANTS=0` (a dev knob) keeps the old ones, to compare.
     let wanted = !std::env::var("GC_PLANTS").is_ok_and(|v| v == "0");
-    if gc_render::Renderer::realistic()
-        && wanted
-        && let Err(e) = load_plants(renderer, village, &scenery, &mut models, faults)
-    {
+    if wanted && let Err(e) = load_plants(renderer, village, &scenery, &mut models, faults) {
         logln!("grubcraft: the old trees and rocks stay: {e}");
     }
     Ok(models)
@@ -1703,9 +1700,7 @@ impl Placer<'_> {
                 let count = 3 + u32::from(rng.chance(0.5));
                 let from = self.out.classes.each_ref().map(Vec::len);
                 self.scatter(t, rng, list, count);
-                if gc_render::Renderer::realistic() {
-                    self.green_in_drifts(from);
-                }
+                self.green_in_drifts(from);
             }
             _ => {
                 let count = rng.count(set.grass_per_tile);

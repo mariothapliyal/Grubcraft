@@ -1,5 +1,5 @@
-//! The water's own surface, for the realistic look on High and Ultra
-//! (`shaders/water.wgsl`; docs/31-surface-detail.md, "Water, stage 2").
+//! The water's own surface (`shaders/water.wgsl`; docs/31-surface-detail.md,
+//! "Water, stage 2").
 //!
 //! The ground is drawn as a dry bed, and a mesh of the water is laid over it
 //! in the same pass, in two draws: one dims what lies under it, one adds the

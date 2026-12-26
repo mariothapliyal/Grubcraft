@@ -1,14 +1,14 @@
-# Weather and sky for the realistic look
+# Weather and sky
 
-Built 2026-12-25 for the graphics revamp (the realistic look, at every setting). Render only: the simulation's weather, clock and seasons drive it as before ([30](30-cinematic-lighting.md), [32](32-changing-land.md)). The painted look keeps its world shader unchanged; the new rain and snow in the composite are shared by both.
+Built 2026-12-25 for the graphics revamp (at every setting). Render only: the simulation's weather, clock and seasons drive it as before ([30](30-cinematic-lighting.md), [32](32-changing-land.md)).
 
 ## The parts
 
 - **The sky dome** (`shaders/weather_sky.wgsl`, `weather.rs`). A 2048 by 512 picture of the whole sky with its clouds marched and lit by the sun: longitude across, the square root of the height up. Each frame makes a 32nd of it again, spread evenly; a cut (a new match, F9) makes it whole. The sky, the water, puddles and wet ground read it with one tap (`sky_color`). A clear sky has fair-weather heaps (`FAIR`), a storm has a dark violet deck that breaks gold toward the sun, and night has the moon with its seas, stars and the Milky Way.
 - **The noise** (made once, 512 by 512, four channels) is behind the clouds, their shadows on the land, puddles, snow drifts and fog.
-- **The world shader** (`shaders/weather.wgsl`). `weather::apply` renames world.wgsl's `clouds`, `sky_color`, `sky_clouds`, `fs_sky`, `fog_bank`, `snow_blanket` and `light_ground`, and adds new ones under those names, so every caller (ground, water, grass, scenery, soldiers) gets the new weather. A name that is missing or there twice is an error in the tests, not a silent miss. `light_ground` dresses the ground (wet earth, standing water, rain rings, drifts, glinting snow), then calls the old one **once**; two calls to it were about four times slower on Apple.
+- **The world shader** (`shaders/weather.wgsl`). `weather::apply` puts it after world.wgsl, which calls its `clouds`, `sky_color`, `fs_sky`, `fog_bank`, `snow_blanket` and `light_ground`, as the water, grass, scenery and soldiers do. `light_ground` dresses the ground (wet earth, standing water, rain rings, drifts, glinting snow), then calls `light_dressed` **once**; two calls to it were about four times slower on Apple.
 - **Rain and snow in the air** (`falling_rain`, `falling_snow` in post.wgsl). Five shells round the eye, unrolled about the way the rain falls, so streaks run together toward the ground under a high camera and stand upright for a rider. Streaks past the ground are left out.
-- **The light** (`look.rs`). Under `GC_REAL` the Storm look has a low gold sun under a cold deck, and rain, snow and fog keep more of the sun and the hour's colour. Cloud shadows stop at 0.72 so an army under one can still be read.
+- **The light** (`look.rs`). The Storm look has a low gold sun under a cold deck, and rain, snow and fog keep more of the sun and the hour's colour. Cloud shadows stop at 0.72 so an army under one can still be read.
 - **Lightning** lights the cloud itself: `Look::flash` rides in `Globals::sky_horizon.w`.
 
 `--weather rain` and `--weather snow` now open with the ground already soaked or white.
@@ -38,12 +38,11 @@ On the cloud's software renderer (not an M4 figure), the same rainy battle at 12
 ## Seasons, hours and the review (2026-12-25)
 
 - **Seen in the running game**: noon, golden hour, dusk, night, overcast and storm; rain, snow and fog; spring, autumn and winter.
-- **Dusk** has its own realistic look: rose at the horizon, deep blue overhead, clouds lit the colour of the last sun.
+- **Dusk** has its own look: rose at the horizon, deep blue overhead, clouds lit the colour of the last sun.
 - **Autumn** turns the meadow russet and gold in drifts (`real_grass`), ground and blades alike. **Snow** under a high sun is toned down so its drifts still show.
 - **Rain at dusk and night** keeps more of the sky's light, so an army is still seen. The night is its own value (`Look::night`): cloud puts the stars out, and the moon stays the moon.
 - **Rain that falls now** (`camera_pos.w`) drives the splashes, rings and curtains; how soaked the ground is (`misc.w`) drives puddles and darkness, so nothing splashes once the rain has stopped, or on a riverbed.
 - **The dark dashes in low sun** came from the shafts' march: its jitter was fixed to the ray's direction in cells several pixels long. It is by screen pixel now (`shaft_light`).
-- **Changing tier** changes the sky's pipeline too (`OtherLooks::sky`), and Standard does no work for the sky.
 
 At low angles the sky under the horizon (past the edge of the map) keeps the
 horizon's own light and fades to the air's colour lower down, and clouds lose
@@ -52,11 +51,11 @@ Rain and snow are drawn after the frames are gathered, so they stay sharp.
 
 ## Lands, places and events (2026-12-25)
 
-- **The lands' ground** (`shaders/lands.wgsl`, put in the same way as `weather.wgsl`). The realistic look has its own heather, dried crust, sand ripples, bone, straw and moss; the painted versions read as flat patches in the new light. The Highland's snow thins toward bare tiles instead of ending on their squares, and summer browns the grass half as much.
+- **The lands' ground** (`shaders/lands.wgsl`, put in the same way as `weather.wgsl`). The land has its own heather, dried crust, sand ripples, bone, straw and moss; the first versions, flat colours, read as flat patches in the new light. The Highland's snow thins toward bare tiles instead of ending on their squares, and summer browns the grass half as much.
 - **The haze** may never fill a colour channel (`AIR_MOST` in `look.rs`). A channel at 1.0 blew up through the inverse film curve and put a violet halo on far hills.
 - **Shrines, the Heart, camps, frontier sites and Bloodseeps** stand in a glade. The map itself opens it (`Kind::glade` in `gc_map`), so what is drawn is what the rules hold; the drawing only keeps bushes, rocks and lone trees off the open ground round a site (`keep_clear` in `scenery.rs`).
 - **A Bloodseep** has its own two models. In the minute before a Tremor its seal comes up out of heaving ground under a pillar of sparks; once open it lights the ground red and steams (`tend_spills` in `landmarks.rs`). A pack without the models keeps the amber pillar.
-- **Gut Fog** is fog with depth (`gut_fog` in `weather.wgsl`): each bank is a low rolling dome walked through in six steps, only by rays that cross it. It hides at most 74 percent of what stands in it, shows only where the viewer sees the ground, and Clarity turns it off as before. Standard and the painted look keep the puffs.
+- **Gut Fog** is fog with depth (`gut_fog` in `weather.wgsl`): each bank is a low rolling dome walked through in six steps, only by rays that cross it. It hides at most 74 percent of what stands in it, shows only where the viewer sees the ground, and Clarity turns it off as before.
 - **Creeps** wear their own models where the pack has them (`creeps::model_for`), and borrow a faction's where it has not. A **Titan scar** lies 2.4 times its model's size, about the ground it is claimed from.
 
 Dev knobs for pictures: `GC_VIEWS="@NAME[:K],,YAW,PITCH,DISTANCE;..."` looks at a place by name (`dev_views.rs` lists them, and the game prints each one's spot), `GC_VIEW_FROM=FRAME` starts the views later, `GC_GUT_FOG=1` makes heavy Gut Fog, and `GC_SPILL=rising` or `open` shows every Bloodseep so.

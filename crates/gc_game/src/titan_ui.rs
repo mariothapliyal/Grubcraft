@@ -27,8 +27,6 @@ pub const SEEP_RED: [u8; 3] = [205, 50, 40];
 pub const BEACON: [u8; 3] = [245, 200, 80];
 /// The Heartbeat's ring.
 pub const PULSE: [u8; 3] = [235, 90, 90];
-/// The pale, sickly tint of Gut Fog.
-pub const FOG_TINT: [u8; 3] = [196, 168, 172];
 
 /// The dashes of a Shrine's outer ring, and of the inner one that fills as
 /// it is taken.

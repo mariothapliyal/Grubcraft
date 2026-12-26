@@ -1,17 +1,15 @@
-//! The shapes of the hero abilities and faction powers in the realistic look
+//! The shapes of the hero abilities and faction powers
 //! (`shaders/spells.wgsl`): [`Sigil`]s lie on the ground, draped over it at
 //! their true size, so a player sees how far an ability reaches; [`Ribbon`]s
 //! hang in the air between two places: a sword's cut, a beam, a chain, a
 //! pillar of light. Fire, dust and sparks round them are ordinary particles.
 //!
 //! The caller hands over the whole list every frame ([`crate::Renderer::set_spells`]),
-//! so nothing here lives on by itself. Standard draws none.
+//! so nothing here lives on by itself.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 use wgpu::util::DeviceExt;
-
-use crate::Tier;
 
 /// The most of each drawn in a frame; the first of the list stay.
 pub const MAX_SIGILS: usize = 256;
@@ -235,29 +233,26 @@ struct Kind {
 #[derive(Default)]
 pub(super) struct Spells {
     gpu: Option<[Kind; 2]>,
-    on: bool,
     /// What the frame sends, kept for its room.
     sigils: Vec<SigilInstance>,
     ribbons: Vec<RibbonInstance>,
 }
 
 impl Spells {
-    /// Get ready to draw at `tier`.
+    /// Get ready to draw.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         world_layout: &wgpu::BindGroupLayout,
         hdr: crate::Hdr,
-        tier: Tier,
     ) {
-        self.on = tier != Tier::Standard && crate::real::on();
-        if self.on && self.gpu.is_none() {
+        if self.gpu.is_none() {
             self.gpu = Some(make(device, world_layout, hdr));
         }
     }
 
     pub fn ready(&self) -> bool {
-        self.on && self.gpu.is_some()
+        self.gpu.is_some()
     }
 
     pub fn set(&mut self, queue: &wgpu::Queue, sigils: &[Sigil], ribbons: &[Ribbon]) {
@@ -265,9 +260,6 @@ impl Spells {
             return;
         };
         (ground.count, air.count) = (0, 0);
-        if !self.on {
-            return;
-        }
         self.sigils.clear();
         let kept = &sigils[..sigils.len().min(MAX_SIGILS)];
         let field = |s: &&Sigil| s.mark == Mark::Field;
@@ -288,7 +280,7 @@ impl Spells {
     /// Draw them, over the finished world and under the clouds; the draw
     /// calls made. (Bind group 0 is the world's.)
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> u32 {
-        let Some(kinds) = self.gpu.as_ref().filter(|_| self.on) else {
+        let Some(kinds) = &self.gpu else {
             return 0;
         };
         let mut calls = 0;
@@ -318,11 +310,11 @@ impl Spells {
     }
 }
 
-/// The High and Ultra world shader with the spells behind it.
+/// The world shader with the spells behind it.
 pub(crate) fn source() -> String {
     format!(
         "{}\nconst SIGIL_GRID: u32 = {SIGIL_GRID}u;\nconst RIBBON_STEPS: u32 = {RIBBON_STEPS}u;\nconst FIELD_STEPS: u32 = {FIELD_STEPS}u;\n{}",
-        crate::rock::world_source_for(true),
+        crate::rock::world_source(),
         crate::real::text("spells.wgsl", include_str!("../shaders/spells.wgsl"))
     )
 }
@@ -454,7 +446,7 @@ impl crate::Renderer {
     }
 
     /// Whether [`Renderer::set_spells`](crate::Renderer::set_spells) shows
-    /// anything: High and Ultra in the realistic look.
+    /// anything.
     pub fn spells_ready(&self) -> bool {
         self.particles.spells.ready()
     }

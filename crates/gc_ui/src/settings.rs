@@ -89,29 +89,8 @@ impl GraphicsPreset {
 
     /// One line for the Settings screen: what the preset costs and what it is
     /// for (at most about 100 characters, the screen's width).
-    pub fn describe(self, realistic: bool) -> &'static str {
-        if realistic {
-            return self.describe_realistic();
-        }
-        match self {
-            GraphicsPreset::Battery => {
-                "Battery: half the GPU left idle; the world may draw as low as half size, a third of the effects."
-            }
-            GraphicsPreset::Balanced => {
-                "Balanced: full size while the GPU keeps up, down to 70% if it cannot. Three quarters of the effects."
-            }
-            GraphicsPreset::High => {
-                "High: always sharp, every effect; filmic colour, soft glow, mist and rain. Costs a little more."
-            }
-            GraphicsPreset::Ultra => {
-                "Ultra: High plus relief, bark, rain rings, lens ghosts. For a recent GPU; it eases off if frames lag."
-            }
-        }
-    }
-
-    /// The same for the realistic look, which every preset draws. How fine the
-    /// textures are follows the preset the game was started at.
-    fn describe_realistic(self) -> &'static str {
+    /// How fine the textures are follows the preset the game was started at.
+    pub fn describe(self) -> &'static str {
         match self {
             GraphicsPreset::Battery => {
                 "Battery: no grass blades, few plants, plain shadows, softer picture. Finer textures need a restart."
@@ -152,8 +131,6 @@ impl GraphicsPreset {
 /// (the menu cannot know: it has no GPU).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GraphicsStatus {
-    /// The game draws the realistic look, whose presets differ in other ways.
-    pub realistic: bool,
     /// Ultra is in the Graphics stepper: the GPU times its passes and is not
     /// a software renderer, so the governor can hold it to the frame time.
     pub ultra_offered: bool,
@@ -521,10 +498,9 @@ mod tests {
     #[test]
     fn every_preset_has_a_note_that_fits_the_settings_screen() {
         for g in GraphicsPreset::ALL {
-            for note in [false, true].map(|realistic| g.describe(realistic)) {
-                assert!(note.starts_with(g.name()), "{note}");
-                assert!(note.chars().count() <= 104, "{note}");
-            }
+            let note = g.describe();
+            assert!(note.starts_with(g.name()), "{note}");
+            assert!(note.chars().count() <= 104, "{note}");
         }
     }
 

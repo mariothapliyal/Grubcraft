@@ -1,11 +1,10 @@
-//! The air that bends the picture: the shimmer over a fire and the ring a
-//! blast pushes out (High and Ultra; docs/31-surface-detail.md, "Graphics
-//! stage 4"). The effects report hot places each frame the way glows are
-//! reported, and blasts as flashes with a `shock`; this keeps a ring
-//! running while it expands, picks the twelve that matter most to the
-//! camera and hands them to the renderer as [`Distortion`]s. Presentation
-//! only: nothing here touches the simulation, and the caller has kept only
-//! what the viewer sees.
+//! The air that bends the picture: the shimmer over a fire and the ring a blast
+//! pushes out (docs/31-surface-detail.md, "Graphics stage 4"). The effects
+//! report hot places each frame the way glows are reported, and blasts as
+//! flashes with a `shock`; this keeps a ring running while it expands, picks
+//! the twelve that matter most to the camera and hands them to the renderer as
+//! [`Distortion`]s. Presentation only: nothing here touches the simulation, and
+//! the caller has kept only what the viewer sees.
 
 use gc_render::{Distortion, Flash, Heat, MAX_DISTORTIONS};
 use glam::Vec2;

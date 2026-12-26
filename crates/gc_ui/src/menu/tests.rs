@@ -2037,7 +2037,6 @@ fn text_keeps_to_its_place_at_every_scale() {
         let mut h = Harness::new();
         h.menu.settings.player_name = "Marshal Ana of t".into();
         h.menu.set_graphics_status(crate::settings::GraphicsStatus {
-            realistic: false,
             ultra_offered: true,
             held: Some(
                 "Ultra is easing off to hold the frame rate: ground relief, rain rings and 3 more off.".into(),

@@ -32,7 +32,6 @@ mod ground_ultra;
 mod kept_ground;
 mod lights;
 mod look;
-mod looks;
 mod motion;
 mod overlay;
 mod particle_atlas;
@@ -62,7 +61,6 @@ mod trample;
 mod ui_pictures;
 mod ui_text;
 mod upload;
-mod variant;
 mod water;
 mod water_data;
 mod water_waves;
@@ -88,7 +86,6 @@ const CHUNK_QUADS: u32 = 64;
 const TERRAIN_LEVELS: usize = 4;
 // A level takes two bits of the packed instance word (`chunk_instance`).
 const _: () = assert!(TERRAIN_LEVELS <= 4);
-pub use real::set_realistic;
 pub use rock::RELIEF_MAX;
 /// How far from the eye (in tiles, to the nearest point of the chunk's box)
 /// a chunk stays at level 0, 1 and 2; beyond the last it is level 3.
@@ -119,7 +116,7 @@ pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
 pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
-pub use particles::battle_fx::ReadSheets;
+pub use particles::battle_fx::SheetPack;
 pub use particles::spells::{Band, Mark, Ribbon, Rim, Sigil};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
@@ -134,7 +131,6 @@ pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
 pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE, decode_rgba};
 pub use water::{ChannelWater, WaterTile};
 pub use water_data::flow_vector;
-pub use weather::draws_ground_fog;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
 pub use budget::Figure;
@@ -318,14 +314,14 @@ pub struct RendererOptions {
     /// screenshots: it is one lane of the globals (`ext.z`), not a pipeline,
     /// and does nothing below Ultra.
     pub ultra_relief: bool,
-    /// High and Ultra's heat haze and shock rings (docs/31-surface-detail.md,
+    /// The heat haze and shock rings (docs/31-surface-detail.md,
     /// "Graphics stage 4"). A dev switch to compare in screenshots; the
     /// sources are simply left out of the grade when it is off.
     pub haze: bool,
     /// Ultra's detail over buildings and units (the 512 px classes
     /// and the steep parallax; docs/31-surface-detail.md, "Ultra textures,
     /// stage 4"). A dev switch to compare in screenshots: off, Ultra
-    /// draws them with the Standard 256 px detail as High does. It does
+    /// draws them with High's 256 px detail as High does. It does
     /// nothing below Ultra.
     pub ultra_detail: bool,
     /// Ultra's shadows and light in the air (a second, near shadow map over
@@ -335,16 +331,13 @@ pub struct RendererOptions {
     /// A/B screenshots: off, Ultra draws High's shadows. It does nothing
     /// below Ultra.
     pub ultra_shadows: bool,
-    /// High and Ultra's hue-keeping film curve and grade table, in place of
+    /// The hue-keeping film curve and grade table, in place of
     /// the plain curve (docs/30-cinematic-lighting.md, "Air, light and
     /// colour"). A dev switch for A/B screenshots, and the tuning panel's
-    /// (`Renderer::set_filmic`); it does nothing below High.
+    /// (`Renderer::set_filmic`).
     pub filmic: bool,
     /// The tier the game will start at ([`Renderer::set_quality`] comes
-    /// later). The world's pipelines are made first from the shader text of
-    /// this tier (Standard's, or High and Ultra's: `variant.rs`), so a player
-    /// who starts on High does not wait for both; the other text's are made
-    /// when the tier first needs them.
+    /// later).
     pub first_tier: Tier,
     /// How many times the sides of the models', plants' and Ultra ground's
     /// textures are halved.
@@ -369,7 +362,7 @@ impl Default for RendererOptions {
             ultra_detail: true,
             ultra_shadows: true,
             filmic: true,
-            first_tier: Tier::Standard,
+            first_tier: Tier::High,
             halve_maps: 0,
         }
     }
@@ -642,10 +635,9 @@ struct Globals {
     light_meta: [f32; 4],
     /// Each light's position and radius, then its colour and seed.
     lights: [[f32; 4]; 2 * BASE_LIGHTS],
-    /// The lanes later looks need, added together in one change so the
-    /// layout moves once (docs/31-surface-detail.md, "Water, stage 1").
-    /// x: the quality tier (0 standard, 1 High, 2 Ultra), y: 1 under
-    /// Clarity (see [`quality`]).
+    /// The lanes later looks need, added together in one change so the layout
+    /// moves once (docs/31-surface-detail.md, "Water, stage 1"). x: the quality
+    /// tier (1 High, 2 Ultra), y: 1 under Clarity (see [`quality`]).
     quality: [f32; 4],
     /// x, z: the wind's direction and strength in tiles a second, w: spare
     /// ([`Renderer::set_wind`]).
@@ -662,12 +654,11 @@ struct Globals {
     /// thick the mist on the water is, 0 to 1 ([`Renderer::set_air`]); w
     /// spare.
     fx: [f32; 4],
-    /// The lights past the first [`BASE_LIGHTS`], for Ultra (High and Ultra's
-    /// shader text only; the Standard struct stops short of `fx`).
+    /// The lights past the first [`BASE_LIGHTS`], for Ultra.
     lights_extra: [[f32; 4]; 2 * (MAX_LIGHTS - BASE_LIGHTS)],
-    /// The ground marks (trample.rs; High and Ultra's text only): xy the
-    /// window's corner in tiles, z the share of the marks drawn (0 off, 1 on,
-    /// a half under Clarity), w 1 with Full blood (blood is drawn red), else 0.
+    /// The ground marks (trample.rs): xy the window's corner in tiles, z the
+    /// share of the marks drawn (0 off, 1 on, a half under Clarity), w 1 with
+    /// Full blood (blood is drawn red), else 0.
     marks: [f32; 4],
     /// Which lights reach where ([`lights::cells`]).
     light_area: [f32; 4],
@@ -680,7 +671,7 @@ struct Globals {
 const GUT_BANKS: usize = 4;
 
 /// The most a world colour may be before the samples are averaged, in the
-/// HDR scale (sunlit white paint is about 1.7): High and Ultra only.
+/// HDR scale (sunlit white paint is about 1.7).
 const WORLD_CEILING: f32 = 24.0;
 
 /// The map's own textures in the world bind group.
@@ -817,7 +808,7 @@ pub struct Renderer {
     terrain_shadow_pipeline: wgpu::RenderPipeline,
     block_shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
-    /// The realistic look's sky and weather pictures (weather.rs).
+    /// The sky and weather pictures (weather.rs).
     weather: weather::WeatherGpu,
     shadow_map: wgpu::TextureView,
     shadow_texture: wgpu::Texture,
@@ -875,19 +866,12 @@ pub struct Renderer {
         gc_assets::ground::Ground<'static>,
     )>,
     ultra: Option<ground_ultra::UltraGround>,
-    /// Whether the pipelines above were made from the High and Ultra shader
-    /// text (`RendererOptions::first_tier`), and the ones from the other
-    /// text, made when the tier first wants them (see looks.rs).
-    first_high: bool,
-    other: Option<looks::OtherLooks>,
-    /// The water's own surface, for the realistic look (water.rs), and what it
-    /// needs of the map.
+    /// The water's own surface (water.rs), and what it needs of the map.
     water: Option<water::Water>,
     /// The ground cut away under dug channels (ground_cut.rs).
     cuts: ground_cut::Cuts,
     water_ground: Option<water::WaterGround>,
     water_said: water::WaterSaid,
-    other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
     /// The Ultra detail pack (`assets/detail-ultra.pak`), as the game gave it
@@ -924,7 +908,7 @@ pub struct Renderer {
     /// What the map held when it was replaced or dropped, resolved for the
     /// game's scars at the next `take_resolved_marks`.
     trample_carry: Vec<ResolvedMark>,
-    /// What stands in for it in the bind group until then (and on Standard).
+    /// What stands in for it in the bind group until then.
     trample_blank: wgpu::TextureView,
     /// 0 off, 1 on, a half under Clarity: the shader's `marks.z` (`marks.w` is Full blood).
     trample_gate: f32,
@@ -1679,9 +1663,7 @@ impl Renderer {
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
-        let first_high = options.first_tier != Tier::Standard;
-        let shader =
-            crate::shader::module(&device, "world.wgsl", rock::world_source_for(first_high));
+        let shader = crate::shader::module(&device, "world.wgsl", rock::world_source());
 
         // (Frames gathered over time smooth the edges instead of the
         // multisampling below, where they are. The gathering reads the marks
@@ -1763,9 +1745,8 @@ impl Renderer {
         if !options.keep_still {
             soldiers.still_bytes = 0;
         }
-        let scenery = scenery::make(&device, &layout, hdr_target, first_high);
-        let particles =
-            particles::make(&device, &queue, &bind_group_layout, hdr_target, first_high);
+        let scenery = scenery::make(&device, &layout, hdr_target);
+        let particles = particles::make(&device, &queue, &bind_group_layout, hdr_target);
         let shadow_side = if options.shadows { SHADOW_SIZE } else { 1 };
         let [shadow_texture, shadow_still] = sun_maps(&device, shadow_side);
         let shadow_map = shadow_texture.create_view(&Default::default());
@@ -1909,13 +1890,10 @@ impl Renderer {
             ground_pack: None,
             ultra: None,
             ultra_failed: false,
-            first_high,
-            other: None,
             water: None,
             cuts: ground_cut::Cuts::default(),
             water_ground: None,
             water_said: Default::default(),
-            other_failed: false,
             detail_pack: None,
             soldier_ultra_failed: false,
             world_layout: layout,
@@ -2043,10 +2021,9 @@ impl Renderer {
     /// changes cost nothing; another `spend.size` or `spend.shadow_halved`
     /// makes the images it sizes again.
     ///
-    /// On Ultra, and at every tier of the realistic look, the ground is the
-    /// Ultra roster (see [`Renderer::set_ground_pack`]), made when it is
-    /// first wanted (a hitch of a fraction of a second, so the game sets the
-    /// tier before the map loads) and dropped when it no longer is.
+    /// The ground's pipelines are made for a tier when it is first drawn (a
+    /// hitch of a fraction of a second, so the game sets the tier before the map
+    /// loads).
     pub fn set_quality(&mut self, quality: &Quality) {
         let size = self.world_size();
         self.quality = *quality;
@@ -2059,7 +2036,6 @@ impl Renderer {
         self.refresh_ultra(None);
         self.refresh_near();
         self.refresh_trample();
-        self.refresh_other();
         self.refresh_water();
         // The Ultra soldier detail is made when the tier first is Ultra and
         // kept while the preset is Ultra (the frame-time governor steps the
@@ -2074,9 +2050,9 @@ impl Renderer {
         }
     }
 
-    /// Make the water's surface when a tier first wants it.
+    /// Make the water's surface, once.
     fn refresh_water(&mut self) {
-        if self.water.is_some() || !real::on() || self.quality.tier == Tier::Standard {
+        if self.water.is_some() {
             return;
         }
         match water::Water::new(
@@ -2124,10 +2100,9 @@ impl Renderer {
         }
     }
 
-    /// Whether the water of [`Renderer::set_channels`] is drawn, on this
-    /// tier.
+    /// Whether the water of [`Renderer::set_channels`] is drawn.
     pub fn draws_channels(&self) -> bool {
-        self.water.is_some() && self.quality.tier != Tier::Standard
+        self.water.is_some()
     }
 
     /// The ditches the ground is cut away for, all of them each time: the
@@ -2149,41 +2124,9 @@ impl Renderer {
         }
     }
 
-    /// Make the pipelines of the world shader's other text when the tier
-    /// first wants them (a hitch of seconds, longer where the shaders go
-    /// through FXC; the game sets the tier before the map loads, and a player
-    /// who starts on High never makes the Standard ones unless the governor
-    /// brings the tier down).
-    fn refresh_other(&mut self) {
-        if self.other.is_some() || self.other_failed || !self.wants_other() {
-            return;
-        }
-        let layouts = self.ground_layouts();
-        match looks::OtherLooks::new(
-            &self.device,
-            !self.first_high,
-            self.hdr_target,
-            &layouts,
-            &self.soldiers,
-            &self.particles,
-        ) {
-            Ok(o) => self.other = Some(o),
-            Err(e) => {
-                logln!("grubcraft: {e}");
-                self.other_failed = true;
-            }
-        }
-    }
-
-    /// Whether the tier draws with the text the first pipelines were not made
-    /// from.
-    fn wants_other(&self) -> bool {
-        (self.quality.tier != Tier::Standard) != self.first_high
-    }
-
     /// The Ultra surface detail (`assets/detail-ultra.pak`: the fifteen
     /// classes at 512 px), embedded by the game. Nothing is uploaded until the tier is Ultra; it is layered
-    /// over buildings and units in place of the Standard 256 px pack.
+    /// over buildings and units in place of High's 256 px pack.
     pub fn set_detail(&mut self, pack: Option<gc_assets::detail::Detail<'static>>) {
         self.detail_pack = pack;
         self.soldier_ultra_failed = false;
@@ -2245,10 +2188,9 @@ impl Renderer {
 
     /// The Ultra ground textures (`assets/terrain-ultra.pak`) and the Ultra rock
     /// and bark kits (`assets/scenery-ultra.pak`), embedded by the game, as one
-    /// pair that is used together. Nothing is uploaded until the tier is Ultra.
-    /// `factions`, the ground of each faction's land, goes behind them in the
-    /// realistic look. That look uploads all three here and keeps them, so
-    /// `factions` is not held after this returns.
+    /// pair that is used together, with `factions`, the ground of each
+    /// faction's land, behind them. All three are uploaded here and `factions`
+    /// is not held after this returns.
     pub fn set_ground_pack(
         &mut self,
         pack: Option<(
@@ -2264,9 +2206,7 @@ impl Renderer {
             self.static_gpu_bytes -= u.bytes;
             self.rebind_world();
         }
-        if self.wants_ultra_ground() {
-            self.refresh_ultra(factions);
-        }
+        self.refresh_ultra(factions);
         self.refresh_near();
     }
 
@@ -2318,12 +2258,6 @@ impl Renderer {
         self.rebind_world();
     }
 
-    /// Whether the ground is the Ultra roster: on Ultra, and at every tier of
-    /// the realistic look, which has no other.
-    fn wants_ultra_ground(&self) -> bool {
-        self.quality.tier == Tier::Ultra || real::on()
-    }
-
     /// The pipeline layouts the Ultra ground is drawn with.
     fn ground_layouts(&self) -> ground_ultra::Layouts {
         let (keep, kept) = (self.kept_ground.as_ref())
@@ -2340,8 +2274,7 @@ impl Renderer {
     /// make what it needs beside the game, so going there is no hitch. Cheap
     /// once that has begun.
     pub fn make_ready_for(&mut self, tier: Tier) {
-        // (The painted look drops the Ultra ground on any other tier.)
-        if !real::on() || self.ultra.as_ref().is_none_or(|u| u.ready_for(tier)) {
+        if self.ultra.as_ref().is_none_or(|u| u.ready_for(tier)) {
             return;
         }
         let layouts = self.ground_layouts();
@@ -2354,8 +2287,7 @@ impl Renderer {
     /// pipelines, and bind the arrays that are in use to the map's world bind
     /// groups. `factions` is for the arrays' making.
     fn refresh_ultra(&mut self, factions: Option<&gc_assets::ground::Ground<'_>>) {
-        let want = self.wants_ultra_ground() && self.ground_pack.is_some();
-        if !want {
+        if self.ground_pack.is_none() {
             if let Some(u) = self.ultra.take() {
                 self.static_gpu_bytes -= u.bytes;
                 self.rebind_world();
@@ -2438,8 +2370,8 @@ impl Renderer {
     }
 
     /// The banks of Gut Fog, from the next frame on: each one's middle, its
-    /// reach and the height of the ground there, in tiles. The realistic look
-    /// draws them as fog on High and Ultra.
+    /// reach and the height of the ground there, in tiles. They are
+    /// drawn as fog.
     pub fn set_gut_fog(&mut self, banks: impl Iterator<Item = [f32; 4]>) {
         self.gut_fog = [[0.0; 4]; GUT_BANKS];
         for (to, bank) in self.gut_fog.iter_mut().zip(banks) {
@@ -2474,16 +2406,15 @@ impl Renderer {
         self.contact_reach = tiles;
     }
 
-    /// Switch High and Ultra's film curve and grade table on or off (the
-    /// A/B of the tuning panel, F10), from the next frame on.
+    /// Switch the film curve and grade table on or off (the A/B of the tuning
+    /// panel, F10), from the next frame on.
     pub fn set_filmic(&mut self, on: bool) {
         self.filmic_tuned = on;
     }
 
-    /// What the weather puts in the air, from the next frame on: the mist
-    /// on the water, the rain and the snow falling, and the dust of the
-    /// waste (the game's, from the atmosphere). Read by the High and Ultra
-    /// looks only.
+    /// What the weather puts in the air, from the next frame on: the mist on
+    /// the water, the rain and the snow falling, and the dust of the waste (the
+    /// game's, from the atmosphere). Read by the looks only.
     pub fn set_air(&mut self, air: Air) {
         self.air = air.clamped();
     }
@@ -2496,9 +2427,8 @@ impl Renderer {
     }
 
     /// The places the air bends the picture this frame: a shimmer over each
-    /// fire and a ring from each blast (the first [`MAX_DISTORTIONS`] in
-    /// front of the camera are used). High and Ultra only, and not under
-    /// Clarity; an empty list costs nothing.
+    /// fire and a ring from each blast (the first [`MAX_DISTORTIONS`] in front
+    /// of the camera are used). Not under Clarity; an empty list costs nothing.
     pub fn set_distortions(&mut self, list: &[Distortion]) {
         self.distortions.clear();
         self.distortions.extend_from_slice(list);
@@ -2657,7 +2587,7 @@ impl Renderer {
     pub fn gpu_bytes(&self) -> u64 {
         self.static_gpu_bytes
             + self.near_shadow.as_ref().map_or(0, |n| n.bytes)
-            + self.particles.rich_bytes()
+            + self.particles.picture_bytes()
             + self.terrain_gpu_bytes
             + self.cuts.bytes()
             + self.world_targets.bytes
@@ -2748,12 +2678,7 @@ impl Renderer {
         self.scenery.upload(&self.device, &self.queue, scenery)
     }
 
-    /// Whether the realistic look is on (real.rs).
-    pub fn realistic() -> bool {
-        real::on()
-    }
-
-    /// Upload the realistic look's own scenery (plants.rs), after
+    /// Upload the leafy scenery (plants.rs), after
     /// [`Renderer::set_scenery`]: a batch's model past the scenery pack's is
     /// one of these. The `n`th one's top moves `sways[n]` tiles in a gust.
     pub fn set_plants(
@@ -2947,9 +2872,9 @@ impl Renderer {
     /// Draw this ground from now on. What there was to work out about it is
     /// done ([`BakedTerrain::new`], off this thread on a loading screen):
     /// this only uploads it.
-    pub fn set_terrain(&mut self, mut t: BakedTerrain) {
+    pub fn set_terrain(&mut self, t: BakedTerrain) {
         let tiles = t.tiles;
-        self.water_ground = t.water.take();
+        self.water_ground = Some(t.water);
         self.water_said = Default::default();
         self.cuts = ground_cut::Cuts::default();
         if let (Some(w), Some(ground)) = (&mut self.water, &self.water_ground) {
@@ -3192,13 +3117,10 @@ impl Renderer {
     /// Whether the contact field (the shadow the trees, rocks and buildings
     /// leave in the ambient light) wants the occluders of a new square, and
     /// where its corner would be: the camera has moved out of the old one,
-    /// the scenery's `version` has changed, or it holds nothing yet. Always
-    /// `None` in the standard tier, which does not read it. The answer is
-    /// followed by [`Renderer::set_contacts`].
+    /// the scenery's `version` has changed, or it holds nothing yet. The answer
+    /// is followed by [`Renderer::set_contacts`].
     pub fn contacts_wanted(&mut self, focus: [f32; 2], version: u64) -> Option<[f32; 2]> {
-        if self.quality.tier == Tier::Standard || self.terrain.is_none() {
-            return None;
-        }
+        self.terrain.as_ref()?;
         self.contact.wants(focus, version)
     }
 
@@ -3219,11 +3141,11 @@ impl Renderer {
 
     /// Hand over what the viewer's side saw mark the ground this frame
     /// (`Effects::take_stamps`, already filtered to what it sees) and move
-    /// the marks' window to follow `focus`. Does nothing below High, or
-    /// before `set_terrain`. Call it every frame the camera moves, with an
+    /// the marks' window to follow `focus`. Does nothing before
+    /// `set_terrain`. Call it every frame the camera moves, with an
     /// empty list if nothing marked the ground.
     pub fn stamp_ground(&mut self, focus: [f32; 2], stamps: &[Stamp]) {
-        if self.quality.tier == Tier::Standard || self.terrain.is_none() {
+        if self.terrain.is_none() {
             return;
         }
         if let Some(t) = &mut self.trample {
@@ -3249,15 +3171,13 @@ impl Renderer {
         out
     }
 
-    /// Make, grow or drop the ground marks map for the tier: 8 texels a tile
-    /// on High, 16 on Ultra, none on Standard. It never shrinks while High
-    /// or Ultra (the governor steps between them; the map stays, at 16 MB
-    /// after Ultra). A new map starts empty; what the old held goes to the
-    /// scars.
+    /// Make, grow or drop the ground marks map for the tier: 8 texels a tile on
+    /// High, 16 on Ultra. It never shrinks (the governor steps between them;
+    /// the map stays, at 16 MB after Ultra). A new map starts empty; what the
+    /// old held goes to the scars.
     fn refresh_trample(&mut self) {
         let may_grow = self.quality.may_reach(Tier::Ultra);
         let want = match self.quality.tier {
-            Tier::Standard => 0,
             // Never shown at this preset.
             _ if !may_grow && self.quality.trample_gate() == 0.0 => 0,
             Tier::High => trample::TEXELS_HIGH,
@@ -3283,7 +3203,7 @@ impl Renderer {
 
     /// The world bind group of the map held in `v`, drawing as `globals` say
     /// with `shadow_map` bound: its ground arrays and the sampler that reads
-    /// them are the Ultra ground's while that is made, else the Standard ones.
+    /// them are the Ultra ground's while that is made, else High's.
     fn world_bind_group(
         &self,
         v: &WorldViews,
@@ -3846,7 +3766,7 @@ impl Renderer {
             sky_top: rgba(look.hdr(look.sky_top), look.ice.clamp(0.0, 1.0)),
             sky_horizon: rgba(look.hdr(look.sky_horizon), look.flash),
             light_meta: [
-                // Standard's text reads only the first BASE_LIGHTS.
+                // The first BASE_LIGHTS; the rest are in `lights_extra`.
                 self.lights.len().min(self.light_cap()).min(BASE_LIGHTS) as f32,
                 look.snow.clamp(0.0, 1.0),
                 look.stars.clamp(0.0, 1.0),
@@ -3854,8 +3774,7 @@ impl Renderer {
             ],
             lights: lights_base,
             quality: {
-                // z, w: where the contact field's square is (it is made for the
-                // Standard tier too, but read only above it).
+                // z, w: where the contact field's square is.
                 let mut lanes = self.quality.lanes();
                 // With no square yet the field is far off the map, so nothing is read.
                 let [cx, cz] = self.contact.origin.unwrap_or([-1.0e6; 2]);
@@ -3892,12 +3811,8 @@ impl Renderer {
             fx: [
                 self.quality.shed_lane(),
                 // y: the ceiling on a world colour before the multisamples are
-                // averaged (High and Ultra; none below).
-                if self.quality.tier == Tier::Standard {
-                    0.0
-                } else {
-                    WORLD_CEILING
-                },
+                // averaged.
+                WORLD_CEILING,
                 if self.quality.clarity {
                     0.0
                 } else {
@@ -4090,7 +4005,7 @@ impl Renderer {
                 }
             }
         }
-        if let Some(grass) = self.ultra.as_mut().and_then(|u| u.now.grass.as_mut()) {
+        if let Some(grass) = self.ultra.as_mut().map(|u| &mut u.now.grass) {
             grass.look(
                 &self.queue,
                 frame.view_proj,
@@ -4227,21 +4142,14 @@ impl Renderer {
         if let Some(t) = &mut timer {
             t.begin();
         }
-        // Only High's text reads the sky's pictures (`other` below is the
-        // text the first pipelines were not made from).
-        let other_text = self.other.is_some() && self.wants_other();
-        if other_text == self.first_high {
-            self.weather.rest();
-        } else {
-            self.weather.draw(
-                &self.queue,
-                &mut encoder,
-                &look,
-                frame.time_seconds,
-                self.wind,
-                timer.as_mut(),
-            );
-        }
+        self.weather.draw(
+            &self.queue,
+            &mut encoder,
+            &look,
+            frame.time_seconds,
+            self.wind,
+            timer.as_mut(),
+        );
         let mut draw_calls = 0;
         let draw_boxes = |pass: &mut wgpu::RenderPass<'_>, pipeline| {
             if boxes.is_empty() {
@@ -4252,10 +4160,6 @@ impl Renderer {
             pass.draw(0..30, 0..boxes.len() as u32);
             1
         };
-        // The pipelines of the world shader's other text, where the tier
-        // wants them (looks.rs).
-        let wants_other = self.wants_other();
-        let other = self.other.as_ref().filter(|_| wants_other);
         // One instanced draw per level of detail that has chunks; each
         // level's chunks sit together in the instance buffer, finest first.
         // The camera's ground is drawn as `ground_use` says.
@@ -4275,10 +4179,7 @@ impl Renderer {
             } else if let Some((pipeline, images)) = self.kept_ground.as_ref().and_then(|k| {
                 k.pass(
                     ground_use,
-                    self.ultra
-                        .as_ref()
-                        .and_then(|u| u.now.kept.as_ref())
-                        .or_else(|| other.and_then(|o| o.kept.as_ref())),
+                    self.ultra.as_ref().and_then(|u| u.now.kept.as_ref()),
                 )
             }) {
                 pass.set_bind_group(1, images, &[]);
@@ -4287,9 +4188,7 @@ impl Renderer {
                 let plain = self
                     .ultra
                     .as_ref()
-                    .map_or(other.map_or(&self.terrain_pipeline, |o| &o.terrain), |u| {
-                        &u.now.terrain
-                    });
+                    .map_or(&self.terrain_pipeline, |u| &u.now.terrain);
                 (plain, &self.visible_chunks, 0)
             };
             if chunks.is_empty() {
@@ -4318,7 +4217,7 @@ impl Renderer {
                 .skin(&mut encoder, &terrain.bind_group, timer.as_mut());
         }
         // The contact field, when the scenery or the camera's square changed.
-        if !bare && self.quality.tier != Tier::Standard {
+        if !bare {
             self.contact.draw(&mut encoder, timer.as_mut());
             // The ground's marks: its stamps, its decay and the clears that
             // follow the camera, only on a frame that has any.
@@ -4345,7 +4244,7 @@ impl Renderer {
             if self.options.draw_blocks {
                 draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
             }
-            draw_calls += self.soldiers.draw(&mut pass, true, None, Which::All).0;
+            draw_calls += self.soldiers.draw(&mut pass, true, Which::All).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
         }
         // The figures that stand still are in the kept map once they have
@@ -4369,7 +4268,7 @@ impl Renderer {
                     draw_calls += self.scenery.draw(&mut pass, Part::StillShadow, None).0;
                 }
                 if in_kept {
-                    draw_calls += self.soldiers.draw(&mut pass, true, None, Which::Kept).0;
+                    draw_calls += self.soldiers.draw(&mut pass, true, Which::Kept).0;
                 }
             }
             // (Untimed: a copy is no pass. 8 MB, a fraction of a
@@ -4391,7 +4290,7 @@ impl Renderer {
                 draw_calls += self.scenery.draw(&mut pass, Part::MovingShadow, None).0;
             }
             let moving = if in_kept { Which::Skinned } else { Which::All };
-            draw_calls += self.soldiers.draw(&mut pass, true, None, moving).0;
+            draw_calls += self.soldiers.draw(&mut pass, true, moving).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
         }
         if shadows
@@ -4414,7 +4313,7 @@ impl Renderer {
             if self.options.draw_blocks {
                 draw_calls += self.scenery.draw(&mut pass, Part::NearShadow, None).0;
             }
-            draw_calls += self.soldiers.draw(&mut pass, true, None, Which::All).0;
+            draw_calls += self.soldiers.draw(&mut pass, true, Which::All).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
         }
         if ground_use == settle::Use::Keep
@@ -4478,10 +4377,7 @@ impl Renderer {
                 self.scenery.draw(
                     &mut pass,
                     Part::World,
-                    self.ultra
-                        .as_ref()
-                        .map(|u| &u.now.scenery)
-                        .or_else(|| other.map(|o| &o.scenery)),
+                    self.ultra.as_ref().map(|u| &u.now.scenery),
                 )
             } else {
                 (0, 0, 0)
@@ -4489,15 +4385,13 @@ impl Renderer {
             draw_calls += calls;
             scenery_drawn = scenery_instances;
             split(&mut pass, "world/scenery");
-            let (calls, drawn, tris) =
-                self.soldiers
-                    .draw(&mut pass, false, other.map(|o| &o.soldiers), Which::All);
+            let (calls, drawn, tris) = self.soldiers.draw(&mut pass, false, Which::All);
             draw_calls += calls;
             soldiers_drawn = drawn;
             triangles = tris + scenery_tris;
             split(&mut pass, "world/soldiers");
             if self.options.draw_terrain
-                && let Some(grass) = self.ultra.as_ref().and_then(|u| u.now.grass.as_ref())
+                && let Some(grass) = self.ultra.as_ref().map(|u| &u.now.grass)
             {
                 let (calls, tris) = grass.draw(&mut pass);
                 draw_calls += calls;
@@ -4505,17 +4399,14 @@ impl Renderer {
             }
             draw_calls += draw_terrain(&mut pass, TerrainPass::Camera);
             split(&mut pass, "world/terrain");
-            draw_calls += draw_boxes(&mut pass, other.map_or(&self.block_pipeline, |o| &o.block));
+            draw_calls += draw_boxes(&mut pass, &self.block_pipeline);
             // Patches in place of shadow at the feet; among grass, which has
             // the real one, they only blot it.
-            if self.quality.spend.blades == 0
-                || self.ultra.as_ref().is_none_or(|u| u.now.grass.is_none())
-            {
+            if self.quality.spend.blades == 0 || self.ultra.is_none() {
                 draw_calls += self.soldiers.draw_contacts(&mut pass);
             }
             // The water over its bed and all that stands in it.
             if self.options.draw_terrain
-                && self.quality.tier != Tier::Standard
                 && let Some(w) = &self.water
             {
                 let (calls, tris) = w.draw(&mut pass);
@@ -4524,19 +4415,12 @@ impl Renderer {
             }
             split(&mut pass, "world/water");
             // The sky last, at the far plane: only pixels nothing covered.
-            pass.set_pipeline(other.map_or(&self.sky_pipeline, |o| &o.sky));
+            pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
             draw_calls += 1;
             split(&mut pass, "world/boxes+sky");
             // Particles over the finished world and sky.
-            draw_calls += self.particles.draw(
-                &mut pass,
-                other.map(|o| &o.particles),
-                // The text the bound pipeline is made from: the other one
-                // when it is there, and the other one is High's exactly
-                // when the first was not.
-                other.is_some() != self.first_high,
-            );
+            draw_calls += self.particles.draw(&mut pass);
             split(&mut pass, "world/particles");
             drop(pass);
             if let Some(t) = &self.temporal {
@@ -4571,7 +4455,7 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(self.post.composite());
+            pass.set_pipeline(&self.post.composite);
             pass.set_bind_group(0, self.post_targets.composite_group(), &[]);
             pass.draw(0..3, 0..1);
             draw_calls += 1;
@@ -4607,7 +4491,7 @@ impl Renderer {
                 let (mut hidden, mut shown) = (Vec::new(), Vec::new());
                 covered::hidden(covered, size, &mut hidden);
                 covered::shown(&hidden, size, &mut shown);
-                pass.set_pipeline(self.post.composite());
+                pass.set_pipeline(&self.post.composite);
                 pass.set_bind_group(0, self.post_targets.composite_group(), &[]);
                 for [left, top, right, foot] in shown {
                     pass.set_scissor_rect(left, top, right - left, foot - top);
@@ -5893,70 +5777,15 @@ mod tests {
         ));
     }
 
-    /// The Standard tier must not pay for High and Ultra's looks (PR #469:
-    /// the software GPU of the Windows smoke run could not finish with them
-    /// in its text): none of their code or lanes is in the Standard text of
-    /// any shader, and all of it is in the High and Ultra text.
-    #[test]
-    fn the_standard_text_has_none_of_the_high_looks() {
-        const HIGH_ONLY: [&str; 25] = [
-            "g.marks",
-            "trample_map",
-            "hem_wear",
-            "crown_light",
-            "leaf_flutter",
-            "g.fx",
-            "fire_ramp",
-            "particle_lights",
-            "lights_extra",
-            "FX_FIRE",
-            "veil_alive",
-            "fog_bank",
-            "ground_bounce",
-            "shade_ggx",
-            "sky_directional",
-            "normal_kernel",
-            "film_hue",
-            "grade_table",
-            "precipitation",
-            "lens_ghosts",
-            "downsample_karis",
-            "grade.air",
-            "grade.mode",
-            "fs_bloom_prefilter_hq",
-            "fs_bloom_up_hq",
-        ];
-        let post = |high| variant::select(include_str!("shaders/post.wgsl"), high);
-        let texts = |high| {
-            [
-                ("world", rock::world_source_for(high)),
-                ("post", post(high)),
-                ("scenery", scenery::shader_source_for(high)),
-                ("particles", particles::shader_source_for(high)),
-            ]
-        };
-        for (name, text) in texts(false) {
-            for word in HIGH_ONLY {
-                assert!(!text.contains(word), "the Standard {name} text has {word}");
-            }
-        }
-        for word in HIGH_ONLY {
-            let any = texts(true).iter().any(|(_, t)| t.contains(word));
-            assert!(any, "no High text has {word}");
-        }
-    }
-
     #[test]
     fn shaders_validate() {
-        // The Standard text and the High and Ultra text of each shader that
-        // has two (`variant.rs`).
-        let post = |high| variant::select(include_str!("shaders/post.wgsl"), high);
         let mut sources = vec![
             include_str!("shaders/overlay.wgsl").to_string(),
             include_str!("shaders/covered.wgsl").to_string(),
             include_str!("shaders/ui.wgsl").to_string(),
             include_str!("shaders/scroll.wgsl").to_string(),
-            // The ground marks' passes (one text, no variants).
+            include_str!("shaders/post.wgsl").to_string(),
+            // The ground marks' passes.
             include_str!("shaders/trample.wgsl").to_string(),
         ];
         // Ultra's shadows and light in the air (the three Ultra entries
@@ -5966,19 +5795,10 @@ mod tests {
         sources.push(particles::battle_fx::source());
         sources.push(particles::spells::source());
         sources.push(water::source().expect("the Ultra text"));
-        // The realistic look's weather, on High and on Ultra, and its sky.
-        let weather = weather::apply(&rock::world_body(true)).expect("the weather goes in");
-        let ultra = shadow_ultra::apply(&weather).expect("the Ultra shadows still splice in");
-        sources.push(rock::world_head() + &weather);
-        sources.push(rock::world_head() + &ultra);
         sources.push(weather::sky_source());
-        for high in [false, true] {
-            let world = rock::world_source_for(high);
-            sources.push(world);
-            sources.push(post(high));
-            sources.push(scenery::shader_source_for(high));
-            sources.push(particles::shader_source_for(high));
-        }
+        sources.push(rock::world_source());
+        sources.push(scenery::shader_source());
+        sources.push(particles::shader_source());
         for src in sources.iter().map(String::as_str) {
             let module = naga::front::wgsl::parse_str(src)
                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
@@ -6091,10 +5911,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Globals, wind), 1200);
         assert_eq!(std::mem::offset_of!(Globals, ext), 1216);
         assert_eq!(std::mem::offset_of!(Globals, fx), 1232);
-        // The Standard text's struct stops short of `fx`, the lane that only
-        // the High and Ultra looks read (the buffer is the longer one, which
-        // a uniform binding may be).
-        let shader = rock::world_source_for(true);
+        let shader = rock::world_source();
         let tail = shader
             .split("struct Globals {")
             .nth(1)

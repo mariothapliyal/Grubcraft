@@ -1,14 +1,14 @@
 //! The Ultra scenery shader: `scenery.wgsl` with the bark of the Ultra kits
-//! (three 1,024 px kits in the Ultra ground arrays, layers 17 to 19: an oak,
-//! a pine and a moss-grown bark, chosen by where each tree stands), the
-//! furrows' cavity, a moss band on the lower trunk, a trunk foot and a
-//! smooth fade at the kits' own reach (35 tiles). Foliage keeps its one plane
-//! and its Standard textures, and the stones their Standard detail with the
-//! hue of the rock kit their land names (in the foot section, at every
-//! distance). It is made only with the Ultra ground (see
-//! ground_ultra.rs), as a pipeline of its own, so Battery, Balanced and High
-//! keep the Standard scenery shader as it was. See docs/31-surface-detail.md,
-//! "Ultra textures, stage 3", and `shaders/scenery_ultra.wgsl`.
+//! (three 1,024 px kits in the Ultra ground arrays, layers 17 to 19: an oak, a
+//! pine and a moss-grown bark, chosen by where each tree stands), the furrows'
+//! cavity, a moss band on the lower trunk, a trunk foot and a smooth fade at
+//! the kits' own reach (35 tiles). Foliage keeps its one plane and High's
+//! textures, and the stones High's detail with the hue of the rock kit their
+//! land names (in the foot section, at every distance). It is made only with
+//! the Ultra ground (see ground_ultra.rs), as a pipeline of its own, so
+//! Battery, Balanced and High keep High's scenery shader as it was. See
+//! docs/31-surface-detail.md, "Ultra textures, stage 3", and
+//! `shaders/scenery_ultra.wgsl`.
 
 use gc_assets::ground::GroundMaterial;
 use gc_assets::scenery::{POSITION_SCALE, SWAY_MAX};
@@ -25,15 +25,15 @@ fn ultra() -> &'static str {
     LF.get_or_init(|| lf(include_str!("shaders/scenery_ultra.wgsl")))
 }
 
-/// The scenery text the Ultra pieces splice into: the High and Ultra cut of
-/// scenery.wgsl (`variant.rs`), with LF line ends.
-fn standard() -> &'static str {
+/// The scenery text the Ultra pieces splice into, scenery.wgsl, with LF line
+/// ends.
+fn high() -> &'static str {
     static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     LF.get_or_init(|| {
-        crate::variant::select(
-            &crate::real::text("scenery.wgsl", include_str!("shaders/scenery.wgsl")),
-            true,
-        )
+        lf(&crate::real::text(
+            "scenery.wgsl",
+            include_str!("shaders/scenery.wgsl"),
+        ))
     })
 }
 
@@ -104,9 +104,9 @@ fn splice(scenery: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// The scenery shader with the Ultra kits, as `tier` draws it: the Standard world shader, the pack's
-/// material table and the Ultra bark functions in front of the scenery
-/// entry points with the Ultra pieces in them.
+/// The scenery shader with the Ultra kits, as `tier` draws it: High's world
+/// shader, the pack's material table and the Ultra bark functions in front of
+/// the scenery entry points with the Ultra pieces in them.
 pub(crate) fn shader_source(
     materials: &[GroundMaterial],
     tier: crate::Tier,
@@ -119,7 +119,7 @@ pub(crate) fn shader_source(
         crate::ground_ultra::material_table(materials),
         crate::ground_ultra::functions(),
         section("functions"),
-        splice(standard())?,
+        splice(high())?,
     );
     Ok(crate::rock::at_tier(&text, tier))
 }
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_splices_each_find_their_text_once_and_in_order() {
-        let source = splice(standard()).expect("every splice applies");
+        let source = splice(high()).expect("every splice applies");
         assert!(source.contains("bark_surface(layer, in.local + bark_offset"));
         assert!(!source.contains("var b: Surface;"));
         assert!(source.contains("UB_FOOT"));
@@ -158,8 +158,8 @@ mod tests {
         // A Windows checkout may turn the shaders' line ends into CRLF; the
         // loader turns them back before anything is matched.
         let crlf = |t: &str| t.replace("\r\n", "\n").replace('\n', "\r\n");
-        let scenery = crate::variant::select(&crlf(include_str!("shaders/scenery.wgsl")), true);
-        assert_eq!(scenery, standard());
+        let scenery = lf(&crlf(include_str!("shaders/scenery.wgsl")));
+        assert_eq!(scenery, high());
         assert_eq!(
             lf(&crlf(include_str!("shaders/scenery_ultra.wgsl"))),
             ultra()
@@ -174,16 +174,16 @@ mod tests {
     #[test]
     fn the_ultra_text_has_lf_line_ends_whatever_the_checkout() {
         assert!(!ultra().contains('\r'));
-        assert!(!standard().contains('\r'));
+        assert!(!high().contains('\r'));
         assert!(section("functions").ends_with('\n'));
     }
 
     #[test]
-    fn the_standard_scenery_knows_nothing_of_ultra() {
-        let standard = crate::scenery::shader_source_for(false);
-        assert!(!standard.contains("bark_surface"));
-        assert!(!standard.contains("UB_OAK"));
-        assert!(!standard.contains("gm_mean"));
+    fn highs_scenery_knows_nothing_of_ultra() {
+        let high = crate::scenery::shader_source();
+        assert!(!high.contains("bark_surface"));
+        assert!(!high.contains("UB_OAK"));
+        assert!(!high.contains("gm_mean"));
     }
 
     #[test]

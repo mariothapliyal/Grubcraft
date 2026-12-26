@@ -27,7 +27,7 @@ fn ultra() -> &'static str {
 }
 
 /// Anisotropy of the Ultra detail sampler: close walls and arms are seen at a
-/// slant, and 512 px detail blurs at the Standard sampler's 2.
+/// slant, and 512 px detail blurs at High's sampler's 2.
 const ANISOTROPY: u16 = 8;
 
 /// WGSL functions for the pack's class table (`ud_depth` and the like): a
@@ -59,9 +59,8 @@ fn class_table(params: &[ClassParams]) -> String {
     out
 }
 
-/// The module's source: the High and Ultra text of the world shader (with its
-/// constants; the entry reads `kernel`, which only that text has), the
-/// pack's class table, then the Ultra entry.
+/// The module's source: the world shader (with its constants), the pack's class
+/// table, then the Ultra entry.
 pub(crate) fn shader_source(params: &[ClassParams]) -> Result<String, String> {
     if params.len() != CLASSES {
         return Err(format!("{} class parameters, not {CLASSES}", params.len()));
@@ -90,7 +89,7 @@ impl UltraSoldiers {
     /// Upload `detail` and build the pipeline, in the layout the other
     /// textured ones have (`layout`, whose second group is `models_layout`),
     /// when the GPU takes BC7 and
-    /// enough array layers; otherwise an error (Ultra then draws the Standard
+    /// enough array layers; otherwise an error (Ultra then draws High's
     /// detail).
     pub fn new(
         up: &mut Uploader<'_>,
@@ -146,7 +145,7 @@ impl UltraSoldiers {
         let source = shader_source(detail.params)?;
         // A shader or pipeline a backend refuses would otherwise only reach
         // the uncaptured-error handler and leave the textured models undrawn:
-        // with the scope it is an `Err`, and Ultra keeps the Standard detail.
+        // with the scope it is an `Err`, and Ultra keeps High's detail.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = crate::shader::module(device, "world.wgsl, Ultra soldier detail", source);
         let target = Target::Color(hdr, "fs_soldier_textured_ultra");
@@ -252,9 +251,7 @@ mod tests {
 
     #[test]
     fn the_standard_world_shader_knows_nothing_of_the_ultra_soldier() {
-        for high in [false, true] {
-            assert!(!rock::world_source_for(high).contains("fs_soldier_textured_ultra"));
-        }
+        assert!(!rock::world_source().contains("fs_soldier_textured_ultra"));
     }
 
     #[test]

@@ -1,29 +1,27 @@
-//! What the renderer spends on looks that cost more than the standard
-//! picture: the Graphics preset's share of it (docs/31-surface-detail.md,
-//! "Water, stage 1"). The game sets it once a frame with
-//! [`crate::Renderer::set_quality`]; the shaders read it from
-//! `Globals.quality`, so a change takes a frame and rebuilds nothing.
+//! What the renderer spends on the looks that cost the most: the Graphics
+//! preset's share of them (docs/31-surface-detail.md, "Water, stage 1"). The
+//! game sets it once a frame with [`crate::Renderer::set_quality`]; the shaders
+//! read it from `Globals.quality`, so a change takes a frame and rebuilds
+//! nothing.
 
-/// The tiers of look, lowest first. Battery and Balanced both draw the
-/// standard picture (the tier says nothing about resolution, which the game
-/// chooses); High adds the looks that are a few ALU a pixel and one
-/// lookup; Ultra adds the ones that cost a little more.
+/// The tiers of look, lowest first: High, which every preset below Ultra
+/// draws (the tier says nothing about resolution, which the game chooses), and
+/// Ultra, which adds the looks that cost a little more.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
     #[default]
-    Standard,
-    High,
-    Ultra,
+    High = 1,
+    Ultra = 2,
 }
 
 impl Tier {
-    /// The value `Globals.quality.x` carries: 0, 1 or 2.
+    /// The value `Globals.quality.x` carries: 1 or 2.
     pub fn lane(self) -> f32 {
         f32::from(self as u8)
     }
 }
 
-/// How much of the realistic look a Graphics preset pays for. Every preset
+/// How much of the look a Graphics preset pays for. Every preset
 /// draws the same look; a lighter one draws it smaller, thinner and with
 /// coarser maps. Shares are percent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,11 +68,10 @@ pub struct Quality {
     /// (sparkle, light patterns on the water) are off, and the rest is kept
     /// to what shows where things are.
     pub clarity: bool,
-    /// How many of Ultra's heaviest extras the frame-time governor has
-    /// switched off, 0 to [`SHED_STEPS`] (docs/12-performance.md, "The
-    /// governor"), or a lighter preset of the realistic look does without.
-    /// The game draws Ultra held at High's looks as High with `SHED_STEPS`
-    /// shed, which keeps the ground's marks off
+    /// How many of Ultra's heaviest extras the frame-time governor has switched
+    /// off, 0 to [`SHED_STEPS`] (docs/12-performance.md, "The governor"), or a
+    /// lighter preset does without. The game draws Ultra held at High's looks
+    /// as High with `SHED_STEPS` shed, which keeps the ground's marks off
     /// ([`Quality::trample_gate`]). The order is `SHED_ORDER`.
     pub shed: u8,
     pub spend: Spend,
@@ -84,9 +81,9 @@ pub struct Quality {
 }
 
 /// What the weather puts in the air, each 0 to 1: the game sets it from its
-/// atmosphere ([`crate::Renderer::set_air`]). The High and Ultra looks read
-/// it (fog banks on the water, the rain and snow veils, the waste's dust);
-/// all but `zoom` and `eye` run from 0 to 1.
+/// atmosphere ([`crate::Renderer::set_air`]). The shaders read it (fog banks on
+/// the water, the rain and snow veils, the waste's dust); all but `zoom` and
+/// `eye` run from 0 to 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Air {
     /// The mist on the water: thick at dawn and dusk and after rain.
@@ -214,16 +211,17 @@ impl Quality {
         ]
     }
 
-    /// How much of the ground's marks to show: 0 on Standard, and from the
-    /// governor's step [`SHED_MARKS_AT`] on at any tier above it (Ultra held
+    /// How much of the ground's marks to show: 0 from the
+    /// governor's step [`SHED_MARKS_AT`] on at any tier (Ultra held
     /// at High's looks keeps them off: they are not a look the ladder gives
     /// back), half under Clarity, else 1.
     pub fn trample_gate(self) -> f32 {
-        match (self.tier, self.clarity) {
-            (Tier::Standard, _) => 0.0,
-            _ if self.shed >= SHED_MARKS_AT => 0.0,
-            (_, true) => 0.5,
-            _ => 1.0,
+        if self.shed >= SHED_MARKS_AT {
+            0.0
+        } else if self.clarity {
+            0.5
+        } else {
+            1.0
         }
     }
 
@@ -242,17 +240,11 @@ impl Quality {
         }
     }
 
-    /// How many extras are shed, as the shaders read it (0 on Standard,
-    /// where nothing is shed). It counts from the bark's reach: the shadows'
-    /// three steps ahead of it are read from the Ultra shadows' own uniform
-    /// (`NearShadow`), so the Standard and High texts, whose thresholds are
-    /// these, are what they were.
+    /// How many extras are shed, as the shaders read it. It counts from the
+    /// bark's reach: the shadows' three steps ahead of it are read from the
+    /// Ultra shadows' own uniform (`NearShadow`).
     pub(crate) fn shed_lane(self) -> f32 {
-        if self.tier != Tier::Standard {
-            f32::from(self.shed.min(SHED_STEPS).saturating_sub(SHED_LEAD))
-        } else {
-            0.0
-        }
+        f32::from(self.shed.min(SHED_STEPS).saturating_sub(SHED_LEAD))
     }
 }
 
@@ -261,9 +253,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_standard_tier_is_zero_and_the_default() {
-        assert_eq!(Quality::default().lanes(), [0.0; 4]);
-        assert!(Tier::Standard < Tier::High && Tier::High < Tier::Ultra);
+    fn high_is_the_default_and_ultra_is_over_it() {
+        assert_eq!(Quality::default().lanes(), [1.0, 0.0, 0.0, 0.0]);
+        assert!(Tier::High < Tier::Ultra);
         assert_eq!(Tier::Ultra.lane(), 2.0);
     }
 
@@ -281,9 +273,10 @@ mod tests {
             shafts: true,
         };
         // Below Ultra, or without what they need: nothing, whatever the shed.
-        for tier in [Tier::Standard, Tier::High] {
-            assert_eq!(q(tier, false, 0).shadow_looks(true), ShadowLooks::default());
-        }
+        assert_eq!(
+            q(Tier::High, false, 0).shadow_looks(true),
+            ShadowLooks::default()
+        );
         assert_eq!(
             q(Tier::Ultra, false, 0).shadow_looks(false),
             ShadowLooks::default()
@@ -330,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn shedding_counts_above_standard_and_stops_at_the_last_step() {
+    fn shedding_counts_and_stops_at_the_last_step() {
         let q = |tier, shed| Quality {
             tier,
             clarity: false,
@@ -344,9 +337,8 @@ mod tests {
             q(Tier::Ultra, 200).shed_lane(),
             f32::from(SHED_STEPS - SHED_LEAD)
         );
-        // High has the Ultra ground's relief to shed in the realistic look.
+        // High has the Ultra ground's relief to shed.
         assert_eq!(q(Tier::High, 6).shed_lane(), 3.0);
-        assert_eq!(q(Tier::Standard, 6).shed_lane(), 0.0);
         assert_eq!(SHED_ORDER.len(), usize::from(SHED_STEPS));
     }
 
@@ -358,7 +350,6 @@ mod tests {
             shed,
             ..Default::default()
         };
-        assert_eq!(q(Tier::Standard, false, 0).trample_gate(), 0.0);
         assert_eq!(q(Tier::High, false, 0).trample_gate(), 1.0);
         assert_eq!(q(Tier::Ultra, true, 0).trample_gate(), 0.5);
         assert_eq!(q(Tier::Ultra, false, SHED_MARKS_AT - 1).trample_gate(), 1.0);

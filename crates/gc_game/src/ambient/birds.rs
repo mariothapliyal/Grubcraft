@@ -266,13 +266,7 @@ fn found(
         };
         let left = flock.between(STAND) * flock.unit();
         let phase = k as f32 * 0.31 + flock.unit();
-        // (Bigger than life in the painted look, to be seen at all.)
-        let life = if gc_render::Renderer::realistic() {
-            0.4
-        } else {
-            1.0
-        };
-        let scale = (1.25 + 0.3 * flock.unit()) * life;
+        let scale = (1.25 + 0.3 * flock.unit()) * 0.4;
         flock.birds.push(Bird {
             pos,
             alt: 0.0,

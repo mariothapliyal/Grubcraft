@@ -39,17 +39,17 @@ pub struct FogView {
     mist: Mist,
 }
 
-/// How often the soft fog of the realistic look is moved on, and how long it
-/// takes to come most of the way to where the side's sight now ends.
+/// How often the soft fog is moved on, and how long it takes to come most of
+/// the way to where the side's sight now ends.
 const MIST_EVERY: Duration = Duration::from_millis(50);
 const MIST_SECONDS: f32 = 0.35;
 /// How the soft fog spreads a tile's light over its neighbours, on either
 /// side of it: the edge is about five tiles from clear to dark.
 const MIST_SPREAD: [u32; 7] = [1, 6, 15, 20, 15, 6, 1];
 
-/// The fog of war as the realistic look draws it: the grid with its edges
-/// spread soft, easing after it, so a regiment's sight opens and closes like
-/// mist. Only a picture: what is in sight is the grid's to say.
+/// The fog of war as it is drawn: the grid with its edges spread soft, easing
+/// after it, so a regiment's sight opens and closes like mist. Only a picture:
+/// what is in sight is the grid's to say.
 #[derive(Clone, Default)]
 struct Mist {
     goal: Vec<u8>,
@@ -206,8 +206,8 @@ impl FogView {
 
     /// Draw the ground for `side` if the match is in fog and it is
     /// `viewing` through its eyes, else without fog. Call it every frame;
-    /// it only redraws a few times a second. `soft` is the realistic look's
-    /// fog.
+    /// it only redraws a few times a second. `soft` spreads its
+    /// edges.
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,

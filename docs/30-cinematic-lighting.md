@@ -72,7 +72,7 @@ One particle system for every effect, in `gc_render` (`particles.rs`, `effects.r
 
 ## Battle effects from picture sheets (graphics revamp)
 
-In the realistic look (`GC_REAL`) the big effects are animated pictures instead of handfuls of puffs. Render only, like the rest.
+The big effects are animated pictures instead of handfuls of puffs. Render only, like the rest.
 
 **What.** Fifteen sheets of 64 frames each (`gc_assets::effects::SHEETS`): two fires, embers, a smoke column and a puff, three dusts, two bursts, water splash and spray, acid, blood and breaking glass. `gc_artbake --effects` packs them from the source pictures as BC7 (43 MB on the GPU, from the first time High or Ultra is drawn) into `assets/revamp/effects/effects.pak`, which the build embeds when it is there. Without it, or on Standard, the small particles stay.
 
@@ -86,7 +86,7 @@ In the realistic look (`GC_REAL`) the big effects are animated pictures instead 
 
 ## Spells, powers, missiles and falling buildings (graphics revamp)
 
-*Built 2026-12-25. Realistic look only (`GC_REAL`), render only: the simulation only tells what happened, so golden replays are unchanged. The old look keeps its dust bursts, box outlines and box ribbons.*
+*Built 2026-12-25. Render only: the simulation only tells what happened, so golden replays are unchanged. Without the effects' picture sheets (a GPU that cannot read them) the dust bursts, box outlines and box ribbons stay.*
 
 **What was there.** All 24 hero abilities shared one burst of dust with a small lavender flash. Faction powers had no burst, only a coloured box outline round the regiment; chords, links and tuning beams were flat boxes; a phase shift and a hatching showed nothing. Every war machine's shot was an arrow or a plain box, and every building fell in the same dust.
 
@@ -98,7 +98,7 @@ In the realistic look (`GC_REAL`) the big effects are animated pictures instead 
 
 **Falling buildings.** Over the pieces a building breaks into (`wreck.rs`): an Ember hall goes up in sparks and fire as its roof comes in, a wall rolls out a ring of dust, a Choir building rings once and is glass, the Concord's let go the souls built into them, and the Brood's burst.
 
-**What carries the harvest.** The Brood's flow from a node home is a gut on the ground that swallows lumps toward the hive, grey and still where it is cut off (`Mark::Gut`; `buildings::vein_flows` says where they run); the Choir's tuning beams are threads of light. Without the realistic look both stay flat ribbons.
+**What carries the harvest.** The Brood's flow from a node home is a gut on the ground that swallows lumps toward the hive, grey and still where it is cut off (`Mark::Gut`; `buildings::vein_flows` says where they run); the Choir's tuning beams are threads of light. Without the sheets both stay flat ribbons.
 
 **The Choir's fields of power** are edged with a plucked string that trembles between beads of glass (`Mark::Field`): quiet as a rule, broad and bright with a glow on the powered side while a building that needs power is being placed. Fields that overlap get one outline round them all (`power_edge.rs`). Only the edge is laid out (`FIELD_STEPS` pieces of it), not the whole field, so many of them cost little.
 

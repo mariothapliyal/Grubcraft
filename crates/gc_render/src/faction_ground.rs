@@ -1,7 +1,7 @@
-//! The ground of each faction's land in the realistic look on Ultra: the
-//! Clans' yards and fields, the Brood's growth, the Concord's ash and the
-//! Choir's crystal, from textures (`assets/revamp/faction-ground/faction-ground.pak`,
-//! [`FACTION_LAYERS`] kits) in place of world.wgsl's painted `faction_land`.
+//! The ground of each faction's land on Ultra: the Clans' yards and fields, the
+//! Brood's growth, the Concord's ash and the Choir's crystal, from textures
+//! (`assets/revamp/faction-ground/faction-ground.pak`, [`FACTION_LAYERS`] kits)
+//! in place of world.wgsl's painted `faction_land`.
 //!
 //! The kits go behind the Ultra ground's in the same two texture arrays
 //! (layers [`FIRST`] and up), so nothing new is bound. [`hook`] puts
@@ -24,7 +24,7 @@ pub(crate) const FIRST: usize = LAYERS + EXTRA_LAYERS;
 /// Whether the look draws them. `GC_FACTION_GROUND=0` (a dev knob) leaves them
 /// out, to compare.
 pub(crate) fn on() -> bool {
-    crate::real::on() && std::env::var("GC_FACTION_GROUND").map_or(true, |v| v != "0")
+    std::env::var("GC_FACTION_GROUND").map_or(true, |v| v != "0")
 }
 
 /// The kits, as the pack names them; the shader's `FG_` and the name in

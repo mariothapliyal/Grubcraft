@@ -1,4 +1,4 @@
-//! The battle effects' picture sheets (`GC_REAL`): animated fire, smoke,
+//! The battle effects' picture sheets: animated fire, smoke,
 //! dust, bursts, liquids and glass, each 64 pictures on one square map,
 //! [`ACROSS`] across and as many down, the first at the top left. The sheets
 //! and what their channels hold are described with their sources

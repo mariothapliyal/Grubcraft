@@ -97,7 +97,7 @@ impl Running {
                 })
             });
         let falling = self.ambient.felling.extras(|p| ground_of(map, p));
-        // The realistic look's own models, in place of the scenery's.
+        // The props' own models, in place of the scenery's.
         let props = self.art.as_ref().map(|a| a.props).unwrap_or_default();
         let viewer_of_standards = self.fogged_viewer();
         // Where a regiment that is drawn and carries something is.
@@ -220,9 +220,9 @@ impl Running {
         self.scenery.set_spend(self.quality().spend);
         let (instances, batches) = self.scenery.frame(focus, distance, !self.commander, cull);
         self.renderer.set_scenery_frame(instances, batches);
-        // The shade the trees, rocks and buildings near the camera leave in
-        // the ambient light (High and Ultra): redrawn only when they change
-        // or the camera leaves the square it covers.
+        // The shade the trees, rocks and buildings near the camera leave in the
+        // ambient light: redrawn only when they change or the camera leaves the
+        // square it covers.
         let version = self.scenery.version();
         if let Some(origin) = self.renderer.contacts_wanted([focus.x, focus.y], version) {
             self.scenery.occluders(origin, &mut self.occluders);
@@ -234,7 +234,7 @@ impl Running {
     /// the lands (`ambient::yards`), a couple of times a second and when the
     /// camera has moved some way.
     fn furnish_yards(&mut self, focus: Vec2, distance: f32) {
-        if self.commander || self.viewer.is_some() || !gc_render::Renderer::realistic() {
+        if self.commander || self.viewer.is_some() {
             self.yards.placed.clear();
             return;
         }
@@ -455,7 +455,7 @@ impl Running {
             && !self.commander
             && self.viewer.is_none()
         {
-            let size = CROW_SCALE * art.animals.crow;
+            let size = CROW_SCALE * ambient::sizes::CROW;
             let mut birds = Vec::new();
             let (reveal, fog) = (self.reveal_all, &self.fog);
             self.aftermath.birds(
@@ -523,7 +523,7 @@ impl Running {
                     continue;
                 }
                 let foot = Vec3::new(d.pos.x, ground(d.pos.x, d.pos.y) + d.lift, d.pos.y);
-                let size = art.animals.of(d.kind);
+                let size = ambient::sizes::of(d.kind);
                 let Some(spot) = art.place(model, d.scale * size, foot) else {
                     continue;
                 };
@@ -595,7 +595,7 @@ impl Running {
             }
         }
         if let Some(dove) = art.dove {
-            let size = art.animals.dove;
+            let size = ambient::sizes::DOVE;
             let (reveal, fog) = (self.reveal_all, &self.fog);
             for d in self.ambient.birds.seen() {
                 let tile = (d.pos.x.floor() as i32, d.pos.y.floor() as i32);
@@ -644,7 +644,7 @@ impl Running {
                 };
                 let foot = Vec3::new(v.pos.x, ground(v.pos.x, v.pos.y), v.pos.y);
                 let size = match v.job {
-                    Job::Dog => art.animals.dog,
+                    Job::Dog => ambient::sizes::DOG,
                     _ => 1.0,
                 };
                 let Some(spot) = art.place(model, size, foot) else {

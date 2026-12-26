@@ -410,8 +410,8 @@ pub enum Extra {
     TorchLight,
     TorchFlames,
     BroodGlow,
-    /// 1 draws High and Ultra's film curve and grade table; moved down to 0
-    /// it is the plain curve (an A/B for the eye).
+    /// 1 draws the film curve and grade table; moved down to 0 it is the plain
+    /// curve (an A/B for the eye).
     Filmic,
 }
 
@@ -807,13 +807,8 @@ impl Atmosphere {
         look.wet = self.soaked * share;
         look.snow = self.settled * share;
         if let Some(year) = year {
-            // (The realistic look's own grass is part straw already.)
-            let straw = if gc_render::Renderer::realistic() {
-                0.45
-            } else {
-                1.0
-            };
-            look.dry = year.dry * straw;
+            // (The ground's own grass is part straw already.)
+            look.dry = year.dry * 0.45;
             look.autumn = year.autumn;
         }
         look.ice = self.ice;

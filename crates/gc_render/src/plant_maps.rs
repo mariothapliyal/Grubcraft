@@ -1,4 +1,4 @@
-//! The maps of the realistic look's scenery on the GPU, all of them at once:
+//! The maps of the plants and rocks on the GPU, all of them at once:
 //! any tree may stand beside any other, and `plants.wgsl` finds a plant's own
 //! by its material.
 

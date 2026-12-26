@@ -3,12 +3,12 @@
 // This file is not a shader by itself. `scenery_ultra::shader_source` puts it
 // into a copy of scenery.wgsl: the "functions" section is appended, and each
 // other section replaces the piece of `fs_scenery` named in scenery_ultra.rs,
-// so the Standard scenery shader (Battery, Balanced, High) is not touched.
-// The stones keep the Standard shader's detail; only their hue is the Ultra's
-// (the "foot" section, which runs at every distance, so it cannot pop).
-// The bark kits are layers 17 to 19 of the Ultra ground arrays (bindings 12
-// and 13, read with the Ultra sampler), and the pack's material table
-// (`gm_mean`, `gm_chroma`, `gm_tile`, `gm_normal`) is written in front.
+// so High's scenery shader is not touched. The stones keep High's shader's
+// detail; only their hue is the Ultra's (the "foot" section, which runs at
+// every distance, so it cannot pop). The bark kits are layers 17 to 19 of the
+// Ultra ground arrays (bindings 12 and 13, read with the Ultra sampler), and
+// the pack's material table (`gm_mean`, `gm_chroma`, `gm_tile`, `gm_normal`) is
+// written in front.
 
 // ==== functions
 // ---------------------------------------------------------------- Ultra bark
@@ -17,10 +17,10 @@
 const UB_OAK: i32 = 17;
 const UB_PINE: i32 = 18;
 const UB_MOSS: i32 = 19;
-// How far the kits' bark reaches (tiles from the eye): half of the Standard
+// How far the kits' bark reaches (tiles from the eye): half of High's
 // bark's. A trunk 35 tiles off is a few pixels wide, and the 1K kit over it is
 // mip-averaged to its mean, so what the four BC7 reads buy there is nothing
-// to see; at the Standard reach they were 200 ms of a pitched strategy view
+// to see; at High's reach they were 200 ms of a pitched strategy view
 // over a pine highland on lavapipe.
 const UB_REACH_FULL: f32 = 35.0;
 // The governor's first step shortens it (`g.fx.x`, quality.rs): a trunk 16
@@ -68,7 +68,7 @@ struct BarkTap {
 
 // One bark lookup: the colour and height in one read, the normal, the
 // roughness and the occlusion in the other. Four reads on a trunk, as the
-// Standard bark's, and nothing more for the height and the occlusion.
+// High's bark's, and nothing more for the height and the occlusion.
 fn bark_tap(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> BarkTap {
     let c = textureSampleGrad(ground_color, rock_sampler, uv, layer, dx, dy);
     let n = textureSampleGrad(ground_normal, rock_sampler, uv, layer, dx, dy);
@@ -88,7 +88,7 @@ struct BarkSurface {
 };
 
 // A bark kit projected from the model's own space on its two side planes (a
-// trunk's ends are tiny), as `triplanar` does for the Standard bark, with the
+// trunk's ends are tiny), as `triplanar` does for High's bark, with the
 // kit's relief and occlusion carried along. `nl` is the model-space normal.
 fn bark_surface(layer: i32, p: vec3<f32>, nl: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> BarkSurface {
     let scale = 1.0 / gm_tile(u32(layer));

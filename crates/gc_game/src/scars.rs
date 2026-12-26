@@ -31,8 +31,8 @@ const FIGHT: f32 = 0.15;
 const HEAL: f32 = 0.004;
 /// Wear heals this often (the whole map is walked, and sent, to do it).
 const HEAL_EVERY: Duration = Duration::from_secs(5);
-/// In the realistic look: the share of its wear a track shows, and the most
-/// it comes up by each time the tracks are looked at (four times a second).
+/// The share of its wear a track shows, and the most it comes up by each time
+/// the tracks are looked at (four times a second).
 const TRODDEN: f32 = 0.45;
 const TRACK_RISE: u8 = 6;
 /// How strongly felled ground is marked, by what stood on it.
@@ -339,9 +339,7 @@ impl ScarView {
         if self.asked != ask {
             self.asked = ask;
             tracks.paint(|tile| eyes.see(tile), &mut self.seen);
-            if Renderer::realistic() {
-                self.ease_tracks();
-            }
+            self.ease_tracks();
             self.show_tracks();
         }
         if self.dirty {
@@ -445,10 +443,9 @@ impl ScarView {
         self.dirty = true;
     }
 
-    /// Carry what the ground marks map (High and Ultra) holds of the tiles
-    /// that have left its window into the per-tile scars: the compression
-    /// as wear, the scorch as char at the strength it had. A tile outside the
-    /// map is ignored.
+    /// Carry what the ground marks map holds of the tiles that have left its
+    /// window into the per-tile scars: the compression as wear, the scorch as
+    /// char at the strength it had. A tile outside the map is ignored.
     pub fn resolve(&mut self, marks: &[gc_render::ResolvedMark]) {
         for m in marks {
             let [x, y] = m.tile;
@@ -546,7 +543,7 @@ mod tests {
     }
 
     #[test]
-    fn a_track_comes_up_slowly_in_the_realistic_look() {
+    fn a_track_comes_up_slowly() {
         let mut v = view();
         let mut last = 0;
         for _ in 0..40 {

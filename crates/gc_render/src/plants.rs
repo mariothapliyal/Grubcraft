@@ -3,9 +3,6 @@
 //! vertex-coloured scenery of the same names. The game numbers them after the
 //! scenery pack's models, and they share its instances, batches, wind and
 //! falls (scenery.rs). See `shaders/plants.wgsl`.
-//!
-//! Only with the realistic look (real.rs), so only High's text of the world
-//! shader is used.
 
 use gc_assets::material::{CUTOFF, CUTOUT, SHADED};
 use gc_assets::model::{LODS, ModelVertex, Models, POSITION_SCALE};
@@ -46,11 +43,10 @@ pub(crate) struct Plants {
 
 pub(crate) fn shader_source() -> String {
     // Ultra's shadows are in it; without them, High's text.
-    let world =
-        crate::rock::world_source_ultra().unwrap_or_else(|_| crate::rock::world_source_for(true));
+    let world = crate::rock::world_source_ultra().unwrap_or_else(|_| crate::rock::world_source());
     format!(
         "{world}\n{}\nconst PLANT_SCALE: f32 = {POSITION_SCALE:?};\nconst PLANT_CUTOFF: f32 = {CUTOFF:?};\n{}",
-        crate::scenery::own_source(true),
+        crate::scenery::own_source(),
         crate::real::text("plants.wgsl", include_str!("shaders/plants.wgsl"))
     )
 }

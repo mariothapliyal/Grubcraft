@@ -1,6 +1,6 @@
-// Ultra's shadows and light in the air, spliced into the High and Ultra text
-// of the world shader (shadow_ultra.rs) behind the Ultra ground, scenery and
-// soldier entries only: Battery, Balanced and High never see this text.
+// Ultra's shadows and light in the air, spliced into the text of the world
+// shader (shadow_ultra.rs) behind the Ultra ground, scenery and soldier entries
+// only: Battery, Balanced and High never see this text.
 //
 // `sunlight_taps` and `finish` of world.wgsl are renamed (`sunlight_taps_fixed`
 // and `finish_air`) and the two below take their names, calling them where the
@@ -122,7 +122,7 @@ fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<
         lit += textureSampleCompareLevel(t, shadow_sampler, uv + o * unit,
             z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range);
     }
-    if REAL && (lit < 0.01 || lit > 4.99) {
+    if lit < 0.01 || lit > 4.99 {
         return lit / 5.0;
     }
     for (var i = 0u; i < 4u; i++) {
@@ -210,7 +210,7 @@ fn sunlight_taps(world: vec3<f32>, n: vec3<f32>, taps: u32) -> f32 {
 
 // ---- the sun's light in the air
 
-const SHAFT_STEPS: u32 = select(12u, 8u, REAL);
+const SHAFT_STEPS: u32 = 8u;
 // The Henyey-Greenstein anisotropy of the air, and the share of a lit column
 // the air's own colour already holds: a column lit more than that adds the
 // sun's light (up to 0.15 of its colour times the strength), one lit less
@@ -236,21 +236,13 @@ fn air_phase(cos_sun: f32) -> f32 {
     return (1.0 - k * k) / pow(d, 1.5) * 0.5;
 }
 
-// How much of the sun's light the air at a point has (`cn` and `c`: where
-// it lies in the near and far maps), 0 in shadow to 1 (1 outside
-// the maps): one tap of the near map where it is inside it, else the far.
-// `soft` is how far to spread the tap, in far texels, by how wide the sun
-// looks (the beams widen with a cloud deck over them).
-fn air_light(cn: vec4<f32>, c: vec4<f32>, off: vec2<f32>) -> f32 {
-    // The far map alone is fine enough for beams, and saves the realistic
-    // look the near one's test at every step.
-    if !REAL && ns.near.y > 0.5 {
-        if max(abs(cn.x), abs(cn.y)) < 0.95 && cn.z >= 0.0 && cn.z < 1.0 {
-            let unit = 1.0 / f32(textureDimensions(shadow_near).x);
-            return textureSampleCompareLevel(shadow_near, shadow_sampler,
-                cn.xy * vec2<f32>(0.5, -0.5) + 0.5 + off * (ns.soft.z / ns.near.z) * unit, cn.z);
-        }
-    }
+// How much of the sun's light the air at a point has (`c`: where it lies in
+// the far map), 0 in shadow to 1 (1 outside the map): one tap. `off` is how
+// far to move the tap, in texels, by how wide the sun looks (the beams widen
+// with a cloud deck over them).
+fn air_light(c: vec4<f32>, off: vec2<f32>) -> f32 {
+    // The far map alone is fine enough for beams, and saves the near one's
+    // test at every step.
     let edge = max(abs(c.x), abs(c.y));
     if edge >= 1.0 || c.z >= 1.0 || c.z < 0.0 {
         return 1.0;
@@ -298,10 +290,8 @@ fn shaft_light(world: vec3<f32>) -> vec3<f32> {
         + gradient_noise(floor(clip.xy / clip.w * vec2<f32>(wide, 1.0) * (360.0 * g.ext.w))));
     // Spread the taps by the sun's width: a cloud deck's beams are broad.
     let spread = clamp(ns.soft.y * 24.0 / ns.soft.z, 0.0, 6.0);
-    // Both maps are drawn without perspective, so a step along the ray is the
-    // same step across them: the matrices are used once, not at each point.
-    let near_eye = ns.view_proj * vec4<f32>(eye, 1.0);
-    let near_ray = ns.view_proj * vec4<f32>(ray, 0.0);
+    // The map is drawn without perspective, so a step along the ray is the
+    // same step across it: the matrix is used once, not at each point.
     let far_eye = g.sun_view_proj * vec4<f32>(eye, 1.0);
     let far_ray = g.sun_view_proj * vec4<f32>(ray, 0.0);
     var lit = 0.0;
@@ -320,7 +310,7 @@ fn shaft_light(world: vec3<f32>) -> vec3<f32> {
             share = 1.5 - jitter;
         }
         lit += share
-            * air_light(near_eye + near_ray * s, far_eye + far_ray * s, SPIRAL_12[i] * (SPIRAL_12_TO_8 * spread));
+            * air_light(far_eye + far_ray * s, SPIRAL_12[i] * (SPIRAL_12_TO_8 * spread));
     }
     lit /= f32(SHAFT_STEPS);
     shaft_is = g.sun_color.rgb * (strength * (lit - SHAFT_BASE));

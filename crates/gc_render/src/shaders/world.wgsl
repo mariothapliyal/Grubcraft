@@ -57,7 +57,7 @@ struct Globals {
     // For each light: xyz position and w radius, then rgb colour (HDR) and
     // w its flicker seed. `2 * MAX_LIGHTS` vectors.
     lights: array<vec4<f32>, 48>,
-    // x: the quality tier (0 standard, 1 High, 2 Ultra), y: 1 under Clarity
+    // x: the quality tier (1 High, 2 Ultra), y: 1 under Clarity
     // (quality.rs), zw: the corner of the contact field's square, in tiles
     // (contact.rs).
     quality: vec4<f32>,
@@ -70,7 +70,6 @@ struct Globals {
     // the dev switch off, w: the world image's height over 720 lines
     // (both world_ultra.wgsl's relief).
     ext: vec4<f32>,
-//#if high
     // x: how many of Ultra's extras the governor has shed (0 to 9, in the
     // order of quality.rs's SHED_ORDER), y: the ceiling on a world colour (HDR
     // scale; 0 for none), z: how thick the mist on the water is (0 to 1),
@@ -90,7 +89,6 @@ struct Globals {
     // The Gut Fog's banks (`Renderer::set_gut_fog`): xy the middle, z the
     // reach, w the ground's height there, in tiles; a reach of 0 for none.
     gut: array<vec4<f32>, 4>,
-//#endif
 };
 
 // Every lit varying a fragment shader reads is `@interpolate(perspective,
@@ -218,14 +216,12 @@ fn finer() -> f32 {
 // open, 2 texels a tile, 1 for all of it (contact.rs).
 @group(0) @binding(23) var contact_field: texture_2d<f32>;
 
-//#if high
 // The ground's memory of fights (trample.rs): r how deep the earth is trodden
 // and rutted, g blood, b scorch, a how fresh. A toroidal map of 128 tiles that
 // follows the camera: a tile is at `xz / 128` wrapped, read with the repeating
 // rock sampler, and nothing is drawn outside the window `g.marks.xy`.
 @group(0) @binding(24) var trample_map: texture_2d<f32>;
 
-//#endif
 // The land past the map's edge is the map's own seen in a mirror (beyond.rs):
 // what is looked up out there is read where the mirror shows it. The filtered
 // maps do it by themselves (`soft_sampler` mirrors); `fold` does it for a
@@ -304,30 +300,6 @@ const FLOW_SCALE: f32 = 0.4;
 // The distance to the shore the alpha byte holds, in tiles.
 const SHORE_REACH: f32 = 32.0;
 
-// How steeply the water's own level falls at `xz`, in tiles a tile, between
-// water on both sides: high at a highland river's falls, nothing where a
-// swollen river's rise slopes or where the level steps down over a bank.
-// Baked a tile for High and Ultra (it was worked out here, with thirty-two
-// loads a pixel).
-fn water_fall(xz: vec2<f32>) -> f32 {
-    return water_data_at(xz).r * FALL_SCALE;
-}
-
-// The same, worked out from the live river map and water line, as the
-// standard looks (Battery and Balanced) always have: the bake is made once
-// at load, and these draw the picture they drew before, floods and all.
-fn water_fall_live(xz: vec2<f32>) -> f32 {
-    var fall = 0.0;
-    for (var k = 0; k < 2; k++) {
-        let d = select(vec2<f32>(0.0, 0.5), vec2<f32>(0.5, 0.0), k == 0);
-        let a = river_at(xz + d);
-        let b = river_at(xz - d);
-        let wet = g.misc.x + a.x > height_at(xz + d) && g.misc.x + b.x > height_at(xz - d);
-        fall += select(0.0, abs(a.y - b.y), wet);
-    }
-    return fall;
-}
-
 // The water's surface at `xz`: the water line, raised to the tile's own
 // level and where a river is up (eased between tile centres, so it steps
 // down where a highland river falls).
@@ -336,13 +308,10 @@ fn water_surface(xz: vec2<f32>) -> f32 {
 }
 
 // How far the ground at `xz`, `h0` high, is from the bare soil of a shore to
-// grass, 0 to 1. The painted look goes by the height alone; the real one by
-// how far it stands over the water, or a low plain would be all beach.
+// grass, 0 to 1: how far it stands over the water (by its height alone, a low
+// plain would be all beach).
 fn off_shore(xz: vec2<f32>, h0: f32) -> f32 {
-    if REAL {
-        return smoothstep(0.12, 0.75, h0 - water_surface(xz));
-    }
-    return smoothstep(0.16, 0.26, h0 / g.map.y);
+    return smoothstep(0.12, 0.75, h0 - water_surface(xz));
 }
 
 fn sample_height(p: vec2<i32>) -> f32 {
@@ -372,18 +341,6 @@ fn height_at(xz: vec2<f32>) -> f32 {
 // The height of the ripples at `q`: two layers of noise drifting apart.
 fn ripple(q: vec2<f32>, t: f32) -> f32 {
     return vnoise(q) + 0.5 * vnoise(q * 2.3 - vec2<f32>(t * 0.5, 0.0));
-}
-
-// The surface of water at `xz`: gentle ripples drifting with time, flatter
-// the farther away (`calm` is 1 up close, toward 0 far off).
-fn water_normal(xz: vec2<f32>, t: f32, calm: f32, drift: vec2<f32>) -> vec3<f32> {
-    let e = 0.15;
-    let q = xz * 2.2 + vec2<f32>(t * drift.x, t * drift.y);
-    let h = ripple(q, t);
-    let hx = ripple(q + vec2<f32>(e, 0.0), t);
-    let hz = ripple(q + vec2<f32>(0.0, e), t);
-    let slope = vec2<f32>(hx - h, hz - h) / e * 0.09 * calm;
-    return normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 }
 
 // Dim and drain the colour of ground out of sight. Tile (i, j) is the texel
@@ -433,14 +390,11 @@ fn out_of_play(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     return mix(c, mix(c, vec3<f32>(luma(c)), 0.3) * 0.8, k);
 }
 
-// The realistic look's shade is deep, and at dusk or by night a shroud over
-// it would be black: ground out of sight keeps a thin cool mist that lifts
-// only what is darker than it, the same at every hour. Ground never seen
-// keeps less than half of it, so the two still tell apart.
+// The shade is deep, and at dusk or by night a shroud over it would be black:
+// ground out of sight keeps a thin cool mist that lifts only what is darker
+// than it, the same at every hour. Ground never seen keeps less than half of
+// it, so the two still tell apart.
 fn out_of_sight_mist(c: vec3<f32>, seen: f32) -> vec3<f32> {
-    if !REAL {
-        return c;
-    }
     let known = mix(0.45, 1.0, smoothstep(0.15, 0.5, seen)) * (1.0 - smoothstep(0.6, 1.0, seen));
     let light = 0.055 * known;
     // Half the ground's own colour, or a wide field of it looks like water.
@@ -450,23 +404,19 @@ fn out_of_sight_mist(c: vec3<f32>, seen: f32) -> vec3<f32> {
 }
 
 fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
-//#if high
-    if g.quality.x < 0.5 || g.quality.y > 0.5 {
+    if g.quality.y > 0.5 {
         let seen = seen_at(xz);
         let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
         let grey = vec3<f32>(luma(c));
         return out_of_sight_mist(mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen), seen);
     }
-    if REAL {
-        // Far off, toward the horizon, the air hides more than the shroud:
-        // unexplored hills are pale with it, not black.
-        let away = smoothstep(60.0, 200.0, distance(xz, g.camera_pos.xz));
-        return mix(veil_alive(c, xz), c, away * 0.85);
-    }
-    return veil_alive(c, xz);
+    // Far off, toward the horizon, the air hides more than the shroud:
+    // unexplored hills are pale with it, not black.
+    let away = smoothstep(60.0, 200.0, distance(xz, g.camera_pos.xz));
+    return mix(veil_alive(c, xz), c, away * 0.85);
 }
 
-// The shroud as High and Ultra draw it, alive: the same steps of light (the
+// The shroud as it is drawn, alive: the same steps of light (the
 // colour times 1 in view, about 0.59 where seen before and about 0.28 where
 // never seen, which is all the player reads), but the edge between them is looked up through a slow warp,
 // so it drifts like mist and not a map's cell edge (by at most 0.35 of a
@@ -480,11 +430,9 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     var seen = here.seen;
     if (here.calm & CALM_FOG) == 0u {
         var warp = 0.7 * (vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
-        if REAL {
-            // Its fog map is spread softer, so the edge can wander further:
-            // long tongues of mist in place of a circle's rim.
-            warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
-        }
+        // Its fog map is spread softer, so the edge can wander further:
+        // long tongues of mist in place of a circle's rim.
+        warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
         seen = seen_at(xz + warp);
     }
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
@@ -493,21 +441,14 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     if shroud > 0.0 {
         breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
     }
-    // (Real shade is deep already: a shroud as dark over it would be black.)
-    let least = select(0.1, 0.3, REAL);
-    let dark = 1.0 - min((least + (1.0 - least) * seen) * (1.0 + breath), 1.0);
+    // (Shade is deep already: a darker shroud over it would be black.)
+    let dark = 1.0 - min((0.3 + 0.7 * seen) * (1.0 + breath), 1.0);
     // The rim: where `seen` crosses between the two ends of the edge.
     let rim = exp(-pow((seen - 0.78) / 0.09, 2.0)) * clamp(luma(g.sun_color.rgb), 0.0, 1.0);
     let warm = g.sun_color.rgb / max(luma(g.sun_color.rgb), 0.05);
     let tinted = mix(c, c * clamp(warm, vec3<f32>(0.6), vec3<f32>(1.5)), rim * 0.55);
     let grey = vec3<f32>(luma(tinted));
     return out_of_sight_mist(mix(tinted, grey, out * 0.5) * (1.0 - dark), seen);
-//#else
-    let seen = seen_at(xz);
-    let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
-    let grey = vec3<f32>(luma(c));
-    return out_of_sight_mist(mix(c, grey, out * 0.5) * (0.1 + 0.9 * seen), seen);
-//#endif
 }
 
 fn hash2(p: vec2<f32>) -> f32 {
@@ -544,18 +485,14 @@ fn luma(c: vec3<f32>) -> f32 {
 const STRAW = vec3<f32>(0.325, 0.237, 0.056);
 
 fn ambient_light(n: vec3<f32>) -> vec3<f32> {
-//#if high
     let hemisphere = mix(g.ground_ambient.rgb, g.sky_ambient.rgb, n.y * 0.5 + 0.5);
-    if g.quality.x < 0.5 {
-        return hemisphere;
-    }
     return hemisphere + sky_directional(n);
 }
 
-// High and Ultra: the light of the sky is not the same from every side. Two
-// terms that average to nothing over the sphere of directions, so the
-// average ambient light is today's two constants (the six looks and the F10
-// panel keep their meaning) and only its distribution moves:
+// The light of the sky is not the same from every side. Two terms that average
+// to nothing over the sphere of directions, so the average ambient light is
+// today's two constants (the six looks and the F10 panel keep their meaning)
+// and only its distribution moves:
 //   a band round the horizon, which takes the horizon sky's colour (the
 //   amber of a low sun, the grey of a front) where a hemisphere's blend has
 //   only the zenith's;
@@ -596,9 +533,6 @@ fn ground_bounce(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let hue = clamp(land / max(luma(land), 0.02), vec3<f32>(0.6), vec3<f32>(1.6));
     let toward = clamp(0.5 - 0.5 * n.y, 0.0, 1.0);
     return g.ground_ambient.rgb * (hue - 1.0) * (0.7 * tint.a * toward);
-//#else
-    return mix(g.ground_ambient.rgb, g.sky_ambient.rgb, n.y * 0.5 + 0.5);
-//#endif
 }
 
 // How much of the way to the air's colour a point is, 0 to 1. The air is
@@ -614,55 +548,21 @@ fn air_amount(world: vec3<f32>, dist: f32) -> f32 {
     return clamp(1.0 - exp(-dist * g.fog.a * g.air.z * along), 0.0, 1.0);
 }
 
-//#if high
-// Mist that lies on the low ground (High and Ultra): thick at dawn and dusk
-// and after rain (`g.fx.z`, from the game's atmosphere), in a layer a couple
-// of tiles deep over the water line that thins exponentially upward, so it
-// fills the valleys and river bottoms and leaves the rises clear, and stronger
-// where the ground holds water (the ecology bake's moisture, red), so it lies
-// along rivers and over fens and not over every low field. It drifts in
-// patches with the wind. The air it adds along the view ray is worked out
-// the way `air_amount` does it, from the eye's height and the point's. It
-// never takes more than `BANK_MOST` of a colour (less where the mist is thin,
-// by the mist's share of it), so what stands in a bank is still seen. The ecology bake is read in the vertex stage too (particles).
+// Mist that lies on the low ground: thick at dawn and dusk and after rain
+// (`g.fx.z`, from the game's atmosphere), in a layer a couple of tiles deep
+// over the water line that thins exponentially upward, so it fills the valleys
+// and river bottoms and leaves the rises clear, and stronger where the ground
+// holds water (the ecology bake's moisture, red), so it lies along rivers and
+// over fens and not over every low field. It drifts in patches with the wind.
+// The air it adds along the view ray is worked out the way `air_amount` does
+// it, from the eye's height and the point's. It never takes more than
+// `BANK_MOST` of a colour (less where the mist is thin, by the mist's share of
+// it), so what stands in a bank is still seen. The ecology bake is read in the
+// vertex stage too (particles).
 const BANK_DEPTH: f32 = 2.6;
 const BANK_DENSITY: f32 = 0.5;
 const BANK_MOST: f32 = 0.5;
-fn fog_bank(world: vec3<f32>, dist: f32) -> f32 {
-    let mist = g.fx.z;
-    if mist <= 0.01 {
-        return 0.0;
-    }
-    let k = 1.0 / BANK_DEPTH;
-    let base = g.misc.x;
-    let a = max(g.camera_pos.y - base, 0.0);
-    let b = max(world.y - base, 0.0);
-    var along = exp(-k * b);
-    let d = a - b;
-    if abs(d) > 0.05 {
-        along = (exp(-k * b) - exp(-k * a)) / (k * d);
-    }
-    let moist = textureSampleLevel(ecology, soft_sampler, world.xz / f32(textureDimensions(ecology).x), 0.0).r;
-    let wet = smoothstep(0.12, 0.7, moist);
-    let drift = g.wind.xy * (g.misc.y * 0.6);
-    let p = world.xz * 0.045 - drift;
-    let n = vnoise(p) * 0.65 + vnoise(p * 2.3 + vec2<f32>(7.0, 3.0) - drift * 0.5) * 0.35;
-    let clump = smoothstep(0.3, 0.75, n);
-    let tau = BANK_DENSITY * mist * wet * clump * dist * along;
-    // The depth along the ray grows with the distance, so at strategy
-    // distances any mist would reach the cap: the cap is the mist's own
-    // share of `BANK_MOST` (a third of dawn's at golden hour, not nearly all
-    // of it), and the bank is seen through, never over, the units in it.
-    return min(1.0 - exp(-tau), BANK_MOST * mist);
-}
 
-// The Gut Fog, which the painted look draws as puffs (weather.wgsl has the
-// realistic look's).
-fn gut_fog(c: vec3<f32>, world: vec3<f32>, dist: f32) -> vec3<f32> {
-    return c;
-}
-
-//#endif
 // The air's colour toward `d` where `far` of the land is lost in it: the
 // sky's own at the horizon, or the land would end in a band of another colour
 // (`fs_sky` turns to the air's colour the same way farther down).
@@ -683,11 +583,8 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let f2 = facing * facing;
     let f4 = f2 * f2;
     let toward = 0.8 * f4 * f4;
-//#if high
     var amount = air_amount(world, dist);
-    if g.quality.x > 0.5 {
-        amount = 1.0 - (1.0 - amount) * (1.0 - fog_bank(world, dist));
-    }
+    amount = 1.0 - (1.0 - amount) * (1.0 - fog_bank(world, dist));
     let far = far_land(world.xz);
     amount = max(amount, far);
     let out = mix(gut_fog(c, world, dist), far_air(mix(g.fog.rgb, g.haze.rgb, toward), to / max(dist, 1e-3), far), amount);
@@ -698,10 +595,6 @@ fn finish(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
         return min(out, vec3<f32>(g.fx.y));
     }
     return out;
-//#else
-    let far = far_land(world.xz);
-    return mix(c, far_air(mix(g.fog.rgb, g.haze.rgb, toward), to / max(dist, 1e-3), far), max(air_amount(world, dist), far));
-//#endif
 }
 
 // How hard the wind leans on whatever stands at `xz` right now (0.15 to
@@ -717,16 +610,6 @@ fn gust_lean(xz: vec2<f32>) -> f32 {
     return 0.15 + patches * (0.35 + 0.5 * swell);
 }
 
-// Soft cloud shadows drifting over the land.
-fn clouds(xz: vec2<f32>) -> f32 {
-    if g.ground_ambient.a <= 0.0 {
-        return 1.0;
-    }
-    let p = xz * 0.018 + vec2<f32>(0.9, 0.35) * g.misc.y * 0.02;
-    let n = vnoise(p) * 0.6 + vnoise(p * 2.3 + vec2<f32>(5.0, 1.0)) * 0.3 + vnoise(p * 5.1) * 0.1;
-    return 1.0 - g.ground_ambient.a * smoothstep(0.45, 0.68, n);
-}
-
 // A back-light rim that lifts figures off the ground: strongest where the
 // sun is behind the figure.
 fn rim(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
@@ -735,12 +618,9 @@ fn rim(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let f = edge * edge * edge;
     let back = 0.35 + 0.65 * max(dot(-v, g.sun_dir.xyz), 0.0);
     let edged = (g.sun_color.rgb * back * 0.6 + g.sky_ambient.rgb) * f * g.sky_ambient.a;
-    if REAL {
-        // Light thrown back by the bright ground, on the sides that hard sun
-        // leaves dark: a commander must read them against the grass.
-        return edged + ambient_light(n) * 0.35 + g.sun_color.rgb * (0.03 * (1.0 - 0.6 * n.y));
-    }
-    return edged;
+    // Light thrown back by the bright ground, on the sides that hard sun
+    // leaves dark: a commander must read them against the grass.
+    return edged + ambient_light(n) * 0.35 + g.sun_color.rgb * (0.03 * (1.0 - 0.6 * n.y));
 }
 
 // How much sunlight reaches a surface: 0 in shadow, 1 in full sun. Eight
@@ -805,7 +685,6 @@ fn sun_ndl(n: vec3<f32>, world: vec3<f32>) -> f32 {
     return 0.0;
 }
 
-//#if high
 // The lights that may reach a point, a bit for each: its cell of the grid.
 fn lights_at(xz: vec2<f32>) -> vec2<u32> {
     let c = (xz - g.light_area.xy) * g.light_area.zw;
@@ -817,14 +696,12 @@ fn lights_at(xz: vec2<f32>) -> vec2<u32> {
     return select(two.xy, two.zw, (i & 1u) == 1u);
 }
 
-//#endif
 // Light from the lamps, torches and fires round a point (the Rust side picks
 // the nearest few; none in daylight). A soft wrapped diffuse so a surface
 // edge-on to a lamp still takes some, a smooth fall to nothing at the
 // light's radius, and a small flicker. Not shadowed.
 fn local_lights(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-//#if high
     var near = lights_at(world.xz);
     while (near.x | near.y) != 0u {
         var i: u32;
@@ -844,12 +721,6 @@ fn local_lights(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
             at = g.lights_extra[2u * (i - 24u)];
             tint = g.lights_extra[2u * (i - 24u) + 1u];
         }
-//#else
-    let count = u32(g.light_meta.x);
-    for (var i = 0u; i < count; i++) {
-        let at = g.lights[2u * i];
-        let tint = g.lights[2u * i + 1u];
-//#endif
         let d = at.xyz - world;
         let dist2 = dot(d, d);
         if dist2 >= at.w * at.w {
@@ -890,25 +761,14 @@ fn soak_model(albedo: vec3<f32>, rough: f32, soaked: f32, team: f32) -> vec4<f32
 // Settled snow's colour (linear), and how much of it lies on a surface facing
 // `n`: only on what faces up, and thinner the steeper it is.
 const SNOW_ALBEDO = vec3<f32>(0.74, 0.78, 0.86);
-// Ice on frozen water (linear).
-const ICE_ALBEDO = vec3<f32>(0.485, 0.647, 0.754);
 // White water at a fall: churned, a little blue.
 const FOAM_ALBEDO = vec3<f32>(0.78, 0.84, 0.86);
 
-// How much of the ground at `xz` lying snow covers (`lying` 0 bare to 1 a
-// blanket): patches that grow into a blanket as more lies.
-fn snow_blanket(xz: vec2<f32>, lying: f32) -> f32 {
-    if lying <= 0.0 {
-        return 0.0;
-    }
-    let edge = mix(1.05, 0.15, lying);
-    return smoothstep(edge, edge + 0.12, fbm(xz * 0.35 + vec2<f32>(71.0, 19.0)));
-}
 // The most snow covers a soldier or a building's top (less than the ground's:
 // a team's colour has to stay readable under it).
-const SNOW_ON_MODELS: f32 = 0.4;
+const SNOW_ON_MODELS: f32 = 0.46;
 // And what covers the tops of trees, bushes, rocks and grass.
-const SNOW_ON_SCENERY: f32 = 0.7;
+const SNOW_ON_SCENERY: f32 = 0.882;
 // A tile's ground-look alpha byte (Terrain::look): the pattern in its low
 // four bits, the snow the Highland keeps on it in its high four. 0 for a
 // map with no look.
@@ -947,7 +807,7 @@ fn dusting(n: vec3<f32>, at: vec2<f32>) -> f32 {
 
 // ------------------------------------------------------- contact occlusion
 //
-// High and Ultra darken the sky's light, and only that, where trees, rocks,
+// Contact shade darkens the sky's light, and only that, where trees, rocks,
 // bushes and buildings crowd it out (contact.rs fills the field). The ground
 // takes it as it is (its height is the drawn one); the scenery takes it
 // faded out with its height over its own foot (`model_contact`), so its
@@ -974,9 +834,6 @@ fn contact_open(xz: vec2<f32>) -> f32 {
 
 // For ground, whose height is the drawn one.
 fn ground_contact(world: vec3<f32>) -> f32 {
-    if g.quality.x < 0.5 {
-        return 1.0;
-    }
     return contact_open(world.xz);
 }
 
@@ -984,9 +841,6 @@ fn ground_contact(world: vec3<f32>) -> f32 {
 // its foot does not. `up` is the height over the model's own foot, which the
 // scenery's fragments know (`local.y`), so nothing is read to find the ground.
 fn model_contact(world: vec3<f32>, up: f32) -> f32 {
-    if g.quality.x < 0.5 {
-        return 1.0;
-    }
     let open = contact_open(world.xz);
     return mix(open, 1.0, smoothstep(0.08, 0.8, up));
 }
@@ -995,69 +849,28 @@ fn model_contact(world: vec3<f32>, up: f32) -> f32 {
 // light the surface gives out on top.
 fn shade_ao(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, ao: f32, emit: vec3<f32>) -> vec3<f32> {
     let ndl = sun_ndl(n, world);
-//#if high
     return finish(albedo * (g.sun_color.rgb * ndl + (ambient_light(n) + ground_bounce(world, n)) * ao + local_lights(world, n)) + emit, world);
-//#else
-    return finish(albedo * (g.sun_color.rgb * ndl + ambient_light(n) * ao + local_lights(world, n)) + emit, world);
-//#endif
 }
 
-//#if high
 // `shade_ao` with the sun's share (the cosine term, shadowed) given, for a
 // surface that has found its shadow already.
 fn shade_ao_sun(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, ao: f32, emit: vec3<f32>, direct: f32) -> vec3<f32> {
     return finish(albedo * (g.sun_color.rgb * direct + (ambient_light(n) + ground_bounce(world, n)) * ao + local_lights(world, n)) + emit, world);
 }
 
-//#endif
 fn shade(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return shade_ao(albedo, n, world, 1.0, vec3<f32>(0.0));
 }
 
-// Textured surfaces: diffuse plus a normalised Blinn-Phong highlight whose
-// size follows roughness, metals tinting their highlight by the albedo,
-// occlusion darkening the ambient light, and emitted light on top.
-fn shade_material(
-    albedo: vec3<f32>,
-    n: vec3<f32>,
-    world: vec3<f32>,
-    rough: f32,
-    metal: f32,
-    ao: f32,
-    emit: vec3<f32>,
-//#if high
-    kernel: f32,
-) -> vec3<f32> {
-    if g.quality.x > 0.5 {
-        return shade_ggx(albedo, n, world, rough, metal, ao, emit, kernel);
-    }
-//#else
-) -> vec3<f32> {
-//#endif
-    let sun = g.sun_dir.xyz;
-    let ndl = sun_ndl(n, world);
-    let v = normalize(g.camera_pos.xyz - world);
-    let h = normalize(sun + v);
-    let power = exp2(11.0 * (1.0 - rough) + 1.0);
-    let f0 = mix(vec3<f32>(0.04), albedo, metal);
-    let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
-    let spec = fresnel * pow(max(dot(n, h), 0.0), power) * (power + 8.0) / 25.13;
-//#if high
-    let ambient = (ambient_light(n) + ground_bounce(world, n)) * ao;
-    let diffuse = albedo * (1.0 - metal);
-    let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + f0 * ambient * 0.6;
-    return finish(c + emit, world);
-}
-
-// High and Ultra's textured surfaces (docs/30-cinematic-lighting.md, "Air,
-// light and colour"): the sun's highlight is GGX with Smith's visibility (a
-// tight core with a long tail, as real metal and varnish have, in place of
-// Blinn-Phong's even bell), anti-aliased from how fast the normal turns across
-// the pixel so a thin spear's glint does not shimmer; and the sky the surface
-// mirrors, which is what a metal is mostly made of, is the analytic sky
-// along the reflected ray (its horizon, its zenith and the glow round the sun),
-// blurred toward the ambient light by roughness, in place of a flat
-// `f0 * ambient * 0.6`. Light is by the mobile split-sum fit (Karis, 2014).
+// Textured surfaces (docs/30-cinematic-lighting.md, "Air, light and colour"):
+// the sun's highlight is GGX with Smith's visibility (a tight core with a long
+// tail, as real metal and varnish have, in place of Blinn-Phong's even bell),
+// anti-aliased from how fast the normal turns across the pixel so a thin
+// spear's glint does not shimmer; and the sky the surface mirrors, which is
+// what a metal is mostly made of, is the analytic sky along the reflected ray
+// (its horizon, its zenith and the glow round the sun), blurred toward the
+// ambient light by roughness, in place of a flat `f0 * ambient * 0.6`. Light is
+// by the mobile split-sum fit (Karis, 2014).
 const GGX_MAX: f32 = 16.0;
 
 // The variance of the normal across the pixel (Kaplanyan; Tokuyoshi and
@@ -1086,7 +899,7 @@ fn sky_probe(r: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
     return mix(probe, ambient_light(n) * 1.1, rough * rough);
 }
 
-fn shade_ggx(
+fn shade_material(
     albedo: vec3<f32>,
     n: vec3<f32>,
     world: vec3<f32>,
@@ -1132,13 +945,6 @@ fn gloss_of(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, rough: f32, metal
     let r = reflect(-v, n);
     return Gloss(spec, sky_probe(r, n, rough) * env_brdf(f0, rough, ndv) * ao);
 }
-//#else
-    let ambient = ambient_light(n) * ao;
-    let diffuse = albedo * (1.0 - metal);
-    let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + f0 * ambient * 0.6;
-    return finish(c + emit, world);
-}
-//#endif
 
 // ---------------------------------------------------------------- relief
 //
@@ -1471,7 +1277,7 @@ struct Habitat {
     wet: f32,
 };
 
-fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
+fn common_habitat(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
     var r = Habitat(vec3<f32>(0.0), 0.0, 0.0);
     let fine = 1.0 - smoothstep(0.08, 0.2, px);
     switch pattern {
@@ -1515,7 +1321,7 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
                 petal = srgb_to_linear(vec3<f32>(0.82, 0.4, 0.66));
             }
             let off = (vec2<f32>(hash2(cell + vec2<f32>(3.0, 9.0)), hash2(cell + vec2<f32>(13.0, 2.0))) - 0.5) * 0.4;
-            let bloom = (1.0 - smoothstep(0.1, 0.22, length(fract(grain) - 0.5 - off) * select(1.0, 1.9, REAL))) * select(1.0, 0.7, REAL);
+            let bloom = (1.0 - smoothstep(0.1, 0.22, length(fract(grain) - 0.5 - off) * 1.9)) * 0.7;
             // The wash is one colour across the drift; only the blooms take
             // their cell's petal, or each cell would show as a tinted square.
             let flower = bloom * step(0.4, hash2(cell)) * (0.5 + 0.5 * fine);
@@ -1862,7 +1668,7 @@ struct GroundMat {
     // The ground under deep water, stood in for by `deep_bed`.
     deep: bool,
     // How wet it is, 0 to 1 in sixteenths (a puddle, a bog's pool, mud, wet
-    // soil): `light_ground` mirrors the sky in it, High and Ultra only.
+    // soil): `light_ground` mirrors the sky in it.
     wet: f32,
     // How much of it is open grass, 0 to 1 in sixteenths: the meadow's wind
     // shows on it.
@@ -1873,15 +1679,13 @@ const PLAIN_GROUND: f32 = 2.0;
 
 // Water so deep that the ground under it shows through only a little is not
 // worth working out (`ground_material` is most of a ground pixel's cost):
-// `deep_bed` stands in for it. Standard looks stop at 0.45 of a tile, where
-// the old water covers all but 8%. High and Ultra's water lets the bed show
-// by Beer-Lambert (`WATER_ABSORB`: straight down, blue is 31% through at 0.65
-// of a tile and 4% at 1.8), so they stop at 1.8, where the stand-in's
-// difference from the real ground is under 4% of the albedo's. A cut
-// shallower than that left a visible contour along a gentle bed. Cliffs have
-// relief that is not under the water's level.
+// `deep_bed` stands in for it. The water lets the bed show (blue is 31% through
+// at 0.65 of a tile and 4% at 1.8), so they stop at 1.8, where the stand-in's
+// difference from the real ground is under 4% of the albedo's. A cut shallower
+// than that left a visible contour along a gentle bed. Cliffs have relief that
+// is not under the water's level.
 fn deep_water_depth() -> f32 {
-    return select(0.45, 1.8, g.quality.x > 0.5);
+    return 1.8;
 }
 
 // Whether the ground at `xz` (whose height is `h0`) is under deep water.
@@ -1920,13 +1724,6 @@ fn deep_bed(world: vec3<f32>, h0: f32) -> GroundMat {
     // The habitat's own ground (bog pools, mud and the like: a river's bed
     // is often one, and its dark patches show through the standard water's
     // 8%), as `ground_material` finds it, its detail left out.
-    if g.quality.x < 0.5 && textureDimensions(ground_look).x > 1u {
-        let pattern = look_on(look_aside(xz)) & 15u;
-        if pattern > 0u {
-            let hg = habitat_ground(pattern, xz, 1.0);
-            albedo = mix(albedo, hg.albedo, hg.k * (1.0 - rock));
-        }
-    }
     albedo = albedo * mix(1.0, 0.72, g.misc.w * (1.0 - rock));
     // Mud, where rain has soaked the ground (the scar map's alpha).
     let soak = textureSampleLevel(scar_map, soft_sampler, xz / f32(textureDimensions(scar_map).x), 0.0).a;
@@ -2038,11 +1835,11 @@ fn fs_terrain_keep(in: TerrainOut) -> @location(0) vec4<f32> {
         let at = vec2<i32>(in.clip.xy);
         let tag = bitcast<u32>(distance(in.world, g.camera_pos.xyz));
         textureStore(keep_a, at, vec4<u32>(tag, bitcast<vec3<u32>>(m.albedo)));
-        // High and Ultra put the sixteenths of wet and of grass in the tag's
-        // low byte (`fs_terrain_kept` compares the rest, and the distance
-        // itself to KEPT_MATCH); Standard's tag is stored whole.
+        // The sixteenths of wet and of grass go in the tag's low byte
+        // (`fs_terrain_kept` compares the rest, and the distance itself to
+        // KEPT_MATCH).
         textureStore(keep_b, at, vec4<u32>(
-            select(tag, (tag & 0xFFFFFF00u) | kept_bits(m), g.quality.x > 0.5),
+            (tag & 0xFFFFFF00u) | kept_bits(m),
             pack2x16snorm(oct_fold(m.n)),
             pack2x16unorm(vec2<f32>(m.rough / PLAIN_GROUND, m.ao)),
             bitcast<u32>(m.ground),
@@ -2062,7 +1859,7 @@ fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
     let b = textureLoad(kept_b, at, 0);
     let dist = distance(in.world, g.camera_pos.xyz);
     var m: GroundMat;
-    let same = select(a.x == b.x, (a.x >> 8u) == (b.x >> 8u), g.quality.x > 0.5);
+    let same = (a.x >> 8u) == (b.x >> 8u);
     if same && abs(bitcast<f32>(a.x) - dist) <= dist * KEPT_MATCH {
         // Stored ground was not under deep water, so there is no need to ask.
         let rough_ao = unpack2x16unorm(b.z);
@@ -2075,8 +1872,8 @@ fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
             bitcast<f32>(b.w),
             false,
             false,
-            select(0.0, f32((b.x >> 4u) & 15u) / 15.0, g.quality.x > 0.5),
-            select(0.0, f32(b.x & 15u) / 15.0, g.quality.x > 0.5),
+            f32((b.x >> 4u) & 15u) / 15.0,
+            f32(b.x & 15u) / 15.0,
         );
     } else if is_deep(in.world.xz, h0) {
         m = deep_bed(in.world, h0);
@@ -2093,15 +1890,14 @@ fn fs_terrain_kept(in: TerrainOut) -> @location(0) vec4<f32> {
 // kept ground's to be the same: a few times a float's precision.
 const KEPT_MATCH: f32 = 4e-6;
 
-// The wet and the grass of a kept pixel, a sixteenth each (zero in the
-// standard tier, whose tag is stored whole and whose wet and grass are 0).
+// The wet and the grass of a kept pixel, a sixteenth each.
 fn kept_bits(m: GroundMat) -> u32 {
     return (u32(m.wet * 15.0 + 0.5) << 4u) | u32(m.grass * 15.0 + 0.5);
 }
 
 // ------------------------------------------------------------ living ground
 //
-// High and Ultra's grass follows what the map knows of its place (the
+// The grass follows what the map knows of its place (the
 // `ecology` bake): lush and deeper green where the ground holds water, bleached
 // on the dry, sunny rises, mossy and cool in shade, dark under trees, and
 // varied over tens of tiles by a warped noise, so a meadow has a watershed
@@ -2109,36 +1905,6 @@ fn kept_bits(m: GroundMat) -> u32 {
 // and the lands' own colours go over it, so a colour that says something
 // (mud, bog, a faction's land) is never imitated, and the shifts are small
 // beside the gap between a land's grass and another's.
-
-// The varied tint's size: how far the macro noise swings the grass.
-const ECO_MACRO: f32 = 1.0;
-
-fn ecology_grass(grass: vec3<f32>, eco: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
-    let moist = eco.x;
-    let sun = eco.y;
-    let canopy = eco.z;
-    var c = grass;
-    // Variation over tens of tiles, the lookup warped so it has no grain.
-    let warp = vec2<f32>(vnoise(xz * 0.021 + vec2<f32>(3.0, 9.0)), vnoise(xz * 0.021 + vec2<f32>(11.0, 2.0))) - 0.5;
-    let macro_a = smoothstep(0.25, 0.75, vnoise(xz * 0.014 + warp * 5.0));
-    let macro_b = vnoise(xz * 0.045 + warp * 3.0 + vec2<f32>(40.0, 7.0));
-    let hue = mix(vec3<f32>(1.11, 1.04, 0.76), vec3<f32>(0.87, 0.98, 1.13), macro_a);
-    c = c * mix(vec3<f32>(1.0), hue * (0.84 + 0.3 * macro_b), ECO_MACRO);
-    // Where the ground holds water the grass is deeper and bluer green.
-    let lush = smoothstep(0.35, 0.9, moist);
-    c = c * mix(vec3<f32>(1.0), vec3<f32>(0.86, 1.1, 0.84), lush * 0.7);
-    // Dry, sunny rises are bleached toward straw.
-    let bleach = smoothstep(0.4, 0.05, moist) * smoothstep(0.45, 0.85, sun);
-    let straw = vec3<f32>(0.34, 0.28, 0.12) * clamp(luma(c) / 0.17, 0.7, 1.25);
-    c = mix(c, straw, bleach * 0.6);
-    // Shade (turned from the sun, and damp) is mossy and cool.
-    let moss = smoothstep(0.42, 0.1, sun) * smoothstep(0.25, 0.6, moist);
-    c = c * mix(vec3<f32>(1.0), vec3<f32>(0.8, 0.98, 0.9) * 0.88, moss * 0.7);
-    // Under trees: dark, with the litter of leaves in it.
-    let litter = vec3<f32>(0.075, 0.055, 0.025) * (0.7 + 0.6 * vnoise(xz * 1.9));
-    c = mix(c, litter + c * 0.25, canopy * 0.6);
-    return c;
-}
 
 // The palette's soil and the grass over it, at the water's edge: dark and
 // damp.
@@ -2220,18 +1986,11 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         let drift = smoothstep(0.2, 0.8, vnoise(xz * 0.11 + vec2<f32>(5.0, 17.0)));
         grass = mix(grass, STRAW * clamp(shade_of, 0.6, 1.3), parched * mix(0.4, 0.65, drift));
     }
-    // Living ground (High and Ultra): the grass follows the water, the sun
-    // and the trees, under the habitat's and the lands' colours.
+    // Living ground: the grass follows the water, the sun and the trees, under
+    // the habitat's and the lands' colours.
     var eco = vec4<f32>(0.0, 0.5, 0.0, 0.5);
-    if g.quality.x > 0.5 {
-        eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0);
-        if !REAL {
-            grass = ecology_grass(grass, eco.rgb, xz);
-        }
-    }
-    if REAL {
-        grass = real_grass(grass, eco, xz);
-    }
+    eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0);
+    grass = real_grass(grass, eco, xz);
     let dry = srgb_to_linear(vec3<f32>(0.62, 0.55, 0.33));
     let bone = srgb_to_linear(vec3<f32>(0.85, 0.8, 0.68));
     let grass_in = off_shore(xz, h0);
@@ -2242,12 +2001,8 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // Large-scale painterly variation so flat areas aren't flat colour.
     let v = vnoise(xz * 0.08) * 0.16 + vnoise(xz * 0.5) * 0.08;
     albedo = albedo * (0.88 + v);
-    if g.quality.x > 0.5 {
-        albedo = ecology_soil(albedo, soil, eco.rgb);
-    }
-    if REAL {
-        albedo = mix(real_earth(albedo), albedo, grass_in * (1.0 - dry_in));
-    }
+    albedo = ecology_soil(albedo, soil, eco.rgb);
+    albedo = mix(real_earth(albedo), albedo, grass_in * (1.0 - dry_in));
 
     // Rock: where the surface is steeper than the walkable 0.6 a tile
     // (slope 0.14), its edge broken up by noise, with a dirt fringe around it
@@ -2320,7 +2075,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // worn tracks of bare dirt where armies have marched, turned earth where
     // trees were felled, scorch.
     var scar_uv = xz / f32(textureDimensions(scar_map).x);
-    if REAL && !is_calm(xz, CALM_MARKS) {
+    if !is_calm(xz, CALM_MARKS) {
         // A mark is kept by the tile: looked up a little aside, by noise, its
         // edge wanders instead of running straight from tile to tile.
         let aside = vec2<f32>(vnoise(xz * 0.9), vnoise(xz * 0.9 + vec2<f32>(19.0, 7.0))) - 0.5;
@@ -2406,17 +2161,8 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
             nd = normalize(mix(nd, vec3<f32>(0.0, 1.0, 0.0), pool));
             wet = max(wet, pool);
             landed = true;
-            // Standard looks mirror the sky here, which moves with the
-            // camera, so a puddled pixel is never kept. High and Ultra
-            // mirror it in `light_ground` from the wet this leaves, with
-            // every other wet ground, and the pixel is kept.
-            if g.quality.x < 0.5 {
-                let to_eye = normalize(g.camera_pos.xyz - world);
-                let r = reflect(-to_eye, nd);
-                let mirror = 0.06 + 0.5 * pow(1.0 - max(dot(to_eye, nd), 0.0), 4.0);
-                land_glow = land_glow + sky_color(vec3<f32>(r.x, abs(r.y), r.z), false) * mirror * pool;
-                puddled = true;
-            }
+            // `light_ground` mirrors the sky from the wet this leaves, with
+            // every other wet ground, so the pixel is kept.
         }
     }
     // Snow that has settled: patches that grow into a blanket as more lies,
@@ -2448,11 +2194,9 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // A faction's land that pulses or glints, and puddles mirroring the
     // sky, change from frame to frame: they are never kept.
     m.moves = land_moves || puddled;
-    if g.quality.x > 0.5 {
-        // Sixteenths, so what is kept is what is lit.
-        m.wet = floor(clamp(wet, 0.0, 1.0) * 15.0 + 0.5) / 15.0;
-        m.grass = floor(clamp(grass_k * (1.0 - land_k) * (1.0 - snow_k) * (1.0 - wet), 0.0, 1.0) * 15.0 + 0.5) / 15.0;
-    }
+    // Sixteenths, so what is kept is what is lit.
+    m.wet = floor(clamp(wet, 0.0, 1.0) * 15.0 + 0.5) / 15.0;
+    m.grass = floor(clamp(grass_k * (1.0 - land_k) * (1.0 - snow_k) * (1.0 - wet), 0.0, 1.0) * 15.0 + 0.5) / 15.0;
     if rock > 0.0 {
         let r = rock_surface(world, n, dpx, dpy);
         // Strata: bands of colour by height, wobbled sideways.
@@ -2490,51 +2234,17 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
 
 // ------------------------------------------------------------------ water
 //
-// Standard looks (Battery and Balanced) keep the water as it was: one teal,
-// a half-covering step at the shore. High and Ultra draw it as a body of
-// water: the ground seen through it by how deep it is, a soft edge with a
-// wet bank above it and foam running up it, a sky mirror by Fresnel, a
-// current carrying the ripples, and silt in a flood (docs/31-surface-
-// detail.md, "Water, stage 1"). `g.quality.x` is the tier, 0, 1 or 2.
+// The water is drawn as a body: the ground seen through it by how deep it is, a
+// soft edge with a wet bank above it and foam running up it, a sky mirror by
+// Fresnel, a current carrying the ripples, and silt in a flood
+// (docs/31-surface- detail.md, "Water, stage 1"). `g.quality.x` is the tier, 1
+// or 2.
 
-// How strongly water takes each colour out of light that goes through a
-// tile of it: red goes first, so shallows are clear and the deep is teal.
-const WATER_ABSORB = vec3<f32>(5.5, 2.4, 1.8);
 // The clear water's scattered colour, in a fen and elsewhere, and a flood's
 // silt (sRGB, made linear where used).
-const WATER_BODY = vec3<f32>(0.16, 0.36, 0.4);
-const SILT_BODY = vec3<f32>(0.37, 0.27, 0.17);
-// The ripples' pattern slides this far along the current in one cycle of
-// the two-phase flow map, in tiles, and a cycle lasts this many seconds.
-const FLOW_CYCLE_TILES: f32 = 0.9;
-const FLOW_CYCLE_SECONDS: f32 = 1.8;
+const WATER_BODY = vec3<f32>(0.11, 0.24, 0.24);
 // How far above the water the bank stays wet, in tiles of height.
 const WET_BANK: f32 = 0.16;
-// Streaks and flotsam slide with the current in two phases that cross-fade,
-// as the ripples do, each phase carried by the current for this long. Never
-// time since launch times the current: where the current changes along a
-// bank that grows without limit, and the pattern squeezes to noise.
-const DRIFT_CYCLE_SECONDS: f32 = 4.0;
-
-// Where the view ray to the ground point `world` crosses the water's
-// surface: the point whose ripples, foam, shadow and mirror the pixel
-// shows (the ground point itself lies below it, off to the far side).
-fn surface_point(world: vec3<f32>, surface: f32) -> vec3<f32> {
-    let cam = g.camera_pos.xyz;
-    let above = cam.y - surface;
-    let down = cam.y - world.y;
-    if above < 0.02 || down <= above {
-        return vec3<f32>(world.x, surface, world.z);
-    }
-    return cam + (world - cam) * (above / down);
-}
-
-// The ground's own steepness at `xz`, tiles of height a tile, from the
-// slope map (the cliffs' relief is not in it).
-fn bank_slope(xz: vec2<f32>) -> f32 {
-    let d = slope_at(xz);
-    return length(d) * g.map.x * 0.5;
-}
 
 // How wet the bank is at `xz` where the ground stands `above` (a negative
 // `depth`, that is) over the water: soaked at the water's edge, drying
@@ -2548,7 +2258,7 @@ fn wet_bank(xz: vec2<f32>, depth: f32) -> f32 {
 // the highland's cold) and the season's on it. Tint comes from the
 // ground-tint map where the map has lands, else the plain teal.
 fn water_albedo(xz: vec2<f32>) -> vec3<f32> {
-    var a = srgb_to_linear(select(WATER_BODY, vec3<f32>(0.11, 0.24, 0.24), REAL));
+    var a = srgb_to_linear(WATER_BODY);
     if textureDimensions(ground_tint).x > 1u {
         let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
         let tint = textureSampleLevel(ground_tint, soft_sampler, xz / tiles, 0.0);
@@ -2560,154 +2270,6 @@ fn water_albedo(xz: vec2<f32>) -> vec3<f32> {
     }
     // Autumn: leaf tannin warms it.
     return a * mix(vec3<f32>(1.0), vec3<f32>(1.35, 1.1, 0.7), 0.5 * g.air.w);
-}
-
-// Ripples carried by the current: two copies of the pattern slide down it,
-// each fading in and out over a cycle, so the pattern runs on without
-// stretching (the flow map's two phases). Stretched along the current, and
-// steeper where it is fast.
-fn flow_normal(xz: vec2<f32>, flow: vec2<f32>, t: f32, calm: f32) -> vec3<f32> {
-    let speed = length(flow);
-    let dir = flow / max(speed, 1e-4);
-    let side = vec2<f32>(-dir.y, dir.x);
-    let e = 0.15;
-    let steep = 0.1 * (1.0 + 1.6 * smoothstep(0.15, 0.4, speed)) * calm;
-    var n = vec3<f32>(0.0);
-    for (var k = 0; k < 2; k++) {
-        let ph = fract(t / FLOW_CYCLE_SECONDS + f32(k) * 0.5);
-        let w = 1.0 - abs(2.0 * ph - 1.0);
-        let q = xz - flow * (ph * FLOW_CYCLE_TILES / (FLOW_SCALE * 0.5));
-        // In the current's frame: long along it, short across.
-        let f = vec2<f32>(dot(q, dir) * 0.55, dot(q, side)) * 2.2 + vec2<f32>(f32(k) * 17.3, 5.1);
-        let h = ripple(f, 0.0);
-        let ha = ripple(f + vec2<f32>(e * 0.55, 0.0), 0.0);
-        let hb = ripple(f + vec2<f32>(0.0, e), 0.0);
-        let slope = vec2<f32>(ha - h, hb - h) / e * steep;
-        let sw = dir * (slope.x * 0.55) + side * slope.y;
-        n += w * vec3<f32>(-sw.x, 1.0, -sw.y);
-    }
-    return normalize(n);
-}
-
-// The water's depth at `xz` with the ground's heights blurred over a sample
-// or two. The sample grid's contours zigzag (a bilinear height's level
-// lines are straight in each cell and turn at its edges), and white water
-// drawn to them traces the zigzag; blurred, the line runs smooth. Only in
-// the shallows, which is where foam lies. `depth` is the unblurred depth at
-// `xz` and `surface` the water's.
-fn soft_depth(xz: vec2<f32>, surface: f32, depth: f32) -> f32 {
-    if depth > 0.8 {
-        return depth;
-    }
-    let d = 0.75 / g.map.x;
-    let h = 0.25 * (
-        height_at(xz + vec2<f32>(d, d)) + height_at(xz + vec2<f32>(-d, d))
-        + height_at(xz + vec2<f32>(d, -d)) + height_at(xz + vec2<f32>(-d, -d))
-    );
-    return surface - h;
-}
-
-// White water along a shore: a band at the waterline that the swash runs
-// up and drains from, broken into lace, with (Ultra) a thinner wave behind
-// it. `depth` is how deep the water is here (blurred, `soft_depth`),
-// `steep` the bank's steepness, `pixel` the tiles one pixel covers. The band
-// begins a little off the very edge (the water's own edge is the ground's
-// jagged contour, and a white line on it would outline every notch) and
-// the lace's fine layers fade as a pixel grows to their size, so nothing
-// flickers at a distance.
-fn shore_foam(xz: vec2<f32>, depth: f32, steep: f32, pixel: f32, t: f32, ultra: bool) -> f32 {
-    // A tenth of a tile of bank, and a few pixels wide when a pixel is more
-    // than a few hundredths of a tile: a band of a pixel or two there is a
-    // bright line that traces every notch of the water's edge.
-    let band = clamp((0.1 + 2.5 * pixel) * steep, 0.03, 0.35);
-    let swash = 0.5 + 0.5 * sin(vnoise(xz * 0.45) * 6.283 + t * 1.1);
-    let reach = band * (0.4 + 0.9 * swash);
-    let coarse = mix(0.5, vnoise(xz * 7.0 + vec2<f32>(t * 0.2, 0.0)), 1.0 - smoothstep(0.07, 0.14, pixel));
-    let fine = mix(0.5, vnoise(xz * 17.0 - vec2<f32>(0.0, t * 0.3)), 1.0 - smoothstep(0.03, 0.06, pixel));
-    let lace = smoothstep(0.3, 0.62, 0.7 * coarse + 0.3 * fine);
-    let lead = smoothstep(0.0, reach * 0.5, depth);
-    var f = lead * (1.0 - smoothstep(reach * 0.5, reach, depth)) * (0.55 + 0.45 * lace);
-    if ultra {
-        let r2 = reach * 2.2;
-        let ring = smoothstep(reach * 1.25, r2, depth) * (1.0 - smoothstep(r2, r2 * 1.2, depth));
-        f += ring * lace * 0.6 * (1.0 - swash);
-    }
-    return (clamp(f, 0.0, 1.0)) * select(1.0, 0.35, REAL);
-}
-
-// Specks that ride the current (flotsam): a grid slid along with the water
-// in two phases that cross-fade (`DRIFT_CYCLE_SECONDS`), a few cells holding
-// a speck, gone where a pixel is wider than they are.
-fn flotsam(xz: vec2<f32>, flow: vec2<f32>, t: f32, pixel: f32) -> f32 {
-    var out = 0.0;
-    for (var k = 0; k < 2; k++) {
-        let ph = fract(t / DRIFT_CYCLE_SECONDS + f32(k) * 0.5);
-        let w = 1.0 - abs(2.0 * ph - 1.0);
-        let q = (xz - flow * (ph * DRIFT_CYCLE_SECONDS)) * 3.0 + vec2<f32>(f32(k) * 13.0, f32(k) * 7.0);
-        let cell = floor(q);
-        let h = hash2(cell);
-        let at = vec2<f32>(0.25) + 0.5 * vec2<f32>(hash2(cell + vec2<f32>(7.1, 3.3)), hash2(cell + vec2<f32>(13.7, 1.9)));
-        let size = 0.08 + 0.06 * h;
-        out += w * (1.0 - smoothstep(size * 0.55, size, distance(fract(q), at))) * step(0.94, h);
-    }
-    return out * (1.0 - smoothstep(0.03, 0.08, pixel));
-}
-
-// Streaks of white water where the current is fast, long along it, carried
-// in two phases that cross-fade (`DRIFT_CYCLE_SECONDS`). The across layers
-// (3.4 and 8 cycles a tile) fade as a pixel grows to their size.
-fn rapids(xz: vec2<f32>, flow: vec2<f32>, t: f32, pixel: f32) -> f32 {
-    let speed = length(flow);
-    let dir = flow / max(speed, 1e-4);
-    let side = vec2<f32>(-dir.y, dir.x);
-    let coarse = 1.0 - smoothstep(0.07, 0.14, pixel);
-    let fine = 1.0 - smoothstep(0.03, 0.06, pixel);
-    var streak = 0.0;
-    for (var k = 0; k < 2; k++) {
-        let ph = fract(t / DRIFT_CYCLE_SECONDS + f32(k) * 0.5);
-        let w = 1.0 - abs(2.0 * ph - 1.0);
-        let q = xz - flow * (ph * DRIFT_CYCLE_SECONDS);
-        let o = f32(k) * 5.7;
-        let n = mix(0.5, vnoise(vec2<f32>(dot(q, dir) * 0.7 + o, dot(q, side) * 3.4)), coarse);
-        let n2 = mix(0.5, vnoise(vec2<f32>(dot(q, dir) * 1.9 + 11.0 + o, dot(q, side) * 8.0)), fine);
-        streak += w * smoothstep(0.55, 0.85, 0.65 * n + 0.35 * n2);
-    }
-    return streak * smoothstep(0.22, 0.38, speed);
-}
-
-// Light patterns the sun makes on a shallow bed: two warped ridged layers,
-// bright where the layers' ridges cross.
-fn caustics(xz: vec2<f32>, t: f32) -> f32 {
-    let p = xz * 1.3;
-    let warp = vec2<f32>(vnoise(p * 0.7 + vec2<f32>(t * 0.05, 0.0)), vnoise(p * 0.7 + vec2<f32>(9.0, -t * 0.04))) - 0.5;
-    let a = ridged(p + vec2<f32>(t * 0.1, t * 0.06) + warp * 0.8);
-    let b = ridged(mat2x2<f32>(0.8, 0.6, -0.6, 0.8) * p * 1.7 - vec2<f32>(t * 0.07, -t * 0.09));
-    return pow(a * b, 1.6);
-}
-
-// Sparkle: a hash grid of tiny facets, each tilted its own way, a few of
-// them flashing where they reflect the sun to the eye, only round the sun's
-// own glitter path; gone at a distance where a facet is less than a pixel.
-// Soft discs, not whole cells, and capped so one facet cannot blow out an
-// anti-aliased pixel.
-fn glitter(xz: vec2<f32>, v: vec3<f32>, wn: vec3<f32>, t: f32, pixel: f32) -> f32 {
-    let along = dot(reflect(-v, wn), g.sun_dir.xyz);
-    if along < 0.75 {
-        return 0.0;
-    }
-    let q = xz * 6.0;
-    let cell = floor(q);
-    let h = hash2(cell);
-    if h < 0.6 {
-        return 0.0;
-    }
-    let h2 = hash2(cell + vec2<f32>(31.7, 5.3));
-    let at = vec2<f32>(0.25) + 0.5 * vec2<f32>(h2, hash2(cell + vec2<f32>(3.1, 17.9)));
-    let disc = 1.0 - smoothstep(0.12, 0.3, distance(fract(q), at));
-    let facet = normalize(wn + vec3<f32>(h - 0.8, 0.0, h2 - 0.5) * 0.3);
-    let spec = pow(max(dot(reflect(-v, facet), g.sun_dir.xyz), 0.0), 120.0);
-    let twinkle = smoothstep(0.55, 0.95, 0.5 + 0.5 * sin(t * (2.5 + 4.0 * h) + h2 * 40.0));
-    return min(spec * twinkle * disc * 1.6, 0.9) * smoothstep(0.75, 0.95, along) * (1.0 - smoothstep(0.06, 0.14, pixel));
 }
 
 struct WaterLights {
@@ -2724,7 +2286,6 @@ fn water_lights(wp: vec3<f32>, wn: vec3<f32>, r: vec3<f32>) -> WaterLights {
     var out: WaterLights;
     out.body = vec3<f32>(0.0);
     out.streak = vec3<f32>(0.0);
-//#if high
     var near = lights_at(wp.xz);
     while (near.x | near.y) != 0u {
         var i: u32;
@@ -2744,12 +2305,6 @@ fn water_lights(wp: vec3<f32>, wn: vec3<f32>, r: vec3<f32>) -> WaterLights {
             at = g.lights_extra[2u * (i - 24u)];
             tint = g.lights_extra[2u * (i - 24u) + 1u];
         }
-//#else
-    let count = u32(g.light_meta.x);
-    for (var i = 0u; i < count; i++) {
-        let at = g.lights[2u * i];
-        let tint = g.lights[2u * i + 1u];
-//#endif
         let d = at.xyz - wp;
         let dist2 = dot(d, d);
         if dist2 >= at.w * at.w {
@@ -2766,223 +2321,6 @@ fn water_lights(wp: vec3<f32>, wn: vec3<f32>, r: vec3<f32>) -> WaterLights {
     return out;
 }
 
-// The water's colour at a pixel whose ground point is `world`, for High and
-// Ultra: `c_bed` is the lit ground there, `surface` the water's surface,
-// `depth` its depth over the ground, `rv` the river map's texel (its level
-// and the level alone) and `pixel` the tiles a pixel covers.
-fn water_rebuilt(
-    c_bed_lit: vec3<f32>,
-    world: vec3<f32>,
-    surface: f32,
-    depth: f32,
-    rv: vec2<f32>,
-    pixel: f32,
-) -> vec3<f32> {
-    let ultra = g.quality.x > 1.5 && g.quality.y < 0.5;
-    let t = g.misc.y;
-    let xz = world.xz;
-    let wp = surface_point(world, surface);
-    let to_eye = g.camera_pos.xyz - wp;
-    let dist = length(to_eye);
-    let v = to_eye / max(dist, 1e-4);
-    let up = vec3<f32>(0.0, 1.0, 0.0);
-    let wd = water_data_at(xz);
-    let steep = bank_slope(xz);
-
-    // A flood: the rivers' rise over their own level, and the map-wide one.
-    let swell = max(rv.x - rv.y, 0.0) + g.ext.x;
-    let flood = smoothstep(0.03, 0.3, swell);
-
-    // The surface: the current's ripples where the water runs (the map's
-    // flow layer, slower toward the banks, doubled in a flood, as the
-    // simulation's drift is), the wind's chop on still water.
-    let shore = max(wd.a * SHORE_REACH - 0.5, 0.0);
-    var flow = (wd.gb * 2.0 - 1.0) * FLOW_SCALE;
-    flow = flow * mix(0.3, 1.0, smoothstep(0.0, 1.5, shore)) * mix(1.0, 2.0, smoothstep(0.01, 0.05, swell));
-    let speed = length(flow);
-    let calm = (1.0 + flood) / (1.0 + dist * 0.04);
-    // How far the water runs here, 0 to 1: the two ripple patterns, the
-    // current's and the wind's, cross-fade over a band of speeds (they are
-    // unrelated, so a switch would be a seam).
-    let current = smoothstep(0.01, 0.04, speed);
-    var run = vec3<f32>(0.0, 1.0, 0.0);
-    var still = vec3<f32>(0.0, 1.0, 0.0);
-    if current > 0.0 {
-        run = flow_normal(wp.xz, flow, t, calm);
-    }
-    if current < 1.0 {
-        var drift = vec2<f32>(0.35, 0.21);
-        if g.wind.z > 0.05 {
-            drift = g.wind.xy / g.wind.z * 0.41;
-        }
-        still = water_normal(wp.xz, t, calm, drift);
-    }
-    let wn = normalize(mix(still, run, current));
-
-    // Light through the water: each colour fades by the way it goes, red
-    // first, so the ground shows clear in the shallows and the deep is the
-    // water's own colour. A little of it is there from the edge on (haze),
-    // so the shore reads. Silt makes it opaque and brown.
-    var bed = c_bed_lit;
-    if ultra && depth < 0.9 && pixel < 0.12 {
-        let sunny = max(g.sun_dir.y, 0.0) * sunlight_soft(vec3<f32>(world.x, surface, world.z), up);
-        // The light patterns are finer than a pixel at a distance: gone by then.
-        let fade = 1.0 - smoothstep(0.05, 0.12, pixel);
-        bed = bed * (1.0 + 1.6 * caustics(xz, t) * sunny * (1.0 - smoothstep(0.2, 0.9, depth)) * fade);
-    }
-    let path = distance(world, wp);
-    let absorb = WATER_ABSORB * (1.0 + 3.0 * flood);
-    let through = exp(-absorb * path);
-    let haze = 0.22 * smoothstep(0.0, 0.05, depth) + 0.5 * flood;
-    let body_share = max(vec3<f32>(1.0) - through, vec3<f32>(haze));
-    // Silt is patchy: slow clouds of paler and darker water.
-    let silt = srgb_to_linear(SILT_BODY) * (0.82 + 0.36 * vnoise(wp.xz * 0.5 + vec2<f32>(t * 0.04, 0.0)));
-    let albedo = mix(water_albedo(xz), silt, flood);
-    let sun = sunlight(wp, wn);
-    let r = reflect(-v, wn);
-    var body_light = g.sun_color.rgb * max(dot(wn, g.sun_dir.xyz), 0.0) * sun + ambient_light(wn);
-    var streak = vec3<f32>(0.0);
-    if u32(g.light_meta.x) > 0u {
-        let wl = water_lights(wp, wn, r);
-        // Water takes little of a lamp's light into its body: most of what
-        // shows is the lamp's reflection.
-        body_light = body_light + wl.body * 0.3;
-        streak = wl.streak;
-    }
-    let body = finish(albedo * body_light, wp);
-    let under = bed * (vec3<f32>(1.0) - body_share) + body * body_share;
-
-    // The mirror: Fresnel (Schlick, from 7% rather than water's 2%: the
-    // sky is half of how water looks from above), the sky and the cloud
-    // banks in it, half as much in a flood.
-    let fresnel = (0.07 + 0.93 * pow(1.0 - max(dot(v, wn), 0.0), 5.0)) * (1.0 - 0.5 * flood);
-    let mirrored = vec3<f32>(r.x, abs(r.y), r.z);
-    var sky = sky_color(mirrored, false);
-    if g.light_meta.w > 0.02 {
-        let cl = sky_clouds(mirrored, pow(max(dot(mirrored, g.sun_dir.xyz), 0.0), 3.0));
-        sky = mix(sky, cl.rgb, cl.a);
-    }
-    // The sun's glint, its lobe widened with distance and with the pixel
-    // (ripples smaller than a pixel average into a rougher surface) so it
-    // does not shimmer, and kept to what bloom can take.
-    let power = 500.0 / (1.0 + 25.0 * pixel + 0.01 * dist);
-    let lobe = pow(max(dot(r, g.sun_dir.xyz), 0.0), power);
-    var glint = g.sun_color.rgb * min(lobe * 4.0 * sqrt(power / 500.0) * sun, 0.5);
-    if ultra {
-        glint += g.sun_color.rgb * glitter(wp.xz, v, wn, t, pixel) * sun;
-    }
-    let keep = 1.0 - air_amount(wp, dist);
-    var wc = mix(under, finish(sky * 0.8, wp), fresnel) + (glint + streak * 0.8) * keep;
-
-    // White water: the falls, a flood's froth where the rise is steep (the
-    // front of a swell), streaks where the current is fast, the swash up
-    // the shore, and flotsam. Lit as the water's top.
-    var froth = smoothstep(0.08, 0.3, water_fall(xz));
-    if swell > 0.04 {
-        let d = select(vec2<f32>(0.0, 0.5), vec2<f32>(0.5, 0.0), abs(flow.x) >= abs(flow.y));
-        let front = abs((river_at(xz + d).x - river_at(xz + d).y) - (river_at(xz - d).x - river_at(xz - d).y));
-        froth = max(froth, smoothstep(0.03, 0.14, front) * (0.55 + 0.45 * vnoise(wp.xz * 3.0 + vec2<f32>(t * 1.3, 0.0))));
-        froth = max(froth, 0.35 * flood * rapids(wp.xz, flow, t, pixel));
-    }
-    if current > 0.0 {
-        froth = max(froth, 0.5 * current * rapids(wp.xz, flow, t, pixel));
-        if g.quality.y < 0.5 {
-            froth = max(froth, 0.8 * current * flotsam(wp.xz, flow, t, pixel) * (1.0 + flood));
-        }
-    }
-    let plain = select(1.0, 0.6, g.quality.y > 0.5);
-    let edge = shore_foam(wp.xz, soft_depth(xz, surface, depth), max(steep, 0.15), pixel, t, ultra);
-    // Fainter from a distance, where the band is a handful of pixels.
-    let far = mix(1.0, 0.6, smoothstep(0.05, 0.15, pixel));
-    froth = max(froth, edge * select(0.7, 1.0, ultra) * plain * far);
-    if froth > 0.0 {
-        let lit_foam = FOAM_ALBEDO * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
-        wc = mix(wc, finish(lit_foam, wp), froth * (1.0 - 0.35 * flood));
-    }
-
-    // Frozen water: a pale sheet of ice, as in the standard look (only the
-    // shallows freeze), over the bed and the ripples.
-    let frozen = g.sky_top.w * (1.0 - smoothstep(0.3, 0.42, depth));
-    if frozen > 0.0 {
-        let cloudy = 0.8 + 0.35 * vnoise(wp.xz * 0.45 + vec2<f32>(3.0, 29.0));
-        let crack = 1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.7) - 0.5));
-        var ice = ICE_ALBEDO * cloudy * (1.0 - 0.35 * crack);
-        ice = mix(ice, SNOW_ALBEDO, snow_blanket(wp.xz, g.light_meta.y));
-        let lit_ice = ice * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
-        let sheen = sky_color(reflect(-v, up), false) * 0.12;
-        wc = mix(wc, finish(lit_ice + sheen, wp), frozen);
-    }
-    return wc;
-}
-
-// The water as the standard looks draw it (Battery and Balanced), as it was
-// before the tiers: one teal over the ground, half covering at the shore.
-fn water_standard(c_bed: vec3<f32>, world: vec3<f32>, surface: f32, depth: f32) -> vec3<f32> {
-    let xz = world.xz;
-    let water = srgb_to_linear(vec3<f32>(0.16, 0.36, 0.4));
-    let wp = vec3<f32>(world.x, surface, world.z);
-    let dist = distance(wp, g.camera_pos.xyz);
-    let wn = water_normal(wp.xz, g.misc.y, 1.0 / (1.0 + dist * 0.04), vec2<f32>(0.35, 0.21));
-    let v = (g.camera_pos.xyz - wp) / max(dist, 1e-4);
-    let sun = sunlight(wp, wn);
-    let lit = water * (g.sun_color.rgb * max(dot(wn, g.sun_dir.xyz), 0.0) * sun + ambient_light(wn));
-    let r = reflect(-v, wn);
-    let mirror = 0.1 + 0.9 * pow(1.0 - max(dot(v, wn), 0.0), 4.0);
-    let up = vec3<f32>(r.x, abs(r.y), r.z);
-    var sky = sky_color(up, false);
-    if g.light_meta.w > 0.02 {
-        // The cloud banks mirrored: the only place the sky above the
-        // horizon shows from the usual camera.
-        let cl = sky_clouds(up, pow(max(dot(up, g.sun_dir.xyz), 0.0), 3.0));
-        sky = mix(sky, cl.rgb, cl.a);
-    }
-    let glint = g.sun_color.rgb * pow(max(dot(r, g.sun_dir.xyz), 0.0), 500.0) * 10.0 * sun;
-    var wc = finish(mix(lit, sky * 0.8, mirror) + glint, wp);
-    var cover = clamp(0.5 + depth * 1.5, 0.0, 0.92);
-    // White water where a highland river falls to the reach below: the
-    // surface drops steeply there (docs/27 stage 5). Churned streaks
-    // that run with the time, over most of the water.
-    let churn = smoothstep(0.08, 0.3, water_fall_live(xz));
-    if churn > 0.0 {
-        let streak = vnoise(wp.xz * 2.3 + vec2<f32>(g.misc.y * 1.7, g.misc.y * 1.1));
-        let froth = churn * (0.55 + 0.45 * smoothstep(0.35, 0.7, streak));
-        let up = vec3<f32>(0.0, 1.0, 0.0);
-        let lit_foam = FOAM_ALBEDO * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
-        wc = mix(wc, finish(lit_foam, wp), froth);
-        cover = mix(cover, 1.0, froth);
-    }
-    // Frozen water: a pale sheet of ice, cracked and cloudy, with snow
-    // lying on it as on the bank. It hides the bed and the ripples, and
-    // is lit flat under the water's own shadow. Only the shallows and
-    // fords freeze (as in the simulation, where only they can be
-    // crossed); deep water stays open, with an icy rim.
-    let frozen = g.sky_top.w * (1.0 - smoothstep(0.3, 0.42, depth));
-    if frozen > 0.0 {
-        let cloudy = 0.8 + 0.35 * vnoise(wp.xz * 0.45 + vec2<f32>(3.0, 29.0));
-        let crack = 1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.7) - 0.5));
-        var ice = ICE_ALBEDO * cloudy * (1.0 - 0.35 * crack);
-        ice = mix(ice, SNOW_ALBEDO, snow_blanket(wp.xz, g.light_meta.y));
-        let up = vec3<f32>(0.0, 1.0, 0.0);
-        let lit_ice = ice * (g.sun_color.rgb * max(g.sun_dir.y, 0.0) * sun + ambient_light(up));
-        let sheen = sky_color(reflect(-v, up), false) * 0.12;
-        wc = mix(wc, finish(lit_ice + sheen, wp), frozen);
-        cover = mix(cover, 1.0, frozen);
-    }
-    return mix(c_bed, wc, cover);
-}
-
-//#if high
-//#else
-// The ground under deep water, lit by the sun through one shadow tap and
-// without the fires: the water covers all but a few percent of it.
-fn deep_bed_light(m: GroundMat, world: vec3<f32>) -> vec3<f32> {
-    let sun = max(dot(m.n, g.sun_dir.xyz), 0.0) * sunlight_soft(world, m.n);
-    var c = finish(m.albedo * (g.sun_color.rgb * sun + ambient_light(m.n)), world);
-    c = c * ground_shade(world);
-    return c;
-}
-//#endif
-
 // How much of the sky's light the ground at `world` keeps: valleys and the
 // feet of slopes get less (fogged ground is the air's colour, not lit
 // ground: it keeps less of this).
@@ -2994,7 +2332,7 @@ fn ground_shade(world: vec3<f32>) -> f32 {
 
 // ------------------------------------------------- the ground's own light
 //
-// What High and Ultra add to the ground after the kept read, because it
+// What is added to the ground after the kept read, because it
 // moves with the wind, the clock or the camera: the meadow's wind, the sky in
 // every wet place, rain on the pools, sun through the canopy.
 
@@ -3096,7 +2434,6 @@ fn dapple(xz: vec2<f32>, canopy: f32, lit: f32, pixel: f32) -> f32 {
     return holes * far * canopy * (1.0 - lit);
 }
 
-//#if high
 // ------------------------------------------------------------ ground marks
 //
 // What fights leave on the ground (`trample_map`): the earth trodden into
@@ -3173,12 +2510,12 @@ fn marked_ground(
     if fine > 0.0 && mk.x > 0.02 {
         let cx = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(texel, 0.0), 0.0).x;
         let cz = textureSampleLevel(trample_map, rock_sampler, uv + vec2<f32>(0.0, texel), 0.0).x;
-        tilt = -vec2<f32>(cx - raw.x, cz - raw.x) * per * RUT_DEPTH * select(1.0, 0.22, REAL) * fine * fade;
+        tilt = -vec2<f32>(cx - raw.x, cz - raw.x) * per * RUT_DEPTH * 0.22 * fine * fade;
     }
-    // (The realistic look bares the soil only where many have trodden: one
-    // man's standing place is pressed grass, not a clod of earth.)
+    // (The soil is bared only where many have trodden: one man's standing place
+    // is pressed grass, not a clod of earth.)
     let trod = mk.x + ragged * smoothstep(0.0, 0.1, mk.x);
-    let comp = select(smoothstep(0.03, 0.38, trod), 0.85 * smoothstep(0.12, 1.0, trod), REAL) * flat_ground;
+    let comp = 0.85 * smoothstep(0.12, 1.0, trod) * flat_ground;
     r.n = normalize(n_in + vec3<f32>(tilt.x, 0.0, tilt.y) * flat_ground);
     // Trodden earth: bare soil in place of grass, a little darker, turned
     // soil lying in grit; wetter while fresh.
@@ -3220,10 +2557,9 @@ fn marked_ground(
     return r;
 }
 
-//#endif
 // The ground's pixel lit, under its water, through the fog of war. `pixel`
 // is the tiles one pixel covers there.
-fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
+fn light_dressed(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     let xz = world.xz;
     let ground = m.ground;
     // The water's surface here: the water line, raised to the tile's own
@@ -3233,7 +2569,6 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     let surface = g.misc.x + rv.x;
     let depth = surface - ground;
     let tier = g.quality.x;
-//#if high
     var albedo = m.albedo;
     var rough = m.rough;
     var wetness = m.wet;
@@ -3296,18 +2631,13 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
         let r = reflect(-to_eye, n);
         let sky_share = select(1.0, 0.5, g.quality.y > 0.5);
         let graze = pow(1.0 - max(dot(to_eye, n), 0.0), 3.0);
-        let mirror = select(0.05 + 0.7 * graze, 0.03 + 0.25 * graze, REAL) * wetness * wetness * sky_share;
+        let mirror = (0.03 + 0.25 * graze) * wetness * wetness * sky_share;
         albedo = albedo * (1.0 - mirror);
         var mirrored = sky_color(vec3<f32>(r.x, abs(r.y), r.z), false);
-        if REAL {
-            mirrored = dulled(mirrored);
-        }
+        mirrored = dulled(mirrored);
         emit = emit + mirrored * mirror;
-        // (A low sun's highlight makes a white sheet of every pool: the
-        // realistic look leaves them the sky alone.)
-        if !REAL {
-            rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
-        }
+        // (A low sun's highlight would make a white sheet of every pool: they
+        // get the sky alone.)
     }
     // (Where the one tap finds full sun there is no shade to dapple.)
     if canopy > 0.05 && soft < 1.0 {
@@ -3317,7 +2647,7 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     // Rain on flat ground: a sun behind broken cloud has no highlight, or
     // every pool between here and it is a white sheet. So with the moon, and mostly with a
     // low sun over a bog.
-    if REAL && rough < PLAIN_GROUND {
+    if rough < PLAIN_GROUND {
         rough = mix(rough, PLAIN_GROUND, max(max(smoothstep(0.15, 0.45, g.misc.w), g.sun_dir.w), 0.6) * smoothstep(0.75, 0.9, n.y));
     }
     var direct = 0.0;
@@ -3346,29 +2676,9 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
         c = c + gloss.spec * g.sun_color.rgb * direct + gloss.env;
     }
     c = finish(c + emit, world) * ground_shade(world);
-//#else
-    var c: vec3<f32>;
-    if m.deep {
-        c = deep_bed_light(m, world);
-    } else {
-        if m.rough > 1.5 {
-            c = shade_ao(m.albedo, m.n, world, ground_contact(world), m.glow);
-        } else {
-            c = shade_material(m.albedo, m.n, world, m.rough, 0.0, m.ao * ground_contact(world), m.glow);
-        }
-        c = c * ground_shade(world);
-    }
-//#endif
 
     // Water below the water level (its own surface is laid over the bed where
     // water.rs draws it).
-    if depth > 0.0 && !(WATER_SURFACE && tier > 0.5) {
-        if tier < 0.5 {
-            c = water_standard(c, world, surface, depth);
-        } else {
-            c = water_rebuilt(c, world, surface, depth, rv, pixel);
-        }
-    }
     return vec4<f32>(veil(c, xz), 1.0);
 }
 
@@ -3569,10 +2879,8 @@ struct SoldierIn {
     @location(5) team_color: vec4<f32>,
     // The normal's z byte, then the detail classes (four bits each).
     @location(6) detail_classes: vec2<u32>,
-//#if high
     // The instance's lift above the ground (the hem is for those on it).
     @location(7) lift: f32,
-//#endif
 };
 
 struct SoldierOut {
@@ -3597,11 +2905,9 @@ struct TexturedOut {
     // The surface detail: two classes (bits 0 to 3 and 4 to 7), the share of
     // the second (8 to 11) and how finely it repeats (12 to 15).
     @location(7) @interpolate(flat) detail: u32,
-//#if high
     // The hem's two numbers at the vertex (`hem_at`): the height over his
     // feet and the water's depth there.
     @location(8) @interpolate(perspective, centroid) hem: vec2<f32>,
-//#endif
 };
 
 // The soldier's tone byte (128 neutral) as -1 to 1.
@@ -3640,7 +2946,7 @@ fn weathered(albedo: vec3<f32>, metal: f32) -> vec3<f32> {
 const ENGINE_TONE: f32 = -1.0 / 128.0;
 
 fn is_engine(tone: f32) -> bool {
-    return REAL && abs(tone - ENGINE_TONE) < 0.002;
+    return abs(tone - ENGINE_TONE) < 0.002;
 }
 
 // A siege engine's timber, rope and hide are as painted; its red lacquer and
@@ -4541,18 +3847,14 @@ fn fs_ghost(in: SoldierOut, @builtin(front_facing) front: bool) -> @location(0) 
 @vertex
 fn vs_soldier_textured(v: SoldierIn) -> TexturedOut {
     var out = textured(skinned(v), v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
-//#if high
     out.hem = hem_at(out.world, v.lift);
-//#endif
     return out;
 }
 
 @vertex
 fn vs_still_textured(v: StillIn) -> TexturedOut {
     var out = textured(still_posed(v), v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
-//#if high
     out.hem = hem_at(out.world, v.lift);
-//#endif
     return out;
 }
 
@@ -4630,9 +3932,9 @@ struct SideWorn {
     shine: vec3<f32>,
 }
 
-// How the realistic look wears a side's colour: `albedo` and `shine` of a
-// surface of the model being drawn. Men have a tone each, a siege
-// engine its own and a building none.
+// How a side's colour is worn: `albedo` and `shine` of a surface of the model
+// being drawn. Men have a tone each, a siege engine its own and a building
+// none.
 fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, side: vec3<f32>, tone: f32, metal: f32, team: f32) -> SideWorn {
     if is_engine(tone) {
         return SideWorn(mix(engine_paint(albedo, side), albedo, team), shine);
@@ -4663,11 +3965,9 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
         a.a,
     );
     var shine = e.rgb;
-    if REAL {
-        let worn = side_worn(albedo, shine, in.team_color, tone, e.a, a.a);
-        albedo = worn.albedo;
-        shine = worn.shine;
-    }
+    let worn = side_worn(albedo, shine, in.team_color, tone, e.a, a.a);
+    albedo = worn.albedo;
+    shine = worn.shine;
     // Surface detail over the baked atlas: the pattern's grain at its own
     // repeat, which shades the colour, leans the normal, shifts the roughness
     // and darkens the cavities. Mips fade it to nothing with distance.
@@ -4704,21 +4004,17 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     let bt = cross(n0, t) * select(-1.0, 1.0, in.tangent.w >= 0.0);
     let nt = vec3<f32>(nxy, sqrt(max(1.0 - dot(nxy, nxy), 0.0)));
     let n = normalize(t * nt.x + bt * nt.y + n0 * nt.z);
-//#if high
     // Derivatives here, in uniform control flow (nothing above returns).
     let kernel = normal_kernel(dpdx(n), dpdy(n));
-//#endif
     // Rain darkens what it soaks and leaves it glossy (cloth, leather and
     // wood most; metal already shines).
     // Metal is left alone (a rough metal given a tight highlight would glint
     // past the bloom threshold when the sun comes back), and a team colour
     // darkens by half as much so sides stay apart.
-//#if high
     // The hem: dust, mud, snow and the river's wet on the lowest part.
     let hem = hem_wear(albedo, rough, in.world, in.hem, a.a, e.a);
     albedo = hem.rgb;
     rough = hem.a;
-//#endif
     let dry = albedo;
     let soaked = soak_model(albedo, rough, drench(n) * (1.0 - e.a), a.a);
     albedo = soaked.rgb;
@@ -4728,16 +4024,11 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
     let emitted = shine + beacon_light(in.team_color, beacon) * a.a;
-//#if high
     let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted, kernel) + albedo * rim(n, in.world);
-//#else
-    let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted) + albedo * rim(n, in.world);
-//#endif
     // The selection glows as brightly in rain as in the dry.
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }
 
-//#if high
 // ------------------------------------------------------------- soldier hem
 //
 // The lowest part of a soldier takes the ground he stands on (High and
@@ -4825,7 +4116,6 @@ fn hem_wear(albedo: vec3<f32>, rough: f32, world: vec3<f32>, hem: vec2<f32>, tea
     return vec4<f32>(a, r);
 }
 
-//#endif
 // ---------------------------------------------------------------- contact shadows
 //
 // Under every soldier a soft dark patch on the ground, so feet sit in the
@@ -4904,18 +4194,6 @@ fn vs_sky(@builtin(vertex_index) vi: u32) -> SkyOut {
     return out;
 }
 
-// The sky's colour looking along `d`, with the sun's disc or without it
-// (water mirrors the glow, not the disc: it glints instead).
-fn sky_color(d: vec3<f32>, disc: bool) -> vec3<f32> {
-    var c = mix(g.sky_horizon.rgb, g.sky_top.rgb, pow(clamp(d.y, 0.0, 1.0), 0.45));
-    let s = max(dot(d, g.sun_dir.xyz), 0.0);
-    c += g.sun_color.rgb * (pow(s, 12.0) * 0.25 + pow(s, 200.0) * 0.8);
-    if disc {
-        c += g.sun_color.rgb * smoothstep(0.9993, 0.9997, s) * 8.0;
-    }
-    return c;
-}
-
 // Stars: a sparse grid of points on the sky's sphere, each in its own cell
 // at a random place with its own brightness, and a slow twinkle. `d` is a unit
 // direction; the cells are about two thirds of a degree wide.
@@ -4939,42 +4217,3 @@ fn stars(d: vec3<f32>) -> f32 {
     return (1.0 - smoothstep(0.04, 0.22, dist)) * (0.35 + 0.65 * h / STAR_SHARE) * twinkle;
 }
 
-// Cloud banks: noise on a plane high over the camera (so the clouds shrink
-// toward the horizon), drifting on a fixed breeze, lit from the sun's side with
-// a darker underside, and thinning into the haze at the horizon.
-// Returns the cloud's colour and its opacity.
-fn sky_clouds(d: vec3<f32>, sun_side: f32) -> vec4<f32> {
-    let cover = g.light_meta.w;
-    let up = max(d.y, 0.02);
-    let uv = d.xz / (up + 0.3) * 1.4 + WIND_DIR * g.misc.y * 0.012;
-    let edge = mix(0.8, 0.22, cover);
-    let thick = fbm(uv);
-    let density = smoothstep(edge, edge + 0.22, thick)
-        * smoothstep(0.02, 0.25, cover)
-        * smoothstep(0.0, 0.06, d.y);
-    // Lit at the edges and on the sun's side, dark where thick.
-    let body = smoothstep(edge + 0.1, edge + 0.4, thick);
-    let lit = 0.35 + 0.65 * sun_side;
-    let colour = g.sky_horizon.rgb * (1.2 - 0.45 * body) + g.sun_color.rgb * 0.22 * lit * (1.0 - 0.5 * body);
-    return vec4<f32>(colour, density * 0.92);
-}
-
-@fragment
-fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
-    let far = g.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
-    let d = normalize(far.xyz / far.w - g.camera_pos.xyz);
-    var c = sky_color(d, true);
-    let sun_side = pow(max(dot(d, g.sun_dir.xyz), 0.0), 3.0);
-    // Stars: above the horizon haze, not through cloud, and washed out by
-    // the moon's glow round the disc.
-    let night = g.light_meta.z;
-    if night > 0.0 && d.y > 0.0 {
-        let hidden = smoothstep(0.0, 0.06, d.y) * (1.0 - 0.9 * pow(max(dot(d, g.sun_dir.xyz), 0.0), 40.0));
-        c += vec3<f32>(0.85, 0.9, 1.0) * stars(d) * night * hidden * 1.6;
-    }
-    if g.light_meta.w > 0.02 && d.y > 0.0 {
-        let cl = sky_clouds(d, sun_side);
-        c = mix(c, cl.rgb, cl.a);
-    }
-    return vec4<f32>(c, 1.0);
-}

@@ -1,4 +1,4 @@
-// The realistic look's sky (weather.rs): two compute passes.
+// The sky (weather.rs): two compute passes.
 //
 // `cs_noise` runs once, at the start: four tiling noises in one texture, which
 // the clouds here and the cloud shadows, puddles, snow drifts and fog on the
