@@ -176,7 +176,7 @@ Each stage is playable on its own.
 **Still to do for stage 3:**
 
 - ~~A finer search, or seeds rerolled against fairness limits, to bring four to six players under about 5%.~~ Done 2026-10-31: a search on the finished land's true walks, and a reroll past 10% ([41](41-finish-living-land.md#step-2-as-built)). Most maps come out under 5%, all under 10%.
-- ~~Then make Measured the default.~~ Done 2026-10-31 for Field Battles; Conquest stays mirrored (its shares are placed on the north and turned for the south).
+- ~~Then make Measured the default.~~ Done 2026-10-31 for Field Battles; Conquest followed on 2026-12-27 ([Conquest land that is never a copy](#conquest-land-that-is-never-a-copy-2026-12-27)).
 - ~~Count cuttable woods near starts (idea 22).~~ Done 2026-11-22: every start gets the same open ground within 48 tiles ([Room round each start](#room-round-each-start)).
 - ~~Team-aware limits.~~ Done 2026-11-22: allies' walks are scored too ([Team fairness](#team-fairness)).
 - ~~Store the generator version with the map choice in replays.~~ Done: `gc_map::MAP_MAKER` in the replay header (format 58).
@@ -341,7 +341,7 @@ Three items left open in stage 3 and its fairness notes were built on the same d
 
 The lobby's picture shows the ring as orange dots, and the map changes when a player joins or leaves. Allies sit side by side round the ring: you take the southern start, your allies the next ones round, then each other team in turn. The search scores everyone for themselves on a ring. Two teams on a ring are neighbours, so the middle player of a team of three is further from the enemy than its ends. That is the shape of a ring, not unfairness.
 
-Land (mirrored), Classic and Random maps, and Conquest keep the six slots. A turned copy cannot hold three or five players fairly, and Conquest's shares are placed on the north and turned.
+Land (mirrored), Classic and Random maps, and Conquest keep the six slots. A turned copy cannot hold three or five players fairly, and a Conquest map keeps its four or six starts however many play.
 
 **The numbers.** Measured, 3 or 4 seeds of each wildness: three players at 640 tiles are 0 to 4% unequal in walks to the nearest enemy, and five players at 768 tiles are 0 to 5% unequal. A map builds in about 2 to 4.5 seconds. `gc_mapcheck gen Measured-Wild:3 640 SEED OUT.ron` writes one.
 
@@ -350,6 +350,37 @@ Land (mirrored), Classic and Random maps, and Conquest keep the six slots. A tur
 **Real use.** In a three-way free-for-all no one is caught between two neighbours: each start has both foes at the same walk. In a five-way game every start has two neighbours at the same walk and two further off. Armies leave each base toward either neighbour, so no base is the only way through. In two against three, the team of three's middle player is shielded by its allies. Computer players need no change, because they read starts and routes from the map. `gc_match`'s `ring_battles_meet` (run by hand) plays Veterans only, three for themselves on 256 tiles and two against three on 320, two seeds each: the armies met 47 to 130 seconds in, and each battle was decided in 4:36 to 6:00.
 
 **Tests:** `starts::tests::a_ring_stands_evenly_round_the_middle`, `rings_of_starts_are_within_the_limit` (three and five at every wildness), `battle::tests::a_ring_seats_allies_side_by_side`, `rings_are_for_three_or_five_on_measured_land`, and pinned ring fingerprints. `--battle veteran --players 3` starts a three-way free-for-all against the computer.
+
+## Conquest land that is never a copy (2026-12-27)
+
+Mario (27 Dec 2026): the random maps disrespected the spirit he had asked for. Conquest was the last place that still grew half a map and turned it round, so every river, hill and hamlet came twice, and every base had the same things in the same places round it. The code is `crates/gc_map/src/grown/share.rs`, with the start search in `starts.rs`.
+
+**What it does.** Every grown Conquest map (**Land: Random, Plains, Mixed, Wild**, **Hollow Lung** and **Marrowfen**) is now grown whole, as Measured Field Battle maps are. Nothing on it is turned round for anyone: not the land, not the resources, not the camps and hamlets, not the Shrines on Hollow Lung's rim. Resource amounts, how many sites a map has, prices and unit stats are as they were. The Classic maps and Field Battles' Land maps are still mirrored, and say so.
+
+**How it stays fair.**
+
+- **Same things, same walk, different places.** Every start gets the same list of things (`Preset::share`) and walks as far to each as every other start, within 3%. Which way each lies is the land's to say.
+- **Placed for a reason.** Of up to 24 places at the right walk, drawn at random, a piece takes the one its kind likes best: seeps in soft low ground, veins by rock, hamlets by water, Shrines on high ground, Bloodseeps in the waste, the frontier on the way to the Heart. Places liked alike are drawn, so no map leans one way.
+- **Maps differ in reach.** Each thing outside a base stands 90 to 120% of its old distance out, the same for every start on a map but not from map to map.
+- **Nobody else's.** A start's own things are at least a quarter nearer to it than to anyone else, and the fields fought over are on the Heart's side of home.
+- **The wild.** Villages, the town, forts, lairs, camps, standing stones and the Bazaar go where their kind has a reason to be. Of the better half of those places the one is taken that leaves starts that stand alike the most equally near to the wild so far (within 12%). None is nearer to anyone than their own.
+- **Starts and the Heart.** The search settles every start on the finished land's true walks, and counts the walk to the Heart too. The Heart stands within 12 tiles (scaled) of the middle. Starts that stand alike (the four corners, and on six the middle two) are within 10% on the walk to the Heart and to their nearest enemy.
+- **Checked again as shipped**, as before: the finished map is walked again, and a seed that fails grows other land, up to 16 times, then the Classic map. The Grub and Marrow each start can gather by minutes 5, 10 and 15 must agree within 3%.
+
+**`gc_mapcheck`** knows such land (`unmirrored_conquest`): it holds the Heart and the nearest enemy to 10% between alike starts and everything else to 3% between all of them.
+
+**The numbers.** 76 maps (every wildness and both launch maps, 320, 448 and 640 tiles) all grew and passed the checker; the wildnesses nearly always on their first land, the launch maps often on their second or third. A map builds in about 1 to 2 seconds at 448 tiles and 3 to 5 at 640, three at once on a four-core machine. `MAP_MAKER` 3 and a new `PROTOCOL`: the same map code now makes other Conquest land, so two builds must not play together. Replays and saves keep the ground they were played on.
+
+**Real use.**
+
+- **Armies.** Formations have about the room they had: the widest that can march between all starts and the Heart is under nine tiles on about one map in seven, on the old land and the new. Launch maps still turn down land that would not let nine tiles through. Since the sides differ, the short way out of one base is not the short way out of the next: scouting tells you something it could not before.
+- **Ways round.** Every start has a second way to its nearest enemy, at most 2.2 times as long as the first, so no base can be shut in by one wall or gate.
+- **Water.** Rivers cross a map once and go where the land falls. One side may have the river at its door, with a bridge to hold and a dam to build, and the other a dry front with a ridge.
+- **Building.** Each start keeps its flat clearing and the same open ground round it as on Measured maps.
+- **Computer players** read starts, fields, routes and rivers from the map and never relied on the copy. Their Conquest matches, river works and dams run on the new land (`ai_only_*`, `river_ai`).
+- **Handouts.** Two players start across the map from each other, as before.
+
+**Tests:** `share::tests` (no side is a copy; which starts are alike), `every_grown_conquest_map_passes_the_checker`, `every_launch_map_passes_the_checker`, the stress scenario `launch_maps`.
 
 ## Costs and risks
 
