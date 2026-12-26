@@ -144,19 +144,17 @@ fn splice(world: &str) -> Result<String, String> {
 /// thirty-odd ways, some twenty times a pixel.)
 pub(crate) fn material_table(materials: &[GroundMaterial]) -> String {
     let mut out = String::new();
-    let mut each = |name: &str,
-                    ty: &str,
-                    value: &dyn Fn(&GroundMaterial) -> String,
-                    default: &str| {
-        let (table, last) = (name.to_ascii_uppercase(), materials.len());
-        out.push_str(&format!("const {table} = array<{ty}, {}>(\n", last + 1));
-        for m in materials {
-            out.push_str(&format!("    {},\n", value(m)));
-        }
-        out.push_str(&format!(
+    let mut each =
+        |name: &str, ty: &str, value: &dyn Fn(&GroundMaterial) -> String, default: &str| {
+            let (table, last) = (name.to_ascii_uppercase(), materials.len());
+            out.push_str(&format!("const {table} = array<{ty}, {}>(\n", last + 1));
+            for m in materials {
+                out.push_str(&format!("    {},\n", value(m)));
+            }
+            out.push_str(&format!(
             "    {default},\n);\nfn {name}(i: u32) -> {ty} {{ return {table}[min(i, {last}u)]; }}\n"
         ));
-    };
+        };
     each(
         "gm_mean",
         "vec3<f32>",

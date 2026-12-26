@@ -1072,6 +1072,21 @@ fn shade_ggx_sun(
     kernel: f32,
     ndl: f32,
 ) -> vec3<f32> {
+    let gloss = gloss_of(albedo, n, world, rough, metal, ao, kernel);
+    let ambient = (ambient_light(n) + ground_bounce(world, n)) * ao;
+    let diffuse = albedo * (1.0 - metal);
+    let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + gloss.spec * g.sun_color.rgb * ndl + gloss.env;
+    return finish(c + emit, world);
+}
+
+// What a surface mirrors: its highlight, yet to be lit by the sun, and the
+// sky.
+struct Gloss {
+    spec: vec3<f32>,
+    env: vec3<f32>,
+}
+
+fn gloss_of(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, rough: f32, metal: f32, ao: f32, kernel: f32) -> Gloss {
     let sun = g.sun_dir.xyz;
     let v = normalize(g.camera_pos.xyz - world);
     let h = normalize(sun + v);
@@ -1089,18 +1104,16 @@ fn shade_ggx_sun(
     let f0 = mix(vec3<f32>(0.04), albedo, metal);
     let fresnel = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
     let spec = min(fresnel * (d * vis), vec3<f32>(GGX_MAX));
-    let ambient = (ambient_light(n) + ground_bounce(world, n)) * ao;
-    let diffuse = albedo * (1.0 - metal);
     let r = reflect(-v, n);
-    let env = sky_probe(r, n, rough) * env_brdf(f0, rough, ndv) * ao;
-    let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + env;
+    return Gloss(spec, sky_probe(r, n, rough) * env_brdf(f0, rough, ndv) * ao);
+}
 //#else
     let ambient = ambient_light(n) * ao;
     let diffuse = albedo * (1.0 - metal);
     let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + f0 * ambient * 0.6;
-//#endif
     return finish(c + emit, world);
 }
+//#endif
 
 // ---------------------------------------------------------------- relief
 //
@@ -2937,6 +2950,8 @@ fn water_standard(c_bed: vec3<f32>, world: vec3<f32>, surface: f32, depth: f32) 
     return mix(c_bed, wc, cover);
 }
 
+//#if high
+//#else
 // The ground under deep water, lit by the sun through one shadow tap and
 // without the fires: the water covers all but a few percent of it.
 fn deep_bed_light(m: GroundMat, world: vec3<f32>) -> vec3<f32> {
@@ -2945,6 +2960,7 @@ fn deep_bed_light(m: GroundMat, world: vec3<f32>) -> vec3<f32> {
     c = c * ground_shade(world);
     return c;
 }
+//#endif
 
 // How much of the sky's light the ground at `world` keeps: valleys and the
 // feet of slopes get less (fogged ground is the air's colour, not lit
@@ -2975,12 +2991,17 @@ fn meadow_bands(xz: vec2<f32>) -> f32 {
     return smoothstep(0.1, 0.55, clamp((gust_lean(xz) - 0.15) / 0.85, 0.0, 1.0));
 }
 
+// How strong the bands are at `xz` on ground that is `grass` open grass.
+fn meadow_look_bands(xz: vec2<f32>, grass: f32) -> f32 {
+    if grass <= 0.0 {
+        return 0.0;
+    }
+    return meadow_bands(xz) * grass * (meadow_wind() * select(1.0, 0.4, g.quality.y > 0.5));
+}
+
 struct Meadow {
     albedo: vec3<f32>,
     glow: vec3<f32>,
-    // The sun the ground gets here if the sheen asked for it (Ultra), else
-    // -1: the canopy's dapple takes the same tap.
-    shadow: f32,
 }
 
 // The wind on open grass: the bands of gust turn the blades to show their
@@ -2990,30 +3011,20 @@ struct Meadow {
 // streaks fade with the pixel's size.
 fn meadow_wind_look(
     albedo: vec3<f32>,
-    grass: f32,
+    bands: f32,
     n: vec3<f32>,
     world: vec3<f32>,
     pixel: f32,
     shadow: f32,
 ) -> Meadow {
     var out: Meadow;
-    out.albedo = albedo;
     out.glow = vec3<f32>(0.0);
-    out.shadow = shadow;
-    let strength = meadow_wind() * select(1.0, 0.4, g.quality.y > 0.5);
-    let bands = meadow_bands(world.xz) * grass * strength;
-    if bands <= 0.0 {
-        return out;
-    }
     let pale = albedo * vec3<f32>(1.32, 1.2, 0.78) + vec3<f32>(0.012, 0.009, 0.0);
     out.albedo = mix(albedo, pale, min(bands * 0.45, 0.6));
     if g.quality.x > 1.5 {
         let to_eye = normalize(g.camera_pos.xyz - world);
         let graze = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
-        if out.shadow < 0.0 {
-            out.shadow = sunlight_soft(world, n);
-        }
-        let lit = max(dot(n, g.sun_dir.xyz), 0.0) * out.shadow;
+        let lit = max(dot(n, g.sun_dir.xyz), 0.0) * shadow;
         let fine = 0.6 + 0.4 * vnoise(world.xz * 3.1 + vec2<f32>(g.misc.y * 0.8, 0.0));
         // Its streaks are a third of a tile: gone before a period is only a
         // few pixels.
@@ -3049,6 +3060,9 @@ fn rain_rings(xz: vec2<f32>, pixel: f32) -> vec2<f32> {
     return way * ring * fade * 0.35;
 }
 
+// The tiles a pixel covers at which the canopy's dapple has faded out.
+const DAPPLE_GONE: f32 = 0.25;
+
 // Sun through holes in the leaves, over ground the canopy has shaded
 // (Ultra): sparse bright patches that drift a little with the wind. `lit` is
 // the sun that reached the ground, 0 under a crown.
@@ -3057,7 +3071,7 @@ fn dapple(xz: vec2<f32>, canopy: f32, lit: f32, pixel: f32) -> f32 {
     let a = vnoise(xz * 0.9 + drift);
     let b = vnoise(xz * 2.3 - drift * 2.0 + vec2<f32>(5.0, 1.0));
     let holes = smoothstep(0.62, 0.8, a * 0.65 + b * 0.35);
-    let far = 1.0 - smoothstep(0.1, 0.25, pixel);
+    let far = 1.0 - smoothstep(0.1, DAPPLE_GONE, pixel);
     return holes * far * canopy * (1.0 - lit);
 }
 
@@ -3198,120 +3212,132 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     let surface = g.misc.x + rv.x;
     let depth = surface - ground;
     let tier = g.quality.x;
+//#if high
+    var albedo = m.albedo;
+    var rough = m.rough;
+    var wetness = m.wet;
+    var n = m.n;
+    var emit = vec3<f32>(0.0);
+    var bands = 0.0;
+    var canopy = 0.0;
+    var ringed = n;
+    if !m.deep {
+        emit = m.glow;
+        if depth <= 0.0 && depth > -WET_BANK {
+            // The bank above the water is wet: darker, and it takes the
+            // sun's highlight.
+            let wb = wet_bank(xz, depth) * (1.0 - g.sky_top.w) * (1.0 - 0.5 * g.light_meta.y);
+            albedo = albedo * mix(1.0, 0.62, wb);
+            rough = min(rough, mix(PLAIN_GROUND, 0.42, wb));
+            wetness = max(wetness, wb * 0.6);
+        }
+        var grass = m.grass;
+        if g.marks.z > 0.0 && g.fx.x < 5.5 {
+            let marked = marked_ground(xz, pixel, albedo, n, wetness, rough, grass, depth);
+            albedo = marked.albedo;
+            n = marked.n;
+            wetness = marked.wet;
+            rough = marked.rough;
+            grass = marked.grass;
+        }
+        bands = meadow_look_bands(xz, grass);
+        ringed = n;
+        if tier > 1.5 && g.fx.x < 6.5 && g.misc.w > 0.4 && wetness > 0.7 {
+            // Rain on the pools.
+            let tilt = rain_rings(xz, pixel) * smoothstep(0.4, 0.8, g.misc.w);
+            ringed = normalize(n + vec3<f32>(tilt.x, 0.0, tilt.y));
+        }
+        if tier > 1.5 && g.fx.x < 7.5 && pixel < DAPPLE_GONE {
+            canopy = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).b;
+        }
+    }
+    // The sun through one tap, for the meadow's sheen, the canopy's dapple
+    // and deep water's ground. (One call for them all, as with the other
+    // lights below: each call is a copy of all its code, and copies of the
+    // shadows' made the whole ground slower.)
+    var soft = 0.0;
+    if m.deep || (tier > 1.5 && (bands > 0.0 || canopy > 0.05)) {
+        soft = sunlight_soft(world, select(ringed, n, bands > 0.0));
+    }
+    if bands > 0.0 {
+        let meadow = meadow_wind_look(albedo, bands, n, world, pixel, soft);
+        albedo = meadow.albedo;
+        emit = emit + meadow.glow;
+    }
+    n = ringed;
+    if !m.deep && wetness > 0.0 {
+        // Every wet place mirrors the sky, the wetter the more, and a
+        // mirror shows the sky instead of what is under it: a puddle
+        // is nearly all sky at a graze, mud and the damp bank keep
+        // their colour. Half as much under Clarity, where mud has to
+        // stay brown.
+        let to_eye = normalize(g.camera_pos.xyz - world);
+        let r = reflect(-to_eye, n);
+        let sky_share = select(1.0, 0.5, g.quality.y > 0.5);
+        let graze = pow(1.0 - max(dot(to_eye, n), 0.0), 3.0);
+        let mirror = select(0.05 + 0.7 * graze, 0.03 + 0.25 * graze, REAL) * wetness * wetness * sky_share;
+        albedo = albedo * (1.0 - mirror);
+        var mirrored = sky_color(vec3<f32>(r.x, abs(r.y), r.z), false);
+        if REAL {
+            mirrored = dulled(mirrored);
+        }
+        emit = emit + mirrored * mirror;
+        // (A low sun's highlight makes a white sheet of every pool: the
+        // realistic look leaves them the sky alone.)
+        if !REAL {
+            rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
+        }
+    }
+    // (Where the one tap finds full sun there is no shade to dapple.)
+    if canopy > 0.05 && soft < 1.0 {
+        let spot = dapple(xz, canopy, soft, pixel);
+        emit = emit + albedo * g.sun_color.rgb * max(dot(n, g.sun_dir.xyz), 0.0) * spot * 0.6;
+    }
+    // Rain on flat ground: a sun behind broken cloud has no highlight, or
+    // every pool between here and it is a white sheet. So with the moon, and mostly with a
+    // low sun over a bog.
+    if REAL && rough < PLAIN_GROUND {
+        rough = mix(rough, PLAIN_GROUND, max(max(smoothstep(0.15, 0.45, g.misc.w), g.sun_dir.w), 0.6) * smoothstep(0.75, 0.9, n.y));
+    }
+    var direct = 0.0;
+    var sky = ambient_light(n);
+    var open = 1.0;
+    var lamps = vec3<f32>(0.0);
+    if m.deep {
+        // Without the fires: the water covers all but a few percent of it.
+        direct = max(dot(n, g.sun_dir.xyz), 0.0) * soft;
+    } else {
+        direct = sun_ndl(n, world);
+        sky += ground_bounce(world, n);
+        open = ground_contact(world);
+        lamps = local_lights(world, n);
+    }
+    // The lighting model follows the roughness alone (a glow of any size
+    // must not switch plain ground to the highlight's), the glow added
+    // to either.
+    let glossy = !m.deep && rough <= 1.5;
+    if glossy {
+        open = m.ao * open;
+    }
+    var c = albedo * (g.sun_color.rgb * direct + sky * open + lamps);
+    if glossy {
+        let gloss = gloss_of(albedo, n, world, rough, 0.0, open, 0.0);
+        c = c + gloss.spec * g.sun_color.rgb * direct + gloss.env;
+    }
+    c = finish(c + emit, world) * ground_shade(world);
+//#else
     var c: vec3<f32>;
     if m.deep {
         c = deep_bed_light(m, world);
     } else {
-        var albedo = m.albedo;
-        var rough = m.rough;
-        var wetness = m.wet;
-        var n = m.n;
-        var emit = m.glow;
-        if tier > 0.5 {
-            if depth <= 0.0 && depth > -WET_BANK {
-                // The bank above the water is wet: darker, and it takes the
-                // sun's highlight.
-                let wb = wet_bank(xz, depth) * (1.0 - g.sky_top.w) * (1.0 - 0.5 * g.light_meta.y);
-                albedo = albedo * mix(1.0, 0.62, wb);
-                rough = min(rough, mix(PLAIN_GROUND, 0.42, wb));
-                wetness = max(wetness, wb * 0.6);
-            }
-//#if high
-            var grass = m.grass;
-            if g.marks.z > 0.0 && g.fx.x < 5.5 {
-                let marked = marked_ground(xz, pixel, albedo, n, wetness, rough, grass, depth);
-                albedo = marked.albedo;
-                n = marked.n;
-                wetness = marked.wet;
-                rough = marked.rough;
-                grass = marked.grass;
-            }
-            var shadow = -1.0;
-            if grass > 0.0 {
-                let meadow = meadow_wind_look(albedo, grass, n, world, pixel, shadow);
-//#else
-            var shadow = -1.0;
-            if m.grass > 0.0 {
-                let meadow = meadow_wind_look(albedo, m.grass, n, world, pixel, shadow);
-//#endif
-                albedo = meadow.albedo;
-                emit = emit + meadow.glow;
-                shadow = meadow.shadow;
-            }
-            if wetness > 0.0 {
-//#if high
-                if tier > 1.5 && g.fx.x < 6.5 && g.misc.w > 0.4 && wetness > 0.7 {
-//#else
-                if tier > 1.5 && g.misc.w > 0.4 && wetness > 0.7 {
-//#endif
-                    // Rain on the pools.
-                    let tilt = rain_rings(xz, pixel) * smoothstep(0.4, 0.8, g.misc.w);
-                    n = normalize(n + vec3<f32>(tilt.x, 0.0, tilt.y));
-                }
-                // Every wet place mirrors the sky, the wetter the more, and a
-                // mirror shows the sky instead of what is under it: a puddle
-                // is nearly all sky at a graze, mud and the damp bank keep
-                // their colour. Half as much under Clarity, where mud has to
-                // stay brown.
-                let to_eye = normalize(g.camera_pos.xyz - world);
-                let r = reflect(-to_eye, n);
-                let sky_share = select(1.0, 0.5, g.quality.y > 0.5);
-                let graze = pow(1.0 - max(dot(to_eye, n), 0.0), 3.0);
-                let mirror = select(0.05 + 0.7 * graze, 0.03 + 0.25 * graze, REAL) * wetness * wetness * sky_share;
-                albedo = albedo * (1.0 - mirror);
-                var mirrored = sky_color(vec3<f32>(r.x, abs(r.y), r.z), false);
-                if REAL {
-                    mirrored = dulled(mirrored);
-                }
-                emit = emit + mirrored * mirror;
-                // (A low sun's highlight makes a white sheet of every pool: the
-                // realistic look leaves them the sky alone.)
-                if !REAL {
-                    rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
-                }
-            }
-//#if high
-            if tier > 1.5 && g.fx.x < 7.5 {
-//#else
-            if tier > 1.5 {
-//#endif
-                let eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).b;
-                if eco > 0.05 {
-                    if shadow < 0.0 {
-                        shadow = sunlight_soft(world, n);
-                    }
-                    let spot = dapple(xz, eco, shadow, pixel);
-                    emit = emit + albedo * g.sun_color.rgb * max(dot(n, g.sun_dir.xyz), 0.0) * spot * 0.6;
-                }
-            }
-        }
-        // Rain on flat ground: a sun behind broken cloud has no highlight, or
-        // every pool between here and it is a white sheet. So with the moon, and mostly with a
-        // low sun over a bog.
-        if REAL && rough < PLAIN_GROUND {
-            rough = mix(rough, PLAIN_GROUND, max(max(smoothstep(0.15, 0.45, g.misc.w), g.sun_dir.w), 0.6) * smoothstep(0.75, 0.9, n.y));
-        }
-        // The lighting model follows the roughness alone (a glow of any size
-        // must not switch plain ground to the highlight's), the glow added
-        // to either.
-//#if high
-        // (The sun is looked up once, before the two part: a copy of the
-        // shadow's code in each made the whole ground slower.)
-        let direct = sun_ndl(n, world);
-        if rough > 1.5 {
-            c = shade_ao_sun(albedo, n, world, ground_contact(world), emit, direct);
+        if m.rough > 1.5 {
+            c = shade_ao(m.albedo, m.n, world, ground_contact(world), m.glow);
         } else {
-            c = shade_ggx_sun(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit, 0.0, direct);
+            c = shade_material(m.albedo, m.n, world, m.rough, 0.0, m.ao * ground_contact(world), m.glow);
         }
-//#else
-        if rough > 1.5 {
-            c = shade_ao(albedo, n, world, ground_contact(world), emit);
-        } else {
-            c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit);
-        }
-//#endif
         c = c * ground_shade(world);
     }
+//#endif
 
     // Water below the water level (its own surface is laid over the bed where
     // water.rs draws it).

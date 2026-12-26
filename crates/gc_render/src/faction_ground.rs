@@ -56,8 +56,8 @@ const SWAPS: [(&str, &str); 3] = [
         "        let l = fg_land(xz, land, scar, dpx.xz, dpy.xz, pixel);\n",
     ),
     (
-        "        var emit = m.glow;\n",
-        "        var emit = m.glow + fg_glow(xz, pixel);\n",
+        "        emit = m.glow;\n",
+        "        emit = m.glow + fg_glow(xz, pixel);\n",
     ),
 ];
 
