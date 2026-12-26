@@ -351,8 +351,8 @@ impl Running {
             }));
     }
 
-    /// The stats panel (T) is on screen, which is when the arrows tune. A
-    /// replay and the showroom refuse T, and a match starts on the panel's
+    /// The stats panel (') is on screen, which is when the arrows tune. A
+    /// replay and the showroom refuse ', and a match starts on the panel's
     /// own text, so the page is never Tuning there.
     pub(crate) fn tuning_shown(&self) -> bool {
         self.sandbox.page == SandboxPage::Tuning

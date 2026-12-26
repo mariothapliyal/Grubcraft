@@ -1,7 +1,7 @@
 //! The player's own keys (`gc_ui::keys`) laid over the key handler, which
 //! reads each action by its default key.
 
-use gc_ui::keys::{Action, Bindings, Mods, PAN_LETTERS};
+use gc_ui::keys::{Action, Bindings, Mods};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
@@ -76,7 +76,7 @@ impl Running {
         let keys = &self.menu.settings().keys;
         let input = &mut self.input;
         for (action, held) in PANS.into_iter().zip(&mut input.arrows) {
-            *held &= keys.key(action) != name && !PAN_LETTERS.contains(&(name.as_str(), action));
+            *held &= keys.key(action) != name && keys.pan_for(&name) != Some(action);
         }
         for (action, held) in TURNS.into_iter().zip(&mut input.turn) {
             *held &= keys.key(action) != name;

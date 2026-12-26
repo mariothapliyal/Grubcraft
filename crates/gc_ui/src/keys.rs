@@ -370,6 +370,12 @@ impl Bindings {
         }
     }
 
+    /// The pan `key` stands in for: W, A, S or D with no action of its own.
+    pub fn pan_for(&self, key: &str) -> Option<Action> {
+        let pan = PAN_LETTERS.iter().find(|p| p.0 == key)?.1;
+        self.resolve(key, Mods::default()).is_none().then_some(pan)
+    }
+
     /// The action a press of `key` with `mods` held does.
     pub fn resolve(&self, key: &str, mods: Mods) -> Option<Action> {
         Action::ALL
@@ -390,7 +396,7 @@ impl Bindings {
         }
         // With Ctrl (or Cmd) it is a chord, not a pan.
         if !mods.ctrl
-            && let Some((_, pan)) = PAN_LETTERS.iter().find(|p| p.0 == key)
+            && let Some(pan) = self.pan_for(key)
         {
             return Some(pan.default_key());
         }
@@ -512,12 +518,25 @@ impl Bindings {
             }
             let key = self.key(chosen).to_string();
             for other in self.clashes(chosen, &key) {
-                let free = chosen.default_key();
-                if !self.keys.contains_key(other.id())
-                    && other.may_go_on(free)
-                    && self.clashes(other, free).is_empty()
-                {
-                    self.put(other, free);
+                if self.keys.contains_key(other.id()) {
+                    continue;
+                }
+                // The key `chosen` left; where another chosen action holds
+                // that one, the key it left in turn, and so on.
+                let mut free = chosen.default_key();
+                for _ in Action::ALL {
+                    let holders = self.clashes(other, free);
+                    if holders.is_empty() {
+                        if other.may_go_on(free) {
+                            self.put(other, free);
+                        }
+                        break;
+                    }
+                    let Some(&next) = holders.iter().find(|h| self.keys.contains_key(h.id()))
+                    else {
+                        break;
+                    };
+                    free = next.default_key();
                 }
             }
         }
@@ -583,7 +602,9 @@ pub fn fill(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// The four panning keys as one: "Arrows" while they are the arrow keys.
+/// The panning keys as one: the four letters while all are free, as this
+/// keyboard prints them, then the pan actions' own keys ("Arrows" while they
+/// are the arrow keys).
 fn pan_label() -> String {
     let all = [
         Action::PanUp,
@@ -592,11 +613,20 @@ fn pan_label() -> String {
         Action::PanRight,
     ];
     let shown = all.map(label);
-    if shown == ["Up", "Left", "Down", "Right"] {
-        "WASD or arrows".into()
+    let own = if shown == ["Up", "Left", "Down", "Right"] {
+        "Arrows".into()
     } else {
         shown.join(" ")
-    }
+    };
+    SHOWN.with(|s| {
+        let b = s.borrow();
+        if PAN_LETTERS.iter().all(|p| b.pan_for(p.0).is_some()) {
+            let letters: String = PAN_LETTERS.iter().map(|p| b.key_label(p.0)).collect();
+            format!("{letters} or {}", own.to_lowercase())
+        } else {
+            own
+        }
+    })
 }
 
 #[cfg(test)]
@@ -725,6 +755,12 @@ mod tests {
         assert_eq!(b.translate("KeyW", plain), Some("KeyQ"));
         assert_eq!(b.translate("KeyQ", plain), Some("KeyT"));
         assert_eq!(b.translate("KeyS", plain), Some("ArrowDown"));
+        // Swapped with the Scroll or Ride by hand: Hold and Run still land on
+        // a key of their own, the one the other left in turn.
+        let b = read(r#"(keys: {"Slot1": "KeyH", "Scroll": "KeyQ"})"#);
+        assert_eq!(b.key(Action::Slot6), "Slash");
+        let b = read(r#"(keys: {"Slot1": "KeyY", "Ride": "KeyQ"})"#);
+        assert_eq!(b.key(Action::Slot7), "Semicolon");
     }
 
     #[test]

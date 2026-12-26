@@ -18,7 +18,7 @@ pub(super) const LABELS: [&str; GRID_SLOTS] = [
     "Advance",
     "Hold",
     "Run",
-    // F: free since a hero's ultimate went on S (its key is R's twin).
+    // F: free since a hero's ultimate went on H (its key is R's twin).
     "",
     "Brace",
     "Torches",

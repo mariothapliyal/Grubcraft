@@ -25,11 +25,11 @@ use crate::{Running, buildings, from_fx_vec, fx_vec, sounds};
 
 /// A worker's Build button: F, the special slot.
 pub const SLOT_BUILD: usize = 7;
-/// A worker's Clear button (S): fell the woods and grub out scrub.
+/// A worker's Clear button (H): fell the woods and grub out scrub.
 const SLOT_CLEAR: usize = 5;
-/// A worker's Expand button (D): lay a new main building.
+/// A worker's Expand button (Y): lay a new main building.
 const SLOT_EXPAND: usize = 6;
-/// A worker's Work plans button (A): build the walls your side has planned.
+/// A worker's Work plans button (G): build the walls your side has planned.
 const SLOT_WORK_PLANS: usize = 4;
 /// A worker's Fell in button (Z), for a faction that fells: clear bank
 /// woods into the river.

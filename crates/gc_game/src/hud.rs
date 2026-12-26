@@ -59,13 +59,13 @@ pub fn move_order(p: Vec2) -> GroupOrder {
 /// Slots of the command grid, row by row (docs/08-ui-ux.md#screen-layout-1080p-reference).
 pub const SLOT_MOVE: usize = 0;
 pub const SLOT_ATTACK: usize = 1;
-/// Advance (A): attack-move. Shares its slot with a hero's first ability,
+/// Advance (G): attack-move. Shares its slot with a hero's first ability,
 /// which wins while a hero is shown.
 pub const SLOT_ADVANCE: usize = 4;
 /// Burn (E): set the woods beside each selected regiment alight.
 pub const SLOT_BURN: usize = 2;
-/// Hold (S): stand fast, sharing its slot with a hero's ultimate, which
-/// wins while a hero is shown; and Run (D).
+/// Hold (H): stand fast, sharing its slot with a hero's ultimate, which
+/// wins while a hero is shown; and Run (Y).
 pub const SLOT_HOLD: usize = 5;
 pub const SLOT_RUN: usize = 6;
 pub const SLOT_FORMATION: usize = 3;

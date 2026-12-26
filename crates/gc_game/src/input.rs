@@ -376,10 +376,10 @@ impl ApplicationHandler for App {
                         return;
                     }
                     match code {
-                        KeyCode::ArrowUp => r.input.arrows[0] = down,
-                        KeyCode::ArrowDown => r.input.arrows[1] = down,
-                        KeyCode::ArrowLeft => r.input.arrows[2] = down,
-                        KeyCode::ArrowRight => r.input.arrows[3] = down,
+                        KeyCode::ArrowUp if !event.repeat => r.input.arrows[0] = down,
+                        KeyCode::ArrowDown if !event.repeat => r.input.arrows[1] = down,
+                        KeyCode::ArrowLeft if !event.repeat => r.input.arrows[2] = down,
+                        KeyCode::ArrowRight if !event.repeat => r.input.arrows[3] = down,
                         KeyCode::Comma => r.input.turn[0] = down && !r.input.command,
                         KeyCode::Period => r.input.turn[1] = down && !r.input.command,
                         KeyCode::Home if down => r.camera_mut().reset_rotation(),
@@ -490,7 +490,7 @@ impl ApplicationHandler for App {
                         }
                         KeyCode::Space if grid_key => r.jump_to_alert(),
                         // F1 finds an idle worker while there is one to find,
-                        // and otherwise opens the Marshal's Scroll (like H).
+                        // and otherwise opens the Marshal's Scroll (like /).
                         KeyCode::F1 if down && !event.repeat => r.f1_key(),
                         KeyCode::F9 if down && !event.repeat => {
                             r.atmosphere.next_preset();
@@ -1019,9 +1019,6 @@ impl Running {
             return;
         }
         self.menu_open = true;
-        // The menu takes the key releases, so nothing stays held for after.
-        self.input.arrows = [false; 4];
-        self.input.turn = [false; 2];
         // The menu takes the screen; the report can be opened again after.
         self.post_game = None;
         self.close_war_scroll();

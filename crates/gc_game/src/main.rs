@@ -42,7 +42,7 @@
 //! Conquest, your stores. The bottom bar has a minimap (click or drag to move the camera, right-click
 //! to send the selection there) and an army tray of regiment cards (click to
 //! select, Shift-click to toggle, double-click to centre). The command grid
-//! has Q (move), W (attack; on open ground it advances) and A (advance), each
+//! has Q (move), T (attack; on open ground it advances) and G (advance), each
 //! followed by a left-click, and R (formation). Hold Shift on a right-click
 //! (or the click after Q, T or G) to queue the order after the ones a
 //! regiment already has, up to four; an order without Shift replaces them.
@@ -69,7 +69,7 @@
 //! but they see further and can't be ambushed. Banners show morale: blinking amber is wavering,
 //! white is routing (no orders until it rallies), grey is shattered.
 //! Regiments find their own way around cliffs and deep water; a selected
-//! regiment's route shows as a dotted line, and G shows the ground no
+//! regiment's route shows as a dotted line, and \ shows the ground no
 //! regiment can cross.
 //! Woods and tall grass hide regiments (docs/20-ambushes.md): enemies your
 //! side can't see aren't drawn, yours that the enemy can't see carry a
@@ -652,7 +652,7 @@ const ROUTE_DOT_SPACING: f32 = 1.2;
 const ROUTE_DOT: [f32; 3] = [0.22, 0.04, 0.22];
 const ROUTE_END: [f32; 3] = [0.7, 0.05, 0.7];
 const MAX_ROUTE_DOTS: usize = 400;
-/// Colour of ground no regiment can cross, when shown (G).
+/// Colour of ground no regiment can cross, when shown (\).
 const BLOCKED_COLOR: [u8; 4] = [70, 16, 22, 0];
 const BLOCKED_MARK: [f32; 3] = [0.3, 0.04, 0.3];
 /// Raised a little so steep ground doesn't hide it.
@@ -1046,7 +1046,7 @@ struct Running {
     graphics_told: Option<(gc_ui::settings::GraphicsPreset, u8, bool, bool)>,
     /// Whether the AI lens is showing (L).
     lens: bool,
-    /// Marks over ground no regiment can cross, and whether to show them (G).
+    /// Marks over ground no regiment can cross, and whether to show them (\).
     blocked_marks: Vec<BoxInstance>,
     /// The occluders of the renderer's contact field, kept between fills.
     occluders: Vec<gc_render::Occluder>,
@@ -1239,7 +1239,7 @@ struct Sandbox {
     /// from one placing to the next).
     building_turn: u8,
     building: BuildingId,
-    /// What the panel shows: its own text, the stats panel (T) or the
+    /// What the panel shows: its own text, the stats panel (') or the
     /// credits (C).
     page: SandboxPage,
     /// The row chosen on the stats panel, kept from one opening to the next.
