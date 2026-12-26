@@ -663,7 +663,7 @@ pub const SHIPPED_CONQUEST_MAPS: usize = 2;
 
 /// Whether Conquest or Siege map `choice` is made from the map seed and
 /// size (not a shipped map nor a story map, which keep their own).
-fn made_map(choice: usize) -> bool {
+pub(crate) fn made_map(choice: usize) -> bool {
     (SHIPPED_CONQUEST_MAPS..FIRST_STORY_MAP).contains(&choice)
 }
 
@@ -696,8 +696,8 @@ pub fn maps_for(mode: GameMode) -> &'static [&'static str] {
 /// measurements. The menu starts each match on a [`fresh_map_seed`].
 pub const DEFAULT_MAP_SEED: u64 = 0x6772_7562;
 
-/// A new map seed, for each new match and the "New map" buttons. Each `RandomState` gets
-/// fresh random keys from the standard library, so every press differs. It
+/// A new map seed, for each new match and the "New map" buttons. Each
+/// `RandomState` gets fresh random keys from the standard library, so every press differs. It
 /// is not secret and the simulation never sees it, which is why gc_ui needs
 /// no random number crate.
 pub fn fresh_map_seed() -> u64 {

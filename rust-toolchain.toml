@@ -3,7 +3,7 @@
 # release binary on its own. To move to a newer Rust, change `channel`,
 # fix what the new clippy says, and merge that as its own change.
 # `rust-version` in Cargo.toml is the oldest Rust that must still compile;
-# the CI `msrv` job checks it.
+# CI's "Oldest supported Rust" step checks it.
 [toolchain]
 channel = "1.97.0"
 profile = "minimal"

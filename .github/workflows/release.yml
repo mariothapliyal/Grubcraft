@@ -57,7 +57,7 @@ jobs:
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/latest.yml/runs?head_sha=$GITHUB_SHA" --jq '.workflow_runs[].id') || runs=
           for run in $runs; do
             ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '
-              [.jobs[] | select((.name | startswith("CI / ")) and (.name | test("macOS|Rules numbers") | not))]
+              [.jobs[] | select((.name | startswith("CI / ")) and (.name | test("macOS") | not))]
               | length > 0 and all(.conclusion == "success")') || ok=false
             if [ "$ok" = true ]; then passed=true; fi
           done
