@@ -25,7 +25,7 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 |---|---|
 | `lib.rs` | `Renderer` (owner of everything), `Globals` uniform, `Cull`, `RenderOptions`, `RenderStats`, terrain chunks and their levels, render targets, the kept shadow map, the order of the passes |
 | `soldiers.rs` | `SoldiersGpu` and `ModelGpu`: model upload (`level_vertices`), the per-frame plan (`prepare`), jobs, the pose and skin dispatches, soldier pipelines, contact patches, vertex and bone budgets |
-| `soldiers_ultra.rs` | Ultra's 512 px detail classes, per-unit class maps, its own textured pipeline |
+| `soldiers_ultra.rs` | Ultra's 512 px detail classes, its own textured pipeline |
 | `scenery.rs` | Instanced trees, rocks and grass. `Part` picks which batches a pass draws |
 | `scenery_ultra.rs` | Ultra bark, leaf and stone kits, spliced into `scenery.wgsl` |
 | `ground_ultra.rs` | Ultra ground and cliff texture arrays, spliced over `ground_material` |

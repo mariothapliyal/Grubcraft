@@ -182,24 +182,21 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 - `model.rs`, `material.rs` (map sizes, seasons, glass: [52](../52-model-deliveries.md)), `anim.rs`, `scenery.rs`, `detail.rs`, `ground.rs`: typed views over packs. `manifest.rs` reads the art lists.
 - Everything borrows for a lifetime `'a`. Only the loaders in `gc_game` (`models.rs`, `scenery.rs`, `data.rs`,
   `sounds.rs`) and a few PNGs in `gc_render` say `'static`.
-- `gc_art` embeds the art. Its functions (`models()`, `scenery()`, `sounds()` ...) give each file's bytes, aligned
+- `gc_art` embeds the art. Its functions (`detail()`, `scenery()`, `sounds()` ...) give each file's bytes, aligned
   to 16. The assembler puts the files in the executable (`.incbin`), so the compiler never sees them: with
   `include_bytes!` a release build of the game took 10.5 GB of memory and 7 minutes, and now takes 2 GB and 4.
 
 | Pack | MB | Made by |
 |---|---|---|
-| `assets/models.pak` | 88.8 | `gc_artbake` |
-| `assets/buildings/*.pak` (12) | 231.2 | `gc_artbake` |
 | `assets/terrain-ultra.pak` | 36.4 | `gc_artbake` |
 | `assets/scenery-ultra.pak` | 19.6 | `gc_artbake` |
-| `assets/detail-ultra.pak`, `detail.pak` | 14.1, 2.6 | `gc_artbake` |
+| `assets/detail-ultra.pak`, `detail.pak` | 10.5, 2.6 | `gc_artbake` |
 | `assets/scenery.pak` | 1.2 | `gc_scenebake` |
 | `assets/audio/sounds.gcsnd` | 3.3 | `gc_sfx` |
 | `assets/portraits.png` (with `.txt`, the name of each cell) | 1.8 | an earlier baker, from the older models |
 
 Packs are committed, uncompressed, and must match a fresh bake (the CI job "Packs"). `gc_game/build.rs` bakes
-`data/` into `grubcraft.pak`, and `gc_art/build.rs` joins the model packs into one 320 MB `models.pak`, only when one
-of them has changed.
+`data/` into `grubcraft.pak`.
 
 `gc_artbake` bakes the model packs, which are not in git ([52](../52-model-deliveries.md)). `gc_artbake --table --out PACK`
 prints every model's triangles and vertices by level.

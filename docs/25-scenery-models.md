@@ -107,7 +107,7 @@ The Grubfolk's villages, towns and bazaar are dressed with seven models ([34 · 
 
 ## The Titan's Heart
 
-The thing a Conquest match is fought over stands at the centre of the map: a half-buried heart of muscle and crusted stone inside a ring of old ribs, thick vessels running into a low collar of broken ground (about 3.5 tiles across, 4.4 high). It is built from code in Blender (`design/landmarks/source/heart.py`), baked into `assets/buildings/landmarks.pak` (`assets-src/buildings/landmarks.ron`, one model with a team mask and four levels of detail) and drawn by `gc_game::heart`. It is drawing only: nothing collides with it.
+The thing a Conquest match is fought over stands at the centre of the map: a half-buried heart of muscle and crusted stone inside a ring of old ribs, thick vessels running into a low collar of broken ground (about 3.5 tiles across, 4.4 high). It is built from code in Blender (`design/landmarks/source/heart.py`), and baked (`assets-src/buildings/landmarks.ron`, one model with a team mask and four levels of detail) and drawn by `gc_game::heart`. It is drawing only: nothing collides with it.
 
 | State | Veins | Beat |
 |---|---|---|

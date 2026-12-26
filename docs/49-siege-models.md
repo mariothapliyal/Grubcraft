@@ -72,7 +72,7 @@ When the Siege rules add the units to `data/`, the same check should read their 
 
 ## Where things live
 
-- **Pack configs:** `assets-src/buildings/siege-kit.ron` and `siege-ramps.ron`, generated from the modellers' deliveries by `design/siege-kit/gen_ron.py`; packs `assets/buildings/siege-kit.pak` (33 MB) and `siege-ramps.pak` (12 MB), joined into the model pack by the build script like every `assets/buildings/*.pak`. A separate pack, because the soldier pack is near GitHub's 100 MB file limit.
+- **Pack configs:** `assets-src/buildings/siege-kit.ron` and `siege-ramps.ron`, generated from the modellers' deliveries by `design/siege-kit/gen_ron.py`; The engines and ramps drawn now are newer, in the packs beside the game ([52](52-model-deliveries.md)).
 - **Game-ready files:** the project's shared folder, `assets-src/grubcraft/siege/<faction>/<slug>/` (glb, five maps and a `facts.json` for each).
 - **Sources, scripts, Blender files and review renders:** `design/siege-kit/<faction>/` (`source/`, `blends/`, `review/`, `STATUS.md`); the brief is `design/siege-kit/BRIEF.md`. Unit models use each faction's roster toolchain (docs/22 to 24); the looks, chunks and ramp kits use the building and bridge-kit pipelines (docs/21).
 - **Names:** `gc_game::siege_kit` (test-only until the rules use the kit) lists the kit's names by faction.

@@ -1,16 +1,15 @@
 # Written by `cargo run -p gc_artbake --release -- --detail-ultra` beside detail-ultra.pak
 # and checked by `cargo run -p gc_artbake -- --detail-ultra --check` in CI. Do not edit by hand.
 # Hashes are XXH3-128. Sources marked "not in the repo" are the images
-# tools/ground_textures/prepare_detail_ultra.py, scripts/gen_detail.py --ultra and
-# tools/ground_textures/unit_classes.py write into the project's shared folder (detail-ultra/),
+# tools/ground_textures/prepare_detail_ultra.py and scripts/gen_detail.py --ultra write into the project's shared folder (detail-ultra/),
 # hashed by their decoded texels (another PNG encoder writes other bytes for the same picture);
 # CI cannot check them, so a change to one shows only in a re-bake.
 manifest = 1
-baker = gc_artbake detail-ultra 1
-schema = 2
-pack = 195ded391dcc575cfd25576645d6d4e8
-pack_bytes = 14090816
-source detail-ultra/materials.json = ae2c95813935c61c4e89ace2ef506fa4
+baker = gc_artbake detail-ultra 2
+schema = 3
+pack = 584e7199e4d5123b3bf1f7c132f1575c
+pack_bytes = 10486160
+source detail-ultra/materials.json = 291de04963245e8e114a8742826da3ce
 source shared:detail-ultra/classes.ron = 4a9c683e35ef5628e268552b014823d2 not in the repo
 source shared:detail-ultra/stone_d.png = 0254646a78d7b24ce1641493b58e800f not in the repo
 source shared:detail-ultra/stone_n.png = c6c35b53c1976bafbc3548cfc97cd1b8 not in the repo
@@ -42,58 +41,3 @@ source shared:detail-ultra/crystal_d.png = 14c5f07177f531460ca9e81c50086466 not 
 source shared:detail-ultra/crystal_n.png = d000c33e946f1646a406a7a1a325dee2 not in the repo
 source shared:detail-ultra/earth_d.png = 3e4022315ef453974af7c26c78818186 not in the repo
 source shared:detail-ultra/earth_n.png = 661439c79ddefe565e01d473b649d372 not in the repo
-source shared:detail-ultra/units/00.png = e7b9cddae024357f342b2e24152b1175 not in the repo
-source shared:detail-ultra/units/01.png = 4e552ba04ceb723c96b9f5d79acd3c77 not in the repo
-source shared:detail-ultra/units/02.png = 7f046b985990a8a2b00ceea9674a2029 not in the repo
-source shared:detail-ultra/units/03.png = 52f0d0e0a639edf5c2cbc0ffbe116a51 not in the repo
-source shared:detail-ultra/units/04.png = e3b9e0fc127bfe55e1b24fa1158a37ee not in the repo
-source shared:detail-ultra/units/05.png = ceabce2a698550671128c356b6172804 not in the repo
-source shared:detail-ultra/units/06.png = 45dca4a46e1eafe1fb1b2b1665f46d24 not in the repo
-source shared:detail-ultra/units/07.png = c18045e8af74aa064f31959af9dd9fa1 not in the repo
-source shared:detail-ultra/units/08.png = 47021757caa43e9474f8ebaf214852a6 not in the repo
-source shared:detail-ultra/units/09.png = 11ab7cdc605fc2ba2186c7dd12c8b4b5 not in the repo
-source shared:detail-ultra/units/10.png = d499088e3c3ffd2bbd8980d369a5c125 not in the repo
-source shared:detail-ultra/units/11.png = e8fa5195c52cd92015302fbc1064e550 not in the repo
-source shared:detail-ultra/units/12.png = 9bb7f04d4bea478f4be05941d10856e5 not in the repo
-source shared:detail-ultra/units/13.png = 77ec128f678e7443c9aa08a6502496ec not in the repo
-source shared:detail-ultra/units/14.png = b6e332d7798218c8b4bd9067afcdc269 not in the repo
-source shared:detail-ultra/units/15.png = c9c7c1f605cf9b3555d41aa0ad3e963e not in the repo
-source shared:detail-ultra/units/16.png = 55aede6283a478f2f786e048588d4d7c not in the repo
-source shared:detail-ultra/units/17.png = 38bb5fada7cf1640058275f0651432ea not in the repo
-source shared:detail-ultra/units/18.png = dd5a94b5cd06bcc7565cbf1625c74bcf not in the repo
-source shared:detail-ultra/units/19.png = a806cdccecaa084362cfebd36bdba886 not in the repo
-source shared:detail-ultra/units/20.png = 47fdeb736d801deec46656a586210469 not in the repo
-source shared:detail-ultra/units/21.png = 0c448941033fd6224dd82f0704da9e8a not in the repo
-source shared:detail-ultra/units/22.png = da5c8f9d308d36f8f7df2169754342d3 not in the repo
-source shared:detail-ultra/units/23.png = b572294b2265a87f8def2e42fa4b3da8 not in the repo
-source shared:detail-ultra/units/24.png = e38773a099152f75de2e21dde08305d6 not in the repo
-source shared:detail-ultra/units/25.png = 895f625530d12757e2ed9800eb1d09f5 not in the repo
-source shared:detail-ultra/units/26.png = 6ed362e10d57b1ed152761f6359f467a not in the repo
-source shared:detail-ultra/units/27.png = dcb548e9c57145e52e97c5de11fff158 not in the repo
-source shared:detail-ultra/units/28.png = f6a4b188e9cd7f82080db96725bfa3c7 not in the repo
-source shared:detail-ultra/units/29.png = 04cf8394e07a3be134a1edd206b3a80d not in the repo
-source shared:detail-ultra/units/30.png = 5681dd3e8c7cebf15ae4dfd7ed8da6be not in the repo
-source shared:detail-ultra/units/31.png = ed25e943819e1c9ac35d4f2d42b01e6b not in the repo
-source shared:detail-ultra/units/32.png = 41c0f282ed9b0aa5401f491319c9879d not in the repo
-source shared:detail-ultra/units/33.png = 3ac786cc72acfeb164d235c275d8cc3f not in the repo
-source shared:detail-ultra/units/34.png = b38bb782f0f7fb6d625da8ed9c4c69c2 not in the repo
-source shared:detail-ultra/units/35.png = d274e6023b7533a6fc847162f454d5c7 not in the repo
-source shared:detail-ultra/units/36.png = e21eabda0225e6d4d0a4ce738b683ecb not in the repo
-source shared:detail-ultra/units/37.png = 02de7fab518120ebc2a7806db766372a not in the repo
-source shared:detail-ultra/units/38.png = f5889aab7f27a8fa92eebdbf77f1bb84 not in the repo
-source shared:detail-ultra/units/39.png = 0a28f69b8de34178ff2b94882c410849 not in the repo
-source shared:detail-ultra/units/40.png = c50284d538797b7e7acab7d04626a392 not in the repo
-source shared:detail-ultra/units/41.png = 3377d8f128b2e0cf4c3c3b491003c3d0 not in the repo
-source shared:detail-ultra/units/42.png = f0f6cb0c9e41abcf55dc4f57aee4c54b not in the repo
-source shared:detail-ultra/units/43.png = 49413942877a5eebab9be5f1f2618d82 not in the repo
-source shared:detail-ultra/units/44.png = 55123d6b50a949b45bbfb9d2ba7ee4e6 not in the repo
-source shared:detail-ultra/units/45.png = 33797e3baeb52217113ae6e06ff58c88 not in the repo
-source shared:detail-ultra/units/46.png = fedf65346b2e97d591897b36bd9ead74 not in the repo
-source shared:detail-ultra/units/47.png = 37d66db7ffbfc229aba39cf334b5bcc4 not in the repo
-source shared:detail-ultra/units/48.png = 52ef043dff48cc466ac507e6ae6ba6b6 not in the repo
-source shared:detail-ultra/units/49.png = b5fdb5751d4b194dbf3f273ec2e214f5 not in the repo
-source shared:detail-ultra/units/50.png = 761477d14325f935a54436a6232b9853 not in the repo
-source shared:detail-ultra/units/51.png = f9cb551fb05b33994be7d9d7fdaa4f35 not in the repo
-source shared:detail-ultra/units/52.png = 73edf0624aac10d4ebeed8b25ba15b76 not in the repo
-source shared:detail-ultra/units/53.png = a37e540ca28c46389a98f2a4e85bbb4a not in the repo
-source shared:detail-ultra/units/54.png = 71f78eb1496c7dea9fc099352cefcbb9 not in the repo
