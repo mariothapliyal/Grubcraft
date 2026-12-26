@@ -16,6 +16,7 @@ mod baked;
 mod beyond;
 mod bridge_bend;
 mod budget;
+mod calm;
 mod contact;
 mod covered;
 mod debug_font;
@@ -728,9 +729,11 @@ struct TerrainGpu {
     /// The map's own water line, which `water_level` is raised from by a
     /// flood (the difference is the silt's cue, `Globals.ext.x`).
     map_water_level: f32,
-    /// One texel per tile: how much of the ground is in view (see
-    /// [`Renderer::set_fog`]).
+    /// Two bytes per tile: how much of the ground is in view (see
+    /// [`Renderer::set_fog`]), and what is calm there ([`calm`]).
     fog_map: wgpu::Texture,
+    /// What the fog map holds.
+    calm: calm::Calm,
     /// Whether the fog map holds anything but all-clear.
     fogged: bool,
     /// One RGBA texel per tile: where a faction's land has spread over the
@@ -758,6 +761,12 @@ struct TerrainGpu {
 }
 
 impl TerrainGpu {
+    /// The fog map as `calm` has it.
+    fn write_fog(&self, queue: &wgpu::Queue) {
+        let texels = bytemuck::cast_slice(&self.calm.texels);
+        Renderer::write_tile_map(queue, &self.fog_map, self.tiles, 2, texels);
+    }
+
     /// The ground's height at `xz` tiles, from the nearest height sample.
     fn ground_height(&self, xz: glam::Vec2) -> f32 {
         let h = self.heights.get(self.sample(xz)).copied().unwrap_or(0);
@@ -3052,13 +3061,14 @@ impl Renderer {
         let cliff_view = mask("cliff mask", &t.cliff);
         let occlusion_view = mask("ground occlusion", &t.occlusion);
         // All clear until `set_fog` says otherwise.
-        let fog_map = self.tile_map("fog of war", wgpu::TextureFormat::R8Unorm, tiles);
+        let fog_map = self.tile_map("fog of war", wgpu::TextureFormat::Rg8Unorm, tiles);
+        let calm = calm::Calm::new(tiles, &t.look.texels);
         Self::write_tile_map(
             &self.queue,
             &fog_map,
             tiles,
-            1,
-            &vec![255; (tiles * tiles) as usize],
+            2,
+            bytemuck::cast_slice(&calm.texels),
         );
         let fog_view = fog_map.create_view(&wgpu::TextureViewDescriptor::default());
         // Bare ground (all zero, as a new texture is) until `set_land`.
@@ -3184,6 +3194,7 @@ impl Renderer {
             water_level: t.water_level,
             map_water_level: t.water_level,
             fog_map,
+            calm,
             fogged: false,
             land_map,
             landed: false,
@@ -3497,14 +3508,12 @@ impl Renderer {
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
         match values {
-            Some(v) if v.len() == n => {
-                Self::write_tile_map(&self.queue, &terrain.fog_map, tiles, 1, v);
-            }
-            None if terrain.fogged => {
-                Self::write_tile_map(&self.queue, &terrain.fog_map, tiles, 1, &vec![255; n]);
-            }
+            Some(v) if v.len() == n => {}
+            None if terrain.fogged => {}
             _ => return,
         }
+        terrain.calm.set_fog(values);
+        terrain.write_fog(&self.queue);
         terrain.fogged = values.is_some();
     }
 
@@ -3563,6 +3572,9 @@ impl Renderer {
             }
             _ => return,
         }
+        let marks: &[[u8; 4]] = values.map_or(&[], bytemuck::cast_slice);
+        terrain.calm.set(calm::MARKS, marks);
+        terrain.write_fog(&self.queue);
         terrain.scarred = values.is_some();
         if let Some(k) = &mut self.kept_ground {
             k.marks

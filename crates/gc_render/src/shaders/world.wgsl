@@ -393,6 +393,29 @@ fn seen_at(xz: vec2<f32>) -> f32 {
     return textureSampleLevel(fog_map, soft_sampler, xz / size, 0.0).r;
 }
 
+// What is the same for tiles around a place (the bits of calm.rs): how much
+// of the ground is in view, its marks, its habitat. There, a lookup moved
+// aside by noise finds what one in place does, and the noise is left out.
+const CALM_FOG: u32 = 1u;
+const CALM_MARKS: u32 = 2u;
+const CALM_LOOK: u32 = 4u;
+
+struct Here {
+    // How much the tile is in view.
+    seen: f32,
+    calm: u32,
+}
+
+fn here_at(xz: vec2<f32>) -> Here {
+    let tile = fold_tile(vec2<i32>(floor(xz)), vec2<i32>(textureDimensions(fog_map)));
+    let texel = textureLoad(fog_map, tile, 0);
+    return Here(texel.r, u32(texel.g * 255.0 + 0.5));
+}
+
+fn is_calm(xz: vec2<f32>, what: u32) -> bool {
+    return (here_at(xz).calm & what) != 0u;
+}
+
 fn veil(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     // (Not over the air where the land ends, or its end would show.)
     return mix(out_of_play(shrouded(c, xz), xz), c, far_land(xz));
@@ -453,16 +476,23 @@ fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
 // colour. Clarity keeps the plain shroud: competitive readability first.
 fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let drift = vec2<f32>(g.misc.y * 0.03, -g.misc.y * 0.02);
-    var warp = 0.7 * (vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
-    if REAL {
-        // Its fog map is spread softer, so the edge can wander further: long
-        // tongues of mist in place of a circle's rim.
-        warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
+    let here = here_at(xz);
+    var seen = here.seen;
+    if (here.calm & CALM_FOG) == 0u {
+        var warp = 0.7 * (vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
+        if REAL {
+            // Its fog map is spread softer, so the edge can wander further:
+            // long tongues of mist in place of a circle's rim.
+            warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
+        }
+        seen = seen_at(xz + warp);
     }
-    let seen = seen_at(xz + warp);
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
-    let breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
+    var breath = 0.0;
+    if shroud > 0.0 {
+        breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
+    }
     // (Real shade is deep already: a shroud as dark over it would be black.)
     let least = select(0.1, 0.3, REAL);
     let dark = 1.0 - min((least + (1.0 - least) * seen) * (1.0 + breath), 1.0);
@@ -891,6 +921,15 @@ fn look_byte(tile: vec2<i32>) -> u32 {
 }
 fn look_on(xz: vec2<f32>) -> u32 {
     return look_byte(vec2<i32>(floor(xz)));
+}
+// Where the habitat at `xz` is looked up: a little aside, by noise, so that
+// its borders wander.
+fn look_aside(xz: vec2<f32>) -> vec2<f32> {
+    if is_calm(xz, CALM_LOOK) {
+        return xz;
+    }
+    return xz + (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
+        + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
 }
 // How much snow lies where a look byte is (0 bare to 1 a blanket): the
 // weather's, and on the Highland's high ground what it keeps whatever the
@@ -1896,9 +1935,7 @@ fn deep_bed(world: vec3<f32>, h0: f32) -> GroundMat {
     // is often one, and its dark patches show through the standard water's
     // 8%), as `ground_material` finds it, its detail left out.
     if g.quality.x < 0.5 && textureDimensions(ground_look).x > 1u {
-        let look_wobble = (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
-            + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
-        let pattern = look_on(xz + look_wobble) & 15u;
+        let pattern = look_on(look_aside(xz)) & 15u;
         if pattern > 0u {
             let hg = habitat_ground(pattern, xz, 1.0);
             albedo = mix(albedo, hg.albedo, hg.k * (1.0 - rock));
@@ -2183,9 +2220,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     var look_at = xz;
     var look = 0u;
     if has_look {
-        let look_wobble = (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
-            + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
-        look_at = xz + look_wobble;
+        look_at = look_aside(xz);
         look = look_on(look_at);
         let look_mult = textureSampleLevel(ground_look, soft_sampler, look_at / look_tiles, 0.0).rgb;
         grass = grass * look_mult * (255.0 / 128.0);
@@ -2299,7 +2334,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // worn tracks of bare dirt where armies have marched, turned earth where
     // trees were felled, scorch.
     var scar_uv = xz / f32(textureDimensions(scar_map).x);
-    if REAL {
+    if REAL && !is_calm(xz, CALM_MARKS) {
         // A mark is kept by the tile: looked up a little aside, by noise, its
         // edge wanders instead of running straight from tile to tile.
         let aside = vec2<f32>(vnoise(xz * 0.9), vnoise(xz * 0.9 + vec2<f32>(19.0, 7.0))) - 0.5;

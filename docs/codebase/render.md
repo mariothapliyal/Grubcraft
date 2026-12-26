@@ -34,6 +34,7 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `settle.rs` | `Settle` and `Use {None, Keep, Kept}`: when something may be kept between frames |
 | `covered.rs` | What the interface's opaque parts hide: the mask of the world pass, the composite's rectangles |
 | `kept_ground.rs` | The ground's material per pixel, kept while the camera is still |
+| `calm.rs` | Where fog, marks and habitat are the same for tiles around, so that the shaders leave the noise out |
 | `contact.rs` | 512 x 512 field of what stands near the ground, for soft darkening (High, Ultra) |
 | `trample.rs` | Lasting marks on the ground: a wrap-around 128-tile map, stamps, slow fading, a CPU ledger |
 | `ecology.rs`, `water_data.rs` | One texel a tile, worked out on the CPU at `set_terrain` |
