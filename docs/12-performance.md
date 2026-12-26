@@ -88,7 +88,7 @@ In the realistic look, which every build with art files draws ([docs/52](52-mode
 | Shadows of trees and bushes | from their simplest model | from their simplest model | full | full |
 | Texture sides | a quarter | half | full | full |
 
-Trees, bushes, rocks and buildings are never left out: units hide behind them and stop at them. Texture size (`RendererOptions::halve_maps`) is settled when the game starts, so changing it takes a restart; everything else follows the setting at once. High eased off by the governor draws what Balanced does, and Ultra past its last step what High does.
+Trees, bushes, rocks and buildings are never left out: units hide behind them and stop at them. Texture size (`RendererOptions::halve_maps`) is settled when the game starts, so changing it takes a restart; everything else follows the setting at once. High eased off by the governor draws what Balanced does, and Ultra past its last step what High does. Both the governor and the automatic resolution go by the time any of the frame's passes was at work on the GPU, never by the passes added up, which overlap on Apple's GPUs ([perf log](perf-log.md)); the log says when the governor changes what is off.
 
 Time for one frame, ms, of the software renderer (lavapipe, 1280x760, 13 frames, one run each, about 10% noise; read them against each other, they are not a Mac's), and the GPU memory with five packs loaded:
 
