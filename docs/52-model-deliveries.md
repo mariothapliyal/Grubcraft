@@ -40,7 +40,7 @@ It looks at the rest pose, not the clips, and cannot tell which way a model face
 
 ## The baker's settings
 
-In `assets-src/models.ron` or `assets-src/buildings/*.ron`:
+In a pack's config, `assets-src/revamp-packs/*.ron`:
 
 ```ron
 (
@@ -68,7 +68,7 @@ Models whose `textures` are word for word the same share one material, whatever 
 
 ## Memory
 
-A match holds only the families of models it has a use for ("How it works" below), but a late one may come to have most of them. The whole game is to run in 6 GB, and `gc_artbake` refuses, before it starts, to bake a pack that would bring the maps of all packs over what they take today and a little room: 210 MB for the packs in git, 1,700 MB for the revamp's in `assets/revamp`, which take 1,628 MB (`budget.rs`; a test holds the packs that are there to it). A new model that does not fit needs smaller maps, or the limit raised on purpose.
+A match holds only the families of models it has a use for ("How it works" below), but a late one may come to have most of them. The whole game is to run in 6 GB, and `gc_artbake` refuses, before it starts, to bake a pack that would bring the maps of all packs over what they take today and a little room: 1,700 MB for the packs in `assets/revamp`, which take 1,628 MB (`budget.rs`; a test holds the packs that are there to it). A new model that does not fit needs smaller maps, or the limit raised on purpose.
 
 | Side | One material of 3 layers | 235 of them |
 | --- | --- | --- |
@@ -96,7 +96,7 @@ Vertices are 549 MB of all four and indices 100 MB, so the meshes weigh on the c
 - Units that would be longer or wider than their room in a block at today's scale are drawn by a height of their own (`HEIGHTS` in `trial.py`: the Gnawer, Burrowers and Butting Grub). `tools/gc_artbake/mine_stages.py` cuts the Shard Mine's being-built looks from its finished model.
 - Collapse pieces that come as nodes of one file (`nodes`) become a model each, "Dojo Piece 1" and on, standing in its place in the building. A name is the building's first 15 letters and the number. Small parts are grouped with their neighbours, to 40 pieces at most.
 - The corrected fight library clips (`FIXED.md` beside them) are used on the units they were made for.
-- Models that share a skeleton must stay in one pack, as the Ember men do: their moves belong to the skeleton. Matched kills need not, since joining packs pairs them (`anim/halves`), so the baker only says which halves of a kill a pack lacks. Joining fails if the two halves differ in length or contact. A pack from before that table, as today's `models.pak` is, pairs only within itself: bake it again if one of its units is to share a kill with a unit in another pack.
+- Models that share a skeleton must stay in one pack, as the Ember men do: their moves belong to the skeleton. Matched kills need not, since joining packs pairs them (`anim/halves`), so the baker only says which halves of a kill a pack lacks. Joining fails if the two halves differ in length or contact.
 
 The packs are not committed.
 
@@ -112,7 +112,7 @@ The art was first released on 26 December 2026. A build that lists art files (`a
 
 ### While art is being made
 
-Put `.pak` files in `assets/revamp/` (git ignores it), or name another folder in `GRUBCRAFT_ART`. To try new packs, empty `assets/art.list` in your checkout (and don't commit that): the game then reads them as they are when it starts, with `GC_REAL=1` for the new look: no rebuild, nothing to compress.
+Put `.pak` files in `assets/revamp/` (git ignores it), or name another folder in `GRUBCRAFT_ART`. To try new packs, empty `assets/art.list` in your checkout (and don't commit that): the game then reads them as they are when it starts, with `GC_REAL=1` for the new look: no rebuild, nothing to compress. Those packs are then all the models the game has.
 
 ### Releasing art
 
@@ -134,7 +134,7 @@ Four packs do not join the soldiers and buildings (`gc_art::files::Apart`). With
 - **A family at a time**: the models that wear the same maps are a family (`gc_assets::families`): a building with its stages, pieces and rubble, or a unit. The renderer (`gc_render/src/families.rs`) reads a family from its file when something of it is first wanted, on threads of its own, unpacking only the frames it lies in, and copies it to the GPU a few MB a frame. The game asks ahead (`gc_game/src/art_ahead.rs`): what stands on the map or is being made, what the sides near the camera could put down, and the small things every match has. A frame that has a figure of a family that isn't there yet waits for it, so nothing is left out, and the log says so (`a frame waited`). What the last match had and the new one has no use for goes when the new one starts; until then both are held, for the player may call the new match off and go back. Each art file stays open from its first reading, so an update that puts other files in its place while a match is played takes nothing from it.
 - **Can't be read later**: a family that fails is tried twice more, on its own. If that fails too, its models are not drawn, the player is told to restart the game and the log names it (`art not drawn`, which fails `smoke-run.py`). The next match tries again.
 - **Missing or damaged**: the log names the file (`art file off`, which fails `smoke-run.py`), the main menu says so and offers Fetch them, or says how many when there are more than three. Without a pack of soldiers or buildings no match starts: the main menu says why and greys every way into one, and `--battle` and its like open the menu instead. The ground, plants, effect sheets and portraits have a built-in stand-in, so a match still starts without those.
-- **The older models**: the 502 models of `assets/models.pak` and `assets/buildings/*.pak` all have a newer one in the packs. The program neither holds nor reads them any more.
+- **The older models**: the first set, 502 models in 324 MB of packs, all had a newer one in these packs and were taken out of the repository in December 2026 (git history has them). Their configs, `assets-src/models.ron` and `assets-src/buildings/*.ron`, stay: the checks read the names, sizes and budgets, and `trial.py` the moves and clips.
 - **Updates**: a file's name has its hash, so an update fetches the names the install lacks and deletes those the new list has not ([docs/10](10-architecture.md), Updates). The split of models over packs should then stay as it is: `trial.py` moves models between packs when one is added, so commit the configs before the first release.
 - **Installs from before**: they know only the whole zip, so that is still made under its old name: about 1.1 GB with all four factions, under GitHub's 2 GB.
 
