@@ -391,20 +391,31 @@ fn every_new_match_is_on_new_land() {
     h.click("New map");
     let second = seed(&mut h);
     assert_ne!(second, first);
-    h.menu.draw_new_land();
+    h.menu.host.map_seed = 5;
+    let MenuAction::StartMatch(start) = action_of_click(&mut h, "Start") else {
+        panic!("a skirmish starts");
+    };
+    h.menu.set_in_match(true);
+    h.menu.battle_began(&start.settings);
     h.frame(UiInput::default());
     assert_ne!(seed(&mut h), second);
+    assert_eq!(h.menu.host.map_seed, 5, "a code typed in for hosting waits");
+    h.menu.host.map_seed = fresh_map_seed();
     // Hosting: neither the last lobby's land nor the default one, whether
     // the game was started again or not.
     h.click("Back");
+    assert!(h.has(&map_code(second)), "the land being played is told");
+    h.menu.set_in_match(false);
+    h.frame(UiInput::default());
     h.click("Play with friends");
     h.click_last("Host");
     let hosted = lobby_seed(&h);
+    let hosting = h.menu.net.lobby().unwrap().settings.clone();
     let again = Menu::new(LocalNetwork::new(), h.menu.settings.clone(), None, "0.1.0");
     assert_ne!(again.host.map_seed, hosted);
     h.click("Leave");
     assert_eq!(h.menu.host.map_seed, hosted, "a lobby left keeps its code");
-    h.menu.draw_new_land();
+    h.menu.battle_began(&hosting);
     assert_ne!(h.menu.host.map_seed, hosted);
 }
 

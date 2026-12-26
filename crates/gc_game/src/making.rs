@@ -23,7 +23,7 @@ use gc_sim::{Capacities, MatchSetup, PlayerCommand, PlayerId, UnitStats, World};
 use gc_ui::Network;
 use gc_ui::draw::MapPicture;
 use gc_ui::loading::{Along, Card, Seat};
-use gc_ui::lobby::{GameMode, MatchStart, SlotKind};
+use gc_ui::lobby::{GameMode, LobbySettings, MatchStart, SlotKind};
 use gc_ui::omens::{Omen, OmenSetting};
 use glam::Vec2;
 
@@ -553,8 +553,8 @@ pub(crate) struct Loading {
     /// Whether the main menu was open when it was asked for, to go back to
     /// if it comes to nothing.
     from_menu: bool,
-    /// Whether it is a new battle, which uses up the menu's map seed.
-    battle: bool,
+    /// The settings of a new battle, which uses up the menu's map seed.
+    battle: Option<LobbySettings>,
     /// What is done once it is on screen.
     then: fn(&mut Running),
 }
@@ -622,7 +622,10 @@ impl Running {
         let mut card = card(&brief.kind, colorblind);
         card.tip =
             load_tips::pick(brief.kind.start().map(|s| s.settings.mode), replays::now()).into();
-        let battle = matches!(brief.kind, MatchKind::Battle(_));
+        let battle = match &brief.kind {
+            MatchKind::Battle(start) => Some(start.settings.clone()),
+            _ => None,
+        };
         let news = Arc::new(News::default());
         let told = news.clone();
         let worker = spawn_named(Tag::Sim, "loading", move || make(brief, &told));
@@ -664,8 +667,8 @@ impl Running {
             Ok(made) => {
                 let began = Instant::now();
                 self.begin(made);
-                if loading.battle {
-                    self.menu.draw_new_land();
+                if let Some(settings) = &loading.battle {
+                    self.menu.battle_began(settings);
                 }
                 (loading.then)(self);
                 logln!(
@@ -822,7 +825,7 @@ mod tests {
     use crate::headless::Real;
     use crate::match_setup::Unfinished;
     use crate::unfinished::packed;
-    use gc_ui::lobby::{LobbySettings, Slot};
+    use gc_ui::lobby::Slot;
 
     /// Two computer players on the smallest ground of `mode`.
     fn start(mode: GameMode) -> MatchStart {

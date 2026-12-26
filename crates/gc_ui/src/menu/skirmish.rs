@@ -337,7 +337,8 @@ impl<N: Network> Menu<N> {
             // The land's code, to play it again or share it (Play with
             // friends takes one typed in).
             let note = if made_map(selected) {
-                format!("Map code {}. New land every match.", map_code(seed))
+                let size = settings_for(selected, players, seed).map_size.name();
+                format!("{size} size, map code {}", map_code(seed))
             } else {
                 "Destroy the enemy or hold the Titan's Heart.".to_string()
             };
