@@ -146,7 +146,7 @@ main after merges (the newest commit when several land together).
 
 | Runs | Checks |
 |---|---|
-| Every pull request (`ci.yml`) | formatting, clippy, rules numbers, `cargo test --workspace` (with the clearance check), golden replays, map check, the stress scenarios and the Conquest soak (seconds in release), one Warlord determinism test, Conquest AI-only games, benchmarks and instruction counts, pack manifests, the Windows app build, Windows and Linux smoke runs, the oldest Rust |
+| Every pull request (`ci.yml`) | formatting, clippy, rules numbers, `cargo test --workspace` (with the clearance check), golden replays, map check, the stress scenarios and the Conquest soak (seconds in release), one Warlord determinism test, Conquest AI-only games, benchmarks and instruction counts, pack manifests, the Windows app build, the Linux smoke run (and the Windows ones when drawing changed), the oldest Rust |
 | Main after merges (`latest.yml`) | all of the above again, plus the Mac tests and the Mac app build and smoke run |
 | A release tag (`release.yml`) | both zips built; the Linux and Windows checks only if the commit had not passed them; no Mac tests |
 | Once per batch of merges (`batch.yml`: every six hours when main has moved, or by hand from the Actions tab) | the balance runs: the 72-battle Warlord contest, the Field Battle and full-roster tables and Conquest balance (`balance-report`); the full map sweeps (`SWEEP=1 cargo test -p gc_mapcheck --test recipes`: every grown map at four seeds and every lobby map at every big size, where a PR checks a quarter); screenshots of a real battle against a General (`match-screenshots`) |

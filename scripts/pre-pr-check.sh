@@ -161,15 +161,12 @@ if ! $quick; then
   fi
 fi
 
-# The balance tournament (about 15 minutes), which a PR changing a file in
-# scripts/balance-paths runs in CI (.github/workflows/balance-gate.yml).
-# While the gate only reports (main is outside the band), it runs here only
-# with BALANCE=1, and fails on a pair outside the band with BALANCE_STRICT=1.
+# The balance tournament (about 15 minutes) runs in the batch (batch.yml), and
+# here only with BALANCE=1; it fails on a pair outside the band with
+# BALANCE_STRICT=1.
 if [ "${BALANCE:-}" = 1 ]; then
   step "Balance tournament"
   run cargo test --release -p gc_game balance_tournament -- --ignored --nocapture
-elif ! $quick && grep -qE -f <(grep -vE '^(#|\s*$)' scripts/balance-paths) <<<"$changed"; then
-  step "Balance tournament: skipped (report only for now; BALANCE=1 runs it, CI runs it on the PR)"
 fi
 
 # Quick runs save too, or nothing would after a Cargo.lock change. (It does

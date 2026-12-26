@@ -1,15 +1,15 @@
 name: Balance gate
 
 # The balance tournament (docs/29, "Automatic balance tournament";
-# crates/gc_game/src/balance_gate.rs) on pull requests that change unit
-# stats, rosters, combat or the economy (the paths in scripts/balance-paths)
-# or carry the `balance` label. It fails when a pair of factions is clearly
-# outside 40 to 60% on both seed sets, or a faction's first army is ready a
-# minute before everyone else's. A PR that means to move balance that far
-# says why in its description and adds the `balance-accepted` label: the
-# tournament still runs and reports, but no longer fails the PR. Until main
-# is inside the band it only reports (GATE below).
-# Every other PR leaves the tournament to the batch (batch.yml).
+# crates/gc_game/src/balance_gate.rs) on a pull request that carries the
+# `balance` label, and on no other: it takes half an hour or more, so the
+# batch (batch.yml) runs it for everything that has merged (2026-12-26). It
+# fails when a pair of factions is clearly outside 40 to 60% on both seed
+# sets, or a faction's first army is ready a minute before everyone else's. A
+# PR that means to move balance that far says why in its description and adds
+# the `balance-accepted` label: the tournament still runs and reports, but no
+# longer fails the PR. Until main is inside the band it only reports (GATE
+# below).
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -28,42 +28,14 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  decide:
-    name: Does this PR move balance?
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: check
-        env:
-          ACTION: ${{ github.event.action }}
-          LABEL: ${{ github.event.label.name }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
-        run: |
-          # A label added or taken off reruns this only for the two
-          # balance labels, not for sim-next and the like.
-          if { [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; } \
-             && [ "$LABEL" != balance ] && [ "$LABEL" != balance-accepted ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          # The checkout is the PR merged into main: its first parent is
-          # main, so this is what the PR itself changes.
-          changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -qE -f <(grep -vE '^(#|\s*$)' scripts/balance-paths) <<<"$changed" \
-             || [[ " $LABELS " == *" balance "* ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No balance files changed and no balance label: the batch runs the tournament."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-
   tournament:
     name: Balance tournament
-    needs: decide
-    if: needs.decide.outputs.run == 'true'
+    # Only with the `balance` label. A label added or taken off reruns this
+    # for the two balance labels only, not for sim-next and the like.
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'balance') &&
+      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      github.event.label.name == 'balance' || github.event.label.name == 'balance-accepted')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
