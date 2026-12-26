@@ -1,0 +1,51 @@
+name: Mac nap trial
+
+# For this branch only, never merged: does a Mac slow the game when its window
+# is minimised, and does holding `Awake` stop it?
+on:
+  push:
+    branches: [claude/project-thread-59po8j-awake-trial]
+
+concurrency:
+  group: mac-nap
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/art
+      - run: cargo test -p gc_platform awake
+      - run: cargo build --release -p gc_game --bin grubcraft
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      - run: |
+          mkdir -p out
+          export GRUBCRAFT_NO_DIALOGS=1 GRUBCRAFT_SETTINGS=$PWD/out/settings.txt
+          for how in plain awake plain awake; do
+            echo "== $how" | tee -a out/nap.txt
+            GC_NAP=$how target/release/grubcraft --no-audio --battle recruit --quality battery > out/log.txt 2>&1 &
+            game=$!
+            for t in $(seq 1 26); do
+              sleep 5
+              echo "$((t * 5)) s: $(ps -o pri=,pcpu=,time= -p $game) $(grep -c minimised out/log.txt)" | tee -a out/nap.txt
+              if [ $((t % 8)) = 0 ]; then
+                (lsappinfo info -app $game; pmset -g assertions | grep -i grubcraft; taskinfo $game 2>/dev/null | grep -iE "app.?nap|suppress|policy|latency|throughput|role") >> out/more.txt 2>&1 || true
+              fi
+            done
+            kill $game; wait $game || true
+          done
+          tail -5 out/log.txt; cat out/more.txt | head -150
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nap
+          path: out
+          retention-days: 5

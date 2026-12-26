@@ -611,6 +611,16 @@ impl ApplicationHandler for App {
                     2 => r.memory_timeline.mark("frame 2"),
                     10 => r.memory_timeline.mark("frame 10"),
                     120 => r.memory_timeline.mark("frame 120"),
+                    // (A trial, never merged: play on with the window minimised.)
+                    200 => {
+                        if let Ok(how) = std::env::var("GC_NAP") {
+                            if how == "awake" {
+                                std::mem::forget(gc_platform::awake::Awake::hold("a trial"));
+                            }
+                            r.window.set_minimized(true);
+                            println!("minimised, {how}");
+                        }
+                    }
                     _ => {}
                 }
                 let limit = self.opts.as_ref().and_then(|o| o.frames);
