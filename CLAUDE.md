@@ -12,12 +12,12 @@
 - A PR's CI runs Linux and Windows only (except `update-rehearsal.yml`, on PRs
   that change how updates work).
   Windows' debug tests run on a PR only when it changes something of Windows'
-  own (the `scope` job in `ci.yml`); main always runs them. The Mac test and app jobs run on main
-  after the merge (the `Latest` workflow). A release waits for no Mac tests. After
-  merging, check the first `Latest` run that holds your commit without sitting waiting for it (set a reminder): a
-  red Mac job holds back the "latest" build and is yours to fix first. For a
-  change to Mac-only code, run them on the branch first: the `Release` workflow
-  by hand (it publishes nothing).
+  own (the `scope` job in `ci.yml`); main always runs them. After the merge, main builds the
+  Mac app and publishes the "latest" build (the `Latest` workflow) and runs the Mac tests on their own
+  (`Mac tests`). Neither "latest" nor a release waits for the Mac tests. After
+  merging, check the first `Latest` and `Mac tests` runs that hold your commit without sitting waiting for them
+  (set a reminder): a red one is yours to fix first, and one cancelled for want of a Mac is run again. For a
+  change to Mac-only code, run `Mac tests` on the branch first, by hand.
 - Golden replays in `replays/` must stay green. A change that alters how
   battles play out re-blesses them in the same PR, as `replays/README.md`
   describes.

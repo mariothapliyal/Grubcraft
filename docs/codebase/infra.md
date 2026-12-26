@@ -230,14 +230,15 @@ All are used by CI, docs or the build. None is dead.
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | PR, and called by the next two | lint, tests, goldens, benchmarks, map check, stress, app builds, smoke runs; the Mac jobs only when called, not on a PR; on a PR the Windows smoke runs only when it touches drawing, the Windows Vulkan run never, the Windows zips are built only when it touches drawing or Windows' own code, and the Windows debug tests only when it changes something of Windows' own (the `scope` job); Mac tests not for a release |
+| `ci.yml` | PR, and called by the next two | lint, tests, goldens, benchmarks, map check, stress, app builds, smoke runs; the Mac app only when called, not on a PR; on a PR the Windows smoke runs only when it touches drawing, the Windows Vulkan run never, the Windows zips are built only when it touches drawing or Windows' own code, and the Windows debug tests only when it changes something of Windows' own (the `scope` job) |
 | `latest.yml` | push to main | the whole of `ci.yml`, then replaces the `latest` release |
+| `mac-tests.yml` | push to main, or by hand on a branch | the debug and release tests on a Mac; no build or release waits for it |
 | `release.yml` | `v*` tag | builds the zips and publishes; tests only what the commit hasn't passed, never the Mac ones |
 | `batch.yml` | every six hours if main moved | balance runs, full map sweeps, real-match screenshots |
 | `balance-gate.yml` | PRs labelled `balance` | the balance tournament |
 | `deps.yml` | dependency changes, weekly | `cargo deny` |
 
-`latest.yml` publishes only when every CI job passes, so one flaky check stops a release.
+`latest.yml` publishes only when every job of `ci.yml` passes, so one flaky check stops it. The Mac tests are not among them.
 
 ## Making common changes
 

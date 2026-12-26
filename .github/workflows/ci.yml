@@ -1,12 +1,12 @@
 name: CI
 
 # Pull requests run the Linux and Windows jobs only: GitHub's Macs are few and
-# often busy (2026-12-26). The Mac jobs (test-mac and mac-app) run after merges
-# to main (latest.yml; only the newest when several land together). A release
-# (release.yml on a version tag) does not wait for Mac tests either: it builds
-# the Mac zip but runs no Mac test or smoke run, and skips the other tests when
-# they already passed on the tagged commit. To run everything on a branch,
-# Mac tests included: Actions, Release, Run workflow (publishes nothing).
+# often busy (2026-12-26). The Mac app (mac-app) is built after merges to main
+# (latest.yml; only the newest when several land together) and for a release
+# (release.yml on a version tag). The Mac tests are in mac-tests.yml, which
+# neither of those waits for. A release skips the other tests when they
+# already passed on the tagged commit. To run everything on a branch, Mac
+# tests included: Actions, Release, Run workflow (publishes nothing).
 on:
   # Docs-only PRs skip CI (a PR that also changes code still runs it).
   pull_request:
@@ -14,12 +14,12 @@ on:
   # Pushes to main run this through latest.yml, and version tags through
   # release.yml, so it has no push trigger of its own: that ran every merge
   # twice. The free plan runs only 5 macOS jobs at a time, and each run of
-  # this workflow takes 2, so doubled and outdated runs kept the release
+  # this workflow took 2, so doubled and outdated runs kept the release
   # build waiting for a Mac.
   workflow_call:
     inputs:
       release:
-        description: Building a release, so no Mac tests or Mac smoke runs
+        description: Building a release, so no Mac smoke runs
         type: boolean
         default: false
       skip-tests:
@@ -159,8 +159,8 @@ jobs:
     # debug tests and the release checks run side by side. On Linux the debug
     # tests are split in two (the game, and every other crate), and so are the
     # whole battles. Windows' debug tests are a job of their own below, which
-    # most pull requests leave to main. Mac machines are few and quick, so one
-    # runs the debug and release tests (test-mac below, not on pull requests).
+    # most pull requests leave to main. A Mac runs the debug and release tests
+    # after merges (mac-tests.yml: keep its steps in step with these).
     name: Test (${{ matrix.name }})
     if: ${{ !inputs.skip-tests }}
     strategy:
@@ -274,18 +274,6 @@ jobs:
       matrix:
         include:
           - { name: Windows x64, os: windows-latest, debug: true }
-    runs-on: ${{ matrix.os }}
-    steps: *test-steps
-
-  test-mac:
-    # Not on pull requests (see the top of this file). The same steps as
-    # `test`, so the two can't drift apart.
-    name: Test (${{ matrix.name }})
-    if: github.event_name != 'pull_request' && !inputs.release
-    strategy:
-      matrix:
-        include:
-          - { name: macOS arm64, os: macos-15, debug: true, release: true }
     runs-on: ${{ matrix.os }}
     steps: *test-steps
 

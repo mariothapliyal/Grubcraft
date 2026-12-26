@@ -1,7 +1,8 @@
 name: Latest
 
-# Every push to main runs the whole of CI, and when all of it passes, the zips
-# that CI built go on one rolling prerelease called "latest" on the Releases
+# Every push to main runs CI: the Linux and Windows checks, and the Mac and
+# Windows apps. When all of it passes (the Mac tests are a run of their own,
+# mac-tests.yml, and hold nothing back), the zips that CI built go on one rolling prerelease called "latest" on the Releases
 # page. Friends can always grab the newest Mac and Windows build there, and
 # the game's Update button installs it from there (build.txt says which
 # commit it is: docs/10-architecture.md, Updates). Each
