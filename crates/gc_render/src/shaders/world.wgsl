@@ -3425,27 +3425,25 @@ fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
 // vertices lie together, `skin_origin[instance] + vertex_index` being the
 // first (see `soldiers.rs`). Models painted in vertex colours draw with
 // `vs_soldier` and `fs_soldier`; textured ones with `vs_soldier_textured`
-// and `fs_soldier_textured`, which read three layers of the material array
-// (albedo and team mask, normal with occlusion and roughness, emitted light
-// with metalness).
+// and `fs_soldier_textured`, which read the three layers of the maps their
+// models wear (albedo and team mask, normal with occlusion and roughness,
+// emitted light with metalness): group 2, a family of models at a time
+// (`families.rs`).
 
 @group(1) @binding(0) var<storage, read> skin_pos: array<f32>;
-@group(1) @binding(1) var materials_srgb: texture_2d_array<f32>;
-@group(1) @binding(2) var materials_linear: texture_2d_array<f32>;
-@group(1) @binding(3) var material_sampler: sampler;
-// The bigger maps' arrays (1,024 and 2,048 texels a side), and for each
-// material where its layers start (`table_entry` in soldiers.rs).
-@group(1) @binding(18) var materials_1k_srgb: texture_2d_array<f32>;
-@group(1) @binding(19) var materials_1k_linear: texture_2d_array<f32>;
-@group(1) @binding(20) var materials_2k_srgb: texture_2d_array<f32>;
-@group(1) @binding(21) var materials_2k_linear: texture_2d_array<f32>;
-@group(1) @binding(22) var<uniform> material_table: array<vec4<u32>, 256>;
 @group(1) @binding(4) var<storage, read> skin_shade: array<u32>;
 @group(1) @binding(5) var<storage, read> skin_origin: array<u32>;
 // The shared surface detail: two layers (albedo and cavity, relief) per
 // class, repeating (`DetailClass` in gc_assets/src/detail.rs).
 @group(1) @binding(6) var detail_array: texture_2d_array<f32>;
 @group(1) @binding(7) var detail_sampler: sampler;
+
+// The maps of the models being drawn, as sRGB and as linear, and whether they
+// are of glass (x).
+@group(2) @binding(0) var maps_sampler: sampler;
+@group(2) @binding(1) var maps_srgb: texture_2d_array<f32>;
+@group(2) @binding(2) var maps_linear: texture_2d_array<f32>;
+@group(2) @binding(3) var<uniform> maps_are: vec4<u32>;
 
 // The skinning pass's own bindings, in the same group of its own pipeline.
 @group(1) @binding(8) var bones: texture_2d<f32>;
@@ -3546,19 +3544,16 @@ struct TexturedOut {
     // World-space tangent; w is the bitangent's handedness.
     @location(3) @interpolate(perspective, centroid) tangent: vec4<f32>,
     @location(4) @interpolate(perspective, centroid) uv: vec2<f32>,
-    // The material's first layer (bits 0 to 11) in its array (12 and 13), and
-    // the material itself (16 on).
-    @location(5) @interpolate(flat) maps: u32,
-    @location(6) @interpolate(flat) team_color: vec3<f32>,
+    @location(5) @interpolate(flat) team_color: vec3<f32>,
     // The soldier's tone, from -1 to 1 (0 leaves the model as painted).
-    @location(7) @interpolate(flat) tone: f32,
+    @location(6) @interpolate(flat) tone: f32,
     // The surface detail: two classes (bits 0 to 3 and 4 to 7), the share of
     // the second (8 to 11) and how finely it repeats (12 to 15).
-    @location(8) @interpolate(flat) detail: u32,
+    @location(7) @interpolate(flat) detail: u32,
 //#if high
     // The hem's two numbers at the vertex (`hem_at`): the height over his
     // feet and the water's depth there.
-    @location(9) @interpolate(perspective, centroid) hem: vec2<f32>,
+    @location(8) @interpolate(perspective, centroid) hem: vec2<f32>,
 //#endif
 };
 
@@ -3576,9 +3571,6 @@ fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3
     let lean = (1.0 - metal) * (1.0 - team) * (1.0 - smoothstep(0.10, 0.40, l));
     return mix(albedo, hue * (l * 1.4 + 0.022), 0.34 * lean) + 0.008 * lean;
 }
-
-// The bit of `TexturedOut.maps` a material of glass has (GLASS in the table).
-const GLASSY: u32 = 0x4000u;
 
 // A man of glass is stained by his side: his body and the light in it are its
 // colour in the main, its brightest facets the least, and dark enough for what
@@ -4606,7 +4598,7 @@ fn fs_ghost(in: SoldierOut, @builtin(front_facing) front: bool) -> @location(0) 
 
 @vertex
 fn vs_soldier_textured(v: SoldierIn) -> TexturedOut {
-    var out = textured(skinned(v), v.team_material, v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
+    var out = textured(skinned(v), v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
 //#if high
     out.hem = hem_at(out.world, v.lift);
 //#endif
@@ -4615,7 +4607,7 @@ fn vs_soldier_textured(v: SoldierIn) -> TexturedOut {
 
 @vertex
 fn vs_still_textured(v: StillIn) -> TexturedOut {
-    var out = textured(still_posed(v), v.team_material, v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
+    var out = textured(still_posed(v), v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
 //#if high
     out.hem = hem_at(out.world, v.lift);
 //#endif
@@ -4626,7 +4618,6 @@ fn vs_still_textured(v: StillIn) -> TexturedOut {
 // for the hem).
 fn textured(
     p: Posed,
-    team_material: vec2<u32>,
     tangent_w: vec2<f32>,
     vcolor: vec4<f32>,
     vuv: vec2<f32>,
@@ -4638,15 +4629,8 @@ fn textured(
     out.clip = p.clip;
     out.world = p.world;
     out.normal = p.normal;
-    // The tangent's fourth byte is the bitangent's sign, and short of full by
-    // the 255s of the material's number (`numbered` in soldiers.rs). A model
-    // without tangents has 0 there.
-    let past = select(127u - u32(round(abs(tangent_w.y) * 127.0)), 0u, tangent_w.y == 0.0);
     out.tangent = vec4<f32>(p.tangent, sign(tangent_w.y));
     out.uv = vuv;
-    let material = past * 255u + max(team_material.y, 1u) - 1u;
-    out.maps = (material_table[material >> 2u][material & 3u] & 0x3fffu) | (material << 16u);
-    out.maps |= (material_table[material >> 2u][material & 3u] >> 4u) & GLASSY;
     out.team_color = srgb_to_linear(team_color.rgb);
     out.tone = tone_of(team_color.a);
     out.detail = detail_classes.y | (u32(round(vcolor.a * 255.0)) << 8u);
@@ -4683,39 +4667,20 @@ fn detail_sample(cls: u32, duv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> De
     );
 }
 
-// A material's three layers at `uv`: colour and team, normal with occlusion
-// and roughness, emission with metal.
-struct MaterialMaps {
+// The three layers of the model's maps at `uv`: colour and team, normal with
+// occlusion and roughness, emission with metal.
+struct ModelMaps {
     a: vec4<f32>,
     b: vec4<f32>,
     e: vec4<f32>,
 };
 
-fn material_maps(maps: u32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> MaterialMaps {
-    let layer = i32(maps & 0xfffu);
-    switch (maps >> 12u) & 3u {
-        case 1u: {
-            return MaterialMaps(
-                textureSampleGrad(materials_1k_srgb, material_sampler, uv, layer, ddx, ddy),
-                textureSampleGrad(materials_1k_linear, material_sampler, uv, layer + 1, ddx, ddy),
-                textureSampleGrad(materials_1k_srgb, material_sampler, uv, layer + 2, ddx, ddy),
-            );
-        }
-        case 2u: {
-            return MaterialMaps(
-                textureSampleGrad(materials_2k_srgb, material_sampler, uv, layer, ddx, ddy),
-                textureSampleGrad(materials_2k_linear, material_sampler, uv, layer + 1, ddx, ddy),
-                textureSampleGrad(materials_2k_srgb, material_sampler, uv, layer + 2, ddx, ddy),
-            );
-        }
-        default: {
-            return MaterialMaps(
-                textureSampleGrad(materials_srgb, material_sampler, uv, layer, ddx, ddy),
-                textureSampleGrad(materials_linear, material_sampler, uv, layer + 1, ddx, ddy),
-                textureSampleGrad(materials_srgb, material_sampler, uv, layer + 2, ddx, ddy),
-            );
-        }
-    }
+fn model_maps(uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> ModelMaps {
+    return ModelMaps(
+        textureSampleGrad(maps_srgb, maps_sampler, uv, 0, ddx, ddy),
+        textureSampleGrad(maps_linear, maps_sampler, uv, 1, ddx, ddy),
+        textureSampleGrad(maps_srgb, maps_sampler, uv, 2, ddx, ddy),
+    );
 }
 
 struct SideWorn {
@@ -4724,16 +4689,16 @@ struct SideWorn {
 }
 
 // How the realistic look wears a side's colour: `albedo` and `shine` of a
-// surface whose material flags are `maps`. Men have a tone each, a siege
+// surface of the model being drawn. Men have a tone each, a siege
 // engine its own and a building none.
-fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, maps: u32, side: vec3<f32>, tone: f32, metal: f32, team: f32) -> SideWorn {
+fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, side: vec3<f32>, tone: f32, metal: f32, team: f32) -> SideWorn {
     if is_engine(tone) {
         return SideWorn(mix(engine_paint(albedo, side), albedo, team), shine);
     }
     if abs(tone) <= 0.004 {
         return SideWorn(weathered(albedo, metal), shine);
     }
-    if (maps & GLASSY) != 0u {
+    if maps_are.x != 0u {
         return SideWorn(side_glass(albedo, side, team), side_glass(shine, side, team));
     }
     return SideWorn(side_cloth(albedo, side, metal, team), shine);
@@ -4741,7 +4706,7 @@ fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, maps: u32, side: vec3<f32>, to
 
 @fragment
 fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
-    let maps = material_maps(in.maps, in.uv, dpdx(in.uv) * finer(), dpdy(in.uv) * finer());
+    let maps = model_maps(in.uv, dpdx(in.uv) * finer(), dpdy(in.uv) * finer());
     let a = maps.a;
     let b = maps.b;
     let e = maps.e;
@@ -4757,7 +4722,7 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     );
     var shine = e.rgb;
     if REAL {
-        let worn = side_worn(albedo, shine, in.maps, in.team_color, tone, e.a, a.a);
+        let worn = side_worn(albedo, shine, in.team_color, tone, e.a, a.a);
         albedo = worn.albedo;
         shine = worn.shine;
     }

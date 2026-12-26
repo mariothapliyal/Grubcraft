@@ -1,7 +1,6 @@
 //! The Ultra detail over buildings and soldiers on the GPU: the 512 px
 //! classes of `assets/detail-ultra.pak` as one BC7 array with an anisotropic
-//! sampler, the soldier materials' class maps as an R8 array, and a textured
-//! pipeline (`fs_soldier_textured_ultra`, `shaders/soldier_ultra.wgsl`) built
+//! sampler, and a textured pipeline (`fs_soldier_textured_ultra`, `shaders/soldier_ultra.wgsl`) built
 //! from the world shader's text with the Ultra entry point after it, in a
 //! module of its own. All of it is made only when the Graphics preset is
 //! Ultra (and the GPU reads BC7), so Battery, Balanced and High keep their
@@ -13,7 +12,6 @@ use gc_assets::detail::{CLASSES, ClassParams, Detail};
 use crate::detail::upload_bc7_layers;
 use crate::soldiers::{
     INSTANCE_ATTRIBUTES, MODEL_ATTRIBUTES, Parts, draw_group, kept_vertex_buffers,
-    models_layout_entries,
 };
 use crate::upload::Uploader;
 use crate::{Hdr, Target, rock};
@@ -58,16 +56,6 @@ fn class_table(params: &[ClassParams]) -> String {
     each("ud_jitter", &|p| p.jitter, "0.0");
     each("ud_var", &|p| p.vary, "0.0");
     each("ud_normal", &|p| p.normal, "1.0");
-    each("ud_unit_tiles", &|p| p.unit_tiles, "0.0");
-    // The least a unit's class repeats across its atlas: the shader's footprint
-    // fade with it is the widest one, made before the class map is read.
-    let least = params
-        .iter()
-        .map(|p| p.unit_tiles)
-        .filter(|&t| t > 0.0)
-        .fold(f32::INFINITY, f32::min);
-    let least = if least.is_finite() { least } else { 1.0 };
-    out.push_str(&format!("const UD_UNIT_MIN_TILES: f32 = {least:?};\n"));
     out
 }
 
@@ -87,26 +75,28 @@ pub(crate) fn shader_source(params: &[ClassParams]) -> Result<String, String> {
     Ok(rock::at_tier(&text, crate::Tier::Ultra))
 }
 
-/// The Ultra detail's textures, the group layout and the textured pipeline.
+/// The Ultra detail's textures and the textured pipeline.
 pub(crate) struct UltraSoldiers {
     pub pipeline: wgpu::RenderPipeline,
     /// The same from kept meshes.
     pub kept: wgpu::RenderPipeline,
-    pub layout: wgpu::BindGroupLayout,
+    models_layout: wgpu::BindGroupLayout,
     detail: wgpu::TextureView,
-    units: wgpu::TextureView,
     sampler: wgpu::Sampler,
     pub bytes: u64,
 }
 
 impl UltraSoldiers {
-    /// Upload `detail` and build the pipeline, when the GPU takes BC7 and
+    /// Upload `detail` and build the pipeline, in the layout the other
+    /// textured ones have (`layout`, whose second group is `models_layout`),
+    /// when the GPU takes BC7 and
     /// enough array layers; otherwise an error (Ultra then draws the Standard
     /// detail).
     pub fn new(
         up: &mut Uploader<'_>,
         detail: &Detail<'_>,
-        world_layout: &wgpu::BindGroupLayout,
+        layout: &wgpu::PipelineLayout,
+        models_layout: &wgpu::BindGroupLayout,
         hdr: Hdr,
     ) -> Result<UltraSoldiers, String> {
         let device = up.device;
@@ -117,9 +107,8 @@ impl UltraSoldiers {
             return Err("the GPU does not read BC7".into());
         }
         let layers = detail.layers();
-        let maps = detail.unit_maps().max(1);
         let limit = device.limits().max_texture_array_layers as usize;
-        if layers > limit || maps > limit {
+        if layers > limit {
             return Err("too few texture array layers".into());
         }
         if detail.layers_per_class != 2 {
@@ -144,64 +133,6 @@ impl UltraSoldiers {
             view_formats: &[],
         });
         upload_bc7_layers(up, &texture, detail.textures, side, mips);
-        let view = |t: &wgpu::Texture| {
-            t.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            })
-        };
-        // The class maps: a layer a soldier material, nearest-read by the
-        // shader; one empty layer where the pack has none.
-        let unit_side = if detail.unit_maps() == 0 {
-            1
-        } else {
-            detail.unit_side
-        };
-        let units = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("ultra unit class maps"),
-            size: wgpu::Extent3d {
-                width: unit_side,
-                height: unit_side,
-                depth_or_array_layers: maps as u32,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Uint,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let per_map = (unit_side * unit_side) as usize;
-        for layer in 0..maps {
-            let bytes: &[u8] = if detail.unit_maps() == 0 {
-                &[0]
-            } else {
-                &detail.unit_classes[layer * per_map..(layer + 1) * per_map]
-            };
-            up.texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &units,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: layer as u32,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(unit_side),
-                    rows_per_image: Some(unit_side),
-                },
-                wgpu::Extent3d {
-                    width: unit_side,
-                    height: unit_side,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("ultra surface detail"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -217,26 +148,6 @@ impl UltraSoldiers {
         // the uncaptured-error handler and leave the textured models undrawn:
         // with the scope it is an `Err`, and Ultra keeps the Standard detail.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut entries = models_layout_entries().to_vec();
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 17,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Uint,
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-                multisampled: false,
-            },
-            count: None,
-        });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("soldier models, Ultra"),
-            entries: &entries,
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("soldiers, Ultra"),
-            bind_group_layouts: &[Some(world_layout), Some(&layout)],
-            immediate_size: 0,
-        });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("world.wgsl, Ultra soldier detail"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -246,7 +157,7 @@ impl UltraSoldiers {
         let make = |label, vs, buffers: &[_]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(&pipeline_layout),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(vs),
@@ -294,29 +205,22 @@ impl UltraSoldiers {
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(format!("the Ultra soldier shader or pipeline failed: {e}"));
         }
-        let bytes = size_of_val(detail.textures) as u64 + (per_map * maps) as u64;
         Ok(UltraSoldiers {
             pipeline,
             kept,
-            layout,
-            detail: view(&texture),
-            units: view(&units),
+            models_layout: models_layout.clone(),
+            detail: texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            }),
             sampler,
-            bytes,
+            bytes: size_of_val(detail.textures) as u64,
         })
     }
 
-    /// The world pass's group for these models: theirs, this detail, and the
-    /// class maps.
+    /// The world pass's group for these models: theirs, and this detail.
     pub fn bind_group(&self, device: &wgpu::Device, m: &Parts<'_>) -> wgpu::BindGroup {
-        draw_group(
-            device,
-            &self.layout,
-            m,
-            &self.detail,
-            &self.sampler,
-            Some(&self.units),
-        )
+        draw_group(device, &self.models_layout, m, &self.detail, &self.sampler)
     }
 }
 
@@ -332,7 +236,6 @@ mod tests {
                 jitter: if k == 1 { 1.0 / 21.0 } else { 0.0 },
                 vary: 0.2,
                 normal: 1.0,
-                unit_tiles: 12.0,
                 ..Default::default()
             })
             .collect()
@@ -341,16 +244,8 @@ mod tests {
     #[test]
     fn the_class_table_has_a_case_for_every_class() {
         let t = class_table(&params());
-        assert_eq!(t.matches("case 15u:").count(), 7);
-        assert_eq!(t.matches("case 1u:").count(), 7);
-        assert!(t.contains("fn ud_unit_tiles("));
-        // The unit gate is the least of the classes' unit repeats.
-        let least = params()
-            .iter()
-            .map(|p| p.unit_tiles)
-            .filter(|&t| t > 0.0)
-            .fold(f32::INFINITY, f32::min);
-        assert!(t.contains(&format!("const UD_UNIT_MIN_TILES: f32 = {least:?};")));
+        assert_eq!(t.matches("case 15u:").count(), 6);
+        assert_eq!(t.matches("case 1u:").count(), 6);
     }
 
     #[test]
@@ -363,7 +258,6 @@ mod tests {
         for high in [false, true] {
             assert!(!rock::world_source_for(high).contains("fs_soldier_textured_ultra"));
         }
-        assert!(!include_str!("shaders/world.wgsl").contains("unit_classes"));
     }
 
     #[test]

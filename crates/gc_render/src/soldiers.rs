@@ -11,19 +11,18 @@
 //! model's own space, and drawn instanced from that kept mesh (`still.rs`).
 
 use std::mem::offset_of;
+use std::sync::Arc;
 
 use crate::budget::{self, Figure, Load};
-use crate::detail::{DetailGpu, upload_bc7_layers_from};
+use crate::detail::DetailGpu;
+use crate::families::{Families, Held, INDEX_BYTES, Loader, Made, Maker, Maps, State};
 use crate::still::{self, StillGpu};
 use crate::still_plan::{Casters, Order};
 use crate::upload::Uploader;
 use bytemuck::{Pod, Zeroable};
 use gc_assets::anim::{JointRecord, Role};
-use gc_assets::detail::{blocks_per_layer, mips_of};
-use gc_assets::material::{CUTOUT, GLASS, HALF_GLOW, MaterialRecord, SHADED};
-use gc_assets::model::{
-    BONE_TEXELS_PER_ROW, Block, LODS, MAX_MATERIALS, ModelRecord, ModelVertex, Models, TEXTURE_SIZE,
-};
+use gc_assets::model::{BONE_TEXELS_PER_ROW, LODS, ModelVertex, Models};
+use gc_platform::logln;
 
 /// The finest level of detail the shadow pass draws, and the finest a figure
 /// seen only by its shadow is posed at.
@@ -298,6 +297,17 @@ pub(crate) struct Level {
 }
 
 impl Level {
+    /// The same where its family's vertices and indices start at `at`.
+    fn moved(self, [vertices, indices]: [u32; 2]) -> Level {
+        let moved = |[first, len]: [u32; 2]| [first + indices, len];
+        Level {
+            first: self.first + vertices,
+            mesh: moved(self.mesh),
+            shadow_mesh: moved(self.shadow_mesh),
+            ..self
+        }
+    }
+
     /// First index and index count of the mesh a pass draws: the sun's
     /// shadow map its own, any other the world's.
     fn drawn(&self, shadow: bool) -> [u32; 2] {
@@ -306,26 +316,11 @@ impl Level {
 }
 
 /// Every model's levels laid out for the GPU.
-struct Levels {
-    vertices: Vec<ModelVertex>,
-    indices: Vec<u32>,
+pub(crate) struct Levels {
+    pub vertices: Vec<ModelVertex>,
+    pub indices: Vec<u16>,
     /// Per model, per level of detail.
-    models: Vec<[Level; LODS]>,
-}
-
-/// `v` of model `r` as the GPU holds it. A vertex names its material in a
-/// byte, too small for a joined pack's hundreds, so the 255s go in what the
-/// tangent's fourth byte falls short of full (`textured` in world.wgsl), which
-/// otherwise holds only the bitangent's sign.
-fn numbered(r: &ModelRecord, mut v: ModelVertex) -> ModelVertex {
-    if v.material == 0 || r.first_material == 0 {
-        return v;
-    }
-    let n = r.painted_with(&v) - 1;
-    v.material = (n % 255) as u8 + 1;
-    let full = i8::MAX - (n / 255) as i8;
-    v.tangent[3] = if v.tangent[3] < 0 { -full } else { full };
-    v
+    pub models: Vec<[Level; LODS]>,
 }
 
 /// The levels of a model that use a vertex (bit `n`, level `n`), in the order
@@ -386,7 +381,7 @@ fn share(use_: &[u8], shared: u8) -> Option<(Vec<Laid>, [[u32; 2]; LODS])> {
 /// and no others, lie together: a soldier drawn far away is posed in few. The
 /// levels of a model share vertices in the pack, and here too wherever they
 /// can: a level is copied out only where it would not lie together.
-fn level_vertices(m: &Models<'_>) -> Levels {
+pub(crate) fn level_vertices(m: &Models<'_>) -> Levels {
     let mut out = Levels {
         vertices: Vec::with_capacity(m.vertices.len()),
         indices: Vec::with_capacity(m.indices.len()),
@@ -429,11 +424,8 @@ fn level_vertices(m: &Models<'_>) -> Levels {
         let laid = shares.find_map(|shared| share(&used, shared));
         let (order, ranges) = laid.unwrap_or_default();
         let base = out.vertices.len() as u32;
-        (out.vertices).extend(
-            order
-                .iter()
-                .map(|&(_, i)| numbered(r, m.vertices[r.first_vertex as usize + usize::from(i)])),
-        );
+        let own = |&(_, i): &Laid| m.vertices[r.first_vertex as usize + usize::from(i)];
+        out.vertices.extend(order.iter().map(own));
         let mut at = vec![0; used.len()];
         out.models.push(std::array::from_fn(|lod| {
             let [first, len] = ranges[lod];
@@ -442,7 +434,7 @@ fn level_vertices(m: &Models<'_>) -> Levels {
                 .iter()
                 .enumerate()
             {
-                at[usize::from(*i)] = k as u32;
+                at[usize::from(*i)] = k as u16;
             }
             let mut add = |lod: usize| {
                 let start = out.indices.len() as u32;
@@ -475,7 +467,8 @@ struct Draw {
     /// The level of detail asked for (the contact shadows follow it).
     asked: usize,
     level: Level,
-    textured: bool,
+    /// The family whose maps it is drawn with, if it is textured.
+    maps: Option<u32>,
     shadowless: bool,
     on_screen: bool,
     figure: Figure,
@@ -491,9 +484,33 @@ struct KeptDraw {
     level: Level,
     /// Where the kept vertices start.
     at: u32,
-    textured: bool,
+    /// The family whose maps it is drawn with, if it is textured.
+    maps: Option<u32>,
     on_screen: bool,
     figure: Figure,
+}
+
+/// The maps a pass has bound.
+struct Worn<'a> {
+    models: &'a ModelGpu,
+    now: Option<u32>,
+}
+
+impl<'a> Worn<'a> {
+    fn new(models: &'a ModelGpu) -> Worn<'a> {
+        Worn { models, now: None }
+    }
+
+    /// Bind the maps of `family`, if there is one, unless they are.
+    fn put_on(&mut self, pass: &mut wgpu::RenderPass<'_>, family: Option<u32>) {
+        if let Some(maps) = family
+            .filter(|_| family != self.now)
+            .and_then(|f| self.models.maps(f))
+        {
+            pass.set_bind_group(2, &maps.group, &[]);
+            self.now = family;
+        }
+    }
 }
 
 /// Which figures a pass draws: all, those skinned this frame, or those drawn
@@ -519,7 +536,8 @@ pub(crate) struct Run {
     /// Instances uploaded for it, before any thinning.
     full: usize,
     levels: [Level; LODS],
-    textured: bool,
+    /// Its model's family, if it is textured.
+    maps: Option<u32>,
     bones: u32,
     fit: u32,
     shadowless: bool,
@@ -560,10 +578,18 @@ fn steady_key(s: &SoldierInstance) -> (u32, u32) {
 }
 
 pub(crate) struct ModelGpu {
-    /// Each level's vertices, as stored in the pack; read by the skinning
-    /// pass, and by the world pass for colour and texture coordinates.
-    pub vertices: wgpu::Buffer,
-    pub indices: wgpu::Buffer,
+    /// The vertices of each level of the families held, as stored in their
+    /// packs; read by the skinning pass, and by the world pass for colour and
+    /// texture coordinates.
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    /// How many of each are taken, from the first on.
+    taken: [u32; 2],
+    /// Each family's place, and what reads them.
+    families: Vec<State>,
+    loader: Loader,
+    /// Families a frame had to wait for.
+    pub late: u32,
     /// Per instance, where its skinned vertices start (see `prepare`).
     pub origins: wgpu::Buffer,
     /// What the skinning pass poses (`Jobs` in world.wgsl).
@@ -579,13 +605,11 @@ pub(crate) struct ModelGpu {
     palette_capacity: usize,
     /// What the bind groups hold besides buffers.
     bones: wgpu::TextureView,
-    materials: Materials,
-    sampler: wgpu::Sampler,
     detail: DetailGpu,
     /// For the shadow and world passes.
     pub bind_group: wgpu::BindGroup,
-    /// The world pass's own for the Ultra textured pipeline (the same
-    /// bindings, the Ultra detail and the class maps), while that is made.
+    /// The world pass's own for the Ultra textured pipeline (the same with
+    /// the Ultra detail), while that is made.
     pub ultra_group: Option<wgpu::BindGroup>,
     /// The other buffer of positions and the groups that use it, where two
     /// are written by turns (motion.rs).
@@ -593,7 +617,7 @@ pub(crate) struct ModelGpu {
     /// For the skinning pass.
     pub skin_group: wgpu::BindGroup,
     /// Per model, what the planner needs of it.
-    pub levels: Vec<ModelInfo>,
+    levels: Vec<ModelInfo>,
     /// Skeletons, joint poses and fixes (see [`anim_gpu`]).
     anim: wgpu::Buffer,
     /// The kept meshes of what stands still.
@@ -649,7 +673,10 @@ struct Positions {
 #[derive(Clone, Copy, Debug)]
 pub struct ModelInfo {
     pub levels: [Level; LODS],
-    /// Drawn with the textured pipeline.
+    /// Its family, which must be held for it to have any levels; None for one
+    /// that is never drawn.
+    pub family: Option<u32>,
+    /// Drawn with the textured pipeline and its family's maps.
     pub textured: bool,
     pub bones: u32,
     /// Where its fit starts in the anim buffer, 0 for a model posed from
@@ -658,16 +685,238 @@ pub struct ModelInfo {
 }
 
 impl ModelGpu {
-    /// Upload the maps of one of the packs the models were joined from
-    /// without them ([`Materials::put`]).
-    pub fn set_maps(
+    /// The maps of a family that is held and has any.
+    fn maps(&self, family: u32) -> Option<&Maps> {
+        match &self.families[family as usize] {
+            State::Held(held) => held.maps.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The families of `models` in the state `is`, each once.
+    fn families_of(
         &self,
+        models: impl Iterator<Item = usize>,
+        is: impl Fn(&State) -> bool,
+    ) -> Vec<usize> {
+        let mut out: Vec<usize> = models
+            .filter_map(|m| Some(self.levels.get(m)?.family? as usize))
+            .filter(|&f| is(&self.families[f]))
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Have the families of `models` read that are not here.
+    pub fn want(&mut self, models: impl Iterator<Item = usize>) {
+        let away = self.families_of(models, |s| matches!(s, State::Away));
+        if away.is_empty() {
+            return;
+        }
+        for &f in &away {
+            self.families[f] = State::Asked;
+        }
+        self.loader.ask(away);
+    }
+
+    /// Take in one family that has been read ahead, and all those the frame's
+    /// `batches` have figures of, waiting for them. Whether the shared buffers
+    /// were replaced ([`ModelGpu::take_in`]).
+    fn bring(
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        first: usize,
-        pack: &Models<'_>,
+        batches: &[SoldierBatch],
+    ) -> bool {
+        let mut made: Vec<Made> = self.loader.next().into_iter().collect();
+        let drawn = batches.iter().filter(|b| b.count > 0);
+        let drawn = drawn.map(|b| b.model as usize);
+        let mut late = self.families_of(drawn, |s| matches!(s, State::Away | State::Asked));
+        late.retain(|f| made.iter().all(|(there, _)| there != f));
+        if !late.is_empty() {
+            let from = std::time::Instant::now();
+            let away = |f: &usize| matches!(self.families[*f], State::Away);
+            self.loader.ask(late.iter().copied().filter(away));
+            let names: Vec<&str> = (late.iter())
+                .map(|&f| self.loader.source().name(f))
+                .collect();
+            let names = names.join(", ");
+            self.late += late.len() as u32;
+            made.extend(self.loader.now(late));
+            logln!(
+                "grubcraft: a frame waited {} ms for the art of {names}",
+                from.elapsed().as_millis()
+            );
+        }
+        !made.is_empty() && self.take_in(device, queue, made)
+    }
+
+    /// Let go of every family but those of `models`.
+    pub fn hold_only(&mut self, models: impl Iterator<Item = usize>) {
+        let kept = self.families_of(models, |s| matches!(s, State::Held(_) | State::Asked));
+        for f in self.loader.forget(|f| kept.binary_search(&f).is_ok()) {
+            self.families[f] = State::Away;
+        }
+        for (f, state) in self.families.iter_mut().enumerate() {
+            if matches!(state, State::Held(_)) && kept.binary_search(&f).is_err() {
+                *state = State::Away;
+                for &m in &self.loader.source().models()[f] {
+                    self.levels[m].levels = Default::default();
+                }
+            }
+        }
+    }
+
+    /// The vertices and indices of the families held.
+    fn live(&self) -> [u32; 2] {
+        let held = self.families.iter().filter_map(|s| match s {
+            State::Held(held) => Some(held.counts),
+            _ => None,
+        });
+        held.fold([0; 2], |[v, i], [vertices, indices]| {
+            [v + vertices, i + indices]
+        })
+    }
+
+    /// Put `made` in the shared buffers, which are replaced by bigger ones
+    /// when there is no room, and draw from them. Whether they were replaced:
+    /// the groups that hold them are then to be made again.
+    fn take_in(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, made: Vec<Made>) -> bool {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("models taken in"),
+        });
+        let mut ready = Vec::with_capacity(made.len());
+        for (family, made) in made {
+            match made {
+                Ok(r) => ready.push((family, r)),
+                Err(e) => {
+                    let name = self.loader.source().name(family);
+                    logln!("grubcraft: art not drawn: {name}: {e}");
+                    self.families[family] = State::Lost;
+                }
+            }
+        }
+        let new = ready.iter().fold([0; 2], |[v, i], (_, r)| {
+            let [vertices, indices] = r.counts();
+            [v + vertices, i + indices]
+        });
+        let room = [
+            (self.vertices.size() / VERTEX_BYTES) as u32,
+            (self.indices.size() / INDEX_BYTES) as u32,
+        ];
+        let full = (0..2).any(|k| self.taken[k] + new[k] > room[k]);
+        if full {
+            let live = self.live();
+            let need = [live[0] + new[0], live[1] + new[1]];
+            if let Err(e) = self.move_over(device, &mut encoder, need) {
+                logln!("grubcraft: art not drawn: {e}");
+                for (family, _) in ready {
+                    self.families[family] = State::Lost;
+                }
+                return false;
+            }
+        }
+        for (family, r) in ready {
+            let (at, counts) = (self.taken, r.counts());
+            r.copy(&mut encoder, [&self.vertices, &self.indices], at);
+            self.taken = [at[0] + counts[0], at[1] + counts[1]];
+            let held = Held {
+                at,
+                counts,
+                levels: r.levels,
+                maps: r.maps,
+            };
+            self.set_levels(family, &held);
+            self.families[family] = State::Held(held);
+        }
+        queue.submit([encoder.finish()]);
+        full
+    }
+
+    /// Where the models of `family`, `held`, are drawn from.
+    fn set_levels(&mut self, family: usize, held: &Held) {
+        for (&m, levels) in self.loader.source().models()[family]
+            .iter()
+            .zip(&held.levels)
+        {
+            self.levels[m].levels = levels.map(|l| l.moved(held.at));
+        }
+    }
+
+    /// Copy the families held, close together, into new shared buffers with
+    /// room for `need` vertices and indices and some more.
+    fn move_over(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        need: [u32; 2],
     ) -> Result<(), String> {
-        (self.materials).put(&mut Uploader::new(device, queue), first, pack)
+        let limits = device.limits();
+        let parts = vertex_bindings(&limits).len() as u64;
+        // The skinning pass's bindings must hold the vertices (see
+        // `vertex_split`), and the buffer itself must fit.
+        let most = (vertex_split(&limits, u64::MAX) * parts)
+            .min(limits.max_buffer_size / VERTEX_BYTES)
+            .min(u64::from(u32::MAX));
+        if u64::from(need[0]) > most {
+            return Err(format!(
+                "{} MB of model vertices, more than this GPU binds ({parts} times {} MB) or holds ({} MB)",
+                (u64::from(need[0]) * VERTEX_BYTES) >> 20,
+                limits.max_storage_buffer_binding_size >> 20,
+                limits.max_buffer_size >> 20
+            ));
+        }
+        let room = [0, 1].map(|k| {
+            let some_more = u64::from(need[k]) * 5 / 4;
+            some_more.next_multiple_of(ROOM_STEP).max(ROOM_START[k])
+        });
+        let new = shared_buffers(device, [room[0].min(most), room[1]]);
+        let mut taken = [0; 2];
+        for state in &mut self.families {
+            let State::Held(held) = state else { continue };
+            for (k, (from, each)) in [(&self.vertices, VERTEX_BYTES), (&self.indices, INDEX_BYTES)]
+                .into_iter()
+                .enumerate()
+            {
+                let bytes = u64::from(held.counts[k]) * each;
+                let (at, to) = (u64::from(held.at[k]) * each, u64::from(taken[k]) * each);
+                encoder.copy_buffer_to_buffer(from, at, &new[k], to, bytes);
+                held.at[k] = taken[k];
+                taken[k] += held.counts[k];
+            }
+        }
+        [self.vertices, self.indices] = new;
+        self.taken = taken;
+        self.split = vertex_split(&limits, self.vertices.size() / VERTEX_BYTES) as u32;
+        for f in 0..self.families.len() {
+            // (Out and back in, to be read while the levels are written.)
+            let state = std::mem::replace(&mut self.families[f], State::Away);
+            if let State::Held(held) = &state {
+                self.set_levels(f, held);
+            }
+            self.families[f] = state;
+        }
+        Ok(())
+    }
+
+    /// Make the groups that hold the shared buffers again.
+    fn rebind(&mut self, device: &wgpu::Device, soldiers: &SoldiersGpu) {
+        let skin = |pos: &wgpu::Buffer| {
+            let parts = Parts {
+                skin_pos: pos,
+                ..self.parts()
+            };
+            pose_group(device, soldiers, &parts)
+        };
+        let group = skin(&self.skin_pos);
+        let spare = self.spare.as_ref().map(|s| skin(&s.pos));
+        let still = (self.still).rebind(device, &soldiers.skin_layout, &self.parts());
+        self.skin_group = group;
+        if let (Some(s), Some(group)) = (&mut self.spare, spare) {
+            s.skin = group;
+        }
+        self.still.set_groups(still);
     }
 
     /// The shared vertices from the level's first on, which its indices
@@ -677,13 +926,29 @@ impl ModelGpu {
     }
 
     pub fn gpu_bytes(&self) -> u64 {
+        let maps = self.families.iter().map(|s| match s {
+            State::Held(held) => held.maps.as_ref().map_or(0, |m| m.bytes),
+            _ => 0,
+        });
         self.fixed_bytes
+            + self.vertices.size()
+            + self.indices.size()
+            + maps.sum::<u64>()
             + self.detail.gpu_bytes()
             + self.skin_pos.size()
             + self.spare.as_ref().map_or(0, |s| s.pos.size())
             + self.skin_shade.size()
             + self.palette.size()
             + self.still.gpu_bytes()
+    }
+
+    /// How many families are held, and how many there are.
+    pub fn families(&self) -> (usize, usize) {
+        let held = |s: &&State| matches!(s, State::Held(_));
+        (
+            self.families.iter().filter(held).count(),
+            self.families.len(),
+        )
     }
 
     /// Kept meshes, and the bytes they take.
@@ -722,8 +987,6 @@ impl ModelGpu {
             palette: &self.palette,
             anim: &self.anim,
             bones: &self.bones,
-            materials: &self.materials,
-            sampler: &self.sampler,
             detail: &self.detail.view,
             detail_sampler: &self.detail.sampler,
         }
@@ -886,6 +1149,38 @@ pub(crate) fn split_wide(world: &str, bindings: &[u32]) -> String {
     world.replacen(SET_VERTEX, &wide, 1)
 }
 
+/// The shared buffers' room is a multiple of this many vertices, or indices.
+const ROOM_STEP: u64 = 64 << 10;
+
+/// The room they start with: 64 MB of vertices, about what a match of two
+/// starts with, and three indices to each.
+const ROOM_START: [u64; 2] = [2 << 20, 6 << 20];
+
+/// The buffers every family's vertices, and indices, lie in, with room for
+/// `room` of each.
+fn shared_buffers(device: &wgpu::Device, room: [u64; 2]) -> [wgpu::Buffer; 2] {
+    let make = |label, size, usage| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size,
+            usage: usage | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        })
+    };
+    [
+        make(
+            "model vertices",
+            room[0] * VERTEX_BYTES,
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+        ),
+        make(
+            "model indices",
+            room[1] * INDEX_BYTES,
+            wgpu::BufferUsages::INDEX,
+        ),
+    ]
+}
+
 /// Bytes in one stored model vertex (`SetVertex` in world.wgsl).
 pub(crate) const VERTEX_BYTES: u64 = size_of::<ModelVertex>() as u64;
 // A split at a multiple of the offset alignment's worth of vertices is
@@ -935,62 +1230,30 @@ pub(crate) struct Parts<'a> {
     palette: &'a wgpu::Buffer,
     anim: &'a wgpu::Buffer,
     bones: &'a wgpu::TextureView,
-    materials: &'a Materials,
-    sampler: &'a wgpu::Sampler,
     detail: &'a wgpu::TextureView,
     detail_sampler: &'a wgpu::Sampler,
 }
 
 /// The world pass's group: the Standard one (`detail` the 256 px pack), or the
-/// Ultra one (its pack, its sampler, and the unit class maps as binding 17).
+/// Ultra one (its pack and its sampler).
 pub(crate) fn draw_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     m: &Parts<'_>,
     detail: &wgpu::TextureView,
     detail_sampler: &wgpu::Sampler,
-    units: Option<&wgpu::TextureView>,
 ) -> wgpu::BindGroup {
-    let mut entries = vec![
-        entry(0, m.skin_pos),
-        wgpu::BindGroupEntry {
-            binding: 3,
-            resource: wgpu::BindingResource::Sampler(m.sampler),
-        },
-        entry(4, m.skin_shade),
-        entry(5, m.origins),
-        wgpu::BindGroupEntry {
-            binding: 6,
-            resource: wgpu::BindingResource::TextureView(detail),
-        },
-        wgpu::BindGroupEntry {
-            binding: 7,
-            resource: wgpu::BindingResource::Sampler(detail_sampler),
-        },
-    ];
-    entries.push(entry(MATERIAL_TABLE, &m.materials.table));
-    for (bank, at) in m.materials.banks.iter().zip(BANK_BINDINGS) {
-        for (k, view) in [&bank.srgb, &bank.linear].into_iter().enumerate() {
-            entries.push(wgpu::BindGroupEntry {
-                binding: at + k as u32,
-                resource: wgpu::BindingResource::TextureView(view),
-            });
-        }
-    }
-    if let Some(units) = units {
-        entries.push(wgpu::BindGroupEntry {
-            binding: 17,
-            resource: wgpu::BindingResource::TextureView(units),
-        });
-    }
+    let resource = |binding, resource| wgpu::BindGroupEntry { binding, resource };
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(if units.is_some() {
-            "soldier models, Ultra"
-        } else {
-            "soldier models"
-        }),
+        label: Some("soldier models"),
         layout,
-        entries: &entries,
+        entries: &[
+            entry(0, m.skin_pos),
+            entry(4, m.skin_shade),
+            entry(5, m.origins),
+            resource(6, wgpu::BindingResource::TextureView(detail)),
+            resource(7, wgpu::BindingResource::Sampler(detail_sampler)),
+        ],
     })
 }
 
@@ -1006,9 +1269,13 @@ fn bind_groups(
         m,
         m.detail,
         m.detail_sampler,
-        None,
     );
-    let skin = skin_group(
+    (draw, pose_group(device, soldiers, m))
+}
+
+/// The skinning pass's group for the frame's figures.
+fn pose_group(device: &wgpu::Device, soldiers: &SoldiersGpu, m: &Parts<'_>) -> wgpu::BindGroup {
+    skin_group(
         device,
         &soldiers.skin_layout,
         m,
@@ -1019,8 +1286,7 @@ fn bind_groups(
             m.skin_shade,
             m.palette,
         ],
-    );
-    (draw, skin)
+    )
 }
 
 /// A group for the posing and skinning passes over `buffers`: the instances,
@@ -1054,9 +1320,12 @@ pub(crate) fn skin_group(
 }
 
 pub(crate) struct SoldiersGpu {
-    /// The pipelines' layout, for the ones made from the other shader text
-    /// (`other_pipelines`).
+    /// The pipelines' layout and the textured ones', for those made from the
+    /// other shader text (`other_pipelines`) and Ultra's.
     layout: wgpu::PipelineLayout,
+    pub textured_layout: wgpu::PipelineLayout,
+    /// The third group of the textured ones: a family's maps.
+    maps_layout: wgpu::BindGroupLayout,
     /// For models painted in vertex colours.
     pub pipeline: wgpu::RenderPipeline,
     pub textured_pipeline: wgpu::RenderPipeline,
@@ -1255,62 +1524,40 @@ fn soldier_pipeline(
     })
 }
 
-/// The bindings of the world pass's model group: the skinned positions, then
-/// the material array seen as sRGB (colour layers) and as linear (the normal
-/// layer), its sampler, the skinned normals and tangents, where each
-/// instance's skinned vertices start, and the shared surface detail array and
-/// its repeating sampler. The Ultra group adds one (`soldiers_ultra.rs`).
-pub(crate) fn models_layout_entries() -> [wgpu::BindGroupLayoutEntry; 13] {
-    let materials = |binding| wgpu::BindGroupLayoutEntry {
+/// The bindings of the world pass's model group: the skinned positions, their
+/// normals and tangents, where each instance's skinned vertices start, and the
+/// shared surface detail array and its repeating sampler.
+fn models_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        },
+        visibility,
+        ty,
         count: None,
     };
-    let storage = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::VERTEX,
-        ty: wgpu::BindingType::Buffer {
+    let storage = |binding| {
+        let ty = wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Storage { read_only: true },
             has_dynamic_offset: false,
             min_binding_size: None,
-        },
-        count: None,
+        };
+        entry(binding, wgpu::ShaderStages::VERTEX, ty)
     };
-    let sampler = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-        count: None,
+    let detail = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2Array,
+        multisampled: false,
     };
-    [
-        storage(0),
-        materials(1),
-        materials(2),
-        sampler(3),
-        storage(4),
-        storage(5),
-        materials(6),
-        sampler(7),
-        materials(BANK_BINDINGS[1]),
-        materials(BANK_BINDINGS[1] + 1),
-        materials(BANK_BINDINGS[2]),
-        materials(BANK_BINDINGS[2] + 1),
-        wgpu::BindGroupLayoutEntry {
-            binding: MATERIAL_TABLE,
-            visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        },
-    ]
+    let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("soldier models"),
+        entries: &[
+            storage(0),
+            storage(4),
+            storage(5),
+            entry(6, wgpu::ShaderStages::FRAGMENT, detail),
+            entry(7, wgpu::ShaderStages::FRAGMENT, sampler),
+        ],
+    })
 }
 
 pub(crate) fn make(
@@ -1331,10 +1578,8 @@ pub(crate) fn make(
         count: None,
     };
     let compute = wgpu::ShaderStages::COMPUTE;
-    let models_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("soldier models"),
-        entries: &models_layout_entries(),
-    });
+    let models_layout = models_layout(device);
+    let maps_layout = crate::families::maps_layout(device);
     let bindings = vertex_bindings(&device.limits());
     let mut entries = vec![
         wgpu::BindGroupLayoutEntry {
@@ -1372,6 +1617,11 @@ pub(crate) fn make(
         bind_group_layouts: &[Some(world_layout), Some(&models_layout)],
         immediate_size: 0,
     });
+    let textured_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("textured soldiers"),
+        bind_group_layouts: &[Some(world_layout), Some(&models_layout), Some(&maps_layout)],
+        immediate_size: 0,
+    });
     let skin_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("soldier skinning"),
         bind_group_layouts: &[Some(world_layout), Some(&skin_layout)],
@@ -1397,16 +1647,22 @@ pub(crate) fn make(
             device, &layout, shader, label, vs, target, cull_mode, buffers,
         )
     };
-    let buffers = vertex_buffers();
     // The low-poly packs model cloaks and blades as single faces; textured
     // models are built closed, so their back faces can be skipped.
-    let textured_pipeline = pipeline(
-        "textured soldiers",
-        "vs_soldier_textured",
-        crate::Target::Color(hdr, "fs_soldier_textured"),
-        Some(wgpu::Face::Back),
-        &buffers,
-    );
+    let textured = |label, vs, buffers: &[_]| {
+        soldier_pipeline(
+            device,
+            &textured_layout,
+            shader,
+            label,
+            vs,
+            crate::Target::Color(hdr, "fs_soldier_textured"),
+            Some(wgpu::Face::Back),
+            buffers,
+        )
+    };
+    let buffers = vertex_buffers();
+    let textured_pipeline = textured("textured soldiers", "vs_soldier_textured", &buffers);
     // The shadow map needs only the skinned positions, no vertex buffers.
     let shadow_pipeline = pipeline(
         "soldier shadows",
@@ -1416,13 +1672,8 @@ pub(crate) fn make(
         &[],
     );
     let kept_buffers = kept_vertex_buffers();
-    let kept_textured_pipeline = pipeline(
-        "kept textured soldiers",
-        "vs_still_textured",
-        crate::Target::Color(hdr, "fs_soldier_textured"),
-        Some(wgpu::Face::Back),
-        &kept_buffers,
-    );
+    let kept_textured_pipeline =
+        textured("kept textured soldiers", "vs_still_textured", &kept_buffers);
     let kept_pipeline = pipeline(
         "kept soldiers",
         "vs_still",
@@ -1514,6 +1765,8 @@ pub(crate) fn make(
     });
     SoldiersGpu {
         layout,
+        textured_layout,
+        maps_layout,
         pipeline,
         textured_pipeline,
         ghost_pipeline,
@@ -1563,10 +1816,10 @@ impl SoldiersGpu {
         hdr: crate::Hdr,
     ) -> SoldierPipelines {
         let (buffers, kept) = (vertex_buffers(), kept_vertex_buffers());
-        let make = |label, vs, fs, cull_mode, buffers: &[_]| {
+        let make = |layout, label, vs, fs, cull_mode, buffers: &[_]| {
             soldier_pipeline(
                 device,
-                &self.layout,
+                layout,
                 shader,
                 label,
                 vs,
@@ -1575,24 +1828,18 @@ impl SoldiersGpu {
                 buffers,
             )
         };
-        let back = Some(wgpu::Face::Back);
+        let plain =
+            |label, vs, buffers: &[_]| make(&self.layout, label, vs, "fs_soldier", None, buffers);
+        let textured = |label, vs, buffers: &[_]| {
+            let back = Some(wgpu::Face::Back);
+            let fs = "fs_soldier_textured";
+            make(&self.textured_layout, label, vs, fs, back, buffers)
+        };
         SoldierPipelines {
-            plain: make("soldiers", "vs_soldier", "fs_soldier", None, &buffers),
-            textured: make(
-                "textured soldiers",
-                "vs_soldier_textured",
-                "fs_soldier_textured",
-                back,
-                &buffers,
-            ),
-            kept: make("kept soldiers", "vs_still", "fs_soldier", None, &kept),
-            kept_textured: make(
-                "kept textured soldiers",
-                "vs_still_textured",
-                "fs_soldier_textured",
-                back,
-                &kept,
-            ),
+            plain: plain("soldiers", "vs_soldier", &buffers),
+            textured: textured("textured soldiers", "vs_soldier_textured", &buffers),
+            kept: plain("kept soldiers", "vs_still", &kept),
+            kept_textured: textured("kept textured soldiers", "vs_still_textured", &kept),
         }
     }
 
@@ -1631,6 +1878,12 @@ impl SoldiersGpu {
         if let Some(models) = &mut self.models {
             models.still.begin();
         }
+        if let Some(mut models) = self.models.take() {
+            if models.bring(device, queue, batches) {
+                models.rebind(device, self);
+            }
+            self.models = Some(models);
+        }
         let Some(models) = self.models.as_ref().filter(|_| count > 0) else {
             self.still_casters = self.casters.note(0, 0);
             return 0;
@@ -1644,6 +1897,7 @@ impl SoldiersGpu {
         for b in batches {
             let Some(&ModelInfo {
                 levels,
+                family,
                 textured,
                 bones,
                 fit,
@@ -1663,7 +1917,7 @@ impl SoldiersGpu {
                 first: b.first,
                 full,
                 levels,
-                textured,
+                maps: family.filter(|_| textured),
                 bones,
                 fit,
                 shadowless: b.shadowless,
@@ -1761,7 +2015,7 @@ impl SoldiersGpu {
                 end: r.first + load.n as u32,
                 asked: load.asked,
                 level,
-                textured: r.textured && level.textured,
+                maps: r.maps.filter(|_| level.textured),
                 shadowless: r.shadowless,
                 on_screen: r.on_screen,
                 figure: r.figure,
@@ -1785,7 +2039,7 @@ impl SoldiersGpu {
                     for (r, load) in whole
                         .filter(|(r, l)| r.on_screen && !r.shadowless && l.n == r.full && l.n > 0)
                     {
-                        let [mesh, _] = r.levels[load.lod].mesh;
+                        let mesh = u32::from(r.model) * LODS as u32 + load.lod as u32;
                         let run = r.first as usize..r.first as usize + r.full;
                         for (i, s) in run.clone().zip(&instances[run]) {
                             motion.note(i, s, mesh, self.origins[i]);
@@ -1886,7 +2140,7 @@ impl SoldiersGpu {
                     asked: load.asked,
                     level: r.levels[load.lod],
                     at,
-                    textured: r.textured && r.levels[load.lod].textured,
+                    maps: r.maps.filter(|_| r.levels[load.lod].textured),
                     on_screen: r.on_screen,
                     figure: r.figure,
                 });
@@ -2001,13 +2255,13 @@ impl SoldiersGpu {
             return (calls, drawn, tris);
         }
         pass.set_bind_group(1, &models.bind_group, &[]);
-        // The Ultra textured pipeline has a group of its own (more bindings).
+        // The Ultra textured pipeline has a group of its own (finer detail).
         let ultra = self
             .ultra
             .as_ref()
             .zip(models.ultra_group.as_ref())
             .filter(|_| !shadow && self.ultra_on);
-        pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint16);
         if !skinned.is_empty() {
             if shadow {
                 pass.set_pipeline(&self.shadow_pipeline);
@@ -2017,27 +2271,22 @@ impl SoldiersGpu {
         }
         let mut kind_now = None;
         let mut bound_at = None;
+        let mut worn = Worn::new(models);
         for d in skinned.iter().filter(|d| drawn_in(d, shadow)) {
-            let kind = (d.shadowless, d.textured);
+            let kind = (d.shadowless, d.maps.is_some());
             if !shadow && kind_now != Some(kind) {
-                let was_ultra = matches!(kind_now, Some((false, true))) && ultra.is_some();
-                match (kind, ultra) {
-                    ((false, true), Some((u, group))) => {
-                        pass.set_pipeline(&u.pipeline);
-                        pass.set_bind_group(1, group, &[]);
-                    }
-                    _ => {
-                        pass.set_pipeline(match kind {
-                            (true, _) => &self.ghost_pipeline,
-                            (false, true) => other.map_or(&self.textured_pipeline, |o| &o.textured),
-                            (false, false) => other.map_or(&self.pipeline, |o| &o.plain),
-                        });
-                        if was_ultra {
-                            pass.set_bind_group(1, &models.bind_group, &[]);
-                        }
-                    }
-                }
+                pass.set_pipeline(match (kind, ultra) {
+                    ((true, _), _) => &self.ghost_pipeline,
+                    ((false, true), Some((u, _))) => &u.pipeline,
+                    ((false, true), None) => other.map_or(&self.textured_pipeline, |o| &o.textured),
+                    ((false, false), _) => other.map_or(&self.pipeline, |o| &o.plain),
+                });
+                let detail = ultra.filter(|_| kind == (false, true));
+                pass.set_bind_group(1, detail.map_or(&models.bind_group, |(_, g)| g), &[]);
                 kind_now = Some(kind);
+            }
+            if !shadow && !d.shadowless {
+                worn.put_on(pass, d.maps);
             }
             // The sun only needs a silhouette, so its pass never draws the
             // finer meshes, however close the soldier is to the camera.
@@ -2061,7 +2310,6 @@ impl SoldiersGpu {
                 pass.set_vertex_buffer(0, self.instances.slice(..));
                 pass.set_vertex_buffer(1, still.grounds());
             } else {
-                pass.set_bind_group(1, &models.bind_group, &[]);
                 pass.set_vertex_buffer(1, self.instances.slice(..));
                 pass.set_vertex_buffer(2, still.grounds());
             }
@@ -2072,26 +2320,20 @@ impl SoldiersGpu {
                 if shadow {
                     pass.set_vertex_buffer(2, positions);
                 } else {
-                    if textured_now != Some(d.textured) {
-                        let was_ultra = textured_now == Some(true) && ultra.is_some();
-                        match (d.textured, ultra) {
-                            (true, Some((u, group))) => {
-                                pass.set_pipeline(&u.kept);
-                                pass.set_bind_group(1, group, &[]);
+                    let textured = d.maps.is_some();
+                    if textured_now != Some(textured) {
+                        pass.set_pipeline(match (textured, ultra) {
+                            (true, Some((u, _))) => &u.kept,
+                            (true, None) => {
+                                other.map_or(&self.kept_textured_pipeline, |o| &o.kept_textured)
                             }
-                            (textured, _) => {
-                                pass.set_pipeline(if textured {
-                                    other.map_or(&self.kept_textured_pipeline, |o| &o.kept_textured)
-                                } else {
-                                    other.map_or(&self.kept_pipeline, |o| &o.kept)
-                                });
-                                if was_ultra {
-                                    pass.set_bind_group(1, &models.bind_group, &[]);
-                                }
-                            }
-                        }
-                        textured_now = Some(d.textured);
+                            (false, _) => other.map_or(&self.kept_pipeline, |o| &o.kept),
+                        });
+                        let detail = ultra.filter(|_| textured);
+                        pass.set_bind_group(1, detail.map_or(&models.bind_group, |(_, g)| g), &[]);
+                        textured_now = Some(textured);
                     }
+                    worn.put_on(pass, d.maps);
                     pass.set_vertex_buffer(0, models.level_vertices(level));
                     pass.set_vertex_buffer(3, positions);
                     pass.set_vertex_buffer(4, still.shading(d.at, level.len));
@@ -2114,7 +2356,7 @@ impl SoldiersGpu {
         if self.draws.is_empty() || !motion.bind(pass) {
             return 0;
         }
-        pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_index_buffer(models.indices.slice(..), wgpu::IndexFormat::Uint16);
         let mut calls = 0;
         for d in (self.draws.iter()).filter(|d| d.on_screen && !d.shadowless) {
             let [first, len] = d.level.drawn(false);
@@ -2162,11 +2404,14 @@ impl SoldiersGpu {
     }
 }
 
+/// Upload what all the models share, `m`'s moves among it; their meshes and
+/// maps come from `source` as they are wanted, `halved` times.
 pub(crate) fn upload(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     soldiers: &SoldiersGpu,
     m: &Models<'_>,
+    source: Arc<dyn Families>,
     detail: Option<&gc_assets::detail::Detail<'_>>,
     halved: u8,
 ) -> Result<ModelGpu, String> {
@@ -2179,35 +2424,9 @@ pub(crate) fn upload(
             mapped_at_creation: false,
         })
     };
-    let mut levels = level_vertices(m);
-    // The skinning pass's bindings must hold the vertices (see
-    // `vertex_split`), and the buffer itself must fit.
-    let count = levels.vertices.len() as u64;
-    let limits = device.limits();
-    let split = vertex_split(&limits, count);
-    let parts = vertex_bindings(&limits).len() as u64;
-    if count > split * parts || count * VERTEX_BYTES > limits.max_buffer_size {
-        return Err(format!(
-            "{} MB of model vertices, more than this GPU binds ({parts} times {} MB) or holds ({} MB)",
-            (count * VERTEX_BYTES) >> 20,
-            limits.max_storage_buffer_binding_size >> 20,
-            limits.max_buffer_size >> 20
-        ));
-    }
-    let split = split as u32;
-    let vertices = up.buffer(
-        "model vertices",
-        bytemuck::cast_slice(&levels.vertices),
-        wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
-    );
-    let indices = up.buffer(
-        "model indices",
-        bytemuck::cast_slice(&levels.indices),
-        wgpu::BufferUsages::INDEX,
-    );
-    // Hundreds of megabytes with all the art, done with before the maps.
-    levels.vertices = Vec::new();
-    levels.indices = Vec::new();
+    // Every family is still to come.
+    let [vertices, indices] = shared_buffers(device, ROOM_START);
+    let split = vertex_split(&device.limits(), ROOM_START[0]) as u32;
     let origins = empty(
         "skin origins",
         MAX_SOLDIER_INSTANCES * 4,
@@ -2252,48 +2471,41 @@ pub(crate) fn upload(
         size,
     );
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    // Without BC7, or room for every material's layers, the textured
-    // models draw in their vertex colours.
-    let textures = device
-        .features()
-        .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
-        && m.materials() > 0
-        && bank_layers(m)
-            .iter()
-            .all(|&n| n <= device.limits().max_texture_array_layers);
-    let materials = Materials::upload(&mut up, m, textures, halved)?;
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("soldier materials"),
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::MipmapFilterMode::Linear,
-        anisotropy_clamp: 4,
-        ..Default::default()
-    });
+    let maker = Maker::new(device, queue, &soldiers.maps_layout, source, halved);
+    let textures = maker.textures;
     let detail = DetailGpu::new(&mut up, detail);
     let (anim_head, fits) = anim_gpu(m);
-    let levels_of = levels
-        .models
-        .iter()
-        .zip(m.models)
-        .zip(fits)
-        .map(|((levels, r), fit)| ModelInfo {
-            levels: *levels,
+    let mut levels: Vec<ModelInfo> = (m.models.iter().zip(fits))
+        .map(|(r, fit)| ModelInfo {
+            levels: Default::default(),
+            family: None,
             textured: textures
                 && m.vertices
                     .get(r.first_vertex as usize)
                     .is_some_and(|v| v.material > 0),
             bones: r.bones,
             fit,
-        });
+        })
+        .collect();
+    let families = maker.source.models();
+    for (f, models) in (0..).zip(families) {
+        for &model in models {
+            let Some(info) = levels.get_mut(model) else {
+                return Err(format!("no model {model} for its art"));
+            };
+            info.family = Some(f);
+        }
+    }
+    let families = families.iter().map(|_| State::Away).collect();
     // The poses straight from the pack, then the skeletons and fits after.
     let poses = 1 + m.anim.frames.len() as u64;
     let anim_bytes = (poses + anim_head.len() as u64) * 16;
-    if anim_bytes > limits.max_storage_buffer_binding_size {
+    let most = device.limits().max_storage_buffer_binding_size;
+    if anim_bytes > most {
         return Err(format!(
             "{} MB of skeletons and moves, more than this GPU binds ({} MB)",
             anim_bytes >> 20,
-            limits.max_storage_buffer_binding_size >> 20
+            most >> 20
         ));
     }
     let anim = device.create_buffer(&wgpu::BufferDescriptor {
@@ -2316,8 +2528,6 @@ pub(crate) fn upload(
         palette: &palette,
         anim: &anim,
         bones: &view,
-        materials: &materials,
-        sampler: &sampler,
         detail: &detail.view,
         detail_sampler: &detail.sampler,
     };
@@ -2330,19 +2540,13 @@ pub(crate) fn upload(
         soldiers.still_bytes,
     );
     Ok(ModelGpu {
-        fixed_bytes: vertices.size()
-            + indices.size()
-            + origins.size()
-            + jobs.size()
-            + anim.size()
-            + (texels.len() * 8) as u64
-            + if textures {
-                map_bytes(m) >> (2 * halved)
-            } else {
-                4
-            },
+        fixed_bytes: origins.size() + jobs.size() + anim.size() + (texels.len() * 8) as u64,
         vertices,
         indices,
+        taken: [0; 2],
+        families,
+        loader: Loader::new(maker),
+        late: 0,
         origins,
         jobs,
         skin_pos,
@@ -2353,14 +2557,12 @@ pub(crate) fn upload(
         anim,
         still,
         bones: view,
-        materials,
-        sampler,
         detail,
         bind_group,
         ultra_group: None,
         spare: None,
         skin_group,
-        levels: levels_of.collect(),
+        levels,
         split,
     })
 }
@@ -2485,276 +2687,10 @@ fn rig_of(joints: &[JointRecord]) -> ([u32; 4], Vec<u8>) {
     ([word(0), word(3), word(6), 0], fixes)
 }
 
-/// Texels a side of the arrays the materials' maps lie in. A material goes in
-/// the array of its own size; one bigger than the last goes in that without
-/// its largest mips.
-const BANK_SIDES: [u32; 3] = [TEXTURE_SIZE, 1024, 2048];
-/// Each array's first binding (its layers as sRGB, the next as linear).
-const BANK_BINDINGS: [u32; 3] = [1, 18, 20];
-/// The binding of the materials' table (`material_table` in world.wgsl).
-const MATERIAL_TABLE: u32 = 22;
-
-/// One array of [`Materials`].
-struct Bank {
-    srgb: wgpu::TextureView,
-    linear: wgpu::TextureView,
-}
-
-/// Every model's maps on the GPU: an array of layers for each size of map,
-/// and which array and layer each material's start at.
-pub(crate) struct Materials {
-    banks: [Bank; BANK_SIDES.len()],
-    table: wgpu::Buffer,
-    arrays: [wgpu::Texture; BANK_SIDES.len()],
-    /// Each material's record, and its first layer in its array, if any
-    /// model wears it. Empty when the models draw without maps.
-    places: Vec<(MaterialRecord, Option<u32>)>,
-    /// How many times the maps' sides are halved.
-    halved: u8,
-}
-
-/// The array a material of `side` texels a side goes in.
-fn bank_of(side: u32) -> usize {
-    let fits = BANK_SIDES.iter().position(|&s| side <= s);
-    fits.unwrap_or(BANK_SIDES.len() - 1)
-}
-
-/// Which of `m`'s materials a model that may be drawn wears: not those of
-/// models others have replaced alone, which would fill the GPU for nothing.
-fn worn(m: &Models<'_>) -> Vec<bool> {
-    let mut worn = vec![false; m.materials()];
-    for r in m.models.iter().filter(|r| !r.replaced()) {
-        let own = &m.vertices[r.first_vertex as usize..][..r.vertex_count as usize];
-        for v in own.iter().filter(|v| v.material > 0) {
-            worn[r.painted_with(v) - 1] = true;
-        }
-    }
-    worn
-}
-
-/// The materials of `m` that are worn, by number.
-fn worn_materials(m: &Models<'_>) -> impl Iterator<Item = (usize, MaterialRecord)> {
-    (worn(m).into_iter().enumerate())
-        .filter(|&(_, worn)| worn)
-        .map(|(n, _)| (n, m.material(n)))
-}
-
-/// How many layers each array of `m`'s maps has.
-fn bank_layers(m: &Models<'_>) -> [u32; BANK_SIDES.len()] {
-    let mut layers = [0; BANK_SIDES.len()];
-    for (_, r) in worn_materials(m) {
-        layers[bank_of(r.side)] += r.layers() as u32;
-    }
-    layers
-}
-
-/// Bytes of all of `m`'s maps that are worn, whether or not it holds them
-/// itself.
-fn map_bytes(m: &Models<'_>) -> u64 {
-    let blocks: usize = worn_materials(m).map(|(_, r)| r.blocks()).sum();
-    (blocks * size_of::<Block>()) as u64
-}
-
-/// A material's entry in the table: its first layer in its array (bits 0 to
-/// 11), the array (12 and 13), its flags (16 on) and the seasons it has a
-/// look for (19 on).
-fn table_entry(bank: usize, first: u32, r: &MaterialRecord) -> u32 {
-    first
-        | (bank as u32) << 12
-        | u32::from(r.flags & (CUTOUT | SHADED | GLASS)) << 16
-        | u32::from(r.seasons) << 19
-}
-
-impl Materials {
-    /// The bindings [`Materials::entries`] fills, at the numbers `models_layout_entries`
-    /// has them, for a group of nothing else.
-    pub(crate) fn layout_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
-        let mut entries = models_layout_entries().to_vec();
-        entries.retain(|e| {
-            let maps = BANK_BINDINGS
-                .iter()
-                .any(|&at| e.binding == at || e.binding == at + 1);
-            maps || e.binding == 3 || e.binding == MATERIAL_TABLE
-        });
-        entries
-    }
-
-    pub(crate) fn entries<'a>(
-        &'a self,
-        sampler: &'a wgpu::Sampler,
-    ) -> Vec<wgpu::BindGroupEntry<'a>> {
-        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-        let view = wgpu::BindingResource::TextureView;
-        let mut entries = vec![
-            entry(3, wgpu::BindingResource::Sampler(sampler)),
-            entry(MATERIAL_TABLE, self.table.as_entire_binding()),
-        ];
-        for (bank, at) in self.banks.iter().zip(BANK_BINDINGS) {
-            entries.push(entry(at, view(&bank.srgb)));
-            entries.push(entry(at + 1, view(&bank.linear)));
-        }
-        entries
-    }
-
-    /// Upload every layer with its mips (BC7), or only make room for them
-    /// when `m` was joined without its maps ([`Materials::put`]). An array
-    /// nothing goes in, and every array without `textures`, is a single
-    /// blank texel, since the binding must exist. Every map is left without its
-    /// `halved` largest mips.
-    pub(crate) fn upload(
-        up: &mut Uploader<'_>,
-        m: &Models<'_>,
-        textures: bool,
-        halved: u8,
-    ) -> Result<Materials, String> {
-        let layers = if textures { bank_layers(m) } else { [0; 3] };
-        let arrays: [wgpu::Texture; BANK_SIDES.len()] = std::array::from_fn(|k| {
-            let (format, side) = match layers[k] {
-                0 => (wgpu::TextureFormat::Rgba8Unorm, 1),
-                _ => (wgpu::TextureFormat::Bc7RgbaUnorm, BANK_SIDES[k] >> halved),
-            };
-            up.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("model materials"),
-                size: wgpu::Extent3d {
-                    width: side,
-                    height: side,
-                    depth_or_array_layers: layers[k].max(1),
-                },
-                mip_level_count: if side == 1 { 1 } else { mips_of(side) },
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[format.add_srgb_suffix()],
-            })
-        });
-        let mut table = [0u32; MAX_MATERIALS];
-        let mut next = [0; BANK_SIDES.len()];
-        let mut places = Vec::new();
-        if textures {
-            places.extend((0..m.materials()).map(|n| (m.material(n), None)));
-            for (n, r) in worn_materials(m) {
-                let k = bank_of(r.side);
-                table[n] = table_entry(k, next[k], &r);
-                places[n].1 = Some(next[k]);
-                next[k] += r.layers() as u32;
-            }
-        }
-        let buffer = up.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("material table"),
-            size: size_of_val(&table) as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        up.write(&buffer, 0, bytemuck::cast_slice(&table));
-        let banks = arrays.each_ref().map(|t| {
-            let view = |format: wgpu::TextureFormat| {
-                t.create_view(&wgpu::TextureViewDescriptor {
-                    format: Some(format),
-                    dimension: Some(wgpu::TextureViewDimension::D2Array),
-                    ..Default::default()
-                })
-            };
-            Bank {
-                srgb: view(t.format().add_srgb_suffix()),
-                linear: view(t.format()),
-            }
-        });
-        let materials = Materials {
-            banks,
-            table: buffer,
-            arrays,
-            places,
-            halved,
-        };
-        if !m.textures.is_empty() {
-            materials.put(up, 0, m)?;
-        }
-        Ok(materials)
-    }
-
-    /// Upload the maps of `m`, whose materials are those from `first` on in
-    /// the models these were made for.
-    pub fn put(&self, up: &mut Uploader<'_>, first: usize, m: &Models<'_>) -> Result<(), String> {
-        if self.places.is_empty() {
-            return Ok(());
-        }
-        let own = (0..m.materials()).map(|n| m.material(n));
-        let places = self.places.get(first..first + own.len());
-        let alike = |places: &&[(MaterialRecord, Option<u32>)]| {
-            let look = |r: &MaterialRecord| (r.side, r.seasons, r.flags);
-            places
-                .iter()
-                .map(|(r, _)| look(r))
-                .eq(own.clone().map(|r| look(&r)))
-        };
-        let Some(places) = places.filter(alike) else {
-            return Err(format!("materials from {first} on are not these maps'"));
-        };
-        // No pack has one yet; its half-size layer needs an array of its own.
-        if own.clone().any(|r| r.flags & HALF_GLOW != 0) {
-            return Err("a glow layer of half size is not drawn yet".into());
-        }
-        for (r, &(_, at)) in own.zip(places) {
-            let Some(at) = at else {
-                continue;
-            };
-            let k = bank_of(r.side);
-            // A map bigger than its array leaves its largest mips behind, as do
-            // all of them where the maps are halved.
-            let side = r.side.min(BANK_SIDES[k]) >> self.halved;
-            let skip = blocks_per_layer(r.side) - blocks_per_layer(side);
-            for layer in 0..r.layers() {
-                let blocks = &m.textures[r.layer(layer)][skip..];
-                let to = at + layer as u32;
-                upload_bc7_layers_from(up, &self.arrays[k], blocks, side, mips_of(side), to);
-            }
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_vertex_names_any_material_a_joined_pack_holds() {
-        let mut r: ModelRecord = bytemuck::Zeroable::zeroed();
-        let mut v: ModelVertex = bytemuck::Zeroable::zeroed();
-        for (first, own) in [(0, 1), (0, 255), (1, 255), (300, 1), (900, 124)] {
-            for sign in [-127i8, 127] {
-                r.first_material = first;
-                v.material = own;
-                v.tangent[3] = sign;
-                let g = numbered(&r, v);
-                // As `textured` in world.wgsl reads it back.
-                let w = f32::from(g.tangent[3]) / 127.0;
-                let past = 127 - (w.abs() * 127.0).round() as usize;
-                let n = past * 255 + usize::from(g.material) - 1;
-                assert_eq!(n, r.painted_with(&v) - 1);
-                assert_eq!(w < 0.0, sign < 0);
-            }
-        }
-        v.material = 0;
-        assert_eq!(numbered(&r, v), v, "a far mesh's colours are left alone");
-    }
-
-    #[test]
-    fn a_map_goes_in_the_array_of_its_size() {
-        assert_eq!([512, 1024, 2048, 4096].map(bank_of), [0, 1, 2, 2]);
-        // The most layers a GPU gives an array fit the entry's twelve bits.
-        let r = MaterialRecord {
-            first_block: 0,
-            side: 2048,
-            seasons: 0b11000,
-            flags: 5,
-        };
-        assert_eq!(
-            table_entry(2, 2047, &r),
-            2047 | 2 << 12 | 5 << 16 | 0b11 << 22
-        );
-    }
+    use gc_assets::model::ModelRecord;
 
     #[test]
     fn a_pitch_is_a_tip_toward_the_back_for_a_climb_and_the_front_for_a_descent() {

@@ -23,6 +23,7 @@ mod detail;
 mod ecology;
 mod effects;
 mod faction_ground;
+mod families;
 mod grade_lut;
 mod grass;
 mod ground_cut;
@@ -35,6 +36,7 @@ mod motion;
 mod overlay;
 mod particle_atlas;
 mod particles;
+mod plant_maps;
 mod plants;
 mod post;
 mod quality;
@@ -110,6 +112,7 @@ pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
 pub use faction_ground::set_faction_ground;
+pub use families::Families;
 pub use ground_cut::GroundCut;
 pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
@@ -957,6 +960,7 @@ pub struct Renderer {
     /// The picture's shake and letterbox bars (see [`Cinema`]).
     cinema: Cinema,
     last_frame_time: Option<f32>,
+    waited: std::time::Duration,
     /// Menu and lobby screens, drawn under the dev overlay.
     ui: ui_text::UiPass,
     /// Skip every frame as a hidden window does (see
@@ -1953,6 +1957,7 @@ impl Renderer {
             fx_speed: 1.0,
             cinema: Cinema::default(),
             last_frame_time: None,
+            waited: std::time::Duration::ZERO,
             ui,
             hidden: false,
             image_frame: None,
@@ -2171,8 +2176,7 @@ impl Renderer {
     }
 
     /// The Ultra surface detail (`assets/detail-ultra.pak`: the fifteen
-    /// classes at 512 px and the soldier materials' class maps), embedded by
-    /// the game. Nothing is uploaded until the tier is Ultra; it is layered
+    /// classes at 512 px), embedded by the game. Nothing is uploaded until the tier is Ultra; it is layered
     /// over buildings and units in place of the Standard 256 px pack.
     pub fn set_detail(&mut self, pack: Option<gc_assets::detail::Detail<'static>>) {
         self.detail_pack = pack;
@@ -2214,7 +2218,8 @@ impl Renderer {
             match soldiers_ultra::UltraSoldiers::new(
                 &mut up,
                 &pack,
-                &self.bind_group_layout,
+                &self.soldiers.textured_layout,
+                &self.soldiers.models_layout,
                 self.hdr_target,
             ) {
                 Ok(u) => {
@@ -2613,6 +2618,30 @@ impl Renderer {
         self.shadow_range = tiles.unwrap_or(shadows::SHADOW_RANGE);
     }
 
+    /// What the graphics driver holds for the renderer, by label, biggest
+    /// first (where wgpu keeps count: not through Metal).
+    pub fn print_allocations(&self) {
+        let Some(report) = self.device.generate_allocator_report() else {
+            return;
+        };
+        let mut by_name = std::collections::BTreeMap::<&str, (u64, u32)>::new();
+        for a in &report.allocations {
+            let sum = by_name.entry(&a.name).or_default();
+            *sum = (sum.0 + a.size, sum.1 + 1);
+        }
+        let mut all: Vec<_> = by_name.into_iter().collect();
+        all.sort_unstable_by_key(|&(name, (bytes, _))| (std::cmp::Reverse(bytes), name));
+        let mb = |bytes: u64| bytes as f64 / f64::from(1 << 20);
+        eprintln!(
+            "graphics memory by label (MB): {:.1} in use, {:.1} reserved",
+            mb(report.total_allocated_bytes),
+            mb(report.total_reserved_bytes)
+        );
+        for (name, (bytes, n)) in all.into_iter().take(40) {
+            eprintln!("  {:>8.1}  {n:>4}  {name}", mb(bytes));
+        }
+    }
+
     /// GPU memory allocated by the renderer itself, in bytes: the sizes of the
     /// buffers and textures it creates, added up by hand (there is no
     /// allocation wrapper), so a figure to read, not to enforce.
@@ -2641,11 +2670,14 @@ impl Renderer {
                 .map_or(0, soldiers::ModelGpu::gpu_bytes)
     }
 
-    /// Upload the soldier models and their bone animation texture.
-    /// `detail` is the shared surface detail layered over their textures.
+    /// Upload what the soldier models share, their bone animation texture and
+    /// skeletons, and take their meshes and maps from `source` as they are
+    /// wanted ([`Renderer::want_models`]). `detail` is the shared surface
+    /// detail layered over their textures.
     pub fn set_models(
         &mut self,
         models: &gc_assets::model::Models<'_>,
+        source: std::sync::Arc<dyn Families>,
         detail: Option<&gc_assets::detail::Detail<'_>>,
     ) -> Result<(), String> {
         let limit = self.device.limits().max_texture_dimension_2d;
@@ -2660,6 +2692,7 @@ impl Renderer {
             &self.queue,
             &self.soldiers,
             models,
+            source,
             detail,
             self.options.halve_maps,
         )?);
@@ -2674,18 +2707,29 @@ impl Renderer {
         Ok(())
     }
 
-    /// Upload the maps of `pack`, one of those the models given to
-    /// [`Renderer::set_models`] were joined from without their maps
-    /// ([`gc_assets::model::ModelTables::without_maps`]). `first_material` is
-    /// the number its first material has among theirs. Call it once for each
-    /// such pack before the first frame, so that only one need be in memory.
-    pub fn set_maps(
-        &mut self,
-        first_material: usize,
-        pack: &gc_assets::model::Models<'_>,
-    ) -> Result<(), String> {
-        let models = self.soldiers.models.as_ref().ok_or("no models yet")?;
-        models.set_maps(&self.device, &self.queue, first_material, pack)
+    /// Read the art of `models` (their numbers) ahead of when they are drawn:
+    /// a frame that draws a model whose art is not here waits for it.
+    pub fn want_models(&mut self, models: impl Iterator<Item = usize>) {
+        if let Some(m) = &mut self.soldiers.models {
+            m.want(models);
+        }
+    }
+
+    /// Let go of the art of every model but `models`, and those that come
+    /// with them.
+    pub fn hold_models(&mut self, models: impl Iterator<Item = usize>) {
+        if let Some(m) = &mut self.soldiers.models {
+            m.hold_only(models);
+        }
+    }
+
+    /// How many families of models are held of how many, and how many a frame
+    /// has had to wait for.
+    pub fn model_families(&self) -> (usize, usize, u32) {
+        (self.soldiers.models.as_ref()).map_or((0, 0, 0), |m| {
+            let (held, all) = m.families();
+            (held, all, m.late)
+        })
     }
 
     /// Upload the scenery models (trees, bushes, grass, rocks) once.
@@ -3598,6 +3642,12 @@ impl Renderer {
         self.timing = on;
     }
 
+    /// How long the last [`Renderer::render`] waited for the screen or the
+    /// GPU, rather than work.
+    pub fn waited(&self) -> std::time::Duration {
+        self.waited
+    }
+
     /// Frames timed since timing was turned on or `reset_gpu_times`; 0
     /// where the GPU cannot time passes.
     pub fn gpu_frames(&self) -> u32 {
@@ -3643,6 +3693,8 @@ impl Renderer {
             return self.skip();
         };
         let mut reconfigure = false;
+        let asked = std::time::Instant::now();
+        self.waited = std::time::Duration::ZERO;
         let surface_texture = match &mut self.surface {
             screen::Screen::Image(t) => screen::Drawn::Image(t.clone()),
             screen::Screen::Window(surface) => match surface.get_current_texture() {
@@ -3662,6 +3714,7 @@ impl Renderer {
                 | wgpu::CurrentSurfaceTexture::Validation => return self.skip(),
             },
         };
+        self.waited = asked.elapsed();
 
         let look = self.look;
         let sun = look.sun_dir();
@@ -4582,9 +4635,11 @@ impl Renderer {
                 submission_index: Some(before),
                 timeout: Some(std::time::Duration::from_secs(60)),
             };
+            let asked = std::time::Instant::now();
             if let Err(e) = self.device.poll(wait) {
                 gc_platform::logln!("waiting for the GPU: {e}");
             }
+            self.waited += asked.elapsed();
         }
         if let Some(picture) = photo {
             self.photo_wanted = false;
@@ -4592,7 +4647,9 @@ impl Renderer {
         }
         screen::shoot(&self.device, &self.queue, surface_texture.texture());
         if let screen::Drawn::Window(t) = surface_texture {
+            let asked = std::time::Instant::now();
             self.queue.present(t);
+            self.waited += asked.elapsed();
         }
         if let Some(mut t) = timer {
             t.after_submit(&self.device);

@@ -165,6 +165,7 @@ pub(crate) fn print_memory(renderer: &Renderer) {
     if let Some(c) = mem.current {
         eprintln!("  process  {:>8.2}", mb(c as usize));
     }
+    renderer.print_allocations();
 }
 
 /// What the renderer draws `map`'s ground with, worked out on this thread:

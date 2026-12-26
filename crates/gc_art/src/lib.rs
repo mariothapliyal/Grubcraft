@@ -95,55 +95,6 @@ macro_rules! embed {
     };
 }
 
-/// The soldiers and buildings built into the program: none once the art files
-/// beside the game hold newer ones of them all (see `build.rs`).
-pub fn models() -> Option<&'static [u8]> {
-    #[cfg(built_in_models)]
-    return Some(built_in_models());
-    #[cfg(not(built_in_models))]
-    None
-}
-#[cfg(all(built_in_models, not(loose_models)))]
-embed!(
-    /// The soldiers and buildings, joined by the build script.
-    built_in_models, "grubcraft_models", env!("JOINED")
-);
-/// The soldiers and buildings, joined by the build script, mapped from the
-/// file it left (a development build: see `LOOSE` there).
-#[cfg(all(built_in_models, loose_models))]
-fn built_in_models() -> &'static [u8] {
-    use std::os::fd::AsRawFd;
-    use std::sync::OnceLock;
-    unsafe extern "C" {
-        fn mmap(at: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, from: i64) -> *mut u8;
-    }
-    const READ: i32 = 1;
-    const PRIVATE: i32 = 2;
-    static MODELS: OnceLock<&[u8]> = OnceLock::new();
-    MODELS.get_or_init(|| {
-        let path = env!("JOINED");
-        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let len = file.metadata().expect("the joined pack's length").len() as usize;
-        // SAFETY: a private, read-only map of a whole file, kept for good.
-        // The build script never writes to a pack again, only deletes it,
-        // which leaves the map as it is.
-        unsafe {
-            let at = mmap(
-                std::ptr::null_mut(),
-                len,
-                READ,
-                PRIVATE,
-                file.as_raw_fd(),
-                0,
-            );
-            assert!(
-                at.addr() != usize::MAX && !at.is_null(),
-                "{path}: mmap failed"
-            );
-            std::slice::from_raw_parts(at, len)
-        }
-    })
-}
 embed!(
     /// The surface detail layered over the models' own.
     pub detail, "grubcraft_detail", concat!(env!("ASSETS"), "/detail.pak")
@@ -200,11 +151,6 @@ mod tests {
             let disk = std::fs::read(concat!(env!("ASSETS"), "/").to_owned() + file).unwrap();
             assert!(embedded == disk, "{file}");
             assert_eq!(embedded.as_ptr().align_offset(16), 0, "{file}");
-        }
-        // The older models go when the newer ones are released, and not before.
-        assert_eq!(models().is_none(), !files::list().is_empty());
-        if let Some(models) = models() {
-            assert_eq!(models.as_ptr().align_offset(16), 0);
         }
     }
 }
