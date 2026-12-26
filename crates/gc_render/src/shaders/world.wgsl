@@ -393,6 +393,29 @@ fn seen_at(xz: vec2<f32>) -> f32 {
     return textureSampleLevel(fog_map, soft_sampler, xz / size, 0.0).r;
 }
 
+// What is the same for tiles around a place (the bits of calm.rs): how much
+// of the ground is in view, its marks, its habitat. There, a lookup moved
+// aside by noise finds what one in place does, and the noise is left out.
+const CALM_FOG: u32 = 1u;
+const CALM_MARKS: u32 = 2u;
+const CALM_LOOK: u32 = 4u;
+
+struct Here {
+    // How much the tile is in view.
+    seen: f32,
+    calm: u32,
+}
+
+fn here_at(xz: vec2<f32>) -> Here {
+    let tile = fold_tile(vec2<i32>(floor(xz)), vec2<i32>(textureDimensions(fog_map)));
+    let texel = textureLoad(fog_map, tile, 0);
+    return Here(texel.r, u32(texel.g * 255.0 + 0.5));
+}
+
+fn is_calm(xz: vec2<f32>, what: u32) -> bool {
+    return (here_at(xz).calm & what) != 0u;
+}
+
 fn veil(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     // (Not over the air where the land ends, or its end would show.)
     return mix(out_of_play(shrouded(c, xz), xz), c, far_land(xz));
@@ -453,16 +476,23 @@ fn shrouded(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
 // colour. Clarity keeps the plain shroud: competitive readability first.
 fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let drift = vec2<f32>(g.misc.y * 0.03, -g.misc.y * 0.02);
-    var warp = 0.7 * (vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
-    if REAL {
-        // Its fog map is spread softer, so the edge can wander further: long
-        // tongues of mist in place of a circle's rim.
-        warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
+    let here = here_at(xz);
+    var seen = here.seen;
+    if (here.calm & CALM_FOG) == 0u {
+        var warp = 0.7 * (vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
+        if REAL {
+            // Its fog map is spread softer, so the edge can wander further:
+            // long tongues of mist in place of a circle's rim.
+            warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
+        }
+        seen = seen_at(xz + warp);
     }
-    let seen = seen_at(xz + warp);
     let out = clamp((1.0 - seen) / 0.8, 0.0, 1.0);
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
-    let breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
+    var breath = 0.0;
+    if shroud > 0.0 {
+        breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
+    }
     // (Real shade is deep already: a shroud as dark over it would be black.)
     let least = select(0.1, 0.3, REAL);
     let dark = 1.0 - min((least + (1.0 - least) * seen) * (1.0 + breath), 1.0);
@@ -491,11 +521,14 @@ fn vnoise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    let a = hash2(i);
-    let b = hash2(i + vec2<f32>(1.0, 0.0));
-    let c = hash2(i + vec2<f32>(0.0, 1.0));
-    let d = hash2(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    // `hash2` of the four corners (west and east in x and y, and so in z and
+    // w a row south), what they share worked out once.
+    let x = fract(vec2<f32>(i.x, i.x + 1.0) * 0.1031);
+    let y = fract(vec2<f32>(i.y, i.y + 1.0) * 0.1030);
+    let s = x.xyxy * (y.xxyy + 33.33) + y.xxyy * (x.xyxy + 33.33);
+    let r = x.xyxy + s;
+    let h = fract((r + (y.xxyy + s)) * r);
+    return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -889,6 +922,15 @@ fn look_byte(tile: vec2<i32>) -> u32 {
 fn look_on(xz: vec2<f32>) -> u32 {
     return look_byte(vec2<i32>(floor(xz)));
 }
+// Where the habitat at `xz` is looked up: a little aside, by noise, so that
+// its borders wander.
+fn look_aside(xz: vec2<f32>) -> vec2<f32> {
+    if is_calm(xz, CALM_LOOK) {
+        return xz;
+    }
+    return xz + (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
+        + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
+}
 // How much snow lies where a look byte is (0 bare to 1 a blanket): the
 // weather's, and on the Highland's high ground what it keeps whatever the
 // weather, the weather's on top of it.
@@ -1054,21 +1096,22 @@ fn shade_ggx(
     emit: vec3<f32>,
     kernel: f32,
 ) -> vec3<f32> {
-    return shade_ggx_sun(albedo, n, world, rough, metal, ao, emit, kernel, sun_ndl(n, world));
+    let ndl = sun_ndl(n, world);
+    let gloss = gloss_of(albedo, n, world, rough, metal, ao, kernel);
+    let ambient = (ambient_light(n) + ground_bounce(world, n)) * ao;
+    let diffuse = albedo * (1.0 - metal);
+    let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + gloss.spec * g.sun_color.rgb * ndl + gloss.env;
+    return finish(c + emit, world);
 }
 
-// `shade_ggx` with the sun's share (the cosine term, shadowed) given.
-fn shade_ggx_sun(
-    albedo: vec3<f32>,
-    n: vec3<f32>,
-    world: vec3<f32>,
-    rough: f32,
-    metal: f32,
-    ao: f32,
-    emit: vec3<f32>,
-    kernel: f32,
-    ndl: f32,
-) -> vec3<f32> {
+// What a surface mirrors: its highlight, yet to be lit by the sun, and the
+// sky.
+struct Gloss {
+    spec: vec3<f32>,
+    env: vec3<f32>,
+}
+
+fn gloss_of(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, rough: f32, metal: f32, ao: f32, kernel: f32) -> Gloss {
     let sun = g.sun_dir.xyz;
     let v = normalize(g.camera_pos.xyz - world);
     let h = normalize(sun + v);
@@ -1086,18 +1129,16 @@ fn shade_ggx_sun(
     let f0 = mix(vec3<f32>(0.04), albedo, metal);
     let fresnel = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
     let spec = min(fresnel * (d * vis), vec3<f32>(GGX_MAX));
-    let ambient = (ambient_light(n) + ground_bounce(world, n)) * ao;
-    let diffuse = albedo * (1.0 - metal);
     let r = reflect(-v, n);
-    let env = sky_probe(r, n, rough) * env_brdf(f0, rough, ndv) * ao;
-    let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + env;
+    return Gloss(spec, sky_probe(r, n, rough) * env_brdf(f0, rough, ndv) * ao);
+}
 //#else
     let ambient = ambient_light(n) * ao;
     let diffuse = albedo * (1.0 - metal);
     let c = diffuse * (g.sun_color.rgb * ndl + ambient + local_lights(world, n)) + spec * g.sun_color.rgb * ndl + f0 * ambient * 0.6;
-//#endif
     return finish(c + emit, world);
 }
+//#endif
 
 // ---------------------------------------------------------------- relief
 //
@@ -1880,9 +1921,7 @@ fn deep_bed(world: vec3<f32>, h0: f32) -> GroundMat {
     // is often one, and its dark patches show through the standard water's
     // 8%), as `ground_material` finds it, its detail left out.
     if g.quality.x < 0.5 && textureDimensions(ground_look).x > 1u {
-        let look_wobble = (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
-            + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
-        let pattern = look_on(xz + look_wobble) & 15u;
+        let pattern = look_on(look_aside(xz)) & 15u;
         if pattern > 0u {
             let hg = habitat_ground(pattern, xz, 1.0);
             albedo = mix(albedo, hg.albedo, hg.k * (1.0 - rock));
@@ -2167,9 +2206,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     var look_at = xz;
     var look = 0u;
     if has_look {
-        let look_wobble = (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
-            + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
-        look_at = xz + look_wobble;
+        look_at = look_aside(xz);
         look = look_on(look_at);
         let look_mult = textureSampleLevel(ground_look, soft_sampler, look_at / look_tiles, 0.0).rgb;
         grass = grass * look_mult * (255.0 / 128.0);
@@ -2224,7 +2261,10 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         rock = max(smoothstep(0.19, 0.32, slope + jitter), smoothstep(0.02, 0.25, w));
     }
     let fringe = smoothstep(0.1, 0.18, slope + jitter) * (1.0 - rock);
-    albedo = mix(albedo, soil * (0.75 + 0.5 * vnoise(xz * 2.3)), fringe * 0.7);
+    // (What has no weight is not worked out, here and below.)
+    if fringe > 0.0 {
+        albedo = mix(albedo, soil * (0.75 + 0.5 * vnoise(xz * 2.3)), fringe * 0.7);
+    }
 
     // How much of the pixel is open grass (the meadow's wind shows on it).
     let grass_k = grass_in * (1.0 - dry_in) * (1.0 - fringe * 0.7) * (1.0 - rock);
@@ -2280,7 +2320,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // worn tracks of bare dirt where armies have marched, turned earth where
     // trees were felled, scorch.
     var scar_uv = xz / f32(textureDimensions(scar_map).x);
-    if REAL {
+    if REAL && !is_calm(xz, CALM_MARKS) {
         // A mark is kept by the tile: looked up a little aside, by noise, its
         // edge wanders instead of running straight from tile to tile.
         let aside = vec2<f32>(vnoise(xz * 0.9), vnoise(xz * 0.9 + vec2<f32>(19.0, 7.0))) - 0.5;
@@ -2304,7 +2344,11 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         let worn = smoothstep(0.25, 0.75, scar.b + ragged) * keep;
         let felled = smoothstep(0.2, 0.55, scar.r + ragged) * smoothstep(0.0, 0.1, scar.r) * keep;
         let burnt = smoothstep(0.2, 0.55, scar.g + ragged) * smoothstep(0.0, 0.1, scar.g) * keep;
-        let grit = 0.7 + 0.6 * nz(xz * 2.1);
+        let turned = max(felled, worn * 0.5);
+        var grit = 0.7;
+        if turned > 0.0 {
+            grit += 0.6 * nz(xz * 2.1);
+        }
         // Grass is trodden down to bare earth; earth is trodden dark.
         let trod = mix(albedo * 0.42, srgb_to_linear(vec3<f32>(0.37, 0.29, 0.18)), grass_k);
         albedo = mix(albedo, trod * grit, worn * 0.85);
@@ -2317,8 +2361,10 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
         }
         wet = wet * (1.0 - max(worn, max(felled, burnt)));
         // Turned earth lies in clods.
-        let clod = vec2<f32>(vnoise(xz * 3.3) - 0.5, vnoise(xz * 3.3 + vec2<f32>(6.0, 2.0)) - 0.5);
-        nd = normalize(nd + vec3<f32>(clod.x, 0.0, clod.y) * 0.45 * max(felled, worn * 0.5));
+        if turned > 0.0 {
+            let clod = vec2<f32>(vnoise(xz * 3.3) - 0.5, vnoise(xz * 3.3 + vec2<f32>(6.0, 2.0)) - 0.5);
+            nd = normalize(nd + vec3<f32>(clod.x, 0.0, clod.y) * 0.45 * turned);
+        }
     }
 
     // A faction's land over the ground, where it has spread (and the ground
@@ -2925,6 +2971,8 @@ fn water_standard(c_bed: vec3<f32>, world: vec3<f32>, surface: f32, depth: f32) 
     return mix(c_bed, wc, cover);
 }
 
+//#if high
+//#else
 // The ground under deep water, lit by the sun through one shadow tap and
 // without the fires: the water covers all but a few percent of it.
 fn deep_bed_light(m: GroundMat, world: vec3<f32>) -> vec3<f32> {
@@ -2933,6 +2981,7 @@ fn deep_bed_light(m: GroundMat, world: vec3<f32>) -> vec3<f32> {
     c = c * ground_shade(world);
     return c;
 }
+//#endif
 
 // How much of the sky's light the ground at `world` keeps: valleys and the
 // feet of slopes get less (fogged ground is the air's colour, not lit
@@ -2963,12 +3012,17 @@ fn meadow_bands(xz: vec2<f32>) -> f32 {
     return smoothstep(0.1, 0.55, clamp((gust_lean(xz) - 0.15) / 0.85, 0.0, 1.0));
 }
 
+// How strong the bands are at `xz` on ground that is `grass` open grass.
+fn meadow_look_bands(xz: vec2<f32>, grass: f32) -> f32 {
+    if grass <= 0.0 {
+        return 0.0;
+    }
+    return meadow_bands(xz) * grass * (meadow_wind() * select(1.0, 0.4, g.quality.y > 0.5));
+}
+
 struct Meadow {
     albedo: vec3<f32>,
     glow: vec3<f32>,
-    // The sun the ground gets here if the sheen asked for it (Ultra), else
-    // -1: the canopy's dapple takes the same tap.
-    shadow: f32,
 }
 
 // The wind on open grass: the bands of gust turn the blades to show their
@@ -2978,30 +3032,20 @@ struct Meadow {
 // streaks fade with the pixel's size.
 fn meadow_wind_look(
     albedo: vec3<f32>,
-    grass: f32,
+    bands: f32,
     n: vec3<f32>,
     world: vec3<f32>,
     pixel: f32,
     shadow: f32,
 ) -> Meadow {
     var out: Meadow;
-    out.albedo = albedo;
     out.glow = vec3<f32>(0.0);
-    out.shadow = shadow;
-    let strength = meadow_wind() * select(1.0, 0.4, g.quality.y > 0.5);
-    let bands = meadow_bands(world.xz) * grass * strength;
-    if bands <= 0.0 {
-        return out;
-    }
     let pale = albedo * vec3<f32>(1.32, 1.2, 0.78) + vec3<f32>(0.012, 0.009, 0.0);
     out.albedo = mix(albedo, pale, min(bands * 0.45, 0.6));
     if g.quality.x > 1.5 {
         let to_eye = normalize(g.camera_pos.xyz - world);
         let graze = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
-        if out.shadow < 0.0 {
-            out.shadow = sunlight_soft(world, n);
-        }
-        let lit = max(dot(n, g.sun_dir.xyz), 0.0) * out.shadow;
+        let lit = max(dot(n, g.sun_dir.xyz), 0.0) * shadow;
         let fine = 0.6 + 0.4 * vnoise(world.xz * 3.1 + vec2<f32>(g.misc.y * 0.8, 0.0));
         // Its streaks are a third of a tile: gone before a period is only a
         // few pixels.
@@ -3037,6 +3081,9 @@ fn rain_rings(xz: vec2<f32>, pixel: f32) -> vec2<f32> {
     return way * ring * fade * 0.35;
 }
 
+// The tiles a pixel covers at which the canopy's dapple has faded out.
+const DAPPLE_GONE: f32 = 0.25;
+
 // Sun through holes in the leaves, over ground the canopy has shaded
 // (Ultra): sparse bright patches that drift a little with the wind. `lit` is
 // the sun that reached the ground, 0 under a crown.
@@ -3045,7 +3092,7 @@ fn dapple(xz: vec2<f32>, canopy: f32, lit: f32, pixel: f32) -> f32 {
     let a = vnoise(xz * 0.9 + drift);
     let b = vnoise(xz * 2.3 - drift * 2.0 + vec2<f32>(5.0, 1.0));
     let holes = smoothstep(0.62, 0.8, a * 0.65 + b * 0.35);
-    let far = 1.0 - smoothstep(0.1, 0.25, pixel);
+    let far = 1.0 - smoothstep(0.1, DAPPLE_GONE, pixel);
     return holes * far * canopy * (1.0 - lit);
 }
 
@@ -3186,120 +3233,132 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     let surface = g.misc.x + rv.x;
     let depth = surface - ground;
     let tier = g.quality.x;
+//#if high
+    var albedo = m.albedo;
+    var rough = m.rough;
+    var wetness = m.wet;
+    var n = m.n;
+    var emit = vec3<f32>(0.0);
+    var bands = 0.0;
+    var canopy = 0.0;
+    var ringed = n;
+    if !m.deep {
+        emit = m.glow;
+        if depth <= 0.0 && depth > -WET_BANK {
+            // The bank above the water is wet: darker, and it takes the
+            // sun's highlight.
+            let wb = wet_bank(xz, depth) * (1.0 - g.sky_top.w) * (1.0 - 0.5 * g.light_meta.y);
+            albedo = albedo * mix(1.0, 0.62, wb);
+            rough = min(rough, mix(PLAIN_GROUND, 0.42, wb));
+            wetness = max(wetness, wb * 0.6);
+        }
+        var grass = m.grass;
+        if g.marks.z > 0.0 && g.fx.x < 5.5 {
+            let marked = marked_ground(xz, pixel, albedo, n, wetness, rough, grass, depth);
+            albedo = marked.albedo;
+            n = marked.n;
+            wetness = marked.wet;
+            rough = marked.rough;
+            grass = marked.grass;
+        }
+        bands = meadow_look_bands(xz, grass);
+        ringed = n;
+        if tier > 1.5 && g.fx.x < 6.5 && g.misc.w > 0.4 && wetness > 0.7 {
+            // Rain on the pools.
+            let tilt = rain_rings(xz, pixel) * smoothstep(0.4, 0.8, g.misc.w);
+            ringed = normalize(n + vec3<f32>(tilt.x, 0.0, tilt.y));
+        }
+        if tier > 1.5 && g.fx.x < 7.5 && pixel < DAPPLE_GONE {
+            canopy = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).b;
+        }
+    }
+    // The sun through one tap, for the meadow's sheen, the canopy's dapple
+    // and deep water's ground. (One call for them all, as with the other
+    // lights below: each call is a copy of all its code, and copies of the
+    // shadows' made the whole ground slower.)
+    var soft = 0.0;
+    if m.deep || (tier > 1.5 && (bands > 0.0 || canopy > 0.05)) {
+        soft = sunlight_soft(world, select(ringed, n, bands > 0.0));
+    }
+    if bands > 0.0 {
+        let meadow = meadow_wind_look(albedo, bands, n, world, pixel, soft);
+        albedo = meadow.albedo;
+        emit = emit + meadow.glow;
+    }
+    n = ringed;
+    if !m.deep && wetness > 0.0 {
+        // Every wet place mirrors the sky, the wetter the more, and a
+        // mirror shows the sky instead of what is under it: a puddle
+        // is nearly all sky at a graze, mud and the damp bank keep
+        // their colour. Half as much under Clarity, where mud has to
+        // stay brown.
+        let to_eye = normalize(g.camera_pos.xyz - world);
+        let r = reflect(-to_eye, n);
+        let sky_share = select(1.0, 0.5, g.quality.y > 0.5);
+        let graze = pow(1.0 - max(dot(to_eye, n), 0.0), 3.0);
+        let mirror = select(0.05 + 0.7 * graze, 0.03 + 0.25 * graze, REAL) * wetness * wetness * sky_share;
+        albedo = albedo * (1.0 - mirror);
+        var mirrored = sky_color(vec3<f32>(r.x, abs(r.y), r.z), false);
+        if REAL {
+            mirrored = dulled(mirrored);
+        }
+        emit = emit + mirrored * mirror;
+        // (A low sun's highlight makes a white sheet of every pool: the
+        // realistic look leaves them the sky alone.)
+        if !REAL {
+            rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
+        }
+    }
+    // (Where the one tap finds full sun there is no shade to dapple.)
+    if canopy > 0.05 && soft < 1.0 {
+        let spot = dapple(xz, canopy, soft, pixel);
+        emit = emit + albedo * g.sun_color.rgb * max(dot(n, g.sun_dir.xyz), 0.0) * spot * 0.6;
+    }
+    // Rain on flat ground: a sun behind broken cloud has no highlight, or
+    // every pool between here and it is a white sheet. So with the moon, and mostly with a
+    // low sun over a bog.
+    if REAL && rough < PLAIN_GROUND {
+        rough = mix(rough, PLAIN_GROUND, max(max(smoothstep(0.15, 0.45, g.misc.w), g.sun_dir.w), 0.6) * smoothstep(0.75, 0.9, n.y));
+    }
+    var direct = 0.0;
+    var sky = ambient_light(n);
+    var open = 1.0;
+    var lamps = vec3<f32>(0.0);
+    if m.deep {
+        // Without the fires: the water covers all but a few percent of it.
+        direct = max(dot(n, g.sun_dir.xyz), 0.0) * soft;
+    } else {
+        direct = sun_ndl(n, world);
+        sky += ground_bounce(world, n);
+        open = ground_contact(world);
+        lamps = local_lights(world, n);
+    }
+    // The lighting model follows the roughness alone (a glow of any size
+    // must not switch plain ground to the highlight's), the glow added
+    // to either.
+    let glossy = !m.deep && rough <= 1.5;
+    if glossy {
+        open = m.ao * open;
+    }
+    var c = albedo * (g.sun_color.rgb * direct + sky * open + lamps);
+    if glossy {
+        let gloss = gloss_of(albedo, n, world, rough, 0.0, open, 0.0);
+        c = c + gloss.spec * g.sun_color.rgb * direct + gloss.env;
+    }
+    c = finish(c + emit, world) * ground_shade(world);
+//#else
     var c: vec3<f32>;
     if m.deep {
         c = deep_bed_light(m, world);
     } else {
-        var albedo = m.albedo;
-        var rough = m.rough;
-        var wetness = m.wet;
-        var n = m.n;
-        var emit = m.glow;
-        if tier > 0.5 {
-            if depth <= 0.0 && depth > -WET_BANK {
-                // The bank above the water is wet: darker, and it takes the
-                // sun's highlight.
-                let wb = wet_bank(xz, depth) * (1.0 - g.sky_top.w) * (1.0 - 0.5 * g.light_meta.y);
-                albedo = albedo * mix(1.0, 0.62, wb);
-                rough = min(rough, mix(PLAIN_GROUND, 0.42, wb));
-                wetness = max(wetness, wb * 0.6);
-            }
-//#if high
-            var grass = m.grass;
-            if g.marks.z > 0.0 && g.fx.x < 5.5 {
-                let marked = marked_ground(xz, pixel, albedo, n, wetness, rough, grass, depth);
-                albedo = marked.albedo;
-                n = marked.n;
-                wetness = marked.wet;
-                rough = marked.rough;
-                grass = marked.grass;
-            }
-            var shadow = -1.0;
-            if grass > 0.0 {
-                let meadow = meadow_wind_look(albedo, grass, n, world, pixel, shadow);
-//#else
-            var shadow = -1.0;
-            if m.grass > 0.0 {
-                let meadow = meadow_wind_look(albedo, m.grass, n, world, pixel, shadow);
-//#endif
-                albedo = meadow.albedo;
-                emit = emit + meadow.glow;
-                shadow = meadow.shadow;
-            }
-            if wetness > 0.0 {
-//#if high
-                if tier > 1.5 && g.fx.x < 6.5 && g.misc.w > 0.4 && wetness > 0.7 {
-//#else
-                if tier > 1.5 && g.misc.w > 0.4 && wetness > 0.7 {
-//#endif
-                    // Rain on the pools.
-                    let tilt = rain_rings(xz, pixel) * smoothstep(0.4, 0.8, g.misc.w);
-                    n = normalize(n + vec3<f32>(tilt.x, 0.0, tilt.y));
-                }
-                // Every wet place mirrors the sky, the wetter the more, and a
-                // mirror shows the sky instead of what is under it: a puddle
-                // is nearly all sky at a graze, mud and the damp bank keep
-                // their colour. Half as much under Clarity, where mud has to
-                // stay brown.
-                let to_eye = normalize(g.camera_pos.xyz - world);
-                let r = reflect(-to_eye, n);
-                let sky_share = select(1.0, 0.5, g.quality.y > 0.5);
-                let graze = pow(1.0 - max(dot(to_eye, n), 0.0), 3.0);
-                let mirror = select(0.05 + 0.7 * graze, 0.03 + 0.25 * graze, REAL) * wetness * wetness * sky_share;
-                albedo = albedo * (1.0 - mirror);
-                var mirrored = sky_color(vec3<f32>(r.x, abs(r.y), r.z), false);
-                if REAL {
-                    mirrored = dulled(mirrored);
-                }
-                emit = emit + mirrored * mirror;
-                // (A low sun's highlight makes a white sheet of every pool: the
-                // realistic look leaves them the sky alone.)
-                if !REAL {
-                    rough = min(rough, mix(PLAIN_GROUND, 0.25, wetness));
-                }
-            }
-//#if high
-            if tier > 1.5 && g.fx.x < 7.5 {
-//#else
-            if tier > 1.5 {
-//#endif
-                let eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0).b;
-                if eco > 0.05 {
-                    if shadow < 0.0 {
-                        shadow = sunlight_soft(world, n);
-                    }
-                    let spot = dapple(xz, eco, shadow, pixel);
-                    emit = emit + albedo * g.sun_color.rgb * max(dot(n, g.sun_dir.xyz), 0.0) * spot * 0.6;
-                }
-            }
-        }
-        // Rain on flat ground: a sun behind broken cloud has no highlight, or
-        // every pool between here and it is a white sheet. So with the moon, and mostly with a
-        // low sun over a bog.
-        if REAL && rough < PLAIN_GROUND {
-            rough = mix(rough, PLAIN_GROUND, max(max(smoothstep(0.15, 0.45, g.misc.w), g.sun_dir.w), 0.6) * smoothstep(0.75, 0.9, n.y));
-        }
-        // The lighting model follows the roughness alone (a glow of any size
-        // must not switch plain ground to the highlight's), the glow added
-        // to either.
-//#if high
-        // (The sun is looked up once, before the two part: a copy of the
-        // shadow's code in each made the whole ground slower.)
-        let direct = sun_ndl(n, world);
-        if rough > 1.5 {
-            c = shade_ao_sun(albedo, n, world, ground_contact(world), emit, direct);
+        if m.rough > 1.5 {
+            c = shade_ao(m.albedo, m.n, world, ground_contact(world), m.glow);
         } else {
-            c = shade_ggx_sun(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit, 0.0, direct);
+            c = shade_material(m.albedo, m.n, world, m.rough, 0.0, m.ao * ground_contact(world), m.glow);
         }
-//#else
-        if rough > 1.5 {
-            c = shade_ao(albedo, n, world, ground_contact(world), emit);
-        } else {
-            c = shade_material(albedo, n, world, rough, 0.0, m.ao * ground_contact(world), emit);
-        }
-//#endif
         c = c * ground_shade(world);
     }
+//#endif
 
     // Water below the water level (its own surface is laid over the bed where
     // water.rs draws it).
@@ -3425,21 +3484,12 @@ fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
 // vertices lie together, `skin_origin[instance] + vertex_index` being the
 // first (see `soldiers.rs`). Models painted in vertex colours draw with
 // `vs_soldier` and `fs_soldier`; textured ones with `vs_soldier_textured`
-// and `fs_soldier_textured`, which read three layers of the material array
-// (albedo and team mask, normal with occlusion and roughness, emitted light
-// with metalness).
+// and `fs_soldier_textured`, which read the three layers of the maps their
+// models wear (albedo and team mask, normal with occlusion and roughness,
+// emitted light with metalness): group 2, a family of models at a time
+// (`families.rs`).
 
 @group(1) @binding(0) var<storage, read> skin_pos: array<f32>;
-@group(1) @binding(1) var materials_srgb: texture_2d_array<f32>;
-@group(1) @binding(2) var materials_linear: texture_2d_array<f32>;
-@group(1) @binding(3) var material_sampler: sampler;
-// The bigger maps' arrays (1,024 and 2,048 texels a side), and for each
-// material where its layers start (`table_entry` in soldiers.rs).
-@group(1) @binding(18) var materials_1k_srgb: texture_2d_array<f32>;
-@group(1) @binding(19) var materials_1k_linear: texture_2d_array<f32>;
-@group(1) @binding(20) var materials_2k_srgb: texture_2d_array<f32>;
-@group(1) @binding(21) var materials_2k_linear: texture_2d_array<f32>;
-@group(1) @binding(22) var<uniform> material_table: array<vec4<u32>, 256>;
 @group(1) @binding(4) var<storage, read> skin_shade: array<u32>;
 @group(1) @binding(5) var<storage, read> skin_origin: array<u32>;
 // The shared surface detail: two layers (albedo and cavity, relief) per
@@ -3447,16 +3497,19 @@ fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
 @group(1) @binding(6) var detail_array: texture_2d_array<f32>;
 @group(1) @binding(7) var detail_sampler: sampler;
 
+// The maps of the models being drawn, as sRGB and as linear, and whether they
+// are of glass (x).
+@group(2) @binding(0) var maps_sampler: sampler;
+@group(2) @binding(1) var maps_srgb: texture_2d_array<f32>;
+@group(2) @binding(2) var maps_linear: texture_2d_array<f32>;
+@group(2) @binding(3) var<uniform> maps_are: vec4<u32>;
+
 // The skinning pass's own bindings, in the same group of its own pipeline.
 @group(1) @binding(8) var bones: texture_2d<f32>;
-@group(1) @binding(9) var<storage, read> set_vertices: array<SetVertex>;
 @group(1) @binding(10) var<storage, read> instances: array<u32>;
 @group(1) @binding(11) var<storage, read> jobs: Jobs;
 @group(1) @binding(12) var<storage, read_write> out_pos: array<f32>;
 @group(1) @binding(13) var<storage, read_write> out_shade: array<u32>;
-// The model vertices past `jobs.count.z`, when a GPU binds too few at once
-// (`split_wide` in soldiers.rs has more such, and its own `set_vertex`).
-@group(1) @binding(14) var<storage, read> set_vertices_hi: array<SetVertex>;
 // Every drawn soldier's final bone matrices (three rows of four floats a
 // bone), written by `cs_pose` and read by `cs_skin`.
 @group(1) @binding(15) var<storage, read_write> palette: array<vec4<f32>>;
@@ -3464,12 +3517,10 @@ fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
 // `AnimGpu` in soldiers.rs for the layout), as vectors of four floats.
 @group(1) @binding(16) var<storage, read> anim: array<vec4<u32>>;
 
-fn set_vertex(i: u32) -> SetVertex {
-    if i < jobs.count.z {
-        return set_vertices[i];
-    }
-    return set_vertices_hi[i - jobs.count.z];
-}
+// A family's vertices, and the threads of the pass that pose figures of it:
+// the first, and one past the last (`Turns` in families.rs).
+@group(2) @binding(4) var<storage, read> set_vertices: array<SetVertex>;
+@group(2) @binding(5) var<uniform> turn: vec2<u32>;
 
 // A model vertex as stored (`ModelVertex`), in words.
 struct SetVertex {
@@ -3499,8 +3550,7 @@ struct Job {
 };
 
 struct Jobs {
-    // x: jobs, y: skinning threads, z: model vertices in `set_vertices`
-    // (the rest are in `set_vertices_hi`), w: soldiers posed
+    // x: jobs, y: soldiers posed
     count: vec4<u32>,
     job: array<Job>,
 };
@@ -3546,19 +3596,16 @@ struct TexturedOut {
     // World-space tangent; w is the bitangent's handedness.
     @location(3) @interpolate(perspective, centroid) tangent: vec4<f32>,
     @location(4) @interpolate(perspective, centroid) uv: vec2<f32>,
-    // The material's first layer (bits 0 to 11) in its array (12 and 13), and
-    // the material itself (16 on).
-    @location(5) @interpolate(flat) maps: u32,
-    @location(6) @interpolate(flat) team_color: vec3<f32>,
+    @location(5) @interpolate(flat) team_color: vec3<f32>,
     // The soldier's tone, from -1 to 1 (0 leaves the model as painted).
-    @location(7) @interpolate(flat) tone: f32,
+    @location(6) @interpolate(flat) tone: f32,
     // The surface detail: two classes (bits 0 to 3 and 4 to 7), the share of
     // the second (8 to 11) and how finely it repeats (12 to 15).
-    @location(8) @interpolate(flat) detail: u32,
+    @location(7) @interpolate(flat) detail: u32,
 //#if high
     // The hem's two numbers at the vertex (`hem_at`): the height over his
     // feet and the water's depth there.
-    @location(9) @interpolate(perspective, centroid) hem: vec2<f32>,
+    @location(8) @interpolate(perspective, centroid) hem: vec2<f32>,
 //#endif
 };
 
@@ -3576,9 +3623,6 @@ fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3
     let lean = (1.0 - metal) * (1.0 - team) * (1.0 - smoothstep(0.10, 0.40, l));
     return mix(albedo, hue * (l * 1.4 + 0.022), 0.34 * lean) + 0.008 * lean;
 }
-
-// The bit of `TexturedOut.maps` a material of glass has (GLASS in the table).
-const GLASSY: u32 = 0x4000u;
 
 // A man of glass is stained by his side: his body and the light in it are its
 // colour in the main, its brightest facets the least, and dark enough for what
@@ -4103,7 +4147,7 @@ fn cs_pose(
 ) {
     let k = group.y * POSE_ROW + group.x;
     // The last row of workgroups runs past the soldiers.
-    let live = k < jobs.count.w;
+    let live = k < jobs.count.y;
     let job = jobs.job[find_job(k, true)];
     let nth = k - job.pose.w;
     let soldier = job.run.x + nth;
@@ -4249,8 +4293,8 @@ fn placed(posed: vec3<f32>, pos: vec2<f32>, facing: vec2<f32>, tip: vec3<f32>, f
 // Pose one vertex of one soldier and keep it for the passes that draw it.
 @compute @workgroup_size(128)
 fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
-    let n = id.x;
-    if n >= jobs.count.y {
+    let n = turn.x + id.x;
+    if n >= turn.y {
         return;
     }
     let job = find_job(n, false);
@@ -4258,7 +4302,7 @@ fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
     let run_pose = jobs.job[job].pose;
     let at = n - run.w;
     let soldier = run.x + at / run.z;
-    let sv = set_vertex(run.y + at % run.z);
+    let sv = set_vertices[run.y + at % run.z];
 
     // The instance (`SoldierInstance`).
     let i = soldier * INSTANCE_WORDS;
@@ -4308,14 +4352,14 @@ fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(128)
 fn cs_skin_still(@builtin(global_invocation_id) id: vec3<u32>) {
-    let n = id.x;
-    if n >= jobs.count.y {
+    let n = turn.x + id.x;
+    if n >= turn.y {
         return;
     }
     let job = find_job(n, false);
     let run = jobs.job[job].run;
     let at = n - run.w;
-    let sv = set_vertex(run.y + at);
+    let sv = set_vertices[run.y + at];
     let p = vertex_point(sv);
     let m = vertex_bones(jobs.job[job].pose.x, sv);
     let posed = vec3<f32>(dot(m[0], p), dot(m[1], p), dot(m[2], p));
@@ -4606,7 +4650,7 @@ fn fs_ghost(in: SoldierOut, @builtin(front_facing) front: bool) -> @location(0) 
 
 @vertex
 fn vs_soldier_textured(v: SoldierIn) -> TexturedOut {
-    var out = textured(skinned(v), v.team_material, v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
+    var out = textured(skinned(v), v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
 //#if high
     out.hem = hem_at(out.world, v.lift);
 //#endif
@@ -4615,7 +4659,7 @@ fn vs_soldier_textured(v: SoldierIn) -> TexturedOut {
 
 @vertex
 fn vs_still_textured(v: StillIn) -> TexturedOut {
-    var out = textured(still_posed(v), v.team_material, v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
+    var out = textured(still_posed(v), v.tangent_w, v.vcolor, v.vuv, v.flags, v.team_color, v.detail_classes);
 //#if high
     out.hem = hem_at(out.world, v.lift);
 //#endif
@@ -4626,7 +4670,6 @@ fn vs_still_textured(v: StillIn) -> TexturedOut {
 // for the hem).
 fn textured(
     p: Posed,
-    team_material: vec2<u32>,
     tangent_w: vec2<f32>,
     vcolor: vec4<f32>,
     vuv: vec2<f32>,
@@ -4638,15 +4681,8 @@ fn textured(
     out.clip = p.clip;
     out.world = p.world;
     out.normal = p.normal;
-    // The tangent's fourth byte is the bitangent's sign, and short of full by
-    // the 255s of the material's number (`numbered` in soldiers.rs). A model
-    // without tangents has 0 there.
-    let past = select(127u - u32(round(abs(tangent_w.y) * 127.0)), 0u, tangent_w.y == 0.0);
     out.tangent = vec4<f32>(p.tangent, sign(tangent_w.y));
     out.uv = vuv;
-    let material = past * 255u + max(team_material.y, 1u) - 1u;
-    out.maps = (material_table[material >> 2u][material & 3u] & 0x3fffu) | (material << 16u);
-    out.maps |= (material_table[material >> 2u][material & 3u] >> 4u) & GLASSY;
     out.team_color = srgb_to_linear(team_color.rgb);
     out.tone = tone_of(team_color.a);
     out.detail = detail_classes.y | (u32(round(vcolor.a * 255.0)) << 8u);
@@ -4683,39 +4719,20 @@ fn detail_sample(cls: u32, duv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> De
     );
 }
 
-// A material's three layers at `uv`: colour and team, normal with occlusion
-// and roughness, emission with metal.
-struct MaterialMaps {
+// The three layers of the model's maps at `uv`: colour and team, normal with
+// occlusion and roughness, emission with metal.
+struct ModelMaps {
     a: vec4<f32>,
     b: vec4<f32>,
     e: vec4<f32>,
 };
 
-fn material_maps(maps: u32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> MaterialMaps {
-    let layer = i32(maps & 0xfffu);
-    switch (maps >> 12u) & 3u {
-        case 1u: {
-            return MaterialMaps(
-                textureSampleGrad(materials_1k_srgb, material_sampler, uv, layer, ddx, ddy),
-                textureSampleGrad(materials_1k_linear, material_sampler, uv, layer + 1, ddx, ddy),
-                textureSampleGrad(materials_1k_srgb, material_sampler, uv, layer + 2, ddx, ddy),
-            );
-        }
-        case 2u: {
-            return MaterialMaps(
-                textureSampleGrad(materials_2k_srgb, material_sampler, uv, layer, ddx, ddy),
-                textureSampleGrad(materials_2k_linear, material_sampler, uv, layer + 1, ddx, ddy),
-                textureSampleGrad(materials_2k_srgb, material_sampler, uv, layer + 2, ddx, ddy),
-            );
-        }
-        default: {
-            return MaterialMaps(
-                textureSampleGrad(materials_srgb, material_sampler, uv, layer, ddx, ddy),
-                textureSampleGrad(materials_linear, material_sampler, uv, layer + 1, ddx, ddy),
-                textureSampleGrad(materials_srgb, material_sampler, uv, layer + 2, ddx, ddy),
-            );
-        }
-    }
+fn model_maps(uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> ModelMaps {
+    return ModelMaps(
+        textureSampleGrad(maps_srgb, maps_sampler, uv, 0, ddx, ddy),
+        textureSampleGrad(maps_linear, maps_sampler, uv, 1, ddx, ddy),
+        textureSampleGrad(maps_srgb, maps_sampler, uv, 2, ddx, ddy),
+    );
 }
 
 struct SideWorn {
@@ -4724,16 +4741,16 @@ struct SideWorn {
 }
 
 // How the realistic look wears a side's colour: `albedo` and `shine` of a
-// surface whose material flags are `maps`. Men have a tone each, a siege
+// surface of the model being drawn. Men have a tone each, a siege
 // engine its own and a building none.
-fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, maps: u32, side: vec3<f32>, tone: f32, metal: f32, team: f32) -> SideWorn {
+fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, side: vec3<f32>, tone: f32, metal: f32, team: f32) -> SideWorn {
     if is_engine(tone) {
         return SideWorn(mix(engine_paint(albedo, side), albedo, team), shine);
     }
     if abs(tone) <= 0.004 {
         return SideWorn(weathered(albedo, metal), shine);
     }
-    if (maps & GLASSY) != 0u {
+    if maps_are.x != 0u {
         return SideWorn(side_glass(albedo, side, team), side_glass(shine, side, team));
     }
     return SideWorn(side_cloth(albedo, side, metal, team), shine);
@@ -4741,7 +4758,7 @@ fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, maps: u32, side: vec3<f32>, to
 
 @fragment
 fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
-    let maps = material_maps(in.maps, in.uv, dpdx(in.uv) * finer(), dpdy(in.uv) * finer());
+    let maps = model_maps(in.uv, dpdx(in.uv) * finer(), dpdy(in.uv) * finer());
     let a = maps.a;
     let b = maps.b;
     let e = maps.e;
@@ -4757,7 +4774,7 @@ fn fs_soldier_textured(in: TexturedOut) -> @location(0) vec4<f32> {
     );
     var shine = e.rgb;
     if REAL {
-        let worn = side_worn(albedo, shine, in.maps, in.team_color, tone, e.a, a.a);
+        let worn = side_worn(albedo, shine, in.team_color, tone, e.a, a.a);
         albedo = worn.albedo;
         shine = worn.shine;
     }

@@ -39,6 +39,8 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 | `load_tips.rs` | The tips the loading screen shows, picked by mode and by the date. |
 | `past.rs` | `Past` (what the frame gathers while a recording is played on), `Winding`, `Running::wind_replay` and `winding`, and `jump_to`. |
 | `unfinished.rs` | "Continue": `Shelf` (the search for the newest match that can be gone on with), `Found`, `Desk`, `packed` and `read` (the recording's `resume` bytes), `continue_match`. |
+| `art_ahead.rs` | Which models' art to have read before a frame first draws them (`Ahead`), and `hold_art_of_match`. |
+| `frame_clock.rs` | The processor's side of `--gpu-times`: where a frame's time goes, and the longest frames. |
 | `startup.rs` | `App` and `App::start`, `MemoryTimeline`, and the memory readings taken on the way. |
 | `input.rs` | `window_event` and `about_to_wait` (the `ApplicationHandler` for `App`), `mouse_button`, `menu_key`, `run_menu`, `guide_event`, `viewer_event`. |
 | `main.rs` | `Running` and `Running::frame`, `choose_resolution`, `Sandbox`, `Input`, `Stats`, `main()`, and the constants and drawing helpers the files share. |

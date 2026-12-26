@@ -5,6 +5,18 @@
 // pack's own maps. PLANT_SCALE (a model position's steps a tile) and
 // PLANT_CUTOFF are prepended.
 
+// Every plant's maps, an array for each size of them (512, 1,024 and 2,048
+// texels a side), as sRGB and as linear, and for each material where its
+// layers start (`table_entry` in plant_maps.rs).
+@group(1) @binding(1) var materials_srgb: texture_2d_array<f32>;
+@group(1) @binding(2) var materials_linear: texture_2d_array<f32>;
+@group(1) @binding(3) var material_sampler: sampler;
+@group(1) @binding(18) var materials_1k_srgb: texture_2d_array<f32>;
+@group(1) @binding(19) var materials_1k_linear: texture_2d_array<f32>;
+@group(1) @binding(20) var materials_2k_srgb: texture_2d_array<f32>;
+@group(1) @binding(21) var materials_2k_linear: texture_2d_array<f32>;
+@group(1) @binding(22) var<uniform> material_table: array<vec4<u32>, 256>;
+
 struct PlantIn {
     @location(0) pos: vec4<i32>,
     // How freely the vertex moves as modelled (0 the root, 255 the tips),
