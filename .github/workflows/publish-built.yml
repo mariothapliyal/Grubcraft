@@ -1,0 +1,48 @@
+# Not for main: publishes 0.2.2 from the zips its Release run has already
+# built, without waiting for that run's Mac test job (Mario, 26 Dec 2026).
+name: Publish the built 0.2.2
+on:
+  push:
+    branches: ['publish/v0.2.2']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.2.2
+      RUN: '51928221464'
+    steps:
+      # The tag, not this branch: build.txt names the commit it was built from.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.2.2
+      - name: The run built the tagged commit and nothing in it failed
+        run: |
+          test "$(gh api repos/$GH_REPO/actions/runs/$RUN --jq .head_sha)" = "$(git rev-parse HEAD)"
+          gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | "\(.name): \(.status) \(.conclusion)"' | tee jobs.txt
+          ! grep -E 'failure|timed_out' jobs.txt
+          grep -q 'macOS universal app: completed success' jobs.txt
+          grep -q 'Windows build: completed success' jobs.txt
+          rm jobs.txt
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: Grubcraft-*
+          merge-multiple: true
+          run-id: ${{ env.RUN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create the release
+        run: |
+          python3 scripts/build-file.py dist
+          cd dist
+          ls -l
+          test "$(ls Grubcraft-*.zip | wc -l)" = 4
+          gh release create "$TAG" --verify-tag \
+            Grubcraft-*.zip SHA256SUMS build.txt \
+            --title "Grubcraft $TAG" \
+            --notes-file "../docs/releases/$TAG.md"
