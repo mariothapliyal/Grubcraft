@@ -1,11 +1,10 @@
-//! Simulation state written to bytes and read back exactly (review fix
-//! R2/T6): the building block of snapshots (step 6c, issue #59). Each
-//! system lists its fields once and uses [`State`] for each, so a snapshot
+//! How the simulation's state is fed to the state hash (review fix R2/T6).
+//! A system lists its fields once and uses [`State`] for each, so the hash
 //! can't miss one the way a hand-written list can.
 //!
-//! The bytes are little-endian and only for this build: a snapshot is read
-//! by the same build that wrote it (a rejoining machine, or a save of a
-//! match in progress), never across versions.
+//! A value can also be written to little-endian bytes and read back, which
+//! only the tests use: to change a field to some other value, and to check
+//! that a value packed in an enum keeps the bytes it had as a number.
 
 use alloc::vec::Vec;
 
@@ -20,14 +19,20 @@ use crate::regiments::{RegimentHandle, Strike};
 pub(crate) trait State: Copy + PartialEq {
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "snapshots of a whole world come with step 6c")
+        allow(
+            dead_code,
+            reason = "the tests that every field reaches the hash use it"
+        )
     )]
     fn write(&self, out: &mut Vec<u8>);
     /// The value [`State::write`] wrote, taken off the front of `input`;
     /// `None` when `input` is short or holds no such value.
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "snapshots of a whole world come with step 6c")
+        allow(
+            dead_code,
+            reason = "the tests that every field reaches the hash use it"
+        )
     )]
     fn read(input: &mut &[u8]) -> Option<Self>;
     /// Feed the value to the state hash, as the bytes [`State::write`]
@@ -37,7 +42,10 @@ pub(crate) trait State: Copy + PartialEq {
 
 #[cfg_attr(
     not(test),
-    allow(dead_code, reason = "snapshots of a whole world come with step 6c")
+    allow(
+        dead_code,
+        reason = "the tests that every field reaches the hash use it"
+    )
 )]
 fn take<const N: usize>(input: &mut &[u8]) -> Option<[u8; N]> {
     let (head, rest) = input.split_first_chunk::<N>()?;

@@ -105,9 +105,6 @@ pub(crate) fn place(files: u16, models: u16) -> u8 {
 /// Every side's general.
 #[derive(Clone, Debug)]
 pub(crate) struct Generals {
-    /// Parties that get no general: in a copy of the world, those whose
-    /// general's regiment was left out of it.
-    skip: [bool; MAX_PARTIES],
     /// The tick each party first had a regiment on the field, if it has.
     seen: [Option<u32>; MAX_PARTIES],
     /// Each party's general, once picked (he is never replaced).
@@ -117,25 +114,9 @@ pub(crate) struct Generals {
 impl Generals {
     pub(crate) fn new() -> Generals {
         Generals {
-            skip: [false; MAX_PARTIES],
             seen: [None; MAX_PARTIES],
             list: [None; MAX_PARTIES],
         }
-    }
-
-    /// The same generals for a copy of the world holding only the
-    /// regiments `kept` says: a general whose regiment was left out isn't
-    /// in the copy at all (he hasn't fallen), and nobody takes his place.
-    /// Sides not yet given one get theirs as they would here.
-    pub(crate) fn fork(&self, kept: impl Fn(RegimentHandle) -> bool) -> Generals {
-        let mut g = self.clone();
-        for (p, slot) in g.list.iter_mut().enumerate() {
-            if slot.is_some_and(|s| s.fell.is_none() && !kept(s.regiment)) {
-                *slot = None;
-                g.skip[p] = true;
-            }
-        }
-        g
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = &General> {
@@ -202,7 +183,7 @@ impl Generals {
     /// [`PICK_DELAY`] and no general yet its general: its first standing
     /// hero, or else a soldier of its best regiment. Once a second.
     fn pick_due(&mut self, regs: &mut Regiments, units: &[UnitStats], heroes: &Heroes, tick: u32) {
-        let due = |g: &Generals, p: usize| g.list[p].is_none() && !g.skip[p];
+        let due = |g: &Generals, p: usize| g.list[p].is_none();
         if !(0..MAX_PARTIES).any(|p| due(self, p)) {
             return;
         }
@@ -244,8 +225,10 @@ impl Generals {
     }
 
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
-        for &skip in &self.skip {
-            h.u8(u8::from(skip));
+        // A flag of each party's that is gone: hashed still, so recorded
+        // matches check out.
+        for _ in 0..MAX_PARTIES {
+            h.u8(0);
         }
         for seen in &self.seen {
             h.u32(seen.unwrap_or(u32::MAX));

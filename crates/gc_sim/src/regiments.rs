@@ -297,9 +297,8 @@ const NARROWS_AHEAD: Fx = Fx::from_int(8);
 
 /// Declares [`Regiments`] from one list of its per-regiment fields, each
 /// with the value a free slot holds, and from that list alone makes the
-/// pool, resets a slot, copies one from another world and writes and reads
-/// one for a snapshot, and hashes it, so no field can be left out of any
-/// of them (review fix R2/T6).
+/// pool, resets a slot and hashes it, so no field can be left out of any of
+/// them (review fix R2/T6).
 macro_rules! regiment_fields {
     ($($(#[$doc:meta])* $name:ident: $ty:ty = $free:expr,)*) => {
         /// Structure-of-arrays pool of regiments with a fixed capacity.
@@ -334,8 +333,7 @@ macro_rules! regiment_fields {
             plans: Plans,
             /// Why its nerve is going: `morale::WHY_` bits, for the screen
             /// only. Nothing in the sim reads it, so it is kept out of the
-            /// hash and snapshots (a loaded game shows no reasons until the
-            /// next knock or check).
+            /// hash.
             pub(crate) why: Vec<u16>,
             /// The brigade steering it (see [`crate::brigades`]), as a
             /// tag, or 0; with [`crate::brigades::IN_STEP`] set while it
@@ -398,18 +396,6 @@ macro_rules! regiment_fields {
                 $(self.$name[i] = $free;)*
             }
 
-            /// Slot `i`'s fields as `from` holds them (its handle aside).
-            fn copy_slot(&mut self, from: &Regiments, i: usize) {
-                let m = MAX_MODELS as usize;
-                self.hp[i * m..][..m].copy_from_slice(&from.hp[i * m..][..m]);
-                self.men[i * m..][..m].copy_from_slice(&from.men[i * m..][..m]);
-                self.why[i] = from.why[i];
-                $(self.$name[i] = from.$name[i];)*
-                // The same players hold the same plans in both worlds.
-                let copied = self.set_plan(i, from.plan(i));
-                debug_assert!(copied, "no plan free for a copied regiment");
-            }
-
             /// Slot `i`'s fields (its handle aside), into the state hash:
             /// the soldiers still standing's hit points, then every listed
             /// field.
@@ -428,44 +414,6 @@ macro_rules! regiment_fields {
                 }
                 self.plan(i).hash(h);
                 $(self.$name[i].hash(h);)*
-            }
-
-            /// Slot `i`'s fields (its handle aside), for a snapshot.
-            #[cfg_attr(not(test), allow(dead_code, reason = "snapshots of a whole world come with step 6c"))]
-            fn write_slot(&self, i: usize, out: &mut Vec<u8>) {
-                for hp in &self.hp[i * MAX_MODELS as usize..][..MAX_MODELS as usize] {
-                    hp.write(out);
-                }
-                for b in &self.men[i * MAX_MODELS as usize..][..MAX_MODELS as usize] {
-                    for v in [b.dx, b.dy, b.vx, b.vy] {
-                        v.write(out);
-                    }
-                    b.from.write(out);
-                }
-                self.plan(i).write(out);
-                $(self.$name[i].write(out);)*
-            }
-
-            /// What [`Self::write_slot`] wrote, into slot `i`.
-            #[cfg_attr(not(test), allow(dead_code, reason = "snapshots of a whole world come with step 6c"))]
-            fn read_slot(&mut self, i: usize, input: &mut &[u8]) -> Option<()> {
-                for k in 0..MAX_MODELS as usize {
-                    self.hp[i * MAX_MODELS as usize + k] = u16::read(input)?;
-                }
-                for k in 0..MAX_MODELS as usize {
-                    let mut v = [0i16; 4];
-                    for x in &mut v {
-                        *x = i16::read(input)?;
-                    }
-                    let from = u8::read(input)?;
-                    self.men[i * MAX_MODELS as usize + k] = Body { dx: v[0], dy: v[1], vx: v[2], vy: v[3], from };
-                }
-                let plan = Plan::read(input)?;
-                $(self.$name[i] = <$ty>::read(input)?;)*
-                if usize::from(self.owner[i]) >= crate::MAX_PARTIES || !self.set_plan(i, plan) {
-                    return None;
-                }
-                Some(())
             }
 
             /// The listed fields' names, in order.
@@ -1008,100 +956,6 @@ impl Regiments {
         self.free.push(index);
         self.generation[i] = h.generation;
         true
-    }
-
-    /// Copy everything about regiment slot `i` of `from` into the same slot
-    /// here, which must be free.
-    pub(crate) fn copy_from(&mut self, from: &Regiments, i: usize) -> bool {
-        if !from.alive[i] || !self.claim(from.handle(i)) {
-            return false;
-        }
-        self.free.pop();
-        self.alive[i] = true;
-        self.copy_slot(from, i);
-        // What its brigade told it last tick, read again before the
-        // brigade next steers (see `Brigades::copy_from`).
-        self.step_with[i] = from.step_with[i];
-        self.files_floor[i] = from.files_floor[i];
-        self.step_arc[i] = from.step_arc[i];
-        true
-    }
-
-    /// The whole pool, for a snapshot: [`Self::read`] gives it back exactly,
-    /// free list and handles included.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "snapshots of a whole world come with step 6c")
-    )]
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
-        (self.alive.len() as u32).write(out);
-        for bonus in &self.party_morale[..crate::MAX_PARTIES] {
-            bonus.write(out);
-        }
-        (self.free.len() as u32).write(out);
-        for f in &self.free {
-            f.write(out);
-        }
-        for i in 0..self.alive.len() {
-            self.alive[i].write(out);
-            self.generation[i].write(out);
-            if self.alive[i] {
-                self.write_slot(i, out);
-            }
-        }
-    }
-
-    /// A pool [`Self::write`] wrote, taken off the front of `input`; `None`
-    /// if it is cut short or doesn't hold a pool.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "snapshots of a whole world come with step 6c")
-    )]
-    pub(crate) fn read(input: &mut &[u8]) -> Option<Regiments> {
-        let capacity = u32::read(input)?;
-        // Every slot takes at least three bytes.
-        if capacity as usize > input.len() / 3 {
-            return None;
-        }
-        let mut r = Regiments::with_capacity(capacity);
-        for bonus in &mut r.party_morale[..crate::MAX_PARTIES] {
-            *bonus = i16::read(input)?;
-        }
-        let free = u32::read(input)?;
-        if free > capacity {
-            return None;
-        }
-        r.free.clear();
-        for _ in 0..free {
-            let f = u32::read(input)?;
-            if f >= capacity {
-                return None;
-            }
-            r.free.push(f);
-        }
-        for i in 0..capacity as usize {
-            r.alive[i] = bool::read(input)?;
-            r.generation[i] = u16::read(input)?;
-            if r.alive[i] {
-                r.read_slot(i, input)?;
-                // What the simulation relies on of a live regiment (its
-                // unit type is the caller's to check against the table).
-                if r.models[i] > MAX_MODELS
-                    || r.models[i] > r.full_models[i]
-                    || usize::from(r.owner[i]) >= crate::MAX_PARTIES
-                {
-                    return None;
-                }
-            }
-        }
-        // The free list holds every other slot, once.
-        let mut listed = vec![false; capacity as usize];
-        for &f in &r.free {
-            if r.alive[f as usize] || core::mem::replace(&mut listed[f as usize], true) {
-                return None;
-            }
-        }
-        (r.free.len() + r.alive.iter().filter(|&&a| a).count() == capacity as usize).then_some(r)
     }
 
     /// The handle of the regiment in slot `i`.
@@ -3431,15 +3285,6 @@ mod tests {
         h.finish()
     }
 
-    fn copy(r: &Regiments) -> Regiments {
-        let mut bytes = Vec::new();
-        r.write(&mut bytes);
-        let mut input = &bytes[..];
-        let back = Regiments::read(&mut input).unwrap();
-        assert!(input.is_empty());
-        back
-    }
-
     #[test]
     fn every_field_reaches_the_state_hash() {
         let (world, _) = mid_melee();
@@ -3447,18 +3292,18 @@ mod tests {
         let i = (0..regs.capacity()).find(|&i| regs.alive[i]).unwrap();
         let before = hash(regs);
         for (k, name) in Regiments::FIELDS.iter().enumerate() {
-            let mut changed = copy(regs);
+            let mut changed = regs.clone();
             changed.change(i, k);
             assert_ne!(hash(&changed), before, "{name} isn't hashed");
         }
         // And the fields outside the list.
-        let mut changed = copy(regs);
+        let mut changed = regs.clone();
         changed.hp[i * MAX_MODELS as usize] ^= 1;
         assert_ne!(hash(&changed), before, "hp isn't hashed");
-        let mut changed = copy(regs);
+        let mut changed = regs.clone();
         changed.generation[i] ^= 1;
         assert_ne!(hash(&changed), before, "generation isn't hashed");
-        let mut changed = copy(regs);
+        let mut changed = regs.clone();
         changed.party_morale[crate::MAX_PARTIES - 1] = 5;
         assert_ne!(hash(&changed), before, "party morale isn't hashed");
         // A plan's every part, wherever in the pool it is kept.
@@ -3482,89 +3327,16 @@ mod tests {
         };
         let mut hashes = alloc::vec![before];
         for plan in [queued, hunting, diverted] {
-            let mut changed = copy(regs);
+            let mut changed = regs.clone();
             assert!(changed.set_plan(i, plan));
             hashes.push(hash(&changed));
         }
         hashes.sort_unstable();
         hashes.dedup();
         assert_eq!(hashes.len(), 4, "a plan isn't hashed in full");
-        let mut changed = copy(regs);
+        let mut changed = regs.clone();
         changed.despawn(changed.handle(i));
         assert_ne!(hash(&changed), before, "who is alive isn't hashed");
-    }
-
-    #[test]
-    fn a_pool_that_breaks_the_rules_is_refused() {
-        let (world, _) = mid_melee();
-        let regs = &world.regiments;
-        let live = (0..regs.capacity()).find(|&i| regs.alive[i]).unwrap() as u32;
-        let refused = |edit: &dyn Fn(&mut Regiments)| {
-            let mut bad = copy(regs);
-            edit(&mut bad);
-            let mut bytes = Vec::new();
-            bad.write(&mut bytes);
-            Regiments::read(&mut &bytes[..]).is_none()
-        };
-        assert!(refused(&|r| r.free.push(live)), "a live slot listed free");
-        assert!(
-            refused(&|r| {
-                let f = r.free[0];
-                r.free.push(f);
-            }),
-            "a slot listed free twice"
-        );
-        assert!(
-            refused(&|r| {
-                r.free.pop();
-            }),
-            "a free slot left off the list"
-        );
-        assert!(refused(&|r| r.models[live as usize] = MAX_MODELS + 1));
-        assert!(refused(
-            &|r| r.owner[live as usize] = crate::MAX_PARTIES as u8
-        ));
-    }
-
-    #[test]
-    fn a_pool_reads_back_exactly_and_plays_on_alike() {
-        let (mut world, _) = mid_melee();
-        let mut bytes = Vec::new();
-        world.regiments.write(&mut bytes);
-        let mut other = World::new(&MatchSetup {
-            seed: 31,
-            capacities: Capacities::default(),
-            units: &DRILL_UNITS,
-            map_tiles: 256,
-            nav: &ribs_map(256),
-            teams: &[],
-            ground: Ground::FLAT,
-            champions: false,
-            sky: crate::Sky::STILL,
-            generals: true,
-        });
-        other.regiments = copy(&world.regiments);
-        let mut again = Vec::new();
-        other.regiments.write(&mut again);
-        assert_eq!(again, bytes);
-        assert_eq!(hash(&other.regiments), hash(&world.regiments));
-        // Cut short anywhere, it reads as nothing.
-        for cut in [0, 3, bytes.len() / 2, bytes.len() - 1] {
-            assert!(
-                Regiments::read(&mut &bytes[..cut]).is_none(),
-                "cut at {cut}"
-            );
-        }
-        // The free list came back too: both pools fill the same slot next.
-        let stats = DRILL_UNITS[0].sanitized();
-        assert_eq!(
-            world
-                .regiments
-                .spawn(0, 0, FxVec2::ZERO, Angle::ZERO, &stats),
-            other
-                .regiments
-                .spawn(0, 0, FxVec2::ZERO, Angle::ZERO, &stats)
-        );
     }
 
     /// Falling back is at half pace, whatever the order before it: a block

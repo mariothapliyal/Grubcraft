@@ -2153,37 +2153,6 @@ impl Nav {
         self.stop(i);
     }
 
-    /// Give regiment slot `i` the route it has in `from`, a world on the same
-    /// map; if it is waiting for a search there, it waits here too (behind
-    /// any copied before it).
-    pub(crate) fn copy_route(&mut self, from: &Nav, i: usize) {
-        self.route[i] = from.route[i];
-        self.goal[i] = from.goal[i];
-        self.found[i] = from.found[i];
-        self.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS]
-            .copy_from_slice(&from.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS]);
-        self.way_len[i] = from.way_len[i];
-        self.way_next[i] = from.way_next[i];
-        self.partial[i] = from.partial[i];
-    }
-
-    /// Queue the searches waiting in `from` for the regiments `copied` says
-    /// were copied here, in the same order.
-    pub(crate) fn copy_queue(&mut self, from: &Nav, copied: impl Fn(usize) -> bool) {
-        for i in from.queue.iter() {
-            let i = i as usize;
-            if copied(i) {
-                self.queue.push(i);
-            }
-        }
-        for i in from.later.iter() {
-            let i = i as usize;
-            if copied(i) {
-                self.later.push(i);
-            }
-        }
-    }
-
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
         if !self.has_map() {
             return;

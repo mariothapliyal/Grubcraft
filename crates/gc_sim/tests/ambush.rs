@@ -577,10 +577,10 @@ fn hiding_is_deterministic_and_changes_the_hash() {
     assert_ne!(a, drill_hashes(&[]));
 }
 
-/// Copies of the field (engine hooks 5 and 6, docs/18-ai.md) keep who has
-/// seen whom: a regiment hidden in a wood is hidden in a copy too and is
-/// spotted there just as in the original, and one set out in the wood in
-/// an empty copy of the map starts hidden.
+/// Copies of the world keep who has seen whom: a regiment hidden in a wood
+/// is hidden in a copy too and is spotted there just as in the original.
+/// One set out in the wood in a scratch world (engine hooks 5 and 6,
+/// docs/18-ai.md) starts hidden.
 #[test]
 fn copies_of_the_field_keep_who_has_seen_whom() {
     let mut w = world(&patch(Cover::Wood, 10, 30, 10, 30));
@@ -590,7 +590,7 @@ fn copies_of_the_field_keep_who_has_seen_whom() {
     w.tick(&[]);
     assert!(w.hidden(hider) && !w.hidden(seen));
 
-    let mut copy = w.fork_region(FxVec2::new(tile(32), tile(32)), Fx::from_int(100));
+    let mut copy = w.clone();
     assert!(copy.hidden(hider) && !copy.hidden(seen));
     assert!(!copy.sees(1, hider) && copy.sees(1, seen));
     let walk = [PlayerCommand {

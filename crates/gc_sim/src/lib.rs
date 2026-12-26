@@ -4982,7 +4982,7 @@ impl World {
         self.sky.season(self.tick)
     }
 
-    /// Whether this is a rehearsal's world (see [`World::fork_region`]):
+    /// Whether this is a rehearsal's world (see [`World::scratch`]):
     /// it sets no flood or flash flood going, and keeps the fords as it
     /// found them.
     pub fn is_scratch(&self) -> bool {

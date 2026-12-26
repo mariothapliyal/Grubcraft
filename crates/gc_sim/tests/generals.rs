@@ -2,7 +2,7 @@
 //! rides with its best fighting regiment, steadies the regiments near him,
 //! speaks before the lines meet, and when he falls his side panics.
 
-use gc_fixed::{Angle, Fx, FxVec2};
+use gc_fixed::{Angle, FxVec2};
 use gc_sim::generals::{PANIC, PANIC_FAR, PICK_DELAY, SPEECH, SPEECH_SECONDS};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
@@ -186,45 +186,6 @@ fn he_falls_only_once_his_regiment_is_cut_down_to_him() {
     // behind it could a gap pull him into the fight.
     let place = 10 + 10 / 2;
     assert!(standing <= place + 1, "{standing} men still stood");
-}
-
-#[test]
-fn a_copy_of_the_field_keeps_the_generals_and_plays_on_alike() {
-    let mut w = world();
-    spawn(&mut w, 0, GUARDS, 100, 100, NORTH);
-    spawn(&mut w, 0, SPEARS, 112, 100, NORTH);
-    spawn(&mut w, 1, GUARDS, 100, 30, SOUTH);
-    run(&mut w, PICK_DELAY / 2);
-    // Copied before the generals are picked, and after.
-    for _ in 0..2 {
-        let mut copy = w.fork_region(FxVec2::from_ints(100, 70), Fx::from_int(200));
-        for _ in 0..10 * TICKS_PER_SECOND {
-            w.tick(&[]);
-            copy.tick(&[]);
-            assert_eq!(
-                w.generals().copied().collect::<Vec<_>>(),
-                copy.generals().copied().collect::<Vec<_>>()
-            );
-            assert_eq!(
-                w.regiments
-                    .iter()
-                    .map(|r| r.morale_points)
-                    .collect::<Vec<_>>(),
-                copy.regiments
-                    .iter()
-                    .map(|r| r.morale_points)
-                    .collect::<Vec<_>>()
-            );
-        }
-    }
-    // A copy without the general's regiment has no general for that side,
-    // and none takes his place.
-    let copy = {
-        let mut c = w.fork_region(FxVec2::from_ints(100, 30), Fx::from_int(5));
-        run(&mut c, 3 * PICK_DELAY);
-        c
-    };
-    assert!(copy.generals().all(|g| g.party == 1));
 }
 
 /// The drill units with spears that won't break and, as unit 4, undead

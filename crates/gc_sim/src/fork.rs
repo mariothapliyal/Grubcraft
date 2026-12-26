@@ -1,17 +1,15 @@
-//! Copies of a battle (engine hooks 5 and 6 in docs/18-ai.md): a scratch
-//! world on the same map, a regiment put on the field just as it stands
-//! mid-battle, and a copy of every regiment in one area. The battle AI
-//! rehearses its plans in scratch worlds; "Restage this battle" and save
-//! games will use the same pieces.
+//! Scratch worlds (engine hooks 5 and 6 in docs/18-ai.md): an empty world on
+//! the same map, and a regiment put on the field just as it stands
+//! mid-battle. The battle AI rehearses its plans in them.
 //!
 //! A scratch world shares the match's map (the walkable grid and its portal
-//! graph, and the ground's heights, built once when the match starts) instead of building it again, so
-//! making one costs little more than its regiment pool. Nothing here runs
-//! inside [`World::tick`], so it may allocate.
+//! graph, and the ground's heights, built once when the match starts) instead
+//! of building it again, so making one costs little more than its regiment
+//! pool. Nothing here runs inside [`World::tick`], so it may allocate.
 
 use alloc::vec::Vec;
 
-use gc_fixed::{Angle, Fx, FxVec2, Pcg32};
+use gc_fixed::{Angle, FxVec2, Pcg32};
 
 use crate::combat::Combat;
 use crate::formation::MAX_MODELS;
@@ -218,121 +216,5 @@ impl World {
             self.vision.show(i);
         }
         Some(h)
-    }
-
-    /// A copy of this world holding only the regiments whose centres are
-    /// within `radius` of `centre` (engine hook 5), each exactly as it is
-    /// here, with the same handle, orders and route, on the same map and at
-    /// the same tick, with the same random streams. Orders aimed at
-    /// regiments left out lapse in the copy. Arrows already in the air and
-    /// a duel of champions under way are left out (what the last duel did
-    /// to each side's heart is kept), and later volleys may land in a
-    /// different order than in this world, so a copy where archers shoot
-    /// plays on alike but not identically.
-    pub fn fork_region(&self, centre: FxVec2, radius: Fx) -> World {
-        let near = |p: FxVec2| {
-            let dx = i64::from((p.x - centre.x).raw());
-            let dy = i64::from((p.y - centre.y).raw());
-            let r = i64::from(radius.raw());
-            dx * dx + dy * dy <= r * r
-        };
-        let regs = &self.regiments;
-        let picked: Vec<usize> = (0..regs.alive.len())
-            .filter(|&i| regs.alive[i] && near(regs.position[i]))
-            .collect();
-        let capacity = picked.last().map_or(1, |&i| i as u32 + 1);
-        let mut w = self.scratch(capacity, 0);
-        w.rng = self.rng.clone();
-        w.combat_rng = self.combat_rng.clone();
-        w.judge = self.judge.clone();
-        w.regiments.party_morale.clone_from(&regs.party_morale);
-        w.regiments.loads = regs.loads.clone();
-        let mut copied = alloc::vec![false; capacity as usize];
-        for &i in &picked {
-            if w.regiments.copy_from(regs, i) {
-                w.nav.copy_route(&self.nav, i);
-                w.vision.copy_from(&self.vision, i);
-                copied[i] = true;
-            }
-        }
-        w.nav
-            .copy_queue(&self.nav, |i| copied.get(i).copied().unwrap_or(false));
-        w.brigades
-            .copy_from(&self.brigades, |i| copied.get(i).copied().unwrap_or(false));
-        w.steering = self
-            .steering
-            .fork(|i| copied.get(i).copied().unwrap_or(false));
-        w.generals = self
-            .generals
-            .as_ref()
-            .map(|g| g.fork(|h| copied.get(h.index as usize).copied().unwrap_or(false)));
-        w
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use alloc::vec::Vec;
-
-    use gc_fixed::{Fx, FxVec2};
-
-    use crate::hash::StateHasher;
-    use crate::scenario::{DRILL_UNITS, Drill, ribs_map};
-    use crate::{Capacities, Ground, MatchSetup, World};
-
-    /// Each live regiment's whole state, hashed (pool capacity and free
-    /// slots aside, which a copy sizes to what it holds).
-    fn slots(w: &World) -> Vec<(usize, u64)> {
-        let r = &w.regiments;
-        (0..r.alive.len())
-            .filter(|&i| r.alive[i])
-            .map(|i| {
-                let mut h = StateHasher::new();
-                r.hash_fields(i, &mut h);
-                (i, h.finish())
-            })
-            .collect()
-    }
-
-    /// A copy taken mid-melee carries each regiment's hashed state, unseen
-    /// parts too (such as how hard each block is pushing), and plays on
-    /// with it.
-    #[test]
-    fn a_copy_mid_melee_keeps_every_regiments_state() {
-        let nav = ribs_map(256);
-        let mut world = World::new(&MatchSetup {
-            seed: 31,
-            capacities: Capacities::default(),
-            units: &DRILL_UNITS,
-            map_tiles: 256,
-            nav: &nav,
-            teams: &[],
-            ground: Ground::FLAT,
-            champions: false,
-            sky: crate::Sky::STILL,
-            generals: true,
-        });
-        let mut drill = Drill::new(7);
-        drill.regiments_per_player = 20;
-        drill.unit_of = |p, _, _| [0, 1, 3, 0][p as usize % 4];
-        let mut commands = Vec::new();
-        let mut pushing = false;
-        for _ in 0..900 {
-            drill.commands_for(&world, &mut commands);
-            world.tick(&commands);
-            pushing = world.regiments.pressing.iter().any(|&p| p != 0);
-            if pushing {
-                break;
-            }
-        }
-        assert!(pushing, "no block ever pushed, so the test shows little");
-        let mut copy = world.fork_region(FxVec2::from_ints(128, 128), Fx::from_int(1000));
-        assert_eq!(slots(&copy), slots(&world));
-        for t in 0..100 {
-            drill.commands_for(&world, &mut commands);
-            world.tick(&commands);
-            copy.tick(&commands);
-            assert_eq!(slots(&copy), slots(&world), "after {t} ticks");
-        }
     }
 }

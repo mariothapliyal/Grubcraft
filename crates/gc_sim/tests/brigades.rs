@@ -310,31 +310,6 @@ fn a_brigade_files_through_a_gap_and_forms_again_beyond_it() {
     );
 }
 
-#[test]
-fn a_copy_of_a_brigade_on_the_march_marches_on_like_the_original() {
-    let nav = walled();
-    let mut w = world(&nav);
-    let who = spawn(&mut w, 0, &SCATTERED);
-    let orders = group(&w, &who, 128, 60, 1);
-    w.tick(&orders);
-    for _ in 0..20 * TICKS_PER_SECOND {
-        w.tick(&[]);
-    }
-    let mut copy = w.fork_region(FxVec2::from_ints(128, 128), Fx::from_int(1000));
-    for tick in 0..60 * TICKS_PER_SECOND {
-        w.tick(&[]);
-        copy.tick(&[]);
-        for &h in &who {
-            assert_eq!(
-                w.regiments.get(h).unwrap(),
-                copy.regiments.get(h).unwrap(),
-                "tick {tick}"
-            );
-            assert_eq!(w.brigade(h), copy.brigade(h), "tick {tick}");
-        }
-    }
-}
-
 /// The `orders` (moves) as attack-moves.
 fn hunting(mut orders: Vec<PlayerCommand>) -> Vec<PlayerCommand> {
     for c in &mut orders {
