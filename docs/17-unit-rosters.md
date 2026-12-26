@@ -70,10 +70,10 @@ To check a number, fight every regiment against every other at equal cost: `carg
 
 | Conquest wins of 192 | Clans | Brood | Choir | Concord |
 |---|---|---|---|---|
-| Veteran | 114 | 95 | 67 | 93 |
-| General | 142 | 74 | 75 | 76 |
+| Veteran | 102 | 105 | 71 | 96 |
+| General | 112 | 88 | 84 | 83 |
 
-Between Veterans no pairing is worse than 71 to 29. Between Generals the Clans lead: 81% against the Brood on both maps and 97% against the Concord on the small Ribcage Pass, where grown Medium land makes it 57%. Field Battles are less even: the Brood win 146 of 192, the Concord 95, the Clans 73 and the Choir 67.
+Before the Daimyo and The Ronin cost 300 Grub and 75 Marrow the Clans won 114 and 142. Some pairings are still lopsided: between Generals the Clans beat the Concord 91% on the small Ribcage Pass and the Choir 77% on grown Medium land, and between Veterans the Choir 81% there. Field Battles are less even: the Brood win 146 of 192, the Concord 95, the Clans 73 and the Choir 67.
 
 ## Shared rules
 
