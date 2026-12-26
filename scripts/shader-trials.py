@@ -120,8 +120,10 @@ def median(game, frames, args, env, out):
         env=env, cwd=REPO, capture_output=True, text=True)
     said = run.stdout + run.stderr
     found = re.search(r"^  frame +[\d.]+ +([\d.]+)", said, re.M)
-    if run.returncode != 0 or not found:
-        print(said[-600:])
+    # (Shaders that no longer fit the program draw nothing, in no time.)
+    wrong = re.search(r"^.*(?:GPU error|pipeline failed).*(?:\n.*){0,8}", said, re.M)
+    if run.returncode != 0 or not found or wrong:
+        print(wrong[0] if wrong else said[-600:])
         return None
     return float(found[1])
 
@@ -157,7 +159,7 @@ def main():
         print(f"{'as it is':32} {whole:7.2f} ms", flush=True)
         for name, (env, more) in trials.items():
             got, after = run(env, more), run({}, [])
-            if got is None or after is None:
+            if None in (got, after):
                 print(f"{name:32}  failed", flush=True)
                 continue
             plain, whole = (whole + after) / 2, after
