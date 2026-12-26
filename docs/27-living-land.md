@@ -379,6 +379,7 @@ Mario (27 Dec 2026): the random maps disrespected the spirit he had asked for. C
 - **Building.** Each start keeps its flat clearing and the same open ground round it as on Measured maps.
 - **Computer players** read starts, fields, routes and rivers from the map and never relied on the copy. Their Conquest matches, river works and dams run on the new land (`ai_only_*`, `river_ai`).
 - **Handouts.** Two players start across the map from each other, as before.
+- **The first Tremor.** Its Bloodseep is the site furthest from all the starts. On a copied map the four corners tied and the seed drew one; now it is the outermost, with two players often an empty corner's. So the computer players work a Bloodseep in fewer matches (4 of 24 by minute 13, 14 of 24 before), though they still choose the ones within reach and gather as much Grub in all (16,300 a match on both).
 
 **Tests:** `share::tests` (no side is a copy; which starts are alike), `every_grown_conquest_map_passes_the_checker`, `every_launch_map_passes_the_checker`, the stress scenario `launch_maps`.
 

@@ -31,7 +31,7 @@ pub(super) const SCENARIO: Scenario = Scenario {
     run,
 };
 
-pub(crate) const SEED: u64 = 0xca4b;
+pub(crate) const SEED: u64 = 0xca4c;
 pub(crate) const TILES: u32 = 384;
 const SECOND: u32 = TICKS_PER_SECOND;
 

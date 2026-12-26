@@ -32,7 +32,7 @@ pub(super) const SCENARIO: Scenario = Scenario {
     run,
 };
 
-pub(crate) const SEED: u64 = 0xf207;
+pub(crate) const SEED: u64 = 0xf208;
 const SECOND: u32 = TICKS_PER_SECOND;
 /// When the host sets the regiments down.
 const RAISE_AT: u32 = 2 * SECOND;
