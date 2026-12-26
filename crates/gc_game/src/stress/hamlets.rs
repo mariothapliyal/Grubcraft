@@ -38,8 +38,6 @@ const RAIDERS: usize = 3;
 const RAID_SECS: u32 = 420;
 /// Each march is followed this long.
 const MARCH_SECS: u32 = 90;
-/// How near a camp's creeps may be to passers-by without waking.
-const CAMP_TILES: f32 = 24.0;
 const SECOND: u32 = TICKS_PER_SECOND;
 /// Fire near a sacked hamlet: within this many tiles of its middle.
 const BURN_TILES: f32 = 10.0;
@@ -62,21 +60,13 @@ fn below(p: FxVec2, dy: i32) -> FxVec2 {
 }
 
 /// A column and then a line of three regiments march through the green of
-/// a hamlet (a Town if the map has one), with no fight and no man lost.
+/// a hamlet, with no fight and no man lost.
 fn passing(real: &Real, report: &mut Report) {
     let mut world = world(real, MapSize::Medium.conquest_tiles());
-    // One whose road east, where the column starts, passes no creeps' camp.
-    let quiet = |h: &HamletView| {
-        (0..=5).all(|k| {
-            let road = h.at + FxVec2::from_ints(10 * k, 0);
-            world.camps().all(|c| tiles(c.at - road) >= CAMP_TILES)
-        })
-    };
-    let Some(k) = (world.hamlets().enumerate())
-        .filter(|(_, h)| quiet(h))
-        .min_by_key(|(_, h)| h.kind != HamletKind::Town)
-        .map(|(k, _)| k)
-    else {
+    // The one furthest from any creeps' camp: the road starts and ends
+    // forty tiles off, on whichever side has open ground.
+    let camps = |h: &HamletView| (world.camps()).map(|c| (c.at - h.at).length_sq_raw()).min();
+    let Some((k, _)) = world.hamlets().enumerate().max_by_key(|(_, h)| camps(h)) else {
         report.check("the map has a hamlet to march through", false);
         return;
     };
