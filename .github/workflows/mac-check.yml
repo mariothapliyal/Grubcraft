@@ -29,34 +29,11 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       - run: |
           mkdir -p out
-          for run in "ultra four_teeth" "ultra classic-wild" "high four_teeth"; do set -- $run
+          for run in "high classic-wild" "balanced four_teeth" "high four_teeth" "battery classic-wild" "ultra four_teeth" "balanced classic-wild"; do set -- $run
             echo "== $run" | tee -a out/trials.txt
-            python3 -u scripts/shader-trials.py target/release/grubcraft --frames 150 --only noise-worked-out,noise-off,noise-worked-out \
+            python3 -u scripts/shader-trials.py target/release/grubcraft --frames 150 --only noise-worked-out \
               --conquest $2 --seed 7 --players 4 --quality $1 --world-scale 1 2>&1 | tee -a out/trials.txt
           done
-      - run: |
-          cp -R crates/gc_render/src/shaders worked
-          python3 - <<'P'
-          p='worked/world.wgsl'; s=open(p).read(); k="fn read_noise(p: vec2<f32>) -> f32 {\n"
-          assert k in s; open(p,'w').write(s.replace(k, k+"    if true { return vnoise(p); }\n"))
-          P
-          export GC_FILM=1 GC_VIEW_FRAMES=8 GC_VIEWS="@meadow,,30,50,34;@forest:1,,200,40,26;@fen,,80,45,30;@highland,,140,35,40;@waste,,300,50,22;@valley,,20,40,34"
-          for t in table worked table2; do mkdir -p out/$t; export GRUBCRAFT_SETTINGS=$PWD/settings-$t
-            if [ $t = worked ]; then export GC_SHADERS=$PWD/worked; else unset GC_SHADERS; fi
-            for s in "rain ultra --weather rain" "dusk high --time-of-day golden-hour" "fog ultra --weather fog --season autumn"; do set -- $s; n=$1; q=$2; shift 2
-              GC_SHOT=7+15+23+31+39+47:out/$t/$n.png target/release/grubcraft --no-audio --conquest classic-wild --seed 3 --players 4 --frames 49 --no-governor --quality $q "$@" > out/$t/$n.log 2>&1 || true
-            done; done
-          pip3 install --break-system-packages -q numpy pillow || pip3 install -q numpy pillow
-          python3 - <<'P' | tee out/pictures.txt
-          import glob,os,numpy as np
-          from PIL import Image
-          at=lambda f:np.asarray(Image.open(f).convert('RGB')).astype(int)
-          for f in sorted(glob.glob('out/table/*.png')):
-              b=os.path.basename(f)
-              for o in ('worked','table2'):
-                  d=np.abs(at(f)-at(f'out/{o}/{b}')).max(-1)
-                  print(b,o,"same or 1 apart %.3f%%"%((d<2).mean()*100),"over 5:",(d>5).sum(),"over 12:",(d>12).sum(),"most",d.max())
-          P
       - uses: actions/upload-artifact@v4
         if: always()
         with:
