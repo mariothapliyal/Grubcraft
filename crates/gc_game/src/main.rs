@@ -44,7 +44,7 @@
 //! select, Shift-click to toggle, double-click to centre). The command grid
 //! has Q (move), W (attack; on open ground it advances) and A (advance), each
 //! followed by a left-click, and R (formation). Hold Shift on a right-click
-//! (or the click after Q, W or A) to queue the order after the ones a
+//! (or the click after Q, T or G) to queue the order after the ones a
 //! regiment already has, up to four; an order without Shift replaces them.
 //! Badges on the screen edge point at your regiments and buildings under attack,
 //! ambushes and routs that are out of view; click one or press Space to look there.
@@ -94,14 +94,14 @@
 //! follow the camera (quieter and panned by distance). M mutes everything, N
 //! turns the music off or on. Battle music fades in as regiments engage.
 //!
-//! Camera: arrow keys / screen edges / two-finger scroll pan; mouse wheel or
+//! Camera: W A S D / arrow keys / screen edges / two-finger scroll pan; mouse wheel or
 //! pinch zooms; Alt + middle-drag, two-finger rotate, or `,` and `.` turn the view;
 //! middle-click or Home resets the rotation; ` (backquote) or F11 toggles the
 //! dev overlay and prints memory by subsystem;
-//! Y, with a regiment selected, rides with it: the camera hangs just above
+//! ;, with a regiment selected, rides with it: the camera hangs just above
 //! head height behind its rear ranks, looking where it faces, so you feel
 //! you are in the line, and selecting and ordering work as usual (in a
-//! replay too). Y or Esc again, or any pan, zoom or rotate (arrow keys,
+//! replay too). ; or Esc again, or any pan, zoom or rotate (W A S D, arrow keys,
 //! screen edges, scrolling, the wheel, a pinch or twist, middle-drag, a click
 //! on the minimap), brings back the bird's-eye view over that regiment. A
 //! regiment that shatters or is destroyed hands the view back by itself; a
@@ -588,12 +588,12 @@ const PLATE_HEIGHT: f32 = 0.05;
 /// The command grid's default keys, slot by slot (`gc_ui::keys::Action`).
 const GRID_CODES: [KeyCode; gc_ui::hud::GRID_SLOTS] = [
     KeyCode::KeyQ,
-    KeyCode::KeyW,
+    KeyCode::KeyT,
     KeyCode::KeyE,
     KeyCode::KeyR,
-    KeyCode::KeyA,
-    KeyCode::KeyS,
-    KeyCode::KeyD,
+    KeyCode::KeyG,
+    KeyCode::KeyH,
+    KeyCode::KeyY,
     KeyCode::KeyF,
     KeyCode::KeyZ,
     KeyCode::KeyX,

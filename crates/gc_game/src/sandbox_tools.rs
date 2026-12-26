@@ -27,9 +27,9 @@ pub(crate) fn sandbox_tool(code: KeyCode, shift: bool, conquest: bool) -> bool {
     match code {
         KeyCode::KeyI
         | KeyCode::KeyK
-        | KeyCode::KeyT
+        | KeyCode::Quote
         | KeyCode::KeyL
-        | KeyCode::KeyG
+        | KeyCode::Backslash
         | KeyCode::Delete
         | KeyCode::Backspace
         | KeyCode::BracketLeft

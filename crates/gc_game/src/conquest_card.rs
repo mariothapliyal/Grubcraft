@@ -1770,7 +1770,7 @@ fn needs_hands(s: StructureView) -> bool {
 }
 
 /// The card of a selected building. `gate`: it is a gate of yours, which
-/// takes its mode in the first slots (Q, W, E), going up or standing, and
+/// takes its mode in the first slots (Q, T, E), going up or standing, and
 /// keeps its upgrade (to a gatehouse) in the last. `own_wall`: a drawn wall
 /// of yours, whose tiles are raised a stretch at a time, not upgraded one by
 /// one (a top-level wall has nothing to offer). `state`: whether it is

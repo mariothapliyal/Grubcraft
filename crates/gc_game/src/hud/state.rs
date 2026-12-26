@@ -108,7 +108,7 @@ pub struct HudState {
     /// Mouse events collected since the last frame (position is filled in
     /// when the HUD runs).
     pub(super) input: HudInput,
-    /// Q, W or A was pressed: the next left click says where to go or whom to
+    /// Q, T or G was pressed: the next left click says where to go or whom to
     /// attack.
     pub armed: Option<Armed>,
     /// Conquest: the wall as it would be drawn now, worked out once a

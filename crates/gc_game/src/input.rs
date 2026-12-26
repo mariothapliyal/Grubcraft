@@ -317,7 +317,7 @@ impl ApplicationHandler for App {
                             | KeyCode::KeyK
                             | KeyCode::Delete
                             | KeyCode::Backspace
-                            | KeyCode::KeyT
+                            | KeyCode::Quote
                     ) || (code == KeyCode::KeyB && !r.conquest_match())
                         || reload_key;
                     // P carries on without a player the match is paused for.
@@ -349,7 +349,7 @@ impl ApplicationHandler for App {
                         Some("That sandbox tool is off in a network battle.")
                     } else if r.watching.is_some() && (edit_tool || code == KeyCode::KeyF) {
                         Some("That is off while you watch a replay.")
-                    } else if r.showroom.is_some() && code == KeyCode::KeyT {
+                    } else if r.showroom.is_some() && code == KeyCode::Quote {
                         // The showroom shows no panel to tune in.
                         Some("The stats panel is off in the showroom.")
                     } else if tool && !r.sandbox_tools() {
@@ -385,7 +385,7 @@ impl ApplicationHandler for App {
                         KeyCode::Home if down => r.camera_mut().reset_rotation(),
                         // Ride with the banner. Chords with Ctrl, Cmd or Alt
                         // are the system's.
-                        KeyCode::KeyY if grid_key => r.toggle_ride(),
+                        KeyCode::Semicolon if grid_key => r.toggle_ride(),
                         KeyCode::F6 if down && !event.repeat => r.toggle_take_command(),
                         KeyCode::F7 if down && !event.repeat => r.coach_key(r.input.shift),
                         KeyCode::F8 if down && !event.repeat => r.toggle_director(),
@@ -427,7 +427,7 @@ impl ApplicationHandler for App {
                         KeyCode::Delete | KeyCode::Backspace if down && !event.repeat => {
                             r.delete_key();
                         }
-                        KeyCode::KeyT if down && !event.repeat => {
+                        KeyCode::Quote if down && !event.repeat => {
                             r.sandbox.page.toggle(SandboxPage::Tuning);
                             r.input.arrows = [false; 4];
                             r.sandbox.dirty = true;
@@ -447,11 +447,11 @@ impl ApplicationHandler for App {
                         }
                         // The grid's keys leave Cmd/Ctrl/Alt chords to the system.
                         KeyCode::KeyQ if grid_key => r.battle_press(hud::SLOT_MOVE),
-                        KeyCode::KeyW if grid_key => r.battle_press(hud::SLOT_ATTACK),
-                        // A advances (attack-move); with a hero selected, A and S
+                        KeyCode::KeyT if grid_key => r.battle_press(hud::SLOT_ATTACK),
+                        // G advances (attack-move); with a hero selected, G and H
                         // cast its two abilities.
-                        KeyCode::KeyA if grid_key => r.battle_press(hud::SLOT_ADVANCE),
-                        // F is R's twin (a hero's abilities are on A and S).
+                        KeyCode::KeyG if grid_key => r.battle_press(hud::SLOT_ADVANCE),
+                        // F is R's twin (a hero's abilities are on G and H).
                         KeyCode::KeyR | KeyCode::KeyF if grid_key => {
                             r.battle_press(hud::SLOT_FORMATION);
                         }
@@ -476,8 +476,8 @@ impl ApplicationHandler for App {
                             }
                         }
                         KeyCode::KeyZ if grid_key => r.battle_press(hud::SLOT_BRACE),
-                        KeyCode::KeyS if grid_key => r.battle_press(hud::SLOT_HOLD),
-                        KeyCode::KeyD if grid_key => r.battle_press(hud::SLOT_RUN),
+                        KeyCode::KeyH if grid_key => r.battle_press(hud::SLOT_HOLD),
+                        KeyCode::KeyY if grid_key => r.battle_press(hud::SLOT_RUN),
                         KeyCode::KeyX if grid_key => r.battle_press(hud::SLOT_TORCHES),
                         KeyCode::KeyE if grid_key => r.battle_press(hud::SLOT_BURN),
                         KeyCode::KeyV if grid_key => r.battle_press(hud::SLOT_FALL_BACK),
@@ -515,7 +515,7 @@ impl ApplicationHandler for App {
                         {
                             r.hud.toggle_hero_preview();
                         }
-                        KeyCode::KeyH if down && !event.repeat => r.toggle_help(),
+                        KeyCode::Slash if down && !event.repeat => r.toggle_help(),
                         KeyCode::KeyU if down && !event.repeat => {
                             // A selected wall is raised; otherwise U is the guide.
                             if !r.raise_key() {
@@ -524,7 +524,7 @@ impl ApplicationHandler for App {
                         }
                         // The match report (the post-game screen).
                         KeyCode::KeyJ if grid_key => r.post_game_key(),
-                        KeyCode::KeyG if down && !event.repeat => {
+                        KeyCode::Backslash if down && !event.repeat => {
                             r.show_blocked = !r.show_blocked;
                         }
                         // Seeing through the woods (Shift+V: V is Fall back).
@@ -831,7 +831,7 @@ impl Running {
                         .then(|| self.ground_under_cursor())
                         .flatten();
             }
-            // Q, W or A was pressed: this click says where (or at whom).
+            // Q, T or G was pressed: this click says where (or at whom).
             (MouseButton::Left, ElementState::Released)
                 if self.hud.armed.is_some() && !self.hud_wants_mouse() =>
             {
@@ -1019,6 +1019,9 @@ impl Running {
             return;
         }
         self.menu_open = true;
+        // The menu takes the key releases, so nothing stays held for after.
+        self.input.arrows = [false; 4];
+        self.input.turn = [false; 2];
         // The menu takes the screen; the report can be opened again after.
         self.post_game = None;
         self.close_war_scroll();

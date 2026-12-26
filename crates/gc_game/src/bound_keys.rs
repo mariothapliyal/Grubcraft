@@ -1,7 +1,7 @@
 //! The player's own keys (`gc_ui::keys`) laid over the key handler, which
 //! reads each action by its default key.
 
-use gc_ui::keys::{Action, Bindings, Mods};
+use gc_ui::keys::{Action, Bindings, Mods, PAN_LETTERS};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
@@ -49,10 +49,10 @@ fn bound(keys: &Bindings, code: KeyCode, mods: Mods) -> KeyCode {
 fn default_code(name: &str) -> Option<KeyCode> {
     use KeyCode::*;
     [
-        KeyQ, KeyW, KeyE, KeyR, KeyA, KeyS, KeyD, KeyF, KeyZ, KeyX, KeyC, KeyV, KeyO, Space, F1,
-        KeyH, KeyU, KeyJ, KeyB, KeyP, KeyM, KeyN, F7, F8, F2, F3, F4, F5, ArrowUp, ArrowDown,
-        ArrowLeft, ArrowRight, Comma, Period, Home, KeyY, Digit1, Digit2, Digit3, Digit4, Digit5,
-        Digit6, Digit7, Digit8, Digit9, Digit0,
+        KeyQ, KeyT, KeyE, KeyR, KeyG, KeyH, KeyY, KeyF, KeyZ, KeyX, KeyC, KeyV, KeyO, Space, F1,
+        KeyA, Slash, KeyU, KeyJ, KeyB, KeyP, KeyM, KeyN, F7, F8, F2, F3, F4, F5, ArrowUp,
+        ArrowDown, ArrowLeft, ArrowRight, Comma, Period, Home, Semicolon, Digit1, Digit2, Digit3,
+        Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0,
     ]
     .into_iter()
     .find(|c| format!("{c:?}") == name)
@@ -76,7 +76,7 @@ impl Running {
         let keys = &self.menu.settings().keys;
         let input = &mut self.input;
         for (action, held) in PANS.into_iter().zip(&mut input.arrows) {
-            *held &= keys.key(action) != name;
+            *held &= keys.key(action) != name && !PAN_LETTERS.contains(&(name.as_str(), action));
         }
         for (action, held) in TURNS.into_iter().zip(&mut input.turn) {
             *held &= keys.key(action) != name;
@@ -114,11 +114,37 @@ mod tests {
     fn a_moved_grid_key_presses_its_slot_and_the_old_one_does_nothing() {
         let mut keys = Bindings::default();
         let plain = Mods::default();
-        for code in [KeyCode::KeyQ, KeyCode::KeyG, KeyCode::Escape] {
+        for code in [KeyCode::KeyQ, KeyCode::KeyK, KeyCode::Escape] {
             assert_eq!(bound(&keys, code, plain), code);
         }
-        keys.bind(Action::Slot1, "KeyG");
-        assert_eq!(bound(&keys, KeyCode::KeyG, plain), KeyCode::KeyQ);
+        keys.bind(Action::Slot1, "KeyK");
+        assert_eq!(bound(&keys, KeyCode::KeyK, plain), KeyCode::KeyQ);
         assert_eq!(bound(&keys, KeyCode::KeyQ, plain), NOTHING);
+    }
+
+    #[test]
+    fn a_free_w_a_s_or_d_is_an_arrow_key_but_not_a_chord() {
+        use KeyCode::*;
+        let mut keys = Bindings::default();
+        let plain = Mods::default();
+        let ctrl = Mods {
+            ctrl: true,
+            ..plain
+        };
+        for (letter, arrow) in [
+            (KeyW, ArrowUp),
+            (KeyA, ArrowLeft),
+            (KeyS, ArrowDown),
+            (KeyD, ArrowRight),
+        ] {
+            assert_eq!(bound(&keys, letter, plain), arrow);
+            assert_eq!(bound(&keys, arrow, plain), arrow);
+        }
+        // Ctrl+A stays the whole army, which the handler reads as KeyA.
+        assert_eq!(bound(&keys, KeyA, ctrl), KeyA);
+        assert_eq!(bound(&keys, KeyW, ctrl), KeyW);
+        // A letter the player gave an action is that action's.
+        keys.bind(Action::Slot1, "KeyW");
+        assert_eq!(bound(&keys, KeyW, plain), KeyQ);
     }
 }

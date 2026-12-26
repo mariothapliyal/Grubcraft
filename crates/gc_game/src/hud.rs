@@ -782,7 +782,7 @@ impl Running {
             grid[SLOT_BURN].state = SlotState::Blocked;
             grid[SLOT_BURN].why = "Too wet to burn: the ground must dry first";
         }
-        // A hero's two abilities take the A and S slots (docs/44).
+        // A hero's two abilities take the G and H slots (docs/44).
         if let Some(h) = hero
             .as_ref()
             .filter(|h| h.abilities.iter().any(|a| !a.short.is_empty()))
@@ -1596,7 +1596,7 @@ impl Running {
         }
     }
 
-    /// The click after Q, W or A: send the selection there, or at the enemy there.
+    /// The click after Q, T or G: send the selection there, or at the enemy there.
     pub fn finish_armed_order(&mut self) {
         let Some(armed) = self.hud.armed else {
             return;
