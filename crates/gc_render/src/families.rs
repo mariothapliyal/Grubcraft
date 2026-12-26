@@ -5,8 +5,8 @@
 //! waits for it, so nothing is ever left out; the game asks ahead
 //! ([`crate::Renderer::want_models`]) so that no frame has to.
 //!
-//! All the models together are some 2.3 GB, a match of four factions late on
-//! about a third of that.
+//! All the models together are some 2.3 GB. Where four factions start close
+//! together a match soon holds about 1.4 GB of them.
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
