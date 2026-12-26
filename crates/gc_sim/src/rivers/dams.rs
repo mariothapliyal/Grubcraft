@@ -103,12 +103,6 @@ impl Dam {
         self.owner
     }
 
-    /// How far up the river its middle tile lies: the water nearer the
-    /// mouth is the river below it.
-    pub fn reach(&self) -> u16 {
-        self.reach
-    }
-
     /// Its middle tile over the river, as `(x, y)`.
     pub fn at(&self) -> (i32, i32) {
         self.at

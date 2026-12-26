@@ -413,11 +413,6 @@ impl Orders {
             .filter(|s| s.regiment == h)
             .map(|s| s.act)
     }
-
-    /// Orders waiting out their reaction time.
-    pub fn pending(&self) -> usize {
-        self.hands.queue.len()
-    }
 }
 
 /// A mind's hands: attention, refilled at its level's orders per minute

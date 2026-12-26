@@ -8,10 +8,10 @@
 //! square and BC7-compressed with its mips down to one block. Both layers
 //! are linear:
 //!
-//! - [`DetailLayer::Albedo`]: rgb modulates the baked colour (0.5 leaves it
+//! - Albedo: rgb modulates the baked colour (0.5 leaves it
 //!   as it is, the shader multiplies by twice the value); alpha is cavity
 //!   (1 is open, lower darkens).
-//! - [`DetailLayer::Relief`]: red and green are a tangent-space normal's x
+//! - Relief: red and green are a tangent-space normal's x
 //!   and y (0.5 is flat), blue is a roughness change (0.5 leaves it), alpha
 //!   is height.
 //!
@@ -71,13 +71,6 @@ pub const LAYERS_PER_CLASS: usize = 2;
 pub const CLASSES: usize = 15;
 /// Texture array layers a detail pack uploads.
 pub const LAYERS: usize = CLASSES * LAYERS_PER_CLASS;
-
-/// What a class's two layers hold, in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DetailLayer {
-    Albedo = 0,
-    Relief = 1,
-}
 
 /// The surfaces a face can wear. The numbers are what a vertex stores (four
 /// bits each); `tools/gc_artbake` and the surface table of the building

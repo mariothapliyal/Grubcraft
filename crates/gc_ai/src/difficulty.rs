@@ -10,8 +10,6 @@ use crate::captain::Doctrine;
 use crate::river::RiverUse;
 use gc_sim::TICKS_PER_SECOND;
 
-use crate::perception::TICKS;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Difficulty {
     Recruit,
@@ -217,15 +215,4 @@ pub struct Knobs {
     pub casts_well: bool,
     /// What it does with the rivers' floods (see [`crate::river`]).
     pub river: RiverUse,
-}
-
-impl Knobs {
-    pub fn knows(&self, d: Doctrine) -> bool {
-        self.doctrines.contains(&d)
-    }
-
-    /// Reaction time in seconds, for display.
-    pub fn reaction_seconds(&self) -> f32 {
-        self.reaction_ticks as f32 / TICKS
-    }
 }

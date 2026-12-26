@@ -271,15 +271,6 @@ impl Side {
     pub fn from_u8(v: u8) -> Option<Side> {
         Side::ALL.get(v as usize).copied()
     }
-
-    /// The side seen in a mirror.
-    pub fn mirrored(self) -> Side {
-        match self {
-            Side::Left => Side::Right,
-            Side::Right => Side::Left,
-            s => s,
-        }
-    }
 }
 
 /// The weapon a move is made for (`Any` for the body's own moves: walking,
@@ -327,9 +318,6 @@ pub const LOOPS: u8 = 1;
 /// [`MoveRecord::flags`]: the move is stored as a change from its first
 /// frame and played on top of another.
 pub const ADDITIVE: u8 = 2;
-/// [`MoveRecord::flags`]: the move may be played mirrored (its skeleton is
-/// symmetric).
-pub const MIRRORS: u8 = 4;
 
 /// No plain clip kind: [`MoveRecord::kind`] of a move that stands in for
 /// none.
@@ -350,7 +338,7 @@ pub struct MoveRecord {
     pub weapon: u8,
     pub side: u8,
     pub mask: u8,
-    /// [`LOOPS`], [`ADDITIVE`], [`MIRRORS`].
+    /// [`LOOPS`], [`ADDITIVE`].
     pub flags: u8,
     /// The row of its first frame in its skeleton's block.
     pub first_row: u32,

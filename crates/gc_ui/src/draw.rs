@@ -127,15 +127,6 @@ impl Rect {
         );
         (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
     }
-
-    /// Split off `w` pixels from the left: `(left, rest)`.
-    pub fn split_left(&self, w: i32) -> (Rect, Rect) {
-        let w = w.clamp(0, self.w);
-        (
-            Rect::new(self.x, self.y, w, self.h),
-            Rect::new(self.x + w, self.y, self.w - w, self.h),
-        )
-    }
 }
 
 /// The text scale of a small heading: the display face on a line of

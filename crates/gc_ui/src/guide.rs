@@ -269,10 +269,6 @@ impl Guide {
         }
     }
 
-    pub fn data(&self) -> &GuideData {
-        &self.data
-    }
-
     pub fn tab(&self) -> GuideTab {
         self.tab
     }

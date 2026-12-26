@@ -282,10 +282,6 @@ impl ClipRecord {
     pub fn kind(&self) -> Option<ClipKind> {
         ClipKind::from_u8(self.kind)
     }
-
-    pub fn seconds(&self) -> f32 {
-        self.frames as f32 / self.fps
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

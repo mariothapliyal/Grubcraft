@@ -1733,14 +1733,6 @@ impl World {
         c.short_of_men(&self.regiments, &self.units, i)
     }
 
-    /// Whether `at` is in reach of one of player `p`'s reinforcement
-    /// points (see [`reinforce`]; Conquest only).
-    pub fn reinforces_at(&self, p: PlayerId, at: FxVec2) -> bool {
-        self.conquest
-            .as_ref()
-            .is_some_and(|c| c.reinforces_at(p, at))
-    }
-
     /// Where a regiment of player `p`'s at `from` might stand to
     /// reinforce: a few tiles out from the nearest of `p`'s reinforcement
     /// points, on the side facing `from` (Conquest only; `None` with none).

@@ -1230,15 +1230,10 @@ impl Queue {
 impl Nav {
     /// `costs` holds one cost per cell, row by row, for a map `map_tiles`
     /// tiles across ([`CELLS_PER_TILE`] cells per tile). Empty means an open
-    /// plane with no obstacles.
-    pub fn new(costs: &[u8], map_tiles: u32, regiments: usize) -> Nav {
-        Nav::standing(costs, map_tiles, regiments, core::iter::empty(), Vec::new())
-    }
-
-    /// [`Nav::new`] with something already standing on each of `standing`'s
-    /// tiles (`[x, y, w, d]`, those on the map), as a building would
-    /// ([`Nav::set_built`]): thicket, which clearing takes away; and the
-    /// tiles' `going` (see [`going_of`]; empty for all open going).
+    /// plane with no obstacles. Something already stands on each of
+    /// `standing`'s tiles (`[x, y, w, d]`, those on the map), as a building
+    /// would ([`Nav::set_built`]): thicket, which clearing takes away. `going`
+    /// is the tiles' going (see [`going_of`]; empty for all open going).
     pub(crate) fn standing(
         costs: &[u8],
         map_tiles: u32,

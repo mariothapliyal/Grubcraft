@@ -901,8 +901,6 @@ pub struct Renderer {
     quality: Quality,
     /// What the weather puts in the air (see [`Renderer::set_air`]).
     air: Air,
-    /// The display's peak white, in the HDR scale (1 for an ordinary screen).
-    peak_white: f32,
     /// The tuning panel's switch for the film curve ([`Renderer::set_filmic`]).
     filmic_tuned: bool,
     /// The contact and canopy occlusion field (contact.rs).
@@ -1925,7 +1923,6 @@ impl Renderer {
             },
             air: Air::default(),
             filmic_tuned: true,
-            peak_white: 1.0,
             contact,
             trample: None,
             trample_carry: Vec::new(),
@@ -2467,13 +2464,6 @@ impl Renderer {
     /// A/B of the tuning panel, F10), from the next frame on.
     pub fn set_filmic(&mut self, on: bool) {
         self.filmic_tuned = on;
-    }
-
-    /// The display's peak white as a multiple of an ordinary screen's, from
-    /// the next frame on: 1 for SDR. A bright (HDR) display raises it, and the
-    /// ceiling on a world colour and the grade's peak follow.
-    pub fn set_peak_white(&mut self, peak: f32) {
-        self.peak_white = peak.clamp(1.0, 8.0);
     }
 
     /// What the weather puts in the air, from the next frame on: the mist
@@ -3839,7 +3829,7 @@ impl Renderer {
                 if self.quality.tier == Tier::Standard {
                     0.0
                 } else {
-                    WORLD_CEILING * self.peak_white
+                    WORLD_CEILING
                 },
                 if self.quality.clarity {
                     0.0
@@ -3903,7 +3893,6 @@ impl Renderer {
             &self.quality,
             self.options.filmic && self.filmic_tuned,
             self.world_size().1,
-            self.peak_white,
             &self.air,
             // How the wind runs across the screen: its part along the camera's
             // right (the view's first row, on the ground plane).

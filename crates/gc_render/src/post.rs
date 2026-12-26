@@ -94,9 +94,8 @@ struct Grade {
     focus: [f32; 4],
     /// x: the tier (0 standard, 1 High, 2 Ultra), y: 1 for the hue-keeping
     /// film curve and the grade table (0 for the plain curve), z: the peak
-    /// white of the display in the HDR scale (1 for an ordinary screen; a
-    /// bright display raises it, `Renderer::set_peak_white`), w: the height of
-    /// the glow's first level in texels.
+    /// white of the display in the HDR scale (1, an ordinary screen's), w: the
+    /// height of the glow's first level in texels.
     mode: [f32; 4],
     /// The glow of High and Ultra: x the threshold, y the knee, z how
     /// strongly it adds (a multiplier on the glow's own strength), w how warm
@@ -445,7 +444,6 @@ impl PostGpu {
         quality: &Quality,
         filmic: bool,
         world_height: u32,
-        peak_white: f32,
         air: &Air,
         screen_right_wind: f32,
         screened: &Screened,
@@ -515,7 +513,7 @@ impl PostGpu {
             mode: [
                 tier.lane(),
                 f32::from(u8::from(tier != Tier::Standard && filmic)),
-                peak_white,
+                1.0,
                 (world_height / 2).max(1) as f32,
             ],
             // The plain glow: a threshold of 2.2 and a knee of 0.8, as it always

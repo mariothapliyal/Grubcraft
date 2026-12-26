@@ -717,11 +717,6 @@ impl Captain {
         self.started
     }
 
-    /// Where the line stands and which way it faces.
-    pub fn frame(&self) -> (Vec2, Vec2) {
-        (self.anchor, self.forward)
-    }
-
     /// Where it wants its front, once the battle has started: the middle of
     /// its front edge, which way it faces, how wide it is, and the end
     /// anchored on ground nobody crosses (-1 left, +1 right, 0 neither).
