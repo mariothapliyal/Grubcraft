@@ -3,14 +3,18 @@
 //! archers plant their own, and barricades are walls troops shelter
 //! behind.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::fieldworks::{PLANT_TICKS, STAKE_HELD_TICKS, STAKE_PACE_PERCENT};
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, LINE, Role, WallTwist};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Mass, MatchSetup,
-    PlayerCommand, RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
+    RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::order;
 
 const WORKER: u16 = 0;
 const SPEARS: u16 = 1;
@@ -123,26 +127,8 @@ fn world() -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: u16) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: Angle(facing),
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, unit, x, y, Angle(facing))
 }
 
 /// Put up finished tiles of `building` for side 0 along `ROW`, `xs`.
@@ -166,18 +152,7 @@ fn centre(x: i32) -> FxVec2 {
 }
 
 fn move_to(w: &mut World, player: u8, r: RegimentHandle, x: i32, y: i32) {
-    assert!(order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment: r,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        }
-    ));
+    assert!(order(w, player, common::move_to(r, x, y)));
 }
 
 #[test]

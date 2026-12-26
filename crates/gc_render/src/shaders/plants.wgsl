@@ -56,7 +56,6 @@ struct PlantOut {
 };
 
 const PLANT_CUTOUT: u32 = 1u << 16u;
-const PLANT_SHADED: u32 = 2u << 16u;
 // Set by `vs_plant`: grass, a herb or a bush, not a tree.
 const PLANT_FOLIAGE: u32 = 1u << 31u;
 // Set by `vs_plant`: wickerwork (`surface_kind::WICKER`), whose gaps let the sun by.

@@ -190,6 +190,8 @@ Paths are under `crates/` unless they start with `data/`, `docs/`, `assets-src/`
 - **Verify:** golden hashes, and a diff that shows only moves.
 
 ### SIM-CORE-15 · `fork_region` is only used by tests
+*Done, December 2026: deleted, with the regiment pool's writer and reader.*
+
 - **Kind:** cleanup
 - **Payoff:** small. Several hundred lines and a trap go away.
 - **Effort:** S to M. **Risk:** low.

@@ -3,12 +3,16 @@
 //! slower up a river than down it. Still water (no flow layer) is as
 //! before.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::{
     Capacities, Command, Flow, Ground, MatchSetup, PlayerCommand, RegimentHandle, Sky, World,
 };
+
+use common::run;
 
 const SOUTH: Angle = Angle(0x4000);
 const EAST: Angle = Angle(0);
@@ -81,22 +85,13 @@ fn world(flow: &[u8]) -> World {
 }
 
 fn spawn(w: &mut World, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
-        player: 0,
-        command: Command::SpawnRegiment {
-            unit: 0,
-            position: FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    let h = w
-        .regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h));
-    h.unwrap()
+    common::spawn_at(
+        w,
+        0,
+        0,
+        FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
+        facing,
+    )
 }
 
 fn order(w: &mut World, regiment: RegimentHandle, x: i32, y: i32) {
@@ -116,12 +111,6 @@ fn order(w: &mut World, regiment: RegimentHandle, x: i32, y: i32) {
 
 fn at(w: &World, h: RegimentHandle) -> FxVec2 {
     w.regiments.iter().find(|r| r.handle == h).unwrap().position
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 /// Where a regiment crossing the river from north to south is after

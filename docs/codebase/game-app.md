@@ -212,7 +212,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 - `LAST_MAP` (`map_keys.rs`) keeps the last map made, so a second start on the same map is quick. The first start is the slow one.
 - The host's frame loop closes everyone's turns. A long frame on the host holds every player.
 - Tab and the other sandbox and developer keys work only where `sandbox_tools_on` says: the sandbox, the drill and replays. A new tool key goes in `sandbox_tool` and in the Marshal's Scroll (`HELP_GROUPS`).
-- `World` can be cloned: a match's second world and a rebuild's start are copies. The frame must not change the world while a tick is asked for of the thread: `come_back` first (it takes that tick, then stops the thread). `fork_region` copies the soldiers of one area for a rehearsal and drops the economy, camps and heroes.
+- `World` can be cloned: a match's second world and a rebuild's start are copies. The frame must not change the world while a tick is asked for of the thread: `come_back` first (it takes that tick, then stops the thread). A rehearsal fights in a scratch world (`World::scratch`), which has no economy, camps or heroes.
 - `after_tick` is where sounds, news and marks are decided, and it runs for every tick the frame takes. A jump plays its ticks on a rebuild thread, so none of them is heard or noted.
 
 ## Tests and what they guard

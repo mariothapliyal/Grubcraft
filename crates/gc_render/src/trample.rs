@@ -420,7 +420,6 @@ impl Pace {
 /// The map and its passes.
 pub(crate) struct Trample {
     pub view: wgpu::TextureView,
-    texture: wgpu::Texture,
     stamp_pipeline: wgpu::RenderPipeline,
     decay_pipeline: wgpu::RenderPipeline,
     clear_pipeline: wgpu::RenderPipeline,
@@ -574,7 +573,6 @@ impl Trample {
         let clear_pipeline = make("ground mark clear", "vs_full", "fs_clear", None, &[]);
         Trample {
             view,
-            texture,
             stamp_pipeline,
             decay_pipeline,
             clear_pipeline,
@@ -788,12 +786,6 @@ impl Trample {
         drop(pass);
         self.queued.clear();
         true
-    }
-
-    /// The map's texture.
-    #[allow(dead_code)]
-    pub fn texture(&self) -> &wgpu::Texture {
-        &self.texture
     }
 }
 

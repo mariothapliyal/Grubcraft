@@ -182,11 +182,6 @@ impl Fordwatch {
     fn holds(&self, h: RegimentHandle) -> bool {
         self.held.iter().any(|e| e.regiment == h)
     }
-
-    /// How many regiments it holds back now.
-    pub fn holding(&self) -> usize {
-        self.held.len()
-    }
 }
 
 /// How near the end of a regiment's way the place a want sends it must be
