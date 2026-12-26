@@ -37,7 +37,7 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `covered.rs` | What the interface's opaque parts hide: the mask of the world pass, the composite's rectangles |
 | `kept_ground.rs` | The ground's material per pixel, kept while the camera is still |
 | `calm.rs` | Where fog, marks and habitat are the same for tiles around, so that the shaders leave the noise out |
-| `noise.rs` | The table `read_noise` reads the ground's noise from, drawn once at the start (4096 x 4096 half floats, 32 MB). For noise fixed to the ground, up to 3 times as fine as a tile; the rest calls `vnoise` |
+| `noise.rs` | The table `read_noise` reads the ground's noise from, drawn once at the start (4096 x 4096 floats, 64 MB). For noise fixed to the ground, up to 3 times as fine as a tile; the rest calls `vnoise` |
 | `contact.rs` | 512 x 512 field of what stands near the ground, for soft darkening (High, Ultra) |
 | `trample.rs` | Lasting marks on the ground: a wrap-around 128-tile map, stamps, slow fading, a CPU ledger |
 | `ecology.rs`, `water_data.rs` | One texel a tile, worked out on the CPU at `set_terrain` |
