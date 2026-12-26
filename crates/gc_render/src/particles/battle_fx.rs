@@ -626,10 +626,13 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     hdr: crate::Hdr,
 ) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("battle_fx.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(source().into()),
-    });
+    let shader = crate::shader::module(
+        device,
+        wgpu::ShaderModuleDescriptor {
+            label: Some("battle_fx.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(source().into()),
+        },
+    );
     // Premultiplied: what covers and what shines in one pass, so that they
     // sort together.
     let premultiplied = wgpu::BlendComponent {

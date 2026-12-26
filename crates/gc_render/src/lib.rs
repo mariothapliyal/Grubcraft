@@ -47,6 +47,7 @@ mod scenery_ultra;
 mod screen;
 mod scroll;
 mod settle;
+mod shader;
 mod shadow_ultra;
 mod shadows;
 mod soldiers;
@@ -1674,10 +1675,13 @@ impl Renderer {
             immediate_size: 0,
         });
         let first_high = options.first_tier != Tier::Standard;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("world.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(rock::world_source_for(first_high).into()),
-        });
+        let shader = crate::shader::module(
+            &device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("world.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(rock::world_source_for(first_high).into()),
+            },
+        );
 
         // (Frames gathered over time smooth the edges instead of the
         // multisampling below, where they are. The gathering reads the marks
@@ -5057,10 +5061,13 @@ fn make_overlay(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("overlay.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay.wgsl").into()),
-    });
+    let shader = crate::shader::module(
+        device,
+        wgpu::ShaderModuleDescriptor {
+            label: Some("overlay.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay.wgsl").into()),
+        },
+    );
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("overlay"),
         layout: Some(&pipeline_layout),

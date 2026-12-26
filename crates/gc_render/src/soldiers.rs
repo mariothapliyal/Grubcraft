@@ -1707,12 +1707,15 @@ pub(crate) fn make(
         entries: &entries,
     });
     let wide = (bindings.len() > 2).then(|| {
-        device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("world, vertices split wide"),
-            source: wgpu::ShaderSource::Wgsl(
-                split_wide(&crate::rock::world_source_for(false), bindings).into(),
-            ),
-        })
+        crate::shader::module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("world, vertices split wide"),
+                source: wgpu::ShaderSource::Wgsl(
+                    split_wide(&crate::rock::world_source_for(false), bindings).into(),
+                ),
+            },
+        )
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("soldiers"),

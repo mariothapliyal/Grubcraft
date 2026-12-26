@@ -90,6 +90,26 @@ fn ug_blend_near(layer: i32, dx: vec2<f32>, dy: vec2<f32>, m0: f32) -> f32 {
     return m0 * (1.0 - ug_far(dx * inv * UG_SHARP, dy * inv * UG_SHARP, UG_FAR));
 }
 
+// Put layer `l` of weight `v` among the three biggest, `li` and `lw`, the
+// biggest first; of equals the one that came first stays ahead.
+fn ug_rank(li: ptr<function, vec3<i32>>, lw: ptr<function, vec3<f32>>, l: i32, v: f32) {
+    if v <= 0.02 {
+        return;
+    }
+    let i = *li;
+    let w = *lw;
+    if v > w.x {
+        *li = vec3<i32>(l, i.x, i.y);
+        *lw = vec3<f32>(v, w.x, w.y);
+    } else if v > w.y {
+        *li = vec3<i32>(i.x, l, i.y);
+        *lw = vec3<f32>(w.x, v, w.y);
+    } else if v > w.z {
+        *li = vec3<i32>(i.x, i.y, l);
+        *lw = vec3<f32>(w.x, w.y, v);
+    }
+}
+
 // One layer of array A at `p`: its colour (linear, the two lookups blended
 // about the layer's mean so the contrast is kept) and its height.
 fn ug_color(layer: i32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m0: f32) -> vec4<f32> {
@@ -752,7 +772,7 @@ fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
         // What each layer would be, from what the map already says (the
         // palette's bands, the habitat, the season, the shore): the layers
         // the habitats name, then the palette's own share of what is left.
-        var pri: array<f32, 12>;
+        var pri: array<f32, 10>;
         switch pat {
             case GROUND_LITTER: { pri[4] = clamp(hg.k * 2.2, 0.0, 1.0); }
             case GROUND_MUD: { pri[5] = clamp(hg.k * 1.25, 0.0, 1.0); }
@@ -783,30 +803,35 @@ fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
             let shore = (1.0 - smoothstep(0.1, 0.55, above)) * (1.0 - smoothstep(0.05, 0.16, slope));
             let sand = shore * (1.0 - clamp(pri[5] + pri[8], 0.0, 1.0));
             if sand > 0.0 {
-                for (var l = 0; l < 12; l++) {
-                    pri[l] = pri[l] * (1.0 - sand * 0.95);
-                }
+                let rest = 1.0 - sand * 0.95;
+                pri[0] *= rest;
+                pri[1] *= rest;
+                pri[2] *= rest;
+                pri[3] *= rest;
+                pri[4] *= rest;
+                pri[5] *= rest;
+                pri[6] *= rest;
+                pri[7] *= rest;
+                pri[8] *= rest;
+                pri[9] *= rest;
                 pri[9] = max(pri[9], sand);
             }
         }
         // The three biggest.
         var li = vec3<i32>(-1, -1, -1);
         var lw = vec3<f32>(0.0);
-        for (var l = 0; l < 12; l++) {
-            let v = pri[l];
-            if v > 0.02 {
-                if v > lw.x {
-                    li = vec3<i32>(l, li.x, li.y);
-                    lw = vec3<f32>(v, lw.x, lw.y);
-                } else if v > lw.y {
-                    li = vec3<i32>(li.x, l, li.y);
-                    lw = vec3<f32>(lw.x, v, lw.y);
-                } else if v > lw.z {
-                    li.z = l;
-                    lw.z = v;
-                }
-            }
-        }
+        // (Each by its number, and no loop over the array: numbers a chip
+        // knows beforehand can stay in its registers.)
+        ug_rank(&li, &lw, 0, pri[0]);
+        ug_rank(&li, &lw, 1, pri[1]);
+        ug_rank(&li, &lw, 2, pri[2]);
+        ug_rank(&li, &lw, 3, pri[3]);
+        ug_rank(&li, &lw, 4, pri[4]);
+        ug_rank(&li, &lw, 5, pri[5]);
+        ug_rank(&li, &lw, 6, pri[6]);
+        ug_rank(&li, &lw, 7, pri[7]);
+        ug_rank(&li, &lw, 8, pri[8]);
+        ug_rank(&li, &lw, 9, pri[9]);
         var stony = 0.0;
         if li.x >= 0 {
             // Colour and height of each: the blend is by prior plus height.

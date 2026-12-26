@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """What each costly part of the picture costs a frame, on this graphics chip.
 
-    scripts/shader-trials.py GRUBCRAFT [--frames N] [--only NAME,NAME] [ARGS...]
+    scripts/shader-trials.py GRUBCRAFT [--frames N] [--only NAME,NAME] [--since REV] [ARGS...]
 
-Runs the release build GRUBCRAFT once as it is and once with each thing taken
-out of the shaders (GC_SHADERS), and prints how much shorter the median frame
-got. For measuring only: the trials draw wrong. The passes' own times overlap
-on Apple's chips, so only the whole frame's time says anything. ARGS go to the
+Runs the release build GRUBCRAFT as it is and with each thing taken out of the
+shaders (GC_SHADERS), and prints how much shorter the median frame got. For
+measuring only: the trials draw wrong. With --since it runs the shaders as they
+were at the git commit REV instead, all of them and then file by file, which
+says what each change since was worth. Each trial comes between two runs of the
+game as it is and is held against the mean of them, for a chip slows down as it
+warms. The passes' own times overlap on Apple's chips, so only the whole
+frame's time says anything. ARGS go to the
 game (the default is a start base on Ultra); the environment does too, so
 GC_STAGE and the like work.
 """
@@ -74,6 +78,22 @@ OTHERS = {
 }
 
 
+def write_since(out, rev):
+    """The trials of the shaders as they were at `rev`: their names."""
+    old = {}
+    for p in sorted(SHADERS.glob("*.wgsl")):
+        was = subprocess.run(["git", "show", f"{rev}:{p.relative_to(REPO)}"],
+                             cwd=REPO, capture_output=True, text=True)
+        if was.returncode == 0 and was.stdout != p.read_text():
+            old[p.name] = was.stdout
+    trials = {"all of them as they were": old} | {f"old {f}": {f: t} for f, t in old.items()}
+    for name, files in trials.items():
+        (out / name).mkdir(parents=True)
+        for f, t in files.items():
+            (out / name / f).write_text(t)
+    return list(trials)
+
+
 def write(out):
     text = {p.name: p.read_text() for p in SHADERS.glob("*.wgsl")}
     for name, edits in TRIALS.items():
@@ -111,15 +131,19 @@ def main():
     p.add_argument("game")
     p.add_argument("--frames", type=int, default=300)
     p.add_argument("--only", help="these trials alone, with commas")
+    p.add_argument("--since", metavar="REV", help="the shaders as they were at this commit")
     a, args = p.parse_known_args()
     game = str(pathlib.Path(a.game).resolve())
     args = args or GAME
-    trials = {name: ({"GC_SHADERS": name}, []) for name in TRIALS} | OTHERS
-    if a.only:
-        trials = {name: trials[name] for name in a.only.split(",")}
     with tempfile.TemporaryDirectory() as out:
         out = pathlib.Path(out)
-        write(out)
+        if a.since:
+            trials = {name: ({"GC_SHADERS": name}, []) for name in write_since(out, a.since)}
+        else:
+            write(out)
+            trials = {name: ({"GC_SHADERS": name}, []) for name in TRIALS} | OTHERS
+        if a.only:
+            trials = {name: trials[name] for name in a.only.split(",")}
 
         def run(env, more):
             env = {k: str(out / v) if k == "GC_SHADERS" else v for k, v in env.items()}
@@ -132,12 +156,12 @@ def main():
             sys.exit("it does not run as it is")
         print(f"{'as it is':32} {whole:7.2f} ms", flush=True)
         for name, (env, more) in trials.items():
-            got = run(env, more)
-            if got is None:
+            got, after = run(env, more), run({}, [])
+            if got is None or after is None:
                 print(f"{name:32}  failed", flush=True)
-            else:
-                print(f"{name:32} {got:7.2f} ms  {got - whole:+6.2f}", flush=True)
-        print(f"{'as it is, again':32} {run({}, []) or 0:7.2f} ms", flush=True)
+                continue
+            plain, whole = (whole + after) / 2, after
+            print(f"{name:32} {got:7.2f} ms  {got - plain:+6.2f} on {plain:.2f}", flush=True)
 
 
 if __name__ == "__main__":

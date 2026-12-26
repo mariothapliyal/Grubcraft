@@ -328,10 +328,13 @@ pub(crate) fn source() -> String {
 }
 
 fn make(device: &wgpu::Device, world_layout: &wgpu::BindGroupLayout, hdr: crate::Hdr) -> [Kind; 2] {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("spells.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(source().into()),
-    });
+    let shader = crate::shader::module(
+        device,
+        wgpu::ShaderModuleDescriptor {
+            label: Some("spells.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(source().into()),
+        },
+    );
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("spells"),
         bind_group_layouts: &[Some(world_layout)],

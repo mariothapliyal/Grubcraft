@@ -58,15 +58,40 @@ const PENUMBRA_MAX: f32 = 8.0;
 const BLOCKER_REACH: f32 = 24.0;
 const NEAR_BLEND: f32 = 0.1;
 
-// A point of the sunflower spiral over the unit disc, `i` of `n`.
-fn spiral_at(i: u32, n: f32) -> vec2<f32> {
-    let a = f32(i) * 2.3999632;
-    return vec2<f32>(cos(a), sin(a)) * sqrt((f32(i) + 0.5) / n);
-}
+// The sunflower spiral over the unit disc: point `i` of `n` lies
+// sqrt((i + 0.5) / n) from the middle at an angle of 2.3999632 i. (A test in
+// shadow_ultra.rs holds the numbers to that.) The middle, then the points of
+// six:
+const SPIRAL_1_6 = array<vec2<f32>, 7>(
+    vec2<f32>(0.0, 0.0),
+    vec2<f32>(0.288675129, 0.000000000),
+    vec2<f32>(-0.368684409, 0.337745180),
+    vec2<f32>(0.056432946, -0.643025631),
+    vec2<f32>(0.464703149, 0.606122333),
+    vec2<f32>(-0.852786932, -0.150845687),
+    vec2<f32>(0.807834115, -0.513878174),
+);
+const SPIRAL_12 = array<vec2<f32>, 12>(
+    vec2<f32>(0.204124153, 0.000000000),
+    vec2<f32>(-0.260699241, 0.238821903),
+    vec2<f32>(0.039904121, -0.454687806),
+    vec2<f32>(0.328594750, 0.428593214),
+    vec2<f32>(-0.603011455, -0.106664014),
+    vec2<f32>(0.571224963, -0.363366730),
+    vec2<f32>(-0.191062881, 0.710747264),
+    vec2<f32>(-0.364379607, -0.701589280),
+    vec2<f32>(0.790556861, 0.288709458),
+    vec2<f32>(-0.822442331, 0.339492782),
+    vec2<f32>(0.396471284, -0.847237022),
+    vec2<f32>(0.292982697, 0.934074133),
+);
 
-// The same point turned by `rot` (a cosine and a sine).
-fn spiral_turned(i: u32, n: f32, rot: vec2<f32>) -> vec2<f32> {
-    let p = spiral_at(i, n);
+// What makes the spiral of twelve that of eight, and on past its rim:
+// sqrt(12 / 8).
+const SPIRAL_12_TO_8: f32 = 1.224744871;
+
+// The point `p` turned by `rot` (a cosine and a sine).
+fn turned(p: vec2<f32>, rot: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(p.x * rot.x - p.y * rot.y, p.x * rot.y + p.y * rot.x);
 }
 
@@ -116,7 +141,7 @@ fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<
     let size = vec2<f32>(textureDimensions(t));
     for (var i = 0u; i < 7u; i++) {
         // (The first is the point itself.)
-        let o = select(spiral_at(i - 1u, 6.0) * reach, vec2<f32>(0.0), i == 0u);
+        let o = SPIRAL_1_6[i] * reach;
         let zt = z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range;
         let at = clamp(vec2<i32>(floor((uv + o * unit) * size)), vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1));
         let d = textureLoad(t, at, 0);
@@ -134,7 +159,7 @@ fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<
     let rot = select(vec2<f32>(1.0, 0.0), vec2<f32>(cos(turn), sin(turn)), r > 3.0);
     var sum = 0.0;
     for (var i = 0u; i < 12u; i++) {
-        let o = spiral_turned(i, 12.0, rot) * r;
+        let o = turned(SPIRAL_12[i], rot) * r;
         sum += textureSampleCompareLevel(t, shadow_sampler, uv + o * unit,
             z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range);
     }
@@ -295,7 +320,7 @@ fn shaft_light(world: vec3<f32>) -> vec3<f32> {
             share = 1.5 - jitter;
         }
         lit += share
-            * air_light(near_eye + near_ray * s, far_eye + far_ray * s, spiral_at(i, 8.0) * spread);
+            * air_light(near_eye + near_ray * s, far_eye + far_ray * s, SPIRAL_12[i] * (SPIRAL_12_TO_8 * spread));
     }
     lit /= f32(SHAFT_STEPS);
     shaft_is = g.sun_color.rgb * (strength * (lit - SHAFT_BASE));

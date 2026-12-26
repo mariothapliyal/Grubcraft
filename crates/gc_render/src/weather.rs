@@ -288,10 +288,13 @@ fn cut(old: &Look, new: &Look) -> bool {
 
 impl Passes {
     fn new(device: &wgpu::Device, dome: &wgpu::TextureView, noise: &wgpu::TextureView) -> Passes {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("weather_sky.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(sky_source().into()),
-        });
+        let shader = crate::shader::module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("weather_sky.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(sky_source().into()),
+            },
+        );
         let pipeline = |entry, layout: &wgpu::BindGroupLayout| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(entry),

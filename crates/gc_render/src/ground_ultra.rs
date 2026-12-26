@@ -138,21 +138,25 @@ fn splice(world: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// WGSL functions for the pack's material table (`gm_mean` and the like),
-/// switches over the layer number rather than constant arrays, which Metal
-/// does not take as program-wide constants.
+/// WGSL functions for the pack's material table (`gm_mean` and the like):
+/// each looks its layer up in a constant array, the last entry being what a
+/// layer past the end has. (As switches over the layer they were a branch of
+/// thirty-odd ways, some twenty times a pixel.)
 pub(crate) fn material_table(materials: &[GroundMaterial]) -> String {
     let mut out = String::new();
-    let mut each =
-        |name: &str, ty: &str, value: &dyn Fn(&GroundMaterial) -> String, default: &str| {
-            out.push_str(&format!("fn {name}(i: u32) -> {ty} {{\n    switch i {{\n"));
-            for (k, m) in materials.iter().enumerate() {
-                out.push_str(&format!("        case {k}u: {{ return {}; }}\n", value(m)));
-            }
-            out.push_str(&format!(
-                "        default: {{ return {default}; }}\n    }}\n}}\n"
-            ));
-        };
+    let mut each = |name: &str,
+                    ty: &str,
+                    value: &dyn Fn(&GroundMaterial) -> String,
+                    default: &str| {
+        let (table, last) = (name.to_ascii_uppercase(), materials.len());
+        out.push_str(&format!("const {table} = array<{ty}, {}>(\n", last + 1));
+        for m in materials {
+            out.push_str(&format!("    {},\n", value(m)));
+        }
+        out.push_str(&format!(
+            "    {default},\n);\nfn {name}(i: u32) -> {ty} {{ return {table}[min(i, {last}u)]; }}\n"
+        ));
+    };
     each(
         "gm_mean",
         "vec3<f32>",
@@ -411,10 +415,13 @@ impl GroundLooks {
         // uncaptured-error handler and leave the terrain undrawn: with the
         // scope it is an `Err`, and Ultra falls back to the Standard ground.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("world.wgsl, Ultra ground"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
+        let shader = crate::shader::module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("world.wgsl, Ultra ground"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            },
+        );
         let pipeline = |layout: &wgpu::PipelineLayout, fs: &str| {
             make_pipeline(
                 device,
@@ -443,10 +450,13 @@ impl GroundLooks {
                     pipeline(kept, "fs_terrain_kept"),
                 )
             });
-        let scenery_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("scenery.wgsl, Ultra bark"),
-            source: wgpu::ShaderSource::Wgsl(scenery_source.into()),
-        });
+        let scenery_shader = crate::shader::module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("scenery.wgsl, Ultra bark"),
+                source: wgpu::ShaderSource::Wgsl(scenery_source.into()),
+            },
+        );
         let scenery = crate::scenery::color_pipeline(
             device,
             &layouts.world,
@@ -723,13 +733,17 @@ mod tests {
     }
 
     #[test]
-    fn the_material_table_has_a_case_per_layer() {
+    fn the_material_table_has_an_entry_per_layer() {
         let materials = pack_materials();
         assert_eq!(materials.len(), LAYERS + EXTRA_LAYERS);
         let table = material_table(&materials);
-        for k in 0..LAYERS + EXTRA_LAYERS {
-            assert!(table.contains(&format!("case {k}u:")));
-        }
+        let tiles = table.split("const GM_TILE").nth(1).expect("the table");
+        let tiles = tiles.split(");").next().expect("its end");
+        let entries: Vec<f32> = (tiles.lines().skip(1))
+            .filter_map(|l| l.trim().trim_end_matches(',').parse().ok())
+            .collect();
+        let theirs = materials.iter().map(|m| m.tile).chain([4.0]);
+        assert!(entries.into_iter().eq(theirs));
     }
 
     /// The layer numbers the shader's priors and the marks use are the

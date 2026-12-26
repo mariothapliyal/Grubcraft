@@ -491,11 +491,14 @@ fn vnoise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    let a = hash2(i);
-    let b = hash2(i + vec2<f32>(1.0, 0.0));
-    let c = hash2(i + vec2<f32>(0.0, 1.0));
-    let d = hash2(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    // `hash2` of the four corners (west and east in x and y, and so in z and
+    // w a row south), what they share worked out once.
+    let x = fract(vec2<f32>(i.x, i.x + 1.0) * 0.1031);
+    let y = fract(vec2<f32>(i.y, i.y + 1.0) * 0.1030);
+    let s = x.xyxy * (y.xxyy + 33.33) + y.xxyy * (x.xyxy + 33.33);
+    let r = x.xyxy + s;
+    let h = fract((r + (y.xxyy + s)) * r);
+    return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {

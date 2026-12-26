@@ -498,10 +498,13 @@ impl Trample {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("trample.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/trample.wgsl").into()),
-        });
+        let shader = crate::shader::module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("trample.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/trample.wgsl").into()),
+            },
+        );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ground marks"),
             bind_group_layouts: &[Some(&layout)],

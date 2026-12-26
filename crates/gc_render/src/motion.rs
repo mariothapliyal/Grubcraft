@@ -106,12 +106,15 @@ pub(crate) struct Motion {
 
 impl Motion {
     pub fn new(device: &wgpu::Device) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("motion.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(
-                crate::real::text("motion.wgsl", include_str!("shaders/motion.wgsl")).into(),
-            ),
-        });
+        let shader = crate::shader::module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("motion.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(
+                    crate::real::text("motion.wgsl", include_str!("shaders/motion.wgsl")).into(),
+                ),
+            },
+        );
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX,

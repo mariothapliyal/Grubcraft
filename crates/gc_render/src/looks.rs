@@ -47,10 +47,13 @@ impl OtherLooks {
     ) -> Result<OtherLooks, String> {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = |label, source: String| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            })
+            crate::shader::module(
+                device,
+                wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
+                },
+            )
         };
         let world = module("world.wgsl, other text", rock::world_source_for(high));
         let terrain_pipeline = |layout: &wgpu::PipelineLayout, fs: &str| {

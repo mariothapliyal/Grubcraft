@@ -295,10 +295,13 @@ pub(crate) fn make(
     // was, and High and Ultra's has the filmic curve, the grade table and the
     // weather veils. Neither pays for the other's code.
     let module = |label, high| {
-        device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(source(high).into()),
-        })
+        crate::shader::module(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source(high).into()),
+            },
+        )
     };
     let shader = module("post.wgsl", false);
     let shader_high = module("post.wgsl, High and Ultra", true);
