@@ -372,7 +372,7 @@ fn make(device: &wgpu::Device, world_layout: &wgpu::BindGroupLayout, hdr: crate:
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: crate::DEPTH_FORMAT,
+                format: hdr.depth,
                 depth_write_enabled: Some(false),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),

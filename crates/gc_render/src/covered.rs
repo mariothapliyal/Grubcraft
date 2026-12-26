@@ -4,7 +4,7 @@
 
 use glam::{Mat4, Vec4};
 
-use crate::{DEPTH_FORMAT, Hdr};
+use crate::Hdr;
 
 /// The most rectangles taken; more are left uncovered.
 pub(crate) const MAX_RECTS: usize = 8;
@@ -142,7 +142,7 @@ impl Mask {
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
+                format: hdr.depth,
                 depth_write_enabled: Some(true),
                 depth_compare: Some(wgpu::CompareFunction::Always),
                 stencil: Default::default(),

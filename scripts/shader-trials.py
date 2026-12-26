@@ -47,13 +47,17 @@ def swap(file, old, new, times=None):
 def skip(file, start, value):
     return head(file, start, f"if true {{ return {value}; }}")
 
+# The ground as triangles, and each pixel of it once.
+GROUND = ("fs_terrain", "fs_terrain_once")
+
 TRIALS = {
-    "ground-flat": [skip("world.wgsl", "fn fs_terrain(in", "vec4<f32>(0.1, 0.1, 0.05, 1.0)")],
-    "ground-unlit": [swap("world.wgsl", "    return light_ground(in.world, m, pixel);\n}\n\n// ------------------------------------------------------- the kept ground",
+    "ground-flat": [skip("world.wgsl", f"fn {fs}(", "vec4<f32>(0.1, 0.1, 0.05, 1.0)") for fs in GROUND],
+    "ground-unlit": [swap("world.wgsl", "    return light_ground(in.world, m, pixel);", "    return vec4<f32>(m.albedo * m.n.y, 1.0);"),
+                     swap("world.wgsl", "    return light_ground(world, m, pixel);\n}\n\n// ------------------------------------------------------- the kept ground",
                           "    return vec4<f32>(m.albedo * m.n.y, 1.0);\n}\n\n// ------------------------------------------------------- the kept ground", 1)],
-    "ground-plain": [lambda t: t.__setitem__("world.wgsl", t["world.wgsl"].replace(
-        "m = ground_material(in.world, dpx, dpy, h0);",
-        "m = GroundMat(vec3<f32>(0.1, 0.1, 0.05), vec3<f32>(0.0, 1.0, 0.0), PLAIN_GROUND, 1.0, vec3<f32>(0.0), h0, false, false, 0.0, 0.0);", 1))],
+    "ground-plain": [swap("world.wgsl", f"m = ground_material({at}, dpx, dpy, h0);",
+        "m = GroundMat(vec3<f32>(0.1, 0.1, 0.05), vec3<f32>(0.0, 1.0, 0.0), PLAIN_GROUND, 1.0, vec3<f32>(0.0), h0, false, false, 0.0, 0.0);")
+        for at in ("in.world", "world")],
     "noise-off": [skip("world.wgsl", "fn vnoise(p", "0.5")],
     "ground-textures-flat-lookups": [
         swap("world_ultra.wgsl", "uv, layer, ux, uy)", "uv, layer, ux * 0.0, uy * 0.0)"),
@@ -71,6 +75,7 @@ TRIALS["all-flat"] = [f for k in ("ground-flat", "models-flat", "plants-unlit", 
 
 # Trials of flags or the environment in place of shaders.
 OTHERS = {
+    "ground-as-triangles": ({"GC_GROUND_ONCE": "0"}, []),
     "no-smoothing": ({"GC_TEMPORAL": "0"}, []),
     "ground-only": ({}, ["--draw", "terrain"]),
     "no-ground": ({}, ["--draw", "blocks"]),

@@ -16,6 +16,7 @@ mod baked;
 mod beyond;
 mod bridge_bend;
 mod budget;
+mod calm;
 mod contact;
 mod covered;
 mod debug_font;
@@ -27,6 +28,7 @@ mod families;
 mod grade_lut;
 mod grass;
 mod ground_cut;
+mod ground_once;
 mod ground_ultra;
 mod kept_ground;
 mod lights;
@@ -728,9 +730,11 @@ struct TerrainGpu {
     /// The map's own water line, which `water_level` is raised from by a
     /// flood (the difference is the silt's cue, `Globals.ext.x`).
     map_water_level: f32,
-    /// One texel per tile: how much of the ground is in view (see
-    /// [`Renderer::set_fog`]).
+    /// Two bytes per tile: how much of the ground is in view (see
+    /// [`Renderer::set_fog`]), and what is calm there ([`calm`]).
     fog_map: wgpu::Texture,
+    /// What the fog map holds.
+    calm: calm::Calm,
     /// Whether the fog map holds anything but all-clear.
     fogged: bool,
     /// One RGBA texel per tile: where a faction's land has spread over the
@@ -758,6 +762,12 @@ struct TerrainGpu {
 }
 
 impl TerrainGpu {
+    /// The fog map as `calm` has it.
+    fn write_fog(&self, queue: &wgpu::Queue) {
+        let texels = bytemuck::cast_slice(&self.calm.texels);
+        Renderer::write_tile_map(queue, &self.fog_map, self.tiles, 2, texels);
+    }
+
     /// The ground's height at `xz` tiles, from the nearest height sample.
     fn ground_height(&self, xz: glam::Vec2) -> f32 {
         let h = self.heights.get(self.sample(xz)).copied().unwrap_or(0);
@@ -804,6 +814,8 @@ pub struct Renderer {
     /// Where the GPU can write images from a fragment shader and it is not
     /// switched off.
     kept_ground: Option<kept_ground::KeptGround>,
+    /// The ground worked out once a pixel, where frames are gathered.
+    ground_once: Option<ground_once::GroundOnce>,
     block_pipeline: wgpu::RenderPipeline,
     terrain_shadow_pipeline: wgpu::RenderPipeline,
     block_shadow_pipeline: wgpu::RenderPipeline,
@@ -1271,8 +1283,9 @@ impl Renderer {
         // Soldier textures are BC7, which every Mac and Windows GPU we
         // target reads; without it textured models fall back to their
         // vertex colours.
-        let wanted =
-            wgpu::Features::RG11B10UFLOAT_RENDERABLE | wgpu::Features::TEXTURE_COMPRESSION_BC;
+        let wanted = wgpu::Features::RG11B10UFLOAT_RENDERABLE
+            | wgpu::Features::TEXTURE_COMPRESSION_BC
+            | ground_once::FEATURE;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("grubcraft"),
@@ -1705,9 +1718,15 @@ impl Renderer {
                     .contains(wgpu::TextureUsages::RENDER_ATTACHMENT);
             if ok { 4 } else { 1 }
         };
+        let once = temporal.is_some() && ground_once::wanted(&device);
         let hdr_target = Hdr {
             format: hdr_format,
             samples,
+            depth: if once {
+                ground_once::STENCILED
+            } else {
+                DEPTH_FORMAT
+            },
         };
         let terrain_with = |layout: &wgpu::PipelineLayout, color| {
             make_pipeline(
@@ -1727,6 +1746,10 @@ impl Renderer {
         let terrain = |color| terrain_with(&layout, color);
         let terrain_pipeline = terrain(Target::Color(hdr_target, "fs_terrain"));
         let terrain_shadow_pipeline = terrain(Target::Shadow);
+        let ground_once = once.then(|| {
+            let under = terrain(Target::Color(ground_once::UNDER, "fs_terrain_under"));
+            ground_once::GroundOnce::new(&device, &bind_group_layout, &shader, under, hdr_target)
+        });
         let kept_ground = (options.keep_ground
             && temporal.is_none()
             && downlevel.contains(wgpu::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE))
@@ -1878,6 +1901,7 @@ impl Renderer {
             bind_group_layout,
             terrain_pipeline,
             kept_ground,
+            ground_once,
             block_pipeline,
             terrain_shadow_pipeline,
             block_shadow_pipeline,
@@ -1978,7 +2002,7 @@ impl Renderer {
             world_share,
         };
         if let Some(t) = &renderer.temporal {
-            let motion = motion::Motion::new(&renderer.device);
+            let motion = motion::Motion::new(&renderer.device, renderer.hdr_target.depth);
             renderer.soldiers.motion = Some((motion, t.views().clone()));
         }
         if world_share < 1.0 || renderer.temporal.is_some() {
@@ -2332,6 +2356,7 @@ impl Renderer {
             world: self.world_layout.clone(),
             keep,
             kept,
+            once: self.ground_once.as_ref().map(|o| o.shade_layout.clone()),
         }
     }
 
@@ -2667,6 +2692,7 @@ impl Renderer {
             + self.terrain_gpu_bytes
             + self.cuts.bytes()
             + self.world_targets.bytes
+            + (self.ground_once.as_ref()).map_or(0, ground_once::GroundOnce::bytes)
             + self
                 .kept_ground
                 .as_ref()
@@ -2907,7 +2933,7 @@ impl Renderer {
             t.read(
                 &self.device,
                 &self.post_targets.hdr,
-                &self.world_targets.depth,
+                &self.world_targets.depth_read,
                 (self.config.width, self.config.height),
             );
             self.post
@@ -2915,6 +2941,9 @@ impl Renderer {
         }
         if let Some(k) = &mut self.kept_ground {
             k.resize(&self.device, size);
+        }
+        if let Some(o) = &mut self.ground_once {
+            o.resize(&self.device, size);
         }
     }
 
@@ -3052,13 +3081,14 @@ impl Renderer {
         let cliff_view = mask("cliff mask", &t.cliff);
         let occlusion_view = mask("ground occlusion", &t.occlusion);
         // All clear until `set_fog` says otherwise.
-        let fog_map = self.tile_map("fog of war", wgpu::TextureFormat::R8Unorm, tiles);
+        let fog_map = self.tile_map("fog of war", wgpu::TextureFormat::Rg8Unorm, tiles);
+        let calm = calm::Calm::new(tiles, &t.look.texels);
         Self::write_tile_map(
             &self.queue,
             &fog_map,
             tiles,
-            1,
-            &vec![255; (tiles * tiles) as usize],
+            2,
+            bytemuck::cast_slice(&calm.texels),
         );
         let fog_view = fog_map.create_view(&wgpu::TextureViewDescriptor::default());
         // Bare ground (all zero, as a new texture is) until `set_land`.
@@ -3184,6 +3214,7 @@ impl Renderer {
             water_level: t.water_level,
             map_water_level: t.water_level,
             fog_map,
+            calm,
             fogged: false,
             land_map,
             landed: false,
@@ -3497,14 +3528,12 @@ impl Renderer {
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
         match values {
-            Some(v) if v.len() == n => {
-                Self::write_tile_map(&self.queue, &terrain.fog_map, tiles, 1, v);
-            }
-            None if terrain.fogged => {
-                Self::write_tile_map(&self.queue, &terrain.fog_map, tiles, 1, &vec![255; n]);
-            }
+            Some(v) if v.len() == n => {}
+            None if terrain.fogged => {}
             _ => return,
         }
+        terrain.calm.set_fog(values);
+        terrain.write_fog(&self.queue);
         terrain.fogged = values.is_some();
     }
 
@@ -3563,6 +3592,9 @@ impl Renderer {
             }
             _ => return,
         }
+        let marks: &[[u8; 4]] = values.map_or(&[], bytemuck::cast_slice);
+        terrain.calm.set(calm::MARKS, marks);
+        terrain.write_fog(&self.queue);
         terrain.scarred = values.is_some();
         if let Some(k) = &mut self.kept_ground {
             k.marks
@@ -3802,6 +3834,9 @@ impl Renderer {
             }
         };
         near_uniform.shaft[2] = noise;
+        if let Some(o) = &self.ground_once {
+            o.look(&self.queue, drawn_view, frame.camera_pos);
+        }
         let lit = &self.lights[..self.lights.len().min(self.light_cap())];
         let (lights_base, lights_extra) = lights::pack(lit);
         let (light_area, light_cells) = lights::cells(lit);
@@ -4279,6 +4314,8 @@ impl Renderer {
                     &self.near_chunks,
                     near_chunks_at,
                 )
+            } else if let (TerrainPass::Under, Some(o)) = (which, &self.ground_once) {
+                (&o.under, &self.visible_chunks, 0)
             } else if let Some((pipeline, images)) = self.kept_ground.as_ref().and_then(|k| {
                 k.pass(
                     ground_use,
@@ -4309,7 +4346,17 @@ impl Renderer {
             let mut calls = 0;
             for (level, instances) in chunks.levels.iter().enumerate() {
                 let count = instances.len() as u32;
-                if level == TERRAIN_LEVELS {
+                let cut = level == TERRAIN_LEVELS;
+                let left_out = match which {
+                    TerrainPass::Under => cut,
+                    TerrainPass::Cuts => !cut,
+                    _ => false,
+                };
+                if left_out {
+                    first += count;
+                    continue;
+                }
+                if cut {
                     calls += self.cuts.draw(pass, instances, first);
                 } else if count > 0 {
                     pass.draw_indexed(level_indices(level), 0, first..first + count);
@@ -4429,6 +4476,15 @@ impl Renderer {
         {
             k.clear(&mut encoder);
         }
+        // The ground's triangles, for how far off it is.
+        let once = (self.ground_once.as_ref()).filter(|_| self.options.draw_terrain && !bare);
+        if let Some(o) = once
+            && let stamps = timer.as_mut().and_then(|t| t.render_pass("ground's depth"))
+            && let Some(mut pass) = o.under_pass(&mut encoder, stamps)
+        {
+            pass.set_bind_group(0, &terrain.bind_group, &[]);
+            draw_calls += draw_terrain(&mut pass, TerrainPass::Under);
+        }
         if !bare {
             // Multisampled, then averaged down into the HDR image, which is
             // all that is kept; or straight into the HDR image.
@@ -4463,7 +4519,12 @@ impl Renderer {
                             wgpu::StoreOp::Discard
                         },
                     }),
-                    stencil_ops: None,
+                    stencil_ops: (self.hdr_target.depth.has_stencil_aspect()).then_some(
+                        wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0),
+                            store: wgpu::StoreOp::Discard,
+                        },
+                    ),
                 }),
                 timestamp_writes: timer.as_mut().and_then(|t| t.render_pass("world")),
                 occlusion_query_set: None,
@@ -4510,7 +4571,17 @@ impl Renderer {
                 draw_calls += calls;
                 triangles += tris;
             }
-            draw_calls += draw_terrain(&mut pass, TerrainPass::Camera);
+            if let Some(o) = once {
+                let shade = match (&self.ultra, other) {
+                    (Some(u), _) => u.now.once.as_ref(),
+                    (None, Some(other)) => other.once.as_ref(),
+                    (None, None) => None,
+                };
+                draw_calls += draw_terrain(&mut pass, TerrainPass::Cuts);
+                draw_calls += o.draw(&mut pass, shade.unwrap_or(&o.shade));
+            } else {
+                draw_calls += draw_terrain(&mut pass, TerrainPass::Camera);
+            }
             split(&mut pass, "world/terrain");
             draw_calls += draw_boxes(&mut pass, other.map_or(&self.block_pipeline, |o| &o.block));
             // Patches in place of shadow at the feet; among grass, which has
@@ -4796,12 +4867,14 @@ fn scaled(width: u32, height: u32, scale: f32) -> (u32, u32) {
     (s(width), s(height))
 }
 
-/// The HDR image the world pass draws into: its format, and the samples a
-/// pixel takes (1, or 4 with anti-aliasing).
+/// The HDR image the world pass draws into: its format, the samples a pixel
+/// takes (1, or 4 with anti-aliasing) and its depth's format.
 #[derive(Clone, Copy)]
 pub(crate) struct Hdr {
     pub format: wgpu::TextureFormat,
     pub samples: u32,
+    /// The depth beside it.
+    pub depth: wgpu::TextureFormat,
 }
 
 impl Hdr {
@@ -4826,7 +4899,10 @@ impl<'a> Target<'a> {
     pub(crate) fn depth_state(self) -> wgpu::DepthStencilState {
         let shadow = matches!(self, Target::Shadow);
         wgpu::DepthStencilState {
-            format: if shadow { SHADOW_FORMAT } else { DEPTH_FORMAT },
+            format: match self {
+                Target::Color(hdr, _) => hdr.depth,
+                Target::Shadow => SHADOW_FORMAT,
+            },
             depth_write_enabled: Some(true),
             depth_compare: Some(wgpu::CompareFunction::Less),
             stencil: Default::default(),
@@ -4879,7 +4955,7 @@ pub(crate) fn make_sky_pipeline(
         },
         primitive: Default::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
+            format: hdr.depth,
             depth_write_enabled: Some(false),
             depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: Default::default(),
@@ -5121,6 +5197,8 @@ fn make_overlay(
 /// What the world pass draws into besides the HDR image.
 struct WorldTargets {
     depth: wgpu::TextureView,
+    /// The same to read from, without its stencil.
+    depth_read: wgpu::TextureView,
     /// The multisampled image resolved into the HDR image; none without
     /// anti-aliasing.
     color: Option<wgpu::TextureView>,
@@ -5157,7 +5235,8 @@ fn make_world_targets(
                 },
             view_formats: &[],
         });
-        let texel = u64::from(format.block_copy_size(None).unwrap_or(4));
+        // (A depth beside a stencil has no size of its own: four bytes and one.)
+        let texel = u64::from(format.block_copy_size(None).unwrap_or(5));
         let bytes = if transient_saves_memory && !kept {
             0
         } else {
@@ -5168,7 +5247,11 @@ fn make_world_targets(
             bytes,
         )
     };
-    let (depth, depth_bytes) = image("depth", DEPTH_FORMAT, keep_depth);
+    let (depth, depth_bytes) = image("depth", hdr.depth, keep_depth);
+    let depth_read = depth.texture().create_view(&wgpu::TextureViewDescriptor {
+        aspect: wgpu::TextureAspect::DepthOnly,
+        ..Default::default()
+    });
     let (color, color_bytes) = if hdr.samples > 1 {
         let (view, bytes) = image("multisampled hdr", hdr.format, false);
         (Some(view), bytes)
@@ -5177,6 +5260,7 @@ fn make_world_targets(
     };
     WorldTargets {
         depth,
+        depth_read,
         color,
         bytes: depth_bytes + color_bytes,
     }
@@ -5345,6 +5429,10 @@ enum TerrainPass {
     Camera,
     Sun,
     Near,
+    /// The camera's, but only how far off it is (`GroundOnce`)...
+    Under,
+    /// ...and the chunks with a ditch in them, which that leaves out.
+    Cuts,
 }
 
 /// The chunks one pass draws, grouped by level of detail so that each

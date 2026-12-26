@@ -105,7 +105,8 @@ pub(crate) struct Motion {
 }
 
 impl Motion {
-    pub fn new(device: &wgpu::Device) -> Self {
+    /// For a world whose depth is kept as `depth`.
+    pub fn new(device: &wgpu::Device, depth: wgpu::TextureFormat) -> Self {
         let shader = crate::shader::module(
             device,
             wgpu::ShaderModuleDescriptor {
@@ -152,7 +153,7 @@ impl Motion {
             },
             primitive: Default::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: crate::DEPTH_FORMAT,
+                format: depth,
                 depth_write_enabled: Some(false),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),

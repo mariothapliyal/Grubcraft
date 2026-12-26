@@ -34,6 +34,8 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `settle.rs` | `Settle` and `Use {None, Keep, Kept}`: when something may be kept between frames |
 | `covered.rs` | What the interface's opaque parts hide: the mask of the world pass, the composite's rectangles |
 | `kept_ground.rs` | The ground's material per pixel, kept while the camera is still |
+| `ground_once.rs` | The ground worked out once a pixel and not once a triangle: how far off it is and how it leans, the marks in the stencil, the pass over the whole screen |
+| `calm.rs` | Where fog, marks and habitat are the same for tiles around, so that the shaders leave the noise out |
 | `contact.rs` | 512 x 512 field of what stands near the ground, for soft darkening (High, Ultra) |
 | `trample.rs` | Lasting marks on the ground: a wrap-around 128-tile map, stamps, slow fading, a CPU ledger |
 | `ecology.rs`, `water_data.rs` | One texel a tile, worked out on the CPU at `set_terrain` |
@@ -89,13 +91,16 @@ switch it off.
 | 4 | sun shadow | 2048² Depth16 | every frame. Moving camera: all casters, cleared. Still camera: copy of the kept map, then only what moves |
 | 5 | sun shadow near | 2048² Depth16 | Ultra, every frame |
 | 6 | kept ground clear | two RGBA32Uint, screen size | the frame the ground is kept |
-| 7 | world | HDR (RG11B10 or RGBA16F), 4x MSAA, Depth32 | every frame |
+| 6b | ground's depth | Depth32 and RG16F, the world's size | where frames are gathered (`temporal.rs`, the realistic look) |
+| 7 | world | HDR (RG11B10 or RGBA16F), 4x MSAA, Depth32 (one sample, with a stencil, where frames are gathered) | every frame |
 | 8 | glow: down then up | up to 6 halved levels | every frame |
 | 9 | screen: composite, UI, dev text | the window | every frame |
 
 Inside the world pass: scenery, soldiers, terrain, boxes, contact patches, sky, particles. The
-ground comes after what stands on it so its dear pixels fail the depth test. There is no depth
-pre-pass and no indirect drawing. The multisampled colour and depth are `TRANSIENT`, cleared and
+ground comes after what stands on it so its dear pixels fail the depth test. In the realistic look it
+is two triangles over the whole screen, one that lays down its depth and marks where it shows and one
+that shades the marks, for as small triangles its shader ran 1.7 times a pixel (`ground_once.rs`).
+Only the ground has a depth pre-pass, and there is no indirect drawing. The multisampled colour and depth are `TRANSIENT`, cleared and
 discarded, which on Apple GPUs means they never touch memory. First of all
 the mask (`covered.rs`): the HUD's opaque islands (`set_covered`, after each `set_ui`, which forgets
 them) are drawn at the nearest depth with colour writes off, so nothing under them is shaded; the

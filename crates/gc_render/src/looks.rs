@@ -22,6 +22,8 @@ use crate::{
 
 pub(crate) struct OtherLooks {
     pub terrain: wgpu::RenderPipeline,
+    /// The ground a pixel once, where that is on (ground_once.rs).
+    pub once: Option<wgpu::RenderPipeline>,
     /// The kept ground's two pipelines (storing, reading), where it is on.
     pub kept: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     pub block: wgpu::RenderPipeline,
@@ -72,6 +74,8 @@ impl OtherLooks {
             )
         };
         let terrain = terrain_pipeline(&layouts.world, "fs_terrain");
+        let once = (layouts.once.as_ref())
+            .map(|once| crate::ground_once::shade(device, once, &world, hdr));
         let kept = layouts
             .keep
             .as_ref()
@@ -108,6 +112,7 @@ impl OtherLooks {
         }
         Ok(OtherLooks {
             terrain,
+            once,
             kept,
             block,
             scenery,

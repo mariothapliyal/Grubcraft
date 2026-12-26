@@ -217,6 +217,8 @@ pub(crate) struct UltraGround {
 pub(crate) struct GroundLooks {
     tier: Tier,
     pub terrain: wgpu::RenderPipeline,
+    /// The ground a pixel once, where that is on (ground_once.rs).
+    pub once: Option<wgpu::RenderPipeline>,
     /// The scenery's, with the Ultra bark (see scenery_ultra.rs).
     pub scenery: wgpu::RenderPipeline,
     /// The blades of grass, with the realistic look.
@@ -231,6 +233,8 @@ pub(crate) struct Layouts {
     pub world: wgpu::PipelineLayout,
     pub keep: Option<wgpu::PipelineLayout>,
     pub kept: Option<wgpu::PipelineLayout>,
+    /// With `GroundOnce`'s, where that is on.
+    pub once: Option<wgpu::PipelineLayout>,
 }
 
 impl UltraGround {
@@ -436,6 +440,8 @@ impl GroundLooks {
             )
         };
         let terrain = pipeline(&layouts.world, "fs_terrain");
+        let once = (layouts.once.as_ref())
+            .map(|once| crate::ground_once::shade(device, once, &shader, hdr));
         let grass = crate::real::on()
             .then(|| crate::grass::Grass::new(device, &layouts.world, &shader, hdr));
         let kept = layouts
@@ -470,6 +476,7 @@ impl GroundLooks {
         Ok(GroundLooks {
             tier,
             terrain,
+            once,
             scenery,
             grass,
             kept,
@@ -719,6 +726,7 @@ mod tests {
             for name in [
                 "vs_terrain",
                 "fs_terrain",
+                "fs_terrain_once",
                 "fs_terrain_keep",
                 "fs_terrain_kept",
             ] {

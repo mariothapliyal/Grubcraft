@@ -11,7 +11,7 @@ use std::time::Instant;
 use glam::{Mat4, Vec3};
 
 use crate::water_data::chamfer;
-use crate::{DEPTH_FORMAT, Hdr, Terrain, half, water_waves};
+use crate::{Hdr, Terrain, half, water_waves};
 
 /// A block's side, tiles.
 const BLOCK: u32 = 4;
@@ -320,7 +320,7 @@ impl Water {
                 },
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
+                    format: hdr.depth,
                     // The bed under it has written its own.
                     depth_write_enabled: Some(false),
                     depth_compare: Some(wgpu::CompareFunction::Less),

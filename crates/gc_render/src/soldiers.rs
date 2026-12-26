@@ -1506,7 +1506,7 @@ pub(crate) fn make(
         // little toward the camera so the ground's coarser triangles at a
         // distance do not cut it.
         depth_stencil: Some(wgpu::DepthStencilState {
-            format: crate::DEPTH_FORMAT,
+            format: hdr.depth,
             depth_write_enabled: Some(false),
             depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: Default::default(),
