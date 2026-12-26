@@ -39,10 +39,12 @@ pub(super) const SCENARIO: Scenario = Scenario {
 
 const SECOND: u32 = TICKS_PER_SECOND;
 /// A map with a hermit's hollow among its sites.
-const SEED: u64 = 1;
-/// The computer players' maps: one with a hermit they find time to ask,
+const SEED: u64 = 3;
+/// The computer players' maps: one where the first Bloodseep opens by a
+/// player with the Grub to take it (the site furthest from all the starts is
+/// often in an empty corner), and with a hermit they find time to ask,
 /// and another.
-const AI_SEEDS: [u64; 2] = [1, 0x7174];
+const AI_SEEDS: [u64; 2] = [3, 0x7176];
 /// How long the computer players play, seconds (the first Tremor is at
 /// 9:00 at Swift tempo).
 const AI_SECS: u32 = 13 * 60;

@@ -92,7 +92,12 @@ pub fn check(def: &MapDef) -> Report {
     }
     wide_ways(def, &map, &walk, &mut r);
     areas(&map, &from, &mut r);
-    fairness(&map, &from, &alike_starts(def, &map), &mut r);
+    let place_limit = if unmirrored_conquest(def) {
+        gc_map::grown::share::PLACE_SPREAD_PERCENT
+    } else {
+        TOLERANCE_PERCENT
+    };
+    fairness(&map, &from, &alike_starts(def, &map), place_limit, &mut r);
     routes(&map, &walk, &from, &mut r);
     set_pieces(&map, &walk, &mut r);
     r
@@ -599,6 +604,7 @@ fn compare(
     label: &str,
     values: &[u32],
     groups: &[usize],
+    limit: u32,
     show: impl Fn(u32) -> String,
 ) {
     let alike = (0..values.len())
@@ -624,9 +630,9 @@ fn compare(
         "{label:<22} {}   spread {sp}%{between}",
         shown.join(" ")
     ));
-    if alike > TOLERANCE_PERCENT {
+    if alike > limit {
         r.err(format!(
-            "unfair: {label} differs by {alike}% between starts (limit {TOLERANCE_PERCENT}%)"
+            "unfair: {label} differs by {alike}% between starts (limit {limit}%)"
         ));
     }
 }
@@ -637,8 +643,16 @@ fn compare(
 /// where they stand, however their owners are numbered. Every start is in
 /// one group when the turned copies take every start round to every
 /// other (a Warfield's four), when there is no symmetry, or when no start
-/// has a twin.
+/// has a twin. On grown Conquest land, which has no symmetry, the corners
+/// are alike and so are the middle two
+/// ([`gc_map::grown::share::start_group`]).
 fn alike_starts(def: &MapDef, map: &Map) -> Vec<usize> {
+    if unmirrored_conquest(def) {
+        let count = usize::from(map.players);
+        return (0..count)
+            .map(|p| gc_map::grown::share::start_group(p, count))
+            .collect();
+    }
     let starts: Vec<Pos> = (0..map.players).map(|p| map.start_of(p).unwrap()).collect();
     let groups: Vec<usize> = starts
         .iter()
@@ -651,13 +665,19 @@ fn alike_starts(def: &MapDef, map: &Map) -> Vec<usize> {
     if twins { groups } else { vec![0; starts.len()] }
 }
 
+/// Whether `def` is Conquest land that is nobody's turned copy.
+fn unmirrored_conquest(def: &MapDef) -> bool {
+    def.symmetry == Symmetry::None && def.grown.is_some_and(|g| g.heart)
+}
+
 /// Every start has the same economy round it, near and far. Where a
 /// start stands on the map (how far the Heart and the nearest foe are)
 /// is fair between the starts the symmetry makes alike (`alike`, see
 /// [`alike_starts`]): on a six-player map under `Rot2`, the middle two are
 /// nearer the Heart than the corners, as on most six-player maps, and
-/// three against three across the middle is fair.
-fn fairness(map: &Map, from: &[Search], alike: &[usize], r: &mut Report) {
+/// three against three across the middle is fair. `place_limit` is how far
+/// apart, in percent, alike starts may be in where they stand.
+fn fairness(map: &Map, from: &[Search], alike: &[usize], place_limit: u32, r: &mut Report) {
     let every = vec![0; alike.len()];
     let hamlets = [Kind::Village, Kind::Town, Kind::Bazaar];
     // (name, kinds, only unowned, how many nearest to add up, whether it is
@@ -691,8 +711,12 @@ fn fairness(map: &Map, from: &[Search], alike: &[usize], r: &mut Report) {
             .iter()
             .map(|s| nearest(map, s, kinds, unowned_only, k))
             .collect();
-        let groups = if positional { alike } else { &every };
-        compare(r, name, &v, groups, tenths);
+        let (groups, limit) = if positional {
+            (alike, place_limit)
+        } else {
+            (&every[..], TOLERANCE_PERCENT)
+        };
+        compare(r, name, &v, groups, limit, tenths);
     }
     let foes: Vec<u32> = (0..map.players)
         .map(|p| {
@@ -704,16 +728,15 @@ fn fairness(map: &Map, from: &[Search], alike: &[usize], r: &mut Report) {
                 .unwrap_or(0)
         })
         .collect();
-    compare(r, "nearest enemy start", &foes, alike, tenths);
+    compare(r, "nearest enemy start", &foes, alike, place_limit, tenths);
 
     let curves: Vec<[u32; 3]> = (0..map.players)
         .map(|p| income(map, &from[p as usize], p))
         .collect();
     for (i, minutes) in MINUTES.iter().enumerate() {
         let v: Vec<u32> = curves.iter().map(|c| c[i]).collect();
-        compare(r, &format!("income by minute {minutes}"), &v, &every, |v| {
-            v.to_string()
-        });
+        let label = format!("income by minute {minutes}");
+        compare(r, &label, &v, &every, TOLERANCE_PERCENT, |v| v.to_string());
     }
 }
 

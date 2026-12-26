@@ -27,7 +27,7 @@ pub(super) const SCENARIO: Scenario = Scenario {
 };
 
 const SECOND: u32 = TICKS_PER_SECOND;
-const SEED: u64 = 1;
+const SEED: u64 = 4;
 /// A rumour's mark: this far from the hamlet, tiles.
 const RUMOUR_AT: i32 = 48;
 

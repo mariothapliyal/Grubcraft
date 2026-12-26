@@ -22,7 +22,7 @@ use crate::headless::{Headless, Real};
 
 /// A grown map with a river near the first start, where a General dams too
 /// (see the probes at the end).
-const SEED: u64 = 18;
+const SEED: u64 = 28;
 pub(crate) const GROWN: usize = gc_map::SHIPPED.len() + 1 + gc_map::wilds::Wildness::ALL.len();
 pub(crate) const SIDES: [Faction; 2] = [Faction::EmberClans, Faction::EmberClans];
 

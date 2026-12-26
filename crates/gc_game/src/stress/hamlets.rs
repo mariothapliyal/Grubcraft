@@ -14,7 +14,7 @@
 
 use gc_fixed::FxVec2;
 use gc_sim::events::Event;
-use gc_sim::hamlets::{HamletKind, RUIN_SECS, SACK_SECS, burn_ring};
+use gc_sim::hamlets::{HamletKind, HamletView, RUIN_SECS, SACK_SECS, burn_ring};
 use gc_sim::relations::Stance;
 use gc_sim::{Command, PlayerCommand, TICKS_PER_SECOND, World};
 
@@ -60,11 +60,13 @@ fn below(p: FxVec2, dy: i32) -> FxVec2 {
 }
 
 /// A column and then a line of three regiments march through the green of
-/// a hamlet (a Town if the map has one), with no fight and no man lost.
+/// a hamlet, with no fight and no man lost.
 fn passing(real: &Real, report: &mut Report) {
     let mut world = world(real, MapSize::Medium.conquest_tiles());
-    let Some(k) = find(&world, HamletKind::Town, None).or(find(&world, HamletKind::Village, None))
-    else {
+    // The one furthest from any creeps' camp: the road starts and ends
+    // forty tiles off, on whichever side has open ground.
+    let camps = |h: &HamletView| (world.camps()).map(|c| (c.at - h.at).length_sq_raw()).min();
+    let Some((k, _)) = world.hamlets().enumerate().max_by_key(|(_, h)| camps(h)) else {
         report.check("the map has a hamlet to march through", false);
         return;
     };

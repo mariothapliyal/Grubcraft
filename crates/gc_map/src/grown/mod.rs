@@ -40,6 +40,7 @@ pub mod preset;
 pub use preset::Preset;
 mod room;
 mod shape;
+pub mod share;
 mod starts;
 pub(crate) mod trails;
 mod water;
@@ -55,11 +56,14 @@ use crate::def::{
     CoverKind, CoverOp, Kind, Land, MapDef, Mode, Object, Pos, SetPiece, SetPieceKind, Shape,
     SizeClass, Symmetry, TerrainOp,
 };
-use crate::generate::{START_PLATEAUS, plateaus};
+use crate::generate::plateaus;
 use crate::recipe::{BASE, WATER, start_objects};
 use crate::stamp::dist2;
 use crate::wilds::Wildness;
 use field::{Grid, ONE, Seeds, fbm, hypot, mul, smoothstep};
+use share::{
+    PLACE_SPREAD_PERCENT, Pull, SHARE_SPREAD_PERCENT, Walked, alike_percent_apart, percent_apart,
+};
 
 /// The water line, in fixed-point tiles: the Wilds' water line (24
 /// sixteenths of a tile).
@@ -345,20 +349,20 @@ pub fn ring_for(players: usize, fairness: Fairness) -> u8 {
     }
 }
 
-/// How many of the starts are in play: a small Conquest map's four
-/// corners (of `count`), else all of them.
-fn starts_in_play(n: usize, heart: bool, count: usize) -> usize {
-    if heart && n < crate::def::BIG_MAP_TILES as usize {
-        4
-    } else {
-        count
-    }
-}
-
 impl Grown {
-    /// Where the starts are first put: round a ring for three or five
-    /// players on Measured land, else the six slots.
+    /// Where the starts are first put: a Conquest map's four corners, or
+    /// all six slots from [`crate::def::BIG_MAP_TILES`], going round the
+    /// map as its players do; a ring for three or five players on Measured
+    /// land; else the six slots.
     fn slots(&self, n: usize) -> Vec<Pos> {
+        if self.heart {
+            let [nw, ne, sw, se, north, south] = plateaus(n as u32);
+            return if n < crate::def::BIG_MAP_TILES as usize {
+                vec![nw, ne, se, sw]
+            } else {
+                vec![nw, north, ne, se, south, sw]
+            };
+        }
         match self.ring {
             3 | 5 if self.fairness == Fairness::Measured => {
                 starts::ring(n, usize::from(self.ring), self.seed)
@@ -398,6 +402,8 @@ pub(crate) struct Raster {
     /// Whether the land is its own turned copy (so every change to it must
     /// be made to a tile and its turned copy alike).
     pub(crate) mirrored: bool,
+    /// How a match hands the starts out.
+    lobby: starts::Lobby,
 }
 
 impl Raster {
@@ -500,7 +506,9 @@ fn grow_fair(n: usize, what: Grown) -> Raster {
         let spread = spread.unwrap_or_else(|| true_unfairness(&r, &standable(&r)));
         (r, spread)
     };
-    if what.fairness != Fairness::Measured {
+    // (A Conquest map that isn't fair is made from another seed as a whole,
+    // [`describe_conquest_preset`], from these same seeds.)
+    if what.fairness != Fairness::Measured || what.heart {
         return grow_uncached(n, what).0;
     }
     let (mut best, mut spread) = grown(what);
@@ -569,6 +577,10 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
     let dials = (what.preset.dials(what.wildness)).varied(&mut seeds, what.preset);
     let mirrored = what.fairness == Fairness::Mirrored;
     let slots = what.slots(n);
+    let lobby = starts::Lobby {
+        starts: slots.len(),
+        heart: what.heart.then(|| heart_tile(n)),
+    };
     let near_slot = near_starts(n, &slots);
     let calm = near_slot.map(|d| smoothstep(scaled(n, 95) * ONE, scaled(n, 55) * ONE, d));
     let (raw, parts) = shape::raw_land(n, &mut seeds, &dials, &calm);
@@ -591,7 +603,7 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
     } else {
         // Every start gets the same clearing, so building room is equal
         // by construction.
-        let starts = starts::place(&h, &slots);
+        let starts = starts::place(&h, &slots, lobby);
         let shape = clearing_shape(&mut seeds);
         for &s in &starts {
             flatten_clearing(&mut h, s, shape);
@@ -672,6 +684,7 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
         keep,
         starts,
         mirrored,
+        lobby,
     };
     raster.settle_water();
     let step = standable(&raster);
@@ -679,9 +692,8 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
     let spread = (!mirrored)
         .then(|| refine_starts(&mut raster, &mut step, shape, &mut seeds))
         .flatten();
-    // The same room round every start in play.
-    let in_play = starts_in_play(n, what.heart, raster.starts.len());
-    room::even(&mut raster, &step, in_play, seeds.next());
+    // The same room round every start.
+    room::even(&mut raster, &step, seeds.next());
     (raster, spread)
 }
 
@@ -741,13 +753,21 @@ const SETTLE_ROUNDS: usize = 2;
 fn true_unfairness(r: &Raster, step: &[u8]) -> u32 {
     let n = r.height.n;
     let mut walk: starts::Walks = Default::default();
-    let from: Vec<usize> = r.starts.iter().map(|&s| tile_index(n, s)).collect();
-    for (j, d) in ways::walks(step, n, &from, &[]).iter().enumerate() {
+    // (The Heart's walk last, where there is one.)
+    let from: Vec<usize> = (r.starts.iter().chain(&r.lobby.heart))
+        .map(|&s| tile_index(n, s))
+        .collect();
+    let mut walks = ways::walks(step, n, &from, &[]);
+    let from_heart = r.lobby.heart.and_then(|_| walks.pop());
+    for (j, d) in walks.iter().enumerate() {
         for (row, &k) in walk.iter_mut().zip(&r.starts) {
-            row[j] = walk_to(d, n, k).map_or(u32::MAX, |(d, _)| d);
+            row[j] = walk_or_max(d, n, k);
         }
     }
-    starts::unfairness(&walk, r.starts.len())
+    let hearts: Vec<u32> = (from_heart.iter())
+        .flat_map(|d| r.starts.iter().map(move |&s| walk_or_max(d, n, s)))
+        .collect();
+    starts::unfairness(&walk, &hearts, r.lobby)
 }
 
 /// One round of [`refine_starts`]: move the starts up to `reach` tiles by
@@ -777,7 +797,7 @@ fn move_starts(
                 })
             })
     };
-    let (moved, before) = starts::settle(step, n as usize, &r.starts, reach, &fits);
+    let (moved, before) = starts::settle(step, n as usize, &r.starts, reach, &fits, r.lobby);
     if moved == r.starts {
         return (before, None);
     }
@@ -988,12 +1008,12 @@ pub fn describe(
 /// The Conquest map a seed grows on Living Land (docs/41, step 1), `tiles`
 /// on a side (one of [`crate::conquest::WILDS_TILES`]), as wild as
 /// `wildness`: the Classic Conquest layout
-/// ([`crate::conquest::describe_wilds`]) on grown land. Four starts (the
-/// corners) under [`crate::def::BIG_MAP_TILES`] and six from it, players
-/// round the north starts west to east and their turned copies the rest;
-/// each north start's share is placed on the land at the same walk from
-/// it as every other start's (see [`shares`]), the Heart stands in a
-/// clearing in the middle, and each lair guards a rich field. A seed whose
+/// ([`crate::conquest::describe_wilds`]) on grown land, no side of it a
+/// copy of another. Four starts (the corners) under
+/// [`crate::def::BIG_MAP_TILES`] and six from it, going round the map from
+/// the north-west; every start's share is placed at the same walk from it
+/// as every other's ([`share`]), the Heart stands in a clearing about the
+/// middle, and each lair guards a rich field. A seed whose
 /// land has no room for a share (or no counter-route) grows another seed's
 /// land instead, and after [`CONQUEST_TRIES`] the Classic map of the seed
 /// is made; `None` only for a size the Conquest maps don't come in.
@@ -1033,7 +1053,7 @@ fn conquest_land(seed: u64, k: u64, wildness: Wildness, preset: Preset) -> Grown
     Grown {
         seed: seed ^ k.wrapping_mul(0x9E37_79B9_7F4A_7C15),
         wildness,
-        fairness: Fairness::Mirrored,
+        fairness: Fairness::Measured,
         heart: true,
         ring: 0,
         preset,
@@ -1069,12 +1089,15 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
     let n = tiles as usize;
     let measured = what.fairness == Fairness::Measured;
     let conquest = what.heart;
-    // Four starts (the corners) on a small Conquest map, else six.
-    let six = starts_in_play(n, conquest, START_PLATEAUS) == START_PLATEAUS;
+    let sides = match (conquest, measured) {
+        (true, _) => Sides::Whole,
+        (false, true) => Sides::Partnered,
+        (false, false) => Sides::Turned,
+    };
     let starts: Vec<Pos> = if measured {
         grow(tiles as u32, what).starts.clone()
     } else {
-        plateaus(tiles as u32)[..if six { 6 } else { 4 }].to_vec()
+        plateaus(tiles as u32).to_vec()
     };
     let mut def = MapDef {
         name: if conquest {
@@ -1129,30 +1152,67 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
                 })
             })
     };
-    // A Conquest map's north starts, west to east: the corners, and the
-    // middle between them with six (none on a Field Battle map, whose
-    // starts may be a ring's).
-    let north = match (conquest, six) {
-        (false, _) => Vec::new(),
-        (true, true) => vec![starts[0], starts[4], starts[1]],
-        (true, false) => vec![starts[0], starts[1]],
+    let height = |p: Pos| i32::from(map.heights[(p.1 * tiles + p.0) as usize]);
+    let count = |p: Pos, r: i32, f: &dyn Fn(usize) -> bool| {
+        (-r..=r)
+            .flat_map(|dy| (-r..=r).map(move |dx| (p.0 + dx, p.1 + dy)))
+            .filter(|&q| (0..tiles).contains(&q.0) && (0..tiles).contains(&q.1))
+            .filter(|&q| dist2(q, p) <= r * r && f((q.1 * tiles + q.0) as usize))
+            .count() as i32
     };
-    // A Conquest map's shares and Heart, in place of the starts.
+    // The water within ten tiles, which hamlets like.
+    let water = |p: Pos| count(p, 10, &|i| map.heights[i] < map.level_of(i));
+    // A Conquest map's starts with their shares, and the Heart.
+    let mut walks = Vec::new();
+    let mut heart = heart_tile(n);
     if conquest {
-        let (cost, walks) = walks_from(&map, &north);
-        if !counter_routes(n, &cost, &starts, &north, &walks) {
+        let cost;
+        (cost, walks) = walks_from(&map, &starts);
+        if !counter_routes(n, &cost, &starts, &walks) {
             return None;
         }
-        def.objects = shares(n, &north, &walks, &fits, what.preset)?;
+        let walked = Walked {
+            n,
+            starts: &starts,
+            walks: &walks,
+        };
+        heart = walked.heart(&fits)?;
+        // (Starts that stand unfairly are not worth a share.)
+        if !walked.well_placed(heart) {
+            return None;
+        }
+        let from_heart = ways::walk(&cost, n, tile_index(n, heart), &[]);
+        // What a share's thing likes about a place (docs/27, Settlers).
+        let lands = |p: Pos, lands: &[Land]| {
+            count(p, 6, &|i| {
+                map.land_at(i).is_some_and(|l| lands.contains(&l))
+            })
+        };
+        // (Two tiles of height count as about a third of the ground round
+        // a place.)
+        let up = |p: Pos| height(p) * 20 / gc_sim::terrain::HEIGHT_UNITS as i32;
+        let likes = |kind: Kind, p: Pos| match kind {
+            Kind::Village => water(p),
+            Kind::Shrine => up(p),
+            Kind::Bloodseep => lands(p, &[Land::Waste]) - up(p),
+            Kind::GrubSeep => lands(p, &[Land::Meadow, Land::Fen]) - up(p),
+            Kind::MarrowVein => lands(p, &[Land::Highland]) + up(p),
+            // The frontier is on the way to the Heart.
+            Kind::FrontierSlot => -(from_heart[tile_index(n, p)].min(1 << 20) as i32),
+            _ => 0,
+        };
+        let mut rng = gc_fixed::Pcg32::new(seed, 0x7368_6172);
+        // (Another draw of the same land is far cheaper than other land.)
+        def.objects = (0..SHARE_DRAWS)
+            .find_map(|_| walked.shares(&from_heart, &fits, &likes, what.preset, &mut rng))?;
         def.objects.push(Object {
             kind: Kind::Heart,
-            at: heart_tile(n),
+            at: heart,
             owner: None,
             label: String::new(),
             once: true,
         });
-        // Hollow Lung's rim Shrines (two in the north, the south's their
-        // turned copies).
+        // Hollow Lung's rim Shrines, one at each corner of the bowl.
         if what.preset.rim_shrines() {
             // (Clear of the shares' things as they are of each other.)
             let spaced = |p: Pos| {
@@ -1162,7 +1222,7 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
                         .iter()
                         .all(|o| (o.at.0 - p.0).abs().max((o.at.1 - p.1).abs()) >= APART)
             };
-            for at in preset::rim_shrines(n, &spaced)? {
+            for at in walked.even_out(&preset::rim_places(n, &spaced))? {
                 def.objects.push(Object {
                     kind: Kind::Shrine,
                     at,
@@ -1177,7 +1237,7 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
             }
         }
     }
-    def.set_pieces = set_pieces(&map, &ground, &standable, &starts, measured);
+    def.set_pieces = set_pieces(&map, &ground, &standable, &starts, sides);
     let mut rng = gc_fixed::Pcg32::new(seed, 0x0073_6974);
     // The nearest spot to the turned copy of `at` that passes `fits`,
     // within `r` tiles of it.
@@ -1187,9 +1247,18 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
     let partner_reach = (tiles / 12).max(8);
     // (Under Measured both halves' pieces are listed.)
     let enough = if measured { 4 } else { 2 };
+    // A place anywhere on a Conquest map, in the north half of others.
+    let somewhere = |rng: &mut gc_fixed::Pcg32, edge: i32| {
+        let down = if conquest { tiles } else { tiles / 2 + 4 };
+        (
+            edge + rng.below((tiles - 2 * edge) as u32) as i32,
+            edge + rng.below((down - 2 * edge) as u32) as i32,
+        )
+    };
     // Too few places to fight over: raise a knoll or two on open ground
     // where the land has none.
-    for label in ["The knoll", "The far knoll"] {
+    let knolls = ["The knoll", "The far knoll"];
+    for label in knolls.iter().cycle().take(if conquest { 4 } else { 2 }) {
         if def.set_pieces.len() >= enough {
             break;
         }
@@ -1211,15 +1280,12 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
                 })
         };
         let spot = (0..64).find_map(|_| {
-            let at = (
-                16 + rng.below((tiles - 32) as u32) as i32,
-                16 + rng.below((tiles / 2 - 28) as u32) as i32,
-            );
+            let at = somewhere(&mut rng, 16);
             (far(at, &def) && room(at, 8)).then_some(at)
         });
         let Some(at) = spot else { break };
         let mut knolls = vec![at];
-        if measured {
+        if sides == Sides::Partnered {
             let inside = |q: Pos| (8..tiles - 8).contains(&q.0) && (8..tiles - 8).contains(&q.1);
             let Some(other) = partner(at, partner_reach, &|q| {
                 inside(q) && far(q, &def) && room(q, 8)
@@ -1240,7 +1306,7 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
             def.set_pieces.push(SetPiece {
                 kind: SetPieceKind::High,
                 at,
-                label: label.into(),
+                label: (*label).into(),
             });
         }
     }
@@ -1259,8 +1325,8 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         (k * tiles * tiles + 256 * 256) / (512 * 512)
     };
     let lairs = per_area(&mut rng, 1, 2);
-    // Medium Conquest maps and up (docs/47 stage 2) have Towns too, one
-    // turned pair for each four starts (at least one), and a Bazaar. They
+    // Medium Conquest maps and up (docs/47 stage 2) have Towns too, two
+    // for each four starts, and a Bazaar. They
     // come last so the other sites stand where they always stood.
     let towns = if conquest && tiles >= MEDIUM_TILES {
         (starts.len() as i32 / 4).max(1)
@@ -1284,21 +1350,15 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         ),
         (Kind::Town, "Grubfolk town", towns),
     ];
+    // (On a Conquest map nothing is turned or partnered: as many again.)
+    let times = if conquest { 2 } else { 1 };
     // How much a site of each kind likes a spot: villages water (a lake
     // shore, where rivers meet), the old fort the ground standing over its
     // surroundings, lairs deep woods far from any start, the standing
     // stones the highest ground. The company camp takes the first place
     // with room.
-    let height = |p: Pos| i32::from(map.heights[(p.1 * tiles + p.0) as usize]);
-    let count = |p: Pos, r: i32, f: &dyn Fn(usize) -> bool| {
-        (-r..=r)
-            .flat_map(|dy| (-r..=r).map(move |dx| (p.0 + dx, p.1 + dy)))
-            .filter(|&q| (0..tiles).contains(&q.0) && (0..tiles).contains(&q.1))
-            .filter(|&q| dist2(q, p) <= r * r && f((q.1 * tiles + q.0) as usize))
-            .count() as i32
-    };
     let reason = |label: &str, p: Pos| match label {
-        "Grubfolk village" => count(p, 10, &|i| map.heights[i] < map.level_of(i)),
+        "Grubfolk village" => water(p),
         "The old fort" => {
             let ring: i32 = [
                 (10, 0),
@@ -1337,11 +1397,37 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         }
         _ => 0,
     };
+    let walked = Walked {
+        n,
+        starts: &starts,
+        walks: &walks,
+    };
+    // How near each Conquest start is to the wild sites so far, and the
+    // furthest any start walks to its own thing of the kinds: a wild one is
+    // never nearer, so the shares stay as even as they were laid.
+    let mut pull = Pull::new(starts.len());
+    let own = |kinds: &[Kind]| {
+        (def.objects.iter().zip((0..starts.len()).cycle()))
+            .take(starts.len() * (1 + what.preset.share_len()))
+            .filter(|(o, _)| kinds.contains(&o.kind) && o.owner.is_none())
+            .map(|(o, k)| walked.to(k, o.at))
+            .max()
+            .unwrap_or(0)
+    };
+    let hamlet_walk = own(&[Kind::Village]);
+    let field_walk = own(&[Kind::GrubSeep, Kind::MarrowVein]);
+    let shrine_walk = own(&[Kind::Shrine]);
     'kinds: for (kind, label, count) in sites {
-        for _ in 0..count {
+        let own_walk = match kind {
+            _ if label == "The lair" => field_walk + LAIR_FIELD,
+            Kind::Village | Kind::Town => hamlet_walk,
+            Kind::Shrine => shrine_walk,
+            _ => 0,
+        };
+        for _ in 0..count * times {
             let ok = |at: Pos, taken: &[(Pos, i32)]| {
                 let copy = (tiles - 1 - at.0, tiles - 1 - at.1);
-                dist2(at, copy) >= 4 * reach * reach
+                (conquest || dist2(at, copy) >= 4 * reach * reach)
                     && taken.iter().all(|&(p, r)| {
                         let d = (r + reach) * (r + reach);
                         dist2(p, at) >= d && (measured || dist2(p, copy) >= d)
@@ -1357,10 +1443,7 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
             // of the places with room, the one its kind likes best.
             let mut choices: Vec<(i32, Pos)> = Vec::new();
             for _ in 0..96 {
-                let at = (
-                    8 + rng.below((tiles - 16) as u32) as i32,
-                    8 + rng.below((tiles / 2 - 12) as u32) as i32,
-                );
+                let at = somewhere(&mut rng, 8);
                 if ok(at, &taken) {
                     choices.push((reason(label, at), at));
                     if choices.len() == SITE_CHOICES {
@@ -1372,14 +1455,22 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
             // best that has a partner in the south.
             choices.sort_by_key(|&(score, _)| std::cmp::Reverse(score));
             let inside = |q: Pos| (8..tiles - 8).contains(&q.0) && (8..tiles - 8).contains(&q.1);
-            let spots = choices.iter().find_map(|&(_, at)| {
-                if !measured {
-                    return Some(vec![at]);
-                }
-                let mut with = taken.clone();
-                with.push((at, reach));
-                partner(at, partner_reach, &|q| inside(q) && ok(q, &with)).map(|o| vec![at, o])
-            });
+            let spots = if conquest {
+                let far: Vec<(Pos, Vec<u32>)> = (choices.iter())
+                    .map(|&(_, at)| (at, walked.all_to(at)))
+                    .filter(|(_, walks)| walks.iter().all(|&d| d > own_walk))
+                    .collect();
+                pull.choose(n, &far).map(|at| vec![at])
+            } else {
+                choices.iter().find_map(|&(_, at)| {
+                    if !measured {
+                        return Some(vec![at]);
+                    }
+                    let mut with = taken.clone();
+                    with.push((at, reach));
+                    partner(at, partner_reach, &|q| inside(q) && ok(q, &with)).map(|o| vec![at, o])
+                })
+            };
             // (No room for one is no room for the rest.)
             // (A launch map must have every site: another seed's land.)
             let Some(spots) = spots else {
@@ -1420,15 +1511,15 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
     // The Bazaar: one, nearest the middle with room and clear of the
     // starts as the sites are (and a little clear of the Heart).
     if towns > 0 {
-        let middle = heart_tile(n);
         let clear = |q: Pos| {
             room(q, 3)
+                && walked.all_to(q).iter().all(|&d| d > hamlet_walk)
                 && taken.iter().all(|&(p, r)| {
-                    let r = if p == middle { 12 } else { r };
+                    let r = if p == heart { 12 } else { r };
                     dist2(p, q) >= (r + reach) * (r + reach)
                 })
         };
-        let spot = nearest(middle, tiles / 5, &clear);
+        let spot = nearest(heart, tiles / 5, &clear);
         if spot.is_none() && what.preset != Preset::Standard {
             return None;
         }
@@ -1448,7 +1539,10 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
     }
     // The sites' open ground and the knolls change the land a little: the
     // shares must still be fair on the land as it ships.
-    if conquest && !still_fair(&def, &starts, &north, what.preset) {
+    if conquest
+        && (pull.percent_apart() > PULL_SPREAD_PERCENT
+            || !still_fair(&def, &starts, heart, what.preset))
+    {
         return None;
     }
     Some(def)
@@ -1467,11 +1561,21 @@ fn walks_from(map: &crate::Map, from: &[Pos]) -> (Vec<u8>, Vec<Vec<u32>>) {
     (cost, walks)
 }
 
-/// Whether a Conquest map's shares are still fair on the land its
-/// description makes (sites and knolls included): every start's walk to
-/// each piece of its share within two of [`shares`]' slacks of every
-/// other's, and every start still with a counter-route.
-fn still_fair(def: &MapDef, starts: &[Pos], north: &[Pos], preset: Preset) -> bool {
+/// How far apart, in percent, alike starts' nearness to a Conquest map's
+/// wild sites may be ([`Pull`]).
+const PULL_SPREAD_PERCENT: u32 = 12;
+
+/// How much further than a share's fields a lair must be (tenths of a tile
+/// walked), its own field standing a few tiles nearer.
+const LAIR_FIELD: u32 = 80;
+
+/// Whether a Conquest map is still fair on the land its description makes
+/// (sites and knolls included): every start's walk to each piece of its
+/// share within two of the shares' slacks of every other's, its nearest
+/// things as the map checker counts them as near, alike starts as far
+/// from the Heart and the enemy, and every start still with a
+/// counter-route.
+fn still_fair(def: &MapDef, starts: &[Pos], heart: Pos, preset: Preset) -> bool {
     let map = crate::Map::from_def_untrodden(def);
     let n = map.tiles as usize;
     // A launch map must also be playable on this land (trails don't change
@@ -1481,72 +1585,67 @@ fn still_fair(def: &MapDef, starts: &[Pos], north: &[Pos], preset: Preset) -> bo
     {
         return false;
     }
-    let (cost, walks) = walks_from(&map, north);
-    if !counter_routes(n, &cost, starts, north, &walks) {
-        return false;
-    }
-    // The shares come first, piece by piece, one per north start.
-    let k = north.len();
-    def.objects[k..k * (1 + preset.share_len())]
+    let (cost, walks) = walks_from(&map, starts);
+    let walked = Walked {
+        n,
+        starts,
+        walks: &walks,
+    };
+    // The shares come first, piece by piece, one per start.
+    let k = starts.len();
+    let even = def.objects[k..k * (1 + preset.share_len())]
         .chunks(k)
         .filter(|piece| piece[0].kind != Kind::CreepCamp)
         .all(|piece| {
-            let d: Vec<u32> = (piece.iter().zip(&walks))
-                .map(|(o, w)| walk_to(w, n, o.at).map_or(u32::MAX, |(d, _)| d))
-                .collect();
-            let (lo, hi) = (d.iter().min().unwrap_or(&0), d.iter().max().unwrap_or(&0));
-            *hi != u32::MAX && hi - lo <= 2 * (hi / 100).max(2)
-        })
-        && rim_shrines_fair(def, n, &walks, preset)
-}
-
-/// How far apart, in percent of the longer, two starts' walks to their
-/// nearest rim Shrine may be: the map checker's limit, which
-/// compares every start's nearest Shrine when there are as many Shrines
-/// as players.
-const SHRINE_SPREAD_PERCENT: u32 = 3;
-
-/// Whether every north start (`walks`, one per start) has about the same
-/// walk to its nearest Shrine, the turned copies of the north's too.
-/// The rim Shrines are placed one by one where they fit, not mirrored, so
-/// one start may be nearer than another. Always so for land without rim
-/// Shrines.
-fn rim_shrines_fair(def: &MapDef, n: usize, walks: &[Vec<u32>], preset: Preset) -> bool {
-    if !preset.rim_shrines() {
-        return true;
-    }
-    let last = n as i32 - 1;
-    let north: Vec<Pos> = (def.objects.iter())
-        .filter(|o| o.kind == Kind::Shrine)
-        .map(|o| o.at)
-        .collect();
-    // (With fewer Shrines than starts, as on the six-start map, the checker
-    // compares only the starts alike under the turn, which are as near by
-    // the land's symmetry.)
-    if north.len() < walks.len() {
-        return true;
-    }
-    let shrines: Vec<Pos> = (north.iter())
-        .flat_map(|&p| [p, (last - p.0, last - p.1)])
-        .collect();
-    let nearest: Vec<u32> = walks
+            let d = piece.iter().enumerate().map(|(k, o)| walked.to(k, o.at));
+            let (lo, hi) = (d.clone().min().unwrap_or(0), d.max().unwrap_or(0));
+            hi != u32::MAX && hi - lo <= 2 * (hi / 100).max(2)
+        });
+    // Each start's walks to its nearest `count` of `kinds`, added up.
+    let near = |kinds: &[Kind], wild: bool, count: usize| -> Vec<u32> {
+        let them = def.objects.iter().filter(|o| kinds.contains(&o.kind));
+        let them: Vec<Pos> = them
+            .filter(|o| !wild || o.owner.is_none())
+            .map(|o| o.at)
+            .collect();
+        (0..k)
+            .map(|k| {
+                let mut d: Vec<u32> = them.iter().map(|&p| walked.to(k, p)).collect();
+                d.sort_unstable();
+                d.iter().take(count).fold(0u32, |a, &b| a.saturating_add(b))
+            })
+            .collect()
+    };
+    let same = |walks: Vec<u32>| percent_apart(walks.into_iter()) <= SHARE_SPREAD_PERCENT;
+    let shrines = def
+        .objects
         .iter()
-        .map(|w| {
-            let near = shrines.iter().filter_map(|&p| walk_to(w, n, p));
-            near.map(|(d, _)| d).min().unwrap_or(u32::MAX)
-        })
-        .collect();
-    let (lo, hi) = (
-        u64::from(nearest.iter().min().copied().unwrap_or(0)),
-        u64::from(nearest.iter().max().copied().unwrap_or(0)),
-    );
-    // (Whole percents, as the checker has them.)
-    hi != u64::from(u32::MAX) && (hi - lo) * 100 / hi.max(1) <= u64::from(SHRINE_SPREAD_PERCENT)
+        .filter(|o| o.kind == Kind::Shrine)
+        .count();
+    even && same(near(&[Kind::GrubSeep], false, 4))
+        && same(near(&[Kind::MarrowVein], false, 1))
+        && same(near(&[Kind::Village, Kind::Town, Kind::Bazaar], false, 1))
+        && same(near(&[Kind::GrubSeep, Kind::MarrowVein], true, 2))
+        // (Fewer Shrines than starts, on Hollow Lung's rim, are held only
+        // to what alike starts are, as the map checker does.)
+        && if shrines < k {
+            alike_percent_apart(&near(&[Kind::Shrine], false, 1)) <= PLACE_SPREAD_PERCENT
+        } else {
+            same(near(&[Kind::Shrine], false, 1))
+        }
+        && walked.even_income(&def.objects)
+        && walked.well_placed(heart)
+        && counter_routes(n, &cost, starts, &walks)
 }
 
 /// The tile `p` as an index, row by row, on an `n`-tile map.
 fn tile_index(n: usize, p: Pos) -> usize {
     p.1 as usize * n + p.0 as usize
+}
+
+/// [`walk_to`]'s walk alone, `u32::MAX` where there is none.
+fn walk_or_max(dist: &[u32], n: usize, p: Pos) -> u32 {
+    walk_to(dist, n, p).map_or(u32::MAX, |(d, _)| d)
 }
 
 /// The walk (as [`ways::walk`] gives them) to a thing on tile `p`: to the
@@ -1561,140 +1660,26 @@ fn walk_to(dist: &[u32], n: usize, p: Pos) -> Option<(u32, Pos)> {
         .min()
 }
 
+/// How many times a Conquest map's shares are drawn before its land is
+/// taken to have no room for them.
+const SHARE_DRAWS: usize = 4;
+
 /// Things on a Conquest map's shares stand at least this many tiles apart.
 const APART: i32 = 4;
-
-/// The shares round the north starts of a Conquest map (west to east,
-/// players 0 up; the loader turns them for the south): the Classic
-/// Conquest share ([`crate::conquest::SHARE`]). Grown land isn't flat, so
-/// each piece stands where the walk to it from its start (`walks`, one per
-/// north start) is what it would be on open ground, as near its place on
-/// open ground as the land allows: every start has the same walks to the
-/// same things. Where the land makes every start go round, all get the
-/// same longer walk. A creep camp stands by the field it guards. `fits`
-/// says where a piece has room. `None` if one has nowhere to go.
-fn shares(
-    n: usize,
-    north: &[Pos],
-    walks: &[Vec<u32>],
-    fits: &dyn Fn(Pos) -> bool,
-    preset: Preset,
-) -> Option<Vec<Object>> {
-    use crate::def::{BASE_AREA, EXPANSION_AREA};
-    let tiles = n as i32;
-    // The share's reach, as the Classic maps' clearing.
-    let z = scaled(n, 60);
-    // Things stand at least [`APART`] apart, and in the north half.
-    let free = |p: Pos, out: &[Object]| {
-        (8..tiles - 8).contains(&p.0)
-            && (8..tiles / 2 - 8).contains(&p.1)
-            && fits(p)
-            && out
-                .iter()
-                .all(|o| (o.at.0 - p.0).abs().max((o.at.1 - p.1).abs()) >= APART)
-    };
-    let mut out: Vec<Object> = (north.iter().zip(0u8..))
-        .map(|(&at, player)| Object {
-            kind: Kind::Start,
-            at,
-            owner: Some(player),
-            label: String::new(),
-            once: false,
-        })
-        .collect();
-    // Where each start's last piece went, and where it would have on open
-    // ground.
-    let mut last: Vec<(Pos, Pos)> = north.iter().map(|&s| (s, (0, 0))).collect();
-    for piece in preset.share() {
-        let off = if piece.owned {
-            piece.at
-        } else {
-            (z * piece.at.0 / 100, z * piece.at.1 / 100)
-        };
-        let guard = piece.kind == Kind::CreepCamp;
-        let (ax, ay) = (off.0.abs(), off.1.abs());
-        // The walk on open ground: ten a step, fourteen a diagonal one,
-        // less the step onto it.
-        let open = (10 * ax.max(ay) + 4 * ax.min(ay) - 10).max(0) as u32;
-        let base = ax * ax + ay * ay <= BASE_AREA * BASE_AREA;
-        let reach = (ax.max(ay) / 2).max(10);
-        let kept = out.len();
-        // Every start's piece at the same walk: the open ground's, or a
-        // little longer where the land makes every start go round.
-        let spots = (0..=6).find_map(|stretch| {
-            let target = open + open * stretch / 20;
-            let slack = (target / 100).max(2);
-            out.truncate(kept);
-            let mut spots = Vec::new();
-            for (k, &s) in north.iter().enumerate() {
-                let spot = if guard {
-                    // Beside the field it guards, as on open ground.
-                    let (field, field_off) = last[k];
-                    let want = (field.0 + off.0 - field_off.0, field.1 + off.1 - field_off.1);
-                    nearest(want, 8, &|p| free(p, &out))
-                } else {
-                    // A start's own seeps and vein stay in its base area,
-                    // its natural expansion out past it.
-                    let area = |p: Pos| {
-                        let d = dist2(p, s);
-                        !piece.owned
-                            || if base {
-                                d <= BASE_AREA * BASE_AREA
-                            } else {
-                                d > BASE_AREA * BASE_AREA && d <= EXPANSION_AREA * EXPANSION_AREA
-                            }
-                    };
-                    let want = (s.0 + off.0, s.1 + off.1);
-                    (-reach..=reach)
-                        .flat_map(|dy| (-reach..=reach).map(move |dx| (want.0 + dx, want.1 + dy)))
-                        .filter(|&p| area(p) && free(p, &out))
-                        .filter_map(|p| {
-                            let (d, _) = walk_to(&walks[k], n, p)?;
-                            let miss = d.abs_diff(target);
-                            (miss <= slack).then_some((miss, dist2(p, want), p))
-                        })
-                        .min()
-                        .map(|(_, _, p)| p)
-                }?;
-                out.push(Object {
-                    kind: piece.kind,
-                    at: spot,
-                    owner: piece.owned.then_some(k as u8),
-                    label: piece.label.into(),
-                    once: false,
-                });
-                spots.push(spot);
-            }
-            Some(spots)
-        })?;
-        for (k, spot) in spots.into_iter().enumerate() {
-            last[k] = (spot, off);
-        }
-    }
-    Some(out)
-}
 
 /// Whether every start's way to its nearest enemy has a counter-route:
 /// with the way walled off (six tiles round it, but near either start),
 /// the walk round is at most twice as long. The map checker
 /// (`gc_mapcheck`'s `routes`) holds a Conquest map to 2.2 times; the
-/// margin covers its picking another of two equal ways. Only the north
-/// starts are walked (`walks`, from each of `north`): on mirrored land
-/// the south's are their turned copies.
-fn counter_routes(
-    n: usize,
-    cost: &[u8],
-    starts: &[Pos],
-    north: &[Pos],
-    walks: &[Vec<u32>],
-) -> bool {
+/// margin covers its picking another of two equal ways. `walks` are the
+/// walks from each of `starts`.
+fn counter_routes(n: usize, cost: &[u8], starts: &[Pos], walks: &[Vec<u32>]) -> bool {
     const BLOCK: i32 = 6;
     let tiles = n as i32;
     let ok = |q: Pos| {
         (0..tiles).contains(&q.0) && (0..tiles).contains(&q.1) && cost[tile_index(n, q)] != 0
     };
-    let mut walled = cost.to_vec();
-    north.iter().zip(walks).all(|(&s, dist)| {
+    let has_one = |s: Pos, dist: &[u32]| {
         let Some((rush, foe, end)) = starts
             .iter()
             .filter(|&&f| f != s)
@@ -1724,18 +1709,14 @@ fn counter_routes(
             way.push(q);
             at = q;
         }
-        let mut shut = Vec::new();
+        let mut walled = cost.to_vec();
         for &t in &way {
             if dist2(t, s) <= 16 * 16 || dist2(t, foe) <= 16 * 16 {
                 continue;
             }
             for y in (t.1 - BLOCK).max(0)..=(t.1 + BLOCK).min(tiles - 1) {
                 for x in (t.0 - BLOCK).max(0)..=(t.0 + BLOCK).min(tiles - 1) {
-                    let i = tile_index(n, (x, y));
-                    if walled[i] != 0 {
-                        walled[i] = 0;
-                        shut.push(i);
-                    }
+                    walled[tile_index(n, (x, y))] = 0;
                 }
             }
         }
@@ -1746,10 +1727,17 @@ fn counter_routes(
             .map(|q| tile_index(n, q))
             .collect();
         let round = ways::walk(&walled, n, tile_index(n, s), &by_foe);
-        for i in shut {
-            walled[i] = cost[i];
-        }
         walk_to(&round, n, foe).is_some_and(|(d, _)| d <= rush * 2)
+    };
+    // (Each start's walk round is a whole walk of the map, so together.)
+    std::thread::scope(|scope| {
+        let has_one = &has_one;
+        let going: Vec<_> = (starts.iter().zip(walks))
+            .map(|(&s, dist)| scope.spawn(move || has_one(s, dist)))
+            .collect();
+        going
+            .into_iter()
+            .all(|g| g.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
     })
 }
 
@@ -1764,24 +1752,38 @@ fn nearest(at: Pos, r: i32, ok: &dyn Fn(Pos) -> bool) -> Option<Pos> {
     near.into_iter().find(|&q| ok(q))
 }
 
-/// The places a Field Battle is best fought over, in the north half (the
-/// loader turns them for the south): the most commanding heights, two far
-/// apart, and the ford with the most wadeable ground round it, all on
-/// standable ground away from the starts. When `measured`, the south gets
-/// its own: for each, the best of its kind near the turned spot (or
-/// neither, if the south has none).
+/// How a map's two halves get their places.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sides {
+    /// The north's, which the loader turns for the south.
+    Turned,
+    /// The north's, each with a partner in the south.
+    Partnered,
+    /// Wherever they are, over the whole map.
+    Whole,
+}
+
+/// The places a battle is best fought over: the most commanding heights,
+/// two far apart, and the ford with the most wadeable ground round it, all
+/// on standable ground away from the starts, in the north half (the loader
+/// turns them for the south). [`Sides::Partnered`], the south gets its own:
+/// for each, the best of its kind near the turned spot (or neither, if the
+/// south has none). [`Sides::Whole`], the best four heights and two fords
+/// of the whole map.
 fn set_pieces(
     map: &crate::Map,
     ground: &[crate::Ground],
     standable: &[bool],
     starts: &[Pos],
-    measured: bool,
+    sides: Sides,
 ) -> Vec<SetPiece> {
+    let measured = sides == Sides::Partnered;
+    let whole = sides == Sides::Whole;
     let n = map.tiles as i32;
     let at = |p: Pos| (p.1 * n + p.0) as usize;
     let open = open_reach(n as usize);
     let clear_of_starts = |p: Pos| starts.iter().all(|&s| dist2(p, s) > open * open);
-    let spots: Vec<Pos> = (16..n / 2 - 8)
+    let spots: Vec<Pos> = (16..if whole { n - 16 } else { n / 2 - 8 })
         .step_by(4)
         .flat_map(|y| (16..n - 16).step_by(4).map(move |x| (x, y)))
         .filter(|&p| standable[at(p)] && clear_of_starts(p))
@@ -1824,11 +1826,11 @@ fn set_pieces(
     let mut out: Vec<SetPiece> = Vec::new();
     let mut north_highs = 0;
     for (r, p) in highs {
-        if r < enough || north_highs == 2 {
+        if r < enough || north_highs == if whole { 4 } else { 2 } {
             break;
         }
         if out.iter().all(|s| dist2(s.at, p) > (n / 5) * (n / 5)) {
-            let label = if north_highs == 0 {
+            let label = if north_highs % 2 == 0 {
                 "The heights"
             } else {
                 "The far heights"
@@ -1859,13 +1861,17 @@ fn set_pieces(
             .filter(|&q| ground[at(q)] == crate::Ground::Ford)
             .count()
     };
-    let ford = spots
-        .iter()
-        .copied()
-        .map(|p| (fords(p), p))
+    let places: Vec<(usize, Pos)> = (spots.iter())
+        .map(|&p| (fords(p), p))
         .filter(|&(k, _)| k >= 16)
-        .max_by_key(|&(k, p)| (k, -p.1, -p.0));
-    if let Some((_, p)) = ford {
+        .collect();
+    let mut crossed: Vec<Pos> = Vec::new();
+    for _ in 0..if whole { 2 } else { 1 } {
+        let ford = (places.iter())
+            .filter(|&&(_, p)| crossed.iter().all(|&q| dist2(p, q) > (n / 5) * (n / 5)))
+            .max_by_key(|&&(k, p)| (k, -p.1, -p.0));
+        let Some(&(_, p)) = ford else { break };
+        crossed.push(p);
         let other = measured.then(|| {
             across(p)
                 .map(|q| (fords(q), q))

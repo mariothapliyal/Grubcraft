@@ -19,6 +19,7 @@ use super::field::{Grid, ONE};
 use super::scaled;
 use crate::def::Pos;
 use crate::generate::{START_PLATEAUS, plateaus};
+use crate::stamp::dist2;
 
 /// Ground rising faster than this between two tiles is too steep to march
 /// up for the search (a little under the nav rules' steep).
@@ -52,22 +53,58 @@ const SIX: [Handout; 5] = [
     [0, 1, 0, 1, 2, 2],
 ];
 
-/// Every way the lobby hands out `k` starts: [`SIX`] for the six slots;
+/// The ways a Conquest match hands out its starts, which go round the map
+/// (`gc_game`'s `player_starts`), four on a small map and six on a big
+/// one: two across the map from each other, two against two, everyone for
+/// themselves, and on six starts four in the corners, on their own or in
+/// twos, and three against three. (Three players on six starts stand in a
+/// triangle longer one way than the other, whatever the land.)
+const CONQUEST_FOUR: [Handout; 3] = [
+    [0, OUT, 1, OUT, OUT, OUT],
+    [0, 0, 1, 1, OUT, OUT],
+    [0, 1, 2, 3, OUT, OUT],
+];
+const CONQUEST_SIX: [Handout; 5] = [
+    [0, OUT, OUT, 1, OUT, OUT],
+    [0, OUT, 0, 1, OUT, 1],
+    [0, OUT, 1, 2, OUT, 3],
+    [0, 0, 0, 1, 1, 1],
+    [0, 1, 2, 3, 4, 5],
+];
+
+/// Who plays on some starts, and so how they are handed out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Lobby {
+    /// How many starts there are.
+    pub(super) starts: usize,
+    /// A Conquest map's Heart (its clearing's middle): alike starts walk
+    /// about as far to it.
+    pub(super) heart: Option<Pos>,
+}
+
+/// Every way the lobby hands out the starts: a Conquest map's own ways;
+/// [`SIX`] for the six slots;
 /// for a ring of three or five ([`ring`]), everyone for themselves. (Two
 /// teams on a ring stand as neighbours, so the middle of a team of three
 /// is always further from the enemy than its ends: that is the shape,
 /// not unfairness to search away. One against two is fair when every
 /// start's nearest enemy is.)
-fn handouts(k: usize) -> impl Iterator<Item = Handout> {
-    let six = (k == START_PLATEAUS).then_some(SIX).into_iter().flatten();
-    let ring = (k != START_PLATEAUS).then(|| {
+fn handouts(lobby: Lobby) -> impl Iterator<Item = Handout> {
+    let k = lobby.starts;
+    let ways: &[Handout] = match (lobby.heart.is_some(), k) {
+        (true, 4) => &CONQUEST_FOUR,
+        (true, _) => &CONQUEST_SIX,
+        (false, START_PLATEAUS) => &SIX,
+        (false, _) => &[],
+    };
+    let ring = ways.is_empty().then(|| {
         let mut teams = [OUT; START_PLATEAUS];
         for (i, t) in teams.iter_mut().enumerate().take(k) {
             *t = i as u8;
         }
         teams
     });
-    six.chain(ring)
+    ways.iter().copied().chain(ring)
 }
 
 /// Where `k` starts stand round the middle of an `n`-tile map when the
@@ -235,9 +272,19 @@ fn spread(values: impl Iterator<Item = u32>) -> u32 {
 /// allies (so help is as far away on every team), at half weight: allies'
 /// walks may be twice as far apart as the enemies' before they count the
 /// same, since an army reaching a foe a minute sooner matters more than
-/// help arriving a minute later.
-pub(super) fn unfairness(walk: &Walks, k: usize) -> u32 {
-    handouts(k)
+/// help arriving a minute later. On a Conquest map, alike starts' walks to
+/// the Heart (`hearts`, one for each start; else empty) count in full.
+pub(super) fn unfairness(walk: &Walks, hearts: &[u32], lobby: Lobby) -> u32 {
+    let k = lobby.starts;
+    let to_heart = (0..2)
+        .map(|g| {
+            let alike = (hearts.iter().enumerate())
+                .filter(move |&(i, _)| super::share::start_group(i, k) == g);
+            spread(alike.map(|(_, &d)| d))
+        })
+        .max()
+        .unwrap_or(0);
+    handouts(lobby)
         .map(|teams| {
             let playing = |i: &usize| teams[*i] != OUT;
             let nearest = spread((0..k).filter(playing).map(|i| {
@@ -271,28 +318,35 @@ pub(super) fn unfairness(walk: &Walks, k: usize) -> u32 {
         })
         .max()
         .unwrap_or(0)
+        .max(to_heart)
 }
 
 /// Where the starts stand on `h`, in lobby order, each kept near its slot
 /// in `slots` (the six [`crate::plateaus`], or a [`ring`]).
-pub(super) fn place(h: &Grid, slots: &[Pos]) -> Vec<Pos> {
+pub(super) fn place(h: &Grid, slots: &[Pos], lobby: Lobby) -> Vec<Pos> {
     let n = h.n;
+    // (The Heart's clearing is flattened once the starts are placed.)
+    let clearing = super::clear_radius(n);
     let steep: Vec<bool> = (0..n * n)
         .map(|i| {
             let (x, y) = (i % n, i / n);
+            let here = (x as i32, y as i32);
+            if (lobby.heart).is_some_and(|h| dist2(here, h) <= clearing * clearing) {
+                return false;
+            }
             let d = |j: usize| (h.v[j] - h.v[i]).abs() > STEEP;
             (x + 1 < n && d(i + 1)) || (y + 1 < n && d(i + n))
         })
         .collect();
     let coarse = Coarse::new(h, (n / 96).max(4), &steep);
-    search(&coarse, slots, scaled(n, 28))
+    search(&coarse, slots, scaled(n, 28), lobby)
 }
 
 /// The search: each start, one at a time, moved to the cell within
 /// `reach` tiles of where it is that makes the walks most equal, trying
 /// every other cell and then the cells round the best; then again,
 /// while any moved.
-fn search(coarse: &Coarse, from: &[Pos], reach: i32) -> Vec<Pos> {
+fn search(coarse: &Coarse, from: &[Pos], reach: i32, lobby: Lobby) -> Vec<Pos> {
     let count = from.len();
     let reach = (reach as usize / coarse.c).max(1) as i64;
     let home: Vec<usize> = from.iter().map(|&s| coarse.cell(s)).collect();
@@ -310,6 +364,8 @@ fn search(coarse: &Coarse, from: &[Pos], reach: i32) -> Vec<Pos> {
         let row = coarse.walks(at[k], &at);
         fill(&mut walk, k, &row);
     }
+    let heart = lobby.heart.map(|h| coarse.cell(h));
+    let mut hearts = heart.map_or(Vec::new(), |h| coarse.walks(h, &at));
     // A start pays a little for each cell it wanders and for rough ground,
     // so of two equally fair places the nearer, smoother one wins.
     let price = |cell: usize, k: usize| {
@@ -320,7 +376,8 @@ fn search(coarse: &Coarse, from: &[Pos], reach: i32) -> Vec<Pos> {
         );
         (dx.max(dy) as u32) * 2 + coarse.rough[cell] * 4
     };
-    let mut score = unfairness(&walk, count) + (0..count).map(|k| price(at[k], k)).sum::<u32>();
+    let mut score =
+        unfairness(&walk, &hearts, lobby) + (0..count).map(|k| price(at[k], k)).sum::<u32>();
     for _ in 0..SWEEPS {
         let mut moved = false;
         for k in 0..count {
@@ -339,10 +396,15 @@ fn search(coarse: &Coarse, from: &[Pos], reach: i32) -> Vec<Pos> {
                 }
                 let mut targets = at.clone();
                 targets[k] = cell;
+                targets.extend(heart);
                 let row = coarse.walks(cell, &targets);
                 let mut trial = walk;
                 fill(&mut trial, k, &row);
-                let s = unfairness(&trial, count) + rest + price(cell, k);
+                let mut trial_hearts = hearts.clone();
+                if let (Some(to), Some(&d)) = (trial_hearts.get_mut(k), row.get(count)) {
+                    *to = d;
+                }
+                let s = unfairness(&trial, &trial_hearts, lobby) + rest + price(cell, k);
                 if best.as_ref().is_none_or(|(b, _, _)| s < *b) {
                     *best = Some((s, cell, row));
                 }
@@ -378,6 +440,9 @@ fn search(coarse: &Coarse, from: &[Pos], reach: i32) -> Vec<Pos> {
                 score = s;
                 at[k] = cell;
                 fill(&mut walk, k, &row);
+                if let (Some(to), Some(&d)) = (hearts.get_mut(k), row.get(count)) {
+                    *to = d;
+                }
                 moved = true;
             }
         }
@@ -413,6 +478,7 @@ pub(super) fn settle(
     from: &[Pos],
     reach: i32,
     fits: &dyn Fn(Pos) -> bool,
+    lobby: Lobby,
 ) -> (Vec<Pos>, u32) {
     let count = from.len();
     let field = |p: Pos| super::ways::walk(standable, n, super::tile_index(n, p), &[]);
@@ -421,7 +487,7 @@ pub(super) fn settle(
     let mut fields = super::ways::walks(standable, n, &tiles, &[]);
     // The walk to a start from a tile next to it, as starts stand on
     // their clearing's middle.
-    let to = |f: &[u32], p: Pos| super::walk_to(f, n, p).map_or(u32::MAX, |(d, _)| d);
+    let to = |f: &[u32], p: Pos| super::walk_or_max(f, n, p);
     let matrix = |at: &[Pos], fields: &[Vec<u32>]| {
         let mut walk: Walks = [[0; START_PLATEAUS]; START_PLATEAUS];
         for k in 0..count {
@@ -435,8 +501,15 @@ pub(super) fn settle(
     };
     let moved =
         |p: Pos, k: usize| ((p.0 - from[k].0).abs().max((p.1 - from[k].1).abs())) as u32 / 4;
+    let from_heart = lobby.heart.map(field);
+    let hearts = |at: &[Pos]| -> Vec<u32> {
+        (from_heart.iter())
+            .flat_map(|f| at.iter().map(move |&p| to(f, p)))
+            .collect()
+    };
     let mut walk = matrix(&at, &fields);
-    let before = unfairness(&walk, count);
+    let mut to_heart = hearts(&at);
+    let before = unfairness(&walk, &to_heart, lobby);
     let mut score = before + (0..count).map(|k| moved(at[k], k)).sum::<u32>();
     for _ in 0..8 {
         let mut any = false;
@@ -464,7 +537,11 @@ pub(super) fn settle(
                             trial[j][k] = d;
                         }
                     }
-                    let s = unfairness(&trial, count) + rest + moved(p, k);
+                    let mut trial_hearts = to_heart.clone();
+                    if let Some(f) = &from_heart {
+                        trial_hearts[k] = to(f, p);
+                    }
+                    let s = unfairness(&trial, &trial_hearts, lobby) + rest + moved(p, k);
                     // Whether a clearing fits costs the most, so last.
                     if best.is_none_or(|(b, _)| s < b) && fits(p) {
                         best = Some((s, p));
@@ -478,9 +555,11 @@ pub(super) fn settle(
                 at[k] = p;
                 fields[k] = field(p);
                 walk = matrix(&at, &fields);
+                to_heart = hearts(&at);
                 // Scored again on the true walks, so later moves are
                 // weighed against what the land really gives.
-                score = unfairness(&walk, count) + (0..count).map(|j| moved(at[j], j)).sum::<u32>();
+                score = unfairness(&walk, &to_heart, lobby)
+                    + (0..count).map(|j| moved(at[j], j)).sum::<u32>();
                 any = true;
             }
         }
@@ -533,17 +612,21 @@ mod tests {
     /// their allies' walks at half weight.
     #[test]
     fn unfairness_reads_every_handout() {
+        let field = |starts| Lobby {
+            starts,
+            heart: None,
+        };
         let mut walk: Walks = [[100; START_PLATEAUS]; START_PLATEAUS];
-        assert_eq!(unfairness(&walk, 3), 0);
+        assert_eq!(unfairness(&walk, &[], field(3)), 0);
         // One start of three further from everyone: 110 against 100 and
         // 100, 10 over a mean of 103.
         (walk[0][1], walk[0][2], walk[1][0], walk[2][0]) = (110, 110, 110, 110);
-        assert_eq!(unfairness(&walk, 3), 97);
+        assert_eq!(unfairness(&walk, &[], field(3)), 97);
         // The six slots: allies 0 and 1 (north) further apart than 2 and
         // 3, with every foe as near: 40 over a mean of 120, halved.
         let mut walk: Walks = [[100; START_PLATEAUS]; START_PLATEAUS];
         walk[0][1] = 140;
         walk[1][0] = 140;
-        assert_eq!(unfairness(&walk, 6), 166);
+        assert_eq!(unfairness(&walk, &[], field(6)), 166);
     }
 }

@@ -55,7 +55,7 @@ pub use map::{
 /// Wilds, the recipes, the seeded map), so a replay recorded before can tell
 /// its map would now be made differently and is drawn from the ground it
 /// stored instead. A change that leaves every map as it was doesn't need it.
-pub const MAP_MAKER: u16 = 2;
+pub const MAP_MAKER: u16 = 3;
 
 /// The maps a Field Battle can be played on, in the lobby's order: the
 /// seeded map, a random map from each recipe, a random recipe, the Classic
