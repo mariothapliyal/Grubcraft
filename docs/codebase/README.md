@@ -34,7 +34,7 @@ These pages say how the code works **today**. The numbered design documents next
 | `gc_ai` | floats, allocation, its own seeded random numbers | seeing more than its side sees, changing the world except by commands |
 | `gc_game`, `gc_render`, `gc_ui`, `gc_audio` | anything | changing the world except by commands |
 
-**One frame** (`Running::frame` in `crates/gc_game/src/main.rs`): read input, pump the network, take the tick the match's thread has played and ask it for the next, move the camera, pose every soldier from the last two ticks, rebuild the HUD if it changed, hand the renderer its lists, draw. The frame, the window and the network run on the main thread; the match's thread also does the computer players' thinking (`match_thread.rs`, see the game application page). The sandbox, and a player catching up with a network match, play their ticks in the frame.
+**One frame** (`Running::frame` in `crates/gc_game/src/frame.rs`): read input, pump the network, take the tick the match's thread has played and ask it for the next, move the camera, pose every soldier from the last two ticks, rebuild the HUD if it changed, hand the renderer its lists, draw. The frame, the window and the network run on the main thread; the match's thread also does the computer players' thinking (`match_thread.rs`, see the game application page). The sandbox, and a player catching up with a network match, play their ticks in the frame.
 
 ## Numbers to change when you change rules
 

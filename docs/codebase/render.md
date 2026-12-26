@@ -23,7 +23,14 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 
 | File | What it is for |
 |---|---|
-| `lib.rs` | `Renderer` (owner of everything), `Globals` uniform, `Cull`, `RenderOptions`, `RenderStats`, terrain chunks and their levels, render targets, the kept shadow map, the order of the passes |
+| `lib.rs` | `Renderer` (owner of everything) and most of its setters, `Globals` uniform, `RendererOptions`, `RenderStats` |
+| `start.rs` | Making the renderer: the adapter, the device and every pipeline |
+| `frame.rs` | `Renderer::render`: one frame, the order of the passes, the kept shadow map |
+| `cull.rs` | `Cull`: what the camera and the sun do not see |
+| `chunks.rs` | Terrain chunks and their levels |
+| `targets.rs` | The images the world is drawn into, and how a pipeline is made for them |
+| `map_data.rs` | The map on the GPU: ground, water, fog, land, scars |
+| `art_packs.rs` | The art packs, and what is made again when they or the quality change |
 | `soldiers.rs` | `SoldiersGpu` and `ModelGpu`: what each model draws (`level_vertices`), the per-frame plan (`prepare`), jobs, the pose and skin dispatches, soldier pipelines, contact patches, vertex and bone budgets |
 | `soldiers_ultra.rs` | Ultra's 512 px detail classes and its own textured pipeline |
 | `families.rs`, `plant_maps.rs` | The models a match shows and no others: each family read by threads when it is first wanted, its maps and its own vertex buffer, copied a few MB a frame; and the maps of the scenery, all at once (docs/52, "How it works") |
@@ -203,12 +210,12 @@ until the camera moves.
 |---|---|
 | A colour, sun angle, fog, grade | `look.rs`: a preset or `LandAir`. Try it live with F10 first |
 | What ground looks like | `ground_material` in `world.wgsl`; `world_ultra.wgsl` for Ultra. Update `GroundKey` if it reads something new |
-| Water | `water_standard` (Standard), `water_rebuilt` (High and up), `water_data.rs` for baked maps |
+| Water | `fs_water` and `fs_water_through` in `water.wgsl`, `water.rs`; `water_data.rs` for baked maps |
 | A new effect | a recipe in `effects.rs`, a cell in `particle_atlas.rs`, a call from `gc_game` |
 | A big effect's sheet version | `effects/sheets.rs`; a new sheet goes in `gc_assets::effects::SHEETS` and `Shape`, in the same order |
 | A new lasting mark | a stamp kind in `trample.rs` and its look in `world.wgsl` |
 | When a level of detail switches | `LOD_PIXELS` in `gc_game/src/art.rs`; scenery's `lod_for` in `gc_game/src/scenery.rs` |
-| What is drawn at all | `Cull` in `lib.rs`; callers use `shown`, `sees`, `on_screen` or `in_view` |
+| What is drawn at all | `Cull` in `cull.rs`; callers use `shown`, `sees`, `on_screen` or `in_view` |
 | A per-figure flag | `SoldierInstance::flags`, `models::pose_flags`, `instance_tip` and friends in WGSL |
 | A new costly look | a tier check, a lane in `quality.rs`, a place in `SHED_ORDER`, a line in docs/12 |
 | A new pass | `Renderer::render`, plus a `GpuTimer` name so `--gpu-times` shows it |

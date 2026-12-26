@@ -6,10 +6,11 @@ use glam::Vec2;
 
 use gc_sim::{RegimentHandle, World};
 
+use crate::block_stance::{block_of, stance_of};
 use crate::convert::angle_vec;
 use crate::puppets::Puppets;
 use crate::watch::firm_ground;
-use crate::{UnitTable, block_of, from_fx_vec, fx_vec, stance_of};
+use crate::{UnitTable, from_fx_vec, fx_vec};
 
 /// Frames drawn a simulation tick (60 a second to the sim's 20).
 const FRAMES_PER_TICK: u32 = 3;
