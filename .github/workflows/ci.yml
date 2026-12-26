@@ -53,7 +53,6 @@ jobs:
       windows: ${{ steps.files.outputs.windows }}
       drawing: ${{ steps.files.outputs.drawing }}
     steps:
-      - uses: actions/checkout@v4
       - name: Read the changed files
         id: files
         if: github.event_name == 'pull_request'
@@ -65,9 +64,10 @@ jobs:
           # what system it is for.
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, .previous_filename // empty, ((.patch // "") | split("\n")[] | select(test("^[+-].*(cfg.*(windows|unix|target_)|std::os::)")))') && [ -n "$files" ] || exit 0
 
-          # The debug tests on Windows: the build, the platform layer and the
-          # other files with code of Windows' own, or a change that adds some.
-          windows='^(crates/gc_platform/|crates/gc_(art/src/lib|game/src/updater)\.rs|rust-toolchain|\.github/(actions/|workflows/(ci|latest|release)\.yml))|(^|/)(Cargo\.[a-z]+|build\.rs)$|^[+-].*(cfg|std::os::)'
+          # The debug tests on Windows: the build, line endings, the platform
+          # layer, the updater and art mapping, or a changed line that says
+          # what system it is for.
+          windows='^(\.gitattributes$|crates/gc_platform/|crates/gc_(art/src/lib|game/src/updater)\.rs|rust-toolchain|\.github/(actions/|workflows/(ci|latest|release)\.yml))|(^|/)(Cargo\.[a-z]+|build\.rs)$|^[+-].*(cfg|std::os::)'
           if ! grep -qE "$windows" <<<"$files"; then
             echo "windows=false" >> "$GITHUB_OUTPUT"
             echo "Nothing of Windows' own changed: its debug tests run on main."
@@ -412,8 +412,8 @@ jobs:
           Expand-Archive target/Grubcraft-Windows.zip -DestinationPath target/smoke
           python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 120
       # The Update button's swap (gc_platform::update): the running exe
-      # renames itself and its DLLs aside and moves the zip's files in. The
-      # Vulkan run below then starts the swapped-in folder.
+      # renames itself and its DLLs aside and moves the zip's files in. Off
+      # pull requests the Vulkan run below then starts the swapped-in folder.
       - name: Update the folder from the zip
         if: ${{ !inputs.skip-tests && needs.scope.outputs.drawing != 'false' }}
         shell: pwsh
