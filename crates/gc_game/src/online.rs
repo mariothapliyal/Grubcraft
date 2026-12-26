@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gc_match::cover::Cover;
+use gc_platform::awake::Awake;
 use gc_platform::logln;
 use gc_ui::lobby::MatchStart;
 
@@ -34,6 +35,8 @@ pub fn version() -> String {
 pub struct Online {
     /// This machine is the host (it runs the computer players).
     pub host: bool,
+    /// The others wait on this machine, whether its window is seen or not.
+    _awake: Awake,
     /// The latest notice and when it arrived.
     pub notice: Option<(String, Instant)>,
     /// Set once a state hash disagreed with the host's.
@@ -144,6 +147,7 @@ impl Online {
         Online {
             settling: Some(Online::SETTLING),
             host,
+            _awake: Awake::hold("an online match"),
             notice: None,
             desync: None,
             reported_turn: None,

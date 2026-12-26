@@ -922,6 +922,8 @@ dependencies = [
 name = "gc_platform"
 version = "0.2.1"
 dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "sha2",
 ]
 

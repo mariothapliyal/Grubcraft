@@ -64,6 +64,9 @@ pollster = "1.0"
 ron = "0.10"
 zstd = { version = "0.13", default-features = false }
 sha2 = { version = "0.10", default-features = false }
+# (The versions wgpu brings.)
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
 serde = { version = "1", features = ["derive"] }
 skrifa = { version = "0.50", default-features = false, features = ["std"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "dx12", "vulkan"] }
