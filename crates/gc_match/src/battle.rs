@@ -228,7 +228,8 @@ pub fn set_out(
     };
     // Every zone goes out before any army or Ready, so the deployment can't
     // end before a late zone arrives when the setup spans several turns.
-    let (mut spawns, mut ready, mut deployed) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut spawns, mut ready) = (Vec::new(), Vec::new());
+    let mut deployed: Vec<Vec<_>> = Vec::new();
     for (i, slot) in players.iter().enumerate() {
         let party = i as PlayerId;
         let faction = slot.faction;

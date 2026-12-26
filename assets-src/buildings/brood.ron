@@ -1,5 +1,6 @@
-// Brood buildings, baked into assets/buildings/brood.pak by tools/gc_artbake
-// (`cargo run -p gc_artbake --release -- --config assets-src/buildings/brood.ron --out assets/buildings/brood.pak`).
+// Brood buildings
+// (The first set of these models: newer ones, from assets-src/revamp-packs, replaced them in December 2026, docs/52.
+// The file stays for the names, sizes and budgets the checks read.)
 // Each building has four models: its growth stages `#1` (root-veins and resin mound), `#2` (ribcage in a
 // membrane cocoon) and `#3` (shell mostly hardened), then the finished building under its own name,
 // exactly as in data/rosters. Main-building upgrades (Great Hive, Throne Hive) have only `#3` and the

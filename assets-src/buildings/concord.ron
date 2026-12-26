@@ -1,5 +1,6 @@
-// Carrion Concord buildings, baked into assets/buildings/concord.pak by tools/gc_artbake
-// (`cargo run -p gc_artbake --release -- --config assets-src/buildings/concord.ron --out assets/buildings/concord.pak`).
+// Carrion Concord buildings
+// (The first set of these models: newer ones, from assets-src/revamp-packs, replaced them in December 2026, docs/52.
+// The file stays for the names, sizes and budgets the checks read.)
 // Each building has four models: its construction stages `#1` (foundation), `#2` (frame) and `#3`
 // (nearly done), then the finished building under its own name, exactly as in data/rosters.
 // Tier upgrades (Exchange, Grand Bourse) have only `#3` and the finished model.

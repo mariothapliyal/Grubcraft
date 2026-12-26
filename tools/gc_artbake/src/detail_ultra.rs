@@ -1,4 +1,4 @@
-//! The Ultra detail pack (`assets/detail-ultra.pak`, schema 2 of
+//! The Ultra detail pack (`assets/detail-ultra.pak`, schema 3 of
 //! `gc_assets::detail`): the fifteen surface classes of `assets/detail.pak` at
 //! 512 px, real CC0 sets for ten of them and `scripts/gen_detail.py --ultra`
 //! for the rest. Baked from the
@@ -33,7 +33,7 @@ use crate::textures::{Encoding, Layer, Px, compress, load_png, mip_chain, pixels
 
 /// Bump when a change to this baker changes the bytes it bakes from the same
 /// images.
-const BAKER_VERSION: u32 = 1;
+const BAKER_VERSION: u32 = 2;
 
 /// How much of what a normal mip lost goes into the roughness change.
 const TOKSVIG: f32 = 0.5;
@@ -58,7 +58,6 @@ struct ClassConfig {
     jitter: f32,
     vary: f32,
     normal: f32,
-    unit_tiles: f32,
 }
 
 pub fn images_dir(shared: &Path) -> PathBuf {
@@ -224,12 +223,8 @@ pub fn bake(dir: &Path) -> Result<Vec<u8>, String> {
                 jitter: c.jitter,
                 vary: c.vary,
                 normal: c.normal,
-                unit_tiles: c.unit_tiles,
-                reserved: 0.0,
             })
             .collect(),
-        unit_side: 0,
-        unit_classes: Vec::new(),
     });
     let mut pack = gc_assets::PackWriter::new();
     tables.write(&mut pack);

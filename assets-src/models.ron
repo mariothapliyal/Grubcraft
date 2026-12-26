@@ -1,5 +1,7 @@
-// Soldier models, baked into assets/models.pak by tools/gc_artbake
-// (`cargo run -p gc_artbake --release`). `name` is the unit type each model
+// The first set of soldier models. Newer ones (assets-src/revamp-packs,
+// docs/52) replaced them all in December 2026 and nothing bakes this file
+// now; it stays for the names, sizes, budgets and moves that gc_artbake
+// --check-model and trial.py read. `name` is the unit type each model
 // dresses, exactly as in data/units.ron. Sources marked `shared:` live in the
 // project's shared assets folder because their packs may not be
 // redistributed raw (docs/16-art-sourcing.md); `repo:` sources are in
@@ -23,9 +25,6 @@
 // the whole pack: every killer's half of a name meets every victim's half of
 // it, on any skeleton. `move_sets` (named at the end) are moves several
 // models take, and `held_by` names joints a model's hands hold (see there).
-// The bake also writes
-// assets/models.manifest, which `gc_artbake --check` compares with this file
-// and the sources in CI: re-bake and commit both after editing here.
 (
     models: [
         (

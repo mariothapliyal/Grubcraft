@@ -1,5 +1,6 @@
-// Fortification gates and gatehouses, baked into assets/buildings/fortifications.pak by tools/gc_artbake
-// (`cargo run -p gc_artbake --release -- --config assets-src/buildings/fortifications.ron --out assets/buildings/fortifications.pak`).
+// Fortification gates and gatehouses
+// (The first set of these models: newer ones, from assets-src/revamp-packs, replaced them in December 2026, docs/52.
+// The file stays for the names, sizes and budgets the checks read.)
 // Gates for the Carrion Concord and the Brood (Iron Gate, Maw Gate): four models each, the construction
 // stages `#1` (foundation), `#2` (frame) and `#3` (nearly done), then the finished gate under its own
 // name, exactly as in data/rosters. Gatehouses (wall level 2: Yagura Gatehouse over the Ember Gate, Gate
