@@ -1,0 +1,22 @@
+name: Mac picture check (temporary)
+on:
+  push:
+    branches: [claude/project-thread-o4bz9d]
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        turn: [1, 2]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+        with:
+          cache-key: macOS arm64
+      - uses: ./.github/actions/art
+      - run: cargo test -p gc_game --bin grubcraft --no-run
+      - name: With the glow
+        run: for i in 1 2 3; do DIAG=1 cargo test -p gc_game --bin grubcraft the_world_beside -- --nocapture; done
+      - name: Without
+        run: for i in 1 2; do DIAG=1 DIAG_NO_GLOW=1 cargo test -p gc_game --bin grubcraft the_world_beside -- --nocapture; done
