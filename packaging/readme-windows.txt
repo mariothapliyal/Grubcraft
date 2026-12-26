@@ -72,8 +72,8 @@ write to, such as your Desktop, Documents or a games folder (not Program
 Files). When a newer version is out, a line appears under the buttons in the
 main menu. Click Update, wait for it to download, then click Restart now.
 The game starts again on the new version. An update fetches only the art
-that has changed, and goes on where it stopped if the connection breaks. If the main menu says that art files are missing, click Fetch
-them.
+that has changed, and goes on where it stopped if the connection breaks. If
+the main menu says that art files are missing, click Fetch them.
 If the update fails, the line says why; Try again tries once more.
 To stop the game checking, set check_for_updates to false in settings.ron.
 
