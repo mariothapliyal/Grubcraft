@@ -7,6 +7,8 @@ name: Update rehearsal
 # the game twice, so it runs only on pull requests that change how updates
 # work, and by hand from the Actions tab.
 on:
+  push:
+    branches: [claude/project-thread-r32q40-rehearse]
   pull_request:
     paths:
       - crates/gc_platform/src/update.rs
