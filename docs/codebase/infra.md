@@ -222,14 +222,14 @@ All are used by CI, docs or the build. None is dead.
 
 ## Scripts and CI
 
-- `scripts/pre-pr-check.sh`: all the Linux checks a PR gets. `--quick` tests only changed crates.
+- `scripts/pre-pr-check.sh`: `--quick` is the check before a PR (tests only changed crates); without it, all the Linux checks a PR gets.
 - `scripts/bench-gate.py`: instruction counts against `baseline.json`, 5% allowed. `bench-retry.sh`: wall-clock budgets, best of three.
 - `scripts/rules-bump.py`: take the next `SIM_VERSION`, `FORMAT` or `PROTOCOL`. It edits those lines by exact pattern.
 - `scripts/bundle-macos.sh`, `bundle-windows.ps1`: the zips. `smoke-run.py`: runs the real game and reads its memory report.
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | PR, and called by the next | lint, tests on three systems, goldens, benchmarks, map check, stress, app builds, smoke runs |
+| `ci.yml` | PR, and called by the next two | lint, tests, goldens, benchmarks, map check, stress, app builds, smoke runs; the Mac jobs only when called, not on a PR |
 | `latest.yml` | push to main | the whole of `ci.yml`, then replaces the `latest` release |
 | `release.yml` | `v*` tag | the same on a versioned release |
 | `batch.yml` | every six hours if main moved | balance runs, full map sweeps, real-match screenshots |
