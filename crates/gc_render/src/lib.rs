@@ -3835,7 +3835,7 @@ impl Renderer {
         };
         near_uniform.shaft[2] = noise;
         if let Some(o) = &self.ground_once {
-            o.look(&self.queue, drawn_view, frame.camera_pos);
+            o.look(&self.queue, drawn_view);
         }
         let lit = &self.lights[..self.lights.len().min(self.light_cap())];
         let (lights_base, lights_extra) = lights::pack(lit);
@@ -5197,7 +5197,7 @@ fn make_overlay(
 /// What the world pass draws into besides the HDR image.
 struct WorldTargets {
     depth: wgpu::TextureView,
-    /// The same to read from, without its stencil.
+    /// The same to read from, without its stencil, if it is kept.
     depth_read: wgpu::TextureView,
     /// The multisampled image resolved into the HDR image; none without
     /// anti-aliasing.
@@ -5248,10 +5248,15 @@ fn make_world_targets(
         )
     };
     let (depth, depth_bytes) = image("depth", hdr.depth, keep_depth);
-    let depth_read = depth.texture().create_view(&wgpu::TextureViewDescriptor {
-        aspect: wgpu::TextureAspect::DepthOnly,
-        ..Default::default()
-    });
+    // (Metal makes no second view of an image that is never kept in memory.)
+    let depth_read = if keep_depth {
+        depth.texture().create_view(&wgpu::TextureViewDescriptor {
+            aspect: wgpu::TextureAspect::DepthOnly,
+            ..Default::default()
+        })
+    } else {
+        depth.clone()
+    };
     let (color, color_bytes) = if hdr.samples > 1 {
         let (view, bytes) = image("multisampled hdr", hdr.format, false);
         (Some(view), bytes)

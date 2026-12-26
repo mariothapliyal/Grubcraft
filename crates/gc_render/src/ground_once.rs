@@ -4,12 +4,15 @@
 //! that touches them, and at the usual zoom the ground's triangles are a
 //! handful of pixels wide: drawn as triangles, its costly shader runs about
 //! 1.7 times for each pixel that shows, and twice further out. So the
-//! triangles only say how far off the ground is and how it leans, drawn before
-//! the world; in the world's pass one triangle over the whole screen writes that
-//! distance wherever nothing stands before it, marking the pixels in the
+//! triangles only say where the ground is and how it faces, drawn before the
+//! world; in the world's pass one triangle over the whole screen writes that
+//! depth wherever nothing stands before it, marking the pixels in the
 //! stencil, and another works the ground out at the marked ones
-//! (`fs_terrain_once` in world.wgsl), from the two: the same ground at
-//! the same places, and the same picture.
+//! (`fs_terrain_once` in world.wgsl), from the two. The places are the
+//! triangles' own to the last bit, because the ground's fine noise shows it
+//! when they are not (worked back from the depth they put a pixel in twenty a
+//! step out, and glints in snow by forty); only the footprint of a pixel is
+//! worked out anew, to what rounding leaves.
 //!
 //! Chunks with a ditch cut in them (`ground_cut`) are drawn as triangles, as
 //! is all of the ground where the kept ground or multisampling is on, or the
@@ -17,17 +20,17 @@
 //! off, to compare.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{DMat3, DVec3, Mat4, Vec3};
+use glam::{DMat3, DVec3, Mat4};
 
 use crate::{DEPTH_FORMAT, Hdr};
 
 /// The world's depth with the stencil the marks go in.
 pub(crate) const STENCILED: wgpu::TextureFormat = wgpu::TextureFormat::Depth32FloatStencil8;
-/// How the ground leans, for `fs_terrain_under`.
-const LEAN: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+/// Where the ground is and how it faces, for `fs_terrain_under`.
+const PLACE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 /// What the ground's triangles are drawn into.
 pub(crate) const UNDER: Hdr = Hdr {
-    format: LEAN,
+    format: PLACE,
     samples: 1,
     depth: DEPTH_FORMAT,
 };
@@ -41,7 +44,7 @@ pub(crate) fn wanted(device: &wgpu::Device) -> bool {
         && std::env::var("GC_GROUND_ONCE").map_or(true, |v| v != "0")
 }
 
-/// `Rays` in world.wgsl: how to get from a pixel and its depth to the place.
+/// `Rays` in world.wgsl: which way a pixel looks.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 struct Rays {
@@ -50,15 +53,13 @@ struct Rays {
     corner: [f32; 4],
     right: [f32; 4],
     down: [f32; 4],
-    /// A depth of `z` is `depth[0] / (1 - z + depth[1])` tiles ahead.
-    depth: [f32; 4],
 }
 
 impl Rays {
-    /// For a picture of `size` seen through `view_proj` from `eye`.
-    fn new(view_proj: Mat4, eye: Vec3, (width, height): (u32, u32)) -> Rays {
+    /// For a picture of `size` seen through `view_proj`.
+    fn new(view_proj: Mat4, (width, height): (u32, u32)) -> Rays {
         let row = |i: usize| view_proj.row(i).as_dvec4();
-        let [x, y, z, w] = [0, 1, 2, 3].map(row);
+        let [x, y, w] = [0, 1, 3].map(row);
         // The clip place of `eye + v` is x·v, y·v and w·v (all three are
         // nothing at the eye itself), so `v` for an x and y of the picture is
         // this times (x, y, 1), a tile ahead.
@@ -69,15 +70,11 @@ impl Rays {
         let right = back * DVec3::new(2.0 / wide, 0.0, 0.0);
         let down = back * DVec3::new(0.0, -2.0 / high, 0.0);
         let corner = back * DVec3::new(-1.0, 1.0, 1.0);
-        // z = far + near / w.
-        let far = z.truncate().dot(w.truncate()) / w.truncate().length_squared();
-        let near = z.dot(eye.as_dvec3().extend(1.0));
         let vector = |v: DVec3| v.as_vec3().extend(0.0).to_array();
         Rays {
             corner: vector(corner),
             right: vector(right),
             down: vector(down),
-            depth: [-near as f32, (far - 1.0) as f32, 0.0, 0.0],
         }
     }
 }
@@ -98,7 +95,7 @@ pub(crate) struct GroundOnce {
 
 struct Images {
     depth: wgpu::TextureView,
-    lean: wgpu::TextureView,
+    place: wgpu::TextureView,
     group: wgpu::BindGroup,
     size: (u32, u32),
 }
@@ -139,7 +136,7 @@ impl GroundOnce {
                 entry(
                     6,
                     wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        sample_type: wgpu::TextureSampleType::Uint,
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     },
@@ -207,7 +204,7 @@ impl GroundOnce {
             texture.create_view(&Default::default())
         };
         let depth = image("ground's depth", DEPTH_FORMAT);
-        let lean = image("ground's lean", LEAN);
+        let place = image("ground's place", PLACE);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ground once"),
             layout: &self.layout,
@@ -222,26 +219,26 @@ impl GroundOnce {
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
-                    resource: wgpu::BindingResource::TextureView(&lean),
+                    resource: wgpu::BindingResource::TextureView(&place),
                 },
             ],
         });
         self.images = Some(Images {
             depth,
-            lean,
+            place,
             group,
             size,
         });
     }
 
     pub fn bytes(&self) -> u64 {
-        (self.images.as_ref()).map_or(0, |i| u64::from(i.size.0) * u64::from(i.size.1) * 8)
+        (self.images.as_ref()).map_or(0, |i| u64::from(i.size.0) * u64::from(i.size.1) * 20)
     }
 
-    /// The frame is seen through `view_proj` from `eye`.
-    pub fn look(&self, queue: &wgpu::Queue, view_proj: Mat4, eye: Vec3) {
+    /// The frame is seen through `view_proj`.
+    pub fn look(&self, queue: &wgpu::Queue, view_proj: Mat4) {
         if let Some(i) = &self.images {
-            let rays = Rays::new(view_proj, eye, i.size);
+            let rays = Rays::new(view_proj, i.size);
             queue.write_buffer(&self.rays, 0, bytemuck::bytes_of(&rays));
         }
     }
@@ -257,7 +254,7 @@ impl GroundOnce {
         Some(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ground's depth"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &i.lean,
+                view: &i.place,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -377,9 +374,11 @@ fn whole_screen(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{Vec4, camera::rh::proj::directx::perspective, camera::rh::view::look_at_mat4};
+    use glam::{
+        Vec3, Vec4, camera::rh::proj::directx::perspective, camera::rh::view::look_at_mat4,
+    };
 
-    /// A pixel's depth leads back to the place that was drawn there.
+    /// The ray of a pixel leads to the place that was drawn there.
     #[test]
     fn rays_lead_back_to_the_ground() {
         let eye = Vec3::new(140.0, 90.0, 310.0);
@@ -388,7 +387,7 @@ mod tests {
         let view_proj = jitter
             * perspective(0.61, 1716.0 / 1018.0, 1.0, 630.0)
             * look_at_mat4(eye, Vec3::new(150.0, 3.0, 240.0), Vec3::Y);
-        let r = Rays::new(view_proj, eye, size);
+        let r = Rays::new(view_proj, size);
         for at in [
             [150.0, 3.0, 240.0],
             [120.0, 1.5, 200.0],
@@ -399,9 +398,8 @@ mod tests {
             let ndc = clip / clip.w;
             let px = (ndc.x * 0.5 + 0.5) * size.0 as f32;
             let py = (0.5 - ndc.y * 0.5) * size.1 as f32;
-            let w = r.depth[0] / (1.0 - ndc.z + r.depth[1]);
             let v = |a: [f32; 4]| Vec4::from(a).truncate();
-            let found = eye + (v(r.corner) + v(r.right) * px + v(r.down) * py) * w;
+            let found = eye + (v(r.corner) + v(r.right) * px + v(r.down) * py) * clip.w;
             assert!(found.distance(at) < 0.01, "{at} came back as {found}");
         }
     }

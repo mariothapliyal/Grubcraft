@@ -1992,20 +1992,20 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
 // ------------------------------------------------- the ground, a pixel once
 //
 // What `fs_terrain` makes, worked out once for each pixel, whatever the
-// number of triangles in it, from how far off the ground there is. See
+// number of triangles in it, from where the ground there is. See
 // ground_once.rs.
 
-// Of the ground's triangles: how far off they are (a depth, 1 where there are
-// none), and how that changes from pixel to pixel, right and down (in tiles).
+// Of the ground's triangles: their depth (1 where there are none), and each
+// pixel's `TerrainOut.world` as it is, with the way its triangle faces
+// (`oct_fold`, 16 bits each).
 @group(1) @binding(4) var ground_depth: texture_depth_2d;
 @group(1) @binding(5) var<uniform> rays: Rays;
-@group(1) @binding(6) var ground_lean: texture_2d<f32>;
+@group(1) @binding(6) var ground_place: texture_2d<u32>;
 
 struct Rays {
     corner: vec4<f32>,
     right: vec4<f32>,
     down: vec4<f32>,
-    depth: vec4<f32>,
 }
 
 @vertex
@@ -2018,12 +2018,11 @@ fn fs_terrain_mark(@builtin(position) clip: vec4<f32>) -> @builtin(frag_depth) f
     return textureLoad(ground_depth, vec2<i32>(clip.xy), 0);
 }
 
-// `ground_lean`, drawn with `ground_depth`. (`clip.w` is one over how far off
-// the pixel is, which changes evenly over a triangle.)
+// `ground_place`, drawn with `ground_depth`.
 @fragment
-fn fs_terrain_under(in: TerrainOut) -> @location(0) vec4<f32> {
-    let lean = vec2<f32>(dpdx(in.clip.w), dpdy(in.clip.w));
-    return vec4<f32>(-lean / (in.clip.w * in.clip.w), 0.0, 0.0);
+fn fs_terrain_under(in: TerrainOut) -> @location(0) vec4<u32> {
+    let up = cross(dpdy(in.world), dpdx(in.world));
+    return vec4<u32>(bitcast<vec3<u32>>(in.world), pack2x16snorm(oct_fold(up)));
 }
 
 // From the eye to one tile ahead at a pixel.
@@ -2034,22 +2033,23 @@ fn ground_ray(at: vec2<i32>) -> vec3<f32> {
 
 // How the ground's place changes from pixel `at` to the next along `step`,
 // between the two pixels of a pair as `dpdx` has it, the triangle that `at`
-// is in (`away` off there, and leaning by `lean`) reaching to both.
-fn ground_step(at: vec2<i32>, away: f32, lean: f32, step: vec2<i32>) -> vec3<f32> {
+// is in (`from_eye` there, and facing `up`) reaching to both.
+fn ground_step(at: vec2<i32>, from_eye: vec3<f32>, up: vec3<f32>, step: vec2<i32>) -> vec3<f32> {
     let side = 1 - 2 * (dot(at, step) & 1);
-    let there = away / (1.0 - f32(side) * lean / away);
-    return (ground_ray(at + step * side) * there - ground_ray(at) * away) * f32(side);
+    let ray = ground_ray(at + step * side);
+    let there = ray * (dot(up, from_eye) / dot(up, ray));
+    return (there - from_eye) * f32(side);
 }
 
 @fragment
 fn fs_terrain_once(@builtin(position) clip: vec4<f32>) -> @location(0) vec4<f32> {
     let at = vec2<i32>(clip.xy);
-    let away = rays.depth.x / (1.0 - textureLoad(ground_depth, at, 0) + rays.depth.y);
-    let lean = textureLoad(ground_lean, at, 0).xy;
-    let dpx = ground_step(at, away, lean.x, vec2<i32>(1, 0)) * finer();
-    let dpy = ground_step(at, away, lean.y, vec2<i32>(0, 1)) * finer();
+    let under = textureLoad(ground_place, at, 0);
+    let world = bitcast<vec3<f32>>(under.xyz);
+    let up = oct_unfold(unpack2x16snorm(under.w));
+    let dpx = ground_step(at, world - g.camera_pos.xyz, up, vec2<i32>(1, 0)) * finer();
+    let dpy = ground_step(at, world - g.camera_pos.xyz, up, vec2<i32>(0, 1)) * finer();
     let pixel = max(length(dpx.xz), length(dpy.xz));
-    let world = g.camera_pos.xyz + ground_ray(at) * away;
     let h0 = height_at(world.xz);
     var m: GroundMat;
     if is_deep(world.xz, h0) {
