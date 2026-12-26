@@ -15,6 +15,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -100,7 +101,7 @@ def median(game, frames, args, env, out):
     said = run.stdout + run.stderr
     found = re.search(r"^  frame +[\d.]+ +([\d.]+)", said, re.M)
     if run.returncode != 0 or not found:
-        print(said[-2000:])
+        print(said[-600:])
         return None
     return float(found[1])
 
@@ -110,10 +111,9 @@ def main():
     p.add_argument("game")
     p.add_argument("--frames", type=int, default=300)
     p.add_argument("--only", help="these trials alone, with commas")
-    p.add_argument("args", nargs=argparse.REMAINDER)
-    a = p.parse_args()
+    a, args = p.parse_known_args()
     game = str(pathlib.Path(a.game).resolve())
-    args = a.args or GAME
+    args = args or GAME
     trials = {name: ({"GC_SHADERS": name}, []) for name in TRIALS} | OTHERS
     if a.only:
         trials = {name: trials[name] for name in a.only.split(",")}
@@ -128,13 +128,15 @@ def main():
         # (The first run warms the chip and the shader cache.)
         run({}, [])
         whole = run({}, [])
-        print(f"{'as it is':32} {whole or 0:7.2f} ms", flush=True)
+        if whole is None:
+            sys.exit("it does not run as it is")
+        print(f"{'as it is':32} {whole:7.2f} ms", flush=True)
         for name, (env, more) in trials.items():
             got = run(env, more)
             if got is None:
                 print(f"{name:32}  failed", flush=True)
             else:
-                print(f"{name:32} {got:7.2f} ms  {got - (whole or 0):+6.2f}", flush=True)
+                print(f"{name:32} {got:7.2f} ms  {got - whole:+6.2f}", flush=True)
         print(f"{'as it is, again':32} {run({}, []) or 0:7.2f} ms", flush=True)
 
 
