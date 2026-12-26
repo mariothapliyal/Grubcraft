@@ -21,9 +21,14 @@ Design: docs/05 (combat), docs/10 (architecture), docs/28 (every soldier fights)
 
 | Module | What it is for |
 |---|---|
-| `lib.rs` | `UnitStats`, `Formation`, `Mass`, `MatchSetup`, `Command`, `World`, the tick, `World::apply`, attack-move (`advance_orders`, `foe_near`), the weather and river steps of the tick, most public views, the state hash |
-| `regiments.rs` | The `Regiments` pool: one array per field, made by the `regiment_fields!` macro. Handles, spawning, casualties, movement along a route (`step_movement`), sliding, squeezing past friends |
-| `combat.rs` | `Combat`: the neighbour grid, contacts and charges, crowding (`make_way`, `make_room`, `own_place`), going round a flank, melee turns, volleys, heroes' aimed blows |
+| `lib.rs` | `MatchSetup`, `World` and setting it up, `SIM_VERSION` |
+| `unit.rs`, `command.rs` | `UnitStats`, `Formation`, `Mass`; `Command` |
+| `tick.rs`, `apply.rs` | `World::tick`, every system in its order; `World::apply`, an order carried out |
+| `hunting.rs`, `spawning.rs`, `casting.rs` | Marching and attack-move (`advance_orders`, `foe_near`); regiments taking the field; faction powers used |
+| `waters.rs`, `ground_change.rs` | Fires, floods, fords and frost in the tick; ground cleared or changed |
+| `views.rs`, `checks.rs`, `world_hash.rs` | The public views; what a player may do now (`can_*`); the state hash |
+| `regiments.rs` | The `Regiments` pool: one array per field, made by the `regiment_fields!` macro. Handles and spawning. `regiments/`: `marching.rs` (`step_movement`, squeezing past friends), `ordering.rs`, `men.rs` (hit points, places), `view.rs` |
+| `combat.rs` | `Combat` and its shared numbers. `combat/`: `block.rs`, `grid.rs` (the neighbour grid), `contact.rs` (contacts and charges), `crowd.rs` (`make_way`, `make_room`, `own_place`), `push.rs`, `round.rs` (going round a flank), `melee.rs`, `duel.rs`, `volleys.rs`, `aimed.rs` (heroes' aimed blows) |
 | `bodies.rs` | Men pushed off their slots: easing back, routs scattering, enemies colliding |
 | `formation.rs` | Pure geometry: slot offsets, ranks, files, wedge shape |
 | `morale.rs` | Once a second per regiment: gains, losses, states, breaking, fleeing, rallying. `WHY_*` bits say why, for the screen only |
@@ -105,7 +110,7 @@ What it costs, on the cloud container of 2026-12-21: the recorded 6,000-soldier 
 
 - **A new field for every regiment:** add one line to the `regiment_fields!` invocation in `regiments.rs`. That gives it allocation, reset and hashing. Do not add a bare `Vec` to the struct unless it is not one value per slot.
 - **How hard a melee blow lands:** the chain of multipliers in `Combat::after_move`. A hero's aimed blow repeats the same chain in `aimed_blow`, so change both.
-- **How hard a volley lands:** `falls_on` in `combat.rs`, for regiments and towers alike.
+- **How hard a volley lands:** `falls_on` in `combat/melee.rs`, for regiments and towers alike.
 - **A morale source:** `morale::update`, with a `WHY_*` bit so the screen can say why.
 - **An aura round a unit:** follow `generals::each_led`, which runs on the once-a-second turn.
 - **A hero ability:** a row in `Kit` and an arm in the cast code of `abilities.rs`; the text lives in `data/rosters/*.ron`, and a test checks that both agree.

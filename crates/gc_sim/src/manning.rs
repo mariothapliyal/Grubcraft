@@ -114,7 +114,7 @@ struct Hold {
     /// The piece it was sent to along the walkway.
     goal: Option<StructureHandle>,
     /// Whether it shoots, and so stands behind a melee regiment on a wall
-    /// wide enough for both (see [`Structures::wide`]).
+    /// wide enough for both (see [`crate::Structures::wide`]).
     shoots: bool,
 }
 
@@ -180,7 +180,7 @@ impl Manning {
     }
 
     /// Whether hold `k`'s regiment has room on wall slot handle `t`: no one
-    /// holds it, or on a `wide` one (see [`Structures::wide`]) only one of
+    /// holds it, or on a `wide` one (see [`crate::Structures::wide`]) only one of
     /// its own side of the other kind, shooters behind melee or in front
     /// of them.
     fn has_room(&self, t: StructureHandle, k: usize, wide: bool, regs: &Regiments) -> bool {
