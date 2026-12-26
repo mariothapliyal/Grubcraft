@@ -170,6 +170,12 @@ embed!(
 );
 
 embed!(
+    /// The real recordings laid over it, packed by `gc_sfx --recorded`.
+    pub recorded_sounds, "grubcraft_recorded_sounds",
+    concat!(env!("ASSETS"), "/audio/recorded.gcsnd")
+);
+
+embed!(
     /// The atlas of unit and building portraits (`gc_artbake --portraits`).
     pub portraits, "grubcraft_portraits", concat!(env!("ASSETS"), "/portraits.png")
 );
@@ -188,6 +194,7 @@ mod tests {
             ("scenery-ultra.pak", scenery_ultra()),
             ("scenery.pak", scenery()),
             ("audio/sounds.gcsnd", sounds()),
+            ("audio/recorded.gcsnd", recorded_sounds()),
             ("portraits.png", portraits()),
         ] {
             let disk = std::fs::read(concat!(env!("ASSETS"), "/").to_owned() + file).unwrap();

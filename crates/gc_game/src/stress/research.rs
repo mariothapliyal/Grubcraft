@@ -160,8 +160,8 @@ fn steel_and_plate(real: &Real, report: &mut Report) {
 }
 
 fn computer_players(real: &Real, report: &mut Report) {
-    // (On this seed three study; on about one in eight only one lives to.)
-    let game = Headless::new(real, conquest::make_map(1, 0, 8), &Faction::ALL, 8);
+    // (On this seed three study; on one of sixteen tried only one lives to.)
+    let game = Headless::new(real, conquest::make_map(1, 0, 8), &Faction::ALL, 7);
     let plan = game.plan(Tempo::Standard, Victories::default());
     let mut world = game.world(&plan);
     game.open(&mut world, |w, orders| report.tick(w, orders));

@@ -271,6 +271,9 @@ mod person_hud;
 mod person_ranged;
 mod picking;
 mod plates;
+mod plea_ui;
+#[cfg(test)]
+mod pleas_golden;
 mod post_game;
 mod power_edge;
 #[cfg(test)]
@@ -328,6 +331,7 @@ mod moat_scene;
 mod models;
 mod motion;
 mod moves;
+mod omens;
 mod online;
 #[cfg(test)]
 mod possessed_golden;
@@ -398,7 +402,6 @@ use std::time::{Duration, Instant};
 use gc_ai::Minds;
 use gc_audio::VoiceLine;
 use gc_match::battle::{Battle, Party};
-use gc_net::Lan;
 use gc_platform::logln;
 use gc_platform::tagged_alloc::{self, Tag, TaggedAlloc};
 use gc_render::{BoxInstance, FrameParams, Renderer, SoldierInstance, UiQuad};
@@ -1173,7 +1176,8 @@ struct Running {
     /// What the Grubfolk have asked of the viewer, and the news they pass
     /// on.
     folk: folk::scene::Word,
-    /// The lost caravan whose Rob button is open.
+    /// The lost caravan, or the hamlet's grain, whose Rob or Keep button is
+    /// open.
     rob: Option<site_ui::RobOpen>,
     /// The mercenary company whose card is open.
     company: Option<company_ui::CompanyOpen>,
@@ -1202,6 +1206,9 @@ struct Running {
     /// When the next frame may start under Settings' frame cap (see
     /// [`Running::next_frame_due`]); `None` when uncapped.
     frame_due: Option<Instant>,
+    /// When the match was last looked at: the end of the last frame, or
+    /// [`Running::play_unseen`].
+    played_at: Instant,
     /// Whether the window was last made fullscreen (it opens windowed).
     fullscreen: bool,
     /// When the screen's refresh rate was last asked for, and the rate
@@ -1299,7 +1306,7 @@ struct Running {
     capacities: Capacities,
     /// Menus: the screens, the immediate-mode UI they draw with, and the
     /// mouse and keys collected since the last frame.
-    menu: Menu<Lan>,
+    menu: Menu<gc_net::Shared>,
     /// Looks for a newer build and installs it (the main menu's Update).
     updater: updater::Updater,
     ui: Ui,
@@ -1931,6 +1938,9 @@ impl Running {
         }
         let dt = gap.min(Duration::from_millis(250));
         self.last_frame = now;
+        if let Some(sounds) = &mut self.sounds {
+            sounds.tick_clock(gap);
+        }
         // The screen's refresh rate, asked of the OS once a second (it is a
         // display mode query on a Mac), for the frame cap and the budget.
         if self
@@ -2071,6 +2081,7 @@ impl Running {
             self.push_hamlet_marks();
             self.push_last_seen();
             self.push_site_marks();
+            self.push_plea_mark();
             self.push_titan_marks();
             self.push_standard_marks();
             self.push_siege_marks();
@@ -3098,6 +3109,11 @@ impl Running {
             |p| heightmap.height_at(p.x, p.y),
             |tile| scenery.occupied_at(tile),
         );
+        for (at, down) in self.ambient.felling.drain_heard() {
+            if let Some(sounds) = &mut self.sounds {
+                sounds.felled(at, down);
+            }
+        }
         let (view_focus, view_distance) = self.view_focus();
         let mut sky = atmosphere::SkyView::of(&self.world);
         if self.opening.is_some() {

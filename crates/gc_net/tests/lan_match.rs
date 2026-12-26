@@ -209,6 +209,24 @@ impl Match {
         }));
     }
 
+    /// Machine `i` plays a turn and gives its orders for the next.
+    fn play(&mut self, i: usize, orders: &[PlayerCommand]) {
+        self.recorders[i].tick(&mut self.worlds[i], orders);
+        // The recorder hashes as often as the host compares.
+        if let Some(hash) = self.recorders[i].hash_now() {
+            self.lans[i].record_hash(self.worlds[i].tick_count(), hash);
+        }
+        if i == 0 {
+            for (p, peak) in self.peak.iter_mut().enumerate() {
+                let n = (self.worlds[0].regiments.iter())
+                    .filter(|r| usize::from(r.owner) == p)
+                    .count();
+                *peak = (*peak).max(n);
+            }
+        }
+        self.order(i);
+    }
+
     /// Run every machine except `away` (cut off from the network and not
     /// playing) for `time` at most, or until every running world reaches
     /// `until` ticks.
@@ -226,29 +244,47 @@ impl Match {
                 while self.worlds[i].tick_count() < until
                     && let Some(turn) = self.lans[i].next_turn(now).map(|t| t.orders)
                 {
-                    self.recorders[i].tick(&mut self.worlds[i], &turn);
-                    let tick = self.worlds[i].tick_count();
-                    // The recorder hashes as often as the host compares.
-                    if let Some(hash) = self.recorders[i].hash_now() {
-                        self.lans[i].record_hash(tick, hash);
-                    }
-                    if i == 0 {
-                        for (p, peak) in self.peak.iter_mut().enumerate() {
-                            let n = self.worlds[0]
-                                .regiments
-                                .iter()
-                                .filter(|r| usize::from(r.owner) == p)
-                                .count();
-                            *peak = (*peak).max(n);
-                        }
-                    }
-                    self.order(i);
+                    self.play(i, &turn);
                 }
             }
         }
         for l in &self.lans {
             self.net.cut(l.port().unwrap(), false);
         }
+    }
+
+    /// Run every machine for `time` while the host's game is busy and takes
+    /// a turn only every `rest` (its network still goes on). The longest any
+    /// joiner went without a turn.
+    fn run_busy(&mut self, time: Duration, rest: Duration) -> Duration {
+        let end = self.net.now() + time;
+        let mut free = self.net.now() + rest;
+        let mut last = vec![self.net.now(); self.lans.len()];
+        let mut longest = Duration::ZERO;
+        while self.net.now() < end {
+            self.net.advance(STEP);
+            let now = self.net.now();
+            for (i, last) in last.iter_mut().enumerate() {
+                self.lans[i].pump(now);
+                if i == 0 && now < free {
+                    continue;
+                }
+                let Some(turn) = self.lans[i].next_turn(now) else {
+                    continue;
+                };
+                if i == 0 {
+                    free = now + rest;
+                } else {
+                    longest = longest.max(now - *last);
+                    *last = now;
+                }
+                self.play(i, &turn.orders);
+            }
+        }
+        for at in &last[1..] {
+            longest = longest.max(end - *at);
+        }
+        longest
     }
 
     /// Machine `i`'s game closes without a word and starts again: a fresh
@@ -419,6 +455,82 @@ fn three_machines_play_in_lockstep_through_lost_late_and_doubled_packets() {
     let back = replay.verify().expect("the recording plays back");
     assert_eq!(back.state_hash(), m.worlds[2].state_hash());
     assert_eq!(m.recorders[0].replay().first_difference(&replay), None);
+}
+
+/// A host that looks only three times a second, but plays all that has come
+/// due when it does, keeps the match at full speed.
+#[test]
+fn a_host_with_few_frames_slows_nobody() {
+    let mut m = Match::start(&["Alex"], &[], OnDrop::Wait);
+    m.run(&[], 60, Match::turns(60));
+    let from = m.ticks();
+    for _ in 0..30 {
+        let frame = Duration::from_millis(330);
+        m.run_busy(frame, frame);
+        m.run(&[], u32::MAX, STEP);
+    }
+    let played = m.ticks()[1] - from[1];
+    let real = (Duration::from_millis(331) * 30).as_millis() / TURN.as_millis();
+    assert!(u128::from(played) + 5 >= real, "{played} of {real}");
+}
+
+/// The host's computer thinks for 0.9 s over one tick: nobody else sees it,
+/// and the host is back with them at once.
+#[test]
+fn a_hitch_on_the_host_stops_nobody_else() {
+    let mut m = Match::start(&["Alex", "Sam"], &[], OnDrop::Wait);
+    m.run(&[], 60, Match::turns(60));
+    let hitch = Duration::from_millis(900);
+    let longest = m.run_busy(hitch, hitch);
+    assert!(longest < Duration::from_millis(150), "{longest:?}");
+    let ticks = m.ticks();
+    assert!(ticks[1] >= ticks[0] + 15, "{ticks:?}");
+    // The host's next look plays all it missed.
+    let now = m.net.now();
+    m.run(&[], ticks[1], Duration::from_millis(50));
+    assert!(m.net.now() - now <= Duration::from_millis(50));
+    assert!(m.ticks()[0] >= ticks[1], "{:?}", m.ticks());
+    m.run(&[], 200, Match::turns(140));
+    m.settle();
+    assert_eq!(m.desyncs(), []);
+    assert_eq!(m.ticks(), [200; 3]);
+    assert!(m.same_worlds());
+    m.every_army_raised();
+}
+
+/// A host that stops for good is waited for, and its players are told; it
+/// carries on from there without a rush.
+#[test]
+fn a_host_that_stops_is_waited_for() {
+    let mut m = Match::start(&["Alex"], &[], OnDrop::Wait);
+    m.run(&[], 60, Match::turns(60));
+    let stop = Duration::from_secs(20);
+    m.run_busy(stop, stop);
+    let ticks = m.ticks();
+    assert!(ticks[1] <= ticks[0] + 25, "{ticks:?}");
+    let told = m.lans[1].waiting();
+    assert_eq!(told.as_deref(), Some("Waiting for the host's computer..."));
+    m.run(&[], 160, Match::turns(100));
+    assert_eq!(m.lans[1].waiting(), None);
+    m.settle();
+    assert_eq!(m.desyncs(), []);
+    assert!(m.same_worlds());
+}
+
+/// A host too slow for the match sets everyone's pace, as its own orders
+/// would otherwise come ever later.
+#[test]
+fn a_slow_host_is_not_left_behind() {
+    let mut m = Match::start(&["Alex"], &[], OnDrop::Wait);
+    m.run(&[], 60, Match::turns(60));
+    m.run_busy(Duration::from_secs(10), TURN * 2);
+    let ticks = m.ticks();
+    assert!(ticks[1] <= ticks[0] + 12, "{ticks:?}");
+    m.run(&[], 300, Match::turns(300));
+    m.settle();
+    assert_eq!(m.desyncs(), []);
+    assert_eq!(m.ticks(), [300; 2]);
+    assert!(m.same_worlds());
 }
 
 #[test]

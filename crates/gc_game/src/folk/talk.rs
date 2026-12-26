@@ -261,6 +261,8 @@ fn deed_said(deed: Deed, pick: u32) -> &'static str {
         Deed::Raided => "You burned us. You took everything and you burned us.",
         Deed::Rescued => "You brought our caravan home. Some of them were family.",
         Deed::Robbed => "That caravan you robbed was carrying our winter.",
+        Deed::Answered => "We asked, and you came. Few do.",
+        Deed::KinAnswered => "We heard you came when our kin asked.",
         Deed::PaidUpkeep | Deed::PaidLate | Deed::BrokeContract | Deed::KinBroke => "",
     }
 }

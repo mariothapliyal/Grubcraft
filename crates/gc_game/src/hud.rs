@@ -756,6 +756,7 @@ impl Running {
         const LAST_SEEN: u64 = 1 << 57;
         const STANDARD: u64 = 1 << 58;
         const VILLAGER: u64 = 1 << 56;
+        const PLEA: u64 = 1 << 52;
         if !self.can_hover_world() {
             return None;
         }
@@ -794,6 +795,9 @@ impl Running {
         }
         if let Some((id, name, lines)) = self.villager_tip(p) {
             return Some((VILLAGER | id, name, lines));
+        }
+        if let Some((title, lines)) = self.plea_tip(p) {
+            return Some((PLEA, title, lines));
         }
         if let Some(k) = crate::hamlet_marks::hamlet_at(self.hamlet_memory.marks(), p) {
             let (title, lines) = self.hamlet_tip(k)?;

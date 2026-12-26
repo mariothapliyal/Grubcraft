@@ -472,6 +472,7 @@ impl Stage {
             seed: _,
             match_started: _,
             online: _,
+            played_at: _,
             recording: _,
             watching: _,
             loading: _,

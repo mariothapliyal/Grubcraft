@@ -66,14 +66,14 @@ Since 2026-12-25 (approved by Mario) numbers follow five plain rules, not win ra
 
 A Brood evolution is paid on top of what it grew from: Spitters 30 / 15 and Burrowers 60 / 15 (from Skitterlings), Mantid Reapers and Shellbacks 100 / 40 (from a Chitin Guard). Flying units still walk, so their numbers wait until they fly.
 
-To check a number, fight every regiment against every other at equal cost: `cargo test --release -p gc_game duel_table -- --ignored --nocapture` (`gc_game/src/duels.rs`; `DUEL_SET` tries numbers without touching the rosters). The [balance tournament](#balance-tournament) is only a check that whole matches hold up. With these rules and every other rules change of December 2026 (sieges, fog, land, bridges, the computer players), 384 Conquest games gave, in wins of 192:
+To check a number, fight every regiment against every other at equal cost: `cargo test --release -p gc_game duel_table -- --ignored --nocapture` (`gc_game/src/duels.rs`; `DUEL_SET` tries numbers without touching the rosters). The [balance tournament](#balance-tournament) is only a check that whole matches hold up. With these rules and every other rules change of December 2026 (sieges, fog, land, bridges, the computer players, the waking Titan, the hamlets' pleas), 384 Conquest games gave, in wins of 192:
 
 | Conquest wins of 192 | Clans | Brood | Choir | Concord |
 |---|---|---|---|---|
-| Veteran | 124 | 79 | 67 | 101 |
-| General | 134 | 78 | 79 | 76 |
+| Veteran | 114 | 95 | 67 | 93 |
+| General | 142 | 74 | 75 | 76 |
 
-The Clans lead mostly on the small Ribcage Pass; on grown Medium land at Veteran they lose to the Concord (33%). Field Battles are less even: the Brood win 146 of 192, the Concord 95, the Clans 73 and the Choir 67.
+Between Veterans no pairing is worse than 71 to 29. Between Generals the Clans lead: 81% against the Brood on both maps and 97% against the Concord on the small Ribcage Pass, where grown Medium land makes it 57%. Field Battles are less even: the Brood win 146 of 192, the Concord 95, the Clans 73 and the Choir 67.
 
 ## Shared rules
 

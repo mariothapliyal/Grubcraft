@@ -513,7 +513,7 @@ impl Running {
             self.siege_start_title(hour);
         }
         if let Some(note) = map_note {
-            self.tell(note.into());
+            self.tell(note);
         }
         if let Some(mine) = map_hash {
             self.check_map(mine);
@@ -711,6 +711,7 @@ impl Running {
             hidden_check: _,
             resume_at: _,
             frame_due: _,
+            played_at: _,
             fullscreen: _,
             refresh: _,
             overlay: _,

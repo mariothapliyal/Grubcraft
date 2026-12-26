@@ -247,6 +247,7 @@ impl Running {
                 ),
                 contract_text(c.duty, tick, |p| self.company_who(p)),
             ],
+            asks: None,
             warning: None,
         })
     }

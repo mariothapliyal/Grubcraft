@@ -594,6 +594,8 @@ impl Running {
             news.extend(self.hamlet_news());
             // Frontier sites found, taken, rescued, robbed or left.
             news.extend(self.site_news());
+            // What the hamlets ask of the viewer.
+            news.extend(self.plea_news());
             // Titan Events: a Tremor's beacon, a Bloodseep opening, a Bloom,
             // the Heart's beat, Shrines taken or lost.
             news.extend(self.titan_news());
