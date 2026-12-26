@@ -831,16 +831,16 @@ impl Grid {
         if let Some(first) = first
             && self.follows(first, change, &groups)
         {
-            let (changed, links) = (first.changed.clone(), first.moved.clone());
+            let (changed, dirty) = (first.changed.clone(), first.dirty.clone());
             self.follow(first, &groups);
-            self.link_changed(links, search);
+            self.link_changed(dirty, &changed, search);
             return changed;
         }
         let was = (search.shared.as_ref())
             .filter(|s| s.first.is_none())
             .map(|_| self.cells_alone());
         let mut near = true;
-        let mut links = Moved::none(self);
+        let mut dirty = self.none_dirty();
         groups.retain(|(g, feet)| {
             let mut moved = false;
             for &[cx0, cy0, cx1, cy1] in feet {
@@ -866,17 +866,12 @@ impl Grid {
                             Change::Barred(on) => bump(&mut self.barred, on),
                             Change::Bridged(on) => bump(&mut self.bridged, on),
                         }
-                        let cost = self.cell_cost(i);
-                        if cost != self.cost[i] {
-                            self.cost.set(i, cost);
-                            links.dirty[self.sector_of(i as u32) as usize] = true;
-                            moved = true;
-                        }
+                        moved |= self.price_again(i, &mut dirty);
                     }
                 }
             }
             if moved {
-                near &= self.ground_changed(*g, &mut links);
+                near &= self.ground_changed(*g, &mut dirty);
             }
             moved
         });
@@ -887,11 +882,28 @@ impl Grid {
                 was,
                 now: self.cells_alone(),
                 changed: changed.clone(),
-                moved: links.clone(),
+                dirty: dirty.clone(),
             });
         }
-        self.link_changed(links, search);
+        self.link_changed(dirty, &changed, search);
         changed
+    }
+
+    /// Price cell `i` as things stand, marking its sector in `dirty` if its
+    /// cost moved. Returns whether it did.
+    fn price_again(&mut self, i: usize, dirty: &mut [bool]) -> bool {
+        let cost = self.cell_cost(i);
+        let moved = cost != self.cost[i];
+        if moved {
+            self.cost.set(i, cost);
+            dirty[self.sector_of(i as u32) as usize] = true;
+        }
+        moved
+    }
+
+    /// No sector marked to be linked again.
+    fn none_dirty(&self) -> Vec<bool> {
+        vec![false; (self.sectors * self.sectors) as usize]
     }
 
     /// The grid's cells, without its portals and links.
@@ -1050,7 +1062,7 @@ impl Grid {
             }
             self.going = Cells::new((side * side) as usize, 100);
         }
-        let mut links = Moved::none(self);
+        let mut dirty = self.none_dirty();
         let mut boxes = Vec::new();
         for &(x, y, g) in tiles {
             let Some(cells) = self.cells([x, y, 1, 1]) else {
@@ -1069,17 +1081,14 @@ impl Grid {
         let boxes = merged(boxes);
         for &cells in &boxes {
             for c in self.cells_in(cells).collect::<Vec<_>>() {
-                let cost = self.cell_cost(c as usize);
-                if cost != self.cost[c as usize] {
-                    self.cost.set(c as usize, cost);
-                    links.dirty[self.sector_of(c) as usize] = true;
-                }
+                self.price_again(c as usize, &mut dirty);
             }
         }
-        if !links.dirty.contains(&true) {
+        if !dirty.contains(&true) {
             return Vec::new();
         }
-        self.link_changed(links, search);
+        // (Costs alone move no portal.)
+        self.link_changed(dirty, &[], search);
         boxes
     }
 
@@ -1090,52 +1099,30 @@ impl Grid {
     /// Returns each of those sectors' box of cells.
     fn reprice(&mut self, on: bool, search: &mut Search) -> Vec<[i32; 4]> {
         self.frozen = on;
-        let mut links = Moved::none(self);
+        let mut dirty = self.none_dirty();
         for i in 0..self.cost.len() {
-            if self.ground[i] != FORD && !self.is_exposed(i) {
-                continue;
-            }
-            let cost = self.cell_cost(i);
-            if cost != self.cost[i] {
-                self.cost.set(i, cost);
-                links.dirty[self.sector_of(i as u32) as usize] = true;
+            if self.ground[i] == FORD || self.is_exposed(i) {
+                self.price_again(i, &mut dirty);
             }
         }
-        let boxes: Vec<[i32; 4]> = links
-            .dirty
-            .iter()
-            .enumerate()
-            .filter(|&(_, &d)| d)
-            .map(|(k, _)| {
-                let (sx, sy) = (
-                    k as i32 % self.sectors * SECTOR,
-                    k as i32 / self.sectors * SECTOR,
-                );
-                [
-                    sx,
-                    sy,
-                    (sx + SECTOR).min(self.side),
-                    (sy + SECTOR).min(self.side),
-                ]
-            })
+        let boxes = (0..dirty.len() as u32)
+            .filter(|&s| dirty[s as usize])
+            .map(|s| self.sector_bounds(s).into())
             .collect();
-        if boxes.is_empty() {
-            return boxes;
-        }
-        self.link_changed(links, search);
+        self.link_changed(dirty, &[], search);
         boxes
     }
 
     /// Bring clearance and areas up to date after the cells of the box
-    /// `change` changed cost, and note in `moved` what the links are to be
-    /// brought up to date with: [`Grid::link_changed`] does that once for
+    /// `change` changed cost, and mark in `dirty` the sectors to be linked
+    /// again: [`Grid::link_changed`] does that once for
     /// all the boxes of one change, because the links are only what the
     /// ground and areas they are made from say, whatever came before, and
     /// making the graph again walks the whole of it. (A flood along a river
     /// is dozens of boxes.)
     /// Returns whether that took no more than looking at the clearances
     /// round the box ([`Grid::round`]) and the areas there.
-    fn ground_changed(&mut self, change: [i32; 4], moved: &mut Moved) -> bool {
+    fn ground_changed(&mut self, change: [i32; 4], dirty: &mut [bool]) -> bool {
         // Past CLEAR_CAP of the change no clearance can have moved.
         let Window {
             bounds,
@@ -1166,12 +1153,11 @@ impl Grid {
                     .map(room)
                     .eq(now[here].iter().map(room))
                 {
-                    moved.dirty[self.sector_of(self.idx(x, y)) as usize] = true;
+                    dirty[self.sector_of(self.idx(x, y)) as usize] = true;
                 }
                 x = to;
             }
         }
-        moved.wide.push(bounds);
         let near = self.renumber_near(&now, &was);
         if !near && !self.renumber_far(&now, &was) {
             self.number_areas();
@@ -1197,15 +1183,15 @@ impl Grid {
         Window { bounds, w, cells }
     }
 
-    /// Bring the portals and links up to date with what
-    /// [`Grid::ground_changed`] noted, searching in `search`'s room and
+    /// Bring the portals and links up to date after the cells of the boxes
+    /// `changed` were shut or opened ([`Grid::ground_changed`]), linking the
+    /// sectors marked `dirty` again: searching in `search`'s room and
     /// leaving it room for searches over the new graph.
-    fn link_changed(&mut self, moved: Moved, search: &mut Search) {
-        let Moved { wide, mut dirty } = moved;
+    fn link_changed(&mut self, mut dirty: Vec<bool>, changed: &[[i32; 4]], search: &mut Search) {
         if !dirty.contains(&true) {
             return;
         }
-        let moving = self.moving(&wide);
+        let moving = self.moving(changed);
         // Most changes leave every edge as many portals as it had, if not
         // on the same cells: then every node keeps its number, and only the
         // moved ones' cells are written.
@@ -1255,17 +1241,18 @@ impl Grid {
         search.fit(self);
     }
 
-    /// The portals as they are to be on the sector edges that cross any of
-    /// the boxes `wide`: portals sit where clearance is greatest, so only
+    /// The portals as they are to be on the sector edges near any of the
+    /// boxes `changed` ([`Grid::round`]): portals sit where clearance is greatest, so only
     /// edges near cells whose clearance may have changed can move theirs.
-    fn moving(&self, wide: &[[i32; 4]]) -> Moving {
+    fn moving(&self, changed: &[[i32; 4]]) -> Moving {
         let mut moving = Moving {
             edges: Vec::new(),
             pairs: Vec::new(),
         };
-        if wide.is_empty() {
+        if changed.is_empty() {
             return moving;
         }
+        let wide: Vec<[i32; 4]> = changed.iter().map(|&c| self.round(c)).collect();
         for s in 0..(self.sectors * self.sectors) as u32 {
             let (x0, y0, x1, y1) = self.sector_bounds(s);
             // The edge to the east neighbour, then the one to the south, as
@@ -1561,7 +1548,7 @@ impl Grid {
             let l = l as usize;
             ((by0 + (l / w) as i32) * side + bx0 + (l % w) as i32) as u32
         };
-        let (_, pieces, local) = pieces_of(&now.cells, w);
+        let (pieces, local) = pieces_of(&now.cells, w);
         let cells: Vec<u32> = local.iter().map(|&l| cell(l)).collect();
         // Cells the floods may still cover, all races together.
         let mut budget = (side * side) as usize;
@@ -1623,12 +1610,13 @@ impl Grid {
         } else {
             // Each piece now lies in one piece from before (cells only
             // shut).
-            let (piece_before, _, _) = pieces_of(was, w);
+            let before = Pieces::of(was, w);
             // The pieces of each area, by the piece from before each was
             // part of.
             let mut by_area: Vec<(u32, u32, usize)> = (held.iter().enumerate())
                 .filter_map(|(p, a)| {
-                    let was = piece_before[local[pieces[p].start] as usize];
+                    let l = local[pieces[p].start];
+                    let was = before.at(l / w as u32, l % w as u32);
                     a.first().map(|&a| (a, was, p))
                 })
                 .collect();
@@ -1903,7 +1891,7 @@ pub(super) struct First {
     was: Grid,
     now: Grid,
     changed: Vec<[i32; 4]>,
-    moved: Moved,
+    dirty: Vec<bool>,
 }
 
 /// The rows of a box of cells on a grid `side` across: each one's first
@@ -2015,11 +2003,10 @@ impl Pieces {
 }
 
 /// The pieces the open cells of a box `w` across (of clearances `clear`,
-/// row by row) form,
-/// joined along rows and columns as areas are: each cell's piece
-/// (`u32::MAX` if shut), each piece's range of the list of cells, and that
-/// list, piece by piece, each piece from the first cell met in it.
-fn pieces_of(clear: &[u8], w: usize) -> (Vec<u32>, Vec<Range<usize>>, Vec<u32>) {
+/// row by row) form, joined along rows and columns as areas are: each
+/// piece's range of the list of cells, and that list, piece by piece, each
+/// piece from the first cell met in it.
+fn pieces_of(clear: &[u8], w: usize) -> (Vec<Range<usize>>, Vec<u32>) {
     let h = clear.len() / w;
     let open = |l: usize| clear[l] >= CLEARANCE;
     let mut piece = vec![u32::MAX; w * h];
@@ -2053,7 +2040,7 @@ fn pieces_of(clear: &[u8], w: usize) -> (Vec<u32>, Vec<Range<usize>>, Vec<u32>) 
         }
         ranges.push(start..cells.len());
     }
-    (piece, ranges, cells)
+    (ranges, cells)
 }
 
 /// Each node's place in its sector's list, from a graph's sector lists.
@@ -2068,26 +2055,6 @@ pub(super) fn places(sector_first: &[u32], sector_nodes: &[u32], nodes: usize) -
         }
     }
     place
-}
-
-/// What the links are to be brought up to date with after some boxes of cells
-/// changed (see [`Grid::ground_changed`]).
-#[derive(Clone)]
-struct Moved {
-    /// Sectors to link again, by number.
-    dirty: Vec<bool>,
-    /// A box round every cell whose clearance may have changed, one for each
-    /// box of changed cells.
-    wide: Vec<[i32; 4]>,
-}
-
-impl Moved {
-    fn none(grid: &Grid) -> Moved {
-        Moved {
-            dirty: vec![false; (grid.sectors * grid.sectors) as usize],
-            wide: Vec::new(),
-        }
-    }
 }
 
 /// The portals on the sector edges a change may have moved any on, as they

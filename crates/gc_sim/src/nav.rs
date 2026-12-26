@@ -173,7 +173,7 @@ const SMOOTH_REACH: i32 = 48;
 const FILL_PORTALS: usize = 16;
 /// Most cells a search inside one sector may have waiting (eight for each
 /// cell of the sector, and a few): what comes beyond that is left out.
-const SECTOR_HEAP: usize = (SECTOR * SECTOR) as usize * 8 + 8;
+const SECTOR_HEAP: usize = SECTOR_CELLS * 8 + 8;
 /// Cells in a sector.
 const SECTOR_CELLS: usize = (SECTOR * SECTOR) as usize;
 /// Upper bound on cells in one route before smoothing.
@@ -817,7 +817,7 @@ impl Search {
     /// Room for searches inside a sector; [`Search::fit`] makes room for a
     /// grid's portal graph.
     fn new() -> Search {
-        let cells = (SECTOR * SECTOR) as usize;
+        let cells = SECTOR_CELLS;
         Search {
             g: vec![0; cells],
             parent: vec![NONE; cells],

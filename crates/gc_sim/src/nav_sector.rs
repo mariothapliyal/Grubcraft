@@ -26,7 +26,7 @@ const MAX_STEP: usize = 7 * 2 * (u8::MAX as usize + WALL_COST as usize);
 const BUCKETS: usize = (MAX_STEP + 1).next_power_of_two();
 /// Cells that can ever wait in one search: each cell is crossed once and
 /// offers itself to its eight neighbours.
-const WAITING: usize = (SECTOR * SECTOR) as usize * 8 + 1;
+const WAITING: usize = super::SECTOR_CELLS * 8 + 1;
 const _: () = assert!(WAITING < u16::MAX as usize);
 /// No cell, in a bucket's chain.
 const END: u16 = u16::MAX;
