@@ -242,14 +242,6 @@ struct Cost {
     marrow: u16,
 }
 
-/// What a hero costs where its roster names no price, as the baker has it.
-fn hire_cost() -> Cost {
-    Cost {
-        grub: 200,
-        marrow: 50,
-    }
-}
-
 #[derive(Deserialize)]
 struct RUnit {
     tier: u8,
@@ -282,7 +274,6 @@ enum Piece {
 struct RHero {
     role: String,
     hired_at: String,
-    #[serde(default = "hire_cost")]
     cost: Cost,
     per_level: Growth,
     abilities: Vec<Ability>,

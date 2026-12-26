@@ -1096,6 +1096,7 @@
         (
             role: "Mystic",
             hired_at: "Ancestor Shrine",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 23, melee_damage: 1, missile_damage: 2),
             flags: [AntiAir],
             abilities: [
