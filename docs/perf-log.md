@@ -2,6 +2,26 @@
 
 Before and after numbers from each milestone's performance pass ([12 · Performance](12-performance.md#the-loop)). Newest first.
 
+## A river in flood without a hitch (2026-12-26)
+
+**Why:** the longest ticks of a match in the living world are the ones in which a river floods or thaws. Some 700 boxes of ground change in ten groups, and each side's grid worked out the clearance, the areas, the portals and the links again after every group.
+
+**Change, with the same grid to the last number:**
+
+- The portals and links are made once, after the last group.
+- Clearance and areas round a change are worked out by rows and by runs of cells, not cell by cell.
+- Only the sectors whose cost, or clearance as far as a link looks at it, came out different are searched again, and where every portal kept its number the links are written in place.
+- A side's grid that stands as the first one does takes its cells from it.
+
+`match_speed`, 20 minutes, `MATCH_LIVING=1`, cloud build container, the simulation's three longest ticks, ms:
+
+| Players | Before | After |
+|---|---|---|
+| 2 | 48.7, 55.1, 47.5 | 20.0, 23.0, 20.6 |
+| 6 | longest 136 | 20.5, 23.3, 34.2 |
+
+With six players the 99th percentile of a simulation tick fell from 1.68 to 1.15 ms. A test plays changes on a grid that follows another and on one that works them out alone, and compares every number.
+
 ## The GPU's time on a Mac (2026-12-26)
 
 The game added up its passes' times to know how long the GPU takes for a frame. Apple's GPUs begin a pass long before the one ahead of it is done, so on an M4 the sum came to about three times the frame, and what goes by it (the governor on High and Ultra, the automatic resolution on Balanced and Battery) eased looks off a machine with time to spare. 0.2.0 does this. A frame's time is now the time any of its passes was at work (`busy` in `gc_render/src/timing.rs`), and the log says when the governor eases looks off or brings them back.

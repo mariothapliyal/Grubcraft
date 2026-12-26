@@ -98,11 +98,6 @@ impl SectorSearch {
         }
     }
 
-    /// The sector's weights as last noted: all that costs depend on.
-    pub(super) fn weights(&self) -> &[u32] {
-        &self.weights
-    }
-
     /// The cost of walking between cells `a` and `b` where every cell of
     /// the box they span is as cheap as the sector gets: no way between
     /// them can take fewer steps, nor cheaper ones.

@@ -234,7 +234,7 @@ Before, the six-player match was over the big-map 48 MB heap budget and spent 88
 | Living world | not measured | 0.50 | not measured | 9.6 | not measured | 0 |
 | Two Generals cut off by a river | not measured | 0.15 | not measured | 4.8 | not measured | 0 |
 
-What is left at the top is laying out a town wall (about 9 ms, the ring) and the look for thicket (about 4 ms). The simulation's own worst ticks in the living world (up to 57 ms, three in 20 minutes) are the next thing to look at.
+What is left at the top is laying out a town wall (about 9 ms, the ring) and the look for thicket (about 4 ms). The simulation's own worst ticks in the living world were rivers that flood or thaw, up to 50 ms with two players and 136 with six; they take 23 and 34 since 26 December 2026 ([perf log](perf-log.md)), and `match_speed` names the slowest ones. What is left in them is the links of the sectors along the river, some 14 ms on the first grid.
 
 ### Presentation
 
