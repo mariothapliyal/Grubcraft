@@ -56,7 +56,8 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 ## Modules
 
 ### Soldiers
-- `puppets.rs`: `Puppets` owns every man on screen. Arrays of `regiment capacity x SLOTS` (32), one
+- `puppets.rs`: `Puppets` owns every man on screen (`puppets/`: `men.rs` one man and his place, `kills.rs`
+  kill moves and duels, `fallen.rs`, `dry.rs` keeping out of deep water). Arrays of `regiment capacity x SLOTS` (32), one
   row per regiment slot: position, velocity, facing, partner, act, killing blow, height above ground,
   glance. `Block` is what the frame tells it about a regiment; `Soldier` is what it tells the frame.
   - `pair`: men of the fighting ranks pick the nearest foe across the line and keep him while he is in
@@ -233,7 +234,7 @@ scare anything, so wildlife cannot give an ambush away.
 
 ## Tests that guard this area
 
-- `puppets.rs`: slots match the simulation's, pairing, blows land at the sim's odds, kills line up,
+- `puppets/tests.rs`: slots match the simulation's, pairing, blows land at the sim's odds, kills line up,
   throws, champions, generals, casualties.
 - `models.rs`, `moves.rs`: every model has the clips the game asks for, kill pairs line up, the picker
   still picks what it used to.
