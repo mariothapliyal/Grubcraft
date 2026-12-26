@@ -10,7 +10,9 @@
 - Fix failures locally. When CI finds one, fix it and re-run just that check
   (`cargo test -p <crate> <name>`, or `STRESS=name` below) before pushing.
 - A PR's CI runs Linux and Windows only (except `update-rehearsal.yml`, on PRs
-  that change how updates work). The Mac test and app jobs run on main
+  that change how updates work).
+  Windows' debug tests run on a PR only when it changes something of Windows'
+  own (the `scope` job in `ci.yml`); main always runs them. The Mac test and app jobs run on main
   after the merge (the `Latest` workflow). A release waits for no Mac tests. After
   merging, check the first `Latest` run that holds your commit without sitting waiting for it (set a reminder): a
   red Mac job holds back the "latest" build and is yours to fix first. For a
