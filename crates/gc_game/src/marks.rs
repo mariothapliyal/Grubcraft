@@ -146,7 +146,7 @@ impl Running {
                             let p = from_fx_vec(at);
                             let spot = glam::Vec3::new(p.x, standing.height(p), p.y);
                             let (missile, shots) = told.unwrap_or_default();
-                            if !matches!(missile, Missile::Arrow | Missile::Bolt) {
+                            if missile != Missile::Arrow && !missile.is_bolt() {
                                 let n = if missile.is_light() {
                                     crate::field::ARROWS_PER_VOLLEY.min(usize::from(shots))
                                 } else {
@@ -355,7 +355,9 @@ impl Running {
                     {
                         let at = buildings::centre_of(sprung.tile, 1, 1);
                         let y = self.heightmap.drawn_height(at.x, at.y);
-                        self.siege.sprung(sprung.structure, at, y, sprung.trap);
+                        let color = color_of(&self.parties, sprung.owner);
+                        self.siege
+                            .sprung(sprung.structure, at, y, sprung.trap, color);
                     } else if !self.unaware_of(sprung.structure) {
                         self.siege.forget(sprung.structure);
                     }

@@ -935,6 +935,7 @@
         (
             role: "Mother, support",
             hired_at: "Queen's Chamber",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 27, melee_damage: 2),
             abilities: [
                 (
@@ -976,6 +977,7 @@
         (
             role: "Bruiser",
             hired_at: "Queen's Chamber",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 40, melee_damage: 3),
             abilities: [
                 (
@@ -1019,6 +1021,7 @@
         (
             role: "Controller",
             hired_at: "Queen's Chamber",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 25, melee_damage: 1),
             abilities: [
                 (

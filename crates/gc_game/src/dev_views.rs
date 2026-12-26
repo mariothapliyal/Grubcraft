@@ -9,8 +9,9 @@
 //! In place of X, `@NAME` or `@NAME:K` is the first (or `K`th, from 0) of a
 //! kind of place, and Z is then left empty: `hamlet`, `bazaar`, `shrine`,
 //! `seep`, `heart`, `camp`, `boss`, `waystation`, `caravan`, `scar`,
-//! `barrow`, `hermit`, `gutfog` or a land (`meadow`, `forest`, `fen`,
-//! `highland`, `waste`, `valley`; the second is at the edge of its woods). Such a view lifts the fog of war, and
+//! `barrow`, `hermit`, `gutfog`, a Siege's `holding`, `beacon` or `hut`, or
+//! a land (`meadow`, `forest`, `fen`, `highland`, `waste`, `valley`; the
+//! second is at the edge of its woods). Such a view lifts the fog of war, and
 //! where every place is gets printed at the first frame; but `lastseen` (an
 //! enemy gone out of sight) and `standard` (a fallen one that lies there) keep
 //! the fog. `GC_VIEW_HUD=1` leaves the interface on. `GC_VIEW_FROM` is
@@ -45,6 +46,7 @@ use std::sync::OnceLock;
 
 use gc_map::def::Land;
 use gc_sim::hamlets::HamletKind;
+use gc_sim::siege::HoldingKind;
 use gc_sim::sites::SiteKind;
 use glam::Vec2;
 
@@ -555,6 +557,14 @@ impl Running {
             .chain(world.shrines().iter().map(|s| ("shrine", s.at)))
             .chain(world.titan().seeps().map(|s| ("seep", s.at)))
             .chain(world.heart().map(|h| ("heart", h.at)))
+            .chain(world.holdings().iter().map(|h| {
+                let name = match h.kind {
+                    HoldingKind::Beacon => "beacon",
+                    HoldingKind::Hut { .. } => "hut",
+                    HoldingKind::Ground | HoldingKind::Dam { .. } => "holding",
+                };
+                (name, h.at)
+            }))
             .chain(world.gut_fog().banks().iter().map(|b| ("gutfog", b.at)))
             .map(|(name, at)| (name.to_string(), from_fx_vec(at)))
             .chain(lands.iter().cloned())

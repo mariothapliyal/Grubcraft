@@ -38,6 +38,8 @@ If a friend's machine is older than the low tier, the Battery preset is the safe
 
 **Loading a match (November 2026):** the models and their textures (about 350 MB on the GPU) were written all at once, and wgpu stages every write until the next submit, so a match load held two extra copies and peaked about 300 MB above where it settled (1.6 GB against 1.3 GB in a Linux Recruit battle). They now go up 32 MB at a time (`gc_render`'s `Uploader`), and the peak is where it settles.
 
+**Only the art a match shows (December 2026):** all the models together are 2.3 GB, and every match held them all. Now each family of models (a building with its stages and pieces, a unit) is read from the art files when a match first has a use for it, by threads of its own, and copied to the GPU 4 MB a frame ([52](52-model-deliveries.md), "How it works"). The first 600 frames of a four-player match on an M4 peak at about 2.5 GB, from 3.6 ([perf log](perf-log.md)).
+
 The target is that the whole game stays under **6 GB** on the largest map with six players at maximum supply. Apart from the simulation's heap gate and the AI target below, there are no per-subsystem limits inside that ceiling; instead each subsystem is tracked so growth is visible:
 
 | Subsystem (tag) | Main contents |
@@ -88,7 +90,7 @@ In the realistic look, which every build with art files draws ([docs/52](52-mode
 | Shadows of trees and bushes | from their simplest model | from their simplest model | full | full |
 | Texture sides | a quarter | half | full | full |
 
-Trees, bushes, rocks and buildings are never left out: units hide behind them and stop at them. Texture size (`RendererOptions::halve_maps`) is settled when the game starts, so changing it takes a restart; everything else follows the setting at once. High eased off by the governor draws what Balanced does, and Ultra past its last step what High does.
+Trees, bushes, rocks and buildings are never left out: units hide behind them and stop at them. Texture size (`RendererOptions::halve_maps`) is settled when the game starts, so changing it takes a restart; everything else follows the setting at once. High eased off by the governor draws what Balanced does, and Ultra past its last step what High does. Both the governor and the automatic resolution go by the time any of the frame's passes was at work on the GPU, never by the passes added up, which overlap on Apple's GPUs ([perf log](perf-log.md)); the log says when the governor changes what is off.
 
 Time for one frame, ms, of the software renderer (lavapipe, 1280x760, 13 frames, one run each, about 10% noise; read them against each other, they are not a Mac's), and the GPU memory with five packs loaded:
 
@@ -129,7 +131,7 @@ Each of the sun's maps is given only the scenery that can touch it, the nearest 
 
 Reading a leaf's map is most of the pass there, because the software renderer unpacks the texture by hand; a graphics chip does that for nearly nothing, so expect a smaller gain on one. Choosing the casters takes 0.5 to 1.9 ms of the processor on the same busy cloud machine. Tried and not kept: leaving plants under 1.6 tiles out of the far map (nothing saved). Not tried: drawing the far map every second or third frame, whose cost would come back as a longer frame each time.
 
-With every pack loaded the models' textures are about 1.6 GB and their vertices 0.6 GB. By that count, not by a measurement, the GPU holds about 2.4 GB on High and Ultra, 1.2 GB on Balanced and 0.9 GB on Battery.
+With every pack loaded the models' textures are about 1.6 GB and their vertices 0.6 GB: some 2.4 GB on the GPU on High and Ultra, by that count. A match no longer holds them all, only the families it has a use for; the GPU memory in the tables above is from before that.
 
 ### Simulation tick (low tier, 6 players, late game)
 | System | Budget |
@@ -211,6 +213,12 @@ Target suite, replayed headless (sim) and rendered with a scripted camera (frame
 **Conquest soak (step 6b, 2026-10-17):** `cargo test --release -p gc_game conquest_soak -- --ignored --nocapture` plays an hour of game time on a Large (640-tile) Classic: Mixed Conquest map (768 before 2026-10-30, when the lobby sizes came in; Large is now the biggest lobby size), set up as the lobby sets up Conquest, between six scripted sides (the Clans, the Concord and the Choir twice each; the Brood's larvae aren't built yet). Each gathers with up to 14 workers, keeps laying houses and up to three barracks, trains soldiers, upgrades its main building from minute 10 and from minute 8 sends a wave every four minutes at the next side still in, in fog of war with Annihilation on, so bases fall and sides go out. It prints each minute's tick times, regiments, buildings, sim heap, all heap and process memory, and fails if the process goes over 6 GB or the sim heap over the big-map 48 MB. CI runs it on Linux. Last run (on 768): up to about 150 regiments and 70 buildings, worst tick 30 ms (a razed base), sim heap 26 MB, process 57 MB (79 MB at its peak by the OS's count). The process is the simulation, the map and the game data with no window or GPU; the renderer's share of the 6 GB is measured in the game. `SOAK_MINUTES=N` plays a shorter one.
 
 The other scenarios need features that don't exist yet (a recorded hour-long 6-player match, rendering benchmarks).
+
+### What a part of the picture costs
+
+`scripts/shader-trials.py GRUBCRAFT [the game's flags]` runs a release build some twenty times, each time with one costly thing taken out of the shaders (`GC_SHADERS=DIR`, a dev knob, reads them from a folder, with no build), and prints the median frame of each beside the plain runs around it. `--since COMMIT` puts that commit's shaders back one file at a time. Run it on the graphics chip in question; the software renderer's answers are different ones.
+
+`--gpu-times` prints, besides the GPU's passes, the processor's side of a frame (ticks, the lists of what to draw, handing them over, waiting) and the longest frames with how much art was copied just before them. Every `--frames N` run prints the GPU's memory by label when it ends, and F11 does so at any time. `GC_ART_FRAME=MB` sets how much art a frame copies, and `GC_SHADER_CHECKS=1` puts back the counters wgpu writes into loops.
 
 ### Match speed
 

@@ -177,8 +177,9 @@ impl Audio {
     /// Play a sound. `gain` is 0..=1 (already reduced for distance), `pan` is
     /// -1 (left) to 1 (right), `priority` decides who is cut off when the 32
     /// voices are all busy. `dull` takes the highs off, 0 (clear) to 1
-    /// (muffled), how distance changes a sound; `speed` plays it faster (above 1) or slower, up to an octave either way; `delay`
-    /// holds it back that many seconds (up to 2.5).
+    /// (muffled), how distance changes a sound; `speed` plays it faster
+    /// (above 1) or slower, up to an octave either way; `delay` holds it back
+    /// that many seconds (up to 2.5).
     #[allow(clippy::too_many_arguments)]
     pub fn play_muffled(
         &self,

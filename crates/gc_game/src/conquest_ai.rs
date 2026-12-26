@@ -2086,8 +2086,8 @@ pub(crate) mod tests {
         // which one-on-ones on Ribcage Pass now end before (none of seeds 1
         // to 120 since the Generals finish a beaten side, 2026-12-01): more
         // Clans games of four on Four Teeth until one does, a known one
-        // first.
-        for seed in core::iter::once(1).chain(2..=12) {
+        // first (4 of seeds 1 to 32 do, 2026-12-26).
+        for seed in core::iter::once(13).chain(1..=12) {
             if raised > 0 {
                 break;
             }

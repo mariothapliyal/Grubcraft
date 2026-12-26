@@ -12,6 +12,8 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use gc_assets::detail::{blocks_per_layer, mips_of};
 use gc_assets::material::{GLASS, HALF_GLOW, MaterialRecord};
@@ -42,11 +44,32 @@ const MOST_SIDE: u32 = 2048;
 const READERS: usize = 2;
 /// The most families a thread reads together.
 const TOGETHER: usize = 6;
+/// How long to wait before each new try at a family that could not be read.
+const AGAIN: [Duration; 2] = [Duration::from_millis(20), Duration::from_millis(200)];
 /// How many families may wait, read, to be taken in: a frame takes one, and
 /// each is held twice until then.
 const WAITING: usize = 4;
+/// The most bytes a frame copies to the GPU of what was read ahead (or one
+/// mip, if that is bigger), so that no frame is longer for it. `GC_ART_FRAME`
+/// (a dev knob) is another number of MB.
+pub(crate) fn a_frame() -> u64 {
+    static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        let set = std::env::var("GC_ART_FRAME").ok();
+        set.and_then(|v| v.parse().ok()).unwrap_or(4u64).max(1) << 20
+    })
+}
 /// Rows of texels copied from a buffer must be a multiple of this long.
 const ROW: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+
+/// Whether maps like `r`'s can be drawn, or why not.
+pub fn drawable(r: &MaterialRecord) -> Result<(), String> {
+    // No pack has one yet; its half-size layer needs an array of its own.
+    if r.flags & HALF_GLOW != 0 {
+        return Err("a glow layer of half size is not drawn yet".into());
+    }
+    Ok(())
+}
 
 /// A family's maps, bound.
 pub(crate) struct Maps {
@@ -54,9 +77,107 @@ pub(crate) struct Maps {
     pub bytes: u64,
 }
 
+/// A family's meshes: the vertices of each level of its models, as stored in
+/// the pack, then the indices. The skinning pass reads the vertices, and the
+/// world pass, for colour and texture coordinates. (Each family has a buffer
+/// of its own. In one buffer for all of them, every time it grew the GPU made
+/// a new one of hundreds of MB, clear, beside the old, and the frame waited.)
+pub(crate) struct Shape {
+    pub buffer: wgpu::Buffer,
+    /// The bytes of vertices.
+    vertices: u64,
+    /// Where the indices start.
+    indices: u64,
+    /// The vertices for the skinning passes, with the part of a pass that is
+    /// this family's (see [`Turns`]).
+    pub group: wgpu::BindGroup,
+}
+
+impl Shape {
+    /// The vertices from the level's first on, which its indices count from.
+    pub fn level(&self, level: Level) -> wgpu::BufferSlice<'_> {
+        (self.buffer).slice(u64::from(level.first) * VERTEX_BYTES..self.vertices)
+    }
+
+    /// All the family's indices.
+    pub fn indices(&self) -> wgpu::BufferSlice<'_> {
+        self.buffer.slice(self.indices..)
+    }
+}
+
+/// The skinning passes run once for each family there is something of to
+/// pose: which of the pass's threads those are (`turn` in world.wgsl), at a
+/// dynamic offset each.
+pub(crate) struct Turns {
+    pub buffer: wgpu::Buffer,
+    step: usize,
+    bytes: Vec<u8>,
+}
+
+/// Bytes of one turn.
+const TURN_BYTES: u64 = size_of::<[u32; 2]>() as u64;
+
+impl Turns {
+    /// For `most` of them a frame.
+    pub fn new(device: &wgpu::Device, most: usize) -> Turns {
+        let step = device.limits().min_uniform_buffer_offset_alignment.max(16) as usize;
+        Turns {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("skinning turns"),
+                size: (most.max(1) * step) as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            step,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// The frame's `turns`, the first and one past the last thread of each.
+    pub fn write(&mut self, queue: &wgpu::Queue, turns: impl Iterator<Item = [u32; 2]>) {
+        self.bytes.clear();
+        for turn in turns {
+            let at = self.bytes.len();
+            self.bytes.extend_from_slice(bytemuck::bytes_of(&turn));
+            self.bytes.resize(at + self.step, 0);
+        }
+        if !self.bytes.is_empty() {
+            queue.write_buffer(&self.buffer, 0, &self.bytes);
+        }
+    }
+
+    /// The offset of the frame's `n`th turn.
+    pub fn at(&self, n: usize) -> u32 {
+        (n * self.step) as u32
+    }
+}
+
+/// The skinning passes' third group: a family's vertices, and its turn.
+pub(crate) fn shape_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, ty, has_dynamic_offset| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty,
+            has_dynamic_offset,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let vertices = wgpu::BufferBindingType::Storage { read_only: true };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("a family's vertices"),
+        entries: &[
+            entry(4, vertices, false),
+            entry(5, wgpu::BufferBindingType::Uniform, true),
+        ],
+    })
+}
+
 /// One mip of one layer among the staged bytes.
 struct MipCopy {
     at: u64,
+    bytes: u64,
     row: u32,
     mip: u32,
     layer: u32,
@@ -66,10 +187,13 @@ struct MipCopy {
 /// A family laid out for the GPU, its bytes in a buffer to copy from.
 pub(crate) struct Ready {
     staged: wgpu::Buffer,
-    /// Where its vertices and its indices start there, and how many.
-    vertices: (u64, u32),
-    indices: (u64, u32),
+    /// Its meshes, whose bytes start at `from` there and are in place up to
+    /// `done`.
+    pub shape: Shape,
+    from: u64,
+    done: u64,
     texture: Option<wgpu::Texture>,
+    /// The mips still to be copied to it, the last first.
     mips: Vec<MipCopy>,
     pub maps: Option<Maps>,
     /// Its models' levels, counted from its own first vertex and index.
@@ -77,21 +201,38 @@ pub(crate) struct Ready {
 }
 
 impl Ready {
-    /// How many vertices and indices it has.
-    pub fn counts(&self) -> [u32; 2] {
-        [self.vertices.1, self.indices.1]
+    /// Whether all of it is copied.
+    pub fn copied(&self) -> bool {
+        self.mips.is_empty() && self.done == self.shape.buffer.size()
     }
 
-    /// Copy its maps to their texture, and its vertices and indices into the
-    /// shared buffers from `at` on.
-    pub fn copy(&self, encoder: &mut wgpu::CommandEncoder, to: [&wgpu::Buffer; 2], at: [u32; 2]) {
-        let parts = [(self.vertices, VERTEX_BYTES), (self.indices, INDEX_BYTES)];
-        for (((from, count), each), (to, at)) in parts.into_iter().zip(to.into_iter().zip(at)) {
-            let (at, bytes) = (u64::from(at) * each, u64::from(count) * each);
-            encoder.copy_buffer_to_buffer(&self.staged, from, to, at, bytes);
+    /// Copy it to where it is drawn from, a mip at a time and then the meshes
+    /// in pieces, while there are bytes `left`, which this takes from.
+    pub fn copy(&mut self, encoder: &mut wgpu::CommandEncoder, left: &mut u64) {
+        self.copy_maps(encoder, left);
+        let to = &self.shape.buffer;
+        let rest = to.size() - self.done;
+        let bytes = rest
+            .min(*left)
+            .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        if bytes > 0 && self.mips.is_empty() {
+            encoder.copy_buffer_to_buffer(
+                &self.staged,
+                self.from + self.done,
+                to,
+                self.done,
+                bytes,
+            );
+            self.done += bytes;
+            *left = left.saturating_sub(bytes);
         }
+    }
+
+    fn copy_maps(&mut self, encoder: &mut wgpu::CommandEncoder, left: &mut u64) {
         let Some(texture) = &self.texture else { return };
-        for c in &self.mips {
+        while *left > 0 {
+            let Some(c) = self.mips.pop() else { return };
+            *left = left.saturating_sub(c.bytes);
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
                     buffer: &self.staged,
@@ -121,13 +262,13 @@ impl Ready {
     }
 }
 
-/// Bytes of one index. A level has fewer than 65,536 vertices of its own.
-pub(crate) const INDEX_BYTES: u64 = size_of::<u16>() as u64;
-
 /// What it takes to make a [`Ready`], on any thread.
 pub(crate) struct Maker {
     device: wgpu::Device,
     layout: wgpu::BindGroupLayout,
+    /// Of a family's vertices, and the buffer of the turns beside them.
+    shapes: wgpu::BindGroupLayout,
+    turns: wgpu::Buffer,
     sampler: wgpu::Sampler,
     /// What `maps_are` of world.wgsl holds for a material without glass, and
     /// with.
@@ -181,6 +322,7 @@ impl Maker {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
+        turns: &Turns,
         source: Arc<dyn Families>,
         halved: u8,
     ) -> Maker {
@@ -197,6 +339,8 @@ impl Maker {
         Maker {
             device: device.clone(),
             layout: layout.clone(),
+            shapes: shape_layout(device),
+            turns: turns.buffer.clone(),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("model maps"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -212,19 +356,28 @@ impl Maker {
         }
     }
 
-    /// Read `families`, all of one file, and lay each out for `done`.
-    /// (A frame may wait for them, so something always comes of each.)
-    fn make(&self, families: &[usize], mut done: impl FnMut(Made)) {
-        let load = || self.source.load(families);
-        let read = catch_unwind(AssertUnwindSafe(load)).unwrap_or_default();
+    /// Read `families`, all of one file, and lay each out for `done`, as long
+    /// as that says to go on. (A frame may wait for them, so something always
+    /// comes of each.)
+    fn make(&self, families: &[usize], mut done: impl FnMut(Made) -> bool) {
         let wrong = || "reading it went wrong".to_owned();
-        let read = (read.into_iter()).chain(std::iter::repeat_with(|| Err(wrong())));
-        for (&family, tables) in families.iter().zip(read) {
+        let load = |families: &[usize]| {
+            let load = || self.source.load(families);
+            let read = catch_unwind(AssertUnwindSafe(load)).unwrap_or_default();
+            (read.into_iter()).chain(std::iter::repeat_with(|| Err(wrong())))
+        };
+        for (&family, mut tables) in families.iter().zip(load(families)) {
+            for wait in AGAIN {
+                if tables.is_err() {
+                    std::thread::sleep(wait);
+                    tables = load(&[family]).next().unwrap_or_else(|| Err(wrong()));
+                }
+            }
             let lay = || self.lay_out(&tables?);
-            done((
-                family,
-                catch_unwind(AssertUnwindSafe(lay)).unwrap_or_else(|_| Err(wrong())),
-            ));
+            let made = catch_unwind(AssertUnwindSafe(lay)).unwrap_or_else(|_| Err(wrong()));
+            if !done((family, made)) {
+                return;
+            }
         }
     }
 
@@ -255,17 +408,64 @@ impl Maker {
                     &m.textures[r.layer(layer)],
                 );
             }
+            mips.reverse();
             texture = Some(made);
             maps = Some(Maps { group, bytes });
         }
         Ok(Ready {
             staged: stage.finish(&self.device)?,
-            vertices: (vertices, laid.vertices.len() as u32),
-            indices: (indices, laid.indices.len() as u32),
+            shape: self.shape(
+                size_of_val(&laid.vertices[..]) as u64,
+                indices - vertices,
+                size_of_val(&laid.indices[..]) as u64,
+            )?,
+            from: vertices,
+            done: 0,
             texture,
             mips,
             maps,
             levels: laid.models,
+        })
+    }
+
+    /// Room for meshes with `vertices` bytes of those, and `len` of indices
+    /// from `indices` on.
+    fn shape(&self, vertices: u64, indices: u64, len: u64) -> Result<Shape, String> {
+        let (limits, size) = (self.device.limits(), indices + len);
+        if vertices > limits.max_storage_buffer_binding_size || size > limits.max_buffer_size {
+            return Err(format!("{} MB is more than this GPU binds", size >> 20));
+        }
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("model meshes"),
+            // (A binding may not be empty.)
+            size: size.max(VERTEX_BYTES),
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::INDEX
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let part = |binding, buffer, size| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(size),
+            }),
+        };
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("a family's vertices"),
+            layout: &self.shapes,
+            entries: &[
+                part(4, &buffer, vertices.max(VERTEX_BYTES)),
+                part(5, &self.turns, TURN_BYTES),
+            ],
+        });
+        Ok(Shape {
+            buffer,
+            vertices,
+            indices,
+            group,
         })
     }
 
@@ -276,10 +476,7 @@ impl Maker {
 
     /// An empty texture for `r`'s maps, its group and its bytes.
     fn maps(&self, r: &MaterialRecord) -> Result<(wgpu::Texture, wgpu::BindGroup, u64), String> {
-        // No pack has one yet; its half-size layer needs an array of its own.
-        if r.flags & HALF_GLOW != 0 {
-            return Err("a glow layer of half size is not drawn yet".into());
-        }
+        drawable(r)?;
         let side = self.side(r);
         let format = wgpu::TextureFormat::Bc7RgbaUnorm;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -340,6 +537,7 @@ impl Maker {
             let row = across * size_of::<Block>();
             mips.push(MipCopy {
                 at: stage.add_rows(bytemuck::cast_slice(own), row),
+                bytes: size_of_val(own) as u64,
                 row: row.next_multiple_of(ROW) as u32,
                 mip,
                 layer: layer as u32,
@@ -402,12 +600,9 @@ impl<'a> Stage<'a> {
     }
 }
 
-/// A family on the GPU: its place in the shared buffers, and its maps.
+/// A family on the GPU.
 pub(crate) struct Held {
-    /// Its first vertex and index there, and how many it has.
-    pub at: [u32; 2],
-    pub counts: [u32; 2],
-    pub levels: Vec<[Level; LODS]>,
+    pub shape: Shape,
     pub maps: Option<Maps>,
 }
 
@@ -418,7 +613,7 @@ pub(crate) enum State {
     /// Being read, or to be.
     Asked,
     Held(Held),
-    /// It could not be read: nothing draws it.
+    /// It could not be read: nothing draws it in this match.
     Lost,
 }
 
@@ -469,7 +664,7 @@ pub(crate) struct Loader {
     wanted: Arc<Wanted>,
     made: Receiver<Made>,
     send: SyncSender<Made>,
-    readers: usize,
+    readers: Vec<JoinHandle<()>>,
 }
 
 impl Loader {
@@ -480,7 +675,7 @@ impl Loader {
             wanted: Arc::default(),
             made,
             send,
-            readers: 0,
+            readers: Vec::new(),
         }
     }
 
@@ -492,7 +687,7 @@ impl Loader {
     pub fn ask(&mut self, families: impl IntoIterator<Item = usize>) {
         self.wanted.lock().families.extend(families);
         self.wanted.more.notify_all();
-        while self.readers < READERS {
+        while self.readers.len() < READERS {
             let (maker, wanted) = (self.maker.clone(), self.wanted.clone());
             let send = self.send.clone();
             let read = move || {
@@ -507,25 +702,24 @@ impl Loader {
                     let families = queue.take(&*maker.source, |_| true);
                     drop(queue);
                     // (With nobody to send to, the queue is closed too.)
-                    maker.make(&families, |made| drop(send.send(made)));
+                    maker.make(&families, |made| send.send(made).is_ok());
                 }
             };
-            if let Err(e) = gc_platform::thread::spawn_named(Tag::Render, "art reader", read) {
-                // (A frame that wants one reads it itself.)
-                logln!("grubcraft: no thread to read art ahead: {e}");
-                break;
+            match gc_platform::thread::spawn_named(Tag::Render, "art reader", read) {
+                Ok(reader) => self.readers.push(reader),
+                Err(e) => {
+                    // (A frame that wants one reads it itself.)
+                    logln!("grubcraft: no thread to read art ahead: {e}");
+                    break;
+                }
             }
-            self.readers += 1;
         }
     }
 
-    /// Take back what is still to be read but for what `keep` says; those
-    /// taken back.
-    pub fn forget(&mut self, keep: impl Fn(usize) -> bool) -> Vec<usize> {
-        let mut queue = self.wanted.lock();
-        let (kept, out) = queue.families.iter().partition(|&&f| keep(f));
-        queue.families = kept;
-        out.into()
+    /// Take back what is still to be read but for what `keep` says. (What is
+    /// being read already still comes.)
+    pub fn forget(&mut self, keep: impl Fn(usize) -> bool) {
+        self.wanted.lock().families.retain(|&f| keep(f));
     }
 
     /// The next one made since the last call, if there is any.
@@ -553,7 +747,10 @@ impl Loader {
                 let Ok(made) = self.made.recv() else { break };
                 out.push(made);
             } else {
-                self.maker.make(&mine, |made| out.push(made));
+                self.maker.make(&mine, |made| {
+                    out.push(made);
+                    true
+                });
             }
             families.retain(|f| out[from..].iter().all(|(made, _)| made != f));
         }
@@ -565,6 +762,12 @@ impl Drop for Loader {
     fn drop(&mut self) {
         self.wanted.lock().closed = true;
         self.wanted.more.notify_all();
+        // They use the GPU, so they are to be done before it goes: with
+        // nobody to send to, each stops after the family it is at.
+        self.made = sync_channel(0).1;
+        for reader in self.readers.drain(..) {
+            let _ = reader.join();
+        }
     }
 }
 

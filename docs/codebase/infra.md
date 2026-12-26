@@ -196,7 +196,8 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 | `assets/portraits.png` (with `.txt`, the name of each cell) | 1.8 | an earlier baker, from the older models |
 
 Packs are committed, uncompressed, and must match a fresh bake (the CI job "Packs"). `gc_game/build.rs` bakes
-`data/` into `grubcraft.pak`.
+`data/` into `grubcraft.pak`. The realistic models are not built in: they are files beside the program
+([52](../52-model-deliveries.md)).
 
 `gc_artbake` bakes the model packs, which are not in git ([52](../52-model-deliveries.md)). `gc_artbake --table --out PACK`
 prints every model's triangles and vertices by level.

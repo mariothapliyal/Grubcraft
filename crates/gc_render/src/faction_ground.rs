@@ -15,32 +15,16 @@
 //!   `light_ground`.
 
 use std::fmt::Write as _;
-use std::sync::RwLock;
 
-use gc_assets::ground::{EXTRA_LAYERS, FACTION_LAYERS, Ground, GroundMaterial, LAYERS};
+use gc_assets::ground::{EXTRA_LAYERS, FACTION_LAYERS, GroundMaterial, LAYERS};
 
 /// The first of the factions' layers in the Ultra ground's arrays.
 pub(crate) const FIRST: usize = LAYERS + EXTRA_LAYERS;
 
-static PACK: RwLock<Option<Ground<'static>>> = RwLock::new(None);
-
-/// The factions' ground textures, embedded by the game. Set it before
-/// `Renderer::set_ground_pack`, which makes the arrays they go in.
-pub fn set_faction_ground(pack: Option<Ground<'static>>) {
-    *PACK
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = pack;
-}
-
-/// The textures, where the look draws them. `GC_FACTION_GROUND=0` (a dev knob)
-/// leaves them out, to compare.
-pub(crate) fn pack() -> Option<Ground<'static>> {
-    if !crate::real::on() || std::env::var("GC_FACTION_GROUND").is_ok_and(|v| v == "0") {
-        return None;
-    }
-    *PACK
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// Whether the look draws them. `GC_FACTION_GROUND=0` (a dev knob) leaves them
+/// out, to compare.
+pub(crate) fn on() -> bool {
+    crate::real::on() && std::env::var("GC_FACTION_GROUND").map_or(true, |v| v != "0")
 }
 
 /// The kits, as the pack names them; the shader's `FG_` and the name in
@@ -72,8 +56,8 @@ const SWAPS: [(&str, &str); 3] = [
         "        let l = fg_land(xz, land, scar, dpx.xz, dpy.xz, pixel);\n",
     ),
     (
-        "        var emit = m.glow;\n",
-        "        var emit = m.glow + fg_glow(xz, pixel);\n",
+        "        emit = m.glow;\n",
+        "        emit = m.glow + fg_glow(xz, pixel);\n",
     ),
 ];
 

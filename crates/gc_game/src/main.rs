@@ -1094,7 +1094,7 @@ struct Running {
     wall_lines_key: u64,
     /// The moats dug and the banks thrown up (see [`ditch_kit`]).
     ditches: ditch_kit::Ditches,
-    /// Soldier models; None if the embedded pack failed to load (boxes then).
+    /// Soldier models; None if the art could not be read (boxes then).
     art: Option<Art>,
     /// Which models' art to have read before it is drawn.
     art_ahead: art_ahead::Ahead,
@@ -1802,7 +1802,16 @@ impl Running {
                 && self.renderer.gpu_frames() >= resolution::WINDOW_FRAMES
                 && let Some(times) = self.renderer.gpu_times()
             {
-                self.governor.update(times.total, budget, preset);
+                let before = self.governor.level();
+                let level = self.governor.update(times.total, budget, preset);
+                if level != before {
+                    logln!(
+                        "grubcraft: {} of the looks eased off ({} before): the GPU takes {:.1} ms a frame, and has {budget:.1}",
+                        level,
+                        before,
+                        times.total
+                    );
+                }
                 self.renderer.reset_gpu_times();
             }
             return;
@@ -2070,6 +2079,7 @@ impl Running {
             self.push_building_models();
             self.push_landmarks();
             self.push_graves();
+            self.push_sprung();
             self.push_crows();
             self.push_creatures();
         }
@@ -3094,6 +3104,7 @@ impl Running {
         );
         if live && !viewing && !self.commander {
             self.tend_spills(dt.as_secs_f32() * fx_speed, &cull);
+            self.tend_beacons(dt.as_secs_f32() * fx_speed, &cull);
         }
         // Blows behind the menu, in Commander View (where the soldiers are
         // blocks) and under the unit viewer show nothing, and don't pile up.
@@ -3820,11 +3831,12 @@ impl Running {
             clock.add(Part::Scene, render_from - frame_from - ticks_took);
             clock.add(Part::Render, render.saturating_sub(waited));
             clock.add(Part::Wait, waited);
-            clock.next();
+            clock.next(self.renderer.model_bytes_copied());
         }
         if outcome == gc_render::FrameOutcome::Skipped {
             self.resume_at = Some(Instant::now() + SKIPPED_FRAME_PAUSE);
         } else {
+            self.updater.drew();
             self.choose_resolution();
             self.tell_graphics_status();
         }
@@ -3939,18 +3951,20 @@ impl Running {
 
 fn main() {
     gc_platform::diag::attach_terminal();
-    // The new look comes with its art: a build that lists none has only the
-    // older models, which the painted look was made for.
+    // The realistic look comes with its art files: a build that lists none
+    // has no models at all.
     gc_render::set_realistic(!gc_art::files::list().is_empty());
     let opts = parse_args();
     if let Some(dir) = gc_ui::settings::app_dir() {
         gc_platform::diag::init(&dir);
     }
     gc_platform::diag::set_context("build", online::version());
+    if opts.update {
+        std::process::exit(updater::update_from_command_line());
+    }
     if let Some(zip) = &opts.apply_update {
         std::process::exit(updater::apply_from_command_line(zip));
     }
-    updater::clean_up_after_update();
     profile::start();
     let event_loop = match EventLoop::new() {
         Ok(el) => el,

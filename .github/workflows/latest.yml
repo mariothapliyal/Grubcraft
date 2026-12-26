@@ -37,7 +37,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # Only for the commit's time, which build.txt carries.
+      # For scripts/build-file.py.
       - uses: actions/checkout@v4
         with:
           path: src
@@ -52,20 +52,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           short=$(echo "$GITHUB_SHA" | cut -c1-7)
-          time=$(git -C src log -1 --format=%ct HEAD)
+          python3 src/scripts/build-file.py dist
           cd dist
-          sha256sum Grubcraft-*.zip | tee SHA256SUMS
-          # What the game's updater reads (gc_platform::update::Release):
-          # the commit, its time, each zip's size and checksum, and the art
-          # files the build needs (they are on the release "art").
-          {
-            echo "commit $GITHUB_SHA"
-            echo "time $time"
-            for zip in Grubcraft-*.zip; do
-              echo "file $zip $(stat -c %s "$zip") $(grep " $zip\$" SHA256SUMS | cut -d' ' -f1)"
-            done
-            sed 's/^/art /' ../src/assets/art.list
-          } | tee build.txt
           # Remove the old release and its tag. Nothing to remove the first time.
           gh release delete latest --cleanup-tag --yes || true
           gh release create latest \

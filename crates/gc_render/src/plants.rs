@@ -128,10 +128,7 @@ impl Plants {
             immediate_size: 0,
         });
         let source = shader_source();
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("plants.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
+        let shader = crate::shader::module(device, "plants.wgsl", source);
         let make = |label, fs, target| pipeline(device, &layout, &shader, label, fs, target);
         let color = |label, fs| make(label, Some(fs), Target::Color(hdr, fs));
         let cut = "fs_plant_shadow";
