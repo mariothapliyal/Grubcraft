@@ -839,7 +839,7 @@ impl crate::World {
 
     /// Whether hamlet `k` will deal with `player` at all, whoever trades,
     /// and what one lot costs and gives there (buying Marrow if `buy`):
-    /// the hamlet's half of [`World::barter_check`].
+    /// the hamlet's half of [`crate::World::barter_check`].
     pub fn deal_quote(&self, player: PlayerId, k: usize, buy: bool) -> Result<Quote, Refused> {
         (self.hamlets).may_deal(&self.regiments, &self.stances, k, player)?;
         self.hamlets.quote(k, player, buy).ok_or(Refused::NoHamlet)

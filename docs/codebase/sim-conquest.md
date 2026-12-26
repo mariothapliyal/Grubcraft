@@ -1,7 +1,7 @@
 # Map: the Conquest half of the simulation (`sim-conquest`)
 
 Read at main 4827c14 (2026-12-21). Paths are under `crates/gc_sim/src/` unless they say otherwise.
-Start with `conquest.rs` (`Conquest::update`) and `lib.rs` (`World::tick`, `World::apply`); everything
+Start with `conquest.rs` (`Conquest::update`) and `tick.rs` and `apply.rs` (`World::tick`, `World::apply`); everything
 else hangs off those three functions.
 
 ## 1. The shape of it
@@ -162,7 +162,7 @@ Replay tags are never reused, because old replays must load.
   `companies.rs`, `relations.rs`.
 - **A living-world place:** follow `shrines.rs`; it is the smallest complete example (setup, tend each second,
   hash, view, events).
-- **A new command:** the enum and `apply` in lib.rs, `siege_allows` in siege.rs, wire, replay codec, a golden,
+- **A new command:** the enum in command.rs and `apply` in apply.rs, `siege_allows` in siege.rs, wire, replay codec, a golden,
   the UI, the AI.
 
 ## 6. Gotchas that cost time
