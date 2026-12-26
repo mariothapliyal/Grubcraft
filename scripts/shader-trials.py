@@ -67,6 +67,30 @@ TRIALS = {
     "water-flat": [skip("water.wgsl", "fn fs_water(in", "vec4<f32>(0.05, 0.1, 0.1, 0.5)")],
     "smoothing-one-read": [skip("temporal.wgsl", "fn fs_temporal(", "textureLoad(drawn, vec2<i32>(in.uv * t.size.xy), 0)")],
 }
+# What the noise would cost with its corners read from a table (the marks' map
+# stands in for one, so the values are wrong and the reads real): near the
+# map's middle from the table, elsewhere worked out as now.
+READ = """
+//#if high
+    let c = i + 64.0;
+    if all(c >= vec2<f32>(0.0)) && all(c < vec2<f32>(2047.0)) {
+        let k = textureGather(0, trample_map, soft_sampler, (c + 1.0) / 2048.0);
+        return mix(mix(k.w, k.z, u.x), mix(k.x, k.y, u.x), u.y);
+    }
+//#endif
+"""
+NOISE_AT = "    let u = f * f * (3.0 - 2.0 * f);\n    // `hash2` of the four corners"
+TRIALS["noise-read"] = [swap("world.wgsl", NOISE_AT, NOISE_AT.replace("\n", "\n" + READ, 1), 1)]
+# As above and never worked out, to know what the choice costs.
+TRIALS["noise-read-always"] = [swap("world.wgsl", NOISE_AT, NOISE_AT.replace("\n", "\n" + READ
+    .replace("if all(c >= vec2<f32>(0.0)) && all(c < vec2<f32>(2047.0))", "if true"), 1), 1)]
+TRIALS["clouds-off"] = [skip("world.wgsl", "fn clouds(xz", "1.0")]
+TRIALS["contact-off"] = [skip("world.wgsl", "fn ground_contact(", "1.0")]
+TRIALS["lamps-off"] = [skip("world.wgsl", "fn local_lights(", "vec3<f32>(0.0)")]
+TRIALS["bounce-off"] = [skip("world.wgsl", "fn ground_bounce(", "vec3<f32>(0.0)")]
+TRIALS["shade-off"] = [skip("world.wgsl", "fn ground_shade(", "1.0")]
+TRIALS["factions-ground-off"] = [swap("world.wgsl", "if land.r > 0.05 && rock < 1.0 {", "if false {", 1)]
+TRIALS["marks-off"] = [swap("world.wgsl", "if g.marks.z > 0.0 && g.fx.x < 5.5 {", "if false {", 1)]
 TRIALS["all-flat"] = [f for k in ("ground-flat", "models-flat", "plants-unlit", "blades-flat", "water-flat") for f in TRIALS[k]]
 
 # Trials of flags or the environment in place of shaders.
