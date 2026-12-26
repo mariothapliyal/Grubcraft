@@ -116,7 +116,6 @@ impl Studio {
         // here is one frame's, to compare pixel by pixel.
         let options = RendererOptions {
             msaa: 1,
-            glow: std::env::var_os("DIAG_NO_GLOW").is_none(),
             ..RendererOptions::default()
         };
         let mut renderer = match pollster::block_on(Renderer::headless(width, height, options)) {
@@ -337,14 +336,6 @@ fn the_world_beside_opaque_interface_looks_the_same() {
             studio.picture(&placed, FRAMES)
         };
         let whole = under(&[]);
-        for turn in 0..3 {
-            let again = under(&[]);
-            let mut off = [0u32; 8];
-            for (p, q) in whole.chunks_exact(4).zip(again.chunks_exact(4)) {
-                off[p.iter().zip(q).map(|(a, b)| a.abs_diff(*b)).max().unwrap().min(7) as usize] += 1;
-            }
-            eprintln!("NOISE {tier:?} {scale} turn {turn}: {off:?}");
-        }
         // The glow spreads far past what glows, so bright things under the
         // interface no longer lend a little light beside it: on Ultra up to
         // 4 of 255 with the newer models, too little to see. Nothing gets
@@ -354,7 +345,6 @@ fn the_world_beside_opaque_interface_looks_the_same() {
         for rects in [&islands[..], &pair[..]] {
             let cut = under(rects);
             let (mut beside, mut hidden) = (0, 0);
-            let mut far = [0u32; 256];
             for (i, (p, q)) in whole.chunks_exact(4).zip(cut.chunks_exact(4)).enumerate() {
                 let (x, y) = ((i as u32 % WIDTH) as f32, (i as u32 / WIDTH) as f32);
                 let inside = (rects.iter()).any(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3]);
@@ -362,27 +352,18 @@ fn the_world_beside_opaque_interface_looks_the_same() {
                     .iter()
                     .zip(q)
                     .any(|(&a, &b)| b > a.saturating_add(3) || a > b.saturating_add(lent));
-                if !inside {
-                    let up = p.iter().zip(q).map(|(&a, &b)| b as i32 - a as i32).max().unwrap();
-                    let down = p.iter().zip(q).map(|(&a, &b)| a as i32 - b as i32).max().unwrap();
-                    far[down.max(0) as usize] += 1;
-                    if up > 1 || down > 1 {
-                        eprintln!("  at {x},{y}: {p:?} to {q:?}");
-                    }
-                }
                 match inside {
                     true => hidden += usize::from(apart),
                     false => beside += usize::from(apart),
                 }
             }
-            eprintln!("DOWN {:?}", &far[..12]);
             eprintln!(
                 "{tier:?}, {}: {beside} beside, {hidden} hidden",
                 rects.len()
             );
-            if std::env::var_os("DIAG").is_none() { assert_eq!(beside, 0, "{tier:?}: pixels beside the interface changed"); }
+            assert_eq!(beside, 0, "{tier:?}: pixels beside the interface changed");
             assert!(
-                std::env::var_os("DIAG").is_some() || hidden > 5000,
+                hidden > 5000,
                 "{tier:?}: only {hidden} pixels were left out"
             );
         }
