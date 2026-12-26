@@ -248,7 +248,7 @@ What is left at the top is laying out a town wall (about 9 ms, the ring) and the
 
 ### Presentation
 
-`cargo test --release -p gc_game presentation_bench -- --ignored --nocapture` times the CPU half of the picture in the grand battle, with no window or GPU: `field-8000pt-2v2` is played on from tick 600 for 300 ticks, three frames a tick, and each frame advances the puppets and builds the draw lists of the living and the dead as the game does, the camera held over the thickest of the fight. Scenery, buildings and effects are not in it, the ground is flat, and nothing is fogged. It then puts the draw lists through the skinning budget without a GPU (`gc_render::measure_budget`) and prints the frame that asked for the most vertices.
+`cargo test --release -p gc_game presentation_bench -- --ignored --nocapture` times the CPU half of the picture in the grand battle, with no window or GPU: `field-8000pt-2v2` is played on from tick 600 for 300 ticks, three frames a tick, and each frame advances the puppets and builds the draw lists of the living and the dead as the game does, the camera held over the thickest of the fight. Scenery, buildings and effects are not in it, the ground is flat, and nothing is fogged. It then puts the draw lists through the skinning budget without a GPU (`gc_render::budget_meter`) and prints the frame that asked for the most vertices.
 
 Cloud build container, 2026-12-21, before and after figures off screen were posed only for a shadow that reaches the view, the dead gave way first over budget and men nobody can see stopped being animated (before: commit 55b7732 with the same scene, its budget rule copied into the benchmark):
 
@@ -258,6 +258,15 @@ Cloud build container, 2026-12-21, before and after figures off screen were pose
 | 60 | 1.33 (1.93) → 0.80 (1.50) | 2,712 → 2,443 | 9.35M → 6.91M | 4.19M → 4.18M | 16 → 0 |
 | 110 | 1.39 (2.13) → 0.88 (1.53) | 3,677 → 2,694 | 7.74M → 4.49M | 4.19M → 3.91M | 1,273 → 0 |
 | 200 | 1.48 (2.20) → 0.84 (1.34) | 5,589 → 3,155 | 10.40M → 4.73M | 4.19M → 4.19M | 2,710 → 293 |
+
+With the new models, 2026-12-27, the same container (`GRUBCRAFT_ART` set to the art files):
+
+| Camera distance | ms a frame, mean (p99) | figures asked | vertices asked | vertices posed | figures left out |
+|---|---|---|---|---|---|
+| 30 | 0.43 (0.60) | 835 | 6.73M | 3.68M | 0 |
+| 60 | 0.45 (0.64) | 1,015 | 4.63M | 4.18M | 0 |
+| 110 | 0.57 (0.75) | 1,115 | 1.49M | 1.49M | 0 |
+| 200 | 0.70 (0.88) | 1,500 | 0.88M | 0.88M | 0 |
 
 ### GPU work
 

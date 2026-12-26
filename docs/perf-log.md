@@ -2,6 +2,21 @@
 
 Before and after numbers from each milestone's performance pass ([12 · Performance](12-performance.md#the-loop)). Newest first.
 
+## Tried and left out: noise from a table, and older changes to pairing and the computer players (2026-12-27)
+
+**The ground's noise from a table.** The ground works out some two dozen noises a pixel. Drawn once into a table of 4096 x 4096 floats (64 MB) and read four corners at a time, the same picture on GitHub's Mac took 0.03 to 0.28 ms less of a 13 to 15 ms frame on Ultra, and 0.9 ms less of 8.8 on High. A first trial, with every noise read from a table and the values wrong, had promised 1.5. On lavapipe 457 of 35 million pixels came out different, up to 8 of 255. Too little for 64 MB more. Half floats put 2% of the pixels a step out, and a choice in the shader between the table and the sums costs more than the table saves. The branch is `claude/project-thread-59po8j-noise`, PR 569.
+
+**The picture's last steps** (the composite, the glow, the sky, the reads of past frames): each left out by itself on GitHub's Mac, none was worth a tenth of a millisecond.
+
+**A grid for pairing soldiers in melee** (PR 518): exact, but slower than the scan whenever everybody picks a new foe (120 regiments, 97 to 128 µs), and 30 µs quicker when nobody does. All the CPU's work on the soldiers' picture is 0.4 to 0.7 ms a frame in the grand battle (`presentation_bench`), so there is little there to save.
+
+**Shared workers for the Warlord's rehearsals** (PR 516): it says setting out a round takes 5 to 9 ms. On main it takes 0.2 ms, 0.4 at most (64 rounds in two Warlord battles). **Quicker searches for a town's ring of walls and for thicket** (PR 517): the minds' longest tick is about 10 ms of the 50 a tick has, on its own thread, so nobody would see it.
+
+**What is left of the memory.** 600 frames into `four_teeth` with four factions (Ultra, cloud build container) the graphics memory is 1.9 GB: 998 MB of maps and 423 MB of meshes for 206 families of models, 94 MB of plants' maps, 64 of the noise table that was left out, and nothing else over 45. The heap is 125 MB. Looked at and left:
+
+- Of 259 materials 27 have a glow and metal layer of a single colour, 17 MB in all. Over all of them only 15% of that layer's blocks are different ones, but to store each once every read would have to look up where it is, and the GPU's time is what a frame is short of.
+- 206 families are more than are in sight: a side near the camera may put down any building of its tier at a stroke, and a frame that has to read one waits for it (87 ms in this run). Reading fewer ahead would trade memory for hitches.
+
 ## A river in flood without a hitch (2026-12-26)
 
 **Why:** the longest ticks of a match in the living world are the ones in which a river floods or thaws. Some 700 boxes of ground change in ten groups, and each side's grid worked out the clearance, the areas, the portals and the links again after every group.
