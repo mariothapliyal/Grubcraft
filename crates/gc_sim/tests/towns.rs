@@ -2,6 +2,8 @@
 //! a main building make a walled town, whose buildings stand up better to
 //! ordinary regiments; a gate set Open breaches it.
 
+mod common;
+
 use gc_fixed::FxVec2;
 use gc_sim::events::Event;
 use gc_sim::gates::GateMode;
@@ -13,6 +15,8 @@ use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, PlayerCommand,
     RegimentHandle, StructureHandle, TICKS_PER_SECOND, World,
 };
+
+use common::order;
 
 const WALL: u16 = 0;
 const HALL: u16 = 1;
@@ -92,12 +96,6 @@ fn world() -> World {
     }));
     put_up(&mut w, 0, HALL, (62, 62));
     w
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
 }
 
 fn put_up(w: &mut World, player: u8, building: u16, tile: (i16, i16)) -> StructureHandle {

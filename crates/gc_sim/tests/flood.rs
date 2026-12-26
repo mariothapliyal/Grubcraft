@@ -3,6 +3,8 @@
 //! caught in it are swept about and make for the bank; when the rain
 //! stops the water goes down and the ford opens again.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::flood::FLOOD_RISE;
@@ -10,6 +12,8 @@ use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::sky::{Spell, Weather, WeatherKind};
 use gc_sim::{Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, Sky, World};
+
+use common::hp;
 
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
@@ -141,12 +145,6 @@ fn order(w: &mut World, regiment: RegimentHandle, x: i32, y: i32) {
 
 fn at(w: &World, h: RegimentHandle) -> FxVec2 {
     w.regiments.iter().find(|r| r.handle == h).unwrap().position
-}
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
 }
 
 /// Ticks `w` until the fords shut or open (`closed`), at most `seconds`;

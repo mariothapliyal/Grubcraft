@@ -2,18 +2,22 @@
 //! (docs/26-fortifications.md, "Walls weaken in steps" and "Two ranks on a
 //! wide wall").
 
-use gc_fixed::Angle;
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::breaches::Wear;
 use gc_sim::nav::CELLS_PER_TILE;
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::Breaker;
 use gc_sim::structures::{Armour, LINE, Refusal, Role, TowerAttack};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Cover, Ground, Growth,
-    MAX_PARTIES, MatchSetup, Meter, PlayerCommand, PowerEffect, PowerStats, RegimentHandle,
-    RegimentView, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    MAX_PARTIES, MatchSetup, Meter, PowerEffect, PowerStats, RegimentHandle, RegimentView,
+    TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::walls::{man, move_to, spawn, tile};
+use common::{order, spawn_structure};
 
 const WORKER: u16 = 0;
 const FOOT: u16 = 1;
@@ -173,59 +177,8 @@ fn world() -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn spawn_structure(w: &mut World, player: u8, building: u16, tile: (i16, i16)) {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile,
-            turn: 0,
-        }
-    ));
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: if player == 0 { NORTH } else { Angle(0x4000) },
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn tile(w: &World, at: (i32, i32)) -> StructureHandle {
-    let s = w.structures().unwrap();
-    s.iter().find(|v| v.tile == at).unwrap().handle
-}
-
 fn view(w: &World, h: RegimentHandle) -> Option<RegimentView> {
     w.regiments.iter().find(|r| r.handle == h)
-}
-
-fn man(w: &mut World, player: u8, r: RegimentHandle, at: (i32, i32)) -> bool {
-    let structure = tile(w, at);
-    order(
-        w,
-        player,
-        Command::ManWall {
-            regiment: r,
-            structure,
-        },
-    )
 }
 
 /// Tick until `r` is on the wall, failing after a minute.
@@ -237,21 +190,6 @@ fn climb(w: &mut World, r: RegimentHandle) {
         w.tick(&[]);
     }
     panic!("it never got onto the wall");
-}
-
-fn move_to(w: &mut World, player: u8, r: RegimentHandle, x: i32, y: i32) -> bool {
-    order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment: r,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        },
-    )
 }
 
 fn wear(w: &World, at: (i32, i32)) -> Wear {

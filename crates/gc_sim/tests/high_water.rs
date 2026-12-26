@@ -3,10 +3,14 @@
 //! line, and every water rule reads that level: wading, the ground rain
 //! soaks, and the routes round deep water.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::terrain::HEIGHT_UNITS;
 use gc_sim::{Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, World};
+
+use common::tile;
 
 const MAP: u32 = 64;
 const TILE: u16 = HEIGHT_UNITS as u16;
@@ -69,10 +73,6 @@ fn world(heights: &[u16], levels: &[u16]) -> World {
         sky: gc_sim::Sky::STILL,
         generals: false,
     })
-}
-
-fn tile(n: i32) -> Fx {
-    Fx::from_int(n) + Fx::HALF
 }
 
 fn at(y: u32) -> FxVec2 {

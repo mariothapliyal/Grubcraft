@@ -3,6 +3,8 @@
 //! (player 0) faces one defender (player 1) behind a raised stone wall
 //! along y = [`WALL_Y`] with a gate in it.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::gates::GateMode;
 use gc_sim::nav::CELLS_PER_TILE;
@@ -12,9 +14,10 @@ use gc_sim::siege_kit::{BREACH_RUBBLE_TILES, BREAKER_MIN_TILES, Engine, KitTwist
 use gc_sim::structures::{Armour, Breaker, GATE, LINE, Role};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Ground, MAX_PARTIES,
-    MatchSetup, PlayerCommand, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
-    tricks,
+    MatchSetup, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World, tricks,
 };
+
+use common::{order, position};
 
 const MAP: u32 = 96;
 const WALL_Y: i32 = 50;
@@ -258,12 +261,6 @@ fn world(make: Make) -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
     let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
     let facing = if player == A {
@@ -307,10 +304,6 @@ fn regiment_hp(w: &World, h: RegimentHandle) -> u32 {
     w.regiments
         .model_hp(h)
         .map_or(0, |hp| hp.iter().map(|&v| u32::from(v)).sum())
-}
-
-fn position(w: &World, h: RegimentHandle) -> FxVec2 {
-    w.regiments.iter().find(|r| r.handle == h).unwrap().position
 }
 
 fn on_wall(w: &World, h: RegimentHandle) -> bool {

@@ -1,12 +1,15 @@
 //! Shift-queued orders and attack-moves (see `gc_sim::orders`).
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::orders::{QUEUE_LEN, Step};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
-    Capacities, Command, MatchSetup, PlayerCommand, RegimentHandle, RegimentView, TICKS_PER_SECOND,
-    World,
+    Capacities, Command, MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, World,
 };
+
+use common::{move_to, view};
 
 fn world() -> World {
     World::new(&MatchSetup {
@@ -56,21 +59,6 @@ fn to(x: i32, y: i32) -> Step {
         hunt: false,
         brigade: 0,
     }
-}
-
-fn move_to(regiment: RegimentHandle, x: i32, y: i32) -> Command {
-    Command::MoveTo {
-        regiment,
-        target: FxVec2::from_ints(x, y),
-        facing: None,
-        files: 0,
-        pace: Fx::ZERO,
-        brigade: 0,
-    }
-}
-
-fn view(w: &World, h: RegimentHandle) -> RegimentView {
-    w.regiments.get(h).unwrap()
 }
 
 fn run(w: &mut World, seconds: u32) {

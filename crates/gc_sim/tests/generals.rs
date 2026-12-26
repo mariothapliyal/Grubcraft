@@ -2,13 +2,17 @@
 //! rides with its best fighting regiment, steadies the regiments near him,
 //! speaks before the lines meet, and when he falls his side panics.
 
-use gc_fixed::{Angle, FxVec2};
+mod common;
+
+use gc_fixed::Angle;
 use gc_sim::generals::{PANIC, PANIC_FAR, PICK_DELAY, SPEECH, SPEECH_SECONDS};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
     Capacities, Command, General, MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND,
     World,
 };
+
+use common::{run, spawn};
 
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
@@ -33,29 +37,6 @@ fn world_with(units: &[gc_sim::UnitStats]) -> World {
         generals: true,
         sky: gc_sim::Sky::STILL,
     })
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 fn general(w: &World, party: u8) -> Option<General> {

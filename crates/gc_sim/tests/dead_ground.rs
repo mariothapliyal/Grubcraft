@@ -2,6 +2,8 @@
 //! traits that hide troops and find them (docs/20-ambushes.md, "Line of
 //! sight and dead ground").
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, Role, Trap, WallTwist};
@@ -11,6 +13,8 @@ use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, Cover, Ground, MatchSetup, PlayerCommand,
     RegimentHandle, TICKS_PER_SECOND, UnitStats, Victories, World,
 };
+
+use common::{order, run};
 
 const MAP: u32 = 96;
 const EAST: Angle = Angle(0);
@@ -99,18 +103,6 @@ fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle
     (w.regiments.iter().map(|r| r.handle))
         .find(|h| !before.contains(h))
         .unwrap()
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 /// Long enough for everyone to have looked and every sighting to lapse.

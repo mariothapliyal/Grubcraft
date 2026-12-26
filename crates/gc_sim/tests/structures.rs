@@ -1,16 +1,20 @@
 //! Buildings on the field: armies walk round them, regiments knock them
 //! down, and the ground is free again once they fall.
 
-use gc_fixed::{Angle, Fx, FxVec2};
+mod common;
+
+use gc_fixed::{Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::structures::{Armour, Breaker, Role};
 use gc_sim::terrain::RUBBLE_TICKS;
 use gc_sim::{
-    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, PlayerCommand,
-    RegimentHandle, StructureHandle, TICKS_PER_SECOND, World,
+    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, RegimentHandle,
+    StructureHandle, TICKS_PER_SECOND, World,
 };
+
+use common::{order, spawn};
 
 const SPEARS: u16 = 0;
 const ARCHERS: u16 = 2;
@@ -94,12 +98,6 @@ fn conquest(tiles: u32, breakers: &[Breaker]) -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
 fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
     assert!(
         order(
@@ -118,24 +116,6 @@ fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> Structure
         .find(|v| v.tile == (i32::from(x), i32::from(y)))
         .unwrap()
         .handle
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
 }
 
 fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) {

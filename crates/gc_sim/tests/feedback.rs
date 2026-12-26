@@ -1,12 +1,14 @@
 //! What the screen is told about each regiment: what it is doing and why
 //! its nerve is going (docs/29, "Clear orders and feedback").
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::morale::{WHY_ALLY_BROKE, WHY_FLANK, WHY_REAR};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
-use gc_sim::{
-    Capacities, Command, Doing, MatchSetup, MoraleState, PlayerCommand, RegimentHandle, World,
-};
+use gc_sim::{Capacities, Command, Doing, MatchSetup, MoraleState, PlayerCommand, World};
+
+use common::spawn;
 
 const SOUTH: Angle = Angle(0x4000);
 /// Drill unit 0: 24 spearmen, morale 60.
@@ -27,23 +29,6 @@ fn world() -> World {
         sky: gc_sim::Sky::STILL,
         generals: false,
     })
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
 }
 
 fn run(w: &mut World, seconds: u32) {

@@ -2,15 +2,19 @@
 //! sight"): regiments and buildings see so far and no further, buildings
 //! stay known once seen, and coming into sight is no ambush.
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::structures::{Armour, Role};
 use gc_sim::vision::{SIGHT, SIGHT_EVERY};
 use gc_sim::{
-    BuildingStats, Capacities, Command, ConquestSetup, MatchSetup, PlayerCommand, RegimentHandle,
-    StructureHandle, TICKS_PER_SECOND, UnitStats, Victories, World,
+    BuildingStats, Capacities, Command, ConquestSetup, MatchSetup, RegimentHandle, StructureHandle,
+    TICKS_PER_SECOND, UnitStats, Victories, World,
 };
+
+use common::{order, run, until};
 
 const HALL: u16 = 0;
 const HOUSE: u16 = 1;
@@ -84,12 +88,6 @@ fn fogged() -> World {
     conquest(ANNIHILATION)
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
 fn spawn(w: &mut World, player: u8, x: i32, y: i32) -> RegimentHandle {
     spawn_as(w, player, 0, x, y)
 }
@@ -140,23 +138,6 @@ fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) {
             brigade: 0,
         },
     ));
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
-}
-
-/// Ticks until `done`, up to `most`.
-fn until(w: &mut World, most: u32, done: impl Fn(&World) -> bool) -> u32 {
-    for t in 1..=most {
-        w.tick(&[]);
-        if done(w) {
-            return t;
-        }
-    }
-    panic!("not done in {most} ticks");
 }
 
 fn seen_by(w: &World, h: StructureHandle, party: u8) -> bool {

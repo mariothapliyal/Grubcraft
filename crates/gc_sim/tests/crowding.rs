@@ -1,22 +1,21 @@
 //! Friendly regiments queue in tight ground: a marching block with no room
 //! to pass beside a friend holding its ground waits behind it.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::combat::DISORDER_TICKS;
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::NORTH;
 use gc_sim::{
     Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, UnitStats, World,
 };
 
+use common::{fearless, move_to};
+
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
 const MAP: i32 = 64;
-
-/// The drill units with morale off, so nobody runs.
-fn fearless() -> [UnitStats; 4] {
-    DRILL_UNITS.map(|u| UnitStats { morale: 0, ..u })
-}
 
 /// Open ground, or a corridor 9 tiles wide running north to south: room
 /// for one block, not two side by side.
@@ -86,17 +85,6 @@ fn spawn(w: &mut World, player: u8, x: i32, y: i32, facing: Angle) -> RegimentHa
 fn order(w: &mut World, command: Command) {
     let stats = w.tick(&[PlayerCommand { player: 0, command }]);
     assert_eq!(stats.commands_applied, 1);
-}
-
-fn move_to(regiment: RegimentHandle, x: i32, y: i32) -> Command {
-    Command::MoveTo {
-        regiment,
-        target: FxVec2::from_ints(x, y),
-        facing: None,
-        files: 0,
-        pace: Fx::ZERO,
-        brigade: 0,
-    }
 }
 
 /// How deep two spear blocks overlap, in tiles (0 if apart): the least

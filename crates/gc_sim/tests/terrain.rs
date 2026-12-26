@@ -1,6 +1,8 @@
 //! What the ground does in a fight: high ground, fords and woods
 //! (docs/05-combat.md, "Terrain").
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::terrain::{Footing, HEIGHT_UNITS};
@@ -8,6 +10,8 @@ use gc_sim::{
     Capacities, Command, Cover, Ground, Mass, MatchSetup, PlayerCommand, RegimentHandle, UnitStats,
     World,
 };
+
+use common::{fearless, hp, run, tile};
 
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
@@ -17,11 +21,6 @@ const MAP: u32 = 64;
 /// Dry land two tiles up; the water line one tile up.
 const LAND: u16 = 2 * HEIGHT_UNITS as u16;
 const WATER_LEVEL: u16 = HEIGHT_UNITS as u16;
-
-/// The drill units with morale off, so only the fighting is measured.
-fn fearless() -> [UnitStats; 4] {
-    DRILL_UNITS.map(|u| UnitStats { morale: 0, ..u })
-}
 
 /// One height per tile from `height(x, y)`.
 fn heights(height: impl Fn(u32, u32) -> u16) -> Vec<u16> {
@@ -118,22 +117,6 @@ fn spawn(w: &mut World, player: u8, unit: u16, x: Fx, y: Fx, facing: Angle) -> R
         .map(|r| r.handle)
         .find(|h| !before.contains(h))
         .unwrap()
-}
-
-fn tile(n: i32) -> Fx {
-    Fx::from_int(n) + Fx::HALF
-}
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: Fx, y: Fx) {

@@ -1,6 +1,8 @@
 //! Hiding in woods and tall grass, spotting, and springing ambushes
 //! (docs/20-ambushes.md).
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, Drill, NORTH};
 use gc_sim::vision::{AMBUSH_RIPPLE, AMBUSH_SHOCK, LINGER_TICKS, SURPRISE_TICKS, VOLLEY_SHOCK};
@@ -8,6 +10,8 @@ use gc_sim::{
     Ambush, Capacities, Command, Cover, Ground, MatchSetup, MoraleState, PlayerCommand,
     RegimentHandle, UnitStats, World,
 };
+
+use common::{hp, order, run, tile};
 
 const SOUTH: Angle = Angle(0x4000);
 const EAST: Angle = Angle(0);
@@ -82,16 +86,6 @@ fn spawn(w: &mut World, player: u8, unit: u16, x: Fx, y: Fx, facing: Angle) -> R
         .unwrap()
 }
 
-fn tile(n: i32) -> Fx {
-    Fx::from_int(n) + Fx::HALF
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
-}
-
 /// Ticks until the first ambush springs, for at most `ticks` ticks.
 fn first_ambush(w: &mut World, ticks: u32) -> Option<Ambush> {
     for _ in 0..ticks {
@@ -101,12 +95,6 @@ fn first_ambush(w: &mut World, ticks: u32) -> Option<Ambush> {
         w.tick(&[]);
     }
     w.ambushes().first().copied()
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
 }
 
 fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: Fx, y: Fx) {
@@ -126,12 +114,6 @@ fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: Fx, y: Fx) {
 
 fn attack(w: &mut World, player: u8, regiment: RegimentHandle, target: RegimentHandle) -> bool {
     order(w, player, Command::Attack { regiment, target })
-}
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
 }
 
 fn morale(w: &World, h: RegimentHandle) -> u8 {

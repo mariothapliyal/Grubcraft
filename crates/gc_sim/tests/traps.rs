@@ -1,15 +1,19 @@
 //! Hidden traps (docs/26-fortifications.md, "Field works"): only their
 //! owner sees them, and the first enemy regiment onto one springs it.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, Refusal, Role, Trap, WallTwist};
 use gc_sim::traps::{HANDS_TICKS, MINE_TICKS, NEST_TICKS};
 use gc_sim::{
-    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, PlayerCommand,
-    RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
+    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, RegimentHandle,
+    TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::order;
 
 const SWORDS: u16 = 0;
 const SKITTERS: u16 = 1;
@@ -100,12 +104,6 @@ fn world() -> World {
         );
     }
     w
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {

@@ -2,21 +2,21 @@
 //! archers' range, snow slows the march (docs/32-changing-land.md,
 //! "Weather and the time of day").
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::NORTH;
 use gc_sim::sky::at_hour;
 use gc_sim::{
     Air, Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, Sky, Spell,
     UnitStats, Weather, WeatherKind, World,
 };
 
+use common::{fearless, hp, run, tile};
+
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
 const ARCHERS: u16 = 2;
-
-fn fearless() -> [UnitStats; 4] {
-    DRILL_UNITS.map(|u| UnitStats { morale: 0, ..u })
-}
 
 /// The whole match under `weather` (at full strength), at `hour`.
 fn under(kind: WeatherKind, hour: u32) -> (u32, Vec<Spell>) {
@@ -74,22 +74,6 @@ fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) ->
         .map(|r| r.handle)
         .find(|h| !before.contains(h))
         .unwrap()
-}
-
-fn tile(n: i32) -> Fx {
-    Fx::from_int(n) + Fx::HALF
-}
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 /// What archers 20 tiles from a standing target take off it in ten

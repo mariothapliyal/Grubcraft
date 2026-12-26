@@ -2,21 +2,19 @@
 //! with a brigade number set off together, keep their shape on the way,
 //! file through a narrows and arrive together.
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::formation::{GroupMember, GroupOrder, group_move};
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::NORTH;
 use gc_sim::{
-    Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND,
-    UnitStats, World,
+    Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, World,
 };
 
-const MAP: i32 = 256;
+use common::fearless;
 
-/// The drill units with morale off, so nobody runs.
-fn fearless() -> [UnitStats; 4] {
-    DRILL_UNITS.map(|u| UnitStats { morale: 0, ..u })
-}
+const MAP: i32 = 256;
 
 fn world(nav: &[u8]) -> World {
     World::new(&MatchSetup {

@@ -2,6 +2,8 @@
 //! regiment sets the woods beside it alight, the fire spreads with the
 //! wind, dies in the rain, burns troops and lights the night.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
@@ -10,6 +12,8 @@ use gc_sim::{
     Capacities, Command, Cover, Ground, Growth, MatchSetup, PlayerCommand, RegimentHandle, Sky,
     World,
 };
+
+use common::{hp, run};
 
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
@@ -82,18 +86,6 @@ fn burn(w: &mut World, player: u8, regiment: RegimentHandle) -> bool {
     }])
     .commands_applied
         == 1
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
-}
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
 }
 
 /// Tiles of `x0..x1` by `y0..y1` with nothing growing on them.

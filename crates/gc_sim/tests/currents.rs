@@ -3,12 +3,16 @@
 //! slower up a river than down it. Still water (no flow layer) is as
 //! before.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::{
     Capacities, Command, Flow, Ground, MatchSetup, PlayerCommand, RegimentHandle, Sky, World,
 };
+
+use common::run;
 
 const SOUTH: Angle = Angle(0x4000);
 const EAST: Angle = Angle(0);
@@ -116,12 +120,6 @@ fn order(w: &mut World, regiment: RegimentHandle, x: i32, y: i32) {
 
 fn at(w: &World, h: RegimentHandle) -> FxVec2 {
     w.regiments.iter().find(|r| r.handle == h).unwrap().position
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 /// Where a regiment crossing the river from north to south is after

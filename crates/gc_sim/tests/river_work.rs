@@ -2,6 +2,8 @@
 //! workers fell bank woods into a river (the Clans' Fell order) and tip
 //! rafts in (the Dump order), and what they put in rides the current.
 
+mod common;
+
 use gc_fixed::FxVec2;
 use gc_sim::clearing::ClearStyle;
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
@@ -12,6 +14,8 @@ use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Cover, Flow, Ground, Growth,
     MatchSetup, PlayerCommand, RegimentHandle, UnitStats, World,
 };
+
+use common::conquest::grub;
 
 const MAP: i32 = 64;
 const SECOND: u32 = gc_sim::TICKS_PER_SECOND;
@@ -157,10 +161,6 @@ fn worker(w: &mut World, x: i32, y: i32) -> RegimentHandle {
     (w.regiments.iter().map(|r| r.handle))
         .find(|h| !before.contains(h))
         .unwrap()
-}
-
-fn grub(w: &World) -> u32 {
-    w.bank(0).unwrap().grub
 }
 
 fn wood() -> (i16, i16) {

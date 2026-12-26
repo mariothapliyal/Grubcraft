@@ -1,12 +1,16 @@
 //! Hold, Skirmish, Run and the Column and Wedge formations
 //! (docs/05-combat.md, "Hold, Skirmish and Run").
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
-    COLUMN_FILES, Capacities, Command, Formation, Mass, MatchSetup, PlayerCommand, RegimentHandle,
-    RegimentView, UnitStats, World,
+    COLUMN_FILES, Capacities, Command, Formation, Mass, MatchSetup, RegimentHandle, UnitStats,
+    World,
 };
+
+use common::{hp, order, run, spawn, view};
 
 const SOUTH: Angle = Angle::QUARTER;
 const EAST: Angle = Angle::ZERO;
@@ -50,30 +54,6 @@ fn world(units: &[UnitStats]) -> World {
     })
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
 fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) -> bool {
     order(
         w,
@@ -91,22 +71,6 @@ fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) ->
 
 fn attack(w: &mut World, player: u8, regiment: RegimentHandle, target: RegimentHandle) -> bool {
     order(w, player, Command::Attack { regiment, target })
-}
-
-fn view(w: &World, h: RegimentHandle) -> RegimentView {
-    w.regiments.get(h).unwrap()
-}
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 fn tiles(a: FxVec2, b: FxVec2) -> f32 {
