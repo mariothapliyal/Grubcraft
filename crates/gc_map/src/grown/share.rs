@@ -247,10 +247,12 @@ impl Walked<'_> {
                             places.swap(i, j);
                         }
                         places.truncate(kept);
+                        // (Of places liked alike, whichever was drawn: they
+                        // are in no order.)
                         places
                             .into_iter()
                             .map(|p| (likes(piece.kind, p), p))
-                            .max_by_key(|&(like, p)| (like, -p.1, -p.0))?
+                            .max_by_key(|&(like, _)| like)?
                             .1
                     };
                     out.push(Object {
@@ -394,5 +396,66 @@ impl Pull {
     /// How far apart alike starts' sums are, in percent.
     pub(super) fn percent_apart(&self) -> u32 {
         alike_percent_apart(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{describe_conquest, grow, starts_in_play};
+    use super::*;
+    use crate::wilds::Wildness;
+
+    /// Conquest land is nobody's turned copy: neither its ground nor where
+    /// each start's things lie from it, though every start has the same
+    /// things.
+    #[test]
+    fn no_side_of_conquest_land_is_a_copy() {
+        for (tiles, players) in [(320, 4), (640, 6)] {
+            let def = describe_conquest(tiles, 3, Wildness::Mixed).unwrap();
+            let land = def.grown.expect("grown land, not the Classic map");
+            let r = grow(tiles as u32, land);
+            let n = tiles as usize;
+            assert_eq!(starts_in_play(n, true, r.starts.len()), players);
+            assert_eq!(r.starts.len(), players);
+            let last = n * n - 1;
+            let alike = (0..=last / 2).filter(|&i| r.land[i] == r.land[last - i]);
+            assert!(
+                alike.count() < last / 3,
+                "{tiles}: half the map is the other's copy"
+            );
+            // Where each start's things lie, turned as its corner is.
+            let lie = |k: usize| -> Vec<(Kind, Pos)> {
+                let s = r.starts[k];
+                let turn = if 2 * k < players { 1 } else { -1 };
+                (def.objects[players..]
+                    .iter()
+                    .skip(k)
+                    .step_by(players)
+                    .take(8))
+                .map(|o| (o.kind, (turn * (o.at.0 - s.0), turn * (o.at.1 - s.1))))
+                .collect()
+            };
+            for k in 1..players {
+                let (a, b) = (lie(0), lie(k));
+                assert!(a.iter().zip(&b).all(|(a, b)| a.0 == b.0), "the same things");
+                let same = a
+                    .iter()
+                    .zip(&b)
+                    .filter(|(a, b)| dist2(a.1, b.1) <= 9)
+                    .count();
+                assert!(same <= 2, "{tiles}: start {k}'s things lie as start 0's do");
+            }
+        }
+    }
+
+    /// A pair of a kind the starts share goes by where they stand: a
+    /// six-start map's middles are alike and its corners are alike.
+    #[test]
+    fn corners_are_alike_and_so_are_the_middles() {
+        let six: Vec<usize> = (0..6).map(|k| start_group(k, 6)).collect();
+        assert_eq!(six, [0, 1, 0, 0, 1, 0]);
+        assert!((0..4).all(|k| start_group(k, 4) == 0));
+        assert_eq!(alike_percent_apart(&[100, 50, 100, 100, 50, 90]), 10);
+        assert_eq!(percent_apart([0, u32::MAX].into_iter()), 100);
     }
 }

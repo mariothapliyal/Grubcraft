@@ -227,7 +227,7 @@ mod tests {
         (u64::from(hi - lo) * 1000 / u64::from(mid)) as u32
     }
 
-    /// On Measured land, mirrored land and a Conquest map, of every
+    /// On Measured land, mirrored land and a Conquest map's, of every
     /// wildness, the open ground round the starts in play comes out
     /// within [`ROOM_LIMIT`] of each other.
     #[test]
@@ -237,7 +237,7 @@ mod tests {
                 for (tiles, fairness, heart) in [
                     (256, Fairness::Measured, false),
                     (320, Fairness::Mirrored, false),
-                    (320, Fairness::Mirrored, true),
+                    (320, Fairness::Measured, true),
                 ] {
                     let what = Grown {
                         seed,
@@ -266,8 +266,8 @@ mod tests {
             for seed in 1..=3 {
                 for (tiles, fairness, heart) in [
                     (512, Fairness::Measured, false),
-                    (448, Fairness::Mirrored, true),
-                    (640, Fairness::Mirrored, true),
+                    (448, Fairness::Measured, true),
+                    (640, Fairness::Measured, true),
                 ] {
                     let what = Grown {
                         seed,

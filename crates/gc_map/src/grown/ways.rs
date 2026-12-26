@@ -672,6 +672,10 @@ mod tests {
             keep: vec![false; n * n],
             starts: crate::generate::plateaus(n as u32).to_vec(),
             mirrored: true,
+            lobby: crate::grown::starts::Lobby {
+                starts: 6,
+                heart: None,
+            },
         };
         let mid = 24 * n;
         ramp(&mut r, mid + n / 4 + 2, mid + n / 4 - 3);
