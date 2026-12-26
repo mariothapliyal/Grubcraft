@@ -43,19 +43,18 @@ jobs:
           sees = "return vec4<f32>(unpack2x16snorm(under.w) * 0.4 + 0.45, 0.0, 1.0) + 0.0001 * light_ground(world, m, pixel);"
           for old in (up, pack, shade):
               assert text.count(old) == 1, old
+          sum = "(abs(up.x) + abs(up.y) + abs(up.z))"
           ways = {
               "as-is": (up, pack),
-              "const": (up, "pack2x16snorm(vec2<f32>(0.3, -0.6)) + u32(up.x > 1e30)"),
-              "norm": ("    let up = normalize(cross(dpdy(in.world), dpdx(in.world)));\n", pack),
-              "big": ("    let up = cross(dpdy(in.world) * 64.0, dpdx(in.world) * 64.0);\n", pack),
-              "fine": ("    let up = cross(dpdyFine(in.world), dpdxFine(in.world));\n", pack),
-              "parts": ("""    let r = vec3<f32>(dpdx(in.world.x), dpdx(in.world.y), dpdx(in.world.z));
-              let d = vec3<f32>(dpdy(in.world.x), dpdy(in.world.y), dpdy(in.world.z));
-              let up = vec3<f32>(d.y * r.z - d.z * r.y, d.z * r.x - d.x * r.z, d.x * r.y - d.y * r.x);\n""", pack),
-              "dx": (up, "pack2x16snorm(dpdx(in.world).xy * 8.0) + u32(up.x > 1e30)"),
-              "dy": (up, "pack2x16snorm(dpdy(in.world).yz * 8.0) + u32(up.x > 1e30)"),
-              "cross": (up, "pack2x16snorm(up.xz * 64.0)"),
-              "bits": (up, "(bitcast<u32>(up.x) & 0xFFFF0000u) | (bitcast<u32>(up.y) >> 16u)"),
+              "nowrap": (up, f"pack2x16snorm(up.xz / {sum})"),
+              "scalar": (up, f"pack2x16snorm(vec2<f32>(up.x / {sum}, up.z / {sum}))"),
+              "recip": (up, f"pack2x16snorm(up.xz * (1.0 / {sum}))"),
+              "length": (up, "pack2x16snorm(up.xz / length(up))"),
+              "slope": (up, "pack2x16snorm(up.xz / up.y * 0.25)"),
+              "unorm": (up, "pack2x16unorm(oct_fold(up) * 0.5 + 0.5) ^ 0x80008000u"),
+              "hand": (up, f"(u32(i32(round(up.x / {sum} * 32767.0))) & 0xFFFFu) | (u32(i32(round(up.z / {sum} * 32767.0))) << 16u)"),
+              "sum": (up, f"pack2x16snorm(vec2<f32>({sum} * 256.0, select(-0.5, 0.5, up.y >= 0.0)))"),
+              "large": (up, "pack2x16snorm(up.xz * 4096.0)"),
           }
           for name, (new_up, new_pack) in ways.items():
               for show in (True, False):
