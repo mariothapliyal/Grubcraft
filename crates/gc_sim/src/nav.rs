@@ -102,7 +102,7 @@ const WALL_COST: u32 = 4 * OPEN_COST;
 /// Waypoints stored per regiment. A longer route is followed in parts: when
 /// the last leg of the stored waypoints starts, the rest is searched for.
 pub const MAX_WAYPOINTS: usize = 16;
-/// Search work allowed per tick, in `POP_WORK` (`nav/search.rs`) per search step and 1 per
+/// Search work allowed per tick, in `POP_WORK` (`nav/search.rs`) a step and 1 per
 /// cell checked along a line (route smoothing included), on a 256-tile map.
 /// About 0.4 ms of searching, the pathfinding share of a tick in
 /// docs/12-performance.md (estimated from instruction counts); at 32,000
