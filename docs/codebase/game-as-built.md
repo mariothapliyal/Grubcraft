@@ -119,7 +119,7 @@ The defender starts with a finished fortress, the attacker with a war chest and 
 
 - They live on the host and send ordinary commands, so a match with them records and replays like any other. Crate `gc_ai`.
 - **Levels:** Recruit, Veteran, General, Warlord. They differ in reaction time (30, 16, 12 and 5 ticks), clicks, what they look at and whether they rehearse. They do not cheat with resources or sight.
-- **Parts:** the Captain fights one battle (`captain/`), the Steward runs the economy (`conquest/steward.rs` and `steward/`), the Marshal picks targets, the Spymaster remembers enemies, the Sovereign sets the plan, the Envoy talks to hamlets, the Pilgrim collects items, plus a scout, raider, creeper, engineer (walls, stakes, traps), bridge, river and dam work.
+- **Parts:** the Captain fights one battle (`captain/`), the Steward runs the economy (`conquest/steward.rs` and `steward/`), the Marshal (`conquest/marshal.rs` and `marshal/`) picks targets, the Spymaster remembers enemies, the Sovereign sets the plan, the Envoy talks to hamlets, the Pilgrim collects items, plus a scout, raider, creeper, engineer (walls, stakes, traps), bridge, river and dam work.
 - Eight personalities (`data/ai/personalities.ron`) and four openings (`data/ai/openings.ron`). A Warlord tries its plan in a copy of the battle first (`rehearsal.rs`, `gc_sim::fork`).
 - `gc_match::cover` lets a computer play for somebody who dropped out.
 - What they do not do: answer pings in a Field Battle.
@@ -152,7 +152,7 @@ Weak links, for whoever plans next: Shrines and the Heart meet only at the end; 
 | Words in the Guide | `data/guide/*.ron`, joined with the rosters in `gc_game/src/guide_data.rs`, mechanics pages in `mechanics_data.rs` |
 | A hero ability | `gc_sim/src/abilities.rs`, `gc_game/src/hero_casts.rs`, `gc_ai/src/casting.rs`, `stress/abilities.rs` |
 | A meter power | `gc_sim/src/powers.rs`, `gc_game/src/faction_powers.rs`, `gc_ai/src/conquest/steward/meters.rs` |
-| Combat maths | `gc_sim/src/combat.rs`, `morale.rs`, `bodies.rs`; the estimator in `gc_ai/src/estimator.rs` must follow |
+| Combat maths | `gc_sim/src/combat.rs` and `combat/`, `morale.rs`, `bodies.rs`; the estimator in `gc_ai/src/estimator.rs` must follow |
 | A map event | `gc_sim/src/titan.rs`, `gc_game/src/titan_plan.rs`, `titan_ui.rs` |
 | Lobby settings | `gc_ui/src/lobby.rs`, and `gc_net/src/proto.rs` if the wire changes (`PROTOCOL`) |
 | How an AI spends | `gc_ai/src/conquest/steward.rs` and `steward/` |
@@ -160,7 +160,7 @@ Weak links, for whoever plans next: Shrines and the Heart meet only at the end; 
 ## 14. What guards what
 
 - `replays/*.gcr`: every faction's match start, sieges, rivers, prisoners, hamlets, brigades, first person. A changed hash is a changed rule.
-- `gc_game/src/stress/*`: one scenario a system in real use, for example `gate`, `brigade`, `make_way`, `dam_burst`, `siege_survey`, `titan`, `possessed`. Run one with `STRESS=name scripts/pre-pr-check.sh`.
+- `gc_game/src/stress/*`: one scenario a system in real use, for example `gate`, `brigade`, `make_way`, `dam_burst`, `siege_survey`, `titan`, `possessed`. Run one with `STRESS=name scripts/pre-pr-check.sh --quick`.
 - `gc_sim/tests` and the `*_tests.rs` files: rules in small worlds.
 - `gc_ai/tests/versus.rs`, `estimator.rs`, `drills.rs`: level against level, and the estimator against the sim.
 - Batch runs (`.github/workflows/batch.yml`): the faction tournament, the Field Battle table, full map sweep, match screenshots.

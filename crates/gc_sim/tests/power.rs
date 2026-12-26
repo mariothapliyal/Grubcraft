@@ -3,17 +3,21 @@
 //! needs power trains nothing while it has none, and a Resonator or Siphon
 //! works the seeps and veins within its reach with no workers at all.
 
+mod common;
+
 use gc_fixed::FxVec2;
-use gc_sim::economy::{NodeSetup, Resource, SEEP_GRUB, VEIN_MARROW};
+use gc_sim::economy::{NodeSetup, Resource, VEIN_MARROW};
 use gc_sim::nav::CELLS_PER_TILE;
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::structures::{
     Armour, DROP_OFF_GRUB, DROP_OFF_MARROW, NEEDS_POWER, POWERS_FIELD, Refusal, Role,
 };
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MAX_PARTIES, MatchSetup,
-    PlayerCommand, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    RegimentHandle, StructureHandle, TICKS_PER_SECOND, World,
 };
+
+use common::conquest::{building, grub, seep, spawn, tuner_of_node, units};
+use common::{order, put_up, run};
 
 /// A plain worker, that walks its loads to a drop-off.
 const WORKER: u16 = 0;
@@ -36,16 +40,6 @@ const CHOIR_HALL: u16 = 4;
 const SECOND: u32 = TICKS_PER_SECOND;
 const MINUTE: u32 = 60 * SECOND;
 
-fn units() -> [UnitStats; 3] {
-    let worker = UnitStats {
-        models: 1,
-        files: 1,
-        turn_rate: 180 * 65_536 / 360,
-        ..DRILL_UNITS[0]
-    };
-    [worker, worker, DRILL_UNITS[0]]
-}
-
 fn conquest_units() -> [ConquestUnit; 3] {
     let worker = ConquestUnit {
         worker: true,
@@ -66,29 +60,6 @@ fn conquest_units() -> [ConquestUnit; 3] {
             ..ConquestUnit::default()
         },
     ]
-}
-
-fn building(role: Role, armour: Armour, side: u8, hp: u16, flags: u16) -> BuildingStats {
-    BuildingStats {
-        role,
-        tier: 1,
-        upgrades_from: None,
-        cost_grub: 60,
-        cost_marrow: 0,
-        build_ticks: 300,
-        hp,
-        armour,
-        width: side,
-        depth: side,
-        supply: 0,
-        flags,
-        attack: None,
-        field: 0,
-        tunes: None,
-        links: 0,
-        twist: gc_sim::structures::WallTwist::None,
-        trap: gc_sim::structures::Trap::None,
-    }
 }
 
 fn buildings() -> [BuildingStats; 5] {
@@ -121,14 +92,6 @@ fn buildings() -> [BuildingStats; 5] {
         },
         building(Role::Production, Armour::Structure, 3, 1500, NEEDS_POWER),
     ]
-}
-
-fn seep(x: i32, y: i32) -> NodeSetup {
-    NodeSetup {
-        resource: Resource::Grub,
-        at: FxVec2::from_ints(x, y),
-        amount: SEEP_GRUB,
-    }
 }
 
 fn vein(x: i32, y: i32) -> NodeSetup {
@@ -170,71 +133,12 @@ fn conquest(nodes: &[NodeSetup]) -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn at(w: &World, x: i32, y: i32) -> Option<StructureHandle> {
-    w.structures()?
-        .iter()
-        .find(|v| v.tile == (x, y))
-        .map(|v| v.handle)
-}
-
-/// Player `player` puts up a finished building with its north-west tile at
-/// `(x, y)`.
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        }
-    ));
-    at(w, i32::from(x), i32::from(y)).unwrap()
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
 fn gather(w: &mut World, r: RegimentHandle, node: u16) -> bool {
     order(w, 0, Command::Gather { regiment: r, node })
 }
 
-fn grub(w: &World) -> u32 {
-    w.bank(0).unwrap().grub
-}
-
 fn marrow(w: &World) -> u32 {
     w.bank(0).unwrap().marrow
-}
-
-/// The building tuning node `node`, as of the last tick.
-fn tuner_of_node(w: &World, node: u16) -> Option<StructureHandle> {
-    w.economy()
-        .unwrap()
-        .nodes()
-        .find(|n| n.index == node)
-        .and_then(|n| n.tuner)
 }
 
 /// Workers filling a load at node `node`, as of the last tick.
@@ -249,12 +153,6 @@ fn node_workers(w: &World, node: u16) -> u8 {
 /// Ticks left on the regiment at the front of building `h`'s queue.
 fn front_ticks_left(w: &World, h: StructureHandle) -> Option<u32> {
     w.production()?.ticks_left(h, 0)
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 /// A Spire's field powers a spot 8 tiles from its edge and not 9, and a

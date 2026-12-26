@@ -50,7 +50,7 @@ pub fn make_map(choice: usize, tiles: u32, seed: u64) -> Map {
     make_map_noted(choice, tiles, seed).0
 }
 
-/// [`make_map`], and a line to tell the player if a launch map had no
+/// [`super::make_map`], and a line to tell the player if a launch map had no
 /// grown land with room for this seed and is the Classic map instead
 /// (the map, and so a replay of it, is the same either way).
 pub fn make_map_noted(choice: usize, tiles: u32, seed: u64) -> (Map, Option<String>) {

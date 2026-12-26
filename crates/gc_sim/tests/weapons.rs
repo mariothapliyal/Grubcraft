@@ -2,12 +2,15 @@
 //! strike first, swinging weapons that need room, shields, and the Tight,
 //! Loose and Shield wall formations.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
-    Capacities, Command, Formation, MatchSetup, MoraleState, PlayerCommand, RegimentHandle,
-    UnitStats, World,
+    Capacities, Command, Formation, MatchSetup, MoraleState, RegimentHandle, UnitStats, World,
 };
+
+use common::{hp, march, order, run, spawn};
 
 const SOUTH: Angle = Angle(0x4000);
 const WEST: Angle = Angle(0x8000);
@@ -53,30 +56,6 @@ fn world(units: &[UnitStats]) -> World {
     })
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
 fn form(w: &mut World, player: u8, regiment: RegimentHandle, formation: Formation) -> bool {
     order(
         w,
@@ -84,35 +63,6 @@ fn form(w: &mut World, player: u8, regiment: RegimentHandle, formation: Formatio
         Command::SetFormation {
             regiment,
             formation,
-        },
-    )
-}
-
-/// Hit points a regiment has left.
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
-}
-
-/// March `regiment` to (`x`, `y`) at `pace` (zero for its own speed).
-fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32, pace: Fx) -> bool {
-    order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace,
-            brigade: 0,
         },
     )
 }

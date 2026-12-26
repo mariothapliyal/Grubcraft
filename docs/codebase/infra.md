@@ -183,52 +183,35 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 - `model.rs`, `material.rs` (map sizes, seasons, glass: [52](../52-model-deliveries.md)), `anim.rs`, `scenery.rs`, `detail.rs`, `ground.rs`: typed views over packs. `manifest.rs` reads the art lists.
 - Everything borrows for a lifetime `'a`. Only the loaders in `gc_game` (`models.rs`, `scenery.rs`, `data.rs`,
   `sounds.rs`) and a few PNGs in `gc_render` say `'static`.
-- `gc_art` embeds the art. Its functions (`models()`, `scenery()`, `sounds()` ...) give each file's bytes, aligned
+- `gc_art` embeds the art. Its functions (`detail()`, `scenery()`, `sounds()` ...) give each file's bytes, aligned
   to 16. The assembler puts the files in the executable (`.incbin`), so the compiler never sees them: with
   `include_bytes!` a release build of the game took 10.5 GB of memory and 7 minutes, and now takes 2 GB and 4.
 
 | Pack | MB | Made by |
 |---|---|---|
-| `assets/models.pak` | 88.8 | `gc_artbake` |
-| `assets/buildings/*.pak` (12) | 231.2 | `gc_artbake` |
 | `assets/terrain-ultra.pak` | 36.4 | `gc_artbake` |
 | `assets/scenery-ultra.pak` | 19.6 | `gc_artbake` |
 | `assets/detail-ultra.pak`, `detail.pak` | 14.1, 2.6 | `gc_artbake` |
 | `assets/scenery.pak` | 1.2 | `gc_scenebake` |
 | `assets/audio/sounds.gcsnd` | 3.3 | `gc_sfx` |
-| `assets/portraits.png` (with `.txt`, the name of each cell) | 1.8 | `gc_artbake --portraits` |
+| `assets/portraits.png` (with `.txt`, the name of each cell) | 1.8 | an earlier baker, from the older models |
 
 Packs are committed, uncompressed, and must match a fresh bake (the CI job "Packs"). `gc_game/build.rs` bakes
-`data/` into `grubcraft.pak`, and `gc_art/build.rs` joins the model packs into one 320 MB `models.pak`, only when one
-of them has changed.
+`data/` into `grubcraft.pak`. The realistic models are not built in: they are files beside the program
+([52](../52-model-deliveries.md)).
 
-`gc_artbake` tries far meshes for every skinned model's levels 2 and 3 (`coarse.rs`), two ways: parts (each
-part its own small shape, long thin parts as prisms) and welded (level 1's mesh with edges split where its
-colour changes, welded by position and bones, simplified with colour and team share as attributes). Each way
-has its own ladder of budgets, tried smallest first. Both ways make a long thin part (a pole, a bow, a blade)
-as a prism at least 0.7 pixel wide where the figure is 25 (level 2) or 12 (level 3) pixels tall, and at
-level 2 it keeps its own colour through the gains below. It draws each
-mesh and level 1 with its own rasteriser, 8 ways round from 50 degrees above, at 40 and 18 pixels tall, gains
-the vertex colours until the mean colour of the two pictures agrees (`match_picture`), and takes the first
-whose colour and outline (compared after a half pixel blur, and not on or beside things under two pixels
-thick) stay within `LIMITS`, or within a tenth over what today's textured level scores; a level no mesh passes
-stays textured, as do the models `TEXTURED` names. The rasteriser's shading is its own, not the game's
-shaders (no normal maps). Models are baked on every core and put together in the file's order.
-`GC_FAR_SHEETS=DIR` writes the compared pictures. `SPLIT` and `WELD_ONLY` name the models made by hand-set rules.
-The pictures are of the rest pose: nothing here judges a far mesh in motion. Buildings are not cut. `gc_artbake --table --out PACK` prints
-every model's triangles and vertices by level.
+`gc_artbake` bakes the model packs, which are not in git ([52](../52-model-deliveries.md)). `gc_artbake --table --out PACK`
+prints every model's triangles and vertices by level.
 
-The portraits are drawn on the processor from the model packs and the rosters' names (`cargo run -p gc_artbake
---release -- --portraits`, under 10 seconds). `--check` takes about a second and draws nothing: it compares
-`portraits.manifest` with the packs, the names, the baker's source and the picture, so bake again after changing
-any of them. One machine bakes the same bytes every time; another's maths library may round a pixel differently,
-which is why the check never draws.
+`assets/portraits.txt` lists the units and buildings in the order of the interface's portraits, each with the model it
+wears; a test in `gc_game` holds it to the rosters. The pictures come with the art files
+(`assets-src/portraits/README.md`); `assets/portraits.png` stands in where they are missing.
 
 ## Tools
 
 | Tool | Use |
 |---|---|
-| `gc_artbake` | Model sources and recipes to model, detail and Ultra packs; the packs to the interface's portraits |
+| `gc_artbake` | Model sources and recipes to model, detail and Ultra packs |
 | `gc_scenebake` | Trees, rocks, grass to `scenery.pak` |
 | `gc_sfx` | Synthesises and mixes sounds and music into `sounds.gcsnd` |
 | `gc_bake` | `data/*.ron` to the data pack; a library that `gc_game/build.rs` calls |
@@ -240,14 +223,14 @@ All are used by CI, docs or the build. None is dead.
 
 ## Scripts and CI
 
-- `scripts/pre-pr-check.sh`: all the Linux checks a PR gets. `--quick` tests only changed crates.
+- `scripts/pre-pr-check.sh`: `--quick` is the check before a PR (tests only changed crates); without it, all the Linux checks a PR gets.
 - `scripts/bench-gate.py`: instruction counts against `baseline.json`, 5% allowed. `bench-retry.sh`: wall-clock budgets, best of three.
 - `scripts/rules-bump.py`: take the next `SIM_VERSION`, `FORMAT` or `PROTOCOL`. It edits those lines by exact pattern.
 - `scripts/bundle-macos.sh`, `bundle-windows.ps1`: the zips. `smoke-run.py`: runs the real game and reads its memory report.
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | PR, and called by the next | lint, tests on three systems, goldens, benchmarks, map check, stress, app builds, smoke runs |
+| `ci.yml` | PR, and called by the next two | lint, tests, goldens, benchmarks, map check, stress, app builds, smoke runs; the Mac jobs only when called, not on a PR |
 | `latest.yml` | push to main | the whole of `ci.yml`, then replaces the `latest` release |
 | `release.yml` | `v*` tag | the same on a versioned release |
 | `batch.yml` | every six hours if main moved | balance runs, full map sweeps, real-match screenshots |

@@ -3,7 +3,7 @@
 portraits.py OUT [--only NAME ...] [--faction ember] [--new] [--part K/N] [--samples 40]
 portraits.py OUT --sheet          joins what is there into atlases and a picture to look at
 
-Names, order, 96 px cells, angles, framing and upgrade pips are those of tools/gc_artbake/src/portraits (the names are
+Names, order, 96 px cells, angles, framing and upgrade pips are those of the older models' portraits (the names are
 read from assets/portraits.txt).  For each name, in OUT/<faction>/: <Name>.png (96, on the backdrop), large/<Name>.png (384, on the
 backdrop), cut/<Name>.png (96, clear ground and the soft dark line, as today's atlas), cut-large/<Name>.png (384, clear)."""
 import argparse, math, os, re, sys, glob

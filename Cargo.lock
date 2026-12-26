@@ -744,7 +744,7 @@ dependencies = [
 
 [[package]]
 name = "gc_ai"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gc_data",
  "gc_fixed",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "gc_art"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytemuck",
  "gc_assets",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "gc_artbake"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64",
  "bytemuck",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "gc_assets"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytemuck",
  "xxhash-rust",
@@ -795,14 +795,14 @@ dependencies = [
 
 [[package]]
 name = "gc_audio"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "cpal",
 ]
 
 [[package]]
 name = "gc_bake"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blake3",
  "bytemuck",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "gc_bench"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gc_fixed",
  "gc_platform",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "gc_data"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytemuck",
  "gc_assets",
@@ -835,11 +835,11 @@ dependencies = [
 
 [[package]]
 name = "gc_fixed"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "gc_game"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytemuck",
  "gc_ai",
@@ -868,7 +868,7 @@ dependencies = [
 
 [[package]]
 name = "gc_map"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gc_fixed",
  "gc_sim",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "gc_mapcheck"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gc_map",
  "gc_sim",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "gc_match"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytemuck",
  "gc_ai",
@@ -906,7 +906,7 @@ dependencies = [
 
 [[package]]
 name = "gc_net"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -920,7 +920,7 @@ dependencies = [
 
 [[package]]
 name = "gc_platform"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
@@ -929,7 +929,7 @@ dependencies = [
 
 [[package]]
 name = "gc_render"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytemuck",
  "gc_art",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "gc_replay"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gc_fixed",
  "gc_platform",
@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "gc_scenebake"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytemuck",
  "gc_assets",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "gc_scroll"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gc_type",
  "glam",
@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "gc_sfx"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gc_assets",
  "gc_audio",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "gc_sim"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gc_fixed",
  "xxhash-rust",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "gc_type"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ab_glyph_rasterizer",
  "skrifa",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "gc_ui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gc_data",
  "gc_platform",

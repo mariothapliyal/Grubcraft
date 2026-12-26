@@ -1,5 +1,13 @@
 name: CI
 
+# Pull requests run the Linux and Windows jobs only: GitHub's Macs are few and
+# often busy, and pull requests waited on them (2026-12-26). The two Mac jobs
+# (test-mac and mac-app) run whenever this workflow is called: after merges
+# to main (latest.yml; only the newest when several land together) and on
+# every version tag (release.yml). Both publish
+# only when every job passes, so a Mac failure leaves a red run on main,
+# holds back the "latest" build and stops a release. To run them on a branch
+# first: Actions, Release, Run workflow, pick the branch (publishes nothing).
 on:
   # Docs-only PRs skip CI (a PR that also changes code still runs it).
   pull_request:
@@ -65,11 +73,10 @@ jobs:
   packs:
     # The committed art and sound packs are binaries, so this fails when one
     # no longer matches the manifest beside it. The sound bank is re-made
-    # from its recipes and compared byte for byte. The model pack cannot be
-    # re-baked here (most sources live outside the repository), so its
-    # manifest is compared with models.ron, the pack and the sources the repo
-    # holds; the check says how many shared sources it could not look at.
-    # Each faction's building pack is checked the same way.
+    # from its recipes and compared byte for byte. The rest cannot be
+    # re-baked here (most sources live outside the repository), so their
+    # manifests are compared with the packs and the sources the repo holds;
+    # the check says how many shared sources it could not look at.
     name: Packs match their manifests
     runs-on: ubuntu-latest
     steps:
@@ -77,10 +84,7 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           alsa: 'true'
-      - run: cargo run --release -p gc_artbake -- --check
       - run: cargo run --release -p gc_scenebake -- --check
-      - name: Portraits of units and buildings
-        run: cargo run --release -p gc_artbake -- --portraits --check
       - name: Surface detail textures
         run: cargo run --release -p gc_artbake -- --detail --check
       - name: Ultra ground textures
@@ -89,13 +93,6 @@ jobs:
         run: cargo run --release -p gc_artbake -- --scenery-ultra --check
       - name: Ultra building and unit detail
         run: cargo run --release -p gc_artbake -- --detail-ultra --check
-      - name: Building packs (one per faction)
-        shell: bash
-        run: |
-          for config in assets-src/buildings/*.ron; do
-            faction=$(basename "$config" .ron)
-            cargo run --release -p gc_artbake -- --config "$config" --out "assets/buildings/$faction.pak" --check
-          done
       - run: cargo run --release -p gc_sfx -- --check
 
   test:
@@ -103,19 +100,18 @@ jobs:
     # this is what lets Mac and Windows players share a lockstep match.
     # Linux and Windows run the debug tests and the release checks side by
     # side, which saves the slowest systems 6 to 13 minutes. Mac machines are
-    # few and quick, so one runs both.
+    # few and quick, so one runs both (test-mac below, not on pull requests).
     name: Test (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS arm64, os: macos-15, debug: true, release: true }
           - { name: Windows x64, os: windows-latest, debug: true }
           - { name: Windows x64 release, os: windows-latest, release: true }
           - { name: Linux x64, os: ubuntu-latest, debug: true }
           - { name: Linux x64 release, os: ubuntu-latest, release: true }
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@v4
       - uses: ./.github/actions/rust
         with:
@@ -203,6 +199,18 @@ jobs:
           path: target/bench/instructions.json
           retention-days: 14
 
+  test-mac:
+    # Not on pull requests (see the top of this file). The same steps as
+    # `test`, so the two can't drift apart.
+    name: Test (${{ matrix.name }})
+    if: github.event_name != 'pull_request'
+    strategy:
+      matrix:
+        include:
+          - { name: macOS arm64, os: macos-15, debug: true, release: true }
+    runs-on: ${{ matrix.os }}
+    steps: *test-steps
+
   smoke-linux:
     # The real game, started on a software GPU (Mesa's lavapipe) under a
     # virtual screen, drawing a battle; nothing else in CI ever creates a
@@ -241,6 +249,8 @@ jobs:
 
   mac-app:
     name: macOS universal app
+    # Not on pull requests (see the top of this file).
+    if: github.event_name != 'pull_request'
     # macos-14 is retired by GitHub on 2026-11-02 (brownouts refuse its jobs before that).
     runs-on: macos-15
     steps:

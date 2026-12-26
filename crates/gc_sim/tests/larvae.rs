@@ -3,16 +3,20 @@
 //! units that hatch train all at once, and a consumed worker (the Gnawer)
 //! starts a building that then grows on its own.
 
-use gc_fixed::FxVec2;
+mod common;
+
 use gc_sim::events::Event;
 use gc_sim::larvae::{LARVA_CAP, LARVA_TICKS};
 use gc_sim::nav::CELLS_PER_TILE;
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, DROP_OFF_GRUB, DROP_OFF_MARROW, LARVAE, Role, StructureView};
 use gc_sim::{
     Bank, BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup,
-    PlayerCommand, Refusal, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    PlayerCommand, Refusal, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::conquest::{count, lay, spawn};
+use common::{order, put_up, run, until};
 
 /// The Gnawer: a worker used up by the building it starts.
 const WORKER: u16 = 0;
@@ -163,65 +167,6 @@ fn conquest(build_percent: u32) -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn at(w: &World, x: i32, y: i32) -> Option<StructureHandle> {
-    w.structures()?
-        .iter()
-        .find(|v| v.tile == (x, y))
-        .map(|v| v.handle)
-}
-
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        }
-    ));
-    at(w, i32::from(x), i32::from(y)).unwrap()
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-/// Worker `r` lays a building of type `building` at `(x, y)`.
-fn lay(w: &mut World, r: RegimentHandle, building: u16, x: i16, y: i16) -> Option<StructureHandle> {
-    order(
-        w,
-        0,
-        Command::Build {
-            regiment: r,
-            building,
-            tile: (x, y),
-            turn: 0,
-        },
-    )
-    .then(|| at(w, i32::from(x), i32::from(y)).unwrap())
-}
-
 fn view(w: &World, h: StructureHandle) -> StructureView {
     w.structures().unwrap().get(h).unwrap()
 }
@@ -232,31 +177,6 @@ fn bank(w: &World) -> Bank {
 
 fn train(w: &mut World, structure: StructureHandle, unit: u16) -> bool {
     order(w, 0, Command::Train { structure, unit })
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
-}
-
-/// Ticks until `done`, up to `most`.
-fn until(w: &mut World, most: u32, done: impl Fn(&World) -> bool) -> u32 {
-    for t in 1..=most {
-        w.tick(&[]);
-        if done(w) {
-            return t;
-        }
-    }
-    panic!("not done in {most} ticks");
-}
-
-/// Player 0's regiments of type `unit`.
-fn count(w: &World, unit: u16) -> usize {
-    w.regiments
-        .iter()
-        .filter(|r| r.owner == 0 && r.unit == unit)
-        .count()
 }
 
 /// A Hive put up whole holds its full three larvae, and the bank shows

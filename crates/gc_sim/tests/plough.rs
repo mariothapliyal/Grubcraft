@@ -2,12 +2,13 @@
 //! the ranks it hits drives them back in disorder; one that isn't stops on
 //! them.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
-use gc_sim::{
-    Capacities, Command, Mass, MatchSetup, PlayerCommand, RegimentHandle, RegimentView, UnitStats,
-    World,
-};
+use gc_sim::{Capacities, Command, Mass, MatchSetup, RegimentHandle, UnitStats, World};
+
+use common::{order, spawn, view};
 
 const SOUTH: Angle = Angle::QUARTER;
 const WEST: Angle = Angle::HALF;
@@ -26,34 +27,6 @@ fn units() -> [UnitStats; 4] {
         ..units[CHARGERS as usize]
     };
     units
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn view(w: &World, h: RegimentHandle) -> RegimentView {
-    w.regiments.get(h).unwrap()
 }
 
 fn world(units: &[UnitStats]) -> World {

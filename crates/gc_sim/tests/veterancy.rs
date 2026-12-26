@@ -2,12 +2,16 @@
 //! regiments earn ranks from the enemy soldiers they kill, in melee and
 //! with volleys, and each rank lowers their breaking point.
 
-use gc_fixed::{Angle, Fx, FxVec2};
+mod common;
+
+use gc_fixed::{Angle, Fx};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::veterancy::RANK_BREAK;
 use gc_sim::{
     Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, Sky, UnitStats, World,
 };
+
+use common::spawn;
 
 const SOUTH: Angle = Angle::QUARTER;
 const HERO: u16 = 0;
@@ -75,23 +79,6 @@ fn world(units: &[UnitStats]) -> World {
         sky: Sky::STILL,
         generals: false,
     })
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
 }
 
 fn attack(w: &mut World, player: u8, regiment: RegimentHandle, target: RegimentHandle) {

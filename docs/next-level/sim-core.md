@@ -179,6 +179,8 @@ Paths are under `crates/` unless they start with `data/`, `docs/`, `assets-src/`
 - **Verify:** golden hashes unchanged; instruction counts.
 
 ### SIM-CORE-14 · Split `lib.rs` and `combat.rs` along the seams they already have
+*Done, December 2026: `lib.rs` into thirteen files, `combat.rs` into `combat/`. Moves only.*
+
 - **Kind:** cleanup
 - **Payoff:** medium. Both are about 5,000 lines, and most rules PRs touch both.
 - **Effort:** M. **Risk:** low if each step only moves code. No rules change.
@@ -190,6 +192,8 @@ Paths are under `crates/` unless they start with `data/`, `docs/`, `assets-src/`
 - **Verify:** golden hashes, and a diff that shows only moves.
 
 ### SIM-CORE-15 · `fork_region` is only used by tests
+*Done, December 2026: deleted, with the regiment pool's writer and reader.*
+
 - **Kind:** cleanup
 - **Payoff:** small. Several hundred lines and a trap go away.
 - **Effort:** S to M. **Risk:** low.

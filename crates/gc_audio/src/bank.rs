@@ -956,12 +956,6 @@ impl<'a> Bank<'a> {
             None => Ok(()),
         }
     }
-
-    /// Total compressed size of all clips, for the dev overlay.
-    pub fn data_bytes(&self) -> usize {
-        let bytes = |c: &Clip| c.data.len() + c.right.map_or(0, <[u8]>::len);
-        self.clips.iter().map(bytes).sum()
-    }
 }
 
 /// Compress clips and lay them out as a bank blob. A sound's takes must be

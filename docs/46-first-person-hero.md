@@ -128,7 +128,7 @@ All three commands are player orders (listed in `Command::is_player_order`, or t
 
 `Gait` is Stop, Walk, Sprint and Dodge (a one-shot, refused while on cooldown or without stamina; `Guard { up }` on a ranged hero means the steadying crouch, 6.5). `seq` is a client sequence number (wraps), stored with the steer; the client acknowledges by the latest `seq` of its own commands it sees applied (5.2). `move_heading` is where the legs go, `face` is where the body turns, independent (strafing and backpedalling keep the front to the foe; back and side paces are 60% and 75%). Applying it stores a record in the **steering side table**.
 
-- **State is a side table, not a field-list entry.** Every field in the `regiment_fields!` list is hashed for every slot, so adding fields there would change every golden's hash from tick 0. The record (`move_heading`, `face`, `gait`, `until`, stamina, guard, pending strike, last-hit-time, break-out cooldown) lives in a `Steering` table beside `Heroes` (at most `MAX_HEROES` = 3 per player), hashed Stances-style (writes nothing while empty, else a count plus entries), copied in `fork` and `copy_from` for scratch worlds. A hero never steered costs nothing and hashes as today.
+- **State is a side table, not a field-list entry.** Every field in the `regiment_fields!` list is hashed for every slot, so adding fields there would change every golden's hash from tick 0. The record (`move_heading`, `face`, `gait`, `until`, stamina, guard, pending strike, last-hit-time, break-out cooldown) lives in a `Steering` table beside `Heroes` (at most `MAX_HEROES` = 3 per player), hashed Stances-style (writes nothing while empty, else a count plus entries). A hero never steered costs nothing and hashes as today.
 - **Proof the legacy path is untouched:** before `scripts/rules-bump.py` blesses the goldens, F2 runs `cargo test -p gc_replay --test goldens` against the *unblessed* goldens and requires it to pass (the bump blesses, which would hide a broken legacy path).
 - **A `steered(i)` predicate** (true for a hero with a live steer whose gait is not Stop, or a Stop steer sent within 2 s of a `Strike` or `Guard`) is threaded through the places that read "no target" as "idle":
   - `combat.rs` `before_move`: the press-back guard (`take_on` when a regiment with no target and no attack target is out of reach) must not fire for a steered hero, which would chase the foe it just walked away from, and combat's `target_facing` writes for engaged regiments must not override the steer's `face`;
@@ -265,7 +265,7 @@ Three PRs (the sim work is bundled into one, by Mario's bundle rule).
 - **PR C, F4 "Voice and polish".** The wheel, E, the full overlay (box select, groups, alerts), the status strip, ranged-hero shots, per-hero pass (the Daimyo mounted, the Ronin's Dash, the Devourer's bulk), death and revive flow, audio, Guide, Quick Start, tooltips, `HELP_GROUPS`, the optional parry window and replay hero camera if cheap.
 - **F5:** a playtest thread plays it with all systems on and brings before and after clips of each feature (project rule), the perf-log entry, fixes.
 
-Each stage runs `scripts/pre-pr-check.sh` before every push, updates the guides in the same PR, and ends with a one-line status and the Mac build link at merge.
+Each stage runs `scripts/pre-pr-check.sh --quick` before every push, updates the guides in the same PR, and ends with a one-line status and the Mac build link at merge.
 
 ## 13. Decisions for Mario
 

@@ -78,16 +78,6 @@ pub mod theme {
     pub const PRIMARY: Color = [142, 46, 26, 255];
     pub const PRIMARY_HOT: Color = [184, 66, 36, 255];
     pub const PRIMARY_DOWN: Color = [98, 32, 20, 255];
-
-    /// A faction's colour on cards and panels.
-    pub fn faction_dye(f: gc_data::Faction) -> Color {
-        match f {
-            gc_data::Faction::EmberClans => MADDER,
-            gc_data::Faction::Brood => WODE,
-            gc_data::Faction::Choir => WOAD,
-            gc_data::Faction::CarrionConcord => [116, 80, 134, 255],
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default)]

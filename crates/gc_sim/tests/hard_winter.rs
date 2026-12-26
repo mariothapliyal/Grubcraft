@@ -4,6 +4,8 @@
 //! and break the ice if they end up on it; the thaw drops whoever is on it
 //! in the water. And siege engines won't go into a ford running high.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
@@ -114,18 +116,7 @@ fn order(w: &mut World, command: Command) {
 }
 
 fn spawn(w: &mut World, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    order(
-        w,
-        Command::SpawnRegiment {
-            unit,
-            position: mid(x, y),
-            facing: Angle(0x4000),
-        },
-    );
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn_at(w, 0, unit, mid(x, y), Angle(0x4000))
 }
 
 fn march(w: &mut World, h: RegimentHandle, x: i32, y: i32) {

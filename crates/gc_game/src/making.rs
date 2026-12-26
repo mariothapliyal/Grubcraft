@@ -601,6 +601,7 @@ impl Running {
 
     /// [`Running::start_match`], and then do `then`.
     pub(crate) fn start_match_then(&mut self, kind: MatchKind, then: fn(&mut Running)) {
+        self.read_art_of(&kind);
         let brief = self.brief(kind);
         // The match on screen stands still from here. It is put away once
         // the next one is there, or gone on with if this comes to nothing.
@@ -639,6 +640,7 @@ impl Running {
     /// Begin the match `kind` at once, with nothing drawn until it is made:
     /// for a game started straight into one.
     pub(crate) fn start_match_now(&mut self, kind: MatchKind) {
+        self.read_art_of(&kind);
         let brief = self.brief(kind);
         match make(brief, &News::default()) {
             Ok(made) => self.begin(made),

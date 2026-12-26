@@ -22,12 +22,12 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 | `skin` | The look: dark leather and iron panels, bronze frames, metal buttons, and the parts of the baked atlases (`assets/ui-skin.png`, `ui-grain.png`, `ui-skin.txt`) that each look quad draws. The codes match `gc_render/src/ui_text/skin.rs` | `Part` |
 | `icons` | The 78 game-icons.net pictures, in the order of `assets-src/ui/icons.txt` (baked to `assets/ui-icons.png`) | `Icon`, `icon` |
 | `portraits` | Which cell of the atlas shows a name, the framed picture, and text that reads over one; a name with none shows its first letter | `cell`, `framed`, `plated`, `caption`, `LIST` |
-| `menu` | All menu screens; `menu/skirmish.rs`, `menu/settings_pages.rs` and `menu/welcome.rs` hold those three | `Menu`, `Screen`, `MenuAction`, `Page`, `Stack` (private) |
+| `menu` | All menu screens, in `menu/`: `play.rs` (setting a game up), `lobby_page.rs`, `army_page.rs`, `skirmish.rs`, `saves.rs`, `settings_pages.rs`, `welcome.rs`, and `pages.rs` for the rest | `Menu`, `Screen`, `MenuAction`, `Page`, `Stack` (private) |
 | `remember` | What the menus keep between launches | `SkirmishMemory`, `HostMemory` |
 | `keys` | The keys a player can change: actions, defaults, the player's table, and the text a key is shown as. Text names a key as `{ActionId}`, filled in by `draw`'s `text`, `wrap`, `fit` and `text_width`. The game's key handler reads default keys: `gc_game/src/bound_keys.rs` translates a press first | `Action`, `Bindings` |
 | `lobby` | The lobby model, match settings, map list, team colours, the network contract | `LobbySettings`, `Slot`, `MatchStart`, `Network`, `LocalNetwork`, `PLAYER_COLORS`, `MAPS` |
 | `settings` | The saved options and their file | `Settings`, `GraphicsPreset`, `GraphicsStatus` |
-| `hud` | The battle HUD: top bar, minimap, tray, command grid, tooltips, hover card, Marshal's Scroll | `Hud`, `HudData`, `HudInput`, `HudEvent`, `HudLayout`, `GridSlot`, `Card`, `Selection`, `MinimapData`, `HELP_GROUPS` |
+| `hud` | The battle HUD: top bar, minimap, tray, command grid, tooltips, hover card, Marshal's Scroll. `hud/`: `data.rs` (what goes in and out), `top_bar.rs`, `minimap.rs`, `tray.rs`, `slots.rs` (the grid), `tips.rs` | `Hud`, `HudData`, `HudInput`, `HudEvent`, `HudLayout`, `GridSlot`, `Card`, `Selection`, `MinimapData`, `HELP_GROUPS` |
 | `group_bar` | The control-group tabs and the whole-army button over the bar's left end; `row`, which first person's group tiles use too | `GroupBar`, `GroupTab`, `row` |
 | `plates` | The plates over regiments: which the setting wants, where each goes (inside the field, stepping up off one another), how a crowd shrinks to fit the quads left, and how each is drawn. `gc_game/src/plates.rs` fills them | `Plate`, `HeroPlate`, `wanted`, `draw` |
 | `conquest` | Economy items on the top bar, building card and queue, node and camp dots, tips card | `TopBar`, `StructurePanel`, `QueueItem`, `NodeDot`, `TipsCard` |
@@ -44,7 +44,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 
 | Module | What it does |
 |---|---|
-| `hud.rs` | `HudState` (what the HUD keeps between frames) and `Running::run_hud`, which builds `HudData` and draws. Also `apply_hud_event`, `battle_press` and `finish_armed_order` (grid orders), `top_bar`, the prisoner buttons, the Place panel, projection helpers and `minimap_terrain` |
+| `hud.rs` | `Running::run_hud`, which builds `HudData` and draws. Also `apply_hud_event`, `battle_press` and `finish_armed_order` (grid orders), `top_bar` and projection helpers. `hud/`: `state.rs` (`HudState`, what the HUD keeps between frames), `hover.rs` (what lies under the mouse), `ransoms.rs` (the prisoner buttons), `place_units.rs` (the Place panel), `words.rs` (words and pictures for orders) |
 | `conquest_card.rs` | What the grid offers for a building, workers and the build menu (`Action`, `Card`, `conquest_card`, `card_press`), and the right-clicks that mean more than a move: man, climb, rally, gather, focus a tower |
 | `selection.rs` | `Picked`: regiments or one building, never both |
 | `guide_data.rs`, `mechanics_data.rs` | Join rosters, `data/guide/*.ron` and simulation constants into `GuideData`. `blurb_book` and `tip_book` feed tooltips and building tips |
@@ -122,7 +122,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - **Add a grid order:** a slot constant and an icon in `gc_ui::hud`, the slot's text in `run_hud`, the action in `battle_press`, the key in `window_event` (`input.rs`), a line in `HELP_GROUPS`, and `docs/quick-reference.md`.
 - **Add a building action:** `Action` in `conquest_card.rs`, its slot in the card builder, its words in `describe_card`, its effect in `card_press`.
 - **Add news:** a pure line function with a test next to the system, a call from `leave_marks` (`marks.rs`), and `HudState::note` if it has a place.
-- **Add a unit or a building:** bake the portraits again, `cargo run -p gc_artbake --release -- --portraits`, look at `assets/portraits.png`, and commit it with its list and manifest. How each is framed is in `tools/gc_artbake/src/portraits/subjects.rs`.
+- **Add a unit or a building:** add its line to the end of `assets/portraits.txt` (its name, a tab, the model it wears), make its picture (`assets-src/portraits/README.md`), and give `assets/portraits.png`, the stand-in, room for one more cell.
 - **Add an alert kind:** `AlertKind` in `alerts.rs` (letter and colour), then `HudState::note`.
 - **Change a colour:** `gc_ui::ui::theme`. Team colours: `PLAYER_COLORS`, which reach the field through `Party::color` and `color_of` in `main.rs`.
 - **Add a Guide entry:** the faction's file in `data/guide`, or `mechanics_data::entries`. Tests fail if a roster name has no entry or an entry names nothing.
@@ -157,14 +157,14 @@ All of them run without a window or a GPU. They draw into a `DrawList` and look 
 | What | Guarded by |
 |---|---|
 | Click rule, widgets, focus | `ui.rs` tests, `hud_buttons_fire_on_release_over_the_same_button`, `a_grid_button_fires_on_release_not_press` |
-| HUD layout at 1280 by 760, minimap clicks, tooltips, top bar items | the tests in `gc_ui/src/hud.rs` |
-| Every menu screen has its banner, Back button and hint; host, join and surrender flows | the 53 tests in `menu.rs`, driven by a small harness that clicks buttons by their text |
+| HUD layout at 1280 by 760, minimap clicks, tooltips, top bar items | the tests in `gc_ui/src/hud/tests.rs` |
+| Every menu screen has its banner, Back button and hint; host, join and surrender flows | the 53 tests in `menu/tests.rs`, driven by a small harness that clicks buttons by their text |
 | Text stays inside its panel | tests in `guide.rs`, `post_game.rs`, `placer.rs`, `settings.rs`, `coach.rs`, `person_hud.rs` |
 | Settings survive a bad file, an old file and hand edits | `settings.rs` tests |
 | Guide text covers every building and unit, and its numbers match | `guide_data.rs` and `mechanics_data.rs` tests |
 | News wording | tests in each system's `_ui` or `_marks` file |
 | Tutorial steps and hint timing | `coach.rs` tests |
-| Quad limit | the large-map test in `gc_ui/src/hud.rs` (40 cards, far under half the limit), `six_players_over_a_long_match_stay_under_the_quad_limit` (the report only) |
+| Quad limit | the large-map test in `gc_ui/src/hud/tests.rs` (40 cards, far under half the limit), `six_players_over_a_long_match_stay_under_the_quad_limit` (the report only) |
 
 Not guarded by any test: a full late-game HUD against the quad limit, key text against the key handler outside the grid, contrast, `run_hud` itself, and anything in `parley.rs` in `gc_game`.
 

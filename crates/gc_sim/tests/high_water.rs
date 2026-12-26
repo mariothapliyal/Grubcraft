@@ -3,10 +3,14 @@
 //! line, and every water rule reads that level: wading, the ground rain
 //! soaks, and the routes round deep water.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::terrain::HEIGHT_UNITS;
 use gc_sim::{Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, World};
+
+use common::tile;
 
 const MAP: u32 = 64;
 const TILE: u16 = HEIGHT_UNITS as u16;
@@ -71,10 +75,6 @@ fn world(heights: &[u16], levels: &[u16]) -> World {
     })
 }
 
-fn tile(n: i32) -> Fx {
-    Fx::from_int(n) + Fx::HALF
-}
-
 fn at(y: u32) -> FxVec2 {
     FxVec2::new(tile(32), tile(y as i32))
 }
@@ -101,15 +101,7 @@ fn highland_water_is_wet_at_its_own_level() {
 }
 
 fn spawn(w: &mut World, y: i32) -> RegimentHandle {
-    w.tick(&[PlayerCommand {
-        player: 0,
-        command: Command::SpawnRegiment {
-            unit: SPEARS,
-            position: FxVec2::new(tile(32), tile(y)),
-            facing: NORTH,
-        },
-    }]);
-    w.regiments.iter().last().unwrap().handle
+    common::spawn_at(w, 0, SPEARS, FxVec2::new(tile(32), tile(y)), NORTH)
 }
 
 /// How far spearmen march north in two seconds from row `y`.

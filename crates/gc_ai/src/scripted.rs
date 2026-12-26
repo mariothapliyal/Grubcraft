@@ -25,10 +25,6 @@ impl ChargeBot {
         }
     }
 
-    pub fn party(&self) -> PlayerId {
-        self.party
-    }
-
     /// Append this tick's orders to `out`.
     pub fn tick(&mut self, view: &Perception, out: &mut Vec<PlayerCommand>) {
         if !view.tick.is_multiple_of(EVERY) {
