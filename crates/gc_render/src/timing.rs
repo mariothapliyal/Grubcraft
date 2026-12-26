@@ -15,8 +15,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Timestamps a frame may write: two a pass, and the world pass's splits.
 const MAX_QUERIES: u32 = 36;
-/// Frames in flight whose timestamps can wait to be read.
-const RING: usize = 4;
+/// Frames in flight whose timestamps can wait to be read: more than there
+/// ever are, or frames would go untimed.
+const RING: usize = 6;
 
 /// One measured part of a frame: a pass, or part of the world pass.
 #[derive(Clone, Copy, Debug)]
@@ -33,7 +34,7 @@ struct Slot {
     /// The `reset` count when the frame was copied in: a frame from before
     /// the last reset is not added.
     epoch: u32,
-    /// Which frame that was, counted from the first timed.
+    /// Which frame that was (see [`GpuTimer::frame`]).
     frame: u64,
     /// Where the slot is: `FREE` to `COPIED` to `MAPPING` to `READY` (or
     /// straight back to `FREE` if the read failed) and back.
@@ -66,9 +67,11 @@ pub(crate) struct GpuTimer {
     /// ring, or timing is off).
     on: bool,
     totals: Totals,
-    /// Frames timed so far.
+    /// Counts the frames, timed or not; a stretch with timing off counts as
+    /// one.
     frame: u64,
-    /// The timestamp at which the last frame read was done.
+    /// The last frame read, and the timestamp at which it was done.
+    last: u64,
     done: u64,
     /// How many times the averages have been reset.
     epoch: u32,
@@ -149,13 +152,21 @@ impl GpuTimer {
             on: false,
             totals: Totals::default(),
             frame: 0,
+            last: 0,
             done: 0,
             epoch: 0,
         })
     }
 
+    /// Timing is on again after some frames without.
+    pub fn start(&mut self) {
+        self.frame += 1;
+        self.reset();
+    }
+
     /// Start a frame's timings; nothing is written unless a slot is free.
     pub fn begin(&mut self) {
+        self.frame += 1;
         self.sections.clear();
         self.next = 0;
         self.open = None;
@@ -250,7 +261,6 @@ impl GpuTimer {
         std::mem::swap(&mut slot.sections, &mut self.sections);
         self.sections.clear();
         slot.epoch = self.epoch;
-        self.frame += 1;
         slot.frame = self.frame;
         slot.state.store(COPIED, Ordering::Release);
     }
@@ -273,14 +283,17 @@ impl GpuTimer {
         // Run the callbacks of any reads the GPU has finished; never wait.
         let _ = device.poll(wgpu::PollType::Poll);
         // In the order they were drawn: a frame's time begins when the one
-        // before it was done.
+        // before it was done. (Where that one was not timed, this one is not
+        // counted: it may have waited for it.)
         self.slots.sort_unstable_by_key(|s| s.frame);
         for slot in &mut self.slots {
             if slot.state.load(Ordering::Acquire) == READY {
                 if let Ok(data) = slot.buffer.slice(..).get_mapped_range() {
                     let ticks: &[u64] = bytemuck::cast_slice(&data);
                     let busy = busy(&slot.sections, ticks, &mut self.done);
-                    if slot.epoch == self.epoch {
+                    let follows = slot.frame == self.last + 1;
+                    self.last = slot.frame;
+                    if follows && slot.epoch == self.epoch {
                         self.totals.busy += busy as f64 * self.period / 1e6;
                         self.totals.add(&slot.sections, ticks, self.period);
                     }
