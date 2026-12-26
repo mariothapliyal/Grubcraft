@@ -33,6 +33,18 @@ const JOB_BYTES: u64 = 32;
 /// of four floats a bone, for more bones than any model has.
 const PALETTE_BYTES: u64 = 64 * 48;
 
+/// A family, and the threads of the skinning pass that pose figures of it: the
+/// first, and one past the last.
+pub(crate) type Turn = (u32, [u32; 2]);
+
+/// Add `threads`, the next ones of the pass, which are `family`'s.
+pub(crate) fn add_turn(turns: &mut Vec<Turn>, family: u32, threads: [u32; 2]) {
+    match turns.last_mut() {
+        Some((last, [_, to])) if *last == family => *to = threads[1],
+        _ => turns.push((family, threads)),
+    }
+}
+
 /// The kept meshes on the GPU, and what makes them: the posing pass over one
 /// figure a mesh, then `cs_skin_still`.
 pub(crate) struct StillGpu {
@@ -55,7 +67,7 @@ pub(crate) struct StillGpu {
     /// This frame's figures and jobs.
     figures: Vec<SoldierInstance>,
     planned: Vec<[u32; 8]>,
-    threads: u32,
+    turns: Vec<Turn>,
 }
 
 impl StillGpu {
@@ -119,7 +131,7 @@ impl StillGpu {
             groups,
             figures: Vec::with_capacity(MAKES_A_FRAME),
             planned: Vec::with_capacity(MAKES_A_FRAME),
-            threads: 0,
+            turns: Vec::with_capacity(MAKES_A_FRAME),
         }
     }
 
@@ -137,28 +149,34 @@ impl StillGpu {
         self.cache.begin();
         self.figures.clear();
         self.planned.clear();
-        self.threads = 0;
+        self.turns.clear();
     }
 
-    /// Meshes this frame makes, and the vertices they have.
+    /// Meshes this frame makes.
     pub fn made(&self) -> usize {
         self.planned.len()
     }
 
+    /// The vertices they have.
     pub fn threads(&self) -> u32 {
-        self.threads
+        self.turns.last().map_or(0, |(_, [_, to])| *to)
     }
 
-    /// Keep the mesh `key`, a figure at `level` of a model with `bones` and
-    /// the fit at `fit`, made this frame: false when there is no room.
-    pub fn make(&mut self, key: Key, level: Level, bones: u32, fit: u32) -> bool {
+    /// Which of those are of which family.
+    pub fn turns(&self) -> &[Turn] {
+        &self.turns
+    }
+
+    /// Keep the mesh `key`, a figure at `level` of a model of `family` with
+    /// `bones` and the fit at `fit`, made this frame: false when there is no room.
+    pub fn make(&mut self, key: Key, (family, level): (u32, Level), bones: u32, fit: u32) -> bool {
         if self.planned.len() >= MAKES_A_FRAME || u64::from(bones) * 48 > PALETTE_BYTES {
             return false;
         }
         let Some(at) = self.cache.insert(key, level.len) else {
             return false;
         };
-        let k = self.planned.len() as u32;
+        let (k, from) = (self.planned.len() as u32, self.threads());
         self.figures.push(SoldierInstance {
             // The pose does not read the place: it carries where the mesh
             // goes.
@@ -174,20 +192,19 @@ impl StillGpu {
             k,
             level.first,
             level.len,
-            self.threads,
+            from,
             (u64::from(k) * PALETTE_BYTES / 48) as u32,
             bones,
             fit,
             k,
         ]);
-        self.threads += level.len;
+        add_turn(&mut self.turns, family, [from, from + level.len]);
         true
     }
 
     /// Once the frame's meshes are chosen: room for all that is kept, and
-    /// this frame's jobs uploaded (`split` as `Jobs::count.z`). True when the
-    /// buffers were replaced, so that [`StillGpu::rebind`] is due.
-    pub fn finish(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, split: u32) -> bool {
+    /// this frame's jobs uploaded. True when the buffers were replaced, so that [`StillGpu::rebind`] is due.
+    pub fn finish(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
         let need = self.cache.capacity();
         let grown = need > self.held;
         if grown {
@@ -201,12 +218,8 @@ impl StillGpu {
             self.held = need;
         }
         if !self.planned.is_empty() {
-            let header = [
-                self.planned.len() as u32,
-                self.threads,
-                split,
-                self.planned.len() as u32,
-            ];
+            let made = self.planned.len() as u32;
+            let header = [made, made, 0, 0];
             queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.figures));
             queue.write_buffer(&self.jobs, 0, bytemuck::bytes_of(&header));
             queue.write_buffer(&self.jobs, 16, bytemuck::cast_slice(&self.planned));
@@ -308,4 +321,19 @@ fn kept_buffers(device: &wgpu::Device, vertices: u32) -> (wgpu::Buffer, wgpu::Bu
         })
     };
     (make("kept positions"), make("kept normals"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_family_takes_one_turn_for_all_that_is_posed_of_it_together() {
+        let mut turns = Vec::new();
+        for (family, to) in [(3, 10), (3, 14), (5, 20), (3, 21)] {
+            let from = turns.last().map_or(0, |&(_, [_, to]): &Turn| to);
+            add_turn(&mut turns, family, [from, to]);
+        }
+        assert_eq!(turns, [(3, [0, 14]), (5, [14, 20]), (3, [20, 21])]);
+    }
 }

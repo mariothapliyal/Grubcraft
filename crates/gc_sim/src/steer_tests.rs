@@ -1205,15 +1205,10 @@ fn two_identical_runs_of_a_scripted_fight_hash_equal() {
 }
 
 #[test]
-fn a_copy_of_the_world_carries_the_steering_table() {
+fn the_steering_table_goes_with_the_hero() {
     let (mut w, hero, _) = duel(3);
     assert!(tick(&mut w, 0, steer(hero, EAST, NORTH, Gait::Walk, 4)));
-    let copy = w.fork_region(FxVec2::from_ints(60, 60), gc_fixed::Fx::from_int(500));
-    assert_eq!(
-        copy.steering.get(&copy.regiments, slot(&w, hero)),
-        w.steering.get(&w.regiments, slot(&w, hero))
-    );
-    // The table is gone with the hero.
+    assert!(!w.steering.is_empty());
     assert!(tick(&mut w, 0, Command::RemoveRegiment { regiment: hero }));
     w.tick(&[]);
     assert!(w.steering.is_empty());

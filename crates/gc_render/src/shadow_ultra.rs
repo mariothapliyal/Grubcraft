@@ -136,6 +136,39 @@ mod tests {
         }
     }
 
+    /// The spirals' points are written out in the shader, so that no pixel
+    /// works out a sine.
+    #[test]
+    fn the_spirals_are_the_sunflowers() {
+        let points = |name: &str| -> Vec<[f32; 2]> {
+            let text = ultra();
+            let table = text.split(&format!("const {name} = ")).nth(1);
+            let table = table.expect("the table").split(");\n").next().unwrap();
+            let point = |l: &str| {
+                let l = l.trim().strip_prefix("vec2<f32>(")?;
+                let (x, y) = l.trim_end_matches("),").split_once(", ")?;
+                Some([x.parse().ok()?, y.parse().ok()?])
+            };
+            table.lines().filter_map(point).collect()
+        };
+        let spiral = |n: u8| -> Vec<[f32; 2]> {
+            let at = |i: u8| {
+                let a = f32::from(i) * 2.399_963_2;
+                let far = ((f32::from(i) + 0.5) / f32::from(n)).sqrt();
+                [a.cos() * far, a.sin() * far]
+            };
+            (0..n).map(at).collect()
+        };
+        let near = |a: &[[f32; 2]], b: &[[f32; 2]]| {
+            let pairs = a.as_flattened().iter().zip(b.as_flattened());
+            a.len() == b.len() && pairs.into_iter().all(|(a, b)| (a - b).abs() < 1e-6)
+        };
+        let blockers = points("SPIRAL_1_6");
+        assert_eq!(blockers[0], [0.0; 2]);
+        assert!(near(&blockers[1..], &spiral(6)));
+        assert!(near(&points("SPIRAL_12"), &spiral(12)));
+    }
+
     #[test]
     fn the_shaders_blend_and_clamp_as_the_rust_mirrors_do() {
         use crate::shadows::{BLOCKER_REACH, NEAR_BLEND, PENUMBRA_MAX, PENUMBRA_MIN};

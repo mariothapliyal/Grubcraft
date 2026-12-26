@@ -3,18 +3,23 @@
 //! regiments beside its target and never comes down close, and each
 //! faction's tower does its own thing to what it hits.
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::nav::CELLS_PER_TILE;
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, Quirk, Role, TowerAttack, TowerShot};
 use gc_sim::towers::{
     ACID_POOL_TICKS, BLAST_MIN_RANGE, COLLECT_GRUB, DRAG_TILES, RAISE_AT, RAISED_TICKS,
 };
 use gc_sim::{
-    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, PlayerCommand,
-    RegimentHandle, Shooter, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, RegimentHandle,
+    Shooter, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::conquest::spawn;
+use common::{order, put_up};
 
 /// Spears: 24 soldiers of 10 hit points, 8 files (3 ranks).
 const SPEARS: u16 = 0;
@@ -165,47 +170,6 @@ fn conquest() -> World {
         ..ConquestSetup::default()
     }));
     w
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        }
-    ));
-    let s = w.structures().unwrap();
-    s.iter()
-        .find(|v| v.tile == (i32::from(x), i32::from(y)))
-        .unwrap()
-        .handle
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
 }
 
 fn models(w: &World, h: RegimentHandle) -> u16 {

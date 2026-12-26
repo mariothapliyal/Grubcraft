@@ -1093,6 +1093,30 @@ impl Looks {
             .map(move |(at, facing)| (at, facing, floor - ground(at.x, at.y)))
     }
 
+    /// Every model `building` is ever drawn with, its kit's told by what
+    /// numbers the kit holds.
+    #[cfg(test)]
+    pub(crate) fn all_of(&self, building: BuildingId) -> Vec<usize> {
+        let b = usize::from(building);
+        let kits = format!(
+            "{:?} {:?} {:?} {:?} {:?}",
+            self.bridge_kits[b],
+            self.dam_kits[b],
+            self.wall_kits[b],
+            self.ramp_kits[b],
+            self.ditch_kits[b]
+        );
+        let numbers = kits.split(|c: char| !(c.is_ascii_digit() || c == '.'));
+        (self.stages[b]
+            .iter()
+            .chain(&self.hurt[b])
+            .flatten()
+            .copied())
+        .chain(self.leaves[b].map(|l| l.model))
+        .chain(numbers.filter_map(|n| n.parse().ok()))
+        .collect()
+    }
+
     /// The worker model of a building type's faction, if it has one.
     pub fn worker_of(&self, building: BuildingId) -> Option<usize> {
         *self.crews.get(self.place(building))?
@@ -4231,15 +4255,13 @@ mod tests {
                 || ["Grubfolk ", "Haystack", "Market Stall", "Wattle Fence"]
                     .iter()
                     .any(|p| n.starts_with(p))
-                // Small things `props` draws none of yet (a plain chip, the
-                // other shots, the Ancestors' standard, torches), and sites
-                // as marks.
+                // Small things `props` draws none of yet: a plain chip, the
+                // other shots, the Ancestors' standard and the torches. (The
+                // Bloodseep is a landmark.)
                 || ["Chips", "Standard Ancestors"].contains(&n)
-                || [
-                    "Shots ", "Torch", "Beacon", "Bloodseep", "Hidden Way Hut", "Holding",
-                ]
-                .iter()
-                .any(|p| n.starts_with(p))
+                || ["Shots ", "Torch", "Bloodseep"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
         };
         let lost: Vec<&str> = (models.models.iter().enumerate())
             .filter(|(m, r)| r.is_still() && !dressed.contains(m))

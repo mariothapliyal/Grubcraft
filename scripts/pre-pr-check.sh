@@ -78,25 +78,14 @@ run cargo clippy -p gc_game --all-targets --features dev -- -D warnings
 
 if grep -qE '^(assets|assets-src|tools/gc_artbake|tools/gc_scenebake|tools/gc_sfx|crates/gc_assets|crates/gc_audio)/' <<<"$changed"; then
   step "Packs match their manifests"
-  run cargo run -q --release -p gc_artbake -- --check
   run cargo run -q --release -p gc_scenebake -- --check
   run cargo run -q --release -p gc_artbake -- --detail --check
   run cargo run -q --release -p gc_artbake -- --terrain --check
   run cargo run -q --release -p gc_artbake -- --scenery-ultra --check
   run cargo run -q --release -p gc_artbake -- --detail-ultra --check
-  for config in assets-src/buildings/*.ron; do
-    faction=$(basename "$config" .ron)
-    run cargo run -q --release -p gc_artbake -- --config "$config" --out "assets/buildings/$faction.pak" --check
-  done
   run cargo run -q --release -p gc_sfx -- --check
 else
   step "Packs: skipped (no art, sound or bake tool changes)"
-fi
-
-# The portraits are drawn from the model packs and named by the rosters.
-if grep -qE '^(assets|data|tools/gc_artbake|tools/gc_bake|crates/gc_assets)/' <<<"$changed"; then
-  step "Portraits match the models and rosters"
-  run cargo run -q --release -p gc_artbake -- --portraits --check
 fi
 
 step "Art files (assets/art.list)"

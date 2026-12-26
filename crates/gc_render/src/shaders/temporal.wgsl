@@ -120,6 +120,30 @@ fn uncovered(was: vec2<f32>, man: bool) -> bool {
     return true;
 }
 
+// Whether a drawn colour is one: not none, nor endless.
+fn is_whole(c: vec3<f32>) -> bool {
+    return !(any(c != c) || any(abs(c) > vec3<f32>(1e6)));
+}
+
+// The 3 x 3 samples round `at`, smoothed. Only where there is no past, so
+// they are read again there and not weighed at every pixel.
+fn softly(at: vec2<f32>, mid: vec2<i32>, last: vec2<i32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    var weight = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let texel = mid + vec2<i32>(x, y);
+            let c = textureLoad(drawn, clamp(texel, vec2<i32>(0), last), 0).rgb;
+            let s = squeeze(select(vec3<f32>(0.0), max(c, vec3<f32>(0.0)), is_whole(c)));
+            let d = vec2<f32>(texel) + 0.5 - at;
+            let w = exp(-0.9 * dot(d, d));
+            sum += s * w;
+            weight += w;
+        }
+    }
+    return sum / weight;
+}
+
 @fragment
 fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     let last = vec2<i32>(t.size.xy) - 1;
@@ -128,8 +152,6 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     let mid = vec2<i32>(floor(at));
     var sum = vec3<f32>(0.0);
     var weight = 0.0;
-    var soft = vec3<f32>(0.0);
-    var soft_weight = 0.0;
     var mean = vec3<f32>(0.0);
     var square = vec3<f32>(0.0);
     var nearest = 1.0;
@@ -141,22 +163,17 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
             let texel = mid + vec2<i32>(x, y);
             let held = clamp(texel, vec2<i32>(0), last);
             let taken = textureLoad(drawn, held, 0);
-            var c = taken.rgb;
-            if any(c != c) || any(abs(c) > vec3<f32>(1e6)) {
-                c = vec3<f32>(0.0);
-            } else {
+            let whole = is_whole(taken.rgb);
+            if whole {
                 // Their mark in the alpha (`MARKS` in particles.rs).
                 clouds = max(clouds, max(taken.a - 1.0, (1.0 - taken.a) * 64.0));
             }
-            let s = squeeze(max(c, vec3<f32>(0.0)));
+            let s = squeeze(select(vec3<f32>(0.0), max(taken.rgb, vec3<f32>(0.0)), whole));
             let d = vec2<f32>(texel) + 0.5 - at;
             let far = dot(d, d);
             let w = exp(-2.3 * far);
             sum += s * w;
             weight += w;
-            let v = exp(-0.9 * far);
-            soft += s * v;
-            soft_weight += v;
             mean += s;
             square += s * s;
             off = min(off, far);
@@ -189,7 +206,7 @@ fn fs_temporal(in: Fullscreen) -> @location(0) vec4<f32> {
     }
     if t.jitter.z > 0.5 || then.w <= 0.0 || any(was < vec2<f32>(0.0)) || any(was > vec2<f32>(1.0)) || uncovered(was, man) {
         // Nothing to go by but this frame: smoothed, or its samples show.
-        return vec4<f32>(unsqueeze(soft / soft_weight), knows);
+        return vec4<f32>(unsqueeze(softly(at, mid, last)), knows);
     }
     let moving = clamp(length((was - in.uv) * t.size.zw) * 2.0, 0.0, 1.0);
     let before = past_at(was);

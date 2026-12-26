@@ -645,17 +645,6 @@ impl Steering {
             r.hash_into(h);
         }
     }
-
-    /// The records of the heroes `keep` names (by slot), for a copy of the
-    /// world holding only some of its regiments.
-    pub(crate) fn fork(&self, keep: impl Fn(usize) -> bool) -> Steering {
-        Steering {
-            list: (self.list.iter())
-                .filter(|r| keep(r.regiment.index as usize))
-                .copied()
-                .collect(),
-        }
-    }
 }
 
 /// How far a dodge steps each tick (2.5 tiles over [`DODGE_TICKS`]).

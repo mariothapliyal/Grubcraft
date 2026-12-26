@@ -1,14 +1,12 @@
-//! The manifest written beside `models.pak`, and the check CI runs on it.
+//! The manifest written beside a model pack, and the check of it.
 //!
-//! The manifest records the baker and model schema versions, a hash of
-//! `models.ron`, a hash of every source file and a hash of the pack. The
-//! check cannot re-bake: most sources are `shared:` files that only live in
-//! the project's shared folder. So it hashes what the repository holds (the
-//! `repo:` sources, `models.ron` and the pack) and fails when any of them no
-//! longer matches the manifest. A `shared:` source is hashed too, and
+//! The manifest records the baker and model schema versions, a hash of the
+//! config, a hash of every source file and a hash of the pack. The check does
+//! not bake again: it hashes the pack, the config and the sources, and fails
+//! when any of them no longer matches the manifest. A `shared:` source is
 //! marked in the manifest as not in the repo; it is only compared when the
 //! file is found under `--shared` (on a machine that has the folder), and
-//! otherwise reported as not checked. Only the files `models.ron` names are
+//! otherwise reported as not checked. Only the files the config names are
 //! hashed, not the `.bin` or images a `.gltf` file points to.
 
 use std::collections::BTreeMap;
@@ -152,16 +150,15 @@ pub fn write(
     for (albedo, side) in listed_sides(config) {
         m.set(&side_key(albedo), &side);
     }
-    let header = "Written by `cargo run -p gc_artbake --release` beside models.pak and checked by\n\
-        `cargo run -p gc_artbake -- --check` in CI. Do not edit by hand.\n\
-        Hashes are XXH3-128. Sources marked \"not in the repo\" live in the project's\n\
-        shared folder; CI cannot check them, so a change to one shows only in a re-bake.";
+    let header = "Written by `cargo run -p gc_artbake --release` beside the pack and checked by the\n\
+        same with `--check`. Do not edit by hand. Hashes are XXH3-128. Sources marked\n\
+        \"not in the repo\" live in the project's shared folder.";
     let path = manifest_path(&opts.out);
     std::fs::write(&path, m.render(header)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Compare the committed pack with its manifest, `models.ron` and the
-/// sources the repository holds.
+/// Compare the pack with its manifest, its config and the sources that are
+/// there.
 pub fn check(opts: &Options) -> Result<(), String> {
     let path = manifest_path(&opts.out);
     let text = std::fs::read_to_string(&path).map_err(|e| {
@@ -183,7 +180,7 @@ pub fn check(opts: &Options) -> Result<(), String> {
         format!("gc_artbake {BAKER_VERSION}"),
         MODEL_SCHEMA,
     );
-    stale.expect("models.ron hash", "config", config_hash(&config_text));
+    stale.expect("config hash", "config", config_hash(&config_text));
 
     for (albedo, side) in listed_sides(&config) {
         let what = format!("the side of {albedo}");
@@ -240,7 +237,7 @@ pub fn check(opts: &Options) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{} is stale:\n  {}\nRe-bake with `cargo run -p gc_artbake --release -- --config {} --out {}` (it needs the shared sources) and commit the pack and its manifest together.",
+        "{} is stale:\n  {}\nRe-bake with `cargo run -p gc_artbake --release -- --config {} --out {}` (it needs the shared sources).",
         opts.out.display(),
         stale.found.join("\n  "),
         opts.config.display(),

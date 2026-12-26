@@ -1,5 +1,7 @@
 //! Friends standing at ease in the way of a march step aside and back.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
@@ -22,15 +24,7 @@ fn world() -> World {
 }
 
 fn spawn(w: &mut World, at: (i32, i32), facing: Angle) -> RegimentHandle {
-    w.tick(&[PlayerCommand {
-        player: 0,
-        command: Command::SpawnRegiment {
-            unit: 0,
-            position: FxVec2::from_ints(at.0, at.1),
-            facing,
-        },
-    }]);
-    w.regiments.iter().last().unwrap().handle
+    common::spawn(w, 0, 0, at.0, at.1, facing)
 }
 
 struct Crossing {

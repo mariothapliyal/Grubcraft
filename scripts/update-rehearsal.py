@@ -186,10 +186,15 @@ def run():
 
     def update():
         began = time.time()
-        done = subprocess.run([game, "--update"], env=env, capture_output=True, text=True, timeout=900)
-        print(done.stdout + done.stderr)
+        # Into a file, not a pipe: on Windows the new copy holds the output
+        # open for as long as it plays.
+        said = play / "said.txt"
+        with open(said, "wb") as out:
+            done = subprocess.run([game, "--update"], env=env, stdout=out, stderr=out, timeout=900)
+        said = said.read_text(errors="replace")
+        print(said)
         print(f"--update took {time.time() - began:.0f} s and ended with {done.returncode}")
-        return done.returncode, done.stderr
+        return done.returncode, said
 
     gone = sorted(art.glob("*.zst"), key=lambda f: f.stat().st_size)[:2]
     for file in gone:

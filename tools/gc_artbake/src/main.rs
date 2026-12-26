@@ -1,7 +1,7 @@
 //! Grubcraft art baker: turns rigged, animated glTF characters into the
-//! soldier model pack (`assets/models.pak`) the game embeds.
+//! model packs the game loads (docs/52-model-deliveries.md).
 //!
-//! Each model is listed in `assets-src/models.ron`: its glTF file, the unit
+//! Each model of a pack is listed in the file `--config` names: its glTF file, the unit
 //! type it dresses, its height, which colours take the team colour, and which
 //! of its animations play as idle, walk, attack and so on. For each model the
 //! baker:
@@ -18,26 +18,21 @@
 //!
 //! Raw files from some packs (Quaternius) may not be redistributed, so they
 //! live in the project's shared folder, not the repository; only the baked
-//! pack is committed (docs/16-art-sourcing.md).
+//! packs are published (docs/16-art-sourcing.md).
 //!
-//! Next to the pack the baker writes `models.manifest`: the baker and model
-//! schema versions, hashes of `models.ron`, of every source and of the pack.
-//! `--check` compares the committed pack with that manifest and the sources
-//! the repository holds, so CI notices a pack that no longer matches
-//! (`manifest.rs`).
+//! Next to the pack the baker writes its `.manifest`: the baker and model
+//! schema versions, hashes of the `--config` file, of every source and of the
+//! pack. `--check` compares the pack with that manifest and the sources that
+//! are there (`manifest.rs`).
 //!
-//! Usage: gc_artbake [--config assets-src/models.ron] [--shared DIR]
-//!                   [--out assets/models.pak] [--report | --check]
-//!        gc_artbake --portraits [--check]  (the interface's pictures of units and buildings)
+//! Usage: gc_artbake --config FILE --out FILE [--shared DIR] [--report | --check]
 //!        gc_artbake --detail [--out assets/detail.pak] [--check]  (the shared detail textures)
-//!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes and unit class maps)
+//!        gc_artbake --detail-ultra [--shared DIR] [--out assets/detail-ultra.pak] [--check]  (the Ultra detail classes)
 //!        gc_artbake --effects [--shared DIR] [--out FILE]  (the battle effects' picture sheets)
 //!        gc_artbake --terrain [--shared DIR] [--out assets/terrain-ultra.pak] [--check]  (the Ultra ground)
 //!        gc_artbake --scenery-ultra [--shared DIR] [--out assets/scenery-ultra.pak] [--check]  (Ultra rock and bark kits)
 //!        gc_artbake --faction-ground [--shared DIR] [--out assets/revamp/faction-ground/faction-ground.pak] [--check]  (the ground of each faction's land)
 //!        gc_artbake --check-model DIR [--kind KIND] [--like NAME] [--triangles A,B,C,D]  (is a delivered model fit to bake?)
-//! A skinned model's levels 2 and 3 are small vertex coloured meshes
-//! (`coarse.rs`) where such a mesh's picture stays close to level 1's.
 //! `--table` prints the triangles and vertices of every model and level of
 //! `--out`.
 //! `--report` prints each model's most common colours, for choosing team colours.
@@ -45,7 +40,6 @@
 
 mod budget;
 mod check;
-mod coarse;
 #[cfg(test)]
 mod deliveries;
 mod detail;
@@ -53,7 +47,7 @@ mod detail_ultra;
 mod effects;
 mod gather;
 mod manifest;
-mod portraits;
+mod packs;
 mod rig;
 mod ship;
 mod sizes;
@@ -419,27 +413,24 @@ struct Options {
     detail_ultra: bool,
     /// The battle effects' sheets (`--effects`).
     effects: bool,
-    /// Draw or check the interface's portraits (`--portraits`).
-    portraits: bool,
     /// Print the pack's size by level (`--table`).
     table: bool,
 }
 
 impl Options {
-    /// To bake the soldiers' pack of the repository at `root`.
+    /// For the repository at `root`, with no `config` or `out` yet.
     fn new(root: &Path) -> Options {
         Options {
-            config: root.join("assets-src/models.ron"),
+            config: PathBuf::new(),
             shared: PathBuf::from("/mnt/project-files/assets-src"),
             repo_src: root.join("assets-src"),
-            out: root.join("assets/models.pak"),
+            out: PathBuf::new(),
             report: false,
             check: false,
             detail: false,
             ground: None,
             detail_ultra: false,
             effects: false,
-            portraits: false,
             table: false,
         }
     }
@@ -479,10 +470,6 @@ fn main() {
             }
             "--check" => {
                 opts.check = true;
-                continue;
-            }
-            "--portraits" => {
-                opts.portraits = true;
                 continue;
             }
             "--detail" => {
@@ -536,9 +523,6 @@ fn main() {
         opts.out = root.join(detail_ultra::DEFAULT_OUT);
     }
     let detail_dir = opts.repo_src.join("detail");
-    if opts.portraits && !out_given {
-        opts.out = root.join("assets/portraits.png");
-    }
     let result = if let Some(packs) = packs {
         if !out_given {
             usage();
@@ -547,11 +531,10 @@ fn main() {
     } else if !ask.dirs.is_empty() {
         check::run(&ask, &root, &opts)
     } else if opts.table {
+        if !out_given {
+            usage();
+        }
         table::print(&opts.out)
-    } else if opts.portraits && opts.check {
-        portraits::check(&root, &opts.out)
-    } else if opts.portraits {
-        portraits::run(&root, &opts.out)
     } else if opts.effects && opts.check {
         Err("--effects has no --check: the sheets are not in the repository".into())
     } else if opts.effects {
@@ -571,6 +554,8 @@ fn main() {
         detail::check(&detail_dir, &opts.out)
     } else if opts.detail {
         detail::run(&detail_dir, &opts.out)
+    } else if !out_given || opts.config.as_os_str().is_empty() {
+        usage();
     } else if opts.check {
         manifest::check(&opts)
     } else {
@@ -584,7 +569,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: gc_artbake [--config FILE] [--shared DIR] [--out FILE] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --effects [--shared DIR] [--out FILE]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --faction-ground [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --portraits [--out FILE] [--check]\n       gc_artbake --ship FOLDER --out FOLDER\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
+        "usage: gc_artbake --config FILE --out FILE [--shared DIR] [--report | --check]\n       gc_artbake --detail [--out FILE] [--check]\n       gc_artbake --effects [--shared DIR] [--out FILE]\n       gc_artbake --terrain [--shared DIR] [--out FILE] [--check]\n       gc_artbake --scenery-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --faction-ground [--shared DIR] [--out FILE] [--check]\n       gc_artbake --detail-ultra [--shared DIR] [--out FILE] [--check]\n       gc_artbake --ship FOLDER --out FOLDER\n       gc_artbake --check-model DIR [--check-model DIR ...] [--kind KIND] [--like NAME] [--triangles A,B,C,D]"
     );
     std::process::exit(2);
 }
@@ -598,7 +583,6 @@ fn run(opts: &Options, assets: &Path) -> Result<(), String> {
     sizes::set_heights(&mut config, opts)?;
     budget::check(assets, &opts.out, &config)?;
     let (bytes, tables) = bake_pack(&config, opts)?;
-    budget::warn_of_size(bytes.len());
     if let Some(dir) = opts.out.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -660,12 +644,6 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             })
             .collect::<Result<Vec<_>, String>>()
             .map_err(|e| format!("{}: {e}", m.name))?;
-        let maps = match &m.textures {
-            Some(t) if !m.made_lods => {
-                Some(coarse::Maps::load(t, resolve).map_err(|e| format!("{}: {e}", m.name))?)
-            }
-            _ => None,
-        };
         bake_model(
             m,
             &path,
@@ -673,7 +651,6 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
             albedo.as_ref(),
             library.as_deref(),
             &sets,
-            maps.as_ref(),
         )
         .map_err(|e| format!("{} ({}): {e}", m.name, path.display()))
     };
@@ -717,7 +694,7 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
                     material
                 }
             };
-            for v in baked.verts.iter_mut().filter(|v| !v.is_coarse()) {
+            for v in &mut baked.verts {
                 v.material = material as u8 + 1;
             }
         }
@@ -729,7 +706,7 @@ fn bake_pack(config: &Config, opts: &Options) -> Result<(Vec<u8>, ModelTables), 
     let bytes = pack.finish();
     // The game turns soldier models off for a pack its loader rejects, so
     // load it here first.
-    portraits::with_models(&bytes, |_| Ok(()))
+    packs::with_models(&bytes, |_| Ok(()))
         .map_err(|e| format!("the baked pack does not load: {e}"))?;
     Ok((bytes, tables))
 }
@@ -1036,8 +1013,6 @@ fn bake_model(
     albedo: Option<&Image>,
     library: Option<&Path>,
     sets: &[(PathBuf, &[MoveConfig])],
-    // The painted maps the far levels take their colours from.
-    maps: Option<&coarse::Maps>,
 ) -> Result<BakedModel, String> {
     let mut bad: Vec<&String> = cfg
         .contacts
@@ -1273,36 +1248,6 @@ fn bake_model(
                 &simplify(finer, tris),
                 welded.len(),
             ));
-        }
-    }
-    if skinned && !cfg.made_lods {
-        let soldier = coarse::Subject {
-            name: &cfg.name,
-            height: cfg.height,
-            verts: &welded,
-            indices: &indices,
-            reference: &chain[1],
-            maps,
-        };
-        let fars = [
-            soldier.far_level(2, &chain[2])?,
-            soldier.far_level(3, &chain[3])?,
-        ];
-        for (lod, far) in (2..).zip(fars) {
-            let Some(far) = far else { continue };
-            let base = welded.len() as u32;
-            welded.extend(far.vertices);
-            let tris: Vec<u32> = far.triangles.iter().map(|&i| base + i).collect();
-            chain[lod] = meshopt::optimize_vertex_cache(&tris, welded.len());
-        }
-        // No level may have more triangles than the one before: a textured
-        // level 3 behind a smaller far level 2 draws level 2's mesh, and a
-        // far level bigger than a very small level 1 draws level 1's.
-        for lod in 2..LODS {
-            if chain[lod].len() > chain[lod - 1].len() {
-                let (near, far) = chain.split_at_mut(lod);
-                far[0].clone_from(&near[lod - 1]);
-            }
         }
     }
     // Keep only vertices a level of detail uses, in first-use order.
@@ -2271,14 +2216,7 @@ mod tests {
         let models = gc_assets::model::Models::from_pack(&pack).unwrap();
         let model = &models.models[0];
         assert_eq!(model.name(), cfg.name);
-        // A skinned model's far level is a small mesh in the far budgets, or
-        // the textured level.
-        let far = [2, 3].map(|l| {
-            let [parts, welded] =
-                [&coarse::AIMS, &coarse::WELD_AIMS].map(|a| a[l - 2][3].triangles);
-            cfg.lod_triangles[l].max(parts).max(welded)
-        });
-        for (lod, budget) in cfg.lod_triangles[..2].iter().chain(&far).enumerate() {
+        for (lod, budget) in cfg.lod_triangles.iter().enumerate() {
             let tris = model.lods[lod][1] as usize / 3;
             assert!(
                 tris > 0 && tris <= *budget,
@@ -2304,7 +2242,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (_, _, cfg) = bake_alien_bug();
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
-        let baked = bake_model(&cfg, &path, &[], None, None, &[], None).unwrap();
+        let baked = bake_model(&cfg, &path, &[], None, None, &[]).unwrap();
         let posed = baked
             .posed
             .as_ref()
@@ -2345,8 +2283,8 @@ mod tests {
         let path = root.join("assets-src/cc0/alien-bug-cdmir/alien-bug.glb");
         let (_, _, mut cfg) = bake_alien_bug();
         cfg.moves = ron::from_str(r#"[(anim: "Attack.001", act: "Parry")]"#).unwrap();
-        let own = bake_model(&cfg, &path, &[], None, None, &[], None).unwrap();
-        let from = bake_model(&cfg, &path, &[], None, Some(&path), &[], None).unwrap();
+        let own = bake_model(&cfg, &path, &[], None, None, &[]).unwrap();
+        let from = bake_model(&cfg, &path, &[], None, Some(&path), &[]).unwrap();
         let (own, from) = (own.posed.unwrap(), from.posed.unwrap());
         let (a, b) = (own.clips.last().unwrap(), from.clips.last().unwrap());
         assert_eq!(a.name, b.name);
@@ -2584,7 +2522,7 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        let baked = bake_model(&cfg, &path, &[], None, None, &[], None).unwrap();
+        let baked = bake_model(&cfg, &path, &[], None, None, &[]).unwrap();
         let mut t = ModelTables::default();
         let mut anim = rig::AnimBuilder::default();
         baked.append_to(&mut t, &mut anim, "Alien Bug").unwrap();
@@ -2620,9 +2558,7 @@ mod tests {
         }
 
         cfg.moves[0].act = "Somersault".into();
-        let err = bake_model(&cfg, &path, &[], None, None, &[], None)
-            .err()
-            .unwrap();
+        let err = bake_model(&cfg, &path, &[], None, None, &[]).err().unwrap();
         assert!(err.contains("unknown act"), "{err}");
     }
 

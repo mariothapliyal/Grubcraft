@@ -8,7 +8,7 @@ A six-player LAN real-time strategy game where Warcraft III's base-building meet
 
 ## Status
 
-*Updated 2026-12-22 from [the quick reference](docs/quick-reference.md) and [what is built](docs/codebase/game-as-built.md).* Conquest, Field Battle and Siege are playable, against friends and against the computer.
+*Updated 2026-12-26 from [the quick reference](docs/quick-reference.md) and [what is built](docs/codebase/game-as-built.md).* Conquest, Field Battle and Siege are playable, against friends and against the computer.
 
 - **Conquest** is the main mode: workers, buildings, three tiers, supply and upkeep, each faction's own economy (Clans Honor and Edicts, Brood larvae and root-veins, Choir chords and Resonance, Concord caravans), Brood evolutions, the Concord's Tithe and its contracts, heroes with levels and two abilities each, prisoners taken after battles, fog of war, and Annihilation and Titan's Heart victories. It plays on grown maps (Small, Medium or Large, up to six players) with rivers, fords, woods, villages and trails, or on Ribcage Pass and The Four Teeth.
 - **Field Battle**: a points budget and army builder in the lobby, 90 seconds of deployment, then the battle; the side left holding the field wins.
@@ -18,8 +18,9 @@ A six-player LAN real-time strategy game where Warcraft III's base-building meet
 - **Heroes:** three a faction, hired in Conquest or bought in a Field Battle, who level up, lead, cast two abilities, carry up to three items from cleared creep camps, and can be revived; take command of one to fight in first person and command the army from the field.
 - **Fortifications:** walls drawn along curves for every faction with three levels, gates and gatehouses, manned walls and ladders, towers that fire (plus Bolt and Blast towers with level 2s), stakes, barricades, hidden traps, drawn bridges with upgrades, dams that hold a reservoir back and can burst, and the Walled Town bonus.
 - **A living land:** creep camps of Titan-spawn that guard the map's riches, weather (on by default), night, seasons in Conquest, mud, woods that burn (and lightning that lights them), clearing land to build, rivers that rise and flood their banks, flash floods, currents, and logs and rafts that drift, snag fords and jam bridges.
-- **Learning:** the Guide, and a Learn menu with the First Harvest tutorial, hints and faction primers.
-- **Not built yet:** save games, the campaign (the world map and its battles), key rebinding, the Codex, and the rest listed in [the quick reference, section 8](docs/quick-reference.md#8-built-vs-not-yet-built).
+- **Learning:** the Guide (its Mechanics tab explains every shared rule), and a Learn menu with the First Harvest tutorial, hints and faction primers.
+- **Leaving and coming back:** an unfinished match can be gone on with, alone or with the friends who were in it, and every key can be moved in Settings, Controls.
+- **Not built yet:** the campaign (the world map and its battles), flying, and the rest listed in [the quick reference, section 8](docs/quick-reference.md#8-built-vs-not-yet-built).
 
 What's next is in the [restart plan](docs/29-restart-plan.md#progress) and the [roadmap](docs/13-roadmap.md). Start with the [design documents](docs/README.md); for "how do I do X in the game?", read the [player quick reference](docs/quick-reference.md).
 
@@ -70,7 +71,7 @@ To measure memory on your machine: `cargo run --release -p gc_game -- --frames 6
 | `crates/gc_ai` | Computer players for Field Battle and Conquest: battle tactics, difficulty levels, personalities and the Conquest minds; they read the sim and send ordinary commands |
 | `crates/gc_game` | The game application |
 | `tools/gc_bake` | Baker: compiles `data/*.ron` into the asset pack |
-| `tools/gc_artbake` | Art baker: rigged glTF soldiers and buildings into `assets/models.pak` |
+| `tools/gc_artbake` | Art baker: rigged glTF soldiers and buildings into the model packs |
 | `tools/gc_scenebake` | Scenery baker: trees, bushes, grass and rocks into `assets/scenery.pak` |
 | `tools/gc_sfx` | Sound generator: synthesises the effects and music loops, and layers the battle cries from recorded voices, into `assets/audio/sounds.gcsnd` |
 | `tools/gc_bench` | Headless benchmarks with budget gates |

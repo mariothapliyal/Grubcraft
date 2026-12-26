@@ -176,15 +176,10 @@ impl Audio {
 
     /// Play a sound. `gain` is 0..=1 (already reduced for distance), `pan` is
     /// -1 (left) to 1 (right), `priority` decides who is cut off when the 32
-    /// voices are all busy. Silent sounds are not sent.
-    pub fn play(&self, sound: SoundId, gain: f32, pan: f32, priority: u8) {
-        self.play_muffled(sound, gain, pan, priority, 0.0, 1.0, 0.0);
-    }
-
-    /// Like [`play`](Audio::play), with the highs taken off: `dull` is 0
-    /// (clear) to 1 (muffled), how distance changes a sound; `speed` plays
-    /// it faster (above 1) or slower, up to an octave either way; `delay`
-    /// holds it back that many seconds (up to 2.5).
+    /// voices are all busy. `dull` takes the highs off, 0 (clear) to 1
+    /// (muffled), how distance changes a sound; `speed` plays it faster
+    /// (above 1) or slower, up to an octave either way; `delay` holds it back
+    /// that many seconds (up to 2.5).
     #[allow(clippy::too_many_arguments)]
     pub fn play_muffled(
         &self,
@@ -259,10 +254,6 @@ impl Audio {
     /// The volume of a bus (0..=1): applies to sounds already playing too.
     pub fn set_bus_volume(&self, bus: Bus, volume: f32) {
         self.send(Command::BusVolume(bus, to_byte(volume)));
-    }
-
-    pub fn stop_effects(&self) {
-        self.send(Command::StopEffects);
     }
 
     /// Forget the sounds played with a delay that have not started yet.

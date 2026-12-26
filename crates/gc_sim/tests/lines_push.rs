@@ -2,6 +2,8 @@
 //! the exchange gives ground and the winners follow; a regiment with
 //! nowhere to go is pinned, falls into disorder and loses heart.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::combat::DISORDER_TICKS;
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
@@ -10,6 +12,8 @@ use gc_sim::terrain::HEIGHT_UNITS;
 use gc_sim::{
     Capacities, Command, Ground, Mass, MatchSetup, PlayerCommand, RegimentHandle, UnitStats, World,
 };
+
+use common::seconds;
 
 const SOUTH: Angle = Angle(0x4000);
 const MAP: u32 = 64;
@@ -118,20 +122,7 @@ fn world(behind: Behind) -> World {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: Fx, y: Fx, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::new(x, y),
-            facing,
-        },
-    }]);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn_at(w, player, unit, FxVec2::new(x, y), facing)
 }
 
 /// Two regiments face to face, in contact: `north` (player 1) faces south,
@@ -155,12 +146,6 @@ fn moved_south(w: &World, regiments: &[(RegimentHandle, FxVec2)]) -> Vec<f64> {
         .iter()
         .map(|&(h, from)| f64::from((at(w, h).y - from.y).raw()) / 65536.0)
         .collect()
-}
-
-fn seconds(w: &mut World, s: u32) {
-    for _ in 0..s * gc_sim::TICKS_PER_SECOND {
-        w.tick(&[]);
-    }
 }
 
 #[test]

@@ -189,6 +189,12 @@ impl<'a> Effects<'a> {
         })
     }
 
+    /// The sheets in the whole pack `bytes`, 16-byte aligned.
+    pub fn parse(bytes: &'a [u8]) -> Result<Effects<'a>, alloc::string::String> {
+        let pack = Pack::parse(bytes).map_err(|e| alloc::format!("effects pack: {e}"))?;
+        Effects::from_pack(&pack).map_err(|e| alloc::format!("{e}"))
+    }
+
     /// The pack's bytes.
     pub fn write(&self) -> Vec<u8> {
         let mut pack = crate::PackWriter::new();

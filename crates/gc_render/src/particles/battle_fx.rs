@@ -23,6 +23,7 @@ use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 use gc_assets::effects::{self, FRAMES, Kind, LARGE, SHEETS, SMALL, Shown};
+use gc_platform::logln;
 use glam::{Mat4, Vec2, Vec3};
 
 use crate::Tier;
@@ -116,10 +117,15 @@ pub(crate) struct Tally {
     pub covered: f32,
 }
 
+/// Reads the pack of the sheets (see [`effects::Effects`]), or nothing if it
+/// is not to be had any more.
+pub type ReadSheets = Box<dyn FnOnce() -> Option<Box<dyn AsRef<[u8]>>>>;
+
 #[derive(Default)]
 pub(crate) struct BattleFx {
-    /// The sheets, until High or Ultra first puts them on the GPU.
-    pack: Option<(effects::Effects<'static>, wgpu::BindGroupLayout)>,
+    /// Where the sheets are read, until High or Ultra first puts them on the
+    /// GPU. They are not held after that.
+    pack: Option<(ReadSheets, wgpu::BindGroupLayout)>,
     gpu: Option<Gpu>,
     tier: Option<Tier>,
     pending: Vec<Particle>,
@@ -183,17 +189,17 @@ fn ease(dt: f32) -> f32 {
 }
 
 impl BattleFx {
-    /// Keep `pack`'s sheets for when High or Ultra is drawn.
+    /// Read the sheets with `read` when High or Ultra is first drawn.
     pub fn set_pack(
         &mut self,
         device: &wgpu::Device,
         world_layout: &wgpu::BindGroupLayout,
-        pack: effects::Effects<'static>,
+        read: ReadSheets,
     ) -> Result<(), String> {
         if !(device.features()).contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
             return Err("the GPU does not read BC7".into());
         }
-        self.pack = Some((pack, world_layout.clone()));
+        self.pack = Some((read, world_layout.clone()));
         Ok(())
     }
 
@@ -333,8 +339,15 @@ impl BattleFx {
             self.clear();
             return;
         }
-        if let Some((pack, world_layout)) = self.pack.take() {
-            self.gpu = Some(Self::upload(device, queue, hdr, &world_layout, &pack));
+        let Some((read, world_layout)) = self.pack.take() else {
+            return;
+        };
+        let Some(bytes) = read() else { return };
+        match effects::Effects::parse((*bytes).as_ref()) {
+            Ok(sheets) => {
+                self.gpu = Some(Self::upload(device, queue, hdr, &world_layout, &sheets));
+            }
+            Err(e) => logln!("grubcraft: effect sheets off: {e}"),
         }
     }
 
@@ -613,10 +626,7 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     hdr: crate::Hdr,
 ) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("battle_fx.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(source().into()),
-    });
+    let shader = crate::shader::module(device, "battle_fx.wgsl", source());
     // Premultiplied: what covers and what shines in one pass, so that they
     // sort together.
     let premultiplied = wgpu::BlendComponent {
@@ -672,16 +682,17 @@ fn pipeline(
 }
 
 impl crate::Renderer {
-    /// Give the renderer the battle effects' picture sheets, for the
-    /// realistic look. Without them (or on a GPU that cannot read them) the
+    /// Tell the renderer how to `read` the battle effects' picture sheets, for
+    /// the realistic look. It does so once, when High or Ultra is first drawn,
+    /// and lets go of what it read once that is on the GPU. Without them (or on a GPU that cannot read them) the
     /// effects stay the small particles, as `GC_FX_SHEETS=0` (a dev knob)
     /// has them, to compare the two.
-    pub fn set_effect_sheets(&mut self, pack: effects::Effects<'static>) -> Result<(), String> {
+    pub fn set_effect_sheets(&mut self, read: ReadSheets) -> Result<(), String> {
         let off = std::env::var("GC_FX_SHEETS").is_ok_and(|v| v == "0");
         if off || !crate::real::on() {
             return Ok(());
         }
-        self.particles.set_sheets(&self.device, pack)
+        self.particles.set_sheets(&self.device, read)
     }
 
     /// Whether the effects are drawn from sheets now (High and Ultra).

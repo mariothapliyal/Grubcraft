@@ -340,16 +340,14 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - Some troop abilities. **Built:** workers' Gather, Build, Construct, Mine, Grow Structure and Burrow In (the loads flow home; not the hiding); Brace and Pike Wall (stopping charges; not the +10 defence), Formation Discipline, Wedge, Metamorphosis, Undead, Trade Run, Strongbox, the summons' time limits, the siege kit, both abilities of all twelve heroes, and those that work by themselves (section 5, "Troop abilities"). **Planned:** Fire Arrows, Parthian Shot, Fire Pots, Bound Chains, Tunnel, Ambush, Spines, Refraction, Mobile Resonator. Spirit Flame's burning is planned too. The rosters mark each built ability (`built: Some(Rule)`), and the Guide and Unit viewer show the rest as Planned.
 - Flying: War Kites, Drone-Moths, Skyglass and Lantern Wraiths walk.
 - Economy research at the Granary (no costs or times designed yet).
-- Tuners' repair (10 HP/s).
 - Allied resource trading (10% tax).
 - Regicide, score limit: no code found.
 - Campaign (planned, after M4). Co-op Siege, Naval maps, King of the Corpse (later). Drowned Tide and Feathered Republic (set aside).
-- Siege (docs/48): AI that follows a map's written routes, defender sectors and breach plugging, presentation extras (the story maps' opening flights and lines) and wet weather from a map's rain setting.
-- Codex. Not built of the teaching: the first-launch "how to read the screen" overlay.
+- Siege (docs/48): AI that follows a map's written routes, defender sectors and breach plugging, and wet weather from a map's rain setting.
+- The first-launch "how to read the screen" overlay (a welcome card is built).
 - Alternate grid layouts (single keys can be moved, see section 1).
-- Keys cannot be rebound yet (Settings > Controls says so). All five volume sliders work (Master, Music, Effects, Unit voices, Interface). Your regiments answer in their faction's voice when you select and order them and bark when attacked or broken.
 - World: fire spreading to buildings, computer players planning for seasons, the Highland's own snowy weather (its high peaks already keep lying snow in any weather, #406, as a look only; snowfall is still map-wide).
 - Commander: a command to move the general to another regiment.
 
 **Conflicts in the sources** (the code is the authority)
-- None known (checked 2026-12-02). Add any found here, with the doc and the code that disagree.
+- None known (checked 2026-12-26). Add any found here, with the doc and the code that disagree.

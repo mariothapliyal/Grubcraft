@@ -239,7 +239,7 @@ impl MatchKind {
 }
 
 /// The table a match from the lobby is played on.
-fn play_of(start: &MatchStart) -> Play {
+pub(crate) fn play_of(start: &MatchStart) -> Play {
     if start.settings.mode.has_buildings() {
         Play::Conquest
     } else {
@@ -503,6 +503,7 @@ impl Running {
             }
             MatchKind::Sandbox { .. } => self.start_zoom(camera::DEFAULT_DISTANCE),
         }
+        self.hold_art_of_match();
         self.new_chronicle();
         if let Some(past) = past {
             self.take_in(past);
@@ -699,6 +700,7 @@ impl Running {
             wall_lines: _,
             wall_anchors: _,
             art: _,
+            art_ahead: _,
             commander: _,
             buildings: _,
             data: _,
@@ -931,7 +933,7 @@ impl Running {
     }
 
     /// The game's own building types, as [`Running::own_units`].
-    fn own_buildings(&self) -> &Arc<buildings::Table> {
+    pub(crate) fn own_buildings(&self) -> &Arc<buildings::Table> {
         (self.own_tables.as_ref()).map_or(&self.buildings, |own| &own.buildings)
     }
 
@@ -977,7 +979,7 @@ impl Running {
     }
 
     /// The regiment types a match of `play` is played with.
-    fn table_of(&self, play: Play) -> &UnitTable {
+    pub(crate) fn table_of(&self, play: Play) -> &UnitTable {
         if play.roster_table() == self.play.roster_table() {
             self.own_units()
         } else {

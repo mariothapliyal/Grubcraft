@@ -1,5 +1,7 @@
 //! Sandbox commands: removing regiments and tuning unit stats mid-match.
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{Capacities, Command, MatchSetup, PlayerCommand, RegimentHandle, UnitStats, World};
@@ -20,15 +22,7 @@ fn world() -> World {
 }
 
 fn spawn(w: &mut World, player: u8, x: i32, y: i32) -> RegimentHandle {
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit: 0,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        },
-    }]);
-    w.regiments.iter().last().unwrap().handle
+    common::spawn(w, player, 0, x, y, NORTH)
 }
 
 fn tune(w: &mut World, stats: UnitStats) -> bool {

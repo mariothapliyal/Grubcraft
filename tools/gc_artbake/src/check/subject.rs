@@ -136,11 +136,17 @@ impl Game {
         let scenery: Scenery = read_ron(&opts.repo_src.join("scenery.ron"))?;
 
         let baked = gc_bake::bake(&root.join("data")).map_err(|e| e.to_string())?;
-        let soldiers = crate::manifest::read(&root.join("assets/models.pak"))?;
-        crate::portraits::with_pack(&baked.pack, |pack| {
+        crate::packs::with_pack(&baked.pack, |pack| {
             let data = GameData::from_pack(pack).map_err(|e| e.to_string())?;
-            let widest = crate::portraits::with_models(&soldiers, |m| Ok(widest_walker(&data, m)))?
-                .ok_or("no unit walks")?;
+            let mut widest: Option<(f32, String)> = None;
+            crate::packs::each_of_units(root, |m| {
+                let wider = |a: &(f32, String), b: &(f32, String)| a.0.total_cmp(&b.0);
+                widest = (widest.take().into_iter())
+                    .chain(widest_walker(&data, m))
+                    .max_by(wider);
+                Ok(())
+            })?;
+            let widest = widest.ok_or("no unit walks")?;
             let (fliers, walkers): (Vec<_>, Vec<_>) =
                 data.conquest_units.iter().partition(|u| flies(u));
             let names = |units: Vec<&gc_data::conquest::ConquestUnitRecord>| {
@@ -261,7 +267,8 @@ fn flies(u: &gc_data::conquest::ConquestUnitRecord) -> bool {
     u.flags & UNIT_FLYING != 0 || u.class() == Class::Air
 }
 
-/// The widest unit that walks, across its model as the game draws it.
+/// The widest unit that walks of those in `models`, across its model as the
+/// game draws it.
 fn widest_walker(data: &GameData<'_>, models: &Models<'_>) -> Option<(f32, String)> {
     (data.conquest_units.iter())
         .filter(|u| !flies(u))

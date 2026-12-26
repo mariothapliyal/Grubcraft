@@ -2,14 +2,18 @@
 //! straight across a river and builds it out from the bank; once up anyone
 //! crosses it dry, and when a tile falls those on it drop into the river.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, LINE, Refusal, Role, WallTwist};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Ground, MatchSetup,
-    PlayerCommand, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::order;
 
 const WORKER: u16 = 0;
 const FOOT: u16 = 1;
@@ -138,26 +142,8 @@ fn world_over(ford: bool) -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
 fn spawn(w: &mut World, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        0,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: Angle(0x4000),
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, 0, unit, x, y, Angle(0x4000))
 }
 
 fn draw(w: &mut World, worker: Option<RegimentHandle>, from: i32, to: (i32, i32)) -> bool {

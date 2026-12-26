@@ -12,9 +12,5 @@ bytemuck.workspace = true
 gc_assets.workspace = true
 zstd.workspace = true
 
-[build-dependencies]
-bytemuck.workspace = true
-gc_assets.workspace = true
-
 [lints]
 workspace = true
