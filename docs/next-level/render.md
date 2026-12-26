@@ -451,7 +451,7 @@ traffic, so Balanced's lower world resolution matters more there.
 | Bone palette | 3 to 48 MB |
 | Shadow maps (live, kept, Ultra near) | 8 + 8 + 8 MB |
 | HDR and glow, 1080p | about 11 MB |
-| Ultra ground / scenery / detail packs | 35 / 20 / 14 MB |
+| Ultra ground / scenery / detail packs | 35 / 20 / 10.5 MB |
 | Marks, High / Ultra | 4 / 16 MB |
 | Instances, boxes, particles | about 10 MB |
 | Rock, ground and scenery detail | about 16 MB |

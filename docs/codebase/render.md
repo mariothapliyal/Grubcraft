@@ -113,7 +113,7 @@ of them.
 - `Art` (`gc_game/src/art.rs`) buckets instances by model, level, whether on screen and
   whether dead or settled. `LodView::place` asks `Cull::shown`, then picks the level by how many pixels tall
   the figure is (`LOD_PIXELS`: 100, 40, 16).
-  `Level::textured` sends a level to the textured pipelines; a model without a material (none is
+  `ModelInfo::textured` sends a model to the textured pipelines; one without a material (none is
   shipped) draws in its vertex colours.
 - `Art::finish` lays the buckets out as the ghost, then still models, the living and the dead, one
   `SoldierBatch` each, with what it is and how far off it is.

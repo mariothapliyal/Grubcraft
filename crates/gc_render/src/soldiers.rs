@@ -291,8 +291,6 @@ pub(crate) struct Level {
     /// Indices count from the level's own first vertex.
     pub mesh: [u32; 2],
     pub shadow_mesh: [u32; 2],
-    /// The level's mesh is painted with a material, not in vertex colours.
-    pub textured: bool,
 }
 
 impl Level {
@@ -380,7 +378,6 @@ pub(crate) fn level_vertices(m: &Models<'_>) -> Levels {
             let [first, count] = r.lods[lod];
             &m.indices[first as usize..(first + count) as usize]
         };
-        let textured = (m.vertices.get(r.first_vertex as usize)).is_some_and(|v| v.material > 0);
         let shadow_lods: [usize; LODS] =
             std::array::from_fn(|lod| lod.clamp(SHADOW_MIN_LOD, LODS - 1));
         let mut used = vec![0u8; r.vertex_count as usize];
@@ -419,7 +416,6 @@ pub(crate) fn level_vertices(m: &Models<'_>) -> Levels {
                 shadow => add(shadow),
             };
             Level {
-                textured,
                 first: base + first,
                 len,
                 mesh: main,
@@ -655,8 +651,8 @@ struct Positions {
 #[derive(Clone, Copy, Debug)]
 pub struct ModelInfo {
     pub levels: [Level; LODS],
-    /// Its family, which must be held for it to have any levels; None for one
-    /// that is never drawn.
+    /// Its family, which must be held for it to have any levels; one without
+    /// is never drawn.
     pub family: Option<u32>,
     /// Drawn with the textured pipeline and its family's maps.
     pub textured: bool,
@@ -1791,7 +1787,7 @@ impl SoldiersGpu {
                 asked: load.asked,
                 level,
                 family: r.family,
-                textured: r.textured && level.textured,
+                textured: r.textured,
                 shadowless: r.shadowless,
                 on_screen: r.on_screen,
                 figure: r.figure,
@@ -1911,7 +1907,7 @@ impl SoldiersGpu {
                     level: r.levels[load.lod],
                     at,
                     family: r.family,
-                    textured: r.textured && r.levels[load.lod].textured,
+                    textured: r.textured,
                     on_screen: r.on_screen,
                     figure: r.figure,
                 });

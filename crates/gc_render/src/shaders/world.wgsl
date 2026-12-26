@@ -4521,7 +4521,6 @@ fn vs_soldier_depth(
 fn fs_soldier(in: SoldierOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Thin double-sided parts (cloaks, blades) light from whichever side shows.
     let n = select(-in.normal, in.normal, front);
-    let unit = n / max(length(n), 1e-6);
     let dry = srgb_to_linear(in.color);
     // Only falling snow settles on soldiers: they don't stand still long
     // enough on the Highland's peaks to gather what lies there.
