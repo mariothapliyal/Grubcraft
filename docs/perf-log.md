@@ -14,8 +14,8 @@ Before and after numbers from each milestone's performance pass ([12 · Performa
 
 **What is left of the memory.** 600 frames into `four_teeth` with four factions (Ultra, cloud build container) the graphics memory is 1.9 GB: 998 MB of maps and 423 MB of meshes for 206 families of models, 94 MB of plants' maps, 64 of the noise table that was left out, and nothing else over 45. The heap is 125 MB. Looked at and left:
 
-- No maps are there twice to speak of, and one layer in 259 materials is a single colour. In the layer of glow and metal about a fifth of the blocks are different ones, but to store each once every read would have to look up where it is, and the GPU's time is what a frame is short of.
-- 206 families are more than are in sight: a side near the camera may put down any building of its tier at a stroke, and a frame that has to read one waits 20 to 90 ms. Reading fewer ahead would trade memory for hitches.
+- Of 259 materials 27 have a glow and metal layer of a single colour, 17 MB in all. Over all of them only 15% of that layer's blocks are different ones, but to store each once every read would have to look up where it is, and the GPU's time is what a frame is short of.
+- 206 families are more than are in sight: a side near the camera may put down any building of its tier at a stroke, and a frame that has to read one waits for it (87 ms in this run). Reading fewer ahead would trade memory for hitches.
 
 ## A river in flood without a hitch (2026-12-26)
 
