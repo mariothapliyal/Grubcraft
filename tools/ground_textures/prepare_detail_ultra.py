@@ -92,12 +92,12 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     side = cfg["side"]
     print(f"{'class':9} {'set':28} {'seam':>5} {'cavity mean':>11} {'lightness sd':>12}")
-    ron = [f"(side: {side}, unit_maps: {cfg['unit_maps']}, classes: ["]
+    ron = [f"(side: {side}, classes: ["]
     for c in cfg["classes"]:
         ron.append(
             f'  (name: "{c["name"]}", depth: {float(c["depth"])}, rows: {float(c["rows"])}, '
             f'phase: {float(c["phase"])}, jitter: {float(c["jitter"])}, vary: {float(c["vary"])}, '
-            f'normal: {float(c["normal"])}, unit_tiles: {float(c["unit_tiles"])}),'
+            f'normal: {float(c["normal"])}),'
         )
         if "set" not in c:
             continue

@@ -30,4 +30,4 @@ It needs numpy, scipy and OpenCV, the models' `<slug>_lod0.glb` and
 `OUT/lines/*.json` are the entries of `assets-src/models.ron`. A kill's two
 halves must share their length and contact, so change both together. The files
 go to the shared folder's `grubcraft/fight-library/`; then bake the unit packs
-(`tools/gc_artbake/trial.py`) and `assets/models.pak`.
+(`tools/gc_artbake/trial.py`).

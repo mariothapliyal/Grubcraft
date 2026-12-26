@@ -344,7 +344,7 @@ mod tests {
         };
         for k in 0..3 {
             let model = art.props.chips[crate::siege::Style::Crystal as usize][k].unwrap();
-            let points: Vec<Vec3> = (models.close_vertices(model))
+            let points: Vec<Vec3> = (models.vertices_of(model).iter())
                 .map(|v| Vec3::from(v.pos.map(f32::from)) / POSITION_SCALE)
                 .collect();
             let crystal = Placed {
@@ -388,7 +388,7 @@ mod tests {
             return;
         };
         let bounds = |m: usize| {
-            (models.close_vertices(m)).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| {
+            (models.vertices_of(m).iter()).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| {
                 let p = Vec3::from(v.pos.map(f32::from)) / POSITION_SCALE;
                 (lo.min(p), hi.max(p))
             })
@@ -440,7 +440,7 @@ mod tests {
         };
         for m in art.props.ladders {
             let m = m.unwrap();
-            let high = (models.close_vertices(m))
+            let high = (models.vertices_of(m).iter())
                 .map(|v| f32::from(v.pos[1]) / POSITION_SCALE)
                 .fold(0.0, f32::max);
             for top in [1.2, 2.0, 3.5] {

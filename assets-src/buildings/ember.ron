@@ -1,5 +1,6 @@
-// Ember Clans buildings, baked into assets/buildings/ember.pak by tools/gc_artbake
-// (`cargo run -p gc_artbake --release -- --config assets-src/buildings/ember.ron --out assets/buildings/ember.pak`).
+// Ember Clans buildings
+// (The first set of these models: newer ones, from assets-src/revamp-packs, replaced them in December 2026, docs/52.
+// The file stays for the names, sizes and budgets the checks read.)
 // Each building has four models: its construction stages `#1` (foundation), `#2` (frame) and `#3`
 // (nearly done), then the finished building under its own name, exactly as in data/rosters.
 // All four share one texture set (one material) and keep their authored positions in tiles

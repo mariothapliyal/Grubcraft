@@ -123,6 +123,9 @@ would notice in a big battle.
 
 ### RENDER-3 · Bake true far meshes for soldiers and buildings
 
+*Built for the older soldiers (docs/perf-log.md) and taken out with them, December 2026: the models
+in the art files bring their own coarse levels, made by hand and textured.*
+
 - **Kind:** performance and quality
 - **Payoff:** huge. It cuts posing, shadow and world vertex work together, 10 to 20 times at far
   zooms, and is what lets thousands of soldiers, their dead and their walls all be drawn.
@@ -448,7 +451,7 @@ traffic, so Balanced's lower world resolution matters more there.
 | Bone palette | 3 to 48 MB |
 | Shadow maps (live, kept, Ultra near) | 8 + 8 + 8 MB |
 | HDR and glow, 1080p | about 11 MB |
-| Ultra ground / scenery / detail packs | 35 / 20 / 14 MB |
+| Ultra ground / scenery / detail packs | 35 / 20 / 10.5 MB |
 | Marks, High / Ultra | 4 / 16 MB |
 | Instances, boxes, particles | about 10 MB |
 | Rock, ground and scenery detail | about 16 MB |

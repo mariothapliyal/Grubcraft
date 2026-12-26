@@ -15,7 +15,7 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
 | `gc_map` | 16,205 | Every map: shipped RON, recipes, Classic Wilds, grown "Living Land", Siege stories | `gc_sim`, `gc_fixed` |
 | `gc_platform` | 1,823 | Log file, crash reports, memory numbers, tagged allocator, clipboard, atomic files, the updater | small OS crates, `sha2` |
 | `gc_assets` | 3,339 | The GRUBPAK container and typed tables read in place | `bytemuck`, `xxhash-rust` |
-| `gc_art` | 160 | The art and sound built into the executable, put there by the assembler | nothing (its build script: `gc_assets`) |
+| `gc_art` | 160 | The art and sound built into the executable, put there by the assembler | `gc_assets` |
 | `tools/*` | 18,900 | Art, data and sound bakers, map checker, benchmark | the crates above |
 
 ## gc_net
@@ -191,7 +191,7 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 |---|---|---|
 | `assets/terrain-ultra.pak` | 36.4 | `gc_artbake` |
 | `assets/scenery-ultra.pak` | 19.6 | `gc_artbake` |
-| `assets/detail-ultra.pak`, `detail.pak` | 14.1, 2.6 | `gc_artbake` |
+| `assets/detail-ultra.pak`, `detail.pak` | 10.5, 2.6 | `gc_artbake` |
 | `assets/scenery.pak` | 1.2 | `gc_scenebake` |
 | `assets/audio/sounds.gcsnd` | 3.3 | `gc_sfx` |
 | `assets/portraits.png` (with `.txt`, the name of each cell) | 1.8 | an earlier baker, from the older models |

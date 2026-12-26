@@ -22,8 +22,8 @@ const GROUND_BAND: f32 = 0.4;
 /// stands at rest.
 fn extent(models: &Models<'_>, m: usize) -> (f32, f32) {
     let height = |v: &gc_assets::model::ModelVertex| f32::from(v.pos[1]) / POSITION_SCALE;
-    let top = models.close_vertices(m).map(height).fold(0.0, f32::max);
-    (models.close_vertices(m))
+    let top = models.vertices_of(m).iter().map(height).fold(0.0, f32::max);
+    (models.vertices_of(m).iter())
         .filter(|v| height(v) <= top * GROUND_BAND)
         .fold((0.0, 0.0), |(x, z), v| {
             (

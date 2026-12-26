@@ -10,7 +10,7 @@ use gc_assets::anim::{Act, JointPose, JointRecord, Mask, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
 use gc_assets::families::{Family, Places, families};
 use gc_assets::ground::Ground;
-use gc_assets::model::{ModelRecord, ModelTables, ModelVertex, Models, POSITION_SCALE};
+use gc_assets::model::{ModelTables, ModelVertex, Models, POSITION_SCALE};
 use gc_platform::logln;
 use gc_render::{Families, LAYER_ADDITIVE, PoseLayer, Renderer};
 use glam::{Mat4, Quat, Vec3};
@@ -80,18 +80,6 @@ impl Shelf {
             self.places.push((Arc::clone(&name), places, family));
         }
     }
-
-    /// Leave out of the families the models `drop` says, and those that have
-    /// no other.
-    fn without(&mut self, drop: impl Fn(usize) -> bool) {
-        for (models, (_, _, family)) in self.models.iter_mut().zip(&mut self.places) {
-            let mut kept = models.iter().map(|&m| !drop(m));
-            family.models.retain(|_| kept.next().unwrap_or(false));
-            models.retain(|&m| !drop(m));
-        }
-        self.models.retain(|models| !models.is_empty());
-        (self.places).retain(|(_, _, family)| !family.models.is_empty());
-    }
 }
 
 impl Families for Shelf {
@@ -137,14 +125,19 @@ pub fn load_all() -> Result<Loaded, String> {
     // Whole packs that do not go together are a mistake in the build, and
     // leave the tables half joined.
     let mut unlike = None;
+    let mut names = std::collections::HashSet::new();
     let faults = gc_art::files::each(|name, bytes| {
         let pack = Pack::parse(bytes).map_err(|e| e.to_string())?;
         let m = Models::from_pack(&pack).map_err(|e| e.to_string())?;
         (0..m.materials()).try_for_each(|n| gc_render::drawable(&m.material(n)))?;
         if unlike.is_none() {
             shelf.add(name, &m, bytes, tables.models.len());
-            let joined = tables.append_over(&m);
+            let joined = tables.append(&m);
             unlike = joined.err().map(|e| format!("{name}: {e}"));
+            // The first of two with one name would hide the other.
+            if let Some(r) = m.models.iter().find(|r| !names.insert(r.name)) {
+                unlike = Some(format!("{name}: another file has a {} too", r.name()));
+            }
         }
         (m.models.iter())
             .filter(|r| scenery::draws(r.name()))
@@ -158,7 +151,6 @@ pub fn load_all() -> Result<Loaded, String> {
     if let Some(e) = &unlike {
         logln!("grubcraft: art files off: they do not go together: {e}");
     }
-    shelf.without(|m| tables.models.get(m).is_none_or(ModelRecord::replaced));
     let joined = (unlike.is_none() && !tables.models.is_empty()).then_some(tables);
     Ok(Loaded {
         joined,
