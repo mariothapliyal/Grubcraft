@@ -7,10 +7,14 @@
 //! `assets/revamp/` are read instead, as they are: a new bake shows at the
 //! next start, with nothing to compress and nothing to build.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use gc_assets::shipped::{self, ArtFile, FRAME};
 
@@ -130,6 +134,19 @@ impl Aligned {
         Ok(Aligned::copy(&bytes))
     }
 
+    /// A file's length, with only `ranges` of its bytes.
+    fn read_part(path: &Path, ranges: &[Range<usize>]) -> Result<Aligned, String> {
+        let mut from = File::open(path).map_err(read_fault)?;
+        let len = from.metadata().map_err(read_fault)?.len() as usize;
+        let mut pack = Aligned::new(len);
+        for range in ranges {
+            let to = pack.bytes_mut().get_mut(range.clone()).ok_or(DAMAGED)?;
+            (from.seek(SeekFrom::Start(range.start as u64))).map_err(read_fault)?;
+            from.read_exact(to).map_err(read_fault)?;
+        }
+        Ok(pack)
+    }
+
     fn copy(bytes: &[u8]) -> Aligned {
         let mut pack = Aligned::new(bytes.len());
         pack.bytes_mut().copy_from_slice(bytes);
@@ -238,51 +255,127 @@ fn each_loose(dir: &Path, mut then: impl FnMut(&str, &[u8]) -> Result<(), String
         .collect()
 }
 
+/// The pack `name` of soldiers and buildings again, once [`each`] has read it,
+/// but only what lies in `ranges` of it: the rest may be zeros, which take no
+/// memory. For taking a few models out of a pack of many.
+pub fn part(name: &str, ranges: &[Range<usize>]) -> Result<Aligned, String> {
+    let files = list();
+    if files.is_empty() {
+        let dir = loose().ok_or("no art files")?;
+        return Aligned::read_part(&dir.join(format!("{name}.pak")), ranges);
+    }
+    let file = files.iter().find(|f| f.name == name).ok_or("not listed")?;
+    let folder = folder();
+    let starts = starts()
+        .lock()
+        .expect("the frames' starts")
+        .get(name)
+        .cloned();
+    match starts {
+        Some(starts) => unpack_part(&folder, file, &starts, ranges),
+        None => unpack(&folder, file),
+    }
+}
+
+/// Where each frame starts in the files unpacked so far, by name, and their
+/// ends.
+fn starts() -> &'static Mutex<HashMap<String, Arc<[u64]>>> {
+    static STARTS: LazyLock<Mutex<HashMap<String, Arc<[u64]>>>> = LazyLock::new(Mutex::default);
+    &STARTS
+}
+
 /// Read `file` from `folder` and unpack it, a frame to a thread. Damage
 /// shows in a frame's checksum; the hash of the whole is for downloads.
 fn unpack(folder: &Path, file: &ArtFile) -> Result<Aligned, String> {
-    let bytes = std::fs::read(folder.join(file.file_name())).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => "missing".to_string(),
-        _ => e.to_string(),
-    })?;
-    let damaged = || "damaged".to_string();
+    let bytes = std::fs::read(folder.join(file.file_name())).map_err(read_fault)?;
     // The size is the list's, so it is no more than was built into the game.
     if bytes.len() as u64 != file.packed {
-        return Err(damaged());
+        return Err(DAMAGED.into());
     }
     let mut pack = Aligned::new(file.unpacked as usize);
+    let mut starts = vec![0];
     let mut rest = &bytes[..];
     let mut frames = Vec::new();
     for to in pack.bytes_mut().chunks_mut(FRAME) {
-        let len = zstd::zstd_safe::find_frame_compressed_size(rest).map_err(|_| damaged())?;
-        let (frame, after) = rest.split_at_checked(len).ok_or_else(damaged)?;
+        let len = zstd::zstd_safe::find_frame_compressed_size(rest).map_err(|_| DAMAGED)?;
+        let (frame, after) = rest.split_at_checked(len).ok_or(DAMAGED)?;
         rest = after;
-        frames.push(Mutex::new((frame, to)));
+        starts.push((bytes.len() - rest.len()) as u64);
+        frames.push((frame, to));
     }
-    if !rest.is_empty() {
-        return Err(damaged());
+    if !rest.is_empty() || !unpack_frames(frames) {
+        return Err(DAMAGED.into());
     }
+    (self::starts().lock().expect("the frames' starts")).insert(file.name.clone(), starts.into());
+    Ok(pack)
+}
+
+/// The same of the frames that hold `ranges` of the pack alone, given where
+/// each of the file's frames starts.
+fn unpack_part(
+    folder: &Path,
+    file: &ArtFile,
+    starts: &[u64],
+    ranges: &[Range<usize>],
+) -> Result<Aligned, String> {
+    let mut from = File::open(folder.join(file.file_name())).map_err(read_fault)?;
+    if from.metadata().map_err(read_fault)?.len() != file.packed {
+        return Err(DAMAGED.into());
+    }
+    let mut pack = Aligned::new(file.unpacked as usize);
+    let mut frames = Vec::new();
+    for (n, to) in pack.bytes_mut().chunks_mut(FRAME).enumerate() {
+        let own = n * FRAME..n * FRAME + to.len();
+        let holds = |r: &Range<usize>| r.start < own.end && own.start < r.end;
+        if !ranges.iter().any(holds) {
+            continue;
+        }
+        let (start, end) = (starts[n], starts[n + 1]);
+        let mut frame = vec![0; (end - start) as usize];
+        (from.seek(SeekFrom::Start(start))).map_err(read_fault)?;
+        from.read_exact(&mut frame).map_err(read_fault)?;
+        frames.push((frame, to));
+    }
+    if unpack_frames(frames) {
+        Ok(pack)
+    } else {
+        Err(DAMAGED.into())
+    }
+}
+
+/// Unpack each frame into its place, a frame to a thread; false when one is
+/// damaged.
+fn unpack_frames<F: AsRef<[u8]> + Send>(frames: Vec<(F, &mut [u8])>) -> bool {
+    let frames: Vec<_> = frames.into_iter().map(Mutex::new).collect();
     let next = AtomicUsize::new(0);
     let work = || {
         while let Some(frame) = frames.get(next.fetch_add(1, Ordering::Relaxed)) {
             let (from, to) = &mut *frame.lock().expect("each frame is one thread's");
-            if zstd::bulk::decompress_to_buffer(from, to).ok() != Some(to.len()) {
+            if zstd::bulk::decompress_to_buffer(from.as_ref(), to).ok() != Some(to.len()) {
                 return false;
             }
         }
         true
     };
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let whole = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         let all: Vec<_> = (1..threads.min(frames.len()))
             .map(|_| s.spawn(work))
             .collect();
         let mine = work();
         // Every thread is waited for, whatever the others found.
         (all.into_iter()).fold(mine, |whole, t| t.join().unwrap_or(false) && whole)
-    });
-    drop(frames);
-    whole.then_some(pack).ok_or_else(damaged)
+    })
+}
+
+/// What is said of a file that is not as it was packed.
+const DAMAGED: &str = "damaged";
+
+fn read_fault(e: std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "missing".into(),
+        _ => e.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -329,6 +422,26 @@ mod tests {
         let same = got.bytes() == pack;
         assert!(same, "33 MB, too long to print");
         assert_eq!(got.bytes().as_ptr().align_offset(16), 0);
+        // A part of it has the frames asked for, and no others.
+        let starts = starts().lock().unwrap()["wild"].clone();
+        assert_eq!(starts.last(), Some(&file.packed));
+        for ranges in [
+            &[5..9, 40..FRAME][..],
+            &[FRAME - 1..FRAME, FRAME..FRAME + 1],
+            &[],
+        ] {
+            let got = unpack_part(&dir, &file, &starts, ranges).unwrap();
+            for (n, frame) in got.bytes().chunks(FRAME).enumerate() {
+                let own = n * FRAME;
+                let asked = ranges.iter().any(|r| r.start < own + FRAME && r.end > own);
+                let same = if asked {
+                    frame == &pack[own..][..frame.len()]
+                } else {
+                    frame.iter().all(|&b| b == 0)
+                };
+                assert!(same, "frame {n} for {ranges:?}");
+            }
+        }
         // A list that says otherwise of it.
         for unpacked in [file.unpacked - 1, file.unpacked + 1, FRAME as u64, 0] {
             let file = ArtFile {
@@ -369,6 +482,9 @@ mod tests {
         assert_eq!(seen[0].1, "a.pak");
         assert_eq!(faults.len(), 1);
         assert_eq!(faults[0].to_string(), "b: no good");
+        let part = Aligned::read_part(&dir.join("c.pak"), &[0..1, 3..5]).unwrap();
+        assert_eq!(part.bytes(), b"c\0\0ak");
+        assert!(Aligned::read_part(&dir.join("c.pak"), &[0..1, 3..6]).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(each_loose(&dir, |_, _| Ok(())).is_empty());
     }

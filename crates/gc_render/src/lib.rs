@@ -23,6 +23,7 @@ mod detail;
 mod ecology;
 mod effects;
 mod faction_ground;
+mod families;
 mod grade_lut;
 mod grass;
 mod ground_cut;
@@ -35,6 +36,7 @@ mod motion;
 mod overlay;
 mod particle_atlas;
 mod particles;
+mod plant_maps;
 mod plants;
 mod post;
 mod quality;
@@ -110,6 +112,7 @@ pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
 pub use faction_ground::set_faction_ground;
+pub use families::Families;
 pub use ground_cut::GroundCut;
 pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
@@ -2176,8 +2179,7 @@ impl Renderer {
     }
 
     /// The Ultra surface detail (`assets/detail-ultra.pak`: the fifteen
-    /// classes at 512 px and the soldier materials' class maps), embedded by
-    /// the game. Nothing is uploaded until the tier is Ultra; it is layered
+    /// classes at 512 px), embedded by the game. Nothing is uploaded until the tier is Ultra; it is layered
     /// over buildings and units in place of the Standard 256 px pack.
     pub fn set_detail(&mut self, pack: Option<gc_assets::detail::Detail<'static>>) {
         self.detail_pack = pack;
@@ -2219,7 +2221,8 @@ impl Renderer {
             match soldiers_ultra::UltraSoldiers::new(
                 &mut up,
                 &pack,
-                &self.bind_group_layout,
+                &self.soldiers.textured_layout,
+                &self.soldiers.models_layout,
                 self.hdr_target,
             ) {
                 Ok(u) => {
@@ -2677,11 +2680,14 @@ impl Renderer {
                 .map_or(0, soldiers::ModelGpu::gpu_bytes)
     }
 
-    /// Upload the soldier models and their bone animation texture.
-    /// `detail` is the shared surface detail layered over their textures.
+    /// Upload what the soldier models share, their bone animation texture and
+    /// skeletons, and take their meshes and maps from `source` as they are
+    /// wanted ([`Renderer::want_models`]). `detail` is the shared surface
+    /// detail layered over their textures.
     pub fn set_models(
         &mut self,
         models: &gc_assets::model::Models<'_>,
+        source: std::sync::Arc<dyn Families>,
         detail: Option<&gc_assets::detail::Detail<'_>>,
     ) -> Result<(), String> {
         let limit = self.device.limits().max_texture_dimension_2d;
@@ -2696,6 +2702,7 @@ impl Renderer {
             &self.queue,
             &self.soldiers,
             models,
+            source,
             detail,
             self.options.halve_maps,
         )?);
@@ -2710,18 +2717,29 @@ impl Renderer {
         Ok(())
     }
 
-    /// Upload the maps of `pack`, one of those the models given to
-    /// [`Renderer::set_models`] were joined from without their maps
-    /// ([`gc_assets::model::ModelTables::without_maps`]). `first_material` is
-    /// the number its first material has among theirs. Call it once for each
-    /// such pack before the first frame, so that only one need be in memory.
-    pub fn set_maps(
-        &mut self,
-        first_material: usize,
-        pack: &gc_assets::model::Models<'_>,
-    ) -> Result<(), String> {
-        let models = self.soldiers.models.as_ref().ok_or("no models yet")?;
-        models.set_maps(&self.device, &self.queue, first_material, pack)
+    /// Read the art of `models` (their numbers) ahead of when they are drawn:
+    /// a frame that draws a model whose art is not here waits for it.
+    pub fn want_models(&mut self, models: impl Iterator<Item = usize>) {
+        if let Some(m) = &mut self.soldiers.models {
+            m.want(models);
+        }
+    }
+
+    /// Let go of the art of every model but `models`, and those that come
+    /// with them.
+    pub fn hold_models(&mut self, models: impl Iterator<Item = usize>) {
+        if let Some(m) = &mut self.soldiers.models {
+            m.hold_only(models);
+        }
+    }
+
+    /// How many families of models are held of how many, and how many a frame
+    /// has had to wait for.
+    pub fn model_families(&self) -> (usize, usize, u32) {
+        (self.soldiers.models.as_ref()).map_or((0, 0, 0), |m| {
+            let (held, all) = m.families();
+            (held, all, m.late)
+        })
     }
 
     /// Upload the scenery models (trees, bushes, grass, rocks) once.

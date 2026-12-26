@@ -9,6 +9,7 @@ use gc_map::Map;
 use gc_match::{battle, terrain_view};
 use gc_net::{Lan, Shared};
 use gc_platform::tagged_alloc::Tag;
+use gc_platform::thread::spawn_named;
 use gc_platform::{logln, tagged_alloc};
 use gc_render::Renderer;
 use gc_sim::{Capacities, MatchSetup, World};
@@ -20,6 +21,7 @@ use winit::window::Window;
 
 use super::*;
 use crate::art::Art;
+use crate::art_ahead::Ahead;
 use crate::camera::RtsCamera;
 use crate::convert::mb;
 use crate::map_keys::{
@@ -106,6 +108,23 @@ impl App {
         let size = window.inner_size();
         self.memory_timeline.mark("window open");
 
+        // While the graphics get ready, other threads make the first map and
+        // read the art. The game opens on the map a two-player battle from a
+        // new lobby would be on, or on one opened with `--map`.
+        let first_key = battle_map(
+            &gc_ui::lobby::LobbySettings {
+                map_seed: opts.seed,
+                ..Default::default()
+            },
+            2,
+        );
+        let given = opts.map.clone();
+        let map = spawn_named(Tag::Map, "first map", move || match &given {
+            Some(def) => Arc::new(Map::from_def(def)),
+            None => make_map(first_key),
+        })?;
+        let loaded = spawn_named(Tag::Assets, "art", models::load_all)?;
+
         // The Graphics preset the game starts at picks which of the world
         // shader's two texts its pipelines are made from first (the other is
         // made only if the tier ever needs it).
@@ -162,19 +181,7 @@ impl App {
             }
             renderer.set_quality(&quality);
         }
-        // The game opens on the map a two-player battle from a new lobby
-        // would be on, or on one opened with `--map`.
-        let first_key = battle_map(
-            &gc_ui::lobby::LobbySettings {
-                map_seed: opts.seed,
-                ..Default::default()
-            },
-            2,
-        );
-        let heightmap = tagged_alloc::scope(Tag::Map, || match &opts.map {
-            Some(def) => Arc::new(Map::from_def(def)),
-            None => make_map(first_key),
-        });
+        let heightmap = map.join().map_err(|_| "the map could not be made")?;
         self.memory_timeline.mark("map generated");
 
         let game_data = data::load();
@@ -183,19 +190,19 @@ impl App {
             .ok();
         // Kept only until `Art` has read what it needs of them.
         let mut art_faults = Vec::new();
-        let loaded = models::load_all()
+        let loaded = (loaded.join())
+            .unwrap_or_else(|_| Err("reading them went wrong".into()))
             .and_then(|mut all| {
                 self.memory_timeline.mark("models read");
                 art_faults.append(&mut all.faults);
-                art_faults.extend(all.show(&mut renderer, detail.as_ref())?);
+                all.show(&mut renderer, detail.as_ref())?;
                 Ok(all)
             })
             .inspect_err(|e| logln!("grubcraft: soldier models off: {e}"))
             .ok();
-        // Without the older models built in, a match with art files missing
-        // would have soldiers nobody sees: the menu says so, and starts none.
-        let whole = art_faults.is_empty() && loaded.as_ref().is_some_and(models::Loaded::joined);
-        let playable = gc_art::models().is_some() || whole;
+        // A match with art files missing would have soldiers nobody sees: the
+        // menu says so, and starts none.
+        let playable = art_faults.is_empty() && loaded.as_ref().is_some_and(models::Loaded::joined);
         let files_off = !art_faults.is_empty();
         let models = loaded.as_ref().and_then(models::Loaded::models);
         let units = UnitTable::of(game_data.units.iter(), models.as_ref());
@@ -230,6 +237,12 @@ impl App {
             .collect();
         let viewer_entries = models.as_ref().map(viewer::Entries::new);
         let building_table = buildings::Table::new(&game_data);
+        let art_ahead = (loaded.as_ref().zip(models.as_ref()))
+            .map(|(all, models)| {
+                let roster = game_data.conquest_units.len();
+                Ahead::new(all, models, &building_table, &other_units, roster)
+            })
+            .unwrap_or_default();
         let art = models.map(|models| Art::new(&models, &building_table, opts.lod));
         let village = loaded.map(|all| all.village);
         art_faults.append(&mut apart_faults);
@@ -483,6 +496,7 @@ impl App {
             wall_lines_key: 0,
             ditches: ditch_kit::Ditches::default(),
             art,
+            art_ahead,
             viewer_entries,
             commander: false,
             volleys: vec![Default::default(); capacities.regiments as usize],

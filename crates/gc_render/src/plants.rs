@@ -12,8 +12,8 @@ use gc_assets::model::{LODS, ModelVertex, Models, POSITION_SCALE};
 use gc_assets::scenery::SWAY_MAX;
 
 use crate::Target;
+use crate::plant_maps;
 use crate::scenery::{Bound, SceneryInstance};
-use crate::soldiers::Materials;
 
 /// One model's place in the buffers.
 struct PlantModel {
@@ -87,7 +87,8 @@ impl Plants {
             return Err("this GPU has no BC7 textures".into());
         }
         let mut up = crate::upload::Uploader::new(device, queue);
-        let materials = Materials::upload(&mut up, m, true, halved)?;
+        let group_layout = plant_maps::layout(device);
+        let (group, map_bytes) = plant_maps::upload(&mut up, &group_layout, m, halved)?;
         let mut vertices = m.vertices.to_vec();
         let mut models = Vec::with_capacity(m.models.len());
         for (r, &sway) in m.models.iter().zip(sways) {
@@ -121,23 +122,6 @@ impl Plants {
             bytemuck::cast_slice(m.indices),
             wgpu::BufferUsages::INDEX,
         );
-        let group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("plant maps"),
-            entries: &Materials::layout_entries(),
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("plant maps"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
-            ..Default::default()
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("plant maps"),
-            layout: &group_layout,
-            entries: &materials.entries(&sampler),
-        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("plants"),
             bind_group_layouts: &[Some(world_layout), Some(&group_layout)],
@@ -163,9 +147,7 @@ impl Plants {
             ),
             solid_shadow: make("plants, solid shadow", None, Target::Shadow),
             group,
-            bytes: vertices.size()
-                + indices.size()
-                + (size_of_val(m.textures) as u64 >> (2 * halved)),
+            bytes: vertices.size() + indices.size() + map_bytes,
             vertices,
             indices,
             models,

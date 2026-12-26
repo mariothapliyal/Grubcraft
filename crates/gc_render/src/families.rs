@@ -1,0 +1,634 @@
+//! The models a match shows and no others: each family of them (a building
+//! with its pieces, a unit; `gc_assets::families`) is read from the art files
+//! when something of it is first wanted, by threads of its own, and drawn
+//! once it is on the GPU. A frame that has a figure of a family not there yet
+//! waits for it, so nothing is ever left out; the game asks ahead
+//! ([`crate::Renderer::want_models`]) so that no frame has to.
+//!
+//! All the models together are some 2.3 GB, a match of four factions late on
+//! about a third of that.
+
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+
+use gc_assets::detail::{blocks_per_layer, mips_of};
+use gc_assets::material::{GLASS, HALF_GLOW, MaterialRecord};
+use gc_assets::model::{BLOCK_SIDE, Block, LAYERS_PER_MATERIAL, LODS, ModelTables};
+use gc_platform::logln;
+use gc_platform::tagged_alloc::Tag;
+
+use crate::soldiers::{Level, VERTEX_BYTES, level_vertices};
+
+/// Where the models come from.
+pub trait Families: Send + Sync {
+    /// Each family's models, by their numbers among all there are.
+    fn models(&self) -> &[Vec<usize>];
+    /// What to call it in the log.
+    fn name(&self, family: usize) -> &str;
+    /// The number of the file it is in: those of one file are read quicker
+    /// together.
+    fn file(&self, family: usize) -> usize;
+    /// Read `families`, all of one file: of each its models in the order
+    /// [`Families::models`] has them, and the one material they wear, if any.
+    fn load(&self, families: &[usize]) -> Vec<Result<ModelTables, String>>;
+}
+
+/// The most texels a side a family's maps are drawn with; bigger ones leave
+/// their largest mips behind.
+const MOST_SIDE: u32 = 2048;
+/// Threads that read families ahead of when they are drawn.
+const READERS: usize = 2;
+/// The most families a thread reads together.
+const TOGETHER: usize = 6;
+/// How many families may wait, read, to be taken in: a frame takes one, and
+/// each is held twice until then.
+const WAITING: usize = 4;
+/// Rows of texels copied from a buffer must be a multiple of this long.
+const ROW: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+
+/// A family's maps, bound.
+pub(crate) struct Maps {
+    pub group: wgpu::BindGroup,
+    pub bytes: u64,
+}
+
+/// One mip of one layer among the staged bytes.
+struct MipCopy {
+    at: u64,
+    row: u32,
+    mip: u32,
+    layer: u32,
+    side: u32,
+}
+
+/// A family laid out for the GPU, its bytes in a buffer to copy from.
+pub(crate) struct Ready {
+    staged: wgpu::Buffer,
+    /// Where its vertices and its indices start there, and how many.
+    vertices: (u64, u32),
+    indices: (u64, u32),
+    texture: Option<wgpu::Texture>,
+    mips: Vec<MipCopy>,
+    pub maps: Option<Maps>,
+    /// Its models' levels, counted from its own first vertex and index.
+    pub levels: Vec<[Level; LODS]>,
+}
+
+impl Ready {
+    /// How many vertices and indices it has.
+    pub fn counts(&self) -> [u32; 2] {
+        [self.vertices.1, self.indices.1]
+    }
+
+    /// Copy its maps to their texture, and its vertices and indices into the
+    /// shared buffers from `at` on.
+    pub fn copy(&self, encoder: &mut wgpu::CommandEncoder, to: [&wgpu::Buffer; 2], at: [u32; 2]) {
+        let parts = [(self.vertices, VERTEX_BYTES), (self.indices, INDEX_BYTES)];
+        for (((from, count), each), (to, at)) in parts.into_iter().zip(to.into_iter().zip(at)) {
+            let (at, bytes) = (u64::from(at) * each, u64::from(count) * each);
+            encoder.copy_buffer_to_buffer(&self.staged, from, to, at, bytes);
+        }
+        let Some(texture) = &self.texture else { return };
+        for c in &self.mips {
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.staged,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: c.at,
+                        bytes_per_row: Some(c.row),
+                        rows_per_image: None,
+                    },
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: c.mip,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: c.layer,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d {
+                    width: c.side,
+                    height: c.side,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+}
+
+/// Bytes of one index. A level has fewer than 65,536 vertices of its own.
+pub(crate) const INDEX_BYTES: u64 = size_of::<u16>() as u64;
+
+/// What it takes to make a [`Ready`], on any thread.
+pub(crate) struct Maker {
+    device: wgpu::Device,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// What `maps_are` of world.wgsl holds for a material without glass, and
+    /// with.
+    kinds: [wgpu::Buffer; 2],
+    pub source: Arc<dyn Families>,
+    /// Whether the GPU reads the maps (BC7); else the textured models are
+    /// drawn in their vertex colours.
+    pub textures: bool,
+    /// How many times the maps' sides are halved.
+    halved: u8,
+}
+
+/// The bindings of the textured pipelines' third group, a family's maps: the
+/// sampler, the maps seen as sRGB (colour layers) and as linear (the normal
+/// layer), and what kind they are.
+pub(crate) fn maps_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty,
+        count: None,
+    };
+    let maps = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2Array,
+        multisampled: false,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("model maps"),
+        entries: &[
+            entry(
+                0,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+            entry(1, maps),
+            entry(2, maps),
+            entry(
+                3,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
+        ],
+    })
+}
+
+impl Maker {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        source: Arc<dyn Families>,
+        halved: u8,
+    ) -> Maker {
+        let kinds = [0u32, 1].map(|glass| {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("model maps' kind"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&[glass, 0, 0, 0]));
+            buffer
+        });
+        Maker {
+            device: device.clone(),
+            layout: layout.clone(),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("model maps"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                anisotropy_clamp: 4,
+                ..Default::default()
+            }),
+            kinds,
+            source,
+            textures: (device.features()).contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+            halved,
+        }
+    }
+
+    /// Read `families`, all of one file, and lay each out for `done`.
+    /// (A frame may wait for them, so something always comes of each.)
+    fn make(&self, families: &[usize], mut done: impl FnMut(Made)) {
+        let load = || self.source.load(families);
+        let read = catch_unwind(AssertUnwindSafe(load)).unwrap_or_default();
+        let wrong = || "reading it went wrong".to_owned();
+        let read = (read.into_iter()).chain(std::iter::repeat_with(|| Err(wrong())));
+        for (&family, tables) in families.iter().zip(read) {
+            let lay = || self.lay_out(&tables?);
+            done((
+                family,
+                catch_unwind(AssertUnwindSafe(lay)).unwrap_or_else(|_| Err(wrong())),
+            ));
+        }
+    }
+
+    /// Lay out a family.
+    fn lay_out(&self, tables: &ModelTables) -> Result<Ready, String> {
+        let m = tables.as_models().map_err(|e| e.to_string())?;
+        let mut laid = level_vertices(&m);
+        // Copies are of whole fours of bytes.
+        laid.indices
+            .resize(laid.indices.len().next_multiple_of(2), 0);
+        let levels = laid.models.iter().flatten();
+        if levels.clone().any(|l| l.len > u32::from(u16::MAX)) {
+            return Err("a level has more vertices than its indices can name".into());
+        }
+        let mut stage = Stage::default();
+        let vertices = stage.add(bytemuck::cast_slice(&laid.vertices));
+        let indices = stage.add(bytemuck::cast_slice(&laid.indices));
+        let worn = (m.materials() > 0 && self.textures).then(|| m.material(0));
+        let (mut texture, mut mips, mut maps) = (None, Vec::new(), None);
+        if let Some(r) = worn {
+            let (made, group, bytes) = self.maps(&r)?;
+            for layer in 0..DRAWN_LAYERS {
+                self.stage_layer(
+                    &mut stage,
+                    &mut mips,
+                    &r,
+                    layer,
+                    &m.textures[r.layer(layer)],
+                );
+            }
+            texture = Some(made);
+            maps = Some(Maps { group, bytes });
+        }
+        Ok(Ready {
+            staged: stage.finish(&self.device)?,
+            vertices: (vertices, laid.vertices.len() as u32),
+            indices: (indices, laid.indices.len() as u32),
+            texture,
+            mips,
+            maps,
+            levels: laid.models,
+        })
+    }
+
+    /// Texels a side of the maps `r`'s are drawn with.
+    fn side(&self, r: &MaterialRecord) -> u32 {
+        r.side.min(MOST_SIDE) >> self.halved
+    }
+
+    /// An empty texture for `r`'s maps, its group and its bytes.
+    fn maps(&self, r: &MaterialRecord) -> Result<(wgpu::Texture, wgpu::BindGroup, u64), String> {
+        // No pack has one yet; its half-size layer needs an array of its own.
+        if r.flags & HALF_GLOW != 0 {
+            return Err("a glow layer of half size is not drawn yet".into());
+        }
+        let side = self.side(r);
+        let format = wgpu::TextureFormat::Bc7RgbaUnorm;
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("model maps"),
+            size: wgpu::Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: DRAWN_LAYERS as u32,
+            },
+            mip_level_count: mips_of(side),
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[format.add_srgb_suffix()],
+        });
+        let view = |format| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(format),
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        let (srgb, linear) = (view(format.add_srgb_suffix()), view(format));
+        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        let kind = &self.kinds[usize::from(r.flags & GLASS != 0)];
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("model maps"),
+            layout: &self.layout,
+            entries: &[
+                entry(0, wgpu::BindingResource::Sampler(&self.sampler)),
+                entry(1, wgpu::BindingResource::TextureView(&srgb)),
+                entry(2, wgpu::BindingResource::TextureView(&linear)),
+                entry(3, kind.as_entire_binding()),
+            ],
+        });
+        let bytes = (blocks_per_layer(side) * DRAWN_LAYERS * size_of::<Block>()) as u64;
+        Ok((texture, group, bytes))
+    }
+
+    /// Stage layer `layer` of `r`, whose blocks with all their mips are
+    /// `blocks`.
+    fn stage_layer<'a>(
+        &self,
+        stage: &mut Stage<'a>,
+        mips: &mut Vec<MipCopy>,
+        r: &MaterialRecord,
+        layer: usize,
+        blocks: &'a [Block],
+    ) {
+        let side = self.side(r);
+        let mut rest = &blocks[blocks_per_layer(r.side) - blocks_per_layer(side)..];
+        for mip in 0..mips_of(side) {
+            let side = side >> mip;
+            let across = (side / BLOCK_SIDE) as usize;
+            let own;
+            (own, rest) = rest.split_at(across * across);
+            let row = across * size_of::<Block>();
+            mips.push(MipCopy {
+                at: stage.add_rows(bytemuck::cast_slice(own), row),
+                row: row.next_multiple_of(ROW) as u32,
+                mip,
+                layer: layer as u32,
+                side,
+            });
+        }
+    }
+}
+
+/// The layers of a material the shaders read: the three every one has, and
+/// not its glass, which none does yet.
+const DRAWN_LAYERS: usize = LAYERS_PER_MATERIAL;
+
+/// Bytes to go in one buffer, gathered before it is made so that its size is
+/// known.
+#[derive(Default)]
+struct Stage<'a> {
+    /// Where each part goes, its bytes, and how long its rows are.
+    parts: Vec<(usize, &'a [u8], usize)>,
+    size: usize,
+}
+
+impl<'a> Stage<'a> {
+    fn add(&mut self, bytes: &'a [u8]) -> u64 {
+        self.add_rows(bytes, bytes.len())
+    }
+
+    /// Add `bytes`, rows of `row` each of which starts at a multiple of
+    /// [`ROW`]; where they start.
+    fn add_rows(&mut self, bytes: &'a [u8], row: usize) -> u64 {
+        let at = self.size.next_multiple_of(ROW);
+        let rows = bytes.len().div_ceil(row.max(1));
+        self.parts.push((at, bytes, row.max(1)));
+        self.size = at + rows * row.next_multiple_of(ROW);
+        at as u64
+    }
+
+    fn finish(self, device: &wgpu::Device) -> Result<wgpu::Buffer, String> {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("models on their way"),
+            size: self.size.next_multiple_of(ROW).max(ROW) as u64,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        {
+            let mut to = (buffer.get_mapped_range_mut(..)).map_err(|e| e.to_string())?;
+            for (mut at, bytes, row) in self.parts {
+                if row % ROW == 0 || bytes.len() <= row {
+                    to.slice(at..at + bytes.len()).copy_from_slice(bytes);
+                    continue;
+                }
+                for row in bytes.chunks(row) {
+                    to.slice(at..at + row.len()).copy_from_slice(row);
+                    at += row.len().next_multiple_of(ROW);
+                }
+            }
+        }
+        buffer.unmap();
+        Ok(buffer)
+    }
+}
+
+/// A family on the GPU: its place in the shared buffers, and its maps.
+pub(crate) struct Held {
+    /// Its first vertex and index there, and how many it has.
+    pub at: [u32; 2],
+    pub counts: [u32; 2],
+    pub levels: Vec<[Level; LODS]>,
+    pub maps: Option<Maps>,
+}
+
+/// Where a family is.
+pub(crate) enum State {
+    /// In its file alone.
+    Away,
+    /// Being read, or to be.
+    Asked,
+    Held(Held),
+    /// It could not be read: nothing draws it.
+    Lost,
+}
+
+/// A family made, or why it could not be.
+pub(crate) type Made = (usize, Result<Ready, String>);
+
+/// What the readers are to read, first to last.
+#[derive(Default)]
+struct Queue {
+    families: VecDeque<usize>,
+    closed: bool,
+}
+
+impl Queue {
+    /// Take the first, if `may` says so, and what else it says of the same
+    /// file, to be read together.
+    fn take(&mut self, source: &dyn Families, may: impl Fn(usize) -> bool) -> Vec<usize> {
+        let mut out = Vec::new();
+        let Some(&first) = self.families.front().filter(|&&f| may(f)) else {
+            return out;
+        };
+        self.families.retain(|&f| {
+            let taken = out.len() < TOGETHER && may(f) && source.file(f) == source.file(first);
+            if taken {
+                out.push(f);
+            }
+            !taken
+        });
+        out
+    }
+}
+
+#[derive(Default)]
+struct Wanted {
+    queue: Mutex<Queue>,
+    more: Condvar,
+}
+
+impl Wanted {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The threads that read families, and what they have made.
+pub(crate) struct Loader {
+    maker: Arc<Maker>,
+    wanted: Arc<Wanted>,
+    made: Receiver<Made>,
+    send: SyncSender<Made>,
+    readers: usize,
+}
+
+impl Loader {
+    pub fn new(maker: Maker) -> Loader {
+        let (send, made) = sync_channel(WAITING);
+        Loader {
+            maker: Arc::new(maker),
+            wanted: Arc::default(),
+            made,
+            send,
+            readers: 0,
+        }
+    }
+
+    pub fn source(&self) -> &dyn Families {
+        &*self.maker.source
+    }
+
+    /// Have `families` read in turn.
+    pub fn ask(&mut self, families: impl IntoIterator<Item = usize>) {
+        self.wanted.lock().families.extend(families);
+        self.wanted.more.notify_all();
+        while self.readers < READERS {
+            let (maker, wanted) = (self.maker.clone(), self.wanted.clone());
+            let send = self.send.clone();
+            let read = move || {
+                loop {
+                    let mut queue = wanted.lock();
+                    while queue.families.is_empty() && !queue.closed {
+                        queue = (wanted.more.wait(queue)).unwrap_or_else(PoisonError::into_inner);
+                    }
+                    if queue.closed {
+                        return;
+                    }
+                    let families = queue.take(&*maker.source, |_| true);
+                    drop(queue);
+                    // (With nobody to send to, the queue is closed too.)
+                    maker.make(&families, |made| drop(send.send(made)));
+                }
+            };
+            if let Err(e) = gc_platform::thread::spawn_named(Tag::Render, "art reader", read) {
+                // (A frame that wants one reads it itself.)
+                logln!("grubcraft: no thread to read art ahead: {e}");
+                break;
+            }
+            self.readers += 1;
+        }
+    }
+
+    /// Take back what is still to be read but for what `keep` says; those
+    /// taken back.
+    pub fn forget(&mut self, keep: impl Fn(usize) -> bool) -> Vec<usize> {
+        let mut queue = self.wanted.lock();
+        let (kept, out) = queue.families.iter().partition(|&&f| keep(f));
+        queue.families = kept;
+        out.into()
+    }
+
+    /// The next one made since the last call, if there is any.
+    pub fn next(&self) -> Option<Made> {
+        self.made.try_recv().ok()
+    }
+
+    /// Read `families`, which were asked for, before anything else, helping
+    /// the readers; all that was made meanwhile.
+    pub fn now(&self, mut families: Vec<usize>) -> Vec<Made> {
+        {
+            let mut queue = self.wanted.lock();
+            let own = |f: &usize| families.contains(f);
+            let mut first: VecDeque<usize> = queue.families.iter().copied().filter(own).collect();
+            queue.families.retain(|f| !own(f));
+            first.append(&mut queue.families);
+            queue.families = first;
+        }
+        let mut out = Vec::new();
+        while !families.is_empty() {
+            let mine = (self.wanted.lock()).take(self.source(), |f| families.contains(&f));
+            let from = out.len();
+            if mine.is_empty() {
+                // The rest are being read.
+                let Ok(made) = self.made.recv() else { break };
+                out.push(made);
+            } else {
+                self.maker.make(&mine, |made| out.push(made));
+            }
+            families.retain(|f| out[from..].iter().all(|(made, _)| made != f));
+        }
+        out
+    }
+}
+
+impl Drop for Loader {
+    fn drop(&mut self) {
+        self.wanted.lock().closed = true;
+        self.wanted.more.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Families that say only which file they are in.
+    struct Files(Vec<usize>);
+
+    impl Families for Files {
+        fn models(&self) -> &[Vec<usize>] {
+            &[]
+        }
+        fn name(&self, _: usize) -> &str {
+            ""
+        }
+        fn file(&self, family: usize) -> usize {
+            self.0[family]
+        }
+        fn load(&self, _: &[usize]) -> Vec<Result<ModelTables, String>> {
+            Vec::new()
+        }
+    }
+
+    fn queue(families: impl IntoIterator<Item = usize>) -> Queue {
+        Queue {
+            families: families.into_iter().collect(),
+            closed: false,
+        }
+    }
+
+    /// A reader takes the first family asked for, with others of its file,
+    /// and leaves the rest in the order they were in.
+    #[test]
+    fn families_of_one_file_are_read_together() {
+        let files = Files(vec![0, 1, 0, 1, 0]);
+        let mut q = queue([2, 1, 0, 3, 4]);
+        assert_eq!(q.take(&files, |_| true), [2, 0, 4]);
+        assert_eq!(q.families, [1, 3]);
+        // Nothing, where the first is not one it may.
+        assert!(q.take(&files, |f| f == 3).is_empty());
+        assert_eq!(q.take(&files, |f| f == 1), [1]);
+        assert_eq!(q.take(&files, |_| true), [3]);
+        assert!(q.take(&files, |_| true).is_empty());
+    }
+
+    #[test]
+    fn no_more_are_read_together_than_may_be() {
+        let files = Files(vec![0; TOGETHER + 1]);
+        let mut q = queue(0..=TOGETHER);
+        assert_eq!(q.take(&files, |_| true).len(), TOGETHER);
+        assert_eq!(q.families, [TOGETHER]);
+    }
+
+    /// Rows start where a copy to a texture may read them from, short as they
+    /// may be themselves.
+    #[test]
+    fn staged_rows_start_at_whole_steps() {
+        let bytes = [0u8; 40];
+        let mut stage = Stage::default();
+        assert_eq!(stage.add(&bytes[..3]), 0);
+        assert_eq!(stage.add_rows(&bytes, 16), ROW as u64);
+        // Three rows, the last of them half one.
+        assert_eq!(stage.size, 4 * ROW);
+    }
+}
