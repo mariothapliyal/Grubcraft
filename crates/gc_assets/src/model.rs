@@ -59,15 +59,6 @@ pub const MAX_ROWS: usize = 1 << 16;
 pub const POSITION_SCALE: f32 = 4096.0;
 pub const NAME_BYTES: usize = 24;
 
-/// The detail classes byte of a far mesh's vertex (no surface wears two
-/// classes numbered 15): it has no material and is painted in vertex
-/// colours. Its colour is the albedo outside the team parts (sRGB), its
-/// colour alpha the team parts' grey, `team` their share, `uv` roughness and
-/// metal in the first and the emitted light (5, 6 and 5 bits) in the second,
-/// and the tangent's last byte the occlusion. Only the older models have
-/// any: nothing makes them now.
-pub const COARSE_MARK: u8 = 255;
-
 /// Levels of detail per model: full, then fewer triangles at each step.
 pub const LODS: usize = 4;
 
@@ -200,12 +191,6 @@ impl ModelRecord {
         name_str(&self.name)
     }
 
-    /// Whether another model took its name ([`ModelTables::append_over`]):
-    /// nothing draws it.
-    pub fn replaced(&self) -> bool {
-        self.name[0] == REPLACED
-    }
-
     /// Whether it is called `name`, without reading its name as text: packs
     /// hold thousands of models, looked through for each of thousands of
     /// names.
@@ -216,9 +201,6 @@ impl ModelRecord {
             && self.name.get(n).is_none_or(|&b| b == 0)
     }
 }
-
-/// What the name of a model another replaced begins with.
-const REPLACED: u8 = b'~';
 
 /// A zero-padded UTF-8 name as text (`?` if it is not UTF-8).
 pub fn name_str(name: &[u8; NAME_BYTES]) -> &str {
@@ -259,13 +241,6 @@ pub struct ModelVertex {
     /// Texture coordinate, 0 to 65,535 across the texture (coordinates
     /// outside it, for a repeating texture, are clamped for now).
     pub uv: [u16; 2],
-}
-
-impl ModelVertex {
-    /// A vertex of a far mesh ([`COARSE_MARK`]).
-    pub fn is_coarse(&self) -> bool {
-        self.material == 0 && self.normal[3] as u8 == COARSE_MARK
-    }
 }
 
 /// One animation clip. 16 bytes.
@@ -392,23 +367,14 @@ impl<'a> Models<'a> {
             let verts = &m.vertices[r.first_vertex as usize..verts_end];
             // The shader reads the first bone always and stops at the first
             // empty slot, so weights must run heaviest first and sum to 255.
-            // A model is drawn with one material, its far meshes with none.
+            // A model is drawn with one material, or with none.
             if verts.iter().any(|v| {
                 v.bones.iter().any(|&b| u32::from(b) >= r.bones)
                     || v.weights.iter().map(|&w| u32::from(w)).sum::<u32>() != 255
                     || v.weights.windows(2).any(|w| w[1] > w[0])
                     || v.material > 0 && r.painted_with(v) > materials
-                    || (v.material != verts[0].material && !v.is_coarse())
+                    || v.material != verts[0].material
             }) {
-                return Err(bad);
-            }
-            // Each level is drawn by one pipeline: a far mesh, or none of it.
-            let mixed = |&[first, count]: &[u32; 2]| {
-                let tris = &m.indices[first as usize..(first + count) as usize];
-                let far = |i: u16| verts[usize::from(i)].is_coarse();
-                tris.iter().any(|&i| far(i) != far(tris[0]))
-            };
-            if r.lods.iter().any(mixed) {
                 return Err(bad);
             }
             let clips_end = r.first_clip as usize + usize::from(r.clip_count);
@@ -454,12 +420,10 @@ impl<'a> Models<'a> {
         self.models.iter().position(|m| m.is_called(name))
     }
 
-    /// A model's vertices but for those of its far meshes, whose poles are
-    /// wider than they are: what to measure a model by.
-    pub fn close_vertices(&self, model: usize) -> impl Iterator<Item = &'a ModelVertex> {
+    /// A model's vertices.
+    pub fn vertices_of(&self, model: usize) -> &'a [ModelVertex] {
         let r = &self.models[model];
-        let first = r.first_vertex as usize;
-        (self.vertices[first..first + r.vertex_count as usize].iter()).filter(|v| !v.is_coarse())
+        &self.vertices[r.first_vertex as usize..][..r.vertex_count as usize]
     }
 
     /// A model's clips.
@@ -515,7 +479,7 @@ impl<'a> Models<'a> {
         let low = r.height * POSITION_SCALE * GROUND_SHARE;
         let (sum, n) = vs
             .iter()
-            .filter(|v| !v.is_coarse() && f32::from(v.pos[1]) < low)
+            .filter(|v| f32::from(v.pos[1]) < low)
             .fold((0.0, 0u32), |(sum, n), v| {
                 (sum + f32::from(v.pos[2]), n + 1)
             });
@@ -667,20 +631,6 @@ impl ModelTables {
             self.indices.extend_from_slice(&m.indices[at..at + n]);
         }
         self.models.push(new);
-        Ok(())
-    }
-
-    /// Add every model of `m`, as [`ModelTables::append`] does, in place of
-    /// those here with the same names: the old ones stay in the tables, for
-    /// what other models share with them, under names nothing looks for.
-    pub fn append_over(&mut self, m: &Models<'_>) -> Result<(), ModelError> {
-        let old = self.models.len();
-        self.append(m)?;
-        for r in &mut self.models[..old] {
-            if m.models.iter().any(|new| new.name == r.name) {
-                r.name[0] = REPLACED;
-            }
-        }
         Ok(())
     }
 
@@ -963,21 +913,6 @@ mod tests {
     }
 
     #[test]
-    fn a_model_appended_over_another_takes_its_name() {
-        let mut other = one_model();
-        other.models[0].name[0] = b'b';
-        let mut joined = ModelTables::default();
-        for part in [&one_model(), &other] {
-            parsed(part, |m| joined.append(&m.unwrap()).unwrap());
-        }
-        parsed(&one_model(), |m| joined.append_over(&m.unwrap()).unwrap());
-        let m = joined.as_models().unwrap();
-        let names: Vec<&str> = m.models.iter().map(ModelRecord::name).collect();
-        assert_eq!(names, ["~est", "best", "test"]);
-        assert_eq!(m.by_name("test"), Some(2));
-    }
-
-    #[test]
     fn packs_join_with_their_tables_moved_up() {
         let mut textured = one_model();
         for v in &mut textured.vertices {
@@ -1143,19 +1078,6 @@ mod tests {
             v.material = 1;
         }
         parsed(&fine, |m| assert_eq!(m.unwrap().materials(), 1));
-        // Its last level may be a far mesh, but not in part.
-        for (whole, last) in [(true, 5), (false, 0)] {
-            let mut far = one_model();
-            far.textures = alloc::vec![[0; 16]; BLOCKS_PER_MATERIAL];
-            let mut v = far.vertices[0];
-            v.normal[3] = COARSE_MARK as i8;
-            far.vertices.iter_mut().for_each(|v| v.material = 1);
-            far.vertices.extend([v; 3]);
-            far.models[0].vertex_count = 6;
-            far.models[0].lods[3] = [3, 3];
-            far.indices.extend([3, 4, last]);
-            parsed(&far, |m| assert_eq!(m.is_ok(), whole));
-        }
         let mut bad = one_model();
         bad.textures = alloc::vec![[0; 16]; BLOCKS_PER_LAYER];
         parsed(&bad, |m| assert_eq!(m.err(), Some(ModelError::BadTextures)));

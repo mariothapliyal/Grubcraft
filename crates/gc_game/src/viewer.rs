@@ -159,7 +159,7 @@ fn extent(models: &Models, model: usize) -> (f32, f32) {
     let r = &models.models[model];
     let mut out: Vec<f32> = Vec::with_capacity(r.vertex_count as usize);
     let mut height = 0.0_f32;
-    for v in models.close_vertices(model) {
+    for v in models.vertices_of(model) {
         let [x, y, z] = v.pos.map(|p| f32::from(p) / POSITION_SCALE);
         out.push(x.hypot(z));
         height = height.max(y);

@@ -287,8 +287,7 @@ pub(crate) struct Level {
     pub first: u32,
     pub len: u32,
     /// First index and index count of the mesh the world pass draws, and of
-    /// the one the shadow map does (no finer than `SHADOW_MIN_LOD`, but
-    /// level 1's where that level is a far mesh and this one is not).
+    /// the one the shadow map does (no finer than `SHADOW_MIN_LOD`).
     /// Indices count from the level's own first vertex.
     pub mesh: [u32; 2],
     pub shadow_mesh: [u32; 2],
@@ -315,7 +314,7 @@ pub(crate) struct Levels {
 /// The levels of a model that use a vertex (bit `n`, level `n`), in the order
 /// its vertices lie in the buffer, so that nearly every level's own lie
 /// together. The levels nest: the coarser one's mesh is the finer one's
-/// shadow, except that a far mesh (alone in 4 or 8) has vertices of its own.
+/// shadow, except that a level alone in 4 or 8 has vertices of its own.
 const LAID_OUT: [u8; 15] = [1, 5, 9, 13, 3, 11, 7, 15, 14, 6, 12, 4, 2, 10, 8];
 
 /// A vertex's place in the buffer among those of its model: the levels it is
@@ -377,29 +376,13 @@ pub(crate) fn level_vertices(m: &Models<'_>) -> Levels {
         models: Vec::with_capacity(m.models.len()),
     };
     for r in m.models {
-        if r.replaced() {
-            out.models.push(Default::default());
-            continue;
-        }
         let mesh = |lod: usize| {
             let [first, count] = r.lods[lod];
             &m.indices[first as usize..(first + count) as usize]
         };
-        // A level is all of one kind, so its first vertex tells.
-        let kind = |lod: usize| {
-            let i = mesh(lod).first().copied().unwrap_or(0);
-            &m.vertices[(r.first_vertex + u32::from(i)) as usize]
-        };
-        let shadow_lods: [usize; LODS] = std::array::from_fn(|lod| {
-            let shadow = lod.clamp(SHADOW_MIN_LOD, LODS - 1);
-            // A close figure's shadow is not that of a far mesh in vertex
-            // colours: it casts level 1's, whose vertices are level 0's too.
-            if kind(shadow).is_coarse() && !kind(lod).is_coarse() {
-                1
-            } else {
-                shadow
-            }
-        });
+        let textured = (m.vertices.get(r.first_vertex as usize)).is_some_and(|v| v.material > 0);
+        let shadow_lods: [usize; LODS] =
+            std::array::from_fn(|lod| lod.clamp(SHADOW_MIN_LOD, LODS - 1));
         let mut used = vec![0u8; r.vertex_count as usize];
         for (lod, &shadow) in shadow_lods.iter().enumerate() {
             for &i in mesh(lod).iter().chain(mesh(shadow)) {
@@ -436,7 +419,7 @@ pub(crate) fn level_vertices(m: &Models<'_>) -> Levels {
                 shadow => add(shadow),
             };
             Level {
-                textured: kind(lod).material > 0,
+                textured,
                 first: base + first,
                 len,
                 mesh: main,
@@ -2611,7 +2594,7 @@ mod tests {
                 order.len()
             })
         };
-        // Level 3 a far mesh with vertices of its own: nothing is copied.
+        // Level 3 with vertices of its own: nothing is copied.
         assert_eq!(whole(&[1, 1, 3, 7, 2, 8, 8], 0b1111), Some(7));
         // Cut from the others, it cannot also lie beside its own.
         let nested = [1, 3, 7, 15, 2, 8];
@@ -2645,29 +2628,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_far_level_is_plain_and_the_levels_before_it_cast_level_1() {
-        let (mut records, mut vertices, mut indices) = strip();
-        vertices.iter_mut().for_each(|v| v.material = 1);
-        for (lod, i) in [(2, 6), (3, 7)] {
-            let mut far = ModelVertex::zeroed();
-            far.normal[3] = gc_assets::model::COARSE_MARK as i8;
-            vertices.push(far);
-            records[0].lods[lod] = [indices.len() as u32, 3];
-            indices.extend([i; 3]);
-        }
-        records[0].vertex_count = vertices.len() as u32;
-        let out = level_vertices(&models(&records, &vertices, &indices));
-        let levels = out.models[0];
-        assert_eq!(levels.map(|l| l.textured), [true, true, false, false]);
-        let [l0, l1, l2, l3] = levels;
-        assert_eq!(l0.shadow_mesh[1], records[0].lods[1][1]);
-        // Level 1's vertices are among level 0's, so its shadow poses no more.
-        assert_eq!((l0.len, l1.len), (6, 4));
-        assert_eq!(l1.shadow_mesh, l1.mesh);
-        assert_eq!([l2.shadow_mesh, l3.shadow_mesh], [l2.mesh, l3.mesh]);
     }
 
     #[test]

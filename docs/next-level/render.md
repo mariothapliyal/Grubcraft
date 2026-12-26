@@ -123,6 +123,9 @@ would notice in a big battle.
 
 ### RENDER-3 · Bake true far meshes for soldiers and buildings
 
+*Built for the older soldiers (docs/perf-log.md) and taken out with them, December 2026: the models
+in the art files bring their own coarse levels, made by hand and textured.*
+
 - **Kind:** performance and quality
 - **Payoff:** huge. It cuts posing, shadow and world vertex work together, 10 to 20 times at far
   zooms, and is what lets thousands of soldiers, their dead and their walls all be drawn.
