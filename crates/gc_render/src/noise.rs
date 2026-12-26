@@ -5,13 +5,20 @@
 //! round the place. Those numbers never change, so they are drawn once, by
 //! the function that works them out (`vnoise`), and read four at a time.
 
-/// Corners a side: `CORNERS` in world.wgsl.
+/// Corners a side: `CORNERS` in the shaders.
 const SIDE: u32 = 4096;
-/// Half floats: a corner is within 1/4096 of what `vnoise` has, less than it
+/// How many of them lie before the map's own: `CORNERS_BEFORE`.
+const BEFORE: u32 = 768;
+/// Half floats: a corner is within 1/2048 of what `vnoise` has, less than it
 /// takes to move a colour on the screen by a step.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 /// The table's bytes on the GPU.
 pub(crate) const BYTES: u64 = SIDE as u64 * SIDE as u64 * 2;
+
+/// The table's constants for the world shader's text.
+pub(crate) fn head() -> String {
+    format!("const CORNERS: f32 = {SIDE}.0;\nconst CORNERS_BEFORE: f32 = {BEFORE}.0;\n")
+}
 
 /// How the table is read: over and over past its edges, and plainly (the
 /// ground's own sampler looks along slopes too, and with it the software
@@ -97,20 +104,41 @@ pub(crate) fn corners(
 
 #[cfg(test)]
 mod tests {
-    /// The shaders count the table's corners themselves.
-    #[test]
-    fn the_shader_knows_the_tables_size() {
-        let world = include_str!("shaders/world.wgsl");
-        assert!(world.contains(&format!("const CORNERS: f32 = {:.1};", super::SIDE as f32)));
-    }
+    use super::{BEFORE, SIDE};
+    use crate::beyond::LAND_BEYOND;
 
-    /// The finest noise read from the table (4.6 corners a tile) stays inside
-    /// it on the widest map, so it is `vnoise`'s own there.
+    /// Everywhere the ground is drawn on the widest map, noise read from the
+    /// table is `vnoise`'s own.
     #[test]
-    fn the_widest_map_fits_the_table() {
-        let world = include_str!("shaders/world.wgsl");
-        let before = 512.0;
-        assert!(world.contains(&format!("const CORNERS_BEFORE: f32 = {before:.1};")));
-        assert!(768.0 * 4.6 + 32.0 < super::SIDE as f32 - before);
+    fn the_table_covers_the_noise_read_from_it() {
+        const WIDEST_MAP: f32 = 768.0;
+        // How far offsets and warps push a lookup, in corners.
+        const ASIDE: f32 = 64.0;
+        let text = [
+            include_str!("shaders/world.wgsl"),
+            include_str!("shaders/world_ultra.wgsl"),
+            include_str!("shaders/real.wgsl"),
+            include_str!("shaders/lands.wgsl"),
+        ]
+        .concat();
+        let mut read = 0;
+        for call in ["read_noise(xz * ", "read_noise(p * ", "read_nz(p * "] {
+            for at in text.split(call).skip(1) {
+                let end = at.find(|c: char| c != '.' && !c.is_ascii_digit()).unwrap();
+                let finer: f32 = at[..end].parse().unwrap();
+                // (The clouds' `p` is far coarser than a tile already.)
+                if call == "read_noise(p * " && finer > 1.0 {
+                    continue;
+                }
+                let (before, after) = (LAND_BEYOND as f32, WIDEST_MAP + LAND_BEYOND as f32);
+                assert!(before * finer + ASIDE <= BEFORE as f32, "{call}{finer}");
+                assert!(
+                    after * finer + ASIDE <= (SIDE - BEFORE) as f32,
+                    "{call}{finer}"
+                );
+                read += 1;
+            }
+        }
+        assert!(read > 40, "found {read}");
     }
 }

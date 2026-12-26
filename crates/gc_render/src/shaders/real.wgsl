@@ -8,7 +8,7 @@
 fn real_grass(grass: vec3<f32>, eco: vec4<f32>, xz: vec2<f32>) -> vec3<f32> {
     let d = eco.a * 0.5 + 0.25;
     let rough = read_noise(xz * 1.7 + 3.0);
-    let tuft = rough * 0.30 + read_noise(xz * 4.6) * 0.42 + vnoise(xz * 11.0 + 9.0) * 0.28;
+    let tuft = rough * 0.30 + vnoise(xz * 4.6) * 0.42 + vnoise(xz * 11.0 + 9.0) * 0.28;
     var c = mix(vec3<f32>(0.040, 0.066, 0.016), vec3<f32>(0.092, 0.108, 0.028), smoothstep(0.36, 0.56, d));
     c = mix(c, vec3<f32>(0.175, 0.150, 0.066), smoothstep(0.52, 0.70, d) * 0.75);
     let painted = grass / vec3<f32>(0.133, 0.218, 0.036);

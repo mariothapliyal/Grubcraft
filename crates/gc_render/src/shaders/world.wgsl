@@ -536,11 +536,10 @@ fn vnoise(p: vec2<f32>) -> f32 {
 
 // `vnoise` with its corners read from a table (`corners`, made once by
 // `fs_corners`: noise.rs) and not worked out, which is most of what it costs.
-// The table holds the corners from -512 to 3583 each way and repeats past
-// them, so it is for places on the map, up to 4.6 times as fine as a tile.
-// Finer noise, noise turned about and noise that drifts for as long as a match
-// lasts keep to `vnoise`. (No test for the table's edge here: with one, a Mac
-// gains nothing.)
+// The table covers the widest map and the land drawn past it for noise up to
+// 3 times as fine as a tile, and repeats without a seam past that: finer noise
+// and noise turned about keep to `vnoise`. (No test for the table's edge here:
+// with one, a Mac gains nothing.)
 fn read_noise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
@@ -548,9 +547,6 @@ fn read_noise(p: vec2<f32>) -> f32 {
     let h = textureGather(0, corners, corners_sampler, (i + CORNERS_BEFORE + 1.0) / CORNERS);
     return mix(mix(h.w, h.z, u.x), mix(h.x, h.y, u.x), u.y);
 }
-
-const CORNERS: f32 = 4096.0;
-const CORNERS_BEFORE: f32 = 512.0;
 
 @fragment
 fn fs_corners(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
