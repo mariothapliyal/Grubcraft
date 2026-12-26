@@ -59,9 +59,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          python3 scripts/build-file.py dist
           cd dist
-          sha256sum Grubcraft-macOS.zip Grubcraft-Windows.zip | tee SHA256SUMS
+          # All in one go: gh publishes the release once every file is up,
+          # and from then on older versions of the game offer it. The zips
+          # without art and build.txt are for that update.
           gh release create "$TAG" \
-            Grubcraft-macOS.zip Grubcraft-Windows.zip SHA256SUMS \
+            Grubcraft-*.zip SHA256SUMS build.txt \
             --title "Grubcraft $TAG" \
             --notes-file "../docs/releases/$TAG.md"
