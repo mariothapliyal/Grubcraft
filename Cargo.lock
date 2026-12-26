@@ -911,6 +911,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "gc_fixed",
+ "gc_platform",
  "gc_replay",
  "gc_sim",
  "gc_ui",
@@ -922,6 +923,8 @@ dependencies = [
 name = "gc_platform"
 version = "0.2.2"
 dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "sha2",
 ]
 
