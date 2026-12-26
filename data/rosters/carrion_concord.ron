@@ -948,6 +948,7 @@
         (
             role: "Economy",
             hired_at: "Vault of Names",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 27, melee_damage: 1),
             abilities: [
                 (
@@ -987,6 +988,7 @@
         (
             role: "Necromancy",
             hired_at: "Vault of Names",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 29, melee_damage: 2),
             abilities: [
                 (
@@ -1029,6 +1031,7 @@
         (
             role: "Duelist, debuff",
             hired_at: "Vault of Names",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 32, melee_damage: 3),
             abilities: [
                 (

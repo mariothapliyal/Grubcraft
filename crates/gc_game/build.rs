@@ -35,8 +35,9 @@ fn main() {
     let commit_time: u64 = head.next().and_then(|t| t.parse().ok()).unwrap_or(0);
     println!("cargo:rustc-env=GRUBCRAFT_COMMIT={commit}");
     println!("cargo:rustc-env=GRUBCRAFT_COMMIT_TIME={commit_time}");
-    // The bundle scripts set GRUBCRAFT_UPDATES=latest: only the zips players
-    // download update themselves, never a development build.
+    // The bundle scripts set GRUBCRAFT_UPDATES (src/updater.rs, Channel):
+    // only the zips players download update themselves, never a development
+    // build.
     println!("cargo:rerun-if-env-changed=GRUBCRAFT_UPDATES");
     let updates = std::env::var("GRUBCRAFT_UPDATES").unwrap_or_default();
     println!("cargo:rustc-env=GRUBCRAFT_UPDATES={updates}");

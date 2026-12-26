@@ -3667,7 +3667,7 @@ impl Renderer {
     pub fn set_gpu_timing(&mut self, on: bool, splits: bool) {
         if let Some(t) = &mut self.timer {
             if on && !self.timing {
-                t.reset();
+                t.start();
             }
             t.splits = splits;
         }

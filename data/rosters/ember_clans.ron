@@ -1011,6 +1011,7 @@
         (
             role: "Commander, mounted",
             hired_at: "Ancestor Shrine",
+            cost: (grub: 300, marrow: 75),
             per_level: (hp: 32, melee_damage: 2),
             abilities: [
                 (
@@ -1052,6 +1053,7 @@
         (
             role: "Duelist",
             hired_at: "Ancestor Shrine",
+            cost: (grub: 300, marrow: 75),
             per_level: (hp: 29, melee_damage: 3),
             abilities: [
                 (
@@ -1094,6 +1096,7 @@
         (
             role: "Mystic",
             hired_at: "Ancestor Shrine",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 23, melee_damage: 1, missile_damage: 2),
             flags: [AntiAir],
             abilities: [

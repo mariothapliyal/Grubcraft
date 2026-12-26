@@ -2079,6 +2079,7 @@ impl Running {
             self.push_building_models();
             self.push_landmarks();
             self.push_graves();
+            self.push_sprung();
             self.push_crows();
             self.push_creatures();
         }
@@ -3103,6 +3104,7 @@ impl Running {
         );
         if live && !viewing && !self.commander {
             self.tend_spills(dt.as_secs_f32() * fx_speed, &cull);
+            self.tend_beacons(dt.as_secs_f32() * fx_speed, &cull);
         }
         // Blows behind the menu, in Commander View (where the soldiers are
         // blocks) and under the unit viewer show nothing, and don't pile up.
@@ -3834,6 +3836,7 @@ impl Running {
         if outcome == gc_render::FrameOutcome::Skipped {
             self.resume_at = Some(Instant::now() + SKIPPED_FRAME_PAUSE);
         } else {
+            self.updater.drew();
             self.choose_resolution();
             self.tell_graphics_status();
         }
@@ -3956,10 +3959,12 @@ fn main() {
         gc_platform::diag::init(&dir);
     }
     gc_platform::diag::set_context("build", online::version());
+    if opts.update {
+        std::process::exit(updater::update_from_command_line());
+    }
     if let Some(zip) = &opts.apply_update {
         std::process::exit(updater::apply_from_command_line(zip));
     }
-    updater::clean_up_after_update();
     profile::start();
     let event_loop = match EventLoop::new() {
         Ok(el) => el,

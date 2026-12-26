@@ -2,6 +2,19 @@
 
 Before and after numbers from each milestone's performance pass ([12 · Performance](12-performance.md#the-loop)). Newest first.
 
+## The GPU's time on a Mac (2026-12-26)
+
+The game added up its passes' times to know how long the GPU takes for a frame. Apple's GPUs begin a pass long before the one ahead of it is done, so on an M4 the sum came to about three times the frame, and what goes by it (the governor on High and Ultra, the automatic resolution on Balanced and Battery) eased looks off a machine with time to spare. 0.2.0 does this. A frame's time is now the time any of its passes was at work (`busy` in `gc_render/src/timing.rs`), and the log says when the governor eases looks off or brings them back.
+
+Played as a player does, at the 60 frame limit, on an M4 at 2560x1520 (`four_teeth`, four players, seed 7, 900 frames):
+
+| Setting | GPU ms a frame, as read before | What it did | Read now | What it does now |
+|---|---|---|---|---|
+| Ultra | 34 | 6 looks off by frame 600, 9 by frame 890 | 12.8 to 13.5 | nothing off |
+| Balanced | over its budget | drew the world at 75% | 7.7 | 100% |
+
+The frames were 16.7 to 16.8 ms long in every run, before and after. Of the picture, 0.6% differs clearly, mostly thin and soft shadows.
+
 ## What stands still (2026-12-23)
 
 The settled dead and the buildings at rest are posed once and drawn instanced from kept meshes (`gc_render/src/still.rs`; [the renderer's map](codebase/render.md#what-stands-still)). Measured with a temporary headless harness on a flat part of one map, camera still at 110 tiles, 1280x760, Balanced, 4x MSAA, lavapipe in a cloud container with other builds running; "off" is `set_still_cache(0)`, the skinned path. The counts hold on any card. The times are 12 frames (a) or 5 frames (b, c).

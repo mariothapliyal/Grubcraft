@@ -4,6 +4,7 @@
 //! the painted look on, leaves the boxes as they are.
 
 use gc_data::Faction;
+use gc_sim::structures::Trap;
 use glam::{Vec2, Vec3};
 
 use crate::art::{Art, Size};
@@ -50,6 +51,19 @@ const ARROW: &str = "Shots";
 const COCOON: &str = "Cocoon";
 const HUSK: &str = "Cocoon Hatched";
 const RAFT: &str = "Raft";
+/// What stands at a Siege's holdings: at ground, at a beacon that waits and
+/// one that has been lit, and at the hut of a hidden way.
+const HOLDING: &str = "Holding";
+const BEACONS: [&str; 2] = ["Beacon", "Beacon Lit"];
+const HUT: &str = "Hidden Way Hut";
+/// A trap that has gone off: the pit, the hands, the mine and the nest (by
+/// [`Trap::kind`], less one).
+const SPRUNG: [&str; 4] = [
+    "Spike Pit Sprung",
+    "Grave Hands Sprung",
+    "Shard Mine Sprung",
+    "Burrow Nest Burst",
+];
 /// By `siege::Style`: timber, stone, bone, crystal and shell.
 const CHIPS: [[&str; 3]; 5] = [
     ["Chips Timber1", "Chips Timber2", "Chips Timber3"],
@@ -63,7 +77,9 @@ const CHIPS: [[&str; 3]; 5] = [
 #[cfg(test)]
 pub fn names() -> impl Iterator<Item = &'static str> {
     (GRAVES.into_iter())
-        .chain([ITEM, TORCH, ARROW, RAFT])
+        .chain([ITEM, TORCH, ARROW, RAFT, HOLDING, HUT])
+        .chain(BEACONS)
+        .chain(SPRUNG)
         .chain(Missile::ALL.map(Missile::model))
         .chain(LADDERS)
         .chain(STANDARDS)
@@ -92,6 +108,13 @@ pub struct Props {
     /// What he leaves when he hatches.
     pub husk: Option<usize>,
     pub raft: Option<usize>,
+    /// The banner and drum at a Siege's ground, in the Clans' own cloth.
+    pub holding: Option<usize>,
+    /// A Siege's beacon, waiting and lit.
+    pub beacons: [Option<usize>; 2],
+    pub hut: Option<usize>,
+    /// As [`SPRUNG`] has them.
+    sprung: [Option<usize>; 4],
     pub chips: [[Option<usize>; 3]; 5],
 }
 
@@ -116,8 +139,17 @@ impl Props {
             cocoon: find(COCOON),
             husk: find(HUSK),
             raft: find(RAFT),
+            holding: find(HOLDING),
+            beacons: BEACONS.map(&find),
+            hut: find(HUT),
+            sprung: SPRUNG.map(&find),
             chips: CHIPS.map(|of| of.map(&find)),
         }
+    }
+
+    /// What a trap that has gone off looks like.
+    pub fn sprung(&self, trap: Trap) -> Option<usize> {
+        self.sprung[usize::from(trap.kind()).checked_sub(1)?]
     }
 
     /// Whether `model`'s origin is its middle, not its foot.
@@ -362,11 +394,13 @@ mod tests {
             })
         };
         // Shots lie along the facing, centred on their origin.
-        for m in [art.props.arrow, art.props.missiles[Missile::Bolt as usize]] {
+        let shot = |m: Missile| art.props.missiles[m as usize];
+        for m in [art.props.arrow, shot(Missile::Bolt), shot(Missile::Harpoon)] {
             let (lo, hi) = bounds(m.unwrap());
             let size = hi - lo;
             assert!(size.z > 4.0 * size.x && size.z > 4.0 * size.y, "{size}");
-            assert!((lo.z + hi.z).abs() < 0.1);
+            // (The harpoon's middle is a hand's breadth behind its origin.)
+            assert!((lo.z + hi.z).abs() < 0.2);
         }
         for m in art.props.standards {
             let (_, hi) = bounds(m.unwrap());
