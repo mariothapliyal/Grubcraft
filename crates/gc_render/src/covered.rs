@@ -117,10 +117,7 @@ pub(crate) struct Mask {
 
 impl Mask {
     pub fn new(device: &wgpu::Device, hdr: Hdr) -> Mask {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("covered"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/covered.wgsl").into()),
-        });
+        let shader = crate::shader::module(device, "covered", include_str!("shaders/covered.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("covered"),
             layout: None,

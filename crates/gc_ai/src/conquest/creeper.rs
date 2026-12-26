@@ -100,8 +100,6 @@ pub struct Creeper {
     /// Camps set out for and camps it cleared (for the tests and the lens).
     trips: u32,
     cleared: u32,
-    /// Hamlets it has sacked.
-    sacked: u32,
 }
 
 impl Creeper {
@@ -117,11 +115,6 @@ impl Creeper {
 
     pub fn cleared(&self) -> u32 {
         self.cleared
-    }
-
-    /// Hamlets it has sacked.
-    pub fn sacked(&self) -> u32 {
-        self.sacked
     }
 
     /// Keep the party and its plan up to date; what is new, for the
@@ -200,7 +193,6 @@ impl Creeper {
                     // Its sacker it counts Hostile; another's sack leaves it
                     // only Wary of this party.
                     if s.world.hamlet_stance(hamlet, s.party) == Stance::Hostile {
-                        self.sacked += 1;
                         notes.push(format!("Hamlet at ({:.0}, {:.0}) sacked", at.x, at.y));
                     } else {
                         notes.push("Someone else sacked the hamlet first".to_string());

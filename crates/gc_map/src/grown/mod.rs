@@ -309,13 +309,6 @@ pub enum Fairness {
 
 impl Fairness {
     pub const ALL: [Fairness; 2] = [Fairness::Measured, Fairness::Mirrored];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Fairness::Measured => "Measured",
-            Fairness::Mirrored => "Mirrored",
-        }
-    }
 }
 
 /// What a description says to grow.

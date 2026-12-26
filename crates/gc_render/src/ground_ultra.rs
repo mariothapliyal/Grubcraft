@@ -138,20 +138,22 @@ fn splice(world: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// WGSL functions for the pack's material table (`gm_mean` and the like),
-/// switches over the layer number rather than constant arrays, which Metal
-/// does not take as program-wide constants.
+/// WGSL functions for the pack's material table (`gm_mean` and the like):
+/// each looks its layer up in a constant array, the last entry being what a
+/// layer past the end has. (As switches over the layer they were a branch of
+/// thirty-odd ways, some twenty times a pixel.)
 pub(crate) fn material_table(materials: &[GroundMaterial]) -> String {
     let mut out = String::new();
     let mut each =
         |name: &str, ty: &str, value: &dyn Fn(&GroundMaterial) -> String, default: &str| {
-            out.push_str(&format!("fn {name}(i: u32) -> {ty} {{\n    switch i {{\n"));
-            for (k, m) in materials.iter().enumerate() {
-                out.push_str(&format!("        case {k}u: {{ return {}; }}\n", value(m)));
+            let (table, last) = (name.to_ascii_uppercase(), materials.len());
+            out.push_str(&format!("const {table} = array<{ty}, {}>(\n", last + 1));
+            for m in materials {
+                out.push_str(&format!("    {},\n", value(m)));
             }
             out.push_str(&format!(
-                "        default: {{ return {default}; }}\n    }}\n}}\n"
-            ));
+            "    {default},\n);\nfn {name}(i: u32) -> {ty} {{ return {table}[min(i, {last}u)]; }}\n"
+        ));
         };
     each(
         "gm_mean",
@@ -232,13 +234,13 @@ pub(crate) struct Layouts {
 }
 
 impl UltraGround {
-    /// Upload `ground` and build the pipelines, when the GPU takes BC7 and
-    /// enough array layers; otherwise none (Ultra then draws the Standard
-    /// ground). The textures' sides are `halved` times.
+    /// Upload the ground, the scenery's kits and the factions' ground, and
+    /// build the pipelines, when the GPU takes BC7 and enough array layers;
+    /// otherwise none (Ultra then draws the Standard ground). The textures'
+    /// sides are `halved` times.
     pub fn new(
         up: &mut Uploader<'_>,
-        ground: &Ground<'_>,
-        extra: &Ground<'_>,
+        (ground, extra, factions): (&Ground<'_>, &Ground<'_>, Option<&Ground<'_>>),
         layouts: &Layouts,
         hdr: Hdr,
         tier: Tier,
@@ -252,7 +254,7 @@ impl UltraGround {
             return Err("the GPU does not read BC7".into());
         }
         // The factions' ground goes behind the other kits.
-        let factions = crate::faction_ground::pack();
+        let factions = factions.filter(|_| crate::faction_ground::on());
         let layers = LAYERS + EXTRA_LAYERS + factions.map_or(0, |f| f.materials.len());
         if layers > device.limits().max_texture_array_layers as usize {
             return Err("too few texture array layers".into());
@@ -283,7 +285,7 @@ impl UltraGround {
             });
             put(up, &texture, ground.array(which), 0);
             put(up, &texture, extra.array(which), LAYERS as u32);
-            if let Some(f) = &factions {
+            if let Some(f) = factions {
                 let first = crate::faction_ground::FIRST as u32;
                 put(up, &texture, f.array(which), first);
             }
@@ -411,10 +413,7 @@ impl GroundLooks {
         // uncaptured-error handler and leave the terrain undrawn: with the
         // scope it is an `Err`, and Ultra falls back to the Standard ground.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("world.wgsl, Ultra ground"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
+        let shader = crate::shader::module(device, "world.wgsl, Ultra ground", source);
         let pipeline = |layout: &wgpu::PipelineLayout, fs: &str| {
             make_pipeline(
                 device,
@@ -443,10 +442,8 @@ impl GroundLooks {
                     pipeline(kept, "fs_terrain_kept"),
                 )
             });
-        let scenery_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("scenery.wgsl, Ultra bark"),
-            source: wgpu::ShaderSource::Wgsl(scenery_source.into()),
-        });
+        let scenery_shader =
+            crate::shader::module(device, "scenery.wgsl, Ultra bark", scenery_source);
         let scenery = crate::scenery::color_pipeline(
             device,
             &layouts.world,
@@ -723,13 +720,17 @@ mod tests {
     }
 
     #[test]
-    fn the_material_table_has_a_case_per_layer() {
+    fn the_material_table_has_an_entry_per_layer() {
         let materials = pack_materials();
         assert_eq!(materials.len(), LAYERS + EXTRA_LAYERS);
         let table = material_table(&materials);
-        for k in 0..LAYERS + EXTRA_LAYERS {
-            assert!(table.contains(&format!("case {k}u:")));
-        }
+        let tiles = table.split("const GM_TILE").nth(1).expect("the table");
+        let tiles = tiles.split(");").next().expect("its end");
+        let entries: Vec<f32> = (tiles.lines().skip(1))
+            .filter_map(|l| l.trim().trim_end_matches(',').parse().ok())
+            .collect();
+        let theirs = materials.iter().map(|m| m.tile).chain([4.0]);
+        assert!(entries.into_iter().eq(theirs));
     }
 
     /// The layer numbers the shader's priors and the marks use are the

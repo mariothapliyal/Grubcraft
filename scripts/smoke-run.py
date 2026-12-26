@@ -106,7 +106,7 @@ def main():
     if run.returncode != 0:
         problems.append(f"exit code {run.returncode}")
     log_text = read_log(app_dir)
-    for word in ("PANIC", "GPU device lost", "GPU error", "art file off", "art files off", "models off"):
+    for word in ("PANIC", "GPU device lost", "GPU error", "art file off", "art files off", "art not drawn", "models off"):
         if word in log_text or word in run.stderr:
             problems.append(f"the log says {word!r}")
     if LOG_SAYS and LOG_SAYS not in log_text:

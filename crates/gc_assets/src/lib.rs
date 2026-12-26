@@ -20,6 +20,7 @@ extern crate alloc;
 pub mod anim;
 pub mod detail;
 pub mod effects;
+pub mod families;
 pub mod ground;
 pub mod manifest;
 pub mod material;

@@ -9,7 +9,7 @@
     python portraits.py OUT --part 0/3      # a third of the work, to run side by side
     python portraits.py OUT --sheet         # atlases in the game's cell order, and atlas/missing.txt
 
-From `tools/gc_artbake/src/portraits`: names and order (read from `assets/portraits.txt`), 96 px cells, turn and tilt,
+As the older models' portraits had them: names and order (read from `assets/portraits.txt`), 96 px cells, turn and tilt,
 head-and-shoulders or whole, the closer framings, the warm grey team cloth, the washes of the creeps and hirelings, and the
 upgrade pips. Different on purpose: foundations below the ground are hidden, walls, stakes, bridges, dams and ramps are put
 together from the new kits, and whole subjects stand on a patch of ground.

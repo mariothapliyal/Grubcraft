@@ -346,8 +346,8 @@ pub struct FordDef {
 }
 
 /// A lake: still water cut into the ground within a shape. A lake no
-/// deeper than [`SHALLOWS_DEPTH`] is shallows, waded as a ford and shut
-/// by a flood as fords are.
+/// deeper than the nav rules' wading depth (0.35 of a tile) is shallows,
+/// waded as a ford and shut by a flood as fords are.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct LakeDef {
     pub shape: Shape,
@@ -367,9 +367,6 @@ pub struct LakeDef {
 
 /// How deep a lake is by default, in sixteenths: a tile.
 pub const LAKE_DEPTH: i32 = 16;
-/// The deepest shallows, in sixteenths: under the nav rules' wading depth
-/// (0.35 of a tile).
-pub const SHALLOWS_DEPTH: i32 = 5;
 
 /// A Siege story map's siege (docs/48): where each side starts, the
 /// holdings fought over in acts, the defenders' works laid finished when

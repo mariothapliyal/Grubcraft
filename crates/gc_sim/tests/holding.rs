@@ -4,13 +4,17 @@
 //! regiment wavered and broke; `cargo test -p gc_sim --test holding --
 //! --nocapture` shows them.
 
-use gc_fixed::{Angle, Fx, FxVec2};
+mod common;
+
+use gc_fixed::{Angle, Fx};
 use gc_sim::morale::{BREAK_CAP, BREAK_SPREAD, ELITE_BREAK, LEVY_BREAK, LINE_BREAK};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
     Capacities, Command, Ground, Mass, MatchSetup, MoraleState, PlayerCommand, RegimentHandle, Sky,
     UnitStats, World,
 };
+
+use common::spawn;
 
 const SOUTH: Angle = Angle::QUARTER;
 const WEST: Angle = Angle::HALF;
@@ -78,23 +82,6 @@ fn world(units: &[UnitStats]) -> World {
         sky: Sky::STILL,
         generals: false,
     })
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
 }
 
 /// Hit points left, in percent of full.

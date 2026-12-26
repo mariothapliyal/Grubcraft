@@ -39,6 +39,8 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 | `load_tips.rs` | The tips the loading screen shows, picked by mode and by the date. |
 | `past.rs` | `Past` (what the frame gathers while a recording is played on), `Winding`, `Running::wind_replay` and `winding`, and `jump_to`. |
 | `unfinished.rs` | "Continue": `Shelf` (the search for the newest match that can be gone on with), `Found`, `Desk`, `packed` and `read` (the recording's `resume` bytes), `continue_match`. |
+| `art_ahead.rs` | Which models' art to have read before a frame first draws them (`Ahead`), and `hold_art_of_match`. |
+| `frame_clock.rs` | The processor's side of `--gpu-times`: where a frame's time goes, and the longest frames. |
 | `startup.rs` | `App` and `App::start`, `MemoryTimeline`, and the memory readings taken on the way. |
 | `input.rs` | `window_event` and `about_to_wait` (the `ApplicationHandler` for `App`), `mouse_button`, `menu_key`, `run_menu`, `guide_event`, `viewer_event`. |
 | `main.rs` | `Running` and `Running::frame`, `choose_resolution`, `Sandbox`, `Input`, `Stats`, `main()`, and the constants and drawing helpers the files share. |
@@ -210,7 +212,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 - `LAST_MAP` (`map_keys.rs`) keeps the last map made, so a second start on the same map is quick. The first start is the slow one.
 - The host's frame loop closes everyone's turns. A long frame on the host holds every player.
 - Tab and the other sandbox and developer keys work only where `sandbox_tools_on` says: the sandbox, the drill and replays. A new tool key goes in `sandbox_tool` and in the Marshal's Scroll (`HELP_GROUPS`).
-- `World` can be cloned: a match's second world and a rebuild's start are copies. The frame must not change the world while a tick is asked for of the thread: `come_back` first (it takes that tick, then stops the thread). `fork_region` copies the soldiers of one area for a rehearsal and drops the economy, camps and heroes.
+- `World` can be cloned: a match's second world and a rebuild's start are copies. The frame must not change the world while a tick is asked for of the thread: `come_back` first (it takes that tick, then stops the thread). A rehearsal fights in a scratch world (`World::scratch`), which has no economy, camps or heroes.
 - `after_tick` is where sounds, news and marks are decided, and it runs for every tick the frame takes. A jump plays its ticks on a rebuild thread, so none of them is heard or noted.
 
 ## Tests and what they guard

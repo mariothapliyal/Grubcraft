@@ -3,6 +3,8 @@
 //! finished, its spillway lets a front go, a breach bursts it, and a
 //! battered full dam strains until it falls.
 
+mod common;
+
 use core::ops::Range;
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::StructureHandle;
@@ -20,6 +22,8 @@ use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Cover, Flow, Ground, Growth,
     MatchSetup, PlayerCommand, RegimentHandle, UnitStats, World,
 };
+
+use common::seconds;
 
 const MAP: i32 = 64;
 const SECOND: u32 = gc_sim::TICKS_PER_SECOND;
@@ -287,25 +291,7 @@ fn worker(w: &mut World, x: i32, y: i32) -> RegimentHandle {
 
 /// A regiment of `unit` for `player` standing at `at`.
 fn spawn(w: &mut World, player: u8, unit: u16, at: FxVec2) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let r = w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: at,
-            facing: NORTH,
-        },
-    }]);
-    assert_eq!(r.commands_applied, 1);
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn run(w: &mut World, seconds: u32) {
-    for _ in 0..seconds * SECOND {
-        w.tick(&[]);
-    }
+    common::spawn_at(w, player, unit, at, NORTH)
 }
 
 /// The hall for the dams' tier.
@@ -352,7 +338,7 @@ fn lay(w: &mut World, x: i32) -> RegimentHandle {
 /// Run until dam `k` holds (give up after five minutes).
 fn holds(w: &mut World, k: usize) {
     for _ in 0..300 {
-        run(w, 1);
+        seconds(w, 1);
         if w.flood().rivers().dams()[k].holding() {
             return;
         }
@@ -409,7 +395,7 @@ fn hp_of(w: &World, h: StructureHandle) -> Option<u32> {
 fn seconds_to_full(w: &mut World, k: usize) -> u32 {
     let mut s = 0;
     while level_of(w, k) < DAM_CREST && s < 600 {
-        run(w, 1);
+        seconds(w, 1);
         s += 1;
     }
     s
@@ -493,7 +479,7 @@ fn batter(w: &mut World) -> StructureHandle {
         if hp_of(w, target).is_some_and(|hp| hp * 2 < u32::from(DAM_HP)) {
             break;
         }
-        run(w, 1);
+        seconds(w, 1);
     }
     let stop = w.tick(&[PlayerCommand {
         player: 1,
@@ -539,12 +525,12 @@ const CHANGING: &[Spell] = &[
 fn a_dam_fills_to_its_crest_and_no_higher() {
     let mut w = world(ClearStyle::STANDARD);
     dam(&mut w);
-    run(&mut w, (FILL_SECONDS / 2) as u32);
+    seconds(&mut w, (FILL_SECONDS / 2) as u32);
     let half = level(&w);
     assert!(half > DAM_CREST / 4 && half < DAM_CREST, "half way: {half}");
-    run(&mut w, FILL_SECONDS as u32);
+    seconds(&mut w, FILL_SECONDS as u32);
     assert_eq!(level(&w), DAM_CREST, "full");
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     assert_eq!(level(&w), DAM_CREST, "and no higher");
     // The reservoir drowns the ford on its stretch.
     assert!(
@@ -565,7 +551,7 @@ fn the_spillway_lets_a_front_go_and_cools_down() {
     // Too low at first.
     assert_eq!(w.spillway_refusal(0, tile, true), Some(Refusal::Low));
     assert_eq!(w.spillway_refusal(1, tile, true), Some(Refusal::Unknown));
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     assert_eq!(w.spillway_refusal(0, tile, true), None);
     w.tick(&[PlayerCommand {
         player: 0,
@@ -585,7 +571,7 @@ fn the_spillway_lets_a_front_go_and_cools_down() {
         "a full dam lets a Major go"
     );
     assert!(w.flood().rivers().fronts().any(Front::from_dam));
-    run(&mut w, (gc_sim::rivers::dams::SPILL_SECONDS + 5) as u32);
+    seconds(&mut w, (gc_sim::rivers::dams::SPILL_SECONDS + 5) as u32);
     assert!(level(&w) < DAM_CREST / 3, "drained: {}", level(&w));
     assert!(order(
         &mut w,
@@ -595,7 +581,7 @@ fn the_spillway_lets_a_front_go_and_cools_down() {
         }
     ));
     assert_eq!(w.spillway_refusal(0, tile, true), Some(Refusal::Low));
-    run(&mut w, u32::from(COOLDOWN_SECONDS));
+    seconds(&mut w, u32::from(COOLDOWN_SECONDS));
     assert_ne!(w.spillway_refusal(0, tile, true), Some(Refusal::Cooling));
 }
 
@@ -603,7 +589,7 @@ fn the_spillway_lets_a_front_go_and_cools_down() {
 fn a_full_dam_that_breaks_lets_a_catastrophic_front_go() {
     let mut w = world(ClearStyle::STANDARD);
     dam(&mut w);
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     // Knock out a tile over the river.
     let over = (w.structures().unwrap().iter())
         .find(|v| v.tile == (DAM_X, RIVER.start + 1))
@@ -638,7 +624,7 @@ fn the_reservoir_fills_faster_in_rain_than_dry() {
     });
     // Rain soaks the ground over some five minutes; the dam goes up on
     // soft ground.
-    run(&mut wet, 300);
+    seconds(&mut wet, 300);
     dam(&mut wet);
     let wet_s = seconds_to_full(&mut wet, 0);
     let fill = FILL_SECONDS as u32;
@@ -668,7 +654,7 @@ fn a_full_reservoir_shuts_its_ford_and_drowns_a_building_on_its_floodplain() {
             turn: 0,
         }
     ));
-    run(&mut w, 2);
+    seconds(&mut w, 2);
     let before = hp_at(&w, at).expect("a house");
     dam(&mut w);
     let ford = (5, RIVER.start + 1);
@@ -676,10 +662,10 @@ fn a_full_reservoir_shuts_its_ford_and_drowns_a_building_on_its_floodplain() {
         !w.flood().rivers().shuts(ford.0, ford.1),
         "ford open at first"
     );
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     assert!(w.flood().rivers().shuts(ford.0, ford.1), "ford shut");
     assert!(w.flood().rivers().shuts(at.0, at.1), "floodplain shut");
-    run(&mut w, 10);
+    seconds(&mut w, 10);
     let now = hp_at(&w, at);
     assert!(
         now.is_none_or(|hp| hp < before),
@@ -700,7 +686,7 @@ fn the_stretches_running_into_a_reservoir_stand_at_least_half_its_level() {
     let up = rivers.stretch_at(8, RIVER.start + 1).unwrap();
     assert_eq!(rivers.below(up), Some(dam_stretch), "the top runs into it");
     dam_at(&mut w, dam_x);
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     let level = level(&w);
     assert_eq!(level, DAM_CREST);
     let swell = w.flood().rivers().swell(8, RIVER.start + 1);
@@ -723,7 +709,7 @@ fn a_front_from_an_upstream_spillway_stops_at_a_closed_dam_and_fills_it() {
     holds(&mut w, 0);
     // The lower dam goes up a while after the upper one, so it is not full
     // when the front reaches it.
-    run(&mut w, 90);
+    seconds(&mut w, 90);
     lay(&mut w, 60);
     holds(&mut w, 1);
     seconds_to_full(&mut w, 0);
@@ -764,7 +750,7 @@ fn a_front_passes_a_full_dam() {
         if level_of(&w, 0) == DAM_CREST && level_of(&w, 1) == DAM_CREST {
             break;
         }
-        run(&mut w, 1);
+        seconds(&mut w, 1);
     }
     assert_eq!(level_of(&w, 1), DAM_CREST, "the lower dam is full");
     assert!(spill(&mut w, 0, true).is_some());
@@ -782,7 +768,7 @@ fn band_at(target: u16) -> Band {
     let mut w = world(ClearStyle::STANDARD);
     dam(&mut w);
     while level(&w) < target {
-        run(&mut w, 1);
+        seconds(&mut w, 1);
     }
     spill(&mut w, 0, true).expect("the spillway opens")
 }
@@ -798,7 +784,7 @@ fn the_spillway_front_is_as_big_as_the_level_it_lets_go() {
 fn the_spillway_refuses_when_busy_cooling_or_not_a_dam() {
     let mut w = world(ClearStyle::STANDARD);
     dam(&mut w);
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     let tile = dam_tile(&w, 0);
     assert_eq!(w.spillway_refusal(0, tile, true), None);
     assert!(spill(&mut w, 0, true).is_some());
@@ -813,7 +799,7 @@ fn the_spillway_refuses_when_busy_cooling_or_not_a_dam() {
         Some(Refusal::Cooling),
         "cooling down"
     );
-    run(&mut w, u32::from(COOLDOWN_SECONDS) + 2);
+    seconds(&mut w, u32::from(COOLDOWN_SECONDS) + 2);
     assert_eq!(w.spillway_refusal(0, tile, true), None, "cooled");
     let hall = structure_at(&w, (30, 10)).expect("the hall");
     assert_eq!(
@@ -828,7 +814,7 @@ fn a_burst_under_a_third_full_gives_no_front_but_rubble() {
     let mut w = world(ClearStyle::STANDARD);
     dam(&mut w);
     while level(&w) < DAM_CREST / 4 {
-        run(&mut w, 1);
+        seconds(&mut w, 1);
     }
     assert!(level(&w) < DAM_CREST / 3, "under a third: {}", level(&w));
     assert_eq!(
@@ -848,14 +834,14 @@ fn a_burst_under_a_third_full_gives_no_front_but_rubble() {
 fn troops_on_a_fallen_dam_tile_go_into_the_water_and_wash_up() {
     let mut w = world(ClearStyle::STANDARD);
     dam(&mut w);
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     // A regiment standing on the walkway tile over the river.
     let at = FxVec2::new(
         Fx::from_int(DAM_X) + Fx::HALF,
         Fx::from_int(RIVER.start + 1) + Fx::HALF,
     );
     let h = spawn(&mut w, 0, 1, at);
-    run(&mut w, 2);
+    seconds(&mut w, 2);
     // Hit points of all the soldiers together.
     let hurt_of = |w: &World| {
         w.regiments
@@ -868,7 +854,7 @@ fn troops_on_a_fallen_dam_tile_go_into_the_water_and_wash_up() {
         Some(Some(Band::Catastrophic)),
         "a full dam breaks catastrophically"
     );
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     let left = hurt_of(&w).expect("it lives");
     assert!(
         left < whole,
@@ -889,7 +875,7 @@ fn troops_on_a_fallen_dam_tile_go_into_the_water_and_wash_up() {
 fn a_battered_full_dam_strains_and_falls_on_its_own() {
     let mut w = world(ClearStyle::STANDARD);
     dam(&mut w);
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     let tile = batter(&mut w);
     assert!(hp_of(&w, tile).is_some_and(|hp| hp * 2 < u32::from(DAM_HP)));
     let (mut strained, mut burst) = (false, None);
@@ -909,11 +895,11 @@ fn a_battered_full_dam_strains_and_falls_on_its_own() {
 fn a_drained_dam_does_not_strain() {
     let mut w = world(ClearStyle::STANDARD);
     dam(&mut w);
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     let tile = batter(&mut w);
     assert!(spill(&mut w, 0, true).is_some(), "the spillway opens");
     // The reservoir is drained well under two thirds within seconds.
-    run(&mut w, 10);
+    seconds(&mut w, 10);
     let hp = hp_of(&w, tile).expect("still standing");
     for _ in 0..100 * SECOND {
         w.tick(&[]);
@@ -944,21 +930,21 @@ fn debris_grounds_at_a_closed_dam_and_rides_on_once_it_bursts() {
     let raft = |w: &World| pieces(w).find(|p| p.kind == Kind::Raft);
     // Held on the walkway's upstream tiles (x 10 to 12), never past them.
     let held = |p: &Seen| p.grounded && (DAM_X - 1..DAM_X + 2).contains(&p.at.x.floor_int());
-    run(&mut w, 40);
+    seconds(&mut w, 40);
     let p = raft(&w).expect("a raft");
     assert!(held(&p), "it grounds at the dam: {:?}", p.at);
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     let p = raft(&w).expect("it stays there");
     assert!(held(&p), "it does not pass: {:?}", p.at);
     // Fill it, then break it: the raft rides on.
     seconds_to_full(&mut w, 0);
-    run(&mut w, 30);
+    seconds(&mut w, 30);
     assert_eq!(
         breach(&mut w, (DAM_X, RIVER.start + 1)),
         Some(Some(Band::Catastrophic))
     );
     // The front runs it down the river at once (off the map in half a minute).
-    run(&mut w, 5);
+    seconds(&mut w, 5);
     let p = raft(&w).expect("it rode on");
     assert!(
         !p.grounded && p.at.x.floor_int() > DAM_X + 2,
@@ -976,9 +962,9 @@ fn scripted(seed: u64) -> u64 {
         ..base()
     });
     dam(&mut w);
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     assert!(spill(&mut w, 0, true).is_some());
-    run(&mut w, 120);
+    seconds(&mut w, 120);
     w.state_hash()
 }
 
@@ -1034,7 +1020,7 @@ fn a_sieges_dam_is_worked_by_whoever_holds_the_holding_by_it() {
         .expect("a finished dam tile")
         .handle;
     holds(&mut w, 0);
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     let refusal = |w: &World, player: u8| w.spillway_refusal(player, tile, true);
     assert_eq!(
         refusal(&w, ATTACKER),
@@ -1044,7 +1030,7 @@ fn a_sieges_dam_is_worked_by_whoever_holds_the_holding_by_it() {
     assert_eq!(refusal(&w, DEFENDER), None, "the holder's");
     // The attackers take the holding: now it is theirs to work.
     spawn(&mut w, ATTACKER, 1, FxVec2::from_ints(yard.0 + 2, yard.1));
-    run(&mut w, u32::from(gc_sim::siege::TAKE_SECS) + 2);
+    seconds(&mut w, u32::from(gc_sim::siege::TAKE_SECS) + 2);
     assert_eq!(w.holdings()[0].holder, Some(ATTACKER));
     assert_eq!(
         refusal(&w, DEFENDER),
@@ -1084,7 +1070,7 @@ fn the_river_below_a_dam_runs_low_and_can_be_waded() {
     let foot = spawn(&mut w, 0, 1, FxVec2::from_ints(BELOW, RIVER.start - 6));
     dam(&mut w);
     assert!(!wades(&w, BELOW, RIVER.start + 1), "deep at first");
-    run(&mut w, 70);
+    seconds(&mut w, 70);
     let rivers = w.flood().rivers();
     assert!(rivers.any_bared());
     for y in RIVER {
@@ -1096,7 +1082,7 @@ fn the_river_below_a_dam_runs_low_and_can_be_waded() {
     assert!(!wades(&w, 60, RIVER.start + 1));
     // It stays low once the reservoir is full.
     seconds_to_full(&mut w, 0);
-    run(&mut w, 5);
+    seconds(&mut w, 5);
     assert!(wades(&w, BELOW, RIVER.start + 1));
     // A regiment marches over.
     let to = FxVec2::from_ints(BELOW, RIVER.end + 6);
@@ -1111,7 +1097,7 @@ fn the_river_below_a_dam_runs_low_and_can_be_waded() {
             brigade: 0,
         }
     ));
-    run(&mut w, 25);
+    seconds(&mut w, 25);
     let at = w.regiments.get(foot).unwrap().position;
     assert!(at.y.floor_int() >= RIVER.end, "over the river, at {at:?}");
 }
@@ -1127,7 +1113,7 @@ fn the_spillway_brings_the_river_back_over_troops_in_its_bed() {
     let foot = spawn(&mut w, 0, 1, FxVec2::from_ints(BELOW, RIVER.start + 2));
     let before = w.regiments.get(foot).unwrap().models;
     assert!(spill(&mut w, 0, true).is_some());
-    run(&mut w, 40);
+    seconds(&mut w, 40);
     let r = w.regiments.get(foot).unwrap();
     assert!(r.models < before, "some of them drowned");
     let y = r.position.y.floor_int();
@@ -1171,7 +1157,7 @@ fn a_river_without_a_ford_floods_and_takes_a_dam() {
             ..base()
         });
         for _ in 0..30 {
-            run(&mut w, 1);
+            seconds(&mut w, 1);
             ran |= w.flood().rivers().running();
         }
     }
@@ -1211,7 +1197,7 @@ fn ringed(building: u16) -> World {
     ring(&mut w, building);
     put(&mut w, 2, HOME);
     dam(&mut w);
-    run(&mut w, FILL_SECONDS as u32 + 30);
+    seconds(&mut w, FILL_SECONDS as u32 + 30);
     assert_eq!(level(&w), DAM_CREST);
     w
 }
@@ -1241,7 +1227,7 @@ fn a_stone_wall_keeps_a_flood_off_the_town_until_it_is_breached() {
     assert!(keeps(&w, 256) && !keeps(&w, 257));
     let structure = structure_at(&w, (6, RIVER.end + 1)).unwrap();
     assert!(order(&mut w, Command::RemoveStructure { structure }));
-    run(&mut w, 3);
+    seconds(&mut w, 3);
     assert!(!keeps(&w, 100));
     assert!(w.terrain().wet(mid(inside)), "in by the breach");
     assert!(!w.nav().walkable(0, mid(inside)));
@@ -1267,13 +1253,13 @@ fn an_earth_bank_holds_until_the_water_tops_it() {
     ring(&mut w, BANK);
     put(&mut w, 2, HOME);
     assert!(w.nav().walkable(0, mid((6, RIVER.end + 1))), "walked over");
-    run(&mut w, 2);
+    seconds(&mut w, 2);
     let keeps = |over| w.flood().rivers().would_keep(5, RIVER.end + 3, over);
     assert!(keeps(128) && !keeps(129));
     dam(&mut w);
     let (mut held, mut topped) = (false, false);
     for _ in 0..FILL_SECONDS + 30 {
-        run(&mut w, 1);
+        seconds(&mut w, 1);
         let kept = w.flood().rivers().kept(5, RIVER.end + 3);
         held |= kept;
         topped |= held && !kept;
@@ -1301,7 +1287,7 @@ fn a_channel_fills_from_the_river_and_leaves_the_gate_its_crossing() {
             put(&mut w, CHANNEL, (x, y));
         }
     }
-    run(&mut w, 2);
+    seconds(&mut w, 2);
     let at = |y: i32| mid((20, RIVER.end + y));
     let full = |w: &World| w.channels().filter(|c| c.1 && !c.2).count();
     assert_eq!(full(&w), 12);
@@ -1311,28 +1297,28 @@ fn a_channel_fills_from_the_river_and_leaves_the_gate_its_crossing() {
         let structure = structure_at(&w, (x, RIVER.end + 1)).unwrap();
         assert!(order(&mut w, Command::RemoveStructure { structure }));
     }
-    run(&mut w, 2);
+    seconds(&mut w, 2);
     assert_eq!(full(&w), 2);
     assert!(w.nav().walkable(1, at(1)), "filled in");
     assert!(w.nav().walkable(1, at(3)), "run dry");
     for x in moat.clone() {
         put(&mut w, CHANNEL, (x, RIVER.end + 1));
     }
-    run(&mut w, 2);
+    seconds(&mut w, 2);
     assert_eq!(full(&w), 12);
     // A gate facing it: its way over stays clear, for good.
     put(&mut w, GATEHOUSE, (24, RIVER.end + 2));
-    run(&mut w, 2);
+    seconds(&mut w, 2);
     assert_eq!(full(&w), 2, "a crossing five wide");
     assert!(w.nav().walkable(1, at(3)));
     assert!(!w.nav().walkable(1, at(0)));
     let structure = structure_at(&w, (24, RIVER.end + 2)).unwrap();
     assert!(order(&mut w, Command::RemoveStructure { structure }));
-    run(&mut w, 2);
+    seconds(&mut w, 2);
     assert!(w.nav().walkable(1, at(3)), "still there with the gate down");
     // A dam above drains it.
     dam(&mut w);
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     assert_eq!(full(&w), 0);
     assert!(w.nav().walkable(1, at(0)));
 }
@@ -1350,7 +1336,7 @@ fn a_ford_running_high_stops_a_ram_before_it_stops_foot() {
         if high(&w) {
             break;
         }
-        run(&mut w, 1);
+        seconds(&mut w, 1);
     }
     assert!(high(&w) && !w.flood().rivers().shuts(ford.0, ford.1));
     let from = |x: i32| mid((x, RIVER.start - 4));
@@ -1395,7 +1381,7 @@ fn a_channel_drawn_aslant_fills_and_bars_the_way() {
     for k in 0..6 {
         put(&mut w, CHANNEL, (20 + k, RIVER.end + k));
     }
-    run(&mut w, 2);
+    seconds(&mut w, 2);
     assert_eq!(w.channels().filter(|c| c.1).count(), 6);
     for k in 0..6 {
         assert!(!w.nav().walkable(0, mid((20 + k, RIVER.end + k))));
@@ -1406,10 +1392,10 @@ fn a_channel_drawn_aslant_fills_and_bars_the_way() {
 fn a_broken_dam_is_mended_for_the_price_of_its_gap() {
     let mut w = world(ClearStyle::STANDARD);
     let hand = dam(&mut w);
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     let at = (DAM_X, RIVER.start + 1);
     assert!(breach(&mut w, at).is_some());
-    run(&mut w, 1);
+    seconds(&mut w, 1);
     assert!(w.flood().rivers().dams().is_empty());
     assert_eq!(w.flood().rivers().broken_dams().len(), 1);
     let left = structure_at(&w, (DAM_X, RIVER.start - 1)).unwrap();
@@ -1426,7 +1412,7 @@ fn a_broken_dam_is_mended_for_the_price_of_its_gap() {
     assert_eq!(w.bank(0).unwrap().grub, had - m.grub);
     assert!(w.flood().rivers().broken_dams().is_empty());
     holds(&mut w, 0);
-    run(&mut w, 30);
+    seconds(&mut w, 30);
     assert!(level(&w) > 0, "and fills again");
 }
 
@@ -1440,9 +1426,9 @@ fn a_broken_dam_is_not_mended_over_a_hall() {
         ..base()
     });
     dam(&mut w);
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     assert!(breach(&mut w, (DAM_X, RIVER.start + 1)).is_some());
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     let left = structure_at(&w, (DAM_X, RIVER.start - 1)).unwrap();
     assert_eq!(w.dam_mending(0, left).unwrap().refused, None);
     put(&mut w, 0, (7, RIVER.end + 2));
@@ -1590,9 +1576,9 @@ fn workers_dig_every_tile_of_a_moat() {
                         },
                     );
                 }
-                run(&mut w, 5);
+                seconds(&mut w, 5);
             }
-            run(&mut w, 2);
+            seconds(&mut w, 2);
             let dug = w.channels().count();
             let full = w.channels().filter(|c| c.1).count();
             assert_eq!((dug, full), (asked, asked), "{name}, {hands} at work");

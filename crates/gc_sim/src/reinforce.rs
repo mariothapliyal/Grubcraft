@@ -361,7 +361,7 @@ mod tests {
     use super::*;
     use crate::nav::CELLS_PER_TILE;
     use crate::scenario::{DRILL_UNITS, NORTH};
-    use crate::state::{State, written};
+    use crate::state::codec::{Codec, written};
     use crate::structures::{Armour, Trap, WallTwist};
     use crate::{
         BuildingStats, Capacities, Command, ConquestSetup, MAX_PARTIES, MatchSetup, PlayerCommand,

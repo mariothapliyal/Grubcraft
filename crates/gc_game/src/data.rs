@@ -88,8 +88,9 @@ mod tests {
     }
 
     /// Every unit and building has a portrait, drawn from the model it wears
-    /// in the field. If this fails, bake them again (`cargo run -p
-    /// gc_artbake --release -- --portraits`).
+    /// in the field. If this fails, add its name and
+    /// model to `assets/portraits.txt` and make its picture
+    /// (`assets-src/portraits/README.md`).
     #[test]
     fn every_unit_and_building_has_a_portrait() {
         let data = super::load();

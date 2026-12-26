@@ -636,6 +636,7 @@ impl ApplicationHandler for App {
                 // first uploads.
                 if r.opts_gpu_times && r.stats.frames == GPU_TIMES_FROM {
                     r.renderer.reset_gpu_times();
+                    r.stats.clock.clear();
                 }
                 if limit.is_some_and(|n| r.stats.frames >= n) {
                     // Log what the driver said about the last frame too: the

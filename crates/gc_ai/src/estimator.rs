@@ -348,12 +348,6 @@ pub struct Estimate {
     pub theirs_lost: f32,
 }
 
-impl Estimate {
-    pub fn we_win(&self) -> bool {
-        self.margin > 0.0
-    }
-}
-
 /// How the fight starts.
 #[derive(Clone, Copy, Debug)]
 pub struct Approach {

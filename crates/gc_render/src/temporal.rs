@@ -115,12 +115,11 @@ fn images(device: &wgpu::Device, (width, height): (u32, u32)) -> [wgpu::TextureV
 
 impl Temporal {
     pub fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("temporal.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(
-                crate::real::text("temporal.wgsl", include_str!("shaders/temporal.wgsl")).into(),
-            ),
-        });
+        let shader = crate::shader::module(
+            device,
+            "temporal.wgsl",
+            crate::real::text("temporal.wgsl", include_str!("shaders/temporal.wgsl")),
+        );
         let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,

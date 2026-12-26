@@ -3,6 +3,8 @@
 //! swells them over the fords; a dry summer drops the water, so the deep
 //! edge of the channel can be waded.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::flood::{LOW_DROP, MELT_MIN};
@@ -112,22 +114,13 @@ fn world(spells: &'static [Spell], year_ticks: u32) -> World {
 }
 
 fn spawn(w: &mut World, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
-        player: 0,
-        command: Command::SpawnRegiment {
-            unit: 0,
-            position: FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
-            facing: SOUTH,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    let h = w
-        .regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h));
-    h.unwrap()
+    common::spawn_at(
+        w,
+        0,
+        0,
+        FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
+        SOUTH,
+    )
 }
 
 fn order(w: &mut World, regiment: RegimentHandle, x: i32, y: i32) {

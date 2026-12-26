@@ -1170,12 +1170,6 @@ impl Terrain {
         !self.levels.is_empty()
     }
 
-    /// The water's own levels, one per tile (0 for the map's line), or
-    /// empty: for drawing.
-    pub fn levels(&self) -> &[u16] {
-        &self.levels
-    }
-
     /// Whether the tile `(x, y)`'s middle lies under its water's level
     /// but no deeper than `depth` height units below it.
     pub(crate) fn tile_within(&self, x: i32, y: i32, depth: u16) -> bool {

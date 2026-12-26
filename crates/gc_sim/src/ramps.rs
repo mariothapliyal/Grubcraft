@@ -36,10 +36,6 @@ pub const MAX_RAMPS: usize = 4;
 /// in tiles (the larger of across and down).
 pub const SNAP_TILES: i32 = 4;
 
-/// Hit points each soldier on a ramp tile that falls loses: as for a
-/// bridge tile.
-pub const DROP_HP: u32 = crate::bridges::DROP_HP;
-
 /// A ramp site the map writes: a sloped apron from `foot` up to `top`
 /// ([`RAMP_WIDTH`] tiles across), shut until a ramp is built on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

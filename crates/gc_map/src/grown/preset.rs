@@ -422,12 +422,6 @@ impl Formations {
     }
 }
 
-/// How wide a formation can march from `first` to every one of `targets`
-/// (see [`Formations`]).
-pub fn formation_width(n: i32, walk: &[bool], first: Pos, targets: &[Pos]) -> i32 {
-    Formations::new(n, walk, first).width_to(targets)
-}
-
 /// The formations that can march from a map's first start over its walkable
 /// ground ([`crate::Map::standable`]); `walk` and `ground` are as the map's
 /// checks have them.
