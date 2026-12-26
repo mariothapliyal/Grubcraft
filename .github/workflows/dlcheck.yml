@@ -10,7 +10,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      TAG: v0.2.1
+      TAG: v0.2.2
     steps:
       - uses: actions/checkout@v4
       - name: Download and check the sum
