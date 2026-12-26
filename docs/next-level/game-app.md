@@ -238,7 +238,7 @@ Quick bugs worth fixing this week, all small: GAME-APP-3, 4, 7, 8, 9.
 - **Risk:** low
 - **Confidence:** as marked
 - **Evidence and change:**
-  - *`blocked_marks`* (12806; built at 2379, 8142, 8493): one 36-byte box for each blocked nav cell at every map load, for a debug view (`G`, 6454) that draws at most 65,536. On a 768 map an estimated 18 to 25 MB held. Build it when `G` is pressed. CONFIRMED.
+  - *`blocked_marks`* (12806; built at 2379, 8142, 8493): one 36-byte box for each blocked nav cell at every map load, for a debug view (`\`, 6454) that draws at most 65,536. On a 768 map an estimated 18 to 25 MB held. Build it when `\` is pressed. CONFIRMED.
   - *Rehearsal threads* run at normal priority (gc_platform thread.rs:10-40) on all but two cores, against the frame on a 4-core laptop. Set a background class on Mac and below-normal on Windows. LIKELY.
   - *`frame_latency`* defaults to 2 (gc_render lib.rs:311). Trying 1 when CPU plus GPU time fits would take up to a frame off mouse response. LIKELY; needs a real machine.
   - *Corpses* (`push_corpses`, 9207-9279) are placed afresh each frame though they never move. The perf log gives 0.3 ms for 6,052 and 1.65 ms for 32,768, all in view. Keep settled ones in map cells with finished instances and cull by cell. CONFIRMED, only worth it late in long matches.

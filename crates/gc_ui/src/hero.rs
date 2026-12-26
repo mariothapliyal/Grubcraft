@@ -3,7 +3,7 @@
 //! docs/08-ui-ux.md#screen-layout-1080p-reference, docs/44-hero-abilities.md.
 //!
 //! Display only. The abilities themselves are used from the command grid
-//! (keys A and S), which the game fills from [`HeroPanel::abilities`].
+//! (keys G and H), which the game fills from [`HeroPanel::abilities`].
 //! Drawn above the bar's left end, over the battlefield.
 
 use crate::draw::{DrawList, LINE_H, Rect, fit, text_height, text_width};

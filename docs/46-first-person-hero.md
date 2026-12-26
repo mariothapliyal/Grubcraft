@@ -31,7 +31,7 @@ Heroes are built ([43](43-heroes.md), [44](44-hero-abilities.md)): a hero is a o
 
 ## 3. Controls
 
-**Entering and leaving.** Select the hero and press **F6**, or press the new **Take command** button on the hero panel, or double-click the portrait. From the ride (**Y**), **F6** steps in. **F6** is the only way out of first person (Esc does not leave it: the ride's "Esc leaves" rule is deliberately not copied, because Esc is the menu and the wheel's cancel). F6 is free today. The hero panel's F6 comment in `gc_game/src/hud.rs` is stale (the preview is Shift+H); PR A fixes it.
+**Entering and leaving.** Select the hero and press **F6**, or press the new **Take command** button on the hero panel, or double-click the portrait. From the ride (**;**), **F6** steps in. **F6** is the only way out of first person (Esc does not leave it: the ride's "Esc leaves" rule is deliberately not copied, because Esc is the menu and the wheel's cancel). F6 is free today. The hero panel's F6 comment in `gc_game/src/hud.rs` is stale (the preview is Shift+H); PR A fixes it.
 
 **The whole key map** (every key the window handler in `input.rs` (`window_event`) handles today has a rule in first person; a stray key must never become an order):
 
@@ -43,7 +43,7 @@ Heroes are built ([43](43-heroes.md), [44](44-hero-abilities.md)): a hero is a o
 | Left mouse | Tap: light swing. Hold and release after 0.6 s of wall-clock time (`HEAVY_HOLD`, 600 ms, so neither sandbox speed nor the sim tick rate changes it): heavy swing. Ranged heroes: aimed shot (6.5). |
 | Right mouse (hold) | Guard (melee heroes). |
 | Space | Sidestep (a dodge, 6.4). |
-| 1, 2 | Hero ability 1 and 2 (the A and S slots of the panel), aimed with the crosshair (6.6). |
+| 1, 2 | Hero ability 1 and 2 (the G and H slots of the panel), aimed with the crosshair (6.6). |
 | Q (hold) | Warlord's wheel: release on a slice to order the army (section 7). Digits 1 to 9 while it is open pick the control group. |
 | E | "To me!": the active group marches to you. |
 | Tab (hold or tap) | Commander overlay (section 7). Takes the key before `switch_side`. |

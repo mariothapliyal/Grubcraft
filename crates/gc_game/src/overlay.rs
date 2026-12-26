@@ -221,7 +221,7 @@ impl Running {
             .filter(|r| r.unit == sb.unit)
             .count();
         let mut lines = vec![format!(
-            "TUNE {} ({on_field} on the field)   Up/Down: pick   Left/Right: change   T: close",
+            "TUNE {} ({on_field} on the field)   Up/Down: pick   Left/Right: change   ': close",
             self.units.names[unit]
         )];
         let stats = &self.units.stats[unit];

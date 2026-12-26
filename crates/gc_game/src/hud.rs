@@ -59,13 +59,13 @@ pub fn move_order(p: Vec2) -> GroupOrder {
 /// Slots of the command grid, row by row (docs/08-ui-ux.md#screen-layout-1080p-reference).
 pub const SLOT_MOVE: usize = 0;
 pub const SLOT_ATTACK: usize = 1;
-/// Advance (A): attack-move. Shares its slot with a hero's first ability,
+/// Advance (G): attack-move. Shares its slot with a hero's first ability,
 /// which wins while a hero is shown.
 pub const SLOT_ADVANCE: usize = 4;
 /// Burn (E): set the woods beside each selected regiment alight.
 pub const SLOT_BURN: usize = 2;
-/// Hold (S): stand fast, sharing its slot with a hero's ultimate, which
-/// wins while a hero is shown; and Run (D).
+/// Hold (H): stand fast, sharing its slot with a hero's ultimate, which
+/// wins while a hero is shown; and Run (Y).
 pub const SLOT_HOLD: usize = 5;
 pub const SLOT_RUN: usize = 6;
 pub const SLOT_FORMATION: usize = 3;
@@ -782,7 +782,7 @@ impl Running {
             grid[SLOT_BURN].state = SlotState::Blocked;
             grid[SLOT_BURN].why = "Too wet to burn: the ground must dry first";
         }
-        // A hero's two abilities take the A and S slots (docs/44).
+        // A hero's two abilities take the G and H slots (docs/44).
         if let Some(h) = hero
             .as_ref()
             .filter(|h| h.abilities.iter().any(|a| !a.short.is_empty()))
@@ -1596,7 +1596,7 @@ impl Running {
         }
     }
 
-    /// The click after Q, W or A: send the selection there, or at the enemy there.
+    /// The click after Q, T or G: send the selection there, or at the enemy there.
     pub fn finish_armed_order(&mut self) {
         let Some(armed) = self.hud.armed else {
             return;

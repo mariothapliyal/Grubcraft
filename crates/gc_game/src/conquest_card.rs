@@ -25,11 +25,11 @@ use crate::{Running, buildings, from_fx_vec, fx_vec, sounds};
 
 /// A worker's Build button: F, the special slot.
 pub const SLOT_BUILD: usize = 7;
-/// A worker's Clear button (S): fell the woods and grub out scrub.
+/// A worker's Clear button (H): fell the woods and grub out scrub.
 const SLOT_CLEAR: usize = 5;
-/// A worker's Expand button (D): lay a new main building.
+/// A worker's Expand button (Y): lay a new main building.
 const SLOT_EXPAND: usize = 6;
-/// A worker's Work plans button (A): build the walls your side has planned.
+/// A worker's Work plans button (G): build the walls your side has planned.
 const SLOT_WORK_PLANS: usize = 4;
 /// A worker's Fell in button (Z), for a faction that fells: clear bank
 /// woods into the river.
@@ -1770,7 +1770,7 @@ fn needs_hands(s: StructureView) -> bool {
 }
 
 /// The card of a selected building. `gate`: it is a gate of yours, which
-/// takes its mode in the first slots (Q, W, E), going up or standing, and
+/// takes its mode in the first slots (Q, T, E), going up or standing, and
 /// keeps its upgrade (to a gatehouse) in the last. `own_wall`: a drawn wall
 /// of yours, whose tiles are raised a stretch at a time, not upgraded one by
 /// one (a top-level wall has nothing to offer). `state`: whether it is

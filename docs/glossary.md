@@ -2,7 +2,7 @@
 
 | Term | Meaning |
 |---|---|
-| **Ability** | A hero's spell. Each hero has two: a basic one with three ranks, and an ultimate. Cast with `A` and `S`, or `1` and `2` in first person. See [44](44-hero-abilities.md) |
+| **Ability** | A hero's spell. Each hero has two: a basic one with three ranks, and an ultimate. Cast with `G` and `H`, or `1` and `2` in first person. See [44](44-hero-abilities.md) |
 | **Ambush** | A hidden regiment striking an enemy whose side hadn't seen it until moments before: the victim loses 20 morale and is caught off guard. See [20](20-ambushes.md) |
 | **Army tray** | The row of regiment cards at the bottom of the screen |
 | **Bloodseep** | A rich, temporary seep opened by a Titan Tremor |
@@ -37,7 +37,7 @@
 | **Handicap** | A lobby setting for any slot, human or AI: income from 50% to 150% (planned, not built yet) |
 | **Hero** | A commander: one model that never routs, hired at a faction's hero building and levelled from 1 to 10. See [43](43-heroes.md) |
 | **Hidden** | A regiment in cover that no enemy has spotted: enemies can't see, target or order attacks on it. Yours carry a moss-green flag |
-| **Hold** | An order (`S`): the regiment stays where it is and fights only what reaches it. `S` again lifts it. See [05](05-combat.md) |
+| **Hold** | An order (`H`): the regiment stays where it is and fights only what reaches it. `H` again lifts it. See [05](05-combat.md) |
 | **Host** | An army on the campaign map, led by a hero; up to three per player |
 | **Let the generals fight** | Resolving a campaign battle by having the battle AI command every side in the real simulation at full speed |
 | **Liking, trust, fear** | How one party feels about another: liking and trust are made of fading memories of what was done; fear is worked out from nearby strength |
@@ -66,7 +66,7 @@
 | **Reliquary** | Concord structure that collects Tithe from nearby deaths |
 | **Resonator** | Choir pylon that tunes seeps, links chords and provides supply |
 | **Root-veins** | Brood network that carries Grub from burrowed workers to the Hive |
-| **Run** | An order (`D`): the regiment runs at 150% pace for 8 s, then is winded for 10 s. See [05](05-combat.md) |
+| **Run** | An order (`Y`): the regiment runs at 150% pace for 8 s, then is winded for 10 s. See [05](05-combat.md) |
 | **Season** | One campaign turn: plan, resolve, battles, then the world moves on. (A *turn* is the 50 ms simulation step) |
 | **Seat** | A faction's home region and capital on the campaign map |
 | **Seep** | A Grub source on the map |

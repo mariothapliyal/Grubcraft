@@ -531,6 +531,11 @@ impl<N: Network> Menu<N> {
             ),
             (Some(a), None) => format!("Press a key for {}. Esc leaves it as it was.", a.name()),
             (None, _) => match self.keys_page.taken.map(|key| (key, fixed_use(key))) {
+                // The arrows still pan.
+                Some((key, Some("panning the map"))) => format!(
+                    "{} no longer pans the map.",
+                    self.settings.keys.key_label(key)
+                ),
                 Some((key, Some(was))) => format!(
                     "{} was the key for {was}, which has none now.",
                     self.settings.keys.key_label(key)

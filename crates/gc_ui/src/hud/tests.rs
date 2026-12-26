@@ -1722,9 +1722,9 @@ fn hover(hud: &mut Hud, mouse: (i32, i32), now_ms: u64) -> DrawList {
 
 #[test]
 fn a_hero_abilitys_tooltip_names_its_first_person_key() {
-    assert_eq!(slot_key_text(4, Icon::Skill), "A or 1 in F6 view");
-    assert_eq!(slot_key_text(5, Icon::Ultimate), "S or 2 in F6 view");
-    assert_eq!(slot_key_text(4, Icon::Flag), "A");
+    assert_eq!(slot_key_text(4, Icon::Skill), "G or 1 in F6 view");
+    assert_eq!(slot_key_text(5, Icon::Ultimate), "H or 2 in F6 view");
+    assert_eq!(slot_key_text(4, Icon::Flag), "G");
     assert_eq!(slot_key_text(0, Icon::Skill), "Q");
     assert!(
         slot_key_text(5, Icon::Ultimate).len() <= 20,
@@ -1952,9 +1952,9 @@ fn a_match_lists_no_sandbox_or_developer_key() {
         "I",
         "{BuildMenu}",
         "K",
-        "T",
+        "'",
         "L",
-        "G",
+        "\\",
         "F9",
         "F10",
         "F12",
