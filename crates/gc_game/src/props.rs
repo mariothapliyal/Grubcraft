@@ -399,7 +399,8 @@ mod tests {
             let (lo, hi) = bounds(m.unwrap());
             let size = hi - lo;
             assert!(size.z > 4.0 * size.x && size.z > 4.0 * size.y, "{size}");
-            assert!((lo.z + hi.z).abs() < 0.1);
+            // (The harpoon's middle is a hand's breadth behind its origin.)
+            assert!((lo.z + hi.z).abs() < 0.2);
         }
         for m in art.props.standards {
             let (_, hi) = bounds(m.unwrap());

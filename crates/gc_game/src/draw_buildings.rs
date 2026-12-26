@@ -108,6 +108,10 @@ impl Running {
             let Some(model) = art.props.sprung(pit.trap) else {
                 continue;
             };
+            // Built over since.
+            if self.known.covers(pit.at) {
+                continue;
+            }
             let prop = Prop {
                 color: pit.color,
                 lift: -sunk * art.sizes[model].height,
