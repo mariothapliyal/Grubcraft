@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use gc_art::files::Fault;
 use gc_assets::shipped::{self, ArtFile};
 use gc_platform::logln;
-use gc_platform::update::{self, Install, Piece};
+use gc_platform::update::{self, Claim, Install, Piece};
 use gc_ui::menu::UpdateNote;
 
 /// How long after a check the main menu checks again.
@@ -271,6 +271,8 @@ pub struct Updater {
     worker: Option<JoinHandle<()>>,
     /// The art files that were missing or damaged at the start.
     broken: Option<String>,
+    /// Frames that have reached the screen.
+    drawn: u32,
 }
 
 /// Whether this build can update itself: a downloadable zip's build with a
@@ -308,6 +310,7 @@ fn check(channel: Channel) -> Result<Option<Release>, String> {
 /// push to main, so what the menu offered may be gone by now. `stop` (the
 /// game is closing) ends the download; a swap under way always finishes.
 fn install(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
+    let _claim = claim()?;
     let install = Install::current()?;
     let channel = follows().ok_or("this build does not update")?;
     let release = check(channel)?.ok_or("this build is already the newest")?;
@@ -329,28 +332,19 @@ fn install(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
         art.len()
     );
     let art_dir = dir.join(ART);
-    update::clear_others(&dir, std::slice::from_ref(zip));
-    // Room for what is still to come, and to unpack it: the program is about
-    // twice its zip, the art as big as it is there. The old copy stays until
-    // the new one runs.
+    // To unpack it: the program is about twice its zip, the art as big as it
+    // is there. The old copy stays until the new one runs.
     let unpacked = if partial.is_some() {
         zip.size * 2 + lacking.iter().map(|p| p.size).sum::<u64>()
     } else {
         zip.size * 3 / 2
     };
-    let need = unpacked
-        + update::left_to_fetch(std::slice::from_ref(zip), &dir)
-        + update::left_to_fetch(&lacking, &art_dir);
-    update::check_room(&install.root, need)?;
-    if let Some(above) = dir.ancestors().find(|d| d.exists()) {
-        update::check_room(above, need)?;
-    }
     // The zip first: "latest" may be replaced any minute, the art never is.
     let wanted = [
         (&*tag, std::slice::from_ref(zip), dir.clone()),
         (ART, &lacking[..], art_dir.clone()),
     ];
-    fetch(&wanted, phase, stop)?;
+    fetch(&wanted, unpacked, &install, phase, stop)?;
     set(phase, Phase::Installing);
     let zip = dir.join(&zip.name);
     let applied = if partial.is_some() {
@@ -372,33 +366,55 @@ fn install(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
 /// Fetch this build's own art files that are missing or damaged, and put
 /// them in place.
 fn repair(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
+    let _claim = claim()?;
     let install = Install::current()?;
     let art: Vec<Piece> = gc_art::files::list().iter().map(piece).collect();
     let lacking = update::lacking(&art, &install.art_dir());
     logln!("grubcraft: fetching {} art files again", lacking.len());
     let dir = downloads()?.join(ART);
-    fetch(&[(ART, &lacking, dir.clone())], phase, stop)?;
+    fetch(&[(ART, &lacking, dir.clone())], 0, &install, phase, stop)?;
     set(phase, Phase::Installing);
     install.replace_art(&lacking, &dir)?;
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
 
-/// The folder downloads go in.
-fn downloads() -> Result<std::path::PathBuf, String> {
-    let dir = gc_ui::settings::app_dir().ok_or("no folder to download into")?;
-    Ok(dir.join("updates"))
+/// The game's own folder, which holds the settings.
+fn app_dir() -> Result<std::path::PathBuf, String> {
+    gc_ui::settings::app_dir().ok_or_else(|| "no folder to download into".into())
 }
 
-/// Download files from releases into folders and check each. What an earlier
-/// try got whole is not fetched again.
+/// The folder downloads go in.
+fn downloads() -> Result<std::path::PathBuf, String> {
+    Ok(app_dir()?.join("updates"))
+}
+
+/// Keep other running copies of the game from updating, or clearing away
+/// after an update, for as long as the claim is held.
+fn claim() -> Result<Claim, String> {
+    update::claim(&app_dir()?.join("update.lock"))
+        .ok_or_else(|| "another copy of Grubcraft is updating. Close it, then try again".into())
+}
+
+/// Download files from releases into folders and check each, if the disk has
+/// room for them and for `more` bytes in `install`. What an earlier try got
+/// is not fetched again; what it left of other files goes.
 fn fetch(
     wanted: &[(&str, &[Piece], std::path::PathBuf)],
+    more: u64,
+    install: &Install,
     phase: &Mutex<Phase>,
     stop: &AtomicBool,
 ) -> Result<(), String> {
     let files =
         || (wanted.iter()).flat_map(|(from, all, to)| all.iter().map(move |p| (from, p, to)));
+    let mut need = more;
+    for (_, pieces, dir) in wanted {
+        update::clear_others(dir, pieces);
+        need += update::left_to_fetch(pieces, dir);
+    }
+    update::check_room(&install.root, need)?;
+    update::check_room(&app_dir()?, need)?;
     let total = files().map(|(_, p, _)| p.size).sum();
     let mut before = 0;
     for (release, piece, dir) in files() {
@@ -458,6 +474,7 @@ impl Updater {
             last_check: None,
             stop: Arc::new(AtomicBool::new(false)),
             worker: None,
+            drawn: 0,
         }
     }
 
@@ -465,6 +482,15 @@ impl Updater {
     /// menu can fetch them.
     pub fn can_repair(&self) -> bool {
         self.broken.is_some()
+    }
+
+    /// A frame has reached the screen. After a few this copy is known to
+    /// work, and the one it replaced can go.
+    pub fn drew(&mut self) {
+        self.drawn = self.drawn.saturating_add(1);
+        if self.drawn == 10 {
+            clean_up_after_update();
+        }
     }
 
     /// Look for a newer build on a thread, if none was looked for in a
@@ -627,29 +653,42 @@ fn age(time: u64) -> String {
 /// Clear away what the last update left (the old files), on a thread: the
 /// copy that installed this one may still be closing. Call it once this copy
 /// draws, and so is known to work.
-pub fn clean_up_after_update() {
+fn clean_up_after_update() {
     if !can_update() {
         return;
     }
     let _ = std::thread::Builder::new()
         .name("update clean-up".into())
         .spawn(|| {
-            if let Ok(install) = Install::current() {
-                install.clean_up_after_update();
+            let Ok(install) = Install::current() else {
+                return;
+            };
+            let until = Instant::now() + Duration::from_secs(30);
+            // Not when a copy is updating: it clears away for itself.
+            while let Ok(claim) = claim() {
+                if install.clean_up(&claim) || Instant::now() > until {
+                    break;
+                }
+                drop(claim);
+                std::thread::sleep(Duration::from_secs(2));
             }
         });
 }
 
-/// `grubcraft --update`: do what the main menu's Update and Restart now do,
+/// `grubcraft --update`: press the main menu's Update and then Restart now,
 /// saying how it goes, and quit. Returns the exit code: 0 also when there is
 /// nothing newer. The update rehearsal runs it.
 pub fn update_from_command_line() -> i32 {
-    let Some(channel) = follows().filter(|_| can_update()) else {
+    let mut updater = Updater::new(true, &[]);
+    let Some(channel) = follows().filter(|_| updater.on) else {
         eprintln!("this build does not update itself");
         return 1;
     };
     match check(channel) {
-        Ok(Some(new)) => eprintln!("updating to {}", new.name(channel)),
+        Ok(Some(new)) => {
+            eprintln!("updating to {}", new.name(channel));
+            set(&updater.phase, Phase::Available(new));
+        }
         Ok(None) => {
             eprintln!("this build is already the newest");
             return 0;
@@ -659,35 +698,26 @@ pub fn update_from_command_line() -> i32 {
             return 1;
         }
     }
-    let (phase, over) = (Mutex::new(Phase::Idle), AtomicBool::new(false));
-    let done = std::thread::scope(|s| {
-        s.spawn(|| {
-            let mut said = None;
-            while !over.load(Ordering::Relaxed) {
-                let now = phase.lock().ok().and_then(|p| p.note());
-                if let (true, Some(UpdateNote::Busy(line))) = (now != said, &now) {
+    updater.install();
+    let mut said = None;
+    loop {
+        let now = updater.note();
+        if now != said {
+            match &now {
+                Some(UpdateNote::Busy(line)) => eprintln!("{line}"),
+                Some(UpdateNote::Ready(line)) => {
                     eprintln!("{line}");
+                    return i32::from(!updater.restart());
                 }
-                said = now;
-                std::thread::sleep(Duration::from_millis(500));
+                Some(UpdateNote::Failed(line)) => {
+                    eprintln!("{line}");
+                    return 1;
+                }
+                _ => {}
             }
-        });
-        let done = install(&phase, &AtomicBool::new(false));
-        over.store(true, Ordering::Relaxed);
-        done
-    });
-    let restarted = done
-        .and_then(|()| Install::current())
-        .and_then(|install| install.relaunch());
-    match restarted {
-        Ok(()) => {
-            eprintln!("updated; starting the new version");
-            0
+            said = now;
         }
-        Err(e) => {
-            eprintln!("update failed: {e}");
-            1
-        }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -704,7 +734,12 @@ pub fn apply_from_command_line(zip: &std::path::Path) -> i32 {
         let art: Vec<Piece> = gc_art::files::list().iter().map(piece).collect();
         install.apply_with_art(zip, &art, &[], std::path::Path::new(""))
     };
-    match Install::current().and_then(|install| apply(&install).map(|()| install)) {
+    let applied = claim().and_then(|_claim| {
+        let install = Install::current()?;
+        apply(&install)?;
+        Ok(install)
+    });
+    match applied {
         Ok(install) => {
             eprintln!("update applied to {}", install.root.display());
             0

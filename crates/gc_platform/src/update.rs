@@ -80,6 +80,9 @@ const REHEARSAL: &str = "http://127.0.0.1:";
 /// file store, failing on an HTTP error.
 fn curl_get(url: &str) -> Command {
     let mut command = curl();
+    // First of all: no settings file of curl's, which could send it
+    // elsewhere or turn its checks off.
+    command.arg("--disable");
     let protocol = if url.starts_with(REHEARSAL) {
         "=http"
     } else {
@@ -142,20 +145,48 @@ pub fn download(
 ) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
     let part = dir.join(piece.part_name());
+    let resumed = part.exists();
+    get_whole(url, piece, &part, stop, progress)?;
+    let mut checked = verify(&part, piece.size, &piece.sha256);
+    if checked.is_err() && resumed {
+        // What an earlier try left may have been the fault: once more, all
+        // of it.
+        let _ = fs::remove_file(&part);
+        get_whole(url, piece, &part, stop, progress)?;
+        checked = verify(&part, piece.size, &piece.sha256);
+    }
+    if let Err(e) = checked {
+        let _ = fs::remove_file(&part);
+        return Err(e);
+    }
+    let to = dir.join(&piece.name);
+    let _ = fs::remove_file(&to);
+    fs::rename(&part, &to).map_err(|e| format!("could not keep the download: {e}"))
+}
+
+/// Fetch `piece` from `url` into `part`, on from what is there, until it has
+/// its size.
+fn get_whole(
+    url: &str,
+    piece: &Piece,
+    part: &Path,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), String> {
     let (mut fruitless, mut tries) = (0, 0);
     loop {
-        let had = len(&part);
+        let had = len(part);
         if had >= piece.size {
             break;
         }
-        let why = match fetch_part(url, &part, stop, progress) {
+        let why = match fetch_part(url, part, stop, progress) {
             Ok(()) => break,
             Err(Cut::Stopped) => return Err("the download was stopped".into()),
             Err(Cut::Hopeless(why)) => return Err(why),
             Err(Cut::Dropped(why)) => why,
         };
         tries += 1;
-        fruitless = if len(&part) > had { 0 } else { fruitless + 1 };
+        fruitless = if len(part) > had { 0 } else { fruitless + 1 };
         if fruitless == FRUITLESS_TRIES || tries == TRIES {
             return Err(why);
         }
@@ -164,15 +195,8 @@ pub fn download(
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    progress(len(&part));
-    if let Err(e) = verify(&part, piece.size, &piece.sha256) {
-        // Damaged: the next try starts over.
-        let _ = fs::remove_file(&part);
-        return Err(e);
-    }
-    let to = dir.join(&piece.name);
-    let _ = fs::remove_file(&to);
-    fs::rename(&part, &to).map_err(|e| format!("could not keep the download: {e}"))
+    progress(len(part));
+    Ok(())
 }
 
 fn len(file: &Path) -> u64 {
@@ -238,14 +262,13 @@ fn fetch_part(
     })
 }
 
-/// Delete the zips and unfinished downloads in the folder `dir` that are not
-/// of `wanted`: what an older update left.
+/// Delete the files in the downloads folder `dir` that are not of `wanted`,
+/// whole or in part: what an older update left.
 pub fn clear_others(dir: &Path, wanted: &[Piece]) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let ours = name.ends_with(".part") || name.ends_with(".zip");
-        if ours && !(wanted.iter()).any(|p| name == p.name || name == p.part_name()) {
+        if !(wanted.iter()).any(|p| name == p.name || name == p.part_name()) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -299,6 +322,39 @@ fn free_space(dir: &Path) -> Option<u64> {
         )
     };
     (ok != 0).then_some(free)
+}
+
+/// The right to change this player's installed game and its downloads: one
+/// running copy at a time has it, until this is dropped or the copy ends.
+pub struct Claim(#[allow(dead_code)] fs::File);
+
+/// Take the [`Claim`], for which the file `lock` stands. None when it is
+/// taken.
+pub fn claim(lock: &Path) -> Option<Claim> {
+    fs::create_dir_all(lock.parent()?).ok()?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        // Nobody else can open it meanwhile.
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let file = options.open(lock).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn flock(fd: i32, operation: i32) -> i32;
+        }
+        /// `LOCK_EX | LOCK_NB`, on the Mac and on Linux.
+        const NOW_OR_NOT: i32 = 2 | 4;
+        // SAFETY: the descriptor is open for as long as `file` is.
+        if unsafe { flock(file.as_raw_fd(), NOW_OR_NOT) } != 0 {
+            return None;
+        }
+    }
+    Some(Claim(file))
 }
 
 /// Fail, in words for the player, unless the disk `dir` is on has `need`
@@ -580,6 +636,7 @@ impl Install {
         let _ = fs::remove_dir_all(&stage);
         let result = unpack(zip, &stage)
             .and_then(|()| finish(&stage.join(self.name_in_zip())))
+            .map(|()| settle(&stage))
             .and_then(|()| self.swap_in(&stage));
         let _ = fs::remove_dir_all(&stage);
         result
@@ -650,14 +707,9 @@ impl Install {
                 if !new.join(WINDOWS_EXE).is_file() {
                     return Err(format!("the update holds no {WINDOWS_EXE}"));
                 }
-                let old = dropped_art(&new.join(self.art_path()), &self.art_dir())
+                dropped_art(&new.join(self.art_path()), &self.art_dir())
                     .and_then(|dropped| swap_files(&new, &self.root, &dropped))
-                    .map_err(|e| denied(&e, &self.root))?;
-                let list: String = old.iter().map(|p| format!("{}\n", p.display())).collect();
-                // Losing the list only leaves the old files behind.
-                let _ =
-                    crate::fsutil::write_atomic(&self.root.join(FOLDER_OLD_LIST), list.as_bytes());
-                Ok(())
+                    .map_err(|e| denied(&e, &self.root))
             }
         }
     }
@@ -688,10 +740,11 @@ impl Install {
     }
 
     /// Remove what an earlier update left: the old bundle or the old files,
-    /// and any unpacked update. Whatever is still in use (the previous copy
-    /// may still be closing) is left for the next try. True when nothing is
-    /// left.
-    fn clean_up(&self) -> bool {
+    /// and any unpacked update. A swap of files that was cut short (the
+    /// power went) is taken back instead. Whatever is still in use (the
+    /// previous copy may still be closing) is left for the next try. True
+    /// when nothing is left. Only with the [`Claim`].
+    pub fn clean_up(&self, _: &Claim) -> bool {
         let stage = self.stage();
         let _ = fs::remove_dir_all(&stage);
         let stage_gone = !stage.exists();
@@ -702,46 +755,37 @@ impl Install {
                 stage_gone && !old.exists()
             }
             Layout::Folder => {
-                // A swap cut short leaves no list, and art files are big.
-                for name in files_under(&self.art_dir()).unwrap_or_default() {
-                    if name.to_string_lossy().ends_with(".pak.zst.old") {
-                        let _ = fs::remove_file(self.art_dir().join(name));
-                    }
-                }
                 let list_path = self.root.join(FOLDER_OLD_LIST);
                 let Ok(list) = fs::read_to_string(&list_path) else {
                     return stage_gone;
                 };
-                let mut left = String::new();
-                for line in list.lines() {
-                    let old = Path::new(line);
-                    // Only files the update renamed, inside the folder.
-                    if !old.starts_with(&self.root) || old.extension().is_none_or(|e| e != "old") {
-                        continue;
+                // Only files the update renamed, inside the folder.
+                let mut old: Vec<&Path> = (list.lines().map(Path::new))
+                    .filter(|p| {
+                        p.starts_with(&self.root) && p.extension().is_some_and(|e| e == "old")
+                    })
+                    .collect();
+                // The program was swapped last, and its old file goes last:
+                // while that is there, the swap was finished.
+                let program = old_name(&self.root.join(WINDOWS_EXE));
+                old.sort_by_key(|p| *p == program);
+                let finished = program.exists();
+                let mut all_gone = true;
+                for old in old {
+                    if finished && (all_gone || old != program) {
+                        let _ = fs::remove_file(old);
+                    } else if !finished && old.exists() {
+                        let to = old.with_extension("");
+                        let _ = fs::remove_file(&to);
+                        let _ = fs::rename(old, &to);
                     }
-                    let _ = fs::remove_file(old);
-                    if old.exists() {
-                        left.push_str(line);
-                        left.push('\n');
-                    }
+                    all_gone &= !old.exists();
                 }
-                if left.is_empty() {
+                if all_gone {
                     let _ = fs::remove_file(&list_path);
-                } else {
-                    let _ = crate::fsutil::write_atomic(&list_path, left.as_bytes());
                 }
-                stage_gone && left.is_empty()
+                stage_gone && all_gone
             }
-        }
-    }
-
-    /// [`Install::clean_up`], tried for half a minute: just after an update
-    /// the previous copy may still hold its files. Blocks; call it on a
-    /// thread.
-    pub fn clean_up_after_update(&self) {
-        let until = Instant::now() + Duration::from_secs(30);
-        while !self.clean_up() && Instant::now() < until {
-            std::thread::sleep(Duration::from_secs(2));
         }
     }
 }
@@ -767,9 +811,52 @@ fn denied(e: &io::Error, root: &Path) -> String {
     }
 }
 
+/// Have the disk really hold the files under `dir`, so that the power going
+/// just after the swap doesn't leave empty ones. As far as the system lets.
+fn settle(dir: &Path) {
+    for file in files_under(dir).unwrap_or_default() {
+        // Windows wants the right to write for this.
+        if let Ok(file) = fs::OpenOptions::new().write(true).open(dir.join(file)) {
+            let _ = file.sync_all();
+        }
+    }
+}
+
+/// Have the two paths change places in one step, where the disk can.
+#[cfg(target_os = "macos")]
+fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+    use std::ffi::{CString, c_char};
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn renamex_np(from: *const c_char, to: *const c_char, flags: u32) -> i32;
+    }
+    const RENAME_SWAP: u32 = 2;
+    let (a, b) = (
+        CString::new(a.as_os_str().as_bytes())?,
+        CString::new(b.as_os_str().as_bytes())?,
+    );
+    // SAFETY: both are strings that end with a zero and outlive the call.
+    match unsafe { renamex_np(a.as_ptr(), b.as_ptr(), RENAME_SWAP) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn exchange(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// Swap the bundle `new` in at `root`, moving the running one to `old`.
 fn swap_bundle(new: &Path, root: &Path, old: &Path) -> Result<(), String> {
     let _ = fs::remove_dir_all(old);
+    // In one step, so there is a Grubcraft.app whenever the power goes.
+    if exchange(new, root).is_ok() {
+        return fs::rename(new, old).map_err(|e| {
+            let _ = exchange(new, root);
+            denied(&e, root)
+        });
+    }
     fs::rename(root, old).map_err(|e| denied(&e, root))?;
     if let Err(e) = fs::rename(new, root) {
         // Put the running bundle back.
@@ -819,31 +906,41 @@ fn dropped_art(new: &Path, own: &Path) -> io::Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// Move every file of the folder `new` into `root`, renaming each file it
-/// replaces to `<name>.old`, and each of `dropped` too. All or nothing: on
-/// an error every file is put back. Returns the `.old` files.
-fn swap_files(new: &Path, root: &Path, dropped: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+/// Move every file of the folder `new` into `root`, the program last,
+/// renaming each file it replaces to `<name>.old`, and each of `dropped` too.
+/// All or nothing: on an error every file is put back, and if the power goes
+/// the next clean-up does it ([`Install::clean_up`]), by the list of the
+/// `.old` files that is written first.
+fn swap_files(new: &Path, root: &Path, dropped: &[PathBuf]) -> io::Result<()> {
+    let mut files = files_under(new)?;
+    files.sort_by_key(|f| f == Path::new(WINDOWS_EXE));
+    let replaced = (files.iter().map(|f| root.join(f))).filter(|f| f.exists());
+    let mut list = String::new();
+    for file in dropped.iter().cloned().chain(replaced) {
+        let old = old_name(&file);
+        // A leftover from an earlier update; if it is still in use this
+        // update can't go ahead.
+        if old.exists() {
+            fs::remove_file(&old)?;
+        }
+        list.push_str(&format!("{}\n", old.display()));
+    }
+    let list_path = root.join(FOLDER_OLD_LIST);
+    crate::fsutil::write_durable(&list_path, list.as_bytes())?;
+
     // What was done: each file moved in, and where the one it replaced went.
     let mut done: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     let result = (|| {
         for file in dropped {
             let to = old_name(file);
-            if to.exists() {
-                fs::remove_file(&to)?;
-            }
             fs::rename(file, &to)?;
             done.push((file.clone(), Some(to)));
         }
-        for rel in files_under(new)? {
-            let dest = root.join(&rel);
+        for rel in &files {
+            let dest = root.join(rel);
             let mut old = None;
             if dest.exists() {
                 let to = old_name(&dest);
-                // A leftover from an earlier update; if it is still in use
-                // this update can't go ahead.
-                if to.exists() {
-                    fs::remove_file(&to)?;
-                }
                 fs::rename(&dest, &to)?;
                 old = Some(to);
             } else if let Some(dir) = dest.parent() {
@@ -851,22 +948,20 @@ fn swap_files(new: &Path, root: &Path, dropped: &[PathBuf]) -> io::Result<Vec<Pa
             }
             // Recorded before the move, so a failed move restores `old`.
             done.push((dest.clone(), old));
-            fs::rename(new.join(&rel), &dest)?;
+            fs::rename(new.join(rel), &dest)?;
         }
         Ok(())
     })();
-    match result {
-        Ok(()) => Ok(done.into_iter().filter_map(|(_, old)| old).collect()),
-        Err(e) => {
-            for (dest, old) in done.into_iter().rev() {
-                let _ = fs::remove_file(&dest);
-                if let Some(old) = old {
-                    let _ = fs::rename(&old, &dest);
-                }
+    if result.is_err() {
+        for (dest, old) in done.into_iter().rev() {
+            let _ = fs::remove_file(&dest);
+            if let Some(old) = old {
+                let _ = fs::rename(&old, &dest);
             }
-            Err(e)
         }
+        let _ = fs::remove_file(&list_path);
     }
+    result
 }
 
 #[cfg(test)]
@@ -878,6 +973,11 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The claim, as a test's clean-up holds it.
+    fn held(dir: &Path) -> Claim {
+        claim(&dir.join("lock")).expect("nobody has it")
     }
 
     fn put(path: &Path, text: &str) {
@@ -936,7 +1036,7 @@ mod tests {
         assert_eq!(read(&root.join("settings-of-mine.txt")), "mine");
         // A file the player named .old is not on the list and stays.
         put(&root.join("notes.old"), "keep");
-        assert!(install.clean_up());
+        assert!(install.clean_up(&held(&dir)));
         assert!(!root.join("grubcraft.exe.old").exists());
         assert!(!root.join("dxcompiler.dll.old").exists());
         assert!(!root.join(FOLDER_OLD_LIST).exists());
@@ -968,6 +1068,50 @@ mod tests {
     }
 
     #[test]
+    fn a_swap_the_power_cut_short_is_taken_back() {
+        let dir = temp("power");
+        let root = dir.join("Grubcraft");
+        let install = Install {
+            root: root.clone(),
+            layout: Layout::Folder,
+        };
+        // As it stands with one art file dropped, one library swapped, and
+        // the program next.
+        put(&root.join("grubcraft.exe"), "old exe");
+        put(&root.join("dxil.dll"), "new dll");
+        put(&root.join("dxil.dll.old"), "old dll");
+        put(&root.join("art/a.pak.zst.old"), "art");
+        let names = [
+            "art/a.pak.zst",
+            "dxcompiler.dll",
+            "dxil.dll",
+            "grubcraft.exe",
+        ];
+        let list: String = (names.iter())
+            .map(|n| format!("{}\n", old_name(&root.join(n)).display()))
+            .collect();
+        put(&root.join("dxcompiler.dll"), "old dxc");
+        put(&root.join(FOLDER_OLD_LIST), &list);
+        assert!(install.clean_up(&held(&dir)));
+        for (name, text) in names.iter().zip(["art", "old dxc", "old dll", "old exe"]) {
+            assert_eq!(read(&root.join(name)), text, "{name}");
+        }
+        assert_eq!(files_under(&root).unwrap().len(), 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_copy_at_a_time_may_update() {
+        let dir = temp("claim");
+        let lock = dir.join("new/lock");
+        let first = claim(&lock).expect("free");
+        assert!(claim(&lock).is_none());
+        drop(first);
+        assert!(claim(&lock).is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn swaps_the_bundle_and_cleans_up_after() {
         let dir = temp("bundle");
         let root = dir.join("Grubcraft.app");
@@ -985,7 +1129,7 @@ mod tests {
             read(&dir.join(MAC_OLD).join("Contents/MacOS/grubcraft")),
             "old"
         );
-        assert!(install.clean_up());
+        assert!(install.clean_up(&held(&dir)));
         assert!(!dir.join(MAC_OLD).exists());
         assert!(!stage.exists());
         assert_eq!(read(&root.join("Contents/MacOS/grubcraft")), "new");
@@ -1049,7 +1193,7 @@ mod tests {
             assert_eq!(read(&install.root.join(exe)), "new exe");
             assert_eq!(lacking(&art, &own), []);
             assert!(!own.join("gone-1.pak.zst").exists());
-            assert!(install.clean_up());
+            assert!(install.clean_up(&held(&dir)));
             let left = files_under(&own).unwrap();
             assert_eq!(left.len(), 3, "{left:?}");
 
@@ -1154,12 +1298,17 @@ mod tests {
         assert_eq!(asked.lock().unwrap().last(), Some(&70_000));
         assert_eq!(read(&dir.join("art.zst")), body);
 
-        // An older update's leftovers go; other files stay.
-        for name in ["old.zip.0123456789abcdef.part", "old.zip", "notes.txt"] {
+        // A part with a fault in it is not the end of it.
+        fs::write(dir.join(other.part_name()), "x".repeat(100_000)).unwrap();
+        download(&url, &other, &dir, &going, &mut |_| ()).unwrap();
+        assert_eq!(read(&dir.join("art.zst")), body);
+
+        // An older update's leftovers go.
+        for name in ["old.zip.0123456789abcdef.part", "old.zip"] {
             fs::write(dir.join(name), "x").unwrap();
         }
         clear_others(&dir, &[file]);
-        assert!(dir.join("game.zip").exists() && dir.join("notes.txt").exists());
+        assert!(dir.join("game.zip").exists() && !dir.join("art.zst").exists());
         assert!(!dir.join("old.zip").exists());
         assert!(!dir.join("old.zip.0123456789abcdef.part").exists());
         let _ = fs::remove_dir_all(&dir);

@@ -13,6 +13,7 @@ on:
     paths:
       - crates/gc_platform/src/update.rs
       - crates/gc_game/src/updater.rs
+      - crates/gc_game/build.rs
       - scripts/bundle-*
       - scripts/build-file.py
       - scripts/update-rehearsal.py
