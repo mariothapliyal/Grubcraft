@@ -45,8 +45,9 @@ env:
 
 jobs:
   scope:
-    # What a pull request can leave to main. Anywhere else, and whenever the
-    # list of changed files can't be read, everything runs.
+    # What a pull request can leave to main (anywhere else, and whenever the
+    # list of changed files can't be read, everything runs), and whether its
+    # rules numbers are still free.
     name: What this change needs
     runs-on: ubuntu-latest
     outputs:
@@ -80,8 +81,30 @@ jobs:
             echo "Nothing drawn differently: the Windows smoke runs wait for main."
           fi
 
-  lint:
-    name: Format and lint
+      # Each simulation pull request takes the next SIM_VERSION (and maybe
+      # FORMAT or PROTOCOL). When another pull request took the same number
+      # first, this says so in seconds instead of after the full run, with
+      # the one command that catches up (replays/README.md).
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          # Whole history for the merge base, but file contents only as read.
+          fetch-depth: 0
+          filter: blob:none
+      - name: Rules numbers ahead of main
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch -q origin "$BASE"
+          python3 scripts/rules-bump.py --check "origin/$BASE" "$HEAD_SHA"
+
+  checks:
+    # The small checks share a machine: GitHub lends the free plan 20 at a
+    # time, for every pull request and main together. Each runs even when an
+    # earlier one failed.
+    name: Format, lint, packs, oldest Rust
     if: ${{ !inputs.skip-tests }}
     runs-on: ubuntu-latest
     steps:
@@ -91,58 +114,44 @@ jobs:
           alsa: 'true'
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets
+        if: ${{ !cancelled() }}
       - name: Tracy profiling build
+        if: ${{ !cancelled() }}
         run: cargo clippy -p gc_game --features profile
       - name: Data reload build (dev feature)
+        if: ${{ !cancelled() }}
         run: cargo clippy -p gc_game --all-targets --features dev
-
-  rules-numbers:
-    # Each simulation pull request takes the next SIM_VERSION (and maybe
-    # FORMAT or PROTOCOL). When another pull request took the same number
-    # first, this says so in seconds instead of after the full run, with the
-    # one command that catches up (replays/README.md).
-    name: Rules numbers ahead of main
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # Whole history for the merge base, but file contents only as read.
-          fetch-depth: 0
-          filter: blob:none
-      - name: Compare with main as it is now
-        env:
-          BASE: ${{ github.base_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          git fetch -q origin "$BASE"
-          python3 scripts/rules-bump.py --check "origin/$BASE" "$HEAD_SHA"
-
-  packs:
-    # The committed art and sound packs are binaries, so this fails when one
-    # no longer matches the manifest beside it. The sound bank is re-made
-    # from its recipes and compared byte for byte. The rest cannot be
-    # re-baked here (most sources live outside the repository), so their
-    # manifests are compared with the packs and the sources the repo holds;
-    # the check says how many shared sources it could not look at.
-    name: Packs match their manifests
-    if: ${{ !inputs.skip-tests }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/rust
-        with:
-          alsa: 'true'
-      - run: cargo run --release -p gc_scenebake -- --check
+      # The committed art and sound packs are binaries, so these fail when
+      # one no longer matches the manifest beside it. The sound bank is
+      # re-made from its recipes and compared byte for byte. The rest cannot
+      # be re-baked here (most sources live outside the repository), so their
+      # manifests are compared with the packs and the sources the repo holds;
+      # the check says how many shared sources it could not look at.
+      - name: Scene packs match their manifests
+        if: ${{ !cancelled() }}
+        run: cargo run --release -p gc_scenebake -- --check
       - name: Surface detail textures
+        if: ${{ !cancelled() }}
         run: cargo run --release -p gc_artbake -- --detail --check
       - name: Ultra ground textures
+        if: ${{ !cancelled() }}
         run: cargo run --release -p gc_artbake -- --terrain --check
       - name: Ultra rock and bark textures
+        if: ${{ !cancelled() }}
         run: cargo run --release -p gc_artbake -- --scenery-ultra --check
       - name: Ultra building and unit detail
+        if: ${{ !cancelled() }}
         run: cargo run --release -p gc_artbake -- --detail-ultra --check
-      - run: cargo run --release -p gc_sfx -- --check
+      - name: Sound bank matches its recipes
+        if: ${{ !cancelled() }}
+        run: cargo run --release -p gc_sfx -- --check
+      # `rust-version` in Cargo.toml is a promise that the game still builds
+      # on that Rust. Keep the version here in step with it.
+      - name: Oldest supported Rust
+        if: ${{ !cancelled() }}
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --no-self-update
+          cargo +1.88.0 check --workspace --locked
 
   test:
     # The determinism tests must produce identical hashes on every platform:
@@ -260,7 +269,7 @@ jobs:
     # and the golden replays run on Windows on every pull request, above.
     name: Test (${{ matrix.name }})
     needs: [scope]
-    if: ${{ !inputs.skip-tests && needs.scope.outputs.windows != 'false' }}
+    if: ${{ !cancelled() && !inputs.skip-tests && needs.scope.outputs.windows != 'false' }}
     strategy:
       matrix:
         include:
@@ -303,20 +312,6 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1280x720x24" python3 scripts/smoke-run.py target/release/grubcraft
         env:
           WGPU_BACKEND: vulkan
-
-  msrv:
-    # `rust-version` in Cargo.toml is a promise that the game still builds
-    # on that Rust; this keeps it true. Keep the version here in step with it.
-    name: Oldest supported Rust
-    if: ${{ !inputs.skip-tests }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/rust
-        with:
-          alsa: 'true'
-      - run: rustup toolchain install 1.88.0 --profile minimal --no-self-update
-      - run: cargo +1.88.0 check --workspace --locked
 
   mac-app:
     name: macOS universal app
@@ -372,12 +367,14 @@ jobs:
 
   windows-exe:
     name: Windows build
-    # A pull request runs the smoke and update runs below (about 10 minutes)
-    # only when it touches what they check: drawing, the art, the window,
-    # updating or the build (the scope job). Main always runs them before
-    # "latest" is published, and the Linux smoke run is on every PR. The
-    # Vulkan run (4 minutes) waits for main whatever changed.
+    # A pull request builds the Windows zips only when it changes drawing, the
+    # art, the window, updating, the build (the scope job) or anything of
+    # Windows' own, and the smoke and update runs below only for the first of
+    # these. Main always does all of it before "latest" is published, and the
+    # Linux smoke run is on every PR. The Vulkan run waits for main whatever
+    # changed.
     needs: [scope]
+    if: ${{ !cancelled() && (needs.scope.outputs.drawing != 'false' || needs.scope.outputs.windows != 'false') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
